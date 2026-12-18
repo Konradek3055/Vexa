@@ -1,6 +1,6 @@
-# Vera
+# Vexa
 
-Vera is the home of the **VX language** and **VX Engine**:
+Vexa is the home of the **VX language** and **VX Engine**:
 
 - **VX** – a fast, Python-like programming language with its own compiler and VM (C++20), a sandbox for games,
   generators, `match`, big integers, `re`, `datetime`, `collections`, `hashlib` and more. Runs as a standalone
