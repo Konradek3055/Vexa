@@ -1,2 +1,8 @@
 build-pc/
+build*/
 out/
+*.ppm
+/vx
+/vx_tests
+/vx_asan
+/vx_headless

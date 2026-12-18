@@ -1,0 +1,106 @@
+name: Vera CI
+
+on:
+  push:
+    branches: [main, beta, "feature/**"]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  language:
+    # VX language: tests (outputs compared with CPython), sanitizers, CLI examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Tests
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wno-unused-parameter src/vx/*.cpp tests/vx_tests.cpp -o vx_tests
+          ./vx_tests
+      - name: ASan + UBSan
+        run: |
+          g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter src/vx/*.cpp tests/vx_tests.cpp -o vx_asan
+          ./vx_asan
+      - name: vx CLI examples
+        run: |
+          g++ -std=c++20 -O2 -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx
+          echo Vera | ./vx assets/vx/jezyk/witaj.vx
+          ./vx assets/vx/jezyk/szybkosc.vx
+          ./vx --check assets/vx/jezyk/zgadywanka.vx
+
+  engine:
+    # Engine without a window (Mesa llvmpipe): examples and every studio template must run without errors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Mesa (GLES/EGL without a GPU)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
+      - name: Render examples and templates headless
+        run: |
+          g++ -std=c++20 -O2 -DVXE_GLES -DVXE_NO_AUDIO_DEVICE -Wno-unused-parameter src/vx/*.cpp src/core/json.cpp src/engine/*.cpp src/app/visual.cpp src/audio/audio.cpp src/render/renderer.cpp tools/headless.cpp -lEGL -lGLESv2 -lpthread -ldl -o vx_headless
+          pip install -q pillow
+          mkdir -p shots
+          for f in assets/vx/*.vx assets/vx/*.vxp; do
+            n=$(basename "$f"); n=${n%.*}
+            EGL_PLATFORM=surfaceless ./vx_headless "$f" "shots/$n" 240 720 1280 120
+          done
+          # studio templates with an empty CONFIG (defaults) under a simulated player
+          for t in platformer shooter racing puzzle tower dungeon rhythm film; do
+            { printf 'import json\nCONFIG = json.loads("{}")\n'; cat assets/vx/szablony/wspolne.vx; echo; cat assets/vx/szablony/$t.vx; } > tpl_$t.vx
+            EGL_PLATFORM=surfaceless ./vx_headless tpl_$t.vx "shots/tpl_$t" 600 720 1280 300 fuzz || { echo "template $t failed"; exit 1; }
+          done
+          python3 -c "
+          import glob
+          from PIL import Image
+          for f in glob.glob('shots/*.ppm'):
+              Image.open(f).save(f[:-4] + '.png')
+          " || true
+          rm -f shots/*.ppm
+      - uses: actions/upload-artifact@v6
+        with:
+          name: screens
+          path: shots/
+
+  cli:
+    # The VX language for every platform from the same source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Linux x64
+        run: |
+          g++ -std=c++20 -O2 -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx-linux-x64
+          ./vx-linux-x64 assets/vx/jezyk/szybkosc.vx
+      - name: Linux ARM64 (cross-compiled, run under QEMU)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq g++-aarch64-linux-gnu qemu-user > /dev/null
+          aarch64-linux-gnu-g++ -std=c++20 -O2 -static -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx-linux-arm64
+          echo Vera | qemu-aarch64 ./vx-linux-arm64 assets/vx/jezyk/witaj.vx
+      - name: Android ARM64 (NDK)
+        run: |
+          cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-android --target vx --parallel
+          cp build-android/vx vx-android-arm64
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vx-cli
+          path: |
+            vx-linux-x64
+            vx-linux-arm64
+            vx-android-arm64
+
+  windows:
+    # VX Engine for Windows: vxengine.exe + vx.exe + examples
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build (the same script as on your PC)
+        shell: cmd
+        run: call build.bat Release nostart
+      - uses: actions/upload-artifact@v6
+        with:
+          name: VXEngine-Windows
+          path: out/VXEngine/
