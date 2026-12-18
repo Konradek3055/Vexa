@@ -83,15 +83,37 @@ Done and verified identical to CPython on test scripts:
   - string interning; budget checked every 64 instructions;
   - inline frame stack.
   - Method-name checks in `invokeBuiltinMethod` use the always-inlined `meq()` (length + memcmp).
-- **Speed vs Python 3** (ms, median, this machine):
-  - loop: 105 vs 150
-  - calls: 45 vs 52
-  - lists: 48 vs 51
-  - objects: 91 vs 45 (slower: next target)
-  - Vec3: 4.7 vs 40
+- **Optimisations (December 18):**
+  - operator methods run as inline frames (`inlineBinop`, frame flag `binop`);
+  - compare-and-branch fusion (CMP/CMP_K + JUMP_IF_FALSE), direct closure calls in OP_CALL, a fast path in
+    `enterClosure` for exact positional arguments;
+  - `OP_REVERSE` for `a, b = x, y` (no tuple);
+  - `ObjClass::fieldHint` (reserve fields), `hasProp`/`anyProp()` (setattr skips descriptor lookup), OP_SET_ATTR fast path;
+  - `ObjDict` open-addressing index (`std::vector<uint32_t>`), small dicts compare interned keys by pointer;
+  - strings over `INTERN_MAX` (256 B) are not interned: lazy hash, content equality, `owned` flag → `s += x` appends in place;
+    `owned` is cleared by GET_LOCAL, GET_UPVAL and LOCAL_ATTR;
+  - the GC counts text bytes (`strBytes`, `nextGcBytes`) and enforces `limits.maxStringBytes`;
+  - `is` / `is not` are identity (`C_IS`, `C_IS_NOT`);
+  - the `sys` module; `SystemExit`; `sys.setrecursionlimit` cannot exceed `hostMaxDepth`.
+- **Owner's `bench_full.vx`** (ms, this machine, VX vs CPython 3.13):
+  | Test | VX | CPython |
+  |---|---|---|
+  | arith 5M | 416 | 757 |
+  | dict objects 300k | 230 | 127 |
+  | class objects 300k | 183 | 168 |
+  | Vec3 500k | 499 | 412 |
+  | fib(33) | 454 | 407 |
+  | lists 500k | 84 | — |
+  | string concat 50k | 13 | 8 |
+  | dict insert+lookup 200k | 135 | 111 |
+  | physics | 1980 | 956 |
+
+  Next speed targets, in order: dict-literal objects, calls/fib, Vec3/physics (instance creation, attribute inline
+  caches). On the owner's PC (MSVC, Python 3.11) VX already wins arith and Vec3 microbenchmarks.
 
 Next, in this order unless the owner says otherwise:
 
+0. Speed: beat CPython on every line of `bench_full.vx` (see the table above), without weakening the sandbox.
 1. Instances with `__hash__`/`__eq__` as dict keys and set items. Currently identity; needs the VM inside
    `ValueHash`/`ValueEq`.
 2. `async`/`await` and a task scheduler; generator `return` value in `StopIteration.value`.
