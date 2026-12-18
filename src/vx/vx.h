@@ -1,11 +1,10 @@
-// VX – maszyna wirtualna skryptów silnika VirtualExchange Engine.
+// VX – the virtual machine and the public C++ interface of the language.
 //
-// Własny język VX (wcięcia, def, class, listy, słowniki, f-stringi, wyrażenia listowe) kompilowany
-// do kodu bajtowego i wykonywany przez własną VM.
+// Source text (indentation, def, class, lists, dicts, f-strings, comprehensions) is compiled to bytecode and run by a
+// stack VM written for VX.
 //
-// Piaskownica: skrypt nie ma dostępu do plików, sieci ani systemu – tylko do funkcji, które zarejestruje
-// gospodarz (silnik). Limity: instrukcje na jedno wejście do VM, głębokość wywołań, rozmiar list/napisów,
-// pamięć obiektów.
+// Sandbox: a program has no access to files, the network or the system, only to functions registered by the host.
+// Limits: instructions per entry into the VM, call depth, size of lists and strings, memory of objects.
 #pragma once
 
 #include <cstdint>
@@ -57,8 +56,8 @@ enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, 
 struct Obj {
     OT type;
     bool marked = false;
-    uint8_t pool = 0;       // klasa rozmiaru w puli VM (0 = zwykłe new/delete)
-    uint32_t bigSize = 0;   // rozmiar dużego obiektu poza pulą (rozliczany w limicie pamięci)
+    uint8_t pool = 0;       // size class in the VM's pool (0 = plain new/delete)
+    uint32_t bigSize = 0;   // size of a large object outside the pool (counted in the memory limit)
     Obj* next = nullptr;
     explicit Obj(OT t) : type(t) {}
     virtual ~Obj() = default;
@@ -86,7 +85,7 @@ size_t cachedHash(const Value& v);
 inline bool complexKey(const Value& v);
 struct ValueEq { bool operator()(const Value& a, const Value& b) const; };
 
-using ValVec = std::vector<Value>;     // tablica wartości (listy, słowniki); zwykły alokator – własna pula nie dała stałego zysku
+using ValVec = std::vector<Value>;     // value arrays (lists, dicts); the standard allocator: a custom pool gave no steady gain
 
 struct ObjList : Obj {
     ValVec v;
@@ -94,12 +93,12 @@ struct ObjList : Obj {
     ObjList() : Obj(OT::List) {}
 };
 
-/** Słownik z zachowaną kolejnością wstawiania (jak w Pythonie).
- *  Małe słowniki (do SMALL elementów) bez tablicy mieszającej – szukanie liniowe jest szybsze i nie alokuje. */
+/** Dict that keeps insertion order (like Python).
+ *  Small dicts (up to SMALL items) have no hash table: a linear search is faster and allocates nothing. */
 struct ObjDict : Obj {
     static constexpr size_t SMALL = 8;
     ValVec keys, vals;
-    bool isSet = false;     // zbiór: te same struktury, wartości nieużywane
+    bool isSet = false;     // a set: same structure, values unused
     bool frozen = false;    // frozenset, or a read-only view (obj.__dict__)
     uint32_t ver = 0;       // changes with every structural change: detects a __hash__/__eq__ that modifies this table
     // Open-addressing index over keys (0 = empty, otherwise position + 1); empty while the dict is small.
@@ -179,7 +178,7 @@ struct UpvalDesc { bool local; uint16_t index; };
 
 struct ObjFunc : Obj {
     std::string name;
-    int nparams = 0;            // łącznie z domyślnymi
+    int nparams = 0;            // including the ones with defaults
     std::vector<int16_t> defIdx;    // parameter → position in the closure's defaults, -1 = required
     int fastArgc = -1;              // positional arguments that need no further processing (-1: never)
     int nlocals = 0;
@@ -188,13 +187,13 @@ struct ObjFunc : Obj {
     std::vector<int> lines;
     std::vector<Value> consts;
     std::vector<UpvalDesc> upvals;
-    std::vector<uint32_t> gcache;   // pamięć podręczna zmiennych globalnych: stała → indeks w globals + 1
+    std::vector<uint32_t> gcache;   // inline cache of globals: constant → index in globals + 1
     bool isMethod = false;
     bool isGenerator = false;   // contains yield: calling it returns a generator
-    int npos = 0;               // parametry pozycyjne przed *args
+    int npos = 0;               // positional parameters before *args
     ObjDict* globals = nullptr; // module globals (nullptr = the VM's root globals)
     ObjStr* doc = nullptr;
-    int varargs = -1, varkw = -1;   // sloty *args / **kwargs (−1: brak)
+    int varargs = -1, varkw = -1;   // slots of *args / **kwargs (−1: none)
     ObjFunc() : Obj(OT::Func) {}
 };
 
@@ -211,7 +210,7 @@ struct ObjClosure : Obj {
     ObjFunc* fn;
     std::vector<ObjUpval*> up;
     std::vector<Value> defaults;
-    ObjClass* owner = nullptr;      // klasa metody (dla super())
+    ObjClass* owner = nullptr;      // class of the method (for super())
     ObjDict* attrs = nullptr;       // fn.name = value (created on first use)
     explicit ObjClosure(ObjFunc* f) : Obj(OT::Closure), fn(f) {}
 };
@@ -222,7 +221,7 @@ using NativeFn = std::function<Value(VM&, int argc, Value* args, const KwArgs* k
 struct ObjNative : Obj {
     std::string name;
     NativeFn fn;
-    Value self;                       // dla metod typów wbudowanych
+    Value self;                       // for methods of built-in types
     bool isType = false;              // int, str, list…: a type object (isinstance, type(x) is int)
     ObjNative(std::string n, NativeFn f) : Obj(OT::Native), name(std::move(n)), fn(std::move(f)) {}
 };
@@ -313,8 +312,8 @@ struct ObjDesc : Obj {
     ObjDesc(Kind k, Value f) : Obj(OT::Desc), kind(k), fn(f) {}
 };
 
-/** Pola obiektu: tablica par (kolejność dodania) + przy większej liczbie pól mały indeks mieszający.
- *  Bez alokacji na każde pole (std::unordered_map alokuje węzeł na pole) – tworzenie obiektów jest kilka razy szybsze. */
+/** Instance fields: an array of pairs in insertion order, plus a small hash index when there are many.
+ *  No allocation per field (std::unordered_map allocates a node for each): creating objects is several times faster. */
 class FieldMap {
 public:
     using Entry = std::pair<ObjStr*, Value>;
@@ -355,7 +354,7 @@ public:
 private:
     static constexpr size_t SMALL = 8;
     std::vector<Entry> items;
-    std::vector<uint32_t> table;     // 0 = pusto, inaczej indeks+1
+    std::vector<uint32_t> table;     // 0 = empty, otherwise index + 1
     static size_t hash(ObjStr* k) { auto x = (uintptr_t)k; x ^= x >> 17; x *= 0xed5ad4bbu; x ^= x >> 11; return (size_t)x; }
     void insertIndex(size_t i) {
         size_t mask = table.size() - 1;
@@ -369,7 +368,7 @@ private:
 struct ObjInst : Obj {
     ObjClass* cls;
     FieldMap fields;
-    /** Dane gospodarza (np. obiekt sceny silnika) – nie są dostępne ze skryptu. */
+    /** Host data (e.g. a scene object of the engine); not reachable from scripts. */
     void* host = nullptr;
     size_t hcache = 0;      // last value of __hash__ (0 = none)
     explicit ObjInst(ObjClass* c) : Obj(OT::Inst), cls(c) {}
@@ -387,7 +386,7 @@ struct ObjRange : Obj {
     int64_t size() const;
 };
 
-/** Natywny wektor 3D (Vec3) – liczby w obiekcie, działania w C++ bez wywołań metod VX. */
+/** Native 3D vector (Vec3): numbers inside the object, arithmetic in C++ without VX method calls. */
 struct ObjVec : Obj {
     double x, y, z;
     ObjVec(double a, double b, double c) : Obj(OT::Vec), x(a), y(b), z(c) {}
@@ -399,23 +398,23 @@ struct ObjIter : Obj {
     explicit ObjIter(Value s) : Obj(OT::Iter), src(s) {}
 };
 
-/** Błąd skryptu: komunikat po polsku z numerem linii. */
+/** Script error: a message with a line number. */
 struct VxError : std::runtime_error {
     int line;
-    std::string kind;       // klasa błędu dla skryptu (pusty = Error)
-    Value payload;          // obiekt błędu zgłoszony przez raise (nil = utworzyć z kind i komunikatu)
-    bool fatal = false;     // limit piaskownicy (czas, pamięć): skrypt nie może go złapać przez except
+    std::string kind;       // error class seen by the script (empty = Error)
+    Value payload;          // the object given to raise (nil = create it from kind and the message)
+    bool fatal = false;     // sandbox limit (time, memory): scripts cannot catch it
     VxError(const std::string& m, int l = 0, std::string k = {}) : std::runtime_error(m), line(l), kind(std::move(k)) {}
     std::string full() const { return line > 0 ? "Line " + std::to_string(line) + ": " + what() : what(); }
 };
 
 struct Limits {
-    int64_t instructionsPerRun = 5'000'000;   // na jedno wywołanie z gospodarza (np. update jednej klatki)
+    int64_t instructionsPerRun = 5'000'000;   // per call from the host (e.g. the update of one frame)
     int maxDepth = 200;
     size_t maxCollection = 1'000'000;
     size_t maxString = 1'000'000;
     size_t maxObjects = 2'000'000;
-    size_t maxPoolBytes = 256u << 20;         // pamięć puli obiektów VM (zwalniana razem z VM)
+    size_t maxPoolBytes = 256u << 20;         // memory of the object pool (released with the VM)
     size_t maxStringBytes = 512u << 20;       // all live text together (strings live outside the pool)
 };
 
@@ -425,7 +424,7 @@ struct CallFrame {
     const uint32_t* ip;
     uint32_t base;          // first slot index (slot 0 = first parameter / self); 32 bits keep the frame at 40 bytes
     uint32_t ret;           // where the result goes after return
-    bool init = false;      // __init__: zwraca obiekt zamiast None
+    bool init = false;      // __init__: returns the object instead of None
     uint8_t binop = 0;      // inlined operator method (op + 1): NotImplemented → TypeError
     ObjGen* gen = nullptr;  // this frame runs a generator (yield suspends it)
 };
@@ -463,9 +462,9 @@ struct VM {
     bool inlineBinop(uint32_t op, Value a, Value b);
     ObjStr* binopNames[13] = {};
 
-    /** Kompiluje i wykonuje kod modułu (definicje funkcji, klas, zmienne globalne). */
+    /** Compiles and runs module code (functions, classes, globals). */
     void run(const std::string& source, const std::string& name = "main");
-    /** Kompiluje bez wykonania – zwraca błąd składni albo pusty napis. */
+    /** Compiles without running: returns the syntax error or an empty string. */
     static std::string check(const std::string& source);
 
     Value call(Value fn, const std::vector<Value>& args);
@@ -473,12 +472,12 @@ struct VM {
     bool hasGlobal(const std::string& name);
     void setGlobal(const std::string& name, Value v);
     void defineNative(const std::string& name, NativeFn fn);
-    /** Wartości trzymane przez gospodarza – nie zostaną zwolnione przez GC. */
+    /** Values held by the host: the GC will not free them. */
     std::vector<Value> roots;
-    /** Opcjonalnie: wywołanie przy znakowaniu (gospodarz oznacza swoje obiekty). */
+    /** Optional: called while marking (the host marks its own objects). */
     std::function<void(VM&)> markHost;
 
-    // ---- obiekty
+    // ---- objects
     ObjStr* str(std::string_view s);
     Value strv(std::string_view s) { return Value::obj(str(s)); }
     ObjList* list();
@@ -495,23 +494,23 @@ struct VM {
     void gc();
     size_t objectCount() const { return nobjects; }
 
-    // ---- pomocnicze (używane przez funkcje wbudowane i silnik)
+    // ---- helpers (used by the built-ins and the engine)
     std::string toStr(Value v, bool repr = false);
     bool truthy(Value v) const;
     bool equal(Value a, Value b);
     double numArg(Value v, const char* what);
     int64_t intArg(Value v, const char* what);
     [[noreturn]] void error(const std::string& m);
-    /** Błąd konkretnej klasy (TypeError, IndexError, KeyError, …) – do złapania przez except. */
+    /** An error of a given class (TypeError, IndexError, KeyError, …) that except can catch. */
     [[noreturn]] void fail(const char* kind, const std::string& m);
     [[noreturn]] void failKey(Value key, const std::string& m);    // KeyError with args == (key,) like Python
-    /** raise wartość: instancja/klasa błędu albo dowolna wartość (staje się Error). */
+    /** raise value: an error instance or class, or any value (becomes Error). */
     [[noreturn]] void throwValue(Value v);
-    /** Obiekt błędu klasy `kind` z komunikatem. */
+    /** Error object of class `kind` with a message. */
     Value makeError(const std::string& kind, const std::string& msg);
-    Value curExc;                                   // obsługiwany właśnie błąd (dla samego `raise`)
+    Value curExc;                                   // the error being handled (for a bare `raise`)
     std::unordered_map<std::string, ObjClass*> errClasses;
-    std::mt19937_64 rng{12345};                     // losowość osobna dla każdej VM (projektu)
+    std::mt19937_64 rng{12345};                     // every VM has its own random generator
     Value getAttr(Value obj, ObjStr* name);
     void setAttr(Value obj, ObjStr* name, Value v);
     Value getIndex(Value obj, Value idx);
@@ -540,9 +539,9 @@ struct VM {
     int64_t instructionsLeft = 0;
     int currentLine();
 
-    // ---- wnętrze
+    // ---- internals
     static constexpr size_t STACK_MAX = 1 << 16;
-    std::vector<Value> stack;     // stały rozmiar (wskaźniki upvalue wskazują na sloty)
+    std::vector<Value> stack;     // fixed size (upvalues point at slots)
     size_t sp = 0;
     /** Call-frame stack. A thin wrapper over std::vector so that push_back is always inlined in the call path. */
     struct FrameStack {
@@ -576,7 +575,7 @@ struct VM {
     [[noreturn]] void stackOverflow();
     VX_INLINE Value pop() { return stack[--sp]; }
     VX_INLINE Value& peek(size_t d = 0) { return stack[sp - 1 - d]; }
-    /** Limit pracy: liczony na skokach wstecz (pętle) i wywołaniach – nie na każdej instrukcji. */
+    /** Work limit: charged in blocks (every 64 instructions, calls, built-ins), not on each instruction. */
     void budget(int64_t cost) { if ((instructionsLeft -= cost) < 0) [[unlikely]] outOfBudget(); }
     [[noreturn]] void outOfBudget();
     [[noreturn]] void outOfMemory();
@@ -607,14 +606,14 @@ struct VM {
     bool isNotImpl(Value v) const { return v.isObj() && notImplemented.isObj() && v.o == notImplemented.o; }
     Value genThrow;                                 // exception thrown into a generator as it resumes
     std::vector<std::function<void()>> onDestroy;      // host/stdlib cleanup (closes sockets)     // sockets opened by this VM (only these may be used or closed)
-    /** Rejestruje moduł dostępny przez import (np. math, random, silnik). */
+    /** Registers a module for import (math, random, the engine). */
     ObjDict* module(const std::string& name);
     ObjUpval* openUpvals = nullptr;
-    // Internowanie napisów: własna tablica z otwartym adresowaniem (hash liczony raz, bez kopii tekstu)
+    // String interning: an open-addressing table (hash computed once, no copy of the text)
     std::vector<ObjStr*> itab;
     size_t icount = 0;
     void internInsert(ObjStr* s);
-    // Pula pamięci dla małych obiektów (klasy rozmiaru co 16 B do 256 B)
+    // Memory pool for small objects (size classes in 16-byte steps up to 256 bytes)
     static constexpr size_t POOL_GRAN = 16, POOL_MAX = 256;
     struct FreeNode { FreeNode* next; };
     FreeNode* freeLists[POOL_MAX / POOL_GRAN + 1] = {};
@@ -627,12 +626,12 @@ struct VM {
     size_t nobjects = 0;
     size_t nextGc = 50000;
     bool gcPending = false;
-    int nativeDepth = 0;     // GC tylko poza funkcjami wbudowanymi (ich obiekty tymczasowe nie są na stosie)
+    int nativeDepth = 0;     // the GC runs only outside built-ins (their temporaries are not on the stack)
     struct NativeScope { VM& vm; explicit NativeScope(VM& v) : vm(v) { vm.nativeDepth++; } ~NativeScope() { vm.nativeDepth--; } };
     void safePoint() { if (gcPending && nativeDepth == 0) gc(); }
     ObjStr* s_init; ObjStr* s_str; ObjStr* s_len;
     std::unordered_map<const char*, ObjStr*> nameCache;
-    int dataDepth = 0;      // głębokość rekurencji toStr/equal/compare
+    int dataDepth = 0;      // recursion depth of toStr/equal/compare
 
     void execute(size_t stopDepth);
     void callAt(size_t callee, int argc, const KwArgs* kw, bool selfInSlot);
@@ -668,7 +667,7 @@ template <class T, class... A> T* VM::alloc(A&&... a) {
     return o;
 }
 
-/** Kompilacja źródła do funkcji modułu (używane przez VM::run). */
+/** Compiles source to a module function (used by VM::run). */
 ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
 
 std::string fmtNum(double d);

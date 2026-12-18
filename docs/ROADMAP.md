@@ -33,6 +33,51 @@ The two are separated by **capability profiles**, not by separate interpreters:
 
 The profile is chosen by the host (engine, `vx` CLI or server) and can never be raised from inside a script.
 
+## 1b. What is left (December 18, 2026)
+
+The order set by the owner: everything Python has first, then speed, then an advanced VM, then PyPI. Every item needs
+tests compared with CPython, clean sanitizers and a benchmark before and after. The sandbox is never weakened.
+
+**A. Language**
+- [ ] `async` / `await`, async generators, a task scheduler (`asyncio`-style)
+- [ ] Subclassing built-in types: `class X(dict)`, `list`, `str`, `int`, `tuple`
+- [ ] `__new__` in metaclasses, `__getattribute__`, enforced `__slots__`
+- [ ] `__context__` of exceptions, `except*`, stack traces with every frame
+- [ ] Live `obj.__dict__`, live dict views (`keys`, `items`, `values`)
+- [ ] `bytearray`, `memoryview`, `complex`; `with (a as x, b as y):`; hex literals above 13 digits
+
+**B. Standard library**
+- [ ] `pathlib`, `logging`, `argparse`, `decimal`, `fractions`
+- [ ] `os.path`, `subprocess` (trusted profile only), `threading`, `queue`
+- [ ] `zlib`, `gzip`, `zipfile`, `sqlite3`, `uuid`, `secrets`, `pprint`, `cmath`
+- [ ] `tzinfo` in `datetime`, lookbehind in `re`, `https` (TLS)
+
+**C. Speed: faster than CPython on every benchmark line**
+- [ ] Creating strings (about 3x slower today; suspects: interning of every short string, GC growth)
+- [ ] Creating instances and dicts (about 2x slower)
+- [ ] Function calls, operators on user classes
+- [ ] O(1) string indexing, `deque.popleft` in O(1)
+- [ ] The owner's `bench_full.vx` in the repository, run in CI
+
+**D. Advanced VM** (details in 4.8)
+- [ ] Hidden classes and attribute inline caches
+- [ ] Quickening (type-specialised opcodes)
+- [ ] 8-byte values (NaN-boxing experiment)
+- [ ] Generational GC
+- [ ] Baseline JIT for x64 and ARM64 with an interpreter fallback
+
+**E. PyPI and VXPM** (details in 4.4–4.6)
+- [ ] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache
+- [ ] Pure-Python packages compiled to VX bytecode, checked with each package's own tests
+- [ ] Native C ABI for extensions
+- [ ] Optional CPython bridge for packages such as numpy
+
+**F. English everywhere**
+- [x] Language core, `vx` program, samples, tests, language documentation
+- [ ] Engine: script-facing errors, comments, visual-scripting block names (`src/engine`, `src/app`, `src/core`, `src/render`, `src/audio`)
+- [ ] Desktop editor interface (`platform/desktop`), Android layer, build tools
+- [ ] `docs/VXENGINE.md`, demo games, names and comments of the studio templates (together with VirtualExchange, which loads them by name)
+
 ## 2. What exists today (December 2026)
 
 All code is in `engine/src/vx/`.
@@ -47,7 +92,8 @@ All code is in `engine/src/vx/`.
 | Game API (VXScript) | `engine/src/engine/engine.cpp` | `spawn`, `Behaviour`, camera, lights, physics, audio, 2D, tweens, timers. |
 | CLI | `engine/tools/vx_cli.cpp` | `vx` REPL, `vx file.vx`, `vx --check`. |
 | Tests | `engine/tests/vx_tests.cpp` | Language, regression and sandbox tests. CI also runs them under ASan + UBSan. |
-| Benchmarks | `docs/VX_JEZYK.md` | Release build, warm-up plus 9 runs, median and spread, outputs compared with CPython. |
+| Comparison with CPython | `tests/compat/`, `tests/compat.py` | The same programs run in both; outputs must be equal. |
+| Benchmarks | `docs/HANDOFF.md` | Release build, warm-up plus 9 runs, median and spread, outputs compared with CPython. |
 
 Platforms:
 - **Windows x64:** `vx.exe` and `vxengine.exe` are built by `build_pc.bat` and in CI.
@@ -57,7 +103,7 @@ Platforms:
 
 ### Known debts (fix before new features)
 
-1. **English:** **done for the VX core and the `vx` CLI.** All messages of the lexer, parser, compiler, VM, builtins and CLI are now English, type names follow Python (`int`, `float`, `str`, `list`, …), and the errors read `Line N: …`. Still Polish: VXScript game-API messages in `engine.cpp`, editor UI texts, code comments and the old docs (`docs/VX_JEZYK.md`, `docs/VX_vs_PYTHON.md`).
+1. **English:** **done for the VX core and the `vx` CLI.** All messages of the lexer, parser, compiler, VM, builtins and CLI are now English, type names follow Python (`int`, `float`, `str`, `list`, …), and the errors read `Line N: …`. What is still Polish is listed in 1b, part F.
 2. **Numbers:** **int/float distinction done**, like Python:
    - every number carries a float flag (free: it uses padding, so a value is still 16 bytes);
    - `26` vs `26.0`, `/` always gives a float, `//`, `%` and `**` follow Python, `isinstance(x, int)`, `float()`, and `math.floor` returns an int;
@@ -254,7 +300,7 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | Instances with `__hash__`/`__eq__` as dict keys and set items | done (hashes cached while a table is rebuilt; a `__eq__` that changes the dict raises RuntimeError) |
 | `complex`, `cmath`, `zlib`, `sqlite`, threading, lookbehind in `re`, `tzinfo` | todo (stage 3 continued) |
 | Quickening (adaptive specialisation), hidden classes, generational GC | todo (4.8) |
-| Old Polish docs (`docs/VX_JEZYK.md`, `docs/VX_vs_PYTHON.md`) contradict this roadmap | this file is the source of truth; old docs to be rewritten in English |
+| Old Polish language docs | removed; replaced by `docs/VX_AND_PYTHON.md` |
 
 ## 4.8 VM performance path (JVM-class, own design)
 

@@ -1,0 +1,16 @@
+# A small speed test. Compare: vx speed.vx and python speed.vx (the same file runs in both)
+import time
+def sum_of_remainders(n):
+    t = 0
+    for i in range(n):
+        t += i * 2 % 7
+    return t
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+start = time.perf_counter()
+total = sum_of_remainders(3000000)
+middle = time.perf_counter()
+f = fib(25)
+end = time.perf_counter()
+print("loop 3M:", total, f"{(middle - start) * 1000:.0f} ms")
+print("fib(25):", f, f"{(end - middle) * 1000:.0f} ms")

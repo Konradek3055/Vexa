@@ -1,0 +1,24 @@
+# A first VX program. Run: vx hello.vx
+name = input("What is your name? ")
+print(f"Hello, {name}! This is VX.")
+
+# Lists, dicts, sets
+numbers = [5, 3, 8, 1]
+print("sorted:", sorted(numbers), "sum:", sum(numbers))
+grades = {"Alice": 5, "Bob": 4}
+for who, grade in grades.items():
+    print(who, "→", grade)
+print("unique letters:", sorted(set("abracadabra")))
+
+# A native 3D vector is part of VX (in Python you write a class or install a library)
+position = Vec3(0, 0, 0)
+velocity = Vec3(1, 2, 0.5)
+for step in range(10):
+    position += velocity * 0.1
+print("position after 1 s:", position, "distance:", round(position.length(), 2))
+
+# Events are built in too
+@on("points")
+def show(count):
+    print("points scored:", count)
+send("points", 10)

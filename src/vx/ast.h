@@ -1,4 +1,4 @@
-// Drzewo składni VX (z niego powstaje kod bajtowy; skrypty wizualne też budują to drzewo).
+// Syntax tree of VX (compiled to bytecode; visual scripts build the same tree).
 #pragma once
 
 #include <memory>
@@ -29,18 +29,18 @@ struct Expr {
     int line;
     double num = 0;
     bool isFloat = false;
-    std::string s;                  // napis, nazwa, operator, nazwa atrybutu
-    std::vector<EP> items;          // elementy, argumenty, wartości słownika (klucze w items2)
+    std::string s;                  // string, name, operator, attribute name
+    std::vector<EP> items;          // elements, arguments, dict values (keys in items2)
     std::vector<EP> items2;
-    std::vector<std::string> ops;   // porównania łańcuchowe; nazwy argumentów nazwanych
-    std::vector<std::string> fmts;  // f-string: formaty części (dla części tekstowych pusty i items[i]==null)
-    std::vector<std::string> texts; // f-string: tekst przed częścią
-    EP a, b, c;                     // operandy / obiekt / indeks / warunek
+    std::vector<std::string> ops;   // chained comparisons; names of keyword arguments
+    std::vector<std::string> fmts;  // f-string: format of each part
+    std::vector<std::string> texts; // f-string: text before each part
+    EP a, b, c;                     // operands / object / index / condition
     std::vector<Param> params;      // lambda
     std::vector<CompFor> fors;      // comprehension: element in a (key in b for a dict)
     std::vector<EP> specs;          // f-string: format computed at run time (f"{x:{width}}"), or null
     std::string convs;              // f-string: conversion of each part ('r', 's', 'a' or 0)
-    EP starArgs, starKw;            // wywołanie f(*lista, **słownik); wycinek: krok w starArgs
+    EP starArgs, starKw;            // call f(*items, **d); slice: step in starArgs
     Expr(EK kind, int l) : k(kind), line(l) {}
 };
 
@@ -49,18 +49,18 @@ enum class SK { Expr, Assign, Aug, If, While, For, Def, Class, Return, Break, Co
 struct Stmt {
     SK k;
     int line;
-    EP e, v;                                 // wyrażenie / cel / wartość
-    std::vector<EP> targets;                 // przypisanie łańcuchowe a = b = 1
+    EP e, v;                                 // expression / target / value
+    std::vector<EP> targets;                 // chained assignment a = b = 1
     std::string op, name, alias;
     std::vector<std::string> names;
-    std::vector<std::pair<EP, Block>> conds; // if/elif; try: klauzule except (typ albo null, blok), nazwy w names
-    Block body, orelse, fin;                 // fin: blok finally
-    std::vector<EP> decos;                   // dekoratory @…
+    std::vector<std::pair<EP, Block>> conds; // if/elif; try: except clauses (type or null, block), names in `names`
+    Block body, orelse, fin;                 // fin: the finally block
+    std::vector<EP> decos;                   // decorators @…
     std::vector<Param> params;
     Stmt(SK kind, int l) : k(kind), line(l) {}
 };
 
-/** Parser języka VX. */
+/** Parses VX source. */
 Block parseVx(const std::string& src);
 
 }  // namespace vx

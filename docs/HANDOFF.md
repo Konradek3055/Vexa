@@ -111,7 +111,7 @@ Done and verified identical to CPython on test scripts:
   Next speed targets, in order: dict-literal objects, calls/fib, Vec3/physics (instance creation, attribute inline
   caches). On the owner's PC (MSVC, Python 3.11) VX already wins arith and Vec3 microbenchmarks.
 
-Next, in this order unless the owner says otherwise:
+Next: the checklist in `docs/ROADMAP.md`, section 1b (features first, then speed, VM, PyPI). Notes on the items:
 
 0. Speed: beat CPython on every line of `bench_full.vx` (see the table above), without weakening the sandbox.
 1. Python compatibility, first package: **done** (star-unpacking, nested and lazy comprehensions, `raise … from`, full
@@ -132,8 +132,7 @@ Next, in this order unless the owner says otherwise:
    - a VX-native Python frontend;
    - an optional CPython bridge;
    - `https` (TLS).
-7. Remaining English cleanup: engine/VXScript messages, editor UI texts, the old Polish docs `docs/VX_JEZYK.md` and
-   `docs/VX_vs_PYTHON.md`.
+7. Remaining English cleanup: engine, editor and studio templates (ROADMAP 1b, part F).
 8. Rename to the final name (command, extensions, messages) when the owner decides.
 
 ## 4. Engine state and next steps

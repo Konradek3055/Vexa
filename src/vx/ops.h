@@ -1,4 +1,4 @@
-// Kody operacji VM. Słowo 32-bit: 8 bitów operacji + 24 bity argumentu. Skoki są bezwzględne.
+// VM opcodes. A 32-bit word: 8-bit opcode + 24-bit argument. Jumps are absolute.
 #pragma once
 #include <cstdint>
 
@@ -16,7 +16,7 @@ enum Op : uint8_t {
     OP_CLASS, OP_INHERIT, OP_METHOD, OP_GET_SUPER,
     OP_TRY_BEGIN, OP_TRY_END, OP_RAISE, OP_IMPORT, OP_IMPORT_STAR, OP_LIST_APPEND, OP_DICT_SET, OP_SET_SLICE,
     OP_BNOT, OP_EXC_MATCH, OP_CALL_EX, OP_BUILD_SET,
-    // instrukcje złożone (mniej skoków w pętli VM): arg = pola bitowe, patrz compiler.cpp
+    // superinstructions (fewer dispatches): arg = bit fields, see compiler.cpp
     OP_BIN_K, OP_CMP_K, OP_AUG_LOCAL, OP_FOR_LOCAL, OP_LOCAL_ATTR,
     OP_YIELD, OP_YIELD_FROM, OP_PICK, OP_REVERSE,
     OP_UNPACK_EX,       // a, *b, c = …: arg = names before the star | names after << 12
@@ -26,7 +26,7 @@ enum Op : uint8_t {
     OP_CLASS_END, OP_SET_OWNER, OP_DEL_ATTR,
 };
 
-// Operatory dla OP_BIN / OP_CMP
+// Operators of OP_BIN / OP_CMP
 enum BinOp : uint8_t { B_ADD, B_SUB, B_MUL, B_DIV, B_IDIV, B_MOD, B_POW, B_MATMUL, B_AND, B_OR, B_XOR, B_SHL, B_SHR };
 enum CmpOp : uint8_t { C_LT, C_GT, C_LE, C_GE, C_EQ, C_NE, C_IN, C_NOT_IN, C_IS, C_IS_NOT };
 

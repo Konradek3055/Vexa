@@ -1,4 +1,4 @@
-// Funkcje wbudowane VX (jak w Pythonie), metody napisów/list/słowników i moduły math, random, time.
+// Built-in functions, methods of str/list/dict/set and the modules math, random and time.
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -22,7 +22,7 @@ std::string formatSpec(VM& vm, Value v, const std::string& spec);
 std::string asciiRepr(const std::string& s);
 bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, const KwArgs* kw, Value& out);
 
-// Klasy błędów (except ValueError as e: e.message) i zdarzenia gry (on / send / off).
+// Error classes (except ValueError as e: e.message) and events (on / send / off).
 static const char* LANG_PRELUDE = R"VX(
 class object: pass
 class BaseException:
@@ -247,7 +247,7 @@ ValVec toVec(VM& vm, Value v) {
     while (vm.iterNext((ObjIter*)it.o, x)) {
         out.push_back(x);
         if (out.size() > vm.limits.maxCollection) vm.error("Too many items");
-        if ((out.size() & 63) == 0) vm.budget(16);      // praca funkcji wbudowanej też liczy się do limitu
+        if ((out.size() & 63) == 0) vm.budget(16);      // work done by a built-in counts towards the limit too
     }
     vm.roots.pop_back();
     return out;
@@ -919,7 +919,7 @@ void VM::builtins() {
     def("list", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? newList(vm, {}) : newList(vm, toVec(vm, a[0])); });
     def("tuple", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? newList(vm, {}, true) : newList(vm, toVec(vm, a[0]), true); });
     def("set", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        // Prawdziwy zbiór (tablica mieszająca, zachowuje kolejność dodawania)
+        // A real set (hash table that keeps insertion order)
         ObjDict* d = vm.dict(); d->isSet = true;
         vm.roots.push_back(Value::obj(d));
         if (argc > 0) for (auto& x : toVec(vm, a[0])) setAdd(vm, d, x);
@@ -1177,7 +1177,7 @@ void VM::builtins() {
         return Value::num(x + (y - x) * t);
     });
 
-    // ---- moduł math
+    // ---- module math
     ObjDict* math = module("math");
     auto mf = [this, math](const char* n, double (*f)(double)) {
         math->set(strv(n), Value::obj(alloc<ObjNative>(n, [f, n](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -1325,7 +1325,7 @@ void VM::builtins() {
     math->set(strv("inf"), Value::fnum(INFINITY));
     for (const char* n : {"sqrt", "sin", "cos", "tan", "atan2", "floor", "ceil", "pi", "hypot"}) setGlobal(n, *math->find(strv(n)));
 
-    // ---- moduł random
+    // ---- module random
     ObjDict* rnd = module("random");
     auto rf = [this, rnd](const char* n, NativeFn f) { rnd->set(strv(n), Value::obj(alloc<ObjNative>(n, std::move(f)))); };
     rf("random", [](VM& vm, int, Value*, const KwArgs*) { return Value::fnum(std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
@@ -1394,7 +1394,7 @@ void VM::builtins() {
     });
     for (const char* n : {"random", "randint", "uniform", "choice"}) setGlobal(n, *rnd->find(strv(n)));
 
-    // ---- moduł time (czas gry ustawia silnik przez globalną __time)
+    // ---- module time (the engine sets the game time in the global __time)
     ObjDict* tm = module("time");
     tm->set(strv("time"), Value::obj(alloc<ObjNative>("time", [](VM& vm, int, Value*, const KwArgs*) { Value v = vm.global("__time"); return Value::fnum(v.isNum() ? v.n : 0.0); })));
     tm->set(strv("perf_counter"), *tm->find(strv("time")));
@@ -1490,7 +1490,7 @@ void VM::builtins() {
         vm.stopIteration(a[0].isObj() && a[0].o->type == OT::Gen ? x : Value::nil());
     });
 
-    // ---- Vec3: natywny wektor (Vec3(), Vec3(x, y, z), Vec3((x, y, z)), Vec3(inny))
+    // ---- Vec3: native vector (Vec3(), Vec3(x, y, z), Vec3((x, y, z)), Vec3(other))
     def("Vec3", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         double c[3] = {0, 0, 0};
         if (argc == 1 && a[0].isObj() && a[0].o->type == OT::Vec) { auto* w = (ObjVec*)a[0].o; return vm.vec(w->x, w->y, w->z); }
@@ -1511,7 +1511,7 @@ void VM::builtins() {
 
     installJson();
 
-    // ---- część języka napisana w VX: klasy błędów i zdarzenia
+    // ---- the part of the language written in VX: error classes and events
     run(LANG_PRELUDE, "vx");
     objectClass = (ObjClass*)global("object").o;
     installObject();

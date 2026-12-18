@@ -28,9 +28,9 @@ jobs:
       - name: vx CLI examples
         run: |
           g++ -std=c++20 -O2 -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx
-          echo Vexa | ./vx assets/vx/jezyk/witaj.vx
-          ./vx assets/vx/jezyk/szybkosc.vx
-          ./vx --check assets/vx/jezyk/zgadywanka.vx
+          echo Vexa | ./vx assets/vx/language/hello.vx
+          ./vx assets/vx/language/speed.vx
+          ./vx --check assets/vx/language/guess.vx
       - name: Compare with CPython
         run: python3 tests/compat.py ./vx
 
@@ -75,12 +75,12 @@ jobs:
       - name: Linux x64
         run: |
           g++ -std=c++20 -O2 -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx-linux-x64
-          ./vx-linux-x64 assets/vx/jezyk/szybkosc.vx
+          ./vx-linux-x64 assets/vx/language/speed.vx
       - name: Linux ARM64 (cross-compiled, run under QEMU)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq g++-aarch64-linux-gnu qemu-user > /dev/null
           aarch64-linux-gnu-g++ -std=c++20 -O2 -static -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx-linux-arm64
-          echo Vexa | qemu-aarch64 ./vx-linux-arm64 assets/vx/jezyk/witaj.vx
+          echo Vexa | qemu-aarch64 ./vx-linux-arm64 assets/vx/language/hello.vx
       - name: Android ARM64 (NDK)
         run: |
           cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24 -DCMAKE_BUILD_TYPE=Release

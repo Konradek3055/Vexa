@@ -1,4 +1,4 @@
-// Lekser i parser składni VX (Python).
+// Lexer and parser of VX.
 #include <cctype>
 #include <set>
 
@@ -103,7 +103,7 @@ private:
             out.push_back({TT::Num, "0b", line, (double)std::stoll(oct, nullptr, 8)});
             return;
         }
-        if (src[i] == '0' && i + 1 < src.size() && (src[i + 1] == 'b' || src[i + 1] == 'B')) {     // 0b1010 – flagi bitowe
+        if (src[i] == '0' && i + 1 < src.size() && (src[i + 1] == 'b' || src[i + 1] == 'B')) {     // 0b1010
             i += 2;
             std::string bits;
             while (i < src.size() && (src[i] == '0' || src[i] == '1' || src[i] == '_')) { if (src[i] != '_') bits += src[i]; i++; }
@@ -232,7 +232,7 @@ public:
         return out;
     }
 
-    // Ograniczenie zagnieżdżenia: parser i kompilator są rekurencyjne – bez limitu bardzo głęboki kod przepełniłby stos C++
+    // Nesting limit: the parser and the compiler are recursive, so very deep code would overflow the C++ stack
     int nest = 0;
     struct Nest {
         Parser& p;
@@ -333,7 +333,7 @@ private:
         }
         if (t.t == TT::Name && t.s == "with") { withStmt(out); return; }
         if (t.t == TT::Name && t.s == "match" && isMatchStmt()) { matchStmt(out); return; }
-        if (t.t == TT::Op && t.s == "@") {      // dekoratory: @nazwa / @wyrażenie(...) przed def albo class
+        if (t.t == TT::Op && t.s == "@") {      // decorators: @name / @expression(...) before def or class
             std::vector<EP> decos;
             while (accept("@")) {
                 decos.push_back(expr());
@@ -1288,7 +1288,7 @@ private:
             }
             sb += c; i++;
         }
-        e->texts.push_back(sb);    // tekst końcowy (texts ma o 1 element więcej niż items)
+        e->texts.push_back(sb);    // closing text (texts has one element more than items)
         return e;
     }
 };

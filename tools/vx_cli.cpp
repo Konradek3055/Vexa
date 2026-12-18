@@ -1,12 +1,12 @@
-// vx – samodzielny interpreter języka VX (bez silnika gier).
+// vx – the stand-alone interpreter of the VX language (without the game engine).
 //
-//   vx                     konsola interaktywna (REPL)
-//   vx program.vx [arg…]   uruchamia program; argumenty w liście `args`
-//   vx --check program.vx  sprawdza składnię bez uruchamiania
+//   vx                     interactive console (REPL)
+//   vx program.vx [arg…]   runs a program; its arguments are in the list `args` and in sys.argv
+//   vx --check program.vx  checks the syntax without running
 //   vx --version
 //
-// To ten sam język i ta sama VM co w VX Engine, z tymi samymi zabezpieczeniami (brak dostępu do plików, sieci i systemu).
-// Limity są większe niż w grze (program w konsoli może liczyć dłużej), ale nadal obowiązują.
+// The same language and VM as in VX Engine, in the `standard` profile: files, system and network modules are available.
+// Limits are larger than in games (a console program may compute for longer) but still apply.
 #include <chrono>
 #include <cstdlib>
 #include <csignal>
@@ -26,7 +26,7 @@
 
 using namespace vx;
 
-static const char* VERSION = "VX 1.0 (C++20, VM kodu bajtowego)";
+static const char* VERSION = "VX 1.0 (C++20, bytecode VM)";
 
 static void setupConsole() {
 #ifdef _WIN32
@@ -64,14 +64,14 @@ static void setupImports(VM& vm, const std::string& baseDir) {
 }
 
 static void configure(VM& vm, const std::vector<std::string>& args) {
-    vm.limits.instructionsPerRun = 50'000'000'000LL;   // ok. kilka minut liczenia na jedno uruchomienie
+    vm.limits.instructionsPerRun = 50'000'000'000LL;   // a few minutes of computing per run
     vm.limits.maxDepth = 1000;
     vm.limits.maxObjects = 50'000'000;
     vm.limits.maxCollection = 50'000'000;
     vm.limits.maxString = 256u << 20;
     vm.limits.maxPoolBytes = (size_t)4 << 30;
     vm.print = [](const std::string& s) { fwrite(s.data(), 1, s.size(), stdout); fputc('\n', stdout); fflush(stdout); };
-    // print z end= i sep=
+    // print with end= and sep=
     vm.defineNative("print", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         std::string sep = " ", end = "\n";
         if (kw) for (auto& [k, v] : *kw) {
@@ -98,7 +98,7 @@ static void configure(VM& vm, const std::vector<std::string>& args) {
         fflush(stdout);
         std::exit(argc > 0 ? (int)vm.intArg(a[0], "exit") : 0);
     });
-    // czas: w grze to czas gry (ustawia silnik), w konsoli – prawdziwy zegar
+    // time: the game clock in games (set by the engine), the real clock here
     ObjDict* tm = vm.module("time");
     static const auto t0 = std::chrono::steady_clock::now();
     tm->set(vm.strv("perf_counter"), Value::obj(vm.alloc<ObjNative>("perf_counter", [](VM&, int, Value*, const KwArgs*) {
@@ -149,7 +149,7 @@ static int repl() {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.find_first_not_of(" \t") == std::string::npos) continue;
         std::string code = line;
-        // blok wieloliniowy: linia kończy się ':' albo są otwarte nawiasy
+        // a block continues when the line ends with ':' or brackets are open
         auto needsMore = [](const std::string& c) {
             std::string t = c;
             while (!t.empty() && (t.back() == ' ' || t.back() == '\t')) t.pop_back();
@@ -169,11 +169,11 @@ static int repl() {
             }
         }
         try {
-            // samo wyrażenie → wypisz wynik (jak w konsoli Pythona)
-            std::string probe = "__wynik_repl = (" + code + ")\n";
+            // a bare expression → print its value
+            std::string probe = "__repl_value = (" + code + ")\n";
             if (code.find('\n') == std::string::npos && VM::check(probe).empty()) {
-                vm.run(probe + "if __wynik_repl is not None: print(repr(__wynik_repl))", "konsola");
-            } else vm.run(code, "konsola");
+                vm.run(probe + "if __repl_value is not None: print(repr(__repl_value))", "console");
+            } else vm.run(code, "console");
         } catch (VxError& e) {
             printf("Error: %s\n", e.full().c_str());
         } catch (std::exception& e) {

@@ -1,0 +1,20 @@
+# Guess the number. Run: vx guess.vx
+import random
+random.seed(int(input("Type any number (random seed): ") or "7"))
+target = random.randint(1, 100)
+tries = 0
+while True:
+    text = input("Guess a number from 1 to 100: ")
+    try:
+        x = int(text)
+    except ValueError:
+        print("That is not a number.")
+        continue
+    tries += 1
+    if x < target:
+        print("Too low")
+    elif x > target:
+        print("Too high")
+    else:
+        print(f"Well done! You needed {tries} tries.")
+        break
