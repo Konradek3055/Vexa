@@ -2,16 +2,41 @@
 
 Vexa is the home of the **VX language** and **VX Engine**:
 
-- **VX** – a fast, Python-like programming language with its own compiler and VM (C++20), a sandbox for games,
-  generators, `match`, big integers, `re`, `datetime`, `collections`, `hashlib` and more. Runs as a standalone
-  program (`vx.exe`) on Windows, Linux (x64/ARM64) and Android ARM64.
-- **VX Engine** – a 2D/3D game engine on top of VX: PBR renderer (OpenGL 3.3 / OpenGL ES 3), physics, particles,
-  glTF models, audio, visual scripting (graphs/blocks), an editor for PC and Android, and a JSON API for AI tools.
+- **VX** – a fast, general-purpose, Python-like programming language with its own compiler and C++20 bytecode VM.
+  It is designed for standalone applications, command-line tools, automation, data processing and other software.
+  It supports generators, `match`, big integers, `re`, `datetime`, `collections`, `hashlib` and more.
+  Runs independently as `vx` / `vx.exe` on Windows, Linux (x64/ARM64) and Android ARM64.
+- **VXScript** – the game scripting layer built on the same VM core and engine APIs. It does not replace or limit
+  the general-purpose VX language.
+- **VX Engine** – a separate 2D/3D game engine using VXScript: PBR renderer, physics, particles, glTF models,
+  audio, visual scripting, PC/Android editor and JSON API for AI tools.
 
 The engine powers the game studio in [VirtualExchange](https://github.com/Konradek3055/VirtualExchange)
 (games and films made from a description by the studio AI, templates in `assets/vx/szablony`).
 
 > The language will get its final name later; commands and file extensions are still `vx` / `.vx`.
+
+## Execution profiles
+
+VX uses host-selected execution profiles. They control which capabilities a program receives;
+they do not define separate languages or separate virtual machines.
+
+| Profile | Purpose | Current status |
+|---|---|---|
+| `sandbox` | Restricted execution for game scripts and AI-generated content. Filesystem, network and OS access are disabled by default; execution and memory budgets apply. | Used by the engine host. |
+| `standard` | Standalone applications with filesystem, OS, socket and HTTP modules, plus larger resource limits. | Default profile of the standalone `vx` CLI. |
+| `trusted` | Intended for explicitly trusted code and future native integrations. | Planned; not yet available as a complete profile. |
+
+### Selecting a profile
+
+- `vx program.vx` runs in `standard` automatically.
+- Running `vx` without a file starts the REPL in `standard`.
+- VX Engine creates a restricted `sandbox` VM for its game scripts.
+- There is currently no public `--profile` command-line switch.
+- `trusted` cannot currently be selected.
+
+Profile selection is controlled by the host application. A VX program cannot grant itself
+additional permissions by changing its source code.
 
 ## Build on Windows
 
