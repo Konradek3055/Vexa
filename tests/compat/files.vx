@@ -1,0 +1,35 @@
+import json
+with open("a.txt", "w") as f:
+    print(f.write("zażółć\nline 2\n"), f.closed)
+    f.writelines(["x\n", "y"])
+print(f.closed)
+with open("a.txt", encoding="utf-8") as f:
+    print(f.readline(), [l.strip() for l in f])
+with open("a.txt", "a") as f:
+    f.write("!")
+print(open("a.txt").read().count("\n"), open("a.txt", "rb").read()[:4], open("a.txt").read()[-2:])
+with open("d.json", "w") as f:
+    json.dump({"k": [1, 2]}, f)
+with open("d.json") as f:
+    print(json.load(f))
+for args in [("missing.txt",), ("a.txt", "x"), ("a.txt", "q")]:
+    try:
+        open(*args)
+    except (FileNotFoundError, FileExistsError, ValueError) as e:
+        print(type(e).__name__)
+with open("b.bin", "wb") as f:
+    f.write(bytes([0, 255, 10]))
+with open("b.bin", "rb") as f:
+    print(f.read(1), f.tell(), f.read(), f.read())
+with open("a.txt", "r+") as f:
+    f.seek(0)
+    f.write("Z")
+print(open("a.txt").readlines()[0])
+try:
+    f.read()
+except ValueError as e:
+    print(e)
+left = open("left.txt", "w")
+left.write("open at exit")
+left.flush()
+print(open("left.txt").read())

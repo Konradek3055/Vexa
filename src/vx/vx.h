@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <new>
 #include <unordered_map>
 #include <vector>
@@ -77,7 +78,12 @@ struct ObjStr : Obj {
 };
 constexpr size_t INTERN_MAX = 256;
 
+/** Hash of a dict key / set item. Instances with __hash__ run VX code; lists, dicts and sets raise TypeError. */
 struct ValueHash { size_t operator()(const Value& v) const; };
+/** Same, but an instance's hash computed by the last ValueHash is reused: no VX code runs while a table is rebuilt. */
+size_t cachedHash(const Value& v);
+/** Keys whose hashing or comparison may need more than a look at the value itself. */
+inline bool complexKey(const Value& v);
 struct ValueEq { bool operator()(const Value& a, const Value& b) const; };
 
 using ValVec = std::vector<Value>;     // tablica wartości (listy, słowniki); zwykły alokator – własna pula nie dała stałego zysku
@@ -94,6 +100,8 @@ struct ObjDict : Obj {
     static constexpr size_t SMALL = 8;
     ValVec keys, vals;
     bool isSet = false;     // zbiór: te same struktury, wartości nieużywane
+    bool frozen = false;    // frozenset, or a read-only view (obj.__dict__)
+    uint32_t ver = 0;       // changes with every structural change: detects a __hash__/__eq__ that modifies this table
     // Open-addressing index over keys (0 = empty, otherwise position + 1); empty while the dict is small.
     // One allocation for the whole table instead of one node per key (std::unordered_map).
     std::vector<uint32_t> index;
@@ -107,25 +115,37 @@ struct ObjDict : Obj {
                 return SIZE_MAX;
             }
             if (k.t == VT::Num) {
-                for (size_t i = 0; i < n; i++) if (keys[i].t == VT::Num && keys[i].n == k.n) return i;
+                for (size_t i = 0; i < n; i++) if ((keys[i].t == VT::Num && keys[i].n == k.n) || (keys[i].t == VT::Bool && (keys[i].b ? 1.0 : 0.0) == k.n)) return i;
                 return SIZE_MAX;
             }
+            const uint32_t v0 = ver;
+            if (complexKey(k)) { (void)ValueHash()(k); checkVer(v0); }      // unhashable → TypeError; refreshes the cached hash
             ValueEq eq;
-            for (size_t i = 0; i < n; i++) if (eq(keys[i], k)) return i;
+            for (size_t i = 0; i < n; i++) {
+                const Value key = keys[i];
+                if (eq(key, k)) { checkVer(v0); return i; }
+                checkVer(v0);
+            }
             return SIZE_MAX;
         }
+        const uint32_t v0 = ver;
+        const size_t hv = mix(ValueHash()(k));
+        checkVer(v0);
         ValueEq eq;
         size_t mask = index.size() - 1;
-        for (size_t h = mix(ValueHash()(k)) & mask;; h = (h + 1) & mask) {
+        for (size_t h = hv & mask;; h = (h + 1) & mask) {
             uint32_t e = index[h];
             if (!e) return SIZE_MAX;
-            if (eq(keys[e - 1], k)) return e - 1;
+            const Value key = keys[e - 1];
+            if (eq(key, k)) { checkVer(v0); return e - 1; }
+            checkVer(v0);
         }
     }
     Value* find(const Value& k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vals[i]; }
     void set(const Value& k, const Value& v) {
         size_t i = slot(k);
         if (i != SIZE_MAX) { vals[i] = v; return; }
+        ver++;
         keys.push_back(k); vals.push_back(v);
         if (!index.empty()) { if (keys.size() * 2 > index.size()) reindex(index.size() * 2); else insertIndex(keys.size() - 1); }
         else if (keys.size() > SMALL) reindex(32);
@@ -133,15 +153,18 @@ struct ObjDict : Obj {
     bool erase(const Value& k) {
         size_t i = slot(k);
         if (i == SIZE_MAX) return false;
+        ver++;
         keys.erase(keys.begin() + i); vals.erase(vals.begin() + i);
         if (!index.empty()) reindex(index.size());       // positions after i moved
         return true;
     }
-    void clear() { keys.clear(); vals.clear(); index.clear(); }
+    void clear() { ver++; keys.clear(); vals.clear(); index.clear(); }
 private:
+    void checkVer(uint32_t v0) const { if (ver != v0) [[unlikely]] changedDuringLookup(); }
+    [[noreturn]] static void changedDuringLookup();
     void insertIndex(size_t i) {
         size_t mask = index.size() - 1;
-        size_t h = mix(ValueHash()(keys[i])) & mask;
+        size_t h = mix(cachedHash(keys[i])) & mask;
         while (index[h]) h = (h + 1) & mask;
         index[h] = (uint32_t)(i + 1);
     }
@@ -157,7 +180,8 @@ struct UpvalDesc { bool local; uint16_t index; };
 struct ObjFunc : Obj {
     std::string name;
     int nparams = 0;            // łącznie z domyślnymi
-    int ndefaults = 0;
+    std::vector<int16_t> defIdx;    // parameter → position in the closure's defaults, -1 = required
+    int fastArgc = -1;              // positional arguments that need no further processing (-1: never)
     int nlocals = 0;
     std::vector<ObjStr*> paramNames;
     std::vector<uint32_t> code;
@@ -169,6 +193,7 @@ struct ObjFunc : Obj {
     bool isGenerator = false;   // contains yield: calling it returns a generator
     int npos = 0;               // parametry pozycyjne przed *args
     ObjDict* globals = nullptr; // module globals (nullptr = the VM's root globals)
+    ObjStr* doc = nullptr;
     int varargs = -1, varkw = -1;   // sloty *args / **kwargs (−1: brak)
     ObjFunc() : Obj(OT::Func) {}
 };
@@ -187,6 +212,7 @@ struct ObjClosure : Obj {
     std::vector<ObjUpval*> up;
     std::vector<Value> defaults;
     ObjClass* owner = nullptr;      // klasa metody (dla super())
+    ObjDict* attrs = nullptr;       // fn.name = value (created on first use)
     explicit ObjClosure(ObjFunc* f) : Obj(OT::Closure), fn(f) {}
 };
 
@@ -197,6 +223,7 @@ struct ObjNative : Obj {
     std::string name;
     NativeFn fn;
     Value self;                       // dla metod typów wbudowanych
+    bool isType = false;              // int, str, list…: a type object (isinstance, type(x) is int)
     ObjNative(std::string n, NativeFn f) : Obj(OT::Native), name(std::move(n)), fn(std::move(f)) {}
 };
 
@@ -207,7 +234,14 @@ struct ObjClass : Obj {
     std::vector<ObjClass*> mro;                   // C3 linearisation: this class first (empty = only this class)
     std::unordered_map<ObjStr*, Value> methods;   // methods and class attributes
     uint32_t fieldHint = 0;                       // most fields an instance had: new instances reserve this many
-    bool hasProp = false;                         // a property was stored here (setattr must check descriptors)
+    bool hasProp = false;                         // a property, data descriptor or __setattr__ was stored here (slow setattr)
+    enum : uint8_t { F_NEW = 1, F_EXC = 2, F_META = 4, F_ISMETA = 8 };
+    uint8_t flags = 0;                            // F_NEW: __new__, F_EXC: exception, F_META: has a metaclass, F_ISMETA: is one
+    ObjClass* meta = nullptr;                     // metaclass: its methods work on the class itself
+    ObjStr* module = nullptr;                     // __module__ (null = built in)
+    std::vector<ObjStr*> order;                   // definition order of `methods`
+    VM* vm = nullptr;                             // for hashing and comparing instances used as dict keys
+    void define(ObjStr* k, Value v) { if (methods.find(k) == methods.end()) order.push_back(k); methods[k] = v; }
     bool anyProp() const {
         if (mro.empty()) return hasProp;
         for (ObjClass* c : mro) if (c->hasProp) return true;
@@ -247,6 +281,12 @@ double bigToDouble(Value v);
 bool bigArith(VM& vm, int op, Value a, Value b, Value& out);
 int bigCompare(VM& vm, Value a, Value b);
 std::string bigToString(Value v);
+bool builtinHas(const std::string& type, const std::string& n);
+/** Digits of |v| in the given base (2, 8, 10 or 16); neg = sign. */
+std::string intDigits(VM& vm, Value v, int base, bool& neg);
+/** & | ^ << >> on integers of any size (two's complement, like Python). */
+Value bigBits(VM& vm, int op, Value a, Value b);
+int64_t bitLength(VM& vm, Value v, int64_t* ones = nullptr);
 size_t bigHash(Value v);
 bool parseBigInt(VM& vm, const std::string& s, Value& out);
 
@@ -297,6 +337,13 @@ public:
     }
     size_t count(ObjStr* k) { return find(k) != end() ? 1 : 0; }
     void reserve(size_t n) { items.reserve(n); }
+    bool erase(ObjStr* k) {
+        auto it = find(k);
+        if (it == items.end()) return false;
+        items.erase(it);
+        if (!table.empty()) rehash(table.size());       // positions after the removed field moved
+        return true;
+    }
     Value& operator[](ObjStr* k) {
         auto it = find(k);
         if (it != items.end()) return it->second;
@@ -324,6 +371,7 @@ struct ObjInst : Obj {
     FieldMap fields;
     /** Dane gospodarza (np. obiekt sceny silnika) – nie są dostępne ze skryptu. */
     void* host = nullptr;
+    size_t hcache = 0;      // last value of __hash__ (0 = none)
     explicit ObjInst(ObjClass* c) : Obj(OT::Inst), cls(c) {}
 };
 
@@ -391,6 +439,8 @@ struct ObjGen : Obj {
     uint32_t ip = 0;                    // offset into cl->fn->code
     std::vector<Handler> handlers;      // try-blocks of the frame (frame = 0, stack relative to base)
     bool running = false, done = false;
+    std::vector<std::pair<uint32_t, ObjUpval*>> ups;    // variables shared with closures, reattached on resume
+    Value retval;                       // value of `return` kept for an outer `yield from`
     bool inYieldFrom = false;           // suspended inside `yield from` (resumes the same instruction)
     explicit ObjGen(ObjClosure* c) : Obj(OT::Gen), cl(c) {}
 };
@@ -471,6 +521,21 @@ struct VM {
     int64_t length(Value v);
     Value callValue(Value fn, int argc, Value* args, const KwArgs* kw = nullptr);
     int compare(Value a, Value b);
+    bool richCompare(int op, Value a, Value b);     // < > <= >= for anything but two numbers
+    Value compareOp(int op, Value a, Value b);      // every comparison operator, including in / is
+    Value typeOf(Value v);                          // type(v)
+    std::unordered_map<std::string, ObjNative*> typeObjs;
+    ObjClass* objectClass = nullptr;
+    double lastHash = -1;                           // last result of hash(x) and the full key hash behind it, so that an
+    size_t lastKeyHash = 0;                         // object whose __hash__ is hash(x) matches x itself as a dict key
+    Value instantiate(ObjClass* c, int argc, Value* args, const KwArgs* kw);
+    void setAttrRaw(Value obj, ObjStr* name, Value v);
+    void delAttr(Value obj, ObjStr* name);
+    void finishClass(ObjClass* c, Value kwargs);
+    void installObject();
+    ObjClass* opClass(Value v) const;               // class whose dunder methods apply to v (instance or class with a metaclass)
+    [[noreturn]] void stopIteration(Value result);
+    bool isStopIteration(const VxError& e);
     const char* typeName(Value v);
     int64_t instructionsLeft = 0;
     int currentLine();
@@ -535,6 +600,7 @@ struct VM {
     /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */
     void installStandard(const std::vector<std::string>& args);
     std::vector<int64_t> openSockets;
+    void closeFiles();
     /** Runs a generator to its next yield. false = finished (StopIteration). */
     bool resumeGen(ObjGen* g, Value& out, Value send = Value::nil(), const Value* thr = nullptr);   // send()/throw()
     Value notImplemented;                           // the NotImplemented singleton (binary dunders return it to decline)
@@ -581,6 +647,10 @@ struct VM {
     bool contains(Value container, Value item);
 };
 
+inline bool complexKey(const Value& v) {
+    return v.t == VT::Obj && (v.o->type == OT::Inst || v.o->type == OT::List || v.o->type == OT::Dict);
+}
+
 template <class T, class... A> T* VM::alloc(A&&... a) {
     if (nobjects >= nextGc) gcPending = true;
     if (nobjects >= limits.maxObjects) [[unlikely]] outOfMemory();
@@ -591,6 +661,7 @@ template <class T, class... A> T* VM::alloc(A&&... a) {
     try { o = new (mem) T(std::forward<A>(a)...); } catch (...) { poolFree(mem, cls, cls ? 0 : sizeof(T)); throw; }
     o->pool = cls;
     if (!cls) o->bigSize = (uint32_t)sizeof(T);
+    if constexpr (std::is_same_v<T, ObjClass>) o->vm = this;
     o->next = objects;
     objects = o;
     nobjects++;

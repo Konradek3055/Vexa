@@ -12,12 +12,43 @@ namespace vx {
 
 // ====================================================================== wartości
 
-static size_t hashDepth(const Value& v, int depth);
-size_t ValueHash::operator()(const Value& v) const { return hashDepth(v, 0); }
-static size_t hashDepth(const Value& v, int depth) {
+[[noreturn]] void ObjDict::changedDuringLookup() { throw VxError("dictionary changed during key comparison", 0, "RuntimeError"); }
+
+/** Hash of an instance used as a dict key / set item, like Python: the first class in the MRO that defines __hash__ or
+ *  __eq__ decides. __eq__ without __hash__ makes the instance unhashable; neither → identity. */
+static size_t instHash(ObjInst* in, bool cached) {
+    if (cached && in->hcache) return in->hcache;
+    VM* vm = in->cls->vm;
+    static const char *H = "__hash__", *E = "__eq__";
+    ObjStr*& hk = vm->nameCache[H]; if (!hk) hk = vm->str(H);
+    ObjStr*& ek = vm->nameCache[E]; if (!ek) ek = vm->str(E);
+    Value* m = nullptr;
+    bool eq = false;
+    auto look = [&](ObjClass* c) {
+        auto it = c->methods.find(hk);
+        if (it != c->methods.end()) { m = &it->second; return true; }
+        return eq = c->methods.count(ek) != 0;
+    };
+    if (in->cls->mro.empty()) look(in->cls);
+    else for (ObjClass* c : in->cls->mro) if (look(c)) break;
+    if (eq || (m && m->isNil())) throw VxError("unhashable type: '" + in->cls->name->s + "'", 0, "TypeError");
+    if (!m) return std::hash<void*>()(in);
+    VM::NativeScope ns(*vm);                    // no GC: the caller may hold values that are not on the stack
+    Value self = Value::obj(in);
+    Value r = vm->callValue(*m, 1, &self);
+    if (!isIntLike(r)) throw VxError("__hash__ method should return an integer", 0, "TypeError");
+    size_t h = r.isNum() && r.n == vm->lastHash ? vm->lastKeyHash : ValueHash()(r);
+    in->hcache = h ? h : 1;
+    return in->hcache;
+}
+
+static size_t hashDepth(const Value& v, int depth, bool cached);
+size_t ValueHash::operator()(const Value& v) const { return hashDepth(v, 0, false); }
+size_t cachedHash(const Value& v) { return hashDepth(v, 0, true); }
+static size_t hashDepth(const Value& v, int depth, bool cached) {
     switch (v.t) {
         case VT::Nil: return 0x9e3779b9;
-        case VT::Bool: return v.b ? 1231 : 1237;
+        case VT::Bool: return std::hash<double>()(v.b ? 1.0 : 0.0);      // True == 1: the same key
         case VT::Num: { double d = v.n == 0 ? 0.0 : v.n; return std::hash<double>()(d); }
         case VT::Obj:
             if (v.o->type == OT::Str) return ((ObjStr*)v.o)->getHash();
@@ -26,7 +57,17 @@ static size_t hashDepth(const Value& v, int depth) {
             if (v.o->type == OT::List && ((ObjList*)v.o)->tuple) {
                 size_t h = 17;
                 if (depth > 32) return h;           // głębsze poziomy nie wchodzą do skrótu (bez rekurencji bez końca)
-                for (auto& x : ((ObjList*)v.o)->v) h = h * 31 + hashDepth(x, depth + 1);
+                for (auto& x : ((ObjList*)v.o)->v) h = h * 31 + hashDepth(x, depth + 1, cached);
+                return h;
+            }
+            if (v.o->type == OT::Inst) return instHash((ObjInst*)v.o, cached);
+            if (v.o->type == OT::List) throw VxError("unhashable type: 'list'", 0, "TypeError");
+            if (v.o->type == OT::Dict) {
+                auto* d = (ObjDict*)v.o;
+                if (!d->isSet || !d->frozen) throw VxError(d->isSet ? "unhashable type: 'set'" : "unhashable type: 'dict'", 0, "TypeError");
+                size_t h = 0x3c6ef372;
+                if (depth > 32) return h;
+                for (auto& x : d->keys) h += ObjDict::mix(hashDepth(x, depth + 1, cached));      // independent of order
                 return h;
             }
             return std::hash<void*>()(v.o);
@@ -37,7 +78,21 @@ static size_t hashDepth(const Value& v, int depth) {
 static bool eqDepth(const Value& a, const Value& b, int depth);
 bool ValueEq::operator()(const Value& a, const Value& b) const { return eqDepth(a, b, 0); }
 static bool eqDepth(const Value& a, const Value& b, int depth) {
-    if (a.t != b.t) return false;
+    if (a.t != b.t) {
+        if (a.t == VT::Num && b.t == VT::Bool) return a.n == (b.b ? 1.0 : 0.0);
+        if (a.t == VT::Bool && b.t == VT::Num) return b.n == (a.b ? 1.0 : 0.0);
+        if (a.t != VT::Obj && b.t != VT::Obj) return false;
+        const Value& o = a.t == VT::Obj ? a : b;
+        if (o.o->type != OT::Inst) return false;
+    }
+    if ((a.isObj() && a.o->type == OT::Inst) || (b.isObj() && b.o->type == OT::Inst)) {
+        if (a.isObj() && b.isObj() && a.o == b.o) return true;
+        // keys are equal when the hashes are equal and a == b (the hashes are already known here)
+        if (hashDepth(a, 0, true) != hashDepth(b, 0, true)) return false;
+        VM* vm = ((ObjInst*)(a.isObj() && a.o->type == OT::Inst ? a.o : b.o))->cls->vm;
+        VM::NativeScope ns(*vm);
+        return vm->equal(a, b);
+    }
     switch (a.t) {
         case VT::Nil: return true;
         case VT::Bool: return a.b == b.b;
@@ -52,6 +107,12 @@ static bool eqDepth(const Value& a, const Value& b, int depth) {
                 if (x.size() != y.size()) return false;
                 if (depth > 200) throw VxError("Tuple key nested too deeply");
                 for (size_t i = 0; i < x.size(); i++) if (!eqDepth(x[i], y[i], depth + 1)) return false;
+                return true;
+            }
+            if (a.o->type == OT::Dict && b.o->type == OT::Dict && ((ObjDict*)a.o)->isSet && ((ObjDict*)b.o)->isSet && ((ObjDict*)a.o)->frozen && ((ObjDict*)b.o)->frozen) {
+                auto *x = (ObjDict*)a.o, *y = (ObjDict*)b.o;
+                if (x->keys.size() != y->keys.size()) return false;
+                for (auto& k : x->keys) if (!y->find(k)) return false;
                 return true;
             }
             return false;   // napisy są internowane – równe napisy to ten sam obiekt
@@ -286,10 +347,10 @@ void VM::markObj(Obj* root) {
             case OT::Str: case OT::Bytes: case OT::BigInt: break;
             case OT::List: for (auto& x : ((ObjList*)o)->v) pv(x); break;
             case OT::Dict: { auto* d = (ObjDict*)o; for (auto& x : d->keys) pv(x); for (auto& x : d->vals) pv(x); break; }
-            case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); break; }
+            case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); push(f->doc); break; }
             case OT::Closure: {
                 auto* c = (ObjClosure*)o;
-                push(c->fn); push(c->owner);
+                push(c->fn); push(c->owner); push(c->attrs);
                 for (auto* u : c->up) push(u);
                 for (auto& x : c->defaults) pv(x);
                 break;
@@ -298,12 +359,12 @@ void VM::markObj(Obj* root) {
             case OT::Native: pv(((ObjNative*)o)->self); break;
             case OT::Desc: { auto* d = (ObjDesc*)o; pv(d->fn); pv(d->setter); break; }
             case OT::Lazy: { auto* z = (ObjLazy*)o; pv(z->fn); for (auto& x : z->its) pv(x); break; }
-            case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->base); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
+            case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->base); push(c->meta); push(c->module); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
             case OT::Inst: { auto* i = (ObjInst*)o; push(i->cls); for (auto& kv : i->fields) { push(kv.first); pv(kv.second); } break; }
             case OT::Bound: pv(((ObjBound*)o)->self); pv(((ObjBound*)o)->method); break;
             case OT::Range: break;
             case OT::Iter: pv(((ObjIter*)o)->src); break;
-            case OT::Gen: { auto* g = (ObjGen*)o; push(g->cl); for (auto& x : g->saved) pv(x); break; }
+            case OT::Gen: { auto* g = (ObjGen*)o; push(g->cl); for (auto& x : g->saved) pv(x); for (auto& u : g->ups) push(u.second); pv(g->retval); break; }
             case OT::Vec: break;
         }
     }
@@ -321,6 +382,8 @@ void VM::gc() {
     mark(genThrow);
     mark(notImplemented);
     for (auto& [n, c] : errClasses) markObj(c);
+    for (auto& [n, t] : typeObjs) markObj(t);
+    markObj(objectClass);
     for (ObjUpval* u = openUpvals; u; u = u->nextOpen) markObj(u);
     markObj(s_init); markObj(s_str); markObj(s_len);
     for (ObjStr* s : binopNames) if (s) markObj(s);
@@ -368,8 +431,9 @@ const char* VM::typeName(Value v) {
             switch (v.o->type) {
                 case OT::Str: return "str";
                 case OT::List: return ((ObjList*)v.o)->tuple ? "tuple" : "list";
-                case OT::Dict: return ((ObjDict*)v.o)->isSet ? "set" : "dict";
-                case OT::Closure: case OT::Native: case OT::Bound: case OT::Func: return "function";
+                case OT::Dict: { auto* d = (ObjDict*)v.o; return d->isSet ? (d->frozen ? "frozenset" : "set") : d->frozen ? "mappingproxy" : "dict"; }
+                case OT::Native: return ((ObjNative*)v.o)->isType ? "type" : "function";
+                case OT::Closure: case OT::Bound: case OT::Func: return "function";
                 case OT::Class: return "type";
                 case OT::Inst: return ((ObjInst*)v.o)->cls->name->s.c_str();
                 case OT::Range: return "range";
@@ -419,6 +483,7 @@ double VM::numArg(Value v, const char* what) {
     if (v.isNum()) return v.n;
     if (v.isBool()) return v.b ? 1 : 0;
     if (v.isObj() && v.o->type == OT::BigInt) return bigToDouble(v);
+    if (opClass(v)) for (const char* n : {"__index__", "__float__"}) { bool done = false; Value r = instanceOp(v, n, Value::nil(), done); if (done && (r.isNum() || r.isBool())) return r.isNum() ? r.n : r.b; }
     fail("TypeError", std::string(what) + ": expected a number, got " + typeName(v));
 }
 
@@ -493,28 +558,40 @@ std::string VM::toStr(Value v, bool repr) {
         case OT::Dict: {
             auto* d = (ObjDict*)v.o;
             if (d->isSet) {
-                if (d->keys.empty()) return "set()";
-                std::string r = "{";
+                if (d->keys.empty()) return d->frozen ? "frozenset()" : "set()";
+                std::string r = d->frozen ? "frozenset({" : "{";
                 for (size_t i = 0; i < d->keys.size(); i++) { if (i) r += ", "; r += toStr(d->keys[i], true); if (r.size() > 100000) { r += "…"; break; } }
-                return r + "}";
+                return r + (d->frozen ? "})" : "}");
             }
             std::string r = "{";
             for (size_t i = 0; i < d->keys.size(); i++) { if (i) r += ", "; r += toStr(d->keys[i], true) + ": " + toStr(d->vals[i], true); if (r.size() > 100000) { r += "…"; break; } }
             return r + "}";
         }
         case OT::Closure: return "<function " + ((ObjClosure*)v.o)->fn->name + ">";
-        case OT::Native: return "<function " + ((ObjNative*)v.o)->name + ">";
+        case OT::Native: return (((ObjNative*)v.o)->isType ? "<class '" + ((ObjNative*)v.o)->name + "'>" : "<function " + ((ObjNative*)v.o)->name + ">");
         case OT::Bound: return "<method>";
-        case OT::Class: return "<class " + ((ObjClass*)v.o)->name->s + ">";
+        case OT::Class: {
+            auto* c = (ObjClass*)v.o;
+            if (c->meta) {
+                bool done = false;
+                Value r = instanceOp(v, "__repr__", Value::nil(), done);
+                if (done) return toStr(r);
+            }
+            return "<class '" + (c->module ? c->module->s + "." : "") + c->name->s + "'>";
+        }
         case OT::Inst: {
             auto* in = (ObjInst*)v.o;
             Value* m = repr ? in->cls->lookup(str("__repr__")) : nullptr;     // repr(): __repr__ first, like Python
             if (!m) m = in->cls->lookup(s_str);
             if (!m) m = in->cls->lookup(str("__repr__"));
-            if (m) { Value r = callValue(Value::obj(alloc<ObjBound>(v, *m)), 0, nullptr); return toStr(r); }
-            return "<" + in->cls->name->s + ">";
+            if (m) {
+                Value r = callValue(*m, 1, &v);
+                if (!r.isObj() || r.o->type != OT::Str) fail("TypeError", std::string(repr ? "__repr__" : "__str__") + " returned non-string (type " + typeName(r) + ")");
+                return ((ObjStr*)r.o)->s;
+            }
+            return "<" + (in->cls->module ? in->cls->module->s + "." : "") + in->cls->name->s + " object>";
         }
-        case OT::Range: { auto* r = (ObjRange*)v.o; return "range(" + fmtNum(r->start) + ", " + fmtNum(r->stop) + ")"; }
+        case OT::Range: { auto* r = (ObjRange*)v.o; return "range(" + fmtNum(r->start) + ", " + fmtNum(r->stop) + (r->step != 1 ? ", " + fmtNum(r->step) : "") + ")"; }
         case OT::Gen: return "<generator " + ((ObjGen*)v.o)->cl->fn->name + ">";
         case OT::Lazy: return std::string("<") + typeName(v) + " object>";
         case OT::Vec: {
@@ -548,7 +625,18 @@ bool VM::equal(Value a, Value b) {
     if (a.t != b.t) {
         if (a.isNum() && b.isBool()) return a.n == (b.b ? 1 : 0);
         if (a.isBool() && b.isNum()) return b.n == (a.b ? 1 : 0);
+        if (a.isObj() && a.o->type == OT::Inst) { bool done = false; Value r = instanceOp(a, "__eq__", b, done); if (done && !isNotImpl(r)) return truthy(r); }
+        if (b.isObj() && b.o->type == OT::Inst) { bool done = false; Value r = instanceOp(b, "__eq__", a, done); if (done && !isNotImpl(r)) return truthy(r); }
         return false;
+    }
+    // type(x) == "int": older VX programs compare the type with its name
+    if (a.isObj() && b.isObj() && a.o->type != b.o->type) {
+        if (a.o->type == OT::Native && ((ObjNative*)a.o)->isType && b.o->type == OT::Str) return ((ObjNative*)a.o)->name == ((ObjStr*)b.o)->s;
+        if (b.o->type == OT::Native && ((ObjNative*)b.o)->isType && a.o->type == OT::Str) return ((ObjNative*)b.o)->name == ((ObjStr*)a.o)->s;
+    }
+    if (a.isObj() && a.o != b.o && a.o->type == OT::Bound && b.o->type == OT::Bound) {
+        auto *x = (ObjBound*)a.o, *y = (ObjBound*)b.o;
+        return identical(x->self, y->self) && identical(x->method, y->method);
     }
     if (!a.isObj()) return ValueEq()(a, b);
     if (a.o == b.o) return true;
@@ -557,14 +645,25 @@ bool VM::equal(Value a, Value b) {
     if (a.o->type == OT::List && b.o->type == OT::List) {
         auto& x = ((ObjList*)a.o)->v; auto& y = ((ObjList*)b.o)->v;
         if (x.size() != y.size()) return false;
-        for (size_t i = 0; i < x.size(); i++) if (!equal(x[i], y[i])) return false;
-        return true;
+        if (((ObjList*)a.o)->tuple != ((ObjList*)b.o)->tuple) return false;
+        for (size_t i = 0; i < x.size() && i < y.size(); i++) if (!equal(x[i], y[i])) return false;
+        return x.size() == y.size();
     }
     if (a.o->type == OT::Dict && b.o->type == OT::Dict) {
         auto* x = (ObjDict*)a.o; auto* y = (ObjDict*)b.o;
-        if (x->keys.size() != y->keys.size()) return false;
-        for (size_t i = 0; i < x->keys.size(); i++) { Value* o = y->find(x->keys[i]); if (!o || !equal(*o, x->vals[i])) return false; }
+        if (x->keys.size() != y->keys.size() || x->isSet != y->isSet) return false;
+        for (size_t i = 0; i < x->keys.size(); i++) {
+            Value xv = x->vals[i];
+            Value* o = y->find(x->keys[i]);
+            if (!o) return false;
+            Value yv = *o;
+            if (!equal(yv, xv)) return false;
+        }
         return true;
+    }
+    if (a.o->type == OT::Range && b.o->type == OT::Range) {
+        auto *x = (ObjRange*)a.o, *y = (ObjRange*)b.o;
+        return x->size() == y->size() && (x->size() == 0 || (x->start == y->start && (x->size() == 1 || x->step == y->step)));
     }
     if (a.o->type == OT::Vec && b.o->type == OT::Vec) { auto* x = (ObjVec*)a.o; auto* y = (ObjVec*)b.o; return x->x == y->x && x->y == y->y && x->z == y->z; }
     if (a.o->type == OT::Inst) { bool done = false; Value r = instanceOp(a, "__eq__", b, done); if (done && !isNotImpl(r)) return truthy(r); }
@@ -583,16 +682,75 @@ int VM::compare(Value a, Value b) {
         if (a.o->type == OT::Bytes && b.o->type == OT::Bytes) { int c = ((ObjBytes*)a.o)->data.compare(((ObjBytes*)b.o)->data); return c < 0 ? -1 : c > 0 ? 1 : 0; }
         if (a.o->type == OT::List && b.o->type == OT::List) {
             auto& x = ((ObjList*)a.o)->v; auto& y = ((ObjList*)b.o)->v;
-            for (size_t i = 0; i < x.size() && i < y.size(); i++) { int c = compare(x[i], y[i]); if (c) return c; }
+            for (size_t i = 0; i < x.size() && i < y.size(); i++) { if (equal(x[i], y[i])) continue; if (i >= x.size() || i >= y.size()) break; return compare(x[i], y[i]); }
             return x.size() < y.size() ? -1 : x.size() > y.size() ? 1 : 0;
         }
-        if (a.o->type == OT::Inst) {
-            bool done = false;
-            Value r = instanceOp(a, "__lt__", b, done);
-            if (done) return truthy(r) ? -1 : (equal(a, b) ? 0 : 1);
-        }
+    }
+    if (opClass(a) || opClass(b)) {          // sorting and min/max need only "a < b"
+        bool done = false;
+        Value r = instanceOp(a, "__lt__", b, done);
+        if (done && !isNotImpl(r)) return truthy(r) ? -1 : (equal(a, b) ? 0 : 1);
+        r = instanceOp(b, "__gt__", a, done);
+        if (done && !isNotImpl(r)) return truthy(r) ? -1 : (equal(a, b) ? 0 : 1);
+        fail("TypeError", std::string("'<' not supported between instances of '") + typeName(a) + "' and '" + typeName(b) + "'");
     }
     fail("TypeError", std::string("Cannot compare: ") + typeName(a) + " and " + typeName(b));
+}
+
+ObjClass* VM::opClass(Value v) const {
+    if (!v.isObj()) return nullptr;
+    if (v.o->type == OT::Inst) return ((ObjInst*)v.o)->cls;
+    return v.o->type == OT::Class ? ((ObjClass*)v.o)->meta : nullptr;
+}
+
+bool VM::richCompare(int op, Value a, Value b) {
+    static const char* names[] = {"__lt__", "__gt__", "__le__", "__ge__"};
+    static const char* refl[] = {"__gt__", "__lt__", "__ge__", "__le__"};
+    static const char* sym[] = {"<", ">", "<=", ">="};
+    if (opClass(a) || opClass(b)) {
+        bool done = false;
+        Value r = instanceOp(a, names[op], b, done);
+        if (done && !isNotImpl(r)) return truthy(r);
+        r = instanceOp(b, refl[op], a, done);
+        if (done && !isNotImpl(r)) return truthy(r);
+        // a class with only __lt__ also gets >, <= and >= (VX; Python needs functools.total_ordering)
+        r = instanceOp(a, "__lt__", b, done);
+        if (done && !isNotImpl(r)) {
+            bool lt = truthy(r);
+            if (op == C_LE) return lt || equal(a, b);
+            if (op == C_GE) return !lt;
+            return !lt && !equal(a, b);
+        }
+        fail("TypeError", std::string("'") + sym[op] + "' not supported between instances of '" + typeName(a) + "' and '" + typeName(b) + "'");
+    }
+    if (a.isObj() && b.isObj() && a.o->type == OT::Dict && b.o->type == OT::Dict && ((ObjDict*)a.o)->isSet && ((ObjDict*)b.o)->isSet) {
+        auto *x = (ObjDict*)a.o, *y = (ObjDict*)b.o;        // sets: subset / superset
+        if (op == C_GT || op == C_GE) std::swap(x, y);
+        if (x->keys.size() > y->keys.size() || ((op == C_LT || op == C_GT) && x->keys.size() == y->keys.size())) return false;
+        for (size_t i = 0; i < x->keys.size(); i++) if (!y->find(x->keys[i])) return false;
+        return true;
+    }
+    int c = compare(a, b);
+    return op == C_LT ? c < 0 : op == C_GT ? c > 0 : op == C_LE ? c <= 0 : c >= 0;
+}
+
+/** Any comparison operator for operands that are not both numbers. Called right after popping a and b. */
+Value VM::compareOp(int op, Value a, Value b) {
+    struct Keep { VM& vm; Keep(VM& v, Value a, Value b) : vm(v) { v.push(a); v.push(b); } ~Keep() { vm.sp -= 2; } } keep(*this, a, b);
+    switch (op) {
+        case C_EQ: case C_NE:
+            if (opClass(a) || opClass(b)) {         // the method's own result (arrays, query builders), not just a bool
+                bool done = false;
+                Value r = instanceOp(a, op == C_EQ ? "__eq__" : "__ne__", b, done);
+                if (done && !isNotImpl(r)) return r;
+            }
+            return Value::boolean(equal(a, b) == (op == C_EQ));
+        case C_IN: return Value::boolean(contains(b, a));
+        case C_NOT_IN: return Value::boolean(!contains(b, a));
+        case C_IS: return Value::boolean(identical(a, b));
+        case C_IS_NOT: return Value::boolean(!identical(a, b));
+        default: return Value::boolean(richCompare(op, a, b));
+    }
 }
 
 int64_t VM::length(Value v) {
@@ -606,10 +764,10 @@ int64_t VM::length(Value v) {
         case OT::Bytes: return (int64_t)((ObjBytes*)v.o)->data.size();
         case OT::Dict: return (int64_t)((ObjDict*)v.o)->keys.size();
         case OT::Range: return ((ObjRange*)v.o)->size();
-        case OT::Inst: { bool done = false; Value r = instanceOp(v, "__len__", Value::nil(), done); if (done) return intArg(r, "__len__"); break; }
+        case OT::Class: case OT::Inst: { bool done = false; Value r = instanceOp(v, "__len__", Value::nil(), done); if (done) return intArg(r, "__len__"); break; }
         default: break;
     }
-    error(std::string("len(): ") + typeName(v) + " has no length");
+    fail("TypeError", std::string("len(): ") + typeName(v) + " has no length");
 }
 
 bool VM::inlineBinop(uint32_t op, Value a, Value b) {
@@ -634,20 +792,23 @@ bool VM::inlineBinop(uint32_t op, Value a, Value b) {
 
 Value VM::instanceOp(Value a, const char* name, Value b, bool& done) {
     done = false;
-    if (!a.isObj() || a.o->type != OT::Inst) return Value::nil();
+    ObjClass* oc = opClass(a);
+    if (!oc) return Value::nil();
     // nazwy metod specjalnych internowane raz (klucz: adres stałego napisu w kodzie C++)
     ObjStr*& key = nameCache[name];
     if (!key) key = str(name);
-    Value* m = ((ObjInst*)a.o)->cls->lookup(key);
-    if (!m) return Value::nil();
+    Value* m = oc->lookup(key);
+    if (!m || m->isNil()) return Value::nil();
     done = true;
     bool unary = b.isNil() && (std::strcmp(name, "__len__") == 0 || std::strcmp(name, "__neg__") == 0 || std::strcmp(name, "__bool__") == 0 ||
-                               std::strcmp(name, "__pos__") == 0 || std::strcmp(name, "__abs__") == 0 || std::strcmp(name, "__hash__") == 0);
+                               std::strcmp(name, "__pos__") == 0 || std::strcmp(name, "__abs__") == 0 || std::strcmp(name, "__hash__") == 0 || std::strcmp(name, "__repr__") == 0 ||
+                               std::strcmp(name, "__next__") == 0 || std::strcmp(name, "__iter__") == 0 || std::strcmp(name, "__invert__") == 0 ||
+                               std::strcmp(name, "__reversed__") == 0 || std::strcmp(name, "__index__") == 0 || std::strcmp(name, "__int__") == 0 || std::strcmp(name, "__float__") == 0);
     if (m->isObj() && (m->o->type == OT::Closure || m->o->type == OT::Native)) {
         Value args[2] = {a, b};               // metoda: self jako pierwszy argument, bez tworzenia obiektu metody
         return callValue(*m, unary ? 1 : 2, args);
     }
-    Value fn = Value::obj(alloc<ObjBound>(a, *m));
+    Value fn = bindMember(a, *m, oc);
     return unary ? callValue(fn, 0, nullptr) : callValue(fn, 1, &b);
 }
 
@@ -681,6 +842,17 @@ Value VM::getIndex(Value obj, Value idx) {
             int64_t k = normIndex(*this, intArg(idx, "indeks"), r->size());
             return Value::num(r->start + k * r->step);
         }
+        case OT::Class: {                // Color["RED"] (metaclass), Generic[T]
+            bool done = false;
+            Value r = instanceOp(obj, "__getitem__", idx, done);
+            if (done) return r;
+            if (Value* m = ((ObjClass*)obj.o)->lookup(str("__class_getitem__"))) {
+                Value fn = m->isObj() && m->o->type == OT::Desc ? ((ObjDesc*)m->o)->fn : *m, args[2] = {obj, idx};
+                return callValue(fn, 2, args);
+            }
+            break;
+        }
+        case OT::Native: if (((ObjNative*)obj.o)->isType) return obj; break;         // list[int], dict[str, int]: only a description
         case OT::Inst: { bool done = false; Value r = instanceOp(obj, "__getitem__", idx, done); if (done) return r; break; }
         case OT::Vec: { auto* w = (ObjVec*)obj.o; int64_t k = normIndex(*this, intArg(idx, "indeks"), 3); return Value::num(k == 0 ? w->x : k == 1 ? w->y : w->z); }
         default: break;
@@ -695,6 +867,7 @@ void VM::setIndex(Value obj, Value idx, Value v) {
             l[normIndex(*this, intArg(idx, "indeks"), (int64_t)l.size())] = v;
             return;
         }
+        if (obj.o->type == OT::Dict && ((ObjDict*)obj.o)->frozen) fail("TypeError", std::string("'") + typeName(obj) + "' object does not support item assignment");
         if (obj.o->type == OT::Dict && !((ObjDict*)obj.o)->isSet) {
             auto* d = (ObjDict*)obj.o;
             if (d->keys.size() >= limits.maxCollection) error("Dict is too large");
@@ -711,6 +884,19 @@ void VM::setIndex(Value obj, Value idx, Value v) {
 }
 
 /** Turns a class member into what `obj.name` gives: bound method, static function, class-bound method or property value. */
+/** Stores a class attribute and notes what makes attribute access or instance creation take the slower path. */
+static void storeMember(VM& vm, ObjClass* c, ObjStr* name, Value v) {
+    c->define(name, v);
+    if (v.isObj() && v.o->type == OT::Desc) c->hasProp = true;
+    if (v.isObj() && v.o->type == OT::Inst && ((ObjInst*)v.o)->cls->lookup(vm.str("__set__"))) c->hasProp = true;
+    const std::string& n = name->s;
+    if (n.size() > 6 && n[0] == '_' && n[1] == '_') {
+        if (n == "__setattr__") c->hasProp = true;
+        if (n == "__new__") c->flags |= ObjClass::F_NEW;
+        if (n == "__getattribute__") vm.fail("NotImplementedError", "__getattribute__ is not supported (use __getattr__)");
+    }
+}
+
 Value VM::bindMember(Value self, Value m, ObjClass* cls) {
     if (m.isObj()) {
         if (m.o->type == OT::Closure || m.o->type == OT::Native) return Value::obj(alloc<ObjBound>(self, m));
@@ -719,6 +905,15 @@ Value VM::bindMember(Value self, Value m, ObjClass* cls) {
             if (d->kind == ObjDesc::Static) return d->fn;
             if (d->kind == ObjDesc::ClassMethod) return Value::obj(alloc<ObjBound>(Value::obj(cls), d->fn));
             return callValue(d->fn, 1, &self);       // property getter
+        }
+        if (m.o->type == OT::Inst) {                 // descriptor object: __get__(instance, owner)
+            static const char* GET = "__get__";
+            ObjStr*& key = nameCache[GET];
+            if (!key) key = str(GET);
+            if (Value* g = ((ObjInst*)m.o)->cls->lookup(key)) {
+                Value args[3] = {m, self.isObj() && self.o->type == OT::Class ? Value::nil() : self, Value::obj(cls)};
+                return callValue(*g, 3, args);
+            }
         }
     }
     return m;
@@ -759,6 +954,18 @@ Value VM::getAttr(Value obj, ObjStr* name) {
                 if (it != in->fields.end()) return it->second;
                 Value* m = in->cls->lookup(name);
                 if (m) return bindMember(obj, *m, in->cls);
+                const std::string& ns = name->s;
+                if (ns.size() > 4 && ns[0] == '_' && ns[1] == '_') {
+                    if (ns == "__class__") return Value::obj(in->cls);
+                    if (ns == "__dict__") {             // read-only snapshot: writing to it raises TypeError
+                        ObjDict* d = dict();
+                        for (auto& [k, v] : in->fields) d->set(Value::obj(k), v);
+                        d->frozen = true;
+                        return Value::obj(d);
+                    }
+                    if (ns == "__doc__" || ns == "__module__") return getAttr(Value::obj(in->cls), name);
+                    if (objectClass) if (Value* om = objectClass->lookup(name)) return Value::obj(alloc<ObjBound>(obj, *om));
+                }
                 static const char* GA = "__getattr__";
                 ObjStr*& gaKey = nameCache[GA];
                 if (!gaKey) gaKey = str(GA);
@@ -772,11 +979,69 @@ Value VM::getAttr(Value obj, ObjStr* name) {
                         auto* d = (ObjDesc*)m->o;
                         if (d->kind == ObjDesc::Static) return d->fn;
                         if (d->kind == ObjDesc::ClassMethod) return Value::obj(alloc<ObjBound>(obj, d->fn));
-                    }
+                    } else if (m->isObj() && m->o->type == OT::Inst) return bindMember(obj, *m, (ObjClass*)obj.o);
                     return *m;
                 }
-                if (name->s == "__name__") return Value::obj(((ObjClass*)obj.o)->name);
+                auto* c = (ObjClass*)obj.o;
+                if (c->meta) if (Value* mm = c->meta->lookup(name)) return bindMember(obj, *mm, c->meta);
+                const std::string& ns = name->s;
+                if (ns == "__name__" || ns == "__qualname__") return Value::obj(c->name);
+                if (ns == "__module__") return c->module ? Value::obj(c->module) : strv("builtins");
+                if (ns == "__doc__") return Value::nil();
+                if (ns == "__class__") return typeOf(obj);
+                if (ns == "__bases__" || ns == "__mro__") {
+                    ObjList* l = list(); l->tuple = true;
+                    if (ns == "__bases__") for (auto* b : c->bases) l->v.push_back(Value::obj(b));
+                    else if (c->mro.empty()) l->v.push_back(obj);
+                    else for (auto* b : c->mro) l->v.push_back(Value::obj(b));
+                    if (c != objectClass && (ns == "__mro__" || c->bases.empty())) l->v.push_back(Value::obj(objectClass));
+                    return Value::obj(l);
+                }
+                if (ns == "__dict__") {
+                    ObjDict* d = dict();
+                    for (auto* k : c->order) if (auto it = c->methods.find(k); it != c->methods.end()) d->set(Value::obj(k), it->second);
+                    d->frozen = true;
+                    return Value::obj(d);
+                }
+                if (objectClass) if (Value* om = objectClass->lookup(name)) return *om;
                 fail("AttributeError", "Class " + ((ObjClass*)obj.o)->name->s + " has no attribute '" + name->s + "'");
+            }
+            case OT::Closure: {
+                auto* c = (ObjClosure*)obj.o;
+                if (c->attrs) if (Value* v = c->attrs->find(Value::obj(name))) return *v;
+                if (name->s == "__name__" || name->s == "__qualname__") return strv(c->fn->name);
+                if (name->s == "__doc__") return c->fn->doc ? Value::obj(c->fn->doc) : Value::nil();
+                if (name->s == "__module__") { Value* n = (c->fn->globals ? c->fn->globals : globals)->find(strv("__name__")); return n ? *n : Value::nil(); }
+                if (name->s == "__call__") return obj;
+                if (name->s == "__get__") break;
+                fail("AttributeError", "'function' object has no attribute '" + name->s + "'");
+            }
+            case OT::Native: {
+                auto* n = (ObjNative*)obj.o;
+                if (name->s == "__name__" || name->s == "__qualname__") return strv(n->name);
+                if (name->s == "__doc__") return Value::nil();
+                if (name->s == "__module__") return strv("builtins");
+                if (name->s == "__call__") return obj;
+                if (n->isType && name->s == "fromkeys" && n->name == "dict") return global("__dict_fromkeys");
+                if (n->isType && name->s == "maketrans" && n->name == "str") return global("__str_maketrans");
+                if (n->isType && name->s == "fromhex") return global(n->name == "bytes" ? "__bytes_fromhex" : "__float_fromhex");
+                if (n->isType && name->s == "from_bytes" && n->name == "int") return global("__int_from_bytes");
+                if (n->isType && !(name->s[0] == '_')) {      // str.upper, list.append…: an unbound method, obj is the first argument
+                    return Value::obj(alloc<ObjNative>(name->s, [name, tn = n->name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
+                        if (argc < 1) vm.fail("TypeError", "unbound method " + tn + "." + name->s + "() needs an argument");
+                        bool found = false;
+                        Value r = vm.invokeBuiltinMethod(args[0], name, argc - 1, args + 1, kw, found);
+                        if (!found) vm.fail("AttributeError", std::string("'") + vm.typeName(args[0]) + "' object has no attribute '" + name->s + "'");
+                        return r;
+                    }));
+                }
+                fail("AttributeError", (n->isType ? "type object '" + n->name + "'" : std::string("function")) + " has no attribute '" + name->s + "'");
+            }
+            case OT::Bound: {
+                auto* b = (ObjBound*)obj.o;
+                if (name->s == "__self__") return b->self;
+                if (name->s == "__func__") return b->method;
+                return getAttr(b->method, name);
             }
             case OT::Dict: {
                 if (((ObjDict*)obj.o)->isSet) break;
@@ -786,7 +1051,8 @@ Value VM::getAttr(Value obj, ObjStr* name) {
             }
             case OT::Desc: {
                 auto* d = (ObjDesc*)obj.o;
-                if (d->kind == ObjDesc::Property && (name->s == "setter" || name->s == "getter")) {
+                if (d->kind == ObjDesc::Property && (name->s == "setter" || name->s == "getter" || name->s == "deleter")) {
+                    if (name->s == "deleter") fail("NotImplementedError", "property deleters are not supported");
                     bool isSetter = name->s == "setter";
                     Value self = obj;
                     return Value::obj(alloc<ObjNative>(name->s, [self, isSetter](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -797,7 +1063,8 @@ Value VM::getAttr(Value obj, ObjStr* name) {
                         return Value::obj(nd);
                     }));
                 }
-                if (name->s == "__func__") return d->fn;
+                if (name->s == "__func__" || name->s == "fget" || name->s == "__wrapped__") return d->fn;
+                if (name->s == "fset") return d->setter;
                 break;
             }
             case OT::Vec: {
@@ -816,16 +1083,112 @@ Value VM::getAttr(Value obj, ObjStr* name) {
     auto* n = alloc<ObjNative>(name->s, [name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
         bool found = false;
         Value r = vm.invokeBuiltinMethod(args[0], name, argc - 1, args + 1, kw, found);
-        if (!found) vm.error(std::string(vm.typeName(args[0])) + " has no method '" + name->s + "'");
+        if (!found) vm.fail("AttributeError", std::string(vm.typeName(args[0])) + " has no method '" + name->s + "'");
         return r;
     });
-    bool exists = false;
-    if (obj.isObj() && (obj.o->type == OT::Str || obj.o->type == OT::List || obj.o->type == OT::Dict)) exists = true;
-    if (!exists) error(std::string(typeName(obj)) + " has no attribute '" + name->s + "'");
+    bool exists = !obj.isNil() && (!obj.isObj() || obj.o->type == OT::BigInt) && builtinHas(typeName(obj), name->s);
+    if (obj.isObj() && (obj.o->type == OT::Str || obj.o->type == OT::List || obj.o->type == OT::Dict || obj.o->type == OT::Gen || obj.o->type == OT::Bytes || obj.o->type == OT::Vec)) exists = true;
+    if (name->s.size() > 4 && name->s.compare(0, 2, "__") == 0) {
+        if (name->s == "__class__") return typeOf(obj);
+        if (!(obj.isObj() && obj.o->type == OT::Gen)) exists = false;
+    }
+    if (!exists) fail("AttributeError", std::string(typeName(obj)) + " has no attribute '" + name->s + "'");
     return Value::obj(alloc<ObjBound>(obj, Value::obj(n)));
 }
 
 void VM::setAttr(Value obj, ObjStr* name, Value v) {
+    if (obj.isObj() && obj.o->type == OT::Inst && ((ObjInst*)obj.o)->cls->anyProp()) {
+        static const char* SA = "__setattr__";
+        ObjStr*& key = nameCache[SA];
+        if (!key) key = str(SA);
+        if (Value* m = ((ObjInst*)obj.o)->cls->lookup(key)) { Value args[3] = {obj, Value::obj(name), v}; callValue(*m, 3, args); return; }
+    }
+    setAttrRaw(obj, name, v);
+}
+
+/** del obj.name */
+void VM::delAttr(Value obj, ObjStr* name) {
+    if (obj.isObj() && obj.o->type == OT::Inst) {
+        auto* in = (ObjInst*)obj.o;
+        if (Value* m = in->cls->lookup(str("__delattr__"))) { Value args[2] = {obj, Value::obj(name)}; callValue(*m, 2, args); return; }
+        if (!in->fields.erase(name)) fail("AttributeError", "Object " + in->cls->name->s + " has no attribute '" + name->s + "'");
+        return;
+    }
+    if (obj.isObj() && obj.o->type == OT::Class) {
+        auto* c = (ObjClass*)obj.o;
+        if (!c->methods.erase(name)) fail("AttributeError", "Class " + c->name->s + " has no attribute '" + name->s + "'");
+        c->order.erase(std::find(c->order.begin(), c->order.end(), name));
+        return;
+    }
+    if (obj.isObj() && obj.o->type == OT::Closure && ((ObjClosure*)obj.o)->attrs && ((ObjClosure*)obj.o)->attrs->erase(Value::obj(name))) return;
+    fail("AttributeError", std::string("Cannot delete attribute '") + name->s + "' of type " + typeName(obj));
+}
+
+/** Class body finished: __set_name__ of descriptors, __init_subclass__ of the bases, __init__ of the metaclass. */
+void VM::finishClass(ObjClass* c, Value kwargs) {
+    KwArgs kw;
+    if (kwargs.isObj()) { auto* d = (ObjDict*)kwargs.o; for (size_t i = 0; i < d->keys.size(); i++) kw.push_back({(ObjStr*)d->keys[i].o, d->vals[i]}); }
+    const std::vector<ObjStr*> names = c->order;
+    for (ObjStr* n : names) {
+        auto it = c->methods.find(n);
+        if (it == c->methods.end() || !it->second.isObj() || it->second.o->type != OT::Inst) continue;
+        Value v = it->second;
+        if (Value* sn = ((ObjInst*)v.o)->cls->lookup(str("__set_name__"))) { Value args[3] = {v, Value::obj(c), Value::obj(n)}; callValue(*sn, 3, args); }
+    }
+    Value self = Value::obj(c);
+    if (Value* m = c->lookupAfter(c, str("__init_subclass__"))) {
+        Value fn = m->isObj() && m->o->type == OT::Desc ? ((ObjDesc*)m->o)->fn : *m;     // implicitly a classmethod
+        callValue(fn, 1, &self, kw.empty() ? nullptr : &kw);
+    } else if (!kw.empty() && !c->meta) fail("TypeError", c->name->s + ".__init_subclass__() takes no keyword arguments");
+    if (c->meta) {
+        if (c->meta->lookup(str("__new__"))) fail("NotImplementedError", "__new__ in a metaclass is not supported (use __init__ or __init_subclass__)");
+        if (Value* m = c->meta->lookup(s_init)) {
+            ObjList* b = list(); b->tuple = true;
+            roots.push_back(Value::obj(b));
+            for (auto* x : c->bases) b->v.push_back(Value::obj(x));
+            Value args[4] = {self, Value::obj(c->name), Value::obj(b), getAttr(self, str("__dict__"))};
+            callValue(*m, 4, args, kw.empty() ? nullptr : &kw);
+            roots.pop_back();
+        }
+    }
+}
+
+Value VM::typeOf(Value v) {
+    if (v.isObj() && v.o->type == OT::Inst) return Value::obj(((ObjInst*)v.o)->cls);
+    if (v.isObj() && v.o->type == OT::Class && ((ObjClass*)v.o)->meta) return Value::obj(((ObjClass*)v.o)->meta);
+    std::string n = v.isNil() ? "NoneType" : typeName(v);
+    ObjNative*& t = typeObjs[n];
+    if (!t) {
+        t = alloc<ObjNative>(n, [n](VM& vm, int, Value*, const KwArgs*) -> Value { vm.fail("TypeError", "cannot create '" + n + "' instances"); });
+        t->isType = true;
+    }
+    return Value::obj(t);
+}
+
+[[noreturn]] void VM::stopIteration(Value result) {
+    roots.push_back(result);
+    Value e = makeError("StopIteration", "");
+    roots.push_back(e);
+    if (e.isObj() && e.o->type == OT::Inst) {
+        ObjList* args = list(); args->tuple = true;
+        if (!result.isNil()) args->v.push_back(result);
+        ((ObjInst*)e.o)->fields[str("args")] = Value::obj(args);
+        ((ObjInst*)e.o)->fields[str("value")] = result;
+        if (!result.isNil()) ((ObjInst*)e.o)->fields[str("message")] = strv(toStr(result));
+    }
+    roots.pop_back(); roots.pop_back();
+    throwValue(e);
+}
+
+bool VM::isStopIteration(const VxError& e) {
+    if (e.fatal) return false;
+    if (e.kind == "StopIteration") return true;
+    if (!e.payload.isObj() || e.payload.o->type != OT::Inst) return false;
+    auto c = errClasses.find("StopIteration");
+    return c != errClasses.end() && ((ObjInst*)e.payload.o)->cls->isSubclassOf(c->second);
+}
+
+void VM::setAttrRaw(Value obj, ObjStr* name, Value v) {
     if (obj.isObj()) {
         if (obj.o->type == OT::Inst) {
             auto* in = (ObjInst*)obj.o;
@@ -838,16 +1201,29 @@ void VM::setAttr(Value obj, ObjStr* name, Value v) {
                     callValue(d->setter, 2, args);
                     return;
                 }
+                if (m && m->isObj() && m->o->type == OT::Inst) {        // data descriptor: __set__(instance, value)
+                    if (Value* st = ((ObjInst*)m->o)->cls->lookup(str("__set__"))) { Value args[3] = {*m, obj, v}; callValue(*st, 3, args); return; }
+                }
             }
             in->fields[name] = v;
             if (in->fields.size() > in->cls->fieldHint && in->fields.size() <= 64) in->cls->fieldHint = (uint32_t)in->fields.size();
             return;
         }
-        if (obj.o->type == OT::Dict) { ((ObjDict*)obj.o)->set(Value::obj(name), v); return; }
+        if (obj.o->type == OT::Dict) {
+            if (((ObjDict*)obj.o)->frozen || ((ObjDict*)obj.o)->isSet) fail("AttributeError", std::string("'") + typeName(obj) + "' object has no attribute '" + name->s + "'");
+            ((ObjDict*)obj.o)->set(Value::obj(name), v);
+            return;
+        }
+        if (obj.o->type == OT::Closure) {
+            auto* c = (ObjClosure*)obj.o;
+            if (!c->attrs) c->attrs = dict();
+            c->attrs->set(Value::obj(name), v);
+            return;
+        }
         if (obj.o->type == OT::Class) {
             auto* c = (ObjClass*)obj.o;
-            c->methods[name] = v;
-            if (v.isObj() && v.o->type == OT::Desc) c->hasProp = true;
+            if (name->s == "__name__") { if (v.isObj() && v.o->type == OT::Str) c->name = (ObjStr*)v.o; return; }
+            storeMember(*this, c, name, v);
             return;
         }
         if (obj.o->type == OT::Vec) {
@@ -876,6 +1252,12 @@ Value VM::iterate(Value src) {
                 roots.pop_back();
                 return it;
             }
+            case OT::Class: {
+                bool done = false;
+                Value it = instanceOp(src, "__iter__", Value::nil(), done);
+                if (done) return iterate(it);
+                break;
+            }
             case OT::Inst: {
                 // protokół iteratora: __iter__() zwraca kolekcję albo obiekt z __next__ (StopIteration kończy)
                 Value cur = src;
@@ -886,6 +1268,10 @@ Value VM::iterate(Value src) {
                     Value* m = in->cls->lookup(str("__iter__"));
                     if (!m) {
                         if (in->cls->lookup(str("__next__"))) return Value::obj(alloc<ObjIter>(cur));
+                        if (depth == 0 && in->cls->lookup(str("__getitem__"))) {      // old sequence protocol: obj[0], obj[1], … until IndexError
+                            Value f = global("__seq_iter");
+                            return iterate(callValue(f, 1, &cur));
+                        }
                         break;
                     }
                     Value next = callValue(*m, 1, &cur);
@@ -975,13 +1361,9 @@ bool VM::iterNext(ObjIter* it, Value& out) {
                 out = callValue(*m, 1, &s);
                 return true;
             } catch (VxError& e) {
-                if (e.fatal) throw;
-                bool stop = e.kind == "StopIteration";
-                if (!stop && e.payload.isObj() && e.payload.o->type == OT::Inst) {
-                    auto c = errClasses.find("StopIteration");
-                    if (c != errClasses.end() && ((ObjInst*)e.payload.o)->cls->isSubclassOf(c->second)) stop = true;
-                }
-                if (!stop) throw;
+                if (!isStopIteration(e)) throw;
+                out = Value::nil();
+                if (e.payload.isObj()) { auto& fl = ((ObjInst*)e.payload.o)->fields; auto v = fl.find(str("value")); if (v != fl.end()) out = v->second; }
                 closeUpvals(st);
                 frames.resize(fr); sp = st; handlers.resize(hd);
                 return false;
@@ -993,7 +1375,7 @@ bool VM::iterNext(ObjIter* it, Value& out) {
 
 bool VM::contains(Value c, Value item) {
     if (c.isObj()) switch (c.o->type) {
-        case OT::List: for (auto& x : ((ObjList*)c.o)->v) if (equal(x, item)) return true; return false;
+        case OT::List: { auto& v = ((ObjList*)c.o)->v; for (size_t i = 0; i < v.size(); i++) if (equal(v[i], item)) return true; return false; }      // __eq__ may change the list
         case OT::Bytes: {
             auto& d = ((ObjBytes*)c.o)->data;
             if (item.isNum()) { int64_t b = intArg(item, "in"); return b >= 0 && b < 256 && d.find((char)b) != std::string::npos; }
@@ -1010,40 +1392,37 @@ bool VM::contains(Value c, Value item) {
             double k = (item.n - r->start) / r->step;
             return k >= 0 && k < r->size() && k == std::floor(k);
         }
-        case OT::Inst: { bool done = false; Value r = instanceOp(c, "__contains__", item, done); if (done) return truthy(r); break; }
+        case OT::Class: case OT::Inst: {
+            bool done = false;
+            Value r = instanceOp(c, "__contains__", item, done);
+            if (done) return truthy(r);
+            if (!opClass(c)) break;
+            Value it = iterate(c);
+            roots.push_back(it);
+            Value x;
+            bool hit = false;
+            while (!hit && iterNext((ObjIter*)it.o, x)) hit = equal(x, item);
+            roots.pop_back();
+            return hit;
+        }
+        case OT::Gen: case OT::Lazy: case OT::Iter: {
+            Value it = iterate(c);
+            roots.push_back(it);
+            Value x;
+            bool hit = false;
+            while (!hit && iterNext((ObjIter*)it.o, x)) hit = equal(x, item);
+            roots.pop_back();
+            return hit;
+        }
         default: break;
     }
     fail("TypeError", std::string("'in' is not supported for type ") + typeName(c));
 }
 
-static std::string percentFormat(VM& vm, const std::string& fmt, Value args) {
-    ValVec a;
-    if (args.isObj() && args.o->type == OT::List && ((ObjList*)args.o)->tuple) a = ((ObjList*)args.o)->v; else a.push_back(args);
-    std::string out;
-    size_t k = 0;
-    for (size_t i = 0; i < fmt.size(); i++) {
-        if (fmt[i] != '%') { out += fmt[i]; continue; }
-        if (i + 1 < fmt.size() && fmt[i + 1] == '%') { out += '%'; i++; continue; }
-        size_t j = i + 1;
-        std::string spec;
-        while (j < fmt.size() && std::strchr("0123456789.-+ ", fmt[j])) spec += fmt[j++];
-        if (spec.size() > 6) vm.error("%: format specification too long");     // szerokość/precyzja ograniczone
-        if (j >= fmt.size()) break;
-        char t = fmt[j];
-        if (k >= a.size()) vm.error("Not enough arguments for format string");
-        Value v = a[k++];
-        char b[128];
-        if (t == 'd' || t == 'i') snprintf(b, sizeof b, ("%" + spec + "lld").c_str(), (long long)vm.intArg(v, "%d"));
-        else if (t == 'f' || t == 'e' || t == 'g') snprintf(b, sizeof b, ("%" + spec + t).c_str(), vm.numArg(v, "%f"));
-        else if (t == 'x') snprintf(b, sizeof b, ("%" + spec + "llx").c_str(), (long long)vm.intArg(v, "%x"));
-        else { std::string s = vm.toStr(v); out += s; i = j; continue; }
-        out += b;
-        i = j;
-    }
-    return out;
-}
+std::string percentFormat(VM& vm, const std::string& fmt, Value args);
 
 Value VM::binary(int op, Value a, Value b) {
+    if (op >= B_AND && op <= B_SHR && ((a.isObj() && a.o->type == OT::BigInt) || (b.isObj() && b.o->type == OT::BigInt)) && isIntLike(a) && isIntLike(b)) return bigBits(*this, op, a, b);
     // sequence * huge int: the result could never fit (Python: OverflowError)
     if (op == B_MUL && b.isObj() && b.o->type == OT::BigInt && a.isObj() && (a.o->type == OT::Str || a.o->type == OT::List || a.o->type == OT::Bytes))
         fail("OverflowError", std::string(typeName(a)) + " repetition count too large: result would be too long");
@@ -1078,8 +1457,11 @@ Value VM::binary(int op, Value a, Value b) {
             case B_MOD: { if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); double r = std::fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return Value::numf(r, fl); }
             case B_POW: return Value::numf(std::pow(x, y), fl || y < 0 || y != std::floor(y));
             case B_AND: case B_OR: case B_XOR: case B_SHL: case B_SHR: {
-                int64_t p = intArg(a, "operator bitowy"), q = intArg(b, "operator bitowy");
-                if ((op == B_SHL || op == B_SHR) && (q < 0 || q > 63)) fail("ValueError", "Shift count out of range 0..63");
+                if (fl) fail("TypeError", std::string("unsupported operand type(s) for ") + (op == B_AND ? "&" : op == B_OR ? "|" : op == B_XOR ? "^" : op == B_SHL ? "<<" : ">>") + ": '" + typeName(a) + "' and '" + typeName(b) + "'");
+                int64_t p = intArg(a, "bit operator"), q = intArg(b, "bit operator");
+                if ((op == B_SHL || op == B_SHR) && q < 0) fail("ValueError", "negative shift count");
+                if (op == B_SHL && (q > 52 || std::fabs((double)p * (double)(1LL << q)) >= 9007199254740992.0)) return bigBits(*this, op, a, b);
+                if (op == B_SHR && q > 62) return Value::num(p < 0 ? -1 : 0);
                 int64_t r = op == B_AND ? (p & q) : op == B_OR ? (p | q) : op == B_XOR ? (p ^ q)
                           : op == B_SHL ? (int64_t)((uint64_t)p << q) : (p >> q);
                 return Value::num((double)r);
@@ -1109,14 +1491,24 @@ Value VM::binary(int op, Value a, Value b) {
     if (a.isObj() && b.isObj() && a.o->type == OT::Dict && b.o->type == OT::Dict && ((ObjDict*)a.o)->isSet && ((ObjDict*)b.o)->isSet
         && (op == B_OR || op == B_AND || op == B_SUB || op == B_XOR)) {
         auto* x = (ObjDict*)a.o; auto* y = (ObjDict*)b.o;
+        NativeScope ns(*this);
         ObjDict* r = dict(); r->isSet = true;
-        if (op == B_OR) { for (auto& k : x->keys) r->set(k, Value::nil()); for (auto& k : y->keys) r->set(k, Value::nil()); }
-        else if (op == B_AND) { for (auto& k : x->keys) if (y->find(k)) r->set(k, Value::nil()); }
-        else if (op == B_SUB) { for (auto& k : x->keys) if (!y->find(k)) r->set(k, Value::nil()); }
-        else { for (auto& k : x->keys) if (!y->find(k)) r->set(k, Value::nil()); for (auto& k : y->keys) if (!x->find(k)) r->set(k, Value::nil()); }
+        const ValVec xk = x->keys, yk = y->keys;        // copies: __hash__/__eq__ of the items may change the sets
+        if (op == B_OR) { for (auto& k : xk) r->set(k, Value::nil()); for (auto& k : yk) r->set(k, Value::nil()); }
+        else if (op == B_AND) { for (auto& k : xk) if (y->find(k)) r->set(k, Value::nil()); }
+        else if (op == B_SUB) { for (auto& k : xk) if (!y->find(k)) r->set(k, Value::nil()); }
+        else { for (auto& k : xk) if (!y->find(k)) r->set(k, Value::nil()); for (auto& k : yk) if (!x->find(k)) r->set(k, Value::nil()); }
+        r->frozen = x->frozen;
         return Value::obj(r);
     }
-    if ((a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) return binary(op, Value::num(numArg(a, "")), Value::num(numArg(b, "")));
+    if (op == B_OR && a.isObj() && b.isObj() && a.o->type == OT::Dict && b.o->type == OT::Dict && !((ObjDict*)a.o)->isSet && !((ObjDict*)b.o)->isSet) {
+        NativeScope ns(*this);
+        ObjDict* r = dict();                        // dict | dict: merged copy, the right side wins
+        for (ObjDict* s : {(ObjDict*)a.o, (ObjDict*)b.o}) { const ValVec k = s->keys, v = s->vals; for (size_t i = 0; i < k.size(); i++) r->set(k[i], v[i]); }
+        return Value::obj(r);
+    }
+    if (a.isBool() && b.isBool() && (op == B_AND || op == B_OR || op == B_XOR)) return Value::boolean(op == B_AND ? a.b && b.b : op == B_OR ? a.b || b.b : a.b != b.b);
+    if ((a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) return binary(op, a.isNum() ? a : Value::num(numArg(a, "")), b.isNum() ? b : Value::num(numArg(b, "")));
     static const char* names[] = {"__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__", "__pow__", "__matmul__", "__and__", "__or__", "__xor__", "__lshift__", "__rshift__"};
     static const char* rnames[] = {"__radd__", "__rsub__", "__rmul__", "__rtruediv__", "__rfloordiv__", "__rmod__", "__rpow__", "__rmatmul__", "__rand__", "__ror__", "__rxor__", "__rlshift__", "__rrshift__"};
     bool done = false;
@@ -1192,74 +1584,7 @@ Value VM::binary(int op, Value a, Value b) {
 
 // ---------------------------------------------------------------------- formatowanie f-stringów
 
-std::string formatSpec(VM& vm, Value v, const std::string& spec) {
-    if (v.isObj() && v.o->type == OT::Inst) {        // __format__ (datetime: f"{d:%Y-%m-%d}")
-        bool done = false;
-        Value r = vm.instanceOp(v, "__format__", vm.strv(spec), done);
-        if (done) {
-            if (!r.isObj() || r.o->type != OT::Str) vm.fail("TypeError", "__format__ must return a str");
-            return ((ObjStr*)r.o)->s;
-        }
-    }
-    // [[fill]align][sign][width][,][.precision][type]
-    size_t i = 0;
-    char fill = ' ', align = 0;
-    if (spec.size() >= 2 && std::strchr("<>^", spec[1])) { fill = spec[0]; align = spec[1]; i = 2; }
-    else if (!spec.empty() && std::strchr("<>^", spec[0])) { align = spec[0]; i = 1; }
-    bool plus = false;
-    if (i < spec.size() && (spec[i] == '+' || spec[i] == '-' || spec[i] == ' ')) { plus = spec[i] == '+'; i++; }
-    bool zero = false;
-    if (i < spec.size() && spec[i] == '0') { zero = true; i++; }
-    int width = 0;
-    while (i < spec.size() && std::isdigit((unsigned char)spec[i])) { width = width * 10 + (spec[i++] - '0'); if (width > 100000) vm.error("format: width too large"); }
-    bool comma = false;
-    if (i < spec.size() && (spec[i] == ',' || spec[i] == '_')) { comma = true; i++; }
-    int prec = -1;
-    if (i < spec.size() && spec[i] == '.') { i++; prec = 0; while (i < spec.size() && std::isdigit((unsigned char)spec[i])) { prec = prec * 10 + (spec[i++] - '0'); if (prec > 100) vm.error("format: precision too large"); } }
-    char type = i < spec.size() ? spec[i] : 0;
-    std::string body;
-    char b[512];
-    if (type == 'f' || type == 'e' || type == '%' || type == 'g' || (type == 0 && prec >= 0 && v.isNum())) {
-        double d = vm.numArg(v, "format");
-        if (type == '%') d *= 100;
-        snprintf(b, sizeof b, std::string(plus ? "%+.*" : "%.*").append(1, type == 'e' ? 'e' : type == 'g' ? 'g' : 'f').c_str(), prec < 0 ? 6 : prec, d);
-        body = b;
-        if (type == '%') body += "%";
-    } else if (type == 'd') {
-        snprintf(b, sizeof b, plus ? "%+lld" : "%lld", (long long)std::llround(vm.numArg(v, "format")));
-        body = b;
-    } else if (type == 'x' || type == 'X') {
-        snprintf(b, sizeof b, type == 'x' ? "%llx" : "%llX", (long long)vm.intArg(v, "format"));
-        body = b;
-    } else {
-        body = vm.toStr(v);
-        if (prec >= 0 && (int)body.size() > prec) body = body.substr(0, prec);
-    }
-    if (comma) {
-        size_t dot = body.find('.');
-        std::string ip = body.substr(0, dot == std::string::npos ? body.size() : dot), rest = dot == std::string::npos ? "" : body.substr(dot);
-        std::string out;
-        int cnt = 0;
-        for (int k = (int)ip.size() - 1; k >= 0; k--) {
-            out.insert(out.begin(), ip[k]);
-            if (std::isdigit((unsigned char)ip[k]) && ++cnt % 3 == 0 && k > 0 && std::isdigit((unsigned char)ip[k - 1])) out.insert(out.begin(), ',');
-        }
-        body = out + rest;
-    }
-    int len = 0;
-    for (unsigned char c : body) if ((c & 0xC0) != 0x80) len++;
-    if (width > len) {
-        int pad = width - len;
-        if (zero && v.isNum()) { size_t pos = (body[0] == '-' || body[0] == '+') ? 1 : 0; body.insert(pos, std::string(pad, '0')); }
-        else {
-            if (!align) align = v.isNum() ? '>' : '<';
-            if (align == '<') body += std::string(pad, fill);
-            else if (align == '>') body = std::string(pad, fill) + body;
-            else body = std::string(pad / 2, fill) + body + std::string(pad - pad / 2, fill);
-        }
-    }
-    return body;
-}
+std::string formatSpec(VM& vm, Value v, const std::string& spec);
 
 // ---------------------------------------------------------------------- wywołania
 
@@ -1290,7 +1615,7 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
     if ((int)frames.size() >= std::min(limits.maxDepth, 1000)) error("Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
     ObjFunc* f = cl->fn;
     if (base + f->nlocals + 64 >= STACK_MAX) error("Stack overflow");
-    if (argc == f->nparams && !kw && f->varargs < 0 && f->varkw < 0 && !f->isGenerator) [[likely]] {
+    if (argc == f->fastArgc && !kw) [[likely]] {
         // common case: exact positional arguments – only clear the other locals and push the frame
         for (size_t i = (size_t)argc; i < (size_t)f->nlocals; i++) stack[base + i] = Value::nil();
         sp = base + f->nlocals;
@@ -1299,10 +1624,10 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
     }
     const int self = f->isMethod ? 1 : 0;
     size_t n = (size_t)f->nparams;
-    size_t npos = f->varargs >= 0 ? (size_t)f->npos : n;
+    size_t npos = (size_t)f->npos;          // positional parameters (the ones after * are keyword-only)
     Value extra = Value::nil(), extraKw = Value::nil();
     if ((size_t)argc > npos) {
-        if (f->varargs < 0) fail("TypeError", f->name + "() takes " + std::to_string(f->nparams - self) + " arguments, got " + std::to_string(argc - self));
+        if (f->varargs < 0) fail("TypeError", f->name + "() takes " + std::to_string(f->npos - self) + " arguments, got " + std::to_string(argc - self));
         ObjList* t = list(); t->tuple = true;
         t->v.assign(stack.begin() + base + npos, stack.begin() + base + argc);
         extra = Value::obj(t);
@@ -1327,10 +1652,9 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
         }
         if (!extraKw.isNil()) { roots.pop_back(); if (!extra.isNil()) roots.pop_back(); }
     }
-    size_t firstDefault = n - f->ndefaults;
     for (size_t i = argc; i < n; i++) {
         if (!set.empty() && set[i]) continue;
-        if (i >= firstDefault) stack[base + i] = cl->defaults[i - firstDefault];
+        if (f->defIdx[i] >= 0) stack[base + i] = cl->defaults[f->defIdx[i]];
         else fail("TypeError", f->name + "() missing required argument '" + f->paramNames[i]->s + "'");
     }
     for (size_t i = n; i < (size_t)f->nlocals; i++) stack[base + i] = Value::nil();
@@ -1387,6 +1711,21 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
         }
         case OT::Class: {
             auto* c = (ObjClass*)fn.o;
+            if (c->flags) [[unlikely]] {            // __new__, an exception, a metaclass
+                Value r = Value::nil();
+                bool done = false;
+                if (c->meta) {
+                    if (Value* m = c->meta->lookup(str("__call__"))) {
+                        std::vector<Value> a{fn};
+                        a.insert(a.end(), stack.begin() + callee + 1, stack.begin() + callee + 1 + argc);
+                        r = callValue(*m, argc + 1, a.data(), kw);
+                        done = true;
+                    }
+                }
+                if (!done) r = instantiate(c, argc, &stack[callee + 1], kw);
+                sp = callee; push(r);
+                return;
+            }
             ObjInst* in = alloc<ObjInst>(c);
             if (c->fieldHint) in->fields.reserve(c->fieldHint);     // one allocation instead of growing 1, 2, 4, 8
             stack[callee] = Value::obj(in);
@@ -1396,12 +1735,36 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
                 { NativeScope ns(*this); ((ObjNative*)init->o)->fn(*this, argc + 1, &stack[callee], kw); }
                 sp = callee; push(Value::obj(in)); return;
             }
-            if (argc > 0) error(c->name->s + "() takes no arguments (no __init__)");
+            if (argc > 0 || (kw && !kw->empty())) fail("TypeError", c->name->s + "() takes no arguments (no __init__)");
             sp = callee; push(Value::obj(in));
             return;
         }
         default: fail("TypeError", std::string("Not callable: ") + typeName(fn));
     }
+}
+
+/** cls(...) the general way: __new__, then __init__ when the result is an instance of the class. */
+Value VM::instantiate(ObjClass* c, int argc, Value* args, const KwArgs* kw) {
+    std::vector<Value> a{Value::obj(c)};
+    a.insert(a.end(), args, args + argc);
+    Value* nw = c->flags & ObjClass::F_NEW ? c->lookup(str("__new__")) : nullptr;
+    Value o;
+    if (nw) {
+        Value fn = nw->isObj() && nw->o->type == OT::Desc ? ((ObjDesc*)nw->o)->fn : *nw;
+        o = callValue(fn, (int)a.size(), a.data(), kw);
+        if (!o.isObj() || o.o->type != OT::Inst || !((ObjInst*)o.o)->cls->isSubclassOf(c)) return o;
+        c = ((ObjInst*)o.o)->cls;
+    } else o = Value::obj(alloc<ObjInst>(c));
+    struct Root { VM& vm; Root(VM& v, Value x) : vm(v) { vm.roots.push_back(x); } ~Root() { vm.roots.pop_back(); } } root(*this, o);
+    if (c->flags & ObjClass::F_EXC) {            // args are there even when a subclass does not call super().__init__()
+        ObjList* t = list(); t->tuple = true;
+        t->v.assign(args, args + argc);
+        ((ObjInst*)o.o)->fields[str("args")] = Value::obj(t);
+    }
+    Value* init = c->lookup(s_init);
+    if (init) { a[0] = o; callValue(*init, (int)a.size(), a.data(), kw); }
+    else if ((argc > 0 || (kw && !kw->empty())) && !nw) fail("TypeError", c->name->s + "() takes no arguments");
+    return o;
 }
 
 Value VM::callValue(Value fn, int argc, Value* args, const KwArgs* kw) {
@@ -1442,6 +1805,8 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
     if (g->running) fail("ValueError", "generator already executing");
     if (g->done) {
         if (thr) throwValue(*thr);
+        out = g->retval;
+        g->retval = Value::nil();
         return false;
     }
     if (g->ip == 0 && !send.isNil() && !thr) fail("TypeError", "can't send non-None value to a just-started generator");
@@ -1468,6 +1833,7 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
                 has = false;
             }
             if (has) { out = x; return true; }
+            if (!thr || thr != &thrown) { ((ObjGen*)inner.o)->retval = x; thr = nullptr; }     // the inner one returned: its value becomes the value of `yield from`
             if (!thr) send = Value::nil();
         } else if (!thr) send = Value::nil();
     }
@@ -1478,6 +1844,14 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
     push(Value::nil());                          // slot for the yielded value
     size_t base = sp;
     for (auto& v : g->saved) stack[sp++] = v;
+    for (size_t k = g->ups.size(); k-- > 0;) {       // variables shared with closures: back to the stack, open again
+        auto [off, u] = g->ups[k];
+        stack[base + off] = u->closed;
+        u->loc = &stack[base + off];
+        u->nextOpen = openUpvals;
+        openUpvals = u;
+    }
+    g->ups.clear();
     const uint32_t* ip = g->cl->fn->code.data() + g->ip;
     bool first = g->ip == 0;
     frames.push_back({g->cl, ip, (uint32_t)base, (uint32_t)ret, false, 0, g});
@@ -1512,9 +1886,15 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
     g->running = true;
     try {
         execute(me);
-    } catch (...) {
+    } catch (VxError& e) {
         g->running = false;
         g->done = true;                          // an exception ends the generator (like Python)
+        g->saved.clear();
+        if (isStopIteration(e)) fail("RuntimeError", "generator raised StopIteration");      // PEP 479: never ends the caller's loop silently
+        throw;
+    } catch (...) {
+        g->running = false;
+        g->done = true;
         g->saved.clear();
         throw;
     }
@@ -1526,6 +1906,7 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
 
 Value VM::importModule(ObjStr* nameStr) {
     const std::string& name = nameStr->s;
+    if (Value* m = modules->find(Value::obj(nameStr))) return *m;
     // built-in modules written partly in VX are installed on first import (keeps VM start-up fast)
     if (name == "hashlib") { installHashlib(); return *modules->find(Value::obj(nameStr)); }
     if (installVxModule(name)) return *modules->find(Value::obj(nameStr));
@@ -1567,6 +1948,23 @@ void VM::setGlobal(const std::string& name, Value v) { globals->set(strv(name), 
 void VM::defineNative(const std::string& name, NativeFn fn) { setGlobal(name, Value::obj(alloc<ObjNative>(name, std::move(fn)))); }
 
 // ---------------------------------------------------------------------- pętla wykonania
+
+/** repr with every non-ASCII character escaped (ascii(), f"{x!a}") */
+std::string asciiRepr(const std::string& s) {
+    std::string out;
+    char b[16];
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) { out += (char)c; i++; continue; }
+        size_t n = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+        uint32_t cp = c & (0x7F >> n);
+        for (size_t k = 1; k < n && i + k < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
+        snprintf(b, sizeof b, cp < 0x100 ? "\\x%02x" : cp < 0x10000 ? "\\u%04x" : "\\U%08x", cp);
+        out += b;
+        i += n;
+    }
+    return out;
+}
 
 void VM::execute(size_t stopDepth) {
     CallFrame* f = &frames.back();
@@ -1668,6 +2066,7 @@ void VM::execute(size_t stopDepth) {
                             auto& v = ((ObjList*)o.o)->v;
                             v.erase(v.begin() + normIndex(*this, intArg(i, "indeks"), (int64_t)v.size()));
                         } else if (o.isObj() && o.o->type == OT::Dict) {
+                            if (((ObjDict*)o.o)->frozen) fail("TypeError", std::string("'") + typeName(o) + "' object doesn't support item deletion");
                             if (!((ObjDict*)o.o)->erase(i)) failKey(i, "Key not found: " + toStr(i, true));
                         } else if (o.isObj() && o.o->type == OT::Inst) {
                             bool done = false;
@@ -1722,6 +2121,16 @@ void VM::execute(size_t stopDepth) {
                             ObjList* r = list();
                             for (int64_t i : indices(rg->size())) r->v.push_back(Value::num(rg->start + i * rg->step));
                             push(Value::obj(r));
+                        } else if (opClass(o)) {           // obj[a:b:c] → __getitem__(slice(a, b, c))
+                            push(o);
+                            Value args[3] = {lo, hi, st};
+                            Value sl = callValue(global("slice"), 3, args);
+                            push(sl);
+                            bool done = false;
+                            Value r = instanceOp(o, "__getitem__", sl, done);
+                            sp -= 2;
+                            if (!done) fail("TypeError", std::string("'") + typeName(o) + "' object is not subscriptable");
+                            push(r);
                         } else fail("TypeError", std::string("Slicing is not supported for type ") + typeName(o));
                         break;
                     }
@@ -1794,16 +2203,7 @@ void VM::execute(size_t stopDepth) {
                             break;
                         }
                         SAVE();
-                        bool r;
-                        switch (arg & 15) {
-                            case C_EQ: r = equal(a, b); break;
-                            case C_NE: r = !equal(a, b); break;
-                            case C_LT: r = compare(a, b) < 0; break;
-                            case C_GT: r = compare(a, b) > 0; break;
-                            case C_LE: r = compare(a, b) <= 0; break;
-                            default: r = compare(a, b) >= 0;
-                        }
-                        push(Value::boolean(r));
+                        push(compareOp(arg & 15, a, b));
                         break;
                     }
                     case OP_LOCAL_ATTR: {
@@ -1871,7 +2271,10 @@ void VM::execute(size_t stopDepth) {
                         }
                         SAVE();
                         if (a.isObj() && a.o->type == OT::Inst && inlineBinop(arg, a, b)) { RELOAD(); break; }
-                        push(binary(arg, a, b));
+                        sp += 2;                        // operands stay visible to the GC while a method runs
+                        a = binary(arg, a, b);
+                        sp -= 2;
+                        push(a);
                         break;
                     }
                     case OP_NEG: {
@@ -1918,20 +2321,7 @@ void VM::execute(size_t stopDepth) {
                             }
                         }
                         SAVE();
-                        bool r;
-                        switch (arg) {
-                            case C_EQ: r = equal(a, b); break;
-                            case C_NE: r = !equal(a, b); break;
-                            case C_IN: r = contains(b, a); break;
-                            case C_NOT_IN: r = !contains(b, a); break;
-                            case C_IS: r = identical(a, b); break;
-                            case C_IS_NOT: r = !identical(a, b); break;
-                            case C_LT: r = compare(a, b) < 0; break;
-                            case C_GT: r = compare(a, b) > 0; break;
-                            case C_LE: r = compare(a, b) <= 0; break;
-                            default: r = compare(a, b) >= 0;
-                        }
-                        push(Value::boolean(r));
+                        push(compareOp(arg, a, b));
                         break;
                     }
                     case OP_JUMP: {
@@ -1994,9 +2384,11 @@ void VM::execute(size_t stopDepth) {
                                     handled = true;
                                 }
                             } else if (recv.o->type == OT::Class) {
-                                Value* m = ((ObjClass*)recv.o)->lookup(name);
-                                if (!m) error("Class " + ((ObjClass*)recv.o)->name->s + " has no method '" + name->s + "'");
                                 stack[recvIdx] = getAttr(recv, name);
+                                callAt(recvIdx, argc, nullptr, false);
+                                handled = true;
+                            } else if (recv.o->type == OT::Native || recv.o->type == OT::Closure || recv.o->type == OT::Bound || recv.o->type == OT::Desc) {
+                                stack[recvIdx] = getAttr(recv, name);       // str.maketrans(…), fn.cache_info()
                                 callAt(recvIdx, argc, nullptr, false);
                                 handled = true;
                             } else if (recv.o->type == OT::Dict && !((ObjDict*)recv.o)->isSet) {
@@ -2008,7 +2400,7 @@ void VM::execute(size_t stopDepth) {
                             bool found = false;
                             Value r;
                             { NativeScope ns(*this); r = invokeBuiltinMethod(recv, name, argc, &stack[recvIdx + 1], nullptr, found); }
-                            if (!found) error(std::string(typeName(recv)) + " has no method '" + name->s + "'");
+                            if (!found) fail("AttributeError", std::string(typeName(recv)) + " has no method '" + name->s + "'");
                             sp = recvIdx;
                             push(r);
                         }
@@ -2024,7 +2416,7 @@ void VM::execute(size_t stopDepth) {
                             SAVE();
                             fail("TypeError", m);
                         }
-                        if (f->gen) { f->gen->done = true; f->gen->saved.clear(); f->gen->handlers.clear(); r = Value::nil(); }
+                        if (f->gen) { f->gen->done = true; f->gen->saved.clear(); f->gen->handlers.clear(); }       // r: StopIteration.value
                         closeUpvals(f->base);
                         if (f->init) r = stack[f->base];
                         size_t ret = f->ret;
@@ -2058,6 +2450,7 @@ void VM::execute(size_t stopDepth) {
                     case OP_BUILD_DICT: {
                         SAVE();
                         ObjDict* d = dict();
+                        NativeScope ns(*this);
                         for (uint32_t i = 0; i < arg; i++) d->set(stack[sp - 2 * arg + 2 * i], stack[sp - 2 * arg + 2 * i + 1]);
                         sp -= 2 * arg;
                         push(Value::obj(d));
@@ -2088,7 +2481,7 @@ void VM::execute(size_t stopDepth) {
                             if (!iterNext((ObjIter*)peek().o, x)) {     // inner iterator finished: continue after yield from
                                 RELOAD();
                                 sp--;
-                                push(Value::nil());
+                                push(x);                    // the inner generator's return value
                                 break;
                             }
                             RELOAD();
@@ -2105,6 +2498,7 @@ void VM::execute(size_t stopDepth) {
                         while (firstH > 0 && handlers[firstH - 1].frame >= me) firstH--;
                         for (size_t k = firstH; k < handlers.size(); k++) g->handlers.push_back({0, handlers[k].stack - f->base, handlers[k].target});
                         handlers.resize(firstH);
+                        for (ObjUpval* u = openUpvals; u && u->loc >= &stack[f->base]; u = u->nextOpen) g->ups.push_back({(uint32_t)(u->loc - &stack[f->base]), u});
                         closeUpvals(f->base);
                         size_t ret = f->ret;
                         frames.pop_back();
@@ -2155,19 +2549,143 @@ void VM::execute(size_t stopDepth) {
                         SAVE();
                         Value v = pop();
                         // liczby, napisy itp. bez formatu: zamiana na tekst dopiero w BUILD_STRING (bez napisów pośrednich)
+                        if (arg == 0xFFFFFE) { Value val = pop(); push(strv(formatSpec(*this, val, toStr(v)))); break; }       // format computed at run time
                         if (arg == 0xFFFFFF) push(!v.isObj() || v.o->type == OT::Str ? v : strv(toStr(v)));
                         else push(strv(formatSpec(*this, v, KSTR(arg)->s)));
                         break;
                     }
-                    case OP_CLASS: push(Value::obj(alloc<ObjClass>(KSTR(arg)))); break;
+                    case OP_CLASS: {
+                        auto* c = alloc<ObjClass>(KSTR(arg));
+                        if (!objectClass && KSTR(arg)->s == "BaseException") c->flags = ObjClass::F_EXC;
+                        push(Value::obj(c));
+                        Value* mn = G->find(strv("__name__"));
+                        if (mn && mn->isObj() && mn->o->type == OT::Str) c->module = (ObjStr*)mn->o;
+                        break;
+                    }
+                    case OP_CLASS_END: {
+                        SAVE();
+                        if (gcPending) safePoint();
+                        Value kwargs = pop();
+                        auto* c = (ObjClass*)peek().o;
+                        static const char* NB = "__native_base__";
+                        if (kwargs.isObj()) {
+                            roots.push_back(kwargs);
+                            auto* d = (ObjDict*)kwargs.o;
+                            Value mk = strv("metaclass");
+                            if (Value* m = d->find(mk)) {
+                                if (m->isObj() && m->o->type == OT::Class && (((ObjClass*)m->o)->flags & ObjClass::F_ISMETA)) { c->meta = (ObjClass*)m->o; c->flags |= ObjClass::F_META; }
+                                else if (!(m->isObj() && m->o->type == OT::Native && ((ObjNative*)m->o)->name == "type")) { roots.pop_back(); fail("TypeError", "metaclass must be a class derived from type"); }
+                                d->erase(mk);
+                            }
+                            roots.pop_back();
+                        }
+                        {
+                            NativeScope ns(*this);
+                            if (auto nb = c->methods.find(str(NB)); nb != c->methods.end() && !(c->meta && c->meta->lookup(str("__native_bases__"))))
+                                fail("TypeError", "inheriting from the built-in type '" + ((ObjNative*)nb->second.o)->name + "' is not supported yet (keep it in a field instead)");
+                            finishClass(c, kwargs);
+                        }
+                        RELOAD();
+                        break;
+                    }
+                    case OP_SET_OWNER: if (peek().isObj() && peek().o->type == OT::Closure) ((ObjClosure*)peek().o)->owner = (ObjClass*)slots[arg].o; break;
+                    case OP_DEL_ATTR: { SAVE(); Value o = pop(); delAttr(o, KSTR(arg)); break; }
+                    case OP_UNPACK_EX: {
+                        SAVE();
+                        const size_t before = arg & 0xFFF, after = arg >> 12;
+                        Value v = pop();
+                        roots.push_back(v);
+                        ObjList* rest = list();
+                        roots.push_back(Value::obj(rest));
+                        ValVec items;
+                        if (v.isObj() && v.o->type == OT::List) items = ((ObjList*)v.o)->v;
+                        else {
+                            NativeScope ns(*this);
+                            Value it = iterate(v);
+                            Value x;
+                            while (iterNext((ObjIter*)it.o, x)) { items.push_back(x); if (items.size() > limits.maxCollection) error("Too many items"); }
+                        }
+                        roots.pop_back(); roots.pop_back();
+                        if (items.size() < before + after) fail("ValueError", "not enough values to unpack (expected at least " + std::to_string(before + after) + ", got " + std::to_string(items.size()) + ")");
+                        for (size_t i = items.size(); i-- > items.size() - after;) push(items[i]);
+                        rest->v.assign(items.begin() + before, items.end() - after);
+                        push(Value::obj(rest));
+                        for (size_t i = before; i-- > 0;) push(items[i]);
+                        break;
+                    }
+                    case OP_LIST_PUSH: {
+                        Value v = pop();
+                        auto* l = (ObjList*)peek().o;
+                        if (l->v.size() >= limits.maxCollection) { SAVE(); error("List is too large"); }
+                        l->v.push_back(v);
+                        break;
+                    }
+                    case OP_LIST_EXTEND: {
+                        SAVE();
+                        Value src = peek();
+                        auto* l = (ObjList*)peek(1).o;
+                        if (src.isObj() && src.o->type == OT::List) { auto& sv = ((ObjList*)src.o)->v; if (l->v.size() + sv.size() > limits.maxCollection) error("List is too large"); l->v.insert(l->v.end(), sv.begin(), sv.end()); }
+                        else {
+                            Value it = iterate(src);
+                            push(it);
+                            Value x;
+                            while (iterNext((ObjIter*)it.o, x)) { l->v.push_back(x); if (l->v.size() > limits.maxCollection) error("List is too large"); }
+                            sp--;
+                        }
+                        sp--;
+                        break;
+                    }
+                    case OP_TO_TUPLE: ((ObjList*)peek().o)->tuple = true; break;
+                    case OP_TO_SET: {
+                        SAVE();
+                        ObjDict* d = dict(); d->isSet = true;
+                        NativeScope ns(*this);
+                        for (auto& x : ((ObjList*)peek().o)->v) d->set(x, Value::nil());
+                        peek() = Value::obj(d);
+                        break;
+                    }
+                    case OP_DICT_PUT: { SAVE(); Value v = peek(), k = peek(1); ((ObjDict*)peek(2).o)->set(k, v); sp -= 2; break; }
+                    case OP_DICT_MERGE: {
+                        SAVE();
+                        Value src = peek();
+                        auto* d = (ObjDict*)peek(1).o;
+                        if (src.isObj() && src.o->type == OT::Inst) {        // any mapping: keys() and [key]
+                            src = callValue(global("dict"), 1, &src);
+                            peek() = src;
+                        }
+                        if (!src.isObj() || src.o->type != OT::Dict || ((ObjDict*)src.o)->isSet) fail("TypeError", std::string("'") + typeName(src) + "' object is not a mapping");
+                        auto* s = (ObjDict*)src.o;
+                        for (size_t i = 0; i < s->keys.size(); i++) {
+                            Value k = s->keys[i], v = s->vals[i];
+                            if (arg == 1 && d->find(k)) fail("TypeError", "got multiple values for keyword argument '" + toStr(k) + "'");
+                            d->set(k, v);
+                        }
+                        sp--;
+                        break;
+                    }
+                    case OP_CONVERT: {
+                        SAVE();
+                        Value v = peek();
+                        std::string s = toStr(v, arg != 2);
+                        peek() = strv(arg == 3 ? asciiRepr(s) : s);
+                        break;
+                    }
                     case OP_INHERIT: {
                         SAVE();
                         Value base = pop();
                         if (!base.isObj() || base.o->type != OT::Class) {
-                            // class X(object) / class X(Exception) – bazy wbudowane pomijamy
-                            break;
+                            if (base.isObj() && base.o->type == OT::Native && ((ObjNative*)base.o)->isType) {
+                                auto& bn = ((ObjNative*)base.o)->name;
+                                if (bn == "type") { ((ObjClass*)peek().o)->flags |= ObjClass::F_ISMETA; break; }
+                                storeMember(*this, (ObjClass*)peek().o, str("__native_base__"), base);      // allowed only for enumerations (checked at the end of the class)
+                                break;
+                            }
+                            fail("TypeError", std::string("a base class must be a class, not ") + typeName(base));
                         }
                         auto* c = (ObjClass*)peek().o;
+                        if (base.o == objectClass) break;               // class X(object): the implicit base
+                        c->flags |= ((ObjClass*)base.o)->flags;
+                        if (auto* bm = ((ObjClass*)base.o)->meta; bm && (!c->meta || bm->isSubclassOf(c->meta))) c->meta = bm;
                         if (!c->base) c->base = (ObjClass*)base.o;
                         c->bases.push_back((ObjClass*)base.o);
                         computeMro(c);
@@ -2177,8 +2695,9 @@ void VM::execute(size_t stopDepth) {
                         Value v = pop();
                         auto* c = (ObjClass*)peek().o;
                         if (v.isObj() && v.o->type == OT::Closure) ((ObjClosure*)v.o)->owner = c;
-                        c->methods[KSTR(arg)] = v;
-                        if (v.isObj() && v.o->type == OT::Desc) c->hasProp = true;
+                        if (gcPending) { push(v); safePoint(); sp--; }
+                        SAVE();
+                        storeMember(*this, c, KSTR(arg), v);
                         break;
                     }
                     case OP_GET_SUPER: {
@@ -2187,13 +2706,28 @@ void VM::execute(size_t stopDepth) {
                         ObjClass* owner = f->cl->owner;
                         // super(): next class after the method's class in the MRO of type(self)
                         ObjClass* start = self.isObj() && self.o->type == OT::Inst ? ((ObjInst*)self.o)->cls : owner;
+                        if (self.isObj() && self.o->type == OT::Class && owner) {       // classmethod, __new__ or a method of a metaclass
+                            auto* sc = (ObjClass*)self.o;
+                            start = sc->isSubclassOf(owner) ? sc : sc->meta && sc->meta->isSubclassOf(owner) ? sc->meta : owner;
+                        }
                         Value* m = owner && start ? start->lookupAfter(owner, KSTR(arg)) : nullptr;
                         if (!m) {
+                            if (self.isObj() && self.o->type == OT::Class && KSTR(arg)->s == "__call__") {      // super().__call__() in a metaclass
+                                push(Value::obj(alloc<ObjBound>(self, Value::obj(alloc<ObjNative>("__call__", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+                                    return vm.instantiate((ObjClass*)a[0].o, argc - 1, a + 1, kw);
+                                })))));
+                                break;
+                            }
+                            if (KSTR(arg) != s_init) if (Value* om = objectClass->lookup(KSTR(arg))) {
+                                push(om->isObj() && om->o->type == OT::Desc ? ((ObjDesc*)om->o)->fn : Value::obj(alloc<ObjBound>(self, *om)));
+                                break;
+                            }
                             // super().__init__() with no base class – does nothing
                             if (KSTR(arg) == s_init) { push(Value::obj(alloc<ObjNative>("init", [](VM&, int, Value*, const KwArgs*) { return Value::nil(); }))); break; }
                             fail("AttributeError", "super(): no base class has '" + KSTR(arg)->s + "'");
                         }
-                        push(bindMember(self, *m, start));
+                        if (KSTR(arg)->s == "__new__") push(m->isObj() && m->o->type == OT::Desc ? ((ObjDesc*)m->o)->fn : *m);     // a static method
+                        else push(bindMember(self, *m, start));
                         break;
                     }
                     case OP_TRY_BEGIN: handlers.push_back({frames.size() - 1, sp, arg}); break;
@@ -2201,6 +2735,18 @@ void VM::execute(size_t stopDepth) {
                     case OP_RAISE: {
                         SAVE();
                         budget(16);
+                        if (arg == 2) {                         // raise X from Y
+                            Value v = peek(1);
+                            if (v.isObj() && v.o->type == OT::Class) { v = callValue(v, 0, nullptr); peek(1) = v; }
+                            Value c = peek();
+                            if (c.isObj() && c.o->type == OT::Class) { c = callValue(c, 0, nullptr); peek() = c; }
+                            if (!c.isNil() && !(c.isObj() && c.o->type == OT::Inst)) fail("TypeError", "exception causes must derive from BaseException");
+                            if (v.isObj() && v.o->type == OT::Inst) {
+                                ((ObjInst*)v.o)->fields[str("__cause__")] = c;
+                                ((ObjInst*)v.o)->fields[str("__suppress_context__")] = Value::boolean(true);
+                            }
+                            sp--;
+                        }
                         Value v = arg == 1 ? curExc : pop();
                         if (arg == 1 && v.isNil()) error("No active exception to re-raise");
                         throwValue(v);
@@ -2221,12 +2767,21 @@ void VM::execute(size_t stopDepth) {
                     case OP_BNOT: {
                         SAVE();
                         Value a = pop();
+                        if (opClass(a)) {
+                            bool done = false;
+                            Value r = instanceOp(a, "__invert__", Value::nil(), done);
+                            if (!done) fail("TypeError", std::string("bad operand type for unary ~: '") + typeName(a) + "'");
+                            push(r);
+                            break;
+                        }
+                        if (isIntLike(a) && a.isObj()) { push(binary(B_SUB, binary(B_MUL, a, Value::num(-1)), Value::num(1))); break; }
                         push(Value::num((double)~intArg(a, "~")));
                         break;
                     }
                     case OP_BUILD_SET: {
                         SAVE();
                         ObjDict* d = dict(); d->isSet = true;
+                        NativeScope ns(*this);
                         for (uint32_t i = 0; i < arg; i++) {
                             Value k = stack[sp - arg + i];
                             if (k.isObj() && (k.o->type == OT::List && !((ObjList*)k.o)->tuple)) fail("TypeError", "A list cannot be a set element (use a tuple)");
@@ -2308,7 +2863,7 @@ void VM::execute(size_t stopDepth) {
                         l.insert(l.begin() + a, items.begin(), items.end());
                         break;
                     }
-                    case OP_DICT_SET: { Value v = pop(), k = pop(); ((ObjDict*)slots[arg].o)->set(k, v); break; }
+                    case OP_DICT_SET: { SAVE(); Value v = peek(), k = peek(1); auto* d = (ObjDict*)slots[arg].o; if (d->keys.size() >= limits.maxCollection) error("Dict is too large"); d->set(k, v); sp -= 2; break; }
                     default: SAVE(); error("Unknown instruction");
                 }
             }

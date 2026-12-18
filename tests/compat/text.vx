@@ -1,0 +1,41 @@
+print("%05.2f|%-5s|%5s|%+d|%x|%X|%#x|%o|%e|%g|%%|%c|%r|%a" % (3.14159, "ab", "cd", 5, 255, 255, 255, 8, 12345.678, 0.0001, "z", "q", "ż"))
+print("%(a)s-%(b)03d" % {"a": 1, "b": 2}, "%*d|%-*d|" % (5, 42, 5, 42), "%.2s" % "abc", "%s" % (1,), "%s %s" % ("a", [1]), "%i" % 3.9, "%.3d" % 7)
+for bad in [lambda: "%d" % "x", lambda: "%s %s" % ("a",), lambda: "%s" % (1, 2)]:
+    try:
+        bad()
+    except TypeError as e:
+        print("TypeError")
+for v, spec in [(1234567, ","), (1234567.891, ",.2f"), (1234, "08,"), (1234, "010_"), (255, "#x"), (255, "#010b"), (255, "_b"), (-5, "05"), (5, "+"), (5, " "), (5, "=+6"), (5, "<4"), (5, "^5"),
+                (3.0, ""), (3.0, ".3"), (100.0, ".3"), (1234567.0, ".3"), (0.00001, ".3"), (2.5, "g"), (1e20, "g"), (1e20, ""), (0.5, "%"), (0.1234, ".1%"), (float("inf"), "6"), (float("nan"), "f"), (-0.0, ".1f"),
+                ("ab", ">5"), ("ab", "*^7"), ("żółw", "ł>6"), ("abcdef", ".3"), ("ab", "05"), (True, ""), (True, "d"), (2 ** 70, ","), (2 ** 70, "x"), (2 ** 70, ".3e"), (65, "c"), (10, "e"), (1.5, "08.3f"), (-1.5, "08.3f"), (1e16, ""), (123456789.0, "")]:
+    print(repr(format(v, spec)), end=" ")
+print()
+for v, spec in [(1.5, "d"), ("a", "d"), (1, "s"), (1, ".2"), ("a", "=5"), (1, "zz")]:
+    try:
+        print(format(v, spec))
+    except ValueError as e:
+        print("ValueError")
+print("{} {1} {0}".format("a", "b") if False else "{1} {0} {1}".format("a", "b"), "{x!r:>5}|{y:.{p}f}".format(x="q", y=2.71828, p=2), "{0[1]} {0[0]}".format([10, 20]), "{d[k]}".format(d={"k": 5}), "{{}}".format(), "{:>{}}".format("a", 4))
+class Pt:
+    def __init__(self): self.x = 3
+    def __format__(self, s): return f"<{s}>"
+print("{0.x} {0:abc} {0}".format(Pt()), f"{Pt():zz}", format(Pt(), "q"), "{a}".format_map({"a": 1}))
+s = "Zażółć gęślą jaźń"
+print(s.find("ś"), s.rfind("ź"), s.index("ł"), s.find("x"), s.count("ż"), s.find("ż", 3), "aXbXc".find("X", 2, 4), "abcabc".rfind("c", 0, 5))
+print("a,b,c".split(",", 1), "a,b,c".rsplit(",", 1), " a  b c ".split(None, 1), " a  b c ".rsplit(None, 1), "a b".split(maxsplit=0), "".split(), "".split(","), "a--b".split("--"))
+print("k=v=w".partition("="), "k=v=w".rpartition("="), "abc".partition("x"), "abc".rpartition("x"))
+print("a\nb\r\nc\rd".splitlines(), "a\nb\n".splitlines(True), "prefix-x".removeprefix("prefix-"), "x.py".removesuffix(".py"), "a\tb".expandtabs(4), "a\tb\tc".expandtabs())
+print("abc".startswith(("x", "ab")), "abc".endswith(("bc", "q")), "abc".startswith("b", 1), "abc".endswith("b", 0, 2), "ab".center(5, "*"), "abc".center(6, "*"), "-5".zfill(4), "5".zfill(3), "+x".zfill(4))
+print("hello".translate(str.maketrans("el", "ip")), "hello".translate(str.maketrans({"h": "J", "l": None})), "abc".translate(str.maketrans("a", "b", "c")))
+print("abc".isidentifier(), "1a".isidentifier(), "Title Case".istitle(), "ab".isascii(), "ż".isascii(), "a b".isprintable(), "a\n".isprintable(), "ab".replace("", "-"), "aaa".replace("a", "b", 2))
+print("ab" "cd", "a" * 3, "b" in "abc", "ß".upper(), "ŻÓŁW".lower(), "x".join(["1"]), "a-b_c".replace("-", "_").split("_"))
+print(float("1_000.5"), float(" 3 "), float("-inf"), float("1"), float("1e3"), int("0x1f", 16), int("-101", 2), int("z", 36), int(" 42 "), bin(10), oct(8), hex(255), hex(-255), bin(-2))
+print((5).bit_length(), (255).bit_count(), (2 ** 70).bit_length(), (3.0).is_integer(), (2.5).as_integer_ratio(), (1024).to_bytes(2, "big"), int.from_bytes(b"\x04\x00", "big"), (-2).to_bytes(2, "little", signed=True), int.from_bytes(b"\xfe\xff", "little", signed=True))
+print((2 ** 64) >> 3, (1 << 70) | 5, (1 << 70) & ((1 << 69) | 3), (1 << 70) ^ 1, -5 >> 1, -(1 << 70) >> 3, ~(1 << 70), -(2 ** 65) & 0xFF, -(2 ** 65) | 1, 1 << 100, 2 ** 53 | 1, -1 >> 100)
+print(repr(1e16), repr(1e15), 1e-5, 0.1 + 0.2, 1e100, float(2 ** 60), round(2.675, 2), round(1234.5678, -2), round(5), round(2.5), round(3.5), 1e22, 123456789012345.0)
+import string, textwrap
+print(string.ascii_lowercase[:5], string.digits, string.punctuation, string.capwords("a bc d"), string.Template("$a ${b}c $$ $z").safe_substitute(a=1, b=2))
+print(textwrap.dedent("""
+    a
+      b
+    c"""), textwrap.indent("a\n\nb", "> "), textwrap.wrap("the quick brown fox jumps over the lazy dog", 12), textwrap.fill("aaa bbb ccc", 7), textwrap.shorten("hello big wide world", 14))

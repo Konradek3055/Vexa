@@ -6,6 +6,7 @@
 namespace vx {
 
 ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
+extern const char* const STD_FUNCTOOLS, * const STD_ITERTOOLS, * const STD_OPERATOR, * const STD_ABC, * const STD_CONTEXTLIB, * const STD_ENUM, * const STD_DATACLASSES, * const STD_COPY, * const STD_TYPING, * const STD_TYPES, * const STD_HEAPQ, * const STD_BISECT, * const STD_STRING, * const STD_TEXTWRAP, * const STD_IO, * const STD_BASE64, * const STD_CSV;     // modules_std.cpp
 
 namespace {
 
@@ -43,12 +44,32 @@ class Counter:
                 out.append(k)
         return out
     def __eq__(self, other): return isinstance(other, Counter) and self._d == other._d
-    def __str__(self): return "Counter(" + str(dict(self.most_common())) + ")"
+    def subtract(self, items):
+        for k, v in Counter(items).items():
+            self._d[k] = self._d.get(k, 0) - v
+    def copy(self): return Counter(self)
+    def pop(self, k, *default): return self._d.pop(k, *default)
+    def clear(self): self._d.clear()
+    def _merge(self, other, f):
+        r = Counter()
+        for k in {**self._d, **other._d}:
+            n = f(self[k], other[k])
+            if n > 0:
+                r._d[k] = n
+        return r
+    def __add__(self, other): return self._merge(other, lambda a, b: a + b)
+    def __sub__(self, other): return self._merge(other, lambda a, b: a - b)
+    def __and__(self, other): return self._merge(other, min)
+    def __or__(self, other): return self._merge(other, max)
+    def __str__(self): return "Counter(" + (str(dict(self.most_common())) if self._d else "") + ")"
 
 class defaultdict:
-    def __init__(self, default_factory=None, items=None):
+    def __init__(self, default_factory=None, items=None, **kw):
         self.default_factory = default_factory
-        self._d = dict(items) if items is not None else {}
+        self._d = dict(items, **kw) if items is not None else dict(**kw)
+    def update(self, *a, **kw): self._d.update(*a, **kw)
+    def clear(self): self._d.clear()
+    def copy(self): return defaultdict(self.default_factory, self._d)
     def __getitem__(self, k):
         if k in self._d:
             return self._d[k]
@@ -107,12 +128,82 @@ class deque:
     def __iter__(self): return iter(list(self._l))
     def __contains__(self, x): return x in self._l
     def __eq__(self, other): return isinstance(other, deque) and self._l == other._l
-    def __str__(self): return "deque(" + str(self._l) + ")"
+    def copy(self): return deque(self._l, self.maxlen)
+    def index(self, x): return self._l.index(x)
+    def count(self, x): return self._l.count(x)
+    def remove(self, x): self._l.remove(x)
+    def insert(self, i, x): self._l.insert(i, x)
+    def reverse(self): self._l.reverse()
+    def __reversed__(self): return reversed(self._l)
+    def __str__(self): return "deque(" + str(self._l) + (f", maxlen={self.maxlen}" if self.maxlen is not None else "") + ")"
 
-def namedtuple(typename, field_names):
+class OrderedDict:
+    def __init__(self, items=None, **kw):
+        self._d = dict(items, **kw) if items is not None else dict(**kw)
+    def __getitem__(self, k): return self._d[k]
+    def __setitem__(self, k, v): self._d[k] = v
+    def __delitem__(self, k): del self._d[k]
+    def __contains__(self, k): return k in self._d
+    def __len__(self): return len(self._d)
+    def __iter__(self): return iter(list(self._d.keys()))
+    def __reversed__(self): return reversed(list(self._d.keys()))
+    def keys(self): return self._d.keys()
+    def values(self): return self._d.values()
+    def items(self): return self._d.items()
+    def get(self, k, default=None): return self._d.get(k, default)
+    def setdefault(self, k, v=None): return self._d.setdefault(k, v)
+    def pop(self, k, *default): return self._d.pop(k, *default)
+    def update(self, *a, **kw): self._d.update(*a, **kw)
+    def clear(self): self._d.clear()
+    def copy(self): return OrderedDict(self._d)
+    def popitem(self, last=True):
+        if not self._d:
+            raise KeyError("dictionary is empty")
+        k = list(self._d.keys())[-1 if last else 0]
+        return k, self._d.pop(k)
+    def move_to_end(self, k, last=True):
+        v = self._d.pop(k)
+        if last:
+            self._d[k] = v
+        else:
+            self._d = {k: v, **self._d}
+    def __eq__(self, o):
+        if isinstance(o, OrderedDict):
+            return self.items() == o.items()
+        return self._d == o
+    def __str__(self): return "OrderedDict(" + (str(self._d) if self._d else "") + ")"
+
+class ChainMap:
+    def __init__(self, *maps): self.maps = list(maps) or [{}]
+    def __getitem__(self, k):
+        for m in self.maps:
+            if k in m:
+                return m[k]
+        raise KeyError(k)
+    def get(self, k, default=None): return self[k] if k in self else default
+    def __setitem__(self, k, v): self.maps[0][k] = v
+    def __delitem__(self, k): del self.maps[0][k]
+    def __contains__(self, k): return any(k in m for m in self.maps)
+    def keys(self):
+        d = {}
+        for m in reversed(self.maps):
+            for k in m:
+                d[k] = None
+        return list(d)
+    def values(self): return [self[k] for k in self.keys()]
+    def items(self): return [(k, self[k]) for k in self.keys()]
+    def __iter__(self): return iter(self.keys())
+    def __len__(self): return len(self.keys())
+    def new_child(self, m=None): return ChainMap({} if m is None else m, *self.maps)
+    @property
+    def parents(self): return ChainMap(*self.maps[1:])
+    def __str__(self): return "ChainMap(" + ", ".join([str(m) for m in self.maps]) + ")"
+
+def namedtuple(typename, field_names, *, rename=False, defaults=(), module=None):
     if isinstance(field_names, str):
         field_names = field_names.replace(",", " ").split()
     fields = tuple(field_names)
+    optional = dict(zip(fields[len(fields) - len(defaults):], defaults))
     class _NT:
         __match_args__ = fields
         def __init__(self, *args, **kw):
@@ -120,14 +211,25 @@ def namedtuple(typename, field_names):
             for i, f in enumerate(fields):
                 if i < len(args): setattr(self, f, args[i])
                 elif f in kw: setattr(self, f, kw[f])
+                elif f in optional: setattr(self, f, optional[f])
                 else: raise TypeError(typename + " missing argument '" + f + "'")
         def __getitem__(self, i): return getattr(self, fields[i])
         def __len__(self): return len(fields)
         def __iter__(self): return iter([getattr(self, f) for f in fields])
-        def __eq__(self, other): return isinstance(other, _NT) and list(self) == list(other)
+        def __eq__(self, other): return tuple(self) == (other if isinstance(other, tuple) else tuple(other) if isinstance(other, _NT) else None)
+        def __hash__(self): return hash(tuple(self))
+        def __lt__(self, other): return tuple(self) < tuple(other)
+        def __contains__(self, x): return x in tuple(self)
+        def __add__(self, other): return tuple(self) + tuple(other)
+        def _replace(self, **kw): return _NT(**{**self._asdict(), **kw})
+        @classmethod
+        def _make(cls, items): return cls(*items)
+        def index(self, x): return tuple(self).index(x)
+        def count(self, x): return tuple(self).count(x)
         def _asdict(self): return {f: getattr(self, f) for f in fields}
         def __str__(self): return typename + "(" + ", ".join([f + "=" + repr(getattr(self, f)) for f in fields]) + ")"
     _NT._fields = fields
+    _NT.__name__ = typename
     return _NT
 )VX";
 
@@ -1052,7 +1154,8 @@ def setrecursionlimit(n):
 )VX";
 
 struct Src { const char* name; const char* src; };
-const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}, {"datetime", DATETIME}, {"sys", SYS}};
+const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}, {"datetime", DATETIME}, {"sys", SYS},
+    {"functools", STD_FUNCTOOLS}, {"itertools", STD_ITERTOOLS}, {"operator", STD_OPERATOR}, {"abc", STD_ABC}, {"contextlib", STD_CONTEXTLIB}, {"enum", STD_ENUM}, {"dataclasses", STD_DATACLASSES}, {"copy", STD_COPY}, {"typing", STD_TYPING}, {"types", STD_TYPES}, {"heapq", STD_HEAPQ}, {"bisect", STD_BISECT}, {"string", STD_STRING}, {"textwrap", STD_TEXTWRAP}, {"io", STD_IO}, {"base64", STD_BASE64}, {"csv", STD_CSV}};
 
 }  // namespace
 
@@ -1113,6 +1216,7 @@ bool VM::installVxModule(const std::string& name) {
         if (name == "re") installRegexNatives();
         if (name == "sys") installSysNatives();
         ObjDict* mod = module(name);
+        mod->set(strv("__name__"), strv(name));
         ObjDict* saved = compilingGlobals;
         compilingGlobals = mod;
         ObjFunc* fn;

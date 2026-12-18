@@ -4,6 +4,7 @@
 // range, the VM switches to ObjBigInt: sign + magnitude in base 2^32. Results that fit back into 2^53 become plain
 // numbers again. Size is limited (MAX_WORDS) and the work is charged to the VM budget, so the sandbox stays safe.
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -228,6 +229,76 @@ size_t bigHash(Value v) {
     size_t h = o->neg ? 0x9e3779b97f4a7c15ull : 0;
     for (uint32_t w : o->mag) h = h * 1000003 ^ w;
     return h;
+}
+
+std::string intDigits(VM& vm, Value v, int base, bool& neg) {
+    if (base == 10 && v.isObj()) { std::string s = bigToString(v); neg = s[0] == '-'; return neg ? s.substr(1) : s; }
+    Big b = toBig(vm, v);
+    neg = b.neg && !b.mag.empty();
+    const uint32_t chunk = base == 10 ? 1000000000u : base == 8 ? 1u << 30 : base == 2 ? 1u << 31 : 1u << 28;
+    const int digits = base == 10 ? 9 : base == 8 ? 10 : base == 2 ? 31 : 7;
+    std::string r;
+    while (!b.mag.empty()) {
+        uint32_t d = divSmall(b.mag, chunk);
+        for (int i = 0; i < digits && (d || !b.mag.empty()); i++) { r += "0123456789abcdef"[d % base]; d /= base; }
+    }
+    if (r.empty()) r = "0";
+    std::reverse(r.begin(), r.end());
+    return r;
+}
+
+int64_t bitLength(VM& vm, Value v, int64_t* ones) {
+    Big b = toBig(vm, v);
+    if (ones) { *ones = 0; for (uint32_t w : b.mag) *ones += std::popcount(w); }
+    if (b.mag.empty()) return 0;
+    int64_t n = (int64_t)(b.mag.size() - 1) * 32;
+    for (uint32_t w = b.mag.back(); w; w >>= 1) n++;
+    return n;
+}
+
+Value bigBits(VM& vm, int op, Value a, Value b) {
+    Big x = toBig(vm, a), y = toBig(vm, b);
+    vm.budget((int64_t)(x.mag.size() + y.mag.size()) / 4 + 1);
+    if (op == B_SHL || op == B_SHR) {
+        if (y.neg) vm.fail("ValueError", "negative shift count");
+        if (x.mag.empty()) return Value::num(0);
+        if (y.mag.size() > 1 || (op == B_SHL && y.mag.size() == 1 && y.mag[0] > MAX_WORDS * 32)) {
+            if (op == B_SHR) return Value::num(x.neg ? -1 : 0);
+            vm.fail("OverflowError", "integer too large (limit about 39000 digits)");
+        }
+        uint32_t n = y.mag.empty() ? 0 : y.mag[0];
+        size_t words = n / 32, bits = n % 32;
+        if (op == B_SHL) {
+            Mag r(words, 0);
+            uint32_t carry = 0;
+            for (uint32_t w : x.mag) { r.push_back(bits ? (w << bits) | carry : w); carry = bits ? w >> (32 - bits) : 0; }
+            if (carry) r.push_back(carry);
+            return make(vm, {x.neg, r});
+        }
+        bool lost = false;              // a negative number rounds down: -5 >> 1 == -3
+        for (size_t i = 0; i < x.mag.size() && i < words; i++) lost |= x.mag[i] != 0;
+        if (words < x.mag.size() && bits) lost |= (x.mag[words] & ((1u << bits) - 1)) != 0;
+        Mag r;
+        for (size_t i = words; i < x.mag.size(); i++) r.push_back(bits ? (x.mag[i] >> bits) | (i + 1 < x.mag.size() ? x.mag[i + 1] << (32 - bits) : 0) : x.mag[i]);
+        trim(r);
+        Big q{x.neg, r};
+        if (x.neg && lost) q = addBig(q, {true, {1}});
+        return make(vm, q);
+    }
+    const size_t n = std::max(x.mag.size(), y.mag.size()) + 1;
+    auto twos = [n](Big& v) {
+        v.mag.resize(n, 0);
+        if (!v.neg) return;
+        uint64_t c = 1;
+        for (auto& w : v.mag) { c += (uint32_t)~w; w = (uint32_t)c; c >>= 32; }
+    };
+    twos(x); twos(y);
+    Big r;
+    r.mag.resize(n);
+    for (size_t i = 0; i < n; i++) r.mag[i] = op == B_AND ? x.mag[i] & y.mag[i] : op == B_OR ? x.mag[i] | y.mag[i] : x.mag[i] ^ y.mag[i];
+    r.neg = r.mag.back() >> 31;
+    if (r.neg) { uint64_t c = 1; for (auto& w : r.mag) { c += (uint32_t)~w; w = (uint32_t)c; c >>= 32; } }
+    return make(vm, r);
 }
 
 // int("123…") for long decimal literals and strings

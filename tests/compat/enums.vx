@@ -1,0 +1,59 @@
+from enum import Enum, IntEnum, StrEnum, Flag, IntFlag, auto, unique
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = auto()
+    CRIMSON = 1
+    def describe(self): return f"{self.name}={self.value}"
+    @classmethod
+    def default(cls): return cls.GREEN
+print(Color.RED, repr(Color.RED), Color.BLUE.value, Color.CRIMSON is Color.RED, Color(2), Color["GREEN"], Color.RED.describe(), Color.default())
+print(list(Color), len(Color), Color.RED == Color.RED, Color.RED == 1, Color.RED != Color.BLUE, Color.RED in Color, {Color.RED: "r"}[Color(1)], list(Color.__members__), isinstance(Color.RED, Color))
+for bad in [lambda: Color(9), lambda: Color["X"], lambda: Color.RED < Color.BLUE, lambda: setattr(Color.RED, "value", 5)]:
+    try:
+        bad()
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        print(type(e).__name__, e if isinstance(e, (ValueError, KeyError)) else "")
+class Planet(Enum):
+    EARTH = (5.97, 6.37)
+    MARS = (0.64, 3.39)
+    def __init__(self, mass, radius):
+        self.mass = mass
+        self.radius = radius
+    @property
+    def ratio(self): return round(self.mass / self.radius, 3)
+print(Planet.EARTH.ratio, Planet.MARS.mass, Planet((0.64, 3.39)))
+class Level(IntEnum):
+    LOW = 1
+    HIGH = 10
+print(Level.HIGH > Level.LOW, Level.HIGH + 1, Level.LOW == 1, sorted([Level.HIGH, Level.LOW]), [0, 5][Level.LOW], str(Level.HIGH), f"{Level.HIGH}", int(Level.HIGH), repr(Level(10)), max(Level), {1: "one"}[Level.LOW], Level.HIGH * 2, 20 / Level.HIGH, "%d" % Level.HIGH, isinstance(Level.LOW, IntEnum))
+class Mode(StrEnum):
+    READ = auto()
+    WRITE = "w"
+print(Mode.READ, Mode.WRITE == "w", Mode.READ.upper(), f"{Mode.READ:>6}", repr(Mode.READ), Mode("w"), "ea" in Mode.READ)
+class Kind(str, Enum):
+    A = "a"
+print(Kind.A == "a", Kind("a") is Kind.A, Kind.A.value, repr(Kind.A), Kind.A.name)
+class Perm(Flag):
+    R = auto()
+    W = auto()
+    X = auto()
+    RW = R | W
+rw = Perm.R | Perm.W
+print(rw, rw is Perm.RW, Perm.R in rw, Perm.X in rw, bool(rw & Perm.X), repr(Perm.R | Perm.X), (rw ^ Perm.R), ~Perm.R, list(rw), Perm(0), Perm.X.value)
+class Bits(IntFlag):
+    A = 1
+    B = 2
+print(Bits.A | Bits.B, int(Bits.A | Bits.B), Bits.A | 2 == 3, Bits(3))
+try:
+    @unique
+    class Dup(Enum):
+        A = 1
+        B = 1
+except ValueError as e:
+    print(e)
+match Color.RED:
+    case Color.GREEN: print("green")
+    case Color.RED: print("matched red")
+Animal = Enum("Animal", "CAT DOG")
+print(list(Animal), Animal.DOG.value)

@@ -9,16 +9,20 @@ namespace vx {
 
 enum class EK {
     Num, Str, FStr, Name, Nil, True, False, List, Tuple, Dict, Unary, Bin, And, Or, Compare, Call, Index, Slice,
-    Attr, Cond, Lambda, ListComp, DictComp, Set, Yield, YieldFrom, Bytes, Bind
+    Attr, Cond, Lambda, ListComp, DictComp, Set, Yield, YieldFrom, Bytes, Bind,
+    Star, GenExp, SetComp       // *x in a display, target or call; (x for …); {x for …}
 };
 
 struct Expr;
 using EP = std::unique_ptr<Expr>;
 
-struct Param { std::string name; EP def; int star = 0; };   // star: 1 = *args, 2 = **kwargs
+struct Param { std::string name; EP def; int star = 0; };   // star: 1 = *args, 2 = **kwargs, 3 = bare * (keyword-only follow)
 struct Stmt;
 using SP = std::unique_ptr<Stmt>;
 using Block = std::vector<SP>;
+
+/** One `for target in source [if cond]…` of a comprehension. */
+struct CompFor { EP target, src; std::vector<EP> ifs; };
 
 struct Expr {
     EK k;
@@ -33,6 +37,9 @@ struct Expr {
     std::vector<std::string> texts; // f-string: tekst przed częścią
     EP a, b, c;                     // operandy / obiekt / indeks / warunek
     std::vector<Param> params;      // lambda
+    std::vector<CompFor> fors;      // comprehension: element in a (key in b for a dict)
+    std::vector<EP> specs;          // f-string: format computed at run time (f"{x:{width}}"), or null
+    std::string convs;              // f-string: conversion of each part ('r', 's', 'a' or 0)
     EP starArgs, starKw;            // wywołanie f(*lista, **słownik); wycinek: krok w starArgs
     Expr(EK kind, int l) : k(kind), line(l) {}
 };

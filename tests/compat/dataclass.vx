@@ -1,0 +1,61 @@
+from dataclasses import dataclass, field, asdict, astuple, replace, fields, is_dataclass, FrozenInstanceError, KW_ONLY, InitVar
+from typing import ClassVar, List
+@dataclass
+class Item:
+    name: str
+    price: float = 1.5
+    tags: List[str] = field(default_factory=list)
+    count: ClassVar[int] = 0
+    secret: int = field(default=7, repr=False, compare=False)
+    def total(self, n): return self.price * n
+a, b = Item("a"), Item("a", secret=9)
+a.tags.append("x")
+print(a, b, a == b, Item("q", 2, ["t"]).total(3), a.secret, Item.price, [f.name for f in fields(a)], is_dataclass(Item), is_dataclass(3))
+for bad in [lambda: Item(), lambda: Item("a", 1, [], 2, 3), lambda: Item("a", nope=1), lambda: Item("a", name="b")]:
+    try:
+        bad()
+    except TypeError as e:
+        print(e)
+@dataclass(order=True, frozen=True)
+class V:
+    x: int
+    y: int = 0
+print(V(1, 2) < V(1, 3), sorted([V(2), V(1, 5)]), {V(1, 1): "k"}[V(1, 1)], len({V(1), V(1)}), replace(V(1, 2), y=9), V(1) == (1, 0))
+try:
+    V(1).x = 5
+except FrozenInstanceError as e:
+    print("Frozen:", e)
+@dataclass
+class Base:
+    id: int
+    kind: str = "base"
+@dataclass
+class Child(Base):
+    extra: "dict" = field(default_factory=dict)
+    kind: str = "child"
+    area: int = field(init=False)
+    def __post_init__(self): self.area = self.id * 2
+print(Child(3), Child(3, "z", {"k": 1}), Child.__match_args__)
+@dataclass
+class Opt:
+    a: int
+    _: KW_ONLY
+    b: int = 5
+    c: int
+print(Opt(1, c=2), asdict(Opt(1, c=3)))
+@dataclass
+class Scaled:
+    v: float
+    scale: InitVar[int] = 2
+    def __post_init__(self, scale): self.v *= scale
+print(Scaled(3), Scaled(3, 5))
+@dataclass
+class Tree:
+    v: int
+    kids: list = field(default_factory=list)
+t = Tree(1, [Tree(2), Tree(3, [Tree(4)])])
+print(asdict(t), astuple(t))
+match V(3, 4):
+    case V(x, y) if x < y: print("match", x, y)
+match t:
+    case Tree(v=1, kids=[Tree(v=k), *rest]): print(k, len(rest))

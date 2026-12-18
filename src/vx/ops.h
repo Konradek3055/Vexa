@@ -19,6 +19,11 @@ enum Op : uint8_t {
     // instrukcje złożone (mniej skoków w pętli VM): arg = pola bitowe, patrz compiler.cpp
     OP_BIN_K, OP_CMP_K, OP_AUG_LOCAL, OP_FOR_LOCAL, OP_LOCAL_ATTR,
     OP_YIELD, OP_YIELD_FROM, OP_PICK, OP_REVERSE,
+    OP_UNPACK_EX,       // a, *b, c = …: arg = names before the star | names after << 12
+    OP_LIST_PUSH, OP_LIST_EXTEND, OP_TO_TUPLE, OP_TO_SET,       // displays with *x: [*a, 1]
+    OP_DICT_PUT, OP_DICT_MERGE,     // {**a, k: v}; merge arg 1 = call keywords (duplicates are an error)
+    OP_CONVERT,         // f"{x!r}": 1 repr, 2 str, 3 ascii
+    OP_CLASS_END, OP_SET_OWNER, OP_DEL_ATTR,
 };
 
 // Operatory dla OP_BIN / OP_CMP

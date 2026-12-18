@@ -31,6 +31,8 @@ jobs:
           echo Vexa | ./vx assets/vx/jezyk/witaj.vx
           ./vx assets/vx/jezyk/szybkosc.vx
           ./vx --check assets/vx/jezyk/zgadywanka.vx
+      - name: Compare with CPython
+        run: python3 tests/compat.py ./vx
 
   engine:
     # Engine without a window (Mesa llvmpipe): examples and every studio template must run without errors

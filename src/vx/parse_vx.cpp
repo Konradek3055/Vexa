@@ -95,6 +95,14 @@ private:
             out.push_back({TT::Num, src.substr(st, i - st), line, (double)std::stoll(hex, nullptr, 16)});
             return;
         }
+        if (src[i] == '0' && i + 1 < src.size() && (src[i + 1] == 'o' || src[i + 1] == 'O')) {     // 0o755
+            i += 2;
+            std::string oct;
+            while (i < src.size() && ((src[i] >= '0' && src[i] <= '7') || src[i] == '_')) { if (src[i] != '_') oct += src[i]; i++; }
+            if (oct.empty() || oct.size() > 17) throw VxError("Invalid octal literal", line);
+            out.push_back({TT::Num, "0b", line, (double)std::stoll(oct, nullptr, 8)});
+            return;
+        }
         if (src[i] == '0' && i + 1 < src.size() && (src[i + 1] == 'b' || src[i + 1] == 'B')) {     // 0b1010 – flagi bitowe
             i += 2;
             std::string bits;
@@ -210,6 +218,7 @@ static const std::set<std::string> KEYWORDS = {
     "is", "None", "True", "False", "assert", "yield", "with", "global", "nonlocal", "import", "from", "as", "lambda", "del", "try", "except",
     "finally", "raise"};
 
+
 class Parser {
 public:
     explicit Parser(std::vector<Tok> t) : toks(std::move(t)) {}
@@ -247,6 +256,12 @@ public:
             e->a = expr();
             return e;
         }
+        if (at("*") && starOk) {      // *iterable inside a list, tuple, set or on the left of =
+            int l = next().line;
+            auto e = std::make_unique<Expr>(EK::Star, l);
+            e->a = bitOr();
+            return e;
+        }
         if (at("lambda")) {
             int l = next().line;
             auto e = std::make_unique<Expr>(EK::Lambda, l);
@@ -257,6 +272,10 @@ public:
         }
         return ternary();
     }
+
+    /** Expression where a leading * is allowed. */
+    bool starOk = false;
+    EP starExpr() { bool s = starOk; starOk = true; struct R { bool& b; bool v; ~R() { b = v; } } r{starOk, s}; if (at("*")) return expr(); starOk = false; return expr(); }
 
 private:
     std::vector<Tok> toks;
@@ -382,7 +401,7 @@ private:
             Block re; re.push_back(std::make_unique<Stmt>(SK::Raise, l));
             ifs->conds.emplace_back(std::move(notExit), std::move(re));
             handler.push_back(std::move(ifs));
-            tr->conds.emplace_back(nameE("Error", l), std::move(handler));
+            tr->conds.emplace_back(nameE("BaseException", l), std::move(handler));
             tr->names.push_back(ex);
             std::vector<EP> none3;
             for (int z = 0; z < 3; z++) none3.push_back(std::make_unique<Expr>(EK::Nil, l));
@@ -657,10 +676,14 @@ private:
         if (t.s == "class") {
             auto s = std::make_unique<Stmt>(SK::Class, t.line);
             s->name = name();
-            if (accept("(")) {          // bases (several allowed); keyword arguments such as metaclass= are not supported
+            if (accept("(")) {          // bases (several allowed) and keyword arguments (metaclass=…, __init_subclass__ arguments)
                 while (!at(")")) {
-                    if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") throw VxError("Class keyword arguments (metaclass=…) are not supported", t.line);
-                    s->targets.push_back(expr());
+                    if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") {
+                        Param kw;
+                        kw.name = next().s; p++;
+                        kw.def = expr();
+                        s->params.push_back(std::move(kw));
+                    } else s->targets.push_back(expr());
                     if (!accept(",")) break;
                 }
                 expect(")");
@@ -738,7 +761,7 @@ private:
                 while (accept(",")) s->names.push_back(name());
                 return s;
             }
-            if (t.s == "del") { p++; auto s = std::make_unique<Stmt>(SK::Del, t.line); s->e = expr(); return s; }
+            if (t.s == "del") { p++; auto s = std::make_unique<Stmt>(SK::Del, t.line); s->e = exprList(); return s; }
             if (t.s == "assert") {     // assert cond[, message] → AssertionError
                 p++;
                 auto s = std::make_unique<Stmt>(SK::Assert, t.line);
@@ -749,7 +772,8 @@ private:
             if (t.s == "raise") {
                 p++;
                 auto s = std::make_unique<Stmt>(SK::Raise, t.line);
-                if (peek().t != TT::Newline) s->e = expr();
+                if (peek().t != TT::Newline && !at(";")) s->e = expr();
+                if (s->e && accept("from")) s->v = expr();
                 return s;
             }
             if (t.s == "import") {
@@ -806,14 +830,22 @@ private:
                 return s;
             }
             if (peek().s == ":") {   // adnotacja typu: x: int = 5
-                p++; expr();
+                p++;
+                size_t from = p;
+                expr();
+                std::string ann;                    // kept as text for class bodies (dataclasses): never evaluated
+                for (size_t k = from; k < p; k++) ann += (k > from && toks[k].t == TT::Name && toks[k - 1].t == TT::Name ? " " : "") + (toks[k].t == TT::Str ? "'" + toks[k].s + "'" : toks[k].s);
                 if (accept("=")) {
                     auto s = std::make_unique<Stmt>(SK::Assign, t.line);
+                    s->op = ann;
                     s->targets.push_back(std::move(e));
                     s->v = exprList();
                     return s;
                 }
-                return std::make_unique<Stmt>(SK::Pass, t.line);
+                auto s = std::make_unique<Stmt>(SK::Pass, t.line);
+                s->op = ann;
+                s->e = std::move(e);
+                return s;
             }
         }
         auto s = std::make_unique<Stmt>(SK::Expr, t.line);
@@ -826,26 +858,42 @@ private:
     void checkTarget(Expr* e) {
         switch (e->k) {
             case EK::Name: case EK::Index: case EK::Attr: case EK::Slice: return;
-            case EK::List: case EK::Tuple: for (auto& x : e->items) checkTarget(x.get()); return;
+            case EK::List: case EK::Tuple: {
+                int stars = 0;
+                for (auto& x : e->items) {
+                    if (x->k == EK::Star) { if (++stars > 1) throw VxError("Multiple starred expressions in assignment", e->line); checkTarget(x->a.get()); }
+                    else checkTarget(x.get());
+                }
+                return;
+            }
+            case EK::Star: throw VxError("A starred assignment target must be in a list or tuple", e->line);
             default: throw VxError("Cannot assign to this expression", e->line);
         }
     }
 
     EP targetList() {
         int l = peek().line;
-        EP first = postfix();
+        auto one = [&]() -> EP {
+            if (!at("*")) return postfix();
+            auto s = std::make_unique<Expr>(EK::Star, next().line);
+            s->a = postfix();
+            return s;
+        };
+        EP first = one();
         if (!at(",")) return first;
         auto t = std::make_unique<Expr>(EK::Tuple, l);
         t->items.push_back(std::move(first));
-        while (accept(",")) { if (at("in")) break; t->items.push_back(postfix()); }
+        while (accept(",")) { if (at("in")) break; t->items.push_back(one()); }
+        checkTarget(t.get());
         return t;
     }
 
     std::vector<Param> params(const char* close) {
         std::vector<Param> ps;
         while (!at(close)) {
+            if (accept("/")) { if (!accept(",")) break; continue; }      // positional-only marker: accepted, not enforced
             int star = accept("**") ? 2 : accept("*") ? 1 : 0;
-            if (star == 1 && at(",")) { p++; continue; }     // samo * (dalej tylko nazwane)
+            if (star == 1 && at(",")) { p++; Param b; b.star = 3; ps.push_back(std::move(b)); continue; }
             Param pr;
             pr.star = star;
             pr.name = name();
@@ -859,13 +907,13 @@ private:
 
     EP exprList() {
         int l = peek().line;
-        EP first = expr();
-        if (!at(",")) return first;
+        EP first = starExpr();
+        if (!at(",")) { if (first->k == EK::Star) throw VxError("Can't use a starred expression here", l); return first; }
         auto t = std::make_unique<Expr>(EK::Tuple, l);
         t->items.push_back(std::move(first));
         while (accept(",")) {
-            if (peek().t == TT::Newline || at("=") || at(")") || at(":") || at(";")) break;
-            t->items.push_back(expr());
+            if (peek().t == TT::Newline || peek().t == TT::Eof || at("=") || at(")") || at(":") || at(";") || at("]")) break;
+            t->items.push_back(starExpr());
         }
         return t;
     }
@@ -988,20 +1036,31 @@ private:
                 auto c = std::make_unique<Expr>(EK::Call, t.line);
                 c->a = std::move(e);
                 while (!at(")")) {
-                    if (accept("**")) { if (c->starKw) throw VxError("Only one **dict is allowed in a call", t.line); c->starKw = expr(); }
-                    else if (accept("*")) { if (c->starArgs) throw VxError("Only one *list is allowed in a call", t.line); c->starArgs = expr(); }
+                    if (accept("**")) { c->ops.push_back("**"); c->items2.push_back(expr()); }
+                    else if (accept("*")) {
+                        if (!c->ops.empty() && c->ops.back() == "**") throw VxError("Iterable argument unpacking follows keyword argument unpacking", t.line);
+                        auto s = std::make_unique<Expr>(EK::Star, t.line); s->a = expr(); c->items.push_back(std::move(s));
+                    }
                     else if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") {
                         c->ops.push_back(next().s); p++;
                         c->items2.push_back(expr());
                     } else {
-                        if (c->starArgs || c->starKw) throw VxError("Positional argument cannot follow *list / **dict", t.line);
+                        if (!c->ops.empty()) throw VxError("Positional argument follows keyword argument", t.line);
                         EP a = expr();
-                        if (at("for")) a = comprehension(std::move(a), t.line, nullptr);
+                        if (at("for")) a = comprehension(EK::GenExp, std::move(a), t.line, nullptr);
                         c->items.push_back(std::move(a));
                     }
                     if (!accept(",")) break;
                 }
                 expect(")");
+                // the common shapes f(a, *rest) and f(k=1, **d) have their own short code path
+                int stars = 0, dstars = 0;
+                for (auto& x : c->items) stars += x->k == EK::Star;
+                for (auto& o : c->ops) dstars += o == "**";
+                if (stars <= 1 && dstars <= 1 && stars + dstars > 0 && (!stars || c->items.back()->k == EK::Star) && (!dstars || c->ops.back() == "**")) {
+                    if (stars) { c->starArgs = std::move(c->items.back()->a); c->items.pop_back(); }
+                    if (dstars) { c->starKw = std::move(c->items2.back()); c->items2.pop_back(); c->ops.pop_back(); }
+                }
                 e = std::move(c);
             } else if (t.s == "[") {
                 p++;
@@ -1025,29 +1084,59 @@ private:
         return e;
     }
 
-    EP comprehension(EP e, int l, EP key) {
-        expect("for");
-        auto c = std::make_unique<Expr>(key ? EK::DictComp : EK::ListComp, l);
-        c->items.push_back(targetList());   // cel
-        expect("in");
-        c->b = orE();                        // źródło
-        if (accept("if")) c->c = orE();
+    EP comprehension(EK kind, EP e, int l, EP key) {
+        auto c = std::make_unique<Expr>(kind, l);
+        while (accept("for")) {
+            CompFor f;
+            f.target = targetList();
+            checkTarget(f.target.get());
+            expect("in");
+            f.src = orE();
+            while (accept("if")) f.ifs.push_back(condNoTernary());
+            c->fors.push_back(std::move(f));
+            if (c->fors.size() > 20) throw VxError("Too many nested loops in a comprehension", l);
+        }
         c->a = std::move(e);
-        if (key) c->items2.push_back(std::move(key));
+        c->b = std::move(key);
         return c;
+    }
+    EP condNoTernary() {        // `if (n := f(x))` is parsed by expr() inside its parentheses
+        return at("lambda") ? expr() : orE();
+    }
+
+    /** Adjacent string literals, any mix of plain and f-strings: "a" f"{b}" 'c'. */
+    EP strings(const Tok& first) {
+        EP e;
+        auto add = [&](const Tok& t) {
+            if (t.t == TT::Str && (!e || e->k == EK::Str)) {
+                if (!e) e = std::make_unique<Expr>(EK::Str, t.line);
+                e->s += t.s;
+                return;
+            }
+            EP part;
+            if (t.t == TT::FStr) part = fstring(t.s, t.line);
+            else { part = std::make_unique<Expr>(EK::FStr, t.line); part->texts.push_back(t.s); }
+            if (!e) { e = std::move(part); return; }
+            if (e->k == EK::Str) { part->texts[0] = e->s + part->texts[0]; e = std::move(part); return; }
+            e->texts.back() += part->texts[0];
+            for (size_t k = 0; k < part->items.size(); k++) {
+                e->items.push_back(std::move(part->items[k]));
+                e->fmts.push_back(part->fmts[k]);
+                e->specs.push_back(std::move(part->specs[k]));
+                e->convs += part->convs[k];
+                e->texts.push_back(part->texts[k + 1]);
+            }
+        };
+        add(first);
+        while (peek().t == TT::Str || peek().t == TT::FStr) { Tok t = next(); add(t); }
+        return e;
     }
 
     EP atom() {
         Tok t = next();
         switch (t.t) {
             case TT::Num: { auto e = std::make_unique<Expr>(EK::Num, t.line); e->num = t.num; e->isFloat = t.isFloat; if (t.s.rfind("0x", 0) != 0 && t.s.rfind("0b", 0) != 0) e->s = t.s; return e; }
-            case TT::Str: {
-                auto e = std::make_unique<Expr>(EK::Str, t.line);
-                e->s = t.s;
-                while (peek().t == TT::Str) e->s += next().s;
-                return e;
-            }
-            case TT::FStr: return fstring(t.s, t.line);
+            case TT::Str: case TT::FStr: return strings(t);
             case TT::Bytes: {
                 auto e = std::make_unique<Expr>(EK::Bytes, t.line);
                 e->s = t.s;
@@ -1061,57 +1150,62 @@ private:
                 if (KEYWORDS.count(t.s)) throw VxError("Unexpected keyword '" + t.s + "'", t.line);
                 { auto e = std::make_unique<Expr>(EK::Name, t.line); e->s = t.s; return e; }
             case TT::Op:
+                if (t.s == "...") return nameE("Ellipsis", t.line);
                 if (t.s == "(") {
                     if (accept(")")) return std::make_unique<Expr>(EK::Tuple, t.line);
-                    EP e = expr();
-                    if (at("for")) { EP c = comprehension(std::move(e), t.line, nullptr); expect(")"); return c; }
+                    EP e = starExpr();
+                    if (at("for")) { EP c = comprehension(EK::GenExp, std::move(e), t.line, nullptr); expect(")"); return c; }
                     if (at(",")) {
                         auto tu = std::make_unique<Expr>(EK::Tuple, t.line);
                         tu->items.push_back(std::move(e));
-                        while (accept(",")) { if (at(")")) break; tu->items.push_back(expr()); }
+                        while (accept(",")) { if (at(")")) break; tu->items.push_back(starExpr()); }
                         expect(")");
                         return tu;
                     }
                     expect(")");
+                    if (e->k == EK::Star) throw VxError("Can't use a starred expression here", t.line);
                     return e;
                 }
                 if (t.s == "[") {
                     auto l = std::make_unique<Expr>(EK::List, t.line);
                     if (accept("]")) return l;
-                    EP first = expr();
-                    if (at("for")) { EP c = comprehension(std::move(first), t.line, nullptr); expect("]"); return c; }
+                    EP first = starExpr();
+                    if (at("for")) { EP c = comprehension(EK::ListComp, std::move(first), t.line, nullptr); expect("]"); return c; }
                     l->items.push_back(std::move(first));
-                    while (accept(",")) { if (at("]")) break; l->items.push_back(expr()); }
+                    while (accept(",")) { if (at("]")) break; l->items.push_back(starExpr()); }
                     expect("]");
                     return l;
                 }
                 if (t.s == "{") {
                     auto d = std::make_unique<Expr>(EK::Dict, t.line);
                     if (accept("}")) return d;
-                    EP k = expr();
-                    if (!at(":")) {     // zbiór {a, b, c} albo {x for x in …}
-                        if (at("for")) {
-                            EP lc = comprehension(std::move(k), t.line, nullptr);
-                            expect("}");
-                            auto call = std::make_unique<Expr>(EK::Call, t.line);
-                            call->a = std::make_unique<Expr>(EK::Name, t.line); call->a->s = "set";
-                            call->items.push_back(std::move(lc));
-                            return call;
-                        }
+                    bool dict = at("**");
+                    EP k;
+                    if (!dict) { k = starExpr(); dict = at(":"); }
+                    if (!dict) {     // set: {a, b, c} or {x for x in …}
+                        if (at("for")) { EP c = comprehension(EK::SetComp, std::move(k), t.line, nullptr); expect("}"); return c; }
                         auto st = std::make_unique<Expr>(EK::Set, t.line);
                         st->items.push_back(std::move(k));
-                        while (accept(",")) { if (at("}")) break; st->items.push_back(expr()); }
+                        while (accept(",")) { if (at("}")) break; st->items.push_back(starExpr()); }
                         expect("}");
                         return st;
                     }
-                    expect(":");
-                    EP v = expr();
-                    if (at("for")) { EP c = comprehension(std::move(v), t.line, std::move(k)); expect("}"); return c; }
-                    d->items2.push_back(std::move(k)); d->items.push_back(std::move(v));
-                    while (accept(",")) {
-                        if (at("}")) break;
-                        d->items2.push_back(expr()); expect(":"); d->items.push_back(expr());
+                    // a null key marks **mapping
+                    auto entry = [&](EP key) {
+                        if (!key && accept("**")) { d->items2.push_back(nullptr); d->items.push_back(bitOr()); return; }
+                        if (!key) key = expr();
+                        expect(":");
+                        d->items2.push_back(std::move(key));
+                        d->items.push_back(expr());
+                    };
+                    entry(std::move(k));
+                    if (at("for")) {
+                        if (!d->items2[0]) throw VxError("Dict unpacking cannot be used in a dict comprehension", t.line);
+                        EP c = comprehension(EK::DictComp, std::move(d->items[0]), t.line, std::move(d->items2[0]));
+                        expect("}");
+                        return c;
                     }
+                    while (accept(",")) { if (at("}")) break; entry(nullptr); }
                     expect("}");
                     return d;
                 }
@@ -1121,7 +1215,27 @@ private:
         throw VxError("Unexpected '" + describe(t) + "'", t.line);
     }
 
+    /** End of the replacement field that starts at s[i] (just after '{'): position of its '}'. Quotes and brackets are skipped. */
+    static size_t fieldEnd(const std::string& s, size_t i, int line) {
+        int depth = 1;
+        bool spec = false;          // after the top-level ':' quotes are ordinary characters
+        for (int br = 0; i < s.size(); i++) {
+            char c = s[i];
+            if (!spec && (c == '"' || c == '\'')) {
+                size_t k = s.find(c, i + 1);
+                if (k != std::string::npos) { i = k; continue; }
+            }
+            if (c == '(' || c == '[') br++;
+            else if (c == ')' || c == ']') br--;
+            else if (c == ':' && br == 0 && depth == 1) spec = true;
+            else if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return i;
+        }
+        throw VxError("Unclosed { in f-string", line);
+    }
+
     EP fstring(const std::string& s, int line) {
+        Nest guard(*this, line);
         auto e = std::make_unique<Expr>(EK::FStr, line);
         std::string sb;
         size_t i = 0;
@@ -1129,28 +1243,46 @@ private:
             char c = s[i];
             if (c == '{' && i + 1 < s.size() && s[i + 1] == '{') { sb += '{'; i += 2; continue; }
             if (c == '}' && i + 1 < s.size() && s[i + 1] == '}') { sb += '}'; i += 2; continue; }
+            if (c == '}') throw VxError("f-string: single '}' is not allowed", line);
             if (c == '{') {
-                int depth = 1;
-                size_t j = i + 1;
-                while (j < s.size() && depth > 0) { if (s[j] == '{') depth++; if (s[j] == '}') depth--; if (depth > 0) j++; }
-                if (j >= s.size()) throw VxError("Unclosed { in f-string", line);
+                size_t j = fieldEnd(s, i + 1, line);
                 std::string inner = s.substr(i + 1, j - i - 1), code = inner, fmt;
+                char conv = 0;
+                bool hasFmt = false;
                 int d = 0;
                 for (size_t k = 0; k < inner.size(); k++) {
                     char ch = inner[k];
+                    if (ch == '"' || ch == '\'') { size_t q = inner.find(ch, k + 1); if (q != std::string::npos) { k = q; continue; } }
                     if (ch == '(' || ch == '[' || ch == '{') d++;
                     if (ch == ')' || ch == ']' || ch == '}') d--;
-                    if (ch == '!' && d == 0 && k + 1 < inner.size() && inner[k + 1] != '=') { code = inner.substr(0, k); break; }
-                    if (ch == ':' && d == 0) { code = inner.substr(0, k); fmt = inner.substr(k + 1); break; }
+                    if (ch == '!' && d == 0 && k + 1 < inner.size() && inner[k + 1] != '=') {
+                        conv = inner[k + 1];
+                        if ((conv != 'r' && conv != 's' && conv != 'a') || (k + 2 < inner.size() && inner[k + 2] != ':')) throw VxError("f-string: invalid conversion (use !r, !s or !a)", line);
+                        code = inner.substr(0, k);
+                        if (k + 2 < inner.size()) { fmt = inner.substr(k + 3); hasFmt = true; }
+                        break;
+                    }
+                    if (ch == ':' && d == 0) { code = inner.substr(0, k); fmt = inner.substr(k + 1); hasFmt = true; break; }
                 }
-                if (!code.empty() && code.back() == '=') code.pop_back();
-                Lexer lx(code);
+                // f"{x = }": the text of the expression, then its repr
+                size_t last = code.find_last_not_of(" \t");
+                if (last != std::string::npos && code[last] == '=') {
+                    sb += code;
+                    code.resize(last);
+                    if (!conv && !hasFmt) conv = 'r';
+                }
+                if (code.find_first_not_of(" \t\n") == std::string::npos) throw VxError("f-string: empty expression not allowed", line);
+                Lexer lx(code = "(" + code + ")");         // parentheses: line breaks inside a triple-quoted f-string are fine
                 auto toks2 = lx.lex();
                 for (auto& t2 : toks2) t2.line = line;
                 Parser sub(toks2);
+                sub.nest = nest;
                 e->texts.push_back(sb); sb.clear();
                 e->items.push_back(sub.expr());
-                e->fmts.push_back(fmt);
+                if (sub.peek().t != TT::Newline) throw VxError("f-string: invalid expression '" + code + "'", line);
+                e->convs += conv;
+                e->specs.push_back(fmt.find('{') != std::string::npos ? fstring(fmt, line) : nullptr);
+                e->fmts.push_back(e->specs.back() ? "" : fmt);
                 i = j + 1;
                 continue;
             }

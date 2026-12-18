@@ -244,14 +244,14 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | Multiple inheritance with C3 MRO, `super()` along the MRO, `issubclass` | done (identical to CPython on the test script) |
 | `property` (with `.setter`, read-only error), `staticmethod`, `classmethod` | done (real descriptors, `ObjDesc`) |
 | `__getattr__` fallback | done |
-| `__setattr__`, general descriptor protocol (`__get__`/`__set__`), `__slots__`, metaclasses | todo |
+| `__setattr__`, descriptor protocol (`__get__`/`__set__`/`__set_name__`), `__init_subclass__`, `__new__`, metaclasses (no `__new__` in a metaclass) | done; `__slots__` is accepted but not enforced |
 | `hashlib` (sha256, sha1, md5 with update/digest/hexdigest; every profile, loaded on first import) | done, identical to CPython |
 | `collections` (Counter, defaultdict, deque, namedtuple) and `statistics` (mean, median, mode, multimode, variance, stdev, …) written in VX (`modules_vx.cpp`), loaded on first import | done, identical to CPython on the test script |
 | Special methods `__call__`, `__bool__`, `__delitem__` | done |
 | `re` (own backtracking engine in `regex.cpp`: groups, named groups, backreferences, lazy quantifiers, lookahead, `\b \A \Z`, flags I/M/S and inline `(?ims)`, Unicode code-point positions; match/search/fullmatch/findall/finditer/sub/subn/split/escape; every step charged to the instruction budget, so catastrophic patterns stop instead of hanging; available in every profile) and raw strings `r"…"`, `rb`, `rf` | done — identical to CPython on the test script |
 | Exception hierarchy `BaseException` → `Error` (= `Exception`) and `GeneratorExit`; `KeyError` str is the repr of the key; `args == ()` when raised without arguments; string repr picks quotes like Python | done |
 | `datetime` (date, time, datetime, timedelta: arithmetic, comparisons, isoformat/fromisoformat, strftime/strptime, ISO calendar; naive times only, `now()`/`timestamp()` use UTC — `tzinfo` not yet), `NotImplemented` with reflected operators, `__abs__`/`__pos__`/`__round__`/`__hash__`/`__format__`/`__repr__`, `format()`, `print(end=, flush=)` | done — identical to CPython (TZ=UTC) on the test script |
-| Instances with `__hash__`/`__eq__` as dict keys and set items (currently identity) | todo |
+| Instances with `__hash__`/`__eq__` as dict keys and set items | done (hashes cached while a table is rebuilt; a `__eq__` that changes the dict raises RuntimeError) |
 | `complex`, `cmath`, `zlib`, `sqlite`, threading, lookbehind in `re`, `tzinfo` | todo (stage 3 continued) |
 | Quickening (adaptive specialisation), hidden classes, generational GC | todo (4.8) |
 | Old Polish docs (`docs/VX_JEZYK.md`, `docs/VX_vs_PYTHON.md`) contradict this roadmap | this file is the source of truth; old docs to be rewritten in English |

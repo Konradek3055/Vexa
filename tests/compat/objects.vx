@@ -1,0 +1,167 @@
+# keys with __hash__ / __eq__
+class P:
+    def __init__(self, x, y): self.x, self.y = x, y
+    def __eq__(self, o): return isinstance(o, P) and (self.x, self.y) == (o.x, o.y)
+    def __hash__(self): return hash((self.x, self.y))
+    def __repr__(self): return f"P({self.x}, {self.y})"
+d = {P(i % 7, i % 5): i for i in range(200)}
+print(len(d), d[P(3, 2)], P(1, 1) in d, P(9, 9) in d, {P(1, 2), P(1, 2), P(2, 1)} == {P(2, 1), P(1, 2)})
+print({(P(1, 2), "a"): 1}[(P(1, 2), "a")], d.get(P(0, 0)), len({P(1, 1)} | {P(1, 1), P(2, 2)}), {P(1, 1), P(2, 2)} - {P(1, 1)})
+del d[P(3, 2)]
+print(P(3, 2) in d, len(d))
+class NoHash:
+    def __eq__(self, o): return True
+try:
+    {NoHash(): 1}
+except TypeError as e:
+    print("TypeError", e)
+class Plain: pass
+p, q = Plain(), Plain()
+print(len({p: 1, q: 2, p: 3}), {1: "a", True: "b", 1.0: "c"}, len({0, False, 0.0}))
+print(hash(frozenset([1, 2])) == hash(frozenset([2, 1])), {frozenset([1, 2]): "x"}[frozenset([2, 1])], frozenset("ab") == {"a", "b"})
+# class bodies
+class Config:
+    """Docs."""
+    base = 10
+    double = base * 2
+    names = [n.upper() for n in ("a", "b")]
+    table = {}
+    for i in range(3):
+        table[i] = i * base
+    if double > 15:
+        big = True
+    x, y = 1, 2
+    class Inner:
+        z = 5
+    def get(self): return self.base
+    alias = get
+print(Config.double, Config.names, Config.table, Config.big, Config.x, Config.y, Config.Inner.z, Config().alias(), Config.__doc__, Config.i)
+# descriptors and attribute hooks
+class Typed:
+    def __init__(self, kind): self.kind = kind
+    def __set_name__(self, owner, name): self.name = "_" + name
+    def __get__(self, obj, owner=None):
+        if obj is None: return self
+        return getattr(obj, self.name)
+    def __set__(self, obj, value):
+        if not isinstance(value, self.kind): raise TypeError(f"{self.name[1:]} must be {self.kind.__name__}")
+        setattr(obj, self.name, value)
+class User:
+    name = Typed(str)
+    age = Typed(int)
+    def __init__(self, name, age): self.name, self.age = name, age
+u = User("Ala", 30)
+u.age += 1
+print(u.name, u.age, sorted(u.__dict__), type(User.name).__name__)
+try:
+    u.age = "x"
+except TypeError as e:
+    print(e)
+class Log:
+    def __init__(self): object.__setattr__(self, "log", [])
+    def __setattr__(self, k, v):
+        self.log.append(k)
+        super().__setattr__(k, v)
+    def __delattr__(self, k):
+        self.log.append("del " + k)
+        object.__delattr__(self, k)
+    def __getattr__(self, k):
+        if k.startswith("_"): raise AttributeError(k)
+        return "missing " + k
+l = Log()
+l.a = 1
+l.b = 2
+del l.a
+print(l.log, l.a, l.b, hasattr(l, "_x"), getattr(l, "_x", "default"))
+# __new__, class registration, metaclasses
+class Single:
+    _one = None
+    def __new__(cls, *a):
+        if cls._one is None:
+            cls._one = super().__new__(cls)
+        return cls._one
+    def __init__(self, v=0): self.v = v
+print(Single(1) is Single(2), Single._one.v)
+class Plugin:
+    registry = {}
+    def __init_subclass__(cls, key=None, **kw):
+        super().__init_subclass__(**kw)
+        cls.registry[key or cls.__name__] = cls
+class A(Plugin): pass
+class B(Plugin, key="bee"): pass
+print({k: c.__name__ for k, c in Plugin.registry.items()})
+class Meta(type):
+    def __init__(cls, name, bases, ns):
+        cls.tag = name.lower()
+        cls.count = 0
+    def __call__(cls, *args, **kw):
+        obj = super().__call__(*args, **kw)
+        cls.count += 1
+        return obj
+    def __len__(cls): return cls.count
+    def __iter__(cls): return iter([cls.tag, cls.count])
+    def __getitem__(cls, k): return (cls.tag, k)
+    def __contains__(cls, k): return k == cls.tag
+    def hello(cls): return "hello " + cls.tag
+class Thing(metaclass=Meta):
+    def __init__(self, v): self.v = v
+class Sub(Thing): pass
+Thing(1); Thing(2)
+print(len(Thing), list(Thing), Thing["k"], "thing" in Thing, Thing.hello(), Sub.tag, Sub(5).v, len(Sub), type(Thing).__name__, isinstance(Thing, Meta))
+T = type("T", (P,), {"z": 3, "norm": lambda self: self.x + self.y})
+print(T(1, 2).norm(), T.z, T.__name__, isinstance(T(1, 2), P), T.__mro__[1].__name__)
+# classmethod / super / property chains
+class Base:
+    kind = "base"
+    @classmethod
+    def make(cls, *a): return cls(*a)
+    @classmethod
+    def label(cls): return "L:" + cls.kind
+    @property
+    def size(self): return 1
+    @staticmethod
+    def add(a, b): return a + b
+class Derived(Base):
+    kind = "derived"
+    @classmethod
+    def label(cls): return super().label() + "!"
+    @property
+    def size(self): return super().size + 1
+print(type(Derived.make()).__name__, Derived.label(), Derived().label(), Derived().size, Derived.add(1, 2), Derived().add(3, 4))
+# comparison protocol
+class V:
+    def __init__(self, n): self.n = n
+    def __lt__(self, o): return self.n < o.n
+    def __le__(self, o): return self.n <= o.n
+    def __gt__(self, o): return self.n > o.n
+    def __ge__(self, o): return self.n >= o.n
+    def __ne__(self, o): return "custom"
+print(V(1) < V(2), V(1) > V(2), V(2) <= V(2), V(1) >= V(2), V(1) != V(1), [v.n for v in sorted([V(3), V(1), V(2)], reverse=True)])
+class Money:
+    def __init__(self, v): self.v = v
+    def __radd__(self, o): return Money(self.v + o)
+    def __add__(self, o): return Money(self.v + (o.v if isinstance(o, Money) else o))
+    def __iadd__(self, o): return Money(self.v + o.v)
+    def __invert__(self): return Money(-self.v)
+    def __getitem__(self, i): return (i.start, i.stop, i.step) if isinstance(i, slice) else i
+    def __int__(self): return int(self.v)
+    def __float__(self): return float(self.v)
+    def __index__(self): return int(self.v)
+print(sum([Money(1), Money(2)]).v, (~Money(3)).v, Money(0)[1:2], Money(0)[::3], Money(0)["k"], int(Money(4)), float(Money(5)), [10, 20, 30][Money(1)])
+class Seq:
+    def __getitem__(self, i):
+        if i >= 3: raise IndexError
+        return i * 10
+print(list(Seq()), 20 in Seq(), 25 in Seq())
+# functions are objects
+def fn(a):
+    """Doc of fn."""
+    return a
+fn.calls = 3
+print(fn.__name__, fn.__doc__, fn.calls, hasattr(fn, "nope"), (lambda: 0).__name__, callable(fn), [].append.__name__)
+# types
+print(type(1) is int, type("a") == str, type(1.5).__name__, type(None).__name__, type([]), type(P), type(int), int, [int, str][0]("7"))
+print(isinstance(True, int), isinstance(1, bool), isinstance(1, (str, (int, float))), isinstance(P, type), isinstance(1, object), isinstance(None, type(None)), isinstance("a", (list, dict)))
+print(list(map(str.upper, ["a", "b"])), str.join("-", ["x", "y"]), dict.fromkeys("ab", 0), sorted(["b", "A"], key=str.lower))
+print(1 == True, [1] == (1,), {1} == {1.0}, range(3) == range(0, 3), range(0, 10, 3), reversed([1, 2]).__next__(), list(reversed("abc")))
+print([n for n in dir(Base()) if n[0] != '_'], vars(P(1, 2)), P(1, 2).__class__.__name__, callable(P), ascii("ż€😀"))

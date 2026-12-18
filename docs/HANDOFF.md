@@ -114,11 +114,15 @@ Done and verified identical to CPython on test scripts:
 Next, in this order unless the owner says otherwise:
 
 0. Speed: beat CPython on every line of `bench_full.vx` (see the table above), without weakening the sandbox.
-1. Instances with `__hash__`/`__eq__` as dict keys and set items. Currently identity; needs the VM inside
-   `ValueHash`/`ValueEq`.
-2. `async`/`await` and a task scheduler; generator `return` value in `StopIteration.value`.
-3. `__setattr__`, the descriptor protocol (`__get__`/`__set__`), `__slots__`, metaclasses.
-4. Bit operations on big ints, `bytearray`/`memoryview`, `complex`/`cmath`, `zlib`, `sqlite`, threading, lookbehind in
+1. Python compatibility, first package: **done** (star-unpacking, nested and lazy comprehensions, `raise … from`, full
+   format specs, dict keys with `__hash__`/`__eq__`, general class bodies, descriptors, `__setattr__`, `__new__`,
+   metaclasses without `__new__`, `StopIteration.value`, type objects, `frozenset`, `open()`, big-int bit operations).
+   New modules (`modules_std.cpp`): functools, itertools, operator, enum, dataclasses, abc, contextlib, copy, typing, types,
+   heapq, bisect, string, textwrap, io, base64, csv. `tests/compat/*.vx` run in VX and CPython (`tests/compat.py`, in CI).
+2. `async`/`await` and a task scheduler.
+3. Subclassing built-in types (`class D(dict)`: a clear TypeError today), metaclass `__new__`, `__slots__`, `__context__`,
+   live `obj.__dict__`, `logging`, `pathlib`, `argparse`, `decimal`, `fractions`.
+4. `bytearray`/`memoryview`, `complex`/`cmath`, `zlib`, `sqlite`, threading, lookbehind in
    `re`, `tzinfo`.
 5. VM performance: attribute inline caches / hidden classes (the objects benchmark), quickening, a NaN-boxing
    experiment, generational GC. Each change needs a benchmark gate.

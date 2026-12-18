@@ -180,38 +180,61 @@ struct JsonParser {
     }
 };
 
-void jsonEscape(std::string& out, const std::string& s) {
+struct JsonOut {
+    std::string indent;             // text of one level; pretty = one item per line
+    bool pretty = false, sortKeys = false, ascii = false, allowNan = false;
+    std::string itemSep = ", ", keySep = ": ";
+    Value def;                      // default=function for other types
+};
+
+void jsonEscape(std::string& out, const std::string& s, bool ascii) {
     out += '"';
-    for (unsigned char c : s) {
+    char b[16];
+    for (size_t i = 0; i < s.size(); i++) {
+        unsigned char c = (unsigned char)s[i];
         switch (c) {
             case '"': out += "\\\""; break; case '\\': out += "\\\\"; break; case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break; case '\t': out += "\\t"; break;
+            case '\r': out += "\\r"; break; case '\t': out += "\\t"; break; case '\b': out += "\\b"; break; case '\f': out += "\\f"; break;
             default:
-                if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); out += b; }
-                else out += (char)c;
+                if (c < 0x20) { snprintf(b, sizeof b, "\\u%04x", c); out += b; }
+                else if (c < 0x80 || !ascii) out += (char)c;
+                else {
+                    size_t n = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+                    uint32_t cp = c & (0x7F >> n);
+                    for (size_t k = 1; k < n && i + k < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
+                    i += n - 1;
+                    if (cp >= 0x10000) { cp -= 0x10000; snprintf(b, sizeof b, "\\u%04x\\u%04x", 0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF)); }
+                    else snprintf(b, sizeof b, "\\u%04x", cp);
+                    out += b;
+                }
         }
     }
     out += '"';
 }
 
-void jsonDump(VM& vm, Value v, std::string& out, int indent, int level) {
+void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
     if (level > 200) vm.fail("ValueError", "json.dumps: nested too deeply (circular reference?)");
     if (out.size() > vm.limits.maxString) vm.error("json.dumps: result too long");
-    auto nl = [&](int lv) { if (indent > 0) { out += '\n'; out.append((size_t)(indent * lv), ' '); } };
+    auto nl = [&](int lv) { if (o.pretty) { out += '\n'; for (int i = 0; i < lv; i++) out += o.indent; } };
     if (v.isNil()) { out += "null"; return; }
     if (v.isBool()) { out += v.b ? "true" : "false"; return; }
     if (v.isNum()) {
-        if (!std::isfinite(v.n)) vm.fail("ValueError", "json.dumps: NaN and infinity are not valid JSON");
+        if (!std::isfinite(v.n)) {
+            if (!o.allowNan) vm.fail("ValueError", "json.dumps: NaN and infinity are not valid JSON");
+            out += std::isnan(v.n) ? "NaN" : v.n > 0 ? "Infinity" : "-Infinity";
+            return;
+        }
         out += vm.toStr(v);
         return;
     }
     if (v.isObj()) {
         switch (v.o->type) {
-            case OT::Str: jsonEscape(out, ((ObjStr*)v.o)->s); return;
+            case OT::Str: jsonEscape(out, ((ObjStr*)v.o)->s, o.ascii); return;
+            case OT::BigInt: out += vm.toStr(v); return;
             case OT::List: {
-                auto& l = ((ObjList*)v.o)->v;
+                const ValVec l = ((ObjList*)v.o)->v;         // a copy: default= may run code that changes the list
                 out += '[';
-                for (size_t i = 0; i < l.size(); i++) { if (i) out += indent > 0 ? "," : ", "; nl(level + 1); jsonDump(vm, l[i], out, indent, level + 1); }
+                for (size_t i = 0; i < l.size(); i++) { if (i) out += o.itemSep; nl(level + 1); jsonDump(vm, l[i], out, o, level + 1); }
                 if (!l.empty()) nl(level);
                 out += ']';
                 return;
@@ -219,18 +242,25 @@ void jsonDump(VM& vm, Value v, std::string& out, int indent, int level) {
             case OT::Dict: {
                 auto* d = (ObjDict*)v.o;
                 if (d->isSet) break;
+                const ValVec keys = d->keys, vals = d->vals;
+                std::vector<size_t> order(keys.size());
+                for (size_t i = 0; i < order.size(); i++) order[i] = i;
+                if (o.sortKeys) std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return vm.compare(keys[a], keys[b]) < 0; });
                 out += '{';
-                for (size_t i = 0; i < d->keys.size(); i++) {
-                    if (i) out += indent > 0 ? "," : ", ";
+                bool first = true;
+                for (size_t i : order) {
+                    if (!first) out += o.itemSep;
+                    first = false;
                     nl(level + 1);
-                    Value k = d->keys[i];
-                    if (k.isObj() && k.o->type == OT::Str) jsonEscape(out, ((ObjStr*)k.o)->s);
-                    else if (k.isNum() || k.isBool() || k.isNil()) jsonEscape(out, k.isNil() ? "null" : vm.toStr(k));
+                    Value k = keys[i];
+                    if (k.isObj() && k.o->type == OT::Str) jsonEscape(out, ((ObjStr*)k.o)->s, o.ascii);
+                    else if (k.isNil() || k.isBool()) out += k.isNil() ? "\"null\"" : k.b ? "\"true\"" : "\"false\"";
+                    else if (k.isNum() || k.o->type == OT::BigInt) jsonEscape(out, vm.toStr(k), o.ascii);
                     else vm.fail("TypeError", "json.dumps: keys must be str, int, float, bool or None");
-                    out += ": ";
-                    jsonDump(vm, d->vals[i], out, indent, level + 1);
+                    out += o.keySep;
+                    jsonDump(vm, vals[i], out, o, level + 1);
                 }
-                if (!d->keys.empty()) nl(level);
+                if (!keys.empty()) nl(level);
                 out += '}';
                 return;
             }
@@ -238,7 +268,13 @@ void jsonDump(VM& vm, Value v, std::string& out, int indent, int level) {
             default: break;
         }
     }
-    vm.fail("TypeError", std::string("json.dumps: object of type ") + vm.typeName(v) + " is not JSON serializable");
+    if (vm.opClass(v)) {            // IntEnum, StrEnum and other number-like members
+        bool done = false;
+        Value iv = vm.instanceOp(v, "__index__", Value::nil(), done);
+        if (done) { jsonDump(vm, iv, out, o, level + 1); return; }
+    }
+    if (!o.def.isNil()) { jsonDump(vm, vm.callValue(o.def, 1, &v), out, o, level + 1); return; }
+    vm.fail("TypeError", std::string("Object of type ") + vm.typeName(v) + " is not JSON serializable");
 }
 
 // ---------------------------------------------------------------- fs / os
@@ -354,6 +390,103 @@ def post(url, body, headers=None):
     return request("POST", url, body, headers)
 )VX";
 
+// open(): file objects on top of fs. A file is read whole when opened and written when flushed or closed.
+const char* OPEN_VX = R"VX(
+import fs
+import io
+
+class _File:
+    def __init__(self, name, mode, encoding, newline):
+        kind = [c for c in mode if c in "rwax"]
+        if len(kind) != 1 or any(c not in "rwaxbt+" for c in mode) or "b" in mode and "t" in mode:
+            raise ValueError(f"invalid mode: {mode!r}")
+        self.name, self.mode, self.encoding = name, mode, encoding
+        self._binary = "b" in mode
+        self._newline = newline
+        self._reads = kind[0] == "r" or "+" in mode
+        self._writes = kind[0] != "r" or "+" in mode
+        data = b""
+        if kind[0] == "x":
+            if fs.exists(name):
+                raise FileExistsError(f"File exists: {name!r}")
+        if kind[0] == "r" or kind[0] == "a" and fs.exists(name):
+            data = fs.read_bytes(name)
+        if kind[0] in "wx":
+            fs.write_bytes(name, b"")
+        if self._binary:
+            self._m = io.BytesIO(data)
+        else:
+            text = data.decode(encoding)
+            if newline is None and "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            self._m = io.StringIO(text)
+        if kind[0] == "a":
+            self._m.seek(0, 2)
+        self._dirty = False
+        self.closed = False
+    def _check(self, ok, what):
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+        if not ok:
+            raise io.UnsupportedOperation("not " + what)
+    def read(self, n=-1):
+        self._check(self._reads, "readable")
+        return self._m.read(n)
+    def readline(self, size=-1):
+        self._check(self._reads, "readable")
+        return self._m.readline(size)
+    def readlines(self, hint=-1): return list(self)
+    def __iter__(self):
+        self._check(self._reads, "readable")
+        return iter(self._m)
+    def __next__(self): return next(self._m)
+    def write(self, s):
+        self._check(self._writes, "writable")
+        n = self._m.write(s)
+        self._dirty = True
+        return n
+    def writelines(self, lines):
+        for l in lines:
+            self.write(l)
+    def flush(self):
+        if self._dirty:
+            data = self._m.getvalue()
+            if not self._binary:
+                if self._newline == "\r\n":
+                    data = data.replace("\n", "\r\n")
+                data = data.encode(self.encoding)
+            fs.write_bytes(self.name, data)
+            self._dirty = False
+    def seek(self, pos, whence=0): return self._m.seek(pos, whence)
+    def tell(self): return self._m.tell()
+    def truncate(self, size=None):
+        self._check(self._writes, "writable")
+        self._dirty = True
+        return self._m.truncate(size)
+    def readable(self): return self._reads
+    def writable(self): return self._writes
+    def seekable(self): return True
+    def close(self):
+        if not self.closed:
+            self.flush()
+            self.closed = True
+    def __enter__(self): return self
+    def __exit__(self, *exc): self.close()
+    def __repr__(self): return f"<file name={self.name!r} mode={self.mode!r}>"
+
+_opened = []
+def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+    f = _File(str(file), mode, encoding or "utf-8", newline)
+    if f._writes:
+        _opened[:] = [x for x in _opened if not x.closed]
+        _opened.append(f)
+    return f
+def _flush_all():               # files left open at the end of the program
+    for f in _opened:
+        if not f.closed:
+            f.close()
+)VX";
+
 }  // namespace
 
 // json: pure computation, available in every profile (also in games)
@@ -368,16 +501,48 @@ void VM::installJson() {
         if (p.i != s.size()) p.bad("extra data");
         return v;
     });
-    put(*this, m, "dumps", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
-        needArgs(vm, "dumps", argc, 1, 1);
-        int indent = 0;
+    auto options = [](VM& vm, const KwArgs* kw) {
+        JsonOut o;
+        bool sep = false;
         if (kw) for (auto& [k, v] : *kw) {
-            if (k->s == "indent") indent = v.isNil() ? 0 : (int)std::max<int64_t>(0, std::min<int64_t>(16, vm.intArg(v, "indent")));
-            else vm.fail("TypeError", "dumps() got an unexpected keyword argument '" + k->s + "'");
+            if (k->s == "indent") {
+                if (v.isNil()) continue;
+                o.pretty = true;
+                o.indent = v.isObj() && v.o->type == OT::Str ? ((ObjStr*)v.o)->s.substr(0, 16) : std::string((size_t)std::max<int64_t>(0, std::min<int64_t>(16, vm.intArg(v, "indent"))), ' ');
+                if (!sep) o.itemSep = ",";
+            } else if (k->s == "sort_keys") o.sortKeys = vm.truthy(v);
+            else if (k->s == "ensure_ascii") o.ascii = vm.truthy(v);
+            else if (k->s == "allow_nan") o.allowNan = vm.truthy(v);
+            else if (k->s == "default") o.def = v;
+            else if (k->s == "separators") {
+                if (v.isNil()) continue;
+                if (!v.isObj() || v.o->type != OT::List || ((ObjList*)v.o)->v.size() != 2) vm.fail("TypeError", "separators must be (item_separator, key_separator)");
+                o.itemSep = vm.toStr(((ObjList*)v.o)->v[0]); o.keySep = vm.toStr(((ObjList*)v.o)->v[1]);
+                sep = true;
+            } else if (k->s != "skipkeys" && k->s != "check_circular") vm.fail("TypeError", "dumps() got an unexpected keyword argument '" + k->s + "'");
         }
+        return o;
+    };
+    put(*this, m, "dumps", [options](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        needArgs(vm, "dumps", argc, 1, 1);
         std::string out;
-        jsonDump(vm, a[0], out, indent, 0);
+        jsonDump(vm, a[0], out, options(vm, kw), 0);
         return vm.strv(out);
+    });
+    // dump(obj, file) / load(file): any object with write() / read()
+    put(*this, m, "dump", [options](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        needArgs(vm, "dump", argc, 2, 2);
+        std::string out;
+        jsonDump(vm, a[0], out, options(vm, kw), 0);
+        Value s = vm.strv(out);
+        vm.callValue(vm.getAttr(a[1], vm.str("write")), 1, &s);
+        return Value::nil();
+    });
+    put(*this, m, "load", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "load", argc, 1, 1);
+        Value s = vm.callValue(vm.getAttr(a[0], vm.str("read")), 0, nullptr);
+        Value loads = *((ObjDict*)vm.importModule(vm.str("json")).o)->find(vm.strv("loads"));
+        return vm.callValue(loads, 1, &s);
     });
 }
 
@@ -587,6 +752,33 @@ void VM::installStandard(const std::vector<std::string>& args) {
     roots.back() = Value::obj(cl);
     call(Value::obj(cl), {});
     roots.pop_back();
+
+    // open(): the file class is compiled on the first call
+    defineNative("open", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        ObjDict* m = vm.module("_files");
+        Value name = vm.strv("open");
+        if (!m->find(name)) {
+            m->set(vm.strv("__name__"), vm.strv("_files"));
+            ObjDict* saved = vm.compilingGlobals;
+            vm.compilingGlobals = m;
+            ObjFunc* fn;
+            try { fn = compile(vm, OPEN_VX, "_files"); } catch (...) { vm.compilingGlobals = saved; throw; }
+            vm.compilingGlobals = saved;
+            vm.roots.push_back(Value::obj(fn));
+            ObjClosure* cl = vm.alloc<ObjClosure>(fn);
+            vm.roots.back() = Value::obj(cl);
+            try { vm.callValue(Value::obj(cl), 0, nullptr); } catch (...) { vm.roots.pop_back(); throw; }
+            vm.roots.pop_back();
+        }
+        return vm.callValue(*m->find(name), argc, a, kw);
+    });
+}
+
+/** Writes files that the program left open. The `vx` program calls it at the end, also after an error. */
+void VM::closeFiles() {
+    Value* m = modules->find(strv("_files"));
+    if (!m) return;
+    if (Value* f = ((ObjDict*)m->o)->find(strv("_flush_all"))) call(*f, {});
 }
 
 }  // namespace vx

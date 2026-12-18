@@ -15,6 +15,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 #include "../src/vx/vx.h"
 
@@ -101,10 +102,22 @@ static void configure(VM& vm, const std::vector<std::string>& args) {
     ObjDict* tm = vm.module("time");
     static const auto t0 = std::chrono::steady_clock::now();
     tm->set(vm.strv("perf_counter"), Value::obj(vm.alloc<ObjNative>("perf_counter", [](VM&, int, Value*, const KwArgs*) {
-        return Value::num(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        return Value::fnum(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     })));
     tm->set(vm.strv("time"), Value::obj(vm.alloc<ObjNative>("time", [](VM&, int, Value*, const KwArgs*) {
-        return Value::num(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
+        return Value::fnum(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
+    })));
+    tm->set(vm.strv("monotonic"), *tm->find(vm.strv("perf_counter")));
+    tm->set(vm.strv("process_time"), *tm->find(vm.strv("perf_counter")));
+    auto ns = [](const char* n, int64_t (*now)()) { return [n, now](VM& vm, int, Value*, const KwArgs*) { (void)n; Value r; parseBigInt(vm, std::to_string(now()), r); return r; }; };
+    tm->set(vm.strv("time_ns"), Value::obj(vm.alloc<ObjNative>("time_ns", ns("time_ns", [] { return (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }))));
+    tm->set(vm.strv("perf_counter_ns"), Value::obj(vm.alloc<ObjNative>("perf_counter_ns", ns("perf_counter_ns", [] { return (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(); }))));
+    tm->set(vm.strv("sleep"), Value::obj(vm.alloc<ObjNative>("sleep", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        double s = argc == 1 ? vm.numArg(a[0], "sleep") : -1;
+        if (!(s >= 0)) vm.fail("ValueError", "sleep length must be non-negative");
+        fflush(stdout);
+        std::this_thread::sleep_for(std::chrono::duration<double>(std::min(s, 1e9)));
+        return Value::nil();
     })));
     vm.installStandard(args);   // the vx program is the `standard` profile: fs, os, socket, http
     vm.printErr = [](const std::string& s) { fflush(stdout); fwrite(s.data(), 1, s.size(), stderr); fputc('\n', stderr); fflush(stderr); };
@@ -199,14 +212,21 @@ int main(int argc, char** argv) {
     setupImports(vm, slash == std::string::npos ? "." : path.substr(0, slash));
     try {
         vm.run(src, path);
+        vm.closeFiles();
         vm.emitText("", false, true);
         vm.emitText("", true, true);
     } catch (VxError& e) {
+        try { vm.frames.clear(); vm.handlers.clear(); vm.sp = 0; vm.closeFiles(); } catch (VxError& e2) { fprintf(stderr, "%s\n", e2.full().c_str()); }
         vm.emitText("", false, true);
         vm.emitText("", true, true);
         fflush(stdout);
         if (e.kind == "SystemExit") {            // sys.exit(code): number → exit status, text → stderr and status 1
             std::string m = e.what();
+            if (e.payload.isObj()) {
+                Value c = vm.getAttr(e.payload, vm.str("code"));
+                if (c.isNil()) return 0;
+                if (c.isNum() || c.isBool()) return (int)vm.intArg(c, "exit");
+            }
             auto pos = m.find("SystemExit");
             if (pos != std::string::npos) m = m.substr(pos + 10);
             while (!m.empty() && (m[0] == ':' || m[0] == ' ')) m.erase(0, 1);

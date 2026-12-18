@@ -1,0 +1,94 @@
+def chain():
+    try:
+        try:
+            1 / 0
+        except ZeroDivisionError as e:
+            raise ValueError("bad") from e
+    except ValueError as e:
+        return repr(e), repr(e.__cause__), e.__suppress_context__
+print(chain())
+try:
+    raise KeyError("k") from None
+except LookupError as e:
+    print(repr(e), e.args, e.__cause__)
+class AppError(Exception):
+    def __init__(self, code, text):
+        self.code = code
+        self.text = text
+try:
+    raise AppError(5, "oops")
+except AppError as e:
+    print(e, e.args, e.code, repr(e))
+class Plain(Exception): pass
+print(repr(Plain()), repr(Plain(1)), str(Plain(1, "b")), Plain("x").args, Plain.__name__, Exception.__name__)
+print(issubclass(ZeroDivisionError, ArithmeticError), issubclass(IndexError, LookupError), issubclass(NotImplementedError, RuntimeError), issubclass(ModuleNotFoundError, ImportError))
+def kind(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__
+print(kind(lambda: [].pop()), kind(lambda: {}.pop("a")), kind(lambda: [1].index(2)), kind(lambda: "a".index("b")), kind(lambda: [1].remove(3)))
+print(kind(lambda: int("x")), kind(lambda: {}["a"]), kind(lambda: [][0]), kind(lambda: None.foo), kind(lambda: undefined_name), kind(lambda: len(5)))
+print(kind(lambda: max([])), kind(lambda: next(iter([]))), kind(lambda: {[1]: 2}), kind(lambda: {1: 2}[{}]), kind(lambda: (1).x), kind(lambda: float("1x")), kind(lambda: 1 << -1))
+print(max([], default="none"), min([], default=None))
+def gen():
+    r = yield 1
+    print("got", r)
+    return "result"
+it = gen()
+next(it)
+try:
+    it.send("v")
+except StopIteration as e:
+    print("value", e.value, e.args)
+def outer():
+    r = yield from gen()
+    print("inner returned", r)
+    r = yield from [10, 20]
+    return r
+print(list(outer()))
+def bad():
+    yield 1
+    raise StopIteration
+try:
+    list(bad())
+except RuntimeError as e:
+    print("RuntimeError", e)
+class Ctx:
+    def __init__(self, swallow): self.swallow = swallow
+    def __enter__(self): return self
+    def __exit__(self, t, v, tb):
+        print("exit", t.__name__ if t else None, v)
+        return self.swallow
+with Ctx(True):
+    raise KeyError("in with")
+try:
+    with Ctx(False):
+        raise SystemExit(3)
+except SystemExit as e:
+    print("SystemExit", e.code)
+def closing():
+    try:
+        yield 1
+    finally:
+        print("cleanup")
+c = closing()
+next(c)
+c.close()
+# variables shared between a generator and the closures it makes
+def shared():
+    n = 0
+    def inc():
+        nonlocal n
+        n += 1
+        return n
+    yield inc
+    yield n
+    n = 10
+    yield inc
+s = shared()
+f = next(s)
+f(); f()
+print(next(s))
+next(s)
+print(f())
