@@ -13,8 +13,8 @@ class NoHash:
     def __eq__(self, o): return True
 try:
     {NoHash(): 1}
-except TypeError as e:
-    print("TypeError", e)
+except TypeError:           # the wording differs between CPython versions
+    print("TypeError")
 class Plain: pass
 p, q = Plain(), Plain()
 print(len({p: 1, q: 2, p: 3}), {1: "a", True: "b", 1.0: "c"}, len({0, False, 0.0}))
