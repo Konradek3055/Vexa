@@ -1,59 +1,73 @@
+# Shallow and deep copies.
+from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _restore, __newobj__
+__all__ = ["Error", "copy", "deepcopy", "replace"]
 class Error(Exception): pass
+error = Error
 
+_ATOMS = {type(None), int, float, bool, str, bytes, range, type, type(Ellipsis), type(NotImplemented), type(len), type(lambda: 0)}
+_CONTAINERS = {list, dict, set, bytearray}
 def copy(x):
-    if isinstance(x, (list, dict, set)):
-        return x.copy()
-    if isinstance(x, (int, float, str, bytes, tuple, frozenset, range, type)) or x is None or callable(x) and not hasattr(type(x), "__mro__"):
-        return x
     cls = type(x)
-    if hasattr(cls, "__copy__"):
-        return x.__copy__()
-    if not hasattr(cls, "__mro__"):
-        raise Error(f"cannot copy '{cls.__name__}' object")
-    new = object.__new__(cls)
-    for k, v in x.__dict__.items():
-        object.__setattr__(new, k, v)
-    return new
+    if cls in _ATOMS or cls is tuple or cls is frozenset or isinstance(x, type): return x
+    if cls in _CONTAINERS: return x.copy()
+    f = getattr(cls, "__copy__", None)
+    if f is not None: return x.__copy__()
+    return _rebuild(x, _reduced(x, cls), None, None)
 
-def deepcopy(x, memo=None):
-    if x is None or isinstance(x, (int, float, str, bytes, range, type)):
-        return x
-    memo = {} if memo is None else memo
-    key = id(x)
-    if key in memo:
-        return memo[key][1]
-    if isinstance(x, list):
-        new = []
-        memo[key] = (x, new)            # x is kept alive: its id stays unique
-        for v in x:
-            new.append(deepcopy(v, memo))
-        return new
-    if isinstance(x, dict):
-        new = {}
-        memo[key] = (x, new)
-        for k, v in x.items():
-            new[deepcopy(k, memo)] = deepcopy(v, memo)
-        return new
-    if isinstance(x, (tuple, set, frozenset)):
-        new = type(x)([deepcopy(v, memo) for v in x])
-        memo[key] = (x, new)
-        return new
+def _reduced(x, cls):
+    f = dispatch_table.get(cls)
+    if f is not None: return f(x)
+    if cls.__name__ in ("complex", "slice", "property", "Pattern", "ref", "module") and cls.__module__ in ("builtins", "re", "weakref") and cls.__name__ not in ("module",): return ""
+    f = getattr(x, "__reduce_ex__", None)
+    return f(4) if f is not None else _reduce_any(x, 4)
+
+def deepcopy(x, memo=None, _nil=[]):
     cls = type(x)
-    if hasattr(cls, "__deepcopy__"):
-        new = x.__deepcopy__(memo)
-        memo[key] = (x, new)
-        return new
-    if not hasattr(cls, "__mro__"):
-        if callable(x):
-            return x
-        raise Error(f"cannot copy '{cls.__name__}' object")
-    if hasattr(cls, "_member_map_"):
-        return x                        # enum members are unique
-    new = object.__new__(cls)
-    memo[key] = (x, new)
-    for k, v in x.__dict__.items():
-        object.__setattr__(new, k, deepcopy(v, memo))
-    return new
+    if cls in _ATOMS: return x
+    if memo is None: memo = {}
+    key = id(x)
+    y = memo.get(key, _nil)
+    if y is not _nil: return y
+    if cls is list:
+        y = memo[key] = []
+        for v in x: y.append(deepcopy(v, memo))
+    elif cls is dict:
+        y = memo[key] = {}
+        for k, v in x.items(): y[deepcopy(k, memo)] = deepcopy(v, memo)
+    elif cls is tuple:
+        y = [deepcopy(v, memo) for v in x]
+        if key in memo: return memo[key]                # the tuple contains itself through a list
+        for a, b in zip(x, y):
+            if a is not b: y = tuple(y); break
+        else: y = x
+    elif isinstance(x, type): return x
+    else:
+        f = getattr(cls, "__deepcopy__", None)
+        y = x.__deepcopy__(memo) if f is not None else _rebuild(x, _reduced(x, cls), memo, deepcopy)
+    if y is not x:
+        memo[key] = y
+        memo.setdefault(id(memo), []).append(x)         # x lives as long as the memo: its id stays unique
+    return y
+
+def _rebuild(x, r, memo, deep):
+    if isinstance(r, str): return x
+    func, args, state, items, pairs, setter = (tuple(r) + (None,) * 4)[:6]
+    if deep: args = [deep(a, memo) for a in args]
+    y = func(*args)
+    if deep: memo[id(x)] = y
+    if state is not None:
+        if deep: state = deep(state, memo)
+        if setter is not None: setter(y, state)
+        else: _restore(y, state)
+    if items is not None:
+        for v in items: y.append(deep(v, memo) if deep else v)
+    if pairs is not None:
+        for k, v in pairs:
+            if deep: y[deep(k, memo)] = deep(v, memo)
+            else: y[k] = v
+    return y
 
 def replace(obj, /, **changes):
-    return obj.__replace__(**changes)
+    f = getattr(type(obj), "__replace__", None)
+    if f is None: raise TypeError(f"replace() does not support {type(obj).__name__} objects")
+    return f(obj, **changes)

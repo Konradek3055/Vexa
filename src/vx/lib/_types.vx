@@ -303,3 +303,4 @@ class super:                            # super(C, obj), and `s = super()`
         return __super_attr(o, c, n)
     def __repr__(self): return f"<super: <class '{_get(self, '_c').__name__}'>, <{type(_get(self, '_o')).__name__} object>>"
 _get = object.__getattribute__
+for _k in (complex, memoryview, super): _k.__module__ = "builtins"

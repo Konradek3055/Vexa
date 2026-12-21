@@ -27,7 +27,7 @@ struct NoSub {
 };
 
 const std::set<std::string>& dunders(const std::string& type) {
-    static const std::set<std::string> common = {"__eq__", "__ne__", "__str__", "__repr__", "__hash__", "__format__", "__init__", "__new__", "__sizeof__"};
+    static const std::set<std::string> common = {"__eq__", "__ne__", "__str__", "__repr__", "__hash__", "__format__", "__init__", "__new__", "__sizeof__", "__reduce__", "__reduce_ex__", "__getstate__"};
     auto with = [&](std::initializer_list<const char*> more) { std::set<std::string> s = common; for (auto m : more) s.insert(m); return s; };
     static const std::set<std::string> seq = with({"__len__", "__getitem__", "__iter__", "__contains__", "__lt__", "__le__", "__gt__", "__ge__", "__add__", "__mul__", "__rmul__"});
     static const std::set<std::string> str = [&] { auto s = seq; s.insert("__mod__"); return s; }();
@@ -152,6 +152,7 @@ Value VM::typeDunder(const std::string& type, ObjStr* name) {
                 return vm.newNative(c, argc - 1, a + 1, kw);
             }
             if (argc < 1) vm.fail("TypeError", "unbound method " + type + "." + nm + "() needs an argument");
+            if (nm == "__reduce__" || nm == "__reduce_ex__" || nm == "__getstate__") return vm.callValue(vm.getAttr(vm.importModule(vm.str("copyreg")), vm.str("_object" + nm)), argc, a, kw);
             if (std::string(vm.rawTypeName(a[0])) != type && !(type == "int" && a[0].isBool()) && !(type == "NoneType" && a[0].isNil()))
                 vm.fail("TypeError", "descriptor '" + nm + "' requires a '" + type + "' object but received a '" + vm.typeName(a[0]) + "'");
             return vm.rawOp(nm, argc, a, kw);

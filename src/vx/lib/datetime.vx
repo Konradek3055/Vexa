@@ -249,6 +249,8 @@ class tzinfo:
         return dt + dst
 class timezone(tzinfo):
     __slots__ = ("_off", "_name")
+    def __new__(cls, offset, name=None):
+        return timezone.utc if name is None and cls is timezone and isinstance(offset, timedelta) and not offset and hasattr(timezone, "utc") else object.__new__(cls)
     def __init__(self, offset, name=None):
         if not isinstance(offset, timedelta): raise TypeError("offset must be a timedelta")
         if not timedelta(-1) < offset < timedelta(1): raise ValueError("offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not " + repr(offset) + ".")

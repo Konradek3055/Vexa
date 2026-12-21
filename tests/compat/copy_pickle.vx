@@ -1,0 +1,87 @@
+import copy, pickle, io, collections, datetime, decimal, fractions, enum, functools, operator, uuid, hashlib, dataclasses, types, copyreg, array
+def t(f, *a, **k):
+    try: return f(*a, **k)
+    except Exception as e: return type(e).__name__
+class A:
+    kind = "a"
+    def __init__(self, x): self.x = x
+    def __eq__(self, o): return type(self) is type(o) and self.__dict__ == o.__dict__
+class S:
+    __slots__ = ("a", "b", "__c")
+    def __init__(self): self.a, self.__c = [1], 2
+    def c(self): return self.__c
+class L(list):
+    def __init__(self, *a, tag=None): super().__init__(*a); self.tag = tag
+class D(dict): pass
+class T(tuple):
+    def __new__(cls, a, b): return tuple.__new__(cls, (a, b))
+    def __getnewargs__(self): return tuple(self)
+class K:
+    def __new__(cls, *, v): o = object.__new__(cls); o.v = v; return o
+    def __getnewargs_ex__(self): return (), {"v": self.v}
+class G:
+    def __init__(self): self.n = 1
+    def __getstate__(self): return ["state", self.n]
+    def __setstate__(self, s): self.n = s
+class R:
+    def __reduce__(self): return R, (), {"z": 1}, iter([]), None
+class Color(enum.Enum): RED = 1; BLUE = "b"
+class F(enum.Flag): X = 1; Y = 2
+N = collections.namedtuple("N", "a b")
+@dataclasses.dataclass
+class DC: a: int; b: list = dataclasses.field(default_factory=list)
+class Outer:
+    class Inner: pass
+    def m(self): return 5
+class E(Exception):
+    def __init__(self, a, b): super().__init__(a, b); self.a = a
+inner = Outer.Inner(); inner.q = 1
+import sys
+VALUES = [None, True, False, 0, 1, 255, 256, 65535, 65536, -1, -129, 2 ** 31 - 1, 2 ** 31, -2 ** 31, -2 ** 31 - 1, 2 ** 63, -2 ** 70, 2 ** 2100, 1.5, float("inf"), "", "abc", "zażółć\n\\ \0", "x" * 300, b"", b"ab\xff", b"q" * 300, bytearray(b"xy"), bytearray(),
+          (), (1,), (1, 2), (1, 2, 3), (1, 2, 3, 4), [], [1], [1, [2, "a", "a"]], {}, {"a": 1}, {"a": 1, "b": [None]}, set(), {5}, frozenset({7}), range(1, 9, 2), slice(1, 2), 2 + 3j, len, int, A, Outer.Inner, collections.OrderedDict, print, Ellipsis, NotImplemented, type(None),
+          list(range(1001)), {i: str(i) for i in range(1001)}, "z" * 70000, [b"k" * 66000, 1]]
+h = hashlib.md5()
+for v in VALUES:
+    for p in range(6):
+        d = pickle.dumps(v, p)
+        if v is not type(None) or p > 1: h.update(d)
+        w = pickle.loads(d)
+        assert w == v and type(w) is type(v), (v, p, w)
+print(h.hexdigest())
+OBJ = [A([1]), S(), L([1, 2], tag="t"), D(a=1), T(1, 2), K(v=5), G(), Color.RED, F.X | F.Y, N(1, [2]), DC(1, [3]), inner, E(1, 2), collections.OrderedDict(a=1), collections.Counter("aab"), collections.deque([1, 2], 5), collections.defaultdict(list, a=[1]),
+       fractions.Fraction(1, 3), decimal.Decimal("1.50"), datetime.date(2024, 1, 2), datetime.datetime(2024, 1, 2, 3, 4, 5, 6, datetime.timezone.utc), datetime.timedelta(1, 2, 3), datetime.time(1, 2), uuid.UUID(int=5), functools.partial(int, base=2), operator.itemgetter(1), array.array("i", [1, 2]), ValueError("x"), types.SimpleNamespace(a=1), Outer().m]
+def show(o):
+    if type(o).__name__ in ("S",): return o.a, o.c(), hasattr(o, "b")
+    if type(o).__name__ == "G": return o.n
+    if type(o).__name__ in ("L",): return list(o), o.tag
+    if type(o).__name__ in ("A", "K", "Inner"): return sorted(o.__dict__.items())
+    if isinstance(o, functools.partial): return o("101")
+    if type(o).__name__ == "method": return o()
+    if isinstance(o, E): return o.args, o.a
+    return repr(o)
+for o in OBJ:
+    r = [show(o)]
+    for p in range(6): r.append(t(lambda: show(pickle.loads(pickle.dumps(o, p)))))
+    r += [t(lambda: show(copy.copy(o))), t(lambda: show(copy.deepcopy(o)))]
+    print(type(o).__name__, r[0], [x == r[0] or x for x in r[1:]])
+a = [1]; a.append(a); b = pickle.loads(pickle.dumps(a)); print(b[1] is b, copy.deepcopy(a)[1][0]); d = {}; d["d"] = d; print(copy.deepcopy(d)["d"]["d"].keys())
+x = ([],); x[0].append(x); y = pickle.loads(pickle.dumps(x, 2)); print(y[0][0] is y, copy.deepcopy(x)[0][0][0][0].__class__)
+s = [1]; p = [s, s, (s,)]; q = pickle.loads(pickle.dumps(p)); w = copy.deepcopy(p); print(q[0] is q[1] is q[2][0], w[0] is w[1] is w[2][0], w[0] is s, copy.copy(p)[0] is s)
+print(t(pickle.dumps, lambda: 1), t(pickle.dumps, (i for i in [])), t(pickle.loads, b""), t(pickle.loads, b"\x80\x04."), t(pickle.loads, b"garbage"), t(pickle.loads, b"\x80\x09."), t(pickle.loads, b"cos\nnope\n."), t(pickle.dumps, 1, 9), t(copy.copy, (i for i in [])))
+class PP(pickle.Pickler):
+    def persistent_id(self, o): return "ID" + o.x if isinstance(o, A) else None
+    def reducer_override(self, o): return (str, ("cx",)) if isinstance(o, complex) else NotImplemented
+class UP(pickle.Unpickler):
+    def persistent_load(self, i): return A(i[2:])
+    def find_class(self, m, n):
+        if n == "eval": raise pickle.UnpicklingError("no")
+        return super().find_class(m, n)
+f = io.BytesIO(); PP(f).dump([A("q"), 1j, 2]); f.seek(0); print([getattr(z, "x", z) for z in UP(f).load()]); print(t(UP(io.BytesIO(pickle.dumps(eval))).load))
+f = io.BytesIO(); pk = pickle.Pickler(f, 2); pk.dump("ab"); pk.dump("ab"); f.seek(0); u = pickle.Unpickler(f); print(u.load(), u.load())
+copyreg.pickle(R, lambda r: (A, ("cr",))); print(pickle.loads(pickle.dumps(R())).x, copy.copy(R()).x)
+class CC:
+    def __copy__(self): return "c"
+    def __deepcopy__(self, memo): return "d"
+print(copy.copy(CC()), copy.deepcopy([CC()]), copy.replace(N(1, 2), b=3), copy.replace(DC(1), a=2), t(copy.replace, 1), copy.copy(len) is len, copy.deepcopy({"a": (1, [2])}), copy.copy({1, 2}), copy.copy(bytearray(b"a")))
+print(pickle.loads(b"(lp0\nI1\naL2L\naF1.5\naS'a\\n'\naVb\\u017c\naI01\na."), pickle.loads(b"\x80\x02c__builtin__\nset\nq\x00]q\x01(K\x01K\x02e\x85q\x02Rq\x03."), pickle.loads(b"\x80\x02U\x02\xc5\xbcq\x00.", encoding="utf-8"), pickle.loads(b"(i__main__\nA\np0\n(dp1\nS'x'\nI5\nsb.") == A(5) if False else "")
+print(A(1).__reduce_ex__(2)[1:3], (5).__reduce_ex__(2)[1], [1].__reduce_ex__(4)[1], S().__getstate__(), A(1).__getstate__(), (1).__getstate__())

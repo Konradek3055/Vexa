@@ -120,7 +120,7 @@ static void setupImports(VM& vm, const std::string& baseDir) {
         std::string rel = name;
         for (char& c : rel) if (c == '.') c = '/';
         std::vector<std::string> where = dirs;
-        if (!sandbox) if (Value* sys = vm.modules->find(vm.strv("sys"))) if (Value* p = ((ObjDict*)sys->o)->find(vm.strv("path")); p && p->isObj() && p->o->type == OT::List) {
+        if (!sandbox) if (Value* sys = vm.modules->find(vm.strv("sys"))) if (moduleDict(*sys)) if (Value* p = moduleDict(*sys)->find(vm.strv("path")); p && p->isObj() && p->o->type == OT::List) {
             where.clear();
             for (auto& x : ((ObjList*)p->o)->v) if (x.isObj() && x.o->type == OT::Str) where.push_back(((ObjStr*)x.o)->s.empty() ? "." : ((ObjStr*)x.o)->s);
         }

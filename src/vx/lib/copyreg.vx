@@ -1,0 +1,113 @@
+# How objects are taken apart and put together again: used by copy and pickle.
+__all__ = ["pickle", "constructor", "add_extension", "remove_extension", "clear_extension_cache"]
+dispatch_table = {}
+
+def pickle(ob_type, pickle_function, constructor_ob=None):
+    if not callable(pickle_function): raise TypeError("reduction functions must be callable")
+    dispatch_table[ob_type] = pickle_function
+    if constructor_ob is not None: constructor(constructor_ob)
+def constructor(object):
+    if not callable(object): raise TypeError("constructors must be callable")
+
+def __newobj__(cls, *args): return cls.__new__(cls, *args)
+def __newobj_ex__(cls, args, kwargs): return cls.__new__(cls, *args, **kwargs)
+def _reconstructor(cls, base, state):
+    if base is object: return object.__new__(cls)
+    obj = base.__new__(cls, state)
+    if base.__init__ != object.__init__: base.__init__(obj, state)
+    return obj
+
+_PLAIN = (int, float, bool, str, bytes, bytearray, tuple, list, dict, set, frozenset)
+def _slotnames(cls):
+    names = []
+    for c in cls.__mro__:
+        slots = c.__dict__.get("__slots__", ()) if c not in _PLAIN and c is not object else ()
+        for n in (slots,) if isinstance(slots, str) else slots:
+            if n in ("__dict__", "__weakref__"): continue
+            if n.startswith("__") and not n.endswith("__"):
+                stripped = c.__name__.lstrip("_")
+                if stripped: n = f"_{stripped}{n}"
+            if n not in names: names.append(n)
+    return names
+def _own_dict(obj):
+    try: return dict(obj.__dict__)
+    except AttributeError: return None
+def _object__getstate__(obj):
+    state = _own_dict(obj) or None
+    cls = type(obj)
+    if cls in _PLAIN or obj is None: return None
+    slots = {n: getattr(obj, n) for n in _slotnames(cls) if hasattr(obj, n)}
+    if slots and state: state = {k: v for k, v in state.items() if k not in slots} or None
+    return (state, slots) if slots else state
+
+def _cannot(obj): raise TypeError(f"cannot pickle '{type(obj).__name__}' object")
+def _object__reduce__(obj): return _object__reduce_ex__(obj, 0)
+def _object__reduce_ex__(obj, protocol):
+    cls = type(obj)
+    own = getattr(cls, "__reduce__", None)
+    if own is not None and cls not in _PLAIN and own is not object.__reduce__ and getattr(own, "__name__", "") == "__reduce__" and any(["__reduce__" in c.__dict__ for c in cls.__mro__ if c is not object and c not in _PLAIN]):
+        return obj.__reduce__()
+    if isinstance(obj, BaseException):
+        return (cls, obj.args, state) if (state := _own_dict(obj)) else (cls, obj.args)
+    if isinstance(obj, (set, frozenset)): return cls, (list(obj),), obj.__getstate__()
+    if cls is range: return range, (obj.start, obj.stop, obj.step)
+    if cls is slice: return slice, (obj.start, obj.stop, obj.step)
+    if cls is complex: return complex, (obj.real, obj.imag)
+    if obj is None or obj is NotImplemented or obj is Ellipsis: _cannot(obj)
+    if isinstance(obj, bytearray): return bytearray, (bytes(obj),) if obj else (), obj.__getstate__()
+    kind = cls.__name__
+    if kind == "method" and cls.__module__ == "builtins": return getattr, (obj.__self__, obj.__func__.__name__)
+    if cls.__module__ == "builtins" and cls not in _PLAIN:
+        if kind in ("list_iterator", "tuple_iterator", "str_iterator", "iterator", "map", "filter", "zip", "enumerate", "generator", "function", "module", "type", "builtin_function_or_method", "dict_keys", "dict_values", "dict_items", "property", "staticmethod", "classmethod", "code", "frame", "traceback", "mappingproxy", "memoryview", "coroutine", "super"): _cannot(obj)
+    if protocol < 2:
+        for base in cls.__mro__:
+            if base in _PLAIN: break
+        else: base = object
+        if base is cls: _cannot(obj)
+        if _slotnames(cls) and type(obj).__getstate__ is object.__getstate__: raise TypeError(f"a class that defines __slots__ without defining __getstate__ cannot be pickled with protocol {protocol}")
+        state = obj.__getstate__()
+        args = (cls, base, None if base is object else base(obj))
+        return (_reconstructor, args, state) if state else (_reconstructor, args)
+    args, kwargs = (), None
+    if hasattr(cls, "__getnewargs_ex__"):
+        new = obj.__getnewargs_ex__()
+        if not isinstance(new, tuple) or len(new) != 2: raise TypeError(f"__getnewargs_ex__ should return a tuple, not '{type(new).__name__}'" if not isinstance(new, tuple) else f"__getnewargs_ex__ should return a tuple of length 2, not {len(new)}")
+        args, kwargs = new
+        if not isinstance(args, tuple): raise TypeError(f"first item of the tuple returned by __getnewargs_ex__ must be a tuple, not '{type(args).__name__}'")
+        if not isinstance(kwargs, dict): raise TypeError(f"second item of the tuple returned by __getnewargs_ex__ must be a dict, not '{type(kwargs).__name__}'")
+    elif hasattr(cls, "__getnewargs__"):
+        args = obj.__getnewargs__()
+        if not isinstance(args, tuple): raise TypeError(f"__getnewargs__ should return a tuple, not '{type(args).__name__}'")
+    else:
+        for base in (int, float, str, bytes, tuple):
+            if isinstance(obj, base): args = (base(obj),); break
+    state = obj.__getstate__()
+    items = iter(list(obj)) if isinstance(obj, list) else None
+    pairs = iter(list(obj.items())) if isinstance(obj, dict) else None
+    if kwargs: return __newobj_ex__, (cls, args, kwargs), state, items, pairs
+    return __newobj__, (cls,) + args, state, items, pairs
+
+_extension_registry, _inverted_registry, _extension_cache = {}, {}, {}
+def add_extension(module, name, code):
+    code = int(code)
+    if not 1 <= code <= 0x7FFFFFFF: raise ValueError("code out of range")
+    key = module, name
+    if _extension_registry.get(key) == code and _inverted_registry.get(code) == key: return
+    if key in _extension_registry: raise ValueError(f"key {key} is already registered with code {_extension_registry[key]}")
+    if code in _inverted_registry: raise ValueError(f"code {code} is already in use for key {_inverted_registry[code]}")
+    _extension_registry[key], _inverted_registry[code] = code, key
+def remove_extension(module, name, code):
+    key = module, name
+    if _extension_registry.get(key) != code or _inverted_registry.get(code) != key: raise ValueError(f"key {key} is not registered with code {code}")
+    del _extension_registry[key], _inverted_registry[code]
+    _extension_cache.pop(code, None)
+def clear_extension_cache(): _extension_cache.clear()
+
+def _restore(obj, state):
+    """Gives a new object the state that __getstate__ returned."""
+    f = getattr(obj, "__setstate__", None)
+    if f is not None: f(state); return
+    slots = None
+    if isinstance(state, tuple) and len(state) == 2: state, slots = state
+    for d in (state, slots):
+        for k, v in (d or {}).items(): object.__setattr__(obj, k, v)

@@ -20,13 +20,13 @@ Value VM::importModule(ObjStr* nameStr) {
         if (m->isNil()) fail("ImportError", "import of " + name + " halted; None in sys.modules");
         return *m;
     }
-    if (name == "builtins") { globals->isModule = true; modules->set(Value::obj(nameStr), Value::obj(globals)); return Value::obj(globals); }
+    if (name == "builtins") { const Value m = moduleOf(globals); modules->set(Value::obj(nameStr), m); return m; }
     for (char c : name) if (!(std::isalnum((unsigned char)c) || c == '_' || c == '.' || (unsigned char)c >= 0x80)) fail("ImportError", "Invalid module name '" + name + "'");
     if (name.empty() || name.find("..") != std::string::npos || name.front() == '.' || name.back() == '.') fail("ImportError", "Invalid module name '" + name + "'");
     const size_t dot = name.rfind('.');
     Value parent;
     auto attach = [&](Value mod) {               // `import a.b`: b becomes an attribute of a
-        if (dot != std::string::npos && parent.isObj() && parent.o->type == OT::Dict) ((ObjDict*)parent.o)->set(strv(name.substr(dot + 1)), mod);
+        if (dot != std::string::npos && moduleDict(parent)) moduleDict(parent)->set(strv(name.substr(dot + 1)), mod);
         return mod;
     };
     if (dot != std::string::npos) {
@@ -37,7 +37,7 @@ Value VM::importModule(ObjStr* nameStr) {
             catch (VxError& e) {
                 std::string src, path;                  // pkg.sub exists without pkg/__init__: a namespace package
                 if (!errorIs(e, "ModuleNotFoundError") || !(installVxModule(name) || (moduleLoader && moduleLoader(name, src, path)))) throw;
-                parent = Value::obj(module(pn));
+                parent = moduleOf(module(pn));
             }
         }
         if (Value* m = modules->find(Value::obj(nameStr))) return attach(*m);       // the parent imported it
@@ -50,7 +50,6 @@ Value VM::importModule(ObjStr* nameStr) {
     importing.push_back(name);
     struct Pop { std::vector<std::string>& v; ~Pop() { v.pop_back(); } } popGuard{importing};
     ObjDict* mod = dict();
-    mod->isModule = true;
     const size_t nroots = roots.size();
     roots.push_back(Value::obj(mod));
     const size_t slash = path.find_last_of("/\\");
@@ -65,7 +64,7 @@ Value VM::importModule(ObjStr* nameStr) {
         l->v.push_back(strv(slash == std::string::npos ? "." : path.substr(0, slash)));
         mod->set(strv("__path__"), Value::obj(l));
     }
-    modules->set(Value::obj(nameStr), Value::obj(mod));     // before it runs: a circular import sees the names defined so far
+    modules->set(Value::obj(nameStr), moduleOf(mod));     // before it runs: a circular import sees the names defined so far
     ObjDict* saved = compilingGlobals;
     compilingGlobals = mod;
     try {
@@ -87,7 +86,7 @@ Value VM::importModule(ObjStr* nameStr) {
     }
     roots.resize(nroots);
     Value* now = modules->find(Value::obj(nameStr));        // a module may put another object in sys.modules
-    return attach(now ? *now : Value::obj(mod));
+    return attach(now ? *now : moduleOf(mod));
 }
 
 /** `from .x import y` / `from .. import z`: the name is relative to the package of the importing module. */
@@ -107,8 +106,7 @@ Value VM::importRelative(const std::string& name, ObjDict* from) {
 
 Value VM::importFrom(Value mod, ObjStr* name) {
     std::string mn = "?";
-    if (mod.isObj() && mod.o->type == OT::Dict) {
-        auto* d = (ObjDict*)mod.o;
+    if (ObjDict* d = moduleDict(mod)) {
         if (Value* v = d->find(Value::obj(name))) return *v;
         if (Value* n = d->find(strv("__name__")); n && n->isObj() && n->o->type == OT::Str) mn = ((ObjStr*)n->o)->s;
         if (Value* s = modules->find(strv(mn + "." + name->s))) return *s;
@@ -133,7 +131,7 @@ Value* VM::lazyGlobal(ObjStr* name) {
     if (it == table.end()) return nullptr;
     NativeScope ns(*this);
     Value m = importModule(str(it->second));
-    Value* v = ((ObjDict*)m.o)->find(Value::obj(name));
+    Value* v = moduleDict(m) ? moduleDict(m)->find(Value::obj(name)) : nullptr;
     if (!v) return nullptr;
     globals->set(Value::obj(name), *v);
     return globals->find(Value::obj(name));

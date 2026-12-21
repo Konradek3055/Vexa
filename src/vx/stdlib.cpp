@@ -351,7 +351,7 @@ void VM::installJson() {
     // dump(obj, file) / load(file): any object with write() / read()
     put(*this, m, "dump", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         needArgs(vm, "dump", argc, 2, 2);
-        Value s = vm.callValue(*((ObjDict*)vm.importModule(vm.str("json")).o)->find(vm.strv("dumps")), 1, a, kw);
+        Value s = vm.callValue(vm.getAttr(vm.importModule(vm.str("json")), vm.str("dumps")), 1, a, kw);
         vm.callValue(vm.getAttr(a[1], vm.str("write")), 1, &s);
         return Value::nil();
     });
@@ -366,7 +366,7 @@ void VM::installJson() {
     put(*this, m, "load", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         needArgs(vm, "load", argc, 1, 1);
         Value s = vm.callValue(vm.getAttr(a[0], vm.str("read")), 0, nullptr);
-        Value loads = *((ObjDict*)vm.importModule(vm.str("json")).o)->find(vm.strv("loads"));
+        Value loads = vm.getAttr(vm.importModule(vm.str("json")), vm.str("loads"));
         return vm.callValue(loads, 1, &s, kw);
     });
 }
@@ -391,7 +391,7 @@ void VM::installConsole(const std::vector<std::string>& args) {
 void VM::closeFiles() {
     for (const char* n : {"threading", "atexit", "_files"}) {
         Value* m = modules->find(strv(n));
-        if (m && m->isObj() && m->o->type == OT::Dict) if (Value* f = ((ObjDict*)m->o)->find(strv("_at_end"))) call(*f, {});
+        if (m && moduleDict(*m)) if (Value* f = moduleDict(*m)->find(strv("_at_end"))) call(*f, {});
     }
 }
 

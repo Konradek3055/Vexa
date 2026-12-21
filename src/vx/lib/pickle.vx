@@ -1,0 +1,456 @@
+# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
+import struct as _s, sys as _sys
+from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _extension_registry, _inverted_registry, _restore
+HIGHEST_PROTOCOL, DEFAULT_PROTOCOL, format_version = 5, 4, "4.0"
+compatible_formats = ["1.0", "1.1", "1.2", "1.3", "2.0", "3.0", "4.0", "5.0"]
+__all__ = ["PickleError", "PicklingError", "UnpicklingError", "Pickler", "Unpickler", "PickleBuffer", "dump", "dumps", "load", "loads", "HIGHEST_PROTOCOL", "DEFAULT_PROTOCOL"]
+class PickleError(Exception): pass
+class PicklingError(PickleError): pass
+class UnpicklingError(PickleError): pass
+class PickleBuffer:
+    def __init__(self, obj): self._view = memoryview(obj)
+    def raw(self): return self._view
+    def release(self): self._view.release()
+
+# names of Python 2 modules for the old protocols
+_OLD = {"builtins": "__builtin__", "copyreg": "copy_reg", "queue": "Queue", "socketserver": "SocketServer", "configparser": "ConfigParser", "_thread": "thread", "http.cookies": "Cookie", "http.client": "httplib", "html.parser": "HTMLParser", "urllib.parse": "urlparse", "functools": "functools"}
+_OLD_NAMES = {("builtins", "range"): ("__builtin__", "xrange"), ("functools", "reduce"): ("__builtin__", "reduce"), ("builtins", "chr"): ("__builtin__", "unichr"), ("builtins", "str"): ("__builtin__", "unicode"), ("builtins", "int"): ("__builtin__", "long"),
+              ("itertools", "zip_longest"): ("itertools", "izip_longest"), ("builtins", "zip"): ("itertools", "izip"), ("builtins", "map"): ("itertools", "imap"), ("builtins", "filter"): ("itertools", "ifilter")}
+_NEW_NAMES = {v: k for k, v in _OLD_NAMES.items()}
+_NEW = {v: k for k, v in _OLD.items()}
+
+def _long(n):
+    if n == 0: return b""
+    size = (n.bit_length() >> 3) + 1
+    r = n.to_bytes(size, "little", signed=True)
+    if n < 0 and size > 1 and r[-1] == 0xFF and r[-2] & 0x80: r = r[:-1]
+    return r
+def encode_long(x): return _long(x)
+def decode_long(data): return int.from_bytes(data, "little", signed=True)
+
+def _walk(top, name):
+    obj = top
+    for part in name.split("."):
+        if part == "<locals>": raise AttributeError(f"Can't get local attribute {name!r} on {top!r}")
+        try: obj = getattr(obj, part)
+        except AttributeError: raise AttributeError(f"Can't get attribute {name!r} on {top!r}") from None
+    return obj
+def whichmodule(obj, name):
+    m = getattr(obj, "__module__", None)
+    if m is not None:
+        try:
+            if _walk(_module(m), name) is obj: return m
+        except (AttributeError, ImportError): pass
+    for n, module in list(_sys.modules.items()):
+        if n in ("__main__", "__mp_main__") or n[:1] == "_" or module is None: continue
+        try:
+            if _walk(module, name) is obj: return n
+        except AttributeError: pass
+    return m or "__main__"
+def _module(name):
+    if name not in _sys.modules: __import__(name)
+    return _sys.modules[name]
+
+_FRAME = 64 * 1024
+class Pickler:
+    def __init__(self, file, protocol=None, *, fix_imports=True, buffer_callback=None):
+        if protocol is None: protocol = DEFAULT_PROTOCOL
+        if protocol < 0: protocol = HIGHEST_PROTOCOL
+        elif protocol > HIGHEST_PROTOCOL: raise ValueError(f"pickle protocol must be <= {HIGHEST_PROTOCOL}")
+        if buffer_callback is not None and protocol < 5: raise ValueError("buffer_callback needs protocol >= 5")
+        if not hasattr(file, "write"): raise TypeError("file must have a 'write' attribute")
+        self._file, self.proto, self.bin, self.fix_imports, self._callback = file, int(protocol), protocol >= 1, fix_imports and protocol < 3, buffer_callback
+        self.memo, self.fast = {}, False
+        self._framing, self._frame = False, bytearray()
+    def clear_memo(self): self.memo.clear()
+    def persistent_id(self, obj): return None
+    def reducer_override(self, obj): return NotImplemented
+
+    # ---- output in frames (protocol 4+)
+    def _w(self, b):
+        self._frame += b
+    def _flush(self):
+        f = self._frame
+        if self._framing and len(f) >= 4: self._file.write(b"\x95" + _s.pack("<Q", len(f)) + bytes(f))
+        elif f: self._file.write(bytes(f))
+        self._frame = bytearray()
+    def dump(self, obj):
+        self._framing, self._frame = False, bytearray()
+        if self.proto >= 2: self._w(b"\x80" + bytes([self.proto])); self._flush()
+        self._framing = self.proto >= 4
+        self.save(obj)
+        self._w(b".")
+        self._flush()
+        self._framing = False
+    def _big(self, head, data):
+        if self._framing and len(data) >= _FRAME:
+            self._flush()
+            self._file.write(head)
+            self._file.write(data)
+        else: self._w(head + data)
+    def memoize(self, obj):
+        if self.fast: return
+        i = len(self.memo)
+        self.memo[id(obj)] = i, obj
+        if self.proto >= 4: self._w(b"\x94")
+        elif self.bin: self._w(b"q" + bytes([i]) if i < 256 else b"r" + _s.pack("<I", i))
+        else: self._w(b"p%d\n" % i)
+    def _get(self, i): self._w((b"h" + bytes([i]) if i < 256 else b"j" + _s.pack("<I", i)) if self.bin else b"g%d\n" % i)
+
+    def save(self, obj, save_persistent_id=True):
+        if self._framing and len(self._frame) >= _FRAME: self._flush()
+        if save_persistent_id:
+            pid = self.persistent_id(obj)
+            if pid is not None:
+                if self.bin: self.save(pid, False); self._w(b"Q")
+                else:
+                    try: self._w(b"P" + str(pid).encode("ascii") + b"\n")
+                    except UnicodeEncodeError: raise PicklingError("persistent IDs in protocol 0 must be ASCII strings") from None
+                return
+        t = type(obj)
+        if t in _SIMPLE: _SIMPLE[t](self, obj); return
+        x = self.memo.get(id(obj))
+        if x is not None: self._get(x[0]); return
+        r = self.reducer_override(obj)
+        if r is NotImplemented:
+            f = _SAVE.get(t)
+            if f is not None: f(self, obj); return
+            f = getattr(self, "dispatch_table", dispatch_table).get(t)
+            if f is not None: r = f(obj)
+            elif isinstance(obj, type): self._save_type(obj); return
+            else:
+                f = getattr(obj, "__reduce_ex__", None)
+                r = f(self.proto) if f is not None else _reduce_any(obj, self.proto)
+        if isinstance(r, str): self.save_global(obj, r); return
+        if not isinstance(r, tuple): raise PicklingError(f"__reduce__ must return a string or tuple, not {type(r).__name__}")
+        if not 2 <= len(r) <= 6: raise PicklingError("tuple returned by __reduce__ must contain 2 through 6 elements")
+        self.save_reduce(*r, obj=obj)
+
+    def save_reduce(self, func, args, state=None, listitems=None, dictitems=None, state_setter=None, *, obj=None):
+        if not isinstance(args, tuple): raise PicklingError(f"second item of the tuple returned by __reduce__ must be a tuple, not {type(args).__name__}")
+        if not callable(func): raise PicklingError(f"first item of the tuple returned by __reduce__ must be callable, not {type(func).__name__}")
+        name = getattr(func, "__name__", "")
+        if self.proto >= 2 and name == "__newobj_ex__":
+            cls, a, kw = args
+            if self.proto >= 4: self.save(cls); self.save(a); self.save(kw); self._w(b"\x92")
+            else:
+                from functools import partial
+                self.save(partial(cls.__new__, cls, *a, **kw)); self.save(()); self._w(b"R")
+        elif self.proto >= 2 and name == "__newobj__":
+            self.save(args[0])
+            self.save(args[1:])
+            self._w(b"\x81")
+        else: self.save(func); self.save(args); self._w(b"R")
+        if obj is not None:
+            if id(obj) in self.memo: self._w(b"0"); self._get(self.memo[id(obj)][0])
+            else: self.memoize(obj)
+        if listitems is not None: self._appends(list(listitems))
+        if dictitems is not None: self._setitems(list(dictitems))
+        if state is not None:
+            if state_setter is None: self.save(state); self._w(b"b")
+            else: self.save(state_setter); self.save(obj); self.save(state); self._w(b"\x86R0")
+
+    def _appends(self, items):
+        if not self.bin:
+            for x in items: self.save(x); self._w(b"a")
+        elif len(items) == 1: self.save(items[0]); self._w(b"a")
+        else:
+            for i in range(0, len(items), 1000):
+                self._w(b"(")
+                for x in items[i:i + 1000]: self.save(x)
+                self._w(b"e")
+    def _setitems(self, items):
+        if not self.bin or len(items) == 1:
+            for k, v in items: self.save(k); self.save(v); self._w(b"s")
+        else:
+            for i in range(0, len(items), 1000):
+                self._w(b"(")
+                for k, v in items[i:i + 1000]: self.save(k); self.save(v)
+                self._w(b"u")
+
+    def _none(self, obj): self._w(b"N")
+    def _bool(self, obj): self._w((b"\x88" if obj else b"\x89") if self.proto >= 2 else b"I01\n" if obj else b"I00\n")
+    def _int(self, n):
+        if self.bin:
+            if n >= 0:
+                if n < 256: self._w(b"K" + bytes([n])); return
+                if n < 65536: self._w(b"M" + _s.pack("<H", n)); return
+            if -0x80000000 <= n <= 0x7FFFFFFF: self._w(b"J" + _s.pack("<i", n)); return
+        if self.proto >= 2:
+            b = _long(n)
+            self._w((b"\x8a" + bytes([len(b)]) if len(b) < 256 else b"\x8b" + _s.pack("<i", len(b))) + b)
+        elif -0x80000000 <= n <= 0x7FFFFFFF: self._w(b"I%d\n" % n)
+        else: self._w(b"L%dL\n" % n)
+    def _float(self, x): self._w(b"G" + _s.pack(">d", x) if self.bin else b"F" + repr(x).encode() + b"\n")
+    def _bytes(self, b):
+        if self.proto < 3:
+            if not b: self.save_reduce(bytes, (), obj=b)
+            else:
+                import codecs
+                self.save_reduce(codecs.encode, (b.decode("latin1"), "latin1"), obj=b)
+            return
+        n = len(b)
+        if n < 256: self._w(b"C" + bytes([n]) + b)
+        elif n > 0xFFFFFFFF and self.proto >= 4: self._big(b"\x8e" + _s.pack("<Q", n), b)
+        else: self._big(b"B" + _s.pack("<I", n), b)
+        self.memoize(b)
+    def _bytearray(self, b):
+        if self.proto < 5:
+            if b: self.save_reduce(bytearray, (bytes(b),), obj=b)
+            else: self.save_reduce(bytearray, (), obj=b)
+            return
+        self._big(b"\x96" + _s.pack("<Q", len(b)), bytes(b))
+        self.memoize(b)
+    def _str(self, s):
+        if self.bin:
+            b = s.encode("utf-8", "surrogatepass")
+            n = len(b)
+            if n < 256 and self.proto >= 4: self._w(b"\x8c" + bytes([n]) + b)
+            elif n > 0xFFFFFFFF and self.proto >= 4: self._big(b"\x8d" + _s.pack("<Q", n), b)
+            else: self._big(b"X" + _s.pack("<I", n), b)
+        else:
+            for a, r in (("\\", "\\u005c"), ("\0", "\\u0000"), ("\n", "\\u000a"), ("\r", "\\u000d"), ("\x1a", "\\u001a")): s2 = s = s.replace(a, r)
+            self._w(b"V" + "".join([c if ord(c) < 256 else f"\\u{ord(c):04x}" if ord(c) < 65536 else f"\\U{ord(c):08x}" for c in s]).encode("latin1") + b"\n")
+    def _save_str(self, s): self._str(s); self.memoize(s)
+    def _tuple(self, t):
+        n = len(t)
+        if not n: self._w(b")" if self.bin else b"(t"); return
+        small = n <= 3 and self.proto >= 2
+        if not small: self._w(b"(")
+        for x in t: self.save(x)
+        if id(t) in self.memo:                  # the tuple contains itself
+            self._w(b"0" * n if small else b"1" if self.bin else b"0" * (n + 1))
+            self._get(self.memo[id(t)][0])
+            return
+        self._w(b"\x85\x86\x87"[n - 1:n] if small else b"t")
+        self.memoize(t)
+    def _list(self, l):
+        self._w(b"]" if self.bin else b"(l")
+        self.memoize(l)
+        self._appends(l)
+    def _dict(self, d):
+        self._w(b"}" if self.bin else b"(d")
+        self.memoize(d)
+        self._setitems(list(d.items()))
+    def _set(self, s):
+        if self.proto < 4: self.save_reduce(set, (list(s),), obj=s); return
+        self._w(b"\x8f")
+        self.memoize(s)
+        items = list(s)
+        for i in range(0, len(items), 1000):
+            self._w(b"(")
+            for x in items[i:i + 1000]: self.save(x)
+            self._w(b"\x90")
+    def _frozenset(self, s):
+        if self.proto < 4: self.save_reduce(frozenset, (list(s),), obj=s); return
+        self._w(b"(")
+        for x in s: self.save(x)
+        if id(s) in self.memo: self._w(b"1"); self._get(self.memo[id(s)][0]); return
+        self._w(b"\x91")
+        self.memoize(s)
+    def _buffer(self, obj):
+        if self.proto < 5: raise PicklingError("PickleBuffer can only be pickled with protocol >= 5")
+        m = obj.raw()
+        if self._callback is None or self._callback(obj):
+            b = m.tobytes()
+            self._bytes(b) if m.readonly else self._bytearray(bytearray(b))
+        else: self._w(b"\x97" + (b"\x98" if m.readonly else b""))
+    def _save_type(self, obj):
+        for v, n in ((None, "NoneType"), (NotImplemented, "NotImplementedType"), (Ellipsis, "ellipsis")):
+            if obj is type(v): self.save_reduce(type, (v,), obj=obj); return
+        self.save_global(obj)
+    def save_global(self, obj, name=None, _memo=True):
+        if name is None: name = getattr(obj, "__qualname__", None) or obj.__name__
+        module = whichmodule(obj, name)
+        try: found = _walk(_module(module), name)
+        except (ImportError, KeyError, AttributeError): raise PicklingError(f"Can't pickle {obj!r}: it's not found as {module}.{name}") from None
+        if found is not obj: raise PicklingError(f"Can't pickle {obj!r}: it's not the same object as {module}.{name}")
+        if self.proto >= 2 and (code := _extension_registry.get((module, name))) is not None:
+            self._w(b"\x82" + bytes([code]) if code < 256 else b"\x83" + _s.pack("<H", code) if code < 65536 else b"\x84" + _s.pack("<i", code))
+            return
+        if self.proto >= 4: self.save(module); self.save(name); self._w(b"\x93")
+        elif "." in name:
+            first, *rest = name.split(".")
+            for _ in rest:
+                self.save(getattr)
+                if self.proto < 2: self._w(b"(")
+            self.save_global(_walk(_module(module), first), first, False)
+            for part in rest:
+                self.save(part)
+                self._w(b"tR" if self.proto < 2 else b"\x86R")
+        else:
+            if self.fix_imports:
+                if (module, name) in _OLD_NAMES: module, name = _OLD_NAMES[module, name]
+                else: module = _OLD.get(module, module)
+            self._w(b"c" + module.encode() + b"\n" + name.encode() + b"\n")
+        if _memo: self.memoize(obj)
+P = Pickler
+_SIMPLE = {type(None): P._none, bool: P._bool, int: P._int, float: P._float}
+_SAVE = {str: P._save_str, bytes: P._bytes, bytearray: P._bytearray, tuple: P._tuple, list: P._list, dict: P._dict, set: P._set, frozenset: P._frozenset, PickleBuffer: P._buffer,
+         type(lambda: 0): P.save_global, type(len): P.save_global, type(NotImplemented): lambda self, o: self.save_global(o, "NotImplemented"), type(Ellipsis): lambda self, o: self.save_global(o, "Ellipsis")}
+
+_MARK = object()
+class Unpickler:
+    def __init__(self, file, *, fix_imports=True, encoding="ASCII", errors="strict", buffers=None):
+        self._file, self.fix_imports, self.encoding, self.errors = file, fix_imports, encoding, errors
+        self._buffers = iter(buffers) if buffers is not None else None
+        self.memo, self.proto = {}, 0
+        self._data, self._at = b"", 0
+    def persistent_load(self, pid): raise UnpicklingError("unsupported persistent id encountered")
+    def find_class(self, module, name):
+        if self.proto < 3 and self.fix_imports:
+            if (module, name) in _NEW_NAMES: module, name = _NEW_NAMES[module, name]
+            else: module = _NEW.get(module, module)
+        return _walk(_module(module), name) if self.proto >= 4 else getattr(_module(module), name)
+    def _read(self, n):
+        d, i = self._data, self._at
+        if i + n <= len(d):
+            self._at = i + n
+            return d[i:i + n]
+        out = d[i:]
+        self._data, self._at = b"", 0
+        out += self._file.read(n - len(out))
+        if len(out) < n: raise (EOFError("Ran out of input") if not out else UnpicklingError("pickle data was truncated"))
+        return out
+    def _line(self):
+        d, i = self._data, self._at
+        j = d.find(b"\n", i)
+        if j >= 0:
+            self._at = j + 1
+            return d[i:j]
+        out = d[i:] + self._file.readline()
+        self._data, self._at = b"", 0
+        if out[-1:] != b"\n": raise UnpicklingError("pickle data was truncated")
+        return out[:-1]
+    def _to_mark(self):
+        items, self._stack = self._stack, self._meta.pop() if self._meta else self._no_mark()
+        return items
+    def _no_mark(self): raise UnpicklingError("could not find MARK")
+    def load(self):
+        if not hasattr(self, "_file"): raise UnpicklingError(f"Unpickler.__init__() was not called by {type(self).__name__}.__init__()")
+        self._stack, self._meta, self.proto = [], [], 0
+        ops, read = _LOAD, self._read
+        while True:
+            c = read(1)[0]
+            f = ops.get(c)
+            if f is None:
+                if c == 46:
+                    if not self._stack: raise UnpicklingError("unpickling stack underflow")
+                    return self._stack.pop()
+                raise UnpicklingError(f"invalid load key, '{chr(c)}'." if 32 <= c < 127 else f"invalid load key, '\\x{c:02x}'.")
+            try: f(self)
+            except IndexError: raise UnpicklingError("unpickling stack underflow") from None
+    def _push(self, x): self._stack.append(x)
+    def _u(self, fmt, n): return _s.unpack(fmt, self._read(n))[0]
+    def _text(self, b): return b if self.encoding == "bytes" else b.decode(self.encoding, self.errors)
+    def _proto(self):
+        self.proto = self._read(1)[0]
+        if self.proto > HIGHEST_PROTOCOL: raise ValueError(f"unsupported pickle protocol: {self.proto}")
+    def _frame(self):
+        n = self._u("<Q", 8)
+        if self._at < len(self._data): return               # the whole pickle is in memory
+        self._data, self._at = self._file.read(n), 0
+        if len(self._data) < n: raise UnpicklingError("pickle exhausted before end of frame")
+    def _mark(self): self._meta.append(self._stack); self._stack = []
+    def _int(self):
+        t = self._line()
+        self._push(False if t == b"00" else True if t == b"01" else int(t, 0))
+    def _long(self):
+        t = self._line()
+        self._push(int(t[:-1] if t[-1:] == b"L" else t, 0))
+    def _long1(self): self._push(decode_long(self._read(self._read(1)[0])))
+    def _long4(self):
+        n = self._u("<i", 4)
+        if n < 0: raise UnpicklingError("LONG pickle has negative byte count")
+        self._push(decode_long(self._read(n)))
+    def _string(self):
+        t = self._line()
+        if len(t) < 2 or t[:1] != t[-1:] or t[:1] not in b"\"'": raise UnpicklingError("the STRING opcode argument must be quoted")
+        import codecs
+        self._push(self._text(codecs.escape_decode(t[1:-1])[0]))
+    def _get(self, i):
+        try: self._push(self.memo[i])
+        except KeyError: raise UnpicklingError(f"Memo value not found at index {i}") from None
+    def _global(self): self._push(self.find_class(self._line().decode(), self._line().decode()))
+    def _stack_global(self):
+        name, module = self._stack.pop(), self._stack.pop()
+        if type(name) is not str or type(module) is not str: raise UnpicklingError("STACK_GLOBAL requires str")
+        self._push(self.find_class(module, name))
+    def _ext(self, code):
+        if code not in _inverted_registry:
+            if code <= 0: raise UnpicklingError("EXT specifies code <= 0")
+            raise ValueError(f"unregistered extension code {code}")
+        self._push(self.find_class(*_inverted_registry[code]))
+    def _reduce(self):
+        a = self._stack.pop()
+        self._stack[-1] = self._stack[-1](*a)
+    def _newobj(self):
+        a = self._stack.pop()
+        cls = self._stack.pop()
+        self._push(cls.__new__(cls, *a))
+    def _newobj_ex(self):
+        kw, a, cls = self._stack.pop(), self._stack.pop(), self._stack.pop()
+        self._push(cls.__new__(cls, *a, **kw))
+    def _instance(self, cls, a): self._push(cls(*a) if a or not isinstance(cls, type) or hasattr(cls, "__getinitargs__") else cls.__new__(cls))
+    def _obj(self): a = self._to_mark(); self._instance(a[0], a[1:])
+    def _inst(self): cls = self.find_class(self._line().decode("ascii"), self._line().decode("ascii")); self._instance(cls, self._to_mark())
+    def _build(self): state = self._stack.pop(); _restore(self._stack[-1], state)
+    def _appends(self):
+        items = self._to_mark()
+        x = self._stack[-1]
+        if hasattr(x, "extend"): x.extend(items)
+        else:
+            for i in items: x.append(i)
+    def _append(self): v = self._stack.pop(); self._stack[-1].append(v)
+    def _setitem(self): v, k = self._stack.pop(), self._stack.pop(); self._stack[-1][k] = v
+    def _setitems(self):
+        items = self._to_mark()
+        d = self._stack[-1]
+        for i in range(0, len(items), 2): d[items[i]] = items[i + 1]
+    def _additems(self):
+        items = self._to_mark()
+        s = self._stack[-1]
+        if isinstance(s, set): s.update(items)
+        else:
+            for x in items: s.add(x)
+    def _dict(self): i = self._to_mark(); self._push({i[k]: i[k + 1] for k in range(0, len(i), 2)})
+    def _last(self, n): x = tuple(self._stack[-n:]); self._stack[-n:] = [x]
+    def _pop(self):
+        if self._stack: self._stack.pop()
+        else: self._to_mark()
+    def _next_buffer(self):
+        if self._buffers is None: raise UnpicklingError("pickle stream refers to out-of-band data but no *buffers* argument was given")
+        try: self._push(next(self._buffers))
+        except StopIteration: raise UnpicklingError("not enough out-of-band buffers") from None
+    def _readonly(self): self._stack[-1] = memoryview(self._stack[-1]).toreadonly()
+    def _put(self, i):
+        if i < 0: raise ValueError("negative PUT argument")
+        self.memo[i] = self._stack[-1]
+_LOAD = {ord(k): f for k, f in {
+    "\x80": Unpickler._proto, "\x95": Unpickler._frame, "(": Unpickler._mark, "N": lambda s: s._push(None), "\x88": lambda s: s._push(True), "\x89": lambda s: s._push(False),
+    "I": Unpickler._int, "L": Unpickler._long, "\x8a": Unpickler._long1, "\x8b": Unpickler._long4, "K": lambda s: s._push(s._read(1)[0]), "M": lambda s: s._push(s._u("<H", 2)), "J": lambda s: s._push(s._u("<i", 4)),
+    "F": lambda s: s._push(float(s._line())), "G": lambda s: s._push(s._u(">d", 8)), "S": Unpickler._string, "T": lambda s: s._push(s._text(s._read(s._u("<i", 4)))), "U": lambda s: s._push(s._text(s._read(s._read(1)[0]))),
+    "B": lambda s: s._push(s._read(s._u("<I", 4))), "C": lambda s: s._push(s._read(s._read(1)[0])), "\x8e": lambda s: s._push(s._read(s._u("<Q", 8))), "\x96": lambda s: s._push(bytearray(s._read(s._u("<Q", 8)))),
+    "V": lambda s: s._push(s._line().decode("raw-unicode-escape")), "X": lambda s: s._push(s._read(s._u("<I", 4)).decode("utf-8", "surrogatepass")), "\x8c": lambda s: s._push(s._read(s._read(1)[0]).decode("utf-8", "surrogatepass")), "\x8d": lambda s: s._push(s._read(s._u("<Q", 8)).decode("utf-8", "surrogatepass")),
+    ")": lambda s: s._push(()), "t": lambda s: s._push(tuple(s._to_mark())), "\x85": lambda s: s._last(1), "\x86": lambda s: s._last(2), "\x87": lambda s: s._last(3), "]": lambda s: s._push([]), "l": lambda s: s._push(s._to_mark()),
+    "}": lambda s: s._push({}), "d": Unpickler._dict, "\x8f": lambda s: s._push(set()), "\x91": lambda s: s._push(frozenset(s._to_mark())), "a": Unpickler._append, "e": Unpickler._appends, "s": Unpickler._setitem, "u": Unpickler._setitems, "\x90": Unpickler._additems,
+    "0": Unpickler._pop, "1": lambda s: s._to_mark(), "2": lambda s: s._push(s._stack[-1]), "g": lambda s: s._get(int(s._line())), "h": lambda s: s._get(s._read(1)[0]), "j": lambda s: s._get(s._u("<I", 4)),
+    "p": lambda s: s._put(int(s._line())), "q": lambda s: s._put(s._read(1)[0]), "r": lambda s: s._put(s._u("<I", 4)), "\x94": lambda s: s.memo.__setitem__(len(s.memo), s._stack[-1]),
+    "c": Unpickler._global, "\x93": Unpickler._stack_global, "\x82": lambda s: s._ext(s._read(1)[0]), "\x83": lambda s: s._ext(s._u("<H", 2)), "\x84": lambda s: s._ext(s._u("<i", 4)),
+    "R": Unpickler._reduce, "\x81": Unpickler._newobj, "\x92": Unpickler._newobj_ex, "o": Unpickler._obj, "i": Unpickler._inst, "b": Unpickler._build,
+    "P": lambda s: s._push(s.persistent_load(s._line().decode("ascii"))), "Q": lambda s: s._push(s.persistent_load(s._stack.pop())), "\x97": Unpickler._next_buffer, "\x98": Unpickler._readonly}.items()}
+
+def dump(obj, file, protocol=None, *, fix_imports=True, buffer_callback=None): Pickler(file, protocol, fix_imports=fix_imports, buffer_callback=buffer_callback).dump(obj)
+def dumps(obj, protocol=None, *, fix_imports=True, buffer_callback=None):
+    from io import BytesIO
+    f = BytesIO()
+    Pickler(f, protocol, fix_imports=fix_imports, buffer_callback=buffer_callback).dump(obj)
+    return f.getvalue()
+def load(file, *, fix_imports=True, encoding="ASCII", errors="strict", buffers=None): return Unpickler(file, fix_imports=fix_imports, encoding=encoding, errors=errors, buffers=buffers).load()
+def loads(data, /, *, fix_imports=True, encoding="ASCII", errors="strict", buffers=None):
+    if isinstance(data, str): raise TypeError("a bytes-like object is required, not 'str'")
+    from io import BytesIO
+    u = Unpickler(BytesIO(b""), fix_imports=fix_imports, encoding=encoding, errors=errors, buffers=buffers)
+    u._data = bytes(data)
+    return u.load()
+_Pickler, _Unpickler, _dumps, _loads = Pickler, Unpickler, dumps, loads

@@ -4,6 +4,7 @@ class deque:
     """List with a gap at the front: both ends in constant time."""
     __slots__ = ("_l", "_h", "maxlen", "__weakref__")
     __hash__ = None
+    def __reduce__(self): return type(self), ((),) if self.maxlen is None else ((), self.maxlen), self.__dict__ or None if hasattr(self, "__dict__") else None, iter(list(self))
     def __init__(self, items=(), maxlen=None):
         if maxlen is not None and maxlen < 0: raise ValueError("maxlen must be non-negative")
         self._l, self._h, self.maxlen = list(items), 0, maxlen
@@ -328,6 +329,8 @@ def namedtuple(typename, field_names, *, rename=False, defaults=(), module=None)
                     raise TypeError(f"Got unexpected field names: {[k]!r}")
             d.update(kw)
             return make(type(self), d.values())
+        __replace__ = _replace
+        def __getnewargs__(self): return tuple(self)
         @classmethod
         def _make(cls, items):
             t = make(cls, items)
@@ -342,7 +345,12 @@ def namedtuple(typename, field_names, *, rename=False, defaults=(), module=None)
         setattr(_NT, f, __tuple_field(i))
     _NT._field_defaults = optional
     _NT._fields = fields
-    _NT.__name__ = typename
+    _NT.__name__ = _NT.__qualname__ = typename
+    if module is None:
+        import sys
+        try: module = sys._getframe(1).f_globals.get("__name__", "__main__")
+        except (AttributeError, ValueError): pass
+    if module is not None: _NT.__module__ = module
     return _NT
 def __getattr__(name):
     if name == "abc":

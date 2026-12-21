@@ -7,6 +7,7 @@ def _pair(x):
     return None
 class Fraction:
     __slots__ = ("_n", "_d")
+    def __reduce__(self): return type(self), (self._n, self._d)
     def __new__(cls, numerator=0, denominator=None):
         self = object.__new__(cls)
         if denominator is None:

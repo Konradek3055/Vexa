@@ -1113,6 +1113,8 @@ void VM::installObject() {
     m("__str__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.text(vm.toStr(a[0], true)); });
     m("__format__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.text(vm.toStr(a[0])); });
     m("__init__", [](VM&, int, Value*, const KwArgs*) { return Value::nil(); });
+    for (const char* n : {"__reduce__", "__reduce_ex__", "__getstate__"})          // copy and pickle: written in VX
+        m(n, [n](VM& vm, int argc, Value* a, const KwArgs* kw) { return vm.callValue(vm.getAttr(vm.importModule(vm.str("copyreg")), vm.str(std::string("_object") + n)), argc, a, kw); });
     m("__sizeof__", [](VM&, int, Value*, const KwArgs*) { return Value::num(56); });
     m("__dir__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.callValue(vm.global("dir"), 1, a); });
     m("__init_subclass__", [](VM&, int, Value*, const KwArgs*) { return Value::nil(); });
@@ -1537,7 +1539,8 @@ void VM::builtins() {
         if (a[0].isObj() && a[0].o->type == OT::Inst) for (auto kv : ((ObjInst*)a[0].o)->fields) names.insert(kv.first->s);
         ObjClass* c = a[0].isObj() && a[0].o->type == OT::Inst ? ((ObjInst*)a[0].o)->cls : a[0].isObj() && a[0].o->type == OT::Class ? (ObjClass*)a[0].o : nullptr;
         if (c) { for (auto* k : c->order) names.insert(k->s); for (auto* b : c->mro) for (auto* k : b->order) names.insert(k->s); }
-        else if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet && (((ObjDict*)a[0].o)->isModule || ((ObjDict*)a[0].o)->find(vm.strv("__name__")))) { for (auto& k : ((ObjDict*)a[0].o)->keys()) names.insert(vm.toStr(k)); }
+        else if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet && ((ObjDict*)a[0].o)->find(vm.strv("__name__"))) { for (auto& k : ((ObjDict*)a[0].o)->keys()) names.insert(vm.toStr(k)); }
+        else if (ObjDict* md = moduleDict(a[0])) { for (auto& k : md->keys()) names.insert(vm.toStr(k)); }
         else for (auto& n : builtinNames(vm.typeName(a[0]))) names.insert(n);
         ObjList* l = vm.list();
         vm.roots.push_back(Value::obj(l));
@@ -1999,15 +2002,14 @@ void VM::builtins() {
         }
         return Value::obj(d);
     });
-    def("__is_module", [](VM&, int, Value* a, const KwArgs*) { return Value::boolean(a[0].isObj() && a[0].o->type == OT::Dict && ((ObjDict*)a[0].o)->isModule); });
+    def("__is_module", [](VM&, int, Value* a, const KwArgs*) { return Value::boolean(moduleDict(a[0]) != nullptr); });
     def("__new_module", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "module", argc, 2, 2);
         ObjDict* d = vm.dict();
-        d->isModule = true;
         d->set(vm.strv("__name__"), a[0]);
         d->set(vm.strv("__doc__"), a[1]);
         for (const char* n : {"__package__", "__loader__", "__spec__"}) d->set(vm.strv(n), Value::nil());
-        return Value::obj(d);
+        return vm.moduleOf(d);
     });
     def("__annotation", [](VM& vm, int argc, Value* a, const KwArgs*) {       // value of a type annotation, or its text
         size_t fr = vm.frames.size(), st = vm.sp, hd = vm.handlers.size();
@@ -2022,7 +2024,7 @@ void VM::builtins() {
         if (!is(a[0], OT::Closure)) vm.fail("TypeError", "not a function");
         auto* f = ((ObjClosure*)a[0].o)->fn;
         ObjDict* d = vm.dict();
-        d->isModule = true;                     // code.co_name reads like an attribute
+        vm.moduleOf(d);                         // a plain object with attributes is enough: code.co_name
         auto put = [&](const char* k, Value v) { d->set(vm.strv(k), v); };
         put("__name__", vm.strv("code"));
         put("co_name", vm.strv(f->name)); put("co_qualname", vm.strv(f->qualname())); put("co_filename", vm.strv(f->file));
@@ -2038,7 +2040,7 @@ void VM::builtins() {
         for (int16_t i : f->defIdx) defs->v.push_back(Value::num(i));
         put("co_defaults", Value::obj(defs));
         put("co_doc", f->doc ? Value::obj(f->doc) : Value::nil());
-        return Value::obj(d);
+        return vm.moduleOf(d);
     });
     // eval / exec / compile: VX source run inside the same VM with the same limits
     auto runSource = [](VM& vm, const char* what, int argc, Value* a, const KwArgs* kw, bool expr) -> Value {
@@ -2054,9 +2056,9 @@ void VM::builtins() {
             if (g != vm.globals) for (size_t i = 0; i < g->size(); i++) if (!scope->find(g->keys()[i])) scope->set(g->keys()[i], g->vals()[i]);
         }
         std::string src, name = "<string>";
-        if (is(a[0], OT::Dict) && ((ObjDict*)a[0].o)->isModule) {               // compile(...)
-            if (Value* s = ((ObjDict*)a[0].o)->find(vm.strv("co_source"))) src = vm.toStr(*s);
-            if (Value* s = ((ObjDict*)a[0].o)->find(vm.strv("co_filename"))) name = vm.toStr(*s);
+        if (ObjDict* code = moduleDict(a[0])) {               // compile(...)
+            if (Value* s = code->find(vm.strv("co_source"))) src = vm.toStr(*s);
+            if (Value* s = code->find(vm.strv("co_filename"))) name = vm.toStr(*s);
         } else if (is(a[0], OT::Bytes)) src = ((ObjBytes*)a[0].o)->data;
         else src = asStr(vm, a[0], what)->s;
         if (expr) src = "__eval_result = (" + src.substr(std::min(src.size(), src.find_first_not_of(" \t\n"))) + "\n)";
@@ -2088,11 +2090,10 @@ void VM::builtins() {
         try { compile(vm, !mode.isNil() && vm.toStr(mode) == "eval" ? "(" + src + "\n)" : src, name); }
         catch (VxError& e) { if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         ObjDict* d = vm.dict();
-        d->isModule = true;
         d->set(vm.strv("__name__"), vm.strv("code"));
         d->set(vm.strv("co_source"), vm.text(src));
         d->set(vm.strv("co_filename"), vm.text(name));
-        return Value::obj(d);
+        return vm.moduleOf(d);
     });
     def("__import__", [](VM& vm, int argc, Value* a, const KwArgs*) {
         ObjStr* n = vm.intern(asStr(vm, argc ? a[0] : Value::nil(), "__import__"));
@@ -2109,7 +2110,7 @@ void VM::builtins() {
     def("__weak", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "ref", argc, 2, 2);
         const bool ok = a[0].isObj() && (a[0].o->sub == 1 || a[0].o->type == OT::Inst || a[0].o->type == OT::Class || a[0].o->type == OT::Closure || a[0].o->type == OT::Gen || a[0].o->type == OT::Native || a[0].o->type == OT::Bound
-            || (a[0].o->type == OT::Dict && (((ObjDict*)a[0].o)->isSet || ((ObjDict*)a[0].o)->isModule)));
+            || a[0].o->type == OT::Module || (a[0].o->type == OT::Dict && ((ObjDict*)a[0].o)->isSet));
         if (!ok) vm.fail("TypeError", std::string("cannot create weak reference to '") + vm.typeName(a[0]) + "' object");
         auto* w = vm.alloc<ObjWeak>(a[0].o, a[1].isObj() ? a[1].o : nullptr);
         vm.weaks.push_back(w);

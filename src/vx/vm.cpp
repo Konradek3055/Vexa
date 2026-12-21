@@ -364,12 +364,17 @@ ObjStr* VM::newStr(std::string s) {
 ObjList* VM::list() { return alloc<ObjList>(); }
 ObjDict* VM::dict() { return alloc<ObjDict>(); }
 
+Value VM::moduleOf(ObjDict* d) {
+    if (!d->module) d->module = alloc<ObjModule>(d);
+    return Value::obj(d->module);
+}
+
 ObjDict* VM::module(const std::string& name) {
     Value k = strv(name);
-    if (Value* v = modules->find(k)) return (ObjDict*)v->o;
+    if (Value* v = modules->find(k)) if (ObjDict* d = moduleDict(*v)) return d;
     ObjDict* d = dict();
-    d->isModule = true;
-    modules->set(k, Value::obj(d));
+    modules->set(k, moduleOf(d));
+    d->set(strv("__name__"), k);
     return d;
 }
 
@@ -451,7 +456,8 @@ void VM::markObj(Obj* root) {
             case OT::NumBox: pv(((ObjNumBox*)o)->v); break;
             case OT::Weak: break;
             case OT::List: for (auto& x : ((ObjList*)o)->v) pv(x); break;
-            case OT::Dict: { auto* d = (ObjDict*)o; push(d->owner); for (size_t i = 0; i < d->rawSize(); i++) { pv(d->rawKey(i)); pv(d->rawVal(i)); } break; }
+            case OT::Module: push(((ObjModule*)o)->d); break;
+            case OT::Dict: { auto* d = (ObjDict*)o; push(d->owner); push(d->module); for (size_t i = 0; i < d->rawSize(); i++) { pv(d->rawKey(i)); pv(d->rawVal(i)); } break; }
             case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); push(f->doc); break; }
             case OT::Closure: {
                 auto* c = (ObjClosure*)o;
@@ -588,7 +594,7 @@ const char* VM::rawTypeName(Value v) {
                 case OT::Str: return "str";
                 case OT::List: return ((ObjList*)v.o)->tuple ? "tuple" : "list";
                 case OT::Dict: { auto* d = (ObjDict*)v.o; return d->isSet ? (d->frozen ? "frozenset" : "set") : d->frozen ? "mappingproxy" : "dict"; }
-                case OT::Native: return ((ObjNative*)v.o)->isType ? "type" : "function";
+                case OT::Native: return ((ObjNative*)v.o)->isType ? "type" : "builtin_function_or_method";
                 case OT::Bound: return "method";
                 case OT::Closure: case OT::Func: return "function";
                 case OT::View: { static const char* n[] = {"dict_keys", "dict_values", "dict_items"}; return n[((ObjView*)v.o)->kind]; }
@@ -599,6 +605,7 @@ const char* VM::rawTypeName(Value v) {
                 case OT::Bytes: return ((ObjBytes*)v.o)->mut ? "bytearray" : "bytes";
                 case OT::BigInt: return "int";
                 case OT::Lazy: { static const char* n[] = {"map", "filter", "zip", "enumerate"}; return n[((ObjLazy*)v.o)->kind]; }
+                case OT::Module: return "module";
                 case OT::Desc: return ((ObjDesc*)v.o)->kind == ObjDesc::Property ? "property" : ((ObjDesc*)v.o)->kind == ObjDesc::Static ? "staticmethod" : "classmethod";
                 case OT::Vec: return "Vec3";
                 default: return "object";
@@ -767,8 +774,19 @@ std::string VM::toStr(Value v, bool repr) {
             return r + "}";
         }
         case OT::Closure: return "<function " + ((ObjClosure*)v.o)->fn->name + ">";
-        case OT::Native: return (((ObjNative*)v.o)->isType ? "<class '" + ((ObjNative*)v.o)->name + "'>" : "<function " + ((ObjNative*)v.o)->name + ">");
-        case OT::Bound: return "<method>";
+        case OT::Native: return (((ObjNative*)v.o)->isType ? "<class '" + ((ObjNative*)v.o)->name + "'>" : "<built-in function " + ((ObjNative*)v.o)->name + ">");
+        case OT::Module: {
+            auto* d = ((ObjModule*)v.o)->d;
+            auto text = [&](const char* k) { Value* x = d->find(strv(k)); return x && x->isObj() && x->o->type == OT::Str ? ((ObjStr*)x->o)->s : std::string(); };
+            const std::string n = text("__name__"), f = text("__file__");
+            return "<module '" + (n.empty() ? "?" : n) + "'" + (f.empty() ? n == "__main__" ? ">" : " (built-in)>" : " from '" + f + "'>");
+        }
+        case OT::Bound: {
+            auto* b = (ObjBound*)v.o;
+            if (b->method.isObj() && b->method.o->type == OT::Closure) return "<bound method " + ((ObjClosure*)b->method.o)->fn->qualname() + " of " + toStr(b->self, true) + ">";
+            if (b->method.isObj() && b->method.o->type == OT::Native) return std::string("<built-in method ") + ((ObjNative*)b->method.o)->name + " of " + typeName(b->self) + " object>";
+            return "<method>";
+        }
         case OT::Class: {
             auto* c = (ObjClass*)v.o;
             if (c->meta) {
@@ -776,7 +794,7 @@ std::string VM::toStr(Value v, bool repr) {
                 Value r = instanceOp(v, "__repr__", Value::nil(), done);
                 if (done) return toStr(r);
             }
-            return "<class '" + (c->module ? c->module->s + "." : "") + c->qualname()->s + "'>";
+            return "<class '" + (c->module && c->module->s != "builtins" ? c->module->s + "." : "") + c->qualname()->s + "'>";
         }
         case OT::Inst: {
             auto* in = (ObjInst*)v.o;
@@ -1308,7 +1326,7 @@ void VM::setInstDict(ObjInst* in, Value v) {
     if (in->cls->slotted) fail("AttributeError", "'" + in->cls->name->s + "' object has no attribute '__dict__'");
     auto* d = (ObjDict*)v.o;
     if (d == in->fields.dict) return;
-    if (d->isModule || d->frozen || d->sub) { auto* c = dict(); c->copyFrom(d); c->isModule = c->frozen = false; d = c; }
+    if (d->module || d->frozen || d->sub) { auto* c = dict(); c->copyFrom(d); c->frozen = false; d = c; }
     bool plain = true;
     for (size_t i = 0; i < d->size(); i++) {
         const Value k = d->keys()[i];
@@ -1509,17 +1527,20 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
             case OT::Dict: {
                 auto* dd = (ObjDict*)obj.o;
                 if (dd->isSet || obj.o->sub) break;
-                if (!dd->isModule && builtinHas("dict", name->s)) break;      // d.items is the method even when there is a key "items"
+                if (builtinHas("dict", name->s)) break;      // d.items is the method even when there is a key "items"
                 if (Value* v = dd->find(Value::obj(name))) return *v;
-                if (dd->isModule) {
-                    if (name->s == "__dict__") return obj;
-                    if (Value* ga = dd->find(Value::obj(str("__getattr__")))) { Value a[1] = {Value::obj(name)}; return callValue(*ga, 1, a); }
-                    // a submodule imported by someone else: `import os.path` / `import pkg.sub`
-                    Value* mn = dd->find(strv("__name__"));
-                    if (mn && mn->isObj() && mn->o->type == OT::Str) if (Value* sm = modules->find(text(((ObjStr*)mn->o)->s + "." + name->s))) return *sm;
-                    fail("AttributeError", "module '" + (mn ? toStr(*mn) : "?") + "' has no attribute '" + name->s + "'");
-                }
                 break;
+            }
+            case OT::Module: {
+                auto* dd = ((ObjModule*)obj.o)->d;
+                if (Value* v = dd->find(Value::obj(name))) return *v;
+                if (name->s == "__dict__") return Value::obj(dd);
+                if (name->s == "__class__") return getAttr(importModule(str("types")), str("ModuleType"));
+                if (Value* ga = dd->find(Value::obj(str("__getattr__")))) { Value a[1] = {Value::obj(name)}; return callValue(*ga, 1, a); }
+                // a submodule imported by someone else: `import os.path` / `import pkg.sub`
+                Value* mn = dd->find(strv("__name__"));
+                if (mn && mn->isObj() && mn->o->type == OT::Str) if (Value* sm = modules->find(text(((ObjStr*)mn->o)->s + "." + name->s))) return *sm;
+                fail("AttributeError", "module '" + (mn ? toStr(*mn) : "?") + "' has no attribute '" + name->s + "'");
             }
             case OT::Desc: {
                 auto* d = (ObjDesc*)obj.o;
@@ -1666,7 +1687,10 @@ void VM::delAttr(Value obj, ObjStr* name) {
         if (!si->attrs || !si->attrs->fields.erase(name)) fail("AttributeError", "'" + si->cls->name->s + "' object has no attribute '" + name->s + "'");
         return;
     }
-    if (obj.isObj() && obj.o->type == OT::Dict && ((ObjDict*)obj.o)->isModule && ((ObjDict*)obj.o)->erase(Value::obj(name))) return;
+    if (ObjDict* names = moduleDict(obj)) {
+        if (!names->erase(Value::obj(name))) fail("AttributeError", toStr(obj) + " has no attribute '" + name->s + "'");
+        return;
+    }
     if (obj.isObj() && obj.o->type == OT::Class) {
         auto* c = (ObjClass*)obj.o;
         classVer++;
@@ -1682,7 +1706,7 @@ Value VM::typeOf(Value v) {
     if (v.isObj() && v.o->type == OT::Inst) return Value::obj(((ObjInst*)v.o)->cls);
     if (v.isObj() && v.o->sub == 1) return Value::obj(subInfo(v.o)->cls);
     if (v.isObj() && v.o->type == OT::Class && ((ObjClass*)v.o)->meta) return Value::obj(((ObjClass*)v.o)->meta);
-    std::string n = v.isNil() ? "NoneType" : v.isObj() && v.o->type == OT::Dict && ((ObjDict*)v.o)->isModule ? "module" : typeName(v);
+    std::string n = v.isNil() ? "NoneType" : typeName(v);
     if (n == "method" && ((ObjBound*)v.o)->method.isObj() && ((ObjBound*)v.o)->method.o->type == OT::Native) n = "builtin_function_or_method";
     if (n == "function" && v.o->type == OT::Native) n = "builtin_function_or_method";
     ObjNative*& t = typeObjs[n];
@@ -1759,13 +1783,18 @@ void VM::setAttrRaw(Value obj, ObjStr* name, Value v) {
             return;
         }
         if (obj.o->type == OT::Dict) {
-            if (((ObjDict*)obj.o)->isModule && name->s == "stdout") if (Value* sys = modules->find(strv("sys")); sys && sys->isObj() && sys->o == obj.o) {      // print() follows sys.stdout
-                Value* orig = ((ObjDict*)obj.o)->find(strv("__stdout__"));
+            if (((ObjDict*)obj.o)->frozen || ((ObjDict*)obj.o)->isSet) fail("AttributeError", std::string("'") + typeName(obj) + "' object has no attribute '" + name->s + "'");
+            ((ObjDict*)obj.o)->set(Value::obj(name), v);
+            return;
+        }
+        if (obj.o->type == OT::Module) {
+            auto* names = ((ObjModule*)obj.o)->d;
+            if (name->s == "stdout") if (Value* sys = modules->find(strv("sys")); sys && moduleDict(*sys) == names) {      // print() follows sys.stdout
+                Value* orig = names->find(strv("__stdout__"));
                 stdoutObj = orig && orig->isObj() && v.isObj() && orig->o == v.o ? Value::nil() : v;
             }
-            if (((ObjDict*)obj.o)->frozen || ((ObjDict*)obj.o)->isSet) fail("AttributeError", std::string("'") + typeName(obj) + "' object has no attribute '" + name->s + "'");
-            if (((ObjDict*)obj.o)->isModule && obj.o != globals && !((ObjDict*)obj.o)->find(Value::obj(name)) && globals->find(Value::obj(name))) shadowed((ObjDict*)obj.o);
-            ((ObjDict*)obj.o)->set(Value::obj(name), v);
+            if (names != globals && !names->find(Value::obj(name)) && globals->find(Value::obj(name))) shadowed(names);
+            names->set(Value::obj(name), v);
             return;
         }
         if (obj.o->type == OT::Closure) {
@@ -3232,10 +3261,13 @@ void VM::execute(size_t stopDepth) {
                                 stack[recvIdx] = getAttr(recv, name);       // str.maketrans(…), fn.cache_info()
                                 callAt(recvIdx, argc, nullptr, false);
                                 handled = true;
+                            } else if (recv.o->type == OT::Module) {
+                                Value* v = ((ObjModule*)recv.o)->d->find(Value::obj(name));
+                                stack[recvIdx] = v ? *v : getAttr(recv, name);
+                                callAt(recvIdx, argc, nullptr, false);
+                                handled = true;
                             } else if (recv.o->type == OT::Dict && !((ObjDict*)recv.o)->isSet) {
-                                const bool mod = ((ObjDict*)recv.o)->isModule;
-                                Value* v = mod || !builtinHas("dict", name->s) ? ((ObjDict*)recv.o)->find(Value::obj(name)) : nullptr;
-                                if (!v && mod) { stack[recvIdx] = getAttr(recv, name); v = &stack[recvIdx]; }
+                                Value* v = !builtinHas("dict", name->s) ? ((ObjDict*)recv.o)->find(Value::obj(name)) : nullptr;
                                 if (v) { stack[recvIdx] = *v; callAt(recvIdx, argc, nullptr, false); handled = true; }
                             }
                         }
@@ -3690,8 +3722,8 @@ void VM::execute(size_t stopDepth) {
                     }
                     case OP_IMPORT_STAR: {
                         Value m = pop();
-                        if (!m.isObj() || m.o->type != OT::Dict) { SAVE(); fail("TypeError", "import * works only for modules"); }
-                        auto* d = (ObjDict*)m.o;
+                        auto* d = moduleDict(m);
+                        if (!d) { SAVE(); fail("TypeError", "import * works only for modules"); }
                         if (Value* all = d->find(strv("__all__")); all && all->isObj() && all->o->type == OT::List) {
                             SAVE();
                             NativeScope ns(*this);

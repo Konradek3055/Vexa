@@ -89,6 +89,7 @@ bool VM::installVxModule(const std::string& name) {
     if (name == "re") installRegexNatives();
     if (name == "sys") installSysNatives();
     if (name == "hashlib") installHashNatives();
+    if (name == "codecs") installCodecNatives();
     if (name == "base64") installBase64Natives();
     if (name == "struct") installStructNatives();
     if (name == "unicodedata") installUnicodeNatives();

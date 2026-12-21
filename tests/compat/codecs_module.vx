@@ -1,0 +1,25 @@
+import codecs, io
+def t(f, *a, **k):
+    try: return f(*a, **k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+S = "Zażółć é€😀"
+for e in ("utf-8", "UTF_8", "latin-1", "ascii", "utf-16", "utf-16-le", "utf-32-be", "cp1252", "cp1250", "iso-8859-2", "koi8-r", "cp852", "mac-roman", "utf-8-sig", "punycode", "unicode_escape", "raw_unicode_escape", "nope"):
+    r = t(S.encode, e, "replace"); print(e, r, t(r.decode, e) if isinstance(r, bytes) else "")
+for h in ("strict", "ignore", "xmlcharrefreplace", "backslashreplace", "surrogateescape", "surrogatepass", "nope"):
+    print(h, t("a\udc80é€b".encode, "ascii", h), t("a\udc80\udc81b".encode, "utf-8", h), t("€\udc80".encode, "latin-1", h), t("€ż".encode, "cp1252", h), t("a\ud800".encode, "utf-16-le", h))
+for h in ("strict", "ignore", "replace", "backslashreplace", "surrogateescape", "surrogatepass", "nope"):
+    print(h, ascii(t(b"a\xffb\xe2\x82".decode, "utf-8", h)), ascii(t(b"a\x81".decode, "cp1252", h)), ascii(t(b"\xed\xa0\x80x".decode, "utf-8", h)), ascii(t(b"\x00\xd8a\0".decode, "utf-16-le", h)), ascii(t(b"a\x80".decode, "ascii", h)))
+print("ł.pl".encode("idna"), "münchen.de".encode("idna"), b"xn--mnchen-3ya.de".decode("idna"), "ü".encode("punycode"), b"tda".decode("punycode"), "Pročprostěnemluvíčesky".encode("punycode"))
+print(codecs.encode("Hello", "rot13"), codecs.encode(b"ab", "hex"), codecs.decode(b"6162", "hex"), codecs.encode(b"ab", "base64"), codecs.decode(codecs.encode(b"q" * 50, "zlib"), "zlib"), t("a".encode, "rot13"), t(b"a".decode, "hex"), codecs.encode(b"a=\xff", "quopri"))
+codecs.register_error("stars", lambda e: ("*" * (e.end - e.start), e.end)); codecs.register_error("skip2", lambda e: ("<", e.start + 1)); codecs.register_error("raw", lambda e: (b"\xfe", e.end) if isinstance(e, UnicodeEncodeError) else 5)
+print("aéé€b".encode("ascii", "stars"), b"a\xff\xffb".decode("utf-8", "skip2"), "é€".encode("ascii", "raw"), t(b"\xff".decode, "ascii", "raw"), t(codecs.lookup_error, "zzz"))
+print(codecs.lookup("UTF8").name, codecs.lookup("latin-1").name, codecs.lookup("cp1250").name, codecs.lookup("iso-8859-2").name, t(codecs.lookup, "nope"), codecs.BOM_UTF8)
+def search(n):
+    if n == "upper_x": return codecs.CodecInfo(lambda s, e="strict": (s.upper().encode(), len(s)), lambda b, e="strict": (bytes(b).decode().lower(), len(b)), name="upper-x")
+codecs.register(search); print("abc".encode("Upper-X"), b"QQ".decode("upper_x"))
+d = codecs.getincrementaldecoder("utf-8")(); print([d.decode(bytes([b])) for b in "aż€😀".encode()], t(d.decode, b"\xe2", True))
+d = codecs.getincrementaldecoder("utf-16")(); print([d.decode(bytes([b])) for b in "aż😀".encode("utf-16")])
+e = codecs.getincrementalencoder("utf-16")(); print(e.encode("a"), e.encode("b"), list(codecs.iterdecode([b"\xc5", b"\xbc", b"a"], "utf-8")), list(codecs.iterencode("aż", "utf-8-sig")))
+f = io.BytesIO(); w = codecs.getwriter("cp1250")(f); w.write("zażółć\nab\n"); print(f.getvalue()); f.seek(0); r = codecs.getreader("cp1250")(f); print(r.readline(), r.read())
+print(list(codecs.getreader("utf-8")(io.BytesIO("ż\nłą\r\nx".encode()))), codecs.EncodedFile(io.BytesIO("ż".encode()), "cp1250", "utf-8").read(), codecs.escape_decode(b"a\\n\\x41\\101")[0], t(b"\\x4".decode, "unicode_escape"), t(b"\\u12".decode, "unicode_escape"), b"\\u017c\\t\\101\\q\xe9".decode("unicode_escape"))
+print(t(str, b"\xff", "utf-8"), str(b"\xc5\xbc", "utf-8"), "ż".encode(errors="strict", encoding="utf-8"), t(codecs.charmap_encode, "ab", "strict", {97: 98}), codecs.charmap_decode(b"\0\1", "strict", "xy"))

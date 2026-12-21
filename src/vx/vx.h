@@ -62,7 +62,7 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes, BigInt, View, NumBox, Weak };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes, BigInt, View, NumBox, Weak, Module };
 
 struct Obj {
     OT type;
@@ -149,7 +149,7 @@ struct ObjDict : Obj {
     bool isSet = false;     // a set: same structure, values unused
     bool frozen = false;    // frozenset, or a read-only view (obj.__dict__)
     Value ownerKey(const Value& k) const;       // attribute names are interned strings
-    bool isModule = false;  // a module: names win over dict methods (json.items is the module's item)
+    Obj* module = nullptr;      // the ObjModule whose names these are
     ObjInst* owner = nullptr;   // obj.__dict__: this table holds the attributes of that instance
     uint32_t ver = 0;       // changes with every structural change: detects a __hash__/__eq__ that modifies this table
     ObjDict() : Obj(OT::Dict) {}
@@ -302,6 +302,14 @@ private:
         for (size_t i = 0; i < ks.size(); i++) insertIndex(i);
     }
 };
+
+/** A module. Its names are in a dict of their own: module.__dict__, globals(). */
+struct ObjModule : Obj {
+    ObjDict* d;
+    explicit ObjModule(ObjDict* names) : Obj(OT::Module), d(names) {}
+};
+/** The names of a module, or null when the value is something else. */
+inline ObjDict* moduleDict(const Value& v) { return v.isObj() && v.o->type == OT::Module ? ((ObjModule*)v.o)->d : nullptr; }
 
 /** Cache of one attribute access in the code: where the name was found last time. */
 struct AttrIC {
@@ -988,6 +996,7 @@ struct VM {
     ObjDict* compilingGlobals = nullptr;      // set while compiling a module: functions get these globals
     std::vector<std::string> importing;       // modules being imported right now (cycle detection)
     Value importModule(ObjStr* name);
+    Value moduleOf(ObjDict* names);         // the module object of a dict of names (made on first use)
     Value superAttr(Value self, ObjClass* owner, ObjStr* name);
     Value bindMember(Value self, Value m, ObjClass* cls);
     void computeMro(ObjClass* c);
@@ -995,6 +1004,7 @@ struct VM {
     void installJson();
     void installHashNatives();
     void installBase64Natives();
+    void installCodecNatives();
     void installStructNatives();
     bool installVxModule(const std::string& name);
     void runModule(const std::string& name, const std::string& src);
