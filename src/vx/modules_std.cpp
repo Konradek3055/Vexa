@@ -678,47 +678,6 @@ class _Later(auto):
     def __init__(self, a, b, f): self._a, self._b, self._f = a, b, f
     def _get(self): return self._f(*[x._get() if isinstance(x, auto) else x for x in (self._a, self._b)])
 
-class _OrderOps:
-    def __eq__(self, o): return self._value_ == (o._value_ if isinstance(o, Enum) else o)
-    def __ne__(self, o): return not self == o
-    def __lt__(self, o): return self._value_ < (o._value_ if isinstance(o, Enum) else o)
-    def __le__(self, o): return self._value_ <= (o._value_ if isinstance(o, Enum) else o)
-    def __gt__(self, o): return self._value_ > (o._value_ if isinstance(o, Enum) else o)
-    def __ge__(self, o): return self._value_ >= (o._value_ if isinstance(o, Enum) else o)
-    def __hash__(self): return hash(self._value_)
-    def __bool__(self): return bool(self._value_)
-    def __add__(self, o): return self._value_ + (o._value_ if isinstance(o, Enum) else o)
-    def __radd__(self, o): return o + self._value_
-    def __format__(self, spec): return format(str(self), spec) if type(self).__str__ is not Enum.__str__ else format(self._value_, spec)
-
-class _IntOps:
-    def __int__(self): return self._value_
-    def __index__(self): return self._value_
-    def __float__(self): return float(self._value_)
-    def __sub__(self, o): return self._value_ - (o._value_ if isinstance(o, Enum) else o)
-    def __rsub__(self, o): return o - self._value_
-    def __mul__(self, o): return self._value_ * (o._value_ if isinstance(o, Enum) else o)
-    def __rmul__(self, o): return o * self._value_
-    def __truediv__(self, o): return self._value_ / (o._value_ if isinstance(o, Enum) else o)
-    def __rtruediv__(self, o): return o / self._value_
-    def __floordiv__(self, o): return self._value_ // (o._value_ if isinstance(o, Enum) else o)
-    def __rfloordiv__(self, o): return o // self._value_
-    def __mod__(self, o): return self._value_ % (o._value_ if isinstance(o, Enum) else o)
-    def __rmod__(self, o): return o % self._value_
-    def __pow__(self, o): return self._value_ ** (o._value_ if isinstance(o, Enum) else o)
-    def __neg__(self): return -self._value_
-    def __abs__(self): return abs(self._value_)
-
-class _StrOps:
-    def __len__(self): return len(self._value_)
-    def __iter__(self): return iter(self._value_)
-    def __getitem__(self, i): return self._value_[i]
-    def __contains__(self, x): return x in self._value_
-    def __getattr__(self, name):
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return getattr(self._value_, name)
-
 def _is_member(name, value):
     if name.startswith("__") and name.endswith("__") or name.startswith("_") and name.endswith("_"):
         return False
@@ -726,18 +685,20 @@ def _is_member(name, value):
         return False
     return not hasattr(type(value), "__get__")
 
+_NATIVE = (int, str, float, bytes, tuple)
 class EnumMeta(type):
-    __native_bases__ = True                 # class Color(str, Enum), class N(int, Enum)
     def __init__(cls, name, bases, ns, **kw):
-        native = ns.get("__native_base__")
-        if native is None:
-            native = getattr(cls, "_member_type_", None)
+        native = None                       # class Color(str, Enum), class N(int, Enum): members are real str / int objects
+        for c in cls.__mro__:
+            if c in _NATIVE:
+                native = c
         cls._member_type_ = native
-        mixins = [] if native is None else [_OrderOps] + ([_StrOps] if native is str else [_IntOps] if native in (int, float) else [])
-        for m in mixins:
-            for k, v in m.__dict__.items():
-                if k != "__doc__" and k not in ns:
-                    setattr(cls, k, v)
+        if native is not None:
+            if "__hash__" not in ns:
+                cls.__hash__ = native.__hash__
+            if "__eq__" not in ns:
+                cls.__eq__ = native.__eq__
+        make = ns.get("__new__")
         init = None
         for c in cls.__mro__:
             if "__init__" in c.__dict__:
@@ -756,17 +717,24 @@ class EnumMeta(type):
                 v.value = v = cls._generate_next_value_(k, 1, len(previous), previous)
             elif isinstance(v, tuple) and any(isinstance(x, auto) for x in v):
                 v = tuple([cls._generate_next_value_(k, 1, len(previous), previous) if isinstance(x, auto) else x for x in v])
-            if native is not None and native is not str and isinstance(v, tuple) is False:
-                v = native(v)
             m = None
-            if init is None:
+            if init is None and make is None:
                 for other in cls._value_list_:
                     if other._value_ == v:
                         m = other
             if m is None:
-                m = object.__new__(cls)
+                args = v if isinstance(v, tuple) else (v,)
+                if make is not None:
+                    m = make(cls, *args)
+                elif native is not None:
+                    m = native.__new__(cls, *args)
+                    v = native(*args)
+                else:
+                    m = object.__new__(cls)
                 object.__setattr__(m, "_name_", k)
-                object.__setattr__(m, "_value_", v)
+                if "_value_" not in m.__dict__:
+                    object.__setattr__(m, "_value_", v)
+                v = m._value_
                 if init is not None:
                     if isinstance(v, tuple): init(m, *v)
                     else: init(m, v)
@@ -863,7 +831,7 @@ class Flag(Enum):
         for m in cls._value_list_:
             if m._value_ == value:
                 return m
-        m = object.__new__(cls)
+        m = object.__new__(cls) if cls._member_type_ is None else cls._member_type_.__new__(cls, value)
         object.__setattr__(m, "_value_", value)
         names = [x._name_ for x in cls._value_list_ if x._value_ & value == x._value_ and x._value_ and x._value_ & (x._value_ - 1) == 0]
         object.__setattr__(m, "_name_", "|".join(names) if names else None)
@@ -1275,9 +1243,24 @@ def assert_never(value): raise AssertionError(f"Expected code to be unreachable,
 def assert_type(value, tp): return value
 def reveal_type(value): return value
 def get_type_hints(obj): return dict(getattr(obj, "__annotations__", {}))
-def NamedTuple(typename, fields=()):
-    from collections import namedtuple
-    return namedtuple(typename, [f[0] for f in fields])
+class _NamedTupleMeta(type):
+    def __new__(mcs, name, bases, ns, **kw):
+        from collections import namedtuple
+        fields = list(ns.get("__annotations__", {}))
+        base = namedtuple(name, fields, defaults=[ns[f] for f in fields if f in ns])
+        for k, v in ns.items():
+            if k not in fields and k != "__slots__":
+                setattr(base, k, v)
+        return base
+class _NamedTuple:
+    def __call__(self, typename, fields=(), /, **kw):
+        from collections import namedtuple
+        return namedtuple(typename, [f[0] for f in fields] + list(kw))
+    def __mro_entries__(self, bases):           # class P(NamedTuple): x: int
+        return (_NamedTupleBase,)
+class _NamedTupleBase(metaclass=type): pass
+_NamedTupleBase = type.__new__(_NamedTupleMeta, "NamedTuple", (), {})
+NamedTuple = _NamedTuple()
 )VX";
 
 extern const char* const STD_TYPES = R"VX(

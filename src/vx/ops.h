@@ -24,6 +24,12 @@ enum Op : uint8_t {
     OP_DICT_PUT, OP_DICT_MERGE,     // {**a, k: v}; merge arg 1 = call keywords (duplicates are an error)
     OP_CONVERT,         // f"{x!r}": 1 repr, 2 str, 3 ascii
     OP_CLASS_END, OP_SET_OWNER, OP_DEL_ATTR,
+    OP_EXC_SAVE, OP_EXC_RESTORE,    // slot that keeps the outer error while an except block runs
+    OP_AWAIT,           // object → iterator for `await` (then YIELD_FROM)
+    OP_DEL_GLOBAL, OP_UNSET_UP,     // bit 23 of DEL_GLOBAL: a missing name is not an error (end of `except … as e`)
+    OP_IMPORT_FROM,     // module → module, attribute or submodule
+    OP_BUILD_SLICE,     // lo hi step → slice object
+    OP_UNSET,           // del name: the local variable becomes unassigned
 };
 
 // Operators of OP_BIN / OP_CMP

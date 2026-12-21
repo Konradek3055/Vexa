@@ -111,12 +111,12 @@ int main() {
     // Sandbox and errors
     expectError("endless_loop", "while True: pass", "infinite loop");
     expectError("recursion_limit", "def f(n): return f(n+1)\nf(0)", "recursion");
-    expectError("unknown_name", "print(xyz)", "Line 1: Name 'xyz' is not defined");
+    expectError("unknown_name", "print(xyz)", "Line 1: name 'xyz' is not defined");
     expectError("syntax", "def f(:\n  pass", "Line 1");
     expectError("indentation", "if True:\nprint(1)", "indented block");
     expectError("index", "a=[1]\nprint(a[5])", "Line 2: Index out of range");
     expectError("list_too_large", "a=[0]*10\nwhile True: a = a + a", "");
-    expectError("unassigned_local", "def f():\n    x += 1\nf()", "None");
+    expectError("unassigned_local", "def f():\n    x += 1\nf()", "cannot access local variable 'x'");
     expectError("limit_not_catchable", "while True:\n    try:\n        while True: pass\n    except Error:\n        pass\n    except:\n        pass", "infinite loop");
     expectError("string_multiplication", "x = 'ab' * (2**62)", "too long");
     expectError("list_multiplication", "x = [1, 2] * (2**62)", "too long");
@@ -132,9 +132,9 @@ int main() {
     expectError("vec3_bad_field", "v = Vec3(1, 2, 3)\nv.w = 1", "only the fields x, y, z");
     expectError("vec3_division", "print(Vec3(1, 1, 1) / 0)", "division by zero");
     expectError("iter_without_next", "class A:\n    def __iter__(s): return s\nfor x in A(): pass", "without __next__");
-    expectError("sandbox_fs", "import fs", "Unknown module 'fs'");
-    expectError("sandbox_socket", "import socket", "Unknown module 'socket'");
-    expectError("sandbox_http", "import http", "Unknown module 'http'");
+    expectError("sandbox_fs", "import fs", "No module named 'fs'");
+    expectError("sandbox_socket", "import socket", "No module named 'socket'");
+    expectError("sandbox_http", "import http", "No module named 'http'");
     expectError("bytes_non_ascii", "x = b'ż'", "ASCII");
     expectError("bytes_too_large", "x = b'ab' * (2**62)", "too long");
     expectError("bigint_limit", "x = 2 ** 10000000", "too large");
@@ -143,7 +143,7 @@ int main() {
     expectError("bad_kwarg", "def f(a): pass\nf(1, b=2)", "unexpected keyword argument 'b'");
     expectError("zero_step", "print([1][::0])", "cannot be zero");
     expectError("raise_outside", "raise", "No active exception");
-    expectError("brak_modulu_os", "import os", "Unknown module 'os'");
+    expectError("brak_modulu_os", "import os", "No module named 'os'");
     // Modules: import of files through the host's loader (in-memory here), own globals per module, cache, cycles
     {
         std::map<std::string, std::string> files = {
@@ -168,11 +168,11 @@ int main() {
         try { vm.run("import missing"); } catch (vx::VxError& e) { e2 = e.full(); }
         try { vm.run("import cyc1"); } catch (vx::VxError& e) { e3 = e.full(); }
         try { vm.run("import bad"); } catch (vx::VxError& e) { e4 = e.full(); }
-        ok = ok && e2.find("No module named 'missing'") != std::string::npos && e3.find("Circular import") != std::string::npos && !e4.empty();
+        ok = ok && e2.find("No module named 'missing'") != std::string::npos && e3.empty() && !e4.empty();
         vx::VM sandbox;     // no loader → no file imports (sandbox)
         std::string e5;
         try { sandbox.run("import geom"); } catch (vx::VxError& e) { e5 = e.full(); }
-        ok = ok && e5.find("Unknown module 'geom'") != std::string::npos;
+        ok = ok && e5.find("No module named 'geom'") != std::string::npos;
         if (!ok) { printf("FAIL modules: out='%s' err='%s' | %s | %s | %s | %s\n", out.c_str(), err.c_str(), e2.c_str(), e3.c_str(), e4.c_str(), e5.c_str()); failures++; }
         else printf("ok   modules\n");
     }

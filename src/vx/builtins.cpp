@@ -48,7 +48,9 @@ class BaseException:
     def with_traceback(self, tb):
         return self
     def add_note(self, note):
-        if "__notes__" not in self.__dict__:
+        if not isinstance(note, str):
+            raise TypeError("note must be a str, not '" + type(note).__name__ + "'")
+        if getattr(self, "__notes__", None) is None:
             self.__notes__ = []
         self.__notes__.append(note)
 
@@ -72,11 +74,17 @@ class SystemExit(BaseException):
 class KeyboardInterrupt(BaseException): pass
 
 class ArithmeticError(Error): pass
+class FloatingPointError(ArithmeticError): pass
+class BufferError(Error): pass
+class ReferenceError(Error): pass
+class SystemError(Error): pass
+class StopAsyncIteration(Error): pass
 class LookupError(Error): pass
 class ValueError(Error): pass
 class UnicodeError(ValueError): pass
 class UnicodeDecodeError(UnicodeError): pass
 class UnicodeEncodeError(UnicodeError): pass
+class UnicodeTranslateError(UnicodeError): pass
 class TypeError(Error): pass
 class KeyError(LookupError):
     def __str__(self):
@@ -89,30 +97,67 @@ class StopIteration(Error):
     def __init__(self, *args):
         Error.__init__(self, *args)
         self.value = args[0] if args else None
-class AttributeError(Error): pass
+class AttributeError(Error):
+    def __init__(self, *args, name=None, obj=None):
+        Error.__init__(self, *args)
+        self.name, self.obj = name, obj
 class NotImplementedError(RuntimeError): pass
 class AssertionError(Error): pass
-class ImportError(Error): pass
+class ImportError(Error):
+    def __init__(self, *args, name=None, path=None):
+        Error.__init__(self, *args)
+        self.name, self.path = name, path
+        self.msg = self.message
 class ModuleNotFoundError(ImportError): pass
-class OSError(Error): pass
-IOError = OSError
+class OSError(Error):
+    errno = None
+    strerror = None
+    filename = None
+    def __init__(self, *args):
+        Error.__init__(self, *args)
+        if 2 <= len(args) <= 5:
+            self.errno, self.strerror = args[0], args[1]
+            self.filename = args[2] if len(args) > 2 else None
+    def __str__(self):
+        if self.strerror is None:
+            return Error.__str__(self)
+        return f"[Errno {self.errno}] {self.strerror}" + ("" if self.filename is None else f": {self.filename!r}")
+IOError = EnvironmentError = OSError
 class FileNotFoundError(OSError): pass
 class FileExistsError(OSError): pass
 class PermissionError(OSError): pass
 class IsADirectoryError(OSError): pass
 class NotADirectoryError(OSError): pass
 class ConnectionError(OSError): pass
+class BrokenPipeError(ConnectionError): pass
+class ConnectionAbortedError(ConnectionError): pass
+class ConnectionRefusedError(ConnectionError): pass
+class ConnectionResetError(ConnectionError): pass
+class BlockingIOError(OSError): pass
+class ChildProcessError(OSError): pass
+class InterruptedError(OSError): pass
+class ProcessLookupError(OSError): pass
 class TimeoutError(OSError): pass
 class EOFError(Error): pass
 class OverflowError(ArithmeticError): pass
 class NameError(Error): pass
 class UnboundLocalError(NameError): pass
 class SyntaxError(Error): pass
+class IndentationError(SyntaxError): pass
+class TabError(IndentationError): pass
 class MemoryError(Error): pass
 class Warning(Error): pass
 class UserWarning(Warning): pass
 class DeprecationWarning(Warning): pass
 class RuntimeWarning(Warning): pass
+class PendingDeprecationWarning(Warning): pass
+class FutureWarning(Warning): pass
+class SyntaxWarning(Warning): pass
+class ImportWarning(Warning): pass
+class ResourceWarning(Warning): pass
+class BytesWarning(Warning): pass
+class UnicodeWarning(Warning): pass
+class EncodingWarning(Warning): pass
 
 def __seq_iter(obj):
     i = 0
@@ -154,7 +199,33 @@ def __bytes_fromhex(s):
     return bytes([int(s[i:i + 2], 16) for i in range(0, len(s), 2)])
 
 def __float_fromhex(s):
-    raise NotImplementedError("float.fromhex is not supported")
+    t = s.strip().lower()
+    neg = t.startswith("-")
+    t = t.lstrip("+-")
+    if t in ("inf", "infinity", "nan"):
+        return -float(t) if neg else float(t)
+    t = t.removeprefix("0x")
+    mant, _, e = t.partition("p")
+    whole, _, frac = mant.partition(".")
+    digits = whole + frac
+    if not digits or not all(c in "0123456789abcdef" for c in digits):
+        raise ValueError("invalid hexadecimal floating-point string")
+    n = int(digits, 16)
+    p = (int(e) if e else 0) - 4 * len(frac)
+    v = float(n * 2 ** p) if p >= 0 else n / 2 ** -p
+    return -v if neg else v
+
+async def __anext_default(it, default):
+    try:
+        return await it.__anext__()
+    except StopAsyncIteration:
+        return default
+
+class __type_param:                     # T of def f[T](x), class Box[T]
+    def __init__(self, name): self.__name__ = name
+    def __repr__(self): return self.__name__
+    def __or__(self, o): return self
+    __ror__ = __or__
 
 def __int_from_bytes(data, byteorder="big", *, signed=False):
     n = 0
@@ -168,6 +239,8 @@ def __int_from_bytes(data, byteorder="big", *, signed=False):
     return n
 
 class slice:
+    __slots__ = ("start", "stop", "step")
+    __hash__ = None
     def __init__(self, *a):
         if not 1 <= len(a) <= 3:
             raise TypeError("slice expected 1 to 3 arguments")
@@ -189,8 +262,10 @@ class slice:
     def __repr__(self):
         return f"slice({self.start!r}, {self.stop!r}, {self.step!r})"
 
-def vars(obj):
-    return dict(obj.__dict__)
+def vars(*a):
+    if not a:
+        raise TypeError("vars() without an argument is not supported: use locals()")
+    return a[0].__dict__
 
 __events = {}
 
@@ -217,19 +292,22 @@ def send(name, *args, **kw):
     return n
 )VX";
 
+ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
+
 namespace {
 
+bool is(Value v, OT t) { return v.isObj() && v.o->type == t; }
 ObjStr* asStr(VM& vm, Value v, const char* what) {
-    if (!v.isObj() || v.o->type != OT::Str) vm.error(std::string(what) + ": expected a str, got " + vm.typeName(v));
+    if (!v.isObj() || v.o->type != OT::Str) vm.fail("TypeError", std::string(what) + ": expected a str, got " + (v.isNil() ? "NoneType" : vm.typeName(v)));
     return (ObjStr*)v.o;
 }
 ObjList* asList(VM& vm, Value v, const char* what) {
-    if (!v.isObj() || v.o->type != OT::List) vm.error(std::string(what) + ": expected a list, got " + vm.typeName(v));
+    if (!v.isObj() || v.o->type != OT::List) vm.fail("TypeError", std::string(what) + ": expected a list, got " + (v.isNil() ? "NoneType" : vm.typeName(v)));
     return (ObjList*)v.o;
 }
 void needArgs(VM& vm, const char* name, int argc, int lo, int hi) {
     if (argc < lo || argc > hi) {
-        vm.error(std::string(name) + "() takes " + (lo == hi ? std::to_string(lo) : std::to_string(lo) + "–" + std::to_string(hi)) +
+        vm.fail("TypeError", std::string(name) + "() takes " + (lo == hi ? std::to_string(lo) : std::to_string(lo) + "–" + std::to_string(hi)) +
                  " arguments, got " + std::to_string(argc));
     }
 }
@@ -261,19 +339,63 @@ Value newList(VM& vm, ValVec v, bool tuple = false) {
 }
 
 
+/** Stable merge sort on indices. Unlike std::stable_sort it never leaves the array when `less` is inconsistent
+ *  (a script's __lt__ may return anything). Ordered input costs n comparisons. */
+template <class Less> void safeSort(std::vector<uint32_t>& ix, Less less) {
+    const size_t n = ix.size(), RUN = 12;
+    if (n < 2) return;
+    size_t k = 1;
+    while (k < n && !less(ix[k], ix[k - 1])) k++;
+    if (k == n) return;                                     // already ordered
+    if (k == 1) {
+        while (k < n && less(ix[k], ix[k - 1])) k++;
+        if (k == n) { std::reverse(ix.begin(), ix.end()); return; }         // strictly descending
+    }
+    for (size_t lo = 0; lo < n; lo += RUN)
+        for (size_t i = lo + 1; i < std::min(n, lo + RUN); i++) {
+            uint32_t x = ix[i];
+            size_t j = i;
+            while (j > lo && less(x, ix[j - 1])) { ix[j] = ix[j - 1]; j--; }
+            ix[j] = x;
+        }
+    std::vector<uint32_t> tmp(n);
+    for (size_t w = RUN; w < n; w *= 2) {
+        for (size_t lo = 0; lo < n; lo += 2 * w) {
+            const size_t mid = std::min(n, lo + w), hi = std::min(n, lo + 2 * w);
+            if (mid >= hi || !less(ix[mid], ix[mid - 1])) { std::copy(ix.begin() + lo, ix.begin() + hi, tmp.begin() + lo); continue; }
+            size_t a = lo, b = mid, o = lo;
+            while (a < mid && b < hi) tmp[o++] = less(ix[b], ix[a]) ? ix[b++] : ix[a++];
+            while (a < mid) tmp[o++] = ix[a++];
+            while (b < hi) tmp[o++] = ix[b++];
+        }
+        ix.swap(tmp);
+    }
+}
+
 void sortValues(VM& vm, ValVec& v, Value key, bool reverse) {
     vm.budget((int64_t)v.size() * 2 + 1);
+    ValVec keys;
     if (!key.isNil()) {
-        std::vector<std::pair<Value, Value>> kv;
         ObjList* keep = vm.list();
         vm.roots.push_back(Value::obj(keep));
-        for (auto& x : v) { Value k = vm.callValue(key, 1, &x); keep->v.push_back(k); kv.push_back({k, x}); }
-        std::stable_sort(kv.begin(), kv.end(), [&](auto& a, auto& b) { return reverse ? vm.compare(b.first, a.first) < 0 : vm.compare(a.first, b.first) < 0; });
+        for (auto& x : v) { Value k = vm.callValue(key, 1, &x); keep->v.push_back(k); }
         vm.roots.pop_back();
-        for (size_t i = 0; i < v.size(); i++) v[i] = kv[i].second;
-        return;
+        keys = keep->v;
     }
-    std::stable_sort(v.begin(), v.end(), [&](const Value& a, const Value& b) { return reverse ? vm.compare(b, a) < 0 : vm.compare(a, b) < 0; });
+    const ValVec& ks = key.isNil() ? v : keys;
+    std::vector<uint32_t> ix(v.size());
+    for (size_t i = 0; i < ix.size(); i++) ix[i] = (uint32_t)i;
+    bool nums = true, strs = true;
+    for (auto& k : ks) { nums = nums && k.isNum(); strs = strs && k.isObj() && k.o->type == OT::Str && !k.o->sub; }
+    // reverse keeps the order of equal items: sort the reversed list, then reverse it
+    if (reverse) std::reverse(ix.begin(), ix.end());
+    if (nums) safeSort(ix, [&](uint32_t a, uint32_t b) { return ks[a].n < ks[b].n; });
+    else if (strs) safeSort(ix, [&](uint32_t a, uint32_t b) { return ((ObjStr*)ks[a].o)->s < ((ObjStr*)ks[b].o)->s; });
+    else safeSort(ix, [&](uint32_t a, uint32_t b) { return vm.richCompare(C_LT, ks[a], ks[b]); });
+    if (reverse) std::reverse(ix.begin(), ix.end());
+    ValVec out(v.size());
+    for (size_t i = 0; i < ix.size(); i++) out[i] = v[ix[i]];
+    v = out;
 }
 
 std::string strip(const std::string& s, const std::string& chars, bool l, bool r) {
@@ -302,6 +424,23 @@ template <size_t N>
 
 [[gnu::noinline]] bool VM::genMethod(ObjGen* g, const std::string& m, int argc, Value* a, Value& result) {
         Value x;
+        const auto kind = g->cl->fn->async;
+        if (m == "gi_running" || m == "cr_running" || m == "gi_frame" || m == "cr_frame") return false;
+        if (kind == ObjFunc::AsyncGen) {
+            if (m == "__aiter__") { result = Value::obj(g); return true; }
+            const int op = m == "__anext__" || m == "asend" ? 0 : m == "athrow" ? 1 : m == "aclose" ? 2 : -1;
+            if (op < 0) return false;
+            if ((m == "asend" || m == "athrow") && argc < 1) fail("TypeError", m + "() missing argument");
+            auto* z = alloc<ObjLazy>(ObjLazy::AGen);
+            z->its.push_back(Value::obj(g));
+            z->counter = op;
+            z->fn = op == 2 ? makeError("GeneratorExit", "") : argc ? a[0] : Value::nil();
+            if (op == 1 && z->fn.isObj() && z->fn.o->type == OT::Class) z->fn = callValue(z->fn, argc > 1 ? 1 : 0, argc > 1 ? &a[1] : nullptr);
+            result = Value::obj(z);
+            return true;
+        }
+        if (m == "__await__" && kind == ObjFunc::Coroutine) { result = Value::obj(alloc<ObjIter>(Value::obj(g))); return true; }
+        if (m == "__iter__") { if (kind) return false; result = Value::obj(g); return true; }
         if (m == "send" || m == "__next__") {
             if (m == "send" && argc != 1) fail("TypeError", "send() takes exactly one argument");
             if (!resumeGen(g, x, m == "send" ? a[0] : Value::nil())) stopIteration(x);
@@ -334,7 +473,7 @@ template <size_t N>
                 has = resumeGen(g, x, Value::nil(), &exc);
             } catch (VxError& e) {
                 roots.pop_back();
-                if (!e.fatal && (e.kind == "GeneratorExit" || e.kind == "StopIteration")) {
+                if (errorIs(e, "GeneratorExit") || errorIs(e, "StopIteration")) {
                     closeUpvals(st);                     // swallowed: VM state back to before the call
                     frames.resize(fr); sp = st; handlers.resize(hd);
                     { result = Value::nil(); return true; }
@@ -348,9 +487,185 @@ template <size_t N>
     return false;
 }
 
+/** Methods of bytes and bytearray that work like the ones of str (on single bytes), and the changing ones of bytearray. */
+[[gnu::noinline]] bool VM::bytesMethod(ObjBytes* b, const std::string& m, int argc, Value* a, const KwArgs* kw, Value& out) {
+    std::string& d = b->data;
+    auto same = [&](std::string t) { Value r = bytes(std::move(t)); ((ObjBytes*)r.o)->mut = b->mut; return r; };
+    auto byteArg = [&](Value v) { int64_t x = intArg(v, m.c_str()); if (x < 0 || x > 255) fail("ValueError", "byte must be in range(0, 256)"); return (char)x; };
+    auto data = [&](int i) -> std::string {
+        if (i >= argc) fail("TypeError", m + "(): missing argument");
+        if (a[i].isNum() && (m == "find" || m == "rfind" || m == "index" || m == "rindex" || m == "count")) return std::string(1, byteArg(a[i]));
+        if (!a[i].isObj() || a[i].o->type != OT::Bytes) fail("TypeError", "a bytes-like object is required, not '" + std::string(typeName(a[i])) + "'");
+        return ((ObjBytes*)a[i].o)->data;
+    };
+    auto up = [](char c) { return c >= 'a' && c <= 'z' ? (char)(c - 32) : c; };
+    auto low = [](char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; };
+    auto alpha = [&](char c) { return up(c) >= 'A' && up(c) <= 'Z'; };
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    auto space = [](char c) { return c == ' ' || (c >= 9 && c <= 13); };
+    if (b->mut) {
+        if (m == "append") { d += byteArg(argc ? a[0] : Value::nil()); if (d.size() > limits.maxString) error("bytearray too large"); out = Value::nil(); return true; }
+        if (m == "extend") {
+            std::string add;
+            if (argc && a[0].isObj() && a[0].o->type == OT::Bytes) add = ((ObjBytes*)a[0].o)->data;
+            else for (auto& x : toVec(*this, argc ? a[0] : Value::nil())) add += byteArg(x);
+            if (d.size() + add.size() > limits.maxString) error("bytearray too large");
+            d += add; out = Value::nil(); return true;
+        }
+        if (m == "insert") { int64_t i = intArg(a[0], "insert"), n = (int64_t)d.size(); if (i < 0) i += n; i = std::max<int64_t>(0, std::min(i, n)); d.insert(d.begin() + i, byteArg(argc > 1 ? a[1] : Value::nil())); out = Value::nil(); return true; }
+        if (m == "pop") {
+            if (d.empty()) fail("IndexError", "pop from empty bytearray");
+            int64_t n = (int64_t)d.size(), i = argc ? intArg(a[0], "pop") : n - 1;
+            if (i < 0) i += n;
+            if (i < 0 || i >= n) fail("IndexError", "pop index out of range");
+            out = Value::num((unsigned char)d[(size_t)i]);
+            d.erase((size_t)i, 1);
+            return true;
+        }
+        if (m == "remove") { size_t p = d.find(byteArg(argc ? a[0] : Value::nil())); if (p == std::string::npos) fail("ValueError", "value not found in bytearray"); d.erase(p, 1); out = Value::nil(); return true; }
+        if (m == "clear") { d.clear(); out = Value::nil(); return true; }
+        if (m == "reverse") { std::reverse(d.begin(), d.end()); out = Value::nil(); return true; }
+        if (m == "copy") { out = same(d); return true; }
+    }
+    if (m == "upper" || m == "lower" || m == "swapcase" || m == "title" || m == "capitalize") {
+        std::string t = d;
+        bool start = true;
+        for (char& c : t) {
+            if (m == "upper") c = up(c);
+            else if (m == "lower") c = low(c);
+            else if (m == "swapcase") c = up(c) == c ? low(c) : up(c);
+            else { c = start ? up(c) : low(c); start = m == "title" ? !alpha(c) : false; }
+        }
+        out = same(t);
+        return true;
+    }
+    if (m == "strip" || m == "lstrip" || m == "rstrip") {
+        std::string set = argc && !a[0].isNil() ? data(0) : "";
+        size_t lo = 0, hi = d.size();
+        auto in = [&](char c) { return argc && !a[0].isNil() ? set.find(c) != std::string::npos : space(c); };
+        if (m != "rstrip") while (lo < hi && in(d[lo])) lo++;
+        if (m != "lstrip") while (hi > lo && in(d[hi - 1])) hi--;
+        out = same(d.substr(lo, hi - lo));
+        return true;
+    }
+    if (m.rfind("is", 0) == 0) {
+        bool ok = !d.empty(), cased = false;
+        for (char c : d) {
+            if (m == "isdigit") ok = ok && digit(c);
+            else if (m == "isalpha") ok = ok && alpha(c);
+            else if (m == "isalnum") ok = ok && (alpha(c) || digit(c));
+            else if (m == "isspace") ok = ok && space(c);
+            else if (m == "isupper" || m == "islower") { cased = cased || alpha(c); ok = ok && (m == "isupper" ? up(c) == c : low(c) == c); }
+            else if (m == "isascii") ok = ok && (unsigned char)c < 0x80;
+            else return false;
+        }
+        out = Value::boolean(m == "isascii" ? ok || d.empty() : m == "isupper" || m == "islower" ? ok && cased : ok);
+        return true;
+    }
+    if (m == "translate") {
+        std::string table = argc && !a[0].isNil() ? data(0) : "", del = argc > 1 ? data(1) : "", t;
+        if (!table.empty() && table.size() != 256) fail("ValueError", "translation table must be 256 characters long");
+        if (Value dv = kwarg(kw, "delete"); dv.isObj() && dv.o->type == OT::Bytes) del = ((ObjBytes*)dv.o)->data;
+        for (char c : d) if (del.find(c) == std::string::npos) t += table.empty() ? c : table[(unsigned char)c];
+        out = same(t);
+        return true;
+    }
+    // the rest: as text with one character per byte
+    static const std::set<std::string> viaStr = {"startswith", "endswith", "find", "rfind", "index", "rindex", "count", "split", "rsplit", "splitlines", "replace", "partition", "rpartition",
+        "removeprefix", "removesuffix", "ljust", "rjust", "center", "zfill", "expandtabs"};
+    if (!viaStr.count(m)) return false;
+    auto toText = [&](const std::string& x) { std::string t; for (unsigned char c : x) uni::encode(t, c); return text(t); };
+    std::function<Value(Value)> conv = [&](Value v) -> Value {
+        if (v.isObj() && v.o->type == OT::Bytes) return toText(((ObjBytes*)v.o)->data);
+        if (v.isNum() && viaStr.count(m) && (m == "find" || m == "rfind" || m == "index" || m == "rindex" || m == "count") ) return v;
+        if (v.isObj() && v.o->type == OT::Str) fail("TypeError", "a bytes-like object is required, not 'str'");
+        if (v.isObj() && v.o->type == OT::List) { ObjList* l = list(); l->tuple = ((ObjList*)v.o)->tuple; for (auto& x : ((ObjList*)v.o)->v) l->v.push_back(conv(x)); return Value::obj(l); }
+        return v;
+    };
+    NativeScope ns(*this);
+    std::vector<Value> args;
+    for (int i = 0; i < argc; i++) args.push_back(i == 0 && a[0].isNum() && (m.find("find") != std::string::npos || m.find("index") != std::string::npos || m == "count") ? toText(data(0)) : conv(a[i]));
+    KwArgs k2;
+    if (kw) for (auto& [k, v] : *kw) k2.push_back({k, conv(v)});
+    bool f;
+    Value r = invokeBuiltinMethod(toText(d), str(m), (int)args.size(), args.data(), kw ? &k2 : nullptr, f);
+    auto back = [&](Value v) {
+        if (!v.isObj() || v.o->type != OT::Str) return v;
+        std::string t;
+        for (uint32_t c : uni::decode(((ObjStr*)v.o)->s)) t += (char)c;
+        return same(t);
+    };
+    if (r.isObj() && r.o->type == OT::List) { for (auto& x : ((ObjList*)r.o)->v) x = back(x); out = r; }
+    else out = back(r);
+    return true;
+}
+
+/** Does the error match the built-in class `kind` (also as a subclass)? Fatal errors never do. */
+bool VM::errorIs(const VxError& e, const char* kind) {
+    if (e.fatal) return false;
+    if (e.payload.isObj() && e.payload.o->type == OT::Inst) { auto it = errClasses.find(kind); return it != errClasses.end() && ((ObjInst*)e.payload.o)->cls->isSubclassOf(it->second); }
+    if (e.kind == kind) return true;
+    auto a = errClasses.find(e.kind), b = errClasses.find(kind);
+    return a != errClasses.end() && b != errClasses.end() && a->second->isSubclassOf(b->second);
+}
+
+bool VM::isInstance(Value v, Value k) {
+    if (k.isObj() && k.o->type == OT::List && ((ObjList*)k.o)->tuple) {      // tuples of classes, also nested
+        DepthGuard g(dataDepth);
+        if (dataDepth > 100) fail("RecursionError", "isinstance(): tuples nested too deeply");
+        for (Value x : ValVec(((ObjList*)k.o)->v)) if (isInstance(v, x)) return true;
+        return false;
+    }
+    if (k.isObj() && k.o->type == OT::Class) {
+        auto* c = (ObjClass*)k.o;
+        if (c == objectClass) return true;
+        if (v.isObj()) {
+            if (v.o->type == OT::Class) { if (((ObjClass*)v.o)->meta && ((ObjClass*)v.o)->meta->isSubclassOf(c)) return true; }
+            else if (ObjClass* vc = opClass(v); vc && vc->isSubclassOf(c)) return true;
+        }
+        if (c->meta) { bool done = false; Value r = instanceOp(k, "__instancecheck__", v, done); if (done) return truthy(r); }
+        return false;
+    }
+    if (k.isObj() && k.o->type == OT::Native && ((ObjNative*)k.o)->isType) {
+        auto& n = ((ObjNative*)k.o)->name;
+        if (n == "type") return v.isObj() && (v.o->type == OT::Class || (v.o->type == OT::Native && ((ObjNative*)v.o)->isType));
+        if (n == "int" && v.isBool()) return true;          // bool is a subclass of int
+        if (v.isObj() && v.o->sub == 1) return ((ObjNative*)k.o)->name == subInfo(v.o)->cls->nat->name;
+        Value t = typeOf(v);
+        return t.isObj() && (t.o == k.o || (t.o->type == OT::Native && ((ObjNative*)t.o)->name == n));
+    }
+    if (k.isObj() && k.o->type == OT::Inst) { bool done = false; Value r = instanceOp(k, "__instancecheck__", v, done); if (done) return truthy(r); }     // int | str, typing objects
+    fail("TypeError", "isinstance() arg 2 must be a type, a tuple of types, or a union");
+}
+
+bool VM::isSubclass(Value c, Value k) {
+    if (k.isObj() && k.o->type == OT::List && ((ObjList*)k.o)->tuple) {
+        DepthGuard g(dataDepth);
+        if (dataDepth > 100) fail("RecursionError", "issubclass(): tuples nested too deeply");
+        for (Value x : ValVec(((ObjList*)k.o)->v)) if (isSubclass(c, x)) return true;
+        return false;
+    }
+    if (k.isObj() && k.o == objectClass) return true;
+    auto nativeIs = [](ObjNative* a, ObjNative* b) { return a == b || a->name == b->name || (a->name == "bool" && b->name == "int"); };
+    if (k.isObj() && k.o->type == OT::Native && ((ObjNative*)k.o)->isType) {
+        auto* kn = (ObjNative*)k.o;
+        if (c.o->type == OT::Native) return nativeIs((ObjNative*)c.o, kn);
+        auto* cc = (ObjClass*)c.o;
+        return (cc->nat && nativeIs(cc->nat, kn)) || (kn->name == "type" && (cc->flags & ObjClass::F_ISMETA));
+    }
+    if (k.isObj() && k.o->type == OT::Class) {
+        if (c.o->type == OT::Class && ((ObjClass*)c.o)->isSubclassOf((ObjClass*)k.o)) return true;
+        if (((ObjClass*)k.o)->meta) { bool done = false; Value r = instanceOp(k, "__subclasscheck__", c, done); if (done) return truthy(r); }
+        return false;
+    }
+    if (k.isObj() && k.o->type == OT::Inst) { bool done = false; Value r = instanceOp(k, "__subclasscheck__", c, done); if (done) return truthy(r); }
+    fail("TypeError", "issubclass() arg 2 must be a class, a tuple of classes, or a union");
+}
+
 Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, const KwArgs* kw, bool& found) {
     found = true;
     const std::string& m = name->s;
+    recv = unbox(recv);
     if (recv.isObj() && recv.o->type == OT::Str) {
         const std::string& s = ((ObjStr*)recv.o)->s;
         if (Value r; strMethod(*this, recv, m, argc, a, kw, r)) return r;
@@ -363,26 +678,35 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 else { if (meq(m, "casefold") && c == 0xDF) { t += "ss"; continue; } c = uni::toLower(c); }
                 uni::encode(t, c);
             }
-            return strv(t);
+            return text(t);
         }
         if (meq(m, "strip") || meq(m, "lstrip") || meq(m, "rstrip")) {
             std::string chars = argc > 0 && !a[0].isNil() ? asStr(*this, a[0], m.c_str())->s : "";
-            return strv(strip(s, chars, m != "rstrip", m != "lstrip"));
+            return text(strip(s, chars, m != "rstrip", m != "lstrip"));
         }
         if (meq(m, "join")) {
             needArgs(*this, "join", argc, 1, 1);
             std::string out;
             auto items = toVec(*this, a[0]);
-            for (size_t i = 0; i < items.size(); i++) { if (i) out += s; out += toStr(items[i]); if (out.size() > limits.maxString) error("String would be too long"); }
-            return strv(out);
+            for (size_t i = 0; i < items.size(); i++) { if (i) out += s; if (items[i].isObj() && items[i].o->type == OT::Str) out += ((ObjStr*)items[i].o)->s; else out += toStr(items[i]); if (out.size() > limits.maxString) error("String would be too long"); }
+            return text(out);
         }
         if (meq(m, "replace")) {
             needArgs(*this, "replace", argc, 2, 3);
             const std::string& from = asStr(*this, a[0], "replace")->s; const std::string& to = asStr(*this, a[1], "replace")->s;
-            if (from.empty()) return recv;
+            if (from.empty()) {              // between all characters
+                std::string r;
+                int64_t left = argc > 2 ? intArg(a[2], "replace") : -1;
+                if ((s.size() + 1) * (to.size() + 1) > limits.maxString * 2) error("String would be too long");
+                for (size_t i = 0; i <= s.size(); i++) {
+                    if ((i == s.size() || ((unsigned char)s[i] & 0xC0) != 0x80) && left != 0) { r += to; left--; }
+                    if (i < s.size()) r += s[i];
+                }
+                return text(r);
+            }
             std::string out; size_t st = 0, k; int64_t limit = argc > 2 ? intArg(a[2], "replace") : -1;
-            while ((k = s.find(from, st)) != std::string::npos && limit != 0) { out += s.substr(st, k - st) + to; st = k + from.size(); limit--; if (out.size() > limits.maxString) error("String would be too long"); }
-            return strv(out + s.substr(st));
+            while ((k = s.find(from, st)) != std::string::npos && limit != 0) { out.append(s, st, k - st).append(to); st = k + from.size(); limit--; if (out.size() > limits.maxString) error("String would be too long"); }
+            return text(out + s.substr(st));
         }
         if (meq(m, "isdigit") || meq(m, "isnumeric") || meq(m, "isdecimal") || meq(m, "isalpha") || meq(m, "isspace") || meq(m, "isalnum")) {
             auto cps = uni::decode(s);
@@ -411,7 +735,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 else { c = letter ? (start ? uni::toUpper(c) : uni::toLower(c)) : c; start = !letter; }
                 uni::encode(t, c);
             }
-            return strv(t);
+            return text(t);
         }
         if (meq(m, "zfill") || meq(m, "ljust") || meq(m, "rjust") || meq(m, "center")) {
             int64_t w = intArg(a[0], m.c_str());
@@ -420,8 +744,8 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             if (w <= n) return recv;
             if (w > (int64_t)limits.maxString) error("String too long");
             std::string pad((size_t)(w - n), fill);
-            if (meq(m, "ljust")) return strv(s + pad);
-            return strv(pad + s);
+            if (meq(m, "ljust")) return text(s + pad);
+            return text(pad + s);
         }
         if (meq(m, "encode")) {
             // str.encode(encoding="utf-8", errors="strict") → bytes
@@ -529,11 +853,25 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             return bytes(out);
         }
     }
-    if (recv.isObj() && (recv.o->type == OT::Lazy || recv.o->type == OT::Iter) && (meq(m, "__next__") || meq(m, "__iter__"))) {
+    if (recv.isObj() && (recv.o->type == OT::Lazy || recv.o->type == OT::Iter) && (meq(m, "__next__") || meq(m, "__iter__") || meq(m, "__await__") || meq(m, "send") || meq(m, "throw") || meq(m, "close"))) {
+        const bool agen = recv.o->type == OT::Lazy && ((ObjLazy*)recv.o)->kind == ObjLazy::AGen;
+        if (agen || (recv.o->type == OT::Iter && ((ObjIter*)recv.o)->src.isObj() && ((ObjIter*)recv.o)->src.o->type == OT::Gen)) {
+            // the awaitable of an async generator step, or coroutine.__await__()
+            if (meq(m, "close")) return Value::nil();
+            if (meq(m, "__await__")) return recv;
+            if (meq(m, "send") || meq(m, "throw")) {
+                needArgs(*this, m.c_str(), argc, 1, 3);
+                Value exc = a[0], x;
+                if (meq(m, "throw") && exc.isObj() && exc.o->type == OT::Class) exc = callValue(exc, 0, nullptr);
+                ObjIter tmp(recv);
+                if (!resumeIter(recv.o->type == OT::Iter ? (ObjIter*)recv.o : &tmp, x, meq(m, "send") ? a[0] : Value::nil(), meq(m, "throw") ? &exc : nullptr)) stopIteration(x);
+                return x;
+            }
+        } else if (!meq(m, "__next__") && !meq(m, "__iter__")) { found = false; return Value::nil(); }
         if (meq(m, "__iter__")) return recv;
         Value x = Value::nil();
         ObjIter tmp(recv);
-        if (!iterNext(recv.o->type == OT::Iter ? (ObjIter*)recv.o : &tmp, x)) stopIteration(Value::nil());
+        if (!iterNext(recv.o->type == OT::Iter ? (ObjIter*)recv.o : &tmp, x)) stopIteration(x);
         return x;
     }
     if (recv.isObj() && recv.o->type == OT::Gen) {
@@ -548,10 +886,10 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             if (Value e = kwarg(kw, "errors"); !e.isNil()) errors = asStr(*this, e, "decode")->s;
             for (auto& ch : enc) ch = (char)std::tolower((unsigned char)ch);
             std::string out;
-            if (enc == "latin-1" || enc == "latin1" || enc == "iso-8859-1") { for (unsigned char c : d) uni::encode(out, c); return strv(out); }
+            if (enc == "latin-1" || enc == "latin1" || enc == "iso-8859-1") { for (unsigned char c : d) uni::encode(out, c); return text(out); }
             if (enc == "ascii") {
                 for (unsigned char c : d) { if (c >= 0x80) { if (errors == "strict") fail("ValueError", "'ascii' codec can't decode byte"); if (errors == "replace") uni::encode(out, 0xFFFD); continue; } out += (char)c; }
-                return strv(out);
+                return text(out);
             }
             if (enc != "utf-8" && enc != "utf8") fail("ValueError", "unknown encoding: " + enc);
             // validate UTF-8 (overlong forms, surrogates and out-of-range code points are invalid)
@@ -574,38 +912,24 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 out.append(d, i, len);
                 i += len;
             }
-            return strv(out);
+            return text(out);
         }
-        if (meq(m, "hex")) { std::string r; char b[4]; for (unsigned char c : d) { snprintf(b, sizeof b, "%02x", c); r += b; } return strv(r); }
-        auto other = [&](int i) -> const std::string& {
-            if (i >= argc || !a[i].isObj() || a[i].o->type != OT::Bytes) fail("TypeError", "bytes." + m + "(): expected bytes");
-            return ((ObjBytes*)a[i].o)->data;
-        };
-        if (meq(m, "startswith")) { auto& o = other(0); return Value::boolean(d.compare(0, o.size(), o) == 0 && d.size() >= o.size()); }
-        if (meq(m, "endswith")) { auto& o = other(0); return Value::boolean(d.size() >= o.size() && d.compare(d.size() - o.size(), o.size(), o) == 0); }
-        if (meq(m, "find")) { size_t p = d.find(other(0)); return Value::num(p == std::string::npos ? -1.0 : (double)p); }
-        if (meq(m, "count")) { auto& o = other(0); if (o.empty()) return Value::num((double)d.size() + 1); int64_t n = 0; size_t st = 0, k; while ((k = d.find(o, st)) != std::string::npos) { n++; st = k + o.size(); } return Value::num((double)n); }
-        if (meq(m, "split")) {
-            auto& sep = other(0);
-            if (sep.empty()) fail("ValueError", "empty separator");
-            ObjList* l = list(); roots.push_back(Value::obj(l));
-            size_t st = 0, k;
-            while ((k = d.find(sep, st)) != std::string::npos) { l->v.push_back(bytes(d.substr(st, k - st))); st = k + sep.size(); }
-            l->v.push_back(bytes(d.substr(st)));
-            roots.pop_back();
-            return Value::obj(l);
-        }
+        if (meq(m, "hex")) { std::string r; char b[4]; for (unsigned char c : d) { snprintf(b, sizeof b, "%02x", c); r += b; } return text(r); }
+        const bool isMut = ((ObjBytes*)recv.o)->mut;
+        auto same = [&](std::string t) { Value r = bytes(std::move(t)); ((ObjBytes*)r.o)->mut = isMut; return r; };
         if (meq(m, "join")) {
             std::string out;
             for (auto& x : toVec(*this, a[0])) {
-                if (!x.isObj() || x.o->type != OT::Bytes) fail("TypeError", "bytes.join(): expected bytes items");
+                if (!x.isObj() || x.o->type != OT::Bytes) fail("TypeError", "sequence item: expected a bytes-like object, " + std::string(typeName(x)) + " found");
                 out += ((ObjBytes*)x.o)->data;
                 out += d;
                 if (out.size() > limits.maxString) error("bytes object too large");
             }
             if (!out.empty()) out.resize(out.size() - d.size());
-            return bytes(out);
+            return same(out);
         }
+        Value r;
+        if (bytesMethod((ObjBytes*)recv.o, m, argc, a, kw, r)) return r;
         found = false;
         return Value::nil();
     }
@@ -627,6 +951,20 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         if (meq(m, "tuple")) { ObjList* l = list(); l->tuple = true; l->v = {Value::num(w->x), Value::num(w->y), Value::num(w->z)}; return Value::obj(l); }
         found = false;
         return Value::nil();
+    }
+    if (recv.isObj() && recv.o->type == OT::View) {
+        Value r;
+        if (viewMethod((ObjView*)recv.o, m, argc, a, r)) return r;
+        found = false;
+        return Value::nil();
+    }
+    if (recv.isObj() && recv.o->type == OT::Range && (meq(m, "index") || meq(m, "count"))) {
+        needArgs(*this, m.c_str(), argc, 1, 1);
+        auto* r = (ObjRange*)recv.o;
+        const bool in = contains(recv, a[0]);
+        if (meq(m, "count")) return Value::num(in ? 1 : 0);
+        if (!in) fail("ValueError", toStr(a[0], true) + " is not in range");
+        return Value::num((a[0].n - r->start) / r->step);
     }
     if (recv.isObj() && recv.o->type == OT::Dict && ((ObjDict*)recv.o)->isSet) {
         auto* d = (ObjDict*)recv.o;
@@ -673,7 +1011,10 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
     }
     if (recv.isObj() && recv.o->type == OT::Dict) {
         auto* d = (ObjDict*)recv.o;
-        if (d->frozen && (meq(m, "pop") || meq(m, "popitem") || meq(m, "setdefault") || meq(m, "update") || meq(m, "clear"))) fail("TypeError", "this mapping is read-only (obj.__dict__ is a snapshot: use setattr)");
+        if (kw && !kw->empty() && meq(m, "get") && argc == 1) fail("TypeError", "dict.get() takes no keyword arguments");
+        if (argc == 0 && (meq(m, "get") || meq(m, "pop") || meq(m, "setdefault"))) fail("TypeError", m + " expected at least 1 argument, got 0");
+        if (d->owner && (meq(m, "pop") || meq(m, "get") || meq(m, "setdefault")) && a[0].isObj() && a[0].o->type == OT::Str) a[0] = Value::obj(intern((ObjStr*)a[0].o));
+        if (d->frozen && (meq(m, "pop") || meq(m, "popitem") || meq(m, "setdefault") || meq(m, "update") || meq(m, "clear"))) fail("TypeError", "this mapping is read-only (the __dict__ of a class: use setattr)");
         if (meq(m, "popitem")) {
             if (d->keys.empty()) fail("KeyError", "popitem(): dictionary is empty");
             Value k = d->keys.back(), v = d->vals.back();
@@ -681,16 +1022,9 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             return newList(*this, {k, v}, true);
         }
         if (meq(m, "get")) { Value* v = d->find(a[0]); return v ? *v : (argc > 1 ? a[1] : Value::nil()); }
-        if (meq(m, "keys")) return newList(*this, d->keys);
-        if (meq(m, "values")) return newList(*this, d->vals);
-        if (meq(m, "items")) {
-            ValVec out;
-            ObjList* keep = list();
-            roots.push_back(Value::obj(keep));
-            for (size_t i = 0; i < d->keys.size(); i++) { Value t = newList(*this, {d->keys[i], d->vals[i]}, true); keep->v.push_back(t); out.push_back(t); }
-            roots.pop_back();
-            return newList(*this, std::move(out));
-        }
+        if (meq(m, "keys")) return Value::obj(alloc<ObjView>(ObjView::Keys, d));
+        if (meq(m, "values")) return Value::obj(alloc<ObjView>(ObjView::Values, d));
+        if (meq(m, "items")) return Value::obj(alloc<ObjView>(ObjView::Items, d));
         if (meq(m, "pop")) {
             Value* v = d->find(a[0]);
             if (!v) { if (argc > 1) return a[1]; failKey(a[0], "Key not found: " + toStr(a[0], true)); }
@@ -698,7 +1032,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         }
         if (meq(m, "setdefault")) { Value* v = d->find(a[0]); if (v) return *v; Value def = argc > 1 ? a[1] : Value::nil(); d->set(a[0], def); return def; }
         if (meq(m, "update")) {
-            if (argc > 0) { if (!a[0].isObj() || a[0].o->type != OT::Dict) { a[0] = callValue(Value::obj(typeObjs["dict"]), 1, a); } auto* o = (ObjDict*)a[0].o; for (size_t i = 0; i < o->keys.size(); i++) d->set(o->keys[i], o->vals[i]); }
+            if (argc > 0) { if (!a[0].isObj() || a[0].o->type != OT::Dict || ((ObjDict*)a[0].o)->isSet) { a[0] = callValue(Value::obj(typeObjs["dict"]), 1, a); } auto* o = (ObjDict*)a[0].o; const ValVec ks = o->keys, vs = o->vals; for (size_t i = 0; i < ks.size(); i++) d->set(ks[i], vs[i]); if (d->keys.size() > limits.maxCollection) error("Dict is too large"); }
             if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
             return Value::nil();
         }
@@ -722,10 +1056,15 @@ static const std::vector<std::string>& builtinNames(const std::string& type) {
         {"set", {"add", "clear", "copy", "difference", "difference_update", "discard", "intersection", "intersection_update", "isdisjoint", "issubset", "issuperset", "pop", "remove", "symmetric_difference",
                  "symmetric_difference_update", "union", "update", "__len__", "__iter__", "__contains__"}},
         {"frozenset", {"copy", "difference", "intersection", "isdisjoint", "issubset", "issuperset", "symmetric_difference", "union", "__len__", "__iter__", "__contains__"}},
-        {"bytes", {"count", "decode", "endswith", "find", "hex", "join", "split", "startswith", "__len__", "__iter__", "__getitem__", "__contains__"}},
-        {"generator", {"close", "send", "throw", "__iter__", "__next__"}},
-        {"range", {"__len__", "__iter__", "__getitem__", "__contains__", "__reversed__"}},
-        {"int", {"as_integer_ratio", "bit_count", "bit_length", "is_integer", "to_bytes"}}, {"bool", {"as_integer_ratio", "bit_count", "bit_length", "is_integer", "to_bytes"}}, {"float", {"as_integer_ratio", "is_integer"}},
+        {"bytes", {"capitalize", "center", "count", "decode", "endswith", "expandtabs", "find", "fromhex", "hex", "index", "isalnum", "isalpha", "isascii", "isdigit", "islower", "isspace", "isupper", "join", "ljust", "lower", "lstrip", "maketrans", "partition", "removeprefix", "removesuffix",
+                   "replace", "rfind", "rindex", "rjust", "rpartition", "rsplit", "rstrip", "split", "splitlines", "startswith", "strip", "swapcase", "title", "translate", "upper", "zfill", "__len__", "__iter__", "__getitem__", "__contains__"}},
+        {"bytearray", {"append", "capitalize", "center", "clear", "copy", "count", "decode", "endswith", "expandtabs", "extend", "find", "fromhex", "hex", "index", "insert", "isalnum", "isalpha", "isascii", "isdigit", "islower", "isspace", "isupper", "join", "ljust", "lower", "lstrip", "maketrans",
+                       "partition", "pop", "remove", "removeprefix", "removesuffix", "replace", "reverse", "rfind", "rindex", "rjust", "rpartition", "rsplit", "rstrip", "split", "splitlines", "startswith", "strip", "swapcase", "title", "translate", "upper", "zfill", "__len__", "__iter__", "__getitem__", "__setitem__", "__contains__"}},
+        {"generator", {"close", "send", "throw", "__iter__", "__next__", "gi_running", "gi_frame"}}, {"coroutine", {"close", "send", "throw", "__await__", "cr_running", "cr_frame"}},
+        {"async_generator", {"aclose", "asend", "athrow", "__aiter__", "__anext__"}},
+        {"dict_keys", {"isdisjoint", "mapping", "__len__", "__iter__", "__contains__"}}, {"dict_values", {"mapping", "__len__", "__iter__", "__contains__"}}, {"dict_items", {"isdisjoint", "mapping", "__len__", "__iter__", "__contains__"}},
+        {"range", {"count", "index", "__len__", "__iter__", "__getitem__", "__contains__", "__reversed__"}},
+        {"int", {"as_integer_ratio", "bit_count", "bit_length", "conjugate", "denominator", "from_bytes", "imag", "is_integer", "numerator", "real", "to_bytes"}}, {"bool", {"as_integer_ratio", "bit_count", "bit_length", "conjugate", "denominator", "from_bytes", "imag", "is_integer", "numerator", "real", "to_bytes"}}, {"float", {"as_integer_ratio", "conjugate", "fromhex", "hex", "imag", "is_integer", "real"}},
         {"map", {"__iter__", "__next__"}}, {"filter", {"__iter__", "__next__"}}, {"zip", {"__iter__", "__next__"}}, {"enumerate", {"__iter__", "__next__"}}, {"object", {"__iter__", "__next__"}},
     };
     static const std::vector<std::string> none;
@@ -735,7 +1074,8 @@ static const std::vector<std::string>& builtinNames(const std::string& type) {
 bool builtinHas(const std::string& type, const std::string& n) {
     static const std::set<std::string> common = {"__class__", "__str__", "__repr__", "__eq__", "__ne__", "__doc__"};
     if (common.count(n)) return true;
-    if (n == "__hash__") return type != "list" && type != "dict" && type != "set";
+    if (n == "__hash__") return type != "list" && type != "dict" && type != "set" && type != "bytearray";
+    static std::unordered_map<std::string, std::unordered_map<std::string, bool>> none;
     auto& v = builtinNames(type);
     return std::find(v.begin(), v.end(), n) != v.end();
 }
@@ -743,28 +1083,36 @@ bool builtinHas(const std::string& type, const std::string& n) {
 /** Methods every object has: object.__setattr__(x, name, value), object.__new__(cls), super().__repr__() … */
 void VM::installObject() {
     auto m = [&](const char* n, NativeFn f) { objectClass->define(str(n), Value::obj(alloc<ObjNative>(n, std::move(f)))); };
-    m("__setattr__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__setattr__", argc, 3, 3); vm.setAttrRaw(a[0], asStr(vm, a[1], "__setattr__"), a[2]); return Value::nil(); });
-    m("__getattribute__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__getattribute__", argc, 2, 2); return vm.getAttr(a[0], asStr(vm, a[1], "__getattribute__")); });
+    m("__setattr__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__setattr__", argc, 3, 3); vm.setAttrRaw(a[0], vm.intern(asStr(vm, a[1], "__setattr__")), a[2]); return Value::nil(); });
+    m("__getattribute__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__getattribute__", argc, 2, 2); return vm.getAttrRaw(a[0], vm.intern(asStr(vm, a[1], "__getattribute__"))); });
     m("__delattr__", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "__delattr__", argc, 2, 2);
-        if (!a[0].isObj() || a[0].o->type != OT::Inst || !((ObjInst*)a[0].o)->fields.erase(asStr(vm, a[1], "__delattr__"))) vm.fail("AttributeError", "no attribute '" + vm.toStr(a[1]) + "'");
+        ObjStr* n = vm.intern(asStr(vm, a[1], "__delattr__"));
+        if (a[0].isObj() && a[0].o->type == OT::Inst) vm.delAttrRaw(a[0], n);
+        else if (a[0].isObj() && a[0].o->sub == 1 && subInfo(a[0].o)->attrs && subInfo(a[0].o)->attrs->fields.erase(n)) {}
+        else vm.fail("AttributeError", "no attribute '" + n->s + "'");
         return Value::nil();
     });
     m("__eq__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__eq__", argc, 2, 2); return a[0].isObj() && a[1].isObj() && a[0].o == a[1].o ? Value::boolean(true) : vm.notImplemented; });
     m("__ne__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__ne__", argc, 2, 2); return Value::boolean(!vm.equal(a[0], a[1])); });
     m("__hash__", [](VM&, int, Value* a, const KwArgs*) { return Value::num((double)((uintptr_t)a[0].o >> 4)); });
     auto repr = [](VM& vm, int, Value* a, const KwArgs*) {
-        if (!a[0].isObj() || a[0].o->type != OT::Inst) return vm.strv(vm.toStr(a[0], true));
+        if (!a[0].isObj() || a[0].o->type != OT::Inst) return vm.text(vm.toStr(a[0], true));
         auto* c = ((ObjInst*)a[0].o)->cls;
-        return vm.strv("<" + (c->module ? c->module->s + "." : "") + c->name->s + " object>");
+        return vm.text("<" + (c->module ? c->module->s + "." : "") + c->name->s + " object>");
     };
     m("__repr__", repr);
-    m("__str__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.strv(vm.toStr(a[0], true)); });
-    m("__format__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.strv(vm.toStr(a[0])); });
+    m("__str__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.text(vm.toStr(a[0], true)); });
+    m("__format__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.text(vm.toStr(a[0])); });
+    m("__init__", [](VM&, int, Value*, const KwArgs*) { return Value::nil(); });
+    m("__sizeof__", [](VM&, int, Value*, const KwArgs*) { return Value::num(56); });
+    m("__dir__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.callValue(vm.global("dir"), 1, a); });
     m("__init_subclass__", [](VM&, int, Value*, const KwArgs*) { return Value::nil(); });
     objectClass->define(str("__new__"), Value::obj(alloc<ObjDesc>(ObjDesc::Static, Value::obj(alloc<ObjNative>("__new__", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc < 1 || !a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "object.__new__(X): X is not a type object");
-        return Value::obj(vm.alloc<ObjInst>((ObjClass*)a[0].o));
+        auto* c = (ObjClass*)a[0].o;
+        if (c->nat) vm.fail("TypeError", "object.__new__(" + c->name->s + ") is not safe, use " + c->nat->name + ".__new__()");
+        return Value::obj(vm.newInst(c));
     })))));
 }
 
@@ -777,6 +1125,17 @@ void VM::builtins() {
         std::string s = sep.isNil() ? " " : vm.toStr(sep);
         for (int i = 0; i < argc; i++) { if (i) out += s; out += vm.toStr(a[i]); }
         Value end = kwarg(kw, "end");
+        if (Value file = kwarg(kw, "file"); !file.isNil()) {
+            Value s2 = vm.text(out + (end.isNil() ? "\n" : vm.toStr(end)));
+            vm.callValue(vm.getAttr(file, vm.str("write")), 1, &s2);
+            if (vm.truthy(kwarg(kw, "flush"))) vm.callValue(vm.getAttr(file, vm.str("flush")), 0, nullptr);
+            return Value::nil();
+        }
+        if (!vm.stdoutObj.isNil()) {            // sys.stdout was replaced (contextlib.redirect_stdout)
+            Value s2 = vm.text(out + (end.isNil() ? "\n" : vm.toStr(end)));
+            vm.callValue(vm.getAttr(vm.stdoutObj, vm.str("write")), 1, &s2);
+            return Value::nil();
+        }
         if (end.isNil()) {
             if (vm.printPending.empty()) vm.print(out);
             else { vm.print(vm.printPending + out); vm.printPending.clear(); }
@@ -792,11 +1151,12 @@ void VM::builtins() {
         double st = 0, en, step = 1;
         if (argc == 1) en = (double)vm.intArg(a[0], "range");
         else { st = (double)vm.intArg(a[0], "range"); en = (double)vm.intArg(a[1], "range"); if (argc == 3) step = (double)vm.intArg(a[2], "range"); }
-        if (step == 0) vm.error("range(): step must not be zero");
+        if (step == 0) vm.fail("ValueError", "range() arg 3 must not be zero");
         return Value::obj(vm.alloc<ObjRange>(st, en, step));
     });
     def("int", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         if (argc == 0) return Value::num(0);
+        if (a[0].isObj() && a[0].o->type == OT::Bytes) { Value t = vm.text(((ObjBytes*)a[0].o)->data); return vm.callValue(vm.global("int"), 1, &t, kw); }
         Value withBase[2] = {a[0], kwarg(kw, "base")};
         if (argc == 1 && !withBase[1].isNil()) { a = withBase; argc = 2; }
         if (a[0].isObj() && a[0].o->type == OT::Str) {
@@ -804,10 +1164,12 @@ void VM::builtins() {
             Value r;
             if (argc > 1) {
                 int64_t base = vm.intArg(a[1], "int");
-                if (base < 2 || base > 36) vm.fail("ValueError", "int() base must be >= 2 and <= 36");
+                if (base != 0 && (base < 2 || base > 36)) vm.fail("ValueError", "int() base must be >= 2 and <= 36, or 0");
                 std::string s = ((ObjStr*)a[0].o)->s;
+                for (auto& ch : s) ch = (char)std::tolower((unsigned char)ch);
                 size_t i = 0; while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
                 bool neg = false; if (i < s.size() && (s[i] == '-' || s[i] == '+')) neg = s[i++] == '-';
+                if (base == 0) base = s.compare(i, 2, "0x") == 0 ? 16 : s.compare(i, 2, "0b") == 0 ? 2 : s.compare(i, 2, "0o") == 0 ? 8 : 10;
                 if (base == 16 && s.compare(i, 2, "0x") == 0) i += 2; else if (base == 2 && s.compare(i, 2, "0b") == 0) i += 2; else if (base == 8 && s.compare(i, 2, "0o") == 0) i += 2;
                 Value acc = Value::num(0); size_t nd = 0;
                 for (; i < s.size() && !std::isspace((unsigned char)s[i]); i++) {
@@ -820,11 +1182,13 @@ void VM::builtins() {
                 return neg ? vm.binary(B_SUB, Value::num(0), acc) : acc;
             }
             if (parseBigInt(vm, ((ObjStr*)a[0].o)->s, r)) return r;
-            vm.fail("ValueError", "invalid literal for int(): " + vm.toStr(a[0], true));
+            vm.fail("ValueError", "invalid literal for int() with base 10: " + vm.toStr(a[0], true));
         }
         if (a[0].isObj() && a[0].o->type == OT::BigInt) return a[0];
         if (vm.opClass(a[0])) for (const char* n : {"__int__", "__index__", "__trunc__"}) { bool done = false; Value r = vm.instanceOp(a[0], n, Value::nil(), done); if (done) return r; }
-        if (!a[0].isNum() && !a[0].isBool()) vm.fail("TypeError", std::string("int() argument must be a string or a real number, not '") + vm.typeName(a[0]) + "'");
+        a[0] = unbox(a[0]);
+        if (a[0].isObj() && a[0].o->type == OT::BigInt) return a[0];
+        if (!a[0].isNum() && !a[0].isBool()) vm.fail("TypeError", std::string("int() argument must be a string, a bytes-like object or a real number, not '") + (a[0].isNil() ? "NoneType" : vm.typeName(a[0])) + "'");
         double d = vm.numArg(a[0], "int");
         if (!std::isfinite(d)) vm.fail("OverflowError", "cannot convert float infinity or NaN to integer");
         d = std::trunc(d);
@@ -847,20 +1211,31 @@ void VM::builtins() {
             if (!end || *end) vm.fail("ValueError", "could not convert string to float: " + vm.toStr(a[0], true));
             return Value::fnum(d);
         }
+        if (a[0].isObj() && a[0].o->type == OT::Bytes) { Value t = vm.text(((ObjBytes*)a[0].o)->data); return vm.callValue(vm.global("float"), 1, &t); }
         if (vm.opClass(a[0])) for (const char* n : {"__float__", "__index__"}) { bool done = false; Value r = vm.instanceOp(a[0], n, Value::nil(), done); if (done) return Value::fnum(vm.numArg(r, "float")); }
         if (a[0].isObj() && a[0].o->type == OT::BigInt) return Value::fnum(bigToDouble(a[0]));
         return Value::fnum(vm.numArg(a[0], "float"));
     });
-    def("str", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? vm.strv("") : vm.strv(vm.toStr(a[0])); });
+    def("str", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (argc == 0) return vm.text("");
+        if (argc > 1 || (kw && !kw->empty())) {         // str(b"…", "utf-8")
+            if (!a[0].isObj() || a[0].o->type != OT::Bytes) vm.fail("TypeError", "decoding to str: need a bytes-like object, " + std::string(vm.typeName(a[0])) + " found");
+            bool f;
+            return vm.invokeBuiltinMethod(a[0], vm.str("decode"), argc - 1, a + 1, kw, f);
+        }
+        if (a[0].isObj() && a[0].o->type == OT::Str && !a[0].o->sub) return a[0];
+        return vm.text(vm.toStr(a[0]));
+    });
     def("format", [](VM& vm, int argc, Value* a, const KwArgs*) {
         std::string spec = argc > 1 ? asStr(vm, a[1], "format")->s : "";
-        if (spec.empty() && !(a[0].isObj() && a[0].o->type == OT::Inst)) return vm.strv(vm.toStr(a[0]));
-        return vm.strv(formatSpec(vm, a[0], spec));
+        if (spec.empty() && !vm.opClass(a[0])) return vm.text(vm.toStr(a[0]));
+        return vm.text(formatSpec(vm, a[0], spec));
     });
-    def("repr", [](VM& vm, int, Value* a, const KwArgs*) { return vm.strv(vm.toStr(a[0], true)); });
+    def("repr", [](VM& vm, int, Value* a, const KwArgs*) { return vm.text(vm.toStr(a[0], true)); });
     def("bool", [](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && vm.truthy(a[0])); });
     def("abs", [](VM& vm, int, Value* a, const KwArgs*) {
-        if (a[0].isObj() && a[0].o->type == OT::Inst) { bool done = false; Value r = vm.instanceOp(a[0], "__abs__", Value::nil(), done); if (done) return r; }
+        if (vm.opClass(a[0])) { bool done = false; Value r = vm.instanceOp(a[0], "__abs__", Value::nil(), done); if (done) return r; }
+        a[0] = unbox(a[0]);
         if (a[0].isObj() && a[0].o->type == OT::BigInt) return ((ObjBigInt*)a[0].o)->neg ? vm.binary(B_SUB, Value::num(0), a[0]) : a[0];
         return Value::numf(std::fabs(vm.numArg(a[0], "abs")), a[0].fl);
     });
@@ -873,8 +1248,8 @@ void VM::builtins() {
             Value bk = key.isNil() ? best : vm.callValue(key, 1, &best);
             for (size_t i = 1; i < v.size(); i++) {
                 Value k = key.isNil() ? v[i] : vm.callValue(key, 1, &v[i]);
-                int c = vm.compare(k, bk);
-                if (isMax ? c > 0 : c < 0) { best = v[i]; bk = k; }
+                const bool better = k.isNum() && bk.isNum() ? (isMax ? k.n > bk.n : k.n < bk.n) : vm.richCompare(isMax ? C_GT : C_LT, k, bk);
+                if (better) { best = v[i]; bk = k; }
             }
             return best;
         };
@@ -884,13 +1259,30 @@ void VM::builtins() {
     def("sum", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         Value acc = argc > 1 ? a[1] : Value::num(0);
         if (kw) for (auto& [k, v] : *kw) if (k->s == "start") acc = v;
-        for (auto& x : toVec(vm, a[0])) acc = vm.binary(0, acc, x);
+        const ValVec v = toVec(vm, a[0]);
+        size_t i = 0;
+        if (acc.isNum()) {
+            while (i < v.size() && !acc.fl && v[i].isNum() && !v[i].fl && acc.isNum()) acc = vm.binary(B_ADD, acc, v[i++]);
+            if (acc.isNum() && i < v.size() && v[i].isNum() && (acc.fl || v[i].fl)) {        // floats: compensated summation, the same result as CPython 3.12+
+                double s = acc.n, c = 0;
+                for (; i < v.size() && v[i].isNum(); i++) {
+                    const double x = v[i].n, t = s + x;
+                    if (v[i].fl) c += std::fabs(s) >= std::fabs(x) ? (s - t) + x : (x - t) + s;
+                    s = t;
+                }
+                acc = Value::fnum(c != 0 && std::isfinite(c) ? s + c : s);
+            }
+        }
+        if (acc.isObj() && acc.o->type == OT::Str) vm.fail("TypeError", "sum() can't sum strings [use ''.join(seq) instead]");
+        for (; i < v.size(); i++) acc = vm.binary(B_ADD, acc, v[i]);
         return acc;
     });
     def("round", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (a[0].isObj() && a[0].o->type == OT::BigInt && (argc < 2 || a[1].isNil() || vm.intArg(a[1], "round") >= 0)) return a[0];   // exact int stays exact
-        if (a[0].isObj() && a[0].o->type == OT::Inst) { bool done = false; Value r = vm.instanceOp(a[0], "__round__", argc > 1 ? a[1] : Value::nil(), done); if (done) return r; }
+        if (vm.opClass(a[0])) { bool done = false; Value r = vm.instanceOp(a[0], "__round__", argc > 1 ? a[1] : Value::nil(), done); if (done) return r; }
+        a[0] = unbox(a[0]);
         double x = vm.numArg(a[0], "round");
+        if ((argc < 2 || a[1].isNil()) && (!std::isfinite(x) || std::fabs(x) >= 9007199254740992.0)) return vm.callValue(vm.global("int"), 1, a);
         if (argc > 1 && !a[1].isNil() && a[0].fl && std::isfinite(x)) {
             int64_t nd = vm.intArg(a[1], "round");
             if (nd > 320) return a[0];
@@ -939,14 +1331,14 @@ void VM::builtins() {
         ObjDict* d = vm.dict();
         vm.roots.push_back(Value::obj(d));
         if (argc > 0) {
-            if (a[0].isObj() && a[0].o->type == OT::Dict) { auto* o = (ObjDict*)a[0].o; for (size_t i = 0; i < o->keys.size(); i++) d->set(o->keys[i], o->vals[i]); }
+            if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet) { auto* o = (ObjDict*)a[0].o; d->keys = o->keys; d->vals = o->vals; d->index = o->index; }
             else if (a[0].isObj() && a[0].o->type == OT::Inst && ((ObjInst*)a[0].o)->cls->lookup(vm.str("keys"))) {     // any mapping
                 Value ks = vm.callValue(vm.getAttr(a[0], vm.str("keys")), 0, nullptr);
                 vm.roots.push_back(ks);
                 for (auto& k : toVec(vm, ks)) d->set(k, vm.getIndex(a[0], k));
                 vm.roots.pop_back();
             }
-            else for (auto& p : toVec(vm, a[0])) { auto pv = toVec(vm, p); if (pv.size() != 2) vm.error("dict(): expected pairs"); d->set(pv[0], pv[1]); }
+            else for (auto& p : toVec(vm, a[0])) { auto pv = toVec(vm, p); if (pv.size() != 2) vm.fail("ValueError", "dictionary update sequence element has length " + std::to_string(pv.size()) + "; 2 is required"); d->set(pv[0], pv[1]); }
         }
         if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
         vm.roots.pop_back();
@@ -995,94 +1387,44 @@ void VM::builtins() {
         while (vm.iterNext((ObjIter*)it.o, x)) if (!vm.truthy(x)) { r = false; break; }
         vm.roots.pop_back(); return Value::boolean(r);
     });
-    def("isinstance", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "isinstance", argc, 2, 2);
-        Value v = a[0], c = a[1];
-        ValVec classes = (c.isObj() && c.o->type == OT::List) ? ((ObjList*)c.o)->v : ValVec{c};
-        for (auto& k : classes) {
-            if (k.isObj() && k.o->type == OT::Class && v.isObj() && v.o->type == OT::Inst)
-                if (((ObjInst*)v.o)->cls->isSubclassOf((ObjClass*)k.o)) return Value::boolean(true);
-            if (k.isObj() && k.o->type == OT::List) {      // nested tuples of classes
-                Value sub[2] = {v, k};
-                if (vm.truthy(vm.callValue(vm.global("isinstance"), 2, sub))) return Value::boolean(true);
-                continue;
-            }
-            if (k.isObj() && k.o == vm.objectClass) return Value::boolean(true);
-            if (k.isObj() && k.o->type == OT::Class && v.isObj() && v.o->type == OT::Class && ((ObjClass*)v.o)->meta && ((ObjClass*)v.o)->meta->isSubclassOf((ObjClass*)k.o)) return Value::boolean(true);
-            if (k.isObj() && k.o->type == OT::Class && ((ObjClass*)k.o)->meta) {
-                bool done = false;
-                Value r = vm.instanceOp(k, "__instancecheck__", v, done);
-                if (done && vm.truthy(r)) return Value::boolean(true);
-            }
-            if (!k.isObj() || (k.o->type != OT::Class && !(k.o->type == OT::Native && ((ObjNative*)k.o)->isType)))
-                vm.fail("TypeError", "isinstance() arg 2 must be a type or a tuple of types");
-            if (k.isObj() && k.o->type == OT::Native) {
-                auto& n = ((ObjNative*)k.o)->name;
-                if (n == "bool" && v.isBool()) return Value::boolean(true);
-                if (n == "int" && v.isBool()) return Value::boolean(true);          // bool is a subclass of int
-                if (n == "type") { if (v.isObj() && (v.o->type == OT::Class || (v.o->type == OT::Native && ((ObjNative*)v.o)->isType))) return Value::boolean(true); continue; }
-                if (n == (v.isNil() ? "NoneType" : vm.typeName(v))) return Value::boolean(true);
-            }
-        }
-        return Value::boolean(false);
+    def("isinstance", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "isinstance", argc, 2, 2); return Value::boolean(vm.isInstance(a[0], a[1])); });
+    def("issubclass", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "issubclass", argc, 2, 2);
+        if (!a[0].isObj() || !(a[0].o->type == OT::Class || (a[0].o->type == OT::Native && ((ObjNative*)a[0].o)->isType))) vm.fail("TypeError", "issubclass() arg 1 must be a class");
+        return Value::boolean(vm.isSubclass(a[0], a[1]));
     });
-    def("type", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc == 3) {                // type(name, bases, dict): a class made at run time
-            ObjClass* c = vm.alloc<ObjClass>(asStr(vm, a[0], "type"));
-            Value cv = Value::obj(c);
-            vm.roots.push_back(cv);
-            c->module = asStr(vm, vm.strv("__main__"), "type");
-            for (auto& b : asList(vm, a[1], "type")->v) {
-                if (!b.isObj() || b.o->type != OT::Class) vm.fail("TypeError", "type(): bases must be classes");
-                if (b.o == vm.objectClass) continue;
-                auto* bc = (ObjClass*)b.o;
-                if (!c->base) c->base = bc;
-                c->flags |= bc->flags;
-                if (bc->meta) c->meta = bc->meta;
-                c->bases.push_back(bc);
-            }
-            if (!c->bases.empty()) vm.computeMro(c);
-            if (!a[2].isObj() || a[2].o->type != OT::Dict || ((ObjDict*)a[2].o)->isSet) vm.fail("TypeError", "type(): the third argument must be a dict");
-            auto* d = (ObjDict*)a[2].o;
-            for (size_t i = 0; i < d->keys.size(); i++) {
-                if (d->vals[i].isObj() && d->vals[i].o->type == OT::Closure && !((ObjClosure*)d->vals[i].o)->owner) ((ObjClosure*)d->vals[i].o)->owner = c;
-                vm.setAttrRaw(cv, asStr(vm, d->keys[i], "type"), d->vals[i]);
-            }
-            vm.finishClass(c, Value::nil());
-            vm.roots.pop_back();
-            return cv;
+    def("type", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (argc == 3) {                    // type(name, bases, dict): a class made at run time, by the metaclass of its bases
+            ObjClass* meta = nullptr;
+            if (is(a[1], OT::List)) for (auto& b : ((ObjList*)a[1].o)->v) if (is(b, OT::Class)) if (auto* m = ((ObjClass*)b.o)->meta; m && (!meta || m->isSubclassOf(meta))) meta = m;
+            return meta ? vm.instantiate(meta, argc, a, kw) : vm.makeClass(nullptr, argc, a, kw);
         }
         needArgs(vm, "type", argc, 1, 1);
         return vm.typeOf(a[0]);
     });
-    def("hasattr", [](VM& vm, int, Value* a, const KwArgs*) {
-        ObjStr* n = asStr(vm, a[1], "hasattr");
-        if (a[0].isObj() && a[0].o->type == OT::Inst) { auto* in = (ObjInst*)a[0].o; if (in->fields.count(n) || in->cls->lookup(n)) return Value::boolean(true); }
-        if (a[0].isObj() && a[0].o->type == OT::Inst) {
-            size_t fr = vm.frames.size(), st = vm.sp, hd = vm.handlers.size();
-            try { vm.getAttr(a[0], n); return Value::boolean(true); }
-            catch (VxError& e) {
-                if (e.fatal || e.kind != "AttributeError") throw;
-                vm.closeUpvals(st); vm.frames.resize(fr); vm.sp = st; vm.handlers.resize(hd);
-                return Value::boolean(false);
-            }
+    def("hasattr", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "hasattr", argc, 2, 2);
+        ObjStr* n = vm.intern(asStr(vm, a[1], "hasattr"));
+        if (a[0].isObj() && a[0].o->type == OT::Inst && !a[0].o->sub) { auto* in = (ObjInst*)a[0].o; if (in->fields.count(n)) return Value::boolean(true); }
+        size_t fr = vm.frames.size(), st = vm.sp, hd = vm.handlers.size();
+        try { vm.getAttr(a[0], n); return Value::boolean(true); }
+        catch (VxError& e) {
+            if (!vm.errorIs(e, "AttributeError")) throw;
+            vm.closeUpvals(st); vm.frames.resize(fr); vm.sp = st; vm.handlers.resize(hd);
+            return Value::boolean(false);
         }
-        if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet && ((ObjDict*)a[0].o)->find(a[1])) return Value::boolean(true);
-        if (a[0].isObj() && a[0].o->type != OT::Class && a[0].o->type != OT::Closure && a[0].o->type != OT::Native && a[0].o->type != OT::Bound && a[0].o->type != OT::Vec && a[0].o->type != OT::Desc)
-            return Value::boolean(builtinHas(vm.typeName(a[0]), n->s));
-        if (!a[0].isObj()) return Value::boolean(builtinHas(vm.typeName(a[0]), n->s));
-        try { vm.getAttr(a[0], n); return Value::boolean(true); } catch (VxError& e) { if (e.fatal || (!e.kind.empty() && e.kind != "AttributeError")) throw; return Value::boolean(false); }
     });
     def("getattr", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "getattr", argc, 2, 3);
         size_t fr = vm.frames.size(), st = vm.sp, hd = vm.handlers.size();
-        try { return vm.getAttr(a[0], asStr(vm, a[1], "getattr")); }
+        try { return vm.getAttr(a[0], vm.intern(asStr(vm, a[1], "getattr"))); }
         catch (VxError& e) {
-            if (argc <= 2 || e.fatal || e.kind != "AttributeError") throw;      // only a missing attribute gives the default
+            if (argc <= 2 || !vm.errorIs(e, "AttributeError")) throw;      // only a missing attribute gives the default
             vm.closeUpvals(st); vm.frames.resize(fr); vm.sp = st; vm.handlers.resize(hd);
             return a[2];
         }
     });
-    def("setattr", [](VM& vm, int, Value* a, const KwArgs*) { vm.setAttr(a[0], asStr(vm, a[1], "setattr"), a[2]); return Value::nil(); });
+    def("setattr", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "setattr", argc, 3, 3); vm.setAttr(a[0], vm.intern(asStr(vm, a[1], "setattr")), a[2]); return Value::nil(); });
     def("chr", [](VM& vm, int, Value* a, const KwArgs*) {
         int64_t c = vm.intArg(a[0], "chr");
         if (c < 0 || c > 0x10FFFF) vm.fail("ValueError", "chr() arg not in range(0x110000)");
@@ -1091,7 +1433,7 @@ void VM::builtins() {
         else if (c < 0x800) { s += (char)(0xC0 | (c >> 6)); s += (char)(0x80 | (c & 0x3F)); }
         else if (c < 0x10000) { s += (char)(0xE0 | (c >> 12)); s += (char)(0x80 | ((c >> 6) & 0x3F)); s += (char)(0x80 | (c & 0x3F)); }
         else { s += (char)(0xF0 | (c >> 18)); s += (char)(0x80 | ((c >> 12) & 0x3F)); s += (char)(0x80 | ((c >> 6) & 0x3F)); s += (char)(0x80 | (c & 0x3F)); }
-        return vm.strv(s);
+        return vm.text(s);
     });
     def("ord", [](VM& vm, int, Value* a, const KwArgs*) {
         auto& s = asStr(vm, a[0], "ord")->s;
@@ -1127,11 +1469,12 @@ void VM::builtins() {
     });
     // hash: 53 bits (exact in a VX number); equal values hash equally (1 == 1.0, same strings)
     def("hash", [](VM& vm, int, Value* a, const KwArgs*) {
-        if (a[0].isObj() && a[0].o->type == OT::Inst) {
+        if (vm.opClass(a[0]) && a[0].o->type != OT::Class) {
             (void)ValueHash()(a[0]);            // TypeError when unhashable
             bool done = false;
             Value r = vm.instanceOp(a[0], "__hash__", Value::nil(), done);
-            if (done) { if (!r.isNum() || r.fl) vm.fail("TypeError", "__hash__ method should return an integer"); return r; }
+            if (done) { if (!isIntLike(r)) vm.fail("TypeError", "__hash__ method should return an integer"); return r; }
+            a[0] = unbox(a[0]);
         }
         if (a[0].isBool() || (a[0].isNum() && a[0].n == std::floor(a[0].n) && std::fabs(a[0].n) < 9007199254740992.0)) { double n = a[0].isBool() ? (a[0].b ? 1 : 0) : a[0].n; return Value::num(n == -1 ? -2 : n); }
         size_t h = ValueHash()(a[0]);
@@ -1140,16 +1483,20 @@ void VM::builtins() {
         return Value::num(vm.lastHash); });
     // id: unique while the object lives (address; 48-bit on all supported 64-bit platforms)
     def("id", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num(a[0].isObj() ? (double)((uintptr_t)a[0].o & ((1ULL << 53) - 1)) : (double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
-    def("ascii", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "ascii", argc, 1, 1); return vm.strv(asciiRepr(vm.toStr(a[0], true))); });
-    def("delattr", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "delattr", argc, 2, 2); vm.delAttr(a[0], asStr(vm, a[1], "delattr")); return Value::nil(); });
-    def("bin", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "bin", argc, 1, 1); return vm.strv(formatSpec(vm, a[0], "#b")); });
-    def("oct", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "oct", argc, 1, 1); return vm.strv(formatSpec(vm, a[0], "#o")); });
-    def("hex", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "hex", argc, 1, 1); return vm.strv(formatSpec(vm, a[0], "#x")); });
+    def("ascii", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "ascii", argc, 1, 1); return vm.text(asciiRepr(vm.toStr(a[0], true))); });
+    def("delattr", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "delattr", argc, 2, 2); vm.delAttr(a[0], vm.intern(asStr(vm, a[1], "delattr"))); return Value::nil(); });
+    def("bin", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "bin", argc, 1, 1); return vm.text(formatSpec(vm, a[0], "#b")); });
+    def("oct", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "oct", argc, 1, 1); return vm.text(formatSpec(vm, a[0], "#o")); });
+    def("hex", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "hex", argc, 1, 1); return vm.text(formatSpec(vm, a[0], "#x")); });
     // dir(x): attribute names, sorted
     def("dir", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "dir", argc, 1, 1);
         std::set<std::string> names;
-        if (a[0].isObj() && a[0].o->type == OT::Inst) for (auto& [k, v] : ((ObjInst*)a[0].o)->fields) names.insert(k->s);
+        if (vm.opClass(a[0])) if (Value* dm = vm.opClass(a[0])->lookup(vm.str("__dir__")); dm && a[0].o->type != OT::Class) {
+            Value r = vm.callValue(vm.bindMember(a[0], *dm, vm.opClass(a[0])), 0, nullptr);
+            return vm.callValue(vm.global("sorted"), 1, &r);
+        }
+        if (a[0].isObj() && a[0].o->type == OT::Inst) for (auto kv : ((ObjInst*)a[0].o)->fields) names.insert(kv.first->s);
         ObjClass* c = a[0].isObj() && a[0].o->type == OT::Inst ? ((ObjInst*)a[0].o)->cls : a[0].isObj() && a[0].o->type == OT::Class ? (ObjClass*)a[0].o : nullptr;
         if (c) { for (auto* k : c->order) names.insert(k->s); for (auto* b : c->mro) for (auto* k : b->order) names.insert(k->s); }
         else if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet && ((ObjDict*)a[0].o)->find(vm.strv("__name__"))) { for (auto& k : ((ObjDict*)a[0].o)->keys) names.insert(vm.toStr(k)); }
@@ -1161,7 +1508,7 @@ void VM::builtins() {
         return Value::obj(l);
     });
     def("callable", [](VM& vm, int, Value* a, const KwArgs*) {
-        if (a[0].isObj() && a[0].o->type == OT::Inst) return Value::boolean(((ObjInst*)a[0].o)->cls->lookup(vm.str("__call__")) != nullptr);
+        if (a[0].isObj() && a[0].o->type != OT::Class && vm.opClass(a[0])) return Value::boolean(vm.opClass(a[0])->lookup(vm.str("__call__")) != nullptr);
         return Value::boolean(a[0].isObj() && (a[0].o->type == OT::Closure || a[0].o->type == OT::Native || a[0].o->type == OT::Bound || a[0].o->type == OT::Class));
     });
     def("clamp", [](VM& vm, int, Value* a, const KwArgs*) {
@@ -1402,27 +1749,22 @@ void VM::builtins() {
     // ---- descriptors: staticmethod, classmethod, property (with .setter)
     def("staticmethod", [](VM& vm, int argc, Value* a, const KwArgs*) { if (argc != 1) vm.fail("TypeError", "staticmethod() takes 1 argument"); return Value::obj(vm.alloc<ObjDesc>(ObjDesc::Static, a[0])); });
     def("classmethod", [](VM& vm, int argc, Value* a, const KwArgs*) { if (argc != 1) vm.fail("TypeError", "classmethod() takes 1 argument"); return Value::obj(vm.alloc<ObjDesc>(ObjDesc::ClassMethod, a[0])); });
-    def("property", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc < 1 || argc > 2) vm.fail("TypeError", "property() takes 1 or 2 arguments");
-        auto* d = vm.alloc<ObjDesc>(ObjDesc::Property, a[0]);
-        if (argc > 1) d->setter = a[1];
+    def("property", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (argc > 4) vm.fail("TypeError", "property expected at most 4 arguments");
+        auto* d = vm.alloc<ObjDesc>(ObjDesc::Property, argc > 0 ? a[0] : kwarg(kw, "fget"));
+        d->setter = argc > 1 ? a[1] : kwarg(kw, "fset");
+        d->deleter = argc > 2 ? a[2] : kwarg(kw, "fdel");
         return Value::obj(d);
     });
-    def("issubclass", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc != 2 || !a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "issubclass() arg 1 must be a class");
-        auto test = [&](Value k) { return k.isObj() && k.o->type == OT::Class && ((ObjClass*)a[0].o)->isSubclassOf((ObjClass*)k.o); };
-        if (a[1].isObj() && a[1].o->type == OT::List) { for (auto& k : ((ObjList*)a[1].o)->v) if (test(k)) return Value::boolean(true); return Value::boolean(false); }
-        return Value::boolean(test(a[1]));
-    });
-
     // ---- bytes(): bytes(), bytes(n), bytes(str, encoding), bytes([ints]), bytes(bytes)
-    def("bytes", [](VM& vm, int argc, Value* a, const KwArgs*) {
+    auto makeBytes = [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         if (argc == 0) return vm.bytes("");
-        if (a[0].isObj() && a[0].o->type == OT::Bytes) return a[0];
+        if (a[0].isObj() && a[0].o->type == OT::Bytes) return ((ObjBytes*)a[0].o)->mut || a[0].o->sub ? vm.bytes(((ObjBytes*)a[0].o)->data) : a[0];
+        if (vm.opClass(a[0])) { bool done = false; Value r = vm.instanceOp(a[0], "__bytes__", Value::nil(), done); if (done) return r; }
         if (a[0].isObj() && a[0].o->type == OT::Str) {
-            if (argc < 2) vm.fail("TypeError", "string argument without an encoding");
+            if (argc < 2 && (!kw || kw->empty())) vm.fail("TypeError", "string argument without an encoding");
             bool found = false;
-            Value r = vm.invokeBuiltinMethod(a[0], vm.str("encode"), 1, a + 1, nullptr, found);
+            Value r = vm.invokeBuiltinMethod(a[0], vm.str("encode"), argc - 1, a + 1, kw, found);
             return r;
         }
         if (a[0].isNum()) {
@@ -1438,7 +1780,150 @@ void VM::builtins() {
             out += (char)b;
         }
         return vm.bytes(out);
+    };
+    def("bytes", makeBytes);
+    def("bytearray", [makeBytes](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        Value b = makeBytes(vm, argc, a, kw);
+        if (argc && a[0].isObj() && b.o == a[0].o) b = vm.bytes(((ObjBytes*)b.o)->data);
+        if (!is(b, OT::Bytes)) vm.fail("TypeError", "__bytes__ returned non-bytes");
+        ((ObjBytes*)b.o)->mut = true;
+        return b;
     });
+    /** Attribute getter of a named tuple: the field's position is fixed. */
+    def("__tuple_field", [](VM& vm, int, Value* a, const KwArgs*) {
+        const size_t i = (size_t)vm.intArg(a[0], "field");
+        return Value::obj(vm.alloc<ObjDesc>(ObjDesc::Property, Value::obj(vm.alloc<ObjNative>("field", [i](VM& vm, int argc, Value* a, const KwArgs*) {
+            if (argc != 1 || !is(a[0], OT::List) || i >= ((ObjList*)a[0].o)->v.size()) vm.fail("AttributeError", "not a named tuple");
+            return ((ObjList*)a[0].o)->v[i];
+        }))));
+    });
+    def("globals", [](VM& vm, int, Value*, const KwArgs*) { return Value::obj(vm.moduleGlobals()); });
+    def("locals", [](VM& vm, int, Value*, const KwArgs*) {
+        if (vm.frames.empty() || vm.frames.back().cl->fn->name == vm.frames.back().cl->fn->file) return Value::obj(vm.moduleGlobals());
+        auto& f = vm.frames.back();
+        ObjDict* d = vm.dict();
+        for (size_t i = 0; i < f.cl->fn->localNames.size(); i++) {
+            auto& n = f.cl->fn->localNames[i];
+            if (!n.empty() && n.rfind("__with_", 0) != 0 && n.rfind("__match_", 0) != 0 && !vm.stack[f.base + i].isUnset()) d->set(vm.strv(n), vm.stack[f.base + i]);
+        }
+        return Value::obj(d);
+    });
+    def("__code_of", [](VM& vm, int, Value* a, const KwArgs*) {
+        auto* f = ((ObjClosure*)a[0].o)->fn;
+        ObjDict* d = vm.dict();
+        d->isModule = true;                     // code.co_name reads like an attribute
+        auto put = [&](const char* k, Value v) { d->set(vm.strv(k), v); };
+        put("__name__", vm.strv("code"));
+        put("co_name", vm.strv(f->name)); put("co_qualname", vm.strv(f->name)); put("co_filename", vm.strv(f->file));
+        put("co_firstlineno", Value::num(f->lines.empty() ? 0 : f->lines[0]));
+        put("co_argcount", Value::num(f->npos)); put("co_posonlyargcount", Value::num(f->posOnly)); put("co_kwonlyargcount", Value::num(f->nparams - f->npos));
+        put("co_flags", Value::num(3 + (f->varargs >= 0 ? 4 : 0) + (f->varkw >= 0 ? 8 : 0) + (f->async == ObjFunc::Coroutine ? 128 : f->async == ObjFunc::AsyncGen ? 512 : f->isGenerator ? 32 : 0)));
+        put("co_nlocals", Value::num(f->nlocals));
+        ObjList* names = vm.list(); names->tuple = true;
+        for (auto* n : f->paramNames) names->v.push_back(Value::obj(n));
+        for (int s : {f->varargs, f->varkw}) if (s >= 0) names->v.push_back(vm.strv(f->localNames[(size_t)s]));
+        put("co_varnames", Value::obj(names));
+        ObjList* defs = vm.list();              // parameter → index of its default (VX): used by inspect
+        for (int16_t i : f->defIdx) defs->v.push_back(Value::num(i));
+        put("co_defaults", Value::obj(defs));
+        put("co_doc", f->doc ? Value::obj(f->doc) : Value::nil());
+        return Value::obj(d);
+    });
+    // eval / exec / compile: VX source run inside the same VM with the same limits
+    auto runSource = [](VM& vm, const char* what, int argc, Value* a, const KwArgs* kw, bool expr) -> Value {
+        needArgs(vm, what, argc, 1, 3);
+        Value gv = argc > 1 ? a[1] : kwarg(kw, "globals"), lv = argc > 2 ? a[2] : kwarg(kw, "locals");
+        ObjFunc* fn = nullptr;
+        ObjDict* g = gv.isObj() && gv.o->type == OT::Dict ? (ObjDict*)gv.o : vm.moduleGlobals();
+        if (!gv.isNil() && !(gv.isObj() && gv.o->type == OT::Dict)) vm.fail("TypeError", std::string(what) + "() globals must be a dict");
+        if (gv.isNil() && lv.isNil()) lv = vm.callValue(vm.global("locals"), 0, nullptr);
+        ObjDict* scope = g;
+        if (lv.isObj() && lv.o->type == OT::Dict && lv.o != g) {           // names of the calling function are visible, new ones go to `locals`
+            scope = (ObjDict*)lv.o;
+            if (g != vm.globals) for (size_t i = 0; i < g->keys.size(); i++) if (!scope->find(g->keys[i])) scope->set(g->keys[i], g->vals[i]);
+        }
+        std::string src, name = "<string>";
+        if (is(a[0], OT::Dict) && ((ObjDict*)a[0].o)->isModule) {               // compile(...)
+            if (Value* s = ((ObjDict*)a[0].o)->find(vm.strv("co_source"))) src = vm.toStr(*s);
+            if (Value* s = ((ObjDict*)a[0].o)->find(vm.strv("co_filename"))) name = vm.toStr(*s);
+        } else if (is(a[0], OT::Bytes)) src = ((ObjBytes*)a[0].o)->data;
+        else src = asStr(vm, a[0], what)->s;
+        if (expr) src = "__eval_result = (" + src.substr(std::min(src.size(), src.find_first_not_of(" \t\n"))) + "\n)";
+        ObjDict* saved = vm.compilingGlobals;
+        vm.compilingGlobals = scope == vm.globals ? nullptr : scope;
+        try { fn = compile(vm, src, name); }
+        catch (VxError& e) { vm.compilingGlobals = saved; if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
+        vm.compilingGlobals = saved;
+        vm.callValue(Value::obj(vm.alloc<ObjClosure>(fn)), 0, nullptr);
+        if (!expr) return Value::nil();
+        Value key = vm.strv("__eval_result");
+        Value* r = scope->find(key);
+        Value out = r ? *r : Value::nil();
+        scope->erase(key);
+        return out;
+    };
+    def("eval", [runSource](VM& vm, int argc, Value* a, const KwArgs* kw) { return runSource(vm, "eval", argc, a, kw, true); });
+    def("exec", [runSource](VM& vm, int argc, Value* a, const KwArgs* kw) { return runSource(vm, "exec", argc, a, kw, false); });
+    def("compile", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        needArgs(vm, "compile", argc, 1, 6);
+        std::string src = is(a[0], OT::Bytes) ? ((ObjBytes*)a[0].o)->data : asStr(vm, a[0], "compile")->s, name = argc > 1 ? vm.toStr(a[1]) : "<string>";
+        Value mode = argc > 2 ? a[2] : kwarg(kw, "mode");
+        try { compile(vm, !mode.isNil() && vm.toStr(mode) == "eval" ? "(" + src + "\n)" : src, name); }
+        catch (VxError& e) { if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
+        ObjDict* d = vm.dict();
+        d->isModule = true;
+        d->set(vm.strv("__name__"), vm.strv("code"));
+        d->set(vm.strv("co_source"), vm.text(src));
+        d->set(vm.strv("co_filename"), vm.text(name));
+        return Value::obj(d);
+    });
+    def("__import__", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        ObjStr* n = vm.intern(asStr(vm, argc ? a[0] : Value::nil(), "__import__"));
+        Value m = vm.importModule(n);
+        const size_t dot = n->s.find('.');
+        return argc > 3 && vm.truthy(a[3]) ? m : dot == std::string::npos ? m : vm.importModule(vm.str(n->s.substr(0, dot)));
+    });
+    def("anext", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "anext", argc, 1, 2);
+        if (argc == 2) { Value args[2] = {a[0], a[1]}; return vm.callValue(vm.global("__anext_default"), 2, args); }
+        return vm.callValue(vm.getAttr(a[0], vm.str("__anext__")), 0, nullptr);
+    });
+    def("aiter", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "aiter", argc, 1, 1); return vm.callValue(vm.getAttr(a[0], vm.str("__aiter__")), 0, nullptr); });
+    // [(file, line, function), …] of a handled error, outermost first
+    def("__exc_trace", [](VM& vm, int, Value* a, const KwArgs*) {
+        ObjList* out = vm.list();
+        auto* l = is(a[0], OT::Inst) ? (ObjList*)((ObjInst*)a[0].o)->aux : nullptr;
+        if (l) for (size_t i = l->v.size(); i >= 2; i -= 2) {
+            if (!is(l->v[i - 2], OT::Func)) continue;
+            auto* f = (ObjFunc*)l->v[i - 2].o;
+            out->v.push_back(newList(vm, {vm.strv(f->file), l->v[i - 1], vm.strv(f->name == f->file ? "<module>" : f->name)}, true));
+        }
+        return Value::obj(out);
+    });
+    def("__exc_text", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc < 1 || !is(a[0], OT::Inst)) return vm.text("NoneType: None\n");
+        VxError e("");
+        e.payload = a[0];
+        return vm.text(vm.traceText(e));
+    });
+    def("__exc_current", [](VM& vm, int, Value*, const KwArgs*) { return vm.curExc; });
+    def("__source_line", [](VM& vm, int, Value* a, const KwArgs*) {
+        auto s = vm.sources.find(vm.toStr(a[0]));
+        int64_t line = vm.intArg(a[1], "line");
+        if (s == vm.sources.end() || line < 1) return vm.text("");
+        size_t p = 0;
+        for (int64_t i = 1; i < line; i++) { p = s->second.find('\n', p); if (p == std::string::npos) return vm.text(""); p++; }
+        return vm.text(s->second.substr(p, s->second.find('\n', p) - p));
+    });
+    def("__match_rest", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        ObjDict* d = vm.dict();
+        auto* s = (ObjDict*)a[0].o;
+        d->keys = s->keys; d->vals = s->vals; d->index = s->index;
+        for (int i = 1; i < argc; i++) d->erase(a[i]);
+        return Value::obj(d);
+    });
+    /** Positional sub-pattern of a class pattern: case int(x) captures the value itself. */
+    def("__match_get", [](VM& vm, int, Value* a, const KwArgs*) { return a[1].isNil() ? a[0] : vm.getAttr(a[0], vm.intern(asStr(vm, a[1], "match"))); });
 
     // ---- helpers used by `match` patterns (generated code; names start with __)
     def("__match_seq", [](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -1449,6 +1934,7 @@ void VM::builtins() {
     def("__match_map", [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet); });
     def("__match_is", [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(a[0].t == a[1].t && (a[0].isNil() || (a[0].isBool() && a[0].b == a[1].b))); });
     def("__match_arg", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (a[0].isObj() && ((a[0].o->type == OT::Native && ((ObjNative*)a[0].o)->isType) || (a[0].o->type == OT::Class && ((ObjClass*)a[0].o)->nat && !((ObjClass*)a[0].o)->lookup(vm.str("__match_args__")))) && vm.intArg(a[1], "match") == 0) return Value::nil();
         if (!a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "match: class pattern needs a class");
         Value* ma = ((ObjClass*)a[0].o)->lookup(vm.str("__match_args__"));
         int64_t i = vm.intArg(a[1], "match");
@@ -1462,7 +1948,7 @@ void VM::builtins() {
         if (argc == 2) { Value args[2] = {a[0], a[1]}; return vm.callValue(vm.global("__call_iter"), 2, args); }
         if (argc != 1) vm.fail("TypeError", "iter() takes 1 or 2 arguments");
         if (a[0].isObj() && (a[0].o->type == OT::Gen || a[0].o->type == OT::Lazy)) return a[0];
-        if (a[0].isObj() && a[0].o->type == OT::Inst) {         // the object's own iterator, so that its other methods stay reachable
+        if (a[0].isObj() && a[0].o->type != OT::Class && vm.opClass(a[0])) {         // the object's own iterator, so that its other methods stay reachable
             bool done = false;
             Value r = vm.instanceOp(a[0], "__iter__", Value::nil(), done);
             if (done && r.isObj() && r.o->type == OT::Inst) return r;
@@ -1515,13 +2001,20 @@ void VM::builtins() {
     run(LANG_PRELUDE, "vx");
     objectClass = (ObjClass*)global("object").o;
     installObject();
-    for (const char* n : {"Error", "RecursionError", "UnicodeDecodeError", "UnicodeEncodeError", "FileExistsError", "PermissionError", "ModuleNotFoundError", "TimeoutError", "ConnectionError", "EOFError", "SyntaxError", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
+    sliceClass = (ObjClass*)global("slice").o;
+    setGlobal("__type", global("type"));
+    setGlobal("__isinstance", global("isinstance"));
+    setGlobal("__hasattr", global("hasattr"));
+    setGlobal("__list", global("list"));
+    setGlobal("__BaseException", global("BaseException"));
+    for (const char* n : {"BaseException", "Exception", "StopAsyncIteration", "UnboundLocalError", "LookupError", "ArithmeticError", "MemoryError", "KeyboardInterrupt", "BrokenPipeError", "ConnectionResetError", "ConnectionRefusedError", "ConnectionAbortedError", "InterruptedError", "BlockingIOError", "ChildProcessError", "ProcessLookupError", "IsADirectoryError", "NotADirectoryError", "BufferError", "UnicodeError",
+                          "Error", "RecursionError", "UnicodeDecodeError", "UnicodeEncodeError", "FileExistsError", "PermissionError", "ModuleNotFoundError", "TimeoutError", "ConnectionError", "EOFError", "SyntaxError", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
                           "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError", "OverflowError", "GeneratorExit", "SystemExit"}) {
         Value c = global(n);
         if (c.isObj() && c.o->type == OT::Class) errClasses[n] = (ObjClass*)c.o;
     }
     notImplemented = global("NotImplemented");
-    for (const char* n : {"int", "float", "str", "bool", "list", "tuple", "dict", "set", "frozenset", "range", "bytes", "type", "enumerate", "zip", "map", "filter",
+    for (const char* n : {"int", "float", "str", "bool", "list", "tuple", "dict", "set", "frozenset", "range", "bytes", "bytearray", "type", "enumerate", "zip", "map", "filter",
                           "reversed", "property", "staticmethod", "classmethod", "Vec3"}) {
         auto* t = (ObjNative*)global(n).o;
         t->isType = true;

@@ -1060,7 +1060,7 @@ Json Engine::entityJson(int id) {
     j.set("rot", arr(e->rot));
     j.set("scale", arr(e->scale));
     j.set("vel", arr(e->vel));
-    for (auto& [k, v] : e->inst->fields) {
+    for (auto [k, v] : e->inst->fields) {
         const std::string& n = k->s;
         if (n.empty() || n[0] == '_' || n == "x" || n == "y" || n == "z" || n == "rx" || n == "ry" || n == "rz" || n == "sx" || n == "sy" || n == "sz" ||
             n == "vx" || n == "vy" || n == "vz") continue;

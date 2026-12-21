@@ -202,32 +202,59 @@ class ChainMap:
 def namedtuple(typename, field_names, *, rename=False, defaults=(), module=None):
     if isinstance(field_names, str):
         field_names = field_names.replace(",", " ").split()
+    if rename:
+        seen = set()
+        out = []
+        for i, f in enumerate(field_names):
+            out.append(f"_{i}" if not f.isidentifier() or f.startswith("_") or f in seen else f)
+            seen.add(f)
+        field_names = out
     fields = tuple(field_names)
     optional = dict(zip(fields[len(fields) - len(defaults):], defaults))
-    class _NT:
+    names = {f: i for i, f in enumerate(fields)}
+    if len(names) != len(fields):
+        raise ValueError("Encountered duplicate field name")
+    size = len(fields)
+    make = tuple.__new__
+    class _NT(tuple):
+        __slots__ = ()
         __match_args__ = fields
-        def __init__(self, *args, **kw):
-            if len(args) > len(fields): raise TypeError(typename + " takes " + str(len(fields)) + " arguments")
-            for i, f in enumerate(fields):
-                if i < len(args): setattr(self, f, args[i])
-                elif f in kw: setattr(self, f, kw[f])
-                elif f in optional: setattr(self, f, optional[f])
-                else: raise TypeError(typename + " missing argument '" + f + "'")
-        def __getitem__(self, i): return getattr(self, fields[i])
-        def __len__(self): return len(fields)
-        def __iter__(self): return iter([getattr(self, f) for f in fields])
-        def __eq__(self, other): return tuple(self) == (other if isinstance(other, tuple) else tuple(other) if isinstance(other, _NT) else None)
-        def __hash__(self): return hash(tuple(self))
-        def __lt__(self, other): return tuple(self) < tuple(other)
-        def __contains__(self, x): return x in tuple(self)
-        def __add__(self, other): return tuple(self) + tuple(other)
-        def _replace(self, **kw): return _NT(**{**self._asdict(), **kw})
+        def __new__(cls, *args, **kw):
+            if kw or len(args) != size:
+                if len(args) > size:
+                    raise TypeError(f"{typename}.__new__() takes {size + 1} positional arguments but {len(args) + 1} were given")
+                vals = list(args)
+                for f in fields[len(args):]:
+                    if f in kw:
+                        vals.append(kw.pop(f))
+                    elif f in optional:
+                        vals.append(optional[f])
+                    else:
+                        raise TypeError(f"{typename}.__new__() missing 1 required positional argument: '{f}'")
+                if kw:
+                    raise TypeError(f"{typename}.__new__() got an unexpected keyword argument '{next(iter(kw))}'")
+                args = vals
+            return make(cls, args)
+        def _replace(self, /, **kw):
+            d = dict(zip(fields, self))
+            for k in kw:
+                if k not in d:
+                    raise TypeError(f"Got unexpected field names: {[k]!r}")
+            d.update(kw)
+            return make(type(self), d.values())
         @classmethod
-        def _make(cls, items): return cls(*items)
-        def index(self, x): return tuple(self).index(x)
-        def count(self, x): return tuple(self).count(x)
-        def _asdict(self): return {f: getattr(self, f) for f in fields}
-        def __str__(self): return typename + "(" + ", ".join([f + "=" + repr(getattr(self, f)) for f in fields]) + ")"
+        def _make(cls, items):
+            t = make(cls, items)
+            if len(t) != size:
+                raise TypeError(f"Expected {size} arguments, got {len(t)}")
+            return t
+        def _asdict(self): return dict(zip(fields, self))
+        def __repr__(self): return typename + "(" + ", ".join([f + "=" + repr(v) for f, v in zip(fields, self)]) + ")"
+    for i, f in enumerate(fields):
+        if not f.isidentifier() or f.startswith("_"):
+            raise ValueError(f"Field names must be valid identifiers and cannot start with an underscore: {f!r}")
+        setattr(_NT, f, __tuple_field(i))
+    _NT._field_defaults = optional
     _NT._fields = fields
     _NT.__name__ = typename
     return _NT
@@ -1154,7 +1181,10 @@ def setrecursionlimit(n):
 )VX";
 
 struct Src { const char* name; const char* src; };
-const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}, {"datetime", DATETIME}, {"sys", SYS},
+}  // namespace
+extern const char* const CORE_TYPES, * const CORE_EXCGROUP;      // modules_core.cpp
+namespace {
+const Src MODULES[] = {{"_types", CORE_TYPES}, {"_excgroup", CORE_EXCGROUP}, {"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}, {"datetime", DATETIME}, {"sys", SYS},
     {"functools", STD_FUNCTOOLS}, {"itertools", STD_ITERTOOLS}, {"operator", STD_OPERATOR}, {"abc", STD_ABC}, {"contextlib", STD_CONTEXTLIB}, {"enum", STD_ENUM}, {"dataclasses", STD_DATACLASSES}, {"copy", STD_COPY}, {"typing", STD_TYPING}, {"types", STD_TYPES}, {"heapq", STD_HEAPQ}, {"bisect", STD_BISECT}, {"string", STD_STRING}, {"textwrap", STD_TEXTWRAP}, {"io", STD_IO}, {"base64", STD_BASE64}, {"csv", STD_CSV}};
 
 }  // namespace
@@ -1176,13 +1206,13 @@ void VM::installSysNatives() {
     if (hostMaxDepth == 0) hostMaxDepth = limits.maxDepth;
     defineNative("__sys_platform", [](VM& vm, int, Value*, const KwArgs*) {
 #if defined(__ANDROID__)
-        return vm.strv("android");
+        return vm.text("android");
 #elif defined(_WIN32)
-        return vm.strv("win32");
+        return vm.text("win32");
 #elif defined(__APPLE__)
-        return vm.strv("darwin");
+        return vm.text("darwin");
 #else
-        return vm.strv("linux");
+        return vm.text("linux");
 #endif
     });
     auto strList = [](VM& vm, const std::vector<std::string>& v) {

@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <random>
@@ -30,6 +31,8 @@ namespace vx {
 
 struct Obj;
 struct VM;
+struct ObjInst;
+struct ObjClass;
 
 
 enum class VT : uint8_t { Nil, Bool, Num, Obj };
@@ -40,6 +43,8 @@ struct Value {
     union { bool b; double n; Obj* o; };
     Value() : n(0) {}
     static Value nil() { return Value(); }
+    static Value unset() { Value x; x.fl = true; return x; }      // local variable without a value (reads as an error, never leaves its slot)
+    bool isUnset() const { return t == VT::Nil && fl; }
     static Value boolean(bool v) { Value x; x.t = VT::Bool; x.b = v; return x; }
     static Value num(double v) { Value x; x.t = VT::Num; x.n = v; return x; }
     static Value fnum(double v) { Value x; x.t = VT::Num; x.fl = true; x.n = v; return x; }
@@ -51,11 +56,13 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes, BigInt };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes, BigInt, View, NumBox };
 
 struct Obj {
     OT type;
     bool marked = false;
+    uint8_t sub = 0;        // 1 = instance of a VX class derived from a built-in type (class X(dict)): class and attributes in SubInfo;
+                            // 2 = instance whose class defines __getattribute__ (no attribute fast paths)
     uint8_t pool = 0;       // size class in the VM's pool (0 = plain new/delete)
     uint32_t bigSize = 0;   // size of a large object outside the pool (counted in the memory limit)
     Obj* next = nullptr;
@@ -66,16 +73,24 @@ struct Obj {
 struct ObjStr : Obj {
     std::string s;
     size_t hash;
-    // Strings up to INTERN_MAX bytes are interned (one object per text, equality = same pointer, hash known).
-    // Longer ones are not: equal by content, hash computed on first use, and while a single local variable owns one
+    // Names and constants (VM::str) up to INTERN_MAX bytes are interned: one object per text, equality = same pointer.
+    // Results of computations (VM::newStr) are not: building text costs no table lookup.
+    // Not interned: equal by content, hash computed on first use, and while a single local variable owns one
     // (`s += x` in a loop) it is appended in place instead of copied – O(n) instead of O(n²).
     bool interned = true;
     bool hashed = true;
     bool owned = false;
+    int8_t ascii = -1;      // all bytes < 0x80 (-1 = not checked yet): character positions are byte positions
     ObjStr(std::string v, size_t h) : Obj(OT::Str), s(std::move(v)), hash(h) {}
+    bool isAscii() { if (ascii < 0) { ascii = 1; for (unsigned char c : s) if (c >= 0x80) { ascii = 0; break; } } return ascii == 1; }
     size_t getHash() { if (!hashed) { hash = std::hash<std::string>()(s); hashed = true; } return hash; }
 };
 constexpr size_t INTERN_MAX = 256;
+inline bool sameText(ObjStr* a, ObjStr* b) {
+    if (a->interned && b->interned) return a == b;
+    if (a->hashed && b->hashed && a->hash != b->hash) return false;
+    return a->s == b->s;
+}
 
 /** Hash of a dict key / set item. Instances with __hash__ run VX code; lists, dicts and sets raise TypeError. */
 struct ValueHash { size_t operator()(const Value& v) const; };
@@ -100,6 +115,9 @@ struct ObjDict : Obj {
     ValVec keys, vals;
     bool isSet = false;     // a set: same structure, values unused
     bool frozen = false;    // frozenset, or a read-only view (obj.__dict__)
+    Value ownerKey(const Value& k) const;       // attribute names are interned strings
+    bool isModule = false;  // a module: names win over dict methods (json.items is the module's item)
+    ObjInst* owner = nullptr;   // obj.__dict__: this table holds the attributes of that instance
     uint32_t ver = 0;       // changes with every structural change: detects a __hash__/__eq__ that modifies this table
     // Open-addressing index over keys (0 = empty, otherwise position + 1); empty while the dict is small.
     // One allocation for the whole table instead of one node per key (std::unordered_map).
@@ -110,11 +128,15 @@ struct ObjDict : Obj {
         if (index.empty()) {
             const size_t n = keys.size();
             if (k.t == VT::Obj && k.o->type == OT::Str && ((ObjStr*)k.o)->interned) {     // interned text: same object = same key
-                for (size_t i = 0; i < n; i++) if (keys[i].t == VT::Obj && keys[i].o == k.o) return i;
+                for (size_t i = 0; i < n; i++) if (keys[i].t == VT::Obj) {
+                    Obj* o = keys[i].o;
+                    if (o == k.o) return i;
+                    if (o->type == OT::Str ? !((ObjStr*)o)->interned && ((ObjStr*)o)->s == ((ObjStr*)k.o)->s : o->type == OT::Inst && ValueEq()(keys[i], k)) return i;
+                }
                 return SIZE_MAX;
             }
             if (k.t == VT::Num) {
-                for (size_t i = 0; i < n; i++) if ((keys[i].t == VT::Num && keys[i].n == k.n) || (keys[i].t == VT::Bool && (keys[i].b ? 1.0 : 0.0) == k.n)) return i;
+                for (size_t i = 0; i < n; i++) if ((keys[i].t == VT::Num && keys[i].n == k.n) || (keys[i].t == VT::Bool && (keys[i].b ? 1.0 : 0.0) == k.n) || (keys[i].t == VT::Obj && complexKey(keys[i]) && ValueEq()(keys[i], k))) return i;
                 return SIZE_MAX;
             }
             const uint32_t v0 = ver;
@@ -141,7 +163,8 @@ struct ObjDict : Obj {
         }
     }
     Value* find(const Value& k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vals[i]; }
-    void set(const Value& k, const Value& v) {
+    void set(const Value& k0, const Value& v) {
+        const Value k = owner ? ownerKey(k0) : k0;
         size_t i = slot(k);
         if (i != SIZE_MAX) { vals[i] = v; return; }
         ver++;
@@ -174,6 +197,14 @@ private:
     }
 };
 
+/** Cache of one attribute access in the code: where the name was found last time. */
+struct AttrIC {
+    ObjClass* cls = nullptr;    // class for which `m` is valid (together with VM::classVer)
+    Value m;                    // the class member
+    uint32_t ver = 0;
+    uint32_t slot = 0;          // position among the instance's fields
+};
+
 struct UpvalDesc { bool local; uint16_t index; };
 
 struct ObjFunc : Obj {
@@ -183,14 +214,26 @@ struct ObjFunc : Obj {
     int fastArgc = -1;              // positional arguments that need no further processing (-1: never)
     int nlocals = 0;
     std::vector<ObjStr*> paramNames;
+    std::vector<std::string> localNames;    // slot → name, for UnboundLocalError
     std::vector<uint32_t> code;
     std::vector<int> lines;
     std::vector<Value> consts;
     std::vector<UpvalDesc> upvals;
+    std::vector<uint16_t> icIdx;    // instruction → position in `ic` + 1 (attribute instructions only)
+    std::vector<AttrIC> ic;
+    std::string file;
+    enum : uint8_t { Plain, Coroutine, AsyncGen } async = Plain;     // async def
     std::vector<uint32_t> gcache;   // inline cache of globals: constant → index in globals + 1
     bool isMethod = false;
     bool isGenerator = false;   // contains yield: calling it returns a generator
     int npos = 0;               // positional parameters before *args
+    int posOnly = 0;            // parameters before `/`: not accepted by name
+    AttrIC& cacheAt(size_t at) {
+        if (icIdx.empty()) [[unlikely]] { icIdx.assign(code.size(), 0); ic.reserve(8); ic.emplace_back(); }
+        uint16_t i = icIdx[at];
+        if (!i) [[unlikely]] { if (ic.size() > 60000) return ic[0]; i = icIdx[at] = (uint16_t)ic.size(); ic.emplace_back(); }
+        return ic[i];
+    }
     ObjDict* globals = nullptr; // module globals (nullptr = the VM's root globals)
     ObjStr* doc = nullptr;
     int varargs = -1, varkw = -1;   // slots of *args / **kwargs (−1: none)
@@ -234,18 +277,24 @@ struct ObjClass : Obj {
     std::unordered_map<ObjStr*, Value> methods;   // methods and class attributes
     uint32_t fieldHint = 0;                       // most fields an instance had: new instances reserve this many
     bool hasProp = false;                         // a property, data descriptor or __setattr__ was stored here (slow setattr)
-    enum : uint8_t { F_NEW = 1, F_EXC = 2, F_META = 4, F_ISMETA = 8 };
-    uint8_t flags = 0;                            // F_NEW: __new__, F_EXC: exception, F_META: has a metaclass, F_ISMETA: is one
+    enum : uint8_t { F_NEW = 1, F_EXC = 2, F_META = 4, F_ISMETA = 8, F_NAT = 16, F_GETATTR = 32 };
+    uint8_t flags = 0;                            // F_NEW: __new__, F_EXC: exception, F_META: has a metaclass, F_ISMETA: is one,
+                                                  // F_NAT: derived from a built-in type, F_GETATTR: defines __getattribute__
+    ObjNative* nat = nullptr;                     // the built-in type (dict, list, str, int…) for F_NAT
+    bool slotted = false;                         // every class in the MRO has __slots__: only these names may be set
+    std::vector<ObjStr*> slots;
+    bool slotAllowed(ObjStr* n) const { for (auto* s : slots) if (s == n) return true; return false; }
+    Value* initM = nullptr;                       // cached lookup of __init__ (valid for initVer == VM::classVer)
+    uint32_t initVer = 0, propVer = 0;
+    bool propCache = false;
     ObjClass* meta = nullptr;                     // metaclass: its methods work on the class itself
     ObjStr* module = nullptr;                     // __module__ (null = built in)
     std::vector<ObjStr*> order;                   // definition order of `methods`
     VM* vm = nullptr;                             // for hashing and comparing instances used as dict keys
-    void define(ObjStr* k, Value v) { if (methods.find(k) == methods.end()) order.push_back(k); methods[k] = v; }
-    bool anyProp() const {
-        if (mro.empty()) return hasProp;
-        for (ObjClass* c : mro) if (c->hasProp) return true;
-        return false;
-    }
+    void define(ObjStr* k, Value v);
+    void defineRaw(ObjStr* k, Value v) { if (methods.find(k) == methods.end()) order.push_back(k); methods[k] = v; }
+    inline bool anyProp();
+    bool findProp() const { if (hasProp) return true; for (ObjClass* c : mro) if (c->hasProp) return true; return false; }
     explicit ObjClass(ObjStr* n) : Obj(OT::Class), name(n) {}
     Value* lookup(ObjStr* k) {
         if (mro.empty()) { auto it = methods.find(k); return it == methods.end() ? nullptr : &it->second; }
@@ -292,77 +341,147 @@ bool parseBigInt(VM& vm, const std::string& s, Value& out);
 /** Immutable byte string (Python `bytes`): b"..." literals, str.encode(), bytes(...). Not interned. */
 struct ObjBytes : Obj {
     std::string data;
+    bool mut = false;       // bytearray
     explicit ObjBytes(std::string d) : Obj(OT::Bytes), data(std::move(d)) {}
 };
 
 /** Lazy iterator of map / filter / zip / enumerate: produces items only while being iterated (like Python). */
 struct ObjLazy : Obj {
-    enum Kind : uint8_t { Map, Filter, Zip, Enumerate } kind;
+    enum Kind : uint8_t { Map, Filter, Zip, Enumerate, AGen } kind;     // AGen: `agen.__anext__()` and friends, waiting for await
     Value fn;                   // map/filter function (filter: None = truthiness)
     std::vector<Value> its;     // source iterators (ObjIter)
     double counter = 0;         // enumerate
-    bool done = false;
+    bool done = false, started = false;
     explicit ObjLazy(Kind k) : Obj(OT::Lazy), kind(k) {}
 };
 
 /** Descriptor stored in a class: staticmethod, classmethod or property (getter + optional setter). */
 struct ObjDesc : Obj {
     enum Kind : uint8_t { Static, ClassMethod, Property } kind;
-    Value fn, setter;
+    Value fn, setter, deleter;
     ObjDesc(Kind k, Value f) : Obj(OT::Desc), kind(k), fn(f) {}
 };
 
-/** Instance fields: an array of pairs in insertion order, plus a small hash index when there are many.
- *  No allocation per field (std::unordered_map allocates a node for each): creating objects is several times faster. */
+/** Live view of a dict: d.keys(), d.values(), d.items(). */
+struct ObjView : Obj {
+    enum Kind : uint8_t { Keys, Values, Items } kind;
+    ObjDict* d;
+    ObjView(Kind k, ObjDict* x) : Obj(OT::View), kind(k), d(x) {}
+};
+
+/** Value of a class derived from int or float (class Meters(float)). */
+struct ObjNumBox : Obj {
+    Value v;
+    explicit ObjNumBox(Value x) : Obj(OT::NumBox), v(x) {}
+};
+inline Value unbox(Value v) { return v.t == VT::Obj && v.o->type == OT::NumBox ? ((ObjNumBox*)v.o)->v : v; }
+
+/** Class and attributes of an instance of a class derived from a built-in type; stored right after the object. */
+struct SubInfo { ObjClass* cls = nullptr; ObjInst* attrs = nullptr; size_t hcache = 0; };
+inline SubInfo* subInfo(Obj* o) {
+    switch (o->type) {
+        case OT::Str: return (SubInfo*)((ObjStr*)o + 1);
+        case OT::List: return (SubInfo*)((ObjList*)o + 1);
+        case OT::Dict: return (SubInfo*)((ObjDict*)o + 1);
+        case OT::Bytes: return (SubInfo*)((ObjBytes*)o + 1);
+        default: return (SubInfo*)((ObjNumBox*)o + 1);
+    }
+}
+
+/** Instance fields: an array of pairs in insertion order, plus a small hash index when there are many. The first fields
+ *  live inside the instance's own memory block, so creating an object is one allocation. After obj.__dict__ was asked
+ *  for, the fields live in that dict: both always show the same attributes. */
 class FieldMap {
 public:
     using Entry = std::pair<ObjStr*, Value>;
-    using iterator = std::vector<Entry>::iterator;
-    iterator begin() { return items.begin(); }
-    iterator end() { return items.end(); }
-    size_t size() const { return items.size(); }
-    bool empty() const { return items.empty(); }
-    iterator find(ObjStr* k) {
-        if (table.empty()) {
-            for (auto it = items.begin(); it != items.end(); ++it) if (it->first == k) return it;
-            return items.end();
-        }
-        size_t mask = table.size() - 1;
+    struct Ref { ObjStr* first; Value& second; const Ref* operator->() const { return this; } };
+    struct iterator {
+        FieldMap* m;
+        size_t i;
+        Ref operator*() const { return m->at(i); }
+        Ref operator->() const { return m->at(i); }
+        iterator& operator++() { i++; return *this; }
+        bool operator==(const iterator& o) const { return i == o.i; }
+        bool operator!=(const iterator& o) const { return i != o.i; }
+    };
+    ObjDict* dict = nullptr;        // fields moved here (obj.__dict__)
+    Entry* items = nullptr;
+    uint32_t n = 0, cap = 0;
+    bool inl = false;               // items is inside the instance
+    FieldMap() = default;
+    FieldMap(const FieldMap&) = delete;
+    FieldMap& operator=(const FieldMap&) = delete;
+    ~FieldMap() { if (items && !inl) std::free((void*)items); std::free(table); }
+    void useInline(void* mem, uint32_t c) { items = (Entry*)mem; cap = c; inl = true; }
+    Ref at(size_t i) { if (dict) [[unlikely]] return {(ObjStr*)dict->keys[i].o, dict->vals[i]}; return {items[i].first, items[i].second}; }
+    size_t size() const { return dict ? dict->keys.size() : n; }
+    bool empty() const { return size() == 0; }
+    iterator begin() { return {this, 0}; }
+    iterator end() { return {this, size()}; }
+    size_t index(ObjStr* k) {
+        if (dict) [[unlikely]] { size_t i = dict->slot(Value::obj((Obj*)k)); return i == SIZE_MAX ? dict->keys.size() : i; }
+        if (!table) { for (uint32_t i = 0; i < n; i++) if (items[i].first == k) return i; return n; }
+        size_t mask = tcap - 1;
         for (size_t h = hash(k) & mask;; h = (h + 1) & mask) {
             uint32_t i = table[h];
-            if (i == 0) return items.end();
-            if (items[i - 1].first == k) return items.begin() + (i - 1);
+            if (i == 0) return n;
+            if (items[i - 1].first == k) return i - 1;
         }
     }
-    size_t count(ObjStr* k) { return find(k) != end() ? 1 : 0; }
-    void reserve(size_t n) { items.reserve(n); }
+    iterator find(ObjStr* k) { return {this, index(k)}; }
+    size_t count(ObjStr* k) { return index(k) != size() ? 1 : 0; }
+    void reserve(size_t c) { if (c > cap && !dict) grow((uint32_t)c); }
     bool erase(ObjStr* k) {
-        auto it = find(k);
-        if (it == items.end()) return false;
-        items.erase(it);
-        if (!table.empty()) rehash(table.size());       // positions after the removed field moved
+        if (dict) return dict->erase(Value::obj((Obj*)k));
+        size_t i = index(k);
+        if (i == n) return false;
+        for (size_t j = i + 1; j < n; j++) items[j - 1] = items[j];
+        n--;
+        if (table) rehash(tcap);       // positions after the removed field moved
         return true;
     }
     Value& operator[](ObjStr* k) {
-        auto it = find(k);
-        if (it != items.end()) return it->second;
-        items.emplace_back(k, Value());
-        if (!table.empty()) { if (items.size() * 2 > table.size()) rehash(table.size() * 2); else insertIndex(items.size() - 1); }
-        else if (items.size() > SMALL) rehash(32);
-        return items.back().second;
+        size_t i = index(k);
+        if (dict) [[unlikely]] { if (i == dict->keys.size()) { dict->set(Value::obj((Obj*)k), Value()); i = dict->slot(Value::obj((Obj*)k)); } return dict->vals[i]; }
+        if (i != n) return items[i].second;
+        if (n == cap) grow(cap ? cap * 2 : 4);
+        new (&items[n]) Entry(k, Value());
+        n++;
+        if (table) { if (n * 2 > tcap) rehash(tcap * 2); else insertIndex(n - 1); }
+        else if (n > SMALL) rehash(32);
+        return items[n - 1].second;
+    }
+    void moveTo(ObjDict* d) {
+        for (uint32_t i = 0; i < n; i++) d->set(Value::obj((Obj*)items[i].first), items[i].second);
+        n = 0;
+        std::free(table); table = nullptr; tcap = 0;
+        dict = d;
     }
 private:
     static constexpr size_t SMALL = 8;
-    std::vector<Entry> items;
-    std::vector<uint32_t> table;     // 0 = empty, otherwise index + 1
+    uint32_t* table = nullptr;       // 0 = empty, otherwise index + 1
+    uint32_t tcap = 0;
+    void grow(uint32_t c) {
+        Entry* p = (Entry*)std::malloc(sizeof(Entry) * c);
+        if (!p) throw std::bad_alloc();
+        for (uint32_t i = 0; i < n; i++) new (&p[i]) Entry(items[i]);
+        if (items && !inl) std::free((void*)items);
+        items = p; cap = c; inl = false;
+    }
     static size_t hash(ObjStr* k) { auto x = (uintptr_t)k; x ^= x >> 17; x *= 0xed5ad4bbu; x ^= x >> 11; return (size_t)x; }
     void insertIndex(size_t i) {
-        size_t mask = table.size() - 1;
+        size_t mask = tcap - 1;
         size_t h = hash(items[i].first) & mask;
         while (table[h]) h = (h + 1) & mask;
         table[h] = (uint32_t)(i + 1);
     }
-    void rehash(size_t n) { table.assign(n, 0); for (size_t i = 0; i < items.size(); i++) insertIndex(i); }
+    void rehash(size_t c) {
+        std::free(table);
+        table = (uint32_t*)std::calloc(c, sizeof(uint32_t));
+        if (!table) { tcap = 0; throw std::bad_alloc(); }
+        tcap = (uint32_t)c;
+        for (size_t i = 0; i < n; i++) insertIndex(i);
+    }
 };
 
 struct ObjInst : Obj {
@@ -371,6 +490,7 @@ struct ObjInst : Obj {
     /** Host data (e.g. a scene object of the engine); not reachable from scripts. */
     void* host = nullptr;
     size_t hcache = 0;      // last value of __hash__ (0 = none)
+    Obj* aux = nullptr;     // exceptions: list of [function, line, …] for the traceback
     explicit ObjInst(ObjClass* c) : Obj(OT::Inst), cls(c) {}
 };
 
@@ -395,7 +515,11 @@ struct ObjVec : Obj {
 struct ObjIter : Obj {
     Value src;
     int64_t i = 0;
-    explicit ObjIter(Value s) : Obj(OT::Iter), src(s) {}
+    size_t n = 0;       // size of a dict when the iteration began: adding or removing keys meanwhile is an error
+    explicit ObjIter(Value s) : Obj(OT::Iter), src(s) {
+        if (s.isObj() && s.o->type == OT::Dict) n = ((ObjDict*)s.o)->keys.size();
+        else if (s.isObj() && s.o->type == OT::View) n = ((ObjView*)s.o)->d->keys.size();
+    }
 };
 
 /** Script error: a message with a line number. */
@@ -403,6 +527,8 @@ struct VxError : std::runtime_error {
     int line;
     std::string kind;       // error class seen by the script (empty = Error)
     Value payload;          // the object given to raise (nil = create it from kind and the message)
+    std::vector<std::pair<ObjFunc*, int>> trace;    // innermost frame first; valid until the error is handled
+    size_t traceLo = (size_t)-1;                    // lowest frame already noted
     bool fatal = false;     // sandbox limit (time, memory): scripts cannot catch it
     VxError(const std::string& m, int l = 0, std::string k = {}) : std::runtime_error(m), line(l), kind(std::move(k)) {}
     std::string full() const { return line > 0 ? "Line " + std::to_string(line) + ": " + what() : what(); }
@@ -418,7 +544,14 @@ struct Limits {
     size_t maxStringBytes = 512u << 20;       // all live text together (strings live outside the pool)
 };
 
+struct DepthGuard {
+    int& d;
+    explicit DepthGuard(int& x) : d(x) { d++; }
+    ~DepthGuard() { d--; }
+};
+
 struct ObjGen;
+struct ObjLazy;
 struct CallFrame {
     ObjClosure* cl;
     const uint32_t* ip;
@@ -429,7 +562,7 @@ struct CallFrame {
     ObjGen* gen = nullptr;  // this frame runs a generator (yield suspends it)
 };
 
-struct Handler { size_t frame; size_t stack; uint32_t target; };
+struct Handler { size_t frame; size_t stack; uint32_t target; Value exc; };     // exc: the error being handled around this try
 
 /** Generator: a suspended function. Its frame (locals + temporaries) and try-blocks are saved here between yields. */
 struct ObjGen : Obj {
@@ -438,8 +571,10 @@ struct ObjGen : Obj {
     uint32_t ip = 0;                    // offset into cl->fn->code
     std::vector<Handler> handlers;      // try-blocks of the frame (frame = 0, stack relative to base)
     bool running = false, done = false;
+    bool wrapped = false;               // async generator: the last yield was `yield`, not `await`
     std::vector<std::pair<uint32_t, ObjUpval*>> ups;    // variables shared with closures, reattached on resume
     Value retval;                       // value of `return` kept for an outer `yield from`
+    Value exc;                          // error the generator is handling while it is suspended
     bool inYieldFrom = false;           // suspended inside `yield from` (resumes the same instruction)
     explicit ObjGen(ObjClosure* c) : Obj(OT::Gen), cl(c) {}
 };
@@ -478,7 +613,11 @@ struct VM {
     std::function<void(VM&)> markHost;
 
     // ---- objects
-    ObjStr* str(std::string_view s);
+    ObjStr* str(std::string_view s);                // interned: names, constants
+    ObjStr* newStr(std::string s);                  // result of a computation
+    Value text(std::string s) { return Value::obj(newStr(std::move(s))); }
+    ObjStr* intern(ObjStr* s) { return s->interned ? s : str(s->s); }
+    ObjStr* charStr[128] = {};                      // one-character strings
     Value strv(std::string_view s) { return Value::obj(str(s)); }
     ObjList* list();
     ObjDict* dict();
@@ -487,7 +626,8 @@ struct VM {
         return Value::obj(alloc<ObjBytes>(std::move(d)));
     }
     Value vec(double x, double y, double z) { return Value::obj(alloc<ObjVec>(x, y, z)); }
-    template <class T, class... A> T* alloc(A&&... a);
+    template <class T, class... A> T* alloc(A&&... a) { return allocX<T>(0, std::forward<A>(a)...); }
+    template <class T, class... A> T* allocX(size_t extra, A&&... a);      // extra bytes right after the object
     void mark(Value v);
     void markObj(Obj* o);
     size_t strBytes = 0, nextGcBytes = 32u << 20;   // text bytes since the last GC / threshold
@@ -525,12 +665,39 @@ struct VM {
     Value typeOf(Value v);                          // type(v)
     std::unordered_map<std::string, ObjNative*> typeObjs;
     ObjClass* objectClass = nullptr;
+    uint32_t classVer = 1;                          // changes with every change of any class: validates AttrIC
+    void toSub(Obj* o, ObjClass* c);                // o was allocated with room for a SubInfo
+    Value getAttrRaw(Value obj, ObjStr* name);      // without __getattribute__
+    const char* rawTypeName(Value v);               // the built-in type behind an instance of class X(dict)
+    Value newNative(ObjClass* c, int argc, Value* args, const KwArgs* kw);
+    Value typeDunder(const std::string& type, ObjStr* name);        // dict.__getitem__, (5).__add__ … or None
+    Value rawOp(const std::string& name, int argc, Value* a, const KwArgs* kw);
+    Value makeClass(ObjClass* meta, int argc, Value* a, const KwArgs* kw);      // type(name, bases, dict)
+    ObjClass* pendingClass = nullptr;               // class statement that waits for the metaclass's __new__
+    void inherit(ObjClass* c, Value base);
+    ObjInst* newInst(ObjClass* c);
+    Value sliceGet(Value o, Value lo, Value hi, Value st);
+    void delIndex(Value o, Value i);
+    void setSlice(Value o, Value lo, Value hi, Value st, Value v);
+    Value instDict(ObjInst* in);
+    void noteTrace(VxError& e, size_t from);
+    std::string traceText(const VxError& e);        // "Traceback (most recent call last): …" for an unhandled error
+    bool viewMethod(ObjView* v, const std::string& m, int argc, Value* a, Value& out);
+    Value viewSet(ObjView* v);
+    bool isView(Value v) const { return v.isObj() && v.o->type == OT::View; }
+    std::function<void(VM&)> onTick;                // called now and then between instructions (thread switch, Ctrl+C)
     double lastHash = -1;                           // last result of hash(x) and the full key hash behind it, so that an
     size_t lastKeyHash = 0;                         // object whose __hash__ is hash(x) matches x itself as a dict key
     Value instantiate(ObjClass* c, int argc, Value* args, const KwArgs* kw);
     void setAttrRaw(Value obj, ObjStr* name, Value v);
     void delAttr(Value obj, ObjStr* name);
-    void finishClass(ObjClass* c, Value kwargs);
+    void delAttrRaw(Value obj, ObjStr* name);
+    ObjClass* sliceClass = nullptr;
+    Value finishClass(ObjClass* c, Value kwargs);
+    void readyClass(ObjClass* c, const KwArgs& kw);
+    Value inplace(int op, Value a, Value b);        // a op= b
+    std::unordered_map<std::string, ObjNative*> dunderCache;
+    void settleError(VxError& e, Value exc);
     void installObject();
     ObjClass* opClass(Value v) const;               // class whose dunder methods apply to v (instance or class with a metaclass)
     [[noreturn]] void stopIteration(Value result);
@@ -580,11 +747,15 @@ struct VM {
     [[noreturn]] void outOfBudget();
     [[noreturn]] void outOfMemory();
     std::vector<Handler> handlers;
+    Value prevExc;                                  // error handled before the one just caught (saved by OP_EXC_SAVE)
     ObjDict* globals;
     ObjDict* modules;
     /** Loads the source of a module that is not built in: `import name` → (source, path). Not set = file imports
      *  are disabled (sandbox). The host decides where modules may come from. */
     std::function<bool(const std::string& name, std::string& source, std::string& path)> moduleLoader;
+    std::string compilingFile;
+    bool keepSources = false;                       // tracebacks show the source lines
+    std::unordered_map<std::string, std::string> sources;
     ObjDict* compilingGlobals = nullptr;      // set while compiling a module: functions get these globals
     std::vector<std::string> importing;       // modules being imported right now (cycle detection)
     Value importModule(ObjStr* name);
@@ -601,6 +772,14 @@ struct VM {
     std::vector<int64_t> openSockets;
     void closeFiles();
     /** Runs a generator to its next yield. false = finished (StopIteration). */
+    std::string lastTrace;                          // Python-style traceback of the last error that reached the host
+    bool bareRaise = false;
+    [[noreturn]] void unbound(ObjFunc* fn, size_t slot);
+    bool resumeIter(ObjIter* it, Value& out, Value send, const Value* thr);
+    bool agenStep(ObjLazy* z, Value& out, Value send, const Value* thr);
+    Value importRelative(const std::string& name, ObjDict* from);
+    Value importFrom(Value mod, ObjStr* name);
+    Value* lazyGlobal(ObjStr* name);                // built-in names whose code is loaded on first use (complex, memoryview…)
     bool resumeGen(ObjGen* g, Value& out, Value send = Value::nil(), const Value* thr = nullptr);   // send()/throw()
     Value notImplemented;                           // the NotImplemented singleton (binary dunders return it to decline)
     bool isNotImpl(Value v) const { return v.isObj() && notImplemented.isObj() && v.o == notImplemented.o; }
@@ -629,7 +808,7 @@ struct VM {
     int nativeDepth = 0;     // the GC runs only outside built-ins (their temporaries are not on the stack)
     struct NativeScope { VM& vm; explicit NativeScope(VM& v) : vm(v) { vm.nativeDepth++; } ~NativeScope() { vm.nativeDepth--; } };
     void safePoint() { if (gcPending && nativeDepth == 0) gc(); }
-    ObjStr* s_init; ObjStr* s_str; ObjStr* s_len;
+    ObjStr* s_init; ObjStr* s_str; ObjStr* s_len; ObjStr* s_empty = nullptr;
     std::unordered_map<const char*, ObjStr*> nameCache;
     int dataDepth = 0;      // recursion depth of toStr/equal/compare
 
@@ -641,25 +820,36 @@ struct VM {
     void closeUpvals(size_t from);
     void builtins();
     Value invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* args, const KwArgs* kw, bool& found);
+    bool bytesMethod(ObjBytes* b, const std::string& m, int argc, Value* a, const KwArgs* kw, Value& out);
+    bool errorIs(const VxError& e, const char* kind);
+    bool isInstance(Value v, Value k);
+    bool isSubclass(Value c, Value k);
+    Value stdoutObj;                                // replaces standard output when a program assigns sys.stdout
+    ObjDict* moduleGlobals() { ObjDict* g = frames.empty() ? nullptr : frames.back().cl->fn->globals; return g ? g : globals; }
     bool genMethod(ObjGen* g, const std::string& m, int argc, Value* a, Value& result);
     Value binary(int op, Value a, Value b);
     bool contains(Value container, Value item);
 };
 
 inline bool complexKey(const Value& v) {
-    return v.t == VT::Obj && (v.o->type == OT::Inst || v.o->type == OT::List || v.o->type == OT::Dict);
+    return v.t == VT::Obj && (v.o->type == OT::Inst || v.o->type == OT::List || v.o->type == OT::Dict || v.o->type == OT::NumBox || v.o->sub);
 }
+inline bool ObjClass::anyProp() {
+    if (propVer != vm->classVer) { propVer = vm->classVer; propCache = findProp(); }
+    return propCache;
+}
+inline void ObjClass::define(ObjStr* k, Value v) { vm->classVer++; defineRaw(k, v); }
 
-template <class T, class... A> T* VM::alloc(A&&... a) {
+template <class T, class... A> T* VM::allocX(size_t extra, A&&... a) {
     if (nobjects >= nextGc) gcPending = true;
     if (nobjects >= limits.maxObjects) [[unlikely]] outOfMemory();
     uint8_t cls = 0;
     static_assert(alignof(T) <= POOL_GRAN, "the pool gives 16-byte alignment");
-    void* mem = poolAlloc(sizeof(T), cls);
+    void* mem = poolAlloc(sizeof(T) + extra, cls);
     T* o;
-    try { o = new (mem) T(std::forward<A>(a)...); } catch (...) { poolFree(mem, cls, cls ? 0 : sizeof(T)); throw; }
+    try { o = new (mem) T(std::forward<A>(a)...); } catch (...) { poolFree(mem, cls, cls ? 0 : sizeof(T) + extra); throw; }
     o->pool = cls;
-    if (!cls) o->bigSize = (uint32_t)sizeof(T);
+    if (!cls) o->bigSize = (uint32_t)(sizeof(T) + extra);
     if constexpr (std::is_same_v<T, ObjClass>) o->vm = this;
     o->next = objects;
     objects = o;

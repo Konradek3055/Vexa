@@ -9,20 +9,20 @@ namespace vx {
 
 enum class EK {
     Num, Str, FStr, Name, Nil, True, False, List, Tuple, Dict, Unary, Bin, And, Or, Compare, Call, Index, Slice,
-    Attr, Cond, Lambda, ListComp, DictComp, Set, Yield, YieldFrom, Bytes, Bind,
+    Attr, Cond, Lambda, ListComp, DictComp, Set, Yield, YieldFrom, Await, Bytes, Bind,
     Star, GenExp, SetComp       // *x in a display, target or call; (x for …); {x for …}
 };
 
 struct Expr;
 using EP = std::unique_ptr<Expr>;
 
-struct Param { std::string name; EP def; int star = 0; };   // star: 1 = *args, 2 = **kwargs, 3 = bare * (keyword-only follow)
+struct Param { std::string name; EP def; int star = 0; bool posOnly = false; };   // star: 1 = *args, 2 = **kwargs, 3 = bare * (keyword-only follow)
 struct Stmt;
 using SP = std::unique_ptr<Stmt>;
 using Block = std::vector<SP>;
 
 /** One `for target in source [if cond]…` of a comprehension. */
-struct CompFor { EP target, src; std::vector<EP> ifs; };
+struct CompFor { EP target, src; std::vector<EP> ifs; bool async = false; };
 
 struct Expr {
     EK k;
@@ -40,7 +40,7 @@ struct Expr {
     std::vector<CompFor> fors;      // comprehension: element in a (key in b for a dict)
     std::vector<EP> specs;          // f-string: format computed at run time (f"{x:{width}}"), or null
     std::string convs;              // f-string: conversion of each part ('r', 's', 'a' or 0)
-    EP starArgs, starKw;            // call f(*items, **d); slice: step in starArgs
+    EP starArgs, starKw;            // call f(*items, **d); slice: step in starArgs (a == null: a slice inside x[1:2, 3])
     Expr(EK kind, int l) : k(kind), line(l) {}
 };
 
@@ -57,6 +57,7 @@ struct Stmt {
     Block body, orelse, fin;                 // fin: the finally block
     std::vector<EP> decos;                   // decorators @…
     std::vector<Param> params;
+    bool async = false;                      // async def, async for
     Stmt(SK kind, int l) : k(kind), line(l) {}
 };
 

@@ -165,7 +165,7 @@ struct JsonParser {
             vm.roots.pop_back();
             return lv;
         }
-        if (c == '"') return vm.strv(str());
+        if (c == '"') return vm.text(str());
         if (lit("true")) return Value::boolean(true);
         if (lit("false")) return Value::boolean(false);
         if (lit("null")) return Value::nil();
@@ -527,7 +527,7 @@ void VM::installJson() {
         needArgs(vm, "dumps", argc, 1, 1);
         std::string out;
         jsonDump(vm, a[0], out, options(vm, kw), 0);
-        return vm.strv(out);
+        return vm.text(out);
     });
     // dump(obj, file) / load(file): any object with write() / read()
     put(*this, m, "dump", [options](VM& vm, int argc, Value* a, const KwArgs* kw) {
@@ -550,7 +550,7 @@ void VM::installJson() {
 void VM::installStandard(const std::vector<std::string>& args) {
     // ---- fs
     ObjDict* f = module("fs");
-    put(*this, f, "read_text", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "read_text", argc, 1, 1); return vm.strv(readAll(vm, strArg(vm, a[0], "fs.read_text"))); });
+    put(*this, f, "read_text", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "read_text", argc, 1, 1); return vm.text(readAll(vm, strArg(vm, a[0], "fs.read_text"))); });
     put(*this, f, "write_text", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "write_text", argc, 2, 2);
         writeAll(vm, strArg(vm, a[0], "fs.write_text"), strArg(vm, a[1], "fs.write_text"), false);
@@ -646,10 +646,10 @@ void VM::installStandard(const std::vector<std::string>& args) {
     put(*this, o, "env", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "env", argc, 1, 2);
         const char* v = std::getenv(strArg(vm, a[0], "os.env").c_str());
-        if (v) return vm.strv(v);
+        if (v) return vm.text(v);
         return argc > 1 ? a[1] : Value::nil();
     });
-    put(*this, o, "cwd", [](VM& vm, int argc, Value*, const KwArgs*) { needArgs(vm, "cwd", argc, 0, 0); std::error_code ec; return vm.strv(fs::current_path(ec).string()); });
+    put(*this, o, "cwd", [](VM& vm, int argc, Value*, const KwArgs*) { needArgs(vm, "cwd", argc, 0, 0); std::error_code ec; return vm.text(fs::current_path(ec).string()); });
 
     // ---- socket: blocking TCP client and server
     static NetInit netInit;
@@ -718,7 +718,7 @@ void VM::installStandard(const std::vector<std::string>& args) {
         int n = (int)::recv(s, buf.data(), (int)max, 0);
         if (n < 0) netError(vm, "recv failed");
         buf.resize((size_t)n);       // "" = connection closed
-        return vm.strv(buf);
+        return vm.text(buf);
     });
     put(*this, sk, "recv_bytes", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "recv_bytes", argc, 1, 2);

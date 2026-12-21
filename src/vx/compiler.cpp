@@ -23,7 +23,9 @@ struct FuncState {
     std::vector<std::string> upvalNames;
     std::vector<Loop> loops;
     /** Active try-blocks of this function, outermost first: the finally block, or null (except only). */
-    std::vector<const Block*> tries;
+    struct TryCtx { const Block* fin; int restore = -1; const std::string* unset = nullptr; };       // restore >= 0: inside an except / finally body
+    std::vector<TryCtx> tries;
+    bool async = false, yields = false, awaits = false;
     /** Class bodies being compiled in this function: the class object sits in a temporary, its names are its attributes. */
     struct ClassCtx { int slot; std::set<std::string> members; };
     std::vector<ClassCtx> classes;
@@ -42,6 +44,9 @@ public:
         FuncState fs;
         fs.fn = fn;
         fs.module = true;
+        fn->file = name;
+        file = name;
+        if (!body.empty() && body[0]->k == SK::Expr && body[0]->e && body[0]->e->k == EK::Str) fn->doc = vm.str(body[0]->e->s);
         cur = &fs;
         { std::set<std::string> globs; collect(body, moduleNames, globs); }
         for (auto& s : body) stmt(s.get());
@@ -56,7 +61,7 @@ public:
 private:
     VM& vm;
     FuncState* cur = nullptr;
-    int tempCounter = 0;
+    std::string file;
     std::set<std::string> moduleNames;      // names assigned anywhere at module level
 
     // ------------------------------------------------------------------ emitting
@@ -111,7 +116,11 @@ private:
                 case SK::Assign: for (auto& t : s->targets) collectTarget(t.get(), out); collectExpr(s->v.get(), out); break;
                 case SK::Aug: collectTarget(s->e.get(), out); collectExpr(s->v.get(), out); break;
                 case SK::For: collectTarget(s->e.get(), out); collectExpr(s->v.get(), out); collect(s->body, out, globs); collect(s->orelse, out, globs); break;
-                case SK::Def: case SK::Class: out.insert(s->name); break;
+                case SK::Def: case SK::Class:
+                    out.insert(s->name);
+                    for (auto& d : s->decos) collectExpr(d.get(), out);
+                    if (s->k == SK::Class) for (auto& t : s->targets) collectExpr(t.get(), out);
+                    break;
                 case SK::Import:
                     if (s->names.empty()) out.insert(s->alias.empty() ? s->name.substr(0, s->name.find('.')) : s->alias);
                     else for (auto& n : s->names) if (n != "*") out.insert(n.find('\x01') != std::string::npos ? n.substr(n.find('\x01') + 1) : n);
@@ -201,11 +210,11 @@ private:
                 emit(OP_SET_INDEX, 1, t->line);     // arg 1: the value is below the object and the index
                 break;
             case EK::Slice:
-                if (t->starArgs) throw VxError("Slice assignment with a step is not supported", t->line);
                 expr(t->a.get());
                 if (t->b) expr(t->b.get()); else emit(OP_NIL, 0, t->line);
                 if (t->c) expr(t->c.get()); else emit(OP_NIL, 0, t->line);
-                emit(OP_SET_SLICE, 0, t->line);
+                if (t->starArgs) expr(t->starArgs.get());
+                emit(OP_SET_SLICE, t->starArgs ? 1 : 0, t->line);
                 break;
             case EK::List: case EK::Tuple: {
                 size_t star = t->items.size();
@@ -256,14 +265,16 @@ private:
                 if (int sl = t->k == EK::Name ? localSlot(t->s) : -1; sl >= 0 && sl < 0x10000) {
                     expr(s->v.get()); emit(OP_AUG_LOCAL, (uint32_t)sl | (op << 16), l);   // x op= v on a local variable
                 } else if (t->k == EK::Name) {
-                    loadName(t->s, l); expr(s->v.get()); emit(OP_BIN, op, l); storeName(t->s, l);
+                    loadName(t->s, l); expr(s->v.get()); emit(OP_BIN, op | 32, l); storeName(t->s, l);
                 } else if (t->k == EK::Attr) {
                     expr(t->a.get()); emit(OP_DUP, 0, l); emit(OP_GET_ATTR, nameConst(t->s), l);
-                    expr(s->v.get()); emit(OP_BIN, op, l);
+                    expr(s->v.get()); emit(OP_BIN, op | 32, l);
                     emit(OP_SET_ATTR, nameConst(t->s), l);
-                } else if (t->k == EK::Index) {
-                    expr(t->a.get()); expr(t->b.get()); emit(OP_DUP2, 0, l); emit(OP_GET_INDEX, 0, l);
-                    expr(s->v.get()); emit(OP_BIN, op, l);
+                } else if (t->k == EK::Index || t->k == EK::Slice) {
+                    expr(t->a.get());
+                    if (t->k == EK::Index) expr(t->b.get()); else sliceObject(t);
+                    emit(OP_DUP2, 0, l); emit(OP_GET_INDEX, 0, l);
+                    expr(s->v.get()); emit(OP_BIN, op | 32, l);
                     emit(OP_SET_INDEX, 0, l);
                 } else throw VxError("Cannot modify this expression", l);
                 break;
@@ -294,6 +305,7 @@ private:
                 break;
             }
             case SK::For: {
+                if (s->async) { asyncFor(s); break; }
                 int it = newTemp();
                 expr(s->v.get());
                 emit(OP_GET_ITER, 0, l);
@@ -325,29 +337,38 @@ private:
             case SK::Global: break;
             case SK::Return:
                 if (cur->module) throw VxError("'return' outside function", l);
+                if (s->e && cur->async && cur->yields) throw VxError("'return' with value in async generator", l);
                 if (s->e) expr(s->e.get()); else emit(OP_NIL, 0, l);
-                unwindTries(0, l);
+                if (!cur->tries.empty()) {
+                    // the value waits in a temporary: a finally block may use the stack or jump away
+                    int t = newTemp();
+                    emit(OP_SET_LOCAL, t, l);
+                    unwindTries(0, l);
+                    emit(OP_GET_LOCAL, t, l);
+                }
                 emit(OP_RETURN, 0, l);
                 break;
             case SK::Def:
                 for (auto& d : s->decos) expr(d.get());
-                function(s->name, s->params, s->body, nullptr, l, !cur->classes.empty());
+                function(s->name, s->params, s->body, nullptr, l, !cur->classes.empty(), s->async);
                 if (!cur->classes.empty()) emit(OP_SET_OWNER, cur->classes.back().slot, l);
                 for (size_t i = 0; i < s->decos.size(); i++) emit(OP_CALL, 1, l);
                 storeName(s->name, l);
                 break;
             case SK::Class: classDef(s); break;
             case SK::Import:
-                if (s->names.empty() && s->alias.empty() && s->name.find('.') != std::string::npos)
-                    throw VxError("Use 'import " + s->name + " as name' or 'from " + s->name + " import x'", l);
                 emit(OP_IMPORT, nameConst(s->name), l);
+                if (s->names.empty() && s->alias.empty() && s->name.find('.') != std::string::npos) {      // import a.b binds a
+                    emit(OP_POP, 0, l);
+                    emit(OP_IMPORT, nameConst(s->name.substr(0, s->name.find('.'))), l);
+                }
                 if (s->names.empty()) storeName(s->alias.empty() ? s->name.substr(0, s->name.find('.')) : s->alias, l);
                 else if (s->names.size() == 1 && s->names[0] == "*") emit(OP_IMPORT_STAR, 0, l);
                 else {
                     for (auto& n : s->names) {
                         size_t sep = n.find('\x01');
                         std::string src = n.substr(0, sep), dst = sep == std::string::npos ? n : n.substr(sep + 1);
-                        emit(OP_DUP, 0, l); emit(OP_GET_ATTR, nameConst(src), l); storeName(dst, l);
+                        emit(OP_IMPORT_FROM, nameConst(src), l); storeName(dst, l);
                     }
                     emit(OP_POP, 0, l);
                 }
@@ -357,12 +378,9 @@ private:
                     if (t->k == EK::Tuple || t->k == EK::List) for (auto& x : t->items) self(self, x.get());
                     else if (t->k == EK::Index) { expr(t->a.get()); expr(t->b.get()); emit(OP_DEL_INDEX, 0, l); }
                     else if (t->k == EK::Attr) { expr(t->a.get()); emit(OP_DEL_ATTR, nameConst(t->s), l); }
-                    else if (t->k == EK::Slice && !t->starArgs) {           // del a[i:j]  →  a[i:j] = []
-                        emit(OP_BUILD_LIST, 0, l);
-                        store(t);
-                    }
+                    else if (t->k == EK::Slice) { expr(t->a.get()); sliceObject(t); emit(OP_DEL_INDEX, 0, l); }
                     else if (t->k == EK::Name && !cur->classes.empty()) { emit(OP_GET_LOCAL, cur->classes.back().slot, l); emit(OP_DEL_ATTR, nameConst(t->s), l); cur->classes.back().members.erase(t->s); }
-                    else if (t->k == EK::Name) { emit(OP_NIL, 0, l); storeName(t->s, l); }
+                    else if (t->k == EK::Name) unsetName(t->s, l, false);
                     else throw VxError("Cannot delete this expression", l);
                 };
                 one(one, s->e.get());
@@ -386,32 +404,39 @@ private:
                 break;
             case SK::Try: {
                 // [finally: TRY_BEGIN F] [except: TRY_BEGIN H] body [TRY_END] else … JUMP end
-                // H: (error on the stack) match the except clauses; no match → RAISE (on to F)
+                // H: (error on the stack) EXC_SAVE; match the except clauses, EXC_RESTORE; no match → RAISE (on to F)
                 // F: (error on the stack) finally; RAISE.   end: [TRY_END F] finally
                 bool hasFin = !s->fin.empty();
                 size_t fb = 0;
-                if (hasFin) { fb = emit(OP_TRY_BEGIN, 0, l); cur->tries.push_back(&s->fin); }
+                if (hasFin) { fb = emit(OP_TRY_BEGIN, 0, l); cur->tries.push_back({&s->fin}); }
                 if (!s->conds.empty()) {
                     size_t tb = emit(OP_TRY_BEGIN, 0, l);
-                    cur->tries.push_back(nullptr);
+                    cur->tries.push_back({nullptr});
                     block(s->body);
                     cur->tries.pop_back();
                     emit(OP_TRY_END, 0, l);
                     block(s->orelse);
                     std::vector<size_t> ends{emit(OP_JUMP, 0, l)};
                     patch(tb, here());
+                    int outer = newTemp();
+                    emit(OP_EXC_SAVE, outer, l);
                     bool catchAll = false;
                     for (size_t i = 0; i < s->conds.size() && !catchAll; i++) {
                         auto& [type, body] = s->conds[i];
                         size_t jf = 0;
                         if (type) { emit(OP_DUP, 0, l); expr(type.get()); emit(OP_EXC_MATCH, 0, l); jf = emit(OP_JUMP_IF_FALSE, 0, l); }
                         else catchAll = true;
-                        if (!s->names[i].empty()) storeName(s->names[i], l); else emit(OP_POP, 0, l);
+                        const std::string* nm = s->names[i].empty() ? nullptr : &s->names[i];
+                        if (nm) storeName(*nm, l); else emit(OP_POP, 0, l);
+                        cur->tries.push_back({nullptr, outer, nm});
                         block(body);
+                        cur->tries.pop_back();
+                        emit(OP_EXC_RESTORE, outer, l);
+                        if (nm) unsetName(*nm, l, true);         // Python: the name is gone after the except block
                         ends.push_back(emit(OP_JUMP, 0, l));
                         if (type) patch(jf, here());
                     }
-                    if (!catchAll) emit(OP_RAISE, 0, l);     // no clause matches: the error goes on
+                    if (!catchAll) emit(OP_RAISE, 3, l);     // no clause matches: the error goes on
                     for (auto j : ends) patch(j, here());
                 } else block(s->body);
                 if (hasFin) {
@@ -419,8 +444,15 @@ private:
                     emit(OP_TRY_END, 0, l);
                     size_t jn = emit(OP_JUMP, 0, l);
                     patch(fb, here());
+                    int outer = newTemp(), exc = newTemp();
+                    emit(OP_EXC_SAVE, outer, l);
+                    emit(OP_SET_LOCAL, exc, l);
+                    cur->tries.push_back({nullptr, outer, nullptr});
                     block(s->fin);
-                    emit(OP_RAISE, 0, l);
+                    cur->tries.pop_back();
+                    emit(OP_EXC_RESTORE, outer, l);
+                    emit(OP_GET_LOCAL, exc, l);
+                    emit(OP_RAISE, 3, l);
                     patch(jn, here());
                     block(s->fin);
                 }
@@ -432,14 +464,146 @@ private:
     /** Before break/continue/return: leaves the try-blocks down to `level` and runs their finally. */
     void unwindTries(size_t level, int l) {
         if (cur->tries.size() <= level) return;
+        if (++unwindDepth > 40) throw VxError("Too many nested finally blocks with jumps", l);
         auto saved = cur->tries;
         for (size_t i = saved.size(); i-- > level;) {
+            if (saved[i].restore >= 0) {
+                emit(OP_EXC_RESTORE, saved[i].restore, l);
+                if (saved[i].unset) unsetName(*saved[i].unset, l, true);
+                cur->tries.resize(i);
+                continue;
+            }
             emit(OP_TRY_END, 0, l);
             cur->tries.resize(i);
-            if (saved[i]) block(*saved[i]);
+            if (saved[i].fin) {
+                if (cur->fn->code.size() > 4000000) throw VxError("Script too large", l);       // finally blocks are copied for every jump out of them
+                block(*saved[i].fin);
+            }
         }
         cur->tries = saved;
+        unwindDepth--;
     }
+    int unwindDepth = 0;
+
+    /** del name. quiet: end of `except … as name` (the body may have deleted it already). */
+    void unsetName(const std::string& n, int l, bool quiet) {
+        if (!cur->classes.empty()) {
+            if (quiet) { emit(OP_NIL, 0, l); storeName(n, l); }
+            emit(OP_GET_LOCAL, cur->classes.back().slot, l);
+            emit(OP_DEL_ATTR, nameConst(n), l);
+            cur->classes.back().members.erase(n);
+            return;
+        }
+        if (!cur->module && !cur->globals.count(n)) {
+            auto it = cur->locals.find(n);
+            if (it != cur->locals.end()) {
+                if (quiet) { emit(OP_NIL, 0, l); emit(OP_SET_LOCAL, it->second, l); }
+                emit(OP_UNSET, it->second, l);
+                return;
+            }
+            int up = resolveUpval(cur, n);
+            if (up >= 0) { emit(OP_UNSET_UP, up, l); return; }
+        }
+        const uint32_t k = nameConst(n);
+        if (k >= 0x800000) throw VxError("Script too large", l);
+        emit(OP_DEL_GLOBAL, k | (quiet ? 0x800000 : 0), l);
+    }
+
+    void sliceObject(Expr* t) {
+        for (Expr* x : {t->b.get(), t->c.get(), t->starArgs.get()}) if (x) expr(x); else emit(OP_NIL, 0, t->line);
+        emit(OP_BUILD_SLICE, 0, t->line);
+    }
+
+    // ------------------------------------------------------------------ async
+    void needAsync(int l, const char* what) {
+        if (!cur->async) throw VxError(std::string("'") + what + "' outside async function", l);
+        cur->fn->isGenerator = true;
+        cur->awaits = true;
+    }
+    void awaitTop(int l) { emit(OP_AWAIT, 0, l); emit(OP_YIELD_FROM, 0, l); }       // value on the stack → its result
+
+    /** Pushes the next item of the asynchronous iterator in `it`; returns where to patch the jump taken at its end. */
+    size_t asyncNext(int it, int l) {
+        size_t tb = emit(OP_TRY_BEGIN, 0, l);
+        emit(OP_GET_LOCAL, it, l);
+        emit(OP_INVOKE, 0, l);
+        raw(nameConst("__anext__"), l);
+        awaitTop(l);
+        emit(OP_TRY_END, 0, l);
+        size_t ok = emit(OP_JUMP, 0, l);
+        patch(tb, here());
+        int outer = newTemp();
+        emit(OP_EXC_SAVE, outer, l);
+        emit(OP_DUP, 0, l);
+        emit(OP_GET_GLOBAL, nameConst("StopAsyncIteration"), l);
+        emit(OP_EXC_MATCH, 0, l);
+        size_t no = emit(OP_JUMP_IF_FALSE, 0, l);
+        emit(OP_POP, 0, l);
+        emit(OP_EXC_RESTORE, outer, l);
+        size_t end = emit(OP_JUMP, 0, l);
+        patch(no, here());
+        emit(OP_RAISE, 3, l);
+        patch(ok, here());
+        return end;
+    }
+    void asyncIter(Expr* src, int it, int l) {
+        expr(src);
+        emit(OP_INVOKE, 0, l);
+        raw(nameConst("__aiter__"), l);
+        emit(OP_SET_LOCAL, it, l);
+    }
+    void asyncFor(Stmt* s) {
+        int l = s->line;
+        needAsync(l, "async for");
+        int it = newTemp();
+        asyncIter(s->v.get(), it, l);
+        uint32_t start = here();
+        cur->loops.push_back({start, {}, {}, cur->tries.size()});
+        size_t end = asyncNext(it, l);
+        store(s->e.get());
+        block(s->body);
+        emit(OP_JUMP, start, l);
+        patch(end, here());
+        block(s->orelse);
+        endLoop(start);
+    }
+
+    // ------------------------------------------------------------------ private names: __x in class C is _C__x
+    static bool isPrivate(const std::string& n) { return n.size() > 2 && n[0] == '_' && n[1] == '_' && !(n[n.size() - 1] == '_' && n[n.size() - 2] == '_') && n.find('.') == std::string::npos && n.rfind("__with_", 0) != 0 && n.rfind("__match_", 0) != 0 && n.rfind("__eg_", 0) != 0; }
+    struct Mangler {
+        VM& vm;
+        std::string prefix;
+        void name(std::string& n, bool variable = false) {
+            size_t sep = n.find('\x01');
+            if (sep != std::string::npos) { std::string a = n.substr(0, sep), b = n.substr(sep + 1); name(b); n = a + "\x01" + b; return; }
+            if (isPrivate(n) && !(variable && vm.globals->find(vm.strv(n)))) n = prefix + n;        // __type and other internal names stay
+        }
+        void params(std::vector<Param>& ps) { for (auto& p : ps) { name(p.name); expr(p.def.get()); } }
+        void expr(Expr* e) {
+            if (!e) return;
+            if (e->k == EK::Name || e->k == EK::Attr || e->k == EK::Bind) name(e->s, e->k == EK::Name);
+            if (e->k == EK::Call) for (auto& o : e->ops) name(o);
+            if (e->k == EK::Lambda) params(e->params);
+            for (Expr* x : {e->a.get(), e->b.get(), e->c.get(), e->starArgs.get(), e->starKw.get()}) expr(x);
+            for (auto& x : e->items) expr(x.get());
+            for (auto& x : e->items2) expr(x.get());
+            for (auto& x : e->specs) expr(x.get());
+            for (auto& f : e->fors) { expr(f.target.get()); expr(f.src.get()); for (auto& c : f.ifs) expr(c.get()); }
+        }
+        void block(Block& b) { for (auto& s : b) stmt(s.get()); }
+        void stmt(Stmt* s) {
+            expr(s->e.get()); expr(s->v.get());
+            for (auto& t : s->targets) expr(t.get());
+            for (auto& d : s->decos) expr(d.get());
+            for (auto& n : s->names) name(n);
+            if (s->k == SK::Def || s->k == SK::Class) name(s->name);
+            if (s->k == SK::Import) name(s->alias);
+            if (s->k == SK::Class) { for (auto& p : s->params) expr(p.def.get()); return; }      // its body uses the name of that class
+            params(s->params);
+            for (auto& [c, b] : s->conds) { expr(c.get()); block(b); }
+            block(s->body); block(s->orelse); block(s->fin);
+        }
+    };
 
     void endLoop(uint32_t start) {
         Loop lp = std::move(cur->loops.back());
@@ -451,21 +615,30 @@ private:
     /** Class body: ordinary statements whose names are stored as attributes of the class (kept in a temporary slot). */
     void classDef(Stmt* s) {
         int l = s->line;
+        {
+            size_t u = s->name.find_first_not_of('_');
+            if (u != std::string::npos) { Mangler m{vm, "_" + s->name.substr(u)}; m.block(s->body); }
+        }
         for (auto& d : s->decos) expr(d.get());
         emit(OP_CLASS, nameConst(s->name), l);
-        for (auto& b : s->targets) { expr(b.get()); emit(OP_INHERIT, 0, l); }
+        for (auto& b : s->targets) { const bool star = b->k == EK::Star; expr(star ? b->a.get() : b.get()); emit(OP_INHERIT, star ? 1 : 0, l); }
         int slot = newTemp();
         emit(OP_SET_LOCAL, slot, l);
         // keyword arguments are evaluated outside the body
         int kwSlot = -1;
         if (!s->params.empty()) {
             kwSlot = newTemp();
-            for (auto& p : s->params) { emit(OP_CONST, nameConst(p.name), l); expr(p.def.get()); }
-            emit(OP_BUILD_DICT, (uint32_t)s->params.size(), l);
+            emit(OP_BUILD_DICT, 0, l);
+            for (auto& p : s->params) {
+                if (p.star == 2) { expr(p.def.get()); emit(OP_DICT_MERGE, 1, l); continue; }
+                emit(OP_CONST, nameConst(p.name), l); expr(p.def.get()); emit(OP_DICT_PUT, 0, l);
+            }
             emit(OP_SET_LOCAL, kwSlot, l);
         }
         auto loops = std::move(cur->loops);         // break/continue cannot leave the class body
         cur->loops.clear();
+        auto tries = std::move(cur->tries);
+        cur->tries.clear();
         cur->classes.push_back({slot, {}});
         if (!s->body.empty() && s->body[0]->k == SK::Expr && s->body[0]->e->k == EK::Str) {
             emit(OP_CONST, nameConst(s->body[0]->e->s), l);
@@ -477,6 +650,7 @@ private:
         }
         cur->classes.pop_back();
         cur->loops = std::move(loops);
+        cur->tries = std::move(tries);
         emit(OP_GET_LOCAL, slot, l);
         if (kwSlot >= 0) emit(OP_GET_LOCAL, kwSlot, l); else emit(OP_NIL, 0, l);
         emit(OP_CLASS_END, 0, l);
@@ -507,7 +681,34 @@ private:
         }
     }
 
-    void function(const std::string& name, const std::vector<Param>& params, const Block& body, Expr* lambdaBody, int line, bool method) {
+    /** Does the body of an async function contain `yield` (→ async generator)? Nested functions do not count. */
+    struct YieldFinder {
+        bool found = false;
+        void expr(Expr* e) {
+            if (!e || found || e->k == EK::Lambda || e->k == EK::GenExp) return;
+            if (e->k == EK::Yield) { found = true; return; }
+            for (Expr* x : {e->a.get(), e->b.get(), e->c.get(), e->starArgs.get(), e->starKw.get()}) expr(x);
+            for (auto& x : e->items) expr(x.get());
+            for (auto& x : e->items2) expr(x.get());
+            for (auto& x : e->specs) expr(x.get());
+            for (auto& f : e->fors) { expr(f.src.get()); for (auto& c : f.ifs) expr(c.get()); }
+        }
+        void stmt(Stmt* s) {
+            if (found) return;
+            for (auto& d : s->decos) expr(d.get());
+            for (auto& t : s->targets) expr(t.get());
+            if (s->k == SK::Def || s->k == SK::Class) return;
+            expr(s->e.get()); expr(s->v.get());
+            for (auto& [c, b] : s->conds) { expr(c.get()); for (auto& x : b) stmt(x.get()); }
+            for (auto* b : {&s->body, &s->orelse, &s->fin}) for (auto& x : *b) stmt(x.get());
+        }
+    };
+    static void nameSlots(ObjFunc* fn, FuncState& fs) {
+        fn->localNames.resize((size_t)fn->nlocals);
+        for (auto& [n, slot] : fs.locals) if (slot < fn->nlocals) fn->localNames[(size_t)slot] = n;
+    }
+
+    void function(const std::string& name, const std::vector<Param>& params, const Block& body, Expr* lambdaBody, int line, bool method, bool async = false) {
         // Default values are evaluated in the defining scope
         int nd = 0;
         bool optional = false, kwOnly = false;
@@ -522,9 +723,11 @@ private:
         fn->name = name;
         fn->globals = vm.compilingGlobals;
         fn->isMethod = method;
+        fn->file = file;
         FuncState fs;
         fs.fn = fn;
         fs.enclosing = cur;
+        fs.async = async;
         // ordinary parameters in slots 0..n-1, then *args and **kwargs
         int npos = -1, di = 0;
         for (auto& p : params) {
@@ -534,6 +737,7 @@ private:
             fs.locals[p.name] = (int)fs.locals.size();
             fn->paramNames.push_back(vm.str(p.name));
             fn->defIdx.push_back(p.def ? (int16_t)di++ : (int16_t)-1);
+            if (p.posOnly) fn->posOnly = (int)fs.locals.size();
         }
         fn->nparams = (int)fs.locals.size();
         for (auto& p : params) {
@@ -552,9 +756,12 @@ private:
         if (!body.empty() && body[0]->k == SK::Expr && body[0]->e && body[0]->e->k == EK::Str) fn->doc = vm.str(body[0]->e->s);
         FuncState* saved = cur;
         cur = &fs;
+        if (async) { YieldFinder y; for (auto& s2 : body) y.stmt(s2.get()); fs.yields = y.found; }
         if (lambdaBody) { expr(lambdaBody); emit(OP_RETURN, 0, line); }
         else { block(body); emit(OP_NIL, 0, line); emit(OP_RETURN, 0, line); }
         fn->nlocals = fs.nslots;
+        if (async) { fn->isGenerator = true; fn->async = fs.yields ? ObjFunc::AsyncGen : ObjFunc::Coroutine; }
+        nameSlots(fn, fs);
         if (fn->varargs < 0 && fn->varkw < 0 && !fn->isGenerator && fn->npos == fn->nparams) fn->fastArgc = fn->nparams;
         cur = saved;
         emit(OP_CLOSURE, k | ((uint32_t)nd << 16), line);
@@ -626,8 +833,14 @@ private:
             case EK::Yield:
                 if (cur->module) throw VxError("'yield' outside function", l);
                 cur->fn->isGenerator = true;
+                cur->yields = true;
                 if (e->a) expr(e->a.get()); else emit(OP_NIL, 0, l);
                 emit(OP_YIELD, 0, l);           // leaves the value sent in (None) on the stack
+                break;
+            case EK::Await:
+                needAsync(l, "await");
+                expr(e->a.get());
+                awaitTop(l);
                 break;
             case EK::YieldFrom:
                 if (cur->module) throw VxError("'yield' outside function", l);
@@ -697,6 +910,7 @@ private:
             case EK::Call: call(e); break;
             case EK::Index: expr(e->a.get()); expr(e->b.get()); emit(OP_GET_INDEX, 0, l); break;
             case EK::Slice:
+                if (!e->a) { sliceObject(e); break; }        // inside x[1:2, 3]
                 expr(e->a.get());
                 if (e->b) expr(e->b.get()); else emit(OP_NIL, 0, l);
                 if (e->c) expr(e->c.get()); else emit(OP_NIL, 0, l);
@@ -793,6 +1007,7 @@ private:
 
     /** sum(x for …), list(…), "".join(…): builtins (not redefined by the program) that consume the whole iterator at once. */
     bool eagerGenArg(Expr* e) {
+        if (e->items.size() == 1 && e->items[0]->k == EK::GenExp) for (auto& f : e->items[0]->fors) if (f.async) return false;
         if (e->items.size() != 1 || e->items[0]->k != EK::GenExp || !e->ops.empty() || e->starArgs || e->starKw) return false;
         if (e->a->k == EK::Attr) return e->a->s == "join" && e->a->a->k == EK::Str;
         static const std::set<std::string> names = {"sum", "list", "tuple", "set", "frozenset", "sorted", "min", "max", "dict"};
@@ -842,7 +1057,7 @@ private:
         for (auto& f : e->fors) collectTarget(f.target.get(), targets);
         if (!own) {
             expr(e->fors[0].src.get());             // the first iterable does not see the loop variables
-            emit(OP_GET_ITER, 0, l);
+            firstIter(e, l);
             std::vector<std::pair<std::string, int>> saved;
             std::set<std::string> globs;
             for (auto& n : targets) {
@@ -866,6 +1081,8 @@ private:
         FuncState fs;
         fs.fn = fn;
         fs.enclosing = cur;
+        fs.async = cur->async;
+        fn->file = file;
         fs.nslots = 1;
         for (auto& n : targets) fs.locals[n] = fs.nslots++;
         fn->nlocals = fs.nslots;
@@ -875,26 +1092,42 @@ private:
         compLoops(e, kind);
         emit(OP_RETURN, 0, l);
         fn->nlocals = fs.nslots;
+        nameSlots(fn, fs);
         if (!fn->isGenerator) fn->fastArgc = 1;
+        if (fs.awaits) fn->async = kind == EK::GenExp ? ObjFunc::AsyncGen : ObjFunc::Coroutine;
         cur = savedCur;
         emit(OP_CLOSURE, k, l);
         expr(e->fors[0].src.get());
-        emit(OP_GET_ITER, 0, l);
+        firstIter(e, l);
         emit(OP_CALL, 1, l);
+        if (fs.awaits && kind != EK::GenExp) { needAsync(l, "asynchronous comprehension"); awaitTop(l); }
     }
 
+    void firstIter(Expr* e, int l) {
+        if (!e->fors[0].async) { emit(OP_GET_ITER, 0, l); return; }
+        emit(OP_INVOKE, 0, l);
+        raw(nameConst("__aiter__"), l);
+    }
     /** The loops themselves; the first iterator is on the stack. Leaves the result (None for a generator) on the stack. */
     void compLoops(Expr* e, EK kind) {
         int l = e->line;
         int it = newTemp(), acc = kind == EK::GenExp ? -1 : newTemp();
         emit(OP_SET_LOCAL, it, l);
         if (acc >= 0) { emit(kind == EK::DictComp ? OP_BUILD_DICT : OP_BUILD_LIST, 0, l); emit(OP_SET_LOCAL, acc, l); }
-        struct Level { uint32_t start; size_t fi; std::vector<size_t> skips; };
+        struct Level { uint32_t start; size_t fi; std::vector<size_t> skips; bool async = false; };
         std::vector<Level> levels;
         for (size_t i = 0; i < e->fors.size(); i++) {
             auto& f = e->fors[i];
-            if (i > 0) { it = newTemp(); expr(f.src.get()); emit(OP_GET_ITER, 0, l); emit(OP_SET_LOCAL, it, l); }
+            if (i > 0) { it = newTemp(); if (f.async) asyncIter(f.src.get(), it, l); else { expr(f.src.get()); emit(OP_GET_ITER, 0, l); emit(OP_SET_LOCAL, it, l); } }
             uint32_t start = here();
+            if (f.async) {
+                needAsync(l, "asynchronous comprehension");
+                size_t end = asyncNext(it, l);
+                store(f.target.get());
+                levels.push_back({start, end, {}, true});
+                for (auto& c : f.ifs) { expr(c.get()); levels.back().skips.push_back(emit(OP_JUMP_IF_FALSE, 0, l)); }
+                continue;
+            }
             int vs = f.target->k == EK::Name ? localSlot(f.target->s) : -1;
             size_t fi;
             if (vs >= 0 && vs < 0x1000 && it < 0x1000) { fi = emit(OP_FOR_LOCAL, (uint32_t)it | ((uint32_t)vs << 12), l); raw(0, l); }
@@ -914,7 +1147,7 @@ private:
         for (size_t i = levels.size(); i-- > 0;) {
             for (size_t j : levels[i].skips) patch(j, here());
             emit(OP_JUMP, levels[i].start, l);
-            patchRaw(levels[i].fi + 1, here());
+            if (levels[i].async) patch(levels[i].fi, here()); else patchRaw(levels[i].fi + 1, here());
         }
         if (acc >= 0) emit(OP_GET_LOCAL, acc, l); else emit(OP_NIL, 0, l);
         if (kind == EK::SetComp) emit(OP_TO_SET, 0, l);
@@ -924,6 +1157,7 @@ private:
 }  // namespace
 
 ObjFunc* compile(VM& vm, const std::string& src, const std::string& name) {
+    if (vm.keepSources) vm.sources[name] = src;
     Block b = parseVx(src);
     Compiler c(vm);
     return c.module(b, name);
