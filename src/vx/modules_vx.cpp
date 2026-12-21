@@ -61,6 +61,7 @@ void VM::installSysNatives() {
     defineNative("__sys_setrec", [](VM& vm, int, Value* a, const KwArgs*) {
         int64_t n = vm.intArg(a[0], "setrecursionlimit");
         if (n < 1) vm.fail("ValueError", "recursion limit must be greater or equal than 1");
+        if (n < (int64_t)vm.frames.size() + 3) vm.fail("RecursionError", "cannot set the recursion limit to " + std::to_string(n) + " at the recursion depth " + std::to_string(vm.frames.size()) + ": the limit is too low");
         // the host's limit is a sandbox guarantee: programs may lower it, never raise it above the host's value
         vm.limits.maxDepth = (int)std::min<int64_t>(n, vm.hostMaxDepth);
         return Value::nil();

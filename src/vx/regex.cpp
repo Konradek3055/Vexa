@@ -464,7 +464,7 @@ void VM::installRegexNatives() {
     // __re_exec(pattern, flags, string, pos, endpos, mode) → [start0, end0, start1, end1, …] or None
     // mode: 0 = match at pos, 1 = search from pos, 2 = fullmatch
     defineNative("__re_exec", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc != 6) vm.fail("TypeError", "__re_exec: 6 arguments");
+        if (argc != 6 || !a[0].isObj() || a[0].o->type != OT::Str) vm.fail("TypeError", "__re_exec: 6 arguments");
         auto prog = getProgram(vm, ((ObjStr*)a[0].o)->s, (int)vm.intArg(a[1], "re"));
         if (!a[2].isObj() || a[2].o->type != OT::Str) vm.fail("TypeError", "re: expected a string");
         auto s = uni::decode(((ObjStr*)a[2].o)->s);
@@ -490,6 +490,7 @@ void VM::installRegexNatives() {
     });
     // __re_info(pattern, flags) → (groups, {name: index})
     defineNative("__re_info", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc < 2 || !a[0].isObj() || a[0].o->type != OT::Str) vm.fail("TypeError", "first argument must be string or compiled pattern");
         auto prog = getProgram(vm, ((ObjStr*)a[0].o)->s, (int)vm.intArg(a[1], "re"));
         ObjDict* names = vm.dict();
         vm.roots.push_back(Value::obj(names));

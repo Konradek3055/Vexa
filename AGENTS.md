@@ -1,0 +1,55 @@
+# Map of the repository for AI agents
+
+Read this first, then open only the files you need. Project language: **English** (code, messages, docs).
+
+## What is where
+
+| Path | What it holds | Look here for |
+|---|---|---|
+| `src/vx/` | The VX language: lexer, parser, compiler, bytecode VM, native modules (C++20, no dependencies) | anything about the language |
+| `src/vx/lib/*.vx` | Standard library written in VX; file name = module name (`os.path.vx`) | a library function: **start here** |
+| `src/engine/`, `src/render/`, `src/audio/`, `src/app/` | VX Engine: scene and script API, renderer (OpenGL / GLES), sound, project files and visual scripts | games, 2D/3D, assets |
+| `src/core/` | JSON, PNG, math shared by the engine | |
+| `platform/` | Windowed programs per platform (PC editor) | windows, input, editor UI |
+| `tools/vx_cli.cpp` | The `vx` command: profiles and switches, `-c`, `-m`, `--check`, `pm` | command line |
+| `tools/headless.cpp` | Runs a game without a window (CI screenshots) | |
+| `tools/embed_lib.py` | Packs `src/vx/lib` into `src/vx/lib_embedded.cpp` | |
+| `tests/vx_tests.cpp` | Unit tests: `expect(name, source, output)`, `expectError(…)` | behaviour of VX itself, limits, sandbox |
+| `tests/compat/*.vx` | Programs that must print the same in VX and CPython (`tests/compat.py`) | Python compatibility |
+| `tests/security.py` | Attempts to break out of the sandbox or crash the VM | security |
+| `assets/vx/` | Example games; `language/` = CLI examples; `szablony/` = studio templates (VirtualExchange loads them **by name**, do not rename) | |
+| `docs/ROADMAP.md` | What is done and what is next · `VX_AND_PYTHON.md` differences from Python · `VXENGINE.md` engine manual · `HANDOFF.md` history and decisions | |
+
+## Inside `src/vx/`
+
+| File | Contents |
+|---|---|
+| `vx.h` | Every type (`Value`, `Obj…`), the class `VM`, `Limits`, `Policy` (profiles) |
+| `ast.h`, `parse_vx.cpp` | Syntax tree · lexer and parser |
+| `ops.h`, `compiler.cpp` | Bytecode · syntax tree → bytecode |
+| `vm.cpp` | Interpreter loop (`run`), attributes, operators, calls, garbage collector |
+| `types.cpp` | Classes, inheritance from built-in types, slices, dict views |
+| `builtins.cpp` | `print`, `len`, … and the methods of `str`, `list`, `dict`, … |
+| `text.cpp`, `codecs.cpp`, `regex.cpp`, `bigint.cpp`, `hashing.cpp`, `structs.cpp` | Unicode text, encodings, `re` engine, big integers, hashes, binary records |
+| `imports.cpp`, `modules_vx.cpp`, `stdlib.cpp` | `import`, tracebacks · library modules · JSON and host set-up |
+| `native_sys/net/thread/zlib/sqlite.cpp`, `native.h` | Files, processes, time, sockets, threads, deflate, SQLite. **Every call checks `Policy`** |
+| `lib_embedded.cpp` | GENERATED: never read or edit it |
+
+## Rules
+
+1. **Never weaken the sandbox.** Games and AI-written code run in the profile `sandbox`: no files, network, processes or environment. Rights come only from the host or the command line, never from a program. Limits (instructions, memory, recursion) cannot be caught.
+2. After changing `src/vx/lib/`: `python3 tools/embed_lib.py`, and commit the generated file.
+3. A module that needs more than the sandbox starts with `# profile: standard` or `# profile: trusted`.
+4. New behaviour gets a test; behaviour that Python also has goes to `tests/compat/`.
+5. C++20 for GCC, Clang (NDK) and MSVC; string literals under 16 KB; no new dependencies.
+6. Work on the branch `beta`; `main` belongs to the owner.
+
+## Build and test
+
+```bash
+g++ -std=c++20 -O2 src/vx/*.cpp tools/vx_cli.cpp -o vx -ldl -lpthread
+g++ -std=c++20 -O2 src/vx/*.cpp tests/vx_tests.cpp -o vx_tests -ldl -lpthread && ./vx_tests
+python3 tests/compat.py ./vx            # or one program: tests/compat.py ./vx errors
+python3 tests/security.py ./vx
+```
+The engine and the editor: `CMakeLists.txt`, `build_pc.sh`, `build_pc.bat`.

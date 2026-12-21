@@ -171,7 +171,7 @@ std::string fmtNum(double d) {
 // ====================================================================== VM
 
 VM::VM() {
-    stack.resize(STACK_MAX);
+    stack.resize(STACK_MAX + 8);
     frames.reserve(1100);      // no reallocation: pointers to frames stay valid
     handlers.reserve(256);
     globals = new ObjDict();
@@ -1216,6 +1216,30 @@ Value VM::instDict(ObjInst* in) {
     return Value::obj(in->fields.dict);
 }
 
+/** obj.__dict__ = {…}: the instance uses that very dict (several instances may share one). */
+void VM::setInstDict(ObjInst* in, Value v) {
+    if (!v.isObj() || v.o->type != OT::Dict || ((ObjDict*)v.o)->isSet) fail("TypeError", std::string("__dict__ must be set to a dictionary, not a '") + typeName(v) + "'");
+    if (in->cls->slotted) fail("AttributeError", "'" + in->cls->name->s + "' object has no attribute '__dict__'");
+    auto* d = (ObjDict*)v.o;
+    if (d == in->fields.dict) return;
+    if (d->isModule || d->frozen || d->sub) { auto* c = dict(); c->copyFrom(d); c->isModule = c->frozen = false; d = c; }
+    bool plain = true;
+    for (size_t i = 0; i < d->size(); i++) {
+        const Value k = d->keys()[i];
+        if (!k.isObj() || k.o->type != OT::Str) fail("TypeError", "attribute names must be strings");
+        plain &= ((ObjStr*)k.o)->interned;
+    }
+    if (!plain) {
+        std::vector<std::pair<Value, Value>> all;
+        for (size_t i = 0; i < d->size(); i++) all.push_back({Value::obj(intern((ObjStr*)d->keys()[i].o)), d->vals()[i]});
+        d->clear();
+        for (auto& [k, x] : all) d->set(k, x);
+    }
+    if (in->fields.dict && in->fields.dict->owner == in) in->fields.dict->owner = nullptr;
+    if (!d->owner) d->owner = in;
+    in->fields.adopt(d);
+}
+
 Value VM::getAttrRaw(Value obj, ObjStr* name) {
     if (obj.isObj() && obj.o->sub == 1) {            // instance of class X(dict)
         auto* si = subInfo(obj.o);
@@ -1581,6 +1605,14 @@ void VM::setAttrRaw(Value obj, ObjStr* name, Value v) {
                     if (Value* st = ((ObjInst*)m->o)->cls->lookup(str("__set__"))) { Value args[3] = {*m, obj, v}; callValue(*st, 3, args); return; }
                 }
             }
+            if (name->s[0] == '_' && name->s == "__dict__") return setInstDict(in, v);
+            if (name->s[0] == '_' && name->s == "__class__") {
+                auto* c = v.isObj() && v.o->type == OT::Class ? (ObjClass*)v.o : nullptr;
+                if (!c || c->nat || c->slotted || in->cls->slotted || (c->flags & ObjClass::F_EXC) != (in->cls->flags & ObjClass::F_EXC)) fail("TypeError", "__class__ assignment only supported for mutable types or ModuleType subclasses");
+                in->cls = c;
+                in->sub = c->flags & ObjClass::F_GETATTR ? 2 : 0;
+                return;
+            }
             if (in->cls->slotted && !in->cls->slotAllowed(name)) fail("AttributeError", "'" + in->cls->name->s + "' object has no attribute '" + name->s + "'");
             in->fields[name] = v;
             if (in->fields.n > in->cls->fieldHint && in->fields.n <= 64) in->cls->fieldHint = in->fields.n;
@@ -1604,6 +1636,7 @@ void VM::setAttrRaw(Value obj, ObjStr* name, Value v) {
                 stdoutObj = orig && orig->isObj() && v.isObj() && orig->o == v.o ? Value::nil() : v;
             }
             if (((ObjDict*)obj.o)->frozen || ((ObjDict*)obj.o)->isSet) fail("AttributeError", std::string("'") + typeName(obj) + "' object has no attribute '" + name->s + "'");
+            if (((ObjDict*)obj.o)->isModule && obj.o != globals && !((ObjDict*)obj.o)->find(Value::obj(name)) && globals->find(Value::obj(name))) shadowed((ObjDict*)obj.o);
             ((ObjDict*)obj.o)->set(Value::obj(name), v);
             return;
         }
@@ -1615,6 +1648,7 @@ void VM::setAttrRaw(Value obj, ObjStr* name, Value v) {
         }
         if (obj.o->type == OT::Class) {
             auto* c = (ObjClass*)obj.o;
+            if (name->s == "__qualname__") { if (!v.isObj() || v.o->type != OT::Str) fail("TypeError", "can only assign string to " + c->name->s + ".__qualname__, not '" + typeName(v) + "'"); c->qual = (ObjStr*)v.o; return; }
             if (name->s == "__name__" || name->s == "__module__") { if (v.isObj() && v.o->type == OT::Str) (name->s == "__name__" ? c->name : c->module) = (ObjStr*)v.o; return; }
             storeMember(*this, c, name, v);
             return;
@@ -2221,7 +2255,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
         case OT::Native: {
             auto* nf = (ObjNative*)fn.o;
             Value r;
-            { NativeScope ns(*this); r = nf->fn(*this, argc, &stack[callee + 1], kw); }
+            { NativeScope ns(*this); ArgScope as(*this); r = nf->fn(*this, argc, &stack[callee + 1], kw); }
             sp = callee;
             push(r);
             return;
@@ -2233,7 +2267,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
             if (m.isObj() && m.o->type == OT::Closure) { enterClosure((ObjClosure*)m.o, callee, callee, argc + 1, kw, false); return; }
             if (m.isObj() && m.o->type == OT::Native) {
                 Value r;
-                { NativeScope ns(*this); r = ((ObjNative*)m.o)->fn(*this, argc + 1, &stack[callee], kw); }
+                { NativeScope ns(*this); ArgScope as(*this); r = ((ObjNative*)m.o)->fn(*this, argc + 1, &stack[callee], kw); }
                 sp = callee; push(r); return;
             }
             // staticmethod(classmethod), partial … as a method: call it with self in front
@@ -2267,7 +2301,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
             Value* init = c->initM;
             if (init && init->isObj() && init->o->type == OT::Closure) { enterClosure((ObjClosure*)init->o, callee, callee, argc + 1, kw, true); return; }
             if (init && init->isObj() && init->o->type == OT::Native) {
-                { NativeScope ns(*this); ((ObjNative*)init->o)->fn(*this, argc + 1, &stack[callee], kw); }
+                { NativeScope ns(*this); ArgScope as(*this); ((ObjNative*)init->o)->fn(*this, argc + 1, &stack[callee], kw); }
                 sp = callee; push(Value::obj(in)); return;
             }
             if (argc > 0 || (kw && !kw->empty())) fail("TypeError", c->name->s + "() takes no arguments (no __init__)");
@@ -2311,6 +2345,7 @@ Value VM::instantiate(ObjClass* c, int argc, Value* args, const KwArgs* kw) {
 }
 
 Value VM::callValue(Value fn, int argc, Value* args, const KwArgs* kw) {
+    checkStack();
     // args may point into the stack: copy them before writing
     Value few[8];
     std::vector<Value> many;
@@ -2330,6 +2365,7 @@ Value VM::callValue(Value fn, int argc, Value* args, const KwArgs* kw) {
 
 Value VM::call(Value fn, const std::vector<Value>& args) {
     bool top = frames.empty();
+    if (top) stackBase = stackNow();
     const size_t nroots = roots.size();
     if (top) { instructionsLeft = limits.instructionsPerRun; handlers.clear(); }
     try {
@@ -2341,6 +2377,26 @@ Value VM::call(Value fn, const std::vector<Value>& args) {
         if (top) { closeUpvals(0); frames.clear(); handlers.clear(); sp = 0; }
         throw;
     }
+}
+
+/** Runs a program in a module of its own, `__main__`: its names do not show up in the modules it imports (the CLI; engine scripts share the root globals). */
+void VM::runMain(const std::string& source, const std::string& name) {
+    ObjDict* mod = module("__main__");
+    if (!mod->find(strv("__name__"))) {
+        mod->set(strv("__name__"), strv("__main__"));
+        for (const char* n : {"__doc__", "__package__", "__spec__"}) mod->set(strv(n), Value::nil());
+        if (Value* f = globals->find(strv("__file__"))) mod->set(strv("__file__"), *f);
+        globals->set(strv("__name__"), strv("builtins"));
+    }
+    ObjDict* saved = compilingGlobals;
+    compilingGlobals = mod;
+    try { run(source, name); } catch (...) { compilingGlobals = saved; throw; }
+    compilingGlobals = saved;
+}
+
+/** `mod` got a name that the root globals have too: cached lookups that found the old one are forgotten. */
+void VM::shadowed(ObjDict* mod) {
+    for (Obj* o = objects; o; o = o->next) if (o->type == OT::Func && ((ObjFunc*)o)->globals == mod) std::fill(((ObjFunc*)o)->gcache.begin(), ((ObjFunc*)o)->gcache.end(), 0u);
 }
 
 void VM::run(const std::string& source, const std::string& name) {
@@ -2556,6 +2612,7 @@ bool VM::agenStep(ObjLazy* z, Value& out, Value send, const Value* thr) {
 }
 
 void VM::execute(size_t stopDepth) {
+    checkStack();
     CallFrame* f = &frames.back();
     const uint32_t* ip = f->ip;
     Value* slots = &stack[f->base];
@@ -2618,6 +2675,7 @@ void VM::execute(size_t stopDepth) {
                         uint32_t c = gc_[arg];
                         const Value& key = (*consts)[arg];
                         if (c && !(c & 0x80000000u) && c <= G->rawSize() && G->rawKey(c - 1).o == key.o) [[likely]] { G->rawVal(c - 1) = pop(); break; }
+                        if (G != globals && G->slot(key) == SIZE_MAX && globals->slot(key) != SIZE_MAX) shadowed(G);
                         G->set(key, pop());
                         size_t i = G->slot(key);
                         if (i != SIZE_MAX) gc_[arg] = (uint32_t)(i + 1);
@@ -2658,6 +2716,7 @@ void VM::execute(size_t stopDepth) {
                                 for (uint32_t i = 0; i < ic.slot; i++) dup |= in->fields.items[i].first == name;
                                 if (!dup) { new (&in->fields.items[in->fields.n++]) FieldMap::Entry(name, v); break; }
                             }
+                            if (name->s[0] == '_' && (name->s == "__dict__" || name->s == "__class__")) { SAVE(); setAttr(o, name, v); break; }
                             in->fields[name] = v;
                             if (!in->fields.dict) {
                                 ic.slot = (uint32_t)in->fields.index(name);
@@ -3025,7 +3084,7 @@ void VM::execute(size_t stopDepth) {
                                     else if (m->isObj() && m->o->type == OT::Closure) { enterClosure((ObjClosure*)m->o, recvIdx, recvIdx, argc + 1, nullptr, false); }
                                     else if (m->isObj() && m->o->type == OT::Native) {
                                         Value r;
-                                        { NativeScope ns(*this); r = ((ObjNative*)m->o)->fn(*this, argc + 1, &stack[recvIdx], nullptr); }
+                                        { NativeScope ns(*this); ArgScope as(*this); r = ((ObjNative*)m->o)->fn(*this, argc + 1, &stack[recvIdx], nullptr); }
                                         sp = recvIdx; push(r);
                                     } else { stack[recvIdx] = *m; callAt(recvIdx, argc, nullptr, false); }
                                     handled = true;
@@ -3048,7 +3107,7 @@ void VM::execute(size_t stopDepth) {
                         if (!handled) {
                             bool found = false;
                             Value r;
-                            { NativeScope ns(*this); r = invokeBuiltinMethod(recv, name, argc, &stack[recvIdx + 1], nullptr, found); }
+                            { NativeScope ns(*this); ArgScope as(*this); r = invokeBuiltinMethod(recv, name, argc, &stack[recvIdx + 1], nullptr, found); }
                             if (!found) { stack[recvIdx] = getAttr(recv, name); callAt(recvIdx, argc, nullptr, false); }      // special methods, or AttributeError
                             else { sp = recvIdx; push(r); }
                         }

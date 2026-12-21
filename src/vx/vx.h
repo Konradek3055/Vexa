@@ -7,6 +7,9 @@
 // Limits: instructions per entry into the VM, call depth, size of lists and strings, memory of objects.
 #pragma once
 
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 #include <cstdint>
 #include <atomic>
 #include <cstddef>
@@ -513,6 +516,8 @@ public:
     }
     iterator find(ObjStr* k) { return {this, index(k)}; }
     size_t count(ObjStr* k) { return index(k) != size() ? 1 : 0; }
+    /** The attributes are from now on those of `d` (obj.__dict__ = d). */
+    void adopt(ObjDict* d) { n = 0; std::free(table); table = nullptr; tcap = 0; dict = d; }
     void reserve(size_t c) { if (c > cap && !dict) grow((uint32_t)c); }
     bool erase(ObjStr* k) {
         if (dict) return dict->erase(Value::obj((Obj*)k));
@@ -636,6 +641,11 @@ struct Limits {
     size_t maxObjects = 2'000'000;
     size_t maxPoolBytes = 256u << 20;         // memory of the object pool (released with the VM)
     size_t maxStringBytes = 512u << 20;       // all live text together (strings live outside the pool)
+#if defined(__SANITIZE_ADDRESS__)
+    size_t nativeStack = 6u << 20;
+#else
+    size_t nativeStack = 512u << 10;          // C++ stack for built-ins and VX code calling each other (threads often have only 1 MB)
+#endif
 };
 
 /** What a program may do outside the VM. The host sets it before running a program; no VX code can change it.
@@ -710,6 +720,8 @@ struct VM {
     ObjStr* binopNames[13] = {};
 
     /** Compiles and runs module code (functions, classes, globals). */
+    void runMain(const std::string& source, const std::string& name);
+    void shadowed(ObjDict* mod);
     void run(const std::string& source, const std::string& name = "main");
     /** Compiles without running: returns the syntax error or an empty string. */
     static std::string check(const std::string& source);
@@ -772,6 +784,7 @@ struct VM {
         ObjClass* pendingClass = nullptr;
         ObjDict* compilingGlobals = nullptr;
         int nativeDepth = 0, dataDepth = 0;
+        const char* stackBase = nullptr;
         bool bareRaise = false, safe = false;       // safe: suspended where every object it uses is on its stack
     };
     void swapContext(Context& c);
@@ -851,6 +864,7 @@ struct VM {
     void delIndex(Value o, Value i);
     void setSlice(Value o, Value lo, Value hi, Value st, Value v);
     Value instDict(ObjInst* in);
+    void setInstDict(ObjInst* in, Value v);
     void noteTrace(VxError& e, size_t from);
     std::string traceText(const VxError& e);        // "Traceback (most recent call last): …" for an unhandled error
     bool viewMethod(ObjView* v, const std::string& m, int argc, Value* a, Value& out);
@@ -956,6 +970,25 @@ struct VM {
     std::vector<Value> weakDead;            // references whose target died and whose callback has not run yet
     void runWeakCallbacks();
     int nativeDepth = 0;     // the GC runs only outside built-ins (their temporaries are not on the stack)
+    /** Around a call of a native function: four empty slots after its arguments, so a missing argument reads as None, never as an old value. */
+    static const char* stackNow() {
+#ifdef _MSC_VER
+        return (const char*)_AddressOfReturnAddress();
+#else
+        return (const char*)__builtin_frame_address(0);
+#endif
+    }
+    const char* stackBase = nullptr;        // about where the C++ stack was when the host called the VM
+    void checkStack(size_t need = 0) {
+        const char* p = stackNow();
+        const size_t used = p < stackBase ? (size_t)(stackBase - p) : (size_t)(p - stackBase);
+        if (stackBase && used + need > limits.nativeStack) error("Maximum recursion depth exceeded (built-in functions calling each other)");
+    }
+    struct ArgScope {
+        VM& vm;
+        explicit ArgScope(VM& v) : vm(v) { for (int i = 0; i < 4; i++) vm.stack[vm.sp + i] = Value::nil(); vm.sp += 4; }
+        ~ArgScope() { vm.sp -= 4; }
+    };
     struct NativeScope { VM& vm; explicit NativeScope(VM& v) : vm(v) { vm.nativeDepth++; } ~NativeScope() { vm.nativeDepth--; } };
     void safePoint() { if (gcPending && nativeDepth == 0 && (contexts.empty() || !gcBlocked())) gc(); }
     ObjStr* s_init; ObjStr* s_str; ObjStr* s_len; ObjStr* s_empty = nullptr;

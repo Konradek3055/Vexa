@@ -240,8 +240,8 @@ static int repl(const Options& o) {
             // a bare expression → print its value
             std::string probe = "__repl_value = (" + code + ")\n";
             if (code.find('\n') == std::string::npos && VM::check(probe).empty()) {
-                vm.run(probe + "if __repl_value is not None: print(repr(__repl_value))", "console");
-            } else vm.run(code, "console");
+                vm.runMain(probe + "if __repl_value is not None: print(repr(__repl_value))", "console");
+            } else vm.runMain(code, "console");
         } catch (VxError& e) {
             if (vm.errorIs(e, "SystemExit") || (e.payload.isObj() && std::string(vm.typeName(e.payload)) == "SystemExit")) return finish(vm, e, "console");
             printf("%s", vm.lastTrace.empty() ? (e.full() + "\n").c_str() : vm.lastTrace.c_str());
@@ -337,7 +337,7 @@ int main(int argc, char** argv) {
         setupImports(*vm, base);
         if (path[0] != '<') vm->setGlobal("__file__", vm->strv(path));
         try {
-            vm->run(src, path);
+            vm->runMain(src, path);
             vm->closeFiles();
             code = finish(*vm);
         } catch (VxError& e) { code = finish(*vm, e, path); }

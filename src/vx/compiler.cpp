@@ -1261,6 +1261,7 @@ private:
 }  // namespace
 
 ObjFunc* compile(VM& vm, const std::string& src, const std::string& name) {
+    vm.checkStack(vm.limits.nativeStack / 4);       // the parser and the compiler recurse too
     if (vm.keepSources) vm.sources[name] = src;
     Block b = parseVx(src);
     Compiler c(vm);

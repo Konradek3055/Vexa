@@ -1125,16 +1125,16 @@ private:
 
     EP orE() {
         EP a = andE();
-        while (at("or")) { int l = next().line; auto e = std::make_unique<Expr>(EK::Or, l); e->a = std::move(a); e->b = andE(); a = std::move(e); }
+        while (at("or")) { int l = next().line; auto e = std::make_unique<Expr>(EK::Or, l); e->a = std::move(a); e->b = andE(); grow(e); a = std::move(e); }
         return a;
     }
     EP andE() {
         EP a = notE();
-        while (at("and")) { int l = next().line; auto e = std::make_unique<Expr>(EK::And, l); e->a = std::move(a); e->b = notE(); a = std::move(e); }
+        while (at("and")) { int l = next().line; auto e = std::make_unique<Expr>(EK::And, l); e->a = std::move(a); e->b = notE(); grow(e); a = std::move(e); }
         return a;
     }
     EP notE() {
-        if (at("not")) { int l = next().line; auto e = std::make_unique<Expr>(EK::Unary, l); e->s = "not"; e->a = notE(); return e; }
+        if (at("not")) { Nest guard(*this, peek().line); int l = next().line; auto e = std::make_unique<Expr>(EK::Unary, l); e->s = "not"; e->a = notE(); return e; }
         return compare();
     }
 
@@ -1165,8 +1165,21 @@ private:
     EP bin(const char* op, EP a, EP b, int l) {
         auto e = std::make_unique<Expr>(EK::Bin, l);
         e->s = op; e->a = std::move(a); e->b = std::move(b);
+        grow(e);
         return e;
     }
+    static int depthOf(Expr* e) {
+        if (!e) return 0;
+        if (e->depth) return e->depth;
+        int d = 0;
+        for (Expr* x : {e->a.get(), e->b.get(), e->c.get(), e->starArgs.get(), e->starKw.get()}) d = std::max(d, depthOf(x));
+        for (auto* v : {&e->items, &e->items2, &e->specs}) for (auto& x : *v) d = std::max(d, depthOf(x.get()));
+        for (auto& f : e->fors) { d = std::max({d, depthOf(f.src.get()), depthOf(f.target.get())}); for (auto& x : f.ifs) d = std::max(d, depthOf(x.get())); }
+        for (auto& q : e->params) d = std::max(d, depthOf(q.def.get()));
+        return e->depth = d + 1;
+    }
+    /** Called for every step of a chain that is parsed in a loop. */
+    static void grow(EP& e) { if (depthOf(e.get()) > 1000) throw VxError("Expression too long (more than 1000 operators or calls in a chain)", e->line); }
 
     EP bitOr() {
         EP a = bitXor();
@@ -1279,7 +1292,7 @@ private:
                     first = std::move(tu);
                 }
                 expect("]");
-                if (first->k == EK::Slice && !first->a) { first->a = std::move(e); first->line = t.line; e = std::move(first); continue; }
+                if (first->k == EK::Slice && !first->a) { first->a = std::move(e); first->line = t.line; e = std::move(first); grow(e); continue; }
                 auto ix = std::make_unique<Expr>(EK::Index, t.line);
                 ix->a = std::move(e); ix->b = std::move(first);
                 e = std::move(ix);
@@ -1290,6 +1303,7 @@ private:
                 at->s = name();
                 e = std::move(at);
             } else break;
+            grow(e);
         }
         return e;
     }

@@ -478,6 +478,7 @@ template <size_t N>
             return true;
         }
         if (m == "close") {
+            if (g->running) fail("ValueError", "generator already executing");
             if (g->done) { result = Value::nil(); return true; }
             if (g->ip == 0) { g->done = true; g->saved.clear(); { result = Value::nil(); return true; } }
             Value exc = makeError("GeneratorExit", "");
@@ -600,10 +601,11 @@ template <size_t N>
     NativeScope ns(*this);
     std::vector<Value> args;
     for (int i = 0; i < argc; i++) args.push_back(i == 0 && a[0].isNum() && (m.find("find") != std::string::npos || m.find("index") != std::string::npos || m == "count") ? toText(data(0)) : conv(a[i]));
+    args.resize(args.size() + 4);               // missing arguments read as None
     KwArgs k2;
     if (kw) for (auto& [k, v] : *kw) k2.push_back({k, conv(v)});
     bool f;
-    Value r = invokeBuiltinMethod(toText(d), str(m), (int)args.size(), args.data(), kw ? &k2 : nullptr, f);
+    Value r = invokeBuiltinMethod(toText(d), str(m), argc, args.data(), kw ? &k2 : nullptr, f);
     auto back = [&](Value v) {
         if (!v.isObj() || v.o->type != OT::Str) return v;
         std::string t;
@@ -1478,7 +1480,7 @@ void VM::builtins() {
     def("dir", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "dir", argc, 1, 1);
         std::set<std::string> names;
-        if (vm.opClass(a[0])) if (Value* dm = vm.opClass(a[0])->lookup(vm.str("__dir__")); dm && a[0].o->type != OT::Class) {
+        if (vm.opClass(a[0])) if (Value* dm = vm.opClass(a[0])->lookup(vm.str("__dir__")); dm && a[0].o->type != OT::Class && !(vm.objectClass && vm.objectClass->lookup(vm.str("__dir__")) && dm->isObj() && dm->o == vm.objectClass->lookup(vm.str("__dir__"))->o)) {
             Value r = vm.callValue(vm.bindMember(a[0], *dm, vm.opClass(a[0])), 0, nullptr);
             return vm.callValue(vm.global("sorted"), 1, &r);
         }
@@ -1824,6 +1826,7 @@ void VM::builtins() {
         }
     });
     def("__code_of", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (!is(a[0], OT::Closure)) vm.fail("TypeError", "not a function");
         auto* f = ((ObjClosure*)a[0].o)->fn;
         ObjDict* d = vm.dict();
         d->isModule = true;                     // code.co_name reads like an attribute
@@ -1917,7 +1920,7 @@ void VM::builtins() {
     def("__super_fail", [](VM& vm, int, Value*, const KwArgs*) -> Value { vm.fail("RuntimeError", "super(): no arguments"); });
     def("__super_attr", [](VM& vm, int, Value* a, const KwArgs*) {
         if (!is(a[1], OT::Class)) vm.fail("TypeError", "super() argument 1 must be a type, not " + std::string(vm.typeName(a[1])));
-        return vm.superAttr(a[0], (ObjClass*)a[1].o, vm.intern((ObjStr*)a[2].o));
+        return vm.superAttr(a[0], (ObjClass*)a[1].o, vm.intern(asStr(vm, a[2], "super")));
     });
     def("__weak_get", [](VM&, int, Value* a, const KwArgs*) { return is(a[0], OT::Weak) && ((ObjWeak*)a[0].o)->target ? Value::obj(((ObjWeak*)a[0].o)->target) : Value::nil(); });
     def("__gc_collect", [](VM& vm, int, Value*, const KwArgs*) {
@@ -1945,7 +1948,8 @@ void VM::builtins() {
     // [(file, line, function), …] of a handled error, outermost first
     def("__exc_trace", [](VM& vm, int, Value* a, const KwArgs*) {
         ObjList* out = vm.list();
-        auto* l = is(a[0], OT::Inst) ? (ObjList*)((ObjInst*)a[0].o)->aux : nullptr;
+        auto* aux = is(a[0], OT::Inst) ? (Obj*)((ObjInst*)a[0].o)->aux : nullptr;
+        auto* l = aux && aux->type == OT::List ? (ObjList*)aux : nullptr;
         if (l) for (size_t i = l->v.size(); i >= 2; i -= 2) {
             if (!is(l->v[i - 2], OT::Func)) continue;
             auto* f = (ObjFunc*)l->v[i - 2].o;
@@ -1969,6 +1973,7 @@ void VM::builtins() {
         return vm.text(s->second.substr(p, s->second.find('\n', p) - p));
     });
     def("__match_rest", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (!is(a[0], OT::Dict)) vm.fail("TypeError", "match: not a mapping");
         ObjDict* d = vm.dict();
         auto* s = (ObjDict*)a[0].o;
         d->copyFrom(s);
@@ -1991,7 +1996,7 @@ void VM::builtins() {
         if (!a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "match: class pattern needs a class");
         Value* ma = ((ObjClass*)a[0].o)->lookup(vm.str("__match_args__"));
         int64_t i = vm.intArg(a[1], "match");
-        if (!ma || !ma->isObj() || ma->o->type != OT::List || i >= (int64_t)((ObjList*)ma->o)->v.size())
+        if (!ma || !ma->isObj() || ma->o->type != OT::List || i < 0 || i >= (int64_t)((ObjList*)ma->o)->v.size())
             vm.fail("TypeError", ((ObjClass*)a[0].o)->name->s + "() accepts " + std::to_string(ma && ma->isObj() && ma->o->type == OT::List ? ((ObjList*)ma->o)->v.size() : 0) + " positional sub-patterns (set __match_args__)");
         return ((ObjList*)ma->o)->v[(size_t)i];
     });

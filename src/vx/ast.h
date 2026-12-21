@@ -27,6 +27,7 @@ struct CompFor { EP target, src; std::vector<EP> ifs; bool async = false; };
 struct Expr {
     EK k;
     int line;
+    int depth = 0;                  // height of the tree, kept for chains (a + b + c, a.b.c): the compiler and the destructor recurse
     double num = 0;
     bool isFloat = false;
     std::string s;                  // string, name, operator, attribute name

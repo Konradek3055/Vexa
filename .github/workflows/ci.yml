@@ -21,10 +21,13 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -Wall -Wno-unused-parameter src/vx/*.cpp tests/vx_tests.cpp -o vx_tests
           ./vx_tests
+          python3 tools/embed_lib.py --check
       - name: ASan + UBSan
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter src/vx/*.cpp tests/vx_tests.cpp -o vx_asan
           ./vx_asan
+          g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx_san
+          python3 tests/security.py ./vx_san --fuzz 150 --seed $GITHUB_RUN_NUMBER
       - name: vx CLI examples
         run: |
           g++ -std=c++20 -O2 -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx
