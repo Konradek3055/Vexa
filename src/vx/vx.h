@@ -895,13 +895,14 @@ struct VM {
     void computeMro(ObjClass* c);
     /** json module (pure; every profile). Called by the VM constructor. */
     void installJson();
-    void installHashlib();
+    void installHashNatives();
     bool installVxModule(const std::string& name);
     void runModule(const std::string& name, const std::string& src);
     void installRegexNatives();
     std::unordered_map<std::string, std::shared_ptr<void>> reCache;     // compiled regular expressions
     /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */
     void installStandard(const std::vector<std::string>& args);
+    void installConsole(const std::vector<std::string>& args);
     void closeFiles();
     /** Runs a generator to its next yield. false = finished (StopIteration). */
     std::string lastTrace;                          // Python-style traceback of the last error that reached the host

@@ -332,12 +332,17 @@ void VM::installJson() {
 /** Real clocks, open(), files, network…: whatever `policy` allows. For the `vx` program and other trusted hosts – never for games. */
 void VM::installStandard(const std::vector<std::string>& args) {
     if (policy.profile == Policy::Sandbox) policy = Policy::make(Policy::Standard);
+    installConsole(args);
+    // open(): the file classes are loaded on the first call
+    defineNative("open", [](VM& vm, int argc, Value* a, const KwArgs* kw) { return vm.callValue(vm.getAttr(vm.importModule(vm.str("_files")), vm.str("open")), argc, a, kw); });
+}
+
+/** Arguments and real clocks: harmless in every profile. */
+void VM::installConsole(const std::vector<std::string>& args) {
     ObjList* l = list();
     for (auto& s : args) l->v.push_back(strv(s));
     setGlobal("args", Value::obj(l));
     installTime(*this);
-    // open(): the file classes are loaded on the first call
-    defineNative("open", [](VM& vm, int argc, Value* a, const KwArgs* kw) { return vm.callValue(vm.getAttr(vm.importModule(vm.str("_files")), vm.str("open")), argc, a, kw); });
 }
 
 /** Closes files and runs what the program registered with atexit. The `vx` program calls it at the end, also after an error. */

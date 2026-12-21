@@ -1517,6 +1517,10 @@ void VM::setAttrRaw(Value obj, ObjStr* name, Value v) {
             return;
         }
         if (obj.o->type == OT::Dict) {
+            if (((ObjDict*)obj.o)->isModule && name->s == "stdout") if (Value* sys = modules->find(strv("sys")); sys && sys->isObj() && sys->o == obj.o) {      // print() follows sys.stdout
+                Value* orig = ((ObjDict*)obj.o)->find(strv("__stdout__"));
+                stdoutObj = orig && orig->isObj() && v.isObj() && orig->o == v.o ? Value::nil() : v;
+            }
             if (((ObjDict*)obj.o)->frozen || ((ObjDict*)obj.o)->isSet) fail("AttributeError", std::string("'") + typeName(obj) + "' object has no attribute '" + name->s + "'");
             ((ObjDict*)obj.o)->set(Value::obj(name), v);
             return;
@@ -3322,7 +3326,7 @@ void VM::execute(size_t stopDepth) {
                         break;
                     }
                     case OP_EXC_MATCH: {
-                        Value type = pop(), exc = peek();
+                        Value type = pop(), exc = pop();
                         auto isA = [&](Value t) {
                             if (!t.isObj() || t.o->type != OT::Class) { SAVE(); fail("TypeError", "except: expected an exception class"); }
                             if (!exc.isObj() || exc.o->type != OT::Inst) return false;

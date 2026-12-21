@@ -170,7 +170,7 @@ static void configure(VM& vm, const std::vector<std::string>& args, const Option
         return vm.text(line);
     });
     for (const char* n : {"exit", "quit"}) vm.defineNative(n, [](VM& vm, int argc, Value* a, const KwArgs*) -> Value { vm.throwValue(vm.callValue(vm.global("SystemExit"), argc ? 1 : 0, a)); });
-    vm.installStandard(args);
+    if (vm.policy.profile == Policy::Sandbox) vm.installConsole(args); else vm.installStandard(args);
 }
 
 static int finish(VM& vm) {

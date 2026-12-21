@@ -7,12 +7,14 @@ class Ctx:
     async def __aenter__(self): print("enter"); return 5
     async def __aexit__(self, t, v, tb): print("exit", t and t.__name__); return t is KeyError
 async def agen(n):
+    for i in range(n):
+        await asyncio.sleep(0)
+        yield i
+async def closes():
     try:
-        for i in range(n):
-            await asyncio.sleep(0)
-            yield i
-    finally:
-        print("agen closed")
+        yield 1
+        yield 2
+    finally: print("agen closed")
 async def fails(): raise ValueError("bad")
 async def main():
     print(await add(1, 2), await asyncio.gather(add(1, 1), add(2, 2), add(3, 3)))
@@ -24,6 +26,8 @@ async def main():
     print(out, [x * 2 async for x in agen(3) if x], {x: await add(x, 1) async for x in agen(2)})
     async for i in agen(5):
         if i == 1: break
+    async with contextlib.aclosing(closes()) as g:
+        async for i in g: break
     r = await asyncio.gather(fails(), add(1, 1), return_exceptions=True)
     print(r)
     t = asyncio.create_task(add(5, 5))
