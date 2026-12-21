@@ -645,6 +645,7 @@ bool VM::isInstance(Value v, Value k) {
         auto& n = ((ObjNative*)k.o)->name;
         if (n == "type") return v.isObj() && (v.o->type == OT::Class || (v.o->type == OT::Native && ((ObjNative*)v.o)->isType));
         if (n == "int" && v.isBool()) return true;          // bool is a subclass of int
+        if (v.isObj() && v.o->type == OT::Inst) { Value* s = ((ObjInst*)v.o)->cls->lookup(str("__stands_for__")); return s && equal(*s, strv(n)); }       // class X(property)
         if (v.isObj() && v.o->sub == 1) return ((ObjNative*)k.o)->name == subInfo(v.o)->cls->nat->name;
         Value t = typeOf(v);
         return t.isObj() && (t.o == k.o || (t.o->type == OT::Native && ((ObjNative*)t.o)->name == n));
@@ -666,6 +667,7 @@ bool VM::isSubclass(Value c, Value k) {
         auto* kn = (ObjNative*)k.o;
         if (c.o->type == OT::Native) return nativeIs((ObjNative*)c.o, kn);
         auto* cc = (ObjClass*)c.o;
+        if (Value* s = cc->lookup(str("__stands_for__")); s && equal(*s, strv(kn->name))) return true;
         return (cc->nat && nativeIs(cc->nat, kn)) || (kn->name == "type" && (cc->flags & ObjClass::F_ISMETA));
     }
     if (k.isObj() && k.o->type == OT::Class) {
@@ -1082,7 +1084,7 @@ void VM::installObject() {
     auto repr = [](VM& vm, int, Value* a, const KwArgs*) {
         if (!a[0].isObj() || a[0].o->type != OT::Inst) return vm.text(vm.toStr(a[0], true));
         auto* c = ((ObjInst*)a[0].o)->cls;
-        return vm.text("<" + (c->module ? c->module->s + "." : "") + c->name->s + " object>");
+        return vm.text("<" + (c->module ? c->module->s + "." : "") + c->qualname()->s + " object>");
     };
     m("__repr__", repr);
     m("__str__", [](VM& vm, int, Value* a, const KwArgs*) { return vm.text(vm.toStr(a[0], true)); });
@@ -1483,7 +1485,7 @@ void VM::builtins() {
         if (a[0].isObj() && a[0].o->type == OT::Inst) for (auto kv : ((ObjInst*)a[0].o)->fields) names.insert(kv.first->s);
         ObjClass* c = a[0].isObj() && a[0].o->type == OT::Inst ? ((ObjInst*)a[0].o)->cls : a[0].isObj() && a[0].o->type == OT::Class ? (ObjClass*)a[0].o : nullptr;
         if (c) { for (auto* k : c->order) names.insert(k->s); for (auto* b : c->mro) for (auto* k : b->order) names.insert(k->s); }
-        else if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet && ((ObjDict*)a[0].o)->find(vm.strv("__name__"))) { for (auto& k : ((ObjDict*)a[0].o)->keys()) names.insert(vm.toStr(k)); }
+        else if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet && (((ObjDict*)a[0].o)->isModule || ((ObjDict*)a[0].o)->find(vm.strv("__name__")))) { for (auto& k : ((ObjDict*)a[0].o)->keys()) names.insert(vm.toStr(k)); }
         else for (auto& n : builtinNames(vm.typeName(a[0]))) names.insert(n);
         ObjList* l = vm.list();
         vm.roots.push_back(Value::obj(l));
@@ -1801,13 +1803,32 @@ void VM::builtins() {
         }
         return Value::obj(d);
     });
+    def("__is_module", [](VM&, int, Value* a, const KwArgs*) { return Value::boolean(a[0].isObj() && a[0].o->type == OT::Dict && ((ObjDict*)a[0].o)->isModule); });
+    def("__new_module", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "module", argc, 2, 2);
+        ObjDict* d = vm.dict();
+        d->isModule = true;
+        d->set(vm.strv("__name__"), a[0]);
+        d->set(vm.strv("__doc__"), a[1]);
+        for (const char* n : {"__package__", "__loader__", "__spec__"}) d->set(vm.strv(n), Value::nil());
+        return Value::obj(d);
+    });
+    def("__annotation", [](VM& vm, int argc, Value* a, const KwArgs*) {       // value of a type annotation, or its text
+        size_t fr = vm.frames.size(), st = vm.sp, hd = vm.handlers.size();
+        try { return vm.callValue(a[0], 0, nullptr); }
+        catch (VxError& e) {
+            if (e.fatal) throw;
+            vm.closeUpvals(st); vm.frames.resize(fr); vm.sp = st; vm.handlers.resize(hd);
+            return a[1];
+        }
+    });
     def("__code_of", [](VM& vm, int, Value* a, const KwArgs*) {
         auto* f = ((ObjClosure*)a[0].o)->fn;
         ObjDict* d = vm.dict();
         d->isModule = true;                     // code.co_name reads like an attribute
         auto put = [&](const char* k, Value v) { d->set(vm.strv(k), v); };
         put("__name__", vm.strv("code"));
-        put("co_name", vm.strv(f->name)); put("co_qualname", vm.strv(f->name)); put("co_filename", vm.strv(f->file));
+        put("co_name", vm.strv(f->name)); put("co_qualname", vm.strv(f->qualname())); put("co_filename", vm.strv(f->file));
         put("co_firstlineno", Value::num(f->lines.empty() ? 0 : f->lines[0]));
         put("co_argcount", Value::num(f->npos)); put("co_posonlyargcount", Value::num(f->posOnly)); put("co_kwonlyargcount", Value::num(f->nparams - f->npos));
         put("co_flags", Value::num(3 + (f->varargs >= 0 ? 4 : 0) + (f->varkw >= 0 ? 8 : 0) + (f->async == ObjFunc::Coroutine ? 128 : f->async == ObjFunc::AsyncGen ? 512 : f->isGenerator ? 32 : 0)));

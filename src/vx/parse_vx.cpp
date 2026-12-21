@@ -782,7 +782,7 @@ private:
             expect("(");
             s->params = params(")");
             expect(")");
-            if (accept("->")) expr();
+            if (accept("->")) s->ann = expr();
             const int saved = asyncDepth;
             asyncDepth = async ? 1 : 0;
             s->body = block();
@@ -1021,18 +1021,20 @@ private:
             if (peek().s == ":") {   // adnotacja typu: x: int = 5
                 p++;
                 size_t from = p;
-                expr();
-                std::string ann;                    // kept as text for class bodies (dataclasses): never evaluated
+                EP type = expr();
+                std::string ann;                    // the text stands in for a type that cannot be evaluated
                 for (size_t k = from; k < p; k++) ann += (k > from && toks[k].t == TT::Name && toks[k - 1].t == TT::Name ? " " : "") + (toks[k].t == TT::Str ? "'" + toks[k].s + "'" : toks[k].s);
                 if (accept("=")) {
                     auto s = std::make_unique<Stmt>(SK::Assign, t.line);
                     s->op = ann;
+                    s->ann = std::move(type);
                     s->targets.push_back(std::move(e));
                     s->v = exprList();
                     return s;
                 }
                 auto s = std::make_unique<Stmt>(SK::Pass, t.line);
                 s->op = ann;
+                s->ann = std::move(type);
                 s->e = std::move(e);
                 return s;
             }
@@ -1086,7 +1088,7 @@ private:
             Param pr;
             pr.star = star;
             pr.name = name();
-            if (std::string(close) != ":" && accept(":")) starExpr();
+            if (std::string(close) != ":" && accept(":")) pr.ann = starExpr();
             if (accept("=")) pr.def = expr();
             ps.push_back(std::move(pr));
             if (!accept(",")) break;

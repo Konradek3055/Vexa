@@ -30,6 +30,7 @@ enum Op : uint8_t {
     OP_DEL_GLOBAL, OP_UNSET_UP,     // bit 23 of DEL_GLOBAL: a missing name is not an error (end of `except … as e`)
     OP_IMPORT_FROM,     // module → module, attribute or submodule
     OP_BUILD_SLICE,     // lo hi step → slice object
+    OP_SET_ANNOT,       // function, function that builds its annotations → function
     OP_UNSET,           // del name: the local variable becomes unassigned
 };
 

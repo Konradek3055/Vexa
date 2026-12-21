@@ -1,0 +1,62 @@
+# annotations and typing at run time
+from typing import *
+import typing, types, collections.abc
+from dataclasses import dataclass, field, fields
+T = TypeVar("T")
+def f(a: int, b: "str" = "x", *c: float, d: list[int] = None, **e: int | None) -> dict[str, int]:
+    """doc"""
+    def inner(q: T) -> T: return a
+    return inner
+print(f.__annotations__, f.__defaults__, f.__kwdefaults__, f.__doc__, f(1).__qualname__, f(1).__annotations__, len(f(1).__closure__), f(5).__closure__[0].cell_contents)
+class A:
+    x: int = 1
+    y: "A"
+    class B:
+        def m(self): pass
+    def m(self) -> None: pass
+print(A.__annotations__, A.B.__qualname__, A.B.m.__qualname__, A.m.__qualname__, A.B, A.m.__annotations__, get_type_hints(A))
+print(list[int], dict[str, list[int]], tuple[int, ...], type(list[int]).__name__, list[int].__origin__, dict[str, int].__args__, list[int] == list[int], list[int]((1, 2)), int | None, int | str, list[int] | None)
+print(get_origin(list[int]), get_args(dict[str, int]), get_origin(List[int]), get_args(Callable[[int, str], bool]), get_args(Literal["a", 1]), Literal["a"], List[int], Dict[str, int], Callable[[int], str], Callable[..., int], get_origin(Annotated[int, "m"]), get_args(Annotated[int, "m"]), Any, ClassVar[int])
+class Box(Generic[T]):
+    def __init__(self, v: T): self.v = v
+print(Box[int](5).v, Box(3).v, Box[int].__args__, Box.__mro__[1].__name__)
+class L(list[int]): pass
+print(L([1]), L.__bases__)
+@runtime_checkable
+class HasLen(Protocol):
+    def __len__(self) -> int: ...
+print(isinstance([1], HasLen), isinstance(5, HasLen), isinstance("a", SupportsInt), isinstance(5, SupportsInt))
+class P(NamedTuple):
+    x: int
+    y: int = 5
+print(P(1), P.__annotations__, P._field_defaults)
+class TD(TypedDict, total=False):
+    a: int
+    b: Required[str]
+print(TD(a=1), TD.__annotations__["a"], sorted(TD.__required_keys__), sorted(TD.__optional_keys__), TD.__total__)
+UserId = NewType("UserId", int)
+print(UserId(5), UserId.__supertype__, TypeVar("K", bound=int).__bound__)
+@dataclass
+class D:
+    a: int
+    c: ClassVar[int] = 5
+    b: list[str] = field(default_factory=list)
+    n: Optional["D"] = None
+print([(x.name, x.type) for x in fields(D)][:2], D(1), get_type_hints(D)["n"] == Optional[D])
+m = types.ModuleType("mod", "doc")
+m.x = 5
+print(m.__name__, m.x, isinstance(m, types.ModuleType), isinstance(typing, types.ModuleType), m.__doc__, dir(m)[-1])
+p = types.MappingProxyType({"a": 1})
+print(p, p["a"], len(p), "a" in p, dict(p))
+try: p["b"] = 1
+except TypeError as e: print(e)
+try: isinstance([], list[int])
+except TypeError as e: print(e)
+print(types.new_class("N", (A,), {}, lambda ns: ns.update(z=1)).z, types.SimpleNamespace(a=1))
+def deco(cls): return cls
+@deco
+class Outer:
+    def make():
+        class In: pass
+        return In
+print(Outer.make())

@@ -27,7 +27,7 @@ struct FuncState {
     std::vector<TryCtx> tries;
     bool async = false, yields = false, awaits = false;
     /** Class bodies being compiled in this function: the class object sits in a temporary, its names are its attributes. */
-    struct ClassCtx { int slot; std::set<std::string> members; };
+    struct ClassCtx { int slot; std::set<std::string> members; std::string qual; };
     std::vector<ClassCtx> classes;
     int nslots = 0;         // local slots handed out so far
 };
@@ -62,6 +62,7 @@ private:
     VM& vm;
     FuncState* cur = nullptr;
     std::string file;
+    bool futureAnnotations = false;
     std::set<std::string> moduleNames;      // names assigned anywhere at module level
 
     // ------------------------------------------------------------------ emitting
@@ -252,7 +253,7 @@ private:
                     for (auto& x : s->targets[0]->items) store(x.get());
                     break;
                 }
-                if (!cur->classes.empty() && !s->op.empty() && s->targets[0]->k == EK::Name) annotate(s->targets[0]->s, s->op, l);
+                if (!cur->classes.empty() && !s->op.empty() && s->targets[0]->k == EK::Name) annotate(s->targets[0]->s, s->ann.get(), s->op, l);
                 expr(s->v.get());
                 for (size_t i = 0; i < s->targets.size(); i++) {
                     if (i + 1 < s->targets.size()) emit(OP_DUP, 0, l);
@@ -333,7 +334,7 @@ private:
                 unwindTries(cur->loops.back().tryLevel, l);
                 emit(OP_JUMP, cur->loops.back().start, l);
                 break;
-            case SK::Pass: if (!cur->classes.empty() && s->e && s->e->k == EK::Name) annotate(s->e->s, s->op, l); break;
+            case SK::Pass: if (!cur->classes.empty() && s->e && s->e->k == EK::Name) annotate(s->e->s, s->ann.get(), s->op, l); break;
             case SK::Global: break;
             case SK::Return:
                 if (cur->module) throw VxError("'return' outside function", l);
@@ -350,13 +351,14 @@ private:
                 break;
             case SK::Def:
                 for (auto& d : s->decos) expr(d.get());
-                function(s->name, s->params, s->body, nullptr, l, !cur->classes.empty(), s->async);
+                function(s->name, s->params, s->body, nullptr, l, !cur->classes.empty(), s->async, s->ann.get());
                 if (!cur->classes.empty()) emit(OP_SET_OWNER, cur->classes.back().slot, l);
                 for (size_t i = 0; i < s->decos.size(); i++) emit(OP_CALL, 1, l);
                 storeName(s->name, l);
                 break;
             case SK::Class: classDef(s); break;
             case SK::Import:
+                if (s->name == "__future__") for (auto& n : s->names) if (n.rfind("annotations", 0) == 0) futureAnnotations = true;
                 emit(OP_IMPORT, nameConst(s->name), l);
                 if (s->names.empty() && s->alias.empty() && s->name.find('.') != std::string::npos) {      // import a.b binds a
                     emit(OP_POP, 0, l);
@@ -620,7 +622,7 @@ private:
             if (u != std::string::npos) { Mangler m{vm, "_" + s->name.substr(u)}; m.block(s->body); }
         }
         for (auto& d : s->decos) expr(d.get());
-        emit(OP_CLASS, nameConst(s->name), l);
+        emit(OP_CLASS, nameConst(qualify(s->name)), l);
         for (auto& b : s->targets) { const bool star = b->k == EK::Star; expr(star ? b->a.get() : b.get()); emit(OP_INHERIT, star ? 1 : 0, l); }
         int slot = newTemp();
         emit(OP_SET_LOCAL, slot, l);
@@ -639,7 +641,7 @@ private:
         cur->loops.clear();
         auto tries = std::move(cur->tries);
         cur->tries.clear();
-        cur->classes.push_back({slot, {}});
+        cur->classes.push_back({slot, {}, qualify(s->name)});
         if (!s->body.empty() && s->body[0]->k == SK::Expr && s->body[0]->e->k == EK::Str) {
             emit(OP_CONST, nameConst(s->body[0]->e->s), l);
             storeName("__doc__", l);
@@ -658,13 +660,46 @@ private:
         storeName(s->name, l);
     }
 
-    /** `name: type` in a class body → __annotations__[name] = "type" (text: annotations are never evaluated). */
-    void annotate(const std::string& name, const std::string& type, int l) {
+    /** Name with the classes and functions around it: Class.method, f.<locals>.g */
+    std::string qualify(const std::string& name) {
+        if (!cur) return name;
+        if (!cur->classes.empty()) return cur->classes.back().qual + "." + name;
+        return cur->module ? name : cur->fn->qualname() + ".<locals>." + name;
+    }
+    /** Pushes the value of an annotation; when it cannot be evaluated (a name defined later, a type only a checker knows) its text. */
+    void annotation(Expr* type, const std::string& text, int l) {
+        if (type->k == EK::Str || type->k == EK::Nil) { expr(type); return; }
+        if (futureAnnotations) { emit(OP_CONST, nameConst(text), l); return; }
+        emit(OP_GET_GLOBAL, nameConst("__annotation"), l);
+        function("__annotation__", {}, {}, type->k == EK::Star ? type->a.get() : type, l, false);
+        emit(OP_CONST, nameConst(text), l);
+        emit(OP_CALL, 2, l);
+    }
+    /** Short text of a type for messages and for types that cannot be evaluated. */
+    static std::string typeText(const Expr* e) {
+        if (!e) return "";
+        auto list = [](const std::vector<EP>& v) { std::string s; for (auto& x : v) s += (s.empty() ? "" : ", ") + typeText(x.get()); return s; };
+        switch (e->k) {
+            case EK::Name: return e->s;
+            case EK::Str: return "'" + e->s + "'";
+            case EK::Nil: return "None";
+            case EK::Num: { std::string s = std::to_string(e->num); return s.substr(0, s.find('.')); }
+            case EK::Attr: return typeText(e->a.get()) + "." + e->s;
+            case EK::Index: return typeText(e->a.get()) + "[" + typeText(e->b.get()) + "]";
+            case EK::Tuple: return list(e->items);
+            case EK::List: return "[" + list(e->items) + "]";
+            case EK::Star: return "*" + typeText(e->a.get());
+            case EK::Bin: return typeText(e->a.get()) + " " + e->s + " " + typeText(e->b.get());
+            default: return "...";
+        }
+    }
+    /** `name: type` in a class body → __annotations__[name] = type. */
+    void annotate(const std::string& name, Expr* type, const std::string& text, int l) {
         auto& c = cur->classes.back();
         if (!c.members.count("__annotations__")) { emit(OP_BUILD_DICT, 0, l); storeName("__annotations__", l); }
         loadName("__annotations__", l);
         emit(OP_CONST, nameConst(name), l);
-        emit(OP_CONST, nameConst(type), l);
+        annotation(type, text, l);
         emit(OP_DICT_PUT, 0, l);
         emit(OP_POP, 0, l);
     }
@@ -708,7 +743,8 @@ private:
         for (auto& [n, slot] : fs.locals) if (slot < fn->nlocals) fn->localNames[(size_t)slot] = n;
     }
 
-    void function(const std::string& name, const std::vector<Param>& params, const Block& body, Expr* lambdaBody, int line, bool method, bool async = false) {
+    void function(const std::string& name, const std::vector<Param>& params, const Block& body, Expr* lambdaBody, int line, bool method, bool async = false, Expr* returns = nullptr) {
+        const std::string qual = qualify(name);
         // Default values are evaluated in the defining scope
         int nd = 0;
         bool optional = false, kwOnly = false;
@@ -722,6 +758,7 @@ private:
         uint32_t k = constant(Value::obj(fn));
         fn->name = name;
         fn->globals = vm.compilingGlobals;
+        if (qual != name) fn->qual = qual;
         fn->isMethod = method;
         fn->file = file;
         FuncState fs;
@@ -765,6 +802,38 @@ private:
         if (fn->varargs < 0 && fn->varkw < 0 && !fn->isGenerator && fn->npos == fn->nparams) fn->fastArgc = fn->nparams;
         cur = saved;
         emit(OP_CLOSURE, k | ((uint32_t)nd << 16), line);
+        bool annotated = returns != nullptr;
+        for (auto& p : params) annotated |= p.ann != nullptr;
+        if (annotated) { annotationsOf(params, returns, line); emit(OP_SET_ANNOT, 0, line); }
+    }
+
+    /** A function that builds the __annotations__ of another one; it runs only when somebody asks for them. */
+    void annotationsOf(const std::vector<Param>& params, Expr* returns, int line) {
+        ObjFunc* fn = vm.alloc<ObjFunc>();
+        uint32_t k = constant(Value::obj(fn));
+        fn->name = "__annotate__";
+        fn->globals = vm.compilingGlobals;
+        fn->file = file;
+        FuncState fs;
+        fs.fn = fn;
+        fs.enclosing = cur;
+        FuncState* saved = cur;
+        cur = &fs;
+        emit(OP_BUILD_DICT, 0, line);
+        auto put = [&](const std::string& name, Expr* type) {
+            if (!type) return;
+            emit(OP_CONST, nameConst(name), line);
+            annotation(type, typeText(type), line);
+            emit(OP_DICT_PUT, 0, line);
+        };
+        for (auto& p : params) put(p.name, p.ann.get());
+        put("return", returns);
+        emit(OP_RETURN, 0, line);
+        fn->nlocals = fs.nslots;
+        fn->fastArgc = 0;
+        nameSlots(fn, fs);
+        cur = saved;
+        emit(OP_CLOSURE, k, line);
     }
 
     // ------------------------------------------------------------------ expressions

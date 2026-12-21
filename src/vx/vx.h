@@ -299,6 +299,8 @@ struct ObjFunc : Obj {
     bool isMethod = false;
     bool isGenerator = false;   // contains yield: calling it returns a generator
     int npos = 0;               // positional parameters before *args
+    std::string qual;           // qualified name when it differs from `name`: Class.method, f.<locals>.g
+    const std::string& qualname() const { return qual.empty() ? name : qual; }
     int posOnly = 0;            // parameters before `/`: not accepted by name
     AttrIC& cacheAt(size_t at) {
         if (icIdx.empty()) [[unlikely]] { icIdx.assign(code.size(), 0); ic.reserve(8); ic.emplace_back(); }
@@ -327,6 +329,7 @@ struct ObjClosure : Obj {
     std::vector<Value> defaults;
     ObjClass* owner = nullptr;      // class of the method (for super())
     ObjDict* attrs = nullptr;       // fn.name = value (created on first use)
+    Obj* annot = nullptr;           // function that builds __annotations__, then the dict itself
     explicit ObjClosure(ObjFunc* f) : Obj(OT::Closure), fn(f) {}
 };
 
@@ -360,6 +363,8 @@ struct ObjClass : Obj {
     uint32_t initVer = 0, propVer = 0;
     bool propCache = false;
     ObjClass* meta = nullptr;                     // metaclass: its methods work on the class itself
+    ObjStr* qual = nullptr;                       // __qualname__ when it differs from the name
+    ObjStr* qualname() const { return qual ? qual : name; }
     ObjStr* module = nullptr;                     // __module__ (null = built in)
     std::vector<ObjStr*> order;                   // definition order of `methods`
     VM* vm = nullptr;                             // for hashing and comparing instances used as dict keys

@@ -16,7 +16,7 @@ enum class EK {
 struct Expr;
 using EP = std::unique_ptr<Expr>;
 
-struct Param { std::string name; EP def; int star = 0; bool posOnly = false; };   // star: 1 = *args, 2 = **kwargs, 3 = bare * (keyword-only follow)
+struct Param { std::string name; EP def, ann; int star = 0; bool posOnly = false; };   // star: 1 = *args, 2 = **kwargs, 3 = bare * (keyword-only follow)
 struct Stmt;
 using SP = std::unique_ptr<Stmt>;
 using Block = std::vector<SP>;
@@ -56,6 +56,7 @@ struct Stmt {
     std::vector<std::pair<EP, Block>> conds; // if/elif; try: except clauses (type or null, block), names in `names`
     Block body, orelse, fin;                 // fin: the finally block
     std::vector<EP> decos;                   // decorators @…
+    EP ann;                                  // annotation: `name: type`, def … -> type
     std::vector<Param> params;
     bool async = false;                      // async def, async for
     Stmt(SK kind, int l) : k(kind), line(l) {}
