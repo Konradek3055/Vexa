@@ -1,0 +1,266 @@
+# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
+import io, struct, time as _time
+class TarError(Exception): pass
+class ReadError(TarError): pass
+class CompressionError(TarError): pass
+class StreamError(TarError): pass
+class HeaderError(TarError): pass
+class ExtractError(TarError): pass
+class FilterError(TarError): pass
+class AbsolutePathError(FilterError): pass
+class OutsideDestinationError(FilterError): pass
+class SpecialFileError(FilterError): pass
+class AbsoluteLinkError(FilterError): pass
+class LinkOutsideDestinationError(FilterError): pass
+BLOCKSIZE, RECORDSIZE = 512, 10240
+REGTYPE, AREGTYPE, LNKTYPE, SYMTYPE, CHRTYPE, BLKTYPE, DIRTYPE, FIFOTYPE, CONTTYPE = b"0", b"\0", b"1", b"2", b"3", b"4", b"5", b"6", b"7"
+USTAR_FORMAT, GNU_FORMAT, PAX_FORMAT = 0, 1, 2
+DEFAULT_FORMAT, ENCODING = PAX_FORMAT, "utf-8"
+def _num(b): return int.from_bytes(b[1:], "big") if b[:1] in (b"\x80", b"\xff") else int(b.split(b"\0")[0].strip() or b"0", 8)
+def _text(b): return b.split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
+class TarInfo:
+    def __init__(self, name=""):
+        self.name, self.mode, self.uid, self.gid, self.size, self.mtime, self.type, self.linkname, self.uname, self.gname, self.devmajor, self.devminor, self.offset, self.offset_data, self.pax_headers, self.chksum = name, 0o644, 0, 0, 0, 0, REGTYPE, "", "", "", 0, 0, 0, 0, {}, 0
+    path = property(lambda s: s.name, lambda s, v: setattr(s, "name", v))
+    linkpath = property(lambda s: s.linkname, lambda s, v: setattr(s, "linkname", v))
+    def isfile(self): return self.type in (REGTYPE, AREGTYPE, CONTTYPE)
+    isreg = isfile
+    def isdir(self): return self.type == DIRTYPE
+    def issym(self): return self.type == SYMTYPE
+    def islnk(self): return self.type == LNKTYPE
+    def isdev(self): return self.type in (CHRTYPE, BLKTYPE, FIFOTYPE)
+    def ischr(self): return self.type == CHRTYPE
+    def isblk(self): return self.type == BLKTYPE
+    def isfifo(self): return self.type == FIFOTYPE
+    def replace(self, **kw):
+        t = TarInfo()
+        t.__dict__.update({**self.__dict__, **{k: v for k, v in kw.items() if k != "deep"}})
+        return t
+    def _block(self, name, size, kind, link=""):
+        n, prefix = name.encode("utf-8", "surrogateescape"), b""
+        if len(n) > 100:
+            k = n.rfind(b"/", 0, 156)
+            prefix, n = (n[:k], n[k + 1:]) if k > 0 and len(n) - k - 1 <= 100 else (b"", n[:100])
+        o = lambda v, w: (b"%0*o\0" % (w - 1, v)) if 0 <= v < 8 ** (w - 1) else b"\x80" + v.to_bytes(w - 1, "big")
+        b = n.ljust(100, b"\0") + o(self.mode & 0o7777, 8) + o(self.uid, 8) + o(self.gid, 8) + o(size, 12) + o(int(self.mtime), 12) + b" " * 8 + kind + link.encode()[:100].ljust(100, b"\0") + b"ustar\x0000" + self.uname.encode()[:31].ljust(32, b"\0") + self.gname.encode()[:31].ljust(32, b"\0") + o(0, 8) + o(0, 8) + prefix.ljust(155, b"\0") + b"\0" * 12
+        return b[:148] + b"%06o\0 " % sum(b) + b[156:]
+    def tobuf(self, format=DEFAULT_FORMAT, encoding=ENCODING, errors="surrogateescape"):
+        name, pax = self.name + ("/" if self.isdir() and not self.name.endswith("/") else ""), dict(self.pax_headers)
+        n = name.encode("utf-8", "surrogateescape")
+        if len(n) > 100 and not (0 < n.rfind(b"/", 0, 156) and len(n) - n.rfind(b"/", 0, 156) - 1 <= 100) or not name.isascii(): pax["path"] = name
+        if len(self.linkname.encode()) > 100 or not self.linkname.isascii(): pax["linkpath"] = self.linkname
+        if isinstance(self.mtime, float) and self.mtime != int(self.mtime): pax["mtime"] = str(self.mtime)
+        out = b""
+        if pax:
+            recs = b""
+            for k, v in pax.items():
+                r = f" {k}={v}\n".encode("utf-8", "surrogateescape")
+                l = len(r) + 1
+                while len(str(l)) + len(r) != l: l = len(str(l)) + len(r)
+                recs += str(l).encode() + r
+            h = TarInfo()
+            out = h._block("././@PaxHeader", len(recs), b"x") + recs.ljust((len(recs) + 511) // 512 * 512, b"\0")
+        return out + self._block(name, self.size if self.isfile() else 0, self.type, self.linkname)
+    def __repr__(self): return f"<TarInfo {self.name!r}>"
+def data_filter(m, dest):
+    m = tar_filter(m, dest)
+    import os
+    if m.issym() or m.islnk():
+        if os.path.isabs(m.linkname): raise AbsoluteLinkError(f"{m.name!r} is a link to an absolute path")
+        t = os.path.realpath(os.path.join(dest, os.path.dirname(m.name) if m.issym() else "", m.linkname))
+        if os.path.commonpath([t, os.path.realpath(dest)]) != os.path.realpath(dest): raise LinkOutsideDestinationError(f"{m.name!r} would link to {t!r}, which is outside the destination")
+    elif not m.isfile() and not m.isdir(): raise SpecialFileError(f"{m.name!r} is a special file")
+    return m.replace(mode=(m.mode & 0o755 | 0o600) if m.isfile() else 0o755, uid=0, gid=0, uname="", gname="")
+def tar_filter(m, dest):
+    import os
+    name = m.name.lstrip("/" + os.sep)
+    if os.path.isabs(name): raise AbsolutePathError(f"member {m.name!r} has an absolute path")
+    t, d = os.path.realpath(os.path.join(dest, name)), os.path.realpath(dest)
+    if os.path.commonpath([t, d]) != d: raise OutsideDestinationError(f"{m.name!r} would be extracted to {t!r}, which is outside the destination")
+    return m.replace(name=name, mode=m.mode & 0o755)
+def fully_trusted_filter(m, dest): return tar_filter(m, dest)          # no archive may leave the folder
+class TarFile:
+    tarinfo, format = TarInfo, DEFAULT_FORMAT
+    def __init__(self, name=None, mode="r", fileobj=None, **kw):
+        self._own, self.mode, self.name, self.members, self.closed, self._loaded, self.pax_headers = fileobj is None, mode, name, [], False, mode != "r", {}
+        self.fileobj = fileobj or _open(name, {"r": "rb", "w": "wb", "x": "xb", "a": "r+b"}[mode])
+        self.offset = 0
+        if mode == "r":
+            self._first = self._read()
+            if self._first is None and self._bad: raise ReadError("file could not be opened successfully:\n- method tar: ReadError('invalid header')")
+        elif mode == "a":
+            self.mode, self._loaded = "r", False
+            self._first = self._read()
+            self.getmembers()
+            self.mode, self.offset = "a", self._stop
+            self.fileobj.seek(self._stop)
+    @classmethod
+    def open(cls, name=None, mode="r", fileobj=None, bufsize=RECORDSIZE, **kw):
+        if name is None and fileobj is None: raise ValueError("nothing to open")
+        m, _, comp = mode.replace("|", ":").partition(":")
+        m = m or "r"
+        if comp == "*": comp = ""
+        if comp in ("bz2", "xz", "zst"): raise CompressionError(f"{comp} compression is not available")
+        import gzip
+        if m == "r":
+            f = fileobj or _open(name, "rb")
+            at = f.tell() if hasattr(f, "tell") else 0
+            head = f.read(2)
+            f.seek(at)
+            if comp == "gz" or not comp and head == b"\x1f\x8b" and ":" not in mode.rstrip(":*").rstrip("*"):
+                try: data = gzip.decompress(f.read())
+                except (OSError, EOFError) as e: raise ReadError(f"not a gzip file: {e}") from None
+                if fileobj is None: f.close()
+                f = io.BytesIO(data)
+            t = cls(name, "r", f, **kw)
+            t._own = True if fileobj is None else False
+            return t
+        if comp == "gz":
+            g = gzip.GzipFile(None if fileobj else name, m + "b", kw.pop("compresslevel", 9), fileobj)
+            t = cls(name, m, g, **kw)
+            t._own = True
+            return t
+        return cls(name, m, fileobj, **kw)
+    def _read(self):
+        """Next member, or None."""
+        f, self._bad, long, link, pax = self.fileobj, False, None, None, dict(self.pax_headers)
+        while True:
+            self._stop = self.offset
+            f.seek(self.offset)
+            b = f.read(512)
+            if len(b) < 512 or b == b"\0" * 512:
+                self._bad = 0 < len(b) < 512 or not b and self.offset == 0 and False
+                return None
+            try:
+                if _num(b[148:156]) not in (256 + sum(b[:148]) + sum(b[156:]),): raise ValueError
+                t = TarInfo(_text(b[:100]))
+                t.mode, t.uid, t.gid, t.size, t.mtime, t.type = _num(b[100:108]), _num(b[108:116]), _num(b[116:124]), _num(b[124:136]), _num(b[136:148]), b[156:157]
+            except ValueError:
+                self._bad = True
+                return None
+            t.linkname, t.uname, t.gname, t.offset, t.offset_data = _text(b[157:257]), _text(b[265:297]), _text(b[297:329]), self.offset, self.offset + 512
+            if b[257:262] == b"ustar" and b[345:346] != b"\0" and b[257:265] != b"ustar  \0": t.name = _text(b[345:500]) + "/" + t.name
+            data = t.size if t.type not in (LNKTYPE, SYMTYPE, CHRTYPE, BLKTYPE, DIRTYPE, FIFOTYPE) else 0
+            self.offset += 512 + (data + 511) // 512 * 512
+            if t.type in (b"L", b"K"):
+                v = _text(f.read(t.size))
+                if t.type == b"L": long = v
+                else: link = v
+                continue
+            if t.type in (b"x", b"g"):
+                d, recs = f.read(t.size), {}
+                while d and d[:1] != b"\0":
+                    l = int(d[:d.index(b" ")])
+                    if l < 5: raise ReadError("invalid header")
+                    k, _, v = d[d.index(b" ") + 1:l - 1].partition(b"=")
+                    recs[k.decode()] = v.decode("utf-8", "surrogateescape")
+                    d = d[l:]
+                if t.type == b"g": self.pax_headers.update(recs)
+                pax.update(recs)
+                continue
+            if t.type == AREGTYPE and t.name.endswith("/"): t.type = DIRTYPE
+            t.name, t.linkname, t.pax_headers = pax.get("path", long or t.name), pax.get("linkpath", link or t.linkname), pax
+            if "size" in pax:
+                t.size = int(pax["size"])
+                self.offset = t.offset_data + (t.size + 511) // 512 * 512
+            if "mtime" in pax: t.mtime = float(pax["mtime"])
+            t.name = t.name.rstrip("/") if t.isdir() else t.name
+            return t
+    def next(self):
+        if self._first is not None: t, self._first = self._first, None
+        else: t = None if self._loaded else self._read()
+        if t is None: self._loaded = True
+        else: self.members.append(t)
+        return t
+    _first = None
+    def getmembers(self):
+        while self.next() is not None: pass
+        return self.members
+    def getnames(self): return [m.name for m in self.getmembers()]
+    def getmember(self, name):
+        for m in reversed(self.getmembers()):
+            if m.name == name.rstrip("/"): return m
+        raise KeyError(f"filename {name!r} not found")
+    def __iter__(self):
+        for m in self.members: yield m
+        while (m := self.next()) is not None: yield m
+    def extractfile(self, member):
+        m = self.getmember(member) if isinstance(member, str) else member
+        if m.issym() or m.islnk(): return self.extractfile(self.getmember(m.linkname if m.islnk() else "/".join([p for p in (m.name.rpartition("/")[0], m.linkname) if p])))
+        if not m.isfile(): return None
+        self.fileobj.seek(m.offset_data)
+        f = io.BufferedReader(io.BytesIO(self.fileobj.read(m.size)))
+        f.name = m.name
+        return f
+    def extract(self, member, path="", set_attrs=True, *, numeric_owner=False, filter=None):
+        import os
+        m = self.getmember(member) if isinstance(member, str) else member
+        flt = {"data": data_filter, "tar": tar_filter, "fully_trusted": fully_trusted_filter, None: data_filter}.get(filter, filter)
+        m2 = flt(m, path or ".")
+        if m2 is None: return
+        t = os.path.join(path, m2.name)
+        if m2.isdir():
+            os.makedirs(t, exist_ok=True)
+            return
+        os.makedirs(os.path.dirname(t) or ".", exist_ok=True)
+        if os.path.lexists(t) and not os.path.isdir(t): os.remove(t)
+        if m2.issym(): os.symlink(m2.linkname, t)
+        elif m2.isfile() or m2.islnk():
+            with _open(t, "wb") as f: f.write(self.extractfile(m).read())
+            if set_attrs and not m2.islnk():
+                if os.name != "nt": os.chmod(t, m2.mode)
+                os.utime(t, (m2.mtime, m2.mtime))
+    def extractall(self, path=".", members=None, *, numeric_owner=False, filter=None):
+        for m in list(self.getmembers() if members is None else members): self.extract(m, path, filter=filter)
+    def gettarinfo(self, name=None, arcname=None, fileobj=None):
+        import os, stat
+        st = os.fstat(fileobj.fileno()) if fileobj is not None and name is None else os.lstat(name)
+        t = TarInfo((str(name) if arcname is None else str(arcname)).replace(os.sep, "/").lstrip("/"))
+        t.mode, t.mtime, t.uid, t.gid, m = st.st_mode & 0o7777, st.st_mtime, st.st_uid, st.st_gid, st.st_mode
+        if stat.S_ISDIR(m): t.type = DIRTYPE
+        elif stat.S_ISLNK(m): t.type, t.linkname = SYMTYPE, os.readlink(name)
+        else: t.size = st.st_size
+        return t
+    def add(self, name, arcname=None, recursive=True, *, filter=None):
+        import os
+        t = self.gettarinfo(name, arcname)
+        if filter is not None:
+            t = filter(t)
+            if t is None: return
+        if t.isfile():
+            with _open(name, "rb") as f: self.addfile(t, f)
+        else:
+            self.addfile(t)
+            if t.isdir() and recursive:
+                for n in sorted(os.listdir(name)): self.add(os.path.join(name, n), os.path.join(str(name) if arcname is None else str(arcname), n), recursive, filter=filter)
+    def addfile(self, tarinfo, fileobj=None):
+        if self.mode not in ("w", "x", "a"): raise OSError("bad operation for mode " + repr(self.mode))
+        h = tarinfo.tobuf()
+        self.fileobj.write(h)
+        self.offset += len(h)
+        if fileobj is not None and tarinfo.size:
+            left = tarinfo.size
+            while left > 0:
+                b = fileobj.read(min(left, 1 << 20))
+                if not b: raise OSError("unexpected end of data")
+                self.fileobj.write(b)
+                left -= len(b)
+            self.fileobj.write(b"\0" * (-tarinfo.size % 512))
+            self.offset += (tarinfo.size + 511) // 512 * 512
+        self.members.append(tarinfo)
+    def list(self, verbose=True, *, members=None):
+        for m in members or self: print(m.name + ("/" if m.isdir() else ""))
+    def close(self):
+        if self.closed: return
+        self.closed = True
+        if self.mode in ("w", "x", "a"):
+            self.fileobj.write(b"\0" * (1024 + -(self.offset + 1024) % RECORDSIZE))
+        if self._own: self.fileobj.close()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+_open = open
+open = TarFile.open
+def is_tarfile(name):
+    try:
+        with TarFile.open(name if not hasattr(name, "read") else None, "r", name if hasattr(name, "read") else None): return True
+    except (TarError, OSError): return False

@@ -1,0 +1,2 @@
+# profile: standard
+from sqlite3 import *

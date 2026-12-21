@@ -10707,6 +10707,201 @@ class DatagramRequestHandler(BaseRequestHandler):
     def finish(self): self.socket.sendto(self.wfile.getvalue(), self.client_address)
 )VX", nullptr};
 const char* const M84[] = {R"VX(# profile: standard
+from sqlite3 import *
+)VX", nullptr};
+const char* const M85[] = {R"VX(# profile: standard
+import _sqlite3 as _s, _collections_abc as _abc
+class Warning(Exception): pass
+class Error(Exception): sqlite_errorcode = sqlite_errorname = None
+class InterfaceError(Error): pass
+class DatabaseError(Error): pass
+class DataError(DatabaseError): pass
+class OperationalError(DatabaseError): pass
+class IntegrityError(DatabaseError): pass
+class InternalError(DatabaseError): pass
+class ProgrammingError(DatabaseError): pass
+class NotSupportedError(DatabaseError): pass
+apilevel, paramstyle, threadsafety, sqlite_version = "2.0", "qmark", 3, _s.version
+sqlite_version_info, version = tuple([int(x) for x in _s.version.split(".")]), "2.6.0"
+PARSE_DECLTYPES, PARSE_COLNAMES, SQLITE_OK, SQLITE_DENY, SQLITE_IGNORE, LEGACY_TRANSACTION_CONTROL = 1, 2, 0, 1, 2, -1
+import datetime as _dt, time as _time
+Date, Time, Timestamp, Binary = _dt.date, _dt.time, _dt.datetime, memoryview
+STRING, BINARY, NUMBER, DATETIME, ROWID = str, bytes, float, _dt.datetime, int
+_adapters, _converters = {_dt.date: lambda d: d.isoformat(), _dt.datetime: lambda d: d.isoformat(" ")}, {"DATE": lambda b: _dt.date.fromisoformat(b.decode()), "TIMESTAMP": lambda b: _dt.datetime.fromisoformat(b.decode())}
+def register_adapter(t, f): _adapters[t] = f
+def register_converter(name, f): _converters[name.upper()] = f
+def complete_statement(s): return s.rstrip().endswith(";")
+def _call(f, *a):
+    try: return f(*a)
+    except RuntimeError as e:
+        if not (e.args and isinstance(e.args[0], tuple) and e.args[0][0] == "sqlite"): raise
+        _, code, text = e.args[0]
+        k = {2: InternalError, 12: InternalError, 11: DatabaseError, 19: IntegrityError, 20: IntegrityError, 18: DataError, 21: InterfaceError, 25: InterfaceError, 26: DatabaseError}.get(code & 255, OperationalError)
+        err = k(text)
+        err.sqlite_errorcode = code
+        raise err from None
+class Row:
+    def __init__(self, cursor, values): self._n, self._v = [d[0] for d in cursor.description], tuple(values)
+    def keys(self): return list(self._n)
+    def __getitem__(self, i):
+        if isinstance(i, str):
+            for n, v in zip(self._n, self._v):
+                if n.lower() == i.lower(): return v
+            raise IndexError("No item with that key")
+        return self._v[i]
+    def __len__(self): return len(self._v)
+    def __iter__(self): return iter(self._v)
+    def __eq__(self, o): return isinstance(o, Row) and self._n == o._n and self._v == o._v
+    def __hash__(self): return hash(self._v)
+    def __repr__(self): return "<sqlite3.Row object>"
+class Cursor:
+    arraysize = 1
+    def __init__(self, connection): self.connection, self.description, self.rowcount, self.lastrowid, self._st, self._next, self.row_factory, self._closed = connection, None, -1, None, None, None, connection.row_factory, False
+    def _done(self):
+        if self._st is not None:
+            _s.finalize(self._st)
+            self._st = self._next = None
+    def _bind(self, st, names, args):
+        named = [n for n in names if n and n[0] in ":@$"]
+        if isinstance(args, dict) or named and not isinstance(args, (list, tuple)):
+            vals = []
+            for i, n in enumerate(names):
+                if not n: raise ProgrammingError(f"Binding {i + 1} has no name, but you supplied a dictionary (which has only names).")
+                try: vals.append(args[n[1:]])
+                except KeyError: raise ProgrammingError(f"You did not supply a value for binding parameter :{n[1:]}.") from None
+        else:
+            vals = list(args)
+            if len(vals) != len(names): raise ProgrammingError(f"Incorrect number of bindings supplied. The current statement uses {len(names)}, and there are {len(vals)} supplied.")
+        for i, v in enumerate(vals, 1):
+            if not isinstance(v, (int, float, str, bytes, type(None))) or type(v) in _adapters:
+                f = _adapters.get(type(v))
+                v = f(v) if f else v.__conform__(PrepareProtocol) if hasattr(v, "__conform__") else bytes(v) if isinstance(v, (bytearray, memoryview)) else v
+            if not _call(_s.bind, st, i, v): raise ProgrammingError(f"Error binding parameter {i}: type '{type(v).__name__}' is not supported")
+    def _step(self): return _call(_s.step, self._st, self.connection._id())
+    def execute(self, sql, parameters=()): return self._run(sql, [parameters], False)
+    def executemany(self, sql, seq): return self._run(sql, seq, True)
+    def _run(self, sql, sets, many):
+        c, db = self.connection, self.connection._id()
+        if self._closed: raise ProgrammingError("Cannot operate on a closed cursor.")
+        self._done()
+        st, end, cols, changes, names = _call(_s.prepare, db, sql, 0)
+        self.description, self.rowcount = None, -1
+        if st is None: return self
+        rest = sql[end:] if sql.isascii() else sql.encode()[end:].decode()
+        try:
+            if rest.strip() and _s.prepare(db, rest, 0)[0] is not None: raise ProgrammingError("You can only execute one statement at a time.")
+        except RuntimeError: raise ProgrammingError("You can only execute one statement at a time.") from None
+        word = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ""
+        while word.startswith("--") or word.startswith("/*"):
+            sql = sql.lstrip()
+            sql = sql[sql.find("\n") + 1:] if word.startswith("--") else sql[sql.find("*/") + 2:]
+            word = (sql.split(None, 1) or [""])[0].upper()
+        dml = word in ("INSERT", "UPDATE", "DELETE", "REPLACE")
+        if many and not dml:
+            _s.finalize(st)
+            raise ProgrammingError("executemany() can only execute DML statements.")
+        if dml and c.isolation_level is not None and not c.in_transaction: c._plain("BEGIN " + c.isolation_level)
+        self._st, total = st, 0
+        try:
+            for args in sets:
+                if total == 0 and not many: pass
+                elif self._st is None: self._st, *_ = _call(_s.prepare, db, sql, 0)
+                self._bind(self._st, names, args)
+                if cols: self.description = tuple([(n, None, None, None, None, None, None) for n in cols])
+                self._next = self._step()
+                if dml:
+                    if many or not cols: self._done()
+                    total += _s.info(db)[0]
+                elif self._next is None: self._done()
+        except BaseException:
+            self._done()
+            raise
+        if dml:
+            self.rowcount = total
+            if word in ("INSERT", "REPLACE") and not many: self.lastrowid = _s.info(db)[2]
+        return self
+    def executescript(self, script):
+        c, db, at = self.connection, self.connection._id(), 0
+        if c.in_transaction: c.commit()
+        data = script.encode()
+        while at < len(data):
+            st, end, *_ = _call(_s.prepare, db, script, at)
+            if st is not None:
+                try:
+                    while _call(_s.step, st, db) is not None: pass
+                finally: _s.finalize(st)
+            if end <= at: break
+            at = end
+        return self
+    def __iter__(self): return self
+    def __next__(self):
+        r = self._next
+        if r is None: raise StopIteration
+        self._next = self._step()
+        if self._next is None: self._done()
+        tf = self.connection.text_factory
+        if tf is not str: r = tuple([tf(x.encode()) if isinstance(x, str) else x for x in r])
+        f = self.row_factory
+        return r if f is None else f(self, r)
+    def fetchone(self): return next(self, None)
+    def fetchmany(self, size=None):
+        out = []
+        for _ in range(self.arraysize if size is None else size):
+            r = next(self, None)
+            if r is None: break
+            out.append(r)
+        return out
+    def fetchall(self): return list(self)
+    def setinputsizes(self, s): pass
+    def setoutputsize(self, s, c=None): pass
+    def close(self):
+        self._done()
+        self._closed = True
+class PrepareProtocol: pass
+class Connection:
+    def __init__(self, database, timeout=5.0, detect_types=0, isolation_level="", check_same_thread=True, factory=None, cached_statements=128, uri=False, *, autocommit=LEGACY_TRANSACTION_CONTROL):
+        self._db = _call(_s.open, database, timeout)
+        self.isolation_level, self.row_factory, self.text_factory, self._funcs, self.autocommit = isolation_level, None, str, {}, autocommit
+        if autocommit is True: self.isolation_level = None
+    def _id(self):
+        if self._db is None: raise ProgrammingError("Cannot operate on a closed database.")
+        return self._db
+    def _plain(self, sql):
+        st, *_ = _call(_s.prepare, self._id(), sql, 0)
+        try: _call(_s.step, st, self._db)
+        finally: _s.finalize(st)
+    in_transaction = property(lambda self: _s.info(self._id())[3])
+    total_changes = property(lambda self: _s.info(self._id())[1])
+    def cursor(self, factory=Cursor): return factory(self)
+    def execute(self, *a): return self.cursor().execute(*a)
+    def executemany(self, *a): return self.cursor().executemany(*a)
+    def executescript(self, *a): return self.cursor().executescript(*a)
+    def commit(self):
+        if self.in_transaction: self._plain("COMMIT")
+    def rollback(self):
+        if self.in_transaction: self._plain("ROLLBACK")
+    def close(self):
+        if self._db is not None:
+            _s.close(self._db)
+            self._db = None
+    def iterdump(self):
+        yield "BEGIN TRANSACTION;"
+        q = lambda v: "NULL" if v is None else "X'" + v.hex() + "'" if isinstance(v, bytes) else "'" + v.replace("'", "''") + "'" if isinstance(v, str) else repr(v)
+        for name, kind, sql in self.execute("SELECT name, type, sql FROM sqlite_master WHERE sql NOT NULL AND type == 'table' ORDER BY name").fetchall():
+            if name.startswith("sqlite_"): continue
+            yield sql + ";"
+            n = name.replace('"', '""')
+            for r in self.execute(f'SELECT * FROM "{n}"'): yield f'INSERT INTO "{n}" VALUES({",".join(map(q, r))});'
+        for _, _, sql in self.execute("SELECT name, type, sql FROM sqlite_master WHERE sql NOT NULL AND type IN ('index', 'trigger', 'view')").fetchall(): yield sql + ";"
+        yield "COMMIT;"
+    def create_function(self, *a, **kw): raise NotSupportedError("functions written in VX cannot be called from SQL")
+    create_aggregate = create_collation = create_window_function = set_authorizer = set_progress_handler = set_trace_callback = create_function
+    def interrupt(self): pass
+    def __enter__(self): return self
+    def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()
+def connect(database, timeout=5.0, *a, factory=Connection, **kw): return (factory or Connection)(database, timeout, *a, **kw)
+)VX", nullptr};
+const char* const M86[] = {R"VX(# profile: standard
 # TLS for clients, by the OpenSSL of the system.
 import _socket as _s, socket as _so, enum as _enum
 class SSLError(OSError): pass
@@ -10755,7 +10950,7 @@ def _create_unverified_context(*a, **kw):
 _create_default_https_context = create_default_context
 def wrap_socket(sock, **kw): return create_default_context().wrap_socket(sock, **kw)
 )VX", nullptr};
-const char* const M85[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
+const char* const M87[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
 S_ISUID, S_ISGID, S_ISVTX = 0o4000, 0o2000, 0o1000
 S_IRWXU, S_IRUSR, S_IWUSR, S_IXUSR = 0o700, 0o400, 0o200, 0o100
 S_IRWXG, S_IRGRP, S_IWGRP, S_IXGRP = 0o70, 0o40, 0o20, 0o10
@@ -10782,7 +10977,7 @@ def filemode(m):
             out[pos] = ch if out[pos] == "x" else ch.upper()
     return kind + "".join(out)
 )VX", nullptr};
-const char* const M86[] = {R"VX(import math
+const char* const M88[] = {R"VX(import math
 
 class StatisticsError(ValueError): pass
 
@@ -10852,7 +11047,7 @@ def pstdev(data, mu=None):
 def stdev(data, xbar=None):
     return math.sqrt(variance(data, xbar))
 )VX", nullptr};
-const char* const M87[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
+const char* const M89[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
 ascii_lowercase = "abcdefghijklmnopqrstuvwxyz"
 ascii_uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ascii_letters = ascii_lowercase + ascii_uppercase
@@ -10905,7 +11100,7 @@ class Template:
     def substitute(self, mapping=None, /, **kw): return self._run({**(mapping or {}), **kw}, False)
     def safe_substitute(self, mapping=None, /, **kw): return self._run({**(mapping or {}), **kw}, True)
 )VX", nullptr};
-const char* const M88[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
+const char* const M90[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
 class error(Exception): pass
 def calcsize(fmt): return __struct_size(fmt)
 def pack(fmt, *values): return __struct_pack(fmt, values)
@@ -10931,7 +11126,7 @@ class Struct:
     def iter_unpack(self, buffer): return iter_unpack(self.format, buffer)
     def __repr__(self): return f"_struct.Struct({self.format!r})"
 )VX", nullptr};
-const char* const M89[] = {R"VX(# profile: standard
+const char* const M91[] = {R"VX(# profile: standard
 # Running other programs. The module can be imported in the standard profile, but starting a program needs the trusted one.
 import _process, os, sys, io, time as _time
 PIPE, STDOUT, DEVNULL = -1, -2, -3
@@ -11084,7 +11279,7 @@ def getstatusoutput(cmd, *, encoding=None, errors=None):
     return r.returncode, r.stdout.removesuffix("\n")
 def getoutput(cmd, **kw): return getstatusoutput(cmd)[1]
 )VX", nullptr};
-const char* const M90[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
+const char* const M92[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
 maxsize = 9223372036854775807
 maxunicode = 0x10FFFF
 byteorder = "little"
@@ -11208,7 +11403,274 @@ def _getframe(depth=0):
     return out
 def _getframemodulename(depth=0): return __stack()[1 + depth][3]
 )VX", nullptr};
-const char* const M91[] = {R"VX(# profile: standard
+const char* const M93[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
+import io, struct, time as _time
+class TarError(Exception): pass
+class ReadError(TarError): pass
+class CompressionError(TarError): pass
+class StreamError(TarError): pass
+class HeaderError(TarError): pass
+class ExtractError(TarError): pass
+class FilterError(TarError): pass
+class AbsolutePathError(FilterError): pass
+class OutsideDestinationError(FilterError): pass
+class SpecialFileError(FilterError): pass
+class AbsoluteLinkError(FilterError): pass
+class LinkOutsideDestinationError(FilterError): pass
+BLOCKSIZE, RECORDSIZE = 512, 10240
+REGTYPE, AREGTYPE, LNKTYPE, SYMTYPE, CHRTYPE, BLKTYPE, DIRTYPE, FIFOTYPE, CONTTYPE = b"0", b"\0", b"1", b"2", b"3", b"4", b"5", b"6", b"7"
+USTAR_FORMAT, GNU_FORMAT, PAX_FORMAT = 0, 1, 2
+DEFAULT_FORMAT, ENCODING = PAX_FORMAT, "utf-8"
+def _num(b): return int.from_bytes(b[1:], "big") if b[:1] in (b"\x80", b"\xff") else int(b.split(b"\0")[0].strip() or b"0", 8)
+def _text(b): return b.split(b"\0", 1)[0].decode("utf-8", "surrogateescape")
+class TarInfo:
+    def __init__(self, name=""):
+        self.name, self.mode, self.uid, self.gid, self.size, self.mtime, self.type, self.linkname, self.uname, self.gname, self.devmajor, self.devminor, self.offset, self.offset_data, self.pax_headers, self.chksum = name, 0o644, 0, 0, 0, 0, REGTYPE, "", "", "", 0, 0, 0, 0, {}, 0
+    path = property(lambda s: s.name, lambda s, v: setattr(s, "name", v))
+    linkpath = property(lambda s: s.linkname, lambda s, v: setattr(s, "linkname", v))
+    def isfile(self): return self.type in (REGTYPE, AREGTYPE, CONTTYPE)
+    isreg = isfile
+    def isdir(self): return self.type == DIRTYPE
+    def issym(self): return self.type == SYMTYPE
+    def islnk(self): return self.type == LNKTYPE
+    def isdev(self): return self.type in (CHRTYPE, BLKTYPE, FIFOTYPE)
+    def ischr(self): return self.type == CHRTYPE
+    def isblk(self): return self.type == BLKTYPE
+    def isfifo(self): return self.type == FIFOTYPE
+    def replace(self, **kw):
+        t = TarInfo()
+        t.__dict__.update({**self.__dict__, **{k: v for k, v in kw.items() if k != "deep"}})
+        return t
+    def _block(self, name, size, kind, link=""):
+        n, prefix = name.encode("utf-8", "surrogateescape"), b""
+        if len(n) > 100:
+            k = n.rfind(b"/", 0, 156)
+            prefix, n = (n[:k], n[k + 1:]) if k > 0 and len(n) - k - 1 <= 100 else (b"", n[:100])
+        o = lambda v, w: (b"%0*o\0" % (w - 1, v)) if 0 <= v < 8 ** (w - 1) else b"\x80" + v.to_bytes(w - 1, "big")
+        b = n.ljust(100, b"\0") + o(self.mode & 0o7777, 8) + o(self.uid, 8) + o(self.gid, 8) + o(size, 12) + o(int(self.mtime), 12) + b" " * 8 + kind + link.encode()[:100].ljust(100, b"\0") + b"ustar\x0000" + self.uname.encode()[:31].ljust(32, b"\0") + self.gname.encode()[:31].ljust(32, b"\0") + o(0, 8) + o(0, 8) + prefix.ljust(155, b"\0") + b"\0" * 12
+        return b[:148] + b"%06o\0 " % sum(b) + b[156:]
+    def tobuf(self, format=DEFAULT_FORMAT, encoding=ENCODING, errors="surrogateescape"):
+        name, pax = self.name + ("/" if self.isdir() and not self.name.endswith("/") else ""), dict(self.pax_headers)
+        n = name.encode("utf-8", "surrogateescape")
+        if len(n) > 100 and not (0 < n.rfind(b"/", 0, 156) and len(n) - n.rfind(b"/", 0, 156) - 1 <= 100) or not name.isascii(): pax["path"] = name
+        if len(self.linkname.encode()) > 100 or not self.linkname.isascii(): pax["linkpath"] = self.linkname
+        if isinstance(self.mtime, float) and self.mtime != int(self.mtime): pax["mtime"] = str(self.mtime)
+        out = b""
+        if pax:
+            recs = b""
+            for k, v in pax.items():
+                r = f" {k}={v}\n".encode("utf-8", "surrogateescape")
+                l = len(r) + 1
+                while len(str(l)) + len(r) != l: l = len(str(l)) + len(r)
+                recs += str(l).encode() + r
+            h = TarInfo()
+            out = h._block("././@PaxHeader", len(recs), b"x") + recs.ljust((len(recs) + 511) // 512 * 512, b"\0")
+        return out + self._block(name, self.size if self.isfile() else 0, self.type, self.linkname)
+    def __repr__(self): return f"<TarInfo {self.name!r}>"
+def data_filter(m, dest):
+    m = tar_filter(m, dest)
+    import os
+    if m.issym() or m.islnk():
+        if os.path.isabs(m.linkname): raise AbsoluteLinkError(f"{m.name!r} is a link to an absolute path")
+        t = os.path.realpath(os.path.join(dest, os.path.dirname(m.name) if m.issym() else "", m.linkname))
+        if os.path.commonpath([t, os.path.realpath(dest)]) != os.path.realpath(dest): raise LinkOutsideDestinationError(f"{m.name!r} would link to {t!r}, which is outside the destination")
+    elif not m.isfile() and not m.isdir(): raise SpecialFileError(f"{m.name!r} is a special file")
+    return m.replace(mode=(m.mode & 0o755 | 0o600) if m.isfile() else 0o755, uid=0, gid=0, uname="", gname="")
+def tar_filter(m, dest):
+    import os
+    name = m.name.lstrip("/" + os.sep)
+    if os.path.isabs(name): raise AbsolutePathError(f"member {m.name!r} has an absolute path")
+    t, d = os.path.realpath(os.path.join(dest, name)), os.path.realpath(dest)
+    if os.path.commonpath([t, d]) != d: raise OutsideDestinationError(f"{m.name!r} would be extracted to {t!r}, which is outside the destination")
+    return m.replace(name=name, mode=m.mode & 0o755)
+def fully_trusted_filter(m, dest): return tar_filter(m, dest)          # no archive may leave the folder
+class TarFile:
+    tarinfo, format = TarInfo, DEFAULT_FORMAT
+    def __init__(self, name=None, mode="r", fileobj=None, **kw):
+        self._own, self.mode, self.name, self.members, self.closed, self._loaded, self.pax_headers = fileobj is None, mode, name, [], False, mode != "r", {}
+        self.fileobj = fileobj or _open(name, {"r": "rb", "w": "wb", "x": "xb", "a": "r+b"}[mode])
+        self.offset = 0
+        if mode == "r":
+            self._first = self._read()
+            if self._first is None and self._bad: raise ReadError("file could not be opened successfully:\n- method tar: ReadError('invalid header')")
+        elif mode == "a":
+            self.mode, self._loaded = "r", False
+            self._first = self._read()
+            self.getmembers()
+            self.mode, self.offset = "a", self._stop
+            self.fileobj.seek(self._stop)
+    @classmethod
+    def open(cls, name=None, mode="r", fileobj=None, bufsize=RECORDSIZE, **kw):
+        if name is None and fileobj is None: raise ValueError("nothing to open")
+        m, _, comp = mode.replace("|", ":").partition(":")
+        m = m or "r"
+        if comp == "*": comp = ""
+        if comp in ("bz2", "xz", "zst"): raise CompressionError(f"{comp} compression is not available")
+        import gzip
+        if m == "r":
+            f = fileobj or _open(name, "rb")
+            at = f.tell() if hasattr(f, "tell") else 0
+            head = f.read(2)
+            f.seek(at)
+            if comp == "gz" or not comp and head == b"\x1f\x8b" and ":" not in mode.rstrip(":*").rstrip("*"):
+                try: data = gzip.decompress(f.read())
+                except (OSError, EOFError) as e: raise ReadError(f"not a gzip file: {e}") from None
+                if fileobj is None: f.close()
+                f = io.BytesIO(data)
+            t = cls(name, "r", f, **kw)
+            t._own = True if fileobj is None else False
+            return t
+        if comp == "gz":
+            g = gzip.GzipFile(None if fileobj else name, m + "b", kw.pop("compresslevel", 9), fileobj)
+            t = cls(name, m, g, **kw)
+            t._own = True
+            return t
+        return cls(name, m, fileobj, **kw)
+    def _read(self):
+        """Next member, or None."""
+        f, self._bad, long, link, pax = self.fileobj, False, None, None, dict(self.pax_headers)
+        while True:
+            self._stop = self.offset
+            f.seek(self.offset)
+            b = f.read(512)
+            if len(b) < 512 or b == b"\0" * 512:
+                self._bad = 0 < len(b) < 512 or not b and self.offset == 0 and False
+                return None
+            try:
+                if _num(b[148:156]) not in (256 + sum(b[:148]) + sum(b[156:]),): raise ValueError
+                t = TarInfo(_text(b[:100]))
+                t.mode, t.uid, t.gid, t.size, t.mtime, t.type = _num(b[100:108]), _num(b[108:116]), _num(b[116:124]), _num(b[124:136]), _num(b[136:148]), b[156:157]
+            except ValueError:
+                self._bad = True
+                return None
+            t.linkname, t.uname, t.gname, t.offset, t.offset_data = _text(b[157:257]), _text(b[265:297]), _text(b[297:329]), self.offset, self.offset + 512
+            if b[257:262] == b"ustar" and b[345:346] != b"\0" and b[257:265] != b"ustar  \0": t.name = _text(b[345:500]) + "/" + t.name
+            data = t.size if t.type not in (LNKTYPE, SYMTYPE, CHRTYPE, BLKTYPE, DIRTYPE, FIFOTYPE) else 0
+            self.offset += 512 + (data + 511) // 512 * 512
+            if t.type in (b"L", b"K"):
+                v = _text(f.read(t.size))
+                if t.type == b"L": long = v
+                else: link = v
+                continue
+            if t.type in (b"x", b"g"):
+                d, recs = f.read(t.size), {}
+                while d and d[:1] != b"\0":
+                    l = int(d[:d.index(b" ")])
+                    if l < 5: raise ReadError("invalid header")
+                    k, _, v = d[d.index(b" ") + 1:l - 1].partition(b"=")
+                    recs[k.decode()] = v.decode("utf-8", "surrogateescape")
+                    d = d[l:]
+                if t.type == b"g": self.pax_headers.update(recs)
+                pax.update(recs)
+                continue
+            if t.type == AREGTYPE and t.name.endswith("/"): t.type = DIRTYPE
+            t.name, t.linkname, t.pax_headers = pax.get("path", long or t.name), pax.get("linkpath", link or t.linkname), pax
+            if "size" in pax:
+                t.size = int(pax["size"])
+                self.offset = t.offset_data + (t.size + 511) // 512 * 512
+            if "mtime" in pax: t.mtime = float(pax["mtime"])
+            t.name = t.name.rstrip("/") if t.isdir() else t.name
+            return t
+    def next(self):
+        if self._first is not None: t, self._first = self._first, None
+        else: t = None if self._loaded else self._read()
+        if t is None: self._loaded = True
+        else: self.members.append(t)
+        return t
+    _first = None
+    def getmembers(self):
+        while self.next() is not None: pass
+        return self.members
+    def getnames(self): return [m.name for m in self.getmembers()]
+    def getmember(self, name):
+        for m in reversed(self.getmembers()):
+            if m.name == name.rstrip("/"): return m
+        raise KeyError(f"filename {name!r} not found")
+    def __iter__(self):
+        for m in self.members: yield m
+        while (m := self.next()) is not None: yield m
+    def extractfile(self, member):
+        m = self.getmember(member) if isinstance(member, str) else member
+        if m.issym() or m.islnk(): return self.extractfile(self.getmember(m.linkname if m.islnk() else "/".join([p for p in (m.name.rpartition("/")[0], m.linkname) if p])))
+        if not m.isfile(): return None
+        self.fileobj.seek(m.offset_data)
+        f = io.BufferedReader(io.BytesIO(self.fileobj.read(m.size)))
+        f.name = m.name
+        return f
+    def extract(self, member, path="", set_attrs=True, *, numeric_owner=False, filter=None):
+        import os
+        m = self.getmember(member) if isinstance(member, str) else member
+        flt = {"data": data_filter, "tar": tar_filter, "fully_trusted": fully_trusted_filter, None: data_filter}.get(filter, filter)
+        m2 = flt(m, path or ".")
+        if m2 is None: return
+        t = os.path.join(path, m2.name)
+        if m2.isdir():
+            os.makedirs(t, exist_ok=True)
+            return
+        os.makedirs(os.path.dirname(t) or ".", exist_ok=True)
+)VX", R"VX(        if os.path.lexists(t) and not os.path.isdir(t): os.remove(t)
+        if m2.issym(): os.symlink(m2.linkname, t)
+        elif m2.isfile() or m2.islnk():
+            with _open(t, "wb") as f: f.write(self.extractfile(m).read())
+            if set_attrs and not m2.islnk():
+                if os.name != "nt": os.chmod(t, m2.mode)
+                os.utime(t, (m2.mtime, m2.mtime))
+    def extractall(self, path=".", members=None, *, numeric_owner=False, filter=None):
+        for m in list(self.getmembers() if members is None else members): self.extract(m, path, filter=filter)
+    def gettarinfo(self, name=None, arcname=None, fileobj=None):
+        import os, stat
+        st = os.fstat(fileobj.fileno()) if fileobj is not None and name is None else os.lstat(name)
+        t = TarInfo((str(name) if arcname is None else str(arcname)).replace(os.sep, "/").lstrip("/"))
+        t.mode, t.mtime, t.uid, t.gid, m = st.st_mode & 0o7777, st.st_mtime, st.st_uid, st.st_gid, st.st_mode
+        if stat.S_ISDIR(m): t.type = DIRTYPE
+        elif stat.S_ISLNK(m): t.type, t.linkname = SYMTYPE, os.readlink(name)
+        else: t.size = st.st_size
+        return t
+    def add(self, name, arcname=None, recursive=True, *, filter=None):
+        import os
+        t = self.gettarinfo(name, arcname)
+        if filter is not None:
+            t = filter(t)
+            if t is None: return
+        if t.isfile():
+            with _open(name, "rb") as f: self.addfile(t, f)
+        else:
+            self.addfile(t)
+            if t.isdir() and recursive:
+                for n in sorted(os.listdir(name)): self.add(os.path.join(name, n), os.path.join(str(name) if arcname is None else str(arcname), n), recursive, filter=filter)
+    def addfile(self, tarinfo, fileobj=None):
+        if self.mode not in ("w", "x", "a"): raise OSError("bad operation for mode " + repr(self.mode))
+        h = tarinfo.tobuf()
+        self.fileobj.write(h)
+        self.offset += len(h)
+        if fileobj is not None and tarinfo.size:
+            left = tarinfo.size
+            while left > 0:
+                b = fileobj.read(min(left, 1 << 20))
+                if not b: raise OSError("unexpected end of data")
+                self.fileobj.write(b)
+                left -= len(b)
+            self.fileobj.write(b"\0" * (-tarinfo.size % 512))
+            self.offset += (tarinfo.size + 511) // 512 * 512
+        self.members.append(tarinfo)
+    def list(self, verbose=True, *, members=None):
+        for m in members or self: print(m.name + ("/" if m.isdir() else ""))
+    def close(self):
+        if self.closed: return
+        self.closed = True
+        if self.mode in ("w", "x", "a"):
+            self.fileobj.write(b"\0" * (1024 + -(self.offset + 1024) % RECORDSIZE))
+        if self._own: self.fileobj.close()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+_open = open
+open = TarFile.open
+def is_tarfile(name):
+    try:
+        with TarFile.open(name if not hasattr(name, "read") else None, "r", name if hasattr(name, "read") else None): return True
+    except (TarError, OSError): return False
+)VX", nullptr};
+const char* const M94[] = {R"VX(# profile: standard
 import os, shutil as _sh
 tempdir = None
 template = "tmp"
@@ -11276,7 +11738,7 @@ class TemporaryDirectory:
         if os.path.exists(self.name): _sh.rmtree(self.name, ignore_errors=self._ignore)
     def __repr__(self): return f"<TemporaryDirectory {self.name!r}>"
 )VX", nullptr};
-const char* const M92[] = {R"VX(def dedent(text):
+const char* const M95[] = {R"VX(def dedent(text):
     lines = [l if l.strip() else "" for l in text.split("\n")]
     margin = None
     for l in lines:
@@ -11327,7 +11789,7 @@ def fill(text, width=70, **kw): return "\n".join(wrap(text, width, **kw))
 def shorten(text, width, **kw):
     return fill(" ".join(text.split()), width, max_lines=1, **kw)
 )VX", nullptr};
-const char* const M93[] = {R"VX(# profile: standard
+const char* const M96[] = {R"VX(# profile: standard
 # Threads and locks on top of _thread: a lock is a list [taken] that only acquire/release change.
 import _thread, time as _time
 from collections import deque as _deque
@@ -11558,7 +12020,7 @@ def _at_end():              # the program waits for its ordinary threads
     for t in list(_active.values()):
         if t is not _active[0] and not t.daemon: t.join()
 )VX", nullptr};
-const char* const M94[] = {R"VX(# TOML 1.0 reader.
+const char* const M97[] = {R"VX(# TOML 1.0 reader.
 import re as _re
 class TOMLDecodeError(ValueError):
     def __init__(self, msg="", doc=None, pos=None):
@@ -11787,7 +12249,7 @@ class _Parser:
         for v in d.values():
             if isinstance(v, dict): self.freeze(v)
 )VX", nullptr};
-const char* const M95[] = {R"VX(import sys
+const char* const M98[] = {R"VX(import sys
 class FrameSummary:
     def __init__(self, filename, lineno, name, *, lookup_line=True, locals=None, line=None):
         self.filename, self.lineno, self.name, self.locals = filename, lineno, name, locals
@@ -11859,7 +12321,7 @@ class TracebackException:
     def format_exception_only(self, **kw): return iter(format_exception_only(self._e))
     def __str__(self): return self._str
 )VX", nullptr};
-const char* const M96[] = {R"VX(class SimpleNamespace:
+const char* const M99[] = {R"VX(class SimpleNamespace:
     def __init__(self, mapping=None, /, **kw):
         for k, v in {**(mapping or {}), **kw}.items():
             setattr(self, k, v)
@@ -11939,7 +12401,7 @@ def new_class(name, bases=(), kwds=None, exec_body=None):
     kwds = dict(kwds or {})
     return kwds.pop("metaclass", type(bases[0]) if bases else type)(name, resolve_bases(bases), ns, **kwds)
 )VX", nullptr};
-const char* const M97[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
+const char* const M100[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
 from _types import GenericAlias, UnionType, _union_type, _type_name, _parameters, _substitute
 from types import MappingProxyType, NoneType
 import _collections_abc as _abc, collections as _col, re as _re, contextlib as _ctx, sys as _sys
@@ -12210,7 +12672,7 @@ _TypedDictBase = type.__new__(_TypedDictMeta, "TypedDict", (), {})
 TypedDict = _TypedDict()
 def is_typeddict(tp): return isinstance(tp, _TypedDictMeta)
 )VX", nullptr};
-const char* const M98[] = {R"VX(class URLError(OSError):
+const char* const M101[] = {R"VX(class URLError(OSError):
     def __init__(self, reason, filename=None):
         super().__init__(reason)
         self.reason = reason
@@ -12233,7 +12695,7 @@ class ContentTooShortError(URLError):
         super().__init__(message)
         self.content = content
 )VX", nullptr};
-const char* const M99[] = {R"VX(import re, collections as _c
+const char* const M102[] = {R"VX(import re, collections as _c
 _SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
 _HIER = {"", "ftp", "http", "https", "ws", "wss", "file", "sftp", "nfs", "imap", "gopher", "wais", "mms", "shttp", "prospero", "rtsp", "rtsps", "rtspu", "svn", "svn+ssh"}
 uses_relative, uses_netloc, uses_params = sorted(_HIER), sorted(_HIER | {"git", "git+ssh", "telnet", "snews", "rsync", "nntp"}), ["", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"]
@@ -12367,7 +12829,7 @@ def urldefrag(url):
     return DefragResult(urlunparse(p._replace(fragment="")), p.fragment) if "#" in url else DefragResult(url, "")
 def unwrap(url): return url.strip().removeprefix("<").removesuffix(">").removeprefix("URL:")
 )VX", nullptr};
-const char* const M100[] = {R"VX(# profile: standard
+const char* const M103[] = {R"VX(# profile: standard
 import http.client, base64 as _b64, io as _io, os as _os
 from urllib.parse import urlsplit, urljoin, unquote, quote, urlparse
 from urllib.error import URLError, HTTPError
@@ -12530,9 +12992,9 @@ def url2pathname(u):
     return p.lstrip("/").replace("/", "\\") if _os.name == "nt" and p[2:3] == ":" else p
 def parse_http_list(s): return [x.strip() for x in s.split(",")]
 )VX", nullptr};
-const char* const M101[] = {R"VX()VX", nullptr};
-const char* const M102[] = {R"VX()VX", nullptr};
-const char* const M103[] = {R"VX(import hashlib as _h
+const char* const M104[] = {R"VX()VX", nullptr};
+const char* const M105[] = {R"VX()VX", nullptr};
+const char* const M106[] = {R"VX(import hashlib as _h
 RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
 class SafeUUID:
     safe, unsafe, unknown = 0, -1, None
@@ -12614,7 +13076,7 @@ def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 )VX", nullptr};
-const char* const M104[] = {R"VX(import sys
+const char* const M107[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -12697,7 +13159,7 @@ class deprecated:
         g.__deprecated__ = msg
         return g
 )VX", nullptr};
-const char* const M105[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M108[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -12874,7 +13336,304 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M106[] = {R"VX(import _deflate as _d
+const char* const M109[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+import io, struct, zlib, time as _time
+class BadZipFile(Exception): pass
+class LargeZipFile(Exception): pass
+BadZipfile = error = BadZipFile
+ZIP_STORED, ZIP_DEFLATED, ZIP_BZIP2, ZIP_LZMA, ZIP64_LIMIT = 0, 8, 12, 14, (1 << 31) - 1
+class ZipInfo:
+    def __init__(self, filename="NoName", date_time=(1980, 1, 1, 0, 0, 0)):
+        k = filename.find("\0")
+        self.orig_filename = filename
+        self.filename = (filename if k < 0 else filename[:k]).replace("\\", "/")
+        if date_time[0] < 1980: raise ValueError("ZIP does not support timestamps before 1980")
+        self.date_time, self.compress_type, self.compress_level, self.comment, self.extra, self.create_system, self.create_version, self.extract_version, self.flag_bits, self.external_attr, self.internal_attr, self.header_offset, self.CRC, self.compress_size, self.file_size, self.volume = tuple(date_time), 0, None, b"", b"", 3, 20, 20, 0, 0, 0, 0, 0, 0, 0, 0
+    @classmethod
+    def from_file(cls, filename, arcname=None, *, strict_timestamps=True):
+        import os
+        st = os.stat(filename)
+        d = os.path.isdir(filename)
+        t = _time.localtime(st.st_mtime)[:6]
+        name = os.path.normpath(os.path.splitdrive(str(filename) if arcname is None else str(arcname))[1]).replace(os.sep, "/").lstrip("/")
+        z = cls(name + "/" if d else name, t if t[0] >= 1980 else (1980, 1, 1, 0, 0, 0))
+        z.external_attr = (st.st_mode & 0xFFFF) << 16 | (0x10 if d else 0)
+        z.file_size = 0 if d else st.st_size
+        return z
+    def is_dir(self): return self.filename.endswith("/")
+    def __repr__(self): return f"<ZipInfo filename={self.filename!r}" + (f" compress_type={'deflate' if self.compress_type == 8 else self.compress_type}" if self.compress_type else "") + (f" file_size={self.file_size!r}" if not self.is_dir() or self.file_size else "") + (f" compress_size={self.compress_size!r}" if (not self.is_dir() or self.compress_size) and (self.compress_type or self.file_size != self.compress_size) else "") + ">"
+def is_zipfile(f):
+    try:
+        if hasattr(f, "read"):
+            at = f.tell()
+            ok = _end(f) is not None
+            f.seek(at)
+            return ok
+        with open(f, "rb") as g: return _end(g) is not None
+    except (OSError, BadZipFile): return False
+def _end(f):
+    f.seek(0, 2)
+    size = f.tell()
+    f.seek(max(0, size - 65557))
+    b = f.read()
+    k = b.rfind(b"PK\5\6")
+    if k < 0 or len(b) - k < 22: return None
+    _, _, _, _, n, csize, cat, clen = struct.unpack("<4s4H2LH", b[k:k + 22])
+    comment, at = b[k + 22:k + 22 + clen], size - len(b) + k
+    if (n == 0xFFFF or csize == 0xFFFFFFFF or cat == 0xFFFFFFFF) and at >= 20:
+        f.seek(at - 20)
+        l = f.read(20)
+        if l[:4] == b"PK\6\7":
+            f.seek(struct.unpack("<4sLQL", l)[2])
+            e = f.read(56)
+            if e[:4] == b"PK\6\6":
+                n, csize, cat = struct.unpack("<QQQ", e[32:56])
+                at -= 20 + 56
+    return n, csize, cat, comment, at
+class ZipExtFile(io.BytesIO):
+    def __init__(self, data, info):
+        super().__init__(data)
+        self.name, self.mode, self.compress_type = info.filename, "r", info.compress_type
+class _Writer(io.BytesIO):
+    def __init__(self, zf, info):
+        super().__init__()
+        self._zf, self._zi = zf, info
+    def close(self):
+        if not self.closed:
+            data = self.getvalue()
+            super().close()
+            self._zf._writing = False
+            self._zf._put(self._zi, data)
+class ZipFile:
+    fp = None
+    def __init__(self, file, mode="r", compression=ZIP_STORED, allowZip64=True, compresslevel=None, *, strict_timestamps=True, metadata_encoding=None):
+        if mode not in ("r", "w", "x", "a"): raise ValueError("ZipFile requires mode 'r', 'w', 'x', or 'a'")
+        if compression not in (0, 8): raise NotImplementedError("That compression method is not supported")
+        self.compression, self.compresslevel, self.mode, self.NameToInfo, self.filelist, self.pwd, self.comment, self._writing, self.debug = compression, compresslevel, mode, {}, [], None, b"", False, 0
+        self._own = not hasattr(file, "read") and not hasattr(file, "write")
+        if self._own:
+            import os
+            file = os.fspath(file)
+            self.filename = file
+            if mode == "a" and not os.path.exists(file): mode = "w"
+            self.fp = open(file, {"r": "rb", "w": "w+b", "x": "x+b", "a": "r+b"}[mode])
+        else: self.fp, self.filename = file, getattr(file, "name", None)
+        self._dirty, self._base = mode in ("w", "x"), 0
+        try:
+            if mode in ("r", "a"):
+                e = _end(self.fp)
+                if e is None:
+                    if mode == "r": raise BadZipFile("File is not a zip file")
+                    self.fp.seek(0, 2)
+                    self.start_dir = self.fp.tell()
+                    self._dirty = True
+                else: self._directory(e)
+            else:
+                try: self.start_dir = self.fp.tell()
+                except (OSError, AttributeError): self.start_dir = 0
+        except BaseException:
+            if self._own: self.fp.close()
+            self.fp = None
+            raise
+    def _directory(self, e):
+        n, size, cat, self.comment, at = e
+        shift = at - size - cat                         # data in front of the archive
+        if shift < 0: raise BadZipFile("Bad magic number for central directory")
+        self.fp.seek(cat + shift)
+        self.start_dir = cat + shift
+        b, p = self.fp.read(size), 0
+        while p + 46 <= len(b):
+            if b[p:p + 4] != b"PK\1\2": raise BadZipFile("Bad magic number for central directory")
+            _, cv, sysv, ev, _, flags, method, t, d, crc, cs, us, ln, le, lc, disk, ia, ea, off = struct.unpack("<4s4B4HL2L5H2L", b[p:p + 46])
+            name = b[p + 46:p + 46 + ln]
+            z = ZipInfo(name.decode("utf-8") if flags & 0x800 else name.decode("cp437"), (1980 + (d >> 9), d >> 5 & 15, d & 31, t >> 11, t >> 5 & 63, (t & 31) * 2))
+            z.extra, z.comment = b[p + 46 + ln:p + 46 + ln + le], b[p + 46 + ln + le:p + 46 + ln + le + lc]
+            z.create_version, z.create_system, z.extract_version, z.flag_bits, z.compress_type, z.CRC, z.compress_size, z.file_size, z.internal_attr, z.external_attr = cv, sysv, ev, flags, method, crc, cs, us, ia, ea
+            x = z.extra
+            while len(x) >= 4:
+                kind, l = struct.unpack("<HH", x[:4])
+                if kind == 1:
+                    q = x[4:4 + l]
+                    for a in ("file_size", "compress_size"):
+                        if getattr(z, a) == 0xFFFFFFFF:
+                            setattr(z, a, int.from_bytes(q[:8], "little"))
+                            q = q[8:]
+                    if off == 0xFFFFFFFF: off = int.from_bytes(q[:8], "little")
+                x = x[4 + l:]
+            z.header_offset = off + shift
+            self.filelist.append(z)
+            self.NameToInfo[z.filename] = z
+            p += 46 + ln + le + lc
+        if len(self.filelist) != n: raise BadZipFile("wrong number of entries in the central directory")
+    def _open(self):
+        if self.fp is None: raise ValueError("Attempt to use ZIP archive that was already closed")
+    def namelist(self): return [z.filename for z in self.filelist]
+    def infolist(self): return self.filelist
+    def getinfo(self, name):
+        if name not in self.NameToInfo: raise KeyError(f"There is no item named {name!r} in the archive")
+        return self.NameToInfo[name]
+    def read(self, name, pwd=None):
+        self._open()
+        z = name if isinstance(name, ZipInfo) else self.getinfo(name)
+        self.fp.seek(z.header_offset)
+        h = self.fp.read(30)
+        if len(h) != 30 or h[:4] != b"PK\3\4": raise BadZipFile("Bad magic number for file header")
+        ln, le = struct.unpack("<HH", h[26:30])
+        self.fp.seek(ln + le, 1)
+        if z.flag_bits & 1: raise RuntimeError(f"File {z.filename!r} is encrypted, password required for extraction")
+        if z.compress_type not in (0, 8): raise NotImplementedError("That compression method is not supported")
+        data = self.fp.read(z.compress_size)
+        if len(data) < z.compress_size: raise EOFError
+        if z.compress_type == 8:
+            try: data = zlib.decompressobj(-15).decompress(data, z.file_size + 1)       # never more than the directory promises
+            except zlib.error as e: raise BadZipFile(f"{z.filename}: {e}") from None
+        if len(data) != z.file_size or zlib.crc32(data) != z.CRC: raise BadZipFile(f"Bad CRC-32 for file {z.filename!r}")
+        return data
+    def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+        self._open()
+        if mode == "w":
+            if self._writing: raise ValueError("Can't write to the ZIP file while there is another write handle open on it. Close the first handle before opening another.")
+            self._writing = True
+            return _Writer(self, name if isinstance(name, ZipInfo) else self._info(name))
+        if mode != "r": raise ValueError('open() requires mode "r" or "w"')
+        z = name if isinstance(name, ZipInfo) else self.getinfo(name)
+        return ZipExtFile(self.read(z), z)
+    def testzip(self):
+        for z in self.filelist:
+            try: self.read(z)
+            except (BadZipFile, EOFError): return z.filename
+    def _info(self, name):
+        z = ZipInfo(name, _time.localtime()[:6])
+        z.compress_type, z.compress_level, z.external_attr = self.compression, self.compresslevel, (0o40775 << 16 | 0x10) if name.endswith("/") else 0o600 << 16
+        return z
+    def writestr(self, name, data, compress_type=None, compresslevel=None):
+        z = name if isinstance(name, ZipInfo) else self._info(name)
+        if compress_type is not None: z.compress_type = compress_type
+        if compresslevel is not None: z.compress_level = compresslevel
+        self._put(z, data.encode() if isinstance(data, str) else bytes(data))
+    def write(self, filename, arcname=None, compress_type=None, compresslevel=None):
+        z = ZipInfo.from_file(filename, arcname)
+        if z.is_dir(): return self._put(z, b"")
+        z.compress_type, z.compress_level = self.compression if compress_type is None else compress_type, self.compresslevel if compresslevel is None else compresslevel
+        with open(filename, "rb") as f: self._put(z, f.read())
+    def mkdir(self, name, mode=511):
+        n = name.filename if isinstance(name, ZipInfo) else name
+        z = ZipInfo(n if n.endswith("/") else n + "/", _time.localtime()[:6])
+        z.external_attr = (0o40000 | mode) << 16 | 0x10
+        self._put(z, b"")
+    def _put(self, z, data):
+        self._open()
+        if self.mode == "r": raise ValueError("write() requires mode 'w', 'x', or 'a'")
+        if self._writing: raise ValueError("Can't write to ZIP archive while an open writing handle exists.")
+        if z.filename in self.NameToInfo:
+            import warnings
+            warnings.warn(f"Duplicate name: {z.filename!r}", stacklevel=3)
+        z.CRC, z.file_size = zlib.crc32(data), len(data)
+        if z.is_dir() or not data: z.compress_type = 0 if z.is_dir() else z.compress_type
+        body = zlib._d.deflate(data, -1 if z.compress_level is None else z.compress_level) if z.compress_type == 8 else data
+        z.compress_size, z.header_offset = len(body), self.start_dir
+        name = z.filename.encode()
+        if not z.filename.isascii(): z.flag_bits |= 0x800
+        self.fp.seek(self.start_dir)
+        big = z.file_size > ZIP64_LIMIT or z.compress_size > ZIP64_LIMIT
+        extra = z.extra + (struct.pack("<HHQQ", 1, 16, z.file_size, z.compress_size) if big else b"")
+)VX", R"VX(        self.fp.write(struct.pack("<4s5H3L2H", b"PK\3\4", 45 if big else 20, z.flag_bits, z.compress_type, *self._when(z), z.CRC, 0xFFFFFFFF if big else z.compress_size, 0xFFFFFFFF if big else z.file_size, len(name), len(extra)) + name + extra)
+        self.fp.write(body)
+        self.start_dir = self.fp.tell()
+        self.filelist.append(z)
+        self.NameToInfo[z.filename] = z
+        self._dirty = True
+    @staticmethod
+    def _when(z):
+        y, mo, d, h, mi, s = z.date_time
+        return h << 11 | mi << 5 | s // 2, (y - 1980) << 9 | mo << 5 | d
+    def _target(self, z, path):
+        import os
+        name = z.filename.replace("/", os.sep)
+        parts = [p for p in os.path.splitdrive(name)[1].split(os.sep) if p not in ("", ".", "..")]
+        if os.name == "nt": parts = ["".join(["_" if c in ':<>|"?*' else c for c in p]).rstrip(". ") for p in parts]
+        return os.path.normpath(os.path.join(path, *[p for p in parts if p]))
+    def extract(self, member, path=None, pwd=None):
+        import os
+        z = member if isinstance(member, ZipInfo) else self.getinfo(member)
+        t = self._target(z, os.getcwd() if path is None else os.fspath(path))
+        if z.is_dir():
+            os.makedirs(t, exist_ok=True)
+            return t
+        os.makedirs(os.path.dirname(t), exist_ok=True)
+        data = self.read(z)
+        with open(t, "wb") as f: f.write(data)
+        return t
+    def extractall(self, path=None, members=None, pwd=None):
+        for m in self.namelist() if members is None else members: self.extract(m, path)
+    def printdir(self, file=None):
+        print("%-46s %19s %12s" % ("File Name", "Modified    ", "Size"), file=file)
+        for z in self.filelist: print("%-46s %s %12d" % (z.filename, "%d-%02d-%02d %02d:%02d:%02d" % z.date_time, z.file_size), file=file)
+    def setpassword(self, pwd): self.pwd = pwd
+    def close(self):
+        if self.fp is None: return
+        if self._writing: raise ValueError("Can't close the ZIP file while there is an open writing handle on it. Close the writing handle before closing the zip.")
+        try:
+            if self.mode != "r" and self._dirty:
+                self.fp.seek(self.start_dir)
+                for z in self.filelist:
+                    name, wide = z.filename.encode(), b""
+                    vals = [z.file_size, z.compress_size, z.header_offset]
+                    if any([v > ZIP64_LIMIT for v in vals]):
+                        big = [v for v in vals if v > ZIP64_LIMIT]
+                        wide = struct.pack(f"<HH{len(big)}Q", 1, 8 * len(big), *big)
+                        vals = [0xFFFFFFFF if v > ZIP64_LIMIT else v for v in vals]
+                    extra = z.extra + wide
+                    self.fp.write(struct.pack("<4s4B4HL2L5H2L", b"PK\1\2", z.create_version, z.create_system, 45 if wide else z.extract_version, 0, z.flag_bits, z.compress_type, *self._when(z), z.CRC, vals[1], vals[0], len(name), len(extra), len(z.comment), 0, z.internal_attr, z.external_attr, vals[2]) + name + extra + z.comment)
+                end = self.fp.tell()
+                n, size, at = len(self.filelist), end - self.start_dir, self.start_dir
+                if n > 65535 or at > ZIP64_LIMIT or size > ZIP64_LIMIT:
+                    self.fp.write(struct.pack("<4sQ2H2L4Q", b"PK\6\6", 44, 45, 45, 0, 0, n, n, size, at) + struct.pack("<4sLQL", b"PK\6\7", 0, end, 1))
+                    n, size, at = min(n, 65535), min(size, 0xFFFFFFFF), min(at, 0xFFFFFFFF)
+                self.fp.write(struct.pack("<4s4H2LH", b"PK\5\6", 0, 0, n, n, size, at, len(self.comment)) + self.comment)
+                if self.mode == "a" and hasattr(self.fp, "truncate"): self.fp.truncate()
+                if hasattr(self.fp, "flush"): self.fp.flush()
+        finally:
+            f, self.fp = self.fp, None
+            if self._own: f.close()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def __repr__(self): return f"<zipfile.ZipFile filename={self.filename!r} mode={self.mode!r}>" if self.fp else "<zipfile.ZipFile [closed]>"
+class Path:
+    def __init__(self, root, at=""): self.root, self.at = root if isinstance(root, ZipFile) else ZipFile(root), at
+    def _names(self):
+        out = set()
+        for n in self.root.namelist():
+            out.add(n)
+            p = n.rstrip("/").split("/")
+            for k in range(1, len(p)): out.add("/".join(p[:k]) + "/")
+        return out
+    name = property(lambda s: s.at.rstrip("/").split("/")[-1] or s.root.filename)
+    suffix = property(lambda s: "." + s.name.rpartition(".")[2] if "." in s.name[1:] else "")
+    stem = property(lambda s: s.name[:len(s.name) - len(s.suffix)])
+    parent = property(lambda s: Path(s.root, "/".join(s.at.rstrip("/").split("/")[:-1] + [""]) if "/" in s.at.rstrip("/") else ""))
+    def is_dir(self): return not self.at or self.at.endswith("/")
+    def is_file(self): return self.exists() and not self.is_dir()
+    def exists(self): return not self.at or self.at in self._names()
+    def joinpath(self, *o):
+        n = "/".join([self.at.rstrip("/")] * bool(self.at) + [str(x) for x in o])
+        return Path(self.root, n + "/" if n + "/" in self._names() and n not in self._names() else n)
+    __truediv__ = joinpath
+    def iterdir(self):
+        if not self.is_dir(): raise ValueError("Can't listdir a file")
+        return (Path(self.root, n) for n in sorted(self._names()) if n.startswith(self.at) and n != self.at and "/" not in n[len(self.at):].rstrip("/"))
+    def open(self, mode="r", *a, **kw):
+        if self.is_dir(): raise IsADirectoryError(self)
+        if "w" not in mode and not self.exists(): raise FileNotFoundError(self)
+        f = self.root.open(self.at, mode.replace("b", "")[0])
+        return f if "b" in mode else io.TextIOWrapper(f, *a, **kw)
+    def read_text(self, *a, **kw): return self.root.read(self.at).decode(*a or ("utf-8",))
+    def read_bytes(self): return self.root.read(self.at)
+    def __str__(self): return f"{self.root.filename}/{self.at}" if self.at else str(self.root.filename)
+    def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
+def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
+)VX", nullptr};
+const char* const M110[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -12977,7 +13736,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M107[] = {R"VX(# profile: standard
+const char* const M111[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -13250,30 +14009,34 @@ const LibModule LIB_MODULES[] = {
     {"shutil", 1, M81},
     {"socket", 1, M82},
     {"socketserver", 1, M83},
-    {"ssl", 1, M84},
-    {"stat", 0, M85},
-    {"statistics", 0, M86},
-    {"string", 0, M87},
-    {"struct", 0, M88},
-    {"subprocess", 1, M89},
-    {"sys", 0, M90},
-    {"tempfile", 1, M91},
-    {"textwrap", 0, M92},
-    {"threading", 1, M93},
-    {"tomllib", 0, M94},
-    {"traceback", 0, M95},
-    {"types", 0, M96},
-    {"typing", 0, M97},
-    {"urllib.error", 0, M98},
-    {"urllib.parse", 0, M99},
-    {"urllib.request", 1, M100},
-    {"urllib.response", 0, M101},
-    {"urllib", 0, M102},
-    {"uuid", 0, M103},
-    {"warnings", 0, M104},
-    {"weakref", 0, M105},
-    {"zlib", 0, M106},
-    {"zoneinfo", 1, M107},
+    {"sqlite3.dbapi2", 1, M84},
+    {"sqlite3", 1, M85},
+    {"ssl", 1, M86},
+    {"stat", 0, M87},
+    {"statistics", 0, M88},
+    {"string", 0, M89},
+    {"struct", 0, M90},
+    {"subprocess", 1, M91},
+    {"sys", 0, M92},
+    {"tarfile", 0, M93},
+    {"tempfile", 1, M94},
+    {"textwrap", 0, M95},
+    {"threading", 1, M96},
+    {"tomllib", 0, M97},
+    {"traceback", 0, M98},
+    {"types", 0, M99},
+    {"typing", 0, M100},
+    {"urllib.error", 0, M101},
+    {"urllib.parse", 0, M102},
+    {"urllib.request", 1, M103},
+    {"urllib.response", 0, M104},
+    {"urllib", 0, M105},
+    {"uuid", 0, M106},
+    {"warnings", 0, M107},
+    {"weakref", 0, M108},
+    {"zipfile", 0, M109},
+    {"zlib", 0, M110},
+    {"zoneinfo", 1, M111},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

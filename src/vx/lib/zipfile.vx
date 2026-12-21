@@ -1,0 +1,296 @@
+# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+import io, struct, zlib, time as _time
+class BadZipFile(Exception): pass
+class LargeZipFile(Exception): pass
+BadZipfile = error = BadZipFile
+ZIP_STORED, ZIP_DEFLATED, ZIP_BZIP2, ZIP_LZMA, ZIP64_LIMIT = 0, 8, 12, 14, (1 << 31) - 1
+class ZipInfo:
+    def __init__(self, filename="NoName", date_time=(1980, 1, 1, 0, 0, 0)):
+        k = filename.find("\0")
+        self.orig_filename = filename
+        self.filename = (filename if k < 0 else filename[:k]).replace("\\", "/")
+        if date_time[0] < 1980: raise ValueError("ZIP does not support timestamps before 1980")
+        self.date_time, self.compress_type, self.compress_level, self.comment, self.extra, self.create_system, self.create_version, self.extract_version, self.flag_bits, self.external_attr, self.internal_attr, self.header_offset, self.CRC, self.compress_size, self.file_size, self.volume = tuple(date_time), 0, None, b"", b"", 3, 20, 20, 0, 0, 0, 0, 0, 0, 0, 0
+    @classmethod
+    def from_file(cls, filename, arcname=None, *, strict_timestamps=True):
+        import os
+        st = os.stat(filename)
+        d = os.path.isdir(filename)
+        t = _time.localtime(st.st_mtime)[:6]
+        name = os.path.normpath(os.path.splitdrive(str(filename) if arcname is None else str(arcname))[1]).replace(os.sep, "/").lstrip("/")
+        z = cls(name + "/" if d else name, t if t[0] >= 1980 else (1980, 1, 1, 0, 0, 0))
+        z.external_attr = (st.st_mode & 0xFFFF) << 16 | (0x10 if d else 0)
+        z.file_size = 0 if d else st.st_size
+        return z
+    def is_dir(self): return self.filename.endswith("/")
+    def __repr__(self): return f"<ZipInfo filename={self.filename!r}" + (f" compress_type={'deflate' if self.compress_type == 8 else self.compress_type}" if self.compress_type else "") + (f" file_size={self.file_size!r}" if not self.is_dir() or self.file_size else "") + (f" compress_size={self.compress_size!r}" if (not self.is_dir() or self.compress_size) and (self.compress_type or self.file_size != self.compress_size) else "") + ">"
+def is_zipfile(f):
+    try:
+        if hasattr(f, "read"):
+            at = f.tell()
+            ok = _end(f) is not None
+            f.seek(at)
+            return ok
+        with open(f, "rb") as g: return _end(g) is not None
+    except (OSError, BadZipFile): return False
+def _end(f):
+    f.seek(0, 2)
+    size = f.tell()
+    f.seek(max(0, size - 65557))
+    b = f.read()
+    k = b.rfind(b"PK\5\6")
+    if k < 0 or len(b) - k < 22: return None
+    _, _, _, _, n, csize, cat, clen = struct.unpack("<4s4H2LH", b[k:k + 22])
+    comment, at = b[k + 22:k + 22 + clen], size - len(b) + k
+    if (n == 0xFFFF or csize == 0xFFFFFFFF or cat == 0xFFFFFFFF) and at >= 20:
+        f.seek(at - 20)
+        l = f.read(20)
+        if l[:4] == b"PK\6\7":
+            f.seek(struct.unpack("<4sLQL", l)[2])
+            e = f.read(56)
+            if e[:4] == b"PK\6\6":
+                n, csize, cat = struct.unpack("<QQQ", e[32:56])
+                at -= 20 + 56
+    return n, csize, cat, comment, at
+class ZipExtFile(io.BytesIO):
+    def __init__(self, data, info):
+        super().__init__(data)
+        self.name, self.mode, self.compress_type = info.filename, "r", info.compress_type
+class _Writer(io.BytesIO):
+    def __init__(self, zf, info):
+        super().__init__()
+        self._zf, self._zi = zf, info
+    def close(self):
+        if not self.closed:
+            data = self.getvalue()
+            super().close()
+            self._zf._writing = False
+            self._zf._put(self._zi, data)
+class ZipFile:
+    fp = None
+    def __init__(self, file, mode="r", compression=ZIP_STORED, allowZip64=True, compresslevel=None, *, strict_timestamps=True, metadata_encoding=None):
+        if mode not in ("r", "w", "x", "a"): raise ValueError("ZipFile requires mode 'r', 'w', 'x', or 'a'")
+        if compression not in (0, 8): raise NotImplementedError("That compression method is not supported")
+        self.compression, self.compresslevel, self.mode, self.NameToInfo, self.filelist, self.pwd, self.comment, self._writing, self.debug = compression, compresslevel, mode, {}, [], None, b"", False, 0
+        self._own = not hasattr(file, "read") and not hasattr(file, "write")
+        if self._own:
+            import os
+            file = os.fspath(file)
+            self.filename = file
+            if mode == "a" and not os.path.exists(file): mode = "w"
+            self.fp = open(file, {"r": "rb", "w": "w+b", "x": "x+b", "a": "r+b"}[mode])
+        else: self.fp, self.filename = file, getattr(file, "name", None)
+        self._dirty, self._base = mode in ("w", "x"), 0
+        try:
+            if mode in ("r", "a"):
+                e = _end(self.fp)
+                if e is None:
+                    if mode == "r": raise BadZipFile("File is not a zip file")
+                    self.fp.seek(0, 2)
+                    self.start_dir = self.fp.tell()
+                    self._dirty = True
+                else: self._directory(e)
+            else:
+                try: self.start_dir = self.fp.tell()
+                except (OSError, AttributeError): self.start_dir = 0
+        except BaseException:
+            if self._own: self.fp.close()
+            self.fp = None
+            raise
+    def _directory(self, e):
+        n, size, cat, self.comment, at = e
+        shift = at - size - cat                         # data in front of the archive
+        if shift < 0: raise BadZipFile("Bad magic number for central directory")
+        self.fp.seek(cat + shift)
+        self.start_dir = cat + shift
+        b, p = self.fp.read(size), 0
+        while p + 46 <= len(b):
+            if b[p:p + 4] != b"PK\1\2": raise BadZipFile("Bad magic number for central directory")
+            _, cv, sysv, ev, _, flags, method, t, d, crc, cs, us, ln, le, lc, disk, ia, ea, off = struct.unpack("<4s4B4HL2L5H2L", b[p:p + 46])
+            name = b[p + 46:p + 46 + ln]
+            z = ZipInfo(name.decode("utf-8") if flags & 0x800 else name.decode("cp437"), (1980 + (d >> 9), d >> 5 & 15, d & 31, t >> 11, t >> 5 & 63, (t & 31) * 2))
+            z.extra, z.comment = b[p + 46 + ln:p + 46 + ln + le], b[p + 46 + ln + le:p + 46 + ln + le + lc]
+            z.create_version, z.create_system, z.extract_version, z.flag_bits, z.compress_type, z.CRC, z.compress_size, z.file_size, z.internal_attr, z.external_attr = cv, sysv, ev, flags, method, crc, cs, us, ia, ea
+            x = z.extra
+            while len(x) >= 4:
+                kind, l = struct.unpack("<HH", x[:4])
+                if kind == 1:
+                    q = x[4:4 + l]
+                    for a in ("file_size", "compress_size"):
+                        if getattr(z, a) == 0xFFFFFFFF:
+                            setattr(z, a, int.from_bytes(q[:8], "little"))
+                            q = q[8:]
+                    if off == 0xFFFFFFFF: off = int.from_bytes(q[:8], "little")
+                x = x[4 + l:]
+            z.header_offset = off + shift
+            self.filelist.append(z)
+            self.NameToInfo[z.filename] = z
+            p += 46 + ln + le + lc
+        if len(self.filelist) != n: raise BadZipFile("wrong number of entries in the central directory")
+    def _open(self):
+        if self.fp is None: raise ValueError("Attempt to use ZIP archive that was already closed")
+    def namelist(self): return [z.filename for z in self.filelist]
+    def infolist(self): return self.filelist
+    def getinfo(self, name):
+        if name not in self.NameToInfo: raise KeyError(f"There is no item named {name!r} in the archive")
+        return self.NameToInfo[name]
+    def read(self, name, pwd=None):
+        self._open()
+        z = name if isinstance(name, ZipInfo) else self.getinfo(name)
+        self.fp.seek(z.header_offset)
+        h = self.fp.read(30)
+        if len(h) != 30 or h[:4] != b"PK\3\4": raise BadZipFile("Bad magic number for file header")
+        ln, le = struct.unpack("<HH", h[26:30])
+        self.fp.seek(ln + le, 1)
+        if z.flag_bits & 1: raise RuntimeError(f"File {z.filename!r} is encrypted, password required for extraction")
+        if z.compress_type not in (0, 8): raise NotImplementedError("That compression method is not supported")
+        data = self.fp.read(z.compress_size)
+        if len(data) < z.compress_size: raise EOFError
+        if z.compress_type == 8:
+            try: data = zlib.decompressobj(-15).decompress(data, z.file_size + 1)       # never more than the directory promises
+            except zlib.error as e: raise BadZipFile(f"{z.filename}: {e}") from None
+        if len(data) != z.file_size or zlib.crc32(data) != z.CRC: raise BadZipFile(f"Bad CRC-32 for file {z.filename!r}")
+        return data
+    def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+        self._open()
+        if mode == "w":
+            if self._writing: raise ValueError("Can't write to the ZIP file while there is another write handle open on it. Close the first handle before opening another.")
+            self._writing = True
+            return _Writer(self, name if isinstance(name, ZipInfo) else self._info(name))
+        if mode != "r": raise ValueError('open() requires mode "r" or "w"')
+        z = name if isinstance(name, ZipInfo) else self.getinfo(name)
+        return ZipExtFile(self.read(z), z)
+    def testzip(self):
+        for z in self.filelist:
+            try: self.read(z)
+            except (BadZipFile, EOFError): return z.filename
+    def _info(self, name):
+        z = ZipInfo(name, _time.localtime()[:6])
+        z.compress_type, z.compress_level, z.external_attr = self.compression, self.compresslevel, (0o40775 << 16 | 0x10) if name.endswith("/") else 0o600 << 16
+        return z
+    def writestr(self, name, data, compress_type=None, compresslevel=None):
+        z = name if isinstance(name, ZipInfo) else self._info(name)
+        if compress_type is not None: z.compress_type = compress_type
+        if compresslevel is not None: z.compress_level = compresslevel
+        self._put(z, data.encode() if isinstance(data, str) else bytes(data))
+    def write(self, filename, arcname=None, compress_type=None, compresslevel=None):
+        z = ZipInfo.from_file(filename, arcname)
+        if z.is_dir(): return self._put(z, b"")
+        z.compress_type, z.compress_level = self.compression if compress_type is None else compress_type, self.compresslevel if compresslevel is None else compresslevel
+        with open(filename, "rb") as f: self._put(z, f.read())
+    def mkdir(self, name, mode=511):
+        n = name.filename if isinstance(name, ZipInfo) else name
+        z = ZipInfo(n if n.endswith("/") else n + "/", _time.localtime()[:6])
+        z.external_attr = (0o40000 | mode) << 16 | 0x10
+        self._put(z, b"")
+    def _put(self, z, data):
+        self._open()
+        if self.mode == "r": raise ValueError("write() requires mode 'w', 'x', or 'a'")
+        if self._writing: raise ValueError("Can't write to ZIP archive while an open writing handle exists.")
+        if z.filename in self.NameToInfo:
+            import warnings
+            warnings.warn(f"Duplicate name: {z.filename!r}", stacklevel=3)
+        z.CRC, z.file_size = zlib.crc32(data), len(data)
+        if z.is_dir() or not data: z.compress_type = 0 if z.is_dir() else z.compress_type
+        body = zlib._d.deflate(data, -1 if z.compress_level is None else z.compress_level) if z.compress_type == 8 else data
+        z.compress_size, z.header_offset = len(body), self.start_dir
+        name = z.filename.encode()
+        if not z.filename.isascii(): z.flag_bits |= 0x800
+        self.fp.seek(self.start_dir)
+        big = z.file_size > ZIP64_LIMIT or z.compress_size > ZIP64_LIMIT
+        extra = z.extra + (struct.pack("<HHQQ", 1, 16, z.file_size, z.compress_size) if big else b"")
+        self.fp.write(struct.pack("<4s5H3L2H", b"PK\3\4", 45 if big else 20, z.flag_bits, z.compress_type, *self._when(z), z.CRC, 0xFFFFFFFF if big else z.compress_size, 0xFFFFFFFF if big else z.file_size, len(name), len(extra)) + name + extra)
+        self.fp.write(body)
+        self.start_dir = self.fp.tell()
+        self.filelist.append(z)
+        self.NameToInfo[z.filename] = z
+        self._dirty = True
+    @staticmethod
+    def _when(z):
+        y, mo, d, h, mi, s = z.date_time
+        return h << 11 | mi << 5 | s // 2, (y - 1980) << 9 | mo << 5 | d
+    def _target(self, z, path):
+        import os
+        name = z.filename.replace("/", os.sep)
+        parts = [p for p in os.path.splitdrive(name)[1].split(os.sep) if p not in ("", ".", "..")]
+        if os.name == "nt": parts = ["".join(["_" if c in ':<>|"?*' else c for c in p]).rstrip(". ") for p in parts]
+        return os.path.normpath(os.path.join(path, *[p for p in parts if p]))
+    def extract(self, member, path=None, pwd=None):
+        import os
+        z = member if isinstance(member, ZipInfo) else self.getinfo(member)
+        t = self._target(z, os.getcwd() if path is None else os.fspath(path))
+        if z.is_dir():
+            os.makedirs(t, exist_ok=True)
+            return t
+        os.makedirs(os.path.dirname(t), exist_ok=True)
+        data = self.read(z)
+        with open(t, "wb") as f: f.write(data)
+        return t
+    def extractall(self, path=None, members=None, pwd=None):
+        for m in self.namelist() if members is None else members: self.extract(m, path)
+    def printdir(self, file=None):
+        print("%-46s %19s %12s" % ("File Name", "Modified    ", "Size"), file=file)
+        for z in self.filelist: print("%-46s %s %12d" % (z.filename, "%d-%02d-%02d %02d:%02d:%02d" % z.date_time, z.file_size), file=file)
+    def setpassword(self, pwd): self.pwd = pwd
+    def close(self):
+        if self.fp is None: return
+        if self._writing: raise ValueError("Can't close the ZIP file while there is an open writing handle on it. Close the writing handle before closing the zip.")
+        try:
+            if self.mode != "r" and self._dirty:
+                self.fp.seek(self.start_dir)
+                for z in self.filelist:
+                    name, wide = z.filename.encode(), b""
+                    vals = [z.file_size, z.compress_size, z.header_offset]
+                    if any([v > ZIP64_LIMIT for v in vals]):
+                        big = [v for v in vals if v > ZIP64_LIMIT]
+                        wide = struct.pack(f"<HH{len(big)}Q", 1, 8 * len(big), *big)
+                        vals = [0xFFFFFFFF if v > ZIP64_LIMIT else v for v in vals]
+                    extra = z.extra + wide
+                    self.fp.write(struct.pack("<4s4B4HL2L5H2L", b"PK\1\2", z.create_version, z.create_system, 45 if wide else z.extract_version, 0, z.flag_bits, z.compress_type, *self._when(z), z.CRC, vals[1], vals[0], len(name), len(extra), len(z.comment), 0, z.internal_attr, z.external_attr, vals[2]) + name + extra + z.comment)
+                end = self.fp.tell()
+                n, size, at = len(self.filelist), end - self.start_dir, self.start_dir
+                if n > 65535 or at > ZIP64_LIMIT or size > ZIP64_LIMIT:
+                    self.fp.write(struct.pack("<4sQ2H2L4Q", b"PK\6\6", 44, 45, 45, 0, 0, n, n, size, at) + struct.pack("<4sLQL", b"PK\6\7", 0, end, 1))
+                    n, size, at = min(n, 65535), min(size, 0xFFFFFFFF), min(at, 0xFFFFFFFF)
+                self.fp.write(struct.pack("<4s4H2LH", b"PK\5\6", 0, 0, n, n, size, at, len(self.comment)) + self.comment)
+                if self.mode == "a" and hasattr(self.fp, "truncate"): self.fp.truncate()
+                if hasattr(self.fp, "flush"): self.fp.flush()
+        finally:
+            f, self.fp = self.fp, None
+            if self._own: f.close()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def __repr__(self): return f"<zipfile.ZipFile filename={self.filename!r} mode={self.mode!r}>" if self.fp else "<zipfile.ZipFile [closed]>"
+class Path:
+    def __init__(self, root, at=""): self.root, self.at = root if isinstance(root, ZipFile) else ZipFile(root), at
+    def _names(self):
+        out = set()
+        for n in self.root.namelist():
+            out.add(n)
+            p = n.rstrip("/").split("/")
+            for k in range(1, len(p)): out.add("/".join(p[:k]) + "/")
+        return out
+    name = property(lambda s: s.at.rstrip("/").split("/")[-1] or s.root.filename)
+    suffix = property(lambda s: "." + s.name.rpartition(".")[2] if "." in s.name[1:] else "")
+    stem = property(lambda s: s.name[:len(s.name) - len(s.suffix)])
+    parent = property(lambda s: Path(s.root, "/".join(s.at.rstrip("/").split("/")[:-1] + [""]) if "/" in s.at.rstrip("/") else ""))
+    def is_dir(self): return not self.at or self.at.endswith("/")
+    def is_file(self): return self.exists() and not self.is_dir()
+    def exists(self): return not self.at or self.at in self._names()
+    def joinpath(self, *o):
+        n = "/".join([self.at.rstrip("/")] * bool(self.at) + [str(x) for x in o])
+        return Path(self.root, n + "/" if n + "/" in self._names() and n not in self._names() else n)
+    __truediv__ = joinpath
+    def iterdir(self):
+        if not self.is_dir(): raise ValueError("Can't listdir a file")
+        return (Path(self.root, n) for n in sorted(self._names()) if n.startswith(self.at) and n != self.at and "/" not in n[len(self.at):].rstrip("/"))
+    def open(self, mode="r", *a, **kw):
+        if self.is_dir(): raise IsADirectoryError(self)
+        if "w" not in mode and not self.exists(): raise FileNotFoundError(self)
+        f = self.root.open(self.at, mode.replace("b", "")[0])
+        return f if "b" in mode else io.TextIOWrapper(f, *a, **kw)
+    def read_text(self, *a, **kw): return self.root.read(self.at).decode(*a or ("utf-8",))
+    def read_bytes(self): return self.root.read(self.at)
+    def __str__(self): return f"{self.root.filename}/{self.at}" if self.at else str(self.root.filename)
+    def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
+def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")

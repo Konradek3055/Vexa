@@ -1,0 +1,191 @@
+# profile: standard
+import _sqlite3 as _s, _collections_abc as _abc
+class Warning(Exception): pass
+class Error(Exception): sqlite_errorcode = sqlite_errorname = None
+class InterfaceError(Error): pass
+class DatabaseError(Error): pass
+class DataError(DatabaseError): pass
+class OperationalError(DatabaseError): pass
+class IntegrityError(DatabaseError): pass
+class InternalError(DatabaseError): pass
+class ProgrammingError(DatabaseError): pass
+class NotSupportedError(DatabaseError): pass
+apilevel, paramstyle, threadsafety, sqlite_version = "2.0", "qmark", 3, _s.version
+sqlite_version_info, version = tuple([int(x) for x in _s.version.split(".")]), "2.6.0"
+PARSE_DECLTYPES, PARSE_COLNAMES, SQLITE_OK, SQLITE_DENY, SQLITE_IGNORE, LEGACY_TRANSACTION_CONTROL = 1, 2, 0, 1, 2, -1
+import datetime as _dt, time as _time
+Date, Time, Timestamp, Binary = _dt.date, _dt.time, _dt.datetime, memoryview
+STRING, BINARY, NUMBER, DATETIME, ROWID = str, bytes, float, _dt.datetime, int
+_adapters, _converters = {_dt.date: lambda d: d.isoformat(), _dt.datetime: lambda d: d.isoformat(" ")}, {"DATE": lambda b: _dt.date.fromisoformat(b.decode()), "TIMESTAMP": lambda b: _dt.datetime.fromisoformat(b.decode())}
+def register_adapter(t, f): _adapters[t] = f
+def register_converter(name, f): _converters[name.upper()] = f
+def complete_statement(s): return s.rstrip().endswith(";")
+def _call(f, *a):
+    try: return f(*a)
+    except RuntimeError as e:
+        if not (e.args and isinstance(e.args[0], tuple) and e.args[0][0] == "sqlite"): raise
+        _, code, text = e.args[0]
+        k = {2: InternalError, 12: InternalError, 11: DatabaseError, 19: IntegrityError, 20: IntegrityError, 18: DataError, 21: InterfaceError, 25: InterfaceError, 26: DatabaseError}.get(code & 255, OperationalError)
+        err = k(text)
+        err.sqlite_errorcode = code
+        raise err from None
+class Row:
+    def __init__(self, cursor, values): self._n, self._v = [d[0] for d in cursor.description], tuple(values)
+    def keys(self): return list(self._n)
+    def __getitem__(self, i):
+        if isinstance(i, str):
+            for n, v in zip(self._n, self._v):
+                if n.lower() == i.lower(): return v
+            raise IndexError("No item with that key")
+        return self._v[i]
+    def __len__(self): return len(self._v)
+    def __iter__(self): return iter(self._v)
+    def __eq__(self, o): return isinstance(o, Row) and self._n == o._n and self._v == o._v
+    def __hash__(self): return hash(self._v)
+    def __repr__(self): return "<sqlite3.Row object>"
+class Cursor:
+    arraysize = 1
+    def __init__(self, connection): self.connection, self.description, self.rowcount, self.lastrowid, self._st, self._next, self.row_factory, self._closed = connection, None, -1, None, None, None, connection.row_factory, False
+    def _done(self):
+        if self._st is not None:
+            _s.finalize(self._st)
+            self._st = self._next = None
+    def _bind(self, st, names, args):
+        named = [n for n in names if n and n[0] in ":@$"]
+        if isinstance(args, dict) or named and not isinstance(args, (list, tuple)):
+            vals = []
+            for i, n in enumerate(names):
+                if not n: raise ProgrammingError(f"Binding {i + 1} has no name, but you supplied a dictionary (which has only names).")
+                try: vals.append(args[n[1:]])
+                except KeyError: raise ProgrammingError(f"You did not supply a value for binding parameter :{n[1:]}.") from None
+        else:
+            vals = list(args)
+            if len(vals) != len(names): raise ProgrammingError(f"Incorrect number of bindings supplied. The current statement uses {len(names)}, and there are {len(vals)} supplied.")
+        for i, v in enumerate(vals, 1):
+            if not isinstance(v, (int, float, str, bytes, type(None))) or type(v) in _adapters:
+                f = _adapters.get(type(v))
+                v = f(v) if f else v.__conform__(PrepareProtocol) if hasattr(v, "__conform__") else bytes(v) if isinstance(v, (bytearray, memoryview)) else v
+            if not _call(_s.bind, st, i, v): raise ProgrammingError(f"Error binding parameter {i}: type '{type(v).__name__}' is not supported")
+    def _step(self): return _call(_s.step, self._st, self.connection._id())
+    def execute(self, sql, parameters=()): return self._run(sql, [parameters], False)
+    def executemany(self, sql, seq): return self._run(sql, seq, True)
+    def _run(self, sql, sets, many):
+        c, db = self.connection, self.connection._id()
+        if self._closed: raise ProgrammingError("Cannot operate on a closed cursor.")
+        self._done()
+        st, end, cols, changes, names = _call(_s.prepare, db, sql, 0)
+        self.description, self.rowcount = None, -1
+        if st is None: return self
+        rest = sql[end:] if sql.isascii() else sql.encode()[end:].decode()
+        try:
+            if rest.strip() and _s.prepare(db, rest, 0)[0] is not None: raise ProgrammingError("You can only execute one statement at a time.")
+        except RuntimeError: raise ProgrammingError("You can only execute one statement at a time.") from None
+        word = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ""
+        while word.startswith("--") or word.startswith("/*"):
+            sql = sql.lstrip()
+            sql = sql[sql.find("\n") + 1:] if word.startswith("--") else sql[sql.find("*/") + 2:]
+            word = (sql.split(None, 1) or [""])[0].upper()
+        dml = word in ("INSERT", "UPDATE", "DELETE", "REPLACE")
+        if many and not dml:
+            _s.finalize(st)
+            raise ProgrammingError("executemany() can only execute DML statements.")
+        if dml and c.isolation_level is not None and not c.in_transaction: c._plain("BEGIN " + c.isolation_level)
+        self._st, total = st, 0
+        try:
+            for args in sets:
+                if total == 0 and not many: pass
+                elif self._st is None: self._st, *_ = _call(_s.prepare, db, sql, 0)
+                self._bind(self._st, names, args)
+                if cols: self.description = tuple([(n, None, None, None, None, None, None) for n in cols])
+                self._next = self._step()
+                if dml:
+                    if many or not cols: self._done()
+                    total += _s.info(db)[0]
+                elif self._next is None: self._done()
+        except BaseException:
+            self._done()
+            raise
+        if dml:
+            self.rowcount = total
+            if word in ("INSERT", "REPLACE") and not many: self.lastrowid = _s.info(db)[2]
+        return self
+    def executescript(self, script):
+        c, db, at = self.connection, self.connection._id(), 0
+        if c.in_transaction: c.commit()
+        data = script.encode()
+        while at < len(data):
+            st, end, *_ = _call(_s.prepare, db, script, at)
+            if st is not None:
+                try:
+                    while _call(_s.step, st, db) is not None: pass
+                finally: _s.finalize(st)
+            if end <= at: break
+            at = end
+        return self
+    def __iter__(self): return self
+    def __next__(self):
+        r = self._next
+        if r is None: raise StopIteration
+        self._next = self._step()
+        if self._next is None: self._done()
+        tf = self.connection.text_factory
+        if tf is not str: r = tuple([tf(x.encode()) if isinstance(x, str) else x for x in r])
+        f = self.row_factory
+        return r if f is None else f(self, r)
+    def fetchone(self): return next(self, None)
+    def fetchmany(self, size=None):
+        out = []
+        for _ in range(self.arraysize if size is None else size):
+            r = next(self, None)
+            if r is None: break
+            out.append(r)
+        return out
+    def fetchall(self): return list(self)
+    def setinputsizes(self, s): pass
+    def setoutputsize(self, s, c=None): pass
+    def close(self):
+        self._done()
+        self._closed = True
+class PrepareProtocol: pass
+class Connection:
+    def __init__(self, database, timeout=5.0, detect_types=0, isolation_level="", check_same_thread=True, factory=None, cached_statements=128, uri=False, *, autocommit=LEGACY_TRANSACTION_CONTROL):
+        self._db = _call(_s.open, database, timeout)
+        self.isolation_level, self.row_factory, self.text_factory, self._funcs, self.autocommit = isolation_level, None, str, {}, autocommit
+        if autocommit is True: self.isolation_level = None
+    def _id(self):
+        if self._db is None: raise ProgrammingError("Cannot operate on a closed database.")
+        return self._db
+    def _plain(self, sql):
+        st, *_ = _call(_s.prepare, self._id(), sql, 0)
+        try: _call(_s.step, st, self._db)
+        finally: _s.finalize(st)
+    in_transaction = property(lambda self: _s.info(self._id())[3])
+    total_changes = property(lambda self: _s.info(self._id())[1])
+    def cursor(self, factory=Cursor): return factory(self)
+    def execute(self, *a): return self.cursor().execute(*a)
+    def executemany(self, *a): return self.cursor().executemany(*a)
+    def executescript(self, *a): return self.cursor().executescript(*a)
+    def commit(self):
+        if self.in_transaction: self._plain("COMMIT")
+    def rollback(self):
+        if self.in_transaction: self._plain("ROLLBACK")
+    def close(self):
+        if self._db is not None:
+            _s.close(self._db)
+            self._db = None
+    def iterdump(self):
+        yield "BEGIN TRANSACTION;"
+        q = lambda v: "NULL" if v is None else "X'" + v.hex() + "'" if isinstance(v, bytes) else "'" + v.replace("'", "''") + "'" if isinstance(v, str) else repr(v)
+        for name, kind, sql in self.execute("SELECT name, type, sql FROM sqlite_master WHERE sql NOT NULL AND type == 'table' ORDER BY name").fetchall():
+            if name.startswith("sqlite_"): continue
+            yield sql + ";"
+            n = name.replace('"', '""')
+            for r in self.execute(f'SELECT * FROM "{n}"'): yield f'INSERT INTO "{n}" VALUES({",".join(map(q, r))});'
+        for _, _, sql in self.execute("SELECT name, type, sql FROM sqlite_master WHERE sql NOT NULL AND type IN ('index', 'trigger', 'view')").fetchall(): yield sql + ";"
+        yield "COMMIT;"
+    def create_function(self, *a, **kw): raise NotSupportedError("functions written in VX cannot be called from SQL")
+    create_aggregate = create_collation = create_window_function = set_authorizer = set_progress_handler = set_trace_callback = create_function
+    def interrupt(self): pass
+    def __enter__(self): return self
+    def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()
+def connect(database, timeout=5.0, *a, factory=Connection, **kw): return (factory or Connection)(database, timeout, *a, **kw)

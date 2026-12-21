@@ -64,7 +64,7 @@ bool inside(const std::string& path, const std::vector<std::string>& roots) {
     return false;
 }
 
-struct File { FILE* f = nullptr; bool canRead = false, canWrite = false; int last = 0; };     // last: 1 = read, 2 = write (C needs a seek between them)
+struct File { FILE* f = nullptr; bool canRead = false, canWrite = false; int last = 0; bool dirty = false; };     // last: 1 = read, 2 = write (C needs a seek between them)
 struct FileTable {
     std::unordered_map<int, File> open;
     int next = 3;
@@ -82,7 +82,14 @@ File& fileOf(VM& vm, Value v, int dir) {
     File& f = it->second;
     if (dir && f.last && f.last != dir) fseek(f.f, 0, SEEK_CUR);
     if (dir) f.last = dir;
+    f.dirty |= dir == 2;
     return f;
+}
+/** What a program wrote is visible to its next file operation even when it forgot close(): open(p, "w").write(x); open(p).read() */
+void settle(VM& vm) {
+    auto it = vm.nativeState.find("files");
+    if (it == vm.nativeState.end() || !it->second) return;
+    for (auto& [id, f] : ((FileTable*)it->second.get())->open) if (f.dirty) { fflush(f.f); f.dirty = false; }
 }
 FILE* openPath(const std::string& p, const std::string& mode) {
 #ifdef _WIN32
@@ -826,10 +833,12 @@ void osFail(VM& vm, int code, const std::string& path, const std::string& text) 
 }
 
 void VM::checkRead(const std::string& path) {
+    settle(*this);
     if (!policy.read) osFail(*this, EPERM, path, "reading files is not allowed (sandbox)");
     if (!policy.readRoots.empty() && !inside(path, policy.readRoots)) osFail(*this, EPERM, path, "reading is allowed only in the folders given with --allow-read");
 }
 void VM::checkWrite(const std::string& path) {
+    settle(*this);
     if (!policy.write) osFail(*this, EPERM, path, "writing files is not allowed (sandbox)");
     if (!policy.writeRoots.empty() && !inside(path, policy.writeRoots)) osFail(*this, EPERM, path, "writing is allowed only in the folders given with --allow-write");
 }
@@ -840,6 +849,7 @@ void VM::checkNet(const std::string& host, int port) {
     osFail(*this, EPERM, host, "this host is not in the list given with --allow-net");
 }
 void VM::checkRun() {
+    settle(*this);
     if (!policy.run) osFail(*this, EPERM, "", "running other programs needs the trusted profile (vx --profile trusted, or --allow-run)");
 }
 

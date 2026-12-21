@@ -10,6 +10,7 @@
 #ifdef _MSC_VER
 #include <intrin.h>
 #endif
+#include <algorithm>
 #include <cstdint>
 #include <atomic>
 #include <cstddef>
