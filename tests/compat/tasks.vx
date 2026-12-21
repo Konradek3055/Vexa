@@ -1,0 +1,141 @@
+# async/await, async generators, exception groups, exception context, tracebacks, unassigned locals, new syntax
+import asyncio, contextlib, traceback
+async def add(a, b):
+    await asyncio.sleep(0.001)
+    return a + b
+class Ctx:
+    async def __aenter__(self): print("enter"); return 5
+    async def __aexit__(self, t, v, tb): print("exit", t and t.__name__); return t is KeyError
+async def agen(n):
+    try:
+        for i in range(n):
+            await asyncio.sleep(0)
+            yield i
+    finally:
+        print("agen closed")
+async def fails(): raise ValueError("bad")
+async def main():
+    print(await add(1, 2), await asyncio.gather(add(1, 1), add(2, 2), add(3, 3)))
+    async with Ctx() as c, Ctx(): print("body", c)
+    async with Ctx(): raise KeyError("swallowed")
+    out = []
+    async for i in agen(3): out.append(i)
+    else: out.append("else")
+    print(out, [x * 2 async for x in agen(3) if x], {x: await add(x, 1) async for x in agen(2)})
+    async for i in agen(5):
+        if i == 1: break
+    r = await asyncio.gather(fails(), add(1, 1), return_exceptions=True)
+    print(r)
+    t = asyncio.create_task(add(5, 5))
+    print(t.done(), await t, t.done(), t.result())
+    try: await asyncio.wait_for(asyncio.sleep(1), 0.01)
+    except asyncio.TimeoutError: print("timeout")
+    slow = asyncio.create_task(asyncio.sleep(10))
+    await asyncio.sleep(0)
+    slow.cancel()
+    try: await slow
+    except asyncio.CancelledError: print("cancelled", slow.cancelled())
+    q = asyncio.Queue(maxsize=1)
+    async def producer():
+        for i in range(3): await q.put(i)
+        await q.put(None)
+    async def consumer():
+        got = []
+        while (v := await q.get()) is not None: got.append(v)
+        return got
+    _, got = await asyncio.gather(producer(), consumer())
+    print(got)
+    try:
+        async with asyncio.TaskGroup() as tg:
+            t1 = tg.create_task(add(1, 2))
+            tg.create_task(fails())
+    except* ValueError as eg: print("group", eg.exceptions)
+    lock, ev = asyncio.Lock(), asyncio.Event()
+    async def waiter():
+        await ev.wait()
+        async with lock: return "woken"
+    w = asyncio.create_task(waiter())
+    await asyncio.sleep(0)
+    ev.set()
+    print(await w, await anext(agen(1)))
+    @contextlib.asynccontextmanager
+    async def cm():
+        print("in")
+        try: yield "v"
+        finally: print("out")
+    async with cm() as v: print(v)
+    async with asyncio.timeout(5): await asyncio.sleep(0)
+    return "done"
+print(asyncio.run(main()))
+coro = add(1, 2)
+print(type(coro).__name__)
+coro.close()
+
+try:
+    raise ExceptionGroup("many", [ValueError(1), TypeError(2), ExceptionGroup("in", [ValueError(3), OSError(4)])])
+except* ValueError as e: print("V", e, e.exceptions)
+except* (TypeError, OSError) as e: print("T", len(e.exceptions))
+try:
+    try: raise ExceptionGroup("g", [KeyError("k"), ValueError(1)])
+    except* KeyError: raise RuntimeError("from handler")
+except ExceptionGroup as e: print(type(e).__name__, [type(x).__name__ for x in e.exceptions])
+eg = ExceptionGroup("x", [ValueError(1), TypeError(2)])
+print(eg.split(ValueError), eg.subgroup(TypeError), repr(eg), str(eg))
+def inner(): return 1 // 0
+def outer():
+    try: inner()
+    except ZeroDivisionError as e: raise ValueError("wrapped")
+try: outer()
+except ValueError as e:
+    print(repr(e.__context__), e.__cause__, e.__suppress_context__, [f.name for f in traceback.extract_tb(e.__traceback__)], [f.name for f in traceback.extract_tb(e.__context__.__traceback__)])
+    print(e.__traceback__.tb_lineno, e.__traceback__.tb_next.tb_frame.f_code.co_name)
+try:
+    try: {}["a"]
+    except KeyError as e: raise LookupError("x") from e
+except LookupError as e: print(repr(e.__cause__), e.__suppress_context__)
+def nested():
+    try: raise KeyError(1)
+    except KeyError:
+        try: raise ValueError(2)
+        except ValueError: pass
+        try: raise
+        except Exception as e: return repr(e)
+print(nested())
+def gen():
+    try: yield 1
+    except ValueError as e: yield repr(e.__context__)
+    yield 3
+g = gen()
+next(g)
+try: raise KeyError("outer")
+except KeyError: print(g.throw(ValueError("v")), next(g))
+def unbound():
+    print(later)
+    later = 1
+for f in (unbound,):
+    try: f()
+    except UnboundLocalError as e: print(e)
+try:
+    try: raise ValueError("a")
+    except ValueError as e: pass
+    print(e)
+except NameError as x: print(type(x).__name__)
+def fin():
+    for i in range(3):
+        try: continue
+        finally: print("fin", i)
+    try: return "ret"
+    finally: print("last")
+print(fin())
+with (contextlib.nullcontext(1) as a, contextlib.nullcontext(2) as b): print(a, b)
+match {"a": 1, "b": 2, 3: 4}:
+    case {"a": x, 3: y, **rest}: print(x, y, rest)
+match [1, [2, 3, 4], "s"]:
+    case [int(n), [first, *others], str() as t]: print(n, first, others, t)
+def pos(a, /, b, *, c): return a, b, c
+print(pos(1, b=2, c=3))
+try: pos(a=1, b=2, c=3)
+except TypeError: print("TypeError")
+class M:
+    def __getitem__(self, i): return i
+print(M()[1:2, ::3], M()[1:2], M()[..., 0], M()[1, 2])

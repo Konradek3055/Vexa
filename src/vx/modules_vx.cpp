@@ -1,6 +1,8 @@
 // Standard modules written in VX itself (pure computation, every profile). Installed on first import.
 #include <cstring>
 
+#include "lib_embedded.h"
+#include "native.h"
 #include "vx.h"
 
 namespace vx {
@@ -1191,6 +1193,7 @@ const Src MODULES[] = {{"_types", CORE_TYPES}, {"_excgroup", CORE_EXCGROUP}, {"c
 
 // Returns true and installs the module if `name` is one of the VX-written standard modules.
 void VM::emitText(const std::string& text, bool err, bool flush) {
+    if (writeRaw) { if (!text.empty()) writeRaw(text, err); return; }
     std::string& pend = err ? errPending : printPending;
     auto& out = err && printErr ? printErr : print;
     std::string all = pend + text;
@@ -1240,23 +1243,42 @@ void VM::installSysNatives() {
     });
 }
 
+/** Runs the source of a built-in module. While it runs, the module is already registered (circular imports). */
+void VM::runModule(const std::string& name, const std::string& src) {
+    ObjDict* mod = module(name);
+    mod->set(strv("__name__"), strv(name));
+    const size_t dot = name.rfind('.');
+    mod->set(strv("__package__"), strv(dot == std::string::npos ? "" : name.substr(0, dot)));
+    ObjDict* saved = compilingGlobals;
+    compilingGlobals = mod;
+    NativeScope ns(*this);
+    ObjFunc* fn;
+    try { fn = compile(*this, src, "<" + name + ">"); } catch (...) { compilingGlobals = saved; modules->erase(strv(name)); throw; }
+    compilingGlobals = saved;
+    try { callValue(Value::obj(alloc<ObjClosure>(fn)), 0, nullptr); } catch (...) { modules->erase(strv(name)); throw; }
+}
+
 bool VM::installVxModule(const std::string& name) {
+    const int level = (int)policy.profile;
+    auto blocked = [&](int need) { fail("ModuleNotFoundError", "No module named '" + name + "' in the " + (level ? "standard" : "sandbox") + " profile (it needs " + (need == 2 ? "trusted" : "standard") + ")"); };
     for (auto& m : MODULES) {
         if (name != m.name) continue;
         if (name == "re") installRegexNatives();
         if (name == "sys") installSysNatives();
-        ObjDict* mod = module(name);
-        mod->set(strv("__name__"), strv(name));
-        ObjDict* saved = compilingGlobals;
-        compilingGlobals = mod;
-        ObjFunc* fn;
-        try { fn = compile(*this, m.src, name); } catch (...) { compilingGlobals = saved; throw; }
-        compilingGlobals = saved;
-        roots.push_back(Value::obj(fn));
-        ObjClosure* cl = alloc<ObjClosure>(fn);
-        roots.back() = Value::obj(cl);
-        try { callValue(Value::obj(cl), 0, nullptr); } catch (...) { roots.pop_back(); throw; }
-        roots.pop_back();
+        runModule(name, m.src);
+        return true;
+    }
+    static const std::unordered_map<std::string, int> native = {{"fs", 1}, {"_os", 1}, {"_process", 1}, {"_thread", 1}, {"_socket", 1}, {"_sqlite3", 1}, {"_deflate", 0}};
+    if (auto it = native.find(name); it != native.end()) {
+        if (level < it->second) blocked(it->second);
+        return installNative(*this, name);
+    }
+    for (const LibModule* m = LIB_MODULES; m->name; m++) {
+        if (name != m->name) continue;
+        if (level < m->level) blocked(m->level);
+        std::string src;
+        for (const char* const* p = m->parts; *p; p++) src += *p;
+        runModule(name, src);
         return true;
     }
     return false;

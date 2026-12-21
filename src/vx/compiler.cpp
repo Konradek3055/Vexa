@@ -782,6 +782,23 @@ private:
         return it != ops.end() ? it->second : C_NOT_IN;
     }
 
+    /** One instruction for `x op y` / `x op 1` when the operands are local variables or a small number. */
+    bool fused(Expr* a, Expr* b, uint32_t op, Op ll, Op lk, int l) {
+        const int x = a->k == EK::Name ? localSlot(a->s) : -1;
+        if (x < 0 || x > 255) return false;
+        if (b->k == EK::Name) {
+            const int y = localSlot(b->s);
+            if (y < 0 || y > 255) return false;
+            emit(ll, (uint32_t)x | (uint32_t)y << 8 | op << 20, l);
+            return true;
+        }
+        if (b->k != EK::Num || !(b->isFloat || std::fabs(b->num) < 9007199254740992.0)) return false;
+        const uint32_t k = constant(Value::numf(b->num, b->isFloat));
+        if (k > 0xFFF) return false;
+        emit(lk, (uint32_t)x | k << 8 | op << 20, l);
+        return true;
+    }
+
     void expr(Expr* e) {
         int l = e->line;
         switch (e->k) {
@@ -866,8 +883,9 @@ private:
                 emit(e->s == "not" ? OP_NOT : e->s == "-" ? OP_NEG : e->s == "~" ? OP_BNOT : OP_POS, 0, l);
                 break;
             case EK::Bin: {
-                expr(e->a.get());
                 uint32_t op = binop(e->s, l);
+                if (fused(e->a.get(), e->b.get(), op, OP_LL_BIN, OP_LK_BIN, l)) break;
+                expr(e->a.get());
                 if (e->b->k == EK::Num && (e->b->isFloat || std::fabs(e->b->num) < 9007199254740992.0)) { uint32_t k = constant(Value::numf(e->b->num, e->b->isFloat)); if (k < 0x100000) { emit(OP_BIN_K, op | (k << 4), l); break; } }
                 expr(e->b.get());
                 emit(OP_BIN, op, l);
@@ -877,8 +895,9 @@ private:
             case EK::Or: { expr(e->a.get()); size_t j = emit(OP_JUMP_IF_TRUE_KEEP, 0, l); emit(OP_POP, 0, l); expr(e->b.get()); patch(j, here()); break; }
             case EK::Compare: {
                 if (e->ops.size() == 1) {
-                    expr(e->items[0].get());
                     uint32_t c = cmpop(e->ops[0]);
+                    if (c <= C_NE && fused(e->items[0].get(), e->items[1].get(), c, OP_LL_CMP, OP_LK_CMP, l)) break;
+                    expr(e->items[0].get());
                     if (e->items[1]->k == EK::Num && c <= C_NE && (e->items[1]->isFloat || std::fabs(e->items[1]->num) < 9007199254740992.0)) { uint32_t k = constant(Value::numf(e->items[1]->num, e->items[1]->isFloat)); if (k < 0x100000) { emit(OP_CMP_K, c | (k << 4), l); break; } }
                     expr(e->items[1].get());
                     emit(OP_CMP, c, l);

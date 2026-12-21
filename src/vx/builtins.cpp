@@ -20,6 +20,8 @@ namespace vx {
 
 std::string formatSpec(VM& vm, Value v, const std::string& spec);
 std::string asciiRepr(const std::string& s);
+std::string encodeText(VM& vm, Value s, const std::string& encoding, const std::string& errors);
+std::string decodeText(VM& vm, Value b, const std::string& encoding, const std::string& errors);
 bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, const KwArgs* kw, Value& out);
 
 // Error classes (except ValueError as e: e.message) and events (on / send / off).
@@ -82,8 +84,21 @@ class StopAsyncIteration(Error): pass
 class LookupError(Error): pass
 class ValueError(Error): pass
 class UnicodeError(ValueError): pass
-class UnicodeDecodeError(UnicodeError): pass
-class UnicodeEncodeError(UnicodeError): pass
+class UnicodeDecodeError(UnicodeError):
+    def __init__(self, encoding, object, start, end, reason):
+        ValueError.__init__(self, encoding, object, start, end, reason)
+        self.encoding, self.object, self.start, self.end, self.reason = encoding, object, start, end, reason
+    def __str__(self):
+        if self.end == self.start + 1 and self.start < len(self.object):
+            c = self.object[self.start]
+            what = f"byte 0x{c:02x}" if isinstance(c, int) else "character " + (f"'\\x{ord(c):02x}'" if ord(c) < 256 else f"'\\u{ord(c):04x}'" if ord(c) < 65536 else f"'\\U{ord(c):08x}'")
+            return f"{self.encoding!r} codec can't {self._verb} {what} in position {self.start}: {self.reason}"
+        return f"{self.encoding!r} codec can't {self._verb} {self._unit} in position {self.start}-{self.end - 1}: {self.reason}"
+    _verb, _unit = "decode", "bytes"
+class UnicodeEncodeError(UnicodeError):
+    _verb, _unit = "encode", "characters"
+    __init__ = UnicodeDecodeError.__init__
+    __str__ = UnicodeDecodeError.__str__
 class UnicodeTranslateError(UnicodeError): pass
 class TypeError(Error): pass
 class KeyError(LookupError):
@@ -408,7 +423,7 @@ std::string strip(const std::string& s, const std::string& chars, bool l, bool r
 
 void setAdd(VM& vm, ObjDict* d, Value x) {
     if (x.isObj() && x.o->type == OT::List && !((ObjList*)x.o)->tuple) vm.fail("TypeError", "A list cannot be a set element (use a tuple)");
-    if (d->keys.size() >= vm.limits.maxCollection) vm.error("Set is too large");
+    if (d->size() >= vm.limits.maxCollection) vm.error("Set is too large");
     d->set(x, Value::nil());
 }
 
@@ -749,20 +764,10 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         }
         if (meq(m, "encode")) {
             // str.encode(encoding="utf-8", errors="strict") → bytes
-            std::string enc = argc > 0 ? asStr(*this, a[0], "encode")->s : "utf-8";
+            std::string enc = argc > 0 && !a[0].isNil() ? asStr(*this, a[0], "encode")->s : "utf-8", errors = argc > 1 && !a[1].isNil() ? asStr(*this, a[1], "encode")->s : "strict";
             if (Value e = kwarg(kw, "encoding"); !e.isNil()) enc = asStr(*this, e, "encode")->s;
-            for (auto& ch : enc) ch = (char)std::tolower((unsigned char)ch);
-            if (enc == "utf-8" || enc == "utf8") return bytes(s);
-            if (enc == "ascii" || enc == "latin-1" || enc == "latin1" || enc == "iso-8859-1") {
-                unsigned limit = enc == "ascii" ? 0x80 : 0x100;
-                std::string out;
-                for (uint32_t c : uni::decode(s)) {
-                    if (c >= limit) fail("ValueError", "'" + enc + "' codec can't encode character U+" + [&] { char b[12]; snprintf(b, sizeof b, "%04X", c); return std::string(b); }());
-                    out += (char)c;
-                }
-                return bytes(out);
-            }
-            fail("ValueError", "unknown encoding: " + enc);
+            if (Value e = kwarg(kw, "errors"); !e.isNil()) errors = asStr(*this, e, "encode")->s;
+            return bytes(encodeText(*this, recv, enc, errors));
         }
     }
     if (recv.isObj() && recv.o->type == OT::List) {
@@ -880,41 +885,19 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
     if (recv.isObj() && recv.o->type == OT::Bytes) {
         const std::string& d = ((ObjBytes*)recv.o)->data;
         if (meq(m, "decode")) {
-            std::string enc = argc > 0 ? asStr(*this, a[0], "decode")->s : "utf-8";
-            std::string errors = argc > 1 ? asStr(*this, a[1], "decode")->s : "strict";
+            std::string enc = argc > 0 && !a[0].isNil() ? asStr(*this, a[0], "decode")->s : "utf-8", errors = argc > 1 && !a[1].isNil() ? asStr(*this, a[1], "decode")->s : "strict";
             if (Value e = kwarg(kw, "encoding"); !e.isNil()) enc = asStr(*this, e, "decode")->s;
             if (Value e = kwarg(kw, "errors"); !e.isNil()) errors = asStr(*this, e, "decode")->s;
-            for (auto& ch : enc) ch = (char)std::tolower((unsigned char)ch);
-            std::string out;
-            if (enc == "latin-1" || enc == "latin1" || enc == "iso-8859-1") { for (unsigned char c : d) uni::encode(out, c); return text(out); }
-            if (enc == "ascii") {
-                for (unsigned char c : d) { if (c >= 0x80) { if (errors == "strict") fail("ValueError", "'ascii' codec can't decode byte"); if (errors == "replace") uni::encode(out, 0xFFFD); continue; } out += (char)c; }
-                return text(out);
-            }
-            if (enc != "utf-8" && enc != "utf8") fail("ValueError", "unknown encoding: " + enc);
-            // validate UTF-8 (overlong forms, surrogates and out-of-range code points are invalid)
-            for (size_t i = 0; i < d.size();) {
-                unsigned char c = d[i];
-                size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
-                bool ok = len > 0 && i + len <= d.size();
-                uint32_t cp = 0;
-                if (ok && len > 1) {
-                    cp = c & (0x7F >> len);
-                    for (size_t k = 1; k < len; k++) { unsigned char cc = d[i + k]; if ((cc & 0xC0) != 0x80) { ok = false; break; } cp = (cp << 6) | (cc & 0x3F); }
-                    if (ok && ((len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) || (len == 4 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))) ok = false;
-                }
-                if (!ok) {
-                    if (errors == "strict") fail("ValueError", "'utf-8' codec can't decode byte at position " + std::to_string(i));
-                    if (errors == "replace") uni::encode(out, 0xFFFD);
-                    i++;
-                    continue;
-                }
-                out.append(d, i, len);
-                i += len;
-            }
-            return text(out);
+            return text(decodeText(*this, recv, enc, errors));
         }
-        if (meq(m, "hex")) { std::string r; char b[4]; for (unsigned char c : d) { snprintf(b, sizeof b, "%02x", c); r += b; } return text(r); }
+        if (meq(m, "hex")) {
+            std::string r, sep = argc ? asStr(*this, a[0], "hex")->s : "";
+            const int64_t each = argc > 1 ? intArg(a[1], "hex") : 1, n = (int64_t)d.size();
+            for (int64_t i = 0; i < n; i++) {
+                if (i && !sep.empty() && each && (each > 0 ? (n - i) % each : i % -each) == 0) r += sep;
+                r += "0123456789abcdef"[(unsigned char)d[(size_t)i] >> 4];
+                r += "0123456789abcdef"[d[(size_t)i] & 15];
+            } return text(r); }
         const bool isMut = ((ObjBytes*)recv.o)->mut;
         auto same = [&](std::string t) { Value r = bytes(std::move(t)); ((ObjBytes*)r.o)->mut = isMut; return r; };
         if (meq(m, "join")) {
@@ -981,7 +964,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         };
         auto result = [&](auto keep) {
             ObjDict* r = dict(); r->isSet = true; r->frozen = d->frozen;
-            const ValVec ks = d->keys;            // __eq__ of an item may change the set
+            const ValVec ks = d->keys();            // __eq__ of an item may change the set
             for (auto& k : ks) if (keep(k)) r->set(k, Value::nil());
             return r;
         };
@@ -989,23 +972,23 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         if (meq(m, "remove")) { if (!d->erase(a[0])) failKey(a[0], "Item not found: " + toStr(a[0], true) + " in set"); return Value::nil(); }
         if (meq(m, "discard")) { d->erase(a[0]); return Value::nil(); }
         if (meq(m, "has")) return Value::boolean(d->find(a[0]) != nullptr);
-        if (meq(m, "pop")) { if (d->keys.empty()) fail("KeyError", "pop from an empty set"); Value k = d->keys.back(); d->erase(k); return k; }
+        if (meq(m, "pop")) { if (d->empty()) fail("KeyError", "pop from an empty set"); Value k = d->rawKey(d->rawSize() - 1); d->erase(k); return k; }
         if (meq(m, "clear")) { d->clear(); return Value::nil(); }
-        if (meq(m, "copy")) { ObjDict* c = dict(); c->isSet = true; c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
+        if (meq(m, "copy")) { ObjDict* c = dict(); c->isSet = true; c->copyFrom(d); return Value::obj(c); }
         if (meq(m, "update")) { for (int i = 0; i < argc; i++) for (auto& x : toVec(*this, a[i])) setAdd(*this, d, x); return Value::nil(); }
-        if (meq(m, "union")) { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([](Value) { return true; }); for (auto& k : o->keys) r->set(k, Value::nil()); roots.pop_back(); return Value::obj(r); }
+        if (meq(m, "union")) { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([](Value) { return true; }); for (auto& k : o->keys()) r->set(k, Value::nil()); roots.pop_back(); return Value::obj(r); }
         if (meq(m, "intersection")) { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([&](Value k) { return o->find(k) != nullptr; }); roots.pop_back(); return Value::obj(r); }
         if (meq(m, "difference")) { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([&](Value k) { return o->find(k) == nullptr; }); roots.pop_back(); return Value::obj(r); }
         if (meq(m, "symmetric_difference")) { ObjDict* o = other(0); bool fz = d->frozen; Value r = binary(B_XOR, recv, Value::obj(o)); ((ObjDict*)r.o)->frozen = fz; return r; }
         if (meq(m, "intersection_update") || meq(m, "difference_update") || meq(m, "symmetric_difference_update")) {
             Value r = recv;
             for (int i = 0; i < argc; i++) r = binary(m[0] == 'i' ? B_AND : m[0] == 'd' ? B_SUB : B_XOR, r, Value::obj(other(i)));
-            if (argc) { auto* x = (ObjDict*)r.o; d->clear(); for (size_t i = 0; i < x->keys.size(); i++) d->set(x->keys[i], Value::nil()); }
+            if (argc) { auto* x = (ObjDict*)r.o; d->clear(); for (size_t i = 0; i < x->size(); i++) d->set(x->keys()[i], Value::nil()); }
             return Value::nil();
         }
-        if (meq(m, "issubset")) { ObjDict* o = other(0); const ValVec ks = d->keys; for (auto& k : ks) if (!o->find(k)) return Value::boolean(false); return Value::boolean(true); }
-        if (meq(m, "issuperset")) { ObjDict* o = other(0); for (auto& k : o->keys) if (!d->find(k)) return Value::boolean(false); return Value::boolean(true); }
-        if (meq(m, "isdisjoint")) { ObjDict* o = other(0); for (auto& k : o->keys) if (d->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        if (meq(m, "issubset")) { ObjDict* o = other(0); const ValVec ks = d->keys(); for (auto& k : ks) if (!o->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        if (meq(m, "issuperset")) { ObjDict* o = other(0); for (auto& k : o->keys()) if (!d->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        if (meq(m, "isdisjoint")) { ObjDict* o = other(0); for (auto& k : o->keys()) if (d->find(k)) return Value::boolean(false); return Value::boolean(true); }
         found = false;
         return Value::nil();
     }
@@ -1016,8 +999,8 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         if (d->owner && (meq(m, "pop") || meq(m, "get") || meq(m, "setdefault")) && a[0].isObj() && a[0].o->type == OT::Str) a[0] = Value::obj(intern((ObjStr*)a[0].o));
         if (d->frozen && (meq(m, "pop") || meq(m, "popitem") || meq(m, "setdefault") || meq(m, "update") || meq(m, "clear"))) fail("TypeError", "this mapping is read-only (the __dict__ of a class: use setattr)");
         if (meq(m, "popitem")) {
-            if (d->keys.empty()) fail("KeyError", "popitem(): dictionary is empty");
-            Value k = d->keys.back(), v = d->vals.back();
+            if (d->empty()) fail("KeyError", "popitem(): dictionary is empty");
+            Value k = d->rawKey(d->rawSize() - 1), v = d->rawVal(d->rawSize() - 1);
             d->erase(k);
             return newList(*this, {k, v}, true);
         }
@@ -1032,12 +1015,12 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         }
         if (meq(m, "setdefault")) { Value* v = d->find(a[0]); if (v) return *v; Value def = argc > 1 ? a[1] : Value::nil(); d->set(a[0], def); return def; }
         if (meq(m, "update")) {
-            if (argc > 0) { if (!a[0].isObj() || a[0].o->type != OT::Dict || ((ObjDict*)a[0].o)->isSet) { a[0] = callValue(Value::obj(typeObjs["dict"]), 1, a); } auto* o = (ObjDict*)a[0].o; const ValVec ks = o->keys, vs = o->vals; for (size_t i = 0; i < ks.size(); i++) d->set(ks[i], vs[i]); if (d->keys.size() > limits.maxCollection) error("Dict is too large"); }
+            if (argc > 0) { if (!a[0].isObj() || a[0].o->type != OT::Dict || ((ObjDict*)a[0].o)->isSet) { a[0] = callValue(Value::obj(typeObjs["dict"]), 1, a); } auto* o = (ObjDict*)a[0].o; const ValVec ks = o->keys(), vs = o->vals(); for (size_t i = 0; i < ks.size(); i++) d->set(ks[i], vs[i]); if (d->size() > limits.maxCollection) error("Dict is too large"); }
             if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
             return Value::nil();
         }
         if (meq(m, "clear")) { d->clear(); return Value::nil(); }
-        if (meq(m, "copy")) { ObjDict* c = dict(); c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
+        if (meq(m, "copy")) { ObjDict* c = dict(); c->copyFrom(d); return Value::obj(c); }
     }
     found = false;
     return Value::nil();
@@ -1136,6 +1119,7 @@ void VM::builtins() {
             vm.callValue(vm.getAttr(vm.stdoutObj, vm.str("write")), 1, &s2);
             return Value::nil();
         }
+        if (vm.writeRaw) { vm.writeRaw(out + (end.isNil() ? "\n" : vm.toStr(end)), false); return Value::nil(); }
         if (end.isNil()) {
             if (vm.printPending.empty()) vm.print(out);
             else { vm.print(vm.printPending + out); vm.printPending.clear(); }
@@ -1331,7 +1315,7 @@ void VM::builtins() {
         ObjDict* d = vm.dict();
         vm.roots.push_back(Value::obj(d));
         if (argc > 0) {
-            if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet) { auto* o = (ObjDict*)a[0].o; d->keys = o->keys; d->vals = o->vals; d->index = o->index; }
+            if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet) { auto* o = (ObjDict*)a[0].o; d->copyFrom(o); }
             else if (a[0].isObj() && a[0].o->type == OT::Inst && ((ObjInst*)a[0].o)->cls->lookup(vm.str("keys"))) {     // any mapping
                 Value ks = vm.callValue(vm.getAttr(a[0], vm.str("keys")), 0, nullptr);
                 vm.roots.push_back(ks);
@@ -1499,7 +1483,7 @@ void VM::builtins() {
         if (a[0].isObj() && a[0].o->type == OT::Inst) for (auto kv : ((ObjInst*)a[0].o)->fields) names.insert(kv.first->s);
         ObjClass* c = a[0].isObj() && a[0].o->type == OT::Inst ? ((ObjInst*)a[0].o)->cls : a[0].isObj() && a[0].o->type == OT::Class ? (ObjClass*)a[0].o : nullptr;
         if (c) { for (auto* k : c->order) names.insert(k->s); for (auto* b : c->mro) for (auto* k : b->order) names.insert(k->s); }
-        else if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet && ((ObjDict*)a[0].o)->find(vm.strv("__name__"))) { for (auto& k : ((ObjDict*)a[0].o)->keys) names.insert(vm.toStr(k)); }
+        else if (a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet && ((ObjDict*)a[0].o)->find(vm.strv("__name__"))) { for (auto& k : ((ObjDict*)a[0].o)->keys()) names.insert(vm.toStr(k)); }
         else for (auto& n : builtinNames(vm.typeName(a[0]))) names.insert(n);
         ObjList* l = vm.list();
         vm.roots.push_back(Value::obj(l));
@@ -1797,6 +1781,15 @@ void VM::builtins() {
             return ((ObjList*)a[0].o)->v[i];
         }))));
     });
+    def("__urandom", [](VM& vm, int argc, Value* a, const KwArgs*) {          // unpredictable bytes of the system
+        needArgs(vm, "urandom", argc, 1, 1);
+        const int64_t n = vm.intArg(a[0], "urandom");
+        if (n < 0 || n > 1 << 24) vm.fail("ValueError", "urandom: bad size");
+        static thread_local std::random_device rd;
+        std::string s;
+        while ((int64_t)s.size() < n) { const auto x = rd(); for (int k = 0; k < 4 && (int64_t)s.size() < n; k++) s += (char)(x >> (8 * k)); }
+        return vm.bytes(std::move(s));
+    });
     def("globals", [](VM& vm, int, Value*, const KwArgs*) { return Value::obj(vm.moduleGlobals()); });
     def("locals", [](VM& vm, int, Value*, const KwArgs*) {
         if (vm.frames.empty() || vm.frames.back().cl->fn->name == vm.frames.back().cl->fn->file) return Value::obj(vm.moduleGlobals());
@@ -1840,7 +1833,7 @@ void VM::builtins() {
         ObjDict* scope = g;
         if (lv.isObj() && lv.o->type == OT::Dict && lv.o != g) {           // names of the calling function are visible, new ones go to `locals`
             scope = (ObjDict*)lv.o;
-            if (g != vm.globals) for (size_t i = 0; i < g->keys.size(); i++) if (!scope->find(g->keys[i])) scope->set(g->keys[i], g->vals[i]);
+            if (g != vm.globals) for (size_t i = 0; i < g->size(); i++) if (!scope->find(g->keys()[i])) scope->set(g->keys()[i], g->vals()[i]);
         }
         std::string src, name = "<string>";
         if (is(a[0], OT::Dict) && ((ObjDict*)a[0].o)->isModule) {               // compile(...)
@@ -1918,7 +1911,7 @@ void VM::builtins() {
     def("__match_rest", [](VM& vm, int argc, Value* a, const KwArgs*) {
         ObjDict* d = vm.dict();
         auto* s = (ObjDict*)a[0].o;
-        d->keys = s->keys; d->vals = s->vals; d->index = s->index;
+        d->copyFrom(s);
         for (int i = 1; i < argc; i++) d->erase(a[i]);
         return Value::obj(d);
     });
@@ -2020,7 +2013,6 @@ void VM::builtins() {
         t->isType = true;
         typeObjs[n] = t;
     }
-    module("json")->set(strv("JSONDecodeError"), global("ValueError"));
     setGlobal("__name__", strv("__main__"));
 }
 

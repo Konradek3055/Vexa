@@ -823,7 +823,7 @@ void Engine::bind() {
 
     // silnik jako moduł: import engine / from engine import *
     vx::ObjDict* mod = vm.module("engine");
-    for (size_t i = 0; i < vm.globals->keys.size(); i++) mod->set(vm.globals->keys[i], vm.globals->vals[i]);
+    for (size_t i = 0; i < vm.globals->size(); i++) mod->set(vm.globals->keys()[i], vm.globals->vals()[i]);
     mod->set(vm.strv("Entity"), Value::obj(entityClass));
     vm.setGlobal("Entity", Value::obj(entityClass));
     // Unity-podobne zachowanie bazowe: class Gracz(Behaviour)

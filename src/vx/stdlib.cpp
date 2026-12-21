@@ -1,64 +1,25 @@
-// VX standard library: json (every profile), fs / os / socket (standard profile only).
+// json (every profile) and the start of the standard and trusted profiles (files, network, threads: native_*.cpp).
 //
-// The host decides the profile. Games and AI-generated code run in the sandbox and get only `json`.
-// The `vx` command-line program calls installStandard(), which adds file, OS and network access.
+// The host decides the profile: VM::policy. Games and AI-generated code run in the sandbox.
+// The `vx` command-line program calls installStandard(), which adds clocks, open() and the modules its policy allows.
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
 
-#include "vx.h"
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
-using sock_t = SOCKET;
-static const sock_t BAD_SOCK = INVALID_SOCKET;
-static void closeSock(sock_t s) { closesocket(s); }
-#else
-#include <netdb.h>
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-using sock_t = int;
-static const sock_t BAD_SOCK = -1;
-static void closeSock(sock_t s) { close(s); }
-#endif
+#include "native.h"
 
 namespace vx {
 
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
-
-namespace fs = std::filesystem;
+void installTime(VM& vm);
+void installSys(VM& vm, const std::string& name);
+void installThreads(VM& vm);
+void installSockets(VM& vm);
+void installSqlite(VM& vm);
+void installZlib(VM& vm);
 
 namespace {
-
-ObjNative* native(VM& vm, const char* name, NativeFn fn) { return vm.alloc<ObjNative>(name, std::move(fn)); }
-
-void put(VM& vm, ObjDict* m, const char* name, NativeFn fn) {
-    Value f = Value::obj(native(vm, name, std::move(fn)));
-    vm.roots.push_back(f);
-    m->set(vm.strv(name), f);
-    vm.roots.pop_back();
-}
-
-void needArgs(VM& vm, const char* fn, int argc, int lo, int hi) {
-    if (argc < lo || argc > hi) vm.fail("TypeError", std::string(fn) + "() takes " + std::to_string(lo) + (lo == hi ? "" : "–" + std::to_string(hi)) + " arguments, got " + std::to_string(argc));
-}
-
-const std::string& strArg(VM& vm, Value v, const char* fn) {
-    if (!v.isObj() || v.o->type != OT::Str) vm.fail("TypeError", std::string(fn) + ": expected a str, got " + vm.typeName(v));
-    return ((ObjStr*)v.o)->s;
-}
 
 // ---------------------------------------------------------------- json
 struct JsonParser {
@@ -66,7 +27,12 @@ struct JsonParser {
     const std::string& s;
     size_t i = 0;
     int depth = 0;
-    [[noreturn]] void bad(const std::string& m) { vm.fail("ValueError", "json: " + m + " at position " + std::to_string(i)); }
+    Value objectHook, pairsHook, floatHook, intHook;
+    [[noreturn]] void bad(const std::string& m) {
+        Value args[3] = {vm.strv(m), vm.text(s), Value::num((double)i)};
+        vm.throwValue(vm.callValue(vm.getAttr(vm.importModule(vm.str("_json")), vm.str("JSONDecodeError")), 3, args));
+    }
+    Value hook(Value fn, Value v) { return vm.callValue(fn, 1, &v); }
     void ws() { while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) i++; }
     bool lit(const char* w) { size_t n = std::strlen(w); if (s.compare(i, n, w) == 0) { i += n; return true; } return false; }
     static void utf8(std::string& out, uint32_t c) {
@@ -116,36 +82,38 @@ struct JsonParser {
     }
     Value value() {
         ws();
-        if (i >= s.size()) bad("unexpected end");
+        if (i >= s.size()) bad("Expecting value");
         if (++depth > 200) bad("nested too deeply");
         struct D { int& d; ~D() { d--; } } dg{depth};
         char c = s[i];
         if (c == '{') {
             i++;
             ObjDict* d = vm.dict();
+            ObjList* pairs = pairsHook.isNil() ? nullptr : vm.list();
             Value dv = Value::obj(d);
             vm.roots.push_back(dv);
+            auto finish = [&] { vm.roots.pop_back(); return pairs ? hook(pairsHook, Value::obj(pairs)) : objectHook.isNil() ? dv : hook(objectHook, dv); };
             ws();
-            if (i < s.size() && s[i] == '}') { i++; vm.roots.pop_back(); return dv; }
+            if (i < s.size() && s[i] == '}') { i++; return finish(); }
             while (true) {
                 ws();
-                if (i >= s.size() || s[i] != '"') bad("expected a key");
+                if (i >= s.size() || s[i] != '"') bad("Expecting property name enclosed in double quotes");
                 Value k = vm.strv(str());
                 vm.roots.push_back(k);
                 ws();
-                if (i >= s.size() || s[i] != ':') bad("expected ':'");
+                if (i >= s.size() || s[i] != ':') bad("Expecting ':' delimiter");
                 i++;
                 Value v = value();
-                if (d->keys.size() >= vm.limits.maxCollection) vm.error("json: object too large");
+                if (d->size() >= vm.limits.maxCollection) vm.error("json: object too large");
+                if (pairs) pairs->v.push_back(tuple(vm, {k, v}));
                 d->set(k, v);
                 vm.roots.pop_back();
                 ws();
                 if (i < s.size() && s[i] == ',') { i++; continue; }
                 if (i < s.size() && s[i] == '}') { i++; break; }
-                bad("expected ',' or '}'");
+                bad("Expecting ',' delimiter");
             }
-            vm.roots.pop_back();
-            return dv;
+            return finish();
         }
         if (c == '[') {
             i++;
@@ -160,7 +128,7 @@ struct JsonParser {
                 ws();
                 if (i < s.size() && s[i] == ',') { i++; continue; }
                 if (i < s.size() && s[i] == ']') { i++; break; }
-                bad("expected ',' or ']'");
+                bad("Expecting ',' delimiter");
             }
             vm.roots.pop_back();
             return lv;
@@ -169,14 +137,20 @@ struct JsonParser {
         if (lit("true")) return Value::boolean(true);
         if (lit("false")) return Value::boolean(false);
         if (lit("null")) return Value::nil();
+        if (lit("NaN")) return Value::fnum(NAN);
+        if (lit("Infinity")) return Value::fnum(INFINITY);
+        if (lit("-Infinity")) return Value::fnum(-INFINITY);
         size_t st = i;
         if (s[i] == '-') i++;
         while (i < s.size() && std::isdigit((unsigned char)s[i])) i++;
         bool fl = false;
         if (i < s.size() && s[i] == '.') { fl = true; i++; while (i < s.size() && std::isdigit((unsigned char)s[i])) i++; }
         if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) { fl = true; i++; if (i < s.size() && (s[i] == '+' || s[i] == '-')) i++; while (i < s.size() && std::isdigit((unsigned char)s[i])) i++; }
-        if (i == st || (i == st + 1 && s[st] == '-')) bad("unexpected character");
-        return Value::numf(std::strtod(s.c_str() + st, nullptr), fl);
+        if (i == st || (i == st + 1 && s[st] == '-')) { i = st; bad("Expecting value"); }
+        if (Value h = fl ? floatHook : intHook; !h.isNil()) return hook(h, vm.text(s.substr(st, i - st)));
+        const double d = std::strtod(s.c_str() + st, nullptr);
+        if (!fl && std::fabs(d) >= 9007199254740992.0) { Value big; if (parseBigInt(vm, s.substr(st, i - st), big)) return big; bad("integer too large"); }
+        return Value::numf(d, fl);
     }
 };
 
@@ -216,6 +190,7 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
     if (level > 200) vm.fail("ValueError", "json.dumps: nested too deeply (circular reference?)");
     if (out.size() > vm.limits.maxString) vm.error("json.dumps: result too long");
     auto nl = [&](int lv) { if (o.pretty) { out += '\n'; for (int i = 0; i < lv; i++) out += o.indent; } };
+    v = unbox(v);
     if (v.isNil()) { out += "null"; return; }
     if (v.isBool()) { out += v.b ? "true" : "false"; return; }
     if (v.isNum()) {
@@ -242,10 +217,13 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
             case OT::Dict: {
                 auto* d = (ObjDict*)v.o;
                 if (d->isSet) break;
-                const ValVec keys = d->keys, vals = d->vals;
+                const ValVec keys = d->keys(), vals = d->vals();
                 std::vector<size_t> order(keys.size());
                 for (size_t i = 0; i < order.size(); i++) order[i] = i;
-                if (o.sortKeys) std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return vm.compare(keys[a], keys[b]) < 0; });
+                if (o.sortKeys) {
+                    for (auto& k : keys) if (!k.isObj() || k.o->type != OT::Str) vm.fail("TypeError", "json.dumps: sort_keys needs keys that are all str");
+                    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return ((ObjStr*)keys[a].o)->s < ((ObjStr*)keys[b].o)->s; });
+                }
                 out += '{';
                 bool first = true;
                 for (size_t i : order) {
@@ -277,228 +255,24 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
     vm.fail("TypeError", std::string("Object of type ") + vm.typeName(v) + " is not JSON serializable");
 }
 
-// ---------------------------------------------------------------- fs / os
-[[noreturn]] void osError(VM& vm, const std::string& what, const std::string& path, const std::error_code& ec) {
-    bool missing = ec == std::errc::no_such_file_or_directory;
-    vm.fail(missing ? "FileNotFoundError" : "OSError", what + " '" + path + "': " + ec.message());
-}
-
-std::string readAll(VM& vm, const std::string& path) {
-    std::error_code ec;
-    if (!fs::exists(path, ec)) osError(vm, "Cannot open", path, std::make_error_code(std::errc::no_such_file_or_directory));
-    auto size = fs::file_size(path, ec);
-    if (ec) osError(vm, "Cannot read", path, ec);
-    if (size > vm.limits.maxString) vm.fail("OSError", "File too large for a string: '" + path + "'");
-    std::ifstream f(path, std::ios::binary);
-    if (!f) osError(vm, "Cannot open", path, std::make_error_code(std::errc::permission_denied));
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
-
-void writeAll(VM& vm, const std::string& path, const std::string& data, bool append) {
-    std::ofstream f(path, std::ios::binary | (append ? std::ios::app : std::ios::trunc));
-    if (!f) osError(vm, "Cannot write", path, std::make_error_code(std::errc::permission_denied));
-    f.write(data.data(), (std::streamsize)data.size());
-    if (!f) osError(vm, "Cannot write", path, std::make_error_code(std::errc::io_error));
-}
-
-// ---------------------------------------------------------------- socket (blocking TCP)
-struct NetInit {
-    NetInit() {
-#ifdef _WIN32
-        WSADATA w;
-        WSAStartup(MAKEWORD(2, 2), &w);
-#endif
-    }
-};
-
-[[noreturn]] void netError(VM& vm, const std::string& what) {
-#ifdef _WIN32
-    int code = WSAGetLastError();
-#else
-    int code = errno;
-#endif
-    vm.fail("OSError", what + " (error " + std::to_string(code) + ")");
-}
-
-sock_t checkSock(VM& vm, Value v, const char* fn) {
-    int64_t s = vm.intArg(v, fn);
-    for (auto x : vm.openSockets) if (x == s) return (sock_t)s;
-    vm.fail("OSError", std::string(fn) + ": not a socket opened by this program");
-}
-
-Value newSock(VM& vm, sock_t s) {
-    vm.openSockets.push_back((int64_t)s);
-    return Value::num((double)(int64_t)s);
-}
-
-const char* HTTP_SRC = R"VX(
-CRLF = "\r\n"
-
-def _split_url(url):
-    if not url.startswith("http://"):
-        raise ValueError("http: only http:// URLs are supported (https needs TLS, planned)")
-    rest = url[7:]
-    slash = rest.find("/")
-    hostport = rest if slash < 0 else rest[:slash]
-    path = "/" if slash < 0 else rest[slash:]
-    host = hostport
-    port = 80
-    if ":" in hostport:
-        host = hostport[:hostport.find(":")]
-        port = int(hostport[hostport.find(":") + 1:])
-    return host, port, path
-
-def request(method, url, body="", headers=None):
-    host, port, path = _split_url(url)
-    s = socket.connect(host, port)
-    try:
-        h = {"Host": host, "Connection": "close", "User-Agent": "vx"}
-        if headers:
-            h.update(headers)
-        if body:
-            h["Content-Length"] = str(len(body))
-        head = method + " " + path + " HTTP/1.0" + CRLF
-        for k, v in h.items():
-            head += k + ": " + v + CRLF
-        socket.send(s, head + CRLF + body)
-        data = ""
-        while True:
-            part = socket.recv(s)
-            if part == "":
-                break
-            data += part
-    finally:
-        socket.close(s)
-    sep = data.find(CRLF + CRLF)
-    if sep < 0:
-        raise OSError("http: bad response")
-    lines = data[:sep].split(CRLF)
-    status = int(lines[0].split(" ")[1])
-    hdrs = {}
-    for line in lines[1:]:
-        i = line.find(":")
-        if i > 0:
-            hdrs[line[:i].strip().lower()] = line[i + 1:].strip()
-    return {"status": status, "headers": hdrs, "body": data[sep + 4:]}
-
-def get(url, headers=None):
-    return request("GET", url, "", headers)
-
-def post(url, body, headers=None):
-    return request("POST", url, body, headers)
-)VX";
-
-// open(): file objects on top of fs. A file is read whole when opened and written when flushed or closed.
-const char* OPEN_VX = R"VX(
-import fs
-import io
-
-class _File:
-    def __init__(self, name, mode, encoding, newline):
-        kind = [c for c in mode if c in "rwax"]
-        if len(kind) != 1 or any(c not in "rwaxbt+" for c in mode) or "b" in mode and "t" in mode:
-            raise ValueError(f"invalid mode: {mode!r}")
-        self.name, self.mode, self.encoding = name, mode, encoding
-        self._binary = "b" in mode
-        self._newline = newline
-        self._reads = kind[0] == "r" or "+" in mode
-        self._writes = kind[0] != "r" or "+" in mode
-        data = b""
-        if kind[0] == "x":
-            if fs.exists(name):
-                raise FileExistsError(f"File exists: {name!r}")
-        if kind[0] == "r" or kind[0] == "a" and fs.exists(name):
-            data = fs.read_bytes(name)
-        if kind[0] in "wx":
-            fs.write_bytes(name, b"")
-        if self._binary:
-            self._m = io.BytesIO(data)
-        else:
-            text = data.decode(encoding)
-            if newline is None and "\r" in text:
-                text = text.replace("\r\n", "\n").replace("\r", "\n")
-            self._m = io.StringIO(text)
-        if kind[0] == "a":
-            self._m.seek(0, 2)
-        self._dirty = False
-        self.closed = False
-    def _check(self, ok, what):
-        if self.closed:
-            raise ValueError("I/O operation on closed file.")
-        if not ok:
-            raise io.UnsupportedOperation("not " + what)
-    def read(self, n=-1):
-        self._check(self._reads, "readable")
-        return self._m.read(n)
-    def readline(self, size=-1):
-        self._check(self._reads, "readable")
-        return self._m.readline(size)
-    def readlines(self, hint=-1): return list(self)
-    def __iter__(self):
-        self._check(self._reads, "readable")
-        return iter(self._m)
-    def __next__(self): return next(self._m)
-    def write(self, s):
-        self._check(self._writes, "writable")
-        n = self._m.write(s)
-        self._dirty = True
-        return n
-    def writelines(self, lines):
-        for l in lines:
-            self.write(l)
-    def flush(self):
-        if self._dirty:
-            data = self._m.getvalue()
-            if not self._binary:
-                if self._newline == "\r\n":
-                    data = data.replace("\n", "\r\n")
-                data = data.encode(self.encoding)
-            fs.write_bytes(self.name, data)
-            self._dirty = False
-    def seek(self, pos, whence=0): return self._m.seek(pos, whence)
-    def tell(self): return self._m.tell()
-    def truncate(self, size=None):
-        self._check(self._writes, "writable")
-        self._dirty = True
-        return self._m.truncate(size)
-    def readable(self): return self._reads
-    def writable(self): return self._writes
-    def seekable(self): return True
-    def close(self):
-        if not self.closed:
-            self.flush()
-            self.closed = True
-    def __enter__(self): return self
-    def __exit__(self, *exc): self.close()
-    def __repr__(self): return f"<file name={self.name!r} mode={self.mode!r}>"
-
-_opened = []
-def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
-    f = _File(str(file), mode, encoding or "utf-8", newline)
-    if f._writes:
-        _opened[:] = [x for x in _opened if not x.closed]
-        _opened.append(f)
-    return f
-def _flush_all():               # files left open at the end of the program
-    for f in _opened:
-        if not f.closed:
-            f.close()
-)VX";
-
 }  // namespace
 
 // json: pure computation, available in every profile (also in games)
 void VM::installJson() {
     ObjDict* m = module("json");
-    put(*this, m, "loads", [](VM& vm, int argc, Value* a, const KwArgs*) {
+    auto option = [](const KwArgs* kw, const char* n) { if (kw) for (auto& [k, v] : *kw) if (k->s == n) return v; return Value::nil(); };
+    put(*this, m, "loads", [option](VM& vm, int argc, Value* a, const KwArgs* kw) {
         needArgs(vm, "loads", argc, 1, 1);
-        const std::string& s = strArg(vm, a[0], "json.loads");
-        JsonParser p{vm, s};
+        if (Value cls = option(kw, "cls"); !cls.isNil()) {
+            Value dec = vm.callValue(cls, 0, nullptr);
+            return vm.callValue(vm.getAttr(dec, vm.str("decode")), 1, a);
+        }
+        std::string s = isType(a[0], OT::Bytes) ? ((ObjBytes*)a[0].o)->data : strArg(vm, a[0], "json.loads");
+        if (s.rfind("\xEF\xBB\xBF", 0) == 0) s.erase(0, 3);
+        JsonParser p{vm, s, 0, 0, option(kw, "object_hook"), option(kw, "object_pairs_hook"), option(kw, "parse_float"), option(kw, "parse_int")};
         Value v = p.value();
         p.ws();
-        if (p.i != s.size()) p.bad("extra data");
+        if (p.i != s.size()) p.bad("Extra data");
         return v;
     });
     auto options = [](VM& vm, const KwArgs* kw) {
@@ -519,6 +293,8 @@ void VM::installJson() {
                 if (!v.isObj() || v.o->type != OT::List || ((ObjList*)v.o)->v.size() != 2) vm.fail("TypeError", "separators must be (item_separator, key_separator)");
                 o.itemSep = vm.toStr(((ObjList*)v.o)->v[0]); o.keySep = vm.toStr(((ObjList*)v.o)->v[1]);
                 sep = true;
+            } else if (k->s == "cls") {               // a JSONEncoder class: its default() handles other types
+                if (!v.isNil()) { Value enc = vm.callValue(v, 0, nullptr); vm.roots.push_back(enc); o.def = vm.getAttr(enc, vm.str("default")); vm.roots.pop_back(); }
             } else if (k->s != "skipkeys" && k->s != "check_circular") vm.fail("TypeError", "dumps() got an unexpected keyword argument '" + k->s + "'");
         }
         return o;
@@ -538,247 +314,48 @@ void VM::installJson() {
         vm.callValue(vm.getAttr(a[1], vm.str("write")), 1, &s);
         return Value::nil();
     });
-    put(*this, m, "load", [](VM& vm, int argc, Value* a, const KwArgs*) {
+    // JSONDecodeError, JSONEncoder, JSONDecoder: written in VX, loaded when first used
+    put(*this, m, "__getattr__", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "__getattr__", argc, 1, 1);
+        const std::string n = strArg(vm, a[0], "__getattr__");
+        if (n != "JSONDecodeError" && n != "JSONEncoder" && n != "JSONDecoder" && n != "decoder" && n != "encoder") vm.fail("AttributeError", "module 'json' has no attribute '" + n + "'");
+        return vm.getAttr(vm.importModule(vm.str("_json")), vm.str(n));
+    });
+    put(*this, m, "load", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         needArgs(vm, "load", argc, 1, 1);
         Value s = vm.callValue(vm.getAttr(a[0], vm.str("read")), 0, nullptr);
         Value loads = *((ObjDict*)vm.importModule(vm.str("json")).o)->find(vm.strv("loads"));
-        return vm.callValue(loads, 1, &s);
+        return vm.callValue(loads, 1, &s, kw);
     });
 }
 
-// fs, os, socket: only for the `standard` profile (the vx command-line program). Never in games.
+/** Real clocks, open(), files, network…: whatever `policy` allows. For the `vx` program and other trusted hosts – never for games. */
 void VM::installStandard(const std::vector<std::string>& args) {
-    // ---- fs
-    ObjDict* f = module("fs");
-    put(*this, f, "read_text", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "read_text", argc, 1, 1); return vm.text(readAll(vm, strArg(vm, a[0], "fs.read_text"))); });
-    put(*this, f, "write_text", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "write_text", argc, 2, 2);
-        writeAll(vm, strArg(vm, a[0], "fs.write_text"), strArg(vm, a[1], "fs.write_text"), false);
-        return Value::nil();
-    });
-    put(*this, f, "read_bytes", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "read_bytes", argc, 1, 1); return vm.bytes(readAll(vm, strArg(vm, a[0], "fs.read_bytes"))); });
-    put(*this, f, "write_bytes", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "write_bytes", argc, 2, 2);
-        if (!a[1].isObj() || a[1].o->type != OT::Bytes) vm.fail("TypeError", "fs.write_bytes: expected bytes");
-        writeAll(vm, strArg(vm, a[0], "fs.write_bytes"), ((ObjBytes*)a[1].o)->data, false);
-        return Value::nil();
-    });
-    put(*this, f, "append_text", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "append_text", argc, 2, 2);
-        writeAll(vm, strArg(vm, a[0], "fs.append_text"), strArg(vm, a[1], "fs.append_text"), true);
-        return Value::nil();
-    });
-    put(*this, f, "exists", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "exists", argc, 1, 1); std::error_code ec; return Value::boolean(fs::exists(strArg(vm, a[0], "fs.exists"), ec)); });
-    put(*this, f, "is_file", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "is_file", argc, 1, 1); std::error_code ec; return Value::boolean(fs::is_regular_file(strArg(vm, a[0], "fs.is_file"), ec)); });
-    put(*this, f, "is_dir", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "is_dir", argc, 1, 1); std::error_code ec; return Value::boolean(fs::is_directory(strArg(vm, a[0], "fs.is_dir"), ec)); });
-    put(*this, f, "size", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "size", argc, 1, 1);
-        const std::string& p = strArg(vm, a[0], "fs.size");
-        std::error_code ec;
-        auto n = fs::file_size(p, ec);
-        if (ec) osError(vm, "Cannot stat", p, ec);
-        return Value::num((double)n);
-    });
-    put(*this, f, "list_dir", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "list_dir", argc, 0, 1);
-        std::string p = argc ? strArg(vm, a[0], "fs.list_dir") : ".";
-        std::error_code ec;
-        fs::directory_iterator it(p, ec);
-        if (ec) osError(vm, "Cannot list", p, ec);
-        std::vector<std::string> names;
-        for (auto& e : it) { names.push_back(e.path().filename().string()); if (names.size() > vm.limits.maxCollection) vm.error("fs.list_dir: too many entries"); }
-        std::sort(names.begin(), names.end());
-        ObjList* l = vm.list();
-        vm.roots.push_back(Value::obj(l));
-        for (auto& n : names) l->v.push_back(vm.strv(n));
-        vm.roots.pop_back();
-        return Value::obj(l);
-    });
-    put(*this, f, "mkdir", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "mkdir", argc, 1, 1);
-        const std::string& p = strArg(vm, a[0], "fs.mkdir");
-        std::error_code ec;
-        fs::create_directories(p, ec);
-        if (ec) osError(vm, "Cannot create directory", p, ec);
-        return Value::nil();
-    });
-    put(*this, f, "remove", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "remove", argc, 1, 1);
-        const std::string& p = strArg(vm, a[0], "fs.remove");
-        std::error_code ec;
-        if (fs::is_directory(p, ec)) vm.fail("OSError", "fs.remove removes files only; '" + p + "' is a directory");   // no recursive delete by accident
-        if (!fs::remove(p, ec)) osError(vm, "Cannot remove", p, ec ? ec : std::make_error_code(std::errc::no_such_file_or_directory));
-        return Value::nil();
-    });
-    put(*this, f, "rename", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "rename", argc, 2, 2);
-        const std::string& p = strArg(vm, a[0], "fs.rename");
-        std::error_code ec;
-        fs::rename(p, strArg(vm, a[1], "fs.rename"), ec);
-        if (ec) osError(vm, "Cannot rename", p, ec);
-        return Value::nil();
-    });
-
-    // ---- os
-    ObjDict* o = module("os");
-    ObjList* argl = list();
-    roots.push_back(Value::obj(argl));
-    for (auto& s : args) argl->v.push_back(strv(s));
-    o->set(strv("args"), Value::obj(argl));
-    roots.pop_back();
-#if defined(__ANDROID__)
-    const char* plat = "android";
-#elif defined(_WIN32)
-    const char* plat = "windows";
-#elif defined(__APPLE__)
-    const char* plat = "macos";
-#else
-    const char* plat = "linux";
-#endif
-    o->set(strv("platform"), strv(plat));
-#if defined(__aarch64__) || defined(_M_ARM64)
-    o->set(strv("arch"), strv("arm64"));
-#elif defined(__x86_64__) || defined(_M_X64)
-    o->set(strv("arch"), strv("x64"));
-#else
-    o->set(strv("arch"), strv("other"));
-#endif
-    put(*this, o, "env", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "env", argc, 1, 2);
-        const char* v = std::getenv(strArg(vm, a[0], "os.env").c_str());
-        if (v) return vm.text(v);
-        return argc > 1 ? a[1] : Value::nil();
-    });
-    put(*this, o, "cwd", [](VM& vm, int argc, Value*, const KwArgs*) { needArgs(vm, "cwd", argc, 0, 0); std::error_code ec; return vm.text(fs::current_path(ec).string()); });
-
-    // ---- socket: blocking TCP client and server
-    static NetInit netInit;
-    onDestroy.push_back([this] { for (auto s : openSockets) closeSock((sock_t)s); openSockets.clear(); });
-    ObjDict* sk = module("socket");
-    // a socket is a dict {"fd": number} wrapped by small functions – simple, inspectable, closes on close()
-    put(*this, sk, "connect", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "connect", argc, 2, 2);
-        std::string host = strArg(vm, a[0], "socket.connect");
-        std::string port = std::to_string(vm.intArg(a[1], "socket.connect"));
-        addrinfo hints{}, *res = nullptr;
-        hints.ai_family = AF_UNSPEC;
-        hints.ai_socktype = SOCK_STREAM;
-        if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) vm.fail("OSError", "Cannot resolve host '" + host + "'");
-        sock_t s = BAD_SOCK;
-        for (addrinfo* p = res; p; p = p->ai_next) {
-            s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-            if (s == BAD_SOCK) continue;
-            if (connect(s, p->ai_addr, (int)p->ai_addrlen) == 0) break;
-            closeSock(s);
-            s = BAD_SOCK;
-        }
-        freeaddrinfo(res);
-        if (s == BAD_SOCK) netError(vm, "Cannot connect to " + host + ":" + port);
-        return newSock(vm, s);
-    });
-    put(*this, sk, "listen", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "listen", argc, 1, 2);
-        int64_t port = vm.intArg(a[0], "socket.listen");
-        std::string host = argc > 1 ? strArg(vm, a[1], "socket.listen") : "127.0.0.1";
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons((uint16_t)port);
-        if (inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) vm.fail("ValueError", "socket.listen: bad IPv4 address '" + host + "'");
-        sock_t s = socket(AF_INET, SOCK_STREAM, 0);
-        if (s == BAD_SOCK) netError(vm, "Cannot create socket");
-        int yes = 1;
-        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof yes);
-        if (bind(s, (sockaddr*)&addr, sizeof addr) != 0 || ::listen(s, 16) != 0) { closeSock(s); netError(vm, "Cannot listen on " + host + ":" + std::to_string(port)); }
-        return newSock(vm, s);
-    });
-    put(*this, sk, "accept", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "accept", argc, 1, 1);
-        sock_t c = accept(checkSock(vm, a[0], "socket.accept"), nullptr, nullptr);
-        if (c == BAD_SOCK) netError(vm, "accept failed");
-        return newSock(vm, c);
-    });
-    put(*this, sk, "send", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "send", argc, 2, 2);
-        sock_t s = checkSock(vm, a[0], "socket.send");
-        const std::string& d = a[1].isObj() && a[1].o->type == OT::Bytes ? ((ObjBytes*)a[1].o)->data : strArg(vm, a[1], "socket.send");
-        size_t off = 0;
-        while (off < d.size()) {
-            int n = (int)::send(s, d.data() + off, (int)std::min<size_t>(d.size() - off, 1 << 20), 0);
-            if (n <= 0) netError(vm, "send failed");
-            off += (size_t)n;
-        }
-        return Value::num((double)d.size());
-    });
-    put(*this, sk, "recv", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "recv", argc, 1, 2);
-        sock_t s = checkSock(vm, a[0], "socket.recv");
-        int64_t max = argc > 1 ? vm.intArg(a[1], "socket.recv") : 65536;
-        if (max <= 0 || max > (int64_t)(16 << 20)) vm.fail("ValueError", "socket.recv: size must be 1..16 MiB");
-        std::string buf((size_t)max, '\0');
-        int n = (int)::recv(s, buf.data(), (int)max, 0);
-        if (n < 0) netError(vm, "recv failed");
-        buf.resize((size_t)n);       // "" = connection closed
-        return vm.text(buf);
-    });
-    put(*this, sk, "recv_bytes", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "recv_bytes", argc, 1, 2);
-        sock_t s = checkSock(vm, a[0], "socket.recv_bytes");
-        int64_t max = argc > 1 ? vm.intArg(a[1], "socket.recv_bytes") : 65536;
-        if (max <= 0 || max > (int64_t)(16 << 20)) vm.fail("ValueError", "socket.recv_bytes: size must be 1..16 MiB");
-        std::string buf((size_t)max, '\0');
-        int n = (int)::recv(s, buf.data(), (int)max, 0);
-        if (n < 0) netError(vm, "recv failed");
-        buf.resize((size_t)n);       // b"" = connection closed
-        return vm.bytes(buf);
-    });
-    put(*this, sk, "close", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "close", argc, 1, 1);
-        sock_t s = checkSock(vm, a[0], "socket.close");
-        closeSock(s);
-        vm.openSockets.erase(std::find(vm.openSockets.begin(), vm.openSockets.end(), (int64_t)s));
-        return Value::nil();
-    });
-
-    // ---- http (written in VX on top of socket): get, post, request → {"status", "headers", "body"}
-    ObjDict* http = module("http");
-    http->set(strv("socket"), Value::obj(sk));
-    ObjDict* saved = compilingGlobals;
-    compilingGlobals = http;
-    ObjFunc* fn;
-    try { fn = compile(*this, HTTP_SRC, "http"); } catch (...) { compilingGlobals = saved; throw; }
-    compilingGlobals = saved;
-    roots.push_back(Value::obj(fn));
-    ObjClosure* cl = alloc<ObjClosure>(fn);
-    roots.back() = Value::obj(cl);
-    call(Value::obj(cl), {});
-    roots.pop_back();
-
-    // open(): the file class is compiled on the first call
-    defineNative("open", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
-        ObjDict* m = vm.module("_files");
-        Value name = vm.strv("open");
-        if (!m->find(name)) {
-            m->set(vm.strv("__name__"), vm.strv("_files"));
-            ObjDict* saved = vm.compilingGlobals;
-            vm.compilingGlobals = m;
-            ObjFunc* fn;
-            try { fn = compile(vm, OPEN_VX, "_files"); } catch (...) { vm.compilingGlobals = saved; throw; }
-            vm.compilingGlobals = saved;
-            vm.roots.push_back(Value::obj(fn));
-            ObjClosure* cl = vm.alloc<ObjClosure>(fn);
-            vm.roots.back() = Value::obj(cl);
-            try { vm.callValue(Value::obj(cl), 0, nullptr); } catch (...) { vm.roots.pop_back(); throw; }
-            vm.roots.pop_back();
-        }
-        return vm.callValue(*m->find(name), argc, a, kw);
-    });
+    if (policy.profile == Policy::Sandbox) policy = Policy::make(Policy::Standard);
+    ObjList* l = list();
+    for (auto& s : args) l->v.push_back(strv(s));
+    setGlobal("args", Value::obj(l));
+    installTime(*this);
+    // open(): the file classes are loaded on the first call
+    defineNative("open", [](VM& vm, int argc, Value* a, const KwArgs* kw) { return vm.callValue(vm.getAttr(vm.importModule(vm.str("_files")), vm.str("open")), argc, a, kw); });
 }
 
-/** Writes files that the program left open. The `vx` program calls it at the end, also after an error. */
+/** Closes files and runs what the program registered with atexit. The `vx` program calls it at the end, also after an error. */
 void VM::closeFiles() {
-    Value* m = modules->find(strv("_files"));
-    if (!m) return;
-    if (Value* f = ((ObjDict*)m->o)->find(strv("_flush_all"))) call(*f, {});
+    for (const char* n : {"threading", "atexit", "_files"}) {
+        Value* m = modules->find(strv(n));
+        if (m && m->isObj() && m->o->type == OT::Dict) if (Value* f = ((ObjDict*)m->o)->find(strv("_at_end"))) call(*f, {});
+    }
+}
+
+bool installNative(VM& vm, const std::string& name) {
+    if (name == "fs" || name == "_os" || name == "_process") installSys(vm, name);
+    else if (name == "_thread") installThreads(vm);
+    else if (name == "_socket") installSockets(vm);
+    else if (name == "_sqlite3") installSqlite(vm);
+    else if (name == "_deflate") installZlib(vm);
+    else return false;
+    return true;
 }
 
 }  // namespace vx

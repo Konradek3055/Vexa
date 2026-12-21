@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <atomic>
 #include <cstddef>
 #include <cstdlib>
 #include <functional>
@@ -112,88 +113,159 @@ struct ObjList : Obj {
  *  Small dicts (up to SMALL items) have no hash table: a linear search is faster and allocates nothing. */
 struct ObjDict : Obj {
     static constexpr size_t SMALL = 8;
-    ValVec keys, vals;
     bool isSet = false;     // a set: same structure, values unused
     bool frozen = false;    // frozenset, or a read-only view (obj.__dict__)
     Value ownerKey(const Value& k) const;       // attribute names are interned strings
     bool isModule = false;  // a module: names win over dict methods (json.items is the module's item)
     ObjInst* owner = nullptr;   // obj.__dict__: this table holds the attributes of that instance
     uint32_t ver = 0;       // changes with every structural change: detects a __hash__/__eq__ that modifies this table
-    // Open-addressing index over keys (0 = empty, otherwise position + 1); empty while the dict is small.
-    // One allocation for the whole table instead of one node per key (std::unordered_map).
-    std::vector<uint32_t> index;
     ObjDict() : Obj(OT::Dict) {}
     static size_t mix(size_t h) { h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33; return h; }
+    ObjDict(const ObjDict&) = delete;
+    size_t size() const { return ks.size() - holes; }
+    bool empty() const { return size() == 0; }
+    /** Keys and values without gaps, in insertion order. */
+    ValVec& keys() { if (holes) [[unlikely]] compact(); return ks; }
+    ValVec& vals() { if (holes) [[unlikely]] compact(); return vs; }
+    // raw positions: a removed entry stays as a hole until the table is rebuilt (erase is O(1))
+    size_t rawSize() const { return ks.size(); }
+    size_t rawFirst() const { return head; }
+    uint32_t epoch = 0;     // changes when holes are squeezed out: raw positions moved
+    bool rawLive(size_t i) const { return !ks[i].isUnset(); }
+    const Value& rawKey(size_t i) const { return ks[i]; }
+    Value& rawVal(size_t i) { return vs[i]; }
+    void copyFrom(ObjDict* o) { ver++; ks = o->keys(); vs = o->vals(); index = o->index; tombs = o->tombs; holes = head = 0; }
+    void reserve(size_t n) { ks.reserve(n); vs.reserve(n); }
+    /** Position of a key (raw), or SIZE_MAX. */
     size_t slot(const Value& k) const {
         if (index.empty()) {
-            const size_t n = keys.size();
+            const size_t n = ks.size();
             if (k.t == VT::Obj && k.o->type == OT::Str && ((ObjStr*)k.o)->interned) {     // interned text: same object = same key
-                for (size_t i = 0; i < n; i++) if (keys[i].t == VT::Obj) {
-                    Obj* o = keys[i].o;
+                for (size_t i = 0; i < n; i++) if (ks[i].t == VT::Obj) {
+                    Obj* o = ks[i].o;
                     if (o == k.o) return i;
-                    if (o->type == OT::Str ? !((ObjStr*)o)->interned && ((ObjStr*)o)->s == ((ObjStr*)k.o)->s : o->type == OT::Inst && ValueEq()(keys[i], k)) return i;
+                    if (o->type == OT::Str ? !((ObjStr*)o)->interned && ((ObjStr*)o)->s == ((ObjStr*)k.o)->s : o->type == OT::Inst && ValueEq()(ks[i], k)) return i;
                 }
                 return SIZE_MAX;
             }
             if (k.t == VT::Num) {
-                for (size_t i = 0; i < n; i++) if ((keys[i].t == VT::Num && keys[i].n == k.n) || (keys[i].t == VT::Bool && (keys[i].b ? 1.0 : 0.0) == k.n) || (keys[i].t == VT::Obj && complexKey(keys[i]) && ValueEq()(keys[i], k))) return i;
+                for (size_t i = 0; i < n; i++) if ((ks[i].t == VT::Num && ks[i].n == k.n) || (ks[i].t == VT::Bool && (ks[i].b ? 1.0 : 0.0) == k.n) || (ks[i].t == VT::Obj && complexKey(ks[i]) && ValueEq()(ks[i], k))) return i;
                 return SIZE_MAX;
             }
             const uint32_t v0 = ver;
             if (complexKey(k)) { (void)ValueHash()(k); checkVer(v0); }      // unhashable → TypeError; refreshes the cached hash
             ValueEq eq;
             for (size_t i = 0; i < n; i++) {
-                const Value key = keys[i];
+                const Value key = ks[i];
                 if (eq(key, k)) { checkVer(v0); return i; }
                 checkVer(v0);
             }
             return SIZE_MAX;
         }
+        const size_t mask = index.size() - 1;
+        if (k.t == VT::Obj && k.o->type == OT::Str && !k.o->sub) [[likely]] {
+            auto* str = (ObjStr*)k.o;
+            const size_t h0 = str->getHash();
+            for (size_t h = mix(h0) & mask;; h = (h + 1) & mask) {
+                const uint32_t e = index[h];
+                if (!e) return SIZE_MAX;
+                if (e == TOMB) continue;
+                const Value& key = ks[e - 1];
+                if (key.t != VT::Obj) continue;
+                if (key.o == k.o) return e - 1;
+                if (key.o->type == OT::Str && !key.o->sub) {
+                    auto* o = (ObjStr*)key.o;
+                    if (!(o->interned && str->interned) && o->getHash() == h0 && o->s == str->s) return e - 1;
+                    continue;
+                }
+                const uint32_t v0 = ver;
+                const Value kv = key;
+                const bool same = ValueEq()(kv, k);
+                checkVer(v0);
+                if (same) return e - 1;
+            }
+        }
         const uint32_t v0 = ver;
         const size_t hv = mix(ValueHash()(k));
         checkVer(v0);
         ValueEq eq;
-        size_t mask = index.size() - 1;
         for (size_t h = hv & mask;; h = (h + 1) & mask) {
-            uint32_t e = index[h];
+            const uint32_t e = index[h];
             if (!e) return SIZE_MAX;
-            const Value key = keys[e - 1];
+            if (e == TOMB) continue;
+            const Value key = ks[e - 1];
+            if (k.t == VT::Num && key.t == VT::Num) { if (key.n == k.n) return e - 1; continue; }
             if (eq(key, k)) { checkVer(v0); return e - 1; }
             checkVer(v0);
         }
     }
-    Value* find(const Value& k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vals[i]; }
+    Value* find(const Value& k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vs[i]; }
     void set(const Value& k0, const Value& v) {
         const Value k = owner ? ownerKey(k0) : k0;
         size_t i = slot(k);
-        if (i != SIZE_MAX) { vals[i] = v; return; }
+        if (i != SIZE_MAX) { vs[i] = v; return; }
         ver++;
-        keys.push_back(k); vals.push_back(v);
-        if (!index.empty()) { if (keys.size() * 2 > index.size()) reindex(index.size() * 2); else insertIndex(keys.size() - 1); }
-        else if (keys.size() > SMALL) reindex(32);
+        ks.push_back(k); vs.push_back(v);
+        if (!index.empty()) { if ((ks.size() + tombs) * 2 > index.size()) reindex(ks.size() - holes < index.size() / 4 ? index.size() : index.size() * 2); else insertIndex(ks.size() - 1); }
+        else if (ks.size() > SMALL) reindex(32);
     }
     bool erase(const Value& k) {
         size_t i = slot(k);
         if (i == SIZE_MAX) return false;
         ver++;
-        keys.erase(keys.begin() + i); vals.erase(vals.begin() + i);
-        if (!index.empty()) reindex(index.size());       // positions after i moved
+        if (index.empty()) { ks.erase(ks.begin() + i); vs.erase(vs.begin() + i); return true; }
+        for (size_t mask = index.size() - 1, h = mix(cachedHash(ks[i])) & mask;; h = (h + 1) & mask) if (index[h] == (uint32_t)(i + 1)) { index[h] = TOMB; break; }
+        tombs++;
+        if (i + 1 == ks.size()) {
+            do { ks.pop_back(); vs.pop_back(); if (!ks.empty() && ks.back().isUnset()) holes--; else break; } while (true);
+            if (ks.empty()) clear();
+            else if (head >= ks.size()) head = 0;
+            return true;
+        }
+        ks[i] = Value::unset();
+        vs[i] = Value();
+        holes++;
+        if (i == head) while (ks[head].isUnset()) head++;
+        if (holes > 32 && holes > ks.size() / 2) compact();
         return true;
     }
-    void clear() { ver++; keys.clear(); vals.clear(); index.clear(); }
+    void clear() { ver++; ks.clear(); vs.clear(); index.clear(); holes = tombs = head = 0; }
 private:
+    static constexpr uint32_t TOMB = 0xFFFFFFFFu;
+    ValVec ks, vs;
+    size_t holes = 0, tombs = 0, head = 0;      // removed entries in ks, removed marks in index, first live position
+    // Open-addressing index over ks (0 = empty, otherwise position + 1); empty while the dict is small.
+    // One allocation for the whole table instead of one node per key (std::unordered_map).
+    std::vector<uint32_t> index;
     void checkVer(uint32_t v0) const { if (ver != v0) [[unlikely]] changedDuringLookup(); }
     [[noreturn]] static void changedDuringLookup();
+    void compact() {
+        size_t o = 0;
+        for (size_t i = 0; i < ks.size(); i++) if (!ks[i].isUnset()) { ks[o] = ks[i]; vs[o] = vs[i]; o++; }
+        ks.resize(o); vs.resize(o);
+        holes = head = 0;
+        epoch++;
+        reindex(32);
+    }
     void insertIndex(size_t i) {
         size_t mask = index.size() - 1;
-        size_t h = mix(cachedHash(keys[i])) & mask;
-        while (index[h]) h = (h + 1) & mask;
+        size_t h = mix(cachedHash(ks[i])) & mask;
+        while (index[h] && index[h] != TOMB) h = (h + 1) & mask;
+        if (index[h] == TOMB) tombs--;
         index[h] = (uint32_t)(i + 1);
     }
     void reindex(size_t n) {
-        while (n < keys.size() * 2) n *= 2;
+        while (n < (ks.size() - holes) * 2 + 2) n *= 2;
+        if (holes) {
+            size_t o = 0;
+            for (size_t i = 0; i < ks.size(); i++) if (!ks[i].isUnset()) { ks[o] = ks[i]; vs[o] = vs[i]; o++; }
+            ks.resize(o); vs.resize(o);
+            holes = head = 0;
+            epoch++;
+        }
         index.assign(n, 0);
-        for (size_t i = 0; i < keys.size(); i++) insertIndex(i);
+        tombs = 0;
+        for (size_t i = 0; i < ks.size(); i++) insertIndex(i);
     }
 };
 
@@ -413,13 +485,13 @@ public:
     FieldMap& operator=(const FieldMap&) = delete;
     ~FieldMap() { if (items && !inl) std::free((void*)items); std::free(table); }
     void useInline(void* mem, uint32_t c) { items = (Entry*)mem; cap = c; inl = true; }
-    Ref at(size_t i) { if (dict) [[unlikely]] return {(ObjStr*)dict->keys[i].o, dict->vals[i]}; return {items[i].first, items[i].second}; }
-    size_t size() const { return dict ? dict->keys.size() : n; }
+    Ref at(size_t i) { if (dict) [[unlikely]] return {(ObjStr*)dict->keys()[i].o, dict->vals()[i]}; return {items[i].first, items[i].second}; }
+    size_t size() const { return dict ? dict->size() : n; }
     bool empty() const { return size() == 0; }
     iterator begin() { return {this, 0}; }
     iterator end() { return {this, size()}; }
     size_t index(ObjStr* k) {
-        if (dict) [[unlikely]] { size_t i = dict->slot(Value::obj((Obj*)k)); return i == SIZE_MAX ? dict->keys.size() : i; }
+        if (dict) [[unlikely]] { (void)dict->keys(); size_t i = dict->slot(Value::obj((Obj*)k)); return i == SIZE_MAX ? dict->size() : i; }
         if (!table) { for (uint32_t i = 0; i < n; i++) if (items[i].first == k) return i; return n; }
         size_t mask = tcap - 1;
         for (size_t h = hash(k) & mask;; h = (h + 1) & mask) {
@@ -442,7 +514,7 @@ public:
     }
     Value& operator[](ObjStr* k) {
         size_t i = index(k);
-        if (dict) [[unlikely]] { if (i == dict->keys.size()) { dict->set(Value::obj((Obj*)k), Value()); i = dict->slot(Value::obj((Obj*)k)); } return dict->vals[i]; }
+        if (dict) [[unlikely]] { if (i == dict->size()) { dict->set(Value::obj((Obj*)k), Value()); i = dict->slot(Value::obj((Obj*)k)); } return dict->vals()[i]; }
         if (i != n) return items[i].second;
         if (n == cap) grow(cap ? cap * 2 : 4);
         new (&items[n]) Entry(k, Value());
@@ -515,10 +587,21 @@ struct ObjVec : Obj {
 struct ObjIter : Obj {
     Value src;
     int64_t i = 0;
+    uint32_t seen = 0, epoch = 0;       // dict: items given so far, ObjDict::epoch
     size_t n = 0;       // size of a dict when the iteration began: adding or removing keys meanwhile is an error
+    void start(ObjDict* d) { n = d->size(); i = (int64_t)d->rawFirst(); epoch = d->epoch; }
+    /** Raw position of the next key of a dict, or -1 at the end. The caller has checked the size. */
+    int64_t nextKey(ObjDict* d) {
+        if (i == INT64_MAX) return -1;
+        if (epoch != d->epoch) { epoch = d->epoch; i = seen; }
+        while (i < (int64_t)d->rawSize() && !d->rawLive((size_t)i)) i++;
+        if (i >= (int64_t)d->rawSize()) { i = INT64_MAX; return -1; }
+        seen++;
+        return i++;
+    }
     explicit ObjIter(Value s) : Obj(OT::Iter), src(s) {
-        if (s.isObj() && s.o->type == OT::Dict) n = ((ObjDict*)s.o)->keys.size();
-        else if (s.isObj() && s.o->type == OT::View) n = ((ObjView*)s.o)->d->keys.size();
+        if (s.isObj() && s.o->type == OT::Dict) start((ObjDict*)s.o);
+        else if (s.isObj() && s.o->type == OT::View) start(((ObjView*)s.o)->d);
     }
 };
 
@@ -542,6 +625,22 @@ struct Limits {
     size_t maxObjects = 2'000'000;
     size_t maxPoolBytes = 256u << 20;         // memory of the object pool (released with the VM)
     size_t maxStringBytes = 512u << 20;       // all live text together (strings live outside the pool)
+};
+
+/** What a program may do outside the VM. The host sets it before running a program; no VX code can change it.
+ *  sandbox (default): nothing. standard: files, network, environment, threads. trusted: also other programs and native libraries. */
+struct Policy {
+    enum Profile : uint8_t { Sandbox, Standard, Trusted } profile = Sandbox;
+    bool read = false, write = false, net = false, env = false, run = false, threads = false, ffi = false;
+    std::vector<std::string> readRoots, writeRoots;     // not empty: only inside these folders
+    std::vector<std::string> hosts;                     // not empty: only these hosts (host or host:port)
+    static Policy make(Profile p) {
+        Policy x;
+        x.profile = p;
+        x.read = x.write = x.net = x.env = x.threads = p != Sandbox;
+        x.run = x.ffi = p == Trusted;
+        return x;
+    }
 };
 
 struct DepthGuard {
@@ -587,6 +686,8 @@ struct VM {
 
     Limits limits;
     std::function<void(const std::string&)> print = [](const std::string&) {};
+    std::function<void(const std::string&, bool err)> writeRaw;     // optional: text as it is written, not line by line
+    std::atomic<bool> interrupted{false};           // set from a signal handler or another thread: KeyboardInterrupt
     std::string printPending;                       // print(..., end=...) text not yet ended by a newline
     std::function<void(const std::string&)> printErr;   // sys.stderr lines (empty: same as print)
     std::string errPending;
@@ -611,6 +712,65 @@ struct VM {
     std::vector<Value> roots;
     /** Optional: called while marking (the host marks its own objects). */
     std::function<void(VM&)> markHost;
+
+    /** Call-frame stack. A thin wrapper over std::vector so that push_back is always inlined in the call path. */
+    struct FrameStack {
+        CallFrame* d = nullptr;
+        size_t n = 0, cap = 0;
+        FrameStack() = default;
+        FrameStack(const FrameStack&) = delete;
+        void swap(FrameStack& o) { std::swap(d, o.d); std::swap(n, o.n); std::swap(cap, o.cap); }
+        FrameStack& operator=(const FrameStack&) = delete;
+        ~FrameStack() { delete[] d; }
+        void grow(size_t want) {
+            size_t c = cap ? cap * 2 : 64;
+            while (c < want) c *= 2;
+            CallFrame* nd = new CallFrame[c];
+            for (size_t i = 0; i < n; i++) nd[i] = d[i];
+            delete[] d;
+            d = nd; cap = c;
+        }
+        VX_INLINE void push_back(const CallFrame& f) { if (n == cap) [[unlikely]] grow(n + 1); d[n++] = f; }
+        VX_INLINE CallFrame& back() { return d[n - 1]; }
+        VX_INLINE void pop_back() { n--; }
+        VX_INLINE size_t size() const { return n; }
+        VX_INLINE bool empty() const { return n == 0; }
+        void clear() { n = 0; }
+        void resize(size_t k) { if (k > cap) grow(k); for (size_t i = n; i < k; i++) d[i] = CallFrame{}; n = k; }
+        void reserve(size_t k) { if (k > cap) grow(k); }
+        CallFrame& operator[](size_t i) { return d[i]; }
+        CallFrame* begin() { return d; }
+        CallFrame* end() { return d + n; }
+    };
+    FrameStack frames;
+    Policy policy;
+    void checkRead(const std::string& path);        // PermissionError when the policy does not allow it
+    void checkWrite(const std::string& path);
+    void checkNet(const std::string& host, int port);
+    void checkRun();
+
+    // ---- threads: one runs at a time; the others keep their own stack here
+    struct Context {
+        std::vector<Value> stack, roots;
+        size_t sp = 0;
+        FrameStack frames;
+        std::vector<Handler> handlers;
+        ObjUpval* openUpvals = nullptr;
+        Value curExc, prevExc, genThrow;
+        std::vector<std::string> importing;
+        ObjClass* pendingClass = nullptr;
+        ObjDict* compilingGlobals = nullptr;
+        int nativeDepth = 0, dataDepth = 0;
+        bool bareRaise = false, safe = false;       // safe: suspended where every object it uses is on its stack
+    };
+    void swapContext(Context& c);
+    std::vector<Context*> contexts;                 // the suspended ones
+    std::unordered_map<std::string, std::shared_ptr<void>> nativeState;     // open files, child processes… of the library
+    struct Threads;
+    std::shared_ptr<Threads> threads;
+    bool stopThreads(double seconds);
+    /** Lets other threads run while this one waits (sleep, lock, socket): blocking native calls keep it in scope. */
+    struct Unlocked { VM& vm; explicit Unlocked(VM& v); ~Unlocked(); };
 
     // ---- objects
     ObjStr* str(std::string_view s);                // interned: names, constants
@@ -710,34 +870,6 @@ struct VM {
     static constexpr size_t STACK_MAX = 1 << 16;
     std::vector<Value> stack;     // fixed size (upvalues point at slots)
     size_t sp = 0;
-    /** Call-frame stack. A thin wrapper over std::vector so that push_back is always inlined in the call path. */
-    struct FrameStack {
-        CallFrame* d = nullptr;
-        size_t n = 0, cap = 0;
-        FrameStack() = default;
-        FrameStack(const FrameStack&) = delete;
-        FrameStack& operator=(const FrameStack&) = delete;
-        ~FrameStack() { delete[] d; }
-        void grow(size_t want) {
-            size_t c = cap ? cap * 2 : 64;
-            while (c < want) c *= 2;
-            CallFrame* nd = new CallFrame[c];
-            for (size_t i = 0; i < n; i++) nd[i] = d[i];
-            delete[] d;
-            d = nd; cap = c;
-        }
-        VX_INLINE void push_back(const CallFrame& f) { if (n == cap) [[unlikely]] grow(n + 1); d[n++] = f; }
-        VX_INLINE CallFrame& back() { return d[n - 1]; }
-        VX_INLINE void pop_back() { n--; }
-        VX_INLINE size_t size() const { return n; }
-        VX_INLINE bool empty() const { return n == 0; }
-        void clear() { n = 0; }
-        void resize(size_t k) { if (k > cap) grow(k); for (size_t i = n; i < k; i++) d[i] = CallFrame{}; n = k; }
-        void reserve(size_t k) { if (k > cap) grow(k); }
-        CallFrame& operator[](size_t i) { return d[i]; }
-        CallFrame* begin() { return d; }
-        CallFrame* end() { return d + n; }
-    } frames;
     VX_INLINE void push(Value v) { if (sp >= STACK_MAX) [[unlikely]] stackOverflow(); stack[sp++] = v; }
     [[noreturn]] void stackOverflow();
     VX_INLINE Value pop() { return stack[--sp]; }
@@ -765,11 +897,11 @@ struct VM {
     void installJson();
     void installHashlib();
     bool installVxModule(const std::string& name);
+    void runModule(const std::string& name, const std::string& src);
     void installRegexNatives();
     std::unordered_map<std::string, std::shared_ptr<void>> reCache;     // compiled regular expressions
     /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */
     void installStandard(const std::vector<std::string>& args);
-    std::vector<int64_t> openSockets;
     void closeFiles();
     /** Runs a generator to its next yield. false = finished (StopIteration). */
     std::string lastTrace;                          // Python-style traceback of the last error that reached the host
@@ -804,10 +936,11 @@ struct VM {
     Obj* objects = nullptr;
     size_t nobjects = 0;
     size_t nextGc = 50000;
+    bool gcBlocked() const { for (auto* c : contexts) if (!c->safe) return true; return false; }
     bool gcPending = false;
     int nativeDepth = 0;     // the GC runs only outside built-ins (their temporaries are not on the stack)
     struct NativeScope { VM& vm; explicit NativeScope(VM& v) : vm(v) { vm.nativeDepth++; } ~NativeScope() { vm.nativeDepth--; } };
-    void safePoint() { if (gcPending && nativeDepth == 0) gc(); }
+    void safePoint() { if (gcPending && nativeDepth == 0 && (contexts.empty() || !gcBlocked())) gc(); }
     ObjStr* s_init; ObjStr* s_str; ObjStr* s_len; ObjStr* s_empty = nullptr;
     std::unordered_map<const char*, ObjStr*> nameCache;
     int dataDepth = 0;      // recursion depth of toStr/equal/compare

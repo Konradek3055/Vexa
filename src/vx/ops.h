@@ -26,6 +26,7 @@ enum Op : uint8_t {
     OP_CLASS_END, OP_SET_OWNER, OP_DEL_ATTR,
     OP_EXC_SAVE, OP_EXC_RESTORE,    // slot that keeps the outer error while an except block runs
     OP_AWAIT,           // object → iterator for `await` (then YIELD_FROM)
+    OP_LL_BIN, OP_LK_BIN, OP_LL_CMP, OP_LK_CMP,     // local op local, local op constant: a | b << 8 | op << 20 (local: 8 bits, constant: 12 bits)
     OP_DEL_GLOBAL, OP_UNSET_UP,     // bit 23 of DEL_GLOBAL: a missing name is not an error (end of `except … as e`)
     OP_IMPORT_FROM,     // module → module, attribute or submodule
     OP_BUILD_SLICE,     // lo hi step → slice object

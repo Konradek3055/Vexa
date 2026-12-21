@@ -80,7 +80,7 @@ static size_t hashDepth(const Value& v, int depth, bool cached) {
                 if (!d->isSet || !d->frozen) throw VxError(d->isSet ? "unhashable type: 'set'" : "unhashable type: 'dict'", 0, "TypeError");
                 size_t h = 0x3c6ef372;
                 if (depth > 32) return h;
-                for (auto& x : d->keys) h += ObjDict::mix(hashDepth(x, depth + 1, cached));      // independent of order
+                for (auto& x : d->keys()) h += ObjDict::mix(hashDepth(x, depth + 1, cached));      // independent of order
                 return h;
             }
             return std::hash<void*>()(v.o);
@@ -138,8 +138,8 @@ static bool eqDepth(const Value& a0, const Value& b0, int depth) {
             }
             if (a.o->type == OT::Dict && b.o->type == OT::Dict && ((ObjDict*)a.o)->isSet && ((ObjDict*)b.o)->isSet && ((ObjDict*)a.o)->frozen && ((ObjDict*)b.o)->frozen) {
                 auto *x = (ObjDict*)a.o, *y = (ObjDict*)b.o;
-                if (x->keys.size() != y->keys.size()) return false;
-                for (auto& k : x->keys) if (!y->find(k)) return false;
+                if (x->size() != y->size()) return false;
+                for (auto& k : x->keys()) if (!y->find(k)) return false;
                 return true;
             }
             return false;
@@ -404,7 +404,7 @@ void VM::markObj(Obj* root) {
             case OT::View: push(((ObjView*)o)->d); break;
             case OT::NumBox: pv(((ObjNumBox*)o)->v); break;
             case OT::List: for (auto& x : ((ObjList*)o)->v) pv(x); break;
-            case OT::Dict: { auto* d = (ObjDict*)o; push(d->owner); for (auto& x : d->keys) pv(x); for (auto& x : d->vals) pv(x); break; }
+            case OT::Dict: { auto* d = (ObjDict*)o; push(d->owner); for (size_t i = 0; i < d->rawSize(); i++) { pv(d->rawKey(i)); pv(d->rawVal(i)); } break; }
             case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); push(f->doc); break; }
             case OT::Closure: {
                 auto* c = (ObjClosure*)o;
@@ -430,11 +430,11 @@ void VM::markObj(Obj* root) {
 
 void VM::gc() {
     for (size_t i = 0; i < sp; i++) mark(stack[i]);
-    for (auto& f : frames) markObj(f.cl);
-    for (auto& k : globals->keys) mark(k);
-    for (auto& v : globals->vals) mark(v);
-    for (auto& k : modules->keys) mark(k);
-    for (auto& v : modules->vals) mark(v);
+    for (auto& f : frames) { markObj(f.cl); markObj(f.gen); }
+    for (auto& k : globals->keys()) mark(k);
+    for (auto& v : globals->vals()) mark(v);
+    for (auto& k : modules->keys()) mark(k);
+    for (auto& v : modules->vals()) mark(v);
     for (auto& v : roots) mark(v);
     mark(curExc);
     mark(genThrow);
@@ -451,6 +451,15 @@ void VM::gc() {
     mark(prevExc);
     mark(stdoutObj);
     markObj(pendingClass);
+    for (Context* c : contexts) {           // threads that wait
+        for (size_t i = 0; i < c->sp; i++) mark(c->stack[i]);
+        for (auto& f : c->frames) { markObj(f.cl); markObj(f.gen); }
+        for (auto& v : c->roots) mark(v);
+        for (auto& h : c->handlers) mark(h.exc);
+        for (ObjUpval* u = c->openUpvals; u; u = u->nextOpen) markObj(u);
+        mark(c->curExc); mark(c->prevExc); mark(c->genThrow);
+        markObj(c->pendingClass); markObj(c->compilingGlobals);
+    }
     for (ObjStr* s : binopNames) if (s) markObj(s);
     for (auto& [k, v] : nameCache) markObj(v);
     if (markHost) markHost(*this);
@@ -542,9 +551,9 @@ bool VM::truthy(Value v) const {
                 case OT::Bytes: return !((ObjBytes*)v.o)->data.empty();
                 case OT::BigInt: return true;
                 case OT::List: return !((ObjList*)v.o)->v.empty();
-                case OT::Dict: return !((ObjDict*)v.o)->keys.empty();
+                case OT::Dict: return !((ObjDict*)v.o)->empty();
                 case OT::Range: return ((ObjRange*)v.o)->size() > 0;
-                case OT::View: return !((ObjView*)v.o)->d->keys.empty();
+                case OT::View: return !((ObjView*)v.o)->d->empty();
                 case OT::Inst: {        // __bool__, else __len__, else True (like Python)
                     auto* in = (ObjInst*)v.o;
                     if (in->cls->methods.empty() && in->cls->mro.empty()) return true;
@@ -626,10 +635,10 @@ std::string VM::toStr(Value v, bool repr) {
             auto* w = (ObjView*)v.o;
             static const char* names[] = {"dict_keys([", "dict_values([", "dict_items(["};
             std::string r = names[w->kind];
-            for (size_t i = 0; i < w->d->keys.size(); i++) {
+            for (size_t i = 0; i < w->d->size(); i++) {
                 if (i) r += ", ";
-                if (w->kind == ObjView::Items) r += "(" + toStr(w->d->keys[i], true) + ", " + toStr(w->d->vals[i], true) + ")";
-                else r += toStr(w->kind == ObjView::Keys ? w->d->keys[i] : w->d->vals[i], true);
+                if (w->kind == ObjView::Items) r += "(" + toStr(w->d->keys()[i], true) + ", " + toStr(w->d->vals()[i], true) + ")";
+                else r += toStr(w->kind == ObjView::Keys ? w->d->keys()[i] : w->d->vals()[i], true);
                 if (r.size() > 100000) { r += "…"; break; }
             }
             return r + "])";
@@ -661,13 +670,13 @@ std::string VM::toStr(Value v, bool repr) {
         case OT::Dict: {
             auto* d = (ObjDict*)v.o;
             if (d->isSet) {
-                if (d->keys.empty()) return d->frozen ? "frozenset()" : "set()";
+                if (d->empty()) return d->frozen ? "frozenset()" : "set()";
                 std::string r = d->frozen ? "frozenset({" : "{";
-                for (size_t i = 0; i < d->keys.size(); i++) { if (i) r += ", "; r += toStr(d->keys[i], true); if (r.size() > 100000) { r += "…"; break; } }
+                for (size_t i = 0; i < d->size(); i++) { if (i) r += ", "; r += toStr(d->keys()[i], true); if (r.size() > 100000) { r += "…"; break; } }
                 return r + (d->frozen ? "})" : "}");
             }
             std::string r = "{";
-            for (size_t i = 0; i < d->keys.size(); i++) { if (i) r += ", "; r += toStr(d->keys[i], true) + ": " + toStr(d->vals[i], true); if (r.size() > 100000) { r += "…"; break; } }
+            for (size_t i = 0; i < d->size(); i++) { if (i) r += ", "; r += toStr(d->keys()[i], true) + ": " + toStr(d->vals()[i], true); if (r.size() > 100000) { r += "…"; break; } }
             return r + "}";
         }
         case OT::Closure: return "<function " + ((ObjClosure*)v.o)->fn->name + ">";
@@ -768,10 +777,10 @@ bool VM::equal(Value a, Value b) {
     }
     if (a.o->type == OT::Dict && b.o->type == OT::Dict) {
         auto* x = (ObjDict*)a.o; auto* y = (ObjDict*)b.o;
-        if (x->keys.size() != y->keys.size() || x->isSet != y->isSet) return false;
-        for (size_t i = 0; i < x->keys.size(); i++) {
-            Value xv = x->vals[i];
-            Value* o = y->find(x->keys[i]);
+        if (x->size() != y->size() || x->isSet != y->isSet) return false;
+        for (size_t i = 0; i < x->size(); i++) {
+            Value xv = x->vals()[i];
+            Value* o = y->find(x->keys()[i]);
             if (!o) return false;
             Value yv = *o;
             if (!equal(yv, xv)) return false;
@@ -856,8 +865,8 @@ bool VM::richCompare(int op, Value a, Value b) {
     if (a.isObj() && b.isObj() && a.o->type == OT::Dict && b.o->type == OT::Dict && ((ObjDict*)a.o)->isSet && ((ObjDict*)b.o)->isSet) {
         auto *x = (ObjDict*)a.o, *y = (ObjDict*)b.o;        // sets: subset / superset
         if (op == C_GT || op == C_GE) std::swap(x, y);
-        if (x->keys.size() > y->keys.size() || ((op == C_LT || op == C_GT) && x->keys.size() == y->keys.size())) return false;
-        for (size_t i = 0; i < x->keys.size(); i++) if (!y->find(x->keys[i])) return false;
+        if (x->size() > y->size() || ((op == C_LT || op == C_GT) && x->size() == y->size())) return false;
+        for (size_t i = 0; i < x->size(); i++) if (!y->find(x->keys()[i])) return false;
         return true;
     }
     if (isView(a) || isView(b)) {
@@ -899,9 +908,9 @@ int64_t VM::length(Value v) {
         }
         case OT::List: return (int64_t)((ObjList*)v.o)->v.size();
         case OT::Bytes: return (int64_t)((ObjBytes*)v.o)->data.size();
-        case OT::Dict: return (int64_t)((ObjDict*)v.o)->keys.size();
+        case OT::Dict: return (int64_t)((ObjDict*)v.o)->size();
         case OT::Range: return ((ObjRange*)v.o)->size();
-        case OT::View: return (int64_t)((ObjView*)v.o)->d->keys.size();
+        case OT::View: return (int64_t)((ObjView*)v.o)->d->size();
         case OT::Class: case OT::Inst: { bool done = false; Value r = instanceOp(v, "__len__", Value::nil(), done); if (done) return intArg(r, "__len__"); break; }
         default: break;
     }
@@ -1007,10 +1016,10 @@ Value VM::getIndex(Value obj, Value idx) {
         case OT::Inst: { bool done = false; Value r = instanceOp(obj, "__getitem__", idx, done); if (done) return r; break; }
         case OT::View: {         // VX: d.keys()[0] works (Python needs list(d.keys())[0])
             auto* w = (ObjView*)obj.o;
-            int64_t k = normIndex(*this, intArg(idx, "index"), (int64_t)w->d->keys.size());
-            if (w->kind == ObjView::Keys) return w->d->keys[k];
-            if (w->kind == ObjView::Values) return w->d->vals[k];
-            ObjList* t = list(); t->tuple = true; t->v = {w->d->keys[k], w->d->vals[k]};
+            int64_t k = normIndex(*this, intArg(idx, "index"), (int64_t)w->d->size());
+            if (w->kind == ObjView::Keys) return w->d->keys()[k];
+            if (w->kind == ObjView::Values) return w->d->vals()[k];
+            ObjList* t = list(); t->tuple = true; t->v = {w->d->keys()[k], w->d->vals()[k]};
             return Value::obj(t);
         }
         case OT::Vec: { auto* w = (ObjVec*)obj.o; int64_t k = normIndex(*this, intArg(idx, "index"), 3); return Value::num(k == 0 ? w->x : k == 1 ? w->y : w->z); }
@@ -1042,7 +1051,7 @@ void VM::setIndex(Value obj, Value idx, Value v) {
         if (obj.o->type == OT::Dict && ((ObjDict*)obj.o)->frozen) fail("TypeError", std::string("'") + typeName(obj) + "' object does not support item assignment");
         if (obj.o->type == OT::Dict && !((ObjDict*)obj.o)->isSet) {
             auto* d = (ObjDict*)obj.o;
-            if (d->keys.size() >= limits.maxCollection) error("Dict is too large");
+            if (d->size() >= limits.maxCollection) error("Dict is too large");
             if (idx.isObj() && idx.o->type == OT::List && !((ObjList*)idx.o)->tuple) fail("TypeError", "unhashable type: 'list' (a dict key can be a tuple)");
             if (d->owner) [[unlikely]] {             // obj.__dict__[name] = value
                 if (!idx.isObj() || idx.o->type != OT::Str) fail("TypeError", "attribute names must be strings");
@@ -1601,20 +1610,23 @@ bool VM::iterNext(ObjIter* it, Value& out) {
     switch (s.o->type) {
         case OT::List: { auto& v = ((ObjList*)s.o)->v; if (it->i >= (int64_t)v.size()) return false; out = v[it->i++]; return true; }
         case OT::Dict: {
-            auto& k = ((ObjDict*)s.o)->keys;
-            if (k.size() != it->n && it->i <= (int64_t)it->n) fail("RuntimeError", ((ObjDict*)s.o)->isSet ? "Set changed size during iteration" : "dictionary changed size during iteration");
-            if (it->i >= (int64_t)k.size()) { it->i = INT64_MAX; return false; }
-            out = k[it->i++];
-            return true;
+            auto* d = (ObjDict*)s.o;
+            if (it->i == INT64_MAX) return false;
+            if (d->size() != it->n) fail("RuntimeError", d->isSet ? "Set changed size during iteration" : "dictionary changed size during iteration");
+            const int64_t p = it->nextKey(d);
+            if (p >= 0) out = d->rawKey((size_t)p);
+            return p >= 0;
         }
         case OT::View: {
             auto* w = (ObjView*)s.o;
-            auto& k = w->d->keys;
-            if (k.size() != it->n && it->i <= (int64_t)it->n) fail("RuntimeError", "dictionary changed size during iteration");
-            if (it->i >= (int64_t)k.size()) { it->i = INT64_MAX; return false; }
-            size_t i = (size_t)it->i++;
-            if (w->kind == ObjView::Items) { ObjList* t = list(); t->tuple = true; t->v = {k[i], w->d->vals[i]}; out = Value::obj(t); }
-            else out = w->kind == ObjView::Keys ? k[i] : w->d->vals[i];
+            auto* d = w->d;
+            if (it->i == INT64_MAX) return false;
+            if (d->size() != it->n) fail("RuntimeError", "dictionary changed size during iteration");
+            const int64_t p = it->nextKey(d);
+            if (p < 0) return false;
+            const size_t i = (size_t)p;
+            if (w->kind == ObjView::Items) { ObjList* t = list(); t->tuple = true; t->v = {d->rawKey(i), d->rawVal(i)}; out = Value::obj(t); }
+            else out = w->kind == ObjView::Keys ? d->rawKey(i) : d->rawVal(i);
             return true;
         }
         case OT::Range: { auto* r = (ObjRange*)s.o; if (it->i >= r->size()) return false; out = Value::num(r->start + (it->i++) * r->step); return true; }
@@ -1723,7 +1735,7 @@ bool VM::contains(Value c, Value item) {
                 Value* x = w->d->find(((ObjList*)item.o)->v[0]);
                 return x && equal(*x, ((ObjList*)item.o)->v[1]);
             }
-            for (size_t i = 0; i < w->d->vals.size(); i++) if (equal(w->d->vals[i], item)) return true;
+            for (size_t i = 0; i < w->d->vals().size(); i++) if (equal(w->d->vals()[i], item)) return true;
             return false;
         }
         case OT::Str:
@@ -1865,7 +1877,7 @@ Value VM::binary(int op, Value a, Value b) {
         auto* x = (ObjDict*)a.o; auto* y = (ObjDict*)b.o;
         NativeScope ns(*this);
         ObjDict* r = dict(); r->isSet = true;
-        const ValVec xk = x->keys, yk = y->keys;        // copies: __hash__/__eq__ of the items may change the sets
+        const ValVec xk = x->keys(), yk = y->keys();        // copies: __hash__/__eq__ of the items may change the sets
         if (op == B_OR) { for (auto& k : xk) r->set(k, Value::nil()); for (auto& k : yk) r->set(k, Value::nil()); }
         else if (op == B_AND) { for (auto& k : xk) if (y->find(k)) r->set(k, Value::nil()); }
         else if (op == B_SUB) { for (auto& k : xk) if (!y->find(k)) r->set(k, Value::nil()); }
@@ -1876,7 +1888,7 @@ Value VM::binary(int op, Value a, Value b) {
     if (op == B_OR && a.isObj() && b.isObj() && a.o->type == OT::Dict && b.o->type == OT::Dict && !((ObjDict*)a.o)->isSet && !((ObjDict*)b.o)->isSet) {
         NativeScope ns(*this);
         ObjDict* r = dict();                        // dict | dict: merged copy, the right side wins
-        for (ObjDict* s : {(ObjDict*)a.o, (ObjDict*)b.o}) { const ValVec k = s->keys, v = s->vals; for (size_t i = 0; i < k.size(); i++) r->set(k[i], v[i]); }
+        for (ObjDict* s : {(ObjDict*)a.o, (ObjDict*)b.o}) { const ValVec k = s->keys(), v = s->vals(); for (size_t i = 0; i < k.size(); i++) r->set(k[i], v[i]); }
         return Value::obj(r);
     }
     if (a.isBool() && b.isBool() && (op == B_AND || op == B_OR || op == B_XOR)) return Value::boolean(op == B_AND ? a.b && b.b : op == B_OR ? a.b || b.b : a.b != b.b);
@@ -2433,7 +2445,7 @@ void VM::execute(size_t stopDepth) {
     while (true) {
         try {
             while (true) {
-                if (--tick == 0) [[unlikely]] { tick = 64; SAVE(); budget(64); if (onTick) onTick(*this); }
+                if (--tick == 0) [[unlikely]] { tick = 64; SAVE(); budget(64); if (onTick) onTick(*this); if (interrupted.exchange(false, std::memory_order_relaxed)) fail("KeyboardInterrupt", ""); }
                 uint32_t w = *ip++;
                 uint32_t arg = argOf(w);
                 switch (opOf(w)) {
@@ -2447,6 +2459,7 @@ void VM::execute(size_t stopDepth) {
                     case OP_SWAP: std::swap(stack[sp - 1], stack[sp - 2]); break;
                     case OP_GET_LOCAL: {
                         const Value& v = slots[arg];
+                        if (v.t == VT::Num) [[likely]] { push(v); break; }
                         if (v.t == VT::Obj) { if (v.o->type == OT::Str) [[unlikely]] ((ObjStr*)v.o)->owned = false; }   // copied: no longer only in this slot
                         else if (v.isUnset()) [[unlikely]] { SAVE(); unbound(f->cl->fn, arg); }
                         push(v);
@@ -2462,7 +2475,7 @@ void VM::execute(size_t stopDepth) {
                         if (c) [[likely]] {
                             ObjDict* d = (c & 0x80000000u) ? globals : G;
                             uint32_t i = (c & 0x7FFFFFFFu) - 1;
-                            if (i < d->keys.size() && d->keys[i].o == key.o) { push(d->vals[i]); break; }
+                            if (i < d->rawSize() && d->rawKey(i).o == key.o) { push(d->rawVal(i)); break; }
                         }
                         size_t i = G->slot(key);
                         uint32_t tag = 0;
@@ -2471,7 +2484,7 @@ void VM::execute(size_t stopDepth) {
                         if (i == SIZE_MAX) { SAVE(); if (Value* lz = lazyGlobal(KSTR(arg))) { Value lv = *lz; RELOAD(); push(lv); break; } }
                         if (i == SIZE_MAX) { SAVE(); fail("NameError", "name '" + KSTR(arg)->s + "' is not defined"); }
                         gc_[arg] = (uint32_t)(i + 1) | tag;
-                        push(d->vals[i]);
+                        push(d->rawVal(i));
                         break;
                     }
                     case OP_SET_GLOBAL: {
@@ -2479,7 +2492,7 @@ void VM::execute(size_t stopDepth) {
                         if (gc_.size() <= arg) gc_.resize(f->cl->fn->consts.size(), 0);
                         uint32_t c = gc_[arg];
                         const Value& key = (*consts)[arg];
-                        if (c && !(c & 0x80000000u) && c <= G->keys.size() && G->keys[c - 1].o == key.o) [[likely]] { G->vals[c - 1] = pop(); break; }
+                        if (c && !(c & 0x80000000u) && c <= G->rawSize() && G->rawKey(c - 1).o == key.o) [[likely]] { G->rawVal(c - 1) = pop(); break; }
                         G->set(key, pop());
                         size_t i = G->slot(key);
                         if (i != SIZE_MAX) gc_[arg] = (uint32_t)(i + 1);
@@ -2569,6 +2582,58 @@ void VM::execute(size_t stopDepth) {
                         RELOAD();
                         push(r);
                         break;
+                    }
+                    case OP_LL_BIN: case OP_LK_BIN: {
+                        const Value &a = slots[arg & 255], &b = opOf(w) == OP_LL_BIN ? slots[(arg >> 8) & 255] : (*consts)[(arg >> 8) & 0xFFF];
+                        if (a.isNum() && b.isNum()) [[likely]] {
+                            const double x = a.n, y = b.n;
+                            const bool fl = a.fl || b.fl;
+                            constexpr double SAFE = 9007199254740992.0;
+                            double r;
+                            switch (arg >> 20) {
+                                case B_ADD: r = x + y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break;
+                                case B_SUB: r = x - y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break;
+                                case B_MUL: r = x * y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break;
+                                case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
+                                case B_MOD: if (y > 0 && x >= 0 && x < SAFE && y < SAFE && x == (int64_t)x && y == (int64_t)y) { push(Value::numf((double)((int64_t)x % (int64_t)y), fl)); continue; } break;
+                                default: break;
+                            }
+                        }
+                        // not two numbers: the ordinary way
+                        if (a.isUnset()) { SAVE(); unbound(f->cl->fn, arg & 255); }
+                        if (b.isUnset()) { SAVE(); unbound(f->cl->fn, (arg >> 8) & 255); }
+                        if (a.isObj() && a.o->type == OT::Str) ((ObjStr*)a.o)->owned = false;
+                        if (b.isObj() && b.o->type == OT::Str) ((ObjStr*)b.o)->owned = false;
+                        push(a);
+                        { const Value y = b; push(y); }
+                        arg >>= 20;
+                        goto op_bin;
+                    }
+                    case OP_LL_CMP: case OP_LK_CMP: {
+                        const Value &a = slots[arg & 255], &b = opOf(w) == OP_LL_CMP ? slots[(arg >> 8) & 255] : (*consts)[(arg >> 8) & 0xFFF];
+                        if (a.isNum() && b.isNum()) [[likely]] {
+                            bool r;
+                            switch (arg >> 20) {
+                                case C_LT: r = a.n < b.n; break; case C_GT: r = a.n > b.n; break;
+                                case C_LE: r = a.n <= b.n; break; case C_GE: r = a.n >= b.n; break;
+                                case C_EQ: r = a.n == b.n; break; default: r = a.n != b.n;
+                            }
+                            if (opOf(*ip) == OP_JUMP_IF_FALSE) [[likely]] {
+                                const uint32_t nx = *ip++;
+                                if (!r) ip = f->cl->fn->code.data() + argOf(nx);
+                                break;
+                            }
+                            push(Value::boolean(r));
+                            break;
+                        }
+                        if (a.isUnset()) { SAVE(); unbound(f->cl->fn, arg & 255); }
+                        if (b.isUnset()) { SAVE(); unbound(f->cl->fn, (arg >> 8) & 255); }
+                        if (a.isObj() && a.o->type == OT::Str) ((ObjStr*)a.o)->owned = false;
+                        if (b.isObj() && b.o->type == OT::Str) ((ObjStr*)b.o)->owned = false;
+                        push(a);
+                        { const Value y = b; push(y); }
+                        arg >>= 20;
+                        goto op_cmp;
                     }
                     case OP_BIN_K: {
                         Value b = (*consts)[arg >> 4], a = pop();
@@ -2689,7 +2754,7 @@ void VM::execute(size_t stopDepth) {
                         else ip = f->cl->fn->code.data() + target;
                         break;
                     }
-                    case OP_BIN: {
+                    case OP_BIN: op_bin: {
                         Value b = pop(), a = pop();
                         if (a.isNum() && b.isNum()) [[likely]] {
                             double x = a.n, y = b.n;
@@ -2746,7 +2811,7 @@ void VM::execute(size_t stopDepth) {
                         break;
                     }
                     case OP_NOT: { Value a = pop(); push(Value::boolean(!truthy(a))); break; }
-                    case OP_CMP: {
+                    case OP_CMP: op_cmp: {
                         Value b = pop(), a = pop();
                         if (a.isNum() && b.isNum()) {
                             bool r;
@@ -2909,6 +2974,7 @@ void VM::execute(size_t stopDepth) {
                         SAVE();
                         ObjDict* d = dict();
                         NativeScope ns(*this);
+                        if (arg) d->reserve(arg);
                         for (uint32_t i = 0; i < arg; i++) d->set(stack[sp - 2 * arg + 2 * i], stack[sp - 2 * arg + 2 * i + 1]);
                         sp -= 2 * arg;
                         push(Value::obj(d));
@@ -3114,8 +3180,8 @@ void VM::execute(size_t stopDepth) {
                         }
                         if (!src.isObj() || src.o->type != OT::Dict || ((ObjDict*)src.o)->isSet) fail("TypeError", std::string("'") + typeName(src) + "' object is not a mapping");
                         auto* s = (ObjDict*)src.o;
-                        for (size_t i = 0; i < s->keys.size(); i++) {
-                            Value k = s->keys[i], v = s->vals[i];
+                        for (size_t i = 0; i < s->size(); i++) {
+                            Value k = s->keys()[i], v = s->vals()[i];
                             if (arg == 1 && d->find(k)) fail("TypeError", "got multiple values for keyword argument '" + toStr(k) + "'");
                             d->set(k, v);
                         }
@@ -3311,10 +3377,10 @@ void VM::execute(size_t stopDepth) {
                         auto addKw = [&](Value d) {
                             if (!d.isObj() || d.o->type != OT::Dict || ((ObjDict*)d.o)->isSet) fail("TypeError", "**: expected a dict");
                             auto* dd = (ObjDict*)d.o;
-                            for (size_t i = 0; i < dd->keys.size(); i++) {
-                                if (!dd->keys[i].isObj() || dd->keys[i].o->type != OT::Str) fail("TypeError", "**: keywords must be strings");
-                                for (auto& [k, v] : kw) if (k->s == ((ObjStr*)dd->keys[i].o)->s) fail("TypeError", "Duplicate argument '" + k->s + "'");
-                                kw.push_back({intern((ObjStr*)dd->keys[i].o), dd->vals[i]});
+                            for (size_t i = 0; i < dd->size(); i++) {
+                                if (!dd->keys()[i].isObj() || dd->keys()[i].o->type != OT::Str) fail("TypeError", "**: keywords must be strings");
+                                for (auto& [k, v] : kw) if (k->s == ((ObjStr*)dd->keys()[i].o)->s) fail("TypeError", "Duplicate argument '" + k->s + "'");
+                                kw.push_back({intern((ObjStr*)dd->keys()[i].o), dd->vals()[i]});
                             }
                         };
                         // the GC never runs between popping and the call (alloc only requests it)
@@ -3348,9 +3414,9 @@ void VM::execute(size_t stopDepth) {
                             RELOAD();
                             break;
                         }
-                        for (size_t i = 0; i < d->keys.size(); i++) {
-                            if (d->keys[i].isObj() && ((ObjStr*)d->keys[i].o)->s.rfind("_", 0) == 0) continue;   // private names stay private
-                            G->set(d->keys[i], d->vals[i]);
+                        for (size_t i = 0; i < d->size(); i++) {
+                            if (d->keys()[i].isObj() && ((ObjStr*)d->keys()[i].o)->s.rfind("_", 0) == 0) continue;   // private names stay private
+                            G->set(d->keys()[i], d->vals()[i]);
                         }
                         break;
                     }
@@ -3375,7 +3441,7 @@ void VM::execute(size_t stopDepth) {
                         setSlice(o, lo, hi, st, v);
                         break;
                     }
-                    case OP_DICT_SET: { SAVE(); Value v = peek(), k = peek(1); auto* d = (ObjDict*)slots[arg].o; if (d->keys.size() >= limits.maxCollection) error("Dict is too large"); d->set(k, v); sp -= 2; break; }
+                    case OP_DICT_SET: { SAVE(); Value v = peek(), k = peek(1); auto* d = (ObjDict*)slots[arg].o; if (d->size() >= limits.maxCollection) error("Dict is too large"); d->set(k, v); sp -= 2; break; }
                     default: SAVE(); error("Unknown instruction");
                 }
             }

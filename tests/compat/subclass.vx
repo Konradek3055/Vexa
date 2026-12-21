@@ -1,0 +1,125 @@
+# classes derived from built-in types, metaclasses, __slots__, attribute hooks, live __dict__ and dict views
+class Config(dict):
+    def __missing__(self, k): return "<" + k + ">"
+    def __getattr__(self, k):
+        try: return self[k]
+        except KeyError: raise AttributeError(k)
+    def __setitem__(self, k, v): super().__setitem__(k.lower(), v)
+c = Config(a=1)
+c["B"] = 2
+c.note = "attribute"
+print(c, c["b"], c["zz"], c.a, len(c), c == {"a": 1, "b": 2}, isinstance(c, dict), type(c).__name__, c.note, c.__dict__, sorted(c), "b" in c, c.get("q"))
+print(Config.__mro__, Config.__bases__, issubclass(Config, dict), dict(c), {**c}, c | {"z": 3}, type(c | {}), type(c.copy()))
+class Stack(list):
+    def push(self, x): self.append(x)
+    def __repr__(self): return "Stack" + super().__repr__()
+    def __len__(self): return super().__len__() * 100
+s = Stack([3, 1, 2])
+s.push(0)
+s.sort()
+s += [9]
+print(s, len(s), s[1:3], type(s[1:3]), s + [1], s * 2, [x * 2 for x in s], sum(s), max(s), bool(Stack()), s.index(9))
+class Money(float):
+    def __new__(cls, v, cur="EUR"):
+        self = super().__new__(cls, v)
+        self.cur = cur
+        return self
+    def __add__(self, o): return Money(float(self) + float(o), self.cur)
+    def __str__(self): return f"{float(self):.2f} {self.cur}"
+m = Money(2.5, "PLN")
+print(m, m + 1, m * 2, 1 + m, m == 2.5, m > 2, hash(m) == hash(2.5), {m: "x"}[2.5], f"{m}", repr(m), round(m), int(m), -m, abs(Money(-1)), m.cur, sum([m, m]), isinstance(m, float))
+class Id(int):
+    def __repr__(self): return f"Id({int(self)})"
+print(Id(5), Id(5) + 1, [Id(2)], Id(3) == 3, range(Id(3)), [10, 20, 30][Id(1)], "ab" * Id(2), Id("12"), sorted([Id(3), Id(1)]), Id(6) & 3, ~Id(1), Id(7) // 2, divmod(Id(7), 2), "%d" % Id(4))
+class Path(str):
+    def __truediv__(self, o): return Path(self + "/" + o)
+    @property
+    def name(self): return self.rsplit("/", 1)[-1]
+p = Path("/usr") / "bin"
+print(p, p.name, type(p).__name__, len(p), p.upper(), p == "/usr/bin", {p: 1}["/usr/bin"], p[1:], isinstance(p, str), "".join([p, "x"]), p.startswith("/usr"), repr(p))
+class Pair(tuple):
+    def __new__(cls, a, b): return tuple.__new__(cls, (a, b))
+    first = property(lambda self: self[0])
+q = Pair(1, 2)
+a, b = q
+print(q, q.first, a + b, q == (1, 2), hash(q) == hash((1, 2)), q + (3,), Pair(1, 2) < Pair(1, 3))
+class Tags(set):
+    def add(self, x): super().add(x.lower())
+t = Tags(["a"])
+t.add("B")
+print(sorted(t), "b" in t, t | {"c"} == {"a", "b", "c"}, len(t), isinstance(t, set))
+class Both(Config):
+    def __init__(self, *a, **k): super().__init__(*a, **k); self["init"] = True
+print(Both(x=1), Both({"q": 1})["init"])
+
+class Meta(type):
+    registry = []
+    def __new__(mcs, name, bases, ns, tag=None):
+        ns["added"] = len(ns) >= 0
+        cls = super().__new__(mcs, name, bases, ns)
+        cls.tag = tag
+        mcs.registry.append(name)
+        return cls
+    def __init__(cls, name, bases, ns, tag=None): super().__init__(name, bases, ns); cls.ready = True
+    def __call__(cls, *a): return super().__call__(*a)
+    def __len__(cls): return 7
+class Base(metaclass=Meta, tag="t"):
+    def f(self): return self.added
+class Child(Base): pass
+print(Base().f(), Base.tag, Child.tag, Child.ready, Meta.registry, len(Child), type(Child).__name__, isinstance(Child, Meta))
+Dyn = Meta("Dyn", (Base,), {"x": 5})
+print(Dyn.x, Dyn().f(), Meta.registry[-1], type("T", (dict,), {"n": 1})(a=1))
+class Point:
+    __slots__ = ("x", "y")
+    def __init__(self, x, y): self.x, self.y = x, y
+pt = Point(1, 2)
+for bad in ("z", "__dict__"):
+    try:
+        if bad == "z": pt.z = 1
+        else: pt.__dict__
+    except AttributeError as e: print("AttributeError")
+del pt.x
+print(hasattr(pt, "x"), pt.y)
+class Lazy:
+    def __getattribute__(self, n):
+        if n.startswith("raw_"): return n
+        return super().__getattribute__(n)
+    v = 3
+    def m(self): return self.raw_x
+    def __getattr__(self, n): return "dyn " + n
+print(Lazy().v, Lazy().m(), Lazy().other)
+class T2:
+    def __init__(self): self._v = 1
+    @property
+    def v(self): return self._v
+    @v.setter
+    def v(self, x): self._v = x
+    @v.deleter
+    def v(self): self._v = "deleted"
+    __secret = 5
+    def get(self): return self.__secret
+o = T2()
+del o.v
+print(o.v, o.get(), hasattr(o, "__secret"), o._T2__secret)
+d = o.__dict__
+d["added"] = 1
+o.more = 2
+print(o.added, d, d is o.__dict__, vars(o) == d)
+d.pop("added")
+print(hasattr(o, "added"))
+x = {"a": 1, "b": 2, "get": 5}
+ks, its = x.keys(), x.items()
+x["c"] = 3
+print(ks, list(its)[-1], x.get("a"), ks & {"a", "q"}, ks | {"q"} == {"a", "b", "get", "c", "q"}, ("a", 1) in its, 3 in x.values(), len(ks), ks == {"a", "b", "c", "get"}, list(reversed(x)))
+try:
+    for k in x: x[k + "!"] = 1
+except RuntimeError as e: print(e)
+b = bytearray(b"hello")
+b[0] = 72; b += b"!"; b[1:3] = b"EL"; b.append(33); del b[-1]
+print(b, bytes(b), b.upper(), b == b"HELlo!", b.find(b"l"), bytes(b).replace(b"l", b"L"), b"a,b".split(b","), b" x ".strip(), b"%d" % 5, memoryview(b)[1:3].tobytes(), b.pop(), len(b))
+print(2j ** 2, complex(1, 2) * (3 - 1j), abs(3 + 4j), complex("1+2j"), (1 + 2j).conjugate(), 1j == 1j, (2 + 0j) == 2, 1 / 2j, int | None, isinstance(3, int | str))
+l = list(range(10))
+l[::3] = "abcd"
+del l[1::2]
+l[1:1] = [7, 8]
+print(l, 0xFFFFFFFFFFFFFFFFFF, 0b11, 0o17, "\x1b[0m\a\101" == chr(27) + "[0m" + chr(7) + "A")
