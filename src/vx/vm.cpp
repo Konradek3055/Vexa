@@ -1489,7 +1489,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     if (!d.isNil()) return d;
                     if (Value* om = objectClass->lookup(name)) return om->isObj() && om->o->type == OT::Desc ? ((ObjDesc*)om->o)->fn : *om;
                 }
-                if (n->isType && !(name->s[0] == '_')) {      // str.upper, list.append…: an unbound method, obj is the first argument
+                if (n->isType && name->s[0] != '_' && builtinHas(n->name, name->s)) {      // str.upper, list.append…: an unbound method, obj is the first argument
                     return Value::obj(holding(name->s, Value::obj(name), [name, tn = n->name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
                         if (argc < 1) vm.fail("TypeError", "unbound method " + tn + "." + name->s + "() needs an argument");
                         bool found = false;
