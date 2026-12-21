@@ -1,0 +1,81 @@
+import hashlib as _h
+RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
+class SafeUUID:
+    safe, unsafe, unknown = 0, -1, None
+class UUID:
+    __slots__ = ("int", "is_safe")
+    def __init__(self, hex=None, bytes=None, bytes_le=None, fields=None, int=None, version=None, *, is_safe=SafeUUID.unknown):
+        if [hex, bytes, bytes_le, fields, int].count(None) != 4: raise TypeError("one of the hex, bytes, bytes_le, fields, or int arguments must be given")
+        if hex is not None:
+            h = hex.replace("urn:", "").replace("uuid:", "").strip("{}").replace("-", "")
+            if len(h) != 32: raise ValueError("badly formed hexadecimal UUID string")
+            int = _int(h, 16)
+        if bytes_le is not None:
+            if len(bytes_le) != 16: raise ValueError("bytes_le is not a 16-char string")
+            bytes = bytes_le[3::-1] + bytes_le[5:3:-1] + bytes_le[7:5:-1] + bytes_le[8:]
+        if bytes is not None:
+            if len(bytes) != 16: raise ValueError("bytes is not a 16-char string")
+            int = _int.from_bytes(bytes, "big")
+        if fields is not None:
+            if len(fields) != 6: raise ValueError("fields is not a 6-tuple")
+            a, b, c, d, e, f = fields
+            int = a << 96 | b << 80 | c << 64 | d << 56 | e << 48 | f
+        if not 0 <= int < 1 << 128: raise ValueError("int is out of range (need a 128-bit value)")
+        if version is not None:
+            if not 1 <= version <= 8: raise ValueError("illegal version number")
+            int = int & ~(0xC000 << 48) | 0x8000 << 48
+            int = int & ~(0xF000 << 64) | version << 76
+        object.__setattr__(self, "int", int)
+        object.__setattr__(self, "is_safe", is_safe)
+    def __setattr__(self, n, v): raise TypeError("UUID objects are immutable")
+    def __eq__(self, o): return self.int == o.int if isinstance(o, UUID) else NotImplemented
+    def __lt__(self, o): return self.int < o.int if isinstance(o, UUID) else NotImplemented
+    def __gt__(self, o): return self.int > o.int if isinstance(o, UUID) else NotImplemented
+    def __le__(self, o): return self.int <= o.int if isinstance(o, UUID) else NotImplemented
+    def __ge__(self, o): return self.int >= o.int if isinstance(o, UUID) else NotImplemented
+    def __hash__(self): return hash(self.int)
+    def __int__(self): return self.int
+    def __repr__(self): return f"{type(self).__name__}({str(self)!r})"
+    def __str__(self):
+        h = self.hex
+        return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+    def __reduce__(self): return UUID, (self.hex,)
+    hex = property(lambda s: "%032x" % s.int)
+    bytes = property(lambda s: s.int.to_bytes(16, "big"))
+    @property
+    def bytes_le(self):
+        b = self.bytes
+        return b[3::-1] + b[5:3:-1] + b[7:5:-1] + b[8:]
+    fields = property(lambda s: (s.time_low, s.time_mid, s.time_hi_version, s.clock_seq_hi_variant, s.clock_seq_low, s.node))
+    time_low, time_mid, time_hi_version = property(lambda s: s.int >> 96), property(lambda s: s.int >> 80 & 0xFFFF), property(lambda s: s.int >> 64 & 0xFFFF)
+    clock_seq_hi_variant, clock_seq_low, node = property(lambda s: s.int >> 56 & 0xFF), property(lambda s: s.int >> 48 & 0xFF), property(lambda s: s.int & 0xFFFFFFFFFFFF)
+    clock_seq = property(lambda s: (s.clock_seq_hi_variant & 0x3F) << 8 | s.clock_seq_low)
+    @property
+    def time(self): return self.int >> 80 if self.version == 7 else (self.time_hi_version & 0xFFF) << 48 | self.time_mid << 32 | self.time_low
+    urn = property(lambda s: "urn:uuid:" + str(s))
+    @property
+    def variant(self): return RESERVED_NCS if not self.int & 0x8000 << 48 else RFC_4122 if not self.int & 0x4000 << 48 else RESERVED_MICROSOFT if not self.int & 0x2000 << 48 else RESERVED_FUTURE
+    @property
+    def version(self): return self.int >> 76 & 0xF if self.variant == RFC_4122 else None
+_int = int
+_node = None
+def getnode():
+    """A random node number (not the hardware address: that would name the computer)."""
+    global _node
+    if _node is None: _node = int.from_bytes(__urandom(6), "big") | 1 << 40
+    return _node
+def uuid1(node=None, clock_seq=None):
+    import time
+    t = time.time_ns() // 100 + 0x01B21DD213814000
+    if clock_seq is None: clock_seq = int.from_bytes(__urandom(2), "big") & 0x3FFF
+    return UUID(fields=(t & 0xFFFFFFFF, t >> 32 & 0xFFFF, t >> 48 & 0xFFF, clock_seq >> 8 & 0x3F, clock_seq & 0xFF, getnode() if node is None else node), version=1)
+def _named(ns, name, h, v): return UUID(bytes=h(ns.bytes + (name.encode() if isinstance(name, str) else name)).digest()[:16], version=v)
+def uuid3(namespace, name): return _named(namespace, name, _h.md5, 3)
+def uuid4(): return UUID(bytes=__urandom(16), version=4)
+def uuid5(namespace, name): return _named(namespace, name, _h.sha1, 5)
+def uuid7():
+    import time
+    return UUID(int=(time.time_ns() // 1000000 & 0xFFFFFFFFFFFF) << 80 | int.from_bytes(__urandom(10), "big"), version=7)
+def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int.from_bytes(__urandom(6), "big")) & 0xFFFFFFFFFFFF) << 80 | ((b if b is not None else int.from_bytes(__urandom(2), "big")) & 0xFFF) << 64 | (c if c is not None else int.from_bytes(__urandom(8), "big")) & 0x3FFFFFFFFFFFFFFF, version=8)
+NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
+NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)

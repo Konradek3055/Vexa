@@ -1,0 +1,225 @@
+# Abstract base classes of containers. isinstance() goes by the special methods an object has, like in Python.
+from abc import ABCMeta, abstractmethod
+__all__ = ["Awaitable", "Coroutine", "AsyncIterable", "AsyncIterator", "AsyncGenerator", "Hashable", "Iterable", "Iterator", "Generator", "Reversible", "Sized", "Container", "Callable",
+           "Collection", "Set", "MutableSet", "Mapping", "MutableMapping", "MappingView", "KeysView", "ItemsView", "ValuesView", "Sequence", "MutableSequence", "ByteString", "Buffer"]
+_children = {}
+def _registered(cls, c):
+    for r in cls.__dict__.get("_abc_registry", ()):
+        if c is r or issubclass(c, r): return True
+    for s in _children.get(cls, ()):
+        if _registered(s, c): return True
+    return False
+def _has(c, names):
+    for n in names:
+        f = getattr(c, n, None)
+        if f is None: return False
+    return True
+class _Meta(ABCMeta):
+    """A class is a subclass when it has the methods in _needs, or is one of the built-in types in _types."""
+    def __init__(cls, name, bases, ns, **kw):
+        super().__init__(name, bases, ns)
+        for b in bases:
+            if isinstance(b, _Meta): _children.setdefault(b, []).append(cls)
+    def __subclasscheck__(cls, c):
+        if cls in getattr(c, "__mro__", ()): return True
+        ns = cls.__dict__
+        if "_types" in ns and c.__name__ in ns["_types"]: return True
+        if "_types" in ns and any(getattr(b, "__name__", "") in ns["_types"] and not isinstance(b, ABCMeta) for b in getattr(c, "__mro__", ())): return True
+        if "_needs" in ns and _has(c, ns["_needs"]): return True
+        return _registered(cls, c)
+    def __getitem__(cls, item): return cls
+class Hashable(metaclass=_Meta):
+    _abstract_kind = True
+    @abstractmethod
+    def __hash__(self): return 0
+    @classmethod
+    def __class_getitem__(cls, i): return cls
+def _hashable(cls, c):
+    for b in getattr(c, "__mro__", (c,)):
+        d = getattr(b, "__dict__", {})
+        if "__hash__" in d: return d["__hash__"] is not None
+        if "__eq__" in d: return False
+    return c.__name__ not in ("list", "dict", "set", "bytearray", "deque")
+class _HashMeta(_Meta):
+    def __subclasscheck__(cls, c): return _hashable(cls, c)
+Hashable = _HashMeta("Hashable", (), {"_abstract_kind": True})
+class Awaitable(metaclass=_Meta):
+    _abstract_kind, _needs, _types = True, ("__await__",), ("coroutine",)
+class Coroutine(Awaitable):
+    _abstract_kind, _needs, _types = True, ("__await__", "send", "throw", "close"), ("coroutine",)
+class AsyncIterable(metaclass=_Meta): _abstract_kind, _needs, _types = True, ("__aiter__",), ("async_generator",)
+class AsyncIterator(AsyncIterable):
+    _abstract_kind, _needs, _types = True, ("__aiter__", "__anext__"), ("async_generator",)
+    def __aiter__(self): return self
+class AsyncGenerator(AsyncIterator): _abstract_kind, _needs, _types = True, ("__aiter__", "__anext__", "asend", "athrow", "aclose"), ("async_generator",)
+_ITERS = ("generator", "map", "filter", "zip", "enumerate", "object_iterator")
+class Iterable(metaclass=_Meta):
+    _abstract_kind, _needs, _types = True, ("__iter__",), _ITERS + ("str", "list", "dict", "tuple", "set", "frozenset", "bytes", "bytearray", "range", "dict_keys", "dict_values", "dict_items")
+class Iterator(Iterable):
+    _abstract_kind, _needs, _types = True, ("__iter__", "__next__"), _ITERS
+    def __iter__(self): return self
+class Generator(Iterator): _abstract_kind, _needs, _types = True, ("__iter__", "__next__", "send", "throw", "close"), ("generator",)
+class Reversible(Iterable): _abstract_kind, _needs, _types = True, ("__iter__", "__reversed__"), ("list", "tuple", "dict", "range", "str", "bytes", "bytearray", "dict_keys", "dict_values", "dict_items")
+class Sized(metaclass=_Meta): _abstract_kind, _needs = True, ("__len__",)
+class Container(metaclass=_Meta): _abstract_kind, _needs = True, ("__contains__",)
+class Callable(metaclass=_Meta):
+    _abstract_kind, _needs, _types = True, ("__call__",), ("function", "builtin_function_or_method", "method", "type")
+    def __class_getitem__(cls, i): return cls
+class _CallMeta(_Meta):
+    def __instancecheck__(cls, x): return callable(x)
+Callable = _CallMeta("Callable", (), {"_abstract_kind": True, "_needs": ("__call__",), "_types": ("function", "builtin_function_or_method", "method", "type")})
+class Collection(Sized, Iterable, Container): _abstract_kind, _needs = True, ("__len__", "__iter__", "__contains__")
+class Buffer(metaclass=_Meta): _abstract_kind, _types = True, ("bytes", "bytearray", "memoryview")
+
+class Set(Collection):
+    _abstract_kind, _types = True, ("set", "frozenset", "dict_keys", "dict_items")
+    @classmethod
+    def _from_iterable(cls, it): return cls(it)
+    def __le__(self, o): return len(self) <= len(o) and all(x in o for x in self) if isinstance(o, Set) else NotImplemented
+    def __lt__(self, o): return len(self) < len(o) and self <= o if isinstance(o, Set) else NotImplemented
+    def __ge__(self, o): return len(self) >= len(o) and all(x in self for x in o) if isinstance(o, Set) else NotImplemented
+    def __gt__(self, o): return len(self) > len(o) and self >= o if isinstance(o, Set) else NotImplemented
+    def __eq__(self, o): return len(self) == len(o) and self <= o if isinstance(o, Set) else NotImplemented
+    __hash__ = None
+    def __and__(self, o): return self._from_iterable([x for x in o if x in self]) if isinstance(o, Iterable) else NotImplemented
+    __rand__ = __and__
+    def __or__(self, o): return self._from_iterable([x for s in (self, o) for x in s]) if isinstance(o, Iterable) else NotImplemented
+    __ror__ = __or__
+    def __sub__(self, o): return self._from_iterable([x for x in self if x not in o])
+    def __rsub__(self, o): return self._from_iterable([x for x in o if x not in self])
+    def __xor__(self, o): return (self - o) | (o - self)
+    __rxor__ = __xor__
+    def isdisjoint(self, o): return not any(x in self for x in o)
+    def _hash(self): return hash(frozenset(self))
+class MutableSet(Set):
+    _abstract_kind, _types = True, ("set",)
+    def remove(self, x):
+        if x not in self: raise KeyError(x)
+        self.discard(x)
+    def pop(self):
+        for x in self:
+            self.discard(x)
+            return x
+        raise KeyError
+    def clear(self):
+        while self: self.pop()
+    def __ior__(self, it):
+        for x in it: self.add(x)
+        return self
+    def __iand__(self, it):
+        for x in list(self - it): self.discard(x)
+        return self
+    def __isub__(self, it):
+        for x in list(it): self.discard(x)
+        return self
+    def __ixor__(self, it):
+        for x in list(it): self.discard(x) if x in self else self.add(x)
+        return self
+class MappingView(Sized):
+    _abstract_kind, _types = True, ("dict_keys", "dict_values", "dict_items")
+    _needs = ("_mapping",)
+    def __init__(self, m): self._mapping = m
+    def __len__(self): return len(self._mapping)
+    def __repr__(self): return f"{type(self).__name__}({self._mapping!r})"
+class KeysView(MappingView, Set):
+    _abstract_kind, _types, _needs = True, ("dict_keys",), ("_mapping", "_keys")
+    _keys = True
+    @classmethod
+    def _from_iterable(cls, it): return set(it)
+    def __contains__(self, k): return k in self._mapping
+    def __iter__(self): return iter(self._mapping)
+class ItemsView(MappingView, Set):
+    _abstract_kind, _types, _needs = True, ("dict_items",), ("_mapping", "_items")
+    _items = True
+    @classmethod
+    def _from_iterable(cls, it): return set(it)
+    def __contains__(self, kv):
+        k, v = kv
+        try: return self._mapping[k] == v
+        except KeyError: return False
+    def __iter__(self):
+        for k in self._mapping: yield k, self._mapping[k]
+class ValuesView(MappingView, Collection):
+    _abstract_kind, _types, _needs = True, ("dict_values",), ("_mapping", "_values")
+    _values = True
+    def __contains__(self, v): return any(self._mapping[k] == v for k in self._mapping)
+    def __iter__(self):
+        for k in self._mapping: yield self._mapping[k]
+class Mapping(Collection):
+    _abstract_kind, _types = True, ("dict", "mappingproxy")
+    def get(self, k, default=None):
+        try: return self[k]
+        except KeyError: return default
+    def __contains__(self, k):
+        try: self[k]
+        except KeyError: return False
+        return True
+    def keys(self): return KeysView(self)
+    def items(self): return ItemsView(self)
+    def values(self): return ValuesView(self)
+    def __eq__(self, o): return dict(self.items()) == dict(o.items()) if isinstance(o, Mapping) else NotImplemented
+    __hash__ = None
+_missing = object()
+class MutableMapping(Mapping):
+    _abstract_kind, _types = True, ("dict",)
+    def pop(self, k, default=_missing):
+        try: v = self[k]
+        except KeyError:
+            if default is _missing: raise
+            return default
+        del self[k]
+        return v
+    def popitem(self):
+        for k in self:
+            v = self[k]
+            del self[k]
+            return k, v
+        raise KeyError
+    def clear(self):
+        for k in list(self): del self[k]
+    def update(self, o=(), /, **kw):
+        if isinstance(o, Mapping) or hasattr(o, "keys"):
+            for k in o.keys(): self[k] = o[k]
+        else:
+            for k, v in o: self[k] = v
+        for k, v in kw.items(): self[k] = v
+    def setdefault(self, k, default=None):
+        try: return self[k]
+        except KeyError: self[k] = default
+        return default
+class Sequence(Reversible, Collection):
+    _abstract_kind, _types = True, ("list", "tuple", "str", "range", "bytes", "bytearray", "memoryview", "deque")
+    def __iter__(self):
+        i = 0
+        while True:
+            try: v = self[i]
+            except IndexError: return
+            yield v
+            i += 1
+    def __contains__(self, x): return any(v is x or v == x for v in self)
+    def __reversed__(self):
+        for i in range(len(self) - 1, -1, -1): yield self[i]
+    def index(self, x, start=0, stop=None):
+        for i in range(start, len(self) if stop is None else min(stop, len(self))):
+            if self[i] is x or self[i] == x: return i
+        raise ValueError
+    def count(self, x): return sum([1 for v in self if v is x or v == x])
+class ByteString(Sequence): _abstract_kind, _types = True, ("bytes", "bytearray")
+class MutableSequence(Sequence):
+    _abstract_kind, _types = True, ("list", "bytearray", "deque")
+    def append(self, x): self.insert(len(self), x)
+    def clear(self):
+        while len(self): self.pop()
+    def reverse(self):
+        n = len(self)
+        for i in range(n // 2): self[i], self[n - i - 1] = self[n - i - 1], self[i]
+    def extend(self, it):
+        for x in list(it) if it is self else it: self.append(x)
+    def pop(self, i=-1):
+        v = self[i]
+        del self[i]
+        return v
+    def remove(self, x): del self[self.index(x)]
+    def __iadd__(self, it):
+        self.extend(it)
+        return self

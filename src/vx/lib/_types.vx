@@ -1,0 +1,305 @@
+import math as _m
+
+class complex:
+    __slots__ = ("real", "imag")
+    def __new__(cls, real=0, imag=0):
+        if type(real) is complex and not imag and cls is complex:
+            return real
+        self = object.__new__(cls)
+        if isinstance(real, str):
+            real = _parse(real)
+        elif hasattr(real, "__complex__") and not isinstance(real, complex):
+            real = real.__complex__()
+        if isinstance(real, complex):
+            real, i0 = real.real, real.imag
+        else:
+            i0 = 0.0
+        if isinstance(imag, complex):
+            real, imag = real - imag.imag, imag.real
+        _set(self, "real", float(real))
+        _set(self, "imag", float(i0 + imag))
+        return self
+    def __setattr__(self, n, v): raise AttributeError("readonly attribute")
+    def __repr__(self):
+        r, i = self.real, self.imag
+        t = _part(i) + "j"
+        if r == 0 and _m.copysign(1, r) > 0:
+            return t
+        return "(" + _part(r) + (t if t[0] == "-" else "+" + t) + ")"
+    __str__ = __repr__
+    def __format__(self, spec):
+        if not spec:
+            return str(self)
+        if spec[-1] not in "eEfFgG":
+            raise ValueError("invalid format specifier for complex")
+        i = format(self.imag, spec)
+        return format(self.real, spec) + (i if i[0] in "+-" else "+" + i) + "j"
+    def __eq__(self, o):
+        if isinstance(o, complex): return self.real == o.real and self.imag == o.imag
+        if isinstance(o, (int, float)): return self.imag == 0 and self.real == o
+        return NotImplemented
+    def __hash__(self): return hash(self.real) if self.imag == 0 else hash((self.real, self.imag))
+    def __bool__(self): return self.real != 0 or self.imag != 0
+    def __neg__(self): return complex(-self.real, -self.imag)
+    def __pos__(self): return self
+    def __abs__(self): return _m.hypot(self.real, self.imag)
+    def __add__(self, o):
+        o = _c(o)
+        return o if o is NotImplemented else complex(self.real + o.real, self.imag + o.imag)
+    __radd__ = __add__
+    def __sub__(self, o):
+        o = _c(o)
+        return o if o is NotImplemented else complex(self.real - o.real, self.imag - o.imag)
+    def __rsub__(self, o):
+        o = _c(o)
+        return o if o is NotImplemented else o - self
+    def __mul__(self, o):
+        o = _c(o)
+        if o is NotImplemented: return o
+        a, b, c, d = self.real, self.imag, o.real, o.imag
+        return complex(a * c - b * d, a * d + b * c)
+    __rmul__ = __mul__
+    def __truediv__(self, o):
+        o = _c(o)
+        if o is NotImplemented: return o
+        a, b, c, d = self.real, self.imag, o.real, o.imag
+        if c == 0 and d == 0:
+            raise ZeroDivisionError("division by zero")
+        if abs(c) >= abs(d):
+            r = d / c
+            n = c + d * r
+            return complex((a + b * r) / n, (b - a * r) / n)
+        r = c / d
+        n = c * r + d
+        return complex((a * r + b) / n, (b * r - a) / n)
+    def __rtruediv__(self, o):
+        o = _c(o)
+        return o if o is NotImplemented else o / self
+    def __pow__(self, o):
+        o = _c(o)
+        if o is NotImplemented: return o
+        if o.imag == 0 and o.real == int(o.real) and abs(o.real) <= 100:
+            n, r, b = int(abs(o.real)), complex(1, 0), self
+            while n:
+                if n & 1: r = r * b
+                b = b * b
+                n >>= 1
+            return r if o.real >= 0 else complex(1, 0) / r
+        if not self:
+            if o.real <= 0: raise ZeroDivisionError("zero to a negative or complex power")
+            return complex(0, 0)
+        length, angle = _m.log(abs(self)), _m.atan2(self.imag, self.real)
+        w = o * complex(length, angle)
+        e = _m.exp(w.real)
+        return complex(e * _m.cos(w.imag), e * _m.sin(w.imag))
+    def __rpow__(self, o):
+        o = _c(o)
+        return o if o is NotImplemented else o ** self
+    def __complex__(self): return self
+    def conjugate(self): return complex(self.real, -self.imag)
+    @classmethod
+    def from_number(cls, x): return cls(x)
+
+_set = object.__setattr__
+def _part(x):
+    if x != x or x in (_m.inf, -_m.inf): return str(x)
+    return str(int(x)) if x == int(x) and abs(x) < 1e16 and not (x == 0 and _m.copysign(1, x) < 0) else "-0" if x == 0 else repr(x)
+def _c(o):
+    if isinstance(o, complex): return o
+    if isinstance(o, (int, float)): return complex(o, 0)
+    return NotImplemented
+def _parse(s):
+    t = s.strip().lower()
+    if t[:1] == "(" and t[-1:] == ")": t = t[1:-1].strip()
+    try:
+        if not t.endswith("j"):
+            return complex(float(t), 0)
+        t = t[:-1]
+        k = len(t) - 1
+        while k > 0 and not (t[k] in "+-" and t[k - 1] != "e"):
+            k -= 1
+        re, im = (t[:k], t[k:]) if k > 0 else ("", t)
+        return complex(float(re) if re else 0, 1 if im in ("", "+") else -1 if im == "-" else float(im))
+    except ValueError:
+        raise ValueError("complex() arg is a malformed string") from None
+
+class memoryview:
+    format = "B"
+    itemsize = 1
+    ndim = 1
+    def __init__(self, obj):
+        if isinstance(obj, memoryview):
+            self.obj, self._at = obj.obj, obj._at
+        elif isinstance(obj, (bytes, bytearray)):
+            self.obj, self._at = obj, range(len(obj))
+        else:
+            raise TypeError(f"memoryview: a bytes-like object is required, not '{type(obj).__name__}'")
+        self.readonly = isinstance(self.obj, bytes)
+    @property
+    def nbytes(self): return len(self._at)
+    @property
+    def shape(self): return (len(self._at),)
+    def __len__(self): return len(self._at)
+    def __iter__(self):
+        for i in self._at: yield self.obj[i]
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            m = memoryview(self)
+            m._at = self._at[i]
+            return m
+        return self.obj[self._at[i]]
+    def __setitem__(self, i, v):
+        if self.readonly: raise TypeError("cannot modify read-only memory")
+        if isinstance(i, slice):
+            at, data = self._at[i], bytes(v)
+            if len(at) != len(data): raise ValueError("memoryview assignment: lvalue and rvalue have different structures")
+            for k, b in zip(at, data): self.obj[k] = b
+        else:
+            self.obj[self._at[i]] = v
+    def tobytes(self): return bytes(self.obj[self._at.start:self._at.stop]) if self._at.step == 1 and self._at else bytes([self.obj[i] for i in self._at])
+    __bytes__ = tobytes
+    def tolist(self): return list(self)
+    def hex(self): return self.tobytes().hex()
+    def release(self): pass
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def __eq__(self, o): return self.tobytes() == bytes(o) if isinstance(o, (bytes, bytearray, memoryview)) else NotImplemented
+    def __hash__(self):
+        if not self.readonly: raise ValueError("cannot hash writable memoryview object")
+        return hash(self.tobytes())
+    def __repr__(self): return "<memory>"
+
+class GenericAlias:                     # list[int]
+    __slots__ = ("__origin__", "__args__", "__parameters__")
+    def __init__(self, origin, args):
+        _set(self, "__origin__", origin)
+        _set(self, "__args__", args if isinstance(args, tuple) else (args,))
+        _set(self, "__parameters__", _parameters(self.__args__))
+    def __call__(self, *a, **kw): return self.__origin__(*a, **kw)
+    def __getattr__(self, n):
+        if n.startswith("__") and n not in ("__name__", "__qualname__", "__module__", "__doc__"): raise AttributeError(n)
+        return getattr(self.__origin__, n)
+    def __mro_entries__(self, bases): return (self.__origin__,)
+    def __getitem__(self, item): return type(self)(self.__origin__, _substitute(self.__args__, self.__parameters__, item))
+    def __instancecheck__(self, v): raise TypeError("isinstance() argument 2 cannot be a parameterized generic")
+    def __subclasscheck__(self, v): raise TypeError("issubclass() argument 2 cannot be a parameterized generic")
+    def __or__(self, o): return _union_type(self, o)
+    def __ror__(self, o): return _union_type(o, self)
+    def __eq__(self, o): return isinstance(o, GenericAlias) and self.__origin__ == o.__origin__ and self.__args__ == o.__args__
+    def __hash__(self): return hash((self.__origin__, self.__args__))
+    def __iter__(self): raise TypeError("'types.GenericAlias' object is not iterable")
+    def __repr__(self): return f"{_type_name(self.__origin__)}[{', '.join([_type_name(a) for a in self.__args__]) or '()'}]"
+_generic_alias = GenericAlias
+def _type_name(t):
+    if t is ...: return "..."
+    if t is None or t is _NoneT: return "None"
+    if isinstance(t, (list, tuple)): return "[" + ", ".join([_type_name(x) for x in t]) + "]"
+    if isinstance(t, type):
+        m = getattr(t, "__module__", "builtins")
+        return t.__qualname__ if m == "builtins" else m + "." + t.__qualname__
+    return repr(t)
+def _parameters(args):
+    out = []
+    for a in args:
+        for p in (a,) if type(a).__name__ in ("TypeVar", "ParamSpec", "TypeVarTuple") else getattr(a, "__parameters__", ()) if not isinstance(a, type) else ():
+            if p not in out: out.append(p)
+    return tuple(out)
+def _substitute(args, params, item):
+    item = item if isinstance(item, tuple) else (item,)
+    if not params: raise TypeError("there are no type variables left to substitute")
+    if len(item) != len(params): raise TypeError(f"Too {'many' if len(item) > len(params) else 'few'} arguments: actual {len(item)}, expected {len(params)}")
+    m = dict(zip(params, item))
+    def one(a):
+        if type(a).__name__ == "TypeVar": return m.get(a, a)
+        ps = getattr(a, "__parameters__", ()) if not isinstance(a, type) else ()
+        return a[tuple([m[p] for p in ps])] if ps else a
+    return tuple([one(a) for a in args])
+
+class UnionType:                        # int | None
+    def __init__(self, args): self.__args__ = args
+    def __instancecheck__(self, v):
+        for a in self.__args__:
+            if v is None if a is None or a is _NoneT else isinstance(v, a): return True
+        return False
+    def __subclasscheck__(self, c): return any(issubclass(c, a) for a in self.__args__ if a is not None)
+    def __or__(self, o): return _union_type(self, o)
+    def __ror__(self, o): return _union_type(o, self)
+    __parameters__ = property(lambda self: _parameters(self.__args__))
+    def __getitem__(self, item):
+        out = None
+        for a in _substitute(self.__args__, self.__parameters__, item): out = a if out is None else _union_type(out, a)
+        return out
+    def __eq__(self, o): return isinstance(o, UnionType) and set(self.__args__) == set(o.__args__)
+    def __hash__(self): return hash(frozenset(self.__args__))
+    def __repr__(self): return " | ".join([_type_name(a) for a in self.__args__])
+_NoneT = type(None)
+def _union_type(a, b):
+    out = []
+    for x in (a, b):
+        for y in x.__args__ if isinstance(x, UnionType) else (x,):
+            y = _NoneT if y is None else y
+            if y not in out: out.append(y)
+    return out[0] if len(out) == 1 else UnionType(tuple(out))
+
+class _Code:
+    def __init__(self, file, name, line): self.co_filename, self.co_name, self.co_qualname, self.co_firstlineno = file, name, name, line
+class _Frame:
+    def __init__(self, file, name, line):
+        self.f_code = _Code(file, name, line)
+        self.f_lineno = line
+        self.f_globals, self.f_locals, self.f_back = {"__name__": name, "__file__": file}, {}, None
+class traceback:
+    def __init__(self, next, frame, line):
+        self.tb_next, self.tb_frame, self.tb_lineno, self.tb_lasti = next, frame, line, 0
+    @staticmethod
+    def of(exc):
+        tb = None
+        for file, line, name in reversed(__exc_trace(exc)):
+            tb = traceback(tb, _Frame(file, name, line), line)
+        return tb
+_Traceback = traceback
+
+class property_base:                    # what `class X(property)` inherits from
+    __stands_for__ = "property"
+    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
+        self.fget, self.fset, self.fdel = fget, fset, fdel
+        self.__doc__ = doc if doc is not None else getattr(fget, "__doc__", None)
+    def __set_name__(self, owner, name): self.__name__ = name
+    def __get__(self, obj, cls=None):
+        if obj is None: return self
+        if self.fget is None: raise AttributeError("property has no getter")
+        return self.fget(obj)
+    def __set__(self, obj, v):
+        if self.fset is None: raise AttributeError("property has no setter")
+        self.fset(obj, v)
+    def __delete__(self, obj):
+        if self.fdel is None: raise AttributeError("property has no deleter")
+        self.fdel(obj)
+    def getter(self, f): return type(self)(f, self.fset, self.fdel, self.__doc__)
+    def setter(self, f): return type(self)(self.fget, f, self.fdel, self.__doc__)
+    def deleter(self, f): return type(self)(self.fget, self.fset, f, self.__doc__)
+class staticmethod_base:
+    __stands_for__ = "staticmethod"
+    def __init__(self, f): self.__func__ = self.__wrapped__ = f
+    def __get__(self, obj, cls=None): return self.__func__
+    def __call__(self, *a, **kw): return self.__func__(*a, **kw)
+class classmethod_base:
+    __stands_for__ = "classmethod"
+    def __init__(self, f): self.__func__ = self.__wrapped__ = f
+    def __get__(self, obj, cls=None): return self.__func__.__get__(type(obj) if cls is None else cls)
+_property_base, _staticmethod_base, _classmethod_base = property_base, staticmethod_base, classmethod_base
+
+class super:                            # super(C, obj), and `s = super()`
+    def __init__(self, cls, obj=None):
+        if cls is None: raise RuntimeError("super(): __class__ cell not found")
+        if not isinstance(cls, type): raise TypeError(f"super() argument 1 must be a type, not {type(cls).__name__}")
+        if obj is not None and not type.__instancecheck__(cls, obj) and not (isinstance(obj, type) and issubclass(obj, cls)): raise TypeError("super(type, obj): obj must be an instance or subtype of type")
+        _set(self, "_c", cls)
+        _set(self, "_o", obj)
+    def __getattribute__(self, n):
+        c, o = _get(self, "_c"), _get(self, "_o")
+        if n == "__class__": return super
+        if n in ("__thisclass__", "__self__", "__self_class__"): return c if n == "__thisclass__" else o if n == "__self__" else o if isinstance(o, type) else type(o)
+        return __super_attr(o, c, n)
+    def __repr__(self): return f"<super: <class '{_get(self, '_c').__name__}'>, <{type(_get(self, '_o')).__name__} object>>"
+_get = object.__getattribute__

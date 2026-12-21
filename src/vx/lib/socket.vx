@@ -1,0 +1,176 @@
+# profile: standard
+# Sockets like in Python, plus the short VX functions connect / listen / accept / send / recv / close.
+import _socket as _s, enum as _enum, io as _io, sys as _sys
+_win = _sys.platform == "win32"
+class AddressFamily(_enum.IntEnum): AF_UNSPEC, AF_UNIX, AF_INET, AF_INET6 = 0, 1, 2, 23 if _win else 10
+class SocketKind(_enum.IntEnum): SOCK_STREAM, SOCK_DGRAM, SOCK_RAW = 1, 2, 3
+AF_UNSPEC, AF_UNIX, AF_INET, AF_INET6 = AddressFamily
+SOCK_STREAM, SOCK_DGRAM, SOCK_RAW = SocketKind
+IPPROTO_IP, IPPROTO_TCP, IPPROTO_UDP, IPPROTO_IPV6, TCP_NODELAY = 0, 6, 17, 41, 1
+SOL_SOCKET, SO_REUSEADDR, SO_KEEPALIVE, SO_BROADCAST, SO_ERROR, SO_SNDBUF, SO_RCVBUF = (0xFFFF, 4, 8, 32, 0x1007, 0x1001, 0x1002) if _win else (1, 2, 9, 6, 4, 7, 8)
+SOMAXCONN, SHUT_RD, SHUT_WR, SHUT_RDWR, INADDR_ANY, MSG_PEEK = 128, 0, 1, 2, 0, 2
+AI_PASSIVE, AI_CANONNAME, AI_NUMERICHOST, NI_NUMERICHOST, IPV6_V6ONLY = 1, 2, 4, 1, 27 if _win else 26
+has_ipv6, has_dualstack_ipv6 = True, lambda: False
+error = OSError
+timeout = TimeoutError
+class herror(OSError): pass
+class gaierror(OSError): pass
+_default = None
+def setdefaulttimeout(t):
+    global _default
+    _default = t
+def getdefaulttimeout(): return _default
+class socket:
+    def __init__(self, family=AF_INET, type=SOCK_STREAM, proto=0, fileno=None):
+        family = AF_INET if family == -1 else family
+        type = SOCK_STREAM if type == -1 else type
+        self.family, self.type, self.proto = AddressFamily(int(family)), SocketKind(int(type) & 15), max(proto, 0)
+        self._fd = _s.open(int(family), int(type) & 15, max(proto, 0)) if fileno is None else fileno
+        self._timeout = _default
+        if _default is not None: _s.settimeout(self._fd, _default)
+    def fileno(self): return -1 if self._fd is None else self._fd
+    def _id(self):
+        if self._fd is None: raise OSError(9, "Bad file descriptor")
+        return self._fd
+    def settimeout(self, t):
+        if t is not None and t < 0: raise ValueError("Timeout value out of range")
+        self._timeout = t
+        _s.settimeout(self._id(), t)
+    def gettimeout(self): return self._timeout
+    def setblocking(self, on): self.settimeout(None if on else 0.0)
+    def getblocking(self): return self._timeout != 0
+    def setsockopt(self, level, option, value): _s.setsockopt(self._id(), level, option, int(value))
+    def getsockopt(self, level, option, *a): return 0
+    def connect(self, address): _s.connect(self._id(), address[0], address[1])
+    def connect_ex(self, address):
+        try: self.connect(address)
+        except OSError as e: return e.errno or 1
+        return 0
+    def bind(self, address): _s.bind(self._id(), address[0], address[1])
+    def listen(self, backlog=128): _s.listen(self._id(), backlog)
+    def accept(self):
+        fd, address = _s.accept(self._id())
+        return socket(self.family, self.type, self.proto, fd), address
+    def recv(self, n, flags=0): return _s.recv(self._id(), n, flags)
+    def recv_into(self, buffer, nbytes=0, flags=0):
+        b = self.recv(nbytes or len(buffer), flags)
+        buffer[:len(b)] = b
+        return len(b)
+    def recvfrom(self, n, flags=0): return _s.recvfrom(self._id(), n)
+    def send(self, data, flags=0): return _s.send(self._id(), _bytes(data))
+    def sendall(self, data, flags=0): _s.sendall(self._id(), _bytes(data))
+    def sendto(self, data, *a): return _s.sendto(self._id(), _bytes(data), a[-1][0], a[-1][1])
+    def sendfile(self, file, offset=0, count=None):
+        n = 0
+        while b := file.read(65536):
+            self.sendall(b)
+            n += len(b)
+        return n
+    def shutdown(self, how): _s.shutdown(self._id(), how)
+    def getsockname(self): return _s.name(self._id(), False)
+    def getpeername(self): return _s.name(self._id(), True)
+    def makefile(self, mode="r", buffering=None, *, encoding=None, errors=None, newline=None):
+        raw = _SocketFile(self)
+        if "b" not in mode: return _io.TextIOWrapper(raw, encoding, errors, newline)
+        return raw
+    def detach(self):
+        fd, self._fd = self._fd, None
+        return fd
+    def close(self):
+        if self._fd is not None:
+            _s.close(self._fd)
+            self._fd = None
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def __repr__(self): return f"<socket.socket fd={self.fileno()}, family={int(self.family)}, type={int(self.type)}, proto={self.proto}>"
+SocketType = socket
+def _bytes(d):
+    if isinstance(d, str): raise TypeError("a bytes-like object is required, not 'str'")
+    return d if isinstance(d, bytes) else bytes(d)
+class _SocketFile(_io.BufferedReader):
+    def __init__(self, s):
+        self._sock = s
+        super().__init__(self)
+    def _fill(self):
+        d = b"" if self._eof else self._sock.recv(65536)
+        self._eof = not d
+        self._b += d
+        return bool(d)
+    def readline(self, size=-1):
+        while (k := self._b.find(b"\n")) < 0 and (size < 0 or len(self._b) < size) and self._fill(): pass
+        n = k + 1 if k >= 0 else len(self._b)
+        if size >= 0: n = min(n, size)
+        d, self._b = self._b[:n], self._b[n:]
+        return d
+    def writable(self): return True
+    def write(self, d):
+        self._sock.sendall(d)
+        return len(d)
+    def flush(self): pass
+    def close(self): self.closed = True
+def create_connection(address, timeout=-1, source_address=None, *, all_errors=False):
+    t = _default if timeout == -1 else timeout
+    fd = _s.dial(address[0], int(address[1]), t)
+    s = socket(AF_INET, SOCK_STREAM, 6, fd)
+    s._timeout = t
+    return s
+def create_server(address, *, family=AF_INET, backlog=None, reuse_port=False, dualstack_ipv6=False):
+    s = socket(family)
+    if not _win: s.setsockopt(SOL_SOCKET, SO_REUSEADDR, 1)
+    try:
+        s.bind(address)
+        s.listen(backlog or 128)
+    except BaseException:
+        s.close()
+        raise
+    return s
+def socketpair(family=None, type=SOCK_STREAM, proto=0):
+    with create_server(("127.0.0.1", 0)) as l:
+        a = create_connection(l.getsockname())
+        b, peer = l.accept()
+        if peer != a.getsockname(): raise ConnectionError("unexpected peer")
+    return a, b
+def fromfd(fd, family, type, proto=0): raise OSError("fromfd is not available")
+def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    p = 0 if port is None else _PORTS.get(port) or int(port) if isinstance(port, str) else port
+    try: found = _s.resolve(host or ("0.0.0.0" if flags & AI_PASSIVE else "127.0.0.1"), p, int(family), int(type))
+    except OSError as e: raise gaierror(-2, "Name or service not known") if "resolve" in str(e) else e from None
+    return [(AddressFamily(f), SocketKind(t) if t else t, pr, "", a) for f, t, pr, a in found]
+_PORTS = {"http": 80, "https": 443, "ftp": 21, "ssh": 22, "smtp": 25, "domain": 53}
+def getservbyname(name, proto=None):
+    if name not in _PORTS: raise OSError("service/proto not found")
+    return _PORTS[name]
+def gethostbyname(host): return getaddrinfo(host, 0, AF_INET, SOCK_STREAM)[0][4][0]
+def gethostbyname_ex(host): return host, [], sorted({x[4][0] for x in getaddrinfo(host, 0, AF_INET, SOCK_STREAM)})
+def gethostname():
+    import os
+    return os.environ.get("HOSTNAME") or os.environ.get("COMPUTERNAME") or "localhost"
+def getfqdn(name=""): return name or gethostname()
+def htons(x): return (x & 0xFF) << 8 | x >> 8 & 0xFF
+ntohs = htons
+def htonl(x): return int.from_bytes(x.to_bytes(4, "little"), "big")
+ntohl = htonl
+def inet_aton(s):
+    p = [int(x) for x in s.split(".")]
+    if len(p) != 4 or any([not 0 <= x <= 255 for x in p]): raise OSError("illegal IP address string passed to inet_aton")
+    return bytes(p)
+def inet_ntoa(b): return ".".join(map(str, b))
+def inet_pton(family, s):
+    if family == AF_INET: return inet_aton(s)
+    import ipaddress
+    return ipaddress.IPv6Address(s).packed
+def inet_ntop(family, b):
+    if family == AF_INET: return inet_ntoa(b)
+    import ipaddress
+    return str(ipaddress.IPv6Address(b))
+# ---- short VX functions: a connection is a number
+def connect(host, port): return _s.dial(host, port, None)
+def listen(port, host="127.0.0.1"): return create_server((host, port)).detach()
+def accept(fd): return _s.accept(fd)[0]
+def send(fd, data):
+    data = data.encode() if isinstance(data, str) else data
+    _s.sendall(fd, data)
+    return len(data)
+def recv(fd, size=65536): return _s.recv(fd, size).decode("utf-8", "replace")
+def recv_bytes(fd, size=65536): return _s.recv(fd, size)
+def close(fd): _s.close(fd)

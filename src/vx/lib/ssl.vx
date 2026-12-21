@@ -1,0 +1,48 @@
+# profile: standard
+# TLS for clients, by the OpenSSL of the system.
+import _socket as _s, socket as _so, enum as _enum
+class SSLError(OSError): pass
+class SSLCertVerificationError(SSLError, ValueError): pass
+CertificateError = SSLCertVerificationError
+class SSLZeroReturnError(SSLError): pass
+class SSLEOFError(SSLError): pass
+class SSLWantReadError(SSLError): pass
+class SSLWantWriteError(SSLError): pass
+class VerifyMode(_enum.IntEnum): CERT_NONE, CERT_OPTIONAL, CERT_REQUIRED = 0, 1, 2
+CERT_NONE, CERT_OPTIONAL, CERT_REQUIRED = VerifyMode
+class TLSVersion(_enum.IntEnum): MINIMUM_SUPPORTED, TLSv1_2, TLSv1_3, MAXIMUM_SUPPORTED = -2, 771, 772, -1
+class Purpose(_enum.Enum): SERVER_AUTH, CLIENT_AUTH = "1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"
+PROTOCOL_TLS, PROTOCOL_TLS_CLIENT, PROTOCOL_TLS_SERVER, HAS_SNI, HAS_TLSv1_3, OP_NO_SSLv2, OP_NO_SSLv3, OP_NO_COMPRESSION, OP_ALL = 2, 16, 17, True, True, 0, 0x2000000, 0x20000, 0x80000050
+OPENSSL_VERSION, OPENSSL_VERSION_INFO = "OpenSSL (system library)", (3, 0, 0, 0, 0)
+class SSLContext:
+    def __init__(self, protocol=PROTOCOL_TLS_CLIENT): self.protocol, self.verify_mode, self.check_hostname, self._ca, self.options, self.minimum_version, self.maximum_version = protocol, CERT_REQUIRED, True, None, 0, TLSVersion.TLSv1_2, TLSVersion.MAXIMUM_SUPPORTED
+    def load_verify_locations(self, cafile=None, capath=None, cadata=None): self._ca = cafile
+    def load_default_certs(self, purpose=None): pass
+    def set_default_verify_paths(self): pass
+    def set_ciphers(self, c): pass
+    def set_alpn_protocols(self, p): pass
+    def load_cert_chain(self, *a, **kw): raise NotImplementedError("certificates of the program itself are not supported")
+    def wrap_socket(self, sock, server_side=False, do_handshake_on_connect=True, suppress_ragged_eofs=True, server_hostname=None):
+        if server_side: raise NotImplementedError("TLS servers are not supported")
+        if self.check_hostname and not server_hostname: raise ValueError("check_hostname requires server_hostname")
+        try: _s.start_tls(sock.fileno(), server_hostname or "", self.verify_mode != CERT_NONE, self._ca)
+        except OSError as e: raise (SSLCertVerificationError if "certificate" in str(e) else SSLError)(*e.args) from None
+        s = SSLSocket(sock.family, sock.type, sock.proto, sock.detach())
+        s._timeout, s.context, s.server_hostname = sock._timeout, self, server_hostname
+        return s
+class SSLSocket(_so.socket):
+    def unwrap(self): return self
+    def getpeercert(self, binary_form=False): return {}
+    def version(self): return "TLSv1.3"
+    def cipher(self): return None
+    def selected_alpn_protocol(self): return None
+def create_default_context(purpose=Purpose.SERVER_AUTH, *, cafile=None, capath=None, cadata=None):
+    c = SSLContext()
+    c._ca = cafile
+    return c
+def _create_unverified_context(*a, **kw):
+    c = SSLContext()
+    c.check_hostname, c.verify_mode = False, CERT_NONE
+    return c
+_create_default_https_context = create_default_context
+def wrap_socket(sock, **kw): return create_default_context().wrap_socket(sock, **kw)

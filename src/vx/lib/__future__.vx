@@ -1,0 +1,7 @@
+class _Feature:
+    def __init__(self, name): self._name = name
+    def getOptionalRelease(self): return (3, 0, 0, "final", 0)
+    def getMandatoryRelease(self): return (3, 0, 0, "final", 0)
+    def __repr__(self): return f"_Feature({self._name!r})"
+all_feature_names = ["nested_scopes", "generators", "division", "absolute_import", "with_statement", "print_function", "unicode_literals", "barry_as_FLUFL", "generator_stop", "annotations"]
+for _n in all_feature_names: globals()[_n] = _Feature(_n)

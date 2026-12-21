@@ -1,0 +1,152 @@
+import math, re
+_FORMAT = re.compile(r"\s*([-+]?)(?=\d|\.\d)(\d*(?:_\d+)*)(?:(?:/(\d+(?:_\d+)*))?|(?:\.(\d*(?:_\d+)*))?(?:[eE]([-+]?\d+))?)\s*\Z")
+def _pair(x):
+    """(numerator, denominator) of an exact number, or None."""
+    if isinstance(x, Fraction): return x._n, x._d
+    if isinstance(x, int): return int(x), 1
+    return None
+class Fraction:
+    __slots__ = ("_n", "_d")
+    def __new__(cls, numerator=0, denominator=None):
+        self = object.__new__(cls)
+        if denominator is None:
+            if isinstance(numerator, int): self._n, self._d = int(numerator), 1
+            elif isinstance(numerator, Fraction): self._n, self._d = numerator._n, numerator._d
+            elif isinstance(numerator, str):
+                m = _FORMAT.match(numerator)
+                if m is None: raise ValueError(f"Invalid literal for Fraction: {numerator!r}")
+                sign, n, d, dec, exp = m.groups()
+                n = int(n or "0")
+                if d: d = int(d)
+                else:
+                    d = 1
+                    if dec:
+                        dec = dec.replace("_", "")
+                        d = 10 ** len(dec)
+                        n = n * d + int(dec)
+                    if exp:
+                        e = int(exp)
+                        if e >= 0: n *= 10 ** e
+                        else: d *= 10 ** -e
+                if d == 0: raise ZeroDivisionError(f"Fraction({n}, 0)")
+                g = math.gcd(n, d)
+                self._n, self._d = (-n if sign == "-" else n) // g, d // g
+            elif hasattr(numerator, "as_integer_ratio"):
+                n, d = numerator.as_integer_ratio()
+                self._n, self._d = int(n), int(d)
+            else: raise TypeError("argument should be a string or a Rational instance or have the as_integer_ratio() method")
+            return self
+        a, b = _pair(numerator), _pair(denominator)
+        if a is None or b is None: raise TypeError("both arguments should be Rational instances")
+        n, d = a[0] * b[1], a[1] * b[0]
+        if d == 0: raise ZeroDivisionError(f"Fraction({n}, 0)")
+        g = math.gcd(n, d)
+        if d < 0: g = -g
+        self._n, self._d = n // g, d // g
+        return self
+    @classmethod
+    def _make(cls, n, d):
+        g = math.gcd(n, d)
+        self = object.__new__(Fraction)
+        self._n, self._d = (n // g, d // g) if d > 0 else (-n // g, -d // g)
+        return self
+    @classmethod
+    def from_float(cls, f): return cls(f)
+    @classmethod
+    def from_decimal(cls, d): return cls(d)
+    numerator, denominator = property(lambda s: s._n), property(lambda s: s._d)
+    real, imag = property(lambda s: s), property(lambda s: 0)
+    def conjugate(self): return self
+    def is_integer(self): return self._d == 1
+    def as_integer_ratio(self): return self._n, self._d
+    def limit_denominator(self, max_denominator=1000000):
+        if max_denominator < 1: raise ValueError("max_denominator should be at least 1")
+        if self._d <= max_denominator: return Fraction(self)
+        p0, q0, p1, q1, n, d = 0, 1, 1, 0, self._n, self._d
+        while True:
+            a = n // d
+            q2 = q0 + a * q1
+            if q2 > max_denominator: break
+            p0, q0, p1, q1 = p1, q1, p0 + a * p1, q2
+            n, d = d, n - a * d
+        k = (max_denominator - q0) // q1
+        return Fraction._make(p1, q1) if 2 * d * (q0 + k * q1) <= self._d else Fraction._make(p0 + k * p1, q0 + k * q1)
+    def __repr__(self): return f"{type(self).__name__}({self._n}, {self._d})"
+    def __str__(self): return str(self._n) if self._d == 1 else f"{self._n}/{self._d}"
+    def __format__(self, spec):
+        if not spec: return str(self)
+        if spec[-1] in "fFeEgG%":
+            import decimal
+            with decimal.localcontext() as c:
+                c.prec = 60 + len(str(abs(self._n)))
+                return format(decimal.Decimal(self._n) / decimal.Decimal(self._d), spec)
+        return format(str(self), spec)
+    def _op(self, o, exact, inexact, swap=False):
+        p = _pair(o)
+        if p is not None: return exact(*(p if swap else (self._n, self._d)), *((self._n, self._d) if swap else p))
+        if isinstance(o, float): return inexact(o, float(self)) if swap else inexact(float(self), o)
+        if isinstance(o, complex): return inexact(o, complex(float(self), 0)) if swap else inexact(complex(float(self), 0), o)
+        return NotImplemented
+    def __add__(self, o): return self._op(o, lambda a, b, c, d: Fraction._make(a * d + c * b, b * d), lambda x, y: x + y)
+    __radd__ = __add__
+    def __sub__(self, o): return self._op(o, lambda a, b, c, d: Fraction._make(a * d - c * b, b * d), lambda x, y: x - y)
+    def __rsub__(self, o): return self._op(o, lambda a, b, c, d: Fraction._make(a * d - c * b, b * d), lambda x, y: x - y, True)
+    def __mul__(self, o): return self._op(o, lambda a, b, c, d: Fraction._make(a * c, b * d), lambda x, y: x * y)
+    __rmul__ = __mul__
+    @staticmethod
+    def _div(a, b, c, d):
+        if c == 0: raise ZeroDivisionError(f"Fraction({a * d}, 0)")
+        return Fraction._make(a * d, b * c)
+    def __truediv__(self, o): return self._op(o, self._div, lambda x, y: x / y)
+    def __rtruediv__(self, o): return self._op(o, self._div, lambda x, y: x / y, True)
+    def __floordiv__(self, o): return self._op(o, lambda a, b, c, d: (a * d) // (b * c), lambda x, y: x // y)
+    def __rfloordiv__(self, o): return self._op(o, lambda a, b, c, d: (a * d) // (b * c), lambda x, y: x // y, True)
+    def __mod__(self, o): return self._op(o, lambda a, b, c, d: Fraction._make((a * d) % (c * b), b * d), lambda x, y: x % y)
+    def __rmod__(self, o): return self._op(o, lambda a, b, c, d: Fraction._make((a * d) % (c * b), b * d), lambda x, y: x % y, True)
+    def __divmod__(self, o): return self // o, self % o
+    def __rdivmod__(self, o): return o // self, o % self
+    def __pow__(self, o):
+        if isinstance(o, Fraction):
+            if o._d != 1: return float(self) ** float(o)
+            o = o._n
+        if isinstance(o, int):
+            if o >= 0: return Fraction._make(self._n ** o, self._d ** o)
+            if self._n == 0: raise ZeroDivisionError(f"Fraction({self._d ** -o}, 0)")
+            return Fraction._make(self._d ** -o, self._n ** -o)
+        return float(self) ** o if isinstance(o, (float, complex)) else NotImplemented
+    def __rpow__(self, o):
+        if self._d == 1 and self._n >= 0: return o ** self._n
+        if isinstance(o, int): return Fraction(o) ** self
+        return o ** float(self)
+    def __neg__(self): return Fraction._make(-self._n, self._d)
+    def __pos__(self): return Fraction._make(self._n, self._d)
+    def __abs__(self): return Fraction._make(abs(self._n), self._d)
+    def __int__(self): return self.__trunc__()
+    def __float__(self): return self._n / self._d
+    def __trunc__(self): return -(-self._n // self._d) if self._n < 0 else self._n // self._d
+    def __floor__(self): return self._n // self._d
+    def __ceil__(self): return -(-self._n // self._d)
+    def __round__(self, ndigits=None):
+        if ndigits is None:
+            f, r = divmod(self._n, self._d)
+            return f if r * 2 < self._d else f + 1 if r * 2 > self._d else f + f % 2
+        k = 10 ** abs(ndigits)
+        return Fraction(round(self * k), k) if ndigits > 0 else Fraction(round(self / k) * k)
+    def __hash__(self): return hash(self._n) if self._d == 1 else hash(float(self)) if Fraction(float(self)) == self else hash((self._n, self._d))
+    def __bool__(self): return self._n != 0
+    def __eq__(self, o):
+        p = _pair(o)
+        if p is not None: return (self._n, self._d) == p
+        if isinstance(o, float): return math.isfinite(o) and self == Fraction(o)
+        if isinstance(o, complex): return o.imag == 0 and self == o.real
+        return NotImplemented
+    def _cmp(self, o, f):
+        if isinstance(o, float): return f(0.0, o) if not math.isfinite(o) else self._cmp(Fraction(o), f)
+        p = _pair(o)
+        return NotImplemented if p is None else f(self._n * p[1], p[0] * self._d)
+    def __lt__(self, o): return self._cmp(o, lambda a, b: a < b)
+    def __le__(self, o): return self._cmp(o, lambda a, b: a <= b)
+    def __gt__(self, o): return self._cmp(o, lambda a, b: a > b)
+    def __ge__(self, o): return self._cmp(o, lambda a, b: a >= b)
+    def __copy__(self): return self
+    def __deepcopy__(self, memo): return self

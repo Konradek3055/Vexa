@@ -1,0 +1,38 @@
+# Running modules as programs (vx -m name).
+import sys
+def _source(name):
+    for d in sys.path:
+        base = (d or ".") + "/" + name.replace(".", "/")
+        for end in ("/__main__.vx", "/__main__.py", ".vx", ".py"):
+            try:
+                with open(base + end) as f: return f.read(), base + end
+            except OSError: pass
+    return None, None
+def _run(src, path, name, extra=None):
+    g = {"__name__": name, "__file__": path, "__package__": None, **(extra or {})}
+    import types
+    m = types.ModuleType(name)
+    m.__dict__.update(g)
+    if name == "__main__": sys.modules[name] = m
+    exec(compile(src, path, "exec"), m.__dict__)
+    return m.__dict__
+def run_path(path, init_globals=None, run_name="<run_path>"):
+    with open(path) as f: return _run(f.read(), path, run_name, init_globals)
+def run_module(mod_name, init_globals=None, run_name=None, alter_sys=False):
+    src, path = _source(mod_name)
+    if src is None: raise ImportError(f"No module named {mod_name}")
+    pkg = mod_name if path.endswith(("__main__.vx", "__main__.py")) else mod_name.rpartition(".")[0]
+    if pkg: __import__(pkg)
+    return _run(src, path, run_name or mod_name, {"__package__": pkg, **(init_globals or {})})
+def _main(name):
+    src, path = _source(name)
+    if src is not None:
+        sys.argv[0] = path
+        pkg = name if path.endswith(("__main__.vx", "__main__.py")) else name.rpartition(".")[0]
+        if pkg: __import__(pkg)
+        _run(src, path, "__main__", {"__package__": pkg})
+        return
+    m = __import__(name, None, None, ["x"])
+    if not hasattr(m, "_cli"):
+        raise SystemExit(f"vx: module {name!r} cannot be run as a program")
+    raise SystemExit(m._cli(sys.argv[1:]))

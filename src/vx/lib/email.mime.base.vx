@@ -1,0 +1,6 @@
+from email.message import Message
+class MIMEBase(Message):
+    def __init__(self, _maintype, _subtype, **params):
+        super().__init__()
+        self.add_header("Content-Type", f"{_maintype}/{_subtype}", **params)
+        self["MIME-Version"] = "1.0"

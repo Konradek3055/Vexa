@@ -1,0 +1,240 @@
+# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
+import os.path as _p, sys as _sys
+
+class PurePath:
+    _nt = _sys.platform == "win32"
+    __slots__ = ("_drive", "_root", "_parts", "_text")
+    def __new__(cls, *args):
+        if cls is PurePath:
+            cls = PureWindowsPath if cls._nt else PurePosixPath
+        elif cls is Path:
+            cls = WindowsPath if cls._nt else PosixPath
+        return object.__new__(cls)
+    def __init__(self, *args):
+        drive, root, parts = "", "", []
+        for a in args:
+            if isinstance(a, PurePath):
+                d, r, ps = a._drive, a._root, list(a._parts)
+            else:
+                a = _p.fspath(a)
+                if not isinstance(a, str):
+                    raise TypeError(f"argument should be a str or an os.PathLike object where __fspath__ returns a str, not {type(a).__name__!r}")
+                d, r, ps = self._parse(a)
+            if r or d and d.lower() != drive.lower():
+                drive, root, parts = d or drive, r, ps
+            else:
+                parts = parts + ps
+        self._drive, self._root, self._parts, self._text = drive, root, parts, None
+    @classmethod
+    def _parse(cls, s):
+        drive = ""
+        if cls._nt:
+            s = s.replace("/", "\\")
+            if s[1:2] == ":":
+                drive, s = s[:2], s[2:]
+            elif s.startswith("\\\\") and s[2:3] != "\\":
+                bits = s[2:].split("\\", 2)
+                if len(bits) > 1:
+                    drive, s = "\\\\" + bits[0] + "\\" + bits[1], "\\" + (bits[2] if len(bits) > 2 else "")
+        sep = "\\" if cls._nt else "/"
+        root = sep if s.startswith(sep) else ""
+        if not cls._nt and s.startswith("//") and not s.startswith("///"):
+            root = "//"
+        return drive, root, [x for x in s.split(sep) if x and x != "."]
+    def _make(self, drive, root, parts):
+        r = type(self)()
+        r._drive, r._root, r._parts = drive, root, list(parts)
+        return r
+    def with_segments(self, *a): return type(self)(*a)
+    def __str__(self):
+        if self._text is None:
+            sep = "\\" if self._nt else "/"
+            self._text = self._drive + self._root + sep.join(self._parts) or "."
+        return self._text
+    def __fspath__(self): return str(self)
+    def __repr__(self): return f"{type(self).__name__}({self.as_posix()!r})"
+    def __bytes__(self): return str(self).encode()
+    def as_posix(self): return str(self).replace("\\", "/") if self._nt else str(self)
+    def as_uri(self):
+        if not self.is_absolute(): raise ValueError("relative path can't be expressed as a file URI")
+        from urllib.parse import quote
+        return ("file:///" if self._nt else "file://") + quote(self.as_posix(), safe="/:" if self._nt else "/")
+    def _key(self): return [x.lower() for x in [self._drive, self._root, *self._parts]] if self._nt else [self._drive, self._root, *self._parts]
+    def __eq__(self, o): return self._key() == o._key() if isinstance(o, PurePath) and self._nt == o._nt else NotImplemented
+    def __hash__(self): return hash(tuple(self._key()))
+    def __lt__(self, o): return self._key() < o._key() if isinstance(o, PurePath) else NotImplemented
+    def __le__(self, o): return self._key() <= o._key() if isinstance(o, PurePath) else NotImplemented
+    def __gt__(self, o): return self._key() > o._key() if isinstance(o, PurePath) else NotImplemented
+    def __ge__(self, o): return self._key() >= o._key() if isinstance(o, PurePath) else NotImplemented
+    def __truediv__(self, o):
+        try: return self.with_segments(self, o)
+        except TypeError: return NotImplemented
+    def __rtruediv__(self, o):
+        try: return self.with_segments(o, self)
+        except TypeError: return NotImplemented
+    def joinpath(self, *a): return self.with_segments(self, *a)
+    @property
+    def drive(self): return self._drive
+    @property
+    def root(self): return self._root
+    @property
+    def anchor(self): return self._drive + self._root
+    @property
+    def parts(self): return ((self.anchor,) if self.anchor else ()) + tuple(self._parts)
+    @property
+    def name(self): return self._parts[-1] if self._parts else ""
+    @property
+    def suffix(self):
+        n = self.name
+        i = n.rfind(".")
+        return n[i:] if 0 < i < len(n) - 1 and n[:i].strip(".") else ""
+    @property
+    def suffixes(self):
+        n = self.name
+        return [] if n.endswith(".") else ["." + s for s in n.lstrip(".").split(".")[1:]]
+    @property
+    def stem(self): return self.name[:len(self.name) - len(self.suffix)] if self.suffix else self.name
+    @property
+    def parent(self): return self._make(self._drive, self._root, self._parts[:-1]) if self._parts else self
+    @property
+    def parents(self): return tuple(self._make(self._drive, self._root, self._parts[:i]) for i in range(len(self._parts) - 1, -1, -1))
+    def is_absolute(self): return bool(self._root) and (not self._nt or bool(self._drive))
+    def with_name(self, name):
+        if not self._parts: raise ValueError(f"{self!r} has an empty name")
+        if not name or name == "." or "/" in name or self._nt and "\\" in name: raise ValueError(f"Invalid name {name!r}")
+        return self._make(self._drive, self._root, self._parts[:-1] + [name])
+    def with_stem(self, stem): return self.with_name(stem + self.suffix)
+    def with_suffix(self, suffix):
+        if suffix and (not suffix.startswith(".") or suffix == "." or "/" in suffix): raise ValueError(f"Invalid suffix {suffix!r}")
+        return self.with_name(self.stem + suffix)
+    def relative_to(self, other, *more, walk_up=False):
+        o = self.with_segments(other, *more)
+        a, b = self._key(), o._key()
+        if a[:2] != b[:2]: raise ValueError(f"{str(self)!r} and {str(o)!r} have different anchors")
+        up, n = 0, len(b)
+        while a[:n] != b[:n]:
+            if not walk_up: raise ValueError(f"{str(self)!r} is not in the subpath of {str(o)!r}")
+            n -= 1
+            up += 1
+        return self._make("", "", [".."] * up + self._parts[n - 2:])
+    def is_relative_to(self, other, *more):
+        b = self.with_segments(other, *more)._key()
+        return self._key()[:len(b)] == b
+    def is_reserved(self): return False
+    def match(self, pattern, *, case_sensitive=None):
+        from fnmatch import fnmatchcase
+        p = self.with_segments(pattern)
+        a, b = list(self.parts), list(p.parts)
+        if not b: raise ValueError("empty pattern")
+        if p.anchor and len(a) != len(b) or len(a) < len(b): return False
+        fold = (lambda s: s.lower()) if (self._nt if case_sensitive is None else not case_sensitive) else str
+        return all(fnmatchcase(fold(x), fold(y)) for x, y in zip(a[len(a) - len(b):], b))
+    def full_match(self, pattern, *, case_sensitive=None):
+        from fnmatch import fnmatchcase
+        def go(a, b):
+            if not b: return not a
+            if b[0] == "**": return go(a, b[1:]) or bool(a) and go(a[1:], b)
+            return bool(a) and fnmatchcase(a[0], b[0]) and go(a[1:], b[1:])
+        return go(list(self.parts), list(self.with_segments(pattern).parts))
+
+class PurePosixPath(PurePath):
+    _nt = False
+    __slots__ = ()
+class PureWindowsPath(PurePath):
+    _nt = True
+    __slots__ = ()
+
+def _on(name):
+    def f(self, *a, **kw):
+        import os
+        return getattr(os, name)(str(self), *a, **kw)
+    return f
+
+class Path(PurePath):
+    __slots__ = ()
+    @classmethod
+    def cwd(cls):
+        import os
+        return cls(os.getcwd())
+    @classmethod
+    def home(cls): return cls("~").expanduser()
+    def expanduser(self):
+        t = _p.expanduser(str(self))
+        if t.startswith("~"): raise RuntimeError("Could not determine home directory.")
+        return type(self)(t)
+    def absolute(self): return self if self.is_absolute() else type(self)(self.cwd(), self)
+    def resolve(self, strict=False):
+        if strict: self.stat()
+        return type(self)(_p.realpath(str(self)))
+    def exists(self, *, follow_symlinks=True): return _p.exists(str(self)) if follow_symlinks else _p.lexists(str(self))
+    def is_file(self, *, follow_symlinks=True): return _p.isfile(str(self))
+    def is_dir(self, *, follow_symlinks=True): return _p.isdir(str(self))
+    def is_symlink(self): return _p.islink(str(self))
+    def is_mount(self): return _p.ismount(str(self))
+    def samefile(self, o): return _p.samefile(str(self), str(o))
+    stat, lstat, chmod, readlink_, rmdir = _on("stat"), _on("lstat"), _on("chmod"), _on("readlink"), _on("rmdir")
+    def readlink(self): return type(self)(self.readlink_())
+    def owner(self): return str(self.stat().st_uid)
+    def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None): return open(str(self), mode, buffering, encoding, errors, newline)
+    def read_text(self, encoding=None, errors=None, newline=None):
+        with self.open("r", -1, encoding, errors, newline) as f: return f.read()
+    def read_bytes(self):
+        with self.open("rb") as f: return f.read()
+    def write_text(self, data, encoding=None, errors=None, newline=None):
+        if not isinstance(data, str): raise TypeError(f"data must be str, not {type(data).__name__}")
+        with self.open("w", -1, encoding, errors, newline) as f: return f.write(data)
+    def write_bytes(self, data):
+        with self.open("wb") as f: return f.write(data)
+    def touch(self, mode=0o666, exist_ok=True):
+        if self.exists():
+            if not exist_ok: raise FileExistsError(17, "File exists", str(self))
+            import os
+            os.utime(str(self))
+        else:
+            self.open("w").close()
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        import os
+        try: os.mkdir(str(self))
+        except FileNotFoundError:
+            if not parents or self.parent == self: raise
+            self.parent.mkdir(parents=True, exist_ok=True)
+            self.mkdir(mode, exist_ok=exist_ok)
+        except OSError:
+            if not exist_ok or not self.is_dir(): raise
+    def unlink(self, missing_ok=False):
+        import os
+        try: os.unlink(str(self))
+        except FileNotFoundError:
+            if not missing_ok: raise
+    def rename(self, target):
+        import os
+        os.rename(str(self), _p.fspath(target))
+        return type(self)(target)
+    replace = rename
+    def symlink_to(self, target, target_is_directory=False):
+        import os
+        os.symlink(_p.fspath(target), str(self), target_is_directory)
+    def iterdir(self):
+        import os
+        for n in os.listdir(str(self)): yield self / n
+    def walk(self, top_down=True, on_error=None, follow_symlinks=False):
+        import os
+        for d, dirs, files in os.walk(str(self), top_down, on_error, follow_symlinks): yield type(self)(d), dirs, files
+    def glob(self, pattern, *, case_sensitive=None, recurse_symlinks=False):
+        import glob as _g
+        pattern = str(pattern)
+        if not pattern: raise ValueError(f"Unacceptable pattern: {pattern!r}")
+        if self.__class__(pattern).anchor: raise NotImplementedError("Non-relative patterns are unsupported")
+        for r in _g.iglob(pattern, root_dir=str(self), recursive=True, include_hidden=True): yield self / r
+        if pattern == "**" or pattern.startswith("**/") and pattern.strip("*/") == "": yield self
+    def rglob(self, pattern, **kw): return self.glob("**/" + str(pattern), **kw)
+    def copy(self, target, **kw):
+        import shutil
+        (shutil.copytree if self.is_dir() else shutil.copyfile)(str(self), _p.fspath(target))
+        return type(self)(target)
+
+class PosixPath(Path, PurePosixPath): __slots__ = ()
+class WindowsPath(Path, PureWindowsPath):
+    __slots__ = ()
+    _nt = True
+UnsupportedOperation = NotImplementedError

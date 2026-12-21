@@ -1,0 +1,116 @@
+# profile: standard
+import socket, sys, threading, selectors
+class BaseServer:
+    timeout = None
+    def __init__(self, server_address, RequestHandlerClass):
+        self.server_address, self.RequestHandlerClass, self._stop, self._done = server_address, RequestHandlerClass, False, threading.Event()
+        self._done.set()
+    def server_activate(self): pass
+    def serve_forever(self, poll_interval=0.5):
+        self._done.clear()
+        try:
+            with selectors.DefaultSelector() as s:
+                s.register(self, selectors.EVENT_READ)
+                while not self._stop:
+                    if s.select(min(poll_interval, 0.1)) and not self._stop: self._handle_request_noblock()
+                    self.service_actions()
+        finally:
+            self._stop = False
+            self._done.set()
+    def shutdown(self):
+        self._stop = True
+        self._done.wait()
+    def service_actions(self): pass
+    def handle_request(self):
+        with selectors.DefaultSelector() as s:
+            s.register(self, selectors.EVENT_READ)
+            if s.select(self.timeout): self._handle_request_noblock()
+            else: self.handle_timeout()
+    def _handle_request_noblock(self):
+        try: request, addr = self.get_request()
+        except OSError: return
+        if not self.verify_request(request, addr): return self.shutdown_request(request)
+        try: self.process_request(request, addr)
+        except Exception:
+            self.handle_error(request, addr)
+            self.shutdown_request(request)
+    def handle_timeout(self): pass
+    def verify_request(self, request, addr): return True
+    def process_request(self, request, addr):
+        self.finish_request(request, addr)
+        self.shutdown_request(request)
+    def server_close(self): pass
+    def finish_request(self, request, addr): self.RequestHandlerClass(request, addr, self)
+    def shutdown_request(self, request): self.close_request(request)
+    def close_request(self, request): pass
+    def handle_error(self, request, addr):
+        import traceback
+        print("-" * 40, file=sys.stderr)
+        print("Exception occurred during processing of request from", addr, file=sys.stderr)
+        traceback.print_exc()
+        print("-" * 40, file=sys.stderr)
+    def __enter__(self): return self
+    def __exit__(self, *a): self.server_close()
+class TCPServer(BaseServer):
+    address_family, socket_type, request_queue_size, allow_reuse_address = socket.AF_INET, socket.SOCK_STREAM, 5, False
+    def __init__(self, server_address, RequestHandlerClass, bind_and_activate=True):
+        super().__init__(server_address, RequestHandlerClass)
+        self.socket = socket.socket(self.address_family, self.socket_type)
+        if bind_and_activate:
+            try:
+                self.server_bind()
+                self.server_activate()
+            except BaseException:
+                self.server_close()
+                raise
+    def server_bind(self):
+        if self.allow_reuse_address and sys.platform != "win32": self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()
+    def server_activate(self): self.socket.listen(self.request_queue_size)
+    def server_close(self): self.socket.close()
+    def fileno(self): return self.socket.fileno()
+    def get_request(self): return self.socket.accept()
+    def shutdown_request(self, request):
+        try: request.shutdown(socket.SHUT_WR)
+        except OSError: pass
+        self.close_request(request)
+    def close_request(self, request): request.close()
+class UDPServer(TCPServer):
+    socket_type, max_packet_size = socket.SOCK_DGRAM, 8192
+    def get_request(self):
+        data, addr = self.socket.recvfrom(self.max_packet_size)
+        return (data, self.socket), addr
+    def server_activate(self): pass
+    def shutdown_request(self, request): pass
+    def close_request(self, request): pass
+class ThreadingMixIn:
+    daemon_threads, block_on_close = False, True
+    def _run(self, request, addr):
+        try: self.finish_request(request, addr)
+        except Exception: self.handle_error(request, addr)
+        finally: self.shutdown_request(request)
+    def process_request(self, request, addr): threading.Thread(target=self._run, args=(request, addr), daemon=self.daemon_threads).start()
+class ThreadingTCPServer(ThreadingMixIn, TCPServer): pass
+class ThreadingUDPServer(ThreadingMixIn, UDPServer): pass
+class BaseRequestHandler:
+    def __init__(self, request, client_address, server):
+        self.request, self.client_address, self.server = request, client_address, server
+        self.setup()
+        try: self.handle()
+        finally: self.finish()
+    def setup(self): pass
+    def handle(self): pass
+    def finish(self): pass
+class StreamRequestHandler(BaseRequestHandler):
+    timeout = None
+    def setup(self):
+        self.connection = self.request
+        if self.timeout is not None: self.connection.settimeout(self.timeout)
+        self.rfile = self.wfile = self.connection.makefile("rwb")
+class DatagramRequestHandler(BaseRequestHandler):
+    def setup(self):
+        import io
+        self.packet, self.socket = self.request
+        self.rfile, self.wfile = io.BytesIO(self.packet), io.BytesIO()
+    def finish(self): self.socket.sendto(self.wfile.getvalue(), self.client_address)

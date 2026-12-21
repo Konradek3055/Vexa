@@ -1,0 +1,88 @@
+# urllib.parse, email, http, ipaddress, sockets on this computer
+from urllib.parse import *
+import email, email.utils, http.client, http.server, threading, urllib.request, urllib.error, ipaddress, socket, mimetypes, json, selectors
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+for u in ("http://user:pw@Host.com:8080/a/b;p?q=1&r=2#f", "//net/path", "mailto:a@b.c", "/x/y?z", "http://[::1]:80/", "HTTP://A/%20", "file:///etc/x"):
+    p = urlparse(u)
+    print(p, p.hostname, p.port, p.username, p.geturl(), urlsplit(u))
+b = "http://a/b/c/d;p?q"
+print([urljoin(b, x) for x in ("g:h", "g", "./g", "g/", "/g", "//g", "?y", "g?y", "#s", "", ".", "..", "../g", "../../g", "../../../g", "g;x=1/../y", "./../g")])
+print(quote("a b/ü&"), quote_plus("a b&"), unquote("a%20b%C3%BC%zz"), unquote_plus("a+b"), urlencode({"a": 1, "b": "x y"}), urlencode({"a": [1, 2]}, True), parse_qs("a=1&a=2&b=&c=%20"), parse_qsl("a=1;b=2&c=", True), urldefrag("http://a/b#c"))
+m = email.message_from_string("From: \"Ann B\" <a@b.c>\nSubject: Hi\n there\nTo: x@y.z\nTo: q@w.e\nContent-Type: text/html; charset=\"UTF-8\"\n\nbody\nline2")
+print(m["subject"], m.get_all("to"), m.get_content_type(), m.get_content_charset(), m.get_payload(), m.keys(), email.utils.parseaddr(m["from"]), "nope" in m, m["nope"])
+print(email.utils.parsedate_to_datetime("Tue, 15 Nov 1994 08:12:31 GMT"), email.utils.formatdate(0, usegmt=True), email.utils.formataddr(("A B", "a@b")))
+print(HTTPStatus.NOT_FOUND, HTTPStatus(200).phrase, HTTPStatus.OK == 200, http.client.responses[404], mimetypes.guess_type("a/b.html"), mimetypes.guess_type("x.tar.gz"), mimetypes.guess_extension("image/png"))
+c = SimpleCookie("a=1; b=\"x y\"")
+c["s"] = "v;w"
+c["s"]["path"], c["s"]["httponly"] = "/", True
+print(c["b"].value, c["s"].OutputString(), sorted(c))
+i = ipaddress
+print(i.ip_address("192.168.1.5").is_private, i.ip_address("8.8.8.8").is_global, i.ip_address("::1"), i.ip_address("2001:db8::ff00:42:8329").exploded, i.ip_network("10.0.0.0/30").num_addresses, list(i.ip_network("10.0.0.0/30").hosts()), i.ip_address("10.0.0.7") in i.ip_network("10.0.0.0/29"), i.ip_network("10.0.0.0/255.255.255.0"), [str(x) for x in i.ip_network("10.0.0.0/24").subnets(2)], i.ip_network("10.0.1.0/24").supernet(), i.ip_interface("1.2.3.4/24").network, list(i.collapse_addresses([i.ip_network("10.0.0.0/25"), i.ip_network("10.0.0.128/25")])), int(i.ip_address("1.0.0.0")), i.ip_address("1.2.3.4").reverse_pointer, i.ip_address("1.1.1.1") + 5, i.ip_address("::ffff:1.2.3.4").ipv4_mapped, i.ip_address("1::0:0:1"))
+for x in ("1.2.3", "300.1.1.1", "01.1.1.1", "x", "1:2"):
+    try: print(i.ip_address(x))
+    except ValueError as e: print(e)
+try: i.ip_network("10.0.0.1/24")
+except ValueError as e: print(e)
+
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def reply(self, code, body, **heads):
+        self.send_response(code)
+        for k, v in heads.items(): self.send_header(k.replace("_", "-"), v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        if self.path == "/redirect": return self.reply(302, b"", Location="/ok?from=r")
+        if self.path == "/loop": return self.reply(302, b"", Location="/loop")
+        if self.path == "/chunked":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for p in (b"hello ", b"chunked ", b"world"): self.wfile.write(b"%x\r\n%s\r\n" % (len(p), p))
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if self.path.startswith("/ok"): return self.reply(200, json.dumps({"path": self.path, "agent": self.headers.get("X-Test")}).encode(), Content_Type="application/json; charset=utf-8", X_Two="2")
+        self.reply(404, b"nothing here")
+    def do_POST(self):
+        n = int(self.headers["Content-Length"])
+        self.reply(201, self.rfile.read(n)[::-1], Content_Type=self.headers["Content-Type"])
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=s.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{s.server_port}"
+o = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+with o.open(urllib.request.Request(base + "/ok", headers={"X-Test": "yes"})) as r: print(r.status, r.headers["content-type"], r.getheader("X-Two"), json.load(r))
+print(o.open(base + "/redirect").read(), o.open(base + "/chunked").read(), o.open(base + "/ok", b"abc").read(), o.open("data:text/plain;base64,aGk=").read())
+for u in ("/none", "/loop"):
+    try: o.open(base + u)
+    except urllib.error.HTTPError as e: print(e.code, e.reason.split("\n")[0], e.read())
+c = http.client.HTTPConnection("127.0.0.1", s.server_port)
+for k in range(3):
+    c.request("GET" if k < 2 else "POST", "/chunked" if k else "/ok", b"xyz" if k == 2 else None, {"X-Test": str(k)})
+    r = c.getresponse()
+    print(r.status, r.reason, r.version, r.read(5), r.read(), r.isclosed())
+c.close()
+s.shutdown()
+s.server_close()
+try: o.open(base, timeout=2)
+except urllib.error.URLError as e: print(type(e.reason).__name__)
+a, b = socket.socketpair()
+a.sendall(b"one\ntwo\nthree")
+a.close()
+f = b.makefile("rb")
+print(f.readline(), f.read(2), f.read())
+b.close()
+u, v = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+u.bind(("127.0.0.1", 0))
+v.sendto(b"ping", u.getsockname())
+print(u.recvfrom(100)[0])
+u.settimeout(0.05)
+try: u.recvfrom(10)
+except socket.timeout as e: print("timeout", e)
+with selectors.DefaultSelector() as sel:
+    sel.register(u, selectors.EVENT_READ, "data")
+    print(sel.select(0.01))
+    v.sendto(b"x", u.getsockname())
+    print([(k.data, e) for k, e in sel.select(1)])

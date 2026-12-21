@@ -1,0 +1,52 @@
+_current = [{}]
+_missing = object()
+class Token:
+    MISSING = _missing
+    def __init__(self, var, old): self.var, self.old_value = var, old
+    def __enter__(self): return self
+    def __exit__(self, *a): self.var.reset(self)
+class ContextVar:
+    def __init__(self, name, *, default=_missing): self.name, self._default = name, default
+    def get(self, default=_missing):
+        v = _current[0].get(self, _missing)
+        if v is not _missing: return v
+        if default is not _missing: return default
+        if self._default is not _missing: return self._default
+        raise LookupError(self)
+    def set(self, value):
+        old = _current[0].get(self, _missing)
+        _current[0] = {**_current[0], self: value}
+        return Token(self, old)
+    def reset(self, token):
+        d = dict(_current[0])
+        if token.old_value is _missing: d.pop(self, None)
+        else: d[self] = token.old_value
+        _current[0] = d
+    def __repr__(self): return f"<ContextVar name={self.name!r}>"
+    @classmethod
+    def __class_getitem__(cls, i): return cls
+class Context:
+    def __init__(self): self._d = {}
+    def run(self, fn, *a, **kw):
+        saved = _current[0]
+        _current[0] = self._d
+        try: return fn(*a, **kw)
+        finally:
+            self._d = _current[0]
+            _current[0] = saved
+    def copy(self):
+        c = Context()
+        c._d = self._d
+        return c
+    def __getitem__(self, v): return self._d[v]
+    def __contains__(self, v): return v in self._d
+    def __iter__(self): return iter(self._d)
+    def __len__(self): return len(self._d)
+    def get(self, v, default=None): return self._d.get(v, default)
+    def items(self): return self._d.items()
+    def keys(self): return self._d.keys()
+    def values(self): return self._d.values()
+def copy_context():
+    c = Context()
+    c._d = _current[0]
+    return c

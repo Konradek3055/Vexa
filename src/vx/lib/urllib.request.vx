@@ -1,0 +1,162 @@
+# profile: standard
+import http.client, base64 as _b64, io as _io, os as _os
+from urllib.parse import urlsplit, urljoin, unquote, quote, urlparse
+from urllib.error import URLError, HTTPError
+class Request:
+    def __init__(self, url, data=None, headers={}, origin_req_host=None, unverifiable=False, method=None):
+        self.full_url, self.data, self.headers, self.unredirected_hdrs, self.timeout = url, data, {}, {}, None
+        for k, v in headers.items(): self.add_header(k, v)
+        if method: self.method = method
+        s = urlsplit(url)
+        if not s.scheme: raise ValueError(f"unknown url type: {url!r}")
+        self.type, self.host, self.selector, self.fragment = s.scheme, s.netloc.rpartition("@")[2], (s.path or "/") + ("?" + s.query if s.query else ""), s.fragment or None
+    def get_method(self): return getattr(self, "method", None) or ("GET" if self.data is None else "POST")
+    def get_full_url(self): return self.full_url
+    def add_header(self, k, v): self.headers[k.capitalize()] = v
+    def add_unredirected_header(self, k, v): self.unredirected_hdrs[k.capitalize()] = v
+    def has_header(self, k): return k in self.headers or k in self.unredirected_hdrs
+    def get_header(self, k, default=None): return self.headers.get(k, self.unredirected_hdrs.get(k, default))
+    def remove_header(self, k):
+        self.headers.pop(k, None)
+        self.unredirected_hdrs.pop(k, None)
+    def header_items(self): return list({**self.unredirected_hdrs, **self.headers}.items())
+class BaseHandler:
+    handler_order = 500
+    def add_parent(self, p): self.parent = p
+class HTTPHandler(BaseHandler): pass
+class HTTPSHandler(BaseHandler):
+    def __init__(self, debuglevel=None, context=None, check_hostname=None): self._context = context
+class HTTPRedirectHandler(BaseHandler):
+    max_redirections = 10
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        m = req.get_method()
+        if not (code in (301, 302, 303, 307, 308) and m in ("GET", "HEAD") or code in (301, 302, 303) and m == "POST"): raise HTTPError(req.full_url, code, msg, headers, fp)
+        same = urlsplit(newurl).netloc == urlsplit(req.full_url).netloc
+        return Request(newurl.replace(" ", "%20"), headers={k: v for k, v in req.headers.items() if k.lower() not in ("content-length", "content-type") and (same or k.lower() not in ("authorization", "cookie"))}, method="HEAD" if m == "HEAD" else "GET")
+class HTTPCookieProcessor(BaseHandler):
+    def __init__(self, cookiejar=None): self.cookiejar = cookiejar
+class ProxyHandler(BaseHandler):
+    def __init__(self, proxies=None): self.proxies = getproxies() if proxies is None else proxies
+class HTTPErrorProcessor(BaseHandler): pass
+class HTTPDefaultErrorHandler(BaseHandler): pass
+class HTTPPasswordMgrWithDefaultRealm:
+    def __init__(self): self._p = []
+    def add_password(self, realm, uri, user, passwd): self._p.append((uri, user, passwd))
+    def find_user_password(self, realm, uri): return next(((u, p) for x, u, p in self._p if uri.startswith(x)), (None, None))
+HTTPPasswordMgr = HTTPPasswordMgrWithDefaultRealm
+class HTTPBasicAuthHandler(BaseHandler):
+    def __init__(self, mgr=None): self.passwd = mgr or HTTPPasswordMgrWithDefaultRealm()
+    add_password = lambda self, *a, **kw: self.passwd.add_password(*a, **kw)
+def getproxies(): return {k[:-6].lower(): v for k, v in _os.environ.items() if k.lower().endswith("_proxy") and v and k.lower() != "no_proxy"}
+def proxy_bypass(host):
+    no = _os.environ.get("no_proxy") or _os.environ.get("NO_PROXY") or ""
+    h = host.split(":")[0]
+    return any([p == "*" or h == p.lstrip(".") or h.endswith("." + p.lstrip(".")) for p in no.replace(" ", "").split(",") if p])
+class OpenerDirector:
+    def __init__(self): self.handlers, self.addheaders = [], [("User-agent", "VX-urllib/3.13")]
+    def add_handler(self, h):
+        self.handlers.append(h)
+        h.add_parent(self)
+    def _of(self, kind): return next((h for h in self.handlers if isinstance(h, kind)), None)
+    def open(self, url, data=None, timeout=None):
+        req = url if isinstance(url, Request) else Request(url, data)
+        if data is not None: req.data = data
+        seen, red = 0, self._of(HTTPRedirectHandler) or HTTPRedirectHandler()
+        while True:
+            for h in self.handlers:                         # hooks of custom handlers
+                f = getattr(h, req.type + "_request", None)
+                if f: req = f(req)
+            r = self._one(req, timeout)
+            for h in self.handlers:
+                f = getattr(h, req.type + "_response", None)
+                if f: r = f(req, r)
+            if req.type not in ("http", "https") or 200 <= r.status < 300: return r
+            to = r.headers.get("location")
+            if r.status in (301, 302, 303, 307, 308) and to:
+                new = red.redirect_request(req, r, r.status, r.reason, r.headers, urljoin(req.full_url, to))
+                if new is not None:
+                    if new.type not in ("http", "https"): raise HTTPError(req.full_url, r.status, f"{r.reason} - Redirection to url '{new.full_url}' is not allowed", r.headers, r)
+                    seen += 1
+                    if seen > red.max_redirections: raise HTTPError(req.full_url, r.status, "The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\n" + r.reason, r.headers, r)
+                    r.close()
+                    req = new
+                    continue
+            raise HTTPError(req.full_url, r.status, r.reason, r.headers, r)
+    def _one(self, req, timeout):
+        if req.type == "data":
+            head, _, body = req.full_url[5:].partition(",")
+            b = _b64.b64decode(unquote(body)) if head.endswith(";base64") else unquote(body).encode("latin-1")
+            r = http.client._Local(b, [("Content-type", head.removesuffix(";base64") or "text/plain;charset=US-ASCII"), ("Content-length", str(len(b)))], req.full_url)
+            return r
+        if req.type == "file":
+            p = url2pathname(urlsplit(req.full_url).path)
+            try:
+                with open(p, "rb") as f: b = f.read()
+            except OSError as e: raise URLError(e) from None
+            return http.client._Local(b, [("Content-length", str(len(b)))], req.full_url)
+        if req.type not in ("http", "https"): raise URLError(f"unknown url type: {req.type}")
+        s, tls, ctx = urlsplit(req.full_url), req.type == "https", getattr(self._of(HTTPSHandler), "_context", None)
+        if not s.hostname: raise URLError("no host given")
+        heads = {"Accept-encoding": "identity", **{k.capitalize(): v for k, v in self.addheaders}, **dict(req.header_items()), "Connection": "close"}
+        auth = self._of(HTTPBasicAuthHandler)
+        if auth and "Authorization" not in heads:
+            u, p = auth.passwd.find_user_password(None, req.full_url)
+            if u is not None: heads["Authorization"] = "Basic " + _b64.b64encode(f"{u}:{p}".encode()).decode()
+        proxies = getattr(self._of(ProxyHandler), "proxies", None)
+        proxy = None if proxy_bypass(s.hostname) else (getproxies() if proxies is None else proxies).get(req.type)
+        target = req.selector
+        if proxy:
+            q = urlsplit(proxy if "://" in proxy else "http://" + proxy)
+            extra = {"Proxy-Authorization": "Basic " + _b64.b64encode(f"{unquote(q.username)}:{unquote(q.password or '')}".encode()).decode()} if q.username else {}
+            if tls:
+                c = http.client.HTTPSConnection(q.hostname, q.port or 8080, timeout=timeout, context=ctx)
+                c.set_tunnel(s.hostname, s.port or 443, extra)
+            else:
+                c = http.client.HTTPConnection(q.hostname, q.port or 80, timeout=timeout)
+                target = req.full_url
+                heads.update(extra)
+        else: c = (http.client.HTTPSConnection(s.hostname, s.port, timeout=timeout, context=ctx) if tls else http.client.HTTPConnection(s.hostname, s.port, timeout=timeout))
+        body = req.data
+        if body is not None:
+            if isinstance(body, str): raise TypeError("POST data should be bytes, an iterable of bytes, or a file object. It cannot be of type str.")
+            heads.setdefault("Content-type", "application/x-www-form-urlencoded")
+        heads.setdefault("Host", s.netloc.rpartition("@")[2])
+        try:
+            c.request(req.get_method(), target, body, heads)
+            r = c.getresponse()
+        except OSError as e:
+            c.close()
+            raise URLError(e) from None
+        r.url = req.full_url
+        r.msg = r.reason
+        r._owner = c
+        return r
+def build_opener(*handlers):
+    o = OpenerDirector()
+    for h in handlers: o.add_handler(h() if isinstance(h, type) else h)
+    return o
+_opener = None
+def install_opener(o):
+    global _opener
+    _opener = o
+def urlopen(url, data=None, timeout=None, *, context=None): return (build_opener(HTTPSHandler(context=context)) if context else _opener or build_opener()).open(url, data, timeout)
+def urlretrieve(url, filename=None, reporthook=None, data=None):
+    import tempfile
+    with urlopen(url, data) as r:
+        if filename is None:
+            fd, filename = tempfile.mkstemp()
+            _os.close(fd)
+        n, total = 0, int(r.headers.get("content-length") or -1)
+        with open(filename, "wb") as f:
+            if reporthook: reporthook(0, 8192, total)
+            while b := r.read(8192):
+                f.write(b)
+                n += 1
+                if reporthook: reporthook(n, 8192, total)
+        return filename, r.headers
+def urlcleanup(): pass
+def pathname2url(p): return quote(p.replace("\\", "/")) if _os.name != "nt" or ":" not in p[:2] else "///" + quote(p.replace("\\", "/"), safe="/:")
+def url2pathname(u):
+    p = unquote(u)
+    return p.lstrip("/").replace("/", "\\") if _os.name == "nt" and p[2:3] == ":" else p
+def parse_http_list(s): return [x.strip() for x in s.split(",")]

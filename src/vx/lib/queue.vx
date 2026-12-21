@@ -1,0 +1,66 @@
+# profile: standard
+import threading, heapq as _h
+from collections import deque as _deque
+from time import monotonic as _now
+class Empty(Exception): pass
+class Full(Exception): pass
+class ShutDown(Exception): pass
+class Queue:
+    def __init__(self, maxsize=0):
+        self.maxsize, self.mutex = maxsize, threading.Lock()
+        self.not_empty, self.not_full, self.all_tasks_done = [threading.Condition(self.mutex) for _ in range(3)]
+        self.unfinished_tasks, self.is_shutdown = 0, False
+        self._init(maxsize)
+    def __class_getitem__(cls, i): return cls
+    def _init(self, n): self.queue = _deque()
+    def _qsize(self): return len(self.queue)
+    def _put(self, x): self.queue.append(x)
+    def _get(self): return self.queue.popleft()
+    def qsize(self):
+        with self.mutex: return self._qsize()
+    def empty(self): return self.qsize() == 0
+    def full(self): return 0 < self.maxsize <= self.qsize()
+    def put(self, x, block=True, timeout=None):
+        if timeout is not None and timeout < 0: raise ValueError("'timeout' must be a non-negative number")
+        with self.not_full:
+            room = lambda: self.is_shutdown or self.maxsize <= 0 or self._qsize() < self.maxsize
+            if not room() and (not block or not self.not_full.wait_for(room, timeout)): raise Full
+            if self.is_shutdown: raise ShutDown
+            self._put(x)
+            self.unfinished_tasks += 1
+            self.not_empty.notify()
+    def get(self, block=True, timeout=None):
+        if timeout is not None and timeout < 0: raise ValueError("'timeout' must be a non-negative number")
+        with self.not_empty:
+            some = lambda: self.is_shutdown or self._qsize() > 0
+            if not some() and (not block or not self.not_empty.wait_for(some, timeout)): raise Empty
+            if not self._qsize(): raise ShutDown
+            x = self._get()
+            self.not_full.notify()
+            return x
+    def put_nowait(self, x): self.put(x, False)
+    def get_nowait(self): return self.get(False)
+    def task_done(self):
+        with self.all_tasks_done:
+            if self.unfinished_tasks <= 0: raise ValueError("task_done() called too many times")
+            self.unfinished_tasks -= 1
+            if not self.unfinished_tasks: self.all_tasks_done.notify_all()
+    def join(self):
+        with self.all_tasks_done: self.all_tasks_done.wait_for(lambda: not self.unfinished_tasks)
+    def shutdown(self, immediate=False):
+        with self.mutex:
+            self.is_shutdown = True
+            if immediate:
+                self.unfinished_tasks -= min(self.unfinished_tasks, self._qsize())
+                while self._qsize(): self._get()
+                self.all_tasks_done.notify_all()
+            self.not_empty.notify_all()
+            self.not_full.notify_all()
+class PriorityQueue(Queue):
+    def _init(self, n): self.queue = []
+    def _put(self, x): _h.heappush(self.queue, x)
+    def _get(self): return _h.heappop(self.queue)
+class LifoQueue(Queue):
+    def _init(self, n): self.queue = []
+    def _get(self): return self.queue.pop()
+SimpleQueue = Queue

@@ -1,0 +1,36 @@
+import hashlib as _h
+trans_5C, trans_36 = bytes([x ^ 0x5C for x in range(256)]), bytes([x ^ 0x36 for x in range(256)])
+class HMAC:
+    blocksize = 64
+    def __init__(self, key, msg=None, digestmod=""):
+        if not digestmod: raise TypeError("Missing required argument 'digestmod'.")
+        if not isinstance(key, (bytes, bytearray)): raise TypeError(f"key: expected bytes or bytearray, but got {type(key).__name__!r}")
+        self._make = (lambda d=b"": _h.new(digestmod, d)) if isinstance(digestmod, str) else digestmod if callable(digestmod) else digestmod.new
+        self._in = self._make()
+        self.digest_size, self.block_size = self._in.digest_size, self._in.block_size
+        self.name = "hmac-" + self._in.name
+        key = bytes(key)
+        if len(key) > self.block_size: key = self._make(key).digest()
+        key = key.ljust(self.block_size, b"\0")
+        self._pad = key.translate(trans_5C)
+        self._in.update(key.translate(trans_36))
+        if msg is not None: self.update(msg)
+    def update(self, msg): self._in.update(msg)
+    def digest(self): return self._make(self._pad + self._in.digest()).digest()
+    def hexdigest(self): return self.digest().hex()
+    def copy(self):
+        h = object.__new__(type(self))
+        h.__dict__.update(self.__dict__)
+        h._in = self._in.copy()
+        return h
+def new(key, msg=None, digestmod=""): return HMAC(key, msg, digestmod)
+def digest(key, msg, digest): return HMAC(key, msg, digest).digest()
+def compare_digest(a, b):
+    """Takes the same time wherever the first difference is."""
+    if isinstance(a, str) and isinstance(b, str):
+        if not a.isascii() or not b.isascii(): raise TypeError("comparing strings with non-ASCII characters is not supported")
+        a, b = a.encode(), b.encode()
+    if not isinstance(a, (bytes, bytearray)) or not isinstance(b, (bytes, bytearray)): raise TypeError(f"unsupported operand types(s) or combination of types: '{type(a).__name__}' and '{type(b).__name__}'")
+    r = len(a) ^ len(b)
+    for x, y in zip(a, b if len(a) == len(b) else a): r |= x ^ y
+    return r == 0

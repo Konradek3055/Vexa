@@ -1,0 +1,26 @@
+import re
+def decodestring(s, header=False):
+    s = s.encode() if isinstance(s, str) else s
+    if header: s = s.replace(b"_", b" ")
+    s = re.sub(rb"[ \t]*=[ \t]*\r?\n", b"", s) if True else s
+    out, i = bytearray(), 0
+    while i < len(s):
+        if s[i] == 61 and re.match(rb"[0-9A-Fa-f]{2}", s[i + 1:i + 3]):
+            out.append(int(s[i + 1:i + 3], 16))
+            i += 3
+        else:
+            out.append(s[i])
+            i += 1
+    return bytes(out)
+def encodestring(s, quotetabs=False, header=False):
+    out = []
+    for line in s.split(b"\n"):
+        cur = ""
+        for k, b in enumerate(line):
+            c = chr(b) if 33 <= b <= 126 and b != 61 or b in (9, 32) and k < len(line) - 1 and not quotetabs else f"={b:02X}"
+            if len(cur) + len(c) > 75:
+                out.append(cur + "=\n")
+                cur = ""
+            cur += c
+        out.append(cur + "\n")
+    return "".join(out)[:-1].encode()

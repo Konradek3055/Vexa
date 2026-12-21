@@ -1,0 +1,132 @@
+# profile: standard
+import threading, queue as _q, time as _time
+FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED = "FIRST_COMPLETED", "FIRST_EXCEPTION", "ALL_COMPLETED"
+class Error(Exception): pass
+class CancelledError(Error): pass
+class InvalidStateError(Error): pass
+class BrokenExecutor(RuntimeError): pass
+TimeoutError = TimeoutError
+class Future:
+    def __init__(self): self._c, self._state, self._r, self._e, self._cb = threading.Condition(threading.Lock()), "PENDING", None, None, []
+    def __class_getitem__(cls, i): return cls
+    def cancel(self):
+        with self._c:
+            if self._state in ("RUNNING", "FINISHED"): return False
+            self._state = "CANCELLED"
+            self._c.notify_all()
+        self._call()
+        return True
+    def cancelled(self): return self._state == "CANCELLED"
+    def running(self): return self._state == "RUNNING"
+    def done(self): return self._state in ("CANCELLED", "FINISHED")
+    def _wait(self, timeout):
+        with self._c:
+            if not self._c.wait_for(self.done, timeout): raise TimeoutError()
+        if self._state == "CANCELLED": raise CancelledError()
+    def result(self, timeout=None):
+        self._wait(timeout)
+        if self._e is not None: raise self._e
+        return self._r
+    def exception(self, timeout=None):
+        self._wait(timeout)
+        return self._e
+    def add_done_callback(self, fn):
+        with self._c:
+            if not self.done():
+                self._cb.append(fn)
+                return
+        fn(self)
+    def _call(self):
+        for fn in self._cb:
+            try: fn(self)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+    def set_running_or_notify_cancel(self):
+        with self._c:
+            if self._state == "CANCELLED": return False
+            self._state = "RUNNING"
+            return True
+    def _set(self, r, e):
+        with self._c:
+            if self.done(): raise InvalidStateError(f"{self._state}: {self!r}")
+            self._r, self._e, self._state = r, e, "FINISHED"
+            self._c.notify_all()
+        self._call()
+    def set_result(self, r): self._set(r, None)
+    def set_exception(self, e): self._set(None, e)
+    def __repr__(self): return f"<Future at {id(self):#x} state={self._state.lower()}>"
+class Executor:
+    def map(self, fn, *its, timeout=None, chunksize=1, buffersize=None):
+        end = None if timeout is None else _time.monotonic() + timeout
+        fs = [self.submit(fn, *a) for a in zip(*its)]
+        def results():
+            for f in fs: yield f.result(None if end is None else end - _time.monotonic())
+        return results()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.shutdown(wait=True)
+class ThreadPoolExecutor(Executor):
+    _n = 0
+    def __init__(self, max_workers=None, thread_name_prefix="", initializer=None, initargs=()):
+        if max_workers is None:
+            import os
+            max_workers = min(32, os.cpu_count() + 4)
+        if max_workers <= 0: raise ValueError("max_workers must be greater than 0")
+        ThreadPoolExecutor._n += 1
+        self._max_workers, self._prefix, self._init = max_workers, thread_name_prefix or f"ThreadPoolExecutor-{ThreadPoolExecutor._n}", (initializer, initargs)
+        self._work, self._threads, self._idle, self._shut = _q.SimpleQueue(), [], 0, False
+    def _run(self):
+        fn, args = self._init
+        if fn: fn(*args)
+        while True:
+            self._idle += 1
+            job = self._work.get()
+            self._idle -= 1
+            if job is None: return
+            f, fn, a, kw = job
+            if not f.set_running_or_notify_cancel(): continue
+            try: r = fn(*a, **kw)
+            except BaseException as e: f.set_exception(e)
+            else: f.set_result(r)
+            job = f = r = None
+    def submit(self, fn, /, *a, **kw):
+        if self._shut: raise RuntimeError("cannot schedule new futures after shutdown")
+        f = Future()
+        self._work.put((f, fn, a, kw))
+        if self._idle < self._work.qsize() and len(self._threads) < self._max_workers:
+            t = threading.Thread(target=self._run, name=f"{self._prefix}_{len(self._threads)}", daemon=True)
+            self._threads.append(t)
+            t.start()
+        return f
+    def shutdown(self, wait=True, *, cancel_futures=False):
+        if cancel_futures:
+            try:
+                while True:
+                    job = self._work.get_nowait()
+                    if job: job[0].cancel()
+            except _q.Empty: pass
+        if not self._shut:
+            self._shut = True
+            for _ in self._threads: self._work.put(None)
+        if wait:
+            for t in self._threads: t.join()
+ProcessPoolExecutor = InterpreterPoolExecutor = ThreadPoolExecutor      # work is not spread over processes: the interface is the same
+def wait(fs, timeout=None, return_when=ALL_COMPLETED):
+    from collections import namedtuple
+    fs = set(fs)
+    ev = threading.Event()
+    def enough():
+        d = [f for f in fs if f.done()]
+        return len(d) == len(fs) or return_when == FIRST_COMPLETED and d or return_when == FIRST_EXCEPTION and any(not f.cancelled() and f._e is not None for f in d)
+    for f in fs: f.add_done_callback(lambda _: enough() and ev.set())
+    if not enough(): ev.wait(timeout)
+    done = {f for f in fs if f.done()}
+    return namedtuple("DoneAndNotDoneFutures", "done not_done")(done, fs - done)
+def as_completed(fs, timeout=None):
+    fs = set(fs)
+    end = None if timeout is None else _time.monotonic() + timeout
+    q = _q.SimpleQueue()
+    for f in fs: f.add_done_callback(q.put)
+    for _ in range(len(fs)):
+        try: yield q.get(timeout=None if end is None else max(0, end - _time.monotonic()))
+        except _q.Empty: raise TimeoutError(f"{len(fs)} futures unfinished") from None

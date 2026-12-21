@@ -1,0 +1,230 @@
+# profile: standard
+# Threads and locks on top of _thread: a lock is a list [taken] that only acquire/release change.
+import _thread, time as _time
+from collections import deque as _deque
+TIMEOUT_MAX = 100000000.0
+class ThreadError(RuntimeError): pass
+ThreadError = RuntimeError
+class BrokenBarrierError(RuntimeError): pass
+
+class Lock:
+    __slots__ = ("_l",)
+    def __init__(self): self._l = [False]
+    def acquire(self, blocking=True, timeout=-1):
+        if not blocking and timeout != -1: raise ValueError("can't specify a timeout for a non-blocking call")
+        return _thread.acquire(self._l, 0 if not blocking else None if timeout == -1 else timeout)
+    def release(self): _thread.release(self._l)
+    def locked(self): return self._l[0]
+    def __enter__(self): return _thread.acquire(self._l, None)
+    def __exit__(self, *a): _thread.release(self._l)
+class RLock:
+    def __init__(self): self._l, self._owner, self._count = [False], None, 0
+    def acquire(self, blocking=True, timeout=-1):
+        me = _thread.ident()
+        if self._owner == me and self._count:
+            self._count += 1
+            return True
+        ok = _thread.acquire(self._l, 0 if not blocking else None if timeout == -1 else timeout)
+        if ok: self._owner, self._count = me, 1
+        return ok
+    def release(self):
+        if self._owner != _thread.ident() or not self._count: raise RuntimeError("cannot release un-acquired lock")
+        self._count -= 1
+        if not self._count:
+            self._owner = None
+            _thread.release(self._l)
+    def locked(self): return self._l[0]
+    def _is_owned(self): return self._owner == _thread.ident() and self._count > 0
+    def _drop(self):
+        n, self._count, self._owner = self._count, 0, None
+        _thread.release(self._l)
+        return n
+    def _restore(self, n):
+        _thread.acquire(self._l, None)
+        self._owner, self._count = _thread.ident(), n
+    def __enter__(self): return self.acquire()
+    def __exit__(self, *a): self.release()
+class Condition:
+    def __init__(self, lock=None):
+        self._lock = lock or RLock()
+        self.acquire, self.release = self._lock.acquire, self._lock.release
+        self._waiters = _deque()
+    def __enter__(self): return self._lock.__enter__()
+    def __exit__(self, *a): self._lock.__exit__(*a)
+    def _owned(self): return self._lock._is_owned() if isinstance(self._lock, RLock) else self._lock.locked()
+    def wait(self, timeout=None):
+        if not self._owned(): raise RuntimeError("cannot wait on un-acquired lock")
+        w = [True]
+        self._waiters.append(w)
+        n = self._lock._drop() if isinstance(self._lock, RLock) else self._lock.release()
+        got = False
+        try:
+            got = _thread.acquire(w, timeout if timeout is None else max(0, timeout))
+            return got
+        finally:
+            if isinstance(self._lock, RLock): self._lock._restore(n)
+            else: self._lock.acquire()
+            if not got:
+                for i, x in enumerate(self._waiters):
+                    if x is w:
+                        del self._waiters[i]
+                        break
+    def wait_for(self, pred, timeout=None):
+        end = None if timeout is None else _time.monotonic() + timeout
+        r = pred()
+        while not r:
+            left = None if end is None else end - _time.monotonic()
+            if left is not None and left <= 0: break
+            self.wait(left)
+            r = pred()
+        return r
+    def notify(self, n=1):
+        if not self._owned(): raise RuntimeError("cannot notify on un-acquired lock")
+        while n > 0 and self._waiters:
+            _thread.release(self._waiters.popleft())
+            n -= 1
+    def notify_all(self): self.notify(len(self._waiters))
+class Semaphore:
+    def __init__(self, value=1):
+        if value < 0: raise ValueError("semaphore initial value must be >= 0")
+        self._cond, self._value = Condition(Lock()), value
+    def acquire(self, blocking=True, timeout=None):
+        with self._cond:
+            if not blocking and self._value <= 0: return False
+            if not self._cond.wait_for(lambda: self._value > 0, timeout): return False
+            self._value -= 1
+            return True
+    def release(self, n=1):
+        with self._cond:
+            self._value += n
+            self._cond.notify(n)
+    def __enter__(self): return self.acquire()
+    def __exit__(self, *a): self.release()
+class BoundedSemaphore(Semaphore):
+    def __init__(self, value=1):
+        super().__init__(value)
+        self._initial = value
+    def release(self, n=1):
+        if self._value + n > self._initial: raise ValueError("Semaphore released too many times")
+        super().release(n)
+class Event:
+    def __init__(self): self._cond, self._flag = Condition(Lock()), False
+    def is_set(self): return self._flag
+    isSet = is_set
+    def set(self):
+        with self._cond:
+            self._flag = True
+            self._cond.notify_all()
+    def clear(self):
+        with self._cond: self._flag = False
+    def wait(self, timeout=None):
+        with self._cond:
+            if not self._flag: self._cond.wait_for(lambda: self._flag, timeout)
+            return self._flag
+class Barrier:
+    def __init__(self, parties, action=None, timeout=None): self.parties, self._action, self._timeout, self._cond, self._n, self._round, self.broken = parties, action, timeout, Condition(Lock()), 0, 0, False
+    @property
+    def n_waiting(self): return self._n
+    def wait(self, timeout=None):
+        with self._cond:
+            if self.broken: raise BrokenBarrierError
+            i, r = self._n, self._round
+            self._n += 1
+            if self._n == self.parties:
+                if self._action: self._action()
+                self._n, self._round = 0, r + 1
+                self._cond.notify_all()
+            elif not self._cond.wait_for(lambda: self._round != r or self.broken, timeout or self._timeout) or self.broken:
+                self.broken = True
+                self._cond.notify_all()
+                raise BrokenBarrierError
+            return i
+    def abort(self):
+        with self._cond:
+            self.broken = True
+            self._cond.notify_all()
+    def reset(self):
+        with self._cond: self.broken, self._n, self._round = False, 0, self._round + 1
+
+_names = [0]
+_active = {}
+class Thread:
+    _main = False
+    def __init__(self, group=None, target=None, name=None, args=(), kwargs=None, *, daemon=None, context=None):
+        if name is None:
+            _names[0] += 1
+            name = f"Thread-{_names[0]}" + (f" ({target.__name__})" if hasattr(target, "__name__") else "")
+        self._target, self._args, self._kwargs, self.name = target, tuple(args), dict(kwargs or {}), str(name)
+        self.daemon = current_thread().daemon if daemon is None else bool(daemon)
+        self.ident, self._started, self._done = None, False, [True]
+    native_id = property(lambda s: s.ident)
+    def start(self):
+        if self._started: raise RuntimeError("threads can only be started once")
+        self._started = True
+        ready = [True]
+        def boot():
+            self.ident = _thread.ident()
+            _active[self.ident] = self
+            _thread.release(ready)
+            try: self.run()
+            except SystemExit: pass
+            except BaseException as e: excepthook(ExceptHookArgs((type(e), e, e.__traceback__, self)))
+            finally:
+                _active.pop(self.ident, None)
+                _locals.pop(self.ident, None)
+                _thread.release(self._done)
+        _thread.start(boot, ())
+        _thread.acquire(ready, None)
+    def run(self):
+        if self._target is not None: self._target(*self._args, **self._kwargs)
+    def join(self, timeout=None):
+        if not self._started: raise RuntimeError("cannot join thread before it is started")
+        if self is current_thread(): raise RuntimeError("cannot join current thread")
+        if _thread.acquire(self._done, None if timeout is None else max(0, timeout)): _thread.release(self._done)
+    def is_alive(self): return self._started and self._done[0]
+    def isDaemon(self): return self.daemon
+    def setDaemon(self, d): self.daemon = d
+    def getName(self): return self.name
+    def setName(self, n): self.name = n
+    def __repr__(self): return f"<{type(self).__name__}({self.name}, {'initial' if not self._started else 'started' if self.is_alive() else 'stopped'}{' daemon' if self.daemon else ''} {self.ident})>"
+class _MainThread(Thread):
+    def __init__(self): self.name, self.daemon, self.ident, self._started, self._done = "MainThread", False, 0, True, [True]
+_active[0] = _MainThread()
+class ExceptHookArgs(tuple):
+    exc_type, exc_value, exc_traceback, thread = property(lambda s: s[0]), property(lambda s: s[1]), property(lambda s: s[2]), property(lambda s: s[3])
+def excepthook(args):
+    import sys, traceback
+    print(f"Exception in thread {args.thread.name}:\n" + "".join(traceback.format_exception(args.exc_value)), end="", file=sys.stderr)
+def current_thread(): return _active.get(_thread.ident()) or _active[0]
+currentThread = current_thread
+def main_thread(): return _active[0]
+def get_ident(): return _thread.ident()
+get_native_id = get_ident
+def enumerate(): return list(_active.values())
+def active_count(): return len(_active)
+activeCount = active_count
+class Timer(Thread):
+    def __init__(self, interval, function, args=None, kwargs=None):
+        super().__init__()
+        self.interval, self.function, self.args, self.kwargs, self.finished = interval, function, args or (), kwargs or {}, Event()
+    def cancel(self): self.finished.set()
+    def run(self):
+        if not self.finished.wait(self.interval): self.function(*self.args, **self.kwargs)
+        self.finished.set()
+_locals = {}
+class local:
+    def __getattribute__(self, n):
+        if n.startswith("__"): return object.__getattribute__(self, n)
+        d = _locals.get(_thread.ident(), {}).get(id(self), {})
+        if n in d: return d[n]
+        return object.__getattribute__(self, n)
+    def __setattr__(self, n, v): _locals.setdefault(_thread.ident(), {}).setdefault(id(self), {})[n] = v
+    def __delattr__(self, n):
+        try: del _locals[_thread.ident()][id(self)][n]
+        except KeyError: raise AttributeError(n) from None
+def settrace(f): pass
+def setprofile(f): pass
+def stack_size(n=0): return 0
+def _at_end():              # the program waits for its ordinary threads
+    for t in list(_active.values()):
+        if t is not _active[0] and not t.daemon: t.join()

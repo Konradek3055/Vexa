@@ -1,0 +1,67 @@
+# profile: standard
+import os, shutil as _sh
+tempdir = None
+template = "tmp"
+def gettempdir():
+    global tempdir
+    if tempdir is None:
+        for d in [os.environ.get(n) for n in ("TMPDIR", "TEMP", "TMP")] + (["C:\\TEMP", "."] if os.name == "nt" else ["/tmp", "/var/tmp", "/data/data/com.termux/files/usr/tmp", "/data/local/tmp", "."]):
+            if d and os.path.isdir(d) and os.access(d, os.W_OK):
+                tempdir = os.path.abspath(d)
+                break
+        else:
+            raise FileNotFoundError("No usable temporary directory found")
+    return tempdir
+def gettempprefix(): return template
+def _name(prefix, suffix, dir):
+    alphabet = "abcdefghijklmnopqrstuvwxyz0123456789_"
+    return os.path.join(dir or gettempdir(), (template if prefix is None else prefix) + "".join([alphabet[b % 37] for b in __urandom(8)]) + (suffix or ""))
+def mkdtemp(suffix=None, prefix=None, dir=None):
+    for _ in range(100):
+        p = _name(prefix, suffix, dir)
+        try:
+            os.mkdir(p)
+            if os.name != "nt": os.chmod(p, 0o700)
+            return p
+        except FileExistsError: pass
+    raise FileExistsError("No usable temporary directory name found")
+def _create(mode, suffix, prefix, dir, **kw):
+    for _ in range(100):
+        p = _name(prefix, suffix, dir)
+        try:
+            f = open(p, "x+" + ("b" if "b" in mode else ""), **kw)
+            if os.name != "nt": os.chmod(p, 0o600)
+            return f
+        except FileExistsError: pass
+    raise FileExistsError("No usable temporary file name found")
+def mkstemp(suffix=None, prefix=None, dir=None, text=False):
+    """Unlike Python the first item is an open file object, not a number: it has close() and write()."""
+    f = _create("w" if text else "wb", suffix, prefix, dir)
+    return f, f.name
+def mktemp(suffix="", prefix=None, dir=None): return _name(prefix, suffix, dir)
+class _Temporary:
+    def __init__(self, f, delete): self.file, self.name, self.delete = f, f.name, delete
+    def __getattr__(self, n): return getattr(self.file, n)
+    def __iter__(self): return iter(self.file)
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def close(self):
+        if not self.file.closed:
+            self.file.close()
+            if self.delete and os.path.exists(self.name): os.unlink(self.name)
+def NamedTemporaryFile(mode="w+b", buffering=-1, encoding=None, newline=None, suffix=None, prefix=None, dir=None, delete=True, *, errors=None, delete_on_close=True):
+    kw = {k: v for k, v in dict(encoding=encoding, newline=newline, errors=errors).items() if v is not None}
+    return _Temporary(_create(mode, suffix, prefix, dir, **kw), delete)
+TemporaryFile = NamedTemporaryFile
+class SpooledTemporaryFile(_Temporary):
+    def __init__(self, max_size=0, mode="w+b", **kw):
+        super().__init__(_create(mode, None, None, None, **{k: v for k, v in kw.items() if k in ("encoding", "newline")}), True)
+class TemporaryDirectory:
+    def __init__(self, suffix=None, prefix=None, dir=None, ignore_cleanup_errors=False, *, delete=True):
+        self.name, self._ignore, self._delete = mkdtemp(suffix, prefix, dir), ignore_cleanup_errors, delete
+    def __enter__(self): return self.name
+    def __exit__(self, *a):
+        if self._delete: self.cleanup()
+    def cleanup(self):
+        if os.path.exists(self.name): _sh.rmtree(self.name, ignore_errors=self._ignore)
+    def __repr__(self): return f"<TemporaryDirectory {self.name!r}>"

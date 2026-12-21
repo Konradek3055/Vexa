@@ -1,0 +1,171 @@
+# profile: standard
+# open(): file objects on top of the native file handles.
+import _os, io
+
+_opened = {}
+
+class _Base:
+    closed = False
+    def _check(self, ok=True, what=""):
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+        if not ok:
+            raise io.UnsupportedOperation("not " + what)
+    def readable(self): return self._reads
+    def writable(self): return self._writes
+    def seekable(self): return True
+    def isatty(self): return False
+    def fileno(self): return self._id
+    def flush(self):
+        self._check()
+        _os.fflush(self._id)
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            _opened.pop(self._id, None)
+            _os.fclose(self._id)
+    def __enter__(self):
+        self._check()
+        return self
+    def __exit__(self, *exc): self.close()
+    def __iter__(self):
+        self._check(self._reads, "readable")
+        return self
+    def __next__(self):
+        line = self.readline()
+        if not line:
+            raise StopIteration
+        return line
+    def readlines(self, hint=-1): return list(self)
+    def writelines(self, lines):
+        for l in lines:
+            self.write(l)
+
+class BinaryFile(_Base):
+    def __init__(self, id, name, mode, reads, writes):
+        self._id, self.name, self.mode, self._reads, self._writes = id, name, mode, reads, writes
+    def read(self, n=-1):
+        self._check(self._reads, "readable")
+        return _os.fread(self._id, None if n is None or n < 0 else n)
+    read1 = read
+    def readinto(self, b):
+        d = self.read(len(b))
+        b[:len(d)] = d
+        return len(d)
+    def readline(self, n=-1):
+        self._check(self._reads, "readable")
+        return _os.freadline(self._id, None if n is None or n < 0 else n)
+    def write(self, data):
+        self._check(self._writes, "writable")
+        if isinstance(data, str):
+            raise TypeError("a bytes-like object is required, not 'str'")
+        return _os.fwrite(self._id, data if isinstance(data, (bytes, bytearray)) else bytes(data))
+    def seek(self, pos, whence=0):
+        self._check()
+        return _os.fseek(self._id, pos, whence)
+    def tell(self):
+        self._check()
+        return _os.ftell(self._id)
+    def truncate(self, size=None):
+        self._check(self._writes, "writable")
+        return _os.ftruncate(self._id, self.tell() if size is None else size)
+    def __repr__(self): return f"<file name={self.name!r} mode={self.mode!r}>"
+
+class TextFile(_Base):
+    def __init__(self, id, name, mode, reads, writes, encoding, errors, newline):
+        self._id, self.name, self.mode, self._reads, self._writes = id, name, mode, reads, writes
+        self.encoding, self.errors, self.newlines = encoding, errors, None
+        self._nl = newline
+        self._crlf = newline is None and _os.name == "nt"
+        self._wide = encoding.lower().replace("-", "").replace("_", "").startswith(("utf16", "utf32"))
+        self._pending = None            # UTF-16/32: the text is read whole, "\n" is not one byte
+    @property
+    def buffer(self): return BinaryFile(self._id, self.name, self.mode + "b", self._reads, self._writes)
+    def _decode(self, data):
+        t = data.decode(self.encoding, self.errors)
+        return t.replace("\r\n", "\n").replace("\r", "\n") if self._nl is None and "\r" in t else t
+    def _whole(self):
+        if self._pending is None:
+            self._pending = io.StringIO(self._decode(_os.fread(self._id, None)))
+        return self._pending
+    def read(self, n=-1):
+        self._check(self._reads, "readable")
+        if self._wide:
+            return self._whole().read(n)
+        if n is None or n < 0:
+            return self._decode(_os.fread(self._id, None))
+        out = ""
+        while len(out) < n:                 # n characters, not bytes: complete the last one
+            b = _os.fread(self._id, n - len(out))
+            if not b:
+                break
+            while b[-1] >= 0x80 and self.encoding.lower() in ("utf-8", "utf8"):
+                k = len(b) - 1
+                while k > 0 and b[k] & 0xC0 == 0x80:
+                    k -= 1
+                need = 2 if b[k] < 0xE0 else 3 if b[k] < 0xF0 else 4
+                more = _os.fread(self._id, need - (len(b) - k)) if need > len(b) - k else b""
+                if not more:
+                    break
+                b += more
+            if b.endswith(b"\r") and self._nl is None:
+                c = _os.fread(self._id, 1)
+                b += c
+            out += self._decode(b)
+        return out
+    def readline(self, n=-1):
+        if self._wide:
+            self._check(self._reads, "readable")
+            return self._whole().readline(n)
+        if self.closed or not self._reads:
+            self._check(self._reads, "readable")
+        b = _os.freadline(self._id, None if n is None or n < 0 else n)
+        return self._decode(b)
+    def write(self, s):
+        self._check(self._writes, "writable")
+        if not isinstance(s, str):
+            raise TypeError(f"write() argument must be str, not {type(s).__name__}")
+        t = s
+        if self._crlf or self._nl == "\r\n":
+            t = t.replace("\n", "\r\n")
+        elif self._nl == "\r":
+            t = t.replace("\n", "\r")
+        enc = self.encoding
+        if enc in ("utf-16", "utf-32", "utf-8-sig") and _os.ftell(self._id):
+            enc = {"utf-16": "utf-16-le", "utf-32": "utf-32-le", "utf-8-sig": "utf-8"}[enc]      # one byte order mark only
+        _os.fwrite(self._id, t.encode(enc, self.errors))
+        return len(s)
+    def seek(self, pos, whence=0):
+        self._check()
+        if whence == 1 and pos or whence == 2 and pos:
+            raise io.UnsupportedOperation("can't do nonzero " + ("cur" if whence == 1 else "end") + "-relative seeks")
+        self._pending = None
+        return _os.fseek(self._id, pos, whence)
+    def tell(self):
+        self._check()
+        return _os.ftell(self._id)
+    def truncate(self, size=None):
+        self._check(self._writes, "writable")
+        return _os.ftruncate(self._id, self.tell() if size is None else size)
+    def reconfigure(self, **kw): pass
+    def __repr__(self): return f"<file name={self.name!r} mode={self.mode!r} encoding={self.encoding!r}>"
+
+def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None):
+    kind = [c for c in mode if c in "rwax"]
+    if len(kind) != 1 or any(c not in "rwaxbt+" for c in mode) or "b" in mode and "t" in mode or len(set(mode)) != len(mode):
+        raise ValueError(f"invalid mode: {mode!r}")
+    if "b" in mode and (encoding is not None or errors is not None or newline is not None):
+        raise ValueError("binary mode doesn't take an encoding, errors or newline argument")
+    if isinstance(file, int):
+        raise ValueError("open() by file descriptor is not supported")
+    id = _os.fopen(file, kind[0] + "b" + ("+" if "+" in mode else ""))
+    name = file if isinstance(file, (str, bytes)) else str(file)
+    reads, writes = kind[0] == "r" or "+" in mode, kind[0] != "r" or "+" in mode
+    f = BinaryFile(id, name, mode, reads, writes) if "b" in mode else TextFile(id, name, mode, reads, writes, encoding or "utf-8", errors or "strict", newline)
+    if writes:
+        _opened[id] = f
+    return f
+
+def _at_end():                  # files left open at the end of the program
+    for f in list(_opened.values()):
+        f.close()

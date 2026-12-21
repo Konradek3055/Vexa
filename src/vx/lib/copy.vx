@@ -1,0 +1,59 @@
+class Error(Exception): pass
+
+def copy(x):
+    if isinstance(x, (list, dict, set)):
+        return x.copy()
+    if isinstance(x, (int, float, str, bytes, tuple, frozenset, range, type)) or x is None or callable(x) and not hasattr(type(x), "__mro__"):
+        return x
+    cls = type(x)
+    if hasattr(cls, "__copy__"):
+        return x.__copy__()
+    if not hasattr(cls, "__mro__"):
+        raise Error(f"cannot copy '{cls.__name__}' object")
+    new = object.__new__(cls)
+    for k, v in x.__dict__.items():
+        object.__setattr__(new, k, v)
+    return new
+
+def deepcopy(x, memo=None):
+    if x is None or isinstance(x, (int, float, str, bytes, range, type)):
+        return x
+    memo = {} if memo is None else memo
+    key = id(x)
+    if key in memo:
+        return memo[key][1]
+    if isinstance(x, list):
+        new = []
+        memo[key] = (x, new)            # x is kept alive: its id stays unique
+        for v in x:
+            new.append(deepcopy(v, memo))
+        return new
+    if isinstance(x, dict):
+        new = {}
+        memo[key] = (x, new)
+        for k, v in x.items():
+            new[deepcopy(k, memo)] = deepcopy(v, memo)
+        return new
+    if isinstance(x, (tuple, set, frozenset)):
+        new = type(x)([deepcopy(v, memo) for v in x])
+        memo[key] = (x, new)
+        return new
+    cls = type(x)
+    if hasattr(cls, "__deepcopy__"):
+        new = x.__deepcopy__(memo)
+        memo[key] = (x, new)
+        return new
+    if not hasattr(cls, "__mro__"):
+        if callable(x):
+            return x
+        raise Error(f"cannot copy '{cls.__name__}' object")
+    if hasattr(cls, "_member_map_"):
+        return x                        # enum members are unique
+    new = object.__new__(cls)
+    memo[key] = (x, new)
+    for k, v in x.__dict__.items():
+        object.__setattr__(new, k, deepcopy(v, memo))
+    return new
+
+def replace(obj, /, **changes):
+    return obj.__replace__(**changes)

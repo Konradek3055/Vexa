@@ -1,0 +1,36 @@
+import zlib, io, time as _time
+class BadGzipFile(OSError): pass
+READ, WRITE = "rb", "wb"
+def compress(data, compresslevel=9, *, mtime=None):
+    t = int(_time.time() if mtime is None else mtime) & 0xFFFFFFFF
+    b = zlib.compress(data, compresslevel, 31)
+    return b[:4] + t.to_bytes(4, "little") + b[8:]
+def decompress(data):
+    out, data = [], bytes(data)
+    while data:
+        if data[:2] != b"\x1f\x8b": raise BadGzipFile(f"Not a gzipped file ({data[:2]!r})")
+        d = zlib.decompressobj(31)
+        try: out.append(d.decompress(data) + d.flush())
+        except zlib.error as e: raise BadGzipFile(str(e)) from None
+        if not d.eof: raise EOFError("Compressed file ended before the end-of-stream marker was reached")
+        data = d.unused_data.lstrip(b"\0")
+    return b"".join(out)
+class GzipFile(io.BytesIO):
+    def __init__(self, filename=None, mode=None, compresslevel=9, fileobj=None, mtime=None):
+        self._own = fileobj is None
+        self._writing = "r" not in (mode or "rb")
+        self.fileobj = _file(filename, ((mode or "rb").replace("b", "")) + "b") if self._own else fileobj
+        self.name, self._level, self._mtime, self.mode = filename or getattr(fileobj, "name", ""), compresslevel, mtime, "wb" if self._writing else "rb"
+        super().__init__(b"" if self._writing else decompress(self.fileobj.read()))
+    def readable(self): return not self._writing
+    def writable(self): return self._writing
+    def close(self):
+        if self.closed: return
+        if self._writing: self.fileobj.write(compress(self.getvalue(), self._level, mtime=self._mtime))
+        super().close()
+        if self._own: self.fileobj.close()
+_file = open
+def open(filename, mode="rb", compresslevel=9, encoding=None, errors=None, newline=None):
+    f = GzipFile(filename if isinstance(filename, str) or hasattr(filename, "__fspath__") else None, mode.replace("t", ""), compresslevel, None if isinstance(filename, str) or hasattr(filename, "__fspath__") else filename)
+    return io.TextIOWrapper(f, encoding, errors, newline) if "t" in mode else f
+

@@ -1,0 +1,228 @@
+# TOML 1.0 reader.
+import re as _re
+class TOMLDecodeError(ValueError):
+    def __init__(self, msg="", doc=None, pos=None):
+        if doc is not None:
+            line = doc.count("\n", 0, pos) + 1
+            where = "end of document" if pos >= len(doc) else f"line {line}, column {pos - doc.rfind(chr(10), 0, pos)}"
+            self.msg, self.doc, self.pos, self.lineno, self.colno = msg, doc, pos, line, pos - doc.rfind(chr(10), 0, pos)
+            msg = f"{msg} (at {where})"
+        ValueError.__init__(self, msg)
+_BARE = _re.compile(r"[A-Za-z0-9_-]+")
+_DATE = _re.compile(r"(\d{4})-(\d\d)-(\d\d)(?:[Tt ](\d\d):(\d\d):(\d\d)(?:\.(\d+))?([Zz]|[+-]\d\d:\d\d)?)?")
+_TIME = _re.compile(r"(\d\d):(\d\d):(\d\d)(?:\.(\d+))?")
+_NUM = _re.compile(r"0(?:x[0-9A-Fa-f](?:_?[0-9A-Fa-f])*|b[01](?:_?[01])*|o[0-7](?:_?[0-7])*)|[+-]?(?:0|[1-9](?:_?[0-9])*)((?:\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?)")
+_ESC = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
+def load(fp, /, *, parse_float=float):
+    b = fp.read()
+    if isinstance(b, str): raise TypeError("File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`")
+    return loads(b.decode(), parse_float=parse_float)
+def loads(s, /, *, parse_float=float):
+    if not isinstance(s, str): raise TypeError(f"Expected str object, not '{type(s).__qualname__}'")
+    return _Parser(s.replace("\r\n", "\n"), parse_float).run()
+class _Parser:
+    def __init__(self, s, pf): self.s, self.p, self.pf = s, 0, pf
+    def bad(self, m, at=None): raise TOMLDecodeError(m, self.s, self.p if at is None else at)
+    def ws(self):
+        while self.s[self.p:self.p + 1] in (" ", "\t"): self.p += 1
+    def comment(self):
+        if self.s[self.p:self.p + 1] == "#":
+            k = self.s.find("\n", self.p)
+            k = len(self.s) if k < 0 else k
+            for i in range(self.p, k):
+                c = self.s[i]
+                if c < " " and c != "\t" or c == "\x7f": self.bad(f"Found invalid character {c!r}", i)
+            self.p = k
+    def blank(self):
+        while True:
+            self.ws()
+            self.comment()
+            if self.s[self.p:self.p + 1] != "\n": return
+            self.p += 1
+    def eol(self):
+        self.ws()
+        self.comment()
+        if self.p < len(self.s) and self.s[self.p] != "\n": self.bad("Expected newline or end of document after a statement")
+    def run(self):
+        root, cur, prefix = {}, None, ()
+        self.closed, self.explicit, self.dotted, self.arrays = set(), set(), set(), set()       # paths of tables by how they were made
+        cur = root
+        while True:
+            self.blank()
+            if self.p >= len(self.s): return root
+            at = self.p
+            if self.s[self.p] == "[":
+                arr = self.s[self.p:self.p + 2] == "[["
+                self.p += 2 if arr else 1
+                self.ws()
+                key = self.key()
+                if self.s[self.p:self.p + (2 if arr else 1)] != ("]]" if arr else "]"): self.bad(f"Expected ']{']' if arr else ''}' at the end of a{'n array' if arr else ' table'} declaration")
+                self.p += 2 if arr else 1
+                cur, prefix = self.table(root, key, arr, at), key
+            else: self.pair(cur, at)
+            self.eol()
+    def table(self, root, key, arr, at):
+        d, path = root, ()
+        for i, k in enumerate(key):
+            path += (k,)
+            last = i == len(key) - 1
+            if last and arr:
+                l = d.setdefault(k, [])
+                if not isinstance(l, list) or path not in self.arrays and l: self.bad("Cannot overwrite a value" if not isinstance(l, list) else f"Cannot mutate immutable namespace {key}", at)
+                self.arrays.add(path)
+                l.append({})
+                for s in (self.explicit, self.arrays): s -= {x for x in s if len(x) > len(path) and x[:len(path)] == path}
+                return l[-1]
+            v = d.setdefault(k, {})
+            if isinstance(v, list):
+                if path not in self.arrays or last: self.bad("Cannot overwrite a value" if path not in self.arrays else f"Cannot declare {key} twice", at)
+                v = v[-1]
+            if not isinstance(v, dict): self.bad("Cannot overwrite a value", at)
+            if id(v) in self.closed: self.bad(f"Cannot declare {key} twice", at)
+            if last:
+                if path in self.explicit or id(v) in self.dotted: self.bad(f"Cannot declare {key} twice", at)
+                self.explicit.add(path)
+            d = v
+        return d
+    def key(self):
+        out = [self.part()]
+        while True:
+            self.ws()
+            if self.s[self.p:self.p + 1] != ".": return tuple(out)
+            self.p += 1
+            self.ws()
+            out.append(self.part())
+    def part(self):
+        c = self.s[self.p:self.p + 1]
+        if c in ("'", '"'):
+            if self.s[self.p:self.p + 3] == c * 3: self.bad("Expected a key, not a multi-line string")
+            return self.string()
+        m = _BARE.match(self.s, self.p)
+        if not m: self.bad("Invalid initial character for a key part")
+        self.p = m.end()
+        return m.group()
+    def pair(self, d, at):
+        key = self.key()
+        if self.s[self.p:self.p + 1] != "=": self.bad("Expected '=' after a key in a key/value pair")
+        self.p += 1
+        self.ws()
+        for k in key[:-1]:
+            new = k not in d
+            v = d.setdefault(k, {})
+            if not isinstance(v, dict): self.bad("Cannot overwrite a value", at)
+            if id(v) in self.closed or not new and id(v) not in self.dotted: self.bad(f"Cannot redefine namespace {key[:-1]}", at)
+            self.dotted.add(id(v))
+            d = v
+        v = self.value()
+        if key[-1] in d: self.bad("Cannot overwrite a value", at)
+        d[key[-1]] = v
+    def string(self):
+        s, q = self.s, self.s[self.p]
+        multi = s[self.p:self.p + 3] == q * 3
+        at, self.p = self.p, self.p + (3 if multi else 1)
+        if multi and s[self.p:self.p + 1] == "\n": self.p += 1
+        out = []
+        while True:
+            if self.p >= len(s): self.bad("Unterminated string", at)
+            c = s[self.p]
+            if c == q:
+                if not multi:
+                    self.p += 1
+                    return "".join(out)
+                n = 0
+                while s[self.p + n:self.p + n + 1] == q and n < 5: n += 1
+                self.p += n
+                if n >= 3: return "".join(out) + q * (n - 3)
+                out.append(q * n)
+                continue
+            if c == "\\" and q == '"':
+                e = s[self.p + 1:self.p + 2]
+                self.p += 2
+                if e in _ESC and e: out.append(_ESC[e])
+                elif e in ("u", "U"):
+                    n = 4 if e == "u" else 8
+                    h = s[self.p:self.p + n]
+                    if len(h) != n or not _re.fullmatch("[0-9A-Fa-f]+", h): self.bad("Invalid hex value")
+                    x = int(h, 16)
+                    if 0xD800 <= x <= 0xDFFF or x > 0x10FFFF: self.bad("Escaped character is not a Unicode scalar value")
+                    out.append(chr(x))
+                    self.p += n
+                elif multi and e in (" ", "\t", "\n"):
+                    self.p -= 1
+                    self.ws()
+                    if s[self.p:self.p + 1] != "\n": self.bad("Unescaped '\\' in a string")
+                    while self.p < len(s) and s[self.p] in " \t\n": self.p += 1
+                else: self.bad("Unescaped '\\' in a string", self.p - 2)
+                continue
+            if c == "\n" and not multi or c < " " and c not in "\t\n" or c == "\x7f": self.bad(f"Illegal character {c!r}")
+            k = self.p
+            while k < len(s) and s[k] != q and s[k] != "\\" and s[k] >= " " and s[k] != "\x7f": k += 1
+            if k == self.p: k += 1
+            out.append(s[self.p:k])
+            self.p = k
+    def value(self):
+        s, c = self.s, self.s[self.p:self.p + 1]
+        if c in ("'", '"') and c: return self.string()
+        if s.startswith("true", self.p) or s.startswith("false", self.p):
+            v = c == "t"
+            self.p += 4 if v else 5
+            return v
+        if c == "[":
+            self.p += 1
+            out = []
+            while True:
+                self.blank()
+                if s[self.p:self.p + 1] == "]": break
+                out.append(self.value())
+                self.blank()
+                if s[self.p:self.p + 1] == ",": self.p += 1
+                elif s[self.p:self.p + 1] != "]": self.bad("Unclosed array")
+            self.p += 1
+            for x in out:
+                if isinstance(x, dict): self.closed.add(id(x))
+            return out
+        if c == "{":
+            self.p += 1
+            d = {}
+            self.ws()
+            if s[self.p:self.p + 1] != "}":
+                while True:
+                    self.ws()
+                    self.pair(d, self.p)
+                    self.ws()
+                    if s[self.p:self.p + 1] == ",": self.p += 1
+                    elif s[self.p:self.p + 1] == "}": break
+                    else: self.bad("Unclosed inline table")
+            self.p += 1
+            self.freeze(d)
+            return d
+        m = _DATE.match(s, self.p)
+        if m:
+            import datetime as dt
+            y, mo, d, h, mi, sec, us, tz = m.groups()
+            self.p = m.end()
+            try:
+                if h is None: return dt.date(int(y), int(mo), int(d))
+                z = None if tz is None else dt.timezone.utc if tz in "Zz" else dt.timezone((-1 if tz[0] == "-" else 1) * dt.timedelta(hours=int(tz[1:3]), minutes=int(tz[4:6])))
+                return dt.datetime(int(y), int(mo), int(d), int(h), int(mi), int(sec), int(((us or "0") + "000000")[:6]), z)
+            except ValueError: self.bad("Invalid date or datetime", m.start())
+        m = _TIME.match(s, self.p)
+        if m:
+            import datetime as dt
+            self.p = m.end()
+            try: return dt.time(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(((m.group(4) or "0") + "000000")[:6]))
+            except ValueError: self.bad("Invalid time", m.start())
+        for t in ("inf", "nan", "+inf", "+nan", "-inf", "-nan"):
+            if s.startswith(t, self.p):
+                self.p += len(t)
+                return self.pf(t)
+        m = _NUM.match(s, self.p)
+        if not m: self.bad("Invalid value")
+        self.p = m.end()
+        return self.pf(m.group()) if m.group(1) else int(m.group(), 0)
+    def freeze(self, d):
+        self.closed.add(id(d))
+        self.keep = getattr(self, "keep", [])
+        self.keep.append(d)
+        for v in d.values():
+            if isinstance(v, dict): self.freeze(v)

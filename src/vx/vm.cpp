@@ -1894,7 +1894,7 @@ bool VM::contains(Value c, Value item) {
     fail("TypeError", std::string("argument of type '") + (c.isNil() ? "NoneType" : typeName(c)) + "' is not iterable ('in' is not supported)");
 }
 
-std::string percentFormat(VM& vm, const std::string& fmt, Value args);
+std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw = false);
 
 Value VM::binary(int op, Value a, Value b) {
     static const char* names[] = {"__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__", "__pow__", "__matmul__", "__and__", "__or__", "__xor__", "__lshift__", "__rshift__"};
@@ -2033,7 +2033,7 @@ Value VM::binary(int op, Value a, Value b) {
         auto& d = ((ObjBytes*)a.o)->data;
         const bool mut = ((ObjBytes*)a.o)->mut;
         auto bytes = [&](std::string t) { Value r = this->bytes(std::move(t)); ((ObjBytes*)r.o)->mut = mut; return r; };
-        if (op == B_MOD) return bytes(percentFormat(*this, d, b));
+        if (op == B_MOD) return bytes(percentFormat(*this, d, b, true));
         if (op == B_ADD && b.isObj() && b.o->type == OT::Bytes) {
             auto& e = ((ObjBytes*)b.o)->data;
             if (d.size() + e.size() > limits.maxString) error("bytes object too large");

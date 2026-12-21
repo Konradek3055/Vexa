@@ -1,0 +1,351 @@
+import types, enum, functools as _ft, sys, collections as _col
+CO_OPTIMIZED, CO_NEWLOCALS, CO_VARARGS, CO_VARKEYWORDS, CO_NESTED, CO_GENERATOR, CO_COROUTINE, CO_ITERABLE_COROUTINE, CO_ASYNC_GENERATOR = 1, 2, 4, 8, 16, 32, 128, 256, 512
+def ismodule(o): return isinstance(o, types.ModuleType)
+def isclass(o): return isinstance(o, type)
+def isfunction(o): return isinstance(o, types.FunctionType)
+def ismethod(o): return isinstance(o, types.MethodType) and isinstance(getattr(o, "__func__", None), types.FunctionType)
+def isbuiltin(o): return isinstance(o, types.BuiltinFunctionType)
+def isroutine(o): return isbuiltin(o) or isfunction(o) or ismethod(o)
+def _flags(f):
+    while isinstance(f, _ft.partial): f = f.func
+    f = getattr(f, "__func__", f)
+    return f.__code__.co_flags if isfunction(f) else 0
+def isgeneratorfunction(o): return bool(_flags(o) & CO_GENERATOR)
+def iscoroutinefunction(o): return bool(_flags(o) & CO_COROUTINE) or getattr(o, "_is_coroutine_mark", False)
+def markcoroutinefunction(f):
+    f._is_coroutine_mark = True
+    return f
+def isasyncgenfunction(o): return bool(_flags(o) & CO_ASYNC_GENERATOR)
+def isgenerator(o): return isinstance(o, types.GeneratorType)
+def iscoroutine(o): return isinstance(o, types.CoroutineType)
+def isasyncgen(o): return isinstance(o, types.AsyncGeneratorType)
+def isawaitable(o): return iscoroutine(o) or hasattr(type(o), "__await__")
+def istraceback(o): return isinstance(o, types.TracebackType)
+def isframe(o): return isinstance(o, types.FrameType)
+def iscode(o): return hasattr(o, "co_code") or hasattr(o, "co_name")
+def isabstract(o): return isinstance(o, type) and bool(getattr(o, "__abstractmethods__", None))
+def isdatadescriptor(o): return not isclass(o) and not isfunction(o) and (hasattr(type(o), "__set__") or hasattr(type(o), "__delete__") or isinstance(o, property))
+def ismethoddescriptor(o): return not isclass(o) and not isfunction(o) and hasattr(type(o), "__get__") and not isdatadescriptor(o)
+def isgetsetdescriptor(o): return False
+def ismemberdescriptor(o): return False
+def getmembers(o, predicate=None):
+    out = []
+    for n in dir(o):
+        try: v = getattr(o, n)
+        except AttributeError: continue
+        if predicate is None or predicate(v): out.append((n, v))
+    return out
+def getmembers_static(o, predicate=None): return [(n, v) for n in dir(o) for v in (getattr_static(o, n, None),) if predicate is None or predicate(v)]
+_none = object()
+def getattr_static(o, name, default=_none):
+    if not isinstance(o, type) and name in getattr(o, "__dict__", ()): return o.__dict__[name]
+    for c in (o if isinstance(o, type) else type(o)).__mro__:
+        if name in c.__dict__: return c.__dict__[name]
+    if default is not _none: return default
+    raise AttributeError(name)
+Attribute = _col.namedtuple("Attribute", "name kind defining_class object")
+def classify_class_attrs(cls):
+    out = []
+    for n in dir(cls):
+        for c in cls.__mro__:
+            if n in c.__dict__:
+                v = c.__dict__[n]
+                out.append(Attribute(n, "static method" if isinstance(v, staticmethod) else "class method" if isinstance(v, classmethod) else "property" if isinstance(v, property) else "method" if isroutine(v) else "data", c, v))
+                break
+    return out
+def getmro(cls): return cls.__mro__
+def unwrap(f, *, stop=None):
+    seen = {id(f)}
+    while hasattr(f, "__wrapped__") and not (stop and stop(f)):
+        f = f.__wrapped__
+        if id(f) in seen: raise ValueError(f"wrapper loop when unwrapping {f!r}")
+        seen.add(id(f))
+    return f
+def cleandoc(doc):
+    lines = doc.expandtabs().split("\n")
+    n = min([len(l) - len(l.lstrip()) for l in lines[1:] if l.strip()], default=0)
+    lines = [lines[0].lstrip()] + [l[n:].rstrip() if False else l[n:] for l in lines[1:]]
+    while lines and not lines[-1].strip(): lines.pop()
+    while lines and not lines[0].strip(): lines.pop(0)
+    return "\n".join(lines)
+def getdoc(o):
+    d = getattr(o, "__doc__", None)
+    if d is None and isclass(o):
+        for c in o.__mro__[1:]:
+            if c is not object and (d := c.__dict__.get("__doc__")): break
+    if d is None and ismethod(o):
+        for c in type(o.__self__).__mro__:
+            f = c.__dict__.get(o.__name__)
+            if f is not None and (d := getattr(f, "__doc__", None)): break
+    return cleandoc(d) if isinstance(d, str) else None
+def getmodule(o, _filename=None): return o if ismodule(o) else sys.modules.get(getattr(o, "__module__", None))
+def getmodulename(path):
+    n = path.replace("\\", "/").split("/")[-1]
+    return n.rpartition(".")[0] or None
+def _code(o):
+    o = getattr(o, "__func__", o)
+    if hasattr(o, "__wrapped__"): o = unwrap(o)
+    c = getattr(o, "__code__", None)
+    if c is None: raise TypeError(f"module, class, method, function, traceback, frame, or code object was expected, got {type(o).__name__}")
+    return c
+def getfile(o):
+    if ismodule(o):
+        if getattr(o, "__file__", None): return o.__file__
+        raise TypeError(f"{o!r} is a built-in module")
+    if isclass(o):
+        m = sys.modules.get(o.__module__)
+        if getattr(m, "__file__", None): return m.__file__
+        raise TypeError(f"{o!r} is a built-in class" if o.__module__ == "builtins" else "source code not available")
+    if istraceback(o): o = o.tb_frame
+    if isframe(o): o = o.f_code
+    return (o if iscode(o) else _code(o)).co_filename
+getsourcefile = getfile
+def getabsfile(o, _filename=None):
+    import os
+    return os.path.normcase(os.path.abspath(getfile(o)))
+def _lines(file):
+    out, n = [], 1
+    try:
+        with open(file) as f: return f.read().splitlines(keepends=True)
+    except (OSError, NameError): pass
+    while (l := __source_line(file, n)) or n < 3:
+        out.append(l + "\n")
+        n += 1
+    return out
+def findsource(o):
+    lines = _lines(getfile(o))
+    if not any([l.strip() for l in lines]): raise OSError("could not get source code")
+    if ismodule(o): return lines, 0
+    if isclass(o):
+        import re
+        for i, l in enumerate(lines):
+            if re.match(rf"\s*class\s+{o.__name__}\b", l): return lines, i
+        raise OSError("could not find class definition")
+    if istraceback(o): return lines, o.tb_lineno - 1
+    n = (o if iscode(o) else _code(o)).co_firstlineno - 1
+    name = _code(o).co_name if not iscode(o) else o.co_name
+    import re
+    while n > 0 and not re.match(rf"\s*(async\s+)?def\s+{re.escape(name)}\b|.*\blambda\b", lines[n]): n -= 1
+    while n > 0 and lines[n - 1].lstrip().startswith("@"): n -= 1
+    return lines, n
+def getblock(lines):
+    ind = len(lines[0]) - len(lines[0].lstrip())
+    out, body, depth = [], False, 0
+    for l in lines:
+        s = l.strip()
+        if out and s and not s.startswith("#") and depth <= 0:
+            n = len(l) - len(l.lstrip())
+            if n < ind or n == ind and body and not s.startswith((")", "]", "}")): break
+        out.append(l)
+        if s and not s.startswith(("@", "#")):
+            depth += sum([s.count(c) for c in "([{"]) - sum([s.count(c) for c in ")]}"])
+            if depth <= 0: body = True
+    while out and not out[-1].strip() or out and out[-1].strip().startswith("#") and len(out[-1]) - len(out[-1].lstrip()) <= ind: out.pop()
+    return out
+def getsourcelines(o):
+    lines, n = findsource(o)
+    return (lines, 0) if ismodule(o) else (getblock(lines[n:]), n + 1)
+def getsource(o): return "".join(getsourcelines(o)[0])
+def getcomments(o): return None
+
+class _ParameterKind(enum.IntEnum):
+    POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_POSITIONAL, KEYWORD_ONLY, VAR_KEYWORD = 0, 1, 2, 3, 4
+    def __str__(self): return self.name
+    @property
+    def description(self): return {0: "positional-only", 1: "positional or keyword", 2: "variadic positional", 3: "keyword-only", 4: "variadic keyword"}[self.value]
+_PO, _PK, _VP, _KO, _VK = _ParameterKind
+class _empty: pass
+def formatannotation(a, base_module=None):
+    from _types import _type_name
+    if isinstance(a, type): return a.__qualname__ if a.__module__ in ("builtins", base_module) else a.__module__ + "." + a.__qualname__
+    return repr(a).replace("typing.", "") if getattr(a, "__module__", None) == "typing" else repr(a)
+class Parameter:
+    POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_POSITIONAL, KEYWORD_ONLY, VAR_KEYWORD, empty = _PO, _PK, _VP, _KO, _VK, _empty
+    def __init__(self, name, kind, *, default=_empty, annotation=_empty):
+        if not name.isidentifier() and not name.startswith("."): raise ValueError(f"{name!r} is not a valid parameter name")
+        self.name, self.kind, self.default, self.annotation = name, _ParameterKind(kind), default, annotation
+        if default is not _empty and kind in (_VP, _VK): raise ValueError(f"{self.kind.description} parameters cannot have default values")
+    def replace(self, **kw): return Parameter(kw.get("name", self.name), kw.get("kind", self.kind), default=kw.get("default", self.default), annotation=kw.get("annotation", self.annotation))
+    __replace__ = replace
+    def __str__(self):
+        s = self.name + (f": {formatannotation(self.annotation)}" if self.annotation is not _empty else "")
+        if self.default is not _empty: s += (" = " if self.annotation is not _empty else "=") + repr(self.default)
+        return {_VP: "*", _VK: "**"}.get(self.kind, "") + s
+    def __repr__(self): return f'<Parameter "{self}">'
+    def __eq__(self, o): return isinstance(o, Parameter) and (self.name, self.kind, self.default, self.annotation) == (o.name, o.kind, o.default, o.annotation)
+    def __hash__(self): return hash((self.name, self.kind))
+class BoundArguments:
+    def __init__(self, signature, arguments): self.signature, self.arguments = signature, arguments
+    @property
+    def args(self):
+        out = []
+        for n, p in self.signature.parameters.items():
+            if p.kind in (_KO, _VK) or n not in self.arguments: break
+            if p.kind == _VP: out += self.arguments[n]
+            else: out.append(self.arguments[n])
+        return tuple(out)
+    @property
+    def kwargs(self):
+        out, on = {}, False
+        for n, p in self.signature.parameters.items():
+            if p.kind in (_KO, _VK): on = True
+            elif n not in self.arguments: on = True
+            if not on or n not in self.arguments: continue
+            if p.kind == _VK: out.update(self.arguments[n])
+            else: out[n] = self.arguments[n]
+        return out
+    def apply_defaults(self):
+        out = {}
+        for n, p in self.signature.parameters.items():
+            if n in self.arguments: out[n] = self.arguments[n]
+            elif p.default is not _empty: out[n] = p.default
+            elif p.kind == _VP: out[n] = ()
+            elif p.kind == _VK: out[n] = {}
+        self.arguments = out
+    def __eq__(self, o): return isinstance(o, BoundArguments) and self.signature == o.signature and self.arguments == o.arguments
+    def __repr__(self): return f"<BoundArguments ({', '.join([f'{k}={v!r}' for k, v in self.arguments.items()])})>"
+class Signature:
+    empty = _empty
+    def __init__(self, parameters=None, *, return_annotation=_empty, __validate_parameters__=True):
+        last, seen, ds = -1, {}, False
+        for p in parameters or ():
+            if p.kind < last: raise ValueError(f"wrong parameter order: {_ParameterKind(last).description} parameter before {p.kind.description} parameter")
+            if p.name in seen: raise ValueError(f"duplicate parameter name: {p.name!r}")
+            if p.kind in (_PO, _PK):
+                if p.default is not _empty: ds = True
+                elif ds: raise ValueError("non-default argument follows default argument")
+            last = p.kind
+            seen[p.name] = p
+        self.parameters, self.return_annotation = types.MappingProxyType(seen), return_annotation
+    @classmethod
+    def from_callable(cls, f, *, follow_wrapped=True, **kw): return signature(f, follow_wrapped=follow_wrapped)
+    def replace(self, *, parameters=None, return_annotation=None): return type(self)(list(self.parameters.values()) if parameters is None else parameters, return_annotation=self.return_annotation if return_annotation is None else return_annotation)
+    __replace__ = replace
+    def _bind(self, args, kw, partial):
+        out, args, kw = {}, list(args), dict(kw)
+        ps = list(self.parameters.values())
+        for p in ps:
+            if p.kind == _VP:
+                if args: out[p.name] = tuple(args)
+                args = []
+            elif p.kind in (_PO, _PK):
+                if args:
+                    if p.kind == _PK and p.name in kw: raise TypeError(f"multiple values for argument {p.name!r}")
+                    out[p.name] = args.pop(0)
+                elif p.kind == _PK and p.name in kw: out[p.name] = kw.pop(p.name)
+                elif p.kind == _PO and p.name in kw and p.default is _empty and not any([q.kind == _VK for q in ps]): raise TypeError(f"{p.name!r} parameter is positional only, but was passed as a keyword")
+                elif p.default is _empty and not partial: raise TypeError(f"missing a required argument: {p.name!r}")
+            elif p.kind == _KO:
+                if p.name in kw: out[p.name] = kw.pop(p.name)
+                elif p.default is _empty and not partial: raise TypeError(f"missing a required argument: {p.name!r}")
+            elif kw: out[p.name], kw = kw, {}
+        if args: raise TypeError("too many positional arguments")
+        if kw: raise TypeError(f"got an unexpected keyword argument {next(iter(kw))!r}")
+        return BoundArguments(self, out)
+    def bind(self, /, *args, **kw): return self._bind(args, kw, False)
+    def bind_partial(self, /, *args, **kw): return self._bind(args, kw, True)
+    def __eq__(self, o): return isinstance(o, Signature) and list(self.parameters.values()) == list(o.parameters.values()) and self.return_annotation == o.return_annotation
+    def __hash__(self): return hash(tuple(self.parameters))
+    def __str__(self):
+        out, po, star = [], False, True
+        for p in self.parameters.values():
+            if p.kind == _PO: po = True
+            elif po:
+                out.append("/")
+                po = False
+            if p.kind == _VP: star = False
+            elif p.kind == _KO and star:
+                out.append("*")
+                star = False
+            out.append(str(p))
+        if po: out.append("/")
+        return "(" + ", ".join(out) + ")" + (f" -> {formatannotation(self.return_annotation)}" if self.return_annotation is not _empty else "")
+    def format(self, *, max_width=None): return str(self)
+    def __repr__(self): return f"<Signature {self}>"
+def _of_function(f):
+    c, ann, defs = f.__code__, f.__annotations__, f.__defaults__ or ()
+    names, n, k, po = c.co_varnames, c.co_argcount, c.co_kwonlyargcount, c.co_posonlyargcount
+    kd, out = f.__kwdefaults__ or {}, []
+    for i in range(n): out.append(Parameter(names[i], _PO if i < po else _PK, default=defs[i - n + len(defs)] if i >= n - len(defs) else _empty, annotation=ann.get(names[i], _empty)))
+    at = n + k
+    if c.co_flags & 4:
+        out.append(Parameter(names[at], _VP, annotation=ann.get(names[at], _empty)))
+        at += 1
+    for x in names[n:n + k]: out.append(Parameter(x, _KO, default=kd.get(x, _empty), annotation=ann.get(x, _empty)))
+    if c.co_flags & 8: out.append(Parameter(names[at], _VK, annotation=ann.get(names[at], _empty)))
+    return Signature(out, return_annotation=ann.get("return", _empty))
+def _drop_first(s):
+    ps = list(s.parameters.values())
+    if ps and ps[0].kind in (_PO, _PK): ps = ps[1:]
+    elif not ps: raise ValueError("invalid method signature")
+    return s.replace(parameters=ps)
+def signature(f, *, follow_wrapped=True, globals=None, locals=None, eval_str=False):
+    if not callable(f): raise TypeError(f"{f!r} is not a callable object")
+    if isinstance(f, types.MethodType) and hasattr(f, "__func__"): return _drop_first(signature(f.__func__))
+    if follow_wrapped: f = unwrap(f, stop=lambda x: hasattr(x, "__signature__"))
+    s = getattr(f, "__signature__", None)
+    if isinstance(s, Signature): return s
+    if isinstance(f, types.FunctionType): return _of_function(f)
+    if isinstance(f, _ft.partial):
+        s = signature(f.func)
+        b = s.bind_partial(*f.args, **f.keywords)
+        out, kwonly = [], False
+        for n, p in s.parameters.items():
+            if n in f.keywords:
+                out.append(p.replace(kind=_KO if p.kind == _PK else p.kind, default=f.keywords[n]))
+                kwonly = True
+            elif n in b.arguments and p.kind != _VP and p.kind != _VK: continue
+            elif kwonly and p.kind == _PK: out.append(p.replace(kind=_KO))
+            elif kwonly and p.kind == _VP: continue
+            else: out.append(p)
+        return s.replace(parameters=out)
+    if isinstance(f, type):
+        for c in f.__mro__:
+            if c is object: break
+            for n in ("__init__", "__new__"):
+                g = c.__dict__.get(n)
+                if g is not None:
+                    g = getattr(g, "__func__", g)
+                    if isinstance(g, types.FunctionType): return _drop_first(_of_function(g)).replace(return_annotation=_empty)
+        if f.__mro__[-2:-1] == (f,) or all([isinstance(c, type) for c in f.__mro__]) and f.__module__ != "builtins": return Signature()
+        raise ValueError(f"no signature found for builtin type {f!r}")
+    call = getattr(type(f), "__call__", None)
+    if isinstance(call, types.FunctionType): return _drop_first(_of_function(call))
+    raise ValueError(f"no signature found for builtin {f!r}")
+FullArgSpec = _col.namedtuple("FullArgSpec", "args varargs varkw defaults kwonlyargs kwonlydefaults annotations")
+def getfullargspec(f):
+    f = getattr(f, "__func__", f)
+    s = _of_function(f) if isinstance(f, types.FunctionType) else signature(f)
+    ps = list(s.parameters.values())
+    one = lambda k: next((p.name for p in ps if p.kind == k), None)
+    return FullArgSpec([p.name for p in ps if p.kind in (_PO, _PK)], one(_VP), one(_VK), tuple([p.default for p in ps if p.kind in (_PO, _PK) and p.default is not _empty]) or None, [p.name for p in ps if p.kind == _KO], {p.name: p.default for p in ps if p.kind == _KO and p.default is not _empty} or None, getattr(f, "__annotations__", {}))
+def getcallargs(f, /, *a, **kw):
+    b = (signature(f) if not ismethod(f) else _of_function(f.__func__)).bind(*((f.__self__,) if ismethod(f) else ()), *a, **kw)
+    b.apply_defaults()
+    return b.arguments
+def get_annotations(o, *, globals=None, locals=None, eval_str=False):
+    a = dict((o.__dict__ if isinstance(o, type) else {"__annotations__": getattr(o, "__annotations__", None)}).get("__annotations__") or {})
+    if eval_str: a = {k: eval(v, globals or getattr(o, "__globals__", None) or vars(sys.modules[o.__module__]), locals) if isinstance(v, str) else v for k, v in a.items()}
+    return a
+FrameInfo = _col.namedtuple("FrameInfo", "frame filename lineno function code_context index")
+Traceback = _col.namedtuple("Traceback", "filename lineno function code_context index")
+def currentframe(): return sys._getframe(1)
+def getouterframes(f, context=1):
+    out = []
+    while f:
+        out.append(FrameInfo(f, f.f_code.co_filename, f.f_lineno, f.f_code.co_name, [__source_line(f.f_code.co_filename, f.f_lineno) + "\n"] if context else None, 0 if context else None))
+        f = f.f_back
+    return out
+def stack(context=1): return getouterframes(sys._getframe(1), context)
+def getframeinfo(f, context=1): return Traceback(f.f_code.co_filename, f.f_lineno, f.f_code.co_name, [__source_line(f.f_code.co_filename, f.f_lineno) + "\n"], 0)
+def getinnerframes(tb, context=1):
+    out = []
+    while tb:
+        out.append(FrameInfo(tb.tb_frame, tb.tb_frame.f_code.co_filename, tb.tb_lineno, tb.tb_frame.f_code.co_name, [__source_line(tb.tb_frame.f_code.co_filename, tb.tb_lineno) + "\n"], 0))
+        tb = tb.tb_next
+    return out
+def trace(context=1): return getinnerframes(sys.exc_info()[2], context)
+GEN_CREATED, GEN_RUNNING, GEN_SUSPENDED, GEN_CLOSED = CORO_CREATED, CORO_RUNNING, CORO_SUSPENDED, CORO_CLOSED = "GEN_CREATED", "GEN_RUNNING", "GEN_SUSPENDED", "GEN_CLOSED"
+def getgeneratorstate(g): return GEN_RUNNING if g.gi_running else GEN_CLOSED if g.gi_frame is None else GEN_SUSPENDED if __gen_started(g) else GEN_CREATED
+def getcoroutinestate(g): return "CORO" + (GEN_RUNNING if g.cr_running else GEN_CLOSED if g.cr_frame is None else GEN_SUSPENDED if __gen_started(g) else GEN_CREATED)[3:]
+class BufferFlags(enum.IntFlag): SIMPLE = 0

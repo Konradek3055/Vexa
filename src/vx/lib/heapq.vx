@@ -1,0 +1,81 @@
+def _up(heap, pos, stop=0):
+    item = heap[pos]
+    while pos > stop:
+        parent = (pos - 1) >> 1
+        p = heap[parent]
+        if not item < p:
+            break
+        heap[pos] = p
+        pos = parent
+    heap[pos] = item
+
+def _down(heap, pos):
+    end = len(heap)
+    start = pos
+    item = heap[pos]
+    child = 2 * pos + 1
+    while child < end:                  # move the smaller child up until a leaf, then let the item rise
+        right = child + 1
+        if right < end and not heap[child] < heap[right]:
+            child = right
+        heap[pos] = heap[child]
+        pos = child
+        child = 2 * pos + 1
+    heap[pos] = item
+    _up(heap, pos, start)
+
+def heappush(heap, item):
+    heap.append(item)
+    _up(heap, len(heap) - 1)
+
+def heappop(heap):
+    last = heap.pop()
+    if not heap:
+        return last
+    top = heap[0]
+    heap[0] = last
+    _down(heap, 0)
+    return top
+
+def heapreplace(heap, item):
+    top = heap[0]
+    heap[0] = item
+    _down(heap, 0)
+    return top
+
+def heappushpop(heap, item):
+    if heap and heap[0] < item:
+        item, heap[0] = heap[0], item
+        _down(heap, 0)
+    return item
+
+def heapify(x):
+    for i in range(len(x) // 2 - 1, -1, -1):
+        _down(x, i)
+
+def nsmallest(n, iterable, key=None):
+    return sorted(iterable, key=key)[:max(0, n)]
+
+def nlargest(n, iterable, key=None):
+    return sorted(iterable, key=key, reverse=True)[:max(0, n)]
+
+def merge(*iterables, key=None, reverse=False):
+    heads = []
+    for it in iterables:
+        it = iter(it)
+        for x in it:
+            heads.append([x if key is None else key(x), x, it])
+            break
+    while heads:
+        best = 0
+        for i in range(1, len(heads)):
+            if (heads[best][0] < heads[i][0]) if reverse else (heads[i][0] < heads[best][0]):
+                best = i
+        h = heads[best]
+        yield h[1]
+        for x in h[2]:
+            h[0] = x if key is None else key(x)
+            h[1] = x
+            break
+        else:
+            heads.pop(best)

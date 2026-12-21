@@ -1,0 +1,44 @@
+class ABCMeta(type):
+    def __init__(cls, name, bases, ns, **kw):
+        cls._abc_registry = []
+        update_abstractmethods(cls)
+    def __call__(cls, *args, **kw):
+        if cls.__abstractmethods__:
+            names = sorted(cls.__abstractmethods__)
+            raise TypeError(f"Can't instantiate abstract class {cls.__name__} without an implementation for abstract method" + ("s " if len(names) > 1 else " ") + ", ".join([f"'{n}'" for n in names]))
+        return super().__call__(*args, **kw)
+    def register(cls, sub):
+        if not isinstance(sub, type): raise TypeError("Can only register classes")
+        cls._abc_registry.append(sub)
+        return sub
+    def __instancecheck__(cls, obj): return cls.__subclasscheck__(type(obj))
+    def __subclasscheck__(cls, c):
+        if cls in getattr(c, "__mro__", ()): return True
+        hook = getattr(cls, "__subclasshook__", None)
+        if hook is not None:
+            r = hook(c)
+            if r is not NotImplemented: return bool(r)
+        for r in cls.__dict__.get("_abc_registry", ()):
+            if c is r or issubclass(c, r): return True
+        return False
+
+def _is_abstract(v):
+    if getattr(v, "__isabstractmethod__", False): return True
+    if isinstance(v, property): return any(getattr(f, "__isabstractmethod__", False) for f in (v.fget, v.fset, v.fdel))
+    return getattr(getattr(v, "__func__", None), "__isabstractmethod__", False)
+def update_abstractmethods(cls):
+    names = {k for k, v in cls.__dict__.items() if _is_abstract(v)}
+    for b in cls.__mro__[1:]:
+        for k in getattr(b, "__abstractmethods__", ()):
+            for c in cls.__mro__:
+                if k in c.__dict__:
+                    if _is_abstract(c.__dict__[k]): names.add(k)
+                    break
+    cls.__abstractmethods__ = frozenset(names)
+    return cls
+def get_cache_token(): return 0
+class ABC(metaclass=ABCMeta): pass
+def abstractmethod(f):
+    if isinstance(f, (property, staticmethod, classmethod)): return f
+    f.__isabstractmethod__ = True
+    return f

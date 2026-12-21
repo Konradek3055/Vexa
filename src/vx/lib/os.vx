@@ -1,0 +1,202 @@
+# profile: standard
+# Operating system: files and folders, environment, the process. `args`, `env`, `cwd`, `platform` and `arch` are VX additions.
+import _os, sys
+import os.path as path
+from os.path import sep, altsep, curdir, pardir, pathsep, extsep, defpath, devnull, fspath
+
+name = _os.name
+linesep = "\r\n" if name == "nt" else "\n"
+args = sys.argv[1:]
+platform = {"win32": "windows", "darwin": "macos"}.get(sys.platform, sys.platform)
+arch = _os.arch
+error = OSError
+F_OK, R_OK, W_OK, X_OK = 0, 4, 2, 1
+SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
+O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_EXCL, O_TRUNC, O_APPEND = 0, 1, 2, 64, 128, 512, 1024
+
+class _Environ(dict):
+    """The environment as a dict; changes reach programs started from here."""
+    def __setitem__(self, k, v):
+        if not isinstance(k, str) or not isinstance(v, str):
+            raise TypeError(f"str expected, not {type(v if isinstance(k, str) else k).__name__}")
+        _os.setenv(k, v)
+        dict.__setitem__(self, k, v)
+    def __delitem__(self, k):
+        dict.__delitem__(self, k)
+        _os.setenv(k, None)
+    def pop(self, k, *d):
+        if k in self:
+            _os.setenv(k, None)
+        return dict.pop(self, k, *d)
+    def setdefault(self, k, v):
+        if k not in self:
+            self[k] = v
+        return self[k]
+    def update(self, *a, **kw):
+        for k, v in dict(*a, **kw).items():
+            self[k] = v
+    def clear(self):
+        for k in list(self):
+            del self[k]
+    def copy(self): return dict(self)
+environ = _Environ(_os.environ())
+environb = {}
+def getenv(key, default=None): return environ.get(key, default)
+env = getenv
+def putenv(k, v): environ[k] = v
+def unsetenv(k): environ.pop(k, None)
+def fsencode(p): return fspath(p).encode() if isinstance(fspath(p), str) else fspath(p)
+def fsdecode(p): return fspath(p).decode() if isinstance(fspath(p), bytes) else fspath(p)
+
+class PathLike:
+    @classmethod
+    def __class_getitem__(cls, item): return cls
+
+class stat_result(tuple):
+    st_mode = property(lambda s: s[0])
+    st_ino = property(lambda s: s[1])
+    st_dev = property(lambda s: s[2])
+    st_nlink = property(lambda s: s[3])
+    st_uid = property(lambda s: s[4])
+    st_gid = property(lambda s: s[5])
+    st_size = property(lambda s: s[6])
+    st_atime = property(lambda s: s._t[0])
+    st_mtime = property(lambda s: s._t[1])
+    st_ctime = property(lambda s: s._t[2])
+    st_atime_ns = property(lambda s: int(s._t[0] * 1000000000))
+    st_mtime_ns = property(lambda s: int(s._t[1] * 1000000000))
+    st_ctime_ns = property(lambda s: int(s._t[2] * 1000000000))
+    def __repr__(self): return f"os.stat_result(st_mode={self[0]}, st_ino={self[1]}, st_dev={self[2]}, st_nlink={self[3]}, st_uid={self[4]}, st_gid={self[5]}, st_size={self[6]}, st_atime={self[7]}, st_mtime={self[8]}, st_ctime={self[9]})"
+def stat(p, *, dir_fd=None, follow_symlinks=True):
+    mode, size, mt, at, ct, ino, links, uid, gid, dev = _os.stat(p, follow_symlinks)
+    r = stat_result((mode, ino, dev, links, uid, gid, size, int(at), int(mt), int(ct)))
+    r._t = (at, mt, ct)
+    return r
+def lstat(p): return stat(p, follow_symlinks=False)
+
+class DirEntry:
+    def __init__(self, folder, name, d, f, l):
+        self.name, self.path = name, path.join(folder, name)
+        self._d, self._f, self._l = d, f, l
+    def is_dir(self, *, follow_symlinks=True): return self._d and (follow_symlinks or not self._l)
+    def is_file(self, *, follow_symlinks=True): return self._f and (follow_symlinks or not self._l)
+    def is_symlink(self): return self._l
+    def is_junction(self): return False
+    def stat(self, *, follow_symlinks=True): return stat(self.path, follow_symlinks=follow_symlinks)
+    def inode(self): return stat(self.path, follow_symlinks=False).st_ino
+    def __fspath__(self): return self.path
+    def __repr__(self): return f"<DirEntry {self.name!r}>"
+class _Scan:
+    def __init__(self, items): self._it = iter(items)
+    def __iter__(self): return self
+    def __next__(self): return next(self._it)
+    def close(self): self._it = iter(())
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+def scandir(p="."):
+    p = fspath(p)
+    return _Scan([DirEntry(p, *e) for e in _os.scandir(p)])
+def listdir(p="."): return [e[0] for e in _os.scandir(p)]
+def walk(top, topdown=True, onerror=None, followlinks=False):
+    top = fspath(top)
+    try:
+        entries = _os.scandir(top)
+    except OSError as e:
+        if onerror is not None:
+            onerror(e)
+        return
+    dirs, files = [], []
+    links = set()
+    for n, d, f, l in entries:
+        (dirs if d else files).append(n)
+        if l:
+            links.add(n)
+    if topdown:
+        yield top, dirs, files
+    for d in list(dirs):
+        if followlinks or d not in links:
+            yield from walk(path.join(top, d), topdown, onerror, followlinks)
+    if not topdown:
+        yield top, dirs, files
+
+def mkdir(p, mode=0o777, *, dir_fd=None): _os.mkdir(p)
+def makedirs(p, mode=0o777, exist_ok=False):
+    p = fspath(p)
+    head, tail = path.split(p)
+    if not tail:
+        head, tail = path.split(head)
+    if head and tail and not path.exists(head):
+        makedirs(head, exist_ok=True)
+        if tail == curdir:
+            return
+    try:
+        _os.mkdir(p)
+    except OSError:
+        if not exist_ok or not path.isdir(p):
+            raise
+def rmdir(p, *, dir_fd=None): _os.rmdir(p)
+def removedirs(p):
+    rmdir(p)
+    head = path.dirname(p)
+    while head:
+        try:
+            rmdir(head)
+        except OSError:
+            break
+        head = path.dirname(head)
+def remove(p, *, dir_fd=None):
+    import fs
+    fs.remove(p)
+unlink = remove
+def rename(a, b):
+    import fs
+    fs.rename(a, b)
+replace = rename
+def renames(a, b):
+    if path.dirname(b):
+        makedirs(path.dirname(b), exist_ok=True)
+    rename(a, b)
+def symlink(src, dst, target_is_directory=False): _os.symlink(src, dst, target_is_directory)
+def readlink(p): return _os.readlink(p)
+def access(p, mode): return _os.access(p, mode)
+def chmod(p, mode, **kw): _os.chmod(p, mode)
+def utime(p, times=None, *, ns=None): _os.utime(p, None if times is None and ns is None else times[1] if ns is None else ns[1] / 1000000000)
+def truncate(p, length):
+    with open(p, "r+b") as f:
+        f.truncate(length)
+def getcwd(): return _os.getcwd()
+cwd = getcwd
+def getcwdb(): return _os.getcwd().encode()
+def chdir(p): _os.chdir(p)
+def getpid(): return _os.getpid()
+def cpu_count(): return _os.cpu_count()
+process_cpu_count = cpu_count
+def strerror(n): return _os.strerror(n)
+def isatty(fd): return _os.isatty(fd)
+def urandom(n): return __urandom(n)
+def getlogin(): return environ.get("USER") or environ.get("USERNAME") or environ.get("LOGNAME") or "user"
+class terminal_size(tuple):
+    columns, lines = property(lambda s: s[0]), property(lambda s: s[1])
+    def __new__(cls, size): return tuple.__new__(cls, size)
+def get_terminal_size(fd=1): return terminal_size((int(environ.get("COLUMNS") or 80), int(environ.get("LINES") or 24)))
+def system(cmd):
+    import subprocess
+    return subprocess.call(cmd, shell=True)
+def popen(cmd, mode="r"):
+    import subprocess
+    p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, text=True)
+    return p.stdout
+def kill(pid, sig):
+    import _process
+    _process.kill(pid, int(sig))
+def _exit(code): raise SystemExit(code)
+def abort(): raise SystemExit(134)
+def uname():
+    from platform import uname as u
+    return u()
+if name != "nt":
+    def getuid(): return _os.stat("/proc/self" if path.exists("/proc/self") else ".")[7]
+    geteuid = getuid
+supports_follow_symlinks = {stat}
+supports_dir_fd = set()
+supports_fd = set()

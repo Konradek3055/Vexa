@@ -1,0 +1,86 @@
+import re as _re
+def quote(s):
+    if not s: return "''"
+    return s if s.isascii() and _re.fullmatch(r"[\w@%+=:,./-]+", s) else "'" + s.replace("'", "'\"'\"'") + "'"
+def join(parts): return " ".join([quote(p) for p in parts])
+class shlex:
+    def __init__(self, instream=None, infile=None, posix=False, punctuation_chars=False):
+        if instream is None:
+            import sys
+            instream = sys.stdin
+        self._s = instream if isinstance(instream, str) else instream.read()
+        self.infile, self.posix, self._p, self.lineno, self.debug, self.token = infile, posix, 0, 1, 0, ""
+        self.eof = None if posix else ""
+        self.commenters, self.whitespace, self.whitespace_split, self.quotes, self.escape, self.escapedquotes = "#", " \t\r\n", False, "'\"", "\\", '"'
+        self.wordchars = "abcdfeghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" + ("ßàáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ" if posix else "")
+        self.punctuation_chars = "();<>|&" if punctuation_chars is True else punctuation_chars or ""
+        if self.punctuation_chars: self.wordchars = "".join([c for c in self.wordchars + "~-./*?=" if c not in self.punctuation_chars])
+        self._back = []
+    def push_token(self, t): self._back.insert(0, t)
+    def get_token(self): return self._back.pop(0) if self._back else self.read_token()
+    def read_token(self):
+        s, word, quoted = self._s, "", False
+        while self._p < len(s):
+            c = s[self._p]
+            self._p += 1
+            if c == "\n": self.lineno += 1
+            if c in self.whitespace:
+                if word or quoted: break
+            elif c in self.commenters:
+                k = s.find("\n", self._p)
+                self._p = len(s) if k < 0 else k + 1
+                self.lineno += k >= 0
+                if self.posix and (word or quoted) or word: break
+            elif self.posix and c in self.escape:
+                if self._p >= len(s): raise ValueError("No escaped character")
+                word += s[self._p]
+                self._p += 1
+            elif c in self.quotes:
+                if not self.posix and word and not self.whitespace_split:
+                    self._p -= 1
+                    break
+                quoted = True
+                if not self.posix: word += c
+                while True:
+                    if self._p >= len(s): raise ValueError("No closing quotation")
+                    d = s[self._p]
+                    self._p += 1
+                    if d == "\n": self.lineno += 1
+                    if d == c:
+                        if not self.posix: word += d
+                        break
+                    if self.posix and d in self.escape and c in self.escapedquotes:
+                        if self._p >= len(s): raise ValueError("No escaped character")
+                        e = s[self._p]
+                        self._p += 1
+                        word += e if e in (c, d) else d + e
+                    else: word += d
+                if not self.posix and not self.whitespace_split: break
+            elif c in self.punctuation_chars:
+                if word or quoted:
+                    self._p -= 1
+                    break
+                word = c
+                while self._p < len(s) and s[self._p] in self.punctuation_chars:
+                    word += s[self._p]
+                    self._p += 1
+                break
+            elif c in self.wordchars or self.whitespace_split: word += c
+            else:
+                if word or quoted: self._p -= 1
+                else: word = c
+                break
+        else:
+            if not word and not quoted: return self.eof
+        return self.eof if not word and not quoted else word
+    def __iter__(self): return self
+    def __next__(self):
+        t = self.get_token()
+        if t == self.eof and (t is None or not t): raise StopIteration
+        return t
+def split(s, comments=False, posix=True):
+    if s is None: raise ValueError("s argument must not be None")
+    l = shlex(s, posix=posix)
+    l.whitespace_split = True
+    if not comments: l.commenters = ""
+    return list(l)

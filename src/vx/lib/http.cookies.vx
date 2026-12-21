@@ -1,0 +1,54 @@
+import re
+class CookieError(Exception): pass
+class Morsel(dict):
+    _names = {"expires": "expires", "path": "Path", "comment": "Comment", "domain": "Domain", "max-age": "Max-Age", "secure": "Secure", "httponly": "HttpOnly", "version": "Version", "samesite": "SameSite", "partitioned": "Partitioned"}
+    def __init__(self):
+        super().__init__({k: "" for k in self._names})
+        self.key = self.value = self.coded_value = None
+    def __setitem__(self, k, v):
+        if k.lower() not in self._names: raise CookieError(f"Invalid attribute {k!r}")
+        super().__setitem__(k.lower(), v)
+    def set(self, key, val, coded): self.key, self.value, self.coded_value = key, val, coded
+    def OutputString(self, attrs=None):
+        out = [f"{self.key}={self.coded_value}"]
+        for k, v in sorted(self.items()):
+            if v == "": continue
+            if k in ("secure", "httponly", "partitioned"): out += [self._names[k]] if v else []
+            else: out.append(f"{self._names[k]}={v}")
+        return "; ".join(out)
+    def output(self, attrs=None, header="Set-Cookie:"): return f"{header} {self.OutputString(attrs)}"
+    __str__ = output
+    def __repr__(self): return f"<Morsel: {self.OutputString()}>"
+def _quote(s): return s if s == "" or re.fullmatch(r"[\w!#$%&'*+.^`|~:-]*", s) else '"' + "".join(["\\" + c if c in '"\\' else c if 32 <= ord(c) < 127 and c not in ",;" else "\\%03o" % ord(c) for c in s]) + '"'
+def _unquote(s): return re.sub(r"\\(?:([0-3][0-7][0-7])|(.))", lambda m: chr(int(m.group(1), 8)) if m.group(1) else m.group(2), s[1:-1]) if len(s) > 1 and s[0] == s[-1] == '"' else s
+class BaseCookie(dict):
+    def __init__(self, data=None):
+        super().__init__()
+        if data: self.load(data)
+    def value_decode(self, v): return v, v
+    def value_encode(self, v): return str(v), str(v)
+    def __setitem__(self, k, v):
+        if isinstance(v, Morsel): return super().__setitem__(k, v)
+        if not re.fullmatch(r"[\w!#$%&'*+.^`|~:-]+", k): raise CookieError(f"Illegal key {k!r}")
+        m = self.get(k) or Morsel()
+        m.set(k, *self.value_encode(v))
+        super().__setitem__(k, m)
+    def load(self, raw):
+        if not isinstance(raw, str):
+            for k, v in raw.items(): self[k] = v
+            return
+        cur = None
+        for m in re.finditer(r'\s*([\w!#$%&\'*+.^`|~:-]+)\s*(?:=\s*("(?:[^\\"]|\\.)*"|[^;]*))?\s*(?:;|$)', raw):
+            k, v = m.group(1), m.group(2)
+            if k.lower() in Morsel._names and cur is not None: cur[k] = True if v is None else _unquote(v.strip())
+            elif v is not None:
+                cur = Morsel()
+                val, coded = self.value_decode(v.strip())
+                cur.set(k, val, coded)
+                super().__setitem__(k, cur)
+    def output(self, attrs=None, header="Set-Cookie:", sep="\r\n"): return sep.join([m.output(attrs, header) for _, m in sorted(self.items())])
+    __str__ = output
+    def __repr__(self): return f"<{type(self).__name__}: {' '.join([f'{k}={m.value!r}' for k, m in sorted(self.items())])}>"
+class SimpleCookie(BaseCookie):
+    def value_decode(self, v): return _unquote(v), v
+    def value_encode(self, v): return str(v), _quote(str(v))

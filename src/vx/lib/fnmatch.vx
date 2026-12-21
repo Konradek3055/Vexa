@@ -1,0 +1,44 @@
+import re
+_cache = {}
+def translate(pat):
+    out, i = "", 0
+    while i < len(pat):
+        c = pat[i]
+        i += 1
+        if c == "*":
+            if not out.endswith(".*"):
+                out += ".*"
+        elif c == "?":
+            out += "."
+        elif c == "[":
+            j = i + (pat[i:i + 1] == "!")
+            j += pat[j:j + 1] == "]"
+            while j < len(pat) and pat[j] != "]":
+                j += 1
+            if j >= len(pat):
+                out += "\\["
+            else:
+                body = pat[i:j].replace("\\", "\\\\").replace("[", "\\[")
+                i = j + 1
+                out += "[" + ("^" + body[1:] if body[0] == "!" else "\\" + body if body[0] == "^" else body) + "]"
+        else:
+            out += re.escape(c)
+    return "(?s:" + out + ")\\Z"
+def _rx(pat):
+    r = _cache.get(pat)
+    if r is None:
+        if len(_cache) > 500:
+            _cache.clear()
+        r = _cache[pat] = re.compile(translate(pat))
+    return r
+def fnmatchcase(name, pat): return _rx(pat).match(name) is not None
+def fnmatch(name, pat):
+    from os.path import normcase
+    return fnmatchcase(normcase(name), normcase(pat))
+def filter(names, pat):
+    from os.path import normcase
+    r = _rx(normcase(pat))
+    return [n for n in names if r.match(normcase(n))]
+def filterfalse(names, pat):
+    keep = set(filter(names, pat))
+    return [n for n in names if n not in keep]

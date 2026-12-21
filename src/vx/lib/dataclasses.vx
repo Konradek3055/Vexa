@@ -1,0 +1,237 @@
+# Classes that mostly hold data. The methods are generated as source and compiled once, so they run as fast as hand-written ones.
+class _Missing:
+    def __repr__(self): return "<dataclasses._MISSING_TYPE object>"
+MISSING = _Missing()
+class _KwOnly:
+    def __repr__(self): return "<dataclasses._KW_ONLY_TYPE object>"
+KW_ONLY = _KwOnly()
+KW_ONLY.__name__ = "KW_ONLY"
+class InitVar:
+    def __init__(self, type): self.type = type
+    def __class_getitem__(cls, item): return InitVar(item)
+    def __repr__(self): return f"dataclasses.InitVar[{getattr(self.type, '__name__', None) or repr(self.type)}]"
+class FrozenInstanceError(AttributeError): pass
+class _Factory:
+    def __repr__(self): return "<factory>"
+_FACTORY = _Factory()
+
+class Field:
+    def __init__(self, default, default_factory, init, repr, hash, compare, metadata, kw_only, doc=None):
+        self.name = self.type = None
+        self.default, self.default_factory, self.init, self.repr, self.hash, self.compare, self.metadata, self.kw_only, self.doc = default, default_factory, init, repr, hash, compare, metadata, kw_only, doc
+        self._initvar, self._field_type = False, "_FIELD"
+    def __repr__(self): return f"Field(name={self.name!r},type={self.type!r},default={self.default!r},default_factory={self.default_factory!r},init={self.init!r},repr={self.repr!r},hash={self.hash!r},compare={self.compare!r},metadata=mappingproxy({self.metadata!r}),kw_only={self.kw_only!r},_field_type={self._field_type})"
+class _Params:
+    def __init__(self, **kw): self.__dict__.update(kw)
+    def __repr__(self): return "_DataclassParams(" + ",".join([f"{k}={v!r}" for k, v in self.__dict__.items()]) + ")"
+
+def field(*, default=MISSING, default_factory=MISSING, init=True, repr=True, hash=None, compare=True, metadata=None, kw_only=MISSING, doc=None):
+    if default is not MISSING and default_factory is not MISSING:
+        raise ValueError("cannot specify both default and default_factory")
+    return Field(default, default_factory, init, repr, hash, compare, metadata or {}, kw_only, doc)
+
+def _kind(t):
+    """Name of a type: ClassVar, InitVar and KW_ONLY are special."""
+    if isinstance(t, str): return t.strip("'\" ").split("[")[0].split(".")[-1]
+    if isinstance(t, InitVar): return "InitVar"
+    form = getattr(t, "_form", None) or t
+    return getattr(form, "_name", None) or getattr(form, "__name__", "") or ""
+def _collect(cls, kw_only):
+    out = {}
+    for base in reversed(cls.__mro__[1:]):
+        for f in base.__dict__.get("__dataclass_fields__", {}).values(): out[f.name] = f
+    ns, kw = cls.__dict__, kw_only
+    ann = ns.get("__annotations__", {})
+    for name, t in ann.items():
+        kind = _kind(t)
+        if kind == "ClassVar": continue
+        if kind == "KW_ONLY":
+            kw = True
+            continue
+        default = ns.get(name, MISSING)
+        if isinstance(default, Field):
+            f = default
+            if f.default is MISSING: delattr(cls, name)
+            else: setattr(cls, name, f.default)
+        else:
+            if isinstance(default, (list, dict, set)): raise ValueError(f"mutable default {type(default)} for field {name} is not allowed: use default_factory")
+            f = field(default=default)
+        f.name, f.type, f._initvar = name, t, kind == "InitVar"
+        if f._initvar: f._field_type = "_FIELD_INITVAR"
+        if f.kw_only is MISSING: f.kw_only = kw
+        out[name] = f
+    for name, v in ns.items():
+        if isinstance(v, Field) and name not in ann: raise TypeError(f"{name!r} is a field but has no type annotation")
+    return out
+
+def _compile(cls, name, params, body, env, returns=None):
+    """A method made from source; `env` holds the objects it refers to."""
+    src = f"def __make({', '.join(env)}):\n def {name}({params}):\n" + "".join(["  " + l + "\n" for l in body or ["pass"]]) + f" return {name}"
+    ns = {}
+    exec(src, {}, ns)
+    f = ns["__make"](**env)
+    f.__qualname__ = f"{cls.__qualname__}.{name}"
+    f.__module__ = cls.__module__
+    return f
+
+def _init(cls, fs, frozen, slots):
+    positional, keyword = [f for f in fs if f.init and not f.kw_only], [f for f in fs if f.init and f.kw_only]
+    optional = None
+    for f in positional:
+        if f.default is not MISSING or f.default_factory is not MISSING: optional = f.name
+        elif optional is not None: raise TypeError(f"non-default argument {f.name!r} follows default argument {optional!r}")
+    env, params, body = {"_FACTORY": _FACTORY, "_put": object.__setattr__}, ["self"], []
+    me = "self" if not any([f.name == "self" for f in fs]) else "_self"
+    params[0] = me
+    for f in positional + (["*"] if keyword else []) + keyword:
+        if f == "*": params.append("*")
+        elif f.default is not MISSING:
+            env["_d_" + f.name] = f.default
+            params.append(f"{f.name}=_d_{f.name}")
+        elif f.default_factory is not MISSING: params.append(f"{f.name}=_FACTORY")
+        else: params.append(f.name)
+    for f in fs:
+        if f._initvar: continue
+        v = f.name
+        if f.default_factory is not MISSING:
+            env["_f_" + f.name] = f.default_factory
+            v = f"_f_{f.name}() if {f.name} is _FACTORY else {f.name}" if f.init else f"_f_{f.name}()"
+        elif not f.init:
+            if f.default is MISSING or not slots: continue
+            env["_d_" + f.name] = f.default
+            v = "_d_" + f.name
+        body.append(f"_put({me}, {f.name!r}, {v})" if frozen else f"{me}.{f.name} = {v}")
+    if hasattr(cls, "__post_init__"): body.append(f"{me}.__post_init__({', '.join([f.name for f in fs if f._initvar])})")
+    r = _compile(cls, "__init__", ", ".join(params), body, env)
+    r.__annotations__ = {**{f.name: f.type for f in positional + keyword}, "return": None}
+    return r
+
+def dataclass(cls=None, /, *, init=True, repr=True, eq=True, order=False, unsafe_hash=False, frozen=False, match_args=True, kw_only=False, slots=False, weakref_slot=False):
+    def wrap(c): return _process(c, init, repr, eq, order, unsafe_hash, frozen, match_args, kw_only, slots, weakref_slot)
+    return wrap if cls is None else wrap(cls)
+
+def _process(cls, init, want_repr, eq, order, unsafe_hash, frozen, match_args, kw_only, slots=False, weakref_slot=False):
+    for b in cls.__mro__[1:]:
+        p = b.__dict__.get("__dataclass_params__")
+        if p is not None and p.frozen != frozen: raise TypeError("cannot inherit non-frozen dataclass from a frozen one" if p.frozen else "cannot inherit frozen dataclass from a non-frozen one")
+    all_fields = _collect(cls, kw_only)
+    ns = cls.__dict__
+    fs = list(all_fields.values())
+    real = [f for f in fs if not f._initvar]
+    cls.__dataclass_fields__ = all_fields
+    cls.__dataclass_params__ = _Params(init=init, repr=want_repr, eq=eq, order=order, unsafe_hash=unsafe_hash, frozen=frozen, match_args=match_args, kw_only=kw_only, slots=slots, weakref_slot=weakref_slot)
+    if order and not eq: raise ValueError("eq must be true if order is true")
+    if init and "__init__" not in ns: cls.__init__ = _init(cls, fs, frozen, slots)
+    if want_repr and "__repr__" not in ns:
+        r = _compile(cls, "__repr__", "self", ["return self.__class__.__qualname__ + f\"(" + ", ".join([f"{f.name}={{self.{f.name}!r}}" for f in real if f.repr]) + ")\""], {})
+        r.__dataclass_repr__ = True
+        cls.__repr__ = _guard(r) if any([_recursive(f) for f in real]) else r
+    key = lambda who, l: "(" + "".join([f"{who}.{f.name}," for f in l]) + ")"
+    compared = [f for f in real if f.compare]
+    if eq and "__eq__" not in ns:
+        same = " and ".join([f"(self.{f.name} is other.{f.name} or self.{f.name} == other.{f.name})" for f in compared]) or "True"
+        cls.__eq__ = _compile(cls, "__eq__", "self, other", ["if self is other: return True", "if other.__class__ is self.__class__: return " + same, "return NotImplemented"], {})
+    if order:
+        for name, op in (("__lt__", "<"), ("__le__", "<="), ("__gt__", ">"), ("__ge__", ">=")):
+            if name in ns: raise TypeError(f"Cannot overwrite attribute {name} in class {cls.__name__}. Consider using functools.total_ordering")
+            setattr(cls, name, _compile(cls, name, "self, other", [f"if other.__class__ is self.__class__: return {key('self', compared)} {op} {key('other', compared)}", "return NotImplemented"], {}))
+    own_hash = "__hash__" in ns and not (ns["__hash__"] is None and "__eq__" in ns)
+    if unsafe_hash and own_hash: raise TypeError(f"Cannot overwrite attribute __hash__ in class {cls.__name__}")
+    if unsafe_hash or eq and frozen and not own_hash: cls.__hash__ = _compile(cls, "__hash__", "self", [f"return hash({key('self', [f for f in real if (f.compare if f.hash is None else f.hash)])})"], {})
+    elif eq and not frozen and not own_hash: cls.__hash__ = None
+    if frozen:
+        for n in ("__setattr__", "__delattr__"):
+            if n in ns: raise TypeError(f"Cannot overwrite attribute {n} in class {cls.__name__}")
+        names = tuple([f.name for f in real])
+        def __setattr__(self, name, value):
+            if type(self) is cls or name in names: raise FrozenInstanceError(f"cannot assign to field {name!r}")
+            super(cls, self).__setattr__(name, value)
+        def __delattr__(self, name):
+            if type(self) is cls or name in names: raise FrozenInstanceError(f"cannot delete field {name!r}")
+            super(cls, self).__delattr__(name)
+        cls.__setattr__, cls.__delattr__ = __setattr__, __delattr__
+    if match_args and "__match_args__" not in ns: cls.__match_args__ = tuple([f.name for f in fs if f.init and not f.kw_only])
+    if "__replace__" not in ns: cls.__replace__ = _replace
+    if cls.__doc__ is None:
+        try:
+            import inspect
+            cls.__doc__ = cls.__name__ + str(inspect.signature(cls)).replace(" -> None", "")
+        except (ImportError, ValueError, TypeError): pass
+    return _with_slots(cls, real, frozen, weakref_slot) if slots else cls
+def _recursive(f): return not (isinstance(f.type, type) and f.type in (int, float, str, bool, bytes)) and f.type not in ("int", "float", "str", "bool", "bytes")
+def _guard(r):
+    busy = set()
+    def __repr__(self):
+        k = id(self)
+        if k in busy: return "..."
+        busy.add(k)
+        try: return r(self)
+        finally: busy.discard(k)
+    __repr__.__dataclass_repr__ = True
+    __repr__.__qualname__ = r.__qualname__
+    return __repr__
+def _with_slots(cls, real, frozen, weakref_slot):
+    if "__slots__" in cls.__dict__: raise TypeError(f"{cls.__name__} already specifies __slots__")
+    inherited = set()
+    for b in cls.__mro__[1:-1]: inherited |= set(b.__dict__.get("__slots__", ()))
+    ns = {k: v for k, v in cls.__dict__.items() if k not in ("__dict__", "__weakref__")}
+    for f in real: ns.pop(f.name, None)
+    ns["__slots__"] = tuple([f.name for f in real if f.name not in inherited] + (["__weakref__"] if weakref_slot else []))
+    new = type(cls)(cls.__name__, cls.__bases__, ns)
+    new.__qualname__ = cls.__qualname__
+    if frozen:
+        names = tuple([f.name for f in real])
+        def __setattr__(self, name, value): raise FrozenInstanceError(f"cannot assign to field {name!r}")
+        def __delattr__(self, name): raise FrozenInstanceError(f"cannot delete field {name!r}")
+        new.__setattr__, new.__delattr__ = __setattr__, __delattr__
+    return new
+
+def is_dataclass(obj): return hasattr(obj if isinstance(obj, type) else type(obj), "__dataclass_fields__")
+def fields(obj):
+    d = getattr(obj, "__dataclass_fields__", None)
+    if d is None: raise TypeError("must be called with a dataclass type or instance")
+    return tuple([f for f in d.values() if not f._initvar])
+
+def _convert(v, make):
+    t = type(v)
+    if t in (int, str, float, bool): return v
+    if is_dataclass(v) and not isinstance(v, type): return make(v)
+    if isinstance(v, (list, tuple)):
+        items = [_convert(x, make) for x in v]
+        return items if t is list else t(*items) if hasattr(t, "_fields") else t(items)
+    if isinstance(v, dict):
+        pairs = [(_convert(k, make), _convert(x, make)) for k, x in v.items()]
+        return t(v.default_factory, pairs) if hasattr(v, "default_factory") else t(pairs)
+    import copy
+    return copy.deepcopy(v)
+def asdict(obj, *, dict_factory=dict):
+    if isinstance(obj, type) or not is_dataclass(obj): raise TypeError("asdict() should be called on dataclass instances")
+    make = lambda v: dict_factory([(f.name, _convert(getattr(v, f.name), make)) for f in fields(v)])
+    return make(obj)
+def astuple(obj, *, tuple_factory=tuple):
+    if isinstance(obj, type) or not is_dataclass(obj): raise TypeError("astuple() should be called on dataclass instances")
+    make = lambda v: tuple_factory([_convert(getattr(v, f.name), make) for f in fields(v)])
+    return make(obj)
+
+def _replace(self, /, **changes):
+    for f in self.__dataclass_fields__.values():
+        if not f.init:
+            if f.name in changes: raise TypeError(f"field {f.name} is declared with init=False, it cannot be specified with replace()")
+        elif f.name not in changes:
+            if f._initvar and f.default is MISSING: raise TypeError(f"InitVar {f.name!r} must be specified with replace()")
+            changes[f.name] = getattr(self, f.name)
+    return self.__class__(**changes)
+def replace(obj, /, **changes):
+    if isinstance(obj, type) or not is_dataclass(obj): raise TypeError("replace() should be called on dataclass instances")
+    return _replace(obj, **changes)
+
+def make_dataclass(cls_name, fields, *, bases=(), namespace=None, init=True, repr=True, eq=True, order=False, unsafe_hash=False, frozen=False, match_args=True, kw_only=False, slots=False, weakref_slot=False, module=None):
+    ns, ann = dict(namespace or {}), {}
+    for f in fields:
+        if isinstance(f, str): f = (f, "typing.Any")
+        if not f[0].isidentifier(): raise TypeError(f"Field names must be valid identifiers: {f[0]!r}")
+        if f[0] in ann: raise TypeError(f"Field name duplicated: {f[0]!r}")
+        ann[f[0]] = f[1]
+        if len(f) > 2: ns[f[0]] = f[2]
+    ns["__annotations__"] = ann
+    return dataclass(type(cls_name, bases, ns), init=init, repr=repr, eq=eq, order=order, unsafe_hash=unsafe_hash, frozen=frozen, match_args=match_args, kw_only=kw_only, slots=slots, weakref_slot=weakref_slot)

@@ -1,0 +1,152 @@
+# profile: standard
+# Running other programs. The module can be imported in the standard profile, but starting a program needs the trusted one.
+import _process, os, sys, io, time as _time
+PIPE, STDOUT, DEVNULL = -1, -2, -3
+class SubprocessError(Exception): pass
+class CalledProcessError(SubprocessError):
+    def __init__(self, returncode, cmd, output=None, stderr=None):
+        super().__init__(returncode, cmd, output, stderr)
+        self.returncode, self.cmd, self.output, self.stderr = returncode, cmd, output, stderr
+    stdout = property(lambda s: s.output)
+    def __str__(self): return f"Command '{self.cmd}' died with <Signals {-self.returncode}>." if self.returncode < 0 else f"Command '{self.cmd}' returned non-zero exit status {self.returncode}."
+class TimeoutExpired(SubprocessError):
+    def __init__(self, cmd, timeout, output=None, stderr=None):
+        super().__init__(cmd, timeout, output, stderr)
+        self.cmd, self.timeout, self.output, self.stderr = cmd, timeout, output, stderr
+    stdout = property(lambda s: s.output)
+    def __str__(self): return f"Command '{self.cmd}' timed out after {self.timeout} seconds"
+class CompletedProcess:
+    def __init__(self, args, returncode, stdout=None, stderr=None): self.args, self.returncode, self.stdout, self.stderr = args, returncode, stdout, stderr
+    def check_returncode(self):
+        if self.returncode: raise CalledProcessError(self.returncode, self.args, self.stdout, self.stderr)
+    def __repr__(self): return "CompletedProcess(" + ", ".join([f"args={self.args!r}", f"returncode={self.returncode!r}"] + [f"{n}={v!r}" for n, v in (("stdout", self.stdout), ("stderr", self.stderr)) if v is not None]) + ")"
+class _Pipe:
+    """One end of a pipe to the program, as a file."""
+    def __init__(self, fd, encoding=None, errors="strict"): self._fd, self._enc, self._err, self._buf, self.closed, self._end = fd, encoding, errors or "strict", b"", False, False
+    def fileno(self): return self._fd
+    def _fill(self):
+        if self.closed: raise ValueError("I/O operation on closed file.")
+        d = b"" if self._end else _process.read(self._fd, 65536)
+        self._end = not d
+        self._buf += d
+        return bool(d)
+    def _out(self, d): return d if self._enc is None else d.decode(self._enc, self._err).replace("\r\n", "\n")
+    def read(self, n=-1):
+        while (n is None or n < 0 or len(self._buf) < n) and self._fill(): pass
+        k = len(self._buf) if n is None or n < 0 else n
+        d, self._buf = self._buf[:k], self._buf[k:]
+        return self._out(d)
+    def readline(self):
+        while b"\n" not in self._buf and self._fill(): pass
+        k = self._buf.find(b"\n") + 1 or len(self._buf)
+        d, self._buf = self._buf[:k], self._buf[k:]
+        return self._out(d)
+    def readlines(self): return list(self)
+    def __iter__(self):
+        while line := self.readline(): yield line
+    def write(self, d):
+        if self.closed: raise ValueError("I/O operation on closed file.")
+        _process.write(self._fd, d if self._enc is None else d.encode(self._enc, self._err))
+        return len(d)
+    def flush(self): pass
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            _process.close(self._fd)
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+def list2cmdline(seq):
+    out = []
+    for a in map(os.fsdecode, seq):
+        out.append('"' + a.replace('"', '\\"') + '"' if not a or " " in a or "\t" in a or '"' in a else a)
+    return " ".join(out)
+def _stdio(x):
+    if x is None or isinstance(x, int): return x
+    if isinstance(x, _Pipe): raise ValueError("connecting two programs directly is not supported: read the output and pass it as input")
+    x.flush()
+    if x in (sys.stdout, sys.stderr): return None
+    return x.fileno()
+class Popen:
+    def __init__(self, args, bufsize=-1, executable=None, stdin=None, stdout=None, stderr=None, preexec_fn=None, close_fds=True, shell=False, cwd=None, env=None, universal_newlines=None,
+                 startupinfo=None, creationflags=0, restore_signals=True, start_new_session=False, pass_fds=(), *, encoding=None, errors=None, text=None, **kw):
+        self.args = args
+        if preexec_fn is not None: raise ValueError("preexec_fn is not supported")
+        text = text or universal_newlines or encoding or errors
+        enc = encoding or "utf-8" if text else None
+        if shell:
+            cmd = args if isinstance(args, str) else list2cmdline(args)
+            if os.name == "nt": argv = [os.environ.get("COMSPEC", "cmd.exe"), "/c", cmd]
+            else: argv = ["/system/bin/sh" if sys.platform == "android" and not os.path.exists("/bin/sh") else "/bin/sh", "-c", cmd]
+        elif isinstance(args, (str, bytes)) or hasattr(args, "__fspath__"): argv = [os.fsdecode(args)]
+        else: argv = [os.fsdecode(a) for a in args]
+        if executable is not None: argv[0] = os.fsdecode(executable)
+        sys.stdout.flush()
+        self.pid, i, o, e = _process.spawn(argv, cwd, None if env is None else {os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}, _stdio(stdin), _stdio(stdout), _stdio(stderr))
+        self.stdin, self.stdout, self.stderr = [None if p is None else _Pipe(p, enc, errors) for p in (i, o, e)]
+        self.returncode, self._enc, self._errors = None, enc, errors or "strict"
+        self._got = (b"", b"")
+    def __class_getitem__(cls, i): return cls
+    def poll(self):
+        if self.returncode is None: self.returncode = _process.poll(self.pid)
+        return self.returncode
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            self.returncode = _process.wait(self.pid, timeout)
+            if self.returncode is None: raise TimeoutExpired(self.args, timeout)
+        return self.returncode
+    def communicate(self, input=None, timeout=None):
+        if input is not None and self.stdin is None: raise ValueError("Cannot send input: stdin is not a pipe")
+        if input is not None and self._enc: input = input.encode(self._enc, self._errors)
+        fds = [None if p is None or p.closed else p._fd for p in (self.stdin, self.stdout, self.stderr)]
+        out, err, finished = _process.communicate(self.pid, *fds, input, timeout)
+        out, err = self._got[0] + (self.stdout._buf if self.stdout else b"") + out, self._got[1] + (self.stderr._buf if self.stderr else b"") + err
+        if self.stdin: self.stdin.closed = True
+        if not finished:
+            self._got = (out, err)
+            if self.stdout: self.stdout._buf = b""
+            if self.stderr: self.stderr._buf = b""
+            raise TimeoutExpired(self.args, timeout, out, err)
+        for p in (self.stdout, self.stderr):
+            if p: p.closed = True
+        self.wait()
+        conv = lambda p, d: None if p is None else p._out(d)
+        return conv(self.stdout, out), conv(self.stderr, err)
+    def send_signal(self, sig):
+        if self.poll() is None: _process.kill(self.pid, int(sig))
+    def terminate(self): self.send_signal(15)
+    def kill(self): self.send_signal(9)
+    def __enter__(self): return self
+    def __exit__(self, *a):
+        for p in (self.stdout, self.stderr, self.stdin):
+            if p: p.close()
+        self.wait()
+    def __repr__(self): return f"<Popen: returncode: {self.returncode} args: {self.args!r}>"
+def run(*popenargs, input=None, capture_output=False, timeout=None, check=False, **kw):
+    if input is not None:
+        if kw.get("stdin") is not None: raise ValueError("stdin and input arguments may not both be used.")
+        kw["stdin"] = PIPE
+    if capture_output:
+        if kw.get("stdout") is not None or kw.get("stderr") is not None: raise ValueError("stdout and stderr arguments may not be used with capture_output.")
+        kw["stdout"] = kw["stderr"] = PIPE
+    with Popen(*popenargs, **kw) as p:
+        try: out, err = p.communicate(input, timeout=timeout)
+        except TimeoutExpired as e:
+            p.kill()
+            e.output, e.stderr = (p._got if p._got != (b"", b"") else (None, None))
+            raise
+        if check and p.returncode: raise CalledProcessError(p.returncode, p.args, out, err)
+        return CompletedProcess(p.args, p.returncode, out, err)
+def call(*a, timeout=None, **kw):
+    with Popen(*a, **kw) as p:
+        try: return p.wait(timeout=timeout)
+        except BaseException:
+            p.kill()
+            raise
+def check_call(*a, **kw):
+    if r := call(*a, **kw): raise CalledProcessError(r, a[0] if a else kw.get("args"))
+    return 0
+def check_output(*a, timeout=None, **kw): return run(*a, stdout=PIPE, timeout=timeout, check=True, **kw).stdout
+def getstatusoutput(cmd, *, encoding=None, errors=None):
+    r = run(cmd, shell=True, text=True, stdout=PIPE, stderr=STDOUT)
+    return r.returncode, r.stdout.removesuffix("\n")
+def getoutput(cmd, **kw): return getstatusoutput(cmd)[1]

@@ -1,0 +1,123 @@
+# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
+maxsize = 9223372036854775807
+maxunicode = 0x10FFFF
+byteorder = "little"
+class _VersionInfo(tuple):
+    major, minor, micro, releaselevel, serial = property(lambda s: s[0]), property(lambda s: s[1]), property(lambda s: s[2]), property(lambda s: s[3]), property(lambda s: s[4])
+    def __repr__(self): return "sys.version_info(major=%d, minor=%d, micro=%d, releaselevel=%r, serial=%d)" % tuple(self)
+version_info = _VersionInfo((3, 13, 0, "final", 0))
+vx_version = "1.1"
+hexversion = 0x030d00f0
+version = f"3.13.0 (VX {vx_version}, C++20 bytecode VM)"
+copyright = "VX is a part of Vexa."
+platform = __sys_platform()
+argv = __sys_argv()
+path = __sys_path()
+orig_argv = list(argv)
+executable = ""
+prefix = base_prefix = exec_prefix = base_exec_prefix = ""
+api_version = 1013
+abiflags = ""
+builtin_module_names = ()
+modules = __sys_modules()
+meta_path, path_hooks, path_importer_cache, warnoptions = [], [], {}, []
+dont_write_bytecode = True
+stdlib_module_names = frozenset(__sys_library())
+class _Info:
+    def __init__(self, **kw): self.__dict__.update(kw)
+    def __repr__(self): return "(" + ", ".join([f"{k}={v!r}" for k, v in self.__dict__.items()]) + ")"
+class _Implementation(_Info): pass
+implementation = _Implementation(name="vexa", version=version_info, cache_tag=None, hexversion=hexversion)
+float_info = _Info(max=1.7976931348623157e308, max_exp=1024, max_10_exp=308, min=2.2250738585072014e-308, min_exp=-1021, min_10_exp=-307, dig=15, mant_dig=53, epsilon=2.220446049250313e-16, radix=2, rounds=1)
+int_info = _Info(bits_per_digit=32, sizeof_digit=4, default_max_str_digits=4300, str_digits_check_threshold=640)
+hash_info = _Info(width=53, modulus=9007199254740881, inf=314159, nan=0)
+flags = _Info(debug=0, inspect=0, interactive=0, optimize=0, dont_write_bytecode=1, no_user_site=0, no_site=0, ignore_environment=0, verbose=0, bytes_warning=0, quiet=0, hash_randomization=0, isolated=0, dev_mode=False, utf8_mode=1, safe_path=False)
+
+class _Binary:
+    def __init__(self, stream): self._s = stream
+    def write(self, b):
+        self._s.write(bytes(b).decode("utf-8", "replace"))
+        return len(b)
+    def flush(self): self._s.flush()
+class _Stream:
+    encoding, errors, newlines, closed, mode = "utf-8", "strict", None, False, "w"
+    def __init__(self, err): self._err, self.name = err, "<stderr>" if err else "<stdout>"
+    def write(self, s):
+        if not isinstance(s, str): raise TypeError(f"write() argument must be str, not {type(s).__name__}")
+        __sys_write(s, self._err)
+        return len(s)
+    def writelines(self, lines):
+        for l in lines: self.write(l)
+    def flush(self): __sys_flush(self._err)
+    def isatty(self):
+        try: import _os
+        except ImportError: return False
+        return _os.isatty(2 if self._err else 1)
+    def fileno(self): return 2 if self._err else 1
+    def readable(self): return False
+    def writable(self): return True
+    def reconfigure(self, **kw): pass
+    @property
+    def buffer(self): return _Binary(self)
+class _Input:
+    encoding, errors, closed, name, mode = "utf-8", "strict", False, "<stdin>", "r"
+    def readline(self, n=-1):
+        try: return input() + "\n"
+        except EOFError: return ""
+    def __iter__(self): return self
+    def __next__(self):
+        l = self.readline()
+        if not l: raise StopIteration
+        return l
+    def read(self, n=-1): return "".join(self)
+    def readlines(self): return list(self)
+    def isatty(self):
+        try: import _os
+        except ImportError: return False
+        return _os.isatty(0)
+    def fileno(self): return 0
+    def readable(self): return True
+    def reconfigure(self, **kw): pass
+stdout = __stdout__ = _Stream(False)
+stderr = __stderr__ = _Stream(True)
+stdin = __stdin__ = _Input()
+
+def exit(code=None): raise SystemExit(code)
+def getrecursionlimit(): return __sys_getrec()
+def setrecursionlimit(n): __sys_setrec(n)
+def exc_info():
+    e = __exc_current()
+    return (None, None, None) if e is None else (type(e), e, e.__traceback__)
+def exception(): return __exc_current()
+def excepthook(t, v, tb):
+    import traceback
+    traceback.print_exception(v)
+__excepthook__ = excepthook
+def intern(s): return s
+def getsizeof(x, default=0):
+    n = len(x) if hasattr(x, "__len__") else 0
+    return {str: 49 + n, bytes: 33 + n, list: 56 + 16 * n, tuple: 40 + 16 * n, dict: 64 + 40 * n, set: 64 + 40 * n}.get(type(x), 32 if isinstance(x, (int, float)) else 64)
+def getdefaultencoding(): return "utf-8"
+def getfilesystemencoding(): return "utf-8"
+def getrefcount(x): return 2
+def gettrace(): return None
+def settrace(f): pass
+def setprofile(f): pass
+def getswitchinterval(): return 0.005
+def setswitchinterval(n): pass
+def is_finalizing(): return False
+def get_int_max_str_digits(): return 0
+def set_int_max_str_digits(n): pass
+def audit(*a): pass
+def addaudithook(f): pass
+def displayhook(v):
+    if v is not None: print(repr(v))
+def _getframe(depth=0):
+    from _types import _Frame
+    out = None
+    for file, line, name, module, g in reversed(__stack()[1 + depth:]):
+        f = _Frame(file, name, line)
+        f.f_globals, f.f_back, out = g, out, f
+    if out is None: raise ValueError("call stack is not deep enough")
+    return out
+def _getframemodulename(depth=0): return __stack()[1 + depth][3]

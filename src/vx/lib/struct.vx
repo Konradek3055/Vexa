@@ -1,0 +1,25 @@
+# Binary records: struct.pack("<IH", 1, 2)
+class error(Exception): pass
+def calcsize(fmt): return __struct_size(fmt)
+def pack(fmt, *values): return __struct_pack(fmt, values)
+def pack_into(fmt, buffer, offset, *values):
+    b = __struct_pack(fmt, values)
+    if offset < 0: offset += len(buffer)
+    if offset < 0 or offset + len(b) > len(buffer): raise error(f"pack_into requires a buffer of at least {offset + len(b)} bytes for packing {len(b)} bytes at offset {offset} (actual buffer size is {len(buffer)})")
+    buffer[offset:offset + len(b)] = b
+def _bytes(b): return b if isinstance(b, (bytes, bytearray)) else bytes(b)
+def unpack(fmt, buffer): return __struct_unpack(fmt, _bytes(buffer), 0, True)
+def unpack_from(fmt, /, buffer, offset=0): return __struct_unpack(fmt, _bytes(buffer), offset, False)
+def iter_unpack(fmt, buffer):
+    b, n = _bytes(buffer), calcsize(fmt)
+    if n == 0: raise error("cannot iteratively unpack with a struct of length 0")
+    if len(b) % n: raise error(f"iterative unpacking requires a buffer of a multiple of {n} bytes")
+    return (__struct_unpack(fmt, b[i:i + n], 0, True) for i in range(0, len(b), n))
+class Struct:
+    def __init__(self, format): self.format, self.size = format, calcsize(format)
+    def pack(self, *values): return __struct_pack(self.format, values)
+    def pack_into(self, buffer, offset, *values): pack_into(self.format, buffer, offset, *values)
+    def unpack(self, buffer): return unpack(self.format, buffer)
+    def unpack_from(self, buffer, offset=0): return unpack_from(self.format, buffer, offset)
+    def iter_unpack(self, buffer): return iter_unpack(self.format, buffer)
+    def __repr__(self): return f"_struct.Struct({self.format!r})"

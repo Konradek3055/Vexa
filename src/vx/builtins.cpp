@@ -1144,7 +1144,7 @@ void VM::builtins() {
     });
     def("int", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         if (argc == 0) return Value::num(0);
-        if (a[0].isObj() && a[0].o->type == OT::Bytes) { Value t = vm.text(((ObjBytes*)a[0].o)->data); return vm.callValue(vm.global("int"), 1, &t, kw); }
+        if (a[0].isObj() && a[0].o->type == OT::Bytes) { Value t[2] = {vm.text(((ObjBytes*)a[0].o)->data), argc > 1 ? a[1] : Value::nil()}; return vm.callValue(vm.global("int"), std::min(argc, 2), t, kw); }
         Value withBase[2] = {a[0], kwarg(kw, "base")};
         if (argc == 1 && !withBase[1].isNil()) { a = withBase; argc = 2; }
         if (a[0].isObj() && a[0].o->type == OT::Str) {
@@ -1166,7 +1166,8 @@ void VM::builtins() {
                     if (d >= base) vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
                     acc = vm.binary(B_ADD, vm.binary(B_MUL, acc, Value::num((double)base)), Value::num(d)); nd++;
                 }
-                if (nd == 0) vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
+                while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
+                if (nd == 0 || i < s.size()) vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
                 return neg ? vm.binary(B_SUB, Value::num(0), acc) : acc;
             }
             if (parseBigInt(vm, ((ObjStr*)a[0].o)->s, r)) return r;
@@ -1185,6 +1186,7 @@ void VM::builtins() {
     });
     def("float", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc == 0) return Value::fnum(0);
+        if (is(a[0], OT::Bytes)) { Value t = vm.text(((ObjBytes*)a[0].o)->data); return vm.callValue(vm.global("float"), 1, &t); }
         if (a[0].isObj() && a[0].o->type == OT::Str) {
             std::string s;
             auto& src = ((ObjStr*)a[0].o)->s;

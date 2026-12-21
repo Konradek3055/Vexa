@@ -1,0 +1,16 @@
+import html.entities as _e, re as _re
+def escape(s, quote=True):
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return s.replace('"', "&quot;").replace("'", "&#x27;") if quote else s
+def _one(m):
+    t = m.group(1)
+    if t[0] == "#":
+        n = int(t[2:].rstrip(";"), 16) if t[1:2] in "xX" else int(t[1:].rstrip(";"))
+        if 0x80 <= n <= 0x9F: return bytes([n]).decode("cp1252", "replace") if n not in (0x81, 0x8D, 0x8F, 0x90, 0x9D) else chr(n)
+        if n == 0 or n > 0x10FFFF or 0xD800 <= n <= 0xDFFF: return "\ufffd"
+        return "" if n < 32 and n not in (9, 10, 12, 13) or n == 127 else chr(n)
+    if t in _e.html5: return _e.html5[t]
+    for k in range(len(t) - 1, 1, -1):
+        if t[:k] in _e.html5: return _e.html5[t[:k]] + t[k:]
+    return "&" + t
+def unescape(s): return _re.sub(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)", _one, s) if "&" in s else s

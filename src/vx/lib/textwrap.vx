@@ -1,0 +1,50 @@
+def dedent(text):
+    lines = [l if l.strip() else "" for l in text.split("\n")]
+    margin = None
+    for l in lines:
+        if l:
+            ind = l[:len(l) - len(l.lstrip())]
+            if margin is None:
+                margin = ind
+            while not ind.startswith(margin):
+                margin = margin[:-1]
+    n = len(margin or "")
+    return "\n".join([l[n:] for l in lines])
+
+def indent(text, prefix, predicate=None):
+    return "".join([prefix + l if (predicate(l) if predicate else l.strip()) else l for l in text.splitlines(True)])
+
+def wrap(text, width=70, *, initial_indent="", subsequent_indent="", break_long_words=True, max_lines=None, placeholder=" [...]"):
+    if width <= 0:
+        raise ValueError(f"invalid width {width!r} (must be > 0)")
+    words = text.expandtabs().split()
+    lines = []
+    cur = ""
+    i = 0
+    while i < len(words) or cur:
+        ind = subsequent_indent if lines else initial_indent
+        room = width - len(ind)
+        while i < len(words) and len(cur) + (1 if cur else 0) + len(words[i]) <= room:
+            cur += (" " if cur else "") + words[i]
+            i += 1
+        if i < len(words) and len(words[i]) > room and break_long_words:
+            left = max(1, room - len(cur) - (1 if cur else 0)) if not cur else room - len(cur) - 1
+            if left > 0:
+                cur += (" " if cur else "") + words[i][:left]
+                words[i] = words[i][left:]
+        elif i < len(words) and not cur:
+            cur = words[i]
+            i += 1
+        if max_lines is not None and len(lines) + 1 == max_lines and i < len(words):
+            parts = cur.split(" ")
+            while parts and len(" ".join(parts) + placeholder) > room:
+                parts.pop()
+            lines.append(ind + (" ".join(parts) + placeholder if parts else placeholder.lstrip()))
+            return lines
+        lines.append(ind + cur)
+        cur = ""
+    return lines
+
+def fill(text, width=70, **kw): return "\n".join(wrap(text, width, **kw))
+def shorten(text, width, **kw):
+    return fill(" ".join(text.split()), width, max_lines=1, **kw)

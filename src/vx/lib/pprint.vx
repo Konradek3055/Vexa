@@ -1,0 +1,175 @@
+import io as _io
+def pprint(object, stream=None, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): PrettyPrinter(indent, width, depth, stream, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pprint(object)
+def pp(object, *args, sort_dicts=False, **kw): pprint(object, *args, sort_dicts=sort_dicts, **kw)
+def pformat(object, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): return PrettyPrinter(indent, width, depth, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pformat(object)
+def saferepr(object): return PrettyPrinter()._repr(object, set(), 0)
+def isreadable(object): return "<" not in saferepr(object)
+def isrecursive(object): return "<Recursion on" in saferepr(object)
+def _safe_sort(items):
+    try: return sorted(items)
+    except TypeError: return sorted(items, key=lambda k: (str(type(k)), str(k)))
+class PrettyPrinter:
+    def __init__(self, indent=1, width=80, depth=None, stream=None, *, compact=False, sort_dicts=True, underscore_numbers=False):
+        if indent < 0: raise ValueError("indent must be >= 0")
+        if depth is not None and depth <= 0: raise ValueError("depth must be > 0")
+        if not width: raise ValueError("width must be != 0")
+        self._ind, self._width, self._depth, self._stream, self._compact, self._sort, self._under = indent, width, depth, stream, compact, sort_dicts, underscore_numbers
+    def pprint(self, object):
+        import sys
+        (self._stream or sys.stdout).write(self.pformat(object) + "\n")
+    def pformat(self, object):
+        out = _io.StringIO()
+        self._format(object, out, 0, 0, set(), 0)
+        return out.getvalue()
+    def isrecursive(self, o): return isrecursive(o)
+    def isreadable(self, o): return isreadable(o)
+    def format(self, object, context, maxlevels, level):
+        r = self._repr(object, set(context), level)
+        return r, "<" not in r, "<Recursion on" in r
+    def _keys(self, d): return [(k, d[k]) for k in _safe_sort(d)] if self._sort else list(d.items())
+    def _repr(self, o, seen, level):
+        t = type(o).__repr__
+        if isinstance(o, dict) and t is dict.__repr__ or isinstance(o, (list, tuple)) and t in (list.__repr__, tuple.__repr__):
+            if not o: return "{}" if isinstance(o, dict) else "[]" if isinstance(o, list) else "()"
+            if self._depth and level >= self._depth: return "{...}" if isinstance(o, dict) else "[...]" if isinstance(o, list) else "(...)"
+            if id(o) in seen: return f"<Recursion on {type(o).__name__} with id={id(o)}>"
+            seen = seen | {id(o)}
+            if isinstance(o, dict): return "{" + ", ".join([self._part(k, seen, level + 1) + ": " + self._part(v, seen, level + 1) for k, v in self._keys(o)]) + "}"
+            s = ", ".join([self._part(x, seen, level + 1) for x in o])
+            return "[" + s + "]" if isinstance(o, list) else "(" + s + ("," if len(o) == 1 else "") + ")"
+        if self._under and type(o) is int: return f"{o:_d}"
+        return repr(o)
+    def _part(self, x, seen, level):
+        r = self.format(x, seen, self._depth, level)[0] if type(self).format is not PrettyPrinter.format else self._repr(x, seen, level)
+        return r
+    def _format(self, o, out, at, allowance, seen, level):
+        if id(o) in seen:
+            out.write(f"<Recursion on {type(o).__name__} with id={id(o)}>")
+            return
+        r = self._part(o, set(seen), level)
+        if len(r) <= self._width - at - allowance:
+            out.write(r)
+            return
+        inner, level = seen | {id(o)}, level + 1
+        t, name = type(o).__repr__, type(o).__name__
+        fields = getattr(type(o), "__dataclass_fields__", None)
+        if isinstance(o, dict) and t is dict.__repr__:
+            if not o: out.write(r)
+            else:
+                out.write("{" + " " * (self._ind - 1))
+                items, a = self._keys(o), at + self._ind
+                for i, (k, v) in enumerate(items):
+                    s = self._part(k, inner, level)
+                    out.write(s + ": ")
+                    last = i == len(items) - 1
+                    self._format(v, out, a + len(s) + 2, allowance + 1 if last else 1, inner, level)
+                    if not last: out.write(",\n" + " " * a)
+                out.write("}")
+        elif name == "OrderedDict" and o:
+            out.write(name + "(")
+            self._format([(k, v) for k, v in o.items()], out, at + len(name) + 1, allowance + 1, inner, level) if False else self._items(o.items(), out, at + len(name) + 1, allowance + 1, inner, level)
+            out.write(")")
+        elif name in ("defaultdict", "Counter", "UserDict", "mappingproxy", "deque") and o:
+            head = {"defaultdict": lambda: f"defaultdict({self._part(o.default_factory, inner, level)},\n" + " " * (at + 12), "Counter": lambda: "Counter(", "mappingproxy": lambda: "mappingproxy(", "deque": lambda: "deque("}.get(name, lambda: "")()
+            out.write(head)
+            a = at + (12 if name == "defaultdict" else len(head))
+            if name == "Counter":
+                saved, self._sort = self._sort, False
+                self._format(dict(o.most_common()), out, a, allowance + 1, inner, level)
+                self._sort = saved
+            elif name == "deque": self._format(list(o), out, a, allowance + 1, inner, level)
+            else: self._format(dict(o), out, a, allowance + 1, inner, level)
+            out.write(")" if head else "")
+        elif isinstance(o, (list, tuple)) and t in (list.__repr__, tuple.__repr__) or isinstance(o, (set, frozenset)) and t in (set.__repr__, frozenset.__repr__):
+            if not o:
+                out.write(r)
+                return
+            if isinstance(o, list): a, b, items = "[", "]", o
+            elif isinstance(o, tuple): a, b, items = "(", ",)" if len(o) == 1 else ")", o
+            else: a, b, items = ("{", "}", _safe_sort(o)) if type(o) is set else (name + "({", "})", _safe_sort(o))
+            out.write(a)
+            self._seq(items, out, at + len(a) - 1, allowance + len(b), inner, level)
+            out.write(b)
+        elif isinstance(o, str) and t is str.__repr__ and o: self._str(o, out, at, allowance, level)
+        elif isinstance(o, bytes) and t is bytes.__repr__ and len(o) > 4: self._bytes(o, out, at, allowance, level)
+        elif name == "SimpleNamespace" or fields is not None and getattr(type(o), "__dataclass_params__", None) is not None and getattr(t, "__dataclass_repr__", False):
+            name = "namespace" if fields is None else type(o).__qualname__
+            out.write(name + "(")
+            items, a = [(f.name, getattr(o, f.name)) for f in fields.values() if f.repr] if fields is not None else list(o.__dict__.items()), at + len(name) + 1
+            for i, (k, v) in enumerate(items):
+                out.write(k + "=")
+                last = i == len(items) - 1
+                self._format(v, out, a + len(k) + 1, allowance + 1 if last else 1, inner, level)
+                if not last: out.write(",\n" + " " * a)
+            out.write(")")
+        else: out.write(r)
+    def _items(self, items, out, at, allowance, seen, level):
+        items = list(items)
+        out.write("[")
+        a = at + self._ind
+        for i, (k, v) in enumerate(items):
+            s, last = self._part(k, seen, level), i == len(items) - 1
+            out.write("(" + s + ", ")
+            self._format(v, out, a + len(s) + 3, allowance + 1 if last else 1, seen, level)
+            out.write(")" if last else "),\n" + " " * a)
+        out.write("]")
+    def _seq(self, items, out, at, allowance, seen, level):
+        at += self._ind
+        if self._ind > 1: out.write(" " * (self._ind - 1))
+        room = width = self._width - at + 1
+        items, first = list(items), True
+        for i, x in enumerate(items):
+            last = i == len(items) - 1
+            if last: room, width = room - allowance, width - allowance
+            if self._compact:
+                s = self._part(x, seen, level)
+                w = len(s) + 2
+                if room < w:
+                    room = width
+                    if not first: out.write(",\n" + " " * at)
+                    first = True
+                if room >= w:
+                    room -= w
+                    out.write(s if first else ", " + s)
+                    first = False
+                    continue
+            elif not first: out.write(",\n" + " " * at)
+            first = False
+            self._format(x, out, at, allowance if last else 1, seen, level)
+    def _str(self, o, out, at, allowance, level):
+        import re
+        chunks, lines = [], o.splitlines(True)
+        if level == 1: at, allowance = at + 1, allowance + 1
+        width = room = self._width - at
+        r = ""
+        for i, line in enumerate(lines):
+            r = repr(line)
+            if i == len(lines) - 1: room -= allowance
+            if len(r) <= room: chunks.append(r)
+            else:
+                parts = re.findall(r"\S*\s*", line)
+                if parts and not parts[-1]: parts.pop()
+                room2, cur = width, ""
+                for j, p in enumerate(parts):
+                    if j == len(parts) - 1 and i == len(lines) - 1: room2 -= allowance
+                    if len(repr(cur + p)) > room2:
+                        if cur: chunks.append(repr(cur))
+                        cur = p
+                    else: cur += p
+                if cur: chunks.append(repr(cur))
+        if len(chunks) == 1: out.write(r)
+        else:
+            out.write(("(" if level == 1 else "") + ("\n" + " " * at).join(chunks) + (")" if level == 1 else ""))
+    def _bytes(self, o, out, at, allowance, level):
+        p = level == 1
+        if p: at, allowance = at + 1, allowance + 1
+        width, cur, last, chunks = self._width - at, b"", len(o) // 4 * 4, []
+        for i in range(0, len(o), 4):
+            c = o[i:i + 4]
+            if i == last: width -= allowance
+            if len(repr(cur + c)) > width:
+                if cur: chunks.append(repr(cur))
+                cur = c
+            else: cur += c
+        if cur: chunks.append(repr(cur))
+        out.write(("(" if p else "") + ("\n" + " " * at).join(chunks) + (")" if p else ""))

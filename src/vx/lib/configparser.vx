@@ -1,0 +1,295 @@
+import re as _re, collections as _c
+DEFAULTSECT, MAX_INTERPOLATION_DEPTH = "DEFAULT", 10
+class Error(Exception):
+    def __init__(self, msg=""):
+        self.message = msg
+        Exception.__init__(self, msg)
+    def __str__(self): return self.message
+class NoSectionError(Error):
+    def __init__(self, section):
+        Error.__init__(self, f"No section: {section!r}")
+        self.section, self.args = section, (section,)
+class DuplicateSectionError(Error):
+    def __init__(self, section, source=None, lineno=None):
+        Error.__init__(self, (f"While reading from {source!r}" + (f" [line {lineno:2d}]" if lineno is not None else "") + f": section {section!r} already exists") if source is not None else f"Section {section!r} already exists")
+        self.section, self.source, self.lineno = section, source, lineno
+class DuplicateOptionError(Error):
+    def __init__(self, section, option, source=None, lineno=None):
+        Error.__init__(self, (f"While reading from {source!r}" + (f" [line {lineno:2d}]" if lineno is not None else "") + f": option {option!r} in section {section!r} already exists") if source is not None else f"Option {option!r} in section {section!r} already exists")
+        self.section, self.option, self.source, self.lineno = section, option, source, lineno
+class NoOptionError(Error):
+    def __init__(self, option, section):
+        Error.__init__(self, f"No option {option!r} in section: {section!r}")
+        self.option, self.section = option, section
+class InterpolationError(Error):
+    def __init__(self, option, section, msg):
+        Error.__init__(self, msg)
+        self.option, self.section = option, section
+class InterpolationMissingOptionError(InterpolationError):
+    def __init__(self, option, section, rawval, reference):
+        super().__init__(option, section, f"Bad value substitution: option {option!r} in section {section!r} contains an interpolation key {reference!r} which is not a valid option name. Raw value: {rawval!r}")
+        self.reference = reference
+class InterpolationSyntaxError(InterpolationError): pass
+class InterpolationDepthError(InterpolationError):
+    def __init__(self, option, section, rawval): super().__init__(option, section, f"Recursion limit exceeded in value substitution: option {option!r} in section {section!r} contains an interpolation key which cannot be substituted in {MAX_INTERPOLATION_DEPTH} steps. Raw value: {rawval!r}")
+class ParsingError(Error):
+    def __init__(self, source, *args):
+        super().__init__(f"Source contains parsing errors: {source!r}")
+        self.source, self.errors = source, []
+    def append(self, lineno, line):
+        self.errors.append((lineno, line))
+        self.message += f"\n\t[line {lineno:2d}]: {line!r}"
+class MissingSectionHeaderError(ParsingError):
+    def __init__(self, filename, lineno, line):
+        Error.__init__(self, f"File contains no section headers.\nfile: {filename!r}, line: {lineno}\n{line!r}")
+        self.source, self.lineno, self.line = filename, lineno, line
+class Interpolation:
+    def before_get(self, parser, section, option, value, defaults): return value
+    def before_set(self, parser, section, option, value): return value
+    def before_read(self, parser, section, option, value): return value
+    def before_write(self, parser, section, option, value): return value
+class BasicInterpolation(Interpolation):
+    def before_get(self, parser, section, option, value, defaults): return self._run(parser, option, section, value, defaults, 1)
+    def before_set(self, parser, section, option, value):
+        t = _re.sub(r"%\([^)]+\)s", "", value.replace("%%", ""))
+        if "%" in t: raise ValueError(f"invalid interpolation syntax in {value!r} at position {value.find('%')}")
+        return value
+    def _run(self, parser, option, section, s, m, depth):
+        raw = parser.get(section, option, raw=True, fallback=s)
+        if depth > MAX_INTERPOLATION_DEPTH: raise InterpolationDepthError(option, section, raw)
+        out = []
+        while s:
+            k = s.find("%")
+            if k < 0: return "".join(out) + s
+            out.append(s[:k])
+            s = s[k:]
+            if s[1:2] == "%": out, s = out + ["%"], s[2:]
+            elif s[1:2] == "(":
+                x = _re.match(r"%\(([^)]+)\)s", s)
+                if not x: raise InterpolationSyntaxError(option, section, f"bad interpolation variable reference {s!r}")
+                n, s = parser.optionxform(x.group(1)), s[x.end():]
+                if n not in m: raise InterpolationMissingOptionError(option, section, raw, n)
+                v = m[n]
+                out.append(self._run(parser, option, section, v, m, depth + 1) if "%" in v else v)
+            else: raise InterpolationSyntaxError(option, section, f"'%' must be followed by '%' or '(', found: {s!r}")
+        return "".join(out)
+class ExtendedInterpolation(Interpolation):
+    def before_get(self, parser, section, option, value, defaults): return self._run(parser, option, section, value, defaults, 1)
+    def before_set(self, parser, section, option, value):
+        t = _re.sub(r"\$\{[^}]+\}", "", value.replace("$$", ""))
+        if "$" in t: raise ValueError(f"invalid interpolation syntax in {value!r} at position {value.find('$')}")
+        return value
+    def _run(self, parser, option, section, s, m, depth):
+        raw = parser.get(section, option, raw=True, fallback=s)
+        if depth > MAX_INTERPOLATION_DEPTH: raise InterpolationDepthError(option, section, raw)
+        out = []
+        while s:
+            k = s.find("$")
+            if k < 0: return "".join(out) + s
+            out.append(s[:k])
+            s = s[k:]
+            if s[1:2] == "$": out, s = out + ["$"], s[2:]
+            elif s[1:2] == "{":
+                x = _re.match(r"\$\{([^}]+)\}", s)
+                if not x: raise InterpolationSyntaxError(option, section, f"bad interpolation variable reference {s!r}")
+                p, s, sect = x.group(1).split(":"), s[x.end():], section
+                try:
+                    if len(p) == 1: v = m[parser.optionxform(p[0])]
+                    elif len(p) == 2:
+                        sect = p[0]
+                        v = parser.get(sect, parser.optionxform(p[1]), raw=True)
+                    else: raise InterpolationSyntaxError(option, section, "More than one ':' found: " + repr(s))
+                except (KeyError, NoSectionError, NoOptionError): raise InterpolationMissingOptionError(option, section, raw, ":".join(p)) from None
+                out.append(self._run(parser, option, sect, v, dict(parser.items(sect, raw=True)), depth + 1) if "$" in v else v)
+            else: raise InterpolationSyntaxError(option, section, f"'$' must be followed by '$' or '{{', found: {s!r}")
+        return "".join(out)
+_UNSET = object()
+class RawConfigParser(_c.abc.MutableMapping):
+    _DEFAULT_INTERPOLATION = Interpolation()
+    BOOLEAN_STATES = {"1": True, "yes": True, "true": True, "on": True, "0": False, "no": False, "false": False, "off": False}
+    SECTCRE = _re.compile(r"\[(?P<header>.+)\]")
+    def __init__(self, defaults=None, dict_type=dict, allow_no_value=False, *, delimiters=("=", ":"), comment_prefixes=("#", ";"), inline_comment_prefixes=None, strict=True, empty_lines_in_values=True, default_section=DEFAULTSECT, interpolation=_UNSET, converters=None, allow_unnamed_section=False):
+        self._dict, self._sections, self._defaults, self._no_value = dict_type, dict_type(), dict_type(), allow_no_value
+        self._delims, self._comments, self._inline, self._strict, self._empty, self.default_section = tuple(delimiters), tuple(comment_prefixes or ()), tuple(inline_comment_prefixes or ()), strict, empty_lines_in_values, default_section
+        self._interp = self._DEFAULT_INTERPOLATION if interpolation is _UNSET else interpolation or Interpolation()
+        self.converters = {"int": int, "float": float, "boolean": self._bool, **(converters or {})}
+        for n, f in (converters or {}).items(): setattr(self, "get" + n, lambda section, option, *, raw=False, vars=None, fallback=_UNSET, _f=f: self._conv(section, _f, option, raw, vars, fallback))
+        if defaults: self.read_dict({default_section: defaults})
+    def optionxform(self, s): return s.lower()
+    def defaults(self): return self._defaults
+    def sections(self): return list(self._sections)
+    def add_section(self, s):
+        if s == self.default_section: raise ValueError(f"Invalid section name: {s!r}")
+        if s in self._sections: raise DuplicateSectionError(s)
+        self._sections[s] = self._dict()
+    def has_section(self, s): return s in self._sections
+    def options(self, s):
+        if s not in self._sections: raise NoSectionError(s)
+        return list({**self._sections[s], **self._defaults})
+    def has_option(self, s, o):
+        o = self.optionxform(o)
+        if not s or s == self.default_section: return o in self._defaults
+        return s in self._sections and (o in self._sections[s] or o in self._defaults)
+    def read(self, filenames, encoding=None):
+        out = []
+        for f in [filenames] if isinstance(filenames, (str, bytes)) or hasattr(filenames, "__fspath__") else filenames:
+            try:
+                with open(f, encoding=encoding) as fp: self._read(fp, str(f))
+            except OSError: continue
+            out.append(f)
+        return out
+    def read_file(self, f, source=None): self._read(f, source or getattr(f, "name", "<???>"))
+    def read_string(self, s, source="<string>"): self._read(s.splitlines(True), source)
+    def read_dict(self, d, source="<dict>"):
+        seen = set()
+        for s, kv in d.items():
+            s = str(s)
+            if s != self.default_section and s not in self._sections: self.add_section(s)
+            elif self._strict and s in seen: raise DuplicateSectionError(s)
+            seen.add(s)
+            for k, v in kv.items(): self.set(s, self.optionxform(str(k)), None if v is None else str(v))
+    def _read(self, lines, source):
+        cur, name, opt, indent, bad, seen, defaults = None, None, None, 0, None, set(), self._defaults
+        delim = "|".join(_re.escape(d) for d in self._delims)
+        pat = _re.compile(rf"(?P<k>.*?)\s*(?:(?P<d>{delim})\s*(?P<v>.*))?$" if self._no_value else rf"(?P<k>.*?)\s*(?P<d>{delim})\s*(?P<v>.*)$")
+        def text(l):
+            s = l.strip()
+            if s.startswith(self._comments) and self._comments: return None
+            for p in self._inline:
+                k = -1
+                while (k := l.find(p, k + 1)) >= 0:
+                    if k == 0 or l[k - 1].isspace():
+                        l = l[:k]
+                        break
+            return l.strip()
+        for n, line in enumerate(lines, 1):
+            v = text(line)
+            if v is None or not v:
+                if v is not None and self._empty and cur is not None and opt and cur.get(opt) is not None and not line.strip(): cur[opt].append("")
+                elif not self._empty and v is not None: indent = 10 ** 9
+                continue
+            ind = len(line) - len(line.lstrip())
+            if cur is not None and opt and ind > indent:
+                if cur[opt] is None: raise ParsingError(source)
+                cur[opt].append(v)
+                continue
+            indent = ind
+            m = self.SECTCRE.match(v)
+            if m:
+                name = m.group("header")
+                if name == self.default_section: cur = self._defaults
+                elif name in self._sections:
+                    if self._strict and name in seen: raise DuplicateSectionError(name, source, n)
+                    cur = self._sections[name]
+                else: cur = self._sections[name] = self._dict()
+                seen.add(name)
+                opt = None
+            elif cur is None: raise MissingSectionHeaderError(source, n, line)
+            else:
+                m = pat.match(v)
+                if not m or not m.group("k"):
+                    bad = bad or ParsingError(source)
+                    bad.append(n, line)
+                    continue
+                opt = self.optionxform(m.group("k").rstrip())
+                if self._strict and (name, opt) in seen: raise DuplicateOptionError(name, opt, source, n)
+                seen.add((name, opt))
+                cur[opt] = None if m.group("d") is None else [m.group("v").strip()]
+        for s, d in [(self.default_section, self._defaults)] + list(self._sections.items()):
+            for k, v in d.items():
+                if isinstance(v, list): d[k] = self._interp.before_read(self, s, k, "\n".join(v).rstrip())
+        if bad: raise bad
+    def _values(self, s, vars):
+        if s != self.default_section and s not in self._sections: raise NoSectionError(s)
+        return _c.ChainMap({self.optionxform(k): None if v is None else str(v) for k, v in (vars or {}).items()}, self._sections.get(s, {}), self._defaults)
+    def get(self, section, option, *, raw=False, vars=None, fallback=_UNSET):
+        try: d = self._values(section, vars)
+        except NoSectionError:
+            if fallback is _UNSET: raise
+            return fallback
+        o = self.optionxform(option)
+        if o not in d:
+            if fallback is _UNSET: raise NoOptionError(o, section)
+            return fallback
+        return d[o] if raw or d[o] is None else self._interp.before_get(self, section, o, d[o], d)
+    def _conv(self, s, f, o, raw=False, vars=None, fallback=_UNSET):
+        try: v = self.get(s, o, raw=raw, vars=vars)
+        except (NoSectionError, NoOptionError):
+            if fallback is _UNSET: raise
+            return fallback
+        return f(v)
+    def getint(self, s, o, *, raw=False, vars=None, fallback=_UNSET): return self._conv(s, int, o, raw, vars, fallback)
+    def getfloat(self, s, o, *, raw=False, vars=None, fallback=_UNSET): return self._conv(s, float, o, raw, vars, fallback)
+    def getboolean(self, s, o, *, raw=False, vars=None, fallback=_UNSET): return self._conv(s, self._bool, o, raw, vars, fallback)
+    def _bool(self, v):
+        if v.lower() not in self.BOOLEAN_STATES: raise ValueError("Not a boolean: %s" % v)
+        return self.BOOLEAN_STATES[v.lower()]
+    def items(self, section=_UNSET, raw=False, vars=None):
+        if section is _UNSET: return [(s, self[s]) for s in self]
+        d = self._values(section, vars)
+        keys = list({**self._defaults, **self._sections.get(section, {}), **d.maps[0]})
+        return [(k, d[k] if raw or d[k] is None else self._interp.before_get(self, section, k, d[k], d)) for k in keys]
+    def set(self, section, option, value=None):
+        if value: value = self._interp.before_set(self, section, option, value)
+        if not section or section == self.default_section: d = self._defaults
+        elif section in self._sections: d = self._sections[section]
+        else: raise NoSectionError(section)
+        d[self.optionxform(option)] = value
+    def write(self, f, space_around_delimiters=True):
+        d = f" {self._delims[0]} " if space_around_delimiters else self._delims[0]
+        for s, kv in ([(self.default_section, self._defaults)] if self._defaults else []) + list(self._sections.items()):
+            f.write(f"[{s}]\n")
+            for k, v in kv.items():
+                v = self._interp.before_write(self, s, k, v)
+                f.write(k + (d + str(v).replace("\n", "\n\t") if v is not None or not self._no_value else "") + "\n")
+            f.write("\n")
+    def remove_option(self, s, o):
+        if s == self.default_section: d = self._defaults
+        elif s in self._sections: d = self._sections[s]
+        else: raise NoSectionError(s)
+        return d.pop(self.optionxform(o), _UNSET) is not _UNSET
+    def remove_section(self, s): return self._sections.pop(s, None) is not None
+    def __getitem__(self, s):
+        if s != self.default_section and s not in self._sections: raise KeyError(s)
+        return SectionProxy(self, s)
+    def __setitem__(self, s, v):
+        if s in self and isinstance(v, SectionProxy) and v._parser is self and v._name == s: return
+        if s == self.default_section: self._defaults.clear()
+        elif s in self._sections: self._sections[s].clear()
+        self.read_dict({s: v})
+    def __delitem__(self, s):
+        if s == self.default_section: raise ValueError("Cannot remove the default section.")
+        if not self.remove_section(s): raise KeyError(s)
+    def __contains__(self, s): return s == self.default_section or s in self._sections
+    def __len__(self): return len(self._sections) + 1
+    def __iter__(self): return iter([self.default_section] + list(self._sections))
+class ConfigParser(RawConfigParser):
+    _DEFAULT_INTERPOLATION = BasicInterpolation()
+    def set(self, section, option, value=None):
+        if not isinstance(option, str): raise TypeError("option keys must be strings")
+        if not isinstance(value, str) and not (value is None and self._no_value): raise TypeError("option values must be strings")
+        super().set(section, option, value)
+    def add_section(self, s):
+        if not isinstance(s, str): raise TypeError("section names must be strings")
+        super().add_section(s)
+class SectionProxy(_c.abc.MutableMapping):
+    def __init__(self, parser, name): self._parser, self._name = parser, name
+    name, parser = property(lambda s: s._name), property(lambda s: s._parser)
+    def __getitem__(self, k):
+        if not self._parser.has_option(self._name, k): raise KeyError(k)
+        return self._parser.get(self._name, k)
+    def __setitem__(self, k, v):
+        if not isinstance(v, str) and not (v is None and self._parser._no_value): raise TypeError("option values must be strings")
+        self._parser.set(self._name, k, v)
+    def __delitem__(self, k):
+        if not self._parser.has_option(self._name, k) or not self._parser.remove_option(self._name, k): raise KeyError(k)
+    def __contains__(self, k): return self._parser.has_option(self._name, k)
+    def _options(self): return self._parser.options(self._name) if self._name != self._parser.default_section else list(self._parser.defaults())
+    def __len__(self): return len(self._options())
+    def __iter__(self): return iter(self._options())
+    def get(self, option, fallback=None, *, raw=False, vars=None, _impl=None, **kw): return self._parser.get(self._name, option, raw=raw, vars=vars, fallback=fallback)
+    def __getattr__(self, n):
+        if not n.startswith("get"): raise AttributeError(n)
+        f = getattr(self._parser, n)
+        return lambda option, fallback=None, **kw: f(self._name, option, fallback=fallback, **kw)
+    def __repr__(self): return f"<Section: {self._name}>"

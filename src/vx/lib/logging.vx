@@ -1,0 +1,367 @@
+import sys, time, io, traceback as _tb
+CRITICAL = FATAL = 50
+ERROR, WARNING, INFO, DEBUG, NOTSET = 40, 30, 20, 10, 0
+WARN = WARNING
+_names = {50: "CRITICAL", 40: "ERROR", 30: "WARNING", 20: "INFO", 10: "DEBUG", 0: "NOTSET"}
+_levels = {**{v: k for k, v in _names.items()}, "WARN": 30, "FATAL": 50}
+raiseExceptions = True
+logThreads = logMultiprocessing = logProcesses = logAsyncioTasks = True
+_start = time.time()
+def getLevelName(level): return _names[level] if level in _names else _levels[level] if level in _levels else f"Level {level}"
+def getLevelNamesMapping(): return dict(_levels)
+def addLevelName(level, name): _names[level], _levels[name] = name, level
+def _checkLevel(level):
+    if isinstance(level, int): return level
+    if not isinstance(level, str): raise TypeError(f"Level not an integer or a valid string: {level!r}")
+    if level not in _levels: raise ValueError(f"Unknown level: {level!r}")
+    return _levels[level]
+def _thread():
+    t = sys.modules.get("threading")
+    if t is None: return 1, "MainThread"
+    c = t.current_thread()
+    return c.ident, c.name
+class LogRecord:
+    def __init__(self, name, level, pathname, lineno, msg, args, exc_info, func=None, sinfo=None, **kw):
+        if args and len(args) == 1 and isinstance(args[0], dict) and args[0]: args = args[0]
+        self.name, self.msg, self.args, self.levelno, self.levelname, self.pathname = name, msg, args, level, getLevelName(level), pathname
+        self.filename = pathname.replace("\\", "/").split("/")[-1]
+        self.module = self.filename.rpartition(".")[0] or self.filename
+        self.exc_info, self.exc_text, self.stack_info, self.lineno, self.funcName = exc_info, None, sinfo, lineno, func
+        self.created = time.time()
+        self.msecs = int((self.created - int(self.created)) * 1000) + 0.0
+        self.relativeCreated = (self.created - _start) * 1000
+        self.thread, self.threadName = _thread()
+        self.processName, self.process, self.taskName = "MainProcess", None, None
+    def getMessage(self): return str(self.msg) % self.args if self.args else str(self.msg)
+    def __repr__(self): return f'<LogRecord: {self.name}, {self.levelno}, {self.pathname}, {self.lineno}, "{self.msg}">'
+_factory = LogRecord
+def setLogRecordFactory(f):
+    global _factory
+    _factory = f
+def getLogRecordFactory(): return _factory
+def makeLogRecord(d):
+    r = _factory(None, None, "", 0, "", (), None, None)
+    r.__dict__.update(d)
+    return r
+class PercentStyle:
+    default_format, asctime_search = "%(message)s", "%(asctime)"
+    def __init__(self, fmt, *, defaults=None): self._fmt, self._defaults = fmt or self.default_format, defaults
+    def usesTime(self): return self.asctime_search in self._fmt
+    def _values(self, record): return {**(self._defaults or {}), **record.__dict__}
+    def format(self, record):
+        try: return self._fmt % self._values(record)
+        except KeyError as e: raise ValueError(f"Formatting field not found in record: {e}") from None
+    def validate(self): pass
+class StrFormatStyle(PercentStyle):
+    default_format, asctime_search = "{message}", "{asctime"
+    def format(self, record): return self._fmt.format(**self._values(record))
+class StringTemplateStyle(PercentStyle):
+    default_format, asctime_search = "${message}", "asctime"
+    def format(self, record):
+        from string import Template
+        return Template(self._fmt).substitute(self._values(record))
+BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
+_STYLES = {"%": (PercentStyle, BASIC_FORMAT), "{": (StrFormatStyle, "{levelname}:{name}:{message}"), "$": (StringTemplateStyle, "${levelname}:${name}:${message}")}
+class Formatter:
+    converter, default_time_format, default_msec_format = time.localtime, "%Y-%m-%d %H:%M:%S", "%s,%03d"
+    def __init__(self, fmt=None, datefmt=None, style="%", validate=True, *, defaults=None):
+        if style not in _STYLES: raise ValueError("Style must be one of: %s" % ",".join(_STYLES))
+        self._style = _STYLES[style][0](fmt, defaults=defaults)
+        self._fmt, self.datefmt = self._style._fmt, datefmt
+    def usesTime(self): return self._style.usesTime()
+    def formatTime(self, record, datefmt=None):
+        t = type(self).__dict__.get("converter", Formatter.__dict__["converter"])(record.created) if "converter" not in self.__dict__ else self.converter(record.created)
+        if datefmt: return time.strftime(datefmt, t)
+        s = time.strftime(self.default_time_format, t)
+        return self.default_msec_format % (s, record.msecs) if self.default_msec_format else s
+    def formatException(self, ei): return "".join(_tb.format_exception(ei[0], ei[1], ei[2])).rstrip("\n")
+    def formatStack(self, s): return s
+    def formatMessage(self, record): return self._style.format(record)
+    def format(self, record):
+        record.message = record.getMessage()
+        if self.usesTime(): record.asctime = self.formatTime(record, self.datefmt)
+        s = self.formatMessage(record)
+        if record.exc_info and not record.exc_text: record.exc_text = self.formatException(record.exc_info)
+        for extra in (record.exc_text, record.stack_info and self.formatStack(record.stack_info)):
+            if extra: s += ("" if s.endswith("\n") else "\n") + extra
+        return s
+_defaultFormatter = Formatter()
+class BufferingFormatter:
+    def __init__(self, linefmt=None): self.linefmt = linefmt or _defaultFormatter
+    def formatHeader(self, records): return ""
+    def formatFooter(self, records): return ""
+    def format(self, records): return self.formatHeader(records) + "".join(map(self.linefmt.format, records)) + self.formatFooter(records) if records else ""
+class Filter:
+    def __init__(self, name=""): self.name = name
+    def filter(self, record): return not self.name or record.name == self.name or record.name.startswith(self.name + ".")
+class Filterer:
+    def __init__(self): self.filters = []
+    def addFilter(self, f):
+        if f not in self.filters: self.filters.append(f)
+    def removeFilter(self, f):
+        if f in self.filters: self.filters.remove(f)
+    def filter(self, record):
+        for f in self.filters:
+            r = f.filter(record) if hasattr(f, "filter") else f(record)
+            if not r: return False
+            if isinstance(r, LogRecord): record = r
+        return record
+_handlers, _all = {}, []
+def getHandlerByName(name): return _handlers.get(name)
+def getHandlerNames(): return frozenset(_handlers)
+class Handler(Filterer):
+    def __init__(self, level=NOTSET):
+        super().__init__()
+        self._name, self.level, self.formatter, self._closed, self.lock = None, _checkLevel(level), None, False, None
+        _all.append(self)
+    @property
+    def name(self): return self._name
+    @name.setter
+    def name(self, n):
+        _handlers.pop(self._name, None)
+        self._name = n
+        if n: _handlers[n] = self
+    get_name = lambda self: self._name
+    def set_name(self, n): self.name = n
+    def createLock(self): pass
+    def acquire(self): pass
+    def release(self): pass
+    def setLevel(self, level): self.level = _checkLevel(level)
+    def setFormatter(self, f): self.formatter = f
+    def format(self, record): return (self.formatter or _defaultFormatter).format(record)
+    def emit(self, record): raise NotImplementedError("emit must be implemented by Handler subclasses")
+    def handle(self, record):
+        r = self.filter(record)
+        if isinstance(r, LogRecord): record = r
+        if r: self.emit(record)
+        return r
+    def flush(self): pass
+    def close(self):
+        self._closed = True
+        _handlers.pop(self._name, None)
+        if self in _all: _all.remove(self)
+    def handleError(self, record):
+        if not raiseExceptions: return
+        print("--- Logging error ---", file=sys.stderr)
+        _tb.print_exc()
+        print(f"Message: {record.msg!r}\nArguments: {record.args}", file=sys.stderr)
+    def __repr__(self): return f"<{type(self).__name__} ({getLevelName(self.level)})>"
+class StreamHandler(Handler):
+    terminator = "\n"
+    def __init__(self, stream=None):
+        super().__init__()
+        self.stream = sys.stderr if stream is None else stream
+    def flush(self):
+        if self.stream and hasattr(self.stream, "flush"): self.stream.flush()
+    def emit(self, record):
+        try:
+            self.stream.write(self.format(record) + self.terminator)
+            self.flush()
+        except RecursionError: raise
+        except Exception: self.handleError(record)
+    def setStream(self, stream):
+        if stream is self.stream: return None
+        old = self.stream
+        self.flush()
+        self.stream = stream
+        return old
+    def __repr__(self): return f"<{type(self).__name__} {getattr(self.stream, 'name', '') or ''}{' ' if getattr(self.stream, 'name', '') else ''}({getLevelName(self.level)})>"
+class FileHandler(StreamHandler):
+    def __init__(self, filename, mode="a", encoding=None, delay=False, errors=None):
+        import os
+        self.baseFilename, self.mode, self.encoding, self.delay, self.errors = os.path.abspath(os.fspath(filename)), mode, encoding, delay, errors
+        Handler.__init__(self)
+        self.stream = None if delay else self._open()
+    def _open(self): return open(self.baseFilename, self.mode, encoding=self.encoding, errors=self.errors)
+    def emit(self, record):
+        if self.stream is None:
+            if self._closed: return
+            self.stream = self._open()
+        StreamHandler.emit(self, record)
+    def close(self):
+        if self.stream:
+            s, self.stream = self.stream, None
+            s.close()
+        Handler.close(self)
+    def __repr__(self): return f"<{type(self).__name__} {self.baseFilename} ({getLevelName(self.level)})>"
+class NullHandler(Handler):
+    def handle(self, record): pass
+    def emit(self, record): pass
+class _Stderr(StreamHandler):
+    def __init__(self, level=NOTSET): Handler.__init__(self, level)
+    @property
+    def stream(self): return sys.stderr
+lastResort = _Stderr(WARNING)
+class PlaceHolder: pass
+class Manager:
+    def __init__(self, root): self.root, self.disable, self.loggerDict, self.loggerClass, self.emittedNoHandlerWarning = root, 0, {}, None, False
+    def getLogger(self, name):
+        if not isinstance(name, str): raise TypeError("A logger name must be a string")
+        l = self.loggerDict.get(name)
+        if isinstance(l, Logger): return l
+        new = self.loggerDict[name] = (self.loggerClass or _loggerClass)(name)
+        new.manager = self
+        new.parent = self.root
+        p = name
+        while "." in p:
+            p = p.rpartition(".")[0]
+            if isinstance(self.loggerDict.get(p), Logger):
+                new.parent = self.loggerDict[p]
+                break
+            self.loggerDict.setdefault(p, PlaceHolder())
+        for n, c in self.loggerDict.items():
+            if n.startswith(name + ".") and isinstance(c, Logger) and (c.parent is new.parent): c.parent = new
+        return new
+    def setLoggerClass(self, c): self.loggerClass = c
+class Logger(Filterer):
+    def __init__(self, name, level=NOTSET):
+        super().__init__()
+        self.name, self.level, self.parent, self.propagate, self.handlers, self.disabled = name, _checkLevel(level), None, True, [], False
+    def setLevel(self, level): self.level = _checkLevel(level)
+    def debug(self, msg, *args, **kw):
+        if self.isEnabledFor(DEBUG): self._log(DEBUG, msg, args, **kw)
+    def info(self, msg, *args, **kw):
+        if self.isEnabledFor(INFO): self._log(INFO, msg, args, **kw)
+    def warning(self, msg, *args, **kw):
+        if self.isEnabledFor(WARNING): self._log(WARNING, msg, args, **kw)
+    warn = warning
+    def error(self, msg, *args, **kw):
+        if self.isEnabledFor(ERROR): self._log(ERROR, msg, args, **kw)
+    def exception(self, msg, *args, exc_info=True, **kw):
+        if self.isEnabledFor(ERROR): self._log(ERROR, msg, args, exc_info=exc_info, **kw)
+    def critical(self, msg, *args, **kw):
+        if self.isEnabledFor(CRITICAL): self._log(CRITICAL, msg, args, **kw)
+    fatal = critical
+    def log(self, level, msg, *args, **kw):
+        if not isinstance(level, int): raise TypeError("level must be an integer")
+        if self.isEnabledFor(level): self._log(level, msg, args, **kw)
+    def findCaller(self, stack_info=False, stacklevel=1):
+        frames = [f for f in __stack() if f[0] != "<logging>"]
+        f = frames[min(stacklevel, len(frames)) - 1] if frames else ("(unknown file)", 0, "(unknown function)")
+        return f[0], f[1], f[2], "Stack (most recent call last):\n" + "".join([f'  File "{a[0]}", line {a[1]}, in {a[2]}\n' for a in reversed(frames)]).rstrip("\n") if stack_info else None
+    def makeRecord(self, name, level, fn, lno, msg, args, exc_info, func=None, extra=None, sinfo=None):
+        r = _factory(name, level, fn, lno, msg, args, exc_info, func, sinfo)
+        for k, v in (extra or {}).items():
+            if k in ("message", "asctime") or k in r.__dict__: raise KeyError(f"Attempt to overwrite {k!r} in LogRecord")
+            r.__dict__[k] = v
+        return r
+    def _log(self, level, msg, args, exc_info=None, extra=None, stack_info=False, stacklevel=1):
+        fn, lno, func, sinfo = self.findCaller(stack_info, stacklevel)
+        if exc_info:
+            if isinstance(exc_info, BaseException): exc_info = (type(exc_info), exc_info, exc_info.__traceback__)
+            elif not isinstance(exc_info, tuple): exc_info = sys.exc_info()
+        self.handle(self.makeRecord(self.name, level, fn, lno, msg, args, exc_info or None, func, extra, sinfo))
+    def handle(self, record):
+        if self.disabled: return
+        r = self.filter(record)
+        if r: self.callHandlers(r if isinstance(r, LogRecord) else record)
+    def addHandler(self, h):
+        if h not in self.handlers: self.handlers.append(h)
+    def removeHandler(self, h):
+        if h in self.handlers: self.handlers.remove(h)
+    def hasHandlers(self):
+        l = self
+        while l:
+            if l.handlers: return True
+            if not l.propagate: return False
+            l = l.parent
+        return False
+    def callHandlers(self, record):
+        l, found = self, 0
+        while l:
+            for h in l.handlers:
+                found += 1
+                if record.levelno >= h.level: h.handle(record)
+            l = l.parent if l.propagate else None
+        if not found and lastResort and record.levelno >= lastResort.level: lastResort.handle(record)
+    def getEffectiveLevel(self):
+        l = self
+        while l:
+            if l.level: return l.level
+            l = l.parent
+        return NOTSET
+    def isEnabledFor(self, level): return not self.disabled and self.manager.disable < level and level >= self.getEffectiveLevel()
+    def getChild(self, suffix): return self.manager.getLogger(suffix if self.root is self else self.name + "." + suffix)
+    def getChildren(self): return {l for l in self.manager.loggerDict.values() if isinstance(l, Logger) and l.parent is self}
+    def __repr__(self): return f"<{type(self).__name__} {self.name} ({getLevelName(self.getEffectiveLevel())})>"
+class RootLogger(Logger):
+    def __init__(self, level): Logger.__init__(self, "root", level)
+_loggerClass = Logger
+root = RootLogger(WARNING)
+Logger.root = root
+Logger.manager = Manager(root)
+class LoggerAdapter:
+    def __init__(self, logger, extra=None, merge_extra=False): self.logger, self.extra, self.merge_extra = logger, extra, merge_extra
+    def process(self, msg, kw):
+        kw["extra"] = {**(self.extra or {}), **kw["extra"]} if self.merge_extra and "extra" in kw else self.extra
+        return msg, kw
+    def log(self, level, msg, *args, **kw):
+        if self.isEnabledFor(level):
+            msg, kw = self.process(msg, kw)
+            self.logger.log(level, msg, *args, **kw)
+    def debug(self, msg, *a, **kw): self.log(DEBUG, msg, *a, **kw)
+    def info(self, msg, *a, **kw): self.log(INFO, msg, *a, **kw)
+    def warning(self, msg, *a, **kw): self.log(WARNING, msg, *a, **kw)
+    def error(self, msg, *a, **kw): self.log(ERROR, msg, *a, **kw)
+    def exception(self, msg, *a, exc_info=True, **kw): self.log(ERROR, msg, *a, exc_info=exc_info, **kw)
+    def critical(self, msg, *a, **kw): self.log(CRITICAL, msg, *a, **kw)
+    def isEnabledFor(self, level): return self.logger.isEnabledFor(level)
+    def setLevel(self, level): self.logger.setLevel(level)
+    def getEffectiveLevel(self): return self.logger.getEffectiveLevel()
+    def hasHandlers(self): return self.logger.hasHandlers()
+    @property
+    def name(self): return self.logger.name
+def setLoggerClass(c):
+    global _loggerClass
+    _loggerClass = c
+def getLoggerClass(): return _loggerClass
+def getLogger(name=None): return root if not name or name == "root" else Logger.manager.getLogger(name)
+def disable(level=CRITICAL): root.manager.disable = _checkLevel(level)
+def basicConfig(**kw):
+    force, encoding, errors = kw.pop("force", False), kw.pop("encoding", None), kw.pop("errors", "backslashreplace")
+    if force:
+        for h in root.handlers[:]:
+            root.removeHandler(h)
+            h.close()
+    if root.handlers: return
+    handlers, stream, filename, mode = kw.pop("handlers", None), kw.pop("stream", None), kw.pop("filename", None), kw.pop("filemode", "a")
+    if stream is not None and filename is not None: raise ValueError("'stream' and 'filename' should not be specified together")
+    if handlers is not None and (stream is not None or filename is not None): raise ValueError("'stream' or 'filename' should not be specified together with 'handlers'")
+    if handlers is None: handlers = [FileHandler(filename, mode, encoding=encoding, errors=errors if encoding else None) if filename else StreamHandler(stream)]
+    style = kw.pop("style", "%")
+    if style not in _STYLES: raise ValueError("Style must be one of: %s" % ",".join(_STYLES))
+    f = Formatter(kw.pop("format", _STYLES[style][1]), kw.pop("datefmt", None), style)
+    for h in handlers:
+        if h.formatter is None: h.setFormatter(f)
+        root.addHandler(h)
+    level = kw.pop("level", None)
+    if kw: raise ValueError("Unrecognised argument(s): " + ", ".join(kw))
+    if level is not None: root.setLevel(level)
+def _root(f, *a, **kw):
+    if not root.handlers: basicConfig()
+    f(*a, **kw)
+def debug(msg, *a, **kw): _root(root.debug, msg, *a, **kw)
+def info(msg, *a, **kw): _root(root.info, msg, *a, **kw)
+def warning(msg, *a, **kw): _root(root.warning, msg, *a, **kw)
+warn = warning
+def error(msg, *a, **kw): _root(root.error, msg, *a, **kw)
+def exception(msg, *a, exc_info=True, **kw): _root(root.error, msg, *a, exc_info=exc_info, **kw)
+def critical(msg, *a, **kw): _root(root.critical, msg, *a, **kw)
+fatal = critical
+def log(level, msg, *a, **kw): _root(root.log, level, msg, *a, **kw)
+def captureWarnings(capture):
+    import warnings
+    if capture and not hasattr(warnings, "_plain"):
+        warnings._plain = warnings.showwarning
+        warnings.showwarning = lambda m, c, f, l, file=None, line=None: getLogger("py.warnings").warning("%s", warnings.formatwarning(m, c, f, l, line))
+    elif not capture and hasattr(warnings, "_plain"):
+        warnings.showwarning = warnings._plain
+        del warnings._plain
+def shutdown(handlers=None):
+    for h in reversed(_all[:]):
+        try:
+            h.flush()
+            h.close()
+        except (OSError, ValueError): pass
+import atexit
+atexit.register(shutdown)

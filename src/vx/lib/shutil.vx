@@ -1,0 +1,111 @@
+# profile: standard
+import os
+class Error(OSError): pass
+class SameFileError(Error): pass
+class SpecialFileError(OSError): pass
+class ReadError(OSError): pass
+def copyfileobj(src, dst, length=65536):
+    while buf := src.read(length):
+        dst.write(buf)
+def copyfile(src, dst, *, follow_symlinks=True):
+    import _os
+    if os.path.exists(dst) and os.path.samefile(src, dst):
+        raise SameFileError(f"{src!r} and {dst!r} are the same file")
+    if not follow_symlinks and os.path.islink(src):
+        os.symlink(os.readlink(src), dst)
+    else:
+        _os.copyfile(src, dst)
+    return dst
+def copymode(src, dst, *, follow_symlinks=True): os.chmod(dst, os.stat(src).st_mode & 0o7777)
+def copystat(src, dst, *, follow_symlinks=True):
+    s = os.stat(src)
+    os.chmod(dst, s.st_mode & 0o7777)
+    os.utime(dst, (s.st_atime, s.st_mtime))
+def _into(src, dst): return os.path.join(dst, os.path.basename(src)) if os.path.isdir(dst) else dst
+def copy(src, dst, *, follow_symlinks=True):
+    dst = _into(src, dst)
+    copyfile(src, dst, follow_symlinks=follow_symlinks)
+    copymode(src, dst)
+    return dst
+def copy2(src, dst, *, follow_symlinks=True):
+    dst = _into(src, dst)
+    copyfile(src, dst, follow_symlinks=follow_symlinks)
+    copystat(src, dst)
+    return dst
+def ignore_patterns(*pats):
+    import fnmatch
+    return lambda folder, names: {n for p in pats for n in fnmatch.filter(names, p)}
+def copytree(src, dst, symlinks=False, ignore=None, copy_function=copy2, ignore_dangling_symlinks=False, dirs_exist_ok=False):
+    names = os.listdir(src)
+    skip = set(ignore(os.fspath(src), names)) if ignore else set()
+    os.makedirs(dst, exist_ok=dirs_exist_ok)
+    for n in names:
+        if n in skip: continue
+        a, b = os.path.join(src, n), os.path.join(dst, n)
+        if symlinks and os.path.islink(a): os.symlink(os.readlink(a), b)
+        elif os.path.isdir(a): copytree(a, b, symlinks, ignore, copy_function, ignore_dangling_symlinks, dirs_exist_ok)
+        else: copy_function(a, b)
+    return dst
+def rmtree(path, ignore_errors=False, onerror=None, *, onexc=None, dir_fd=None):
+    def guard(f, p):
+        try: f(p)
+        except OSError as e:
+            if ignore_errors: return
+            if onexc is not None: onexc(f, p, e)
+            elif onerror is not None: onerror(f, p, (type(e), e, e.__traceback__))
+            else: raise
+    if os.path.islink(path):
+        raise OSError("Cannot call rmtree on a symbolic link")
+    def go(p):
+        for e in list(os.scandir(p)):
+            if e.is_dir(follow_symlinks=False): guard(go, e.path)
+            else: guard(os.unlink, e.path)
+        os.rmdir(p)
+    guard(go, os.fspath(path))
+def move(src, dst, copy_function=copy2):
+    real = os.path.join(dst, os.path.basename(os.fspath(src).rstrip("/\\"))) if os.path.isdir(dst) else dst
+    if real != dst and os.path.exists(real):
+        raise Error(f"Destination path {real!r} already exists")
+    try: os.rename(src, real)
+    except OSError:
+        if os.path.isdir(src):
+            copytree(src, real, symlinks=True, copy_function=copy_function)
+            rmtree(src)
+        else:
+            copy_function(src, real)
+            os.unlink(src)
+    return real
+def disk_usage(p):
+    import _os
+    from collections import namedtuple
+    return namedtuple("usage", "total used free")(*_os.disk(p))
+def which(cmd, mode=1, path=None):
+    ok = lambda p: os.path.isfile(p) and os.access(p, mode)
+    exts = os.environ.get("PATHEXT", ".EXE;.CMD;.BAT").split(";") if os.name == "nt" else [""]
+    names = [cmd] if os.name != "nt" or any(cmd.lower().endswith(e.lower()) for e in exts) else [cmd + e for e in exts]
+    if os.path.dirname(cmd):
+        return next((n for n in names if ok(n)), None)
+    for d in (path or os.environ.get("PATH", os.defpath)).split(os.pathsep):
+        for n in names:
+            p = os.path.join(d or ".", n)
+            if ok(p): return p
+    return None
+def get_terminal_size(fallback=(80, 24)): return os.get_terminal_size()
+def make_archive(base_name, format, root_dir=None, base_dir=None):
+    if format != "zip": raise ValueError(f"unknown archive format {format!r}")
+    import zipfile
+    root = root_dir or os.curdir
+    with zipfile.ZipFile(base_name + ".zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for folder, dirs, files in os.walk(os.path.join(root, base_dir or "")):
+            for f in files:
+                p = os.path.join(folder, f)
+                z.write(p, os.path.relpath(p, root))
+    return base_name + ".zip"
+def unpack_archive(filename, extract_dir=None, format=None):
+    name = os.fspath(filename)
+    if name.endswith((".zip", ".whl")):
+        import zipfile
+        with zipfile.ZipFile(name) as z: z.extractall(extract_dir or os.curdir)
+    else:
+        import tarfile
+        with tarfile.open(name) as t: t.extractall(extract_dir or os.curdir)

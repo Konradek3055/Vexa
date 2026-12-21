@@ -1,0 +1,99 @@
+QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONNUMERIC, QUOTE_NONE = 0, 1, 2, 3
+class Error(Exception): pass
+
+def reader(lines, dialect="excel", *, delimiter=",", quotechar='"', skipinitialspace=False, **kw):
+    row = []
+    field = []
+    quoted = started = False            # inside quotes / the record has begun
+    for line in lines:
+        i = 0
+        n = len(line)
+        begin = not started
+        started = True
+        while i < n:
+            c = line[i]
+            if quoted:
+                if c == quotechar:
+                    if i + 1 < n and line[i + 1] == quotechar:
+                        field.append(c)
+                        i += 1
+                    else:
+                        quoted = False
+                else:
+                    field.append(c)
+            elif c == quotechar and not field:
+                quoted = True
+            elif c == delimiter:
+                row.append("".join(field))
+                field = []
+            elif c == "\n" or c == "\r":
+                break
+            elif not (skipinitialspace and c == " " and not field):
+                field.append(c)
+            i += 1
+        if quoted:
+            continue
+        if line.strip("\r\n") == "" and begin:
+            yield []
+        else:
+            row.append("".join(field))
+            yield row
+        row = []
+        field = []
+        started = False
+    if quoted:
+        row.append("".join(field))
+        yield row
+
+class writer:
+    def __init__(self, f, dialect="excel", *, delimiter=",", quotechar='"', lineterminator="\r\n", quoting=0, **kw):
+        self._f, self._d, self._q, self._t, self._quoting = f, delimiter, quotechar, lineterminator, quoting
+    def _cell(self, v, only):
+        s = "" if v is None else str(v)
+        number = isinstance(v, (int, float))
+        need = self._quoting == 1 or self._quoting == 2 and not number
+        if self._quoting != 3 and (need or self._d in s or self._q in s or "\n" in s or "\r" in s or only and s == ""):
+            return self._q + s.replace(self._q, self._q * 2) + self._q
+        return s
+    def writerow(self, row):
+        row = list(row)
+        return self._f.write(self._d.join([self._cell(v, len(row) == 1) for v in row]) + self._t)
+    def writerows(self, rows):
+        for r in rows:
+            self.writerow(r)
+
+class DictReader:
+    def __init__(self, f, fieldnames=None, restkey=None, restval=None, **kw):
+        self._r = reader(f, **kw)
+        self._names = fieldnames
+        self.restkey, self.restval = restkey, restval
+    @property
+    def fieldnames(self):
+        if self._names is None:
+            self._names = next(self._r, None)
+        return self._names
+    def __iter__(self):
+        names = self.fieldnames
+        for row in self._r:
+            if not row:
+                continue
+            d = dict(zip(names, row))
+            if len(row) > len(names):
+                d[self.restkey] = row[len(names):]
+            for k in names[len(row):]:
+                d[k] = self.restval
+            yield d
+
+class DictWriter:
+    def __init__(self, f, fieldnames, restval="", extrasaction="raise", **kw):
+        self.fieldnames, self.restval, self.extrasaction = fieldnames, restval, extrasaction
+        self._w = writer(f, **kw)
+    def writeheader(self): return self._w.writerow(self.fieldnames)
+    def writerow(self, d):
+        extra = [k for k in d if k not in self.fieldnames]
+        if extra and self.extrasaction == "raise":
+            raise ValueError("dict contains fields not in fieldnames: " + ", ".join([repr(k) for k in extra]))
+        return self._w.writerow([d.get(k, self.restval) for k in self.fieldnames])
+    def writerows(self, rows):
+        for r in rows:
+            self.writerow(r)

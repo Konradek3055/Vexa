@@ -1,0 +1,60 @@
+# The calendar half of the module `time` (loaded on first use); clocks are native.
+import time as _t
+from datetime import _strftime, _strptime as _parse, _ord2ymd, _ymd2ord, _MONTHNAMES, _DAYNAMES
+class struct_time(tuple):
+    n_fields, n_sequence_fields, n_unnamed_fields = 11, 9, 0
+    def __new__(cls, seq, zone=None, off=None):
+        self = tuple.__new__(cls, tuple(seq)[:9])
+        self.tm_zone, self.tm_gmtoff = zone, off
+        return self
+    def __repr__(self): return "time.struct_time(" + ", ".join([f"{n}={v}" for n, v in zip(_FIELDS, self)]) + ")"
+_FIELDS = ["tm_year", "tm_mon", "tm_mday", "tm_hour", "tm_min", "tm_sec", "tm_wday", "tm_yday", "tm_isdst"]
+for _i, _n in enumerate(_FIELDS): setattr(struct_time, _n, property(lambda s, i=_i: s[i]))
+def _zone(t):
+    f = getattr(_t, "_local", None)
+    return f(t) if f else (0, 0, "UTC")
+def _fields(t, dst, zone, off):
+    days, s = divmod(int(t // 1) + off, 86400)
+    n = days + 719163
+    y, m, d = _ord2ymd(n)
+    return struct_time((y, m, d, s // 3600, s // 60 % 60, s % 60, (n + 6) % 7, n - _ymd2ord(y, 1, 1) + 1, dst), zone, off)
+def gmtime(t=None): return _fields(_t.time() if t is None else t, 0, "UTC", 0)
+def localtime(t=None):
+    t = _t.time() if t is None else t
+    off, dst, zone = _zone(int(t // 1))
+    return _fields(t, int(dst), zone, int(off))
+def mktime(t):
+    days = _ymd2ord(t[0] + (t[1] - 1) // 12, (t[1] - 1) % 12 + 1, 1) + t[2] - 1 - 719163
+    s = days * 86400 + t[3] * 3600 + t[4] * 60 + t[5]
+    offs = sorted({int(_zone(s - 86400)[0]), int(_zone(s + 86400)[0])}, reverse=True)
+    ok = [o for o in offs if _zone(s - o)[0] == o] or offs
+    if t[8] in (0, 1): ok = [o for o in ok if int(_zone(s - o)[1]) == t[8]] or ok
+    return float(s - ok[0])
+def strftime(fmt, t=None):
+    t = localtime() if t is None else t
+    class _Z:
+        def tzname(self): return getattr(t, "tm_zone", None) or ""
+        def utcoffset(self):
+            from datetime import timedelta
+            return timedelta(seconds=getattr(t, "tm_gmtoff", None) or 0)
+        def timestamp(self): return mktime(t)
+    return _strftime(fmt, t[0], t[1] or 1, t[2] or 1, t[3], t[4], t[5], 0, t[6], t[7] or 1, _Z())
+def strptime(text, fmt="%a %b %d %H:%M:%S %Y"):
+    y, m, d, h, mi, s, us, wd, yday, tz, zone = _parse(text, fmt)
+    n = _ymd2ord(y, m, d)
+    return struct_time((y, m, d, h, mi, s, (n + 6) % 7 if wd is None or y != 1900 else wd, n - _ymd2ord(y, 1, 1) + 1, 0 if zone in ("UTC", "GMT") else -1), zone, None if tz is None else int(tz.total_seconds()))
+def asctime(t=None):
+    t = localtime() if t is None else t
+    return f"{_DAYNAMES[t[6]][:3]} {_MONTHNAMES[t[1]][:3]} {t[2]:2} {t[3]:02}:{t[4]:02}:{t[5]:02} {t[0]}"
+def ctime(t=None): return asctime(localtime(t))
+def tzset(): pass
+_y = gmtime()[0]
+_jan, _jul = [_zone((_ymd2ord(_y, m, 1) - 719163) * 86400) for m in (1, 7)]
+_std, _sum = (_jul, _jan) if _jan[1] else (_jan, _jul)
+timezone, altzone, daylight = -int(_std[0]), -int(_sum[0]), int(_std[0] != _sum[0])
+tzname = (_std[2], _sum[2])
+CLOCK_REALTIME, CLOCK_MONOTONIC, CLOCK_PROCESS_CPUTIME_ID = 0, 1, 2
+def clock_gettime(c): return _t.time() if c == 0 else _t.monotonic() if c == 1 else _t.process_time()
+class _ClockInfo:
+    def __init__(self, **kw): self.__dict__.update(kw)
+def get_clock_info(name): return _ClockInfo(implementation="C++ std::chrono", monotonic=name != "time", adjustable=name == "time", resolution=1e-09)

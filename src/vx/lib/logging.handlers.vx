@@ -1,0 +1,122 @@
+# profile: standard
+import logging, os, time, re
+DEFAULT_TCP_LOGGING_PORT, SYSLOG_UDP_PORT = 9020, 514
+class BaseRotatingHandler(logging.FileHandler):
+    namer = rotator = None
+    def emit(self, record):
+        try:
+            if self.shouldRollover(record): self.doRollover()
+            logging.FileHandler.emit(self, record)
+        except Exception: self.handleError(record)
+    def rotation_filename(self, name): return self.namer(name) if callable(self.namer) else name
+    def rotate(self, source, dest):
+        if callable(self.rotator): self.rotator(source, dest)
+        elif os.path.exists(source): os.replace(source, dest)
+class RotatingFileHandler(BaseRotatingHandler):
+    def __init__(self, filename, mode="a", maxBytes=0, backupCount=0, encoding=None, delay=False, errors=None):
+        super().__init__(filename, "a" if maxBytes > 0 else mode, encoding, delay, errors)
+        self.maxBytes, self.backupCount = maxBytes, backupCount
+    def doRollover(self):
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+        if self.backupCount > 0:
+            for i in range(self.backupCount - 1, 0, -1):
+                a, b = self.rotation_filename(f"{self.baseFilename}.{i}"), self.rotation_filename(f"{self.baseFilename}.{i + 1}")
+                if os.path.exists(a): os.replace(a, b)
+            self.rotate(self.baseFilename, self.rotation_filename(self.baseFilename + ".1"))
+        self.mode = "w" if self.backupCount == 0 else "a"
+        if not self.delay: self.stream = self._open()
+    def shouldRollover(self, record):
+        if self.maxBytes <= 0: return False
+        if self.stream is None: self.stream = self._open()
+        self.stream.flush()
+        size = os.path.getsize(self.baseFilename)
+        return size > 0 and size + len((self.format(record) + self.terminator).encode("utf-8")) >= self.maxBytes
+class TimedRotatingFileHandler(BaseRotatingHandler):
+    def __init__(self, filename, when="h", interval=1, backupCount=0, encoding=None, delay=False, utc=False, atTime=None, errors=None):
+        super().__init__(filename, "a", encoding, delay, errors)
+        self.when, self.backupCount, self.utc, self.atTime = when.upper(), backupCount, utc, atTime
+        kinds = {"S": (1, "%Y-%m-%d_%H-%M-%S"), "M": (60, "%Y-%m-%d_%H-%M"), "H": (3600, "%Y-%m-%d_%H"), "D": (86400, "%Y-%m-%d"), "MIDNIGHT": (86400, "%Y-%m-%d"), "W": (604800, "%Y-%m-%d")}
+        k = "W" if self.when.startswith("W") else self.when
+        if k not in kinds: raise ValueError(f"Invalid rollover interval specified: {self.when}")
+        self.interval, self.suffix = kinds[k][0] * interval, kinds[k][1]
+        self.rolloverAt = self.computeRollover(int(os.path.getmtime(self.baseFilename) if os.path.exists(self.baseFilename) else time.time()))
+    def computeRollover(self, now):
+        if self.when != "MIDNIGHT" and not self.when.startswith("W"): return now + self.interval
+        t = time.gmtime(now) if self.utc else time.localtime(now)
+        at = self.atTime.hour * 3600 + self.atTime.minute * 60 + self.atTime.second if self.atTime else 0
+        left = at - (t[3] * 3600 + t[4] * 60 + t[5])
+        if left <= 0: left += 86400
+        r = now + left
+        if self.when.startswith("W"): r += (int(self.when[1]) - (t[6] + (left + t[3] * 3600 + t[4] * 60 + t[5]) // 86400) % 7) % 7 * 86400
+        return r
+    def shouldRollover(self, record): return time.time() >= self.rolloverAt
+    def getFilesToDelete(self):
+        d, base = os.path.split(self.baseFilename)
+        out = sorted([os.path.join(d, f) for f in os.listdir(d) if f.startswith(base + ".") and re.match(r"\d{4}-\d\d-\d\d(_\d\d(-\d\d){0,2})?$", f[len(base) + 1:])])
+        return out[:max(0, len(out) - self.backupCount)]
+    def doRollover(self):
+        t = self.rolloverAt - self.interval
+        dest = self.rotation_filename(self.baseFilename + "." + time.strftime(self.suffix, time.gmtime(t) if self.utc else time.localtime(t)))
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+        if os.path.exists(dest): os.remove(dest)
+        self.rotate(self.baseFilename, dest)
+        if self.backupCount > 0:
+            for f in self.getFilesToDelete(): os.remove(f)
+        if not self.delay: self.stream = self._open()
+        now = int(time.time())
+        while self.rolloverAt <= now: self.rolloverAt = self.computeRollover(max(self.rolloverAt, now - self.interval))
+class WatchedFileHandler(logging.FileHandler): pass
+class BufferingHandler(logging.Handler):
+    def __init__(self, capacity):
+        super().__init__()
+        self.capacity, self.buffer = capacity, []
+    def shouldFlush(self, record): return len(self.buffer) >= self.capacity
+    def emit(self, record):
+        self.buffer.append(record)
+        if self.shouldFlush(record): self.flush()
+    def flush(self): self.buffer.clear()
+    def close(self):
+        try: self.flush()
+        finally: super().close()
+class MemoryHandler(BufferingHandler):
+    def __init__(self, capacity, flushLevel=logging.ERROR, target=None, flushOnClose=True):
+        super().__init__(capacity)
+        self.flushLevel, self.target, self.flushOnClose = flushLevel, target, flushOnClose
+    def shouldFlush(self, record): return len(self.buffer) >= self.capacity or record.levelno >= self.flushLevel
+    def setTarget(self, t): self.target = t
+    def flush(self):
+        if self.target:
+            for r in self.buffer: self.target.handle(r)
+            self.buffer.clear()
+class QueueHandler(logging.Handler):
+    listener = None
+    def __init__(self, queue):
+        super().__init__()
+        self.queue = queue
+    def enqueue(self, record): self.queue.put_nowait(record)
+    def prepare(self, record):
+        record.message = record.msg = self.format(record)
+        record.args = record.exc_info = record.exc_text = record.stack_info = None
+        return record
+    def emit(self, record):
+        try: self.enqueue(self.prepare(record))
+        except Exception: self.handleError(record)
+class QueueListener:
+    def __init__(self, queue, *handlers, respect_handler_level=False): self.queue, self.handlers, self.respect_handler_level, self._thread = queue, handlers, respect_handler_level, None
+    def handle(self, record):
+        for h in self.handlers:
+            if not self.respect_handler_level or record.levelno >= h.level: h.handle(record)
+    def _run(self):
+        while (r := self.queue.get()) is not None: self.handle(r)
+    def start(self):
+        import threading
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+    def stop(self):
+        self.queue.put_nowait(None)
+        self._thread.join()
+        self._thread = None

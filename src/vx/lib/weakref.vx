@@ -1,0 +1,176 @@
+# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+class ReferenceType:
+    __slots__ = ("_r", "__callback__", "_h", "__weakref__")
+    def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
+    def __call__(self): return __weak_get(self._r)
+    def __eq__(self, o):
+        if not isinstance(o, ReferenceType): return NotImplemented
+        a, b = self(), o()
+        return self is o if a is None or b is None else a == b
+    def __hash__(self):
+        if self._h is None:
+            o = self()
+            if o is None: raise TypeError("weak object has gone away")
+            self._h = hash(o)
+        return self._h
+    def __repr__(self):
+        o = self()
+        return "<weakref; dead>" if o is None else f"<weakref; to '{type(o).__name__}'>"
+ref = ReferenceType
+class WeakMethod(ref):
+    def __init__(self, m, callback=None):
+        self._f, self._t = m.__func__, type(m)
+        ref.__init__(self, m.__self__, callback)
+    def __call__(self):
+        o = ref.__call__(self)
+        return None if o is None else self._f.__get__(o, type(o))
+class CallableProxyType: pass
+class ProxyType:
+    def __init__(self, obj, callback=None): object.__setattr__(self, "_ref", ref(obj, callback))
+    def _o(self):
+        o = object.__getattribute__(self, "_ref")()
+        if o is None: raise ReferenceError("weakly-referenced object no longer exists")
+        return o
+    def __getattr__(self, n): return getattr(ProxyType._o(self), n)
+    def __setattr__(self, n, v): setattr(ProxyType._o(self), n, v)
+    def __call__(self, *a, **kw): return ProxyType._o(self)(*a, **kw)
+    def __getitem__(self, k): return ProxyType._o(self)[k]
+    def __len__(self): return len(ProxyType._o(self))
+    def __iter__(self): return iter(ProxyType._o(self))
+    def __bool__(self): return bool(ProxyType._o(self))
+    def __eq__(self, o): return ProxyType._o(self) == o
+    def __hash__(self): raise TypeError("unhashable type: 'weakref.ProxyType'")
+    def __str__(self): return str(ProxyType._o(self))
+proxy = ProxyType
+def getweakrefcount(o): return 0
+def getweakrefs(o): return []
+class WeakValueDictionary:
+    def __init__(self, other=(), /, **kw):
+        self._d = {}
+        self.update(other, **kw)
+    def _clean(self):
+        for k in [k for k, r in self._d.items() if r() is None]: del self._d[k]
+    def __getitem__(self, k):
+        o = self._d[k]()
+        if o is None: raise KeyError(k)
+        return o
+    def __setitem__(self, k, v):
+        if len(self._d) % 64 == 63: self._clean()
+        self._d[k] = ref(v)
+    def __delitem__(self, k): del self._d[k]
+    def __contains__(self, k): return k in self._d and self._d[k]() is not None
+    def __len__(self):
+        self._clean()
+        return len(self._d)
+    def get(self, k, default=None):
+        r = self._d.get(k)
+        o = None if r is None else r()
+        return default if o is None else o
+    def items(self):
+        for k, r in list(self._d.items()):
+            if (o := r()) is not None: yield k, o
+    def keys(self): return (k for k, _ in self.items())
+    __iter__ = keys
+    def values(self): return (v for _, v in self.items())
+    def valuerefs(self): return list(self._d.values())
+    def pop(self, k, *default):
+        r = self._d.pop(k, None)
+        o = None if r is None else r()
+        if o is None:
+            if default: return default[0]
+            raise KeyError(k)
+        return o
+    def popitem(self):
+        while self._d:
+            k, r = self._d.popitem()
+            if (o := r()) is not None: return k, o
+        raise KeyError("dictionary is empty")
+    def setdefault(self, k, v=None):
+        o = self.get(k)
+        if o is not None: return o
+        self[k] = v
+        return v
+    def update(self, other=(), /, **kw):
+        for k, v in {**dict(other), **kw}.items(): self[k] = v
+    def clear(self): self._d.clear()
+    def copy(self): return WeakValueDictionary(dict(self.items()))
+    def __repr__(self): return f"<WeakValueDictionary with {len(self)} items>"
+class WeakKeyDictionary:
+    def __init__(self, other=None):
+        self._d = {}
+        if other is not None: self.update(other)
+    def _clean(self):
+        if any([r() is None for r in self._d]): self._d = {r: v for r, v in self._d.items() if r() is not None}
+    def __getitem__(self, k): return self._d[ref(k)]
+    def __setitem__(self, k, v):
+        if len(self._d) % 64 == 63: self._clean()
+        self._d[ref(k)] = v
+    def __delitem__(self, k): del self._d[ref(k)]
+    def __contains__(self, k):
+        try: return ref(k) in self._d
+        except TypeError: return False
+    def __len__(self):
+        self._clean()
+        return len(self._d)
+    def get(self, k, default=None): return self._d.get(ref(k), default)
+    def items(self):
+        for r, v in list(self._d.items()):
+            if (o := r()) is not None: yield o, v
+    def keys(self): return (k for k, _ in self.items())
+    __iter__ = keys
+    def values(self): return (v for _, v in self.items())
+    def keyrefs(self): return list(self._d)
+    def pop(self, k, *default): return self._d.pop(ref(k), *default)
+    def setdefault(self, k, v=None): return self._d.setdefault(ref(k), v)
+    def update(self, other=(), /, **kw):
+        for k, v in other.items() if hasattr(other, "items") else other: self[k] = v
+    def clear(self): self._d.clear()
+    def copy(self): return WeakKeyDictionary(self)
+    def __repr__(self): return f"<WeakKeyDictionary with {len(self)} items>"
+class WeakSet:
+    def __init__(self, data=None):
+        self._d = WeakKeyDictionary()
+        for x in data or (): self.add(x)
+    def add(self, x): self._d[x] = True
+    def discard(self, x): self._d.pop(x, None)
+    def remove(self, x): del self._d[x]
+    def __contains__(self, x): return x in self._d
+    def __iter__(self): return iter(self._d.keys())
+    def __len__(self): return len(self._d)
+    def clear(self): self._d.clear()
+    def copy(self): return WeakSet(self)
+    def update(self, other):
+        for x in other: self.add(x)
+    def pop(self):
+        for x in self:
+            self.discard(x)
+            return x
+        raise KeyError("pop from empty WeakSet")
+    def __or__(self, o): return WeakSet(list(self) + list(o))
+    def __repr__(self): return "{" + ", ".join(map(repr, self)) + "}"
+_finalizers = {}
+class finalize:
+    _next = 0
+    def __init__(self, obj, func, /, *args, **kw):
+        self.atexit = True
+        self._k = finalize._next
+        finalize._next += 1
+        _finalizers[self._k] = (ref(obj, lambda r: self()), func, args, kw)
+        if self._k == 0:
+            import atexit
+            atexit.register(_run_finalizers)
+    def __call__(self, _=None):
+        x = _finalizers.pop(self._k, None)
+        if x is not None: return x[1](*x[2], **x[3])
+    def detach(self):
+        x = _finalizers.pop(self._k, None)
+        return None if x is None else (x[0](), *x[1:])
+    def peek(self):
+        x = _finalizers.get(self._k)
+        return None if x is None else (x[0](), *x[1:])
+    @property
+    def alive(self): return self._k in _finalizers
+def _run_finalizers():
+    for k in sorted(_finalizers, reverse=True):
+        _, f, a, kw = _finalizers.pop(k)
+        f(*a, **kw)

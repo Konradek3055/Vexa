@@ -1,0 +1,79 @@
+class SimpleNamespace:
+    def __init__(self, mapping=None, /, **kw):
+        for k, v in {**(mapping or {}), **kw}.items():
+            setattr(self, k, v)
+    def __eq__(self, o): return isinstance(o, SimpleNamespace) and self.__dict__ == o.__dict__
+    __hash__ = None
+    def __replace__(self, **kw): return SimpleNamespace(**{**self.__dict__, **kw})
+    def __repr__(self): return "namespace(" + ", ".join([f"{k}={v!r}" for k, v in self.__dict__.items()]) + ")"
+
+def _f(): pass
+def _g(): yield
+class _C:
+    def m(self): pass
+FunctionType = type(_f)
+LambdaType = FunctionType
+GeneratorType = type(_g())
+MethodType = type(_C().m)
+BuiltinFunctionType = type(len)
+NoneType = type(None)
+BuiltinMethodType = BuiltinFunctionType
+WrapperDescriptorType = MethodWrapperType = MethodDescriptorType = ClassMethodDescriptorType = GetSetDescriptorType = MemberDescriptorType = BuiltinFunctionType
+async def _co(): pass
+async def _ag(): yield
+_c = _co()
+CoroutineType = type(_c)
+_c.close()
+AsyncGeneratorType = type(_ag())
+EllipsisType, NotImplementedType = type(...), type(NotImplemented)
+from _types import GenericAlias, UnionType, traceback as TracebackType, _Frame as FrameType, _Code as CodeType
+class ModuleType:
+    """module(name): a new module."""
+    def __new__(cls, name="", doc=None): return __new_module(name, doc)
+    def __instancecheck__(self, v): return False
+class _ModuleMeta(type):
+    def __instancecheck__(cls, v): return __is_module(v)
+ModuleType = _ModuleMeta("ModuleType", (), {"__new__": ModuleType.__dict__["__new__"], "__doc__": "module(name): a new module."})
+class CellType:
+    def __init__(self, *v):
+        if v: self.cell_contents = v[0]
+    def __repr__(self): return "<cell>" if hasattr(self, "cell_contents") else "<cell: empty>"
+class mappingproxy:
+    """Read-only view of a dict."""
+    __slots__ = ("_m",)
+    def __init__(self, mapping): object.__setattr__(self, "_m", mapping)
+    def __getitem__(self, k): return self._m[k]
+    def __len__(self): return len(self._m)
+    def __iter__(self): return iter(self._m)
+    def __contains__(self, k): return k in self._m
+    def get(self, k, d=None): return self._m.get(k, d)
+    def keys(self): return self._m.keys()
+    def values(self): return self._m.values()
+    def items(self): return self._m.items()
+    def copy(self): return self._m.copy()
+    def __or__(self, o): return self._m | (o._m if isinstance(o, mappingproxy) else o)
+    def __ror__(self, o): return o | self._m
+    def __eq__(self, o): return self._m == (o._m if isinstance(o, mappingproxy) else o)
+    def __reversed__(self): return reversed(self._m)
+    def __hash__(self): return hash(self._m)
+    def __str__(self): return str(self._m)
+    def __repr__(self): return f"mappingproxy({self._m!r})"
+MappingProxyType = mappingproxy
+class DynamicClassAttribute(property): pass
+def coroutine(f): return f
+def resolve_bases(bases):
+    out = []
+    for b in bases:
+        if not isinstance(b, type) and hasattr(b, "__mro_entries__"): out += b.__mro_entries__(bases)
+        else: out.append(b)
+    return tuple(out)
+def get_original_bases(cls): return cls.__dict__.get("__orig_bases__", cls.__bases__)
+def prepare_class(name, bases=(), kwds=None):
+    kwds = dict(kwds or {})
+    return kwds.pop("metaclass", type(bases[0]) if bases else type), {}, kwds
+def new_class(name, bases=(), kwds=None, exec_body=None):
+    ns = {}
+    if exec_body is not None:
+        exec_body(ns)
+    kwds = dict(kwds or {})
+    return kwds.pop("metaclass", type(bases[0]) if bases else type)(name, resolve_bases(bases), ns, **kwds)

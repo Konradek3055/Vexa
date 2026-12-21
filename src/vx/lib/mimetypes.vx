@@ -1,0 +1,29 @@
+import re
+_T = """application/javascript js mjs|application/json json|application/manifest+json webmanifest|application/msword doc|application/octet-stream bin exe dll so o obj a|application/pdf pdf|application/postscript ps ai eps|application/rtf rtf|application/vnd.ms-excel xls|application/vnd.ms-powerpoint ppt|application/vnd.openxmlformats-officedocument.wordprocessingml.document docx|application/vnd.openxmlformats-officedocument.spreadsheetml.sheet xlsx|application/vnd.openxmlformats-officedocument.presentationml.presentation pptx|application/wasm wasm|application/x-tar tar|application/x-sh sh|application/xml xsl rdf wsdl|application/zip zip|application/x-7z-compressed 7z|application/vnd.android.package-archive apk|audio/aac aac|audio/mp4 m4a|audio/mpeg mp3 mp2|audio/ogg ogg oga opus|audio/x-wav wav|audio/flac flac|image/avif avif|image/bmp bmp|image/gif gif|image/jpeg jpg jpeg jpe|image/png png|image/svg+xml svg|image/tiff tiff tif|image/vnd.microsoft.icon ico|image/webp webp|text/css css|text/csv csv|text/html html htm|text/markdown md markdown|text/plain txt bat c h ksh pl srt|text/x-python py|text/x-vx vx|text/xml xml|text/calendar ics|text/tab-separated-values tsv|video/mp4 mp4|video/mpeg mpeg mpg|video/quicktime mov qt|video/webm webm|video/x-msvideo avi|video/x-matroska mkv|font/ttf ttf|font/otf otf|font/woff woff|font/woff2 woff2"""
+types_map = {}
+for _l in _T.split("|"):
+    _p = _l.split()
+    for _e in _p[1:]: types_map["." + _e] = _p[0]
+types_map[".js"] = types_map[".mjs"] = "text/javascript"
+encodings_map = {".gz": "gzip", ".Z": "compress", ".bz2": "bzip2", ".xz": "xz", ".br": "br"}
+suffix_map = {".svgz": ".svg.gz", ".tgz": ".tar.gz", ".taz": ".tar.gz", ".tz": ".tar.gz", ".tbz2": ".tar.bz2", ".txz": ".tar.xz"}
+common_types = {}
+inited = True
+def init(files=None): pass
+def guess_type(url, strict=True):
+    p = str(url)
+    if p.startswith("data:"): return p[5:].split(",")[0].split(";")[0] or "text/plain", None
+    p = re.sub(r"^[a-z]+://[^/]*", "", p).split("?")[0].split("#")[0] if "://" in p else p
+    name = p.replace("\\", "/").rsplit("/", 1)[-1]
+    def cut(n):
+        k = n.rfind(".")
+        return (n[:k], n[k:]) if k > 0 else (n, "")
+    base, ext = cut(name)
+    if ext in suffix_map: base, ext = cut(base + suffix_map[ext])
+    enc = encodings_map.get(ext)
+    if enc: base, ext = cut(base)
+    return types_map.get(ext) or types_map.get(ext.lower()), enc
+guess_file_type = guess_type
+def guess_all_extensions(t, strict=True): return [e for e, x in types_map.items() if x == t.lower()]
+def guess_extension(t, strict=True): return next(iter(guess_all_extensions(t)), None)
+def add_type(t, ext, strict=True): types_map[ext] = t

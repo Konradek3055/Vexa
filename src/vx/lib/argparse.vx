@@ -1,0 +1,550 @@
+import sys, re as _re
+SUPPRESS, OPTIONAL, ZERO_OR_MORE, ONE_OR_MORE, PARSER, REMAINDER = "==SUPPRESS==", "?", "*", "+", "A...", "..."
+class ArgumentError(Exception):
+    def __init__(self, argument, message):
+        self.argument_name = None if argument is None else "/".join(argument.option_strings) or (argument.metavar if isinstance(argument.metavar, str) and argument.metavar != SUPPRESS else None) or (argument.dest if argument.dest != SUPPRESS else None) or ("{" + ",".join(map(str, argument.choices)) + "}" if argument.choices else None)
+        self.message = message
+    def __str__(self): return self.message if self.argument_name is None else f"argument {self.argument_name}: {self.message}"
+class ArgumentTypeError(Exception): pass
+class Namespace:
+    def __init__(self, **kw): self.__dict__.update(kw)
+    def __eq__(self, o): return self.__dict__ == o.__dict__ if isinstance(o, Namespace) else NotImplemented
+    def __contains__(self, k): return k in self.__dict__
+    def __repr__(self): return "Namespace(" + ", ".join([f"{k}={v!r}" if k.isidentifier() else f"**{{{k!r}: {v!r}}}" for k, v in self.__dict__.items()]) + ")"
+class FileType:
+    def __init__(self, mode="r", bufsize=-1, encoding=None, errors=None): self._mode, self._encoding, self._errors = mode, encoding, errors
+    def __call__(self, s):
+        if s == "-": return sys.stdin if "r" in self._mode else sys.stdout
+        try: return open(s, self._mode, encoding=self._encoding, errors=self._errors)
+        except OSError as e: raise ArgumentTypeError(f"can't open '{s}': {e}")
+
+class HelpFormatter:
+    def __init__(self, prog, indent_increment=2, max_help_position=24, width=None, color=False):
+        if width is None:
+            try:
+                import shutil
+                width = shutil.get_terminal_size().columns - 2
+            except (ImportError, OSError): width = 78
+        self._prog, self._indent, self._width, self._level = prog, indent_increment, width, 0
+        self._max = min(max_help_position, max(width - 20, indent_increment * 2))
+        self._out = []
+    def add_usage(self, usage, actions, groups, prefix=None):
+        if usage is not SUPPRESS: self._out.append(self._format_usage(usage, actions, groups, prefix))
+    def add_text(self, text):
+        if text is not SUPPRESS and text is not None: self._out.append(self._format_text(text))
+    def format_help(self): return _re.sub(r"\n\n\n+", "\n\n", "".join(self._out)).strip("\n") + "\n"
+    def _format_text(self, text):
+        if "%(prog)" in text: text = text % {"prog": self._prog}
+        return self._fill_text(text, max(self._width, 11), "") + "\n\n"
+    def _fill_text(self, text, width, indent):
+        import textwrap
+        return textwrap.fill(_re.sub(r"\s+", " ", text).strip(), width, initial_indent=indent, subsequent_indent=indent)
+    def _split_lines(self, text, width):
+        import textwrap
+        return textwrap.wrap(_re.sub(r"\s+", " ", text).strip(), width)
+    def _format_usage(self, usage, actions, groups, prefix):
+        prefix = "usage: " if prefix is None else prefix
+        if usage is not None: return f"{prefix}{usage % {'prog': self._prog}}\n\n"
+        opts, pos = [a for a in actions if a.option_strings], [a for a in actions if not a.option_strings]
+        parts = [self._parts(opts, groups), self._parts(pos, groups)]
+        text = " ".join([self._prog] + parts[0] + parts[1])
+        if len(prefix) + len(text) > self._width:
+            def lines(parts, indent, first=None):
+                out, line, n = [], [first] if first else [], len(first) if first else len(indent) - 1
+                if first: n = len(prefix) + len(first)
+                for p in parts:
+                    if n + 1 + len(p) > self._width and line:
+                        out.append(indent + " ".join(line))
+                        line, n = [], len(indent) - 1
+                    line.append(p)
+                    n += len(p) + 1
+                if line: out.append(indent + " ".join(line))
+                if first: out[0] = out[0][len(indent):]
+                return out
+            if len(prefix) + len(self._prog) <= 0.75 * self._width:
+                indent = " " * (len(prefix) + len(self._prog) + 1)
+                l = lines(parts[0], indent, self._prog) + lines(parts[1], indent) if parts[0] else lines(parts[1], indent, self._prog) if parts[1] else [self._prog]
+            else:
+                indent = " " * len(prefix)
+                l = lines(parts[0] + parts[1], indent)
+                if len(l) > 1: l = lines(parts[0], indent) + lines(parts[1], indent)
+                l = [self._prog] + l
+            text = "\n".join(l)
+        return f"{prefix}{text}\n\n"
+    def _parts(self, actions, groups):
+        out, done = [], set()
+        for a in actions:
+            if id(a) in done or a.help is SUPPRESS: continue
+            g = next((g for g in groups if a in g._group_actions and all([x in actions for x in g._group_actions])), None)
+            if g:
+                items = [x for x in g._group_actions if x.help is not SUPPRESS]
+                done.update([id(x) for x in g._group_actions])
+                s = " | ".join([self._usage(x, False) for x in items])
+                out.append(f"({s})" if g.required and len(items) > 1 else s if g.required else f"[{s}]")
+            else: out.append(self._usage(a, True))
+        return out
+    def _usage(self, a, brackets):
+        if not a.option_strings:
+            d = self._get_default_metavar_for_positional(a)
+            s = self._format_args(a, d)
+            return s[1:-1] if not brackets and s[0] == "[" and s[-1] == "]" else s
+        s = a.format_usage() if a.nargs == 0 else a.option_strings[0] + " " + self._format_args(a, self._get_default_metavar_for_optional(a))
+        return f"[{s}]" if brackets and not a.required else s
+    def _get_default_metavar_for_optional(self, a): return a.dest.upper()
+    def _get_default_metavar_for_positional(self, a): return a.dest
+    def _metavar(self, a, default):
+        m = a.metavar if a.metavar is not None else "{" + ",".join(map(str, a.choices)) + "}" if a.choices is not None else default
+        return m if isinstance(m, tuple) else (m,)
+    def _format_args(self, a, default):
+        m, n = self._metavar(a, default), a.nargs
+        if n is None: return m[0]
+        if n == "?": return f"[{m[0]}]"
+        if n == "*": return f"[{m[0]} [{m[1]} ...]]" if len(m) == 2 else f"[{m[0]} ...]"
+        if n == "+": return f"{m[0]} [{m[-1]} ...]"
+        if n == REMAINDER: return "..."
+        if n == PARSER: return f"{m[0]} ..."
+        if n == SUPPRESS: return ""
+        return " ".join(m if len(m) == n else m * n)
+    def _invocation(self, a):
+        if not a.option_strings: return " ".join(self._metavar(a, self._get_default_metavar_for_positional(a)))
+        if a.nargs == 0: return ", ".join(a.option_strings)
+        return ", ".join(a.option_strings) + " " + self._format_args(a, self._get_default_metavar_for_optional(a))
+    def _get_help_string(self, a): return a.help
+    def _expand_help(self, a):
+        p = {k: getattr(v, "__name__", v) for k, v in {**vars(a), "prog": self._prog}.items() if v is not SUPPRESS}
+        if p.get("choices") is not None: p["choices"] = ", ".join(map(str, p["choices"]))
+        return self._get_help_string(a) % p
+    def _entries(self, actions, level=1):
+        for a in actions:
+            if a.help is SUPPRESS: continue
+            yield a, level
+            if isinstance(a, _SubParsersAction):
+                for x in self._entries(a._choices_actions, level + 1): yield x
+    def add_section(self, title, description, actions):
+        rows = list(self._entries(actions))
+        if not rows and not description: return
+        self._out.append("\n" + (f"{title}:\n" if title and title is not SUPPRESS else ""))
+        if description: self._out.append(self._fill_text(description % {"prog": self._prog} if "%(prog)" in description else description, self._width - self._indent, " " * self._indent) + "\n\n")
+        self._rows += [(a, l) for a, l in rows]
+        for a, l in rows: self._out.append((a, l))
+    _rows = ()
+    def finish(self):
+        longest = max([len(self._invocation(a)) + l * self._indent for a, l in self._rows], default=0)
+        at = min(longest + 2, self._max)
+        self._out = [self._action(x, at) if isinstance(x, tuple) else x for x in self._out]
+    def _action(self, row, at):
+        a, l = row
+        ind, head = " " * (l * self._indent), self._invocation(a)
+        if not a.help or not a.help.strip(): return f"{ind}{head}\n"
+        lines = self._split_lines(self._expand_help(a), max(self._width - at, 11))
+        room = at - len(ind) - 2
+        if len(head) <= room: out = ind + head.ljust(room) + "  " + lines[0] + "\n"
+        else: out = f"{ind}{head}\n{' ' * at}{lines[0]}\n"
+        return out + "".join([" " * at + x + "\n" for x in lines[1:]])
+class RawDescriptionHelpFormatter(HelpFormatter):
+    def _fill_text(self, text, width, indent): return "".join([indent + l for l in text.splitlines(keepends=True)])
+class RawTextHelpFormatter(RawDescriptionHelpFormatter):
+    def _split_lines(self, text, width): return text.splitlines()
+class ArgumentDefaultsHelpFormatter(HelpFormatter):
+    def _get_help_string(self, a):
+        h = a.help or ""
+        return h + " (default: %(default)s)" if "%(default)" not in h and a.default is not SUPPRESS and (a.option_strings or a.nargs in ("?", "*")) and a.help else h
+class MetavarTypeHelpFormatter(HelpFormatter):
+    def _get_default_metavar_for_optional(self, a): return a.type.__name__
+    def _get_default_metavar_for_positional(self, a): return a.type.__name__
+
+class Action:
+    def __init__(self, option_strings, dest, nargs=None, const=None, default=None, type=None, choices=None, required=False, help=None, metavar=None, deprecated=False):
+        self.option_strings, self.dest, self.nargs, self.const, self.default, self.type, self.choices, self.required, self.help, self.metavar, self.deprecated = option_strings, dest, nargs, const, default, type, choices, required, help, metavar, deprecated
+    def format_usage(self): return self.option_strings[0]
+    def __call__(self, parser, namespace, values, option_string=None): raise NotImplementedError(".__call__() not defined")
+    def __repr__(self): return type(self).__name__ + "(" + ", ".join([f"{n}={getattr(self, n)!r}" for n in ("option_strings", "dest", "nargs", "const", "default", "type", "choices", "required", "help", "metavar", "deprecated")]) + ")"
+class _StoreAction(Action):
+    def __init__(self, option_strings, dest, nargs=None, const=None, **kw):
+        if nargs == 0: raise ValueError("nargs for store actions must be != 0; if you have nothing to store, actions such as store true or store const may be more appropriate")
+        if const is not None and nargs != "?": raise ValueError("nargs must be '?' to supply const")
+        super().__init__(option_strings, dest, nargs, const, **kw)
+    def __call__(self, parser, ns, values, option_string=None): setattr(ns, self.dest, values)
+class _StoreConstAction(Action):
+    def __init__(self, option_strings, dest, const=None, default=None, required=False, help=None, metavar=None, deprecated=False): super().__init__(option_strings, dest, 0, const, default, None, None, required, help, metavar, deprecated)
+    def __call__(self, parser, ns, values, option_string=None): setattr(ns, self.dest, self.const)
+class _StoreTrueAction(_StoreConstAction):
+    def __init__(self, option_strings, dest, default=False, required=False, help=None, deprecated=False): super().__init__(option_strings, dest, True, default, required, help, None, deprecated)
+class _StoreFalseAction(_StoreConstAction):
+    def __init__(self, option_strings, dest, default=True, required=False, help=None, deprecated=False): super().__init__(option_strings, dest, False, default, required, help, None, deprecated)
+def _items(x): return [] if x is None else list(x) if isinstance(x, (list, tuple)) else x.copy()
+class _AppendAction(Action):
+    def __call__(self, parser, ns, values, option_string=None): setattr(ns, self.dest, _items(getattr(ns, self.dest, None)) + [values])
+class _AppendConstAction(_StoreConstAction):
+    def __call__(self, parser, ns, values, option_string=None): setattr(ns, self.dest, _items(getattr(ns, self.dest, None)) + [self.const])
+class _ExtendAction(_AppendAction):
+    def __call__(self, parser, ns, values, option_string=None): setattr(ns, self.dest, _items(getattr(ns, self.dest, None)) + list(values))
+class _CountAction(Action):
+    def __init__(self, option_strings, dest, default=None, required=False, help=None, deprecated=False): super().__init__(option_strings, dest, 0, None, default, None, None, required, help, None, deprecated)
+    def __call__(self, parser, ns, values, option_string=None): setattr(ns, self.dest, (getattr(ns, self.dest, None) or 0) + 1)
+class _HelpAction(Action):
+    def __init__(self, option_strings, dest=SUPPRESS, default=SUPPRESS, help=None, deprecated=False): super().__init__(option_strings, dest, 0, None, default, None, None, False, help, None, deprecated)
+    def __call__(self, parser, ns, values, option_string=None):
+        parser.print_help()
+        parser.exit()
+class _VersionAction(Action):
+    def __init__(self, option_strings, version=None, dest=SUPPRESS, default=SUPPRESS, help=None, deprecated=False):
+        super().__init__(option_strings, dest, 0, None, default, None, None, False, "show program's version number and exit" if help is None else help, None, deprecated)
+        self.version = version
+    def __call__(self, parser, ns, values, option_string=None):
+        f = parser._get_formatter()
+        f.add_text(self.version or parser.version)
+        parser._print_message(f.format_help(), sys.stdout)
+        parser.exit()
+class BooleanOptionalAction(Action):
+    def __init__(self, option_strings, dest, default=None, required=False, help=None, deprecated=False):
+        names = []
+        for o in option_strings:
+            names.append(o)
+            if o.startswith("--"): names.append("--no-" + o[2:])
+        super().__init__(names, dest, 0, None, default, None, None, required, help, None, deprecated)
+    def __call__(self, parser, ns, values, option_string=None): setattr(ns, self.dest, not option_string.startswith("--no-"))
+    def format_usage(self): return " | ".join(self.option_strings)
+class _SubParsersAction(Action):
+    class _ChoicesPseudoAction(Action):
+        def __init__(self, name, aliases, help): super().__init__([], name, metavar=name + (f" ({', '.join(aliases)})" if aliases else ""), help=help)
+    def __init__(self, option_strings, prog, parser_class, dest=SUPPRESS, required=False, help=None, metavar=None):
+        self._prog_prefix, self._parser_class, self._name_parser_map, self._choices_actions = prog, parser_class, {}, []
+        super().__init__(option_strings, dest, PARSER, None, None, None, self._name_parser_map, required, help, metavar)
+    def add_parser(self, name, *, deprecated=False, **kw):
+        if kw.get("prog") is None: kw["prog"] = f"{self._prog_prefix} {name}"
+        aliases = kw.pop("aliases", ())
+        if name in self._name_parser_map: raise ValueError(f"conflicting subparser: {name}")
+        if "help" in kw: self._choices_actions.append(self._ChoicesPseudoAction(name, aliases, kw.pop("help")))
+        p = self._parser_class(**kw)
+        for n in (name, *aliases): self._name_parser_map[n] = p
+        return p
+    def __call__(self, parser, ns, values, option_string=None):
+        name, rest = values[0], values[1:]
+        if self.dest is not SUPPRESS: setattr(ns, self.dest, name)
+        if name not in self._name_parser_map: raise ArgumentError(self, f"unknown parser {name!r} (choices: {', '.join(self._name_parser_map)})")
+        sub, extra = self._name_parser_map[name].parse_known_args(rest, None)
+        for k, v in vars(sub).items(): setattr(ns, k, v)
+        if extra: ns.__dict__.setdefault("_unrecognized_args", []).extend(extra)
+
+_ACTIONS = {None: _StoreAction, "store": _StoreAction, "store_const": _StoreConstAction, "store_true": _StoreTrueAction, "store_false": _StoreFalseAction, "append": _AppendAction, "append_const": _AppendConstAction, "count": _CountAction, "help": _HelpAction, "version": _VersionAction, "parsers": _SubParsersAction, "extend": _ExtendAction}
+class _Container:
+    def __init__(self, description, prefix_chars, argument_default, conflict_handler): self.description, self.prefix_chars, self.argument_default, self.conflict_handler, self._registry = description, prefix_chars, argument_default, conflict_handler, {}
+    def register(self, kind, name, value): self._registry[(kind, name)] = value
+    def _lookup(self, kind, name, default=None): return self._registry.get((kind, name), default)
+    def set_defaults(self, **kw):
+        self._root._defaults.update(kw)
+        for a in self._root._actions:
+            if a.dest in kw: a.default = kw[a.dest]
+    def get_default(self, dest):
+        for a in self._root._actions:
+            if a.dest == dest and a.default is not None: return a.default
+        return self._root._defaults.get(dest)
+    def add_argument(self, *names, **kw):
+        c = self.prefix_chars
+        if not names or len(names) == 1 and names[0][0] not in c:
+            if names and "dest" in kw: raise TypeError("dest supplied twice for positional argument, did you mean metavar?")
+            dest = names[0] if names else kw.pop("dest")
+            if "required" in kw: raise TypeError("'required' is an invalid argument for positionals")
+            if kw.get("nargs") not in ("?", "*", REMAINDER, SUPPRESS, 0) or kw.get("nargs") == "*" and "default" not in kw: kw["required"] = kw.get("nargs") != "*"
+            names = []
+        else:
+            for n in names:
+                if n[0] not in c: raise ValueError(f"invalid option string {n!r}: must start with a character {c!r}")
+            dest = kw.pop("dest", None)
+            if dest is None:
+                long = [n for n in names if len(n) > 1 and n[1] in c]
+                dest = (long or names)[0].lstrip(c)
+                if not dest: raise TypeError(f"dest= is required for options like {names[0]!r}")
+                dest = dest.replace("-", "_")
+        if "default" not in kw: 
+            if dest in self._root._defaults: kw["default"] = self._root._defaults[dest]
+            elif self.argument_default is not None: kw["default"] = self.argument_default
+        kind = kw.pop("action", None)
+        cls = self._root._lookup("action", kind) or _ACTIONS.get(kind) if not isinstance(kind, type) else kind
+        if cls is None: raise ValueError(f"unknown action {kind!r}")
+        if kind in ("store_true", "store_false", "store_const", "count", "append_const", "help", "version") and not names and "required" in kw: del kw["required"]
+        a = cls(option_strings=list(names), dest=dest, **kw)
+        t = self._root._lookup("type", a.type, a.type)
+        if t is not None and not callable(t): raise TypeError(f"{t!r} is not callable")
+        if a.nargs not in (None, "?", "*", "+", PARSER, REMAINDER, SUPPRESS) and not isinstance(a.nargs, int): raise ValueError(f"invalid nargs value: {a.nargs!r}")
+        if isinstance(a.metavar, tuple) and isinstance(a.nargs, int) and len(a.metavar) != a.nargs: raise ValueError("length of metavar tuple does not match nargs")
+        return self._add_action(a)
+    def _add_action(self, a):
+        p = self._root
+        clash = [o for o in a.option_strings if o in p._option_string_actions]
+        if clash:
+            if p.conflict_handler != "resolve": raise ArgumentError(a, f"conflicting option string{'s' if len(clash) > 1 else ''}: {', '.join(clash)}")
+            for o in clash:
+                old = p._option_string_actions.pop(o)
+                old.option_strings.remove(o)
+                if not old.option_strings:
+                    p._actions.remove(old)
+                    for g in p._action_groups:
+                        if old in g._group_actions: g._group_actions.remove(old)
+        p._actions.append(a)
+        a.container = self
+        for o in a.option_strings: p._option_string_actions[o] = a
+        self._place(a)
+        return a
+    def add_argument_group(self, *a, **kw):
+        g = _ArgumentGroup(self, *a, **kw)
+        self._root._action_groups.append(g)
+        return g
+    def add_mutually_exclusive_group(self, *, required=False):
+        g = _MutuallyExclusiveGroup(self, required)
+        self._root._mutually_exclusive_groups.append(g)
+        return g
+class _ArgumentGroup(_Container):
+    def __init__(self, container, title=None, description=None, **kw):
+        super().__init__(description, kw.get("prefix_chars", container.prefix_chars), kw.get("argument_default", container.argument_default), kw.get("conflict_handler", container.conflict_handler))
+        self._root, self.title, self._group_actions = container._root, title, []
+    def _place(self, a): self._group_actions.append(a)
+class _MutuallyExclusiveGroup(_ArgumentGroup):
+    def __init__(self, container, required=False):
+        super().__init__(container)
+        self.required, self._container = required, container
+    def _place(self, a):
+        if a.required: raise ValueError("mutually exclusive arguments must be optional")
+        self._group_actions.append(a)
+        self._container._place(a)
+class ArgumentParser(_Container):
+    def __init__(self, prog=None, usage=None, description=None, epilog=None, parents=(), formatter_class=HelpFormatter, prefix_chars="-", fromfile_prefix_chars=None, argument_default=None, conflict_handler="error", add_help=True, allow_abbrev=True, exit_on_error=True, *, suggest_on_error=False, color=False):
+        super().__init__(description, prefix_chars, argument_default, conflict_handler)
+        self._root = self
+        self.prog = prog if prog is not None else (sys.argv[0] if sys.argv else "").replace("\\", "/").split("/")[-1]
+        self.usage, self.epilog, self.formatter_class, self.fromfile_prefix_chars, self.add_help, self.allow_abbrev, self.exit_on_error = usage, epilog, formatter_class, fromfile_prefix_chars, add_help, allow_abbrev, exit_on_error
+        self._actions, self._option_string_actions, self._action_groups, self._mutually_exclusive_groups, self._defaults, self._subparsers = [], {}, [], [], {}, None
+        self._positionals, self._optionals = self.add_argument_group("positional arguments"), self.add_argument_group("options")
+        if add_help:
+            p = "-" if "-" in prefix_chars else prefix_chars[0]
+            self.add_argument(p + "h", p * 2 + "help", action="help", default=SUPPRESS, help="show this help message and exit")
+        for x in parents:
+            for g in x._action_groups:
+                into = self._positionals if g is x._positionals else self._optionals if g is x._optionals else next((h for h in self._action_groups if h.title == g.title), None) or self.add_argument_group(g.title, g.description)
+                for a in g._group_actions: into._add_action(a)
+            for g in x._mutually_exclusive_groups:
+                m = self.add_mutually_exclusive_group(required=g.required)
+                m._group_actions += g._group_actions
+            self._defaults.update(x._defaults)
+    def _place(self, a): (self._optionals if a.option_strings else self._positionals)._group_actions.append(a)
+    def add_subparsers(self, **kw):
+        if self._subparsers is not None: raise ValueError("cannot have multiple subparser arguments")
+        kw.setdefault("parser_class", type(self))
+        self._subparsers = self.add_argument_group(kw.pop("title", "subcommands"), kw.pop("description", None)) if "title" in kw or "description" in kw else self._positionals
+        if kw.get("prog") is None:
+            f = self._get_formatter()
+            f.add_usage(self.usage, [a for a in self._actions if not a.option_strings], self._mutually_exclusive_groups, "")
+            kw["prog"] = f.format_help().strip()
+        cls = kw.pop("action", None) or _SubParsersAction
+        a = cls(option_strings=[], **kw)
+        self._actions.append(a)
+        self._subparsers._group_actions.append(a)
+        return a
+    def _get_formatter(self): return self.formatter_class(prog=self.prog)
+    def format_usage(self):
+        f = self._get_formatter()
+        f.add_usage(self.usage, self._actions, self._mutually_exclusive_groups)
+        return f.format_help()
+    def format_help(self):
+        f = self._get_formatter()
+        f._rows = []
+        f.add_usage(self.usage, self._actions, self._mutually_exclusive_groups)
+        f.add_text(self.description)
+        for g in self._action_groups: f.add_section(g.title, g.description, g._group_actions)
+        f._out.append("\n")
+        f.add_text(self.epilog)
+        f.finish()
+        return f.format_help()
+    def _print_message(self, text, file=None):
+        if text: (file or sys.stderr).write(text)
+    def print_usage(self, file=None): self._print_message(self.format_usage(), file or sys.stdout)
+    def print_help(self, file=None): self._print_message(self.format_help(), file or sys.stdout)
+    def exit(self, status=0, message=None):
+        if message: self._print_message(message, sys.stderr)
+        sys.exit(status)
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {message}\n")
+    def convert_arg_line_to_args(self, line): return [line]
+    def parse_args(self, args=None, namespace=None):
+        ns, extra = self.parse_known_args(args, namespace)
+        if extra:
+            m = "unrecognized arguments: " + " ".join(extra)
+            if self.exit_on_error: self.error(m)
+            raise ArgumentError(None, m)
+        return ns
+    def parse_known_args(self, args=None, namespace=None):
+        args = list(sys.argv[1:] if args is None else args)
+        ns = Namespace() if namespace is None else namespace
+        for a in self._actions:
+            if a.dest is not SUPPRESS and not hasattr(ns, a.dest) and a.default is not SUPPRESS: setattr(ns, a.dest, a.default)
+        for k, v in self._defaults.items():
+            if not hasattr(ns, k): setattr(ns, k, v)
+        if not self.exit_on_error: ns, extra = self._parse(args, ns)
+        else:
+            try: ns, extra = self._parse(args, ns)
+            except ArgumentError as e: self.error(str(e))
+        if "_unrecognized_args" in ns.__dict__: extra += ns.__dict__.pop("_unrecognized_args")
+        return ns, extra
+    parse_intermixed_args, parse_known_intermixed_args = parse_args, parse_known_args
+    def _expand(self, args):
+        out = []
+        for a in args:
+            if not a or a[0] not in (self.fromfile_prefix_chars or ""): out.append(a)
+            else:
+                try:
+                    with open(a[1:]) as f: out += self._expand([x for l in f.read().splitlines() for x in self.convert_arg_line_to_args(l)])
+                except OSError as e: raise ArgumentError(None, str(e))
+        return out
+    def _option(self, s):
+        """None: a positional argument; otherwise (action or None, option text, attached value)."""
+        c = self.prefix_chars
+        if not s or s[0] not in c: return None
+        if s in self._option_string_actions: return self._option_string_actions[s], s, None
+        if len(s) == 1: return None
+        name, eq, value = s.partition("=")
+        if eq and name in self._option_string_actions: return self._option_string_actions[name], name, value
+        found = []
+        if s[1] in c:
+            if self.allow_abbrev: found = [(self._option_string_actions[o], o, value if eq else None) for o in self._option_string_actions if o.startswith(name)]
+        else:
+            for o, a in self._option_string_actions.items():
+                if o == s[:2]: found.append((a, o, s[2:]))
+                elif self.allow_abbrev and o.startswith(name) and len(o) > 2 and o[1] not in c: found.append((a, o, value if eq else None))
+        if len(found) > 1 and len({id(f[0]) for f in found}) > 1:
+            exact = [f for f in found if f[1] == s[:2]]
+            if s[1] not in c and exact: return exact[0]
+            raise ArgumentError(None, f"ambiguous option: {s} could match {', '.join([f[1] for f in found])}")
+        if found: return found[0]
+        if _re.match(r"-(?:\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?|\.\d+(?:_\d+)*)$", s) and not any([_re.match(r"-\d|-\.\d", o) for o in self._option_string_actions]): return None
+        if " " in s: return None
+        return None, s, None
+    @staticmethod
+    def _count(a, avail):
+        """Largest number of values that fit, or -1."""
+        n = a.nargs
+        if n is None: return 1 if avail >= 1 else -1
+        if n == "?": return min(1, avail)
+        if n in ("*", REMAINDER): return avail
+        if n in ("+", PARSER): return avail if avail >= 1 else -1
+        if n == SUPPRESS: return 0
+        return n if avail >= n else -1
+    @staticmethod
+    def _least(a): return {None: 1, "?": 0, "*": 0, REMAINDER: 0, "+": 1, PARSER: 1, SUPPRESS: 0}.get(a.nargs, a.nargs)
+    def _parse(self, args, ns):
+        if self.fromfile_prefix_chars: args = self._expand(args)
+        kinds, dash = [], False
+        for s in args:
+            kinds.append(None if dash else "--" if s == "--" else self._option(s))
+            if s == "--": dash = True
+        extra, seen, given = [], set(), set()
+        pos = [a for a in self._actions if not a.option_strings]
+        def take(a, values, name=None):
+            seen.add(id(a))
+            v = self._get_values(a, values)
+            if v is not a.default or a.option_strings:
+                given.add(id(a))
+                for g in self._mutually_exclusive_groups:
+                    if a in g._group_actions:
+                        for b in g._group_actions:
+                            if b is not a and id(b) in given: raise ArgumentError(a, f"not allowed with argument {ArgumentError(b, '').argument_name}")
+            if v is not SUPPRESS: a(self, ns, v, name)
+        def positionals(i, final=False):
+            """Gives the values from i to the next option to as many positional arguments as fit."""
+            j = i
+            while j < len(args) and (kinds[j] is None or kinds[j] == "--"): j += 1
+            rest = pos[:]
+            if rest and any([a.nargs in (REMAINDER, PARSER) for a in rest]): pass
+            avail = [k for k in range(i, j) if kinds[k] != "--"]
+            n, use = len(avail), []
+            for k in range(len(rest), 0, -1):                 # the longest run of arguments whose minimum fits
+                if sum([self._least(a) for a in rest[:k]]) <= n:
+                    use = rest[:k]
+                    break
+            at = 0
+            if not final and use and n == 0 and j < len(args): return i          # optional positionals wait for values that may come later
+            for k, a in enumerate(use):
+                later = sum([self._least(b) for b in use[k + 1:]])
+                if a.nargs in (REMAINDER, PARSER):
+                    first = avail[at] if at < n else j
+                    vals = args[first:]
+                    if a.nargs == PARSER and "--" in vals[:1]: vals = vals[1:]
+                    pos.remove(a)
+                    take(a, vals)
+                    return len(args)
+                c = self._count(a, n - at - later)
+                if c == 0 and not final and j < len(args): break
+                take(a, [args[x] for x in avail[at:at + c]])
+                pos.remove(a)
+                at += c
+            if at < n:
+                extra.extend([args[x] for x in avail[at:]])
+            return j
+        i = 0
+        while i < len(args):
+            k = kinds[i]
+            if k is None or k == "--":
+                i = positionals(i)
+                continue
+            a, name, value = k
+            if a is None:
+                extra.append(args[i])
+                i += 1
+                continue
+            i += 1
+            while value is not None and a.nargs == 0 and name[1:2] not in self.prefix_chars and value:      # -abc = -a -b -c
+                take(a, [], name)
+                nxt = name[0] + value[0]
+                if nxt not in self._option_string_actions: raise ArgumentError(a, f"ignored explicit argument {value!r}")
+                a, name, value = self._option_string_actions[nxt], nxt, value[1:] or None
+                if value and value[0] == "=": value = value[1:]
+            if value is not None:
+                if self._count(a, 1) != 1: raise ArgumentError(a, f"ignored explicit argument {value!r}")
+                take(a, [value], name)
+                continue
+            j = i
+            while j < len(args) and kinds[j] is None: j += 1
+            if a.nargs == REMAINDER: j = len(args)
+            c = self._count(a, j - i)
+            if c < 0:
+                need = {None: "expected one argument", "?": "expected at most one argument", "+": "expected at least one argument"}.get(a.nargs) or f"expected {a.nargs} argument{'s' if a.nargs != 1 else ''}"
+                raise ArgumentError(a, need)
+            take(a, args[i:i + c], name)
+            i += c
+        positionals(len(args), True)
+        missing = []
+        for a in self._actions:
+            if id(a) in seen: continue
+            if a.required: missing.append(ArgumentError(a, "").argument_name)
+            elif isinstance(a.default, str) and a.dest is not SUPPRESS and hasattr(ns, a.dest) and a.default is getattr(ns, a.dest): setattr(ns, a.dest, self._get_value(a, a.default))
+        if missing: raise ArgumentError(None, "the following arguments are required: " + ", ".join(missing))
+        for g in self._mutually_exclusive_groups:
+            if g.required and not any([id(a) in given for a in g._group_actions]): raise ArgumentError(None, "one of the arguments " + " ".join([ArgumentError(a, "").argument_name for a in g._group_actions if a.help is not SUPPRESS]) + " is required")
+        return ns, extra
+    def _get_values(self, a, vals):
+        n = a.nargs
+        if not vals and n == "?":
+            v = a.const if a.option_strings else a.default
+            if isinstance(v, str) and v is not SUPPRESS: v = self._get_value(a, v)
+        elif not vals and n == "*" and not a.option_strings: v = a.default if a.default is not None else []
+        elif len(vals) == 1 and n in (None, "?"):
+            v = self._get_value(a, vals[0])
+            self._check_value(a, v)
+        elif n == REMAINDER: v = [self._get_value(a, x) for x in vals]
+        elif n == PARSER:
+            v = [self._get_value(a, x) for x in vals]
+            self._check_value(a, v[0])
+        elif n == SUPPRESS: v = SUPPRESS
+        else:
+            v = [self._get_value(a, x) for x in vals]
+            for x in v: self._check_value(a, x)
+        return v
+    def _get_value(self, a, s):
+        f = self._lookup("type", a.type, a.type) or (lambda x: x)
+        try: return f(s)
+        except ArgumentTypeError as e: raise ArgumentError(a, str(e))
+        except (TypeError, ValueError): raise ArgumentError(a, f"invalid {getattr(a.type, '__name__', repr(a.type))} value: {s!r}")
+    def _check_value(self, a, v):
+        if a.choices is not None and v not in (iter(a.choices) if isinstance(a.choices, str) else a.choices): raise ArgumentError(a, f"invalid choice: {v!r} (choose from {', '.join([repr(x) if _QUOTE else str(x) for x in a.choices])})")
+_QUOTE = False

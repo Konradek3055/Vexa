@@ -1,0 +1,200 @@
+import functools as _f
+class AddressValueError(ValueError): pass
+class NetmaskValueError(ValueError): pass
+def _v4(s):
+    p = s.split(".")
+    if len(p) != 4: raise AddressValueError(f"Expected 4 octets in {s!r}")
+    n = 0
+    for x in p:
+        if not x: raise AddressValueError(f"Empty octet not permitted in {s!r}")
+        if not (x.isascii() and x.isdigit()): raise AddressValueError(f"Only decimal digits permitted in {x!r} in {s!r}")
+        if len(x) > 3: raise AddressValueError(f"At most 3 characters permitted in {x!r} in {s!r}")
+        if x != "0" and x[0] == "0": raise AddressValueError(f"Leading zeros are not permitted in {x!r} in {s!r}")
+        if int(x) > 255: raise AddressValueError(f"Octet {int(x)} (> 255) not permitted in {s!r}")
+        n = n << 8 | int(x)
+    return n
+def _v6(s):
+    if not s: raise AddressValueError("Address cannot be empty")
+    t = s
+    if "." in t.rsplit(":", 1)[-1]:
+        h, _, l = t.rpartition(":")
+        v = _v4(l)
+        t = f"{h}:{v >> 16:x}:{v & 0xFFFF:x}"
+    if t.count("::") > 1 or ":::" in t: raise AddressValueError(f"At most one '::' permitted in {s!r}")
+    if "::" in t:
+        a, b = [x.split(":") if x else [] for x in t.split("::")]
+        if len(a) + len(b) > 7: raise AddressValueError(f"Expected at most 7 other parts with '::' in {s!r}")
+        p = a + ["0"] * (8 - len(a) - len(b)) + b
+    else: p = t.split(":")
+    if len(p) != 8: raise AddressValueError(f"Exactly 8 parts expected without '::' in {s!r}" if len(p) > 2 else f"At least 3 parts expected in {s!r}")
+    n = 0
+    for x in p:
+        if not x or len(x) > 4 or not all([c in "0123456789abcdefABCDEF" for c in x]): raise AddressValueError(f"Only hex digits permitted in {x!r} in {s!r}" if len(x) <= 4 else f"At most 4 characters permitted in {x!r} in {s!r}")
+        n = n << 16 | int(x, 16)
+    return n
+def _short6(n):
+    p = [f"{n >> s & 0xFFFF:x}" for s in range(112, -1, -16)]
+    best, at, i = 0, -1, 0
+    while i < 8:
+        j = i
+        while j < 8 and p[j] == "0": j += 1
+        if j - i > best and j - i > 1: best, at = j - i, i
+        i = max(j, i + 1)
+    return ":".join(p) if at < 0 else ":".join(p[:at]) + "::" + ":".join(p[at + best:])
+@_f.total_ordering
+class _Address:
+    __slots__ = ("_ip", "_scope_id")
+    def __init__(self, a):
+        self._scope_id = None
+        if isinstance(a, _Address): a = a._ip
+        if isinstance(a, int):
+            if not 0 <= a < 1 << self.max_prefixlen: raise AddressValueError(f"{a} ({'<' if a < 0 else '>='} {'0' if a < 0 else f'2**{self.max_prefixlen}'}) is not permitted as an IPv{self.version} address")
+            self._ip = a
+        elif isinstance(a, bytes):
+            if len(a) * 8 != self.max_prefixlen: raise AddressValueError(f"{a!r} (len {len(a)} != {self.max_prefixlen // 8}) is not permitted as an IPv{self.version} address")
+            self._ip = int.from_bytes(a, "big")
+        else:
+            a = str(a)
+            if "/" in a: raise AddressValueError(f"Unexpected '/' in {a!r}")
+            if self.version == 6 and "%" in a: a, _, self._scope_id = a.partition("%")
+            self._ip = _v4(a) if self.version == 4 else _v6(a)
+    def __int__(self): return self._ip
+    def __eq__(self, o): return isinstance(o, _Address) and self._ip == o._ip and self.version == o.version
+    def __lt__(self, o):
+        if not isinstance(o, _Address): return NotImplemented
+        if self.version != o.version: raise TypeError(f"{self} and {o} are not of the same version")
+        return self._ip < o._ip
+    def __hash__(self): return hash((self._ip, self.version))
+    def __add__(self, n): return type(self)(self._ip + n)
+    def __sub__(self, n): return type(self)(self._ip - n)
+    def __str__(self): return ".".join([str(self._ip >> s & 255) for s in (24, 16, 8, 0)]) if self.version == 4 else _short6(self._ip) + (f"%{self._scope_id}" if self._scope_id else "")
+    def __repr__(self): return f"{type(self).__name__}({str(self)!r})"
+    def __format__(self, spec): return format(str(self), spec) if not spec or spec[-1] == "s" else format(self._ip, spec)
+    compressed = property(str)
+    exploded = property(lambda s: str(s) if s.version == 4 else ":".join([f"{s._ip >> k & 0xFFFF:04x}" for k in range(112, -1, -16)]))
+    packed = property(lambda s: s._ip.to_bytes(s.max_prefixlen // 8, "big"))
+    @property
+    def reverse_pointer(self): return ".".join(reversed(str(self).split("."))) + ".in-addr.arpa" if self.version == 4 else ".".join(reversed(self.exploded.replace(":", ""))) + ".ip6.arpa"
+    def _in(self, nets): return any([self in ip_network(n) for n in nets])
+    is_loopback = property(lambda s: s._in(["127.0.0.0/8"] if s.version == 4 else ["::1/128"]))
+    is_multicast = property(lambda s: s._in(["224.0.0.0/4"] if s.version == 4 else ["ff00::/8"]))
+    is_unspecified = property(lambda s: s._ip == 0)
+    is_link_local = property(lambda s: s._in(["169.254.0.0/16"] if s.version == 4 else ["fe80::/10"]))
+    is_private = property(lambda s: s._in(["0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/29", "192.0.0.170/31", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "255.255.255.255/32"] if s.version == 4 else ["::1/128", "::/128", "::ffff:0:0/96", "64:ff9b:1::/48", "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10"]))
+    is_global = property(lambda s: not s.is_private and not s._in(["100.64.0.0/10"] if s.version == 4 else []))
+    is_reserved = property(lambda s: s._in(["240.0.0.0/4"] if s.version == 4 else ["::/8", "100::/8", "200::/7", "400::/6", "800::/5", "1000::/4", "4000::/3", "6000::/3", "8000::/3", "a000::/3", "c000::/3", "e000::/4", "f000::/5", "f800::/6", "fe00::/9"]))
+    is_site_local = property(lambda s: s.version == 6 and s._in(["fec0::/10"]))
+    @property
+    def ipv4_mapped(self): return IPv4Address(self._ip & 0xFFFFFFFF) if self._ip >> 32 == 0xFFFF else None
+class IPv4Address(_Address): version, max_prefixlen, __slots__ = 4, 32, ()
+class IPv6Address(_Address): version, max_prefixlen, __slots__ = 6, 128, ()
+@_f.total_ordering
+class _Network:
+    def __init__(self, a, strict=True):
+        A = self._A
+        if isinstance(a, tuple): addr, p = (a[0], a[1]) if len(a) > 1 else (a[0], A.max_prefixlen)
+        elif isinstance(a, str) and "/" in a: addr, p = a.split("/", 1)
+        else: addr, p = a, A.max_prefixlen
+        ip, self.version, self.max_prefixlen = A(addr), A.version, A.max_prefixlen
+        p = str(p)
+        if p.isdigit(): n = int(p)
+        else:
+            try:
+                m = _v4(p)
+                b = f"{m:032b}"
+                n = b.count("1") if b.rstrip("0").count("0") == 0 else 32 - f"{m:b}".count("1") if "01" not in b[::-1].rstrip("0")[::-1] or m & (m + 1) == 0 else -1
+            except AddressValueError: n = -1
+        if not 0 <= n <= A.max_prefixlen: raise NetmaskValueError(f"{p!r} is not a valid netmask")
+        self.prefixlen, self._mask = n, (1 << A.max_prefixlen) - (1 << A.max_prefixlen - n)
+        if ip._ip & self._mask != ip._ip and strict: raise ValueError(f"{a if isinstance(a, str) else f'{ip}/{n}'} has host bits set")
+        self.network_address = A(ip._ip & self._mask)
+    netmask = property(lambda s: s._A(s._mask))
+    hostmask = property(lambda s: s._A(s._mask ^ (1 << s.max_prefixlen) - 1))
+    broadcast_address = property(lambda s: s._A(s.network_address._ip | s.hostmask._ip))
+    num_addresses = property(lambda s: 1 << s.max_prefixlen - s.prefixlen)
+    with_prefixlen, compressed = property(str), property(str)
+    with_netmask = property(lambda s: f"{s.network_address}/{s.netmask}")
+    exploded = property(lambda s: f"{s.network_address.exploded}/{s.prefixlen}")
+    is_private, is_global, is_loopback, is_multicast, is_link_local = [property(lambda s, n=n: getattr(s.network_address, n) and getattr(s.broadcast_address, n)) for n in ("is_private", "is_global", "is_loopback", "is_multicast", "is_link_local")]
+    def __iter__(self): return (self._A(i) for i in range(self.network_address._ip, self.broadcast_address._ip + 1))
+    def hosts(self):
+        a, b = self.network_address._ip, self.broadcast_address._ip
+        if self.prefixlen < self.max_prefixlen - 1: a, b = a + 1, b - (self.version == 4)
+        return (self._A(i) for i in range(a, b + 1))
+    def __getitem__(self, i):
+        n = self.network_address._ip + i if i >= 0 else self.broadcast_address._ip + i + 1
+        if not self.network_address._ip <= n <= self.broadcast_address._ip: raise IndexError("address out of range")
+        return self._A(n)
+    def __contains__(self, a):
+        a = a.ip if hasattr(a, "network") else a
+        return isinstance(a, _Address) and a.version == self.version and a._ip & self._mask == self.network_address._ip
+    def overlaps(self, o): return o.network_address in self or self.network_address in o
+    def subnet_of(self, o):
+        if self.version != o.version: raise TypeError(f"{self} and {o} are not of the same version")
+        return o.prefixlen <= self.prefixlen and self.network_address in o
+    def supernet_of(self, o): return o.subnet_of(self)
+    def subnets(self, prefixlen_diff=1, new_prefix=None):
+        n = self.prefixlen + prefixlen_diff if new_prefix is None else new_prefix
+        if n > self.max_prefixlen: raise ValueError(f"prefix length diff {n - self.prefixlen} is invalid for netblock {self}")
+        return (type(self)((i, n)) for i in range(self.network_address._ip, self.broadcast_address._ip + 1, 1 << self.max_prefixlen - n))
+    def supernet(self, prefixlen_diff=1, new_prefix=None):
+        n = self.prefixlen - prefixlen_diff if new_prefix is None else new_prefix
+        if n < 0: raise ValueError(f"current prefixlen is {self.prefixlen}, cannot have a prefixlen_diff of {prefixlen_diff}")
+        return type(self)((self.network_address._ip, n), strict=False)
+    def address_exclude(self, o):
+        if not o.subnet_of(self): raise ValueError(f"{o} not contained in {self}")
+        cur = self
+        while cur != o:
+            a, b = cur.subnets()
+            cur, other = (a, b) if o.subnet_of(a) else (b, a)
+            yield other
+    def __eq__(self, o): return isinstance(o, _Network) and (self.version, self.network_address, self.prefixlen) == (o.version, o.network_address, o.prefixlen)
+    def __lt__(self, o): return (self.network_address, self.prefixlen) < (o.network_address, o.prefixlen)
+    def __hash__(self): return hash((self.network_address._ip, self.prefixlen))
+    def __str__(self): return f"{self.network_address}/{self.prefixlen}"
+    def __repr__(self): return f"{type(self).__name__}({str(self)!r})"
+class IPv4Network(_Network): _A = IPv4Address
+class IPv6Network(_Network): _A = IPv6Address
+class _Interface:
+    def __init__(self, a):
+        s = str(a)
+        self._N.__init__
+        self.network = self._N(s, strict=False)
+        super().__init__(s.split("/")[0])
+    ip = property(lambda s: s._B(s._ip))
+    netmask = property(lambda s: s.network.netmask)
+    with_prefixlen = property(lambda s: f"{s.ip}/{s.network.prefixlen}")
+    def __str__(self): return f"{self.ip}/{self.network.prefixlen}"
+    def __hash__(self): return hash((self._ip, self.network))
+    def __eq__(self, o): return isinstance(o, _Interface) and self._ip == o._ip and self.network == o.network
+class IPv4Interface(_Interface, IPv4Address): _N, _B = IPv4Network, IPv4Address
+class IPv6Interface(_Interface, IPv6Address): _N, _B = IPv6Network, IPv6Address
+def _any(a, c4, c6, what):
+    for c in (c4, c6):
+        try: return c(a) if what != "network" else None
+        except (AddressValueError, NetmaskValueError): pass
+    raise ValueError(f"{a!r} does not appear to be an IPv4 or IPv6 {what}")
+def ip_address(a): return _any(a, IPv4Address, IPv6Address, "address")
+def ip_interface(a): return _any(a, IPv4Interface, IPv6Interface, "interface")
+def ip_network(a, strict=True):
+    for c in (IPv4Network, IPv6Network):
+        try: return c(a, strict)
+        except (AddressValueError, NetmaskValueError): pass
+    raise ValueError(f"{a!r} does not appear to be an IPv4 or IPv6 network")
+def collapse_addresses(nets):
+    out = sorted({n if isinstance(n, _Network) else ip_network(n) for n in nets})
+    changed = True
+    while changed:
+        changed, new = False, []
+        for n in out:
+            if new and n.subnet_of(new[-1]): changed = True
+            elif new and new[-1].prefixlen == n.prefixlen and n.prefixlen and new[-1].supernet() == n.supernet(): new[-1], changed = n.supernet(), True
+            else: new.append(n)
+        out = new
+    return iter(out)
+def summarize_address_range(first, last):
+    a, b, m = first._ip, last._ip, first.max_prefixlen
+    while a <= b:
+        k = min((a & -a).bit_length() - 1 if a else m, (b - a + 1).bit_length() - 1)
+        yield (IPv4Network if first.version == 4 else IPv6Network)((a, m - k))
+        a += 1 << k

@@ -1,0 +1,7 @@
+from email.message import Message, EmailMessage
+def message_from_string(s, _class=None, *, policy=None):
+    from email.parser import Parser
+    return Parser(_class).parsestr(s)
+def message_from_bytes(b, _class=None, *, policy=None): return message_from_string(b.decode("utf-8", "surrogateescape"), _class)
+def message_from_file(f, *a, **kw): return message_from_string(f.read(), *a, **kw)
+def message_from_binary_file(f, *a, **kw): return message_from_bytes(f.read(), *a, **kw)

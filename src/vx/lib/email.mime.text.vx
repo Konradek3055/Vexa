@@ -1,0 +1,5 @@
+from email.mime.base import MIMEBase
+class MIMEText(MIMEBase):
+    def __init__(self, _text, _subtype="plain", _charset=None):
+        super().__init__("text", _subtype, charset=_charset or ("us-ascii" if _text.isascii() else "utf-8"))
+        self.set_payload(_text)

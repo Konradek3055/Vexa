@@ -196,7 +196,7 @@ std::string formatSpec(VM& vm, Value v, const std::string& spec) {
 }
 
 /** "…" % args */
-std::string percentFormat(VM& vm, const std::string& fmt, Value args) {
+std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) {      // raw: b"…" % args
     ValVec a;
     const bool tuple = args.isObj() && args.o->type == OT::List && ((ObjList*)args.o)->tuple;
     const bool mapping = args.isObj() && args.o->type == OT::Dict && !((ObjDict*)args.o)->isSet;
@@ -218,7 +218,7 @@ std::string percentFormat(VM& vm, const std::string& fmt, Value args) {
             size_t e = fmt.find(')', i);
             if (e == std::string::npos) vm.fail("ValueError", "incomplete format key");
             if (!mapping) vm.fail("TypeError", "format requires a mapping");
-            v = vm.getIndex(args, vm.strv(fmt.substr(i + 1, e - i - 1)));
+            v = vm.getIndex(args, raw ? vm.bytes(fmt.substr(i + 1, e - i - 1)) : vm.strv(fmt.substr(i + 1, e - i - 1)));
             have = named = true;
             i = e + 1;
         }
@@ -273,13 +273,29 @@ std::string percentFormat(VM& vm, const std::string& fmt, Value args) {
                 break;
             case 'c': {
                 std::string c;
-                if (isStr(v)) c = S(v); else uni::encode(c, (uint32_t)vm.intArg(v, "%c"));
+                if (raw) {
+                    if (v.isObj() && v.o->type == OT::Bytes && ((ObjBytes*)v.o)->data.size() == 1) c = ((ObjBytes*)v.o)->data;
+                    else if (isIntLike(v) && !v.isObj() && vm.intArg(v, "%c") >= 0 && vm.intArg(v, "%c") < 256) c = (char)vm.intArg(v, "%c");
+                    else vm.fail("TypeError", "%c requires an integer in range(256) or a single byte");
+                } else if (isStr(v)) c = S(v); else uni::encode(c, (uint32_t)vm.intArg(v, "%c"));
                 out += pad(f, c, '>');
                 break;
             }
+            case 'b':
+                if (!raw) vm.fail("ValueError", "unsupported format character 'b' (0x62) at index " + std::to_string(i));
+                [[fallthrough]];
             case 's': case 'r': case 'a': {
+                if (raw && (t == 's' || t == 'b')) {
+                    if (v.isObj() && v.o->type != OT::Bytes && vm.opClass(v)) { bool done = false; Value r = vm.instanceOp(v, "__bytes__", Value::nil(), done); if (done) v = r; }
+                    if (!v.isObj() || v.o->type != OT::Bytes) vm.fail("TypeError", std::string("%b requires a bytes-like object, or an object that implements __bytes__, not '") + vm.typeName(v) + "'");
+                    std::string s = ((ObjBytes*)v.o)->data;
+                    if (f.prec >= 0) s = s.substr(0, (size_t)f.prec);
+                    if ((int)s.size() < f.width) s = f.align == '<' ? s + std::string((size_t)f.width - s.size(), ' ') : std::string((size_t)f.width - s.size(), ' ') + s;
+                    out += s;
+                    break;
+                }
                 std::string s = vm.toStr(v, t != 's');
-                if (t == 'a') s = asciiRepr(s);
+                if (t == 'a' || (raw && t == 'r')) s = asciiRepr(s);
                 if (f.prec >= 0) s = s.substr(0, byteAt(s, (size_t)f.prec));
                 out += pad(f, s, '>');
                 break;

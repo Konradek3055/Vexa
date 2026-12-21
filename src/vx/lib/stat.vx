@@ -1,0 +1,26 @@
+S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
+S_ISUID, S_ISGID, S_ISVTX = 0o4000, 0o2000, 0o1000
+S_IRWXU, S_IRUSR, S_IWUSR, S_IXUSR = 0o700, 0o400, 0o200, 0o100
+S_IRWXG, S_IRGRP, S_IWGRP, S_IXGRP = 0o70, 0o40, 0o20, 0o10
+S_IRWXO, S_IROTH, S_IWOTH, S_IXOTH = 0o7, 0o4, 0o2, 0o1
+S_IREAD, S_IWRITE, S_IEXEC = 0o400, 0o200, 0o100
+ST_MODE, ST_INO, ST_DEV, ST_NLINK, ST_UID, ST_GID, ST_SIZE, ST_ATIME, ST_MTIME, ST_CTIME = range(10)
+def S_IMODE(m): return m & 0o7777
+def S_IFMT(m): return m & 0o170000
+def S_ISDIR(m): return S_IFMT(m) == S_IFDIR
+def S_ISREG(m): return S_IFMT(m) == S_IFREG
+def S_ISLNK(m): return S_IFMT(m) == S_IFLNK
+def S_ISCHR(m): return S_IFMT(m) == S_IFCHR
+def S_ISBLK(m): return S_IFMT(m) == S_IFBLK
+def S_ISFIFO(m): return S_IFMT(m) == S_IFIFO
+def S_ISSOCK(m): return S_IFMT(m) == S_IFSOCK
+def filemode(m):
+    kind = {S_IFDIR: "d", S_IFREG: "-", S_IFLNK: "l", S_IFCHR: "c", S_IFBLK: "b", S_IFIFO: "p", S_IFSOCK: "s"}.get(S_IFMT(m), "?")
+    out = ""
+    for i, c in enumerate("rwxrwxrwx"):
+        out += c if m & (0o400 >> i) else "-"
+    out = list(out)
+    for bit, pos, ch in ((S_ISUID, 2, "s"), (S_ISGID, 5, "s"), (S_ISVTX, 8, "t")):
+        if m & bit:
+            out[pos] = ch if out[pos] == "x" else ch.upper()
+    return kind + "".join(out)

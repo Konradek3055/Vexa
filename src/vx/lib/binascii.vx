@@ -1,0 +1,20 @@
+import base64 as _b, _deflate as _d
+class Error(ValueError): pass
+class Incomplete(Exception): pass
+def _bytes(b): return b.encode("ascii") if isinstance(b, str) else bytes(b)
+def hexlify(data, sep=None, bytes_per_sep=1): return (bytes(data).hex() if sep is None else bytes(data).hex(sep if isinstance(sep, str) else sep.decode(), bytes_per_sep)).encode()
+b2a_hex = hexlify
+def unhexlify(s):
+    t = _bytes(s).decode("latin-1")
+    if len(t) % 2: raise Error("Odd-length string")
+    try: return bytes.fromhex(t) if not any([c.isspace() for c in t]) else bytes.fromhex("x")
+    except ValueError: raise Error("Non-hexadecimal digit found") from None
+a2b_hex = unhexlify
+def b2a_base64(data, *, newline=True): return _b.b64encode(bytes(data)) + (b"\n" if newline else b"")
+def a2b_base64(s, *, strict_mode=False): return _b.b64decode(_bytes(s), validate=strict_mode)
+def crc32(data, value=0): return _d.crc32(bytes(data), value)
+def crc_hqx(data, crc):
+    for b in bytes(data):
+        crc ^= b << 8
+        for _ in range(8): crc = (crc << 1 ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
+    return crc

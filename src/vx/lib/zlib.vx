@@ -1,0 +1,102 @@
+import _deflate as _d
+class error(Exception): pass
+Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
+Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
+Z_NO_FLUSH, Z_PARTIAL_FLUSH, Z_SYNC_FLUSH, Z_FULL_FLUSH, Z_FINISH, Z_BLOCK = 0, 1, 2, 3, 4, 5
+DEFLATED, MAX_WBITS, DEF_MEM_LEVEL, DEF_BUF_SIZE = 8, 15, 8, 16384
+ZLIB_VERSION = ZLIB_RUNTIME_VERSION = "1.3 (VX)"
+def _bytes(b):
+    if isinstance(b, str) or isinstance(b, int): raise TypeError(f"a bytes-like object is required, not '{type(b).__name__}'")
+    return b if isinstance(b, bytes) else bytes(b)
+def crc32(data, value=0): return _d.crc32(_bytes(data), value)
+def adler32(data, value=1): return _d.adler32(_bytes(data), value)
+def _head(wbits, level): return b"" if wbits < 0 else b"\x1f\x8b\x08\0\0\0\0\0" + (b"\x02" if level == 9 else b"\x04" if level == 1 else b"\0") + b"\xff" if wbits > 15 else b"\x78" + (b"\x01" if level in (0, 1) else b"\x5e" if 2 <= level <= 5 else b"\xda" if level > 6 else b"\x9c")
+def _tail(wbits, data): return b"" if wbits < 0 else crc32(data).to_bytes(4, "little") + (len(data) & 0xFFFFFFFF).to_bytes(4, "little") if wbits > 15 else adler32(data).to_bytes(4, "big")
+def compress(data, /, level=-1, wbits=15):
+    data = _bytes(data)
+    if not -1 <= level <= 9: raise error("Bad compression level")
+    return _head(wbits, level) + _d.deflate(data, level) + _tail(wbits, data)
+def _start(b, wbits):
+    """Skips the header: position of the deflate data and the format, or None when more data is needed."""
+    if wbits < 0: return 0, "raw"
+    if wbits > 15 and b[:2] == b"\x1f\x8b" or wbits >= 24 and wbits < 32:
+        if len(b) < 10: return None if b[:2] == b"\x1f\x8b"[:len(b)] else _bad("incorrect header check")
+        if b[:3] != b"\x1f\x8b\x08": _bad("incorrect header check")
+        f, p = b[3], 10
+        if f & 4:
+            if len(b) < 12: return None
+            p += 2 + b[10] + (b[11] << 8)
+        for bit in (8, 16):
+            if f & bit:
+                k = b.find(b"\0", p)
+                if k < 0: return None
+                p = k + 1
+        if f & 2: p += 2
+        return (p, "gzip") if p <= len(b) else None
+    if len(b) < 2: return None
+    if b[0] & 15 != 8 or (b[0] << 8 | b[1]) % 31: _bad("incorrect header check")
+    if b[1] & 32: raise error("Error 2 while decompressing data")
+    return 2, "zlib"
+def _bad(m): raise error("Error -3 while decompressing data: " + m)
+def _inflate(b, start, limit):
+    try: return _d.inflate(b, start, limit)
+    except ValueError as e: raise error("Error -3 while decompressing data: " + str(e)) from None
+def _check(kind, b, end, out):
+    """Position after the checksum, or None when it has not arrived yet."""
+    n = {"raw": 0, "zlib": 4, "gzip": 8}[kind]
+    t = b[end:end + n]
+    if len(t) < n: return None
+    if kind == "zlib" and int.from_bytes(t, "big") != adler32(out) or kind == "gzip" and int.from_bytes(t[:4], "little") != crc32(out): _bad("incorrect data check")
+    if kind == "gzip" and int.from_bytes(t[4:], "little") != len(out) & 0xFFFFFFFF: _bad("incorrect length check")
+    return end + n
+def decompress(data, /, wbits=15, bufsize=16384):
+    b = _bytes(data)
+    s = _start(b, wbits)
+    if s is not None:
+        out, end = _inflate(b, s[0], 0)
+        if end >= 0 and _check(s[1], b, end, out) is not None: return out
+    raise error("Error -5 while decompressing data: incomplete or truncated stream")
+class _Compress:
+    def __init__(self, level, wbits): self._level, self._wbits, self._parts = level, wbits, []
+    def compress(self, data):
+        self._parts.append(_bytes(data))
+        return b""
+    def flush(self, mode=Z_FINISH):
+        if mode != Z_FINISH or self._parts is None: return b""
+        data, self._parts = b"".join(self._parts), None
+        return compress(data, self._level, self._wbits)
+    def copy(self):
+        c = _Compress(self._level, self._wbits)
+        c._parts = self._parts[:]
+        return c
+def compressobj(level=-1, method=DEFLATED, wbits=15, memLevel=8, strategy=0, zdict=None): return _Compress(level, wbits)
+class _Decompress:
+    """Decodes again from the start when more input arrives; big steps keep that cheap."""
+    def __init__(self, wbits): self._wbits, self._b, self._given, self._next, self.unused_data, self.unconsumed_tail, self.eof = wbits, b"", 0, 0, b"", b"", False
+    def decompress(self, data, max_length=0):
+        data = _bytes(data)
+        if self.eof:
+            self.unused_data += data
+            return b""
+        self._b += data[len(self.unconsumed_tail):] if self.unconsumed_tail and data.startswith(self.unconsumed_tail) else data
+        self.unconsumed_tail = b""
+        if not max_length and len(self._b) < self._next: return b""
+        return self._run(max_length)
+    def _run(self, max_length):
+        s = _start(self._b, self._wbits)
+        if s is None: return b""
+        out, end = _inflate(self._b, s[0], self._given + max_length if max_length else 0)
+        new = out[self._given:]
+        self._given = len(out)
+        self._next = len(self._b) * 5 // 4 if len(self._b) > 65536 else 0
+        if end >= 0:
+            stop = _check(s[1], self._b, end, out)
+            if stop is not None: self.eof, self.unused_data, self._b = True, self._b[stop:], b""
+        elif max_length and len(new) >= max_length: self.unconsumed_tail = self._b[-1:]
+        return new
+    def flush(self, length=0): return b"" if self.eof else self._run(0)
+    def copy(self):
+        d = _Decompress(self._wbits)
+        d.__dict__.update(self.__dict__)
+        return d
+def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)

@@ -1,0 +1,20 @@
+DEBUG_LEAK, DEBUG_STATS = 38, 1
+callbacks, garbage = [], []
+_on = True
+def collect(generation=2): return __gc_collect()
+def enable():
+    global _on
+    _on = True
+def disable():
+    global _on
+    _on = False             # memory must still be bounded, so the collector keeps running
+def isenabled(): return _on
+def freeze(): pass
+def unfreeze(): pass
+def get_threshold(): return (2000, 10, 10)
+def set_threshold(*a): pass
+def get_count(): return (0, 0, 0)
+def get_objects(generation=None): return []
+def get_referrers(*a): return []
+def get_referents(*a): return []
+def is_tracked(x): return not isinstance(x, (int, float, str, bytes))

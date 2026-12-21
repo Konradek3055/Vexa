@@ -1,0 +1,8 @@
+from abc import ABCMeta
+class _Num(ABCMeta):
+    def __subclasscheck__(cls, c): return super().__subclasscheck__(c) or any(b.__name__ in cls._natural for b in c.__mro__)
+class Number(metaclass=_Num): _natural = ("int", "float", "complex", "bool", "Decimal", "Fraction")
+class Complex(Number): _natural = ("int", "float", "complex", "bool", "Fraction")
+class Real(Complex): _natural = ("int", "float", "bool", "Fraction")
+class Rational(Real): _natural = ("int", "bool", "Fraction")
+class Integral(Rational): _natural = ("int", "bool")

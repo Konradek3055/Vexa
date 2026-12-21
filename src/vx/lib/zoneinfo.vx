@@ -1,0 +1,185 @@
+# profile: standard
+# Time zones of the IANA database, read from the operating system or from the package `tzdata`.
+import datetime as _dt, os as _os
+class ZoneInfoNotFoundError(KeyError): pass
+class InvalidTZPathWarning(RuntimeWarning): pass
+TZPATH = tuple([p for p in ("/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo") if _os.path.isdir(p)])
+def reset_tzpath(to=None):
+    global TZPATH
+    if to is not None: TZPATH = tuple(to)
+_cache = {}
+def _load(key):
+    if not key or key.startswith(("/", ".")) or ".." in key.split("/") or "\\" in key: raise ValueError(f"ZoneInfo keys may not be absolute paths or leave the database: {key!r}")
+    roots = list(TZPATH)
+    try:
+        import tzdata
+        roots.append(_os.path.join(_os.path.dirname(tzdata.__file__), "zoneinfo"))
+    except ImportError: pass
+    for r in roots:
+        p = _os.path.join(r, *key.split("/"))
+        if _os.path.isfile(p):
+            with open(p, "rb") as f: return f.read()
+    if key == "UTC": return None
+    raise ZoneInfoNotFoundError(f"No time zone found with key {key}")
+def _num(b, at, n): return int.from_bytes(b[at:at + n], "big", signed=True)
+def _parse(b):
+    if b[:4] != b"TZif": raise ValueError("Invalid TZif file: magic not found")
+    def block(at, size):
+        isut, isstd, leap, times, types, chars = [int.from_bytes(b[at + 20 + 4 * i:at + 24 + 4 * i], "big") for i in range(6)]
+        p = at + 44
+        trans = [_num(b, p + i * size, size) for i in range(times)]
+        p += times * size
+        idx = list(b[p:p + times])
+        p += times
+        info = [(_num(b, p + 6 * i, 4), b[p + 6 * i + 4], b[p + 6 * i + 5]) for i in range(types)]
+        p += types * 6
+        names = b[p:p + chars]
+        p += chars + leap * (size + 4) + isstd + isut
+        return trans, idx, [(off, dst, names[k:names.index(b"\0", k)].decode()) for off, dst, k in info], p
+    trans, idx, info, end = block(0, 4)
+    rule = ""
+    if b[4] >= 50:
+        trans, idx, info, end = block(end, 8)
+        rule = b[end + 1:b.index(b"\n", end + 1)].decode()
+    return trans, idx, info, rule
+class _Rule:
+    """POSIX rule for the years after the table: CET-1CEST,M3.5.0,M10.5.0/3"""
+    def __init__(self, text):
+        import re
+        m = re.match(r"(<[^>]+>|[A-Za-z]+)([-+]?[\d:]+)(?:(<[^>]+>|[A-Za-z]+)([-+]?[\d:]+)?,([^,]+),([^,]+))?$", text)
+        if not m: raise ValueError("bad TZ rule " + repr(text))
+        std, off, dst, off2, a, b = m.groups()
+        self.std = (-self._sec(off), 0, std.strip("<>"))
+        self.dst = None if dst is None else (-self._sec(off2) if off2 else self.std[0] + 3600, 1, dst.strip("<>"))
+        if dst: self.on, self.off = self._date(a), self._date(b)
+    @staticmethod
+    def _sec(t):
+        s = -1 if t[0] == "-" else 1
+        p = [int(x) for x in t.lstrip("+-").split(":")] + [0, 0]
+        return s * (p[0] * 3600 + p[1] * 60 + p[2])
+    def _date(self, t):
+        d, _, h = t.partition("/")
+        return d, self._sec(h) if h else 7200
+    def _at(self, year, spec):
+        """Local seconds since 1970 of a change."""
+        d, h = spec
+        jan1 = _dt.date(year, 1, 1).toordinal()
+        if d[0] == "M":
+            m, w, wd = [int(x) for x in d[1:].split(".")]
+            first = _dt.date(year, m, 1)
+            day = first.toordinal() + (wd - (first.weekday() + 1) % 7) % 7 + (w - 1) * 7
+            last = (_dt.date(year + m // 12, m % 12 + 1, 1) if year < 9999 or m < 12 else _dt.date(9999, 12, 31)).toordinal()
+            if day >= last: day -= 7
+        elif d[0] == "J":
+            n = int(d[1:])
+            day = jan1 + n - 1 + (n > 59 and _dt._is_leap(year))
+        else: day = jan1 + int(d)
+        return (day - 719163) * 86400 + h
+    def local(self, t, year, fold):
+        if self.dst is None: return self.std
+        on, off, gain = self._at(year, self.on), self._at(year, self.off), self.dst[0] - self.std[0]
+        # the hour that is skipped or repeated belongs to the first or the second offset, as `fold` says
+        up, down = max(gain, 0), min(gain, 0)
+        a, b = (on + down, off - up) if fold else (on + up, off - down)
+        inside = a <= t < b if on < off else not b <= t < a
+        return self.dst if inside else self.std
+    def utc(self, t):
+        year = _dt._ord2ymd(t // 86400 + 719163)[0]
+        if self.dst is None: return self.std, 0
+        year = _dt._ord2ymd((t + self.std[0]) // 86400 + 719163)[0]
+        on, off = self._at(year, self.on) - self.std[0], self._at(year, self.off) - self.dst[0]
+        inside = on <= t < off if on < off else not off <= t < on
+        fold = int(not inside and off <= t < off + self.dst[0] - self.std[0])
+        return (self.dst if inside else self.std), fold
+class ZoneInfo(_dt.tzinfo):
+    def __new__(cls, key):
+        if key in _cache: return _cache[key]
+        z = _cache[key] = cls.no_cache(key)
+        return z
+    @classmethod
+    def no_cache(cls, key):
+        b = _load(key)
+        z = object.__new__(cls)
+        z.key = key
+        z._set(b)
+        return z
+    @classmethod
+    def from_file(cls, f, key=None):
+        z = object.__new__(cls)
+        z.key = key
+        z._set(f.read())
+        return z
+    @classmethod
+    def clear_cache(cls, *, only_keys=None):
+        for k in list(_cache if only_keys is None else only_keys): _cache.pop(k, None)
+    def _set(self, b):
+        self._trans, self._idx, self._info, rule = ([], [], [(0, 0, "UTC")], "UTC0") if b is None else _parse(b)
+        self._rule = _Rule(rule) if rule else None
+        self._first = next((i for i in self._info if not i[1]), self._info[0])
+        info = [self._info[i] for i in self._idx]
+        before = [self._first] + info[:-1]
+        # the same moments on the clock of the wall: before the change (fold=0) and after it (fold=1)
+        self._wall = ([t + max(a[0], b[0]) for t, a, b in zip(self._trans, before, info)], [t + min(a[0], b[0]) for t, a, b in zip(self._trans, before, info)])
+        std, out = self._first[0], []
+        for i in info:
+            if not i[1]: std = i[0]
+            out.append((i[0], i[0] - std if i[1] else 0, i[2]))
+        # the first summer time after a change of the standard offset may be measured against the next standard one
+        for k in range(len(out)):
+            if info[k][1] and out[k][1] <= 0:
+                nxt = next((x[0] for x in info[k:] if not x[1]), out[k][0] - 3600)
+                out[k] = (out[k][0], out[k][0] - nxt, out[k][2])
+        self._after = out
+    def _find(self, dt):
+        if dt is None: return (self._rule.std if self._rule and self._rule.dst is None and not self._trans else None)
+        import bisect
+        t = (dt.toordinal() - 719163) * 86400 + dt.hour * 3600 + dt.minute * 60 + dt.second
+        wall = self._wall[dt.fold]
+        if not wall or t < wall[0]:
+            if not wall and self._rule: return self._dst(self._rule.local(t, dt.year, dt.fold))
+            return self._dst(self._first)
+        if t >= wall[-1] and self._rule: return self._dst(self._rule.local(t, dt.year, dt.fold))
+        return self._after[bisect.bisect_right(wall, t) - 1]
+    def _dst(self, i): return (i[0], (i[0] - self._rule.std[0] if self._rule else 3600) if i[1] else 0, i[2])
+    def utcoffset(self, dt):
+        i = self._find(dt)
+        return None if i is None else _dt.timedelta(seconds=i[0])
+    def dst(self, dt):
+        i = self._find(dt)
+        return None if i is None else _dt.timedelta(seconds=i[1])
+    def tzname(self, dt):
+        i = self._find(dt)
+        return None if i is None else i[2]
+    def fromutc(self, dt):
+        if dt.tzinfo is not self: raise ValueError("fromutc: dt.tzinfo is not self")
+        import bisect
+        t = (dt.toordinal() - 719163) * 86400 + dt.hour * 3600 + dt.minute * 60 + dt.second
+        fold = 0
+        if self._trans and t < self._trans[0]: off = self._first[0]
+        elif self._rule and (not self._trans or t >= self._trans[-1]):
+            i, fold = self._rule.utc(t)
+            off = i[0]
+            if self._trans and not fold and t - self._trans[-1] < 86400: fold = self._fold(len(self._trans) - 1, t)
+        else:
+            k = bisect.bisect_right(self._trans, t) - 1
+            off = self._after[k][0]
+            fold = self._fold(k, t)
+        r = dt + _dt.timedelta(seconds=off)
+        return r.replace(fold=fold) if fold else r
+    def _fold(self, k, t):
+        before = self._after[k - 1][0] if k else self._first[0]
+        return int(0 <= t - self._trans[k] < before - self._after[k][0])
+    def __reduce__(self): return ZoneInfo, (self.key,)
+    def __str__(self): return self.key or repr(self)
+    def __repr__(self): return f"zoneinfo.ZoneInfo(key={self.key!r})"
+def available_timezones():
+    out = set()
+    for root in TZPATH:
+        for d, dirs, files in _os.walk(root):
+            for x in ("right", "posix"):
+                if x in dirs: dirs.remove(x)
+            for f in files:
+                p = _os.path.join(d, f)
+                with open(p, "rb") as h:
+                    if h.read(4) == b"TZif": out.add(_os.path.relpath(p, root).replace(_os.sep, "/"))
+    return out - {"posixrules", "localtime", "Factory"}

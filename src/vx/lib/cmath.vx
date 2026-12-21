@@ -1,0 +1,43 @@
+import math as _m
+pi, e, tau, inf, nan, infj, nanj = _m.pi, _m.e, _m.tau, _m.inf, _m.nan, complex(0, _m.inf), complex(0, _m.nan)
+def _c(z): return z if isinstance(z, complex) else complex(z)
+def phase(z): return _m.atan2(_c(z).imag, _c(z).real)
+def polar(z): return abs(_c(z)), phase(z)
+def rect(r, phi): return complex(r * _m.cos(phi), r * _m.sin(phi))
+def exp(z):
+    z = _c(z)
+    r = _m.exp(z.real)
+    return complex(r * _m.cos(z.imag), r * _m.sin(z.imag))
+def log(z, base=None):
+    z = _c(z)
+    if z == 0: raise ValueError("math domain error")
+    r = complex(_m.log(abs(z)), phase(z))
+    return r if base is None else r / log(base)
+def log10(z):
+    r = log(z)
+    return complex(r.real / _m.log(10), r.imag / _m.log(10))
+def sqrt(z):
+    z = _c(z)
+    if z == 0: return complex(0, z.imag)
+    m = abs(z)
+    if z.real >= 0:
+        t = _m.sqrt((m + z.real) / 2)
+        return complex(t, z.imag / (2 * t))
+    t = _m.sqrt((m - z.real) / 2)
+    return complex(abs(z.imag) / (2 * t), _m.copysign(t, z.imag))
+def sin(z): z = _c(z); return complex(_m.sin(z.real) * _m.cosh(z.imag), _m.cos(z.real) * _m.sinh(z.imag))
+def cos(z): z = _c(z); return complex(_m.cos(z.real) * _m.cosh(z.imag), -_m.sin(z.real) * _m.sinh(z.imag))
+def tan(z): return sin(z) / cos(z)
+def sinh(z): z = _c(z); return complex(_m.sinh(z.real) * _m.cos(z.imag), _m.cosh(z.real) * _m.sin(z.imag))
+def cosh(z): z = _c(z); return complex(_m.cosh(z.real) * _m.cos(z.imag), _m.sinh(z.real) * _m.sin(z.imag))
+def tanh(z): return sinh(z) / cosh(z)
+def asinh(z): z = _c(z); return log(z + sqrt(z * z + 1))
+def acosh(z): z = _c(z); return log(z + sqrt(z + 1) * sqrt(z - 1))
+def atanh(z): z = _c(z); return (log(1 + z) - log(1 - z)) / 2
+def asin(z): w = asinh(1j * _c(z)); return complex(w.imag, -w.real)
+def acos(z): w = asin(z); return complex(pi / 2 - w.real, -w.imag)
+def atan(z): w = atanh(1j * _c(z)); return complex(w.imag, -w.real)
+def isfinite(z): return _m.isfinite(_c(z).real) and _m.isfinite(_c(z).imag)
+def isinf(z): return _m.isinf(_c(z).real) or _m.isinf(_c(z).imag)
+def isnan(z): return _m.isnan(_c(z).real) or _m.isnan(_c(z).imag)
+def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0): return a == b or abs(a - b) <= max(rel_tol * max(abs(a), abs(b)), abs_tol)

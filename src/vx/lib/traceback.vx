@@ -1,0 +1,71 @@
+import sys
+class FrameSummary:
+    def __init__(self, filename, lineno, name, *, lookup_line=True, locals=None, line=None):
+        self.filename, self.lineno, self.name, self.locals = filename, lineno, name, locals
+        self._line = line
+    @property
+    def line(self):
+        if self._line is None: self._line = __source_line(self.filename, self.lineno or 0).strip()
+        return self._line
+    def __iter__(self): return iter((self.filename, self.lineno, self.name, self.line))
+    def __getitem__(self, i): return (self.filename, self.lineno, self.name, self.line)[i]
+    def __len__(self): return 4
+    def __repr__(self): return f"<FrameSummary file {self.filename}, line {self.lineno} in {self.name}>"
+class StackSummary(list):
+    @classmethod
+    def from_list(cls, items): return cls([x if isinstance(x, FrameSummary) else FrameSummary(x[0], x[1], x[2], line=x[3]) for x in items])
+    def format(self):
+        return [f'  File "{f.filename}", line {f.lineno}, in {f.name}\n' + (f"    {f.line}\n" if f.line else "") for f in self]
+def extract_tb(tb, limit=None):
+    out = StackSummary()
+    while tb is not None:
+        out.append(FrameSummary(tb.tb_frame.f_code.co_filename, tb.tb_lineno, tb.tb_frame.f_code.co_name))
+        tb = tb.tb_next
+    return out if limit is None else StackSummary(out[:limit] if limit >= 0 else out[limit:])
+def extract_stack(f=None, limit=None): return StackSummary()
+def format_list(l): return StackSummary.from_list(l).format()
+def format_tb(tb, limit=None): return extract_tb(tb, limit).format()
+def print_tb(tb, limit=None, file=None): print("".join(format_tb(tb, limit)), end="", file=file or sys.stderr)
+def _title(e):
+    t = type(e)
+    mod = t.__module__
+    n = t.__name__ if mod in ("builtins", "__main__", None, "vx") else mod + "." + t.__name__
+    s = str(e)
+    return n + (f": {s}" if s else "") + "\n" + "".join([x + "\n" for x in getattr(e, "__notes__", None) or ()])
+_none = object()
+def _exc(exc, value): return value if value is not _none else exc if isinstance(exc, BaseException) else None
+def format_exception_only(exc, value=_none, **kw):
+    e = _exc(exc, value)
+    return ["NoneType: None\n"] if e is None else [_title(e)]
+def format_exception(exc, value=_none, tb=None, limit=None, chain=True, **kw):
+    e = _exc(exc, value)
+    if e is None: return ["NoneType: None\n"]
+    out = []
+    if chain:
+        if e.__cause__ is not None: out += format_exception(e.__cause__) + ["\nThe above exception was the direct cause of the following exception:\n\n"]
+        elif e.__context__ is not None and not e.__suppress_context__: out += format_exception(e.__context__) + ["\nDuring handling of the above exception, another exception occurred:\n\n"]
+    frames = format_tb(e.__traceback__, limit)
+    if frames: out += ["Traceback (most recent call last):\n"] + frames
+    out.append(_title(e))
+    if isinstance(e, BaseExceptionGroup):
+        for i, x in enumerate(e.exceptions): out += [f"  +---------------- {i + 1} ----------------\n"] + ["  | " + l + "\n" for l in "".join(format_exception(x)).splitlines()]
+    return out
+def print_exception(exc, value=_none, tb=None, limit=None, file=None, chain=True, **kw): print("".join(format_exception(exc, value, tb, limit, chain)), end="", file=file or sys.stderr)
+def format_exc(limit=None, chain=True): return "".join(format_exception(__exc_current(), limit=limit, chain=chain))
+def print_exc(limit=None, file=None, chain=True): print(format_exc(limit, chain), end="", file=file or sys.stderr)
+def print_stack(*a, **kw): pass
+def format_stack(*a, **kw): return []
+def walk_tb(tb):
+    while tb is not None:
+        yield tb.tb_frame, tb.tb_lineno
+        tb = tb.tb_next
+class TracebackException:
+    def __init__(self, exc_type, exc_value, exc_traceback=None, **kw):
+        self.exc_type, self._e = exc_type, exc_value
+        self.stack = extract_tb(exc_value.__traceback__)
+        self._str = str(exc_value)
+    @classmethod
+    def from_exception(cls, e, **kw): return cls(type(e), e, e.__traceback__)
+    def format(self, *, chain=True, **kw): return iter(format_exception(self._e, chain=chain))
+    def format_exception_only(self, **kw): return iter(format_exception_only(self._e))
+    def __str__(self): return self._str

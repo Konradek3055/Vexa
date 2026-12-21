@@ -1,0 +1,82 @@
+import sys
+filters, _once, onceregistry = [], set(), {}
+_default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
+class WarningMessage:
+    def __init__(self, message, category, filename, lineno, file=None, line=None, source=None): self.message, self.category, self.filename, self.lineno, self.file, self.line, self.source = message, category, filename, lineno, file, line, source
+    def __str__(self): return f"{{message : {self.message!r}, category : {self.category.__name__!r}, filename : {self.filename!r}, lineno : {self.lineno}, line : {self.line!r}}}"
+def formatwarning(message, category, filename, lineno, line=None):
+    s = f"{filename}:{lineno}: {category.__name__}: {message}\n"
+    text = line if line is not None else __source_line(filename, lineno)
+    return s + (f"  {text.strip()}\n" if text else "")
+def showwarning(message, category, filename, lineno, file=None, line=None): (file or sys.stderr).write(formatwarning(message, category, filename, lineno, line))
+def _matches(f, category, text, module):
+    import re
+    return issubclass(category, f[1]) and (not f[2] or re.match(f[2], text, re.I)) and (not f[3] or re.match(f[3], module)) if len(f) > 2 else issubclass(category, f[1])
+def _emit(message, category, filename, lineno, module, source=None):
+    if isinstance(message, Warning): category, text = type(message), str(message)
+    else:
+        text = str(message)
+        message = category(message)
+    action = "default"
+    for f in filters + _default:
+        if _matches(f, category, text, module):
+            action = f[0]
+            break
+    if action == "ignore": return
+    if action == "error": raise message
+    key = (text, category) if action == "once" else (text, category, filename) if action == "module" else (text, category, filename, lineno)
+    if action != "always" and action != "all":
+        if key in _once: return
+        _once.add(key)
+    if _record:
+        _record[-1].append(WarningMessage(message, category, filename, lineno, None, None, source))
+        return
+    showwarning(message, category, filename, lineno)
+def warn(message, category=None, stacklevel=1, source=None, *, skip_file_prefixes=()):
+    category = category or UserWarning
+    if not isinstance(message, Warning) and not (isinstance(category, type) and issubclass(category, Warning)): raise TypeError(f"category must be a Warning subclass, not '{type(category).__name__}'")
+    frames = __stack()
+    f = frames[min(stacklevel, len(frames) - 1)]
+    _emit(message, category, f[0], f[1], f[3], source)
+def warn_explicit(message, category, filename, lineno, module=None, registry=None, module_globals=None, source=None): _emit(message, category, filename, lineno, module or filename, source)
+def filterwarnings(action, message="", category=Warning, module="", lineno=0, append=False):
+    if action not in ("error", "ignore", "always", "all", "default", "module", "once"): raise ValueError(f"invalid action: {action!r}")
+    filters.insert(len(filters) if append else 0, (action, category, message, module, lineno))
+def simplefilter(action, category=Warning, lineno=0, append=False): filterwarnings(action, "", category, "", lineno, append)
+def resetwarnings():
+    filters.clear()
+    _default.clear()
+_record = []
+class catch_warnings:
+    def __init__(self, *, record=False, module=None, action=None, category=Warning, lineno=0, append=False): self._rec, self._first = record, (action, category, lineno, append)
+    def __enter__(self):
+        self._saved = (list(filters), set(_once), list(_default), len(_record))
+        _once.clear()
+        if self._first[0]: simplefilter(*self._first)
+        if self._rec:
+            _record.append([])
+            return _record[-1]
+    def __exit__(self, *a):
+        filters[:], old, _default[:], n = self._saved
+        _once.clear()
+        _once.update(old)
+        del _record[n:]
+class deprecated:
+    def __init__(self, message, /, *, category=DeprecationWarning, stacklevel=1): self.message, self.category, self.stacklevel = message, category, stacklevel
+    def __call__(self, f):
+        import functools
+        msg, cat, level = self.message, self.category, self.stacklevel
+        if isinstance(f, type):
+            init = f.__init__
+            def __init__(self, *a, **kw):
+                warn(msg, cat, level + 1)
+                return init(self, *a, **kw)
+            f.__init__ = __init__
+            f.__deprecated__ = msg
+            return f
+        @functools.wraps(f)
+        def g(*a, **kw):
+            warn(msg, cat, level + 1)
+            return f(*a, **kw)
+        g.__deprecated__ = msg
+        return g

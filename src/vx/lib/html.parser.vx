@@ -1,0 +1,124 @@
+import re, html as _html
+_ATTR = re.compile(r"""\s*([^\s/>=][^\s/>=]*)(?:\s*=\s*('[^']*'|"[^"]*"|[^\s>"']*))?""")
+class HTMLParser:
+    CDATA_CONTENT_ELEMENTS = ("script", "style")
+    def __init__(self, *, convert_charrefs=True):
+        self.convert_charrefs = convert_charrefs
+        self.reset()
+    def reset(self): self.rawdata, self.lasttag, self.cdata_elem, self._line, self._col, self.__starttag_text = "", "???", None, 1, 0, None
+    def feed(self, data):
+        self.rawdata += data
+        self._go(False)
+    def close(self): self._go(True)
+    def getpos(self): return self._line, self._col
+    def get_starttag_text(self): return self.__starttag_text
+    def _eat(self, n):
+        t, self.rawdata = self.rawdata[:n], self.rawdata[n:]
+        k = t.count("\n")
+        if k: self._line, self._col = self._line + k, len(t) - t.rfind("\n") - 1
+        else: self._col += n
+        return t
+    def _text(self, t):
+        if not t: return
+        if self.convert_charrefs and not self.cdata_elem: self.handle_data(_html.unescape(t))
+        elif self.cdata_elem: self.handle_data(t)
+        else:
+            for p in re.split(r"(&#[0-9]+;?|&#[xX][0-9a-fA-F]+;?|&[a-zA-Z][a-zA-Z0-9]*;?)", t):
+                if p[:2] == "&#": self.handle_charref(p[2:].rstrip(";"))
+                elif p[:1] == "&" and len(p) > 1 and p[1].isalpha(): self.handle_entityref(p[1:].rstrip(";"))
+                elif p: self.handle_data(p)
+    def _go(self, end):
+        while self.rawdata:
+            d = self.rawdata
+            if self.cdata_elem:
+                m = re.search(r"</" + self.cdata_elem + r"\s*>", d, re.I)
+                if not m:
+                    if end: self._text(self._eat(len(d)))
+                    return
+                self._text(self._eat(m.start()))
+                self.cdata_elem = None
+                continue
+            k = d.find("<")
+            if k < 0:
+                a = d.rfind("&")
+                if not end and self.convert_charrefs and a >= 0 and ";" not in d[a:] and len(d) - a < 34: return
+                self._text(self._eat(len(d)))
+                return
+            if k:
+                self._text(self._eat(k))
+                continue
+            if d.startswith("<!--"):
+                e = d.find("-->", 4)
+                if e < 0:
+                    if not end: return
+                    self.handle_comment(self._eat(len(d))[4:])
+                    return
+                self.handle_comment(d[4:e])
+                self._eat(e + 3)
+            elif d.startswith("<!") or d.startswith("<?"):
+                e = d.find(">")
+                if e < 0:
+                    if end: self._text(self._eat(len(d)))
+                    return
+                if d[1] == "?": self.handle_pi(d[2:e])
+                elif d[2:9].lower() == "doctype": self.handle_decl(d[2:e])
+                elif d.startswith("<!["): self.unknown_decl(d[3:e].rstrip("]"))
+                else: self.handle_comment(d[2:e])
+                self._eat(e + 1)
+            elif d.startswith("</"):
+                e = d.find(">")
+                if e < 0:
+                    if end: self._text(self._eat(len(d)))
+                    return
+                m = re.match(r"</\s*([a-zA-Z][^\s/>]*)", d)
+                if m: self.handle_endtag(m.group(1).lower())
+                else: self.handle_comment(d[2:e])
+                self._eat(e + 1)
+            elif re.match(r"<[a-zA-Z]", d):
+                e = self._tag_end(d)
+                if e < 0:
+                    if end: self._text(self._eat(len(d)))
+                    return
+                t = self.__starttag_text = d[:e]
+                name = re.match(r"<([a-zA-Z][^\s/>]*)", t).group(1)
+                attrs, i, stop = [], 1 + len(name), len(t) - 1
+                while i < stop:
+                    if t[i] in " \t\n\r\f/":
+                        i += 1
+                        continue
+                    m = _ATTR.match(t, i)
+                    if not m or m.end() == i: break
+                    v = m.group(2)
+                    if v is not None:
+                        if v[:1] == v[-1:] and v[:1] in "'\"" and v: v = v[1:-1]
+                        v = _html.unescape(v)
+                    attrs.append((m.group(1).lower(), v))
+                    i = m.end()
+                self.lasttag = name = name.lower()
+                if t.endswith("/>"): self.handle_startendtag(name, attrs)
+                else:
+                    self.handle_starttag(name, attrs)
+                    if name in self.CDATA_CONTENT_ELEMENTS: self.cdata_elem = name
+                self._eat(e)
+            else: self._text(self._eat(1))
+    @staticmethod
+    def _tag_end(d):
+        q = ""
+        for i, c in enumerate(d):
+            if q:
+                if c == q: q = ""
+            elif c in "\"'" and d[:i].rstrip()[-1:] == "=": q = c
+            elif c == ">": return i + 1
+        return -1
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+    def handle_starttag(self, tag, attrs): pass
+    def handle_endtag(self, tag): pass
+    def handle_data(self, data): pass
+    def handle_comment(self, data): pass
+    def handle_decl(self, decl): pass
+    def handle_pi(self, data): pass
+    def handle_charref(self, name): pass
+    def handle_entityref(self, name): pass
+    def unknown_decl(self, data): pass

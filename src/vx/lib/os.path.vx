@@ -1,0 +1,152 @@
+# Paths as text. The functions that look at the disk need the standard profile.
+import sys
+_nt = sys.platform == "win32"
+sep = "\\" if _nt else "/"
+altsep = "/" if _nt else None
+extsep, curdir, pardir, pathsep, defpath, devnull = ".", ".", "..", ";" if _nt else ":", ".;C:\\bin" if _nt else "/bin:/usr/bin", "nul" if _nt else "/dev/null"
+supports_unicode_filenames = _nt
+_seps = "\\/" if _nt else "/"
+
+def fspath(p):
+    if isinstance(p, (str, bytes)):
+        return p
+    f = getattr(type(p), "__fspath__", None)
+    if f is None:
+        raise TypeError(f"expected str, bytes or os.PathLike object, not {type(p).__name__}")
+    return f(p)
+def _s(p):
+    p = fspath(p)
+    return p.decode() if isinstance(p, bytes) else p
+def splitdrive(p):
+    p = _s(p)
+    if _nt and len(p) >= 2:
+        if p[1] == ":":
+            return p[:2], p[2:]
+        q = p.replace("/", "\\")
+        if q.startswith("\\\\") and not q.startswith("\\\\\\"):
+            i = q.find("\\", 2)
+            j = q.find("\\", i + 1) if i > 0 else -1
+            return (p, "") if j < 0 else (p[:j], p[j:])
+    return "", p
+def splitroot(p):
+    d, r = splitdrive(p)
+    k = len(r) - len(r.lstrip(_seps))
+    if not _nt and k == 2:
+        return d, r[:2], r[2:]
+    return d, r[:min(k, 1)], r[k:]
+def isabs(p):
+    d, r = splitdrive(p)
+    return r[:1] in _seps and r != "" and (not _nt or d != "")
+def join(a, *rest):
+    out = _s(a)
+    for b in rest:
+        b = _s(b)
+        d, r = splitdrive(b)
+        if r[:1] and r[0] in _seps or d:
+            out = b if d or not _nt else splitdrive(out)[0] + b
+        elif not out or out[-1] in _seps + ":" * _nt:
+            out += b
+        else:
+            out += sep + b
+    return out
+def split(p):
+    d, r = splitdrive(p)
+    i = len(r)
+    while i and r[i - 1] not in _seps:
+        i -= 1
+    head, tail = r[:i], r[i:]
+    return d + (head.rstrip(_seps) or head), tail
+def basename(p): return split(p)[1]
+def dirname(p): return split(p)[0]
+def splitext(p):
+    p = _s(p)
+    s = max(p.rfind(c) for c in _seps)
+    d = p.rfind(".")
+    if d > s and p[s + 1:d].strip("."):
+        return p[:d], p[d:]
+    return p, ""
+def normcase(p): return _s(p).replace("/", "\\").lower() if _nt else _s(p)
+def normpath(p):
+    d, r = splitdrive(p)
+    if _nt:
+        r = r.replace("/", "\\")
+    lead = sep if r[:1] == sep else ""
+    if not _nt and r.startswith("//") and not r.startswith("///"):
+        lead = "//"
+    out = []
+    for c in r.split(sep):
+        if c in ("", "."):
+            continue
+        if c != ".." or not lead and not out or out and out[-1] == "..":
+            out.append(c)
+        elif out:
+            out.pop()
+    return d + lead + sep.join(out) or "."
+def commonprefix(m):
+    m = [_s(x) for x in m] if m and not isinstance(m[0], (list, tuple)) else list(m)
+    if not m:
+        return ""
+    a, b = min(m), max(m)
+    for i, c in enumerate(a):
+        if c != b[i]:
+            return a[:i]
+    return a
+def commonpath(paths):
+    paths = [_s(p) for p in paths]
+    if not paths:
+        raise ValueError("commonpath() arg is an empty sequence")
+    if len({isabs(p) for p in paths}) > 1:
+        raise ValueError("Can't mix absolute and relative paths")
+    split_ = [[c for c in p.replace("\\", "/").split("/") if c and c != "."] if _nt else [c for c in p.split("/") if c and c != "."] for p in paths]
+    return (sep if paths[0][:1] in _seps and paths[0] else "") + sep.join(commonprefix(split_))
+def expanduser(p):
+    p = _s(p)
+    if not p.startswith("~"):
+        return p
+    import os
+    i = min([k for k in (p.find(c) for c in _seps) if k >= 0] or [len(p)])
+    home = os.environ.get("USERPROFILE" if _nt else "HOME")
+    return p if home is None or i != 1 else (home.rstrip(_seps) or home) + p[i:]
+def expandvars(p):
+    import os, re
+    return re.sub(r"\$(\w+|\{[^}]*\})" + (r"|%(\w+)%" if _nt else ""), lambda m: os.environ.get((m.group(1) or m.group(2)).strip("{}"), m.group(0)), _s(p))
+
+# ---- the disk
+def _stat(p, follow=True):
+    import _os
+    return _os.stat(p, follow)
+def _test(name):
+    def f(p):
+        import fs
+        return getattr(fs, name)(p)
+    return f
+exists, isfile, isdir, islink = _test("exists"), _test("is_file"), _test("is_dir"), _test("is_link")
+def lexists(p): return exists(p) or islink(p)
+def getsize(p): return _stat(p)[1]
+def getmtime(p): return _stat(p)[2]
+def getatime(p): return _stat(p)[3]
+def getctime(p): return _stat(p)[4]
+def ismount(p): return isdir(p) and (dirname(abspath(p)) == abspath(p) or _stat(p)[9] != _stat(join(p, ".."))[9])
+def samefile(a, b):
+    if _nt:
+        return realpath(a) == realpath(b)
+    x, y = _stat(a), _stat(b)
+    return x[5] == y[5] and x[9] == y[9]
+def samestat(a, b): return a.st_ino == b.st_ino and a.st_dev == b.st_dev
+def abspath(p):
+    p = _s(p)
+    if not isabs(p):
+        import _os
+        p = join(_os.getcwd(), p)
+    return normpath(p)
+def realpath(p, *, strict=False):
+    import _os
+    if strict:
+        _os.stat(p)
+    return _os.realpath(p)
+def relpath(p, start=None):
+    if not p:
+        raise ValueError("no path specified")
+    a, b = [c for c in abspath(start or ".").split(sep) if c], [c for c in abspath(p).split(sep) if c]
+    i = len(commonprefix([a, b]))
+    return sep.join([".."] * (len(a) - i) + b[i:]) or "."

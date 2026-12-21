@@ -1,0 +1,69 @@
+import math
+
+class StatisticsError(ValueError): pass
+
+def _data(data):
+    d = list(data)
+    if not d: raise StatisticsError("no data points")
+    return d
+
+def mean(data):
+    d = _data(data)
+    s = sum(d)
+    if all([isinstance(x, int) for x in d]) and s % len(d) == 0:
+        return s // len(d)          # exact integer mean stays an int (like Python)
+    return s / len(d)
+
+def fmean(data):
+    return float(mean(data))
+
+def median(data):
+    d = sorted(_data(data))
+    n = len(d)
+    if n % 2 == 1: return d[n // 2]
+    return (d[n // 2 - 1] + d[n // 2]) / 2
+
+def median_low(data):
+    d = sorted(_data(data))
+    return d[(len(d) - 1) // 2]
+
+def median_high(data):
+    d = sorted(_data(data))
+    return d[len(d) // 2]
+
+def mode(data):
+    d = _data(data)
+    counts = {}
+    best = None
+    for x in d:
+        counts[x] = counts.get(x, 0) + 1
+        if best is None or counts[x] > counts[best]: best = x
+    return best
+
+def multimode(data):
+    d = list(data)
+    counts = {}
+    for x in d: counts[x] = counts.get(x, 0) + 1
+    if not counts: return []
+    top = max(counts.values())
+    return [k for k, v in counts.items() if v == top]
+
+def _ss(d, c):
+    return sum([(x - c) ** 2 for x in d])
+
+def pvariance(data, mu=None):
+    d = _data(data)
+    c = mean(d) if mu is None else mu
+    return _ss(d, c) / len(d)
+
+def variance(data, xbar=None):
+    d = list(data)
+    if len(d) < 2: raise StatisticsError("variance requires at least two data points")
+    c = mean(d) if xbar is None else xbar
+    return _ss(d, c) / (len(d) - 1)
+
+def pstdev(data, mu=None):
+    return math.sqrt(pvariance(data, mu))
+
+def stdev(data, xbar=None):
+    return math.sqrt(variance(data, xbar))

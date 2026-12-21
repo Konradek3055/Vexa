@@ -1174,7 +1174,7 @@ private:
         int d = 0;
         for (Expr* x : {e->a.get(), e->b.get(), e->c.get(), e->starArgs.get(), e->starKw.get()}) d = std::max(d, depthOf(x));
         for (auto* v : {&e->items, &e->items2, &e->specs}) for (auto& x : *v) d = std::max(d, depthOf(x.get()));
-        for (auto& f : e->fors) { d = std::max({d, depthOf(f.src.get()), depthOf(f.target.get())}); for (auto& x : f.ifs) d = std::max(d, depthOf(x.get())); }
+        for (auto& f : e->fors) { d = std::max(d, std::max(depthOf(f.src.get()), depthOf(f.target.get()))); for (auto& x : f.ifs) d = std::max(d, depthOf(x.get())); }
         for (auto& q : e->params) d = std::max(d, depthOf(q.def.get()));
         return e->depth = d + 1;
     }

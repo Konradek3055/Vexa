@@ -1,0 +1,21 @@
+# profile: standard
+# Short requests: http.get(url) → {"status", "headers", "body"}, and HTTPStatus / HTTPMethod like in Python.
+import enum as _enum
+_CODES = """100 Continue|101 Switching Protocols|102 Processing|103 Early Hints|200 OK|201 Created|202 Accepted|203 Non-Authoritative Information|204 No Content|205 Reset Content|206 Partial Content|207 Multi-Status|208 Already Reported|226 IM Used|300 Multiple Choices|301 Moved Permanently|302 Found|303 See Other|304 Not Modified|305 Use Proxy|307 Temporary Redirect|308 Permanent Redirect|400 Bad Request|401 Unauthorized|402 Payment Required|403 Forbidden|404 Not Found|405 Method Not Allowed|406 Not Acceptable|407 Proxy Authentication Required|408 Request Timeout|409 Conflict|410 Gone|411 Length Required|412 Precondition Failed|413 Content Too Large|414 URI Too Long|415 Unsupported Media Type|416 Range Not Satisfiable|417 Expectation Failed|418 I'm a Teapot|421 Misdirected Request|422 Unprocessable Content|423 Locked|424 Failed Dependency|425 Too Early|426 Upgrade Required|428 Precondition Required|429 Too Many Requests|431 Request Header Fields Too Large|451 Unavailable For Legal Reasons|500 Internal Server Error|501 Not Implemented|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|505 HTTP Version Not Supported|506 Variant Also Negotiates|507 Insufficient Storage|508 Loop Detected|510 Not Extended|511 Network Authentication Required"""
+_phrase = {int(x[:3]): x[4:] for x in _CODES.split("|")}
+class _Status(_enum.IntEnum):
+    phrase = property(lambda self: _phrase[self.value])
+    description = property(lambda self: "")
+    is_informational, is_success, is_redirection = property(lambda s: 100 <= s.value <= 199), property(lambda s: 200 <= s.value <= 299), property(lambda s: 300 <= s.value <= 399)
+    is_client_error, is_server_error = property(lambda s: 400 <= s.value <= 499), property(lambda s: 500 <= s.value <= 599)
+HTTPStatus = _Status("HTTPStatus", {v.upper().replace("'", "").replace("-", "_").replace(" ", "_").replace("IM_A", "IM_A"): k for k, v in _phrase.items()})
+class HTTPMethod(_enum.StrEnum): CONNECT, DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, TRACE = "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"
+def request(method, url, body="", headers=None, timeout=30):
+    import urllib.request, urllib.error
+    data = body.encode() if isinstance(body, str) else body
+    r = urllib.request.Request(url, data or None, {"User-Agent": "vx", **(headers or {})}, method=method)
+    try: a = urllib.request.urlopen(r, timeout=timeout)
+    except urllib.error.HTTPError as e: a = e.fp
+    with a: return {"status": a.status, "headers": {k.lower(): v for k, v in a.headers.items()}, "body": a.read().decode(a.headers.get_content_charset("utf-8"), "replace")}
+def get(url, headers=None): return request("GET", url, "", headers)
+def post(url, body, headers=None): return request("POST", url, body, headers)

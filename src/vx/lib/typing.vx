@@ -1,0 +1,270 @@
+# Types for annotations: described and compared at run time, never checked, like in Python.
+from _types import GenericAlias, UnionType, _union_type, _type_name, _parameters, _substitute
+from types import MappingProxyType, NoneType
+import _collections_abc as _abc, collections as _col, re as _re, contextlib as _ctx, sys as _sys
+
+class _Alias(GenericAlias):
+    """typing.List[int], Callable[[int], str], Literal["a"]…"""
+    __slots__ = ("_form",)
+    def __init__(self, form, args):
+        GenericAlias.__init__(self, form.__origin__ or form, args)
+        object.__setattr__(self, "_form", form)
+    def __getitem__(self, item): return _Alias(self._form, _substitute(self.__args__, self.__parameters__, item))
+    def __call__(self, *a, **kw):
+        if self._form.__origin__ is None: raise TypeError(f"Cannot instantiate {self!r}")
+        return self.__origin__(*a, **kw)
+    def __repr__(self):
+        a, n = self.__args__, self._form._name
+        if n == "Callable" and len(a) > 1: return f"typing.Callable[[{', '.join([_type_name(x) for x in a[:-1]])}], {_type_name(a[-1])}]" if a[0] is not ... else f"typing.Callable[..., {_type_name(a[-1])}]"
+        return f"typing.{n}[{', '.join([_type_name(x) for x in a])}]" if n != "Literal" else f"typing.Literal[{', '.join(map(repr, a))}]"
+class _Form:
+    def __init__(self, name, origin=None): self._name, self.__name__, self.__origin__, self.__args__, self.__parameters__ = name, name, origin, (), ()
+    def __getitem__(self, item):
+        n = self._name
+        if n in ("Union", "Optional"):
+            items = item if isinstance(item, tuple) and n == "Union" else (item,)
+            out = None if len(items) else Never
+            for i, x in enumerate(items): out = _hint(x) if i == 0 else _union(out, _hint(x))
+            return _union(out, None) if n == "Optional" else out
+        if n == "Callable":
+            if not isinstance(item, tuple) or len(item) != 2: raise TypeError("Callable must be used as Callable[[arg, ...], result].")
+            a, r = item
+            return _Alias(self, (*(a if isinstance(a, (list, tuple)) else (a,)), _hint(r)))
+        if n == "Annotated": return _Annotated(item[0], item[1:])
+        if n == "Literal":
+            out = []
+            for x in item if isinstance(item, tuple) else (item,):
+                for y in x.__args__ if isinstance(x, _Alias) and x._form is Literal else (x,):
+                    if y not in out or type(y) is not type(out[out.index(y)]): out.append(y)
+            return _Alias(self, tuple(out))
+        return _Alias(self, tuple([_hint(x) for x in item]) if isinstance(item, tuple) else (_hint(item),))
+    def __call__(self, *a, **kw):
+        if self.__origin__ is None: raise TypeError(f"Cannot instantiate typing.{self._name}")
+        return self.__origin__(*a, **kw)
+    def __mro_entries__(self, bases): return (self.__origin__,) if self.__origin__ else ()
+    def __instancecheck__(self, v):
+        if self.__origin__ is None: raise TypeError(f"typing.{self._name} cannot be used with isinstance()")
+        return isinstance(v, self.__origin__)
+    def __subclasscheck__(self, c): return issubclass(c, self.__origin__) if self.__origin__ else False
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __reduce__(self): return self._name
+    def __repr__(self): return "typing." + self._name
+def _hint(x): return NoneType if x is None else ForwardRef(x) if isinstance(x, str) else x
+def _union(a, b): return _union_type(_hint(a), _hint(b))
+class ForwardRef:
+    def __init__(self, arg, is_argument=True, module=None, *, is_class=False): self.__forward_arg__ = arg
+    def __eq__(self, o): return isinstance(o, ForwardRef) and self.__forward_arg__ == o.__forward_arg__
+    def __hash__(self): return hash(self.__forward_arg__)
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __repr__(self): return f"ForwardRef({self.__forward_arg__!r})"
+class _Annotated:
+    def __init__(self, t, meta):
+        if isinstance(t, _Annotated): t, meta = t.__origin__, t.__metadata__ + meta
+        self.__origin__, self.__metadata__, self.__args__ = _hint(t), meta, (_hint(t),)
+    __parameters__ = property(lambda self: _parameters(self.__args__))
+    def __call__(self, *a, **kw): return self.__origin__(*a, **kw)
+    def __eq__(self, o): return isinstance(o, _Annotated) and (self.__origin__, self.__metadata__) == (o.__origin__, o.__metadata__)
+    def __hash__(self): return hash((self.__origin__, self.__metadata__))
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __mro_entries__(self, bases): return (self.__origin__,)
+    def __repr__(self): return f"typing.Annotated[{_type_name(self.__origin__)}, {', '.join(map(repr, self.__metadata__))}]"
+_AnnotatedAlias, _GenericAlias, _SpecialForm = _Annotated, _Alias, _Form
+
+for _n in "Any Union Optional Literal Final ClassVar Annotated NoReturn Never Self TypeAlias TypeGuard TypeIs Concatenate Required NotRequired ReadOnly LiteralString Unpack".split(): globals()[_n] = _Form(_n)
+Callable = _Form("Callable", _abc.Callable)
+for _n, _o in {"List": list, "Dict": dict, "Set": set, "FrozenSet": frozenset, "Tuple": tuple, "Type": type, "Deque": _col.deque, "DefaultDict": _col.defaultdict, "OrderedDict": _col.OrderedDict, "Counter": _col.Counter, "ChainMap": _col.ChainMap, "Pattern": _re.Pattern, "Match": _re.Match, "ContextManager": _ctx.AbstractContextManager, "AsyncContextManager": _ctx.AbstractAsyncContextManager, "AbstractSet": _abc.Set}.items(): globals()[_n] = _Form(_n, _o)
+for _n in "Iterable Iterator Reversible Generator Sequence MutableSequence Mapping MutableMapping MutableSet Collection Container Hashable Sized Awaitable Coroutine AsyncIterator AsyncIterable AsyncGenerator KeysView ItemsView ValuesView MappingView ByteString Buffer".split():
+    if hasattr(_abc, _n): globals()[_n] = _Form(_n, getattr(_abc, _n))
+Text = str
+TYPE_CHECKING = False
+
+class TypeVar:
+    def __init__(self, name, *constraints, bound=None, covariant=False, contravariant=False, infer_variance=False, default=None):
+        self.__name__, self.__constraints__, self.__bound__, self.__covariant__, self.__contravariant__, self.__default__ = name, constraints, bound, covariant, contravariant, default
+    def has_default(self): return self.__default__ is not None
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __mro_entries__(self, bases): raise TypeError("Cannot subclass an instance of TypeVar")
+    def __repr__(self): return ("+" if self.__covariant__ else "-" if self.__contravariant__ else "~") + self.__name__
+AnyStr = TypeVar("AnyStr", bytes, str)
+class ParamSpec(TypeVar):
+    def __init__(self, name, **kw):
+        TypeVar.__init__(self, name, **kw)
+        self.args, self.kwargs = ParamSpecArgs(self), ParamSpecKwargs(self)
+class ParamSpecArgs:
+    def __init__(self, origin): self.__origin__ = origin
+class ParamSpecKwargs(ParamSpecArgs): pass
+class TypeVarTuple(TypeVar):
+    def __iter__(self): yield Unpack[self]
+class TypeAliasType:
+    def __init__(self, name, value, *, type_params=()): self.__name__, self.__value__, self.__type_params__ = name, value, type_params
+    def __repr__(self): return self.__name__
+
+class Generic:
+    __slots__ = ()
+    def __class_getitem__(cls, item):
+        items = item if isinstance(item, tuple) else (item,)
+        if cls in (Generic, Protocol): return _Parameters(cls, items)
+        return _ClassAlias(cls, tuple([_hint(x) for x in items]))
+class _ClassAlias(GenericAlias):         # Box[int]
+    __slots__ = ()
+    def __call__(self, *a, **kw):
+        r = self.__origin__(*a, **kw)
+        try: r.__orig_class__ = self
+        except (AttributeError, TypeError): pass
+        return r
+class _Parameters(GenericAlias): __slots__ = ()        # Generic[T] in a list of bases
+def _members(cls):
+    out = set()
+    for b in cls.__mro__:
+        if b in (object, Protocol, Generic): continue
+        for n in list(b.__dict__) + list(b.__dict__.get("__annotations__", ())):
+            if n not in ("__module__", "__doc__", "__annotations__", "__dict__", "__slots__", "__qualname__", "_is_protocol", "_is_runtime_protocol", "__orig_bases__", "__parameters__", "__init__", "__subclasshook__", "__abstractmethods__", "__match_args__"): out.add(n)
+    return out
+class _ProtocolMeta(type):
+    def __instancecheck__(cls, v):
+        if type.__instancecheck__(cls, v): return True
+        if not cls.__dict__.get("_is_protocol"): return False
+        if cls is Protocol: return False
+        if not cls.__dict__.get("_is_runtime_protocol"): raise TypeError("Instance and class checks can only be used with @runtime_checkable protocols")
+        return all(hasattr(v, n) for n in _members(cls))
+    def __subclasscheck__(cls, c):
+        if type.__subclasscheck__(cls, c): return True
+        if not cls.__dict__.get("_is_protocol") or cls is Protocol: return False
+        if not cls.__dict__.get("_is_runtime_protocol"): raise TypeError("Instance and class checks can only be used with @runtime_checkable protocols")
+        return all(hasattr(c, n) for n in _members(cls))
+class Protocol(Generic, metaclass=_ProtocolMeta):
+    _is_protocol = True
+    __slots__ = ()
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        cls._is_protocol = Protocol in cls.__bases__
+def runtime_checkable(cls):
+    cls._is_runtime_protocol = True
+    return cls
+runtime = runtime_checkable
+def is_protocol(tp): return isinstance(tp, type) and bool(tp.__dict__.get("_is_protocol")) and tp is not Protocol
+def get_protocol_members(tp): return frozenset(_members(tp))
+def _proto(name, method): return _ProtocolMeta(name, (Protocol,), {method: lambda self: None, "_is_runtime_protocol": True, "_is_protocol": True})
+SupportsInt, SupportsFloat, SupportsComplex, SupportsBytes, SupportsIndex, SupportsAbs, SupportsRound = [_proto("Supports" + n.capitalize(), f"__{n}__") for n in ("int", "float", "complex", "bytes", "index", "abs", "round")]
+class IO(Generic): pass
+class TextIO(IO): pass
+class BinaryIO(IO): pass
+
+class NewType:
+    def __init__(self, name, tp): self.__name__, self.__qualname__, self.__supertype__, self.__module__ = name, name, tp, "__main__"
+    def __call__(self, x): return x
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __repr__(self): return self.__module__ + "." + self.__name__
+class _NoDefault:
+    def __repr__(self): return "typing.NoDefault"
+NoDefault = _NoDefault()
+
+def get_origin(tp):
+    if isinstance(tp, _Annotated): return Annotated
+    if isinstance(tp, UnionType): return Union if any([isinstance(a, (_Form, _Alias, ForwardRef, TypeVar)) for a in tp.__args__]) else UnionType
+    if isinstance(tp, (GenericAlias, _Form)): return tp.__origin__
+    return Generic if tp is Generic else None
+def get_args(tp):
+    if isinstance(tp, _Annotated): return (tp.__origin__,) + tp.__metadata__
+    if isinstance(tp, _Alias) and tp._form is Callable and tp.__args__ and tp.__args__[0] is not ...: return list(tp.__args__[:-1]), tp.__args__[-1]
+    return tp.__args__ if isinstance(tp, (GenericAlias, UnionType)) else ()
+def _resolve(t, g, l, extras):
+    if t is None: return NoneType
+    if isinstance(t, str): t = eval(t, {**g, **l})
+    if isinstance(t, ForwardRef): t = eval(t.__forward_arg__, {**g, **l})
+    if t is None: return NoneType
+    if isinstance(t, _Annotated): return t if extras else _resolve(t.__origin__, g, l, extras)
+    if isinstance(t, _Alias) and t._form in (Required, NotRequired, ReadOnly) and not extras: return _resolve(t.__args__[0], g, l, extras)
+    if isinstance(t, UnionType):
+        out = None
+        for i, a in enumerate(t.__args__): out = _resolve(a, g, l, extras) if i == 0 else _union(out, _resolve(a, g, l, extras))
+        return out
+    if isinstance(t, _Alias) and t._form is not Literal: return _Alias(t._form, tuple([_resolve(a, g, l, extras) if a is not ... and not isinstance(a, (list, tuple)) else a for a in t.__args__]))
+    if type(t) is GenericAlias: return GenericAlias(t.__origin__, tuple([_resolve(a, g, l, extras) if a is not ... and not isinstance(a, (list, tuple)) else a for a in t.__args__]))
+    return t
+def get_type_hints(obj, globalns=None, localns=None, include_extras=False):
+    out = {}
+    l = localns or {}
+    if isinstance(obj, type):
+        for c in reversed(obj.__mro__):
+            m = _sys.modules.get(getattr(c, "__module__", None))
+            g = globalns if globalns is not None else vars(m) if m is not None else {}
+            for k, v in c.__dict__.get("__annotations__", {}).items(): out[k] = _resolve(v, g, {c.__name__: c, **l}, include_extras)
+        return out
+    while hasattr(obj, "__wrapped__"): obj = obj.__wrapped__
+    g = globalns if globalns is not None else getattr(obj, "__globals__", None) or getattr(obj, "__dict__", {})
+    for k, v in (getattr(obj, "__annotations__", None) or {}).items(): out[k] = _resolve(v, g, l, include_extras)
+    return out
+
+def cast(tp, value): return value
+_overloads = {}
+def overload(f):
+    _overloads.setdefault((f.__module__, f.__qualname__), []).append(f)
+    return _overload_dummy
+def _overload_dummy(*a, **kw): raise NotImplementedError("You should not call an overloaded function. A series of @overload-decorated functions outside a stub module should always be followed by an implementation that is not @overload-ed.")
+def get_overloads(f): return _overloads.get((f.__module__, f.__qualname__), [])
+def clear_overloads(): _overloads.clear()
+def final(f):
+    try: f.__final__ = True
+    except (AttributeError, TypeError): pass
+    return f
+def override(f):
+    try: f.__override__ = True
+    except (AttributeError, TypeError): pass
+    return f
+def no_type_check(f): return f
+def no_type_check_decorator(d): return d
+def dataclass_transform(**kw): return lambda f: f
+def assert_never(value): raise AssertionError(f"Expected code to be unreachable, but got: {value!r}")
+def assert_type(value, tp): return value
+def reveal_type(value):
+    print(f"Runtime type is {type(value).__name__!r}", file=_sys.stderr)
+    return value
+
+class _NamedTupleMeta(type):
+    def __new__(mcs, name, bases, ns, **kw):
+        types = ns.get("__annotations__", {})
+        fields = list(types)
+        base = _col.namedtuple(name, fields, defaults=[ns[f] for f in fields if f in ns])
+        for k, v in ns.items():
+            if k not in fields and k != "__slots__": setattr(base, k, v)
+        base.__annotations__ = types
+        return base
+class _NamedTuple:
+    def __call__(self, typename, fields=(), /, **kw):
+        fields = dict(fields) or kw
+        t = _col.namedtuple(typename, list(fields))
+        t.__annotations__ = fields
+        return t
+    def __mro_entries__(self, bases): return (_NamedTupleBase,)         # class P(NamedTuple): x: int
+class _NamedTupleBase(metaclass=type): pass
+_NamedTupleBase = type.__new__(_NamedTupleMeta, "NamedTuple", (), {})
+NamedTuple = _NamedTuple()
+
+class _TypedDictMeta(type):
+    def __new__(mcs, name, bases, ns, total=True):
+        c = type.__new__(_TypedDictMeta, name, (), {k: v for k, v in ns.items() if k != "__annotations__"})
+        own, req, opt, ann = ns.get("__annotations__", {}), set(), set(), {}
+        for b in bases:
+            ann.update(getattr(b, "__annotations__", {}))
+            req |= getattr(b, "__required_keys__", set())
+            opt |= getattr(b, "__optional_keys__", set())
+        for k, t in own.items():
+            form = t._form if isinstance(t, _Alias) else None
+            (req if form is Required or total and form is not NotRequired else opt).add(k)
+        ann.update(own)
+        c.__annotations__, c.__required_keys__, c.__optional_keys__, c.__total__ = ann, frozenset(req), frozenset(opt), total
+        return c
+    def __call__(cls, *a, **kw): return dict(*a, **kw)
+    def __instancecheck__(cls, v): raise TypeError("TypedDict does not support instance and class checks")
+class _TypedDict:
+    def __call__(self, name, fields=(), /, *, total=True, **kw): return _TypedDictMeta(name, (), {"__annotations__": dict(fields)}, total=total)
+    def __mro_entries__(self, bases): return (_TypedDictBase,)
+_TypedDictBase = type.__new__(_TypedDictMeta, "TypedDict", (), {})
+TypedDict = _TypedDict()
+def is_typeddict(tp): return isinstance(tp, _TypedDictMeta)

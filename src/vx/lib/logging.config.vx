@@ -1,0 +1,86 @@
+# profile: standard
+import logging, logging.handlers, importlib
+def _name(path):
+    if not isinstance(path, str): return path
+    parts = path.split(".")
+    for k in range(len(parts), 0, -1):
+        try: o = importlib.import_module(".".join(parts[:k]))
+        except ImportError: continue
+        for p in parts[k:]: o = getattr(o, p)
+        return o
+    raise ValueError(f"Cannot resolve {path!r}")
+def dictConfig(config):
+    if config.get("version") != 1: raise ValueError("Unsupported version: %s" % config.get("version"))
+    root = logging.getLogger()
+    def value(x):
+        if isinstance(x, str) and x.startswith("ext://"): return _name(x[6:])
+        if isinstance(x, str) and x.startswith("cfg://"):
+            d = config
+            for p in x[6:].split("."): d = d[p]
+            return d
+        return x
+    def custom(d):
+        d = {k: value(v) for k, v in d.items()}
+        f = _name(d.pop("()"))
+        attrs = d.pop(".", None)
+        r = f(**d)
+        for k, v in (attrs or {}).items(): setattr(r, k, value(v))
+        return r
+    formatters, filters, handlers = {}, {}, {}
+    for n, d in config.get("formatters", {}).items(): formatters[n] = custom(d) if "()" in d else _name(d.get("class", logging.Formatter))(d.get("format"), d.get("datefmt"), d.get("style", "%"), d.get("validate", True), defaults=d.get("defaults"))
+    for n, d in config.get("filters", {}).items(): filters[n] = custom(d) if "()" in d else logging.Filter(d.get("name", ""))
+    if not config.get("incremental"):
+        for h in list(logging._all): 
+            if h in root.handlers: root.removeHandler(h)
+    for n, d in config.get("handlers", {}).items():
+        d = {k: value(v) for k, v in d.items()}
+        fmt, level, flt = d.pop("formatter", None), d.pop("level", None), d.pop("filters", ())
+        if "()" in d: h = custom(d)
+        else:
+            c = _name(d.pop("class"))
+            if "target" in d: d["target"] = handlers[d["target"]]
+            attrs = d.pop(".", None)
+            h = c(**d)
+            for k, v in (attrs or {}).items(): setattr(h, k, value(v))
+        if fmt: h.setFormatter(formatters[fmt])
+        if level is not None: h.setLevel(level)
+        for f in flt: h.addFilter(filters[f] if isinstance(f, str) else f)
+        h.name = n
+        handlers[n] = h
+    named = dict(config.get("loggers", {}))
+    if config.get("disable_existing_loggers", True):
+        for n, l in logging.Logger.manager.loggerDict.items():
+            if isinstance(l, logging.Logger) and not any([n == x or n.startswith(x + ".") for x in named]): l.disabled = True
+    for n, d in list(named.items()) + ([("", config["root"])] if "root" in config else []):
+        l = logging.getLogger(n)
+        l.disabled = False
+        if "level" in d: l.setLevel(d["level"])
+        if n and "propagate" in d: l.propagate = d["propagate"]
+        if not config.get("incremental"):
+            for h in l.handlers[:]: l.removeHandler(h)
+            for h in d.get("handlers", ()): l.addHandler(handlers[h])
+            for f in d.get("filters", ()): l.addFilter(filters[f])
+def fileConfig(fname, defaults=None, disable_existing_loggers=True, encoding=None):
+    import configparser
+    cp = fname if isinstance(fname, configparser.RawConfigParser) else configparser.ConfigParser(defaults)
+    if cp is not fname: cp.read(fname, encoding=encoding)
+    keys = lambda s: [x.strip() for x in cp[s]["keys"].split(",") if x.strip()]
+    formatters, handlers = {}, {}
+    for f in keys("formatters") if cp.has_section("formatters") else ():
+        s = cp["formatter_" + f]
+        formatters[f] = logging.Formatter(s.get("format", raw=True), s.get("datefmt", raw=True, fallback=None), s.get("style", "%"))
+    for h in keys("handlers"):
+        s = cp["handler_" + h]
+        c = s["class"]
+        args = eval(s.get("args", "()"), {**vars(logging), "handlers": logging.handlers, "sys": importlib.import_module("sys")})
+        o = handlers[h] = (getattr(logging.handlers, c[9:]) if c.startswith("handlers.") else getattr(logging, c, None) or _name(c))(*args)
+        if "level" in s: o.setLevel(s["level"])
+        if s.get("formatter"): o.setFormatter(formatters[s["formatter"]])
+    for l in keys("loggers"):
+        s = cp["logger_" + l]
+        o = logging.getLogger("" if l == "root" else s.get("qualname", l))
+        if "level" in s: o.setLevel(s["level"])
+        if l != "root": o.propagate = s.getint("propagate", 1) == 1
+        for h in o.handlers[:]: o.removeHandler(h)
+        for h in s.get("handlers", "").split(","):
+            if h.strip(): o.addHandler(handlers[h.strip()])

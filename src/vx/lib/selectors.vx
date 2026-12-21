@@ -1,0 +1,29 @@
+# profile: standard
+import _socket as _s
+from collections import namedtuple
+EVENT_READ, EVENT_WRITE = 1, 2
+SelectorKey = namedtuple("SelectorKey", "fileobj fd events data")
+class BaseSelector:
+    def __init__(self): self._keys = {}
+    def _fd(self, x): return x if isinstance(x, int) else x.fileno()
+    def register(self, fileobj, events, data=None):
+        fd = self._fd(fileobj)
+        if not events or events & ~3: raise ValueError(f"Invalid events: {events!r}")
+        if fd in self._keys: raise KeyError(f"{fileobj!r} (FD {fd}) is already registered")
+        k = self._keys[fd] = SelectorKey(fileobj, fd, events, data)
+        return k
+    def unregister(self, fileobj):
+        for fd, k in self._keys.items():
+            if k.fileobj is fileobj or fd == fileobj: return self._keys.pop(fd)
+        raise KeyError(f"{fileobj!r} is not registered")
+    def modify(self, fileobj, events, data=None):
+        self.unregister(fileobj)
+        return self.register(fileobj, events, data)
+    def select(self, timeout=None): return [(self._keys[fd], ev & self._keys[fd].events) for fd, ev in _s.poll([(k.fd, k.events) for k in self._keys.values()], timeout) if ev & self._keys[fd].events]
+    def get_key(self, fileobj): return self._keys[self._fd(fileobj)]
+    def get_map(self): return {k.fileobj: k for k in self._keys.values()}
+    def close(self): self._keys.clear()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+class DefaultSelector(BaseSelector): pass
+SelectSelector = PollSelector = DefaultSelector

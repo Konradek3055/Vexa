@@ -1,0 +1,45 @@
+_SIZES = {"sha256": (32, 64), "sha512": (64, 128), "sha384": (48, 128), "sha1": (20, 64), "md5": (16, 64)}
+algorithms_guaranteed = algorithms_available = set(_SIZES)
+class _Hash:
+    def __init__(self, name, data=b""):
+        self.name, self._parts = name, []
+        self.digest_size, self.block_size = _SIZES[name]
+        if data: self.update(data)
+        elif not isinstance(data, (bytes, bytearray)): raise TypeError("Strings must be encoded before hashing")
+    def update(self, data):
+        if isinstance(data, memoryview): data = data.tobytes()
+        if not isinstance(data, (bytes, bytearray)):
+            raise TypeError("Strings must be encoded before hashing" if isinstance(data, str) else "object supporting the buffer API required")
+        self._parts.append(bytes(data))
+    def digest(self):
+        if len(self._parts) != 1: self._parts = [b"".join(self._parts)]
+        return __hash_bytes(self.name, self._parts[0])
+    def hexdigest(self): return self.digest().hex()
+    def copy(self):
+        h = _Hash(self.name)
+        h._parts = self._parts[:]
+        return h
+    def __repr__(self): return f"<{self.name} _hashlib.HASH object>"
+def new(name, data=b"", **kw):
+    n = name.lower().replace("-", "")
+    if n not in _SIZES: raise ValueError("unsupported hash type " + name)
+    return _Hash(n, data)
+def _make(n): return lambda data=b"", **kw: _Hash(n, data)
+sha256, sha512, sha384, sha1, md5 = [_make(n) for n in ("sha256", "sha512", "sha384", "sha1", "md5")]
+def file_digest(f, digest):
+    h = new(digest) if isinstance(digest, str) else digest()
+    while b := f.read(262144): h.update(b)
+    return h
+def pbkdf2_hmac(hash_name, password, salt, iterations, dklen=None):
+    import hmac
+    out, i, size = b"", 0, _SIZES[hash_name][0]
+    dklen = dklen or size
+    while len(out) < dklen:
+        i += 1
+        u = hmac.digest(password, salt + i.to_bytes(4, "big"), hash_name)
+        t = int.from_bytes(u, "big")
+        for _ in range(iterations - 1):
+            u = hmac.digest(password, u, hash_name)
+            t ^= int.from_bytes(u, "big")
+        out += t.to_bytes(size, "big")
+    return out[:dklen]

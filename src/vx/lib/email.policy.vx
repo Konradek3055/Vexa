@@ -1,0 +1,3 @@
+class Policy:
+    def clone(self, **kw): return self
+default = compat32 = SMTP = HTTP = strict = Policy()

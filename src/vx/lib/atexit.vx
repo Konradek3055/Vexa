@@ -1,0 +1,14 @@
+_fns = []
+def register(fn, *a, **kw):
+    _fns.append((fn, a, kw))
+    return fn
+def unregister(fn): _fns[:] = [x for x in _fns if x[0] != fn]
+def _run_exitfuncs():
+    while _fns:
+        fn, a, kw = _fns.pop()
+        try: fn(*a, **kw)
+        except Exception as e:
+            import sys, traceback
+            print("Exception ignored in atexit callback:", file=sys.stderr)
+            traceback.print_exception(e)
+_at_end = _run_exitfuncs

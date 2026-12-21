@@ -1,0 +1,10 @@
+# profile: standard
+import _socket as _s
+error = OSError
+def _fd(x): return x if isinstance(x, int) else x.fileno()
+def select(rlist, wlist, xlist, timeout=None):
+    want = {}
+    for l, bit in ((rlist, 1), (wlist, 2)):
+        for x in l: want[_fd(x)] = want.get(_fd(x), 0) | bit
+    got = dict(_s.poll(list(want.items()), timeout))
+    return [x for x in rlist if got.get(_fd(x), 0) & 1], [x for x in wlist if got.get(_fd(x), 0) & 2], []

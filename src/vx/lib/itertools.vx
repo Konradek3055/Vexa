@@ -1,0 +1,262 @@
+_END = object()
+
+def count(start=0, step=1):
+    n = start
+    while True:
+        yield n
+        n += step
+
+def cycle(iterable):
+    saved = []
+    for x in iterable:
+        saved.append(x)
+        yield x
+    while saved:
+        for x in saved:
+            yield x
+
+def repeat(value, times=None):
+    if times is None:
+        while True:
+            yield value
+    for _ in range(times):
+        yield value
+
+def _chain(iterables):
+    for it in iterables:
+        for x in it:
+            yield x
+def chain(*iterables):
+    return _chain(iterables)
+chain.from_iterable = _chain
+
+def islice(iterable, *args):
+    if not 1 <= len(args) <= 3:
+        raise TypeError("islice expected 2 to 4 arguments")
+    start, stop, step = (0, args[0], 1) if len(args) == 1 else (args + (None,))[:3]
+    start = 0 if start is None else start
+    step = 1 if step is None else step
+    if start < 0 or (stop is not None and stop < 0) or step < 1:
+        raise ValueError("Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.")
+    return _islice(iter(iterable), start, stop, step)
+def _islice(it, start, stop, step):
+    i = 0
+    want = start
+    while stop is None or i < stop:
+        x = next(it, _END)
+        if x is _END:
+            return
+        if i == want:
+            yield x
+            want += step
+        i += 1
+
+def takewhile(predicate, iterable):
+    for x in iterable:
+        if not predicate(x):
+            return
+        yield x
+
+def dropwhile(predicate, iterable):
+    it = iter(iterable)
+    for x in it:
+        if not predicate(x):
+            yield x
+            break
+    for x in it:
+        yield x
+
+def filterfalse(predicate, iterable):
+    for x in iterable:
+        if not (x if predicate is None else predicate(x)):
+            yield x
+
+def starmap(function, iterable):
+    for args in iterable:
+        yield function(*args)
+
+def accumulate(iterable, func=None, *, initial=None):
+    it = iter(iterable)
+    total = initial
+    if initial is None:
+        total = next(it, _END)
+        if total is _END:
+            return
+    yield total
+    for x in it:
+        total = total + x if func is None else func(total, x)
+        yield total
+
+def compress(data, selectors):
+    for x, keep in zip(data, selectors):
+        if keep:
+            yield x
+
+def pairwise(iterable):
+    it = iter(iterable)
+    a = next(it, _END)
+    if a is _END:
+        return
+    for b in it:
+        yield a, b
+        a = b
+
+def batched(iterable, n, *, strict=False):
+    if n < 1:
+        raise ValueError("n must be at least one")
+    batch = []
+    for x in iterable:
+        batch.append(x)
+        if len(batch) == n:
+            yield tuple(batch)
+            batch = []
+    if batch:
+        if strict:
+            raise ValueError("batched(): incomplete batch")
+        yield tuple(batch)
+
+def zip_longest(*iterables, fillvalue=None):
+    its = [iter(x) for x in iterables]
+    active = len(its)
+    while active:
+        row = []
+        for i, it in enumerate(its):
+            x = fillvalue if it is None else next(it, _END)
+            if x is _END:
+                its[i] = None
+                active -= 1
+                if not active:
+                    return
+                x = fillvalue
+            row.append(x)
+        yield tuple(row)
+
+def product(*iterables, repeat=1):
+    pools = [tuple(p) for p in iterables] * repeat
+    n = len(pools)
+    if not all(pools):
+        return
+    idx = [0] * n
+    row = [p[0] for p in pools]
+    while True:
+        yield tuple(row)
+        i = n - 1
+        while i >= 0:
+            idx[i] += 1
+            if idx[i] < len(pools[i]):
+                row[i] = pools[i][idx[i]]
+                break
+            idx[i] = 0
+            row[i] = pools[i][0]
+            i -= 1
+        if i < 0:
+            return
+
+def permutations(iterable, r=None):
+    pool = tuple(iterable)
+    n = len(pool)
+    r = n if r is None else r
+    if r > n:
+        return
+    used = [False] * n
+    pick = []
+    i = 0
+    if r == 0:
+        yield ()
+        return
+    while True:                     # depth-first over positions, in lexicographic order
+        while i < n and used[i]:
+            i += 1
+        if i < n:
+            used[i] = True
+            pick.append(i)
+            if len(pick) < r:
+                i = 0
+                continue
+            yield tuple([pool[k] for k in pick])
+        elif not pick:
+            return
+        i = pick.pop()
+        used[i] = False
+        i += 1
+
+def _choose(pool, r, repeat):
+    n = len(pool)
+    if r == 0:
+        yield ()
+        return
+    if n == 0 or (r > n and not repeat):
+        return
+    idx = [0] * r if repeat else list(range(r))
+    while True:
+        yield tuple([pool[i] for i in idx])
+        k = r - 1
+        while k >= 0 and idx[k] == (n - 1 if repeat else n - r + k):
+            k -= 1
+        if k < 0:
+            return
+        v = idx[k] + 1
+        for j in range(k, r):
+            idx[j] = v if repeat else v + j - k
+
+def combinations(iterable, r):
+    if r < 0:
+        raise ValueError("r must be non-negative")
+    return _choose(tuple(iterable), r, False)
+
+def combinations_with_replacement(iterable, r):
+    if r < 0:
+        raise ValueError("r must be non-negative")
+    return _choose(tuple(iterable), r, True)
+
+class groupby:
+    def __init__(self, iterable, key=None):
+        self._it = iter(iterable)
+        self._key = key
+        self._cur = _END            # the item read ahead
+        self._curkey = None
+        self._group = 0             # number of the group that is being read
+    def __iter__(self):
+        return self
+    def _advance(self):
+        self._cur = next(self._it, _END)
+        if self._cur is not _END:
+            self._curkey = self._cur if self._key is None else self._key(self._cur)
+    def __next__(self):
+        if self._group == 0:
+            self._advance()
+        else:
+            k = self._tgt
+            while self._cur is not _END and self._curkey == k:
+                self._advance()
+        if self._cur is _END:
+            self._group += 1
+            self._tgt = _END
+            raise StopIteration
+        self._group += 1
+        self._tgt = self._curkey
+        return self._tgt, self._items(self._tgt, self._group)
+    def _items(self, key, group):
+        while self._group == group and self._cur is not _END and self._curkey == key:
+            x = self._cur
+            self._advance()
+            yield x
+
+def tee(iterable, n=2):
+    it = iter(iterable)
+    queues = [[] for _ in range(n)]
+    def reader(mine):
+        i = 0
+        while True:
+            if i == len(mine):
+                mine.clear()
+                i = 0
+                x = next(it, _END)
+                if x is _END:
+                    return
+                for q in queues:
+                    q.append(x)
+            x = mine[i]
+            i += 1
+            yield x
+    return tuple([reader(q) for q in queues])

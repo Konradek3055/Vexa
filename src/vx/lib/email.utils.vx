@@ -1,0 +1,38 @@
+import re
+from datetime import datetime, timezone, timedelta
+_D, _M = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+def format_datetime(dt, usegmt=False):
+    z = "GMT" if usegmt else "-0000" if dt.tzinfo is None else dt.strftime("%z")
+    return f"{_D[dt.weekday()]}, {dt.day:02} {_M[dt.month - 1]} {dt.year:04} {dt.hour:02}:{dt.minute:02}:{dt.second:02} {z}"
+def formatdate(timeval=None, localtime=False, usegmt=False):
+    import time
+    t = time.time() if timeval is None else timeval
+    dt = datetime.fromtimestamp(t, timezone.utc)
+    return format_datetime(dt.astimezone() if localtime else dt.replace(tzinfo=None) if not usegmt else dt, usegmt)
+_ZONES = {"GMT": 0, "UT": 0, "UTC": 0, "Z": 0, "EST": -300, "EDT": -240, "CST": -360, "CDT": -300, "MST": -420, "MDT": -360, "PST": -480, "PDT": -420}
+def parsedate_tz(s):
+    m = re.match(r"\s*(?:[A-Za-z]+,?\s+)?(\d{1,2})[\s-]+([A-Za-z]{3})[a-z]*[\s-]+(\d{2,4})\s+(\d{1,2}):(\d\d)(?::(\d\d))?(?:\s+([+-]\d{4}|[A-Za-z]+))?", s or "")
+    if not m: return None
+    d, mo, y, h, mi, sec, z = m.groups()
+    if mo.title() not in _M: return None
+    y = int(y) + (0 if len(y) > 2 else 2000 if int(y) < 69 else 1900)
+    off = None if z is None or z == "-0000" else (int(z[1:3]) * 60 + int(z[3:])) * (-1 if z[0] == "-" else 1) * 60 if z[0] in "+-" else _ZONES.get(z.upper(), 0) * 60
+    return y, _M.index(mo.title()) + 1, int(d), int(h), int(mi), int(sec or 0), 0, 1, -1, off
+def parsedate(s):
+    t = parsedate_tz(s)
+    return t and t[:9]
+def parsedate_to_datetime(s):
+    t = parsedate_tz(s)
+    if t is None: raise ValueError(f"Invalid date value or format {str(s)!r}")
+    return datetime(*t[:6], tzinfo=None if t[9] is None else timezone(timedelta(seconds=t[9])) if t[9] else timezone.utc)
+def mktime_tz(t): return datetime(*t[:6], tzinfo=timezone(timedelta(seconds=t[9] or 0))).timestamp()
+def parseaddr(a, *, strict=True):
+    m = re.match(r'\s*(?:"?((?:[^"<\\]|\\.)*?)"?\s*<([^>]*)>|(\S+@\S+))\s*$', a or "")
+    return ("", "") if not m else ("", m.group(3)) if m.group(3) else (m.group(1).replace('\\"', '"').strip(), m.group(2).strip())
+def getaddresses(l, *, strict=True): return [parseaddr(p) for x in l for p in re.split(r",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", x) if p.strip()]
+def formataddr(p, charset="utf-8"): return (f'"{p[0]}" <{p[1]}>' if re.search(r'[][\\()<>@,:;".]', p[0]) else f"{p[0]} <{p[1]}>") if p[0] else p[1]
+def make_msgid(idstring=None, domain="localhost"):
+    import uuid
+    return f"<{uuid.uuid4().hex}@{domain}>"
+def quote(s): return s.replace("\\", "\\\\").replace('"', '\\"')
+def unquote(s): return s[1:-1].replace('\\"', '"').replace("\\\\", "\\") if len(s) > 1 and s[0] == s[-1] == '"' else s

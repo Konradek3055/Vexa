@@ -1,0 +1,133 @@
+import re, collections as _c
+_SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
+_HIER = {"", "ftp", "http", "https", "ws", "wss", "file", "sftp", "nfs", "imap", "gopher", "wais", "mms", "shttp", "prospero", "rtsp", "rtsps", "rtspu", "svn", "svn+ssh"}
+uses_relative, uses_netloc, uses_params = sorted(_HIER), sorted(_HIER | {"git", "git+ssh", "telnet", "snews", "rsync", "nntp"}), ["", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"]
+def quote_from_bytes(b, safe="/"):
+    if not isinstance(b, (bytes, bytearray)): raise TypeError("quote_from_bytes() expected bytes")
+    ok = _SAFE | set(safe if isinstance(safe, str) else safe.decode("ascii"))
+    return "".join([chr(x) if chr(x) in ok else "%%%02X" % x for x in b])
+def quote(s, safe="/", encoding=None, errors=None):
+    if isinstance(s, str): s = s.encode(encoding or "utf-8", errors or "strict")
+    elif encoding is not None: raise TypeError("quote() doesn't support 'encoding' for bytes")
+    return quote_from_bytes(s, safe)
+def quote_plus(s, safe="", encoding=None, errors=None): return quote(s, (safe if isinstance(safe, str) else safe.decode()) + " ", encoding, errors).replace(" ", "+")
+def unquote_to_bytes(s):
+    b = s.encode("utf-8") if isinstance(s, str) else bytes(s)
+    p = b.split(b"%")
+    out = [p[0]]
+    for x in p[1:]:
+        try: out.append(bytes.fromhex(x[:2].decode("ascii")) + x[2:] if len(x) >= 2 and not x[:2].isspace() else b"%" + x)
+        except ValueError: out.append(b"%" + x)
+    return b"".join(out)
+def unquote(s, encoding="utf-8", errors="replace"):
+    if isinstance(s, bytes): return unquote_to_bytes(s).decode(encoding or "utf-8", errors or "replace")
+    return s if "%" not in s else unquote_to_bytes(s).decode(encoding or "utf-8", errors or "replace")
+def unquote_plus(s, encoding="utf-8", errors="replace"): return unquote(s.replace("+", " "), encoding, errors)
+def urlencode(query, doseq=False, safe="", encoding=None, errors=None, quote_via=quote_plus):
+    one = lambda v: quote_via(v if isinstance(v, bytes) else str(v), safe) if isinstance(v, bytes) else quote_via(str(v), safe, encoding, errors)
+    out = []
+    for k, v in query.items() if hasattr(query, "items") else query:
+        if doseq and not isinstance(v, (str, bytes)) and hasattr(v, "__iter__"): out += [one(k) + "=" + one(x) for x in v]
+        else: out.append(one(k) + "=" + one(v))
+    return "&".join(out)
+def parse_qsl(qs, keep_blank_values=False, strict_parsing=False, encoding="utf-8", errors="replace", max_num_fields=None, separator="&"):
+    if isinstance(qs, bytes): return [(k.encode(), v.encode()) for k, v in parse_qsl(qs.decode(), keep_blank_values, strict_parsing, encoding, errors, max_num_fields, separator)]
+    out = []
+    if max_num_fields is not None and qs.count(separator) + 1 > max_num_fields: raise ValueError("Max number of fields exceeded")
+    for p in (qs or "").split(separator):
+        if not p and not strict_parsing: continue
+        k, eq, v = p.partition("=")
+        if not eq and strict_parsing: raise ValueError(f"bad query field: {p!r}")
+        if v or keep_blank_values: out.append((unquote_plus(k, encoding, errors), unquote_plus(v, encoding, errors)))
+    return out
+def parse_qs(qs, *a, **kw):
+    out = {}
+    for k, v in parse_qsl(qs, *a, **kw): out.setdefault(k, []).append(v)
+    return out
+class _Net:
+    def _parts(self):
+        user, at, host = self.netloc.rpartition("@")
+        if host.startswith("["):
+            h, _, rest = host[1:].partition("]")
+            return user if at else None, h, rest[1:] if rest[:1] == ":" else None
+        h, c, p = host.partition(":")
+        return user if at else None, h, p if c else None
+    @property
+    def username(self):
+        u = self._parts()[0]
+        return None if u is None else u.partition(":")[0]
+    @property
+    def password(self):
+        u = self._parts()[0]
+        return None if u is None or ":" not in u else u.partition(":")[2]
+    @property
+    def hostname(self):
+        h = self._parts()[1]
+        a, s, z = h.partition("%")
+        return a.lower() + s + z if h else None
+    @property
+    def port(self):
+        p = self._parts()[2]
+        if not p: return None
+        if not (p.isdigit() and p.isascii()): raise ValueError(f"Port could not be cast to integer value as {p!r}")
+        if int(p) > 65535: raise ValueError("Port out of range 0-65535")
+        return int(p)
+    def encode(self, encoding="ascii", errors="strict"): return self
+class SplitResult(_Net, _c.namedtuple("SplitResult", "scheme netloc path query fragment")):
+    def geturl(self): return urlunsplit(self)
+class ParseResult(_Net, _c.namedtuple("ParseResult", "scheme netloc path params query fragment")):
+    def geturl(self): return urlunparse(self)
+class DefragResult(_c.namedtuple("DefragResult", "url fragment")):
+    def geturl(self): return self.url + ("#" + self.fragment if self.fragment else "")
+def urlsplit(url, scheme="", allow_fragments=True):
+    if isinstance(url, bytes): url = url.decode("ascii")
+    url = url.lstrip("".join(map(chr, range(33)))).replace("\t", "").replace("\r", "").replace("\n", "")
+    net = query = frag = ""
+    m = re.match(r"([A-Za-z][A-Za-z0-9+.-]*):", url)
+    if m: scheme, url = m.group(1).lower(), url[m.end():]
+    if url[:2] == "//":
+        k = min([x for x in (url.find(c, 2) for c in "/?#") if x >= 0], default=len(url))
+        net, url = url[2:k], url[k:]
+        if ("[" in net) != ("]" in net): raise ValueError("Invalid IPv6 URL")
+    if allow_fragments and "#" in url: url, frag = url.split("#", 1)
+    if "?" in url: url, query = url.split("?", 1)
+    return SplitResult(scheme, net, url, query, frag)
+def urlparse(url, scheme="", allow_fragments=True):
+    s, n, p, q, f = urlsplit(url, scheme, allow_fragments)
+    params = ""
+    if s in uses_params and ";" in p:
+        head, slash, last = p.rpartition("/")
+        last, semi, params = last.partition(";")
+        p = head + slash + last
+    return ParseResult(s, n, p, params, q, f)
+def urlunsplit(t):
+    s, n, p, q, f = t
+    u = p
+    if n or s == "file" and p[:1] == "/" or s and s in uses_netloc and p[:2] == "//": u = "//" + (n or "") + ("/" if p and p[:1] != "/" else "") + p
+    elif p[:2] == "//": u = "//" + p
+    if s: u = s + ":" + u
+    return u + ("?" + q if q else "") + ("#" + f if f else "")
+def urlunparse(t):
+    s, n, p, params, q, f = t
+    return urlunsplit((s, n, f"{p};{params}" if params else p, q, f))
+def urljoin(base, url, allow_fragments=True):
+    if not base: return url
+    if not url: return base
+    b, u = urlparse(base, "", allow_fragments), urlparse(url, urlparse(base).scheme, allow_fragments)
+    if u.scheme != b.scheme or u.scheme not in uses_relative: return url
+    if u.netloc: return urlunparse(u)
+    if not u.path and not u.params: return urlunparse((u.scheme, b.netloc, b.path, b.params, u.query or b.query, u.fragment))
+    if u.path[:1] == "/": parts = u.path.split("/")
+    else: parts = b.path.split("/")[:-1] + u.path.split("/")
+    if b.netloc and parts[:1] != [""]: parts.insert(0, "")
+    out = []
+    for i, x in enumerate(parts):
+        if x == "..":
+            if len(out) > 1 or out and out[0]: out.pop()
+        elif x != ".": out.append(x)
+    if parts[-1] in (".", ".."): out.append("")
+    return urlunparse((u.scheme, b.netloc, "/".join(out) or "/", u.params, u.query, u.fragment))
+def urldefrag(url):
+    p = urlparse(url)
+    return DefragResult(urlunparse(p._replace(fragment="")), p.fragment) if "#" in url else DefragResult(url, "")
+def unwrap(url): return url.strip().removeprefix("<").removesuffix(">").removeprefix("URL:")

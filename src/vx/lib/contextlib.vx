@@ -1,0 +1,194 @@
+from functools import wraps
+
+class AbstractContextManager:
+    def __enter__(self): return self
+    def __exit__(self, t, v, tb): return None
+
+class ContextDecorator:
+    def __call__(self, func):
+        @wraps(func)
+        def inner(*args, **kw):
+            with self:
+                return func(*args, **kw)
+        return inner
+
+class _GeneratorContext(ContextDecorator):
+    def __init__(self, func, args, kw):
+        self.func, self.args, self.kw = func, args, kw
+        self.gen = func(*args, **kw)
+    def __call__(self, func):
+        @wraps(func)
+        def inner(*args, **kw):
+            with _GeneratorContext(self.func, self.args, self.kw):
+                return func(*args, **kw)
+        return inner
+    def __enter__(self):
+        try:
+            return next(self.gen)
+        except StopIteration:
+            raise RuntimeError("generator didn't yield") from None
+    def __exit__(self, kind, value, tb):
+        if kind is None:
+            try:
+                next(self.gen)
+            except StopIteration:
+                return False
+            raise RuntimeError("generator didn't stop")
+        if value is None:
+            value = kind()
+        try:
+            self.gen.throw(value)
+        except StopIteration as e:
+            return e is not value
+        except BaseException as e:
+            if e is value:
+                return False
+            raise
+        raise RuntimeError("generator didn't stop after throw()")
+
+def contextmanager(func):
+    @wraps(func)
+    def helper(*args, **kw):
+        return _GeneratorContext(func, args, kw)
+    return helper
+
+class closing:
+    def __init__(self, thing): self.thing = thing
+    def __enter__(self): return self.thing
+    def __exit__(self, *exc): self.thing.close()
+
+class suppress:
+    def __init__(self, *exceptions): self._exceptions = exceptions
+    def __enter__(self): return None
+    def __exit__(self, kind, value, tb):
+        if kind is None: return False
+        if issubclass(kind, self._exceptions): return True
+        if issubclass(kind, BaseExceptionGroup):
+            rest = value.split(self._exceptions)[1]
+            if rest is None: return True
+            raise rest
+        return False
+
+class nullcontext:
+    def __init__(self, enter_result=None): self.enter_result = enter_result
+    def __enter__(self): return self.enter_result
+    def __exit__(self, *exc): return None
+    async def __aenter__(self): return self.enter_result
+    async def __aexit__(self, *exc): return None
+
+class aclosing:
+    def __init__(self, thing): self.thing = thing
+    async def __aenter__(self): return self.thing
+    async def __aexit__(self, *exc): await self.thing.aclose()
+
+class AbstractAsyncContextManager:
+    async def __aenter__(self): return self
+    async def __aexit__(self, t, v, tb): return None
+
+class _AsyncGeneratorContext:
+    def __init__(self, func, args, kw):
+        self.func, self.args, self.kw = func, args, kw
+        self.gen = func(*args, **kw)
+    def __call__(self, func):
+        @wraps(func)
+        async def inner(*args, **kw):
+            async with _AsyncGeneratorContext(self.func, self.args, self.kw):
+                return await func(*args, **kw)
+        return inner
+    async def __aenter__(self):
+        try: return await self.gen.__anext__()
+        except StopAsyncIteration: raise RuntimeError("generator didn't yield") from None
+    async def __aexit__(self, kind, value, tb):
+        if kind is None:
+            try: await self.gen.__anext__()
+            except StopAsyncIteration: return False
+            raise RuntimeError("generator didn't stop")
+        try: await self.gen.athrow(kind() if value is None else value)
+        except StopAsyncIteration as e: return e is not value
+        except BaseException as e:
+            if e is value: return False
+            raise
+        raise RuntimeError("generator didn't stop after athrow()")
+def asynccontextmanager(func):
+    @wraps(func)
+    def helper(*args, **kw): return _AsyncGeneratorContext(func, args, kw)
+    return helper
+
+class _Redirect:
+    def __init__(self, target): self._target, self._old = target, []
+    def __enter__(self):
+        import sys
+        self._old.append(getattr(sys, self._name))
+        setattr(sys, self._name, self._target)
+        return self._target
+    def __exit__(self, *exc):
+        import sys
+        setattr(sys, self._name, self._old.pop())
+class redirect_stdout(_Redirect): _name = "stdout"
+class redirect_stderr(_Redirect): _name = "stderr"
+class chdir:
+    def __init__(self, path): self.path, self._old = path, []
+    def __enter__(self):
+        import os
+        self._old.append(os.getcwd())
+        os.chdir(self.path)
+    def __exit__(self, *exc):
+        import os
+        os.chdir(self._old.pop())
+
+class ExitStack:
+    def __init__(self): self._calls = []
+    def enter_context(self, cm):
+        r = cm.__enter__()
+        self._calls.append(cm.__exit__)
+        return r
+    def push(self, exit):
+        self._calls.append(exit.__exit__ if hasattr(exit, "__exit__") else exit)
+        return exit
+    def callback(self, f, *args, **kw):
+        def run(t, v, tb):
+            f(*args, **kw)
+        self._calls.append(run)
+        return f
+    def pop_all(self):
+        s = ExitStack()
+        s._calls, self._calls = self._calls, []
+        return s
+    def close(self): self.__exit__(None, None, None)
+    def __enter__(self): return self
+    def __exit__(self, kind, value, tb):
+        original = value
+        while self._calls:
+            f = self._calls.pop()
+            try:
+                if f(kind, value, tb):
+                    kind = value = None
+            except BaseException as e:
+                kind, value = type(e), e
+        if value is not None and value is not original:
+            raise value
+        return original is not None and value is None
+
+class AsyncExitStack(ExitStack):
+    async def enter_async_context(self, cm):
+        r = await cm.__aenter__()
+        self._calls.append(("async", cm.__aexit__))
+        return r
+    def push_async_exit(self, exit):
+        self._calls.append(("async", exit.__aexit__ if hasattr(exit, "__aexit__") else exit))
+        return exit
+    def push_async_callback(self, f, *args, **kw):
+        async def run(t, v, tb): await f(*args, **kw)
+        self._calls.append(("async", run))
+        return f
+    async def aclose(self): await self.__aexit__(None, None, None)
+    async def __aenter__(self): return self
+    async def __aexit__(self, kind, value, tb):
+        original = value
+        while self._calls:
+            f = self._calls.pop()
+            try:
+                if (await f[1](kind, value, tb) if isinstance(f, tuple) else f(kind, value, tb)): kind = value = None
+            except BaseException as e: kind, value = type(e), e
+        if value is not None and value is not original: raise value
+        return original is not None and value is None
