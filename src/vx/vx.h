@@ -57,7 +57,7 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes, BigInt, View, NumBox };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes, BigInt, View, NumBox, Weak };
 
 struct Obj {
     OT type;
@@ -450,6 +450,12 @@ struct ObjView : Obj {
 struct ObjNumBox : Obj {
     Value v;
     explicit ObjNumBox(Value x) : Obj(OT::NumBox), v(x) {}
+};
+/** Handle of a weak reference: the collector clears `target` instead of keeping it alive. */
+struct ObjWeak : Obj {
+    Obj* target;
+    Obj* owner;             // object to call when the target dies (null: nobody), itself held weakly
+    ObjWeak(Obj* t, Obj* o) : Obj(OT::Weak), target(t), owner(o) {}
 };
 inline Value unbox(Value v) { return v.t == VT::Obj && v.o->type == OT::NumBox ? ((ObjNumBox*)v.o)->v : v; }
 
@@ -944,6 +950,9 @@ struct VM {
     size_t nextGc = 50000;
     bool gcBlocked() const { for (auto* c : contexts) if (!c->safe) return true; return false; }
     bool gcPending = false;
+    std::vector<ObjWeak*> weaks;
+    std::vector<Value> weakDead;            // references whose target died and whose callback has not run yet
+    void runWeakCallbacks();
     int nativeDepth = 0;     // the GC runs only outside built-ins (their temporaries are not on the stack)
     struct NativeScope { VM& vm; explicit NativeScope(VM& v) : vm(v) { vm.nativeDepth++; } ~NativeScope() { vm.nativeDepth--; } };
     void safePoint() { if (gcPending && nativeDepth == 0 && (contexts.empty() || !gcBlocked())) gc(); }

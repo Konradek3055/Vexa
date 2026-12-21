@@ -1753,6 +1753,7 @@ void VM::builtins() {
             Value r = vm.invokeBuiltinMethod(a[0], vm.str("encode"), argc - 1, a + 1, kw, found);
             return r;
         }
+        if (a[0].isBool()) return vm.bytes(std::string(a[0].b ? 1 : 0, 0));
         if (a[0].isNum()) {
             int64_t n = vm.intArg(a[0], "bytes");
             if (n < 0) vm.fail("ValueError", "negative count");
@@ -1903,6 +1904,38 @@ void VM::builtins() {
         return vm.callValue(vm.getAttr(a[0], vm.str("__anext__")), 0, nullptr);
     });
     def("aiter", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "aiter", argc, 1, 1); return vm.callValue(vm.getAttr(a[0], vm.str("__aiter__")), 0, nullptr); });
+    def("__weak", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "ref", argc, 2, 2);
+        const bool ok = a[0].isObj() && (a[0].o->sub == 1 || a[0].o->type == OT::Inst || a[0].o->type == OT::Class || a[0].o->type == OT::Closure || a[0].o->type == OT::Gen || a[0].o->type == OT::Native || a[0].o->type == OT::Bound
+            || (a[0].o->type == OT::Dict && (((ObjDict*)a[0].o)->isSet || ((ObjDict*)a[0].o)->isModule)));
+        if (!ok) vm.fail("TypeError", std::string("cannot create weak reference to '") + vm.typeName(a[0]) + "' object");
+        auto* w = vm.alloc<ObjWeak>(a[0].o, a[1].isObj() ? a[1].o : nullptr);
+        vm.weaks.push_back(w);
+        return Value::obj(w);
+    });
+    def("__weak_get", [](VM&, int, Value* a, const KwArgs*) { return is(a[0], OT::Weak) && ((ObjWeak*)a[0].o)->target ? Value::obj(((ObjWeak*)a[0].o)->target) : Value::nil(); });
+    def("__gc_collect", [](VM& vm, int, Value*, const KwArgs*) {
+        // Safe only when no other native function is waiting with values the collector cannot see
+        size_t before = vm.nobjects;
+        if (vm.nativeDepth <= 1 && (vm.contexts.empty() || !vm.gcBlocked())) vm.gc(); else { vm.gcPending = true; return Value::num(0); }
+        size_t freed = before - vm.nobjects;
+        vm.runWeakCallbacks();
+        return Value::num((double)freed);
+    });
+    // [(file, line, function, module name, module globals), …] of the running functions, innermost first
+    def("__stack", [](VM& vm, int, Value*, const KwArgs*) {
+        ObjList* out = vm.list();
+        for (size_t i = vm.frames.size(); i-- > 0;) {
+            auto& f = vm.frames[i];
+            auto* fn = f.cl->fn;
+            size_t at = (size_t)(f.ip - fn->code.data());
+            if (at) at--;
+            ObjDict* g = fn->globals ? fn->globals : vm.globals;
+            Value* mn = g->find(vm.strv("__name__"));
+            out->v.push_back(newList(vm, {vm.strv(fn->file), Value::num(at < fn->lines.size() ? fn->lines[at] : 0), vm.strv(fn->name == fn->file ? "<module>" : fn->name), mn ? *mn : vm.strv("__main__"), Value::obj(g)}, true));
+        }
+        return Value::obj(out);
+    });
     // [(file, line, function), …] of a handled error, outermost first
     def("__exc_trace", [](VM& vm, int, Value* a, const KwArgs*) {
         ObjList* out = vm.list();

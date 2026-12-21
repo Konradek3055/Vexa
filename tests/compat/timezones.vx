@@ -1,0 +1,25 @@
+# aware datetimes, zoneinfo, time.strftime
+from datetime import *
+from zoneinfo import ZoneInfo
+import time
+W, N = ZoneInfo("Europe/Warsaw"), ZoneInfo("America/New_York")
+d = datetime(2024, 7, 1, 12, 0, tzinfo=W)
+print(d, repr(d), d.utcoffset(), d.dst(), d.tzname(), d.astimezone(N), d.astimezone(timezone.utc), d.timestamp())
+for x in (datetime(2024, 3, 31, 1, 59), datetime(2024, 3, 31, 2, 30), datetime(2024, 3, 31, 3, 0), datetime(2024, 10, 27, 2, 30), datetime(2024, 10, 27, 2, 30, fold=1), datetime(2024, 10, 27, 3, 0), datetime(2050, 7, 1), datetime(2050, 3, 27, 2, 30), datetime(2050, 10, 30, 2, 30), datetime(2050, 10, 30, 2, 30, fold=1), datetime(1900, 1, 1), datetime(1944, 5, 1), datetime(1985, 1, 1)):
+    a = x.replace(tzinfo=W)
+    print(a.isoformat(), a.tzname(), a.dst(), a.astimezone(UTC).isoformat(), a.astimezone(UTC).astimezone(W).isoformat(), a.astimezone(UTC).astimezone(W).fold)
+for t in range(1729987200, 1729998000, 1800): print(datetime.fromtimestamp(t, W), datetime.fromtimestamp(t, W).fold, datetime.fromtimestamp(t, N))
+for t in range(2540246400, 2540260800, 1800): print(datetime.fromtimestamp(t, W), datetime.fromtimestamp(t, W).fold)
+tz = timezone(timedelta(hours=-3, minutes=-30))
+print(tz, repr(tz), timezone(timedelta(hours=2), "X"), timezone.utc, repr(UTC), datetime(2020, 1, 1, tzinfo=tz) == datetime(2020, 1, 1, 3, 30, tzinfo=UTC), datetime(2020, 1, 1, tzinfo=tz) - datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 1) == datetime(2020, 1, 1, tzinfo=UTC))
+try: datetime(2020, 1, 1) < datetime(2020, 1, 1, tzinfo=UTC)
+except TypeError as e: print(e)
+for s in ("2024-01-02T03:04:05Z", "2024-01-02 03:04:05.123+02:00", "20240102T030405-0530", "2024-W05-3", "2024-01-02T03", "2024-01-02T03:04:05.123456789"): print(repr(datetime.fromisoformat(s)))
+for s in ("2024-13-01", "x", "2024-01-02T25", "2024-01-02T03:0"):
+    try: print(datetime.fromisoformat(s))
+    except ValueError as e: print(e)
+print(repr(datetime.strptime("Tue, 05 Mar 2024 10:20:30 +0100", "%a, %d %b %Y %H:%M:%S %z")), datetime.strptime("5/3/24 1:02 PM", "%d/%m/%y %I:%M %p"), datetime.strptime("2024 10 1", "%Y %W %w"), datetime.strptime("2024-060", "%Y-%j"))
+print(d.strftime("%Y-%m-%d %H:%M:%S %z %Z %a %A %b %B %j %U %W %G %V %u %w %y %I %p %% %c %x %X"), f"{d:%d.%m.%Y}", date(2024, 1, 1).strftime("%a"))
+print(time.gmtime(0), time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(1700000000)), time.localtime(0).tm_year, time.mktime((2024, 1, 1, 0, 0, 0, 0, 1, -1)), time.strptime("2024-05-06", "%Y-%m-%d"), time.asctime(time.gmtime(0)), time.tzname[0], time.timezone)
+print(d.isocalendar(), d.timetuple(), d.utctimetuple().tm_hour, d.date(), d.time(), d.timetz(), datetime.combine(date(2024, 1, 1), time_ := d.timetz()), d.replace(tzinfo=None))
+print(sorted([datetime(2024, 1, 1, 12, tzinfo=N), datetime(2024, 1, 1, 12, tzinfo=W)]), hash(d) == hash(d.astimezone(N)), max(date(2024, 1, 1), date(2023, 1, 1)), date(2024, 1, 1) <= date(2024, 1, 1))

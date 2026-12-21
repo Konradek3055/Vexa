@@ -403,6 +403,7 @@ void VM::markObj(Obj* root) {
             case OT::Str: case OT::Bytes: case OT::BigInt: break;
             case OT::View: push(((ObjView*)o)->d); break;
             case OT::NumBox: pv(((ObjNumBox*)o)->v); break;
+            case OT::Weak: break;
             case OT::List: for (auto& x : ((ObjList*)o)->v) pv(x); break;
             case OT::Dict: { auto* d = (ObjDict*)o; push(d->owner); for (size_t i = 0; i < d->rawSize(); i++) { pv(d->rawKey(i)); pv(d->rawVal(i)); } break; }
             case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); push(f->doc); break; }
@@ -425,6 +426,17 @@ void VM::markObj(Obj* root) {
             case OT::Gen: { auto* g = (ObjGen*)o; push(g->cl); for (auto& x : g->saved) pv(x); for (auto& u : g->ups) push(u.second); pv(g->retval); pv(g->exc); for (auto& h : g->handlers) pv(h.exc); break; }
             case OT::Vec: break;
         }
+    }
+}
+
+void VM::runWeakCallbacks() {
+    while (!weakDead.empty()) {
+        std::vector<Value> now;
+        now.swap(weakDead);
+        const size_t keep = roots.size();
+        for (Value v : now) roots.push_back(v);
+        for (Value v : now) { Value cb = getAttr(v, str("__callback__")); if (!cb.isNil()) callValue(cb, 1, &v); }
+        roots.resize(keep);
     }
 }
 
@@ -463,6 +475,19 @@ void VM::gc() {
     for (ObjStr* s : binopNames) if (s) markObj(s);
     for (auto& [k, v] : nameCache) markObj(v);
     if (markHost) markHost(*this);
+    for (Value v : weakDead) mark(v);
+    // Weak references: forget the dead handles, clear those whose target is about to go
+    {
+        std::vector<ObjWeak*> live;
+        for (ObjWeak* w : weaks) {
+            if (!w->marked) continue;
+            if (w->target && w->target->marked) { live.push_back(w); continue; }
+            w->target = nullptr;
+            if (w->owner && w->owner->marked) weakDead.push_back(Value::obj(w->owner));
+            w->owner = nullptr;
+        }
+        weaks.swap(live);
+    }
     // Weak string table
     {
         // only live strings stay (no new allocation unless the table is far too large)
@@ -1835,6 +1860,8 @@ Value VM::binary(int op, Value a, Value b) {
         return binary(op, x, y);
     }
     if (op >= B_AND && op <= B_SHR && ((a.isObj() && a.o->type == OT::BigInt) || (b.isObj() && b.o->type == OT::BigInt)) && isIntLike(a) && isIntLike(b)) return bigBits(*this, op, a, b);
+    if (op == B_MUL && b.isBool() && a.isObj()) b = Value::num(b.b);
+    if (op == B_MUL && a.isBool() && b.isObj()) a = Value::num(a.b);
     // sequence * huge int: the result could never fit (Python: OverflowError)
     if (op == B_MUL && b.isObj() && b.o->type == OT::BigInt && a.isObj() && (a.o->type == OT::Str || a.o->type == OT::List || a.o->type == OT::Bytes))
         fail("OverflowError", std::string(typeName(a)) + " repetition count too large: result would be too long");
