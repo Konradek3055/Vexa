@@ -1,0 +1,47 @@
+# struct, array, binascii, hmac, uuid, html, zlib, gzip
+import struct, array, binascii, hmac, hashlib, uuid, html, zlib, gzip, io
+from html.parser import HTMLParser
+print(struct.pack("<IHb", 1, 2, -3), struct.pack(">Qd", 2**64 - 1, 1.5), struct.calcsize("bi"), struct.calcsize("<bi"), struct.unpack("<IHb", b"\x01\0\0\0\x02\0\xfd"), struct.pack("!3s5p?", b"ab", b"xyz", True), struct.unpack("!3s5p?", b"ab\0\x03xyz\0\x01"), struct.pack("<ef", 1.5, 0.1), struct.unpack("<ef", struct.pack("<ef", 65504, 0.1)), struct.unpack("<q", b"\xff" * 8), struct.unpack("<Q", b"\xff" * 8), struct.pack("3h2x", 1, 2, 3))
+for f, a in (("<H", (70000,)), ("b", (200,)), ("z", ()), ("<I", ()), ("I", ("a",)), ("<Q", (-1,))):
+    try: print(struct.pack(f, *a))
+    except struct.error as e: print(type(e).__name__, e)
+try: struct.unpack("<I", b"abc")
+except struct.error as e: print(e)
+b = bytearray(8)
+struct.pack_into("<H", b, 2, 0x4142)
+print(b, struct.unpack_from("<H", b, 2), list(struct.iter_unpack("<H", b"\1\0\2\0")), struct.Struct("<HH").size)
+a = array.array("i", [1, 2, 3])
+a.append(4)
+print(a, a[1:3], a.tobytes(), a.itemsize, a == array.array("i", [1, 2, 3, 4]), array.array("d", [1, 2.5]), array.array("H", b"\1\0\2\0"), sum(a), len(a))
+try: array.array("b", [200])
+except OverflowError as e: print(e)
+print(binascii.hexlify(b"\x01\xff"), binascii.unhexlify("01ff"), binascii.crc32(b"hello"), binascii.b2a_base64(b"hello"))
+print(hmac.new(b"key", b"msg", "sha256").hexdigest(), hmac.digest(b"k" * 100, b"m", "md5").hex(), hmac.compare_digest(b"a", b"a"), hmac.compare_digest("a", "b"), hashlib.pbkdf2_hmac("sha256", b"p", b"s", 10).hex())
+print(uuid.uuid5(uuid.NAMESPACE_DNS, "python.org"), uuid.uuid3(uuid.NAMESPACE_URL, "x"), uuid.uuid4().version, uuid.UUID("12345678123456781234567812345678").fields, uuid.UUID(int=5), uuid.uuid1().variant, repr(uuid.UUID(int=1)), uuid.UUID(int=1).bytes_le)
+print(html.escape("<a href='x'>&\"</a>"), html.unescape("&lt;&amp;&eacute;&#65;&#x42;&notit;&nbsp;&#128;&bogus;&copy"), html.escape("'", False))
+class P(HTMLParser):
+    def handle_starttag(self, t, a): print("start", t, a)
+    def handle_endtag(self, t): print("end", t)
+    def handle_data(self, d): print("data", repr(d))
+    def handle_comment(self, d): print("comment", d)
+    def handle_decl(self, d): print("decl", d)
+p = P()
+p.feed("<!DOCTYPE html><p class='a b' id=x hidden>Hi &amp; <b>bo")
+p.feed("ld</b><br/><!-- c --><script>if (a < b) {}</script></p>")
+p.close()
+data = b"hello world " * 500 + bytes(range(256)) * 3
+for w in (15, -15, 31):
+    c = zlib.compress(data, wbits=w)
+    d = zlib.decompressobj(w)
+    print(zlib.decompress(c, w) == data, len(c) < 700, b"".join([d.decompress(c[i:i + 100]) for i in range(0, len(c), 100)]) + d.flush() == data, d.eof, d.unused_data)
+print(zlib.crc32(data), zlib.adler32(data), gzip.decompress(gzip.compress(data)) == data)
+for bad in (b"abc", zlib.compress(data)[:50], zlib.compress(data)[:-1] + b"x"):
+    try: zlib.decompress(bad)
+    except zlib.error as e: print("zlib.error")
+f = io.BytesIO()
+with gzip.GzipFile(fileobj=f, mode="wb") as g: g.write(b"line1\nline2\n")
+f.seek(0)
+print(gzip.open(f, "rt").read().split())
+d = zlib.decompressobj()
+c = zlib.compress(b"a" * 1000)
+print(len(d.decompress(c, 100)), len(d.unconsumed_tail) > 0)

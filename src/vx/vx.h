@@ -907,6 +907,7 @@ struct VM {
     /** json module (pure; every profile). Called by the VM constructor. */
     void installJson();
     void installHashNatives();
+    void installStructNatives();
     bool installVxModule(const std::string& name);
     void runModule(const std::string& name, const std::string& src);
     void installRegexNatives();
