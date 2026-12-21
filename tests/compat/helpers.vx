@@ -1,0 +1,64 @@
+# functools, reprlib, string, operator, textwrap: the less common parts.
+import functools, reprlib, string, operator, textwrap, collections.abc, enum
+from functools import partial, partialmethod, singledispatch, singledispatchmethod, wraps
+def t(f, *a, **k):
+    try: return f(*a, **k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+class Cell:
+    def __init__(self): self.alive = False
+    def set_state(self, state, *, note=""): self.alive = state; return state, note
+    on = partialmethod(set_state, True)
+    off = partialmethod(set_state, False, note="n")
+    @singledispatchmethod
+    def neg(self, arg): raise NotImplementedError("Cannot negate a")
+    @neg.register
+    def _(self, arg: int): return -arg
+    @neg.register(bool)
+    def _(self, arg): return not arg
+    @singledispatchmethod
+    @classmethod
+    def kind(cls, x): return cls.__name__, "?"
+    @kind.register(str)
+    @classmethod
+    def _(cls, x): return cls.__name__, "str"
+c = Cell(); print(c.on(), c.off(), c.on(note="z"), c.alive, c.neg(5), c.neg(True), t(c.neg, "x"), c.kind(1), Cell.kind("a"), c.on.__name__ if hasattr(c.on, "__name__") else "method")
+@singledispatch
+def f(x): return "object"
+@f.register
+def _(x: int | float): return "number"
+@f.register(collections.abc.Sequence)
+def _(x): return "sequence"
+@f.register(collections.abc.Mapping)
+def _(x): return "mapping"
+@f.register
+def _(x: str): return "text"
+class L(list): pass
+print(f(1), f(2.5), f([]), f(()), f({}), f(""), f(None), f(L()), f(True), f.dispatch(dict) is f.registry[collections.abc.Mapping], t(f), t(f.register, 5)[:40], t(f.register, lambda x: 1)[:40])
+def deco(g):
+    @wraps(g)
+    def w(*a): "w doc"; return g(*a)
+    return w
+@deco
+def named(a: int) -> str: "doc"
+named.extra = 5
+print(named.__name__, named.__doc__, named.__annotations__, named.__wrapped__.__name__, deco(named).extra)
+p = partial(int, base=2); print(p("101"), p.func, p.args, p.keywords, repr(partial(print, 1, sep="-"))[-18:], partial(partial(max, 1), 5)(3))
+R = reprlib.Repr(); R.maxlist = 3; R.maxstring = 12
+print(reprlib.repr(list(range(100))), reprlib.repr("x" * 100), reprlib.repr({i: i for i in range(9)}), reprlib.repr(10 ** 90), reprlib.repr(set(range(30))), reprlib.repr([[[[[[[1]]]]]]]), R.repr([1, 2, 3, 4]), R.repr("abcdefghijklmnop"), reprlib.repr((1,)), reprlib.repr(frozenset()), reprlib.repr(collections.deque(range(9))))
+print(reprlib.Repr(indent=2).repr([1, {"a": [2]}]), reprlib.Repr(maxlevel=1).repr({"a": [1]}))
+class N(list):
+    @reprlib.recursive_repr()
+    def __repr__(self): return "<" + ", ".join(map(repr, self)) + ">"
+n = N("ab"); n.append(n); print(n)
+F = string.Formatter()
+print(F.format("{0} {1!r:>5} {x.real} {y[0]} {y[a]} {{}}", 1, "b", x=3 + 1j, y={0: "z", "a": "k"}), F.format("{} {} {:{}}", 1, 2, 3, ">4"), t(F.format, "{a}"), t(F.format, "{"), t(F.format, "}"), t(F.format, "{!x}", 1), list(F.parse("a{b!r:c}{{d{e}")))
+class D(string.Formatter):
+    def get_value(self, k, a, kw): return kw.get(k, f"<{k}>") if isinstance(k, str) else a[k]
+print(D().format("{q} {w}", q=1), D().vformat("{0}{q}", ("p",), {}))
+class T(string.Template): delimiter, idpattern = "%", "[a-z]+_[a-z]+"
+print(T("%a_b %% %{c_d} $x").substitute(a_b=1, c_d=2), t(string.Template("$a $").substitute, a=1), string.Template("$a $1").safe_substitute({"a": 2}), string.Template("$b ${c} $$ $b").get_identifiers(), string.Template("$ x").is_valid(), t(string.Template("$z").substitute), string.Template("$Ab$ąc").safe_substitute(Ab=1), t(string.Template("\n\n  $").substitute))
+print(operator.itemgetter(1, 0)("ab"), operator.itemgetter(slice(1))("xyz"), operator.attrgetter("real", "imag")(2j), operator.methodcaller("split", ",", maxsplit=1)("a,b,c"), operator.itemgetter(1), operator.attrgetter("a.b", "c"), operator.methodcaller("m", 1, k=2))
+print(operator.iadd([1], [2]), operator.itruediv(5, 2), operator.ilshift(1, 4), operator.__add__(1, 2), operator.__not__(1), operator.length_hint(iter([1, 2])), operator.length_hint(5, 9), operator.concat("a", "b"), operator.index(True), t(operator.index, 1.5), operator.countOf([1, 2, 1], 1), t(operator.indexOf, [1], 5), operator.abs(-3), operator.matmul.__name__)
+text = "Hello there, how are you this fine-looking day?  I'm glad to hear it! A well-known state-of-the-art e-mail --option foo--bar supercalifragilistic."
+for k in (dict(width=20), dict(width=12), dict(width=20, break_on_hyphens=False), dict(width=9, break_long_words=False), dict(width=30, initial_indent="* ", subsequent_indent="  "), dict(width=25, max_lines=2), dict(width=25, max_lines=3, placeholder="~"), dict(width=40, fix_sentence_endings=True), dict(width=22, drop_whitespace=False)): print(textwrap.wrap(text, **k))
+print(textwrap.shorten("Hello  world!", 12), textwrap.shorten("Hello  world!", 11), textwrap.shorten("Hello world", 10, placeholder="..."), textwrap.wrap(""), textwrap.wrap("a\tb\nc", 5), textwrap.wrap("a\n\nb", replace_whitespace=False), t(textwrap.wrap, "x", 0), t(textwrap.wrap, "x y", 3, max_lines=1), textwrap.fill("aa bb cc", 5), [textwrap.dedent(s) for s in ("  a\n   b\n  \n", "\ta\n  b", "x\n y")], textwrap.indent("a\n\nb\n", "> ", lambda l: True))

@@ -36,7 +36,10 @@ def indexOf(a, b):
         if x is b or x == b:
             return i
     raise ValueError("sequence.index(x): x not in sequence")
-def index(a): return a.__index__() if hasattr(a, "__index__") else a
+def index(a):
+    if not hasattr(a, "__index__"): raise TypeError(f"'{type(a).__name__}' object cannot be interpreted as an integer")
+    return a.__index__()
+def abs(a): return a.__abs__()
 def iadd(a, b):
     a += b
     return a
@@ -46,24 +49,94 @@ def isub(a, b):
 def imul(a, b):
     a *= b
     return a
+def itruediv(a, b):
+    a /= b
+    return a
+def ifloordiv(a, b):
+    a //= b
+    return a
+def imod(a, b):
+    a %= b
+    return a
+def ipow(a, b):
+    a **= b
+    return a
+def imatmul(a, b):
+    a @= b
+    return a
+def iand(a, b):
+    a &= b
+    return a
+def ior(a, b):
+    a |= b
+    return a
+def ixor(a, b):
+    a ^= b
+    return a
+def ilshift(a, b):
+    a <<= b
+    return a
+def irshift(a, b):
+    a >>= b
+    return a
+def iconcat(a, b):
+    if not hasattr(a, "__getitem__"): raise TypeError(f"'{type(a).__name__}' object can't be concatenated")
+    a += b
+    return a
+def length_hint(obj, default=0):
+    if not isinstance(default, int): raise TypeError(f"'{type(default).__name__}' object cannot be interpreted as an integer")
+    try: return len(obj)
+    except TypeError: pass
+    f = getattr(obj, "__length_hint__", None)
+    if f is None: return default
+    n = f()
+    if n is NotImplemented: return default
+    if not isinstance(n, int): raise TypeError(f"__length_hint__ must be an integer, not {type(n).__name__}")
+    if n < 0: raise ValueError("__length_hint__() should return >= 0")
+    return n
 def call(f, *args, **kw): return f(*args, **kw)
 
-def itemgetter(item, *items):
-    if not items:
-        return lambda obj: obj[item]
-    keys = (item,) + items
-    return lambda obj: tuple([obj[k] for k in keys])
+class itemgetter:
+    __slots__ = ("_items", "_call")
+    def __init__(self, item, /, *items):
+        self._items = (item,) + items
+        keys = self._items
+        self._call = (lambda obj: tuple([obj[k] for k in keys])) if items else lambda obj: obj[item]
+    def __call__(self, obj, /): return self._call(obj)
+    def __repr__(self): return f"operator.itemgetter({', '.join([repr(i) for i in self._items])})"
+    def __reduce__(self): return itemgetter, self._items
 
 def _resolve(obj, path):
     for name in path:
         obj = getattr(obj, name)
     return obj
 
-def attrgetter(attr, *attrs):
-    paths = [a.split(".") for a in (attr,) + attrs]
-    if not attrs:
-        return lambda obj: _resolve(obj, paths[0])
-    return lambda obj: tuple([_resolve(obj, p) for p in paths])
+class attrgetter:
+    __slots__ = ("_attrs", "_call")
+    def __init__(self, attr, /, *attrs):
+        self._attrs = (attr,) + attrs
+        for a in self._attrs:
+            if not isinstance(a, str): raise TypeError("attribute name must be a string")
+        paths = [a.split(".") for a in self._attrs]
+        if attrs: self._call = lambda obj: tuple([_resolve(obj, p) for p in paths])
+        elif len(paths[0]) == 1: self._call = lambda obj: getattr(obj, attr)
+        else: self._call = lambda obj: _resolve(obj, paths[0])
+    def __call__(self, obj, /): return self._call(obj)
+    def __repr__(self): return f"operator.attrgetter({', '.join([repr(i) for i in self._attrs])})"
+    def __reduce__(self): return attrgetter, self._attrs
 
-def methodcaller(name, *args, **kw):
-    return lambda obj: getattr(obj, name)(*args, **kw)
+class methodcaller:
+    __slots__ = ("_name", "_args", "_kwargs")
+    def __init__(self, name, /, *args, **kwargs):
+        if not isinstance(name, str): raise TypeError("method name must be a string")
+        self._name, self._args, self._kwargs = name, args, kwargs
+    def __call__(self, obj, /): return getattr(obj, self._name)(*self._args, **self._kwargs)
+    def __repr__(self): return "operator.methodcaller(" + ", ".join([repr(self._name)] + [repr(a) for a in self._args] + [f"{k}={v!r}" for k, v in self._kwargs.items()]) + ")"
+    def __reduce__(self):
+        if not self._kwargs: return methodcaller, (self._name,) + self._args
+        from functools import partial
+        return partial(methodcaller, self._name, **self._kwargs), self._args
+
+__all__ = [n for n in list(globals()) if not n.startswith("_")]
+for _n in __all__:                              # operator.__add__ and so on
+    if _n not in ("attrgetter", "itemgetter", "methodcaller", "countOf", "indexOf", "length_hint", "is_", "is_not", "truth"): globals()[f"__{_n.strip('_')}__"] = globals()[_n]

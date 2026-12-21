@@ -146,6 +146,8 @@ static void configure(VM& vm, const std::vector<std::string>& args, const Option
     vm.limits.maxObjects = 50'000'000;
     vm.limits.maxCollection = 50'000'000;
     vm.limits.maxString = 256u << 20;
+    vm.limits.maxIntWords = 1u << 22;           // about 40 million digits
+    vm.limits.maxStringBytes = (size_t)4 << 30;
     vm.limits.maxPoolBytes = o.memory ? o.memory << 20 : (size_t)4 << 30;
     if (o.memory) { vm.limits.maxStringBytes = o.memory << 20; vm.limits.maxString = std::min<size_t>(vm.limits.maxString, o.memory << 18); vm.limits.maxCollection = std::min<size_t>(vm.limits.maxCollection, o.memory << 14); }
     vm.keepSources = true;

@@ -2746,44 +2746,162 @@ def _run_exitfuncs():
             traceback.print_exception(e)
 _at_end = _run_exitfuncs
 )VX", nullptr};
-const char* const M14[] = {R"VX(_STD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-_URL = _STD[:62] + "-_"
-def _enc(data, table):
-    out = []
-    for i in range(0, len(data), 3):
-        c = data[i:i + 3]
-        n = int.from_bytes(c + bytes(3 - len(c)), "big")
-        q = table[n >> 18] + table[n >> 12 & 63] + table[n >> 6 & 63] + table[n & 63]
-        out.append(q if len(c) == 3 else q[:len(c) + 1] + "=" * (3 - len(c)))
-    return "".join(out).encode()
-def _dec(s, table):
-    if isinstance(s, bytes):
-        s = s.decode("ascii")
-    index = {c: i for i, c in enumerate(table)}
-    n = bits = chars = 0
-    out = []
-    for c in s:
-        if c == "=":
-            break
-        if c not in index:
-            continue
-        chars += 1
-        n = n << 6 | index[c]
-        bits += 6
-        if bits >= 8:
-            bits -= 8
-            out.append(n >> bits)
-            n &= (1 << bits) - 1
-    if chars % 4 == 1 or chars % 4 and s.count("=") < 4 - chars % 4:
-        raise ValueError("Incorrect padding")
+const char* const M14[] = {R"VX(# Base 16, 32, 64, 85 encodings of bytes.
+__all__ = ["encode", "decode", "encodebytes", "decodebytes", "b64encode", "b64decode", "b32encode", "b32decode", "b32hexencode", "b32hexdecode", "b16encode", "b16decode",
+           "b85encode", "b85decode", "a85encode", "a85decode", "z85encode", "z85decode", "standard_b64encode", "standard_b64decode", "urlsafe_b64encode", "urlsafe_b64decode"]
+MAXLINESIZE = 76
+MAXBINSIZE = MAXLINESIZE // 4 * 3
+
+def _data(s):
+    if isinstance(s, (bytes, bytearray)): return s
+    if isinstance(s, str): raise TypeError("a bytes-like object is required, not 'str'")
+    try: return memoryview(s).tobytes()
+    except TypeError: raise TypeError(f"a bytes-like object is required, not '{type(s).__name__}'") from None
+def _text(s):
+    if isinstance(s, str):
+        try: return s.encode("ascii")
+        except UnicodeEncodeError: raise ValueError("string argument should contain only ASCII characters") from None
+    return bytes(_data(s))
+def _alt(chars, name):
+    chars = _text(chars)
+    if len(chars) != 2: raise ValueError(f"invalid {name}: {chars!r}")
+    return chars
+
+def b64encode(s, altchars=None):
+    r = __base64(0, _data(s))
+    return r if altchars is None else r.translate(bytes.maketrans(b"+/", _alt(altchars, "altchars")))
+def b64decode(s, altchars=None, validate=False):
+    s = _text(s)
+    if altchars is not None: s = s.translate(bytes.maketrans(_alt(altchars, "altchars"), b"+/"))
+    r = __base64(2 if validate else 1, s)
+    if isinstance(r, str):
+        from binascii import Error
+        raise Error(r)
+    return r
+def standard_b64encode(s): return b64encode(s)
+def standard_b64decode(s): return b64decode(s)
+def urlsafe_b64encode(s): return b64encode(s, b"-_")
+def urlsafe_b64decode(s): return b64decode(s, b"-_")
+
+def b16encode(s): return bytes(_data(s)).hex().upper().encode()
+def b16decode(s, casefold=False):
+    import binascii
+    s = _text(s)
+    if casefold: s = s.upper()
+    if s.translate(None, delete=b"0123456789ABCDEF"): raise binascii.Error("Non-base16 digit found")
+    return binascii.unhexlify(s)
+
+_B32, _B32HEX = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", b"0123456789ABCDEFGHIJKLMNOPQRSTUV"
+def _b32encode(table, s):
+    s = bytes(_data(s))
+    out = bytearray()
+    for i in range(0, len(s), 5):
+        part = s[i:i + 5]
+        n = int.from_bytes(part.ljust(5, b"\0"), "big")
+        keep = (len(part) * 8 + 4) // 5
+        out += bytes([table[n >> 35 - 5 * k & 31] if k < keep else 61 for k in range(8)])
     return bytes(out)
-def b64encode(data): return _enc(data, _STD)
-def b64decode(s): return _dec(s, _STD)
-standard_b64encode, standard_b64decode = b64encode, b64decode
-def urlsafe_b64encode(data): return _enc(data, _URL)
-def urlsafe_b64decode(s): return _dec(s, _URL)
-def b16encode(data): return data.hex().upper().encode()
-def b16decode(s): return bytes.fromhex(s.decode() if isinstance(s, bytes) else s)
+def _b32decode(table, s, casefold=False, map01=None):
+    import binascii
+    s = _text(s)
+    if len(s) % 8: raise binascii.Error("Incorrect padding")
+    if map01 is not None: s = s.translate(bytes.maketrans(b"01", b"O" + _text(map01)))
+    if casefold: s = s.upper()
+    n = len(s)
+    s = s.rstrip(b"=")
+    pad = n - len(s)
+    if pad not in (0, 1, 3, 4, 6): raise binascii.Error("Incorrect padding")
+    index = {c: i for i, c in enumerate(table)}
+    out = bytearray()
+    for i in range(0, len(s), 8):
+        part = s[i:i + 8]
+        v = 0
+        for c in part:
+            if c not in index: raise binascii.Error("Non-base32 digit found")
+            v = v << 5 | index[c]
+        out += (v << 5 * (8 - len(part))).to_bytes(5, "big")[:len(part) * 5 // 8]
+    return bytes(out)
+def b32encode(s): return _b32encode(_B32, s)
+def b32decode(s, casefold=False, map01=None): return _b32decode(_B32, s, casefold, map01)
+def b32hexencode(s): return _b32encode(_B32HEX, s)
+def b32hexdecode(s, casefold=False): return _b32decode(_B32HEX, s, casefold)
+
+def _85encode(s, table, pad=False, zero=None, spaces=None):
+    s = bytes(_data(s))
+    out = bytearray()
+    for i in range(0, len(s), 4):
+        part = s[i:i + 4]
+        n = int.from_bytes(part.ljust(4, b"\0"), "big")
+        if zero is not None and not n and (len(part) == 4 or pad): out += zero; continue
+        if spaces and n == 0x20202020: out += b"y"; continue
+        five = bytes([table[n // 85 ** k % 85] for k in (4, 3, 2, 1, 0)])
+        out += five if pad else five[:len(part) + 1]
+    return bytes(out)
+_A85 = bytes(range(33, 118))
+_B85 = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~"
+_Z85 = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#"
+def a85encode(b, *, foldspaces=False, wrapcol=0, pad=False, adobe=False):
+    r = _85encode(b, _A85, pad, b"z", foldspaces)
+    if adobe: r = b"<~" + r
+    if wrapcol:
+        wrapcol = max(2 if adobe else 1, wrapcol)
+        lines = [r[i:i + wrapcol] for i in range(0, len(r), wrapcol)]
+        if adobe and len(lines[-1]) + 2 > wrapcol: lines.append(b"")
+        r = b"\n".join(lines)
+    return r + b"~>" if adobe else r
+def a85decode(b, *, foldspaces=False, adobe=False, ignorechars=b" \t\n\r\v"):
+    b = _text(b)
+    if adobe:
+        if not b.endswith(b"~>"): raise ValueError("Ascii85 encoded byte sequences must end with b'~>'")
+        b = b[2:-2] if b.startswith(b"<~") else b[:-2]
+    out, cur = bytearray(), []
+    for x in b + b"u" * 4:
+        if 33 <= x <= 117:
+            cur.append(x)
+            if len(cur) == 5:
+                n = 0
+                for c in cur: n = n * 85 + c - 33
+                if n >= 1 << 32: raise ValueError("Ascii85 overflow")
+                out += n.to_bytes(4, "big")
+                cur = []
+        elif x == 122:
+            if cur: raise ValueError("z inside Ascii85 5-tuple")
+            out += b"\0\0\0\0"
+        elif foldspaces and x == 121:
+            if cur: raise ValueError("y inside Ascii85 5-tuple")
+            out += b"    "
+        elif x not in ignorechars: raise ValueError(f"Non-Ascii85 digit found: {chr(x)}")
+    drop = 4 - len(cur)
+    return bytes(out[:-drop] if drop else out)
+def b85encode(b, pad=False): return _85encode(b, _B85, pad)
+def _85decode(b, table, name):
+    b = _text(b)
+    pad = -len(b) % 5
+    b += table[-1:] * pad
+    index = {c: i for i, c in enumerate(table)}
+    out = bytearray()
+    for i in range(0, len(b), 5):
+        n = 0
+        for k, c in enumerate(b[i:i + 5]):
+            if c not in index: raise ValueError(f"bad {name} character at position {i + k}")
+            n = n * 85 + index[c]
+        if n >= 1 << 32: raise ValueError(f"{name} overflow in hunk starting at byte {i}")
+        out += n.to_bytes(4, "big")
+    return bytes(out[:-pad] if pad else out)
+def b85decode(b): return _85decode(b, _B85, "base85")
+def z85encode(s): return _85encode(s, _Z85)
+def z85decode(s): return _85decode(s, _Z85, "z85")
+
+def encodebytes(s):
+    s = bytes(_data(s))
+    return b"".join([b64encode(s[i:i + MAXBINSIZE]) + b"\n" for i in range(0, len(s), MAXBINSIZE)])
+def decodebytes(s): return b64decode(bytes(_data(s)))
+def encode(input, output):
+    while s := input.read(MAXBINSIZE):
+        while len(s) < MAXBINSIZE and (more := input.read(MAXBINSIZE - len(s))): s += more
+        output.write(b64encode(s) + b"\n")
+def decode(input, output):
+    while line := input.readline(): output.write(b64decode(line))
 )VX", nullptr};
 const char* const M15[] = {R"VX(import base64 as _b, _deflate as _d
 class Error(ValueError): pass
@@ -6479,16 +6597,22 @@ class Fraction:
     def __copy__(self): return self
     def __deepcopy__(self, memo): return self
 )VX", nullptr};
-const char* const M44[] = {R"VX(WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__")
+const char* const M44[] = {R"VX(from reprlib import recursive_repr
+WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__")
+WRAPPER_UPDATES = ("__dict__",)
 
-def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=()):
+def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
     for name in assigned:
         if hasattr(wrapped, name):
-            setattr(wrapper, name, getattr(wrapped, name))
+            try: setattr(wrapper, name, getattr(wrapped, name))
+            except AttributeError: pass
+    for name in updated:
+        for k, v in getattr(wrapped, name, {}).items():
+            if k != "__wrapped__": setattr(wrapper, k, v)
     wrapper.__wrapped__ = wrapped
     return wrapper
 
-def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=()):
+def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
     return lambda wrapper: update_wrapper(wrapper, wrapped, assigned, updated)
 
 _MISSING = object()
@@ -6518,6 +6642,10 @@ class partial:
         self.keywords = keywords
     def __call__(self, *args, **keywords):
         return self.func(*self.args, *args, **{**self.keywords, **keywords})
+    def __get__(self, instance, owner=None): return self        # Python: a partial in a class does not bind self
+    def __reduce__(self): return type(self), (self.func,), (self.func, self.args, self.keywords, None)
+    def __setstate__(self, state): self.func, self.args, self.keywords = state[:3]
+    @recursive_repr()
     def __repr__(self):
         parts = [repr(self.func)] + [repr(a) for a in self.args] + [f"{k}={v!r}" for k, v in self.keywords.items()]
         return "functools.partial(" + ", ".join(parts) + ")"
@@ -6636,31 +6764,91 @@ def cmp_to_key(mycmp):
         __hash__ = None
     return K
 
+def _mro_with_abcs(cls, registry):
+    """The classes of cls, most specific first; registered abstract classes that only recognise cls come where they fit best."""
+    mro = list(cls.__mro__)
+    extra = [t for t in registry if t not in mro and isinstance(t, type) and issubclass(cls, t)]
+    extra = [t for t in extra if not any([o is not t and t in o.__mro__ for o in extra])] + [t for t in extra if any([o is not t and t in o.__mro__ for o in extra])]
+    at = len(mro) - 1
+    for i, c in enumerate(mro):
+        if c is object: at = i; break
+    return mro[:at] + extra + mro[at:], extra
+
 def singledispatch(func):
-    registry = {object: func}
+    import types
+    registry, seen = {object: func}, {}
     def dispatch(cls):
-        if cls in registry:
-            return registry[cls]
-        if hasattr(cls, "__mro__"):
-            for c in cls.__mro__:
-                if c in registry:
-                    return registry[c]
-        if cls is bool and int in registry:
-            return registry[int]
+        if cls in seen: return seen[cls]
+        found = registry.get(cls)
+        if found is None:
+            order, extra = _mro_with_abcs(cls, registry)
+            hits = [c for c in order if c in registry]
+            if len(hits) > 1 and hits[0] in extra and hits[1] in extra and hits[0] not in hits[1].__mro__ and hits[1] not in hits[0].__mro__:
+                raise RuntimeError(f"Ambiguous dispatch: {hits[0]} or {hits[1]}")
+            found = registry[hits[0]] if hits else func
+        seen[cls] = found
+        return found
+    def is_union(t): return isinstance(t, types.UnionType) or getattr(t, "__origin__", None) is __import__("typing").Union
+    def valid(t): return isinstance(t, type) and not isinstance(t, types.GenericAlias) or is_union(t) and all([isinstance(a, type) for a in t.__args__])
+    def register(cls, func=None):
+        if func is None:
+            if valid(cls): return lambda f: register(cls, f)
+            hints = getattr(cls, "__annotations__", {})
+            if not hints: raise TypeError(f"Invalid first argument to `register()`: {cls!r}. Use either `@register(some_class)` or plain `@register` on an annotated function.")
+            func = cls
+            from typing import get_type_hints
+            name, cls = next(iter(get_type_hints(func).items()))
+            if not valid(cls):
+                raise TypeError(f"Invalid annotation for {name!r}. {cls!r} " + ("not all arguments are classes." if is_union(cls) else "is not a class."))
+        elif not valid(cls): raise TypeError(f"Invalid first argument to `register()`. {cls!r} is not a class or union type.")
+        for t in cls.__args__ if is_union(cls) else (cls,): registry[t] = func
+        seen.clear()
         return func
-    def register(cls, impl=None):
-        if impl is None:
-            return lambda f: register(cls, f)
-        registry[cls] = impl
-        return impl
+    name = getattr(func, "__name__", "singledispatch function")
     def wrapper(*args, **kw):
-        if not args:
-            raise TypeError(func.__name__ + " requires at least 1 positional argument")
-        return dispatch(type(args[0]))(*args, **kw)
-    wrapper.register = register
-    wrapper.dispatch = dispatch
-    wrapper.registry = registry
+        if not args: raise TypeError(f"{name} requires at least 1 positional argument")
+        return dispatch(args[0].__class__)(*args, **kw)
+    wrapper.register, wrapper.dispatch, wrapper.registry = register, dispatch, types.MappingProxyType(registry)
+    wrapper._clear_cache = seen.clear
     return update_wrapper(wrapper, func)
+
+class partialmethod:
+    """partial() for a method: self comes first, then the stored arguments."""
+    def __init__(self, func, /, *args, **keywords):
+        if not callable(func) and not hasattr(func, "__get__"): raise TypeError(f"{func!r} is not callable or a descriptor")
+        if isinstance(func, partialmethod):
+            args, keywords, func = func.args + args, {**func.keywords, **keywords}, func.func
+        self.func, self.args, self.keywords = func, args, keywords
+    def __get__(self, obj, cls=None):
+        get = getattr(type(self.func), "__get__", None)
+        if isinstance(self.func, (staticmethod, classmethod)) or get is not None and not callable(self.func):
+            return partial(self.func.__get__(obj, cls), *self.args, **self.keywords)
+        func, args, keywords = self.func, self.args, self.keywords
+        if obj is None:
+            def method(self, /, *more, **kw): return func(self, *args, *more, **{**keywords, **kw})
+        else:
+            def method(*more, **kw): return func(obj, *args, *more, **{**keywords, **kw})
+        method.__isabstractmethod__ = getattr(func, "__isabstractmethod__", False)
+        return method
+    def __repr__(self):
+        parts = [repr(self.func)] + [repr(a) for a in self.args] + [f"{k}={v!r}" for k, v in self.keywords.items()]
+        return "functools.partialmethod(" + ", ".join(parts) + ")"
+
+class singledispatchmethod:
+    def __init__(self, func):
+        if not callable(func) and not hasattr(func, "__get__"): raise TypeError(f"{func!r} is not callable or a descriptor")
+        self.dispatcher, self.func = singledispatch(func), func
+    def register(self, cls, method=None): return self.dispatcher.register(cls, func=method)
+    def __get__(self, obj, cls=None):
+        dispatch = self.dispatcher.dispatch
+        name = getattr(self.func, "__name__", "singledispatchmethod method")
+        def method(*args, **kw):
+            if not args: raise TypeError(f"{name} requires at least 1 positional argument")
+            f = dispatch(args[0].__class__)
+            return (f.__get__(obj, cls) if hasattr(f, "__get__") else f)(*args, **kw)
+        method.__isabstractmethod__ = getattr(self.func, "__isabstractmethod__", False)
+        method.register = self.register
+        return update_wrapper(method, self.func) if hasattr(self.func, "__name__") else method
 )VX", nullptr};
 const char* const M45[] = {R"VX(DEBUG_LEAK, DEBUG_STATS = 38, 1
 callbacks, garbage = [], []
@@ -6843,51 +7031,93 @@ def open(filename, mode="rb", compresslevel=9, encoding=None, errors=None, newli
     return io.TextIOWrapper(f, encoding, errors, newline) if "t" in mode else f
 
 )VX", nullptr};
-const char* const M49[] = {R"VX(_SIZES = {"sha256": (32, 64), "sha512": (64, 128), "sha384": (48, 128), "sha1": (20, 64), "md5": (16, 64)}
-algorithms_guaranteed = algorithms_available = set(_SIZES)
+const char* const M49[] = {R"VX(# Hash objects over the native functions of hashing.cpp.
+_SIZES = {"md5": (16, 64), "sha1": (20, 64), "sha224": (28, 64), "sha256": (32, 64), "sha384": (48, 128), "sha512": (64, 128),
+          "sha3_224": (28, 144), "sha3_256": (32, 136), "sha3_384": (48, 104), "sha3_512": (64, 72), "shake_128": (0, 168), "shake_256": (0, 136), "blake2b": (64, 128), "blake2s": (32, 64)}
+algorithms_guaranteed = set(_SIZES)
+algorithms_available = set(_SIZES)
+def _bytes(data):
+    if isinstance(data, bytes): return data
+    if isinstance(data, str): raise TypeError("Strings must be encoded before hashing")
+    try: return memoryview(data).tobytes()
+    except TypeError: raise TypeError("object supporting the buffer API required") from None
 class _Hash:
     def __init__(self, name, data=b""):
         self.name, self._parts = name, []
         self.digest_size, self.block_size = _SIZES[name]
-        if data: self.update(data)
-        elif not isinstance(data, (bytes, bytearray)): raise TypeError("Strings must be encoded before hashing")
-    def update(self, data):
-        if isinstance(data, memoryview): data = data.tobytes()
-        if not isinstance(data, (bytes, bytearray)):
-            raise TypeError("Strings must be encoded before hashing" if isinstance(data, str) else "object supporting the buffer API required")
-        self._parts.append(bytes(data))
-    def digest(self):
+        self.update(data)
+    def update(self, data, /):
+        data = _bytes(data)
+        if data: self._parts.append(data)
+    def _all(self):
         if len(self._parts) != 1: self._parts = [b"".join(self._parts)]
-        return __hash_bytes(self.name, self._parts[0])
+        return self._parts[0]
+    def digest(self):
+        if self.name[:5] == "sha3_": return __hash_more("sha3", self._all(), self.digest_size, b"", False)
+        return __hash_bytes(self.name, self._all())
     def hexdigest(self): return self.digest().hex()
     def copy(self):
-        h = _Hash(self.name)
+        h = object.__new__(type(self))
+        h.__dict__.update(self.__dict__)
         h._parts = self._parts[:]
         return h
     def __repr__(self): return f"<{self.name} _hashlib.HASH object>"
+class _Shake(_Hash):
+    def digest(self, length, /): return __hash_more(self.name, self._all(), length, b"", False)
+    def hexdigest(self, length, /): return self.digest(length).hex()
+class _Blake(_Hash):
+    _wide = True
+    def __init__(self, data=b"", /, *, digest_size=None, key=b"", salt=b"", person=b"", fanout=1, depth=1, leaf_size=0, node_offset=0, node_depth=0, inner_size=0, last_node=False, usedforsecurity=True):
+        w = 8 if self._wide else 4
+        most, name = 8 * w, "blake2b" if self._wide else "blake2s"
+        if digest_size is None: digest_size = most
+        if not 1 <= digest_size <= most: raise ValueError(f"digest_size for {'Blake2b' if self._wide else 'Blake2s'} must be between 1 and {most} bytes, here it is {digest_size}")
+        for n, v, limit in (("salt", salt, 2 * w), ("person", person, 2 * w), ("key", key, most)):
+            if len(v) > limit: raise ValueError(f"maximum {n} length is {limit} bytes")
+        if not 0 <= fanout <= 255: raise ValueError("fanout must be between 0 and 255")
+        if not 1 <= depth <= 255: raise ValueError("depth must be between 1 and 255")
+        if not 0 <= leaf_size < 1 << 32: raise OverflowError("leaf_size is too large")
+        if not 0 <= node_offset < 1 << (64 if self._wide else 48): raise OverflowError("node_offset is too large")
+        if not 0 <= node_depth <= 255: raise ValueError("node_depth must be between 0 and 255")
+        if not 0 <= inner_size <= most: raise ValueError(f"inner_size must be between 0 and is {most}")
+        self._param = (bytes([digest_size, len(key), fanout, depth]) + leaf_size.to_bytes(4, "little") + node_offset.to_bytes(8 if self._wide else 6, "little") + bytes([node_depth, inner_size])
+                       + (bytes(14) if self._wide else b"") + bytes(salt).ljust(2 * w, b"\0") + bytes(person).ljust(2 * w, b"\0"))
+        self._last = bool(last_node)
+        _Hash.__init__(self, name, bytes(key).ljust(16 * w, b"\0") if key else b"")
+        self.digest_size = digest_size
+        self.update(data)
+    def digest(self): return __hash_more(self.name, self._all(), self.digest_size, self._param, self._last)
+    def __repr__(self): return f"<_blake2.{self.name} object>"
+class blake2b(_Blake): SALT_SIZE, PERSON_SIZE, MAX_KEY_SIZE, MAX_DIGEST_SIZE = 16, 16, 64, 64
+class blake2s(_Blake):
+    SALT_SIZE, PERSON_SIZE, MAX_KEY_SIZE, MAX_DIGEST_SIZE = 8, 8, 32, 32
+    _wide = False
 def new(name, data=b"", **kw):
-    n = name.lower().replace("-", "")
-    if n not in _SIZES: raise ValueError("unsupported hash type " + name)
-    return _Hash(n, data)
-def _make(n): return lambda data=b"", **kw: _Hash(n, data)
-sha256, sha512, sha384, sha1, md5 = [_make(n) for n in ("sha256", "sha512", "sha384", "sha1", "md5")]
-def file_digest(f, digest):
+    n = name.lower().replace("-", "_" if name[:4].lower() in ("sha3", "shak") else "")
+    if n in ("blake2b", "blake2s"): return (blake2b if n == "blake2b" else blake2s)(data, **kw)
+    if n not in _SIZES: raise ValueError(f"unsupported hash type {name}")
+    return (_Shake if n[:5] == "shake" else _Hash)(n, data)
+def _make(n):
+    def f(string=b"", *, usedforsecurity=True): return new(n, string)
+    f.__name__ = f.__qualname__ = n if n[0:4] in ("sha3", "shak") else "openssl_" + n
+    return f
+md5, sha1, sha224, sha256, sha384, sha512, sha3_224, sha3_256, sha3_384, sha3_512, shake_128, shake_256 = [_make(n) for n in list(_SIZES)[:12]]
+def file_digest(fileobj, digest, /, *, _bufsize=262144):
     h = new(digest) if isinstance(digest, str) else digest()
-    while b := f.read(262144): h.update(b)
+    if hasattr(fileobj, "getbuffer"):
+        h.update(fileobj.getbuffer())
+        return h
+    while b := fileobj.read(_bufsize): h.update(b)
     return h
 def pbkdf2_hmac(hash_name, password, salt, iterations, dklen=None):
-    import hmac
-    out, i, size = b"", 0, _SIZES[hash_name][0]
-    dklen = dklen or size
-    while len(out) < dklen:
-        i += 1
-        u = hmac.digest(password, salt + i.to_bytes(4, "big"), hash_name)
-        t = int.from_bytes(u, "big")
-        for _ in range(iterations - 1):
-            u = hmac.digest(password, u, hash_name)
-            t ^= int.from_bytes(u, "big")
-        out += t.to_bytes(size, "big")
-    return out[:dklen]
+    name = hash_name.lower().replace("-", "")
+    if name not in _SIZES or "_" in name or "blake" in name: raise ValueError(f"unsupported hash type {hash_name}")
+    return __pbkdf2(name, _bytes(password), _bytes(salt), iterations, _SIZES[name][0] if dklen is None else dklen)
+def scrypt(password, *, salt, n, r, p, maxmem=0, dklen=64):
+    if n < 2 or n & n - 1: raise ValueError("n must be a power of 2.")
+    if 128 * r * (n + p + 2) > (maxmem or 32 << 20): raise ValueError("Invalid parameter combination for n, r, p, maxmem.")
+    mixed = __hash_more("scrypt", __pbkdf2("sha256", _bytes(password), _bytes(salt), 1, p * 128 * r), n, str(r).encode(), False)
+    return __pbkdf2("sha256", _bytes(password), mixed, 1, dklen)
 )VX", nullptr};
 const char* const M50[] = {R"VX(def _up(heap, pos, stop=0):
     item = heap[pos]
@@ -9314,7 +9544,10 @@ def indexOf(a, b):
         if x is b or x == b:
             return i
     raise ValueError("sequence.index(x): x not in sequence")
-def index(a): return a.__index__() if hasattr(a, "__index__") else a
+def index(a):
+    if not hasattr(a, "__index__"): raise TypeError(f"'{type(a).__name__}' object cannot be interpreted as an integer")
+    return a.__index__()
+def abs(a): return a.__abs__()
 def iadd(a, b):
     a += b
     return a
@@ -9324,27 +9557,97 @@ def isub(a, b):
 def imul(a, b):
     a *= b
     return a
+def itruediv(a, b):
+    a /= b
+    return a
+def ifloordiv(a, b):
+    a //= b
+    return a
+def imod(a, b):
+    a %= b
+    return a
+def ipow(a, b):
+    a **= b
+    return a
+def imatmul(a, b):
+    a @= b
+    return a
+def iand(a, b):
+    a &= b
+    return a
+def ior(a, b):
+    a |= b
+    return a
+def ixor(a, b):
+    a ^= b
+    return a
+def ilshift(a, b):
+    a <<= b
+    return a
+def irshift(a, b):
+    a >>= b
+    return a
+def iconcat(a, b):
+    if not hasattr(a, "__getitem__"): raise TypeError(f"'{type(a).__name__}' object can't be concatenated")
+    a += b
+    return a
+def length_hint(obj, default=0):
+    if not isinstance(default, int): raise TypeError(f"'{type(default).__name__}' object cannot be interpreted as an integer")
+    try: return len(obj)
+    except TypeError: pass
+    f = getattr(obj, "__length_hint__", None)
+    if f is None: return default
+    n = f()
+    if n is NotImplemented: return default
+    if not isinstance(n, int): raise TypeError(f"__length_hint__ must be an integer, not {type(n).__name__}")
+    if n < 0: raise ValueError("__length_hint__() should return >= 0")
+    return n
 def call(f, *args, **kw): return f(*args, **kw)
 
-def itemgetter(item, *items):
-    if not items:
-        return lambda obj: obj[item]
-    keys = (item,) + items
-    return lambda obj: tuple([obj[k] for k in keys])
+class itemgetter:
+    __slots__ = ("_items", "_call")
+    def __init__(self, item, /, *items):
+        self._items = (item,) + items
+        keys = self._items
+        self._call = (lambda obj: tuple([obj[k] for k in keys])) if items else lambda obj: obj[item]
+    def __call__(self, obj, /): return self._call(obj)
+    def __repr__(self): return f"operator.itemgetter({', '.join([repr(i) for i in self._items])})"
+    def __reduce__(self): return itemgetter, self._items
 
 def _resolve(obj, path):
     for name in path:
         obj = getattr(obj, name)
     return obj
 
-def attrgetter(attr, *attrs):
-    paths = [a.split(".") for a in (attr,) + attrs]
-    if not attrs:
-        return lambda obj: _resolve(obj, paths[0])
-    return lambda obj: tuple([_resolve(obj, p) for p in paths])
+class attrgetter:
+    __slots__ = ("_attrs", "_call")
+    def __init__(self, attr, /, *attrs):
+        self._attrs = (attr,) + attrs
+        for a in self._attrs:
+            if not isinstance(a, str): raise TypeError("attribute name must be a string")
+        paths = [a.split(".") for a in self._attrs]
+        if attrs: self._call = lambda obj: tuple([_resolve(obj, p) for p in paths])
+        elif len(paths[0]) == 1: self._call = lambda obj: getattr(obj, attr)
+        else: self._call = lambda obj: _resolve(obj, paths[0])
+    def __call__(self, obj, /): return self._call(obj)
+    def __repr__(self): return f"operator.attrgetter({', '.join([repr(i) for i in self._attrs])})"
+    def __reduce__(self): return attrgetter, self._attrs
 
-def methodcaller(name, *args, **kw):
-    return lambda obj: getattr(obj, name)(*args, **kw)
+class methodcaller:
+    __slots__ = ("_name", "_args", "_kwargs")
+    def __init__(self, name, /, *args, **kwargs):
+        if not isinstance(name, str): raise TypeError("method name must be a string")
+        self._name, self._args, self._kwargs = name, args, kwargs
+    def __call__(self, obj, /): return getattr(obj, self._name)(*self._args, **self._kwargs)
+    def __repr__(self): return "operator.methodcaller(" + ", ".join([repr(self._name)] + [repr(a) for a in self._args] + [f"{k}={v!r}" for k, v in self._kwargs.items()]) + ")"
+    def __reduce__(self):
+        if not self._kwargs: return methodcaller, (self._name,) + self._args
+        from functools import partial
+        return partial(methodcaller, self._name, **self._kwargs), self._args
+
+__all__ = [n for n in list(globals()) if not n.startswith("_")]
+for _n in __all__:                              # operator.__add__ and so on
+    if _n not in ("attrgetter", "itemgetter", "methodcaller", "countOf", "indexOf", "length_hint", "is_", "is_not", "truth"): globals()[f"__{_n.strip('_')}__"] = globals()[_n]
 )VX", nullptr};
 const char* const M72[] = {R"VX(# Paths as text. The functions that look at the disk need the standard profile.
 import sys
@@ -10446,7 +10749,91 @@ def purge(): _cache.clear()
 _SPECIAL = {ord(c): "\\" + c for c in "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"}
 def escape(s): return s.translate(_SPECIAL) if isinstance(s, str) else s.decode("latin-1").translate(_SPECIAL).encode("latin-1")
 )VX", nullptr};
-const char* const M79[] = {R"VX(# Running modules as programs (vx -m name).
+const char* const M79[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
+from itertools import islice
+__all__ = ["Repr", "repr", "recursive_repr"]
+_repr = repr
+
+def recursive_repr(fillvalue="..."):
+    def decorate(f):
+        active = set()
+        def wrapper(self):
+            from threading import get_ident
+            key = id(self), get_ident()
+            if key in active: return fillvalue
+            active.add(key)
+            try: return f(self)
+            finally: active.discard(key)
+        for n in ("__module__", "__name__", "__qualname__", "__doc__"): setattr(wrapper, n, getattr(f, n, None))
+        wrapper.__wrapped__ = f
+        return wrapper
+    return decorate
+
+class Repr:
+    def __init__(self, *, maxlevel=6, maxtuple=6, maxlist=6, maxarray=5, maxdict=4, maxset=6, maxfrozenset=6, maxdeque=6, maxstring=30, maxlong=40, maxother=30, fillvalue="...", indent=None):
+        self.maxlevel, self.maxtuple, self.maxlist, self.maxarray, self.maxdict, self.maxset, self.maxfrozenset = maxlevel, maxtuple, maxlist, maxarray, maxdict, maxset, maxfrozenset
+        self.maxdeque, self.maxstring, self.maxlong, self.maxother, self.fillvalue, self.indent = maxdeque, maxstring, maxlong, maxother, fillvalue, indent
+    def repr(self, x): return self.repr1(x, self.maxlevel)
+    def repr1(self, x, level):
+        for c in type(x).__mro__ if type(x).__module__ != "builtins" else (type(x),):
+            f = getattr(self, "repr_" + c.__name__.replace(" ", "_"), None)
+            if f is not None and (c.__module__ == "builtins" or c.__name__ in ("deque", "array")): return f(x, level)
+        return self.repr_instance(x, level)
+    def _join(self, pieces, level):
+        if self.indent is None: return ", ".join(pieces)
+        if not pieces: return ""
+        ind = self.indent
+        if isinstance(ind, int):
+            if ind < 0: raise ValueError(f"Repr.indent cannot be negative int (was {ind!r})")
+            ind = " " * ind
+        try: sep = ",\n" + (self.maxlevel - level + 1) * ind
+        except TypeError as e: raise TypeError(f"Repr.indent must be a str, int or None, not {type(ind)}") from e
+        return sep.join(("", *pieces, ""))[1:-len(ind) or None]
+    def _iterable(self, x, level, left, right, limit, trail=""):
+        n = len(x)
+        if level <= 0 and n: s = self.fillvalue
+        else:
+            pieces = [self.repr1(i, level - 1) for i in islice(x, limit)]
+            if n > limit: pieces.append(self.fillvalue)
+            s = self._join(pieces, level)
+            if n == 1 and trail and self.indent is None: right = trail + right
+        return left + s + right
+    def repr_tuple(self, x, level): return self._iterable(x, level, "(", ")", self.maxtuple, ",")
+    def repr_list(self, x, level): return self._iterable(x, level, "[", "]", self.maxlist)
+    def repr_array(self, x, level): return self._iterable(x, level, f"array('{x.typecode}', [", "])", self.maxarray) if x else f"array('{x.typecode}')"
+    def _sorted(self, x):
+        try: return sorted(x)
+        except Exception: return list(x)
+    def repr_set(self, x, level): return self._iterable(self._sorted(x), level, "{", "}", self.maxset) if x else "set()"
+    def repr_frozenset(self, x, level): return self._iterable(self._sorted(x), level, "frozenset({", "})", self.maxfrozenset) if x else "frozenset()"
+    def repr_deque(self, x, level): return self._iterable(x, level, "deque([", "])", self.maxdeque)
+    def repr_dict(self, x, level):
+        if not x: return "{}"
+        if level <= 0: return "{" + self.fillvalue + "}"
+        pieces = [f"{self.repr1(k, level - 1)}: {self.repr1(x[k], level - 1)}" for k in islice(self._sorted(x), self.maxdict)]
+        if len(x) > self.maxdict: pieces.append(self.fillvalue)
+        return "{" + self._join(pieces, level) + "}"
+    def _cut(self, s, limit):
+        if len(s) <= limit: return s
+        i = max(0, (limit - len(self.fillvalue)) // 2)
+        j = max(0, limit - len(self.fillvalue) - i)
+        return s[:i] + self.fillvalue + s[len(s) - j:]
+    def repr_str(self, x, level):
+        s = _repr(x[:self.maxstring])
+        if len(s) <= self.maxstring and len(x) <= self.maxstring: return s
+        i = max(0, (self.maxstring - 3) // 2)
+        j = max(0, self.maxstring - 3 - i)
+        s = _repr(x[:i] + x[len(x) - j:])
+        return s[:i] + self.fillvalue + s[len(s) - j:]
+    def repr_int(self, x, level): return self._cut(_repr(x), self.maxlong)
+    def repr_instance(self, x, level):
+        try: s = _repr(x)
+        except Exception: return f"<{type(x).__name__} instance>"
+        return self._cut(s, self.maxother)
+aRepr = Repr()
+repr = aRepr.repr
+)VX", nullptr};
+const char* const M80[] = {R"VX(# Running modules as programs (vx -m name).
 import sys
 def _source(name):
     for d in sys.path:
@@ -10485,7 +10872,7 @@ def _main(name):
         raise SystemExit(f"vx: module {name!r} cannot be run as a program")
     raise SystemExit(m._cli(sys.argv[1:]))
 )VX", nullptr};
-const char* const M80[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
+const char* const M81[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
 from hmac import compare_digest
 from random import SystemRandom
 DEFAULT_ENTROPY = 32
@@ -10503,7 +10890,7 @@ def token_urlsafe(n=None):
     import base64
     return base64.urlsafe_b64encode(token_bytes(n)).rstrip(b"=").decode()
 )VX", nullptr};
-const char* const M81[] = {R"VX(# profile: standard
+const char* const M82[] = {R"VX(# profile: standard
 import _socket as _s
 error = OSError
 def _fd(x): return x if isinstance(x, int) else x.fileno()
@@ -10514,7 +10901,7 @@ def select(rlist, wlist, xlist, timeout=None):
     got = dict(_s.poll(list(want.items()), timeout))
     return [x for x in rlist if got.get(_fd(x), 0) & 1], [x for x in wlist if got.get(_fd(x), 0) & 2], []
 )VX", nullptr};
-const char* const M82[] = {R"VX(# profile: standard
+const char* const M83[] = {R"VX(# profile: standard
 import _socket as _s
 from collections import namedtuple
 EVENT_READ, EVENT_WRITE = 1, 2
@@ -10544,7 +10931,7 @@ class BaseSelector:
 class DefaultSelector(BaseSelector): pass
 SelectSelector = PollSelector = DefaultSelector
 )VX", nullptr};
-const char* const M83[] = {R"VX(import re as _re
+const char* const M84[] = {R"VX(import re as _re
 def quote(s):
     if not s: return "''"
     return s if s.isascii() and _re.fullmatch(r"[\w@%+=:,./-]+", s) else "'" + s.replace("'", "'\"'\"'") + "'"
@@ -10631,7 +11018,7 @@ def split(s, comments=False, posix=True):
     if not comments: l.commenters = ""
     return list(l)
 )VX", nullptr};
-const char* const M84[] = {R"VX(# profile: standard
+const char* const M85[] = {R"VX(# profile: standard
 import os
 class Error(OSError): pass
 class SameFileError(Error): pass
@@ -10743,7 +11130,7 @@ def unpack_archive(filename, extract_dir=None, format=None):
         import tarfile
         with tarfile.open(name) as t: t.extractall(extract_dir or os.curdir)
 )VX", nullptr};
-const char* const M85[] = {R"VX(# profile: standard
+const char* const M86[] = {R"VX(# profile: standard
 # Sockets like in Python, plus the short VX functions connect / listen / accept / send / recv / close.
 import _socket as _s, enum as _enum, io as _io, sys as _sys
 _win = _sys.platform == "win32"
@@ -10920,7 +11307,7 @@ def recv(fd, size=65536): return _s.recv(fd, size).decode("utf-8", "replace")
 def recv_bytes(fd, size=65536): return _s.recv(fd, size)
 def close(fd): _s.close(fd)
 )VX", nullptr};
-const char* const M86[] = {R"VX(# profile: standard
+const char* const M87[] = {R"VX(# profile: standard
 import socket, sys, threading, selectors
 class BaseServer:
     timeout = None
@@ -11037,10 +11424,10 @@ class DatagramRequestHandler(BaseRequestHandler):
         self.rfile, self.wfile = io.BytesIO(self.packet), io.BytesIO()
     def finish(self): self.socket.sendto(self.wfile.getvalue(), self.client_address)
 )VX", nullptr};
-const char* const M87[] = {R"VX(# profile: standard
+const char* const M88[] = {R"VX(# profile: standard
 from sqlite3 import *
 )VX", nullptr};
-const char* const M88[] = {R"VX(# profile: standard
+const char* const M89[] = {R"VX(# profile: standard
 import _sqlite3 as _s, _collections_abc as _abc
 class Warning(Exception): pass
 class Error(Exception): sqlite_errorcode = sqlite_errorname = None
@@ -11232,7 +11619,7 @@ class Connection:
     def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()
 def connect(database, timeout=5.0, *a, factory=Connection, **kw): return (factory or Connection)(database, timeout, *a, **kw)
 )VX", nullptr};
-const char* const M89[] = {R"VX(# profile: standard
+const char* const M90[] = {R"VX(# profile: standard
 # TLS for clients, by the OpenSSL of the system.
 import _socket as _s, socket as _so, enum as _enum
 class SSLError(OSError): pass
@@ -11281,7 +11668,7 @@ def _create_unverified_context(*a, **kw):
 _create_default_https_context = create_default_context
 def wrap_socket(sock, **kw): return create_default_context().wrap_socket(sock, **kw)
 )VX", nullptr};
-const char* const M90[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
+const char* const M91[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
 S_ISUID, S_ISGID, S_ISVTX = 0o4000, 0o2000, 0o1000
 S_IRWXU, S_IRUSR, S_IWUSR, S_IXUSR = 0o700, 0o400, 0o200, 0o100
 S_IRWXG, S_IRGRP, S_IWGRP, S_IXGRP = 0o70, 0o40, 0o20, 0o10
@@ -11308,77 +11695,397 @@ def filemode(m):
             out[pos] = ch if out[pos] == "x" else ch.upper()
     return kind + "".join(out)
 )VX", nullptr};
-const char* const M91[] = {R"VX(import math
+const char* const M92[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
+import math
+import random as _random
+from bisect import bisect_left, bisect_right
+from collections import Counter
+from decimal import Decimal
+from fractions import Fraction
+from itertools import groupby
+from operator import itemgetter
 
 class StatisticsError(ValueError): pass
 
-def _data(data):
+_RANK = {int: 0, bool: 0, Fraction: 1, float: 2, Decimal: 3}
+
+def _exact(x):
+    """The value as numerator and denominator; None for nan and infinity."""
+    if isinstance(x, int): return x, 1
+    try: return x.as_integer_ratio()
+    except AttributeError: raise TypeError(f"can't convert type '{type(x).__name__}' to numerator/denominator") from None
+    except (OverflowError, ValueError): return None
+
+def _kind(types):
+    kinds = {int if t is bool else t for t in types} or {int}
+    if Decimal in kinds and float in kinds or Decimal in kinds and Fraction in kinds:
+        a, b = sorted([t.__name__ for t in kinds if t is not int][:2])
+        raise TypeError(f"don't know how to coerce {a} and {b}")
+    return max(kinds, key=lambda t: _RANK.get(t, 4))
+
+def _sum(data):
+    """(type of the result, exact sum, number of items)"""
+    parts, types, n, special = {}, set(), 0, None
+    for x in data:
+        n += 1
+        types.add(type(x))
+        e = _exact(x)
+        if e is None: special = x if special is None else special + x
+        else: parts[e[1]] = parts.get(e[1], 0) + e[0]
+    if special is not None: return _kind(types), special, n
+    total = Fraction(0)
+    for d, p in parts.items(): total += Fraction(p, d)
+    return _kind(types), total, n
+
+def _to(x, T):
+    if type(x) is T: return x
+    if not isinstance(x, Fraction): return T(x)
+    if T is int and x.denominator != 1: T = float
+    if T is Decimal: return Decimal(x.numerator) / x.denominator
+    return T(x)
+
+def _squares(data, c=None):
+    """(type, exact sum of squared distances from the mean, mean, number of items)"""
+    if c is not None:
+        center = Fraction(*_exact(c)) if _exact(c) else c
+        T, s, n = _sum([d * d for d in [(Fraction(*_exact(x)) - center) for x in data]])
+        kinds = {type(x) for x in data}
+        return _kind(kinds | {type(c)}), s, c, n
+    types, n, sx, sxx, special = set(), 0, {}, {}, None
+    for x in data:
+        n += 1
+        types.add(type(x))
+        e = _exact(x)
+        if e is None: special = x if special is None else special + x
+        else:
+            sx[e[1]] = sx.get(e[1], 0) + e[0]
+            sxx[e[1]] = sxx.get(e[1], 0) + e[0] * e[0]
+    T = _kind(types)
+    if special is not None: return T, special - special, special, n
+    if not n: return T, Fraction(0), Fraction(0), 0
+    a = sum([Fraction(p, d) for d, p in sx.items()], Fraction(0))
+    b = sum([Fraction(p, d * d) for d, p in sxx.items()], Fraction(0))
+    return T, (n * b - a * a) / n, a / n, n
+
+def _root(x):
+    """Square root of a fraction, rounded once."""
+    if x == 0: return 0.0
+    n, m = x.numerator, x.denominator
+    q = (n.bit_length() - m.bit_length() - 109) // 2
+    if q >= 0: s = _odd_root(n, m << 2 * q) << q; return float(s)
+    return _odd_root(n << -2 * q, m) / (1 << -q)
+def _odd_root(n, m):
+    a = math.isqrt(n // m)
+    return a | (a * a * m != n)
+def _root_as(x, T):
+    if T is Decimal:
+        return (Decimal(x.numerator) / x.denominator).sqrt() if isinstance(x, Fraction) else x.sqrt()
+    return _root(x) if isinstance(x, Fraction) else math.sqrt(x)
+
+def _list(data):
     d = list(data)
     if not d: raise StatisticsError("no data points")
     return d
 
+# ---- averages
 def mean(data):
-    d = _data(data)
-    s = sum(d)
-    if all([isinstance(x, int) for x in d]) and s % len(d) == 0:
-        return s // len(d)          # exact integer mean stays an int (like Python)
-    return s / len(d)
-
-def fmean(data):
-    return float(mean(data))
-
+    T, total, n = _sum(data)
+    if n < 1: raise StatisticsError("mean requires at least one data point")
+    return _to(total / n, T)
+def fmean(data, weights=None):
+    data = list(data)
+    if weights is None:
+        if not data: raise StatisticsError("fmean requires at least one data point")
+        return math.fsum(data) / len(data)
+    weights = list(weights)
+    if len(weights) != len(data): raise StatisticsError("data and weights must be the same length")
+    total = math.fsum(weights)
+    if not total: raise StatisticsError("sum of weights must be non-zero")
+    return math.sumprod([float(x) for x in data], [float(w) for w in weights]) / total
+def geometric_mean(data):
+    logs = []
+    zero = False
+    for x in data:
+        if x > 0.0 or math.isnan(x): logs.append(math.log(x))
+        elif x == 0.0: zero = True
+        else: raise StatisticsError(f"No negative inputs allowed {x!r}")
+    if not logs and not zero: raise StatisticsError("Must have a non-empty dataset")
+    return 0.0 if zero else math.exp(math.fsum(logs) / len(logs))
+def harmonic_mean(data, weights=None):
+    data = list(data)
+    if not data: raise StatisticsError("harmonic_mean requires at least one data point")
+    if len(data) == 1 and weights is None:
+        if not isinstance(data[0], (int, float, Fraction, Decimal)): raise TypeError("unsupported type")
+        if data[0] < 0: raise StatisticsError("harmonic mean does not support negative values")
+        return data[0]
+    if weights is None: weights, total = [1] * len(data), len(data)
+    else:
+        weights = list(weights)
+        if len(weights) != len(data): raise StatisticsError("Number of weights does not match data size")
+        total = _sum(weights)[1]
+    if any([x < 0 for x in data]): raise StatisticsError("harmonic mean does not support negative values")
+    if not all(data): return 0
+    T, s, n = _sum([w / x if w else 0 for w, x in zip(weights, data)])
+    if total <= 0: raise StatisticsError("Weighted sum must be positive")
+    return _to(total / s, T)
 def median(data):
-    d = sorted(_data(data))
+    d = sorted(_median_data(data))
     n = len(d)
-    if n % 2 == 1: return d[n // 2]
-    return (d[n // 2 - 1] + d[n // 2]) / 2
-
-def median_low(data):
-    d = sorted(_data(data))
-    return d[(len(d) - 1) // 2]
-
-def median_high(data):
-    d = sorted(_data(data))
-    return d[len(d) // 2]
-
-def mode(data):
-    d = _data(data)
-    counts = {}
-    best = None
-    for x in d:
-        counts[x] = counts.get(x, 0) + 1
-        if best is None or counts[x] > counts[best]: best = x
-    return best
-
-def multimode(data):
+    return d[n // 2] if n % 2 else (d[n // 2 - 1] + d[n // 2]) / 2
+def _median_data(data):
     d = list(data)
-    counts = {}
-    for x in d: counts[x] = counts.get(x, 0) + 1
+    if not d: raise StatisticsError("no median for empty data")
+    return d
+def median_low(data):
+    d = sorted(_median_data(data))
+    return d[(len(d) - 1) // 2]
+def median_high(data):
+    d = sorted(_median_data(data))
+    return d[len(d) // 2]
+def median_grouped(data, interval=1.0):
+    d = sorted(_median_data(data))
+    n = len(d)
+    x = d[n // 2]
+    i, j = bisect_left(d, x), bisect_right(d, x)
+    try: interval, x = float(interval), float(x)
+    except ValueError: raise TypeError("Value cannot be converted to a float") from None
+    return x - interval / 2.0 + interval * (n / 2 - i) / (j - i)
+def mode(data):
+    top = Counter(iter(data)).most_common(1)
+    if not top: raise StatisticsError("no mode for empty data")
+    return top[0][0]
+def multimode(data):
+    counts = Counter(iter(data))
     if not counts: return []
     top = max(counts.values())
-    return [k for k, v in counts.items() if v == top]
+    return [x for x, n in counts.items() if n == top]
 
-def _ss(d, c):
-    return sum([(x - c) ** 2 for x in d])
-
+# ---- spread
 def pvariance(data, mu=None):
-    d = _data(data)
-    c = mean(d) if mu is None else mu
-    return _ss(d, c) / len(d)
-
+    data = list(data)
+    T, s, c, n = _squares(data, mu)
+    if n < 1: raise StatisticsError("pvariance requires at least one data point")
+    return _to(s / n, T)
 def variance(data, xbar=None):
-    d = list(data)
-    if len(d) < 2: raise StatisticsError("variance requires at least two data points")
-    c = mean(d) if xbar is None else xbar
-    return _ss(d, c) / (len(d) - 1)
-
+    data = list(data)
+    T, s, c, n = _squares(data, xbar)
+    if n < 2: raise StatisticsError("variance requires at least two data points")
+    return _to(s / (n - 1), T)
 def pstdev(data, mu=None):
-    return math.sqrt(pvariance(data, mu))
-
+    data = list(data)
+    T, s, c, n = _squares(data, mu)
+    if n < 1: raise StatisticsError("pstdev requires at least one data point")
+    return _root_as(s / n, T)
 def stdev(data, xbar=None):
-    return math.sqrt(variance(data, xbar))
+    data = list(data)
+    T, s, c, n = _squares(data, xbar)
+    if n < 2: raise StatisticsError("stdev requires at least two data points")
+    return _root_as(s / (n - 1), T)
+def quantiles(data, *, n=4, method="exclusive"):
+    if n < 1: raise StatisticsError("n must be at least 1")
+    d = sorted(data)
+    size = len(d)
+    if size < 2:
+        if size == 1: return d * (n - 1)
+        raise StatisticsError("must have at least one data point")
+    out = []
+    if method == "inclusive":
+        for i in range(1, n):
+            j, r = divmod(i * (size - 1), n)
+            out.append((d[j] * (n - r) + d[j + 1] * r) / n)
+    elif method == "exclusive":
+        for i in range(1, n):
+            j = i * (size + 1) // n
+            j = 1 if j < 1 else size - 1 if j > size - 1 else j
+            r = i * (size + 1) - j * n
+            out.append((d[j - 1] * (n - r) + d[j] * r) / n)
+    else: raise ValueError(f"Unknown method: {method!r}")
+    return out
+
+# ---- two series
+def _pair(x, y, what):
+    if len(x) != len(y): raise StatisticsError(f"{what} requires that both inputs have same number of data points")
+    if len(x) < 2: raise StatisticsError(f"{what} requires at least two data points")
+def covariance(x, y, /):
+    _pair(x, y, "covariance")
+    mx, my = math.fsum(x) / len(x), math.fsum(y) / len(y)
+    return math.sumprod([a - mx for a in x], [b - my for b in y]) / (len(x) - 1)
+def correlation(x, y, /, *, method="linear"):
+    _pair(x, y, "correlation")
+    if method not in ("linear", "ranked"): raise ValueError(f"Unknown method: {method!r}")
+    if method == "ranked":
+        start = (len(x) - 1) / -2
+        x, y = _rank(x, start=start), _rank(y, start=start)
+    else:
+        mx, my = math.fsum(x) / len(x), math.fsum(y) / len(y)
+        x, y = [a - mx for a in x], [b - my for b in y]
+    sxy, sxx, syy = math.sumprod(x, y), math.sumprod(x, x), math.sumprod(y, y)
+    try: return sxy / _root(Fraction(sxx) * Fraction(syy)) if sxx != 0 != syy else 1 / 0
+    except ZeroDivisionError: raise StatisticsError("at least one of the inputs is constant") from None
+def _rank(data, *, start=1):
+    order = sorted(zip(data, range(len(data))))
+    i = start - 1
+    out = [0] * len(data)
+    for _, g in groupby(order, key=itemgetter(0)):
+        group = list(g)
+        for _, at in group: out[at] = i + (len(group) + 1) / 2
+        i += len(group)
+    return out
+class LinearRegression(tuple):
+    _fields = ("slope", "intercept")
+    def __new__(cls, slope, intercept): return tuple.__new__(cls, (slope, intercept))
+    slope = property(lambda s: s[0])
+    intercept = property(lambda s: s[1])
+    def __repr__(self): return f"LinearRegression(slope={self[0]!r}, intercept={self[1]!r})"
+def linear_regression(x, y, /, *, proportional=False):
+    _pair(x, y, "linear regression")
+    if not proportional:
+        mx, my = math.fsum(x) / len(x), math.fsum(y) / len(y)
+        x, y = [a - mx for a in x], [b - my for b in y]
+    sxy = math.sumprod(x, y) + 0.0
+    sxx = math.sumprod(x, x)
+    if not sxx: raise StatisticsError("x is constant")
+    slope = sxy / sxx
+    return LinearRegression(slope=slope, intercept=0.0 if proportional else my - slope * mx)
+
+# ---- kernel density
+_SQ5 = math.sqrt(5)
+def _kernels():
+    pi, cosh, exp, tau = math.pi, math.cosh, math.exp, math.tau
+    k = {
+        "normal": (lambda t: exp(-t * t / 2) / math.sqrt(tau), lambda t: 0.5 * math.erfc(-t / math.sqrt(2)), lambda p: NormalDist().inv_cdf(p), None),
+        "logistic": (lambda t: 0.5 / (1.0 + cosh(t)), lambda t: 1.0 - 1.0 / (exp(t) + 1.0), lambda p: math.log(p / (1 - p)), None),
+        "sigmoid": (lambda t: 1 / pi / cosh(t), lambda t: 2 / pi * math.atan(exp(t)), lambda p: math.log(math.tan(p * pi / 2)), None),
+        "rectangular": (lambda t: 0.5, lambda t: 0.5 * t + 0.5, lambda p: 2 * p - 1, 1.0),
+        "triangular": (lambda t: 1.0 - abs(t), lambda t: t * t * (0.5 if t < 0 else -0.5) + t + 0.5, lambda p: math.sqrt(2 * p) - 1 if p < 0.5 else 1 - math.sqrt(2 - 2 * p), 1.0),
+        "parabolic": (lambda t: 0.75 * (1 - t * t), lambda t: -0.25 * t ** 3 + 0.75 * t + 0.5, lambda p: 2.0 * math.cos((math.acos(2.0 * p - 1.0) + pi) / 3.0), 1.0),
+        "quartic": (lambda t: 0.9375 * (1 - t * t) ** 2, lambda t: math.sumprod((3 / 16, -5 / 8, 15 / 16, 0.5), (t ** 5, t ** 3, t, 1.0)), None, 1.0),
+        "triweight": (lambda t: 1.09375 * (1 - t * t) ** 3, lambda t: math.sumprod((-5 / 32, 21 / 32, -35 / 32, 35 / 32, 0.5), (t ** 7, t ** 5, t ** 3, t, 1.0)), None, 1.0),
+)VX", R"VX(        "cosine": (lambda t: pi / 4 * math.cos(pi / 2 * t), lambda t: 0.5 * math.sin(pi / 2 * t) + 0.5, lambda p: 2 * math.asin(2 * p - 1) / pi, 1.0)}
+    k["gauss"], k["uniform"], k["epanechnikov"], k["biweight"] = k["normal"], k["rectangular"], k["parabolic"], k["quartic"]
+    return k
+def _kernel(data, h, kernel):
+    if not len(data): raise StatisticsError("Empty data sequence")
+    if not isinstance(data[0], (int, float)): raise TypeError("Data sequence must contain ints or floats")
+    if h <= 0.0: raise StatisticsError(f"Bandwidth h must be positive, not {h=!r}")
+    k = _kernels()
+    if kernel not in k: raise StatisticsError(f"Unknown kernel name: {kernel!r}")
+    return k[kernel]
+def kde(data, h, kernel="normal", *, cumulative=False):
+    pdf, cdf, inv, support = _kernel(data, h, kernel)
+    f = cdf if cumulative else pdf
+    n = len(data)
+    if support is None:
+        g = lambda x: math.fsum([f((x - d) / h) for d in data]) / (n if cumulative else n * h)
+    else:
+        d = sorted(data)
+        w = h * support
+        def g(x):
+            i, j = bisect_left(d, x - w), bisect_right(d, x + w)
+            s = math.fsum([f((x - q) / h) for q in d[i:j]])
+            return (s + i) / n if cumulative else s / (n * h)
+    g.__doc__ = f"{'CDF' if cumulative else 'PDF'} estimate with {h=!r} and {kernel=!r}"
+    return g
+def kde_random(data, h, kernel="normal", *, seed=None):
+    pdf, cdf, inv, support = _kernel(data, h, kernel)
+    if inv is None:
+        def inv(p):
+            lo, hi = -1.0, 1.0
+            for _ in range(60):
+                mid = (lo + hi) / 2
+                if cdf(mid) < p: lo = mid
+                else: hi = mid
+            return (lo + hi) / 2
+    r = _random.Random(seed)
+    return lambda: r.choice(data) + h * inv(r.random())
+
+# ---- the normal distribution
+class NormalDist:
+    __slots__ = {"_mu": "Arithmetic mean of a normal distribution", "_sigma": "Standard deviation of a normal distribution"}
+    def __init__(self, mu=0.0, sigma=1.0):
+        if sigma < 0.0: raise StatisticsError("sigma must be non-negative")
+        self._mu, self._sigma = float(mu), float(sigma)
+    @classmethod
+    def from_samples(cls, data):
+        data = list(data)
+        T, s, c, n = _squares(data)
+        if n < 2: raise StatisticsError("stdev requires at least two data points")
+        return cls(float(c), _root(s / (n - 1)) if isinstance(s, Fraction) else s)
+    def samples(self, n, *, seed=None):
+        rnd = _random.random if seed is None else _random.Random(seed).random
+        return [self.inv_cdf(rnd()) for _ in range(n)] if _NEW_SAMPLES else [_random.gauss(self._mu, self._sigma) for _ in range(n)]
+    def pdf(self, x):
+        v = self._sigma * self._sigma
+        if not v: raise StatisticsError("pdf() not defined when sigma is zero")
+        d = x - self._mu
+        return math.exp(d * d / (-2.0 * v)) / math.sqrt(math.tau * v)
+    def cdf(self, x):
+        if not self._sigma: raise StatisticsError("cdf() not defined when sigma is zero")
+        return 0.5 * math.erfc((self._mu - x) / (self._sigma * math.sqrt(2.0)))
+    def inv_cdf(self, p):
+        if p <= 0.0 or p >= 1.0: raise StatisticsError("p must be in the range 0.0 < p < 1.0")
+        return _inverse_normal(p, self._mu, self._sigma)
+    def quantiles(self, n=4): return [self.inv_cdf(i / n) for i in range(1, n)]
+    def overlap(self, other):
+        if not isinstance(other, NormalDist): raise TypeError("Expected another NormalDist instance")
+        X, Y = (self, other) if (self._sigma, self._mu) <= (other._sigma, other._mu) else (other, self)
+        vx, vy = X.variance, Y.variance
+        if not vx or not vy: raise StatisticsError("overlap() not defined when sigma is zero")
+        dv, dm = vy - vx, abs(Y._mu - X._mu)
+        if not dv: return math.erfc(dm / (2.0 * X._sigma * math.sqrt(2.0)))
+        a = X._mu * vy - Y._mu * vx
+        b = X._sigma * Y._sigma * math.sqrt(dm * dm + dv * math.log(vy / vx))
+        p, q = (a + b) / dv, (a - b) / dv
+        return 1.0 - (abs(Y.cdf(p) - X.cdf(p)) + abs(Y.cdf(q) - X.cdf(q)))
+    def zscore(self, x):
+        if not self._sigma: raise StatisticsError("zscore() not defined when sigma is zero")
+        return (x - self._mu) / self._sigma
+    mean = property(lambda self: self._mu)
+    median = property(lambda self: self._mu)
+    mode = property(lambda self: self._mu)
+    stdev = property(lambda self: self._sigma)
+    variance = property(lambda self: self._sigma * self._sigma)
+    def __add__(a, b):
+        if isinstance(b, NormalDist): return NormalDist(a._mu + b._mu, math.hypot(a._sigma, b._sigma))
+        return NormalDist(a._mu + b, a._sigma)
+    def __sub__(a, b):
+        if isinstance(b, NormalDist): return NormalDist(a._mu - b._mu, math.hypot(a._sigma, b._sigma))
+        return NormalDist(a._mu - b, a._sigma)
+    def __mul__(a, b): return NormalDist(a._mu * b, a._sigma * abs(b))
+    def __truediv__(a, b): return NormalDist(a._mu / b, a._sigma / abs(b))
+    def __pos__(a): return NormalDist(a._mu, a._sigma)
+    def __neg__(a): return NormalDist(-a._mu, a._sigma)
+    __radd__, __rmul__ = __add__, __mul__
+    def __rsub__(a, b): return -(a - b)
+    def __eq__(a, b): return a._mu == b._mu and a._sigma == b._sigma if isinstance(b, NormalDist) else NotImplemented
+    def __hash__(self): return hash((self._mu, self._sigma))
+    def __repr__(self): return f"{type(self).__name__}(mu={self._mu!r}, sigma={self._sigma!r})"
+    def __getstate__(self): return self._mu, self._sigma
+    def __setstate__(self, state): self._mu, self._sigma = state
+_NEW_SAMPLES = True
+
+# Rational approximations of the inverse (Wichura 1988, algorithm AS241, PPND16)
+_A = (2.50908_09287_30122_6727e+3, 3.34305_75583_58812_8105e+4, 6.72657_70927_00870_0853e+4, 4.59219_53931_54987_1457e+4, 1.37316_93765_50946_1125e+4, 1.97159_09503_06551_4427e+3, 1.33141_66789_17843_7745e+2, 3.38713_28727_96366_6080e+0)
+_B = (5.22649_52788_52854_5610e+3, 2.87290_85735_72194_2674e+4, 3.93078_95800_09271_0610e+4, 2.12137_94301_58659_5867e+4, 5.39419_60214_24751_1077e+3, 6.87187_00749_20579_0830e+2, 4.23133_30701_60091_1252e+1, 1.0)
+_C = (7.74545_01427_83414_07640e-4, 2.27238_44989_26918_45833e-2, 2.41780_72517_74506_11770e-1, 1.27045_82524_52368_38258e+0, 3.64784_83247_63204_60504e+0, 5.76949_72214_60691_40550e+0, 4.63033_78461_56545_29590e+0, 1.42343_71107_49683_57734e+0)
+_D = (1.05075_00716_44416_84324e-9, 5.47593_80849_95344_94600e-4, 1.51986_66563_61645_71966e-2, 1.48103_97642_74800_74590e-1, 6.89767_33498_51000_04550e-1, 1.67638_48301_83803_84940e+0, 2.05319_16266_37758_82187e+0, 1.0)
+_E = (2.01033_43992_92288_13265e-7, 2.71155_55687_43487_57815e-5, 1.24266_09473_88078_43860e-3, 2.65321_89526_57612_30930e-2, 2.96560_57182_85048_91230e-1, 1.78482_65399_17291_33580e+0, 5.46378_49111_64114_36990e+0, 6.65790_46435_01103_77720e+0)
+_F = (2.04426_31033_89939_78564e-15, 1.42151_17583_16445_88870e-7, 1.84631_83175_10054_68180e-5, 7.86869_13114_56132_59100e-4, 1.48753_61290_85061_48525e-2, 1.36929_88092_27358_05310e-1, 5.99832_20655_58879_37690e-1, 1.0)
+def _poly(c, x):
+    r = 0.0
+    for k in c: r = r * x + k
+    return r
+def _inverse_normal(p, mu, sigma):
+    q = p - 0.5
+    if math.fabs(q) <= 0.425:
+        r = 0.180625 - q * q
+        return mu + _poly(_A, r) * q / _poly(_B, r) * sigma
+    r = math.sqrt(-math.log(p if q <= 0.0 else 1.0 - p))
+    if r <= 5.0: x = _poly(_C, r - 1.6) / _poly(_D, r - 1.6)
+    else: x = _poly(_E, r - 5.0) / _poly(_F, r - 5.0)
+    return mu + (-x if q < 0.0 else x) * sigma
 )VX", nullptr};
-const char* const M92[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
+const char* const M93[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
 ascii_lowercase = "abcdefghijklmnopqrstuvwxyz"
 ascii_uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ascii_letters = ascii_lowercase + ascii_uppercase
@@ -11393,45 +12100,157 @@ def capwords(s, sep=None):
 
 class Template:
     delimiter = "$"
-    def __init__(self, template): self.template = template
+    idpattern = "(?a:[_a-z][_a-z0-9]*)"
+    braceidpattern = None
+    flags = None
+    def __init_subclass__(cls):
+        super().__init_subclass__()
+        cls._compile()
+    @classmethod
+    def _compile(cls):
+        import re
+        p = cls.__dict__.get("pattern")
+        if not p:
+            d = re.escape(cls.delimiter)
+            p = rf"{d}(?:(?P<escaped>{d})|(?P<named>{cls.idpattern})|{{(?P<braced>{cls.braceidpattern or cls.idpattern})}}|(?P<invalid>))"
+        cls.pattern = p if isinstance(p, re.Pattern) else re.compile(p, (re.IGNORECASE if cls.flags is None else cls.flags) | re.VERBOSE)
+    def __init__(self, template):
+        self.template = template
+        if isinstance(self.pattern, str): type(self)._compile()
+    pattern = ""
+    def _invalid(self, m):
+        i = m.start("invalid")
+        lines = self.template[:i].splitlines(keepends=True)
+        col, line = (1, 1) if not lines else (i - len("".join(lines[:-1])), len(lines))
+        raise ValueError(f"Invalid placeholder in string: line {line}, col {col}")
     def _run(self, values, safe):
-        s = self.template
+        def replace(m):
+            name = m.group("named") or m.group("braced")
+            if name is not None:
+                if safe:
+                    try: return str(values[name])
+                    except KeyError: return m.group()
+                return str(values[name])
+            if m.group("escaped") is not None: return self.delimiter
+            if m.group("invalid") is not None:
+                if safe: return m.group()
+                self._invalid(m)
+            raise ValueError("Unrecognized named group in pattern", self.pattern)
+        return self.pattern.sub(replace, self.template)
+    def _values(self, mapping, kw):
+        if mapping is None: return kw
+        if not kw: return mapping
+        from collections import ChainMap
+        return ChainMap(kw, mapping)
+    def substitute(self, mapping=None, /, **kw): return self._run(self._values(mapping, kw), False)
+    def safe_substitute(self, mapping=None, /, **kw): return self._run(self._values(mapping, kw), True)
+    def is_valid(self): return all([m.group("invalid") is None for m in self.pattern.finditer(self.template)])
+    def get_identifiers(self):
         out = []
-        i = 0
+        for m in self.pattern.finditer(self.template):
+            n = m.group("named") or m.group("braced")
+            if n is not None and n not in out: out.append(n)
+        return out
+
+class Formatter:
+    """str.format() in steps that a subclass can replace."""
+    def format(self, format_string, /, *args, **kwargs): return self.vformat(format_string, args, kwargs)
+    def vformat(self, format_string, args, kwargs):
+        used = set()
+        result, _ = self._vformat(format_string, args, kwargs, used, 2)
+        self.check_unused_args(used, args, kwargs)
+        return result
+    def _vformat(self, text, args, kwargs, used, depth, auto=0):
+        if depth < 0: raise ValueError("Max string recursion exceeded")
+        out = []
+        for literal, field, spec, conversion in self.parse(text):
+            if literal: out.append(literal)
+            if field is None: continue
+            first, _ = _split_field(field)
+            if first == "":
+                if auto is False: raise ValueError("cannot switch from manual field specification to automatic field numbering")
+                field = str(auto) + field
+                auto += 1
+            elif isinstance(first, int):
+                if auto: raise ValueError("cannot switch from automatic field numbering to manual field specification")
+                auto = False
+            obj, key = self.get_field(field, args, kwargs)
+            used.add(key)
+            obj = self.convert_field(obj, conversion)
+            spec, auto = self._vformat(spec, args, kwargs, used, depth - 1, auto)
+            out.append(self.format_field(obj, spec))
+        return "".join(out), auto
+    def get_value(self, key, args, kwargs): return args[key] if isinstance(key, int) else kwargs[key]
+    def check_unused_args(self, used_args, args, kwargs): pass
+    def format_field(self, value, format_spec): return format(value, format_spec)
+    def convert_field(self, value, conversion):
+        if conversion is None: return value
+        if conversion == "s": return str(value)
+        if conversion == "r": return repr(value)
+        if conversion == "a": return ascii(value)
+        raise ValueError(f"Unknown conversion specifier {conversion!s}")
+    def get_field(self, field_name, args, kwargs):
+        first, rest = _split_field(field_name)
+        obj = self.get_value(first, args, kwargs)
+        for is_attr, i in rest: obj = getattr(obj, i) if is_attr else obj[i]
+        return obj, first
+    def parse(self, format_string):
+        """(text before the field, field name, format spec, conversion) for every field"""
+        s, i, lit = format_string, 0, []
         while i < len(s):
-            j = s.find("$", i)
-            if j < 0:
-                out.append(s[i:])
-                break
-            out.append(s[i:j])
-            if s[j + 1:j + 2] == "$":
-                out.append("$")
-                i = j + 2
+            c = s[i]
+            if c in "{}" and s[i + 1:i + 2] == c:
+                yield "".join(lit) + c, None, None, None
+                lit, i = [], i + 2
                 continue
-            brace = s[j + 1:j + 2] == "{"
-            k = st = j + (2 if brace else 1)
-            while k < len(s) and s[k].isascii() and (s[k].isalnum() or s[k] == "_"):
-                k += 1
-            name = s[st:k]
-            if not name.isidentifier() or brace and s[k:k + 1] != "}":
-                if not safe:
-                    raise ValueError(f"Invalid placeholder in string: line {s.count(chr(10), 0, j) + 1}, col {j - s.rfind(chr(10), 0, j)}")
-                out.append("$")
-                i = j + 1
+            if c == "}": raise ValueError("Single '}' encountered in format string")
+            if c != "{":
+                lit.append(c)
+                i += 1
                 continue
-            end = k + 1 if brace else k
-            if name in values:
-                out.append(str(values[name]))
-            elif safe:
-                out.append(s[j:end])
-            else:
-                raise KeyError(name)
-            i = end
-        return "".join(out)
-    def substitute(self, mapping=None, /, **kw): return self._run({**(mapping or {}), **kw}, False)
-    def safe_substitute(self, mapping=None, /, **kw): return self._run({**(mapping or {}), **kw}, True)
+            depth, j, brackets = 1, i + 1, False
+            colon = None
+            while j < len(s) and depth:
+                ch = s[j]
+                if ch == "[" and colon is None: brackets = True
+                elif ch == "]" and colon is None: brackets = False
+                elif not brackets:
+                    if ch == "{": depth += 1
+                    elif ch == "}": depth -= 1
+                    elif ch == ":" and depth == 1 and colon is None: colon = j
+                j += 1
+            if depth: raise ValueError("Single '{' encountered in format string" if j == i + 1 else "expected '}' before end of string")
+            name, spec = s[i + 1:colon if colon is not None else j - 1], s[colon + 1:j - 1] if colon is not None else ""
+            conversion = None
+            k = name.rfind("!")
+            if k >= 0 and "]" not in name[k:]:
+                name, conversion = name[:k], name[k + 1:]
+                if len(conversion) != 1: raise ValueError("end of string while looking for conversion specifier" if not conversion else "expected ':' after conversion specifier")
+            yield "".join(lit), name, spec, conversion
+            lit, i = [], j
+        if lit: yield "".join(lit), None, None, None
+
+def _split_field(name):
+    end = min([i for i in (name.find("."), name.find("[")) if i >= 0] or [len(name)])
+    first, rest, i = name[:end], [], end
+    while i < len(name):
+        if name[i] == ".":
+            j = i + 1
+            while j < len(name) and name[j] not in ".[": j += 1
+            if j == i + 1: raise ValueError("Empty attribute in format string")
+            rest.append((True, name[i + 1:j]))
+            i = j
+        elif name[i] == "[":
+            j = name.find("]", i)
+            if j < 0: raise ValueError("Missing ']' in format string")
+            key = name[i + 1:j]
+            if not key: raise ValueError("Empty attribute in format string")
+            rest.append((False, int(key) if key.isdecimal() else key))
+            i = j + 1
+        else: raise ValueError("Only '.' or '[' may follow ']' in format field specifier")
+    return int(first) if first.isdecimal() else first, rest
 )VX", nullptr};
-const char* const M93[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
+const char* const M94[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
 class error(Exception): pass
 def calcsize(fmt): return __struct_size(fmt)
 def pack(fmt, *values): return __struct_pack(fmt, values)
@@ -11457,7 +12276,7 @@ class Struct:
     def iter_unpack(self, buffer): return iter_unpack(self.format, buffer)
     def __repr__(self): return f"_struct.Struct({self.format!r})"
 )VX", nullptr};
-const char* const M94[] = {R"VX(# profile: standard
+const char* const M95[] = {R"VX(# profile: standard
 # Running other programs. The module can be imported in the standard profile, but starting a program needs the trusted one.
 import _process, os, sys, io, time as _time
 PIPE, STDOUT, DEVNULL = -1, -2, -3
@@ -11610,7 +12429,7 @@ def getstatusoutput(cmd, *, encoding=None, errors=None):
     return r.returncode, r.stdout.removesuffix("\n")
 def getoutput(cmd, **kw): return getstatusoutput(cmd)[1]
 )VX", nullptr};
-const char* const M95[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
+const char* const M96[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
 maxsize = 9223372036854775807
 maxunicode = 0x10FFFF
 byteorder = "little"
@@ -11734,7 +12553,7 @@ def _getframe(depth=0):
     return out
 def _getframemodulename(depth=0): return __stack()[1 + depth][3]
 )VX", nullptr};
-const char* const M96[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
+const char* const M97[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
 import io, struct, time as _time
 class TarError(Exception): pass
 class ReadError(TarError): pass
@@ -12001,7 +12820,7 @@ def is_tarfile(name):
         with TarFile.open(name if not hasattr(name, "read") else None, "r", name if hasattr(name, "read") else None): return True
     except (TarError, OSError): return False
 )VX", nullptr};
-const char* const M97[] = {R"VX(# profile: standard
+const char* const M98[] = {R"VX(# profile: standard
 import os, shutil as _sh
 tempdir = None
 template = "tmp"
@@ -12069,7 +12888,10 @@ class TemporaryDirectory:
         if os.path.exists(self.name): _sh.rmtree(self.name, ignore_errors=self._ignore)
     def __repr__(self): return f"<TemporaryDirectory {self.name!r}>"
 )VX", nullptr};
-const char* const M98[] = {R"VX(def dedent(text):
+const char* const M99[] = {R"VX(import re
+__all__ = ["TextWrapper", "wrap", "fill", "dedent", "indent", "shorten"]
+
+def dedent(text):
     lines = [l if l.strip() else "" for l in text.split("\n")]
     margin = None
     for l in lines:
@@ -12085,42 +12907,85 @@ const char* const M98[] = {R"VX(def dedent(text):
 def indent(text, prefix, predicate=None):
     return "".join([prefix + l if (predicate(l) if predicate else l.strip()) else l for l in text.splitlines(True)])
 
-def wrap(text, width=70, *, initial_indent="", subsequent_indent="", break_long_words=True, max_lines=None, placeholder=" [...]"):
-    if width <= 0:
-        raise ValueError(f"invalid width {width!r} (must be > 0)")
-    words = text.expandtabs().split()
-    lines = []
-    cur = ""
-    i = 0
-    while i < len(words) or cur:
-        ind = subsequent_indent if lines else initial_indent
-        room = width - len(ind)
-        while i < len(words) and len(cur) + (1 if cur else 0) + len(words[i]) <= room:
-            cur += (" " if cur else "") + words[i]
-            i += 1
-        if i < len(words) and len(words[i]) > room and break_long_words:
-            left = max(1, room - len(cur) - (1 if cur else 0)) if not cur else room - len(cur) - 1
-            if left > 0:
-                cur += (" " if cur else "") + words[i][:left]
-                words[i] = words[i][left:]
-        elif i < len(words) and not cur:
-            cur = words[i]
-            i += 1
-        if max_lines is not None and len(lines) + 1 == max_lines and i < len(words):
-            parts = cur.split(" ")
-            while parts and len(" ".join(parts) + placeholder) > room:
-                parts.pop()
-            lines.append(ind + (" ".join(parts) + placeholder if parts else placeholder.lstrip()))
-            return lines
-        lines.append(ind + cur)
-        cur = ""
-    return lines
+_SPACE = "\t\n\x0b\x0c\r "
+_WORD = r"""[\w!"'&.,?]"""
+# pieces a line may be broken between: spaces, em dashes, words up to a hyphen
+_PIECES = re.compile(rf"""([{_SPACE}]+|(?<={_WORD})-{{2,}}(?=\w)|[^{_SPACE}]+?(?:-(?:(?<=[^\d\W]{{2}}-)|(?<=[^\d\W]-[^\d\W]-))(?=[^\d\W]-?[^\d\W])|(?=[{_SPACE}]|\Z)|(?<={_WORD})(?=-{{2,}}\w)))""")
+_SIMPLE = re.compile(rf"([{_SPACE}]+)")
+_END = re.compile(r"[a-z][\.\!\?][\"\']?\Z")
 
-def fill(text, width=70, **kw): return "\n".join(wrap(text, width, **kw))
-def shorten(text, width, **kw):
-    return fill(" ".join(text.split()), width, max_lines=1, **kw)
+class TextWrapper:
+    unicode_whitespace_trans = {ord(c): " " for c in _SPACE}
+    wordsep_re, wordsep_simple_re, sentence_end_re = _PIECES, _SIMPLE, _END
+    def __init__(self, width=70, initial_indent="", subsequent_indent="", expand_tabs=True, replace_whitespace=True, fix_sentence_endings=False, break_long_words=True, drop_whitespace=True, break_on_hyphens=True, tabsize=8, *, max_lines=None, placeholder=" [...]"):
+        self.width, self.initial_indent, self.subsequent_indent, self.expand_tabs, self.replace_whitespace = width, initial_indent, subsequent_indent, expand_tabs, replace_whitespace
+        self.fix_sentence_endings, self.break_long_words, self.drop_whitespace, self.break_on_hyphens, self.tabsize = fix_sentence_endings, break_long_words, drop_whitespace, break_on_hyphens, tabsize
+        self.max_lines, self.placeholder = max_lines, placeholder
+    def _munge_whitespace(self, text):
+        if self.expand_tabs: text = text.expandtabs(self.tabsize)
+        return text.translate(self.unicode_whitespace_trans) if self.replace_whitespace else text
+    def _split(self, text): return [c for c in (self.wordsep_re if self.break_on_hyphens else self.wordsep_simple_re).split(text) if c]
+    def _fix_sentence_endings(self, chunks):
+        i = 0
+        while i < len(chunks) - 1:
+            if chunks[i + 1] == " " and self.sentence_end_re.search(chunks[i]):
+                chunks[i + 1] = "  "
+                i += 2
+            else: i += 1
+    def _long_word(self, chunks, line, size, width):
+        room = 1 if width < 1 else width - size
+        if self.break_long_words and room > 0:
+            end, word = room, chunks[-1]
+            if self.break_on_hyphens and len(word) > room:
+                h = word.rfind("-", 0, room)
+                if h > 0 and any([c != "-" for c in word[:h]]): end = h + 1
+            line.append(word[:end])
+            chunks[-1] = word[end:]
+        elif not line: line.append(chunks.pop())
+    def _wrap_chunks(self, chunks):
+        if self.width <= 0: raise ValueError(f"invalid width {self.width!r} (must be > 0)")
+        lines = []
+        if self.max_lines is not None:
+            if len(self.subsequent_indent if self.max_lines > 1 else self.initial_indent) + len(self.placeholder.lstrip()) > self.width: raise ValueError("placeholder too large for max width")
+        chunks.reverse()
+        while chunks:
+            line, size = [], 0
+            indent = self.subsequent_indent if lines else self.initial_indent
+            width = self.width - len(indent)
+            if self.drop_whitespace and chunks[-1].strip() == "" and lines: chunks.pop()
+            while chunks and size + len(chunks[-1]) <= width:
+                size += len(chunks[-1])
+                line.append(chunks.pop())
+            if chunks and len(chunks[-1]) > width:
+                self._long_word(chunks, line, size, width)
+                size = sum([len(c) for c in line])
+            if self.drop_whitespace and line and line[-1].strip() == "": size -= len(line.pop())
+            if not line: continue
+            if self.max_lines is None or len(lines) + 1 < self.max_lines or (not chunks or self.drop_whitespace and len(chunks) == 1 and not chunks[0].strip()) and size <= width:
+                lines.append(indent + "".join(line))
+                continue
+            while line:                                 # the last line: make room for the placeholder
+                if line[-1].strip() and size + len(self.placeholder) <= width:
+                    lines.append(indent + "".join(line) + self.placeholder)
+                    return lines
+                size -= len(line.pop())
+            if lines and len(lines[-1].rstrip()) + len(self.placeholder) <= self.width:
+                lines[-1] = lines[-1].rstrip() + self.placeholder
+                return lines
+            lines.append(indent + self.placeholder.lstrip())
+            break
+        return lines
+    def wrap(self, text):
+        chunks = self._split(self._munge_whitespace(text))
+        if self.fix_sentence_endings: self._fix_sentence_endings(chunks)
+        return self._wrap_chunks(chunks)
+    def fill(self, text): return "\n".join(self.wrap(text))
+
+def wrap(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).wrap(text)
+def fill(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).fill(text)
+def shorten(text, width, **kwargs): return TextWrapper(width=width, max_lines=1, **kwargs).fill(" ".join(text.strip().split()))
 )VX", nullptr};
-const char* const M99[] = {R"VX(# profile: standard
+const char* const M100[] = {R"VX(# profile: standard
 # Threads and locks on top of _thread: a lock is a list [taken] that only acquire/release change.
 import _thread, time as _time
 from collections import deque as _deque
@@ -12351,7 +13216,7 @@ def _at_end():              # the program waits for its ordinary threads
     for t in list(_active.values()):
         if t is not _active[0] and not t.daemon: t.join()
 )VX", nullptr};
-const char* const M100[] = {R"VX(# TOML 1.0 reader.
+const char* const M101[] = {R"VX(# TOML 1.0 reader.
 import re as _re
 class TOMLDecodeError(ValueError):
     def __init__(self, msg="", doc=None, pos=None):
@@ -12580,7 +13445,7 @@ class _Parser:
         for v in d.values():
             if isinstance(v, dict): self.freeze(v)
 )VX", nullptr};
-const char* const M101[] = {R"VX(import sys
+const char* const M102[] = {R"VX(import sys
 class FrameSummary:
     def __init__(self, filename, lineno, name, *, lookup_line=True, locals=None, line=None):
         self.filename, self.lineno, self.name, self.locals = filename, lineno, name, locals
@@ -12652,7 +13517,7 @@ class TracebackException:
     def format_exception_only(self, **kw): return iter(format_exception_only(self._e))
     def __str__(self): return self._str
 )VX", nullptr};
-const char* const M102[] = {R"VX(class SimpleNamespace:
+const char* const M103[] = {R"VX(class SimpleNamespace:
     def __init__(self, mapping=None, /, **kw):
         for k, v in {**(mapping or {}), **kw}.items():
             setattr(self, k, v)
@@ -12732,7 +13597,7 @@ def new_class(name, bases=(), kwds=None, exec_body=None):
     kwds = dict(kwds or {})
     return kwds.pop("metaclass", type(bases[0]) if bases else type)(name, resolve_bases(bases), ns, **kwds)
 )VX", nullptr};
-const char* const M103[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
+const char* const M104[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
 from _types import GenericAlias, UnionType, _union_type, _type_name, _parameters, _substitute
 from types import MappingProxyType, NoneType
 import _collections_abc as _abc, collections as _col, re as _re, contextlib as _ctx, sys as _sys
@@ -13003,7 +13868,7 @@ _TypedDictBase = type.__new__(_TypedDictMeta, "TypedDict", (), {})
 TypedDict = _TypedDict()
 def is_typeddict(tp): return isinstance(tp, _TypedDictMeta)
 )VX", nullptr};
-const char* const M104[] = {R"VX(# Properties of characters. Names (name, lookup) are left out: they would add more than a megabyte.
+const char* const M105[] = {R"VX(# Properties of characters. Names (name, lookup) are left out: they would add more than a megabyte.
 unidata_version = __uni(10, "a")
 _none = object()
 def _or(v, default, what):
@@ -13029,7 +13894,7 @@ def name(c, default=_none):
     return default
 def lookup(name): raise KeyError(f"undefined character name '{name}' (VX has no table of character names)")
 )VX", nullptr};
-const char* const M105[] = {R"VX(class URLError(OSError):
+const char* const M106[] = {R"VX(class URLError(OSError):
     def __init__(self, reason, filename=None):
         super().__init__(reason)
         self.reason = reason
@@ -13052,7 +13917,7 @@ class ContentTooShortError(URLError):
         super().__init__(message)
         self.content = content
 )VX", nullptr};
-const char* const M106[] = {R"VX(import re, collections as _c
+const char* const M107[] = {R"VX(import re, collections as _c
 _SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
 _HIER = {"", "ftp", "http", "https", "ws", "wss", "file", "sftp", "nfs", "imap", "gopher", "wais", "mms", "shttp", "prospero", "rtsp", "rtsps", "rtspu", "svn", "svn+ssh"}
 uses_relative, uses_netloc, uses_params = sorted(_HIER), sorted(_HIER | {"git", "git+ssh", "telnet", "snews", "rsync", "nntp"}), ["", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"]
@@ -13186,7 +14051,7 @@ def urldefrag(url):
     return DefragResult(urlunparse(p._replace(fragment="")), p.fragment) if "#" in url else DefragResult(url, "")
 def unwrap(url): return url.strip().removeprefix("<").removesuffix(">").removeprefix("URL:")
 )VX", nullptr};
-const char* const M107[] = {R"VX(# profile: standard
+const char* const M108[] = {R"VX(# profile: standard
 import http.client, base64 as _b64, io as _io, os as _os
 from urllib.parse import urlsplit, urljoin, unquote, quote, urlparse
 from urllib.error import URLError, HTTPError
@@ -13349,9 +14214,9 @@ def url2pathname(u):
     return p.lstrip("/").replace("/", "\\") if _os.name == "nt" and p[2:3] == ":" else p
 def parse_http_list(s): return [x.strip() for x in s.split(",")]
 )VX", nullptr};
-const char* const M108[] = {R"VX()VX", nullptr};
 const char* const M109[] = {R"VX()VX", nullptr};
-const char* const M110[] = {R"VX(import hashlib as _h
+const char* const M110[] = {R"VX()VX", nullptr};
+const char* const M111[] = {R"VX(import hashlib as _h
 RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
 class SafeUUID:
     safe, unsafe, unknown = 0, -1, None
@@ -13433,7 +14298,7 @@ def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 )VX", nullptr};
-const char* const M111[] = {R"VX(import sys
+const char* const M112[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -13516,7 +14381,7 @@ class deprecated:
         g.__deprecated__ = msg
         return g
 )VX", nullptr};
-const char* const M112[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M113[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -13693,7 +14558,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M113[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M114[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -13990,7 +14855,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M114[] = {R"VX(import _deflate as _d
+const char* const M115[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -14093,7 +14958,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M115[] = {R"VX(# profile: standard
+const char* const M116[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -14361,43 +15226,44 @@ const LibModule LIB_MODULES[] = {
     {"queue", 1, M76},
     {"quopri", 0, M77},
     {"re", 0, M78},
-    {"runpy", 0, M79},
-    {"secrets", 0, M80},
-    {"select", 1, M81},
-    {"selectors", 1, M82},
-    {"shlex", 0, M83},
-    {"shutil", 1, M84},
-    {"socket", 1, M85},
-    {"socketserver", 1, M86},
-    {"sqlite3.dbapi2", 1, M87},
-    {"sqlite3", 1, M88},
-    {"ssl", 1, M89},
-    {"stat", 0, M90},
-    {"statistics", 0, M91},
-    {"string", 0, M92},
-    {"struct", 0, M93},
-    {"subprocess", 1, M94},
-    {"sys", 0, M95},
-    {"tarfile", 0, M96},
-    {"tempfile", 1, M97},
-    {"textwrap", 0, M98},
-    {"threading", 1, M99},
-    {"tomllib", 0, M100},
-    {"traceback", 0, M101},
-    {"types", 0, M102},
-    {"typing", 0, M103},
-    {"unicodedata", 0, M104},
-    {"urllib.error", 0, M105},
-    {"urllib.parse", 0, M106},
-    {"urllib.request", 1, M107},
-    {"urllib.response", 0, M108},
-    {"urllib", 0, M109},
-    {"uuid", 0, M110},
-    {"warnings", 0, M111},
-    {"weakref", 0, M112},
-    {"zipfile", 0, M113},
-    {"zlib", 0, M114},
-    {"zoneinfo", 1, M115},
+    {"reprlib", 0, M79},
+    {"runpy", 0, M80},
+    {"secrets", 0, M81},
+    {"select", 1, M82},
+    {"selectors", 1, M83},
+    {"shlex", 0, M84},
+    {"shutil", 1, M85},
+    {"socket", 1, M86},
+    {"socketserver", 1, M87},
+    {"sqlite3.dbapi2", 1, M88},
+    {"sqlite3", 1, M89},
+    {"ssl", 1, M90},
+    {"stat", 0, M91},
+    {"statistics", 0, M92},
+    {"string", 0, M93},
+    {"struct", 0, M94},
+    {"subprocess", 1, M95},
+    {"sys", 0, M96},
+    {"tarfile", 0, M97},
+    {"tempfile", 1, M98},
+    {"textwrap", 0, M99},
+    {"threading", 1, M100},
+    {"tomllib", 0, M101},
+    {"traceback", 0, M102},
+    {"types", 0, M103},
+    {"typing", 0, M104},
+    {"unicodedata", 0, M105},
+    {"urllib.error", 0, M106},
+    {"urllib.parse", 0, M107},
+    {"urllib.request", 1, M108},
+    {"urllib.response", 0, M109},
+    {"urllib", 0, M110},
+    {"uuid", 0, M111},
+    {"warnings", 0, M112},
+    {"weakref", 0, M113},
+    {"zipfile", 0, M114},
+    {"zlib", 0, M115},
+    {"zoneinfo", 1, M116},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

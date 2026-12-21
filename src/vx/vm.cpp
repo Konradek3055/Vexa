@@ -115,6 +115,8 @@ static bool eqDepth(const Value& a0, const Value& b0, int depth) {
     if (a.t != b.t) {
         if (a.t == VT::Num && b.t == VT::Bool) return a.n == (b.b ? 1.0 : 0.0);
         if (a.t == VT::Bool && b.t == VT::Num) return b.n == (a.b ? 1.0 : 0.0);
+        if (a.t == VT::Num && b.t == VT::Obj && b.o->type == OT::BigInt) return bigEquals(b, a.n);
+        if (b.t == VT::Num && a.t == VT::Obj && a.o->type == OT::BigInt) return bigEquals(a, b.n);
         return false;
     }
     switch (a.t) {
@@ -153,6 +155,20 @@ int64_t ObjRange::size() const {
     return start > stop ? (int64_t)std::ceil((start - stop) / -step) : 0;
 }
 
+/** x // y for floats: the floor of the exact quotient (1.0 // 0.1 is 9, although 1.0 / 0.1 rounds to 10). */
+double floorDiv(double x, double y) {
+    if (!std::isfinite(x) || !std::isfinite(y)) {
+        if (std::isinf(y) && std::isfinite(x)) return x == 0 ? x / y : (x < 0) != (y < 0) ? -1.0 : 0.0;
+        return NAN;
+    }
+    double r = std::fmod(x, y), d = (x - r) / y;
+    if (r != 0 && (y < 0) != (r < 0)) d -= 1.0;
+    if (d == 0) return std::copysign(0.0, x / y);
+    double f = std::floor(d);
+    if (d - f > 0.5) f += 1.0;
+    return f;
+}
+
 std::string fmtNum(double d) {
     if (std::isnan(d)) return "nan";
     if (std::isinf(d)) return d > 0 ? "inf" : "-inf";
@@ -183,6 +199,8 @@ std::string fmtNum(double d) {
 // ====================================================================== VM
 
 VM::VM() {
+    mem.pending = &gcPending;
+    MemCount::current() = &mem;
     stack.resize(STACK_MAX + 8);
     frames.reserve(1100);      // no reallocation: pointers to frames stay valid
     handlers.reserve(256);
@@ -207,13 +225,29 @@ ObjInst* VM::newInst(ObjClass* c) {
     return in;
 }
 
+void MemCount::grow(size_t n) {
+    MemCount* c = current();
+    if (!c) return;
+    const int64_t now = c->bytes.fetch_add((int64_t)n, std::memory_order_relaxed) + (int64_t)n;
+    if (now <= c->soft) return;
+    if (c->pending) *c->pending = true;
+    if (now > c->hard) {
+        c->bytes.fetch_sub((int64_t)n, std::memory_order_relaxed);
+        VxError e("Out of memory: too much data in lists, dicts and integers");
+        e.fatal = true;
+        throw e;
+    }
+}
+
 VM::~VM() {
+    MemCount::current() = &mem;
     for (auto& f : onDestroy) f();
     Obj* o = objects;
     while (o) { Obj* n = o->next; freeObj(o); o = n; }
     delete globals;
     delete modules;
     for (void* c : poolChunks) ::operator delete(c);
+    MemCount::current() = nullptr;
 }
 
 
@@ -427,7 +461,7 @@ void VM::markObj(Obj* root) {
                 break;
             }
             case OT::Upval: pv(((ObjUpval*)o)->closed); pv(*((ObjUpval*)o)->loc); break;
-            case OT::Native: pv(((ObjNative*)o)->self); break;
+            case OT::Native: pv(((ObjNative*)o)->self); pv(((ObjNative*)o)->keep); break;
             case OT::Desc: { auto* d = (ObjDesc*)o; pv(d->fn); pv(d->setter); pv(d->deleter); break; }
             case OT::Lazy: { auto* z = (ObjLazy*)o; pv(z->fn); for (auto& x : z->its) pv(x); break; }
             case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->qual); push(c->base); push(c->meta); push(c->module); push(c->nat); for (auto* s : c->slots) push(s); for (auto* b : c->mro) push(b); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
@@ -454,6 +488,7 @@ void VM::runWeakCallbacks() {
 
 void VM::gc() {
     gcRuns++;
+    MemCount::current() = &mem;
     for (size_t i = 0; i < sp; i++) mark(stack[i]);
     for (auto& f : frames) { markObj(f.cl); markObj(f.gen); }
     for (auto& k : globals->keys()) mark(k);
@@ -522,6 +557,7 @@ void VM::gc() {
             link = &o->next;
             live++;
             if (o->type == OT::Str) liveBytes += ((ObjStr*)o)->s.size();
+            else if (o->type == OT::Bytes) liveBytes += ((ObjBytes*)o)->data.size();
         } else { *link = o->next; freeObj(o); }
     }
     nobjects = live;
@@ -529,7 +565,9 @@ void VM::gc() {
     strBytes = liveBytes;
     nextGcBytes = std::max<size_t>(32u << 20, liveBytes * 2);
     gcPending = false;
-    if (liveBytes > limits.maxStringBytes) outOfMemory();
+    const int64_t held = std::max<int64_t>(0, mem.bytes.load());
+    mem.soft = std::max<int64_t>(32 << 20, std::min(held * 2, mem.hard - mem.hard / 4));
+    if (liveBytes + (size_t)held > limits.maxStringBytes) outOfMemory();
 }
 
 // ---------------------------------------------------------------------- helpers
@@ -650,7 +688,7 @@ std::string VM::toStr(Value v, bool repr) {
         case VT::Obj: break;
     }
     switch (v.o->type) {
-        case OT::BigInt: return bigToString(v);
+        case OT::BigInt: { const int64_t n = (int64_t)((ObjBigInt*)v.o)->mag.size(); budget(n * n / 16); return bigToString(v); }
         case OT::Bytes: {        // b'...' like Python (str() and repr() are the same)
             auto& bd = ((ObjBytes*)v.o)->data;
             char q = bd.find('\'') != std::string::npos && bd.find('"') == std::string::npos ? '"' : '\'';
@@ -1433,6 +1471,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 if (name->s == "__call__") return obj;
                 if (n->isType && name->s == "fromkeys" && n->name == "dict") return global("__dict_fromkeys");
                 if (n->isType && name->s == "maketrans" && n->name == "str") return global("__str_maketrans");
+                if (n->isType && name->s == "maketrans" && n->name == "bytes") return global("__bytes_maketrans");
                 if (n->isType && name->s == "fromhex") return global(n->name == "bytes" ? "__bytes_fromhex" : "__float_fromhex");
                 if (n->isType && name->s == "from_bytes" && n->name == "int") return global("__int_from_bytes");
                 if (n->isType && name->s[0] == '_') {
@@ -1445,13 +1484,13 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     }
                     if (name->s == "__dict__") { ObjDict* d = dict(); d->frozen = true; return Value::obj(d); }
                     if (name->s == "__class__") return typeOf(obj);
-                    if (name->s == "__class_getitem__") return Value::obj(alloc<ObjNative>("__class_getitem__", [obj](VM&, int, Value*, const KwArgs*) { return obj; }));
+                    if (name->s == "__class_getitem__") return Value::obj(holding("__class_getitem__", obj, [obj](VM&, int, Value*, const KwArgs*) { return obj; }));
                     Value d = typeDunder(n->name, name);
                     if (!d.isNil()) return d;
                     if (Value* om = objectClass->lookup(name)) return om->isObj() && om->o->type == OT::Desc ? ((ObjDesc*)om->o)->fn : *om;
                 }
                 if (n->isType && !(name->s[0] == '_')) {      // str.upper, list.append…: an unbound method, obj is the first argument
-                    return Value::obj(alloc<ObjNative>(name->s, [name, tn = n->name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
+                    return Value::obj(holding(name->s, Value::obj(name), [name, tn = n->name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
                         if (argc < 1) vm.fail("TypeError", "unbound method " + tn + "." + name->s + "() needs an argument");
                         bool found = false;
                         Value r = vm.invokeBuiltinMethod(args[0], name, argc - 1, args + 1, kw, found);
@@ -1487,7 +1526,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 if (d->kind == ObjDesc::Property && (name->s == "setter" || name->s == "getter" || name->s == "deleter")) {
                     int part = name->s[0] == 's' ? 1 : name->s[0] == 'd' ? 2 : 0;
                     Value self = obj;
-                    return Value::obj(alloc<ObjNative>(name->s, [self, part](VM& vm, int argc, Value* a, const KwArgs*) {
+                    return Value::obj(holding(name->s, self, [self, part](VM& vm, int argc, Value* a, const KwArgs*) {
                         if (argc != 1) vm.fail("TypeError", "property.setter takes 1 argument");
                         auto* old = (ObjDesc*)self.o;
                         auto* nd = vm.alloc<ObjDesc>(ObjDesc::Property, part ? old->fn : a[0]);
@@ -1497,6 +1536,32 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     }));
                 }
                 if (name->s == "__func__" || name->s == "fget" || name->s == "__wrapped__") return d->fn;
+                if (name->s == "__get__") return Value::obj(alloc<ObjBound>(obj, Value::obj(alloc<ObjNative>("__get__", [](VM& vm, int argc, Value* a, const KwArgs*) -> Value {
+                    if (argc < 2 || argc > 3 || !(a[0].isObj() && a[0].o->type == OT::Desc)) vm.fail("TypeError", "__get__() takes an instance and its class");
+                    auto* d = (ObjDesc*)a[0].o;
+                    if (d->kind == ObjDesc::Static) return d->fn;
+                    if (d->kind == ObjDesc::ClassMethod) return Value::obj(vm.alloc<ObjBound>(argc > 2 && !a[2].isNil() ? a[2] : vm.typeOf(a[1]), d->fn));
+                    if (a[1].isNil()) return a[0];
+                    if (d->fn.isNil()) vm.fail("AttributeError", "property has no getter");
+                    Value self = a[1];
+                    return vm.callValue(d->fn, 1, &self);
+                }))));
+                if (d->kind == ObjDesc::Property && (name->s == "__set__" || name->s == "__delete__")) return Value::obj(alloc<ObjBound>(obj, Value::obj(alloc<ObjNative>(name->s, [set = name->s == "__set__"](VM& vm, int argc, Value* a, const KwArgs*) -> Value {
+                    if (argc != (set ? 3 : 2) || !(a[0].isObj() && a[0].o->type == OT::Desc)) vm.fail("TypeError", "wrong number of arguments");
+                    auto* d = (ObjDesc*)a[0].o;
+                    const Value f = set ? d->setter : d->deleter;
+                    if (f.isNil()) vm.fail("AttributeError", set ? "property has no setter" : "property has no deleter");
+                    Value args[2] = {a[1], set ? a[2] : Value::nil()};
+                    vm.callValue(f, set ? 2 : 1, args);
+                    return Value::nil();
+                }))));
+                if (name->s == "__isabstractmethod__") {
+                    for (Value f : {d->fn, d->setter, d->deleter}) if (f.isObj() && f.o->type != OT::Native) {
+                        try { if (truthy(getAttr(f, name))) return Value::boolean(true); } catch (VxError& e) { if (!errorIs(e, "AttributeError")) throw; }
+                    }
+                    return Value::boolean(false);
+                }
+                if (d->kind != ObjDesc::Property && d->fn.isObj() && (name->s == "__name__" || name->s == "__qualname__" || name->s == "__module__" || name->s == "__annotations__")) return getAttr(d->fn, name);
                 if (name->s == "fset") return d->setter;
                 if (name->s == "fdel") return d->deleter;
                 if (name->s == "__doc__" && d->fn.isObj()) return getAttr(d->fn, name);
@@ -1534,10 +1599,25 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
             if (ns == "gi_running" || ns == "cr_running" || ns == "ag_running") return Value::boolean(g->running);
             if (ns == "gi_frame" || ns == "cr_frame" || ns == "ag_frame") return g->done ? Value::nil() : Value::boolean(true);
             if (ns == "__name__" || ns == "__qualname__") return strv(g->cl->fn->name);
+        } else if (v.isObj() && v.o->type == OT::Iter && ns == "__length_hint__") {
+            return Value::obj(alloc<ObjBound>(obj, Value::obj(alloc<ObjNative>("__length_hint__", [](VM& vm, int, Value* a, const KwArgs*) -> Value {
+                if (!a[0].isObj() || a[0].o->type != OT::Iter) vm.fail("TypeError", "not an iterator");
+                auto* it = (ObjIter*)a[0].o;
+                if (!it->src.isObj()) return Value::num(0);
+                int64_t n = 0, at = it->i;
+                switch (it->src.o->type) {
+                    case OT::List: n = (int64_t)((ObjList*)it->src.o)->v.size(); break;
+                    case OT::Range: n = ((ObjRange*)it->src.o)->size(); break;
+                    case OT::Bytes: n = (int64_t)((ObjBytes*)it->src.o)->data.size(); break;
+                    case OT::Dict: case OT::View: n = (int64_t)it->n; at = it->i == INT64_MAX ? n : it->seen; break;
+                    default: return vm.notImplemented;
+                }
+                return Value::num((double)std::max<int64_t>(0, n - at));
+            }))));
         } else if (isView(v) && ns == "mapping") return Value::obj(((ObjView*)v.o)->d);
     }
     // A method of a built-in type used as a value (f = items.append)
-    auto* n = alloc<ObjNative>(name->s, [name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
+    auto* n = holding(name->s, Value::obj(name), [name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
         bool found = false;
         Value r = vm.invokeBuiltinMethod(args[0], name, argc - 1, args + 1, kw, found);
         if (!found) vm.fail("AttributeError", std::string(vm.typeName(args[0])) + " has no method '" + name->s + "'");
@@ -1985,16 +2065,18 @@ Value VM::binary(int op, Value a, Value b) {
     // exact integers outside ±2^53
     if ((a.isObj() && a.o->type == OT::BigInt) || (b.isObj() && b.o->type == OT::BigInt)) {
         Value r;
-        if (op != B_DIV && bigArith(*this, op, a, b, r)) return r;
+        if (bigArith(*this, op, a, b, r)) return r;
         bool aNum = a.isNum() || a.isBool() || (a.isObj() && a.o->type == OT::BigInt), bNum = b.isNum() || b.isBool() || (b.isObj() && b.o->type == OT::BigInt);
         if (aNum && bNum) {          // mixed with a float, true division, negative power → float result
             if (op >= B_AND && op <= B_SHR) fail("OverflowError", "bit operations on integers beyond 2^53 are not supported yet");
-            return binary(op, Value::fnum(numArg(a, "")), Value::fnum(numArg(b, "")));
+            const double x = numArg(a, ""), y = numArg(b, "");
+            if (!std::isfinite(x) || !std::isfinite(y)) for (Value v : {a, b}) if (v.isObj() && !std::isfinite(bigToDouble(v))) fail("OverflowError", "int too large to convert to float");
+            return binary(op, Value::fnum(x), Value::fnum(y));
         }
     }
     if (a.isNum() && b.isNum()) {
         double x = a.n, y = b.n;
-        bool fl = a.fl || b.fl;     // int op int → int; anything with a float → float (like Python)
+        const bool fl = a.fl || b.fl;     // int op int → int; anything with a float → float (like Python)
         if (!fl && (op == B_ADD || op == B_SUB || op == B_MUL || op == B_POW)) {
             double r = op == B_ADD ? x + y : op == B_SUB ? x - y : op == B_MUL ? x * y : std::pow(x, y);
             if (std::fabs(r) >= 9007199254740992.0 && x == std::floor(x) && y == std::floor(y) && (op != B_POW || y >= 0)) {
@@ -2007,9 +2089,12 @@ Value VM::binary(int op, Value a, Value b) {
             case B_SUB: return Value::numf(x - y, fl);
             case B_MUL: return Value::numf(x * y, fl);
             case B_DIV: if (y == 0) fail("ZeroDivisionError", "division by zero"); return Value::fnum(x / y);
-            case B_IDIV: if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); return Value::numf(std::floor(x / y), fl);
+            case B_IDIV: if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); return Value::numf(fl ? floorDiv(x, y) : std::floor(x / y), fl);
             case B_MOD: { if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); double r = std::fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return Value::numf(r, fl); }
-            case B_POW: return Value::numf(std::pow(x, y), fl || y < 0 || y != std::floor(y));
+            case B_POW:
+                if (!fl && y >= 0) return Value::num(std::nearbyint(std::pow(x, y)));           // an exact integer below 2^53
+                if (x == 0 && y < 0) fail("ZeroDivisionError", "zero to a negative power");
+                { const double r = std::pow(x, y); if (std::isinf(r) && std::isfinite(x) && std::isfinite(y)) fail("OverflowError", "(34, 'Numerical result out of range')"); return Value::fnum(r); }
             case B_AND: case B_OR: case B_XOR: case B_SHL: case B_SHR: {
                 if (fl) fail("TypeError", std::string("unsupported operand type(s) for ") + (op == B_AND ? "&" : op == B_OR ? "|" : op == B_XOR ? "^" : op == B_SHL ? "<<" : ">>") + ": '" + typeName(a) + "' and '" + typeName(b) + "'");
                 int64_t p = intArg(a, "bit operator"), q = intArg(b, "bit operator");
@@ -2661,6 +2746,8 @@ bool VM::agenStep(ObjLazy* z, Value& out, Value send, const Value* thr) {
 
 void VM::execute(size_t stopDepth) {
     checkStack();
+    MemCount::current() = &mem;
+    if (mem.hard == INT64_MAX) mem.hard = (int64_t)std::min<size_t>(limits.maxStringBytes, SIZE_MAX / 8) * 3 / 2;        // garbage may take half as much again before the GC runs
     CallFrame* f = &frames.back();
     const uint32_t* ip = f->ip;
     Value* slots = &stack[f->base];
@@ -2997,7 +3084,7 @@ void VM::execute(size_t stopDepth) {
                                 case B_SUB: { double r = x - y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
                                 case B_MUL: { double r = x * y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
                                 case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
-                                case B_IDIV: if (y != 0) { push(Value::numf(std::floor(x / y), fl)); continue; } break;
+                                case B_IDIV: if (y != 0) { push(Value::numf(fl ? floorDiv(x, y) : std::floor(x / y), fl)); continue; } break;
                                 case B_MOD: if (y != 0) {
                                     double r = (y > 0 && x >= 0 && x < 9007199254740992.0 && y < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y)
                                         ? (double)((int64_t)x % (int64_t)y) : std::fmod(x, y);

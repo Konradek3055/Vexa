@@ -106,7 +106,35 @@ size_t cachedHash(const Value& v);
 inline bool complexKey(const Value& v);
 struct ValueEq { bool operator()(const Value& a, const Value& b) const; };
 
-using ValVec = std::vector<Value>;     // value arrays (lists, dicts); the standard allocator: a custom pool gave no steady gain
+/** Memory of lists, dicts and long integers outside the object pool, counted per VM while it is held. */
+struct MemCount {
+    std::atomic<int64_t> bytes{0};
+    int64_t soft = 32 << 20;            // above this the GC runs at the next safe point
+    int64_t hard = INT64_MAX;           // above this the program ends (sandbox limit)
+    bool* pending = nullptr;
+    static constexpr size_t FROM = 256; // smaller blocks are bounded by the number of objects
+    static MemCount*& current() { static thread_local MemCount* c = nullptr; return c; }       // of the VM running in this thread
+    static void grow(size_t n);
+    static void shrink(size_t n) noexcept { if (MemCount* c = current()) c->bytes.fetch_sub((int64_t)n, std::memory_order_relaxed); }
+};
+template <class T> struct CountAlloc {
+    using value_type = T;
+    using is_always_equal = std::true_type;
+    CountAlloc() = default;
+    template <class U> CountAlloc(const CountAlloc<U>&) noexcept {}
+    T* allocate(size_t n) {
+        const size_t b = n * sizeof(T);
+        if (n > SIZE_MAX / sizeof(T)) throw std::bad_alloc();
+        if (b >= MemCount::FROM) MemCount::grow(b);
+        return (T*)::operator new(b);
+    }
+    void deallocate(T* p, size_t n) noexcept {
+        if (n * sizeof(T) >= MemCount::FROM) MemCount::shrink(n * sizeof(T));
+        ::operator delete((void*)p);
+    }
+    template <class U> bool operator==(const CountAlloc<U>&) const noexcept { return true; }
+};
+using ValVec = std::vector<Value, CountAlloc<Value>>;     // value arrays (lists, dicts)
 
 struct ObjList : Obj {
     ValVec v;
@@ -153,7 +181,7 @@ struct ObjDict : Obj {
                 }
                 return SIZE_MAX;
             }
-            if (k.t == VT::Num) {
+            if (k.t == VT::Num && k.n < 9007199254740992.0 && k.n > -9007199254740992.0) {       // larger floats may equal a long integer
                 for (size_t i = 0; i < n; i++) if ((ks[i].t == VT::Num && ks[i].n == k.n) || (ks[i].t == VT::Bool && (ks[i].b ? 1.0 : 0.0) == k.n) || (ks[i].t == VT::Obj && complexKey(ks[i]) && ValueEq()(ks[i], k))) return i;
                 return SIZE_MAX;
             }
@@ -210,6 +238,7 @@ struct ObjDict : Obj {
         size_t i = slot(k);
         if (i != SIZE_MAX) { vs[i] = v; return; }
         ver++;
+        if (ks.size() == ks.capacity() || vs.size() == vs.capacity()) { const size_t n = std::max<size_t>(4, ks.size() * 2); ks.reserve(n); vs.reserve(n); }      // may throw: before anything changes
         ks.push_back(k); vs.push_back(v);
         if (!index.empty()) { if ((ks.size() + tombs) * 2 > index.size()) reindex(ks.size() - holes < index.size() / 4 ? index.size() : index.size() * 2); else insertIndex(ks.size() - 1); }
         else if (ks.size() > SMALL) reindex(32);
@@ -241,7 +270,7 @@ private:
     size_t holes = 0, tombs = 0, head = 0;      // removed entries in ks, removed marks in index, first live position
     // Open-addressing index over ks (0 = empty, otherwise position + 1); empty while the dict is small.
     // One allocation for the whole table instead of one node per key (std::unordered_map).
-    std::vector<uint32_t> index;
+    std::vector<uint32_t, CountAlloc<uint32_t>> index;
     void checkVer(uint32_t v0) const { if (ver != v0) [[unlikely]] changedDuringLookup(); }
     [[noreturn]] static void changedDuringLookup();
     void compact() {
@@ -345,6 +374,7 @@ struct ObjNative : Obj {
     std::string name;
     NativeFn fn;
     Value self;                       // for methods of built-in types
+    Value keep;                       // an object the C++ function has captured: alive as long as the function
     bool isType = false;              // int, str, list…: a type object (isinstance, type(x) is int)
     ObjNative(std::string n, NativeFn f) : Obj(OT::Native), name(std::move(n)), fn(std::move(f)) {}
 };
@@ -400,17 +430,20 @@ struct ObjClass : Obj {
 };
 
 /** Exact integer outside ±2^53 (sign + magnitude, base 2^32). Smaller integers are plain numbers. */
+using Words = std::vector<uint32_t, CountAlloc<uint32_t>>;      // digits of a long integer in base 2^32, the lowest one first
 struct ObjBigInt : Obj {
     bool neg = false;
-    std::vector<uint32_t> mag;
+    Words mag;
     ObjBigInt() : Obj(OT::BigInt) {}
 };
 struct VM;
 bool isIntLike(Value v);
 double bigToDouble(Value v);
+bool bigEquals(Value v, double d);              // exactly
 bool bigArith(VM& vm, int op, Value a, Value b, Value& out);
 void sortValues(VM& vm, ValVec& v, Value key, bool reverse);     // stable; safe with any __lt__
-Value makeInt(VM& vm, bool neg, std::vector<uint32_t> mag);       // from 32-bit words, the lowest one first
+Value makeInt(VM& vm, bool neg, Words mag);
+Value intOf(VM& vm, double whole);              // a float without a fraction as an exact integer
 int bigCompare(VM& vm, Value a, Value b);
 std::string bigToString(Value v);
 bool builtinHas(const std::string& type, const std::string& n);
@@ -674,7 +707,8 @@ struct Limits {
     size_t maxString = 1'000'000;
     size_t maxObjects = 2'000'000;
     size_t maxPoolBytes = 256u << 20;         // memory of the object pool (released with the VM)
-    size_t maxStringBytes = 512u << 20;       // all live text together (strings live outside the pool)
+    size_t maxStringBytes = 512u << 20;       // all live text, bytes, lists, dicts and long integers together (they live outside the pool)
+    size_t maxIntWords = 4096;                // digits of an integer in base 2^32: 4096 = about 39 000 decimal digits
 #if defined(__SANITIZE_ADDRESS__)
     size_t nativeStack = 6u << 20;
 #else
@@ -841,13 +875,17 @@ struct VM {
     ObjDict* dict();
     Value bytes(std::string d) {
         if (d.size() > limits.maxString) error("bytes object too large");
+        if (d.size() > 64) { strBytes += d.size(); if (strBytes >= nextGcBytes) gcPending = true; }
         return Value::obj(alloc<ObjBytes>(std::move(d)));
     }
     Value vec(double x, double y, double z) { return Value::obj(alloc<ObjVec>(x, y, z)); }
+    /** A native function whose C++ closure holds `kept`. */
+    ObjNative* holding(const std::string& name, Value kept, NativeFn fn) { ObjNative* n = alloc<ObjNative>(name, std::move(fn)); n->keep = kept; return n; }
     template <class T, class... A> T* alloc(A&&... a) { return allocX<T>(0, std::forward<A>(a)...); }
     template <class T, class... A> T* allocX(size_t extra, A&&... a);      // extra bytes right after the object
     void mark(Value v);
     void markObj(Obj* o);
+    MemCount mem;
     size_t strBytes = 0, nextGcBytes = 32u << 20;   // text bytes since the last GC / threshold
     void gc();
     size_t objectCount() const { return nobjects; }
@@ -956,6 +994,7 @@ struct VM {
     /** json module (pure; every profile). Called by the VM constructor. */
     void installJson();
     void installHashNatives();
+    void installBase64Natives();
     void installStructNatives();
     bool installVxModule(const std::string& name);
     void runModule(const std::string& name, const std::string& src);
@@ -1084,5 +1123,6 @@ template <class T, class... A> T* VM::allocX(size_t extra, A&&... a) {
 ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
 
 std::string fmtNum(double d);
+double floorDiv(double x, double y);
 
 }  // namespace vx

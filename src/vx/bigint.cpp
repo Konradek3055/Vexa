@@ -16,9 +16,10 @@ namespace vx {
 namespace {
 
 constexpr double SAFE = 9007199254740992.0;      // 2^53
-constexpr size_t MAX_WORDS = 4096;               // 131072 bits ≈ 39 000 decimal digits
 
-using Mag = std::vector<uint32_t>;
+using Mag = Words;
+
+[[noreturn]] void tooLarge(VM& vm) { vm.fail("OverflowError", "integer too large (limit about " + std::to_string(vm.limits.maxIntWords * 32 * 30103 / 100000 / 1000) + "000 digits)"); }
 
 void trim(Mag& m) { while (!m.empty() && m.back() == 0) m.pop_back(); }
 
@@ -52,17 +53,60 @@ Mag subMag(const Mag& a, const Mag& b) {   // |a| >= |b|
     return r;
 }
 
-Mag mulMag(const Mag& a, const Mag& b) {
-    if (a.empty() || b.empty()) return {};
-    Mag r(a.size() + b.size(), 0);
-    for (size_t i = 0; i < a.size(); i++) {
+/** r[0 .. n + m) = a × b, digit by digit. */
+void mulPlain(const uint32_t* a, size_t n, const uint32_t* b, size_t m, uint32_t* r) {
+    std::memset(r, 0, (n + m) * sizeof *r);
+    for (size_t i = 0; i < n; i++) {
         uint64_t carry = 0;
-        for (size_t j = 0; j < b.size(); j++) {
-            uint64_t t = (uint64_t)a[i] * b[j] + r[i + j] + carry;
+        for (size_t j = 0; j < m; j++) {
+            const uint64_t t = (uint64_t)a[i] * b[j] + r[i + j] + carry;
             r[i + j] = (uint32_t)t;
             carry = t >> 32;
         }
-        r[i + b.size()] = (uint32_t)carry;
+        r[i + m] = (uint32_t)carry;
+    }
+}
+
+/** Two numbers of n digits; from KARATSUBA digits on three products of half the size replace four. */
+constexpr size_t KARATSUBA = 40;
+void mulSame(const uint32_t* a, const uint32_t* b, size_t n, uint32_t* r) {
+    if (n < KARATSUBA) return mulPlain(a, n, b, n, r);
+    const size_t h = n / 2, k = n - h;              // low half h digits, high half k >= h digits
+    mulSame(a, b, h, r);
+    mulSame(a + h, b + h, k, r + 2 * h);
+    // (a0 + a1)(b0 + b1): sums of k + 1 digits
+    Mag scratch(4 * (k + 1));
+    uint32_t *s = scratch.data(), *u = s + k + 1, *mid = u + k + 1;
+    auto sum = [&](const uint32_t* x, uint32_t* out) {
+        uint64_t c = 0;
+        for (size_t i = 0; i < k; i++) { c += (uint64_t)x[h + i] + (i < h ? x[i] : 0); out[i] = (uint32_t)c; c >>= 32; }
+        out[k] = (uint32_t)c;
+    };
+    sum(a, s); sum(b, u);
+    mulSame(s, u, k + 1, mid);
+    auto take = [&](const uint32_t* x, size_t m) {
+        int64_t c = 0;
+        for (size_t i = 0; i < 2 * (k + 1); i++) { c += (int64_t)mid[i] - (i < m ? x[i] : 0); mid[i] = (uint32_t)c; c >>= 32; }
+    };
+    take(r, 2 * h); take(r + 2 * h, 2 * k);
+    uint64_t c = 0;
+    for (size_t i = 0; h + i < 2 * n; i++) { c += (uint64_t)r[h + i] + (i < 2 * (k + 1) ? mid[i] : 0); r[h + i] = (uint32_t)c; c >>= 32; }
+}
+
+Mag mulMag(const Mag& a, const Mag& b) {
+    if (a.empty() || b.empty()) return {};
+    const Mag &x = a.size() >= b.size() ? a : b, &y = a.size() >= b.size() ? b : a;
+    const size_t n = x.size(), m = y.size();
+    Mag r(n + m, 0);
+    if (m < KARATSUBA) { mulPlain(x.data(), n, y.data(), m, r.data()); trim(r); return r; }
+    // the longer number in pieces as long as the shorter one
+    Mag part(2 * m), tail(m);
+    for (size_t at = 0; at < n; at += m) {
+        const uint32_t* p = x.data() + at;
+        if (at + m > n) { std::fill(tail.begin(), tail.end(), 0); std::copy(p, x.data() + n, tail.begin()); p = tail.data(); }
+        mulSame(p, y.data(), m, part.data());
+        uint64_t c = 0;
+        for (size_t i = 0; at + i < r.size() && (i < 2 * m || c); i++) { c += (uint64_t)r[at + i] + (i < 2 * m ? part[i] : 0); r[at + i] = (uint32_t)c; c >>= 32; }
     }
     trim(r);
     return r;
@@ -80,26 +124,96 @@ uint32_t divSmall(Mag& a, uint32_t d) {
     return (uint32_t)rem;
 }
 
-// long division (bit by bit over words, shift-subtract): q = a / b, r = a % b (magnitudes)
+/** Long division of magnitudes (Knuth, algorithm D): q = a / b, r = a % b. */
 void divMag(const Mag& a, const Mag& b, Mag& q, Mag& r) {
-    q.assign(a.size(), 0);
+    q.clear();
     r.clear();
+    if (cmpMag(a, b) < 0) { r = a; return; }
     if (b.size() == 1) {
-        Mag t = a;
-        uint32_t rem = divSmall(t, b[0]);
-        q = t;
+        q = a;
+        const uint32_t rem = divSmall(q, b[0]);
         if (rem) r.push_back(rem);
         return;
     }
-    for (size_t i = a.size() * 32; i-- > 0;) {
-        // r = r << 1 | bit
-        uint32_t carry = (a[i / 32] >> (i % 32)) & 1;
-        for (auto& w : r) { uint32_t nc = w >> 31; w = (w << 1) | carry; carry = nc; }
-        if (carry) r.push_back(carry);
-        if (cmpMag(r, b) >= 0) { r = subMag(r, b); q[i / 32] |= 1u << (i % 32); }
+    const size_t n = b.size(), m = a.size() - n;
+    const int s = std::countl_zero(b.back());
+    auto shifted = [s](const Mag& x, size_t len) {
+        Mag o(len, 0);
+        for (size_t i = 0; i < x.size(); i++) {
+            o[i] |= x[i] << s;
+            if (s && i + 1 < len) o[i + 1] = x[i] >> (32 - s);
+        }
+        return o;
+    };
+    const Mag v = shifted(b, n);
+    Mag u = shifted(a, a.size() + 1);
+    q.assign(m + 1, 0);
+    for (size_t j = m + 1; j-- > 0;) {
+        const uint64_t top = (uint64_t)u[j + n] << 32 | u[j + n - 1];
+        uint64_t d = top / v[n - 1], rem = top % v[n - 1];
+        while (d >> 32 || d * v[n - 2] > (rem << 32 | u[j + n - 2])) { d--; rem += v[n - 1]; if (rem >> 32) break; }
+        int64_t borrow = 0;
+        uint64_t carry = 0;
+        for (size_t i = 0; i < n; i++) {
+            const uint64_t p = d * v[i] + carry;
+            carry = p >> 32;
+            const int64_t t = (int64_t)u[i + j] - (int64_t)(uint32_t)p + borrow;
+            u[i + j] = (uint32_t)t;
+            borrow = t >> 32;
+        }
+        const int64_t t = (int64_t)u[j + n] - (int64_t)carry + borrow;
+        u[j + n] = (uint32_t)t;
+        if (t < 0) {                    // one too many: add the divisor back
+            d--;
+            uint64_t c = 0;
+            for (size_t i = 0; i < n; i++) { c += (uint64_t)u[i + j] + v[i]; u[i + j] = (uint32_t)c; c >>= 32; }
+            u[j + n] += (uint32_t)c;
+        }
+        q[j] = (uint32_t)d;
     }
+    r.assign(n, 0);
+    for (size_t i = 0; i < n; i++) r[i] = u[i] >> s | (s ? (uint32_t)((uint64_t)u[i + 1] << (32 - s)) : 0);
     trim(q);
     trim(r);
+}
+
+size_t bitsOf(const Mag& m) { return m.empty() ? 0 : m.size() * 32 - (size_t)std::countl_zero(m.back()); }
+
+/** (m + sticky) × 2^e as the nearest double, ties to even. `sticky`: something below the lowest bit was dropped. */
+double scaled(const Mag& m, bool sticky, int64_t e) {
+    const size_t n = bitsOf(m);
+    if (!n) return 0.0;
+    if ((int64_t)n + e > 1024) return INFINITY;
+    int64_t keep = 53;                                              // fewer bits for subnormal numbers
+    if ((int64_t)n + e < -1021) keep = 53 - (-1021 - ((int64_t)n + e));
+    if (keep < 0) return 0.0;
+    const size_t drop = (int64_t)n > keep ? n - (size_t)keep : 0;
+    auto bit = [&](size_t i) { return (m[i / 32] >> (i % 32)) & 1; };
+    uint64_t top = 0;
+    for (size_t i = n; i-- > drop;) top = top << 1 | bit(i);
+    if (drop) {
+        const bool half = bit(drop - 1);
+        for (size_t i = 0; i + 1 < drop && !sticky; i++) if (i % 32 == 0 && i + 32 < drop && !m[i / 32]) i += 31; else sticky = bit(i);
+        if (half && (sticky || (top & 1))) top++;
+    }
+    return std::ldexp((double)top, (int)(e + (int64_t)drop));
+}
+
+Mag shiftLeft(const Mag& x, size_t n) {
+    Mag r(n / 32, 0);
+    const int bits = (int)(n % 32);
+    uint32_t carry = 0;
+    for (uint32_t w : x) { r.push_back(bits ? w << bits | carry : w); carry = bits ? w >> (32 - bits) : 0; }
+    if (carry) r.push_back(carry);
+    return r;
+}
+
+/** a / b as the nearest double. */
+double divide(const Mag& a, const Mag& b) {
+    const int64_t shift = 66 - ((int64_t)bitsOf(a) - (int64_t)bitsOf(b));           // the quotient gets at least 65 bits
+    Mag q, r;
+    if (shift >= 0) divMag(shiftLeft(a, (size_t)shift), b, q, r); else divMag(a, shiftLeft(b, (size_t)-shift), q, r);
+    return scaled(q, !r.empty(), -shift);
 }
 
 struct Big { bool neg = false; Mag mag; };
@@ -119,7 +233,9 @@ Big fromDouble(double d) {      // d is integral
 
 double toDouble(const Big& b) {
     double r = 0;
-    for (size_t i = b.mag.size(); i-- > 0;) r = r * 4294967296.0 + b.mag[i];
+    if (b.mag.size() <= 1) r = b.mag.empty() ? 0 : b.mag[0];
+    else if (b.mag.size() == 2) r = (double)((uint64_t)b.mag[1] << 32 | b.mag[0]);
+    else r = scaled(b.mag, false, 0);
     return b.neg ? -r : r;
 }
 
@@ -132,9 +248,8 @@ Big toBig(VM& vm, Value v) {
 
 Value make(VM& vm, Big b) {
     trim(b.mag);
-    if (b.mag.size() > MAX_WORDS) vm.fail("OverflowError", "integer too large (limit about 39000 digits)");
-    double d = toDouble(b);
-    if (std::fabs(d) < SAFE) return Value::num(b.mag.empty() ? 0.0 : d);
+    if (b.mag.size() > vm.limits.maxIntWords) tooLarge(vm);
+    if (b.mag.size() <= 1 || (b.mag.size() == 2 && b.mag[1] < (1u << 21))) return Value::num(b.mag.empty() ? 0.0 : toDouble(b));
     auto* o = vm.alloc<ObjBigInt>();
     o->neg = b.neg && !b.mag.empty();
     o->mag = std::move(b.mag);
@@ -159,16 +274,27 @@ double bigToDouble(Value v) { auto* o = (ObjBigInt*)v.o; return toDouble({o->neg
 
 // Integer arithmetic with exact results. Returns false when the operation is not an exact integer operation
 // (then the caller uses floats or reports a type error).
-Value makeInt(VM& vm, bool neg, std::vector<uint32_t> mag) { return make(vm, {neg, std::move(mag)}); }
+Value intOf(VM& vm, double whole) { return make(vm, fromDouble(whole)); }
+Value makeInt(VM& vm, bool neg, Words mag) { return make(vm, {neg, std::move(mag)}); }
 
 bool bigArith(VM& vm, int op, Value a, Value b, Value& out) {
     if (!isIntLike(a) || !isIntLike(b)) return false;
     Big x = toBig(vm, a), y = toBig(vm, b);
-    vm.budget((int64_t)(x.mag.size() + 1) * (int64_t)(y.mag.size() + 1) / 4 + 1);
+    {
+        const double n = (double)std::max(x.mag.size(), y.mag.size()) + 1, m = (double)std::min(x.mag.size(), y.mag.size()) + 1;
+        vm.budget((int64_t)(op == B_ADD || op == B_SUB ? n / 4 : op == B_MUL && m > KARATSUBA ? n * std::pow(m, 0.585) * 2 : n * m / 4) + 1);
+    }
     switch (op) {
         case B_ADD: out = make(vm, addBig(x, y)); return true;
         case B_SUB: y.neg = !y.neg && !y.mag.empty(); out = make(vm, addBig(x, y)); return true;
         case B_MUL: out = make(vm, {x.neg != y.neg, mulMag(x.mag, y.mag)}); return true;
+        case B_DIV: {
+            if (y.mag.empty()) vm.fail("ZeroDivisionError", "division by zero");
+            const double r = divide(x.mag, y.mag);
+            if (std::isinf(r)) vm.fail("OverflowError", "integer division result too large for a float");
+            out = Value::fnum(x.neg != y.neg ? -r : r);
+            return true;
+        }
         case B_IDIV: case B_MOD: {
             if (y.mag.empty()) vm.fail("ZeroDivisionError", "integer division or modulo by zero");
             Mag q, r;
@@ -188,10 +314,10 @@ bool bigArith(VM& vm, int op, Value a, Value b, Value& out) {
             uint32_t e = y.mag.empty() ? 0 : y.mag[0];
             Big r{false, {1}}, base = x;
             while (e) {
-                if (e & 1) { r = {r.neg != base.neg, mulMag(r.mag, base.mag)}; if (r.mag.size() > MAX_WORDS) vm.fail("OverflowError", "integer too large (limit about 39000 digits)"); }
+                if (e & 1) { r = {r.neg != base.neg, mulMag(r.mag, base.mag)}; if (r.mag.size() > vm.limits.maxIntWords) tooLarge(vm); }
                 e >>= 1;
-                if (e) { base = {false, mulMag(base.mag, base.mag)}; if (base.mag.size() > MAX_WORDS) vm.fail("OverflowError", "integer too large (limit about 39000 digits)"); }
-                vm.budget((int64_t)r.mag.size() * (int64_t)base.mag.size() / 4 + 1);
+                if (e) { base = {false, mulMag(base.mag, base.mag)}; if (base.mag.size() > vm.limits.maxIntWords) tooLarge(vm); }
+                vm.budget((int64_t)(2 * std::pow((double)std::max(r.mag.size(), base.mag.size()), 1.585)) + 1);
             }
             out = make(vm, r);
             return true;
@@ -202,14 +328,29 @@ bool bigArith(VM& vm, int op, Value a, Value b, Value& out) {
 
 int bigCompare(VM& vm, Value a, Value b) {
     if (!isIntLike(a) || !isIntLike(b)) {       // big int vs float
-        double x = a.isObj() && a.o->type == OT::BigInt ? bigToDouble(a) : vm.numArg(a, "compare");
-        double y = b.isObj() && b.o->type == OT::BigInt ? bigToDouble(b) : vm.numArg(b, "compare");
-        return x < y ? -1 : x > y ? 1 : 0;
+        const bool left = isIntLike(a);
+        const double f = vm.numArg(left ? b : a, "compare");
+        const Big n = toBig(vm, left ? a : b);
+        int c;                                  // the integer compared with the float, exactly
+        if (!std::isfinite(f)) c = f > 0 ? -1 : 1;
+        else {
+            const Big t = fromDouble(std::trunc(f));
+            c = n.neg != t.neg && !(n.mag.empty() && t.mag.empty()) ? (n.neg ? -1 : 1) : cmpMag(n.mag, t.mag) * (n.neg ? -1 : 1);
+            if (!c && f != std::trunc(f)) c = f > 0 ? -1 : 1;
+        }
+        return left ? c : -c;
     }
     Big x = toBig(vm, a), y = toBig(vm, b);
     if (x.neg != y.neg) return x.neg ? -1 : 1;
     int c = cmpMag(x.mag, y.mag);
     return x.neg ? -c : c;
+}
+
+bool bigEquals(Value v, double d) {
+    if (!std::isfinite(d) || d != std::floor(d)) return false;
+    auto* o = (ObjBigInt*)v.o;
+    const Big b = fromDouble(d);
+    return b.neg == o->neg && b.mag == o->mag;
 }
 
 std::string bigToString(Value v) {
@@ -220,14 +361,23 @@ std::string bigToString(Value v) {
         uint32_t r = divSmall(m, 1000000000);
         char buf[16];
         snprintf(buf, sizeof buf, m.empty() ? "%u" : "%09u", r);
-        digits.insert(0, buf);
+        const size_t n = std::strlen(buf);
+        for (size_t i = n; i-- > 0;) digits += buf[i];
     }
     if (digits.empty()) digits = "0";
+    std::reverse(digits.begin(), digits.end());
     return o->neg ? "-" + digits : digits;
 }
 
 size_t bigHash(Value v) {
     auto* o = (ObjBigInt*)v.o;
+    const double d = bigToDouble(v);
+    if (std::isfinite(d)) {
+        size_t low = 0;                         // a value that a float holds exactly has the hash of that float
+        while (!o->mag[low / 32]) low += 32;
+        low += (size_t)std::countr_zero(o->mag[low / 32]);
+        if (bitsOf(o->mag) - low <= 53) return std::hash<double>()(d);
+    }
     size_t h = o->neg ? 0x9e3779b97f4a7c15ull : 0;
     for (uint32_t w : o->mag) h = h * 1000003 ^ w;
     return h;
@@ -264,9 +414,9 @@ Value bigBits(VM& vm, int op, Value a, Value b) {
     if (op == B_SHL || op == B_SHR) {
         if (y.neg) vm.fail("ValueError", "negative shift count");
         if (x.mag.empty()) return Value::num(0);
-        if (y.mag.size() > 1 || (op == B_SHL && y.mag.size() == 1 && y.mag[0] > MAX_WORDS * 32)) {
+        if (y.mag.size() > 1 || (op == B_SHL && y.mag.size() == 1 && y.mag[0] > vm.limits.maxIntWords * 32)) {
             if (op == B_SHR) return Value::num(x.neg ? -1 : 0);
-            vm.fail("OverflowError", "integer too large (limit about 39000 digits)");
+            tooLarge(vm);
         }
         uint32_t n = y.mag.empty() ? 0 : y.mag[0];
         size_t words = n / 32, bits = n % 32;
@@ -311,16 +461,27 @@ bool parseBigInt(VM& vm, const std::string& s, Value& out) {
     if (i < s.size() && (s[i] == '+' || s[i] == '-')) neg = s[i++] == '-';
     Big b;
     size_t digits = 0;
+    uint32_t chunk = 0, scale = 1;                  // nine digits at a time
+    auto add = [&] {
+        uint64_t carry = chunk;
+        for (auto& w : b.mag) { uint64_t t = (uint64_t)w * scale + carry; w = (uint32_t)t; carry = t >> 32; }
+        if (carry) b.mag.push_back((uint32_t)carry);
+        chunk = 0;
+        scale = 1;
+    };
     for (; i < s.size(); i++) {
         if (s[i] == '_') continue;
         if (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') break;
         if (s[i] < '0' || s[i] > '9') return false;
-        // b = b * 10 + d
-        uint64_t carry = (uint64_t)(s[i] - '0');
-        for (auto& w : b.mag) { uint64_t t = (uint64_t)w * 10 + carry; w = (uint32_t)t; carry = t >> 32; }
-        if (carry) b.mag.push_back((uint32_t)carry);
-        if (++digits > 40000) vm.fail("ValueError", "integer string too long");
+        chunk = chunk * 10 + (uint32_t)(s[i] - '0');
+        scale *= 10;
+        if (++digits % 9 == 0) {
+            add();
+            vm.budget((int64_t)b.mag.size() / 8);
+            if (b.mag.size() > vm.limits.maxIntWords) vm.fail("ValueError", "integer string too long");
+        }
     }
+    add();
     for (; i < s.size(); i++) if (s[i] != ' ' && s[i] != '\t' && s[i] != '\n') return false;
     if (digits == 0) return false;
     b.neg = neg;

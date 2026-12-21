@@ -1,0 +1,83 @@
+# Short representations of large objects, and a guard against endless recursion in __repr__.
+from itertools import islice
+__all__ = ["Repr", "repr", "recursive_repr"]
+_repr = repr
+
+def recursive_repr(fillvalue="..."):
+    def decorate(f):
+        active = set()
+        def wrapper(self):
+            from threading import get_ident
+            key = id(self), get_ident()
+            if key in active: return fillvalue
+            active.add(key)
+            try: return f(self)
+            finally: active.discard(key)
+        for n in ("__module__", "__name__", "__qualname__", "__doc__"): setattr(wrapper, n, getattr(f, n, None))
+        wrapper.__wrapped__ = f
+        return wrapper
+    return decorate
+
+class Repr:
+    def __init__(self, *, maxlevel=6, maxtuple=6, maxlist=6, maxarray=5, maxdict=4, maxset=6, maxfrozenset=6, maxdeque=6, maxstring=30, maxlong=40, maxother=30, fillvalue="...", indent=None):
+        self.maxlevel, self.maxtuple, self.maxlist, self.maxarray, self.maxdict, self.maxset, self.maxfrozenset = maxlevel, maxtuple, maxlist, maxarray, maxdict, maxset, maxfrozenset
+        self.maxdeque, self.maxstring, self.maxlong, self.maxother, self.fillvalue, self.indent = maxdeque, maxstring, maxlong, maxother, fillvalue, indent
+    def repr(self, x): return self.repr1(x, self.maxlevel)
+    def repr1(self, x, level):
+        for c in type(x).__mro__ if type(x).__module__ != "builtins" else (type(x),):
+            f = getattr(self, "repr_" + c.__name__.replace(" ", "_"), None)
+            if f is not None and (c.__module__ == "builtins" or c.__name__ in ("deque", "array")): return f(x, level)
+        return self.repr_instance(x, level)
+    def _join(self, pieces, level):
+        if self.indent is None: return ", ".join(pieces)
+        if not pieces: return ""
+        ind = self.indent
+        if isinstance(ind, int):
+            if ind < 0: raise ValueError(f"Repr.indent cannot be negative int (was {ind!r})")
+            ind = " " * ind
+        try: sep = ",\n" + (self.maxlevel - level + 1) * ind
+        except TypeError as e: raise TypeError(f"Repr.indent must be a str, int or None, not {type(ind)}") from e
+        return sep.join(("", *pieces, ""))[1:-len(ind) or None]
+    def _iterable(self, x, level, left, right, limit, trail=""):
+        n = len(x)
+        if level <= 0 and n: s = self.fillvalue
+        else:
+            pieces = [self.repr1(i, level - 1) for i in islice(x, limit)]
+            if n > limit: pieces.append(self.fillvalue)
+            s = self._join(pieces, level)
+            if n == 1 and trail and self.indent is None: right = trail + right
+        return left + s + right
+    def repr_tuple(self, x, level): return self._iterable(x, level, "(", ")", self.maxtuple, ",")
+    def repr_list(self, x, level): return self._iterable(x, level, "[", "]", self.maxlist)
+    def repr_array(self, x, level): return self._iterable(x, level, f"array('{x.typecode}', [", "])", self.maxarray) if x else f"array('{x.typecode}')"
+    def _sorted(self, x):
+        try: return sorted(x)
+        except Exception: return list(x)
+    def repr_set(self, x, level): return self._iterable(self._sorted(x), level, "{", "}", self.maxset) if x else "set()"
+    def repr_frozenset(self, x, level): return self._iterable(self._sorted(x), level, "frozenset({", "})", self.maxfrozenset) if x else "frozenset()"
+    def repr_deque(self, x, level): return self._iterable(x, level, "deque([", "])", self.maxdeque)
+    def repr_dict(self, x, level):
+        if not x: return "{}"
+        if level <= 0: return "{" + self.fillvalue + "}"
+        pieces = [f"{self.repr1(k, level - 1)}: {self.repr1(x[k], level - 1)}" for k in islice(self._sorted(x), self.maxdict)]
+        if len(x) > self.maxdict: pieces.append(self.fillvalue)
+        return "{" + self._join(pieces, level) + "}"
+    def _cut(self, s, limit):
+        if len(s) <= limit: return s
+        i = max(0, (limit - len(self.fillvalue)) // 2)
+        j = max(0, limit - len(self.fillvalue) - i)
+        return s[:i] + self.fillvalue + s[len(s) - j:]
+    def repr_str(self, x, level):
+        s = _repr(x[:self.maxstring])
+        if len(s) <= self.maxstring and len(x) <= self.maxstring: return s
+        i = max(0, (self.maxstring - 3) // 2)
+        j = max(0, self.maxstring - 3 - i)
+        s = _repr(x[:i] + x[len(x) - j:])
+        return s[:i] + self.fillvalue + s[len(s) - j:]
+    def repr_int(self, x, level): return self._cut(_repr(x), self.maxlong)
+    def repr_instance(self, x, level):
+        try: s = _repr(x)
+        except Exception: return f"<{type(x).__name__} instance>"
+        return self._cut(s, self.maxother)
+aRepr = Repr()
+repr = aRepr.repr

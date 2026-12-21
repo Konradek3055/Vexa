@@ -1,0 +1,17 @@
+import statistics as s
+from fractions import Fraction as F
+from decimal import Decimal as D
+def t(f, *a, **k):
+    try: return f(*a, **k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+A = [1.5, 2.5, 2.5, 2.75, 3.25, 4.75]; B = [3, 1, 4, 1, 5, 9, 2, 6]
+for f in (s.mean, s.fmean, s.geometric_mean, s.harmonic_mean, s.median, s.median_low, s.median_high, s.median_grouped, s.mode, s.multimode, s.pvariance, s.variance, s.pstdev, s.stdev, s.quantiles):
+    print(f.__name__, t(f, A), t(f, B), t(f, [0.1] * 3), t(f, []), t(f, [7]), t(f, [D("0.5"), D("0.75"), D("0.625")]), t(f, [F(1, 6), F(1, 2), F(5, 3)]))
+print(s.mean([1, 2]), s.mean([1, 3]), s.mean([1, 2.5, F(1, 2)]), s.mean([1e30, 1, 3, -1e30]), t(s.mean, "ab"), s.mean([True, False]), s.mean([1.0, float("nan")]))
+print(s.fmean(A, weights=range(1, 7)), s.harmonic_mean([40, 60], weights=[5, 30]), s.variance(A, s.mean(A)), s.pvariance(B, 4), s.quantiles(B, n=10), s.quantiles(B, method="inclusive"), t(s.quantiles, B, method="x"))
+x, y = [1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 1, 2, 3, 1, 2, 3]
+print(s.covariance(x, y), s.correlation(x, y), s.correlation(x, [i ** 3 for i in x], method="ranked"), t(s.correlation, x, [1] * 9), s.linear_regression(x, y), s.linear_regression(x, y, proportional=True), t(s.covariance, [1], [1]), t(s.covariance, [1, 2], [1]))
+N = s.NormalDist(100, 15)
+print(N, N.pdf(110), N.cdf(130), N.inv_cdf(0.95), N.quantiles(4), N.zscore(85), round(N.overlap(s.NormalDist(110, 20)), 14), N + 5, 2 * N, N - N, -N, N / 2, 1 - N, N == s.NormalDist(100, 15), s.NormalDist.from_samples(B), N.inv_cdf(1e-12), N.inv_cdf(0.001))
+print([round(v, 6) for v in map(s.kde(B, h=1.5), [0, 2, 5])], [round(v, 6) for v in map(s.kde(B, 1.5, "triangular", cumulative=True), [0, 2, 5])], t(s.kde, B, 0), t(s.kde, B, 1, "x"))
+print(s.stdev([F(1, 3), F(2, 3)]), s.stdev([D(1), D(3)]), s.pstdev([1e-10, 2e-10, 3e-10]), s.stdev([10 ** 20, 10 ** 20 + 1, 10 ** 20 + 2]))

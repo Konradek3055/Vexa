@@ -163,4 +163,56 @@ std::string decodeText(VM& vm, Value bv, const std::string& encoding, const std:
     return out;
 }
 
+/** __base64(op, data): 0 = encode, 1 = decode and skip foreign characters, 2 = decode strictly. The text of an error is returned as str. */
+void VM::installBase64Natives() {
+    defineNative("__base64", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc != 2 || !a[1].isObj() || a[1].o->type != OT::Bytes) vm.fail("TypeError", "base64: expected bytes");
+        static const char TABLE[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const int64_t op = vm.intArg(a[0], "op");
+        const std::string& d = ((ObjBytes*)a[1].o)->data;
+        vm.budget((int64_t)d.size() / 16 + 1);
+        std::string out;
+        if (op == 0) {
+            out.reserve((d.size() + 2) / 3 * 4);
+            for (size_t i = 0; i < d.size(); i += 3) {
+                const size_t n = std::min<size_t>(3, d.size() - i);
+                uint32_t v = 0;
+                for (size_t k = 0; k < 3; k++) v = v << 8 | (k < n ? (unsigned char)d[i + k] : 0u);
+                for (size_t k = 0; k < 4; k++) out += k <= n ? TABLE[v >> (18 - 6 * k) & 63] : '=';
+            }
+            return vm.bytes(out);
+        }
+        const bool strict = op == 2;
+        int at = 0, pads = 0;                       // position in the group of four
+        bool padding = false;
+        uint32_t v = 0;
+        size_t chars = 0;
+        for (size_t i = 0; i < d.size(); i++) {
+            const char c = d[i];
+            if (c == '=') {
+                padding = true;
+                if (strict && at == 0) return vm.strv(i == 0 ? "Leading padding not allowed" : "Excess padding not allowed");
+                if (at >= 2) pads++;
+                if (strict && at + pads >= 4 && i + 1 < d.size()) return vm.strv("Excess data after padding");
+                continue;
+            }
+            const int x = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+            if (x < 0) { if (strict) return vm.strv("Only base64 data is allowed"); continue; }
+            if (strict && padding) return vm.strv("Discontinuous padding not allowed");
+            pads = 0;
+            chars++;
+            v = v << 6 | (uint32_t)x;
+            if (++at == 4) { out += (char)(v >> 16); out += (char)(v >> 8); out += (char)v; at = 0; v = 0; }
+        }
+        if (at == 1) return vm.text("Invalid base64-encoded string: number of data characters (" + std::to_string(chars) + ") cannot be 1 more than a multiple of 4");
+        if (at && at + pads < 4) return vm.strv("Incorrect padding");
+        if (at) {
+            v <<= 6 * (4 - at);
+            out += (char)(v >> 16);
+            if (at == 3) out += (char)(v >> 8);
+        }
+        return vm.bytes(out);
+    });
+}
+
 }  // namespace vx

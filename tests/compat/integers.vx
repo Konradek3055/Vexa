@@ -1,0 +1,31 @@
+# Long integers: exact results compared with CPython through checksums.
+import random, sys, math
+if hasattr(sys, "set_int_max_str_digits"): sys.set_int_max_str_digits(0)
+random.seed(5)
+def mix(h, r): return (h * 1000003 + r) % (2 ** 61 - 1)
+h = 0
+for i in range(1500):
+    a = random.getrandbits(random.choice([10, 60, 100, 400, 2000, 6000])); b = random.getrandbits(random.choice([10, 33, 64, 65, 200, 1500, 3000])) + 1
+    if i % 3 == 0: a = -a
+    if i % 5 == 0: b = -b
+    q, r = divmod(a, b)
+    assert q * b + r == a and (0 <= r < b or b < r <= 0)
+    for x in (q, r, a * b, a + b, a - b, a & b, a | b, a ^ b, ~a, a >> 13, a << 77, abs(a)): h = mix(h, x)
+    try: f = repr(a / b)
+    except OverflowError as e: f = str(e)
+    for c in f: h = mix(h, ord(c))
+    h = mix(h, (a > b) + 2 * (a == b) + 4 * (a < b))
+    if i % 300 == 0: print(i, h, f)
+for n in (3, 40, 79, 80, 81, 160, 333, 1200):          # around the limits of the multiplication algorithms
+    x, y = random.getrandbits(32 * n), random.getrandbits(32 * n - 5)
+    p = x * y
+    assert p // x == y and p % x == 0 and (x + y) ** 2 == x * x + 2 * p + y * y and (p + 1) % x == 1
+    print(n, p % (2 ** 61 - 1), x * x % 1000003, len(str(p)), int(str(p)) == p, int(hex(p), 16) == p)
+for a, b in ((2 ** 64 - 1, 2 ** 32), (2 ** 96, 2 ** 64 - 1), (2 ** 128 - 1, 2 ** 64 + 1), ((2 ** 32 - 1) << 64, (2 ** 32 - 1) << 32 | 1), (2 ** 95, 2 ** 63 + 2 ** 31)): print(divmod(a, b), divmod(-a, b), divmod(a, -b))
+print(2 ** 1000 / 3 ** 600, (10 ** 400) / (10 ** 399), 1 / 10 ** 400, -(10 ** 30) / 7, float(2 ** 53 + 1), float(2 ** 64 - 1), float(10 ** 23), (2 ** 1074) / (2 ** 2148), 3 / 2 ** 1075, 2 ** 1023 * 1.5, (2 ** 53 + 1) / 1)
+for f in (lambda: 10 ** 400 / 3, lambda: float(10 ** 400), lambda: 10 ** 400 * 1.0, lambda: 1 / (10 ** 30 - 10 ** 30), lambda: 10 ** 30 // 0, lambda: 1.0 * 10 ** 400, lambda: 2.0 ** 5000, lambda: 0 ** -1):
+    try: print(f())
+    except (OverflowError, ZeroDivisionError) as e: print(type(e).__name__)
+print(2 ** 53 + 1 == float(2 ** 53), 2 ** 60 == 2.0 ** 60, 10 ** 400 > 1e308, 10 ** 400 < float("inf"), 2 ** 53 + 1 > 2.0 ** 53, -10 ** 400 < -1e300, {2 ** 60: 1}[2.0 ** 60], hash(2 ** 70) == hash(2.0 ** 70), 10 ** 400 == float("nan"), 2 ** 60 + 0.5 == 2 ** 60)
+print(1.0 // 0.1, 1 // 0.1, -1.0 // 0.1, 7.5 // -2, 0.0 // 3, -0.0 // 3, 5 % -3.5, -5.5 % 2, divmod(1.0, 0.1), 5 // float("inf"), -5 // float("inf"), 5 % float("inf"), 1e300 // 1e-10, 6.0 // 2, 2 ** -1, 2 ** 0.5, (-8) ** 2, 3 ** 33)
+print(int("1" * 5000) % 10 ** 9, len(str(7 ** 9000)), math.isqrt(10 ** 600) == 10 ** 300, pow(3, 10 ** 30, 10 ** 25), (10 ** 50).bit_length(), int(1e300) % 97, (-10 ** 30).to_bytes(16, "big", signed=True).hex(), int.from_bytes(b"\xff" * 20, "little"))

@@ -1,0 +1,22 @@
+import base64, hashlib, binascii, io, hmac
+def t(f, *a, **k):
+    try: return f(*a, **k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+D = [b"", b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar", bytes(range(256)), b"\0" * 9, b"    xyz", b"\xff\xfb\xef"]
+for n in ("b64", "b32", "b32hex", "b16", "b85", "a85", "urlsafe_b64", "z85"):
+    if not hasattr(base64, n + "encode"): continue
+    e, d = getattr(base64, n + "encode"), getattr(base64, n + "decode")
+    print(n if n != "z85" else "b85", *[e(x) for x in D] if n != "z85" else "", [d(e(x)) == x for x in D])
+print(base64.b64encode(b"\xff\xfb\xef", b"-_"), base64.b64decode("_-_v", "-_"), base64.a85encode(b"hello world" * 3, adobe=True, wrapcol=20), base64.a85decode(b"<~87cUR\nD]j7BEbo7~>", adobe=True), base64.a85encode(b"        ", foldspaces=True), base64.b85encode(b"abc", pad=True), base64.b32decode("mzxw6===", casefold=True), base64.b32decode(b"MZXW6TQ0", map01=b"I"))
+for s in ("Zm9v", "Zm9", "Zm9v=", "Zg==", "Z", "Zm 9v\n", "Zm9v!", "=Zm9", "Zg=", "Zg==Zg==", "Zm=9v", "", "Zé"): print(repr(s), t(base64.b64decode, s), t(base64.b64decode, s, validate=True))
+print(t(base64.b64encode, "x"), t(base64.b16decode, "ab"), base64.b16decode("ab", True), t(base64.b32decode, "A"), t(base64.b32decode, "A1======"), t(base64.a85decode, b"zz\x80"), t(base64.a85decode, b"abczz"), t(base64.b85decode, b"a b"), base64.encodebytes(b"x" * 100), base64.decodebytes(b"eHg=\n"))
+o = io.BytesIO(); base64.encode(io.BytesIO(b"q" * 80), o); print(o.getvalue())
+for n in ("md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3_224", "sha3_256", "sha3_384", "sha3_512", "blake2b", "blake2s"):
+    h = getattr(hashlib, n)(b"ab"); h.update(b"c"); c = h.copy(); c.update(b"d")
+    all_ = getattr(hashlib, n)(); [all_.update(getattr(hashlib, n)(bytes(k % 251 for k in range(i))).digest()) for i in range(260)]
+    print(n, h.hexdigest()[:40], c.hexdigest()[-20:], h.digest_size, h.block_size, h.name, hashlib.new(n, b"").hexdigest()[:16], all_.hexdigest()[:24])
+print(hashlib.shake_128(b"x").hexdigest(40), hashlib.shake_256(b"y" * 500).digest(5), len(hashlib.shake_256(b"").digest(1000)))
+print(hashlib.blake2b(b"msg", digest_size=20, key=b"secret", salt=b"salt", person=b"me").hexdigest(), hashlib.blake2s(b"q" * 300, key=b"k" * 32, digest_size=9, fanout=2, depth=2, leaf_size=4096, node_offset=1, node_depth=1, inner_size=32, last_node=True).hexdigest(), hashlib.blake2b.MAX_KEY_SIZE)
+print(hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 1000).hex(), hashlib.pbkdf2_hmac("sha512", b"p" * 200, b"s", 10, 100).hex()[:30], hashlib.pbkdf2_hmac("sha1", b"password", b"salt", 2, 20).hex(), hashlib.scrypt(b"password", salt=b"NaCl", n=1024, r=8, p=2, dklen=64).hex())
+print(t(hashlib.new, "nope").split(" ")[0], t(hashlib.sha256, "x"), hashlib.file_digest(io.BytesIO(b"abc"), "sha256").hexdigest()[:9], hmac.new(b"k", b"m", "sha3_256").hexdigest()[:20], hmac.new(b"k" * 200, b"m", hashlib.blake2b).hexdigest()[:20])
+print(bytes.maketrans(b"ab", b"xy")[96:100], b"aabbc".translate(bytes.maketrans(b"ab", b"xy")), b"aabbc".translate(None, b"a"))

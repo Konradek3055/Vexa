@@ -1,13 +1,19 @@
-WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__")
+from reprlib import recursive_repr
+WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__")
+WRAPPER_UPDATES = ("__dict__",)
 
-def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=()):
+def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
     for name in assigned:
         if hasattr(wrapped, name):
-            setattr(wrapper, name, getattr(wrapped, name))
+            try: setattr(wrapper, name, getattr(wrapped, name))
+            except AttributeError: pass
+    for name in updated:
+        for k, v in getattr(wrapped, name, {}).items():
+            if k != "__wrapped__": setattr(wrapper, k, v)
     wrapper.__wrapped__ = wrapped
     return wrapper
 
-def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=()):
+def wraps(wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPPER_UPDATES):
     return lambda wrapper: update_wrapper(wrapper, wrapped, assigned, updated)
 
 _MISSING = object()
@@ -37,6 +43,10 @@ class partial:
         self.keywords = keywords
     def __call__(self, *args, **keywords):
         return self.func(*self.args, *args, **{**self.keywords, **keywords})
+    def __get__(self, instance, owner=None): return self        # Python: a partial in a class does not bind self
+    def __reduce__(self): return type(self), (self.func,), (self.func, self.args, self.keywords, None)
+    def __setstate__(self, state): self.func, self.args, self.keywords = state[:3]
+    @recursive_repr()
     def __repr__(self):
         parts = [repr(self.func)] + [repr(a) for a in self.args] + [f"{k}={v!r}" for k, v in self.keywords.items()]
         return "functools.partial(" + ", ".join(parts) + ")"
@@ -155,28 +165,88 @@ def cmp_to_key(mycmp):
         __hash__ = None
     return K
 
+def _mro_with_abcs(cls, registry):
+    """The classes of cls, most specific first; registered abstract classes that only recognise cls come where they fit best."""
+    mro = list(cls.__mro__)
+    extra = [t for t in registry if t not in mro and isinstance(t, type) and issubclass(cls, t)]
+    extra = [t for t in extra if not any([o is not t and t in o.__mro__ for o in extra])] + [t for t in extra if any([o is not t and t in o.__mro__ for o in extra])]
+    at = len(mro) - 1
+    for i, c in enumerate(mro):
+        if c is object: at = i; break
+    return mro[:at] + extra + mro[at:], extra
+
 def singledispatch(func):
-    registry = {object: func}
+    import types
+    registry, seen = {object: func}, {}
     def dispatch(cls):
-        if cls in registry:
-            return registry[cls]
-        if hasattr(cls, "__mro__"):
-            for c in cls.__mro__:
-                if c in registry:
-                    return registry[c]
-        if cls is bool and int in registry:
-            return registry[int]
+        if cls in seen: return seen[cls]
+        found = registry.get(cls)
+        if found is None:
+            order, extra = _mro_with_abcs(cls, registry)
+            hits = [c for c in order if c in registry]
+            if len(hits) > 1 and hits[0] in extra and hits[1] in extra and hits[0] not in hits[1].__mro__ and hits[1] not in hits[0].__mro__:
+                raise RuntimeError(f"Ambiguous dispatch: {hits[0]} or {hits[1]}")
+            found = registry[hits[0]] if hits else func
+        seen[cls] = found
+        return found
+    def is_union(t): return isinstance(t, types.UnionType) or getattr(t, "__origin__", None) is __import__("typing").Union
+    def valid(t): return isinstance(t, type) and not isinstance(t, types.GenericAlias) or is_union(t) and all([isinstance(a, type) for a in t.__args__])
+    def register(cls, func=None):
+        if func is None:
+            if valid(cls): return lambda f: register(cls, f)
+            hints = getattr(cls, "__annotations__", {})
+            if not hints: raise TypeError(f"Invalid first argument to `register()`: {cls!r}. Use either `@register(some_class)` or plain `@register` on an annotated function.")
+            func = cls
+            from typing import get_type_hints
+            name, cls = next(iter(get_type_hints(func).items()))
+            if not valid(cls):
+                raise TypeError(f"Invalid annotation for {name!r}. {cls!r} " + ("not all arguments are classes." if is_union(cls) else "is not a class."))
+        elif not valid(cls): raise TypeError(f"Invalid first argument to `register()`. {cls!r} is not a class or union type.")
+        for t in cls.__args__ if is_union(cls) else (cls,): registry[t] = func
+        seen.clear()
         return func
-    def register(cls, impl=None):
-        if impl is None:
-            return lambda f: register(cls, f)
-        registry[cls] = impl
-        return impl
+    name = getattr(func, "__name__", "singledispatch function")
     def wrapper(*args, **kw):
-        if not args:
-            raise TypeError(func.__name__ + " requires at least 1 positional argument")
-        return dispatch(type(args[0]))(*args, **kw)
-    wrapper.register = register
-    wrapper.dispatch = dispatch
-    wrapper.registry = registry
+        if not args: raise TypeError(f"{name} requires at least 1 positional argument")
+        return dispatch(args[0].__class__)(*args, **kw)
+    wrapper.register, wrapper.dispatch, wrapper.registry = register, dispatch, types.MappingProxyType(registry)
+    wrapper._clear_cache = seen.clear
     return update_wrapper(wrapper, func)
+
+class partialmethod:
+    """partial() for a method: self comes first, then the stored arguments."""
+    def __init__(self, func, /, *args, **keywords):
+        if not callable(func) and not hasattr(func, "__get__"): raise TypeError(f"{func!r} is not callable or a descriptor")
+        if isinstance(func, partialmethod):
+            args, keywords, func = func.args + args, {**func.keywords, **keywords}, func.func
+        self.func, self.args, self.keywords = func, args, keywords
+    def __get__(self, obj, cls=None):
+        get = getattr(type(self.func), "__get__", None)
+        if isinstance(self.func, (staticmethod, classmethod)) or get is not None and not callable(self.func):
+            return partial(self.func.__get__(obj, cls), *self.args, **self.keywords)
+        func, args, keywords = self.func, self.args, self.keywords
+        if obj is None:
+            def method(self, /, *more, **kw): return func(self, *args, *more, **{**keywords, **kw})
+        else:
+            def method(*more, **kw): return func(obj, *args, *more, **{**keywords, **kw})
+        method.__isabstractmethod__ = getattr(func, "__isabstractmethod__", False)
+        return method
+    def __repr__(self):
+        parts = [repr(self.func)] + [repr(a) for a in self.args] + [f"{k}={v!r}" for k, v in self.keywords.items()]
+        return "functools.partialmethod(" + ", ".join(parts) + ")"
+
+class singledispatchmethod:
+    def __init__(self, func):
+        if not callable(func) and not hasattr(func, "__get__"): raise TypeError(f"{func!r} is not callable or a descriptor")
+        self.dispatcher, self.func = singledispatch(func), func
+    def register(self, cls, method=None): return self.dispatcher.register(cls, func=method)
+    def __get__(self, obj, cls=None):
+        dispatch = self.dispatcher.dispatch
+        name = getattr(self.func, "__name__", "singledispatchmethod method")
+        def method(*args, **kw):
+            if not args: raise TypeError(f"{name} requires at least 1 positional argument")
+            f = dispatch(args[0].__class__)
+            return (f.__get__(obj, cls) if hasattr(f, "__get__") else f)(*args, **kw)
+        method.__isabstractmethod__ = getattr(self.func, "__isabstractmethod__", False)
+        method.register = self.register
+        return update_wrapper(method, self.func) if hasattr(self.func, "__name__") else method

@@ -164,6 +164,7 @@ r = run("try:\n    while True: pass\nexcept BaseException: print('CAUGHT')\nprin
 check("limit is fatal", r is not None and "CAUGHT" not in r.stdout and "AFTER" not in r.stdout and r.returncode == 1, r)
 # ---- memory safety: containers changed while the VM works on them
 SAFE = {
+    "names of kept methods": "import gc\nf = [getattr(t, a + b) for t in ('x', str, [], {}) for a, b in (('swap', 'case'), ('ap', 'pend'), ('ke', 'ys')) if hasattr(t, a + b)]\np = property(lambda s: 1)\ns = p.setter\ndel p\ng = str.__class_getitem__\nfor i in range(3):\n    x = ['q%d' % k * 9 for k in range(60000)]\n    gc.collect()\nfor h in f:\n    try: h('aB')\n    except TypeError: pass\ns(lambda s, v: 0)\nprint('ok')",
     "sort comparator shrinks": "l = list(range(100))\ndef k(x):\n    l.clear()\n    return x\ntry: l.sort(key=k)\nexcept ValueError: pass\nprint('ok')",
     "sort inconsistent": "import random, functools\nl = list(range(1000))\nl.sort(key=functools.cmp_to_key(lambda a, b: random.choice([-1, 0, 1])))\nprint('ok' if sorted(l) == list(range(1000)) else 'lost')",
     "lt clears": "class A:\n    def __lt__(self, o):\n        l.clear()\n        return True\nl = [A() for _ in range(50)]\ntry: l.sort()\nexcept ValueError: pass\nprint('ok')",

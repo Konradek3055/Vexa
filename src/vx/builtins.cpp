@@ -207,6 +207,14 @@ def __str_maketrans(x, y=None, z=None):
         d[ord(c)] = None
     return d
 
+def __bytes_maketrans(x, y):
+    if len(x) != len(y):
+        raise ValueError("maketrans arguments must have same length")
+    t = bytearray(range(256))
+    for a, b in zip(x, y):
+        t[a] = b
+    return bytes(t)
+
 def __bytes_fromhex(s):
     s = "".join(s.split())
     if len(s) % 2:
@@ -1215,7 +1223,7 @@ void VM::builtins() {
         if (std::isnan(d)) vm.fail("ValueError", "cannot convert float NaN to integer");
         if (std::isinf(d)) vm.fail("OverflowError", "cannot convert float infinity to integer");
         d = std::trunc(d);
-        if (std::fabs(d) >= 9007199254740992.0) { Value r; if (parseBigInt(vm, [&] { char b[64]; snprintf(b, sizeof b, "%.0f", d); return std::string(b); }(), r)) return r; }
+        if (std::fabs(d) >= 9007199254740992.0) return intOf(vm, d);
         return Value::num(d);
     });
     def("float", [](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -1239,7 +1247,11 @@ void VM::builtins() {
         }
         if (a[0].isObj() && a[0].o->type == OT::Bytes) { Value t = vm.text(((ObjBytes*)a[0].o)->data); return vm.callValue(vm.global("float"), 1, &t); }
         if (vm.opClass(a[0])) for (const char* n : {"__float__", "__index__"}) { bool done = false; Value r = vm.instanceOp(a[0], n, Value::nil(), done); if (done) return Value::fnum(vm.numArg(r, "float")); }
-        if (a[0].isObj() && a[0].o->type == OT::BigInt) return Value::fnum(bigToDouble(a[0]));
+        if (a[0].isObj() && a[0].o->type == OT::BigInt) {
+            const double d = bigToDouble(a[0]);
+            if (std::isinf(d)) vm.fail("OverflowError", "int too large to convert to float");
+            return Value::fnum(d);
+        }
         return Value::fnum(vm.numArg(a[0], "float"));
     });
     def("str", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
@@ -1883,7 +1895,7 @@ void VM::builtins() {
             if (k > 8 * (int64_t)std::min<size_t>(vm.limits.maxString, 1u << 26)) vm.fail("OverflowError", "too many random bits");
             if (k <= 53) r = Value::num((double)t->bits((int)k));
             else {
-                std::vector<uint32_t> mag;
+                Words mag;
                 for (; k > 0; k -= 32) mag.push_back(k >= 32 ? t->next() : t->next() >> (32 - k));
                 r = makeInt(vm, false, std::move(mag));
             }
