@@ -177,6 +177,7 @@ private:
             if (it != cur->locals.end()) { emit(OP_GET_LOCAL, it->second, line); return; }
             int up = resolveUpval(cur, n);
             if (up >= 0) { emit(OP_GET_UPVAL, up, line); return; }
+            if (n == "__class__") { emit(OP_NIL, 0, line); emit(OP_GET_SUPER, nameConst(""), line); return; }      // the class around this method
         }
         emit(OP_GET_GLOBAL, nameConst(n), line);
     }
@@ -1019,14 +1020,29 @@ private:
         }
     }
 
-    bool isSuper(Expr* e) { return e->k == EK::Call && e->a->k == EK::Name && e->a->s == "super"; }
+    /** super() without arguments: the class and the object are those of the method around it. */
+    bool isSuper(Expr* e) { return e->k == EK::Call && e->a->k == EK::Name && e->a->s == "super" && e->items.empty() && e->ops.empty(); }
     void loadSelf(int l) {
-        if (cur->module || !cur->fn->isMethod || cur->fn->nparams == 0) throw VxError("super() works only inside a method", l);
-        emit(OP_GET_LOCAL, 0, l);
+        FuncState* m = cur;
+        while (m && !m->module && (!m->fn->isMethod || (m->fn->nparams == 0 && m->fn->varargs != 0))) m = m->enclosing;
+        if (!m || m->module) { emit(OP_GET_GLOBAL, nameConst("__super_fail"), l); emit(OP_CALL, 0, l); return; }      // RuntimeError when it runs
+        if (m->fn->nparams == 0) {                // def f(*args): super().f()
+            if (m == cur) emit(OP_GET_LOCAL, 0, l); else for (auto& [n, slot] : m->locals) if (slot == 0) { loadName(n, l); break; }
+            emit(OP_CONST, constant(Value::num(0)), l);
+            emit(OP_GET_INDEX, 0, l);
+        } else if (m == cur) emit(OP_GET_LOCAL, 0, l);
+        else loadName(m->fn->paramNames[0]->s, l);
     }
 
     void call(Expr* e) {
         int l = e->line;
+        if (isSuper(e)) {               // s = super()
+            emit(OP_GET_GLOBAL, nameConst("super"), l);
+            emit(OP_NIL, 0, l); emit(OP_GET_SUPER, nameConst(""), l);
+            loadSelf(l);
+            emit(OP_CALL, 2, l);
+            return;
+        }
         if (hasStar(e) || std::find(e->ops.begin(), e->ops.end(), "**") != e->ops.end()) {     // f(*a, b, *c, **d, k=1, **e)
             expr(e->a.get());
             starList(e->items, l);

@@ -1,0 +1,122 @@
+# inspect, pprint, shlex, graphlib, difflib, configparser, tomllib
+import inspect, pprint, shlex, graphlib, difflib, configparser, tomllib, io, collections, functools
+from dataclasses import dataclass, field
+def f(a, b: int = 2, /, c=3, *args: str, d, e: "x" = 5, **kw) -> int:
+    """Doc
+        more
+    """
+    return a
+s = inspect.signature(f)
+print(s, list(s.parameters), s.parameters["b"].kind, s.parameters["b"].default, s.return_annotation, repr(s.parameters["e"]))
+b = s.bind(1, d=4, z=9)
+b.apply_defaults()
+print(b.arguments, b.args, b.kwargs)
+for a, k in ( ((1, 2, 3, 4, 5), {"d": 1}), ((1,), {"d": 1, "a": 5})):
+    try: print(s.bind(*a, **k).arguments)
+    except TypeError as e: print(e)
+class C:
+    "class doc"
+    def __init__(self, x, y=1): pass
+    def m(self, q): "method"
+    @staticmethod
+    def st(z): pass
+    @classmethod
+    def cm(cls, w): pass
+    @property
+    def p(self): pass
+print(inspect.signature(C), inspect.signature(C(1).m), inspect.signature(C.m), inspect.signature(C.st), inspect.signature(C.cm), inspect.signature(functools.partial(f, 1, d=5)), inspect.signature(lambda x, *y: 1))
+print(inspect.isfunction(f), inspect.isclass(C), inspect.ismethod(C(1).m), inspect.isbuiltin(len), inspect.getdoc(f), inspect.cleandoc("a\n   b\n     c"), inspect.getmro(C)[0] is C, inspect.getfullargspec(f)[:4])
+print(inspect.getsource(C.m), inspect.getsource(f).count("\n"), [n for n, v in inspect.getmembers(C, inspect.isfunction)])
+def gen(): yield 1
+g = gen()
+print(inspect.isgeneratorfunction(gen), inspect.getgeneratorstate(g), next(g), inspect.getgeneratorstate(g), list(g), inspect.getgeneratorstate(g), inspect.currentframe().f_lineno, inspect.stack()[0].function)
+
+@dataclass
+class Item:
+    name: str
+    values: list = field(default_factory=list)
+d = {"name": "something long here", "list": list(range(30)), "nested": {"a": {"b": {"c": [1, 2, (3,), {4, 5}]}}, "text": "lorem ipsum dolor sit amet " * 6}, "tuple": ("x" * 30, "y" * 30, "z" * 30), 5 if False else "five": None}
+pprint.pprint(d)
+pprint.pprint(d, width=40, indent=2, depth=2)
+pprint.pprint(d, compact=True, sort_dicts=False)
+pprint.pprint([Item("a" * 30, ["b" * 30, "c" * 30]), Item("q")])
+pprint.pprint(collections.Counter("aab" * 3))
+pprint.pprint(collections.defaultdict(int, {"k" * 40: 1, "j" * 40: 2}))
+pprint.pprint(collections.OrderedDict([("k" * 40, 1), ("j" * 40, 2)]))
+pprint.pprint(b"abc" * 60)
+pprint.pprint(set("abc"), width=5)
+print(pprint.pformat({"b": 1, "a": 2}), pprint.saferepr([1, {"z": 1, "y": 2}]))
+
+print(shlex.split("a 'b c' \"d \\\" e\" f\\ g # no"), shlex.split("a # c", comments=True), shlex.quote("it's"), shlex.join(["a b", "c"]), list(shlex.shlex("x=1; y='2 3'")), list(shlex.shlex("a&&b||c", punctuation_chars=True)))
+try: shlex.split("'open")
+except ValueError as e: print(e)
+t = graphlib.TopologicalSorter({"d": {"b", "c"}, "b": {"a"}, "c": {"a"}})
+print(list(t.static_order())[0], list(graphlib.TopologicalSorter({1: [2], 2: [3]}).static_order()))
+try: list(graphlib.TopologicalSorter({1: [2], 2: [1]}).static_order())
+except graphlib.CycleError as e: print(e.args[0], sorted(set(e.args[1])))
+a, b = "one\ntwo\nthree\nfour\nfive\n".splitlines(True), "one\ntoo\nthree\nfour\nsix\nfive\n".splitlines(True)
+print("".join(difflib.unified_diff(a, b, "x", "y")), "".join(difflib.ndiff(a, b)), "".join(difflib.context_diff(a, b, "x", "y")))
+m = difflib.SequenceMatcher(None, "private Thread currentThread;", "private volatile Thread currentThread;")
+print(round(m.ratio(), 3), m.get_matching_blocks(), m.get_opcodes(), difflib.get_close_matches("appel", ["ape", "apple", "peach", "puppy"]), "".join(difflib.restore(difflib.ndiff(a, b), 2)) == "".join(b))
+
+c = configparser.ConfigParser()
+c.read_string("""[DEFAULT]
+home = /h
+[a]
+x: 1
+path = %(home)s/bin
+multi = one
+    two
+
+    three
+; comment
+on = yes
+[b]
+Key = V%%
+""")
+print(c.sections(), dict(c["a"]), c.getint("a", "x"), c.getboolean("a", "on"), c["b"]["key"], c.get("b", "nope", fallback="d"), c["a"].getint("x"), "x" in c["a"], c.has_option("b", "home"), c.options("b"), c["a"].get("zz"), c["a"].getint("zz", 7))
+o = io.StringIO()
+c["new"] = {"k": "v"}
+c.write(o)
+print(o.getvalue())
+for x in ("[a]\nx=1\nx=2", "x=1", "[a]\n[a]", "[a]\nbad"):
+    try: configparser.ConfigParser().read_string(x)
+    except configparser.Error as e: print(type(e).__name__, e)
+for q in (lambda: c.get("a", "q"), lambda: c.get("q", "a")):
+    try: q()
+    except configparser.Error as e: print(e)
+e = configparser.ConfigParser(interpolation=configparser.ExtendedInterpolation())
+e.read_dict({"p": {"r": "/x"}, "q": {"z": "${p:r}/y", "w": "${z}!"}})
+print(e["q"]["w"])
+
+print(tomllib.loads('''
+title = "T \\u00e9 \\"q\\""
+[owner]
+dob = 1979-05-27T07:32:00-08:00
+d = 1979-05-27
+t = 07:32:00.5
+[db]
+ports = [ 8000, 8001, # c
+ 8002, ]
+data = [["a"], [1.5, -2e3, inf]]
+hex = 0xDEAD_BEEF
+neg = -17
+big = 1_000
+b = true
+point = { x = 1, y.z = 'lit\\n' }
+"quoted key".sub = """
+multi \\
+   line"""
+raw = \'\'\'
+a
+b\'\'\'
+[[products]]
+name = "H"
+[[products]]
+[products.info]
+k = 1
+[a.b.c]
+'''))
+for x in ("a=1\na=2", "a", "[a]\n[a]", "a = ", 'a = "x', "a = 01", "a={b=1}\n[a.c]", "a=[1,2", "[[a]]\n[a]", "a.b=1\na=2", "a = 2024-13-01", 'a = "\\q"'):
+    try: print(tomllib.loads(x))
+    except tomllib.TOMLDecodeError as e: print("bad")

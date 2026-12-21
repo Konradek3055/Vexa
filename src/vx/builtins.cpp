@@ -1913,6 +1913,12 @@ void VM::builtins() {
         vm.weaks.push_back(w);
         return Value::obj(w);
     });
+    def("__gen_started", [](VM&, int, Value* a, const KwArgs*) { return Value::boolean(is(a[0], OT::Gen) && (((ObjGen*)a[0].o)->running || ((ObjGen*)a[0].o)->ip > 0)); });
+    def("__super_fail", [](VM& vm, int, Value*, const KwArgs*) -> Value { vm.fail("RuntimeError", "super(): no arguments"); });
+    def("__super_attr", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (!is(a[1], OT::Class)) vm.fail("TypeError", "super() argument 1 must be a type, not " + std::string(vm.typeName(a[1])));
+        return vm.superAttr(a[0], (ObjClass*)a[1].o, vm.intern((ObjStr*)a[2].o));
+    });
     def("__weak_get", [](VM&, int, Value* a, const KwArgs*) { return is(a[0], OT::Weak) && ((ObjWeak*)a[0].o)->target ? Value::obj(((ObjWeak*)a[0].o)->target) : Value::nil(); });
     def("__gc_collect", [](VM& vm, int, Value*, const KwArgs*) {
         // Safe only when no other native function is waiting with values the collector cannot see

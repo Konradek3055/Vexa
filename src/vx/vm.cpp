@@ -1129,6 +1129,39 @@ Value VM::bindMember(Value self, Value m, ObjClass* cls) {
     return m;
 }
 
+/** super().name in a method of `owner`: the next class after it in the MRO of type(self). */
+Value VM::superAttr(Value self, ObjClass* owner, ObjStr* name) {
+    const bool onClass = self.isObj() && self.o->type == OT::Class;
+    ObjClass* start = self.isObj() && !onClass && opClass(self) ? opClass(self) : owner;
+    if (onClass && owner) {                             // classmethod, __new__ or a method of a metaclass
+        auto* sc = (ObjClass*)self.o;
+        start = sc->isSubclassOf(owner) ? sc : sc->meta && sc->meta->isSubclassOf(owner) ? sc->meta : owner;
+    }
+    if (Value* m = owner && start ? start->lookupAfter(owner, name) : nullptr) {
+        if (name->s == "__new__") return m->isObj() && m->o->type == OT::Desc ? ((ObjDesc*)m->o)->fn : *m;     // a static method
+        return bindMember(self, *m, start);
+    }
+    auto bound = [&](const char* n, NativeFn fn) { return Value::obj(alloc<ObjBound>(self, Value::obj(alloc<ObjNative>(n, std::move(fn))))); };
+    if (onClass && name->s == "__call__")               // super().__call__() in a metaclass
+        return bound("__call__", [](VM& vm, int argc, Value* a, const KwArgs* kw) { return vm.instantiate((ObjClass*)a[0].o, argc - 1, a + 1, kw); });
+    if (start && start->nat) {                          // class X(dict): the built-in type comes after all classes
+        Value d = typeDunder(start->nat->name, name);
+        if (!d.isNil()) return name->s == "__new__" ? d : Value::obj(alloc<ObjBound>(self, d));
+        if (builtinHas(start->nat->name, name->s)) { Value u = getAttr(Value::obj(start->nat), name); return onClass ? u : Value::obj(alloc<ObjBound>(self, u)); }
+    }
+    if (owner && (owner->flags & ObjClass::F_ISMETA)) {
+        if (name->s == "__new__") return Value::obj(alloc<ObjNative>("__new__", [](VM& vm, int argc, Value* a, const KwArgs* kw) {       // super().__new__(mcs, name, bases, ns)
+            if (argc < 1 || !a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "type.__new__(X): X is not a type object");
+            return vm.makeClass((ObjClass*)a[0].o, argc - 1, a + 1, kw);
+        }));
+        if (Value d = typeDunder("type", name); !d.isNil() && name != s_init) return Value::obj(alloc<ObjBound>(self, d));
+    }
+    if (name != s_init) if (Value* om = objectClass->lookup(name)) return om->isObj() && om->o->type == OT::Desc ? ((ObjDesc*)om->o)->fn : Value::obj(alloc<ObjBound>(self, *om));
+    // super().__init__() with no base class – does nothing
+    if (name == s_init) return Value::obj(alloc<ObjNative>("init", [](VM&, int, Value*, const KwArgs*) { return Value::nil(); }));
+    fail("AttributeError", "'super' object has no attribute '" + name->s + "'");
+}
+
 /** C3 linearisation (the same method resolution order as Python). */
 void VM::computeMro(ObjClass* c) {
     std::vector<std::vector<ObjClass*>> seqs;
@@ -3013,6 +3046,7 @@ void VM::execute(size_t stopDepth) {
                         ObjClosure* cl = alloc<ObjClosure>(fn);
                         cl->defaults.assign(&stack[sp - nd], &stack[sp]);
                         sp -= nd;
+                        cl->owner = f->cl->owner;           // super() in a nested function
                         for (auto& u : fn->upvals) cl->up.push_back(u.local ? capture(f->base + u.index) : f->cl->up[u.index]);
                         push(Value::obj(cl));
                         break;
@@ -3277,47 +3311,8 @@ void VM::execute(size_t stopDepth) {
                     case OP_GET_SUPER: {
                         SAVE();
                         Value self = pop();
-                        ObjClass* owner = f->cl->owner;
-                        // super(): next class after the method's class in the MRO of type(self)
-                        ObjClass* start = self.isObj() && self.o->type != OT::Class && opClass(self) ? opClass(self) : owner;
-                        if (self.isObj() && self.o->type == OT::Class && owner) {       // classmethod, __new__ or a method of a metaclass
-                            auto* sc = (ObjClass*)self.o;
-                            start = sc->isSubclassOf(owner) ? sc : sc->meta && sc->meta->isSubclassOf(owner) ? sc->meta : owner;
-                        }
-                        Value* m = owner && start ? start->lookupAfter(owner, KSTR(arg)) : nullptr;
-                        if (!m) {
-                            if (self.isObj() && self.o->type == OT::Class && KSTR(arg)->s == "__call__") {      // super().__call__() in a metaclass
-                                push(Value::obj(alloc<ObjBound>(self, Value::obj(alloc<ObjNative>("__call__", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
-                                    return vm.instantiate((ObjClass*)a[0].o, argc - 1, a + 1, kw);
-                                })))));
-                                break;
-                            }
-                            if (start && start->nat) {              // class X(dict): the built-in type comes after all classes
-                                Value d = typeDunder(start->nat->name, KSTR(arg));
-                                if (!d.isNil()) { push(KSTR(arg)->s == "__new__" ? d : Value::obj(alloc<ObjBound>(self, d))); break; }
-                                if (builtinHas(start->nat->name, KSTR(arg)->s)) {
-                                    Value u = getAttr(Value::obj(start->nat), KSTR(arg));
-                                    push(self.isObj() && self.o->type == OT::Class ? u : Value::obj(alloc<ObjBound>(self, u)));
-                                    break;
-                                }
-                            }
-                            if (KSTR(arg)->s == "__new__" && owner && (owner->flags & ObjClass::F_ISMETA)) {       // super().__new__(mcs, name, bases, ns)
-                                push(Value::obj(alloc<ObjNative>("__new__", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
-                                    if (argc < 1 || !a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "type.__new__(X): X is not a type object");
-                                    return vm.makeClass((ObjClass*)a[0].o, argc - 1, a + 1, kw);
-                                })));
-                                break;
-                            }
-                            if (KSTR(arg) != s_init) if (Value* om = objectClass->lookup(KSTR(arg))) {
-                                push(om->isObj() && om->o->type == OT::Desc ? ((ObjDesc*)om->o)->fn : Value::obj(alloc<ObjBound>(self, *om)));
-                                break;
-                            }
-                            // super().__init__() with no base class – does nothing
-                            if (KSTR(arg) == s_init) { push(Value::obj(alloc<ObjNative>("init", [](VM&, int, Value*, const KwArgs*) { return Value::nil(); }))); break; }
-                            fail("AttributeError", "super(): no base class has '" + KSTR(arg)->s + "'");
-                        }
-                        if (KSTR(arg)->s == "__new__") push(m->isObj() && m->o->type == OT::Desc ? ((ObjDesc*)m->o)->fn : *m);     // a static method
-                        else push(bindMember(self, *m, start));
+                        if (KSTR(arg)->s.empty()) { push(f->cl->owner ? Value::obj(f->cl->owner) : Value::nil()); break; }       // __class__
+                        push(superAttr(self, f->cl->owner, KSTR(arg)));
                         break;
                     }
                     case OP_TRY_BEGIN: handlers.push_back({frames.size() - 1, sp, arg, curExc}); break;

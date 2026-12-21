@@ -902,6 +902,7 @@ struct VM {
     ObjDict* compilingGlobals = nullptr;      // set while compiling a module: functions get these globals
     std::vector<std::string> importing;       // modules being imported right now (cycle detection)
     Value importModule(ObjStr* name);
+    Value superAttr(Value self, ObjClass* owner, ObjStr* name);
     Value bindMember(Value self, Value m, ObjClass* cls);
     void computeMro(ObjClass* c);
     /** json module (pure; every profile). Called by the VM constructor. */
