@@ -162,11 +162,22 @@ std::string fmtNum(double d) {
         return std::string(b, r.ptr);
     }
     // the shortest text that reads back as exactly the same number
-    for (int prec = 12; prec <= 17; prec++) {
-        snprintf(b, sizeof b, "%.*g", prec, d);
-        if (std::strtod(b, nullptr) == d) break;
+    auto r = std::to_chars(b, b + sizeof b - 1, d, std::chars_format::scientific);
+    *r.ptr = 0;
+    std::string out, dig;
+    const char* p = b;
+    if (*p == '-') { out = "-"; p++; }
+    for (; p < r.ptr && *p != 'e'; p++) if (*p != '.') dig += *p;
+    const int e = std::atoi(p + 1), n = (int)dig.size();           // d = D.DDD × 10^e
+    if (e < -4 || e >= 16) {
+        out += dig[0];
+        if (n > 1) out += "." + dig.substr(1);
+        snprintf(b, sizeof b, "e%c%02d", e < 0 ? '-' : '+', std::abs(e));
+        return out + b;
     }
-    return b;
+    if (e < 0) return out + "0." + std::string((size_t)(-e - 1), '0') + dig;
+    if (n <= e + 1) return out + dig + std::string((size_t)(e + 1 - n), '0');
+    return out + dig.substr(0, (size_t)e + 1) + "." + dig.substr((size_t)e + 1);
 }
 
 // ====================================================================== VM
@@ -531,7 +542,7 @@ const char* VM::typeName(Value v) {
 const char* VM::rawTypeName(Value v) {
     v = unbox(v);
     switch (v.t) {
-        case VT::Nil: return "None";
+        case VT::Nil: return "NoneType";
         case VT::Bool: return "bool";
         case VT::Num: return !v.fl && v.n == std::floor(v.n) && std::fabs(v.n) < 9007199254740992.0 ? "int" : "float";
         case VT::Obj:
@@ -634,7 +645,7 @@ std::string VM::toStr(Value v, bool repr) {
         case VT::Nil: return "None";
         case VT::Bool: return v.b ? "True" : "False";
         case VT::Num:
-            if (v.fl && std::isfinite(v.n) && v.n == std::floor(v.n) && std::fabs(v.n) < 1e16) return fmtNum(v.n) + ".0";   // 26.0 like Python
+            if (v.fl && std::isfinite(v.n) && v.n == std::floor(v.n) && std::fabs(v.n) < 1e16) return (v.n == 0 && std::signbit(v.n) ? "-0" : fmtNum(v.n)) + ".0";   // 26.0 like Python
             return fmtNum(v.n);
         case VT::Obj: break;
     }
@@ -912,6 +923,19 @@ bool VM::richCompare(int op, Value a, Value b) {
         return richCompare(op, isView(a) ? viewSet((ObjView*)a.o) : a, isView(b) ? viewSet((ObjView*)b.o) : b);
     }
     if ((a.isNum() && std::isnan(a.n)) || (b.isNum() && std::isnan(b.n))) return false;
+    if (a.isObj() && b.isObj() && a.o->type == OT::List && b.o->type == OT::List && ((ObjList*)a.o)->tuple == ((ObjList*)b.o)->tuple) {
+        if (dataDepth >= 200) error("Data nested too deeply to compare");
+        DepthGuard g(dataDepth);
+        auto &x = ((ObjList*)a.o)->v, &y = ((ObjList*)b.o)->v;
+        for (size_t i = 0; i < x.size() && i < y.size(); i++) {
+            const Value p = x[i], q = y[i];             // the comparison may run code that changes the lists
+            if (!equal(p, q)) return richCompare(op, p, q);
+        }
+        return op == C_LT ? x.size() < y.size() : op == C_GT ? x.size() > y.size() : op == C_LE ? x.size() <= y.size() : x.size() >= y.size();
+    }
+    auto real = [](const Value& v) { return v.isNum() || v.isBool() || (v.isObj() && v.o->type == OT::BigInt); };
+    if (!(real(a) && real(b)) && !(a.isObj() && b.isObj() && a.o->type == b.o->type && (a.o->type == OT::Str || a.o->type == OT::Bytes)))
+        fail("TypeError", std::string("'") + sym[op] + "' not supported between instances of '" + typeName(a) + "' and '" + typeName(b) + "'");
     int c = compare(a, b);
     return op == C_LT ? c < 0 : op == C_GT ? c > 0 : op == C_LE ? c <= 0 : c >= 0;
 }
@@ -931,7 +955,18 @@ Value VM::compareOp(int op, Value a, Value b) {
         case C_NOT_IN: return Value::boolean(!contains(b, a));
         case C_IS: return Value::boolean(identical(a, b));
         case C_IS_NOT: return Value::boolean(!identical(a, b));
-        default: return Value::boolean(richCompare(op, a, b));
+        default: {
+            if (opClass(a) || opClass(b)) {
+                static const char* names[] = {"__lt__", "__gt__", "__le__", "__ge__"};
+                static const char* refl[] = {"__gt__", "__lt__", "__ge__", "__le__"};
+                bool done = false;
+                Value r = instanceOp(a, names[op], b, done);
+                if (done && !isNotImpl(r)) return r;
+                r = instanceOp(b, refl[op], a, done);
+                if (done && !isNotImpl(r)) return r;
+            }
+            return Value::boolean(richCompare(op, a, b));
+        }
     }
 }
 

@@ -124,3 +124,9 @@ for a in range(2):
     else: break
     print("no")
 print(a)
+print(-0.0, [-0.0], repr(-0.0), str(-0.0), {1:-0.0}, 0.0*-1, f"{-0.0}")
+def t(f, *a, **k):
+    try: return f(*a, **k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+print(t(sorted,[1,"a"]), t(lambda: 1<"a"), t(max,1,"a"), t(lambda: [1]<["a"]), t(lambda: {}<{}), t(lambda: None>=1), t(lambda:(1,)<[1]), t(min,[1,None]), t(lambda:1j<2))
+import json; print(json.dumps(-0.0))

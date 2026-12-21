@@ -398,6 +398,8 @@ template <class Less> void safeSort(std::vector<uint32_t>& ix, Less less) {
     }
 }
 
+}  // namespace
+
 void sortValues(VM& vm, ValVec& v, Value key, bool reverse) {
     vm.budget((int64_t)v.size() * 2 + 1);
     ValVec keys;
@@ -423,6 +425,8 @@ void sortValues(VM& vm, ValVec& v, Value key, bool reverse) {
     for (size_t i = 0; i < ix.size(); i++) out[i] = v[ix[i]];
     v = out;
 }
+
+namespace {
 
 std::string strip(const std::string& s, const std::string& chars, bool l, bool r) {
     size_t a = 0, b = s.size();
@@ -1112,6 +1116,24 @@ void VM::installObject() {
     })))));
 }
 
+/** The float a math function works with. */
+static double realArg(VM& vm, const Value& v, const char*) {
+    if (v.isNum()) [[likely]] return v.n;
+    if (v.isBool()) return v.b;
+    if (is(v, OT::BigInt)) {
+        const double d = bigToDouble(v);
+        if (!std::isfinite(d)) vm.fail("OverflowError", "int too large to convert to float");
+        return d;
+    }
+    if (vm.opClass(v)) for (const char* n : {"__float__", "__index__"}) {
+        bool done = false;
+        Value r = vm.instanceOp(v, n, Value::nil(), done);
+        if (done) return vm.numArg(r, "float");
+    }
+    if (is(v, OT::NumBox)) return vm.numArg(v, "float");
+    vm.fail("TypeError", std::string("must be real number, not ") + vm.typeName(v));
+}
+
 void VM::builtins() {
     auto def = [this](const char* n, NativeFn f) { defineNative(n, std::move(f)); };
 
@@ -1190,7 +1212,8 @@ void VM::builtins() {
         if (a[0].isObj() && a[0].o->type == OT::BigInt) return a[0];
         if (!a[0].isNum() && !a[0].isBool()) vm.fail("TypeError", std::string("int() argument must be a string, a bytes-like object or a real number, not '") + (a[0].isNil() ? "NoneType" : vm.typeName(a[0])) + "'");
         double d = vm.numArg(a[0], "int");
-        if (!std::isfinite(d)) vm.fail("OverflowError", "cannot convert float infinity or NaN to integer");
+        if (std::isnan(d)) vm.fail("ValueError", "cannot convert float NaN to integer");
+        if (std::isinf(d)) vm.fail("OverflowError", "cannot convert float infinity to integer");
         d = std::trunc(d);
         if (std::fabs(d) >= 9007199254740992.0) { Value r; if (parseBigInt(vm, [&] { char b[64]; snprintf(b, sizeof b, "%.0f", d); return std::string(b); }(), r)) return r; }
         return Value::num(d);
@@ -1529,37 +1552,98 @@ void VM::builtins() {
 
     // ---- module math
     ObjDict* math = module("math");
-    auto mf = [this, math](const char* n, double (*f)(double)) {
-        math->set(strv(n), Value::obj(alloc<ObjNative>(n, [f, n](VM& vm, int argc, Value* a, const KwArgs*) {
+    static const auto domain = [](VM& vm) { vm.fail("ValueError", "math domain error"); };
+    static const auto range = [](VM& vm) { vm.fail("OverflowError", "math range error"); };
+    /** A function of one float with the errors of Python: no result → ValueError, infinite from finite → OverflowError (a pole → ValueError). */
+    auto mf = [this, math](const char* n, double (*f)(double), bool pole = false) {
+        math->set(strv(n), Value::obj(alloc<ObjNative>(n, [f, n, pole](VM& vm, int argc, Value* a, const KwArgs*) {
             needArgs(vm, n, argc, 1, 1);
-            double r = f(vm.numArg(a[0], n));
-            bool toInt = std::strcmp(n, "floor") == 0 || std::strcmp(n, "ceil") == 0 || std::strcmp(n, "trunc") == 0;
-            return Value::numf(r, !toInt);       // math.floor/ceil/trunc → int, the rest → float
+            const double x = realArg(vm, a[0], n), r = f(x);
+            if (!std::isfinite(r) && !std::isnan(x)) [[unlikely]] {
+                if (std::isnan(r)) domain(vm);
+                if (std::isfinite(x)) { if (pole) domain(vm); range(vm); }
+            }
+            return Value::fnum(r);
         })));
     };
+    /** floor, ceil, trunc: an int of any size; other number classes have their own methods. */
+    auto toWhole = [this, math](const char* n, const char* method, double (*f)(double)) {
+        math->set(strv(n), Value::obj(alloc<ObjNative>(n, [f, n, method](VM& vm, int argc, Value* a, const KwArgs*) {
+            needArgs(vm, n, argc, 1, 1);
+            if (isIntLike(a[0])) return a[0].isBool() ? Value::num(a[0].b) : a[0];
+            if (vm.opClass(a[0])) { bool done = false; Value r = vm.instanceOp(a[0], method, Value::nil(), done); if (done) return r; }
+            const double r = f(realArg(vm, a[0], n));
+            if (std::fabs(r) < 9007199254740992.0) return Value::num(r);
+            Value v = Value::fnum(r);
+            return vm.callValue(vm.global("int"), 1, &v);
+        })));
+    };
+    toWhole("floor", "__floor__", [](double x) { return std::floor(x); }); toWhole("ceil", "__ceil__", [](double x) { return std::ceil(x); }); toWhole("trunc", "__trunc__", [](double x) { return std::trunc(x); });
     mf("sqrt", [](double x) { return x < 0 ? NAN : std::sqrt(x); });
     mf("sin", [](double x) { return std::sin(x); }); mf("cos", [](double x) { return std::cos(x); }); mf("tan", [](double x) { return std::tan(x); });
     mf("asin", [](double x) { return std::asin(x); }); mf("acos", [](double x) { return std::acos(x); }); mf("atan", [](double x) { return std::atan(x); });
-    mf("floor", [](double x) { return std::floor(x); }); mf("ceil", [](double x) { return std::ceil(x); }); mf("trunc", [](double x) { return std::trunc(x); });
     mf("exp", [](double x) { return std::exp(x); }); mf("fabs", [](double x) { return std::fabs(x); });
-    mf("log10", [](double x) { return std::log10(x); }); mf("log2", [](double x) { return std::log2(x); });
-    mf("degrees", [](double x) { return x * 180.0 / M_PI; }); mf("radians", [](double x) { return x * M_PI / 180.0; });
+    mf("degrees", [](double x) { return x * (180.0 / M_PI); }); mf("radians", [](double x) { return x * (M_PI / 180.0); });
     mf("sinh", [](double x) { return std::sinh(x); }); mf("cosh", [](double x) { return std::cosh(x); }); mf("tanh", [](double x) { return std::tanh(x); });
+    // logarithms: also of integers that do not fit in a float
+    static const auto logOf = [](VM& vm, Value v, double (*f)(double), const char* n) {
+        if (is(v, OT::BigInt) && !std::isfinite(bigToDouble(v))) {
+            if (((ObjBigInt*)v.o)->neg) domain(vm);
+            const auto& m = ((ObjBigInt*)v.o)->mag;
+            const size_t k = m.size();
+            int e = 0;
+            const double top = std::frexp((m[k - 1] * 4294967296.0 + m[k - 2]) * 4294967296.0 + m[k - 3], &e);          // × 2^(32 (k - 3))
+            return f(top) + f(2.0) * ((double)e + 32.0 * (double)(k - 3));
+        }
+        const double x = realArg(vm, v, n);
+        if (x <= 0) domain(vm);
+        return f(x);
+    };
+    for (auto [n, f] : {std::pair<const char*, double (*)(double)>{"log2", [](double x) { return std::log2(x); }}, {"log10", [](double x) { return std::log10(x); }}})
+        math->set(strv(n), Value::obj(alloc<ObjNative>(n, [n, f](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, n, argc, 1, 1); return Value::fnum(logOf(vm, a[0], f, n)); })));
     math->set(strv("log"), Value::obj(alloc<ObjNative>("log", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        double x = vm.numArg(a[0], "log");
-        return Value::fnum(argc > 1 ? std::log(x) / std::log(vm.numArg(a[1], "log")) : std::log(x));
+        needArgs(vm, "log", argc, 1, 2);
+        double (*ln)(double) = [](double x) { return std::log(x); };
+        const double x = logOf(vm, a[0], ln, "log");
+        if (argc < 2) return Value::fnum(x);
+        const double y = logOf(vm, a[1], ln, "log");
+        if (y == 0) vm.fail("ZeroDivisionError", "division by zero");
+        return Value::fnum(x / y);
     })));
-    math->set(strv("atan2"), Value::obj(alloc<ObjNative>("atan2", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::atan2(vm.numArg(a[0], "atan2"), vm.numArg(a[1], "atan2"))); })));
+    math->set(strv("atan2"), Value::obj(alloc<ObjNative>("atan2", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "atan2", argc, 2, 2); return Value::fnum(std::atan2(realArg(vm, a[0], "atan2"), realArg(vm, a[1], "atan2"))); })));
+    /** Length of a vector, scaled so that nothing overflows, with the rounding error of the squares added back. */
+    static const auto length = [](std::vector<double>& v) {
+        double top = 0;
+        bool nan = false;
+        for (double& x : v) { x = std::fabs(x); if (std::isinf(x)) return (double)INFINITY; if (std::isnan(x)) nan = true; else top = std::max(top, x); }
+        if (nan) return (double)NAN;
+        if (top == 0 || v.size() == 1) return top;
+        int e = 0;
+        std::frexp(top, &e);
+        double sum = 0, lost = 0;
+        for (double x : v) {
+            x = std::ldexp(x, -e);
+            const double q = x * x, err = std::fma(x, x, -q), t = sum + q;
+            lost += (std::fabs(sum) >= q ? (sum - t) + q : (q - t) + sum) + err;
+            sum = t;
+        }
+        double h = std::sqrt(sum + lost);
+        const double q = h * h, err = std::fma(h, h, -q);
+        h += ((sum - q) - err + lost) / (2 * h);
+        return std::ldexp(h, e);
+    };
     math->set(strv("hypot"), Value::obj(alloc<ObjNative>("hypot", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        double s = 0; for (int i = 0; i < argc; i++) { double x = vm.numArg(a[i], "hypot"); s += x * x; } return Value::fnum(std::sqrt(s));
+        std::vector<double> v;
+        for (int i = 0; i < argc; i++) v.push_back(realArg(vm, a[i], "hypot"));
+        return Value::fnum(length(v));
     })));
-    math->set(strv("copysign"), Value::obj(alloc<ObjNative>("copysign", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::copysign(vm.numArg(a[0], "copysign"), vm.numArg(a[1], "copysign"))); })));
+    math->set(strv("copysign"), Value::obj(alloc<ObjNative>("copysign", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::copysign(realArg(vm, a[0], "copysign"), realArg(vm, a[1], "copysign"))); })));
     // isclose(a, b, rel_tol=1e-09, abs_tol=0.0) – same rule as Python
     math->set(strv("isclose"), Value::obj(alloc<ObjNative>("isclose", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         if (argc != 2) vm.fail("TypeError", "isclose() takes 2 positional arguments");
-        double x = vm.numArg(a[0], "isclose"), y = vm.numArg(a[1], "isclose"), rel = 1e-9, abs = 0.0;
+        double x = realArg(vm, a[0], "isclose"), y = realArg(vm, a[1], "isclose"), rel = 1e-9, abs = 0.0;
         if (kw) for (auto& [k, v] : *kw) {
-            if (k->s == "rel_tol") rel = vm.numArg(v, "isclose"); else if (k->s == "abs_tol") abs = vm.numArg(v, "isclose");
+            if (k->s == "rel_tol") rel = realArg(vm, v, "isclose"); else if (k->s == "abs_tol") abs = realArg(vm, v, "isclose");
             else vm.fail("TypeError", "isclose() got an unexpected keyword argument '" + k->s + "'");
         }
         if (rel < 0 || abs < 0) vm.fail("ValueError", "tolerances must be non-negative");
@@ -1571,9 +1655,9 @@ void VM::builtins() {
     auto mn = [this, math](const char* n, int lo, int hi, NativeFn f) {
         math->set(strv(n), Value::obj(alloc<ObjNative>(n, [n, lo, hi, f](VM& vm, int argc, Value* a, const KwArgs* kw) { needArgs(vm, n, argc, lo, hi); return f(vm, argc, a, kw); })));
     };
-    mn("isnan", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::isnan(vm.numArg(a[0], "isnan"))); });
-    mn("isinf", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::isinf(vm.numArg(a[0], "isinf"))); });
-    mn("isfinite", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::isfinite(vm.numArg(a[0], "isfinite"))); });
+    mn("isnan", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::isnan(realArg(vm, a[0], "isnan"))); });
+    mn("isinf", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::isinf(realArg(vm, a[0], "isinf"))); });
+    mn("isfinite", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::isfinite(realArg(vm, a[0], "isfinite"))); });
     auto integer = [](VM& vm, Value v, const char* n) { if (!isIntLike(v)) vm.fail("TypeError", std::string(n) + "(): '" + vm.typeName(v) + "' object cannot be interpreted as an integer"); return v.isBool() ? Value::num(v.b) : v; };
     auto gcd = [](VM& vm, Value x, Value y) {
         const Value zero = Value::num(0);
@@ -1632,7 +1716,7 @@ void VM::builtins() {
         std::vector<double> p;
         double special = 0;
         for (auto& v : toVec(vm, a[0])) {
-            double x = vm.numArg(v, "fsum");
+            double x = realArg(vm, v, "fsum");
             if (!std::isfinite(x)) { special += x; continue; }
             size_t i = 0;
             for (double y : p) {
@@ -1655,92 +1739,174 @@ void VM::builtins() {
     mn("dist", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
         auto p = toVec(vm, a[0]), q = toVec(vm, a[1]);
         if (p.size() != q.size()) vm.fail("ValueError", "both points must have the same number of dimensions");
-        double s = 0;
-        for (size_t i = 0; i < p.size(); i++) s = std::hypot(s, vm.numArg(p[i], "dist") - vm.numArg(q[i], "dist"));
-        return Value::fnum(s);
+        std::vector<double> d;
+        for (size_t i = 0; i < p.size(); i++) d.push_back(realArg(vm, p[i], "dist") - realArg(vm, q[i], "dist"));
+        return Value::fnum(length(d));
     });
-    mn("pow", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::pow(vm.numArg(a[0], "pow"), vm.numArg(a[1], "pow"))); });
-    mn("fmod", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) { double y = vm.numArg(a[1], "fmod"); if (y == 0) vm.fail("ValueError", "math domain error"); return Value::fnum(std::fmod(vm.numArg(a[0], "fmod"), y)); });
-    mn("remainder", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::remainder(vm.numArg(a[0], "remainder"), vm.numArg(a[1], "remainder"))); });
-    mn("ldexp", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::ldexp(vm.numArg(a[0], "ldexp"), (int)std::clamp<int64_t>(vm.intArg(a[1], "ldexp"), -100000, 100000))); });
-    mn("frexp", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { int e = 0; double m = std::frexp(vm.numArg(a[0], "frexp"), &e); return newList(vm, {Value::fnum(m), Value::num(e)}, true); });
-    mn("modf", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { double i = 0, f = std::modf(vm.numArg(a[0], "modf"), &i); return newList(vm, {Value::fnum(f), Value::fnum(i)}, true); });
-    mf("cbrt", [](double x) { return std::cbrt(x); }); mf("exp2", [](double x) { return std::exp2(x); }); mf("expm1", [](double x) { return std::expm1(x); }); mf("log1p", [](double x) { return std::log1p(x); });
-    mf("asinh", [](double x) { return std::asinh(x); }); mf("acosh", [](double x) { return std::acosh(x); }); mf("atanh", [](double x) { return std::atanh(x); });
-    mf("erf", [](double x) { return std::erf(x); }); mf("erfc", [](double x) { return std::erfc(x); }); mf("gamma", [](double x) { return std::tgamma(x); }); mf("lgamma", [](double x) { return std::lgamma(x); });
+    mn("pow", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
+        const double x = realArg(vm, a[0], "pow"), y = realArg(vm, a[1], "pow"), r = std::pow(x, y);
+        if (!std::isfinite(r) && std::isfinite(x) && std::isfinite(y)) { if (std::isnan(r) || x == 0) domain(vm); range(vm); }
+        return Value::fnum(r);
+    });
+    auto two = [mn](const char* n, double (*f)(double, double)) {
+        mn(n, 2, 2, [n, f](VM& vm, int, Value* a, const KwArgs*) {
+            const double x = realArg(vm, a[0], n), y = realArg(vm, a[1], n), r = f(x, y);
+            if (std::isnan(r) && !std::isnan(x) && !std::isnan(y)) domain(vm);
+            return Value::fnum(r);
+        });
+    };
+    two("fmod", [](double x, double y) { return std::isinf(y) && std::isfinite(x) ? x : std::fmod(x, y); });
+    two("remainder", [](double x, double y) { return std::remainder(x, y); });
+    mn("nextafter", 2, 2, [](VM& vm, int, Value* a, const KwArgs* kw) {
+        double x = realArg(vm, a[0], "nextafter"), y = realArg(vm, a[1], "nextafter");
+        const Value s = kwarg(kw, "steps");
+        if (s.isNil()) return Value::fnum(std::nextafter(x, y));
+        int64_t n = vm.intArg(s, "nextafter");
+        if (n < 0) vm.fail("ValueError", "steps must be a non-negative integer");
+        for (; n > 0 && x != y && !std::isnan(x + y); n--) { x = std::nextafter(x, y); vm.budget(1); }
+        return Value::fnum(std::isnan(y) ? y : x);
+    });
+    mn("ulp", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {
+        const double x = std::fabs(realArg(vm, a[0], "ulp"));
+        if (!std::isfinite(x)) return Value::fnum(x);
+        const double up = std::nextafter(x, INFINITY);
+        return Value::fnum(std::isinf(up) ? x - std::nextafter(x, 0) : up - x);
+    });
+    mn("fma", 3, 3, [](VM& vm, int, Value* a, const KwArgs*) {
+        const double x = realArg(vm, a[0], "fma"), y = realArg(vm, a[1], "fma"), z = realArg(vm, a[2], "fma"), r = std::fma(x, y, z);
+        if (std::isnan(r) && !std::isnan(x) && !std::isnan(y) && !std::isnan(z)) vm.fail("ValueError", "invalid operation in fma");
+        if (std::isinf(r) && std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) vm.fail("OverflowError", "overflow in fma");
+        return Value::fnum(r);
+    });
+    mn("sumprod", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
+        auto p = toVec(vm, a[0]), q = toVec(vm, a[1]);
+        if (p.size() != q.size()) vm.fail("ValueError", "Inputs are not the same length");
+        bool floats = false, plain = true;
+        for (auto* v : {&p, &q}) for (auto& x : *v) { floats |= x.isNum() && x.fl; plain &= x.isNum() || x.isBool(); }
+        if (!floats || !plain) { Value r = Value::num(0); for (size_t i = 0; i < p.size(); i++) r = vm.binary(B_ADD, r, vm.binary(B_MUL, p[i], q[i])); return r; }
+        double s = 0, c = 0, e = 0;                 // sum in three parts: the products and the additions are exact
+        for (size_t i = 0; i < p.size(); i++) {
+            const double x = realArg(vm, p[i], "sumprod"), y = realArg(vm, q[i], "sumprod"), h = x * y, l = std::fma(x, y, -h);
+            auto add = [&](double v) { double t = s + v, b = t - s, r = (s - (t - b)) + (v - b); s = t; double u = c + r, d = u - c; e += (c - (u - d)) + (r - d); c = u; };
+            add(h); add(l);
+        }
+        if (!std::isfinite(s)) { s = 0; for (size_t i = 0; i < p.size(); i++) s += realArg(vm, p[i], "sumprod") * realArg(vm, q[i], "sumprod"); return Value::fnum(s); }
+        return Value::fnum(s + (c + e));
+    });
+    mn("ldexp", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
+        const double x = realArg(vm, a[0], "ldexp"), r = std::ldexp(x, (int)std::clamp<int64_t>(vm.intArg(a[1], "ldexp"), -100000, 100000));
+        if (std::isinf(r) && std::isfinite(x)) range(vm);
+        return Value::fnum(r);
+    });
+    mn("frexp", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { int e = 0; double m = std::frexp(realArg(vm, a[0], "frexp"), &e); return newList(vm, {Value::fnum(m), Value::num(e)}, true); });
+    mn("modf", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { double i = 0, f = std::modf(realArg(vm, a[0], "modf"), &i); return newList(vm, {Value::fnum(f), Value::fnum(i)}, true); });
+    mf("cbrt", [](double x) { return std::cbrt(x); }); mf("exp2", [](double x) { return std::exp2(x); }); mf("expm1", [](double x) { return std::expm1(x); }); mf("log1p", [](double x) { return std::log1p(x); }, true);
+    mf("asinh", [](double x) { return std::asinh(x); }); mf("acosh", [](double x) { return std::acosh(x); }); mf("atanh", [](double x) { return std::atanh(x); }, true);
+    mf("erf", [](double x) { return std::erf(x); }); mf("erfc", [](double x) { return std::erfc(x); }); mf("lgamma", [](double x) { return std::isinf(x) ? INFINITY : std::lgamma(x); }, true);
+    mn("gamma", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {
+        const double x = realArg(vm, a[0], "gamma");
+        if (x == -INFINITY || (x <= 0 && x == std::floor(x))) domain(vm);
+        if (x > 0 && x < 24 && x == std::floor(x)) { double r = 1; for (int i = 2; i < (int)x; i++) r *= i; return Value::fnum(r); }       // exact
+        const double r = std::tgamma(x);
+        if (std::isinf(r) && std::isfinite(x)) range(vm);
+        return Value::fnum(r);
+    });
     math->set(strv("nan"), Value::fnum(NAN));
     math->set(strv("pi"), Value::fnum(M_PI));
     math->set(strv("tau"), Value::fnum(2 * M_PI));
     math->set(strv("e"), Value::fnum(M_E));
     math->set(strv("inf"), Value::fnum(INFINITY));
-    for (const char* n : {"sqrt", "sin", "cos", "tan", "atan2", "floor", "ceil", "pi", "hypot"}) setGlobal(n, *math->find(strv(n)));
+    for (const char* n : {"sin", "cos", "tan", "atan2", "floor", "ceil", "pi", "hypot"}) setGlobal(n, *math->find(strv(n)));
+    def("sqrt", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "sqrt", argc, 1, 1); const double x = realArg(vm, a[0], "sqrt"); return Value::fnum(x < 0 ? NAN : std::sqrt(x)); });     // for games: no error
 
-    // ---- module random
+    // ---- module random: the common functions are native and use the generator of the VM; Random, SystemRandom and the rarer
+    //      distributions are written in VX (_random.vx). The same seed gives the same numbers as in Python.
     ObjDict* rnd = module("random");
-    auto rf = [this, rnd](const char* n, NativeFn f) { rnd->set(strv(n), Value::obj(alloc<ObjNative>(n, std::move(f)))); };
-    rf("random", [](VM& vm, int, Value*, const KwArgs*) { return Value::fnum(std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
-    rf("uniform", [](VM& vm, int, Value* a, const KwArgs*) { double x = vm.numArg(a[0], "uniform"), y = vm.numArg(a[1], "uniform"); return Value::fnum(x + (y - x) * std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
-    rf("randint", [](VM& vm, int, Value* a, const KwArgs*) {
-        int64_t x = vm.intArg(a[0], "randint"), y = vm.intArg(a[1], "randint");
-        if (y < x) vm.error("randint(a, b): b < a");
-        return Value::num((double)std::uniform_int_distribution<int64_t>(x, y)(vm.rng));
+    auto rf = [this, rnd](const char* n, int lo, int hi, NativeFn f) {
+        rnd->set(strv(n), Value::obj(alloc<ObjNative>(n, [n, lo, hi, f = std::move(f)](VM& vm, int argc, Value* a, const KwArgs* kw) { needArgs(vm, n, argc, lo, hi); return f(vm, argc, a, kw); })));
+    };
+    auto slow = [](const char* n) -> NativeFn {         // arguments the native version does not handle: the VX version decides
+        return [n](VM& vm, int argc, Value* a, const KwArgs* kw) { return vm.callValue(vm.getAttr(vm.importModule(vm.str("_random")), vm.str(n)), argc, a, kw); };
+    };
+    auto small = [](const Value& v) { return v.isBool() || (v.isNum() && v.n == std::floor(v.n) && std::fabs(v.n) < 4503599627370496.0 && !v.fl); };
+    auto whole = [](const Value& v) { return v.isBool() ? (double)v.b : v.n; };
+    rf("random", 0, 0, [](VM& vm, int, Value*, const KwArgs*) { return Value::fnum(vm.rng.real()); });
+    rf("uniform", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) { double x = vm.numArg(a[0], "uniform"), y = vm.numArg(a[1], "uniform"); return Value::fnum(x + (y - x) * vm.rng.real()); });
+    rf("randint", 0, 2, [small, whole, slow = slow("randint")](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (argc != 2 || !small(a[0]) || !small(a[1]) || whole(a[1]) < whole(a[0])) return slow(vm, argc, a, kw);
+        return Value::num(whole(a[0]) + (double)vm.rng.below((uint64_t)(whole(a[1]) - whole(a[0])) + 1));
     });
-    rf("randrange", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        int64_t x = argc > 1 ? vm.intArg(a[0], "randrange") : 0, y = vm.intArg(a[argc > 1 ? 1 : 0], "randrange");
-        if (y <= x) vm.error("randrange(): empty range");
-        return Value::num((double)std::uniform_int_distribution<int64_t>(x, y - 1)(vm.rng));
+    rf("randrange", 0, 3, [small, whole, slow = slow("randrange")](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        const double lo = argc == 2 && small(a[0]) ? whole(a[0]) : 0;
+        if (argc < 1 || argc > 2 || !small(a[0]) || !small(a[argc - 1]) || whole(a[argc - 1]) <= lo) return slow(vm, argc, a, kw);
+        return Value::num(lo + (double)vm.rng.below((uint64_t)(whole(a[argc - 1]) - lo)));
     });
-    rf("choice", [](VM& vm, int, Value* a, const KwArgs*) {
-        auto v = toVec(vm, a[0]);
-        if (v.empty()) vm.error("choice() from an empty list");
-        return v[std::uniform_int_distribution<size_t>(0, v.size() - 1)(vm.rng)];
+    rf("choice", 1, 1, [slow = slow("choice")](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (!is(a[0], OT::List) || a[0].o->sub || ((ObjList*)a[0].o)->v.empty()) return slow(vm, argc, a, kw);
+        auto& v = ((ObjList*)a[0].o)->v;
+        return v[(size_t)vm.rng.below(v.size())];
     });
-    rf("shuffle", [](VM& vm, int, Value* a, const KwArgs*) { auto* l = asList(vm, a[0], "shuffle"); std::shuffle(l->v.begin(), l->v.end(), vm.rng); return Value::nil(); });
-    rf("seed", [](VM& vm, int argc, Value* a, const KwArgs*) { vm.rng.seed(argc > 0 ? (uint64_t)vm.intArg(a[0], "seed") : 12345); return Value::nil(); });
-    rf("gauss", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::normal_distribution<double>(vm.numArg(a[0], "gauss"), vm.numArg(a[1], "gauss"))(vm.rng)); });
-    rf("getrandbits", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "getrandbits", argc, 1, 1);
-        int64_t k = vm.intArg(a[0], "getrandbits");
-        if (k < 0 || k > 65536) vm.fail("ValueError", "number of bits must be 0..65536");
-        Value r = Value::num(0);
-        for (; k > 0; k -= 32) { int n = (int)std::min<int64_t>(32, k); r = vm.binary(B_ADD, vm.binary(B_MUL, r, Value::num((double)(1ULL << n))), Value::num((double)(vm.rng() >> (64 - n)))); }
+    rf("shuffle", 1, 1, [slow = slow("shuffle")](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (!is(a[0], OT::List) || a[0].o->sub || ((ObjList*)a[0].o)->tuple) return slow(vm, argc, a, kw);
+        auto& v = ((ObjList*)a[0].o)->v;
+        for (size_t i = v.size(); i-- > 1;) std::swap(v[i], v[(size_t)vm.rng.below(i + 1)]);
+        return Value::nil();
+    });
+    rf("__getattr__", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {
+        const std::string& n = asStr(vm, a[0], "__getattr__")->s;
+        if (n.rfind("__", 0) == 0 && n != "__all__") vm.fail("AttributeError", "module 'random' has no attribute '" + n + "'");
+        return vm.getAttr(vm.importModule(vm.str("_random")), (ObjStr*)a[0].o);
+    });
+    /** __twister(op, state, value): op 0 = seed with a non-negative int, 1 = random(), 2 = getrandbits, 3 = state → list, 4 = list → state,
+        5 = that many random bytes.
+        `state` is a bytearray that belongs to a Random object, or None for the generator of the VM. */
+    def("__twister", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "__twister", argc, 2, 3);
+        const int64_t op = vm.intArg(a[0], "__twister");
+        const Value x = argc > 2 ? a[2] : Value::nil();
+        Twister own, *t = &vm.rng;
+        if (!a[1].isNil()) {
+            if (!is(a[1], OT::Bytes) || !((ObjBytes*)a[1].o)->mut || ((ObjBytes*)a[1].o)->data.size() != sizeof(Twister)) vm.fail("TypeError", "__twister: bad state");
+            std::memcpy((void*)&own, ((ObjBytes*)a[1].o)->data.data(), sizeof own);
+            t = &own;
+        }
+        Value r;
+        if (op == 0) {
+            std::vector<uint32_t> key;
+            if (is(x, OT::BigInt)) key.assign(((ObjBigInt*)x.o)->mag.begin(), ((ObjBigInt*)x.o)->mag.end());
+            else { uint64_t n = (uint64_t)std::llabs(vm.intArg(x, "seed")); key.push_back((uint32_t)n); if (n >> 32) key.push_back((uint32_t)(n >> 32)); }
+            t->seed(key.data(), key.size());
+        } else if (op == 1) r = Value::fnum(t->real());
+        else if (op == 2) {
+            int64_t k = vm.intArg(x, "getrandbits");
+            if (k < 0) vm.fail("ValueError", "number of bits must be non-negative");
+            if (k > 8 * (int64_t)std::min<size_t>(vm.limits.maxString, 1u << 26)) vm.fail("OverflowError", "too many random bits");
+            if (k <= 53) r = Value::num((double)t->bits((int)k));
+            else {
+                std::vector<uint32_t> mag;
+                for (; k > 0; k -= 32) mag.push_back(k >= 32 ? t->next() : t->next() >> (32 - k));
+                r = makeInt(vm, false, std::move(mag));
+            }
+        } else if (op == 5) {
+            const int64_t n = vm.intArg(x, "randbytes");
+            if (n < 0) vm.fail("ValueError", "number of bytes must be non-negative");
+            if ((uint64_t)n > vm.limits.maxString) vm.error("bytes object too large");
+            std::string b;
+            for (int64_t left = n; left > 0; left -= 4) { uint32_t w = left >= 4 ? t->next() : t->next() >> (32 - 8 * left); for (int k = 0; k < 4 && k < left; k++, w >>= 8) b += (char)w; }
+            r = vm.bytes(b);
+        } else if (op == 3) {
+            ValVec v;
+            for (uint32_t w : t->s) v.push_back(Value::num(w));
+            v.push_back(Value::num(t->i));
+            r = newList(vm, std::move(v), true);
+        } else if (op == 4) {
+            if (!is(x, OT::List) || ((ObjList*)x.o)->v.size() != Twister::N + 1) vm.fail("ValueError", "state vector is the wrong size");
+            const ValVec v = ((ObjList*)x.o)->v;
+            for (size_t k = 0; k <= Twister::N; k++) (k < Twister::N ? t->s[k] : t->i) = (uint32_t)vm.intArg(v[k], "setstate");
+        }
+        if (t->i > Twister::N) t->i = Twister::N;
+        if (t == &own) { auto& d = ((ObjBytes*)a[1].o)->data; if (d.size() == sizeof own) std::memcpy(d.data(), (void*)&own, sizeof own); }
         return r;
-    });
-    rf("sample", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
-        Value kv = argc > 1 ? a[1] : kwarg(kw, "k");
-        auto v = toVec(vm, a[0]);
-        int64_t k = vm.intArg(kv, "sample");
-        if (k < 0 || (size_t)k > v.size()) vm.fail("ValueError", "Sample larger than population or is negative");
-        for (int64_t i = 0; i < k; i++) std::swap(v[i], v[std::uniform_int_distribution<size_t>((size_t)i, v.size() - 1)(vm.rng)]);
-        v.resize((size_t)k);
-        return newList(vm, std::move(v));
-    });
-    rf("choices", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
-        auto v = toVec(vm, a[0]);
-        if (v.empty()) vm.fail("IndexError", "Cannot choose from an empty population");
-        Value w = argc > 1 ? a[1] : kwarg(kw, "weights"), cw = kwarg(kw, "cum_weights"), kv = kwarg(kw, "k");
-        int64_t k = kv.isNil() ? 1 : vm.intArg(kv, "choices");
-        if (k > (int64_t)vm.limits.maxCollection) vm.error("Too many items");
-        std::vector<double> sum;
-        if (!w.isNil() || !cw.isNil()) {
-            for (auto& x : toVec(vm, w.isNil() ? cw : w)) sum.push_back(vm.numArg(x, "choices") + (w.isNil() || sum.empty() ? 0 : sum.back()));
-            if (sum.size() != v.size()) vm.fail("ValueError", "The number of weights does not match the population");
-            if (!(sum.back() > 0)) vm.fail("ValueError", "Total of weights must be greater than zero");
-        }
-        ValVec out;
-        for (int64_t i = 0; i < k; i++) {
-            if (sum.empty()) { out.push_back(v[std::uniform_int_distribution<size_t>(0, v.size() - 1)(vm.rng)]); continue; }
-            double x = std::uniform_real_distribution<double>(0, sum.back())(vm.rng);
-            out.push_back(v[std::min(v.size() - 1, (size_t)(std::upper_bound(sum.begin(), sum.end(), x) - sum.begin()))]);
-        }
-        return newList(vm, std::move(out));
-    });
-    rnd->set(strv("normalvariate"), *rnd->find(strv("gauss")));
-    rf("expovariate", [](VM& vm, int argc, Value* a, const KwArgs*) { return Value::fnum(std::exponential_distribution<double>(argc ? vm.numArg(a[0], "expovariate") : 1.0)(vm.rng)); });
-    rf("triangular", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        double lo = argc > 0 ? vm.numArg(a[0], "triangular") : 0, hi = argc > 1 ? vm.numArg(a[1], "triangular") : 1, m = argc > 2 && !a[2].isNil() ? vm.numArg(a[2], "triangular") : (lo + hi) / 2;
-        double u = std::uniform_real_distribution<double>(0, 1)(vm.rng), c = hi == lo ? 0 : (m - lo) / (hi - lo);
-        return Value::fnum(u < c ? lo + std::sqrt(u * (hi - lo) * (m - lo)) : hi - std::sqrt((1 - u) * (hi - lo) * (hi - m)));
     });
     for (const char* n : {"random", "randint", "uniform", "choice"}) setGlobal(n, *rnd->find(strv(n)));
 

@@ -1,0 +1,31 @@
+import json, enum, collections
+from json.decoder import JSONDecodeError
+from json import encoder
+def t(f, *a, **k):
+    try: return f(*a, **k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+x = {"a": [1, 2.5, None, True, -0.0, 1e100, 10 ** 30], "zażółć 😀\x7f\x01": "\u2028\"\\\n/", 1: (1, 2), None: [], True: {}, 2.5: "x"}
+for k in ({}, dict(ensure_ascii=False), dict(indent=2), dict(indent="\t", separators=(",", ":")), dict(indent=0), dict(separators=(",", ":"))): print(json.dumps(x, **k))
+print(json.dumps({"b": 1, "a": 2, "c": {"z": 1, "y": 2}}, sort_keys=True), json.dumps({3: 1, 1: 2}, sort_keys=True), t(json.dumps, {3: 1, "a": 2}, sort_keys=True))
+print(json.dumps([float("nan"), float("inf"), -float("inf")]), t(json.dumps, float("nan"), allow_nan=False).split(":")[0], t(json.dumps, {1, 2}), t(json.dumps, {(1, 2): 3}), json.dumps({(1, 2): 3, "a": 1}, skipkeys=True), t(json.dumps, b"x"), t(json.dumps, 1, foo=2).split(":")[0])
+class E(json.JSONEncoder):
+    def default(self, o):
+        if isinstance(o, complex): return [o.real, o.imag]
+        if isinstance(o, set): return sorted(o)
+        return super().default(o)
+class P: pass
+print(json.dumps({"c": 1 + 2j, "s": {3, 1}}, cls=E), E(indent=1).encode([1j]), t(E().encode, P()), "".join(json.JSONEncoder().iterencode([1, {"a": 2}])))
+class C(json.JSONEncoder):
+    def encode(self, o): return "<" + super().encode(o) + ">"
+print(json.dumps([1], cls=C, indent=1), json.dumps(P(), default=lambda o: type(o).__name__), json.dumps(enum.IntEnum("I", "A B").B), json.dumps(collections.namedtuple("N", "a b")(1, 2)), json.dumps(collections.OrderedDict(a=1)))
+l = []; l.append(l); print(t(json.dumps, l)); d = {}; d["x"] = [d]; print(t(json.dumps, d))
+for s in ('{"a": 1.5e3, "b": [true, false, null], "u": "\\u00f3\\ud83d\\ude00\\n"}', ' [1, -2, 0, 1E5, 1e-2, 12345678901234567890] ', '""', "NaN", "[-Infinity]", b'{"x": "\xc3\xb3"}', '"\\ud83dx"'): print(ascii(json.loads(s)))
+for s in ("", "[1,", "[1,]", '{"a":1,}', "{'a': 1}", '{"a" 1}', '{"a": }', '"abc', '"a\\x"', '"\\u12g4"', "[1 2]", "01", "1 2", "tru", '"a\nb"', "-", "1.", "[1.5e]", "{", '{"a"', "[", "nul", '{"a": 1 "b"}', "\n\n  x"):
+    try: print(json.loads(s))
+    except JSONDecodeError as e: print(e, e.lineno, e.colno, e.pos)
+print(json.loads('"a\nb"', strict=False) == "a\nb", json.loads('{"a": 1, "a": 2}', object_pairs_hook=list), json.loads('{"a": {"b": 1}}', object_hook=lambda d: sorted(d)), json.loads("[1.10, 2]", parse_float=str, parse_int=lambda s: s + "!"), json.loads("[NaN]", parse_constant=lambda c: c))
+D = json.JSONDecoder(); print(D.raw_decode('{"a": 1} rest'), D.raw_decode('xx[1,2]yy', 2), D.raw_decode('łż"ó"z', 2), t(D.raw_decode, " 1"), D.decode(" 1 "))
+print(t(json.loads, 5), t(json.loads, "1", foo=1).split(":")[0], encoder.encode_basestring_ascii("ż"), json.detect_encoding(b"a\0b\0") if hasattr(json, "detect_encoding") else "")
+import io
+f = io.StringIO(); json.dump({"a": [1]}, f, indent=1); print(f.getvalue(), json.load(io.StringIO("[1, 2]")))
+print(t(json.loads, "[" * 100000).split(":")[0], len(json.dumps(json.loads("[" * 500 + "]" * 500))))

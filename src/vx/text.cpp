@@ -96,7 +96,7 @@ std::string formatFloat(const Spec& f, double d) {
     }
     std::string s;
     if (t == 0 || t == 'n') {
-        if (t == 0 && f.prec < 0) { s = fmtNum(x); if (s.find_first_of(".e") == std::string::npos) s += ".0"; }
+        if (t == 0 && f.prec < 0) { s = x == 0 && std::signbit(x) ? "-0" : fmtNum(x); if (s.find_first_of(".e") == std::string::npos) s += ".0"; }
         else {
             int p = f.prec < 0 ? 6 : std::max(1, f.prec);
             if (t == 0) {          // like 'g', but always shows that it is a float: 3.0, 1.5, 1e+02

@@ -1,0 +1,8 @@
+from _json import JSONDecoder, JSONDecodeError, JSONEncoder
+def py_encode_basestring(s):
+    import json
+    return json.dumps(s, ensure_ascii=False)
+def py_encode_basestring_ascii(s):
+    import json
+    return json.dumps(s)
+encode_basestring, encode_basestring_ascii = py_encode_basestring, py_encode_basestring_ascii

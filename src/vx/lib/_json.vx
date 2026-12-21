@@ -1,26 +1,56 @@
 # Classes of the json module; parsing and writing are native (stdlib.cpp).
+__all__ = ["dump", "dumps", "load", "loads", "JSONDecoder", "JSONDecodeError", "JSONEncoder"]
+
 class JSONDecodeError(ValueError):
     def __init__(self, msg, doc, pos):
         self.lineno = doc.count("\n", 0, pos) + 1
         self.colno = pos - doc.rfind("\n", 0, pos)
         ValueError.__init__(self, f"{msg}: line {self.lineno} column {self.colno} (char {pos})")
         self.msg, self.doc, self.pos = msg, doc, pos
+    def __reduce__(self): return type(self), (self.msg, self.doc, self.pos)
 
 class JSONEncoder:
-    def __init__(self, *, skipkeys=False, ensure_ascii=False, check_circular=True, allow_nan=False, sort_keys=False, indent=None, separators=None, default=None):
-        self._options = dict(ensure_ascii=ensure_ascii, allow_nan=allow_nan, sort_keys=sort_keys, indent=indent, separators=separators)
+    item_separator, key_separator = ", ", ": "
+    def __init__(self, *, skipkeys=False, ensure_ascii=True, check_circular=True, allow_nan=True, sort_keys=False, indent=None, separators=None, default=None):
+        self.skipkeys, self.ensure_ascii, self.check_circular, self.allow_nan, self.sort_keys, self.indent = skipkeys, ensure_ascii, check_circular, allow_nan, sort_keys, indent
+        if separators is not None: self.item_separator, self.key_separator = separators
+        elif indent is not None: self.item_separator = ","
         if default is not None:
             self.default = default
     def default(self, o):
         raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
     def encode(self, o):
+        if type(self).iterencode is not JSONEncoder.iterencode: return "".join(self.iterencode(o))
+        return self._text(o)
+    def _text(self, o):
         import json
-        return json.dumps(o, default=self.default, **self._options)
-    def iterencode(self, o): yield self.encode(o)
+        return json.dumps(o, default=self.default, skipkeys=self.skipkeys, ensure_ascii=self.ensure_ascii, allow_nan=self.allow_nan, sort_keys=self.sort_keys,
+                          indent=self.indent, separators=(self.item_separator, self.key_separator))
+    def iterencode(self, o, _one_shot=False): yield self._text(o)
 
 class JSONDecoder:
     def __init__(self, *, object_hook=None, parse_float=None, parse_int=None, parse_constant=None, strict=True, object_pairs_hook=None):
-        self._options = dict(object_hook=object_hook, parse_float=parse_float, parse_int=parse_int, object_pairs_hook=object_pairs_hook)
+        self.object_hook, self.parse_float, self.parse_int, self.parse_constant = object_hook, parse_float, parse_int, parse_constant
+        self.strict, self.object_pairs_hook = strict, object_pairs_hook
+    def _options(self):
+        return dict(object_hook=self.object_hook, parse_float=self.parse_float, parse_int=self.parse_int, parse_constant=self.parse_constant, strict=self.strict, object_pairs_hook=self.object_pairs_hook)
     def decode(self, s):
         import json
-        return json.loads(s, **self._options)
+        return json.loads(s, **self._options())
+    def raw_decode(self, s, idx=0):
+        import json
+        if s.isascii(): return json.loads(s, _at=idx, **self._options())
+        value, end = json.loads(s, _at=len(s[:idx].encode()), **self._options())
+        return value, len(s.encode()[:end].decode())
+
+def detect_encoding(b):
+    if b.startswith((b"\xff\xfe\0\0", b"\0\0\xfe\xff")): return "utf-32"
+    if b.startswith((b"\xff\xfe", b"\xfe\xff")): return "utf-16"
+    if b.startswith(b"\xef\xbb\xbf"): return "utf-8-sig"
+    if len(b) >= 4:
+        if not b[0]: return "utf-16-be" if b[1] else "utf-32-be"
+        if not b[1]: return "utf-16-le" if b[2] or b[3] else "utf-32-le"
+    elif len(b) == 2:
+        if not b[0]: return "utf-16-be"
+        if not b[1]: return "utf-16-le"
+    return "utf-8"

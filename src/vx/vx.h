@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdlib>
 #include <functional>
@@ -408,6 +409,8 @@ struct VM;
 bool isIntLike(Value v);
 double bigToDouble(Value v);
 bool bigArith(VM& vm, int op, Value a, Value b, Value& out);
+void sortValues(VM& vm, ValVec& v, Value key, bool reverse);     // stable; safe with any __lt__
+Value makeInt(VM& vm, bool neg, std::vector<uint32_t> mag);       // from 32-bit words, the lowest one first
 int bigCompare(VM& vm, Value a, Value b);
 std::string bigToString(Value v);
 bool builtinHas(const std::string& type, const std::string& n);
@@ -634,6 +637,36 @@ struct VxError : std::runtime_error {
     std::string full() const { return line > 0 ? "Line " + std::to_string(line) + ": " + what() : what(); }
 };
 
+/** Mersenne Twister MT19937: the same seed gives the same numbers as Python's random module. */
+struct Twister {
+    static constexpr uint32_t N = 624;
+    uint32_t s[N];
+    uint32_t i = N;
+    explicit Twister(uint32_t n = 0) { seed(&n, 1); }
+    void seed(const uint32_t* key, size_t len);
+    void refill();
+    uint32_t next() {
+        if (i >= N) refill();
+        uint32_t y = s[i++];
+        y ^= y >> 11; y ^= y << 7 & 0x9d2c5680u; y ^= y << 15 & 0xefc60000u;
+        return y ^ y >> 18;
+    }
+    double real() { const uint32_t a = next() >> 5, b = next() >> 6; return (a * 67108864.0 + b) / 9007199254740992.0; }
+    uint64_t bits(int k) {              // k <= 64
+        if (k <= 0) return 0;
+        if (k <= 32) return next() >> (32 - k);
+        const uint64_t low = next();
+        return low | (uint64_t)(next() >> (64 - k)) << 32;
+    }
+    uint64_t below(uint64_t n) {        // 0 <= r < n
+        if (n < 2) { return 0; }
+        const int k = 64 - std::countl_zero(n);
+        uint64_t r;
+        do r = bits(k); while (r >= n);
+        return r;
+    }
+};
+
 struct Limits {
     int64_t instructionsPerRun = 5'000'000;   // per call from the host (e.g. the update of one frame)
     int maxDepth = 200;
@@ -835,7 +868,7 @@ struct VM {
     Value makeError(const std::string& kind, const std::string& msg);
     Value curExc;                                   // the error being handled (for a bare `raise`)
     std::unordered_map<std::string, ObjClass*> errClasses;
-    std::mt19937_64 rng{12345};                     // every VM has its own random generator
+    Twister rng{12345};                             // every VM has its own random generator
     Value getAttr(Value obj, ObjStr* name);
     void setAttr(Value obj, ObjStr* name, Value v);
     Value getIndex(Value obj, Value idx);
@@ -984,7 +1017,7 @@ struct VM {
     void checkStack(size_t need = 0) {
         const char* p = stackNow();
         const size_t used = p < stackBase ? (size_t)(stackBase - p) : (size_t)(p - stackBase);
-        if (stackBase && used + need > limits.nativeStack) error("Maximum recursion depth exceeded (built-in functions calling each other)");
+        if (stackBase && used + need > limits.nativeStack) fail("RecursionError", "Maximum recursion depth exceeded (built-in functions calling each other)");
     }
     struct ArgScope {
         VM& vm;

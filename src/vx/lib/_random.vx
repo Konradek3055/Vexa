@@ -1,0 +1,245 @@
+# Random generators as objects, and the distributions the random module does not have natively. The published algorithms are used in the
+# same order as in Python, so a seed gives the same numbers in both.
+import math as _m
+from itertools import accumulate as _accumulate
+from bisect import bisect as _bisect
+
+_NEW = bytes(2500)
+LOG4 = _m.log(4.0)
+SG_MAGICCONST = 1.0 + _m.log(4.5)
+NV_MAGICCONST = 4 * _m.exp(-0.5) / _m.sqrt(2.0)
+TWOPI = 2 * _m.pi
+
+def _index(x):
+    try: f = x.__index__
+    except AttributeError: raise TypeError(f"'{type(x).__name__}' object cannot be interpreted as an integer") from None
+    return f()
+
+class Random:
+    VERSION = 3
+    def __init__(self, x=None):
+        self._state = bytearray(_NEW)
+        self.gauss_next = None
+        self.seed(x)
+
+    # ---- the generator
+    def seed(self, a=None, version=2):
+        if a is None:
+            a = int.from_bytes(__urandom(32), "little")
+        elif isinstance(a, (str, bytes, bytearray)):
+            if version == 1:
+                a = a.decode("latin-1") if isinstance(a, bytes) else str(a)
+                x = ord(a[0]) << 7 if a else 0
+                for c in a: x = ((1000003 * x) ^ ord(c)) & 0xFFFFFFFFFFFFFFFF
+                a = x ^ len(a)
+            else:
+                from hashlib import sha512
+                if isinstance(a, str): a = a.encode()
+                a = int.from_bytes(bytes(a) + sha512(bytes(a)).digest(), "big")
+        elif not isinstance(a, (int, float)):
+            raise TypeError("The only supported seed types are:\nNone, int, float, str, bytes, and bytearray.")
+        __twister(0, self._state, abs(a) if isinstance(a, int) else abs(hash(a)))
+        self.gauss_next = None
+    def getstate(self): return (3, __twister(3, self._state), self.gauss_next)
+    def setstate(self, state):
+        version, words, self.gauss_next = state
+        if version != 3: raise ValueError(f"state with version {version} passed to Random.setstate() of version 3")
+        __twister(4, self._state, tuple(words))
+    def __getstate__(self): return self.getstate()
+    def __setstate__(self, state):
+        self._state = bytearray(_NEW)
+        self.setstate(state)
+    def __reduce__(self): return (type(self), (), self.getstate())
+    def random(self): return __twister(1, self._state)
+    def getrandbits(self, k, /): return __twister(2, self._state, _index(k))
+    def randbytes(self, n): return __twister(5, self._state, _index(n))
+    def _randbelow(self, n):
+        bits = n.bit_length()
+        while (r := self.getrandbits(bits)) >= n: pass
+        return r
+
+    # ---- integers and sequences
+    def randrange(self, start, stop=None, step=1):
+        start = _index(start)
+        if stop is None:
+            if step != 1: raise TypeError("Missing a non-None stop argument")
+            if start > 0: return self._randbelow(start)
+            raise ValueError("empty range for randrange()")
+        stop, step = _index(stop), _index(step)
+        if step == 0: raise ValueError("zero step for randrange()")
+        n = len(range(start, stop, step)) if abs(stop - start) < 1 << 40 else (stop - start + step - (1 if step > 0 else -1)) // step
+        if n <= 0: raise ValueError(f"empty range in randrange({start}, {stop})" if step == 1 else f"empty range in randrange({start}, {stop}, {step})")
+        return start + step * self._randbelow(n)
+    def randint(self, a, b): return self.randrange(a, b + 1)
+    def choice(self, seq):
+        if not len(seq): raise IndexError("Cannot choose from an empty sequence")
+        return seq[self._randbelow(len(seq))]
+    def shuffle(self, x):
+        for i in reversed(range(1, len(x))):
+            j = self._randbelow(i + 1)
+            x[i], x[j] = x[j], x[i]
+    def sample(self, population, k, *, counts=None):
+        if isinstance(population, (set, frozenset, dict)) or not hasattr(population, "__getitem__"):
+            raise TypeError("Population must be a sequence.  For dicts or sets, use sorted(d).")
+        n = len(population)
+        if counts is not None:
+            sums = list(_accumulate(counts))
+            if len(sums) != n: raise ValueError("The number of counts does not match the population")
+            total = sums.pop() if sums else 0
+            if not isinstance(total, int): raise TypeError("Counts must be integers")
+            if total < 0: raise ValueError("Counts must be non-negative")
+            return [population[_bisect(sums, s)] for s in self.sample(range(total), k=k)]
+        if not 0 <= k <= n: raise ValueError("Sample larger than population or is negative")
+        out = [None] * k
+        limit = 21                          # a small set costs less than a copy of a long list
+        if k > 5: limit += 4 ** _m.ceil(_m.log(k * 3, 4))
+        if n <= limit:
+            pool = list(population)
+            for i in range(k):
+                j = self._randbelow(n - i)
+                out[i] = pool[j]
+                pool[j] = pool[n - i - 1]
+        else:
+            taken = set()
+            for i in range(k):
+                while (j := self._randbelow(n)) in taken: pass
+                taken.add(j)
+                out[i] = population[j]
+        return out
+    def choices(self, population, weights=None, *, cum_weights=None, k=1):
+        n = len(population)
+        if cum_weights is None:
+            if weights is None:
+                return [population[_m.floor(self.random() * n)] for _ in range(k)]
+            if isinstance(weights, int): raise TypeError(f"The number of choices must be a keyword argument: k={weights!r}")
+            cum_weights = list(_accumulate(weights))
+        elif weights is not None: raise TypeError("Cannot specify both weights and cumulative weights")
+        if len(cum_weights) != n: raise ValueError("The number of weights does not match the population")
+        total = cum_weights[-1] + 0.0
+        if total <= 0: raise ValueError("Total of weights must be greater than zero")
+        if not _m.isfinite(total): raise ValueError("Total of weights must be finite")
+        return [population[_bisect(cum_weights, self.random() * total, 0, n - 1)] for _ in range(k)]
+
+    # ---- real distributions
+    def uniform(self, a, b): return a + (b - a) * self.random()
+    def triangular(self, low=0.0, high=1.0, mode=None):
+        u = self.random()
+        if high == low: return low
+        c = 0.5 if mode is None else (mode - low) / (high - low)
+        if u > c: u, c, low, high = 1.0 - u, 1.0 - c, high, low
+        return low + (high - low) * _m.sqrt(u * c)
+    def normalvariate(self, mu=0.0, sigma=1.0):
+        while True:
+            u = self.random()
+            v = 1.0 - self.random()
+            z = NV_MAGICCONST * (u - 0.5) / v
+            if z * z / 4.0 <= -_m.log(v): return mu + z * sigma
+    def gauss(self, mu=0.0, sigma=1.0):
+        z, self.gauss_next = self.gauss_next, None
+        if z is None:
+            angle = self.random() * TWOPI
+            r = _m.sqrt(-2.0 * _m.log(1.0 - self.random()))
+            z = _m.cos(angle) * r
+            self.gauss_next = _m.sin(angle) * r
+        return mu + z * sigma
+    def lognormvariate(self, mu=0.0, sigma=1.0): return _m.exp(self.normalvariate(mu, sigma))
+    def expovariate(self, lambd=1.0): return -_m.log(1.0 - self.random()) / lambd
+    def vonmisesvariate(self, mu, kappa):
+        if kappa <= 1e-6: return TWOPI * self.random()
+        s = 0.5 / kappa
+        r = s + _m.sqrt(1.0 + s * s)
+        while True:
+            z = _m.cos(_m.pi * self.random())
+            d = z / (r + z)
+            u = self.random()
+            if u < 1.0 - d * d or u <= (1.0 - d) * _m.exp(d): break
+        q = 1.0 / r
+        angle = _m.acos((q + z) / (1.0 + q * z))
+        return (mu + angle if self.random() > 0.5 else mu - angle) % TWOPI
+    def gammavariate(self, alpha, beta):
+        if alpha <= 0.0 or beta <= 0.0: raise ValueError("gammavariate: alpha and beta must be > 0.0")
+        if alpha > 1.0:                                             # Cheng 1977
+            a = _m.sqrt(2.0 * alpha - 1.0)
+            b, c = alpha - LOG4, alpha + a
+            while True:
+                u = self.random()
+                if not 1e-7 < u < 0.9999999: continue
+                w = 1.0 - self.random()
+                v = _m.log(u / (1.0 - u)) / a
+                x = alpha * _m.exp(v)
+                z = u * u * w
+                r = b + c * v - x
+                if r + SG_MAGICCONST - 4.5 * z >= 0.0 or r >= _m.log(z): return x * beta
+        if alpha == 1.0: return -_m.log(1.0 - self.random()) * beta
+        while True:                                                 # Kennedy & Gentle, ALGORITHM GS
+            b = (_m.e + alpha) / _m.e
+            p = b * self.random()
+            x = p ** (1.0 / alpha) if p <= 1.0 else -_m.log((b - p) / alpha)
+            u = self.random()
+            if u <= x ** (alpha - 1.0) if p > 1.0 else u <= _m.exp(-x): return x * beta
+    def betavariate(self, alpha, beta):
+        y = self.gammavariate(alpha, 1.0)
+        return y / (y + self.gammavariate(beta, 1.0)) if y else 0.0
+    def paretovariate(self, alpha): return (1.0 - self.random()) ** (-1.0 / alpha)
+    def weibullvariate(self, alpha, beta): return alpha * (-_m.log(1.0 - self.random())) ** (1.0 / beta)
+    def binomialvariate(self, n=1, p=0.5):
+        if n < 0: raise ValueError("n must be non-negative")
+        if p <= 0.0 or p >= 1.0:
+            if p == 0.0: return 0
+            if p == 1.0: return n
+            raise ValueError("p must be in the range 0.0 <= p <= 1.0")
+        if n == 1: return int(self.random() < p)
+        if p > 0.5: return n - self.binomialvariate(n, 1.0 - p)
+        if n * p < 10.0:                                            # jumps between successes (Devroye)
+            x = y = 0
+            c = _m.log2(1.0 - p)
+            if not c: return x
+            while True:
+                y += _m.floor(_m.log2(self.random()) / c) + 1
+                if y > n: return x
+                x += 1
+        spread = _m.sqrt(n * p * (1.0 - p))                         # BTRS (Hörmann 1993)
+        b = 1.15 + 2.53 * spread
+        a = -0.0873 + 0.0248 * b + 0.01 * p
+        c = n * p + 0.5
+        vr = 0.92 - 4.2 / b
+        ready = False
+        while True:
+            u = self.random() - 0.5
+            us = 0.5 - abs(u)
+            k = _m.floor((2.0 * a / us + b) * u + c)
+            if k < 0 or k > n: continue
+            v = self.random()
+            if us >= 0.07 and v <= vr: return k
+            if not ready:
+                alpha = (2.83 + 5.1 / b) * spread
+                lpq = _m.log(p / (1.0 - p))
+                m = _m.floor((n + 1) * p)
+                h = _m.lgamma(m + 1) + _m.lgamma(n - m + 1)
+                ready = True
+            v *= alpha / (a / (us * us) + b)
+            if _m.log(v) <= h - _m.lgamma(k + 1) - _m.lgamma(n - k + 1) + (k - m) * lpq: return k
+
+class SystemRandom(Random):
+    """Numbers from the operating system: no seed, no state."""
+    def __init__(self, x=None): self.gauss_next = None
+    def random(self): return (int.from_bytes(__urandom(7), "big") >> 3) * 2.0 ** -53
+    def getrandbits(self, k, /):
+        if k < 0: raise ValueError("number of bits must be non-negative")
+        return int.from_bytes(__urandom((k + 7) // 8), "big") >> (-k % 8)
+    def randbytes(self, n): return __urandom(n)
+    def seed(self, *a, **kw): return None
+    def getstate(self, *a, **kw): raise NotImplementedError("System entropy source does not have state.")
+    setstate = getstate
+
+class _Shared(Random):              # the generator of the VM, shared with the native functions of the module
+    def __init__(self):
+        self._state = self.gauss_next = None
+_inst = _Shared()
+_inst.__class__ = Random
+for _n in ("seed", "getstate", "setstate", "getrandbits", "randbytes", "randrange", "randint", "choice", "shuffle", "sample", "choices", "triangular", "normalvariate",
+           "gauss", "lognormvariate", "expovariate", "vonmisesvariate", "gammavariate", "betavariate", "paretovariate", "weibullvariate", "binomialvariate"):
+    globals()[_n] = getattr(_inst, _n)
+__all__ = ["Random", "SystemRandom", "betavariate", "binomialvariate", "choice", "choices", "expovariate", "gammavariate", "gauss", "getrandbits", "getstate",
+           "lognormvariate", "normalvariate", "paretovariate", "randbytes", "randint", "random", "randrange", "sample", "seed", "setstate", "shuffle",
+           "triangular", "uniform", "vonmisesvariate", "weibullvariate"]

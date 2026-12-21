@@ -159,6 +159,8 @@ double bigToDouble(Value v) { auto* o = (ObjBigInt*)v.o; return toDouble({o->neg
 
 // Integer arithmetic with exact results. Returns false when the operation is not an exact integer operation
 // (then the caller uses floats or reports a type error).
+Value makeInt(VM& vm, bool neg, std::vector<uint32_t> mag) { return make(vm, {neg, std::move(mag)}); }
+
 bool bigArith(VM& vm, int op, Value a, Value b, Value& out) {
     if (!isIntLike(a) || !isIntLike(b)) return false;
     Big x = toBig(vm, a), y = toBig(vm, b);
