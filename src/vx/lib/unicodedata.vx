@@ -1,0 +1,25 @@
+# Properties of characters. Names (name, lookup) are left out: they would add more than a megabyte.
+unidata_version = __uni(10, "a")
+_none = object()
+def _or(v, default, what):
+    if v is not None: return v
+    if default is _none: raise ValueError(f"not a {what}")
+    return default
+def category(c): return __uni(0, c)
+def combining(c): return __uni(1, c)
+def east_asian_width(c): return __uni(2, c)
+def bidirectional(c): return __uni(3, c)
+def mirrored(c): return __uni(4, c)
+def decimal(c, default=_none): return _or(__uni(5, c), default, "decimal")
+def digit(c, default=_none): return _or(__uni(6, c), default, "digit")
+def numeric(c, default=_none): return _or(__uni(7, c), default, "numeric character")
+def decomposition(c): return __uni(8, c)
+_FORMS = {"NFC": 1, "NFD": 0, "NFKC": 3, "NFKD": 2}
+def normalize(form, s):
+    if form not in _FORMS: raise ValueError("invalid normalization form")
+    return s if s.isascii() else __uni(9, s, _FORMS[form])
+def is_normalized(form, s): return normalize(form, s) == s
+def name(c, default=_none):
+    if default is _none: raise ValueError("no such name (VX has no table of character names)")
+    return default
+def lookup(name): raise KeyError(f"undefined character name '{name}' (VX has no table of character names)")

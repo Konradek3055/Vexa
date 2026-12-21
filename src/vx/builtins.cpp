@@ -331,6 +331,17 @@ Value kwarg(const KwArgs* kw, const char* name) {
     return Value::nil();
 }
 
+/** Digits and spaces of other scripts → ASCII, for int() and float(). False: the text is ASCII already. */
+bool asciiDigits(VM& vm, Value v, Value& out) {
+    if (!is(v, OT::Str)) return false;
+    const std::string& s = ((ObjStr*)v.o)->s;
+    if (std::all_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 128; })) return false;
+    std::string t;
+    for (uint32_t c : uni::decode(s)) { const int d = uni::decimal(c); if (d >= 0) t += (char)('0' + d); else if (c > 127 && uni::isSpace(c)) t += ' '; else uni::encode(t, c); }
+    out = vm.text(t);
+    return true;
+}
+
 ValVec toVec(VM& vm, Value v) {
     if (v.isObj() && v.o->type == OT::List) return ((ObjList*)v.o)->v;
     ValVec out;
@@ -689,19 +700,25 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         const std::string& s = ((ObjStr*)recv.o)->s;
         if (Value r; strMethod(*this, recv, m, argc, a, kw, r)) return r;
         if (meq(m, "upper") || meq(m, "lower") || meq(m, "swapcase") || meq(m, "casefold")) {
-            std::string t;
-            t.reserve(s.size());
-            for (uint32_t c : uni::decode(s)) {
-                if (meq(m, "upper")) { if (c == 0xDF) { t += "SS"; continue; } c = uni::toUpper(c); }
-                else if (meq(m, "swapcase")) { if (c == 0xDF) { t += "SS"; continue; } c = uni::isUpper(c) ? uni::toLower(c) : uni::toUpper(c); }
-                else { if (meq(m, "casefold") && c == 0xDF) { t += "ss"; continue; } c = uni::toLower(c); }
-                uni::encode(t, c);
-            }
-            return text(t);
+            budget((int64_t)s.size() / 16);
+            return text(meq(m, "upper") ? uni::upper(s) : meq(m, "lower") ? uni::lower(s) : meq(m, "swapcase") ? uni::swapcase(s) : uni::casefold(s));
         }
         if (meq(m, "strip") || meq(m, "lstrip") || meq(m, "rstrip")) {
             std::string chars = argc > 0 && !a[0].isNil() ? asStr(*this, a[0], m.c_str())->s : "";
-            return text(strip(s, chars, m != "rstrip", m != "lstrip"));
+            const bool l = m[0] != 'r', r = m[0] != 'l';
+            if (chars.empty() && argc > 0 && !a[0].isNil()) return text(s);
+            bool plain = true;
+            for (const std::string* x : {&s, (const std::string*)&chars}) for (unsigned char c : *x) if (c > 127) plain = false;
+            if (plain && !chars.empty()) return text(strip(s, chars, l, r));
+            const auto v = uni::decode(s), cs = uni::decode(chars);
+            size_t from = 0, to = v.size();
+            auto in = [&](uint32_t c) { return cs.empty() ? uni::isSpace(c) : std::find(cs.begin(), cs.end(), c) != cs.end(); };
+            if (l) while (from < to && in(v[from])) from++;
+            if (r) while (to > from && in(v[to - 1])) to--;
+            if (from == 0 && to == v.size()) return text(s);
+            std::string t;
+            for (size_t k = from; k < to; k++) uni::encode(t, v[k]);
+            return text(t);
         }
         if (meq(m, "join")) {
             needArgs(*this, "join", argc, 1, 1);
@@ -731,7 +748,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             auto cps = uni::decode(s);
             bool ok = !cps.empty();
             for (uint32_t c : cps) {
-                bool r = meq(m, "isalpha") ? uni::isAlpha(c) : meq(m, "isspace") ? uni::isSpace(c) : meq(m, "isalnum") ? (uni::isAlpha(c) || uni::isDigit(c)) : uni::isDigit(c);
+                bool r = meq(m, "isalpha") ? uni::isAlpha(c) : meq(m, "isspace") ? uni::isSpace(c) : meq(m, "isalnum") ? (uni::isAlpha(c) || uni::isDecimal(c) || uni::isNumber(c)) : meq(m, "isdecimal") ? uni::isDecimal(c) : meq(m, "isdigit") ? uni::isDigit(c) : uni::isDecimal(c) || uni::isNumber(c);
                 if (!r) { ok = false; break; }
             }
             return Value::boolean(ok);
@@ -739,22 +756,14 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         if (meq(m, "isupper") || meq(m, "islower")) {
             bool cased = false, ok = true;
             for (uint32_t c : uni::decode(s)) {
-                bool up = uni::isUpper(c), lo = uni::isLower(c);
+                const bool up = uni::isUpper(c), lo = uni::isLower(c), ti = !up && (uni::flags(c) & uni::F_TITLE);
                 if (up || lo) cased = true;
-                if (meq(m, "isupper") ? lo : up) { ok = false; break; }
+                if (ti || (meq(m, "isupper") ? lo : up)) { ok = false; break; }
             }
             return Value::boolean(ok && cased);
         }
         if (meq(m, "capitalize") || meq(m, "title")) {
-            std::string t;
-            bool start = true;
-            for (uint32_t c : uni::decode(s)) {
-                bool letter = uni::isAlpha(c);
-                if (meq(m, "capitalize")) { c = start ? uni::toUpper(c) : uni::toLower(c); start = false; }
-                else { c = letter ? (start ? uni::toUpper(c) : uni::toLower(c)) : c; start = !letter; }
-                uni::encode(t, c);
-            }
-            return text(t);
+            return text(meq(m, "title") ? uni::title(s) : uni::capitalize(s));
         }
         if (meq(m, "zfill") || meq(m, "ljust") || meq(m, "rjust") || meq(m, "center")) {
             int64_t w = intArg(a[0], m.c_str());
@@ -1145,6 +1154,8 @@ void VM::builtins() {
     def("int", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         if (argc == 0) return Value::num(0);
         if (a[0].isObj() && a[0].o->type == OT::Bytes) { Value t[2] = {vm.text(((ObjBytes*)a[0].o)->data), argc > 1 ? a[1] : Value::nil()}; return vm.callValue(vm.global("int"), std::min(argc, 2), t, kw); }
+        Value ascii[2] = {a[0], argc > 1 ? a[1] : Value::nil()};
+        if (asciiDigits(vm, a[0], ascii[0])) a = ascii;
         Value withBase[2] = {a[0], kwarg(kw, "base")};
         if (argc == 1 && !withBase[1].isNil()) { a = withBase; argc = 2; }
         if (a[0].isObj() && a[0].o->type == OT::Str) {
@@ -1187,6 +1198,8 @@ void VM::builtins() {
     def("float", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc == 0) return Value::fnum(0);
         if (is(a[0], OT::Bytes)) { Value t = vm.text(((ObjBytes*)a[0].o)->data); return vm.callValue(vm.global("float"), 1, &t); }
+        Value ascii;
+        if (asciiDigits(vm, a[0], ascii)) a = &ascii;
         if (a[0].isObj() && a[0].o->type == OT::Str) {
             std::string s;
             auto& src = ((ObjStr*)a[0].o)->s;
@@ -1874,7 +1887,13 @@ void VM::builtins() {
         try { fn = compile(vm, src, name); }
         catch (VxError& e) { vm.compilingGlobals = saved; if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         vm.compilingGlobals = saved;
-        vm.callValue(Value::obj(vm.alloc<ObjClosure>(fn)), 0, nullptr);
+        {
+            VM::RootScope keep(vm);
+            for (Value v : {gv, lv, Value::obj(g), Value::obj(scope), Value::obj(vm.alloc<ObjClosure>(fn))}) vm.roots.push_back(v);
+            const Value run = vm.roots.back();
+            VM::GcOpen open(vm);
+            vm.callValue(run, 0, nullptr);
+        }
         if (!expr) return Value::nil();
         Value key = vm.strv("__eval_result");
         Value* r = scope->find(key);

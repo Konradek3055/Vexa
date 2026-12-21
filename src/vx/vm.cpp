@@ -7,6 +7,7 @@
 #include <set>
 
 #include "ops.h"
+#include "unicode.h"
 #include "vx.h"
 
 namespace vx {
@@ -441,6 +442,7 @@ void VM::runWeakCallbacks() {
 }
 
 void VM::gc() {
+    gcRuns++;
     for (size_t i = 0; i < sp; i++) mark(stack[i]);
     for (auto& f : frames) { markObj(f.cl); markObj(f.gen); }
     for (auto& k : globals->keys()) mark(k);
@@ -664,7 +666,7 @@ std::string VM::toStr(Value v, bool repr) {
                 if (i) r += ", ";
                 if (w->kind == ObjView::Items) r += "(" + toStr(w->d->keys()[i], true) + ", " + toStr(w->d->vals()[i], true) + ")";
                 else r += toStr(w->kind == ObjView::Keys ? w->d->keys()[i] : w->d->vals()[i], true);
-                if (r.size() > 100000) { r += "…"; break; }
+                if (r.size() > limits.maxString) error("String would be too long");
             }
             return r + "])";
         }
@@ -673,9 +675,20 @@ std::string VM::toStr(Value v, bool repr) {
             if (!repr) return s;
             char q = s.find('\'') != std::string::npos && s.find('"') == std::string::npos ? '"' : '\'';    // like Python
             std::string r(1, q);
-            char buf[8];
-            for (char ch : s) {
+            char buf[16];
+            for (size_t i = 0; i < s.size(); i++) {
+                const char ch = s[i];
                 unsigned char c = (unsigned char)ch;
+                if (c >= 0xC2) {                    // characters that cannot be seen are shown by their number
+                    const size_t n = c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+                    const auto cp = uni::decode(s.substr(i, n));
+                    if (cp.size() == 1) {
+                        if (uni::isPrintable(cp[0])) r.append(s, i, n);
+                        else { snprintf(buf, sizeof buf, cp[0] < 0x100 ? "\\x%02x" : cp[0] < 0x10000 ? "\\u%04x" : "\\U%08x", cp[0]); r += buf; }
+                        i += n - 1;
+                        continue;
+                    }
+                }
                 if (c == '\\' || c == (unsigned char)q) { r += '\\'; r += ch; }
                 else if (c == '\n') r += "\\n";
                 else if (c == '\r') r += "\\r";
@@ -688,7 +701,7 @@ std::string VM::toStr(Value v, bool repr) {
         case OT::List: {
             auto* l = (ObjList*)v.o;
             std::string r = l->tuple ? "(" : "[";
-            for (size_t i = 0; i < l->v.size(); i++) { if (i) r += ", "; r += toStr(l->v[i], true); if (r.size() > 100000) { r += "…"; break; } }
+            for (size_t i = 0; i < l->v.size(); i++) { if (i) r += ", "; r += toStr(l->v[i], true); if (r.size() > limits.maxString) error("String would be too long"); }
             if (l->tuple && l->v.size() == 1) r += ",";
             return r + (l->tuple ? ")" : "]");
         }
@@ -697,11 +710,11 @@ std::string VM::toStr(Value v, bool repr) {
             if (d->isSet) {
                 if (d->empty()) return d->frozen ? "frozenset()" : "set()";
                 std::string r = d->frozen ? "frozenset({" : "{";
-                for (size_t i = 0; i < d->size(); i++) { if (i) r += ", "; r += toStr(d->keys()[i], true); if (r.size() > 100000) { r += "…"; break; } }
+                for (size_t i = 0; i < d->size(); i++) { if (i) r += ", "; r += toStr(d->keys()[i], true); if (r.size() > limits.maxString) error("String would be too long"); }
                 return r + (d->frozen ? "})" : "}");
             }
             std::string r = "{";
-            for (size_t i = 0; i < d->size(); i++) { if (i) r += ", "; r += toStr(d->keys()[i], true) + ": " + toStr(d->vals()[i], true); if (r.size() > 100000) { r += "…"; break; } }
+            for (size_t i = 0; i < d->size(); i++) { if (i) r += ", "; r += toStr(d->keys()[i], true) + ": " + toStr(d->vals()[i], true); if (r.size() > limits.maxString) error("String would be too long"); }
             return r + "}";
         }
         case OT::Closure: return "<function " + ((ObjClosure*)v.o)->fn->name + ">";

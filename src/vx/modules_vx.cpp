@@ -90,6 +90,7 @@ bool VM::installVxModule(const std::string& name) {
     if (name == "sys") installSysNatives();
     if (name == "hashlib") installHashNatives();
     if (name == "struct") installStructNatives();
+    if (name == "unicodedata") installUnicodeNatives();
     static const std::unordered_map<std::string, int> native = {{"fs", 1}, {"_os", 1}, {"_process", 1}, {"_thread", 1}, {"_socket", 1}, {"_sqlite3", 1}, {"_deflate", 0}};
     if (auto it = native.find(name); it != native.end()) {
         if (level < it->second) blocked(it->second);

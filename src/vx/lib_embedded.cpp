@@ -9926,194 +9926,238 @@ def encodestring(s, quotetabs=False, header=False):
         out.append(cur + "\n")
     return "".join(out)[:-1].encode()
 )VX", nullptr};
-const char* const M75[] = {R"VX(I = IGNORECASE = 2
-M = MULTILINE = 8
-S = DOTALL = 16
+const char* const M75[] = {R"VX(import enum as _enum
+class RegexFlag(_enum.IntFlag):
+    NOFLAG, IGNORECASE, LOCALE, MULTILINE, DOTALL, UNICODE, VERBOSE, DEBUG, ASCII = 0, 2, 4, 8, 16, 32, 64, 128, 256
+    I, L, M, S, U, X, A = 2, 4, 8, 16, 32, 64, 256
+    def __repr__(self):
+        names = [f"re.{n}" for n, b in (("IGNORECASE", 2), ("LOCALE", 4), ("MULTILINE", 8), ("DOTALL", 16), ("UNICODE", 32), ("VERBOSE", 64), ("DEBUG", 128), ("ASCII", 256)) if self._value_ & b]
+        return "|".join(names) or "re.NOFLAG"
+    __str__ = __repr__
+NOFLAG, I, L, M, S, U, X, A = [RegexFlag(n) for n in (0, 2, 4, 8, 16, 32, 64, 256)]
+IGNORECASE, LOCALE, MULTILINE, DOTALL, UNICODE, VERBOSE, ASCII, DEBUG, TEMPLATE, T = I, L, M, S, U, X, A, RegexFlag(128), 0, 0
 
-class error(Error): pass
-
-PatternError = error
+class PatternError(Exception):
+    def __init__(self, msg, pattern=None, pos=None):
+        self.msg, self.pattern, self.pos, self.lineno, self.colno = msg, pattern, pos, None, None
+        if pos is not None:
+            msg = f"{msg} at position {pos}"
+            if pattern is not None:
+                nl = "\n" if isinstance(pattern, str) else b"\n"
+                self.lineno, self.colno = pattern.count(nl, 0, pos) + 1, pos - pattern.rfind(nl, 0, pos)
+                if nl in pattern: msg = f"{msg} (line {self.lineno}, column {self.colno})"
+        super().__init__(msg)
+PatternError.__module__ = "re"
+error = PatternError
+def _error(msg, pos): return PatternError(msg, _now, pos)
+_now = None
 
 class Match:
-    def __init__(self, pattern, string, spans, pos, endpos):
-        self.re = pattern
-        self.string = string
-        self._spans = spans
-        self.pos = pos
-        self.endpos = endpos
-        last = None
-        for g in range(1, len(spans) // 2):
-            if spans[2 * g] >= 0:
-                last = g
-        self.lastindex = last
+    __slots__ = ("re", "string", "_s", "pos", "endpos")
+    def __init__(self, pattern, string, spans, pos, endpos): self.re, self.string, self._s, self.pos, self.endpos = pattern, string, spans, pos, endpos
+    lastindex = property(lambda self: None if self._s[-1] < 0 else self._s[-1])
+    @property
+    def lastgroup(self):
+        i = self._s[-1]
+        for k, v in self.re.groupindex.items():
+            if v == i: return k
     def _idx(self, g):
         if isinstance(g, str):
-            if g not in self.re.groupindex:
-                raise IndexError("no such group")
-            return self.re.groupindex[g]
-        if g < 0 or g > self.re.groups:
-            raise IndexError("no such group")
+            i = self.re.groupindex.get(g)
+            if i is None: raise IndexError("no such group")
+            return i
+        g = g.__index__()
+        if g < 0 or g > self.re.groups: raise IndexError("no such group")
         return g
-    def group(self, *gs):
-        if not gs:
-            gs = (0,)
-        out = []
-        for g in gs:
-            i = self._idx(g)
-            s, e = self._spans[2 * i], self._spans[2 * i + 1]
-            out.append(None if s < 0 or e < 0 else self.string[s:e])
-        return out[0] if len(out) == 1 else tuple(out)
-    def __getitem__(self, g):
-        return self.group(g)
+    def _one(self, g):
+        i = 2 * self._idx(g)
+        s, e = self._s[i], self._s[i + 1]
+        return None if s < 0 or e < 0 else self.string[s:e]
+    def group(self, *gs): return self._one(0) if not gs else self._one(gs[0]) if len(gs) == 1 else tuple([self._one(g) for g in gs])
+    def __getitem__(self, g): return self._one(g)
     def groups(self, default=None):
-        return tuple([self.group(i) if self._spans[2 * i] >= 0 else default for i in range(1, self.re.groups + 1)])
-    def groupdict(self, default=None):
-        return {k: (self.group(v) if self._spans[2 * v] >= 0 else default) for k, v in self.re.groupindex.items()}
-    def start(self, g=0):
-        return self._spans[2 * self._idx(g)]
-    def end(self, g=0):
-        return self._spans[2 * self._idx(g) + 1]
-    def span(self, g=0):
-        return (self.start(g), self.end(g))
-    def expand(self, template):
-        return _expand(self, template)
-    def __bool__(self):
-        return True
-    def __str__(self):
-        return "<re.Match object; span=" + str(self.span()) + ", match=" + repr(self.group()) + ">"
+        s, t = self._s, self.string
+        return tuple([t[s[i]:s[i + 1]] if s[i] >= 0 and s[i + 1] >= 0 else default for i in range(2, len(s) - 1, 2)])
+    def groupdict(self, default=None): return {k: default if (x := self._one(v)) is None else x for k, v in self.re.groupindex.items()}
+    def start(self, g=0): return self._s[2 * self._idx(g)] if self._s[2 * self._idx(g) + 1] >= 0 else -1
+    def end(self, g=0): return self._s[2 * self._idx(g) + 1]
+    def span(self, g=0): return (self.start(g), self.end(g))
+    @property
+    def regs(self): return tuple([(self._s[i], self._s[i + 1]) for i in range(0, len(self._s) - 1, 2)])
+    def expand(self, template): return _expand(self, _template(self.re, template))
+    def __copy__(self): return self
+    def __deepcopy__(self, memo): return self
+    def __repr__(self): return f"<re.Match object; span={self.span()}, match={self._one(0)!r}>"
+    def __class_getitem__(cls, i): return cls
 
 class Pattern:
+    __slots__ = ("pattern", "flags", "groups", "groupindex", "_run", "_t")
     def __init__(self, pattern, flags=0):
-        self.pattern = pattern
-        self.flags = flags
-        try:
-            info = __re_info(pattern, flags)
-        except ValueError as e:
-            raise error(str(e))
-        self.groups = info[0]
-        self.groupindex = info[1]
-    def _run(self, string, pos, endpos, mode):
-        spans = __re_exec(self.pattern, self.flags, string, pos, endpos, mode)
-        if spans is None:
-            return None
-        return Match(self, string, spans, pos, len(string) if endpos is None else endpos)
+        global _now
+        if not isinstance(pattern, (str, bytes)): raise TypeError("first argument must be string or compiled pattern")
+        flags = int(flags)
+        if isinstance(pattern, str):
+            if flags & 4: raise ValueError("cannot use LOCALE flag with a str pattern")
+            if flags & 256 and flags & 32: raise ValueError("ASCII and UNICODE flags are incompatible")
+        elif flags & 32: raise ValueError("cannot use UNICODE flag with a bytes pattern")
+        _now = pattern
+        self.pattern, self._t = pattern, {}
+        self._run, self.groups, self.groupindex, self.flags = __re_compile(pattern, flags)
     def match(self, string, pos=0, endpos=None):
-        return self._run(string, pos, endpos, 0)
+        s = self._run(0, string, pos, endpos, None)
+        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
     def search(self, string, pos=0, endpos=None):
-        return self._run(string, pos, endpos, 1)
+        s = self._run(1, string, pos, endpos, None)
+        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
     def fullmatch(self, string, pos=0, endpos=None):
-        return self._run(string, pos, endpos, 2)
-    def finditer(self, string, pos=0, endpos=None):
-        n = len(string)
-        while pos <= n:
-            m = self._run(string, pos, endpos, 1)
-            if m is None:
-                return
-            yield m
-            pos = m.end() + 1 if m.end() == m.start() else m.end()
-    def findall(self, string, pos=0, endpos=None):
-        out = []
-        for m in self.finditer(string, pos, endpos):
-            if self.groups == 0:
-                out.append(m.group())
-            elif self.groups == 1:
-                g = m.group(1)
-                out.append("" if g is None else g)
-            else:
-                out.append(tuple(["" if g is None else g for g in m.groups()]))
-        return out
-    def sub(self, repl, string, count=0):
-        return self.subn(repl, string, count)[0]
+        s = self._run(2, string, pos, endpos, None)
+        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
+    def finditer(self, string, pos=0, endpos=None): return self._iter(string, pos, endpos, self._run(3, string, pos, endpos, 16))
+    def _iter(self, string, pos, endpos, found):
+        end, k, n = len(string) if endpos is None else min(endpos, len(string)), max(pos, 0), 16
+        while found:
+            for s in found: yield Match(self, string, s, k, end)
+            if len(found) < n: return
+            n = 256
+            found = self._run(3, string, found[-1][1], endpos, n, found[-1][0] == found[-1][1])
+    def findall(self, string, pos=0, endpos=None): return self._run(4, string, pos, endpos, None)
+    def split(self, string, maxsplit=0): return self._run(5, string, 0, None, maxsplit)
+    def sub(self, repl, string, count=0): return self.subn(repl, string, count)[0]
     def subn(self, repl, string, count=0):
-        out = []
-        last = 0
-        n = 0
+        if not callable(repl): return self._run(6, string, 0, None, max(count, 0), _template(self, repl))
+        out, last, n = [], 0, 0
         for m in self.finditer(string):
-            if count and n >= count:
-                break
-            out.append(string[last:m.start()])
-            out.append(repl(m) if callable(repl) else _expand(m, repl))
-            last = m.end()
+            if count and n >= count: break
+            out.append(string[last:m._s[0]])
+            r = repl(m)
+            if r: out.append(r)
+            last = m._s[1]
             n += 1
+        if not n: return string, 0
         out.append(string[last:])
-        return ("".join(out), n)
-    def split(self, string, maxsplit=0):
-        out = []
-        last = 0
-        n = 0
-        for m in self.finditer(string):
-            if maxsplit and n >= maxsplit:
-                break
-            out.append(string[last:m.start()])
-            for g in range(1, self.groups + 1):
-                out.append(m.group(g))
-            last = m.end()
-            n += 1
-        out.append(string[last:])
-        return out
-    def __str__(self):
-        return "re.compile(" + repr(self.pattern) + ")"
+        return (string[:0]).join(out), n
+    def scanner(self, string, pos=0, endpos=None): return _Scanner(self, string, pos, endpos)
+    def __eq__(self, o): return isinstance(o, Pattern) and self.pattern == o.pattern and self.flags == o.flags and type(self.pattern) is type(o.pattern)
+    def __hash__(self): return hash((self.pattern, self.flags))
+    def __copy__(self): return self
+    def __deepcopy__(self, memo): return self
+    def __reduce__(self): return _compile, (self.pattern, self.flags)
+    def __class_getitem__(cls, i): return cls
+    def __repr__(self):
+        f = self.flags & ~32 if isinstance(self.pattern, str) else self.flags
+        names = "|".join([f"re.{n}" for n, b in (("IGNORECASE", 2), ("LOCALE", 4), ("MULTILINE", 8), ("DOTALL", 16), ("VERBOSE", 64), ("DEBUG", 128), ("ASCII", 256)) if f & b])
+        return f"re.compile({repr(self.pattern)[:200]}" + (f", {names})" if names else ")")
+class _Scanner:
+    def __init__(self, pattern, string, pos, endpos): self.pattern, self._it, self._string, self._pos, self._end = pattern, pattern.finditer(string, pos, endpos if endpos is not None else len(string)), string, pos, endpos
+    def search(self): return next(self._it, None)
+    def match(self):
+        m = self.pattern.match(self._string, self._pos, self._end)
+        if m: self._pos = m.end() if m.end() > self._pos else self._pos + 1
+        return m
+class Scanner:
+    def __init__(self, lexicon, flags=0):
+        self.lexicon = lexicon
+        self._ps = [(Pattern(p, flags), a) for p, a in lexicon]
+    def scan(self, string):
+        out, i = [], 0
+        while True:
+            for p, a in self._ps:
+                m = p.match(string, i)
+                if m and m.end() > i: break
+            else: break
+            if callable(a):
+                self.match = m
+                a = a(self, m.group())
+            if a is not None: out.append(a)
+            i = m.end()
+        return out, string[i:]
 
-def _expand(m, template):
-    out = []
-    i = 0
-    n = len(template)
+def _template(pattern, t):
+    """Replacement text → list of texts and group numbers."""
+    if t in pattern._t: return pattern._t[t]
+    b = isinstance(t, (bytes, bytearray))
+    if not b and not isinstance(t, str): raise TypeError(f"decoding to str: need a bytes-like object, {type(t).__name__} found" if isinstance(pattern.pattern, str) else "sequence item 0: expected a bytes-like object")
+    if b is isinstance(pattern.pattern, str): raise TypeError("sequence item 1: expected str instance, bytes found" if b else "sequence item 1: expected a bytes-like object, str found")
+    s = bytes(t).decode("latin-1") if b else str(t)
+    out, i, n, text = [], 0, len(s), []
+    def group(g, at):
+        if text:
+            out.append("".join(text))
+            text.clear()
+        if g > pattern.groups: raise PatternError(f"invalid group reference {g}", t, at)
+        out.append(g)
     while i < n:
-        c = template[i]
-        if c == "\\" and i + 1 < n:
-            d = template[i + 1]
-            if d.isdigit():
-                j = i + 1
-                while j < n and template[j].isdigit() and j < i + 3:
-                    j += 1
-                g = m.group(int(template[i + 1:j]))
-                out.append("" if g is None else g)
-                i = j
-                continue
-            if d == "g" and i + 2 < n and template[i + 2] == "<":
-                j = template.find(">", i)
-                name = template[i + 3:j]
-                g = m.group(int(name) if name.isdigit() else name)
-                out.append("" if g is None else g)
-                i = j + 1
-                continue
-            esc = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
-            out.append(esc.get(d, "\\" + d))
-            i += 2
-            continue
-        out.append(c)
-        i += 1
-    return "".join(out)
-
-def compile(pattern, flags=0):
-    if isinstance(pattern, Pattern):
-        return pattern
-    return Pattern(pattern, flags)
-
-def match(pattern, string, flags=0):
-    return compile(pattern, flags).match(string)
-def search(pattern, string, flags=0):
-    return compile(pattern, flags).search(string)
-def fullmatch(pattern, string, flags=0):
-    return compile(pattern, flags).fullmatch(string)
-def findall(pattern, string, flags=0):
-    return compile(pattern, flags).findall(string)
-def finditer(pattern, string, flags=0):
-    return compile(pattern, flags).finditer(string)
-def sub(pattern, repl, string, count=0, flags=0):
-    return compile(pattern, flags).sub(repl, string, count)
-def subn(pattern, repl, string, count=0, flags=0):
-    return compile(pattern, flags).subn(repl, string, count)
-def split(pattern, string, maxsplit=0, flags=0):
-    return compile(pattern, flags).split(string, maxsplit)
-def escape(s):
-    out = []
-    for c in s:
-        if c.isalnum() or c == "_":
-            out.append(c)
+        k = s.find("\\", i)
+        if k < 0:
+            text.append(s[i:])
+            break
+        text.append(s[i:k])
+        d = s[k + 1:k + 2]
+        i = k + 2
+        if not d: raise PatternError("bad escape (end of pattern)", t, k)
+        if d == "g":
+            if s[i:i + 1] != "<": raise PatternError("missing <", t, i)
+            j = s.find(">", i)
+            if j < 0: raise PatternError("missing >, unterminated name", t, i + 1)
+            name = s[i + 1:j]
+            if not name: raise PatternError("missing group name", t, i + 1)
+            if name.isascii() and name.isdigit(): g = int(name)
+            elif not name.isidentifier(): raise PatternError(f"bad character in group name {name!r}", t, i + 1)
+            else:
+                if name not in pattern.groupindex: raise IndexError(f"unknown group name {name!r}")
+                g = pattern.groupindex[name]
+            group(g, i + 1)
+            i = j + 1
+        elif d == "0":
+            j = i
+            while j < i + 2 and s[j:j + 1] in "01234567" and j < n: j += 1
+            text.append(chr(int(s[k + 1:j], 8) & 255))
+            i = j
+        elif d in "123456789":
+            if s[i:i + 1] in "0123456789" and i < n:
+                if d in "0123" and s[i] in "01234567" and s[i + 1:i + 2] in "01234567" and i + 1 < n:
+                    text.append(chr(int(s[k + 1:i + 2], 8)))
+                    i += 2
+                    continue
+                d += s[i]
+                i += 1
+            group(int(d), k + 1)
         else:
-            out.append("\\" + c)
-    return "".join(out)
+            e = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}.get(d)
+            if e is None and d.isascii() and d.isalpha(): raise PatternError("bad escape \\" + d, t, k)
+            text.append("\\" + d if e is None else e)
+    if text: out.append("".join(text))
+    if b: out = [x if isinstance(x, int) else x.encode("latin-1") for x in out]
+    if len(pattern._t) > 50: pattern._t.clear()
+    pattern._t[t] = out
+    return out
+def _expand(m, parts):
+    e = m.string[:0]
+    return e.join([(m._one(x) or e) if isinstance(x, int) else x for x in parts])
+
+_cache = {}
+def _compile(pattern, flags=0):
+    if isinstance(pattern, Pattern):
+        if flags: raise ValueError("cannot process flags argument with a compiled pattern")
+        return pattern
+    k = (pattern, int(flags), type(pattern))
+    p = _cache.get(k)
+    if p is None:
+        if len(_cache) >= 512: _cache.clear()
+        p = _cache[k] = Pattern(pattern, flags)
+    return p
+def compile(pattern, flags=0): return _compile(pattern, flags)
+def match(pattern, string, flags=0): return _compile(pattern, flags).match(string)
+def search(pattern, string, flags=0): return _compile(pattern, flags).search(string)
+def fullmatch(pattern, string, flags=0): return _compile(pattern, flags).fullmatch(string)
+)VX", R"VX(def findall(pattern, string, flags=0): return _compile(pattern, flags).findall(string)
+def finditer(pattern, string, flags=0): return _compile(pattern, flags).finditer(string)
+def sub(pattern, repl, string, count=0, flags=0): return _compile(pattern, flags).subn(repl, string, count)[0]
+def subn(pattern, repl, string, count=0, flags=0): return _compile(pattern, flags).subn(repl, string, count)
+def split(pattern, string, maxsplit=0, flags=0): return _compile(pattern, flags).split(string, maxsplit)
+def purge(): _cache.clear()
+_SPECIAL = {ord(c): "\\" + c for c in "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"}
+def escape(s): return s.translate(_SPECIAL) if isinstance(s, str) else s.decode("latin-1").translate(_SPECIAL).encode("latin-1")
 )VX", nullptr};
 const char* const M76[] = {R"VX(# Running modules as programs (vx -m name).
 import sys
@@ -12672,7 +12716,33 @@ _TypedDictBase = type.__new__(_TypedDictMeta, "TypedDict", (), {})
 TypedDict = _TypedDict()
 def is_typeddict(tp): return isinstance(tp, _TypedDictMeta)
 )VX", nullptr};
-const char* const M101[] = {R"VX(class URLError(OSError):
+const char* const M101[] = {R"VX(# Properties of characters. Names (name, lookup) are left out: they would add more than a megabyte.
+unidata_version = __uni(10, "a")
+_none = object()
+def _or(v, default, what):
+    if v is not None: return v
+    if default is _none: raise ValueError(f"not a {what}")
+    return default
+def category(c): return __uni(0, c)
+def combining(c): return __uni(1, c)
+def east_asian_width(c): return __uni(2, c)
+def bidirectional(c): return __uni(3, c)
+def mirrored(c): return __uni(4, c)
+def decimal(c, default=_none): return _or(__uni(5, c), default, "decimal")
+def digit(c, default=_none): return _or(__uni(6, c), default, "digit")
+def numeric(c, default=_none): return _or(__uni(7, c), default, "numeric character")
+def decomposition(c): return __uni(8, c)
+_FORMS = {"NFC": 1, "NFD": 0, "NFKC": 3, "NFKD": 2}
+def normalize(form, s):
+    if form not in _FORMS: raise ValueError("invalid normalization form")
+    return s if s.isascii() else __uni(9, s, _FORMS[form])
+def is_normalized(form, s): return normalize(form, s) == s
+def name(c, default=_none):
+    if default is _none: raise ValueError("no such name (VX has no table of character names)")
+    return default
+def lookup(name): raise KeyError(f"undefined character name '{name}' (VX has no table of character names)")
+)VX", nullptr};
+const char* const M102[] = {R"VX(class URLError(OSError):
     def __init__(self, reason, filename=None):
         super().__init__(reason)
         self.reason = reason
@@ -12695,7 +12765,7 @@ class ContentTooShortError(URLError):
         super().__init__(message)
         self.content = content
 )VX", nullptr};
-const char* const M102[] = {R"VX(import re, collections as _c
+const char* const M103[] = {R"VX(import re, collections as _c
 _SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
 _HIER = {"", "ftp", "http", "https", "ws", "wss", "file", "sftp", "nfs", "imap", "gopher", "wais", "mms", "shttp", "prospero", "rtsp", "rtsps", "rtspu", "svn", "svn+ssh"}
 uses_relative, uses_netloc, uses_params = sorted(_HIER), sorted(_HIER | {"git", "git+ssh", "telnet", "snews", "rsync", "nntp"}), ["", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"]
@@ -12829,7 +12899,7 @@ def urldefrag(url):
     return DefragResult(urlunparse(p._replace(fragment="")), p.fragment) if "#" in url else DefragResult(url, "")
 def unwrap(url): return url.strip().removeprefix("<").removesuffix(">").removeprefix("URL:")
 )VX", nullptr};
-const char* const M103[] = {R"VX(# profile: standard
+const char* const M104[] = {R"VX(# profile: standard
 import http.client, base64 as _b64, io as _io, os as _os
 from urllib.parse import urlsplit, urljoin, unquote, quote, urlparse
 from urllib.error import URLError, HTTPError
@@ -12992,9 +13062,9 @@ def url2pathname(u):
     return p.lstrip("/").replace("/", "\\") if _os.name == "nt" and p[2:3] == ":" else p
 def parse_http_list(s): return [x.strip() for x in s.split(",")]
 )VX", nullptr};
-const char* const M104[] = {R"VX()VX", nullptr};
 const char* const M105[] = {R"VX()VX", nullptr};
-const char* const M106[] = {R"VX(import hashlib as _h
+const char* const M106[] = {R"VX()VX", nullptr};
+const char* const M107[] = {R"VX(import hashlib as _h
 RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
 class SafeUUID:
     safe, unsafe, unknown = 0, -1, None
@@ -13076,7 +13146,7 @@ def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 )VX", nullptr};
-const char* const M107[] = {R"VX(import sys
+const char* const M108[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -13159,7 +13229,7 @@ class deprecated:
         g.__deprecated__ = msg
         return g
 )VX", nullptr};
-const char* const M108[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M109[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -13336,7 +13406,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M109[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M110[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -13633,7 +13703,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M110[] = {R"VX(import _deflate as _d
+const char* const M111[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -13736,7 +13806,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M111[] = {R"VX(# profile: standard
+const char* const M112[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -14026,17 +14096,18 @@ const LibModule LIB_MODULES[] = {
     {"traceback", 0, M98},
     {"types", 0, M99},
     {"typing", 0, M100},
-    {"urllib.error", 0, M101},
-    {"urllib.parse", 0, M102},
-    {"urllib.request", 1, M103},
-    {"urllib.response", 0, M104},
-    {"urllib", 0, M105},
-    {"uuid", 0, M106},
-    {"warnings", 0, M107},
-    {"weakref", 0, M108},
-    {"zipfile", 0, M109},
-    {"zlib", 0, M110},
-    {"zoneinfo", 1, M111},
+    {"unicodedata", 0, M101},
+    {"urllib.error", 0, M102},
+    {"urllib.parse", 0, M103},
+    {"urllib.request", 1, M104},
+    {"urllib.response", 0, M105},
+    {"urllib", 0, M106},
+    {"uuid", 0, M107},
+    {"warnings", 0, M108},
+    {"weakref", 0, M109},
+    {"zipfile", 0, M110},
+    {"zlib", 0, M111},
+    {"zoneinfo", 1, M112},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

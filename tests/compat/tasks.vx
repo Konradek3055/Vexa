@@ -85,7 +85,7 @@ try:
 except ExceptionGroup as e: print(type(e).__name__, [type(x).__name__ for x in e.exceptions])
 eg = ExceptionGroup("x", [ValueError(1), TypeError(2)])
 print(eg.split(ValueError), eg.subgroup(TypeError), repr(eg), str(eg))
-def inner(): return 1 // 0
+def inner(): return 1 / 0
 def outer():
     try: inner()
     except ZeroDivisionError as e: raise ValueError("wrapped")

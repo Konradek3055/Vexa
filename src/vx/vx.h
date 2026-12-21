@@ -927,7 +927,7 @@ struct VM {
     bool installVxModule(const std::string& name);
     void runModule(const std::string& name, const std::string& src);
     void installRegexNatives();
-    std::unordered_map<std::string, std::shared_ptr<void>> reCache;     // compiled regular expressions
+    void installUnicodeNatives();
     /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */
     void installStandard(const std::vector<std::string>& args);
     void installConsole(const std::vector<std::string>& args);
@@ -967,6 +967,7 @@ struct VM {
     size_t nextGc = 50000;
     bool gcBlocked() const { for (auto* c : contexts) if (!c->safe) return true; return false; }
     bool gcPending = false;
+    uint64_t gcRuns = 0;                    // a cached pointer to an object is valid only within one of these
     std::vector<ObjWeak*> weaks;
     std::vector<Value> weakDead;            // references whose target died and whose callback has not run yet
     void runWeakCallbacks();
@@ -991,6 +992,10 @@ struct VM {
         ~ArgScope() { vm.sp -= 4; }
     };
     struct NativeScope { VM& vm; explicit NativeScope(VM& v) : vm(v) { vm.nativeDepth++; } ~NativeScope() { vm.nativeDepth--; } };
+    /** Lets the GC run again inside a native function whose own values are all on the stack or in `roots` (exec, import): the VX code it
+        runs may be a whole program. If another native function is active further out, the GC stays off. */
+    struct GcOpen { VM& vm; int was; explicit GcOpen(VM& v) : vm(v), was(v.nativeDepth) { if (was > 0) vm.nativeDepth--; } ~GcOpen() { vm.nativeDepth = was; } };
+    struct RootScope { VM& vm; size_t n; explicit RootScope(VM& v) : vm(v), n(v.roots.size()) {} ~RootScope() { vm.roots.resize(n); } };
     void safePoint() { if (gcPending && nativeDepth == 0 && (contexts.empty() || !gcBlocked())) gc(); }
     ObjStr* s_init; ObjStr* s_str; ObjStr* s_len; ObjStr* s_empty = nullptr;
     std::unordered_map<const char*, ObjStr*> nameCache;

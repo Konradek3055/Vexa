@@ -58,7 +58,7 @@ bool inside(const std::string& path, const std::vector<std::string>& roots) {
         if (ec) continue;
         auto x = p.begin();
         bool ok = true;
-        for (auto& part : b) { if (part.empty()) continue; if (x == p.end() || *x != part) { ok = false; break; } ++x; }
+        for (const fs::path part : b) { if (part.empty()) continue; if (x == p.end() || *x != part) { ok = false; break; } ++x; }
         if (ok) return true;
     }
     return false;

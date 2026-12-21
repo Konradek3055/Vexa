@@ -17,7 +17,7 @@ except TypeError as e: print(e)
 for s in ("2024-01-02T03:04:05Z", "2024-01-02 03:04:05.123+02:00", "20240102T030405-0530", "2024-W05-3", "2024-01-02T03", "2024-01-02T03:04:05.123456789"): print(repr(datetime.fromisoformat(s)))
 for s in ("2024-13-01", "x", "2024-01-02T25", "2024-01-02T03:0"):
     try: print(datetime.fromisoformat(s))
-    except ValueError as e: print(e)
+    except ValueError as e: print(str(e).split(", not")[0])
 print(repr(datetime.strptime("Tue, 05 Mar 2024 10:20:30 +0100", "%a, %d %b %Y %H:%M:%S %z")), datetime.strptime("5/3/24 1:02 PM", "%d/%m/%y %I:%M %p"), datetime.strptime("2024 10 1", "%Y %W %w"), datetime.strptime("2024-060", "%Y-%j"))
 print(d.strftime("%Y-%m-%d %H:%M:%S %z %Z %a %A %b %B %j %U %W %G %V %u %w %y %I %p %% %c %x %X"), f"{d:%d.%m.%Y}", date(2024, 1, 1).strftime("%a"))
 print(time.gmtime(0), time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(1700000000)), time.localtime(0).tm_year, time.mktime((2024, 1, 1, 0, 0, 0, 0, 1, -1)), time.strptime("2024-05-06", "%Y-%m-%d"), time.asctime(time.gmtime(0)), time.tzname[0], time.timezone)

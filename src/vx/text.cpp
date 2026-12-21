@@ -195,6 +195,23 @@ std::string formatSpec(VM& vm, Value v, const std::string& spec) {
     return pad(f, s, '<');
 }
 
+/** Length of the white space character at byte i, or 0; and of the one that ends before byte e. */
+static size_t spaceAt(const std::string& s, size_t i) {
+    if (i >= s.size()) return 0;
+    const unsigned char c = (unsigned char)s[i];
+    if (c < 0xC2) return c == ' ' || (c >= 9 && c <= 13) || (c >= 28 && c <= 31) ? 1 : 0;
+    const size_t n = c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    if (i + n > s.size()) return 0;
+    const auto cp = uni::decode(s.substr(i, n));
+    return cp.size() == 1 && uni::isSpace(cp[0]) ? n : 0;
+}
+static size_t spaceBefore(const std::string& s, size_t e) {
+    if (e == 0) return 0;
+    size_t i = e - 1;
+    while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80 && e - i < 4) i--;
+    return i + spaceAt(s, i) == e ? e - i : 0;
+}
+
 /** "…" % args */
 std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) {      // raw: b"…" % args
     ValVec a;
@@ -410,11 +427,11 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                 if (sep.isNil()) {
                     size_t i = 0;
                     while (true) {
-                        while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
+                        while (size_t n = spaceAt(s, i)) i += n;
                         if (i >= s.size()) break;
-                        if (left == 0) { size_t e = s.size(); while (e > i && std::isspace((unsigned char)s[e - 1])) e--; r.push_back(s.substr(i, mx.isNil() ? e - i : std::string::npos)); break; }
+                        if (left == 0) { size_t e = s.size(); while (size_t n = e > i ? spaceBefore(s, e) : 0) e -= n; r.push_back(s.substr(i, mx.isNil() ? e - i : std::string::npos)); break; }
                         size_t st = i;
-                        while (i < s.size() && !std::isspace((unsigned char)s[i])) i++;
+                        while (i < s.size() && !spaceAt(s, i)) i++;
                         r.push_back(s.substr(st, i - st));
                         left--;
                     }
@@ -434,9 +451,12 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                 std::vector<std::string> r;
                 size_t st = 0;
                 for (size_t i = 0; i < s.size(); i++) {
-                    if (s[i] != '\n' && s[i] != '\r' && s[i] != '\v' && s[i] != '\f') continue;
-                    size_t e = i;
-                    if (s[i] == '\r' && i + 1 < s.size() && s[i + 1] == '\n') i++;
+                    const unsigned char c = (unsigned char)s[i];
+                    const size_t e = i;
+                    if (c == 0xC2 && i + 1 < s.size() && (unsigned char)s[i + 1] == 0x85) i++;                                  // next line
+                    else if (c == 0xE2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0x80 && ((unsigned char)s[i + 2] | 1) == 0xA9) i += 2;       // line and paragraph separator
+                    else if (!((c >= 10 && c <= 13) || (c >= 28 && c <= 30))) continue;
+                    if (c == '\r' && i + 1 < s.size() && s[i + 1] == '\n') i++;
                     r.push_back(s.substr(st, (keep ? i + 1 : e) - st));
                     st = i + 1;
                 }
@@ -453,11 +473,11 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                 if (sep.isNil()) {
                     size_t e = s.size();
                     while (true) {
-                        while (e > 0 && std::isspace((unsigned char)s[e - 1])) e--;
+                        while (size_t n = spaceBefore(s, e)) e -= n;
                         if (e == 0) break;
-                        if (left == 0) { size_t b = 0; while (std::isspace((unsigned char)s[b])) b++; r.push_back(s.substr(mx.isNil() ? b : 0, e - (mx.isNil() ? b : 0))); break; }
+                        if (left == 0) { size_t b = 0; while (size_t n = spaceAt(s, b)) b += n; r.push_back(s.substr(mx.isNil() ? b : 0, e - (mx.isNil() ? b : 0))); break; }
                         size_t st = e;
-                        while (st > 0 && !std::isspace((unsigned char)s[st - 1])) st--;
+                        while (st > 0 && !spaceBefore(s, st)) st--;
                         r.push_back(s.substr(st, e - st));
                         e = st;
                         left--;
@@ -524,16 +544,16 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
             if (m == "format_map") { if (argc != 1) vm.fail("TypeError", "format_map() takes exactly one argument"); int idx = 0; out = vm.strv(strFormat(vm, s, 0, nullptr, nullptr, a[0], idx, 0)); return true; }
             if (m == "isascii") { out = Value::boolean(isAscii(s)); return true; }
             if (m == "isidentifier") {
-                bool ok = !s.empty() && !std::isdigit((unsigned char)s[0]);
-                for (uint32_t c : uni::decode(s)) ok = ok && (c == '_' || uni::isAlpha(c) || uni::isDigit(c));
+                bool ok = !s.empty(), first = true;
+                for (uint32_t c : uni::decode(s)) { ok = ok && (uni::flags(c) & (first ? uni::F_START : uni::F_CONTINUE)); first = false; }
                 out = Value::boolean(ok);
                 return true;
             }
-            if (m == "isprintable") { bool ok = true; for (uint32_t c : uni::decode(s)) ok = ok && c >= 32 && c != 127 && !(c >= 0x80 && c < 0xA1) && (c == ' ' || !uni::isSpace(c)); out = Value::boolean(ok); return true; }
+            if (m == "isprintable") { bool ok = true; for (uint32_t c : uni::decode(s)) ok = ok && uni::isPrintable(c); out = Value::boolean(ok); return true; }
             if (m == "istitle") {
                 bool prev = false, any = false, ok = true;
                 for (uint32_t c : uni::decode(s)) {
-                    if (uni::isUpper(c)) { ok = ok && !prev; prev = any = true; }
+                    if (uni::flags(c) & (uni::F_UPPER | uni::F_TITLE)) { ok = ok && !prev; prev = any = true; }
                     else if (uni::isLower(c)) { ok = ok && prev; prev = any = true; }
                     else prev = false;
                 }

@@ -302,8 +302,7 @@ private:
                 block(s->body);
                 emit(OP_JUMP, start, l);
                 patch(jf, here());
-                block(s->orelse);
-                endLoop(start);
+                endLoop(s->orelse);
                 break;
             }
             case SK::For: {
@@ -321,8 +320,7 @@ private:
                 block(s->body);
                 emit(OP_JUMP, start, l);
                 patchRaw(fi + 1, here());
-                block(s->orelse);
-                endLoop(start);
+                endLoop(s->orelse);
                 break;
             }
             case SK::Break:
@@ -567,8 +565,7 @@ private:
         block(s->body);
         emit(OP_JUMP, start, l);
         patch(end, here());
-        block(s->orelse);
-        endLoop(start);
+        endLoop(s->orelse);
     }
 
     // ------------------------------------------------------------------ private names: __x in class C is _C__x
@@ -608,11 +605,12 @@ private:
         }
     };
 
-    void endLoop(uint32_t start) {
+    /** The end of a loop: `else` already belongs to the code around it (its break and continue mean the outer loop). */
+    void endLoop(const Block& orelse) {
         Loop lp = std::move(cur->loops.back());
         cur->loops.pop_back();
+        block(orelse);
         for (auto b : lp.breaks) patch(b, here());
-        (void)start;
     }
 
     /** Class body: ordinary statements whose names are stored as attributes of the class (kept in a temporary slot). */

@@ -99,3 +99,28 @@ else:
     print("else ran")
 if __name__ == "__main__":
     print("main")
+def f():
+    out = []
+    for i in range(3):
+        for j in range(2):
+            if j == i: break
+        else:
+            out.append("else")
+            break
+        out.append(i)
+    n = 0
+    while True:
+        while n < 3: n += 1
+        else:
+            break
+    for i in range(3):
+        for j in (): pass
+        else: continue
+        out.append("no")
+    return out
+print(f())
+for a in range(2):
+    for b in range(2): pass
+    else: break
+    print("no")
+print(a)

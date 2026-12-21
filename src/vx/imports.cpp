@@ -76,6 +76,9 @@ Value VM::importModule(ObjStr* nameStr) {
         if (fn->doc) mod->set(strv("__doc__"), Value::obj(fn->doc));
         ObjClosure* cl = alloc<ObjClosure>(fn);
         roots.push_back(Value::obj(cl));
+        roots.push_back(Value::obj(nameStr));
+        roots.push_back(parent);
+        GcOpen open(*this);
         callValue(Value::obj(cl), 0, nullptr);
     } catch (...) {
         modules->erase(Value::obj(nameStr));

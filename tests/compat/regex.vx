@@ -1,0 +1,24 @@
+# re and Unicode
+import re, unicodedata as u
+def t(p, s, f=0, how="search"):
+    try:
+        m = getattr(re, how)(p, s, f)
+        print(p, "|", None if m is None else (m.span(), m.group(), m.groups(), m.lastindex, m.lastgroup))
+    except re.error as e: print(p, "!", e, e.pos)
+for p, s in [("a|ab", "ab"), ("(a|ab)(c|bcd)(d*)", "abcd"), ("(a*)*", "aab"), ("(a*)+", "b"), ("(?:a|b)*?c", "abac"), ("(?P<x>\\d+)-(?P<y>\\d+)?", "12-"), ("(?<=a)b", "cab"), ("(?<!a)b", "abb"), ("(?<=(a|b))c", "xbc"), ("(?<=ab|cd)e", "cde"), ("(?<=\\bfoo)bar", "foobar"), ("^\\s*$", "  "), ("a{2,3}", "aaaa"), ("a{2,3}?", "aaaa"), ("a{,2}", "aaaa"), ("a{2}{", "aa{"), ("x{a}", "x{a}"), ("(a)(b)?", "a"), ("((ab))", "ab"), ("(a)|(b)", "b"), ("(?i:A)b", "ab"), ("(?i)É", "é"), ("[^\\W\\d_]+", "12_abcż"), ("(.)\\1", "abccd"), ("(?P<q>['\"]).*?(?P=q)", "say 'hi \"x\"' "), ("\\bfoo\\b", "a foo."), ("a.c", "a\nc"), ("(?s)a.c", "a\nc"), ("(?m)^b$", "a\nb\nc"), ("(?x) a  b # c\n c", "abc"), ("(?:(a)|b)*", "ab"), ("(?>a+)b", "aab"), ("(?>a+)a", "aaa"), ("a++b", "aab"), ("a*+a", "aaa"), ("(a)?(?(1)b|c)", "ab"), ("(a)?(?(1)b|c)", "c"), ("(?:x|(y))+", "xyx"), ("(ab){2,}c", "ababababc"), ("(?:ab){50}", "ab" * 60), ("(a|b|ab)*c", "ababc"), ("[a-c-]+", "a-b"), ("[]a]+", "]a"), ("[\\]\\[]+", "[]"), ("\\x41\\u0042\\103", "ABC"), ("(?=(a+))a*b\\1", "aaabaaa"), ("(?!foo)\\w+", "foobar"), ("$", "a\n"), ("\\Z", "a\n"), ("(?:a?){3}a{3}", "aaa"), ("(?a:\\w+)", "zażółć"), ("\\w+", "zażółć gęślą"), ("(a(b(c)))", "abc"), ("(a+|b+)+?c", "aabbc"), ("(?s:.)b", "\nb"), ("(?-i:a)B", "ab"), ("(x*)*?y", "xxy"), ("\\d+", "٣٤5"), ("[[:a]", ":")]: t(p, s)
+for p in ["(", ")", "a)", "[a", "*a", "a**", "a{3,1}", "(?P<a>x)(?P<a>y)", "\\", "(?<=a+)b", "\\1", "(?P=x)", "\\q", "(?z)", "[b-a]", "(?P<1>a)", "(?P<a", "(?P>", "a|*", "(?", "(?:", "x(?i)y", "[\\q]", "(a\\1)", "\\x1", "(?(2)a)", "a{99999999999}", "(?<x>a)", "^*", "a\n(b"]:
+    try: print(p, re.compile(p))
+    except (re.error, OverflowError) as e: print(repr(p), "!", e)
+print(re.findall("a(b)?", "abaab"), re.findall("(a)(b)?", "aba"), re.findall("x*", "axb"), re.split("(,)|;", "a,b;c"), re.split("x*", "axbc"), re.split(",", "a,b,c", maxsplit=1), re.sub("(\\w)(\\d)", "\\2\\g<1>\\n\\\\", "a1b2"), re.sub("a", lambda m: m.group().upper(), "banana", count=2), re.subn("x*", "-", "abxd"), re.sub("(?P<n>a)", "[\\g<n>]", "aba"), re.sub("b*", "x", "abc"))
+print([m.span() for m in re.finditer("a*?", "aa")], [m.group() for m in re.finditer("\\w+", "raz dwa żółw " * 3)], re.escape("a.b*c d-é"), re.fullmatch("a|ab", "ab"), re.match("b", "ab"), re.compile("b").search("abab", 2), re.compile("^b").search("ab", 1), re.compile("b$").search("abc", 0, 2))
+print(re.findall(b"\\w+", b"ab \xff cd"), re.sub(b"a", b"\\g<0>x", b"banana"), re.compile("a", re.I | re.M), re.compile(b"a").flags, re.compile("a").flags, re.I, re.compile("(?i)a").flags)
+for f in (lambda: re.search("a", b"a"), lambda: re.search(b"a", "a"), lambda: re.sub("a", "\\2", "a"), lambda: re.sub("a", "\\g<zz>", "a"), lambda: re.sub("a", "\\q", "a"), lambda: re.match("(a)", "a").group(2), lambda: re.search(5, "a"), lambda: re.search("a", 5)):
+    try: print(f())
+    except Exception as e: print(type(e).__name__, e)
+m = re.match("(?P<a>x)(?P<b>y)?", "xz")
+print(m.groupdict(), m.groupdict("-"), m["a"], m.expand("\\1-\\g<b>."), m.re.groupindex, m.start("b"), m.regs, m.pos, m.endpos, m)
+s = re.Scanner([("\\d+", lambda s, x: int(x)), ("\\s+", None), ("\\w+", lambda s, x: x)])
+print(s.scan("12 ab 3!"))
+for x in ("straße", "ΑΣ ΟΔΟΣ", "ŉ", "ǆ", "İ", "ﬁ", "ąćĘ", "a'b c2d", "ß", "Ω", "ῌ"): print(x.upper(), x.lower(), x.title(), x.capitalize(), x.swapcase(), x.casefold(), x.isupper(), x.islower(), x.istitle())
+for x in ("²", "½", "٣", "Ⅷ", "五", "a", " ", "\u3000", "é", "_", "\x1f", "\u200b", "ª", "あ", "😀"): print(ascii(x), x.isdigit(), x.isdecimal(), x.isnumeric(), x.isalnum(), x.isalpha(), x.isspace(), x.isprintable(), x.isidentifier(), u.category(x), u.east_asian_width(x), u.bidirectional(x), u.numeric(x, None), u.decomposition(x))
+print([[hex(ord(c)) for c in u.normalize(f, "ẛ̣é각ﬁ²A\u030a\u0327")] for f in ("NFC", "NFD", "NFKC", "NFKD")], u.is_normalized("NFC", "e\u0301"), u.combining("\u0301"), int("٣٤"), "\u2003 x\u00a0".strip(), "żaż".strip("ż"), "xx".strip(""), "a\u2028b".split(), "é".isidentifier(), repr("\u200b é\x7f\u3000"))
