@@ -964,6 +964,7 @@ struct VM {
 
     void execute(size_t stopDepth);
     void callAt(size_t callee, int argc, const KwArgs* kw, bool selfInSlot);
+    [[noreturn]] void badCall(ObjClosure* cl, int argc, const KwArgs* kw);
     void enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const KwArgs* kw, bool init);
     Value instanceOp(Value a, const char* name, Value b, bool& done);
     ObjUpval* capture(size_t slot);

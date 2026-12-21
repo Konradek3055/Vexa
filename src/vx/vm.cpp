@@ -2093,6 +2093,44 @@ void VM::closeUpvals(size_t from) {
     }
 }
 
+/** The error for arguments that do not fit, in the words of Python. */
+void VM::badCall(ObjClosure* cl, int argc, const KwArgs* kw) {
+    const ObjFunc* f = cl->fn;
+    const std::string name = toStr(getAttr(Value::obj(cl), str("__qualname__"))) + "()";
+    const size_t n = (size_t)f->nparams, npos = (size_t)f->npos;
+    std::vector<bool> set(n, false);
+    for (size_t i = 0; i < std::min<size_t>((size_t)argc, npos); i++) set[i] = true;
+    size_t kwOnly = 0;
+    std::string posOnly;
+    if (kw) for (auto& [k, v] : *kw) {
+        size_t i = 0;
+        while (i < n && f->paramNames[i] != k) i++;
+        if (i < (size_t)f->posOnly && f->varkw < 0) { posOnly += (posOnly.empty() ? "" : ", ") + k->s; continue; }
+        if (i < (size_t)f->posOnly || i == n) { if (f->varkw < 0) fail("TypeError", name + " got an unexpected keyword argument '" + k->s + "'"); continue; }
+        if (set[i]) fail("TypeError", name + " got multiple values for argument '" + k->s + "'");
+        set[i] = true;
+        if (i >= npos) kwOnly++;
+    }
+    if (!posOnly.empty()) fail("TypeError", name + " got some positional-only arguments passed as keyword arguments: '" + posOnly + "'");
+    if ((size_t)argc > npos && f->varargs < 0) {
+        size_t least = npos;
+        while (least > 0 && f->defIdx[least - 1] >= 0) least--;
+        const bool one = least == npos && npos == 1;
+        std::string given = std::to_string(argc);
+        if (kwOnly) given += std::string(" positional argument") + (argc == 1 ? "" : "s") + " (and " + std::to_string(kwOnly) + " keyword-only argument" + (kwOnly == 1 ? "" : "s") + ")";
+        fail("TypeError", name + " takes " + (least == npos ? std::to_string(npos) : "from " + std::to_string(least) + " to " + std::to_string(npos)) + " positional argument" + (one ? "" : "s") + " but " + given + (argc == 1 && !kwOnly ? " was given" : " were given"));
+    }
+    for (const bool keyword : {false, true}) {
+        std::vector<std::string> missing;
+        for (size_t i = keyword ? npos : 0; i < (keyword ? n : npos); i++) if (!set[i] && f->defIdx[i] < 0) missing.push_back("'" + f->paramNames[i]->s + "'");
+        if (missing.empty()) continue;
+        std::string l;
+        for (size_t i = 0; i < missing.size(); i++) l += (i == 0 ? "" : missing.size() == 2 ? " and " : i + 1 == missing.size() ? ", and " : ", ") + missing[i];
+        fail("TypeError", name + " missing " + std::to_string(missing.size()) + " required " + (keyword ? "keyword-only" : "positional") + " argument" + (missing.size() == 1 ? "" : "s") + ": " + l);
+    }
+    fail("TypeError", name + " got wrong arguments");
+}
+
 void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const KwArgs* kw, bool init) {
     budget(8);
     if ((int)frames.size() >= std::min(limits.maxDepth, 1000)) error("Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
@@ -2105,12 +2143,11 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
         frames.push_back({cl, f->code.data(), (uint32_t)base, (uint32_t)ret, init});
         return;
     }
-    const int self = f->isMethod ? 1 : 0;
     size_t n = (size_t)f->nparams;
     size_t npos = (size_t)f->npos;          // positional parameters (the ones after * are keyword-only)
     Value extra = Value::nil(), extraKw = Value::nil();
     if ((size_t)argc > npos) {
-        if (f->varargs < 0) fail("TypeError", f->name + "() takes " + std::to_string(f->npos - self) + " positional argument" + (f->npos - self == 1 ? "" : "s") + " but " + std::to_string(argc - self) + (argc - self == 1 ? " was given" : " were given"));
+        if (f->varargs < 0) badCall(cl, argc, kw);
         ObjList* t = list(); t->tuple = true;
         t->v.assign(stack.begin() + base + npos, stack.begin() + base + argc);
         extra = Value::obj(t);
@@ -2125,12 +2162,12 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
             size_t k = 0;
             while (k < n && (f->paramNames[k] != name || k < (size_t)f->posOnly)) k++;
             if (k == n) {
-                if (f->varkw < 0) fail("TypeError", f->name + "() got an unexpected keyword argument '" + name->s + "'");
+                if (f->varkw < 0) badCall(cl, argc, kw);
                 if (extraKw.isNil()) { ObjDict* d = dict(); extraKw = Value::obj(d); if (!extra.isNil()) roots.push_back(extra); roots.push_back(extraKw); }
                 ((ObjDict*)extraKw.o)->set(Value::obj(name), v);
                 continue;
             }
-            if (set[k]) fail("TypeError", f->name + "() got multiple values for argument '" + name->s + "'");
+            if (set[k]) badCall(cl, argc, kw);
             stack[base + k] = v; set[k] = true;
         }
         if (!extraKw.isNil()) { roots.pop_back(); if (!extra.isNil()) roots.pop_back(); }
@@ -2138,7 +2175,7 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
     for (size_t i = argc; i < n; i++) {
         if (!set.empty() && set[i]) continue;
         if (f->defIdx[i] >= 0) stack[base + i] = cl->defaults[f->defIdx[i]];
-        else fail("TypeError", f->name + "() missing required argument '" + f->paramNames[i]->s + "'");
+        else badCall(cl, argc, kw);
     }
     for (size_t i = n; i < (size_t)f->nlocals; i++) stack[base + i] = Value::unset();
     if (f->varargs >= 0) {
