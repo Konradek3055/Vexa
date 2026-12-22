@@ -14,6 +14,8 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <winhttp.h>
+#include <wincrypt.h>
+#pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "winhttp.lib")
 #else
@@ -177,10 +179,45 @@ struct OpenSsl {
     void (*ERR_text)(unsigned long, char*, size_t) = nullptr;
     const char* (*verify_text)(long) = nullptr;
     int (*param_ip)(void*, const char*) = nullptr;
+    void* (*CTX_store)(const void*) = nullptr;
+    int (*STORE_add)(void*, void*) = nullptr;
+    void* (*X509_read)(void**, const unsigned char**, long) = nullptr;
+    void (*X509_free)(void*) = nullptr;
+    /** The certificates Windows trusts: OpenSSL does not look there by itself. */
+    void systemRoots(void* ctx) {
+#ifdef _WIN32
+        void* store = CTX_store(ctx);
+        for (const wchar_t* name : {L"ROOT", L"CA"}) {
+            HCERTSTORE h = CertOpenSystemStoreW(0, name);
+            if (!h) continue;
+            for (PCCERT_CONTEXT x = nullptr; (x = CertEnumCertificatesInStore(h, x));) {
+                if (!(x->dwCertEncodingType & X509_ASN_ENCODING)) continue;
+                const unsigned char* p = x->pbCertEncoded;
+                if (void* cert = X509_read(nullptr, &p, (long)x->cbCertEncoded)) { STORE_add(store, cert); X509_free(cert); }
+            }
+            CertCloseStore(h, 0);
+        }
+#else
+        (void)ctx;
+#endif
+    }
     bool ok = false;
     OpenSsl() {
 #ifdef _WIN32
         HMODULE s = LoadLibraryA("libssl-3-x64.dll"), c = LoadLibraryA("libcrypto-3-x64.dll");
+        if (!s || !c) {                 // not in PATH: Git for Windows and Python bring the library along
+            std::vector<std::string> dirs;
+            auto add = [&](const char* var, const std::string& rest) { if (const char* d = std::getenv(var)) dirs.push_back(std::string(d) + rest); };
+            add("ProgramFiles", "\\Git\\mingw64\\bin\\");
+            add("LOCALAPPDATA", "\\Programs\\Git\\mingw64\\bin\\");
+            for (const char* v : {"13", "14", "12", "11"}) { add("LOCALAPPDATA", std::string("\\Programs\\Python\\Python3") + v + "\\DLLs\\"); add("ProgramFiles", std::string("\\Python3") + v + "\\DLLs\\"); }
+            for (auto& d : dirs) for (const char* end : {"-3-x64.dll", "-3.dll"}) {
+                c = LoadLibraryExA((d + "libcrypto" + end).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+                s = c ? LoadLibraryExA((d + "libssl" + end).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) : nullptr;
+                if (s) goto found;
+            }
+        found:;
+        }
         auto sym = [&](const char* n) { void* p = s ? (void*)GetProcAddress(s, n) : nullptr; return p ? p : c ? (void*)GetProcAddress(c, n) : nullptr; };
 #else
         void *s = nullptr, *c = nullptr;
@@ -194,6 +231,7 @@ struct OpenSsl {
         load(CTX_load, "SSL_CTX_load_verify_locations"); load(CTX_set_verify, "SSL_CTX_set_verify"); load(New, "SSL_new"); load(Free, "SSL_free"); load(set_fd, "SSL_set_fd"); load(ctrl, "SSL_ctrl");
         load(set1_host, "SSL_set1_host"); load(Connect, "SSL_connect"); load(Read, "SSL_read"); load(Write, "SSL_write"); load(Shutdown, "SSL_shutdown"); load(get_error, "SSL_get_error");
         load(verify_result, "SSL_get_verify_result"); load(get0_param, "SSL_get0_param"); load(ERR_get, "ERR_get_error"); load(ERR_text, "ERR_error_string_n"); load(verify_text, "X509_verify_cert_error_string"); load(param_ip, "X509_VERIFY_PARAM_set1_ip_asc");
+        load(CTX_store, "SSL_CTX_get_cert_store"); load(STORE_add, "X509_STORE_add_cert"); load(X509_read, "d2i_X509"); load(X509_free, "X509_free");
     }
 };
 OpenSsl& ssl() { static OpenSsl s; return s; }
@@ -445,6 +483,7 @@ void installSockets(VM& vm) {
             else {
                 o.CTX_default_paths(ctx);
                 for (const char* f : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem", "/data/data/com.termux/files/usr/etc/tls/cert.pem"}) if (o.CTX_load(ctx, f, nullptr) == 1) break;
+                o.systemRoots(ctx);
                 while (o.ERR_get()) {}
             }
         }
