@@ -33,7 +33,10 @@ The two are separated by **capability profiles**, not by separate interpreters:
 
 The profile is chosen by the host (engine, `vx` CLI or server) and can never be raised from inside a script.
 
-## 1b. What is left (December 18, 2026)
+## 1b. State and what is left (December 22, 2026)
+
+**Now:** the language, library, VM, JIT, package manager and builds of programs work on Windows, Linux x64/ARM64 and Android. 7133 tests of CPython pass.
+**Next, in this order:** 1. tests of CPython to 10,000 (block G); 2. the rebuild of the engine (`ENGINE_PLAN.md`); 3. between its stages: tests to 25,000, small operations as fast as in CPython.
 
 The order set by the owner: everything Python has first, then speed, then an advanced VM, then PyPI. Every item needs
 tests compared with CPython, clean sanitizers and a benchmark before and after. The sandbox is never weakened.
@@ -71,20 +74,27 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 
 **E. PyPI and VXPM** (details in 4.4–4.6)
 - [x] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache, `vx pm check`
+- [x] `vx install NAME` / `vx pip install NAME`: packages for all programs of the user in `~/.vx/packages`; `vx pm init` only for projects that need versions of their own
 - [x] Pure-Python packages, checked with each package's own tests (table in `VX_AND_PYTHON.md`)
 - [x] Optional CPython bridge for packages such as numpy and pandas (`trusted` only, `lib/cpython.vx`)
 - [x] Native C ABI for extensions of VX itself (`include/vx_api.h`, `vx.hpp`)
 
 **E2. Projects and program files** (`PROJECTS.md`)
 - [x] `vx new`, `vx run`, `vx build`: projects with C and C++ sources, one-file programs for Windows, Linux x64 and ARM64
+- [x] Installers, tried in CI before they are published (release `nightly`): `VexaSetup-x64.exe`; `install.sh` for Linux x64, ARM64 and Termux
+- [ ] Termux on a real phone; a signed Windows installer; `vx self-update`
 - [ ] Program files for macOS, and with the CPython bridge inside
 - [ ] `vx test`, a debugger with breakpoints for editors
 
 **G. Tests of CPython itself** (`tests/cpython/run.py`, `Lib/test` of 3.13 in the profile `trusted`)
 - [x] A runner, a list of what does not concern VX (C API, bytecode, tkinter, …), and `expected.json`: what passes now must keep passing
 - [x] First round of failures, December 22: argument counts, iterators as objects, large ranges, missing names (5751 → 7133 of about 40,800)
-- [ ] Next: the files that do not load for one missing name (`argparse`, `pathlib`, `enum`, `datetime`, `pickle`, `typing`, `email`, `asyncio`: about 11,000 tests); aim: 25,000.
+- [ ] **Next: 10,000.** The files that do not load for one missing name (`argparse`, `pathlib`, `enum`, `datetime`, `pickle`, `typing`, `email`, `asyncio`: about 11,000 tests). Then 25,000.
       The table is in `VX_AND_PYTHON.md`
+
+**H. Engine**
+- [x] Audit and plan: `ENGINE_PLAN.md`
+- [ ] Stages 0 to 9 of that plan
 
 **F. English everywhere**
 - [x] Language core, `vx` program, samples, tests, language documentation
@@ -125,12 +135,8 @@ Platforms:
    - a mixed test script gives output identical to CPython.
    
    Integers beyond 2^53 switch to exact big integers automatically (see the checklist).
-3. **Values are 16 bytes.** NaN-boxing to 8 bytes would speed up allocation-heavy code (currently about 2x slower than CPython). It must come as its own stage with benchmarks.
-4. **Missing language features:**
-   - ~~`import` of other `.vx` files~~ **done**: each module has its own globals, with builtins as the fallback. Modules are cached and run once; circular imports raise `ImportError`. `from m import *` skips `_private` names, and `import a.b as x` loads `a/b.vx` or `a/b/init.vx`. The host supplies `VM::moduleLoader`: the `vx` CLI uses the program's folder plus `VX_PATH`, and the sandbox has no loader, so it gets no file access;
-   - generators (`yield`);
-   - `match`;
-   - stack traces with every frame.
+3. ~~Values are 16 bytes~~ **done**: 8 bytes (NaN-boxing).
+4. ~~Missing language features~~ **done**: modules, generators, `match`, stack traces with every frame.
 
 ## 3. What should make VX different (to evaluate, not add blindly)
 
@@ -338,7 +344,7 @@ Rules for every stage:
 
 | # | Stage | Scope | Done when |
 |---|---|---|---|
-| 0 | **Engine to planned state** (current priority) | Renderer, physics, assets, editor, API, Windows/Android builds; studio in VirtualExchange works with the engine | Demo games pass headless render tests; editor round-trip; CI green |
+| 0 | **Engine rebuild** (plan: `ENGINE_PLAN.md`) | Renderer, physics, assets, editor, API, Windows/Android builds; studio in VirtualExchange works with the engine | Demo games pass headless render tests; editor round-trip; CI green |
 | 1 | **English VX + module system** | `messages.h` with English errors and docs in English; `import file` with a module cache and cycle detection; per-frame stack traces | All tests in English; multi-file program works; no regression in benchmarks |
 | 2 | **Numbers + values** | `int`/`float` split (int64 fast path, big-int on overflow; `26` vs `26.0` like Python), O(1) string indexing, then NaN-boxing experiment behind a build flag | Benchmarks: allocation-heavy tests ≥1.5x faster, no other test >5% slower; ASan clean |
 | 3 | **Standard library (standard profile)** — *started:* `json` (every profile), `fs`, `os`, `socket` (TCP client/server), `http` (http:// get/post) in `stdlib.cpp`; sockets are limited to those the program opened; sandbox VMs cannot import any of them | `fs`, `path`, `json`, `re`, networking (`socket` TCP/UDP, `http` client and simple server, `url`), `sqlite`, `os.args`/`env`, `time`, `subprocess` (trusted only) | Each module: docs, tests, sandbox denies it |
