@@ -866,6 +866,7 @@ struct Compiler {
         if (i == SIZE_MAX && G != vm.globals && !write) { d = vm.globals; i = d->slot(key); }
         if (i == SIZE_MAX) bail("global");
         if (d != G) { if (calls) { a.imm(Asm::T0, (int64_t)(intptr_t)(Obj*)G); a.ld32(Asm::T0, Asm::T0, L.dictVer); a.imm(Asm::T1, (int64_t)G->ver); a.br(NE, Asm::T0, Asm::T1, guard()); } else if (!usesShadow) usesShadow = again = true; }
+        if (d != vm.globals) info.keep(d);
         a.imm(Asm::T0, (int64_t)(intptr_t)(Obj*)d);
         a.ld(Asm::T1, Asm::T0, L.dictKeys + 8);
         a.ld(Asm::T2, Asm::T0, L.dictKeys);
@@ -1017,6 +1018,7 @@ struct Compiler {
         or with other types, the interpreter makes the call. */
     void callFn(ObjClosure* c, size_t first, size_t to, bool init, int binop) {
         ObjFunc* F = c->fn;
+        info.keep(c);
         Label slow = a.newLabel(), done = a.newLabel();
         const int64_t base = place(first);
         constexpr R T0 = Asm::T0, T1 = Asm::T1, T2 = Asm::T2;
@@ -1125,6 +1127,7 @@ struct Compiler {
             plain(x.reg, OT::List);
             Val f = top(1);
             const R fr = intReg(f);
+            info.keep(o);
             a.imm(Asm::T0, (int64_t)(intptr_t)o);
             a.br(NE, fr, Asm::T0, guard());
             Val r = loaded(K_INT);
@@ -1166,6 +1169,7 @@ struct Compiler {
     }
     /** The object in this place on the stack is the one that was there when the code was made. */
     void same(size_t i, Obj* o) {
+        info.keep(o);
         a.ld(Asm::T0, Asm::SLOTS, place(i) + 8);
         a.imm(Asm::T1, (int64_t)(intptr_t)o);
         a.br(NE, Asm::T0, Asm::T1, guard());
@@ -1214,6 +1218,7 @@ struct Compiler {
     }
     /** The value in this place is a plain object of class k, and no class has changed. */
     void receiver(size_t i, ObjClass* k) {
+        info.keep(k);
         const R r = tempR();
         a.ld(r, Asm::SLOTS, place(i) + 8);
         plain(r, OT::Inst);
@@ -1385,6 +1390,7 @@ struct Compiler {
                 if (o.kind != K_OBJ || !o.sampled || !o.sample.isObj() || o.sample.o->type != OT::Inst) bail("attribute");
                 ObjClass* c = ((ObjInst*)o.sample.o)->cls;
                 if (c->anyProp() || c->slotted) bail("attribute");
+                info.keep(c);
                 // a class cannot get a property or slots while this code runs, but the object may have another class
                 const R obj = intReg(o);
                 auto* name = (ObjStr*)fn->consts[arg].o;

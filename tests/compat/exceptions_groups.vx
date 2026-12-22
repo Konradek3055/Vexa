@@ -1,0 +1,9 @@
+# recursion without an end is an ordinary error
+def endless(n): return endless(n + 1)
+def through_c(n): return sorted([n], key=lambda x: through_c(n + 1))
+class Endless:
+    def __repr__(self): return repr(self)
+    def __getattr__(self, name): return getattr(self, name + "x")
+for f in (lambda: endless(0), lambda: through_c(0), lambda: repr(Endless()), lambda: Endless().a):
+    try: f()
+    except RecursionError as e: print(type(e).__name__)

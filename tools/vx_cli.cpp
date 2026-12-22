@@ -165,6 +165,9 @@ static void configure(VM& vm, const std::vector<std::string>& args, const Option
     vm.limits.maxPoolBytes = o.memory ? o.memory << 20 : (size_t)4 << 30;
     if (o.memory) { vm.limits.maxStringBytes = o.memory << 20; vm.limits.maxString = std::min<size_t>(vm.limits.maxString, o.memory << 18); vm.limits.maxCollection = std::min<size_t>(vm.limits.maxCollection, o.memory << 14); }
     vm.keepSources = true;
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+    vm.limits.nativeStack = std::max<size_t>(vm.limits.nativeStack, 2u << 20);       // the stacks have 8 MB here (Windows: CMakeLists.txt)
+#endif
     vm.policy = o.policy;
     vm.jitOn = o.jit < 0 ? o.policy.profile != Policy::Sandbox : o.jit == 1;
     auto write = [](const std::string& s, bool err) {

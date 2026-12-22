@@ -261,7 +261,7 @@ VM::~VM() {
 }
 
 
-void VM::stackOverflow() { error("Stack overflow"); }
+void VM::stackOverflow() { fail("RecursionError", "Stack overflow"); }
 void VM::outOfBudget() {
     instructionsLeft = 1000;   // reserve for handling the error
     VxError e("Script ran too long without stopping (infinite loop?) – instruction limit exceeded");
@@ -538,7 +538,7 @@ void VM::markObj(Obj* root) {
             case OT::List: for (auto& x : ((ObjList*)o)->v) pv(x); break;
             case OT::Module: push(((ObjModule*)o)->d); break;
             case OT::Dict: { auto* d = (ObjDict*)o; push(d->owner); push(d->module); for (size_t i = 0; i < d->rawSize(); i++) { pv(d->rawKey(i)); pv(d->rawVal(i)); } break; }
-            case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); push(f->doc); break; }
+            case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); push(f->doc); if (f->jit.p) for (Obj* x : f->jit.p->refs) push(x); break; }
             case OT::Closure: {
                 auto* c = (ObjClosure*)o;
                 push(c->fn); push(c->owner); push(c->attrs); push(c->own); push(c->annot); push(c->kwDict); push(c->defTuple);
@@ -2722,9 +2722,9 @@ void VM::badCall(ObjClosure* cl, int argc, const KwArgs* kw) {
 
 void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const KwArgs* kw, bool init) {
     budget(8);
-    if ((int)frames.size() >= std::min(limits.maxDepth, 1000)) error("Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
+    if ((int)frames.size() >= std::min(limits.maxDepth, 1000)) fail("RecursionError", "Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
     ObjFunc* f = cl->fn;
-    if (base + f->nlocals + 64 >= STACK_MAX) error("Stack overflow");
+    if (base + f->nlocals + 64 >= STACK_MAX) fail("RecursionError", "Stack overflow");
     if (argc == f->fastArgc && !kw) [[likely]] {
         // common case: exact positional arguments – only clear the other locals and push the frame
         for (size_t i = (size_t)argc; i < (size_t)f->nlocals; i++) stack[base + i] = Value::unset();
@@ -3030,7 +3030,7 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
             if (!thr) send = Value::nil();
         } else if (!thr) send = Value::nil();
     }
-    if (frames.size() >= (size_t)std::min(limits.maxDepth, 1000)) error("Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
+    if (frames.size() >= (size_t)std::min(limits.maxDepth, 1000)) fail("RecursionError", "Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
     budget(8);
     size_t ret = sp;
     if (ret + 1 + g->saved.size() + 64 >= STACK_MAX) stackOverflow();
@@ -4223,7 +4223,7 @@ void VM::execute(size_t stopDepth, bool single) {
                         addKw(named);
                         if (!starKw.isNil()) addKw(starKw);
                         sp = callee + 1;
-                        if (callee + 1 + args.size() + 64 >= STACK_MAX) error("Stack overflow");
+                        if (callee + 1 + args.size() + 64 >= STACK_MAX) fail("RecursionError", "Stack overflow");
                         for (auto& v : args) stack[sp++] = v;
                         size_t depth = frames.size();
                         callAt(callee, (int)args.size(), kw.empty() ? nullptr : &kw, false);
