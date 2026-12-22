@@ -16,6 +16,15 @@ The engine powers the game studio in [VirtualExchange](https://github.com/Konrad
 
 > The language will get its final name later; commands and file extensions are still `vx` / `.vx`.
 
+## Install
+
+Windows: [`VexaSetup-x64.exe`](https://github.com/Konradek3055/Vexa/releases/tag/nightly) (no administrator needed; the program is not signed, so Windows may warn).
+Linux x64 and ARM64, Termux on Android:
+
+```
+curl -fsSL https://raw.githubusercontent.com/Konradek3055/Vexa/beta/install.sh | sh
+```
+
 ## Execution profiles
 
 VX uses host-selected execution profiles. They control which capabilities a program receives;
@@ -51,6 +60,13 @@ Programs contain their modules, packages and data. C and C++ functions are expor
 `docs/PROJECTS.md`.
 
 ## Packages
+
+```
+vx install requests              for all your programs, like pip (vx uninstall requests, vx pip list)
+```
+
+The packages go to `~/.vx/packages`; every program finds them, in whatever folder it lies. A project can have packages of its own instead: `vx pm init`,
+`vx pm add NAME` write `vx.toml` and put them into its `vx_packages`.
 
 VXPM (`vx pm`) installs packages from PyPI that are written in Python: it reads the metadata, solves the versions, checks
 SHA-256 hashes, and writes `vx.toml` and `vx.lock`. No code of a package runs during installation.

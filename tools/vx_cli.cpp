@@ -55,7 +55,8 @@ static const char* HELP = R"(
   vx new NAME [--cpp]       make a project (--cpp: with a module in C++)
   vx run [options] [FOLDER] compile the C++ of a project and start it
   vx build [FOLDER | FILE]  make one program file that runs without VX (vx build --help)
-  vx pm help                package manager
+  vx install PACKAGE...     install packages from PyPI for all programs (vx uninstall PACKAGE...)
+  vx pm help                package manager: projects, lists, updates
   vx --version
 
 What the program may do (only you decide, a program cannot change it):
@@ -477,6 +478,13 @@ int main(int argc, char** argv) {
         if (a == "-u" || a == "-B" || a == "-E" || a == "-s" || a == "-I" || a == "-S" || a == "-O" || a == "-q" || a == "-bb" || a == "-b") continue;
         if (a.size() > 1 && a[0] == '-') { fprintf(stderr, "vx: unknown option %s (vx --help)\n", a.c_str()); return 2; }
         if (a == "pm") { mode = "-m"; target = "vxpm"; i++; break; }
+        if (a == "install" || a == "uninstall" || a == "pip") {        // packages for all programs of the user, like pip
+            mode = "-m"; target = "vxpm";
+            if (a == "pip") line.erase(line.begin() + i);
+            if (i == (int)line.size()) line.push_back("help");
+            line.insert(line.begin() + i + 1, "--global");
+            break;
+        }
         if (mode.empty() && a == "run") { mode = "run"; continue; }
         if (mode == "run") break;
         if (mode.empty() && (a == "build" || a == "new")) { std::vector<std::string> none; return buildTool({line.begin() + i, line.end()}, none); }

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""`vx install NAME` puts packages where every program of the user finds them; a project keeps its own. Needs the net.
+
+    python3 tests/install.py ./vx
+"""
+import os, pathlib, subprocess, sys, tempfile
+vx = str(pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "vx").resolve())
+work = pathlib.Path(tempfile.mkdtemp(prefix="vxinst"))
+(home := work / "home").mkdir()
+env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "PYTHONUTF8": "1"}
+env.pop("VX_HOME", None)
+bad = 0
+def run(*args, cwd, code=0):
+    global bad
+    r = subprocess.run([vx, *args], cwd=cwd, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+    if (r.returncode == 0) != (code == 0): bad += 1; print("FAIL", args, r.returncode, r.stdout, r.stderr)
+    return r.stdout + r.stderr
+def check(name, ok, more=""):
+    global bad
+    bad += not ok
+    print("ok  " if ok else "FAIL", name, "" if ok else more)
+a, b = work / "here", work / "somewhere else"
+a.mkdir(); b.mkdir()
+(b / "prog.vx").write_text("import idna, sys\nprint(idna.encode('zażółć.pl').decode())\n", encoding="utf-8")
+out = run("install", "idna==3.7", cwd=a)
+check("install", "+ idna 3.7" in out, out)
+check("nothing beside the program", not list(a.iterdir()), str(list(a.iterdir())))
+check("a program in another folder finds it", "xn--" in run(str(b / "prog.vx"), cwd=work))
+check("also from its own folder", "xn--" in run("prog.vx", cwd=b))
+check("list", "idna 3.7" in run("pip", "list", cwd=b))
+check("again: nothing to do", "installed already" in run("install", "idna", cwd=b))
+out = run("install", "-U", "idna", cwd=b)
+check("newer", "installed already" not in out and "+ idna" not in run("install", "idna", cwd=a), out)
+(b / "requirements.txt").write_text("# what it needs\nsix>=1.16   # small\n\nidna\n")
+check("requirements.txt", "+ six" in run("pip", "install", "-r", "requirements.txt", cwd=b))
+check("pm without a project", "six" in run("pm", "list", cwd=a) and not list(a.iterdir()))
+run("pm", "init", cwd=a)
+run("pm", "add", "idna==3.6", cwd=a)
+(a / "v.vx").write_text("from importlib.metadata import version\nimport idna\nprint(idna.__version__)\n")
+check("a project keeps its own version", "3.6" in run("v.vx", cwd=a) and "idna 3.6" in run("pm", "list", cwd=a))
+check("-g inside a project", "six" in run("pm", "list", "-g", cwd=a))
+check("unknown package", "not found" in run("install", "no-such-package-vexa-1", cwd=b, code=1))
+check("uninstall", "- six" in run("uninstall", "six", cwd=b))
+check("is gone", "six" not in run("pip", "list", cwd=b))
+check("help", "vx install" in run("pip", cwd=b))
+print("all good" if not bad else f"{bad} failed")
+sys.exit(bad != 0)

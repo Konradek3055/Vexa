@@ -1,0 +1,133 @@
+name: Vexa installers
+# Every change of `beta`: installers in the pre-release "nightly", after they were installed and tried here.
+on:
+  push:
+    branches: [beta]
+    paths-ignore: ["docs/**", "**.md", "tests/cpython/**"]
+  workflow_dispatch:
+concurrency: { group: installers, cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  linux:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, kind: linux-x64 }
+          - { os: ubuntu-22.04-arm, kind: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: vx
+        run: |
+          mkdir pack
+          extra=; [ ${{ matrix.kind }} = linux-arm64 ] && extra=-ffp-contract=off
+          g++ -std=c++20 -O2 $extra -DNDEBUG -static-libstdc++ -static-libgcc -w src/vx/*.cpp tools/vx_cli.cpp -o pack/vx -lpthread -ldl
+          strip --strip-unneeded pack/vx
+      - name: VX Engine
+        if: matrix.kind == 'linux-x64'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xorg-dev libgl1-mesa-dev
+          LDFLAGS="-static-libstdc++ -static-libgcc" ./build_pc.sh
+          mkdir pack/engine && cp -r out/VXEngine/vxengine out/VXEngine/examples pack/engine/
+          strip --strip-unneeded pack/engine/vxengine
+      - name: Archive
+        run: |
+          cp install.sh README.md pack/ && echo ${{ matrix.kind }} > pack/vexa.package
+          tar -czf vexa-${{ matrix.kind }}.tar.gz -C pack .
+      - name: Install it and use it
+        run: |
+          mkdir t && tar -xzf vexa-${{ matrix.kind }}.tar.gz -C t
+          sh t/install.sh
+          bash -lc 'cd /tmp && vx --version && vx -c "print(sum(range(10)))"'
+          python3 tests/install.py ~/.vx/bin/vx
+          sh t/install.sh --uninstall && test ! -e ~/.vx/bin/vx && ! grep -q Vexa ~/.profile
+      - uses: actions/upload-artifact@v6
+        with: { name: "vexa-${{ matrix.kind }}", path: "vexa-*.tar.gz" }
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=24 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-rpath,/data/data/com.termux/files/usr/lib -Wl,--enable-new-dtags"
+          cmake --build build-android --target vx --parallel
+          mkdir pack && cp build-android/vx pack/
+          "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded pack/vx
+          cp install.sh README.md pack/ && echo android-arm64 > pack/vexa.package
+          tar -czf vexa-android-arm64.tar.gz -C pack .
+      - uses: actions/upload-artifact@v6
+        with: { name: vexa-android-arm64, path: vexa-android-arm64.tar.gz }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build
+        shell: cmd
+        run: call build.bat Release nostart
+      - name: OpenSSL for https (vx install)
+        shell: pwsh
+        run: |
+          $git = "C:\Program Files\Git\mingw64"
+          Copy-Item "$git\bin\libssl-3-x64.dll", "$git\bin\libcrypto-3-x64.dll" out\VXEngine\
+          Set-Content out\VXEngine\THIRD_PARTY.txt "libssl-3-x64.dll and libcrypto-3-x64.dll are OpenSSL 3, https://www.openssl.org, under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0"
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
+          & $iscc /Q "/DSource=$pwd\out\VXEngine" packaging\vexa.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - name: Install it and use it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Start-Process -Wait out\VexaSetup-x64.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=path,types"
+          $app = "$env:LOCALAPPDATA\Programs\Vexa"
+          $user = [Environment]::GetEnvironmentVariable("Path", "User")
+          if (!$user.Contains($app)) { throw "not in PATH: $user" }
+          $env:Path = "$user;C:\Windows\System32"
+          Set-Location C:\
+          vx --version
+          if ($LASTEXITCODE) { throw "vx does not start" }
+          & $env:pythonLocation\python.exe $env:GITHUB_WORKSPACE\tests\install.py $app\vx.exe
+          if ($LASTEXITCODE) { throw "tests failed" }
+          "print('from the explorer')" | Set-Content C:\Users\Public\x.vx
+          $cmd = (Get-ItemProperty "HKCU:\Software\Classes\Vexa.Program\shell\open\command")."(default)"
+          Write-Host $cmd
+          if (!(Test-Path $app\vxengine.exe)) { throw "no engine" }
+          Start-Process -Wait "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
+          Start-Sleep 3
+          if (Test-Path $app\vx.exe) { throw "still there" }
+          if ([Environment]::GetEnvironmentVariable("Path", "User").Contains($app)) { throw "still in PATH" }
+      - uses: actions/upload-artifact@v6
+        with: { name: vexa-windows, path: out/VexaSetup-x64.exe }
+
+  publish:
+    needs: [linux, android, windows]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - uses: actions/download-artifact@v7
+        with: { path: files, merge-multiple: true }
+      - run: |
+          cd files && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          cat > ../notes.md <<'N'
+          Built from the branch `beta` after every change; may have rough edges.
+
+          **Windows:** download and start `VexaSetup-x64.exe`.
+          **Linux x64 / ARM64, Termux (Android ARM64):**
+          ```
+          curl -fsSL https://raw.githubusercontent.com/Konradek3055/Vexa/beta/install.sh | sh
+          ```
+          N
+          gh release view nightly >/dev/null 2>&1 || gh release create nightly --prerelease --target "$GITHUB_SHA" --title "Vexa (newest build)" --notes-file ../notes.md
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          gh release edit nightly --prerelease --title "Vexa (newest build)" --notes-file ../notes.md
+          gh release upload nightly * --clobber

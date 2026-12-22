@@ -25864,6 +25864,9 @@ vx.toml   what a project needs (written by hand or by `vx pm add`)
 vx.lock   the exact versions, files and SHA-256 hashes (written by VXPM)
 vx_packages/   the installed packages, found by `import`
 
+These three belong to a project. Without a project (`vx install NAME`, like `pip install NAME`) the packages go to the folder of the user,
+~/.vx/packages, where every program finds them, wherever it lies.
+
 Installing never runs code of a package: only wheels are used, they are unpacked and checked, nothing else.
 """
 import hashlib, io, json, os, re, shutil, sys, tempfile, tomllib, zipfile
@@ -25873,6 +25876,8 @@ VERSION = "1.0"
 INDEX = "https://pypi.org/pypi"
 MAX_FILE, MAX_UNPACKED, MAX_FILES = 512 << 20, 2 << 30, 100_000
 class PackageError(Exception): pass
+class NoProject(PackageError): pass
+def user_folder(): return path.abspath(os.environ.get("VX_HOME") or path.join(path.expanduser("~"), ".vx"))
 
 # ---- versions (PEP 440)
 _VERSION = re.compile(r"\s*v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(alpha|a|beta|b|preview|pre|c|rc)[-_.]?(\d*))?(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d*))?(?:[-_.]?(dev)[-_.]?(\d*))?(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?\s*", re.I)
@@ -26051,14 +26056,14 @@ class Index:
     def versions(self, name):
         """[(Version, files)], the newest first."""
         out = []
-        for text, files in self.project(name)["releases"].items():
+)VX", R"VX(        for text, files in self.project(name)["releases"].items():
             try: out.append((Version(text), files))
             except ValueError: pass
         return sorted(out, key=lambda e: e[0], reverse=True)
     def requires(self, name, version):
         if (name, version) not in self._requires:
             p = self.project(name)
-)VX", R"VX(            info = p["info"] if p["info"]["version"] == str(version) else json.loads(_fetch(f"{self.url}/{quote(name)}/{version}/json", 64 << 20))["info"]
+            info = p["info"] if p["info"]["version"] == str(version) else json.loads(_fetch(f"{self.url}/{quote(name)}/{version}/json", 64 << 20))["info"]
             out = []
             for text in info.get("requires_dist") or ():
                 try: out.append(Requirement(text))
@@ -26089,7 +26094,7 @@ def pick_file(files, native=None):
         if wheels: return "it has no wheel for this computer and this CPython", None
     for f in files:                              # the .py files of the source, without the parts in C: many packages have a slower replacement for those
         if f["packagetype"] == "sdist" and f["filename"].endswith((".tar.gz", ".zip")): return "vx", f
-    return "it has only wheels with machine code (try: vx pm add NAME --cpython)" if wheels else "it has no files", None
+    return "it has only wheels with machine code (try: vx --profile trusted install --cpython NAME)" if wheels else "it has no files", None
 
 # ---- finding versions that fit together
 class _Conflict(Exception):
@@ -26246,13 +26251,13 @@ def unpack(data, folder):
     try: z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as e: raise PackageError(f"damaged wheel: {e}") from None
     with z:
-        infos = [i for i in z.infolist() if not i.filename.endswith("/")]
+)VX", R"VX(        infos = [i for i in z.infolist() if not i.filename.endswith("/")]
         if len(infos) > MAX_FILES or sum([i.file_size for i in infos]) > MAX_UNPACKED: raise PackageError("the wheel is too big")
         record_name, record = _record(z, [i.filename for i in infos])
         written, seen = [], set()
         for i in infos:
             name = i.filename
-)VX", R"VX(            parts = _safe_name(name)
+            parts = _safe_name(name)
             if (i.external_attr >> 16) & 0o170000 == 0o120000: raise PackageError(f"the wheel holds a link: {name!r}")
             content = z.read(i)
             if name != record_name and not name.endswith((".dist-info/RECORD.jws", ".dist-info/RECORD.p7s")):
@@ -26272,17 +26277,32 @@ def _toml_text(s): return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u
 class Project:
     def __init__(self, folder):
         self.folder = folder
-        self.toml, self.lock, self.packages = [path.join(folder, n) for n in ("vx.toml", "vx.lock", "vx_packages")]
+        self.is_user = folder == user_folder()
+        self.toml, self.lock, self.packages = [path.join(folder, n) for n in ("vx.toml", "vx.lock", "packages" if self.is_user else "vx_packages")]
         try:
             with open(self.toml, encoding="utf-8") as f: self.text = f.read()
             self.data = tomllib.loads(self.text)
         except tomllib.TOMLDecodeError as e: raise PackageError(f"vx.toml: {e}") from None
     @classmethod
+    def user(cls):
+        """The packages of the user: for all programs."""
+        folder = user_folder()
+        if not path.exists(path.join(folder, "vx.toml")):
+            os.makedirs(folder, exist_ok=True)
+            cls.create(folder, "user")
+        return cls(folder)
+    @classmethod
+    def of(cls, opts):
+        """The project here; the packages of the user when there is none, or with --global."""
+        if "--global" in opts: return cls.user()
+        try: return cls.find()
+        except NoProject: return cls.user()
+    @classmethod
     def find(cls, start="."):
         folder = path.abspath(start)
         while not path.exists(path.join(folder, "vx.toml")):
             up = path.dirname(folder)
-            if up == folder: raise PackageError("no vx.toml here or in a folder above (make one with: vx pm init)")
+            if up == folder: raise NoProject("no vx.toml here or in a folder above (make one with: vx pm init)")
             folder = up
         return cls(folder)
     @staticmethod
@@ -26428,15 +26448,25 @@ class Project:
                 except FileNotFoundError: same = False
                 if not same: out.append(f"{name}: {'/'.join(parts)}")
         return out
-    def _url(self, name): return {p["name"]: p["url"] for p in self.read_lock().get("package", ())}.get(name, "")
+)VX", R"VX(    def _url(self, name): return {p["name"]: p["url"] for p in self.read_lock().get("package", ())}.get(name, "")
 
 # ---- commands
 _HELP = """VXPM, the package manager of VX
 
+For all your programs (like pip; the packages go to ~/.vx/packages):
+  vx install PKG...              install packages: vx install requests "idna>=3" "rich[jupyter]"
+  vx install -r FILE             what a requirements.txt asks for
+  vx install -U PKG...           a newer version
+  vx uninstall PKG...            remove packages
+  vx pip ...                     the same with the words of pip: vx pip install requests, vx pip list
+
+For one project (a folder with vx.toml; other people get exactly the same versions):
   vx pm init [name]              make a vx.toml in this folder
-  vx pm add PKG... [--dev]       add packages ("requests", "idna>=3", "rich[jupyter]") and install them
-  vx pm remove PKG...            remove packages
+  vx pm add PKG... [--dev]       add packages and install them into vx_packages
   vx pm install [--locked]       install what vx.lock says (made from vx.toml when needed)
+
+Both (the project when there is one here, else the packages of the user; -g: always those of the user):
+  vx pm remove PKG...            remove packages
   vx pm update [PKG...]          newer versions within the limits of vx.toml
   vx pm list                     installed packages
   vx pm tree                     what needs what
@@ -26445,7 +26475,7 @@ _HELP = """VXPM, the package manager of VX
   vx pm check [PKG...]           import every installed module and report what works in VX
   vx pm run NAME [ARGS...]       run a command of an installed package
 
-)VX", R"VX(Options: --pre (allow pre-releases), --cpython (the package has machine code: it runs in a real CPython through the bridge)"""
+Options: --pre (allow pre-releases), --cpython (the package has machine code: it runs in a real CPython through the bridge)"""
 def _native():
     try: from cpython import wheel_tags as tags
     except ImportError: raise PackageError("packages with machine code run in CPython, which needs the trusted profile: vx --profile trusted pm …") from None
@@ -26456,11 +26486,9 @@ def _install(p, names=None, opts=()):
     print(f"{len(after)} package{'s' if len(after) != 1 else ''}, {n} change{'s' if n != 1 else ''}")
 def cmd_init(args, opts): Project.create(".", args[0] if args else None); print("vx.toml written")
 def cmd_add(args, opts):
-    if not args: raise PackageError("vx pm add needs the name of a package")
-    if not path.exists("vx.toml"):
-        try: p = Project.find()
-        except PackageError: Project.create("."); print("vx.toml written")
-    p = Project.find()
+    if not args: raise PackageError("which package? (vx install NAME)")
+    p = Project.of(opts)
+    if p.is_user and "--dev" in opts: raise PackageError("--dev is for projects: make one with vx pm init")
     old_lock = None
     if path.exists(p.lock):
         with open(p.lock, encoding="utf-8") as h: old_lock = h.read()
@@ -26470,7 +26498,13 @@ def cmd_add(args, opts):
         try: r = Requirement(text)
         except ValueError as e: raise PackageError(str(e)) from None
         spec = str(r.specifier)
-        if not spec:                                             # ">=newest, <next big one"
+        have = p.data.get("dependencies", {}).get(r.key) if p.is_user else None
+        if have is not None and "--upgrade" not in opts and not spec and not r.extras and not native:
+            if r.key in p.installed(): print(f"{r.key} {p.installed()[r.key]['version']} is installed already (newer: vx install -U {r.key})")
+            continue
+        if not spec and p.is_user:                               # any version: programs that share a folder should not fight about limits
+            spec = "*"
+        elif not spec:                                           # ">=newest, <next big one"
             try: v = Resolver(index, native=_native() if native else None, pre="--pre" in opts).candidates(r.key, [(("vx pm add", ""), r, native)])[0][0]
             except _Conflict as e: raise PackageError(str(e)) from None
             spec = f">={v}" + (f",<{v.release[0] + 1}" if v.release[0] and v.release[0] < 1900 else "")
@@ -26489,15 +26523,17 @@ def cmd_add(args, opts):
             with open(p.lock, "w", encoding="utf-8", newline="\n") as h: h.write(old_lock)
         raise
 def cmd_remove(args, opts):
-    p = Project.find()
+    if not args: raise PackageError("which package? (vx uninstall NAME)")
+    p = Project.of(opts)
     known = {normalize(n) for t in ("dependencies", "dev-dependencies") for n in p.data.get(t, {})}
     for a in args:
-        if normalize(a) not in known: raise PackageError(f"{a} is not in vx.toml")
+        if normalize(a) not in known: raise PackageError(f"{a} was not installed by name" + (": another package needs it (vx pm tree)" if normalize(a) in p.installed() else ""))
         p.set_dependency(a, None)
     p.save()
     _install(p, set(), opts)
 def cmd_install(args, opts):
     if args: return cmd_add(args, opts)
+    if "--global" in opts: raise PackageError("which package? (vx install NAME)")
     p = Project.find()
     lock = p.read_lock()
     if lock is None or lock.get("requirements") != p.fingerprint():
@@ -26505,11 +26541,11 @@ def cmd_install(args, opts):
         return _install(p, set(), opts)
     n = p.sync()
     print(f"{len(lock.get('package', ()))} package(s), {n} change(s)")
-def cmd_update(args, opts): _install(Project.find(), {normalize(a) for a in args} if args else None, opts)
+def cmd_update(args, opts): _install(Project.of(opts), {normalize(a) for a in args} if args else None, opts)
 def cmd_list(args, opts):
-    for name, d in sorted(Project.find().installed().items()): print(f"{name} {d['version']}" + ("  (CPython)" if d["runs"] == "cpython" else ""))
+    for name, d in sorted(Project.of(opts).installed().items()): print(f"{name} {d['version']}" + ("  (CPython)" if d["runs"] == "cpython" else ""))
 def cmd_tree(args, opts):
-    p = Project.find()
+    p = Project.of(opts)
     d = {x["name"]: x for x in (p.read_lock() or {}).get("package", ())}
     def show(name, depth, above):
         x = d.get(name)
@@ -26526,7 +26562,7 @@ def cmd_show(args, opts):
         need = [str(r) for r in index.requires(normalize(a), i["version"]) if r.applies(environment())]
         print(f"  requires: {', '.join(need) or 'nothing'}")
 def cmd_verify(args, opts):
-    bad = Project.find().verify()
+    bad = Project.of(opts).verify()
     for b in bad: print(f"changed or missing: {b}")
     if bad: raise PackageError(f"{len(bad)} files are not as they were installed")
     print("every file is as it was installed")
@@ -26541,7 +26577,7 @@ def modules_of(files):
     return sorted(out)
 def cmd_check(args, opts):
     import importlib
-    p = Project.find()
+    p = Project.of(opts)
     if p.packages not in sys.path: sys.path.insert(0, p.packages)
     have, bad = p.installed(), 0
     for name in [normalize(a) for a in args] or sorted(have):
@@ -26557,7 +26593,7 @@ def cmd_check(args, opts):
 def cmd_run(args, opts):
     if not args: raise PackageError("vx pm run needs the name of a command")
     import configparser, importlib
-    p = Project.find()
+    p = Project.of(opts)
     if p.packages not in sys.path: sys.path.insert(0, p.packages)
     for d in p.installed().values():
         for f in d["files"]:
@@ -26572,19 +26608,48 @@ def cmd_run(args, opts):
                 for a in attr.split("."): o = getattr(o, a)
                 raise SystemExit(o())
     raise PackageError(f"no installed package has the command {args[0]!r}")
+def _requirements(name):
+    """The lines of a requirements.txt."""
+    out = []
+    try:
+        with open(name, encoding="utf-8-sig") as f: lines = f.read().replace("\\\n", " ").splitlines()
+    except FileNotFoundError: raise PackageError(f"there is no file {name}") from None
+    for line in lines:
+        line = re.sub(r"(^|\s)#.*", "", line).strip()
+        line = re.sub(r"\s+--hash=\S+", "", line)
+        if not line: continue
+        if line.startswith(("-r ", "--requirement ")): out += _requirements(path.join(path.dirname(name), line.split(None, 1)[1]))
+        elif line.startswith("-"): raise PackageError(f"{name}: not supported: {line}")
+        else: out.append(line)
+    return out
+def cmd_freeze(args, opts):
+    for name, d in sorted(Project.of(opts).installed().items()): print(f"{name}=={d['version']}")
+_SHORT = {"-g": "--global", "-U": "--upgrade", "-y": "--yes", "--user": "--global"}
+_WORDS = {"uninstall": "remove", "rm": "remove", "upgrade": "update"}
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("help", "--help", "-h"): print(_HELP); return 0
     if argv[0] == "--version": print(f"vxpm {VERSION}"); return 0
+    argv[0] = _WORDS.get(argv[0], argv[0])
     f = globals().get(f"cmd_{argv[0]}")
     if f is None: print(f"vxpm: unknown command {argv[0]!r} (vx pm help)", file=sys.stderr); return 2
     rest = argv[1:]
-    if argv[0] == "run": opts = []
+    if argv[0] == "run":
+        opts = []
+        while rest and rest[0] in ("-g", "--global"): opts, rest = ["--global"], rest[1:]
     else:
-        opts = [a for a in rest if a.startswith("-")]
-        rest = [a for a in rest if not a.startswith("-")]
+        words, opts, rest = rest, [], []
+        try:
+            while words:
+                a = words.pop(0)
+                if a in ("-r", "--requirement"):
+                    if not words: raise PackageError("-r needs the name of a file")
+                    rest += _requirements(words.pop(0))
+                elif a.startswith("-"): opts.append(_SHORT.get(a, a))
+                else: rest.append(a)
+        except PackageError as e: print(f"vxpm: {e}", file=sys.stderr); return 1
         for o in opts:
-            if o not in ("--dev", "--locked", "--pre", "--cpython", "--all"): print(f"vxpm: unknown option {o}", file=sys.stderr); return 2
+            if o not in ("--dev", "--locked", "--pre", "--cpython", "--all", "--global", "--upgrade", "--yes"): print(f"vxpm: unknown option {o}", file=sys.stderr); return 2
     try: f(rest, opts); return 0
     except PackageError as e: print(f"vxpm: {e}", file=sys.stderr); return 1
     except OSError as e:
