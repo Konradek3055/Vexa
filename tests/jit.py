@@ -26,7 +26,7 @@ class Gen:
         if k < .75: return self.num()
         if k < .85: return f"xs[{self.index()}]"
         if k < .92: return r.choice(["p.x", "p.y", "q.x", "q.y", "u.x"])
-        if k < .95: return r.choice(["len(xs)", "fact(6)", "p.size()", "len(ys)", "weird(i0)", "P(1, i0).x"])
+        if k < .95: return r.choice(["len(xs)", "fact(6)", "p.size()", "q.climb()", "len(ys)", "weird(i0)", "P(1, i0).x"])
         return r.choice(["g", "h"])
     def index(self): return r.choice(["0", "1", "-1", "i0 % 8", "3", "-8", "i0 & 7"])
     def expr(self, d=0):
@@ -39,6 +39,7 @@ class Gen:
         if k < .89: return r.choice([f"mix({self.atom()}, {self.atom()})", f"p.add({self.atom()})", f"P({self.atom()}, 2).y", f"(u + u).x", f"q.add(mix({self.atom()}, 1))", "(u + q).y"])
         if k < .92: return f"cut({self.expr(d + 1)})" if r.random() < .3 else self.atom()
         if k < .95: return f"((i0 {r.choice(['&', '|', '^'])} {r.choice(['7', '255', '-4', 'k'])}) {r.choice(['>> 1', '<< 3', '>> 40', '+ 0'])})"
+        if k < .96: return r.choice(["ord(text[i0 % 9])", "len(text[2:i0 % 9])", "(7 if text[i0 % 9] in 'ace' else 2)", "(i0 in ys) + 0", "table[i0 % 5]", "table.get(i0, 1)", "len(f'{i0}{a}')", "max(i0, 3)"])
         if k < .97: return f"({self.cond(d + 1)})"
         return f"({self.atom()} and {self.atom()})" if r.random() < .5 else f"({self.atom()} or {self.atom()})"
     def cond(self, d=0):
@@ -96,9 +97,13 @@ class Gen:
 
 HEAD = """
 class P:
-    def __init__(self, x, y): self.x = x; self.y = y; self.z = None
+    def __init__(self, x, y): self.x = x; self.y = y; self.z = None; self.t = 0
     def add(self, v): return cut(self.x + v)
     def size(self): return len([self.x, self.y])
+    def climb(self):
+        while self.t < 6: self.t += 1
+        self.t = r = self.t - 5
+        return r
     def set(self, v):
         if v == 7: self.y = self.x; return
         self.x = v
@@ -121,6 +126,8 @@ def weird(n):
 def gen(n):
     for i in range(n): yield i
 g, h = 5, 2.5
+text = "abcdefghi"
+table = {0: 1, 1: 2.5, 2: 3, 3: 4, 4: 5}
 def g_set(v):
     global g
     g = v
@@ -160,7 +167,7 @@ with tempfile.TemporaryDirectory() as tmp:
         f.write_text(text)
         first = run([sys.executable, "-W", "ignore", str(f)], {}, 2)
         if first[0] == "too slow": continue           # integers with a million digits
-        results = [first, run([*vx, "--no-jit", str(f)], {}), run([*vx, "--jit", str(f)], {"VX_JIT_HOT": "1"}), run([*vx, "--jit", str(f)], {"VX_JIT_HOT": "7"})]
+        results = [first, run([*vx, "--no-jit", str(f)], {}), run([*vx, "--jit", str(f)], {"VX_JIT_HOT": "1"}), run([*vx, "--jit", str(f)], {"VX_JIT_HOT": str(r.randint(2, 40))})]
         names = ["CPython", "interpreter", "JIT", "JIT later"]
         base = results[1]
         for name, x in zip(names, results):

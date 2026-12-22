@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -39,7 +40,7 @@ constexpr int T_NIL = 0, T_BOOL = 1, T_INT = 2, T_FLT = 0x102, T_OBJ = 3, T_UNSE
 
 /** Where the fields of the VM's objects are; measured once on real objects, so no compiler has to be trusted with offsetof. */
 struct Layout {
-    int objType, objSub, strOwned, listData, listEnd, listTuple, iterSrc, iterI, rangeStart, rangeStop, rangeStep, instItems, instN, instCap, instDict, gcPending, dictKeys, dictVals, rangeInt, dictVer, classVer, framesD, framesN, framesCap, maxDepth, stackData, nameField, notImpl;
+    int instChanged, listChanged, dictChanged, objType, objSub, strOwned, listData, listEnd, listTuple, iterSrc, iterI, rangeStart, rangeStop, rangeStep, instItems, instN, instCap, instDict, gcPending, dictKeys, dictVals, rangeInt, dictVer, classVer, framesD, framesN, framesCap, maxDepth, stackData, nameField, notImpl;
     bool good = false;
     template <class A, class B> static int at(const A* o, const B* f) { return (int)((const char*)f - (const char*)o); }
     explicit Layout(VM& vm) {
@@ -65,7 +66,10 @@ struct Layout {
         rangeStop = at((Obj*)&r, &r.istop);
         rangeStep = at((Obj*)&r, &r.istep);
         rangeInt = at((Obj*)&r, &r.ints);
-        instItems = at((Obj*)&in, &in.fields.items);
+        instItems = at((Obj*)&in, (const Value*)in.fields.itemsAt());
+        instChanged = at((Obj*)&in, &in.fields.changed);
+        listChanged = at((Obj*)&l, &l.v.changed);
+        dictChanged = at((Obj*)&d, d.changedAt());
         instN = at((Obj*)&in, &in.fields.n);
         instCap = at((Obj*)&in, &in.fields.cap);
         instDict = at((Obj*)&in, &in.fields.dict);
@@ -86,7 +90,7 @@ struct Layout {
         Value v = Value::fnum(1.5);
         uint16_t tag;
         std::memcpy(&tag, (void*)&v, 2);
-        good = p[0] == (void*)l.v.data() && p[1] == (void*)(l.v.data() + 3) && sizeof(Value) == 16 && tag == T_FLT && at(&v, &v.n) == 8
+        good = p[0] == (void*)std::as_const(l.v).data() && p[1] == (void*)(std::as_const(l.v).data() + 3) && sizeof(Value) == 16 && tag == T_FLT && at(&v, &v.n) == 8
             && sizeof(FieldMap::Entry) == 24 && sizeof(CallFrame) == 40 && offsetof(CallFrame, ip) == 8 && offsetof(CallFrame, base) == 16 && offsetof(CallFrame, ret) == 20 && offsetof(CallFrame, init) == 24 && offsetof(CallFrame, binop) == 25 && offsetof(CallFrame, gen) == 32 && at(o, o) == 0;
         it->~ObjIter();
     }
@@ -115,6 +119,9 @@ struct Val {
 
 struct Bail { const char* why; int op; };           // cannot compile this
 
+}  // namespace
+static void retry(ObjFunc* fn, Loop& l);
+namespace {
 /** An exit after a wrong guess in machine code that machine code has called. */
 void left(ObjFunc* fn, uint32_t pc) {
     Info& i = *fn->jit.p;
@@ -161,7 +168,7 @@ int64_t step(VM* vm, int64_t pc, int64_t depth) {
 /** The interpreter finishes a function that machine code has called and that cannot go on by itself. */
 int64_t resume(VM* vm, int64_t where) {
     CallFrame& f = at(*vm, (uint32_t)where, (uint32_t)(where >> 32) & 0xFFFF);
-    if (where >> 48 & 1) left(f.cl->fn, (uint32_t)where);
+    if (where >> 48 & 1) { left(f.cl->fn, (uint32_t)where); if (f.cl->fn->jit.p->whole.guards > 60) retry(f.cl->fn, f.cl->fn->jit.p->whole); }
     return safely(*vm, [&] { vm->execute(vm->frames.size() - 1); return DONE; });
 }
 /** The truth of the value on top of the stack: 0, 1 or THROWN. */
@@ -772,7 +779,7 @@ struct Compiler {
         if (i.kind != K_INT) bail("index");
         const R obj = intReg(o);
         plain(obj, OT::List);
-        if (write) a.br8(NE, obj, L.listTuple, 0, guard());
+        if (write) { a.br8(NE, obj, L.listTuple, 0, guard()); mayChange(obj, L.listChanged); }
         const R idx = intReg(i);
         a.ld(Asm::T1, obj, L.listData);
         a.ld(Asm::T2, obj, L.listEnd);
@@ -1195,7 +1202,7 @@ struct Compiler {
             a.call((const void*)append);
             around(false);
             freeReg(r);
-            a.brImm(EQ, Asm::RET, (int32_t)BAD, guard());
+            a.brImm(EQ, Asm::RET, (int32_t)BAD, exitAt(pc, true));       // not guard(): the call has used the registers, the stack is in memory
             a.brImm(NE, Asm::RET, 0, thrown());
             st.resize(at);
             push(Val());
@@ -1266,6 +1273,15 @@ struct Compiler {
         result(guessOf(f->fn), pc + 1);
         return true;
     }
+
+    /** Before the first change of an old container since the last GC, the interpreter has to note it (VM::remembered): a way out that is no
+        wrong guess. Nothing may have been changed yet by this instruction. */
+    void mayChange(R o, int flag) {
+        if (exitChange < 0 || changePc != pc) { exits.push_back({a.newLabel(), pc, before, false, asgBefore}); exitChange = (int)exits.size() - 1; changePc = pc; }
+        a.br8(EQ, o, flag, 0, exits[(size_t)exitChange].label);
+    }
+    int exitChange = -1;
+    uint32_t changePc = 0;
 
     void one() {
         const uint32_t w = fn->code[pc], arg = argOf(w);
@@ -1382,7 +1398,7 @@ struct Compiler {
                 push(v);
                 break;
             }
-            case OP_SET_GLOBAL: { global(arg, true); const R at = tempR(); a.mov(at, Asm::T0); Val v = pop(); store(v, at, gOff); drop(v); freeReg(at); break; }
+            case OP_SET_GLOBAL: { a.imm(Asm::T0, (int64_t)(intptr_t)(Obj*)G); mayChange(Asm::T0, L.dictChanged); global(arg, true); const R at = tempR(); a.mov(at, Asm::T0); Val v = pop(); store(v, at, gOff); drop(v); freeReg(at); break; }
             case OP_GET_ATTR: { Val o = pop(); getAttr(o, (ObjStr*)fn->consts[arg].o); break; }
             case OP_LOCAL_ATTR: { Val o = getLocal((int)(arg & 0xFF), false); getAttr(o, (ObjStr*)fn->consts[arg >> 8].o); break; }
             case OP_SET_ATTR: {
@@ -1402,6 +1418,7 @@ struct Compiler {
                 a.imm(KEY, (int64_t)(intptr_t)c);
                 a.br(NE, Asm::T1, KEY, guard());
                 checkClasses();
+                mayChange(obj, L.instChanged);
                 const R entry = tempR();
                 const int64_t off = (int64_t)i * (int64_t)sizeof(FieldMap::Entry) + 8;
                 a.ld(entry, obj, L.instItems);
@@ -1558,7 +1575,7 @@ struct Compiler {
             store(v, Asm::SLOTS, (int64_t)l * 16);
         }
         if (x.thrown) { a.imm(Asm::RET, THROWN); a.epilogue(); return; }
-        a.imm(Asm::RET, (int64_t)x.pc | (int64_t)x.st.size() << 32 | (int64_t)x.guard << 48);
+        a.imm(Asm::RET, (int64_t)x.pc | (int64_t)x.st.size() << 32 | (int64_t)x.guard << 48 | (int64_t)1 << 49);        // bit 49: never the same as DONE
         if (isFn) a.jmp(tail); else a.epilogue();
     }
     Label tail;
@@ -1593,7 +1610,7 @@ struct Compiler {
             asg = sasg;
             freeR = r; freeF = f; lateR = lateF = 0;
             pc = spc;
-            exitNow = -1;
+            exitNow = exitChange = -1;
         };
         try { one(); fast += w; return; } catch (Bail& b) { if (met) throw; back(); why = b; }
         try { byInterpreter(); slow += w; return; } catch (Bail&) { if (met) throw; back(); }
@@ -1609,7 +1626,7 @@ struct Compiler {
             st.clear();
             exits.clear();
             before.clear();
-            exitNow = -1;
+            exitNow = exitChange = -1;
             lateR = lateF = 0;
             merges.assign(last - head + 2, Merge());
             for (auto& m : merges) m.label = a.newLabel();
@@ -1706,7 +1723,9 @@ JitPtr::~JitPtr() { delete p; }
 namespace jit {
 Info::~Info() { for (auto& l : loops) if (l.code) freeCode((void*)l.code, l.mapped); if (whole.code) freeCode((void*)whole.code, whole.mapped); for (auto& o : old) freeCode(o.first, o.second); }
 
+/** The guesses were bad: later once more, with other values; after a few times not again. */
 static void retry(ObjFunc* fn, Loop& l) {
+    if (!l.code) return;
     fn->jit.p->old.push_back({(void*)l.code, l.mapped});
     l.code = nullptr;
     l.guards = l.count = 0;
@@ -1777,7 +1796,7 @@ bool enter(VM& vm, CallFrame& f) {
     const uint32_t pc = (uint32_t)r;
     if (r >> 48 & 1) { info.miss(pc); l.guards++; }
     vm.sp = base + (size_t)fn->nlocals + ((size_t)(r >> 32) & 0xFFFF);
-    f.ip = fn->code.data() + pc;
+    vm.frames.back().ip = fn->code.data() + pc;             // not f: the frames may have moved
     vm.budget(SLICE - left);
     return false;
 }
@@ -1808,7 +1827,8 @@ const uint32_t* loop(VM& vm, CallFrame& f, const uint32_t* from, const uint32_t*
         if (!make(c, *l, "loop")) { fn->loopOff[head] = 1; return nullptr; }
     }
     int64_t left = SLICE;
-    const int64_t r = (int64_t)l->code(&vm.stack[f.base], &vm, &left, nullptr);
+    const size_t base = f.base;
+    const int64_t r = (int64_t)l->code(&vm.stack[base], &vm, &left, nullptr);
     if (r == THROWN) raise(vm);
     const int64_t used = SLICE - left;
     if (r == BAD) {                                          // the variables have other types now
@@ -1816,16 +1836,16 @@ const uint32_t* loop(VM& vm, CallFrame& f, const uint32_t* from, const uint32_t*
         return nullptr;
     }
     const uint32_t pc = (uint32_t)r;
-    vm.sp = f.base + (size_t)fn->nlocals + ((size_t)(r >> 32) & 0xFFFF);
+    vm.sp = base + (size_t)fn->nlocals + ((size_t)(r >> 32) & 0xFFFF);
     if (r >> 48 & 1) {
         // a wrong guess: remember where
         l->rounds += used;
         info.miss(pc);
         if (++l->guards > 40 && l->rounds < (int64_t)l->guards * 2000) retry(fn, *l);
     }
-    f.ip = fn->code.data() + pc;
+    vm.frames.back().ip = fn->code.data() + pc;             // not f: the frames may have moved
     vm.budget(used);
-    return f.ip;
+    return fn->code.data() + pc;
 }
 
 }  // namespace jit

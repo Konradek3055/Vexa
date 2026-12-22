@@ -722,7 +722,7 @@ void VM::settleError(VxError& e, Value exc) {
     }
     if (e.trace.empty()) return;
     auto* l = (ObjList*)in->aux;
-    if (!l) { l = list(); l->v = {Value::nil(), Value::num(0)}; in->aux = l; }        // the first pair: the traceback object made last and its length
+    if (!l) { l = list(); l->v = {Value::nil(), Value::num(0)}; in->aux = l; in->fields.touch(); }        // the first pair: the traceback object made last and its length
     if (l->v.size() < 4000) for (auto& [fn, line] : e.trace) { l->v.push_back(Value::obj(fn)); l->v.push_back(Value::num(line)); }
     e.trace.clear();
 }

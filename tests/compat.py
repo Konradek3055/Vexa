@@ -16,7 +16,7 @@ for name in names:
     out = []
     for cmd in ([sys.executable, "-I", "-X", "utf8", str(src)], [vx, str(src)]):
         with tempfile.TemporaryDirectory() as tmp:          # programs may write files: each run gets its own folder
-            r = subprocess.run(cmd, cwd=tmp, capture_output=True, encoding="utf-8", timeout=120, env={**os.environ, "TZ": "UTC"})
+            r = subprocess.run(cmd, cwd=tmp, capture_output=True, encoding="utf-8", timeout=int(os.environ.get("VX_TEST_TIMEOUT", 120)), env={**os.environ, "TZ": "UTC"})
         out.append(r.stdout + (f"\n[exit {r.returncode}] {r.stderr.strip()[-2000:]}" if r.returncode else ""))
     if out[0] == out[1]:
         print(f"ok   {name}")

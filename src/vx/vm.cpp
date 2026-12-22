@@ -10,6 +10,9 @@
 
 #include "ops.h"
 #include "unicode.h"
+#include <unordered_set>
+#include <utility>
+
 #include "vx.h"
 #include "jit.h"
 
@@ -256,7 +259,7 @@ VM::~VM() {
     for (Obj* o : large) freeObj(o);
     delete globals;
     delete modules;
-    for (void* c : poolChunks) ::operator delete(c);
+    for (Chunk* c : poolChunks) ::operator delete((void*)c, std::align_val_t(CHUNK));
     MemCount::current() = nullptr;
 }
 
@@ -286,13 +289,25 @@ void* VM::poolAlloc(size_t n, uint8_t& cls) {
     size_t c = (n + POOL_GRAN - 1) / POOL_GRAN;
     FreeNode*& head = freeLists[c];
     if (!head) {
-        // a new 256 KB chunk cut into blocks of this class (16-byte steps → 16-byte alignment)
+        auto& more = avail[c];
+        while (!more.empty() && !head) {
+            Chunk* ch = more.back();
+            more.pop_back();
+            ch->waits = false;
+            ch->used = true;
+            head = ch->free;
+            ch->free = nullptr;
+        }
+    }
+    if (!head) {
+        // a new chunk cut into blocks of this class (16-byte steps → 16-byte alignment)
         if (poolBytes + CHUNK > limits.maxPoolBytes) outOfMemory();
-        char* mem = (char*)::operator new(CHUNK);
-        try { poolChunks.push_back(mem); chunkClass.push_back((uint8_t)c); } catch (...) { ::operator delete(mem); throw; }
+        auto* ch = (Chunk*)::operator new(CHUNK, std::align_val_t(CHUNK));
+        try { poolChunks.push_back(ch); } catch (...) { ::operator delete((void*)ch, std::align_val_t(CHUNK)); throw; }
         poolBytes += CHUNK;
-        size_t sz = c * POOL_GRAN;
-        for (size_t off = 0; off + sz <= CHUNK; off += sz) { auto* f = (FreeNode*)(mem + off); f->zero = nullptr; f->next = head; head = f; }
+        *ch = Chunk{this, nullptr, 0, (uint8_t)c, true, false};
+        const size_t sz = ch->step();
+        for (size_t k = ch->count(); k-- > 0;) { auto* f = (FreeNode*)(void*)(ch->first() + k * sz); f->zero = nullptr; f->next = head; head = f; }
     }
     FreeNode* r = head;
     head = r->next;
@@ -300,24 +315,87 @@ void* VM::poolAlloc(size_t n, uint8_t& cls) {
     return r;
 }
 
+/** Gives a block back that never held an object. */
 void VM::poolFree(void* p, uint8_t c, size_t big) {
     if (!c) { bigObjs.erase((uintptr_t)p); ::operator delete(p); poolBytes -= std::min(poolBytes, big); return; }
-    auto* f = (FreeNode*)p;
+    auto* f = (FreeNode*)p;             // it came from freeLists a moment ago
     f->zero = nullptr;
     f->next = freeLists[c];
     freeLists[c] = f;
 }
 
+/** Frees a large object. */
 void VM::freeObj(Obj* o) {
     if (o->type == OT::Class) classVer++;
-    uint8_t c = o->pool;
-    size_t big = o->bigSize;
+    const size_t big = o->bigSize;
     o->~Obj();
-    if (!c) { bigObjs.erase((uintptr_t)o); ::operator delete((void*)o); poolBytes -= std::min(poolBytes, big); return; }
-    auto* f = (FreeNode*)(void*)o;
-    f->zero = nullptr;
-    f->next = freeLists[c];
-    freeLists[c] = f;
+    bigObjs.erase((uintptr_t)o);
+    ::operator delete((void*)o);
+    poolBytes -= std::min(poolBytes, big);
+}
+
+void rememberOwner(const void* part) {
+    VM::Chunk* c = VM::chunkOf(part);
+    const size_t k = (size_t)((const char*)part - c->first()) / c->step();
+    c->vm->remembered.push_back((Obj*)(void*)(c->first() + k * c->step()));
+}
+
+/** An object that lives on after a GC: from now on it is old. */
+void VM::survivor(Obj* o) {
+    bool always = o->sub == 1;
+    if (o->pool) switch (o->type) {     // large objects are always looked at, their flags stay
+        case OT::Str: case OT::Bytes: case OT::BigInt: case OT::Range: case OT::Vec: case OT::View: case OT::NumBox: case OT::Bound: break;
+        case OT::List: ((ObjList*)o)->v.changed = false; break;
+        case OT::Dict: ((ObjDict*)o)->settled(); break;
+        case OT::Inst: ((ObjInst*)o)->fields.changed = false; break;
+        default: always = true;
+    }
+    if (always && o->marked != 3) { o->marked = 3; others.push_back(o); }
+}
+
+void VM::sweepChunk(Chunk* ch, size_t& freed, size_t& bytes, bool full) {
+    const size_t sz = ch->step();
+    FreeNode* head = nullptr;
+    uint32_t n = 0;
+    for (size_t k = ch->count(); k-- > 0;) {
+        auto* f = (FreeNode*)(void*)(ch->first() + k * sz);
+        if (f->zero) {
+            auto* o = (Obj*)(void*)f;
+            if (o->marked) { survivor(o); continue; }
+            if (o->type == OT::Str) { bytes += ((ObjStr*)o)->s.size(); if (!full && ((ObjStr*)o)->interned && !o->sub) internRemove((ObjStr*)o); }
+            else if (o->type == OT::Bytes) bytes += ((ObjBytes*)o)->data.size();
+            else if (o->type == OT::Class) classVer++;
+            o->~Obj();
+            f->zero = nullptr;
+            freed++;
+        }
+        f->next = head;
+        head = f;
+        n++;
+    }
+    ch->free = head;
+    ch->nfree = n;
+    ch->used = false;
+}
+
+/** Takes a dying text out of the table; the ones after it move up, so no search stops too early. */
+void VM::internRemove(ObjStr* s) {
+    const size_t mask = itab.size() - 1;
+    size_t i = s->hash & mask;
+    while (itab[i] && itab[i] != s) i = (i + 1) & mask;
+    if (!itab[i]) return;
+    icount--;
+    for (size_t j = i;;) {
+        itab[i] = nullptr;
+        for (;;) {
+            j = (j + 1) & mask;
+            if (!itab[j]) return;
+            const size_t h = itab[j]->hash & mask;
+            if (i <= j ? (h <= i || h > j) : (h <= i && h > j)) break;          // it may stand at i
+        }
+        itab[i] = itab[j];
+        i = j;
+    }
 }
 
 void VM::internInsert(ObjStr* s) {
@@ -421,7 +499,7 @@ ObjList* VM::list() { return alloc<ObjList>(); }
 ObjDict* VM::dict() { return alloc<ObjDict>(); }
 
 Value VM::moduleOf(ObjDict* d) {
-    if (!d->module) d->module = alloc<ObjModule>(d);
+    if (!d->module) { d->module = alloc<ObjModule>(d); d->touch(); }
     return Value::obj(d->module);
 }
 
@@ -520,44 +598,55 @@ void VM::mark(Value v) { if (v.isObj()) markObj(v.o); }
 
 void VM::markObj(Obj* root) {
     if (!root || root->marked) return;
-    auto& work = markStack;
-    const size_t bottom = work.size();
+    const size_t bottom = markStack.size();
     root->marked = true;
-    work.push_back(root);
+    markStack.push_back(root);
+    while (markStack.size() > bottom) {
+        Obj* o = markStack.back();
+        markStack.pop_back();
+        children(o);
+    }
+}
+void VM::spread() {
+    while (!markStack.empty()) {
+        Obj* o = markStack.back();
+        markStack.pop_back();
+        children(o);
+    }
+}
+
+void VM::children(Obj* o) {
+    auto& work = markStack;
     auto push = [&](Obj* o) { if (o && !o->marked) { o->marked = true; if (o->type != OT::Str || o->sub) work.push_back(o); } };
     auto pv = [&](const Value& v) { if (v.isObj()) push(v.o); };
-    while (work.size() > bottom) {
-        Obj* o = work.back();
-        work.pop_back();
-        if (o->sub == 1) { auto* si = subInfo(o); push(si->cls); push(si->attrs); }
-        switch (o->type) {
-            case OT::Str: case OT::Bytes: case OT::BigInt: break;
-            case OT::View: push(((ObjView*)o)->d); break;
-            case OT::NumBox: pv(((ObjNumBox*)o)->v); break;
-            case OT::Weak: break;
-            case OT::List: for (auto& x : ((ObjList*)o)->v) pv(x); break;
-            case OT::Module: push(((ObjModule*)o)->d); break;
-            case OT::Dict: { auto* d = (ObjDict*)o; push(d->owner); push(d->module); for (size_t i = 0; i < d->rawSize(); i++) { pv(d->rawKey(i)); pv(d->rawVal(i)); } break; }
-            case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); push(f->doc); if (f->jit.p) for (Obj* x : f->jit.p->refs) push(x); break; }
-            case OT::Closure: {
-                auto* c = (ObjClosure*)o;
-                push(c->fn); push(c->owner); push(c->attrs); push(c->own); push(c->annot); push(c->kwDict); push(c->defTuple);
-                for (auto* u : c->up) push(u);
-                for (auto& x : c->defaults) pv(x);
-                break;
-            }
-            case OT::Upval: pv(((ObjUpval*)o)->closed); pv(*((ObjUpval*)o)->loc); break;
-            case OT::Native: pv(((ObjNative*)o)->self); pv(((ObjNative*)o)->keep); break;
-            case OT::Desc: { auto* d = (ObjDesc*)o; pv(d->fn); pv(d->setter); pv(d->deleter); push(d->attrs); break; }
-            case OT::Lazy: { auto* z = (ObjLazy*)o; pv(z->fn); for (auto& x : z->its) pv(x); break; }
-            case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->qual); push(c->base); push(c->meta); push(c->module); push(c->nat); push(c->view); pv(c->ns); for (auto* s : c->slots) push(s); for (auto* b : c->mro) push(b); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
-            case OT::Inst: { auto* i = (ObjInst*)o; push(i->cls); push(i->aux); if (i->fields.dict) push(i->fields.dict); else for (uint32_t k = 0; k < i->fields.n; k++) { push(i->fields.items[k].first); pv(i->fields.items[k].second); } break; }
-            case OT::Bound: pv(((ObjBound*)o)->self); pv(((ObjBound*)o)->method); break;
-            case OT::Range: break;
-            case OT::Iter: pv(((ObjIter*)o)->src); break;
-            case OT::Gen: { auto* g = (ObjGen*)o; push(g->cl); for (auto& x : g->saved) pv(x); for (auto& u : g->ups) push(u.second); pv(g->retval); pv(g->exc); for (auto& h : g->handlers) pv(h.exc); break; }
-            case OT::Vec: break;
+    if (o->sub == 1) { auto* si = subInfo(o); push(si->cls); push(si->attrs); }
+    switch (o->type) {
+        case OT::Str: case OT::Bytes: case OT::BigInt: break;
+        case OT::View: push(((ObjView*)o)->d); break;
+        case OT::NumBox: pv(((ObjNumBox*)o)->v); break;
+        case OT::Weak: break;
+        case OT::List: for (const Value& x : std::as_const(((ObjList*)o)->v)) pv(x); break;
+        case OT::Module: push(((ObjModule*)o)->d); break;
+        case OT::Dict: { const auto* d = (const ObjDict*)o; push(d->owner); push(d->module); for (size_t i = 0; i < d->rawSize(); i++) { pv(d->rawKey(i)); pv(d->rawVal(i)); } break; }
+        case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); push(f->doc); if (f->jit.p) for (Obj* x : f->jit.p->refs) push(x); break; }
+        case OT::Closure: {
+            auto* c = (ObjClosure*)o;
+            push(c->fn); push(c->owner); push(c->attrs); push(c->own); push(c->annot); push(c->kwDict); push(c->defTuple);
+            for (auto* u : c->up) push(u);
+            for (auto& x : c->defaults) pv(x);
+            break;
         }
+        case OT::Upval: pv(((ObjUpval*)o)->closed); pv(*((ObjUpval*)o)->loc); break;
+        case OT::Native: pv(((ObjNative*)o)->self); pv(((ObjNative*)o)->keep); break;
+        case OT::Desc: { auto* d = (ObjDesc*)o; pv(d->fn); pv(d->setter); pv(d->deleter); push(d->attrs); break; }
+        case OT::Lazy: { auto* z = (ObjLazy*)o; pv(z->fn); for (auto& x : z->its) pv(x); break; }
+        case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->qual); push(c->base); push(c->meta); push(c->module); push(c->nat); push(c->view); pv(c->ns); for (auto* s : c->slots) push(s); for (auto* b : c->mro) push(b); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
+        case OT::Inst: { auto* i = (ObjInst*)o; push(i->cls); push(i->aux); if (i->fields.dict) push(i->fields.dict); else for (uint32_t k = 0; k < i->fields.n; k++) { push(i->fields.entries()[k].first); pv(i->fields.entries()[k].second); } break; }
+        case OT::Bound: pv(((ObjBound*)o)->self); pv(((ObjBound*)o)->method); break;
+        case OT::Range: break;
+        case OT::Iter: pv(((ObjIter*)o)->src); break;
+        case OT::Gen: { auto* g = (ObjGen*)o; push(g->cl); for (auto& x : g->saved) pv(x); for (auto& u : g->ups) push(u.second); pv(g->retval); pv(g->exc); for (auto& h : g->handlers) pv(h.exc); break; }
+        case OT::Vec: break;
     }
 }
 
@@ -580,11 +669,12 @@ void VM::runWeakCallbacks() {
 
 /** w may be the address of an object or of something inside one. */
 void VM::markWord(uintptr_t w) {
-    auto it = std::upper_bound(chunkMap.begin(), chunkMap.end(), w, [](uintptr_t x, const auto& c) { return x < c.first; });
-    if (it != chunkMap.begin() && w - (it - 1)->first < CHUNK) {
-        const uintptr_t base = (it - 1)->first, size = (uintptr_t)(it - 1)->second * POOL_GRAN, k = (w - base) / size;
-        if ((k + 1) * size > CHUNK) return;
-        auto* o = (Obj*)(base + k * size);
+    auto* ch = chunkOf((const void*)w);
+    if (std::binary_search(chunkMap.begin(), chunkMap.end(), (uintptr_t)ch)) {
+        if (w < (uintptr_t)ch->first()) return;
+        const size_t k = (w - (uintptr_t)ch->first()) / ch->step();
+        if (k >= ch->count()) return;
+        auto* o = (Obj*)(void*)(ch->first() + k * ch->step());
         if (((FreeNode*)(void*)o)->zero) markObj(o);
         return;
     }
@@ -604,23 +694,25 @@ VX_NO_SANITIZE void VM::gcNested() {
     for (auto* c : contexts) if (!c->safe && !c->scannable) return;
     if (chunkMap.size() != poolChunks.size()) {
         chunkMap.clear();
-        for (size_t i = 0; i < poolChunks.size(); i++) chunkMap.push_back({(uintptr_t)poolChunks[i], chunkClass[i]});
+        for (Chunk* c : poolChunks) chunkMap.push_back((uintptr_t)c);
         std::sort(chunkMap.begin(), chunkMap.end());
     }
-    for (uintptr_t w : regs) markWord(w);
-    scanStack(regs, stackBase);
+    nestedRegs = regs;
+    gc(false, true);
+    nestedRegs = nullptr;
+}
+VX_NO_SANITIZE void VM::markNested() {
+    for (size_t i = 0; i < 24; i++) markWord(nestedRegs[i]);
+    scanStack(nestedRegs, stackBase);
     for (auto* r = localRoots; r; r = r->prev) r->mark(*this);
     for (auto* c : contexts) if (!c->safe) {
         for (uintptr_t w : c->regs) markWord(w);
         scanStack((const uintptr_t*)c->stackTop, c->stackBase);
         for (auto* r = c->localRoots; r; r = r->prev) r->mark(*this);
     }
-    gc();
 }
 
-void VM::gc() {
-    gcRuns++;
-    MemCount::current() = &mem;
+void VM::markRoots() {
     for (size_t i = 0; i < sp; i++) mark(stack[i]);
     for (auto& f : frames) { markObj(f.cl); markObj(f.gen); }
     for (auto& k : globals->keys()) mark(k);
@@ -657,6 +749,46 @@ void VM::gc() {
     for (auto& [k, v] : nameCache) markObj(v);
     if (markHost) markHost(*this);
     for (Value v : weakDead) mark(v);
+}
+
+/** Mark and sweep with two generations. A mark stays on an object that has survived: it is old. A small collection starts from the roots and
+ *  from old objects that were changed, stops at old objects, and so sees only what is new; old garbage stays until a full collection, which
+ *  comes when the number of old objects has doubled. Nothing moves. */
+void VM::gc(bool full, bool nested) {
+    gcRuns++;
+    MemCount::current() = &mem;
+    const size_t limit = std::min(limits.maxObjects, (size_t)1 << 40);
+    full = full || nobjects > limit / 2 || poolBytes > limits.maxPoolBytes / 2 || oldNow > oldAfterFull * 2 + 100000 || oldAfterFull == 0;
+    if (full) {
+        for (Obj* o : remembered) survivor(o);              // only to settle the flags
+        others.clear();
+        eachObj([](Obj* o) { o->marked = 0; });
+    } else {
+        markStack.insert(markStack.end(), remembered.begin(), remembered.end());
+        markStack.insert(markStack.end(), others.begin(), others.end());
+        for (auto& [a, n] : bigObjs) if (((Obj*)a)->marked) markStack.push_back((Obj*)a);
+    }
+    spread();
+    if (nested) markNested();
+    markRoots();
+    spread();
+#ifdef VX_GC_VERIFY
+    if (!full) {            // a full marking must not find anything this one has missed
+        std::vector<Obj*> found, all;
+        std::vector<uint8_t> how;
+        eachObj([&](Obj* o) { all.push_back(o); if (o->marked) { found.push_back(o); how.push_back(o->marked); } o->marked = 0; });
+        if (nested) markNested();
+        markRoots();
+        spread();
+        std::unordered_set<Obj*> had(found.begin(), found.end());
+        for (Obj* o : all) if (o->marked && !had.count(o)) {
+            fprintf(stderr, "GC: a living object was missed: type %d sub %d %s\n", (int)o->type, o->sub, rawTypeName(Value::obj(o)));
+            for (Obj* p : all) if (p->marked && had.count(p)) { std::vector<Obj*> keep; keep.swap(markStack); o->marked = false; children(p); const bool hit = o->marked; o->marked = true; markStack.swap(keep); if (hit) fprintf(stderr, "  referred to by type %d sub %d %s, changed %d\n", (int)p->type, p->sub, rawTypeName(Value::obj(p)), p->type == OT::List ? (int)std::as_const(((ObjList*)p)->v).changed : p->type == OT::Dict ? (int)((ObjDict*)p)->changed() : p->type == OT::Inst ? (int)((ObjInst*)p)->fields.changed : 2); }
+            std::abort();
+        }
+        for (size_t i = 0; i < found.size(); i++) found[i]->marked = how[i];
+    }
+#endif
     // Weak references: forget the dead handles, clear those whose target is about to go
     {
         std::vector<ObjWeak*> live;
@@ -669,8 +801,8 @@ void VM::gc() {
         }
         weaks.swap(live);
     }
-    // Weak string table
-    {
+    // Weak string table (a small collection takes the dying texts out one by one)
+    if (full) {
         // only live strings stay (no new allocation unless the table is far too large)
         static thread_local std::vector<ObjStr*> live;
         live.clear();
@@ -681,51 +813,48 @@ void VM::gc() {
         for (ObjStr* x : live) internInsert(x);
         icount = live.size();
     }
-    // Sweep: chunk after chunk, so the memory is read in order and the free blocks of a chunk follow each other
-    size_t live = 0, liveBytes = 0, kept = 0, spare = 0;
-    auto keep = [&](Obj* o) {
-        o->marked = false;
-        live++;
-        if (o->type == OT::Str) liveBytes += ((ObjStr*)o)->s.size();
-        else if (o->type == OT::Bytes) liveBytes += ((ObjBytes*)o)->data.size();
-    };
+    // Sweep: only the chunks where something was allocated since the last time can hold garbage of a small collection
+    size_t freed = 0, bytes = 0;
+    if (!full) for (Obj* o : remembered) survivor(o);
+    remembered.clear();
     std::fill(std::begin(freeLists), std::end(freeLists), nullptr);
-    for (size_t i = 0; i < poolChunks.size(); i++) {
-        const size_t c = chunkClass[i], sz = c * POOL_GRAN;
-        char* const p = (char*)poolChunks[i];
-        FreeNode* head = freeLists[c];
-        size_t used = 0;
-        for (size_t k = CHUNK / sz; k-- > 0;) {
-            auto* f = (FreeNode*)(void*)(p + k * sz);
-            if (f->zero) {
-                auto* o = (Obj*)(void*)f;
-                if (o->marked) { keep(o); used++; continue; }
-                if (o->type == OT::Class) classVer++;
-                o->~Obj();
-                f->zero = nullptr;
+    if (full) for (auto& v : avail) v.clear();
+    size_t kept = 0, spare = 0;
+    for (Chunk* ch : poolChunks) {
+        if (full || ch->used) {
+            sweepChunk(ch, freed, bytes, full);
+            if (full && ch->nfree == ch->count() && spare++ > poolChunks.size() / 8) {       // nothing in it: back to the system, except for a reserve
+                ::operator delete((void*)ch, std::align_val_t(CHUNK));
+                poolBytes -= CHUNK;
+                continue;
             }
-            f->next = head;
-            head = f;
+            if (ch->free && (full || !ch->waits)) { avail[ch->cls].push_back(ch); ch->waits = true; }
         }
-        if (!used && spare++ > poolChunks.size() / 8) {       // nothing in it: back to the system, except for a reserve
-            ::operator delete(p);
-            poolBytes -= CHUNK;
-            continue;
-        }
-        freeLists[c] = head;
-        poolChunks[kept] = p;
-        chunkClass[kept++] = (uint8_t)c;
+        poolChunks[kept++] = ch;
     }
-    if (kept != poolChunks.size()) { poolChunks.resize(kept); chunkClass.resize(kept); chunkMap.clear(); }
+    if (kept != poolChunks.size()) { poolChunks.resize(kept); chunkMap.clear(); }
+    if (full) for (auto& v : avail) std::sort(v.begin(), v.end(), [](Chunk* a, Chunk* b) { return a->nfree != b->nfree ? a->nfree < b->nfree : a > b; });       // the emptiest are used first
     std::vector<Obj*> dead;
-    for (auto& [a, n] : bigObjs) if (((Obj*)a)->marked) keep((Obj*)a); else dead.push_back((Obj*)a);
-    for (Obj* o : dead) freeObj(o);
+    for (auto& [a, n] : bigObjs) if (((Obj*)a)->marked) survivor((Obj*)a); else dead.push_back((Obj*)a);
+    for (Obj* o : dead) {
+        if (o->type == OT::Str) { bytes += ((ObjStr*)o)->s.size(); if (!full && ((ObjStr*)o)->interned && !o->sub) internRemove((ObjStr*)o); }
+        else if (o->type == OT::Bytes) bytes += ((ObjBytes*)o)->data.size();
+        freeObj(o);
+    }
+    freed += dead.size();
+    const size_t live = nobjects - std::min(nobjects, freed);
+    size_t liveBytes = strBytes - std::min(strBytes, bytes);
+    if (full) { liveBytes = 0; eachObj([&](Obj* o) { if (o->type == OT::Str) liveBytes += ((ObjStr*)o)->s.size(); else if (o->type == OT::Bytes) liveBytes += ((ObjBytes*)o)->data.size(); }); }
     nobjects = live;
-    nextGc = std::max<size_t>(50000, live * 2);
+    oldNow = live;
+    if (full) oldAfterFull = std::max<size_t>(1, live);
+    nextGc = live + 50000;           // few enough that a small collection takes a few milliseconds at most
+    const int64_t held = std::max<int64_t>(0, mem.bytes.load());
+    // much memory behind few objects: old garbage may hold it
+    if (!full && (liveBytes > nextGcBytes / 2 + (16u << 20) || held > mem.soft / 4 * 3 || liveBytes + (size_t)held > limits.maxStringBytes)) return gc(true, nested);
     strBytes = liveBytes;
     nextGcBytes = std::max<size_t>(32u << 20, liveBytes * 2);
     gcPending = false;
-    const int64_t held = std::max<int64_t>(0, mem.bytes.load());
     mem.soft = std::max<int64_t>(32 << 20, std::min(held * 2, mem.hard - mem.hard / 4));
     if (liveBytes + (size_t)held > limits.maxStringBytes) outOfMemory();
 }
@@ -1280,7 +1409,7 @@ Value VM::getIndex(Value obj, Value idx) {
         return sliceGet(obj, part("start"), part("stop"), part("step"));
     }
     if (obj.isObj()) switch (obj.o->type) {
-        case OT::List: { auto& v = ((ObjList*)obj.o)->v; return v[normIndex(*this, intArg(idx, "index"), (int64_t)v.size())]; }
+        case OT::List: { const auto& v = ((ObjList*)obj.o)->v; return v[normIndex(*this, intArg(idx, "index"), (int64_t)v.size())]; }
         case OT::Bytes: { auto& d = ((ObjBytes*)obj.o)->data; return Value::num((unsigned char)d[normIndex(*this, intArg(idx, "index"), (int64_t)d.size())]); }
         case OT::Str: {
             auto& s = ((ObjStr*)obj.o)->s;
@@ -1294,7 +1423,7 @@ Value VM::getIndex(Value obj, Value idx) {
         }
         case OT::Dict: {
             if (((ObjDict*)obj.o)->isSet) break;
-            Value* v = ((ObjDict*)obj.o)->find(idx);
+            const Value* v = ((ObjDict*)obj.o)->look(idx);
             if (!v) failKey(idx, "Key not found: " + toStr(idx, true) + " in dict");
             return *v;
         }
@@ -1489,6 +1618,7 @@ Value VM::instDict(ObjInst* in) {
     if (!in->fields.dict) {
         ObjDict* d = dict();
         d->owner = in;
+        d->touch();
         in->fields.moveTo(d);
         if (!in->sub && in->cls->anyProp()) in->sub = 2;         // the dict may get a name that is a property too: the property wins
     }
@@ -1515,7 +1645,7 @@ void VM::setInstDict(ObjInst* in, Value v) {
         for (auto& [k, x] : all) d->set(k, x);
     }
     if (in->fields.dict && in->fields.dict->owner == in) in->fields.dict->owner = nullptr;
-    if (!d->owner) d->owner = in;
+    if (!d->owner) { d->owner = in; d->touch(); }
     in->fields.adopt(d);
 }
 
@@ -2101,6 +2231,7 @@ void VM::setAttrRaw(Value obj, ObjStr* name, Value v) {
                 auto* c = v.isObj() && v.o->type == OT::Class ? (ObjClass*)v.o : nullptr;
                 if (!c || c->nat || c->slotted || in->cls->slotted || (c->flags & ObjClass::F_EXC) != (in->cls->flags & ObjClass::F_EXC)) fail("TypeError", "__class__ assignment only supported for mutable types or ModuleType subclasses");
                 in->cls = c;
+                in->fields.touch();
                 in->sub = c->flags & ObjClass::F_GETATTR ? 2 : 0;
                 return;
             }
@@ -2274,7 +2405,7 @@ Value VM::iterate(Value src) {
 bool VM::iterNext(ObjIter* it, Value& out) {
     Value s = it->src;
     switch (s.o->type) {
-        case OT::List: { auto& v = ((ObjList*)s.o)->v; if (it->i >= (int64_t)v.size()) return false; out = v[it->i++]; return true; }
+        case OT::List: { const auto& v = ((ObjList*)s.o)->v; if (it->i >= (int64_t)v.size()) return false; out = v[it->i++]; return true; }
         case OT::Dict: {
             auto* d = (ObjDict*)s.o;
             if (it->i == INT64_MAX) return false;
@@ -3255,7 +3386,7 @@ void VM::execute(size_t stopDepth, bool single) {
                         if (c) [[likely]] {
                             ObjDict* d = (c & 0x80000000u) ? globals : G;
                             uint32_t i = (c & 0x7FFFFFFFu) - 1;
-                            if (i < d->rawSize() && d->rawKey(i).o == key.o) { push(d->rawVal(i)); break; }
+                            if (i < d->rawSize() && d->rawKey(i).o == key.o) { push(std::as_const(*d).rawVal(i)); break; }
                         }
                         size_t i = G->slot(key);
                         uint32_t tag = 0;
@@ -3270,7 +3401,7 @@ void VM::execute(size_t stopDepth, bool single) {
                             fail("NameError", "name '" + ns + "' is not defined");
                         }
                         gc_[arg] = (uint32_t)(i + 1) | tag;
-                        push(d->rawVal(i));
+                        push(std::as_const(*d).rawVal(i));
                         break;
                     }
                     case OP_SET_GLOBAL: {
@@ -3299,9 +3430,9 @@ void VM::execute(size_t stopDepth, bool single) {
                         if (o.isObj() && o.o->type == OT::Inst && !o.o->sub) [[likely]] {
                             auto* in = (ObjInst*)o.o;
                             AttrIC& ic = f->cl->fn->cacheAt((size_t)(ip - 1 - f->cl->fn->code.data()));
-                            if (ic.slot < in->fields.n && in->fields.items[ic.slot].first == name) [[likely]] { push(in->fields.items[ic.slot].second); break; }
+                            if (ic.slot < in->fields.n && in->fields.entries()[ic.slot].first == name) [[likely]] { push(in->fields.entries()[ic.slot].second); break; }
                             size_t i = in->fields.index(name);
-                            if (i != in->fields.size()) { if (!in->fields.dict) ic.slot = (uint32_t)i; push(in->fields.at(i).second); break; }
+                            if (i != in->fields.size()) { if (!in->fields.dict) ic.slot = (uint32_t)i; push(in->fields.read(i)); break; }
                         }
                         SAVE();
                         push(getAttr(o, name));
@@ -3313,12 +3444,12 @@ void VM::execute(size_t stopDepth, bool single) {
                             auto* in = (ObjInst*)o.o;            // plain instance field (no property in the class)
                             ObjStr* name = KSTR(arg);
                             AttrIC& ic = f->cl->fn->cacheAt((size_t)(ip - 1 - f->cl->fn->code.data()));
-                            if (ic.slot < in->fields.n && in->fields.items[ic.slot].first == name) [[likely]] { in->fields.items[ic.slot].second = v; break; }
+                            if (ic.slot < in->fields.n && in->fields.entries()[ic.slot].first == name) [[likely]] { in->fields.change()[ic.slot].second = v; break; }
                             if (ic.slot == in->fields.n && ic.slot < in->fields.cap && ic.slot < 8 && ic.cls == in->cls) {
                                 // a new object gets its fields in the same order as the one before it: append without a search
                                 bool dup = false;
-                                for (uint32_t i = 0; i < ic.slot; i++) dup |= in->fields.items[i].first == name;
-                                if (!dup) { name->field = true; new (&in->fields.items[in->fields.n++]) FieldMap::Entry(name, v); break; }
+                                for (uint32_t i = 0; i < ic.slot; i++) dup |= in->fields.entries()[i].first == name;
+                                if (!dup) { name->field = true; new (&in->fields.change()[in->fields.n++]) FieldMap::Entry(name, v); break; }
                             }
                             if (name->s[0] == '_' && (name->s == "__dict__" || name->s == "__class__")) { SAVE(); setAttr(o, name, v); break; }
                             in->fields[name] = v;
@@ -3504,9 +3635,9 @@ void VM::execute(size_t stopDepth, bool single) {
                         if (o.isObj() && o.o->type == OT::Inst && !o.o->sub) [[likely]] {
                             auto& fl = ((ObjInst*)o.o)->fields;
                             AttrIC& ic = f->cl->fn->cacheAt((size_t)(ip - 1 - f->cl->fn->code.data()));
-                            if (ic.slot < fl.n && fl.items[ic.slot].first == name) [[likely]] { push(fl.items[ic.slot].second); break; }
+                            if (ic.slot < fl.n && fl.entries()[ic.slot].first == name) [[likely]] { push(fl.entries()[ic.slot].second); break; }
                             size_t i = fl.index(name);
-                            if (i != fl.size()) { if (!fl.dict) ic.slot = (uint32_t)i; push(fl.at(i).second); break; }
+                            if (i != fl.size()) { if (!fl.dict) ic.slot = (uint32_t)i; push(fl.read(i)); break; }
                         } else if (o.isObj() && o.o->type == OT::Vec && name->s.size() == 1) {
                             auto* w = (ObjVec*)o.o;
                             char c = name->s[0];
@@ -3532,7 +3663,7 @@ void VM::execute(size_t stopDepth, bool single) {
                             break;
                         }
                         if (it->src.isObj() && it->src.o->type == OT::List) {
-                            auto& lv = ((ObjList*)it->src.o)->v;
+                            const auto& lv = ((ObjList*)it->src.o)->v;
                             if (it->i < (int64_t)lv.size()) var = lv[it->i++];
                             else ip = f->cl->fn->code.data() + target;
                             break;
@@ -3860,7 +3991,7 @@ void VM::execute(size_t stopDepth, bool single) {
                             break;
                         }
                         if (it->src.isObj() && it->src.o->type == OT::List) {
-                            auto& lv = ((ObjList*)it->src.o)->v;
+                            const auto& lv = ((ObjList*)it->src.o)->v;
                             if (it->i < (int64_t)lv.size()) push(lv[it->i++]);
                             else ip = f->cl->fn->code.data() + target;
                             break;

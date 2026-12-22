@@ -28,6 +28,10 @@ jobs:
           ./vx_asan
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx_san
           python3 tests/security.py ./vx_san --fuzz 150 --seed $GITHUB_RUN_NUMBER
+      - name: GC (every small collection checked with a full marking)
+        run: |
+          g++ -std=c++20 -O1 -w -DVX_GC_STRESS=331 -DVX_GC_VERIFY src/vx/*.cpp tests/vx_tests.cpp -o vx_gc
+          VX_TEST_JIT=1 VX_JIT_HOT=20 ./vx_gc
       - name: vx CLI examples
         run: |
           g++ -std=c++20 -O2 -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx

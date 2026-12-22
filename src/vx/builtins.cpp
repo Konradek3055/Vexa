@@ -2283,7 +2283,7 @@ void VM::builtins() {
     def("__gc_collect", [](VM& vm, int, Value*, const KwArgs*) {
         // Safe only when no other native function is waiting with values the collector cannot see
         size_t before = vm.nobjects;
-        if (vm.nativeDepth <= 1 && (vm.contexts.empty() || !vm.gcBlocked())) vm.gc(); else { vm.gcPending = true; return Value::num(0); }
+        if (vm.nativeDepth <= 1 && (vm.contexts.empty() || !vm.gcBlocked())) vm.gc(true); else { vm.gcPending = true; return Value::num(0); }
         size_t freed = before - vm.nobjects;
         vm.runWeakCallbacks();
         return Value::num((double)freed);
@@ -2322,6 +2322,7 @@ void VM::builtins() {
         if (argc != 2 || !is(a[0], OT::Inst)) vm.fail("TypeError", "expected an exception and a traceback");
         auto* in = (ObjInst*)a[0].o;
         in->fields.erase(vm.str("__traceback__"));
+        in->fields.touch();
         if (a[1].isNil()) { in->aux = nullptr; return Value::nil(); }
         if (!is(a[1], OT::Inst) || ((ObjInst*)a[1].o)->cls->name->s != "traceback") vm.fail("TypeError", "__traceback__ must be a traceback or None");
         VM::RootScope scope(vm);

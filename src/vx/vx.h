@@ -23,6 +23,8 @@
 #include <memory>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -71,7 +73,7 @@ enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, 
 
 struct Obj {
     OT type;
-    bool marked = false;
+    uint8_t marked = 0;     // reached by the last GC: an old object. New ones are 0. 3: also in VM::others
     uint8_t sub = 0;        // 1 = instance of a VX class derived from a built-in type (class X(dict)): class and attributes in SubInfo;
                             // 2 = instance whose class defines __getattribute__ (no attribute fast paths)
     uint8_t pool = 0;       // size class in the VM's pool (0 = plain new/delete)
@@ -153,7 +155,68 @@ template <class T> struct CountAlloc {
     }
     template <class U> bool operator==(const CountAlloc<U>&) const noexcept { return true; }
 };
-using ValVec = std::vector<Value, CountAlloc<Value>>;     // value arrays (lists, dicts)
+/** Array of values in a list or dict. Every way to change it notes that it was changed: the GC looks again only at old containers that were
+ *  (VM::gc). So code that only reads should take it as const; code that forgets is slower, never wrong. */
+/** An old container is changed for the first time since the last GC (`part` is a member of it): VM::remembered. */
+void rememberOwner(const void* part);
+
+class ValVec : private std::vector<Value, CountAlloc<Value>> {
+    using Base = std::vector<Value, CountAlloc<Value>>;
+    friend struct ObjDict;
+    Base& w() { if (!changed) [[unlikely]] { changed = true; rememberOwner(this); } return *this; }
+public:
+    bool changed = true;
+    using Base::value_type;
+    using Base::iterator;
+    using Base::const_iterator;
+    using Base::reverse_iterator;
+    using Base::difference_type;
+    using Base::size_type;
+    using Base::reference;
+    using Base::const_reference;
+    using Base::size;
+    using Base::empty;
+    using Base::capacity;
+    using Base::reserve;
+    using Base::pop_back;
+    using Base::clear;
+    using Base::cbegin;
+    using Base::cend;
+    ValVec() = default;
+    ValVec(const ValVec& o) : Base(o) {}
+    ValVec(ValVec&& o) noexcept : Base(std::move((Base&)o)) {}
+    explicit ValVec(size_t n) : Base(n) {}
+    ValVec(size_t n, const Value& v) : Base(n, v) {}
+    ValVec(std::initializer_list<Value> l) : Base(l) {}
+    template <class It> requires (!std::is_integral_v<It>) ValVec(It a, It b) : Base(a, b) {}
+    ValVec& operator=(const ValVec& o) { w() = (const Base&)o; return *this; }
+    ValVec& operator=(ValVec&& o) { o.w(); w() = std::move((Base&)o); return *this; }
+    ValVec& operator=(std::initializer_list<Value> l) { w() = l; return *this; }
+    void swap(ValVec& o) { o.w(); w().swap(o); }
+    const Value* data() const { return Base::data(); }
+    Value* data() { return w().data(); }
+    const Value& operator[](size_t i) const { return Base::operator[](i); }
+    Value& operator[](size_t i) { return w()[i]; }
+    const_iterator begin() const { return Base::begin(); }
+    const_iterator end() const { return Base::end(); }
+    iterator begin() { return w().begin(); }
+    iterator end() { return w().end(); }
+    reverse_iterator rbegin() { return w().rbegin(); }
+    reverse_iterator rend() { return w().rend(); }
+    const Value& back() const { return Base::back(); }
+    Value& back() { return w().back(); }
+    const Value& front() const { return Base::front(); }
+    Value& front() { return w().front(); }
+    void push_back(const Value& v) { w().push_back(v); }
+    template <class... A> Value& emplace_back(A&&... x) { return w().emplace_back(std::forward<A>(x)...); }
+    void resize(size_t n) { w().resize(n); }
+    void resize(size_t n, const Value& v) { w().resize(n, v); }
+    template <class... A> void assign(A&&... x) { w().assign(std::forward<A>(x)...); }
+    template <class... A> iterator insert(const_iterator at, A&&... x) { return w().insert(at, std::forward<A>(x)...); }
+    iterator insert(const_iterator at, std::initializer_list<Value> l) { return w().insert(at, l); }
+    iterator erase(const_iterator a) { return w().erase(a); }
+    iterator erase(const_iterator a, const_iterator b) { return w().erase(a, b); }
+};
 
 struct ObjList : Obj {
     ValVec v;
@@ -188,6 +251,13 @@ struct ObjDict : Obj {
     bool rawLive(size_t i) const { return !ks[i].isUnset(); }
     const Value& rawKey(size_t i) const { return ks[i]; }
     Value& rawVal(size_t i) { return vs[i]; }
+    const Value& rawVal(size_t i) const { return vs[i]; }
+    bool changed() const { return ks.changed || vs.changed; }
+    const void* changedAt() const { return &vs.changed; }
+    /** find() for a reader. */
+    const Value* look(const Value& k) const { const size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vs[i]; }
+    void touch() { ks.w(); }
+    void settled() { ks.changed = vs.changed = false; }
     void copyFrom(ObjDict* o) { ver++; ks = o->keys(); vs = o->vals(); index = o->index; tombs = o->tombs; holes = head = 0; }
     void reserve(size_t n) { ks.reserve(n); vs.reserve(n); }
     /** Position of a key (raw), or SIZE_MAX. */
@@ -603,19 +673,25 @@ public:
         bool operator!=(const iterator& o) const { return i != o.i; }
     };
     ObjDict* dict = nullptr;        // fields moved here (obj.__dict__)
-    Entry* items = nullptr;
+    const Entry* entries() const { return items; }
+    Entry* change() { touch(); return items; }
+    void touch() { if (!changed) [[unlikely]] { changed = true; rememberOwner(this); } }
     uint32_t n = 0, cap = 0;
     bool inl = false;               // items is inside the instance
+    bool changed = true;            // since the last GC (see ValVec)
+    const void* itemsAt() const { return &items; }
     FieldMap() = default;
     FieldMap(const FieldMap&) = delete;
     FieldMap& operator=(const FieldMap&) = delete;
     ~FieldMap() { if (items && !inl) std::free((void*)items); std::free(table); }
     void useInline(void* mem, uint32_t c) { items = (Entry*)mem; cap = c; inl = true; }
-    Ref at(size_t i) { if (dict) [[unlikely]] return {(ObjStr*)dict->keys()[i].o, dict->vals()[i]}; return {items[i].first, items[i].second}; }
+    Ref at(size_t i) { touch(); if (dict) [[unlikely]] return {(ObjStr*)dict->keys()[i].o, dict->vals()[i]}; return {items[i].first, items[i].second}; }
     size_t size() const { return dict ? dict->size() : n; }
     bool empty() const { return size() == 0; }
     iterator begin() { return {this, 0}; }
     iterator end() { return {this, size()}; }
+    /** The value at a position, only to read it. */
+    const Value& read(size_t i) const { if (dict) [[unlikely]] return ((const ObjDict*)dict)->rawVal(i); return items[i].second; }
     size_t index(ObjStr* k) {
         if (dict) [[unlikely]] { (void)dict->keys(); size_t i = dict->slot(Value::obj((Obj*)k)); return i == SIZE_MAX ? dict->size() : i; }
         if (!table) { for (uint32_t i = 0; i < n; i++) if (items[i].first == k) return i; return n; }
@@ -629,7 +705,7 @@ public:
     iterator find(ObjStr* k) { return {this, index(k)}; }
     size_t count(ObjStr* k) { return index(k) != size() ? 1 : 0; }
     /** The attributes are from now on those of `d` (obj.__dict__ = d). The JIT looks at `dict`, so names need no mark here. */
-    void adopt(ObjDict* d) { n = 0; std::free(table); table = nullptr; tcap = 0; dict = d; }
+    void adopt(ObjDict* d) { touch(); n = 0; std::free(table); table = nullptr; tcap = 0; dict = d; }
     void reserve(size_t c) { if (c > cap && !dict) grow((uint32_t)c); }
     bool erase(ObjStr* k) {
         if (dict) return dict->erase(Value::obj((Obj*)k));
@@ -641,6 +717,7 @@ public:
         return true;
     }
     Value& operator[](ObjStr* k) {
+        touch();
         size_t i = index(k);
         if (i == size()) k->field = true;
         if (dict) [[unlikely]] { if (i == dict->size()) { dict->set(Value::obj((Obj*)k), Value()); i = dict->slot(Value::obj((Obj*)k)); } return dict->vals()[i]; }
@@ -653,12 +730,14 @@ public:
         return items[n - 1].second;
     }
     void moveTo(ObjDict* d) {
+        touch();
         for (uint32_t i = 0; i < n; i++) d->set(Value::obj((Obj*)items[i].first), items[i].second);
         n = 0;
         std::free(table); table = nullptr; tcap = 0;
         dict = d;
     }
 private:
+    Entry* items = nullptr;
     static constexpr size_t SMALL = 8;
     uint32_t* table = nullptr;       // 0 = empty, otherwise index + 1
     uint32_t tcap = 0;
@@ -1000,7 +1079,12 @@ struct VM {
     MemCount mem;
     std::vector<Obj*> reprPath;             // containers whose text is being made
     size_t strBytes = 0, nextGcBytes = 32u << 20;   // text bytes since the last GC / threshold
-    void gc();
+    /** Without `full` only what is new since the last time is looked at, unless it is time for everything. */
+    void gc(bool full = false, bool nested = false);
+    void markRoots();
+    void children(Obj* o);                  // marks what an object refers to
+    void spread();                          // … and what those refer to, until nothing is left on markStack
+    size_t oldAfterFull = 0;                // objects that lived after the last full GC
     size_t objectCount() const { return nobjects; }
 
     // ---- helpers (used by the built-ins and the engine)
@@ -1155,23 +1239,40 @@ struct VM {
     size_t icount = 0;
     void internInsert(ObjStr* s);
     // Memory pool for small objects (size classes in 16-byte steps up to 256 bytes)
-    static constexpr size_t POOL_GRAN = 16, POOL_MAX = 256;
+    static constexpr size_t POOL_GRAN = 16, POOL_MAX = 256, CHUNK = 64 * 1024;
     struct FreeNode { void* zero; FreeNode* next; };          // zero: where a live object has the pointer to its virtual functions
-    std::vector<uint8_t> chunkClass;                          // size class of each chunk
+    /** A chunk of blocks of one size; it begins with this. Its address is a multiple of its size, so every object finds its chunk. */
+    struct alignas(64) Chunk {
+        VM* vm;
+        FreeNode* free;         // free blocks, when it is not the chunk in use
+        uint32_t nfree;
+        uint8_t cls;            // size class
+        bool used;              // something was allocated here since the last GC
+        bool waits;             // in `avail`
+        char* first() { return (char*)(this + 1); }
+        size_t step() const { return cls * POOL_GRAN; }
+        size_t count() const { return (CHUNK - sizeof(Chunk)) / step(); }
+    };
+    static Chunk* chunkOf(const void* p) { return (Chunk*)((uintptr_t)p & ~(uintptr_t)(CHUNK - 1)); }
+    std::vector<Chunk*> avail[POOL_MAX / POOL_GRAN + 1];      // chunks with free blocks
+    std::vector<Obj*> remembered;                             // old containers that were changed since the last GC
+    std::vector<Obj*> others;                                 // old objects of the kinds that are always looked at
     std::map<uintptr_t, size_t> bigObjs;                      // objects outside the pool: address, size
     FreeNode* freeLists[POOL_MAX / POOL_GRAN + 1] = {};
-    std::vector<void*> poolChunks;
+    std::vector<Chunk*> poolChunks;
+    void sweepChunk(Chunk* c, size_t& freed, size_t& bytes, bool full);
+    void survivor(Obj* o);
+    void internRemove(ObjStr* s);
     size_t poolBytes = 0;
     void* poolAlloc(size_t n, uint8_t& cls);
     void freeObj(Obj* o);
     void poolFree(void* p, uint8_t cls, size_t big = 0);
-    static constexpr size_t CHUNK = 256 * 1024;
     std::vector<Obj*> markStack;
     /** Calls f(object) for every object that exists; f must not make or free any. */
     template <class F> void eachObj(F f) {
         for (size_t i = 0; i < poolChunks.size(); i++) {
-            const size_t sz = chunkClass[i] * POOL_GRAN;
-            for (char *p = (char*)poolChunks[i], *e = p + CHUNK - sz; p <= e; p += sz) if (((FreeNode*)(void*)p)->zero) f((Obj*)(void*)p);
+            const size_t sz = poolChunks[i]->step();
+            for (char *p = poolChunks[i]->first(), *e = p + sz * poolChunks[i]->count(); p < e; p += sz) if (((FreeNode*)(void*)p)->zero) f((Obj*)(void*)p);
         }
         for (auto& [a, n] : bigObjs) f((Obj*)a);
     }
@@ -1183,9 +1284,12 @@ struct VM {
     // that belong to C++ code must be Rooted<…>.
     static bool saveRegs(uintptr_t* out);                     // false: not possible on this processor
     void gcNested();
+    void markNested();
+    const uintptr_t* nestedRegs = nullptr;
+    size_t oldNow = 0;                      // objects after the last GC
     void scanStack(const uintptr_t* from, const char* to);
     void markWord(uintptr_t w);
-    std::vector<std::pair<uintptr_t, uint8_t>> chunkMap;      // sorted chunks, made for scanStack
+    std::vector<uintptr_t> chunkMap;                          // sorted chunks, made for scanStack
     LocalRoots* localRoots = nullptr;
     bool gcPending = false;
     std::exception_ptr jitError;                    // an exception on its way through machine code

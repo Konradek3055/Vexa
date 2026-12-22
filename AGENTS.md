@@ -34,6 +34,7 @@ Read this first, then open only the files you need. Project language: **English*
 | `types.cpp` | Classes, inheritance from built-in types, slices, dict views |
 | `builtins.cpp` | `print`, `len`, … and the methods of `str`, `list`, `dict`, … |
 | `text.cpp`, `codecs.cpp`, `regex.cpp`, `bigint.cpp`, `hashing.cpp`, `structs.cpp` | Unicode text, encodings, `re` engine, big integers, hashes, binary records |
+| `VM::gc` in `vm.cpp`, `ValVec` and `FieldMap` in `vx.h` | Generational mark and sweep. Containers note their own changes: read lists and dicts as `const` (`std::as_const`, `look()`, `read()`), and never write through a pointer kept from before a GC |
 | `gc_regs.cpp`, `VM::gcNested` in `vm.cpp` | GC while C++ code runs: its stack is searched for pointers. **Containers of values in C++ code must be `Rooted<…>`** |
 | `unicode.cpp`, `unidata.cpp`, `uninames.cpp`, `codepages.cpp` | Unicode; the last three are GENERATED (`tools/gen_unicode.py`, `gen_names.py`, `gen_codepages.py`) |
 | `imports.cpp`, `modules_vx.cpp`, `stdlib.cpp` | `import`, tracebacks · library modules · JSON and host set-up |
@@ -49,7 +50,7 @@ Read this first, then open only the files you need. Project language: **English*
 2. After changing `src/vx/lib/`: `python3 tools/embed_lib.py`, and commit the generated file.
 3. A module that needs more than the sandbox starts with `# profile: standard` or `# profile: trusted`.
 4. New behaviour gets a test; behaviour that Python also has goes to `tests/compat/`.
-5. After changing the VM or the GC, also build with `-fsanitize=address,undefined -DVX_GC_STRESS=331` and run `tests/compat.py`.
+5. After changing the VM or the GC, also build with `-fsanitize=address,undefined -DVX_GC_STRESS=331 -DVX_GC_VERIFY` and run `tests/compat.py`.
 6. C++20 for GCC, Clang (NDK) and MSVC; string literals under 16 KB; no new dependencies.
 7. Work on the branch `beta`; `main` belongs to the owner.
 
