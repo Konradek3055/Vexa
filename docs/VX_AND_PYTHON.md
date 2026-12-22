@@ -63,7 +63,7 @@ Tried so far: numpy 2.4 and 2.5, pandas 3.1, on Linux with CPython 3.11, 3.12, 3
 | `sys.settrace`, `sys.setprofile`, `sys.monitoring` | accepted, but nothing is reported; so no `pdb` stepping, `coverage` or `cProfile` |
 | `multiprocessing` | one process only |
 | `marshal`, `dis` | the bytecode of VX is its own; `marshal` stores it in its own format, `dis` does not exist |
-| Not there | `ctypes`, `tkinter`, `curses`, `readline`, `termios`, `xml.dom`, `ftplib`, `imaplib`, `poplib`, `mailbox` |
+| Not there | `ctypes` (on Windows only its names, so that `click` and `colorama` load), `tkinter`, `curses`, `readline`, `termios`, `xml.dom`, `ftplib`, `imaplib`, `poplib`, `mailbox` |
 
 ## The tests of CPython itself
 

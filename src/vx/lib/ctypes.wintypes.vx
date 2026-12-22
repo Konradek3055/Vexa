@@ -1,0 +1,10 @@
+# profile: standard
+from ctypes import c_byte as BYTE, c_ushort as WORD, c_ulong as DWORD, c_wchar as WCHAR, c_uint as UINT, c_int as INT, c_long as LONG, c_long as BOOL, c_short as SHORT, c_ushort as USHORT, c_ulong as ULONG, \
+    c_void_p as HANDLE, c_wchar_p as LPWSTR, c_wchar_p as LPCWSTR, c_char_p as LPSTR, c_char_p as LPCSTR, c_void_p as LPVOID, c_void_p as LPCVOID, c_size_t as WPARAM, c_ssize_t as LPARAM, POINTER, Structure
+HWND = HMODULE = HINSTANCE = HKEY = HANDLE
+LPDWORD = PDWORD = POINTER(DWORD)
+LPHANDLE = PHANDLE = POINTER(HANDLE)
+class _COORD(Structure): _fields_ = [("X", SHORT), ("Y", SHORT)]
+class SMALL_RECT(Structure): _fields_ = [("Left", SHORT), ("Top", SHORT), ("Right", SHORT), ("Bottom", SHORT)]
+class POINT(Structure): _fields_ = [("x", LONG), ("y", LONG)]
+class RECT(Structure): _fields_ = [("left", LONG), ("top", LONG), ("right", LONG), ("bottom", LONG)]

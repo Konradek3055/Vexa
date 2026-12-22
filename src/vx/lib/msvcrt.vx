@@ -1,0 +1,15 @@
+# profile: standard
+"""Names of the module for the Windows console. Reading single keys and locking files are not there yet."""
+import sys as _sys
+if _sys.platform != "win32": raise ModuleNotFoundError("No module named 'msvcrt'", name="msvcrt")
+LK_UNLCK, LK_LOCK, LK_NBLCK, LK_RLCK, LK_NBRLCK = 0, 1, 2, 3, 4
+def get_osfhandle(fd): return fd
+def open_osfhandle(handle, flags): return handle
+def setmode(fd, flags): return 0
+def kbhit(): return False
+def _not_yet(name):
+    def f(*a): raise OSError(f"msvcrt.{name} is not supported in VX")
+    f.__name__ = name
+    return f
+getch, getche, getwch, getwche, ungetch, ungetwch, putch, putwch, locking = [_not_yet(n) for n in "getch getche getwch getwche ungetch ungetwch putch putwch locking".split()]
+def heapmin(): pass
