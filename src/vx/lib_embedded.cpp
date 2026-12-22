@@ -5259,7 +5259,105 @@ def isinf(z): return _m.isinf(_c(z).real) or _m.isinf(_c(z).imag)
 def isnan(z): return _m.isnan(_c(z).real) or _m.isnan(_c(z).imag)
 def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0): return a == b or abs(a - b) <= max(rel_tol * max(abs(a), abs(b)), abs_tol)
 )VX", nullptr};
-const char* const M28[] = {R"VX(# An interactive interpreter inside a program.
+const char* const M28[] = {R"VX(# Command interpreters: a class with do_<command> methods.
+import sys, string
+__all__ = ["Cmd"]
+class Cmd:
+    prompt, identchars, ruler, lastcmd, intro = "(Cmd) ", string.ascii_letters + string.digits + "_", "=", "", None
+    doc_leader, doc_header, misc_header, undoc_header = "", "Documented commands (type help <topic>):", "Miscellaneous help topics:", "Undocumented commands:"
+    nohelp, use_rawinput = "*** No help on %s", 1
+    def __init__(self, completekey="tab", stdin=None, stdout=None):
+        self.stdin, self.stdout, self.cmdqueue, self.completekey = stdin or sys.stdin, stdout or sys.stdout, [], completekey
+    def cmdloop(self, intro=None):
+        self.preloop()
+        if intro is not None: self.intro = intro
+        if self.intro: self.stdout.write(str(self.intro) + "\n")
+        stop = None
+        while not stop:
+            if self.cmdqueue: line = self.cmdqueue.pop(0)
+            elif self.use_rawinput:
+                try: line = input(self.prompt)
+                except EOFError: line = "EOF"
+            else:
+                self.stdout.write(self.prompt)
+                self.stdout.flush()
+                line = self.stdin.readline()
+                line = line.rstrip("\r\n") if line else "EOF"
+            line = self.precmd(line)
+            stop = self.postcmd(self.onecmd(line), line)
+        self.postloop()
+    def precmd(self, line): return line
+    def postcmd(self, stop, line): return stop
+    def preloop(self): pass
+    def postloop(self): pass
+    def parseline(self, line):
+        line = line.strip()
+        if not line: return None, None, line
+        if line[0] == "?": line = "help " + line[1:]
+        elif line[0] == "!":
+            if not hasattr(self, "do_shell"): return None, None, line
+            line = "shell " + line[1:]
+        i = 0
+        while i < len(line) and line[i] in self.identchars: i += 1
+        return line[:i], line[i:].strip(), line
+    def onecmd(self, line):
+        name, arg, line = self.parseline(line)
+        if not line: return self.emptyline()
+        if name is None: return self.default(line)
+        self.lastcmd = "" if line == "EOF" else line
+        if name == "": return self.default(line)
+        f = getattr(self, "do_" + name, None)
+        return f(arg) if f else self.default(line)
+    def emptyline(self):
+        if self.lastcmd: return self.onecmd(self.lastcmd)
+    def default(self, line): self.stdout.write(f"*** Unknown syntax: {line}\n")
+    def completedefault(self, *ignored): return []
+    def completenames(self, text, *ignored): return [a[3:] for a in self.get_names() if a.startswith("do_" + text)]
+    def complete_help(self, *args): return sorted({*self.completenames(*args), *[a[5:] for a in self.get_names() if a.startswith("help_" + args[0])]})
+    def get_names(self): return dir(self.__class__)
+    def do_help(self, arg):
+        """List available commands with "help" or detailed help with "help cmd"."""
+        if arg:
+            f = getattr(self, "help_" + arg, None)
+            if f is None:
+                import inspect
+                doc = getattr(getattr(self, "do_" + arg, None), "__doc__", None)
+                self.stdout.write((inspect.cleandoc(doc) if doc else self.nohelp % (arg,)) + "\n")
+                return
+            f()
+            return
+        names = self.get_names()
+        topics = {n[5:] for n in names if n.startswith("help_")}
+        documented, undocumented = [], []
+        for c in sorted({n[3:] for n in names if n.startswith("do_")}):
+            if c in topics:
+                documented.append(c)
+                topics.discard(c)
+            elif getattr(self, "do_" + c).__doc__: documented.append(c)
+            else: undocumented.append(c)
+        self.stdout.write(self.doc_leader + "\n")
+        self.print_topics(self.doc_header, documented, 15, 80)
+        self.print_topics(self.misc_header, sorted(topics), 15, 80)
+        self.print_topics(self.undoc_header, undocumented, 15, 80)
+    def print_topics(self, header, cmds, cmdlen, maxcol):
+        if cmds:
+            self.stdout.write(header + "\n")
+            if self.ruler: self.stdout.write(self.ruler * len(header) + "\n")
+            self.columnize(cmds, maxcol - 1)
+            self.stdout.write("\n")
+    def columnize(self, list, displaywidth=80):
+        if not list:
+            self.stdout.write("<empty>\n")
+            return
+        wrong = [str(i) for i, x in enumerate(list) if not isinstance(x, str)]
+        if wrong: raise TypeError("list[i] not a string for i in " + ", ".join(wrong))
+        for rows in range(1, len(list) + 1):
+            cols = [list[k:k + rows] for k in range(0, len(list), rows)]
+            widths = [max(map(len, c)) for c in cols]
+            if sum(widths) + 2 * (len(cols) - 1) <= displaywidth or rows == len(list): break
+        for r in range(rows): self.stdout.write("  ".join([c[r].ljust(w) if r < len(c) else " " * w for c, w in zip(cols, widths) if r < len(c)]).rstrip() + "\n")
+)VX", nullptr};
+const char* const M29[] = {R"VX(# An interactive interpreter inside a program.
 import sys, traceback
 from codeop import CommandCompiler, compile_command
 __all__ = ["InteractiveInterpreter", "InteractiveConsole", "interact", "compile_command"]
@@ -5306,7 +5404,7 @@ def interact(banner=None, readfunc=None, local=None, exitmsg=None, local_exit=Fa
     if readfunc is not None: c.raw_input = readfunc
     c.interact(banner, exitmsg)
 )VX", nullptr};
-const char* const M29[] = {R"VX(# Text and byte encodings. The usual ones are native (codecs.cpp); here are the registry, streams, and the rarer encodings.
+const char* const M30[] = {R"VX(# Text and byte encodings. The usual ones are native (codecs.cpp); here are the registry, streams, and the rarer encodings.
 import sys as _sys
 __all__ = ["register", "lookup", "open", "EncodedFile", "BOM", "BOM_BE", "BOM_LE", "BOM32_BE", "BOM32_LE", "BOM64_BE", "BOM64_LE", "BOM_UTF8", "BOM_UTF16", "BOM_UTF16_LE", "BOM_UTF16_BE", "BOM_UTF32", "BOM_UTF32_LE", "BOM_UTF32_BE",
            "CodecInfo", "Codec", "IncrementalEncoder", "IncrementalDecoder", "StreamReader", "StreamWriter", "StreamReaderWriter", "StreamRecoder", "getencoder", "getdecoder", "getincrementalencoder", "getincrementaldecoder", "getreader", "getwriter",
@@ -5829,7 +5927,7 @@ def charmap_encode(s, errors="strict", mapping=None):
         out += bytes([b]) if isinstance(b, int) else b
     return bytes(out), len(s)
 )VX", nullptr};
-const char* const M30[] = {R"VX(# Is the text a whole statement, or the start of one?
+const char* const M31[] = {R"VX(# Is the text a whole statement, or the start of one?
 __all__ = ["compile_command", "Compile", "CommandCompiler"]
 def _open(source):
     """Does the text stop in the middle of something?"""
@@ -5856,10 +5954,10 @@ class CommandCompiler:
     def __init__(self): self.compiler = Compile()
     def __call__(self, source, filename="<input>", symbol="single"): return compile_command(source, filename, symbol)
 )VX", nullptr};
-const char* const M31[] = {R"VX(from _collections_abc import *
+const char* const M32[] = {R"VX(from _collections_abc import *
 from _collections_abc import __all__
 )VX", nullptr};
-const char* const M32[] = {R"VX(from _collections_abc import *
+const char* const M33[] = {R"VX(from _collections_abc import *
 
 _active = set()             # deques whose text is being made
 class deque:
@@ -6224,7 +6322,7 @@ def __getattr__(name):
         return m
     raise AttributeError(f"module 'collections' has no attribute '{name}'")
 )VX", nullptr};
-const char* const M33[] = {R"VX(# Conversions between RGB and other colour systems; every number is between 0 and 1.
+const char* const M34[] = {R"VX(# Conversions between RGB and other colour systems; every number is between 0 and 1.
 __all__ = ["rgb_to_yiq", "yiq_to_rgb", "rgb_to_hls", "hls_to_rgb", "rgb_to_hsv", "hsv_to_rgb"]
 ONE_THIRD, ONE_SIXTH, TWO_THIRD = 1.0 / 3.0, 1.0 / 6.0, 2.0 / 3.0
 def _clip(x): return 0.0 if x < 0.0 else 1.0 if x > 1.0 else x
@@ -6263,7 +6361,7 @@ def hsv_to_rgb(h, s, v):
     p, q, t = v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f))
     return [(v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q)][i % 6]
 )VX", nullptr};
-const char* const M34[] = {R"VX(# profile: standard
+const char* const M35[] = {R"VX(# profile: standard
 import threading, queue as _q, time as _time
 FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED = "FIRST_COMPLETED", "FIRST_EXCEPTION", "ALL_COMPLETED"
 class Error(Exception): pass
@@ -6396,9 +6494,9 @@ def as_completed(fs, timeout=None):
         try: yield q.get(timeout=None if end is None else max(0, end - _time.monotonic()))
         except _q.Empty: raise TimeoutError(f"{len(fs)} futures unfinished") from None
 )VX", nullptr};
-const char* const M35[] = {R"VX(# package
+const char* const M36[] = {R"VX(# package
 )VX", nullptr};
-const char* const M36[] = {R"VX(import re as _re, collections as _c
+const char* const M37[] = {R"VX(import re as _re, collections as _c
 DEFAULTSECT, MAX_INTERPOLATION_DEPTH = "DEFAULT", 10
 class Error(Exception):
     def __init__(self, msg=""):
@@ -6694,7 +6792,7 @@ class SectionProxy(_c.abc.MutableMapping):
         return lambda option, fallback=None, **kw: f(self._name, option, fallback=fallback, **kw)
     def __repr__(self): return f"<Section: {self._name}>"
 )VX", nullptr};
-const char* const M37[] = {R"VX(from functools import wraps
+const char* const M38[] = {R"VX(from functools import wraps
 
 class AbstractContextManager:
     def __enter__(self): return self
@@ -6889,7 +6987,7 @@ class AsyncExitStack(ExitStack):
         if value is not None and value is not original: raise value
         return original is not None and value is None
 )VX", nullptr};
-const char* const M38[] = {R"VX(_current = [{}]
+const char* const M39[] = {R"VX(_current = [{}]
 _missing = object()
 class Token:
     MISSING = _missing
@@ -6942,7 +7040,7 @@ def copy_context():
     c._d = _current[0]
     return c
 )VX", nullptr};
-const char* const M39[] = {R"VX(# Shallow and deep copies.
+const char* const M40[] = {R"VX(# Shallow and deep copies.
 from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _restore, __newobj__
 __all__ = ["Error", "copy", "deepcopy", "replace"]
 class Error(Exception): pass
@@ -7016,7 +7114,7 @@ def replace(obj, /, **changes):
     if f is None: raise TypeError(f"replace() does not support {type(obj).__name__} objects")
     return f(obj, **changes)
 )VX", nullptr};
-const char* const M40[] = {R"VX(# How objects are taken apart and put together again: used by copy and pickle.
+const char* const M41[] = {R"VX(# How objects are taken apart and put together again: used by copy and pickle.
 __all__ = ["pickle", "constructor", "add_extension", "remove_extension", "clear_extension_cache"]
 dispatch_table = {}
 
@@ -7130,7 +7228,7 @@ def _restore(obj, state):
     for d in (state, slots):
         for k, v in (d or {}).items(): object.__setattr__(obj, k, v)
 )VX", nullptr};
-const char* const M41[] = {R"VX(# Reading and writing tables of text separated by commas or other characters.
+const char* const M42[] = {R"VX(# Reading and writing tables of text separated by commas or other characters.
 from io import StringIO as _StringIO
 __version__ = "1.0"
 __all__ = ["QUOTE_MINIMAL", "QUOTE_ALL", "QUOTE_NONNUMERIC", "QUOTE_NONE", "QUOTE_STRINGS", "QUOTE_NOTNULL", "Error", "Dialect", "excel", "excel_tab", "field_size_limit", "reader", "writer", "register_dialect", "get_dialect", "list_dialects", "Sniffer", "unregister_dialect", "DictReader", "DictWriter", "unix_dialect"]
@@ -7418,7 +7516,7 @@ class Sniffer:
                 except (ValueError, TypeError): votes += 1
         return votes > 0
 )VX", nullptr};
-const char* const M42[] = {R"VX(# Classes that mostly hold data. The methods are generated as source and compiled once, so they run as fast as hand-written ones.
+const char* const M43[] = {R"VX(# Classes that mostly hold data. The methods are generated as source and compiled once, so they run as fast as hand-written ones.
 class _Missing:
     def __repr__(self): return "<dataclasses._MISSING_TYPE object>"
 MISSING = _Missing()
@@ -7656,7 +7754,7 @@ def make_dataclass(cls_name, fields, *, bases=(), namespace=None, init=True, rep
     ns["__annotations__"] = ann
     return dataclass(type(cls_name, bases, ns), init=init, repr=repr, eq=eq, order=order, unsafe_hash=unsafe_hash, frozen=frozen, match_args=match_args, kw_only=kw_only, slots=slots, weakref_slot=weakref_slot)
 )VX", nullptr};
-const char* const M43[] = {R"VX(MINYEAR = 1
+const char* const M44[] = {R"VX(MINYEAR = 1
 MAXYEAR = 9999
 
 _DIM = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -8339,7 +8437,72 @@ def _now():
     import time as _t
     return _t.time()
 )VX", nullptr};
-const char* const M44[] = {R"VX(# Decimal arithmetic: exact coefficient (int of any size) and exponent, rounded to the precision of the context.
+const char* const M45[] = {R"VX(# profile: standard
+import sqlite3, os
+from collections.abc import MutableMapping
+class error(OSError): pass
+def _bytes(x): return x.encode() if isinstance(x, str) else x if isinstance(x, bytes) else bytes(x) if isinstance(x, (bytearray, memoryview)) else str(x).encode()
+class _Database(MutableMapping):
+    def __init__(self, path, /, *, flag, mode):
+        path = os.fsdecode(path)
+        if flag not in ("r", "w", "c", "n"): raise ValueError(f"Flag must be one of 'r', 'w', 'c', or 'n', not {flag!r}")
+        if flag == "n" and os.path.exists(path): os.unlink(path)
+        if flag in "rw" and not os.path.exists(path): raise error("unable to open database file")
+        if not os.path.exists(path): os.close(os.open(path, os.O_CREAT | os.O_RDWR, mode))
+        self._ro = flag == "r"
+        try:
+            self._cx = sqlite3.connect(path, isolation_level=None)
+            if not self._ro: self._cx.execute("CREATE TABLE IF NOT EXISTS Dict (key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)")
+        except sqlite3.Error as e: raise error(str(e)) from None
+    def _do(self, sql, *a):
+        if self._cx is None: raise error("DBM object has already been closed")
+        if self._ro and sql[0] != "S": raise error("attempt to write a readonly database")
+        try: return self._cx.execute(sql, a)
+        except sqlite3.Error as e: raise error(str(e)) from None
+    def __len__(self): return self._do("SELECT COUNT(*) FROM Dict").fetchone()[0]
+    def __getitem__(self, key):
+        r = self._do("SELECT value FROM Dict WHERE key = CAST(? AS BLOB)", _bytes(key)).fetchone()
+        if r is None: raise KeyError(key)
+        return r[0]
+    def __setitem__(self, key, value): self._do("REPLACE INTO Dict (key, value) VALUES (CAST(? AS BLOB), CAST(? AS BLOB))", _bytes(key), _bytes(value))
+    def __delitem__(self, key):
+        if self._do("DELETE FROM Dict WHERE key = CAST(? AS BLOB)", _bytes(key)).rowcount != 1: raise KeyError(key)
+    def __iter__(self): return iter([r[0] for r in self._do("SELECT key FROM Dict").fetchall()])
+    def keys(self): return list(iter(self))
+    def clear(self): self._do("DELETE FROM Dict")
+    def close(self):
+        if self._cx: self._cx.close()
+        self._cx = None
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+def open(filename, /, flag="r", mode=0o666): return _Database(filename, flag=flag, mode=mode)
+)VX", nullptr};
+const char* const M46[] = {R"VX(# profile: standard
+# Bytes stored under bytes in a file. The format is the SQLite one of dbm.sqlite3.
+import os
+__all__ = ["open", "whichdb", "error"]
+class _Error(Exception): pass
+_Error.__name__ = _Error.__qualname__ = "error"
+error = (_Error, OSError)
+_defaultmod = None
+def whichdb(filename):
+    f = os.fsencode(filename) if not isinstance(filename, bytes) else filename
+    import builtins
+    try:
+        with builtins.open(f, "rb") as x: head = x.read(16)
+    except OSError:
+        name = os.fsdecode(f)
+        return "dbm.dumb" if os.path.exists(name + ".dat") and os.path.exists(name + ".dir") else None
+    return "dbm.sqlite3" if head == b"SQLite format 3\0" or not head else ""
+def open(file, flag="r", mode=0o666):
+    kind = whichdb(file) if "n" not in flag else None
+    if kind is None and ("c" in flag or "n" in flag): kind = "dbm.sqlite3"
+    if kind is None: raise error[0](f"db file doesn't exist; use 'c' or 'n' flag to create a new db")
+    if kind == "": raise error[0]("db type could not be determined")
+    import importlib
+    return importlib.import_module(kind).open(file, flag, mode)
+)VX", nullptr};
+const char* const M47[] = {R"VX(# Decimal arithmetic: exact coefficient (int of any size) and exponent, rounded to the precision of the context.
 import math as _m, contextvars as _cv
 ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP, ROUND_05UP = "ROUND_CEILING", "ROUND_DOWN", "ROUND_FLOOR", "ROUND_HALF_DOWN", "ROUND_HALF_EVEN", "ROUND_HALF_UP", "ROUND_UP", "ROUND_05UP"
 MAX_PREC = MAX_EMAX = 999999999999999999
@@ -8964,7 +9127,7 @@ BasicContext = Context(9, ROUND_HALF_UP, traps=[DivisionByZero, Overflow, Invali
 ExtendedContext = Context(9, ROUND_HALF_EVEN, traps=[], flags=[])
 NaN = Decimal._new(0, 0, 0, "n")
 )VX", nullptr};
-const char* const M45[] = {R"VX(import re as _re
+const char* const M48[] = {R"VX(import re as _re
 from heapq import nlargest as _nlargest
 from collections import namedtuple as _nt
 Match = _nt("Match", "a b size")
@@ -9182,7 +9345,290 @@ def restore(delta, which):
     for l in delta:
         if l[:2] in ("  ", {1: "- ", 2: "+ "}[int(which)]): yield l[2:]
 )VX", nullptr};
-const char* const M46[] = {R"VX(# Character sets of e-mail.
+const char* const M49[] = {R"VX(# Examples in docstrings that are checked by running them.
+import re, sys, io, traceback, inspect, unittest, difflib, os, builtins
+from collections import namedtuple
+OPTIONFLAGS_BY_NAME = {}
+def register_optionflag(name): return OPTIONFLAGS_BY_NAME.setdefault(name, 1 << len(OPTIONFLAGS_BY_NAME))
+DONT_ACCEPT_TRUE_FOR_1, DONT_ACCEPT_BLANKLINE, NORMALIZE_WHITESPACE, ELLIPSIS, SKIP, IGNORE_EXCEPTION_DETAIL = [register_optionflag(n) for n in ("DONT_ACCEPT_TRUE_FOR_1", "DONT_ACCEPT_BLANKLINE", "NORMALIZE_WHITESPACE", "ELLIPSIS", "SKIP", "IGNORE_EXCEPTION_DETAIL")]
+COMPARISON_FLAGS = DONT_ACCEPT_TRUE_FOR_1 | DONT_ACCEPT_BLANKLINE | NORMALIZE_WHITESPACE | ELLIPSIS | SKIP | IGNORE_EXCEPTION_DETAIL
+REPORT_UDIFF, REPORT_CDIFF, REPORT_NDIFF, REPORT_ONLY_FIRST_FAILURE, FAIL_FAST = [register_optionflag(n) for n in ("REPORT_UDIFF", "REPORT_CDIFF", "REPORT_NDIFF", "REPORT_ONLY_FIRST_FAILURE", "FAIL_FAST")]
+REPORTING_FLAGS = REPORT_UDIFF | REPORT_CDIFF | REPORT_NDIFF | REPORT_ONLY_FIRST_FAILURE | FAIL_FAST
+BLANKLINE_MARKER, ELLIPSIS_MARKER = "<BLANKLINE>", "..."
+class TestResults(namedtuple("TestResults", "failed attempted")):
+    def __new__(cls, failed, attempted, *, skipped=0):
+        r = super().__new__(cls, failed, attempted)
+        r.skipped = skipped
+        return r
+    def __repr__(self): return f"TestResults(failed={self.failed}, attempted={self.attempted}" + (f", skipped={self.skipped}" if self.skipped else "") + ")"
+class Example:
+    def __init__(self, source, want, exc_msg=None, lineno=0, indent=0, options=None):
+        nl = lambda s: s + "\n" if s and not s.endswith("\n") else s
+        self.source, self.want, self.exc_msg, self.lineno, self.indent, self.options = nl(source) or "\n", nl(want), None if exc_msg is None else nl(exc_msg), lineno, indent, options or {}
+    def __eq__(self, o): return self.__dict__ == o.__dict__ if type(self) is type(o) else NotImplemented
+    def __hash__(self): return hash((self.source, self.want, self.lineno, self.indent, self.exc_msg))
+class DocTest:
+    def __init__(self, examples, globs, name, filename, lineno, docstring): self.examples, self.globs, self.name, self.filename, self.lineno, self.docstring = examples, globs.copy(), name, filename, lineno, docstring
+    def __repr__(self): return f"<{type(self).__name__} {self.name} from {self.filename}:{self.lineno} ({len(self.examples) or 'no'} example{'' if len(self.examples) == 1 else 's'})>"
+    def __eq__(self, o): return (self.examples, self.docstring, self.globs, self.name, self.filename, self.lineno) == (o.examples, o.docstring, o.globs, o.name, o.filename, o.lineno) if type(self) is type(o) else NotImplemented
+    def __hash__(self): return hash((self.docstring, self.name, self.filename, self.lineno))
+    def __lt__(self, o): return (self.name, self.filename or "", self.lineno or 0) < (o.name, o.filename or "", o.lineno or 0) if isinstance(o, DocTest) else NotImplemented
+class DocTestParser:
+    _EXC = re.compile(r"\A(?:Traceback \((?:most recent call last|innermost last)\):)\s*$(?:.*?)^(?P<msg>\w+.*)", re.M | re.S)
+    _OPT = re.compile(r"#\s*doctest:\s*([^\n'\"]*)$", re.M)
+    def parse(self, string, name="<string>"):
+        lines = string.expandtabs().split("\n")
+        margin = min([len(l) - len(l.lstrip(" ")) for l in lines if l.strip()], default=0)
+        lines = [l[margin:] for l in lines]
+        out, text, i = [], [], 0
+        while i < len(lines):
+            m = re.match(r"( *)>>>( ?)(.*)", lines[i])
+            if not m:
+                text.append(lines[i])
+                i += 1
+                continue
+            pad, first = m[1], i
+            if not m[2] and m[3]: raise ValueError(f"line {i + 1} of the docstring for {name} lacks blank after >>>: {lines[i]!r}")
+            src, i = [m[3]], i + 1
+            while i < len(lines) and re.match(re.escape(pad) + r"\.\.\.", lines[i]):
+                rest = lines[i][len(pad) + 3:]
+                if rest and rest[0] != " ": raise ValueError(f"line {i + 1} of the docstring for {name} lacks blank after ...: {lines[i]!r}")
+                src.append(rest[1:])
+                i += 1
+            want = []
+            while i < len(lines) and lines[i].strip() and not re.match(r" *>>>", lines[i]):
+                if not lines[i].startswith(pad): raise ValueError(f"line {i + 1} of the docstring for {name} has inconsistent leading whitespace: {lines[i]!r}")
+                want.append(lines[i][len(pad):])
+                i += 1
+            out += ["\n".join(text) + ("\n" if text else "")]
+            text = []
+            source, want = "\n".join(src), "\n".join(want)
+            m = self._EXC.match(want)
+            out.append(Example(source, want, exc_msg=m["msg"] if m else None, lineno=first, indent=margin + len(pad), options=self._options(source, name, first)))
+        out.append("\n".join(text))
+        return out
+    def _options(self, source, name, lineno):
+        out = {}
+        for m in self._OPT.finditer(source):
+            for o in m[1].replace(",", " ").split():
+                if o[0] not in "+-" or o[1:] not in OPTIONFLAGS_BY_NAME: raise ValueError(f"line {lineno + 1} of the doctest for {name} has an invalid option: {o!r}")
+                out[OPTIONFLAGS_BY_NAME[o[1:]]] = o[0] == "+"
+        return out
+    def get_examples(self, string, name="<string>"): return [x for x in self.parse(string, name) if isinstance(x, Example)]
+    def get_doctest(self, string, globs, name, filename, lineno): return DocTest(self.get_examples(string, name), globs, name, filename, lineno, string)
+class DocTestFinder:
+    def __init__(self, verbose=False, parser=None, recurse=True, exclude_empty=True): self._verbose, self._parser, self._recurse, self._exclude_empty = verbose, parser or DocTestParser(), recurse, exclude_empty
+    def find(self, obj, name=None, module=None, globs=None, extraglobs=None):
+        name = name or getattr(obj, "__name__", None)
+        if name is None: raise ValueError(f"DocTestFinder.find: name must be given when obj.__name__ doesn't exist: {type(obj)!r}")
+        if module is False: module = None
+        elif module is None: module = inspect.getmodule(obj)
+        globs = dict(module.__dict__ if module else {}) if globs is None else dict(globs)
+        globs.update(extraglobs or {})
+        globs.setdefault("__name__", "__main__")
+        tests = []
+        self._find(tests, obj, name, module, globs, set())
+        return sorted(tests)
+    def _from_module(self, module, o):
+        if module is None: return True
+        if isinstance(o, property): return True
+        return getattr(inspect.unwrap(o) if callable(o) and not isinstance(o, type) else o, "__module__", None) == module.__name__
+    def _find(self, tests, obj, name, module, globs, seen):
+        if id(obj) in seen: return
+        seen.add(id(obj))
+        t = self._get(obj, name, module, globs)
+        if t is not None: tests.append(t)
+        if not self._recurse: return
+        routine = lambda v: inspect.isroutine(inspect.unwrap(v) if callable(v) else v)
+        if inspect.ismodule(obj):
+            for n, v in list(obj.__dict__.items()):
+                if (routine(v) or inspect.isclass(v)) and self._from_module(module, v): self._find(tests, v, f"{name}.{n}", module, globs, seen)
+            for n, v in getattr(obj, "__test__", {}).items():
+                if not isinstance(n, str): raise ValueError(f"DocTestFinder.find: __test__ keys must be strings: {type(n)!r}")
+                self._find(tests, v, f"{name}.__test__.{n}", module, globs, seen)
+        if inspect.isclass(obj):
+            for n, v in list(obj.__dict__.items()):
+                if isinstance(v, (staticmethod, classmethod)): v = v.__func__
+                if (routine(v) or inspect.isclass(v) or isinstance(v, property)) and self._from_module(module, v): self._find(tests, v, f"{name}.{n}", module, globs, seen)
+    def _get(self, obj, name, module, globs):
+        doc = obj if isinstance(obj, str) else getattr(obj, "__doc__", None) or ""
+        if not isinstance(doc, str): doc = str(doc)
+        if self._exclude_empty and not doc: return None
+        try: line = inspect.getsourcelines(obj)[1] - 1 if not isinstance(obj, str) and not inspect.ismodule(obj) else 0 if inspect.ismodule(obj) else None
+        except Exception: line = None
+        return self._parser.get_doctest(doc, globs, name, getattr(module, "__file__", None) or getattr(module, "__name__", None) if module else None, line)
+class OutputChecker:
+    def check_output(self, want, got, flags):
+        if got == want: return True
+        if not flags & DONT_ACCEPT_TRUE_FOR_1 and (got, want) in (("True\n", "1\n"), ("False\n", "0\n")): return True
+        if not flags & DONT_ACCEPT_BLANKLINE:
+            want = re.sub(rf"(?m)^{re.escape(BLANKLINE_MARKER)}\s*?$", "", want)
+            got = re.sub(r"(?m)^[^\S\n]+$", "", got)
+            if got == want: return True
+        if flags & NORMALIZE_WHITESPACE:
+            got, want = " ".join(got.split()), " ".join(want.split())
+            if got == want: return True
+        return bool(flags & ELLIPSIS) and re.fullmatch(".*".join([re.escape(p) for p in want.split(ELLIPSIS_MARKER)]), got, re.S) is not None
+    def output_difference(self, example, got, flags):
+        want = example.want
+        if not flags & DONT_ACCEPT_BLANKLINE: got = re.sub(r"(?m)^[ ]*(?=\n)", BLANKLINE_MARKER, got)
+        if flags & (REPORT_UDIFF | REPORT_CDIFF | REPORT_NDIFF) and (flags & REPORT_NDIFF or want.count("\n") > 2 and got.count("\n") > 2):
+            a, b = want.splitlines(keepends=True), got.splitlines(keepends=True)
+            if flags & REPORT_UDIFF: d, kind = list(difflib.unified_diff(a, b, n=2))[2:], "unified diff with -expected +actual"
+            elif flags & REPORT_CDIFF: d, kind = list(difflib.context_diff(a, b, n=2))[2:], "context diff with expected followed by actual"
+            else: d, kind = list(difflib.ndiff(a, b)), "ndiff with -expected +actual"
+            return f"Differences ({kind}):\n" + _indent("".join(d))
+        if want and got: return f"Expected:\n{_indent(want)}Got:\n{_indent(got)}"
+        return f"Expected:\n{_indent(want)}Got nothing\n" if want else f"Expected nothing\nGot:\n{_indent(got)}" if got else "Expected nothing\nGot nothing\n"
+def _indent(s): return re.sub(r"(?m)^(?!$)", "    ", s)
+class DocTestFailure(Exception):
+    def __init__(self, test, example, got): self.test, self.example, self.got = test, example, got
+    def __str__(self): return str(self.test)
+class UnexpectedException(Exception):
+    def __init__(self, test, example, exc_info): self.test, self.example, self.exc_info = test, example, exc_info
+    def __str__(self): return str(self.test)
+def _strip(msg):
+    end = msg.find("\n") if msg.find("\n") >= 0 else len(msg)
+    c = msg.find(":", 0, end)
+    if c >= 0: end = c
+    return msg[msg.rfind(".", 0, end) + 1:end]
+class DocTestRunner:
+    DIVIDER = "*" * 70
+    def __init__(self, checker=None, verbose=None, optionflags=0):
+        self._checker, self._verbose, self.optionflags, self.original_optionflags = checker or OutputChecker(), "-v" in sys.argv if verbose is None else verbose, optionflags, optionflags
+        self.tries = self.failures = self.skips = 0
+        self._stats = {}
+    def report_start(self, out, test, example):
+        if self._verbose: out("Trying:\n" + _indent(example.source) + ("Expecting:\n" + _indent(example.want) if example.want else "Expecting nothing\n"))
+    def report_success(self, out, test, example, got):
+        if self._verbose: out("ok\n")
+    def report_failure(self, out, test, example, got): out(self._header(test, example) + self._checker.output_difference(example, got, self.optionflags))
+    def report_unexpected_exception(self, out, test, example, exc_info): out(self._header(test, example) + "Exception raised:\n" + _indent("".join(traceback.format_exception(*exc_info))))
+    def _header(self, test, example):
+        line = test.lineno + example.lineno + 1 if test.lineno is not None else "?"
+)VX", R"VX(        return "\n".join([self.DIVIDER, f'File "{test.filename}", line {line}, in {test.name}' if test.filename else f"Line {example.lineno + 1}, in {test.name}", "Failed example:", _indent(example.source)])
+    def run(self, test, compileflags=None, out=None, clear_globs=True):
+        self.test, save = test, sys.stdout
+        write = out or save.write
+        failed = tried = skipped = 0
+        show = sys.displayhook
+        try:
+            for n, ex in enumerate(test.examples):
+                quiet = self.optionflags & REPORT_ONLY_FIRST_FAILURE and failed
+                flags = self.original_optionflags
+                for f, on in ex.options.items(): flags = flags | f if on else flags & ~f
+                self.optionflags = flags
+                if flags & SKIP: skipped += 1; continue
+                tried += 1
+                if not quiet: self.report_start(write, test, ex)
+                buf, err = io.StringIO(), None
+                sys.stdout, sys.displayhook = buf, sys.__displayhook__
+                try: exec(compile(ex.source, f"<doctest {test.name}[{n}]>", "single"), test.globs)
+                except KeyboardInterrupt: raise
+                except BaseException: err = sys.exc_info()
+                finally: sys.stdout, sys.displayhook = save, show
+                got = buf.getvalue()
+                if got and not got.endswith("\n"): got += "\n"
+                if err is None: ok = self._checker.check_output(ex.want, got, flags)
+                else:
+                    msg = "".join(traceback.format_exception_only(*err[:2]))
+                    got += "".join(traceback.format_exception(*err))
+                    ok = None if ex.exc_msg is None else self._checker.check_output(ex.exc_msg, msg, flags) or bool(flags & IGNORE_EXCEPTION_DETAIL) and self._checker.check_output(_strip(ex.exc_msg), _strip(msg), flags)
+                if ok:
+                    if not quiet: self.report_success(write, test, ex, got)
+                    continue
+                if not quiet: self.report_failure(write, test, ex, got) if ok is False else self.report_unexpected_exception(write, test, ex, err)
+                failed += 1
+                if flags & FAIL_FAST: break
+        finally: self.optionflags = self.original_optionflags
+        a = self._stats.get(test.name, (0, 0, 0))
+        self._stats[test.name] = (a[0] + failed, a[1] + tried, a[2] + skipped)
+        self.failures, self.tries, self.skips = self.failures + failed, self.tries + tried, self.skips + skipped
+        if clear_globs:
+            test.globs.clear()
+            builtins._ = None
+        return TestResults(failed, tried, skipped=skipped)
+    def summarize(self, verbose=None):
+        verbose = self._verbose if verbose is None else verbose
+        plural = lambda n, w: f"{n} {w}" + ("" if n == 1 else "s")
+        none, passed, failed = [n for n, s in self._stats.items() if not s[1]], [(n, s[1]) for n, s in self._stats.items() if s[1] and not s[0]], [(n, s) for n, s in self._stats.items() if s[0]]
+        if verbose:
+            if none: print(f"{plural(len(none), 'item')} had no tests:"); [print("   ", n) for n in sorted(none)]
+            if passed: print(f"{plural(len(passed), 'item')} passed all tests:"); [print(f" {plural(c, 'test'):>9} in {n}") for n, c in sorted(passed)]
+        if failed: print(self.DIVIDER); print(f"{plural(len(failed), 'item')} had failures:"); [print(f" {s[0]:3} of {s[1]:3} in {n}") for n, s in sorted(failed)]
+        if verbose:
+            print(f"{plural(self.tries, 'test')} in {plural(len(self._stats), 'item')}.")
+            print(f"{self.tries - self.failures} passed" + (f" and {self.failures} failed." if self.failures else "."))
+        if self.failures: print(f"***Test Failed*** {plural(self.failures, 'failure')}" + (f" and {plural(self.skips, 'skipped test')}" if self.skips else "") + ".")
+        elif verbose: print("Test passed.")
+        return TestResults(self.failures, self.tries, skipped=self.skips)
+class DebugRunner(DocTestRunner):
+    def run(self, test, compileflags=None, out=None, clear_globs=True):
+        r = DocTestRunner.run(self, test, compileflags, out, False)
+        if clear_globs: test.globs.clear()
+        return r
+    def report_unexpected_exception(self, out, test, example, exc_info): raise UnexpectedException(test, example, exc_info)
+    def report_failure(self, out, test, example, got): raise DocTestFailure(test, example, got)
+master = None
+def _run(tests, runner, report):
+    for t in tests: runner.run(t)
+    return runner.summarize() if report else TestResults(runner.failures, runner.tries, skipped=runner.skips)
+def testmod(m=None, name=None, globs=None, verbose=None, report=True, optionflags=0, extraglobs=None, raise_on_error=False, exclude_empty=False):
+    if m is None: m = sys.modules.get("__main__")
+    if not inspect.ismodule(m): raise TypeError(f"testmod: module required; {m!r}")
+    return _run(DocTestFinder(exclude_empty=exclude_empty).find(m, name or m.__name__, globs=globs, extraglobs=extraglobs), (DebugRunner if raise_on_error else DocTestRunner)(verbose=verbose, optionflags=optionflags), report)
+def testfile(filename, module_relative=True, name=None, package=None, globs=None, verbose=None, report=True, optionflags=0, extraglobs=None, raise_on_error=False, parser=None, encoding=None):
+    if package and not module_relative: raise ValueError("Package may only be specified for module-relative paths.")
+    if module_relative: filename = os.path.join(os.path.dirname(getattr(package or sys.modules.get("__main__"), "__file__", "") or ""), *filename.split("/"))
+    with open(filename, encoding=encoding) as f: text = f.read()
+    return _run([(parser or DocTestParser()).get_doctest(text, {"__name__": "__main__", **(globs or {}), **(extraglobs or {})}, name or os.path.basename(filename), filename, 0)], (DebugRunner if raise_on_error else DocTestRunner)(verbose=verbose, optionflags=optionflags), report)
+def run_docstring_examples(f, globs, verbose=False, name="NoName", compileflags=None, optionflags=0):
+    r = DocTestRunner(verbose=verbose, optionflags=optionflags)
+    for t in DocTestFinder(verbose=verbose, recurse=False).find(f, name, globs=globs): r.run(t)
+class DocTestCase(unittest.TestCase):
+    def __init__(self, test, optionflags=0, setUp=None, tearDown=None, checker=None):
+        super().__init__()
+        self._dt, self._flags, self._up, self._down, self._ck = test, optionflags, setUp, tearDown, checker
+    def setUp(self):
+        self._globs = self._dt.globs.copy()
+        if self._up: self._up(self._dt)
+    def tearDown(self):
+        if self._down: self._down(self._dt)
+        self._dt.globs.clear()
+        self._dt.globs.update(self._globs)
+    def runTest(self):
+        if not self._dt.examples or all([e.options.get(SKIP, False) for e in self._dt.examples]): self.skipTest("all examples were skipped" if self._dt.examples else "no examples")
+        buf = io.StringIO()
+        r = DocTestRunner(checker=self._ck, verbose=False, optionflags=self._flags).run(self._dt, out=buf.write, clear_globs=False)
+        if r.failed: raise self.failureException(f'Failed doctest test for {self._dt.name}\n  File "{self._dt.filename}", line {self._dt.lineno if self._dt.lineno is None else self._dt.lineno + 1}, in {self._dt.name.split(".")[-1]}\n\n{buf.getvalue()}')
+    def id(self): return self._dt.name
+    def shortDescription(self): return "Doctest: " + self._dt.name
+    def __repr__(self): n = self._dt.name.split("."); return f"{n[-1]} ({'.'.join(n[:-1])})"
+    __str__ = __repr__
+def DocTestSuite(module=None, globs=None, extraglobs=None, test_finder=None, **options):
+    if isinstance(module, str): module = __import__(module, None, None, ["*"])
+    module = module or sys.modules["__main__"]
+    s = unittest.TestSuite()
+    for t in (test_finder or DocTestFinder()).find(module, globs=globs, extraglobs=extraglobs):
+        if t.examples: s.addTest(DocTestCase(t, **options))
+    return s
+def DocFileTest(path, module_relative=True, package=None, globs=None, parser=None, encoding=None, **options):
+    if module_relative: path = os.path.join(os.path.dirname(getattr(package or sys.modules.get("__main__"), "__file__", "") or ""), *path.split("/"))
+    with open(path, encoding=encoding) as f: text = f.read()
+    return DocTestCase((parser or DocTestParser()).get_doctest(text, dict(globs or {}), os.path.basename(path), path, 0), **options)
+def DocFileSuite(*paths, **kw): return unittest.TestSuite([DocFileTest(p, **kw) for p in paths])
+def script_from_examples(s):
+    out = []
+    for p in DocTestParser().parse(s):
+        if isinstance(p, Example):
+            out.append(p.source[:-1])
+            if p.want: out += ["# Expected:"] + ["## " + l for l in p.want.split("\n")[:-1]]
+        else: out += [("# " + l) if l.strip() else "#" for l in p.split("\n")[:-1]]
+    while out and out[-1] == "#": out.pop()
+    while out and out[0] == "#": out.pop(0)
+    return "\n".join(out) + "\n"
+)VX", nullptr};
+const char* const M50[] = {R"VX(# Character sets of e-mail.
 QP, BASE64, SHORTEST, RFC2047_CHROME_LEN, DEFAULT_CHARSET, UNKNOWN8BIT = 1, 2, 3, 7, "us-ascii", "unknown-8bit"
 ALIASES = {"latin_1": "iso-8859-1", "latin-1": "iso-8859-1", "ascii": "us-ascii", "utf8": "utf-8"}
 CHARSETS = {"utf-8": (SHORTEST, BASE64, "utf-8"), "us-ascii": (None, None, None), "iso-8859-1": (QP, QP, None)}
@@ -9202,7 +9648,97 @@ class Charset:
     def get_output_charset(self): return self.output_charset
     def get_body_encoding(self): return {QP: "quoted-printable", BASE64: "base64"}.get(self.body_encoding, "7bit")
 )VX", nullptr};
-const char* const M47[] = {R"VX(# Transfer encodings of message bodies.
+const char* const M51[] = {R"VX(# How values become the content of a message part, and back.
+import binascii, quopri, email.message
+class ContentManager:
+    def __init__(self): self.get_handlers, self.set_handlers = {}, {}
+    def add_get_handler(self, key, handler): self.get_handlers[key] = handler
+    def add_set_handler(self, typekey, handler): self.set_handlers[typekey] = handler
+    def get_content(self, msg, *args, **kw):
+        t = msg.get_content_type()
+        for k in (t, msg.get_content_maintype(), ""):
+            if k in self.get_handlers: return self.get_handlers[k](msg, *args, **kw)
+        raise KeyError(t)
+    def set_content(self, msg, obj, *args, **kw):
+        if msg.get_content_maintype() == "multipart": raise TypeError("set_content not valid on multipart")
+        h = self._find(obj)
+        msg.clear_content()
+        h(msg, obj, *args, **kw)
+    def _find(self, obj):
+        first = None
+        for t in type(obj).__mro__:
+            q = t.__qualname__
+            full = f"{t.__module__}.{q}" if t.__module__ else q
+            first = first or full
+            for k in (t, full, q, t.__name__):
+                if k in self.set_handlers: return self.set_handlers[k]
+        if None in self.set_handlers: return self.set_handlers[None]
+        raise KeyError(first)
+raw_data_manager = ContentManager()
+def get_text_content(msg, errors="replace"): return msg.get_payload(decode=True).decode(msg.get_param("charset", "ASCII"), errors=errors)
+def _binary(msg): return msg.get_payload(decode=True)
+for _k in ("audio", "image", "video", "application"): raw_data_manager.add_get_handler(_k, _binary)
+raw_data_manager.add_get_handler("text", get_text_content)
+for _k in ("rfc822", "external-body"): raw_data_manager.add_get_handler("message/" + _k, lambda msg: msg.get_payload(0))
+raw_data_manager.add_get_handler("message/partial", lambda msg: msg.get_payload(0))
+raw_data_manager.add_get_handler("message", lambda msg: bytes(msg.get_payload(0)))
+def _start(msg, main, sub, headers):
+    msg["Content-Type"] = main + "/" + sub
+    if headers:
+        if not hasattr(headers[0], "name"): headers = [h.split(":", 1) for h in headers]
+        else: headers = [(h.name, h) for h in headers]
+        for n, v in headers: msg[n.strip()] = v.strip() if isinstance(v, str) else v
+def _finish(msg, disposition, filename, cid, params):
+    if disposition is None and filename is not None: disposition = "attachment"
+    if disposition is not None: msg["Content-Disposition"] = disposition
+    if filename is not None: msg.set_param("filename", filename if filename.isascii() else ("utf-8", "", filename), header="Content-Disposition", replace=True)
+    if cid is not None: msg["Content-ID"] = cid
+    for k, v in (params or {}).items(): msg.set_param(k, v)
+def _base64(data, width): return "".join([binascii.b2a_base64(data[i:i + width // 4 * 3]).decode("ascii") for i in range(0, len(data), width // 4 * 3)])
+def _text(string, charset, cte, policy):
+    lines = string.encode(charset).splitlines()
+    body = lambda ls: b"\n".join(ls) + b"\n"
+    longest = max([len(l) for l in lines], default=0)
+    if cte is None:
+        if longest <= policy.max_line_length:
+            if body(lines).isascii(): return "7bit", body(lines).decode("ascii")
+            if policy.cte_type == "8bit": return "8bit", body(lines).decode("ascii", "surrogateescape")
+        few = body(lines[:10])
+        qp = quopri.encodestring(few, _width=policy.max_line_length).decode("ascii")
+        cte = "base64" if len(qp) > len(binascii.b2a_base64(few)) else "quoted-printable"
+        if cte == "quoted-printable" and len(lines) <= 10: return cte, qp
+    if cte == "7bit": return cte, body(lines).decode("ascii")
+    if cte == "8bit": return cte, body(lines).decode("ascii", "surrogateescape")
+    if cte == "quoted-printable": return cte, quopri.encodestring(body(lines), _width=policy.max_line_length).decode("ascii")
+    if cte == "base64": return cte, _base64(body(lines), policy.max_line_length)
+    raise ValueError(f"Unknown content transfer encoding {cte}")
+def set_text_content(msg, string, subtype="plain", charset="utf-8", cte=None, disposition=None, filename=None, cid=None, params=None, headers=None):
+    _start(msg, "text", subtype, headers)
+    cte, payload = _text(string, charset, cte, msg.policy)
+    msg.set_payload(payload)
+    from email.charset import ALIASES
+    msg.set_param("charset", ALIASES.get(charset, charset), replace=True)
+    msg["Content-Transfer-Encoding"] = cte
+    _finish(msg, disposition, filename, cid, params)
+def set_message_content(msg, message, subtype="rfc822", cte=None, disposition=None, filename=None, cid=None, params=None, headers=None):
+    if subtype == "partial": raise ValueError("message/partial is not supported for Message objects")
+    if subtype == "rfc822" and cte not in (None, "7bit", "8bit", "binary"): raise ValueError(f"message/rfc822 parts do not support cte={cte}")
+    if subtype == "external-body" and cte not in (None, "7bit"): raise ValueError(f"message/external-body parts do not support cte={cte}")
+    _start(msg, "message", subtype, headers)
+    msg.set_payload([message])
+    msg["Content-Transfer-Encoding"] = "7bit" if cte is None and subtype != "rfc822" else cte or "8bit"
+    _finish(msg, disposition, filename, cid, params)
+def set_bytes_content(msg, data, maintype, subtype, cte="base64", disposition=None, filename=None, cid=None, params=None, headers=None):
+    _start(msg, maintype, subtype, headers)
+    data = bytes(data)
+    msg.set_payload(_base64(data, msg.policy.max_line_length) if cte == "base64" else quopri.encodestring(data).decode("ascii") if cte == "quoted-printable" else data.decode("ascii") if cte == "7bit" else data.decode("ascii", "surrogateescape"))
+    msg["Content-Transfer-Encoding"] = cte
+    _finish(msg, disposition, filename, cid, params)
+raw_data_manager.add_set_handler(str, set_text_content)
+raw_data_manager.add_set_handler(email.message.Message, set_message_content)
+for _k in (bytes, bytearray, memoryview): raw_data_manager.add_set_handler(_k, set_bytes_content)
+)VX", nullptr};
+const char* const M52[] = {R"VX(# Transfer encodings of message bodies.
 import base64, quopri
 def _bytes(msg): p = msg.get_payload(decode=True); return p if isinstance(p, bytes) else (p or "").encode()
 def encode_base64(msg): msg.set_payload(base64.encodebytes(_bytes(msg)).decode("ascii")); msg["Content-Transfer-Encoding"] = "base64"
@@ -9210,7 +9746,7 @@ def encode_quopri(msg): msg.set_payload(quopri.encodestring(_bytes(msg), quoteta
 def encode_7or8bit(msg): msg["Content-Transfer-Encoding"] = "7bit" if _bytes(msg).isascii() else "8bit"
 def encode_noop(msg): pass
 )VX", nullptr};
-const char* const M48[] = {R"VX(# Errors and defects of e-mail messages.
+const char* const M53[] = {R"VX(# Errors and defects of e-mail messages.
 class MessageError(Exception): pass
 class MessageParseError(MessageError): pass
 class HeaderParseError(MessageParseError): pass
@@ -9246,12 +9782,12 @@ class ObsoleteHeaderDefect(HeaderDefect): pass
 class NonASCIILocalPartDefect(HeaderDefect): pass
 class InvalidDateDefect(HeaderDefect): pass
 )VX", nullptr};
-const char* const M49[] = {R"VX(# Messages given in pieces.
+const char* const M54[] = {R"VX(# Messages given in pieces.
 from email.parser import FeedParser
 class BytesFeedParser(FeedParser):
     def feed(self, data): FeedParser.feed(self, data.decode("ascii", "surrogateescape"))
 )VX", nullptr};
-const char* const M50[] = {R"VX(# Messages written to files.
+const char* const M55[] = {R"VX(# Messages written to files.
 class Generator:
     def __init__(self, outfp, mangle_from_=None, maxheaderlen=None, *, policy=None): self._fp, self.policy = outfp, policy
     def write(self, s): self._fp.write(s)
@@ -9261,7 +9797,7 @@ class BytesGenerator(Generator):
     def flatten(self, msg, unixfrom=False, linesep=None): b = msg.as_bytes(); self._fp.write(b if linesep in (None, "\n") else b.replace(b"\n", linesep.encode()))
 DecodedGenerator = Generator
 )VX", nullptr};
-const char* const M51[] = {R"VX(# Header values with other character sets: =?utf-8?b?...?=
+const char* const M56[] = {R"VX(# Header values with other character sets: =?utf-8?b?...?=
 import re
 from email.errors import HeaderParseError
 _word = re.compile(r"=\?([^?]*?)\?([qQbB])\?(.*?)\?=")
@@ -9329,14 +9865,15 @@ class Header:
             text = text[at:].lstrip(" ")
         return (linesep + self._ws).join(lines + [text])
 )VX", nullptr};
-const char* const M52[] = {R"VX(# Messages with headers: e-mail, HTTP, package metadata.
+const char* const M57[] = {R"VX(# Messages with headers: e-mail, HTTP, package metadata.
+import re
 class Message:
     _policy = None                    # None: the plain old rules, without asking a policy object
     @property
     def policy(self):
         if self._policy is not None: return self._policy
         from email.policy import compat32, default
-        return default if isinstance(self, EmailMessage) else compat32
+        return default if isinstance(self, MIMEPart) else compat32
     @policy.setter
     def policy(self, p): self._policy = p
     def __init__(self, policy=None):
@@ -9376,7 +9913,11 @@ class Message:
     def get_payload(self, i=None, decode=False):
         p = self._payload
         if isinstance(p, list) and i is not None: return p[i]
-        if not decode or p is None: return p
+        if not decode or p is None:
+            if isinstance(p, str) and re.search("[\udc80-\udcff]", p):
+                try: return p.encode("ascii", "surrogateescape").decode(self.get_param("charset", "ascii"), "replace")
+                except (LookupError, UnicodeEncodeError): pass
+            return p
         enc = (self.get("content-transfer-encoding") or "").lower()
         if enc == "base64":
             import base64
@@ -9384,8 +9925,10 @@ class Message:
         if enc == "quoted-printable":
             import quopri
             return quopri.decodestring(p.encode())
-        return p.encode("utf-8", "surrogateescape") if isinstance(p, str) else p
-    def set_payload(self, p, charset=None): self._payload = p
+        return p.encode("ascii", "surrogateescape") if isinstance(p, str) and re.search("[\udc80-\udcff]", p) else p.encode("utf-8", "surrogateescape") if isinstance(p, str) else p
+    def set_payload(self, p, charset=None):
+        self._payload = p.decode("ascii", "surrogateescape") if isinstance(p, bytes) else p
+        if charset is not None: self.set_charset(charset)
     def is_multipart(self): return isinstance(self._payload, list)
     def attach(self, part): self._payload = (self._payload or []) + [part]
     def walk(self):
@@ -9413,56 +9956,167 @@ class Message:
     def get_filename(self, failobj=None): return self.get_param("filename", None, "content-disposition") or self.get_param("name", failobj)
     def get_boundary(self, failobj=None): return self.get_param("boundary", failobj)
     def get_content_disposition(self): return (self._params("content-disposition")[0] or "").lower() or None
-    def as_string(self, unixfrom=False, maxheaderlen=0, policy=None):
+    def as_string(self, unixfrom=False, maxheaderlen=0, policy=None, *, _bytes=False):
         p = policy or self._policy
+        if isinstance(self._payload, str) and not _bytes and re.search("[\udc80-\udcff]", self._payload):       # bytes that are no text: written in base64
+            import base64
+            self = self._recoded(base64.encodebytes(self._payload.encode("ascii", "surrogateescape")).decode())
         head = "".join([f"{k}: {v}\n" if p is None else p.fold(k, v) for k, v in self._h])
         if not self.is_multipart(): return head + "\n" + (self._payload or "")
         b = self.get_boundary()
         if not b:
             b = "===============" + str(id(self)) + "=="
-            if "content-type" in self: self.replace_header("content-type", self["content-type"] + f'; boundary="{b}"')
+            if "content-type" in self: self.replace_header("content-type", str(self["content-type"]) + f'; boundary="{b}"')
             else: self["Content-Type"] = f'multipart/mixed; boundary="{b}"'
-            return self.as_string()
-        return head + "\n" + "".join([f"--{b}\n{p.as_string()}\n" for p in self._payload]) + f"--{b}--\n"
+            return self.as_string(_bytes=_bytes)
+        return head + "\n" + "".join([f"--{b}\n{p.as_string(_bytes=_bytes)}\n" for p in self._payload]) + f"--{b}--\n"
     def __str__(self): return self.as_string()
-    def as_bytes(self, unixfrom=False, policy=None): return self.as_string(unixfrom, policy=policy).encode("utf-8", "surrogateescape")
+    def as_bytes(self, unixfrom=False, policy=None): return self.as_string(unixfrom, policy=policy, _bytes=True).encode("utf-8", "surrogateescape")
     def __bytes__(self): return self.as_bytes()
-class EmailMessage(Message):
-    def set_content(self, text, subtype="plain", charset="utf-8", **kw):
-        if isinstance(text, bytes):
-            import base64
-            del self["Content-Type"]
-            self["Content-Type"], self["Content-Transfer-Encoding"] = f"{subtype}/{charset}" if "/" not in subtype else subtype, "base64"
-            self._payload = base64.encodebytes(text).decode()
-        else:
-            self["Content-Type"] = f'text/{subtype}; charset="{charset}"'
-            self._payload = text if text.endswith("\n") else text + "\n"
-    def get_content(self):
-        p = self.get_payload(decode=True)
-        return p.decode(self.get_content_charset("utf-8"), "replace") if self.get_content_maintype() == "text" else p
+    def _recoded(self, payload):
+        import copy
+        m = copy.copy(self)
+        m._h, m._payload = [(k, "base64" if k.lower() == "content-transfer-encoding" else v) for k, v in self._h], payload
+        return m
+    def get_unixfrom(self): return getattr(self, "_unixfrom", None)
+    def set_unixfrom(self, unixfrom): self._unixfrom = unixfrom
+    def get_charset(self): return getattr(self, "_charset", None)
+    def set_charset(self, charset):
+        if charset is None:
+            self.del_param("charset")
+            self._charset = None
+            return
+        self._charset = charset
+        if "MIME-Version" not in self: self.add_header("MIME-Version", "1.0")
+        if "Content-Type" not in self: self.add_header("Content-Type", "text/plain", charset=str(charset))
+        else: self.set_param("charset", str(charset))
+        if "Content-Transfer-Encoding" not in self:
+            text = self._payload if isinstance(self._payload, str) else ""
+            if text.isascii(): self.add_header("Content-Transfer-Encoding", "7bit")
+            else:
+                import base64
+                self._payload = base64.encodebytes(text.encode(str(charset), "surrogateescape")).decode()
+                self.add_header("Content-Transfer-Encoding", "base64")
+    def get_default_type(self): return getattr(self, "_default_type", "text/plain")
+    def set_default_type(self, t): self._default_type = t
+    def set_param(self, param, value, header="Content-Type", requote=True, charset=None, language="", replace=False):
+        if charset and not isinstance(value, tuple): value = (charset, language, value)
+        if header not in self and header.lower() == "content-type": first, ps = "text/plain", {}
+        else: first, ps = self._params(header)
+        if isinstance(value, tuple):
+            from urllib.parse import quote
+            param, value, requote = param + "*", f"{value[0]}'{value[1] or ''}'{quote(value[2], safe='', encoding=value[0] or 'ascii')}", False
+        ps[param.lower() if param.lower() in ps else param] = value
+        text = "; ".join([first or ""] + [f'{k}="{v}"' if requote or re.search(r'[ ()<>@,;:\\"/\[\]?=]', str(v)) else f"{k}={v}" for k, v in ps.items()])
+        if self.get(header) != text:
+            if replace and header in self: self.replace_header(header, text)
+            else:
+                del self[header]
+                self[header] = text
+    def del_param(self, param, header="content-type", requote=True):
+        if header not in self: return
+        first, ps = self._params(header)
+        if ps.pop(param.lower(), None) is None: return
+        text = "; ".join([first or ""] + [f'{k}="{v}"' if requote else f"{k}={v}" for k, v in ps.items()])
+        del self[header]
+        self[header] = text
+    def set_type(self, type, header="Content-Type", requote=True):
+        if type.count("/") != 1: raise ValueError
+        if header.lower() == "content-type":
+            del self["mime-version"]
+            self["MIME-Version"] = "1.0"
+        ps = self._params(header)[1] if header in self else {}
+        del self[header]
+        self[header] = "; ".join([type] + [f'{k}="{v}"' if requote else f"{k}={v}" for k, v in ps.items()])
+    def set_boundary(self, boundary):
+        if "content-type" not in self:
+            from email.errors import HeaderParseError
+            raise HeaderParseError("No Content-Type header found")
+        self.set_param("boundary", boundary, replace=True)
+    def get_charsets(self, failobj=None): return [p.get_content_charset(failobj) for p in self.walk()]
+    def clear(self): self._h, self._payload = [], None
+class MIMEPart(Message):
+    """A part whose content is set and read as Python values (text, bytes, messages)."""
+    def _manager(self, m):
+        if m is not None: return m
+        from email.contentmanager import raw_data_manager
+        return getattr(self.policy, "content_manager", None) or raw_data_manager
+    def is_attachment(self): return self.get_content_disposition() == "attachment"
+    def get_content(self, *args, content_manager=None, **kw): return self._manager(content_manager).get_content(self, *args, **kw)
+    def set_content(self, *args, content_manager=None, **kw): self._manager(content_manager).set_content(self, *args, **kw)
+    def clear_content(self): self._h, self._payload = [(n, v) for n, v in self._h if not n.lower().startswith("content-")], None
+    def _find_body(self, part, order):
+        if part.is_attachment(): return
+        main, sub = part.get_content_type().split("/")
+        if main == "text":
+            if sub in order: yield order.index(sub), part
+            return
+        if main != "multipart" or not self.is_multipart(): return
+        if sub != "related":
+            for p in part.iter_parts():
+                for x in self._find_body(p, order): yield x
+            return
+        if "related" in order: yield order.index("related"), part
+        start, body = part.get_param("start"), None
+        if start: body = next((p for p in part.iter_parts() if p["content-id"] == start), None)
+        if body is None: body = (part.get_payload() or [None])[0]
+        if body is not None:
+            for x in self._find_body(body, order): yield x
     def get_body(self, preferencelist=("related", "html", "plain")):
-        for want in preferencelist:
-            for p in self.walk():
-                if p.get_content_type() == "text/" + want and p.get_content_disposition() != "attachment": return p
-    def iter_attachments(self): return (p for p in self.walk() if p.get_content_disposition() == "attachment")
-    def add_attachment(self, data, maintype="application", subtype="octet-stream", filename=None, **kw):
-        if not self.is_multipart():
-            body = EmailMessage()
-            body._payload = self._payload
-            for n in ("Content-Type", "Content-Transfer-Encoding"):
-                if n in self:
-                    body[n] = self[n]
-                    del self[n]
-            self["Content-Type"] = "multipart/mixed"
-            self._payload = [body] if body._payload is not None else []
-        import base64
-        p = EmailMessage()
-        p["Content-Type"], p["Content-Transfer-Encoding"] = f"{maintype}/{subtype}", "base64"
-        p.add_header("Content-Disposition", "attachment", **({"filename": filename} if filename else {}))
-        p._payload = base64.encodebytes(data.encode() if isinstance(data, str) else data).decode()
-        self._payload.append(p)
+        best, body = len(preferencelist), None
+        for n, p in self._find_body(self, preferencelist):
+            if n < best:
+                best, body = n, p
+)VX", R"VX(                if n == 0: break
+        return body
+    def iter_parts(self): return iter(self._payload if self.is_multipart() else ())
+    def iter_attachments(self):
+        main, sub = self.get_content_type().split("/")
+        if main != "multipart" or sub == "alternative": return
+        parts = list(self._payload or []) if self.is_multipart() else []
+        if sub == "related":
+            start = self.get_param("start")
+            keep = next((p for p in parts if start and p["content-id"] == start), None) or (parts[0] if parts else None)
+            for p in parts:
+                if p is not keep: yield p
+            return
+        seen = []
+        for p in parts:
+            t = p.get_content_type()
+            if t in ("text/plain", "text/html", "multipart/related", "multipart/alternative") and not p.is_attachment() and t not in seen: seen.append(t); continue
+            yield p
+    def _make(self, sub, disallowed, boundary):
+        if self.get_content_maintype() == "multipart" and "content-type" in self:
+            had = self.get_content_subtype()
+            if had in disallowed + (sub,): raise ValueError(f"Cannot convert {had} to {sub}")
+        keep, part = [], []
+        for n, v in self._h: (part if n.lower().startswith("content-") else keep).append((n, v))
+        if part:
+            p = type(self)(policy=self._policy)
+            p._h, p._payload = part, self._payload
+            self._payload = [p]
+        else: self._payload = []
+        self._h = keep
+        self["Content-Type"] = "multipart/" + sub
+        if boundary is not None: self.set_param("boundary", boundary)
+    def make_related(self, boundary=None): self._make("related", ("alternative", "mixed"), boundary)
+    def make_alternative(self, boundary=None): self._make("alternative", ("mixed",), boundary)
+    def make_mixed(self, boundary=None): self._make("mixed", (), boundary)
+    def _add(self, sub, args, kw, disposition=None):
+        if self.get_content_maintype() != "multipart" or self.get_content_subtype() != sub: getattr(self, "make_" + sub)()
+        p = type(self)(policy=self._policy)
+        p.set_content(*args, **kw)
+        if disposition and "content-disposition" not in p: p["Content-Disposition"] = disposition
+        self.attach(p)
+    def add_related(self, *args, **kw): self._add("related", args, kw, "inline")
+    def add_alternative(self, *args, **kw): self._add("alternative", args, kw)
+    def add_attachment(self, *args, **kw): self._add("mixed", args, kw, "attachment")
+class EmailMessage(MIMEPart):
+    def set_content(self, *args, **kw):
+        super().set_content(*args, **kw)
+        if "MIME-Version" not in self: self["MIME-Version"] = "1.0"
 )VX", nullptr};
-const char* const M53[] = {R"VX(from email import encoders
+const char* const M58[] = {R"VX(from email import encoders
 from email.mime.nonmultipart import MIMENonMultipart
 class MIMEApplication(MIMENonMultipart):
     def __init__(self, _data, _subtype="octet-stream", _encoder=encoders.encode_base64, *, policy=None, **params):
@@ -9471,7 +10125,7 @@ class MIMEApplication(MIMENonMultipart):
         self.set_payload(_data)
         _encoder(self)
 )VX", nullptr};
-const char* const M54[] = {R"VX(from email import encoders
+const char* const M59[] = {R"VX(from email import encoders
 from email.mime.nonmultipart import MIMENonMultipart
 class MIMEAudio(MIMENonMultipart):
     def __init__(self, _data, _subtype=None, _encoder=encoders.encode_base64, *, policy=None, **params):
@@ -9480,14 +10134,14 @@ class MIMEAudio(MIMENonMultipart):
         self.set_payload(_data)
         _encoder(self)
 )VX", nullptr};
-const char* const M55[] = {R"VX(from email.message import Message
+const char* const M60[] = {R"VX(from email.message import Message
 class MIMEBase(Message):
     def __init__(self, _maintype, _subtype, **params):
         super().__init__()
         self.add_header("Content-Type", f"{_maintype}/{_subtype}", **params)
         self["MIME-Version"] = "1.0"
 )VX", nullptr};
-const char* const M56[] = {R"VX(from email import encoders
+const char* const M61[] = {R"VX(from email import encoders
 from email.mime.nonmultipart import MIMENonMultipart
 class MIMEImage(MIMENonMultipart):
     def __init__(self, _data, _subtype=None, _encoder=encoders.encode_base64, *, policy=None, **params):
@@ -9496,25 +10150,25 @@ class MIMEImage(MIMENonMultipart):
         self.set_payload(_data)
         _encoder(self)
 )VX", nullptr};
-const char* const M57[] = {R"VX(from email.mime.base import MIMEBase
+const char* const M62[] = {R"VX(from email.mime.base import MIMEBase
 class MIMEMultipart(MIMEBase):
     def __init__(self, _subtype="mixed", boundary=None, _subparts=None, **params):
         super().__init__("multipart", _subtype, **({"boundary": boundary} if boundary else {}), **params)
         self._payload = list(_subparts or [])
 )VX", nullptr};
-const char* const M58[] = {R"VX(from email import errors
+const char* const M63[] = {R"VX(from email import errors
 from email.mime.base import MIMEBase
 class MIMENonMultipart(MIMEBase):
     def attach(self, payload): raise errors.MultipartConversionError("Cannot attach additional subparts to non-multipart/*")
 )VX", nullptr};
-const char* const M59[] = {R"VX(from email.mime.base import MIMEBase
+const char* const M64[] = {R"VX(from email.mime.base import MIMEBase
 class MIMEText(MIMEBase):
     def __init__(self, _text, _subtype="plain", _charset=None):
         super().__init__("text", _subtype, charset=_charset or ("us-ascii" if _text.isascii() else "utf-8"))
         self.set_payload(_text)
 )VX", nullptr};
-const char* const M60[] = {R"VX()VX", nullptr};
-const char* const M61[] = {R"VX(import re
+const char* const M65[] = {R"VX()VX", nullptr};
+const char* const M66[] = {R"VX(import re
 from email.message import Message, EmailMessage
 class Parser:
     def __init__(self, _class=None, *, policy=None):
@@ -9558,7 +10212,7 @@ class FeedParser:
     def feed(self, s): self._t.append(s)
     def close(self): return Parser(self._c, policy=self._p).parsestr("".join(self._t))
 )VX", nullptr};
-const char* const M62[] = {R"VX(# How messages are read and written.
+const char* const M67[] = {R"VX(# How messages are read and written.
 from email.charset import DEFAULT_CHARSET
 __all__ = ["Compat32", "compat32", "Policy", "EmailPolicy", "default", "strict", "SMTP", "HTTP"]
 class Policy:
@@ -9602,7 +10256,7 @@ class EmailPolicy(Policy):
 compat32, default = Compat32(), EmailPolicy()
 strict, SMTP, HTTP, SMTPUTF8 = default.clone(raise_on_defect=True), default.clone(linesep="\r\n"), default.clone(linesep="\r\n", max_line_length=None), default.clone(linesep="\r\n", utf8=True)
 )VX", nullptr};
-const char* const M63[] = {R"VX(import re
+const char* const M68[] = {R"VX(import re
 from datetime import datetime, timezone, timedelta
 _D, _M = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 def format_datetime(dt, usegmt=False):
@@ -9641,15 +10295,17 @@ def make_msgid(idstring=None, domain="localhost"):
 def quote(s): return s.replace("\\", "\\\\").replace('"', '\\"')
 def unquote(s): return s[1:-1].replace('\\"', '"').replace("\\\\", "\\") if len(s) > 1 and s[0] == s[-1] == '"' else s
 )VX", nullptr};
-const char* const M64[] = {R"VX(from email.message import Message, EmailMessage
-def message_from_string(s, _class=None, *, policy=None):
+const char* const M69[] = {R"VX(from email.message import Message, EmailMessage
+def message_from_string(s, *args, **kws):
     from email.parser import Parser
-    return Parser(_class).parsestr(s)
-def message_from_bytes(b, _class=None, *, policy=None): return message_from_string(b.decode("utf-8", "surrogateescape"), _class)
-def message_from_file(f, *a, **kw): return message_from_string(f.read(), *a, **kw)
-def message_from_binary_file(f, *a, **kw): return message_from_bytes(f.read(), *a, **kw)
+    return Parser(*args, **kws).parsestr(s)
+def message_from_bytes(s, *args, **kws):
+    from email.parser import BytesParser
+    return BytesParser(*args, **kws).parsebytes(s)
+def message_from_file(fp, *args, **kws): return message_from_string(fp.read(), *args, **kws)
+def message_from_binary_file(fp, *args, **kws): return message_from_bytes(fp.read(), *args, **kws)
 )VX", nullptr};
-const char* const M65[] = {R"VX(# Other names of the encodings.
+const char* const M70[] = {R"VX(# Other names of the encodings.
 aliases = {"646": "ascii", "ansi_x3.4_1968": "ascii", "ascii": "ascii", "us_ascii": "ascii", "us": "ascii", "cp367": "ascii", "iso646_us": "ascii",
     "utf": "utf_8", "utf8": "utf_8", "u8": "utf_8", "utf_8": "utf_8", "utf8_ucs2": "utf_8", "utf8_ucs4": "utf_8", "cp65001": "utf_8", "u16": "utf_16", "utf16": "utf_16", "utf_16be": "utf_16_be", "utf_16le": "utf_16_le", "u32": "utf_32", "utf32": "utf_32", "utf_32be": "utf_32_be", "utf_32le": "utf_32_le", "u7": "utf_7", "utf7": "utf_7",
     "8859": "latin_1", "cp819": "latin_1", "iso8859": "latin_1", "iso8859_1": "latin_1", "iso_8859_1": "latin_1", "l1": "latin_1", "latin": "latin_1", "latin1": "latin_1", "latin_1": "latin_1",
@@ -9658,7 +10314,7 @@ aliases = {"646": "ascii", "ansi_x3.4_1968": "ascii", "ascii": "ascii", "us_asci
     "rot13": "rot_13", "base64": "base64_codec", "base_64": "base64_codec", "hex": "hex_codec", "zlib": "zlib_codec", "zip": "zlib_codec", "quopri": "quopri_codec", "qp": "quopri_codec", "macintosh": "mac_roman", "macroman": "mac_roman"}
 for _n in (437, 737, 775, 850, 852, 855, 857, 858, 860, 861, 862, 863, 864, 865, 866, 869, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258): aliases[str(_n)] = f"cp{_n}"; aliases[f"windows_{_n}" if _n > 999 else f"ibm{_n}"] = f"cp{_n}"
 )VX", nullptr};
-const char* const M66[] = {R"VX(# International domain names (RFC 3490).
+const char* const M71[] = {R"VX(# International domain names (RFC 3490).
 import codecs, unicodedata
 ace_prefix = b"xn--"
 def _punycode(text): return codecs.encode(text, 'punycode')
@@ -9685,7 +10341,7 @@ def decode(data, errors="strict"):
     data = bytes(data)
     return ".".join([ToUnicode(p) if p else "" for p in data.split(b".")]), len(data)
 )VX", nullptr};
-const char* const M67[] = {R"VX(# The codecs by the names of their modules.
+const char* const M72[] = {R"VX(# The codecs by the names of their modules.
 import codecs
 class CodecRegistryError(LookupError, SystemError): pass
 def normalize_encoding(encoding):
@@ -9703,7 +10359,7 @@ def search_function(encoding):
     except LookupError: return None
 from encodings import aliases
 )VX", nullptr};
-const char* const M68[] = {R"VX(# Enumerations. The body of an enum class is collected by EnumDict, EnumType turns the values into members.
+const char* const M73[] = {R"VX(# Enumerations. The body of an enum class is collected by EnumDict, EnumType turns the values into members.
 import types as _t
 __all__ = ["EnumType", "EnumMeta", "EnumDict", "Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum", "auto", "unique", "property", "verify", "member", "nonmember", "FlagBoundary", "STRICT", "CONFORM", "EJECT", "KEEP",
            "global_flag_repr", "global_enum_repr", "global_str", "global_enum", "EnumCheck", "CONTINUOUS", "NAMED_FLAGS", "UNIQUE", "pickle_by_global_name", "pickle_by_enum_name"]
@@ -10243,7 +10899,7 @@ def _simple_enum(etype=Enum, *, boundary=None, use_args=None):
         return etype.__class__(cls.__name__, (etype,), body, boundary=boundary)
     return convert
 )VX", nullptr};
-const char* const M69[] = {R"VX(EPERM, ENOENT, ESRCH, EINTR, EIO, ENXIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN, ENOMEM, EACCES, EFAULT = range(1, 15)
+const char* const M74[] = {R"VX(EPERM, ENOENT, ESRCH, EINTR, EIO, ENXIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN, ENOMEM, EACCES, EFAULT = range(1, 15)
 EBUSY, EEXIST, EXDEV, ENODEV, ENOTDIR, EISDIR, EINVAL, ENFILE, EMFILE, ENOTTY = range(16, 26)
 EFBIG, ENOSPC, ESPIPE, EROFS, EMLINK, EPIPE, EDOM, ERANGE = range(27, 35)
 import sys as _s
@@ -10257,7 +10913,7 @@ else:
     EADDRINUSE, ECONNABORTED, ECONNREFUSED, ECONNRESET, EHOSTUNREACH, EINPROGRESS, EISCONN, ENETUNREACH, ENOTCONN, ENOTEMPTY, ETIMEDOUT, ENAMETOOLONG, ELOOP, ENOSYS = 98, 103, 111, 104, 113, 115, 106, 101, 107, 39, 110, 36, 40, 38
 errorcode = {v: k for k, v in list(globals().items()) if k[:1] == "E" and isinstance(v, int) and k != "EWOULDBLOCK"}
 )VX", nullptr};
-const char* const M70[] = {R"VX(# VX has no crashes of its own code to report: errors are exceptions. The functions exist so that programs can call them.
+const char* const M75[] = {R"VX(# VX has no crashes of its own code to report: errors are exceptions. The functions exist so that programs can call them.
 _on = False
 def enable(file=None, all_threads=True): global _on; _on = True
 def disable(): global _on; r, _on = _on, False; return r
@@ -10270,7 +10926,178 @@ def cancel_dump_traceback_later(): pass
 def register(signum, file=None, all_threads=True, chain=False): pass
 def unregister(signum): return False
 )VX", nullptr};
-const char* const M71[] = {R"VX(import re
+const char* const M76[] = {R"VX(# profile: standard
+# Comparing files and directories.
+import os, stat, itertools
+__all__ = ["clear_cache", "cmp", "dircmp", "cmpfiles", "DEFAULT_IGNORES"]
+_cache = {}
+BUFSIZE = 8192
+DEFAULT_IGNORES = ["RCS", "CVS", "tags", ".git", ".hg", ".bzr", "_darcs", "__pycache__"]
+def clear_cache(): _cache.clear()
+def _sig(st): return stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime
+def cmp(f1, f2, shallow=True):
+    a, b = _sig(os.stat(f1)), _sig(os.stat(f2))
+    if a[0] != stat.S_IFREG or b[0] != stat.S_IFREG: return False
+    if shallow and a == b: return True
+    if a[1] != b[1]: return False
+    key = (f1, f2, a, b)
+    if key not in _cache:
+        if len(_cache) > 100: clear_cache()
+        _cache[key] = _same(f1, f2)
+    return _cache[key]
+def _same(f1, f2):
+    with open(f1, "rb") as x, open(f2, "rb") as y:
+        while True:
+            a, b = x.read(BUFSIZE), y.read(BUFSIZE)
+            if a != b: return False
+            if not a: return True
+def cmpfiles(a, b, common, shallow=True):
+    out = ([], [], [])
+    for x in common:
+        try: k = 0 if cmp(os.path.join(a, x), os.path.join(b, x), shallow) else 1
+        except (OSError, ValueError): k = 2
+        out[k].append(x)
+    return out
+class dircmp:
+    def __init__(self, a, b, ignore=None, hide=None, *, shallow=True):
+        self.left, self.right, self.shallow = a, b, shallow
+        self.hide, self.ignore = [os.curdir, os.pardir] if hide is None else hide, DEFAULT_IGNORES if ignore is None else ignore
+    def _lists(self):
+        skip = [*self.hide, *self.ignore]
+        self.left_list, self.right_list = [sorted([n for n in os.listdir(d) if n not in skip]) for d in (self.left, self.right)]
+    def _names(self):
+        a, b = {os.path.normcase(x): x for x in self.left_list}, {os.path.normcase(x): x for x in self.right_list}
+        self.common, self.left_only, self.right_only = [a[k] for k in a if k in b], [a[k] for k in a if k not in b], [b[k] for k in b if k not in a]
+    def _kinds(self):
+        self.common_dirs, self.common_files, self.common_funny = [], [], []
+        for x in self.common:
+            try: a, b = [stat.S_IFMT(os.stat(os.path.join(d, x)).st_mode) for d in (self.left, self.right)]
+            except (OSError, ValueError): a, b = 0, 1
+            (self.common_funny if a != b else self.common_dirs if a == stat.S_IFDIR else self.common_files if a == stat.S_IFREG else self.common_funny).append(x)
+    def _files(self): self.same_files, self.diff_files, self.funny_files = cmpfiles(self.left, self.right, self.common_files, self.shallow)
+    def _subs(self): self.subdirs = {x: type(self)(os.path.join(self.left, x), os.path.join(self.right, x), self.ignore, self.hide, shallow=self.shallow) for x in self.common_dirs}
+    _made = {"left_list": "_lists", "right_list": "_lists", "common": "_names", "left_only": "_names", "right_only": "_names", "common_dirs": "_kinds", "common_files": "_kinds", "common_funny": "_kinds", "same_files": "_files", "diff_files": "_files", "funny_files": "_files", "subdirs": "_subs"}
+    def __getattr__(self, name):
+        if name not in type(self)._made: raise AttributeError(name)
+        getattr(self, type(self)._made[name])()
+        return self.__dict__[name]
+    def report(self):
+        print("diff", self.left, self.right)
+        for text, names in (("Only in " + str(self.left), self.left_only), ("Only in " + str(self.right), self.right_only), ("Identical files", self.same_files), ("Differing files", self.diff_files), ("Trouble with common files", self.funny_files), ("Common subdirectories", self.common_dirs), ("Common funny cases", self.common_funny)):
+            if names:
+                names.sort()
+                print(text, ":", names)
+    def report_partial_closure(self):
+        self.report()
+        for d in self.subdirs.values():
+            print()
+            d.report()
+    def report_full_closure(self):
+        self.report()
+        for d in self.subdirs.values():
+            print()
+            d.report_full_closure()
+)VX", nullptr};
+const char* const M77[] = {R"VX(# profile: standard
+# Lines of several files, one after another.
+import os, sys
+__all__ = ["input", "close", "nextfile", "filename", "lineno", "filelineno", "fileno", "isfirstline", "isstdin", "FileInput", "hook_compressed", "hook_encoded"]
+_state = None
+def input(files=None, inplace=False, backup="", *, mode="r", openhook=None, encoding=None, errors=None):
+    global _state
+    if _state and _state._file: raise RuntimeError("input() already active")
+    _state = FileInput(files, inplace, backup, mode=mode, openhook=openhook, encoding=encoding, errors=errors)
+    return _state
+def close():
+    global _state
+    s, _state = _state, None
+    if s: s.close()
+def _active():
+    if not _state: raise RuntimeError("no active input()")
+    return _state
+def nextfile(): return _active().nextfile()
+def filename(): return _active().filename()
+def lineno(): return _active().lineno()
+def filelineno(): return _active().filelineno()
+def fileno(): return _active().fileno()
+def isfirstline(): return _active().isfirstline()
+def isstdin(): return _active().isstdin()
+class FileInput:
+    def __init__(self, files=None, inplace=False, backup="", *, mode="r", openhook=None, encoding=None, errors=None):
+        if isinstance(files, (str, os.PathLike)): files = (files,)
+        elif files is None: files = sys.argv[1:] or ("-",)
+        if mode not in ("r", "rb"): raise ValueError("FileInput opening mode must be 'r' or 'rb'")
+        if openhook and not callable(openhook): raise ValueError("FileInput openhook must be callable")
+        if inplace and openhook: raise ValueError("FileInput cannot use an opening hook in inplace mode")
+        self._files, self._inplace, self._backup, self._mode, self._openhook, self._encoding, self._errors = tuple(files), inplace, backup, mode, openhook, encoding, errors
+        self._file = self._filename = self._output = self._backupfile = self._old = None
+        self._start = self._line = 0
+        self._isstdin = False
+    def __del__(self): self.close()
+    def close(self):
+        try: self.nextfile()
+        finally: self._files = ()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def __iter__(self): return self
+    def __next__(self):
+        line = self.readline()
+        if not line: raise StopIteration
+        return line
+    def nextfile(self):
+        if self._old: sys.stdout, self._old = self._old, None
+        out, self._output = self._output, None
+        if out: out.close()
+        f, self._file = self._file, None
+        if f and not self._isstdin: f.close()
+        b, self._backupfile = self._backupfile, None
+        if b and not self._backup:
+            try: os.unlink(b)
+            except OSError: pass
+        self._isstdin = False
+    def readline(self):
+        while True:
+            if self._file is None:
+                if not self._files: return b"" if "b" in self._mode else ""
+                self._open()
+            line = self._file.readline()
+            if line:
+                self._line += 1
+                return line
+            self.nextfile()
+    def _open(self):
+        self._filename, self._files, self._start = self._files[0], self._files[1:], self._line
+        enc = None if "b" in self._mode else self._encoding or "locale"
+        if self._filename == "-":
+            self._filename, self._isstdin = "<stdin>", True
+            self._file = getattr(sys.stdin, "buffer", sys.stdin) if "b" in self._mode else sys.stdin
+        elif self._inplace:
+            self._backupfile = os.fspath(self._filename) + (self._backup or ".bak")
+            try: os.unlink(self._backupfile)
+            except OSError: pass
+            os.rename(self._filename, self._backupfile)
+            self._file = open(self._backupfile, self._mode, encoding=enc, errors=self._errors)
+            self._output = open(self._filename, self._mode.replace("r", "w"), encoding=enc, errors=self._errors)
+            self._old, sys.stdout = sys.stdout, self._output
+        elif self._openhook: self._file = self._openhook(self._filename, self._mode) if self._encoding is None else self._openhook(self._filename, self._mode, encoding=self._encoding, errors=self._errors)
+        else: self._file = open(self._filename, self._mode, encoding=enc, errors=self._errors)
+    def filename(self): return self._filename
+    def lineno(self): return self._line
+    def filelineno(self): return self._line - self._start
+    def fileno(self):
+        try: return self._file.fileno() if self._file else -1
+        except ValueError: return -1
+    def isfirstline(self): return self.filelineno() == 1
+    def isstdin(self): return self._isstdin
+def hook_compressed(filename, mode, *, encoding=None, errors=None):
+    ext = os.path.splitext(filename)[1]
+    if ext not in (".gz", ".bz2"): return open(filename, mode, encoding=encoding, errors=errors)
+    import gzip, bz2, io
+    f = gzip.open(filename, mode) if ext == ".gz" else bz2.BZ2File(filename, mode)
+    return f if "b" in mode else io.TextIOWrapper(f, encoding=encoding or "locale", errors=errors)
+def hook_encoded(encoding, errors=None): return lambda filename, mode: open(filename, mode, encoding=encoding, errors=errors)
+)VX", nullptr};
+const char* const M78[] = {R"VX(import re
 _cache = {}
 def translate(pat):
     out, i = "", 0
@@ -10315,7 +11142,7 @@ def filterfalse(names, pat):
     keep = set(filter(names, pat))
     return [n for n in names if n not in keep]
 )VX", nullptr};
-const char* const M72[] = {R"VX(import math, re
+const char* const M79[] = {R"VX(import math, re
 _FORMAT = re.compile(r"\s*([-+]?)(?=\d|\.\d)(\d*(?:_\d+)*)(?:(?:/(\d+(?:_\d+)*))?|(?:\.(\d*(?:_\d+)*))?(?:[eE]([-+]?\d+))?)\s*\Z")
 def _pair(x):
     """(numerator, denominator) of an exact number, or None."""
@@ -10469,7 +11296,7 @@ class Fraction:
     def __copy__(self): return self
     def __deepcopy__(self, memo): return self
 )VX", nullptr};
-const char* const M73[] = {R"VX(from reprlib import recursive_repr
+const char* const M80[] = {R"VX(from reprlib import recursive_repr
 WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__")
 WRAPPER_UPDATES = ("__dict__",)
 
@@ -10722,7 +11549,7 @@ class singledispatchmethod:
         method.register = self.register
         return update_wrapper(method, self.func) if hasattr(self.func, "__name__") else method
 )VX", nullptr};
-const char* const M74[] = {R"VX(DEBUG_LEAK, DEBUG_STATS = 38, 1
+const char* const M81[] = {R"VX(DEBUG_LEAK, DEBUG_STATS = 38, 1
 callbacks, garbage = [], []
 _on = True
 def collect(generation=2): return __gc_collect()
@@ -10743,7 +11570,7 @@ def get_referrers(*a): return []
 def get_referents(*a): return []
 def is_tracked(x): return not isinstance(x, (int, float, str, bytes))
 )VX", nullptr};
-const char* const M75[] = {R"VX(# Command-line options in the style of the C function getopt().
+const char* const M82[] = {R"VX(# Command-line options in the style of the C function getopt().
 __all__ = ["GetoptError", "error", "getopt", "gnu_getopt"]
 class GetoptError(Exception):
     def __init__(self, msg, opt=""): self.msg, self.opt = msg, opt; Exception.__init__(self, msg, opt)
@@ -10798,7 +11625,7 @@ def gnu_getopt(args, shortopts, longopts=[]):
         else: rest.append(a); args = args[1:]
     return opts, rest
 )VX", nullptr};
-const char* const M76[] = {R"VX(import os, sys
+const char* const M83[] = {R"VX(import os, sys
 __all__ = ["getpass", "getuser", "GetPassWarning"]
 class GetPassWarning(UserWarning): pass
 def getuser():
@@ -10816,7 +11643,7 @@ def getpass(prompt="Password: ", stream=None):
     finally:
         if hidden: subprocess.run(["stty", "echo"]); print()
 )VX", nullptr};
-const char* const M77[] = {R"VX(# profile: standard
+const char* const M84[] = {R"VX(# profile: standard
 # Translated messages (.mo files).
 import os, re, struct, locale
 _default_dir, _domain, _dirs = "/usr/share/locale", "messages", {}
@@ -10977,7 +11804,7 @@ def pgettext(context, message): return dpgettext(_domain, context, message)
 def npgettext(context, msgid1, msgid2, n): return dnpgettext(_domain, context, msgid1, msgid2, n)
 Catalog = translation
 )VX", nullptr};
-const char* const M78[] = {R"VX(# profile: standard
+const char* const M85[] = {R"VX(# profile: standard
 import os, re, fnmatch as _f
 def has_magic(s): return any(c in s for c in "*?[")
 def escape(p): return re.sub(r"([*?[])", r"[\1]", p)
@@ -11031,7 +11858,7 @@ def iglob(pathname, *, root_dir=None, dir_fd=None, recursive=False, include_hidd
         yield r + "/" if dirs else r
 def glob(pathname, **kw): return list(iglob(pathname, **kw))
 )VX", nullptr};
-const char* const M79[] = {R"VX(class CycleError(ValueError): pass
+const char* const M86[] = {R"VX(class CycleError(ValueError): pass
 class TopologicalSorter:
     def __init__(self, graph=None):
         self._pre, self._ready, self._out, self._done, self._started = {}, [], set(), set(), False
@@ -11100,7 +11927,7 @@ class TopologicalSorter:
             for n in r: yield n
             self.done(*r)
 )VX", nullptr};
-const char* const M80[] = {R"VX(# profile: standard
+const char* const M87[] = {R"VX(# profile: standard
 # Groups of the system.
 from collections import namedtuple as _nt
 struct_group = _nt("struct_group", "gr_name gr_passwd gr_gid gr_mem", module="grp")
@@ -11120,7 +11947,7 @@ def getgrnam(name):
         if g.gr_name == name: return g
     raise KeyError(f"getgrnam(): name not found: {name!r}")
 )VX", nullptr};
-const char* const M81[] = {R"VX(import zlib, io, time as _time
+const char* const M88[] = {R"VX(import zlib, io, time as _time
 class BadGzipFile(OSError): pass
 READ, WRITE = "rb", "wb"
 def compress(data, compresslevel=9, *, mtime=None):
@@ -11157,7 +11984,7 @@ def open(filename, mode="rb", compresslevel=9, encoding=None, errors=None, newli
     return io.TextIOWrapper(f, encoding, errors, newline) if "t" in mode else f
 
 )VX", nullptr};
-const char* const M82[] = {R"VX(# Hash objects over the native functions of hashing.cpp.
+const char* const M89[] = {R"VX(# Hash objects over the native functions of hashing.cpp.
 _SIZES = {"md5": (16, 64), "sha1": (20, 64), "sha224": (28, 64), "sha256": (32, 64), "sha384": (48, 128), "sha512": (64, 128),
           "sha3_224": (28, 144), "sha3_256": (32, 136), "sha3_384": (48, 104), "sha3_512": (64, 72), "shake_128": (0, 168), "shake_256": (0, 136), "blake2b": (64, 128), "blake2s": (32, 64)}
 algorithms_guaranteed = set(_SIZES)
@@ -11245,7 +12072,7 @@ def scrypt(password, *, salt, n, r, p, maxmem=0, dklen=64):
     mixed = __hash_more("scrypt", __pbkdf2("sha256", _bytes(password), _bytes(salt), 1, p * 128 * r), n, str(r).encode(), False)
     return __pbkdf2("sha256", _bytes(password), mixed, 1, dklen)
 )VX", nullptr};
-const char* const M83[] = {R"VX(def _up(heap, pos, stop=0):
+const char* const M90[] = {R"VX(def _up(heap, pos, stop=0):
     item = heap[pos]
     while pos > stop:
         parent = (pos - 1) >> 1
@@ -11327,7 +12154,7 @@ def merge(*iterables, key=None, reverse=False):
         else:
             heads.pop(best)
 )VX", nullptr};
-const char* const M84[] = {R"VX(import hashlib as _h
+const char* const M91[] = {R"VX(import hashlib as _h
 trans_5C, trans_36 = bytes([x ^ 0x5C for x in range(256)]), bytes([x ^ 0x36 for x in range(256)])
 class HMAC:
     blocksize = 64
@@ -11364,7 +12191,7 @@ def compare_digest(a, b):
     for x, y in zip(a, b if len(a) == len(b) else a): r |= x ^ y
     return r == 0
 )VX", nullptr};
-const char* const M85[] = {R"VX(# Names of HTML entities: HTML 4 and the common ones of HTML 5.
+const char* const M92[] = {R"VX(# Names of HTML entities: HTML 4 and the common ones of HTML 5.
 name2codepoint = {}
 for _p in """AElig 198, Aacute 193, Acirc 194, Agrave 192, Alpha 913, Aring 197, Atilde 195, Auml 196, Beta 914, Ccedil 199, Chi 935, Dagger 8225, Delta 916, ETH 208,
 Eacute 201, Ecirc 202, Egrave 200, Epsilon 917, Eta 919, Euml 203, Gamma 915, Iacute 205, Icirc 206, Igrave 204, Iota 921, Iuml 207, Kappa 922,
@@ -11393,7 +12220,7 @@ html5 = {k + ";": chr(v) for k, v in name2codepoint.items()}
 for _k in """AElig Aacute Acirc Agrave Aring Atilde Auml Ccedil ETH Eacute Ecirc Egrave Euml Iacute Icirc Igrave Iuml Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml THORN Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml""".split(): html5[_k] = chr(name2codepoint[_k])
 html5.update({"AMP;": '&', "apos;": "'", "ast;": '*', "bsol;": '\\', "check;": '\u2713', "colon;": ':', "comma;": ',', "commat;": '@', "COPY;": '\xa9', "cross;": '\u2717', "dash;": '\u2010', "dollar;": '$', "equals;": '=', "excl;": '!', "female;": '\u2640', "grave;": '`', "GT;": '>', "half;": '\xbd', "Hat;": '^', "hyphen;": '\u2010', "lbrace;": '{', "lbrack;": '[', "lcub;": '{', "lowbar;": '_', "lpar;": '(', "lsqb;": '[', "LT;": '<', "male;": '\u2642', "nbsp;": '\xa0', "NewLine;": '\n', "num;": '#', "percnt;": '%', "period;": '.', "phone;": '\u260e', "plus;": '+', "quest;": '?', "QUOT;": '"', "rbrace;": '}', "rbrack;": ']', "rcub;": '}', "REG;": '\xae', "rpar;": ')', "rsqb;": ']', "semi;": ';', "sol;": '/', "star;": '\u2606', "Tab;": '\t', "TRADE;": '\u2122', "verbar;": '|', "vert;": '|'})
 )VX", nullptr};
-const char* const M86[] = {R"VX(import re, html as _html
+const char* const M93[] = {R"VX(import re, html as _html
 _ATTR = re.compile(r"""\s*([^\s/>=][^\s/>=]*)(?:\s*=\s*('[^']*'|"[^"]*"|[^\s>"']*))?""")
 class HTMLParser:
     CDATA_CONTENT_ELEMENTS = ("script", "style")
@@ -11518,7 +12345,7 @@ class HTMLParser:
     def handle_entityref(self, name): pass
     def unknown_decl(self, data): pass
 )VX", nullptr};
-const char* const M87[] = {R"VX(import html.entities as _e, re as _re
+const char* const M94[] = {R"VX(import html.entities as _e, re as _re
 def escape(s, quote=True):
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return s.replace('"', "&quot;").replace("'", "&#x27;") if quote else s
@@ -11535,7 +12362,7 @@ def _one(m):
     return "&" + t
 def unescape(s): return _re.sub(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)", _one, s) if "&" in s else s
 )VX", nullptr};
-const char* const M88[] = {R"VX(# profile: standard
+const char* const M95[] = {R"VX(# profile: standard
 import io, socket, sys as _sys
 from email.message import Message
 from http import HTTPStatus, _phrase as responses
@@ -11765,7 +12592,7 @@ class HTTPSConnection(HTTPConnection):
         name = self._tunnel[0] if self._tunnel else self.host
         self.sock = (self._context or ssl._create_default_https_context()).wrap_socket(self.sock, server_hostname=name)
 )VX", nullptr};
-const char* const M89[] = {R"VX(# Cookies of HTTP clients (RFC 6265, with the interface of the old RFC 2965 names).
+const char* const M96[] = {R"VX(# Cookies of HTTP clients (RFC 6265, with the interface of the old RFC 2965 names).
 import re, time, copy
 from calendar import timegm
 from urllib.parse import urlparse, quote, unquote
@@ -12006,7 +12833,7 @@ class LWPCookieJar(FileCookieJar):
             c = Cookie(a.get("version"), name, value, a.get("port"), "port_spec" in a, a["domain"], a["domain"].startswith("."), "domain_dot" in a, a["path"], "path_spec" in a, "secure" in a, e, "discard" in a or e is None, a.get("comment"), a.get("commenturl"), rest)
             if (ignore_discard or not c.discard) and (ignore_expires or not c.is_expired()): self.set_cookie(c)
 )VX", nullptr};
-const char* const M90[] = {R"VX(import re
+const char* const M97[] = {R"VX(import re
 class CookieError(Exception): pass
 class Morsel(dict):
     _names = {"expires": "expires", "path": "Path", "comment": "Comment", "domain": "Domain", "max-age": "Max-Age", "secure": "Secure", "httponly": "HttpOnly", "version": "Version", "samesite": "SameSite", "partitioned": "Partitioned"}
@@ -12061,7 +12888,7 @@ class SimpleCookie(BaseCookie):
     def value_decode(self, v): return _unquote(v), v
     def value_encode(self, v): return str(v), _quote(str(v))
 )VX", nullptr};
-const char* const M91[] = {R"VX(# profile: standard
+const char* const M98[] = {R"VX(# profile: standard
 import html, io, os, sys, time, socket, socketserver, email.utils, http.client
 from http import HTTPStatus, _phrase
 from urllib.parse import unquote, quote
@@ -12193,7 +13020,7 @@ def _cli(args):
         try: s.serve_forever()
         except KeyboardInterrupt: print("\nKeyboard interrupt received, exiting.")
 )VX", nullptr};
-const char* const M92[] = {R"VX(# profile: standard
+const char* const M99[] = {R"VX(# profile: standard
 # Short requests: http.get(url) → {"status", "headers", "body"}, and HTTPStatus / HTTPMethod like in Python.
 import enum as _enum
 _CODES = """100 Continue|101 Switching Protocols|102 Processing|103 Early Hints|200 OK|201 Created|202 Accepted|203 Non-Authoritative Information|204 No Content|205 Reset Content|206 Partial Content|207 Multi-Status|208 Already Reported|226 IM Used|300 Multiple Choices|301 Moved Permanently|302 Found|303 See Other|304 Not Modified|305 Use Proxy|307 Temporary Redirect|308 Permanent Redirect|400 Bad Request|401 Unauthorized|402 Payment Required|403 Forbidden|404 Not Found|405 Method Not Allowed|406 Not Acceptable|407 Proxy Authentication Required|408 Request Timeout|409 Conflict|410 Gone|411 Length Required|412 Precondition Failed|413 Content Too Large|414 URI Too Long|415 Unsupported Media Type|416 Range Not Satisfiable|417 Expectation Failed|418 I'm a Teapot|421 Misdirected Request|422 Unprocessable Content|423 Locked|424 Failed Dependency|425 Too Early|426 Upgrade Required|428 Precondition Required|429 Too Many Requests|431 Request Header Fields Too Large|451 Unavailable For Legal Reasons|500 Internal Server Error|501 Not Implemented|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|505 HTTP Version Not Supported|506 Variant Also Negotiates|507 Insufficient Storage|508 Loop Detected|510 Not Extended|511 Network Authentication Required"""
@@ -12215,7 +13042,7 @@ def request(method, url, body="", headers=None, timeout=30):
 def get(url, headers=None): return request("GET", url, "", headers)
 def post(url, body, headers=None): return request("POST", url, body, headers)
 )VX", nullptr};
-const char* const M93[] = {R"VX(from abc import ABCMeta, abstractmethod
+const char* const M100[] = {R"VX(from abc import ABCMeta, abstractmethod
 from importlib.machinery import *
 class Loader(metaclass=ABCMeta):
     def create_module(self, spec): return None
@@ -12243,7 +13070,7 @@ class SourceLoader(ResourceLoader, ExecutionLoader):
     def get_source(self, fullname): return self.get_data(self.get_filename(fullname)).decode("utf-8")
 from importlib.resources.abc import Traversable, ResourceReader, TraversableResources
 )VX", nullptr};
-const char* const M94[] = {R"VX(# Descriptions of modules and how they are found.
+const char* const M101[] = {R"VX(# Descriptions of modules and how they are found.
 import sys
 SOURCE_SUFFIXES, BYTECODE_SUFFIXES, EXTENSION_SUFFIXES = [".vx", ".py"], [], []
 DEBUG_BYTECODE_SUFFIXES = OPTIMIZED_BYTECODE_SUFFIXES = []
@@ -12348,7 +13175,7 @@ class PathFinder:
         return distributions()
 WindowsRegistryFinder = FrozenImporter
 )VX", nullptr};
-const char* const M95[] = {R"VX(# Data about installed packages: name-version.dist-info folders on sys.path.
+const char* const M102[] = {R"VX(# Data about installed packages: name-version.dist-info folders on sys.path.
 import os, re, sys
 from pathlib import Path as _Path
 __all__ = ["Distribution", "DistributionFinder", "PackageMetadata", "PackageNotFoundError", "distribution", "distributions", "entry_points", "files", "metadata", "packages_distributions", "requires", "version"]
@@ -12462,7 +13289,7 @@ def packages_distributions():
         for t in tops: out.setdefault(t, []).append(d.metadata["Name"])
     return out
 )VX", nullptr};
-const char* const M96[] = {R"VX(# Where resources come from.
+const char* const M103[] = {R"VX(# Where resources come from.
 import pathlib
 from importlib.resources.abc import TraversableResources
 class FileReader(TraversableResources):
@@ -12487,7 +13314,7 @@ class MultiplexedPath:
     def is_file(self): return False
     name = property(lambda s: s._paths[0].name)
 )VX", nullptr};
-const char* const M97[] = {R"VX(from abc import ABCMeta, abstractmethod
+const char* const M104[] = {R"VX(from abc import ABCMeta, abstractmethod
 from typing import Protocol, runtime_checkable
 class ResourceReader(metaclass=ABCMeta): pass
 @runtime_checkable
@@ -12505,7 +13332,7 @@ class TraversableResources(ResourceReader):
     @abstractmethod
     def files(self): ...
 )VX", nullptr};
-const char* const M98[] = {R"VX(# Where resources come from.
+const char* const M105[] = {R"VX(# Where resources come from.
 import pathlib
 from importlib.resources.abc import TraversableResources
 class FileReader(TraversableResources):
@@ -12530,7 +13357,7 @@ class MultiplexedPath:
     def is_file(self): return False
     name = property(lambda s: s._paths[0].name)
 )VX", nullptr};
-const char* const M99[] = {R"VX(# Data files inside packages.
+const char* const M106[] = {R"VX(# Data files inside packages.
 from contextlib import contextmanager as _cm
 from pathlib import Path as _Path
 __all__ = ["Package", "Anchor", "as_file", "files", "contents", "is_resource", "open_binary", "open_text", "path", "read_binary", "read_text"]
@@ -12561,7 +13388,7 @@ def path(anchor, *path_names): return as_file(_at(anchor, path_names))
 def is_resource(anchor, *path_names): return _at(anchor, path_names).is_file()
 def contents(anchor, *path_names): return (p.name for p in _at(anchor, path_names).iterdir())
 )VX", nullptr};
-const char* const M100[] = {R"VX(# Helpers for code that loads modules itself.
+const char* const M107[] = {R"VX(# Helpers for code that loads modules itself.
 import sys
 from importlib.machinery import ModuleSpec, SourceFileLoader, PathFinder, BuiltinImporter
 def resolve_name(name, package):
@@ -12657,7 +13484,7 @@ def _spec_of(m):
     if f is None: return ModuleSpec(m.__name__, BuiltinImporter, origin="built-in")
     return spec_from_file_location(m.__name__, f)
 )VX", nullptr};
-const char* const M101[] = {R"VX(# Importing by name.
+const char* const M108[] = {R"VX(# Importing by name.
 import sys
 _import = __import__
 from importlib.machinery import ModuleSpec as _Spec
@@ -12689,7 +13516,7 @@ def reload(module):
     return sys.modules[name]
 from builtins import __import__
 )VX", nullptr};
-const char* const M102[] = {R"VX(import types, enum, functools as _ft, sys, collections as _col
+const char* const M109[] = {R"VX(import types, enum, functools as _ft, sys, collections as _col
 CO_OPTIMIZED, CO_NEWLOCALS, CO_VARARGS, CO_VARKEYWORDS, CO_NESTED, CO_GENERATOR, CO_COROUTINE, CO_ITERABLE_COROUTINE, CO_ASYNC_GENERATOR = 1, 2, 4, 8, 16, 32, 128, 256, 512
 def ismodule(o): return isinstance(o, types.ModuleType)
 def isclass(o): return isinstance(o, type)
@@ -13087,7 +13914,7 @@ def getblock(lines):
         if "unmatched" not in str(e): raise
     return lines[:b.last]
 )VX", nullptr};
-const char* const M103[] = {R"VX(SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
+const char* const M110[] = {R"VX(SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
 class UnsupportedOperation(OSError): pass
 
 class _Memory:
@@ -13343,7 +14170,7 @@ def __getattr__(name):
     raise AttributeError(f"module 'io' has no attribute '{name}'")
 def text_encoding(e, stacklevel=2): return e or "utf-8"
 )VX", nullptr};
-const char* const M104[] = {R"VX(import functools as _f
+const char* const M111[] = {R"VX(import functools as _f
 class AddressValueError(ValueError): pass
 class NetmaskValueError(ValueError): pass
 def _v4(s):
@@ -13544,7 +14371,7 @@ def summarize_address_range(first, last):
         yield (IPv4Network if first.version == 4 else IPv6Network)((a, m - k))
         a += 1 << k
 )VX", nullptr};
-const char* const M105[] = {R"VX(_END = object()
+const char* const M112[] = {R"VX(_END = object()
 
 def count(start=0, step=1):
     n = start
@@ -13807,9 +14634,9 @@ def tee(iterable, n=2):
             yield x
     return tuple([reader(q) for q in queues])
 )VX", nullptr};
-const char* const M106[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
+const char* const M113[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
 )VX", nullptr};
-const char* const M107[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
+const char* const M114[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
 def py_encode_basestring(s):
     import json
     return json.dumps(s, ensure_ascii=False)
@@ -13818,12 +14645,12 @@ def py_encode_basestring_ascii(s):
     return json.dumps(s)
 encode_basestring, encode_basestring_ascii = py_encode_basestring, py_encode_basestring_ascii
 )VX", nullptr};
-const char* const M108[] = {R"VX(kwlist = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]
+const char* const M115[] = {R"VX(kwlist = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]
 softkwlist = ["_", "case", "match", "type"]
 def iskeyword(s): return s in kwlist
 def issoftkeyword(s): return s in softkwlist
 )VX", nullptr};
-const char* const M109[] = {R"VX(# Lines of source files, kept in memory.
+const char* const M116[] = {R"VX(# Lines of source files, kept in memory.
 import os
 __all__ = ["getline", "clearcache", "checkcache", "lazycache"]
 cache = {}
@@ -13853,7 +14680,7 @@ def updatecache(filename, module_globals=None):
     return lines
 def lazycache(filename, module_globals): return False
 )VX", nullptr};
-const char* const M110[] = {R"VX(# Number and money formats; VX always runs in the "C" locale with UTF-8 text.
+const char* const M117[] = {R"VX(# Number and money formats; VX always runs in the "C" locale with UTF-8 text.
 import re
 LC_CTYPE, LC_NUMERIC, LC_TIME, LC_COLLATE, LC_MONETARY, LC_MESSAGES, LC_ALL, CHAR_MAX = 0, 1, 2, 3, 4, 5, 6, 127
 class Error(Exception): pass
@@ -13920,7 +14747,7 @@ def atof(s, func=float): return func(delocalize(s))
 def atoi(s): return int(delocalize(s))
 def nl_langinfo(key): return ""
 )VX", nullptr};
-const char* const M111[] = {R"VX(# profile: standard
+const char* const M118[] = {R"VX(# profile: standard
 import logging, logging.handlers, importlib
 def _name(path):
     if not isinstance(path, str): return path
@@ -14007,7 +14834,7 @@ def fileConfig(fname, defaults=None, disable_existing_loggers=True, encoding=Non
         for h in s.get("handlers", "").split(","):
             if h.strip(): o.addHandler(handlers[h.strip()])
 )VX", nullptr};
-const char* const M112[] = {R"VX(# profile: standard
+const char* const M119[] = {R"VX(# profile: standard
 import logging, os, time, re
 DEFAULT_TCP_LOGGING_PORT, SYSLOG_UDP_PORT = 9020, 514
 class BaseRotatingHandler(logging.FileHandler):
@@ -14130,7 +14957,7 @@ class QueueListener:
         self._thread.join()
         self._thread = None
 )VX", nullptr};
-const char* const M113[] = {R"VX(import sys, time, io, traceback as _tb
+const char* const M120[] = {R"VX(import sys, time, io, traceback as _tb
 CRITICAL = FATAL = 50
 ERROR, WARNING, INFO, DEBUG, NOTSET = 40, 30, 20, 10, 0
 WARN = WARNING
@@ -14499,7 +15326,7 @@ def shutdown(handlers=None):
 import atexit
 atexit.register(shutdown)
 )VX", nullptr};
-const char* const M114[] = {R"VX(# The .xz and .lzma formats.
+const char* const M121[] = {R"VX(# The .xz and .lzma formats.
 import io, _pack
 from bz2 import _bytes, _Decompressor, _PackedFile, _text, _all
 FORMAT_AUTO, FORMAT_XZ, FORMAT_ALONE, FORMAT_RAW = 0, 1, 2, 3
@@ -14565,7 +15392,7 @@ def open(filename, mode="rb", *, format=None, check=-1, preset=None, filters=Non
     elif (encoding, errors, newline) != (None, None, None): raise ValueError("Argument 'encoding' not supported in binary mode")
     return _text(LZMAFile(filename, mode.replace("t", ""), format=format, check=check, preset=preset, filters=filters), mode, encoding, errors, newline)
 )VX", nullptr};
-const char* const M115[] = {R"VX(# Plain values as bytes. The format is VX's own (the one of Python changes with every version, too).
+const char* const M122[] = {R"VX(# Plain values as bytes. The format is VX's own (the one of Python changes with every version, too).
 version = 5
 def _write(w, v, depth):
     if depth > 1000: raise ValueError("object too deeply nested to marshal")
@@ -14618,7 +15445,7 @@ def load(file, /, *, allow_code=True):
     if r.p < len(data) and hasattr(file, "seek"): file.seek(r.p - len(data), 1)
     return v
 )VX", nullptr};
-const char* const M116[] = {R"VX(import re
+const char* const M123[] = {R"VX(import re
 _T = """application/javascript js mjs|application/json json|application/manifest+json webmanifest|application/msword doc|application/octet-stream bin exe dll so o obj a|application/pdf pdf|application/postscript ps ai eps|application/rtf rtf|application/vnd.ms-excel xls|application/vnd.ms-powerpoint ppt|application/vnd.openxmlformats-officedocument.wordprocessingml.document docx|application/vnd.openxmlformats-officedocument.spreadsheetml.sheet xlsx|application/vnd.openxmlformats-officedocument.presentationml.presentation pptx|application/wasm wasm|application/x-tar tar|application/x-sh sh|application/xml xsl rdf wsdl|application/zip zip|application/x-7z-compressed 7z|application/vnd.android.package-archive apk|audio/aac aac|audio/mp4 m4a|audio/mpeg mp3 mp2|audio/ogg ogg oga opus|audio/x-wav wav|audio/flac flac|image/avif avif|image/bmp bmp|image/gif gif|image/jpeg jpg jpeg jpe|image/png png|image/svg+xml svg|image/tiff tiff tif|image/vnd.microsoft.icon ico|image/webp webp|text/css css|text/csv csv|text/html html htm|text/markdown md markdown|text/plain txt bat c h ksh pl srt|text/x-python py|text/x-vx vx|text/xml xml|text/calendar ics|text/tab-separated-values tsv|video/mp4 mp4|video/mpeg mpeg mpg|video/quicktime mov qt|video/webm webm|video/x-msvideo avi|video/x-matroska mkv|font/ttf ttf|font/otf otf|font/woff woff|font/woff2 woff2"""
 types_map = {}
 for _l in _T.split("|"):
@@ -14648,7 +15475,7 @@ def guess_all_extensions(t, strict=True): return [e for e, x in types_map.items(
 def guess_extension(t, strict=True): return next(iter(guess_all_extensions(t)), None)
 def add_type(t, ext, strict=True): types_map[ext] = t
 )VX", nullptr};
-const char* const M117[] = {R"VX(# profile: standard
+const char* const M124[] = {R"VX(# profile: standard
 # Files as memory. VX reads the file when the map is made and writes changes back on flush() and close().
 import os
 ACCESS_DEFAULT, ACCESS_READ, ACCESS_WRITE, ACCESS_COPY = 0, 1, 2, 3
@@ -14731,7 +15558,7 @@ class mmap:
     def madvise(self, *a): pass
     def resize(self, n): raise SystemError("mmap: resizing not available")
 )VX", nullptr};
-const char* const M118[] = {R"VX(# profile: standard
+const char* const M125[] = {R"VX(# profile: standard
 # VX cannot start copies of itself: one process only. The shared objects work between threads.
 import os, threading as _t
 from threading import Lock, RLock, Condition, Semaphore, BoundedSemaphore, Event, Barrier
@@ -14773,7 +15600,7 @@ class _Context:
     def __getattr__(self, n): return globals()[n]
 def get_context(method=None): return _Context()
 )VX", nullptr};
-const char* const M119[] = {R"VX(# profile: standard
+const char* const M126[] = {R"VX(# profile: standard
 # Names and passwords from ~/.netrc.
 import os, shlex
 __all__ = ["netrc", "NetrcParseError"]
@@ -14818,7 +15645,7 @@ class netrc:
     def authenticators(self, host): return self.hosts.get(host) or self.hosts.get("default")
     def __repr__(self): return "".join([f"machine {h}\n\tlogin {l}\n" + (f"\taccount {a}\n" if a else "") + f"\tpassword {p}\n" for h, (l, a, p) in self.hosts.items()] + [f"macdef {m}\n{''.join(b)}\n" for m, b in self.macros.items()])
 )VX", nullptr};
-const char* const M120[] = {R"VX(from abc import ABCMeta
+const char* const M127[] = {R"VX(from abc import ABCMeta
 class _Num(ABCMeta):
     def __subclasscheck__(cls, c): return super().__subclasscheck__(c) or any(b.__name__ in cls._natural for b in c.__mro__)
 class Number(metaclass=_Num): _natural = ("int", "float", "complex", "bool", "Decimal", "Fraction")
@@ -14827,7 +15654,7 @@ class Real(Complex): _natural = ("int", "float", "bool", "Fraction")
 class Rational(Real): _natural = ("int", "bool", "Fraction")
 class Integral(Rational): _natural = ("int", "bool")
 )VX", nullptr};
-const char* const M121[] = {R"VX(def lt(a, b): return a < b
+const char* const M128[] = {R"VX(def lt(a, b): return a < b
 def le(a, b): return a <= b
 def eq(a, b): return a == b
 def ne(a, b): return a != b
@@ -14970,7 +15797,7 @@ __all__ = [n for n in list(globals()) if not n.startswith("_")]
 for _n in __all__:                              # operator.__add__ and so on
     if _n not in ("attrgetter", "itemgetter", "methodcaller", "countOf", "indexOf", "length_hint", "is_", "is_not", "truth"): globals()[f"__{_n.strip('_')}__"] = globals()[_n]
 )VX", nullptr};
-const char* const M122[] = {R"VX(# Command-line options, the older module (argparse is the newer one).
+const char* const M129[] = {R"VX(# Command-line options, the older module (argparse is the newer one).
 import sys, os, textwrap
 from gettext import gettext as _, ngettext
 __all__ = ["Option", "make_option", "SUPPRESS_HELP", "SUPPRESS_USAGE", "Values", "OptionContainer", "OptionGroup", "OptionParser", "HelpFormatter", "IndentedHelpFormatter", "TitledHelpFormatter", "OptParseError", "OptionError", "OptionConflictError", "OptionValueError", "BadOptionError", "check_choice"]
@@ -15310,7 +16137,7 @@ class OptionParser(OptionContainer):
 )VX", R"VX(        return "".join(([self.get_usage() + "\n"] if self.usage else []) + ([self.format_description(f) + "\n"] if self.description else []) + [self.format_option_help(f), self.format_epilog(f)])
     def print_help(self, file=None): (file or sys.stdout).write(self.format_help())
 )VX", nullptr};
-const char* const M123[] = {R"VX(# Paths as text. The functions that look at the disk need the standard profile.
+const char* const M130[] = {R"VX(# Paths as text. The functions that look at the disk need the standard profile.
 import sys
 _nt = __name__ == "ntpath" or __name__ != "posixpath" and sys.platform == "win32"
 sep = "\\" if _nt else "/"
@@ -15463,7 +16290,7 @@ def relpath(p, start=None):
     i = len(commonprefix([a, b]))
     return sep.join([".."] * (len(a) - i) + b[i:]) or "."
 )VX", nullptr};
-const char* const M124[] = {R"VX(# profile: standard
+const char* const M131[] = {R"VX(# profile: standard
 # Operating system: files and folders, environment, the process. `args`, `env`, `cwd`, `platform` and `arch` are VX additions.
 import _os, sys
 import os.path as path
@@ -15702,7 +16529,7 @@ supports_follow_symlinks = {stat}
 supports_dir_fd = set()
 supports_fd = set()
 )VX", nullptr};
-const char* const M125[] = {R"VX(# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
+const char* const M132[] = {R"VX(# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
 import os.path as _p, sys as _sys
 
 class PurePath:
@@ -15945,7 +16772,7 @@ class WindowsPath(Path, PureWindowsPath):
     _nt = True
 UnsupportedOperation = NotImplementedError
 )VX", nullptr};
-const char* const M126[] = {R"VX(# See bdb: a debugger is not available in VX.
+const char* const M133[] = {R"VX(# See bdb: a debugger is not available in VX.
 import bdb
 class Restart(Exception): pass
 class Pdb(bdb.Bdb):
@@ -15954,7 +16781,7 @@ def set_trace(*, header=None): raise NotImplementedError("VX has no debugger hoo
 def post_mortem(t=None): import traceback; traceback.print_exc()
 pm = run = runcall = runeval = set_trace
 )VX", nullptr};
-const char* const M127[] = {R"VX(# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
+const char* const M134[] = {R"VX(# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
 import struct as _s, sys as _sys
 from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _extension_registry, _inverted_registry, _restore
 HIGHEST_PROTOCOL, DEFAULT_PROTOCOL, format_version = 5, 4, "4.0"
@@ -16411,7 +17238,7 @@ def loads(data, /, *, fix_imports=True, encoding="ASCII", errors="strict", buffe
     return u.load()
 _Pickler, _Unpickler, _dumps, _loads = Pickler, Unpickler, dumps, loads
 )VX", nullptr};
-const char* const M128[] = {R"VX(# Finding modules inside packages.
+const char* const M135[] = {R"VX(# Finding modules inside packages.
 import os, sys
 from collections import namedtuple as _nt
 __all__ = ["get_importer", "iter_importers", "walk_packages", "iter_modules", "get_data", "resolve_name", "extend_path", "ModuleInfo"]
@@ -16480,7 +17307,7 @@ def extend_path(path, name):
         if os.path.isdir(p) and p not in path: path.append(p)
     return path
 )VX", nullptr};
-const char* const M129[] = {R"VX(# What the program runs on.
+const char* const M136[] = {R"VX(# What the program runs on.
 import os, sys
 from collections import namedtuple as _nt
 _U = _nt("uname_result", "system node release version machine processor")
@@ -16524,7 +17351,212 @@ def freedesktop_os_release():
         except OSError: pass
     raise OSError("Unable to read files /etc/os-release, /usr/lib/os-release")
 )VX", nullptr};
-const char* const M130[] = {R"VX(import io as _io
+const char* const M137[] = {R"VX(# Property lists (Apple): XML and binary.
+import datetime, re, struct, binascii, io
+from xml.sax.saxutils import escape as _escape
+__all__ = ["InvalidFileException", "FMT_XML", "FMT_BINARY", "load", "dump", "loads", "dumps", "UID"]
+import enum
+PlistFormat = enum.Enum("PlistFormat", "FMT_XML FMT_BINARY", module=__name__)
+FMT_XML, FMT_BINARY = PlistFormat.FMT_XML, PlistFormat.FMT_BINARY
+class UID:
+    def __init__(self, data):
+        if not isinstance(data, int): raise TypeError("data must be an int")
+        if data >= 1 << 64: raise ValueError("UIDs cannot be >= 2**64")
+        if data < 0: raise ValueError("UIDs must be positive")
+        self.data = data
+    def __index__(self): return self.data
+    def __repr__(self): return f"UID({self.data!r})"
+    def __reduce__(self): return UID, (self.data,)
+    def __eq__(self, o): return self.data == o.data if isinstance(o, UID) else NotImplemented
+    def __hash__(self): return hash(self.data)
+class InvalidFileException(ValueError):
+    def __init__(self, message="Invalid file"): ValueError.__init__(self, message)
+_HEAD = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+_control = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+def _text(s):
+    if _control.search(s): raise ValueError("strings can't contain control characters; use bytes instead")
+    return _escape(s.replace("\r\n", "\n").replace("\r", "\n"))
+def _utc(d, aware):
+    if aware: d = d.astimezone(datetime.UTC) if d.tzinfo else d.replace(tzinfo=None).astimezone(datetime.UTC)
+    return d
+def _write(v, out, depth, sort, skip, aware):
+    pad = "\t" * depth
+    if isinstance(v, str): out.append(f"{pad}<string>{_text(v)}</string>")
+    elif v is True or v is False: out.append(f"{pad}<{'true' if v else 'false'}/>")
+    elif isinstance(v, int):
+        if not -1 << 63 <= v < 1 << 64: raise OverflowError(v)
+        out.append(f"{pad}<integer>{v}</integer>")
+    elif isinstance(v, float): out.append(f"{pad}<real>{v!r}</real>")
+    elif isinstance(v, UID): _write({"CF$UID": v.data}, out, depth, sort, skip, aware)
+    elif isinstance(v, (bytes, bytearray)):
+        out.append(f"{pad}<data>")
+        width = max(16, 76 - len(pad.expandtabs()))
+        n = width // 4 * 3
+        for i in range(0, len(v), n): out.append(pad + binascii.b2a_base64(v[i:i + n]).decode().rstrip("\n"))
+        out.append(f"{pad}</data>")
+    elif isinstance(v, datetime.datetime): out.append(f"{pad}<date>{_utc(v, aware).strftime('%Y-%m-%dT%H:%M:%SZ')}</date>")
+    elif isinstance(v, dict):
+        if not v: out.append(f"{pad}<dict/>"); return
+        out.append(f"{pad}<dict>")
+        for k, x in sorted(v.items()) if sort else v.items():
+            if not isinstance(k, str):
+                if skip: continue
+                raise TypeError("keys must be strings")
+            out.append(f"{pad}\t<key>{_text(k)}</key>")
+            _write(x, out, depth + 1, sort, skip, aware)
+        out.append(f"{pad}</dict>")
+    elif isinstance(v, (tuple, list)):
+        if not v: out.append(f"{pad}<array/>"); return
+        out.append(f"{pad}<array>")
+        for x in v: _write(x, out, depth + 1, sort, skip, aware)
+        out.append(f"{pad}</array>")
+    else: raise TypeError(f"unsupported type: {type(v)}")
+def _date(s, aware):
+    m = re.fullmatch(r"(\d{4})(?:-(\d\d)(?:-(\d\d)(?:T(\d\d)(?::(\d\d)(?::(\d\d))?)?)?)?)?Z", s, re.A)
+    if not m: raise ValueError("invalid date: " + s)
+    a = [int(x) for x in m.groups() if x is not None]
+    return datetime.datetime(*(a + [1, 1][len(a) - 1:] if len(a) < 3 else a), tzinfo=datetime.UTC if aware else None)
+def _read(e, kind, aware):
+    t, s = e.tag, e.text or ""
+    if t == "dict":
+        out, k = kind(), None
+        for c in e:
+            if c.tag == "key":
+                if k is not None: raise ValueError("unexpected key")
+                k = c.text or ""
+            else:
+                if k is None: raise ValueError("unexpected element")
+                out[k], k = _read(c, kind, aware), None
+        if k is not None: raise ValueError(f"missing value for key '{k}'")
+        return out
+    if t == "array": return [_read(c, kind, aware) for c in e]
+    if t == "string": return s
+    if t in ("true", "false"): return t == "true"
+    if t == "integer": return int(s, 16) if s.lower().startswith("0x") else int(s)
+    if t == "real": return float(s)
+    if t == "data": return binascii.a2b_base64(s)
+    if t == "date": return _date(s, aware)
+    raise InvalidFileException()
+def _xml(data, kind, aware):
+    if re.search(rb"<!ENTITY", data[:4096]): raise InvalidFileException("XML entity declarations are not supported in plist files")
+    from xml.etree import ElementTree as ET
+    root = ET.fromstring(data)
+    return _read(root[0] if root.tag == "plist" else root, kind, aware)
+_EPOCH = datetime.datetime(2001, 1, 1)
+def _binary(data, kind, aware):
+    try:
+        offs, refs, n, top, table = struct.unpack(">6xBBQQQ", data[-32:])
+        if n > len(data): raise InvalidFileException()
+        num = lambda at, size: int.from_bytes(data[at:at + size], "big")
+        at, done = [num(table + i * offs, offs) for i in range(n)], {}
+        def size(p, low):
+            if low != 15: return low, p
+            k = 1 << (data[p] & 3)
+            return num(p + 1, k), p + 1 + k
+        def get(i):
+            if i in done: return done[i]
+            p = at[i]
+            token = data[p]
+            hi, low = token >> 4, token & 15
+            p += 1
+            if token == 0: v = None
+            elif token in (8, 9): v = token == 9
+            elif token == 15: v = b""
+            elif hi == 1: v = int.from_bytes(data[p:p + (1 << low)], "big", signed=low >= 3)
+            elif token == 0x22: v = struct.unpack(">f", data[p:p + 4])[0]
+            elif token == 0x23: v = struct.unpack(">d", data[p:p + 8])[0]
+            elif token == 0x33: v = (_EPOCH.replace(tzinfo=datetime.UTC) if aware else _EPOCH) + datetime.timedelta(seconds=struct.unpack(">d", data[p:p + 8])[0])
+            elif hi == 8: v = UID(num(p, 1 + low))
+            elif hi in (4, 5, 6, 10, 13):
+                k, p = size(p, low)
+                if k > len(data): raise InvalidFileException()
+                if hi == 4: v = data[p:p + k]
+                elif hi == 5: v = data[p:p + k].decode("ascii")
+                elif hi == 6: v = data[p:p + 2 * k].decode("utf-16be")
+                elif hi == 10:
+                    v = done[i] = []
+                    v.extend([get(num(p + j * refs, refs)) for j in range(k)])
+                else:
+                    v = done[i] = kind()
+                    for j in range(k): v[get(num(p + j * refs, refs))] = get(num(p + (k + j) * refs, refs))
+            else: raise InvalidFileException()
+            done[i] = v
+            return v
+        return get(top)
+    except (OSError, IndexError, struct.error, OverflowError, ValueError): raise InvalidFileException() from None
+def _pack(value, sort, skip, aware):
+    objs, ids, refs = [], {}, {}
+    def key(v): return (type(v), v) if isinstance(v, (str, int, float, bytes, datetime.datetime)) else id(v)
+    def flat(v):
+        if key(v) in ids: return
+        ids[key(v)] = len(objs)
+        objs.append(v)
+        if isinstance(v, dict):
+            items = sorted(v.items()) if sort else list(v.items())
+            ks = []
+            for k, x in items:
+                if isinstance(k, str): ks.append((k, x))
+                elif not skip: raise TypeError("keys must be strings")
+            refs[id(v)] = ks
+            for k, _ in ks: flat(k)
+            for _, x in ks: flat(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v: flat(x)
+    flat(value)
+    width = lambda n: 1 if n < 256 else 2 if n < 65536 else 4 if n < 1 << 32 else 8
+    r = width(len(objs))
+    out, at = bytearray(b"bplist00"), []
+    ref = lambda v: ids[key(v)].to_bytes(r, "big")
+    def head(t, n):
+        if n < 15: out.append(t | n)
+        else:
+            w = width(n)
+            out.extend(bytes([t | 15, 0x10 | {1: 0, 2: 1, 4: 2, 8: 3}[w]]) + n.to_bytes(w, "big"))
+    for v in objs:
+        at.append(len(out))
+        if v is None: out.append(0)
+        elif v is False or v is True: out.append(9 if v else 8)
+        elif isinstance(v, int):
+            if v < 0:
+                try: out += struct.pack(">Bq", 0x13, v)
+                except struct.error: raise OverflowError(v) from None
+            elif v < 1 << 63: w = width(v); out += bytes([0x10 | {1: 0, 2: 1, 4: 2, 8: 3}[w]]) + v.to_bytes(w, "big")
+            elif v < 1 << 64: out += b"\x14" + v.to_bytes(16, "big", signed=True)
+            else: raise OverflowError(v)
+        elif isinstance(v, float): out += struct.pack(">Bd", 0x23, v)
+        elif isinstance(v, datetime.datetime): out += struct.pack(">Bd", 0x33, (_utc(v, aware).replace(tzinfo=None) - _EPOCH).total_seconds())
+        elif isinstance(v, (bytes, bytearray)): head(0x40, len(v)); out += v
+        elif isinstance(v, str):
+            if v.isascii(): head(0x50, len(v)); out += v.encode()
+            else: b = v.encode("utf-16be"); head(0x60, len(b) // 2); out += b
+        elif isinstance(v, UID): w = width(v.data); out += bytes([0x80 | w - 1]) + v.data.to_bytes(w, "big")
+        elif isinstance(v, (list, tuple)): head(0xA0, len(v)); out += b"".join([ref(x) for x in v])
+        elif isinstance(v, dict): ks = refs[id(v)]; head(0xD0, len(ks)); out += b"".join([ref(k) for k, _ in ks]) + b"".join([ref(x) for _, x in ks])
+        else: raise TypeError(v)
+    table = len(out)
+    o = width(table)
+    out += b"".join([x.to_bytes(o, "big") for x in at]) + struct.pack(">6xBBQQQ", o, r, len(objs), 0, table)
+    return bytes(out)
+def loads(value, *, fmt=None, dict_type=dict, aware_datetime=False):
+    if isinstance(value, str):
+        if fmt == FMT_BINARY: raise TypeError("value must be bytes-like object when fmt is FMT_BINARY")
+        value = value.encode()
+    value = bytes(value)
+    if fmt is None:
+        if value[:8] == b"bplist00": fmt = FMT_BINARY
+        elif value.lstrip(b"\xef\xbb\xbf").startswith((b"<?xml", b"<plist")) or value[:2] in (b"\xff\xfe", b"\xfe\xff"): fmt = FMT_XML
+        else: raise InvalidFileException()
+    return (_binary if fmt == FMT_BINARY else _xml)(value, dict_type, aware_datetime)
+def load(fp, *, fmt=None, dict_type=dict, aware_datetime=False): return loads(fp.read(), fmt=fmt, dict_type=dict_type, aware_datetime=aware_datetime)
+def dumps(value, *, fmt=FMT_XML, skipkeys=False, sort_keys=True, aware_datetime=False):
+    if fmt == FMT_BINARY: return _pack(value, sort_keys, skipkeys, aware_datetime)
+    if fmt != FMT_XML: raise ValueError(f"Unsupported format: {fmt!r}")
+    out = ['<plist version="1.0">']
+    _write(value, out, 0, sort_keys, skipkeys, aware_datetime)
+    return _HEAD + ("\n".join(out) + "\n</plist>\n").encode()
+def dump(value, fp, *, fmt=FMT_XML, sort_keys=True, skipkeys=False, aware_datetime=False): fp.write(dumps(value, fmt=fmt, sort_keys=sort_keys, skipkeys=skipkeys, aware_datetime=aware_datetime))
+)VX", nullptr};
+const char* const M138[] = {R"VX(import io as _io
 def pprint(object, stream=None, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): PrettyPrinter(indent, width, depth, stream, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pprint(object)
 def pp(object, *args, sort_dicts=False, **kw): pprint(object, *args, sort_dicts=sort_dicts, **kw)
 def pformat(object, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): return PrettyPrinter(indent, width, depth, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pformat(object)
@@ -16700,7 +17732,7 @@ class PrettyPrinter:
         if cur: chunks.append(repr(cur))
         out.write(("(" if p else "") + ("\n" + " " * at).join(chunks) + (")" if p else ""))
 )VX", nullptr};
-const char* const M131[] = {R"VX(# profile: standard
+const char* const M139[] = {R"VX(# profile: standard
 # Users of the system.
 from collections import namedtuple as _nt
 struct_passwd = _nt("struct_passwd", "pw_name pw_passwd pw_uid pw_gid pw_gecos pw_dir pw_shell", module="pwd")
@@ -16720,7 +17752,7 @@ def getpwnam(name):
         if p.pw_name == name: return p
     raise KeyError(f"getpwnam(): name not found: {name!r}")
 )VX", nullptr};
-const char* const M132[] = {R"VX(# profile: standard
+const char* const M140[] = {R"VX(# profile: standard
 import threading, heapq as _h
 from collections import deque as _deque
 from time import monotonic as _now
@@ -16787,7 +17819,7 @@ class LifoQueue(Queue):
     def _get(self): return self.queue.pop()
 SimpleQueue = Queue
 )VX", nullptr};
-const char* const M133[] = {R"VX(import re
+const char* const M141[] = {R"VX(import re
 def decodestring(s, header=False):
     s = s.encode() if isinstance(s, str) else s
     if header: s = s.replace(b"_", b" ")
@@ -16801,20 +17833,20 @@ def decodestring(s, header=False):
             out.append(s[i])
             i += 1
     return bytes(out)
-def encodestring(s, quotetabs=False, header=False):
+def encodestring(s, quotetabs=False, header=False, _width=76):
     out = []
     for line in s.split(b"\n"):
         cur = ""
         for k, b in enumerate(line):
             c = chr(b) if 33 <= b <= 126 and b != 61 or b in (9, 32) and k < len(line) - 1 and not quotetabs else f"={b:02X}"
-            if len(cur) + len(c) > 75:
+            if len(cur) + len(c) > _width - 1:
                 out.append(cur + "=\n")
                 cur = ""
             cur += c
         out.append(cur + "\n")
     return "".join(out)[:-1].encode()
 )VX", nullptr};
-const char* const M134[] = {R"VX(import enum as _enum
+const char* const M142[] = {R"VX(import enum as _enum
 class RegexFlag(_enum.IntFlag):
     NOFLAG, IGNORECASE, LOCALE, MULTILINE, DOTALL, UNICODE, VERBOSE, DEBUG, ASCII = 0, 2, 4, 8, 16, 32, 64, 128, 256
     I, L, M, S, U, X, A = 2, 4, 8, 16, 32, 64, 256
@@ -17047,7 +18079,7 @@ def purge(): _cache.clear()
 _SPECIAL = {ord(c): "\\" + c for c in "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"}
 def escape(s): return s.translate(_SPECIAL) if isinstance(s, str) else s.decode("latin-1").translate(_SPECIAL).encode("latin-1")
 )VX", nullptr};
-const char* const M135[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
+const char* const M143[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
 from itertools import islice
 __all__ = ["Repr", "repr", "recursive_repr"]
 _repr = repr
@@ -17131,7 +18163,7 @@ class Repr:
 aRepr = Repr()
 repr = aRepr.repr
 )VX", nullptr};
-const char* const M136[] = {R"VX(# Running modules as programs (vx -m name).
+const char* const M144[] = {R"VX(# Running modules as programs (vx -m name).
 import sys
 def _source(name):
     for d in sys.path:
@@ -17170,7 +18202,7 @@ def _main(name):
         raise SystemExit(f"vx: module {name!r} cannot be run as a program")
     raise SystemExit(m._cli(sys.argv[1:]))
 )VX", nullptr};
-const char* const M137[] = {R"VX(# Events at given times.
+const char* const M145[] = {R"VX(# Events at given times.
 import time, heapq, threading
 from collections import namedtuple as _nt
 from itertools import count as _count
@@ -17211,7 +18243,7 @@ class scheduler:
     @property
     def queue(self): return sorted(self._queue)
 )VX", nullptr};
-const char* const M138[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
+const char* const M146[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
 from hmac import compare_digest
 from random import SystemRandom
 DEFAULT_ENTROPY = 32
@@ -17229,7 +18261,7 @@ def token_urlsafe(n=None):
     import base64
     return base64.urlsafe_b64encode(token_bytes(n)).rstrip(b"=").decode()
 )VX", nullptr};
-const char* const M139[] = {R"VX(# profile: standard
+const char* const M147[] = {R"VX(# profile: standard
 import _socket as _s
 error = OSError
 def _fd(x): return x if isinstance(x, int) else x.fileno()
@@ -17240,7 +18272,7 @@ def select(rlist, wlist, xlist, timeout=None):
     got = dict(_s.poll(list(want.items()), timeout))
     return [x for x in rlist if got.get(_fd(x), 0) & 1], [x for x in wlist if got.get(_fd(x), 0) & 2], []
 )VX", nullptr};
-const char* const M140[] = {R"VX(# profile: standard
+const char* const M148[] = {R"VX(# profile: standard
 import _socket as _s
 from collections import namedtuple
 EVENT_READ, EVENT_WRITE = 1, 2
@@ -17270,7 +18302,60 @@ class BaseSelector:
 class DefaultSelector(BaseSelector): pass
 SelectSelector = PollSelector = DefaultSelector
 )VX", nullptr};
-const char* const M141[] = {R"VX(import re as _re
+const char* const M149[] = {R"VX(# profile: standard
+# A dict on disk: texts are keys, any object that can be pickled is a value.
+import collections.abc, pickle, io
+__all__ = ["Shelf", "BsdDbShelf", "DbfilenameShelf", "open"]
+class _Closed(collections.abc.MutableMapping):
+    def closed(self, *a): raise ValueError("invalid operation on closed shelf")
+    __iter__ = __len__ = __getitem__ = __setitem__ = __delitem__ = keys = closed
+    def __repr__(self): return "<Closed Dictionary>"
+class Shelf(collections.abc.MutableMapping):
+    def __init__(self, dict, protocol=None, writeback=False, keyencoding="utf-8"):
+        self.dict, self._protocol, self.writeback, self.cache, self.keyencoding = dict, pickle.DEFAULT_PROTOCOL if protocol is None else protocol, writeback, {}, keyencoding
+    def __iter__(self):
+        for k in self.dict.keys(): yield k.decode(self.keyencoding)
+    def __len__(self): return len(self.dict)
+    def __contains__(self, key): return key.encode(self.keyencoding) in self.dict
+    def get(self, key, default=None): return self[key] if key.encode(self.keyencoding) in self.dict else default
+    def __getitem__(self, key):
+        if key in self.cache: return self.cache[key]
+        v = pickle.loads(self.dict[key.encode(self.keyencoding)])
+        if self.writeback: self.cache[key] = v
+        return v
+    def __setitem__(self, key, value):
+        if self.writeback: self.cache[key] = value
+        self.dict[key.encode(self.keyencoding)] = pickle.dumps(value, self._protocol)
+    def __delitem__(self, key):
+        del self.dict[key.encode(self.keyencoding)]
+        self.cache.pop(key, None)
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def close(self):
+        if self.dict is None: return
+        try:
+            self.sync()
+            if hasattr(self.dict, "close"): self.dict.close()
+        finally: self.dict = _Closed()
+    def __del__(self):
+        if hasattr(self, "writeback"): self.close()
+    def sync(self):
+        if self.writeback and self.cache:
+            self.writeback = False
+            for k, v in self.cache.items(): self[k] = v
+            self.writeback, self.cache = True, {}
+        if hasattr(self.dict, "sync"): self.dict.sync()
+class BsdDbShelf(Shelf): pass
+class DbfilenameShelf(Shelf):
+    def __init__(self, filename, flag="c", protocol=None, writeback=False):
+        import dbm
+        Shelf.__init__(self, dbm.open(filename, flag), protocol, writeback)
+    def clear(self):
+        self.cache.clear()
+        self.dict.clear()
+def open(filename, flag="c", protocol=None, writeback=False): return DbfilenameShelf(filename, flag, protocol, writeback)
+)VX", nullptr};
+const char* const M150[] = {R"VX(import re as _re
 def quote(s):
     if not s: return "''"
     return s if s.isascii() and _re.fullmatch(r"[\w@%+=:,./-]+", s) else "'" + s.replace("'", "'\"'\"'") + "'"
@@ -17357,7 +18442,7 @@ def split(s, comments=False, posix=True):
     if not comments: l.commenters = ""
     return list(l)
 )VX", nullptr};
-const char* const M142[] = {R"VX(# profile: standard
+const char* const M151[] = {R"VX(# profile: standard
 import os
 class Error(OSError): pass
 class SameFileError(Error): pass
@@ -17469,7 +18554,7 @@ def unpack_archive(filename, extract_dir=None, format=None):
         import tarfile
         with tarfile.open(name) as t: t.extractall(extract_dir or os.curdir)
 )VX", nullptr};
-const char* const M143[] = {R"VX(# Signals: handlers set here run when this program raises the signal itself; the operating system's Ctrl+C ends a program with KeyboardInterrupt.
+const char* const M152[] = {R"VX(# Signals: handlers set here run when this program raises the signal itself; the operating system's Ctrl+C ends a program with KeyboardInterrupt.
 import enum as _e, os, sys
 class Signals(_e.IntEnum):
     SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV, SIGUSR2, SIGPIPE, SIGALRM, SIGTERM = range(1, 16)
@@ -17512,7 +18597,224 @@ def alarm(seconds, /): raise NotImplementedError("signal.alarm() is not supporte
 def setitimer(which, seconds, interval=0.0, /): raise NotImplementedError("signal.setitimer() is not supported; use threading.Timer")
 def pause(): raise NotImplementedError("signal.pause() is not supported")
 )VX", nullptr};
-const char* const M144[] = {R"VX(# profile: standard
+const char* const M153[] = {R"VX(# profile: standard
+# Sending mail (RFC 5321).
+import socket, ssl, base64, hmac, re, io, copy, email.utils, email.generator, email.message
+__all__ = ["SMTPException", "SMTPNotSupportedError", "SMTPServerDisconnected", "SMTPResponseException", "SMTPSenderRefused", "SMTPRecipientsRefused", "SMTPDataError", "SMTPConnectError", "SMTPHeloError", "SMTPAuthenticationError", "quoteaddr", "quotedata", "SMTP", "SMTP_SSL"]
+SMTP_PORT, SMTP_SSL_PORT, CRLF, bCRLF, _MAXLINE = 25, 465, "\r\n", b"\r\n", 8192
+class SMTPException(OSError): pass
+class SMTPNotSupportedError(SMTPException): pass
+class SMTPServerDisconnected(SMTPException): pass
+class SMTPResponseException(SMTPException):
+    def __init__(self, code, msg): self.smtp_code, self.smtp_error, self.args = code, msg, (code, msg)
+class SMTPSenderRefused(SMTPResponseException):
+    def __init__(self, code, msg, sender): self.smtp_code, self.smtp_error, self.sender, self.args = code, msg, sender, (code, msg, sender)
+class SMTPRecipientsRefused(SMTPException):
+    def __init__(self, recipients): self.recipients, self.args = recipients, (recipients,)
+class SMTPDataError(SMTPResponseException): pass
+class SMTPConnectError(SMTPResponseException): pass
+class SMTPHeloError(SMTPResponseException): pass
+class SMTPAuthenticationError(SMTPResponseException): pass
+def quoteaddr(a):
+    n, x = email.utils.parseaddr(a)
+    return f"<{x}>" if (n, x) != ("", "") else a if a.strip().startswith("<") else f"<{a}>"
+def quotedata(d): return re.sub(r"(?m)^\.", "..", re.sub(r"(?:\r\n|\n|\r(?!\n))", CRLF, d))
+def _fix(b): return re.sub(rb"(?:\r\n|\n|\r(?!\n))", bCRLF, b)
+class SMTP:
+    debuglevel, sock, file, helo_resp, ehlo_msg, ehlo_resp, does_esmtp, default_port = 0, None, None, None, "ehlo", None, False, SMTP_PORT
+    def __init__(self, host="", port=0, local_hostname=None, timeout=None, source_address=None):
+        self._host, self.timeout, self.esmtp_features, self.command_encoding, self.source_address = host, timeout, {}, "ascii", source_address
+        if host:
+            code, msg = self.connect(host, port)
+            if code != 220:
+                self.close()
+                raise SMTPConnectError(code, msg)
+        if local_hostname is not None: self.local_hostname = local_hostname
+        else:
+            n = socket.getfqdn() if hasattr(socket, "getfqdn") else socket.gethostname()
+            self.local_hostname = n if "." in n else "[127.0.0.1]"
+    def __enter__(self): return self
+    def __exit__(self, *a):
+        try:
+            code, msg = self.docmd("QUIT")
+            if code != 221: raise SMTPResponseException(code, msg)
+        except SMTPServerDisconnected: pass
+        finally: self.close()
+    def set_debuglevel(self, n): self.debuglevel = n
+    def _get_socket(self, host, port, timeout): return socket.create_connection((host, port), timeout)
+    def connect(self, host="localhost", port=0, source_address=None):
+        if not port and host.find(":") == host.rfind(":") > 0:
+            h, _, p = host.rpartition(":")
+            if not p.isdigit(): raise OSError("nonnumeric port")
+            host, port = h, int(p)
+        self.sock, self.file = self._get_socket(host, port or self.default_port, self.timeout), None
+        return self.getreply()
+    def send(self, s):
+        if not self.sock: raise SMTPServerDisconnected("please run connect() first")
+        try: self.sock.sendall(s.encode(self.command_encoding) if isinstance(s, str) else s)
+        except OSError:
+            self.close()
+            raise SMTPServerDisconnected("Server not connected") from None
+    def putcmd(self, cmd, args=""):
+        s = cmd if args == "" else f"{cmd} {args}"
+        if "\r" in s or "\n" in s: raise ValueError(f"command and arguments contain prohibited newline characters: {s!r}")
+        self.send(s + CRLF)
+    def getreply(self):
+        out = []
+        if self.file is None: self.file = self.sock.makefile("rb")
+        while True:
+            try: line = self.file.readline(_MAXLINE + 1)
+            except OSError as e:
+                self.close()
+                raise SMTPServerDisconnected(f"Connection unexpectedly closed: {e}") from None
+            if not line:
+                self.close()
+                raise SMTPServerDisconnected("Connection unexpectedly closed")
+            if len(line) > _MAXLINE:
+                self.close()
+                raise SMTPResponseException(500, "Line too long.")
+            out.append(line[4:].strip(b" \t\r\n"))
+            code = int(line[:3]) if line[:3].isdigit() else -1
+            if code < 0 or line[3:4] != b"-": break
+        return code, b"\n".join(out)
+    def docmd(self, cmd, args=""):
+        self.putcmd(cmd, args)
+        return self.getreply()
+    def helo(self, name=""):
+        code, self.helo_resp = r = self.docmd("helo", name or self.local_hostname)
+        return r
+    def ehlo(self, name=""):
+        self.esmtp_features = {}
+        code, msg = self.docmd(self.ehlo_msg, name or self.local_hostname)
+        if code == -1 and not msg:
+            self.close()
+            raise SMTPServerDisconnected("Server not connected")
+        self.ehlo_resp = msg
+        if code != 250: return code, msg
+        self.does_esmtp = True
+        for l in msg.decode("latin-1").split("\n")[1:]:
+            m = re.match(r"(?P<f>[A-Za-z0-9][A-Za-z0-9\-]*) ?", l)
+            a = re.match(r"auth=(.*)", l, re.I)
+            if a: self.esmtp_features["auth"] = self.esmtp_features.get("auth", "") + " " + a[1]
+            elif m:
+                f, p = m["f"].lower(), l[m.end("f"):].strip()
+                self.esmtp_features[f] = self.esmtp_features.get(f, "") + " " + p if f == "auth" else p
+        return code, msg
+    def has_extn(self, opt): return opt.lower() in self.esmtp_features
+    def help(self, args=""): return self.docmd("help", args)[1]
+    def rset(self):
+        self.command_encoding = "ascii"
+        return self.docmd("rset")
+    def _rset(self):
+        try: self.rset()
+        except SMTPServerDisconnected: pass
+    def noop(self): return self.docmd("noop")
+    def mail(self, sender, options=()):
+        if options and self.does_esmtp and any([x.lower() == "smtputf8" for x in options]):
+            if not self.has_extn("smtputf8"): raise SMTPNotSupportedError("SMTPUTF8 not supported by server")
+            self.command_encoding = "utf-8"
+        return self.docmd("mail", f"from:{quoteaddr(sender)}{' ' + ' '.join(options) if options and self.does_esmtp else ''}")
+    def rcpt(self, recip, options=()): return self.docmd("rcpt", f"to:{quoteaddr(recip)}{' ' + ' '.join(options) if options and self.does_esmtp else ''}")
+    def data(self, msg):
+        code, r = self.docmd("data")
+        if code != 354: raise SMTPDataError(code, r)
+        q = re.sub(rb"(?m)^\.", b"..", _fix(msg.encode("ascii") if isinstance(msg, str) else msg))
+        self.send(q + (b"" if q.endswith(bCRLF) else bCRLF) + b".\r\n")
+        return self.getreply()
+    def verify(self, address): return self.docmd("vrfy", email.utils.parseaddr(address)[1] or address)
+    vrfy = verify
+    def expn(self, address): return self.docmd("expn", email.utils.parseaddr(address)[1] or address)
+    def ehlo_or_helo_if_needed(self):
+        if self.helo_resp is None and self.ehlo_resp is None and not 200 <= self.ehlo()[0] <= 299:
+            code, r = self.helo()
+            if not 200 <= code <= 299: raise SMTPHeloError(code, r)
+    def auth(self, mechanism, authobject, *, initial_response_ok=True):
+        first = authobject() if initial_response_ok else None
+        if first is not None: code, r = self.docmd("AUTH", mechanism + " " + base64.b64encode(first.encode("ascii")).decode())
+        else: code, r = self.docmd("AUTH", mechanism)
+        n = 1 if first is not None else 0
+        while code == 334:
+            n += 1
+            if n > 5: raise SMTPException("Server AUTH mechanism infinite loop. Last response: " + repr((code, r)))
+            code, r = self.docmd(base64.b64encode(authobject(base64.decodebytes(r)).encode("ascii")).decode())
+        if code in (235, 503): return code, r
+        raise SMTPAuthenticationError(code, r)
+    def auth_cram_md5(self, challenge=None): return None if challenge is None else self.user + " " + hmac.HMAC(self.password.encode("ascii"), challenge, "md5").hexdigest()
+    def auth_plain(self, challenge=None): return f"\0{self.user}\0{self.password}"
+    def auth_login(self, challenge=None):
+        if challenge is None: self._asked = False; return self.user
+        return self.password
+    def login(self, user, password, *, initial_response_ok=True):
+        self.ehlo_or_helo_if_needed()
+        if not self.has_extn("auth"): raise SMTPNotSupportedError("SMTP AUTH extension not supported by server.")
+        offered = self.esmtp_features["auth"].split()
+        use = [a for a in ("CRAM-MD5", "PLAIN", "LOGIN") if a in offered]
+        if not use: raise SMTPException("No suitable authentication method found.")
+        self.user, self.password, last = user, password, None
+        for m in use:
+            try: return self.auth(m, getattr(self, "auth_" + m.lower().replace("-", "_")), initial_response_ok=initial_response_ok and m != "LOGIN" or initial_response_ok)
+            except SMTPAuthenticationError as e: last = e
+        raise last
+    def starttls(self, *, context=None):
+        self.ehlo_or_helo_if_needed()
+        if not self.has_extn("starttls"): raise SMTPNotSupportedError("STARTTLS extension not supported by server.")
+        code, r = self.docmd("STARTTLS")
+        if code != 220: raise SMTPResponseException(code, r)
+        self.sock = (context or ssl.create_default_context()).wrap_socket(self.sock, server_hostname=self._host)
+        self.file = self.helo_resp = self.ehlo_resp = None
+        self.esmtp_features, self.does_esmtp = {}, False
+        return code, r
+    def sendmail(self, from_addr, to_addrs, msg, mail_options=(), rcpt_options=()):
+        self.ehlo_or_helo_if_needed()
+        if isinstance(msg, str): msg = _fix(msg.encode("ascii"))
+        opts = [f"size={len(msg)}"] * bool(self.does_esmtp and self.has_extn("size")) + list(mail_options if self.does_esmtp else ())
+        code, r = self.mail(from_addr, opts)
+        if code != 250:
+            self.close() if code == 421 else self._rset()
+            raise SMTPSenderRefused(code, r, from_addr)
+        bad, to = {}, [to_addrs] if isinstance(to_addrs, str) else to_addrs
+        for x in to:
+            code, r = self.rcpt(x, rcpt_options)
+            if code not in (250, 251): bad[x] = (code, r)
+            if code == 421:
+                self.close()
+                raise SMTPRecipientsRefused(bad)
+        if len(bad) == len(to):
+            self._rset()
+            raise SMTPRecipientsRefused(bad)
+        code, r = self.data(msg)
+        if code != 250:
+            self.close() if code == 421 else self._rset()
+            raise SMTPDataError(code, r)
+        return bad
+    def send_message(self, msg, from_addr=None, to_addrs=None, mail_options=(), rcpt_options=()):
+        self.ehlo_or_helo_if_needed()
+        n = len(msg.get_all("Resent-Date") or [])
+        if n > 1: raise ValueError("message has more than one 'Resent-' header block")
+        pre = "Resent-" if n else ""
+        if from_addr is None: from_addr = email.utils.getaddresses([str(msg[pre + "Sender"] if pre + "Sender" in msg else msg[pre + "From"])])[0][1]
+        if to_addrs is None: to_addrs = [a[1] for a in email.utils.getaddresses([str(f) for f in (msg[pre + "To"], msg[pre + "Bcc"], msg[pre + "Cc"]) if f is not None])]
+        m = copy.copy(msg)
+        del m["Bcc"], m["Resent-Bcc"]
+        return self.sendmail(from_addr, to_addrs, _fix(m.as_bytes()), mail_options, rcpt_options)
+    def close(self):
+        f, s, self.file, self.sock = self.file, self.sock, None, None
+        if f: f.close()
+        if s: s.close()
+    def quit(self):
+        r = self.docmd("quit")
+        self.ehlo_resp = self.helo_resp = None
+)VX", R"VX(        self.esmtp_features, self.does_esmtp = {}, False
+        self.close()
+        return r
+class SMTP_SSL(SMTP):
+    default_port = SMTP_SSL_PORT
+    def __init__(self, host="", port=0, local_hostname=None, *, timeout=None, source_address=None, context=None):
+        self.context = context or ssl.create_default_context()
+        SMTP.__init__(self, host, port, local_hostname, timeout, source_address)
+    def _get_socket(self, host, port, timeout): return self.context.wrap_socket(super()._get_socket(host, port, timeout), server_hostname=self._host)
+)VX", nullptr};
+const char* const M154[] = {R"VX(# profile: standard
 # Sockets like in Python, plus the short VX functions connect / listen / accept / send / recv / close.
 import _socket as _s, enum as _enum, io as _io, sys as _sys
 _win = _sys.platform == "win32"
@@ -17689,7 +18991,7 @@ def recv(fd, size=65536): return _s.recv(fd, size).decode("utf-8", "replace")
 def recv_bytes(fd, size=65536): return _s.recv(fd, size)
 def close(fd): _s.close(fd)
 )VX", nullptr};
-const char* const M145[] = {R"VX(# profile: standard
+const char* const M155[] = {R"VX(# profile: standard
 import socket, sys, threading, selectors
 class BaseServer:
     timeout = None
@@ -17806,10 +19108,10 @@ class DatagramRequestHandler(BaseRequestHandler):
         self.rfile, self.wfile = io.BytesIO(self.packet), io.BytesIO()
     def finish(self): self.socket.sendto(self.wfile.getvalue(), self.client_address)
 )VX", nullptr};
-const char* const M146[] = {R"VX(# profile: standard
+const char* const M156[] = {R"VX(# profile: standard
 from sqlite3 import *
 )VX", nullptr};
-const char* const M147[] = {R"VX(# profile: standard
+const char* const M157[] = {R"VX(# profile: standard
 import _sqlite3 as _s, _collections_abc as _abc
 class Warning(Exception): pass
 class Error(Exception): sqlite_errorcode = sqlite_errorname = None
@@ -18008,7 +19310,7 @@ class Connection:
     def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()
 def connect(database, timeout=5.0, *a, factory=Connection, **kw): return (factory or Connection)(database, timeout, *a, **kw)
 )VX", nullptr};
-const char* const M148[] = {R"VX(# profile: standard
+const char* const M158[] = {R"VX(# profile: standard
 # TLS for clients, by the OpenSSL of the system.
 import _socket as _s, socket as _so, enum as _enum
 class SSLError(OSError): pass
@@ -18057,7 +19359,7 @@ def _create_unverified_context(*a, **kw):
 _create_default_https_context = create_default_context
 def wrap_socket(sock, **kw): return create_default_context().wrap_socket(sock, **kw)
 )VX", nullptr};
-const char* const M149[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
+const char* const M159[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
 S_ISUID, S_ISGID, S_ISVTX = 0o4000, 0o2000, 0o1000
 S_IRWXU, S_IRUSR, S_IWUSR, S_IXUSR = 0o700, 0o400, 0o200, 0o100
 S_IRWXG, S_IRGRP, S_IWGRP, S_IXGRP = 0o70, 0o40, 0o20, 0o10
@@ -18084,7 +19386,7 @@ def filemode(m):
             out[pos] = ch if out[pos] == "x" else ch.upper()
     return kind + "".join(out)
 )VX", nullptr};
-const char* const M150[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
+const char* const M160[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
 import math
 import random as _random
 from bisect import bisect_left, bisect_right
@@ -18474,7 +19776,7 @@ def _inverse_normal(p, mu, sigma):
     else: x = _poly(_E, r - 5.0) / _poly(_F, r - 5.0)
     return mu + (-x if q < 0.0 else x) * sigma
 )VX", nullptr};
-const char* const M151[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
+const char* const M161[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
 ascii_lowercase = "abcdefghijklmnopqrstuvwxyz"
 ascii_uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ascii_letters = ascii_lowercase + ascii_uppercase
@@ -18639,7 +19941,7 @@ def _split_field(name):
         else: raise ValueError("Only '.' or '[' may follow ']' in format field specifier")
     return int(first) if first.isdecimal() else first, rest
 )VX", nullptr};
-const char* const M152[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
+const char* const M162[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
 class error(Exception): pass
 def calcsize(fmt): return __struct_size(fmt)
 def pack(fmt, *values): return __struct_pack(fmt, values)
@@ -18665,7 +19967,7 @@ class Struct:
     def iter_unpack(self, buffer): return iter_unpack(self.format, buffer)
     def __repr__(self): return f"_struct.Struct({self.format!r})"
 )VX", nullptr};
-const char* const M153[] = {R"VX(# profile: standard
+const char* const M163[] = {R"VX(# profile: standard
 # Running other programs. The module can be imported in the standard profile, but starting a program needs the trusted one.
 import _process, os, sys, io, time as _time
 PIPE, STDOUT, DEVNULL = -1, -2, -3
@@ -18818,7 +20120,7 @@ def getstatusoutput(cmd, *, encoding=None, errors=None):
     return r.returncode, r.stdout.removesuffix("\n")
 def getoutput(cmd, **kw): return getstatusoutput(cmd)[1]
 )VX", nullptr};
-const char* const M154[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
+const char* const M164[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
 maxsize = 9223372036854775807
 maxunicode = 0x10FFFF
 byteorder = "little"
@@ -18932,7 +20234,12 @@ def set_int_max_str_digits(n): pass
 def audit(*a): pass
 def addaudithook(f): pass
 def displayhook(v):
-    if v is not None: print(repr(v))
+    if v is None: return
+    import builtins
+    builtins._ = None
+    stdout.write(repr(v) + "\n")
+    builtins._ = v
+__displayhook__ = displayhook
 def _getframe(depth=0):
     from _types import _Frame
     out = None
@@ -18952,7 +20259,7 @@ def unraisablehook(unraisable, /):
     traceback.print_exception(unraisable.exc_value, file=stderr)
 __unraisablehook__ = unraisablehook
 )VX", nullptr};
-const char* const M155[] = {R"VX(# profile: standard
+const char* const M165[] = {R"VX(# profile: standard
 # Where VX keeps its files.
 import os, sys
 def get_python_version(): return f"{sys.version_info[0]}.{sys.version_info[1]}"
@@ -18971,7 +20278,7 @@ def get_paths(scheme="vx", vars=None, expand=True): return {n: _packages if n in
 def get_path(name, scheme="vx", vars=None, expand=True): return get_paths()[name]
 def is_python_build(check_home=None): return False
 )VX", nullptr};
-const char* const M156[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
+const char* const M166[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
 import io, struct, time as _time
 class TarError(Exception): pass
 class ReadError(TarError): pass
@@ -19251,7 +20558,7 @@ def is_tarfile(name):
         with TarFile.open(name if not hasattr(name, "read") else None, "r", name if hasattr(name, "read") else None): return True
     except (TarError, OSError): return False
 )VX", nullptr};
-const char* const M157[] = {R"VX(# profile: standard
+const char* const M167[] = {R"VX(# profile: standard
 import os, shutil as _sh
 tempdir = None
 template = "tmp"
@@ -19321,7 +20628,7 @@ class TemporaryDirectory:
         if os.path.exists(self.name): _sh.rmtree(self.name, ignore_errors=self._ignore)
     def __repr__(self): return f"<TemporaryDirectory {self.name!r}>"
 )VX", nullptr};
-const char* const M158[] = {R"VX(import re
+const char* const M168[] = {R"VX(import re
 __all__ = ["TextWrapper", "wrap", "fill", "dedent", "indent", "shorten"]
 
 def dedent(text):
@@ -19418,7 +20725,7 @@ def wrap(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).wr
 def fill(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).fill(text)
 def shorten(text, width, **kwargs): return TextWrapper(width=width, max_lines=1, **kwargs).fill(" ".join(text.strip().split()))
 )VX", nullptr};
-const char* const M159[] = {R"VX(# profile: standard
+const char* const M169[] = {R"VX(# profile: standard
 # Threads and locks on top of _threads: a lock is a list [taken] that only acquire/release change.
 import _threads, time as _time
 from collections import deque as _deque
@@ -19649,7 +20956,7 @@ def _at_end():              # the program waits for its ordinary threads
     for t in list(_active.values()):
         if t is not _active[0] and not t.daemon: t.join()
 )VX", nullptr};
-const char* const M160[] = {R"VX(# Time of small pieces of code.
+const char* const M170[] = {R"VX(# Time of small pieces of code.
 import time, itertools
 __all__ = ["Timer", "timeit", "repeat", "default_timer"]
 default_timer, default_number, default_repeat = time.perf_counter, 1000000, 5
@@ -19690,7 +20997,7 @@ def _cli(args):
     for u, k in (("nsec", 1e-9), ("usec", 1e-6), ("msec", 1e-3), ("sec", 1.0)):
         if best < k * 1000 or u == "sec": print(f"{n} loop{'s' if n != 1 else ''}, best of {a.repeat}: {best / k:.3g} {u} per loop"); return 0
 )VX", nullptr};
-const char* const M161[] = {R"VX(# Numbers of the kinds of tokens.
+const char* const M171[] = {R"VX(# Numbers of the kinds of tokens.
 _kinds = "ENDMARKER NAME NUMBER STRING NEWLINE INDENT DEDENT LPAR RPAR LSQB RSQB COLON COMMA SEMI PLUS MINUS STAR SLASH VBAR AMPER LESS GREATER EQUAL DOT PERCENT LBRACE RBRACE EQEQUAL NOTEQUAL LESSEQUAL GREATEREQUAL TILDE CIRCUMFLEX LEFTSHIFT RIGHTSHIFT DOUBLESTAR PLUSEQUAL MINEQUAL STAREQUAL SLASHEQUAL PERCENTEQUAL AMPEREQUAL VBAREQUAL CIRCUMFLEXEQUAL LEFTSHIFTEQUAL RIGHTSHIFTEQUAL DOUBLESTAREQUAL DOUBLESLASH DOUBLESLASHEQUAL AT ATEQUAL RARROW ELLIPSIS COLONEQUAL EXCLAMATION OP TYPE_IGNORE TYPE_COMMENT SOFT_KEYWORD FSTRING_START FSTRING_MIDDLE FSTRING_END COMMENT NL ERRORTOKEN ENCODING".split()
 _signs = "( ) [ ] : , ; + - * / | & < > = . % { } == != <= >= ~ ^ << >> ** += -= *= /= %= &= |= ^= <<= >>= **= // //= @ @= -> ... := !".split()
 globals().update({n: i for i, n in enumerate(_kinds)})
@@ -19702,7 +21009,7 @@ def ISTERMINAL(x): return x < NT_OFFSET
 def ISNONTERMINAL(x): return x >= NT_OFFSET
 def ISEOF(x): return x == ENDMARKER
 )VX", nullptr};
-const char* const M162[] = {R"VX(# Source text as tokens (Python and VX have the same ones).
+const char* const M172[] = {R"VX(# Source text as tokens (Python and VX have the same ones).
 import io, re, token
 from collections import namedtuple as _nt
 from token import *
@@ -19897,7 +21204,7 @@ def untokenize(iterable):
     text = "".join(out)
     return text.encode(enc) if enc else text
 )VX", nullptr};
-const char* const M163[] = {R"VX(# TOML 1.0 reader.
+const char* const M173[] = {R"VX(# TOML 1.0 reader.
 import re as _re
 class TOMLDecodeError(ValueError):
     def __init__(self, msg="", doc=None, pos=None):
@@ -20126,7 +21433,7 @@ class _Parser:
         for v in d.values():
             if isinstance(v, dict): self.freeze(v)
 )VX", nullptr};
-const char* const M164[] = {R"VX(# Text of errors and stacks.
+const char* const M174[] = {R"VX(# Text of errors and stacks.
 import sys
 __all__ = ["extract_stack", "extract_tb", "format_exception", "format_exception_only", "format_list", "format_stack", "format_tb", "print_exc", "format_exc", "print_exception", "print_last", "print_stack", "print_tb", "clear_frames", "FrameSummary", "StackSummary", "TracebackException", "walk_stack", "walk_tb", "print_list"]
 class FrameSummary:
@@ -20299,7 +21606,7 @@ def print_last(limit=None, file=None, chain=True):
 )VX", R"VX(    print_exception(sys.last_exc, limit=limit, file=file, chain=chain)
 def clear_frames(tb): pass
 )VX", nullptr};
-const char* const M165[] = {R"VX(class SimpleNamespace:
+const char* const M175[] = {R"VX(class SimpleNamespace:
     def __init__(self, mapping=None, /, **kw):
         for k, v in {**(mapping or {}), **kw}.items():
             setattr(self, k, v)
@@ -20385,7 +21692,7 @@ def new_class(name, bases=(), kwds=None, exec_body=None):
     kwds = dict(kwds or {})
     return kwds.pop("metaclass", type(bases[0]) if bases else type)(name, resolve_bases(bases), ns, **kwds)
 )VX", nullptr};
-const char* const M166[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
+const char* const M176[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
 from _types import GenericAlias, UnionType, _union_type, _type_name, _parameters, _substitute
 from types import MappingProxyType, NoneType
 import _collections_abc as _abc, collections as _col, re as _re, contextlib as _ctx, sys as _sys
@@ -20851,7 +22158,7 @@ _prohibited = frozenset({"__new__", "__init__", "__slots__", "__getnewargs__", "
 _special, _ASSERT_NEVER_REPR_MAX_LENGTH = frozenset({"__module__", "__name__", "__annotations__"}), 100
 EXCLUDED_ATTRIBUTES = frozenset({"_abc_impl", "_is_protocol", "_is_runtime_protocol", "__abstractmethods__", "__annotations__", "__dict__", "__doc__", "__init__", "__module__", "__new__", "__slots__", "__subclasshook__", "__weakref__", "__class_getitem__", "__match_args__", "__static_attributes__", "__firstlineno__", "__orig_bases__", "__parameters__", "__protocol_attrs__", "__non_callable_proto_members__", "__type_params__"})
 )VX", nullptr};
-const char* const M167[] = {R"VX(# Properties and names of characters.
+const char* const M177[] = {R"VX(# Properties and names of characters.
 unidata_version = __uni(10, "a")
 _none = object()
 def _or(v, default, what):
@@ -20882,7 +22189,7 @@ def lookup(name):
     if s is None: raise KeyError(f"undefined character name '{name}'")
     return s
 )VX", nullptr};
-const char* const M168[] = {R"VX(import asyncio, inspect
+const char* const M178[] = {R"VX(import asyncio, inspect
 from unittest.case import TestCase
 class IsolatedAsyncioTestCase(TestCase):
     loop_factory = None
@@ -20905,7 +22212,7 @@ class IsolatedAsyncioTestCase(TestCase):
         try: super().debug()
         finally: self._runner.close()
 )VX", nullptr};
-const char* const M169[] = {R"VX(# Test cases.
+const char* const M179[] = {R"VX(# Test cases.
 import sys, functools, difflib, pprint, re, warnings, collections, contextlib, traceback
 from unittest.util import safe_repr, _common_shorten_repr, _count_diff_all_purpose
 class SkipTest(Exception): pass
@@ -21237,7 +22544,7 @@ class _SubTest(TestCase):
     def shortDescription(self): return self.test_case.shortDescription()
     def __str__(self): return f"{self.test_case} {self._description()}"
 )VX", nullptr};
-const char* const M170[] = {R"VX(import sys, os, functools, types
+const char* const M180[] = {R"VX(import sys, os, functools, types
 from fnmatch import fnmatchcase
 from unittest import case, suite
 VALID_MODULE_NAME = __import__("re").compile(r"[_a-z]\w*\.(?:py|vx)$", 2)
@@ -21324,7 +22631,7 @@ def _skipped(name, reason):
     return type("ModuleSkipped", (case.TestCase,), {name: f})(name)
 defaultTestLoader = TestLoader()
 )VX", nullptr};
-const char* const M171[] = {R"VX(# Objects that stand in for others in tests and remember how they were used.
+const char* const M181[] = {R"VX(# Objects that stand in for others in tests and remember how they were used.
 import asyncio, builtins, contextlib, functools, inspect, sys
 from types import MethodType, ModuleType
 __all__ = ["Mock", "MagicMock", "patch", "sentinel", "DEFAULT", "ANY", "call", "create_autospec", "AsyncMock", "ThreadingMock", "FILTER_DIR", "NonCallableMock", "NonCallableMagicMock", "mock_open", "PropertyMock", "seal"]
@@ -22082,7 +23389,7 @@ def mock_open(mock=None, read_data=""):
     mock.side_effect, mock.return_value = reset, h
     return mock
 )VX", nullptr};
-const char* const M172[] = {R"VX(import io, sys, traceback
+const char* const M182[] = {R"VX(import io, sys, traceback
 class TestResult:
     _previousTestClass = None
     _moduleSetUpFailed = False
@@ -22123,7 +23430,7 @@ class TestResult:
     def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} run={self.testsRun} errors={len(self.errors)} failures={len(self.failures)}>"
 def failfast(method): return method
 )VX", nullptr};
-const char* const M173[] = {R"VX(import sys, time, warnings
+const char* const M183[] = {R"VX(import sys, time, warnings
 from unittest import result
 class _Out:
     def __init__(self, stream): self.stream = stream
@@ -22195,7 +23502,7 @@ class TextTestRunner:
         self.stream.flush()
         return r
 )VX", nullptr};
-const char* const M174[] = {R"VX(import sys
+const char* const M184[] = {R"VX(import sys
 from unittest.case import SkipTest, TestCase, doModuleCleanups
 class BaseTestSuite:
     _cleanup = True
@@ -22276,7 +23583,7 @@ class TestSuite(BaseTestSuite):
             self._error(result, f"setUpClass ({name(cls)})", e)
             cls.doClassCleanups()
 )VX", nullptr};
-const char* const M175[] = {R"VX(from collections import namedtuple as _nt
+const char* const M185[] = {R"VX(from collections import namedtuple as _nt
 _MAX_LENGTH = 80
 _Mismatch = _nt("Mismatch", "actual expected value")
 def safe_repr(obj, short=False):
@@ -22317,7 +23624,7 @@ def _count_diff_all_purpose(actual, expected):
         out.append(_Mismatch(0, n, x))
     return out
 )VX", nullptr};
-const char* const M176[] = {R"VX(# Tests. The parts are in unittest.case, .suite, .loader, .result, .runner and .mock.
+const char* const M186[] = {R"VX(# Tests. The parts are in unittest.case, .suite, .loader, .result, .runner and .mock.
 import sys
 __all__ = ["TestResult", "TestCase", "IsolatedAsyncioTestCase", "TestSuite", "TextTestRunner", "TestLoader", "FunctionTestCase", "main", "defaultTestLoader", "SkipTest", "skip", "skipIf", "skipUnless", "expectedFailure", "TextTestResult", "installHandler", "registerResult", "removeResult", "removeHandler", "addModuleCleanup", "doModuleCleanups", "enterModuleContext"]
 from unittest.result import TestResult
@@ -22360,7 +23667,7 @@ def __getattr__(name):
     if name in ("mock", "util", "case", "suite", "loader", "runner", "result", "async_case"): __import__("unittest." + name); return sys.modules["unittest." + name]
     raise AttributeError(f"module 'unittest' has no attribute {name!r}")
 )VX", nullptr};
-const char* const M177[] = {R"VX(class URLError(OSError):
+const char* const M187[] = {R"VX(class URLError(OSError):
     def __init__(self, reason, filename=None):
         super().__init__(reason)
         self.reason = reason
@@ -22383,7 +23690,7 @@ class ContentTooShortError(URLError):
         super().__init__(message)
         self.content = content
 )VX", nullptr};
-const char* const M178[] = {R"VX(import re, collections as _c
+const char* const M188[] = {R"VX(import re, collections as _c
 _SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
 _HIER = {"", "ftp", "http", "https", "ws", "wss", "file", "sftp", "nfs", "imap", "gopher", "wais", "mms", "shttp", "prospero", "rtsp", "rtsps", "rtspu", "svn", "svn+ssh"}
 uses_relative, uses_netloc, uses_params = sorted(_HIER), sorted(_HIER | {"git", "git+ssh", "telnet", "snews", "rsync", "nntp"}), ["", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"]
@@ -22557,7 +23864,7 @@ def _old(name, f):
     return g
 for _n in ("splitport", "splitnport", "splituser", "splitpasswd", "splitquery", "splittag", "splitattr", "splitvalue", "splittype", "splithost"): globals()[_n] = _old(_n, globals()["_" + _n])
 )VX", nullptr};
-const char* const M179[] = {R"VX(# profile: standard
+const char* const M189[] = {R"VX(# profile: standard
 import http.client, base64 as _b64, hashlib as _hashlib, io as _io, os as _os, re as _re
 from urllib.parse import urlsplit, urljoin, unquote, unquote_to_bytes, quote, urlparse, _splitport
 from urllib.error import URLError, HTTPError, ContentTooShortError
@@ -22962,7 +24269,7 @@ def parse_keqv_list(l):
         out[k] = v[1:-1] if v[:1] == '"' == v[-1:] else v
     return out
 )VX", nullptr};
-const char* const M180[] = {R"VX(# What urllib.request returns for addresses that are not on the web: a file with headers.
+const char* const M190[] = {R"VX(# What urllib.request returns for addresses that are not on the web: a file with headers.
 class addbase:
     """A file object together with everything needed to use it as one."""
     def __init__(self, fp): self.fp, self.file, self.delete, self.name = fp, fp, False, "<urllib response>"
@@ -22999,7 +24306,7 @@ class addinfourl(addinfo):
     def getcode(self): return self.code
     def geturl(self): return self.url
 )VX", nullptr};
-const char* const M181[] = {R"VX(# robots.txt: which pages a crawler may fetch.
+const char* const M191[] = {R"VX(# robots.txt: which pages a crawler may fetch.
 import collections, urllib.parse, time
 __all__ = ["RobotFileParser"]
 RequestRate = collections.namedtuple("RequestRate", "requests seconds")
@@ -23084,10 +24391,10 @@ class RobotFileParser:
         e = self._entry(useragent) if self.mtime() else None
         return e.req_rate if e else None
     def site_maps(self): return self.sitemaps or None
-    def __str__(self): return "\n\n".join([str(e) for e in self.entries + ([self.default_entry] if self.default_entry is not None else [])])
+    def __str__(self): return "\n\n".join([str(e) for e in ([self.default_entry] if self.default_entry is not None else []) + self.entries])
 )VX", nullptr};
-const char* const M182[] = {R"VX()VX", nullptr};
-const char* const M183[] = {R"VX(import hashlib as _h
+const char* const M192[] = {R"VX()VX", nullptr};
+const char* const M193[] = {R"VX(import hashlib as _h
 RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
 class SafeUUID:
     safe, unsafe, unknown = 0, -1, None
@@ -23169,7 +24476,7 @@ def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 )VX", nullptr};
-const char* const M184[] = {R"VX(# profile: standard
+const char* const M194[] = {R"VX(# profile: standard
 """VXPM, the package manager of VX: vx pm <command>.
 
 vx.toml   what a project needs (written by hand or by `vx pm add`)
@@ -23900,7 +25207,7 @@ def main(argv=None):
         return 1
 def _cli(argv=None): raise SystemExit(main(argv))
 )VX", nullptr};
-const char* const M185[] = {R"VX(import sys
+const char* const M195[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -24010,7 +25317,170 @@ def _setoption(arg):
     import re
     filterwarnings(_getaction(action), re.escape(message) if message else "", _getcategory(category), re.escape(module) + r"\Z" if module else "", int(lineno or 0))
 )VX", nullptr};
-const char* const M186[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M196[] = {R"VX(# profile: standard
+# WAV files with PCM sound.
+import struct, builtins
+from collections import namedtuple
+__all__ = ["open", "Error", "Wave_read", "Wave_write"]
+class Error(Exception): pass
+WAVE_FORMAT_PCM, WAVE_FORMAT_EXTENSIBLE, KSDATAFORMAT_SUBTYPE_PCM = 1, 0xFFFE, b"\x01\0\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71"
+_wave_params = namedtuple("_wave_params", "nchannels sampwidth framerate nframes comptype compname")
+class Wave_read:
+    def __init__(self, f):
+        self._own = isinstance(f, str) or hasattr(f, "__fspath__")
+        self._file = builtins.open(f, "rb") if self._own else f
+        try: self._start()
+        except BaseException:
+            if self._own: self._file.close()
+            raise
+    def _start(self):
+        f = self._file
+        h = f.read(12)
+        if len(h) < 12: raise EOFError
+        if h[:4] != b"RIFF": raise Error("file does not start with RIFF id")
+        if h[8:] != b"WAVE": raise Error("not a WAVE file")
+        self._pos, fmt = 0, False
+        while True:
+            c = f.read(8)
+            if len(c) < 8: raise Error("fmt chunk and/or data chunk missing")
+            name, size = c[:4], struct.unpack("<I", c[4:])[0]
+            if name == b"fmt ":
+                b = f.read(size + (size & 1))
+                try: kind, self._nchannels, self._framerate, _, _ = struct.unpack_from("<HHLLH", b)
+                except struct.error: raise EOFError from None
+                if kind not in (WAVE_FORMAT_PCM, WAVE_FORMAT_EXTENSIBLE): raise Error(f"unknown format: {kind!r}")
+                try: bits = struct.unpack_from("<H", b, 14)[0]
+                except struct.error: raise EOFError from None
+                if kind == WAVE_FORMAT_EXTENSIBLE and b[24:40] != KSDATAFORMAT_SUBTYPE_PCM: raise Error("unknown extended format")
+                self._sampwidth = (bits + 7) // 8
+                if not self._sampwidth: raise Error("bad sample width")
+                if not self._nchannels: raise Error("bad # of channels")
+                self._framesize, fmt = self._nchannels * self._sampwidth, True
+            elif name == b"data":
+                if not fmt: raise Error("data chunk before fmt chunk")
+                self._nframes, self._left = size // self._framesize, size
+                try: self._data = f.tell()
+                except (AttributeError, OSError): self._data = None
+                return
+            else: f.read(size + (size & 1))
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def getfp(self): return self._file
+    def rewind(self): self.setpos(0)
+    def close(self):
+        f, self._file = self._file, None
+        if f and self._own: f.close()
+    def tell(self): return self._pos
+    def getnchannels(self): return self._nchannels
+    def getnframes(self): return self._nframes
+    def getsampwidth(self): return self._sampwidth
+    def getframerate(self): return self._framerate
+    def getcomptype(self): return "NONE"
+    def getcompname(self): return "not compressed"
+    def getparams(self): return _wave_params(self._nchannels, self._sampwidth, self._framerate, self._nframes, "NONE", "not compressed")
+    def setpos(self, pos):
+        if pos < 0 or pos > self._nframes: raise Error("position not in range")
+        self._pos = pos
+        self._file.seek(self._data + pos * self._framesize)
+    def readframes(self, n):
+        n = min(n, self._nframes - self._pos)
+        if n <= 0: return b""
+        b = self._file.read(n * self._framesize)
+        self._pos += len(b) // self._framesize
+        return b
+class Wave_write:
+    def __init__(self, f):
+        self._own = isinstance(f, str) or hasattr(f, "__fspath__")
+        self._file = builtins.open(f, "wb") if self._own else f
+        self._nchannels = self._sampwidth = self._framerate = self._nframes = self._written = self._bytes = 0
+        self._at = None
+    def __del__(self): self.close()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def _free(self):
+        if self._at is not None: raise Error("cannot change parameters after starting to write")
+    def setnchannels(self, n):
+        self._free()
+        if n < 1: raise Error("bad # of channels")
+        self._nchannels = n
+    def getnchannels(self):
+        if not self._nchannels: raise Error("number of channels not set")
+        return self._nchannels
+    def setsampwidth(self, n):
+        self._free()
+        if not 1 <= n <= 4: raise Error("bad sample width")
+        self._sampwidth = n
+    def getsampwidth(self):
+        if not self._sampwidth: raise Error("sample width not set")
+        return self._sampwidth
+    def setframerate(self, n):
+        self._free()
+        if n <= 0: raise Error("bad frame rate")
+        self._framerate = int(round(n))
+    def getframerate(self):
+        if not self._framerate: raise Error("frame rate not set")
+        return self._framerate
+    def setnframes(self, n):
+        self._free()
+        self._nframes = n
+    def getnframes(self): return self._written
+    def setcomptype(self, kind, name):
+        self._free()
+        if kind != "NONE": raise Error("unsupported compression type")
+    def getcomptype(self): return "NONE"
+    def getcompname(self): return "not compressed"
+    def setparams(self, params):
+        self._free()
+        c, w, r, n, kind, name = params
+        self.setnchannels(c); self.setsampwidth(w); self.setframerate(r); self.setnframes(n); self.setcomptype(kind, name)
+    def getparams(self):
+        if not self._nchannels or not self._sampwidth or not self._framerate: raise Error("not all parameters set")
+        return _wave_params(self._nchannels, self._sampwidth, self._framerate, self._nframes, "NONE", "not compressed")
+    def tell(self): return self._written
+    def _head(self, size):
+        if self._at is not None: return
+        if not self._nchannels: raise Error("# channels not specified")
+        if not self._sampwidth: raise Error("sample width not specified")
+        if not self._framerate: raise Error("sampling rate not specified")
+        if not self._nframes: self._nframes = size // (self._nchannels * self._sampwidth)
+        n, a = self._nframes * self._nchannels * self._sampwidth, self._nchannels * self._sampwidth
+        try: self._at = self._file.tell()
+        except (AttributeError, OSError): self._at = -1
+        self._said = n
+        self._file.write(struct.pack("<4sL4s4sLHHLLHH4sL", b"RIFF", 36 + n, b"WAVE", b"fmt ", 16, 1, self._nchannels, self._framerate, a * self._framerate, a, self._sampwidth * 8, b"data", n))
+    def writeframesraw(self, data):
+        data = bytes(data)
+        self._head(len(data))
+        self._written += len(data) // (self._sampwidth * self._nchannels)
+        self._file.write(data)
+        self._bytes += len(data)
+    def writeframes(self, data):
+        self.writeframesraw(data)
+        self._fix()
+    def _fix(self):
+        if self._said == self._bytes or self._at < 0: return
+        here = self._file.tell()
+        self._file.seek(self._at + 4); self._file.write(struct.pack("<L", 36 + self._bytes))
+        self._file.seek(self._at + 40); self._file.write(struct.pack("<L", self._bytes))
+        self._file.seek(here)
+        self._said = self._bytes
+    def close(self):
+        f = getattr(self, "_file", None)
+        if not f: return
+        try:
+            self._head(0)
+            self._fix()
+            f.flush()
+        finally:
+            self._file = None
+            if self._own: f.close()
+def open(f, mode=None):
+    mode = mode or getattr(f, "mode", "rb")
+    if mode in ("r", "rb"): return Wave_read(f)
+    if mode in ("w", "wb"): return Wave_write(f)
+    raise Error("mode must be 'r', 'rb', 'w', or 'wb'")
+)VX", nullptr};
+const char* const M197[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -24187,7 +25657,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M187[] = {R"VX(# profile: standard
+const char* const M198[] = {R"VX(# profile: standard
 # Opens a page in the browser of the system. Starting programs needs the right to run them.
 import os, sys
 class Error(Exception): pass
@@ -24215,7 +25685,7 @@ def open(url, new=0, autoraise=True): return get().open(url, new, autoraise)
 def open_new(url): return open(url, 1)
 def open_new_tab(url): return open(url, 2)
 )VX", nullptr};
-const char* const M188[] = {R"VX(# profile: standard
+const char* const M199[] = {R"VX(# profile: standard
 # Runs WSGI applications.
 import sys, time
 from wsgiref.util import FileWrapper, guess_scheme, is_hop_by_hop
@@ -24305,7 +25775,7 @@ class CGIHandler(BaseCGIHandler):
         import os
         BaseCGIHandler.__init__(self, sys.stdin.buffer, sys.stdout.buffer, sys.stderr, dict(os.environ), multithread=False, multiprocess=True)
 )VX", nullptr};
-const char* const M189[] = {R"VX(# Response headers.
+const char* const M200[] = {R"VX(# Response headers.
 class Headers:
     def __init__(self, headers=None):
         self._headers = [] if headers is None else headers
@@ -24329,7 +25799,7 @@ class Headers:
         return r
     def add_header(self, _name, _value, **_params): self._headers.append((_name, "; ".join(([_value] if _value is not None else []) + [k.replace("_", "-") if v is None else f'{k.replace("_", "-")}="{v}"' for k, v in _params.items()])))
 )VX", nullptr};
-const char* const M190[] = {R"VX(# profile: standard
+const char* const M201[] = {R"VX(# profile: standard
 # A small web server for WSGI applications.
 import sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -24374,7 +25844,7 @@ def demo_app(environ, start_response):
     return ["\n".join(out).encode("utf-8")]
 def make_server(host, port, app, server_class=WSGIServer, handler_class=WSGIRequestHandler): s = server_class((host, port), handler_class); s.set_app(app); return s
 )VX", nullptr};
-const char* const M191[] = {R"VX(# Helpers for WSGI programs.
+const char* const M202[] = {R"VX(# Helpers for WSGI programs.
 import posixpath
 from urllib.parse import quote
 class FileWrapper:
@@ -24418,12 +25888,12 @@ def setup_testing_defaults(environ):
 _hop = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 def is_hop_by_hop(header_name): return header_name.lower() in _hop
 )VX", nullptr};
-const char* const M192[] = {R"VX(# Checks of the interface.
+const char* const M203[] = {R"VX(# Checks of the interface.
 def validator(application): return application
 )VX", nullptr};
-const char* const M193[] = {R"VX(# The interface between web servers and applications (PEP 3333).
+const char* const M204[] = {R"VX(# The interface between web servers and applications (PEP 3333).
 )VX", nullptr};
-const char* const M194[] = {R"VX(# XML as a tree of elements.
+const char* const M205[] = {R"VX(# XML as a tree of elements.
 import io, re
 __all__ = ["Comment", "dump", "Element", "ElementTree", "canonicalize", "fromstring", "fromstringlist", "indent", "iselement", "iterparse", "parse", "ParseError", "PI", "ProcessingInstruction", "QName", "SubElement", "tostring", "tostringlist", "TreeBuilder", "VERSION", "XML", "XMLID", "XMLParser", "XMLPullParser", "register_namespace"]
 VERSION = "1.3.0"
@@ -24928,18 +26398,18 @@ def canonicalize(xml_data=None, *, out=None, from_file=None, with_comments=False
     if out is None: return text
     out.write(text)
 )VX", nullptr};
-const char* const M195[] = {R"VX(# Trees of elements.
+const char* const M206[] = {R"VX(# Trees of elements.
 )VX", nullptr};
-const char* const M196[] = {R"VX(# Texts and numbers of the errors.
+const char* const M207[] = {R"VX(# Texts and numbers of the errors.
 messages = {1: "out of memory", 2: "syntax error", 3: "no element found", 4: "not well-formed (invalid token)", 5: "unclosed token", 6: "partial character", 7: "mismatched tag", 8: "duplicate attribute", 9: "junk after document element", 10: "illegal parameter entity reference", 11: "undefined entity", 12: "recursive entity reference", 13: "asynchronous entity", 14: "reference to invalid character number", 15: "reference to binary entity", 16: "reference to external entity in attribute", 17: "XML or text declaration not at start of entity", 18: "unknown encoding", 19: "encoding specified in XML declaration is incorrect", 20: "unclosed CDATA section", 27: "unbound prefix", 28: "must not undeclare prefix", 30: "XML declaration not well-formed", 36: "parsing finished", 43: "limit on input amplification factor (from DTD and entities) breached"}
 codes = {v: k for k, v in messages.items()}
 XML_ERROR_SYNTAX, XML_ERROR_NO_ELEMENTS, XML_ERROR_INVALID_TOKEN, XML_ERROR_UNCLOSED_TOKEN, XML_ERROR_TAG_MISMATCH, XML_ERROR_DUPLICATE_ATTRIBUTE, XML_ERROR_JUNK_AFTER_DOC_ELEMENT, XML_ERROR_UNDEFINED_ENTITY, XML_ERROR_UNKNOWN_ENCODING, XML_ERROR_FINISHED = [messages[n] for n in (2, 3, 4, 5, 7, 8, 9, 11, 18, 36)]
 )VX", nullptr};
-const char* const M197[] = {R"VX(# Numbers of element models.
+const char* const M208[] = {R"VX(# Numbers of element models.
 XML_CTYPE_EMPTY, XML_CTYPE_ANY, XML_CTYPE_MIXED, XML_CTYPE_NAME, XML_CTYPE_CHOICE, XML_CTYPE_SEQ = 1, 2, 3, 4, 5, 6
 XML_CQUANT_NONE, XML_CQUANT_OPT, XML_CQUANT_REP, XML_CQUANT_PLUS = 0, 1, 2, 3
 )VX", nullptr};
-const char* const M198[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
+const char* const M209[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
 import re
 from xml.parsers.expat import errors, model
 version_info, EXPAT_VERSION, native_encoding = (2, 6, 0), "expat_2.6.0", "UTF-8"
@@ -25268,9 +26738,9 @@ def ParserCreate(encoding=None, namespace_separator=None, intern=None):
     if namespace_separator is not None and len(namespace_separator) > 1: raise ValueError("namespace_separator must be at most one character, omitted, or None")
     return XMLParserType(encoding, namespace_separator, intern)
 )VX", nullptr};
-const char* const M199[] = {R"VX(# XML parsers.
+const char* const M210[] = {R"VX(# XML parsers.
 )VX", nullptr};
-const char* const M200[] = {R"VX(# What a SAX program overrides.
+const char* const M211[] = {R"VX(# What a SAX program overrides.
 version = "2.0beta"
 class ErrorHandler:
     def error(self, exception): raise exception
@@ -25299,7 +26769,7 @@ class EntityResolver:
 feature_namespaces, feature_external_ges, feature_external_pes, feature_validation = [f"http://xml.org/sax/features/{n}" for n in ("namespaces", "external-general-entities", "external-parameter-entities", "validation")]
 property_lexical_handler = "http://xml.org/sax/properties/lexical-handler"
 )VX", nullptr};
-const char* const M201[] = {R"VX(# Escaping of text for XML.
+const char* const M212[] = {R"VX(# Escaping of text for XML.
 def escape(data, entities={}):
     data = data.replace("&", "&amp;").replace(">", "&gt;").replace("<", "&lt;")
     for k, v in entities.items(): data = data.replace(k, v)
@@ -25336,7 +26806,7 @@ class XMLGenerator(ContentHandler):
     def ignorableWhitespace(self, content): self._close(); self._w(content)
     def processingInstruction(self, target, data): self._close(); self._w(f"<?{target} {data}?>")
 )VX", nullptr};
-const char* const M202[] = {R"VX(# XML as a series of calls.
+const char* const M213[] = {R"VX(# XML as a series of calls.
 from xml.sax import handler, xmlreader
 from xml.sax.handler import ContentHandler, ErrorHandler
 from xml.sax.xmlreader import InputSource, AttributesImpl
@@ -25412,7 +26882,7 @@ def parseString(string, handler, errorHandler=None):
     import io
     parse(io.StringIO(string) if isinstance(string, str) else io.BytesIO(string), handler, errorHandler)
 )VX", nullptr};
-const char* const M203[] = {R"VX(# Attributes and sources of SAX.
+const char* const M214[] = {R"VX(# Attributes and sources of SAX.
 class AttributesImpl:
     def __init__(self, attrs): self._attrs = attrs
     def getLength(self): return len(self._attrs)
@@ -25439,9 +26909,317 @@ class InputSource:
     def setEncoding(self, e): self._encoding = e
     def getEncoding(self): return self._encoding
 )VX", nullptr};
-const char* const M204[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
+const char* const M215[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
 )VX", nullptr};
-const char* const M205[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M216[] = {R"VX(# profile: standard
+import base64, datetime, time, decimal, urllib.parse, http.client, gzip, io
+from xml.sax.saxutils import escape as _esc
+from xml.etree import ElementTree as _ET
+MAXINT, MININT = 2 ** 31 - 1, -2 ** 31
+PARSE_ERROR, SERVER_ERROR, APPLICATION_ERROR, SYSTEM_ERROR, TRANSPORT_ERROR = -32700, -32600, -32500, -32400, -32300
+NOT_WELLFORMED_ERROR, UNSUPPORTED_ENCODING, INVALID_ENCODING_CHAR, INVALID_XMLRPC, METHOD_NOT_FOUND, INVALID_METHOD_PARAMS, INTERNAL_ERROR = -32700, -32701, -32702, -32600, -32601, -32602, -32603
+class Error(Exception): __str__ = object.__str__
+class ProtocolError(Error):
+    def __init__(self, url, errcode, errmsg, headers):
+        Error.__init__(self)
+        self.url, self.errcode, self.errmsg, self.headers = url, errcode, errmsg, headers
+    def __repr__(self): return f"<{type(self).__name__} for {self.url}: {self.errcode} {self.errmsg}>"
+class ResponseError(Error): pass
+class Fault(Error):
+    def __init__(self, faultCode, faultString, **extra):
+        Error.__init__(self)
+        self.faultCode, self.faultString = faultCode, faultString
+    def __repr__(self): return f"<{type(self).__name__} {self.faultCode}: {self.faultString!r}>"
+    __str__ = __repr__
+boolean = Boolean = bool
+def _when(v): return v.strftime("%Y%m%dT%H:%M:%S") if isinstance(v, datetime.datetime) else "%04d%02d%02dT%02d:%02d:%02d" % tuple(v)[:6]
+class DateTime:
+    def __init__(self, value=0): self.value = value if isinstance(value, str) else _when(value if isinstance(value, (datetime.datetime, tuple, time.struct_time)) else time.localtime(value or time.time()))
+    def __lt__(self, o): return self.value < DateTime(o).value if isinstance(o, datetime.datetime) else self.value < (o.value if isinstance(o, DateTime) else o)
+    def __eq__(self, o): return self.value == (o.value if isinstance(o, DateTime) else _when(o) if isinstance(o, datetime.datetime) else o)
+    def __hash__(self): return hash(self.value)
+    def timetuple(self): return time.strptime(self.value, "%Y%m%dT%H:%M:%S")
+    def __str__(self): return self.value
+    def __repr__(self): return f"<{type(self).__name__} {self.value!r} at {id(self):#x}>"
+class Binary:
+    def __init__(self, data=None):
+        if data is not None and not isinstance(data, (bytes, bytearray)): raise TypeError(f"expected bytes or bytearray, not {type(data).__name__}")
+        self.data = bytes(data or b"")
+    def __str__(self): return str(self.data, "latin-1")
+    def __eq__(self, o): return self.data == (o.data if isinstance(o, Binary) else o)
+    def __hash__(self): return hash(self.data)
+    def decode(self, data): self.data = base64.decodebytes(data)
+    def encode(self, out): out.write("<value><base64>\n" + base64.encodebytes(self.data).decode("ascii") + "</base64></value>\n")
+WRAPPERS = (DateTime, Binary)
+class Marshaller:
+    def __init__(self, encoding=None, allow_none=False): self.memo, self.encoding, self.allow_none = set(), encoding, allow_none
+    def dumps(self, values):
+        out = []
+        if isinstance(values, Fault): out += ["<fault>\n", self._value({"faultCode": values.faultCode, "faultString": values.faultString}), "</fault>\n"]
+        else: out += ["<params>\n", *[f"<param>\n{self._value(v)}</param>\n" for v in values], "</params>\n"]
+        return "".join(out)
+    def _value(self, v):
+        if v is None:
+            if not self.allow_none: raise TypeError("cannot marshal None unless allow_none is enabled")
+            return "<value><nil/></value>"
+        if isinstance(v, bool): return f"<value><boolean>{int(v)}</boolean></value>\n"
+        if isinstance(v, int):
+            if not MININT <= v <= MAXINT: raise OverflowError("int exceeds XML-RPC limits")
+            return f"<value><int>{v}</int></value>\n"
+        if isinstance(v, float): return f"<value><double>{v!r}</double></value>\n"
+        if isinstance(v, str): return f"<value><string>{_esc(v)}</string></value>\n"
+        if isinstance(v, (bytes, bytearray)): v = Binary(v)
+        if isinstance(v, Binary):
+            b = io.StringIO()
+            v.encode(b)
+            return b.getvalue()
+        if isinstance(v, (datetime.datetime, DateTime)): return f"<value><dateTime.iso8601>{v.value if isinstance(v, DateTime) else _when(v)}</dateTime.iso8601></value>\n"
+        if isinstance(v, (list, tuple, dict)):
+            if id(v) in self.memo: raise TypeError(f"cannot marshal recursive {'dictionaries' if isinstance(v, dict) else 'sequences'}")
+            self.memo.add(id(v))
+            if isinstance(v, dict):
+                for k in v:
+                    if not isinstance(k, str): raise TypeError("dictionary key must be string")
+                s = "<value><struct>\n" + "".join([f"<member>\n<name>{_esc(k)}</name>\n{self._value(x)}</member>\n" for k, x in v.items()]) + "</struct></value>\n"
+            else: s = "<value><array><data>\n" + "".join([self._value(x) for x in v]) + "</data></array></value>\n"
+            self.memo.discard(id(v))
+            return s
+        if not hasattr(v, "__dict__"): raise TypeError(f"cannot marshal {type(v)} objects")
+        return self._value(dict(v.__dict__))
+FastMarshaller = None
+def _load(e, dt, by):
+    if not len(e): return e.text or ""
+    e = e[0]
+    t, s = e.tag.split("}")[-1], e.text or ""
+    if t in ("int", "i1", "i2", "i4", "i8", "biginteger"): return int(s)
+    if t == "boolean":
+        if s.strip() not in ("0", "1"): raise TypeError("bad boolean value")
+        return s.strip() == "1"
+    if t in ("double", "float"): return float(s)
+    if t == "bigdecimal": return decimal.Decimal(s)
+    if t == "string" or t == "name": return s
+    if t == "nil": return None
+    if t == "base64": b = base64.b64decode(s); return b if by else Binary(b)
+    if t == "dateTime.iso8601": s = s.strip(); return datetime.datetime.strptime(s, "%Y%m%dT%H:%M:%S") if dt else DateTime(s)
+    if t == "array": return [_load(v, dt, by) for v in e[0]] if len(e) else []
+    if t == "struct": return {m.find("name").text or "": _load(m.find("value"), dt, by) for m in e}
+    raise ResponseError("unknown tag %r" % t)
+def loads(data, use_datetime=False, use_builtin_types=False):
+    if isinstance(data, bytes): head = data[:2000].lower(); bad = b"<!entity" in head
+    else: bad = "<!entity" in data[:2000].lower()
+    if bad: raise ResponseError("entity declarations are not accepted")
+    try: root = _ET.fromstring(data)
+    except _ET.ParseError as e:
+        from xml.parsers import expat
+        raise expat.ExpatError(str(e)) from None
+    dt = use_datetime or use_builtin_types
+    name = root.findtext("methodName")
+    f = root.find("fault")
+    if f is not None: raise Fault(**_load(f.find("value"), dt, use_builtin_types))
+    ps = root if root.tag == "params" else root.find("params")
+    if ps is None and name is None: raise ResponseError()
+    return tuple([_load(p.find("value"), dt, use_builtin_types) for p in ps]) if ps is not None else (), name
+def dumps(params, methodname=None, methodresponse=None, encoding=None, allow_none=False):
+    if not isinstance(params, (tuple, Fault)): raise AssertionError("argument must be tuple or Fault instance")
+    if isinstance(params, Fault): methodresponse = 1
+    elif methodresponse and isinstance(params, tuple): assert len(params) == 1, "response tuple must be a singleton"
+    data = Marshaller(encoding, allow_none).dumps(params)
+    head = f"<?xml version='1.0' encoding='{encoding}'?>\n" if encoding and encoding != "utf-8" else "<?xml version='1.0'?>\n"
+    if methodname: return head + f"<methodCall>\n<methodName>{_esc(methodname)}</methodName>\n{data}</methodCall>\n"
+    return head + f"<methodResponse>\n{data}</methodResponse>\n" if methodresponse else data
+def gzip_encode(data): return gzip.compress(data)
+def gzip_decode(data, max_decode=20971520):
+    try: out = gzip.GzipFile(fileobj=io.BytesIO(data)).read(-1 if max_decode < 0 else max_decode + 1)
+    except OSError: raise ValueError("invalid data") from None
+    if 0 <= max_decode < len(out): raise ValueError("max gzipped payload length exceeded")
+    return out
+class _Method:
+    def __init__(self, send, name): self.__send, self.__name = send, name
+    def __getattr__(self, name): return _Method(self.__send, f"{self.__name}.{name}")
+    def __call__(self, *args): return self.__send(self.__name, args)
+class _MultiCallMethod(_Method): pass
+class MultiCallIterator:
+    def __init__(self, results): self.results = results
+    def __getitem__(self, i):
+        r = self.results[i]
+        if isinstance(r, dict): raise Fault(r["faultCode"], r["faultString"])
+        if isinstance(r, list): return r[0]
+        raise ValueError("unexpected type in multicall result")
+class MultiCall:
+    def __init__(self, server): self.__server, self.__calls = server, []
+    def __repr__(self): return f"<{type(self).__name__} at {id(self):#x}>"
+    def __getattr__(self, name): return _Method(lambda n, a: self.__calls.append((n, a)), name)
+    def __call__(self): return MultiCallIterator(self.__server.system.multicall([{"methodName": n, "params": a} for n, a in self.__calls]))
+class Transport:
+    user_agent, accept_gzip_encoding, encode_threshold = "Python-xmlrpc/3.13", True, None
+    def __init__(self, use_datetime=False, use_builtin_types=False, *, headers=()): self._use_datetime, self._use_builtin_types, self._headers, self._connection = use_datetime, use_builtin_types, list(headers), (None, None)
+    def request(self, host, handler, request_body, verbose=False):
+        for last in (False, True):
+            try: return self.single_request(host, handler, request_body, verbose)
+            except (http.client.RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                if last: raise
+    def single_request(self, host, handler, request_body, verbose=False):
+        try:
+            c = self.send_request(host, handler, request_body, verbose)
+            r = c.getresponse()
+            if r.status == 200:
+                b = r.read()
+                if r.getheader("Content-Encoding", "") == "gzip": b = gzip_decode(b)
+                a, _ = loads(b, self._use_datetime, self._use_builtin_types)
+                return a
+        except Fault: raise
+        except Exception:
+            self.close()
+            raise
+        r.read()
+        raise ProtocolError(host + handler, r.status, r.reason, dict(r.getheaders()))
+    def get_host_info(self, host):
+        auth, at, h = host.rpartition("@")
+        return h, [("Authorization", "Basic " + base64.b64encode(urllib.parse.unquote_to_bytes(auth)).decode())] if at else []
+    def make_connection(self, host):
+        if self._connection[1] is None or host != self._connection[0]:
+            h, self._extra_headers = self.get_host_info(host)
+            self._connection = host, http.client.HTTPConnection(h)
+        return self._connection[1]
+    def close(self):
+        c, self._connection = self._connection[1], (None, None)
+        if c: c.close()
+    def send_request(self, host, handler, request_body, debug):
+        c = self.make_connection(host)
+        heads = self._headers + self._extra_headers + [("Accept-Encoding", "gzip")] * bool(self.accept_gzip_encoding) + [("Content-Type", "text/xml"), ("User-Agent", self.user_agent)]
+        if self.encode_threshold is not None and len(request_body) > self.encode_threshold: heads, request_body = heads + [("Content-Encoding", "gzip")], gzip_encode(request_body)
+        c.request("POST", handler, request_body, dict(heads))
+        return c
+class SafeTransport(Transport):
+    def __init__(self, use_datetime=False, use_builtin_types=False, *, headers=(), context=None):
+        super().__init__(use_datetime, use_builtin_types, headers=headers)
+        self.context = context
+    def make_connection(self, host):
+        if self._connection[1] is None or host != self._connection[0]:
+            h, self._extra_headers = self.get_host_info(host)
+            self._connection = host, http.client.HTTPSConnection(h, context=self.context)
+)VX", R"VX(        return self._connection[1]
+class ServerProxy:
+    def __init__(self, uri, transport=None, encoding=None, verbose=False, allow_none=False, use_datetime=False, use_builtin_types=False, *, headers=(), context=None):
+        p = urllib.parse.urlsplit(uri)
+        if p.scheme not in ("http", "https"): raise OSError("unsupported XML-RPC protocol")
+        self.__host, self.__handler = p.netloc, urllib.parse.urlunsplit(["", "", p.path, p.query, p.fragment]) or "/RPC2"
+        self.__transport = transport or (SafeTransport(use_datetime, use_builtin_types, headers=headers, context=context) if p.scheme == "https" else Transport(use_datetime, use_builtin_types, headers=headers))
+        self.__encoding, self.__verbose, self.__allow_none = encoding or "utf-8", verbose, allow_none
+    def __close(self): self.__transport.close()
+    def __request(self, name, params):
+        r = self.__transport.request(self.__host, self.__handler, dumps(params, name, encoding=self.__encoding, allow_none=self.__allow_none).encode(self.__encoding, "xmlcharrefreplace"), verbose=self.__verbose)
+        return r[0] if len(r) == 1 else r
+    def __repr__(self): return f"<{type(self).__name__} for {self.__host}{self.__handler}>"
+    def __getattr__(self, name): return _Method(self.__request, name)
+    def __call__(self, attr):
+        if attr == "close": return self.__close
+        if attr == "transport": return self.__transport
+        raise AttributeError(f"Attribute {attr!r} not found")
+    def __enter__(self): return self
+    def __exit__(self, *a): self.__close()
+Server = ServerProxy
+)VX", nullptr};
+const char* const M217[] = {R"VX(# profile: standard
+from xmlrpc.client import Fault, dumps, loads, gzip_encode, gzip_decode
+from http.server import BaseHTTPRequestHandler
+from functools import partial
+import socketserver, inspect, sys
+def resolve_dotted_attribute(obj, attr, allow_dotted_names=True):
+    for i in attr.split(".") if allow_dotted_names else [attr]:
+        if i.startswith("_"): raise AttributeError(f'attempt to access private attribute "{i}"')
+        obj = getattr(obj, i)
+    return obj
+def list_public_methods(obj): return [m for m in dir(obj) if not m.startswith("_") and callable(getattr(obj, m))]
+class SimpleXMLRPCDispatcher:
+    def __init__(self, allow_none=False, encoding=None, use_builtin_types=False): self.funcs, self.instance, self.allow_none, self.encoding, self.use_builtin_types = {}, None, allow_none, encoding or "utf-8", use_builtin_types
+    def register_instance(self, instance, allow_dotted_names=False): self.instance, self.allow_dotted_names = instance, allow_dotted_names
+    def register_function(self, function=None, name=None):
+        if function is None: return partial(self.register_function, name=name)
+        self.funcs[name or function.__name__] = function
+        return function
+    def register_introspection_functions(self): self.funcs.update({"system.listMethods": self.system_listMethods, "system.methodSignature": self.system_methodSignature, "system.methodHelp": self.system_methodHelp})
+    def register_multicall_functions(self): self.funcs["system.multicall"] = self.system_multicall
+    def _marshaled_dispatch(self, data, dispatch_method=None, path=None):
+        try:
+            params, method = loads(data, use_builtin_types=self.use_builtin_types)
+            r = dumps((dispatch_method(method, params) if dispatch_method else self._dispatch(method, params),), methodresponse=1, allow_none=self.allow_none, encoding=self.encoding)
+        except Fault as f: r = dumps(f, allow_none=self.allow_none, encoding=self.encoding)
+        except BaseException as e: r = dumps(Fault(1, f"{type(e)}:{e}"), encoding=self.encoding, allow_none=self.allow_none)
+        return r.encode(self.encoding, "xmlcharrefreplace")
+    def system_listMethods(self):
+        names = {*self.funcs}
+        if self.instance is not None: names |= {*self.instance._listMethods()} if hasattr(self.instance, "_listMethods") else {*list_public_methods(self.instance)} if not hasattr(self.instance, "_dispatch") else set()
+        return sorted(names)
+    def system_methodSignature(self, method_name): return "signatures not supported"
+    def system_methodHelp(self, method_name):
+        m = self.funcs.get(method_name)
+        if m is None and self.instance is not None:
+            if hasattr(self.instance, "_methodHelp"): return self.instance._methodHelp(method_name)
+            if not hasattr(self.instance, "_dispatch"):
+                try: m = resolve_dotted_attribute(self.instance, method_name, self.allow_dotted_names)
+                except AttributeError: pass
+        return "" if m is None else inspect.getdoc(m) or ""
+    def system_multicall(self, call_list):
+        out = []
+        for c in call_list:
+            try: out.append([self._dispatch(c["methodName"], c["params"])])
+            except Fault as f: out.append({"faultCode": f.faultCode, "faultString": f.faultString})
+            except BaseException as e: out.append({"faultCode": 1, "faultString": f"{type(e)}:{e}"})
+        return out
+    def _dispatch(self, method, params):
+        f = self.funcs.get(method)
+        if f is not None: return f(*params)
+        if self.instance is not None:
+            if hasattr(self.instance, "_dispatch"): return self.instance._dispatch(method, params)
+            try: f = resolve_dotted_attribute(self.instance, method, self.allow_dotted_names)
+            except AttributeError: pass
+            else: return f(*params)
+        raise Exception(f'method "{method}" is not supported')
+class SimpleXMLRPCRequestHandler(BaseHTTPRequestHandler):
+    rpc_paths, encode_threshold, wbufsize, disable_nagle_algorithm = ("/", "/RPC2", "/pydoc.css"), 1400, -1, True
+    def is_rpc_path_valid(self): return not self.rpc_paths or self.path in self.rpc_paths
+    def do_POST(self):
+        if not self.is_rpc_path_valid(): return self.report_404()
+        size = int(self.headers["content-length"] or 0)
+        data = self.rfile.read(size)
+        kind = self.headers.get("content-encoding", "identity").lower()
+        if kind == "gzip":
+            try: data = gzip_decode(data)
+            except ValueError: return self.send_error(400, "error decoding gzip content")
+        elif kind != "identity": return self.send_error(501, f"encoding {kind!r} not supported")
+        r = self.server._marshaled_dispatch(data, getattr(self, "_dispatch", None), self.path)
+        self.send_response(200)
+        self.send_header("Content-type", "text/xml")
+        if self.encode_threshold is not None and len(r) > self.encode_threshold and "gzip" in self.headers.get("Accept-Encoding", ""):
+            r = gzip_encode(r)
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-length", str(len(r)))
+        self.end_headers()
+        self.wfile.write(r)
+    def report_404(self):
+        self.send_response(404)
+        r = b"No such page"
+        self.send_header("Content-type", "text/plain")
+        self.send_header("Content-length", str(len(r)))
+        self.end_headers()
+        self.wfile.write(r)
+    def log_request(self, code="-", size="-"):
+        if self.server.logRequests: BaseHTTPRequestHandler.log_request(self, code, size)
+class SimpleXMLRPCServer(socketserver.TCPServer, SimpleXMLRPCDispatcher):
+    allow_reuse_address, _send_traceback_header = True, False
+    def __init__(self, addr, requestHandler=SimpleXMLRPCRequestHandler, logRequests=True, allow_none=False, encoding=None, bind_and_activate=True, use_builtin_types=False):
+        self.logRequests = logRequests
+        SimpleXMLRPCDispatcher.__init__(self, allow_none, encoding, use_builtin_types)
+        socketserver.TCPServer.__init__(self, addr, requestHandler, bind_and_activate)
+class CGIXMLRPCRequestHandler(SimpleXMLRPCDispatcher):
+    def handle_xmlrpc(self, request_text):
+        r = self._marshaled_dispatch(request_text)
+        sys.stdout.write(f"Content-Type: text/xml\nContent-Length: {len(r)}\n\n{r.decode(self.encoding)}")
+)VX", nullptr};
+const char* const M218[] = {R"VX(# XML-RPC: xmlrpc.client and xmlrpc.server
+)VX", nullptr};
+const char* const M219[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -25745,7 +27523,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M206[] = {R"VX(# profile: standard
+const char* const M220[] = {R"VX(# profile: standard
 # Modules inside a zip file.
 class ZipImportError(ImportError): pass
 class zipimporter:
@@ -25777,7 +27555,7 @@ class zipimporter:
     def get_filename(self, fullname): f = self._find(fullname); return f"{self.archive}/{f[0]}" if f else None
     def __repr__(self): return f'<zipimporter object "{self.archive}/{self.prefix}">'
 )VX", nullptr};
-const char* const M207[] = {R"VX(import _deflate as _d
+const char* const M221[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -25880,7 +27658,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M208[] = {R"VX(# profile: standard
+const char* const M222[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -26097,189 +27875,203 @@ const LibModule LIB_MODULES[] = {
     {"bz2", 0, M25},
     {"calendar", 0, M26},
     {"cmath", 0, M27},
-    {"code", 0, M28},
-    {"codecs", 0, M29},
-    {"codeop", 0, M30},
-    {"collections.abc", 0, M31},
-    {"collections", 0, M32},
-    {"colorsys", 0, M33},
-    {"concurrent.futures", 1, M34},
-    {"concurrent", 0, M35},
-    {"configparser", 0, M36},
-    {"contextlib", 0, M37},
-    {"contextvars", 0, M38},
-    {"copy", 0, M39},
-    {"copyreg", 0, M40},
-    {"csv", 0, M41},
-    {"dataclasses", 0, M42},
-    {"datetime", 0, M43},
-    {"decimal", 0, M44},
-    {"difflib", 0, M45},
-    {"email.charset", 0, M46},
-    {"email.encoders", 0, M47},
-    {"email.errors", 0, M48},
-    {"email.feedparser", 0, M49},
-    {"email.generator", 0, M50},
-    {"email.header", 0, M51},
-    {"email.message", 0, M52},
-    {"email.mime.application", 0, M53},
-    {"email.mime.audio", 0, M54},
-    {"email.mime.base", 0, M55},
-    {"email.mime.image", 0, M56},
-    {"email.mime.multipart", 0, M57},
-    {"email.mime.nonmultipart", 0, M58},
-    {"email.mime.text", 0, M59},
-    {"email.mime", 0, M60},
-    {"email.parser", 0, M61},
-    {"email.policy", 0, M62},
-    {"email.utils", 0, M63},
-    {"email", 0, M64},
-    {"encodings.aliases", 0, M65},
-    {"encodings.idna", 0, M66},
-    {"encodings", 0, M67},
-    {"enum", 0, M68},
-    {"errno", 0, M69},
-    {"faulthandler", 0, M70},
-    {"fnmatch", 0, M71},
-    {"fractions", 0, M72},
-    {"functools", 0, M73},
-    {"gc", 0, M74},
-    {"getopt", 0, M75},
-    {"getpass", 0, M76},
-    {"gettext", 1, M77},
-    {"glob", 1, M78},
-    {"graphlib", 0, M79},
-    {"grp", 1, M80},
-    {"gzip", 0, M81},
-    {"hashlib", 0, M82},
-    {"heapq", 0, M83},
-    {"hmac", 0, M84},
-    {"html.entities", 0, M85},
-    {"html.parser", 0, M86},
-    {"html", 0, M87},
-    {"http.client", 1, M88},
-    {"http.cookiejar", 0, M89},
-    {"http.cookies", 0, M90},
-    {"http.server", 1, M91},
-    {"http", 1, M92},
-    {"importlib.abc", 0, M93},
-    {"importlib.machinery", 0, M94},
-    {"importlib.metadata", 0, M95},
-    {"importlib.readers", 0, M96},
-    {"importlib.resources.abc", 0, M97},
-    {"importlib.resources.readers", 0, M98},
-    {"importlib.resources", 0, M99},
-    {"importlib.util", 0, M100},
-    {"importlib", 0, M101},
-    {"inspect", 0, M102},
-    {"io", 0, M103},
-    {"ipaddress", 0, M104},
-    {"itertools", 0, M105},
-    {"json.decoder", 0, M106},
-    {"json.encoder", 0, M107},
-    {"keyword", 0, M108},
-    {"linecache", 0, M109},
-    {"locale", 0, M110},
-    {"logging.config", 1, M111},
-    {"logging.handlers", 1, M112},
-    {"logging", 0, M113},
-    {"lzma", 0, M114},
-    {"marshal", 0, M115},
-    {"mimetypes", 0, M116},
-    {"mmap", 1, M117},
-    {"multiprocessing", 1, M118},
-    {"netrc", 1, M119},
-    {"numbers", 0, M120},
-    {"operator", 0, M121},
-    {"optparse", 0, M122},
-    {"os.path", 0, M123},
-    {"posixpath", 0, M123},
-    {"ntpath", 0, M123},
-    {"os", 1, M124},
-    {"pathlib", 0, M125},
-    {"pdb", 0, M126},
-    {"pickle", 0, M127},
-    {"pkgutil", 0, M128},
-    {"platform", 0, M129},
-    {"pprint", 0, M130},
-    {"pwd", 1, M131},
-    {"queue", 1, M132},
-    {"quopri", 0, M133},
-    {"re", 0, M134},
-    {"reprlib", 0, M135},
-    {"runpy", 0, M136},
-    {"sched", 0, M137},
-    {"secrets", 0, M138},
-    {"select", 1, M139},
-    {"selectors", 1, M140},
-    {"shlex", 0, M141},
-    {"shutil", 1, M142},
-    {"signal", 0, M143},
-    {"socket", 1, M144},
-    {"socketserver", 1, M145},
-    {"sqlite3.dbapi2", 1, M146},
-    {"sqlite3", 1, M147},
-    {"ssl", 1, M148},
-    {"stat", 0, M149},
-    {"statistics", 0, M150},
-    {"string", 0, M151},
-    {"struct", 0, M152},
-    {"subprocess", 1, M153},
-    {"sys", 0, M154},
-    {"sysconfig", 1, M155},
-    {"tarfile", 0, M156},
-    {"tempfile", 1, M157},
-    {"textwrap", 0, M158},
-    {"threading", 1, M159},
-    {"timeit", 0, M160},
-    {"token", 0, M161},
-    {"tokenize", 0, M162},
-    {"tomllib", 0, M163},
-    {"traceback", 0, M164},
-    {"types", 0, M165},
-    {"typing", 0, M166},
-    {"unicodedata", 0, M167},
-    {"unittest.async_case", 0, M168},
-    {"unittest.case", 0, M169},
-    {"unittest.loader", 0, M170},
-    {"unittest.mock", 0, M171},
-    {"unittest.result", 0, M172},
-    {"unittest.runner", 0, M173},
-    {"unittest.suite", 0, M174},
-    {"unittest.util", 0, M175},
-    {"unittest", 0, M176},
-    {"urllib.error", 0, M177},
-    {"urllib.parse", 0, M178},
-    {"urllib.request", 1, M179},
-    {"urllib.response", 0, M180},
-    {"urllib.robotparser", 0, M181},
-    {"urllib", 0, M182},
-    {"uuid", 0, M183},
-    {"vxpm", 1, M184},
-    {"warnings", 0, M185},
-    {"weakref", 0, M186},
-    {"webbrowser", 1, M187},
-    {"wsgiref.handlers", 1, M188},
-    {"wsgiref.headers", 0, M189},
-    {"wsgiref.simple_server", 1, M190},
-    {"wsgiref.util", 0, M191},
-    {"wsgiref.validate", 0, M192},
-    {"wsgiref", 0, M193},
-    {"xml.etree.ElementTree", 0, M194},
-    {"xml.etree", 0, M195},
-    {"xml.parsers.expat.errors", 0, M196},
-    {"xml.parsers.expat.model", 0, M197},
-    {"xml.parsers.expat", 0, M198},
-    {"xml.parsers", 0, M199},
-    {"xml.sax.handler", 0, M200},
-    {"xml.sax.saxutils", 0, M201},
-    {"xml.sax", 0, M202},
-    {"xml.sax.xmlreader", 0, M203},
-    {"xml", 0, M204},
-    {"zipfile", 0, M205},
-    {"zipimport", 1, M206},
-    {"zlib", 0, M207},
-    {"zoneinfo", 1, M208},
+    {"cmd", 0, M28},
+    {"code", 0, M29},
+    {"codecs", 0, M30},
+    {"codeop", 0, M31},
+    {"collections.abc", 0, M32},
+    {"collections", 0, M33},
+    {"colorsys", 0, M34},
+    {"concurrent.futures", 1, M35},
+    {"concurrent", 0, M36},
+    {"configparser", 0, M37},
+    {"contextlib", 0, M38},
+    {"contextvars", 0, M39},
+    {"copy", 0, M40},
+    {"copyreg", 0, M41},
+    {"csv", 0, M42},
+    {"dataclasses", 0, M43},
+    {"datetime", 0, M44},
+    {"dbm.sqlite3", 1, M45},
+    {"dbm", 1, M46},
+    {"decimal", 0, M47},
+    {"difflib", 0, M48},
+    {"doctest", 0, M49},
+    {"email.charset", 0, M50},
+    {"email.contentmanager", 0, M51},
+    {"email.encoders", 0, M52},
+    {"email.errors", 0, M53},
+    {"email.feedparser", 0, M54},
+    {"email.generator", 0, M55},
+    {"email.header", 0, M56},
+    {"email.message", 0, M57},
+    {"email.mime.application", 0, M58},
+    {"email.mime.audio", 0, M59},
+    {"email.mime.base", 0, M60},
+    {"email.mime.image", 0, M61},
+    {"email.mime.multipart", 0, M62},
+    {"email.mime.nonmultipart", 0, M63},
+    {"email.mime.text", 0, M64},
+    {"email.mime", 0, M65},
+    {"email.parser", 0, M66},
+    {"email.policy", 0, M67},
+    {"email.utils", 0, M68},
+    {"email", 0, M69},
+    {"encodings.aliases", 0, M70},
+    {"encodings.idna", 0, M71},
+    {"encodings", 0, M72},
+    {"enum", 0, M73},
+    {"errno", 0, M74},
+    {"faulthandler", 0, M75},
+    {"filecmp", 1, M76},
+    {"fileinput", 1, M77},
+    {"fnmatch", 0, M78},
+    {"fractions", 0, M79},
+    {"functools", 0, M80},
+    {"gc", 0, M81},
+    {"getopt", 0, M82},
+    {"getpass", 0, M83},
+    {"gettext", 1, M84},
+    {"glob", 1, M85},
+    {"graphlib", 0, M86},
+    {"grp", 1, M87},
+    {"gzip", 0, M88},
+    {"hashlib", 0, M89},
+    {"heapq", 0, M90},
+    {"hmac", 0, M91},
+    {"html.entities", 0, M92},
+    {"html.parser", 0, M93},
+    {"html", 0, M94},
+    {"http.client", 1, M95},
+    {"http.cookiejar", 0, M96},
+    {"http.cookies", 0, M97},
+    {"http.server", 1, M98},
+    {"http", 1, M99},
+    {"importlib.abc", 0, M100},
+    {"importlib.machinery", 0, M101},
+    {"importlib.metadata", 0, M102},
+    {"importlib.readers", 0, M103},
+    {"importlib.resources.abc", 0, M104},
+    {"importlib.resources.readers", 0, M105},
+    {"importlib.resources", 0, M106},
+    {"importlib.util", 0, M107},
+    {"importlib", 0, M108},
+    {"inspect", 0, M109},
+    {"io", 0, M110},
+    {"ipaddress", 0, M111},
+    {"itertools", 0, M112},
+    {"json.decoder", 0, M113},
+    {"json.encoder", 0, M114},
+    {"keyword", 0, M115},
+    {"linecache", 0, M116},
+    {"locale", 0, M117},
+    {"logging.config", 1, M118},
+    {"logging.handlers", 1, M119},
+    {"logging", 0, M120},
+    {"lzma", 0, M121},
+    {"marshal", 0, M122},
+    {"mimetypes", 0, M123},
+    {"mmap", 1, M124},
+    {"multiprocessing", 1, M125},
+    {"netrc", 1, M126},
+    {"numbers", 0, M127},
+    {"operator", 0, M128},
+    {"optparse", 0, M129},
+    {"os.path", 0, M130},
+    {"posixpath", 0, M130},
+    {"ntpath", 0, M130},
+    {"os", 1, M131},
+    {"pathlib", 0, M132},
+    {"pdb", 0, M133},
+    {"pickle", 0, M134},
+    {"pkgutil", 0, M135},
+    {"platform", 0, M136},
+    {"plistlib", 0, M137},
+    {"pprint", 0, M138},
+    {"pwd", 1, M139},
+    {"queue", 1, M140},
+    {"quopri", 0, M141},
+    {"re", 0, M142},
+    {"reprlib", 0, M143},
+    {"runpy", 0, M144},
+    {"sched", 0, M145},
+    {"secrets", 0, M146},
+    {"select", 1, M147},
+    {"selectors", 1, M148},
+    {"shelve", 1, M149},
+    {"shlex", 0, M150},
+    {"shutil", 1, M151},
+    {"signal", 0, M152},
+    {"smtplib", 1, M153},
+    {"socket", 1, M154},
+    {"socketserver", 1, M155},
+    {"sqlite3.dbapi2", 1, M156},
+    {"sqlite3", 1, M157},
+    {"ssl", 1, M158},
+    {"stat", 0, M159},
+    {"statistics", 0, M160},
+    {"string", 0, M161},
+    {"struct", 0, M162},
+    {"subprocess", 1, M163},
+    {"sys", 0, M164},
+    {"sysconfig", 1, M165},
+    {"tarfile", 0, M166},
+    {"tempfile", 1, M167},
+    {"textwrap", 0, M168},
+    {"threading", 1, M169},
+    {"timeit", 0, M170},
+    {"token", 0, M171},
+    {"tokenize", 0, M172},
+    {"tomllib", 0, M173},
+    {"traceback", 0, M174},
+    {"types", 0, M175},
+    {"typing", 0, M176},
+    {"unicodedata", 0, M177},
+    {"unittest.async_case", 0, M178},
+    {"unittest.case", 0, M179},
+    {"unittest.loader", 0, M180},
+    {"unittest.mock", 0, M181},
+    {"unittest.result", 0, M182},
+    {"unittest.runner", 0, M183},
+    {"unittest.suite", 0, M184},
+    {"unittest.util", 0, M185},
+    {"unittest", 0, M186},
+    {"urllib.error", 0, M187},
+    {"urllib.parse", 0, M188},
+    {"urllib.request", 1, M189},
+    {"urllib.response", 0, M190},
+    {"urllib.robotparser", 0, M191},
+    {"urllib", 0, M192},
+    {"uuid", 0, M193},
+    {"vxpm", 1, M194},
+    {"warnings", 0, M195},
+    {"wave", 1, M196},
+    {"weakref", 0, M197},
+    {"webbrowser", 1, M198},
+    {"wsgiref.handlers", 1, M199},
+    {"wsgiref.headers", 0, M200},
+    {"wsgiref.simple_server", 1, M201},
+    {"wsgiref.util", 0, M202},
+    {"wsgiref.validate", 0, M203},
+    {"wsgiref", 0, M204},
+    {"xml.etree.ElementTree", 0, M205},
+    {"xml.etree", 0, M206},
+    {"xml.parsers.expat.errors", 0, M207},
+    {"xml.parsers.expat.model", 0, M208},
+    {"xml.parsers.expat", 0, M209},
+    {"xml.parsers", 0, M210},
+    {"xml.sax.handler", 0, M211},
+    {"xml.sax.saxutils", 0, M212},
+    {"xml.sax", 0, M213},
+    {"xml.sax.xmlreader", 0, M214},
+    {"xml", 0, M215},
+    {"xmlrpc.client", 1, M216},
+    {"xmlrpc.server", 1, M217},
+    {"xmlrpc", 0, M218},
+    {"zipfile", 0, M219},
+    {"zipimport", 1, M220},
+    {"zlib", 0, M221},
+    {"zoneinfo", 1, M222},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

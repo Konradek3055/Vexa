@@ -36,4 +36,4 @@ print(g.gettext("cat"), g.gettext("dog"), [g.ngettext("file", "files", n) for n 
 for s in ("n+", "__import__('os')", "(n", "n n", "x"):
     try: gettext.c2py(s); print("ok")
     except ValueError: print("ValueError")
-c = code.InteractiveInterpreter({}); out = []; c.write = out.append; print(c.runsource("x = 2"), c.runsource("if x:"), c.runsource("1/0"), c.locals["x"], out[-1].splitlines()[-1])
+import sys; sys.excepthook = sys.__excepthook__; c = code.InteractiveInterpreter({}); out = []; c.write = out.append; print(c.runsource("x = 2"), c.runsource("if x:"), c.runsource("1/0"), c.locals["x"], out[-1].splitlines()[-1])

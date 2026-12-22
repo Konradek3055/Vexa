@@ -1,0 +1,98 @@
+# profile: standard
+# Lines of several files, one after another.
+import os, sys
+__all__ = ["input", "close", "nextfile", "filename", "lineno", "filelineno", "fileno", "isfirstline", "isstdin", "FileInput", "hook_compressed", "hook_encoded"]
+_state = None
+def input(files=None, inplace=False, backup="", *, mode="r", openhook=None, encoding=None, errors=None):
+    global _state
+    if _state and _state._file: raise RuntimeError("input() already active")
+    _state = FileInput(files, inplace, backup, mode=mode, openhook=openhook, encoding=encoding, errors=errors)
+    return _state
+def close():
+    global _state
+    s, _state = _state, None
+    if s: s.close()
+def _active():
+    if not _state: raise RuntimeError("no active input()")
+    return _state
+def nextfile(): return _active().nextfile()
+def filename(): return _active().filename()
+def lineno(): return _active().lineno()
+def filelineno(): return _active().filelineno()
+def fileno(): return _active().fileno()
+def isfirstline(): return _active().isfirstline()
+def isstdin(): return _active().isstdin()
+class FileInput:
+    def __init__(self, files=None, inplace=False, backup="", *, mode="r", openhook=None, encoding=None, errors=None):
+        if isinstance(files, (str, os.PathLike)): files = (files,)
+        elif files is None: files = sys.argv[1:] or ("-",)
+        if mode not in ("r", "rb"): raise ValueError("FileInput opening mode must be 'r' or 'rb'")
+        if openhook and not callable(openhook): raise ValueError("FileInput openhook must be callable")
+        if inplace and openhook: raise ValueError("FileInput cannot use an opening hook in inplace mode")
+        self._files, self._inplace, self._backup, self._mode, self._openhook, self._encoding, self._errors = tuple(files), inplace, backup, mode, openhook, encoding, errors
+        self._file = self._filename = self._output = self._backupfile = self._old = None
+        self._start = self._line = 0
+        self._isstdin = False
+    def __del__(self): self.close()
+    def close(self):
+        try: self.nextfile()
+        finally: self._files = ()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def __iter__(self): return self
+    def __next__(self):
+        line = self.readline()
+        if not line: raise StopIteration
+        return line
+    def nextfile(self):
+        if self._old: sys.stdout, self._old = self._old, None
+        out, self._output = self._output, None
+        if out: out.close()
+        f, self._file = self._file, None
+        if f and not self._isstdin: f.close()
+        b, self._backupfile = self._backupfile, None
+        if b and not self._backup:
+            try: os.unlink(b)
+            except OSError: pass
+        self._isstdin = False
+    def readline(self):
+        while True:
+            if self._file is None:
+                if not self._files: return b"" if "b" in self._mode else ""
+                self._open()
+            line = self._file.readline()
+            if line:
+                self._line += 1
+                return line
+            self.nextfile()
+    def _open(self):
+        self._filename, self._files, self._start = self._files[0], self._files[1:], self._line
+        enc = None if "b" in self._mode else self._encoding or "locale"
+        if self._filename == "-":
+            self._filename, self._isstdin = "<stdin>", True
+            self._file = getattr(sys.stdin, "buffer", sys.stdin) if "b" in self._mode else sys.stdin
+        elif self._inplace:
+            self._backupfile = os.fspath(self._filename) + (self._backup or ".bak")
+            try: os.unlink(self._backupfile)
+            except OSError: pass
+            os.rename(self._filename, self._backupfile)
+            self._file = open(self._backupfile, self._mode, encoding=enc, errors=self._errors)
+            self._output = open(self._filename, self._mode.replace("r", "w"), encoding=enc, errors=self._errors)
+            self._old, sys.stdout = sys.stdout, self._output
+        elif self._openhook: self._file = self._openhook(self._filename, self._mode) if self._encoding is None else self._openhook(self._filename, self._mode, encoding=self._encoding, errors=self._errors)
+        else: self._file = open(self._filename, self._mode, encoding=enc, errors=self._errors)
+    def filename(self): return self._filename
+    def lineno(self): return self._line
+    def filelineno(self): return self._line - self._start
+    def fileno(self):
+        try: return self._file.fileno() if self._file else -1
+        except ValueError: return -1
+    def isfirstline(self): return self.filelineno() == 1
+    def isstdin(self): return self._isstdin
+def hook_compressed(filename, mode, *, encoding=None, errors=None):
+    ext = os.path.splitext(filename)[1]
+    if ext not in (".gz", ".bz2"): return open(filename, mode, encoding=encoding, errors=errors)
+    import gzip, bz2, io
+    f = gzip.open(filename, mode) if ext == ".gz" else bz2.BZ2File(filename, mode)
+    return f if "b" in mode else io.TextIOWrapper(f, encoding=encoding or "locale", errors=errors)
+def hook_encoded(encoding, errors=None): return lambda filename, mode: open(filename, mode, encoding=encoding, errors=errors)

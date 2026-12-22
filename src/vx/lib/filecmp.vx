@@ -1,0 +1,71 @@
+# profile: standard
+# Comparing files and directories.
+import os, stat, itertools
+__all__ = ["clear_cache", "cmp", "dircmp", "cmpfiles", "DEFAULT_IGNORES"]
+_cache = {}
+BUFSIZE = 8192
+DEFAULT_IGNORES = ["RCS", "CVS", "tags", ".git", ".hg", ".bzr", "_darcs", "__pycache__"]
+def clear_cache(): _cache.clear()
+def _sig(st): return stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime
+def cmp(f1, f2, shallow=True):
+    a, b = _sig(os.stat(f1)), _sig(os.stat(f2))
+    if a[0] != stat.S_IFREG or b[0] != stat.S_IFREG: return False
+    if shallow and a == b: return True
+    if a[1] != b[1]: return False
+    key = (f1, f2, a, b)
+    if key not in _cache:
+        if len(_cache) > 100: clear_cache()
+        _cache[key] = _same(f1, f2)
+    return _cache[key]
+def _same(f1, f2):
+    with open(f1, "rb") as x, open(f2, "rb") as y:
+        while True:
+            a, b = x.read(BUFSIZE), y.read(BUFSIZE)
+            if a != b: return False
+            if not a: return True
+def cmpfiles(a, b, common, shallow=True):
+    out = ([], [], [])
+    for x in common:
+        try: k = 0 if cmp(os.path.join(a, x), os.path.join(b, x), shallow) else 1
+        except (OSError, ValueError): k = 2
+        out[k].append(x)
+    return out
+class dircmp:
+    def __init__(self, a, b, ignore=None, hide=None, *, shallow=True):
+        self.left, self.right, self.shallow = a, b, shallow
+        self.hide, self.ignore = [os.curdir, os.pardir] if hide is None else hide, DEFAULT_IGNORES if ignore is None else ignore
+    def _lists(self):
+        skip = [*self.hide, *self.ignore]
+        self.left_list, self.right_list = [sorted([n for n in os.listdir(d) if n not in skip]) for d in (self.left, self.right)]
+    def _names(self):
+        a, b = {os.path.normcase(x): x for x in self.left_list}, {os.path.normcase(x): x for x in self.right_list}
+        self.common, self.left_only, self.right_only = [a[k] for k in a if k in b], [a[k] for k in a if k not in b], [b[k] for k in b if k not in a]
+    def _kinds(self):
+        self.common_dirs, self.common_files, self.common_funny = [], [], []
+        for x in self.common:
+            try: a, b = [stat.S_IFMT(os.stat(os.path.join(d, x)).st_mode) for d in (self.left, self.right)]
+            except (OSError, ValueError): a, b = 0, 1
+            (self.common_funny if a != b else self.common_dirs if a == stat.S_IFDIR else self.common_files if a == stat.S_IFREG else self.common_funny).append(x)
+    def _files(self): self.same_files, self.diff_files, self.funny_files = cmpfiles(self.left, self.right, self.common_files, self.shallow)
+    def _subs(self): self.subdirs = {x: type(self)(os.path.join(self.left, x), os.path.join(self.right, x), self.ignore, self.hide, shallow=self.shallow) for x in self.common_dirs}
+    _made = {"left_list": "_lists", "right_list": "_lists", "common": "_names", "left_only": "_names", "right_only": "_names", "common_dirs": "_kinds", "common_files": "_kinds", "common_funny": "_kinds", "same_files": "_files", "diff_files": "_files", "funny_files": "_files", "subdirs": "_subs"}
+    def __getattr__(self, name):
+        if name not in type(self)._made: raise AttributeError(name)
+        getattr(self, type(self)._made[name])()
+        return self.__dict__[name]
+    def report(self):
+        print("diff", self.left, self.right)
+        for text, names in (("Only in " + str(self.left), self.left_only), ("Only in " + str(self.right), self.right_only), ("Identical files", self.same_files), ("Differing files", self.diff_files), ("Trouble with common files", self.funny_files), ("Common subdirectories", self.common_dirs), ("Common funny cases", self.common_funny)):
+            if names:
+                names.sort()
+                print(text, ":", names)
+    def report_partial_closure(self):
+        self.report()
+        for d in self.subdirs.values():
+            print()
+            d.report()
+    def report_full_closure(self):
+        self.report()
+        for d in self.subdirs.values():
+            print()
+            d.report_full_closure()

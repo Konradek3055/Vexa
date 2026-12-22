@@ -1,0 +1,208 @@
+# profile: standard
+import base64, datetime, time, decimal, urllib.parse, http.client, gzip, io
+from xml.sax.saxutils import escape as _esc
+from xml.etree import ElementTree as _ET
+MAXINT, MININT = 2 ** 31 - 1, -2 ** 31
+PARSE_ERROR, SERVER_ERROR, APPLICATION_ERROR, SYSTEM_ERROR, TRANSPORT_ERROR = -32700, -32600, -32500, -32400, -32300
+NOT_WELLFORMED_ERROR, UNSUPPORTED_ENCODING, INVALID_ENCODING_CHAR, INVALID_XMLRPC, METHOD_NOT_FOUND, INVALID_METHOD_PARAMS, INTERNAL_ERROR = -32700, -32701, -32702, -32600, -32601, -32602, -32603
+class Error(Exception): __str__ = object.__str__
+class ProtocolError(Error):
+    def __init__(self, url, errcode, errmsg, headers):
+        Error.__init__(self)
+        self.url, self.errcode, self.errmsg, self.headers = url, errcode, errmsg, headers
+    def __repr__(self): return f"<{type(self).__name__} for {self.url}: {self.errcode} {self.errmsg}>"
+class ResponseError(Error): pass
+class Fault(Error):
+    def __init__(self, faultCode, faultString, **extra):
+        Error.__init__(self)
+        self.faultCode, self.faultString = faultCode, faultString
+    def __repr__(self): return f"<{type(self).__name__} {self.faultCode}: {self.faultString!r}>"
+    __str__ = __repr__
+boolean = Boolean = bool
+def _when(v): return v.strftime("%Y%m%dT%H:%M:%S") if isinstance(v, datetime.datetime) else "%04d%02d%02dT%02d:%02d:%02d" % tuple(v)[:6]
+class DateTime:
+    def __init__(self, value=0): self.value = value if isinstance(value, str) else _when(value if isinstance(value, (datetime.datetime, tuple, time.struct_time)) else time.localtime(value or time.time()))
+    def __lt__(self, o): return self.value < DateTime(o).value if isinstance(o, datetime.datetime) else self.value < (o.value if isinstance(o, DateTime) else o)
+    def __eq__(self, o): return self.value == (o.value if isinstance(o, DateTime) else _when(o) if isinstance(o, datetime.datetime) else o)
+    def __hash__(self): return hash(self.value)
+    def timetuple(self): return time.strptime(self.value, "%Y%m%dT%H:%M:%S")
+    def __str__(self): return self.value
+    def __repr__(self): return f"<{type(self).__name__} {self.value!r} at {id(self):#x}>"
+class Binary:
+    def __init__(self, data=None):
+        if data is not None and not isinstance(data, (bytes, bytearray)): raise TypeError(f"expected bytes or bytearray, not {type(data).__name__}")
+        self.data = bytes(data or b"")
+    def __str__(self): return str(self.data, "latin-1")
+    def __eq__(self, o): return self.data == (o.data if isinstance(o, Binary) else o)
+    def __hash__(self): return hash(self.data)
+    def decode(self, data): self.data = base64.decodebytes(data)
+    def encode(self, out): out.write("<value><base64>\n" + base64.encodebytes(self.data).decode("ascii") + "</base64></value>\n")
+WRAPPERS = (DateTime, Binary)
+class Marshaller:
+    def __init__(self, encoding=None, allow_none=False): self.memo, self.encoding, self.allow_none = set(), encoding, allow_none
+    def dumps(self, values):
+        out = []
+        if isinstance(values, Fault): out += ["<fault>\n", self._value({"faultCode": values.faultCode, "faultString": values.faultString}), "</fault>\n"]
+        else: out += ["<params>\n", *[f"<param>\n{self._value(v)}</param>\n" for v in values], "</params>\n"]
+        return "".join(out)
+    def _value(self, v):
+        if v is None:
+            if not self.allow_none: raise TypeError("cannot marshal None unless allow_none is enabled")
+            return "<value><nil/></value>"
+        if isinstance(v, bool): return f"<value><boolean>{int(v)}</boolean></value>\n"
+        if isinstance(v, int):
+            if not MININT <= v <= MAXINT: raise OverflowError("int exceeds XML-RPC limits")
+            return f"<value><int>{v}</int></value>\n"
+        if isinstance(v, float): return f"<value><double>{v!r}</double></value>\n"
+        if isinstance(v, str): return f"<value><string>{_esc(v)}</string></value>\n"
+        if isinstance(v, (bytes, bytearray)): v = Binary(v)
+        if isinstance(v, Binary):
+            b = io.StringIO()
+            v.encode(b)
+            return b.getvalue()
+        if isinstance(v, (datetime.datetime, DateTime)): return f"<value><dateTime.iso8601>{v.value if isinstance(v, DateTime) else _when(v)}</dateTime.iso8601></value>\n"
+        if isinstance(v, (list, tuple, dict)):
+            if id(v) in self.memo: raise TypeError(f"cannot marshal recursive {'dictionaries' if isinstance(v, dict) else 'sequences'}")
+            self.memo.add(id(v))
+            if isinstance(v, dict):
+                for k in v:
+                    if not isinstance(k, str): raise TypeError("dictionary key must be string")
+                s = "<value><struct>\n" + "".join([f"<member>\n<name>{_esc(k)}</name>\n{self._value(x)}</member>\n" for k, x in v.items()]) + "</struct></value>\n"
+            else: s = "<value><array><data>\n" + "".join([self._value(x) for x in v]) + "</data></array></value>\n"
+            self.memo.discard(id(v))
+            return s
+        if not hasattr(v, "__dict__"): raise TypeError(f"cannot marshal {type(v)} objects")
+        return self._value(dict(v.__dict__))
+FastMarshaller = None
+def _load(e, dt, by):
+    if not len(e): return e.text or ""
+    e = e[0]
+    t, s = e.tag.split("}")[-1], e.text or ""
+    if t in ("int", "i1", "i2", "i4", "i8", "biginteger"): return int(s)
+    if t == "boolean":
+        if s.strip() not in ("0", "1"): raise TypeError("bad boolean value")
+        return s.strip() == "1"
+    if t in ("double", "float"): return float(s)
+    if t == "bigdecimal": return decimal.Decimal(s)
+    if t == "string" or t == "name": return s
+    if t == "nil": return None
+    if t == "base64": b = base64.b64decode(s); return b if by else Binary(b)
+    if t == "dateTime.iso8601": s = s.strip(); return datetime.datetime.strptime(s, "%Y%m%dT%H:%M:%S") if dt else DateTime(s)
+    if t == "array": return [_load(v, dt, by) for v in e[0]] if len(e) else []
+    if t == "struct": return {m.find("name").text or "": _load(m.find("value"), dt, by) for m in e}
+    raise ResponseError("unknown tag %r" % t)
+def loads(data, use_datetime=False, use_builtin_types=False):
+    if isinstance(data, bytes): head = data[:2000].lower(); bad = b"<!entity" in head
+    else: bad = "<!entity" in data[:2000].lower()
+    if bad: raise ResponseError("entity declarations are not accepted")
+    try: root = _ET.fromstring(data)
+    except _ET.ParseError as e:
+        from xml.parsers import expat
+        raise expat.ExpatError(str(e)) from None
+    dt = use_datetime or use_builtin_types
+    name = root.findtext("methodName")
+    f = root.find("fault")
+    if f is not None: raise Fault(**_load(f.find("value"), dt, use_builtin_types))
+    ps = root if root.tag == "params" else root.find("params")
+    if ps is None and name is None: raise ResponseError()
+    return tuple([_load(p.find("value"), dt, use_builtin_types) for p in ps]) if ps is not None else (), name
+def dumps(params, methodname=None, methodresponse=None, encoding=None, allow_none=False):
+    if not isinstance(params, (tuple, Fault)): raise AssertionError("argument must be tuple or Fault instance")
+    if isinstance(params, Fault): methodresponse = 1
+    elif methodresponse and isinstance(params, tuple): assert len(params) == 1, "response tuple must be a singleton"
+    data = Marshaller(encoding, allow_none).dumps(params)
+    head = f"<?xml version='1.0' encoding='{encoding}'?>\n" if encoding and encoding != "utf-8" else "<?xml version='1.0'?>\n"
+    if methodname: return head + f"<methodCall>\n<methodName>{_esc(methodname)}</methodName>\n{data}</methodCall>\n"
+    return head + f"<methodResponse>\n{data}</methodResponse>\n" if methodresponse else data
+def gzip_encode(data): return gzip.compress(data)
+def gzip_decode(data, max_decode=20971520):
+    try: out = gzip.GzipFile(fileobj=io.BytesIO(data)).read(-1 if max_decode < 0 else max_decode + 1)
+    except OSError: raise ValueError("invalid data") from None
+    if 0 <= max_decode < len(out): raise ValueError("max gzipped payload length exceeded")
+    return out
+class _Method:
+    def __init__(self, send, name): self.__send, self.__name = send, name
+    def __getattr__(self, name): return _Method(self.__send, f"{self.__name}.{name}")
+    def __call__(self, *args): return self.__send(self.__name, args)
+class _MultiCallMethod(_Method): pass
+class MultiCallIterator:
+    def __init__(self, results): self.results = results
+    def __getitem__(self, i):
+        r = self.results[i]
+        if isinstance(r, dict): raise Fault(r["faultCode"], r["faultString"])
+        if isinstance(r, list): return r[0]
+        raise ValueError("unexpected type in multicall result")
+class MultiCall:
+    def __init__(self, server): self.__server, self.__calls = server, []
+    def __repr__(self): return f"<{type(self).__name__} at {id(self):#x}>"
+    def __getattr__(self, name): return _Method(lambda n, a: self.__calls.append((n, a)), name)
+    def __call__(self): return MultiCallIterator(self.__server.system.multicall([{"methodName": n, "params": a} for n, a in self.__calls]))
+class Transport:
+    user_agent, accept_gzip_encoding, encode_threshold = "Python-xmlrpc/3.13", True, None
+    def __init__(self, use_datetime=False, use_builtin_types=False, *, headers=()): self._use_datetime, self._use_builtin_types, self._headers, self._connection = use_datetime, use_builtin_types, list(headers), (None, None)
+    def request(self, host, handler, request_body, verbose=False):
+        for last in (False, True):
+            try: return self.single_request(host, handler, request_body, verbose)
+            except (http.client.RemoteDisconnected, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                if last: raise
+    def single_request(self, host, handler, request_body, verbose=False):
+        try:
+            c = self.send_request(host, handler, request_body, verbose)
+            r = c.getresponse()
+            if r.status == 200:
+                b = r.read()
+                if r.getheader("Content-Encoding", "") == "gzip": b = gzip_decode(b)
+                a, _ = loads(b, self._use_datetime, self._use_builtin_types)
+                return a
+        except Fault: raise
+        except Exception:
+            self.close()
+            raise
+        r.read()
+        raise ProtocolError(host + handler, r.status, r.reason, dict(r.getheaders()))
+    def get_host_info(self, host):
+        auth, at, h = host.rpartition("@")
+        return h, [("Authorization", "Basic " + base64.b64encode(urllib.parse.unquote_to_bytes(auth)).decode())] if at else []
+    def make_connection(self, host):
+        if self._connection[1] is None or host != self._connection[0]:
+            h, self._extra_headers = self.get_host_info(host)
+            self._connection = host, http.client.HTTPConnection(h)
+        return self._connection[1]
+    def close(self):
+        c, self._connection = self._connection[1], (None, None)
+        if c: c.close()
+    def send_request(self, host, handler, request_body, debug):
+        c = self.make_connection(host)
+        heads = self._headers + self._extra_headers + [("Accept-Encoding", "gzip")] * bool(self.accept_gzip_encoding) + [("Content-Type", "text/xml"), ("User-Agent", self.user_agent)]
+        if self.encode_threshold is not None and len(request_body) > self.encode_threshold: heads, request_body = heads + [("Content-Encoding", "gzip")], gzip_encode(request_body)
+        c.request("POST", handler, request_body, dict(heads))
+        return c
+class SafeTransport(Transport):
+    def __init__(self, use_datetime=False, use_builtin_types=False, *, headers=(), context=None):
+        super().__init__(use_datetime, use_builtin_types, headers=headers)
+        self.context = context
+    def make_connection(self, host):
+        if self._connection[1] is None or host != self._connection[0]:
+            h, self._extra_headers = self.get_host_info(host)
+            self._connection = host, http.client.HTTPSConnection(h, context=self.context)
+        return self._connection[1]
+class ServerProxy:
+    def __init__(self, uri, transport=None, encoding=None, verbose=False, allow_none=False, use_datetime=False, use_builtin_types=False, *, headers=(), context=None):
+        p = urllib.parse.urlsplit(uri)
+        if p.scheme not in ("http", "https"): raise OSError("unsupported XML-RPC protocol")
+        self.__host, self.__handler = p.netloc, urllib.parse.urlunsplit(["", "", p.path, p.query, p.fragment]) or "/RPC2"
+        self.__transport = transport or (SafeTransport(use_datetime, use_builtin_types, headers=headers, context=context) if p.scheme == "https" else Transport(use_datetime, use_builtin_types, headers=headers))
+        self.__encoding, self.__verbose, self.__allow_none = encoding or "utf-8", verbose, allow_none
+    def __close(self): self.__transport.close()
+    def __request(self, name, params):
+        r = self.__transport.request(self.__host, self.__handler, dumps(params, name, encoding=self.__encoding, allow_none=self.__allow_none).encode(self.__encoding, "xmlcharrefreplace"), verbose=self.__verbose)
+        return r[0] if len(r) == 1 else r
+    def __repr__(self): return f"<{type(self).__name__} for {self.__host}{self.__handler}>"
+    def __getattr__(self, name): return _Method(self.__request, name)
+    def __call__(self, attr):
+        if attr == "close": return self.__close
+        if attr == "transport": return self.__transport
+        raise AttributeError(f"Attribute {attr!r} not found")
+    def __enter__(self): return self
+    def __exit__(self, *a): self.__close()
+Server = ServerProxy

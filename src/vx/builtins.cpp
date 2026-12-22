@@ -265,6 +265,9 @@ def __type_param(name, star, bound, default):          # T of def f[T](x), class
 def __type_base(params):
     import typing
     return typing.Generic[tuple([typing._unpacked(p) if isinstance(p, typing.TypeVarTuple) else p for p in params])]
+def __display(v):
+    import sys
+    sys.displayhook(v)
 def __type_alias(name, value, params):
     import typing
     return typing.TypeAliasType._make(name, value, params)
@@ -2136,16 +2139,19 @@ void VM::builtins() {
         if (separate && (lv.isNum() || lv.isBool() || is(lv, OT::Str) || is(lv, OT::List))) vm.fail("TypeError", "locals must be a mapping");
         std::string src, name = "<string>";
         Value lineMap;
+        bool single = false;
         if (a[0].isObj() && a[0].o->type == OT::Inst && ((ObjInst*)a[0].o)->fields.count(vm.str("co_source"))) {               // compile(...)
             src = vm.toStr(vm.getAttr(a[0], vm.str("co_source")));
             name = vm.toStr(vm.getAttr(a[0], vm.str("co_filename")));
-            if (((ObjInst*)a[0].o)->fields.count(vm.str("co_mode"))) expr = vm.toStr(vm.getAttr(a[0], vm.str("co_mode"))) == "eval";
+            if (((ObjInst*)a[0].o)->fields.count(vm.str("co_mode"))) { const std::string mode = vm.toStr(vm.getAttr(a[0], vm.str("co_mode"))); expr = mode == "eval"; single = mode == "single"; }
             if (((ObjInst*)a[0].o)->fields.count(vm.str("co_linemap"))) lineMap = vm.getAttr(a[0], vm.str("co_linemap"));
         } else if (is(a[0], OT::Bytes)) src = ((ObjBytes*)a[0].o)->data;
         else if (is(a[0], OT::Str)) src = ((ObjStr*)a[0].o)->s;
         else vm.fail("TypeError", std::string(what) + "() arg 1 must be a string, bytes or code object");
         ObjDict* saved = vm.compilingGlobals;
         vm.compilingGlobals = g == vm.globals ? nullptr : g;
+        struct Show { VM& vm; bool was; ~Show() { vm.showValues = was; } } show{vm, vm.showValues};
+        vm.showValues = single;
         try { fn = compile(vm, src, name, expr, separate); }
         catch (VxError& e) { vm.compilingGlobals = saved; if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         vm.compilingGlobals = saved;
@@ -2161,6 +2167,7 @@ void VM::builtins() {
                 c->ns = lv;
                 vm.roots.push_back(self = Value::obj(c));
             }
+            vm.showValues = false;
             VM::GcOpen open(vm);
             const Value out = vm.callValue(run, separate ? 1 : 0, &self);
             return expr && result ? out : Value::nil();

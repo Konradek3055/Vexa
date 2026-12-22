@@ -1,11 +1,12 @@
 # Messages with headers: e-mail, HTTP, package metadata.
+import re
 class Message:
     _policy = None                    # None: the plain old rules, without asking a policy object
     @property
     def policy(self):
         if self._policy is not None: return self._policy
         from email.policy import compat32, default
-        return default if isinstance(self, EmailMessage) else compat32
+        return default if isinstance(self, MIMEPart) else compat32
     @policy.setter
     def policy(self, p): self._policy = p
     def __init__(self, policy=None):
@@ -45,7 +46,11 @@ class Message:
     def get_payload(self, i=None, decode=False):
         p = self._payload
         if isinstance(p, list) and i is not None: return p[i]
-        if not decode or p is None: return p
+        if not decode or p is None:
+            if isinstance(p, str) and re.search("[\udc80-\udcff]", p):
+                try: return p.encode("ascii", "surrogateescape").decode(self.get_param("charset", "ascii"), "replace")
+                except (LookupError, UnicodeEncodeError): pass
+            return p
         enc = (self.get("content-transfer-encoding") or "").lower()
         if enc == "base64":
             import base64
@@ -53,8 +58,10 @@ class Message:
         if enc == "quoted-printable":
             import quopri
             return quopri.decodestring(p.encode())
-        return p.encode("utf-8", "surrogateescape") if isinstance(p, str) else p
-    def set_payload(self, p, charset=None): self._payload = p
+        return p.encode("ascii", "surrogateescape") if isinstance(p, str) and re.search("[\udc80-\udcff]", p) else p.encode("utf-8", "surrogateescape") if isinstance(p, str) else p
+    def set_payload(self, p, charset=None):
+        self._payload = p.decode("ascii", "surrogateescape") if isinstance(p, bytes) else p
+        if charset is not None: self.set_charset(charset)
     def is_multipart(self): return isinstance(self._payload, list)
     def attach(self, part): self._payload = (self._payload or []) + [part]
     def walk(self):
@@ -82,51 +89,162 @@ class Message:
     def get_filename(self, failobj=None): return self.get_param("filename", None, "content-disposition") or self.get_param("name", failobj)
     def get_boundary(self, failobj=None): return self.get_param("boundary", failobj)
     def get_content_disposition(self): return (self._params("content-disposition")[0] or "").lower() or None
-    def as_string(self, unixfrom=False, maxheaderlen=0, policy=None):
+    def as_string(self, unixfrom=False, maxheaderlen=0, policy=None, *, _bytes=False):
         p = policy or self._policy
+        if isinstance(self._payload, str) and not _bytes and re.search("[\udc80-\udcff]", self._payload):       # bytes that are no text: written in base64
+            import base64
+            self = self._recoded(base64.encodebytes(self._payload.encode("ascii", "surrogateescape")).decode())
         head = "".join([f"{k}: {v}\n" if p is None else p.fold(k, v) for k, v in self._h])
         if not self.is_multipart(): return head + "\n" + (self._payload or "")
         b = self.get_boundary()
         if not b:
             b = "===============" + str(id(self)) + "=="
-            if "content-type" in self: self.replace_header("content-type", self["content-type"] + f'; boundary="{b}"')
+            if "content-type" in self: self.replace_header("content-type", str(self["content-type"]) + f'; boundary="{b}"')
             else: self["Content-Type"] = f'multipart/mixed; boundary="{b}"'
-            return self.as_string()
-        return head + "\n" + "".join([f"--{b}\n{p.as_string()}\n" for p in self._payload]) + f"--{b}--\n"
+            return self.as_string(_bytes=_bytes)
+        return head + "\n" + "".join([f"--{b}\n{p.as_string(_bytes=_bytes)}\n" for p in self._payload]) + f"--{b}--\n"
     def __str__(self): return self.as_string()
-    def as_bytes(self, unixfrom=False, policy=None): return self.as_string(unixfrom, policy=policy).encode("utf-8", "surrogateescape")
+    def as_bytes(self, unixfrom=False, policy=None): return self.as_string(unixfrom, policy=policy, _bytes=True).encode("utf-8", "surrogateescape")
     def __bytes__(self): return self.as_bytes()
-class EmailMessage(Message):
-    def set_content(self, text, subtype="plain", charset="utf-8", **kw):
-        if isinstance(text, bytes):
-            import base64
-            del self["Content-Type"]
-            self["Content-Type"], self["Content-Transfer-Encoding"] = f"{subtype}/{charset}" if "/" not in subtype else subtype, "base64"
-            self._payload = base64.encodebytes(text).decode()
-        else:
-            self["Content-Type"] = f'text/{subtype}; charset="{charset}"'
-            self._payload = text if text.endswith("\n") else text + "\n"
-    def get_content(self):
-        p = self.get_payload(decode=True)
-        return p.decode(self.get_content_charset("utf-8"), "replace") if self.get_content_maintype() == "text" else p
+    def _recoded(self, payload):
+        import copy
+        m = copy.copy(self)
+        m._h, m._payload = [(k, "base64" if k.lower() == "content-transfer-encoding" else v) for k, v in self._h], payload
+        return m
+    def get_unixfrom(self): return getattr(self, "_unixfrom", None)
+    def set_unixfrom(self, unixfrom): self._unixfrom = unixfrom
+    def get_charset(self): return getattr(self, "_charset", None)
+    def set_charset(self, charset):
+        if charset is None:
+            self.del_param("charset")
+            self._charset = None
+            return
+        self._charset = charset
+        if "MIME-Version" not in self: self.add_header("MIME-Version", "1.0")
+        if "Content-Type" not in self: self.add_header("Content-Type", "text/plain", charset=str(charset))
+        else: self.set_param("charset", str(charset))
+        if "Content-Transfer-Encoding" not in self:
+            text = self._payload if isinstance(self._payload, str) else ""
+            if text.isascii(): self.add_header("Content-Transfer-Encoding", "7bit")
+            else:
+                import base64
+                self._payload = base64.encodebytes(text.encode(str(charset), "surrogateescape")).decode()
+                self.add_header("Content-Transfer-Encoding", "base64")
+    def get_default_type(self): return getattr(self, "_default_type", "text/plain")
+    def set_default_type(self, t): self._default_type = t
+    def set_param(self, param, value, header="Content-Type", requote=True, charset=None, language="", replace=False):
+        if charset and not isinstance(value, tuple): value = (charset, language, value)
+        if header not in self and header.lower() == "content-type": first, ps = "text/plain", {}
+        else: first, ps = self._params(header)
+        if isinstance(value, tuple):
+            from urllib.parse import quote
+            param, value, requote = param + "*", f"{value[0]}'{value[1] or ''}'{quote(value[2], safe='', encoding=value[0] or 'ascii')}", False
+        ps[param.lower() if param.lower() in ps else param] = value
+        text = "; ".join([first or ""] + [f'{k}="{v}"' if requote or re.search(r'[ ()<>@,;:\\"/\[\]?=]', str(v)) else f"{k}={v}" for k, v in ps.items()])
+        if self.get(header) != text:
+            if replace and header in self: self.replace_header(header, text)
+            else:
+                del self[header]
+                self[header] = text
+    def del_param(self, param, header="content-type", requote=True):
+        if header not in self: return
+        first, ps = self._params(header)
+        if ps.pop(param.lower(), None) is None: return
+        text = "; ".join([first or ""] + [f'{k}="{v}"' if requote else f"{k}={v}" for k, v in ps.items()])
+        del self[header]
+        self[header] = text
+    def set_type(self, type, header="Content-Type", requote=True):
+        if type.count("/") != 1: raise ValueError
+        if header.lower() == "content-type":
+            del self["mime-version"]
+            self["MIME-Version"] = "1.0"
+        ps = self._params(header)[1] if header in self else {}
+        del self[header]
+        self[header] = "; ".join([type] + [f'{k}="{v}"' if requote else f"{k}={v}" for k, v in ps.items()])
+    def set_boundary(self, boundary):
+        if "content-type" not in self:
+            from email.errors import HeaderParseError
+            raise HeaderParseError("No Content-Type header found")
+        self.set_param("boundary", boundary, replace=True)
+    def get_charsets(self, failobj=None): return [p.get_content_charset(failobj) for p in self.walk()]
+    def clear(self): self._h, self._payload = [], None
+class MIMEPart(Message):
+    """A part whose content is set and read as Python values (text, bytes, messages)."""
+    def _manager(self, m):
+        if m is not None: return m
+        from email.contentmanager import raw_data_manager
+        return getattr(self.policy, "content_manager", None) or raw_data_manager
+    def is_attachment(self): return self.get_content_disposition() == "attachment"
+    def get_content(self, *args, content_manager=None, **kw): return self._manager(content_manager).get_content(self, *args, **kw)
+    def set_content(self, *args, content_manager=None, **kw): self._manager(content_manager).set_content(self, *args, **kw)
+    def clear_content(self): self._h, self._payload = [(n, v) for n, v in self._h if not n.lower().startswith("content-")], None
+    def _find_body(self, part, order):
+        if part.is_attachment(): return
+        main, sub = part.get_content_type().split("/")
+        if main == "text":
+            if sub in order: yield order.index(sub), part
+            return
+        if main != "multipart" or not self.is_multipart(): return
+        if sub != "related":
+            for p in part.iter_parts():
+                for x in self._find_body(p, order): yield x
+            return
+        if "related" in order: yield order.index("related"), part
+        start, body = part.get_param("start"), None
+        if start: body = next((p for p in part.iter_parts() if p["content-id"] == start), None)
+        if body is None: body = (part.get_payload() or [None])[0]
+        if body is not None:
+            for x in self._find_body(body, order): yield x
     def get_body(self, preferencelist=("related", "html", "plain")):
-        for want in preferencelist:
-            for p in self.walk():
-                if p.get_content_type() == "text/" + want and p.get_content_disposition() != "attachment": return p
-    def iter_attachments(self): return (p for p in self.walk() if p.get_content_disposition() == "attachment")
-    def add_attachment(self, data, maintype="application", subtype="octet-stream", filename=None, **kw):
-        if not self.is_multipart():
-            body = EmailMessage()
-            body._payload = self._payload
-            for n in ("Content-Type", "Content-Transfer-Encoding"):
-                if n in self:
-                    body[n] = self[n]
-                    del self[n]
-            self["Content-Type"] = "multipart/mixed"
-            self._payload = [body] if body._payload is not None else []
-        import base64
-        p = EmailMessage()
-        p["Content-Type"], p["Content-Transfer-Encoding"] = f"{maintype}/{subtype}", "base64"
-        p.add_header("Content-Disposition", "attachment", **({"filename": filename} if filename else {}))
-        p._payload = base64.encodebytes(data.encode() if isinstance(data, str) else data).decode()
-        self._payload.append(p)
+        best, body = len(preferencelist), None
+        for n, p in self._find_body(self, preferencelist):
+            if n < best:
+                best, body = n, p
+                if n == 0: break
+        return body
+    def iter_parts(self): return iter(self._payload if self.is_multipart() else ())
+    def iter_attachments(self):
+        main, sub = self.get_content_type().split("/")
+        if main != "multipart" or sub == "alternative": return
+        parts = list(self._payload or []) if self.is_multipart() else []
+        if sub == "related":
+            start = self.get_param("start")
+            keep = next((p for p in parts if start and p["content-id"] == start), None) or (parts[0] if parts else None)
+            for p in parts:
+                if p is not keep: yield p
+            return
+        seen = []
+        for p in parts:
+            t = p.get_content_type()
+            if t in ("text/plain", "text/html", "multipart/related", "multipart/alternative") and not p.is_attachment() and t not in seen: seen.append(t); continue
+            yield p
+    def _make(self, sub, disallowed, boundary):
+        if self.get_content_maintype() == "multipart" and "content-type" in self:
+            had = self.get_content_subtype()
+            if had in disallowed + (sub,): raise ValueError(f"Cannot convert {had} to {sub}")
+        keep, part = [], []
+        for n, v in self._h: (part if n.lower().startswith("content-") else keep).append((n, v))
+        if part:
+            p = type(self)(policy=self._policy)
+            p._h, p._payload = part, self._payload
+            self._payload = [p]
+        else: self._payload = []
+        self._h = keep
+        self["Content-Type"] = "multipart/" + sub
+        if boundary is not None: self.set_param("boundary", boundary)
+    def make_related(self, boundary=None): self._make("related", ("alternative", "mixed"), boundary)
+    def make_alternative(self, boundary=None): self._make("alternative", ("mixed",), boundary)
+    def make_mixed(self, boundary=None): self._make("mixed", (), boundary)
+    def _add(self, sub, args, kw, disposition=None):
+        if self.get_content_maintype() != "multipart" or self.get_content_subtype() != sub: getattr(self, "make_" + sub)()
+        p = type(self)(policy=self._policy)
+        p.set_content(*args, **kw)
+        if disposition and "content-disposition" not in p: p["Content-Disposition"] = disposition
+        self.attach(p)
+    def add_related(self, *args, **kw): self._add("related", args, kw, "inline")
+    def add_alternative(self, *args, **kw): self._add("alternative", args, kw)
+    def add_attachment(self, *args, **kw): self._add("mixed", args, kw, "attachment")
+class EmailMessage(MIMEPart):
+    def set_content(self, *args, **kw):
+        super().set_content(*args, **kw)
+        if "MIME-Version" not in self: self["MIME-Version"] = "1.0"

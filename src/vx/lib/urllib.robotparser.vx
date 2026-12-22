@@ -83,4 +83,4 @@ class RobotFileParser:
         e = self._entry(useragent) if self.mtime() else None
         return e.req_rate if e else None
     def site_maps(self): return self.sitemaps or None
-    def __str__(self): return "\n\n".join([str(e) for e in self.entries + ([self.default_entry] if self.default_entry is not None else [])])
+    def __str__(self): return "\n\n".join([str(e) for e in ([self.default_entry] if self.default_entry is not None else []) + self.entries])

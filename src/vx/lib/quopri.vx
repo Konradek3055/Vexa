@@ -12,13 +12,13 @@ def decodestring(s, header=False):
             out.append(s[i])
             i += 1
     return bytes(out)
-def encodestring(s, quotetabs=False, header=False):
+def encodestring(s, quotetabs=False, header=False, _width=76):
     out = []
     for line in s.split(b"\n"):
         cur = ""
         for k, b in enumerate(line):
             c = chr(b) if 33 <= b <= 126 and b != 61 or b in (9, 32) and k < len(line) - 1 and not quotetabs else f"={b:02X}"
-            if len(cur) + len(c) > 75:
+            if len(cur) + len(c) > _width - 1:
                 out.append(cur + "=\n")
                 cur = ""
             cur += c

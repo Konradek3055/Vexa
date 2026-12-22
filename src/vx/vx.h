@@ -75,7 +75,6 @@ struct Obj {
                             // 2 = instance whose class defines __getattribute__ (no attribute fast paths)
     uint8_t pool = 0;       // size class in the VM's pool (0 = plain new/delete)
     uint32_t bigSize = 0;   // size of a large object outside the pool (counted in the memory limit)
-    Obj* next = nullptr;
     explicit Obj(OT t) : type(t) {}
     virtual ~Obj() = default;
 };
@@ -446,6 +445,7 @@ struct ObjClass : Obj {
     std::vector<ObjStr*> order;                   // definition order of `methods`
     ObjDict* view = nullptr;                      // the __dict__ made last, valid while viewVer == VM::classVer
     uint32_t viewVer = 0;
+    uint32_t serial = 0;                          // order of creation
     VM* vm = nullptr;                             // for hashing and comparing instances used as dict keys
     void define(ObjStr* k, Value v);
     void defineRaw(ObjStr* k, Value v) { if (methods.find(k) == methods.end()) order.push_back(k); methods[k] = v; }
@@ -994,6 +994,7 @@ struct VM {
     Value typeOf(Value v);                          // type(v)
     std::unordered_map<std::string, ObjNative*> typeObjs;
     ObjClass* objectClass = nullptr;
+    uint32_t classes = 0;                   // classes made so far
     uint32_t classVer = 1;                          // changes with every change of any class: validates AttrIC
     void toSub(Obj* o, ObjClass* c);                // o was allocated with room for a SubInfo
     Value getAttrRaw(Value obj, ObjStr* name);      // without __getattribute__
@@ -1007,8 +1008,10 @@ struct VM {
     ObjClass* pendingClass = nullptr;               // class statement that waits for the metaclass's __new__
     void inherit(ObjClass* c, Value base);
     [[noreturn]] void stopInside(Value cause, const std::string& text);
+    bool showValues = false;            // compile() mode "single": the values of expressions go to sys.displayhook
     void finishText(VxError& e);
     Value memberOf(Value obj, Value m, ObjClass* cls, ObjStr* name);
+    Value concat(ObjStr* a, ObjStr* b);
     Value asBytes(Value v);             // an object with __buffer__ (memoryview, array) → its bytes; anything else as it is
     void inheritAll(ObjClass* c, ObjList* written);
     void basesOf(ObjClass* c, ValVec& out);
@@ -1119,7 +1122,16 @@ struct VM {
     void* poolAlloc(size_t n, uint8_t& cls);
     void freeObj(Obj* o);
     void poolFree(void* p, uint8_t cls, size_t big = 0);
-    Obj* objects = nullptr;
+    static constexpr size_t CHUNK = 256 * 1024;
+    std::vector<Obj*> markStack;
+    /** Calls f(object) for every object that exists; f must not make or free any. */
+    template <class F> void eachObj(F f) {
+        for (size_t i = 0; i < poolChunks.size(); i++) {
+            const size_t sz = chunkClass[i] * POOL_GRAN;
+            for (char *p = (char*)poolChunks[i], *e = p + CHUNK - sz; p <= e; p += sz) if (((FreeNode*)(void*)p)->zero) f((Obj*)(void*)p);
+        }
+        for (auto& [a, n] : bigObjs) f((Obj*)a);
+    }
     size_t nobjects = 0;
     size_t nextGc = 50000;
     bool gcBlocked() const { for (auto* c : contexts) if (!c->safe) return true; return false; }
@@ -1219,9 +1231,7 @@ template <class T, class... A> T* VM::allocX(size_t extra, A&&... a) {
     try { o = new (mem) T(std::forward<A>(a)...); } catch (...) { poolFree(mem, cls, cls ? 0 : sizeof(T) + extra); throw; }
     o->pool = cls;
     if (!cls) o->bigSize = (uint32_t)(sizeof(T) + extra);
-    if constexpr (std::is_same_v<T, ObjClass>) o->vm = this;
-    o->next = objects;
-    objects = o;
+    if constexpr (std::is_same_v<T, ObjClass>) { o->vm = this; o->serial = ++classes; }
     nobjects++;
     return o;
 }

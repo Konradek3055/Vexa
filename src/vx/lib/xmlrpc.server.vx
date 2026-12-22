@@ -1,0 +1,96 @@
+# profile: standard
+from xmlrpc.client import Fault, dumps, loads, gzip_encode, gzip_decode
+from http.server import BaseHTTPRequestHandler
+from functools import partial
+import socketserver, inspect, sys
+def resolve_dotted_attribute(obj, attr, allow_dotted_names=True):
+    for i in attr.split(".") if allow_dotted_names else [attr]:
+        if i.startswith("_"): raise AttributeError(f'attempt to access private attribute "{i}"')
+        obj = getattr(obj, i)
+    return obj
+def list_public_methods(obj): return [m for m in dir(obj) if not m.startswith("_") and callable(getattr(obj, m))]
+class SimpleXMLRPCDispatcher:
+    def __init__(self, allow_none=False, encoding=None, use_builtin_types=False): self.funcs, self.instance, self.allow_none, self.encoding, self.use_builtin_types = {}, None, allow_none, encoding or "utf-8", use_builtin_types
+    def register_instance(self, instance, allow_dotted_names=False): self.instance, self.allow_dotted_names = instance, allow_dotted_names
+    def register_function(self, function=None, name=None):
+        if function is None: return partial(self.register_function, name=name)
+        self.funcs[name or function.__name__] = function
+        return function
+    def register_introspection_functions(self): self.funcs.update({"system.listMethods": self.system_listMethods, "system.methodSignature": self.system_methodSignature, "system.methodHelp": self.system_methodHelp})
+    def register_multicall_functions(self): self.funcs["system.multicall"] = self.system_multicall
+    def _marshaled_dispatch(self, data, dispatch_method=None, path=None):
+        try:
+            params, method = loads(data, use_builtin_types=self.use_builtin_types)
+            r = dumps((dispatch_method(method, params) if dispatch_method else self._dispatch(method, params),), methodresponse=1, allow_none=self.allow_none, encoding=self.encoding)
+        except Fault as f: r = dumps(f, allow_none=self.allow_none, encoding=self.encoding)
+        except BaseException as e: r = dumps(Fault(1, f"{type(e)}:{e}"), encoding=self.encoding, allow_none=self.allow_none)
+        return r.encode(self.encoding, "xmlcharrefreplace")
+    def system_listMethods(self):
+        names = {*self.funcs}
+        if self.instance is not None: names |= {*self.instance._listMethods()} if hasattr(self.instance, "_listMethods") else {*list_public_methods(self.instance)} if not hasattr(self.instance, "_dispatch") else set()
+        return sorted(names)
+    def system_methodSignature(self, method_name): return "signatures not supported"
+    def system_methodHelp(self, method_name):
+        m = self.funcs.get(method_name)
+        if m is None and self.instance is not None:
+            if hasattr(self.instance, "_methodHelp"): return self.instance._methodHelp(method_name)
+            if not hasattr(self.instance, "_dispatch"):
+                try: m = resolve_dotted_attribute(self.instance, method_name, self.allow_dotted_names)
+                except AttributeError: pass
+        return "" if m is None else inspect.getdoc(m) or ""
+    def system_multicall(self, call_list):
+        out = []
+        for c in call_list:
+            try: out.append([self._dispatch(c["methodName"], c["params"])])
+            except Fault as f: out.append({"faultCode": f.faultCode, "faultString": f.faultString})
+            except BaseException as e: out.append({"faultCode": 1, "faultString": f"{type(e)}:{e}"})
+        return out
+    def _dispatch(self, method, params):
+        f = self.funcs.get(method)
+        if f is not None: return f(*params)
+        if self.instance is not None:
+            if hasattr(self.instance, "_dispatch"): return self.instance._dispatch(method, params)
+            try: f = resolve_dotted_attribute(self.instance, method, self.allow_dotted_names)
+            except AttributeError: pass
+            else: return f(*params)
+        raise Exception(f'method "{method}" is not supported')
+class SimpleXMLRPCRequestHandler(BaseHTTPRequestHandler):
+    rpc_paths, encode_threshold, wbufsize, disable_nagle_algorithm = ("/", "/RPC2", "/pydoc.css"), 1400, -1, True
+    def is_rpc_path_valid(self): return not self.rpc_paths or self.path in self.rpc_paths
+    def do_POST(self):
+        if not self.is_rpc_path_valid(): return self.report_404()
+        size = int(self.headers["content-length"] or 0)
+        data = self.rfile.read(size)
+        kind = self.headers.get("content-encoding", "identity").lower()
+        if kind == "gzip":
+            try: data = gzip_decode(data)
+            except ValueError: return self.send_error(400, "error decoding gzip content")
+        elif kind != "identity": return self.send_error(501, f"encoding {kind!r} not supported")
+        r = self.server._marshaled_dispatch(data, getattr(self, "_dispatch", None), self.path)
+        self.send_response(200)
+        self.send_header("Content-type", "text/xml")
+        if self.encode_threshold is not None and len(r) > self.encode_threshold and "gzip" in self.headers.get("Accept-Encoding", ""):
+            r = gzip_encode(r)
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-length", str(len(r)))
+        self.end_headers()
+        self.wfile.write(r)
+    def report_404(self):
+        self.send_response(404)
+        r = b"No such page"
+        self.send_header("Content-type", "text/plain")
+        self.send_header("Content-length", str(len(r)))
+        self.end_headers()
+        self.wfile.write(r)
+    def log_request(self, code="-", size="-"):
+        if self.server.logRequests: BaseHTTPRequestHandler.log_request(self, code, size)
+class SimpleXMLRPCServer(socketserver.TCPServer, SimpleXMLRPCDispatcher):
+    allow_reuse_address, _send_traceback_header = True, False
+    def __init__(self, addr, requestHandler=SimpleXMLRPCRequestHandler, logRequests=True, allow_none=False, encoding=None, bind_and_activate=True, use_builtin_types=False):
+        self.logRequests = logRequests
+        SimpleXMLRPCDispatcher.__init__(self, allow_none, encoding, use_builtin_types)
+        socketserver.TCPServer.__init__(self, addr, requestHandler, bind_and_activate)
+class CGIXMLRPCRequestHandler(SimpleXMLRPCDispatcher):
+    def handle_xmlrpc(self, request_text):
+        r = self._marshaled_dispatch(request_text)
+        sys.stdout.write(f"Content-Type: text/xml\nContent-Length: {len(r)}\n\n{r.decode(self.encoding)}")

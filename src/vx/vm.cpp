@@ -249,8 +249,9 @@ void MemCount::grow(size_t n) {
 VM::~VM() {
     MemCount::current() = &mem;
     for (auto& f : onDestroy) f();
-    Obj* o = objects;
-    while (o) { Obj* n = o->next; freeObj(o); o = n; }
+    std::vector<Obj*> large;
+    eachObj([&](Obj* o) { if (o->pool) { o->~Obj(); ((FreeNode*)(void*)o)->zero = nullptr; } else large.push_back(o); });
+    for (Obj* o : large) freeObj(o);
     delete globals;
     delete modules;
     for (void* c : poolChunks) ::operator delete(c);
@@ -284,7 +285,6 @@ void* VM::poolAlloc(size_t n, uint8_t& cls) {
     FreeNode*& head = freeLists[c];
     if (!head) {
         // a new 256 KB chunk cut into blocks of this class (16-byte steps → 16-byte alignment)
-        constexpr size_t CHUNK = 256 * 1024;
         if (poolBytes + CHUNK > limits.maxPoolBytes) outOfMemory();
         char* mem = (char*)::operator new(CHUNK);
         try { poolChunks.push_back(mem); chunkClass.push_back((uint8_t)c); } catch (...) { ::operator delete(mem); throw; }
@@ -371,6 +371,19 @@ ObjStr* VM::newStr(std::string s) {
     return o;
 }
 
+Value VM::concat(ObjStr* a, ObjStr* b) {
+    const size_t n = a->s.size() + b->s.size();
+    if (n <= 1) return Value::obj(a->s.empty() ? b : a);
+    if (n > limits.maxString) error("String is too long");
+    ObjStr* o = alloc<ObjStr>(std::string(), 0);
+    o->interned = o->hashed = false;
+    o->s.reserve(n);
+    o->s.append(a->s).append(b->s);
+    if (a->ascii == 1 && b->ascii == 1) o->ascii = 1;
+    strBytes += n;
+    if (strBytes >= nextGcBytes) gcPending = true;
+    return Value::obj(o);
+}
 size_t ObjStr::chars() {
     if (isAscii()) return s.size();
     if (nchars == UINT32_MAX) {
@@ -505,11 +518,13 @@ void VM::mark(Value v) { if (v.isObj()) markObj(v.o); }
 
 void VM::markObj(Obj* root) {
     if (!root || root->marked) return;
-    std::vector<Obj*> work{root};
+    auto& work = markStack;
+    const size_t bottom = work.size();
     root->marked = true;
-    auto push = [&](Obj* o) { if (o && !o->marked) { o->marked = true; work.push_back(o); } };
+    work.push_back(root);
+    auto push = [&](Obj* o) { if (o && !o->marked) { o->marked = true; if (o->type != OT::Str || o->sub) work.push_back(o); } };
     auto pv = [&](const Value& v) { if (v.isObj()) push(v.o); };
-    while (!work.empty()) {
+    while (work.size() > bottom) {
         Obj* o = work.back();
         work.pop_back();
         if (o->sub == 1) { auto* si = subInfo(o); push(si->cls); push(si->attrs); }
@@ -563,7 +578,6 @@ void VM::runWeakCallbacks() {
 
 /** w may be the address of an object or of something inside one. */
 void VM::markWord(uintptr_t w) {
-    constexpr uintptr_t CHUNK = 256 * 1024;
     auto it = std::upper_bound(chunkMap.begin(), chunkMap.end(), w, [](uintptr_t x, const auto& c) { return x < c.first; });
     if (it != chunkMap.begin() && w - (it - 1)->first < CHUNK) {
         const uintptr_t base = (it - 1)->first, size = (uintptr_t)(it - 1)->second * POOL_GRAN, k = (w - base) / size;
@@ -664,18 +678,45 @@ void VM::gc() {
         for (ObjStr* x : live) internInsert(x);
         icount = live.size();
     }
-    Obj** link = &objects;
-    size_t live = 0, liveBytes = 0;
-    while (*link) {
-        Obj* o = *link;
-        if (o->marked) {
-            o->marked = false;
-            link = &o->next;
-            live++;
-            if (o->type == OT::Str) liveBytes += ((ObjStr*)o)->s.size();
-            else if (o->type == OT::Bytes) liveBytes += ((ObjBytes*)o)->data.size();
-        } else { *link = o->next; freeObj(o); }
+    // Sweep: chunk after chunk, so the memory is read in order and the free blocks of a chunk follow each other
+    size_t live = 0, liveBytes = 0, kept = 0, spare = 0;
+    auto keep = [&](Obj* o) {
+        o->marked = false;
+        live++;
+        if (o->type == OT::Str) liveBytes += ((ObjStr*)o)->s.size();
+        else if (o->type == OT::Bytes) liveBytes += ((ObjBytes*)o)->data.size();
+    };
+    std::fill(std::begin(freeLists), std::end(freeLists), nullptr);
+    for (size_t i = 0; i < poolChunks.size(); i++) {
+        const size_t c = chunkClass[i], sz = c * POOL_GRAN;
+        char* const p = (char*)poolChunks[i];
+        FreeNode* head = freeLists[c];
+        size_t used = 0;
+        for (size_t k = CHUNK / sz; k-- > 0;) {
+            auto* f = (FreeNode*)(void*)(p + k * sz);
+            if (f->zero) {
+                auto* o = (Obj*)(void*)f;
+                if (o->marked) { keep(o); used++; continue; }
+                if (o->type == OT::Class) classVer++;
+                o->~Obj();
+                f->zero = nullptr;
+            }
+            f->next = head;
+            head = f;
+        }
+        if (!used && spare++ > poolChunks.size() / 8) {       // nothing in it: back to the system, except for a reserve
+            ::operator delete(p);
+            poolBytes -= CHUNK;
+            continue;
+        }
+        freeLists[c] = head;
+        poolChunks[kept] = p;
+        chunkClass[kept++] = (uint8_t)c;
     }
+    if (kept != poolChunks.size()) { poolChunks.resize(kept); chunkClass.resize(kept); chunkMap.clear(); }
+    std::vector<Obj*> dead;
+    for (auto& [a, n] : bigObjs) if (((Obj*)a)->marked) keep((Obj*)a); else dead.push_back((Obj*)a);
+    for (Obj* o : dead) freeObj(o);
     nobjects = live;
     nextGc = std::max<size_t>(50000, live * 2);
     strBytes = liveBytes;
@@ -1560,8 +1601,8 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     return Value::obj(alloc<ObjBound>(obj, Value::obj(alloc<ObjNative>(ns, [subs](VM& vm, int, Value* a, const KwArgs*) -> Value {
                         if (!subs) { Value m = vm.getAttr(a[0], vm.str("__mro__")); ObjList* l = vm.list(); l->v = ((ObjList*)m.o)->v; return Value::obj(l); }
                         ObjList* l = vm.list();
-                        for (Obj* o = vm.objects; o; o = o->next) if (o->type == OT::Class) for (auto* b : ((ObjClass*)o)->bases) if (b == a[0].o) l->v.push_back(Value::obj(o));
-                        std::reverse(l->v.begin(), l->v.end());
+                        vm.eachObj([&](Obj* o) { if (o->type == OT::Class) for (auto* b : ((ObjClass*)o)->bases) if (b == a[0].o) l->v.push_back(Value::obj(o)); });
+                        std::sort(l->v.begin(), l->v.end(), [](const Value& x, const Value& y) { return ((ObjClass*)x.o)->serial < ((ObjClass*)y.o)->serial; });
                         return Value::obj(l);
                     }))));
                 }
@@ -2389,6 +2430,7 @@ Value VM::binary(int op, Value a, Value b) {
     static const char* rnames[] = {"__radd__", "__rsub__", "__rmul__", "__rtruediv__", "__rfloordiv__", "__rmod__", "__rpow__", "__rmatmul__", "__rand__", "__ror__", "__rxor__", "__rlshift__", "__rrshift__"};
     static const char* syms[] = {"+", "-", "*", "/", "//", "%", "**", "@", "&", "|", "^", "<<", ">>"};
     bool tried = false;
+    if (op == B_ADD && a.isObj() && b.isObj() && a.o->type == OT::Str && b.o->type == OT::Str && !(a.o->sub | b.o->sub)) return concat((ObjStr*)a.o, (ObjStr*)b.o);
     const bool subA = a.isObj() && a.o->sub == 1, subB = b.isObj() && b.o->sub == 1;
     if (subA || subB) [[unlikely]] {
         // classes derived from built-in types: their own operators first, then the built-in behaviour on the value
@@ -2590,6 +2632,7 @@ Value VM::binary(int op, Value a, Value b) {
         auto isT = [](Value v) { return v.isNil() || (v.isObj() && (v.o->type == OT::Class || (v.o->type == OT::Native && ((ObjNative*)v.o)->isType))); };
         if (isT(a) && isT(b) && (a.isObj() || b.isObj())) if (Value* mk = lazyGlobal(str("_union_type"))) { Value args[2] = {a, b}; return callValue(*mk, 2, args); }
     }
+    if (op == B_MUL) for (const auto& [s, x] : {std::pair{a, b}, std::pair{b, a}}) if (s.isObj() && (s.o->type == OT::Str || s.o->type == OT::List || s.o->type == OT::Bytes)) fail("TypeError", std::string("can't multiply sequence by non-int of type '") + (x.isNil() ? "NoneType" : typeName(x)) + "'");
     fail("TypeError", std::string("unsupported operand type(s) for ") + syms[op] + ": '" + (a.isNil() ? "NoneType" : typeName(a)) + "' and '" + (b.isNil() ? "NoneType" : typeName(b)) + "'");
 }
 
@@ -2908,7 +2951,7 @@ void VM::runMain(const std::string& source, const std::string& name) {
 
 /** `mod` got a name that the root globals have too: cached lookups that found the old one are forgotten. */
 void VM::shadowed(ObjDict* mod) {
-    for (Obj* o = objects; o; o = o->next) if (o->type == OT::Func && ((ObjFunc*)o)->globals == mod) std::fill(((ObjFunc*)o)->gcache.begin(), ((ObjFunc*)o)->gcache.end(), 0u);
+    eachObj([&](Obj* o) { if (o->type == OT::Func && ((ObjFunc*)o)->globals == mod) std::fill(((ObjFunc*)o)->gcache.begin(), ((ObjFunc*)o)->gcache.end(), 0u); });
 }
 
 void VM::run(const std::string& source, const std::string& name) {
@@ -3400,7 +3443,7 @@ void VM::execute(size_t stopDepth) {
                                 break;
                             }
                             SAVE();
-                            Value r = a.o->sub || b.o->sub ? inplace((int)op, a, b) : binary((int)op, a, b);
+                            Value r = a.o->sub || b.o->sub ? inplace((int)op, a, b) : concat(x, (ObjStr*)b.o);
                             if (r.isObj() && r.o->type == OT::Str && !((ObjStr*)r.o)->interned && !r.o->sub) ((ObjStr*)r.o)->owned = true;   // new object, only in this slot
                             slots[arg & 0xFFFF] = r;
                             break;

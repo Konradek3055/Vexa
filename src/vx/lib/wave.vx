@@ -1,0 +1,162 @@
+# profile: standard
+# WAV files with PCM sound.
+import struct, builtins
+from collections import namedtuple
+__all__ = ["open", "Error", "Wave_read", "Wave_write"]
+class Error(Exception): pass
+WAVE_FORMAT_PCM, WAVE_FORMAT_EXTENSIBLE, KSDATAFORMAT_SUBTYPE_PCM = 1, 0xFFFE, b"\x01\0\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71"
+_wave_params = namedtuple("_wave_params", "nchannels sampwidth framerate nframes comptype compname")
+class Wave_read:
+    def __init__(self, f):
+        self._own = isinstance(f, str) or hasattr(f, "__fspath__")
+        self._file = builtins.open(f, "rb") if self._own else f
+        try: self._start()
+        except BaseException:
+            if self._own: self._file.close()
+            raise
+    def _start(self):
+        f = self._file
+        h = f.read(12)
+        if len(h) < 12: raise EOFError
+        if h[:4] != b"RIFF": raise Error("file does not start with RIFF id")
+        if h[8:] != b"WAVE": raise Error("not a WAVE file")
+        self._pos, fmt = 0, False
+        while True:
+            c = f.read(8)
+            if len(c) < 8: raise Error("fmt chunk and/or data chunk missing")
+            name, size = c[:4], struct.unpack("<I", c[4:])[0]
+            if name == b"fmt ":
+                b = f.read(size + (size & 1))
+                try: kind, self._nchannels, self._framerate, _, _ = struct.unpack_from("<HHLLH", b)
+                except struct.error: raise EOFError from None
+                if kind not in (WAVE_FORMAT_PCM, WAVE_FORMAT_EXTENSIBLE): raise Error(f"unknown format: {kind!r}")
+                try: bits = struct.unpack_from("<H", b, 14)[0]
+                except struct.error: raise EOFError from None
+                if kind == WAVE_FORMAT_EXTENSIBLE and b[24:40] != KSDATAFORMAT_SUBTYPE_PCM: raise Error("unknown extended format")
+                self._sampwidth = (bits + 7) // 8
+                if not self._sampwidth: raise Error("bad sample width")
+                if not self._nchannels: raise Error("bad # of channels")
+                self._framesize, fmt = self._nchannels * self._sampwidth, True
+            elif name == b"data":
+                if not fmt: raise Error("data chunk before fmt chunk")
+                self._nframes, self._left = size // self._framesize, size
+                try: self._data = f.tell()
+                except (AttributeError, OSError): self._data = None
+                return
+            else: f.read(size + (size & 1))
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def getfp(self): return self._file
+    def rewind(self): self.setpos(0)
+    def close(self):
+        f, self._file = self._file, None
+        if f and self._own: f.close()
+    def tell(self): return self._pos
+    def getnchannels(self): return self._nchannels
+    def getnframes(self): return self._nframes
+    def getsampwidth(self): return self._sampwidth
+    def getframerate(self): return self._framerate
+    def getcomptype(self): return "NONE"
+    def getcompname(self): return "not compressed"
+    def getparams(self): return _wave_params(self._nchannels, self._sampwidth, self._framerate, self._nframes, "NONE", "not compressed")
+    def setpos(self, pos):
+        if pos < 0 or pos > self._nframes: raise Error("position not in range")
+        self._pos = pos
+        self._file.seek(self._data + pos * self._framesize)
+    def readframes(self, n):
+        n = min(n, self._nframes - self._pos)
+        if n <= 0: return b""
+        b = self._file.read(n * self._framesize)
+        self._pos += len(b) // self._framesize
+        return b
+class Wave_write:
+    def __init__(self, f):
+        self._own = isinstance(f, str) or hasattr(f, "__fspath__")
+        self._file = builtins.open(f, "wb") if self._own else f
+        self._nchannels = self._sampwidth = self._framerate = self._nframes = self._written = self._bytes = 0
+        self._at = None
+    def __del__(self): self.close()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+    def _free(self):
+        if self._at is not None: raise Error("cannot change parameters after starting to write")
+    def setnchannels(self, n):
+        self._free()
+        if n < 1: raise Error("bad # of channels")
+        self._nchannels = n
+    def getnchannels(self):
+        if not self._nchannels: raise Error("number of channels not set")
+        return self._nchannels
+    def setsampwidth(self, n):
+        self._free()
+        if not 1 <= n <= 4: raise Error("bad sample width")
+        self._sampwidth = n
+    def getsampwidth(self):
+        if not self._sampwidth: raise Error("sample width not set")
+        return self._sampwidth
+    def setframerate(self, n):
+        self._free()
+        if n <= 0: raise Error("bad frame rate")
+        self._framerate = int(round(n))
+    def getframerate(self):
+        if not self._framerate: raise Error("frame rate not set")
+        return self._framerate
+    def setnframes(self, n):
+        self._free()
+        self._nframes = n
+    def getnframes(self): return self._written
+    def setcomptype(self, kind, name):
+        self._free()
+        if kind != "NONE": raise Error("unsupported compression type")
+    def getcomptype(self): return "NONE"
+    def getcompname(self): return "not compressed"
+    def setparams(self, params):
+        self._free()
+        c, w, r, n, kind, name = params
+        self.setnchannels(c); self.setsampwidth(w); self.setframerate(r); self.setnframes(n); self.setcomptype(kind, name)
+    def getparams(self):
+        if not self._nchannels or not self._sampwidth or not self._framerate: raise Error("not all parameters set")
+        return _wave_params(self._nchannels, self._sampwidth, self._framerate, self._nframes, "NONE", "not compressed")
+    def tell(self): return self._written
+    def _head(self, size):
+        if self._at is not None: return
+        if not self._nchannels: raise Error("# channels not specified")
+        if not self._sampwidth: raise Error("sample width not specified")
+        if not self._framerate: raise Error("sampling rate not specified")
+        if not self._nframes: self._nframes = size // (self._nchannels * self._sampwidth)
+        n, a = self._nframes * self._nchannels * self._sampwidth, self._nchannels * self._sampwidth
+        try: self._at = self._file.tell()
+        except (AttributeError, OSError): self._at = -1
+        self._said = n
+        self._file.write(struct.pack("<4sL4s4sLHHLLHH4sL", b"RIFF", 36 + n, b"WAVE", b"fmt ", 16, 1, self._nchannels, self._framerate, a * self._framerate, a, self._sampwidth * 8, b"data", n))
+    def writeframesraw(self, data):
+        data = bytes(data)
+        self._head(len(data))
+        self._written += len(data) // (self._sampwidth * self._nchannels)
+        self._file.write(data)
+        self._bytes += len(data)
+    def writeframes(self, data):
+        self.writeframesraw(data)
+        self._fix()
+    def _fix(self):
+        if self._said == self._bytes or self._at < 0: return
+        here = self._file.tell()
+        self._file.seek(self._at + 4); self._file.write(struct.pack("<L", 36 + self._bytes))
+        self._file.seek(self._at + 40); self._file.write(struct.pack("<L", self._bytes))
+        self._file.seek(here)
+        self._said = self._bytes
+    def close(self):
+        f = getattr(self, "_file", None)
+        if not f: return
+        try:
+            self._head(0)
+            self._fix()
+            f.flush()
+        finally:
+            self._file = None
+            if self._own: f.close()
+def open(f, mode=None):
+    mode = mode or getattr(f, "mode", "rb")
+    if mode in ("r", "rb"): return Wave_read(f)
+    if mode in ("w", "wb"): return Wave_write(f)
+    raise Error("mode must be 'r', 'rb', 'w', or 'wb'")

@@ -1,0 +1,97 @@
+# Command interpreters: a class with do_<command> methods.
+import sys, string
+__all__ = ["Cmd"]
+class Cmd:
+    prompt, identchars, ruler, lastcmd, intro = "(Cmd) ", string.ascii_letters + string.digits + "_", "=", "", None
+    doc_leader, doc_header, misc_header, undoc_header = "", "Documented commands (type help <topic>):", "Miscellaneous help topics:", "Undocumented commands:"
+    nohelp, use_rawinput = "*** No help on %s", 1
+    def __init__(self, completekey="tab", stdin=None, stdout=None):
+        self.stdin, self.stdout, self.cmdqueue, self.completekey = stdin or sys.stdin, stdout or sys.stdout, [], completekey
+    def cmdloop(self, intro=None):
+        self.preloop()
+        if intro is not None: self.intro = intro
+        if self.intro: self.stdout.write(str(self.intro) + "\n")
+        stop = None
+        while not stop:
+            if self.cmdqueue: line = self.cmdqueue.pop(0)
+            elif self.use_rawinput:
+                try: line = input(self.prompt)
+                except EOFError: line = "EOF"
+            else:
+                self.stdout.write(self.prompt)
+                self.stdout.flush()
+                line = self.stdin.readline()
+                line = line.rstrip("\r\n") if line else "EOF"
+            line = self.precmd(line)
+            stop = self.postcmd(self.onecmd(line), line)
+        self.postloop()
+    def precmd(self, line): return line
+    def postcmd(self, stop, line): return stop
+    def preloop(self): pass
+    def postloop(self): pass
+    def parseline(self, line):
+        line = line.strip()
+        if not line: return None, None, line
+        if line[0] == "?": line = "help " + line[1:]
+        elif line[0] == "!":
+            if not hasattr(self, "do_shell"): return None, None, line
+            line = "shell " + line[1:]
+        i = 0
+        while i < len(line) and line[i] in self.identchars: i += 1
+        return line[:i], line[i:].strip(), line
+    def onecmd(self, line):
+        name, arg, line = self.parseline(line)
+        if not line: return self.emptyline()
+        if name is None: return self.default(line)
+        self.lastcmd = "" if line == "EOF" else line
+        if name == "": return self.default(line)
+        f = getattr(self, "do_" + name, None)
+        return f(arg) if f else self.default(line)
+    def emptyline(self):
+        if self.lastcmd: return self.onecmd(self.lastcmd)
+    def default(self, line): self.stdout.write(f"*** Unknown syntax: {line}\n")
+    def completedefault(self, *ignored): return []
+    def completenames(self, text, *ignored): return [a[3:] for a in self.get_names() if a.startswith("do_" + text)]
+    def complete_help(self, *args): return sorted({*self.completenames(*args), *[a[5:] for a in self.get_names() if a.startswith("help_" + args[0])]})
+    def get_names(self): return dir(self.__class__)
+    def do_help(self, arg):
+        """List available commands with "help" or detailed help with "help cmd"."""
+        if arg:
+            f = getattr(self, "help_" + arg, None)
+            if f is None:
+                import inspect
+                doc = getattr(getattr(self, "do_" + arg, None), "__doc__", None)
+                self.stdout.write((inspect.cleandoc(doc) if doc else self.nohelp % (arg,)) + "\n")
+                return
+            f()
+            return
+        names = self.get_names()
+        topics = {n[5:] for n in names if n.startswith("help_")}
+        documented, undocumented = [], []
+        for c in sorted({n[3:] for n in names if n.startswith("do_")}):
+            if c in topics:
+                documented.append(c)
+                topics.discard(c)
+            elif getattr(self, "do_" + c).__doc__: documented.append(c)
+            else: undocumented.append(c)
+        self.stdout.write(self.doc_leader + "\n")
+        self.print_topics(self.doc_header, documented, 15, 80)
+        self.print_topics(self.misc_header, sorted(topics), 15, 80)
+        self.print_topics(self.undoc_header, undocumented, 15, 80)
+    def print_topics(self, header, cmds, cmdlen, maxcol):
+        if cmds:
+            self.stdout.write(header + "\n")
+            if self.ruler: self.stdout.write(self.ruler * len(header) + "\n")
+            self.columnize(cmds, maxcol - 1)
+            self.stdout.write("\n")
+    def columnize(self, list, displaywidth=80):
+        if not list:
+            self.stdout.write("<empty>\n")
+            return
+        wrong = [str(i) for i, x in enumerate(list) if not isinstance(x, str)]
+        if wrong: raise TypeError("list[i] not a string for i in " + ", ".join(wrong))
+        for rows in range(1, len(list) + 1):
+            cols = [list[k:k + rows] for k in range(0, len(list), rows)]
+            widths = [max(map(len, c)) for c in cols]
+            if sum(widths) + 2 * (len(cols) - 1) <= displaywidth or rows == len(list): break
+        for r in range(rows): self.stdout.write("  ".join([c[r].ljust(w) if r < len(c) else " " * w for c, w in zip(cols, widths) if r < len(c)]).rstrip() + "\n")

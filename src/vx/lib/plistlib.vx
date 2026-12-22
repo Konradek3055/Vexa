@@ -1,0 +1,204 @@
+# Property lists (Apple): XML and binary.
+import datetime, re, struct, binascii, io
+from xml.sax.saxutils import escape as _escape
+__all__ = ["InvalidFileException", "FMT_XML", "FMT_BINARY", "load", "dump", "loads", "dumps", "UID"]
+import enum
+PlistFormat = enum.Enum("PlistFormat", "FMT_XML FMT_BINARY", module=__name__)
+FMT_XML, FMT_BINARY = PlistFormat.FMT_XML, PlistFormat.FMT_BINARY
+class UID:
+    def __init__(self, data):
+        if not isinstance(data, int): raise TypeError("data must be an int")
+        if data >= 1 << 64: raise ValueError("UIDs cannot be >= 2**64")
+        if data < 0: raise ValueError("UIDs must be positive")
+        self.data = data
+    def __index__(self): return self.data
+    def __repr__(self): return f"UID({self.data!r})"
+    def __reduce__(self): return UID, (self.data,)
+    def __eq__(self, o): return self.data == o.data if isinstance(o, UID) else NotImplemented
+    def __hash__(self): return hash(self.data)
+class InvalidFileException(ValueError):
+    def __init__(self, message="Invalid file"): ValueError.__init__(self, message)
+_HEAD = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+_control = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+def _text(s):
+    if _control.search(s): raise ValueError("strings can't contain control characters; use bytes instead")
+    return _escape(s.replace("\r\n", "\n").replace("\r", "\n"))
+def _utc(d, aware):
+    if aware: d = d.astimezone(datetime.UTC) if d.tzinfo else d.replace(tzinfo=None).astimezone(datetime.UTC)
+    return d
+def _write(v, out, depth, sort, skip, aware):
+    pad = "\t" * depth
+    if isinstance(v, str): out.append(f"{pad}<string>{_text(v)}</string>")
+    elif v is True or v is False: out.append(f"{pad}<{'true' if v else 'false'}/>")
+    elif isinstance(v, int):
+        if not -1 << 63 <= v < 1 << 64: raise OverflowError(v)
+        out.append(f"{pad}<integer>{v}</integer>")
+    elif isinstance(v, float): out.append(f"{pad}<real>{v!r}</real>")
+    elif isinstance(v, UID): _write({"CF$UID": v.data}, out, depth, sort, skip, aware)
+    elif isinstance(v, (bytes, bytearray)):
+        out.append(f"{pad}<data>")
+        width = max(16, 76 - len(pad.expandtabs()))
+        n = width // 4 * 3
+        for i in range(0, len(v), n): out.append(pad + binascii.b2a_base64(v[i:i + n]).decode().rstrip("\n"))
+        out.append(f"{pad}</data>")
+    elif isinstance(v, datetime.datetime): out.append(f"{pad}<date>{_utc(v, aware).strftime('%Y-%m-%dT%H:%M:%SZ')}</date>")
+    elif isinstance(v, dict):
+        if not v: out.append(f"{pad}<dict/>"); return
+        out.append(f"{pad}<dict>")
+        for k, x in sorted(v.items()) if sort else v.items():
+            if not isinstance(k, str):
+                if skip: continue
+                raise TypeError("keys must be strings")
+            out.append(f"{pad}\t<key>{_text(k)}</key>")
+            _write(x, out, depth + 1, sort, skip, aware)
+        out.append(f"{pad}</dict>")
+    elif isinstance(v, (tuple, list)):
+        if not v: out.append(f"{pad}<array/>"); return
+        out.append(f"{pad}<array>")
+        for x in v: _write(x, out, depth + 1, sort, skip, aware)
+        out.append(f"{pad}</array>")
+    else: raise TypeError(f"unsupported type: {type(v)}")
+def _date(s, aware):
+    m = re.fullmatch(r"(\d{4})(?:-(\d\d)(?:-(\d\d)(?:T(\d\d)(?::(\d\d)(?::(\d\d))?)?)?)?)?Z", s, re.A)
+    if not m: raise ValueError("invalid date: " + s)
+    a = [int(x) for x in m.groups() if x is not None]
+    return datetime.datetime(*(a + [1, 1][len(a) - 1:] if len(a) < 3 else a), tzinfo=datetime.UTC if aware else None)
+def _read(e, kind, aware):
+    t, s = e.tag, e.text or ""
+    if t == "dict":
+        out, k = kind(), None
+        for c in e:
+            if c.tag == "key":
+                if k is not None: raise ValueError("unexpected key")
+                k = c.text or ""
+            else:
+                if k is None: raise ValueError("unexpected element")
+                out[k], k = _read(c, kind, aware), None
+        if k is not None: raise ValueError(f"missing value for key '{k}'")
+        return out
+    if t == "array": return [_read(c, kind, aware) for c in e]
+    if t == "string": return s
+    if t in ("true", "false"): return t == "true"
+    if t == "integer": return int(s, 16) if s.lower().startswith("0x") else int(s)
+    if t == "real": return float(s)
+    if t == "data": return binascii.a2b_base64(s)
+    if t == "date": return _date(s, aware)
+    raise InvalidFileException()
+def _xml(data, kind, aware):
+    if re.search(rb"<!ENTITY", data[:4096]): raise InvalidFileException("XML entity declarations are not supported in plist files")
+    from xml.etree import ElementTree as ET
+    root = ET.fromstring(data)
+    return _read(root[0] if root.tag == "plist" else root, kind, aware)
+_EPOCH = datetime.datetime(2001, 1, 1)
+def _binary(data, kind, aware):
+    try:
+        offs, refs, n, top, table = struct.unpack(">6xBBQQQ", data[-32:])
+        if n > len(data): raise InvalidFileException()
+        num = lambda at, size: int.from_bytes(data[at:at + size], "big")
+        at, done = [num(table + i * offs, offs) for i in range(n)], {}
+        def size(p, low):
+            if low != 15: return low, p
+            k = 1 << (data[p] & 3)
+            return num(p + 1, k), p + 1 + k
+        def get(i):
+            if i in done: return done[i]
+            p = at[i]
+            token = data[p]
+            hi, low = token >> 4, token & 15
+            p += 1
+            if token == 0: v = None
+            elif token in (8, 9): v = token == 9
+            elif token == 15: v = b""
+            elif hi == 1: v = int.from_bytes(data[p:p + (1 << low)], "big", signed=low >= 3)
+            elif token == 0x22: v = struct.unpack(">f", data[p:p + 4])[0]
+            elif token == 0x23: v = struct.unpack(">d", data[p:p + 8])[0]
+            elif token == 0x33: v = (_EPOCH.replace(tzinfo=datetime.UTC) if aware else _EPOCH) + datetime.timedelta(seconds=struct.unpack(">d", data[p:p + 8])[0])
+            elif hi == 8: v = UID(num(p, 1 + low))
+            elif hi in (4, 5, 6, 10, 13):
+                k, p = size(p, low)
+                if k > len(data): raise InvalidFileException()
+                if hi == 4: v = data[p:p + k]
+                elif hi == 5: v = data[p:p + k].decode("ascii")
+                elif hi == 6: v = data[p:p + 2 * k].decode("utf-16be")
+                elif hi == 10:
+                    v = done[i] = []
+                    v.extend([get(num(p + j * refs, refs)) for j in range(k)])
+                else:
+                    v = done[i] = kind()
+                    for j in range(k): v[get(num(p + j * refs, refs))] = get(num(p + (k + j) * refs, refs))
+            else: raise InvalidFileException()
+            done[i] = v
+            return v
+        return get(top)
+    except (OSError, IndexError, struct.error, OverflowError, ValueError): raise InvalidFileException() from None
+def _pack(value, sort, skip, aware):
+    objs, ids, refs = [], {}, {}
+    def key(v): return (type(v), v) if isinstance(v, (str, int, float, bytes, datetime.datetime)) else id(v)
+    def flat(v):
+        if key(v) in ids: return
+        ids[key(v)] = len(objs)
+        objs.append(v)
+        if isinstance(v, dict):
+            items = sorted(v.items()) if sort else list(v.items())
+            ks = []
+            for k, x in items:
+                if isinstance(k, str): ks.append((k, x))
+                elif not skip: raise TypeError("keys must be strings")
+            refs[id(v)] = ks
+            for k, _ in ks: flat(k)
+            for _, x in ks: flat(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v: flat(x)
+    flat(value)
+    width = lambda n: 1 if n < 256 else 2 if n < 65536 else 4 if n < 1 << 32 else 8
+    r = width(len(objs))
+    out, at = bytearray(b"bplist00"), []
+    ref = lambda v: ids[key(v)].to_bytes(r, "big")
+    def head(t, n):
+        if n < 15: out.append(t | n)
+        else:
+            w = width(n)
+            out.extend(bytes([t | 15, 0x10 | {1: 0, 2: 1, 4: 2, 8: 3}[w]]) + n.to_bytes(w, "big"))
+    for v in objs:
+        at.append(len(out))
+        if v is None: out.append(0)
+        elif v is False or v is True: out.append(9 if v else 8)
+        elif isinstance(v, int):
+            if v < 0:
+                try: out += struct.pack(">Bq", 0x13, v)
+                except struct.error: raise OverflowError(v) from None
+            elif v < 1 << 63: w = width(v); out += bytes([0x10 | {1: 0, 2: 1, 4: 2, 8: 3}[w]]) + v.to_bytes(w, "big")
+            elif v < 1 << 64: out += b"\x14" + v.to_bytes(16, "big", signed=True)
+            else: raise OverflowError(v)
+        elif isinstance(v, float): out += struct.pack(">Bd", 0x23, v)
+        elif isinstance(v, datetime.datetime): out += struct.pack(">Bd", 0x33, (_utc(v, aware).replace(tzinfo=None) - _EPOCH).total_seconds())
+        elif isinstance(v, (bytes, bytearray)): head(0x40, len(v)); out += v
+        elif isinstance(v, str):
+            if v.isascii(): head(0x50, len(v)); out += v.encode()
+            else: b = v.encode("utf-16be"); head(0x60, len(b) // 2); out += b
+        elif isinstance(v, UID): w = width(v.data); out += bytes([0x80 | w - 1]) + v.data.to_bytes(w, "big")
+        elif isinstance(v, (list, tuple)): head(0xA0, len(v)); out += b"".join([ref(x) for x in v])
+        elif isinstance(v, dict): ks = refs[id(v)]; head(0xD0, len(ks)); out += b"".join([ref(k) for k, _ in ks]) + b"".join([ref(x) for _, x in ks])
+        else: raise TypeError(v)
+    table = len(out)
+    o = width(table)
+    out += b"".join([x.to_bytes(o, "big") for x in at]) + struct.pack(">6xBBQQQ", o, r, len(objs), 0, table)
+    return bytes(out)
+def loads(value, *, fmt=None, dict_type=dict, aware_datetime=False):
+    if isinstance(value, str):
+        if fmt == FMT_BINARY: raise TypeError("value must be bytes-like object when fmt is FMT_BINARY")
+        value = value.encode()
+    value = bytes(value)
+    if fmt is None:
+        if value[:8] == b"bplist00": fmt = FMT_BINARY
+        elif value.lstrip(b"\xef\xbb\xbf").startswith((b"<?xml", b"<plist")) or value[:2] in (b"\xff\xfe", b"\xfe\xff"): fmt = FMT_XML
+        else: raise InvalidFileException()
+    return (_binary if fmt == FMT_BINARY else _xml)(value, dict_type, aware_datetime)
+def load(fp, *, fmt=None, dict_type=dict, aware_datetime=False): return loads(fp.read(), fmt=fmt, dict_type=dict_type, aware_datetime=aware_datetime)
+def dumps(value, *, fmt=FMT_XML, skipkeys=False, sort_keys=True, aware_datetime=False):
+    if fmt == FMT_BINARY: return _pack(value, sort_keys, skipkeys, aware_datetime)
+    if fmt != FMT_XML: raise ValueError(f"Unsupported format: {fmt!r}")
+    out = ['<plist version="1.0">']
+    _write(value, out, 0, sort_keys, skipkeys, aware_datetime)
+    return _HEAD + ("\n".join(out) + "\n</plist>\n").encode()
+def dump(value, fp, *, fmt=FMT_XML, sort_keys=True, skipkeys=False, aware_datetime=False): fp.write(dumps(value, fmt=fmt, sort_keys=sort_keys, skipkeys=skipkeys, aware_datetime=aware_datetime))

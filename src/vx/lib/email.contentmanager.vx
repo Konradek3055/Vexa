@@ -1,0 +1,89 @@
+# How values become the content of a message part, and back.
+import binascii, quopri, email.message
+class ContentManager:
+    def __init__(self): self.get_handlers, self.set_handlers = {}, {}
+    def add_get_handler(self, key, handler): self.get_handlers[key] = handler
+    def add_set_handler(self, typekey, handler): self.set_handlers[typekey] = handler
+    def get_content(self, msg, *args, **kw):
+        t = msg.get_content_type()
+        for k in (t, msg.get_content_maintype(), ""):
+            if k in self.get_handlers: return self.get_handlers[k](msg, *args, **kw)
+        raise KeyError(t)
+    def set_content(self, msg, obj, *args, **kw):
+        if msg.get_content_maintype() == "multipart": raise TypeError("set_content not valid on multipart")
+        h = self._find(obj)
+        msg.clear_content()
+        h(msg, obj, *args, **kw)
+    def _find(self, obj):
+        first = None
+        for t in type(obj).__mro__:
+            q = t.__qualname__
+            full = f"{t.__module__}.{q}" if t.__module__ else q
+            first = first or full
+            for k in (t, full, q, t.__name__):
+                if k in self.set_handlers: return self.set_handlers[k]
+        if None in self.set_handlers: return self.set_handlers[None]
+        raise KeyError(first)
+raw_data_manager = ContentManager()
+def get_text_content(msg, errors="replace"): return msg.get_payload(decode=True).decode(msg.get_param("charset", "ASCII"), errors=errors)
+def _binary(msg): return msg.get_payload(decode=True)
+for _k in ("audio", "image", "video", "application"): raw_data_manager.add_get_handler(_k, _binary)
+raw_data_manager.add_get_handler("text", get_text_content)
+for _k in ("rfc822", "external-body"): raw_data_manager.add_get_handler("message/" + _k, lambda msg: msg.get_payload(0))
+raw_data_manager.add_get_handler("message/partial", lambda msg: msg.get_payload(0))
+raw_data_manager.add_get_handler("message", lambda msg: bytes(msg.get_payload(0)))
+def _start(msg, main, sub, headers):
+    msg["Content-Type"] = main + "/" + sub
+    if headers:
+        if not hasattr(headers[0], "name"): headers = [h.split(":", 1) for h in headers]
+        else: headers = [(h.name, h) for h in headers]
+        for n, v in headers: msg[n.strip()] = v.strip() if isinstance(v, str) else v
+def _finish(msg, disposition, filename, cid, params):
+    if disposition is None and filename is not None: disposition = "attachment"
+    if disposition is not None: msg["Content-Disposition"] = disposition
+    if filename is not None: msg.set_param("filename", filename if filename.isascii() else ("utf-8", "", filename), header="Content-Disposition", replace=True)
+    if cid is not None: msg["Content-ID"] = cid
+    for k, v in (params or {}).items(): msg.set_param(k, v)
+def _base64(data, width): return "".join([binascii.b2a_base64(data[i:i + width // 4 * 3]).decode("ascii") for i in range(0, len(data), width // 4 * 3)])
+def _text(string, charset, cte, policy):
+    lines = string.encode(charset).splitlines()
+    body = lambda ls: b"\n".join(ls) + b"\n"
+    longest = max([len(l) for l in lines], default=0)
+    if cte is None:
+        if longest <= policy.max_line_length:
+            if body(lines).isascii(): return "7bit", body(lines).decode("ascii")
+            if policy.cte_type == "8bit": return "8bit", body(lines).decode("ascii", "surrogateescape")
+        few = body(lines[:10])
+        qp = quopri.encodestring(few, _width=policy.max_line_length).decode("ascii")
+        cte = "base64" if len(qp) > len(binascii.b2a_base64(few)) else "quoted-printable"
+        if cte == "quoted-printable" and len(lines) <= 10: return cte, qp
+    if cte == "7bit": return cte, body(lines).decode("ascii")
+    if cte == "8bit": return cte, body(lines).decode("ascii", "surrogateescape")
+    if cte == "quoted-printable": return cte, quopri.encodestring(body(lines), _width=policy.max_line_length).decode("ascii")
+    if cte == "base64": return cte, _base64(body(lines), policy.max_line_length)
+    raise ValueError(f"Unknown content transfer encoding {cte}")
+def set_text_content(msg, string, subtype="plain", charset="utf-8", cte=None, disposition=None, filename=None, cid=None, params=None, headers=None):
+    _start(msg, "text", subtype, headers)
+    cte, payload = _text(string, charset, cte, msg.policy)
+    msg.set_payload(payload)
+    from email.charset import ALIASES
+    msg.set_param("charset", ALIASES.get(charset, charset), replace=True)
+    msg["Content-Transfer-Encoding"] = cte
+    _finish(msg, disposition, filename, cid, params)
+def set_message_content(msg, message, subtype="rfc822", cte=None, disposition=None, filename=None, cid=None, params=None, headers=None):
+    if subtype == "partial": raise ValueError("message/partial is not supported for Message objects")
+    if subtype == "rfc822" and cte not in (None, "7bit", "8bit", "binary"): raise ValueError(f"message/rfc822 parts do not support cte={cte}")
+    if subtype == "external-body" and cte not in (None, "7bit"): raise ValueError(f"message/external-body parts do not support cte={cte}")
+    _start(msg, "message", subtype, headers)
+    msg.set_payload([message])
+    msg["Content-Transfer-Encoding"] = "7bit" if cte is None and subtype != "rfc822" else cte or "8bit"
+    _finish(msg, disposition, filename, cid, params)
+def set_bytes_content(msg, data, maintype, subtype, cte="base64", disposition=None, filename=None, cid=None, params=None, headers=None):
+    _start(msg, maintype, subtype, headers)
+    data = bytes(data)
+    msg.set_payload(_base64(data, msg.policy.max_line_length) if cte == "base64" else quopri.encodestring(data).decode("ascii") if cte == "quoted-printable" else data.decode("ascii") if cte == "7bit" else data.decode("ascii", "surrogateescape"))
+    msg["Content-Transfer-Encoding"] = cte
+    _finish(msg, disposition, filename, cid, params)
+raw_data_manager.add_set_handler(str, set_text_content)
+raw_data_manager.add_set_handler(email.message.Message, set_message_content)
+for _k in (bytes, bytearray, memoryview): raw_data_manager.add_set_handler(_k, set_bytes_content)

@@ -1,0 +1,81 @@
+# cmd, filecmp, fileinput, plistlib, shelve, dbm, wave, doctest, xmlrpc, smtplib, urllib.robotparser
+import cmd, filecmp, fileinput, plistlib, shelve, wave, doctest, io, os, sys, tempfile, datetime, struct, threading, socket, re
+class C(cmd.Cmd):
+    prompt = "> "
+    use_rawinput = 0
+    def do_add(self, a):
+        "add numbers"
+        print(sum(map(int, a.split())), file=self.stdout)
+    def do_bye(self, a): return True
+    def help_topic(self): self.stdout.write("a topic\n")
+o = io.StringIO(); C(stdin=io.StringIO("add 1 2\n\nhelp\nhelp add\n?topic\nhelp zz\nwhat now\n!x\nbye\nadd 5\n"), stdout=o).cmdloop("hi"); print(o.getvalue())
+d = tempfile.mkdtemp(); os.chdir(d); os.makedirs("a/s"); os.makedirs("b/s")
+for p, t in (("a/x", "1"), ("b/x", "1"), ("a/y", "12"), ("b/y", "13"), ("a/l", ""), ("b/r", ""), ("a/s/q", "q")):
+    with open(p, "w") as f: f.write(t)
+print(filecmp.cmp("a/x", "b/x"), filecmp.cmp("a/y", "b/y", shallow=False)); c = filecmp.dircmp("a", "b"); c.report_full_closure(); print(c.left_only, c.right_only, c.diff_files, c.same_files, list(c.subdirs), filecmp.cmpfiles("a", "b", ["x", "y", "nope"], False))
+with open("t1", "w") as f: f.write("a\nb\n")
+with open("t2", "w") as f: f.write("c\n")
+with fileinput.input(("t1", "t2"), encoding="utf-8") as f:
+    for l in f: print(f.filename(), f.lineno(), f.filelineno(), f.isfirstline(), l, end="")
+with fileinput.input("t1", inplace=True, encoding="utf-8") as f:
+    for l in f: print(l.upper(), end="")
+print(open("t1").read(), os.path.exists("t1.bak"))
+v = {"s": "a<&>ż", "i": -5, "big": 2 ** 63, "f": 1.5, "t": True, "l": [1, "x", [], {}], "b": b"\x00\x01" * 30, "d": datetime.datetime(2026, 12, 22, 1, 2, 3), "n": {"k": 1}}
+x = plistlib.dumps(v); print(x.decode()); print(plistlib.loads(x) == v); y = plistlib.dumps(v, fmt=plistlib.FMT_BINARY); print(y.hex()); print(plistlib.loads(y) == v, plistlib.loads(plistlib.dumps({"u": plistlib.UID(7)}, fmt=plistlib.FMT_BINARY)))
+for b in (b"junk", b"bplist00" + b"\0" * 40):
+    try: print(plistlib.loads(b))
+    except Exception as e: print(type(e).__name__, e)
+with shelve.open("sh") as s: s["k"] = [1, 2]; s["z"] = {"a": 1}; s["k"].append(3); print(sorted(s), s["k"], "z" in s, len(s)); del s["z"]
+with shelve.open("sh", writeback=True) as s: s["k"].append(4)
+with shelve.open("sh", "r") as s: print(dict(s))
+b = io.BytesIO(); w = wave.open(b, "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(8000); w.writeframes(struct.pack("<8h", *range(8))); w.writeframes(struct.pack("<4h", *range(4))); w.close(); print(b.getvalue().hex()); b.seek(0)
+r = wave.open(b); print(r.getparams(), r.readframes(2), r.tell()); r.rewind(); print(len(r.readframes(100)))
+try: wave.open(io.BytesIO(b"RIFX\4\0\0\0WAVE"))
+except (wave.Error, EOFError) as e: print(type(e).__name__, e)
+def f(x):
+    """
+    >>> f(2)
+    4
+    >>> f(3)
+    10
+    >>> f("a")
+    Traceback (most recent call last):
+        ...
+    TypeError: can't multiply sequence by non-int of type 'str'
+    >>> print(list(range(20))) # doctest: +ELLIPSIS
+    [0, 1, ..., 19]
+    >>> for i in range(2):
+    ...     print(i)
+    0
+    1
+    """
+    return x * x
+o = io.StringIO(); t = doctest.DocTestFinder().find(f, "f", globs={"f": f})[0]; r = doctest.DocTestRunner(verbose=False); print(r.run(t, out=o.write), len(t.examples)); print(re.sub(r'File ".*?", line \d+', "File", o.getvalue())); print(doctest.script_from_examples("Text\n>>> 1+1\n2\n"))
+import xmlrpc.client as xc, xmlrpc.server as xs
+print(xc.dumps((1, "a&b", [True, 1.5], {"k": None}, b"xy", datetime.datetime(2026, 1, 2, 3, 4, 5)), "m.n", allow_none=True)); print(xc.loads(xc.dumps((1, "a&b", [True, 1.5], {"k": "v"}, b"xy"), "m"), use_builtin_types=True))
+s = xs.SimpleXMLRPCServer(("127.0.0.1", 0), logRequests=False); s.register_function(pow); s.register_introspection_functions(); s.register_multicall_functions(); s.register_function(lambda: 1 / 0, "bad"); th = threading.Thread(target=s.serve_forever); th.start()
+p = xc.ServerProxy(f"http://127.0.0.1:{s.server_address[1]}"); print(p.pow(2, 5), p.system.listMethods())
+try: p.bad()
+except xc.Fault as e: print(e.faultCode, e.faultString)
+m = xc.MultiCall(p); m.pow(2, 3); m.pow(3, 3); print(list(m())); p("close")(); s.shutdown(); th.join(); s.server_close()
+import smtplib
+from email.message import EmailMessage
+got = []
+def serve(l):
+    c, _ = l.accept(); f = c.makefile("rwb"); say = lambda t: (f.write(t.encode() + b"\r\n"), f.flush()); say("220 hi")
+    while True:
+        q = f.readline().decode().strip(); got.append(q.replace(q[5:], "HOST") if q[:4] == "ehlo" else q)
+        if q[:4] == "ehlo": say("250-me\r\n250-SIZE 1000\r\n250 AUTH PLAIN LOGIN")
+        elif q == "data":
+            say("354 go")
+            while (z := f.readline()) != b".\r\n": got.append(z.decode().strip())
+            say("250 ok")
+        elif q[:4].lower() == "auth": say("235 in")
+        elif "bad@" in q: say("550 no")
+        elif q.lower() == "quit": say("221 bye"); c.close(); return
+        else: say("250 ok")
+l = socket.create_server(("127.0.0.1", 0)); th = threading.Thread(target=serve, args=(l,)); th.start(); e = EmailMessage(); e["From"] = "a@x.y"; e["To"] = "b@x.y, bad@x.y"; e["Subject"] = "Hi"; e.set_content("Body\n.dot\n"); print(e.get_content())
+with smtplib.SMTP("127.0.0.1", l.getsockname()[1]) as sm: print(sm.login("u", "p")); print(sm.send_message(e))
+th.join(); l.close(); print("\n".join(got))
+import urllib.robotparser as ur
+q = ur.RobotFileParser(); q.parse("User-agent: *\nDisallow: /a\nAllow: /b\nCrawl-delay: 3\nRequest-rate: 2/5\n\nUser-agent: fig\nDisallow: /\nSitemap: http://x/y".split("\n")); print(q.can_fetch("z", "http://h/a/1"), q.can_fetch("z", "/c"), q.can_fetch("fig/1.0", "/c"), q.crawl_delay("z"), q.request_rate("z"), q.site_maps()); print(q)

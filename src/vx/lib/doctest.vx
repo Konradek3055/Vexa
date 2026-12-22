@@ -1,0 +1,282 @@
+# Examples in docstrings that are checked by running them.
+import re, sys, io, traceback, inspect, unittest, difflib, os, builtins
+from collections import namedtuple
+OPTIONFLAGS_BY_NAME = {}
+def register_optionflag(name): return OPTIONFLAGS_BY_NAME.setdefault(name, 1 << len(OPTIONFLAGS_BY_NAME))
+DONT_ACCEPT_TRUE_FOR_1, DONT_ACCEPT_BLANKLINE, NORMALIZE_WHITESPACE, ELLIPSIS, SKIP, IGNORE_EXCEPTION_DETAIL = [register_optionflag(n) for n in ("DONT_ACCEPT_TRUE_FOR_1", "DONT_ACCEPT_BLANKLINE", "NORMALIZE_WHITESPACE", "ELLIPSIS", "SKIP", "IGNORE_EXCEPTION_DETAIL")]
+COMPARISON_FLAGS = DONT_ACCEPT_TRUE_FOR_1 | DONT_ACCEPT_BLANKLINE | NORMALIZE_WHITESPACE | ELLIPSIS | SKIP | IGNORE_EXCEPTION_DETAIL
+REPORT_UDIFF, REPORT_CDIFF, REPORT_NDIFF, REPORT_ONLY_FIRST_FAILURE, FAIL_FAST = [register_optionflag(n) for n in ("REPORT_UDIFF", "REPORT_CDIFF", "REPORT_NDIFF", "REPORT_ONLY_FIRST_FAILURE", "FAIL_FAST")]
+REPORTING_FLAGS = REPORT_UDIFF | REPORT_CDIFF | REPORT_NDIFF | REPORT_ONLY_FIRST_FAILURE | FAIL_FAST
+BLANKLINE_MARKER, ELLIPSIS_MARKER = "<BLANKLINE>", "..."
+class TestResults(namedtuple("TestResults", "failed attempted")):
+    def __new__(cls, failed, attempted, *, skipped=0):
+        r = super().__new__(cls, failed, attempted)
+        r.skipped = skipped
+        return r
+    def __repr__(self): return f"TestResults(failed={self.failed}, attempted={self.attempted}" + (f", skipped={self.skipped}" if self.skipped else "") + ")"
+class Example:
+    def __init__(self, source, want, exc_msg=None, lineno=0, indent=0, options=None):
+        nl = lambda s: s + "\n" if s and not s.endswith("\n") else s
+        self.source, self.want, self.exc_msg, self.lineno, self.indent, self.options = nl(source) or "\n", nl(want), None if exc_msg is None else nl(exc_msg), lineno, indent, options or {}
+    def __eq__(self, o): return self.__dict__ == o.__dict__ if type(self) is type(o) else NotImplemented
+    def __hash__(self): return hash((self.source, self.want, self.lineno, self.indent, self.exc_msg))
+class DocTest:
+    def __init__(self, examples, globs, name, filename, lineno, docstring): self.examples, self.globs, self.name, self.filename, self.lineno, self.docstring = examples, globs.copy(), name, filename, lineno, docstring
+    def __repr__(self): return f"<{type(self).__name__} {self.name} from {self.filename}:{self.lineno} ({len(self.examples) or 'no'} example{'' if len(self.examples) == 1 else 's'})>"
+    def __eq__(self, o): return (self.examples, self.docstring, self.globs, self.name, self.filename, self.lineno) == (o.examples, o.docstring, o.globs, o.name, o.filename, o.lineno) if type(self) is type(o) else NotImplemented
+    def __hash__(self): return hash((self.docstring, self.name, self.filename, self.lineno))
+    def __lt__(self, o): return (self.name, self.filename or "", self.lineno or 0) < (o.name, o.filename or "", o.lineno or 0) if isinstance(o, DocTest) else NotImplemented
+class DocTestParser:
+    _EXC = re.compile(r"\A(?:Traceback \((?:most recent call last|innermost last)\):)\s*$(?:.*?)^(?P<msg>\w+.*)", re.M | re.S)
+    _OPT = re.compile(r"#\s*doctest:\s*([^\n'\"]*)$", re.M)
+    def parse(self, string, name="<string>"):
+        lines = string.expandtabs().split("\n")
+        margin = min([len(l) - len(l.lstrip(" ")) for l in lines if l.strip()], default=0)
+        lines = [l[margin:] for l in lines]
+        out, text, i = [], [], 0
+        while i < len(lines):
+            m = re.match(r"( *)>>>( ?)(.*)", lines[i])
+            if not m:
+                text.append(lines[i])
+                i += 1
+                continue
+            pad, first = m[1], i
+            if not m[2] and m[3]: raise ValueError(f"line {i + 1} of the docstring for {name} lacks blank after >>>: {lines[i]!r}")
+            src, i = [m[3]], i + 1
+            while i < len(lines) and re.match(re.escape(pad) + r"\.\.\.", lines[i]):
+                rest = lines[i][len(pad) + 3:]
+                if rest and rest[0] != " ": raise ValueError(f"line {i + 1} of the docstring for {name} lacks blank after ...: {lines[i]!r}")
+                src.append(rest[1:])
+                i += 1
+            want = []
+            while i < len(lines) and lines[i].strip() and not re.match(r" *>>>", lines[i]):
+                if not lines[i].startswith(pad): raise ValueError(f"line {i + 1} of the docstring for {name} has inconsistent leading whitespace: {lines[i]!r}")
+                want.append(lines[i][len(pad):])
+                i += 1
+            out += ["\n".join(text) + ("\n" if text else "")]
+            text = []
+            source, want = "\n".join(src), "\n".join(want)
+            m = self._EXC.match(want)
+            out.append(Example(source, want, exc_msg=m["msg"] if m else None, lineno=first, indent=margin + len(pad), options=self._options(source, name, first)))
+        out.append("\n".join(text))
+        return out
+    def _options(self, source, name, lineno):
+        out = {}
+        for m in self._OPT.finditer(source):
+            for o in m[1].replace(",", " ").split():
+                if o[0] not in "+-" or o[1:] not in OPTIONFLAGS_BY_NAME: raise ValueError(f"line {lineno + 1} of the doctest for {name} has an invalid option: {o!r}")
+                out[OPTIONFLAGS_BY_NAME[o[1:]]] = o[0] == "+"
+        return out
+    def get_examples(self, string, name="<string>"): return [x for x in self.parse(string, name) if isinstance(x, Example)]
+    def get_doctest(self, string, globs, name, filename, lineno): return DocTest(self.get_examples(string, name), globs, name, filename, lineno, string)
+class DocTestFinder:
+    def __init__(self, verbose=False, parser=None, recurse=True, exclude_empty=True): self._verbose, self._parser, self._recurse, self._exclude_empty = verbose, parser or DocTestParser(), recurse, exclude_empty
+    def find(self, obj, name=None, module=None, globs=None, extraglobs=None):
+        name = name or getattr(obj, "__name__", None)
+        if name is None: raise ValueError(f"DocTestFinder.find: name must be given when obj.__name__ doesn't exist: {type(obj)!r}")
+        if module is False: module = None
+        elif module is None: module = inspect.getmodule(obj)
+        globs = dict(module.__dict__ if module else {}) if globs is None else dict(globs)
+        globs.update(extraglobs or {})
+        globs.setdefault("__name__", "__main__")
+        tests = []
+        self._find(tests, obj, name, module, globs, set())
+        return sorted(tests)
+    def _from_module(self, module, o):
+        if module is None: return True
+        if isinstance(o, property): return True
+        return getattr(inspect.unwrap(o) if callable(o) and not isinstance(o, type) else o, "__module__", None) == module.__name__
+    def _find(self, tests, obj, name, module, globs, seen):
+        if id(obj) in seen: return
+        seen.add(id(obj))
+        t = self._get(obj, name, module, globs)
+        if t is not None: tests.append(t)
+        if not self._recurse: return
+        routine = lambda v: inspect.isroutine(inspect.unwrap(v) if callable(v) else v)
+        if inspect.ismodule(obj):
+            for n, v in list(obj.__dict__.items()):
+                if (routine(v) or inspect.isclass(v)) and self._from_module(module, v): self._find(tests, v, f"{name}.{n}", module, globs, seen)
+            for n, v in getattr(obj, "__test__", {}).items():
+                if not isinstance(n, str): raise ValueError(f"DocTestFinder.find: __test__ keys must be strings: {type(n)!r}")
+                self._find(tests, v, f"{name}.__test__.{n}", module, globs, seen)
+        if inspect.isclass(obj):
+            for n, v in list(obj.__dict__.items()):
+                if isinstance(v, (staticmethod, classmethod)): v = v.__func__
+                if (routine(v) or inspect.isclass(v) or isinstance(v, property)) and self._from_module(module, v): self._find(tests, v, f"{name}.{n}", module, globs, seen)
+    def _get(self, obj, name, module, globs):
+        doc = obj if isinstance(obj, str) else getattr(obj, "__doc__", None) or ""
+        if not isinstance(doc, str): doc = str(doc)
+        if self._exclude_empty and not doc: return None
+        try: line = inspect.getsourcelines(obj)[1] - 1 if not isinstance(obj, str) and not inspect.ismodule(obj) else 0 if inspect.ismodule(obj) else None
+        except Exception: line = None
+        return self._parser.get_doctest(doc, globs, name, getattr(module, "__file__", None) or getattr(module, "__name__", None) if module else None, line)
+class OutputChecker:
+    def check_output(self, want, got, flags):
+        if got == want: return True
+        if not flags & DONT_ACCEPT_TRUE_FOR_1 and (got, want) in (("True\n", "1\n"), ("False\n", "0\n")): return True
+        if not flags & DONT_ACCEPT_BLANKLINE:
+            want = re.sub(rf"(?m)^{re.escape(BLANKLINE_MARKER)}\s*?$", "", want)
+            got = re.sub(r"(?m)^[^\S\n]+$", "", got)
+            if got == want: return True
+        if flags & NORMALIZE_WHITESPACE:
+            got, want = " ".join(got.split()), " ".join(want.split())
+            if got == want: return True
+        return bool(flags & ELLIPSIS) and re.fullmatch(".*".join([re.escape(p) for p in want.split(ELLIPSIS_MARKER)]), got, re.S) is not None
+    def output_difference(self, example, got, flags):
+        want = example.want
+        if not flags & DONT_ACCEPT_BLANKLINE: got = re.sub(r"(?m)^[ ]*(?=\n)", BLANKLINE_MARKER, got)
+        if flags & (REPORT_UDIFF | REPORT_CDIFF | REPORT_NDIFF) and (flags & REPORT_NDIFF or want.count("\n") > 2 and got.count("\n") > 2):
+            a, b = want.splitlines(keepends=True), got.splitlines(keepends=True)
+            if flags & REPORT_UDIFF: d, kind = list(difflib.unified_diff(a, b, n=2))[2:], "unified diff with -expected +actual"
+            elif flags & REPORT_CDIFF: d, kind = list(difflib.context_diff(a, b, n=2))[2:], "context diff with expected followed by actual"
+            else: d, kind = list(difflib.ndiff(a, b)), "ndiff with -expected +actual"
+            return f"Differences ({kind}):\n" + _indent("".join(d))
+        if want and got: return f"Expected:\n{_indent(want)}Got:\n{_indent(got)}"
+        return f"Expected:\n{_indent(want)}Got nothing\n" if want else f"Expected nothing\nGot:\n{_indent(got)}" if got else "Expected nothing\nGot nothing\n"
+def _indent(s): return re.sub(r"(?m)^(?!$)", "    ", s)
+class DocTestFailure(Exception):
+    def __init__(self, test, example, got): self.test, self.example, self.got = test, example, got
+    def __str__(self): return str(self.test)
+class UnexpectedException(Exception):
+    def __init__(self, test, example, exc_info): self.test, self.example, self.exc_info = test, example, exc_info
+    def __str__(self): return str(self.test)
+def _strip(msg):
+    end = msg.find("\n") if msg.find("\n") >= 0 else len(msg)
+    c = msg.find(":", 0, end)
+    if c >= 0: end = c
+    return msg[msg.rfind(".", 0, end) + 1:end]
+class DocTestRunner:
+    DIVIDER = "*" * 70
+    def __init__(self, checker=None, verbose=None, optionflags=0):
+        self._checker, self._verbose, self.optionflags, self.original_optionflags = checker or OutputChecker(), "-v" in sys.argv if verbose is None else verbose, optionflags, optionflags
+        self.tries = self.failures = self.skips = 0
+        self._stats = {}
+    def report_start(self, out, test, example):
+        if self._verbose: out("Trying:\n" + _indent(example.source) + ("Expecting:\n" + _indent(example.want) if example.want else "Expecting nothing\n"))
+    def report_success(self, out, test, example, got):
+        if self._verbose: out("ok\n")
+    def report_failure(self, out, test, example, got): out(self._header(test, example) + self._checker.output_difference(example, got, self.optionflags))
+    def report_unexpected_exception(self, out, test, example, exc_info): out(self._header(test, example) + "Exception raised:\n" + _indent("".join(traceback.format_exception(*exc_info))))
+    def _header(self, test, example):
+        line = test.lineno + example.lineno + 1 if test.lineno is not None else "?"
+        return "\n".join([self.DIVIDER, f'File "{test.filename}", line {line}, in {test.name}' if test.filename else f"Line {example.lineno + 1}, in {test.name}", "Failed example:", _indent(example.source)])
+    def run(self, test, compileflags=None, out=None, clear_globs=True):
+        self.test, save = test, sys.stdout
+        write = out or save.write
+        failed = tried = skipped = 0
+        show = sys.displayhook
+        try:
+            for n, ex in enumerate(test.examples):
+                quiet = self.optionflags & REPORT_ONLY_FIRST_FAILURE and failed
+                flags = self.original_optionflags
+                for f, on in ex.options.items(): flags = flags | f if on else flags & ~f
+                self.optionflags = flags
+                if flags & SKIP: skipped += 1; continue
+                tried += 1
+                if not quiet: self.report_start(write, test, ex)
+                buf, err = io.StringIO(), None
+                sys.stdout, sys.displayhook = buf, sys.__displayhook__
+                try: exec(compile(ex.source, f"<doctest {test.name}[{n}]>", "single"), test.globs)
+                except KeyboardInterrupt: raise
+                except BaseException: err = sys.exc_info()
+                finally: sys.stdout, sys.displayhook = save, show
+                got = buf.getvalue()
+                if got and not got.endswith("\n"): got += "\n"
+                if err is None: ok = self._checker.check_output(ex.want, got, flags)
+                else:
+                    msg = "".join(traceback.format_exception_only(*err[:2]))
+                    got += "".join(traceback.format_exception(*err))
+                    ok = None if ex.exc_msg is None else self._checker.check_output(ex.exc_msg, msg, flags) or bool(flags & IGNORE_EXCEPTION_DETAIL) and self._checker.check_output(_strip(ex.exc_msg), _strip(msg), flags)
+                if ok:
+                    if not quiet: self.report_success(write, test, ex, got)
+                    continue
+                if not quiet: self.report_failure(write, test, ex, got) if ok is False else self.report_unexpected_exception(write, test, ex, err)
+                failed += 1
+                if flags & FAIL_FAST: break
+        finally: self.optionflags = self.original_optionflags
+        a = self._stats.get(test.name, (0, 0, 0))
+        self._stats[test.name] = (a[0] + failed, a[1] + tried, a[2] + skipped)
+        self.failures, self.tries, self.skips = self.failures + failed, self.tries + tried, self.skips + skipped
+        if clear_globs:
+            test.globs.clear()
+            builtins._ = None
+        return TestResults(failed, tried, skipped=skipped)
+    def summarize(self, verbose=None):
+        verbose = self._verbose if verbose is None else verbose
+        plural = lambda n, w: f"{n} {w}" + ("" if n == 1 else "s")
+        none, passed, failed = [n for n, s in self._stats.items() if not s[1]], [(n, s[1]) for n, s in self._stats.items() if s[1] and not s[0]], [(n, s) for n, s in self._stats.items() if s[0]]
+        if verbose:
+            if none: print(f"{plural(len(none), 'item')} had no tests:"); [print("   ", n) for n in sorted(none)]
+            if passed: print(f"{plural(len(passed), 'item')} passed all tests:"); [print(f" {plural(c, 'test'):>9} in {n}") for n, c in sorted(passed)]
+        if failed: print(self.DIVIDER); print(f"{plural(len(failed), 'item')} had failures:"); [print(f" {s[0]:3} of {s[1]:3} in {n}") for n, s in sorted(failed)]
+        if verbose:
+            print(f"{plural(self.tries, 'test')} in {plural(len(self._stats), 'item')}.")
+            print(f"{self.tries - self.failures} passed" + (f" and {self.failures} failed." if self.failures else "."))
+        if self.failures: print(f"***Test Failed*** {plural(self.failures, 'failure')}" + (f" and {plural(self.skips, 'skipped test')}" if self.skips else "") + ".")
+        elif verbose: print("Test passed.")
+        return TestResults(self.failures, self.tries, skipped=self.skips)
+class DebugRunner(DocTestRunner):
+    def run(self, test, compileflags=None, out=None, clear_globs=True):
+        r = DocTestRunner.run(self, test, compileflags, out, False)
+        if clear_globs: test.globs.clear()
+        return r
+    def report_unexpected_exception(self, out, test, example, exc_info): raise UnexpectedException(test, example, exc_info)
+    def report_failure(self, out, test, example, got): raise DocTestFailure(test, example, got)
+master = None
+def _run(tests, runner, report):
+    for t in tests: runner.run(t)
+    return runner.summarize() if report else TestResults(runner.failures, runner.tries, skipped=runner.skips)
+def testmod(m=None, name=None, globs=None, verbose=None, report=True, optionflags=0, extraglobs=None, raise_on_error=False, exclude_empty=False):
+    if m is None: m = sys.modules.get("__main__")
+    if not inspect.ismodule(m): raise TypeError(f"testmod: module required; {m!r}")
+    return _run(DocTestFinder(exclude_empty=exclude_empty).find(m, name or m.__name__, globs=globs, extraglobs=extraglobs), (DebugRunner if raise_on_error else DocTestRunner)(verbose=verbose, optionflags=optionflags), report)
+def testfile(filename, module_relative=True, name=None, package=None, globs=None, verbose=None, report=True, optionflags=0, extraglobs=None, raise_on_error=False, parser=None, encoding=None):
+    if package and not module_relative: raise ValueError("Package may only be specified for module-relative paths.")
+    if module_relative: filename = os.path.join(os.path.dirname(getattr(package or sys.modules.get("__main__"), "__file__", "") or ""), *filename.split("/"))
+    with open(filename, encoding=encoding) as f: text = f.read()
+    return _run([(parser or DocTestParser()).get_doctest(text, {"__name__": "__main__", **(globs or {}), **(extraglobs or {})}, name or os.path.basename(filename), filename, 0)], (DebugRunner if raise_on_error else DocTestRunner)(verbose=verbose, optionflags=optionflags), report)
+def run_docstring_examples(f, globs, verbose=False, name="NoName", compileflags=None, optionflags=0):
+    r = DocTestRunner(verbose=verbose, optionflags=optionflags)
+    for t in DocTestFinder(verbose=verbose, recurse=False).find(f, name, globs=globs): r.run(t)
+class DocTestCase(unittest.TestCase):
+    def __init__(self, test, optionflags=0, setUp=None, tearDown=None, checker=None):
+        super().__init__()
+        self._dt, self._flags, self._up, self._down, self._ck = test, optionflags, setUp, tearDown, checker
+    def setUp(self):
+        self._globs = self._dt.globs.copy()
+        if self._up: self._up(self._dt)
+    def tearDown(self):
+        if self._down: self._down(self._dt)
+        self._dt.globs.clear()
+        self._dt.globs.update(self._globs)
+    def runTest(self):
+        if not self._dt.examples or all([e.options.get(SKIP, False) for e in self._dt.examples]): self.skipTest("all examples were skipped" if self._dt.examples else "no examples")
+        buf = io.StringIO()
+        r = DocTestRunner(checker=self._ck, verbose=False, optionflags=self._flags).run(self._dt, out=buf.write, clear_globs=False)
+        if r.failed: raise self.failureException(f'Failed doctest test for {self._dt.name}\n  File "{self._dt.filename}", line {self._dt.lineno if self._dt.lineno is None else self._dt.lineno + 1}, in {self._dt.name.split(".")[-1]}\n\n{buf.getvalue()}')
+    def id(self): return self._dt.name
+    def shortDescription(self): return "Doctest: " + self._dt.name
+    def __repr__(self): n = self._dt.name.split("."); return f"{n[-1]} ({'.'.join(n[:-1])})"
+    __str__ = __repr__
+def DocTestSuite(module=None, globs=None, extraglobs=None, test_finder=None, **options):
+    if isinstance(module, str): module = __import__(module, None, None, ["*"])
+    module = module or sys.modules["__main__"]
+    s = unittest.TestSuite()
+    for t in (test_finder or DocTestFinder()).find(module, globs=globs, extraglobs=extraglobs):
+        if t.examples: s.addTest(DocTestCase(t, **options))
+    return s
+def DocFileTest(path, module_relative=True, package=None, globs=None, parser=None, encoding=None, **options):
+    if module_relative: path = os.path.join(os.path.dirname(getattr(package or sys.modules.get("__main__"), "__file__", "") or ""), *path.split("/"))
+    with open(path, encoding=encoding) as f: text = f.read()
+    return DocTestCase((parser or DocTestParser()).get_doctest(text, dict(globs or {}), os.path.basename(path), path, 0), **options)
+def DocFileSuite(*paths, **kw): return unittest.TestSuite([DocFileTest(p, **kw) for p in paths])
+def script_from_examples(s):
+    out = []
+    for p in DocTestParser().parse(s):
+        if isinstance(p, Example):
+            out.append(p.source[:-1])
+            if p.want: out += ["# Expected:"] + ["## " + l for l in p.want.split("\n")[:-1]]
+        else: out += [("# " + l) if l.strip() else "#" for l in p.split("\n")[:-1]]
+    while out and out[-1] == "#": out.pop()
+    while out and out[0] == "#": out.pop(0)
+    return "\n".join(out) + "\n"

@@ -266,7 +266,11 @@ private:
         int l = s->line;
         switch (s->k) {
             case SK::Expr:
-                expr(s->e.get());
+                if (vm.showValues && cur->module && !cur->inClass()) {
+                    emit(OP_GET_GLOBAL, nameConst("__display"), l);
+                    expr(s->e.get());
+                    emit(OP_CALL, 1, l);
+                } else expr(s->e.get());
                 emit(OP_POP, 0, l);
                 break;
             case SK::Assign:

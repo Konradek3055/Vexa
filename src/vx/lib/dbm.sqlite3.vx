@@ -1,0 +1,39 @@
+# profile: standard
+import sqlite3, os
+from collections.abc import MutableMapping
+class error(OSError): pass
+def _bytes(x): return x.encode() if isinstance(x, str) else x if isinstance(x, bytes) else bytes(x) if isinstance(x, (bytearray, memoryview)) else str(x).encode()
+class _Database(MutableMapping):
+    def __init__(self, path, /, *, flag, mode):
+        path = os.fsdecode(path)
+        if flag not in ("r", "w", "c", "n"): raise ValueError(f"Flag must be one of 'r', 'w', 'c', or 'n', not {flag!r}")
+        if flag == "n" and os.path.exists(path): os.unlink(path)
+        if flag in "rw" and not os.path.exists(path): raise error("unable to open database file")
+        if not os.path.exists(path): os.close(os.open(path, os.O_CREAT | os.O_RDWR, mode))
+        self._ro = flag == "r"
+        try:
+            self._cx = sqlite3.connect(path, isolation_level=None)
+            if not self._ro: self._cx.execute("CREATE TABLE IF NOT EXISTS Dict (key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)")
+        except sqlite3.Error as e: raise error(str(e)) from None
+    def _do(self, sql, *a):
+        if self._cx is None: raise error("DBM object has already been closed")
+        if self._ro and sql[0] != "S": raise error("attempt to write a readonly database")
+        try: return self._cx.execute(sql, a)
+        except sqlite3.Error as e: raise error(str(e)) from None
+    def __len__(self): return self._do("SELECT COUNT(*) FROM Dict").fetchone()[0]
+    def __getitem__(self, key):
+        r = self._do("SELECT value FROM Dict WHERE key = CAST(? AS BLOB)", _bytes(key)).fetchone()
+        if r is None: raise KeyError(key)
+        return r[0]
+    def __setitem__(self, key, value): self._do("REPLACE INTO Dict (key, value) VALUES (CAST(? AS BLOB), CAST(? AS BLOB))", _bytes(key), _bytes(value))
+    def __delitem__(self, key):
+        if self._do("DELETE FROM Dict WHERE key = CAST(? AS BLOB)", _bytes(key)).rowcount != 1: raise KeyError(key)
+    def __iter__(self): return iter([r[0] for r in self._do("SELECT key FROM Dict").fetchall()])
+    def keys(self): return list(iter(self))
+    def clear(self): self._do("DELETE FROM Dict")
+    def close(self):
+        if self._cx: self._cx.close()
+        self._cx = None
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+def open(filename, /, flag="r", mode=0o666): return _Database(filename, flag=flag, mode=mode)

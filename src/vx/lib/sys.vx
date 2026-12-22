@@ -112,7 +112,12 @@ def set_int_max_str_digits(n): pass
 def audit(*a): pass
 def addaudithook(f): pass
 def displayhook(v):
-    if v is not None: print(repr(v))
+    if v is None: return
+    import builtins
+    builtins._ = None
+    stdout.write(repr(v) + "\n")
+    builtins._ = v
+__displayhook__ = displayhook
 def _getframe(depth=0):
     from _types import _Frame
     out = None

@@ -1,0 +1,14 @@
+# EmailMessage: content, alternatives, attachments, parameters
+from email.message import EmailMessage, Message
+import email, email.policy
+m = EmailMessage(); m["Subject"] = "Hello"; m["From"] = "a@b.c"; m.set_content("Plain text\nline two\n"); print(m)
+m.add_alternative("<p>zażółć</p>", subtype="html"); print(m.get_content_type(), [p.get_content_type() for p in m.walk()])
+m.add_attachment(b"\x00\x01\x02" * 40, maintype="image", subtype="png", filename="a.png"); m.add_attachment("notes", filename="n.txt"); m.set_boundary("BB"); m.get_payload()[0].set_boundary("AA"); print(m.as_string())
+print([(a.get_filename(), a.get_content_type(), a.get_content() if a.get_content_maintype() == "text" else len(a.get_content())) for a in m.iter_attachments()], m.get_body().get_content(), m.get_body(("plain",)).get_content())
+q = email.message_from_string(m.as_string(), policy=email.policy.default); print(q.get_body(("html",)).get_content(), [p.is_attachment() for p in q.iter_parts()], q["subject"])
+for t, k in (("ż" * 60 + "\n", {}), ("a" * 100, {}), ("aż\n" * 3, {"cte": "base64"}), ("x\ty=z\n", {"cte": "quoted-printable"}), ("", {}), ("é\n", {"charset": "latin-1"})):
+    e = EmailMessage(); e.set_content(t, **k); print(e["content-type"], e["content-transfer-encoding"], repr(e.get_payload())[:120], e.get_content() == t or repr(e.get_content())[:60])
+o = Message(); o["Content-Type"] = "text/plain"; o.set_param("charset", "utf-8"); o.set_param("x", "a b"); print(o["Content-Type"], o.get_param("x"), o.get_params()); o.del_param("x"); print(o["Content-Type"]); o.set_type("text/html"); print(o.items())
+for f in (lambda: m.set_content("x"), lambda: q.make_alternative(), lambda: EmailMessage().set_content(5)):
+    try: print(f())
+    except Exception as e: print(type(e).__name__, e)

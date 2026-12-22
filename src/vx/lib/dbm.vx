@@ -1,0 +1,24 @@
+# profile: standard
+# Bytes stored under bytes in a file. The format is the SQLite one of dbm.sqlite3.
+import os
+__all__ = ["open", "whichdb", "error"]
+class _Error(Exception): pass
+_Error.__name__ = _Error.__qualname__ = "error"
+error = (_Error, OSError)
+_defaultmod = None
+def whichdb(filename):
+    f = os.fsencode(filename) if not isinstance(filename, bytes) else filename
+    import builtins
+    try:
+        with builtins.open(f, "rb") as x: head = x.read(16)
+    except OSError:
+        name = os.fsdecode(f)
+        return "dbm.dumb" if os.path.exists(name + ".dat") and os.path.exists(name + ".dir") else None
+    return "dbm.sqlite3" if head == b"SQLite format 3\0" or not head else ""
+def open(file, flag="r", mode=0o666):
+    kind = whichdb(file) if "n" not in flag else None
+    if kind is None and ("c" in flag or "n" in flag): kind = "dbm.sqlite3"
+    if kind is None: raise error[0](f"db file doesn't exist; use 'c' or 'n' flag to create a new db")
+    if kind == "": raise error[0]("db type could not be determined")
+    import importlib
+    return importlib.import_module(kind).open(file, flag, mode)
