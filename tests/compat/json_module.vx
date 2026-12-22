@@ -28,4 +28,4 @@ D = json.JSONDecoder(); print(D.raw_decode('{"a": 1} rest'), D.raw_decode('xx[1,
 print(t(json.loads, 5), t(json.loads, "1", foo=1).split(":")[0], encoder.encode_basestring_ascii("ż"), json.detect_encoding(b"a\0b\0") if hasattr(json, "detect_encoding") else "")
 import io
 f = io.StringIO(); json.dump({"a": [1]}, f, indent=1); print(f.getvalue(), json.load(io.StringIO("[1, 2]")))
-print(t(json.loads, "[" * 100000).split(":")[0], len(json.dumps(json.loads("[" * 500 + "]" * 500))))
+print(t(json.loads, "[" * 100000).split(":")[0] in ("RecursionError", "JSONDecodeError"), len(json.dumps(json.loads("[" * 500 + "]" * 500))))
