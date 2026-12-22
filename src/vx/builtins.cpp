@@ -668,7 +668,7 @@ template <size_t N>
         if (which < 7) {
             NativeScope scope(*this);
             int64_t lim[2] = {0, INT64_MAX};
-            for (int i = 1; i < argc; i++) if (!a[i].isNil()) lim[i - 1] = intArg(a[i], m.c_str());          // may run program code: before the sizes are looked at
+            for (int i = 1; i < argc; i++) if (!a[i].isNil()) lim[i - 1] = sizeArg(a[i], m.c_str());          // may run program code: before the sizes are looked at
             const std::string_view sub = ((ObjBytes*)a[0].o())->data;
             const int64_t n = (int64_t)d.size();
             for (auto& x : lim) { if (x < 0) x += n; if (x < 0) x = 0; }
@@ -680,16 +680,18 @@ template <size_t N>
             if (which == 6) { out = Value::boolean(room && part.substr(part.size() - sub.size()) == sub); return true; }
             if (which == 4) {
                 double c = 0;
-                if (room) { if (sub.empty()) c = (double)part.size() + 1; else for (size_t k = 0; (k = part.find(sub, k)) != std::string_view::npos; k += sub.size()) c++; }
+                if (room) { if (sub.empty()) c = (double)part.size() + 1; else for (size_t k = 0; (k = findIn(part, sub, k)) != std::string_view::npos; k += sub.size()) c++; }
                 out = Value::num(c);
                 return true;
             }
-            const size_t k = !room ? std::string_view::npos : which < 2 ? part.find(sub) : part.rfind(sub);
+            const size_t k = !room ? std::string_view::npos : which < 2 ? findIn(part, sub) : rfindIn(part, sub, part.size());
             if (k == std::string_view::npos && (which & 1)) fail("ValueError", "subsection not found");
             out = Value::num(k == std::string_view::npos ? -1.0 : (double)(from + (int64_t)k));
             return true;
         }
     }
+    if (argc && a[0].isObj() && a[0].o()->type == OT::Str && (m == "find" || m == "index" || m == "rfind" || m == "rindex" || m == "count"))
+        fail("TypeError", "argument should be integer or bytes-like object, not 'str'");
     // the rest: as text with one character per byte
     static const std::set<std::string> viaStr = {"startswith", "endswith", "find", "rfind", "index", "rindex", "count", "split", "rsplit", "splitlines", "replace", "partition", "rpartition",
         "removeprefix", "removesuffix", "ljust", "rjust", "center", "zfill", "expandtabs"};
@@ -838,7 +840,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             const std::string& from = asStr(*this, a[0], "replace")->s; const std::string& to = asStr(*this, a[1], "replace")->s;
             if (from.empty()) {              // between all characters
                 std::string r;
-                int64_t left = argc > 2 ? intArg(a[2], "replace") : -1;
+                int64_t left = argc > 2 ? sizeArg(a[2], "replace") : -1;
                 if ((s.size() + 1) * (to.size() + 1) > limits.maxString * 2) error("String would be too long");
                 for (size_t i = 0; i <= s.size(); i++) {
                     if ((i == s.size() || ((unsigned char)s[i] & 0xC0) != 0x80) && left != 0) { r += to; left--; }
@@ -846,8 +848,8 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 }
                 return text(r);
             }
-            std::string out; size_t st = 0, k; int64_t limit = argc > 2 ? intArg(a[2], "replace") : -1;
-            while ((k = s.find(from, st)) != std::string::npos && limit != 0) { out.append(s, st, k - st).append(to); st = k + from.size(); limit--; if (out.size() > limits.maxString) error("String would be too long"); }
+            std::string out; size_t st = 0, k; int64_t limit = argc > 2 ? sizeArg(a[2], "replace") : -1;
+            while ((k = findIn(s, from, st)) != std::string::npos && limit != 0) { out.append(s, st, k - st).append(to); st = k + from.size(); limit--; if (out.size() > limits.maxString) error("String would be too long"); }
             return text(out + s.substr(st));
         }
         if (meq(m, "isdigit") || meq(m, "isnumeric") || meq(m, "isdecimal") || meq(m, "isalpha") || meq(m, "isspace") || meq(m, "isalnum")) {

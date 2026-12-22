@@ -55,9 +55,9 @@ static const char* HELP = R"(
   vx new NAME [--cpp]       make a project (--cpp: with a module in C++)
   vx run [options] [FOLDER] compile the C++ of a project and start it
   vx build [FOLDER | FILE]  make one program file that runs without VX (vx build --help)
-  vxpm install PACKAGE...   install packages from PyPI for all programs (also: vx install PACKAGE...)
-  vxpm help                 package manager: projects, lists, updates (also: vx pm help)
   vx --version
+
+Packages have a program of their own: vxpm install NAME, vxpm list, vxpm help
 
 What the program may do (only you decide, a program cannot change it):
   --profile sandbox         no files, network, environment, threads or other programs
@@ -456,11 +456,6 @@ int main(int argc, char** argv) {
     Options o;
     std::string mode, target, packages, native;
     std::vector<std::string> line(argv + 1, argv + argc);
-    if (argc > 0) {         // the same program under the name `vxpm` is the package manager
-        std::string name = fs::path(argv[0]).stem().string();
-        for (char& c : name) c = (char)std::tolower((unsigned char)c);
-        if (name == "vxpm") line.insert(line.begin(), "pm");
-    }
     bool chosen = false;                                // the user said what the program may do
     int i = 0;
     if (const int found = bundle.open(ownPath()); found < 0) { fprintf(stderr, "%s\n", bundle.error.c_str()); return 2; }
@@ -483,23 +478,18 @@ int main(int argc, char** argv) {
         if (a == "--help" || a == "-h") { printf("%s\n%s", VERSION, HELP); return 0; }
         if (mode == "run" && a == "--") break;
         if (const int r = option(o, line, i); r < 0) return 2; else if (r) { if (a.rfind("--profile", 0) == 0 || a.rfind("--allow", 0) == 0 || a.rfind("--deny", 0) == 0) chosen = true; continue; }
+        if (a == "-m" && i + 1 < (int)line.size() && line[i + 1] == "vxpm") { line.erase(line.begin() + i); line[i] = "pm"; i--; continue; }
         if (a == "--check" || a == "-c" || a == "-m") { mode = a; target = ++i < (int)line.size() ? line[i] : ""; i++; break; }
         if (a.rfind("-X", 0) == 0 || a.rfind("-W", 0) == 0) { if (a.size() == 2) i++; continue; }        // settings of CPython's interpreter: accepted, no effect
         if (a == "-u" || a == "-B" || a == "-E" || a == "-s" || a == "-I" || a == "-S" || a == "-O" || a == "-q" || a == "-bb" || a == "-b") continue;
         if (a.size() > 1 && a[0] == '-') { fprintf(stderr, "vx: unknown option %s (vx --help)\n", a.c_str()); return 2; }
-        if (a == "pm") {
+        if (a == "pm") {                    // what the program vxpm calls (tools/vxpm_cli.cpp), like `python -m pip`
             mode = "-m"; target = "vxpm"; i++;
             // `install NAME` and `uninstall NAME` are for all programs, `add NAME` for the project here
             if (i + 1 < (int)line.size() && (line[i] == "install" || line[i] == "uninstall")) for (int k = i + 1; k < (int)line.size(); k++) if (line[k].rfind("-", 0) != 0 || line[k] == "-r") { line.insert(line.begin() + i + 1, "--global"); break; }
             break;
         }
-        if (a == "install" || a == "uninstall" || a == "pip") {        // packages for all programs of the user, like pip
-            mode = "-m"; target = "vxpm";
-            if (a == "pip") line.erase(line.begin() + i);
-            if (i == (int)line.size()) line.push_back("help");
-            line.insert(line.begin() + i + 1, "--global");
-            break;
-        }
+        if ((a == "install" || a == "uninstall") && !fs::exists(a)) { fprintf(stderr, "vx runs programs; packages are the work of vxpm: vxpm %s NAME\n", a.c_str()); return 2; }
         if (mode.empty() && a == "run") { mode = "run"; continue; }
         if (mode == "run") break;
         if (mode.empty() && (a == "build" || a == "new")) { std::vector<std::string> none; return buildTool({line.begin() + i, line.end()}, none); }

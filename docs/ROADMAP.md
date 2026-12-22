@@ -74,8 +74,8 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
   are objects as before; results are the same for every size
 
 **E. PyPI and VXPM** (details in 4.4–4.6)
-- [x] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache, `vx pm check`
-- [x] `vxpm install NAME` (also `vx install NAME`): packages for all programs of the user in `~/.vx/packages`; `vxpm init` and `vxpm add` only for projects that need versions of their own
+- [x] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache, `vxpm check`
+- [x] `vxpm install NAME`, a program of its own beside `vx`: packages for all programs of the user in `~/.vx/packages`; `vxpm init` and `vxpm add` only for projects that need versions of their own
 - [x] Pure-Python packages, checked with each package's own tests (table in `VX_AND_PYTHON.md`)
 - [x] Optional CPython bridge for packages such as numpy and pandas (`trusted` only, `lib/cpython.vx`)
 - [x] Native C ABI for extensions of VX itself (`include/vx_api.h`, `vx.hpp`)

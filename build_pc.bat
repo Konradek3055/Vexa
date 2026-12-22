@@ -33,7 +33,7 @@ cmake -S . -B build-pc -DVXE_DESKTOP=ON -A x64
 if errorlevel 1 goto blad
 
 echo [2/3] Compile...
-cmake --build build-pc --config %CONFIG% --target vxengine vx --parallel
+cmake --build build-pc --config %CONFIG% --target vxengine vx vxpm --parallel
 if errorlevel 1 goto blad
 
 echo [3/3] Package to out\VXEngine...
@@ -41,7 +41,7 @@ if exist out\VXEngine rmdir /s /q out\VXEngine
 mkdir out\VXEngine
 copy /y build-pc\%CONFIG%\vxengine.exe out\VXEngine\ >nul
 copy /y build-pc\%CONFIG%\vx.exe out\VXEngine\ >nul
-copy /y build-pc\%CONFIG%\vx.exe out\VXEngine\vxpm.exe >nul
+copy /y build-pc\%CONFIG%\vxpm.exe out\VXEngine >nul
 xcopy /e /i /y build-pc\%CONFIG%\examples out\VXEngine\examples >nul
 if exist docs\VXENGINE.md copy /y docs\VXENGINE.md out\VXEngine\ >nul
 if exist ..\docs\VXENGINE.md copy /y ..\docs\VXENGINE.md out\VXEngine\ >nul

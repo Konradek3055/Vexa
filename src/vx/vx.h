@@ -1204,6 +1204,7 @@ struct VM {
     bool equal(Value a, Value b);
     double numArg(Value v, const char* what);
     int64_t intArg(Value v, const char* what);
+    int64_t sizeArg(Value v, const char* what);     // a position or a count: numbers out of range mean "as far as possible" (sys.maxsize)
     [[noreturn]] void error(const std::string& m);
     /** An error of a given class (TypeError, IndexError, KeyError, …) that except can catch. */
     [[noreturn]] void fail(const char* kind, const std::string& m);

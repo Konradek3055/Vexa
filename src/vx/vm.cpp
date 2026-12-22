@@ -1033,6 +1033,11 @@ int64_t VM::intArg(Value v, const char* what) {
     return (int64_t)std::floor(d);
 }
 
+int64_t VM::sizeArg(Value v, const char* what) {
+    const double d = numArg(v, what);
+    return std::isnan(d) ? intArg(v, what) : d >= 9.2e18 ? INT64_MAX : d <= -9.2e18 ? INT64_MIN : (int64_t)std::floor(d);
+}
+
 // Guards against C++ recursion driven by script data (a list that contains itself, very deep nesting)
 
 void VM::tooDeep(const char* what) {
@@ -2686,7 +2691,7 @@ bool VM::contains(Value c, Value item) {
             auto& d = ((ObjBytes*)c.o())->data;
             if (item.isNum() || item.isBool()) { int64_t b = intArg(item, "in"); if (b < 0 || b > 255) fail("ValueError", "byte must be in range(0, 256)"); return d.find((char)b) != std::string::npos; }
             if (item.isObj() && item.o()->type == OT::Inst) item = asBytes(item);
-            if (item.isObj() && item.o()->type == OT::Bytes) return d.find(((ObjBytes*)item.o())->data) != std::string::npos;
+            if (item.isObj() && item.o()->type == OT::Bytes) return findIn(d, ((ObjBytes*)item.o())->data) != std::string::npos;
             fail("TypeError", "a bytes-like object or int is required");
         }
         case OT::Dict: {
@@ -2714,7 +2719,7 @@ bool VM::contains(Value c, Value item) {
         }
         case OT::Str:
             if (!item.isObj() || item.o()->type != OT::Str) fail("TypeError", std::string("'in <string>' requires string as left operand, not ") + (item.isNil() ? "NoneType" : typeName(item)));
-            return ((ObjStr*)c.o())->s.find(((ObjStr*)item.o())->s) != std::string::npos;
+            return findIn(((ObjStr*)c.o())->s, ((ObjStr*)item.o())->s) != std::string::npos;
         case OT::Range: {
             if (!item.isNum()) return false;
             auto* r = (ObjRange*)c.o();

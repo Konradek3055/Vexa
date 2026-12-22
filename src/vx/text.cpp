@@ -13,6 +13,42 @@ namespace vx {
 std::string asciiRepr(const std::string& s);
 std::string formatSpec(VM& vm, Value v, const std::string& spec);
 
+/** Position of `n` in `h` from `from` on, or npos. Long needles are searched for in linear time (Knuth, Morris, Pratt): with the plain
+    way a program could keep the host busy for minutes inside one call, where no instruction is counted. */
+size_t findIn(std::string_view h, std::string_view n, size_t from) {
+    if (n.size() < 48) return h.find(n, from);
+    if (from > h.size() || h.size() - from < n.size()) return std::string_view::npos;
+    std::vector<uint32_t> back(n.size());               // sizes are far below 2^32
+    for (size_t i = 1, k = 0; i < n.size(); i++) {
+        while (k && n[i] != n[k]) k = back[k - 1];
+        if (n[i] == n[k]) k++;
+        back[i] = (uint32_t)k;
+    }
+    for (size_t i = from, k = 0; i < h.size(); i++) {
+        if (!k) { i = h.find(n[0], i); if (i == std::string_view::npos) return i; }
+        while (k && h[i] != n[k]) k = back[k - 1];
+        if (h[i] == n[k] && ++k == n.size()) return i + 1 - k;
+    }
+    return std::string_view::npos;
+}
+/** The last position ≤ `last` where `n` starts in `h`, or npos. */
+size_t rfindIn(std::string_view h, std::string_view n, size_t last) {
+    if (n.size() < 48) return h.rfind(n, last);
+    if (h.size() < n.size()) return std::string_view::npos;
+    const size_t end = std::min(last, h.size() - n.size()) + n.size(), m = n.size();
+    std::vector<uint32_t> back(m);
+    for (size_t i = 1, k = 0; i < m; i++) {
+        while (k && n[m - 1 - i] != n[m - 1 - k]) k = back[k - 1];
+        if (n[m - 1 - i] == n[m - 1 - k]) k++;
+        back[i] = (uint32_t)k;
+    }
+    for (size_t i = end, k = 0; i-- > 0;) {
+        while (k && h[i] != n[m - 1 - k]) k = back[k - 1];
+        if (h[i] == n[m - 1 - k] && ++k == m) return i;
+    }
+    return std::string_view::npos;
+}
+
 namespace {
 
 constexpr int MAX_WIDTH = 100000, MAX_PREC = 1000;
@@ -420,7 +456,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
         lo = 0; hi = s.size();
         if (argc <= first) return true;
         auto* str = (ObjStr*)recv.o();
-        int64_t n = (int64_t)str->chars(), st = a[first].isNil() ? 0 : vm.intArg(a[first], m.c_str()), en = argc > first + 1 && !a[first + 1].isNil() ? vm.intArg(a[first + 1], m.c_str()) : n;
+        int64_t n = (int64_t)str->chars(), st = a[first].isNil() ? 0 : vm.sizeArg(a[first], m.c_str()), en = argc > first + 1 && !a[first + 1].isNil() ? vm.sizeArg(a[first + 1], m.c_str()) : n;
         if (st < 0) st = std::max<int64_t>(0, st + n);
         if (en < 0) en += n;
         en = std::min(en, n);
@@ -433,7 +469,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
             if (m == "startswith") break;
             if (m == "split") {
                 Value sep = named("sep", 0), mx = named("maxsplit", 1);
-                int64_t left = mx.isNil() ? -1 : vm.intArg(mx, "split");
+                int64_t left = mx.isNil() ? -1 : vm.sizeArg(mx, "split");
                 std::vector<std::string> r;
                 if (sep.isNil()) {
                     size_t i = 0;
@@ -451,7 +487,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                     const std::string& p = S(sep);
                     if (p.empty()) vm.fail("ValueError", "empty separator");
                     size_t st = 0, k;
-                    while (left != 0 && (k = s.find(p, st)) != std::string::npos) { r.push_back(s.substr(st, k - st)); st = k + p.size(); left--; }
+                    while (left != 0 && (k = findIn(s, p, st)) != std::string::npos) { r.push_back(s.substr(st, k - st)); st = k + p.size(); left--; }
                     r.push_back(s.substr(st));
                 }
                 out = listOf(std::move(r));
@@ -479,7 +515,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
         case 'r':
             if (m == "rsplit") {
                 Value sep = named("sep", 0), mx = named("maxsplit", 1);
-                int64_t left = mx.isNil() ? -1 : vm.intArg(mx, "rsplit");
+                int64_t left = mx.isNil() ? -1 : vm.sizeArg(mx, "rsplit");
                 std::vector<std::string> r;
                 if (sep.isNil()) {
                     size_t e = s.size();
@@ -497,7 +533,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                     const std::string& p = isStr(sep) ? S(sep) : strArg(vm, argc, a, 0, "rsplit");
                     if (p.empty()) vm.fail("ValueError", "empty separator");
                     size_t e = s.size(), k;
-                    while (left != 0 && e >= p.size() && (k = s.rfind(p, e - p.size())) != std::string::npos) { r.push_back(s.substr(k + p.size(), e - k - p.size())); e = k; left--; }
+                    while (left != 0 && e >= p.size() && (k = rfindIn(s, p, e - p.size())) != std::string::npos) { r.push_back(s.substr(k + p.size(), e - k - p.size())); e = k; left--; }
                     r.push_back(s.substr(0, e));
                 }
                 std::reverse(r.begin(), r.end());
@@ -507,7 +543,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
             if (m == "rpartition") {
                 const std::string& p = strArg(vm, argc, a, 0, "rpartition");
                 if (p.empty()) vm.fail("ValueError", "empty separator");
-                size_t k = s.rfind(p);
+                size_t k = rfindIn(s, p, s.size());
                 out = k == std::string::npos ? listOf({"", "", s}, true) : listOf({s.substr(0, k), p, s.substr(k + p.size())}, true);
                 return true;
             }
@@ -516,7 +552,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
             if (m == "replace") {
                 auto &from = strArg(vm, argc, a, 0, "replace"), &to = strArg(vm, argc, a, 1, "replace");
                 if (!from.empty()) return false;
-                int64_t left = argc > 2 ? vm.intArg(a[2], "replace") : -1;         // between every two characters
+                int64_t left = argc > 2 ? vm.sizeArg(a[2], "replace") : -1;         // between every two characters
                 std::string r;
                 for (size_t i = 0; i <= s.size(); i++) {
                     if ((i == s.size() || ((unsigned char)s[i] & 0xC0) != 0x80) && left != 0) { r += to; left--; }
@@ -532,8 +568,8 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                 auto& p = strArg(vm, argc, a, 0, m.c_str());
                 size_t lo, hi, k = std::string::npos;
                 if (range(1, lo, hi) && p.size() <= hi - lo) {
-                    if (m[0] == 'r') { k = s.rfind(p, hi - p.size()); if (k != std::string::npos && k < lo) k = std::string::npos; }
-                    else { k = std::string_view(s).substr(0, hi).find(p, lo); if (k == std::string_view::npos) k = std::string::npos; }
+                    if (m[0] == 'r') { k = rfindIn(s, p, hi - p.size()); if (k != std::string::npos && k < lo) k = std::string::npos; }
+                    else { k = findIn(std::string_view(s).substr(0, hi), p, lo); if (k == std::string_view::npos) k = std::string::npos; }
                 }
                 if (k == std::string::npos) { if (m == "index" || m == "rindex") vm.fail("ValueError", "substring not found"); out = Value::num(-1); return true; }
                 out = Value::num((double)((ObjStr*)recv.o())->charAt(k));         // in characters, not bytes
@@ -545,7 +581,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                 if (!range(1, lo, hi)) { out = Value::num(0); return true; }
                 if (p.empty()) { out = Value::num((double)charCount(s.substr(lo, hi - lo)) + 1); return true; }
                 int64_t n = 0;
-                for (size_t k = lo; (k = std::string_view(s).substr(0, hi).find(p, k)) != std::string_view::npos; k += p.size()) n++;
+                for (size_t k = lo; (k = findIn(std::string_view(s).substr(0, hi), p, k)) != std::string_view::npos; k += p.size()) n++;
                 out = Value::num((double)n);
                 return true;
             }
@@ -586,7 +622,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
             if (m == "partition") {
                 const std::string& p = strArg(vm, argc, a, 0, "partition");
                 if (p.empty()) vm.fail("ValueError", "empty separator");
-                size_t k = s.find(p);
+                size_t k = findIn(s, p);
                 out = k == std::string::npos ? listOf({s, "", ""}, true) : listOf({s.substr(0, k), p, s.substr(k + p.size())}, true);
                 return true;
             }

@@ -2,8 +2,13 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
+namespace vx {
+size_t findIn(std::string_view h, std::string_view n, size_t from = 0);                    // text.cpp
+size_t rfindIn(std::string_view h, std::string_view n, size_t last);
+}
 namespace vx::uni {
 
 inline std::vector<uint32_t> decode(const std::string& s) {

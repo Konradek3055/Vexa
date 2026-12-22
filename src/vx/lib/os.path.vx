@@ -151,7 +151,7 @@ def commonpath(paths):
     parts, raw = _all("commonpath", paths)
     rows = [_root(p.replace("/", "\\") if _nt else p) for p in parts]
     if _nt and len({d.lower() for d, r, t in rows}) != 1: raise ValueError("Paths don't have the same drive")
-    if len({bool(r) for d, r, t in rows}) != 1: raise ValueError("Can't mix rooted and not-rooted paths" if rows[0][0] else "Can't mix absolute and relative paths")
+    if len({bool(r) for d, r, t in rows}) != 1: raise ValueError("Can't mix rooted and not-rooted paths" if _nt and not rows[0][0] else "Can't mix absolute and relative paths")
     names = [[c for c in t.split(sep) if c and c != "."] for d, r, t in rows]
     n = len(commonprefix([[c.lower() for c in x] for x in names] if _nt else names))
     d, r, t = _root(parts[0].replace("/", "\\")) if _nt else ("", rows[0][1][:1], "")

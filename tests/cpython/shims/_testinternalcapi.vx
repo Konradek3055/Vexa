@@ -1,4 +1,8 @@
+"""What the tests ask from the inside of CPython: a few parts have a meaning in VX, the rest skips the test."""
 import unittest
+def get_recursion_depth(): raise ImportError("count the frames instead")
+def suppress_immortalization(on): pass
+def get_immortalize_deferred(): return False
 def __getattr__(n):
     if n[:2] == "__": raise AttributeError(n)
     def skip(*a, **kw): raise unittest.SkipTest("needs the inside of CPython")

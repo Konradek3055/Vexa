@@ -68,7 +68,7 @@ vxpm install requests            for all your programs, like pip (vxpm uninstall
 The packages go to `~/.vx/packages`; every program finds them, in whatever folder it lies. A project can have packages of its own instead: `vxpm init`,
 `vxpm add NAME` write `vx.toml` and put them into its `vx_packages`.
 
-`vxpm` (or `vx pm`) installs packages from PyPI that are written in Python: it reads the metadata, solves the versions, checks
+`vx` runs programs and `vxpm` manages packages: two programs, like `python` and `pip` (`vx -m vxpm` works too). `vxpm` installs packages from PyPI that are written in Python: it reads the metadata, solves the versions, checks
 SHA-256 hashes, and writes `vx.toml` and `vx.lock`. No code of a package runs during installation.
 
 ```

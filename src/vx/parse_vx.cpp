@@ -142,7 +142,7 @@ private:
             out.push_back({TT::Num, t, line, v});
             return;
         }
-        while (i < src.size() && (std::isdigit((unsigned char)src[i]) || src[i] == '.' || src[i] == '_')) i++;
+        for (bool dot = false; i < src.size() && (std::isdigit((unsigned char)src[i]) || (src[i] == '.' && !dot) || src[i] == '_'); i++) dot |= src[i] == '.';      // 1.0.real: the second dot asks for an attribute
         if (i < src.size() && (src[i] == 'e' || src[i] == 'E')) {
             i++;
             if (i < src.size() && (src[i] == '+' || src[i] == '-')) i++;

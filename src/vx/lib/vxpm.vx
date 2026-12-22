@@ -1,11 +1,11 @@
 # profile: standard
-"""VXPM, the package manager of VX: vx pm <command>.
+"""VXPM, the package manager of VX: vxpm <command>.
 
-vx.toml   what a project needs (written by hand or by `vx pm add`)
+vx.toml   what a project needs (written by hand or by `vxpm add`)
 vx.lock   the exact versions, files and SHA-256 hashes (written by VXPM)
 vx_packages/   the installed packages, found by `import`
 
-These three belong to a project. Without a project (`vx install NAME`, like `pip install NAME`) the packages go to the folder of the user,
+These three belong to a project. Without a project (`vxpm install NAME`, like `pip install NAME`) the packages go to the folder of the user,
 ~/.vx/packages, where every program finds them, wherever it lies.
 
 Installing never runs code of a package: only wheels are used, they are unpacked and checked, nothing else.
@@ -497,10 +497,10 @@ class Project:
             with open(self.lock, encoding="utf-8") as f: d = tomllib.loads(f.read())
         except FileNotFoundError: return None
         except tomllib.TOMLDecodeError as e: raise PackageError(f"vx.lock: {e}") from None
-        if d.get("lock-version") != 1: raise PackageError("vx.lock was written by another version of VXPM: run vx pm update")
+        if d.get("lock-version") != 1: raise PackageError("vx.lock was written by another version of VXPM: run vxpm update")
         return d
     def write_lock(self, pins, resolver):
-        lines = ["# Written by VXPM. Do not edit: use vx pm add, remove and update.", "lock-version = 1", f'requirements = "{self.fingerprint()}"']
+        lines = ["# Written by VXPM. Do not edit: use vxpm add, remove and update.", "lock-version = 1", f'requirements = "{self.fingerprint()}"']
         for key in sorted(pins):
             version, how, f, extras = pins[key]
             needs = sorted({q.key for _, q, _ in resolver._children(key, version, tuple(extras | {""}), how)})
@@ -526,7 +526,7 @@ class Project:
     def sync(self, say=print):
         """Makes vx_packages equal to vx.lock."""
         lock = self.read_lock()
-        if lock is None: raise PackageError("there is no vx.lock (run: vx pm install)")
+        if lock is None: raise PackageError("there is no vx.lock (run: vxpm install)")
         want = {p["name"]: p for p in lock.get("package", ())}
         os.makedirs(self.packages, exist_ok=True)
         have = self.installed()
@@ -615,7 +615,7 @@ Both (the project when there is one here, else the packages of the user; -g: alw
   vxpm check [PKG...]            import every installed module and report what works in VX
   vxpm run NAME [ARGS...]        run a command of an installed package
 
-`vx install` and `vx pm` do the same as `vxpm`.
+For a vx that is not in PATH: vx -m vxpm <command>, like python -m pip.
 Options: --pre (allow pre-releases), --cpython (the package has machine code: it runs in a real CPython through the bridge)"""
 def _native():
     try: from cpython import wheel_tags as tags
@@ -646,7 +646,7 @@ def cmd_add(args, opts):
         if not spec and p.is_user:                               # any version: programs that share a folder should not fight about limits
             spec = "*"
         elif not spec:                                           # ">=newest, <next big one"
-            try: v = Resolver(index, native=_native() if native else None, pre="--pre" in opts).candidates(r.key, [(("vx pm add", ""), r, native)])[0][0]
+            try: v = Resolver(index, native=_native() if native else None, pre="--pre" in opts).candidates(r.key, [(("vxpm add", ""), r, native)])[0][0]
             except _Conflict as e: raise PackageError(str(e)) from None
             spec = f">={v}" + (f",<{v.release[0] + 1}" if v.release[0] and v.release[0] < 1900 else "")
         value = _toml_text(spec)
@@ -732,7 +732,7 @@ def cmd_check(args, opts):
         bad += len(failed)
     if bad: raise PackageError(f"{bad} modules do not import")
 def cmd_run(args, opts):
-    if not args: raise PackageError("vx pm run needs the name of a command")
+    if not args: raise PackageError("vxpm run needs the name of a command")
     import configparser, importlib
     p = Project.of(opts)
     if p.packages not in sys.path: sys.path.insert(0, p.packages)

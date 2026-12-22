@@ -12,10 +12,10 @@ vx build                dist/hello (dist\hello.exe): one file that runs without 
 
 ```
 hello/
-  vx.toml               settings, also the packages of `vx pm`
+  vx.toml               settings, also the packages of `vxpm`
   src/main.vx           the program; other modules beside it are found by `import`
   native/fast/*.cpp *.h     `import fast`: a module in C or C++ (native/fast.cpp is enough for a small one)
-  vx_packages/          packages from `vx pm add`
+  vx_packages/          packages from `vxpm add`
   build/  dist/         made by vx, not for Git
 ```
 

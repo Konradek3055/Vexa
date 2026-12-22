@@ -62,7 +62,8 @@ fi
 mkdir -p "$BIN"
 put() { cp "$1" "$2.new"; chmod 755 "$2.new"; mv -f "$2.new" "$2"; }        # works while an older one runs
 put "$FROM/vx" "$BIN/vx"
-ln -sf vx "$BIN/vxpm"
+rm -f "$BIN/vxpm"          # older installations had a link to vx here
+put "$FROM/vxpm" "$BIN/vxpm"
 "$BIN/vx" --version >/dev/null 2>&1 || {
     "$BIN/vx" --version || true
     fail "vx does not start on this system (see the message above)"

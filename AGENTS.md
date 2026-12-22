@@ -42,7 +42,7 @@ Read this first, then open only the files you need. Project language: **English*
 | `unicode.cpp`, `unidata.cpp`, `uninames.cpp`, `codepages.cpp` | Unicode; the last three are GENERATED (`tools/gen_unicode.py`, `gen_names.py`, `gen_codepages.py`) |
 | `imports.cpp`, `modules_vx.cpp`, `stdlib.cpp` | `import`, tracebacks · library modules · JSON and host set-up |
 | `native_sys/net/thread/zlib/pack/sqlite.cpp`, `native.h` | Files, processes, time, sockets, threads, deflate, bz2/xz, SQLite. **Every call checks `Policy`** |
-| `lib/vxpm.vx` · `lib/ast.vx` · `lib/_async_net.vx` | package manager `vx pm` · parser and writer of syntax trees · asyncio over sockets |
+| `lib/vxpm.vx` · `lib/ast.vx` · `lib/_async_net.vx` | package manager, started by the program `vxpm` (`tools/vxpm_cli.cpp`) · parser and writer of syntax trees · asyncio over sockets |
 | `jit.cpp`, `jit_asm.h`, `jit.h` | JIT for hot loops: bytecode → x64 / ARM64. Read the top of `jit.cpp`. `VX_JIT_TRACE=1` says what is compiled and why not, `VX_JIT_HOT=1` compiles at once, `--no-jit` turns it off |
 | `native_python.cpp`, `lib/cpython.vx` | CPython bridge: loads libpython at run time, wraps its objects, callbacks, GIL. Read the rules at its top first |
 | `bytecode.cpp` | Compiled modules kept on disk. A new field in `ObjFunc` or a new constant type must be written and read here |

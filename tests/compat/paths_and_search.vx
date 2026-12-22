@@ -1,0 +1,87 @@
+# Paths (both kinds), searching in text and bytes, annotations of modules, new syntax corners, pickletools.
+import ntpath, posixpath, math, os, pickle, pickletools, shutil, tempfile, sys
+from typing import TypedDict, Generic, TypeVar
+def show(f, *a, **kw):
+    try: print(f.__name__.replace("_path_", "").replace("_ex", ""), a, "->", repr(f(*a, **kw)))
+    except Exception as e: print(f.__name__.replace("_path_", "").replace("_ex", ""), a, "->", type(e).__name__, e)
+
+first: int = 1
+if first: second: "text"
+print(sys.modules[__name__].__annotations__)
+class A:
+    y: "str"
+    if 1: x: int = 3
+print(A.__annotations__)
+
+for m in (ntpath, posixpath):
+    for p in ("c:/a/b.txt", "//server/share/x", "\\\\?\\UNC\\s\\h\\d", "a\\..\\..\\b", "/", "//a//b/../c", "", "...a.b", "C:x", "/a/b/", b"/x/y.tar.gz"):
+        for n in ("split", "splitdrive", "splitroot", "splitext", "normpath", "isabs", "basename", "dirname"): show(getattr(m, n), p)
+    for a in (("a", "b"), ("a", "/b"), ("c:", "x"), ("c:\\a", "d:b"), ("c:/a", "C:b"), ("", ""), ("a/", ""), (b"a", b"b"), ("a", b"b"), ("a", 3), ("//s/h", "x")): show(m.join, *a)
+    for a in (["/usr/lib", "/usr/lib64"], ["/usr/lib", "/usr/lib/x"], ["a", "/b"], [], ["a/b", "a/c/d"]): show(m.commonpath, a)
+    show(m.commonprefix, ["abc", "abd", "ab"])
+    os.environ["VX_T"] = "val"
+    for a in ("$VX_T/x", "${VX_T}y", "$", "${", "a$NOPE", "%VX_T%", "'$VX_T'", "$$VX_T"): show(m.expandvars, a)
+show(posixpath.relpath, "/a/b", "/a/c/d"); show(ntpath.relpath, "c:\\a", "d:\\b"); show(ntpath.relpath, "c:\\A\\b", "C:\\a")
+
+big = b"ab\n" * 100000
+at = n = 0
+while (k := big.find(b"\n", at)) >= 0: at, n = k + 1, n + 1
+print(n)
+for x in (b"abcabc", bytearray(b"abcabc")):
+    print(x.find(b"c", 3), x.rfind(b"a", 0, 3), x.count(b""), x.count(b"a", 1), x.startswith(b"b", 1), x.endswith(b"", 9), x.find(b"", 7), x.find(b"", 6), x.index(98), x.startswith((b"x", b"ab")), x.find(b"c", -2), x.rfind(b""), x.endswith(b"abc", -3))
+    show(x.index, b"q"); show(x.find, "a")
+for size in (10, 47, 48, 200):
+    hay = "a" * size * 2 + "b" + "ab" * size
+    for needle in ("a" * size, "a" * size + "b", "ab" * (size // 2), "b" + "a" * size, "ba" * (size // 2) + "b"):
+        print(size, hay.find(needle), hay.find(needle, 3), hay.rfind(needle), hay.count(needle), needle in hay, len(hay.split(needle)), len(hay.replace(needle, "")), hay.encode().rfind(needle.encode()), len(hay.rsplit(needle, 1)))
+hay = "a" * 60000 + "b" * 30000 + "a" * 60000
+print(hay.find("a" * 30000 + "b" * 60000 + "a" * 30000), hay.rfind("b" * 30000 + "a" * 60000 + "c"))
+b = bytearray(b"x")
+c = b
+for i in range(5): b += b"yz"
+print(b, b is c)
+
+match -5j:
+    case -0j: print("no")
+    case -5j: print("yes")
+match {1 - 2j: "v"}:
+    case {1 - 2j: v}: print(v)
+print(3.0.is_integer(), 1.5.real, f"{1+1 = }")
+class E(enumerate): pass
+print(list(E("ab", start=3)), isinstance(E(""), enumerate), issubclass(E, enumerate))
+print(math.isclose(a=1.0, b=1.0 + 1e-12), math.isclose(1, b=2, abs_tol=2))
+def later(n): return (i async for i in n)
+print(type(later).__name__)
+T = TypeVar("T")
+class P(TypedDict, Generic[T], total=False): p: T
+class Q(P[int]): q: str
+print(Q.__required_keys__, Q.__optional_keys__, Q.__bases__, P[int], Q(q="x"))
+
+data = pickle.dumps([{"a": 1}, (1, 2.5, None), "x", b"y", {3}], 4)
+pickletools.dis(data)
+print(pickle.loads(pickletools.optimize(data)), len(pickletools.optimize(data)) < len(data))
+try: pickletools.dis(b"\x80\x02(Np0\n0]q\x01.")
+except ValueError as e: print(e)
+
+with tempfile.TemporaryDirectory(prefix="vx") as d:
+    one = os.path.join(d, "one")
+    os.makedirs(os.path.join(one, "in"))
+    for f, t in (("a.txt", "A"), ("in/b.txt", "B"), ("c.log", "C")):
+        with open(os.path.join(one, f), "w") as o: o.write(t)
+    two = shutil.copytree(one, os.path.join(d, "two"), ignore=shutil.ignore_patterns("*.log"))
+    print(sorted(os.listdir(two)), sorted(os.listdir(os.fsencode(two))))
+    for kind in ("zip", "gztar"):
+        z = shutil.make_archive(os.path.join(d, "arc"), kind, one)
+        out = os.path.join(d, "out" + kind)
+        shutil.unpack_archive(z, out)
+        print(os.path.basename(z), sorted(os.path.relpath(os.path.join(p, f), out) for p, _, fs in os.walk(out) for f in fs))
+    try: shutil.move(one, os.path.join(one, "in"))
+    except shutil.Error as e: print("into itself")
+    print(os.path.basename(shutil.move(os.path.join(one, "a.txt"), two + "x")), oct(os.stat(tempfile.mkdtemp(dir=d)).st_mode & 0o777) if os.name != "nt" else "0o700")
+    shutil.rmtree(two)
+    print(os.path.exists(two))
+    fd, name = tempfile.mkstemp(".x", "p", d)
+    os.close(fd); print(os.path.basename(name)[0], name[-2:])
+    with tempfile.NamedTemporaryFile("w+", dir=d) as f: f.write("hi"); f.seek(0); print(f.read(), os.path.exists(f.name))
+    print(os.path.exists(f.name))
+    s = tempfile.SpooledTemporaryFile(max_size=4); s.write(b"abc"); print(s._rolled); s.write(b"def"); print(s._rolled); s.seek(1); print(s.read()); s.close()

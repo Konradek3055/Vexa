@@ -792,8 +792,7 @@ private:
         loadName("__annotations__", l);
         emit(OP_CONST, nameConst(name), l);
         annotation(type, text, l);
-        emit(OP_DICT_PUT, 0, l);
-        emit(OP_POP, 0, l);
+        emit(OP_SET_INDEX, 0, l);           // a program may have put anything under that name
     }
 
     static bool hasStar(const Expr* e) { for (auto& x : e->items) if (x && x->k == EK::Star) return true; return false; }
