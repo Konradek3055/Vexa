@@ -1400,9 +1400,10 @@ void VM::builtins() {
     });
     auto minmax = [](bool isMax) {
         return [isMax](VM& vm, int argc, Value* a, const KwArgs* kw) {
-            if (kw) for (auto& [k, x] : *kw) {
-                if (k->s != "key" && k->s != "default") vm.fail("TypeError", std::string(isMax ? "max" : "min") + "() got an unexpected keyword argument '" + k->s + "'");
-                if (k->s == "default" && argc > 1) vm.fail("TypeError", std::string("Cannot specify a default for ") + (isMax ? "max" : "min") + "() with multiple positional arguments");
+            if (kw) for (const auto& kv : *kw) {
+                const std::string& k = kv.first->s;
+                if (k != "key" && k != "default") vm.fail("TypeError", std::string(isMax ? "max" : "min") + "() got an unexpected keyword argument '" + k + "'");
+                if (k == "default" && argc > 1) vm.fail("TypeError", std::string("Cannot specify a default for ") + (isMax ? "max" : "min") + "() with multiple positional arguments");
             }
             Rooted<ValVec> v(vm, argc == 1 ? toVec(vm, a[0]) : ValVec(a, a + argc));
             if (v.empty()) { Value d = kwarg(kw, "default"); if (kw) for (auto& kv : *kw) if (kv.first->s == "default") return d; vm.fail("ValueError", isMax ? "max() iterable argument is empty" : "min() iterable argument is empty"); }
