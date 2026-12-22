@@ -11,6 +11,7 @@
 #include "ops.h"
 #include "unicode.h"
 #include "vx.h"
+#include "jit.h"
 
 namespace vx {
 
@@ -206,7 +207,7 @@ std::string fmtNum(double d) {
 
 // ====================================================================== VM
 
-VM::VM() {
+VM::VM() : jitHeat(jit::heatLimit()) {
     mem.pending = &gcPending;
     MemCount::current() = &mem;
     stack.resize(STACK_MAX + 8);
@@ -2497,7 +2498,7 @@ Value VM::binary(int op, Value a, Value b) {
         double x = a.n, y = b.n;
         const bool fl = a.fl || b.fl;     // int op int → int; anything with a float → float (like Python)
         if (!fl && (op == B_ADD || op == B_SUB || op == B_MUL || op == B_POW)) {
-            double r = op == B_ADD ? x + y : op == B_SUB ? x - y : op == B_MUL ? x * y : std::pow(x, y);
+            double r = op == B_ADD ? x + y : op == B_SUB ? x - y : op == B_MUL ? mulNum(x, y, fl) : std::pow(x, y);
             if (std::fabs(r) >= 9007199254740992.0 && x == std::floor(x) && y == std::floor(y) && (op != B_POW || y >= 0)) {
                 Value out;
                 if (bigArith(*this, op, a, b, out)) return out;     // exact result
@@ -2506,10 +2507,10 @@ Value VM::binary(int op, Value a, Value b) {
         switch (op) {
             case B_ADD: return Value::numf(x + y, fl);
             case B_SUB: return Value::numf(x - y, fl);
-            case B_MUL: return Value::numf(x * y, fl);
+            case B_MUL: return Value::numf(mulNum(x, y, fl), fl);
             case B_DIV: if (y == 0) fail("ZeroDivisionError", "division by zero"); return Value::fnum(x / y);
-            case B_IDIV: if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); return Value::numf(fl ? floorDiv(x, y) : std::floor(x / y), fl);
-            case B_MOD: { if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); double r = std::fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return Value::numf(r, fl); }
+            case B_IDIV: if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); return Value::numf(fl ? floorDiv(x, y) : std::floor(x / y) + 0.0, fl);
+            case B_MOD: { if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); return Value::numf(modNum(x, y, fl), fl); }
             case B_POW:
                 if (!fl && y >= 0) return Value::num(std::nearbyint(std::pow(x, y)));           // an exact integer below 2^53
                 if (x == 0 && y < 0) fail("ZeroDivisionError", "zero to a negative power");
@@ -3380,7 +3381,7 @@ void VM::execute(size_t stopDepth) {
                             switch (arg >> 20) {
                                 case B_ADD: r = x + y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break;
                                 case B_SUB: r = x - y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break;
-                                case B_MUL: r = x * y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break;
+                                case B_MUL: r = mulNum(x, y, fl); if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break;
                                 case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
                                 case B_MOD: if (y > 0 && x >= 0 && x < SAFE && y < SAFE && x == (int64_t)x && y == (int64_t)y) { push(Value::numf((double)((int64_t)x % (int64_t)y), fl)); continue; } break;
                                 default: break;
@@ -3431,7 +3432,7 @@ void VM::execute(size_t stopDepth) {
                             switch (arg & 15) {
                                 case B_ADD: { double r = x + y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
                                 case B_SUB: { double r = x - y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
-                                case B_MUL: { double r = x * y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
+                                case B_MUL: { double r = mulNum(x, y, fl); if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
                                 case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
                                 case B_MOD: if (y > 0 && x >= 0 && x < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y) { push(Value::numf((double)((int64_t)x % (int64_t)y), fl)); continue; } break;
                                 default: break;
@@ -3447,7 +3448,7 @@ void VM::execute(size_t stopDepth) {
                         uint32_t op = arg >> 16;
                         if (a.isNum() && b.isNum()) [[likely]] {
                             bool fl = a.fl || b.fl;
-                            double r = op == B_ADD ? a.n + b.n : op == B_SUB ? a.n - b.n : op == B_MUL ? a.n * b.n : 0;
+                            double r = op == B_ADD ? a.n + b.n : op == B_SUB ? a.n - b.n : op == B_MUL ? mulNum(a.n, b.n, fl) : 0;
                             if ((op == B_ADD || op == B_SUB || op == B_MUL) && (fl || std::fabs(r) < 9007199254740992.0)) { a.n = r; a.fl = fl; break; }
                         }
                         if (op == B_ADD && a.t == VT::Obj && a.o->type == OT::Str && b.isObj() && b.o->type == OT::Str) {
@@ -3551,13 +3552,12 @@ void VM::execute(size_t stopDepth) {
                             switch (arg & 31) {
                                 case B_ADD: { double r = x + y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
                                 case B_SUB: { double r = x - y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
-                                case B_MUL: { double r = x * y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
+                                case B_MUL: { double r = mulNum(x, y, fl); if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
                                 case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
-                                case B_IDIV: if (y != 0) { push(Value::numf(fl ? floorDiv(x, y) : std::floor(x / y), fl)); continue; } break;
+                                case B_IDIV: if (y != 0) { push(Value::numf(fl ? floorDiv(x, y) : std::floor(x / y) + 0.0, fl)); continue; } break;
                                 case B_MOD: if (y != 0) {
                                     double r = (y > 0 && x >= 0 && x < 9007199254740992.0 && y < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y)
-                                        ? (double)((int64_t)x % (int64_t)y) : std::fmod(x, y);
-                                    if (r != 0 && ((r < 0) != (y < 0))) r += y;
+                                        ? (double)((int64_t)x % (int64_t)y) : modNum(x, y, fl);
                                     push(Value::numf(r, fl)); continue;
                                 } break;
                                 default: break;
@@ -3573,7 +3573,7 @@ void VM::execute(size_t stopDepth) {
                     }
                     case OP_NEG: {
                         Value a = pop();
-                        if (a.isNum()) { push(Value::numf(-a.n, a.fl)); break; }
+                        if (a.isNum()) { push(Value::numf(a.fl ? -a.n : 0.0 - a.n, a.fl)); break; }
                         SAVE();
                         if (a.isObj() && a.o->type == OT::Vec) { auto* w = (ObjVec*)a.o; push(vec(-w->x, -w->y, -w->z)); break; }
                         if (a.isObj() && a.o->type == OT::BigInt) { push(binary(B_SUB, Value::num(0), a)); break; }
@@ -3624,7 +3624,16 @@ void VM::execute(size_t stopDepth) {
                     }
                     case OP_JUMP: {
                         const uint32_t* to = f->cl->fn->code.data() + arg;
-                        if (to < ip && gcPending) { SAVE(); safePoint(); }
+                        if (to < ip) {
+                            if (gcPending) { SAVE(); safePoint(); }
+                            if (jitOn) {
+                                ObjFunc* fn = f->cl->fn;
+                                if (fn->heat < jitHeat) fn->heat++;
+                                else if (fn->loopOff.empty() || !fn->loopOff[arg]) {
+                                    if (const uint32_t* at = jit::loop(*this, *f, ip - 1, to, G)) { ip = at; tick = 1; break; }
+                                }
+                            }
+                        }
                         ip = to;
                         break;
                     }

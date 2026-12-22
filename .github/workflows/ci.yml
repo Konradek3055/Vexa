@@ -36,6 +36,11 @@ jobs:
           ./vx --check assets/vx/language/guess.vx
       - name: Compare with CPython
         run: python3 tests/compat.py ./vx
+      - name: JIT against the interpreter and CPython
+        run: |
+          VX_TEST_JIT=1 VX_JIT_HOT=1 ./vx_tests
+          VX_JIT_HOT=1 python3 tests/compat.py ./vx
+          python3 tests/jit.py ./vx --programs 60 --seed $GITHUB_RUN_NUMBER
       - name: Packages from PyPI (vx pm, exact versions with hashes)
         run: python3 tests/packages.py ./vx
       - uses: actions/setup-python@v6
@@ -122,6 +127,18 @@ jobs:
             vx-linux-arm64
             vx-android-arm64
 
+  arm64:
+    # the JIT writes other machine code here
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          g++ -std=c++20 -O2 -w src/vx/*.cpp tools/vx_cli.cpp -o vx
+          g++ -std=c++20 -O2 -w src/vx/*.cpp tests/vx_tests.cpp -o vx_tests
+          VX_TEST_JIT=1 VX_JIT_HOT=1 ./vx_tests
+          VX_JIT_HOT=1 python3 tests/compat.py ./vx
+          python3 tests/jit.py ./vx --programs 60 --seed $GITHUB_RUN_NUMBER
+
   windows:
     # VX Engine for Windows: vxengine.exe + vx.exe + examples
     runs-on: windows-latest
@@ -134,6 +151,8 @@ jobs:
         with: { python-version: "3.13" }
       - name: CPython bridge (numpy inside VX)
         run: python tests\bridge.py out\VXEngine\vx.exe
+      - name: JIT against the interpreter and CPython
+        run: python tests\jit.py out\VXEngine\vx.exe --programs 40 --seed ${{ github.run_number }}
       - uses: actions/upload-artifact@v6
         with:
           name: VXEngine-Windows

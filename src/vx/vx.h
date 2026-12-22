@@ -180,6 +180,8 @@ struct ObjDict : Obj {
     // raw positions: a removed entry stays as a hole until the table is rebuilt (erase is O(1))
     size_t rawSize() const { return ks.size(); }
     size_t rawFirst() const { return head; }
+    const ValVec* rawKeys() const { return &ks; }
+    const ValVec* rawVals() const { return &vs; }
     uint32_t epoch = 0;     // changes when holes are squeezed out: raw positions moved
     bool rawLive(size_t i) const { return !ks[i].isUnset(); }
     const Value& rawKey(size_t i) const { return ks[i]; }
@@ -338,7 +340,19 @@ struct AttrIC {
 
 struct UpvalDesc { bool local; uint16_t index; };
 
+namespace jit { struct Info; }
+/** What the JIT made for a function. A copy of the function starts without it. */
+struct JitPtr {
+    jit::Info* p = nullptr;
+    JitPtr() = default;
+    JitPtr(const JitPtr&) {}
+    JitPtr& operator=(const JitPtr&) { return *this; }
+    ~JitPtr();
+};
 struct ObjFunc : Obj {
+    JitPtr jit;
+    uint32_t heat = 0;                      // jumps back so far, up to the number that wakes the JIT
+    std::vector<uint8_t> loopOff;           // instruction → 1: the loop that begins there stays with the interpreter
     std::string name;
     int nparams = 0;            // including the ones with defaults
     std::vector<int16_t> defIdx;    // parameter → position in the closure's defaults, -1 = required
@@ -387,7 +401,7 @@ struct ObjFunc : Obj {
     int varargs = -1, varkw = -1;   // slots of *args / **kwargs (−1: none)
     ObjFunc() : Obj(OT::Func) {}
     /** Everything but the header of the GC; the caches start empty. */
-    void copyFrom(const ObjFunc& o) { const Obj header = *this; *this = o; (Obj&)*this = header; icIdx.clear(); ic.clear(); gcache.clear(); }
+    void copyFrom(const ObjFunc& o) { const Obj header = *this; *this = o; (Obj&)*this = header; icIdx.clear(); ic.clear(); gcache.clear(); heat = 0; loopOff.clear(); }
 };
 
 struct ObjUpval : Obj {
@@ -683,7 +697,13 @@ struct ObjBound : Obj {
 
 struct ObjRange : Obj {
     double start, stop, step;
-    ObjRange(double a, double b, double s) : Obj(OT::Range), start(a), stop(b), step(s) {}
+    int64_t istart = 0, istop = 0, istep = 0;       // the same as integers, when `small` (for the JIT)
+    bool small;
+    ObjRange(double a, double b, double s) : Obj(OT::Range), start(a), stop(b), step(s) {
+        constexpr double M = 9007199254740992.0;
+        small = std::fabs(a) < M && std::fabs(b) < M && std::fabs(s) < M;
+        if (small) { istart = (int64_t)a; istop = (int64_t)b; istep = (int64_t)s; small = (double)istart == a && (double)istop == b && (double)istep == s; }
+    }
     int64_t size() const;
 };
 
@@ -1159,6 +1179,8 @@ struct VM {
     std::vector<std::pair<uintptr_t, uint8_t>> chunkMap;      // sorted chunks, made for scanStack
     LocalRoots* localRoots = nullptr;
     bool gcPending = false;
+    const uint32_t jitHeat;
+    bool jitOn = false;                             // the host may turn it on; it changes speed, never results
 #ifdef VX_GC_STRESS
     size_t stress = 0;
 #endif
@@ -1255,6 +1277,14 @@ ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool e
 
 std::string fmtNum(double d);
 double floorDiv(double x, double y);
+/** An integer has no negative zero: 0 * -5 is 0. */
+inline double mulNum(double x, double y, bool fl) { return fl ? x * y : x * y + 0.0; }
+/** x % y, y != 0: the sign of the divisor, also for a zero. */
+inline double modNum(double x, double y, bool fl) {
+    double r = std::fmod(x, y);
+    if (r != 0) { if ((r < 0) != (y < 0)) r += y; return r; }
+    return fl ? std::copysign(0.0, y) : 0.0;
+}
 
 inline LocalRoots::LocalRoots(VM& vm) : head(vm.localRoots), prev(vm.localRoots) { head = this; }
 template <class C> void Rooted<C>::mark(VM& vm) const {

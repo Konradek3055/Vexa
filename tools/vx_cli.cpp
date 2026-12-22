@@ -53,6 +53,8 @@ What the program may do (only you decide, a program cannot change it):
   --allow-read[=DIR,…]  --allow-write[=DIR,…]  --allow-net[=HOST,…]  --allow-env  --allow-threads  --allow-run
   --deny-read  --deny-write  --deny-net  --deny-env  --deny-threads  --deny-run
                             change single rights; with a list only these folders or hosts
+Speed:
+  --jit  --no-jit           machine code for hot loops; on by default, off in the sandbox
 Limits:
   --max-steps=N             stop after about N instructions
   --max-memory=MB           limit of the memory for objects
@@ -60,6 +62,7 @@ Limits:
 
 struct Options {
     Policy policy = Policy::make(Policy::Standard);
+    int jit = -1;                                   // -1: on, except in the sandbox
     int64_t steps = 0;
     size_t memory = 0;
 };
@@ -163,6 +166,7 @@ static void configure(VM& vm, const std::vector<std::string>& args, const Option
     if (o.memory) { vm.limits.maxStringBytes = o.memory << 20; vm.limits.maxString = std::min<size_t>(vm.limits.maxString, o.memory << 18); vm.limits.maxCollection = std::min<size_t>(vm.limits.maxCollection, o.memory << 14); }
     vm.keepSources = true;
     vm.policy = o.policy;
+    vm.jitOn = o.jit < 0 ? o.policy.profile != Policy::Sandbox : o.jit == 1;
     auto write = [](const std::string& s, bool err) {
         if (err) { fflush(stdout); fwrite(s.data(), 1, s.size(), stderr); fflush(stderr); return; }
         fwrite(s.data(), 1, s.size(), stdout);
@@ -305,6 +309,7 @@ int main(int argc, char** argv) {
         if (a == "--deny-env") { p.env = false; continue; }
         if (a == "--deny-threads") { p.threads = false; continue; }
         if (a == "--deny-run") { p.run = false; continue; }
+        if (a == "--jit" || a == "--no-jit") { o.jit = a == "--jit"; continue; }
         if (a.rfind("--max-steps=", 0) == 0) { o.steps = std::max(1LL, std::atoll(a.c_str() + 12)); continue; }
         if (a.rfind("--max-memory=", 0) == 0) { o.memory = (size_t)std::max(1LL, std::atoll(a.c_str() + 13)); continue; }
         if (a == "--check" || a == "-c" || a == "-m") { mode = a; target = ++i < argc ? argv[i] : ""; i++; break; }

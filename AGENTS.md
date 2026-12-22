@@ -17,6 +17,7 @@ Read this first, then open only the files you need. Project language: **English*
 | `tests/vx_tests.cpp` | Unit tests: `expect(name, source, output)`, `expectError(…)` | behaviour of VX itself, limits, sandbox |
 | `tests/compat/*.vx` | Programs that must print the same in VX and CPython (`tests/compat.py`) | Python compatibility |
 | `tests/packages/`, `tests/packages.py` | Programs that use packages from PyPI, compared with CPython | packages |
+| `tests/jit.py` | Random programs: JIT = interpreter = CPython | every change in `jit*` or in number operations of the VM |
 | `tests/bridge.py`, `tests/bridge/` | numpy programs through the bridge, compared with CPython | bridge |
 | `tests/security.py` | Attempts to break out of the sandbox or crash the VM | security |
 | `assets/vx/` | Example games; `language/` = CLI examples; `szablony/` = studio templates (VirtualExchange loads them **by name**, do not rename) | |
@@ -38,6 +39,7 @@ Read this first, then open only the files you need. Project language: **English*
 | `imports.cpp`, `modules_vx.cpp`, `stdlib.cpp` | `import`, tracebacks · library modules · JSON and host set-up |
 | `native_sys/net/thread/zlib/pack/sqlite.cpp`, `native.h` | Files, processes, time, sockets, threads, deflate, bz2/xz, SQLite. **Every call checks `Policy`** |
 | `lib/vxpm.vx` · `lib/ast.vx` · `lib/_async_net.vx` | package manager `vx pm` · parser and writer of syntax trees · asyncio over sockets |
+| `jit.cpp`, `jit_asm.h`, `jit.h` | JIT for hot loops: bytecode → x64 / ARM64. Read the top of `jit.cpp`. `VX_JIT_TRACE=1` says what is compiled and why not, `VX_JIT_HOT=1` compiles at once, `--no-jit` turns it off |
 | `native_python.cpp`, `lib/cpython.vx` | CPython bridge: loads libpython at run time, wraps its objects, callbacks, GIL. Read the rules at its top first |
 | `lib_embedded.cpp` | GENERATED: never read or edit it |
 

@@ -1,0 +1,1167 @@
+// JIT: hot loops become machine code. The interpreter in vm.cpp stays the definition of the language; this file only makes it faster.
+//
+// How it works
+//  - A loop that has run often enough is compiled from its bytecode in one pass. The types are guessed from the values the variables have at
+//    that moment ("samples"): a number stays in a register, without its box, as int64 or double.
+//  - Every guess is checked. When a check fails, or an instruction is not known here, the code writes all values back to the places where the
+//    interpreter expects them and returns the position of that instruction. The interpreter carries on there as if nothing had happened.
+//    So machine code never raises an exception, never runs code of the program and never sees a case it was not made for.
+//  - Each round of a loop costs budget and looks at gcPending; nothing here allocates.
+//  - A guess that fails again and again makes the loop be compiled anew with what was seen, and after a few times not at all.
+#include "jit.h"
+
+#include "jit_asm.h"
+#include "ops.h"
+
+#ifdef VX_JIT
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+namespace vx {
+namespace jit {
+namespace {
+
+constexpr int T_NIL = 0, T_BOOL = 1, T_INT = 2, T_FLT = 0x102, T_OBJ = 3, T_UNSET = 0x100;      // first two bytes of a Value
+
+/** Where the fields of the VM's objects are; measured once on real objects, so no compiler has to be trusted with offsetof. */
+struct Layout {
+    int objType, objSub, strOwned, listData, listEnd, listTuple, iterSrc, iterI, rangeStart, rangeStop, rangeStep, instItems, instN, instDict, gcPending, dictKeys, dictVals, rangeInt, dictVer, classVer;
+    bool good = false;
+    template <class A, class B> static int at(const A* o, const B* f) { return (int)((const char*)f - (const char*)o); }
+    explicit Layout(VM& vm) {
+        ObjList l;
+        l.v.resize(3);
+        ObjRange r(1, 2, 3);
+        ObjIter* it = nullptr;
+        alignas(ObjIter) char mem[sizeof(ObjIter)];
+        it = new (mem) ObjIter(Value::nil());
+        ObjInst in(nullptr);
+        ObjStr s("", 0);
+        ObjDict d;
+        const Obj* o = &l;
+        objType = at(o, &o->type);
+        objSub = at(o, &o->sub);
+        strOwned = at((Obj*)&s, &s.owned);
+        listData = at((Obj*)&l, &l.v);
+        listEnd = listData + (int)sizeof(void*);
+        listTuple = at((Obj*)&l, &l.tuple);
+        iterSrc = at((Obj*)it, &it->src);
+        iterI = at((Obj*)it, &it->i);
+        rangeStart = at((Obj*)&r, &r.istart);
+        rangeStop = at((Obj*)&r, &r.istop);
+        rangeStep = at((Obj*)&r, &r.istep);
+        rangeInt = at((Obj*)&r, &r.small);
+        instItems = at((Obj*)&in, &in.fields.items);
+        instN = at((Obj*)&in, &in.fields.n);
+        instDict = at((Obj*)&in, &in.fields.dict);
+        gcPending = at(&vm, &vm.gcPending);
+        dictKeys = at((Obj*)&d, d.rawKeys());
+        dictVals = at((Obj*)&d, d.rawVals());
+        dictVer = at((Obj*)&d, &d.ver);
+        classVer = at(&vm, &vm.classVer);
+        void* p[2];
+        std::memcpy((void*)p, (const void*)&l.v, sizeof p);
+        Value v = Value::fnum(1.5);
+        uint16_t tag;
+        std::memcpy(&tag, (void*)&v, 2);
+        good = p[0] == (void*)l.v.data() && p[1] == (void*)(l.v.data() + 3) && sizeof(Value) == 16 && tag == T_FLT && at(&v, &v.n) == 8
+            && sizeof(FieldMap::Entry) == 24 && at(o, o) == 0;
+        it->~ObjIter();
+    }
+};
+
+enum Kind : uint8_t { K_INT, K_FLT, K_BOOL, K_NIL, K_OBJ, K_ANY };
+inline Kind kindOf(const Value& v) {
+    if (v.isNum()) return v.fl ? K_FLT : K_INT;
+    if (v.isBool()) return K_BOOL;
+    if (v.isObj()) return K_OBJ;
+    return v.isUnset() ? K_ANY : K_NIL;
+}
+inline int tagOf(Kind k) { constexpr int t[] = {T_INT, T_FLT, T_BOOL, T_NIL, T_OBJ}; return t[k]; }
+
+/** A value during compilation: where it is and what is known about it. */
+struct Val {
+    enum Where : uint8_t { Const, Reg, Local, Stack } where = Const;       // Local: the register of a variable; Stack: in its place on the stack of the VM
+    Kind kind = K_NIL;
+    int reg = -1;                                   // R for int, bool and object, F for float and any
+    int64_t i = 0;                                  // constant
+    double d = 0;
+    Value sample;                                   // a value it had when the loop was compiled
+    bool sampled = false;
+    bool inF() const { return kind == K_FLT || kind == K_ANY; }
+};
+
+struct Bail { const char* why; int op; };           // cannot compile this loop
+
+double fmodPy(double x, double y) { return modNum(x, y, true); }
+double fdivPy(double x, double y) { return floorDiv(x, y); }
+
+struct Compiler {
+    VM& vm;
+    const Layout& L;
+    ObjFunc* fn;
+    ObjClosure* cl;
+    Value* slots;                                   // the running frame: samples
+    ObjDict* G;
+    uint32_t head, last;                            // first instruction, and the jump back to it
+    Info& info;
+    Asm a;
+    std::vector<Val> st;
+    std::vector<uint8_t> localKind;                 // Kind of each variable the loop touches
+    std::vector<int> localReg, localUse;
+    std::vector<bool> stored;
+    uint32_t freeR = 0, freeF = 0;                  // bits: positions in the pools
+    std::vector<R> pool;
+    std::vector<F> fpool;
+    struct Merge { Label label; bool seen = false; std::vector<Kind> kinds; std::vector<Value> samples; std::vector<bool> sampled; };
+    std::vector<Merge> merges;
+    struct Exit { Label label; uint32_t pc; std::vector<Val> st; bool guard; };
+    std::vector<Exit> exits;
+    bool again = false;                             // a variable got another type: once more from the start
+    int exitNow = -1;                               // exit of the current instruction (made when needed)
+    uint32_t pc = 0;
+    bool dead = false;
+    int spent = 0;                                  // instructions on the way
+    int depth0 = 0;
+
+    Compiler(VM& v, const Layout& l, ObjClosure* c, Value* s, ObjDict* g, uint32_t h, uint32_t e, Info& in)
+        : vm(v), L(l), fn(c->fn), cl(c), slots(s), G(g), head(h), last(e), info(in) {
+        localKind.assign((size_t)fn->nlocals, 255);
+        localUse.assign((size_t)fn->nlocals, 0);
+        stored.assign((size_t)fn->nlocals, false);
+    }
+    [[noreturn]] void bail(const char* why) { throw Bail{why, (int)opOf(fn->code[pc])}; }
+
+    // ---- registers
+    static int find(const std::vector<int>& v, int r) { return (int)(std::find(v.begin(), v.end(), r) - v.begin()); }
+    /** A register for a temporary value. When none is free, the oldest value on the stack goes to its place in memory. */
+    R tempR() {
+        if (!freeR) spill(false);
+        if (!freeR) bail("registers");
+        const int i = __builtin_ctz(freeR);
+        freeR &= freeR - 1;
+        return pool[(size_t)i];
+    }
+    F tempF() {
+        if (!freeF) spill(true);
+        if (!freeF) bail("registers");
+        const int i = __builtin_ctz(freeF);
+        freeF &= freeF - 1;
+        return fpool[(size_t)i];
+    }
+    void freeReg(R r) { freeR |= 1u << find(pool, r); }
+    void freeFreg(F f) { freeF |= 1u << find(fpool, f); }
+    /** The register is free from the next instruction on: until then an exit of this one may still need it. */
+    void drop(const Val& v) { if (v.where == Val::Reg && v.kind != K_NIL) (v.inF() ? lateF : lateR) |= 1u << find(v.inF() ? fpool : pool, v.reg); }
+    uint32_t lateR = 0, lateF = 0;
+    void release() { freeR |= lateR; freeF |= lateF; lateR = lateF = 0; }
+    /** An exit made before this moment has the values in their registers and must keep them: so nothing may be spilled once the current
+        instruction has an exit. Such loops are not compiled. */
+    void spill(bool f) {
+        if (exitNow >= 0) bail("registers");
+        for (size_t i = 0; i < st.size(); i++) if (st[i].where == Val::Reg && st[i].kind != K_NIL && st[i].inF() == f) {
+            const int r = st[i].reg;
+            const uint32_t lr = lateR, lf = lateF;
+            toStack(i);
+            lateR = lr; lateF = lf;
+            if (f) freeFreg(r); else freeReg(r);
+            if (i < before.size() && before[i].where == Val::Reg && before[i].reg == r && before[i].inF() == f) before[i] = st[i];
+            return;
+        }
+    }
+
+    // ---- values
+    int64_t place(size_t i) const { return (int64_t)(fn->nlocals + (int)i) * 16; }
+    void store(const Val& v, R base, int64_t o) {
+        switch (v.kind) {
+            case K_NIL: a.stImm(0, base, o); return;
+            case K_ANY:
+                if (v.where == Val::Stack) { a.qld(Asm::FT0, Asm::SLOTS, v.i); a.qst(Asm::FT0, base, o); }
+                else a.qst(v.reg, base, o);
+                return;
+            default: break;
+        }
+        if (v.where == Val::Stack) { if (base == Asm::SLOTS && o == v.i) return; a.qld(Asm::FT0, Asm::SLOTS, v.i); a.qst(Asm::FT0, base, o); return; }
+        a.stImm(tagOf(v.kind), base, o);
+        storeRaw(v, base, o + 8);
+    }
+    void storeRaw(const Val& v, R base, int64_t o) {
+        if (v.where == Val::Const) {
+            double d = v.kind == K_INT ? (double)v.i : v.d;
+            int64_t bits;
+            std::memcpy(&bits, &d, 8);
+            if (v.kind == K_BOOL || v.kind == K_OBJ) bits = v.i;
+            a.imm(Asm::T0, bits);
+            a.st(Asm::T0, base, o);
+        } else if (v.kind == K_INT) { a.i2f(Asm::FT0, v.reg); a.fst(Asm::FT0, base, o); }
+        else if (v.kind == K_FLT) a.fst(v.reg, base, o);
+        else a.st(v.reg, base, o);
+    }
+    void toStack(size_t i) {
+        Val& v = st[i];
+        if (v.where == Val::Stack && v.i == place(i)) return;
+        store(v, Asm::SLOTS, place(i));
+        drop(v);
+        v.where = Val::Stack;
+        v.i = place(i);
+        v.reg = -1;
+    }
+    /** Loads the 8 bytes of a Value of known kind. */
+    void loadRaw(Kind k, int reg, R base, int64_t o, Label bad) {
+        if (k == K_FLT) a.fld(reg, base, o);
+        else if (k == K_INT) {                      // "int" values of Vec3 fields may have a fraction
+            a.fld(Asm::FT0, base, o);
+            a.f2i(reg, Asm::FT0);
+            a.i2f(Asm::FT1, reg);
+            a.fbr(EQ, Asm::FT0, Asm::FT1, false, bad);
+        } else if (k == K_BOOL) a.ld8(reg, base, o);
+        else a.ld(reg, base, o);
+    }
+    Val loaded(Kind k) { Val v; v.where = Val::Reg; v.kind = k; if (k != K_NIL) v.reg = v.inF() ? tempF() : tempR(); return v; }
+    /** The value of a box in memory. Its kind is guessed from the sample and checked; without a sample it stays `any`. */
+    Val load(R base, int64_t o, const Value* sample, bool text = true) {
+        const Kind k = sample && !info.wild(pc) ? kindOf(*sample) : K_ANY;
+        Val v;
+        if (k == K_ANY) {
+            v = loaded(K_ANY);
+            a.qld(v.reg, base, o);
+            Label ok = a.newLabel();
+            a.br16(EQ, base, o, T_UNSET, guard());
+            if (text) { a.br16(NE, base, o, T_OBJ, ok); a.ld(Asm::T0, base, o + 8); a.br8(NE, Asm::T0, L.objType, (int)OT::Str, ok); unown(Asm::T0); }
+            a.bind(ok);
+            return v;
+        }
+        v = loaded(k);
+        a.br16(NE, base, o, tagOf(k), guard());
+        if (k != K_NIL) loadRaw(k, v.reg, base, o + 8, guard());
+        if (k == K_OBJ) shared(v.reg, *sample);
+        v.sample = *sample;
+        v.sampled = true;
+        return v;
+    }
+    void unown(R o) { a.imm(Asm::T1, 0); a.st8(Asm::T1, o, L.strOwned); }
+    /** A text that gets a second owner may no longer be changed in place (ObjStr::owned). */
+    void shared(R o, const Value& sample) {
+        if (sample.o->type == OT::Str) { a.br8(NE, o, L.objType, (int)OT::Str, guard()); unown(o); }
+        else a.br8(EQ, o, L.objType, (int)OT::Str, guard());
+    }
+    void push(Val v) { if ((size_t)fn->nlocals + st.size() > 4000) bail("stack"); st.push_back(std::move(v)); }
+    /** Takes a value off the compile-time stack, in a register (or a constant). Its register stays reserved until drop(). */
+    Val pop() { Val v = top(0); st.pop_back(); return v; }
+    Val top(size_t d) {
+        if (st.size() <= d) bail("stack");
+        Val& v = st[st.size() - 1 - d];
+        if (v.where == Val::Stack) {
+            Val n = loaded(v.kind);
+            const int64_t at = v.i;
+            if (v.kind == K_ANY) a.qld(n.reg, Asm::SLOTS, at);
+            else if (v.kind == K_INT) { a.fld(Asm::FT0, Asm::SLOTS, at + 8); a.f2i(n.reg, Asm::FT0); }
+            else if (v.kind != K_NIL) loadRaw(v.kind, n.reg, Asm::SLOTS, at + 8, Label{});
+            n.sample = v.sample;
+            n.sampled = v.sampled;
+            // exits made earlier for this instruction still see it on the stack
+            st[st.size() - 1 - d] = n;
+            return n;
+        }
+        return v;
+    }
+    R intReg(Val& v) {
+        if (v.where != Val::Const) return v.reg;
+        const R r = tempR();
+        a.imm(r, v.i);
+        v.where = Val::Reg;
+        v.reg = r;
+        return r;
+    }
+    F fltReg(Val& v) {
+        if (v.where != Val::Const) return v.reg;
+        const F f = tempF();
+        int64_t bits;
+        std::memcpy(&bits, &v.d, 8);
+        a.imm(Asm::T0, bits);
+        a.fromBits(f, Asm::T0);
+        v.where = Val::Reg;
+        v.reg = f;
+        return f;
+    }
+    void toFloat(Val& v) {
+        if (v.kind == K_FLT) { fltReg(v); return; }
+        if (v.where == Val::Const) { v.kind = K_FLT; v.d = (double)v.i; fltReg(v); return; }
+        const F f = tempF();
+        a.i2f(f, v.reg);
+        drop(v);
+        v.where = Val::Reg;
+        v.kind = K_FLT;
+        v.reg = f;
+    }
+    static Val constant(const Value& v) {
+        Val c;
+        c.kind = kindOf(v);
+        c.sample = v;
+        c.sampled = true;
+        if (c.kind == K_INT) { c.i = (int64_t)v.n; c.d = v.n; if ((double)c.i != v.n) c.kind = K_ANY; }
+        else if (c.kind == K_FLT) c.d = v.n;
+        else if (c.kind == K_BOOL) c.i = v.b;
+        else if (c.kind == K_OBJ) c.i = (int64_t)(intptr_t)v.o;
+        return c;
+    }
+    /** A value of unknown kind that has to be a number, an object …: looks at the sample, or tries what was seen here before. */
+    Val narrow(Val v, Kind want) {
+        if (v.kind != K_ANY) return v;
+        Kind k = v.sampled ? kindOf(v.sample) : want;
+        if (k == K_ANY || info.wild(pc)) bail("type unknown");
+        Val n;
+        a.low(Asm::T0, v.reg);
+        n = loaded(k);
+        a.imm(Asm::T1, 0xFFFF);
+        a.iop(I_AND, Asm::T0, Asm::T0, Asm::T1);
+        a.brImm(NE, Asm::T0, tagOf(k), guard());
+        if (k == K_FLT) { a.high(Asm::T0, v.reg); a.fromBits(n.reg, Asm::T0); }
+        else if (k == K_INT) {
+            a.high(Asm::T0, v.reg);
+            a.fromBits(Asm::FT0, Asm::T0);
+            a.f2i(n.reg, Asm::FT0);
+            a.i2f(Asm::FT1, n.reg);
+            a.fbr(EQ, Asm::FT0, Asm::FT1, false, guard());
+        } else if (k == K_BOOL) { a.high(n.reg, v.reg); a.imm(Asm::T0, 255); a.iop(I_AND, n.reg, n.reg, Asm::T0); }
+        else if (k == K_OBJ) a.high(n.reg, v.reg);
+        n.sample = v.sample;
+        n.sampled = v.sampled;
+        drop(v);
+        return n;
+    }
+
+    // ---- ways out
+    Label exitAt(uint32_t at, bool isGuard) {
+        exits.push_back({a.newLabel(), at, st, isGuard});
+        return exits.back().label;
+    }
+    /** The exit for a wrong guess in the current instruction: as if it had not begun. */
+    Label guard() {
+        if (exitNow < 0) { exits.push_back({a.newLabel(), pc, before, true}); exitNow = (int)exits.size() - 1; }
+        return exits[(size_t)exitNow].label;
+    }
+    std::vector<Val> before;                        // the stack before the current instruction
+
+    // ---- variables
+    void bindLocals() {
+        // the variables used most get registers; objects and variables of changing type stay in memory
+        std::vector<int> order;
+        for (int i = 0; i < fn->nlocals; i++) if (localUse[(size_t)i]) order.push_back(i);
+        std::stable_sort(order.begin(), order.end(), [&](int x, int y) { return localUse[(size_t)x] > localUse[(size_t)y]; });
+        localReg.assign((size_t)fn->nlocals, -1);
+        size_t r = 0, f = 0;
+        for (int l : order) {
+            const uint8_t k = localKind[(size_t)l];
+            if ((k == K_INT || k == K_BOOL) && r < 5) localReg[(size_t)l] = Asm::POOL[r++];
+            else if (k == K_FLT && f < 9) localReg[(size_t)l] = Asm::FPOOL[f++];
+        }
+        pool.assign(Asm::POOL + r, Asm::POOL + Asm::NPOOL);
+        fpool.assign(Asm::FPOOL + f, Asm::FPOOL + Asm::NFPOOL);
+        freeR = (1u << pool.size()) - 1;
+        freeF = (1u << fpool.size()) - 1;
+    }
+    Val getLocal(int l, bool text = true) {
+        const Kind k = (Kind)localKind[(size_t)l];
+        if (localReg[(size_t)l] >= 0) { Val v; v.where = Val::Local; v.kind = k; v.reg = localReg[(size_t)l]; v.i = l; return v; }
+        const int64_t o = (int64_t)l * 16;
+        if (k == K_NIL) { Val v; return v; }
+        if (k == K_ANY) return load(Asm::SLOTS, o, slots[l].isUnset() ? nullptr : &slots[l], text);
+        Val v = loaded(k);                          // the kind is certain, the value is in memory
+        if (k == K_INT) { a.fld(Asm::FT0, Asm::SLOTS, o + 8); a.f2i(v.reg, Asm::FT0); }
+        else loadRaw(k, v.reg, Asm::SLOTS, o + 8, Label{});
+        v.sample = slots[l];
+        v.sampled = true;
+        if (k == K_OBJ && text) shared(v.reg, slots[l]);
+        return v;
+    }
+    /** Values on the stack that are still in the register of a variable get their own before the variable changes. */
+    void detach(int l) {
+        for (auto& v : st) if (v.where == Val::Local && v.i == l) {
+            const bool f = v.inF();
+            const int r = f ? tempF() : tempR();
+            if (f) a.fmov(r, v.reg); else a.mov(r, v.reg);
+            v.where = Val::Reg;
+            v.reg = r;
+        }
+    }
+    void setLocal(int l, Val v) {
+        if (v.kind != localKind[(size_t)l] && localKind[(size_t)l] != K_ANY) { localKind[(size_t)l] = K_ANY; again = true; }
+        const int r = localReg[(size_t)l];
+        if (r >= 0 && !again) {
+            detach(l);
+            if (v.where == Val::Const) {
+                if (v.kind == K_FLT) { int64_t bits; std::memcpy(&bits, &v.d, 8); a.imm(Asm::T0, bits); a.fromBits(r, Asm::T0); }
+                else a.imm(r, v.i);
+            } else if (v.kind == K_FLT) a.fmov(r, v.reg);
+            else a.mov(r, v.reg);
+        } else store(v, Asm::SLOTS, (int64_t)l * 16);
+        drop(v);
+    }
+
+    // ---- jumps
+    /** Everything on the stack goes to memory: the state all ways into a label agree on. */
+    void settle() { for (size_t i = 0; i < st.size(); i++) toStack(i); }
+    void meet(uint32_t to) {
+        Merge& m = merges[to - head];
+        if (!m.seen) {
+            m.seen = true;
+            for (auto& v : st) { m.kinds.push_back(v.kind); m.samples.push_back(v.sample); m.sampled.push_back(v.sampled); }
+            return;
+        }
+        if (m.kinds.size() != st.size()) bail("stack at a label");
+        for (size_t i = 0; i < st.size(); i++) if (m.kinds[i] != st[i].kind) { m.kinds[i] = K_ANY; m.sampled[i] = false; }
+    }
+    /** The label for a jump to `to`; outside of the loop it is a way out. The stack must be settled. */
+    Label target(uint32_t to) {
+        if (to < head || to > last) return exitAt(to, false);
+        if (to <= pc) {
+            if (merges[to - head].kinds.size() != st.size()) bail("stack at a loop");
+            for (size_t i = 0; i < st.size(); i++) if (merges[to - head].kinds[i] != st[i].kind) bail("stack at a loop");
+            return merges[to - head].label;
+        }
+        meet(to);
+        return merges[to - head].label;
+    }
+    void jumpTo(uint32_t to) {
+        settle();
+        if (to <= pc && to >= head) {               // round again: budget and GC
+            const Label out = exitAt(to, false);
+            a.charge(std::max<int>(4, (int)(pc - to)), out);
+            a.br8(NE, Asm::VMREG, L.gcPending, 0, out);
+        }
+        a.jmp(target(to));
+        dead = true;
+    }
+
+    // ---- operations
+    void arith(int op, Val x, Val y) {
+        x = narrow(x, K_INT);
+        y = narrow(y, K_INT);
+        auto number = [&](Val& v) { if (v.kind == K_BOOL) v.kind = K_INT; if (v.kind != K_INT && v.kind != K_FLT) bail("operands"); };
+        if (x.kind == K_BOOL && y.kind == K_BOOL && op >= B_AND) bail("operands");
+        number(x);
+        number(y);
+        Val r;
+        r.where = Val::Reg;
+        if (x.kind == K_INT && y.kind == K_INT && op != B_DIV) {
+            r.kind = K_INT;
+            const bool k = y.where == Val::Const && y.i > -1000000000 && y.i < 1000000000;
+            switch (op) {
+                case B_ADD: case B_SUB: {
+                    const R p = intReg(x);
+                    if (k) { r.reg = tempR(); a.iopImm(op == B_ADD ? I_ADD : I_SUB, r.reg, p, (int32_t)y.i); }
+                    else { const R q = intReg(y); r.reg = tempR(); a.iop(op == B_ADD ? I_ADD : I_SUB, r.reg, p, q); }
+                    a.brWide(r.reg, guard());
+                    break;
+                }
+                case B_MUL: { const R p = intReg(x), q = intReg(y); r.reg = tempR(); a.mul(r.reg, p, q, guard()); a.brWide(r.reg, guard()); break; }
+                case B_IDIV: case B_MOD: {
+                    if (y.where == Val::Const && y.i == 0) bail("division by zero");
+                    const bool sure = y.where == Val::Const;
+                    const R p = intReg(x), q = intReg(y);
+                    if (!sure) a.brImm(EQ, q, 0, guard());
+                    r.reg = tempR();
+                    a.divmod(r.reg, p, q, op == B_MOD);
+                    break;
+                }
+                case B_AND: case B_OR: case B_XOR: { const R p = intReg(x), q = intReg(y); r.reg = tempR(); a.iop(op == B_AND ? I_AND : op == B_OR ? I_OR : I_XOR, r.reg, p, q); if (op != B_AND) a.brWide(r.reg, guard()); break; }
+                case B_SHR: {
+                    if (y.where != Val::Const || y.i < 0) bail("shift");
+                    const R p = intReg(x);
+                    r.reg = tempR();
+                    a.mov(r.reg, p);
+                    a.sar(r.reg, (int)std::min<int64_t>(y.i, 63));
+                    break;
+                }
+                case B_SHL: {
+                    if (y.where != Val::Const || y.i < 0 || y.i > 40) bail("shift");
+                    Val f;
+                    f.kind = K_INT;
+                    f.i = (int64_t)1 << y.i;
+                    const R p = intReg(x), q = intReg(f);
+                    r.reg = tempR();
+                    a.mul(r.reg, p, q, guard());
+                    a.brWide(r.reg, guard());
+                    drop(f);
+                    break;
+                }
+                case B_POW: {
+                    if (y.where != Val::Const || y.i != 2) bail("power");
+                    const R p = intReg(x);
+                    r.reg = tempR();
+                    a.mul(r.reg, p, p, guard());
+                    a.brWide(r.reg, guard());
+                    break;
+                }
+                default: bail("operator");
+            }
+        } else {
+            if (op > B_MOD) bail("operator");
+            const bool nonZero = y.where == Val::Const && (y.kind == K_INT ? y.i != 0 : y.d != 0);
+            toFloat(x);
+            toFloat(y);
+            r.kind = K_FLT;
+            if (op >= B_DIV && !nonZero) { a.imm(Asm::T0, 0); a.fromBits(Asm::FT0, Asm::T0); a.fbr(EQ, y.reg, Asm::FT0, true, guard()); }
+            if (op == B_IDIV || op == B_MOD) {
+                r.reg = tempF();
+                call2((const void*)(op == B_MOD ? fmodPy : fdivPy), r.reg, x.reg, y.reg);
+            } else { r.reg = tempF(); a.fop((FOp)op, r.reg, x.reg, y.reg); }
+        }
+        drop(x);
+        drop(y);
+        push(r);
+    }
+    /** double f(double, double) in C++. Registers it may change are saved around the call. */
+    void call2(const void* f, F out, F x, F y) {
+        std::vector<R> rs;
+        std::vector<F> fs;
+        auto need = [&](int reg, bool isF) {
+            if (isF ? Asm::keptF(reg) : Asm::kept(reg)) return;
+            auto& v = isF ? fs : rs;
+            if (std::find(v.begin(), v.end(), reg) == v.end()) v.push_back(reg);
+        };
+        for (size_t l = 0; l < localReg.size(); l++) if (localReg[l] >= 0) need(localReg[l], localKind[l] == K_FLT);
+        for (auto& v : st) if (v.where == Val::Reg && v.kind != K_NIL) need(v.reg, v.inF());
+        int64_t at = Asm::SAVE_AT + 24;
+        for (R r : rs) { a.st(r, Asm::SP, at); at += 8; }
+        at = (at + 15) & ~15;
+        for (F r : fs) { a.qst(r, Asm::SP, at); at += 16; }
+        if (at > Asm::FRAME - 168) bail("registers");
+        a.fst(y, Asm::SP, Asm::SAVE_AT + 8);
+        a.fmov(0, x);
+        a.fld(1, Asm::SP, Asm::SAVE_AT + 8);
+        a.call(f);
+        a.fst(0, Asm::SP, Asm::SAVE_AT + 8);
+        at = Asm::SAVE_AT + 24;
+        for (R r : rs) { a.ld(r, Asm::SP, at); at += 8; }
+        at = (at + 15) & ~15;
+        for (F r : fs) { a.qld(r, Asm::SP, at); at += 16; }
+        a.fld(out, Asm::SP, Asm::SAVE_AT + 8);
+    }
+    /** x <op> y. Followed by a conditional jump it is one compare and branch. */
+    void compare(int op, Val x, Val y, bool mayJump) {
+        const uint32_t next = pc + 1;
+        const bool jump = mayJump && opOf(fn->code[next]) == OP_JUMP_IF_FALSE && !merges[next - head].seen;
+        if (op == C_IS || op == C_IS_NOT) { isNil(op == C_IS, x, y); return; }
+        if (op > C_NE) bail("in");
+        x = narrow(x, K_INT);
+        y = narrow(y, K_INT);
+        if (x.kind == K_BOOL && y.kind == K_BOOL) x.kind = y.kind = K_INT;
+        if ((x.kind != K_INT && x.kind != K_FLT) || (y.kind != K_INT && y.kind != K_FLT)) bail("comparison");
+        const Cond c = (Cond)op;
+        const bool ints = x.kind == K_INT && y.kind == K_INT;
+        const bool k = ints && y.where == Val::Const && y.i > -2000000000 && y.i < 2000000000;
+        if (ints) { intReg(x); if (!k) intReg(y); } else { toFloat(x); toFloat(y); }
+        if (!jump) {
+            Val r;
+            r.where = Val::Reg;
+            r.kind = K_BOOL;
+            if (k) intReg(y);
+            r.reg = tempR();
+            if (ints) a.iset(c, x.reg, y.reg, r.reg); else a.fset(c, x.reg, y.reg, r.reg);
+            drop(x); drop(y);
+            push(r);
+            return;
+        }
+        drop(x); drop(y);
+        pc = next;                                  // the two are one instruction from here on
+        settle();                                   // moves only; the operands keep their registers
+        const Label l = target(argOf(fn->code[next]));
+        if (k) a.brImm(inverse(c), x.reg, (int32_t)y.i, l);
+        else if (ints) a.br(inverse(c), x.reg, y.reg, l);
+        else a.fbr(c, x.reg, y.reg, false, l);
+    }
+    void isNil(bool is, Val x, Val y) {
+        if (y.kind != K_NIL) bail("is");
+        Val r;
+        r.kind = K_BOOL;
+        if (x.kind != K_ANY) { r.i = (x.kind == K_NIL) == is; drop(x); push(r); return; }
+        r.where = Val::Reg;
+        r.reg = tempR();
+        a.low(Asm::T0, x.reg);
+        a.imm(Asm::T1, 0xFFFF);
+        a.iop(I_AND, Asm::T0, Asm::T0, Asm::T1);
+        a.imm(Asm::T1, 0);
+        a.iset(is ? EQ : NE, Asm::T0, Asm::T1, r.reg);
+        drop(x);
+        push(r);
+    }
+    /** Jumps to `l` when the truth of v is `when`. */
+    void branch(Val& v, bool when, Label l) {
+        if (v.kind == K_NIL) { if (!when) a.jmp(l); return; }
+        if (v.where == Val::Const && (v.kind == K_BOOL || v.kind == K_INT)) { if ((v.i != 0) == when) a.jmp(l); return; }
+        if (v.kind == K_BOOL || v.kind == K_INT) { a.brImm(when ? NE : EQ, v.reg, 0, l); return; }
+        if (v.kind == K_FLT) { fltReg(v); a.imm(Asm::T0, 0); a.fromBits(Asm::FT0, Asm::T0); a.fbr(EQ, v.reg, Asm::FT0, !when, l); return; }
+        bail("truth");
+    }
+    /** Checks that the object is a plain instance and finds the field: T0 = its entry (name, value). */
+    bool field(R obj, const Value& sample, ObjStr* name, int64_t& off, Value& now) {
+        if (!sample.isObj() || sample.o->type != OT::Inst || sample.o->sub) return false;
+        auto& fl = ((ObjInst*)sample.o)->fields;
+        if (fl.dict) return false;
+        const size_t i = fl.index(name);
+        if (i == fl.size()) return false;
+        now = fl.at(i).second;
+        plain(obj, OT::Inst);
+        a.ld32(Asm::T1, obj, L.instN);
+        a.brImm(LE, Asm::T1, (int32_t)i, guard());
+        a.ld(Asm::T0, obj, L.instItems);
+        off = (int64_t)i * (int64_t)sizeof(FieldMap::Entry);
+        a.ld(Asm::T1, Asm::T0, off);
+        a.imm(KEY, (int64_t)(intptr_t)name);
+        a.br(NE, Asm::T1, KEY, guard());
+        off += 8;
+        return true;
+    }
+    static constexpr R KEY = Asm::T2;
+    /** Type and `sub` of an object: exactly this built-in type (or a plain instance). */
+    void plain(R obj, OT t) {
+        a.br8(NE, obj, L.objType, (int)t, guard());
+        a.br8(NE, obj, L.objSub, 0, guard());
+    }
+    void getAttr(Val o, ObjStr* name) {
+        o = narrow(o, K_OBJ);
+        if (o.kind != K_OBJ || !o.sampled) bail("attribute");
+        const R obj = intReg(o);
+        int64_t off;
+        Value now;
+        if (!field(obj, o.sample, name, off, now)) bail("attribute");
+        // the entry is in T0, which load() needs for itself
+        const R entry = tempR();
+        a.mov(entry, Asm::T0);
+        Val v = load(entry, off, &now);
+        freeReg(entry);
+        drop(o);
+        push(v);
+    }
+    /** position in T0 = address of the element; checks type and bounds */
+    void element(Val& o, Val& i, Value& now, bool write) {
+        if (o.kind != K_OBJ || !o.sampled || o.sample.o->type != OT::List || o.sample.o->sub) bail("index");
+        auto* l = (ObjList*)o.sample.o;
+        if (i.kind != K_INT) bail("index");
+        const R obj = intReg(o);
+        plain(obj, OT::List);
+        if (write) a.br8(NE, obj, L.listTuple, 0, guard());
+        const R idx = intReg(i);
+        a.ld(Asm::T1, obj, L.listData);
+        a.ld(Asm::T2, obj, L.listEnd);
+        a.iop(I_SUB, Asm::T2, Asm::T2, Asm::T1);
+        a.sar(Asm::T2, 4);
+        const R at = tempR();
+        a.mov(at, idx);
+        if (!(i.sampled && i.sample.isNum() && i.sample.n >= 0)) {
+            Label pos = a.newLabel();
+            a.brImm(GE, at, 0, pos);
+            a.iop(I_ADD, at, at, Asm::T2);
+            a.bind(pos);
+        }
+        a.brAbove(at, Asm::T2, guard());
+        a.elem(Asm::T0, Asm::T1, at, 4);
+        a.mov(at, Asm::T0);
+        freeReg(at);
+        lastElem = at;
+        now = Value::unset();
+        if (!l->v.empty()) {
+            const int64_t n = (int64_t)l->v.size(), k = i.sampled && i.sample.isNum() ? (int64_t)i.sample.n : 0;
+            now = l->v[(size_t)(k >= 0 && k < n ? k : 0)];
+        }
+    }
+    R lastElem = 0;
+    void rangeNext(uint32_t iterSlot, uint32_t to, int varSlot) {
+        const Value& cur = slots[iterSlot];
+        if (!isIter(cur)) bail("iterator");
+        const Value src = ((ObjIter*)cur.o)->src;
+        if (!src.isObj()) bail("iterator");
+        const R it = tempR();
+        a.ld(it, Asm::SLOTS, (int64_t)iterSlot * 16 + 8);
+        const R s = tempR();
+        a.br16(NE, it, L.iterSrc, T_OBJ, guard());
+        a.ld(s, it, L.iterSrc + 8);
+        if (src.o->type == OT::Range) {
+            auto* r = (ObjRange*)src.o;
+            if (!r->small) bail("range");
+            a.br8(NE, s, L.objType, (int)OT::Range, guard());
+            a.br8(EQ, s, L.rangeInt, 0, guard());
+            Val v = loaded(K_INT);
+            a.ld(v.reg, it, L.iterI);
+            const bool one = r->istep == 1;
+            a.ld(Asm::T1, s, L.rangeStep);
+            if (one) a.brImm(NE, Asm::T1, 1, guard());
+            else {
+                if (r->istep > 0) a.brImm(LE, Asm::T1, 0, guard()); else a.brImm(GE, Asm::T1, 0, guard());
+                a.mul(v.reg, v.reg, Asm::T1, guard());
+            }
+            a.ld(Asm::T1, s, L.rangeStart);
+            a.iop(I_ADD, v.reg, v.reg, Asm::T1);
+            a.ld(Asm::T1, s, L.rangeStop);
+            const Label end = over(to);
+            a.br(r->istep > 0 ? GE : LE, v.reg, Asm::T1, end);
+            a.incMem(it, L.iterI);
+            freeReg(it); freeReg(s);
+            v.sample = varSlot >= 0 ? slots[varSlot] : Value::num((double)r->istart);
+            v.sampled = true;
+            if (varSlot >= 0) setLocal(varSlot, v); else push(v);
+            return;
+        }
+        if (src.o->type != OT::List) bail("iterator");
+        auto* l = (ObjList*)src.o;
+        a.br8(NE, s, L.objType, (int)OT::List, guard());
+        a.ld(Asm::T0, it, L.iterI);
+        a.ld(Asm::T1, s, L.listData);
+        a.ld(Asm::T2, s, L.listEnd);
+        const R e = tempR();
+        a.elem(e, Asm::T1, Asm::T0, 4);
+        const Label end = over(to);
+        a.brAbove(e, Asm::T2, end);
+        const int64_t k = std::max<int64_t>(0, ((ObjIter*)cur.o)->i - 1);
+        const Value now = (size_t)k < l->v.size() ? l->v[(size_t)k] : l->v.empty() ? Value::unset() : l->v[0];
+        Val v = load(e, 0, now.isUnset() ? nullptr : &now, false);
+        a.incMem(it, L.iterI);
+        freeReg(it); freeReg(s); freeReg(e);
+        if (varSlot >= 0) setLocal(varSlot, v); else push(v);
+    }
+    /** The label for the end of a for loop: a jump with the stack as it is now. */
+    Label over(uint32_t to) {
+        for (auto& v : st) if (v.where != Val::Stack && v.where != Val::Const) bail("for inside an expression");
+        if (!st.empty()) bail("for inside an expression");
+        return target(to);
+    }
+    static bool isIter(const Value& v) { return v.isObj() && v.o->type == OT::Iter; }
+    /** The entry of a global variable: T0 = address of its value. */
+    Value global(uint32_t k, bool write) {
+        const Value key = fn->consts[k];
+        ObjDict* d = G;
+        size_t i = d->slot(key);
+        if (i == SIZE_MAX && G != vm.globals && !write) { d = vm.globals; i = d->slot(key); }
+        if (i == SIZE_MAX) bail("global");
+        if (d != G && !usesShadow) usesShadow = again = true;
+        a.imm(Asm::T0, (int64_t)(intptr_t)(Obj*)d);
+        a.ld(Asm::T1, Asm::T0, L.dictKeys + 8);
+        a.ld(Asm::T2, Asm::T0, L.dictKeys);
+        a.iop(I_SUB, Asm::T1, Asm::T1, Asm::T2);
+        a.brImm(LE, Asm::T1, (int32_t)(i * 16), guard());
+        a.ld(Asm::T1, Asm::T2, (int64_t)i * 16 + 8);
+        a.imm(Asm::T2, (int64_t)(intptr_t)key.o);
+        a.br(NE, Asm::T1, Asm::T2, guard());
+        a.ld(Asm::T0, Asm::T0, L.dictVals);
+        gOff = (int64_t)i * 16;
+        return d->rawVal(i);
+    }
+    bool usesShadow = false, usesClasses = false;           // the code depends on names the module lacks, on classes having no properties
+    int64_t gOff = 0;
+
+    void one() {
+        const uint32_t w = fn->code[pc], arg = argOf(w);
+        auto constAt = [&](uint32_t k) { return constant(fn->consts[k]); };
+        switch (opOf(w)) {
+            case OP_CONST: { Val c = constAt(arg); if (c.kind == K_ANY) bail("constant"); push(c); break; }
+            case OP_NIL: push(Val()); break;
+            case OP_TRUE: case OP_FALSE: push(constant(Value::boolean(opOf(w) == OP_TRUE))); break;
+            case OP_POP: { Val v = st.back(); st.pop_back(); drop(v); break; }
+            case OP_DUP: copy(0); break;
+            case OP_DUP2: copy(1); copy(1); break;
+            case OP_PICK: copy(arg); break;
+            case OP_SWAP: { if (st.size() < 2) bail("stack"); top(0); top(1); std::swap(st[st.size() - 1], st[st.size() - 2]); break; }
+            case OP_GET_LOCAL: push(getLocal((int)arg)); break;
+            case OP_SET_LOCAL: { Val v = pop(); setLocal((int)arg, v); break; }
+            case OP_AUG_LOCAL: {
+                Val y = pop();
+                Val x = getLocal((int)(arg & 0xFFFF));
+                if (x.kind == K_OBJ) bail("augmented assignment");
+                arith((int)(arg >> 16), x, y);
+                Val r = pop();
+                setLocal((int)(arg & 0xFFFF), r);
+                break;
+            }
+            case OP_LL_BIN: { Val x = getLocal((int)(arg & 255)), y = getLocal((int)((arg >> 8) & 255)); arith((int)(arg >> 20), x, y); break; }
+            case OP_LK_BIN: { Val x = getLocal((int)(arg & 255)), y = constAt((arg >> 8) & 0xFFF); arith((int)(arg >> 20), x, y); break; }
+            case OP_LL_CMP: { Val x = getLocal((int)(arg & 255)), y = getLocal((int)((arg >> 8) & 255)); compare((int)(arg >> 20), x, y, true); break; }
+            case OP_LK_CMP: { Val x = getLocal((int)(arg & 255)), y = constAt((arg >> 8) & 0xFFF); compare((int)(arg >> 20), x, y, true); break; }
+            case OP_BIN_K: { Val x = pop(); arith((int)(arg & 15), x, constAt(arg >> 4)); break; }
+            case OP_CMP_K: { Val x = pop(); compare((int)(arg & 15), x, constAt(arg >> 4), true); break; }
+            case OP_BIN: { Val y = pop(), x = pop(); arith((int)(arg & 31), x, y); break; }
+            case OP_CMP: { Val y = pop(), x = pop(); compare((int)arg, x, y, true); break; }
+            case OP_NEG: {
+                Val x = narrow(pop(), K_INT), r;
+                r.where = Val::Reg;
+                if (x.kind == K_FLT) { fltReg(x); r.kind = K_FLT; r.reg = tempF(); a.fneg(r.reg, x.reg); }
+                else if (x.kind == K_INT) { intReg(x); r.kind = K_INT; r.reg = tempR(); a.neg(r.reg, x.reg); }
+                else bail("negation");
+                drop(x);
+                push(r);
+                break;
+            }
+            case OP_NOT: {
+                Val x = narrow(pop(), K_BOOL), r;
+                r.kind = K_BOOL;
+                if (x.kind == K_NIL) r.i = 1;
+                else if (x.kind == K_BOOL || x.kind == K_INT) {
+                    intReg(x);
+                    r.where = Val::Reg;
+                    r.reg = tempR();
+                    Val z;
+                    z.kind = K_INT;
+                    intReg(z);
+                    a.iset(EQ, x.reg, z.reg, r.reg);
+                    drop(z);
+                } else bail("not");
+                drop(x);
+                push(r);
+                break;
+            }
+            case OP_REVERSE: {
+                if (st.size() < arg) bail("stack");
+                for (uint32_t i = 0; i < arg; i++) top(i);          // off their places in memory, which now belong to others
+                std::reverse(st.end() - arg, st.end());
+                break;
+            }
+            case OP_JUMP: jumpTo(arg); break;
+            case OP_JUMP_IF_FALSE: {
+                Val v = narrow(pop(), K_BOOL);
+                if (v.kind == K_OBJ) bail("truth");
+                drop(v);
+                settle();
+                branch(v, false, target(arg));
+                break;
+            }
+            case OP_JUMP_IF_FALSE_KEEP: case OP_JUMP_IF_TRUE_KEEP: {
+                Val v = top(0);
+                if (v.kind == K_ANY || v.kind == K_OBJ) bail("truth");
+                const bool own = v.where == Val::Reg && v.kind != K_NIL;
+                settle();                           // v keeps its register until the branch is made
+                (void)own;
+                branch(v, opOf(w) == OP_JUMP_IF_TRUE_KEEP, target(arg));
+                break;
+            }
+            case OP_FOR_LOCAL: rangeNext(arg & 0xFFF, fn->code[pc + 1], (int)(arg >> 12)); pc++; break;
+            case OP_FOR_ITER: rangeNext(arg, fn->code[pc + 1], -1); pc++; break;
+            case OP_GET_GLOBAL: {
+                const Value now = global(arg, false);
+                const R at = tempR();
+                a.mov(at, Asm::T0);
+                Val v = load(at, gOff, &now, true);
+                freeReg(at);
+                push(v);
+                break;
+            }
+            case OP_SET_GLOBAL: { global(arg, true); const R at = tempR(); a.mov(at, Asm::T0); Val v = pop(); store(v, at, gOff); drop(v); freeReg(at); break; }
+            case OP_GET_ATTR: { Val o = pop(); getAttr(o, (ObjStr*)fn->consts[arg].o); break; }
+            case OP_LOCAL_ATTR: { Val o = getLocal((int)(arg & 0xFF), false); getAttr(o, (ObjStr*)fn->consts[arg >> 8].o); break; }
+            case OP_SET_ATTR: {
+                Val v = pop(), o = narrow(pop(), K_OBJ);
+                if (o.kind != K_OBJ || !o.sampled || !o.sample.isObj() || o.sample.o->type != OT::Inst) bail("attribute");
+                ObjClass* c = ((ObjInst*)o.sample.o)->cls;
+                if (c->anyProp() || c->slotted) bail("attribute");
+                // a class cannot get a property or slots while this code runs, but the object may have another class
+                const R obj = intReg(o);
+                int64_t off;
+                Value now;
+                if (!field(obj, o.sample, (ObjStr*)fn->consts[arg].o, off, now)) bail("attribute");
+                const R entry = tempR();
+                a.mov(entry, Asm::T0);
+                a.ld(Asm::T1, obj, instCls());
+                a.imm(KEY, (int64_t)(intptr_t)c);
+                a.br(NE, Asm::T1, KEY, guard());
+                if (!usesClasses) usesClasses = again = true;
+                store(v, entry, off);
+                freeReg(entry);
+                drop(o);
+                drop(v);
+                break;
+            }
+            case OP_GET_INDEX: {
+                Val i = narrow(pop(), K_INT), o = narrow(pop(), K_OBJ);
+                Value now;
+                element(o, i, now, false);
+                const R at = lastElem;
+                freeR &= ~(1u << find(pool, at));
+                Val v = load(at, 0, now.isUnset() ? nullptr : &now);
+                freeReg(at);
+                drop(i);
+                drop(o);
+                push(v);
+                break;
+            }
+            case OP_SET_INDEX: {
+                Val v, i, o;
+                if (arg == 0) { v = pop(); i = pop(); o = pop(); } else { i = pop(); o = pop(); v = pop(); }
+                i = narrow(i, K_INT);
+                o = narrow(o, K_OBJ);
+                Value now;
+                element(o, i, now, true);
+                const R at = lastElem;
+                freeR &= ~(1u << find(pool, at));
+                store(v, at, 0);
+                freeReg(at);
+                drop(v); drop(i); drop(o);
+                break;
+            }
+            default: bail("instruction");
+        }
+    }
+    int instCls() const { static const int at = [] { ObjInst in(nullptr); return Layout::at((Obj*)&in, &in.cls); }(); return at; }
+    void copy(size_t d) {
+        Val v = top(d);
+        if (v.where == Val::Reg && v.kind != K_NIL) {
+            const bool f = v.inF();
+            const int r = f ? tempF() : tempR();
+            if (f) a.fmov(r, v.reg); else a.mov(r, v.reg);
+            v.reg = r;
+        }
+        push(v);
+    }
+
+    // ---- the whole loop
+    void scan() {
+        // variables, how often they are used (inner loops count more), and the kinds they have now
+        std::vector<int> weight(last - head + 1, 1);
+        for (uint32_t p = head; p <= last; p++) {
+            const uint32_t w = fn->code[p];
+            if (opOf(w) == OP_JUMP && argOf(w) <= p && argOf(w) >= head) for (uint32_t q = argOf(w); q <= p; q++) weight[q - head] = std::min(weight[q - head] * 8, 4096);
+            p += width(w) - 1;
+        }
+        for (uint32_t p = head; p <= last; p++) {
+            const uint32_t w = fn->code[p], arg = argOf(w);
+            const int k = weight[p - head];
+            auto use = [&](uint32_t l) { if (l >= (uint32_t)fn->nlocals) throw Bail{"local", (int)opOf(w)}; localUse[l] += k; localKind[l] = kindOf(slots[l]); };
+            switch (opOf(w)) {
+                case OP_GET_LOCAL: case OP_SET_LOCAL: use(arg); break;
+                case OP_AUG_LOCAL: use(arg & 0xFFFF); break;
+                case OP_LL_BIN: case OP_LL_CMP: use(arg & 255); use((arg >> 8) & 255); break;
+                case OP_LK_BIN: case OP_LK_CMP: case OP_LOCAL_ATTR: use(arg & 255); break;
+                case OP_FOR_LOCAL: use(arg >> 12); break;
+                default: break;
+            }
+            p += width(w) - 1;
+        }
+    }
+    static uint32_t width(uint32_t w) { const Op o = opOf(w); return o == OP_FOR_LOCAL || o == OP_FOR_ITER || o == OP_INVOKE || o == OP_CALL_KW ? 2 : 1; }
+    /** The code before the loop: checks the kinds of the variables and loads them. */
+    void entry() {
+        a.prologue();
+        Label bad = a.newLabel();
+        for (int l = 0; l < fn->nlocals; l++) {
+            const uint8_t k = localKind[(size_t)l];
+            if (!localUse[(size_t)l] || k == K_ANY) continue;
+            const int64_t o = (int64_t)l * 16;
+            a.br16(NE, Asm::SLOTS, o, tagOf((Kind)k), bad);
+            const int r = localReg[(size_t)l];
+            if (r >= 0) loadRaw((Kind)k, r, Asm::SLOTS, o + 8, bad);
+            else if (k == K_INT) { a.fld(Asm::FT0, Asm::SLOTS, o + 8); a.f2i(Asm::T0, Asm::FT0); a.i2f(Asm::FT1, Asm::T0); a.fbr(EQ, Asm::FT0, Asm::FT1, false, bad); }
+        }
+        if (usesClasses) { a.ld32(Asm::T0, Asm::VMREG, L.classVer); a.imm(Asm::T1, (int64_t)vm.classVer); a.br(NE, Asm::T0, Asm::T1, bad); }
+        if (usesShadow) { a.imm(Asm::T0, (int64_t)(intptr_t)(Obj*)G); a.ld32(Asm::T0, Asm::T0, L.dictVer); a.imm(Asm::T1, (int64_t)G->ver); a.br(NE, Asm::T0, Asm::T1, bad); }
+        Label go = a.newLabel();
+        a.jmp(go);
+        a.bind(bad);
+        a.imm(Asm::RET, -1);
+        a.epilogue();
+        a.bind(go);
+    }
+    void leave(const Exit& x) {
+        a.bind(x.label);
+        for (size_t i = 0; i < x.st.size(); i++) store(x.st[i], Asm::SLOTS, place(i));
+        for (int l = 0; l < fn->nlocals; l++) if (localReg[(size_t)l] >= 0) {
+            Val v;
+            v.where = Val::Local;
+            v.kind = (Kind)localKind[(size_t)l];
+            v.reg = localReg[(size_t)l];
+            store(v, Asm::SLOTS, (int64_t)l * 16);
+        }
+        a.imm(Asm::RET, (int64_t)x.pc | (int64_t)x.st.size() << 32 | (int64_t)x.guard << 48);
+        a.epilogue();
+    }
+    bool run() {
+        scan();
+        for (int round = 0; round < 40; round++) {
+            a = Asm();
+            st.clear();
+            exits.clear();
+            before.clear();
+            exitNow = -1;
+            lateR = lateF = 0;
+            merges.assign(last - head + 2, Merge());
+            for (auto& m : merges) m.label = a.newLabel();
+            again = dead = false;
+            bindLocals();
+            entry();
+            merges[0].seen = true;
+            for (pc = head; pc <= last; pc++) {
+                Merge& m = merges[pc - head];
+                if (m.seen) {
+                    if (!dead) { settle(); if (pc != head) meet(pc); }
+                    for (auto& v : st) drop(v);
+                    st.clear();
+                    for (size_t i = 0; i < m.kinds.size(); i++) {
+                        Val v;
+                        v.kind = m.kinds[i];
+                        v.where = Val::Stack;
+                        v.i = place(i);
+                        v.sample = m.samples[i];
+                        v.sampled = m.sampled[i];
+                        st.push_back(v);
+                    }
+                    dead = false;
+                    a.bind(m.label);
+                } else if (dead) {
+                    // a loop further inside is entered from above, so nothing jumps here first
+                    pc += width(fn->code[pc]) - 1;
+                    continue;
+                } else if (isHead(pc)) { settle(); m.seen = true; for (auto& v : st) { m.kinds.push_back(v.kind); m.samples.push_back(v.sample); m.sampled.push_back(v.sampled); } a.bind(m.label); }
+                for (auto& v : st) if (v.where == Val::Reg && v.kind == K_NIL) v.where = Val::Const;
+                release();
+                before = st;
+                exitNow = -1;
+                one();
+                if (again) break;
+            }
+            if (again) continue;
+            if (!dead) bail("end");
+            for (size_t i = 0; i < exits.size(); i++) leave(exits[i]);
+            return a.finish();
+        }
+        return false;
+    }
+    bool isHead(uint32_t at) const {
+        for (uint32_t p = at; p <= last; p += width(fn->code[p])) if (opOf(fn->code[p]) == OP_JUMP && argOf(fn->code[p]) == at) return true;
+        return false;
+    }
+};
+
+/** Memory for code: written first, then made executable, never both at once. */
+void* codeMemory(const void* data, size_t n, size_t& mapped) {
+#ifdef _WIN32
+    mapped = (n + 4095) & ~(size_t)4095;
+    void* p = VirtualAlloc(nullptr, mapped, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!p) return nullptr;
+    std::memcpy(p, data, n);
+    DWORD old;
+    if (!VirtualProtect(p, mapped, PAGE_EXECUTE_READ, &old)) { VirtualFree(p, 0, MEM_RELEASE); return nullptr; }
+    FlushInstructionCache(GetCurrentProcess(), p, n);
+#else
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    mapped = (n + page - 1) & ~(page - 1);
+    void* p = mmap(nullptr, mapped, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return nullptr;
+    std::memcpy(p, data, n);
+    if (mprotect(p, mapped, PROT_READ | PROT_EXEC)) { munmap(p, mapped); return nullptr; }
+    __builtin___clear_cache((char*)p, (char*)p + n);
+#endif
+    return p;
+}
+void freeCode(void* p, size_t n) {
+#ifdef _WIN32
+    (void)n;
+    VirtualFree(p, 0, MEM_RELEASE);
+#else
+    munmap(p, n);
+#endif
+}
+const uint32_t hot = [] { const char* e = std::getenv("VX_JIT_HOT"); return e ? (uint32_t)std::max(1, std::atoi(e)) : HEAT; }();      // tests compile at once
+const bool TRACE = std::getenv("VX_JIT_TRACE") != nullptr;
+
+}  // namespace
+
+}  // namespace jit
+JitPtr::~JitPtr() { delete p; }
+namespace jit {
+Info::~Info() { for (auto& l : loops) if (l.code) freeCode((void*)l.code, l.mapped); }
+
+static void retry(ObjFunc* fn, Loop& l) {
+    freeCode((void*)l.code, l.mapped);
+    l.code = nullptr;
+    l.guards = l.count = 0;
+    l.state = ++l.tries > 5 ? Loop::Off : Loop::Cold;
+    if (l.state == Loop::Off) fn->loopOff[l.head] = 1;
+}
+bool available() { return true; }
+uint32_t heatLimit() { return hot; }
+
+/** Called at a jump back to `to`. Gives the instruction to go on with, or nullptr: nothing was done. */
+const uint32_t* loop(VM& vm, CallFrame& f, const uint32_t* from, const uint32_t* to, ObjDict* G) {
+    static const Layout layout(vm);
+    ObjFunc* fn = f.cl->fn;
+    if (!fn->jit.p) { fn->jit.p = new Info(); fn->loopOff.assign(fn->code.size(), 0); }
+    Info& info = *fn->jit.p;
+    const uint32_t head = (uint32_t)(to - fn->code.data());
+    Loop* l = nullptr;
+    for (auto& x : info.loops) if (x.head == head) { l = &x; break; }
+    if (!l) { info.loops.push_back({head}); l = &info.loops.back(); }
+    if (l->state == Loop::Off) return nullptr;
+    if (l->state == Loop::Cold) {
+        if (++l->count < hot * 2) return nullptr;
+        l->count = 0;
+        if (!layout.good || f.gen || vm.sp != f.base + (size_t)fn->nlocals) { l->state = Loop::Off; fn->loopOff[head] = 1; return nullptr; }
+        uint32_t last = (uint32_t)(from - fn->code.data());
+        for (uint32_t p = 0; p < fn->code.size(); p++) {
+            if (opOf(fn->code[p]) == OP_JUMP && argOf(fn->code[p]) == head && p > last) last = p;
+            p += Compiler::width(fn->code[p]) - 1;
+        }
+        Compiler c(vm, layout, f.cl, &vm.stack[f.base], G, head, last, info);
+        try {
+            if (last - head > 20000 || !c.run()) throw Bail{"size", 0};
+            size_t mapped = 0;
+            void* code = codeMemory(c.a.data(), c.a.size(), mapped);
+            if (!code) throw Bail{"memory", 0};
+            l->code = (Code)code;
+            l->mapped = mapped;
+            l->state = Loop::Ready;
+            l->rounds = l->guards = 0;
+            if (TRACE) {
+                fprintf(stderr, "jit: %s:%d loop at %u, %u instructions, %zu bytes\n", fn->file.c_str(), fn->lines[head], head, last - head + 1, c.a.size());
+                if (const char* d = std::getenv("VX_JIT_DUMP")) if (FILE* o = fopen(d, "wb")) { fwrite(c.a.data(), 1, c.a.size(), o); fclose(o); }
+            }
+        } catch (Bail& b) {
+            if (TRACE) fprintf(stderr, "jit: %s:%d loop at %u left to the interpreter: %s (instruction %d, line %d)\n", fn->file.c_str(), fn->lines[head], head, b.why, b.op, fn->lines[c.pc < fn->lines.size() ? c.pc : head]);
+            l->state = Loop::Off;
+            fn->loopOff[head] = 1;
+            return nullptr;
+        }
+    }
+    constexpr int64_t SLICE = 40000;                        // instructions until the interpreter looks at signals, threads and the budget
+    int64_t left = SLICE;
+    const int64_t r = (int64_t)l->code(&vm.stack[f.base], &vm, &left);
+    const int64_t used = SLICE - left;
+    if (r == -1) {                                          // the variables have other types now
+        if (++l->guards > 20) retry(fn, *l);
+        return nullptr;
+    }
+    const uint32_t pc = (uint32_t)r;
+    vm.sp = f.base + (size_t)fn->nlocals + ((size_t)(r >> 32) & 0xFFFF);
+    if (r >> 48 & 1) {
+        // a wrong guess: remember where
+        l->rounds += used;
+        info.miss(pc);
+        if (++l->guards > 40 && l->rounds < (int64_t)l->guards * 2000) retry(fn, *l);
+    }
+    f.ip = fn->code.data() + pc;
+    vm.budget(used);
+    return f.ip;
+}
+
+}  // namespace jit
+}  // namespace vx
+#else
+namespace vx {
+JitPtr::~JitPtr() { delete p; }
+namespace jit {
+Info::~Info() {}
+bool available() { return false; }
+uint32_t heatLimit() { return HEAT; }
+const uint32_t* loop(VM&, CallFrame&, const uint32_t*, const uint32_t*, ObjDict*) { return nullptr; }
+}  // namespace jit
+}  // namespace vx
+#endif

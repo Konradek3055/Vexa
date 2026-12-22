@@ -7,6 +7,9 @@
 
 #include "../src/vx/vx.h"
 
+/** VX_TEST_JIT=1: everything once more with machine code. */
+struct TestVM : vx::VM { TestVM() { jitOn = std::getenv("VX_TEST_JIT") != nullptr; } };
+
 struct Case { const char* name; const char* src; const char* out; };
 
 static std::vector<Case> cases = {
@@ -85,7 +88,7 @@ static std::vector<Case> cases = {
 static int failures = 0;
 
 static std::string runCase(const char* src, std::string* err) {
-    vx::VM vm;
+    TestVM vm;
     std::string out;
     vm.print = [&](const std::string& s) { out += s + "\n"; };
     try { vm.run(src); } catch (vx::VxError& e) { *err = e.full(); } catch (std::exception& e) { *err = e.what(); }
@@ -152,7 +155,7 @@ int main() {
             {"cyc1", "import cyc2\n"}, {"cyc2", "import cyc1\n"},
             {"bad", "def f(:\n"},
         };
-        vx::VM vm;
+        TestVM vm;
         std::string out;
         vm.print = [&](const std::string& t) { out += t + "\n"; };
         vm.moduleLoader = [&](const std::string& n, std::string& src, std::string& path) {
@@ -180,26 +183,26 @@ int main() {
     {
         std::string longCode;
         for (int i = 0; i < 3000; i++) longCode += "x = " + std::to_string(i) + "\n";
-        vx::VM vm; vm.limits.instructionsPerRun = 2000;
+        TestVM vm; vm.limits.instructionsPerRun = 2000;
         std::string err;
         try { vm.run(longCode); } catch (vx::VxError& e) { err = e.full(); }
         if (err.find("infinite loop") == std::string::npos) { printf("FAIL limit_straight_code: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_straight_code\n");
-        vx::VM vm2; vm2.limits.instructionsPerRun = 20000;
+        TestVM vm2; vm2.limits.instructionsPerRun = 20000;
         err.clear();
         try { vm2.run("a = list(range(100000))\nfor i in range(100): a.sort()"); } catch (vx::VxError& e) { err = e.full(); }
         if (err.find("infinite loop") == std::string::npos) { printf("FAIL limit_builtins: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_builtins\n");
-        vx::VM vm3; vm3.limits.maxObjects = 5000;
+        TestVM vm3; vm3.limits.maxObjects = 5000;
         err.clear();
         try { vm3.run("keep = []\ntry:\n    while True: keep.append([1])\nexcept:\n    print('caught')"); } catch (vx::VxError& e) { err = e.full(); }
         if (err.find("Out of memory") == std::string::npos) { printf("FAIL limit_memory: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_memory\n");
-        vx::VM vm4; vm4.limits.instructionsPerRun = 100000;
+        TestVM vm4; vm4.limits.instructionsPerRun = 100000;
         err.clear();
         try { vm4.run("def f(n): return f(n + 1) if n < 10**9 else 0\ntry:\n    f(0)\nexcept Error:\n    pass\ndef g(): return [g2() for _ in range(3)]\ndef g2(): return g()\ng()"); } catch (vx::VxError& e) { err = e.full(); }
         if (err.empty()) { printf("FAIL limit_recursion: no error\n"); failures++; } else printf("ok   limit_recursion → %s\n", err.c_str());
     }
     // GC inside a built-in call: a property, a sort key and a generator that make a lot of garbage stay within the limits
     {
-        vx::VM vm; vm.limits.instructionsPerRun = 1'000'000'000; vm.limits.maxObjects = 200'000; vm.limits.maxPoolBytes = 64u << 20;
+        TestVM vm; vm.limits.instructionsPerRun = 1'000'000'000; vm.limits.maxObjects = 200'000; vm.limits.maxPoolBytes = 64u << 20;
         std::string out, err;
         vm.print = [&](const std::string& s) { out += s + ";"; };
         try {
@@ -210,7 +213,7 @@ int main() {
     }
     // An error that C++ code catches (from os import x, hasattr …) leaves no dead frames behind
     {
-        vx::VM vm; vm.limits.instructionsPerRun = 100'000'000;
+        TestVM vm; vm.limits.instructionsPerRun = 100'000'000;
         std::string out, err;
         vm.print = [&](const std::string& s) { out += s; };
         try { vm.run("class A:\n    @property\n    def x(self): return self.f()\n    def f(self): raise AttributeError('x')\nn = 0\nfor i in range(20000):\n    n += hasattr(A(), 'x') + getattr(A(), 'x', 1)\nprint(n)"); } catch (vx::VxError& e) { err = e.full(); }
@@ -218,7 +221,7 @@ int main() {
     }
     // Speed: a loop of 3 million iterations
     {
-        vx::VM vm;
+        TestVM vm;
         vm.limits.instructionsPerRun = 1'000'000'000;
         std::string out;
         vm.print = [&](const std::string& s) { out += s; };

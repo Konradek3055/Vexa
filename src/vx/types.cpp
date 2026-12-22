@@ -215,7 +215,7 @@ Value VM::rawOp(const std::string& n, int argc, Value* a, const KwArgs* kw) {
         NoSub raw2(a[1]);
         return Value::boolean(richCompare(m == "lt" ? C_LT : m == "gt" ? C_GT : m == "le" ? C_LE : C_GE, self, o));
     }
-    if (m == "neg") return self.isNum() ? Value::numf(-self.n, self.fl) : binary(B_SUB, Value::num(0), self);
+    if (m == "neg") return self.isNum() ? Value::numf(self.fl ? -self.n : 0.0 - self.n, self.fl) : binary(B_SUB, Value::num(0), self);
     if (m == "pos") return self.isBool() ? Value::num(self.b) : self;
     if (m == "abs") { Value x = self; return callValue(global("abs"), 1, &x); }
     if (m == "invert") return binary(B_SUB, binary(B_MUL, self, Value::num(-1)), Value::num(1));
