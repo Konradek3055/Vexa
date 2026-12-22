@@ -1,0 +1,26 @@
+import six, idna, toml, tomli, markdown, tabulate, more_itertools as mi, itsdangerous, blinker, pluggy, iniconfig, sys, os, tempfile
+from packaging import version, specifiers, requirements, markers
+print(idna.encode("żółw.pl"), idna.decode("xn--w-uga1v8h.pl"), sorted([version.Version(v) for v in ("1.0", "1.0rc1", "2.0.dev1", "1.0.post1")])[0], specifiers.SpecifierSet(">=1,<2").contains("1.5"), requirements.Requirement("a[b]>=1; python_version>'3'"), markers.Marker("os_name=='x'").evaluate())
+print(toml.dumps(toml.loads("a=1\n[b]\nc=[1,2]\nd='x'\n")), tomli.loads("x = 1979-05-27T07:32:00Z"))
+print(markdown.markdown("# T\n\n* a\n* b `c`\n\n[l](u) **b** _i_\n\n    code\n\n> q\n\n1. x\n2. y", extensions=["tables", "fenced_code"])); print(markdown.markdown("|a|b|\n|-|-|\n|1|2|\n\n```py\nx<1\n```", extensions=["tables", "fenced_code"]))
+print(tabulate.tabulate([["a", 1.5], ["bb", 22]], headers=["n", "v"])); print(tabulate.tabulate([[1, "x"]], tablefmt="grid"))
+print(list(mi.chunked(range(7), 3)), list(mi.windowed([1, 2, 3, 4], 2)), mi.first([], 5), list(mi.flatten([[1], [2, 3]])), mi.one([4]), list(mi.unique_everseen("abcab")), list(mi.collapse([1, [2, [3]]])))
+s = itsdangerous.URLSafeSerializer("k", salt="s"); t = s.dumps({"a": [1, 2]}); print(t, s.loads(t))
+try: s.loads(t + "x")
+except itsdangerous.BadSignature as e: print(type(e).__name__)
+sig = blinker.signal("x"); got = []; f = lambda sender, **kw: got.append((sender, kw)); sig.connect(f); sig.send("me", v=1); print(got)
+spec, impl = pluggy.HookspecMarker("p"), pluggy.HookimplMarker("p")
+class Spec:
+    @spec
+    def h(self, a): "doc"
+class P1:
+    @impl
+    def h(self, a): return a + 1
+class P2:
+    @impl(tryfirst=True)
+    def h(self, a): return a * 10
+    
+pm = pluggy.PluginManager("p"); pm.add_hookspecs(Spec); pm.register(P1()); pm.register(P2()); print(pm.hook.h(a=3))
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "x.ini"); open(p, "w").write("[s]\na=1\nb = x y\n"); i = iniconfig.IniConfig(p); print(i["s"]["b"], [q.name for q in i])
+print(six.PY3, six.moves.range(2), six.text_type is str)

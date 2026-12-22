@@ -1097,6 +1097,10 @@ _NAMED, _TUPLE, _YIELD, _TEST, _OR, _AND, _NOT, _COMPARE, _EXPR, _FACTOR, _AWAIT
 class _Writer:
     def __init__(self): self.out, self.pad, self.where, self.now = [], "", [], 1
     def line(self, t): self.out.append(self.pad + t); self.where += [self.now] * (t.count("\n") + 1)
+    compiling = False
+    def name(self, n):
+        """Trees may hold names that are no names in a text; compile() turns these back."""
+        return "__vxn_" + n.encode().hex() + "_" if self.compiling and not n.isidentifier() else n
     def body(self, stmts, doc=False):
         old, self.pad = self.pad, self.pad + "    "
         for i, s in enumerate(stmts):
@@ -1120,7 +1124,7 @@ class _Writer:
     def s_FunctionDef(self, n, a=""):
         if self.out or self.pad: self.out.append(""); self.where.append(self.now)
         for d in n.decorator_list: self.line("@" + self.e(d))
-        self.line(f"{a}def {n.name}{self.params(n)}({self.args(n.args)}){' -> ' + self.e(n.returns) if n.returns else ''}:")
+        self.line(f"{a}def {self.name(n.name)}{self.params(n)}({self.args(n.args)}){' -> ' + self.e(n.returns) if n.returns else ''}:")
         self.body(n.body, True)
     def s_AsyncFunctionDef(self, n): self.s_FunctionDef(n, "async ")
     def params(self, n):
@@ -1132,10 +1136,10 @@ class _Writer:
         if self.out or self.pad: self.out.append(""); self.where.append(self.now)
         for d in n.decorator_list: self.line("@" + self.e(d))
         a = [self.e(b) for b in n.bases] + [self.kw(k) for k in n.keywords]
-        self.line(f"class {n.name}{self.params(n)}{'(' + ', '.join(a) + ')' if a else ''}:")
+        self.line(f"class {self.name(n.name)}{self.params(n)}{'(' + ', '.join(a) + ')' if a else ''}:")
         self.body(n.body, True)
-    def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{k.arg}={self.e(k.value)}"
-    def arg(self, a): return a.arg + (f": {self.e(a.annotation)}" if a.annotation else "")
+    def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{self.name(k.arg)}={self.e(k.value)}"
+    def arg(self, a): return self.name(a.arg) + (f": {self.e(a.annotation)}" if a.annotation else "")
     def args(self, g):
         pos, out = g.posonlyargs + g.args, []
         d = [None] * (len(pos) - len(g.defaults)) + g.defaults
@@ -1208,7 +1212,7 @@ class _Writer:
     def s_Break(self, n): self.line("break")
     def s_Continue(self, n): self.line("continue")
     # expressions: (text, how strongly it holds together)
-    def e_Name(self, n): return n.id, _ATOM
+    def e_Name(self, n): return self.name(n.id), _ATOM
     def e_Constant(self, n):
         v = n.value
         if v is ...: return "...", _ATOM
@@ -1244,7 +1248,7 @@ class _Writer:
     def e_Attribute(self, n):
         t = self.e(n.value, _ATOM)
         if isinstance(n.value, Constant) and isinstance(n.value.value, int) and not isinstance(n.value.value, bool): t += " "
-        return f"{t}.{n.attr}", _ATOM
+        return f"{t}.{self.name(n.attr)}", _ATOM
     def e_Subscript(self, n):
         s = n.slice
         if isinstance(s, Tuple) and s.elts: t = ", ".join([self.e(x) for x in s.elts]) + ("," if len(s.elts) == 1 and not isinstance(s.elts[0], Starred) else "")
@@ -1265,7 +1269,7 @@ class _Writer:
                 s = s.replace("\\", "\\\\")
                 out += "".join(["\\" + c if c == q else c if c.isprintable() else repr(c)[1:-1] for c in s])
             elif isinstance(v, JoinedStr): out += self.fbody(v, q, spec)
-            else: out += self.fv(v, q)
+            else: out += self.fv(v if isinstance(v, FormattedValue) else FormattedValue(v, -1, None), q)
         return out
     def e_JoinedStr(self, n):
         best = None
@@ -1300,6 +1304,7 @@ def _compile(tree, filename, mode):
     _check(tree)
     if mode == "eval": return unparse(tree), [getattr(tree.body, "lineno", 1)]
     w = _Writer()
+    w.compiling = True
     for x in tree.body: w.stmt(x)
     return "\n".join(w.out), w.where
 def _check(tree):

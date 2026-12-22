@@ -1,0 +1,23 @@
+import click, io, rich, pygments
+from click.testing import CliRunner
+@click.group()
+@click.option("--v/--no-v", default=False)
+@click.pass_context
+def cli(ctx, v): ctx.obj = v
+@cli.command()
+@click.argument("name")
+@click.option("-n", type=click.IntRange(1, 5), default=1, show_default=True, help="Times.")
+@click.option("--c", type=click.Choice(["x", "y"]))
+@click.pass_obj
+def hi(o, name, n, c): "Say hi."; [click.echo(f"hi {name} {o} {c}") for _ in range(n)]
+r = CliRunner()
+for a in (["--v", "hi", "bob", "-n", "2"], ["hi", "--help"], ["hi"], ["hi", "x", "-n", "9"], ["zz"], ["--help"]): q = r.invoke(cli, a); print(q.exit_code, q.output)
+from pygments import highlight, lexers, formatters
+print(highlight("def f(x): # c\n    return 'a' + 1\n", lexers.PythonLexer(), formatters.HtmlFormatter()), [(str(t), v) for t, v in lexers.get_lexer_by_name("json").get_tokens('{"a": [1, true]}')])
+from rich.console import Console; from rich.table import Table; from rich.markdown import Markdown; from rich.tree import Tree; from rich.panel import Panel
+b = io.StringIO(); c = Console(file=b, width=60, force_terminal=False, legacy_windows=False)
+t = Table(title="T"); t.add_column("A", justify="right"); t.add_column("Name"); t.add_row("1", "[b]x[/b]"); t.add_row("22", "żółw"); c.print(t); c.print({"a": [1, 2], "b": None}); c.print(Markdown("# H\n\n* one\n* `two`")); u = Tree("r"); u.add("k").add("l"); c.print(u); c.print(Panel("hey")); c.print("[red]a[/red] 12 'q'"); print(b.getvalue())
+from docutils.core import publish_string
+print(publish_string("T\n=\n\nHello *w* ``c``\n\n- a\n- b\n\n.. note:: hey\n", writer="html5" if False else "pseudoxml", settings_overrides={"output_encoding": "unicode"}))
+from mako.template import Template
+print(Template("% for i in range(3):\n<${i}>${x | h}\n% endfor\n<%def name='f(a)'>[${a}]</%def>${f(5)}").render(x="&"))

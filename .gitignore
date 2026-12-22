@@ -6,3 +6,4 @@ out/
 /vx_tests
 /vx_asan
 /vx_headless
+vx_packages/

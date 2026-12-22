@@ -1,0 +1,24 @@
+import networkx as nx, sortedcontainers as sc, pyparsing as pp, marshmallow as mm, dateutil.parser, dateutil.relativedelta as rd, dateutil.rrule as rr, datetime as dt, pytz, tqdm, io
+G = nx.Graph(); G.add_weighted_edges_from([("a", "b", 1), ("b", "c", 2), ("a", "c", 5), ("c", "d", 1)])
+print(nx.shortest_path(G, "a", "d", weight="weight"), nx.dijkstra_path_length(G, "a", "d"), sorted(nx.minimum_spanning_tree(G).edges(data=True)), {k: round(v, 4) for k, v in nx.pagerank(G).items()} if False else nx.degree_centrality(G)["c"], list(nx.connected_components(G))[0] == set("abcd"), nx.is_bipartite(G))
+D = nx.DiGraph([(1, 2), (2, 3), (1, 3)]); print(list(nx.topological_sort(D)), nx.has_path(D, 3, 1), nx.to_dict_of_lists(D), nx.density(D))
+l = sc.SortedList([3, 1, 2]); l.add(0); l.update([5, 4]); print(l, l.bisect(3), list(l.irange(1, 3))); d = sc.SortedDict({"b": 1, "a": 2}); print(d, d.peekitem(0)); s = sc.SortedSet([3, 1, 1]); print(s, 3 in s)
+n = pp.Word(pp.nums).set_parse_action(lambda t: int(t[0])); e = pp.infix_notation(n, [(pp.one_of("* /"), 2, pp.OpAssoc.LEFT), (pp.one_of("+ -"), 2, pp.OpAssoc.LEFT)]); print(e.parse_string("1+2*3-4").as_list())
+try: e.parse_string("+", parse_all=True)
+except pp.ParseException as x: print(x)
+class S(mm.Schema): name = mm.fields.Str(required=True); age = mm.fields.Int(load_default=3); at = mm.fields.DateTime()
+print(S().load({"name": "x", "at": "2020-01-02T03:04:05"}), S().dump({"name": 1, "age": "7"}))
+try: S().load({"age": "q"})
+except mm.ValidationError as x: print(x.messages)
+print(dateutil.parser.parse("3 Jan 2021 5:06pm"), dateutil.parser.parse("2020-02-30T00:00" if False else "20200229T101112Z"), dt.date(2020, 1, 31) + rd.relativedelta(months=1), rd.relativedelta(dt.date(2024, 3, 1), dt.date(2020, 2, 29)), [str(x.date()) for x in rr.rrule(rr.WEEKLY, count=3, byweekday=(rr.MO, rr.FR), dtstart=dt.datetime(2024, 1, 1))])
+print(pytz.timezone("Europe/Warsaw").localize(dt.datetime(2024, 7, 1, 12)).astimezone(pytz.utc), len(pytz.common_timezones) > 400)
+f = io.StringIO(); print(sum(tqdm.tqdm(range(10), file=f)), "10/10" in f.getvalue())
+import peewee as pw
+db = pw.SqliteDatabase(":memory:")
+class U(pw.Model): name = pw.CharField(unique=True); n = pw.IntegerField(default=0)
+U._meta.database = db; U.bind(db) if hasattr(U, "bind") else None
+class T(pw.Model):
+    u = pw.ForeignKeyField(U, backref="ts"); t = pw.TextField()
+    class Meta: database = db
+db.create_tables([U, T]); a = U.create(name="a", n=1); U.create(name="b", n=5); T.create(u=a, t="x"); T.create(u=a, t="y")
+print([(u.name, u.ts.count()) for u in U.select().order_by(U.n.desc())], U.select(pw.fn.SUM(U.n)).scalar(), [t.t for t in T.select().join(U).where(U.name == "a")], U.update(n=U.n + 1).where(U.name == "b").execute(), U.get(U.name == "b").n)

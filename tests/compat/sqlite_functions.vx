@@ -1,0 +1,24 @@
+import sqlite3
+c = sqlite3.connect(":memory:")
+c.create_function("up", 1, lambda s: s.upper() if s else None); c.create_function("addn", -1, lambda *a: sum(a), deterministic=True); c.create_function("bad", 0, lambda: 1 / 0); c.create_function("typ", 1, lambda x: type(x).__name__); c.create_function("obj", 0, lambda: object())
+print(c.execute("select up('abc'), up(null), addn(1, 2.5, 3), typ(1), typ(1.0), typ('a'), typ(x'00'), typ(null)").fetchall())
+for q in ("select bad()", "select obj()", "select nofn()", "select up(1, 2)", "select ag2(1)", "select ag3(1)"):
+    class A2:
+        def __init__(self): raise ValueError
+    class A3:
+        def step(self, x): raise ValueError
+        def finalize(self): return 1
+    c.create_aggregate("ag2", 1, A2); c.create_aggregate("ag3", 1, A3)
+    try: print(c.execute(q).fetchall())
+    except sqlite3.Error as e: print(type(e).__name__, e)
+class Med:
+    def __init__(self): self.v = []
+    def step(self, x): self.v.append(x)
+    def finalize(self): self.v.sort(); return self.v[len(self.v) // 2] if self.v else -1
+c.create_aggregate("med", 1, Med); c.executescript("create table t(a, b); insert into t values(1,5),(1,9),(1,7),(2,3),(2,8)")
+print(c.execute("select a, med(b) from t group by a").fetchall(), c.execute("select med(b) from t where a > 9").fetchone(), c.execute("select med(b), med(a) from t").fetchone())
+c.create_collation("rev", lambda a, b: (a < b) - (a > b)); print(c.execute("select x from (select 'a' x union select 'c' union select 'b') order by x collate rev").fetchall())
+c.create_collation("rev", None)
+try: c.execute("select 'a' x order by x collate rev")
+except sqlite3.OperationalError as e: print(e)
+c.create_function("sub", 1, lambda n: c.execute("select count(*) from t where a = ?", (n,)).fetchone()[0]); print(c.execute("select sub(1), sub(2)").fetchone())

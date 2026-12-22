@@ -1,0 +1,10 @@
+from jinja2 import Environment, DictLoader, StrictUndefined, UndefinedError, TemplateSyntaxError, select_autoescape
+env = Environment(loader=DictLoader({"base": "<{% block b %}base{% endblock %}>{% macro m(x, y=2) %}[{{ x }}{{ y }}]{% endmacro %}", "c": "{% extends 'base' %}{% block b %}{{ super() }} {% for i in items if i % 2 %}{{ loop.index }}:{{ i }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{% endblock %}", "inc": "{% include 'x' ignore missing %}{% import 'base' as b %}{{ b.m('q') }}"}), autoescape=select_autoescape(default=True, default_for_string=True), trim_blocks=True)
+print(env.get_template("c").render(items=range(7))); print(env.get_template("inc").render())
+print(env.from_string("{{ '<a>' }} {{ '<b>'|safe }} {{ n|default('zz') }} {{ [3,1,2]|sort|join('-') }} {{ 'abc'|upper|replace('B','x') }} {{ 3.14159|round(2) }} {{ {'a':1}.a }} {{ x is defined }} {{ 5 // 2 ** 1 }} {{ 'a' ~ 1 }} {% set q = 5 %}{{ q + 1 if q > 3 else 0 }}").render())
+print(env.from_string("{% for g in rows|groupby('k') %}{{ g.grouper }}={{ g.list|map(attribute='v')|sum }};{% endfor %}{% for k, v in d|dictsort %}{{k}}{{v}}{% endfor %}").render(rows=[{"k": 1, "v": 2}, {"k": 0, "v": 5}, {"k": 1, "v": 3}], d={"b": 1, "a": 2}))
+try: Environment(undefined=StrictUndefined).from_string("{{ a.b }}").render()
+except UndefinedError as e: print(e)
+try: env.from_string("{% if %}")
+except TemplateSyntaxError as e: print(e.message, e.lineno)
+env.filters["dbl"] = lambda s: s * 2; env.tests["big"] = lambda n: n > 9; print(env.from_string("{{ 'x'|dbl }} {{ 10 is big }} {% call(z) m2() %}{{ z }}{% endcall %}").render(m2=lambda caller: caller("Z")))

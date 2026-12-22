@@ -379,6 +379,8 @@ struct ObjClosure : Obj {
     std::vector<Value> defaults;
     ObjClass* owner = nullptr;      // class of the method (for super())
     ObjDict* attrs = nullptr;       // fn.name = value (created on first use)
+    ObjList* defTuple = nullptr;    // f.__defaults__ = … : what was set, also when the function has no use for it
+    ObjDict* kwDict = nullptr;      // f.__kwdefaults__ once somebody has asked for it: changes in it count at the next call
     Obj* annot = nullptr;           // function that builds __annotations__, then the dict itself
     explicit ObjClosure(ObjFunc* f) : Obj(OT::Closure), fn(f) {}
 };
@@ -392,6 +394,8 @@ struct ObjNative : Obj {
     Value self;                       // for methods of built-in types
     Value keep;                       // an object the C++ function has captured: alive as long as the function
     bool isType = false;              // int, str, list…: a type object (isinstance, type(x) is int)
+    bool plain = false;               // a global function like len(): as a class attribute it does not become a method
+    bool binds() const { return !isType && !plain; }
     ObjNative(std::string n, NativeFn f) : Obj(OT::Native), name(std::move(n)), fn(std::move(f)) {}
 };
 
@@ -406,6 +410,7 @@ struct ObjClass : Obj {
     enum : uint8_t { F_NEW = 1, F_EXC = 2, F_META = 4, F_ISMETA = 8, F_NAT = 16, F_GETATTR = 32 };
     uint8_t flags = 0;                            // F_NEW: __new__, F_EXC: exception, F_META: has a metaclass, F_ISMETA: is one,
                                                   // F_NAT: derived from a built-in type, F_GETATTR: defines __getattribute__
+    bool scope = false;                           // not a class: `ns` holds the locals of exec()
     Value ns;                                     // the namespace __prepare__ returned, while the class body runs
     ObjNative* nat = nullptr;                     // the built-in type (dict, list, str, int…) for F_NAT
     bool open = false;                            // its class statement is still running
@@ -1150,7 +1155,7 @@ template <class T, class... A> T* VM::allocX(size_t extra, A&&... a) {
 }
 
 /** Compiles source to a module function (used by VM::run). */
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool expr = false);      // expr: one expression, returned by the function
+ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool expr = false, bool scope = false);      // expr: one expression, returned by the function; scope: exec() with locals
 
 std::string fmtNum(double d);
 double floorDiv(double x, double y);

@@ -1,0 +1,48 @@
+g, l = {"a": 1}, {}
+exec("""
+b = a + 1
+def f(): return a
+def h():
+    try: return b
+    except NameError: return "no b"
+class C:
+    x = a
+    def m(self): return super().__init__() or a
+c = [b for _ in range(2)]
+x: int = 5
+for i in range(3): pass
+del i
+try: 1/0
+except ZeroDivisionError as e: pass
+global q
+q = 9
+import os.path as p
+w = locals() is not None
+s, *t = 1, 2, 3
+with open.__class__ if False else __import__("contextlib").nullcontext(4) as z: pass
+""", g, l)
+print(sorted(k for k in g if k != "__builtins__"), sorted([k for k in l if 'annot' not in k]), l["f"](), l["h"](), l["C"].x, l["C"]().m(), l["c"], l["f"].__globals__ is g, l["f"].__qualname__, l["C"].m.__qualname__)
+def f(n):
+    y = 3
+    exec("y = 4; k = n")
+    r = {}
+    exec("v = y + n", {"y": 10, "n": n}, r); print(eval("y * n"), eval("[y for _ in range(n)]", {"y": 1, "n": 2}), r)
+    return y
+print(f(2))
+class M(dict):
+    def __missing__(self, k):
+        if k in ("print", "len"): raise KeyError(k)
+        return "<" + k + ">"
+m = M(); exec("r = foo + bar; print(len(r))", {}, m); print(dict(m)); print(eval("zz", {}, m))
+import collections
+cm = collections.ChainMap({}, {"o": 1}); exec("o2 = o + 1; o = 5", {}, cm); print(cm.maps)
+try: exec("x", {}, 5)
+except TypeError as e: print("TypeError")
+try: exec("del nope", {}, {})
+except NameError as e: print(e)
+class A:
+    global gg
+    gg = 5
+    exec("inner = 3")
+print(gg, hasattr(A, "gg"))
+exec("top = 1"); print(top)

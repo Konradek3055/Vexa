@@ -26,9 +26,11 @@ struct FuncState {
     struct TryCtx { const Block* fin; int restore = -1; const std::string* unset = nullptr; };       // restore >= 0: inside an except / finally body
     std::vector<TryCtx> tries;
     bool async = false, yields = false, awaits = false;
+    bool inlined = false;           // a list, set or dict comprehension: in Python it is part of the code around it
     /** Class bodies being compiled in this function: the class object sits in a temporary, its names are its attributes. */
-    struct ClassCtx { int slot; std::set<std::string> members; std::string qual; };
+    struct ClassCtx { int slot; std::set<std::string> members; std::string qual; bool scope = false; std::vector<std::string> globals = {}; };      // scope: not a class but exec() with its own locals
     std::vector<ClassCtx> classes;
+    bool inClass() const { return !classes.empty() && !classes.back().scope; }
     int nslots = 0;         // local slots handed out so far
 };
 
@@ -36,7 +38,7 @@ class Compiler {
 public:
     Compiler(VM& vm) : vm(vm) {}
 
-    ObjFunc* module(const Block& body, const std::string& name, bool expr = false) {
+    ObjFunc* module(const Block& body, const std::string& name, bool expr = false, bool scope = false) {
         ObjFunc* fn = vm.alloc<ObjFunc>();
         vm.roots.push_back(Value::obj(fn));
         fn->name = name;
@@ -48,12 +50,20 @@ public:
         file = name;
         if (!body.empty() && body[0]->k == SK::Expr && body[0]->e && body[0]->e->k == EK::Str) fn->doc = vm.str(body[0]->e->s);
         cur = &fs;
-        { std::set<std::string> globs; collect(body, moduleNames, globs); }
+        { std::set<std::string> globs; collect(body, moduleNames, globs); if (scope) fs.globals = globs; }
+        if (scope) {                    // the argument holds the locals; names are looked up like in the body of a class
+            fn->nparams = fn->npos = 1;
+            fn->defIdx = {-1};
+            fn->paramNames = {vm.str(".0")};
+            fn->localNames = {".0"};
+            fs.nslots = 1;
+            fs.classes.push_back({0, {}, "", true});
+        }
         if (expr) this->expr(body[0]->e.get());
         else { for (auto& s : body) stmt(s.get()); emit(OP_NIL, 0, 0); }
         emit(OP_RETURN, 0, 0);
         fn->nlocals = fs.nslots;
-        fn->fastArgc = 0;
+        fn->fastArgc = scope ? 1 : 0;
         vm.roots.pop_back();
         return fn;
     }
@@ -142,6 +152,12 @@ private:
 
     // ------------------------------------------------------------------ names
     int resolveUpval(FuncState* fs, const std::string& n) {
+        if (n == ".0" && fs->enclosing && fs->enclosing->module && !fs->enclosing->classes.empty() && fs->enclosing->classes.back().scope) {        // the locals of exec() in a comprehension
+            for (size_t i = 0; i < fs->upvalNames.size(); i++) if (fs->upvalNames[i] == n) return (int)i;
+            fs->upvalNames.push_back(n);
+            fs->fn->upvals.push_back({true, 0});
+            return (int)fs->upvalNames.size() - 1;
+        }
         if (!fs->enclosing || fs->enclosing->module) return -1;
         for (size_t i = 0; i < fs->upvalNames.size(); i++) if (fs->upvalNames[i] == n) return (int)i;
         FuncState* enc = fs->enclosing;
@@ -167,7 +183,8 @@ private:
     }
 
     void loadName(const std::string& n, int line) {
-        if (!cur->classes.empty() && cur->classes.back().members.count(n)) {     // defined earlier in this class body
+        if (const int h = hiddenSlot(n); h >= 0) { emit(OP_GET_LOCAL, h, line); return; }
+        if (cur->inClass() && cur->classes.back().members.count(n)) {     // defined earlier in this class body
             emit(OP_GET_LOCAL, cur->classes.back().slot, line);
             emit(OP_CLASS_NAME, nameConst(n), line);
             return;
@@ -177,20 +194,28 @@ private:
             if (it != cur->locals.end()) { emit(OP_GET_LOCAL, it->second, line); return; }
             int up = resolveUpval(cur, n);
             if (up >= 0) { emit(OP_GET_UPVAL, up, line); return; }
+            if (cur->inlined) if (const int s = resolveUpval(cur, ".0"); s >= 0) { emit(OP_GET_UPVAL, s, line); emit(OP_CLASS_NAME, nameConst(n), line); return; }
             if (n == "__class__") { emit(OP_NIL, 0, line); emit(OP_GET_SUPER, nameConst(""), line); return; }      // the class around this method
         }
         if (!cur->classes.empty() && !cur->globals.count(n)) { emit(OP_GET_LOCAL, cur->classes.back().slot, line); emit(OP_CLASS_NAME, nameConst(n), line); return; }
         emit(OP_GET_GLOBAL, nameConst(n), line);
     }
 
+    /** `with` and `match` keep values under names of their own; in exec() with locals they must not show up there. */
+    int hiddenSlot(const std::string& n) {
+        if (n[0] != '_' || cur->classes.empty() || !cur->classes.back().scope || (n.rfind("__with_", 0) && n.rfind("__match_", 0) && n.rfind("__eg_", 0))) return -1;
+        auto it = cur->locals.find(n);
+        return it != cur->locals.end() ? it->second : cur->locals[n] = newTemp();
+    }
     void storeName(const std::string& n, int line) {
-        if (!cur->classes.empty()) {
+        if (const int h = hiddenSlot(n); h >= 0) { emit(OP_SET_LOCAL, h, line); return; }
+        if (!cur->classes.empty() && !cur->globals.count(n)) {
             auto& c = cur->classes.back();
             emit(OP_GET_LOCAL, c.slot, line);
             emit(OP_SWAP, 0, line);
             emit(OP_METHOD, nameConst(n), line);
             emit(OP_POP, 0, line);
-            c.members.insert(n);
+            if (!c.scope || n == "__annotations__") c.members.insert(n);
             return;
         }
         if (!cur->module && !cur->globals.count(n)) {
@@ -335,7 +360,9 @@ private:
                 emit(OP_JUMP, cur->loops.back().start, l);
                 break;
             case SK::Pass: if (!cur->classes.empty() && s->e && s->e->k == EK::Name) annotate(s->e->s, s->ann.get(), s->op, l); break;
-            case SK::Global: break;
+            case SK::Global:            // in a class body it holds for this body only
+                if (!cur->classes.empty() && s->op != "nonlocal") for (auto& n : s->names) if (cur->globals.insert(n).second) cur->classes.back().globals.push_back(n);
+                break;
             case SK::Return:
                 if (cur->module) throw VxError("'return' outside function", l);
                 if (s->e && cur->async && cur->yields) throw VxError("'return' with value in async generator", l);
@@ -351,8 +378,8 @@ private:
                 break;
             case SK::Def:
                 for (auto& d : s->decos) expr(d.get());
-                function(s->name, s->params, s->body, nullptr, l, !cur->classes.empty(), s->async, s->ann.get());
-                if (!cur->classes.empty()) emit(OP_SET_OWNER, cur->classes.back().slot, l);
+                function(s->name, s->params, s->body, nullptr, l, cur->inClass(), s->async, s->ann.get());
+                if (cur->inClass()) emit(OP_SET_OWNER, cur->classes.back().slot, l);
                 for (size_t i = 0; i < s->decos.size(); i++) emit(OP_CALL, 1, l);
                 storeName(s->name, l);
                 break;
@@ -381,7 +408,7 @@ private:
                     else if (t->k == EK::Index) { expr(t->a.get()); expr(t->b.get()); emit(OP_DEL_INDEX, 0, l); }
                     else if (t->k == EK::Attr) { expr(t->a.get()); emit(OP_DEL_ATTR, nameConst(t->s), l); }
                     else if (t->k == EK::Slice) { expr(t->a.get()); sliceObject(t); emit(OP_DEL_INDEX, 0, l); }
-                    else if (t->k == EK::Name && !cur->classes.empty()) { emit(OP_GET_LOCAL, cur->classes.back().slot, l); emit(OP_DEL_ATTR, nameConst(t->s), l); cur->classes.back().members.erase(t->s); }
+                    else if (t->k == EK::Name && !cur->classes.empty() && !cur->globals.count(t->s)) { emit(OP_GET_LOCAL, cur->classes.back().slot, l); emit(OP_DEL_ATTR, nameConst(t->s), l); cur->classes.back().members.erase(t->s); }
                     else if (t->k == EK::Name) unsetName(t->s, l, false);
                     else throw VxError("Cannot delete this expression", l);
                 };
@@ -489,7 +516,7 @@ private:
 
     /** del name. quiet: end of `except … as name` (the body may have deleted it already). */
     void unsetName(const std::string& n, int l, bool quiet) {
-        if (!cur->classes.empty()) {
+        if (!cur->classes.empty() && !cur->globals.count(n)) {
             if (quiet) { emit(OP_NIL, 0, l); storeName(n, l); }
             emit(OP_GET_LOCAL, cur->classes.back().slot, l);
             emit(OP_DEL_ATTR, nameConst(n), l);
@@ -655,6 +682,7 @@ private:
             if (m->k == SK::Return) throw VxError("'return' outside function", m->line);
             stmt(m.get());
         }
+        for (auto& n : cur->classes.back().globals) cur->globals.erase(n);
         cur->classes.pop_back();
         cur->loops = std::move(loops);
         cur->tries = std::move(tries);
@@ -668,7 +696,7 @@ private:
     /** Name with the classes and functions around it: Class.method, f.<locals>.g */
     std::string qualify(const std::string& name) {
         if (!cur) return name;
-        if (!cur->classes.empty()) return cur->classes.back().qual + "." + name;
+        if (cur->inClass()) return cur->classes.back().qual + "." + name;
         return cur->module ? name : cur->fn->qualname() + ".<locals>." + name;
     }
     /** Pushes the value of an annotation; when it cannot be evaluated (a name defined later, a type only a checker knows) its text. */
@@ -1190,6 +1218,7 @@ private:
         FuncState fs;
         fs.fn = fn;
         fs.enclosing = cur;
+        fs.inlined = kind != EK::GenExp;
         fs.async = cur->async;
         fn->file = file;
         fs.nslots = 1;
@@ -1265,13 +1294,13 @@ private:
 
 }  // namespace
 
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool expr) {
+ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool expr, bool scope) {
     vm.checkStack(vm.limits.nativeStack / 4);       // the parser and the compiler recurse too
     if (vm.keepSources) vm.sources[name] = src;
     Block b = parseVx(expr ? src.substr(std::min(src.size(), src.find_first_not_of(" \t\n"))) : src);
     if (expr && (b.size() != 1 || b[0]->k != SK::Expr || !b[0]->e)) throw VxError("invalid syntax", b.empty() ? 1 : b.back()->line);
     Compiler c(vm);
-    return c.module(b, name, expr);
+    return c.module(b, name, expr, scope);
 }
 
 ObjFunc* compileBlock(VM& vm, const Block& b, const std::string& name) {

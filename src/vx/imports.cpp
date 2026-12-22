@@ -20,7 +20,7 @@ Value VM::importModule(ObjStr* nameStr) {
         return *m;
     }
     if (name == "builtins") { const Value m = moduleOf(globals); modules->set(Value::obj(nameStr), m); return m; }
-    for (char c : name) if (!(std::isalnum((unsigned char)c) || c == '_' || c == '.' || (unsigned char)c >= 0x80)) fail("ImportError", "Invalid module name '" + name + "'");
+    for (char c : name) if (!(std::isalnum((unsigned char)c) || c == '_' || c == '.' || c == '-' || (unsigned char)c >= 0x80)) fail("ImportError", "Invalid module name '" + name + "'");
     if (name.empty() || name.find("..") != std::string::npos || name.front() == '.' || name.back() == '.') fail("ImportError", "Invalid module name '" + name + "'");
     const size_t dot = name.rfind('.');
     Value parent;

@@ -244,6 +244,17 @@ def _union_type(a, b):
 class _Code:
     def __repr__(self): return f'<code object {self.co_name} at {id(self):#x}, file "{self.co_filename}", line {self.co_firstlineno}>'
     def __init__(self, file, name, line): self.co_filename, self.co_name, self.co_qualname, self.co_firstlineno = file, name, name, line
+class _member:
+    """What Class.x gives when x is in __slots__."""
+    def __init__(self, cls, name): self.__objclass__, self.__name__, self.__qualname__ = cls, name, f"{cls.__qualname__}.{name}"
+    def __get__(self, obj, cls=None): return self if obj is None else getattr(obj, self.__name__)
+    def __set__(self, obj, value): setattr(obj, self.__name__, value)
+    def __delete__(self, obj): delattr(obj, self.__name__)
+    def __repr__(self): return f"<member {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
+    def __eq__(self, o): return isinstance(o, _member) and (self.__objclass__, self.__name__) == (o.__objclass__, o.__name__)
+    def __hash__(self): return hash((self.__objclass__, self.__name__))
+_member.__name__ = _member.__qualname__ = "member_descriptor"
+_member.__module__ = "builtins"
 def _replace(self, **changes):
     c = _code_from(self.__dict__)
     for k, v in changes.items():

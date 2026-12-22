@@ -77,7 +77,7 @@ def _in_folder(fullname, folder):
     for end in SOURCE_SUFFIXES:
         if os.path.isfile(base + end): return u.spec_from_file_location(fullname, base + end)
     if os.path.isdir(base):
-        s = ModuleSpec(fullname, NamespaceLoader(fullname, [base]), is_package=True)
+        s = ModuleSpec(fullname, None, is_package=True)
         s.submodule_search_locations = [base]
         return s
     return None
@@ -89,10 +89,10 @@ class PathFinder:
             if not isinstance(d, str): continue
             s = _in_folder(fullname, d)
             if s is None: continue
-            if not isinstance(s.loader, NamespaceLoader): return s
+            if s.loader is not None: return s
             spaces += s.submodule_search_locations
         if not spaces: return None
-        s = ModuleSpec(fullname, NamespaceLoader(fullname, spaces), is_package=True)
+        s = ModuleSpec(fullname, None, is_package=True)
         s.submodule_search_locations = spaces
         return s
     @classmethod

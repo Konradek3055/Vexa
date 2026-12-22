@@ -164,6 +164,8 @@ class Values:
         if mode not in ("careful", "loose"): raise ValueError(f"invalid update mode: {mode!r}")
         for k, v in d.items():
             if mode == "loose" or k in self.__dict__ and v is not None: setattr(self, k, v)
+    def _update_careful(self, d): self._update(d, "careful")
+    def _update_loose(self, d): self._update(d, "loose")
     def ensure_value(self, attr, value):
         if getattr(self, attr, None) is None: setattr(self, attr, value)
         return getattr(self, attr)

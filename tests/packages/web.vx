@@ -1,0 +1,27 @@
+from flask import Flask, request, jsonify, render_template_string, session, redirect, url_for, abort, g, Blueprint
+app = Flask("x"); app.secret_key = "k"
+@app.route("/")
+def index(): return "hi"
+@app.route("/u/<int:n>", methods=["GET", "POST"])
+def u(n): return jsonify(n=n, m=request.method, a=request.args.get("a"), j=request.get_json(silent=True))
+@app.route("/t")
+def t(): session["c"] = session.get("c", 0) + 1; return render_template_string("{{ x|e }} {{ session.c }} {{ url_for('u', n=3, q=1) }}", x="<>")
+@app.route("/r")
+def r(): return redirect(url_for("index"))
+@app.route("/f", methods=["POST"])
+def f(): return f"{request.form['a']} {request.files['f'].read()} {request.headers['X-Q']}", 201, {"X-A": "b"}
+@app.errorhandler(404)
+def nf(e): return "nope " + e.name, 404
+bp = Blueprint("bp", __name__, url_prefix="/bp")
+@bp.get("/x")
+def bx(): abort(403)
+app.register_blueprint(bp)
+@app.before_request
+def b(): g.v = 1
+import io
+c = app.test_client()
+for p in ("/", "/u/5?a=z", "/t", "/t", "/r", "/zz", "/bp/x", "/u/abc"): q = c.get(p); print(p, q.status, q.headers.get("Location"), q.data[:70])
+print(c.post("/u/7", json={"k": [1]}).get_json(), c.post("/f", data={"a": "é", "f": (io.BytesIO(b"file"), "n.txt")}, headers={"X-Q": "1"}).data, sorted([str(r) for r in app.url_map.iter_rules()]))
+from bs4 import BeautifulSoup
+s = BeautifulSoup("<html><body><p class='a b'>One <b>two</b></p><p id=x>Three<br></p><!-- c --><a href='/q?a=1&amp;b=2'>L</a></body></html>", "html.parser")
+print(s.p, s.find_all("p")[1]["id"], s.select("p.a > b")[0].text, s.a["href"], s.get_text("|"), [t.name for t in s.find_all(True)]); print(s.prettify()[:80])

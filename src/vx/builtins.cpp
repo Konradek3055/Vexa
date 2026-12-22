@@ -35,15 +35,10 @@ class BaseException:
     __suppress_context__ = False
     __traceback__ = None
     def __init__(self, *args):
-        self.message = "" if not args else str(args[0])
-        self.args = args
+        __exc_init(self, args)
     def __str__(self):
         a = self.args
-        if len(a) > 1:
-            return str(a)
-        if self.message is not None:
-            return self.message
-        return str(a[0]) if a else ""
+        return str(a) if len(a) > 1 else str(a[0]) if a else ""
     def __repr__(self):
         a = self.args
         return type(self).__name__ + ("(" + repr(a[0]) + ")" if len(a) == 1 else repr(a))
@@ -1570,6 +1565,15 @@ void VM::builtins() {
         vm.roots.pop_back();
         return Value::obj(l);
     });
+    defineNative("__exc_init", [](VM& vm, int, Value* a, const KwArgs*) {        // self.args = args; self.message = the text of the first one (VX), whatever the class calls `message`
+        auto* in = (ObjInst*)a[0].o;
+        auto& v = ((ObjList*)a[1].o)->v;
+        in->fields[vm.str("args")] = a[1];
+        const Value m = v.empty() ? vm.strv("") : is(v[0], OT::Str) ? v[0] : vm.text(vm.toStr(v[0]));
+        Value* cm = in->cls->lookup(vm.str("message"));
+        if (!cm || cm->isNil()) in->fields[vm.str("message")] = m;
+        return Value::nil();
+    });
     def("callable", [](VM& vm, int, Value* a, const KwArgs*) {
         if (a[0].isObj() && a[0].o->type != OT::Class && vm.opClass(a[0])) return Value::boolean(vm.opClass(a[0])->lookup(vm.str("__call__")) != nullptr);
         return Value::boolean(a[0].isObj() && (a[0].o->type == OT::Closure || a[0].o->type == OT::Native || a[0].o->type == OT::Bound || a[0].o->type == OT::Class || (a[0].o->type == OT::Desc && ((ObjDesc*)a[0].o)->kind == ObjDesc::Static)));
@@ -2042,11 +2046,24 @@ void VM::builtins() {
             return a[1];
         }
     });
-    static const auto mapLines = [](ObjFunc* fn, const ValVec& map) {         // code made from a tree: lines of its text → lines of the tree
+    static const auto mapLines = [](VM& vm, ObjFunc* fn, const ValVec& map) {         // code made from a tree: lines of its text → lines of the tree
         std::vector<ObjFunc*> todo{fn};
         while (!todo.empty()) {
             ObjFunc* f = todo.back();
             todo.pop_back();
+            const auto real = [](std::string& s) {         // names that are no names in source text: see _Writer.name in ast.vx
+                for (size_t p; (p = s.find("__vxn_")) != std::string::npos;) {
+                    size_t e = p + 6;
+                    std::string t;
+                    while (e + 1 < s.size() && s[e] != '_') { t += (char)std::stoi(s.substr(e, 2), nullptr, 16); e += 2; }
+                    s = s.substr(0, p) + t + s.substr(std::min(s.size(), e + 1));
+                }
+            };
+            real(f->name);
+            real(f->qual);
+            for (auto& n : f->localNames) real(n);
+            for (auto*& n : f->paramNames) if (n->s.rfind("__vxn_", 0) == 0) { std::string s = n->s; real(s); n = vm.str(s); }
+            for (auto& c : f->consts) if (is(c, OT::Str) && ((ObjStr*)c.o)->s.rfind("__vxn_", 0) == 0) { std::string s = ((ObjStr*)c.o)->s; real(s); c = vm.strv(s); }
             for (auto& l : f->lines) if (l >= 1 && (size_t)l <= map.size() && map[(size_t)l - 1].isNum()) l = (int)map[(size_t)l - 1].n;
             for (auto& c : f->consts) if (c.isObj() && c.o->type == OT::Func) todo.push_back((ObjFunc*)c.o);
         }
@@ -2087,11 +2104,8 @@ void VM::builtins() {
         ObjDict* g = gv.isObj() && gv.o->type == OT::Dict ? (ObjDict*)gv.o : vm.moduleGlobals();
         if (!gv.isNil() && !(gv.isObj() && gv.o->type == OT::Dict)) vm.fail("TypeError", std::string(what) + "() globals must be a dict");
         if (gv.isNil() && lv.isNil()) lv = vm.callValue(vm.global("locals"), 0, nullptr);
-        ObjDict* scope = g;
-        if (lv.isObj() && lv.o->type == OT::Dict && lv.o != g) {           // names of the calling function are visible, new ones go to `locals`
-            scope = (ObjDict*)lv.o;
-            if (g != vm.globals) for (size_t i = 0; i < g->size(); i++) if (!scope->find(g->keys()[i])) scope->set(g->keys()[i], g->vals()[i]);
-        }
+        const bool separate = !lv.isNil() && !(lv.isObj() && lv.o == g);          // new names go to `locals`, functions see the globals
+        if (separate && (lv.isNum() || lv.isBool() || is(lv, OT::Str) || is(lv, OT::List))) vm.fail("TypeError", "locals must be a mapping");
         std::string src, name = "<string>";
         Value lineMap;
         if (a[0].isObj() && a[0].o->type == OT::Inst && ((ObjInst*)a[0].o)->fields.count(vm.str("co_source"))) {               // compile(...)
@@ -2103,17 +2117,24 @@ void VM::builtins() {
         else if (is(a[0], OT::Str)) src = ((ObjStr*)a[0].o)->s;
         else vm.fail("TypeError", std::string(what) + "() arg 1 must be a string, bytes or code object");
         ObjDict* saved = vm.compilingGlobals;
-        vm.compilingGlobals = scope == vm.globals ? nullptr : scope;
-        try { fn = compile(vm, src, name, expr); }
+        vm.compilingGlobals = g == vm.globals ? nullptr : g;
+        try { fn = compile(vm, src, name, expr, separate); }
         catch (VxError& e) { vm.compilingGlobals = saved; if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         vm.compilingGlobals = saved;
-        if (is(lineMap, OT::List)) mapLines(fn, ((ObjList*)lineMap.o)->v);
+        if (is(lineMap, OT::List)) mapLines(vm, fn, ((ObjList*)lineMap.o)->v);
         {
             VM::RootScope keep(vm);
-            for (Value v : {gv, lv, Value::obj(g), Value::obj(scope), Value::obj(vm.alloc<ObjClosure>(fn))}) vm.roots.push_back(v);
+            for (Value v : {gv, lv, Value::obj(g), Value::obj(vm.alloc<ObjClosure>(fn))}) vm.roots.push_back(v);
             const Value run = vm.roots.back();
+            Value self;
+            if (separate) {
+                auto* c = vm.alloc<ObjClass>(vm.str("<locals>"));
+                c->scope = true;
+                c->ns = lv;
+                vm.roots.push_back(self = Value::obj(c));
+            }
             VM::GcOpen open(vm);
-            const Value out = vm.callValue(run, 0, nullptr);
+            const Value out = vm.callValue(run, separate ? 1 : 0, &self);
             return expr && result ? out : Value::nil();
         }
     };

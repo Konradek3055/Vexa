@@ -80,6 +80,7 @@ def _from_meta_path(name):
         if spec is None: continue
         m = module_from_spec(spec)
         sys.modules[name] = m
+        if spec.loader is None: return sys.modules[name]
         try: spec.loader.exec_module(m)
         except BaseException:
             sys.modules.pop(name, None)

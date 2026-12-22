@@ -183,8 +183,15 @@ class Connection:
             for r in self.execute(f'SELECT * FROM "{n}"'): yield f'INSERT INTO "{n}" VALUES({",".join(map(q, r))});'
         for _, _, sql in self.execute("SELECT name, type, sql FROM sqlite_master WHERE sql NOT NULL AND type IN ('index', 'trigger', 'view')").fetchall(): yield sql + ";"
         yield "COMMIT;"
-    def create_function(self, *a, **kw): raise NotSupportedError("functions written in VX cannot be called from SQL")
-    create_aggregate = create_collation = create_window_function = set_authorizer = set_progress_handler = set_trace_callback = create_function
+    def _function(self, name, n, kind, f):
+        if f is not None and not callable(f): raise TypeError("parameter must be callable")
+        self.__dict__.setdefault("_kept", {})[name.lower(), n if kind != 3 else None, kind == 3] = f       # SQLite does not keep it alive
+        _call(_s.function, self._id(), name, n, kind, f)
+    def create_function(self, name, narg, func, *, deterministic=False): self._function(name, narg, 1 if deterministic else 0, func)
+    def create_aggregate(self, name, n_arg, aggregate_class): self._function(name, n_arg, 2, aggregate_class)
+    def create_collation(self, name, callable, /): self._function(name, -1, 3, callable)
+    def create_window_function(self, *a, **kw): raise NotSupportedError("window functions written in VX are not supported")
+    set_authorizer = set_progress_handler = set_trace_callback = create_window_function
     def interrupt(self): pass
     def __enter__(self): return self
     def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()

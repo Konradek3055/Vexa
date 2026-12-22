@@ -36,6 +36,8 @@ jobs:
           ./vx --check assets/vx/language/guess.vx
       - name: Compare with CPython
         run: python3 tests/compat.py ./vx
+      - name: Packages from PyPI (vx pm, exact versions with hashes)
+        run: python3 tests/packages.py ./vx
 
   engine:
     # Engine without a window (Mesa llvmpipe): examples and every studio template must run without errors

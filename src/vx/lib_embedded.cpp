@@ -1137,6 +1137,17 @@ def _union_type(a, b):
 class _Code:
     def __repr__(self): return f'<code object {self.co_name} at {id(self):#x}, file "{self.co_filename}", line {self.co_firstlineno}>'
     def __init__(self, file, name, line): self.co_filename, self.co_name, self.co_qualname, self.co_firstlineno = file, name, name, line
+class _member:
+    """What Class.x gives when x is in __slots__."""
+    def __init__(self, cls, name): self.__objclass__, self.__name__, self.__qualname__ = cls, name, f"{cls.__qualname__}.{name}"
+    def __get__(self, obj, cls=None): return self if obj is None else getattr(obj, self.__name__)
+    def __set__(self, obj, value): setattr(obj, self.__name__, value)
+    def __delete__(self, obj): delattr(obj, self.__name__)
+    def __repr__(self): return f"<member {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
+)VX", R"VX(    def __eq__(self, o): return isinstance(o, _member) and (self.__objclass__, self.__name__) == (o.__objclass__, o.__name__)
+    def __hash__(self): return hash((self.__objclass__, self.__name__))
+_member.__name__ = _member.__qualname__ = "member_descriptor"
+_member.__module__ = "builtins"
 def _replace(self, **changes):
     c = _code_from(self.__dict__)
     for k, v in changes.items():
@@ -1153,7 +1164,7 @@ def _code_from(attributes):
     return c
 class _Frame:
     def __init__(self, file, name, line):
-)VX", R"VX(        self.f_code = _Code(file, name, line)
+        self.f_code = _Code(file, name, line)
         self.f_lineno = line
         self.f_globals, self.f_locals, self.f_back = {"__name__": name, "__file__": file}, {}, None
 class traceback:
@@ -2994,6 +3005,10 @@ _NAMED, _TUPLE, _YIELD, _TEST, _OR, _AND, _NOT, _COMPARE, _EXPR, _FACTOR, _AWAIT
 class _Writer:
     def __init__(self): self.out, self.pad, self.where, self.now = [], "", [], 1
     def line(self, t): self.out.append(self.pad + t); self.where += [self.now] * (t.count("\n") + 1)
+    compiling = False
+    def name(self, n):
+        """Trees may hold names that are no names in a text; compile() turns these back."""
+        return "__vxn_" + n.encode().hex() + "_" if self.compiling and not n.isidentifier() else n
     def body(self, stmts, doc=False):
         old, self.pad = self.pad, self.pad + "    "
         for i, s in enumerate(stmts):
@@ -3017,7 +3032,7 @@ class _Writer:
     def s_FunctionDef(self, n, a=""):
         if self.out or self.pad: self.out.append(""); self.where.append(self.now)
         for d in n.decorator_list: self.line("@" + self.e(d))
-        self.line(f"{a}def {n.name}{self.params(n)}({self.args(n.args)}){' -> ' + self.e(n.returns) if n.returns else ''}:")
+        self.line(f"{a}def {self.name(n.name)}{self.params(n)}({self.args(n.args)}){' -> ' + self.e(n.returns) if n.returns else ''}:")
         self.body(n.body, True)
     def s_AsyncFunctionDef(self, n): self.s_FunctionDef(n, "async ")
     def params(self, n):
@@ -3029,18 +3044,18 @@ class _Writer:
         if self.out or self.pad: self.out.append(""); self.where.append(self.now)
         for d in n.decorator_list: self.line("@" + self.e(d))
         a = [self.e(b) for b in n.bases] + [self.kw(k) for k in n.keywords]
-        self.line(f"class {n.name}{self.params(n)}{'(' + ', '.join(a) + ')' if a else ''}:")
+        self.line(f"class {self.name(n.name)}{self.params(n)}{'(' + ', '.join(a) + ')' if a else ''}:")
         self.body(n.body, True)
-    def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{k.arg}={self.e(k.value)}"
-    def arg(self, a): return a.arg + (f": {self.e(a.annotation)}" if a.annotation else "")
+    def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{self.name(k.arg)}={self.e(k.value)}"
+    def arg(self, a): return self.name(a.arg) + (f": {self.e(a.annotation)}" if a.annotation else "")
     def args(self, g):
         pos, out = g.posonlyargs + g.args, []
         d = [None] * (len(pos) - len(g.defaults)) + g.defaults
         for i, (a, v) in enumerate(zip(pos, d), 1):
-            out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
+)VX", R"VX(            out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
             if i == len(g.posonlyargs): out.append("/")
         if g.vararg or g.kwonlyargs: out.append("*" + (self.arg(g.vararg) if g.vararg else ""))
-)VX", R"VX(        for a, v in zip(g.kwonlyargs, g.kw_defaults): out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
+        for a, v in zip(g.kwonlyargs, g.kw_defaults): out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
         if g.kwarg: out.append("**" + self.arg(g.kwarg))
         return ", ".join(out)
     def s_Return(self, n): self.line("return" + (" " + self.e(n.value) if n.value else ""))
@@ -3105,7 +3120,7 @@ class _Writer:
     def s_Break(self, n): self.line("break")
     def s_Continue(self, n): self.line("continue")
     # expressions: (text, how strongly it holds together)
-    def e_Name(self, n): return n.id, _ATOM
+    def e_Name(self, n): return self.name(n.id), _ATOM
     def e_Constant(self, n):
         v = n.value
         if v is ...: return "...", _ATOM
@@ -3141,7 +3156,7 @@ class _Writer:
     def e_Attribute(self, n):
         t = self.e(n.value, _ATOM)
         if isinstance(n.value, Constant) and isinstance(n.value.value, int) and not isinstance(n.value.value, bool): t += " "
-        return f"{t}.{n.attr}", _ATOM
+        return f"{t}.{self.name(n.attr)}", _ATOM
     def e_Subscript(self, n):
         s = n.slice
         if isinstance(s, Tuple) and s.elts: t = ", ".join([self.e(x) for x in s.elts]) + ("," if len(s.elts) == 1 and not isinstance(s.elts[0], Starred) else "")
@@ -3162,7 +3177,7 @@ class _Writer:
                 s = s.replace("\\", "\\\\")
                 out += "".join(["\\" + c if c == q else c if c.isprintable() else repr(c)[1:-1] for c in s])
             elif isinstance(v, JoinedStr): out += self.fbody(v, q, spec)
-            else: out += self.fv(v, q)
+            else: out += self.fv(v if isinstance(v, FormattedValue) else FormattedValue(v, -1, None), q)
         return out
     def e_JoinedStr(self, n):
         best = None
@@ -3197,6 +3212,7 @@ def _compile(tree, filename, mode):
     _check(tree)
     if mode == "eval": return unparse(tree), [getattr(tree.body, "lineno", 1)]
     w = _Writer()
+    w.compiling = True
     for x in tree.body: w.stmt(x)
     return "\n".join(w.out), w.where
 def _check(tree):
@@ -11690,7 +11706,7 @@ def _in_folder(fullname, folder):
     for end in SOURCE_SUFFIXES:
         if os.path.isfile(base + end): return u.spec_from_file_location(fullname, base + end)
     if os.path.isdir(base):
-        s = ModuleSpec(fullname, NamespaceLoader(fullname, [base]), is_package=True)
+        s = ModuleSpec(fullname, None, is_package=True)
         s.submodule_search_locations = [base]
         return s
     return None
@@ -11702,10 +11718,10 @@ class PathFinder:
             if not isinstance(d, str): continue
             s = _in_folder(fullname, d)
             if s is None: continue
-            if not isinstance(s.loader, NamespaceLoader): return s
+            if s.loader is not None: return s
             spaces += s.submodule_search_locations
         if not spaces: return None
-        s = ModuleSpec(fullname, NamespaceLoader(fullname, spaces), is_package=True)
+        s = ModuleSpec(fullname, None, is_package=True)
         s.submodule_search_locations = spaces
         return s
     @classmethod
@@ -12011,6 +12027,7 @@ def _from_meta_path(name):
         if spec is None: continue
         m = module_from_spec(spec)
         sys.modules[name] = m
+        if spec.loader is None: return sys.modules[name]
         try: spec.loader.exec_module(m)
         except BaseException:
             sys.modules.pop(name, None)
@@ -14416,6 +14433,8 @@ class Values:
         if mode not in ("careful", "loose"): raise ValueError(f"invalid update mode: {mode!r}")
         for k, v in d.items():
             if mode == "loose" or k in self.__dict__ and v is not None: setattr(self, k, v)
+    def _update_careful(self, d): self._update(d, "careful")
+    def _update_loose(self, d): self._update(d, "loose")
     def ensure_value(self, attr, value):
         if getattr(self, attr, None) is None: setattr(self, attr, value)
         return getattr(self, attr)
@@ -14585,8 +14604,8 @@ class OptionParser(OptionContainer):
     def format_epilog(self, formatter): return formatter.format_epilog(self.epilog)
     def format_help(self, formatter=None):
         f = formatter or self.formatter
-        return "".join(([self.get_usage() + "\n"] if self.usage else []) + ([self.format_description(f) + "\n"] if self.description else []) + [self.format_option_help(f), self.format_epilog(f)])
-)VX", R"VX(    def print_help(self, file=None): (file or sys.stdout).write(self.format_help())
+)VX", R"VX(        return "".join(([self.get_usage() + "\n"] if self.usage else []) + ([self.format_description(f) + "\n"] if self.description else []) + [self.format_option_help(f), self.format_epilog(f)])
+    def print_help(self, file=None): (file or sys.stdout).write(self.format_help())
 )VX", nullptr};
 const char* const M122[] = {R"VX(# Paths as text. The functions that look at the disk need the standard profile.
 import sys
@@ -17271,8 +17290,15 @@ class Connection:
             for r in self.execute(f'SELECT * FROM "{n}"'): yield f'INSERT INTO "{n}" VALUES({",".join(map(q, r))});'
         for _, _, sql in self.execute("SELECT name, type, sql FROM sqlite_master WHERE sql NOT NULL AND type IN ('index', 'trigger', 'view')").fetchall(): yield sql + ";"
         yield "COMMIT;"
-    def create_function(self, *a, **kw): raise NotSupportedError("functions written in VX cannot be called from SQL")
-    create_aggregate = create_collation = create_window_function = set_authorizer = set_progress_handler = set_trace_callback = create_function
+    def _function(self, name, n, kind, f):
+        if f is not None and not callable(f): raise TypeError("parameter must be callable")
+        self.__dict__.setdefault("_kept", {})[name.lower(), n if kind != 3 else None, kind == 3] = f       # SQLite does not keep it alive
+        _call(_s.function, self._id(), name, n, kind, f)
+    def create_function(self, name, narg, func, *, deterministic=False): self._function(name, narg, 1 if deterministic else 0, func)
+    def create_aggregate(self, name, n_arg, aggregate_class): self._function(name, n_arg, 2, aggregate_class)
+    def create_collation(self, name, callable, /): self._function(name, -1, 3, callable)
+    def create_window_function(self, *a, **kw): raise NotSupportedError("window functions written in VX are not supported")
+    set_authorizer = set_progress_handler = set_trace_callback = create_window_function
     def interrupt(self): pass
     def __enter__(self): return self
     def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()

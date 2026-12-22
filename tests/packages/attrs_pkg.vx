@@ -1,0 +1,21 @@
+import attr, attrs
+from attrs import define, field, frozen, validators
+@define
+class P:
+    x: int
+    y: int = field(default=2, validator=validators.instance_of(int))
+    z: list = field(factory=list, repr=False)
+@define
+class Q(P):
+    w: str = field(default="a", converter=str)
+    def who(self): return super().__repr__() if False else __class__.__name__
+@frozen(order=True)
+class F: a: int; b: str = "q"
+print(P(1), P(1) == P(1), Q(1, w=5), Q(3).who(), F(1) < F(2), hash(F(1)) == hash(F(1)), attrs.asdict(P(1, z=[F(2)])), attrs.evolve(F(1), a=9), [a.name for a in attrs.fields(Q)])
+for f in (lambda: P(1, "x"), lambda: setattr(F(1), "a", 2), lambda: setattr(P(1), "q", 2), lambda: P()):
+    try: f()
+    except Exception as e: print(type(e).__name__, str(e)[:60])
+@attr.s(slots=True)
+class O:
+    a = attr.ib(); b = attr.ib(default=attr.Factory(lambda self: self.a * 2, takes_self=True))
+print(O(4), O.__slots__)
