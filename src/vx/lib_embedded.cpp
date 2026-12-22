@@ -1294,51 +1294,192 @@ def _parse(s):
     except ValueError:
         raise ValueError("complex() arg is a malformed string") from None
 
+_FORMATS = {"b": 1, "B": 1, "c": 1, "?": 1, "h": 2, "H": 2, "i": 4, "I": 4, "l": 8, "L": 8, "q": 8, "Q": 8, "n": 8, "N": 8, "P": 8, "e": 2, "f": 4, "d": 8}
 class memoryview:
-    format = "B"
-    itemsize = 1
-    ndim = 1
-    def __init__(self, obj):
-        if isinstance(obj, memoryview):
-            self.obj, self._at = obj.obj, obj._at
-        elif isinstance(obj, (bytes, bytearray)):
-            self.obj, self._at = obj, range(len(obj))
-        else:
-            raise TypeError(f"memoryview: a bytes-like object is required, not '{type(obj).__name__}'")
-        self.readonly = isinstance(self.obj, bytes)
+    """The bytes of another object without a copy. A slice is a view too; cast() reads the same bytes as other numbers."""
+    __slots__ = ("_o", "_b", "_at", "_f", "_n", "_shape", "_ro", "__weakref__")
+    def __init__(self, object):
+        if isinstance(object, memoryview):
+            object._live()
+            self._o, self._b, self._at, self._f, self._n, self._shape, self._ro = object._o, object._b, object._at, object._f, object._n, object._shape, object._ro
+        elif isinstance(object, (bytes, bytearray)): self._o, self._b, self._at, self._f, self._n, self._shape, self._ro = object, object, range(len(object)), "B", 1, None, isinstance(object, bytes)
+        elif hasattr(type(object), "__buffer__"):
+            v = object.__buffer__(284)
+            if not isinstance(v, memoryview): raise TypeError("__buffer__ returned non-memoryview object")
+            memoryview.__init__(self, v)
+            self._o = object
+        else: raise TypeError(f"memoryview: a bytes-like object is required, not '{type(object).__name__}'")
+    @classmethod
+    def _from_flags(cls, object, flags): return cls(object)
+    @classmethod
+    def _made(cls, owner, data, format, size, readonly=False):
+        v = cls.__new__(cls)
+        v._o, v._b, v._at, v._f, v._n, v._shape, v._ro = owner, data, range(0, len(data), size), format, size, None, readonly
+        return v
+    def _live(self):
+        if self._b is None: raise ValueError("operation forbidden on released memoryview object")
+    obj = property(lambda self: (self._live(), self._o)[1])
+    readonly = property(lambda self: (self._live(), self._ro)[1])
+    format = property(lambda self: (self._live(), self._f)[1])
+    itemsize = property(lambda self: (self._live(), self._n)[1])
+    nbytes = property(lambda self: (self._live(), len(self._at) * self._n)[1])
+    ndim = property(lambda self: (self._live(), 1 if self._shape is None else len(self._shape))[1])
+    shape = property(lambda self: (self._live(), (len(self._at),) if self._shape is None else self._shape)[1])
+    suboffsets = property(lambda self: (self._live(), ())[1])
     @property
-    def nbytes(self): return len(self._at)
-    @property
-    def shape(self): return (len(self._at),)
-    def __len__(self): return len(self._at)
+    def strides(self):
+        self._live()
+        if self._shape is None: return (self._at.step,)
+        out, n = [], self._n
+        for d in reversed(self._shape): out, n = [n] + out, n * d
+        return tuple(out)
+    c_contiguous = f_contiguous = contiguous = property(lambda self: (self._live(), self._at.step == self._n or len(self._at) <= 1)[1])
+    def __len__(self):
+        self._live()
+        if self._shape is None: return len(self._at)
+        if not self._shape: raise TypeError("0-dim memory has no length")
+        return self._shape[0]
+    def _get(self, at):
+        if self._f == "B": return self._b[at]
+        import struct
+        return struct.unpack_from(self._f, self._b, at)[0]
     def __iter__(self):
-        for i in self._at: yield self.obj[i]
+        self._live()
+        if self._shape is not None and len(self._shape) != 1: raise NotImplementedError("multi-dimensional sub-views are not implemented" if self._shape else "invalid indexing of 0-dim memory")
+        for at in self._at: yield self._get(at)
+    def _place(self, i):
+        """Offset of one item."""
+        shape = self._shape
+        if isinstance(i, tuple):
+            if len(i) != (1 if shape is None else len(shape)):
+                if len(i) < len(shape or (0,)): raise NotImplementedError("sub-views are not implemented")
+                raise TypeError(f"cannot index {len(shape or (0,))}-dimension view with {len(i)}-element tuple")
+            k = 0
+            for d, (x, n) in enumerate(zip(i, shape or (len(self._at),))):
+                x = x.__index__()
+                if x < 0: x += n
+                if not 0 <= x < n: raise IndexError(f"index out of bounds on dimension {d + 1}")
+                k = k * n + x
+            return self._at[k]
+        if shape is not None and len(shape) != 1:
+            if not shape: raise TypeError("invalid indexing of 0-dim memory")
+            raise NotImplementedError("multi-dimensional sub-views are not implemented")
+        try: return self._at[i]
+        except IndexError: raise IndexError("index out of bounds on dimension 1") from None
+        except TypeError: raise TypeError("memoryview: invalid slice key") from None
     def __getitem__(self, i):
+        self._live()
         if isinstance(i, slice):
             m = memoryview(self)
-            m._at = self._at[i]
+            if self._shape is not None and len(self._shape) != 1:
+                if not self._shape: raise TypeError("invalid indexing of 0-dim memory")
+                r, row = range(*i.indices(self._shape[0])), len(self._at) // self._shape[0]
+                if r.step != 1: raise NotImplementedError("multi-dimensional slicing with a step is not implemented")
+                m._at, m._shape = self._at[r.start * row:max(r.start, r.stop) * row], (len(r), *self._shape[1:])
+                return m
+            m._at, m._shape = self._at[i], None
             return m
-        return self.obj[self._at[i]]
+        if i is ... : return self
+        if i == () and self._shape == (): return self._get(self._at[0])
+        return self._get(self._place(i))
+    def _pack(self, v):
+        import struct
+        f = self._f
+        try: return struct.pack(f, v)
+        except struct.error: raise (TypeError if not isinstance(v, (int, float, bytes)) or (f in "fd") != isinstance(v, (int, float)) and f in "fd" or f not in "fdc" and not isinstance(v, int) else ValueError)(f"memoryview: invalid {'value' if isinstance(v, int) else 'type'} for format '{f}'") from None
     def __setitem__(self, i, v):
-        if self.readonly: raise TypeError("cannot modify read-only memory")
+        self._live()
+        if self._ro: raise TypeError("cannot modify read-only memory")
+        n, b = self._n, self._b
         if isinstance(i, slice):
-            at, data = self._at[i], bytes(v)
-            if len(at) != len(data): raise ValueError("memoryview assignment: lvalue and rvalue have different structures")
-            for k, b in zip(at, data): self.obj[k] = b
+            if self._shape is not None and len(self._shape) != 1: raise NotImplementedError("memoryview slice assignments are currently restricted to ndim = 1")
+            at, w = self._at[i], memoryview(v)
+            if len(at) != len(w) or w._f != self._f and not (n == 1 and w._n == 1 and self._f in "Bbc" and w._f in "Bbc" and self._f == w._f): raise ValueError("memoryview assignment: lvalue and rvalue have different structures")
+            data = w.tobytes()
+            if at.step == n: b[at.start:at.start + len(data)] = data
+            else:
+                for k, x in enumerate(at): b[x:x + n] = data[k * n:k * n + n]
+            return
+        at = self._at[0] if i == () and self._shape == () else self._place(i)
+        if self._f == "B":
+            if not isinstance(v, int) and not hasattr(v, "__index__"): raise TypeError("memoryview: invalid type for format 'B'")
+            if not 0 <= v <= 255: raise ValueError("memoryview: invalid value for format 'B'")
+            b[at] = v
+        else: b[at:at + n] = self._pack(v)
+    def __delitem__(self, i): raise TypeError("cannot delete memory")
+)VX", R"VX(    def tobytes(self, order="C"):
+        self._live()
+        at, n = self._at, self._n
+        if at.step == n or not at: return bytes(self._b[at.start:at.start + len(at) * n])
+        return bytes(self._b[at.start:None if at.stop < 0 else at.stop:at.step]) if n == 1 else b"".join([bytes(self._b[x:x + n]) for x in at])
+    def __bytes__(self): return self.tobytes()
+    def __buffer__(self, flags): return memoryview(self)
+    def __release_buffer__(self, v): pass
+    def tolist(self):
+        self._live()
+        if self._f == "B": flat = list(self.tobytes())
         else:
-            self.obj[self._at[i]] = v
-    def tobytes(self): return bytes(self.obj[self._at.start:self._at.stop]) if self._at.step == 1 and self._at else bytes([self.obj[i] for i in self._at])
-    __bytes__ = tobytes
-    def tolist(self): return list(self)
-    def hex(self): return self.tobytes().hex()
-    def release(self): pass
-    def __enter__(self): return self
-    def __exit__(self, *a): pass
-    def __eq__(self, o): return self.tobytes() == bytes(o) if isinstance(o, (bytes, bytearray, memoryview)) else NotImplemented
+            import struct
+            flat = list(struct.unpack(f"{len(self._at)}{self._f}" if self._f[0] not in "@=<>!" else f"{self._f[0]}{len(self._at)}{self._f[1:]}", self.tobytes()))
+        if self._shape is None: return flat
+        if not self._shape: return flat[0]
+        for d in self._shape[:0:-1]: flat = [flat[k:k + d] for k in range(0, len(flat), d)] if d else [[] for _ in range(self._shape[0])]
+        return flat
+    def toreadonly(self):
+        m = memoryview(self)
+        m._ro = True
+        return m
+    def cast(self, format, shape=None):
+        self._live()
+        if not isinstance(format, str): raise TypeError("cast() argument 'format' must be str, not " + type(format).__name__)
+        code = format.lstrip("@")
+        if code not in _FORMATS or len(format) - len(code) > 1: raise ValueError("memoryview: destination format must be a native single character format prefixed with an optional '@'")
+        if not self.c_contiguous: raise TypeError("memoryview: casts are restricted to C-contiguous views")
+        if self._f.lstrip("@") not in "Bbc" and code not in "Bbc": raise TypeError("memoryview: cannot cast between two non-byte formats")
+        n, size = _FORMATS[code], len(self._at) * self._n
+        if size % n: raise TypeError("memoryview: length is not a multiple of itemsize")
+        if shape is not None:
+            if not isinstance(shape, (list, tuple)): raise TypeError("shape must be a list or a tuple")
+            total = 1
+            for d in shape:
+                if not isinstance(d, int): raise TypeError("memoryview.cast(): elements of shape must be integers")
+                if d <= 0: raise ValueError("memoryview.cast(): elements of shape must be integers > 0")
+                total *= d
+            if len(shape) > 1 and self._shape is not None and len(self._shape) > 1: raise TypeError("memoryview: cast must be 1D -> ND or ND -> 1D")
+            if total * n != size: raise TypeError("memoryview: product(shape) * itemsize != buffer size")
+        m = memoryview(self)
+        start = self._at.start if self._at else 0
+        m._at, m._f, m._n, m._shape = range(start, start + size, n), format, n, None if shape is None or len(shape) == 1 else tuple(shape)
+        return m
+    def hex(self, *a, **kw): return self.tobytes().hex(*a, **kw)
+    def index(self, x, start=0, stop=9223372036854775807, /):
+        n = len(self)
+        for k in range(max(0, start + n if start < 0 else start), min(n, stop + n if stop < 0 else stop)):
+            if self[k] == x: return k
+        raise ValueError("memoryview.index(x): x not found")
+    def count(self, x): return sum([1 for y in self if y == x])
+    def __contains__(self, x): return any([y == x for y in self])
+    def __reversed__(self): return iter(self[::-1])
+    def release(self): self._b = self._o = None
+    def __enter__(self):
+        self._live()
+        return self
+    def __exit__(self, *a): self.release()
+    def __eq__(self, o):
+        if self is o: return True
+        if not isinstance(o, memoryview):
+            try: o = memoryview(o)
+            except TypeError: return NotImplemented
+        if self._b is None or o._b is None: return False
+        if self.shape != o.shape: return False
+        return self.tobytes() == o.tobytes() if self._f == o._f == "B" else self.tolist() == o.tolist()
     def __hash__(self):
-        if not self.readonly: raise ValueError("cannot hash writable memoryview object")
+        self._live()
+        if not self._ro: raise ValueError("cannot hash writable memoryview object")
+        if self._f.lstrip("@") not in "Bbc": raise ValueError("memoryview: hashing is restricted to formats 'B', 'b' or 'c'")
         return hash(self.tobytes())
-    def __repr__(self): return "<memory>"
+    def __repr__(self): return "<released memory>" if self._b is None else "<memory>"
+    def __reduce_ex__(self, p): raise TypeError("cannot pickle 'memoryview' object")
 
 class GenericAlias:                     # list[int]
     __slots__ = ("__origin__", "__args__", "__parameters__")
@@ -1424,10 +1565,11 @@ class _member:
     def __init__(self, cls, name): self.__objclass__, self.__name__, self.__qualname__ = cls, name, f"{cls.__qualname__}.{name}"
     def __get__(self, obj, cls=None): return self if obj is None else getattr(obj, self.__name__)
     def __set__(self, obj, value): setattr(obj, self.__name__, value)
-)VX", R"VX(    def __delete__(self, obj): delattr(obj, self.__name__)
+    def __delete__(self, obj): delattr(obj, self.__name__)
     def __repr__(self): return f"<member {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
     def __eq__(self, o): return isinstance(o, _member) and (self.__objclass__, self.__name__) == (o.__objclass__, o.__name__)
     def __hash__(self): return hash((self.__objclass__, self.__name__))
+_member.__name__ = _member.__qualname__ = "member_descriptor"
 _member.__name__ = _member.__qualname__ = "member_descriptor"
 _member.__module__ = "builtins"
 def _replace(self, **changes):
@@ -1450,12 +1592,17 @@ class _Frame:
         self.f_lineno = line
         self.f_globals, self.f_locals, self.f_back = {"__name__": name, "__file__": file}, {}, None
 class traceback:
-    def __init__(self, next, frame, line):
-        self.tb_next, self.tb_frame, self.tb_lineno, self.tb_lasti = next, frame, line, 0
+    def __init__(self, tb_next, tb_frame, tb_lasti, tb_lineno=None):
+        self.tb_next, self.tb_frame = tb_next, tb_frame
+        self.tb_lineno, self.tb_lasti = (tb_lasti, 0) if tb_lineno is None else (tb_lineno, tb_lasti)
     @staticmethod
     def of(exc):
-        tb = None
-        for file, line, name in reversed(__exc_trace(exc)):
+        tb, trace = __exc_last_tb(exc), __exc_trace(exc)
+        if tb is not None:                                  # the error went on through more frames: their entries come before the old ones
+            n, t = 0, tb
+            while t is not None: n, t = n + 1, t.tb_next
+            trace = trace[:len(trace) - n]
+        for file, line, name in reversed(trace):
             tb = traceback(tb, _Frame(file, name, line), line)
         return tb
 _Traceback = traceback
@@ -1470,7 +1617,7 @@ class property_base:                    # what `class X(property)` inherits from
         if obj is None: return self
         if self.fget is None: raise AttributeError("property has no getter")
         return self.fget(obj)
-    def __set__(self, obj, v):
+)VX", R"VX(    def __set__(self, obj, v):
         if self.fset is None: raise AttributeError("property has no setter")
         self.fset(obj, v)
     def __delete__(self, obj):
@@ -2105,88 +2252,187 @@ _QUOTE = False
 const char* const M15[] = {R"VX(import struct as _s
 typecodes = "bBuwhHiIlLqQfd"
 class array:
-    """Numbers of one type: array("i", [1, 2])."""
-    def __init__(self, typecode, initializer=()):
-        if typecode not in typecodes or len(typecode) != 1: raise ValueError("bad typecode (must be b, B, u, w, h, H, i, I, l, L, q, Q, f or d)")
-        self.typecode, self._v = typecode, []
-        self.itemsize = 4 if typecode in "uw" else _s.calcsize(typecode)
-        if isinstance(initializer, (bytes, bytearray)): self.frombytes(initializer)
-        else: self.extend(initializer)
-    def _check(self, x):
+    """Numbers of one type, stored as they are in memory: array("i", [1, 2])."""
+    __slots__ = ("typecode", "itemsize", "_b", "_f", "_n", "__dict__", "__weakref__")
+    def __new__(cls, typecode, initializer=(), /):
+        if not isinstance(typecode, str) or len(typecode) != 1: raise TypeError("array() argument 1 must be a unicode character, not " + type(typecode).__name__)
+        if typecode not in typecodes: raise ValueError("bad typecode (must be b, B, u, w, h, H, i, I, l, L, q, Q, f or d)")
+        a = object.__new__(cls)
+        a.typecode, a._b = typecode, bytearray()
+        a._f = "I" if typecode in "uw" else typecode
+        a.itemsize = a._n = _s.calcsize(a._f)
+        if isinstance(initializer, str) and typecode not in "uw": raise TypeError(f"cannot use a str to initialize an array with typecode '{typecode}'")
+        if isinstance(initializer, array) and initializer.typecode in "uw" and typecode not in "uw": raise TypeError(f"cannot use a unicode array to initialize an array with typecode '{typecode}'")
+        if isinstance(initializer, array) and initializer.typecode == typecode: a._b += initializer._b
+        elif isinstance(initializer, (bytes, bytearray)): a.frombytes(initializer)
+        else: a.extend(list(initializer) if isinstance(initializer, array) else initializer)
+        return a
+    def __init__(self, *a): pass
+    def _pack(self, x):
         t = self.typecode
         if t in "uw":
-            if not isinstance(x, str) or len(x) != 1: raise TypeError("array item must be a unicode character")
-            return x
+            if not isinstance(x, str): raise TypeError(f"array item must be a unicode character, not {type(x).__name__}")
+            if len(x) != 1: raise TypeError(f"array item must be a string of length 1, not a string of length {len(x)}")
+            return _s.pack("I", ord(x))
         if t in "fd":
-            if not isinstance(x, (int, float)): raise TypeError("must be real number, not " + type(x).__name__)
-            return _s.unpack("f", _s.pack("f", x))[0] if t == "f" else float(x)
-        if not isinstance(x, int): raise TypeError(f"'{type(x).__name__}' object cannot be interpreted as an integer")
-        bits = self.itemsize * 8
-        lo, hi = (0, 2 ** bits - 1) if t.isupper() else (-2 ** (bits - 1), 2 ** (bits - 1) - 1)
-        if not lo <= x <= hi: raise OverflowError(("unsigned " if t.isupper() else "signed ") + {"b": "char", "B": "byte", "h": "short", "H": "short"}.get(t, "integer") + (" is less than minimum" if x < lo else " is greater than maximum"))
-        return int(x)
-    def append(self, x): self._v.append(self._check(x))
+            if not isinstance(x, (int, float)) and not hasattr(x, "__float__") and not hasattr(x, "__index__"): raise TypeError("must be real number, not " + type(x).__name__)
+            if t == "f":
+                x = float(x)
+                try: return _s.pack("f", x)
+                except OverflowError: return _s.pack("f", float("inf") if x > 0 else float("-inf"))
+            return _s.pack("d", float(x))
+        if not isinstance(x, int):
+            if isinstance(x, float) or not hasattr(x, "__index__"): raise TypeError(f"'{type(x).__name__}' object cannot be interpreted as an integer")
+            x = x.__index__()
+        try: return _s.pack(self._f, x)
+        except _s.error: raise OverflowError({"b": "signed char", "B": "unsigned byte integer", "h": "signed short integer", "H": "unsigned short"}.get(t, "Python int too large to convert to C " + ("unsigned " if t.isupper() else "") + "long") + ("" if t not in "bBhH" else " is less than minimum" if x < 0 else " is greater than maximum")) from None
+    def append(self, x): self._b += self._pack(x)
     def extend(self, it):
         if isinstance(it, array):
             if it.typecode != self.typecode: raise TypeError("can only extend with array of same kind")
-            self._v += it._v
-        else: self._v += [self._check(x) for x in it]
-    fromlist = extend
-    def insert(self, i, x): self._v.insert(i, self._check(x))
-    def pop(self, i=-1): return self._v.pop(i)
-    def remove(self, x): self._v.remove(x)
-    def index(self, x, *a): return self._v.index(x, *a)
-    def count(self, x): return self._v.count(x)
-    def reverse(self): self._v.reverse()
-    def clear(self): self._v.clear()
-    def tolist(self): return self._v[:]
-    def tounicode(self): return "".join(self._v)
-    def fromunicode(self, s): self.extend(s)
-    def tobytes(self): return "".join(self._v).encode("utf-32-le") if self.typecode in "uw" else _s.pack(f"={len(self._v)}{self._code()}", *self._v)
-    def _code(self): return {"l": "q", "L": "Q"}.get(self.typecode, self.typecode) if self.itemsize == 8 else self.typecode
+            self._b += it._b
+            return
+        if self.typecode not in "uw":
+            v = it if isinstance(it, (list, tuple)) else None
+            if v is not None:
+                try: self._b += _s.pack(f"{len(v)}{self._f}", *v)
+                except (_s.error, OverflowError, TypeError): v = None
+                else: return
+        for x in it: self._b += self._pack(x)
+    def fromlist(self, l):
+        if not isinstance(l, list): raise TypeError("arg must be list")
+        n = len(self._b)
+        try: self.extend(l)
+        except BaseException:
+            del self._b[n:]
+            raise
+    def _all(self):
+        v = _s.unpack(f"{len(self._b) // self._n}{self._f}", self._b)
+        return [chr(c) for c in v] if self.typecode in "uw" else list(v)
+    def _at(self, i, what):
+        if not isinstance(i, int):
+            if not hasattr(i, "__index__"): raise TypeError("array indices must be integers")
+            i = i.__index__()
+        n = len(self._b) // self._n
+        if i < 0: i += n
+        if not 0 <= i < n: raise IndexError(what)
+        return i * self._n
+    def insert(self, i, x):
+        n = len(self)
+        i = max(0, i + n) if i < 0 else min(i, n)
+        self._b[i * self._n:i * self._n] = self._pack(x)
+    def pop(self, i=-1):
+        if not self._b: raise IndexError("pop from empty array")
+        k = self._at(i, "pop index out of range")
+        x = self[k // self._n]
+        del self._b[k:k + self._n]
+        return x
+    def remove(self, x):
+        for i, y in enumerate(self):
+            if y == x:
+                del self[i]
+                return
+        raise ValueError("array.remove(x): x not in array")
+    def index(self, x, start=0, stop=9223372036854775807, /):
+        n = len(self)
+        for i in range(max(0, start + n) if start < 0 else start, min(n, stop + n if stop < 0 else stop)):
+            if self[i] == x: return i
+        raise ValueError("array.index(x): x not in array")
+    def count(self, x): return self._all().count(x)
+    def reverse(self): self[:] = self[::-1]
+    def clear(self): self._b.clear()
+    def tolist(self): return self._all()
+    def tounicode(self):
+        if self.typecode not in "uw": raise ValueError("tounicode() may only be called on unicode type arrays ('u' or 'w')")
+        return "".join(self._all())
+    def fromunicode(self, s):
+        if self.typecode not in "uw": raise ValueError("fromunicode() may only be called on unicode type arrays ('u' or 'w')")
+        if not isinstance(s, str): raise TypeError("fromunicode() argument must be str, not " + type(s).__name__)
+        self.extend(s)
+    def tobytes(self): return bytes(self._b)
     def frombytes(self, b):
-        b = bytes(b)
-        if len(b) % self.itemsize: raise ValueError("bytes length not a multiple of item size")
-        self._v += list(b.decode("utf-32-le")) if self.typecode in "uw" else _s.unpack(f"={len(b) // self.itemsize}{self._code()}", b)
+        b = bytes(memoryview(b))
+        if len(b) % self._n: raise ValueError("bytes length not a multiple of item size")
+        self._b += b
     def tofile(self, f): f.write(self.tobytes())
     def fromfile(self, f, n):
-        b = f.read(n * self.itemsize)
+        b = f.read(n * self._n)
         self.frombytes(b)
-        if len(b) < n * self.itemsize: raise EOFError("read() didn't return enough bytes")
+        if len(b) < n * self._n: raise EOFError("read() didn't return enough bytes")
     def byteswap(self):
-        n, b = self.itemsize, self.tobytes()
-        self._v = []
-        self.frombytes(b"".join([b[i:i + n][::-1] for i in range(0, len(b), n)]))
-    def buffer_info(self): return (0, len(self._v))
-    def _new(self, v):
-        a = type(self)(self.typecode)
-        a._v = v
+        n, b = self._n, self._b
+        if n > 1:
+            old = bytes(b)
+            for k in range(n): b[k::n] = old[n - 1 - k::n]
+    def buffer_info(self): return (id(self._b), len(self))
+    def __buffer__(self, flags): return memoryview._made(self, self._b, "w" if self.typecode in "uw" else self._f, self._n)
+    def _new(self, b):
+        a = array(self.typecode)
+        a._b = b
         return a
-    def __copy__(self): return self._new(self._v[:])
-    def __deepcopy__(self, memo): return self._new(self._v[:])
-    def __bytes__(self): return self.tobytes()
-    def __len__(self): return len(self._v)
-    def __iter__(self): return iter(self._v)
-    def __contains__(self, x): return x in self._v
-    def __getitem__(self, i): return self._new(self._v[i]) if isinstance(i, slice) else self._v[i]
+    def __copy__(self): return self._new(bytearray(self._b))
+    def __deepcopy__(self, memo): return self._new(bytearray(self._b))
+    def __reduce_ex__(self, protocol):
+        d = getattr(self, "__dict__", None) or None
+        return (type(self), (self.typecode, self._all()), d)
+    def __len__(self): return len(self._b) // self._n
+    def __iter__(self):
+        i = 0
+        while i < len(self):
+            yield self[i]
+            i += 1
+    def __contains__(self, x): return x in self._all()
+    def __getitem__(self, i):
+        n = self._n
+        if isinstance(i, slice):
+            r = range(*i.indices(len(self)))
+            if r.step == 1: return self._new(self._b[r.start * n:max(r.start, r.stop) * n])
+            return self._new(bytearray(b"".join([self._b[k * n:k * n + n] for k in r])))
+        x = _s.unpack_from(self._f, self._b, self._at(i, "array index out of range"))[0]
+        return chr(x) if self.typecode in "uw" else x
     def __setitem__(self, i, x):
+        n = self._n
         if isinstance(i, slice):
             if not isinstance(x, array): raise TypeError(f"can only assign array (not \"{type(x).__name__}\") to array slice")
-            self._v[i] = x._v
-        else: self._v[i] = self._check(x)
-    def __delitem__(self, i): del self._v[i]
-    def __add__(self, o): return self._new(self._v + o._v) if isinstance(o, array) and o.typecode == self.typecode else NotImplemented
+            if x.typecode != self.typecode: raise TypeError("bad argument type for built-in operation")
+            r, new = range(*i.indices(len(self))), bytes(x._b)
+            if r.step == 1: self._b[r.start * n:max(r.start, r.stop) * n] = new
+            else:
+                if len(r) * n != len(new): raise ValueError(f"attempt to assign array of size {len(x)} to extended slice of size {len(r)}")
+                for j, k in enumerate(r): self._b[k * n:k * n + n] = new[j * n:j * n + n]
+        else: k = self._at(i, "array assignment index out of range"); self._b[k:k + n] = self._pack(x)
+    def __delitem__(self, i):
+        n = self._n
+        if isinstance(i, slice):
+            for k in sorted(range(*i.indices(len(self))), reverse=True): del self._b[k * n:k * n + n]
+        else: k = self._at(i, "array assignment index out of range"); del self._b[k:k + n]
+    def __add__(self, o):
+        if not isinstance(o, array): raise TypeError(f"can only append array (not \"{type(o).__name__}\") to array")
+        if o.typecode != self.typecode: raise TypeError("bad argument type for built-in operation")
+        return self._new(self._b + o._b)
     def __iadd__(self, o):
+        if not isinstance(o, array): raise TypeError(f"can only extend with array (not \"{type(o).__name__}\")")
         self.extend(o)
         return self
-    def __mul__(self, n): return self._new(self._v * n)
+    def __mul__(self, n): return self._new(self._b * n) if isinstance(n, int) else NotImplemented
     __rmul__ = __mul__
-    def __eq__(self, o): return self._v == o._v if isinstance(o, array) else NotImplemented
-    def __lt__(self, o): return self._v < o._v
-    def __le__(self, o): return self._v <= o._v
+    def __imul__(self, n):
+        self._b *= n
+        return self
+    def _cmp(self, o, f): return f(self._all(), o._all()) if isinstance(o, array) else NotImplemented
+    def __eq__(self, o): return self._cmp(o, lambda a, b: a == b)
+    def __ne__(self, o): return self._cmp(o, lambda a, b: a != b)
+    def __lt__(self, o): return self._cmp(o, lambda a, b: a < b)
+    def __le__(self, o): return self._cmp(o, lambda a, b: a <= b)
+    def __gt__(self, o): return self._cmp(o, lambda a, b: a > b)
+    def __ge__(self, o): return self._cmp(o, lambda a, b: a >= b)
     __hash__ = None
-    def __repr__(self): return f"array({self.typecode!r})" if not self._v else f"array({self.typecode!r}, {self.tounicode() if self.typecode in 'uw' else self._v!r})"
+    def __repr__(self): return f"{type(self).__name__}({self.typecode!r})" if not self._b else f"{type(self).__name__}({self.typecode!r}, {self.tounicode() if self.typecode in 'uw' else self._all()!r})"
 ArrayType = array
+def _array_reconstructor(kind, typecode, code, data):
+    a = kind(typecode)
+    a.frombytes(data)
+    return a
 )VX", nullptr};
 const char* const M16[] = {R"VX(# Programs as trees: a parser of its own (the one of VX makes bytecode straight away), unparse() and tools.
 import re, sys
@@ -5098,7 +5344,10 @@ def _escape(c): return f"\\x{c:02x}" if c < 256 else f"\\u{c:04x}" if c < 65536 
 def backslashreplace_errors(e):
     part = _unicode_error(e).object[e.start:e.end]
     return ("".join([_escape(c if isinstance(c, int) else ord(c)) for c in part]), e.end)
-def namereplace_errors(e): raise NotImplementedError("namereplace: the names of characters are not part of VX")
+def namereplace_errors(e):
+    if not isinstance(e, UnicodeEncodeError): raise TypeError(f"don't know how to handle {type(e).__name__} in error callback")
+    names = [(c, __uni(11, c)) for c in e.object[e.start:e.end]]
+    return ("".join([f"\\N{{{n}}}" if n else _escape(ord(c)) for c, n in names]), e.end)
 def _surrogateescape(e):
     part = _unicode_error(e).object[e.start:e.end]
     if isinstance(e, UnicodeEncodeError):
@@ -5258,12 +5507,12 @@ class IncrementalDecoder:
     def reset(self): pass
     def getstate(self): return (b"", 0)
     def setstate(self, state): pass
-class BufferedIncrementalDecoder(IncrementalDecoder):
+)VX", R"VX(class BufferedIncrementalDecoder(IncrementalDecoder):
     order = None
     def __init__(self, errors="strict"):
         IncrementalDecoder.__init__(self, errors)
         self.buffer = b""
-)VX", R"VX(    def _buffer_decode(self, input, errors, final): raise NotImplementedError
+    def _buffer_decode(self, input, errors, final): raise NotImplementedError
     def decode(self, input, final=False):
         data = self.buffer + bytes(input)
         result, used = self._buffer_decode(data, self.errors, final)
@@ -5506,14 +5755,14 @@ def _unpunycode(s, errors="strict"):
         bias = _adapt(pos - old, len(out) + 1, old == 0)
         n += pos // (len(out) + 1)
         pos %= len(out) + 1
-        if n > 0x10FFFF: raise UnicodeError(f"Invalid character U+{n:x}")
+)VX", R"VX(        if n > 0x10FFFF: raise UnicodeError(f"Invalid character U+{n:x}")
         out.insert(pos, chr(n))
         pos += 1
     return "".join(out)
 def _to_ascii(label):
     if label.isascii(): r = label
     else:
-)VX", R"VX(        import unicodedata
+        import unicodedata
         label = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", label).casefold())
         r = label if label.isascii() else "xn--" + _punycode(label)
     if not 0 < len(r) < 64: raise UnicodeError("label empty or too long" if r == "" or len(r) >= 64 else "label invalid")
@@ -10230,8 +10479,8 @@ def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPP
             try: setattr(wrapper, name, getattr(wrapped, name))
             except AttributeError: pass
     for name in updated:
-        for k, v in getattr(wrapped, name, {}).items():
-            if k != "__wrapped__": setattr(wrapper, k, v)
+        to = getattr(wrapper, name)
+        to.update(getattr(wrapped, name, {}))
     wrapper.__wrapped__ = wrapped
     return wrapper
 
@@ -12803,6 +13052,40 @@ def getargs(co):
     if co.co_flags & 8: kw = names[at]
     return Arguments(names[:n + k], var, kw)
 def getargvalues(frame): a = getargs(frame.f_code); return ArgInfo(*a, frame.f_locals)
+class EndOfBlock(Exception): pass
+class BlockFinder:
+    """Gets the tokens of a definition one by one and stops at its end."""
+    def __init__(self): self.indent, self.islambda, self.started, self.passline, self.indecorator, self.last, self.body_col0 = 0, False, False, False, False, 1, None
+    def tokeneater(self, type, token, srowcol, erowcol, line):
+        import tokenize as t
+        if not self.started and not self.indecorator:
+            if token == "@": self.indecorator = True
+            elif token in ("def", "class", "lambda"): self.islambda, self.started = token == "lambda", True
+            self.passline = True
+        elif type == t.NEWLINE:
+            self.passline, self.last = False, srowcol[0]
+            if self.islambda: raise EndOfBlock
+            if self.indecorator: self.indecorator = False
+        elif self.passline: pass
+        elif type == t.INDENT:
+            if self.body_col0 is None and self.started: self.body_col0 = erowcol[1]
+            self.indent += 1
+            self.passline = True
+        elif type == t.DEDENT:
+            self.indent -= 1
+            if self.indent <= 0: raise EndOfBlock
+        elif type == t.COMMENT:
+            if self.body_col0 is not None and srowcol[1] >= self.body_col0: self.last = srowcol[0]
+        elif self.indent == 0 and type not in (t.COMMENT, t.NL): raise EndOfBlock
+def getblock(lines):
+    import tokenize
+    b = BlockFinder()
+    try:
+        for t in tokenize.generate_tokens(iter(lines).__next__): b.tokeneater(*t)
+    except (EndOfBlock, IndentationError): pass
+    except SyntaxError as e:
+        if "unmatched" not in str(e): raise
+    return lines[:b.last]
 )VX", nullptr};
 const char* const M103[] = {R"VX(SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
 class UnsupportedOperation(OSError): pass
@@ -20036,7 +20319,8 @@ MethodType = type(_C().m)
 BuiltinFunctionType = type(len)
 NoneType = type(None)
 BuiltinMethodType = BuiltinFunctionType
-WrapperDescriptorType = MethodWrapperType = MethodDescriptorType = ClassMethodDescriptorType = GetSetDescriptorType = MemberDescriptorType = BuiltinFunctionType
+WrapperDescriptorType = MethodWrapperType = MethodDescriptorType = ClassMethodDescriptorType = GetSetDescriptorType = BuiltinFunctionType
+from _types import _member as MemberDescriptorType
 async def _co(): pass
 async def _ag(): yield
 _c = _co()
@@ -20060,6 +20344,7 @@ class CellType:
     def __init__(self, *v):
         if v: self.cell_contents = v[0]
     def __repr__(self): return "<cell>" if hasattr(self, "cell_contents") else "<cell: empty>"
+CellType.__name__ = CellType.__qualname__ = "cell"
 class mappingproxy:
     """Read-only view of a dict."""
     __slots__ = ("_m",)
@@ -20113,6 +20398,12 @@ class _Alias(GenericAlias):
         GenericAlias.__init__(self, form.__origin__ or form, args)
         object.__setattr__(self, "_form", form)
     def __getitem__(self, item): return _Alias(self._form, _substitute(self.__args__, self.__parameters__, item))
+    def __mro_entries__(self, bases):
+        if self.__origin__ is self._form: raise TypeError(f"Cannot subclass {self!r}")
+        out = [] if self.__origin__ in bases else [self.__origin__]
+        later = bases[[b is self for b in bases].index(True) + 1:]
+        if not any([isinstance(b, (_Alias, _ClassAlias, _Parameters)) or isinstance(b, type) and issubclass(b, Generic) for b in later]): out.append(Generic)
+        return tuple(out)
     def __call__(self, *a, **kw):
         if self._form.__origin__ is None: raise TypeError(f"Cannot instantiate {self!r}")
         return self.__origin__(*a, **kw)
@@ -20215,34 +20506,135 @@ for _n in "Iterable Iterator Reversible Generator Sequence MutableSequence Mappi
 Text = str
 TYPE_CHECKING = False
 
-class TypeVar:
-    def __init__(self, name, *constraints, bound=None, covariant=False, contravariant=False, infer_variance=False, default=None):
-        self.__name__, self.__constraints__, self.__bound__, self.__covariant__, self.__contravariant__, self.__default__ = name, constraints, bound, covariant, contravariant, default
-    def has_default(self): return self.__default__ is not None
+class _NoDefault:
+    __slots__ = ()
+    def __repr__(self): return "typing.NoDefault"
+    def __reduce__(self): return "NoDefault"
+NoDefault = _NoDefault()
+class _TypeParam:
+    """What TypeVar, ParamSpec and TypeVarTuple share. Bounds and defaults of the syntax [T: x = y] are evaluated on first use."""
+    _inferred, _bound, _default, __module__ = False, None, NoDefault, "typing"
+    def _of(self, name):
+        v = getattr(self, name)
+        if type(v) is tuple and len(v) == 2 and v[0] is _NoDefault:
+            v = v[1]()
+            setattr(self, name, v)
+        return v
+    @property
+    def __default__(self): return self._of("_default")
+    def has_default(self): return self._default is not NoDefault
+    def __typing_subst__(self, arg): return arg
     def __or__(self, o): return _union(self, o)
     def __ror__(self, o): return _union(o, self)
-    def __mro_entries__(self, bases): raise TypeError("Cannot subclass an instance of TypeVar")
-    def __repr__(self): return ("+" if self.__covariant__ else "-" if self.__contravariant__ else "~") + self.__name__
+    def __mro_entries__(self, bases): raise TypeError(f"Cannot subclass an instance of {type(self).__name__}")
+    def __repr__(self): return self.__name__ if self._inferred else ("+" if self.__covariant__ else "-" if self.__contravariant__ else "~") + self.__name__
+    def __reduce__(self): return self.__name__
+    def _where(self):
+        import sys
+        try: self.__module__ = sys._getframemodulename(2)
+        except Exception: pass
+class TypeVar(_TypeParam):
+    def __init__(self, name, *constraints, bound=None, covariant=False, contravariant=False, infer_variance=False, default=NoDefault):
+        if covariant and contravariant: raise ValueError("Bivariant types are not supported.")
+        if infer_variance and (covariant or contravariant): raise ValueError("Variance cannot be specified with infer_variance.")
+        if len(constraints) == 1: raise TypeError("A single constraint is not allowed")
+        if constraints and bound is not None: raise TypeError("Constraints cannot be combined with bound=...")
+        self.__name__, self._constraints, self._bound, self.__covariant__, self.__contravariant__, self._default, self.__infer_variance__ = name, constraints, bound, bool(covariant), bool(contravariant), default, bool(infer_variance)
+        self._inferred = self.__infer_variance__
+    @property
+    def __constraints__(self):
+        b = self._of("_bound") if not self._constraints and self._inferred else None
+        return b if isinstance(b, tuple) else self._constraints
+    @property
+    def __bound__(self):
+        b = self._of("_bound")
+        return None if isinstance(b, tuple) else b
 AnyStr = TypeVar("AnyStr", bytes, str)
-class ParamSpec(TypeVar):
-    def __init__(self, name, **kw):
-        TypeVar.__init__(self, name, **kw)
-        self.args, self.kwargs = ParamSpecArgs(self), ParamSpecKwargs(self)
 class ParamSpecArgs:
     def __init__(self, origin): self.__origin__ = origin
-class ParamSpecKwargs(ParamSpecArgs): pass
-class TypeVarTuple(TypeVar):
+    def __eq__(self, o): return type(o) is type(self) and self.__origin__ == o.__origin__
+    def __hash__(self): return hash((type(self), self.__origin__))
+    def __repr__(self): return self.__origin__.__name__ + ".args"
+class ParamSpecKwargs(ParamSpecArgs):
+    def __repr__(self): return self.__origin__.__name__ + ".kwargs"
+class ParamSpec(_TypeParam):
+)VX", R"VX(    def __init__(self, name, *, bound=None, covariant=False, contravariant=False, infer_variance=False, default=NoDefault):
+        self.__name__, self.__bound__, self.__covariant__, self.__contravariant__, self._default, self.__infer_variance__ = name, bound, bool(covariant), bool(contravariant), default, bool(infer_variance)
+        self._inferred = self.__infer_variance__
+    @property
+    def args(self): return ParamSpecArgs(self)
+    @property
+    def kwargs(self): return ParamSpecKwargs(self)
+class TypeVarTuple(_TypeParam):
+    _inferred = True
+    def __init__(self, name, *, default=NoDefault): self.__name__, self._default = name, default
     def __iter__(self): yield Unpack[self]
+def _unpacked(p): return Unpack[p]
+def _type_param(name, star, bound, default):
+    p = TypeVarTuple(name) if star == 1 else ParamSpec(name, infer_variance=True) if star == 2 else TypeVar(name, infer_variance=True)
+    if bound is not None: p._bound = (_NoDefault, bound)
+    if default is not None: p._default = (_NoDefault, default)
+    return p
 class TypeAliasType:
-    def __init__(self, name, value, *, type_params=()): self.__name__, self.__value__, self.__type_params__ = name, value, type_params
+    __module__ = "typing"
+    def __init__(self, name, value, *, type_params=()): self.__name__, self._value, self._made, self.__type_params__ = name, value, True, type_params
+    @classmethod
+    def _make(cls, name, value, params):
+        t = cls(name, value, type_params=params)
+        t._made = False
+        return t
+    @property
+    def __value__(self):
+        if not self._made: self._value, self._made = self._value(), True
+        return self._value
+    @property
+    def __parameters__(self): return self.__type_params__
+    def __getitem__(self, item):
+        if not self.__type_params__: raise TypeError("Only generic type aliases are subscriptable")
+        return GenericAlias(self, item)
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __mro_entries__(self, bases): raise TypeError("type 'typing.TypeAliasType' is not an acceptable base type")
     def __repr__(self): return self.__name__
+    def __reduce__(self): return self.__name__
 
 class Generic:
     __slots__ = ()
+    __parameters__ = ()
     def __class_getitem__(cls, item):
         items = item if isinstance(item, tuple) else (item,)
-        if cls in (Generic, Protocol): return _Parameters(cls, items)
-        return _ClassAlias(cls, tuple([_hint(x) for x in items]))
+        if cls in (Generic, Protocol):
+            if not items: raise TypeError(f"Parameter list to {cls.__qualname__}[...] cannot be empty")
+            if not all([isinstance(p, (TypeVar, ParamSpec, TypeVarTuple)) or isinstance(p, _Alias) and p._form is Unpack for p in items]): raise TypeError(f"Parameters to {cls.__name__}[...] must all be type variables or parameter specification variables.")
+            if len({*items}) != len(items): raise TypeError(f"Parameters to {cls.__name__}[...] must all be unique")
+            return _Parameters(cls, items)
+        params = getattr(cls, "__parameters__", ())
+        if not params: raise TypeError(f"{cls} is not a generic class")
+        items = [_hint(x) for x in items]
+        if not any([type(p).__name__ in ("ParamSpec", "TypeVarTuple") for p in params]):
+            if len(items) < len(params):
+                rest = [p for p in params[len(items):]]
+                least = len(params) - len([p for p in params if p.has_default()])
+                if len(items) < least: raise TypeError(f"Too few arguments for {cls}; actual {len(items)}, expected {'at least ' if len(params) != 1 or least != len(params) else ''}{least}")
+                items += [p.__default__ for p in rest]
+            elif len(items) > len(params): raise TypeError(f"Too many arguments for {cls}; actual {len(items)}, expected {len(params)}")
+        return _ClassAlias(cls, tuple(items))
+    def __init_subclass__(cls, *args, **kwargs):
+        super().__init_subclass__(*args, **kwargs)
+        d = cls.__dict__
+        if "__orig_bases__" in d:
+            bases = d["__orig_bases__"]
+            if Generic in bases: raise TypeError("Cannot inherit from plain Generic")
+            found, own = _parameters(bases), None
+            for b in bases:
+                if isinstance(b, _Parameters):
+                    if own is not None: raise TypeError("Cannot inherit from Generic[...] multiple times.")
+                    own = b.__args__
+            own = _parameters(own) if own is not None else None
+            if own is not None and not {*found} <= {*own}: raise TypeError(f"Some type variables ({', '.join([str(t) for t in found if t not in own])}) are not listed in Generic[{', '.join([str(g) for g in own])}]")
+            cls.__parameters__ = found if own is None else own
+        elif Generic in cls.__bases__ and cls.__name__ != "Protocol": raise TypeError("Cannot inherit from plain Generic")
+        else: cls.__parameters__ = ()
 class _ClassAlias(GenericAlias):         # Box[int]
     __slots__ = ()
     def __call__(self, *a, **kw):
@@ -20250,7 +20642,15 @@ class _ClassAlias(GenericAlias):         # Box[int]
         try: r.__orig_class__ = self
         except (AttributeError, TypeError): pass
         return r
-class _Parameters(GenericAlias): __slots__ = ()        # Generic[T] in a list of bases
+    def __getitem__(self, item):
+        if not self.__parameters__: raise TypeError(f"{self} is not a generic class")
+        return GenericAlias.__getitem__(self, item)
+class _Parameters(GenericAlias):         # Generic[T] in a list of bases
+    __slots__ = ()
+    def __mro_entries__(self, bases):
+        later = bases[[b is self for b in bases].index(True) + 1:]
+        if self.__origin__ is Generic and (any([b is Protocol or isinstance(b, _Parameters) and b.__origin__ is Protocol for b in bases]) or any([isinstance(b, (_ClassAlias, _Parameters)) or isinstance(b, type) and issubclass(b, Generic) for b in later])): return ()
+        return (self.__origin__,)
 def _members(cls):
     out = set()
     for b in cls.__mro__:
@@ -20273,7 +20673,7 @@ class _ProtocolMeta(_ABCMeta):
         return all(hasattr(c, n) for n in _members(cls))
 class Protocol(Generic, metaclass=_ProtocolMeta):
     _is_protocol = True
-)VX", R"VX(    __slots__ = ()
+    __slots__ = ()
     def __init_subclass__(cls, **kw):
         super().__init_subclass__(**kw)
         cls._is_protocol = Protocol in cls.__bases__
@@ -20285,9 +20685,9 @@ def is_protocol(tp): return isinstance(tp, type) and bool(tp.__dict__.get("_is_p
 def get_protocol_members(tp): return frozenset(_members(tp))
 def _proto(name, method): return _ProtocolMeta(name, (Protocol,), {method: lambda self: None, "_is_runtime_protocol": True, "_is_protocol": True})
 SupportsInt, SupportsFloat, SupportsComplex, SupportsBytes, SupportsIndex, SupportsAbs, SupportsRound = [_proto("Supports" + n.capitalize(), f"__{n}__") for n in ("int", "float", "complex", "bytes", "index", "abs", "round")]
-class IO(Generic): pass
-class TextIO(IO): pass
-class BinaryIO(IO): pass
+class IO(Generic[AnyStr]): pass
+class TextIO(IO[str]): pass
+class BinaryIO(IO[bytes]): pass
 
 class NewType:
     def __init__(self, name, tp): self.__name__, self.__qualname__, self.__supertype__, self.__module__ = name, name, tp, "__main__"
@@ -20295,9 +20695,6 @@ class NewType:
     def __or__(self, o): return _union(self, o)
     def __ror__(self, o): return _union(o, self)
     def __repr__(self): return self.__module__ + "." + self.__name__
-class _NoDefault:
-    def __repr__(self): return "typing.NoDefault"
-NoDefault = _NoDefault()
 
 def get_origin(tp):
     if isinstance(tp, _Annotated): return Annotated
@@ -20358,7 +20755,7 @@ def dataclass_transform(**kw): return lambda f: f
 def assert_never(value): raise AssertionError(f"Expected code to be unreachable, but got: {value!r}")
 def assert_type(value, tp): return value
 def reveal_type(value):
-    print(f"Runtime type is {type(value).__name__!r}", file=_sys.stderr)
+)VX", R"VX(    print(f"Runtime type is {type(value).__name__!r}", file=_sys.stderr)
     return value
 
 class _NamedTupleMeta(type):
@@ -20454,7 +20851,7 @@ _prohibited = frozenset({"__new__", "__init__", "__slots__", "__getnewargs__", "
 _special, _ASSERT_NEVER_REPR_MAX_LENGTH = frozenset({"__module__", "__name__", "__annotations__"}), 100
 EXCLUDED_ATTRIBUTES = frozenset({"_abc_impl", "_is_protocol", "_is_runtime_protocol", "__abstractmethods__", "__annotations__", "__dict__", "__doc__", "__init__", "__module__", "__new__", "__slots__", "__subclasshook__", "__weakref__", "__class_getitem__", "__match_args__", "__static_attributes__", "__firstlineno__", "__orig_bases__", "__parameters__", "__protocol_attrs__", "__non_callable_proto_members__", "__type_params__"})
 )VX", nullptr};
-const char* const M167[] = {R"VX(# Properties of characters. Names (name, lookup) are left out: they would add more than a megabyte.
+const char* const M167[] = {R"VX(# Properties and names of characters.
 unidata_version = __uni(10, "a")
 _none = object()
 def _or(v, default, what):
@@ -20476,9 +20873,14 @@ def normalize(form, s):
     return s if s.isascii() else __uni(9, s, _FORMS[form])
 def is_normalized(form, s): return normalize(form, s) == s
 def name(c, default=_none):
-    if default is _none: raise ValueError("no such name (VX has no table of character names)")
+    n = __uni(11, c)
+    if n is not None: return n
+    if default is _none: raise ValueError("no such name")
     return default
-def lookup(name): raise KeyError(f"undefined character name '{name}' (VX has no table of character names)")
+def lookup(name):
+    s = __uni(12, name)
+    if s is None: raise KeyError(f"undefined character name '{name}'")
+    return s
 )VX", nullptr};
 const char* const M168[] = {R"VX(import asyncio, inspect
 from unittest.case import TestCase
@@ -22114,21 +22516,86 @@ def urldefrag(url):
     p = urlparse(url)
     return DefragResult(urlunparse(p._replace(fragment="")), p.fragment) if "#" in url else DefragResult(url, "")
 def unwrap(url): return url.strip().removeprefix("<").removesuffix(">").removeprefix("URL:")
+
+uses_query, uses_fragment, uses_relative = [""] + sorted({"http", "wais", "imap", "https", "shttp", "mms", "gopher", "rtsp", "rtsps", "rtspu", "sip", "sips"}), ["", "ftp", "hdl", "http", "gopher", "news", "nntp", "wais", "https", "shttp", "snews", "file", "prospero"], uses_relative
+def _splitport(host):
+    h, c, p = host.rpartition(":")
+    return (h, p or None) if c and (p.isdigit() or not p) and not (h.startswith("[") and not h.endswith("]")) else (host, None)
+def _splitnport(host, defport=-1):
+    h, c, p = host.rpartition(":")
+    return (h, int(p) if p.isdigit() else None if p else defport) if c else (host, defport)
+def _splituser(host):
+    u, at, h = host.rpartition("@")
+    return (u if at else None), h
+def _splitpasswd(user):
+    u, c, p = user.partition(":")
+    return u, (p if c else None)
+def _splitquery(url):
+    p, q, v = url.rpartition("?")
+    return (p, v) if q else (url, None)
+def _splittag(url):
+    p, q, v = url.rpartition("#")
+    return (p, v) if q else (url, None)
+def _splitattr(url): return url.split(";")[0], url.split(";")[1:]
+def _splitvalue(attr):
+    a, e, v = attr.partition("=")
+    return a, (v if e else None)
+def _splittype(url):
+    t, c, r = url.partition(":")
+    return (t.lower(), r) if c and t and "/" not in t else (None, url)
+def _splithost(url):
+    if not url.startswith("//"): return None, url
+    n = min([i for i in (url.find(c, 2) for c in "/#?") if i >= 0], default=len(url))
+    host, path = url[2:n], url[n:]
+    return host, ("/" + path if path and path[0] != "/" else path)
+def _old(name, f):
+    def g(*a, **kw):
+        import warnings
+        warnings.warn(f"urllib.parse.{name}() is deprecated as of 3.8, use urllib.parse.urlparse() instead", DeprecationWarning, 2)
+        return f(*a, **kw)
+    g.__name__ = name
+    return g
+for _n in ("splitport", "splitnport", "splituser", "splitpasswd", "splitquery", "splittag", "splitattr", "splitvalue", "splittype", "splithost"): globals()[_n] = _old(_n, globals()["_" + _n])
 )VX", nullptr};
 const char* const M179[] = {R"VX(# profile: standard
-import http.client, base64 as _b64, io as _io, os as _os
-from urllib.parse import urlsplit, urljoin, unquote, quote, urlparse
-from urllib.error import URLError, HTTPError
+import http.client, base64 as _b64, hashlib as _hashlib, io as _io, os as _os, re as _re
+from urllib.parse import urlsplit, urljoin, unquote, unquote_to_bytes, quote, urlparse, _splitport
+from urllib.error import URLError, HTTPError, ContentTooShortError
+from urllib.response import addinfourl
+_splithost_of = lambda url: urlsplit(url).netloc.rpartition("@")[2]
 class Request:
     def __init__(self, url, data=None, headers={}, origin_req_host=None, unverifiable=False, method=None):
-        self.full_url, self.data, self.headers, self.unredirected_hdrs, self.timeout = url, data, {}, {}, None
+        self.full_url = url
+        self.headers, self.unredirected_hdrs, self._data, self._tunnel_host, self.timeout = {}, {}, None, None, None
+        self.data = data
         for k, v in headers.items(): self.add_header(k, v)
+        self.origin_req_host, self.unverifiable = self.host.rpartition(":")[0].lower() or self.host.lower() if origin_req_host is None else origin_req_host, unverifiable
         if method: self.method = method
+    @property
+    def full_url(self): return f"{self._full_url}#{self.fragment}" if self.fragment else self._full_url
+    @full_url.setter
+    def full_url(self, url):
+        url = url.strip().removeprefix("<").removesuffix(">").removeprefix("URL:")
         s = urlsplit(url)
         if not s.scheme: raise ValueError(f"unknown url type: {url!r}")
-        self.type, self.host, self.selector, self.fragment = s.scheme, s.netloc.rpartition("@")[2], (s.path or "/") + ("?" + s.query if s.query else ""), s.fragment or None
+        self._full_url, self.fragment = url.partition("#")[0], s.fragment or None
+        self.type, self.host, self.selector = s.scheme, unquote(s.netloc.rpartition("@")[2]), (s.path or "/") + ("?" + s.query if s.query else "")
+    @property
+    def data(self): return self._data
+    @data.setter
+    def data(self, data):
+        if data is self._data: return
+        self._data = data
+        if self.has_header("Content-length"): self.remove_header("Content-length")          # it belongs to the old data
+    @data.deleter
+    def data(self): self.data = None
     def get_method(self): return getattr(self, "method", None) or ("GET" if self.data is None else "POST")
     def get_full_url(self): return self.full_url
+    def set_proxy(self, host, type):
+        if self.type == "https" and not self._tunnel_host: self._tunnel_host = self.host
+        else: self.type, self.selector = type, self.full_url
+        self.host = host
+    def has_proxy(self): return self.selector == self.full_url
     def add_header(self, k, v): self.headers[k.capitalize()] = v
     def add_unredirected_header(self, k, v): self.unredirected_hdrs[k.capitalize()] = v
     def has_header(self, k): return k in self.headers or k in self.unredirected_hdrs
@@ -22138,118 +22605,327 @@ class Request:
         self.unredirected_hdrs.pop(k, None)
     def header_items(self): return list({**self.unredirected_hdrs, **self.headers}.items())
 class BaseHandler:
+    """A part of an opener. Its methods <protocol>_open, <protocol>_request, <protocol>_response, <protocol>_error_<code>, default_open and unknown_open are found by name."""
     handler_order = 500
-    def add_parent(self, p): self.parent = p
-class HTTPHandler(BaseHandler): pass
-class HTTPSHandler(BaseHandler):
-    def __init__(self, debuglevel=None, context=None, check_hostname=None): self._context = context
+    def add_parent(self, parent): self.parent = parent
+    def close(self): pass
+    def __lt__(self, other): return self.handler_order < other.handler_order if hasattr(other, "handler_order") else True
+class HTTPErrorProcessor(BaseHandler):
+    handler_order = 1000
+    def http_response(self, request, response):
+        if not 200 <= response.status < 300: response = self.parent.error("http", request, response, response.status, response.reason, response.headers)
+        return response
+    https_response = http_response
+class HTTPDefaultErrorHandler(BaseHandler):
+    def http_error_default(self, req, fp, code, msg, hdrs): raise HTTPError(req.full_url, code, msg, hdrs, fp)
 class HTTPRedirectHandler(BaseHandler):
-    max_redirections = 10
+    max_repeats, max_redirections = 4, 10
+    inf_msg = "The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\n"
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         m = req.get_method()
         if not (code in (301, 302, 303, 307, 308) and m in ("GET", "HEAD") or code in (301, 302, 303) and m == "POST"): raise HTTPError(req.full_url, code, msg, headers, fp)
-        same = urlsplit(newurl).netloc == urlsplit(req.full_url).netloc
-        return Request(newurl.replace(" ", "%20"), headers={k: v for k, v in req.headers.items() if k.lower() not in ("content-length", "content-type") and (same or k.lower() not in ("authorization", "cookie"))}, method="HEAD" if m == "HEAD" else "GET")
-class HTTPCookieProcessor(BaseHandler):
-    def __init__(self, cookiejar=None): self.cookiejar = cookiejar
+        same = urlsplit(newurl).netloc == urlsplit(req.full_url).netloc         # passwords and cookies stay with the host they were given for
+        drop = ("content-length", "content-type") if same else ("content-length", "content-type", "authorization", "cookie")
+        return Request(newurl.replace(" ", "%20"), headers={k: v for k, v in req.headers.items() if k.lower() not in drop}, method="HEAD" if m == "HEAD" else "GET", origin_req_host=req.origin_req_host, unverifiable=True)
+    def http_error_302(self, req, fp, code, msg, headers):
+        to = headers.get("location") or headers.get("uri")
+        if not to: return
+        s = urlsplit(to)
+        if s.scheme not in ("http", "https", "ftp", ""): raise HTTPError(to, code, f"{msg} - Redirection to url '{to}' is not allowed", headers, fp)
+        if not s.path and s.netloc: to = s._replace(path="/").geturl()
+        to = urljoin(req.full_url, quote(to, encoding="iso-8859-1", safe="%/:=&?~#+!$,;'@()*[]"))
+        new = self.redirect_request(req, fp, code, msg, headers, to)
+        if new is None: return
+        seen = new.redirect_dict = getattr(req, "redirect_dict", {})
+        if seen.get(to, 0) >= self.max_repeats or len(seen) >= self.max_redirections: raise HTTPError(req.full_url, code, self.inf_msg + msg, headers, fp)
+        seen[to] = seen.get(to, 0) + 1
+        fp.read()
+        fp.close()
+        return self.parent.open(new, timeout=req.timeout)
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+def getproxies_environment(): return {k[:-6].lower(): v for k, v in _os.environ.items() if k.lower().endswith("_proxy") and v and k.lower() != "no_proxy"}
+def proxy_bypass_environment(host, proxies=None):
+    no = (proxies or {}).get("no") or _os.environ.get("no_proxy") or _os.environ.get("NO_PROXY") or ""
+    h = host.split(":")[0].lower()
+    return any([p == "*" or h == p.lstrip(".") or h.endswith("." + p.lstrip(".")) for p in no.lower().replace(" ", "").split(",") if p])
+getproxies, proxy_bypass = getproxies_environment, proxy_bypass_environment
 class ProxyHandler(BaseHandler):
-    def __init__(self, proxies=None): self.proxies = getproxies() if proxies is None else proxies
-class HTTPErrorProcessor(BaseHandler): pass
-class HTTPDefaultErrorHandler(BaseHandler): pass
-class HTTPPasswordMgrWithDefaultRealm:
-    def __init__(self): self._p = []
-    def add_password(self, realm, uri, user, passwd): self._p.append((uri, user, passwd))
-    def find_user_password(self, realm, uri): return next(((u, p) for x, u, p in self._p if uri.startswith(x)), (None, None))
-HTTPPasswordMgr = HTTPPasswordMgrWithDefaultRealm
-class HTTPBasicAuthHandler(BaseHandler):
-    def __init__(self, mgr=None): self.passwd = mgr or HTTPPasswordMgrWithDefaultRealm()
-    add_password = lambda self, *a, **kw: self.passwd.add_password(*a, **kw)
-def getproxies(): return {k[:-6].lower(): v for k, v in _os.environ.items() if k.lower().endswith("_proxy") and v and k.lower() != "no_proxy"}
-def proxy_bypass(host):
-    no = _os.environ.get("no_proxy") or _os.environ.get("NO_PROXY") or ""
-    h = host.split(":")[0]
-    return any([p == "*" or h == p.lstrip(".") or h.endswith("." + p.lstrip(".")) for p in no.replace(" ", "").split(",") if p])
-class OpenerDirector:
-    def __init__(self): self.handlers, self.addheaders = [], [("User-agent", "VX-urllib/3.13")]
-    def add_handler(self, h):
-        self.handlers.append(h)
-        h.add_parent(self)
-    def _of(self, kind): return next((h for h in self.handlers if isinstance(h, kind)), None)
-    def open(self, url, data=None, timeout=None):
-        req = url if isinstance(url, Request) else Request(url, data)
-        if data is not None: req.data = data
-        seen, red = 0, self._of(HTTPRedirectHandler) or HTTPRedirectHandler()
-        while True:
-            for h in self.handlers:                         # hooks of custom handlers
-                f = getattr(h, req.type + "_request", None)
-                if f: req = f(req)
-            r = self._one(req, timeout)
-            for h in self.handlers:
-                f = getattr(h, req.type + "_response", None)
-                if f: r = f(req, r)
-            if req.type not in ("http", "https") or 200 <= r.status < 300: return r
-            to = r.headers.get("location")
-            if r.status in (301, 302, 303, 307, 308) and to:
-                new = red.redirect_request(req, r, r.status, r.reason, r.headers, urljoin(req.full_url, to))
-                if new is not None:
-                    if new.type not in ("http", "https"): raise HTTPError(req.full_url, r.status, f"{r.reason} - Redirection to url '{new.full_url}' is not allowed", r.headers, r)
-                    seen += 1
-                    if seen > red.max_redirections: raise HTTPError(req.full_url, r.status, "The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\n" + r.reason, r.headers, r)
-                    r.close()
-                    req = new
-                    continue
-            raise HTTPError(req.full_url, r.status, r.reason, r.headers, r)
-    def _one(self, req, timeout):
-        if req.type == "data":
-            head, _, body = req.full_url[5:].partition(",")
-            b = _b64.b64decode(unquote(body)) if head.endswith(";base64") else unquote(body).encode("latin-1")
-            r = http.client._Local(b, [("Content-type", head.removesuffix(";base64") or "text/plain;charset=US-ASCII"), ("Content-length", str(len(b)))], req.full_url)
-            return r
-        if req.type == "file":
-            p = url2pathname(urlsplit(req.full_url).path)
-            try:
-                with open(p, "rb") as f: b = f.read()
-            except OSError as e: raise URLError(e) from None
-            return http.client._Local(b, [("Content-length", str(len(b)))], req.full_url)
-        if req.type not in ("http", "https"): raise URLError(f"unknown url type: {req.type}")
-        s, tls, ctx = urlsplit(req.full_url), req.type == "https", getattr(self._of(HTTPSHandler), "_context", None)
-        if not s.hostname: raise URLError("no host given")
-        heads = {"Accept-encoding": "identity", **{k.capitalize(): v for k, v in self.addheaders}, **dict(req.header_items()), "Connection": "close"}
-        auth = self._of(HTTPBasicAuthHandler)
-        if auth and "Authorization" not in heads:
-            u, p = auth.passwd.find_user_password(None, req.full_url)
-            if u is not None: heads["Authorization"] = "Basic " + _b64.b64encode(f"{u}:{p}".encode()).decode()
-        proxies = getattr(self._of(ProxyHandler), "proxies", None)
-        proxy = None if proxy_bypass(s.hostname) else (getproxies() if proxies is None else proxies).get(req.type)
-        target = req.selector
-        if proxy:
-            q = urlsplit(proxy if "://" in proxy else "http://" + proxy)
-            extra = {"Proxy-Authorization": "Basic " + _b64.b64encode(f"{unquote(q.username)}:{unquote(q.password or '')}".encode()).decode()} if q.username else {}
-            if tls:
-                c = http.client.HTTPSConnection(q.hostname, q.port or 8080, timeout=timeout, context=ctx)
-                c.set_tunnel(s.hostname, s.port or 443, extra)
-            else:
-                c = http.client.HTTPConnection(q.hostname, q.port or 80, timeout=timeout)
-                target = req.full_url
-                heads.update(extra)
-        else: c = (http.client.HTTPSConnection(s.hostname, s.port, timeout=timeout, context=ctx) if tls else http.client.HTTPConnection(s.hostname, s.port, timeout=timeout))
-        body = req.data
-        if body is not None:
-            if isinstance(body, str): raise TypeError("POST data should be bytes, an iterable of bytes, or a file object. It cannot be of type str.")
-            heads.setdefault("Content-type", "application/x-www-form-urlencoded")
-        heads.setdefault("Host", s.netloc.rpartition("@")[2])
-        try:
-            c.request(req.get_method(), target, body, heads)
-            r = c.getresponse()
-        except OSError as e:
-            c.close()
-            raise URLError(e) from None
-        r.url = req.full_url
-        r.msg = r.reason
-        r._owner = c
+    handler_order = 100
+    def __init__(self, proxies=None):
+        self.proxies = getproxies() if proxies is None else proxies
+        for kind, url in self.proxies.items(): setattr(self, kind.lower() + "_open", lambda r, proxy=url, type=kind.lower(): self.proxy_open(r, proxy, type))
+    def proxy_open(self, req, proxy, type):
+        if req.host and proxy_bypass(req.host): return None
+        q = urlsplit(proxy if "://" in proxy else "http://" + proxy)
+        if q.username is not None: req.add_unredirected_header("Proxy-authorization", "Basic " + _b64.b64encode(f"{unquote(q.username)}:{unquote(q.password or '')}".encode()).decode())
+        req.set_proxy(q.netloc.rpartition("@")[2], q.scheme or type)
+        return None if req.type == "https" or type == q.scheme else self.parent.open(req, timeout=req.timeout)
+class HTTPPasswordMgr:
+    def __init__(self): self.passwd = {}
+    def add_password(self, realm, uri, user, passwd):
+        for default_port in (True, False): self.passwd.setdefault(realm, {})[tuple([self.reduce_uri(u, default_port) for u in ([uri] if isinstance(uri, str) else uri)])] = (user, passwd)
+    def find_user_password(self, realm, authuri):
+        for default_port in (True, False):
+            at = self.reduce_uri(authuri, default_port)
+            for uris, info in self.passwd.get(realm, {}).items():
+                if any([self.is_suburi(u, at) for u in uris]): return info
+        return None, None
+    def reduce_uri(self, uri, default_port=True):
+        s = urlsplit(uri)
+        kind, host, path = (s.scheme, s.netloc, s.path or "/") if s.netloc else (None, uri, "/")
+        port = _splitport(host)[1]
+        if default_port and port is None and kind in ("http", "https"): host = f"{host}:{80 if kind == 'http' else 443}"
+        return host, path
+    def is_suburi(self, base, test): return base == test or base[0] == test[0] and (test[1] == base[1] or test[1].startswith(base[1] if base[1].endswith("/") else base[1] + "/"))
+class HTTPPasswordMgrWithDefaultRealm(HTTPPasswordMgr):
+    def find_user_password(self, realm, authuri):
+        r = HTTPPasswordMgr.find_user_password(self, realm, authuri)
+        return r if r[0] is not None else HTTPPasswordMgr.find_user_password(self, None, authuri)
+class HTTPPasswordMgrWithPriorAuth(HTTPPasswordMgrWithDefaultRealm):
+    def __init__(self):
+        self.authenticated = {}
+        super().__init__()
+    def add_password(self, realm, uri, user, passwd, is_authenticated=False):
+        self.update_authenticated(uri, is_authenticated)
+        if realm is not None: super().add_password(None, uri, user, passwd)
+        super().add_password(realm, uri, user, passwd)
+    def update_authenticated(self, uri, is_authenticated=False):
+        for u in [uri] if isinstance(uri, str) else uri:
+            for p in (True, False): self.authenticated[self.reduce_uri(u, p)] = is_authenticated
+    def is_authenticated(self, authuri):
+        for p in (True, False):
+            for u, ok in self.authenticated.items():
+                if self.is_suburi(u, self.reduce_uri(authuri, p)): return ok
+_CHALLENGE = _re.compile(r"(?:^|,)[ \t]*([^ \t,]+)[ \t]+realm=([\"']?)([^\"']*)\2", _re.I)
+class AbstractBasicAuthHandler:
+    def __init__(self, password_mgr=None):
+        self.passwd = password_mgr or HTTPPasswordMgr()
+        self.add_password = self.passwd.add_password
+    def http_error_auth_reqed(self, authreq, host, req, headers):
+        other = None
+        for h in headers.get_all(authreq) or []:
+            for kind, _, realm in _CHALLENGE.findall(h):
+                if kind.lower() == "basic": return self.retry_http_basic_auth(host, req, realm)
+                other = kind
+        if other: raise ValueError(f"AbstractBasicAuthHandler does not support the following scheme: {other!r}")
+    def retry_http_basic_auth(self, host, req, realm):
+        user, pw = self.passwd.find_user_password(realm, host)
+        if pw is None: return None
+        auth = "Basic " + _b64.b64encode(f"{user}:{pw}".encode()).decode("ascii")
+        if req.get_header(self.auth_header, None) == auth: return None
+        req.add_unredirected_header(self.auth_header, auth)
+        return self.parent.open(req, timeout=req.timeout)
+    def http_request(self, req):
+        if hasattr(self.passwd, "is_authenticated") and self.passwd.is_authenticated(req.full_url) and not req.has_header("Authorization"):
+            user, pw = self.passwd.find_user_password(None, req.full_url)
+            req.add_unredirected_header("Authorization", "Basic " + _b64.standard_b64encode(f"{user}:{pw}".encode()).decode())
+        return req
+    def http_response(self, req, response):
+        if hasattr(self.passwd, "is_authenticated"): self.passwd.update_authenticated(req.full_url, 200 <= response.code < 300)
+        return response
+    https_request, https_response = http_request, http_response
+class HTTPBasicAuthHandler(AbstractBasicAuthHandler, BaseHandler):
+    auth_header = "Authorization"
+    def http_error_401(self, req, fp, code, msg, headers): return self.http_error_auth_reqed("www-authenticate", req.full_url, req, headers)
+class ProxyBasicAuthHandler(AbstractBasicAuthHandler, BaseHandler):
+    auth_header = "Proxy-authorization"
+    def http_error_407(self, req, fp, code, msg, headers): return self.http_error_auth_reqed("proxy-authenticate", req.host, req, headers)
+class AbstractDigestAuthHandler:
+    def __init__(self, passwd=None):
+        self.passwd = passwd or HTTPPasswordMgr()
+        self.add_password, self.retried, self.nonce_count, self.last_nonce = self.passwd.add_password, 0, 0, None
+    def reset_retry_count(self): self.retried = 0
+)VX", R"VX(    def http_error_auth_reqed(self, auth_header, host, req, headers):
+        found = headers.get(auth_header, None)
+        if self.retried > 5: raise HTTPError(req.full_url, 401, "digest auth failed", headers, None)
+        self.retried += 1
+        if found:
+            kind = found.split()[0].lower()
+            if kind == "digest": return self.retry_http_digest_auth(req, found)
+            if kind != "basic": raise ValueError(f"AbstractDigestAuthHandler does not support the following scheme: '{found.split()[0]}'")
+    def retry_http_digest_auth(self, req, auth):
+        auth = self.get_authorization(req, parse_keqv_list([x for x in parse_http_list(auth.split(" ", 1)[1]) if x]))
+        if auth:
+            value = f"Digest {auth}"
+            if req.headers.get(self.auth_header, None) == value: return None
+            req.add_unredirected_header(self.auth_header, value)
+            return self.parent.open(req, timeout=req.timeout)
+    def get_cnonce(self, nonce): return _hashlib.sha1(f"{self.nonce_count}:{nonce}:".encode() + _os.urandom(16)).hexdigest()[:16]
+    def get_authorization(self, req, chal):
+        if "realm" not in chal or "nonce" not in chal: return None
+        realm, nonce, qop, algorithm = chal["realm"], chal["nonce"], chal.get("qop"), chal.get("algorithm", "MD5")
+        H, KD = self.get_algorithm_impls(algorithm)
+        user, pw = self.passwd.find_user_password(realm, req.full_url)
+        if user is None: return None
+        ha1, ha2 = H(f"{user}:{realm}:{pw}"), H(f"{req.get_method()}:{req.selector}")
+        extra = ""
+        if qop is None: answer = KD(ha1, f"{nonce}:{ha2}")
+        elif "auth" in [q.strip() for q in qop.split(",")]:
+            self.nonce_count = self.nonce_count + 1 if nonce == self.last_nonce else 1
+            self.last_nonce = nonce
+            nc, cnonce = "%08x" % self.nonce_count, self.get_cnonce(nonce)
+            answer = KD(ha1, f"{nonce}:{nc}:{cnonce}:auth:{ha2}")
+            extra = f', qop=auth, nc={nc}, cnonce="{cnonce}"'
+        else: raise URLError(f"qop '{qop}' is not supported.")
+        opaque = chal.get("opaque")
+        return f'username="{user}", realm="{realm}", nonce="{nonce}", uri="{req.selector}", response="{answer}"' + (f', opaque="{opaque}"' if opaque else "") + f', algorithm="{algorithm}"' + extra
+    def get_algorithm_impls(self, algorithm):
+        f = {"MD5": _hashlib.md5, "SHA": _hashlib.sha1, "SHA-256": _hashlib.sha256}.get(algorithm.upper())
+        if f is None: raise ValueError(f"Unsupported digest authentication algorithm {algorithm!r}")
+        H = lambda x: f(x.encode("ascii")).hexdigest()
+        return H, lambda s, d: H(f"{s}:{d}")
+    def get_entity_digest(self, data, chal): return None
+class HTTPDigestAuthHandler(BaseHandler, AbstractDigestAuthHandler):
+    auth_header, handler_order = "Authorization", 490
+    def http_error_401(self, req, fp, code, msg, headers):
+        r = self.http_error_auth_reqed("www-authenticate", urlparse(req.full_url)[1], req, headers)
+        self.reset_retry_count()
         return r
+class ProxyDigestAuthHandler(BaseHandler, AbstractDigestAuthHandler):
+    auth_header, handler_order = "Proxy-Authorization", 490
+    def http_error_407(self, req, fp, code, msg, headers):
+        r = self.http_error_auth_reqed("proxy-authenticate", req.host, req, headers)
+        self.reset_retry_count()
+        return r
+class AbstractHTTPHandler(BaseHandler):
+    def __init__(self, debuglevel=None): self._debuglevel = debuglevel or 0
+    def set_http_debuglevel(self, level): self._debuglevel = level
+    def do_request_(self, request):
+        if not request.host: raise URLError("no host given")
+        data = request.data
+        if data is not None:
+            if isinstance(data, str): raise TypeError("POST data should be bytes, an iterable of bytes, or a file object. It cannot be of type str.")
+            if not request.has_header("Content-type"): request.add_unredirected_header("Content-type", "application/x-www-form-urlencoded")
+            if not request.has_header("Content-length") and not request.has_header("Transfer-encoding"):
+                if isinstance(data, (bytes, bytearray)): request.add_unredirected_header("Content-length", str(len(data)))
+                else: request.add_unredirected_header("Transfer-encoding", "chunked")
+        host = _splithost_of(request.selector) if request.has_proxy() else request.host
+        if not request.has_header("Host"): request.add_unredirected_header("Host", host)
+        for name, value in self.parent.addheaders:
+            if not request.has_header(name.capitalize()): request.add_unredirected_header(name.capitalize(), value)
+        return request
+    def do_open(self, http_class, req, **conn_args):
+        if not req.host: raise URLError("no host given")
+        h = http_class(req.host, timeout=req.timeout, **conn_args)
+        heads = {k: v for k, v in req.unredirected_hdrs.items() if k not in req.headers} | req.headers
+        heads["Connection"] = "close"
+        heads = {k.title(): v for k, v in heads.items()}
+        if req._tunnel_host:
+            p = "Proxy-Authorization"
+            h.set_tunnel(req._tunnel_host, headers={p: heads.pop(p)} if p in heads else {})
+        try:
+            h.request(req.get_method(), req.selector, req.data, heads, encode_chunked=req.has_header("Transfer-encoding"))
+            r = h.getresponse()
+        except OSError as e:
+            h.close()
+            raise URLError(e) from None
+        except:
+            h.close()
+            raise
+        r.url, r.msg, r._owner = req.get_full_url(), r.reason, h
+        return r
+class HTTPHandler(AbstractHTTPHandler):
+    def http_open(self, req): return self.do_open(http.client.HTTPConnection, req)
+    http_request = AbstractHTTPHandler.do_request_
+class HTTPSHandler(AbstractHTTPHandler):
+    def __init__(self, debuglevel=None, context=None, check_hostname=None):
+        super().__init__(debuglevel)
+        self._context, self._check_hostname = context, check_hostname
+    def https_open(self, req): return self.do_open(http.client.HTTPSConnection, req, context=self._context)
+    https_request = AbstractHTTPHandler.do_request_
+class HTTPCookieProcessor(BaseHandler):
+    def __init__(self, cookiejar=None):
+        import http.cookiejar
+        self.cookiejar = http.cookiejar.CookieJar() if cookiejar is None else cookiejar
+    def http_request(self, request):
+        self.cookiejar.add_cookie_header(request)
+        return request
+    def http_response(self, request, response):
+        self.cookiejar.extract_cookies(response, request)
+        return response
+    https_request, https_response = http_request, http_response
+class UnknownHandler(BaseHandler):
+    def unknown_open(self, req): raise URLError(f"unknown url type: {req.type}")
+class FileHandler(BaseHandler):
+    names = None
+    def get_names(self): return ("127.0.0.1",)
+    def file_open(self, req): return self.open_local_file(req)
+    def open_local_file(self, req):
+        import email.utils, mimetypes
+        host = req.host
+        if host and host != "localhost": raise URLError("file:// scheme is supported only on localhost")
+        path = url2pathname(urlsplit(req.full_url).path)
+        try:
+            st = _os.stat(path)
+            f = open(path, "rb")
+        except OSError as e: raise URLError(e, path) from None
+        h = http.client.HTTPMessage()
+        for k, v in (("Content-type", mimetypes.guess_type(path)[0] or "text/plain"), ("Content-length", str(st.st_size)), ("Last-modified", email.utils.formatdate(st.st_mtime, usegmt=True))): h.add_header(k, v)
+        return addinfourl(f, h, "file://" + pathname2url(path))
+class FTPHandler(BaseHandler):
+    def ftp_open(self, req): raise URLError("ftp error: FTP is not part of VX")
+class CacheFTPHandler(FTPHandler):
+    def setTimeout(self, t): self.delay = t
+    def setMaxConns(self, m): self.max_conns = m
+    def clear_cache(self): pass
+class DataHandler(BaseHandler):
+    def data_open(self, req):
+        kind, comma, body = req.full_url.split(":", 1)[1].partition(",")
+        data = unquote_to_bytes(body)
+        if kind.endswith(";base64"): data, kind = _b64.decodebytes(data), kind[:-7]
+        h = http.client.HTTPMessage()
+        h.add_header("Content-type", kind or "text/plain;charset=US-ASCII")
+        h.add_header("Content-length", str(len(data)))
+        return addinfourl(_io.BytesIO(data), h, req.full_url)
+class OpenerDirector:
+    def __init__(self): self.addheaders, self.handlers, self.handle_open, self.handle_error, self.process_response, self.process_request = [("User-agent", "VX-urllib/3.13")], [], {}, {}, {}, {}
+    def add_handler(self, handler):
+        if not hasattr(handler, "add_parent"): raise TypeError(f"expected BaseHandler instance, got {type(handler)!r}")
+        added = False
+        for name in dir(handler):
+            if name in ("redirect_request", "do_open", "proxy_open"): continue
+            protocol, _, what = name.partition("_")
+            if what.startswith("error"):
+                kind = what[6:]
+                kind, table = int(kind) if kind.isdigit() else kind, self.handle_error.setdefault(protocol, {})
+            elif what == "open": kind, table = protocol, self.handle_open
+            elif what in ("response", "request"): kind, table = protocol, self.process_response if what == "response" else self.process_request
+            else: continue
+            hs = table.setdefault(kind, [])
+            hs.append(handler)
+            hs.sort(key=lambda h: h.handler_order)
+            added = True
+        if added:
+            self.handlers.append(handler)
+            self.handlers.sort(key=lambda h: h.handler_order)
+            handler.add_parent(self)
+    def close(self): pass
+    def _call_chain(self, chain, kind, meth, *args):
+        for h in chain.get(kind, ()):
+            r = getattr(h, meth)(*args)
+            if r is not None: return r
+    def open(self, fullurl, data=None, timeout=None):
+        req = Request(fullurl, data) if isinstance(fullurl, str) else fullurl
+        if data is not None and req is fullurl: req.data = data
+        req.timeout = timeout
+        kind = req.type
+        for h in self.process_request.get(kind, ()): req = getattr(h, kind + "_request")(req)
+        r = self._open(req, data)
+        for h in self.process_response.get(kind, ()): r = getattr(h, kind + "_response")(req, r)
+        return r
+    def _open(self, req, data=None):
+        for kind, name in (("default", "default_open"), (req.type, req.type + "_open"), ("unknown", "unknown_open")):
+            r = self._call_chain(self.handle_open, kind, name, req)
+            if r: return r
+    def error(self, proto, *args):
+        web = proto in ("http", "https")
+        table = self.handle_error.get("http" if web else proto, {})
+        r = self._call_chain(table, args[2], f"http_error_{args[2]}", *args) if web else self._call_chain(table, proto, proto + "_error", *args)
+        return r if r or not web else self._call_chain(table, "default", "http_error_default", *args)
 def build_opener(*handlers):
-    o = OpenerDirector()
+    o, std = OpenerDirector(), [ProxyHandler, UnknownHandler, HTTPHandler, HTTPDefaultErrorHandler, HTTPRedirectHandler, FTPHandler, FileHandler, HTTPErrorProcessor, DataHandler, HTTPSHandler]
+    for k in std:
+        if not any([issubclass(h, k) if isinstance(h, type) else isinstance(h, k) for h in handlers]): o.add_handler(k())
     for h in handlers: o.add_handler(h() if isinstance(h, type) else h)
     return o
 _opener = None
@@ -22263,7 +22939,7 @@ def urlretrieve(url, filename=None, reporthook=None, data=None):
         if filename is None:
             fd, filename = tempfile.mkstemp()
             _os.close(fd)
-        n, total = 0, int(r.headers.get("content-length") or -1)
+)VX", R"VX(        n, total = 0, int(r.headers.get("content-length") or -1)
         with open(filename, "wb") as f:
             if reporthook: reporthook(0, 8192, total)
             while b := r.read(8192):
@@ -22276,13 +22952,142 @@ def pathname2url(p): return quote(p.replace("\\", "/")) if _os.name != "nt" or "
 def url2pathname(u):
     p = unquote(u)
     return p.lstrip("/").replace("/", "\\") if _os.name == "nt" and p[2:3] == ":" else p
-def parse_http_list(s): return [x.strip() for x in s.split(",")]
-getproxies_environment = getproxies
-proxy_bypass_environment = proxy_bypass
+def parse_http_list(s):
+    """Parts between commas; commas inside "quotes" do not count."""
+    return [x.strip() for x in _re.findall(r'(?:"(?:\\.|[^"\\])*"|[^,"])+', s)]
+def parse_keqv_list(l):
+    out = {}
+    for x in l:
+        k, v = x.split("=", 1)
+        out[k] = v[1:-1] if v[:1] == '"' == v[-1:] else v
+    return out
 )VX", nullptr};
-const char* const M180[] = {R"VX()VX", nullptr};
-const char* const M181[] = {R"VX()VX", nullptr};
-const char* const M182[] = {R"VX(import hashlib as _h
+const char* const M180[] = {R"VX(# What urllib.request returns for addresses that are not on the web: a file with headers.
+class addbase:
+    """A file object together with everything needed to use it as one."""
+    def __init__(self, fp): self.fp, self.file, self.delete, self.name = fp, fp, False, "<urllib response>"
+    def __repr__(self): return f"<{type(self).__name__} whose fp = {self.file!r}>"
+    def __getattr__(self, name):
+        if name in ("fp", "file"): raise AttributeError(name)
+        return getattr(self.file, name)
+    def __iter__(self): return iter(self.file)
+    def __enter__(self):
+        if self.fp.closed: raise ValueError("I/O operation on closed file")
+        return self
+    def __exit__(self, *a): self.close()
+    def close(self): self.fp.close()
+class addclosehook(addbase):
+    def __init__(self, fp, closehook, *hookargs):
+        super().__init__(fp)
+        self.closehook, self.hookargs = closehook, hookargs
+    def close(self):
+        try:
+            f, a, self.closehook, self.hookargs = self.closehook, self.hookargs, None, None
+            if f: f(*a)
+        finally: super().close()
+class addinfo(addbase):
+    def __init__(self, fp, headers):
+        super().__init__(fp)
+        self.headers = headers
+    def info(self): return self.headers
+class addinfourl(addinfo):
+    def __init__(self, fp, headers, url, code=None):
+        super().__init__(fp, headers)
+        self.url, self.code = url, code
+    @property
+    def status(self): return self.code
+    def getcode(self): return self.code
+    def geturl(self): return self.url
+)VX", nullptr};
+const char* const M181[] = {R"VX(# robots.txt: which pages a crawler may fetch.
+import collections, urllib.parse, time
+__all__ = ["RobotFileParser"]
+RequestRate = collections.namedtuple("RequestRate", "requests seconds")
+def _norm(path): return urllib.parse.quote(urllib.parse.unquote(path), safe="/?=&%:;@+,!$*'()~") or "/"
+class RuleLine:
+    def __init__(self, path, allowance):
+        if path == "" and not allowance: allowance = True
+        self.path, self.allowance = _norm(urllib.parse.urlunparse(urllib.parse.urlparse(path))), allowance
+    def applies_to(self, filename): return self.path == "*" or filename.startswith(self.path)
+    def __str__(self): return ("Allow" if self.allowance else "Disallow") + ": " + self.path
+class Entry:
+    def __init__(self): self.useragents, self.rulelines, self.delay, self.req_rate = [], [], None, None
+    def __str__(self):
+        out = [f"User-agent: {a}" for a in self.useragents]
+        if self.delay is not None: out.append(f"Crawl-delay: {self.delay}")
+        if self.req_rate is not None: out.append(f"Request-rate: {self.req_rate.requests}/{self.req_rate.seconds}")
+        return "\n".join(out + [str(r) for r in self.rulelines])
+    def applies_to(self, useragent):
+        name = useragent.split("/")[0].lower()
+        return any([a == "*" or a.lower() in name for a in self.useragents])
+    def allowance(self, filename): return next((r.allowance for r in self.rulelines if r.applies_to(filename)), True)
+class RobotFileParser:
+    def __init__(self, url=""):
+        self.entries, self.sitemaps, self.default_entry, self.disallow_all, self.allow_all, self.last_checked = [], [], None, False, False, 0
+        self.set_url(url)
+    def mtime(self): return self.last_checked
+    def modified(self): self.last_checked = time.time()
+    def set_url(self, url):
+        self.url = url
+        self.host, self.path = urllib.parse.urlparse(url)[1:3]
+    def read(self):
+        import urllib.request, urllib.error
+        try: f = urllib.request.urlopen(self.url)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403): self.disallow_all = True
+            elif 400 <= e.code < 500: self.allow_all = True
+            e.close()
+        else: self.parse(f.read().decode("utf-8", "surrogateescape").splitlines())
+    def _add_entry(self, e):
+        if "*" not in e.useragents: self.entries.append(e)
+        elif self.default_entry is None: self.default_entry = e
+    def parse(self, lines):
+        state, entry = 0, Entry()                    # 0: nothing yet, 1: after a user agent, 2: after a rule
+        self.modified()
+        for line in lines:
+            if not line:
+                if state == 2: self._add_entry(entry)
+                if state: entry, state = Entry(), 0
+            key, colon, value = line.partition("#")[0].strip().partition(":")
+            if not colon: continue
+            key, value = key.strip().lower(), urllib.parse.unquote(value.strip())
+            if key == "user-agent":
+                if state == 2:
+                    self._add_entry(entry)
+                    entry = Entry()
+                entry.useragents.append(value)
+                state = 1
+            elif key == "sitemap": self.sitemaps.append(value)
+            elif state and key in ("disallow", "allow"):
+                entry.rulelines.append(RuleLine(value, key == "allow"))
+                state = 2
+            elif state and key == "crawl-delay":
+                if value.isdigit(): entry.delay = int(value)
+                state = 2
+            elif state and key == "request-rate":
+                n = value.split("/")
+                if len(n) == 2 and n[0].strip().isdigit() and n[1].strip().isdigit(): entry.req_rate = RequestRate(int(n[0]), int(n[1]))
+                state = 2
+        if state == 2: self._add_entry(entry)
+    def _entry(self, useragent): return next((e for e in self.entries if e.applies_to(useragent)), self.default_entry)
+    def can_fetch(self, useragent, url):
+        if self.disallow_all: return False
+        if self.allow_all: return True
+        if not self.last_checked: return False
+        u = urllib.parse.urlparse(urllib.parse.unquote(url))
+        e = self._entry(useragent)
+        return e.allowance(_norm(urllib.parse.urlunparse(("", "", u.path, u.params, u.query, u.fragment)))) if e else True
+    def crawl_delay(self, useragent):
+        e = self._entry(useragent) if self.mtime() else None
+        return e.delay if e else None
+    def request_rate(self, useragent):
+        e = self._entry(useragent) if self.mtime() else None
+        return e.req_rate if e else None
+    def site_maps(self): return self.sitemaps or None
+    def __str__(self): return "\n\n".join([str(e) for e in self.entries + ([self.default_entry] if self.default_entry is not None else [])])
+)VX", nullptr};
+const char* const M182[] = {R"VX()VX", nullptr};
+const char* const M183[] = {R"VX(import hashlib as _h
 RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
 class SafeUUID:
     safe, unsafe, unknown = 0, -1, None
@@ -22364,7 +23169,7 @@ def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 )VX", nullptr};
-const char* const M183[] = {R"VX(# profile: standard
+const char* const M184[] = {R"VX(# profile: standard
 """VXPM, the package manager of VX: vx pm <command>.
 
 vx.toml   what a project needs (written by hand or by `vx pm add`)
@@ -23095,7 +23900,7 @@ def main(argv=None):
         return 1
 def _cli(argv=None): raise SystemExit(main(argv))
 )VX", nullptr};
-const char* const M184[] = {R"VX(import sys
+const char* const M185[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -23145,8 +23950,10 @@ def resetwarnings():
     _default.clear()
 _record = []
 class catch_warnings:
-    def __init__(self, *, record=False, module=None, action=None, category=Warning, lineno=0, append=False): self._rec, self._first = record, (action, category, lineno, append)
+    def __init__(self, *, record=False, module=None, action=None, category=Warning, lineno=0, append=False): self._entered = False; self._rec, self._first = record, (action, category, lineno, append)
     def __enter__(self):
+        if self._entered: raise RuntimeError(f"Cannot enter {self!r} twice")
+        self._entered = True
         self._saved = (list(filters), set(_once), list(_default), len(_record))
         _once.clear()
         if self._first[0]: simplefilter(*self._first)
@@ -23154,6 +23961,7 @@ class catch_warnings:
             _record.append([])
             return _record[-1]
     def __exit__(self, *a):
+        if not self._entered: raise RuntimeError(f"Cannot exit {self!r} without entering first")
         filters[:], old, _default[:], n = self._saved
         _once.clear()
         _once.update(old)
@@ -23177,8 +23985,32 @@ class deprecated:
             return f(*a, **kw)
         g.__deprecated__ = msg
         return g
+class _OptionError(Exception): pass
+def _getaction(action):
+    if not action: return "default"
+    if action == "all": return "always"
+    for a in ("default", "always", "ignore", "module", "once", "error"):
+        if a.startswith(action): return a
+    raise _OptionError(f"invalid action: {action!r}")
+def _getcategory(category):
+    if not category: return Warning
+    module, _, name = category.rpartition(".")
+    if not module: import builtins as m; name = category
+    else:
+        try: m = __import__(module, None, None, [name])
+        except ImportError: raise _OptionError(f"invalid module name: {module!r}") from None
+    try: c = getattr(m, name)
+    except AttributeError: raise _OptionError(f"unknown warning category: {category!r}") from None
+    if not issubclass(c, Warning): raise _OptionError(f"invalid warning category: {category!r}")
+    return c
+def _setoption(arg):
+    parts = arg.split(":")
+    if len(parts) > 5: raise _OptionError(f"too many fields (max 5): {arg!r}")
+    action, message, category, module, lineno = [s.strip() for s in parts + [""] * (5 - len(parts))]
+    import re
+    filterwarnings(_getaction(action), re.escape(message) if message else "", _getcategory(category), re.escape(module) + r"\Z" if module else "", int(lineno or 0))
 )VX", nullptr};
-const char* const M185[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M186[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -23355,7 +24187,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M186[] = {R"VX(# profile: standard
+const char* const M187[] = {R"VX(# profile: standard
 # Opens a page in the browser of the system. Starting programs needs the right to run them.
 import os, sys
 class Error(Exception): pass
@@ -23383,7 +24215,7 @@ def open(url, new=0, autoraise=True): return get().open(url, new, autoraise)
 def open_new(url): return open(url, 1)
 def open_new_tab(url): return open(url, 2)
 )VX", nullptr};
-const char* const M187[] = {R"VX(# profile: standard
+const char* const M188[] = {R"VX(# profile: standard
 # Runs WSGI applications.
 import sys, time
 from wsgiref.util import FileWrapper, guess_scheme, is_hop_by_hop
@@ -23473,7 +24305,7 @@ class CGIHandler(BaseCGIHandler):
         import os
         BaseCGIHandler.__init__(self, sys.stdin.buffer, sys.stdout.buffer, sys.stderr, dict(os.environ), multithread=False, multiprocess=True)
 )VX", nullptr};
-const char* const M188[] = {R"VX(# Response headers.
+const char* const M189[] = {R"VX(# Response headers.
 class Headers:
     def __init__(self, headers=None):
         self._headers = [] if headers is None else headers
@@ -23497,7 +24329,7 @@ class Headers:
         return r
     def add_header(self, _name, _value, **_params): self._headers.append((_name, "; ".join(([_value] if _value is not None else []) + [k.replace("_", "-") if v is None else f'{k.replace("_", "-")}="{v}"' for k, v in _params.items()])))
 )VX", nullptr};
-const char* const M189[] = {R"VX(# profile: standard
+const char* const M190[] = {R"VX(# profile: standard
 # A small web server for WSGI applications.
 import sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -23542,7 +24374,7 @@ def demo_app(environ, start_response):
     return ["\n".join(out).encode("utf-8")]
 def make_server(host, port, app, server_class=WSGIServer, handler_class=WSGIRequestHandler): s = server_class((host, port), handler_class); s.set_app(app); return s
 )VX", nullptr};
-const char* const M190[] = {R"VX(# Helpers for WSGI programs.
+const char* const M191[] = {R"VX(# Helpers for WSGI programs.
 import posixpath
 from urllib.parse import quote
 class FileWrapper:
@@ -23586,12 +24418,12 @@ def setup_testing_defaults(environ):
 _hop = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 def is_hop_by_hop(header_name): return header_name.lower() in _hop
 )VX", nullptr};
-const char* const M191[] = {R"VX(# Checks of the interface.
+const char* const M192[] = {R"VX(# Checks of the interface.
 def validator(application): return application
 )VX", nullptr};
-const char* const M192[] = {R"VX(# The interface between web servers and applications (PEP 3333).
+const char* const M193[] = {R"VX(# The interface between web servers and applications (PEP 3333).
 )VX", nullptr};
-const char* const M193[] = {R"VX(# XML as a tree of elements.
+const char* const M194[] = {R"VX(# XML as a tree of elements.
 import io, re
 __all__ = ["Comment", "dump", "Element", "ElementTree", "canonicalize", "fromstring", "fromstringlist", "indent", "iselement", "iterparse", "parse", "ParseError", "PI", "ProcessingInstruction", "QName", "SubElement", "tostring", "tostringlist", "TreeBuilder", "VERSION", "XML", "XMLID", "XMLParser", "XMLPullParser", "register_namespace"]
 VERSION = "1.3.0"
@@ -24096,18 +24928,18 @@ def canonicalize(xml_data=None, *, out=None, from_file=None, with_comments=False
     if out is None: return text
     out.write(text)
 )VX", nullptr};
-const char* const M194[] = {R"VX(# Trees of elements.
+const char* const M195[] = {R"VX(# Trees of elements.
 )VX", nullptr};
-const char* const M195[] = {R"VX(# Texts and numbers of the errors.
+const char* const M196[] = {R"VX(# Texts and numbers of the errors.
 messages = {1: "out of memory", 2: "syntax error", 3: "no element found", 4: "not well-formed (invalid token)", 5: "unclosed token", 6: "partial character", 7: "mismatched tag", 8: "duplicate attribute", 9: "junk after document element", 10: "illegal parameter entity reference", 11: "undefined entity", 12: "recursive entity reference", 13: "asynchronous entity", 14: "reference to invalid character number", 15: "reference to binary entity", 16: "reference to external entity in attribute", 17: "XML or text declaration not at start of entity", 18: "unknown encoding", 19: "encoding specified in XML declaration is incorrect", 20: "unclosed CDATA section", 27: "unbound prefix", 28: "must not undeclare prefix", 30: "XML declaration not well-formed", 36: "parsing finished", 43: "limit on input amplification factor (from DTD and entities) breached"}
 codes = {v: k for k, v in messages.items()}
 XML_ERROR_SYNTAX, XML_ERROR_NO_ELEMENTS, XML_ERROR_INVALID_TOKEN, XML_ERROR_UNCLOSED_TOKEN, XML_ERROR_TAG_MISMATCH, XML_ERROR_DUPLICATE_ATTRIBUTE, XML_ERROR_JUNK_AFTER_DOC_ELEMENT, XML_ERROR_UNDEFINED_ENTITY, XML_ERROR_UNKNOWN_ENCODING, XML_ERROR_FINISHED = [messages[n] for n in (2, 3, 4, 5, 7, 8, 9, 11, 18, 36)]
 )VX", nullptr};
-const char* const M196[] = {R"VX(# Numbers of element models.
+const char* const M197[] = {R"VX(# Numbers of element models.
 XML_CTYPE_EMPTY, XML_CTYPE_ANY, XML_CTYPE_MIXED, XML_CTYPE_NAME, XML_CTYPE_CHOICE, XML_CTYPE_SEQ = 1, 2, 3, 4, 5, 6
 XML_CQUANT_NONE, XML_CQUANT_OPT, XML_CQUANT_REP, XML_CQUANT_PLUS = 0, 1, 2, 3
 )VX", nullptr};
-const char* const M197[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
+const char* const M198[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
 import re
 from xml.parsers.expat import errors, model
 version_info, EXPAT_VERSION, native_encoding = (2, 6, 0), "expat_2.6.0", "UTF-8"
@@ -24436,9 +25268,9 @@ def ParserCreate(encoding=None, namespace_separator=None, intern=None):
     if namespace_separator is not None and len(namespace_separator) > 1: raise ValueError("namespace_separator must be at most one character, omitted, or None")
     return XMLParserType(encoding, namespace_separator, intern)
 )VX", nullptr};
-const char* const M198[] = {R"VX(# XML parsers.
+const char* const M199[] = {R"VX(# XML parsers.
 )VX", nullptr};
-const char* const M199[] = {R"VX(# What a SAX program overrides.
+const char* const M200[] = {R"VX(# What a SAX program overrides.
 version = "2.0beta"
 class ErrorHandler:
     def error(self, exception): raise exception
@@ -24467,7 +25299,7 @@ class EntityResolver:
 feature_namespaces, feature_external_ges, feature_external_pes, feature_validation = [f"http://xml.org/sax/features/{n}" for n in ("namespaces", "external-general-entities", "external-parameter-entities", "validation")]
 property_lexical_handler = "http://xml.org/sax/properties/lexical-handler"
 )VX", nullptr};
-const char* const M200[] = {R"VX(# Escaping of text for XML.
+const char* const M201[] = {R"VX(# Escaping of text for XML.
 def escape(data, entities={}):
     data = data.replace("&", "&amp;").replace(">", "&gt;").replace("<", "&lt;")
     for k, v in entities.items(): data = data.replace(k, v)
@@ -24504,7 +25336,7 @@ class XMLGenerator(ContentHandler):
     def ignorableWhitespace(self, content): self._close(); self._w(content)
     def processingInstruction(self, target, data): self._close(); self._w(f"<?{target} {data}?>")
 )VX", nullptr};
-const char* const M201[] = {R"VX(# XML as a series of calls.
+const char* const M202[] = {R"VX(# XML as a series of calls.
 from xml.sax import handler, xmlreader
 from xml.sax.handler import ContentHandler, ErrorHandler
 from xml.sax.xmlreader import InputSource, AttributesImpl
@@ -24580,7 +25412,7 @@ def parseString(string, handler, errorHandler=None):
     import io
     parse(io.StringIO(string) if isinstance(string, str) else io.BytesIO(string), handler, errorHandler)
 )VX", nullptr};
-const char* const M202[] = {R"VX(# Attributes and sources of SAX.
+const char* const M203[] = {R"VX(# Attributes and sources of SAX.
 class AttributesImpl:
     def __init__(self, attrs): self._attrs = attrs
     def getLength(self): return len(self._attrs)
@@ -24607,9 +25439,9 @@ class InputSource:
     def setEncoding(self, e): self._encoding = e
     def getEncoding(self): return self._encoding
 )VX", nullptr};
-const char* const M203[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
+const char* const M204[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
 )VX", nullptr};
-const char* const M204[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M205[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -24913,7 +25745,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M205[] = {R"VX(# profile: standard
+const char* const M206[] = {R"VX(# profile: standard
 # Modules inside a zip file.
 class ZipImportError(ImportError): pass
 class zipimporter:
@@ -24945,7 +25777,7 @@ class zipimporter:
     def get_filename(self, fullname): f = self._find(fullname); return f"{self.archive}/{f[0]}" if f else None
     def __repr__(self): return f'<zipimporter object "{self.archive}/{self.prefix}">'
 )VX", nullptr};
-const char* const M206[] = {R"VX(import _deflate as _d
+const char* const M207[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -25048,7 +25880,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M207[] = {R"VX(# profile: standard
+const char* const M208[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -25420,33 +26252,34 @@ const LibModule LIB_MODULES[] = {
     {"urllib.parse", 0, M178},
     {"urllib.request", 1, M179},
     {"urllib.response", 0, M180},
-    {"urllib", 0, M181},
-    {"uuid", 0, M182},
-    {"vxpm", 1, M183},
-    {"warnings", 0, M184},
-    {"weakref", 0, M185},
-    {"webbrowser", 1, M186},
-    {"wsgiref.handlers", 1, M187},
-    {"wsgiref.headers", 0, M188},
-    {"wsgiref.simple_server", 1, M189},
-    {"wsgiref.util", 0, M190},
-    {"wsgiref.validate", 0, M191},
-    {"wsgiref", 0, M192},
-    {"xml.etree.ElementTree", 0, M193},
-    {"xml.etree", 0, M194},
-    {"xml.parsers.expat.errors", 0, M195},
-    {"xml.parsers.expat.model", 0, M196},
-    {"xml.parsers.expat", 0, M197},
-    {"xml.parsers", 0, M198},
-    {"xml.sax.handler", 0, M199},
-    {"xml.sax.saxutils", 0, M200},
-    {"xml.sax", 0, M201},
-    {"xml.sax.xmlreader", 0, M202},
-    {"xml", 0, M203},
-    {"zipfile", 0, M204},
-    {"zipimport", 1, M205},
-    {"zlib", 0, M206},
-    {"zoneinfo", 1, M207},
+    {"urllib.robotparser", 0, M181},
+    {"urllib", 0, M182},
+    {"uuid", 0, M183},
+    {"vxpm", 1, M184},
+    {"warnings", 0, M185},
+    {"weakref", 0, M186},
+    {"webbrowser", 1, M187},
+    {"wsgiref.handlers", 1, M188},
+    {"wsgiref.headers", 0, M189},
+    {"wsgiref.simple_server", 1, M190},
+    {"wsgiref.util", 0, M191},
+    {"wsgiref.validate", 0, M192},
+    {"wsgiref", 0, M193},
+    {"xml.etree.ElementTree", 0, M194},
+    {"xml.etree", 0, M195},
+    {"xml.parsers.expat.errors", 0, M196},
+    {"xml.parsers.expat.model", 0, M197},
+    {"xml.parsers.expat", 0, M198},
+    {"xml.parsers", 0, M199},
+    {"xml.sax.handler", 0, M200},
+    {"xml.sax.saxutils", 0, M201},
+    {"xml.sax", 0, M202},
+    {"xml.sax.xmlreader", 0, M203},
+    {"xml", 0, M204},
+    {"zipfile", 0, M205},
+    {"zipimport", 1, M206},
+    {"zlib", 0, M207},
+    {"zoneinfo", 1, M208},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

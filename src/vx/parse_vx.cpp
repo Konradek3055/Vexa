@@ -3,6 +3,7 @@
 #include <set>
 
 #include "ast.h"
+#include "unicode.h"
 #include "vx.h"
 
 namespace vx {
@@ -138,7 +139,7 @@ public:
         const char q = s[k];
         const bool triple = s.compare(k, 3, std::string(3, q)) == 0;
         for (k += triple ? 3 : 1; k < s.size();) {
-            if (s[k] == '\\') { k += 2; continue; }
+            if (s[k] == '\\') { k = f && s.compare(k, 3, "\\N{") == 0 && s.find('}', k) != std::string::npos ? s.find('}', k) + 1 : k + 2; continue; }
             if (s[k] == q && (!triple || s.compare(k, 3, std::string(3, q)) == 0)) return k + (triple ? 3 : 1);
             if (f && s[k] == '{') { if (k + 1 < s.size() && s[k + 1] == '{') { k += 2; continue; } k = skipField(s, k + 1, line, deep + 1) + 1; continue; }
             if (!triple && s[k] == '\n') break;
@@ -266,6 +267,16 @@ private:
                         else if (cp < 0x10000) { sb += (char)(0xE0 | (cp >> 12)); sb += (char)(0x80 | ((cp >> 6) & 63)); sb += (char)(0x80 | (cp & 63)); }
                         else { sb += (char)(0xF0 | (cp >> 18)); sb += (char)(0x80 | ((cp >> 12) & 63)); sb += (char)(0x80 | ((cp >> 6) & 63)); sb += (char)(0x80 | (cp & 63)); }
                         i += 2 + len;
+                        continue;
+                    }
+                    case 'N': {                        // \N{NAME OF THE CHARACTER}
+                        if (isBytes) { sb += "\\N"; break; }
+                        const size_t end = i + 2 < src.size() && src[i + 2] == '{' ? src.find('}', i + 3) : std::string::npos;
+                        if (end == std::string::npos) throw VxError("malformed \\N character escape", line);
+                        const std::string ch = uni::byName(src.substr(i + 3, end - i - 3), false);
+                        if (ch.empty()) throw VxError("unknown Unicode character name", line);
+                        sb += ch;
+                        i = end + 1;
                         continue;
                     }
                     case '\\': sb += '\\'; break;
@@ -419,8 +430,7 @@ private:
     void statements(Block& out) {
         const Tok& t = peek();
         if (t.t == TT::Name && (t.s == "def" || t.s == "class" || t.s == "if" || t.s == "while" || t.s == "for" || t.s == "try" || (t.s == "async" && peek(1).t == TT::Name && (peek(1).s == "def" || peek(1).s == "for")))) {
-            typeParams = &out;
-            out.push_back(compound());
+            define(out, compound(), {});
             return;
         }
         if (t.t == TT::Name && t.s == "with") { withStmt(out); return; }
@@ -433,10 +443,17 @@ private:
         if (t.t == TT::Name && t.s == "type" && peek(1).t == TT::Name && !KEYWORDS.count(peek(1).s) && peek(2).t == TT::Op && (peek(2).s == "=" || peek(2).s == "[")) {     // type Alias[T] = …
             int l = next().line;
             std::string n = name();
-            typeParams = &out;
-            typeParamList(l);
+            auto s = std::make_unique<Stmt>(SK::Assign, l);
+            typeParamList(s->tparams);
             expect("=");
-            out.push_back(assign(nameE(n, l), expr(), l));
+            std::vector<EP> a;
+            a.push_back(textE(n, l));
+            a.push_back(lambdaE(expr(), l));
+            a.push_back(typeParamNames(s->tparams, l));
+            s->v = callE("__type_alias", std::move(a), l);
+            s->name = n;
+            if (s->tparams.empty()) { s->targets.push_back(nameE(n, l)); out.push_back(std::move(s)); }
+            else define(out, std::move(s), {});
             if (peek().t == TT::Newline) p++;
             return;
         }
@@ -449,10 +466,7 @@ private:
                 p++;
             }
             if (!(at("def") || at("class") || (at("async") && peek(1).s == "def"))) throw VxError("A decorator must be followed by def or class", peek().line);
-            typeParams = &out;
-            SP s = compound();
-            s->decos = std::move(decos);
-            out.push_back(std::move(s));
+            define(out, compound(), std::move(decos));
             return;
         }
         out.push_back(simple()); flushPending(out);
@@ -478,20 +492,56 @@ private:
         s->targets.push_back(std::move(target)); s->v = std::move(value);
         return s;
     }
-    Block* typeParams = nullptr;        // where the names of def f[T](…) / class X[T] are defined
-    void typeParamList(int l) {
+    EP textE(const std::string& s, int l) { auto e = std::make_unique<Expr>(EK::Str, l); e->s = s; return e; }
+    EP lambdaE(EP body, int l) { auto e = std::make_unique<Expr>(EK::Lambda, l); e->a = std::move(body); return e; }
+    EP typeParamNames(const std::vector<TypeParam>& ps, int l) { auto t = std::make_unique<Expr>(EK::Tuple, l); for (auto& x : ps) t->items.push_back(nameE(x.name, l)); return t; }
+    /** def, class or type statement. With type parameters it moves into a hidden function whose variables they are. */
+    void define(Block& out, SP s, std::vector<EP> decos) {
+        if (s->tparams.empty()) { if (!decos.empty()) s->decos = std::move(decos); out.push_back(std::move(s)); return; }
+        const int l = s->line;
+        const std::string n = s->name, hidden = "<generic parameters of " + n + ">";
+        const std::vector<TypeParam> ps = std::move(s->tparams);
+        s->tparams.clear();
+        auto f = std::make_unique<Stmt>(SK::Def, l);
+        f->name = hidden;
+        for (auto& x : ps) {
+            std::vector<EP> a;
+            a.push_back(textE(x.name, l));
+            auto star = std::make_unique<Expr>(EK::Num, l); star->num = x.star; a.push_back(std::move(star));
+            for (EP* e : {const_cast<EP*>(&x.bound), const_cast<EP*>(&x.def)}) a.push_back(*e ? lambdaE(std::move(*e), l) : std::make_unique<Expr>(EK::Nil, l));
+            f->body.push_back(assign(nameE(x.name, l), callE("__type_param", std::move(a), l), l));
+        }
+        auto ret = std::make_unique<Stmt>(SK::Return, l);
+        if (s->k == SK::Assign) ret->e = std::move(s->v);
+        else {
+            const bool cls = s->k == SK::Class;
+            if (cls) { std::vector<EP> a; a.push_back(typeParamNames(ps, l)); s->targets.push_back(callE("__type_base", std::move(a), l)); }
+            f->body.push_back(std::move(s));
+            auto at = std::make_unique<Expr>(EK::Attr, l); at->a = nameE(n, l); at->s = "__type_params__";
+            f->body.push_back(assign(std::move(at), typeParamNames(ps, l), l));
+            ret->e = nameE(n, l);
+        }
+        f->body.push_back(std::move(ret));
+        out.push_back(std::move(f));
+        auto call = std::make_unique<Expr>(EK::Call, l); call->a = nameE(hidden, l);
+        EP v = std::move(call);
+        for (size_t i = decos.size(); i-- > 0;) { auto c = std::make_unique<Expr>(EK::Call, l); c->a = std::move(decos[i]); c->items.push_back(std::move(v)); v = std::move(c); }
+        out.push_back(assign(nameE(n, l), std::move(v), l));
+        auto del = std::make_unique<Stmt>(SK::Del, l);
+        del->e = nameE(hidden, l);
+        out.push_back(std::move(del));
+    }
+    void typeParamList(std::vector<TypeParam>& out) {
         if (!accept("[")) return;
+        if (at("]")) throw VxError("Type parameter list cannot be empty", peek().line);
         while (!at("]")) {
             int star = accept("**") ? 2 : accept("*") ? 1 : 0;
-            (void)star;
-            std::string n = name();
-            if (accept(":")) expr();
-            if (accept("=")) starExpr();
-            auto s = std::make_unique<Expr>(EK::Str, l);
-            s->s = n;
-            std::vector<EP> a;
-            a.push_back(std::move(s));
-            if (typeParams) typeParams->push_back(assign(nameE(n, l), callE("__type_param", std::move(a), l), l));
+            TypeParam x{name(), star, nullptr, nullptr};
+            for (auto& y : out) if (y.name == x.name) throw VxError("duplicate type parameter '" + x.name + "'", peek().line);
+            if (accept(":")) { if (star) throw VxError(std::string("cannot use bound with ") + (star == 1 ? "TypeVarTuple" : "ParamSpec"), peek().line); x.bound = expr(); }
+            if (accept("=")) x.def = starExpr();
+            else if (!out.empty() && out.back().def) throw VxError("non-default type parameter '" + x.name + "' follows default type parameter", peek().line);
+            out.push_back(std::move(x));
             if (!accept(",")) break;
         }
         expect("]");
@@ -848,7 +898,7 @@ private:
             auto s = std::make_unique<Stmt>(SK::Def, t.line);
             s->async = async;
             s->name = name();
-            typeParamList(t.line);
+            typeParamList(s->tparams);
             expect("(");
             s->params = params(")");
             expect(")");
@@ -862,7 +912,7 @@ private:
         if (t.s == "class") {
             auto s = std::make_unique<Stmt>(SK::Class, t.line);
             s->name = name();
-            typeParamList(t.line);
+            typeParamList(s->tparams);
             if (accept("(")) {          // bases (several allowed) and keyword arguments (metaclass=…, __init_subclass__ arguments)
                 while (!at(")")) {
                     if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") {

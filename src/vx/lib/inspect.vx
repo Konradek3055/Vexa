@@ -361,3 +361,37 @@ def getargs(co):
     if co.co_flags & 8: kw = names[at]
     return Arguments(names[:n + k], var, kw)
 def getargvalues(frame): a = getargs(frame.f_code); return ArgInfo(*a, frame.f_locals)
+class EndOfBlock(Exception): pass
+class BlockFinder:
+    """Gets the tokens of a definition one by one and stops at its end."""
+    def __init__(self): self.indent, self.islambda, self.started, self.passline, self.indecorator, self.last, self.body_col0 = 0, False, False, False, False, 1, None
+    def tokeneater(self, type, token, srowcol, erowcol, line):
+        import tokenize as t
+        if not self.started and not self.indecorator:
+            if token == "@": self.indecorator = True
+            elif token in ("def", "class", "lambda"): self.islambda, self.started = token == "lambda", True
+            self.passline = True
+        elif type == t.NEWLINE:
+            self.passline, self.last = False, srowcol[0]
+            if self.islambda: raise EndOfBlock
+            if self.indecorator: self.indecorator = False
+        elif self.passline: pass
+        elif type == t.INDENT:
+            if self.body_col0 is None and self.started: self.body_col0 = erowcol[1]
+            self.indent += 1
+            self.passline = True
+        elif type == t.DEDENT:
+            self.indent -= 1
+            if self.indent <= 0: raise EndOfBlock
+        elif type == t.COMMENT:
+            if self.body_col0 is not None and srowcol[1] >= self.body_col0: self.last = srowcol[0]
+        elif self.indent == 0 and type not in (t.COMMENT, t.NL): raise EndOfBlock
+def getblock(lines):
+    import tokenize
+    b = BlockFinder()
+    try:
+        for t in tokenize.generate_tokens(iter(lines).__next__): b.tokeneater(*t)
+    except (EndOfBlock, IndentationError): pass
+    except SyntaxError as e:
+        if "unmatched" not in str(e): raise
+    return lines[:b.last]

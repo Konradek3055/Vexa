@@ -1,0 +1,148 @@
+# Classes and errors: metaclasses, original bases, attributes of static methods, traceback objects, character names
+import types, typing, sys
+class Meta(type): pass
+def wm(meta, *bases):
+    class metaclass(type):
+        def __new__(cls, name, this_bases, d):
+            return meta(name, bases, d)
+        @classmethod
+        def __prepare__(cls, name, this_bases): return meta.__prepare__(name, bases)
+    return type.__new__(metaclass, 'temporary_class', (), {})
+class X(wm(Meta)): pass
+print(type(X), X.__mro__, X.__name__)
+class X2(wm(Meta, dict)): a=1
+print(type(X2), X2.__mro__, X2(a=1))
+def mk(c):
+    d = dict(c.__dict__); d.pop('__dict__',None); d.pop('__weakref__',None); d['__module__']='zzz'; return type(c)(c.__name__, c.__bases__, d)
+Y=mk(X2); print(Y.__module__, type(Y), Y)
+for kw in ({'x':3},{'sep':3},{'end':3}):
+    try: print(1,**kw)
+    except TypeError as e: print(e)
+def g(): raise ValueError(1)
+try:
+    try: g()
+    except ValueError as e: tb=e.__traceback__; print(tb is e.__traceback__); raise
+except ValueError as e:
+    x=e.__traceback__; print(x is tb, x.tb_next is tb.tb_next)
+def r(v,t):
+    raise v.with_traceback(t)
+try: r(e0:=ValueError(3), tb)
+except ValueError as e:
+    n=0; t=e.__traceback__
+    while t: n+=1; t=t.tb_next
+    print(n, e.__traceback__.tb_next.tb_next is tb)
+class G(typing.Generic[T:=typing.TypeVar('T')]): pass
+class H(G[int], list): pass
+print(G.__orig_bases__, H.__orig_bases__, H.__bases__, types.get_original_bases(H), types.resolve_bases((G[int],)))
+import types, functools, sys, warnings, codecs
+def g(): yield 1
+x=g(); print(x.gi_code.co_name, x.gi_code.co_filename[-5:], x.gi_yieldfrom)
+print(types.CellType.__name__, type((lambda: x).__code__).__name__)
+class A:
+    def f(self): pass
+    @staticmethod
+    def s(): pass
+    @classmethod
+    def c(cls): pass
+m=types.MethodType(A.f, A()); print(m)if 0 else print(type(m).__name__)
+s=staticmethod(lambda: 1); s.example=3; print(s.example, s.__dict__.get('example'))
+c=classmethod(lambda k: 1); c.example=3; print(c.example)
+def f(): pass
+f.a=1
+for z in (staticmethod(f),classmethod(f)): print(z.__name__, z.__wrapped__ is f)
+try: "%(a)s" % 3
+except TypeError as e: print(e)
+class M:
+    def __getitem__(self,k): return "<"+k+">"
+    def __int__(self): return 4
+    def __float__(self): return 1.5
+try: print("%(a)s" % M())
+except TypeError as e: print(e)
+for ff in ("%i","%d","%f","%x"):
+    try: print(ff % M())
+    except TypeError as e: print(e)
+def wr(w):
+    def k(*a): pass
+    k.__dict__.update(melon='egg')
+    return functools.update_wrapper(k,w)
+f.__dict__['foo']='bar'
+try: functools.update_wrapper(lambda: 1, f, ['__name__'], ['zz'])
+except AttributeError as e: print("AE", e)
+print(wr(f).__dict__.keys())
+class W(warnings.catch_warnings):
+    def __init__(self):
+        super().__init__(record=True); self._entered=False
+    def __enter__(self):
+        r=super().__enter__(); self._entered=True; return self
+    def __exit__(self,*a):
+        super().__exit__(*a); print("ent", self._entered)
+with W(): pass
+print(repr("\N{BYTE ORDER MARK}ab".startswith("\ufeff")), ascii(b"\xef\xbb\xbfab".decode("utf-8-sig")), ascii("ab".encode("utf-8-sig")))
+def gen():
+    try: yield
+    except StopIteration as e: raise e
+G=gen(); next(G)
+try: G.throw(StopIteration(3))
+except BaseException as e: print(type(e), e, repr(e.__cause__))
+try: raise ValueError(1)
+except ValueError as e:
+    tb=e.__traceback__
+    t2=types.TracebackType(tb,tb.tb_frame,tb.tb_lasti,tb.tb_lineno); print(t2.tb_next is tb, e.with_traceback(t2).__traceback__ is t2)
+class S:
+    __slots__=("q","__weakref__")
+import unicodedata as ud, re
+for c in "aż€한字\u200b\U0001F600\n": print(ud.name(c, "-"))
+for n in ("LATIN SMALL LETTER A","euro sign","LINE FEED","HANGUL SYLLABLE HAN","CJK UNIFIED IDEOGRAPH-5B57","KEYCAP DIGIT ONE","NOPE","nbsp",""):
+    try: print(ascii(ud.lookup(n)))
+    except KeyError as e: print(e)
+print("\N{GREEK SMALL LETTER ALPHA}\N{EM DASH}" == "α—", b"\N", r"\N{x}", f"\N{DIGIT ONE}{2}", re.findall(r"\N{EURO SIGN}[\N{DIGIT ONE}-\N{DIGIT FOUR}]", "€3 €7"), "aż".encode("ascii", "namereplace"))
+def w1():
+    try: yield
+    finally: print("done")
+def w2(): yield
+for w in (w1,w2):
+    g=w(); next(g); ex=StopIteration()
+    try: g.throw(ex)
+    except StopIteration as e: print("SI")
+    except RuntimeError as e: print(e, e.__cause__ is ex, e.__context__ is ex)
+def m2():
+    try: yield
+    except Exception: raise Exception("m2")
+g=m2(); next(g); m1=Exception("m1")
+try: g.throw(m1)
+except Exception as e: print(e, repr(e.__context__))
+def m3():
+    try: yield
+    except Exception:
+        try: yield 5
+        except KeyError: raise Exception("m3")
+g=m3(); next(g)
+try: print(g.throw(m1)); print(g.throw(KeyError(2)))
+except Exception as e: print(e, repr(e.__context__), repr(e.__context__.__context__))
+class U(Exception):
+    def __repr__(self): raise ValueError("r")
+    def __str__(self): raise ValueError("s")
+class B(Exception):
+    def __repr__(self): raise U
+    def __str__(self): raise U
+class K:
+    def __str__(self): raise B
+try: str(K())
+except Exception as e:
+    print(type(e).__name__)
+    try: repr(e)
+    except Exception as e2:
+        print(type(e2).__name__)
+        try: f"{e2!r}"
+        except Exception as e3: print(type(e3).__name__, e3)
+class M(type):
+    def __eq__(c,o): return o is int or c is o
+    def __hash__(c): return 7
+    def __lt__(c,o): return True
+class A(metaclass=M): pass
+print(A==int, A==str, A!=int, A in (int,), A in [str], hash(A), A<int, {A:1}.get(A), [int].index(A) if 0 else '', int==A, int in (A,))
+class Px:
+    def __init__(self, v): self._v = v
+    @property
+    def __class__(self): return self._v.__class__
+print(isinstance(Px("a"), str), isinstance(Px(1), (str, int)), isinstance(Px(1), str), type(Px(1)).__name__, isinstance(Px(1), Px))

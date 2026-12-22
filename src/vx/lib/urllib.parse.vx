@@ -131,3 +131,43 @@ def urldefrag(url):
     p = urlparse(url)
     return DefragResult(urlunparse(p._replace(fragment="")), p.fragment) if "#" in url else DefragResult(url, "")
 def unwrap(url): return url.strip().removeprefix("<").removesuffix(">").removeprefix("URL:")
+
+uses_query, uses_fragment, uses_relative = [""] + sorted({"http", "wais", "imap", "https", "shttp", "mms", "gopher", "rtsp", "rtsps", "rtspu", "sip", "sips"}), ["", "ftp", "hdl", "http", "gopher", "news", "nntp", "wais", "https", "shttp", "snews", "file", "prospero"], uses_relative
+def _splitport(host):
+    h, c, p = host.rpartition(":")
+    return (h, p or None) if c and (p.isdigit() or not p) and not (h.startswith("[") and not h.endswith("]")) else (host, None)
+def _splitnport(host, defport=-1):
+    h, c, p = host.rpartition(":")
+    return (h, int(p) if p.isdigit() else None if p else defport) if c else (host, defport)
+def _splituser(host):
+    u, at, h = host.rpartition("@")
+    return (u if at else None), h
+def _splitpasswd(user):
+    u, c, p = user.partition(":")
+    return u, (p if c else None)
+def _splitquery(url):
+    p, q, v = url.rpartition("?")
+    return (p, v) if q else (url, None)
+def _splittag(url):
+    p, q, v = url.rpartition("#")
+    return (p, v) if q else (url, None)
+def _splitattr(url): return url.split(";")[0], url.split(";")[1:]
+def _splitvalue(attr):
+    a, e, v = attr.partition("=")
+    return a, (v if e else None)
+def _splittype(url):
+    t, c, r = url.partition(":")
+    return (t.lower(), r) if c and t and "/" not in t else (None, url)
+def _splithost(url):
+    if not url.startswith("//"): return None, url
+    n = min([i for i in (url.find(c, 2) for c in "/#?") if i >= 0], default=len(url))
+    host, path = url[2:n], url[n:]
+    return host, ("/" + path if path and path[0] != "/" else path)
+def _old(name, f):
+    def g(*a, **kw):
+        import warnings
+        warnings.warn(f"urllib.parse.{name}() is deprecated as of 3.8, use urllib.parse.urlparse() instead", DeprecationWarning, 2)
+        return f(*a, **kw)
+    g.__name__ = name
+    return g
+for _n in ("splitport", "splitnport", "splituser", "splitpasswd", "splitquery", "splittag", "splitattr", "splitvalue", "splittype", "splithost"): globals()[_n] = _old(_n, globals()["_" + _n])

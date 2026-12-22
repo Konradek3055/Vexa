@@ -1,0 +1,79 @@
+# Generic classes: [T] syntax (PEP 695, 696), Generic[T], bases that name their replacement, metaclasses that make other classes
+import typing, inspect
+class A[T: int, *Ts, **P]:
+    x: T
+    k = 5
+    def m[U: (int, str) = str](self, a: U, b=3) -> list[U]:
+        return (type(self).__name__, __class__.__name__, a, b, super().__repr__()[:9])
+    @staticmethod
+    def s[V](a: V): return a
+    @classmethod
+    def c[V](cls, a: V): return cls, a
+print(A, A.__type_params__, A.__bases__, A.__qualname__, A.m.__qualname__, A.m.__type_params__, A.__orig_bases__)
+a=A(); print(a.m(1)); print(A.s(3), A.c(3)); print([q for q in vars(A) if '<' in q])
+u=A.m.__type_params__[0]; print(u.__name__, u.__constraints__, u.__bound__, u.__default__, u.has_default(), u.__infer_variance__)
+t=A.__type_params__; print(t[0].__bound__, [type(q).__name__ for q in t], t[1].__default__, t[2].args)
+def f[T](a: T, b: "T" = None) -> T:
+    def g[X](z: X): nonlocal a; a = z; return a, T
+    return g(5)
+print(f(1), f.__type_params__, f.__qualname__, f.__name__)
+def deco(n):
+    def d(fn): print(n, fn.__name__, fn.__type_params__); return fn
+    return d
+@deco(1)
+@deco(2)
+def h[Q](x: Q): return x
+type L[T] = list[T] | None
+type R = dict[str, R]
+type N = Undefined
+print(L, L.__value__, L.__type_params__, R.__value__, L[int], type(L).__name__)
+try: N.__value__
+except NameError as e: print(e)
+try: T
+except NameError as e: print(e)
+class B[T](A[T, int, [str]], dict): pass
+print(B.__mro__[:2], B.__parameters__, B.__orig_bases__[1:])
+class Box[T=int]:
+    def __init__(self, v: T): self.v=v
+print(Box[str](3).v, Box[str], Box(4).v, Box[()] if 0 else '')
+async def co[T](x: T): return x
+import asyncio; print(asyncio.run(co(4)))
+def gen[T](*xs: T): yield from xs
+print(list(gen(1,2)))
+for src in ("def f[T,T](): pass","def f[](): pass","class A[T=int, U]: pass","def f[*T: int](): pass"):
+    try: compile(src,'x','exec'); print('ok')
+    except SyntaxError as e: print(e.msg)
+@typing.final
+class Fr[T]:
+    "doc"
+    class In[U]: 
+        def z(self): pass
+print(Fr.__doc__, Fr.In.z.__qualname__, Fr.In.__qualname__)
+from typing import *
+import types
+T=TypeVar('T');U=TypeVar('U')
+class B(Generic[T]):
+    def __init__(self,x=None): self.x=x
+class C(Generic[T,U], B[T]): pass
+class D(B[int], list): pass
+class E(List[T]): __mro__=0
+class F[K,V](B[K]): pass
+class P(Protocol[T]):
+    def f(self)->T: ...
+for c in (B,C,D,F,P): print(c.__name__, c.__bases__, getattr(c,'__orig_bases__',None), c.__parameters__, [k.__name__ for k in c.__mro__])
+for f in (lambda: C[int], lambda: D[int], lambda: B[int,str], lambda: C[int,str][str]):
+    try: print(f())
+    except TypeError as e: print(e)
+x=C[T,int]; print(x, x.__parameters__, x[str], get_origin(x), get_args(x))
+print(get_type_hints(B), types.get_original_bases(D), types.get_original_bases(B), types.get_original_bases(int))
+class M(type): 
+    def __new__(m,n,b,ns,**k): print(n,b,sorted(q for q in ns if q not in ('__firstlineno__','__static_attributes__','__classdictcell__'))); return super().__new__(m,n,b,ns)
+class Z(dict, metaclass=M): pass
+class Y(Z): "doc"
+class W(Y, B[int]): 
+    def f(self): pass
+print(W.__orig_bases__, W.__bases__, Y.__dict__['__doc__'], Y.__dict__['__module__'], '__doc__' in W.__dict__, W.__dict__['__doc__'])
+class Q(object, metaclass=M): pass
+class H1: pass
+class R(H1, dict): pass
+print(R.__bases__, R.__mro__)

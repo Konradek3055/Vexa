@@ -25,7 +25,7 @@ const std::string& strArg(VM& vm, int argc, Value* a, int i, const char* what) {
     return S(a[i]);
 }
 size_t charCount(const std::string& s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
-bool isAscii(const std::string& s) { for (unsigned char c : s) if (c >= 0x80) return false; return true; }
+bool isAscii(const std::string& s) { return ObjStr::plain(s); }
 /** Byte offset of character number `ch` (at most the end of the text). */
 size_t byteAt(const std::string& s, size_t ch) {
     size_t i = 0;
@@ -214,10 +214,11 @@ static size_t spaceBefore(const std::string& s, size_t e) {
 
 /** "…" % args */
 std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) {      // raw: b"…" % args
-    ValVec a;
+    Rooted<ValVec> a(vm);
     const bool tuple = args.isObj() && args.o->type == OT::List && ((ObjList*)args.o)->tuple;
-    const bool mapping = args.isObj() && args.o->type == OT::Dict && !((ObjDict*)args.o)->isSet;
+    const bool mapping = args.isObj() && ((args.o->type == OT::Dict && !((ObjDict*)args.o)->isSet) || (args.o->type == OT::Inst && ((ObjInst*)args.o)->cls->lookup(vm.str("__getitem__"))));
     if (tuple) a = ((ObjList*)args.o)->v; else a.push_back(args);
+    VM::RootScope roots(vm);
     std::string out;
     size_t k = 0;
     bool named = false;
@@ -236,6 +237,7 @@ std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) 
             if (e == std::string::npos) vm.fail("ValueError", "incomplete format key");
             if (!mapping) vm.fail("TypeError", "format requires a mapping");
             v = vm.getIndex(args, raw ? vm.bytes(fmt.substr(i + 1, e - i - 1)) : vm.strv(fmt.substr(i + 1, e - i - 1)));
+            if (args.o->type == OT::Inst) vm.roots.push_back(v);
             have = named = true;
             i = e + 1;
         }
@@ -265,7 +267,15 @@ std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) 
         char t = fmt[i];
         if (left) { f.align = '<'; f.zero = false; }
         auto number = [&]() {
-            if (!(v.isNum() || v.isBool() || isIntLike(v))) vm.fail("TypeError", std::string("%") + t + " format: a real number is required, not " + vm.typeName(v));
+            if (v.isObj() && v.o->type == OT::Inst) {
+                const bool real = std::strchr("eEfFgG", t), whole = std::strchr("diu", t);
+                for (const char* n : {real ? "__float__" : whole ? "__int__" : "__index__", "__index__"}) if (Value* m = ((ObjInst*)v.o)->cls->lookup(vm.str(n))) {
+                    v = vm.callValue(vm.bindMember(v, *m, ((ObjInst*)v.o)->cls), 0, nullptr);
+                    vm.roots.push_back(v);
+                    break;
+                }
+            }
+            if (!(v.isNum() || v.isBool() || isIntLike(v))) vm.fail("TypeError", std::string("%") + t + (std::strchr("xXo", t) ? " format: an integer is required, not " : " format: a real number is required, not ") + vm.typeName(v));
         };
         switch (t) {
             case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': {
@@ -409,12 +419,13 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
     auto range = [&](int first, size_t& lo, size_t& hi) {
         lo = 0; hi = s.size();
         if (argc <= first) return true;
-        int64_t n = (int64_t)charCount(s), st = a[first].isNil() ? 0 : vm.intArg(a[first], m.c_str()), en = argc > first + 1 && !a[first + 1].isNil() ? vm.intArg(a[first + 1], m.c_str()) : n;
+        auto* str = (ObjStr*)recv.o;
+        int64_t n = (int64_t)str->chars(), st = a[first].isNil() ? 0 : vm.intArg(a[first], m.c_str()), en = argc > first + 1 && !a[first + 1].isNil() ? vm.intArg(a[first + 1], m.c_str()) : n;
         if (st < 0) st = std::max<int64_t>(0, st + n);
         if (en < 0) en += n;
         en = std::min(en, n);
         if (st > n || en < st) return false;
-        lo = byteAt(s, (size_t)st); hi = byteAt(s, (size_t)en);
+        lo = str->byteAt((size_t)st); hi = str->byteAt((size_t)en);
         return true;
     };
     switch (m[0]) {
@@ -522,12 +533,10 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                 size_t lo, hi, k = std::string::npos;
                 if (range(1, lo, hi) && p.size() <= hi - lo) {
                     if (m[0] == 'r') { k = s.rfind(p, hi - p.size()); if (k != std::string::npos && k < lo) k = std::string::npos; }
-                    else { k = s.find(p, lo); if (k != std::string::npos && k + p.size() > hi) k = std::string::npos; }
+                    else { k = std::string_view(s).substr(0, hi).find(p, lo); if (k == std::string_view::npos) k = std::string::npos; }
                 }
                 if (k == std::string::npos) { if (m == "index" || m == "rindex") vm.fail("ValueError", "substring not found"); out = Value::num(-1); return true; }
-                size_t n = 0;                      // position in characters, not bytes
-                for (size_t i = 0; i < k; i++) n += ((unsigned char)s[i] & 0xC0) != 0x80;
-                out = Value::num((double)n);
+                out = Value::num((double)((ObjStr*)recv.o)->charAt(k));         // in characters, not bytes
                 return true;
             }
             if (m == "count") {
@@ -536,13 +545,13 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                 if (!range(1, lo, hi)) { out = Value::num(0); return true; }
                 if (p.empty()) { out = Value::num((double)charCount(s.substr(lo, hi - lo)) + 1); return true; }
                 int64_t n = 0;
-                for (size_t k = lo; (k = s.find(p, k)) != std::string::npos && k + p.size() <= hi; k += p.size()) n++;
+                for (size_t k = lo; (k = std::string_view(s).substr(0, hi).find(p, k)) != std::string_view::npos; k += p.size()) n++;
                 out = Value::num((double)n);
                 return true;
             }
             if (m == "format") { int idx = 0; out = vm.strv(strFormat(vm, s, argc, a, kw, Value::nil(), idx, 0)); return true; }
             if (m == "format_map") { if (argc != 1) vm.fail("TypeError", "format_map() takes exactly one argument"); int idx = 0; out = vm.strv(strFormat(vm, s, 0, nullptr, nullptr, a[0], idx, 0)); return true; }
-            if (m == "isascii") { out = Value::boolean(isAscii(s)); return true; }
+            if (m == "isascii") { out = Value::boolean(((ObjStr*)recv.o)->isAscii()); return true; }
             if (m == "isidentifier") {
                 bool ok = !s.empty(), first = true;
                 for (uint32_t c : uni::decode(s)) { ok = ok && (uni::flags(c) & (first ? uni::F_START : uni::F_CONTINUE)); first = false; }
@@ -629,7 +638,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
     size_t lo, hi;
     if (argc < 1) vm.fail("TypeError", m + "() takes at least 1 argument");
     bool in = range(1, lo, hi), ok = false;
-    ValVec opts = a[0].isObj() && a[0].o->type == OT::List && ((ObjList*)a[0].o)->tuple ? ((ObjList*)a[0].o)->v : ValVec{a[0]};
+    Rooted<ValVec> opts(vm, a[0].isObj() && a[0].o->type == OT::List && ((ObjList*)a[0].o)->tuple ? ((ObjList*)a[0].o)->v : ValVec{a[0]});
     for (auto& x : opts) {
         if (!isStr(x)) vm.fail("TypeError", m + " first arg must be str or a tuple of str, not " + vm.typeName(x));
         auto& p = S(x);

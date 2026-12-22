@@ -1,0 +1,13 @@
+# Positions in texts that are not ASCII
+s="ab"*100+"ż€x"*500+"😀q"*70
+print(len(s), s[199],s[200],s[201],s[-1],s[-2], s[300:310], s[5:-5:97], s.find("😀"), s.rfind("ż"), s.index("x",400), s.find("q",1700,1705), s.count("€",300,600), s.startswith("ż",200), s.endswith("😀q"))
+import random
+random.seed(1); cs=list(s)
+for _ in range(3000):
+    a=random.randrange(-10,len(s)+10); b=random.randrange(-10,len(s)+10)
+    assert s[a:b]=="".join(cs[a:b]),(a,b)
+    if 0<=a<len(s): assert s[a]==cs[a]
+    c=random.choice("abżq€😀"); assert s.find(c,a,b)==(next((i for i in range(*slice(a,b).indices(len(s))) if cs[i]==c),-1)),(c,a,b)
+t=""
+for i in range(300): t+="ż" if i%7==0 else "a"; assert len(t)==i+1 and t[-1]==("ż" if i%7==0 else "a")
+print(len(t))

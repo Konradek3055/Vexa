@@ -18,7 +18,8 @@ MethodType = type(_C().m)
 BuiltinFunctionType = type(len)
 NoneType = type(None)
 BuiltinMethodType = BuiltinFunctionType
-WrapperDescriptorType = MethodWrapperType = MethodDescriptorType = ClassMethodDescriptorType = GetSetDescriptorType = MemberDescriptorType = BuiltinFunctionType
+WrapperDescriptorType = MethodWrapperType = MethodDescriptorType = ClassMethodDescriptorType = GetSetDescriptorType = BuiltinFunctionType
+from _types import _member as MemberDescriptorType
 async def _co(): pass
 async def _ag(): yield
 _c = _co()
@@ -42,6 +43,7 @@ class CellType:
     def __init__(self, *v):
         if v: self.cell_contents = v[0]
     def __repr__(self): return "<cell>" if hasattr(self, "cell_contents") else "<cell: empty>"
+CellType.__name__ = CellType.__qualname__ = "cell"
 class mappingproxy:
     """Read-only view of a dict."""
     __slots__ = ("_m",)

@@ -28,7 +28,7 @@ void VM::swapContext(Context& c) {
     std::swap(sp, c.sp); std::swap(openUpvals, c.openUpvals);
     std::swap(curExc, c.curExc); std::swap(prevExc, c.prevExc); std::swap(genThrow, c.genThrow);
     std::swap(pendingClass, c.pendingClass); std::swap(compilingGlobals, c.compilingGlobals);
-    std::swap(nativeDepth, c.nativeDepth); std::swap(dataDepth, c.dataDepth); std::swap(bareRaise, c.bareRaise); std::swap(stackBase, c.stackBase);
+    std::swap(nativeDepth, c.nativeDepth); std::swap(dataDepth, c.dataDepth); std::swap(bareRaise, c.bareRaise); std::swap(stackBase, c.stackBase); std::swap(localRoots, c.localRoots);
 }
 
 namespace {
@@ -41,6 +41,7 @@ void release(VM& vm, std::unique_lock<std::mutex>& lk) {
     auto& t = *vm.threads;
     if (!mine) mine = new VM::Context();
     mine->safe = vm.nativeDepth <= 1;
+    if (!mine->safe) { mine->scannable = VM::saveRegs(mine->regs); mine->stackTop = (const char*)((uintptr_t)VM::stackNow() & ~(uintptr_t)15); }
     vm.swapContext(*mine);
     vm.contexts.push_back(mine);
     t.held = false;
@@ -151,7 +152,7 @@ void installThreads(VM& vm) {
             vm.stackBase = VM::stackNow();
             if (!t.stopping) {
                 try {
-                    std::vector<Value> args;
+                    Rooted<std::vector<Value>> args(vm);
                     for (auto& x : ((ObjList*)vm.stack[1].o)->v) args.push_back(x);
                     vm.callValue(vm.stack[0], (int)args.size(), args.data());
                 } catch (VxError& e) {

@@ -1,0 +1,86 @@
+# robots.txt: which pages a crawler may fetch.
+import collections, urllib.parse, time
+__all__ = ["RobotFileParser"]
+RequestRate = collections.namedtuple("RequestRate", "requests seconds")
+def _norm(path): return urllib.parse.quote(urllib.parse.unquote(path), safe="/?=&%:;@+,!$*'()~") or "/"
+class RuleLine:
+    def __init__(self, path, allowance):
+        if path == "" and not allowance: allowance = True
+        self.path, self.allowance = _norm(urllib.parse.urlunparse(urllib.parse.urlparse(path))), allowance
+    def applies_to(self, filename): return self.path == "*" or filename.startswith(self.path)
+    def __str__(self): return ("Allow" if self.allowance else "Disallow") + ": " + self.path
+class Entry:
+    def __init__(self): self.useragents, self.rulelines, self.delay, self.req_rate = [], [], None, None
+    def __str__(self):
+        out = [f"User-agent: {a}" for a in self.useragents]
+        if self.delay is not None: out.append(f"Crawl-delay: {self.delay}")
+        if self.req_rate is not None: out.append(f"Request-rate: {self.req_rate.requests}/{self.req_rate.seconds}")
+        return "\n".join(out + [str(r) for r in self.rulelines])
+    def applies_to(self, useragent):
+        name = useragent.split("/")[0].lower()
+        return any([a == "*" or a.lower() in name for a in self.useragents])
+    def allowance(self, filename): return next((r.allowance for r in self.rulelines if r.applies_to(filename)), True)
+class RobotFileParser:
+    def __init__(self, url=""):
+        self.entries, self.sitemaps, self.default_entry, self.disallow_all, self.allow_all, self.last_checked = [], [], None, False, False, 0
+        self.set_url(url)
+    def mtime(self): return self.last_checked
+    def modified(self): self.last_checked = time.time()
+    def set_url(self, url):
+        self.url = url
+        self.host, self.path = urllib.parse.urlparse(url)[1:3]
+    def read(self):
+        import urllib.request, urllib.error
+        try: f = urllib.request.urlopen(self.url)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403): self.disallow_all = True
+            elif 400 <= e.code < 500: self.allow_all = True
+            e.close()
+        else: self.parse(f.read().decode("utf-8", "surrogateescape").splitlines())
+    def _add_entry(self, e):
+        if "*" not in e.useragents: self.entries.append(e)
+        elif self.default_entry is None: self.default_entry = e
+    def parse(self, lines):
+        state, entry = 0, Entry()                    # 0: nothing yet, 1: after a user agent, 2: after a rule
+        self.modified()
+        for line in lines:
+            if not line:
+                if state == 2: self._add_entry(entry)
+                if state: entry, state = Entry(), 0
+            key, colon, value = line.partition("#")[0].strip().partition(":")
+            if not colon: continue
+            key, value = key.strip().lower(), urllib.parse.unquote(value.strip())
+            if key == "user-agent":
+                if state == 2:
+                    self._add_entry(entry)
+                    entry = Entry()
+                entry.useragents.append(value)
+                state = 1
+            elif key == "sitemap": self.sitemaps.append(value)
+            elif state and key in ("disallow", "allow"):
+                entry.rulelines.append(RuleLine(value, key == "allow"))
+                state = 2
+            elif state and key == "crawl-delay":
+                if value.isdigit(): entry.delay = int(value)
+                state = 2
+            elif state and key == "request-rate":
+                n = value.split("/")
+                if len(n) == 2 and n[0].strip().isdigit() and n[1].strip().isdigit(): entry.req_rate = RequestRate(int(n[0]), int(n[1]))
+                state = 2
+        if state == 2: self._add_entry(entry)
+    def _entry(self, useragent): return next((e for e in self.entries if e.applies_to(useragent)), self.default_entry)
+    def can_fetch(self, useragent, url):
+        if self.disallow_all: return False
+        if self.allow_all: return True
+        if not self.last_checked: return False
+        u = urllib.parse.urlparse(urllib.parse.unquote(url))
+        e = self._entry(useragent)
+        return e.allowance(_norm(urllib.parse.urlunparse(("", "", u.path, u.params, u.query, u.fragment)))) if e else True
+    def crawl_delay(self, useragent):
+        e = self._entry(useragent) if self.mtime() else None
+        return e.delay if e else None
+    def request_rate(self, useragent):
+        e = self._entry(useragent) if self.mtime() else None
+        return e.req_rate if e else None
+    def site_maps(self): return self.sitemaps or None
+    def __str__(self): return "\n\n".join([str(e) for e in self.entries + ([self.default_entry] if self.default_entry is not None else [])])

@@ -1,4 +1,4 @@
-# Properties of characters. Names (name, lookup) are left out: they would add more than a megabyte.
+# Properties and names of characters.
 unidata_version = __uni(10, "a")
 _none = object()
 def _or(v, default, what):
@@ -20,6 +20,11 @@ def normalize(form, s):
     return s if s.isascii() else __uni(9, s, _FORMS[form])
 def is_normalized(form, s): return normalize(form, s) == s
 def name(c, default=_none):
-    if default is _none: raise ValueError("no such name (VX has no table of character names)")
+    n = __uni(11, c)
+    if n is not None: return n
+    if default is _none: raise ValueError("no such name")
     return default
-def lookup(name): raise KeyError(f"undefined character name '{name}' (VX has no table of character names)")
+def lookup(name):
+    s = __uni(12, name)
+    if s is None: raise KeyError(f"undefined character name '{name}'")
+    return s

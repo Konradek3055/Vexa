@@ -378,7 +378,7 @@ private:
                 break;
             case SK::Def:
                 for (auto& d : s->decos) expr(d.get());
-                function(s->name, s->params, s->body, nullptr, l, cur->inClass(), s->async, s->ann.get());
+                function(s->name, s->params, s->body, nullptr, l, cur->inClass() || (cur->fn && cur->fn->isMethod && cur->fn->name.rfind("<generic parameters of ", 0) == 0), s->async, s->ann.get());
                 if (cur->inClass()) emit(OP_SET_OWNER, cur->classes.back().slot, l);
                 for (size_t i = 0; i < s->decos.size(); i++) emit(OP_CALL, 1, l);
                 storeName(s->name, l);
@@ -650,7 +650,7 @@ private:
         }
         for (auto& d : s->decos) expr(d.get());
         emit(OP_CLASS, nameConst(qualify(s->name)), l);
-        for (auto& b : s->targets) { const bool star = b->k == EK::Star; expr(star ? b->a.get() : b.get()); emit(OP_INHERIT, star ? 1 : 0, l); }
+        for (auto& b : s->targets) { const bool star = b->k == EK::Star; expr(star ? b->a.get() : b.get()); emit(OP_INHERIT, (star ? 1 : 0) | (&b == &s->targets.back() ? 2 : 0), l); }
         int slot = newTemp();
         emit(OP_SET_LOCAL, slot, l);
         // keyword arguments are evaluated outside the body
@@ -697,7 +697,10 @@ private:
     std::string qualify(const std::string& name) {
         if (!cur) return name;
         if (cur->inClass()) return cur->classes.back().qual + "." + name;
-        return cur->module ? name : cur->fn->qualname() + ".<locals>." + name;
+        if (cur->module) return name;
+        const std::string& q = cur->fn->qualname();
+        if (const size_t g = q.rfind("<generic parameters of "); g != std::string::npos && q.back() == '>') return q.substr(0, g) + name;
+        return q + ".<locals>." + name;
     }
     /** Pushes the value of an annotation; when it cannot be evaluated (a name defined later, a type only a checker knows) its text. */
     void annotation(Expr* type, const std::string& text, int l) {

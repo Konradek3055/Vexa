@@ -1,0 +1,36 @@
+# What urllib.request returns for addresses that are not on the web: a file with headers.
+class addbase:
+    """A file object together with everything needed to use it as one."""
+    def __init__(self, fp): self.fp, self.file, self.delete, self.name = fp, fp, False, "<urllib response>"
+    def __repr__(self): return f"<{type(self).__name__} whose fp = {self.file!r}>"
+    def __getattr__(self, name):
+        if name in ("fp", "file"): raise AttributeError(name)
+        return getattr(self.file, name)
+    def __iter__(self): return iter(self.file)
+    def __enter__(self):
+        if self.fp.closed: raise ValueError("I/O operation on closed file")
+        return self
+    def __exit__(self, *a): self.close()
+    def close(self): self.fp.close()
+class addclosehook(addbase):
+    def __init__(self, fp, closehook, *hookargs):
+        super().__init__(fp)
+        self.closehook, self.hookargs = closehook, hookargs
+    def close(self):
+        try:
+            f, a, self.closehook, self.hookargs = self.closehook, self.hookargs, None, None
+            if f: f(*a)
+        finally: super().close()
+class addinfo(addbase):
+    def __init__(self, fp, headers):
+        super().__init__(fp)
+        self.headers = headers
+    def info(self): return self.headers
+class addinfourl(addinfo):
+    def __init__(self, fp, headers, url, code=None):
+        super().__init__(fp, headers)
+        self.url, self.code = url, code
+    @property
+    def status(self): return self.code
+    def getcode(self): return self.code
+    def geturl(self): return self.url

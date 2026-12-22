@@ -21,6 +21,9 @@ struct Stmt;
 using SP = std::unique_ptr<Stmt>;
 using Block = std::vector<SP>;
 
+/** T of def f[T: bound = default](…); star: 1 = *Ts, 2 = **P. */
+struct TypeParam { std::string name; int star; EP bound, def; };
+
 /** One `for target in source [if cond]…` of a comprehension. */
 struct CompFor { EP target, src; std::vector<EP> ifs; bool async = false; };
 
@@ -60,6 +63,7 @@ struct Stmt {
     EP ann;                                  // annotation: `name: type`, def … -> type
     std::vector<Param> params;
     bool async = false;                      // async def, async for
+    std::vector<TypeParam> tparams;          // def f[T](…), class X[T]
     Stmt(SK kind, int l) : k(kind), line(l) {}
 };
 

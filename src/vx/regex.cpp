@@ -116,6 +116,17 @@ struct Parser {
                 if (v > 0x10FFFF) bad("bad escape " + text(from, i), from);
                 return v;
             }
+            case 'N': {
+                if (bytes) break;
+                std::string n;
+                size_t k = i;
+                if (k < p.size() && p[k] == '{') for (k++; k < p.size() && p[k] != '}' && n.size() < 256; k++) uni::encode(n, p[k]);
+                if (k >= p.size() || p[k] != '}') bad(i < p.size() && p[i] == '{' ? "missing }, unterminated name" : "missing {", i);
+                const auto c = uni::decode(uni::byName(n, false));
+                i = k + 1;
+                if (c.size() != 1) bad("undefined character name '" + n + "'", from);
+                return c[0];
+            }
             default: break;
         }
         if (dec(e)) {
@@ -781,14 +792,6 @@ template <class C> struct Matcher {
 /** Text of the last call that was not ASCII, as code points: finditer and friends ask again and again for the same string. */
 struct Decoded { const Obj* of = nullptr; uint64_t gc = 0; std::vector<uint32_t> cps; };
 
-bool isAscii(const std::string& s) {
-    size_t i = 0;
-    const char* p = s.data();
-    for (; i + 32 <= s.size(); i += 32) { uint64_t a, b, c, d; std::memcpy(&a, p + i, 8); std::memcpy(&b, p + i + 8, 8); std::memcpy(&c, p + i + 16, 8); std::memcpy(&d, p + i + 24, 8); if ((a | b | c | d) & 0x8080808080808080ull) return false; }
-    for (; i < s.size(); i++) if ((unsigned char)p[i] > 127) return false;
-    return true;
-}
-
 /** Calls f(matcher, slice) with the right kind of characters. slice(a, b) → that part of the text as a value. */
 template <class F> Value withText(VM& vm, const Program& prog, bool bytes, Value v, Value pos, Value endpos, F f) {
     if (v.isObj() && v.o->type == OT::Inst) {               // memoryview
@@ -802,7 +805,7 @@ template <class F> Value withText(VM& vm, const Program& prog, bool bytes, Value
     if (isBytes != bytes) vm.fail("TypeError", bytes ? "cannot use a bytes pattern on a string-like object" : "cannot use a string pattern on a bytes-like object");
     const std::string& s = isBytes ? ((ObjBytes*)v.o)->data : ((ObjStr*)v.o)->s;
     struct Root { VM& vm; Root(VM& m, Value x) : vm(m) { vm.roots.push_back(x); } ~Root() { vm.roots.pop_back(); } } root{vm, v};
-    vm.budget((int64_t)s.size() / 512 + 1);
+    vm.budget(!isBytes && ((ObjStr*)v.o)->ascii >= 0 ? 1 : (int64_t)s.size() / 512 + 1);
     auto go = [&](auto* data, int64_t n, auto slice) {
         using C = std::remove_const_t<std::remove_pointer_t<decltype(data)>>;
         auto limit = [&](Value x, int64_t dflt) { if (x.isNil()) return dflt; if (x.isObj()) return n; const double d = vm.numArg(x, "re"); return d < 0 ? (int64_t)0 : d > (double)n ? n : (int64_t)d; };
@@ -812,8 +815,8 @@ template <class F> Value withText(VM& vm, const Program& prog, bool bytes, Value
         m.regs.assign((size_t)prog.registers, -1);
         return f(m, start, slice);
     };
-    if (isBytes) { const std::string copy = s; return go((const uint8_t*)copy.data(), (int64_t)copy.size(), [&](int64_t a, int64_t b) { return vm.bytes(copy.substr((size_t)a, (size_t)(b - a))); }); }
-    if (isAscii(s)) return go((const uint8_t*)s.data(), (int64_t)s.size(), [&](int64_t a, int64_t b) { return a == 0 && b == (int64_t)s.size() && !v.o->sub ? v : vm.strv(std::string_view(s).substr((size_t)a, (size_t)(b - a))); });
+    if (isBytes) { const std::string kept = ((ObjBytes*)v.o)->mut ? s : std::string(); const std::string& copy = ((ObjBytes*)v.o)->mut ? kept : s; return go((const uint8_t*)copy.data(), (int64_t)copy.size(), [&](int64_t a, int64_t b) { return vm.bytes(copy.substr((size_t)a, (size_t)(b - a))); }); }
+    if (((ObjStr*)v.o)->isAscii()) return go((const uint8_t*)s.data(), (int64_t)s.size(), [&](int64_t a, int64_t b) { return a == 0 && b == (int64_t)s.size() && !v.o->sub ? v : vm.strv(std::string_view(s).substr((size_t)a, (size_t)(b - a))); });
     auto& keep = vm.nativeState["re"];
     if (!keep) keep = std::make_shared<Decoded>();
     auto d = std::static_pointer_cast<Decoded>(keep);
@@ -899,7 +902,7 @@ Value operate(VM& vm, const std::shared_ptr<Program>& prog, bool bytes, int argc
             if constexpr (sizeof(C) == 1) out.append((const char*)m.s + x, (size_t)(y - x)); else for (; x < y; x++) uni::encode(out, m.s[x]);
             if (out.size() > vm.limits.maxString) vm.error("String would be too long");
         };
-        const auto tmpl = ((ObjList*)a[5].o)->v;
+        const Rooted<ValVec> tmpl(vm, ((ObjList*)a[5].o)->v);
         int64_t last = 0, n = 0;
         while ((most == 0 || n < most) && m.find(pos, true)) {
             copy(last, m.caps[0]);

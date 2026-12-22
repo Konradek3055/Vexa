@@ -16,7 +16,9 @@
 #include <bit>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -89,8 +91,22 @@ struct ObjStr : Obj {
     bool hashed = true;
     bool owned = false;
     int8_t ascii = -1;      // all bytes < 0x80 (-1 = not checked yet): character positions are byte positions
+    uint32_t nchars = UINT32_MAX;                // characters in a text that is not ASCII (UINT32_MAX = not counted yet)
+    std::unique_ptr<uint32_t[]> marks;           // … and where every 64th of them starts, for long texts: indexing takes no walk from the start
     ObjStr(std::string v, size_t h) : Obj(OT::Str), s(std::move(v)), hash(h) {}
-    bool isAscii() { if (ascii < 0) { ascii = 1; for (unsigned char c : s) if (c >= 0x80) { ascii = 0; break; } } return ascii == 1; }
+    static bool plain(const std::string& t) {
+        size_t i = 0;
+        const char* p = t.data();
+        for (; i + 32 <= t.size(); i += 32) { uint64_t a[4]; std::memcpy(a, p + i, 32); if ((a[0] | a[1] | a[2] | a[3]) & 0x8080808080808080ull) return false; }
+        for (; i < t.size(); i++) if ((unsigned char)p[i] > 127) return false;
+        return true;
+    }
+    static bool starts(char c) { return ((unsigned char)c & 0xC0) != 0x80; }
+    bool isAscii() { if (ascii < 0) ascii = plain(s); return ascii == 1; }
+    size_t chars();
+    size_t byteAt(size_t ch);                    // first byte of a character; the size of the text past its end
+    size_t charAt(size_t byte);                  // number of the character that starts there
+    void changed() { hashed = false; ascii = -1; nchars = UINT32_MAX; marks.reset(); }
     size_t getHash() { if (!hashed) { hash = std::hash<std::string>()(s); hashed = true; } return hash; }
 };
 constexpr size_t INTERN_MAX = 256;
@@ -379,6 +395,7 @@ struct ObjClosure : Obj {
     std::vector<Value> defaults;
     ObjClass* owner = nullptr;      // class of the method (for super())
     ObjDict* attrs = nullptr;       // fn.name = value (created on first use)
+    ObjDict* own = nullptr;         // changed __name__, __doc__ …
     ObjList* defTuple = nullptr;    // f.__defaults__ = … : what was set, also when the function has no use for it
     ObjDict* kwDict = nullptr;      // f.__kwdefaults__ once somebody has asked for it: changes in it count at the next call
     Obj* annot = nullptr;           // function that builds __annotations__, then the dict itself
@@ -413,6 +430,8 @@ struct ObjClass : Obj {
     bool scope = false;                           // not a class: `ns` holds the locals of exec()
     Value ns;                                     // the namespace __prepare__ returned, while the class body runs
     ObjNative* nat = nullptr;                     // the built-in type (dict, list, str, int…) for F_NAT
+    bool plain = false;                           // class X(object): the base was written
+    int natAt = -1;                               // its place among the direct bases, -1: a base brought it
     bool open = false;                            // its class statement is still running
     bool slotted = false;                         // every class in the MRO has __slots__: only these names may be set
     std::vector<ObjStr*> slots;
@@ -425,6 +444,8 @@ struct ObjClass : Obj {
     ObjStr* qualname() const { return qual ? qual : name; }
     ObjStr* module = nullptr;                     // __module__ (null = built in)
     std::vector<ObjStr*> order;                   // definition order of `methods`
+    ObjDict* view = nullptr;                      // the __dict__ made last, valid while viewVer == VM::classVer
+    uint32_t viewVer = 0;
     VM* vm = nullptr;                             // for hashing and comparing instances used as dict keys
     void define(ObjStr* k, Value v);
     void defineRaw(ObjStr* k, Value v) { if (methods.find(k) == methods.end()) order.push_back(k); methods[k] = v; }
@@ -499,6 +520,7 @@ struct ObjLazy : Obj {
 struct ObjDesc : Obj {
     enum Kind : uint8_t { Static, ClassMethod, Property } kind;
     Value fn, setter, deleter;
+    ObjDict* attrs = nullptr;                          // attributes set on a staticmethod or classmethod object
     ObjDesc(Kind k, Value f) : Obj(OT::Desc), kind(k), fn(f) {}
 };
 
@@ -689,6 +711,9 @@ struct VxError : std::runtime_error {
     std::vector<std::pair<ObjFunc*, int>> trace;    // innermost frame first; valid until the error is handled
     size_t traceLo = (size_t)-1;                    // lowest frame already noted
     bool fatal = false;     // sandbox limit (time, memory): scripts cannot catch it
+    bool pending = false;   // `text` is not made yet: str(payload) may run code of the program (VM::finishText)
+    std::string text;       // message set later, "" = the one given at the start
+    const char* what() const noexcept override { return text.empty() ? std::runtime_error::what() : text.c_str(); }
     VxError(const std::string& m, int l = 0, std::string k = {}) : std::runtime_error(m), line(l), kind(std::move(k)) {}
     std::string full() const { return line > 0 ? "Line " + std::to_string(line) + ": " + what() : what(); }
 };
@@ -774,6 +799,24 @@ struct CallFrame {
 };
 
 struct Handler { size_t frame; size_t stack; uint32_t target; Value exc; };     // exc: the error being handled around this try
+
+/** Values in containers that C++ code keeps on the heap (see VM::gcNested). */
+struct LocalRoots {
+    LocalRoots*& head;
+    LocalRoots* prev;
+    explicit LocalRoots(VM& vm);
+    LocalRoots(const LocalRoots&) = delete;
+    LocalRoots& operator=(const LocalRoots&) = delete;
+    virtual void mark(VM& vm) const = 0;
+protected:
+    ~LocalRoots() { head = prev; }
+};
+/** Rooted<ValVec> v(vm): a container whose values stay alive as long as it does. */
+template <class C> struct Rooted final : C, LocalRoots {
+    template <class... A> explicit Rooted(VM& vm, A&&... a) : C(std::forward<A>(a)...), LocalRoots(vm) {}
+    Rooted& operator=(C o) { C::operator=(std::move(o)); return *this; }
+    void mark(VM& vm) const override;
+};
 
 /** Generator: a suspended function. Its frame (locals + temporaries) and try-blocks are saved here between yields. */
 struct ObjGen : Obj {
@@ -877,6 +920,10 @@ struct VM {
         ObjDict* compilingGlobals = nullptr;
         int nativeDepth = 0, dataDepth = 0;
         const char* stackBase = nullptr;
+        LocalRoots* localRoots = nullptr;
+        uintptr_t regs[24];
+        const char* stackTop = nullptr;
+        bool scannable = false;                     // regs is filled: the stack below stackBase can be searched for pointers
         bool bareRaise = false, safe = false;       // safe: suspended where every object it uses is on its stack
     };
     void swapContext(Context& c);
@@ -959,6 +1006,12 @@ struct VM {
     Value makeClass(ObjClass* meta, int argc, Value* a, const KwArgs* kw);      // type(name, bases, dict)
     ObjClass* pendingClass = nullptr;               // class statement that waits for the metaclass's __new__
     void inherit(ObjClass* c, Value base);
+    [[noreturn]] void stopInside(Value cause, const std::string& text);
+    void finishText(VxError& e);
+    Value memberOf(Value obj, Value m, ObjClass* cls, ObjStr* name);
+    Value asBytes(Value v);             // an object with __buffer__ (memoryview, array) → its bytes; anything else as it is
+    void inheritAll(ObjClass* c, ObjList* written);
+    void basesOf(ObjClass* c, ValVec& out);
     ObjInst* newInst(ObjClass* c);
     Value sliceGet(Value o, Value lo, Value hi, Value st);
     void delIndex(Value o, Value i);
@@ -1057,7 +1110,9 @@ struct VM {
     void internInsert(ObjStr* s);
     // Memory pool for small objects (size classes in 16-byte steps up to 256 bytes)
     static constexpr size_t POOL_GRAN = 16, POOL_MAX = 256;
-    struct FreeNode { FreeNode* next; };
+    struct FreeNode { void* zero; FreeNode* next; };          // zero: where a live object has the pointer to its virtual functions
+    std::vector<uint8_t> chunkClass;                          // size class of each chunk
+    std::map<uintptr_t, size_t> bigObjs;                      // objects outside the pool: address, size
     FreeNode* freeLists[POOL_MAX / POOL_GRAN + 1] = {};
     std::vector<void*> poolChunks;
     size_t poolBytes = 0;
@@ -1068,7 +1123,19 @@ struct VM {
     size_t nobjects = 0;
     size_t nextGc = 50000;
     bool gcBlocked() const { for (auto* c : contexts) if (!c->safe) return true; return false; }
+    // GC while built-in functions are running (a program inside exec(), a property, a callback …): their C++ stack may hold the
+    // only pointer to an object, so everything on it that looks like one counts as used. Containers of values on the heap
+    // that belong to C++ code must be Rooted<…>.
+    static bool saveRegs(uintptr_t* out);                     // false: not possible on this processor
+    void gcNested();
+    void scanStack(const uintptr_t* from, const char* to);
+    void markWord(uintptr_t w);
+    std::vector<std::pair<uintptr_t, uint8_t>> chunkMap;      // sorted chunks, made for scanStack
+    LocalRoots* localRoots = nullptr;
     bool gcPending = false;
+#ifdef VX_GC_STRESS
+    size_t stress = 0;
+#endif
     uint64_t gcRuns = 0;                    // a cached pointer to an object is valid only within one of these
     std::vector<ObjWeak*> weaks;
     std::vector<Value> weakDead;            // references whose target died and whose callback has not run yet
@@ -1104,7 +1171,7 @@ struct VM {
         explicit Attempt(VM& v) : vm(v), frames(v.frames.size()), sp(v.sp), handlers(v.handlers.size()) {}
         void undo() { vm.closeUpvals(sp); vm.frames.resize(frames); vm.sp = sp; vm.handlers.resize(handlers); }
     };
-    void safePoint() { if (gcPending && nativeDepth == 0 && (contexts.empty() || !gcBlocked())) gc(); }
+    void safePoint() { if (gcPending) { if (nativeDepth == 0 && (contexts.empty() || !gcBlocked())) gc(); else gcNested(); } }
     ObjStr* s_init; ObjStr* s_str; ObjStr* s_len; ObjStr* s_empty = nullptr;
     std::unordered_map<const char*, ObjStr*> nameCache;
     int dataDepth = 0;      // recursion depth of toStr/equal/compare
@@ -1121,6 +1188,7 @@ struct VM {
     bool bytesMethod(ObjBytes* b, const std::string& m, int argc, Value* a, const KwArgs* kw, Value& out);
     bool errorIs(const VxError& e, const char* kind);
     bool isInstance(Value v, Value k);
+    bool isInstanceOf(Value v, Value k);
     bool isSubclass(Value c, Value k);
     Value stdoutObj;                                // replaces standard output when a program assigns sys.stdout
     ObjDict* moduleGlobals() { ObjDict* g = frames.empty() ? nullptr : frames.back().cl->fn->globals; return g ? g : globals; }
@@ -1140,6 +1208,9 @@ inline void ObjClass::define(ObjStr* k, Value v) { vm->classVer++; defineRaw(k, 
 
 template <class T, class... A> T* VM::allocX(size_t extra, A&&... a) {
     if (nobjects >= nextGc) gcPending = true;
+#ifdef VX_GC_STRESS                          // tests: a collection after every VX_GC_STRESS new objects
+    if (++stress % VX_GC_STRESS == 0) gcPending = true;
+#endif
     if (nobjects >= limits.maxObjects) [[unlikely]] outOfMemory();
     uint8_t cls = 0;
     static_assert(alignof(T) <= POOL_GRAN, "the pool gives 16-byte alignment");
@@ -1160,5 +1231,16 @@ ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool e
 
 std::string fmtNum(double d);
 double floorDiv(double x, double y);
+
+inline LocalRoots::LocalRoots(VM& vm) : head(vm.localRoots), prev(vm.localRoots) { head = this; }
+template <class C> void Rooted<C>::mark(VM& vm) const {
+    for (const auto& x : static_cast<const C&>(*this)) {
+        if constexpr (requires { x.first; x.second; }) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(x.first)>, Value>) vm.mark(x.first); else vm.markObj(x.first);
+            if constexpr (std::is_same_v<std::decay_t<decltype(x.second)>, Value>) vm.mark(x.second);
+        } else if constexpr (std::is_same_v<std::decay_t<decltype(x)>, Value>) vm.mark(x);
+        else vm.markObj(x);
+    }
+}
 
 }  // namespace vx

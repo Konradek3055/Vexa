@@ -11,6 +11,12 @@ class _Alias(GenericAlias):
         GenericAlias.__init__(self, form.__origin__ or form, args)
         object.__setattr__(self, "_form", form)
     def __getitem__(self, item): return _Alias(self._form, _substitute(self.__args__, self.__parameters__, item))
+    def __mro_entries__(self, bases):
+        if self.__origin__ is self._form: raise TypeError(f"Cannot subclass {self!r}")
+        out = [] if self.__origin__ in bases else [self.__origin__]
+        later = bases[[b is self for b in bases].index(True) + 1:]
+        if not any([isinstance(b, (_Alias, _ClassAlias, _Parameters)) or isinstance(b, type) and issubclass(b, Generic) for b in later]): out.append(Generic)
+        return tuple(out)
     def __call__(self, *a, **kw):
         if self._form.__origin__ is None: raise TypeError(f"Cannot instantiate {self!r}")
         return self.__origin__(*a, **kw)
@@ -113,34 +119,135 @@ for _n in "Iterable Iterator Reversible Generator Sequence MutableSequence Mappi
 Text = str
 TYPE_CHECKING = False
 
-class TypeVar:
-    def __init__(self, name, *constraints, bound=None, covariant=False, contravariant=False, infer_variance=False, default=None):
-        self.__name__, self.__constraints__, self.__bound__, self.__covariant__, self.__contravariant__, self.__default__ = name, constraints, bound, covariant, contravariant, default
-    def has_default(self): return self.__default__ is not None
+class _NoDefault:
+    __slots__ = ()
+    def __repr__(self): return "typing.NoDefault"
+    def __reduce__(self): return "NoDefault"
+NoDefault = _NoDefault()
+class _TypeParam:
+    """What TypeVar, ParamSpec and TypeVarTuple share. Bounds and defaults of the syntax [T: x = y] are evaluated on first use."""
+    _inferred, _bound, _default, __module__ = False, None, NoDefault, "typing"
+    def _of(self, name):
+        v = getattr(self, name)
+        if type(v) is tuple and len(v) == 2 and v[0] is _NoDefault:
+            v = v[1]()
+            setattr(self, name, v)
+        return v
+    @property
+    def __default__(self): return self._of("_default")
+    def has_default(self): return self._default is not NoDefault
+    def __typing_subst__(self, arg): return arg
     def __or__(self, o): return _union(self, o)
     def __ror__(self, o): return _union(o, self)
-    def __mro_entries__(self, bases): raise TypeError("Cannot subclass an instance of TypeVar")
-    def __repr__(self): return ("+" if self.__covariant__ else "-" if self.__contravariant__ else "~") + self.__name__
+    def __mro_entries__(self, bases): raise TypeError(f"Cannot subclass an instance of {type(self).__name__}")
+    def __repr__(self): return self.__name__ if self._inferred else ("+" if self.__covariant__ else "-" if self.__contravariant__ else "~") + self.__name__
+    def __reduce__(self): return self.__name__
+    def _where(self):
+        import sys
+        try: self.__module__ = sys._getframemodulename(2)
+        except Exception: pass
+class TypeVar(_TypeParam):
+    def __init__(self, name, *constraints, bound=None, covariant=False, contravariant=False, infer_variance=False, default=NoDefault):
+        if covariant and contravariant: raise ValueError("Bivariant types are not supported.")
+        if infer_variance and (covariant or contravariant): raise ValueError("Variance cannot be specified with infer_variance.")
+        if len(constraints) == 1: raise TypeError("A single constraint is not allowed")
+        if constraints and bound is not None: raise TypeError("Constraints cannot be combined with bound=...")
+        self.__name__, self._constraints, self._bound, self.__covariant__, self.__contravariant__, self._default, self.__infer_variance__ = name, constraints, bound, bool(covariant), bool(contravariant), default, bool(infer_variance)
+        self._inferred = self.__infer_variance__
+    @property
+    def __constraints__(self):
+        b = self._of("_bound") if not self._constraints and self._inferred else None
+        return b if isinstance(b, tuple) else self._constraints
+    @property
+    def __bound__(self):
+        b = self._of("_bound")
+        return None if isinstance(b, tuple) else b
 AnyStr = TypeVar("AnyStr", bytes, str)
-class ParamSpec(TypeVar):
-    def __init__(self, name, **kw):
-        TypeVar.__init__(self, name, **kw)
-        self.args, self.kwargs = ParamSpecArgs(self), ParamSpecKwargs(self)
 class ParamSpecArgs:
     def __init__(self, origin): self.__origin__ = origin
-class ParamSpecKwargs(ParamSpecArgs): pass
-class TypeVarTuple(TypeVar):
+    def __eq__(self, o): return type(o) is type(self) and self.__origin__ == o.__origin__
+    def __hash__(self): return hash((type(self), self.__origin__))
+    def __repr__(self): return self.__origin__.__name__ + ".args"
+class ParamSpecKwargs(ParamSpecArgs):
+    def __repr__(self): return self.__origin__.__name__ + ".kwargs"
+class ParamSpec(_TypeParam):
+    def __init__(self, name, *, bound=None, covariant=False, contravariant=False, infer_variance=False, default=NoDefault):
+        self.__name__, self.__bound__, self.__covariant__, self.__contravariant__, self._default, self.__infer_variance__ = name, bound, bool(covariant), bool(contravariant), default, bool(infer_variance)
+        self._inferred = self.__infer_variance__
+    @property
+    def args(self): return ParamSpecArgs(self)
+    @property
+    def kwargs(self): return ParamSpecKwargs(self)
+class TypeVarTuple(_TypeParam):
+    _inferred = True
+    def __init__(self, name, *, default=NoDefault): self.__name__, self._default = name, default
     def __iter__(self): yield Unpack[self]
+def _unpacked(p): return Unpack[p]
+def _type_param(name, star, bound, default):
+    p = TypeVarTuple(name) if star == 1 else ParamSpec(name, infer_variance=True) if star == 2 else TypeVar(name, infer_variance=True)
+    if bound is not None: p._bound = (_NoDefault, bound)
+    if default is not None: p._default = (_NoDefault, default)
+    return p
 class TypeAliasType:
-    def __init__(self, name, value, *, type_params=()): self.__name__, self.__value__, self.__type_params__ = name, value, type_params
+    __module__ = "typing"
+    def __init__(self, name, value, *, type_params=()): self.__name__, self._value, self._made, self.__type_params__ = name, value, True, type_params
+    @classmethod
+    def _make(cls, name, value, params):
+        t = cls(name, value, type_params=params)
+        t._made = False
+        return t
+    @property
+    def __value__(self):
+        if not self._made: self._value, self._made = self._value(), True
+        return self._value
+    @property
+    def __parameters__(self): return self.__type_params__
+    def __getitem__(self, item):
+        if not self.__type_params__: raise TypeError("Only generic type aliases are subscriptable")
+        return GenericAlias(self, item)
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __mro_entries__(self, bases): raise TypeError("type 'typing.TypeAliasType' is not an acceptable base type")
     def __repr__(self): return self.__name__
+    def __reduce__(self): return self.__name__
 
 class Generic:
     __slots__ = ()
+    __parameters__ = ()
     def __class_getitem__(cls, item):
         items = item if isinstance(item, tuple) else (item,)
-        if cls in (Generic, Protocol): return _Parameters(cls, items)
-        return _ClassAlias(cls, tuple([_hint(x) for x in items]))
+        if cls in (Generic, Protocol):
+            if not items: raise TypeError(f"Parameter list to {cls.__qualname__}[...] cannot be empty")
+            if not all([isinstance(p, (TypeVar, ParamSpec, TypeVarTuple)) or isinstance(p, _Alias) and p._form is Unpack for p in items]): raise TypeError(f"Parameters to {cls.__name__}[...] must all be type variables or parameter specification variables.")
+            if len({*items}) != len(items): raise TypeError(f"Parameters to {cls.__name__}[...] must all be unique")
+            return _Parameters(cls, items)
+        params = getattr(cls, "__parameters__", ())
+        if not params: raise TypeError(f"{cls} is not a generic class")
+        items = [_hint(x) for x in items]
+        if not any([type(p).__name__ in ("ParamSpec", "TypeVarTuple") for p in params]):
+            if len(items) < len(params):
+                rest = [p for p in params[len(items):]]
+                least = len(params) - len([p for p in params if p.has_default()])
+                if len(items) < least: raise TypeError(f"Too few arguments for {cls}; actual {len(items)}, expected {'at least ' if len(params) != 1 or least != len(params) else ''}{least}")
+                items += [p.__default__ for p in rest]
+            elif len(items) > len(params): raise TypeError(f"Too many arguments for {cls}; actual {len(items)}, expected {len(params)}")
+        return _ClassAlias(cls, tuple(items))
+    def __init_subclass__(cls, *args, **kwargs):
+        super().__init_subclass__(*args, **kwargs)
+        d = cls.__dict__
+        if "__orig_bases__" in d:
+            bases = d["__orig_bases__"]
+            if Generic in bases: raise TypeError("Cannot inherit from plain Generic")
+            found, own = _parameters(bases), None
+            for b in bases:
+                if isinstance(b, _Parameters):
+                    if own is not None: raise TypeError("Cannot inherit from Generic[...] multiple times.")
+                    own = b.__args__
+            own = _parameters(own) if own is not None else None
+            if own is not None and not {*found} <= {*own}: raise TypeError(f"Some type variables ({', '.join([str(t) for t in found if t not in own])}) are not listed in Generic[{', '.join([str(g) for g in own])}]")
+            cls.__parameters__ = found if own is None else own
+        elif Generic in cls.__bases__ and cls.__name__ != "Protocol": raise TypeError("Cannot inherit from plain Generic")
+        else: cls.__parameters__ = ()
 class _ClassAlias(GenericAlias):         # Box[int]
     __slots__ = ()
     def __call__(self, *a, **kw):
@@ -148,7 +255,15 @@ class _ClassAlias(GenericAlias):         # Box[int]
         try: r.__orig_class__ = self
         except (AttributeError, TypeError): pass
         return r
-class _Parameters(GenericAlias): __slots__ = ()        # Generic[T] in a list of bases
+    def __getitem__(self, item):
+        if not self.__parameters__: raise TypeError(f"{self} is not a generic class")
+        return GenericAlias.__getitem__(self, item)
+class _Parameters(GenericAlias):         # Generic[T] in a list of bases
+    __slots__ = ()
+    def __mro_entries__(self, bases):
+        later = bases[[b is self for b in bases].index(True) + 1:]
+        if self.__origin__ is Generic and (any([b is Protocol or isinstance(b, _Parameters) and b.__origin__ is Protocol for b in bases]) or any([isinstance(b, (_ClassAlias, _Parameters)) or isinstance(b, type) and issubclass(b, Generic) for b in later])): return ()
+        return (self.__origin__,)
 def _members(cls):
     out = set()
     for b in cls.__mro__:
@@ -183,9 +298,9 @@ def is_protocol(tp): return isinstance(tp, type) and bool(tp.__dict__.get("_is_p
 def get_protocol_members(tp): return frozenset(_members(tp))
 def _proto(name, method): return _ProtocolMeta(name, (Protocol,), {method: lambda self: None, "_is_runtime_protocol": True, "_is_protocol": True})
 SupportsInt, SupportsFloat, SupportsComplex, SupportsBytes, SupportsIndex, SupportsAbs, SupportsRound = [_proto("Supports" + n.capitalize(), f"__{n}__") for n in ("int", "float", "complex", "bytes", "index", "abs", "round")]
-class IO(Generic): pass
-class TextIO(IO): pass
-class BinaryIO(IO): pass
+class IO(Generic[AnyStr]): pass
+class TextIO(IO[str]): pass
+class BinaryIO(IO[bytes]): pass
 
 class NewType:
     def __init__(self, name, tp): self.__name__, self.__qualname__, self.__supertype__, self.__module__ = name, name, tp, "__main__"
@@ -193,9 +308,6 @@ class NewType:
     def __or__(self, o): return _union(self, o)
     def __ror__(self, o): return _union(o, self)
     def __repr__(self): return self.__module__ + "." + self.__name__
-class _NoDefault:
-    def __repr__(self): return "typing.NoDefault"
-NoDefault = _NoDefault()
 
 def get_origin(tp):
     if isinstance(tp, _Annotated): return Annotated

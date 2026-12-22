@@ -111,6 +111,18 @@ std::string title(const std::string& s);
 std::string capitalize(const std::string& s);
 std::string swapcase(const std::string& s);
 std::string casefold(const std::string& s);
+/** Names of characters (uninames.cpp). */
+struct NameRange { uint32_t from, to; const char* prefix; };
+struct NameAlias { const char *name, *text; };
+extern const uint32_t NAME_ONE;
+extern const size_t NAME_WORDS_N, NAME_DATA_N, NAME_RANGES_N, NAME_ALIASES_N;
+extern const uint64_t NAME_WORDS[], NAME_DATA[];
+extern const NameRange NAME_RANGES[];
+extern const NameAlias NAME_ALIASES[];
+/** The name of a character, "" when it has none. */
+std::string nameOf(uint32_t c);
+/** The text (UTF-8) with this name or alias in any case, "" when there is none. sequences: names of several characters count too. */
+std::string byName(const std::string& name, bool sequences);
 /** NFC, NFD, NFKC or NFKD. */
 std::vector<uint32_t> normalize(const std::vector<uint32_t>& s, bool compose, bool compat);
 

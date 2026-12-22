@@ -139,7 +139,7 @@ void VM::installStructNatives() {
     defineNative("__struct_pack", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc != 2 || !a[1].isObj() || a[1].o->type != OT::List) vm.fail("TypeError", "pack: expected a tuple");
         const Layout l = parse(vm, format(vm, a[0]));
-        const auto v = ((ObjList*)a[1].o)->v;           // a copy: __index__ may run VX code
+        const Rooted<ValVec> v(vm, ((ObjList*)a[1].o)->v);           // a copy: __index__ may run VX code
         if (values(l) != v.size()) bad(vm, "pack expected " + std::to_string(values(l)) + " items for packing (got " + std::to_string(v.size()) + ")");
         vm.budget((int64_t)l.total / 8 + 1);
         if (l.total > vm.limits.maxString) vm.outOfMemory();

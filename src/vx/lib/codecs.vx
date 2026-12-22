@@ -36,7 +36,10 @@ def _escape(c): return f"\\x{c:02x}" if c < 256 else f"\\u{c:04x}" if c < 65536 
 def backslashreplace_errors(e):
     part = _unicode_error(e).object[e.start:e.end]
     return ("".join([_escape(c if isinstance(c, int) else ord(c)) for c in part]), e.end)
-def namereplace_errors(e): raise NotImplementedError("namereplace: the names of characters are not part of VX")
+def namereplace_errors(e):
+    if not isinstance(e, UnicodeEncodeError): raise TypeError(f"don't know how to handle {type(e).__name__} in error callback")
+    names = [(c, __uni(11, c)) for c in e.object[e.start:e.end]]
+    return ("".join([f"\\N{{{n}}}" if n else _escape(ord(c)) for c, n in names]), e.end)
 def _surrogateescape(e):
     part = _unicode_error(e).object[e.start:e.end]
     if isinstance(e, UnicodeEncodeError):

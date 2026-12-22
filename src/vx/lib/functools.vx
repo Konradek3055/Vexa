@@ -8,8 +8,8 @@ def update_wrapper(wrapper, wrapped, assigned=WRAPPER_ASSIGNMENTS, updated=WRAPP
             try: setattr(wrapper, name, getattr(wrapped, name))
             except AttributeError: pass
     for name in updated:
-        for k, v in getattr(wrapped, name, {}).items():
-            if k != "__wrapped__": setattr(wrapper, k, v)
+        to = getattr(wrapper, name)
+        to.update(getattr(wrapped, name, {}))
     wrapper.__wrapped__ = wrapped
     return wrapper
 

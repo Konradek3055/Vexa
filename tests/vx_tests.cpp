@@ -197,6 +197,25 @@ int main() {
         try { vm4.run("def f(n): return f(n + 1) if n < 10**9 else 0\ntry:\n    f(0)\nexcept Error:\n    pass\ndef g(): return [g2() for _ in range(3)]\ndef g2(): return g()\ng()"); } catch (vx::VxError& e) { err = e.full(); }
         if (err.empty()) { printf("FAIL limit_recursion: no error\n"); failures++; } else printf("ok   limit_recursion → %s\n", err.c_str());
     }
+    // GC inside a built-in call: a property, a sort key and a generator that make a lot of garbage stay within the limits
+    {
+        vx::VM vm; vm.limits.instructionsPerRun = 1'000'000'000; vm.limits.maxObjects = 200'000; vm.limits.maxPoolBytes = 64u << 20;
+        std::string out, err;
+        vm.print = [&](const std::string& s) { out += s + ";"; };
+        try {
+            vm.run("def work(n):\n    keep = []\n    for i in range(n):\n        l = [i, str(i)]\n        l.append(l)\n        if i % 1000 == 0: keep.append(l)\n    return sum([k[0] for k in keep])\n"
+                   "class A:\n    @property\n    def p(self): return work(400000)\nprint(A().p)\nprint(sorted([3, 1, 2], key=lambda x: (work(150000), x)))\nprint(sum(work(100000) for _ in range(3)))");
+        } catch (vx::VxError& e) { err = e.full(); }
+        if (!err.empty() || out != "79800000;[1, 2, 3];14850000;") { printf("FAIL gc_in_builtins: '%s' '%s'\n", out.c_str(), err.c_str()); failures++; } else printf("ok   gc_in_builtins\n");
+    }
+    // An error that C++ code catches (from os import x, hasattr …) leaves no dead frames behind
+    {
+        vx::VM vm; vm.limits.instructionsPerRun = 100'000'000;
+        std::string out, err;
+        vm.print = [&](const std::string& s) { out += s; };
+        try { vm.run("class A:\n    @property\n    def x(self): return self.f()\n    def f(self): raise AttributeError('x')\nn = 0\nfor i in range(20000):\n    n += hasattr(A(), 'x') + getattr(A(), 'x', 1)\nprint(n)"); } catch (vx::VxError& e) { err = e.full(); }
+        if (!err.empty() || out != "20000") { printf("FAIL swallowed_errors: '%s' '%s'\n", out.c_str(), err.c_str()); failures++; } else printf("ok   swallowed_errors\n");
+    }
     // Speed: a loop of 3 million iterations
     {
         vx::VM vm;

@@ -126,6 +126,98 @@ std::vector<uint32_t> normalize(const std::vector<uint32_t>& s, bool comp, bool 
     return out;
 }
 
+// ---------------------------------------------------------------- names
+namespace {
+inline uint32_t byteAt(const uint64_t* d, size_t i) { return (uint32_t)(d[i >> 3] >> (56 - 8 * (i & 7))) & 255u; }
+
+struct Names {
+    std::vector<std::string> words;
+    std::vector<std::pair<uint32_t, uint32_t>> marks;        // every 64th name: its character and its place in NAME_DATA
+    Names() {
+        std::string w;
+        for (size_t i = 0; i < NAME_WORDS_N; i++) { const char c = (char)byteAt(NAME_WORDS, i); if (c == '\n') { words.push_back(w); w.clear(); } else w += c; }
+        size_t n = 0;
+        walk(0, 0, [&](uint32_t c, size_t from, size_t) { if (n++ % 64 == 0) marks.push_back({c, (uint32_t)from}); return true; });
+    }
+    /** Calls f(character, first byte of its words, end) until it returns false. `c`: the character at `i` when there is no gap mark. */
+    template <class F> static void walk(size_t i, uint32_t c, F f) {
+        while (i < NAME_DATA_N) {
+            if (byteAt(NAME_DATA, i) == 254) { c = byteAt(NAME_DATA, i + 1) << 16 | byteAt(NAME_DATA, i + 2) << 8 | byteAt(NAME_DATA, i + 3); i += 4; }
+            const size_t from = i;
+            for (uint32_t b; (b = byteAt(NAME_DATA, i)) != 255; i++) if (b >= NAME_ONE) i++;
+            if (!f(c, from, i)) return;
+            i++;
+            c++;
+        }
+    }
+    static uint32_t word(size_t& i) {
+        const uint32_t b = byteAt(NAME_DATA, i++);
+        return b < NAME_ONE ? b : NAME_ONE + ((b - NAME_ONE) << 8 | byteAt(NAME_DATA, i++));
+    }
+};
+const Names& names() { static const Names n; return n; }
+
+constexpr const char* HL[] = {"G", "GG", "N", "D", "DD", "R", "M", "B", "BB", "S", "SS", "", "J", "JJ", "C", "K", "T", "P", "H"};
+constexpr const char* HV[] = {"A", "AE", "YA", "YAE", "EO", "E", "YEO", "YE", "O", "WA", "WAE", "OE", "YO", "U", "WEO", "WE", "WI", "YU", "EU", "YI", "I"};
+constexpr const char* HT[] = {"", "G", "GG", "GS", "N", "NJ", "NH", "D", "L", "LG", "LM", "LB", "LS", "LT", "LP", "LH", "M", "B", "BS", "S", "SS", "NG", "J", "C", "K", "T", "P", "H"};
+std::string hex(uint32_t c) { char b[12]; snprintf(b, sizeof b, "%04X", c); return b; }
+std::string encoded(uint32_t c) { std::string s; encode(s, c); return s; }
+}  // namespace
+
+std::string nameOf(uint32_t c) {
+    if (c >= 0xAC00 && c <= 0xD7A3) { const uint32_t i = c - 0xAC00; return std::string("HANGUL SYLLABLE ") + HL[i / 588] + HV[i % 588 / 28] + HT[i % 28]; }
+    for (size_t i = 0; i < NAME_RANGES_N; i++) if (c >= NAME_RANGES[i].from && c <= NAME_RANGES[i].to) return NAME_RANGES[i].prefix + hex(c);
+    const Names& n = names();
+    auto it = std::upper_bound(n.marks.begin(), n.marks.end(), c, [](uint32_t x, const auto& m) { return x < m.first; });
+    if (it == n.marks.begin()) return "";
+    std::string out;
+    Names::walk((it - 1)->second, (it - 1)->first, [&](uint32_t k, size_t i, size_t end) {
+        if (k < c) return true;
+        if (k == c) while (i < end) { if (!out.empty()) out += ' '; out += n.words[Names::word(i)]; }
+        return false;
+    });
+    return out;
+}
+std::string byName(const std::string& given, bool sequences) {
+    std::string s = given;
+    if (s.size() > 256) return "";
+    for (char& c : s) if (c >= 'a' && c <= 'z') c -= 32;
+    {
+        size_t lo = 0, hi = NAME_ALIASES_N;
+        while (lo < hi) { const size_t mid = (lo + hi) / 2; if (s.compare(NAME_ALIASES[mid].name) > 0) lo = mid + 1; else hi = mid; }
+        if (lo < NAME_ALIASES_N && s == NAME_ALIASES[lo].name) {
+            const std::string t = NAME_ALIASES[lo].text[0] ? NAME_ALIASES[lo].text : std::string(1, '\0');
+            size_t chars = 0;
+            for (char c : t) chars += ((unsigned char)c & 0xC0) != 0x80;
+            return chars == 1 || sequences ? t : "";
+        }
+    }
+    const size_t dash = s.rfind('-');
+    if (dash != std::string::npos && s.size() - dash - 1 >= 4 && s.size() - dash - 1 <= 6) {
+        const uint32_t c = (uint32_t)strtoul(s.c_str() + dash + 1, nullptr, 16);
+        for (size_t i = 0; i < NAME_RANGES_N; i++) if (c >= NAME_RANGES[i].from && c <= NAME_RANGES[i].to && s == NAME_RANGES[i].prefix + hex(c)) return encoded(c);
+    }
+    if (s.rfind("HANGUL SYLLABLE ", 0) == 0) { for (uint32_t c = 0xAC00; c <= 0xD7A3; c++) if (nameOf(c) == s) return encoded(c); return ""; }
+    const Names& n = names();
+    std::vector<uint32_t> want;
+    for (size_t i = 0; i <= s.size();) {
+        const size_t e = std::min(s.find(' ', i), s.size());
+        const std::string w = s.substr(i, e - i);
+        const size_t k = (size_t)(std::find(n.words.begin(), n.words.end(), w) - n.words.begin());
+        if (k == n.words.size()) return "";
+        want.push_back((uint32_t)k);
+        i = e + 1;
+    }
+    std::string out;
+    Names::walk(0, 0, [&](uint32_t c, size_t i, size_t end) {
+        for (uint32_t w : want) if (i >= end || Names::word(i) != w) return true;
+        if (i != end) return true;
+        out = encoded(c);
+        return false;
+    });
+    return out;
+}
+
 }  // namespace vx::uni
 
 namespace vx {
@@ -144,6 +236,7 @@ void VM::installUnicodeNatives() {
             if (s.size() > vm.limits.maxString) vm.error("String would be too long");
             return vm.strv(s);
         }
+        if (what == 12) { vm.budget(20000); const std::string t = uni::byName(((ObjStr*)a[1].o)->s, true); return t.empty() ? Value::nil() : vm.strv(t); }
         if (v.size() != 1) vm.fail("TypeError", "argument must be a unicode character, not a string of length " + std::to_string(v.size()));
         const uint32_t c = v[0];
         switch (what) {
@@ -155,6 +248,7 @@ void VM::installUnicodeNatives() {
             case 5: { const int d = uni::decimal(c); return d < 0 ? Value::nil() : Value::num(d); }
             case 6: { const int d = uni::decimal(c); if (d >= 0) return Value::num(d); auto* n = uni::numeric(c); return n && n->digit ? Value::num((double)n->n) : Value::nil(); }
             case 7: { const int d = uni::decimal(c); if (d >= 0) return Value::fnum(d); auto* n = uni::numeric(c); return n ? Value::fnum((double)n->n / n->d) : Value::nil(); }
+            case 11: { const std::string n = uni::nameOf(c); return n.empty() ? Value::nil() : vm.strv(n); }
             case 8: {
                 std::string s;
                 auto* e = uni::expansion(uni::CANON, uni::CANON_N, c);

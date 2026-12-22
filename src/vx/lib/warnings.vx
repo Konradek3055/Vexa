@@ -48,8 +48,10 @@ def resetwarnings():
     _default.clear()
 _record = []
 class catch_warnings:
-    def __init__(self, *, record=False, module=None, action=None, category=Warning, lineno=0, append=False): self._rec, self._first = record, (action, category, lineno, append)
+    def __init__(self, *, record=False, module=None, action=None, category=Warning, lineno=0, append=False): self._entered = False; self._rec, self._first = record, (action, category, lineno, append)
     def __enter__(self):
+        if self._entered: raise RuntimeError(f"Cannot enter {self!r} twice")
+        self._entered = True
         self._saved = (list(filters), set(_once), list(_default), len(_record))
         _once.clear()
         if self._first[0]: simplefilter(*self._first)
@@ -57,6 +59,7 @@ class catch_warnings:
             _record.append([])
             return _record[-1]
     def __exit__(self, *a):
+        if not self._entered: raise RuntimeError(f"Cannot exit {self!r} without entering first")
         filters[:], old, _default[:], n = self._saved
         _once.clear()
         _once.update(old)
@@ -80,3 +83,27 @@ class deprecated:
             return f(*a, **kw)
         g.__deprecated__ = msg
         return g
+class _OptionError(Exception): pass
+def _getaction(action):
+    if not action: return "default"
+    if action == "all": return "always"
+    for a in ("default", "always", "ignore", "module", "once", "error"):
+        if a.startswith(action): return a
+    raise _OptionError(f"invalid action: {action!r}")
+def _getcategory(category):
+    if not category: return Warning
+    module, _, name = category.rpartition(".")
+    if not module: import builtins as m; name = category
+    else:
+        try: m = __import__(module, None, None, [name])
+        except ImportError: raise _OptionError(f"invalid module name: {module!r}") from None
+    try: c = getattr(m, name)
+    except AttributeError: raise _OptionError(f"unknown warning category: {category!r}") from None
+    if not issubclass(c, Warning): raise _OptionError(f"invalid warning category: {category!r}")
+    return c
+def _setoption(arg):
+    parts = arg.split(":")
+    if len(parts) > 5: raise _OptionError(f"too many fields (max 5): {arg!r}")
+    action, message, category, module, lineno = [s.strip() for s in parts + [""] * (5 - len(parts))]
+    import re
+    filterwarnings(_getaction(action), re.escape(message) if message else "", _getcategory(category), re.escape(module) + r"\Z" if module else "", int(lineno or 0))

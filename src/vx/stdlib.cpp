@@ -227,7 +227,7 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
             case OT::Str: jsonEscape(out, ((ObjStr*)v.o)->s, o.ascii); return;
             case OT::BigInt: out += vm.toStr(v); return;
             case OT::List: {
-                const ValVec l = ((ObjList*)v.o)->v;         // a copy: default= may run code that changes the list
+                const Rooted<ValVec> l(vm, ((ObjList*)v.o)->v);         // a copy: default= may run code that changes the list
                 out += '[';
                 for (size_t i = 0; i < l.size(); i++) { if (i) out += o.itemSep; nl(level + 1); jsonDump(vm, l[i], out, o, level + 1); }
                 if (!l.empty()) nl(level);
@@ -237,14 +237,14 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
             case OT::Dict: {
                 auto* d = (ObjDict*)v.o;
                 if (d->isSet) break;
-                const ValVec keys = d->keys(), vals = d->vals();
+                const Rooted<ValVec> keys(vm, d->keys()), vals(vm, d->vals());
                 std::vector<size_t> order(keys.size());
                 for (size_t i = 0; i < order.size(); i++) order[i] = i;
                 if (o.sortKeys) {
                     const bool text = std::all_of(keys.begin(), keys.end(), [](const Value& k) { return k.isObj() && k.o->type == OT::Str; });
                     if (text) std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return ((ObjStr*)keys[a].o)->s < ((ObjStr*)keys[b].o)->s; });
                     else {
-                        ValVec pairs;                       // (key, position)
+                        Rooted<ValVec> pairs(vm);                       // (key, position)
                         for (size_t i = 0; i < keys.size(); i++) pairs.push_back(tuple(vm, {keys[i], Value::num((double)i)}));
                         sortValues(vm, pairs, Value::nil(), false);
                         for (size_t i = 0; i < order.size(); i++) order[i] = (size_t)((ObjList*)pairs[i].o)->v[1].n;
@@ -291,7 +291,7 @@ void VM::installJson() {
     put(*this, m, "loads", [option](VM& vm, int argc, Value* a, const KwArgs* kw) {
         needArgs(vm, "loads", argc, 1, 1);
         if (Value cls = option(kw, "cls"); !cls.isNil()) {
-            KwArgs rest;
+            Rooted<KwArgs> rest(vm);
             for (auto& [k, v] : *kw) if (k->s != "cls") rest.push_back({k, v});
             Value dec = vm.callValue(cls, 0, nullptr, &rest);
             return vm.callValue(vm.getAttr(dec, vm.str("decode")), 1, a);
@@ -340,7 +340,7 @@ void VM::installJson() {
     put(*this, m, "dumps", [options, option](VM& vm, int argc, Value* a, const KwArgs* kw) {
         needArgs(vm, "dumps", argc, 1, 1);
         if (Value cls = kw ? option(kw, "cls") : Value::nil(); !cls.isNil()) {          // the class decides how to write everything
-            KwArgs rest;
+            Rooted<KwArgs> rest(vm);
             for (auto& [k, v] : *kw) if (k->s != "cls") rest.push_back({k, v});
             Value enc = vm.callValue(cls, 0, nullptr, &rest);
             return vm.callValue(vm.getAttr(enc, vm.str("encode")), 1, a);

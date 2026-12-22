@@ -125,7 +125,7 @@ Value VM::importFrom(Value mod, ObjStr* name) {
         }
         if (d->find(strv("__path__"))) {
             try { return importModule(str(mn + "." + name->s)); }
-            catch (VxError& e) { if (e.fatal || e.kind != "ModuleNotFoundError" || std::string(e.what()) != "No module named '" + mn + "." + name->s + "'") throw; attempt.undo(); }
+            catch (VxError& e) { if (!e.fatal && e.kind == "ModuleNotFoundError") finishText(e); if (e.fatal || e.kind != "ModuleNotFoundError" || std::string(e.what()) != "No module named '" + mn + "." + name->s + "'") throw; attempt.undo(); }
         }
     }
     try { return getAttr(mod, name); }

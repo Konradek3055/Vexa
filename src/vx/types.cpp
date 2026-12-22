@@ -120,6 +120,7 @@ Value VM::newNative(ObjClass* c, int argc, Value* args, const KwArgs* kw) {
 }
 
 Value VM::typeDunder(const std::string& type, ObjStr* name) {
+    if (type == "type" && objectClass && (name->s == "__eq__" || name->s == "__ne__" || name->s == "__hash__")) if (Value* m = objectClass->lookup(name)) return *m;        // classes compare by identity
     if (name->s.size() < 5 || !dunders(type).count(name->s)) return Value::nil();
     ObjNative*& n = dunderCache[type + "." + name->s];
     if (!n) {
@@ -279,16 +280,46 @@ Value VM::inplace(int op, Value a, Value b) {
 // ---------------------------------------------------------------------- classes
 
 /** Adds a base class (or a built-in type) to a class that is being made. */
-void VM::inherit(ObjClass* c, Value base) {
-    if (base.isObj() && base.o->type == OT::Inst) {          // typing.NamedTuple, Generic[T] …: the object names its replacement
-        if (Value* m = ((ObjInst*)base.o)->cls->lookup(str("__mro_entries__"))) {
-            Value args[2] = {base, Value::nil()};
-            Value r = callValue(*m, 2, args);
-            if (!is(r, OT::List)) fail("TypeError", "__mro_entries__ must return a tuple");
-            for (Value b : ValVec(((ObjList*)r.o)->v)) inherit(c, b);
-            return;
-        }
+Value VM::asBytes(Value v) {
+    for (int i = 0; i < 3 && v.isObj() && v.o->type == OT::Inst; i++) {
+        auto* c = ((ObjInst*)v.o)->cls;
+        if (Value* m = c->lookup(str("tobytes")); m && c->lookup(str("__buffer__"))) return callValue(*m, 1, &v);
+        Value* b = c->lookup(str("__buffer__"));
+        if (!b) return v;
+        Value args[2] = {v, Value::num(284)};
+        v = callValue(*b, 2, args);
     }
+    return v;
+}
+/** The bases of a class statement. Objects that are no classes (typing.NamedTuple, Generic[T] …) name their replacement. */
+void VM::inheritAll(ObjClass* c, ObjList* written) {
+    Rooted<ValVec> out(*this);
+    bool changed = false;
+    const RootScope scope(*this);
+    for (size_t i = 0; i < written->v.size(); i++) {
+        const Value base = written->v[i];
+        Value* m = base.isObj() && base.o->type == OT::Inst ? ((ObjInst*)base.o)->cls->lookup(str("__mro_entries__")) : nullptr;
+        if (!m) { out.push_back(base); continue; }
+        Value args[2] = {base, Value::obj(written)};
+        Value r = callValue(*m, 2, args);
+        if (!is(r, OT::List) || !((ObjList*)r.o)->tuple) fail("TypeError", "__mro_entries__ must return a tuple");
+        roots.push_back(r);
+        for (Value b : ((ObjList*)r.o)->v) out.push_back(b);
+        changed = true;
+    }
+    for (Value b : out) inherit(c, b);
+    if (changed) c->defineRaw(str("__orig_bases__"), Value::obj(written));
+}
+/** The direct bases without `object`. */
+void VM::basesOf(ObjClass* c, ValVec& out) {
+    for (size_t i = 0; i <= c->bases.size(); i++) {
+        if ((int)i == c->natAt && c->nat) out.push_back(Value::obj(c->nat));
+        if (i < c->bases.size()) out.push_back(Value::obj(c->bases[i]));
+    }
+    if (c->plain && out.empty()) out.push_back(Value::obj(objectClass));
+}
+
+void VM::inherit(ObjClass* c, Value base) {
     if (is(base, OT::Native) && ((ObjNative*)base.o)->isType) {
         auto* n = (ObjNative*)base.o;
         if (n->name == "type") { c->flags |= ObjClass::F_ISMETA; return; }
@@ -297,10 +328,12 @@ void VM::inherit(ObjClass* c, Value base) {
         if (!ok.count(n->name)) fail("TypeError", "type '" + n->name + "' is not an acceptable base type");
         if (c->nat && c->nat != n) fail("TypeError", "multiple bases have instance lay-out conflict");
         c->nat = n;
+        if (c->natAt < 0) c->natAt = (int)c->bases.size();
         c->flags |= ObjClass::F_NAT;
         return;
     }
     if (!is(base, OT::Class)) fail("TypeError", std::string("a base class must be a class, not ") + typeName(base));
+    if (base.o == objectClass) c->plain = true;
     if (base.o == objectClass || base.o == c) return;               // class X(object): the implicit base
     auto* b = (ObjClass*)base.o;
     if (b->nat) {
@@ -320,7 +353,7 @@ void VM::inherit(ObjClass* c, Value base) {
 void VM::readyClass(ObjClass* c, const KwArgs& kw) {
     Value self = Value::obj(c);
     if (auto it = c->methods.find(str("__slots__")); it != c->methods.end()) {
-        ValVec names;
+        Rooted<ValVec> names(*this);
         Value sv = it->second;
         if (is(sv, OT::Str)) names.push_back(sv);
         else if (is(sv, OT::List)) names = ((ObjList*)sv.o)->v;
@@ -372,13 +405,12 @@ void VM::prepareClass(ObjClass* c, Value kwargs) {
     if (!c->meta) return;
     Value* m = c->meta->lookup(str("__prepare__"));
     if (!m) return;
-    KwArgs kw;
+    Rooted<KwArgs> kw(*this);
     if (kwargs.isObj()) { auto* d = (ObjDict*)kwargs.o; for (size_t i = 0; i < d->size(); i++) kw.push_back({intern((ObjStr*)d->keys()[i].o), d->vals()[i]}); }
     const RootScope keep(*this);
     ObjList* b = list(); b->tuple = true;
     roots.push_back(Value::obj(b));
-    if (c->nat) b->v.push_back(Value::obj(c->nat));
-    for (auto* x : c->bases) b->v.push_back(Value::obj(x));
+    basesOf(c, b->v);
     Value args[2] = {Value::obj(c->name), Value::obj(b)};
     Value ns = callValue(getAttr(Value::obj(c->meta), str("__prepare__")), 2, args, kw.empty() ? nullptr : &kw);
     if (is(ns, OT::Dict) && !ns.o->sub && ((ObjDict*)ns.o)->empty()) return;           // an ordinary dict: nothing special
@@ -389,15 +421,14 @@ void VM::prepareClass(ObjClass* c, Value kwargs) {
 
 /** The class statement has run its body: the metaclass (if any) finishes the class. Returns what the name is bound to. */
 Value VM::finishClass(ObjClass* c, Value kwargs) {
-    KwArgs kw;
+    Rooted<KwArgs> kw(*this);
     if (kwargs.isObj()) { auto* d = (ObjDict*)kwargs.o; for (size_t i = 0; i < d->size(); i++) kw.push_back({intern((ObjStr*)d->keys()[i].o), d->vals()[i]}); }
     Value self = Value::obj(c);
     if (!c->meta) { readyClass(c, kw); return self; }
     ObjList* b = list(); b->tuple = true;
     roots.push_back(Value::obj(b));
     struct Pop { VM& vm; ~Pop() { vm.roots.pop_back(); } } pop{*this};
-    if (c->nat) b->v.push_back(Value::obj(c->nat));
-    for (auto* x : c->bases) b->v.push_back(Value::obj(x));
+    basesOf(c, b->v);
     Value space = c->ns;
     c->ns = Value::nil();
     if (space.isNil()) space = Value::obj(dict());
@@ -434,25 +465,30 @@ Value VM::makeClass(ObjClass* meta, int argc, Value* a, const KwArgs* kw) {
     NativeScope scope(*this);
     auto* ns = (ObjDict*)a[2].o;
     ObjClass* c = pendingClass;
+    if (c && ((ObjStr*)a[0].o)->s != c->name->s) {          // the metaclass makes some other class first
+        Value* q = ns->find(strv("__qualname__"));
+        if (!q || !is(*q, OT::Str) || ((ObjStr*)q->o)->s != c->qualname()->s) c = nullptr;
+    }
     if (c) {
         // the class of the running class statement: its methods already belong to it, only differences are applied
         pendingClass = nullptr;
         const std::vector<ObjStr*> had = c->order;
         for (auto* k : had) if (!ns->find(Value::obj(k))) { c->methods.erase(k); c->order.erase(std::find(c->order.begin(), c->order.end(), k)); }
-        ValVec now;
-        if (c->nat) now.push_back(Value::obj(c->nat));
-        for (auto* b : c->bases) now.push_back(Value::obj(b));
+        Rooted<ValVec> now(*this);
+        basesOf(c, now);
         auto& want = ((ObjList*)a[1].o)->v;
         bool same = now.size() == want.size();
         for (size_t i = 0; same && i < now.size(); i++) same = now[i].o == want[i].o;
-        if (!same) { c->bases.clear(); c->mro.clear(); c->base = nullptr; c->nat = nullptr; for (Value b : ValVec(want)) inherit(c, b); }
+        if (!same) { c->bases.clear(); c->mro.clear(); c->base = nullptr; c->nat = nullptr; c->natAt = -1; for (Value b : Rooted<ValVec>(*this, want)) inherit(c, b); }
+        c->meta = nullptr;                                  // chosen again: the one that is asked for now, or that of a base
+        for (auto* b : c->bases) if (b->meta && (!c->meta || b->meta->isSubclassOf(c->meta))) c->meta = b->meta;
         c->name = intern((ObjStr*)a[0].o);
     } else {
         c = alloc<ObjClass>(intern((ObjStr*)a[0].o));
         Value* mn = nullptr;
         if (!frames.empty()) mn = (frames.back().cl->fn->globals ? frames.back().cl->fn->globals : globals)->find(strv("__name__"));
         c->module = mn && is(*mn, OT::Str) ? intern((ObjStr*)mn->o) : str("__main__");
-        for (Value b : ValVec(((ObjList*)a[1].o)->v)) inherit(c, b);
+        for (Value b : Rooted<ValVec>(*this, ((ObjList*)a[1].o)->v)) inherit(c, b);
     }
     if (meta && (!c->meta || meta->isSubclassOf(c->meta))) c->meta = meta;
     if (c->meta) c->flags |= ObjClass::F_META;
@@ -563,14 +599,15 @@ Value VM::sliceGet(Value o, Value lo, Value hi, Value st) {
                 for (int64_t i = 0; i < sp1.count; i++) r += s[sp1.at(i)];
                 return text(std::move(r));
             }
+            if (x->nchars == UINT32_MAX) budget((int64_t)s.size() / 256 + 1);
+            Span sp1 = spanOf(*this, (int64_t)x->chars(), lo, hi, st);
+            std::string r;
+            if (sp1.step == 1) { if (sp1.count) { const size_t from = x->byteAt((size_t)sp1.from); r = s.substr(from, x->byteAt((size_t)(sp1.from + sp1.count)) - from); } return text(std::move(r)); }
             budget((int64_t)s.size() / 256 + 1);
             std::vector<uint32_t> cs;
-            for (size_t k = 0; k < s.size(); k++) if (((unsigned char)s[k] & 0xC0) != 0x80) cs.push_back((uint32_t)k);
+            for (size_t k = 0; k < s.size(); k++) if (ObjStr::starts(s[k])) cs.push_back((uint32_t)k);
             cs.push_back((uint32_t)s.size());
-            Span sp1 = spanOf(*this, (int64_t)cs.size() - 1, lo, hi, st);
-            std::string r;
-            if (sp1.step == 1) { if (sp1.count) r = s.substr(cs[sp1.from], cs[sp1.from + sp1.count] - cs[sp1.from]); }
-            else for (int64_t i = 0; i < sp1.count; i++) { int64_t k = sp1.at(i); r.append(s, cs[k], cs[k + 1] - cs[k]); }
+            for (int64_t i = 0; i < sp1.count; i++) { int64_t k = sp1.at(i); r.append(s, cs[k], cs[k + 1] - cs[k]); }
             return text(std::move(r));
         }
         case OT::Range: {
@@ -588,7 +625,7 @@ void VM::setSlice(Value o, Value lo, Value hi, Value st, Value v) {
     const bool isBytes = is(o, OT::Bytes) && ((ObjBytes*)o.o)->mut;
     if (!isBytes && (!is(o, OT::List) || isTuple(o))) fail("TypeError", std::string("'") + typeName(o) + "' object does not support slice assignment");
     NativeScope ns(*this);
-    ValVec items;
+    Rooted<ValVec> items(*this);
     if (is(v, OT::List)) items = ((ObjList*)v.o)->v;
     else { Value it = iterate(v), x; while (iterNext((ObjIter*)it.o, x)) { items.push_back(x); if (items.size() > limits.maxCollection) error("Too many items"); } }
     auto put = [&](auto& l, auto conv) {
@@ -676,7 +713,7 @@ void VM::settleError(VxError& e, Value exc) {
     }
     if (e.trace.empty()) return;
     auto* l = (ObjList*)in->aux;
-    if (!l) { l = list(); in->aux = l; }
+    if (!l) { l = list(); l->v = {Value::nil(), Value::num(0)}; in->aux = l; }        // the first pair: the traceback object made last and its length
     if (l->v.size() < 4000) for (auto& [fn, line] : e.trace) { l->v.push_back(Value::obj(fn)); l->v.push_back(Value::num(line)); }
     e.trace.clear();
 }
