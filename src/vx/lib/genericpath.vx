@@ -1,0 +1,6 @@
+from os.path import *
+from os.path import _check as _check_arg_types_
+import os.path as _p
+def _check_arg_types(funcname, *args): _check_arg_types_(funcname, args)
+def __getattr__(n): return getattr(_p, n)
+__all__ = ["commonprefix", "exists", "getatime", "getctime", "getmtime", "getsize", "isdevdrive", "isdir", "isfile", "isjunction", "islink", "lexists", "samefile", "sameopenfile", "samestat", "ALLOW_MISSING"]

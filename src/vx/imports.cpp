@@ -15,6 +15,7 @@ Value ObjDict::ownerKey(const Value& k) const {
 
 Value VM::importModule(ObjStr* nameStr) {
     const std::string name = nameStr->s;
+    if (bootModules.empty()) { auto& ks = modules->keys(); auto& vs = modules->vals(); for (size_t i = 0; i < ks.size(); i++) { bootModules.push_back(ks[i]); bootModules.push_back(vs[i]); } }
     if (Value* m = modules->find(Value::obj(nameStr))) {
         if (m->isNil()) fail("ImportError", "import of " + name + " halted; None in sys.modules");
         return *m;
@@ -46,6 +47,7 @@ Value VM::importModule(ObjStr* nameStr) {
     }
     // built-in modules written partly in VX are installed on first import (keeps VM start-up fast)
     if (installVxModule(name)) return attach(*modules->find(Value::obj(nameStr)));
+    for (size_t i = 0; i < bootModules.size(); i += 2) if (((ObjStr*)bootModules[i].o())->s == name) { modules->set(Value::obj(nameStr), bootModules[i + 1]); return attach(bootModules[i + 1]); }
     // finders a program has put in sys.meta_path
     if (Value* sys = modules->find(strv("sys")); sys && moduleDict(*sys)) if (Value* mp = moduleDict(*sys)->find(strv("meta_path")); mp && mp->isObj() && mp->o()->type == OT::List && !((ObjList*)mp->o())->v.empty()) {
         Value n = Value::obj(nameStr), m = callValue(getAttr(importModule(str("importlib.util")), str("_from_meta_path")), 1, &n);
@@ -159,7 +161,7 @@ Value VM::importFrom(Value mod, ObjStr* name) {
 
 Value* VM::lazyGlobal(ObjStr* name) {
     static const std::unordered_map<std::string, const char*> table = {
-        {"complex", "_types"}, {"memoryview", "_types"}, {"_big_range", "_types"}, {"_union_type", "_types"}, {"super", "_types"}, {"_generic_alias", "_types"}, {"_property_base", "_types"}, {"_staticmethod_base", "_types"}, {"_classmethod_base", "_types"}, {"_Traceback", "_types"},
+        {"complex", "_types"}, {"memoryview", "_types"}, {"_big_range", "_types"}, {"_union_type", "_types"}, {"super", "_types"}, {"_generic_alias", "_types"}, {"_property_base", "_types"}, {"_enumerate_base", "_types"}, {"_zip_base", "_types"}, {"_map_base", "_types"}, {"_filter_base", "_types"}, {"_reversed_base", "_types"}, {"_staticmethod_base", "_types"}, {"_classmethod_base", "_types"}, {"_Traceback", "_types"},
         {"ExceptionGroup", "_excgroup"}, {"BaseExceptionGroup", "_excgroup"}, {"_split_group", "_excgroup"}, {"_join_group", "_excgroup"}};
     auto it = table.find(name->s);
     if (it == table.end()) return nullptr;

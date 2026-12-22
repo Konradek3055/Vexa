@@ -660,6 +660,36 @@ template <size_t N>
         out = same(t);
         return true;
     }
+    // searching: on the bytes themselves, nothing is copied
+    if (argc >= 1 && argc <= 3 && !kw && a[0].isObj() && a[0].o()->type == OT::Bytes) {
+        static constexpr std::string_view names[] = {"find", "index", "rfind", "rindex", "count", "startswith", "endswith"};
+        int which = 0;
+        while (which < 7 && names[which] != m) which++;
+        if (which < 7) {
+            NativeScope scope(*this);
+            int64_t lim[2] = {0, INT64_MAX};
+            for (int i = 1; i < argc; i++) if (!a[i].isNil()) lim[i - 1] = intArg(a[i], m.c_str());          // may run program code: before the sizes are looked at
+            const std::string_view sub = ((ObjBytes*)a[0].o())->data;
+            const int64_t n = (int64_t)d.size();
+            for (auto& x : lim) { if (x < 0) x += n; if (x < 0) x = 0; }
+            const bool past = lim[0] > n;
+            const int64_t to = std::min(lim[1], n), from = std::min(lim[0], n);
+            const std::string_view part = to > from ? std::string_view(d).substr((size_t)from, (size_t)(to - from)) : std::string_view();
+            const bool room = !past && (to >= from || !sub.empty()) && part.size() >= sub.size() && to >= from;
+            if (which == 5) { out = Value::boolean(room && part.substr(0, sub.size()) == sub); return true; }
+            if (which == 6) { out = Value::boolean(room && part.substr(part.size() - sub.size()) == sub); return true; }
+            if (which == 4) {
+                double c = 0;
+                if (room) { if (sub.empty()) c = (double)part.size() + 1; else for (size_t k = 0; (k = part.find(sub, k)) != std::string_view::npos; k += sub.size()) c++; }
+                out = Value::num(c);
+                return true;
+            }
+            const size_t k = !room ? std::string_view::npos : which < 2 ? part.find(sub) : part.rfind(sub);
+            if (k == std::string_view::npos && (which & 1)) fail("ValueError", "subsection not found");
+            out = Value::num(k == std::string_view::npos ? -1.0 : (double)(from + (int64_t)k));
+            return true;
+        }
+    }
     // the rest: as text with one character per byte
     static const std::set<std::string> viaStr = {"startswith", "endswith", "find", "rfind", "index", "rindex", "count", "split", "rsplit", "splitlines", "replace", "partition", "rpartition",
         "removeprefix", "removesuffix", "ljust", "rjust", "center", "zfill", "expandtabs"};
@@ -1953,9 +1983,12 @@ void VM::builtins() {
     math->set(strv("copysign"), Value::obj(alloc<ObjNative>("copysign", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::copysign(realArg(vm, a[0], "copysign"), realArg(vm, a[1], "copysign"))); })));
     // isclose(a, b, rel_tol=1e-09, abs_tol=0.0) – same rule as Python
     math->set(strv("isclose"), Value::obj(alloc<ObjNative>("isclose", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
-        if (argc != 2) vm.fail("TypeError", "isclose() takes 2 positional arguments");
+        Value both[2] = {argc > 0 ? a[0] : kwarg(kw, "a"), argc > 1 ? a[1] : kwarg(kw, "b")};
+        if (argc > 2 || both[0].isNil() || both[1].isNil()) vm.fail("TypeError", "isclose() takes exactly 2 positional arguments (" + std::to_string(argc) + " given)");
+        a = both;
         double x = realArg(vm, a[0], "isclose"), y = realArg(vm, a[1], "isclose"), rel = 1e-9, abs = 0.0;
         if (kw) for (auto& [k, v] : *kw) {
+            if ((k->s == "a" && argc < 1) || (k->s == "b" && argc < 2)) continue;
             if (k->s == "rel_tol") rel = realArg(vm, v, "isclose"); else if (k->s == "abs_tol") abs = realArg(vm, v, "isclose");
             else vm.fail("TypeError", "isclose() got an unexpected keyword argument '" + k->s + "'");
         }
@@ -2324,6 +2357,12 @@ void VM::builtins() {
         for (const char* n : {"__package__", "__loader__", "__spec__"}) d->set(vm.strv(n), Value::nil());
         return vm.moduleOf(d);
     });
+    def("__annotated", [](VM& vm, int, Value*, const KwArgs*) {               // a module with `name: type` in it starts
+        ObjDict* g = vm.moduleGlobals();
+        const Value k = vm.strv("__annotations__");
+        if (!g->find(k)) g->set(k, Value::obj(vm.dict()));
+        return Value::nil();
+    });
     def("__annotation", [](VM& vm, int argc, Value* a, const KwArgs*) {       // value of a type annotation, or its text
         size_t fr = vm.frames.size(), st = vm.sp, hd = vm.handlers.size();
         try { return vm.callValue(a[0], 0, nullptr); }
@@ -2487,18 +2526,19 @@ void VM::builtins() {
         for (const char* k : {"co_argcount", "co_posonlyargcount", "co_kwonlyargcount", "co_nlocals", "co_flags"}) put(k, Value::num(0));
         return codeObject(vm, d);
     });
-    def("__import__", [](VM& vm, int argc, Value* a, const KwArgs*) {
+    def("__import__", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         ObjStr* n = vm.intern(asStr(vm, argc ? a[0] : Value::nil(), "__import__"));
         Value m = vm.importModule(n);
         const size_t dot = n->s.find('.');
-        return argc > 3 && vm.truthy(a[3]) ? m : dot == std::string::npos ? m : vm.importModule(vm.str(n->s.substr(0, dot)));
+        const Value from = argc > 3 ? a[3] : kwarg(kw, "fromlist");
+        return vm.truthy(from) ? m : dot == std::string::npos ? m : vm.importModule(vm.str(n->s.substr(0, dot)));
     });
     def("anext", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "anext", argc, 1, 2);
         if (argc == 2) { if (!vm.truthy(vm.callValue(vm.global("callable"), 1, a))) vm.fail("TypeError", "iter(v, w): v must be callable"); Value args[2] = {a[0], a[1]}; return vm.callValue(vm.global("__anext_default"), 2, args); }
         return vm.callValue(vm.getAttr(a[0], vm.str("__anext__")), 0, nullptr);
     });
-    def("aiter", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "aiter", argc, 1, 1); return vm.callValue(vm.getAttr(a[0], vm.str("__aiter__")), 0, nullptr); });
+    def("aiter", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "aiter", argc, 1, 1); Value two[2] = {a[0], Value::obj(vm.str("__aiter__"))}; if (!vm.truthy(vm.callValue(vm.global("hasattr"), 2, two))) vm.fail("TypeError", "'" + std::string(vm.typeName(a[0])) + "' object is not an async iterable"); return vm.callValue(vm.getAttr(a[0], vm.str("__aiter__")), 0, nullptr); });
     def("__weak", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "ref", argc, 2, 2);
         const bool ok = a[0].isObj() && (a[0].o()->sub == 1 || a[0].o()->type == OT::Inst || a[0].o()->type == OT::Class || a[0].o()->type == OT::Closure || a[0].o()->type == OT::Gen || a[0].o()->type == OT::Native || a[0].o()->type == OT::Bound

@@ -6,6 +6,7 @@ class _Error(Exception): pass
 _Error.__name__ = _Error.__qualname__ = "error"
 error = (_Error, OSError)
 _defaultmod = None
+_names, _modules = ["dbm.sqlite3", "dbm.gnu", "dbm.ndbm", "dbm.dumb"], {}
 def whichdb(filename):
     f = os.fsencode(filename) if not isinstance(filename, bytes) else filename
     import builtins
@@ -17,7 +18,7 @@ def whichdb(filename):
     return "dbm.sqlite3" if head == b"SQLite format 3\0" or not head else ""
 def open(file, flag="r", mode=0o666):
     kind = whichdb(file) if "n" not in flag else None
-    if kind is None and ("c" in flag or "n" in flag): kind = "dbm.sqlite3"
+    if kind is None and ("c" in flag or "n" in flag): kind = "dbm.sqlite3" if _defaultmod is None else _defaultmod.__name__
     if kind is None: raise error[0](f"db file doesn't exist; use 'c' or 'n' flag to create a new db")
     if kind == "": raise error[0]("db type could not be determined")
     import importlib

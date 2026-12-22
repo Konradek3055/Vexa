@@ -1,0 +1,286 @@
+"""Tools for pickles: the table of opcodes, a disassembler, and an optimizer that drops memo writes nobody reads."""
+import codecs, io, re, struct, sys
+__all__ = ["dis", "genops", "optimize"]
+bytes_types = (bytes, bytearray)
+UP_TO_NEWLINE, TAKEN_FROM_ARGUMENT1, TAKEN_FROM_ARGUMENT4, TAKEN_FROM_ARGUMENT4U, TAKEN_FROM_ARGUMENT8U = -1, -2, -3, -4, -5
+
+class ArgumentDescriptor:
+    """How the argument after an opcode is written: its size (or one of the constants above) and a reader."""
+    __slots__ = ("name", "n", "reader", "doc")
+    def __init__(self, name, n, reader, doc): self.name, self.n, self.reader, self.doc = name, n, reader, doc
+
+def _fixed(name, fmt):
+    size = struct.calcsize(fmt)
+    def read(f):
+        data = f.read(size)
+        if len(data) < size: raise ValueError("not enough data in stream to read " + name)
+        return struct.unpack(fmt, data)[0]
+    return read, size
+read_uint1, _ = _fixed("uint1", "<B")
+read_uint2, _ = _fixed("uint2", "<H")
+read_int4, _ = _fixed("int4", "<i")
+read_uint4, _ = _fixed("uint4", "<I")
+read_uint8, _ = _fixed("uint8", "<Q")
+read_float8, _ = _fixed("float8", ">d")
+uint1 = ArgumentDescriptor("uint1", 1, read_uint1, "One-byte unsigned integer.")
+uint2 = ArgumentDescriptor("uint2", 2, read_uint2, "Two-byte unsigned integer, little-endian.")
+int4 = ArgumentDescriptor("int4", 4, read_int4, "Four-byte signed integer, little-endian.")
+uint4 = ArgumentDescriptor("uint4", 4, read_uint4, "Four-byte unsigned integer, little-endian.")
+uint8 = ArgumentDescriptor("uint8", 8, read_uint8, "Eight-byte unsigned integer, little-endian.")
+float8 = ArgumentDescriptor("float8", 8, read_float8, "A binary float of eight bytes, big-endian.")
+
+def _line(f, what):
+    data = f.readline()
+    if not data.endswith(b"\n"): raise ValueError("no newline found when trying to read " + what)
+    return data[:-1]
+def read_stringnl(f, decode=True, stripquotes=True, *, encoding="latin-1"):
+    data = _line(f, "stringnl")
+    if stripquotes:
+        for q in (b'"', b"'"):
+            if data.startswith(q):
+                if not data.endswith(q) or len(data) < 2: raise ValueError(f"strinq quote {q!r} not found at both ends of {data!r}")
+                data = data[1:-1]
+                break
+        else: raise ValueError(f"no string quotes around {data!r}")
+    return codecs.escape_decode(data)[0].decode(encoding) if decode else data
+def read_stringnl_noescape(f): return _line(f, "stringnl").decode("utf-8")
+def read_stringnl_noescape_pair(f): return f"{read_stringnl_noescape(f)} {read_stringnl_noescape(f)}"
+stringnl = ArgumentDescriptor("stringnl", UP_TO_NEWLINE, read_stringnl, "A quoted text with escapes, up to the end of the line.")
+stringnl_noescape = ArgumentDescriptor("stringnl_noescape", UP_TO_NEWLINE, read_stringnl_noescape, "A text without quotes and escapes, up to the end of the line.")
+stringnl_noescape_pair = ArgumentDescriptor("stringnl_noescape_pair", UP_TO_NEWLINE, read_stringnl_noescape_pair, "Two lines of text, shown with a space between them.")
+
+def _counted(name, count, kind, code):
+    def read(f):
+        n = count(f)
+        if n < 0: raise ValueError(f"{name} byte count < 0: {n}")
+        if n > sys.maxsize: raise ValueError(f"{name} byte count > sys.maxsize: {n}")
+        data = f.read(n)
+        if len(data) != n: raise ValueError(f"expected {n} bytes in a {name}, but only {len(data)} remain")
+        return data.decode(*code) if code else bytearray(data) if kind is bytearray else data
+    return read
+_latin, _utf = ("latin-1",), ("utf-8", "surrogatepass")
+read_string1, read_string4 = _counted("string1", read_uint1, str, _latin), _counted("string4", read_int4, str, _latin)
+read_bytes1, read_bytes4, read_bytes8 = _counted("bytes1", read_uint1, bytes, None), _counted("bytes4", read_uint4, bytes, None), _counted("bytes8", read_uint8, bytes, None)
+read_bytearray8 = _counted("bytearray8", read_uint8, bytearray, None)
+read_unicodestring1, read_unicodestring4, read_unicodestring8 = _counted("unicodestring1", read_uint1, str, _utf), _counted("unicodestring4", read_uint4, str, _utf), _counted("unicodestring8", read_uint8, str, _utf)
+string1 = ArgumentDescriptor("string1", TAKEN_FROM_ARGUMENT1, read_string1, "Text of single bytes after its one-byte length.")
+string4 = ArgumentDescriptor("string4", TAKEN_FROM_ARGUMENT4, read_string4, "Text of single bytes after its four-byte length.")
+bytes1 = ArgumentDescriptor("bytes1", TAKEN_FROM_ARGUMENT1, read_bytes1, "Bytes after their one-byte length.")
+bytes4 = ArgumentDescriptor("bytes4", TAKEN_FROM_ARGUMENT4U, read_bytes4, "Bytes after their four-byte length.")
+bytes8 = ArgumentDescriptor("bytes8", TAKEN_FROM_ARGUMENT8U, read_bytes8, "Bytes after their eight-byte length.")
+bytearray8 = ArgumentDescriptor("bytearray8", TAKEN_FROM_ARGUMENT8U, read_bytearray8, "A bytearray after its eight-byte length.")
+unicodestring1 = ArgumentDescriptor("unicodestring1", TAKEN_FROM_ARGUMENT1, read_unicodestring1, "UTF-8 text after its one-byte length.")
+unicodestring4 = ArgumentDescriptor("unicodestring4", TAKEN_FROM_ARGUMENT4U, read_unicodestring4, "UTF-8 text after its four-byte length.")
+unicodestring8 = ArgumentDescriptor("unicodestring8", TAKEN_FROM_ARGUMENT8U, read_unicodestring8, "UTF-8 text after its eight-byte length.")
+def read_unicodestringnl(f): return str(_line(f, "unicodestringnl"), "raw-unicode-escape")
+unicodestringnl = ArgumentDescriptor("unicodestringnl", UP_TO_NEWLINE, read_unicodestringnl, "Text written with raw-unicode-escape, up to the end of the line.")
+def read_decimalnl_short(f):
+    s = _line(f, "decimalnl_short")
+    return False if s == b"00" else True if s == b"01" else int(s)
+def read_decimalnl_long(f):
+    s = _line(f, "decimalnl_long")
+    return int(s[:-1] if s[-1:] == b"L" else s)
+def read_floatnl(f): return float(_line(f, "floatnl"))
+decimalnl_short = ArgumentDescriptor("decimalnl_short", UP_TO_NEWLINE, read_decimalnl_short, "A decimal integer on a line of its own; 00 and 01 are False and True.")
+decimalnl_long = ArgumentDescriptor("decimalnl_long", UP_TO_NEWLINE, read_decimalnl_long, "A decimal integer on a line of its own, with an L at the end.")
+floatnl = ArgumentDescriptor("floatnl", UP_TO_NEWLINE, read_floatnl, "A float in decimal, on a line of its own.")
+def _long(name, count):
+    def read(f):
+        n = count(f)
+        if n < 0: raise ValueError(f"{name} byte count < 0: {n}")
+        data = f.read(n)
+        if len(data) != n: raise ValueError("not enough data in stream to read " + name)
+        return int.from_bytes(data, "little", signed=True)
+    return read
+read_long1, read_long4 = _long("long1", read_uint1), _long("long4", read_int4)
+long1 = ArgumentDescriptor("long1", TAKEN_FROM_ARGUMENT1, read_long1, "A two's complement integer after its one-byte length, little-endian.")
+long4 = ArgumentDescriptor("long4", TAKEN_FROM_ARGUMENT4, read_long4, "A two's complement integer after its four-byte length, little-endian.")
+
+class StackObject:
+    """What kind of object an opcode takes from the stack or leaves there."""
+    __slots__ = ("name", "obtype", "doc")
+    def __init__(self, name, obtype, doc): self.name, self.obtype, self.doc = name, obtype, doc
+    def __repr__(self): return self.name
+pyint = pylong = StackObject("int", int, "An integer.")
+pyinteger_or_bool = StackObject("int_or_bool", (int, bool), "An integer or a bool.")
+pybool, pyfloat = StackObject("bool", bool, "A bool."), StackObject("float", float, "A float.")
+pybytes_or_str = pystring = StackObject("bytes_or_str", (bytes, str), "Bytes or a str (a str of Python 2).")
+pybytes, pybytearray, pyunicode = StackObject("bytes", bytes, "Bytes."), StackObject("bytearray", bytearray, "A bytearray."), StackObject("str", str, "A str.")
+pynone, pytuple, pylist = StackObject("None", type(None), "None."), StackObject("tuple", tuple, "A tuple."), StackObject("list", list, "A list.")
+pydict, pyset, pyfrozenset = StackObject("dict", dict, "A dict."), StackObject("set", set, "A set."), StackObject("frozenset", set, "A frozenset.")
+pybuffer, anyobject = StackObject("buffer", object, "An object with a buffer."), StackObject("any", object, "Any object.")
+markobject = StackObject("mark", StackObject, "The mark under a group of objects.")
+stackslice = StackObject("stackslice", StackObject, "Everything above the topmost mark.")
+
+class OpcodeInfo:
+    """One opcode: name, code (a one-character str), argument descriptor or None, stack before and after, protocol that added it, what it does."""
+    __slots__ = ("name", "code", "arg", "stack_before", "stack_after", "proto", "doc")
+    def __init__(self, name, code, arg, stack_before, stack_after, proto, doc): self.name, self.code, self.arg, self.stack_before, self.stack_after, self.proto, self.doc = name, code, arg, stack_before, stack_after, proto, doc
+_m, _s, _a = markobject, stackslice, anyobject
+opcodes = [OpcodeInfo(*x) for x in [
+    ("INT", "I", decimalnl_short, [], [pyinteger_or_bool], 0, "Push an integer or bool written in decimal."),
+    ("BININT", "J", int4, [], [pyint], 1, "Push an integer of four signed bytes."),
+    ("BININT1", "K", uint1, [], [pyint], 1, "Push an integer of one unsigned byte."),
+    ("BININT2", "M", uint2, [], [pyint], 1, "Push an integer of two unsigned bytes."),
+    ("LONG", "L", decimalnl_long, [], [pyint], 0, "Push a long integer written in decimal."),
+    ("LONG1", "\x8a", long1, [], [pyint], 2, "Push a long integer of up to 255 bytes."),
+    ("LONG4", "\x8b", long4, [], [pyint], 2, "Push a very long integer."),
+    ("STRING", "S", stringnl, [], [pybytes_or_str], 0, "Push a Python 2 str written with quotes and escapes."),
+    ("BINSTRING", "T", string4, [], [pybytes_or_str], 1, "Push a Python 2 str with a four-byte length."),
+    ("SHORT_BINSTRING", "U", string1, [], [pybytes_or_str], 1, "Push a Python 2 str with a one-byte length."),
+    ("BINBYTES", "B", bytes4, [], [pybytes], 3, "Push bytes with a four-byte length."),
+    ("SHORT_BINBYTES", "C", bytes1, [], [pybytes], 3, "Push bytes with a one-byte length."),
+    ("BINBYTES8", "\x8e", bytes8, [], [pybytes], 4, "Push bytes with an eight-byte length."),
+    ("BYTEARRAY8", "\x96", bytearray8, [], [pybytearray], 5, "Push a bytearray with an eight-byte length."),
+    ("NEXT_BUFFER", "\x97", None, [], [pybuffer], 5, "Push the next buffer kept outside the pickle."),
+    ("READONLY_BUFFER", "\x98", None, [pybuffer], [pybuffer], 5, "Make the buffer on the stack read-only."),
+    ("NONE", "N", None, [], [pynone], 0, "Push None on the stack."),
+    ("NEWTRUE", "\x88", None, [], [pybool], 2, "Push True."),
+    ("NEWFALSE", "\x89", None, [], [pybool], 2, "Push False."),
+    ("UNICODE", "V", unicodestringnl, [], [pyunicode], 0, "Push a str written with raw-unicode-escape."),
+    ("SHORT_BINUNICODE", "\x8c", unicodestring1, [], [pyunicode], 4, "Push a UTF-8 str with a one-byte length."),
+    ("BINUNICODE", "X", unicodestring4, [], [pyunicode], 1, "Push a UTF-8 str with a four-byte length."),
+    ("BINUNICODE8", "\x8d", unicodestring8, [], [pyunicode], 4, "Push a UTF-8 str with an eight-byte length."),
+    ("FLOAT", "F", floatnl, [], [pyfloat], 0, "Push a float written in decimal."),
+    ("BINFLOAT", "G", float8, [], [pyfloat], 1, "Push a float of eight bytes."),
+    ("EMPTY_LIST", "]", None, [], [pylist], 1, "Push an empty list."),
+    ("APPEND", "a", None, [pylist, _a], [pylist], 0, "Append the top object to the list under it."),
+    ("APPENDS", "e", None, [pylist, _m, _s], [pylist], 1, "Append everything above the mark to the list under it."),
+    ("LIST", "l", None, [_m, _s], [pylist], 0, "Make a list of everything above the mark."),
+    ("EMPTY_TUPLE", ")", None, [], [pytuple], 1, "Push an empty tuple."),
+    ("TUPLE", "t", None, [_m, _s], [pytuple], 0, "Build a tuple out of the topmost stack slice, after markobject."),
+    ("TUPLE1", "\x85", None, [_a], [pytuple], 2, "Make a tuple of the top object."),
+    ("TUPLE2", "\x86", None, [_a, _a], [pytuple], 2, "Make a tuple of the two top objects."),
+    ("TUPLE3", "\x87", None, [_a, _a, _a], [pytuple], 2, "Make a tuple of the three top objects."),
+    ("EMPTY_DICT", "}", None, [], [pydict], 1, "Push an empty dict."),
+    ("DICT", "d", None, [_m, _s], [pydict], 0, "Make a dict of the keys and values above the mark."),
+    ("SETITEM", "s", None, [pydict, _a, _a], [pydict], 0, "Put one key and value into the dict under them."),
+    ("SETITEMS", "u", None, [pydict, _m, _s], [pydict], 1, "Put all keys and values above the mark into the dict under it."),
+    ("EMPTY_SET", "\x8f", None, [], [pyset], 4, "Push an empty set."),
+    ("ADDITEMS", "\x90", None, [pyset, _m, _s], [pyset], 4, "Add everything above the mark to the set under it."),
+    ("FROZENSET", "\x91", None, [_m, _s], [pyfrozenset], 4, "Make a frozenset of everything above the mark."),
+    ("POP", "0", None, [_a], [], 0, "Drop the top object."),
+    ("DUP", "2", None, [_a], [_a, _a], 0, "Push the top object once more."),
+    ("MARK", "(", None, [], [_m], 0, "Push markobject onto the stack."),
+    ("POP_MARK", "1", None, [_m, _s], [], 1, "Drop everything down to the mark, and the mark."),
+    ("GET", "g", decimalnl_short, [], [_a], 0, "Push an object of the memo; its number is written in decimal."),
+    ("BINGET", "h", uint1, [], [_a], 1, "Push an object of the memo; its number is one byte."),
+    ("LONG_BINGET", "j", uint4, [], [_a], 1, "Push an object of the memo; its number is four bytes."),
+    ("PUT", "p", decimalnl_short, [], [], 0, "Keep the top object in the memo; the number is written in decimal."),
+    ("BINPUT", "q", uint1, [], [], 1, "Keep the top object in the memo; the number is one byte."),
+    ("LONG_BINPUT", "r", uint4, [], [], 1, "Keep the top object in the memo; the number is four bytes."),
+    ("MEMOIZE", "\x94", None, [_a], [_a], 4, "Keep the top object in the memo under the next number."),
+    ("EXT1", "\x82", uint1, [], [_a], 2, "Push the object registered under a one-byte code."),
+    ("EXT2", "\x83", uint2, [], [_a], 2, "Push the object registered under a two-byte code."),
+    ("EXT4", "\x84", int4, [], [_a], 2, "Push the object registered under a four-byte code."),
+    ("GLOBAL", "c", stringnl_noescape_pair, [], [_a], 0, "Push an object of a module; module and name follow as two lines."),
+    ("STACK_GLOBAL", "\x93", None, [pyunicode, pyunicode], [_a], 4, "Push an object of a module; module and name are on the stack."),
+    ("REDUCE", "R", None, [_a, _a], [_a], 0, "Call an object with a tuple of arguments."),
+    ("BUILD", "b", None, [_a, _a], [_a], 0, "Give an object its state."),
+    ("INST", "i", stringnl_noescape_pair, [_m, _s], [_a], 0, "Make an instance of the named class with everything above the mark."),
+    ("OBJ", "o", None, [_m, _a, _s], [_a], 1, "Make an instance of the class above the mark with what follows it."),
+    ("NEWOBJ", "\x81", None, [_a, _a], [_a], 2, "Call cls.__new__(cls, *args)."),
+    ("NEWOBJ_EX", "\x92", None, [_a, _a, _a], [_a], 4, "Call cls.__new__(cls, *args, **kwargs)."),
+    ("PROTO", "\x80", uint1, [], [], 2, "The version of the protocol."),
+    ("STOP", ".", None, [_a], [], 0, "Stop the unpickling machine."),
+    ("FRAME", "\x95", uint8, [], [], 4, "The size of the frame that starts here."),
+    ("PERSID", "P", stringnl_noescape, [], [_a], 0, "Push a persistent object; its id is a line of text."),
+    ("BINPERSID", "Q", None, [_a], [_a], 1, "Push a persistent object; its id is on the stack."),
+]]
+code2op = {o.code: o for o in opcodes}
+
+def _genops(data, yield_end_pos=False):
+    if isinstance(data, bytes_types): data = io.BytesIO(data)
+    tell = getattr(data, "tell", lambda: None)
+    while True:
+        pos = tell()
+        code = data.read(1)
+        op = code2op.get(code.decode("latin-1"))
+        if op is None:
+            if not code: raise ValueError("pickle exhausted before seeing STOP")
+            raise ValueError(f"at position {'<unknown>' if pos is None else pos}, opcode {code!r} unknown")
+        arg = None if op.arg is None else op.arg.reader(data)
+        if yield_end_pos: yield op, arg, pos, tell()
+        else: yield op, arg, pos
+        if code == b".": return
+def genops(pickle):
+    """Yields (opcode, argument, position) for everything in a pickle (bytes or a file)."""
+    return _genops(pickle)
+
+def optimize(p):
+    """The same pickle without the memo writes that no opcode reads."""
+    used, parts, proto = set(), [], 0
+    count = 0
+    for op, arg, pos, end in _genops(p, yield_end_pos=True):
+        if op.name == "PROTO": proto = max(proto, arg); parts.append(("proto", pos, end))
+        elif op.name == "FRAME": pass
+        elif "PUT" in op.name: parts.append(("put", arg, p[pos:end]))
+        elif op.name == "MEMOIZE": parts.append(("put", count, p[pos:end]))
+        elif "GET" in op.name: used.add(arg); parts.append(("get", arg, None))
+        else: parts.append(("data", pos, end))
+        if "PUT" in op.name or op.name == "MEMOIZE": count += 1
+        if op.proto > proto: proto = op.proto
+    body, number, new = [], 0, {}
+    for kind, a, b in parts:
+        if kind == "data": body.append(p[a:b])
+        elif kind == "put":
+            if a in used:
+                new[a] = number
+                body.append(b"\x94" if b == b"\x94" else _index("pqr", number, proto))
+                number += 1
+        elif kind == "get": body.append(_index("ghj", new[a], proto))
+    data = b"".join(body)
+    head = b"\x80" + bytes([proto]) if proto >= 2 else b""
+    return head + (b"\x95" + struct.pack("<Q", len(data)) if proto >= 4 and len(data) >= 4 else b"") + data
+def _index(codes, n, proto):
+    if proto < 1: return codes[0].encode() + str(n).encode() + b"\n"
+    return codes[1].encode() + bytes([n]) if n < 256 else codes[2].encode() + struct.pack("<I", n)
+
+def dis(pickle, out=None, memo=None, indentlevel=4, annotate=0):
+    """Writes a readable listing of a pickle, and checks how it uses the stack and the memo."""
+    stack, marks, column = [], [], annotate
+    if memo is None: memo = {}
+    highest = -1
+    error = None
+    for op, arg, pos in genops(pickle):
+        if pos is not None: print(f"{pos:5}:", end=" ", file=out)
+        line = f"{repr(op.code)[1:-1]:<4} {' ' * (indentlevel * len(marks))}{op.name}"
+        highest = max(highest, op.proto)
+        before, after = op.stack_before, op.stack_after
+        n, note = len(before), None
+        if markobject in before or op.name == "POP" and stack and stack[-1] is markobject:
+            if marks:
+                at = marks.pop()
+                note = "(MARK at unknown opcode offset)" if at is None else f"(MARK at {at})"
+                while stack[-1] is not markobject: stack.pop()
+                stack.pop()
+                try: n = before.index(markobject)
+                except ValueError: n = 0
+            else: error = note = "no MARK exists on stack"
+        if op.name in ("PUT", "BINPUT", "LONG_BINPUT", "MEMOIZE"):
+            if op.name == "MEMOIZE": key = len(memo); note = f"(as {key})"
+            else: key = arg
+            if key in memo: error = f"memo key {arg} already defined"
+            elif not stack: error = "stack is empty -- can't store into memo"
+            elif stack[-1] is markobject: error = "can't store markobject in the memo"
+            else: memo[key] = stack[-1]
+        elif op.name in ("GET", "BINGET", "LONG_BINGET"):
+            if arg in memo: after = [memo[arg]]
+            else: error = f"memo key {arg} has never been stored into"
+        if arg is not None or note:
+            line += " " * (10 - len(op.name))
+            if arg is not None: line += " " + repr(arg)
+            if note: line += " " + note
+        if annotate:
+            line += " " * (column - len(line))
+            column = min(len(line), 50)
+            line += " " + op.doc.split("\n", 1)[0]
+        print(line, file=out)
+        if error: raise ValueError(error)
+        if len(stack) < n: raise ValueError(f"tries to pop {n} items from stack with only {len(stack)} items")
+        if n: del stack[-n:]
+        if markobject in after: marks.append(pos)
+        stack.extend(after)
+    print("highest protocol among opcodes =", highest, file=out)
+    if stack: raise ValueError(f"stack not empty after STOP: {stack!r}")
+

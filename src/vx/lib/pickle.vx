@@ -13,11 +13,7 @@ class PickleBuffer:
     def release(self): self._view.release()
 
 # names of Python 2 modules for the old protocols
-_OLD = {"builtins": "__builtin__", "copyreg": "copy_reg", "queue": "Queue", "socketserver": "SocketServer", "configparser": "ConfigParser", "_thread": "thread", "http.cookies": "Cookie", "http.client": "httplib", "html.parser": "HTMLParser", "urllib.parse": "urlparse", "functools": "functools"}
-_OLD_NAMES = {("builtins", "range"): ("__builtin__", "xrange"), ("functools", "reduce"): ("__builtin__", "reduce"), ("builtins", "chr"): ("__builtin__", "unichr"), ("builtins", "str"): ("__builtin__", "unicode"), ("builtins", "int"): ("__builtin__", "long"),
-              ("itertools", "zip_longest"): ("itertools", "izip_longest"), ("builtins", "zip"): ("itertools", "izip"), ("builtins", "map"): ("itertools", "imap"), ("builtins", "filter"): ("itertools", "ifilter")}
-_NEW_NAMES = {v: k for k, v in _OLD_NAMES.items()}
-_NEW = {v: k for k, v in _OLD.items()}
+from _compat_pickle import IMPORT_MAPPING as _NEW, REVERSE_IMPORT_MAPPING as _OLD, NAME_MAPPING as _NEW_NAMES, REVERSE_NAME_MAPPING as _OLD_NAMES
 
 def _long(n):
     if n == 0: return b""
@@ -454,3 +450,8 @@ def loads(data, /, *, fix_imports=True, encoding="ASCII", errors="strict", buffe
     u._data = bytes(data)
     return u.load()
 _Pickler, _Unpickler, _dumps, _loads = Pickler, Unpickler, dumps, loads
+_dump, _load = dump, load
+bytes_types = (bytes, bytearray)
+# the opcodes by name
+INT, BININT, BININT1, BININT2, LONG, LONG1, LONG4, STRING, BINSTRING, SHORT_BINSTRING, BINBYTES, SHORT_BINBYTES, BINBYTES8, BYTEARRAY8, NEXT_BUFFER, READONLY_BUFFER, NONE, NEWTRUE, NEWFALSE, UNICODE, SHORT_BINUNICODE, BINUNICODE, BINUNICODE8, FLOAT, BINFLOAT, EMPTY_LIST, APPEND, APPENDS, LIST, EMPTY_TUPLE, TUPLE, TUPLE1, TUPLE2, TUPLE3, EMPTY_DICT, DICT, SETITEM, SETITEMS, EMPTY_SET, ADDITEMS, FROZENSET, POP, DUP, MARK, POP_MARK, GET, BINGET, LONG_BINGET, PUT, BINPUT, LONG_BINPUT, MEMOIZE, EXT1, EXT2, EXT4, GLOBAL, STACK_GLOBAL, REDUCE, BUILD, INST, OBJ, NEWOBJ, NEWOBJ_EX, PROTO, STOP, FRAME, PERSID, BINPERSID = b"I", b"J", b"K", b"M", b"L", b"\x8a", b"\x8b", b"S", b"T", b"U", b"B", b"C", b"\x8e", b"\x96", b"\x97", b"\x98", b"N", b"\x88", b"\x89", b"V", b"\x8c", b"X", b"\x8d", b"F", b"G", b"]", b"a", b"e", b"l", b")", b"t", b"\x85", b"\x86", b"\x87", b"}", b"d", b"s", b"u", b"\x8f", b"\x90", b"\x91", b"0", b"2", b"(", b"1", b"g", b"h", b"j", b"p", b"q", b"r", b"\x94", b"\x82", b"\x83", b"\x84", b"c", b"\x93", b"R", b"b", b"i", b"o", b"\x81", b"\x92", b"\x80", b".", b"\x95", b"P", b"Q"
+TRUE, FALSE = b"I01\n", b"I00\n"

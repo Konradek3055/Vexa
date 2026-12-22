@@ -362,3 +362,7 @@ def __getattr__(name):
         import collections.abc as m
         return m
     raise AttributeError(f"module 'collections' has no attribute '{name}'")
+def _count_elements(mapping, iterable):
+    """Adds one to the count of every element."""
+    get = mapping.get
+    for x in iterable: mapping[x] = get(x, 0) + 1

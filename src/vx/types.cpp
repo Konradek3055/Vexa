@@ -345,6 +345,10 @@ Value VM::rawOp(const std::string& n, int argc, Value* a, const KwArgs* kw) {
 
 /** a op= b: lists, sets, dicts and bytearrays change in place (every name of the object sees it), like Python. */
 Value VM::inplace(int op, Value a, Value b) {
+    if (op == 0 && is(a, OT::Bytes) && ((ObjBytes*)a.o())->mut && !a.o()->sub && is(b, OT::Bytes) && a.o() != b.o()) {      // bytearray += bytes: at the end, in place
+        std::string &x = ((ObjBytes*)a.o())->data, &y = ((ObjBytes*)b.o())->data;
+        if (x.size() + y.size() <= limits.maxString) { x.append(y); return a; }
+    }
     if (a.isObj()) {
         if (a.o()->type == OT::Inst || a.o()->sub == 1) {
             static const char* names[] = {"__iadd__", "__isub__", "__imul__", "__itruediv__", "__ifloordiv__", "__imod__", "__ipow__", "__imatmul__", "__iand__", "__ior__", "__ixor__", "__ilshift__", "__irshift__"};
@@ -431,7 +435,7 @@ void VM::inherit(ObjClass* c, Value base) {
     if (is(base, OT::Native) && ((ObjNative*)base.o())->isType) {
         auto* n = (ObjNative*)base.o();
         if (n->name == "type") { c->flags |= ObjClass::F_ISMETA; return; }
-        if (n->name == "property" || n->name == "staticmethod" || n->name == "classmethod") return inherit(c, *lazyGlobal(str("_" + n->name + "_base")));
+        if (n->name == "property" || n->name == "staticmethod" || n->name == "classmethod" || n->name == "enumerate" || n->name == "zip" || n->name == "map" || n->name == "filter" || n->name == "reversed") return inherit(c, *lazyGlobal(str("_" + n->name + "_base")));
         static const std::set<std::string> ok = {"dict", "list", "set", "frozenset", "str", "bytes", "bytearray", "tuple", "int", "float"};
         if (!ok.count(n->name)) fail("TypeError", "type '" + n->name + "' is not an acceptable base type");
         if (c->nat && c->nat != n) fail("TypeError", "multiple bases have instance lay-out conflict");

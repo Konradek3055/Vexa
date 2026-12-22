@@ -203,7 +203,7 @@ class EnumType(type):
                 v = cls._generate_next_value_(name, start, i, last[:])
                 last.append(v)
                 names.append((name, v))
-        if names is None: names = ()
+        if names is None or names is _unset: names = ()
         for item in names:
             name, value = (item, names[item]) if isinstance(item, str) else item
             ns[name] = value
@@ -537,3 +537,22 @@ def _simple_enum(etype=Enum, *, boundary=None, use_args=None):
         body["__module__"] = cls.__module__
         return etype.__class__(cls.__name__, (etype,), body, boundary=boundary)
     return convert
+
+def _test_simple_enum(checked_enum, simple_enum):
+    """Raises TypeError when two enumerations are not made the same way."""
+    a, b, bad = checked_enum.__dict__, simple_enum.__dict__, []
+    own = {n: True for n in (*checked_enum._member_map_, *simple_enum._member_map_)}
+    for k in {**a, **b}:
+        if k in own or k in ("__module__", "__weakref__", "__dict__", "__doc__", "_member_map_", "_value2member_map_", "_unhashable_values_", "_unhashable_values_map_", "_hashable_values_", "__static_attributes__", "__firstlineno__"): continue
+        if (k in a) != (k in b): bad.append(f"{'missing' if k in a else 'extra'} key: {k!r}")
+        elif callable(a[k]) or isinstance(a[k], (staticmethod, classmethod, property, _bltin_property)): continue
+        elif a[k] != b[k]: bad.append(f"{k!r}: checked -> {a[k]!r}, simple -> {b[k]!r}")
+    for n in own:
+        x, y = checked_enum._member_map_.get(n), simple_enum._member_map_.get(n)
+        if x is None or y is None: bad.append(f"{'extra' if x is None else 'missing'} member {n!r}"); continue
+        p, q = x.__dict__, y.__dict__
+        for k in {**p, **q}:
+            if k in ("_name_", "__objclass__", "_sort_order_"): continue
+            if k not in p or k not in q or p[k] != q[k]: bad.append(f"member {n!r}: {k} checked -> {p.get(k)!r}, simple -> {q.get(k)!r}")
+    if bad: raise TypeError("enum mismatch:\n   " + "\n   ".join(bad))
+_iter_bits_lsb = _bits_of

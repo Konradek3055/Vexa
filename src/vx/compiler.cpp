@@ -87,7 +87,11 @@ public:
             fs.classes.push_back({0, {}, "", true});
         }
         if (expr) this->expr(body[0]->e.get());
-        else { for (auto& s : body) stmt(s.get()); emit(OP_NIL, 0, 0); }
+        else {
+            if (annotated(body)) {
+                if (scope) { emit(OP_BUILD_DICT, 0, 0); storeName("__annotations__", 0); }
+                else { emit(OP_GET_GLOBAL, nameConst("__annotated"), 0); emit(OP_CALL, 0, 0); emit(OP_POP, 0, 0); }
+            } for (auto& s : body) stmt(s.get()); emit(OP_NIL, 0, 0); }
         emit(OP_RETURN, 0, 0);
         fn->nlocals = fs.nslots;
         fn->fastArgc = scope ? 1 : 0;
@@ -320,7 +324,7 @@ private:
                     for (auto& x : s->targets[0]->items) store(x.get());
                     break;
                 }
-                if (!cur->classes.empty() && !s->op.empty() && s->targets[0]->k == EK::Name) annotate(s->targets[0]->s, s->ann.get(), s->op, l);
+                if ((!cur->classes.empty() || cur->module) && !s->op.empty() && s->targets[0]->k == EK::Name) annotate(s->targets[0]->s, s->ann.get(), s->op, l);
                 expr(s->v.get());
                 for (size_t i = 0; i < s->targets.size(); i++) {
                     if (i + 1 < s->targets.size()) emit(OP_DUP, 0, l);
@@ -399,7 +403,7 @@ private:
                 unwindTries(cur->loops.back().tryLevel, l);
                 emit(OP_JUMP, cur->loops.back().start, l);
                 break;
-            case SK::Pass: if (!cur->classes.empty() && s->e && s->e->k == EK::Name) annotate(s->e->s, s->ann.get(), s->op, l); break;
+            case SK::Pass: if ((!cur->classes.empty() || cur->module) && s->e && s->e->k == EK::Name) annotate(s->e->s, s->ann.get(), s->op, l); break;
             case SK::Global:            // in a class body it holds for this body only
                 if (!cur->classes.empty() && s->op != "nonlocal") for (auto& n : s->names) if (cur->globals.insert(n).second) cur->classes.back().globals.push_back(n);
                 break;
@@ -720,6 +724,7 @@ private:
             emit(OP_CONST, nameConst(cleanDoc(s->body[0]->e->s)), l);
             storeName("__doc__", l);
         }
+        if (annotated(s->body)) { emit(OP_BUILD_DICT, 0, l); storeName("__annotations__", l); }
         for (auto& m : s->body) {
             if (m->k == SK::Return) throw VxError("'return' outside function", m->line);
             stmt(m.get());
@@ -771,10 +776,19 @@ private:
             default: return "...";
         }
     }
-    /** `name: type` in a class body → __annotations__[name] = type. */
+    /** Is there a `name: type` in this block (functions and classes inside it do not count)? */
+    static bool annotated(const Block& b) {
+        for (auto& s : b) {
+            if (s->k == SK::Assign && !s->op.empty() && s->ann && s->targets[0]->k == EK::Name) return true;
+            if (s->k == SK::Pass && s->e && s->e->k == EK::Name && s->ann) return true;
+            if (s->k == SK::Def || s->k == SK::Class) continue;
+            if (annotated(s->body) || annotated(s->orelse) || annotated(s->fin)) return true;
+            for (auto& c : s->conds) if (annotated(c.second)) return true;
+        }
+        return false;
+    }
+    /** `name: type` in a class body or a module → __annotations__[name] = type. */
     void annotate(const std::string& name, Expr* type, const std::string& text, int l) {
-        auto& c = cur->classes.back();
-        if (!c.members.count("__annotations__")) { emit(OP_BUILD_DICT, 0, l); storeName("__annotations__", l); }
         loadName("__annotations__", l);
         emit(OP_CONST, nameConst(name), l);
         annotation(type, text, l);
@@ -1276,7 +1290,7 @@ private:
         fs.fn = fn;
         fs.enclosing = cur;
         fs.inlined = kind != EK::GenExp;
-        fs.async = cur->async;
+        fs.async = cur->async || kind == EK::GenExp;
         fn->file = file;
         fs.nslots = 1;
         for (auto& n : targets) fs.locals[n] = fs.nslots++;

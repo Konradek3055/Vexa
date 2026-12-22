@@ -230,9 +230,17 @@ def testmod(m=None, name=None, globs=None, verbose=None, report=True, optionflag
     if m is None: m = sys.modules.get("__main__")
     if not inspect.ismodule(m): raise TypeError(f"testmod: module required; {m!r}")
     return _run(DocTestFinder(exclude_empty=exclude_empty).find(m, name or m.__name__, globs=globs, extraglobs=extraglobs), (DebugRunner if raise_on_error else DocTestRunner)(verbose=verbose, optionflags=optionflags), report)
+def _beside(path, package):
+    """The path of a file named relative to a package or to the module that asks"""
+    if package is not None: here = getattr(package, "__file__", None)
+    else:
+        f = sys._getframe(1)
+        while f is not None and f.f_globals.get("__name__") == __name__: f = f.f_back
+        here = f.f_globals.get("__file__") if f is not None else None
+    return os.path.join(os.path.dirname(here or getattr(sys.modules.get("__main__"), "__file__", "") or ""), *path.split("/"))
 def testfile(filename, module_relative=True, name=None, package=None, globs=None, verbose=None, report=True, optionflags=0, extraglobs=None, raise_on_error=False, parser=None, encoding=None):
     if package and not module_relative: raise ValueError("Package may only be specified for module-relative paths.")
-    if module_relative: filename = os.path.join(os.path.dirname(getattr(package or sys.modules.get("__main__"), "__file__", "") or ""), *filename.split("/"))
+    if module_relative: filename = _beside(filename, package)
     with open(filename, encoding=encoding) as f: text = f.read()
     return _run([(parser or DocTestParser()).get_doctest(text, {"__name__": "__main__", **(globs or {}), **(extraglobs or {})}, name or os.path.basename(filename), filename, 0)], (DebugRunner if raise_on_error else DocTestRunner)(verbose=verbose, optionflags=optionflags), report)
 def run_docstring_examples(f, globs, verbose=False, name="NoName", compileflags=None, optionflags=0):
@@ -266,7 +274,7 @@ def DocTestSuite(module=None, globs=None, extraglobs=None, test_finder=None, **o
         if t.examples: s.addTest(DocTestCase(t, **options))
     return s
 def DocFileTest(path, module_relative=True, package=None, globs=None, parser=None, encoding=None, **options):
-    if module_relative: path = os.path.join(os.path.dirname(getattr(package or sys.modules.get("__main__"), "__file__", "") or ""), *path.split("/"))
+    if module_relative: path = _beside(path, package)
     with open(path, encoding=encoding) as f: text = f.read()
     return DocTestCase((parser or DocTestParser()).get_doctest(text, dict(globs or {}), os.path.basename(path), path, 0), **options)
 def DocFileSuite(*paths, **kw): return unittest.TestSuite([DocFileTest(p, **kw) for p in paths])

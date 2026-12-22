@@ -1,11 +1,20 @@
-# Paths as text. The functions that look at the disk need the standard profile.
+# Paths as text (str or bytes). The functions that look at the disk need the standard profile.
 import sys
 _nt = __name__ == "ntpath" or __name__ != "posixpath" and sys.platform == "win32"
+_real_nt = _nt and sys.platform == "win32"
+__all__ = ["normcase", "isabs", "join", "splitdrive", "splitroot", "split", "splitext", "basename", "dirname", "commonprefix", "getsize", "getmtime", "getatime", "getctime", "islink", "exists", "lexists", "isdir", "isfile", "ismount", "expanduser", "expandvars",
+           "normpath", "abspath", "samefile", "sameopenfile", "samestat", "curdir", "pardir", "sep", "pathsep", "defpath", "altsep", "extsep", "devnull", "realpath", "supports_unicode_filenames", "relpath", "commonpath", "isjunction", "isdevdrive"]
+if _nt: __all__.append("isreserved")
 sep = "\\" if _nt else "/"
 altsep = "/" if _nt else None
 extsep, curdir, pardir, pathsep, defpath, devnull = ".", ".", "..", ";" if _nt else ":", ".;C:\\bin" if _nt else "/bin:/usr/bin", "nul" if _nt else "/dev/null"
 supports_unicode_filenames = _nt
 _seps = "\\/" if _nt else "/"
+class _AllowMissing:
+    """For realpath(strict=…): parts that do not exist are fine, other errors are not."""
+    def __repr__(self): return "os.path.ALLOW_MISSING"
+    def __reduce__(self): return "ALLOW_MISSING"
+ALLOW_MISSING = _AllowMissing()
 
 def fspath(p):
     if isinstance(p, (str, bytes)):
@@ -13,143 +22,334 @@ def fspath(p):
     f = getattr(type(p), "__fspath__", None)
     if f is None:
         raise TypeError(f"expected str, bytes or os.PathLike object, not {type(p).__name__}")
-    return f(p)
-def _s(p):
-    p = fspath(p)
-    return p.decode() if isinstance(p, bytes) else p
-def splitdrive(p):
-    p = _s(p)
-    if _nt and len(p) >= 2:
-        if p[1] == ":":
-            return p[:2], p[2:]
+    r = f(p)
+    if not isinstance(r, (str, bytes)): raise TypeError(f"expected {type(p).__name__}.__fspath__() to return str or bytes, not {type(r).__name__}")
+    return r
+def _text(b): return b.decode("utf-8", "surrogateescape")
+def _raw(s): return s.encode("utf-8", "surrogateescape")
+def _both(f):
+    """Makes a function of one str path take bytes and path objects too; bytes in → bytes out."""
+    def g(p, *args, **kw):
+        if type(p) is str: return f(p, *args, **kw)
+        p = fspath(p)
+        if not isinstance(p, bytes): return f(p, *args, **kw)
+        r = f(_text(p), *args, **kw)
+        return _raw(r) if isinstance(r, str) else tuple([_raw(x) for x in r]) if isinstance(r, tuple) else r
+    g.__name__, g.__qualname__, g.__doc__ = f.__name__, f.__name__, f.__doc__
+    return g
+def _check(name, args):
+    kinds = set()
+    for a in args:
+        if not isinstance(a, (str, bytes)): raise TypeError(f"{name}() argument must be str, bytes, or os.PathLike object, not {type(a).__name__!r}") from None
+        kinds.add(isinstance(a, bytes))
+    if len(kinds) == 2: raise TypeError("Can't mix strings and bytes in path components") from None
+def _all(name, paths):
+    """→ the paths as str, were they bytes"""
+    out = [p if type(p) is str else p if not hasattr(type(p), "__fspath__") else fspath(p) for p in paths]
+    _check(name, out)
+    return (out, False) if not out or isinstance(out[0], str) else ([_text(p) for p in out], True)
+
+# ---- parts of a path
+if _nt:
+    def _root(p):
         q = p.replace("/", "\\")
-        if q.startswith("\\\\") and not q.startswith("\\\\\\"):
-            i = q.find("\\", 2)
-            j = q.find("\\", i + 1) if i > 0 else -1
-            return (p, "") if j < 0 else (p[:j], p[j:])
-    return "", p
+        if q[:1] == "\\":
+            if q[1:2] != "\\": return "", p[:1], p[1:]
+            i = q.find("\\", 8 if q[:8].upper() == "\\\\?\\UNC\\" else 2)           # \\server\share or \\?\UNC\server\share
+            j = q.find("\\", i + 1) if i >= 0 else -1
+            return (p, "", "") if j < 0 else (p[:j], p[j:j + 1], p[j + 1:])
+        if q[1:2] == ":": return (p[:2], p[2:3], p[3:]) if q[2:3] == "\\" else (p[:2], "", p[2:])
+        return "", "", p
+else:
+    def _root(p):
+        if p[:1] != "/": return "", "", p
+        return ("", "//", p[2:]) if p[1:2] == "/" and p[2:3] != "/" else ("", "/", p[1:])
+@_both
 def splitroot(p):
-    d, r = splitdrive(p)
-    k = len(r) - len(r.lstrip(_seps))
-    if not _nt and k == 2:
-        return d, r[:2], r[2:]
-    return d, r[:min(k, 1)], r[k:]
+    """Drive, root and the rest: "c:/a" → "c:", "/", "a" """
+    return _root(p)
+@_both
+def splitdrive(p):
+    d, r, t = _root(p)
+    return d, r + t
+@_both
 def isabs(p):
-    d, r = splitdrive(p)
-    return r[:1] in _seps and r != "" and (not _nt or d != "")
-def join(a, *rest):
-    out = _s(a)
-    for b in rest:
-        b = _s(b)
-        d, r = splitdrive(b)
-        if r[:1] and r[0] in _seps or d:
-            out = b if d or not _nt else splitdrive(out)[0] + b
-        elif not out or out[-1] in _seps + ":" * _nt:
-            out += b
-        else:
-            out += sep + b
-    return out
+    if not _nt: return p[:1] == "/"
+    q = p[:3].replace("/", "\\")
+    return q[:2] == "\\\\" or q[1:3] == ":\\"
+def join(path, *paths):
+    if type(path) is str and not _nt:
+        out = path
+        for b in paths:
+            if type(b) is not str: break
+            if b[:1] == "/": out = b
+            elif not out or out[-1] == "/": out += b
+            else: out += "/" + b
+        else: return out
+    parts, raw = _all("join", (fspath(path), *paths))
+    if _nt:
+        drive, root, rest = _root(parts[0])
+        for b in parts[1:]:
+            d, r, t = _root(b)
+            if r:
+                if d or not drive: drive = d
+                root, rest = r, t
+                continue
+            if d and d != drive:
+                if d.lower() != drive.lower():
+                    drive, root, rest = d, r, t
+                    continue
+                drive = d
+            if rest and rest[-1] not in _seps: rest += sep
+            rest += t
+        out = drive + (sep if rest and not root and drive and drive[-1] not in ":\\/" else root) + rest
+    else:
+        out = parts[0]
+        for b in parts[1:]: out = b if b[:1] == "/" else out + b if not out or out[-1] == "/" else out + "/" + b
+    return _raw(out) if raw else out
+@_both
 def split(p):
-    d, r = splitdrive(p)
-    i = len(r)
-    while i and r[i - 1] not in _seps:
-        i -= 1
-    head, tail = r[:i], r[i:]
-    return d + (head.rstrip(_seps) or head), tail
+    d, r, t = _root(p)
+    i = len(t)
+    while i and t[i - 1] not in _seps: i -= 1
+    if not _nt:
+        i += len(r)
+        head = p[:i]
+        return head.rstrip("/") or head, p[i:]
+    return d + r + t[:i].rstrip(_seps), t[i:]
 def basename(p): return split(p)[1]
 def dirname(p): return split(p)[0]
+@_both
 def splitext(p):
-    p = _s(p)
-    s = max(p.rfind(c) for c in _seps)
+    s = max(p.rfind("/"), p.rfind("\\")) if _nt else p.rfind("/")
     d = p.rfind(".")
-    if d > s and p[s + 1:d].strip("."):
-        return p[:d], p[d:]
+    if d > s and p[s + 1:d].strip("."): return p[:d], p[d:]
     return p, ""
-def normcase(p):
-    p = fspath(p)
-    if not _nt: return p
-    return p.replace(b"/", b"\\").lower() if isinstance(p, bytes) else p.replace("/", "\\").lower()
-def normpath(p):
-    d, r = splitdrive(p)
-    if _nt:
-        r = r.replace("/", "\\")
-    lead = sep if r[:1] == sep else ""
-    if not _nt and r.startswith("//") and not r.startswith("///"):
-        lead = "//"
+@_both
+def normcase(s): return s.replace("/", "\\").lower() if _nt else s
+@_both
+def normpath(path):
+    if _nt: path = path.replace("/", "\\")
+    d, r, t = _root(path)
     out = []
-    for c in r.split(sep):
-        if c in ("", "."):
-            continue
-        if c != ".." or not lead and not out or out and out[-1] == "..":
-            out.append(c)
-        elif out:
-            out.pop()
-    return d + lead + sep.join(out) or "."
+    for c in t.split(sep):
+        if c in ("", "."): continue
+        if c != ".." or not r and not out or out and out[-1] == "..": out.append(c)
+        elif out: out.pop()
+    return d + r + sep.join(out) or "."
 def commonprefix(m):
-    m = [_s(x) for x in m] if m and not isinstance(m[0], (list, tuple)) else list(m)
-    if not m:
-        return ""
+    """The longest text (or list) that every element starts with"""
+    if not m: return ""
+    if not isinstance(m[0], (list, tuple)): m = [fspath(x) for x in m]
     a, b = min(m), max(m)
     for i, c in enumerate(a):
-        if c != b[i]:
-            return a[:i]
+        if i >= len(b) or c != b[i]: return a[:i]
     return a
 def commonpath(paths):
-    paths = [_s(p) for p in paths]
-    if not paths:
-        raise ValueError("commonpath() arg is an empty sequence")
-    if len({isabs(p) for p in paths}) > 1:
-        raise ValueError("Can't mix absolute and relative paths")
-    split_ = [[c for c in p.replace("\\", "/").split("/") if c and c != "."] if _nt else [c for c in p.split("/") if c and c != "."] for p in paths]
-    return (sep if paths[0][:1] in _seps and paths[0] else "") + sep.join(commonprefix(split_))
-def expanduser(p):
-    p = _s(p)
-    if not p.startswith("~"):
-        return p
+    paths = tuple([fspath(p) for p in paths])
+    if not paths: raise ValueError("commonpath() arg is an empty sequence" if not _nt else "commonpath() arg is an empty iterable")
+    parts, raw = _all("commonpath", paths)
+    rows = [_root(p.replace("/", "\\") if _nt else p) for p in parts]
+    if _nt and len({d.lower() for d, r, t in rows}) != 1: raise ValueError("Paths don't have the same drive")
+    if len({bool(r) for d, r, t in rows}) != 1: raise ValueError("Can't mix rooted and not-rooted paths" if rows[0][0] else "Can't mix absolute and relative paths")
+    names = [[c for c in t.split(sep) if c and c != "."] for d, r, t in rows]
+    n = len(commonprefix([[c.lower() for c in x] for x in names] if _nt else names))
+    d, r, t = _root(parts[0].replace("/", "\\")) if _nt else ("", rows[0][1][:1], "")
+    out = d + r + sep.join(names[0][:n])
+    return _raw(out) if raw else out
+@_both
+def expanduser(path):
+    if path[:1] != "~": return path
     import os
-    i = min([k for k in (p.find(c) for c in _seps) if k >= 0] or [len(p)])
-    home = os.environ.get("USERPROFILE" if _nt else "HOME")
-    return p if home is None or i != 1 else (home.rstrip(_seps) or home) + p[i:]
-def expandvars(p):
-    import os, re
-    return re.sub(r"\$(\w+|\{[^}]*\})" + (r"|%(\w+)%" if _nt else ""), lambda m: os.environ.get((m.group(1) or m.group(2)).strip("{}"), m.group(0)), _s(p))
+    i = min([k for k in [path.find(c, 1) for c in _seps] if k >= 0] or [len(path)])
+    if _nt:
+        if "USERPROFILE" in os.environ: home = os.environ["USERPROFILE"]
+        elif "HOMEPATH" in os.environ: home = join(os.environ.get("HOMEDRIVE", ""), os.environ["HOMEPATH"])
+        else: return path
+        if i != 1:
+            me, other = os.environ.get("USERNAME"), path[1:i]
+            if other != me:
+                if me != basename(home): return path            # where the other folders are is unknown
+                home = join(dirname(home), other)
+        return home + path[i:]
+    if i == 1 and "HOME" in os.environ: home = os.environ["HOME"]
+    else:
+        try:
+            import pwd
+            home = (pwd.getpwuid(os.getuid()) if i == 1 else pwd.getpwnam(path[1:i])).pw_dir
+        except (ImportError, KeyError, AttributeError): return path
+    return home.rstrip("/") + path[i:] or "/"
+_name_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+@_both
+def expandvars(path):
+    if "$" not in path and (not _nt or "%" not in path): return path
+    import os
+    out, i, n = [], 0, len(path)
+    while i < n:
+        c = path[i]
+        text, end = c, i + 1
+        if c == "'" and _nt:                            # nothing is replaced between quotes
+            k = path.find("'", i + 1)
+            text = path[i:] if k < 0 else path[i:k + 1]
+            end = i + len(text)
+        elif c == "%" and _nt:
+            if path[i + 1:i + 2] == "%": text, end = "%", i + 2
+            else:
+                k = path.find("%", i + 1)
+                if k < 0: text = path[i:]; end = n
+                else: end = k + 1; text = os.environ.get(path[i + 1:k], path[i:end])
+        elif c == "$":
+            if _nt and path[i + 1:i + 2] == "$": text, end = "$", i + 2
+            elif path[i + 1:i + 2] == "{":
+                k = path.find("}", i + 2)
+                if k < 0:
+                    if _nt: text = path[i:]; end = n
+                else: end = k + 1; text = os.environ.get(path[i + 2:k], path[i:end])
+            else:
+                while end < n and (path[end] in _name_chars or _nt and path[end] == "-"): end += 1
+                text = os.environ.get(path[i + 1:end], path[i:end]) if end > i + 1 else "$"
+        out.append(text)
+        i = end
+    return "".join(out)
+if _nt:
+    _devices = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {f"{a}{b}" for a in ("COM", "LPT") for b in "123456789\xb9\xb2\xb3"})
+    @_both
+    def isreserved(path):
+        """Would Windows treat the name in a special way, or refuse it?"""
+        for n in _root(path)[2].replace("/", "\\").split("\\"):
+            if n[-1:] in (".", " ") and n and n not in (".", ".."): return True
+            if any([c in '"*:<>?|' or c < " " for c in n]): return True
+            if n.partition(".")[0].rstrip(" ").upper() in _devices: return True
+        return False
 
 # ---- the disk
 def _stat(p, follow=True):
-    import _os
-    return _os.stat(p, follow)
-def _test(name):
-    def f(p):
-        import fs
-        return getattr(fs, name)(p)
+    import os
+    return os.stat(p) if follow else os.lstat(p)
+def _quiet(p, follow=True):
+    try: return _stat(p, follow)
+    except (OSError, ValueError): return None
+def _test(name, bit):
+    def f(path):
+        if type(path) is str:
+            import fs
+            try: return getattr(fs, name)(path)
+            except (OSError, ValueError): return False
+        s = _quiet(path)
+        return s is not None and (bit == 0 or s.st_mode & 0o170000 == bit)
+    f.__name__ = f.__qualname__ = {"exists": "exists", "is_file": "isfile", "is_dir": "isdir"}[name]
     return f
-exists, isfile, isdir, islink = _test("exists"), _test("is_file"), _test("is_dir"), _test("is_link")
-def lexists(p): return exists(p) or islink(p)
-def getsize(p): return _stat(p)[1]
-def getmtime(p): return _stat(p)[2]
-def getatime(p): return _stat(p)[3]
-def getctime(p): return _stat(p)[4]
-def ismount(p): return isdir(p) and (dirname(abspath(p)) == abspath(p) or _stat(p)[9] != _stat(join(p, ".."))[9])
-def samefile(a, b):
+exists, isfile, isdir = _test("exists", 0), _test("is_file", 0o100000), _test("is_dir", 0o40000)
+def islink(path):
+    s = _quiet(path, False)
+    return s is not None and s.st_mode & 0o170000 == 0o120000
+def lexists(path): return _quiet(path, False) is not None
+def isjunction(path):
+    fspath(path)
+    return False
+def isdevdrive(path):
+    fspath(path)
+    return False
+def getsize(filename): return _stat(filename).st_size
+def getmtime(filename): return _stat(filename).st_mtime
+def getatime(filename): return _stat(filename).st_atime
+def getctime(filename): return _stat(filename).st_ctime
+def ismount(path):
     if _nt:
-        return realpath(a) == realpath(b)
-    x, y = _stat(a), _stat(b)
-    return x[5] == y[5] and x[9] == y[9]
-def samestat(a, b): return a.st_ino == b.st_ino and a.st_dev == b.st_dev
-def abspath(p):
-    p = _s(p)
-    if not isabs(p):
-        import _os
-        p = join(_os.getcwd(), p)
-    return normpath(p)
-def realpath(p, *, strict=False):
-    import _os
-    if strict:
-        _os.stat(p)
-    return _os.realpath(p)
-def relpath(p, start=None):
-    if not p:
-        raise ValueError("no path specified")
-    a, b = [c for c in abspath(start or ".").split(sep) if c], [c for c in abspath(p).split(sep) if c]
-    i = len(commonprefix([a, b]))
-    return sep.join([".."] * (len(a) - i) + b[i:]) or "."
+        d, r, t = _root(_text(p) if isinstance(p := fspath(path), bytes) else p)
+        return bool(d and d[:1] in _seps and not t or r and not t and d)
+    s = _quiet(path, False)
+    if s is None or s.st_mode & 0o170000 == 0o120000: return False
+    path = fspath(path)
+    up = _quiet(realpath(join(path, b".." if isinstance(path, bytes) else "..")), False)
+    return up is not None and (s.st_dev != up.st_dev or s.st_ino == up.st_ino)
+def samestat(s1, s2): return s1.st_ino == s2.st_ino and s1.st_dev == s2.st_dev
+def samefile(f1, f2):
+    if _real_nt and not isinstance(f1, int) and not isinstance(f2, int):
+        _stat(f1); _stat(f2)
+        return normcase(realpath(f1)) == normcase(realpath(f2))
+    return samestat(_stat(f1), _stat(f2))
+def sameopenfile(fp1, fp2):
+    import os
+    return samestat(os.fstat(fp1), os.fstat(fp2))
+def abspath(path):
+    path = fspath(path)
+    if not isabs(path):
+        import os
+        if _nt and not _real_nt:            # Windows rules on another system: no drives here
+            d, r, t = splitroot(path)
+            path = join(os.getcwdb() if isinstance(path, bytes) else os.getcwd(), path) if not r else path
+        elif _nt and splitroot(path)[1]:
+            here = splitdrive(os.getcwdb() if isinstance(path, bytes) else os.getcwd())[0]
+            path = here + path
+        else: path = join(os.getcwdb() if isinstance(path, bytes) else os.getcwd(), path)
+    return normpath(path)
+if _nt:
+    def realpath(path, *, strict=False):
+        path = fspath(path)
+        if not _real_nt: return abspath(path)
+        import os, _os
+        if strict:
+            try: os.stat(path)
+            except FileNotFoundError:
+                if strict is not ALLOW_MISSING: raise
+        if normcase(path) == (b"nul" if isinstance(path, bytes) else "nul"): return b"\\\\.\\NUL" if isinstance(path, bytes) else "\\\\.\\NUL"
+        r = _os.realpath(os.fsdecode(path))
+        return os.fsencode(r) if isinstance(path, bytes) else r
+else:
+    def realpath(filename, *, strict=False):
+        """The path without links, "." and ".."."""
+        import os
+        name = fspath(filename)
+        raw = isinstance(name, bytes)
+        if raw: name = _text(name)
+        quiet = FileNotFoundError if strict is ALLOW_MISSING else () if strict else OSError
+        done = "/" if name[:1] == "/" else os.getcwd()
+        todo = [c for c in reversed(name.split("/"))]
+        links, count = {}, 0
+        while todo:
+            c = todo.pop()
+            if c is None:                       # the link whose name follows is resolved now
+                links[todo.pop()] = done
+                continue
+            if c in ("", "."): continue
+            if c == "..":
+                done = done[:done.rindex("/")] or "/"
+                continue
+            p = "/" + c if done == "/" else done + "/" + c
+            try:
+                s = os.lstat(p)
+                if s.st_mode & 0o170000 != 0o120000:
+                    if strict and todo and s.st_mode & 0o170000 != 0o40000 and any([x is not None for x in todo]): raise NotADirectoryError(20, os.strerror(20), p)
+                    done = p
+                    continue
+                if p in links:
+                    if links[p] is not None: done = links[p]; continue
+                    if strict: os.stat(p)       # a circle: says "too many levels of symbolic links"
+                    done = p
+                    continue
+                to = os.readlink(p)
+            except quiet:
+                done = p
+                continue
+            links[p] = None
+            if to[:1] == "/": done = "/"
+            todo += [p, None]
+            todo += to.split("/")[::-1]
+        return _raw(done) if raw else done
+def relpath(path, start=None):
+    if not path: raise ValueError("no path specified")
+    path = fspath(path)
+    if start is None: start = b"." if isinstance(path, bytes) else "."
+    (p, s), raw = _all("relpath", (path, fspath(start)))
+    p, s = abspath(p), abspath(s)
+    if _nt:
+        dp, rp, tp = _root(p)
+        ds, rs, ts = _root(s)
+        if dp.lower() != ds.lower(): raise ValueError(f"path is on mount {dp!r}, start on mount {ds!r}")
+        p, s = tp, ts
+    a, b = [c for c in s.split(sep) if c], [c for c in p.split(sep) if c]
+    i = 0
+    while i < min(len(a), len(b)) and (a[i].lower() == b[i].lower() if _nt else a[i] == b[i]): i += 1
+    out = sep.join([".."] * (len(a) - i) + b[i:]) or "."
+    return _raw(out) if raw else out

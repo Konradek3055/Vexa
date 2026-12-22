@@ -43,12 +43,14 @@ class _Environ(dict):
     def copy(self): return dict(self)
 environ = _Environ(_os.environ())
 environb = {}
+supports_bytes_environ = name != "nt"
 def getenv(key, default=None): return environ.get(key, default)
 env = getenv
 def putenv(k, v): environ[k] = v
 def unsetenv(k): environ.pop(k, None)
-def fsencode(p): return fspath(p).encode() if isinstance(fspath(p), str) else fspath(p)
-def fsdecode(p): return fspath(p).decode() if isinstance(fspath(p), bytes) else fspath(p)
+_fserrors = "surrogatepass" if name == "nt" else "surrogateescape"
+def fsencode(p): p = fspath(p); return p.encode("utf-8", _fserrors) if isinstance(p, str) else p
+def fsdecode(p): p = fspath(p); return p.decode("utf-8", _fserrors) if isinstance(p, bytes) else p
 
 from abc import ABC as _ABC
 class PathLike(_ABC):
@@ -74,6 +76,10 @@ class stat_result(tuple):
     st_ctime_ns = property(lambda s: _ns(s._t[2]))
     def __repr__(self): return f"os.stat_result(st_mode={self[0]}, st_ino={self[1]}, st_dev={self[2]}, st_nlink={self[3]}, st_uid={self[4]}, st_gid={self[5]}, st_size={self[6]}, st_atime={self[7]}, st_mtime={self[8]}, st_ctime={self[9]})"
 def stat(p, *, dir_fd=None, follow_symlinks=True):
+    if type(p) is not str:
+        if isinstance(p, int): return fstat(p)
+        if not isinstance(p, (bytes, bytearray)) and not hasattr(type(p), "__fspath__"): raise TypeError(f"stat: path should be string, bytes, os.PathLike or integer, not {type(p).__name__}")
+        p = fspath(p)
     mode, size, mt, at, ct, ino, links, uid, gid, dev = _os.stat(p, follow_symlinks)
     r = stat_result((mode, ino, dev, links, uid, gid, size, int(at), int(mt), int(ct)))
     r._t = (at, mt, ct)
@@ -92,6 +98,7 @@ class DirEntry:
     def inode(self): return stat(self.path, follow_symlinks=False).st_ino
     def __fspath__(self): return self.path
     def __repr__(self): return f"<DirEntry {self.name!r}>"
+    def __class_getitem__(cls, item): import types; return types.GenericAlias(cls, item)
 class _Scan:
     def __init__(self, items): self._it = iter(items)
     def __iter__(self): return self
@@ -100,9 +107,13 @@ class _Scan:
     def __enter__(self): return self
     def __exit__(self, *a): self.close()
 def scandir(p="."):
-    p = fspath(p)
+    p = "." if p is None else fspath(p)
+    if isinstance(p, bytes): return _Scan([DirEntry(p, fsencode(n), *e) for n, *e in _os.scandir(fsdecode(p))])
     return _Scan([DirEntry(p, *e) for e in _os.scandir(p)])
-def listdir(p="."): return [e[0] for e in _os.scandir(p)]
+def listdir(p="."):
+    p = "." if p is None else fspath(p)
+    if isinstance(p, bytes): return [fsencode(e[0]) for e in _os.scandir(fsdecode(p))]
+    return [e[0] for e in _os.scandir(p)]
 def walk(top, topdown=True, onerror=None, followlinks=False):
     top = fspath(top)
     try:
@@ -125,7 +136,7 @@ def walk(top, topdown=True, onerror=None, followlinks=False):
     if not topdown:
         yield top, dirs, files
 
-def mkdir(p, mode=0o777, *, dir_fd=None): _os.mkdir(p)
+def mkdir(p, mode=0o777, *, dir_fd=None): _os.mkdir(p, mode)
 def makedirs(p, mode=0o777, exist_ok=False):
     p = fspath(p)
     head, tail = path.split(p)
@@ -136,7 +147,7 @@ def makedirs(p, mode=0o777, exist_ok=False):
         if tail == curdir:
             return
     try:
-        _os.mkdir(p)
+        _os.mkdir(p, mode)
     except OSError:
         if not exist_ok or not path.isdir(p):
             raise
@@ -217,7 +228,9 @@ def getlogin(): return environ.get("USER") or environ.get("USERNAME") or environ
 class terminal_size(tuple):
     columns, lines = property(lambda s: s[0]), property(lambda s: s[1])
     def __new__(cls, size): return tuple.__new__(cls, size)
-def get_terminal_size(fd=1): return terminal_size((int(environ.get("COLUMNS") or 80), int(environ.get("LINES") or 24)))
+def get_terminal_size(fd=1):
+    if not isatty(fd): raise OSError(25, strerror(25))
+    return terminal_size((int(environ.get("COLUMNS") or 80), int(environ.get("LINES") or 24)))
 def system(cmd):
     import subprocess
     return subprocess.call(cmd, shell=True)

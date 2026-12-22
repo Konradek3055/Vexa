@@ -1,0 +1,13 @@
+# Reading one JSON value out of a text at a position.
+from json.decoder import JSONDecoder as _D, JSONDecodeError as _E
+__all__ = ["make_scanner"]
+def make_scanner(context):
+    decoder = _D(object_hook=context.object_hook, parse_float=context.parse_float, parse_int=context.parse_int, parse_constant=context.parse_constant, strict=context.strict, object_pairs_hook=context.object_pairs_hook)
+    def scan_once(string, idx):
+        if idx < 0: raise ValueError("idx cannot be negative")
+        try: return decoder.raw_decode(string, idx)
+        except _E as e:
+            if e.pos == idx: raise StopIteration(idx) from None
+            raise
+    return scan_once
+c_make_scanner = py_make_scanner = make_scanner

@@ -768,6 +768,7 @@ void VM::markRoots() {
     for (auto& k : modules->keys()) mark(k);
     for (auto& v : modules->vals()) mark(v);
     for (auto& v : roots) mark(v);
+    for (auto& v : bootModules) mark(v);
     for (auto* p : pinned) for (auto& v : *p) mark(v);
     mark(curExc);
     mark(genThrow);

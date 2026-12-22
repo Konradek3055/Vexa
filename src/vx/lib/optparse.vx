@@ -337,3 +337,10 @@ class OptionParser(OptionContainer):
         f = formatter or self.formatter
         return "".join(([self.get_usage() + "\n"] if self.usage else []) + ([self.format_description(f) + "\n"] if self.description else []) + [self.format_option_help(f), self.format_epilog(f)])
     def print_help(self, file=None): (file or sys.stdout).write(self.format_help())
+_parse_int = _int
+def _parse_num(v, type): return _int(v)
+def _match_abbrev(s, wordmap):
+    if s in wordmap: return s
+    hits = sorted([w for w in wordmap if w.startswith(s)])
+    if len(hits) == 1: return hits[0]
+    raise AmbiguousOptionError(s, hits) if hits else BadOptionError(s)

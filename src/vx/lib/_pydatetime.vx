@@ -1,0 +1,4 @@
+from datetime import *
+from datetime import _strftime, _strptime, _ord2ymd, _ymd2ord, _MONTHNAMES, _DAYNAMES
+import datetime as _d
+def __getattr__(name): return getattr(_d, name)

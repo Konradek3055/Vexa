@@ -404,22 +404,43 @@ NamedTuple = _NamedTuple()
 
 class _TypedDictMeta(type):
     def __new__(mcs, name, bases, ns, total=True):
-        c = type.__new__(_TypedDictMeta, name, (), {k: v for k, v in ns.items() if k != "__annotations__"})
-        own, req, opt, ann = ns.get("__annotations__", {}), set(), set(), {}
+        for b in bases:
+            if type(b) is not _TypedDictMeta and b is not Generic: raise TypeError("cannot inherit from both a TypedDict type and a non-TypedDict base class")
+        generic = (Generic,) if any([issubclass(b, Generic) for b in bases if type(b) is not _TypedDictMeta or b.__dict__.get("__generic__")]) else ()
+        c = type.__new__(_TypedDictMeta, name, (*generic, dict), {k: v for k, v in ns.items() if k != "__annotations__"})
+        type.__setattr__(c, "__generic__", bool(generic))
+        if "__orig_bases__" not in ns: c.__orig_bases__ = bases
+        own, req, opt, readonly, mutable, ann = {k: _hint(v) if isinstance(v, str) else v for k, v in ns.get("__annotations__", {}).items()}, set(), set(), set(), set(), {}
         for b in bases:
             ann.update(getattr(b, "__annotations__", {}))
-            req |= getattr(b, "__required_keys__", set())
-            opt |= getattr(b, "__optional_keys__", set())
+            r, o = getattr(b, "__required_keys__", set()), getattr(b, "__optional_keys__", set())
+            req |= r; opt -= r; opt |= o; req -= o
+            r, o = getattr(b, "__readonly_keys__", set()), getattr(b, "__mutable_keys__", set())
+            readonly |= r; mutable |= o; readonly -= o
         for k, t in own.items():
-            form = t._form if isinstance(t, _Alias) else None
-            (req if form is Required or total and form is not NotRequired else opt).add(k)
+            seen, ro = t, False
+            form = None
+            while isinstance(seen, _Alias) and (seen._form in (Required, NotRequired, ReadOnly) or hasattr(seen, "__metadata__")):
+                if seen._form is ReadOnly: ro = True
+                elif seen._form in (Required, NotRequired): form = seen._form
+                seen = seen.__origin__ if hasattr(seen, "__metadata__") else seen.__args__[0]
+            yes, no = (req, opt) if form is Required or total and form is not NotRequired else (opt, req)
+            yes.add(k); no.discard(k)
+            (readonly if ro else mutable).add(k); (mutable if ro else readonly).discard(k)
         ann.update(own)
-        c.__annotations__, c.__required_keys__, c.__optional_keys__, c.__total__ = ann, frozenset(req), frozenset(opt), total
+        c.__annotations__, c.__required_keys__, c.__optional_keys__, c.__total__ = ann, frozenset(req), frozenset(opt), bool(total)
+        c.__readonly_keys__, c.__mutable_keys__ = frozenset(readonly), frozenset(mutable)
         return c
     def __call__(cls, *a, **kw): return dict(*a, **kw)
     def __instancecheck__(cls, v): raise TypeError("TypedDict does not support instance and class checks")
+    def __subclasscheck__(cls, v): raise TypeError("TypedDict does not support instance and class checks")
 class _TypedDict:
-    def __call__(self, name, fields=(), /, *, total=True, **kw): return _TypedDictMeta(name, (), {"__annotations__": dict(fields)}, total=total)
+    def __call__(self, name, fields=(), /, *, total=True, **kw): 
+        import sys
+        if kw: raise TypeError(f"TypedDict takes no keyword arguments besides total")
+        c = _TypedDictMeta(name, (), {"__annotations__": dict(fields), "__module__": sys._getframe(1).f_globals.get("__name__", "__main__")}, total=total)
+        c.__orig_bases__ = (TypedDict,)
+        return c
     def __mro_entries__(self, bases): return (_TypedDictBase,)
 _TypedDictBase = type.__new__(_TypedDictMeta, "TypedDict", (), {})
 TypedDict = _TypedDict()
@@ -474,3 +495,5 @@ def _get_defaults(func): return {k: p.default for k, p in __import__("inspect").
 _prohibited = frozenset({"__new__", "__init__", "__slots__", "__getnewargs__", "_fields", "_field_defaults", "_field_types", "_make", "_replace", "_asdict", "_source"})
 _special, _ASSERT_NEVER_REPR_MAX_LENGTH = frozenset({"__module__", "__name__", "__annotations__"}), 100
 EXCLUDED_ATTRIBUTES = frozenset({"_abc_impl", "_is_protocol", "_is_runtime_protocol", "__abstractmethods__", "__annotations__", "__dict__", "__doc__", "__init__", "__module__", "__new__", "__slots__", "__subclasshook__", "__weakref__", "__class_getitem__", "__match_args__", "__static_attributes__", "__firstlineno__", "__orig_bases__", "__parameters__", "__protocol_attrs__", "__non_callable_proto_members__", "__type_params__"})
+T, KT, VT, T_co, V_co, VT_co, T_contra, CT_co = TypeVar("T"), TypeVar("KT"), TypeVar("VT"), TypeVar("T_co", covariant=True), TypeVar("V_co", covariant=True), TypeVar("VT_co", covariant=True), TypeVar("T_contra", contravariant=True), TypeVar("CT_co", covariant=True, bound=type)
+_cleanups = []

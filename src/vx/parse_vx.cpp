@@ -688,6 +688,7 @@ private:
         Parser sub(t2);
         return sub.expr();
     }
+    static std::string numText(double v) { char b[40]; std::snprintf(b, sizeof b, "%.17g", v); return b; }
     EP numE(double v, int l) { auto e = std::make_unique<Expr>(EK::Num, l); e->num = v; return e; }
     EP andE(EP a, EP b, int l) { if (!a) return b; if (!b) return a; auto e = std::make_unique<Expr>(EK::And, l); e->a = std::move(a); e->b = std::move(b); return e; }
     EP callE(const char* fn, std::vector<EP> args, int l) { auto c = std::make_unique<Expr>(EK::Call, l); c->a = nameE(fn, l); c->items = std::move(args); return c; }
@@ -802,10 +803,9 @@ private:
                     if (strKey) key = next().s;
                     else {
                         size_t from = p;
-                        if (accept("-")) {}
-                        atom();
+                        unaryLiteral();
                         while (accept(".")) name();
-                        for (size_t k = from; k < p; k++) key += toks[k].t == TT::Num && toks[k].s == "0b" ? std::to_string((long long)toks[k].num) : toks[k].s;
+                        for (size_t k = from; k < p; k++) key += toks[k].t != TT::Num ? toks[k].s : toks[k].s == "0b" ? std::to_string((long long)toks[k].num) : toks[k].s == "j" ? numText(toks[k].num) + "j" : toks[k].s;
                     }
                     seen.push_back({strKey, key});
                     expect(":");
@@ -883,8 +883,12 @@ private:
         bool neg = accept("-");
         EP e = atom();
         if (neg) {
-            if (e->k != EK::Num) throw VxError("match: '-' only before a number", l);
-            auto u = std::make_unique<Expr>(EK::Unary, l); u->s = "-"; u->a = std::move(e); return u;
+            if (e->k != EK::Num && !(e->k == EK::Call && e->a && e->a->k == EK::Name && e->a->s == "complex")) throw VxError("match: '-' only before a number", l);
+            auto u = std::make_unique<Expr>(EK::Unary, l); u->s = "-"; u->a = std::move(e); e = std::move(u);
+        }
+        // `case 1 - 2j`: a real number, a sign and an imaginary one
+        if ((at("+") || at("-")) && peek(1).t == TT::Num && peek(1).s == "j" && (e->k == EK::Num || e->k == EK::Unary)) {
+            auto sum = std::make_unique<Expr>(EK::Bin, l); sum->s = next().s; sum->a = std::move(e); sum->b = atom(); return sum;
         }
         while (peek().t == TT::Str && e->k == EK::Str) e->s += next().s;
         return e;
@@ -1461,16 +1465,19 @@ private:
     bool atFor() { return at("for") || (at("async") && peek(1).t == TT::Name && peek(1).s == "for"); }
     EP comprehension(EK kind, EP e, int l, EP key) {
         auto c = std::make_unique<Expr>(kind, l);
+        const int savedAsync = asyncDepth;
         while (atFor()) {
             CompFor f;
             f.async = accept("async");
-            if (f.async && !asyncDepth) throw VxError("asynchronous comprehension outside of an asynchronous function", l);
+            if (f.async && !asyncDepth && kind != EK::GenExp) throw VxError("asynchronous comprehension outside of an asynchronous function", l);
             p++;
             f.target = targetList();
             checkTarget(f.target.get());
             expect("in");
             f.src = orE();
+            if (kind == EK::GenExp) asyncDepth = 1;             // a generator with await in it becomes an asynchronous one, in any function
             while (accept("if")) f.ifs.push_back(condNoTernary());
+            asyncDepth = savedAsync;
             c->fors.push_back(std::move(f));
             if (c->fors.size() > 20) throw VxError("Too many nested loops in a comprehension", l);
         }
@@ -1606,10 +1613,11 @@ private:
             char conv = 0;
             bool hasFmt = false;
             int d = 0;
+            std::vector<std::pair<size_t, size_t>> comments;
             for (size_t k = 0; k < inner.size(); k++) {
                 const char ch = inner[k];
                 if (ch == '"' || ch == '\'') { k = Lexer::skipString(inner, k, Lexer::isFQuote(inner, k, 0), line, 0) - 1; continue; }
-                if (ch == '#') { while (k + 1 < inner.size() && inner[k + 1] != '\n') k++; continue; }
+                if (ch == '#') { const size_t from = k; while (k + 1 < inner.size() && inner[k + 1] != '\n') k++; comments.push_back({from, k + 1}); continue; }
                 if (ch == '(' || ch == '[' || ch == '{') d++;
                 if (ch == ')' || ch == ']' || ch == '}') d--;
                 if (ch == '!' && d == 0 && k + 1 < inner.size() && inner[k + 1] != '=') {
@@ -1623,6 +1631,7 @@ private:
                 }
                 if (ch == ':' && d == 0) { code = inner.substr(0, k); fmt = inner.substr(k + 1); hasFmt = true; break; }
             }
+            for (size_t k = comments.size(); k-- > 0;) if (comments[k].second <= code.size()) code.erase(comments[k].first, comments[k].second - comments[k].first);
             // f"{x = }": the text of the expression, then its repr
             size_t last = code.find_last_not_of(" \t\n");
             if (last != std::string::npos && code[last] == '=' && !(last && std::string_view("=!<>").find(code[last - 1]) != std::string_view::npos)) {

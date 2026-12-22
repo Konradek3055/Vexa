@@ -1,0 +1,3 @@
+opmap, opname, hasarg, haslocal, hasconst, hasname, hasjump, hasjrel, hasjabs, hasfree, hasexc, hascompare = {}, [], [], [], [], [], [], [], [], [], [], []
+_inline_cache_entries = {}
+def stack_effect(*a, **kw): return 0

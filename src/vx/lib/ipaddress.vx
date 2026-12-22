@@ -157,13 +157,24 @@ class IPv4Network(_Network): _A = IPv4Address
 class IPv6Network(_Network): _A = IPv6Address
 class _Interface:
     def __init__(self, a):
-        s = str(a)
-        self._N.__init__
-        self.network = self._N(s, strict=False)
-        super().__init__(s.split("/")[0])
+        if isinstance(a, tuple): address, mask = (a[0], a[1]) if len(a) > 1 else (a[0], self.max_prefixlen)
+        elif isinstance(a, (int, bytes)): address, mask = a, self.max_prefixlen
+        else:
+            address, slash, mask = str(a).partition("/")
+            if not slash: mask = self.max_prefixlen
+            elif "/" in mask: raise AddressValueError(f"Only one '/' permitted in {a!r}")
+        super().__init__(address)
+        self.network = self._N((self._ip, mask), strict=False)
     ip = property(lambda s: s._B(s._ip))
     netmask = property(lambda s: s.network.netmask)
+    hostmask = property(lambda s: s.network.hostmask)
     with_prefixlen = property(lambda s: f"{s.ip}/{s.network.prefixlen}")
+    with_netmask = property(lambda s: f"{s.ip}/{s.netmask}")
+    with_hostmask = property(lambda s: f"{s.ip}/{s.hostmask}")
+    def __lt__(self, o):
+        if not isinstance(o, _Interface): return NotImplemented
+        if self.version != o.version: raise TypeError(f"{self} and {o} are not of the same version")
+        return (self.network, self._ip) < (o.network, o._ip)
     def __str__(self): return f"{self.ip}/{self.network.prefixlen}"
     def __hash__(self): return hash((self._ip, self.network))
     def __eq__(self, o): return isinstance(o, _Interface) and self._ip == o._ip and self.network == o.network

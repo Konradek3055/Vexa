@@ -1,0 +1,9 @@
+"""The bytecode of VX is its own: tests about it are skipped."""
+import unittest
+COMPILER_FLAG_NAMES = {}
+def _skip(*a, **kw): raise unittest.SkipTest("about the bytecode of CPython")
+dis = get_instructions = code_info = show_code = findlinestarts = findlabels = stack_effect = Bytecode = disassemble = disco = distb = _skip
+opmap, opname = {}, []
+hasarg = hasconst = hasname = hasjump = hasjrel = hasjabs = haslocal = hascompare = hasfree = hasexc = cmp_op = []
+HAVE_ARGUMENT, EXTENDED_ARG = 43, 69
+Instruction = Positions = object

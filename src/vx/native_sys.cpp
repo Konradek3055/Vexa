@@ -483,12 +483,16 @@ void installOs(VM& vm) {
         }
         return Value::obj(l);
     });
-    def("mkdir", 1, 2, [](VM& vm, int, Value* a, const KwArgs*) {
+    def("mkdir", 1, 2, [](VM& vm, [[maybe_unused]] int argc, Value* a, const KwArgs*) {
         auto p = pathArg(vm, a[0], "mkdir");
         vm.checkWrite(p);
         std::error_code ec;
+#ifndef _WIN32
+        if (::mkdir(p.c_str(), argc > 1 ? (mode_t)vm.intArg(a[1], "mkdir") : 0777)) osFail(vm, errno, p);
+#else
         if (!fs::create_directory(P(p), ec) && !ec) osFail(vm, EEXIST, p);
         check(vm, ec, p);
+#endif
         return Value::nil();
     });
     def("rmdir", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {

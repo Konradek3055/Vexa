@@ -382,3 +382,67 @@ def getblock(lines):
     except SyntaxError as e:
         if "unmatched" not in str(e): raise
     return lines[:b.last]
+AGEN_CREATED, AGEN_RUNNING, AGEN_SUSPENDED, AGEN_CLOSED = "AGEN_CREATED", "AGEN_RUNNING", "AGEN_SUSPENDED", "AGEN_CLOSED"
+def getasyncgenstate(g): return AGEN_RUNNING if g.ag_running else AGEN_CLOSED if g.ag_frame is None else AGEN_SUSPENDED if __gen_started(g) else AGEN_CREATED
+def _frame_locals(o, frame, check, what):
+    if not check(o): raise TypeError(f"{o!r} is not a Python {what}")
+    f = getattr(o, frame, None)
+    return dict(f.f_locals) if f is not None else {}
+def getgeneratorlocals(g): return _frame_locals(g, "gi_frame", isgenerator, "generator")
+def getasyncgenlocals(g): return _frame_locals(g, "ag_frame", isasyncgen, "async generator")
+def getcoroutinelocals(c): return _frame_locals(c, "cr_frame", iscoroutine, "coroutine")
+def ismethodwrapper(o): return type(o).__name__ == "method-wrapper"
+ClosureVars = _nt2("ClosureVars", "nonlocals globals builtins unbound")
+def getclosurevars(func):
+    """The outside names a function uses, by where they come from."""
+    if ismethod(func): func = func.__func__
+    if not isfunction(func): raise TypeError(f"{func!r} is not a Python function")
+    import builtins
+    code, ns = func.__code__, func.__globals__
+    inner, seen = {}, set()
+    for n, cell in zip(code.co_freevars, func.__closure__ or ()):
+        try: inner[n] = cell.cell_contents
+        except ValueError: pass
+    known = ns.get("__builtins__", builtins)
+    if ismodule(known): known = known.__dict__
+    g, b, unbound = {}, {}, set()
+    for n in code.co_names:
+        if n in ns: g[n] = ns[n]
+        elif n in known: b[n] = known[n]
+        else: unbound.add(n)
+    return ClosureVars(inner, g, b, unbound)
+def walktree(classes, children, parent):
+    out = []
+    for c in sorted(classes, key=lambda c: (c.__module__, c.__name__)):
+        out.append((c, c.__bases__))
+        if c in children: out.append(walktree(children[c], children, c))
+    return out
+def getclasstree(classes, unique=False):
+    """Nested lists: every class with its bases, then the list of its children."""
+    children, roots = {}, []
+    for c in classes:
+        if c.__bases__:
+            for p in c.__bases__:
+                kids = children.setdefault(p, [])
+                if c not in kids: kids.append(c)
+                if unique and p in classes: break
+        elif c not in roots: roots.append(c)
+    for p in children:
+        if p not in classes: roots.append(p)
+    return walktree(roots, children, None)
+def formatargvalues(args, varargs, varkw, locals, formatarg=str, formatvarargs=lambda n: "*" + n, formatvarkw=lambda n: "**" + n, formatvalue=lambda v: "=" + repr(v)):
+    parts = [formatarg(a) + formatvalue(locals[a]) for a in args]
+    if varargs: parts.append(formatvarargs(varargs) + formatvalue(locals[varargs]))
+    if varkw: parts.append(formatvarkw(varkw) + formatvalue(locals[varkw]))
+    return "(" + ", ".join(parts) + ")"
+def _finddoc(o): return getdoc(o)
+def _signature_strip_non_python_syntax(s):
+    """The text of a signature without $ before the first parameter → text, index of that parameter or None"""
+    if not s: return s, None
+    first = None
+    out, count = [], 0
+    for part in s.replace("\n", "").split(","):
+        t = part.strip().lstrip("(").strip()
+        if t.startswith("$"): first = count; part = part.replace("$", "", 1)
+        out.append(part); count += 1
+    return ",".join([p.strip() if i else p.strip() for i, p in enumerate(out)]).replace(",", ", "), first

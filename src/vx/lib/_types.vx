@@ -547,3 +547,14 @@ class _big_range:
     def __hash__(self): return hash(self._key())
     def __repr__(self): return f"range({self.start}, {self.stop})" if self.step == 1 else f"range({self.start}, {self.stop}, {self.step})"
     def __reduce__(self): return range, (self.start, self.stop, self.step)
+
+class _lazy_base:           # class X(enumerate): the iterator of the built-in type inside an object of the class
+    def __new__(cls, *args, **kw):
+        self = object.__new__(cls)
+        object.__setattr__(self, "_it", cls._native(*args, **kw))
+        return self
+    def __init__(self, *args, **kw): pass
+    def __iter__(self): return self
+    def __next__(self): return next(self._it)
+    def __reduce__(self): return (type(self), *self._it.__reduce__()[1:])
+_enumerate_base, _zip_base, _map_base, _filter_base, _reversed_base = [type(f.__name__, (_lazy_base,), {"_native": staticmethod(f), "__stands_for__": f.__name__, "__module__": "builtins"}) for f in (enumerate, zip, map, filter, reversed)]

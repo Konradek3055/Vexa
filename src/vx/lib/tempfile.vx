@@ -1,69 +1,309 @@
 # profile: standard
-import os, shutil as _sh
-tempdir = None
-template = "tmp"
-def gettempdir():
-    global tempdir
-    if tempdir is None:
-        for d in [os.environ.get(n) for n in ("TMPDIR", "TEMP", "TMP")] + (["C:\\TEMP", "."] if os.name == "nt" else ["/tmp", "/var/tmp", "/data/data/com.termux/files/usr/tmp", "/data/local/tmp", "."]):
-            if d and os.path.isdir(d) and os.access(d, os.W_OK):
-                tempdir = os.path.abspath(d)
+# Temporary files and folders. A name is made of random letters, and the file is always created with O_EXCL and mode 0600.
+import os as _os, io as _io, errno as _errno, shutil as _shutil, sys as _sys, types as _types, warnings as _warnings, weakref as _weakref
+__all__ = ["NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile", "TemporaryDirectory", "mkstemp", "mkdtemp", "mktemp", "TMP_MAX", "gettempprefix", "tempdir", "gettempdir", "gettempprefixb", "gettempdirb"]
+template, tempdir = "tmp", None
+TMP_MAX = getattr(_os, "TMP_MAX", 10000)
+_text_openflags = _os.O_RDWR | _os.O_CREAT | _os.O_EXCL | getattr(_os, "O_NOFOLLOW", 0)
+_bin_openflags = _text_openflags | getattr(_os, "O_BINARY", 0)
+
+def _infer_return_type(*args):
+    """str or bytes: what kind of names these arguments ask for"""
+    kind = None
+    for a in args:
+        if a is None: continue
+        if isinstance(a, _os.PathLike): a = _os.fspath(a)
+        k = bytes if isinstance(a, bytes) else str
+        if kind not in (None, k): raise TypeError("Can't mix bytes and non-bytes in path components.")
+        kind = k
+    if kind is None: return bytes if isinstance(tempdir, bytes) else str
+    return kind
+def _names(suffix, prefix, dir):
+    kind = _infer_return_type(prefix, suffix, dir)
+    if suffix is None: suffix = kind()
+    if prefix is None: prefix = template if kind is str else template.encode()
+    if dir is None: dir = gettempdir() if kind is str else gettempdirb()
+    return suffix, prefix, dir, kind
+
+class _RandomNameSequence:
+    characters = "abcdefghijklmnopqrstuvwxyz0123456789_"
+    def __iter__(self): return self
+    def __next__(self):
+        out = ""
+        while len(out) < 8:
+            for b in __urandom(8):
+                if b < 222 and len(out) < 8: out += self.characters[b % 37]          # 222 = 6 * 37: every letter is equally likely
+        return out
+_sequence = None
+def _get_candidate_names():
+    global _sequence
+    if _sequence is None: _sequence = _RandomNameSequence()
+    return _sequence
+
+def _candidate_tempdir_list():
+    dirs = [d for d in map(_os.getenv, ("TMPDIR", "TEMP", "TMP")) if d]
+    if _os.name == "nt": dirs += [_os.path.expanduser(r"~\AppData\Local\Temp"), _os.path.expandvars(r"%SYSTEMROOT%\Temp"), r"c:\temp", r"c:\tmp", r"\temp", r"\tmp"]
+    else: dirs += ["/tmp", "/var/tmp", "/usr/tmp", "/data/data/com.termux/files/usr/tmp", "/data/local/tmp"]
+    try: dirs.append(_os.getcwd())
+    except (AttributeError, OSError): dirs.append(_os.curdir)
+    return dirs
+def _get_default_tempdir(dirlist=None):
+    """The first folder a file can really be written in"""
+    names, dirs = _get_candidate_names(), dirlist or _candidate_tempdir_list()
+    for d in dirs:
+        if d != _os.curdir: d = _os.path.abspath(d)
+        for _ in range(100):
+            path = _os.path.join(d, next(names))
+            try:
+                fd = _os.open(path, _bin_openflags, 0o600)
+                try:
+                    try: _os.write(fd, b"blat")
+                    finally: _os.close(fd)
+                finally: _os.unlink(path)
+                return d
+            except FileExistsError: pass
+            except PermissionError:
+                if _os.name == "nt" and _os.path.isdir(d) and _os.access(d, _os.W_OK): continue         # a folder has that name
                 break
-        else:
-            raise FileNotFoundError("No usable temporary directory found")
+            except OSError: break
+    raise FileNotFoundError(_errno.ENOENT, f"No usable temporary directory found in {dirs}")
+def _gettempdir():
+    global tempdir
+    if tempdir is None: tempdir = _get_default_tempdir()
     return tempdir
-def gettempprefix(): return template
-def _name(prefix, suffix, dir):
-    alphabet = "abcdefghijklmnopqrstuvwxyz0123456789_"
-    return os.path.join(dir or gettempdir(), (template if prefix is None else prefix) + "".join([alphabet[b % 37] for b in __urandom(8)]) + (suffix or ""))
-def mkdtemp(suffix=None, prefix=None, dir=None):
-    for _ in range(100):
-        p = _name(prefix, suffix, dir)
-        try:
-            os.mkdir(p)
-            if os.name != "nt": os.chmod(p, 0o700)
-            return p
-        except FileExistsError: pass
-    raise FileExistsError("No usable temporary directory name found")
-def _create(mode, suffix, prefix, dir, **kw):
-    for _ in range(100):
-        p = _name(prefix, suffix, dir)
-        try:
-            f = open(p, "x+" + ("b" if "b" in mode else ""), **kw)
-            if os.name != "nt": os.chmod(p, 0o600)
-            return f
-        except FileExistsError: pass
-    raise FileExistsError("No usable temporary file name found")
+def gettempdir(): return _os.fsdecode(_gettempdir())
+def gettempdirb(): return _os.fsencode(_gettempdir())
+def gettempprefix(): return _os.fsdecode(template)
+def gettempprefixb(): return _os.fsencode(template)
+
+def _attempts(dir, pre, suf, kind, make, what):
+    """Tries names until `make(path)` does not say that the name is taken."""
+    dir = _os.path.abspath(dir)
+    names = _get_candidate_names()
+    for _ in range(TMP_MAX):
+        name = next(names)
+        path = _os.path.join(dir, pre + (name.encode() if kind is bytes else name) + suf)
+        _sys.audit("tempfile." + what, path)
+        try: return make(path), path
+        except FileExistsError: continue
+        except PermissionError:
+            if _os.name == "nt" and _os.path.isdir(dir) and _os.access(dir, _os.W_OK): continue
+            raise
+    raise FileExistsError(_errno.EEXIST, "No usable temporary " + ("directory" if what == "mkdtemp" else "file") + " name found")
+def _mkstemp_inner(dir, pre, suf, flags, output_type): return _attempts(dir, pre, suf, output_type, lambda p: _os.open(p, flags, 0o600), "mkstemp")
 def mkstemp(suffix=None, prefix=None, dir=None, text=False):
-    for _ in range(100):
-        p = _name(prefix, suffix, dir)
-        try: return os.open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600), p
-        except FileExistsError: pass
-    raise FileExistsError("No usable temporary file name found")
-def mktemp(suffix="", prefix=None, dir=None): return _name(prefix, suffix, dir)
-class _Temporary:
-    def __init__(self, f, delete): self.file, self.name, self.delete = f, f.name, delete
-    def __getattr__(self, n): return getattr(self.file, n)
-    def __iter__(self): return iter(self.file)
-    def __enter__(self): return self
-    def __exit__(self, *a): self.close()
+    suffix, prefix, dir, kind = _names(suffix, prefix, dir)
+    return _mkstemp_inner(dir, prefix, suffix, _text_openflags if text else _bin_openflags, kind)
+def mkdtemp(suffix=None, prefix=None, dir=None):
+    suffix, prefix, dir, kind = _names(suffix, prefix, dir)
+    return _attempts(dir, prefix, suffix, kind, lambda p: _os.mkdir(p, 0o700), "mkdtemp")[1]
+def mktemp(suffix="", prefix=template, dir=None):
+    """Only a name: another program may take it before the file is made. mkstemp() is the safe way."""
+    if dir is None: dir = gettempdir()
+    names = _get_candidate_names()
+    for _ in range(TMP_MAX):
+        path = _os.path.abspath(_os.path.join(dir, prefix + next(names) + suffix))
+        if not _os.path.lexists(path): return path
+    raise FileExistsError(_errno.EEXIST, "No usable temporary filename found")
+
+class _TemporaryFileWrapper:
+    """A file with a name that is removed when it is closed or no longer used"""
+    file = None
+    def __init__(self, file, name, delete=True, delete_on_close=True):
+        self.file, self.name, self.delete = file, name, delete
+        self._on_close, self._state = delete and delete_on_close, {"done": False, "removed": False}
+        self._finalizer = _weakref.finalize(self, _late, file, name, delete, "unclosed file " + repr(file), self._state)
+    def __repr__(self): return f"<{_os.path.basename(__name__)}.{type(self).__name__} {self.file!r}>"
+    def __getattr__(self, name):
+        file = self.__dict__["file"]
+        value = getattr(file, name)
+        if callable(value) and not isinstance(value, type):
+            def call(*args, **kwargs): return value(*args, **kwargs)           # a method taken from here keeps this object (and the file) alive
+            call.__name__ = name
+            call._owner = self
+            self.__dict__[name] = call
+            return call
+        return value
+    def _remove(self):
+        if self.delete and not self._state["removed"]:
+            self._state["removed"] = True
+            try: _os.unlink(self.name)
+            except FileNotFoundError: pass
     def close(self):
-        if not self.file.closed:
-            self.file.close()
-            if self.delete and os.path.exists(self.name): os.unlink(self.name)
+        if not self._state["done"]:
+            self._state["done"] = True
+            try: self.file.close()
+            finally:
+                if self._on_close: self._remove()
+    def __enter__(self):
+        self.file.__enter__()
+        return self
+    def __exit__(self, exc, value, tb):
+        r = self.file.__exit__(exc, value, tb)
+        self.close()
+        self._remove()
+        return r
+    def __iter__(self):
+        for line in self.file: yield line
+def _late(file, name, delete, message, state):
+    if not state["done"]:
+        state["done"] = True
+        _warnings.warn(message, ResourceWarning, stacklevel=2)
+        file.close()
+    if delete and not state["removed"]:
+        state["removed"] = True
+        try: _os.unlink(name)
+        except FileNotFoundError: pass
+
 def NamedTemporaryFile(mode="w+b", buffering=-1, encoding=None, newline=None, suffix=None, prefix=None, dir=None, delete=True, *, errors=None, delete_on_close=True):
-    kw = {k: v for k, v in dict(encoding=encoding, newline=newline, errors=errors).items() if v is not None}
-    return _Temporary(_create(mode, suffix, prefix, dir, **kw), delete)
-TemporaryFile = NamedTemporaryFile
-class SpooledTemporaryFile(_Temporary):
-    def __init__(self, max_size=0, mode="w+b", **kw):
-        super().__init__(_create(mode, None, None, None, **{k: v for k, v in kw.items() if k in ("encoding", "newline")}), True)
+    suffix, prefix, dir, kind = _names(suffix, prefix, dir)
+    if "b" not in mode: encoding = _io.text_encoding(encoding)
+    name = None
+    def opener(*args):
+        nonlocal name
+        fd, name = _mkstemp_inner(dir, prefix, suffix, _bin_openflags, kind)
+        return fd
+    try:
+        file = _io.open(dir, mode, buffering=buffering, newline=newline, encoding=encoding, errors=errors, opener=opener)
+        try: return _TemporaryFileWrapper(file, name, delete, delete_on_close)
+        except: file.close(); raise
+    except:
+        if name is not None:
+            try: _os.unlink(name)
+            except OSError: pass
+        raise
+if _os.name != "posix" or _sys.platform == "cygwin": TemporaryFile = NamedTemporaryFile
+else:
+    def TemporaryFile(mode="w+b", buffering=-1, encoding=None, newline=None, suffix=None, prefix=None, dir=None, *, errors=None):
+        """A file without a name: it is unlinked right after it is made."""
+        if "b" not in mode: encoding = _io.text_encoding(encoding)
+        suffix, prefix, dir, kind = _names(suffix, prefix, dir)
+        def opener(*args):
+            fd, name = _mkstemp_inner(dir, prefix, suffix, _bin_openflags, kind)
+            try: _os.unlink(name)
+            except: _os.close(fd); raise
+            return fd
+        f = _io.open(dir, mode, buffering=buffering, newline=newline, encoding=encoding, errors=errors, opener=opener)
+        f.name = f.fileno()                 # there is no name in the folder
+        return f
+
+class SpooledTemporaryFile(_io.IOBase):
+    """Stays in memory until it is larger than max_size or a file descriptor is asked for."""
+    _rolled = False
+    def __init__(self, max_size=0, mode="w+b", buffering=-1, encoding=None, newline=None, suffix=None, prefix=None, dir=None, *, errors=None):
+        self._binary = "b" in mode
+        if not self._binary: encoding = _io.text_encoding(encoding)
+        self._file = _io.BytesIO() if self._binary else _io.TextIOWrapper(_io.BytesIO(), encoding=encoding, errors=errors, newline=newline)
+        self._max_size, self._rolled, self._mode = max_size, False, mode
+        self._options = {"mode": mode, "buffering": buffering, "suffix": suffix, "prefix": prefix, "encoding": encoding, "newline": newline, "dir": dir, "errors": errors}
+    __class_getitem__ = classmethod(_types.GenericAlias)
+    def _size(self): return self._file.tell()
+    def _check(self, file):
+        if not self._rolled and self._max_size and file.tell() > self._max_size: self.rollover()
+    def rollover(self):
+        if self._rolled: return
+        old = self._file
+        new = self._file = TemporaryFile(**self._options)
+        self._options = None
+        pos = old.tell()
+        if hasattr(new, "buffer"):
+            old.flush()
+            new.buffer.write(old.buffer.getvalue() if hasattr(old.buffer, "getvalue") else old.detach().getvalue())
+        else: new.write(old.getvalue())
+        new.seek(pos, 0)
+        self._rolled = True
+    def __enter__(self):
+        if self._file.closed: raise ValueError("Cannot enter context with closed file")
+        return self
+    def __exit__(self, exc, value, tb): self._file.close()
+    def __iter__(self): return self._file.__iter__()
+    def __next__(self): return next(self._file)
+    def __del__(self):
+        f = self.__dict__.get("_file")
+        if f is not None and not f.closed:
+            _warnings.warn("Unclosed file {!r}".format(self), ResourceWarning, stacklevel=2, source=self)
+            self.close()
+    def close(self): self._file.close()
+    @property
+    def closed(self): return self._file.closed
+    @property
+    def encoding(self): return self._file.encoding
+    @property
+    def errors(self): return self._file.errors
+    @property
+    def newlines(self): return self._file.newlines
+    @property
+    def mode(self): return self._file.mode if self._rolled else self._mode
+    @property
+    def name(self): return self._file.name if self._rolled else None
+    @property
+    def softspace(self): return self._file.softspace
+    def fileno(self): self.rollover(); return self._file.fileno()
+    def flush(self): self._file.flush()
+    def isatty(self): return self._file.isatty()
+    def detach(self): return self._file.detach()
+    def read(self, *args): return self._file.read(*args)
+    def read1(self, *args): return self._file.read1(*args)
+    def readinto(self, b): return self._file.readinto(b)
+    def readinto1(self, b): return self._file.readinto1(b)
+    def readline(self, *args): return self._file.readline(*args)
+    def readlines(self, *args): return self._file.readlines(*args)
+    def readable(self): return self._file.readable()
+    def writable(self): return self._file.writable()
+    def seekable(self): return self._file.seekable()
+    def seek(self, *args): return self._file.seek(*args)
+    def tell(self): return self._file.tell()
+    def truncate(self, size=None):
+        if size is None: return self._file.truncate()
+        if size > self._max_size: self.rollover()
+        return self._file.truncate(size)
+    def write(self, s):
+        f = self._file
+        n = f.write(s)
+        self._check(f)
+        return n
+    def writelines(self, lines):
+        if self._max_size == 0 or self._rolled: return self._file.writelines(lines)
+        for line in (it := iter(lines)):
+            self.write(line)
+            if self._rolled: return self._file.writelines(it)
+
 class TemporaryDirectory:
+    """A folder that is removed with everything in it"""
     def __init__(self, suffix=None, prefix=None, dir=None, ignore_cleanup_errors=False, *, delete=True):
-        self.name, self._ignore, self._delete = mkdtemp(suffix, prefix, dir), ignore_cleanup_errors, delete
+        self.name = mkdtemp(suffix, prefix, dir)
+        self._ignore_cleanup_errors, self._delete = ignore_cleanup_errors, delete
+        self._finalizer = _weakref.finalize(self, self._cleanup, self.name, f"Implicitly cleaning up {self!r}", ignore_cleanup_errors, delete)
+    @classmethod
+    def _rmtree(cls, name, ignore_errors=False, repeated=False):
+        def onexc(func, path, exc):
+            if isinstance(exc, PermissionError):
+                if repeated and path == name:
+                    if ignore_errors: return
+                    raise
+                try:
+                    if path != name: _open_up(_os.path.dirname(path))
+                    _open_up(path)
+                    try: _os.unlink(path)
+                    except (IsADirectoryError, PermissionError): cls._rmtree(path, ignore_errors=ignore_errors, repeated=path == name)
+                except FileNotFoundError: pass
+            elif isinstance(exc, FileNotFoundError): pass
+            elif not ignore_errors: raise exc
+        _shutil.rmtree(name, onexc=onexc)
+    @classmethod
+    def _cleanup(cls, name, warn_message, ignore_errors=False, delete=True):
+        if delete:
+            cls._rmtree(name, ignore_errors=ignore_errors)
+            _warnings.warn(warn_message, ResourceWarning)
+    def __repr__(self): return f"<{type(self).__name__} {self.name!r}>"
     def __enter__(self): return self.name
-    def __exit__(self, *a):
+    def __exit__(self, exc, value, tb):
         if self._delete: self.cleanup()
     def cleanup(self):
-        if os.path.exists(self.name): _sh.rmtree(self.name, ignore_errors=self._ignore)
-    def __repr__(self): return f"<TemporaryDirectory {self.name!r}>"
+        if self._finalizer.detach() or _os.path.exists(self.name): self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+    __class_getitem__ = classmethod(_types.GenericAlias)
+def _open_up(path):
+    if _os.path.islink(path): return                    # never through a link: what it points to is not ours
+    try: _os.chflags(path, 0)
+    except (AttributeError, OSError): pass
+    _os.chmod(path, 0o700)

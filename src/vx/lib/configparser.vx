@@ -293,3 +293,4 @@ class SectionProxy(_c.abc.MutableMapping):
         f = getattr(self._parser, n)
         return lambda option, fallback=None, **kw: f(self._name, option, fallback=fallback, **kw)
     def __repr__(self): return f"<Section: {self._name}>"
+_default_dict = dict
