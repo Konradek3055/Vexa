@@ -87,6 +87,11 @@ static void setupConsole() {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
     onTerminal = _isatty(1) != 0;
+    for (DWORD which : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {          // colour sequences also in the old console window
+        DWORD mode = 0;
+        HANDLE h = GetStdHandle(which);
+        if (GetConsoleMode(h, &mode)) SetConsoleMode(h, mode | 0x0004);
+    }
 #else
     onTerminal = isatty(1) != 0;
     signal(SIGPIPE, SIG_IGN);

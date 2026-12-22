@@ -182,3 +182,9 @@ def breakpointhook(*args, **kws):
     return hook(*args, **kws)
 __breakpointhook__ = breakpointhook
 _git = "CPython", "", ""
+if platform == "win32":
+    class _WindowsVersion(tuple):
+        major, minor, build, platform, service_pack = [property(lambda s, i=i: s[i]) for i in range(5)]
+        platform_version = property(lambda s: s[:3])
+        def __repr__(self): return "sys.getwindowsversion(major=%d, minor=%d, build=%d, platform=%d, service_pack=%r)" % tuple(self)
+    def getwindowsversion(): return _WindowsVersion((10, 0, 19045, 2, ""))       # as programs without a manifest entry see it: Windows 10 or newer
