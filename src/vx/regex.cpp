@@ -954,7 +954,13 @@ void VM::installRegexNatives() {
             Value v[4] = {argc > 0 ? a[0] : Value::nil(), argc > 1 ? a[1] : Value::nil(), argc > 2 ? a[2] : Value::num(0), argc > 3 ? a[3] : Value::nil()};
             bool text = argc > 1, known = false;
             if (argc < 1 || argc > 4) vm.fail("TypeError", "match() takes 1 to 3 arguments");
-            if (kw) for (auto& [k, x] : *kw) { if (k == n.string) { v[1] = x; text = true; } else if (k == n.pos) v[2] = x; else if (k == n.endpos) v[3] = x; else vm.fail("TypeError", "match() got an unexpected keyword argument '" + k->s + "'"); }
+            if (kw) for (size_t i = 0; i < kw->size(); i++) {
+                ObjStr* key = (*kw)[i].first;
+                if (key == n.string) { v[1] = (*kw)[i].second; text = true; }
+                else if (key == n.pos) v[2] = (*kw)[i].second;
+                else if (key == n.endpos) v[3] = (*kw)[i].second;
+                else vm.fail("TypeError", "match() got an unexpected keyword argument '" + key->s + "'");
+            }
             if (!text) vm.fail("TypeError", "match() missing required argument 'string' (pos 1)");
             const Value run = get(vm, v[0], n.run);
             Value args[5] = {Value::num(kind), v[1], v[2], v[3], Value::nil()};
