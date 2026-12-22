@@ -97,7 +97,7 @@ jobs:
       - name: Linux ARM64 (cross-compiled, run under QEMU)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq g++-aarch64-linux-gnu qemu-user
-          aarch64-linux-gnu-g++ -std=c++20 -O2 -DNDEBUG -g0 -static -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx-linux-arm64
+          aarch64-linux-gnu-g++ -std=c++20 -O2 -ffp-contract=off -DNDEBUG -g0 -static -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx-linux-arm64
           aarch64-linux-gnu-strip --strip-unneeded vx-linux-arm64
           echo Vexa | qemu-aarch64 ./vx-linux-arm64 assets/vx/language/hello.vx
           ls -lh vx-linux-arm64
@@ -132,9 +132,11 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
       - run: |
-          g++ -std=c++20 -O2 -w src/vx/*.cpp tools/vx_cli.cpp -o vx
-          g++ -std=c++20 -O2 -w src/vx/*.cpp tests/vx_tests.cpp -o vx_tests
+          g++ -std=c++20 -O2 -ffp-contract=off -w src/vx/*.cpp tools/vx_cli.cpp -o vx
+          g++ -std=c++20 -O2 -ffp-contract=off -w src/vx/*.cpp tests/vx_tests.cpp -o vx_tests
           VX_TEST_JIT=1 VX_JIT_HOT=1 ./vx_tests
           VX_JIT_HOT=1 python3 tests/compat.py ./vx
           python3 tests/jit.py ./vx --programs 60 --seed $GITHUB_RUN_NUMBER

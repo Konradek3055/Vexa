@@ -8,7 +8,7 @@
 
 namespace vx::jit {
 
-using Code = uint64_t (*)(Value* slots, VM* vm, int64_t* budget);
+using Code = uint64_t (*)(Value* slots, VM* vm, int64_t* budget, Value* result);
 
 constexpr uint32_t HEAT = 100;          // jumps back in a function before the JIT looks at it
 
@@ -26,6 +26,9 @@ struct Loop {
 /** What the JIT knows about one function. */
 struct Info {
     std::vector<Loop> loops;
+    Loop whole{0};                                      // the function itself
+    uint8_t ret = 255;                                  // kind of its result, 255: not known
+    std::vector<std::pair<void*, size_t>> old;          // replaced code; it may still be running further out
     std::unordered_map<uint32_t, uint32_t> misses;      // instruction → failed guesses
     void miss(uint32_t pc) { misses[pc]++; }
     bool wild(uint32_t pc) const { auto it = misses.find(pc); return it != misses.end() && it->second > 30; }      // no more guessing here
@@ -35,6 +38,11 @@ struct Info {
 /** Is there machine code for this processor? */
 bool available();
 uint32_t heatLimit();
+/** Runs the machine code of the function that `f` has just entered. true: it has returned, its frame is gone and the result is in its place;
+    false: the interpreter goes on at f.ip. */
+bool enter(VM& vm, CallFrame& f);
+/** Compiles a function that is about to return `result`: its variables have the values a run leaves behind. */
+void function(VM& vm, CallFrame& f, Value result);
 const uint32_t* loop(VM& vm, CallFrame& f, const uint32_t* from, const uint32_t* to, ObjDict* G);
 
 }  // namespace vx::jit

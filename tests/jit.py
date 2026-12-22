@@ -25,7 +25,8 @@ class Gen:
         if k < .5: return self.var()
         if k < .75: return self.num()
         if k < .85: return f"xs[{self.index()}]"
-        if k < .92: return r.choice(["p.x", "p.y", "q.x", "q.y"])
+        if k < .92: return r.choice(["p.x", "p.y", "q.x", "q.y", "u.x"])
+        if k < .95: return r.choice(["len(xs)", "fact(6)", "p.size()", "len(ys)", "weird(i0)", "P(1, i0).x"])
         return r.choice(["g", "h"])
     def index(self): return r.choice(["0", "1", "-1", "i0 % 8", "3", "-8", "i0 & 7"])
     def expr(self, d=0):
@@ -35,6 +36,7 @@ class Gen:
         if k < .80: return f"({self.expr(d + 1)} {r.choice(['/', '//', '%'])} {r.choice(['2', '3', '7', '-5', '0.5', '1000003', 'nz', '-3.5'])})"
         if k < .84: return f"(int(0) + {self.var()} if {self.cond(d + 1)} else {self.expr(d + 1)})"
         if k < .87: return f"(-{self.atom()})"
+        if k < .89: return r.choice([f"mix({self.atom()}, {self.atom()})", f"p.add({self.atom()})", f"P({self.atom()}, 2).y", f"(u + u).x", f"q.add(mix({self.atom()}, 1))", "(u + q).y"])
         if k < .92: return f"cut({self.expr(d + 1)})" if r.random() < .3 else self.atom()
         if k < .95: return f"((i0 {r.choice(['&', '|', '^'])} {r.choice(['7', '255', '-4', 'k'])}) {r.choice(['>> 1', '<< 3', '>> 40', '+ 0'])})"
         if k < .97: return f"({self.cond(d + 1)})"
@@ -61,6 +63,10 @@ class Gen:
         elif k < .62: self.put(d, f"{r.choice(['p.x', 'p.y', 'q.x', 'p.z'])} {r.choice(['=', '='])} {self.atom()}")
         elif k < .66: self.put(d, f"{self.var()}, {self.var()} = {self.atom()}, cut({self.expr(2)})")
         elif k < .69: self.put(d, "n = p if n is None else None")
+        elif k < .705: self.put(d, r.choice([f"u = u + P({self.atom()}, 1)", f"u = P(1, {self.atom()})", "zs.append(i0)", f"zs = [{self.atom()}, 1]", "p, q = q, p", f"u.set({self.atom()})", "for z in gen(5): a = z"]))
+        elif k < .715:
+            self.put(d, "try:"); self.put(d + 1, f"{self.var()} = may({self.atom()})"); self.block(d + 1, False)
+            self.put(d, "except ZeroDivisionError as x:"); self.put(d + 1, "e = 2.5")
         elif k < .72: self.put(d, f"global g; g = {self.atom()}" if False else f"g_set({self.atom()})")
         elif k < .85:
             self.put(d, f"if {self.cond()}:"); self.block(d + 1, loop)
@@ -83,14 +89,37 @@ class Gen:
         self.put(1, "a, b, c, d, e, f = " + ", ".join(self.num() for _ in range(6)))
         self.put(1, "xs = [" + ", ".join(self.num() for _ in range(8)) + "]")
         self.put(1, "ys = " + r.choice(["list(range(50))", "[k * 0.5 for k in range(60)]", "[1, 2, 3.5] * 12", "[True, 2] * 20"]))
-        self.put(1, "p, q, n, k, nz, i0 = P(1, 2.5), P(3, -4), None, 12345, 3, 0")
+        self.put(1, "p, q, n, k, nz, i0, u, zs = P(1, 2.5), P(3, -4), None, 12345, 3, 0, P(2, 0.5), []")
         for _ in range(r.randint(1, 3)): self.loop(1)
-        self.put(1, "return a, b, c, d, e, f, xs, p.x, p.y, p.z, q.x, i0")
+        self.put(1, "return a, b, c, d, e, f, xs, p.x, p.y, p.z, q.x, i0, show(u.x), len(zs)")
         return "\n".join(self.lines)
 
 HEAD = """
 class P:
     def __init__(self, x, y): self.x = x; self.y = y; self.z = None
+    def add(self, v): return cut(self.x + v)
+    def size(self): return len([self.x, self.y])
+    def set(self, v):
+        if v == 7: self.y = self.x; return
+        self.x = v
+    def __add__(self, o):
+        if o.y == 0: return P(o.x, 3)
+        return P(cut(self.x + o.x), o.y)
+def mix(a, b):
+    if a > b: return a
+    t = 0
+    for i in range(3): t += i * 2
+    return b + t
+def fact(n): return 1 if n < 2 else n * fact(n - 1)
+def may(v):
+    if v == 3 or v == 2: raise ZeroDivisionError("x")
+    return 10 / (v - 1)
+def weird(n):
+    if n % 7 == 3: return 1.5
+    if n % 11 == 5: return True
+    return n
+def gen(n):
+    for i in range(n): yield i
 g, h = 5, 2.5
 def g_set(v):
     global g

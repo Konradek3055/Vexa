@@ -42,7 +42,8 @@ public:
     static constexpr R RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7, R14 = 14, R15 = 15;
     static constexpr R SLOTS = RBX, VMREG = R15, KREG = R14, SP = RSP, T0 = RAX, T1 = RCX, T2 = RDX, RET = RAX;
     static constexpr F FT0 = 0, FT1 = 1;
-    static constexpr R POOL[] = {12, 13, RBP, RSI, RDI, 8, 9, 10, 11};
+    static constexpr R POOL[] = {12, 13, RBP, RSI, RDI, 8, 9, 10, 11};      // the first KEPT survive a call of C++
+    static constexpr int KEPT = 3;
     static constexpr F FPOOL[] = {8, 9, 10, 11, 12, 13, 14, 15, 7, 6, 5, 4, 3, 2};
     static constexpr int NPOOL = 9, NFPOOL = 14;
 #ifdef _WIN32
@@ -56,16 +57,25 @@ public:
     static bool kept(R r) { return r == 12 || r == 13 || r == RBP; }
     static bool keptF(F) { return false; }
 #endif
-    static constexpr int FRAME = 16 * 24 + 40;             // own data at [SP + SHADOW…]; keeps the stack aligned after the pushes
+    static constexpr int BIG = 16 * 24 + 40, LITTLE = 168;   // own data at [SP + SHADOW…]; keeps the stack aligned after the pushes
+#ifdef _WIN32
+    int FRAME = BIG;
+    void compact() {}
+    int room() const { return FRAME - 168; }
+#else
+    int FRAME = BIG;
+    void compact() { FRAME = LITTLE; }                        // functions: many of them may be active at once
+    int room() const { return FRAME; }
+#endif
     void b(int x) { code.push_back((uint8_t)x); }
     void d32(int64_t x) { for (int i = 0; i < 4; i++) b((int)(x >> (8 * i)) & 255); }
     void d64(uint64_t x) { for (int i = 0; i < 8; i++) b((int)(x >> (8 * i)) & 255); }
     void rex(bool w, int reg, int rm, bool force = false) { int r = 0x40 | (w << 3) | ((reg >> 3) << 2) | (rm >> 3); if (r != 0x40 || force) b(r); }
     void modMem(int reg, R base, int64_t disp) {
-        const bool small = disp >= -128 && disp < 128;
-        b((small ? 0x40 : 0x80) | ((reg & 7) << 3) | (base & 7));
+        const bool one = disp >= -128 && disp < 128;
+        b((one ? 0x40 : 0x80) | ((reg & 7) << 3) | (base & 7));
         if ((base & 7) == 4) b(0x24);
-        if (small) b((int)disp & 255); else d32(disp);
+        if (one) b((int)disp & 255); else d32(disp);
     }
     void modReg(int reg, int rm) { b(0xC0 | ((reg & 7) << 3) | (rm & 7)); }
     // moves
@@ -237,7 +247,9 @@ public:
     }
     void push(R r) { rex(false, 0, r); b(0x50 | (r & 7)); }
     void pop(R r) { rex(false, 0, r); b(0x58 | (r & 7)); }
-    void call(const void* f) { imm(T0, (int64_t)(intptr_t)f); rex(false, 0, T0); b(0xFF); modReg(2, T0); }
+    void call(const void* f) { imm(T0, (int64_t)(intptr_t)f); callReg(T0); }
+    void callReg(R r) { rex(false, 0, r); b(0xFF); modReg(2, r); }
+    void lea(R d, R m, int64_t o) { rex(true, d, m); b(0x8D); modMem(d, m, o); }
     /** The budget: [BUDGET] -= n; jumps to l below 0. */
     void charge(int32_t n, Label l) { rex(true, 0, SP); b(0x81); modMem(5, SP, BUDGET_AT); d32(n); jump(0x88, l); }
     bool finish() {
@@ -259,13 +271,17 @@ public:
     static constexpr R SLOTS = 19, VMREG = 20, KREG = 21, LREG = 22, SP = 31, T0 = 9, T1 = 10, T2 = 11, T3 = 12, RET = 0, ZR = 31;
     static constexpr F FT0 = 0, FT1 = 1, FT2 = 2;
     static constexpr R POOL[] = {23, 24, 25, 26, 27, 28, 13, 14, 15, 3, 4, 5, 6, 7};
+    static constexpr int KEPT = 6;
     static constexpr F FPOOL[] = {8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23};
     static constexpr int NPOOL = 14, NFPOOL = 16;
     static constexpr R ARG[] = {0, 1, 2, 3};
     static bool kept(R r) { return r >= 19 && r <= 28; }
     static bool keptF(F) { return false; }                  // only their low halves: not enough for a Value
     static constexpr int BUDGET_AT = 8, SAVE_AT = 16;
-    static constexpr int FRAME = 16 * 26 + 32;
+    static constexpr int BIG = 16 * 26 + 32, LITTLE = 16 * 12;
+    int FRAME = BIG;
+    void compact() { FRAME = LITTLE; }
+    int room() const { return FRAME; }
     void e(uint32_t x) { code.push_back(x); }
     void mov(R d, R s) { if (d != s) e(0xAA0003E0u | (uint32_t)s << 16 | (uint32_t)d); }
     void imm(R d, int64_t v) {
@@ -390,7 +406,9 @@ public:
         e(0xA8C67BFDu);
         e(0xD65F03C0u);
     }
-    void call(const void* f) { imm(T0, (int64_t)(intptr_t)f); e(0xD63F0000u | (uint32_t)T0 << 5); }
+    void call(const void* f) { imm(T0, (int64_t)(intptr_t)f); callReg(T0); }
+    void callReg(R r) { e(0xD63F0000u | (uint32_t)r << 5); }
+    void lea(R d, R m, int64_t o) { if (o >= 0 && o < 4096) e(0x91000000u | (uint32_t)o << 10 | (uint32_t)m << 5 | (uint32_t)d); else { imm(T3, o); iop(I_ADD, d, m, T3); } }
     void charge(int32_t n, Label l) { ld(T0, SP, BUDGET_AT); iopImm(I_SUB, T0, T0, n); st(T0, SP, BUDGET_AT); brImm(LT, T0, 0, l); }
     bool finish() {
         for (auto& f : fixes) {

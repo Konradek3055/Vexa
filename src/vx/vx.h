@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -88,6 +89,7 @@ struct ObjStr : Obj {
     // (`s += x` in a loop) it is appended in place instead of copied – O(n) instead of O(n²).
     bool interned = true;
     bool hashed = true;
+    bool field = false;     // some object has or had an attribute of this name in its own fields: a method of that name may be hidden
     bool owned = false;
     int8_t ascii = -1;      // all bytes < 0x80 (-1 = not checked yet): character positions are byte positions
     uint32_t nchars = UINT32_MAX;                // characters in a text that is not ASCII (UINT32_MAX = not counted yet)
@@ -351,6 +353,9 @@ struct JitPtr {
 };
 struct ObjFunc : Obj {
     JitPtr jit;
+    void* entry = nullptr;                  // machine code of the whole function (called by other machine code)
+    uint32_t calls = 0;                     // calls so far, up to the number that wakes the JIT
+    bool callOff = false;                   // the function as a whole stays with the interpreter
     uint32_t heat = 0;                      // jumps back so far, up to the number that wakes the JIT
     std::vector<uint8_t> loopOff;           // instruction → 1: the loop that begins there stays with the interpreter
     std::string name;
@@ -401,7 +406,7 @@ struct ObjFunc : Obj {
     int varargs = -1, varkw = -1;   // slots of *args / **kwargs (−1: none)
     ObjFunc() : Obj(OT::Func) {}
     /** Everything but the header of the GC; the caches start empty. */
-    void copyFrom(const ObjFunc& o) { const Obj header = *this; *this = o; (Obj&)*this = header; icIdx.clear(); ic.clear(); gcache.clear(); heat = 0; loopOff.clear(); }
+    void copyFrom(const ObjFunc& o) { const Obj header = *this; *this = o; (Obj&)*this = header; icIdx.clear(); ic.clear(); gcache.clear(); heat = calls = 0; entry = nullptr; callOff = false; loopOff.clear(); }
 };
 
 struct ObjUpval : Obj {
@@ -623,7 +628,7 @@ public:
     }
     iterator find(ObjStr* k) { return {this, index(k)}; }
     size_t count(ObjStr* k) { return index(k) != size() ? 1 : 0; }
-    /** The attributes are from now on those of `d` (obj.__dict__ = d). */
+    /** The attributes are from now on those of `d` (obj.__dict__ = d). The JIT looks at `dict`, so names need no mark here. */
     void adopt(ObjDict* d) { n = 0; std::free(table); table = nullptr; tcap = 0; dict = d; }
     void reserve(size_t c) { if (c > cap && !dict) grow((uint32_t)c); }
     bool erase(ObjStr* k) {
@@ -637,6 +642,7 @@ public:
     }
     Value& operator[](ObjStr* k) {
         size_t i = index(k);
+        if (i == size()) k->field = true;
         if (dict) [[unlikely]] { if (i == dict->size()) { dict->set(Value::obj((Obj*)k), Value()); i = dict->slot(Value::obj((Obj*)k)); } return dict->vals()[i]; }
         if (i != n) return items[i].second;
         if (n == cap) grow(cap ? cap * 2 : 4);
@@ -697,12 +703,12 @@ struct ObjBound : Obj {
 
 struct ObjRange : Obj {
     double start, stop, step;
-    int64_t istart = 0, istop = 0, istep = 0;       // the same as integers, when `small` (for the JIT)
-    bool small;
+    int64_t istart = 0, istop = 0, istep = 0;       // the same as integers, when `ints` (for the JIT)
+    bool ints;
     ObjRange(double a, double b, double s) : Obj(OT::Range), start(a), stop(b), step(s) {
         constexpr double M = 9007199254740992.0;
-        small = std::fabs(a) < M && std::fabs(b) < M && std::fabs(s) < M;
-        if (small) { istart = (int64_t)a; istop = (int64_t)b; istep = (int64_t)s; small = (double)istart == a && (double)istop == b && (double)istep == s; }
+        ints = std::fabs(a) < M && std::fabs(b) < M && std::fabs(s) < M;
+        if (ints) { istart = (int64_t)a; istop = (int64_t)b; istep = (int64_t)s; ints = (double)istart == a && (double)istop == b && (double)istep == s; }
     }
     int64_t size() const;
 };
@@ -926,6 +932,9 @@ struct VM {
         void clear() { n = 0; }
         void resize(size_t k) { if (k > cap) grow(k); for (size_t i = n; i < k; i++) d[i] = CallFrame{}; n = k; }
         void reserve(size_t k) { if (k > cap) grow(k); }
+        const void* dataAt() const { return &d; }
+        const void* sizeAt() const { return &n; }
+        const void* capAt() const { return &cap; }
         CallFrame& operator[](size_t i) { return d[i]; }
         CallFrame* begin() { return d; }
         CallFrame* end() { return d + n; }
@@ -1179,6 +1188,8 @@ struct VM {
     std::vector<std::pair<uintptr_t, uint8_t>> chunkMap;      // sorted chunks, made for scanStack
     LocalRoots* localRoots = nullptr;
     bool gcPending = false;
+    std::exception_ptr jitError;                    // an exception on its way through machine code
+    Value jitOut;                                   // result of an __init__ nobody needs
     const uint32_t jitHeat;
     bool jitOn = false;                             // the host may turn it on; it changes speed, never results
 #ifdef VX_GC_STRESS
@@ -1224,7 +1235,7 @@ struct VM {
     std::unordered_map<const char*, ObjStr*> nameCache;
     int dataDepth = 0;      // recursion depth of toStr/equal/compare
 
-    void execute(size_t stopDepth);
+    void execute(size_t stopDepth, bool single = false);      // single: one instruction (its call, if it is one, begins but does not run)
     void callAt(size_t callee, int argc, const KwArgs* kw, bool selfInSlot);
     [[noreturn]] void badCall(ObjClosure* cl, int argc, const KwArgs* kw);
     void enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const KwArgs* kw, bool init);

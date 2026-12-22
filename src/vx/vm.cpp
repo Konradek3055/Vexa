@@ -3204,7 +3204,7 @@ bool VM::agenStep(ObjLazy* z, Value& out, Value send, const Value* thr) {
     throwValue(makeError("StopAsyncIteration", ""));
 }
 
-void VM::execute(size_t stopDepth) {
+void VM::execute(size_t stopDepth, bool single) {
     checkStack();
     MemCount::current() = &mem;
     if (mem.hard == INT64_MAX) mem.hard = (int64_t)std::min<size_t>(limits.maxStringBytes, SIZE_MAX / 8) * 3 / 2;        // garbage may take half as much again before the GC runs
@@ -3218,11 +3218,11 @@ void VM::execute(size_t stopDepth) {
 #define KSTR(i) ((ObjStr*)(*consts)[i].o)
 
     ObjDict* G = frames.back().cl->fn->globals ? frames.back().cl->fn->globals : globals;   // globals of the running function's module
-    int tick = 64;      // the budget is charged every 64 instructions (a local counter in a register: cheap)
+    int tick = single ? 2 : 64;      // the budget is charged every 64 instructions (a local counter in a register: cheap)
     while (true) {
         try {
             while (true) {
-                if (--tick == 0) [[unlikely]] { tick = 64; SAVE(); budget(64); if (onTick) onTick(*this); if (interrupted.exchange(false, std::memory_order_relaxed)) fail("KeyboardInterrupt", ""); }
+                if (--tick == 0) [[unlikely]] { SAVE(); if (single) return; tick = 64; budget(64); if (onTick) onTick(*this); if (interrupted.exchange(false, std::memory_order_relaxed)) fail("KeyboardInterrupt", ""); }
 #ifdef VX_CHECK_STACK
                 if (sp < f->base + (size_t)f->cl->fn->nlocals) { fprintf(stderr, "stack: %s:%d op %d before it %d (sp %zu, base %zu, locals %d)\n", f->cl->fn->file.c_str(), f->cl->fn->lines[(size_t)(ip - f->cl->fn->code.data())], (int)opOf(*ip), ip > f->cl->fn->code.data() ? (int)opOf(ip[-1]) : -1, sp, f->base, f->cl->fn->nlocals); abort(); }
 #endif
@@ -3318,7 +3318,7 @@ void VM::execute(size_t stopDepth) {
                                 // a new object gets its fields in the same order as the one before it: append without a search
                                 bool dup = false;
                                 for (uint32_t i = 0; i < ic.slot; i++) dup |= in->fields.items[i].first == name;
-                                if (!dup) { new (&in->fields.items[in->fields.n++]) FieldMap::Entry(name, v); break; }
+                                if (!dup) { name->field = true; new (&in->fields.items[in->fields.n++]) FieldMap::Entry(name, v); break; }
                             }
                             if (name->s[0] == '_' && (name->s == "__dict__" || name->s == "__class__")) { SAVE(); setAttr(o, name, v); break; }
                             in->fields[name] = v;
@@ -3564,7 +3564,7 @@ void VM::execute(size_t stopDepth) {
                             }
                         }
                         SAVE();
-                        if (a.isObj() && a.o->type == OT::Inst && !(arg & 32) && inlineBinop(arg, a, b)) { RELOAD(); break; }
+                        if (a.isObj() && a.o->type == OT::Inst && !(arg & 32) && inlineBinop(arg, a, b)) { RELOAD(); if (jitOn && f->cl->fn->calls < jitHeat) f->cl->fn->calls++; break; }
                         sp += 2;                        // operands stay visible to the GC while a method runs
                         a = arg & 32 ? inplace(arg & 31, a, b) : binary(arg, a, b);
                         sp -= 2;
@@ -3648,7 +3648,16 @@ void VM::execute(size_t stopDepth) {
                         const Value& fv = stack[callee];
                         if (fv.isObj() && fv.o->type == OT::Closure) enterClosure((ObjClosure*)fv.o, callee + 1, callee, (int)arg, nullptr, false);
                         else callAt(callee, (int)arg, nullptr, false);
-                        if (frames.size() > depth) RELOAD(); else slots = &stack[f->base];
+                        if (frames.size() > depth) { RELOAD(); if (jitOn && !f->cl->fn->callOff) goto native; } else slots = &stack[f->base];
+                        break;
+                    }
+                    native: {           // a function has just been entered: is there machine code for it?
+                        ObjFunc* fn = f->cl->fn;
+                        if (!fn->entry) { if (fn->calls < jitHeat) fn->calls++; break; }
+                        if (f->gen || f->binop) break;
+                        if (jit::enter(*this, *f)) { if (frames.size() <= stopDepth) return; }
+                        RELOAD();
+                        if (!single) tick = 1;
                         break;
                     }
                     case OP_CALL_KW: {
@@ -3688,6 +3697,7 @@ void VM::execute(size_t stopDepth) {
                                     if (ic.cls == in->cls && ic.ver == classVer) [[likely]] {
                                         enterClosure((ObjClosure*)ic.m.o, recvIdx, recvIdx, argc + 1, nullptr, false);
                                         RELOAD();
+                                        if (jitOn && !f->cl->fn->callOff) goto native;
                                         break;
                                     }
                                     Value* m = in->cls->lookup(name);
@@ -3743,6 +3753,7 @@ void VM::execute(size_t stopDepth) {
                         closeUpvals(f->base);
                         if (f->init) r = stack[f->base];
                         size_t ret = f->ret;
+                        if (jitOn && f->cl->fn->calls >= jitHeat && !f->cl->fn->entry && !f->cl->fn->callOff) jit::function(*this, *f, r);
                         size_t me = frames.size() - 1;
                         while (!handlers.empty() && handlers.back().frame >= me) handlers.pop_back();
                         frames.pop_back();
