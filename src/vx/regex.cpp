@@ -907,7 +907,7 @@ Value operate(VM& vm, const std::shared_ptr<Program>& prog, bool bytes, int argc
         while ((most == 0 || n < most) && m.find(pos, true)) {
             copy(last, m.caps[0]);
             for (const Value& t : tmpl) {
-                if (t.isNum()) { const size_t g = (size_t)t.n(); if (g > ng) vm.fail("IndexError", "no such group"); if (m.caps[2 * g] >= 0 && m.caps[2 * g + 1] >= 0) copy(m.caps[2 * g], m.caps[2 * g + 1]); }
+                if (t.isNum()) { const size_t g = t.n() >= 0 && t.n() <= (double)ng ? (size_t)t.n() : ng + 1; if (g > ng) vm.fail("IndexError", "no such group"); if (m.caps[2 * g] >= 0 && m.caps[2 * g + 1] >= 0) copy(m.caps[2 * g], m.caps[2 * g + 1]); }
                 else if (t.isObj() && t.o()->type == OT::Str && !bytes) out += ((ObjStr*)t.o())->s;
                 else if (t.isObj() && t.o()->type == OT::Bytes && bytes) out += ((ObjBytes*)t.o())->data;
                 else vm.fail("TypeError", "re: bad template");
@@ -984,20 +984,26 @@ void VM::installRegexNatives() {
                 const Value names = get(vm, re, n.index);
                 const Value* v = names.isObj() && names.o()->type == OT::Dict ? ((ObjDict*)names.o())->look(g) : nullptr;
                 if (!v) vm.fail("IndexError", "no such group");
+                if (!v->isNum() || v->n() < 0 || v->n() > 1e6) vm.fail("IndexError", "no such group");
                 return (size_t)v->n();
             }
             const int64_t k = vm.intArg(g, "group"), most = vm.intArg(get(vm, re, n.groups), "groups");
             if (k < 0 || k > most) vm.fail("IndexError", "no such group");
             return (size_t)k;
         };
-        static const auto spans = [](VM& vm, const Names& n, Value m) -> const ValVec& { return ((ObjList*)get(vm, m, n.s).o())->v; };
+        static const auto spans = [](VM& vm, const Names& n, Value m) -> const ValVec& { return arg<ObjList>(get(vm, m, n.s))->v; };
+        /** Start and end of a group. The fields of a Match are open to the program: nothing about them is taken for granted. */
+        static const auto place = [](VM& vm, const ValVec& s, size_t k) -> std::pair<double, double> {
+            if (2 * k + 1 >= s.size() || !s[2 * k].isNum() || !s[2 * k + 1].isNum()) vm.fail("IndexError", "no such group");
+            return {s[2 * k].n(), s[2 * k + 1].n()};
+        };
         static const auto one = [](VM& vm, const Names& n, Value m, Value g) -> Value {
             const size_t k = g.isNum() && !g.fl() && g.n() == 0 ? 0 : group(vm, n, m, g);
             const ValVec& s = spans(vm, n, m);
-            const double from = s[2 * k].n(), to = s[2 * k + 1].n();
+            const auto [from, to] = place(vm, s, k);
             if (from < 0 || to < 0) return Value::nil();
             const Value t = get(vm, m, n.string);
-            if (t.isObj() && t.o()->type == OT::Str && !t.o()->sub && ((ObjStr*)t.o())->isAscii()) return vm.strv(std::string_view(((ObjStr*)t.o())->s).substr((size_t)from, (size_t)std::max(0.0, to - from)));
+            if (t.isObj() && t.o()->type == OT::Str && !t.o()->sub && ((ObjStr*)t.o())->isAscii()) return vm.strv(std::string_view(((ObjStr*)t.o())->s).substr((size_t)std::min(from, (double)((ObjStr*)t.o())->s.size()), (size_t)std::max(0.0, to - from)));
             return vm.sliceGet(t, s[2 * k], s[2 * k + 1], Value::nil());
         };
         add("group", [n](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -1013,7 +1019,8 @@ void VM::installRegexNatives() {
             if (argc > 2) vm.fail("TypeError", "expected at most 1 argument");
             const size_t k = argc > 1 ? group(vm, n, a[0], a[1]) : 0;
             const ValVec& s = spans(vm, n, a[0]);
-            return s[2 * k].n() < 0 || s[2 * k + 1].n() < 0 ? Value::num(-1) : s[2 * k + (size_t)which];
+            const auto [from, to] = place(vm, s, k);
+            return from < 0 || to < 0 ? Value::num(-1) : s[2 * k + (size_t)which];
         };
         add("start", [n](VM& vm, int argc, Value* a, const KwArgs*) { return limit(vm, n, argc, a, 0); });
         add("end", [n](VM& vm, int argc, Value* a, const KwArgs*) { return limit(vm, n, argc, a, 1); });

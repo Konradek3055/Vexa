@@ -172,6 +172,11 @@ Next: the checklist in `docs/ROADMAP.md`, section 1b (features first, then speed
   Android builds), then deeper AI integration. Code mode: a larger model writes VX code checked with `vxengine --api`
   `check`/`run` and repaired in a loop.
 
+- **Security tests of the language** (`tests/security.py`, `tests/fuzz/`): `mutation.vx` changes containers while the VM works on them, `natives.vx`
+  calls every C++ function with arguments of every type, `fields.vx` replaces the inner fields of library objects. A native function takes its arguments with
+  `arg<ObjX>(value)`, never with a plain cast; it asks for the size of a container after everything that may run code of the program. For the GC:
+  `-DVX_GC_VERIFY -DVX_GC_STRESS=100` with ASan.
+
 ## 5. Build and test
 
 Windows: `build.bat` (Visual Studio 2022 or 2026 with C++) gives `out\VXEngine\vxengine.exe` and `vx.exe`.

@@ -68,18 +68,20 @@ Tried so far: numpy 2.4 and 2.5, pandas 3.1, on Linux with CPython 3.11, 3.12, 3
 ## The tests of CPython itself
 
 `tests/cpython/run.py` runs the files of `Lib/test` of CPython 3.13.5 in VX, without those about the C API, the bytecode, tkinter and the
-like. First result, December 22, 2026:
+like. December 22, 2026:
 
-| | |
-|---|---|
-| Tests that pass | 5751 |
-| Tests that fail | 4126 |
-| Skipped by the tests themselves | 1467 |
-| Files that do not load | 108 (a module that VX does not have, or a private name of CPython) |
-| Files that stop on the way | 14 (too slow, or the test ends the program) |
+| | first run | now |
+|---|---|---|
+| Tests that pass | 5751 | 7133 |
+| Tests that fail | 4126 | 3964 |
+| Skipped by the tests themselves | 1467 | 1763 |
+| Files that do not load | 108 | 103 (a module that VX does not have, or a private name of CPython) |
+| Files that stop on the way | 14 | 14 (too slow, or the test ends the program) |
 
-What fails most: `sys.settrace` events (`bdb`, `pdb`), the encodings of East Asia, private names of CPython modules (`subprocess._cleanup`, `zipfile._path`),
-warnings and exact error messages, ranges and slices beyond 2^63. `tests/cpython/expected.json` lists what passes: it must not get shorter.
+CPython itself loads about 40,800 tests from these files. The largest group is not tests that fail but files that do not load for a missing
+name: `argparse` (1844 tests), `email` (1749), `pathlib` (1518), `enum` (1081), `datetime` (1036), `pickle` (881), `typing` (688), `asyncio` (2659, stops early).
+
+What fails most in the files that load: `sys.settrace` events (`bdb`, `pdb`), the encodings of East Asia, `BufferError` for exported buffers, warnings and exact error messages. `tests/cpython/expected.json` lists what passes: it must not get shorter.
 
 ## Only in VX
 

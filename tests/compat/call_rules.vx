@@ -78,3 +78,10 @@ print(sorted(sum(got, [])) == list(range(3000)))
 f = io.BytesIO()
 with zipfile.ZipFile(f, "w") as z: z.writestr(zipfile.ZipInfo("a.txt", (2024, 1, 2, 3, 4, 5, 6, 7, 8)), "text")
 print(zipfile.ZipFile(f).read("a.txt"))
+class Again:            # __init__ once more after __dict__ was asked for: both show the same attributes
+    def __init__(self, x): self.x = x; self.y = [x]
+for i in range(300): Again(i)
+a = Again(1)
+d = a.__dict__
+a.__init__(5)
+print(a.x, a.y, d, vars(a) is d)

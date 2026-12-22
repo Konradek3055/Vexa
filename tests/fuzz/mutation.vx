@@ -1,0 +1,83 @@
+# Containers that the program changes while the VM works on them: every operation gets objects whose special methods empty, grow or shrink the container.
+# Started by tests/security.py: mutation.vx SEED COUNT. Any exception is fine; a crash is not.
+import random as R, sys, collections, array, io
+R.seed(int(sys.argv[1]))
+class Mut:
+    def hit(s):
+        r=cur[0]
+        k=R.randrange(4)
+        try:
+            if k==0: r.clear()
+            elif k==1:
+                if isinstance(r,(dict,)): r.update({i:i for i in range(R.randrange(3000))})
+                elif isinstance(r,set): r.update(range(R.randrange(3000)))
+                else: r.extend([1]*R.randrange(3000))
+            elif k==2:
+                while len(r)>2: r.pop()
+            else: del r[:]; 
+        except Exception: pass
+    def __index__(s): s.hit(); return R.choice([0,1,5,50,-1,99])
+    def __int__(s): s.hit(); return 3
+    def __float__(s): s.hit(); return 1.5
+    def __eq__(s,o): s.hit(); return R.random()<.2
+    def __hash__(s): 
+        if R.random()<.1: s.hit()
+        return R.choice([1,2,3])
+    def __lt__(s,o): s.hit(); return R.random()<.5
+    __gt__=__le__=__ge__=__lt__
+    def __iter__(s): s.hit(); return iter([s,1,s,2])
+    def __len__(s): s.hit(); return 4
+    def __getitem__(s,i): 
+        s.hit()
+        if i>5: raise IndexError
+        return s
+    def keys(s): s.hit(); return [1,s]
+    def __str__(s): s.hit(); return "ab"
+    __repr__=__str__
+    def __call__(s,*a): s.hit(); return a[0] if a else 1
+    def __bool__(s): s.hit(); return True
+    def __contains__(s,x): s.hit(); return True
+    def __radd__(s,o): s.hit(); return o
+    def __buffer__(s,f): s.hit(); return memoryview(b"abc")
+cur=[None]
+class SL(list): pass
+class SD(dict): pass
+def fresh():
+    M=Mut
+    return R.choice([lambda:list(range(100)),lambda:[M() for _ in range(20)],lambda:bytearray(range(100)),lambda:{i:i for i in range(50)},lambda:{M():1 for _ in range(4)},lambda:set(range(50)),lambda:{M(),M(),1},lambda:collections.deque(range(50)),lambda:collections.deque([M()]*9),lambda:SL([M()]*9),lambda:SD({1:M()}),lambda:collections.OrderedDict({1:M(),2:3}),lambda:collections.Counter([1,M()]),lambda:collections.defaultdict(M(),{1:2}),lambda:array.array("i",range(50)),lambda:[[M()],[1,M()]]])()
+from itertools import islice
+def arg():
+    return R.choice([Mut(),Mut(),Mut(),cur[0],[Mut(),1],(Mut(),),{Mut():Mut()},1,0,-1,None,b"ab",slice(Mut(),Mut()),slice(None,Mut(),Mut()),{Mut()},iter(cur[0]) if hasattr(cur[0],"__iter__") else 1,(x for x in (Mut(),1,Mut())),2.5,"a",lambda x:(Mut().hit(),x)[1]])
+n=0
+ops=[lambda r:r[arg()],lambda r:r.__setitem__(arg(),arg()),lambda r:r.__delitem__(arg()),lambda r:arg() in r,lambda r:r==arg(),lambda r:r<arg(),lambda r:r+arg(),lambda r:r*arg(),lambda r:repr(r),lambda r:sorted(r),lambda r:sorted(r,key=lambda x:Mut()),lambda r:max(r),lambda r:min(r,key=Mut()),lambda r:sum(r),lambda r:list(map(Mut(),r)),lambda r:list(zip(r,Mut(),r)),lambda r:list(filter(Mut(),r)),lambda r:[(Mut().hit(),x)[0] for x in r],lambda r:tuple(r),lambda r:set(r),lambda r:dict(r),lambda r:bytes(r),lambda r:"".join(r),lambda r:list(islice(iter(r),5)),lambda r:any(r),lambda r:all(r),lambda r:hash(tuple(r)),lambda r:r|arg(),lambda r:r&arg(),lambda r:r-arg(),lambda r:r^arg(),lambda r:list(reversed(r)),lambda r:list(enumerate(r)),lambda r:"%s %s"%(r,Mut()),lambda r:f"{r}{Mut()}",lambda r:(lambda *a,**k:1)(*r),lambda r:(lambda **k:1)(**r),lambda r:print(*r,file=io.StringIO()),lambda r:__import__("json").dumps(r),lambda r:__import__("copy").deepcopy(r),lambda r:__import__("bisect").insort(r,Mut()),lambda r:__import__("heapq").heappushpop(r,Mut()),lambda r:__import__("heapq").heapify(r),lambda r:__import__("struct").pack_into("<HI",r,Mut(),Mut(),Mut()),lambda r:__import__("struct").unpack_from("<HI",r,Mut()),lambda r:__import__("re").findall(b"a",r),lambda r:int.from_bytes(r,"big"),lambda r:divmod(5,Mut())]
+def aug(r):
+    r+=arg()
+def aug2(r): r|=arg()
+def aug3(r): r[:]=arg()
+def aug4(r): r[arg():arg()]=arg()
+def aug5(r): del r[arg():arg()]
+def aug6(r): a,*b=r; a,b=r
+def aug7(r):
+    for x in r: Mut().hit()
+def aug8(r):
+    for k,v in r.items(): Mut().hit()
+def aug9(r): r*=arg() if R.random()<.5 else 3
+def aug10(r):
+    match r:
+        case [a,*b]: pass
+        case {1:x,**k}: pass
+ops+=[aug,aug2,aug3,aug4,aug5,aug6,aug7,aug8,aug9,aug10]*2
+for _ in range(int(sys.argv[2])):
+    r=cur[0]=fresh()
+    if R.random()<.5: f=R.choice(ops); a=()
+    else:
+        m=R.choice([x for x in dir(r) if x not in("__class__","__reduce_ex__")]); 
+        try: g=getattr(r,m)
+        except Exception: continue
+        aa=[arg() for _ in range(R.randrange(4))]; f=lambda r:g(*aa)
+    try: x=f(r)
+    except (Exception,GeneratorExit): pass
+    try: repr(r)
+    except Exception: pass
+    n+=1
+print("END")

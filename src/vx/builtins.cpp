@@ -1273,9 +1273,10 @@ void VM::builtins() {
         if (!vm.stdoutObj.isNil()) {            // sys.stdout was replaced (contextlib.redirect_stdout)
             Value s2 = vm.text(out + (end.isNil() ? "\n" : vm.toStr(end)));
             vm.callValue(vm.getAttr(vm.stdoutObj, vm.str("write")), 1, &s2);
+            if (vm.truthy(kwarg(kw, "flush"))) vm.callValue(vm.getAttr(vm.stdoutObj, vm.str("flush")), 0, nullptr);
             return Value::nil();
         }
-        if (vm.writeRaw) { vm.writeRaw(out + (end.isNil() ? "\n" : vm.toStr(end)), false); return Value::nil(); }
+        if (vm.writeRaw) { vm.writeRaw(out + (end.isNil() ? "\n" : vm.toStr(end)), false); if (vm.truthy(kwarg(kw, "flush"))) vm.emitText("", false, true); return Value::nil(); }
         if (end.isNil()) {
             if (vm.printPending.empty()) vm.print(out);
             else { vm.print(vm.printPending + out); vm.printPending.clear(); }

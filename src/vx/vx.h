@@ -1066,7 +1066,7 @@ struct VM {
 
     Limits limits;
     std::function<void(const std::string&)> print = [](const std::string&) {};
-    std::function<void(const std::string&, bool err)> writeRaw;     // optional: text as it is written, not line by line
+    std::function<void(const std::string&, bool err)> writeRaw;     // optional: text as it is written, not line by line; an empty text = flush()
     std::atomic<bool> interrupted{false};           // set from a signal handler or another thread: KeyboardInterrupt
     std::string printPending;                       // print(..., end=...) text not yet ended by a newline
     std::function<void(const std::string&)> printErr;   // sys.stderr lines (empty: same as print)

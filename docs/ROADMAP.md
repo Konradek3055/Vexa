@@ -82,7 +82,9 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 
 **G. Tests of CPython itself** (`tests/cpython/run.py`, `Lib/test` of 3.13 in the profile `trusted`)
 - [x] A runner, a list of what does not concern VX (C API, bytecode, tkinter, …), and `expected.json`: what passes now must keep passing
-- [ ] The failures: what they have in common first. The table is in `VX_AND_PYTHON.md`
+- [x] First round of failures, December 22: argument counts, iterators as objects, large ranges, missing names (5751 → 7133 of about 40,800)
+- [ ] Next: the files that do not load for one missing name (`argparse`, `pathlib`, `enum`, `datetime`, `pickle`, `typing`, `email`, `asyncio`: about 11,000 tests); aim: 25,000.
+      The table is in `VX_AND_PYTHON.md`
 
 **F. English everywhere**
 - [x] Language core, `vx` program, samples, tests, language documentation

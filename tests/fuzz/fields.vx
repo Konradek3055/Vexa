@@ -1,0 +1,64 @@
+# Objects of library classes whose inner fields the program has replaced with anything: C++ code that reads these fields must check them.
+# Started by tests/security.py: fields.vx SEED COUNT. Any exception is fine; a crash is not.
+import random as R, sys, re, collections, datetime, decimal, fractions, struct, array, io, functools, hashlib, itertools, operator, enum, types, string, textwrap, json, heapq, copy, zlib, dataclasses, typing, weakref, contextlib, statistics, uuid, base64, ast, inspect, traceback, tokenize
+R.seed(int(sys.argv[1]))
+class E(enum.IntFlag): A = 1; B = 2
+class F(enum.Enum): X = 1; Y = "a"
+@dataclasses.dataclass
+class D: a: int = 1; b: str = "x"
+class P: pass
+class Prop:
+    @property
+    def x(self): return 1
+def f(a, b=1, *c, d=2, **e): return a
+def caught():
+    try: raise ValueError("x", 2)
+    except ValueError as e: return e
+make = [lambda: re.compile("(a)(?P<n>b)?"), lambda: re.match("(a)(?P<n>b)?", "abc"), lambda: collections.deque([1, 2, 3]), lambda: collections.Counter("abca"), lambda: collections.OrderedDict(a=1), lambda: collections.ChainMap({1: 2}),
+        lambda: datetime.datetime(2020, 1, 2, 3, 4), lambda: datetime.date(2020, 1, 2), lambda: datetime.timedelta(1, 2), lambda: datetime.timezone.utc, lambda: decimal.Decimal("1.5"), lambda: decimal.getcontext().copy(), lambda: fractions.Fraction(1, 3),
+        lambda: struct.Struct("<HI"), lambda: array.array("i", [1, 2, 3]), lambda: io.StringIO("abc\nd"), lambda: io.BytesIO(b"abc\nd"), lambda: functools.partial(f, 1), lambda: hashlib.sha256(b"a"), lambda: hashlib.md5(b"a"), lambda: memoryview(bytearray(b"abcd")),
+        lambda: memoryview(array.array("i", [1, 2])).cast("B"), lambda: 1 + 2j, lambda: slice(1, 5, 2), lambda: range(2 ** 60, 2 ** 60 + 5), lambda: E.A, lambda: F.X, lambda: D(), lambda: P(), lambda: Prop(), lambda: f.__code__, lambda: caught(), lambda: caught().__traceback__,
+        lambda: string.Template("$a"), lambda: textwrap.TextWrapper(), lambda: json.JSONEncoder(indent=2), lambda: json.JSONDecoder(), lambda: weakref.ref(P), lambda: weakref.WeakValueDictionary(), lambda: contextlib.nullcontext(1), lambda: statistics.NormalDist(1, 2),
+        lambda: uuid.UUID(int=5), lambda: ast.parse("a+1"), lambda: inspect.signature(f), lambda: R.Random(5), lambda: zlib.decompressobj(), lambda: zlib.compressobj(), lambda: super(P, P()), lambda: functools.lru_cache(f), lambda: types.SimpleNamespace(a=1),
+        lambda: list[int], lambda: int | str, lambda: typing.Optional[int], lambda: typing.TypeVar("T"), lambda: BaseExceptionGroup("a", [ValueError(1)]), lambda: operator.itemgetter(1), lambda: array.array("d", [1.5]).__iter__(), lambda: collections.namedtuple("N", "a b")(1, 2)]
+class Bad:
+    def __index__(s): return 2 ** 70
+    def __len__(s): return -5
+def value(o=None): return R.choice([None, True, 0, 1, -1, 3, 2 ** 40, -2 ** 70, 1.5, float("nan"), float("inf"), "", "a", "abc", b"", b"ab", bytearray(9), [], [1, 2], [None, "a"], [2 ** 40, -5], (), (1, 2), (3,), {}, {"a": 1}, {"n": 99}, {1}, range(3), P, P(), Bad(), f, len, object(), int, caught(), iter([1]), 1j, slice(1), o])
+def fields(o):
+    names = list(getattr(o, "__dict__", {}) or {}) if isinstance(getattr(o, "__dict__", {}), dict) else []
+    for c in type(o).__mro__:
+        s = getattr(c, "__slots__", ())
+        names += [s] if isinstance(s, str) else list(s) if isinstance(s, (tuple, list)) else []
+    return [n for n in names if isinstance(n, str) and n not in ("__dict__", "__weakref__")]
+SKIP = ("exit", "quit", "input", "sleep", "breakpoint", "__class__")
+def use(o):
+    for name in R.sample(dir(o), min(12, len(dir(o)))):
+        if name in SKIP: continue
+        try: m = getattr(o, name)
+        except Exception: continue
+        if callable(m):
+            try: r = m(*[value(o) for _ in range(R.randrange(4))])
+            except (Exception, GeneratorExit): continue
+            try: repr(r); list(itertools.islice(iter(r), 5))
+            except Exception: pass
+    for g in (repr, str, hash, len, bool, int, float, iter, list, bytes, copy.copy, lambda o: o == o, lambda o: o + o, lambda o: o * 2, lambda o: o[0], lambda o: o[1:3], lambda o: o < o, lambda o: o in o, lambda o: f"{o:>5}", lambda o: "%s %r" % (o, o),
+              lambda o: isinstance(1, o), lambda o: o(1), lambda o: raising(o), lambda o: bytearray(b"abcd")[o], lambda o: re.sub("a", o, "aba"), lambda o: ("abc").translate(o), lambda o: sorted([o, o]), lambda o: next(o), lambda o: exec(o, {}), lambda o: bytes(memoryview(o))):
+        if R.random() < .5: continue
+        try: r = g(o); repr(r)
+        except (Exception, GeneratorExit): pass
+def raising(o):
+    try: raise o
+    except ValueError as e: traceback.format_exception(e); raise ValueError(1) from e
+for _ in range(int(sys.argv[2])):
+    try: o = R.choice(make)()
+    except Exception: continue
+    for n in fields(o):
+        if R.random() < .4:
+            try: setattr(o, n, value(o))
+            except Exception:
+                try: object.__setattr__(o, n, value(o))
+                except Exception: pass
+    try: use(o)
+    except (Exception, GeneratorExit): pass
+print("END")

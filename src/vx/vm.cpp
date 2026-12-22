@@ -2901,7 +2901,7 @@ Value VM::binary(int op, Value a, Value b) {
         }
         if (op == B_MUL && b.isNum()) {
             int64_t n = intArg(b, "*");
-            if (n <= 0) return bytes("");
+            if (n <= 0 || d.empty()) return bytes("");
             if (!d.empty() && (uint64_t)n > limits.maxString / d.size()) error("bytes object too large");
             budget((int64_t)(n * d.size() / 256) + 1);
             std::string t; t.reserve(d.size() * n); for (int64_t i = 0; i < n; i++) t += d;
@@ -2921,7 +2921,7 @@ Value VM::binary(int op, Value a, Value b) {
         }
         if (op == B_MUL && b.isNum()) {
             int64_t n = intArg(b, "*");
-            if (n <= 0) return strv("");
+            if (n <= 0 || s.empty()) return strv("");
             if (!s.empty() && (uint64_t)n > limits.maxString / s.size()) error("String would be too long");     // no overflow in the multiplication
             budget((int64_t)(n * s.size() / 256) + 1);
             std::string t; t.reserve(s.size() * n); for (int64_t i = 0; i < n; i++) t += s;
@@ -2942,8 +2942,8 @@ Value VM::binary(int op, Value a, Value b) {
         if (op == B_MUL && b.isNum()) {
             int64_t n = intArg(b, "*");
             ObjList* r2 = list(); r2->tuple = l->tuple;
-            if (n > 0) {
-                if (!l->v.empty() && (uint64_t)n > limits.maxCollection / l->v.size()) error("List would be too long");
+            if (n > 0 && !l->v.empty()) {
+                if ((uint64_t)n > limits.maxCollection / l->v.size()) error("List would be too long");
                 budget((int64_t)(n * l->v.size()) / 32 + 1);
                 for (int64_t i = 0; i < n; i++) r2->v.insert(r2->v.end(), l->v.begin(), l->v.end());
             }
@@ -3739,7 +3739,7 @@ void VM::execute(size_t stopDepth, bool single) {
                             ObjStr* name = KSTR(arg);
                             AttrIC& ic = f->cl->fn->cacheAt((size_t)(ip - 1 - f->cl->fn->code.data()));
                             if (ic.slot < in->fields.n && in->fields.entries()[ic.slot].first == name) [[likely]] { in->fields.change()[ic.slot].second = v; break; }
-                            if (ic.slot == in->fields.n && ic.slot < in->fields.cap && ic.slot < 8 && ic.cls == in->cls) {
+                            if (ic.slot == in->fields.n && !in->fields.dict && ic.slot < in->fields.cap && ic.slot < 8 && ic.cls == in->cls) {
                                 // a new object gets its fields in the same order as the one before it: append without a search
                                 bool dup = false;
                                 for (uint32_t i = 0; i < ic.slot; i++) dup |= in->fields.entries()[i].first == name;

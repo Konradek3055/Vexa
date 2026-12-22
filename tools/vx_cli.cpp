@@ -259,7 +259,7 @@ static void configure(VM& vm, const std::vector<std::string>& args, const Option
     auto write = [](const std::string& s, bool err) {
         if (err) { fflush(stdout); fwrite(s.data(), 1, s.size(), stderr); fflush(stderr); return; }
         fwrite(s.data(), 1, s.size(), stdout);
-        if (onTerminal) fflush(stdout);
+        if (onTerminal || s.empty()) fflush(stdout);
     };
     vm.writeRaw = write;
     vm.print = [write](const std::string& s) { write(s + "\n", false); };

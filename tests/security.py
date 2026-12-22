@@ -195,10 +195,30 @@ SAFE = {
     "internal natives": "ok = 0\ng = list(globals().items()) if len(globals()) > 50 else []\nimport builtins, sys\nfor n in ['__weak', '__weak_get', '__struct_pack', '__struct_unpack', '__struct_size', '__code_of', '__exc_trace', '__exc_text', '__source_line', '__tuple_field', '__super_attr', '__new_module', '__is_module', '__annotation', '__gen_started', '__hash_bytes', '__re_compile', '__uni', '__sys_write', '__sys_setrec', '__urandom', '__stack', '__dict_fromkeys', '__str_maketrans', '__bytes_fromhex', '__int_from_bytes', '__match_rest', '__match_get', '__match_seq', '__match_map', '__match_is', '__match_arg', '__import__', '__gc_collect']:\n    import struct, re, hashlib, warnings, unicodedata\n    f = eval(n)\n    for a in ((), (1,), (None,), ('a',), (b'a',), ([],), (1, 2), ('a', 1), ({}, {}), ('a', 'b', 'c'), (1, 2, 3), (None, None, None, None), ('a', b'b', 1, 2), (object(), object(), 'x')):\n        try: f(*a)\n        except (TypeError, ValueError, AttributeError, KeyError, IndexError, OverflowError, struct.error, RecursionError): ok += 1\n        except Exception as e: ok += 1\nprint('ok')",
     "native methods with odd arguments": "vals = [None, 1, -1, 1.5, 'a', b'a', [], (), {}, set(), object(), True, 10**30, float('nan'), int, len, range(3), slice(1)]\nn = 0\nfor o in ['abc', b'abc', bytearray(b'abc'), [1, 2, 3], (1, 2), {'a': 1}, {1, 2}, frozenset([1]), 5, 1.5, range(5), 10**30, True]:\n    for m in dir(o):\n        for k in (0, 1, 2, 3):\n            for v in vals:\n                try: getattr(o, m)(*[v] * k)\n                except Exception: n += 1\nprint('ok')",
     "builtins with odd arguments": "import math\nvals = [None, 1, -1, 1.5, 'a', b'a', [], (), {}, set(), object(), True, 10**30, float('nan'), int, len, range(3), slice(1), [1, 'a'], {'a': 1}]\nn = 0\nfor f in [abs, all, any, ascii, bin, bool, bytearray, bytes, callable, chr, classmethod, complex, dict, dir, divmod, enumerate, filter, float, format, frozenset, getattr, hasattr, hash, hex, id, int, isinstance, issubclass, iter, len, list, map, max, memoryview, min, next, oct, ord, pow, property, range, repr, reversed, round, set, setattr, slice, sorted, staticmethod, str, sum, super, tuple, type, vars, zip] + [getattr(math, m) for m in dir(math) if callable(getattr(math, m)) and m not in ('factorial', 'comb', 'perm')]:\n    for a in vals:\n        for k in ((), (a,), (a, a), (a, 1), (1, a), ('a', a), (a, 'a'), (a, a, a)):\n            try: f(*k)\n            except Exception: n += 1\nprint('ok')",
+    "empty times huge": "for e in ('', b'', [], (), bytearray()): assert len(e * 10 ** 15) == 0 and len(10 ** 15 * e) == 0\nprint('ok')",
+    "fields of a match": "import re\nm = re.match('(a)(?P<n>b)?', 'ab')\nfor v in (3, None, [], [1], ['a', 'b'], [2.0 ** 50, -5.0], (0, 10 ** 9), 'abc'):\n    m._s = v\n    for f in (lambda: m.group(1), lambda: m.start(1), lambda: m.span(0), lambda: m.groups(), lambda: m['n'], lambda: m.end('n'), lambda: repr(m)):\n        try: f()\n        except Exception: pass\nprint('ok')",
+    "fields after __dict__": "class A:\n    def __init__(self, x): self.a = [x]; self.b = {x: [x]}\nl = [A(i) for i in range(50)]\nfor k in range(200):\n    for a in l: a.__dict__; a.__init__(k)\n    junk = [[i] for i in range(500)]\n    for a in l: assert a.a == [k] and a.b == {k: [k]} and a.__dict__['a'] is a.a\nprint('ok')",
+    "a key that changes its dict": "class K:\n    def __hash__(self): return 1\n    def __eq__(self, o): d.clear(); d.update({i: i for i in range(2000)}); return False\nd = {}\nfor i in range(20):\n    for f in (lambda: d.__setitem__(K(), 1), lambda: K() in d, lambda: d.pop(K()), lambda: d.get(K())):\n        try: d[K()] = 1; f()\n        except (KeyError, RuntimeError): pass\nprint('ok')",
 }
 for name, code in SAFE.items():
     r = run(code, *SANDBOX, timeout=300)
     check("memory " + name, r is not None and r.stdout.strip().endswith("ok"), r)
+# ---- containers that change while they are read, and arguments of every type for the functions written in C++
+def script(name, *args, timeout=300):
+    try:
+        return subprocess.run([VX, *SANDBOX, "--no-jit", "--max-steps=60000000", "--max-memory=512", str(HERE / "fuzz" / name), *map(str, args)], cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, env={"PATH": os.environ.get("PATH", ""), "ASAN_OPTIONS": "detect_leaks=0:allocator_may_return_null=1"})
+    except subprocess.TimeoutExpired:
+        return None
+finished = lambda r: r is not None and ("END" in r.stdout or "instruction limit" in r.stderr or "Out of memory" in r.stderr)
+seed = opt("--seed", 1)
+for i in range(opt("--mutations", 2)):
+    for name, count in (("mutation.vx", 1500), ("fields.vx", 300)):
+        r = script(name, seed + i, count)
+        check(f"{name} {seed + i}", finished(r), r)
+for name in ("builtins", "math", "itertools", "struct", "json", "re", "collections", "binascii"):
+    r = script("natives.vx", seed, name, opt("--natives", 1))
+    check(f"natives {name}", finished(r), r)
 # ---- fuzzing: damaged programs may fail, never crash
 rnd = random.Random(opt("--seed", 1))
 sources = [p.read_text(encoding="utf-8") for p in sorted((HERE / "compat").glob("*.vx")) + sorted((HERE.parent / "assets/vx/language").glob("*.vx"))]

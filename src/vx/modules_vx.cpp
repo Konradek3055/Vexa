@@ -9,7 +9,7 @@ namespace vx {
 
 // Returns true and installs the module if `name` is one of the VX-written standard modules.
 void VM::emitText(const std::string& text, bool err, bool flush) {
-    if (writeRaw) { if (!text.empty()) writeRaw(text, err); return; }
+    if (writeRaw) { if (!text.empty()) writeRaw(text, err); if (flush) writeRaw("", err); return; }
     std::string& pend = err ? errPending : printPending;
     auto& out = err && printErr ? printErr : print;
     std::string all = pend + text;
