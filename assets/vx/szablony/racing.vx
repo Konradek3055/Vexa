@@ -1,7 +1,7 @@
-# Wyścigi 3D: zamknięty tor z ziarna projektu, rywale, przyspieszenia, okrążenia.
+# 3D racing: a closed track from the seed of the project, rivals, boosts, laps.
 LAPS = max(1, min(5, C.get("laps", 3)))
 RIVALS = max(1, min(5, C.get("rivals", 3)))
-track = []          # punkty toru (x, z)
+track = []          # points of the track (x, z)
 car = None
 rivals = []
 lap = 1

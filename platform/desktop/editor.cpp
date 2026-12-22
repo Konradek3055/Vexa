@@ -1,5 +1,5 @@
-// Edytor VX Engine – rdzeń: okno główne, menu, pasek narzędzi, hierarchia, okna dialogowe, pasek stanu,
-// cofanie/ponawianie, Play/Pauza/Krok, sceny, prefaby, ikony wektorowe.
+// Editor of VX Engine – core: main window, menu, toolbar, hierarchy, dialogs, status bar,
+// undo/redo, Play/Pause/Step, scenes, prefabs, vector icons.
 #include "editor.h"
 
 #define GLFW_INCLUDE_NONE
@@ -34,7 +34,7 @@ namespace fs = std::filesystem;
 
 namespace vxe {
 
-// ====================================================================== okna plików systemu
+// ====================================================================== file dialogs of the system
 
 std::string openFileDialog(const char* filter, bool save, const std::string& def) {
 #ifdef _WIN32
@@ -43,7 +43,7 @@ std::string openFileDialog(const char* filter, bool save, const std::string& def
         int n = MultiByteToWideChar(CP_UTF8, 0, def.c_str(), -1, buf, 2047);
         if (n <= 0) buf[0] = 0;
     }
-    // filtr: "Opis|*.a;*.b|Opis2|*.c" → podwójnie zakończony ciąg
+    // filter: "Description|*.a;*.b|Description2|*.c" → a text that ends with two zeros
     std::wstring wf;
     {
         int n = MultiByteToWideChar(CP_UTF8, 0, filter, -1, nullptr, 0);
@@ -71,7 +71,7 @@ std::string openFileDialog(const char* filter, bool save, const std::string& def
 #endif
 }
 
-// ====================================================================== ikony wektorowe
+// ====================================================================== vector icons
 
 namespace icons {
 
@@ -177,12 +177,12 @@ bool button(const char* id, const char* kind, bool active, const char* tip, floa
 
 }  // namespace icons
 
-// ====================================================================== rdzeń
+// ====================================================================== core
 
 namespace {
 
 void applyTheme() {
-    // Ciemny motyw w duchu Unreal Engine 5 / Unity: grafitowe panele, niebieski akcent, zaokrąglenia
+    // Dark theme in the spirit of Unreal Engine 5 / Unity: graphite panels, blue accent, round corners
     ImGuiStyle& st = ImGui::GetStyle();
     st.WindowPadding = ImVec2(8, 7);
     st.FramePadding = ImVec2(7, 4);
@@ -252,18 +252,18 @@ void applyTheme() {
 }
 
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule"};
-const char* SHAPE_NAMES[] = {"Sześcian", "Kula", "Płaszczyzna", "Walec", "Stożek", "Ostrosłup", "Dysk", "Torus", "Kapsuła"};
+const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule"};
 
 }  // namespace
 
 Editor::Editor(GLFWwindow* w, std::string p) : win(w), path(std::move(p)) {
     applyTheme();
     std::string err;
-    if (!path.empty() && !project::load(path, proj, err)) { log("Błąd: " + err); path.clear(); }
-    if (path.empty() && proj.isNull()) proj = project::create("Nowy projekt");
+    if (!path.empty() && !project::load(path, proj, err)) { log("Error: " + err); path.clear(); }
+    if (path.empty() && proj.isNull()) proj = project::create("New project");
     sceneName = proj["settings"]["start_scene"].str("main");
     std::string r = renderer.init();
-    if (!r.empty()) log("Shadery: " + r);
+    if (!r.empty()) log("Shaders: " + r);
     code = std::make_unique<TextEditor>();
     TextEditor::RegisterLanguage("VX", [] { return vxlang::definition(); }, {".vx"});
     code->SetLanguage(TextEditor::LookupLanguage("VX"));
@@ -279,7 +279,7 @@ Editor::Editor(GLFWwindow* w, std::string p) : win(w), path(std::move(p)) {
     ac.triggerOnTyping = true;
     ac.triggerCodePoints = ".";
     ac.suggestionWidth = 64;
-    ac.noSuggestionsLabel = "Brak podpowiedzi";
+    ac.noSuggestionsLabel = "No suggestions";
     ac.userData = code.get();
     ac.callback = [](TextEditor::AutoCompleteState& st) { vxlang::complete(st, (TextEditor*)st.userData); };
     code->SetAutoCompleteConfig(&ac);
@@ -288,8 +288,8 @@ Editor::Editor(GLFWwindow* w, std::string p) : win(w), path(std::move(p)) {
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     setTitle();
     sound = std::make_unique<audio::Device>();
-    log("VX Engine gotowy. Scena: PPM + WSAD – latanie, Alt + LPM – obrót wokół, kółko – przybliżenie, F – pokaż zaznaczony, "
-        "Q/W/E/R – narzędzia, Ctrl+S – zapis, Ctrl+P – Play.");
+    log("VX Engine is ready. Scene: RMB + WSAD – fly, Alt + LMB – orbit, wheel – zoom, F – show the selected, "
+        "Q/W/E/R – tools, Ctrl+S – save, Ctrl+P – Play.");
 }
 
 Editor::~Editor() {
@@ -311,7 +311,7 @@ void Editor::status(const std::string& s) {
 }
 
 void Editor::setTitle() {
-    std::string t = "VX Engine – " + proj["name"].str("projekt") + " – " + sceneName + (path.empty() ? "" : " (" + fs::path(path).filename().string() + ")") + (dirty ? " *" : "");
+    std::string t = "VX Engine – " + proj["name"].str("project") + " – " + sceneName + (path.empty() ? "" : " (" + fs::path(path).filename().string() + ")") + (dirty ? " *" : "");
     glfwSetWindowTitle(win, t.c_str());
 }
 
@@ -336,7 +336,7 @@ void Editor::rebuild() {
     edit->setAssetReader(reader());
     edit->setEditorOverlay(true);
     std::string e = edit->loadProject(proj, true, sceneName);
-    if (!e.empty()) log("Scena: " + e);
+    if (!e.empty()) log("Scene: " + e);
     for (auto& l : edit->log()) log(l);
     edit->setSelected(selected);
 }
@@ -361,7 +361,7 @@ void Editor::doUndo() {
     if (!proj["scenes"].has(sceneName)) sceneName = proj["settings"]["start_scene"].str("main");
     rebuild();
     openScript(codeFile);
-    status("Cofnięto");
+    status("Undone");
 }
 
 void Editor::doRedo() {
@@ -372,7 +372,7 @@ void Editor::doRedo() {
     undoBase = proj.dump();
     rebuild();
     openScript(codeFile);
-    status("Ponowiono");
+    status("Redone");
 }
 
 void Editor::saveProject(const std::string& p) {
@@ -381,16 +381,16 @@ void Editor::saveProject(const std::string& p) {
         bool moved = p != path;
         path = p;
         dirty = false;
-        status("Zapisano " + fs::path(p).filename().string());
+        status("Saved " + fs::path(p).filename().string());
         setTitle();
         if (moved) { rebuild(); assetScanAt = -10; }
-    } else status("Błąd zapisu: " + err);
+    } else status("Error while saving: " + err);
 }
 
 void Editor::openProject(const std::string& p) {
     Json np;
     std::string err;
-    if (!project::load(p, np, err)) { status("Błąd: " + err); return; }
+    if (!project::load(p, np, err)) { status("Error: " + err); return; }
     stopPlay();
     proj = np;
     path = p;
@@ -405,12 +405,12 @@ void Editor::openProject(const std::string& p) {
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     rebuild();
     setTitle();
-    status("Otwarto " + fs::path(p).filename().string());
+    status("Opened " + fs::path(p).filename().string());
 }
 
 void Editor::newProject() {
     stopPlay();
-    proj = project::create("Nowy projekt");
+    proj = project::create("New project");
     path.clear();
     sceneName = "main";
     selected = 0;
@@ -426,16 +426,16 @@ void Editor::newProject() {
 void Editor::startPlay() {
     if (play) return;
     for (auto& [name, err] : project::check(proj).fields())
-        if (!err.str().empty()) { status("Błąd w " + name + ": " + err.str()); openScript(name); return; }
+        if (!err.str().empty()) { status("Error in " + name + ": " + err.str()); openScript(name); return; }
     play = std::make_unique<Engine>();
     play->setTouchUi(false);
     play->setAssetReader(reader());
     std::string e = play->loadProject(proj, false, sceneName);
-    if (!e.empty()) log("Błąd: " + e);
+    if (!e.empty()) log("Error: " + e);
     sound->open(&play->mixer());
     paused = false;
-    status("▶ Gra uruchomiona (Esc albo Ctrl+P – stop)");
-    ImGui::SetWindowFocus("Gra");
+    status("▶ The game is running (Esc or Ctrl+P – stop)");
+    ImGui::SetWindowFocus("Game");
 }
 
 void Editor::stopPlay() {
@@ -443,8 +443,8 @@ void Editor::stopPlay() {
     sound->close();
     play.reset();
     paused = false;
-    status("■ Zatrzymano – scena wróciła do stanu z edytora");
-    ImGui::SetWindowFocus("Scena");
+    status("■ Stopped – the scene is back as it was in the editor");
+    ImGui::SetWindowFocus("Scene");
 }
 
 void Editor::addEntity(Json e, bool atPivot) {
@@ -466,7 +466,7 @@ void Editor::addEntity(Json e, bool atPivot) {
 void Editor::deleteEntity(int id) {
     if (play || !id) return;
     auto& list = sceneJson().ref("entities").items();
-    // razem z dziećmi
+    // together with the children
     std::vector<int> ids{id};
     for (size_t k = 0; k < ids.size(); k++) for (auto& e : list) if ((int)e["parent"].num(0) == ids[k]) ids.push_back((int)e["id"].num());
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Json& e) { return std::find(ids.begin(), ids.end(), (int)e["id"].num()) != ids.end(); }), list.end());
@@ -489,7 +489,7 @@ void Editor::duplicateEntity(int id) {
         int nid = (int)added[0].num();
         if (Json* ne = project::entity(proj, nid, sceneName)) {
             ne->remove("prefab");
-            ne->set("name", (*src)["name"].str() + " (kopia)");
+            ne->set("name", (*src)["name"].str() + " (copy)");
             if (src->has("parent")) ne->set("parent", (*src)["parent"]);
         }
         rebuild();
@@ -506,7 +506,7 @@ void Editor::makePrefab(int id) {
     if (Json* e = project::entity(proj, id, sceneName)) e->set("prefab", n);
     snapshot();
     assetScanAt = -10;
-    status("Utworzono prefab „" + n + "” (Projekt → Prefaby, w skrypcie: spawn_prefab(\"" + n + "\", x, y, z))");
+    status("Made the prefab \"" + n + "\" (Project → Prefabs, in a script: spawn_prefab(\"" + n + "\", x, y, z))");
 }
 
 void Editor::focusSelected() {
@@ -534,7 +534,7 @@ void Editor::switchScene(const std::string& name) {
     select(0);
     rebuild();
     setTitle();
-    status("Scena: " + name);
+    status("Scene: " + name);
 }
 
 std::vector<std::string> Editor::behaviourClasses() {
@@ -565,14 +565,14 @@ void Editor::dropFiles(const std::vector<std::string>& files) {
             proj.ref("scripts").set(n, src);
             snapshot();
             openScript(n);
-            status("Dodano skrypt " + n);
+            status("Added the script " + n);
             continue;
         }
         importFile(f, path.empty());
     }
 }
 
-// ====================================================================== główna klatka
+// ====================================================================== main frame
 
 static void defaultDock(ImGuiID dock) {
     ImGui::DockBuilderRemoveNode(dock);
@@ -582,16 +582,16 @@ static void defaultDock(ImGuiID dock) {
     ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.17f, &left, &center);
     ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.25f, &right, &center);
     ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.30f, &bottom, &center);
-    ImGui::DockBuilderDockWindow("Hierarchia", left);
+    ImGui::DockBuilderDockWindow("Hierarchy", left);
     ImGui::DockBuilderDockWindow("Inspector", right);
-    ImGui::DockBuilderDockWindow("Świat", right);
-    ImGui::DockBuilderDockWindow("Projekt", bottom);
-    ImGui::DockBuilderDockWindow("Konsola", bottom);
-    ImGui::DockBuilderDockWindow("Animacja", bottom);
-    ImGui::DockBuilderDockWindow("Scena", center);
-    ImGui::DockBuilderDockWindow("Gra", center);
-    ImGui::DockBuilderDockWindow("Skrypty", center);
-    ImGui::DockBuilderDockWindow("Grafy", center);
+    ImGui::DockBuilderDockWindow("World", right);
+    ImGui::DockBuilderDockWindow("Project", bottom);
+    ImGui::DockBuilderDockWindow("Console", bottom);
+    ImGui::DockBuilderDockWindow("Animation", bottom);
+    ImGui::DockBuilderDockWindow("Scene", center);
+    ImGui::DockBuilderDockWindow("Game", center);
+    ImGui::DockBuilderDockWindow("Scripts", center);
+    ImGui::DockBuilderDockWindow("Graphs", center);
     ImGui::DockBuilderFinish(dock);
 }
 
@@ -609,13 +609,13 @@ void Editor::frame(float dt) {
         layout = nullptr;
         focusScene = 3;
     }
-    // skróty globalne
+    // global shortcuts
     if (!io.WantTextInput) {
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) { if (path.empty()) { std::string p = openFileDialog("Projekt VX|*.vxp", true, "projekt.vxp"); if (!p.empty()) saveProject(p); } else saveProject(path); }
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) { if (path.empty()) { std::string p = openFileDialog("VX project|*.vxp", true, "project.vxp"); if (!p.empty()) saveProject(p); } else saveProject(path); }
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) doUndo();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) doRedo();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D) && selected) duplicateEntity(selected);
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) { std::string p = openFileDialog("Projekt VX|*.vxp|Skrypt VX|*.vx", false); if (!p.empty()) openProject(p); }
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) { std::string p = openFileDialog("VX project|*.vxp|VX script|*.vx", false); if (!p.empty()) openProject(p); }
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P) || ImGui::IsKeyPressed(ImGuiKey_F5, false)) { if (play) stopPlay(); else startPlay(); }
     if (play && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) stopPlay();
@@ -631,21 +631,21 @@ void Editor::frame(float dt) {
     scriptPanel();
     graphPanel();
     dialogs();
-    if (focusScene > 0 && --focusScene == 0) { ImGui::SetWindowFocus("Scena"); ImGui::SetWindowFocus("Projekt"); ImGui::SetWindowFocus("Inspector"); ImGui::SetWindowFocus("Scena"); }
+    if (focusScene > 0 && --focusScene == 0) { ImGui::SetWindowFocus("Scene"); ImGui::SetWindowFocus("Project"); ImGui::SetWindowFocus("Inspector"); ImGui::SetWindowFocus("Scene"); }
 }
 
-// ====================================================================== menu i pasek narzędzi
+// ====================================================================== menu and toolbar
 
 void Editor::menuBar() {
     if (!ImGui::BeginMainMenuBar()) return;
-    if (ImGui::BeginMenu("Plik")) {
-        if (ImGui::MenuItem("Nowy projekt", "Ctrl+N")) newProject();
-        if (ImGui::MenuItem("Otwórz projekt…", "Ctrl+O")) {
-            std::string p = openFileDialog("Projekt VX|*.vxp|Skrypt VX|*.vx", false);
+    if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("New project", "Ctrl+N")) newProject();
+        if (ImGui::MenuItem("Open project…", "Ctrl+O")) {
+            std::string p = openFileDialog("VX project|*.vxp|VX script|*.vx", false);
             if (!p.empty()) openProject(p);
             else { importPath = path; showImport = false; ImGui::OpenPopup("open_text"); }
         }
-        if (ImGui::BeginMenu("Przykłady")) {
+        if (ImGui::BeginMenu("Examples")) {
             std::error_code ec;
             for (auto& f : fs::directory_iterator("examples", ec)) {
                 std::string ex = assets::ext(f.path().string());
@@ -654,55 +654,55 @@ void Editor::menuBar() {
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Zapisz", "Ctrl+S")) {
-            if (path.empty()) { std::string p = openFileDialog("Projekt VX|*.vxp", true, "projekt.vxp"); if (!p.empty()) saveProject(p); else saveProject((fs::current_path() / "projekt.vxp").string()); }
+        if (ImGui::MenuItem("Save", "Ctrl+S")) {
+            if (path.empty()) { std::string p = openFileDialog("VX project|*.vxp", true, "project.vxp"); if (!p.empty()) saveProject(p); else saveProject((fs::current_path() / "project.vxp").string()); }
             else saveProject(path);
         }
-        if (ImGui::MenuItem("Zapisz jako…")) {
-            std::string p = openFileDialog("Projekt VX|*.vxp", true, path.empty() ? "projekt.vxp" : path);
+        if (ImGui::MenuItem("Save as…")) {
+            std::string p = openFileDialog("VX project|*.vxp", true, path.empty() ? "project.vxp" : path);
             if (!p.empty()) { if (assets::ext(p) != "vxp") p += ".vxp"; saveProject(p); }
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Importuj zasób…")) {
+        if (ImGui::MenuItem("Import asset…")) {
             std::string p = openFileDialog("Zasoby|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|Wszystkie|*.*", false);
             if (!p.empty()) dropFiles({p}); else showImport = true;
         }
-        if (ImGui::MenuItem("Zrzut sceny (PNG)", "F12")) {
+        if (ImGui::MenuItem("Screenshot of the scene (PNG)", "F12")) {
             std::vector<uint8_t> px((size_t)sceneRT.w * sceneRT.h * 4);
             glBindFramebuffer(GL_FRAMEBUFFER, sceneRT.fbo);
             glReadPixels(0, 0, sceneRT.w, sceneRT.h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             std::string n = "zrzut_" + std::to_string(std::time(nullptr)) + ".png";
-            if (writePng(n, sceneRT.w, sceneRT.h, px.data(), true)) status("Zapisano " + n);
+            if (writePng(n, sceneRT.w, sceneRT.h, px.data(), true)) status("Saved " + n);
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Wyjście", "Alt+F4")) quit = true;
+        if (ImGui::MenuItem("Exit", "Alt+F4")) quit = true;
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Edycja")) {
-        if (ImGui::MenuItem("Cofnij", "Ctrl+Z", false, !undo.empty() && !play)) doUndo();
-        if (ImGui::MenuItem("Ponów", "Ctrl+Y", false, !redo.empty() && !play)) doRedo();
+    if (ImGui::BeginMenu("Edit")) {
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !undo.empty() && !play)) doUndo();
+        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !redo.empty() && !play)) doRedo();
         ImGui::Separator();
-        if (ImGui::MenuItem("Duplikuj", "Ctrl+D", false, selected && !play)) duplicateEntity(selected);
-        if (ImGui::MenuItem("Usuń", "Delete", false, selected && !play)) deleteEntity(selected);
-        if (ImGui::MenuItem("Utwórz prefab z zaznaczonego", nullptr, false, selected && !play)) makePrefab(selected);
+        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, selected && !play)) duplicateEntity(selected);
+        if (ImGui::MenuItem("Delete", "Delete", false, selected && !play)) deleteEntity(selected);
+        if (ImGui::MenuItem("Make a prefab of the selected", nullptr, false, selected && !play)) makePrefab(selected);
         ImGui::Separator();
-        ImGui::MenuItem("Przyciąganie do siatki", nullptr, &snap);
-        ImGui::DragFloat("Krok przesuwania", &snapMove, 0.05f, 0.05f, 10);
-        ImGui::DragFloat("Krok obrotu (°)", &snapRot, 1, 1, 90);
-        ImGui::DragFloat("Krok skali", &snapScale, 0.01f, 0.01f, 2);
+        ImGui::MenuItem("Snap to grid", nullptr, &snap);
+        ImGui::DragFloat("Move step", &snapMove, 0.05f, 0.05f, 10);
+        ImGui::DragFloat("Rotation step (°)", &snapRot, 1, 1, 90);
+        ImGui::DragFloat("Scale step", &snapScale, 0.01f, 0.01f, 2);
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Obiekt")) {
-        if (ImGui::MenuItem("Pusty obiekt")) { Json e = project::newEntity(proj, "cube"); e.set("name", "Pusty " + std::to_string((int)e["id"].num())); e.set("visible", false); addEntity(e); }
-        if (ImGui::BeginMenu("Obiekt 3D")) {
+    if (ImGui::BeginMenu("Object")) {
+        if (ImGui::MenuItem("Empty object")) { Json e = project::newEntity(proj, "cube"); e.set("name", "Empty " + std::to_string((int)e["id"].num())); e.set("visible", false); addEntity(e); }
+        if (ImGui::BeginMenu("3D object")) {
             for (int i = 0; i < 9; i++) if (ImGui::MenuItem(SHAPE_NAMES[i])) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu("Światło")) {
-            for (int k = 0; k < 2; k++) if (ImGui::MenuItem(k ? "Reflektor" : "Światło punktowe")) {
+        if (ImGui::BeginMenu("Light")) {
+            for (int k = 0; k < 2; k++) if (ImGui::MenuItem(k ? "Spot light" : "Point light")) {
                 Json e = project::newEntity(proj, "sphere");
-                e.set("name", std::string(k ? "Reflektor " : "Światło ") + std::to_string((int)e["id"].num()));
+                e.set("name", std::string(k ? "Spot light " : "Light ") + std::to_string((int)e["id"].num()));
                 e.set("light", k ? "spot" : "point"); e.set("visible", false); e.set("shadow", false);
                 e.set("light_color", "#fff1d6"); e.set("intensity", 2.0); e.set("range", 10.0);
                 Json pos = Json::array(); pos.push(0.0); pos.push(3.0); pos.push(0.0); e.set("pos", pos);
@@ -713,33 +713,33 @@ void Editor::menuBar() {
             }
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu("Model z projektu")) {
+        if (ImGui::BeginMenu("Model of the project")) {
             scanAssets();
             bool any = false;
             for (auto& a : assetList) if (a.kind == "model") { any = true; if (ImGui::MenuItem(a.name.c_str())) dropAssetOnScene(a.name, "model", pivot(), 0); }
-            if (!any) ImGui::TextDisabled("Brak modeli – zaimportuj .glb/.gltf/.obj (przeciągnij plik na okno)");
+            if (!any) ImGui::TextDisabled("No models – import .glb/.gltf/.obj (drag a file onto the window)");
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Prefab")) {
             bool any = false;
             for (auto& [n, p] : proj["prefabs"].fields()) { any = true; if (ImGui::MenuItem(n.c_str())) dropAssetOnScene(n, "prefab", pivot(), 0); }
-            if (!any) ImGui::TextDisabled("Brak prefabów (Edycja → Utwórz prefab)");
+            if (!any) ImGui::TextDisabled("No prefabs (Edit → Make a prefab)");
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Pokaż zaznaczony", "F", false, selected != 0)) focusSelected();
+        if (ImGui::MenuItem("Show the selected", "F", false, selected != 0)) focusSelected();
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Scena")) {
+    if (ImGui::BeginMenu("Scene")) {
         for (auto& [n, sc] : proj["scenes"].fields()) {
             bool cur = n == sceneName;
-            std::string label = n + (n == proj["settings"]["start_scene"].str("main") ? "  (startowa)" : "");
+            std::string label = n + (n == proj["settings"]["start_scene"].str("main") ? "  (start)" : "");
             if (ImGui::MenuItem(label.c_str(), nullptr, cur, !play)) switchScene(n);
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Nowa scena…", nullptr, false, !play)) showNewScene = true;
-        if (ImGui::MenuItem("Ustaw jako startową", nullptr, false, !play)) { proj.ref("settings").set("start_scene", sceneName); snapshot(); }
-        if (ImGui::MenuItem("Usuń bieżącą scenę", nullptr, false, !play && proj["scenes"].size() > 1)) {
+        if (ImGui::MenuItem("New scene…", nullptr, false, !play)) showNewScene = true;
+        if (ImGui::MenuItem("Make it the start scene", nullptr, false, !play)) { proj.ref("settings").set("start_scene", sceneName); snapshot(); }
+        if (ImGui::MenuItem("Delete the current scene", nullptr, false, !play && proj["scenes"].size() > 1)) {
             proj.ref("scenes").remove(sceneName);
             if (proj["settings"]["start_scene"].str() == sceneName) proj.ref("settings").set("start_scene", proj["scenes"].fields()[0].first);
             snapshot();
@@ -747,29 +747,29 @@ void Editor::menuBar() {
         }
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Gra")) {
-        if (!play && ImGui::MenuItem("Uruchom", "Ctrl+P / F5")) startPlay();
-        if (play && ImGui::MenuItem("Zatrzymaj", "Ctrl+P / Esc")) stopPlay();
-        if (play && ImGui::MenuItem(paused ? "Wznów" : "Pauza")) paused = !paused;
+    if (ImGui::BeginMenu("Game")) {
+        if (!play && ImGui::MenuItem("Run", "Ctrl+P / F5")) startPlay();
+        if (play && ImGui::MenuItem("Stop", "Ctrl+P / Esc")) stopPlay();
+        if (play && ImGui::MenuItem(paused ? "Resume" : "Pause")) paused = !paused;
         ImGui::Separator();
-        if (ImGui::MenuItem("Sprawdź skrypty")) {
+        if (ImGui::MenuItem("Check the scripts")) {
             int errs = 0;
             for (auto& [n, e] : project::check(proj).fields()) if (!e.str().empty()) { errs++; log(n + ": " + e.str()); }
-            status(errs ? std::to_string(errs) + " plik(i) z błędami – szczegóły w Konsoli" : "Wszystkie skrypty bez błędów składni");
+            status(errs ? std::to_string(errs) + " file(s) with errors – details in the Console" : "No syntax errors in the scripts");
         }
-        ImGui::MenuItem("Polecenia API (dla AI)", nullptr, &showApi);
+        ImGui::MenuItem("API commands (for AI)", nullptr, &showApi);
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Okno")) {
-        for (const char* w : {"Scena", "Gra", "Hierarchia", "Inspector", "Świat", "Projekt", "Konsola", "Skrypty", "Animacja", "Grafy"})
+    if (ImGui::BeginMenu("Window")) {
+        for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs"})
             if (ImGui::MenuItem(w)) ImGui::SetWindowFocus(w);
         ImGui::Separator();
-        if (ImGui::MenuItem("Przywróć układ okien")) resetLayout();
-        ImGui::MenuItem("Statystyki renderowania", nullptr, &showStats);
+        if (ImGui::MenuItem("Restore the window layout")) resetLayout();
+        ImGui::MenuItem("Rendering statistics", nullptr, &showStats);
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Pomoc")) {
-        if (ImGui::MenuItem("Skróty i sterowanie")) showAbout = true;
+    if (ImGui::BeginMenu("Help")) {
+        if (ImGui::MenuItem("Shortcuts and controls")) showAbout = true;
         ImGui::EndMenu();
     }
     ImGui::EndMainMenuBar();
@@ -783,27 +783,27 @@ void Editor::toolbar() {
     if (ImGui::BeginViewportSideBar("##narzedzia", vp, ImGuiDir_Up, 38, fl)) {
         ImGui::PopStyleColor();
         const char* kinds[] = {"hand", "move", "rotate", "scale"};
-        const char* tips[] = {"Rączka – przesuwanie widoku (Q)", "Przesuń (W)", "Obróć (E)", "Skaluj (R)"};
+        const char* tips[] = {"Hand – moving the view (Q)", "Move (W)", "Rotate (E)", "Scale (R)"};
         for (int i = 0; i < 4; i++) {
             if (i) ImGui::SameLine(0, 2);
             if (icons::button(kinds[i], kinds[i], gizmoMode == i, tips[i])) gizmoMode = i;
         }
         ImGui::SameLine(0, 12);
-        if (icons::button("space", localSpace ? "local" : "globe", false, localSpace ? "Osie obiektu (lokalne) – kliknij: świat" : "Osie świata – kliknij: lokalne")) localSpace = !localSpace;
+        if (icons::button("space", localSpace ? "local" : "globe", false, localSpace ? "Object axes (local) – click: world" : "World axes – click: local")) localSpace = !localSpace;
         ImGui::SameLine(0, 2);
-        if (icons::button("snap", "magnet", snap, "Przyciąganie (Ctrl w trakcie przeciągania też przyciąga)")) snap = !snap;
+        if (icons::button("snap", "magnet", snap, "Snapping (Ctrl while dragging snaps too)")) snap = !snap;
         ImGui::SameLine(0, 2);
-        if (icons::button("gridbtn", "grid", showGrid, "Siatka podłogi")) showGrid = !showGrid;
-        // Play / Pauza / Krok na środku
+        if (icons::button("gridbtn", "grid", showGrid, "Floor grid")) showGrid = !showGrid;
+        // Play / Pause / Step in the middle
         float cx = ImGui::GetWindowWidth() * 0.5f - 46;
         ImGui::SameLine(cx);
-        if (icons::button("play", play ? "stop" : "play", play != nullptr, play ? "Zatrzymaj (Ctrl+P)" : "Uruchom grę (Ctrl+P)", 28)) { if (play) stopPlay(); else startPlay(); }
+        if (icons::button("play", play ? "stop" : "play", play != nullptr, play ? "Stop (Ctrl+P)" : "Run the game (Ctrl+P)", 28)) { if (play) stopPlay(); else startPlay(); }
         ImGui::SameLine(0, 4);
-        if (icons::button("pause", "pause", paused, "Pauza", 28) && play) paused = !paused;
+        if (icons::button("pause", "pause", paused, "Pause", 28) && play) paused = !paused;
         ImGui::SameLine(0, 4);
-        if (icons::button("step", "step", false, "Jedna klatka", 28) && play) { paused = true; stepOnce = true; }
-        // po prawej: scena i projekt
-        std::string info = proj["name"].str("projekt") + "  ·  scena: " + sceneName;
+        if (icons::button("step", "step", false, "One frame", 28) && play) { paused = true; stepOnce = true; }
+        // on the right: scene and project
+        std::string info = proj["name"].str("project") + "  ·  scene: " + sceneName;
         float tw = ImGui::CalcTextSize(info.c_str()).x;
         ImGui::SameLine(ImGui::GetWindowWidth() - tw - 16);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 5);
@@ -820,10 +820,10 @@ void Editor::statusBar() {
     if (ImGui::BeginViewportSideBar("##stan", ImGui::GetMainViewport(), ImGuiDir_Down, 24, fl)) {
         ImGui::PopStyleColor();
         if (statusTime > 0) ImGui::TextUnformatted(statusMsg.c_str());
-        else ImGui::TextDisabled("%s", dirty ? "Niezapisane zmiany (Ctrl+S)" : "Gotowe");
+        else ImGui::TextDisabled("%s", dirty ? "Unsaved changes (Ctrl+S)" : "Done");
         Engine* e = play ? play.get() : edit.get();
         char buf[160];
-        snprintf(buf, sizeof buf, "%s  |  obiekty: %zu  |  rysowania: %d  |  trójkąty: %dk  |  %.0f FPS", play ? (paused ? "PAUZA" : "GRA") : "EDYCJA",
+        snprintf(buf, sizeof buf, "%s  |  objects: %zu  |  draws: %d  |  triangles: %dk  |  %.0f FPS", play ? (paused ? "PAUSED" : "GAME") : "EDIT",
                  e ? e->entityCount() : 0, renderer.drawCalls(), renderer.triangles() / 1000, fps);
         ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(buf).x - 14);
         ImGui::TextDisabled("%s", buf);
@@ -832,16 +832,16 @@ void Editor::statusBar() {
     ImGui::PopStyleVar();
 }
 
-// ====================================================================== hierarchia
+// ====================================================================== hierarchy
 
 void Editor::hierarchy() {
-    if (!ImGui::Begin("Hierarchia")) { ImGui::End(); return; }
+    if (!ImGui::Begin("Hierarchy")) { ImGui::End(); return; }
     if (play) {
-        // obiekty gry na żywo (także utworzone przez spawn())
-        ImGui::TextColored(ImVec4(0.45f, 0.75f, 1, 1), "Gra działa – obiekty na żywo");
+        // live objects of the game (those made by spawn() too)
+        ImGui::TextColored(ImVec4(0.45f, 0.75f, 1, 1), "The game is running – live objects");
         Json list = play->listEntities();
         ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##szukaj", "Szukaj…", &hierarchyFilter);
+        ImGui::InputTextWithHint("##szukaj", "Search…", &hierarchyFilter);
         ImGui::BeginChild("lista");
         for (auto& e : list.items()) {
             std::string n = e["name"].str();
@@ -857,25 +857,25 @@ void Editor::hierarchy() {
         ImGui::End();
         return;
     }
-    // nagłówek sceny + dodawanie
-    if (icons::button("dodaj", "plus", false, "Dodaj obiekt", 22)) ImGui::OpenPopup("dodaj");
+    // scene header + adding
+    if (icons::button("add", "plus", false, "Add object", 22)) ImGui::OpenPopup("add");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##szukaj", "Szukaj…", &hierarchyFilter);
-    if (ImGui::BeginPopup("dodaj")) {
-        if (ImGui::MenuItem("Pusty obiekt")) { Json e = project::newEntity(proj, "cube"); e.set("name", "Pusty " + std::to_string((int)e["id"].num())); e.set("visible", false); addEntity(e); }
+    ImGui::InputTextWithHint("##szukaj", "Search…", &hierarchyFilter);
+    if (ImGui::BeginPopup("add")) {
+        if (ImGui::MenuItem("Empty object")) { Json e = project::newEntity(proj, "cube"); e.set("name", "Empty " + std::to_string((int)e["id"].num())); e.set("visible", false); addEntity(e); }
         for (int i = 0; i < 9; i++) if (ImGui::MenuItem(SHAPE_NAMES[i])) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
         ImGui::Separator();
-        if (ImGui::MenuItem("Światło punktowe")) {
-            Json e = project::newEntity(proj, "sphere"); e.set("name", "Światło " + std::to_string((int)e["id"].num()));
+        if (ImGui::MenuItem("Point light")) {
+            Json e = project::newEntity(proj, "sphere"); e.set("name", "Light " + std::to_string((int)e["id"].num()));
             e.set("light", "point"); e.set("visible", false); e.set("shadow", false); e.set("light_color", "#fff1d6"); e.set("intensity", 2.0); e.set("range", 10.0);
             addEntity(e);
         }
         ImGui::EndPopup();
     }
-    // scena jako korzeń (upuść tu obiekt = bez rodzica)
+    // the scene as the root (drop an object here = no parent)
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.16f, 0.16f, 0.17f, 1));
-    bool sceneOpen = ImGui::CollapsingHeader(("Scena: " + sceneName + "###scena").c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+    bool sceneOpen = ImGui::CollapsingHeader(("Scene: " + sceneName + "###scene").c_str(), ImGuiTreeNodeFlags_DefaultOpen);
     ImGui::PopStyleColor();
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ENT")) {
@@ -893,7 +893,7 @@ void Editor::hierarchy() {
             Json& e = list[i];
             if ((int)e["parent"].num(0) != parent) continue;
             int id = (int)e["id"].num();
-            std::string name = e["name"].str("obiekt");
+            std::string name = e["name"].str("object");
             bool match = hierarchyFilter.empty();
             if (!match) { std::string a = name, b = hierarchyFilter; for (auto& c : a) c = (char)std::tolower((unsigned char)c); for (auto& c : b) c = (char)std::tolower((unsigned char)c); match = a.find(b) != std::string::npos; }
             bool hasChildren = false;
@@ -917,7 +917,7 @@ void Editor::hierarchy() {
             } else {
                 ImVec2 rowPos = ImGui::GetCursorScreenPos();
                 open = ImGui::TreeNodeEx("##n", fl, "      %s", name.c_str());
-                // ikona typu
+                // icon of the kind
                 bool vis = e["visible"].boolean(true);
                 const char* kind = !e["light"].str().empty() ? "light" : !e["model"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"
                                    : e["shape"].str() == "sphere" ? "sphere" : e["shape"].str() == "plane" ? "plane" : (vis ? "cube" : "empty");
@@ -945,23 +945,23 @@ void Editor::hierarchy() {
             }
             if (ImGui::BeginPopupContextItem("ctx")) {
                 select(id);
-                if (ImGui::MenuItem("Zmień nazwę", "F2")) { renameId = id; renameBuf = name; }
-                if (ImGui::MenuItem("Duplikuj", "Ctrl+D")) duplicateEntity(id);
-                if (ImGui::MenuItem("Usuń", "Delete")) { ImGui::EndPopup(); ImGui::PopID(); deleteEntity(id); return; }
+                if (ImGui::MenuItem("Rename", "F2")) { renameId = id; renameBuf = name; }
+                if (ImGui::MenuItem("Duplicate", "Ctrl+D")) duplicateEntity(id);
+                if (ImGui::MenuItem("Delete", "Delete")) { ImGui::EndPopup(); ImGui::PopID(); deleteEntity(id); return; }
                 ImGui::Separator();
-                if (ImGui::MenuItem("Utwórz prefab")) makePrefab(id);
-                if (ImGui::MenuItem("Odłącz od rodzica", nullptr, false, e["parent"].num(0) != 0)) { e.remove("parent"); rebuild(); snapshot(); }
-                if (ImGui::MenuItem("Pokaż w scenie", "F")) focusSelected();
+                if (ImGui::MenuItem("Make a prefab")) makePrefab(id);
+                if (ImGui::MenuItem("Detach from the parent", nullptr, false, e["parent"].num(0) != 0)) { e.remove("parent"); rebuild(); snapshot(); }
+                if (ImGui::MenuItem("Show in the scene", "F")) focusSelected();
                 ImGui::EndPopup();
             }
-            // przełącznik widoczności (oko) po prawej
+            // visibility switch (eye) on the right
             {
                 bool vis = e["visible"].boolean(true);
                 float x = ImGui::GetWindowContentRegionMax().x + ImGui::GetWindowPos().x - 22;
                 ImVec2 save = ImGui::GetCursorScreenPos();
                 ImGui::SameLine();
                 ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetItemRectMin().y));
-                if (icons::button("oko", vis ? "eye" : "eye_off", false, vis ? "Ukryj" : "Pokaż", 18)) { e.set("visible", !vis); select(id); applySelected(); snapshot(); }
+                if (icons::button("oko", vis ? "eye" : "eye_off", false, vis ? "Hide" : "Show", 18)) { e.set("visible", !vis); select(id); applySelected(); snapshot(); }
                 ImGui::SetCursorScreenPos(save);
             }
             if (open) { node(id, depth + 1); ImGui::TreePop(); }
@@ -969,7 +969,7 @@ void Editor::hierarchy() {
         }
     };
     node(0, 0);
-    // puste miejsce: odznacz
+    // empty spot: clear the selection
     ImGui::InvisibleButton("##puste", ImVec2(-1, std::max(40.0f, ImGui::GetContentRegionAvail().y)));
     if (ImGui::IsItemClicked()) select(0);
     if (ImGui::BeginDragDropTarget()) {
@@ -983,7 +983,7 @@ void Editor::hierarchy() {
     }
     ImGui::EndChild();
     if (dragged > 0 && dropOn >= 0 && dragged != dropOn) {
-        // przeciągnięcie na obiekt = zostaje dzieckiem (bez pętli)
+        // dropped on an object = becomes its child (no loops)
         bool loop = false;
         for (int p = dropOn; p && !loop;) {
             if (p == dragged) loop = true;
@@ -1004,36 +1004,36 @@ void Editor::hierarchy() {
     ImGui::End();
 }
 
-// ====================================================================== okna dialogowe
+// ====================================================================== dialogs
 
 void Editor::dialogs() {
     if (ImGui::BeginPopupModal("open_text", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Ścieżka projektu (.vxp) albo skryptu (.vx):");
+        ImGui::TextUnformatted("Path of a project (.vxp) or a script (.vx):");
         ImGui::SetNextItemWidth(520);
         ImGui::InputText("##p", &importPath);
-        if (ImGui::Button("Otwórz", ImVec2(120, 0))) { openProject(importPath); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("Open", ImVec2(120, 0))) { openProject(importPath); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
-        if (ImGui::Button("Anuluj", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    if (showImport) { ImGui::OpenPopup("Importuj zasób"); showImport = false; }
-    if (ImGui::BeginPopupModal("Importuj zasób", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Plik modelu (.glb .gltf .obj), obrazu (.png .jpg) albo dźwięku (.wav .mp3 .ogg):");
-        ImGui::TextDisabled("Najprościej: przeciągnij pliki z Eksploratora na okno edytora.");
+    if (showImport) { ImGui::OpenPopup("Import asset"); showImport = false; }
+    if (ImGui::BeginPopupModal("Import asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("File of a model (.glb .gltf .obj), an image (.png .jpg) or a sound (.wav .mp3 .ogg):");
+        ImGui::TextDisabled("The easy way: drag files from the Explorer onto the editor window.");
         ImGui::SetNextItemWidth(520);
         ImGui::InputText("##p", &importPath);
-        ImGui::Checkbox("Osadź w pliku projektu (jeden plik .vxp – wygodne na telefon i do wysyłki)", &importEmbed);
-        if (ImGui::Button("Importuj", ImVec2(120, 0))) { importFile(importPath, importEmbed); ImGui::CloseCurrentPopup(); }
+        ImGui::Checkbox("Embed in the project file (a single .vxp file – handy for the phone and for sending)", &importEmbed);
+        if (ImGui::Button("Import", ImVec2(120, 0))) { importFile(importPath, importEmbed); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
-        if (ImGui::Button("Anuluj", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    if (showNewScene) { ImGui::OpenPopup("Nowa scena"); showNewScene = false; }
-    if (ImGui::BeginPopupModal("Nowa scena", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::InputText("Nazwa", &newSceneName);
+    if (showNewScene) { ImGui::OpenPopup("New scene"); showNewScene = false; }
+    if (ImGui::BeginPopupModal("New scene", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::InputText("Name", &newSceneName);
         static bool copyEnv = true;
-        ImGui::Checkbox("Skopiuj ustawienia świata z bieżącej sceny", &copyEnv);
-        if (ImGui::Button("Utwórz", ImVec2(120, 0)) && !newSceneName.empty() && !proj["scenes"].has(newSceneName)) {
+        ImGui::Checkbox("Copy the world settings of the current scene", &copyEnv);
+        if (ImGui::Button("Create", ImVec2(120, 0)) && !newSceneName.empty() && !proj["scenes"].has(newSceneName)) {
             Json sc = Json::object();
             sc.set("environment", copyEnv ? sceneJson()["environment"] : project::create("x")["scenes"]["main"]["environment"]);
             sc.set("entities", Json::array());
@@ -1043,36 +1043,36 @@ void Editor::dialogs() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Anuluj", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     if (showApi) {
         ImGui::SetNextWindowSize(ImVec2(640, 460), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Polecenia API (dla AI)", &showApi)) {
-            ImGui::TextWrapped("Ten sam silnik uruchomiony jako  vxengine --api projekt.vxp  czyta polecenia JSON (jedno na linię) i odpowiada JSON-em. "
-                               "Tak model AI może tworzyć, zmieniać, testować i uruchamiać gry bez okna.");
+        if (ImGui::Begin("API commands (for AI)", &showApi)) {
+            ImGui::TextWrapped("The same engine started as  vxengine --api project.vxp  reads JSON commands (one per line) and answers in JSON. "
+                               "That way an AI model can make, change, test and run games without a window.");
             ImGui::Separator();
             const char* ex[] = {
                 R"({"cmd":"list"})", R"({"cmd":"add","entity":{"shape":"sphere","pos":[0,2,0],"color":"#ff8800","body":"dynamic"}})",
                 R"({"cmd":"add","entity":{"model":"modele/lis.glb","animation":"Run","scale":[0.02,0.02,0.02]}})",
-                R"({"cmd":"import_asset","file":"C:/modele/rycerz.glb"})", R"({"cmd":"set","id":3,"entity":{"texture":"tekstury/cegly.png"}})",
-                R"({"cmd":"set_script","file":"main.vx","code":"def update(dt):\n    pass\n"})", R"({"cmd":"make_prefab","id":3,"name":"Wróg"})",
-                R"({"cmd":"add_scene","name":"poziom2"})", R"({"cmd":"check"})", R"({"cmd":"run","frames":300,"keys":["right"],"screenshot":"test.png"})",
-                R"({"cmd":"save","path":"gra.vxp"})"};
+                R"({"cmd":"import_asset","file":"C:/modele/rycerz.glb"})", R"({"cmd":"set","id":3,"entity":{"texture":"textures/bricks.png"}})",
+                R"({"cmd":"set_script","file":"main.vx","code":"def update(dt):\n    pass\n"})", R"({"cmd":"make_prefab","id":3,"name":"Enemy"})",
+                R"({"cmd":"add_scene","name":"level2"})", R"({"cmd":"check"})", R"({"cmd":"run","frames":300,"keys":["right"],"screenshot":"test.png"})",
+                R"({"cmd":"save","path":"game.vxp"})"};
             for (const char* e : ex) ImGui::TextUnformatted(e);
         }
         ImGui::End();
     }
     if (showAbout) {
         ImGui::SetNextWindowSize(ImVec2(560, 420), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Skróty i sterowanie", &showAbout)) {
-            const char* rows[][2] = {{"PPM + ruch myszy", "rozglądanie się (kamera latająca)"}, {"PPM + W S A D / Q E", "latanie (Shift – szybciej)"},
-                                     {"Alt + LPM", "obrót wokół punktu"}, {"Środkowy przycisk", "przesuwanie widoku"}, {"Kółko", "przybliżanie"},
-                                     {"F / dwuklik w Hierarchii", "pokaż zaznaczony obiekt"}, {"Q W E R", "rączka / przesuń / obróć / skaluj"},
-                                     {"Ctrl (w trakcie przeciągania)", "przyciąganie do siatki"}, {"Ctrl+D / Delete / F2", "duplikuj / usuń / zmień nazwę"},
-                                     {"Ctrl+Z / Ctrl+Y", "cofnij / ponów"}, {"Ctrl+S / Ctrl+O", "zapisz / otwórz"}, {"Ctrl+P / F5", "Play / Stop"},
-                                     {"Przeciągnij plik na okno", "import modelu, tekstury, dźwięku, skryptu"},
-                                     {"Przeciągnij zasób na obiekt", "tekstura / model / zachowanie dla obiektu"}};
+        if (ImGui::Begin("Shortcuts and controls", &showAbout)) {
+            const char* rows[][2] = {{"RMB + mouse", "looking around (flying camera)"}, {"RMB + W S A D / Q E", "flying (Shift – faster)"},
+                                     {"Alt + LMB", "orbit around a point"}, {"Middle button", "moving the view"}, {"Wheel", "zoom"},
+                                     {"F / double click in the Hierarchy", "show the selected object"}, {"Q W E R", "hand / move / rotate / scale"},
+                                     {"Ctrl (while dragging)", "snap to the grid"}, {"Ctrl+D / Delete / F2", "duplicate / delete / rename"},
+                                     {"Ctrl+Z / Ctrl+Y", "undo / redo"}, {"Ctrl+S / Ctrl+O", "save / open"}, {"Ctrl+P / F5", "Play / Stop"},
+                                     {"Drag a file onto the window", "import of a model, texture, sound, script"},
+                                     {"Drag an asset onto an object", "texture / model / behaviour for the object"}};
             if (ImGui::BeginTable("skroty", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
                 for (auto& r : rows) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextUnformatted(r[0]); ImGui::TableNextColumn(); ImGui::TextDisabled("%s", r[1]); }
                 ImGui::EndTable();

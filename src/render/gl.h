@@ -1,4 +1,4 @@
-// Nagłówki OpenGL zależnie od platformy.
+// OpenGL headers for the platform.
 #pragma once
 
 #if defined(__ANDROID__) || defined(VXE_GLES)

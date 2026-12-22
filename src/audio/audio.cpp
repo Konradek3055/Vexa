@@ -1,5 +1,5 @@
-// Mikser dźwięku VX. Pliki dekoduje miniaudio (WAV, MP3, FLAC) i stb_vorbis (OGG) – strumieniowo, bez
-// rozpakowywania całych utworów do pamięci. Syntezator 8-bit to wierny port games/Synth.kt + Music (Rhythm.kt).
+// Sound mixer of VX. Files are decoded by miniaudio (WAV, MP3, FLAC) and stb_vorbis (OGG) – streamed, without
+// unpacking whole pieces into memory. The 8-bit synthesiser is a faithful port of games/Synth.kt + Music (Rhythm.kt).
 #ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -37,7 +37,7 @@ struct Voice {
     ma_decoder dec{};
     bool ok = false;
     float vol = 1, pan = 0, pitch = 1;
-    float curL = -1, curR = -1;     // wygładzanie głośności (bez trzasków przy ruchu)
+    float curL = -1, curR = -1;     // smoothing of the volume (no clicks while moving)
     bool loop = false, music = false, done = false;
     double frac = 0;
     float prev[2] = {0, 0}, next[2] = {0, 0};
@@ -190,7 +190,7 @@ void Mixer::stopAll() {
 void Mixer::mix(float* out, int frames) {
     std::memset(out, 0, sizeof(float) * frames * 2);
     std::lock_guard<std::mutex> g(mu);
-    // ---- pliki
+    // ---- files
     for (auto& vp : voices) {
         Voice& v = *vp;
         if (v.done) continue;
@@ -214,7 +214,7 @@ void Mixer::mix(float* out, int frames) {
         }
     }
     voices.erase(std::remove_if(voices.begin(), voices.end(), [](auto& v) { return v->done; }), voices.end());
-    // ---- syntezator: muzyka + efekty (mono na oba kanały)
+    // ---- synthesiser: music + effects (mono on both channels)
     const double PI = 3.14159265358979;
     auto freq = [](int midi) { return 440.0 * std::pow(2.0, (midi - 69) / 12.0); };
     for (int i = 0; i < frames; i++) {
@@ -261,11 +261,11 @@ void Mixer::mix(float* out, int frames) {
     float m = muted ? 0 : master;
     for (int i = 0; i < frames * 2; i++) {
         float x = out[i] * m;
-        out[i] = x > 1 ? 1 : x < -1 ? -1 : x;   // twarde ograniczenie (bez przesterów poza zakres)
+        out[i] = x > 1 ? 1 : x < -1 ? -1 : x;   // hard limit (nothing outside the range)
     }
 }
 
-// ---------------------------------------------------------------- urządzenie
+// ---------------------------------------------------------------- device
 
 #ifndef VXE_NO_AUDIO_DEVICE
 static void callback(ma_device* d, void* out, const void*, ma_uint32 frames) { ((Mixer*)d->pUserData)->mix((float*)out, (int)frames); }

@@ -1,4 +1,4 @@
-# Wspólna część gier i filmów ze studia (szablony AI). Przed tym plikiem jest CONFIG (słownik z projektu).
+# Common part of the games and films of the studio (AI templates). Before this file comes CONFIG (a dict from the project).
 import math
 from random import seed as _seed_rng, random as rnd, uniform, randint, choice
 
@@ -23,7 +23,7 @@ PROGRESS = max(0.6, min(1, C.get("progress", 1)))
 LINES = C.get("lines", [])
 
 
-# Teksty gier w kilku językach (polski = klucz). Język: CONFIG["ui"] (aplikacja gracza) albo CONFIG["lang"].
+# Texts of the games in several languages (the Polish text is the key). Language: CONFIG["ui"] (application of the player) or CONFIG["lang"].
 LANG = C.get("ui", C.get("lang", "en"))
 _TR = {
     "en": {

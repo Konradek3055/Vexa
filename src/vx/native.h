@@ -30,7 +30,7 @@ inline const std::string& bytesArg(VM& vm, Value v, const char* fn) {
 inline Value tuple(VM& vm, std::initializer_list<Value> v) { ObjList* l = vm.list(); l->tuple = true; l->v = v; return Value::obj(l); }
 /** Whole numbers beyond 2^53 stay exact. */
 inline Value bigNum(VM& vm, int64_t n) {
-    if (n > -(int64_t)INT_LIMIT && n < (int64_t)INT_LIMIT) return Value::small(n);
+    if (n > -(int64_t)INT_LIMIT && n < (int64_t)INT_LIMIT) return Value::whole(n);
     Value r;
     parseBigInt(vm, std::to_string(n), r);
     return r;

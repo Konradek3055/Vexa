@@ -1,4 +1,4 @@
-// Matematyka 3D silnika: wektory, macierze 4×4 (kolumnowe, jak w OpenGL).
+// 3D maths of the engine: vectors, 4×4 matrices (column-major, as in OpenGL).
 #pragma once
 #include <cmath>
 
@@ -37,7 +37,7 @@ struct M4 {
     V3 dir(V3 v) const { return {m[0] * v.x + m[4] * v.y + m[8] * v.z, m[1] * v.x + m[5] * v.y + m[9] * v.z, m[2] * v.x + m[6] * v.y + m[10] * v.z}; }
     static M4 translate(V3 t) { M4 r = identity(); r.m[12] = t.x; r.m[13] = t.y; r.m[14] = t.z; return r; }
     static M4 scale(V3 s) { M4 r = identity(); r.m[0] = s.x; r.m[5] = s.y; r.m[10] = s.z; return r; }
-    /** Obrót w stopniach: najpierw Z, potem X, potem Y (jak w Unity: yaw-pitch-roll). */
+    /** Rotation in degrees: first Z, then X, then Y (as in Unity: yaw-pitch-roll). */
     static M4 rotate(V3 deg) {
         float rx = deg.x * 0.0174532925f, ry = deg.y * 0.0174532925f, rz = deg.z * 0.0174532925f;
         M4 X = identity(), Y = identity(), Z = identity();
@@ -73,7 +73,7 @@ struct M4 {
 
 struct Color { float r = 1, g = 1, b = 1, a = 1; };
 
-/** Kwaternion (x, y, z, w) – obroty kości i węzłów modeli. */
+/** Quaternion (x, y, z, w) – rotations of bones and model nodes. */
 struct Quat {
     float x = 0, y = 0, z = 0, w = 1;
     Quat() = default;
@@ -84,7 +84,7 @@ struct Quat {
     }
     float dot(const Quat& q) const { return x * q.x + y * q.y + z * q.z + w * q.w; }
     Quat norm() const { float l = std::sqrt(dot(*this)); return l > 1e-12f ? Quat(x / l, y / l, z / l, w / l) : Quat(); }
-    /** Interpolacja sferyczna (najkrótszą drogą). */
+    /** Spherical interpolation (along the shortest way). */
     static Quat slerp(Quat a, Quat b, float t) {
         float d = a.dot(b);
         if (d < 0) { b = Quat(-b.x, -b.y, -b.z, -b.w); d = -d; }
@@ -95,7 +95,7 @@ struct Quat {
     }
 };
 
-/** Macierz z przesunięcia, obrotu (kwaternion) i skali – kolejność T·R·S jak w glTF. */
+/** Matrix from translation, rotation (quaternion) and scale – order T·R·S as in glTF. */
 inline M4 trs(V3 t, Quat q, V3 s) {
     M4 r = M4::identity();
     float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z, xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z, wx = q.w * q.x, wy = q.w * q.y, wz = q.w * q.z;

@@ -1355,15 +1355,15 @@ void VM::builtins() {
         const bool whole = a[0].isInt() || a[0].isBool() || (a[0].isObj() && a[0].o()->type == OT::BigInt);
         if (whole && argc > 1 && !a[1].isNil()) {               // exact: to the nearest multiple of 10^k, halves to the even one
             const int64_t nd = vm.intArg(a[1], "round");
-            const Value n = vm.binary(B_ADD, a[0], Value::small(0));
+            const Value n = vm.binary(B_ADD, a[0], Value::whole(0));
             if (nd >= 0) return n;
-            if (n.isInt() ? nd < -16 : -nd > (int64_t)((ObjBigInt*)n.o())->mag.size() * 10) return Value::small(0);
+            if (n.isInt() ? nd < -16 : -nd > (int64_t)((ObjBigInt*)n.o())->mag.size() * 10) return Value::whole(0);
             Rooted<ValVec> t(vm);
-            t.push_back(vm.binary(B_POW, Value::small(10), Value::small(-nd)));
+            t.push_back(vm.binary(B_POW, Value::whole(10), Value::whole(-nd)));
             t.push_back(vm.binary(B_MOD, n, t[0]));
             t.push_back(vm.binary(B_SUB, n, t[1]));
-            const int c = vm.compare(vm.binary(B_MUL, t[1], Value::small(2)), t[0]);
-            const bool odd = vm.truthy(vm.binary(B_MOD, vm.binary(B_IDIV, t[2], t[0]), Value::small(2)));
+            const int c = vm.compare(vm.binary(B_MUL, t[1], Value::whole(2)), t[0]);
+            const bool odd = vm.truthy(vm.binary(B_MOD, vm.binary(B_IDIV, t[2], t[0]), Value::whole(2)));
             return c > 0 || (c == 0 && odd) ? vm.binary(B_ADD, t[2], t[0]) : t[2];
         }
         double x = vm.numArg(a[0], "round");

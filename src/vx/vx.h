@@ -74,11 +74,11 @@ struct Value {
     static Value unset() { return raw(UNSET_W); }                 // local variable without a value (reads as an error, never leaves its slot)
     static Value boolean(bool v) { return raw(FALSE_W + v); }
     /** For |v| < 2^51. */
-    static Value small(int64_t v) { return raw(INT0 + (uint64_t)v); }
+    static Value whole(int64_t v) { return raw(INT0 + (uint64_t)v); }
     static Value fnum(double v) { return raw(v == v ? std::bit_cast<uint64_t>(v) : NAN_W); }
     /** An int; a number with a fraction, infinity and NaN become a float. */
     static Value num(double v) {
-        if (v > -INT_LIMIT && v < INT_LIMIT) [[likely]] { const int64_t n = (int64_t)v; return (double)n == v ? small(n) : fnum(v); }
+        if (v > -INT_LIMIT && v < INT_LIMIT) [[likely]] { const int64_t n = (int64_t)v; return (double)n == v ? whole(n) : fnum(v); }
         return bigValue(v);
     }
     static Value numf(double v, bool isFloat) { return isFloat ? fnum(v) : num(v); }

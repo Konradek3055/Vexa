@@ -144,6 +144,16 @@ Next: the checklist in `docs/ROADMAP.md`, section 1b (features first, then speed
 - Where time goes in large programs: count it per VX function before guessing. `hasattr` on a missing attribute had cost 200 times what it costs
   in CPython, because of a C++ exception; `findAttr` and `handle` in `VM::execute` are the ways around it.
 
+### December 22, 2026, evening
+
+- `Value` has 8 bytes (NaN-boxing). Read the comment on it in `vx.h`. Whole numbers from 2^51 up are BigInt objects; `Value::num()` decides that by
+  itself, `Value::whole()` does not check. Objects are at addresses of 48 bits; on Android they come from `mmap`, because `malloc` marks the top byte.
+- Compiled modules on disk (`bytecode.cpp`), one-file programs (`bundle.cpp`, `lib/vxbuild.vx`), modules in C and C++ (`native_api.cpp`,
+  `include/`). Test: `tests/build.py`. User manual: `PROJECTS.md`.
+- The whole engine and editor are in English. Not renamed: files that VirtualExchange loads by name, and `Graf_<name>`.
+- `tests/cpython/run.py` runs the test suite of CPython in VX. Decision of the owner: allowed in a cloud machine, `trusted`. Work on the failures by
+  common causes, then `--save`.
+
 ## 4. Engine state and next steps
 
 - **Works:**

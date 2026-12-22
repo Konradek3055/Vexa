@@ -1,4 +1,4 @@
-# Film animowany 3D: ujęcia z CONFIG["shots"] (miejsce, kto mówi, kwestia, ruch, kamera). Dotknij – następne ujęcie.
+# 3D animated film: shots from CONFIG["shots"] (place, who speaks, line, movement, camera). Touch – next shot.
 SHOTS = C.get("shots", [])
 CAST = C.get("cast", [])
 STUDIO = C.get("studio", "")

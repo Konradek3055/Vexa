@@ -1,5 +1,5 @@
-// Edytor VX Engine – Inspector (komponenty jak w Unity), Świat (otoczenie, efekty obrazu, kamera startowa),
-// Projekt (zasoby z miniaturami, foldery, import), Skrypty (kolorowanie, podpowiedzi, błędy), Konsola, Animacja.
+// Editor of VX Engine – Inspector (components as in Unity), World (environment, image effects, start camera),
+// Project (assets with thumbnails, folders, import), Scripts (colours, suggestions, errors), Console, Animation.
 #include "editor.h"
 
 #define GLFW_INCLUDE_NONE
@@ -42,7 +42,7 @@ std::string toHex(const float c[4], bool alpha) {
     return b;
 }
 
-// Wiersz właściwości: etykieta po lewej, kontrolka na resztę szerokości (jak w Unity)
+// A property row: label on the left, the control over the rest of the width (as in Unity)
 void label(const char* t) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(t);
@@ -79,7 +79,7 @@ bool vec3Row(const char* name, Json& obj, const char* key, float speed, float de
     }
     if (lock) {
         ImGui::SameLine(0, 4);
-        if (icons::button("lock", *lock ? "magnet" : "empty", *lock, *lock ? "Skala proporcjonalna (wł.)" : "Skala proporcjonalna (wył.)", ImGui::GetFrameHeight())) *lock = !*lock;
+        if (icons::button("lock", *lock ? "magnet" : "empty", *lock, *lock ? "Uniform scale (on)" : "Uniform scale (off)", ImGui::GetFrameHeight())) *lock = !*lock;
         if (ch && *lock) {
             for (int i = 0; i < 3; i++) if (v[i] != before[i] && before[i] != 0) {
                 float k = v[i] / before[i];
@@ -140,7 +140,7 @@ bool comboRow(const char* name, Json& obj, const char* key, const char* const* v
     return ch;
 }
 
-// Nagłówek komponentu z ikoną i przyciskiem usunięcia
+// Header of a component with an icon and a remove button
 bool component(const char* title, const char* icon, bool* remove = nullptr) {
     ImGui::Spacing();
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.17f, 0.17f, 0.18f, 1));
@@ -154,26 +154,26 @@ bool component(const char* title, const char* icon, bool* remove = nullptr) {
         ImGui::SameLine(ImGui::GetContentRegionMax().x - 22);
         ImGui::PushID(title);
         if (ImGui::SmallButton("×")) *remove = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Usuń komponent");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove component");
         ImGui::PopID();
     }
     return open;
 }
 
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule"};
-const char* SHAPE_NAMES[] = {"Sześcian", "Kula", "Płaszczyzna", "Walec", "Stożek", "Ostrosłup", "Dysk", "Torus", "Kapsuła"};
+const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic"};
-const char* BODY_NAMES[] = {"brak", "statyczne", "dynamiczne", "kinematyczne"};
+const char* BODY_NAMES[] = {"none", "statyczne", "dynamiczne", "kinematyczne"};
 const char* COLLIDERS[] = {"", "box", "sphere", "capsule", "none"};
-const char* COLLIDER_NAMES[] = {"automatyczny", "pudełko", "kula", "kapsuła", "bez kolizji"};
+const char* COLLIDER_NAMES[] = {"automatyczny", "box", "sphere", "capsule", "no collision"};
 const char* PATTERNS[] = {"", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles"};
-const char* PATTERN_NAMES[] = {"(brak)", "szachownica", "siatka", "szum", "paski", "cegły", "drewno", "kafelki"};
+const char* PATTERN_NAMES[] = {"(none)", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles"};
 const char* LIGHTS[] = {"point", "spot"};
 const char* LIGHT_NAMES[] = {"punktowe", "reflektor"};
 
 }  // namespace
 
-// ====================================================================== pole zasobu (miniatura + wybór + upuszczanie)
+// ====================================================================== asset field (thumbnail + choice + dropping)
 
 bool Editor::assetField(const char* name, Json& obj, const char* key, const char* kind) {
     std::string cur = obj[key].str();
@@ -186,7 +186,7 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
         Thumb& t = thumb(a);
         if (t.tex) { ImGui::Image((ImTextureID)(intptr_t)t.tex, ImVec2(h, h)); ImGui::SameLine(0, 4); }
     }
-    std::string shown = cur.empty() ? "(brak)" : cur;
+    std::string shown = cur.empty() ? "(none)" : cur;
     if (ImGui::Button((shown + "##b").c_str(), ImVec2(ImGui::GetContentRegionAvail().x - (cur.empty() ? 0 : h + 4), 0))) ImGui::OpenPopup("wybor");
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ASSET")) {
@@ -202,13 +202,13 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
     }
     if (ImGui::BeginPopup("wybor")) {
         scanAssets();
-        if (ImGui::Selectable("(brak)")) { obj.remove(key); ch = true; }
+        if (ImGui::Selectable("(none)")) { obj.remove(key); ch = true; }
         for (auto& a : assetList) {
             if (a.kind != kind) continue;
             if (ImGui::Selectable(a.name.c_str(), a.name == cur)) { obj.set(key, a.name); ch = true; }
         }
         ImGui::Separator();
-        if (ImGui::Selectable("Importuj z dysku…")) {
+        if (ImGui::Selectable("Import from disk…")) {
             std::string p = openFileDialog("Zasoby|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac", false);
             if (!p.empty()) { importFile(p, path.empty()); scanAssets(); for (auto& a : assetList) if (a.name.find(fs::path(p).filename().string()) != std::string::npos) { obj.set(key, a.name); ch = true; } }
         }
@@ -226,17 +226,17 @@ void Editor::inspector() {
     Json* ep = selEntity();
     if (!ep) {
         ImGui::Spacing();
-        ImGui::TextDisabled("Zaznacz obiekt w Hierarchii albo kliknij go w Scenie.");
-        ImGui::TextDisabled("Ustawienia nieba, słońca i efektów są w zakładce Świat.");
+        ImGui::TextDisabled("Select an object in the Hierarchy or click it in the Scene.");
+        ImGui::TextDisabled("The settings of the sky, the sun and the effects are in the tab World.");
         ImGui::End();
         return;
     }
     Json& e = *ep;
     bool ch = false, rebuildNeeded = false;
-    // ---- nagłówek: widoczność, nazwa, tag, prefab
+    // ---- header: visibility, name, tag, prefab
     bool vis = e["visible"].boolean(true);
     if (ImGui::Checkbox("##vis", &vis)) { e.set("visible", vis); ch = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Widoczny");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Visible");
     ImGui::SameLine();
     std::string name = e["name"].str();
     ImGui::SetNextItemWidth(-1);
@@ -256,28 +256,28 @@ void Editor::inspector() {
         ImGui::Text("Prefab: %s", pf.c_str());
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        if (ImGui::SmallButton("Zastosuj zmiany do prefabu")) {
+        if (ImGui::SmallButton("Apply the changes to the prefab")) {
             Json np = project::makePrefab(proj, selected, sceneName);
             proj.ref("prefabs").set(pf, np);
             snapshot();
-            status("Prefab „" + pf + "” zaktualizowany");
+            status("Prefab \"" + pf + "\" updated");
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Odłącz")) { e.remove("prefab"); ch = true; }
+        if (ImGui::SmallButton("Detach")) { e.remove("prefab"); ch = true; }
     }
-    // ---- Transformacja
+    // ---- Transform
     static bool scaleLock = false;
-    if (component("Transformacja", "move")) {
-        ch |= vec3Row("Pozycja", e, "pos", 0.05f, 0);
-        ch |= vec3Row("Obrót", e, "rot", 0.5f, 0);
-        ch |= vec3Row("Skala", e, "scale", 0.01f, 1, &scaleLock);
+    if (component("Transform", "move")) {
+        ch |= vec3Row("Position", e, "pos", 0.05f, 0);
+        ch |= vec3Row("Rotation", e, "rot", 0.5f, 0);
+        ch |= vec3Row("Scale", e, "scale", 0.01f, 1, &scaleLock);
         int parent = (int)e["parent"].num(0);
-        std::string pname = "(brak)";
+        std::string pname = "(none)";
         auto& list = sceneJson().ref("entities").items();
         for (auto& o : list) if ((int)o["id"].num() == parent) pname = o["name"].str();
-        label("Rodzic");
+        label("Parent");
         if (ImGui::BeginCombo("##rodzic", pname.c_str())) {
-            if (ImGui::Selectable("(brak)", parent == 0)) { e.remove("parent"); ch = rebuildNeeded = true; }
+            if (ImGui::Selectable("(none)", parent == 0)) { e.remove("parent"); ch = rebuildNeeded = true; }
             for (auto& o : list) {
                 int oid = (int)o["id"].num();
                 if (oid == selected) continue;
@@ -288,11 +288,11 @@ void Editor::inspector() {
         if (parent) {
             Json* pe = project::entity(proj, parent, sceneName);
             if (pe && !(*pe)["model"].str().empty()) {
-                // przyczepienie do kości modelu rodzica (np. miecz w dłoni)
+                // attachment to a bone of the parent's model (e.g. a sword in the hand)
                 std::string bone = e["parent_bone"].str();
-                label("Kość rodzica");
-                if (ImGui::BeginCombo("##kosc", bone.empty() ? "(cały obiekt)" : bone.c_str())) {
-                    if (ImGui::Selectable("(cały obiekt)", bone.empty())) { e.remove("parent_bone"); ch = rebuildNeeded = true; }
+                label("Parent bone");
+                if (ImGui::BeginCombo("##kosc", bone.empty() ? "(the whole object)" : bone.c_str())) {
+                    if (ImGui::Selectable("(the whole object)", bone.empty())) { e.remove("parent_bone"); ch = rebuildNeeded = true; }
                     if (const ModelAsset* m = edit->model(edit->modelIndex((*pe)["model"].str())))
                         for (auto& n : m->nodes) if (ImGui::Selectable(n.name.c_str(), n.name == bone)) { e.set("parent_bone", n.name); ch = rebuildNeeded = true; }
                     ImGui::EndCombo();
@@ -300,110 +300,110 @@ void Editor::inspector() {
             }
         }
     }
-    // ---- Wygląd: kształt albo model
+    // ---- Look: shape or model
     bool isLight = !e["light"].str().empty();
-    if (component("Wygląd", e["model"].str().empty() ? "cube" : "model")) {
+    if (component("Look", e["model"].str().empty() ? "cube" : "model")) {
         if (e["model"].str().empty()) {
             std::string sh = e["shape"].str("cube");
             int idx = 0;
             for (int i = 0; i < 9; i++) if (sh == SHAPES[i]) idx = i;
-            label("Kształt");
+            label("Shape");
             if (ImGui::Combo("##ksztalt", &idx, SHAPE_NAMES, 9)) { e.set("shape", SHAPES[idx]); ch = rebuildNeeded = true; }
         }
-        if (assetField("Model 3D", e, "model", "model")) { ch = rebuildNeeded = true; if (e["color"].str() == "#e0e0e0") e.set("color", "#ffffff"); }
+        if (assetField("3D model", e, "model", "model")) { ch = rebuildNeeded = true; if (e["color"].str() == "#e0e0e0") e.set("color", "#ffffff"); }
         if (!e["model"].str().empty()) {
             const ModelAsset* m = edit->model(edit->modelIndex(e["model"].str()));
             if (m && !m->clips.empty()) {
                 std::string an = e["animation"].str();
-                label("Animacja startowa");
-                if (ImGui::BeginCombo("##anim", an.empty() ? "(brak)" : an.c_str())) {
-                    if (ImGui::Selectable("(brak)", an.empty())) { e.remove("animation"); ch = true; }
+                label("Start animation");
+                if (ImGui::BeginCombo("##anim", an.empty() ? "(none)" : an.c_str())) {
+                    if (ImGui::Selectable("(none)", an.empty())) { e.remove("animation"); ch = true; }
                     for (auto& c : m->clips) if (ImGui::Selectable(c.name.c_str(), c.name == an)) { e.set("animation", c.name); ch = true; }
                     ImGui::EndCombo();
                 }
             }
-            if (m) ImGui::TextDisabled("%zu węzłów · %zu animacji · %zu szkieletów", m->nodes.size(), m->clips.size(), m->skins.size());
+            if (m) ImGui::TextDisabled("%zu nodes · %zu animations · %zu skeletons", m->nodes.size(), m->clips.size(), m->skins.size());
         }
         bool sh = e["shadow"].boolean(true);
-        label("Rzuca cień");
+        label("Casts a shadow");
         if (ImGui::Checkbox("##cien", &sh)) { e.set("shadow", sh); ch = true; }
     }
-    // ---- Materiał
-    if (!isLight || vis) if (component("Materiał", "sphere")) {
-        ch |= colorRow("Kolor", e, "color", "#e0e0e0", true);
-        ch |= assetField("Tekstura", e, "texture", "image");
-        ch |= assetField("Mapa normalnych", e, "normal_map", "image");
-        if (!e["texture"].str().empty() || !e["normal_map"].str().empty()) ch |= floatRow("Powtórzenia UV", e, "uv_scale", 1, 0.05f, 0.01f, 200);
-        ch |= floatRow("Szorstkość", e, "roughness", 0.6f, 0.01f, 0.02f, 1);
-        ch |= floatRow("Metaliczność", e, "metal", 0, 0.01f, 0, 1);
-        ch |= floatRow("Świecenie", e, "emissive", 0, 0.01f, 0, 5);
-        ch |= comboRow("Wzór", e, "pattern", PATTERNS, PATTERN_NAMES, 8, "");
+    // ---- Material
+    if (!isLight || vis) if (component("Material", "sphere")) {
+        ch |= colorRow("Color", e, "color", "#e0e0e0", true);
+        ch |= assetField("Texture", e, "texture", "image");
+        ch |= assetField("Normal map", e, "normal_map", "image");
+        if (!e["texture"].str().empty() || !e["normal_map"].str().empty()) ch |= floatRow("UV repeats", e, "uv_scale", 1, 0.05f, 0.01f, 200);
+        ch |= floatRow("Roughness", e, "roughness", 0.6f, 0.01f, 0.02f, 1);
+        ch |= floatRow("Metalness", e, "metal", 0, 0.01f, 0, 1);
+        ch |= floatRow("Glow", e, "emissive", 0, 0.01f, 0, 5);
+        ch |= comboRow("Pattern", e, "pattern", PATTERNS, PATTERN_NAMES, 8, "");
         if (!e["pattern"].str().empty()) {
-            ch |= colorRow("Kolor wzoru", e, "pattern_color", "#00000040", true);
-            ch |= floatRow("Skala wzoru", e, "pattern_scale", 1, 0.01f, 0.05f, 20);
+            ch |= colorRow("Pattern color", e, "pattern_color", "#00000040", true);
+            ch |= floatRow("Pattern scale", e, "pattern_scale", 1, 0.01f, 0.05f, 20);
         }
-        ch |= boolRow("Oświetlony", e, "lit", true);
+        ch |= boolRow("Lit", e, "lit", true);
     }
-    // ---- Światło
+    // ---- Light
     if (isLight) {
         bool rem = false;
-        if (component("Światło", "light", &rem)) {
-            ch |= comboRow("Rodzaj", e, "light", LIGHTS, LIGHT_NAMES, 2, "point");
-            ch |= colorRow("Kolor światła", e, "light_color", "#fff1d6");
-            ch |= floatRow("Natężenie", e, "intensity", 1, 0.02f, 0, 20);
-            ch |= floatRow("Zasięg", e, "range", 10, 0.1f, 0.1f, 200);
-            if (e["light"].str() == "spot") ch |= floatRow("Kąt stożka", e, "spot_angle", 35, 0.5f, 1, 170, "%.0f°");
+        if (component("Light", "light", &rem)) {
+            ch |= comboRow("Kind", e, "light", LIGHTS, LIGHT_NAMES, 2, "point");
+            ch |= colorRow("Light color", e, "light_color", "#fff1d6");
+            ch |= floatRow("Intensity", e, "intensity", 1, 0.02f, 0, 20);
+            ch |= floatRow("Range", e, "range", 10, 0.1f, 0.1f, 200);
+            if (e["light"].str() == "spot") ch |= floatRow("Cone angle", e, "spot_angle", 35, 0.5f, 1, 170, "%.0f°");
         }
         if (rem) { e.remove("light"); e.remove("light_color"); e.remove("intensity"); e.remove("range"); e.remove("spot_angle"); ch = rebuildNeeded = true; }
     }
-    // ---- Fizyka
+    // ---- Physics
     bool hasPhys = e["body"].str("none") != "none" || e["trigger"].boolean(false);
     if (hasPhys) {
         bool rem = false;
-        if (component("Fizyka", "magnet", &rem)) {
-            ch |= comboRow("Ciało", e, "body", BODIES, BODY_NAMES, 4, "none");
-            ch |= comboRow("Kolider", e, "collider", COLLIDERS, COLLIDER_NAMES, 5, "");
-            ch |= boolRow("Wyzwalacz", e, "trigger", false);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bez zderzeń – tylko zdarzenia on_trigger_enter / on_trigger_exit");
+        if (component("Physics", "magnet", &rem)) {
+            ch |= comboRow("Body", e, "body", BODIES, BODY_NAMES, 4, "none");
+            ch |= comboRow("Collider", e, "collider", COLLIDERS, COLLIDER_NAMES, 5, "");
+            ch |= boolRow("Trigger", e, "trigger", false);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("No collisions – only the events on_trigger_enter / on_trigger_exit");
             if (e["body"].str() == "dynamic") {
-                ch |= floatRow("Masa", e, "mass", 1, 0.05f, 0.01f, 1000);
-                ch |= floatRow("Grawitacja ×", e, "gravity", 1, 0.01f, -5, 5);
-                ch |= floatRow("Odbicie", e, "bounce", 0, 0.01f, 0, 1);
-                ch |= floatRow("Tarcie", e, "friction", 0.85f, 0.01f, 0, 2);
+                ch |= floatRow("Mass", e, "mass", 1, 0.05f, 0.01f, 1000);
+                ch |= floatRow("Gravity ×", e, "gravity", 1, 0.01f, -5, 5);
+                ch |= floatRow("Bounce", e, "bounce", 0, 0.01f, 0, 1);
+                ch |= floatRow("Friction", e, "friction", 0.85f, 0.01f, 0, 2);
             }
         }
         if (rem) { e.set("body", "none"); e.remove("trigger"); e.remove("collider"); ch = true; }
     }
-    // ---- Dźwięk
+    // ---- Sound
     if (!e["sound"].str().empty()) {
         bool rem = false;
-        if (component("Dźwięk", "sound", &rem)) {
-            ch |= assetField("Plik", e, "sound", "sound");
-            ch |= floatRow("Głośność", e, "sound_volume", 1, 0.01f, 0, 2);
-            ch |= floatRow("Zasięg słyszenia", e, "sound_range", 25, 0.2f, 1, 300);
-            ch |= boolRow("W pętli", e, "sound_loop", true);
+        if (component("Sound", "sound", &rem)) {
+            ch |= assetField("File", e, "sound", "sound");
+            ch |= floatRow("Volume", e, "sound_volume", 1, 0.01f, 0, 2);
+            ch |= floatRow("Hearing range", e, "sound_range", 25, 0.2f, 1, 300);
+            ch |= boolRow("Loop", e, "sound_loop", true);
         }
         if (rem) { e.remove("sound"); e.remove("sound_volume"); e.remove("sound_range"); e.remove("sound_loop"); ch = true; }
     }
-    // ---- Zachowanie (skrypt) i pola publiczne
+    // ---- Behaviour (script) and public fields
     if (!e["script"].str().empty() || e["props"].size()) {
         bool rem = false;
-        if (component("Zachowanie", "script", &rem)) {
+        if (component("Behaviour", "script", &rem)) {
             std::string cls = e["script"].str();
-            label("Klasa");
+            label("Class");
             auto classes = behaviourClasses();
-            if (ImGui::BeginCombo("##klasa", cls.empty() ? "(brak)" : cls.c_str())) {
-                if (ImGui::Selectable("(brak)", cls.empty())) { e.remove("script"); ch = true; }
+            if (ImGui::BeginCombo("##klasa", cls.empty() ? "(none)" : cls.c_str())) {
+                if (ImGui::Selectable("(none)", cls.empty())) { e.remove("script"); ch = true; }
                 for (auto& c : classes) if (ImGui::Selectable(c.c_str(), c == cls)) { e.set("script", c); ch = true; }
                 ImGui::EndCombo();
             }
             if (!cls.empty()) {
-                if (std::find(classes.begin(), classes.end(), cls) == classes.end()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Brak klasy %s w skryptach", cls.c_str());
-                else if (ImGui::SmallButton("Otwórz skrypt")) {
-                    for (auto& [f, c] : proj["scripts"].fields()) if (c.str().find("class " + cls) != std::string::npos) { openScript(f); ImGui::SetWindowFocus("Skrypty"); }
+                if (std::find(classes.begin(), classes.end(), cls) == classes.end()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "There is no class %s in the scripts", cls.c_str());
+                else if (ImGui::SmallButton("Open the script")) {
+                    for (auto& [f, c] : proj["scripts"].fields()) if (c.str().find("class " + cls) != std::string::npos) { openScript(f); ImGui::SetWindowFocus("Scripts"); }
                 }
             }
-            ImGui::SeparatorText("Pola (widoczne w skrypcie jako self.entity.nazwa)");
+            ImGui::SeparatorText("Fields (in a script: self.entity.name)");
             static Json emptyProps = Json::object();
             Json& props = e["props"].isObj() ? e.ref("props") : emptyProps;
             std::string toRemove;
@@ -423,13 +423,13 @@ void Editor::inspector() {
             static std::string newKey;
             static int newType = 0;
             ImGui::SetNextItemWidth(120);
-            ImGui::InputTextWithHint("##nk", "nazwa pola", &newKey);
+            ImGui::InputTextWithHint("##nk", "field name", &newKey);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(90);
-            const char* types[] = {"liczba", "napis", "tak/nie"};
+            const char* types[] = {"number", "napis", "yes/no"};
             ImGui::Combo("##nt", &newType, types, 3);
             ImGui::SameLine();
-            if (ImGui::Button("Dodaj pole") && !newKey.empty()) {
+            if (ImGui::Button("Add field") && !newKey.empty()) {
                 if (!e["props"].isObj()) e.set("props", Json::object());
                 e.ref("props").set(newKey, newType == 0 ? Json(0.0) : newType == 1 ? Json("") : Json(false));
                 newKey.clear();
@@ -438,32 +438,32 @@ void Editor::inspector() {
         }
         if (rem) { e.remove("script"); e.remove("props"); ch = true; }
     }
-    // ---- Dodaj komponent
+    // ---- Add component
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
     float bw = std::min(260.0f, ImGui::GetContentRegionAvail().x);
     ImGui::SetCursorPosX((ImGui::GetContentRegionAvail().x - bw) * 0.5f + ImGui::GetCursorPosX());
-    if (ImGui::Button("Dodaj komponent", ImVec2(bw, 28))) ImGui::OpenPopup("komponent");
+    if (ImGui::Button("Add component", ImVec2(bw, 28))) ImGui::OpenPopup("komponent");
     if (ImGui::BeginPopup("komponent")) {
-        if (ImGui::MenuItem("Fizyka (ciało dynamiczne)", nullptr, false, !hasPhys)) { e.set("body", "dynamic"); ch = true; }
-        if (ImGui::MenuItem("Fizyka (statyczne – ściana, podłoga)", nullptr, false, !hasPhys)) { e.set("body", "static"); ch = true; }
-        if (ImGui::MenuItem("Wyzwalacz (strefa zdarzeń)", nullptr, false, !hasPhys)) { e.set("trigger", true); ch = true; }
-        if (ImGui::MenuItem("Światło punktowe", nullptr, false, !isLight)) { e.set("light", "point"); e.set("light_color", "#fff1d6"); e.set("intensity", 2.0); e.set("range", 10.0); ch = rebuildNeeded = true; }
-        if (ImGui::MenuItem("Reflektor", nullptr, false, !isLight)) { e.set("light", "spot"); e.set("light_color", "#ffffff"); e.set("intensity", 3.0); e.set("range", 15.0); e.set("spot_angle", 40.0); ch = rebuildNeeded = true; }
-        if (ImGui::MenuItem("Dźwięk", nullptr, false, e["sound"].str().empty())) {
+        if (ImGui::MenuItem("Physics (dynamic body)", nullptr, false, !hasPhys)) { e.set("body", "dynamic"); ch = true; }
+        if (ImGui::MenuItem("Physics (static – wall, floor)", nullptr, false, !hasPhys)) { e.set("body", "static"); ch = true; }
+        if (ImGui::MenuItem("Trigger (event zone)", nullptr, false, !hasPhys)) { e.set("trigger", true); ch = true; }
+        if (ImGui::MenuItem("Point light", nullptr, false, !isLight)) { e.set("light", "point"); e.set("light_color", "#fff1d6"); e.set("intensity", 2.0); e.set("range", 10.0); ch = rebuildNeeded = true; }
+        if (ImGui::MenuItem("Spot light", nullptr, false, !isLight)) { e.set("light", "spot"); e.set("light_color", "#ffffff"); e.set("intensity", 3.0); e.set("range", 15.0); e.set("spot_angle", 40.0); ch = rebuildNeeded = true; }
+        if (ImGui::MenuItem("Sound", nullptr, false, e["sound"].str().empty())) {
             scanAssets();
             for (auto& a : assetList) if (a.kind == "sound") { e.set("sound", a.name); break; }
-            if (e["sound"].str().empty()) status("Najpierw zaimportuj dźwięk (.wav .mp3 .ogg) – przeciągnij plik na okno");
+            if (e["sound"].str().empty()) status("Import a sound first (.wav .mp3 .ogg) – drag a file onto the window");
             ch = true;
         }
-        if (ImGui::BeginMenu("Zachowanie (skrypt)")) {
+        if (ImGui::BeginMenu("Behaviour (script)")) {
             for (auto& c : behaviourClasses()) if (ImGui::MenuItem(c.c_str())) { e.set("script", c); ch = true; }
             ImGui::Separator();
-            if (ImGui::MenuItem("Nowy skrypt zachowania…")) {
-                std::string base = e["name"].str("Obiekt"), cls;
+            if (ImGui::MenuItem("New behaviour script…")) {
+                std::string base = e["name"].str("Object"), cls;
                 for (char c : base) if (std::isalnum((unsigned char)c)) cls += c;
-                if (cls.empty() || std::isdigit((unsigned char)cls[0])) cls = "Zachowanie" + cls;
+                if (cls.empty() || std::isdigit((unsigned char)cls[0])) cls = "Behaviour" + cls;
                 cls[0] = (char)std::toupper((unsigned char)cls[0]);
                 std::string file = cls;
                 for (auto& c : file) c = (char)std::tolower((unsigned char)c);
@@ -475,11 +475,11 @@ void Editor::inspector() {
                 e.set("script", cls);
                 ch = true;
                 openScript(file);
-                ImGui::SetWindowFocus("Skrypty");
+                ImGui::SetWindowFocus("Scripts");
             }
             ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("Pole danych")) { e.ref("props"); if (!e["props"].isObj()) e.set("props", Json::object()); e.ref("props").set("wartosc", 0.0); ch = true; }
+        if (ImGui::MenuItem("Data field")) { e.ref("props"); if (!e["props"].isObj()) e.set("props", Json::object()); e.ref("props").set("value", 0.0); ch = true; }
         ImGui::EndPopup();
     }
     if (ch) {
@@ -492,23 +492,23 @@ void Editor::inspector() {
 }
 
 void Editor::inspectorPlay() {
-    // tryb Play: podgląd i zmiana stanu obiektu na żywo (po Stop wszystko wraca – jak w Unity)
-    ImGui::TextColored(ImVec4(0.45f, 0.75f, 1, 1), "Gra działa – zmiany znikną po zatrzymaniu");
-    if (!selected) { ImGui::TextDisabled("Zaznacz obiekt w Hierarchii."); return; }
+    // Play mode: watching and changing the live state of an object (after Stop everything returns – as in Unity)
+    ImGui::TextColored(ImVec4(0.45f, 0.75f, 1, 1), "The game is running – changes are gone after Stop");
+    if (!selected) { ImGui::TextDisabled("Select an object in the Hierarchy."); return; }
     Json j = play->entityJson(selected);
-    if (j.size() == 0) { ImGui::TextDisabled("Obiekt usunięty."); return; }
-    ImGui::Text("%s", j["name"].str().empty() ? "(bez nazwy)" : j["name"].str().c_str());
+    if (j.size() == 0) { ImGui::TextDisabled("The object was removed."); return; }
+    ImGui::Text("%s", j["name"].str().empty() ? "(no name)" : j["name"].str().c_str());
     bool ch = false;
     Json upd = Json::object();
-    if (component("Transformacja", "move")) {
-        if (vec3Row("Pozycja", j, "pos", 0.05f, 0)) { upd.set("pos", j["pos"]); ch = true; }
-        if (vec3Row("Obrót", j, "rot", 0.5f, 0)) { upd.set("rot", j["rot"]); ch = true; }
-        if (vec3Row("Skala", j, "scale", 0.01f, 1)) { upd.set("scale", j["scale"]); ch = true; }
+    if (component("Transform", "move")) {
+        if (vec3Row("Position", j, "pos", 0.05f, 0)) { upd.set("pos", j["pos"]); ch = true; }
+        if (vec3Row("Rotation", j, "rot", 0.5f, 0)) { upd.set("rot", j["rot"]); ch = true; }
+        if (vec3Row("Scale", j, "scale", 0.01f, 1)) { upd.set("scale", j["scale"]); ch = true; }
         Json vel = j["vel"];
-        ImGui::TextDisabled("Prędkość: %.2f  %.2f  %.2f   na ziemi: %s", vel[0].num(), vel[1].num(), vel[2].num(), j["on_ground"].boolean() ? "tak" : "nie");
+        ImGui::TextDisabled("Velocity: %.2f  %.2f  %.2f   on the ground: %s", vel[0].num(), vel[1].num(), vel[2].num(), j["on_ground"].boolean() ? "yes" : "no");
     }
-    if (j["_clips"].size()) ImGui::TextDisabled("Animacja: %s", j["_anim"].str("(brak)").c_str());
-    if (component("Pola obiektu", "script")) {
+    if (j["_clips"].size()) ImGui::TextDisabled("Animation: %s", j["_anim"].str("(none)").c_str());
+    if (component("Fields of the object", "script")) {
         for (auto& [k, v] : j.fields()) {
             if (k == "pos" || k == "rot" || k == "scale" || k == "vel" || k == "id" || k[0] == '_' || k == "on_ground") continue;
             ImGui::PushID(k.c_str());
@@ -522,49 +522,49 @@ void Editor::inspectorPlay() {
     if (ch) play->applyEntityJson(selected, upd);
 }
 
-// ====================================================================== Świat
+// ====================================================================== World
 
 void Editor::worldSettings() {
-    if (!ImGui::Begin("Świat")) { ImGui::End(); return; }
+    if (!ImGui::Begin("World")) { ImGui::End(); return; }
     Json& env = sceneJson().ref("environment");
     bool ch = false;
-    if (component("Niebo i słońce", "light")) {
-        ch |= colorRow("Niebo – góra", env, "sky_top", "#4a90d9");
-        ch |= colorRow("Niebo – horyzont", env, "sky_bottom", "#cfe6f5");
-        ch |= vec3Row("Kierunek słońca", env, "sun", 0.01f, -0.5f);
-        ch |= colorRow("Kolor słońca", env, "sun_color", "#fff4e0");
-        ch |= floatRow("Moc słońca", env, "sun_power", 1, 0.01f, 0, 4);
-        ch |= boolRow("Tarcza słońca", env, "sun_disc", true);
-        ch |= colorRow("Światło otoczenia", env, "ambient", "#8fa6c4");
+    if (component("Sky and sun", "light")) {
+        ch |= colorRow("Sky – top", env, "sky_top", "#4a90d9");
+        ch |= colorRow("Sky – horizon", env, "sky_bottom", "#cfe6f5");
+        ch |= vec3Row("Sun direction", env, "sun", 0.01f, -0.5f);
+        ch |= colorRow("Sun color", env, "sun_color", "#fff4e0");
+        ch |= floatRow("Sun power", env, "sun_power", 1, 0.01f, 0, 4);
+        ch |= boolRow("Sun disc", env, "sun_disc", true);
+        ch |= colorRow("Ambient light", env, "ambient", "#8fa6c4");
     }
-    if (component("Cienie i mgła", "scene")) {
-        ch |= boolRow("Cienie", env, "shadows", true);
-        ch |= floatRow("Zasięg cieni", env, "shadow_size", 25, 0.2f, 5, 200);
+    if (component("Shadows and fog", "scene")) {
+        ch |= boolRow("Shadows", env, "shadows", true);
+        ch |= floatRow("Shadow range", env, "shadow_size", 25, 0.2f, 5, 200);
         Json fog = env["fog"];
         if (!fog.isArr() || fog.size() != 3) { fog = Json::array(); fog.push(env["sky_bottom"].str("#cfe6f5")); fog.push(40.0); fog.push(150.0); }
         float c[4];
         parseHex(fog[(size_t)0].str("#cfe6f5"), c);
-        label("Kolor mgły");
+        label("Fog color");
         if (ImGui::ColorEdit3("##mgla", c)) { fog.at(0) = Json(toHex(c, false)); env.set("fog", fog); ch = true; }
         float fr[2] = {(float)fog[(size_t)1].num(40), (float)fog[(size_t)2].num(150)};
-        label("Mgła od–do");
+        label("Fog from–to");
         if (ImGui::DragFloat2("##mglaod", fr, 0.5f, 0, 2000)) { fog.at(1) = Json((double)fr[0]); fog.at(2) = Json((double)fr[1]); env.set("fog", fog); ch = true; }
     }
-    if (component("Efekty obrazu", "image")) {
-        ch |= floatRow("Ekspozycja", env, "exposure", 1, 0.01f, 0.2f, 3);
-        ch |= floatRow("Poświata (bloom)", env, "bloom", 0, 0.01f, 0, 2);
-        if (env["bloom"].num(0) > 0) ch |= floatRow("Próg poświaty", env, "bloom_threshold", 0.85f, 0.01f, 0.1f, 1.5f);
-        ch |= floatRow("Zacienienie (SSAO)", env, "ssao", 0, 0.01f, 0, 1);
-        ch |= floatRow("Winieta", env, "vignette", 0, 0.01f, 0, 1);
+    if (component("Image effects", "image")) {
+        ch |= floatRow("Exposure", env, "exposure", 1, 0.01f, 0.2f, 3);
+        ch |= floatRow("Bloom", env, "bloom", 0, 0.01f, 0, 2);
+        if (env["bloom"].num(0) > 0) ch |= floatRow("Bloom threshold", env, "bloom_threshold", 0.85f, 0.01f, 0.1f, 1.5f);
+        ch |= floatRow("Ambient occlusion (SSAO)", env, "ssao", 0, 0.01f, 0, 1);
+        ch |= floatRow("Vignette", env, "vignette", 0, 0.01f, 0, 1);
     }
-    if (component("Fizyka świata", "magnet")) ch |= floatRow("Grawitacja", env, "gravity", 20, 0.1f, 0, 100);
-    if (component("Kamera startowa gry", "scene")) {
+    if (component("World physics", "magnet")) ch |= floatRow("Gravity", env, "gravity", 20, 0.1f, 0, 100);
+    if (component("Start camera of the game", "scene")) {
         if (!env["camera"].isObj()) { Json cj = Json::object(); Json a = Json::array(); a.push(0.0); a.push(6.0); a.push(12.0); Json b = Json::array(); b.push(0.0); b.push(0.0); b.push(0.0); cj.set("pos", a); cj.set("target", b); cj.set("fov", 60.0); env.set("camera", cj); }
         Json& cam = env.ref("camera");
-        ch |= vec3Row("Pozycja", cam, "pos", 0.05f, 0);
-        ch |= vec3Row("Cel", cam, "target", 0.05f, 0);
-        ch |= floatRow("Pole widzenia", cam, "fov", 60, 0.2f, 20, 120, "%.0f°");
-        if (ImGui::Button("Ustaw z widoku edytora", ImVec2(-1, 0))) {
+        ch |= vec3Row("Position", cam, "pos", 0.05f, 0);
+        ch |= vec3Row("Target", cam, "target", 0.05f, 0);
+        ch |= floatRow("Field of view", cam, "fov", 60, 0.2f, 20, 120, "%.0f°");
+        if (ImGui::Button("Take the editor view", ImVec2(-1, 0))) {
             V3 p = camEye, t = pivot();
             Json a = Json::array(); a.push(std::round(p.x * 100) / 100); a.push(std::round(p.y * 100) / 100); a.push(std::round(p.z * 100) / 100);
             Json b = Json::array(); b.push(std::round(t.x * 100) / 100); b.push(std::round(t.y * 100) / 100); b.push(std::round(t.z * 100) / 100);
@@ -572,14 +572,14 @@ void Editor::worldSettings() {
             ch = true;
         }
     }
-    if (component("Projekt", "folder")) {
+    if (component("Project", "folder")) {
         std::string pname = proj["name"].str();
-        label("Nazwa");
+        label("Name");
         if (ImGui::InputText("##pname", &pname)) { proj.set("name", pname); dirty = true; setTitle(); }
         float sw = (float)proj["settings"]["screen_width"].num(360);
-        label("Szerokość 2D");
+        label("2D width");
         if (ImGui::DragFloat("##sw", &sw, 1, 100, 4000, "%.0f")) { proj.ref("settings").set("screen_width", (double)sw); dirty = true; }
-        label("Scena startowa");
+        label("Start scene");
         std::string ss = proj["settings"]["start_scene"].str("main");
         if (ImGui::BeginCombo("##ss", ss.c_str())) {
             for (auto& [n, sc] : proj["scenes"].fields()) if (ImGui::Selectable(n.c_str(), n == ss)) { proj.ref("settings").set("start_scene", n); snapshot(); }
@@ -591,7 +591,7 @@ void Editor::worldSettings() {
     ImGui::End();
 }
 
-// ====================================================================== zasoby
+// ====================================================================== assets
 
 void Editor::scanAssets() {
     double now = ImGui::GetTime();
@@ -619,10 +619,10 @@ void Editor::scanAssets() {
             if (kind == "model" || kind == "image" || kind == "sound") add(rel, kind, assets::dirOf(rel), false);
         }
     }
-    for (auto& [n, c] : proj["scripts"].fields()) add(n, "script", "#Skrypty", false);
-    for (auto& [n, p] : proj["prefabs"].fields()) add(n, "prefab", "#Prefaby", false);
-    for (auto& [n, s] : proj["scenes"].fields()) add(n, "scene", "#Sceny", false);
-    for (auto& [n, g] : proj["graphs"].fields()) add(n, "graph", "#Grafy", false);
+    for (auto& [n, c] : proj["scripts"].fields()) add(n, "script", "#Scripts", false);
+    for (auto& [n, p] : proj["prefabs"].fields()) add(n, "prefab", "#Prefabs", false);
+    for (auto& [n, s] : proj["scenes"].fields()) add(n, "scene", "#Scenes", false);
+    for (auto& [n, g] : proj["graphs"].fields()) add(n, "graph", "#Graphs", false);
     std::sort(assetList.begin(), assetList.end(), [](const AssetItem& a, const AssetItem& b) { return a.folder != b.folder ? a.folder < b.folder : a.name < b.name; });
 }
 
@@ -649,7 +649,7 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
         TextureData td;
         std::string err;
         if (!ok || !assets::decodeImage(b, td, err)) return;
-        // pomniejszenie do 128 px
+        // scaled down to 128 px
         int W = td.w, H = td.h;
         while (W > 128 || H > 128) { W = std::max(1, W / 2); H = std::max(1, H / 2); }
         std::vector<uint8_t> px((size_t)W * H * 4);
@@ -662,7 +662,7 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
         t.w = W; t.h = H;
         return;
     }
-    // model / prefab: mała scena z obiektem i kamerą dopasowaną do jego granic
+    // model / prefab: a small scene with the object and a camera fitted to its bounds
     Json tp = project::create("miniatura");
     tp.set("assets", proj["assets"]);
     tp.set("prefabs", proj["prefabs"]);
@@ -701,8 +701,8 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
     glBindFramebuffer(GL_FRAMEBUFFER, thumbRT.fbo);
     std::vector<unsigned char> px(128 * 128 * 4);
     {
-        Renderer r2;   // osobny renderer: inne indeksy siatek i tekstur niż w scenie
-        bool ok = r2.init().empty();   // init() zostawia przypięty ekran – cel ustawiamy dopiero potem
+        Renderer r2;   // a separate renderer: other mesh and texture indices than in the scene
+        bool ok = r2.init().empty();   // init() leaves the screen bound – the target is set after it
         glBindFramebuffer(GL_FRAMEBUFFER, thumbRT.fbo);
         if (ok) r2.draw(fd, te.meshes(), te.textures());
         glBindFramebuffer(GL_FRAMEBUFFER, thumbRT.fbo);
@@ -727,22 +727,22 @@ void Editor::importFile(const std::string& file, bool embed) {
     thumbs.erase("model:" + name);
     thumbs.erase("image:" + name);
     rebuild();
-    status("Zaimportowano " + name + (embed ? " (osadzony w projekcie)" : "") + " – przeciągnij go z Projektu na scenę");
+    status("Imported " + name + (embed ? " (embedded in the project)" : "") + " – drag it from the Project onto the scene");
 }
 
 void Editor::projectPanel() {
-    if (!ImGui::Begin("Projekt")) { ImGui::End(); return; }
+    if (!ImGui::Begin("Project")) { ImGui::End(); return; }
     scanAssets();
-    // pasek: import, szukanie, rozmiar kafelków
-    if (ImGui::Button("Importuj…")) {
+    // bar: import, search, tile size
+    if (ImGui::Button("Import…")) {
         std::string p = openFileDialog("Zasoby|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|Wszystkie|*.*", false);
         if (!p.empty()) dropFiles({p}); else showImport = true;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Albo przeciągnij pliki z Eksploratora na okno edytora");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Or drag files from the Explorer onto the editor window");
     ImGui::SameLine();
-    if (ImGui::Button("+ Skrypt")) ImGui::OpenPopup("nowy_skrypt");
+    if (ImGui::Button("+ Script")) ImGui::OpenPopup("nowy_skrypt");
     ImGui::SameLine();
-    if (ImGui::Button("+ Graf")) {
+    if (ImGui::Button("+ Graph")) {
         std::string n = "graf" + std::to_string(proj["graphs"].size() + 1);
         Json g = Json::object();
         g.set("nodes", Json::array());
@@ -751,18 +751,18 @@ void Editor::projectPanel() {
         graphFile = n;
         snapshot();
         assetScanAt = -10;
-        ImGui::SetWindowFocus("Grafy");
+        ImGui::SetWindowFocus("Graphs");
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 140));
-    ImGui::InputTextWithHint("##szukaj", "Szukaj zasobów…", &assetFilter);
+    ImGui::InputTextWithHint("##szukaj", "Search assets…", &assetFilter);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1);
     ImGui::SliderFloat("##rozmiar", &tileSize, 56, 140, "");
     if (ImGui::BeginPopup("nowy_skrypt")) {
-        static std::string nn = "gracz.vx";
-        ImGui::InputText("Plik", &nn);
-        if (ImGui::Button("Utwórz") && !nn.empty()) {
+        static std::string nn = "player.vx";
+        ImGui::InputText("File", &nn);
+        if (ImGui::Button("Create") && !nn.empty()) {
             if (assets::ext(nn) != "vx") nn += ".vx";
             std::string cls = fs::path(nn).stem().string();
             if (!cls.empty()) cls[0] = (char)std::toupper((unsigned char)cls[0]);
@@ -770,12 +770,12 @@ void Editor::projectPanel() {
             openScript(nn);
             snapshot();
             assetScanAt = -10;
-            ImGui::SetWindowFocus("Skrypty");
+            ImGui::SetWindowFocus("Scripts");
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
-    // foldery (lewa kolumna)
+    // folders (left column)
     std::set<std::string> folders;
     for (auto& a : assetList) {
         std::string f = a.folder;
@@ -788,17 +788,17 @@ void Editor::projectPanel() {
         if (ImGui::Selectable(("      " + label + "##f" + id).c_str(), assetFolder == id)) assetFolder = id;
         icons::draw(icon, p.x, p.y, 18, IM_COL32(220, 190, 110, 255));
     };
-    folderRow("", "Wszystko", "folder");
+    folderRow("", "Everything", "folder");
     for (auto& f : folders) if (!f.empty() && f[0] != '#') folderRow(f, f.substr(0, f.size() - 1), "folder");
     ImGui::Separator();
-    folderRow("#Skrypty", "Skrypty", "script");
-    folderRow("#Grafy", "Grafy", "graph");
-    folderRow("#Prefaby", "Prefaby", "prefab");
-    folderRow("#Sceny", "Sceny", "scene");
+    folderRow("#Scripts", "Scripts", "script");
+    folderRow("#Graphs", "Graphs", "graph");
+    folderRow("#Prefabs", "Prefabs", "prefab");
+    folderRow("#Scenes", "Scenes", "scene");
     ImGui::EndChild();
     ImGui::SameLine();
-    // kafelki
-    ImGui::BeginChild("kafelki", ImVec2(0, 0), ImGuiChildFlags_None);
+    // tiles
+    ImGui::BeginChild("tiles", ImVec2(0, 0), ImGuiChildFlags_None);
     float avail = ImGui::GetContentRegionAvail().x;
     int cols = std::max(1, (int)(avail / (tileSize + 12)));
     int col = 0;
@@ -833,19 +833,19 @@ void Editor::projectPanel() {
                     : a.kind == "graph" ? IM_COL32(200, 140, 255, 255) : IM_COL32(190, 196, 206, 255);
             icons::draw(ic, p.x + tileSize * 0.22f, p.y + tileSize * 0.22f, tileSize * 0.56f, c);
         }
-        // pasek rodzaju pod miniaturą
+        // stripe of the kind under the thumbnail
         ImU32 kc = a.kind == "model" ? IM_COL32(90, 160, 240, 255) : a.kind == "image" ? IM_COL32(220, 120, 200, 255) : a.kind == "sound" ? IM_COL32(230, 160, 90, 255)
                  : a.kind == "script" ? IM_COL32(110, 200, 130, 255) : a.kind == "prefab" ? IM_COL32(110, 170, 255, 255) : IM_COL32(150, 150, 160, 255);
         dl->AddRectFilled(ImVec2(p.x, p.y + tileSize - 3), ImVec2(p.x + tileSize, p.y + tileSize), kc);
-        if (a.embedded) dl->AddText(ImVec2(p.x + 4, p.y + 2), IM_COL32(255, 255, 255, 160), "w pliku");
+        if (a.embedded) dl->AddText(ImVec2(p.x + 4, p.y + 2), IM_COL32(255, 255, 255, 160), "in the file");
         std::string fn = a.name.substr(a.name.find_last_of('/') + 1);
         ImVec2 ts = ImGui::CalcTextSize(fn.c_str());
         if (ts.x > tileSize) { while (fn.size() > 3 && ImGui::CalcTextSize((fn + "…").c_str()).x > tileSize) fn.pop_back(); fn += "…"; ts = ImGui::CalcTextSize(fn.c_str()); }
         dl->AddText(ImVec2(p.x + (tileSize - ts.x) * 0.5f, p.y + tileSize + 4), IM_COL32(220, 222, 228, 255), fn.c_str());
-        if (hov) ImGui::SetTooltip("%s\n%s%s", a.name.c_str(), a.kind == "model" ? "Przeciągnij na scenę" : a.kind == "image" ? "Przeciągnij na obiekt (tekstura)"
-                                                                         : a.kind == "sound" ? "Przeciągnij na obiekt (dźwięk 3D)" : a.kind == "script" ? "Dwuklik – edytuj, przeciągnij na obiekt – zachowanie"
-                                                                         : a.kind == "prefab" ? "Przeciągnij na scenę – kopia prefabu" : a.kind == "scene" ? "Dwuklik – otwórz scenę" : "Dwuklik – otwórz",
-                                    a.embedded ? "\n(osadzony w pliku projektu)" : "");
+        if (hov) ImGui::SetTooltip("%s\n%s%s", a.name.c_str(), a.kind == "model" ? "Drag onto the scene" : a.kind == "image" ? "Drag onto an object (texture)"
+                                                                         : a.kind == "sound" ? "Drag onto an object (3D sound)" : a.kind == "script" ? "Double click – edit, drag onto an object – behaviour"
+                                                                         : a.kind == "prefab" ? "Drag onto the scene – a copy of the prefab" : a.kind == "scene" ? "Double click – open the scene" : "Double click – open",
+                                    a.embedded ? "\n(embedded in the project file)" : "");
         if (ImGui::BeginDragDropSource()) {
             std::string payload = a.kind + "|" + a.name;
             ImGui::SetDragDropPayload("VX_ASSET", payload.data(), payload.size());
@@ -854,9 +854,9 @@ void Editor::projectPanel() {
             ImGui::EndDragDropSource();
         }
         if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            if (a.kind == "script") { openScript(a.name); ImGui::SetWindowFocus("Skrypty"); }
+            if (a.kind == "script") { openScript(a.name); ImGui::SetWindowFocus("Scripts"); }
             else if (a.kind == "scene") switchScene(a.name);
-            else if (a.kind == "graph") { graphFile = a.name; ImGui::SetWindowFocus("Grafy"); }
+            else if (a.kind == "graph") { graphFile = a.name; ImGui::SetWindowFocus("Graphs"); }
             else if (a.kind == "model" || a.kind == "prefab") dropAssetOnScene(a.name, a.kind, pivot(), 0);
             else if (a.kind == "image" && selected) dropAssetOnScene(a.name, "image", V3(), selected);
             else if (a.kind == "sound" && play) {}
@@ -864,21 +864,21 @@ void Editor::projectPanel() {
         (void)click;
         if (ImGui::BeginPopupContextItem("ctx")) {
             if (a.kind == "script") {
-                if (ImGui::MenuItem("Edytuj")) { openScript(a.name); ImGui::SetWindowFocus("Skrypty"); }
-                if (ImGui::MenuItem("Usuń skrypt", nullptr, false, a.name != "main.vx")) { proj.ref("scripts").remove(a.name); snapshot(); assetScanAt = -10; if (codeFile == a.name) openScript("main.vx"); }
+                if (ImGui::MenuItem("Edit")) { openScript(a.name); ImGui::SetWindowFocus("Scripts"); }
+                if (ImGui::MenuItem("Delete script", nullptr, false, a.name != "main.vx")) { proj.ref("scripts").remove(a.name); snapshot(); assetScanAt = -10; if (codeFile == a.name) openScript("main.vx"); }
             } else if (a.kind == "prefab") {
-                if (ImGui::MenuItem("Wstaw na scenę")) dropAssetOnScene(a.name, "prefab", pivot(), 0);
-                if (ImGui::MenuItem("Usuń prefab")) { proj.ref("prefabs").remove(a.name); snapshot(); assetScanAt = -10; }
+                if (ImGui::MenuItem("Place in the scene")) dropAssetOnScene(a.name, "prefab", pivot(), 0);
+                if (ImGui::MenuItem("Delete prefab")) { proj.ref("prefabs").remove(a.name); snapshot(); assetScanAt = -10; }
             } else if (a.kind == "scene") {
-                if (ImGui::MenuItem("Otwórz")) switchScene(a.name);
-                if (ImGui::MenuItem("Ustaw jako startową")) { proj.ref("settings").set("start_scene", a.name); snapshot(); }
+                if (ImGui::MenuItem("Open")) switchScene(a.name);
+                if (ImGui::MenuItem("Make it the start scene")) { proj.ref("settings").set("start_scene", a.name); snapshot(); }
             } else if (a.kind == "graph") {
-                if (ImGui::MenuItem("Otwórz")) { graphFile = a.name; ImGui::SetWindowFocus("Grafy"); }
-                if (ImGui::MenuItem("Usuń graf")) { proj.ref("graphs").remove(a.name); snapshot(); assetScanAt = -10; }
+                if (ImGui::MenuItem("Open")) { graphFile = a.name; ImGui::SetWindowFocus("Graphs"); }
+                if (ImGui::MenuItem("Delete graph")) { proj.ref("graphs").remove(a.name); snapshot(); assetScanAt = -10; }
             } else {
-                if (a.kind == "model" && ImGui::MenuItem("Dodaj na scenę")) dropAssetOnScene(a.name, "model", pivot(), 0);
-                if (a.kind == "image" && ImGui::MenuItem("Ustaw jako teksturę zaznaczonego", nullptr, false, selected != 0)) dropAssetOnScene(a.name, "image", V3(), selected);
-                if (a.kind == "sound" && ImGui::MenuItem("Odsłuchaj")) {
+                if (a.kind == "model" && ImGui::MenuItem("Add to the scene")) dropAssetOnScene(a.name, "model", pivot(), 0);
+                if (a.kind == "image" && ImGui::MenuItem("Use as the texture of the selected", nullptr, false, selected != 0)) dropAssetOnScene(a.name, "image", V3(), selected);
+                if (a.kind == "sound" && ImGui::MenuItem("Listen")) {
                     std::vector<uint8_t> b;
                     const Json& aj = proj["assets"][a.name];
                     bool ok = false;
@@ -893,7 +893,7 @@ void Editor::projectPanel() {
                         preview.play(std::make_shared<std::vector<uint8_t>>(b), 1, 0, 1, false, false);
                     }
                 }
-                if (!a.embedded && ImGui::MenuItem("Osadź w pliku projektu")) {
+                if (!a.embedded && ImGui::MenuItem("Embed in the project file")) {
                     std::vector<uint8_t> b;
                     if (auto rd = reader()) if (rd(a.name, b)) {
                         Json aj = Json::object();
@@ -904,7 +904,7 @@ void Editor::projectPanel() {
                         assetScanAt = -10;
                     }
                 }
-                if (proj["assets"].has(a.name) && ImGui::MenuItem("Usuń z listy zasobów projektu")) { proj.ref("assets").remove(a.name); snapshot(); assetScanAt = -10; }
+                if (proj["assets"].has(a.name) && ImGui::MenuItem("Remove from the assets of the project")) { proj.ref("assets").remove(a.name); snapshot(); assetScanAt = -10; }
             }
             ImGui::EndPopup();
         }
@@ -913,15 +913,15 @@ void Editor::projectPanel() {
         if (++col >= cols) col = 0;
     }
     if (!shown) {
-        ImGui::TextDisabled("Brak zasobów w tym folderze.");
-        ImGui::TextDisabled("Przeciągnij pliki .glb .gltf .obj .png .jpg .wav .mp3 .ogg z Eksploratora na okno edytora.");
-        if (path.empty()) ImGui::TextDisabled("Projekt nie jest zapisany – zasoby zostaną osadzone w pliku projektu.");
+        ImGui::TextDisabled("No assets in this folder.");
+        ImGui::TextDisabled("Drag .glb .gltf .obj .png .jpg .wav .mp3 .ogg files from the Explorer onto the editor window.");
+        if (path.empty()) ImGui::TextDisabled("The project is not saved – assets will be embedded in the project file.");
     }
     ImGui::EndChild();
     ImGui::End();
 }
 
-// ====================================================================== Skrypty
+// ====================================================================== Scripts
 
 void Editor::openScript(const std::string& file, int line) {
     if (!proj["scripts"].has(file) && file != "main.vx") return;
@@ -940,11 +940,11 @@ void Editor::openScript(const std::string& file, int line) {
 }
 
 void Editor::scriptPanel() {
-    if (!ImGui::Begin("Skrypty")) { ImGui::End(); return; }
+    if (!ImGui::Begin("Scripts")) { ImGui::End(); return; }
     Json& scr = proj.ref("scripts");
     if (!scr.isObj()) scr = Json::object();
-    // pliki jako zakładki
-    if (ImGui::BeginTabBar("pliki", ImGuiTabBarFlags_FittingPolicyScroll)) {
+    // files as tabs
+    if (ImGui::BeginTabBar("files", ImGuiTabBarFlags_FittingPolicyScroll)) {
         for (auto& [name, c] : scr.fields()) {
             ImGuiTabItemFlags fl = 0;
             if (codeFocus && name == codeFile) fl |= ImGuiTabItemFlags_SetSelected;
@@ -959,8 +959,8 @@ void Editor::scriptPanel() {
     codeFocus = false;
     if (ImGui::BeginPopup("nowy_plik")) {
         static std::string nn = "zachowanie.vx";
-        ImGui::InputText("Plik", &nn);
-        if (ImGui::Button("Utwórz") && !nn.empty()) {
+        ImGui::InputText("File", &nn);
+        if (ImGui::Button("Create") && !nn.empty()) {
             if (assets::ext(nn) != "vx") nn += ".vx";
             std::string cls = fs::path(nn).stem().string();
             if (!cls.empty()) cls[0] = (char)std::toupper((unsigned char)cls[0]);
@@ -972,15 +972,15 @@ void Editor::scriptPanel() {
         }
         ImGui::EndPopup();
     }
-    // pasek stanu kodu
-    if (codeError.empty()) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1), "Składnia OK");
+    // status bar of the code
+    if (codeError.empty()) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1), "Syntax OK");
     else {
         ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", codeError.c_str());
-        if (codeErrorLine > 0) { ImGui::SameLine(); if (ImGui::SmallButton("Pokaż")) { code->SetCursor(TextEditor::DocPos((size_t)codeErrorLine - 1, 0)); code->ScrollToLine((size_t)codeErrorLine - 1); } }
+        if (codeErrorLine > 0) { ImGui::SameLine(); if (ImGui::SmallButton("Show")) { code->SetCursor(TextEditor::DocPos((size_t)codeErrorLine - 1, 0)); code->ScrollToLine((size_t)codeErrorLine - 1); } }
     }
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 220 + ImGui::GetCursorPosX());
-    ImGui::TextDisabled("Ctrl+Spacja – podpowiedzi, Ctrl+F – szukaj");
-    // edytor
+    ImGui::TextDisabled("Ctrl+Space – suggestions, Ctrl+F – search");
+    // editor
     size_t before = code->GetUndoIndex();
     ImGuiIO& cio = ImGui::GetIO();
     ImFont* mono = cio.Fonts->Fonts.Size > 1 ? cio.Fonts->Fonts[1] : nullptr;
@@ -1007,49 +1007,49 @@ void Editor::scriptPanel() {
     ImGui::End();
 }
 
-// ====================================================================== Konsola
+// ====================================================================== Console
 
 void Editor::consolePanel() {
-    if (!ImGui::Begin("Konsola")) { ImGui::End(); return; }
+    if (!ImGui::Begin("Console")) { ImGui::End(); return; }
     static bool onlyErrors = false;
-    if (ImGui::SmallButton("Wyczyść")) console.clear();
+    if (ImGui::SmallButton("Clear")) console.clear();
     ImGui::SameLine();
-    ImGui::Checkbox("Tylko błędy", &onlyErrors);
+    ImGui::Checkbox("Errors only", &onlyErrors);
     ImGui::Separator();
     ImGui::BeginChild("log");
     auto line = [&](const std::string& l, bool game) {
-        bool err = l.find("Błąd") != std::string::npos || l.find("błąd") != std::string::npos || l.find("Line ") != std::string::npos || l.rfind("Brak ", 0) == 0;
+        bool err = l.find("Error") != std::string::npos || l.find("error") != std::string::npos || l.find("Line ") != std::string::npos || l.rfind("No ", 0) == 0;
         if (onlyErrors && !err) return;
         if (err) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.45f, 1));
         else if (game) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.75f, 0.88f, 1, 1));
-        ImGui::TextWrapped("%s%s", game ? "[gra] " : "", l.c_str());
+        ImGui::TextWrapped("%s%s", game ? "[game] " : "", l.c_str());
         if (err || game) ImGui::PopStyleColor();
         if (err && ImGui::IsItemClicked()) {
             size_t p = l.find("Line ");
             int ln = p != std::string::npos ? std::atoi(l.c_str() + p + 5) : -1;
-            for (auto& [f, c] : proj["scripts"].fields()) if (l.find(f) != std::string::npos) { openScript(f, ln); ImGui::SetWindowFocus("Skrypty"); return; }
-            if (ln > 0) { openScript(codeFile, ln); ImGui::SetWindowFocus("Skrypty"); }
+            for (auto& [f, c] : proj["scripts"].fields()) if (l.find(f) != std::string::npos) { openScript(f, ln); ImGui::SetWindowFocus("Scripts"); return; }
+            if (ln > 0) { openScript(codeFile, ln); ImGui::SetWindowFocus("Scripts"); }
         }
     };
     for (auto& l : console) line(l, false);
     if (play) {
         for (auto& l : play->log()) line(l, true);
-        if (!play->error().empty()) line("Błąd: " + play->error(), true);
+        if (!play->error().empty()) line("Error: " + play->error(), true);
     }
     if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 20) ImGui::SetScrollHereY(1.0f);
     ImGui::EndChild();
     ImGui::End();
 }
 
-// ====================================================================== Animacja
+// ====================================================================== Animation
 
 void Editor::animationPanel() {
-    if (!ImGui::Begin("Animacja")) { ImGui::End(); return; }
+    if (!ImGui::Begin("Animation")) { ImGui::End(); return; }
     Json* e = selEntity();
     const ModelAsset* m = e && !(*e)["model"].str().empty() ? edit->model(edit->modelIndex((*e)["model"].str())) : nullptr;
     if (!m || m->clips.empty()) {
-        ImGui::TextDisabled("Zaznacz obiekt z modelem 3D, który ma animacje (np. modele/lis.glb).");
-        ImGui::TextDisabled("W skrypcie: e.play(\"Run\", fade=0.3), e.stop_anim(), e.animations(), e.bone(\"Head\").");
+        ImGui::TextDisabled("Select an object with a 3D model that has animations (e.g. models/fox.glb).");
+        ImGui::TextDisabled("In a script: e.play(\"Run\", fade=0.3), e.stop_anim(), e.animations(), e.bone(\"Head\").");
         ImGui::End();
         return;
     }
@@ -1057,7 +1057,7 @@ void Editor::animationPanel() {
     const AnimClip* clip = nullptr;
     for (auto& c : m->clips) if (c.name == animClip) clip = &c;
     if (!clip) { animClip.clear(); ImGui::End(); return; }
-    // lista klipów
+    // list of clips
     ImGui::BeginChild("klipy", ImVec2(200, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
     for (auto& c : m->clips) {
         char b[160];
@@ -1067,7 +1067,7 @@ void Editor::animationPanel() {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginGroup();
-    if (icons::button("animplay", animPlaying ? "pause" : "play", animPlaying, animPlaying ? "Pauza" : "Odtwarzaj", 26)) {
+    if (icons::button("animplay", animPlaying ? "pause" : "play", animPlaying, animPlaying ? "Pause" : "Play", 26)) {
         animPlaying = !animPlaying;
         edit->animPreview(selected, animClip, edit->animTime(selected), animPlaying ? 1.0f : 0.0f);
     }
@@ -1075,11 +1075,11 @@ void Editor::animationPanel() {
     if (animPlaying) animT = edit->animTime(selected);
     ImGui::SetNextItemWidth(-1);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3);
-    if (ImGui::SliderFloat("##czas", &animT, 0, std::max(0.01f, clip->duration), "%.2f s")) {
+    if (ImGui::SliderFloat("##time", &animT, 0, std::max(0.01f, clip->duration), "%.2f s")) {
         animPlaying = false;
         edit->animPreview(selected, animClip, animT, 0);
     }
-    // oś czasu z klatkami kluczowymi
+    // time line with the key frames
     ImVec2 p = ImGui::GetCursorScreenPos();
     float W = ImGui::GetContentRegionAvail().x, H = 54;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1100,13 +1100,13 @@ void Editor::animationPanel() {
         animPlaying = false;
         edit->animPreview(selected, animClip, animT, 0);
     }
-    ImGui::TextDisabled("%zu ścieżek · %zu kluczy", clip->ch.size(), keys.size());
+    ImGui::TextDisabled("%zu tracks · %zu keys", clip->ch.size(), keys.size());
     bool isStart = (*e)["animation"].str() == animClip;
-    if (ImGui::Checkbox("Odtwarzaj ten klip na starcie gry", &isStart)) {
+    if (ImGui::Checkbox("Play this clip when the game starts", &isStart)) {
         if (isStart) e->set("animation", animClip); else e->remove("animation");
         snapshot();
     }
-    ImGui::TextDisabled("W skrypcie: self.entity.play(\"%s\", fade=0.25)", animClip.c_str());
+    ImGui::TextDisabled("In a script: self.entity.play(\"%s\", fade=0.25)", animClip.c_str());
     ImGui::EndGroup();
     ImGui::End();
 }

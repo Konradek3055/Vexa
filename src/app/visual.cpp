@@ -1,7 +1,7 @@
-// Skrypty wizualne: definicje węzłów i kompilacja grafu do klasy zachowania VX.
+// Visual scripts: definitions of the nodes, and compiling a graph into a VX behaviour class.
 //
-// Piny: wejścia węzła = [wykonanie (jeśli execIn)] + dane; wyjścia = wyjścia wykonania + dane.
-// Połączenie {from, out, to, in} używa tych indeksów. Niepodłączone wejście danych bierze wartość z parametru.
+// Pins: inputs of a node = [execution (if execIn)] + data; outputs = execution outputs + data.
+// A link {from, out, to, in} uses these indices. A data input without a link takes the value of the parameter.
 #include "visual.h"
 
 #include <cmath>
@@ -20,64 +20,64 @@ using P = PinType;
 std::vector<NodeDef> build() {
     std::vector<NodeDef> d;
     auto ev = [&](std::string t, std::string title, std::string help, std::vector<Pin> outs = {}, std::vector<Param> params = {}) {
-        d.push_back({t, title, "event", help, false, {"Wtedy"}, {}, outs, params});
+        d.push_back({t, title, "event", help, false, {"Then"}, {}, outs, params});
     };
-    auto act = [&](std::string t, std::string title, std::string help, std::vector<Pin> ins, std::vector<Param> params, std::vector<std::string> outs = {"Dalej"}) {
+    auto act = [&](std::string t, std::string title, std::string help, std::vector<Pin> ins, std::vector<Param> params, std::vector<std::string> outs = {"Next"}) {
         d.push_back({t, title, "action", help, true, outs, ins, {}, params});
     };
     auto data = [&](std::string t, std::string title, std::string help, std::vector<Pin> ins, std::vector<Pin> outs, std::vector<Param> params) {
         d.push_back({t, title, "data", help, false, {}, ins, outs, params});
     };
-    // ---- zdarzenia
-    ev("on_start", "Na start", "Raz, gdy gra się zaczyna albo obiekt powstaje");
-    ev("on_update", "Co klatkę", "Wiele razy na sekundę", {{"dt (s)", P::Number, ""}});
-    ev("on_key", "Gdy klawisz wciśnięty", "Co klatkę, dopóki klawisz jest trzymany", {}, {{"key", "Klawisz", "key", "right"}});
-    ev("on_key_press", "Gdy naciśniesz klawisz", "Raz w chwili naciśnięcia", {}, {{"key", "Klawisz", "key", "space"}});
-    ev("on_tap", "Gdy dotkniesz ekranu", "Raz na każde dotknięcie / kliknięcie");
-    ev("on_collision", "Gdy zderzy się", "Przy zderzeniu z innym obiektem", {{"Inny obiekt", P::Object, ""}});
-    ev("on_trigger_enter", "Gdy coś wejdzie w strefę", "Obiekt musi być wyzwalaczem", {{"Inny obiekt", P::Object, ""}});
-    ev("on_trigger_exit", "Gdy coś wyjdzie ze strefy", "Obiekt musi być wyzwalaczem", {{"Inny obiekt", P::Object, ""}});
-    ev("on_timer", "Co ileś sekund", "Powtarza się bez końca", {}, {{"sec", "Co (s)", "number", "1"}});
-    // ---- akcje
-    act("move", "Przesuń", "Przesuwa obiekt (na sekundę, płynnie)",
-        {{"X", P::Number, "x"}, {"Y", P::Number, "y"}, {"Z", P::Number, "z"}}, {{"x", "X", "number", "0"}, {"y", "Y", "number", "0"}, {"z", "Z", "number", "0"}, {"per_sec", "Na sekundę", "bool", "true"}});
-    act("rotate", "Obróć", "Obraca o stopnie (na sekundę)",
-        {{"X°", P::Number, "x"}, {"Y°", P::Number, "y"}, {"Z°", P::Number, "z"}}, {{"x", "X°", "number", "0"}, {"y", "Y°", "number", "90"}, {"z", "Z°", "number", "0"}, {"per_sec", "Na sekundę", "bool", "true"}});
-    act("set_pos", "Ustaw pozycję", "Przenosi obiekt w punkt",
+    // ---- events
+    ev("on_start", "On start", "Once, when the game starts or the object is made");
+    ev("on_update", "Every frame", "Many times a second", {{"dt (s)", P::Number, ""}});
+    ev("on_key", "While a key is held", "Every frame as long as the key is down", {}, {{"key", "Key", "key", "right"}});
+    ev("on_key_press", "When a key is pressed", "Once, at the moment of the press", {}, {{"key", "Key", "key", "space"}});
+    ev("on_tap", "When the screen is touched", "Once for every touch / click");
+    ev("on_collision", "On collision", "When it hits another object", {{"Other object", P::Object, ""}});
+    ev("on_trigger_enter", "When something enters the zone", "The object must be a trigger", {{"Other object", P::Object, ""}});
+    ev("on_trigger_exit", "When something leaves the zone", "The object must be a trigger", {{"Other object", P::Object, ""}});
+    ev("on_timer", "Every few seconds", "Repeats without end", {}, {{"sec", "Every (s)", "number", "1"}});
+    // ---- actions
+    act("move", "Move", "Moves the object (per second, smoothly)",
+        {{"X", P::Number, "x"}, {"Y", P::Number, "y"}, {"Z", P::Number, "z"}}, {{"x", "X", "number", "0"}, {"y", "Y", "number", "0"}, {"z", "Z", "number", "0"}, {"per_sec", "Per second", "bool", "true"}});
+    act("rotate", "Rotate", "Rotates by degrees (per second)",
+        {{"X°", P::Number, "x"}, {"Y°", P::Number, "y"}, {"Z°", P::Number, "z"}}, {{"x", "X°", "number", "0"}, {"y", "Y°", "number", "90"}, {"z", "Z°", "number", "0"}, {"per_sec", "Per second", "bool", "true"}});
+    act("set_pos", "Set position", "Puts the object at a point",
         {{"X", P::Number, "x"}, {"Y", P::Number, "y"}, {"Z", P::Number, "z"}}, {{"x", "X", "number", "0"}, {"y", "Y", "number", "1"}, {"z", "Z", "number", "0"}});
-    act("jump", "Skocz", "Wyskok, jeśli obiekt stoi na ziemi (ciało dynamiczne)", {{"Siła", P::Number, "force"}}, {{"force", "Siła", "number", "8"}});
-    act("push", "Pchnij", "Dodaje prędkość (ciało dynamiczne)",
+    act("jump", "Jump", "Jumps when the object stands on the ground (dynamic body)", {{"Force", P::Number, "force"}}, {{"force", "Force", "number", "8"}});
+    act("push", "Push", "Adds velocity (dynamic body)",
         {{"X", P::Number, "x"}, {"Y", P::Number, "y"}, {"Z", P::Number, "z"}}, {{"x", "X", "number", "0"}, {"y", "Y", "number", "5"}, {"z", "Z", "number", "0"}});
-    act("set_var", "Ustaw zmienną", "Zmienna obiektu (np. punkty, życia)", {{"Wartość", P::Any, "value"}}, {{"name", "Zmienna", "text", "punkty"}, {"value", "Wartość", "number", "0"}});
-    act("add_var", "Zwiększ zmienną", "Dodaje do zmiennej (ujemne – odejmuje)", {{"O ile", P::Number, "value"}}, {{"name", "Zmienna", "text", "punkty"}, {"value", "O ile", "number", "1"}});
-    act("set_field", "Ustaw cechę obiektu", "Kolor, widoczność, świecenie…", {{"Wartość", P::Any, "value"}},
-        {{"field", "Cecha", "choice:color|visible|emissive|roughness|metal|gravity|bounce|texture|name|tag", "color"}, {"value", "Wartość", "text", "#ff5500"}});
-    act("play_anim", "Odtwórz animację", "Animacja modelu 3D", {}, {{"clip", "Animacja", "text", "Walk"}, {"fade", "Przejście (s)", "number", "0.25"}});
-    act("play_sound", "Zagraj dźwięk", "Plik dźwiękowy z projektu", {}, {{"file", "Plik", "asset:sound", ""}, {"volume", "Głośność", "number", "1"}});
-    act("sfx", "Efekt dźwiękowy", "Wbudowane efekty 8-bit", {}, {{"name", "Efekt", "choice:jump|coin|hit|boom|win|lose|pew|power", "coin"}});
-    act("spawn_prefab", "Utwórz prefab", "Kopia prefabu obok obiektu", {}, {{"prefab", "Prefab", "asset:prefab", ""}, {"dx", "Przesunięcie X", "number", "0"}, {"dy", "Przesunięcie Y", "number", "1"}, {"dz", "Przesunięcie Z", "number", "0"}});
-    act("destroy", "Usuń obiekt", "Ten obiekt albo ten, z którym się zderzył", {{"Obiekt", P::Object, ""}}, {{"who", "Który", "choice:ten|inny", "ten"}});
-    act("emit", "Cząsteczki", "Wybuch cząsteczek w miejscu obiektu", {}, {{"count", "Ile", "number", "30"}, {"color", "Kolor", "text", "#ffcc33"}});
-    act("print", "Wypisz", "Tekst w konsoli", {{"Wartość", P::Any, "text"}}, {{"text", "Tekst", "text", "Cześć!"}});
-    act("load_scene", "Wczytaj scenę", "Przejście do innej sceny", {}, {{"scene", "Scena", "asset:scene", ""}});
-    act("camera_follow", "Kamera za obiektem", "Kamera podąża za tym obiektem", {}, {{"dist", "Odległość", "number", "8"}, {"height", "Wysokość", "number", "4"}});
-    act("wait", "Odczekaj", "Dalsze kroki po czasie", {}, {{"sec", "Sekundy", "number", "1"}});
-    act("if", "Jeśli", "Rozgałęzienie", {{"Warunek", P::Bool, "cond"}}, {{"cond", "Warunek", "bool", "true"}}, {"Tak", "Nie"});
-    act("repeat", "Powtórz", "Powtarza kroki N razy", {{"Ile razy", P::Number, "n"}}, {{"n", "Ile razy", "number", "3"}}, {"Powtarzaj", "Potem"});
-    // ---- dane
-    data("number", "Liczba", "", {}, {{"", P::Number, ""}}, {{"v", "", "number", "1"}});
-    data("text", "Tekst", "", {}, {{"", P::Text, ""}}, {{"v", "", "text", ""}});
-    data("get_var", "Zmienna", "Wartość zmiennej obiektu", {}, {{"", P::Any, ""}}, {{"name", "Zmienna", "text", "punkty"}});
-    data("get_field", "Cecha obiektu", "Pozycja, prędkość, czy stoi…", {}, {{"", P::Any, ""}},
-        {{"field", "Cecha", "choice:x|y|z|vx|vy|vz|rx|ry|rz|on_ground|name|tag|visible", "y"}});
-    data("math", "Działanie", "", {{"A", P::Number, "a"}, {"B", P::Number, "b"}}, {{"", P::Number, ""}}, {{"op", "", "choice:+|-|*|/|%|min|max", "+"}, {"a", "A", "number", "0"}, {"b", "B", "number", "1"}});
-    data("compare", "Porównaj", "", {{"A", P::Any, "a"}, {"B", P::Any, "b"}}, {{"", P::Bool, ""}}, {{"op", "", "choice:>|<|==|!=|>=|<=", ">"}, {"a", "A", "number", "0"}, {"b", "B", "number", "0"}});
-    data("logic", "I / Lub", "", {{"A", P::Bool, "a"}, {"B", P::Bool, "b"}}, {{"", P::Bool, ""}}, {{"op", "", "choice:and|or", "and"}, {"a", "A", "bool", "true"}, {"b", "B", "bool", "true"}});
-    data("not", "Nie", "", {{"", P::Bool, "a"}}, {{"", P::Bool, ""}}, {{"a", "", "bool", "false"}});
-    data("random", "Losowa liczba", "", {{"Od", P::Number, "lo"}, {"Do", P::Number, "hi"}}, {{"", P::Number, ""}}, {{"lo", "Od", "number", "0"}, {"hi", "Do", "number", "10"}});
-    data("key_held", "Klawisz trzymany?", "", {}, {{"", P::Bool, ""}}, {{"key", "Klawisz", "key", "space"}});
-    data("other_name", "Nazwa innego", "Nazwa obiektu ze zderzenia", {{"Obiekt", P::Object, ""}}, {{"", P::Text, ""}}, {});
-    data("distance", "Odległość do", "Do obiektu o nazwie", {}, {{"", P::Number, ""}}, {{"name", "Obiekt", "text", "Gracz"}});
+    act("set_var", "Set variable", "A variable of the object (e.g. points, lives)", {{"Value", P::Any, "value"}}, {{"name", "Variable", "text", "points"}, {"value", "Value", "number", "0"}});
+    act("add_var", "Change variable", "Adds to a variable (negative: subtracts)", {{"By", P::Number, "value"}}, {{"name", "Variable", "text", "points"}, {"value", "By", "number", "1"}});
+    act("set_field", "Set property", "Color, visibility, glow…", {{"Value", P::Any, "value"}},
+        {{"field", "Property", "choice:color|visible|emissive|roughness|metal|gravity|bounce|texture|name|tag", "color"}, {"value", "Value", "text", "#ff5500"}});
+    act("play_anim", "Play animation", "Animation of a 3D model", {}, {{"clip", "Animation", "text", "Walk"}, {"fade", "Fade (s)", "number", "0.25"}});
+    act("play_sound", "Play sound", "A sound file of the project", {}, {{"file", "File", "asset:sound", ""}, {"volume", "Volume", "number", "1"}});
+    act("sfx", "Sound effect", "Built-in 8-bit effects", {}, {{"name", "Effect", "choice:jump|coin|hit|boom|win|lose|pew|power", "coin"}});
+    act("spawn_prefab", "Spawn prefab", "A copy of the prefab beside the object", {}, {{"prefab", "Prefab", "asset:prefab", ""}, {"dx", "Offset X", "number", "0"}, {"dy", "Offset Y", "number", "1"}, {"dz", "Offset Z", "number", "0"}});
+    act("destroy", "Destroy object", "This object, or the one it has hit", {{"Object", P::Object, ""}}, {{"who", "Which", "choice:this|other", "this"}});
+    act("emit", "Particles", "A burst of particles at the object", {}, {{"count", "Count", "number", "30"}, {"color", "Color", "text", "#ffcc33"}});
+    act("print", "Print", "Text in the console", {{"Value", P::Any, "text"}}, {{"text", "Text", "text", "Hello!"}});
+    act("load_scene", "Load scene", "Go to another scene", {}, {{"scene", "Scene", "asset:scene", ""}});
+    act("camera_follow", "Camera follows", "The camera follows this object", {}, {{"dist", "Distance", "number", "8"}, {"height", "Height", "number", "4"}});
+    act("wait", "Wait", "The next steps come later", {}, {{"sec", "Seconds", "number", "1"}});
+    act("if", "If", "Two ways", {{"Condition", P::Bool, "cond"}}, {{"cond", "Condition", "bool", "true"}}, {"Yes", "No"});
+    act("repeat", "Repeat", "Repeats the steps N times", {{"Times", P::Number, "n"}}, {{"n", "Times", "number", "3"}}, {"Each time", "Then"});
+    // ---- data
+    data("number", "Number", "", {}, {{"", P::Number, ""}}, {{"v", "", "number", "1"}});
+    data("text", "Text", "", {}, {{"", P::Text, ""}}, {{"v", "", "text", ""}});
+    data("get_var", "Variable", "Value of a variable of the object", {}, {{"", P::Any, ""}}, {{"name", "Variable", "text", "points"}});
+    data("get_field", "Property", "Position, speed, on the ground…", {}, {{"", P::Any, ""}},
+        {{"field", "Property", "choice:x|y|z|vx|vy|vz|rx|ry|rz|on_ground|name|tag|visible", "y"}});
+    data("math", "Math", "", {{"A", P::Number, "a"}, {"B", P::Number, "b"}}, {{"", P::Number, ""}}, {{"op", "", "choice:+|-|*|/|%|min|max", "+"}, {"a", "A", "number", "0"}, {"b", "B", "number", "1"}});
+    data("compare", "Compare", "", {{"A", P::Any, "a"}, {"B", P::Any, "b"}}, {{"", P::Bool, ""}}, {{"op", "", "choice:>|<|==|!=|>=|<=", ">"}, {"a", "A", "number", "0"}, {"b", "B", "number", "0"}});
+    data("logic", "And / Or", "", {{"A", P::Bool, "a"}, {"B", P::Bool, "b"}}, {{"", P::Bool, ""}}, {{"op", "", "choice:and|or", "and"}, {"a", "A", "bool", "true"}, {"b", "B", "bool", "true"}});
+    data("not", "Not", "", {{"", P::Bool, "a"}}, {{"", P::Bool, ""}}, {{"a", "", "bool", "false"}});
+    data("random", "Random number", "", {{"From", P::Number, "lo"}, {"To", P::Number, "hi"}}, {{"", P::Number, ""}}, {{"lo", "From", "number", "0"}, {"hi", "To", "number", "10"}});
+    data("key_held", "Key held?", "", {}, {{"", P::Bool, ""}}, {{"key", "Key", "key", "space"}});
+    data("other_name", "Name of the other", "Name of the object it has hit", {{"Object", P::Object, ""}}, {{"", P::Text, ""}}, {});
+    data("distance", "Distance to", "To the object with this name", {}, {{"", P::Number, ""}}, {{"name", "Object", "text", "Player"}});
     return d;
 }
 
@@ -143,7 +143,7 @@ Json defsJson() {
 std::string compile(const std::string& graphName, const Json& graph, std::string& err) {
     std::map<int, const Json*> nodes;
     for (auto& n : graph["nodes"].items()) nodes[(int)n["id"].num()] = &n;
-    // połączenia: wyjście (węzeł, pin) → lista wejść; wejście (węzeł, pin) → źródło
+    // links: output (node, pin) → list of inputs; input (node, pin) → source
     std::map<std::pair<int, int>, std::vector<std::pair<int, int>>> fromOut;
     std::map<std::pair<int, int>, std::pair<int, int>> toIn;
     for (auto& l : graph["links"].items()) {
@@ -152,13 +152,13 @@ std::string compile(const std::string& graphName, const Json& graph, std::string
         fromOut[{f, o}].push_back({t, i});
         toIn[{t, i}] = {f, o};
     }
-    std::map<std::string, std::vector<std::string>> methods;   // nazwa metody → linie (wcięte o 2 poziomy)
+    std::map<std::string, std::vector<std::string>> methods;   // method name → lines (indented by 2 levels)
     std::vector<std::string> startInit;
     std::set<std::string> vars;
-    std::vector<std::string> extra;                          // dodatkowe metody (odczekaj, co ileś sekund)
+    std::vector<std::string> extra;                          // additional methods (wait, every few seconds)
     int depthGuard = 0;
 
-    std::function<std::string(int, int)> expr;   // wyrażenie dla wejścia danych (węzeł, indeks wejścia)
+    std::function<std::string(int, int)> expr;   // expression for a data input (node, index of the input)
     std::function<std::string(int, int)> outExpr = [&](int id, int outIdx) -> std::string {
         const Json& n = *nodes[id];
         const NodeDef* d = def(n["type"].str());
@@ -167,11 +167,11 @@ std::string compile(const std::string& graphName, const Json& graph, std::string
         std::string t = d->type;
         const Json& p = n["params"];
         auto param = [&](const char* k) { for (auto& pp : d->params) if (pp.key == k) return lit(pp, p); return std::string("None"); };
-        if (++depthGuard > 400) { err = "Pętla w połączeniach danych"; return "0"; }
+        if (++depthGuard > 400) { err = "A loop in the data links"; return "0"; }
         std::string r;
         if (d->category == "event") r = dataIdx == 0 && (t == "on_update") ? "self._dt" : "other";
         else if (t == "number" || t == "text") r = param("v");
-        else if (t == "get_var") { std::string v = ident(p["name"].str("punkty")); vars.insert(v); r = "self.v_" + v; }
+        else if (t == "get_var") { std::string v = ident(p["name"].str("points")); vars.insert(v); r = "self.v_" + v; }
         else if (t == "get_field") r = "self.entity." + ident(p["field"].str("y"));
         else if (t == "math") {
             std::string op = p["op"].str("+"), a = expr(id, 0), b = expr(id, 1);
@@ -201,14 +201,14 @@ std::string compile(const std::string& graphName, const Json& graph, std::string
     };
 
     std::function<void(int, int, std::vector<std::string>&, int, std::set<int>&)> chain;
-    // kroki od wyjścia wykonania (id, out) z wcięciem ind
+    // the steps from an execution output (id, out) with the indent ind
     auto follow = [&](int id, int out, std::vector<std::string>& L, int ind, std::set<int>& seen) {
         auto it = fromOut.find({id, out});
         if (it == fromOut.end()) return;
         for (auto& [to, in] : it->second) chain(to, in, L, ind, seen);
     };
     chain = [&](int id, int, std::vector<std::string>& L, int ind, std::set<int>& seen) {
-        if (seen.count(id) || seen.size() > 300) return;   // ochrona przed pętlą wykonania
+        if (seen.count(id) || seen.size() > 300) return;   // guards against an execution loop
         seen.insert(id);
         const Json& n = *nodes[id];
         const NodeDef* d = def(n["type"].str());
@@ -224,12 +224,12 @@ std::string compile(const std::string& graphName, const Json& graph, std::string
         else if (t == "set_pos") { L.push_back(pad + "self.entity.x = " + expr(id, 0)); L.push_back(pad + "self.entity.y = " + expr(id, 1)); L.push_back(pad + "self.entity.z = " + expr(id, 2)); }
         else if (t == "jump") { L.push_back(pad + "if self.entity.on_ground:"); L.push_back(pad + "    self.entity.vy = " + expr(id, 0)); }
         else if (t == "push") { L.push_back(pad + "self.entity.vx += " + expr(id, 0)); L.push_back(pad + "self.entity.vy += " + expr(id, 1)); L.push_back(pad + "self.entity.vz += " + expr(id, 2)); }
-        else if (t == "set_var") { std::string v = ident(p["name"].str("punkty")); vars.insert(v); L.push_back(pad + "self.v_" + v + " = " + expr(id, 0)); }
-        else if (t == "add_var") { std::string v = ident(p["name"].str("punkty")); vars.insert(v); L.push_back(pad + "self.v_" + v + " += " + expr(id, 0)); }
+        else if (t == "set_var") { std::string v = ident(p["name"].str("points")); vars.insert(v); L.push_back(pad + "self.v_" + v + " = " + expr(id, 0)); }
+        else if (t == "add_var") { std::string v = ident(p["name"].str("points")); vars.insert(v); L.push_back(pad + "self.v_" + v + " += " + expr(id, 0)); }
         else if (t == "set_field") {
             std::string f = ident(p["field"].str("color"));
             std::string val = expr(id, 0);
-            // dla liczb i prawda/fałsz – bez cudzysłowu z pola tekstowego
+            // for numbers and true/false – without the quotes of the text field
             if (!toIn.count({id, 1}) && (f == "emissive" || f == "roughness" || f == "metal" || f == "gravity" || f == "bounce")) val = std::to_string(std::atof(p["value"].str("0").c_str()));
             if (!toIn.count({id, 1}) && f == "visible") val = (p["value"].str("true") == "false" || p["value"].str() == "0") ? "False" : "True";
             L.push_back(pad + "self.entity." + f + " = " + val);
@@ -238,7 +238,7 @@ std::string compile(const std::string& graphName, const Json& graph, std::string
         else if (t == "play_sound") L.push_back(pad + "play_sound(" + param("file") + ", volume=" + param("volume") + ")");
         else if (t == "sfx") L.push_back(pad + "sfx(" + param("name") + ")");
         else if (t == "spawn_prefab") L.push_back(pad + "spawn_prefab(" + param("prefab") + ", self.entity.x + " + param("dx") + ", self.entity.y + " + param("dy") + ", self.entity.z + " + param("dz") + ")");
-        else if (t == "destroy") L.push_back(pad + (toIn.count({id, 1}) ? "(" + expr(id, 0) + ").destroy()" : p["who"].str("ten") == "inny" ? "other.destroy()" : "self.entity.destroy()"));
+        else if (t == "destroy") L.push_back(pad + (toIn.count({id, 1}) ? "(" + expr(id, 0) + ").destroy()" : p["who"].str("this") == "other" || p["who"].str("this") == "inny" ? "other.destroy()" : "self.entity.destroy()"));
         else if (t == "emit") L.push_back(pad + "emit(self.entity.x, self.entity.y, self.entity.z, count=" + param("count") + ", color=" + param("color") + ")");
         else if (t == "print") L.push_back(pad + "print(" + expr(id, 0) + ")");
         else if (t == "load_scene") L.push_back(pad + "load_scene(" + param("scene") + ")");
@@ -320,7 +320,7 @@ std::string compile(const std::string& graphName, const Json& graph, std::string
     }
     std::ostringstream o;
     std::string cls = className(graphName);
-    o << "# Wygenerowane z grafu „" << graphName << "” – zmieniaj graf, nie ten kod.\nimport random\n\n";
+    o << "# Made from the graph \"" << graphName << "\" – change the graph, not this code.\nimport random\n\n";
     o << "class " << cls << "(Behaviour):\n";
     o << "    def start(self):\n        self._dt = 0.016\n";
     for (auto& v : vars) o << "        self.v_" << v << " = 0\n";

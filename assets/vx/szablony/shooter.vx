@@ -1,4 +1,4 @@
-# Strzelanka 2D (kosmiczna / pionowa): fale wrogów, ulepszenia, boss co kilka fal.
+# 2D shooter (space / vertical): waves of enemies, upgrades, a boss every few waves.
 WAVES = max(3, min(12, C.get("waves", 6)))
 ENEMY_NAMES = C.get("enemy_names", ["Dron", "Łowca", "Kolos"])
 ship = None

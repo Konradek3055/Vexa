@@ -1,6 +1,6 @@
-// Renderer: niebo proceduralne, PBR (GGX) z teksturami i mapami normalnych, mapa cieni słońca (PCF), światła punktowe
-// i reflektory, skórowanie na GPU (macierze kości w teksturze), mgła, wzory proceduralne, cząsteczki, obrys
-// zaznaczenia, siatka edytora, bloom + SSAO + winieta, mapowanie tonów ACES + gamma, 2D z atlasem czcionki i sprite'ami.
+// Renderer: procedural sky, PBR (GGX) with textures and normal maps, shadow map of the sun (PCF), point lights
+// and spot lights, skinning on the GPU (bone matrices in a texture), fog, procedural patterns, particles, outline
+// of the selection, editor grid, bloom + SSAO + vignette, ACES tone mapping + gamma, 2D with a font atlas and sprites.
 #include "renderer.h"
 
 #include <algorithm>
@@ -54,7 +54,7 @@ void main() {
     vW = (uModel * p).xyz;
     vN = uNormalM * n;
     if (uOutline > 0.0) vW += normalize(vN) * uOutline;
-    // współrzędne lokalne w skali obiektu: wzór „przykleja się” do obiektu i nie pływa przy ruchu
+    // local coordinates in the scale of the object: the pattern sticks to the object and does not swim when it moves
     vec3 sc = vec3(length(uModel[0].xyz), length(uModel[1].xyz), length(uModel[2].xyz));
     vL = p.xyz * sc;
     vLN = n;
@@ -80,7 +80,7 @@ uniform vec3 uCamPos;
 uniform vec2 uFog;
 uniform float uEmissive;
 uniform int uLit;
-uniform vec2 uMat;          // szorstkość, metaliczność
+uniform vec2 uMat;          // roughness, metalness
 uniform int uPattern;
 uniform vec4 uPatColor;
 uniform float uPatScale;
@@ -94,7 +94,7 @@ uniform sampler2D uNormalTex;
 uniform sampler2D uMRTex;
 uniform sampler2D uEmisTex;
 uniform sampler2D uOccTex;
-uniform int uTexFlags;      // 1 kolor, 2 normalne, 4 metal/szorstkość, 8 świecenie, 16 AO
+uniform int uTexFlags;      // 1 colour, 2 normals, 4 metal/roughness, 8 emission, 16 AO
 uniform vec3 uEmisColor;
 uniform float uNormalScale;
 uniform int uAlphaMode;
@@ -102,7 +102,7 @@ uniform float uCutoff;
 uniform vec3 uLPos[8];
 uniform vec3 uLDir[8];
 uniform vec3 uLCol[8];
-uniform vec4 uLPar[8];      // zasięg, cos wewnętrzny, cos zewnętrzny, typ (0 punkt, 1 reflektor)
+uniform vec4 uLPar[8];      // range, inner cos, outer cos, type (0 point, 1 spot)
 uniform int uLCount;
 uniform int uFlatOn;
 uniform vec3 uFlat;
@@ -142,7 +142,7 @@ float shadowAt(vec3 w, vec3 n) {
     return mix(s / 9.0, 1.0, edge);
 }
 
-// mapa normalnych bez stycznych w siatce: rama z pochodnych ekranowych
+// normal map without tangents in the mesh: a frame from screen-space derivatives
 vec3 perturb(vec3 N, vec3 p, vec2 uv, vec3 tn) {
     vec3 dp1 = dFdx(p), dp2 = dFdy(p);
     vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
@@ -208,7 +208,7 @@ void main() {
             if (uLPar[i].w > 0.5) att *= smoothstep(uLPar[i].z, uLPar[i].y, dot(-L, uLDir[i]));
             if (att > 0.0) direct += brdf(n, V, L, base, rough, metal, uLCol[i] * att * 4.0);
         }
-        // światło otoczenia z nieba (półkule) i odbicia
+        // ambient light from the sky (hemispheres) and reflections
         vec3 skyUp = toLinear(uSkyTop), amb = toLinear(uAmbient);
         amb = mix(vec3(dot(amb, vec3(0.3, 0.5, 0.2))), amb, 0.45);
         vec3 hemi = mix(amb * 0.35, mix(amb, skyUp, 0.25) * 0.75, n.y * 0.5 + 0.5);
@@ -297,7 +297,7 @@ void main() {
 }
 )";
 
-// Bloom: jasne fragmenty (próg) w 1/4 rozdzielczości
+// Bloom: bright parts (threshold) at 1/4 of the resolution
 const char* FS_BRIGHT = R"(
 in vec2 vUV;
 uniform sampler2D uTex;
@@ -445,7 +445,7 @@ enum { U_VP, U_MODEL, U_NORM, U_COLOR, U_SUNDIR, U_SUNCOL, U_AMB, U_SKY, U_SKYB,
        U_LCOL, U_LPAR, U_LCOUNT, U_FLATON, U_FLAT, U_COUNT };
 
 constexpr int SHADOW_RES = 2048;
-constexpr int BONE_W = 1024;   // tekseli w wierszu tekstury kości (256 kości)
+constexpr int BONE_W = 1024;   // texels in a row of the bone texture (256 bones)
 
 void fullscreen(GLuint vao) { glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3); glBindVertexArray(0); }
 
@@ -454,7 +454,7 @@ void fullscreen(GLuint vao) { glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES,
 std::string Renderer::init() {
     std::string err;
     GLint prevFbo = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);   // init nie może zmienić celu rysowania
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);   // init must not change the render target
     prog3d = program(VS3, FS3, err);
     prog2d = program(VS2, FS2, err);
     progDepth = program(VS_DEPTH, FS_DEPTH, err);
@@ -472,7 +472,7 @@ std::string Renderer::init() {
     uDepthBones = glGetUniformLocation(progDepth, "uBones");
     uDepthBoneOff = glGetUniformLocation(progDepth, "uBoneOff");
     uDepthSkinned = glGetUniformLocation(progDepth, "uSkinned");
-    // Atlas czcionki + biały piksel w rogu (dla kształtów bez tekstury)
+    // Font atlas + a white pixel in the corner (for shapes without a texture)
     std::vector<uint8_t> px(font::atlas, font::atlas + font::ATLAS_W * font::ATLAS_H);
     for (int y = font::ATLAS_H - 3; y < font::ATLAS_H; y++) for (int x = font::ATLAS_W - 3; x < font::ATLAS_W; x++) px[y * font::ATLAS_W + x] = 255;
     glGenTextures(1, &atlas);
@@ -484,7 +484,7 @@ std::string Renderer::init() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    // biała tekstura zastępcza i tekstura kości
+    // white fallback texture and the bone texture
     uint32_t white = 0xffffffff;
     glGenTextures(1, &whiteTex);
     glBindTexture(GL_TEXTURE_2D, whiteTex);
@@ -508,7 +508,7 @@ std::string Renderer::init() {
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(V2), (void*)(4 * sizeof(float)));
     glGenVertexArrays(1, &vaoEmpty);
-    // Cząsteczki: dynamiczna siatka (pozycja + normalna) rysowana programem 3D
+    // Particles: a dynamic mesh (position + normal) drawn with the 3D program
     glGenVertexArrays(1, &vaoPart);
     glGenBuffers(1, &vboPart);
     glBindVertexArray(vaoPart);
@@ -520,7 +520,7 @@ std::string Renderer::init() {
     glVertexAttrib4f(2, 0, 0, 0, 0);
     glVertexAttrib4f(3, 0, 0, 0, 0);
     glVertexAttrib4f(4, 0, 0, 0, 0);
-    // Linie (siatka, kolidery, ikony świateł)
+    // Lines (grid, colliders, light icons)
     glGenVertexArrays(1, &vaoLine);
     glGenBuffers(1, &vboLine);
     glBindVertexArray(vaoLine);
@@ -530,7 +530,7 @@ std::string Renderer::init() {
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 7 * sizeof(float), (void*)(3 * sizeof(float)));
     glBindVertexArray(0);
-    // Mapa cieni
+    // Shadow map
     glGenTextures(1, &shadowTex);
     glBindTexture(GL_TEXTURE_2D, shadowTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, SHADOW_RES, SHADOW_RES, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
@@ -676,7 +676,7 @@ void Renderer::drawMesh(GpuMesh& m) {
 }
 
 static void normalMatrix(const M4& m, float out[9]) {
-    // odwrotność transponowana górnej 3×3 (poprawne normalne przy niejednorodnej skali)
+    // inverse transpose of the upper 3×3 (right normals with a non-uniform scale)
     float a = m.m[0], b = m.m[4], c = m.m[8], d = m.m[1], e = m.m[5], f = m.m[9], g = m.m[2], h = m.m[6], i = m.m[10];
     float A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
     float det = a * A + b * B + c * C;
@@ -694,7 +694,7 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screenFbo);
     M4 ortho = M4::ortho(0, fd.virtW, fd.virtH, 0, -1, 1);
 
-    // ---- kości wszystkich skórowanych obiektów w jednej teksturze
+    // ---- bones of all skinned objects in one texture
     if (!fd.bones.empty()) {
         size_t texels = fd.bones.size() / 4;
         int rows = (int)((texels + BONE_W - 1) / BONE_W);
@@ -707,7 +707,7 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
     glBindTexture(GL_TEXTURE_2D, boneTex);
     glActiveTexture(GL_TEXTURE0);
 
-    // ---- 1. mapa cieni (głębia z punktu widzenia słońca)
+    // ---- 1. shadow map (depth from the point of view of the sun)
     M4 lightVP = M4::identity();
     bool shadows = fd.has3D && fd.shadowMap && shadowOk;
     if (shadows) {
@@ -740,7 +740,7 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
 
-    // ---- 2. cel rysowania: ekran albo bufor efektów obrazu (MSAA)
+    // ---- 2. render target: the screen or the buffer for image effects (MSAA)
     bool post = fd.has3D && (fd.bloom > 0 || fd.ssao > 0 || fd.vignette > 0) && ensurePost(fd.width, fd.height);
     GLuint target = (GLuint)screenFbo;
     if (post) target = samples > 1 ? msFbo : sceneFbo;
@@ -825,7 +825,7 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
         glUniform1i(u3[U_OCCTEX], 6);
         for (int u = 2; u <= 6; u++) { glActiveTexture(GL_TEXTURE0 + u); glBindTexture(GL_TEXTURE_2D, whiteTex); }
         glActiveTexture(GL_TEXTURE0);
-        // światła: do 8 najbliższych obiektowi (wybór na obiekt)
+        // lights: up to 8 nearest to the object (chosen per object)
         std::vector<int> order;
         auto setLights = [&](V3 at, float radius) {
             order.clear();
@@ -899,7 +899,7 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
         auto transparent = [](const Item3D& it) { return it.color.a < 0.999f || it.mat.alpha == 2; };
         glDisable(GL_BLEND);
         for (size_t i = 0; i < fd.items.size(); i++) if (!transparent(fd.items[i]) && !fd.items[i].selected) item(fd.items[i], (int)i);
-        // Zaznaczone: obrys (powiększona sylwetka bez zapisu głębi), potem sam obiekt
+        // Selected: outline (an enlarged silhouette that writes no depth), then the object itself
         for (size_t i = 0; i < fd.items.size(); i++) {
             const Item3D& it = fd.items[i];
             if (!it.selected) continue;
@@ -924,7 +924,7 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
             glDisable(GL_POLYGON_OFFSET_FILL);
         }
         for (size_t i = 0; i < fd.items.size(); i++) if (transparent(fd.items[i])) item(fd.items[i], (int)i);
-        // Cząsteczki: kwadraty zwrócone do kamery, świecące, mieszanie addytywne
+        // Particles: squares facing the camera, glowing, additive blending
         if (!fd.particles.empty()) {
             V3 right(fd.view.m[0], fd.view.m[4], fd.view.m[8]), up(fd.view.m[1], fd.view.m[5], fd.view.m[9]);
             size_t n = fd.particles.size() / 8;
@@ -959,7 +959,7 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
             glUniform1i(u3[U_PART], 0);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
-        // Linie edytora: siatka podłogi, osie, kolidery, światła
+        // Editor lines: floor grid, axes, colliders, lights
         if (fd.grid || !fd.lines.empty()) {
             std::vector<float> lv;
             auto add = [&](V3 a, V3 b, Color c) { lv.insert(lv.end(), {a.x, a.y, a.z, c.r, c.g, c.b, c.a, b.x, b.y, b.z, c.r, c.g, c.b, c.a}); };
@@ -991,7 +991,7 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
             glUniform1f(glGetUniformLocation(progLine, "uFade"), fade);
             if (gridVerts) glDrawArrays(GL_LINES, 0, (GLsizei)gridVerts);
             glUniform1f(glGetUniformLocation(progLine, "uFade"), 0);
-            glDisable(GL_DEPTH_TEST);   // kolidery i ikony widać przez ściany
+            glDisable(GL_DEPTH_TEST);   // colliders and icons are visible through walls
             if (lv.size() / 7 > gridVerts) glDrawArrays(GL_LINES, (GLint)gridVerts, (GLsizei)(lv.size() / 7 - gridVerts));
             glEnable(GL_DEPTH_TEST);
             glBindVertexArray(0);

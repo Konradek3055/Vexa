@@ -1,7 +1,7 @@
 {
   "format": "vx-project",
   "version": 1,
-  "name": "Demo projektu",
+  "name": "Demo project",
   "settings": {
     "start_scene": "main",
     "screen_width": 360
@@ -43,7 +43,7 @@
       "entities": [
         {
           "id": 1,
-          "name": "Podłoga",
+          "name": "Floor",
           "shape": "plane",
           "pos": [
             0,
@@ -64,7 +64,7 @@
         },
         {
           "id": 2,
-          "name": "Gracz",
+          "name": "Player",
           "shape": "capsule",
           "pos": [
             0,
@@ -79,14 +79,14 @@
           "color": "#42a5f5",
           "body": "dynamic",
           "roughness": 0.3,
-          "script": "Gracz",
+          "script": "Player",
           "props": {
             "speed": 6
           }
         },
         {
           "id": 3,
-          "name": "Mur",
+          "name": "Wall",
           "shape": "cube",
           "pos": [
             0,
@@ -106,7 +106,7 @@
         },
         {
           "id": 4,
-          "name": "Kula",
+          "name": "Ball",
           "shape": "sphere",
           "pos": [
             -3,
@@ -125,7 +125,7 @@
         },
         {
           "id": 5,
-          "name": "Moneta",
+          "name": "Coin",
           "shape": "torus",
           "pos": [
             3,
@@ -140,12 +140,12 @@
           "color": "#ffc107",
           "metal": 1,
           "roughness": 0.25,
-          "script": "Moneta",
-          "tag": "moneta"
+          "script": "Coin",
+          "tag": "coin"
         },
         {
           "id": 6,
-          "name": "Moneta 2",
+          "name": "Coin 2",
           "shape": "torus",
           "pos": [
             -5,
@@ -160,12 +160,12 @@
           "color": "#ffc107",
           "metal": 1,
           "roughness": 0.25,
-          "script": "Moneta",
-          "tag": "moneta"
+          "script": "Coin",
+          "tag": "coin"
         },
         {
           "id": 7,
-          "name": "Skrzynia",
+          "name": "Crate",
           "shape": "cube",
           "pos": [
             5,
@@ -186,9 +186,9 @@
     }
   },
   "scripts": {
-    "gracz.vx": "class Gracz(Behaviour):\n    def update(self, dt):\n        e = self.entity\n        p = pad()\n        e.vx = p[\"x\"] * e.speed\n        e.vz = p[\"y\"] * e.speed\n        if p[\"a\"] and e.on_ground:\n            e.vy = 8\n            sfx(\"jump\")\n",
-    "moneta.vx": "class Moneta(Behaviour):\n    def update(self, dt):\n        e = self.entity\n        e.ry += 120 * dt\n        if e.distance(find(\"Gracz\")) < 1.3:\n            emit(e.x, e.y, e.z, count=40, color=\"#ffd54f\", speed=5)\n            sfx(\"coin\")\n            e.destroy()\n",
-    "main.vx": "def start():\n    use_pad(True)\n    camera_follow(find(\"Gracz\"), distance=10, height=6, rotate=False)\n\ndef draw():\n    text(f\"Monety: {2 - len(with_tag('moneta'))}/2\", 16, 14, 24, \"white\")\n"
+    "player.vx": "class Player(Behaviour):\n    def update(self, dt):\n        e = self.entity\n        p = pad()\n        e.vx = p[\"x\"] * e.speed\n        e.vz = p[\"y\"] * e.speed\n        if p[\"a\"] and e.on_ground:\n            e.vy = 8\n            sfx(\"jump\")\n",
+    "coin.vx": "class Coin(Behaviour):\n    def update(self, dt):\n        e = self.entity\n        e.ry += 120 * dt\n        if e.distance(find(\"Player\")) < 1.3:\n            emit(e.x, e.y, e.z, count=40, color=\"#ffd54f\", speed=5)\n            sfx(\"coin\")\n            e.destroy()\n",
+    "main.vx": "def start():\n    use_pad(True)\n    camera_follow(find(\"Player\"), distance=10, height=6, rotate=False)\n\ndef draw():\n    text(f\"Coins: {2 - len(with_tag('coin'))}/2\", 16, 14, 24, \"white\")\n"
   },
   "assets": {}
 }

@@ -1,4 +1,4 @@
-// Mały JSON (bez zależności): format projektów VX, API dla AI, ustawienia edytora.
+// A small JSON (no dependencies): VX project format, API for AI, editor settings.
 #pragma once
 
 #include <map>
@@ -50,7 +50,7 @@ public:
     const std::vector<Json>& items() const { return a_; }
     void erase(size_t i) { if (t == Arr && i < a_.size()) a_.erase(a_.begin() + i); }
 
-    // obiekt (kolejność kluczy zachowana)
+    // object (key order is kept)
     bool has(const std::string& k) const { if (t != Obj) return false; for (auto& kv : o_) if (kv.first == k) return true; return false; }
     const Json& get(const std::string& k) const {
         static const Json nul;
@@ -65,7 +65,7 @@ public:
         o_.emplace_back(k, std::move(v));
         return o_.back().second;
     }
-    /** Odwołanie do pola (tworzy, jeśli brak). */
+    /** Reference to a field (created when missing). */
     Json& ref(const std::string& k) {
         if (t != Obj) { t = Obj; o_.clear(); }
         for (auto& kv : o_) if (kv.first == k) return kv.second;
@@ -79,7 +79,7 @@ public:
     const std::vector<std::pair<std::string, Json>>& fields() const { return o_; }
 
     std::string dump(int indent = -1) const;
-    /** Parsowanie; przy błędzie rzuca std::runtime_error z pozycją. */
+    /** Parsing; throws std::runtime_error with the position on an error. */
     static Json parse(const std::string& text);
 
 private:

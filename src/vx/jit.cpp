@@ -295,7 +295,7 @@ struct Compiler {
             return;
         }
         if (v.kind == K_NIL) a.imm(T0, (int64_t)Value::NIL_W);
-        else if (v.where == Val::Const) a.imm(T0, (int64_t)(v.kind == K_INT ? Value::small(v.i) : v.kind == K_FLT ? Value::fnum(v.d) : v.kind == K_BOOL ? Value::boolean(v.i != 0) : Value::obj((Obj*)(intptr_t)v.i)).w);
+        else if (v.where == Val::Const) a.imm(T0, (int64_t)(v.kind == K_INT ? Value::whole(v.i) : v.kind == K_FLT ? Value::fnum(v.d) : v.kind == K_BOOL ? Value::boolean(v.i != 0) : Value::obj((Obj*)(intptr_t)v.i)).w);
         else if (v.kind == K_INT) { a.iop(I_SUB, T0, v.reg, Asm::KREG); a.iopImm(I_SUB, T0, T0, 1); }           // KREG + 1 = 2^51 = -INT0
         else { a.imm(T0, (int64_t)(v.kind == K_BOOL ? Value::FALSE_W : Value::OBJ_W)); a.iop(I_ADD, T0, T0, v.reg); }
         a.st(T0, base, o);

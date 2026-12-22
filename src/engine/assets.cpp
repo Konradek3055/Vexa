@@ -1,4 +1,4 @@
-// Import zasobów: obrazy (stb_image), glTF 2.0 / GLB (cgltf) ze skórowaniem i animacjami, OBJ + MTL.
+// Import of assets: images (stb_image), glTF 2.0 / GLB (cgltf) with skinning and animations, OBJ + MTL.
 #include "assets.h"
 
 #include <algorithm>
@@ -86,8 +86,8 @@ std::string base64Encode(const uint8_t* d, size_t n) {
 bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err) {
     int w, h, n;
     unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &n, 4);
-    if (!px) { err = std::string("nie da się odczytać obrazu: ") + stbi_failure_reason(); return false; }
-    // Zbyt duże tekstury zmniejszamy (telefony): najdłuższy bok ≤ 4096
+    if (!px) { err = std::string("the image cannot be read: ") + stbi_failure_reason(); return false; }
+    // Textures that are too large are scaled down (phones): longest side ≤ 4096
     int maxSide = 4096;
     if (w > maxSide || h > maxSide) {
         int nw = w, nh = h;
@@ -145,13 +145,13 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
     opt.file.release = fileRelease;
     opt.file.user_data = &ctx;
     cgltf_data* data = nullptr;
-    if (cgltf_parse(&opt, bytes.data(), bytes.size(), &data) != cgltf_result_success) { err = "zły plik glTF"; return false; }
+    if (cgltf_parse(&opt, bytes.data(), bytes.size(), &data) != cgltf_result_success) { err = "bad glTF file"; return false; }
     struct Free { cgltf_data* d; ~Free() { cgltf_free(d); } } freeGuard{data};
-    if (cgltf_load_buffers(&opt, data, name.c_str()) != cgltf_result_success) { err = "brak danych (.bin) modelu glTF"; return false; }
-    if (cgltf_validate(data) != cgltf_result_success) { err = "model glTF ma błędy"; return false; }
+    if (cgltf_load_buffers(&opt, data, name.c_str()) != cgltf_result_success) { err = "no data (.bin) of the glTF model"; return false; }
+    if (cgltf_validate(data) != cgltf_result_success) { err = "the glTF model has errors"; return false; }
 
     out.name = name;
-    // ---- tekstury (obrazy) w kolejności indeksów; tworzone przy pierwszym użyciu jako kolor albo dane
+    // ---- textures (images) in index order; made on first use as colour or data
     std::map<std::pair<const cgltf_image*, bool>, int> texCache;
     auto tex = [&](const cgltf_texture_view& tv, bool srgb) -> int {
         if (!tv.texture || !tv.texture->image) return -1;
@@ -184,12 +184,12 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
                 }
             } else idx = sink.texture(ctx.dir + uriDecode(u.c_str()), srgb);
         }
-        if (idx >= 0 && tv.texture->sampler && tv.texture->sampler->mag_filter == 9728) { /* NEAREST – zostawiamy domyślne */ }
+        if (idx >= 0 && tv.texture->sampler && tv.texture->sampler->mag_filter == 9728) { /* NEAREST – the default stays */ }
         texCache[key] = idx;
         return idx;
     };
 
-    // ---- materiały
+    // ---- materials
     std::map<const cgltf_material*, int> matIdx;
     Material defMat;
     defMat.rough = 0.7f;
@@ -223,7 +223,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         matIdx[&m] = sink.addMaterial(mt);
     }
 
-    // ---- siatki
+    // ---- meshes
     out.groups.resize(data->meshes_count);
     bool anyBounds = false;
     V3 bmin(1e30f, 1e30f, 1e30f), bmax(-1e30f, -1e30f, -1e30f);
@@ -243,7 +243,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
             }
             if (!pos) continue;
             size_t n = pos->count;
-            if (n > 2'000'000) { err = "siatka za duża (ponad 2 mln wierzchołków)"; return false; }
+            if (n > 2'000'000) { err = "mesh too large (more than 2 million vertices)"; return false; }
             MeshData md;
             md.verts.assign(n * 8, 0.0f);
             for (size_t v = 0; v < n; v++) {
@@ -264,7 +264,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
                 for (size_t i = 0; i < n; i++) md.idx[i] = (uint32_t)i;
             }
             if (!nrm) {
-                // normalne z trójkątów
+                // normals from the triangles
                 for (size_t i = 0; i + 2 < md.idx.size(); i += 3) {
                     uint32_t a = md.idx[i], b = md.idx[i + 1], c = md.idx[i + 2];
                     if (a >= n || b >= n || c >= n) continue;
@@ -297,7 +297,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         }
     }
 
-    // ---- węzły
+    // ---- nodes
     out.nodes.resize(data->nodes_count);
     for (size_t i = 0; i < data->nodes_count; i++) {
         const cgltf_node& n = data->nodes[i];
@@ -305,7 +305,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         o.name = n.name ? n.name : ("node" + std::to_string(i));
         o.parent = n.parent ? (int)(n.parent - data->nodes) : -1;
         if (n.has_matrix) {
-            // rozkład macierzy na T, R, S
+            // decomposition of the matrix into T, R, S
             const float* m = n.matrix;
             o.t = {m[12], m[13], m[14]};
             V3 c0(m[0], m[1], m[2]), c1(m[4], m[5], m[6]), c2(m[8], m[9], m[10]);
@@ -368,7 +368,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         out.clips.push_back(std::move(clip));
     }
     if (anyBounds) { out.bmin = bmin; out.bmax = bmax; }
-    // Granice w przestrzeni modelu (z transformacjami węzłów) – liczone dla siatek nieskórowanych
+    // Bounds in model space (with the transforms of the nodes) – computed for meshes without skinning
     {
         std::vector<M4> g(out.nodes.size());
         bool any = false;
@@ -377,7 +377,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
             M4 m = trs(out.nodes[i].t, out.nodes[i].r, out.nodes[i].s);
             g[i] = out.nodes[i].parent >= 0 && out.nodes[i].parent < (int)i ? g[out.nodes[i].parent] * m : m;
         }
-        // rodzice mogą stać za dziećmi – druga iteracja do skutku
+        // parents may come after children – repeat until nothing changes
         for (int pass = 0; pass < 8; pass++)
             for (size_t i = 0; i < out.nodes.size(); i++) {
                 M4 m = trs(out.nodes[i].t, out.nodes[i].r, out.nodes[i].s);
@@ -391,12 +391,12 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
                 for (size_t a = 0; a < mesh.primitives[pi].attributes_count; a++) {
                     auto& at = mesh.primitives[pi].attributes[a];
                     if (at.type != cgltf_attribute_type_position || !at.data->has_min || !at.data->has_max) continue;
-                    // skórowane siatki leżą w przestrzeni szkieletu – transformacji węzła się nie stosuje
+                    // skinned meshes are in the space of the skeleton – the transform of the node does not apply
                     M4 m = n.skin >= 0 ? M4::identity() : g[i];
                     for (int c = 0; c < 8; c++) {
                         V3 p(c & 1 ? at.data->max[0] : at.data->min[0], c & 2 ? at.data->max[1] : at.data->min[1], c & 4 ? at.data->max[2] : at.data->min[2]);
                         if (n.skin >= 0 && !out.skins.empty()) {
-                            // skórowana: przybliżenie pozą spoczynkową pierwszej kości
+                            // skinned: approximated by the rest pose of the first bone
                             const ModelSkin& sk = out.skins[n.skin];
                             if (!sk.joints.empty()) p = (g[sk.joints[0]] * sk.invBind[0]).point(p);
                         } else p = m.point(p);
@@ -417,7 +417,7 @@ bool loadObj(const std::string& name, const std::vector<uint8_t>& bytes, const A
     std::string text(bytes.begin(), bytes.end());
     std::vector<V3> P, N;
     std::vector<std::pair<float, float>> T;
-    std::map<std::string, int> mats;   // nazwa → indeks materiału w silniku
+    std::map<std::string, int> mats;   // name → material index in the engine
     std::string dir = dirOf(name);
     auto loadMtl = [&](const std::string& file) {
         std::vector<uint8_t> b;
@@ -438,7 +438,7 @@ bool loadObj(const std::string& name, const std::vector<uint8_t>& bytes, const A
             else if (k == "map_Kd" || k == "map_Bump" || k == "bump" || k == "norm") {
                 std::string f, rest;
                 std::getline(ls, rest);
-                // ostatni wyraz to nazwa pliku (pomijamy opcje -bm itp.)
+                // the last word is the file name (options such as -bm are skipped)
                 std::istringstream rs(rest);
                 while (rs >> rest) f = rest;
                 if (f.empty()) continue;
@@ -495,16 +495,16 @@ bool loadObj(const std::string& name, const std::vector<uint8_t>& bytes, const A
                 poly.push_back(id);
             }
             for (size_t i = 1; i + 1 < poly.size(); i++) part().md.idx.insert(part().md.idx.end(), {poly[0], poly[i], poly[i + 1]});
-            if (++faces > 3'000'000) { err = "model OBJ za duży"; return false; }
+            if (++faces > 3'000'000) { err = "OBJ model too large"; return false; }
         }
     }
-    if (P.empty()) { err = "pusty plik OBJ"; return false; }
+    if (P.empty()) { err = "empty OBJ file"; return false; }
     out.name = name;
     out.groups.emplace_back();
     for (auto& pt : parts) {
         if (pt.md.idx.empty()) continue;
         MeshData& md = pt.md;
-        // brakujące normalne → z trójkątów
+        // missing normals → from the triangles
         size_t n = md.verts.size() / 8;
         bool missing = false;
         for (size_t v = 0; v < n && !missing; v++) if (md.verts[v * 8 + 3] == 0 && md.verts[v * 8 + 4] == 0 && md.verts[v * 8 + 5] == 0) missing = true;
@@ -540,7 +540,7 @@ void sampleClip(const AnimClip& c, float t, std::vector<V3>& T, std::vector<Quat
         if (ch.node < 0 || ch.node >= (int)T.size() || ch.times.empty()) continue;
         int comps = ch.path == 1 ? 4 : 3;
         size_t n = ch.times.size();
-        // klucz: dla sześciennej (in-tangent, value, out-tangent)
+        // key: for cubic (in-tangent, value, out-tangent)
         auto val = [&](size_t k, float* o) {
             size_t base = ch.interp == 2 ? (k * 3 + 1) * comps : k * comps;
             for (int i = 0; i < comps; i++) o[i] = base + i < ch.values.size() ? ch.values[base + i] : 0;

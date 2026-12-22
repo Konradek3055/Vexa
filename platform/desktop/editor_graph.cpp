@@ -1,5 +1,5 @@
-// Edytor VX Engine – skrypty wizualne (graf węzłów jak Blueprinty): zdarzenia, akcje, warunki i dane łączone
-// przewodami. Graf kompiluje się do klasy zachowania Graf_<nazwa>, którą przypina się do obiektu.
+// Editor of VX Engine – visual scripts (a node graph like Blueprints): events, actions, conditions and data joined
+// by wires. A graph compiles to the behaviour class Graf_<name>, which is attached to an object.
 #include "editor.h"
 
 #include <imgui.h>
@@ -39,22 +39,22 @@ struct PinRect { int node, pin; bool out; visual::PinType type; ImVec2 pos; };
 }  // namespace
 
 void Editor::graphPanel() {
-    if (!ImGui::Begin("Grafy")) { ImGui::End(); return; }
+    if (!ImGui::Begin("Graphs")) { ImGui::End(); return; }
     Json& graphs = proj.ref("graphs");
     if (!graphs.isObj()) graphs = Json::object();
     if (graphFile.empty() || !graphs.has(graphFile)) graphFile = graphs.size() ? graphs.fields()[0].first : "";
-    // ---- pasek
+    // ---- toolbar
     ImGui::SetNextItemWidth(180);
-    if (ImGui::BeginCombo("##graf", graphFile.empty() ? "(brak grafów)" : graphFile.c_str())) {
+    if (ImGui::BeginCombo("##graf", graphFile.empty() ? "(no graphs)" : graphFile.c_str())) {
         for (auto& [n, g] : graphs.fields()) if (ImGui::Selectable(n.c_str(), n == graphFile)) graphFile = n;
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if (ImGui::Button("+ Nowy graf")) {
+    if (ImGui::Button("+ New graph")) {
         std::string n = "graf" + std::to_string(graphs.size() + 1);
         Json g = Json::object();
         Json nodes = Json::array();
-        // na start: zdarzenie „Co klatkę” połączone z „Obróć” – od razu widać, jak to działa
+        // to begin with: the event "Every frame" wired to "Rotate" – shows at once how it works
         Json a = Json::object(); a.set("id", 1); a.set("type", "on_update"); a.set("x", 40.0); a.set("y", 60.0); a.set("params", Json::object());
         Json b = Json::object(); b.set("id", 2); b.set("type", "rotate"); b.set("x", 320.0); b.set("y", 60.0); b.set("params", Json::object());
         nodes.push(a); nodes.push(b);
@@ -67,8 +67,8 @@ void Editor::graphPanel() {
         assetScanAt = -10;
     }
     if (graphFile.empty()) {
-        ImGui::TextDisabled("Graf to skrypt bez pisania kodu: zdarzenia (Na start, Co klatkę, Gdy klawisz…) łączysz z akcjami.");
-        ImGui::TextDisabled("Kliknij „+ Nowy graf”, a potem przypnij go do obiektu.");
+        ImGui::TextDisabled("A graph is a script without writing code: you connect events (On start, Every frame, When a key…) with actions.");
+        ImGui::TextDisabled("Click \"+ New graph\", then attach it to an object.");
         ImGui::End();
         return;
     }
@@ -79,16 +79,16 @@ void Editor::graphPanel() {
     if (!links.isArr()) links = Json::array();
     std::string cls = visual::className(graphFile);
     ImGui::SameLine();
-    if (ImGui::Button("Przypnij do zaznaczonego", ImVec2(0, 0)) && selected && !play) {
+    if (ImGui::Button("Attach to the selected", ImVec2(0, 0)) && selected && !play) {
         if (Json* e = selEntity()) { e->set("script", cls); applySelected(); snapshot(); status(cls + " → " + (*e)["name"].str()); }
     }
     ImGui::SameLine();
     static bool showCode = false;
-    ImGui::Checkbox("Kod VX", &showCode);
+    ImGui::Checkbox("VX code", &showCode);
     ImGui::SameLine();
     std::string err, code = visual::compile(graphFile, g, err);
     std::string syntax = err.empty() ? vx::VM::check(code) : err;
-    if (syntax.empty()) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1), "Klasa %s gotowa", cls.c_str());
+    if (syntax.empty()) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1), "Class %s is ready", cls.c_str());
     else ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", syntax.c_str());
     bool changed = false;
 
@@ -98,7 +98,7 @@ void Editor::graphPanel() {
         ImGui::EndChild();
         ImGui::SameLine();
     }
-    // ---- płótno
+    // ---- canvas
     ImGui::BeginChild("plotno", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 c0 = ImGui::GetCursorScreenPos(), size = ImGui::GetContentRegionAvail();
@@ -108,7 +108,7 @@ void Editor::graphPanel() {
     for (float x = std::fmod(gview.panX, 24.0f); x < size.x; x += 24) dl->AddLine(ImVec2(c0.x + x, c0.y), ImVec2(c0.x + x, c0.y + size.y), IM_COL32(255, 255, 255, (int)(std::fmod(std::fabs(x - gview.panX), 120.0f) < 1 ? 16 : 7)));
     for (float y = std::fmod(gview.panY, 24.0f); y < size.y; y += 24) dl->AddLine(ImVec2(c0.x, c0.y + y), ImVec2(c0.x + size.x, c0.y + y), IM_COL32(255, 255, 255, (int)(std::fmod(std::fabs(y - gview.panY), 120.0f) < 1 ? 16 : 7)));
     bool canvasHovered = ImGui::IsWindowHovered();
-    // przesuwanie płótna
+    // moving the canvas
     if (canvasHovered && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 2) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0))) {
         gview.panX += io.MouseDelta.x;
         gview.panY += io.MouseDelta.y;
@@ -119,7 +119,7 @@ void Editor::graphPanel() {
     for (auto& n : nodes.items()) nextId = std::max(nextId, (int)n["id"].num() + 1);
     int deleteNode = -1;
     bool nodeHovered = false;
-    // ---- węzły
+    // ---- nodes
     for (auto& n : nodes.items()) {
         const visual::NodeDef* d = visual::def(n["type"].str());
         if (!d) continue;
@@ -128,7 +128,7 @@ void Editor::graphPanel() {
         ImVec2 p(origin.x + (float)n["x"].num(), origin.y + (float)n["y"].num());
         int left = (d->execIn ? 1 : 0) + (int)d->ins.size(), right = (int)d->execOuts.size() + (int)d->outs.size();
         int rows = std::max(left, right);
-        // parametry bez podłączonego wejścia pokazujemy jako pola
+        // parameters without a wired input are shown as fields
         std::vector<const visual::Param*> shownParams;
         for (auto& pr : d->params) {
             bool hidden = false;
@@ -147,7 +147,7 @@ void Editor::graphPanel() {
         dl->AddRectFilled(p, ImVec2(p.x + NODE_W, p.y + HEAD_H), catColor(d->category), 7, ImDrawFlags_RoundCornersTop);
         dl->AddRect(p, ImVec2(p.x + NODE_W, p.y + h), sel ? IM_COL32(255, 180, 40, 255) : IM_COL32(0, 0, 0, 160), 7.0f, 0, sel ? 2.5f : 1.0f);
         dl->AddText(ImVec2(p.x + 10, p.y + 5), IM_COL32(255, 255, 255, 255), d->title.c_str());
-        // nagłówek: przeciąganie i zaznaczenie
+        // header: dragging and selecting
         ImGui::SetCursorScreenPos(p);
         ImGui::InvisibleButton("head", ImVec2(NODE_W, HEAD_H));
         if (ImGui::IsItemHovered()) { nodeHovered = true; if (!d->help.empty()) ImGui::SetTooltip("%s", d->help.c_str()); }
@@ -159,8 +159,8 @@ void Editor::graphPanel() {
         }
         if (ImGui::IsItemDeactivated() && gview.dragNode == id) { gview.dragNode = -1; changed = true; }
         if (ImGui::BeginPopupContextItem("ctx")) {
-            if (ImGui::MenuItem("Usuń węzeł")) deleteNode = id;
-            if (ImGui::MenuItem("Duplikuj")) {
+            if (ImGui::MenuItem("Delete node")) deleteNode = id;
+            if (ImGui::MenuItem("Duplicate")) {
                 Json c = n;
                 c.set("id", nextId++);
                 c.set("x", n["x"].num() + 30); c.set("y", n["y"].num() + 30);
@@ -172,7 +172,7 @@ void Editor::graphPanel() {
             }
             ImGui::EndPopup();
         }
-        // piny
+        // pins
         auto pinAt = [&](bool out, int row) { return ImVec2(out ? p.x + NODE_W : p.x, p.y + HEAD_H + row * ROW_H + ROW_H * 0.5f); };
         int row = 0;
         if (d->execIn) { pins.push_back({id, 0, false, visual::PinType::Exec, pinAt(false, row)}); row++; }
@@ -193,7 +193,7 @@ void Editor::graphPanel() {
             ImVec2 ts = ImGui::CalcTextSize(d->outs[i].name.c_str());
             dl->AddText(ImVec2(pp.x - 12 - ts.x, pp.y - 8), IM_COL32(210, 212, 220, 255), d->outs[i].name.c_str());
         }
-        // pola parametrów
+        // parameter fields
         float py = p.y + HEAD_H + rows * ROW_H + 4;
         Json& params = n.ref("params");
         if (!params.isObj()) params = Json::object();
@@ -223,7 +223,7 @@ void Editor::graphPanel() {
             } else if (pr->kind.rfind("asset:", 0) == 0) {
                 std::string kind = pr->kind.substr(6);
                 std::string cur = params[pr->key].str(pr->def);
-                if (ImGui::BeginCombo("##v", cur.empty() ? "(wybierz)" : cur.c_str())) {
+                if (ImGui::BeginCombo("##v", cur.empty() ? "(choose)" : cur.c_str())) {
                     scanAssets();
                     for (auto& a : assetList) if (a.kind == kind && ImGui::Selectable(a.name.c_str(), a.name == cur)) { params.set(pr->key, a.name); changed = true; }
                     ImGui::EndCombo();
@@ -245,7 +245,7 @@ void Editor::graphPanel() {
         }
         ImGui::PopID();
     }
-    // ---- rysowanie pinów i przewodów
+    // ---- drawing pins and wires
     auto findPin = [&](int node, int pin, bool out) -> const PinRect* {
         for (auto& r : pins) if (r.node == node && r.pin == pin && r.out == out) return &r;
         return nullptr;
@@ -276,7 +276,7 @@ void Editor::graphPanel() {
         if (hov) dl->AddCircle(r.pos, 8, IM_COL32(255, 255, 255, 120), 12, 1.5f);
     }
     dl->ChannelsMerge();
-    // ---- tworzenie połączeń
+    // ---- making wires
     static bool pendingAdd = false;
     static ImVec2 addAt;
     static int pendNode = -1, pendPin = -1;
@@ -284,7 +284,7 @@ void Editor::graphPanel() {
     static visual::PinType pendType = visual::PinType::Exec;
     if (hoverPin && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         if (io.KeyAlt) {
-            // Alt + klik – odłącz pin
+            // Alt + click – disconnect the pin
             auto& L = links.items();
             L.erase(std::remove_if(L.begin(), L.end(), [&](const Json& l) {
                 return hoverPin->out ? ((int)l["from"].num() == hoverPin->node && (int)l["out"].num() == hoverPin->pin)
@@ -295,7 +295,7 @@ void Editor::graphPanel() {
     }
     auto connect = [&](int fn, int fo, int tn, int ti, visual::PinType ft) {
         auto& L = links.items();
-        // wejście danych ma jedno źródło; wyjście wykonania prowadzi do jednego miejsca
+        // a data input has one source; an execution output leads to one place
         L.erase(std::remove_if(L.begin(), L.end(), [&](const Json& l) {
             if (ft == visual::PinType::Exec) return (int)l["from"].num() == fn && (int)l["out"].num() == fo;
             return (int)l["to"].num() == tn && (int)l["in"].num() == ti;
@@ -321,7 +321,7 @@ void Editor::graphPanel() {
                     else connect(hoverPin->node, hoverPin->pin, gview.linkNode, gview.linkPin, pendType);
                 }
             } else if (!hoverPin && canvasHovered) {
-                // puszczone na pustym miejscu – menu nowego węzła, który od razu się podłączy
+                // dropped on an empty spot – menu for a new node, which is wired at once
                 pendingAdd = true;
                 addAt = io.MousePos;
                 pendNode = gview.linkNode; pendPin = gview.linkPin; pendOut = gview.linkOut;
@@ -343,8 +343,8 @@ void Editor::graphPanel() {
         static std::string filter;
         if (ImGui::IsWindowAppearing()) { filter.clear(); ImGui::SetKeyboardFocusHere(); }
         ImGui::SetNextItemWidth(220);
-        ImGui::InputTextWithHint("##f", "Szukaj węzła…", &filter);
-        const char* cats[][2] = {{"event", "Zdarzenia"}, {"action", "Akcje"}, {"data", "Dane"}};
+        ImGui::InputTextWithHint("##f", "Search nodes…", &filter);
+        const char* cats[][2] = {{"event", "Events"}, {"action", "Actions"}, {"data", "Data"}};
         for (auto& c : cats) {
             ImGui::SeparatorText(c[1]);
             for (auto& d : visual::nodeDefs()) {
@@ -355,7 +355,7 @@ void Editor::graphPanel() {
                     for (auto& ch : b) ch = (char)std::tolower((unsigned char)ch);
                     if (a.find(b) == std::string::npos) continue;
                 }
-                // przy podłączaniu: tylko węzły z pasującym pinem
+                // while wiring: only nodes with a pin that fits
                 if (pendNode >= 0) {
                     bool exec = pendType == visual::PinType::Exec;
                     bool fits = pendOut ? (exec ? d.execIn : !d.ins.empty()) : (exec ? !d.execOuts.empty() : !d.outs.empty());
@@ -390,7 +390,7 @@ void Editor::graphPanel() {
         gview.sel = -1;
         changed = true;
     }
-    if (nodes.size() == 0) dl->AddText(ImVec2(c0.x + 20, c0.y + 20), IM_COL32(160, 160, 170, 255), "Prawy przycisk myszy – dodaj węzeł. Przeciągnij z pinu do pinu – połącz. Alt + klik pinu – odłącz.");
+    if (nodes.size() == 0) dl->AddText(ImVec2(c0.x + 20, c0.y + 20), IM_COL32(160, 160, 170, 255), "Right mouse button – add a node. Drag from pin to pin – connect. Alt + click on a pin – disconnect.");
     ImGui::EndChild();
     if (changed && !play) { dirty = true; setTitle(); if (!ImGui::IsAnyItemActive()) snapshot(); }
     ImGui::End();

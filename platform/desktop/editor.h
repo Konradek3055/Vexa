@@ -1,7 +1,7 @@
-// Edytor VX Engine (PC) w stylu Unity/Unreal: pasek narzędzi z Play/Pauza/Krok, Hierarchia (sceny, drzewo,
-// przeciąganie), widok Sceny (kamera latająca, uchwyty przesuń/obróć/skaluj, siatka, kolidery), widok Gry,
-// Inspector z komponentami, przeglądarka Projektu (zasoby z miniaturami, import przeciąganiem plików), edytor
-// skryptów z kolorowaniem i podpowiedziami, Konsola, Animacja (podgląd klipów), Grafy (skrypty wizualne).
+// Editor of VX Engine (PC) in the style of Unity/Unreal: toolbar with Play/Pause/Step, Hierarchy (scenes, tree,
+// dragging), Scene view (flying camera, handles for move/rotate/scale, grid, colliders), Game view,
+// Inspector with components, Project browser (assets with thumbnails, import by dropping files), script
+// editor with colours and suggestions, Console, Animation (clip preview), Graphs (visual scripts).
 #pragma once
 
 #include <functional>
@@ -22,9 +22,9 @@ namespace vxe {
 struct Thumb { unsigned tex = 0; int w = 0, h = 0; bool tried = false; };
 
 struct AssetItem {
-    std::string name;      // nazwa zasobu (ścieżka względna) albo plik skryptu / prefab / scena / graf
+    std::string name;      // asset name (relative path) or script file / prefab / scene / graph
     std::string kind;      // model, image, sound, script, prefab, scene, graph, other
-    std::string folder;    // folder w przeglądarce
+    std::string folder;    // folder in the browser
     bool embedded = false;
 };
 
@@ -32,27 +32,27 @@ class Editor {
 public:
     Editor(GLFWwindow* win, std::string path);
     ~Editor();
-    /** Jedna klatka interfejsu (wywołać między ImGui::NewFrame a ImGui::Render). */
+    /** One frame of the interface (call between ImGui::NewFrame and ImGui::Render). */
     void frame(float dt);
     bool wantsQuit() const { return quit; }
     void setTitle();
-    /** Domyślny układ okien (pierwsze uruchomienie albo Okno → Przywróć układ). */
+    /** Default window layout (first start or Window → Restore the window layout). */
     std::function<void(unsigned)> layout;
     void resetLayout() { layoutPending = true; }
-    /** Pliki upuszczone na okno (Eksplorator) → import do projektu. */
+    /** Files dropped on the window (Explorer) → import into the project. */
     void dropFiles(const std::vector<std::string>& files);
 
 private:
     GLFWwindow* win;
     std::string path;
     Json proj;
-    std::string sceneName;            // edytowana scena
+    std::string sceneName;            // the edited scene
     bool dirty = false;
     bool quit = false;
     bool layoutPending = false;
     int focusScene = 0;
-    std::unique_ptr<Engine> edit;     // scena w edytorze (bez skryptów)
-    std::unique_ptr<Engine> play;     // uruchomiona gra
+    std::unique_ptr<Engine> edit;     // the scene in the editor (without scripts)
+    std::unique_ptr<Engine> play;     // the running game
     bool paused = false, stepOnce = false;
     std::unique_ptr<audio::Device> sound;
     Renderer renderer;
@@ -60,61 +60,61 @@ private:
     std::string statusMsg;
     float statusTime = 0;
     float fps = 60;
-    // historia zmian
+    // history of changes
     std::vector<std::string> undo, redo;
     std::string undoBase;
     std::vector<std::string> console;
-    // widok sceny: kamera latająca (jak w Unity: PPM + WSAD, Alt+LPM orbita, środkowy – przesuwanie)
+    // scene view: flying camera (as in Unity: RMB + WSAD, Alt+LMB orbit, middle button – pan)
     struct Target { unsigned fbo = 0, color = 0, depth = 0; int w = 0, h = 0; };
     Target sceneRT, gameRT, thumbRT;
     V3 camEye{8, 7, 12};
     float yaw = 3.75f, pitch = -0.42f, pivotDist = 14;
     float flySpeed = 8;
-    int gizmoMode = 1;                // 0 rączka (Q), 1 przesuń (W), 2 obróć (E), 3 skaluj (R)
+    int gizmoMode = 1;                // 0 hand (Q), 1 move (W), 2 rotate (E), 3 scale (R)
     bool localSpace = false;
     bool snap = false;
     float snapMove = 0.5f, snapRot = 15, snapScale = 0.1f;
-    int gizmoAxis = -1;               // 0..2 oś, 3..5 płaszczyzna (YZ, XZ, XY), 6 całość
+    int gizmoAxis = -1;               // 0..2 axis, 3..5 plane (YZ, XZ, XY), 6 everything
     float gizmoAccum[3] = {0, 0, 0};
     Json gizmoStartVal;
     bool showGrid = true, showColliders = true, showStats = false;
-    int gameAspect = 0;               // 0 dowolny, 1 16:9, 2 9:16, 3 4:3
+    int gameAspect = 0;               // 0 any, 1 16:9, 2 9:16, 3 4:3
     bool gameTicked = false;
     int gameW = 1280, gameH = 720;
-    V3 gizmoStartPos;                 // pozycja/obrót/skala na początku przeciągania
+    V3 gizmoStartPos;                 // position/rotation/scale at the beginning of a drag
     V3 gizmoStartHit;
     float gizmoStartAngle = 0;
     float gizmoStartMouse[2] = {0, 0};
     void tickPlay(float dt, const Input& in);
-    // panele
+    // panels
     bool showApi = false, showAbout = false, showImport = false, showNewScene = false;
     std::string importPath;
     bool importEmbed = false;
-    std::string newSceneName = "poziom2";
+    std::string newSceneName = "level2";
     std::string hierarchyFilter, assetFilter;
-    std::string assetFolder = "";     // bieżący folder przeglądarki
+    std::string assetFolder = "";     // current folder of the browser
     float tileSize = 84;
     int renameId = 0;
     std::string renameBuf;
     std::vector<AssetItem> assetList;
     double assetScanAt = -10;
     std::map<std::string, Thumb> thumbs;
-    // skrypty
+    // scripts
     std::unique_ptr<TextEditor> code;
     std::string codeFile = "main.vx";
     std::string codeError;
     int codeErrorLine = -1;
     bool codeFocus = false;
-    // animacja (podgląd w edytorze)
+    // animation (preview in the editor)
     std::string animClip;
     float animT = 0;
     bool animPlaying = true;
-    // grafy (skrypty wizualne)
+    // graphs (visual scripts)
     std::string graphFile;
     struct GraphView { float panX = 40, panY = 40, zoom = 1; int dragNode = -1, linkNode = -1, linkPin = -1; bool linkOut = true; int sel = -1; };
     GraphView gview;
 
-    // ---- rdzeń
+    // ---- core
     void rebuild();
     void snapshot();
     void doUndo();
@@ -140,7 +140,7 @@ private:
     void openScript(const std::string& file, int line = -1);
     std::vector<std::string> behaviourClasses();
 
-    // ---- okna
+    // ---- windows
     void menuBar();
     void toolbar();
     void hierarchy();
@@ -157,7 +157,7 @@ private:
     void dialogs();
     void statusBar();
 
-    // ---- widok sceny
+    // ---- scene view
     V3 camFwd() const;
     V3 pivot() const { return camEye + camFwd() * pivotDist; }
     bool ensureTarget(Target& t, int w, int h);
@@ -167,7 +167,7 @@ private:
     void axisWidget(float ox, float oy, float vw);
     V3 groundAt(float mx, float my, float vw, float vh, float y = 0);
 
-    // ---- zasoby
+    // ---- assets
     void scanAssets();
     Thumb& thumb(const AssetItem& a);
     void makeThumb(const std::string& name, const std::string& kind, Thumb& t);
@@ -176,10 +176,10 @@ private:
     void dropAssetOnScene(const std::string& name, const std::string& kind, V3 at, int targetId);
 };
 
-/** Okno wyboru pliku systemu (Windows); gdzie indziej pusty napis = użyj pola tekstowego. */
+/** File dialog of the system (Windows); elsewhere an empty text = use the text field. */
 std::string openFileDialog(const char* filter, bool save, const std::string& def = "");
 
-/** Ikony rysowane wektorowo (bez czcionek z ikonami). */
+/** Icons drawn as vectors (no icon fonts). */
 namespace icons {
 void draw(const char* kind, float x, float y, float s, unsigned col);
 bool button(const char* id, const char* kind, bool active, const char* tip, float size = 26);

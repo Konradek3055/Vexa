@@ -1,4 +1,4 @@
-# Platformówka 3D (widok z boku): zbieraj monety, omijaj wrogów, dojdź do flagi. Poziomy z ziarna projektu.
+# 3D platformer (side view): collect coins, avoid enemies, reach the flag. Levels from the seed of the project.
 LEVELS = max(1, min(5, C.get("levels", 3)))
 LEN = 34 + 10 * C.get("length", 2)
 level = 1

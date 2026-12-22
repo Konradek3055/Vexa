@@ -17,7 +17,7 @@ Json create(const std::string& name) {
     Json p = Json::parse(R"({"format":"vx-project","version":1,"name":"","settings":{"start_scene":"main","screen_width":360},
       "scenes":{"main":{"environment":{"sky_top":"#4a90d9","sky_bottom":"#cfe6f5","sun":[-0.5,-1,-0.35],"sun_color":"#fff4e0","sun_power":1,
       "ambient":"#8fa6c4","fog":["#cfe6f5",40,150],"shadows":true,"shadow_size":25,"camera":{"pos":[0,6,12],"target":[0,0,0],"fov":60}},
-      "entities":[{"id":1,"name":"Podłoga","shape":"plane","pos":[0,0,0],"rot":[0,0,0],"scale":[30,1,30],"color":"#7fa86a","pattern":"noise",
+      "entities":[{"id":1,"name":"Floor","shape":"plane","pos":[0,0,0],"rot":[0,0,0],"scale":[30,1,30],"color":"#7fa86a","pattern":"noise",
       "pattern_color":"#2e4d2266","pattern_scale":0.5,"body":"static"}]}},
       "scripts":{"main.vx":"def start():\n    pass\n\ndef update(dt):\n    pass\n\ndef draw():\n    pass\n"},"assets":{}})");
     p.set("name", name);
@@ -63,20 +63,20 @@ Json newEntity(Json& proj, const std::string& shape) {
 
 bool load(const std::string& path, Json& out, std::string& err) {
     std::ifstream f(path, std::ios::binary);
-    if (!f) { err = "Nie można otworzyć " + path; return false; }
+    if (!f) { err = "Cannot open " + path; return false; }
     std::stringstream ss;
     ss << f.rdbuf();
     std::string src = ss.str();
     try {
         if (path.size() > 3 && path.substr(path.size() - 3) == ".vx") {
-            // sam skrypt → projekt z jednym plikiem main.vx i pustą sceną
-            out = create("Skrypt");
+            // a script alone → a project with one file main.vx and an empty scene
+            out = create("Script");
             scene(out).ref("entities") = Json::array();
             out.ref("scripts").set("main.vx", src);
             return true;
         }
         out = Json::parse(src);
-        if (out["format"].str() != "vx-project") { err = "To nie jest projekt VX"; return false; }
+        if (out["format"].str() != "vx-project") { err = "This is not a VX project"; return false; }
         return true;
     } catch (std::exception& e) {
         err = e.what();
@@ -86,7 +86,7 @@ bool load(const std::string& path, Json& out, std::string& err) {
 
 bool save(const std::string& path, const Json& proj, std::string& err) {
     std::ofstream f(path, std::ios::binary);
-    if (!f) { err = "Nie można zapisać " + path; return false; }
+    if (!f) { err = "Cannot save " + path; return false; }
     f << proj.dump(2) << "\n";
     return true;
 }
@@ -104,7 +104,7 @@ Json check(const Json& proj) {
 Json makePrefab(Json& proj, int id, const std::string& sceneName) {
     Json* root = entity(proj, id, sceneName);
     if (!root) return Json();
-    // korzeń + wszystkie dzieci (rekurencyjnie), pozycja korzenia względem prefabu = 0
+    // root + all children (recursively), position of the root relative to the prefab = 0
     std::vector<int> ids{id};
     auto& list = scene(proj, sceneName).ref("entities").items();
     for (size_t k = 0; k < ids.size(); k++)
@@ -165,22 +165,22 @@ std::string importAsset(Json& proj, const std::string& projectPath, const std::s
     std::error_code ec;
     fs::path src(file);
     std::ifstream in(file, std::ios::binary);
-    if (!in) { err = "Nie można otworzyć " + file; return ""; }
+    if (!in) { err = "Cannot open " + file; return ""; }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     std::string kind = assetKind(file);
-    std::string folder = kind == "model" ? "modele/" : kind == "image" ? "tekstury/" : kind == "sound" ? "dzwieki/" : "zasoby/";
+    std::string folder = kind == "model" ? "modele/" : kind == "image" ? "textures/" : kind == "sound" ? "sounds/" : "zasoby/";
     std::string name = folder + src.filename().string();
     Json a = Json::object();
     a.set("type", kind);
     if (embed || projectPath.empty()) {
-        if (bytes.size() > 24 * 1024 * 1024) { err = "Plik za duży do osadzenia (ponad 24 MB) – zapisz projekt i dodaj jako plik"; return ""; }
+        if (bytes.size() > 24 * 1024 * 1024) { err = "The file is too large to embed (more than 24 MB) – save the project and add it as a file"; return ""; }
         a.set("data", assets::base64Encode(bytes.data(), bytes.size()));
     } else {
         fs::path dst = fs::path(assets::dirOf(projectPath)) / name;
         fs::create_directories(dst.parent_path(), ec);
         if (fs::absolute(src, ec) != fs::absolute(dst, ec)) fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
-        if (ec) { err = "Kopiowanie: " + ec.message(); return ""; }
-        // model .gltf: pliki .bin i tekstury z tego samego folderu
+        if (ec) { err = "Copying: " + ec.message(); return ""; }
+        // .gltf model: .bin files and textures from the same folder
         if (assets::ext(file) == "gltf") {
             for (auto& f : fs::directory_iterator(src.parent_path(), ec)) {
                 std::string e2 = assets::ext(f.path().string());
@@ -217,7 +217,7 @@ Json Api::handle(const Json& c) {
                               "graph_nodes set_graph{name,graph} get_graph{name}");
             return r;
         }
-        if (cmd == "new") { proj = project::create(c["name"].str("Nowy projekt")); path.clear(); return ok(); }
+        if (cmd == "new") { proj = project::create(c["name"].str("New project")); path.clear(); return ok(); }
         if (cmd == "open") {
             std::string err;
             if (!project::load(c["path"].str(), proj, err)) return fail(err);
@@ -234,7 +234,7 @@ Json Api::handle(const Json& c) {
         }
         if (cmd == "get_project") { Json r = ok(); r.set("project", proj); return r; }
         if (cmd == "set_project") {
-            if (c["project"]["format"].str() != "vx-project") return fail("project: brak format=vx-project");
+            if (c["project"]["format"].str() != "vx-project") return fail("project: no format=vx-project");
             proj = c["project"];
             return ok();
         }
@@ -257,7 +257,7 @@ Json Api::handle(const Json& c) {
         }
         if (cmd == "set") {
             Json* e = project::entity(proj, (int)c["id"].num());
-            if (!e) return fail("Nie ma obiektu o id " + std::to_string((int)c["id"].num()));
+            if (!e) return fail("There is no object with id " + std::to_string((int)c["id"].num()));
             for (auto& [k, v] : c["entity"].fields()) if (k != "id") e->set(k, v);
             return ok();
         }
@@ -265,7 +265,7 @@ Json Api::handle(const Json& c) {
             auto& list = project::scene(proj).ref("entities").items();
             int id = (int)c["id"].num();
             for (size_t i = 0; i < list.size(); i++) if ((int)list[i]["id"].num() == id) { list.erase(list.begin() + i); return ok(); }
-            return fail("Nie ma takiego obiektu");
+            return fail("There is no such object");
         }
         if (cmd == "env") {
             Json& env = project::scene(proj).ref("environment");
@@ -298,7 +298,7 @@ Json Api::handle(const Json& c) {
         }
         if (cmd == "add_asset") {
             std::string n = c["name"].str();
-            if (!assets::safeName(n)) return fail("Zła nazwa zasobu (względna, bez ..)");
+            if (!assets::safeName(n)) return fail("Bad asset name (relative, without ..)");
             Json a = Json::object();
             a.set("type", project::assetKind(n));
             a.set("data", c["data_base64"].str());
@@ -315,14 +315,14 @@ Json Api::handle(const Json& c) {
         }
         if (cmd == "add_scene") {
             std::string n = c["name"].str();
-            if (n.empty() || proj["scenes"].has(n)) return fail("Podaj nową nazwę sceny");
-            Json sc = project::scene(proj);   // kopia środowiska bieżącej sceny, bez obiektów
+            if (n.empty() || proj["scenes"].has(n)) return fail("Give a new name for the scene");
+            Json sc = project::scene(proj);   // a copy of the environment of the current scene, without objects
             sc.set("entities", Json::array());
             proj.ref("scenes").set(n, sc);
             return ok();
         }
         if (cmd == "set_start_scene") {
-            if (!proj["scenes"].has(c["name"].str())) return fail("Nie ma takiej sceny");
+            if (!proj["scenes"].has(c["name"].str())) return fail("There is no such scene");
             proj.ref("settings").set("start_scene", c["name"].str());
             return ok();
         }
@@ -334,7 +334,7 @@ Json Api::handle(const Json& c) {
         }
         if (cmd == "make_prefab") {
             Json pf = project::makePrefab(proj, (int)c["id"].num());
-            if (!pf.isObj()) return fail("Nie ma obiektu o id " + std::to_string((int)c["id"].num()));
+            if (!pf.isObj()) return fail("There is no object with id " + std::to_string((int)c["id"].num()));
             std::string n = c["name"].str(pf["entities"][0]["name"].str("Prefab"));
             proj.ref("prefabs").set(n, pf);
             Json r = ok(); r.set("name", n); return r;
@@ -365,7 +365,7 @@ Json Api::handle(const Json& c) {
             std::vector<uint8_t> px;
             for (int i = 0; i < frames && err.empty(); i++) {
                 Input in;
-                // wejście sterujące: {"keys": ["right","space"]} na cały test albo {"timeline":[{"from":0,"to":30,"keys":[...]}]}
+                // control input: {"keys": ["right","space"]} for the whole test or {"timeline":[{"from":0,"to":30,"keys":[...]}]}
                 for (auto& k : c["keys"].items()) in.keysDown.push_back(k.str());
                 for (auto& t : c["timeline"].items())
                     if (i >= t["from"].num() && i < t["to"].num(1e9)) for (auto& k : t["keys"].items()) in.keysDown.push_back(k.str());
@@ -386,7 +386,7 @@ Json Api::handle(const Json& c) {
             }
             return r;
         }
-        return fail("Nieznane polecenie '" + cmd + "' (spróbuj {\"cmd\":\"help\"})");
+        return fail("Unknown command '" + cmd + "' (try {\"cmd\":\"help\"})");
     } catch (std::exception& e) {
         return fail(e.what());
     }

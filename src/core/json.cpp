@@ -43,7 +43,7 @@ void Json::dumpTo(std::string& out, int indent, int depth) const {
         case Str: escape(out, s_); break;
         case Arr: {
             out += '[';
-            // krótkie tablice liczb w jednej linii (pozycje, kolory)
+            // short arrays of numbers on one line (positions, colours)
             bool flat = a_.size() <= 4;
             for (auto& x : a_) if (x.t == Arr || x.t == Obj) flat = false;
             for (size_t i = 0; i < a_.size(); i++) {
@@ -86,13 +86,13 @@ struct P {
     [[noreturn]] void fail(const char* m) {
         int line = 1;
         for (size_t k = 0; k < i && k < s.size(); k++) if (s[k] == '\n') line++;
-        throw std::runtime_error(std::string("JSON: ") + m + " (linia " + std::to_string(line) + ")");
+        throw std::runtime_error(std::string("JSON: ") + m + " (line " + std::to_string(line) + ")");
     }
     void ws() { while (i < s.size() && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) i++; }
     Json value() {
         ws();
-        if (i >= s.size()) fail("nieoczekiwany koniec");
-        if (++depth > 200) fail("za głęboko zagnieżdżone");
+        if (i >= s.size()) fail("unexpected end");
+        if (++depth > 200) fail("nested too deeply");
         Json r;
         char c = s[i];
         if (c == '{') {
@@ -111,7 +111,7 @@ struct P {
                 ws();
                 if (i < s.size() && s[i] == ',') { i++; continue; }
                 if (i < s.size() && s[i] == '}') { i++; break; }
-                fail("oczekiwano ',' albo '}'");
+                fail("expected ',' or '}'");
             }
         } else if (c == '[') {
             i++;
@@ -123,7 +123,7 @@ struct P {
                 ws();
                 if (i < s.size() && s[i] == ',') { i++; continue; }
                 if (i < s.size() && s[i] == ']') { i++; break; }
-                fail("oczekiwano ',' albo ']'");
+                fail("expected ',' or ']'");
             }
         } else if (c == '"') r = Json(string());
         else if (s.compare(i, 4, "true") == 0) { i += 4; r = Json(true); }
@@ -133,7 +133,7 @@ struct P {
             const char* st = s.c_str() + i;
             char* end;
             double d = std::strtod(st, &end);
-            if (end == st) fail("zła liczba");
+            if (end == st) fail("bad number");
             i += end - st;
             r = Json(d);
         } else fail("nieoczekiwany znak");
@@ -144,11 +144,11 @@ struct P {
         i++;
         std::string out;
         while (true) {
-            if (i >= s.size()) fail("niezamknięty napis");
+            if (i >= s.size()) fail("text without an end");
             char c = s[i++];
             if (c == '"') break;
             if (c != '\\') { out += c; continue; }
-            if (i >= s.size()) fail("zły znak ucieczki");
+            if (i >= s.size()) fail("bad escape character");
             char e = s[i++];
             switch (e) {
                 case 'n': out += '\n'; break;
@@ -157,7 +157,7 @@ struct P {
                 case 'b': out += '\b'; break;
                 case 'f': out += '\f'; break;
                 case 'u': {
-                    if (i + 4 > s.size()) fail("zły \\u");
+                    if (i + 4 > s.size()) fail("bad \\u");
                     unsigned cp = (unsigned)std::strtoul(s.substr(i, 4).c_str(), nullptr, 16);
                     i += 4;
                     if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 <= s.size() && s[i] == '\\' && s[i + 1] == 'u') {
@@ -184,7 +184,7 @@ Json Json::parse(const std::string& text) {
     P p{text};
     Json r = p.value();
     p.ws();
-    if (p.i != text.size()) p.fail("nadmiarowe znaki po końcu");
+    if (p.i != text.size()) p.fail("extra characters after the end");
     return r;
 }
 

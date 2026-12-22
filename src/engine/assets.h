@@ -1,5 +1,5 @@
-// Zasoby projektu: obrazy (PNG/JPG/TGA/BMP), modele 3D (glTF 2.0 / GLB, OBJ + MTL) z materiałami, szkieletami
-// i animacjami. Pliki czyta funkcja platformy albo dane osadzone w projekcie (base64), nigdy spoza projektu.
+// Project assets: images (PNG/JPG/TGA/BMP), 3D models (glTF 2.0 / GLB, OBJ + MTL) with materials, skeletons
+// and animations. Files are read by a function of the platform or come embedded in the project (base64), never from outside the project.
 #pragma once
 
 #include <cstdint>
@@ -19,8 +19,8 @@ struct TextureData {
     int w = 0, h = 0;
     std::vector<uint8_t> rgba;
     int version = 1;
-    bool srgb = true;      // kolor (sRGB) czy dane (normalne, szorstkość)
-    bool nearest = false;  // piksel-art: bez wygładzania
+    bool srgb = true;      // colour (sRGB) or data (normals, roughness)
+    bool nearest = false;  // pixel art: no smoothing
 };
 
 struct ModelNode {
@@ -29,30 +29,30 @@ struct ModelNode {
     V3 t;
     Quat r;
     V3 s{1, 1, 1};
-    int group = -1;  // siatki węzła (indeks w ModelAsset::groups)
+    int group = -1;  // meshes of a node (index in ModelAsset::groups)
     int skin = -1;
 };
 
 struct ModelPrim { int mesh; int mat; };
 struct ModelSkin { std::vector<int> joints; std::vector<M4> invBind; };
-struct AnimChannel { int node; int path; int interp; std::vector<float> times, values; };  // path: 0 T, 1 R, 2 S; interp: 0 liniowa, 1 skok, 2 sześcienna
+struct AnimChannel { int node; int path; int interp; std::vector<float> times, values; };  // path: 0 T, 1 R, 2 S; interp: 0 linear, 1 step, 2 cubic
 struct AnimClip { std::string name; float duration = 0; std::vector<AnimChannel> ch; };
 
 struct ModelAsset {
     std::string name;
     std::vector<ModelNode> nodes;
     std::vector<std::vector<ModelPrim>> groups;
-    std::vector<int> materials;      // indeksy materiałów w Engine
+    std::vector<int> materials;      // material indices in Engine
     std::vector<ModelSkin> skins;
     std::vector<AnimClip> clips;
-    V3 bmin{-0.5f, -0.5f, -0.5f}, bmax{0.5f, 0.5f, 0.5f};  // granice w pozie spoczynkowej
+    V3 bmin{-0.5f, -0.5f, -0.5f}, bmax{0.5f, 0.5f, 0.5f};  // bounds in the rest pose
 };
 
 using AssetReader = std::function<bool(const std::string& name, std::vector<uint8_t>& out)>;
 
 namespace assets {
 
-/** Bezpieczna nazwa zasobu: względna, bez "..", bez dysku – projekt nie może czytać plików systemu. */
+/** Safe asset name: relative, no "..", no drive – a project cannot read system files. */
 bool safeName(const std::string& name);
 std::string dirOf(const std::string& name);
 std::string ext(const std::string& name);
@@ -61,18 +61,18 @@ std::string base64Encode(const uint8_t* d, size_t n);
 
 bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err);
 
-/** Wynik importu: siatki, materiały i tekstury trafiają do list silnika (callbacki zwracają indeksy). */
+/** Import result: meshes, materials and textures go to the engine's lists (the callbacks return indices). */
 struct Sink {
     std::function<int(MeshData&&)> addMesh;
     std::function<int(const Material&)> addMaterial;
-    std::function<int(const std::string& name, bool srgb)> texture;           // tekstura z pliku (z cache)
-    std::function<int(const std::string& key, TextureData&&)> addTexture;      // tekstura osadzona w modelu
+    std::function<int(const std::string& name, bool srgb)> texture;           // texture from a file (cached)
+    std::function<int(const std::string& key, TextureData&&)> addTexture;      // texture embedded in the model
 };
 
 bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const AssetReader& read, Sink& sink, ModelAsset& out, std::string& err);
 bool loadObj(const std::string& name, const std::vector<uint8_t>& bytes, const AssetReader& read, Sink& sink, ModelAsset& out, std::string& err);
 
-/** Próbkowanie klipu: lokalne T/R/S węzłów (tablice o rozmiarze nodes, wcześniej wypełnione pozą spoczynkową). */
+/** Samples a clip: local T/R/S of the nodes (arrays of size nodes, filled with the rest pose beforehand). */
 void sampleClip(const AnimClip& c, float t, std::vector<V3>& T, std::vector<Quat>& R, std::vector<V3>& S);
 
 }  // namespace assets

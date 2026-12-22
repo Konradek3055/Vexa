@@ -1,4 +1,4 @@
-# Demo 3D: kulka skacze po platformach i zbiera monety. Sterowanie: pad (drążek + A).
+# 3D demo: a ball jumps over platforms and collects coins. Controls: pad (stick + A).
 import math
 from random import uniform
 
@@ -48,10 +48,10 @@ def start():
         c.add(Coin())
     for i in range(6):
         spawn("cone", uniform(-6, 6), 1, uniform(-6, 6), size=(1, 2, 1), color="#2e7d32", body="static")
-    player = spawn("sphere", 0, 2, 0, size=1, color="#ff7043", body="dynamic", name="gracz")
+    player = spawn("sphere", 0, 2, 0, size=1, color="#ff7043", body="dynamic", name="player")
     player.add(Player())
     camera_follow(player, distance=9, height=5, rotate=False)
 
 def draw():
-    text(f"Monety: {score}/8", 16, 16, 24, "white")
+    text(f"Coins: {score}/8", 16, 16, 24, "white")
     text("VX Engine · 3D", width() - 16, 16, 16, (1, 1, 1, 0.7), "right")

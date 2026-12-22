@@ -1,4 +1,4 @@
-# Gra rytmiczna: nuty spadają w 4 torach – dotknij toru (albo strzałki), gdy nuta jest na linii.
+# Rhythm game: notes fall in 4 lanes – touch a lane (or press an arrow) when a note is on the line.
 LANES = 4
 SONGS = max(1, min(4, C.get("levels", 2)))
 BPM = 90 + SPEED * 12

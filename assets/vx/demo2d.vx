@@ -1,4 +1,4 @@
-# Demo 2D: kosmiczna strzelanka. Dotknij, by strzelić; drążek – ruch.
+# 2D demo: a space shooter. Touch to shoot; stick – move.
 from random import uniform, randint
 
 class Ship:
@@ -63,4 +63,4 @@ def draw():
         circle(e["x"] - 5, e["y"] - 3, 4, "white")
         circle(e["x"] + 5, e["y"] - 3, 4, "white")
     tri(ship.x, ship.y - 22, ship.x - 18, ship.y + 16, ship.x + 18, ship.y + 16, "#4fc3f7")
-    text(f"Punkty: {score}", 16, 16, 24, "white")
+    text(f"Points: {score}", 16, 16, 24, "white")

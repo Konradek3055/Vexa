@@ -1,6 +1,6 @@
-// Skrypty wizualne VX: graf węzłów (PC – jak Blueprinty) albo bloki (telefon – jak Scratch). Ten sam format
-// w projekcie: project.graphs[nazwa] = {"nodes":[{id,type,x,y,params}], "links":[{from,out,to,in}]}.
-// Graf kompiluje się do zwykłej klasy zachowania VX „Graf_<nazwa>” – działa jak skrypt pisany ręcznie.
+// Visual scripts of VX: a node graph (PC – like Blueprints) or blocks (phone – like Scratch). The same format
+// in the project: project.graphs[name] = {"nodes":[{id,type,x,y,params}], "links":[{from,out,to,in}]}.
+// A graph compiles to an ordinary VX behaviour class "Graf_<name>" – it works like a script written by hand.
 #pragma once
 
 #include <string>
@@ -13,7 +13,7 @@ namespace visual {
 
 enum class PinType { Exec, Number, Bool, Text, Object, Any };
 
-struct Pin { std::string name; PinType type; std::string param; };   // param: nazwa parametru węzła dla wartości domyślnej
+struct Pin { std::string name; PinType type; std::string param; };   // param: name of the node's parameter for the default value
 struct Param { std::string key, label, kind, def; };                // kind: number, text, bool, key, choice:a|b|c, asset:model|image|sound|prefab|scene
 
 struct NodeDef {
@@ -26,11 +26,11 @@ struct NodeDef {
 
 const std::vector<NodeDef>& nodeDefs();
 const NodeDef* def(const std::string& type);
-/** Definicje węzłów jako JSON (dla edytora bloków na Androidzie). */
+/** Node definitions as JSON (for the block editor on Android). */
 Json defsJson();
-/** Nazwa klasy dla grafu. */
+/** Class name of a graph. */
 std::string className(const std::string& graphName);
-/** Kod VX klasy zachowania z grafu; błędy (np. pętla danych) trafiają do err. */
+/** VX code of the behaviour class of a graph; errors (e.g. a data loop) go to err. */
 std::string compile(const std::string& graphName, const Json& graph, std::string& err);
 
 }  // namespace visual

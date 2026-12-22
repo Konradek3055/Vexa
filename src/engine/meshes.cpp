@@ -1,4 +1,4 @@
-// Siatki wbudowane: sześcian, kula, płaszczyzna, walec, stożek, piramida, dysk, torus, kapsuła (rozmiar 1).
+// Built-in meshes: cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule (size 1).
 #include <cmath>
 
 #include "engine.h"
@@ -11,7 +11,7 @@ constexpr float PI = 3.14159265358979f;
 
 struct B {
     MeshData m;
-    // współrzędne tekstury: domyślnie rzut z osi dominującej normalnej (tekstury na kształtach wbudowanych)
+    // texture coordinates: by default projected along the dominant axis of the normal (textures on built-in shapes)
     uint32_t v(V3 p, V3 n, float u, float w) {
         m.verts.insert(m.verts.end(), {p.x, p.y, p.z, n.x, n.y, n.z, u, w});
         return (uint32_t)(m.verts.size() / 8 - 1);

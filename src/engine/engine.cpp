@@ -1,4 +1,4 @@
-// Silnik: scena, fizyka, kamera, wejście, rysowanie 2D i wiązania z językiem VX.
+// Engine: scene, physics, camera, input, 2D drawing and the bindings to the VX language.
 #include "engine.h"
 
 #include <algorithm>
@@ -12,7 +12,7 @@
 
 namespace vxe {
 
-// Biblioteka standardowa silnika napisana w VX (jak moduły Unity/Unreal): zachowania, wektory, timery, animacje.
+// Standard library of the engine written in VX (like the modules of Unity/Unreal): behaviours, vectors, timers, animations.
 static const char* PRELUDE = R"VX(
 import math
 
@@ -23,7 +23,7 @@ class Behaviour:
         pass
 
 
-# Vec3 jest natywny (rdzeń języka VX, C++)
+# Vec3 is native (core of the VX language, C++)
 
 _timers = []
 _tweens = []
@@ -105,7 +105,7 @@ V3 Entity::center() const {
     V3 c = (lmin + lmax) * 0.5f;
     return pos + M4::rotate(rot).dir(c * scale);
 }
-// Granice w świecie: obrócone pudełko → najmniejszy prostopadłościan osiowy, który je zawiera
+// Bounds in the world: rotated box → the smallest axis-aligned box that contains it
 static V3 worldHalf(const Entity& e) {
     V3 h = e.halfExt();
     if (e.rot.x == 0 && e.rot.y == 0 && e.rot.z == 0) return h;
@@ -117,7 +117,7 @@ static V3 worldHalf(const Entity& e) {
 V3 Entity::aabbMin() const { return center() - worldHalf(*this); }
 V3 Entity::aabbMax() const { return center() + worldHalf(*this); }
 
-// ====================================================================== kolory
+// ====================================================================== colours
 
 static const std::unordered_map<std::string, uint32_t> NAMED = {
     {"white", 0xffffff}, {"black", 0x000000}, {"red", 0xe53935}, {"green", 0x43a047}, {"blue", 0x1e88e5}, {"yellow", 0xfdd835},
@@ -133,7 +133,7 @@ static Color parseColor(VM& vm, Value v, Color def = {}) {
         if (!s.empty() && s[0] == '#') {
             std::string h = s.substr(1);
             if (h.size() == 3 || h.size() == 4) { std::string e; for (char c : h) { e += c; e += c; } h = e; }
-            if (h.size() != 6 && h.size() != 8) vm.error("Zły kolor: " + s);
+            if (h.size() != 6 && h.size() != 8) vm.error("Bad color: " + s);
             unsigned long x = std::stoul(h, nullptr, 16);
             Color c;
             if (h.size() == 8) { c.r = ((x >> 24) & 255) / 255.0f; c.g = ((x >> 16) & 255) / 255.0f; c.b = ((x >> 8) & 255) / 255.0f; c.a = (x & 255) / 255.0f; }
@@ -143,25 +143,25 @@ static Color parseColor(VM& vm, Value v, Color def = {}) {
         std::string low = s;
         for (auto& ch : low) ch = (char)std::tolower((unsigned char)ch);
         auto it = NAMED.find(low);
-        if (it == NAMED.end()) vm.error("Nieznany kolor '" + s + "' (użyj np. \"#ff8800\", \"red\" albo (r, g, b))");
+        if (it == NAMED.end()) vm.error("Unknown color '" + s + "' (use e.g. \"#ff8800\", \"red\" or (r, g, b))");
         uint32_t x = it->second;
         return {((x >> 16) & 255) / 255.0f, ((x >> 8) & 255) / 255.0f, (x & 255) / 255.0f, 1};
     }
     if (v.isObj() && v.o()->type == vx::OT::List) {
         auto& l = ((ObjList*)v.o())->v;
-        if (l.size() < 3) vm.error("Kolor jako krotka: (r, g, b) albo (r, g, b, a)");
+        if (l.size() < 3) vm.error("A color as a tuple: (r, g, b) or (r, g, b, a)");
         float c[4] = {1, 1, 1, 1};
         bool big = false;
-        for (size_t i = 0; i < l.size() && i < 4; i++) { c[i] = (float)vm.numArg(l[i], "kolor"); if (i < 3 && c[i] > 1.0f) big = true; }
+        for (size_t i = 0; i < l.size() && i < 4; i++) { c[i] = (float)vm.numArg(l[i], "color"); if (i < 3 && c[i] > 1.0f) big = true; }
         if (big) { for (int i = 0; i < 3; i++) c[i] /= 255.0f; if (l.size() > 3 && c[3] > 1) c[3] /= 255.0f; }
         return {c[0], c[1], c[2], c[3]};
     }
-    vm.error(std::string("Zły kolor (typ ") + vm.typeName(v) + ")");
+    vm.error(std::string("Bad color (type ") + vm.typeName(v) + ")");
 }
 
 static uint32_t argColor(VM& vm, Value v, uint32_t def = 0xffffffff) { return v.isNil() ? def : packColor(parseColor(vm, v)); }
 
-// ====================================================================== rysowanie 2D
+// ====================================================================== 2D drawing
 
 static constexpr float SOLID_U = (font::ATLAS_W - 1.5f) / font::ATLAS_W, SOLID_V = (font::ATLAS_H - 1.5f) / font::ATLAS_H;
 
@@ -265,7 +265,7 @@ float Engine::text(const std::string& s, float x, float y, float size, uint32_t 
     return w;
 }
 
-// ====================================================================== wiązania VX
+// ====================================================================== VX bindings
 
 namespace {
 
@@ -296,9 +296,9 @@ Value argOrKw(int argc, Value* a, int i, const KwArgs* k, const char* name) {
 }
 
 Entity* ent(VM& vm, Value v) {
-    if (!v.isObj() || v.o()->type != vx::OT::Inst || !((ObjInst*)v.o())->host) vm.error("Oczekiwano obiektu sceny (Entity)");
+    if (!v.isObj() || v.o()->type != vx::OT::Inst || !((ObjInst*)v.o())->host) vm.error("Expected a scene object (Entity)");
     auto* e = (Entity*)((ObjInst*)v.o())->host;
-    if (e->dead) vm.error("Ten obiekt został już usunięty (destroy)");
+    if (e->dead) vm.error("This object has been removed already (destroy)");
     return e;
 }
 
@@ -317,7 +317,7 @@ void Engine::bind() {
     VM& vm = *vmp;
     auto def = [&](const char* n, vx::NativeFn f) { vm.defineNative(n, std::move(f)); };
 
-    // ---- klasa Entity (obiekty sceny)
+    // ---- class Entity (scene objects)
     entityClass = vm.alloc<vx::ObjClass>(vm.str("Entity"));
     vm.roots.push_back(Value::obj(entityClass));
     auto method = [&](const char* n, vx::NativeFn f) { entityClass->methods[vm.str(n)] = Value::obj(vm.alloc<vx::ObjNative>(n, std::move(f))); };
@@ -360,7 +360,7 @@ void Engine::bind() {
         }
         Entity* o = ent(vm, a[1]);
         for (Entity* c : e->contacts) if (c == o) return Value::boolean(true);
-        // bez fizyki: zwykłe nakładanie się prostopadłościanów
+        // without physics: plain overlap of boxes
         V3 a0 = e->aabbMin(), a1 = e->aabbMax(), b0 = o->aabbMin(), b1 = o->aabbMax();
         return Value::boolean(a0.x <= b1.x && a1.x >= b0.x && a0.y <= b1.y && a1.y >= b0.y && a0.z <= b1.z && a1.z >= b0.z);
     });
@@ -374,7 +374,7 @@ void Engine::bind() {
     method("add", [](VM& vm, int, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
         Value b = a[1];
-        if (!b.isObj() || b.o()->type != vx::OT::Inst) vm.error("add(): oczekiwano obiektu klasy (zachowania) z metodą update")
+        if (!b.isObj() || b.o()->type != vx::OT::Inst) vm.error("add(): expected an object of a (behaviour) class with a method update")
             ;
         ((ObjInst*)b.o())->fields[vm.str("entity")] = a[0];
         auto key = vm.str("_scripts");
@@ -388,17 +388,17 @@ void Engine::bind() {
         return b;
     });
 
-    // ---- animacje szkieletowe (modele glTF)
+    // ---- skeletal animations (glTF models)
     method("play", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         Entity* e = ent(vm, a[0]);
         sync();
         const ModelAsset* m = model(e->model);
-        if (!m) vm.error("play(): obiekt nie ma modelu z animacjami (ustaw e.model = \"plik.glb\")");
+        if (!m) vm.error("play(): the object has no model with animations (set e.model = \"file.glb\")");
         std::string name = argc > 1 ? vm.toStr(a[1]) : (m->clips.empty() ? "" : m->clips[0].name);
         int clip = -1;
         for (size_t i = 0; i < m->clips.size(); i++) if (m->clips[i].name == name) clip = (int)i;
         if (clip < 0) {
-            // bez względu na wielkość liter, potem po numerze
+            // regardless of case, then by number
             std::string low = name;
             for (auto& c : low) c = (char)std::tolower((unsigned char)c);
             for (size_t i = 0; i < m->clips.size() && clip < 0; i++) {
@@ -411,7 +411,7 @@ void Engine::bind() {
         if (clip < 0) {
             std::string list;
             for (auto& c : m->clips) list += (list.empty() ? "" : ", ") + c.name;
-            vm.error("play(): model nie ma animacji '" + name + "' (są: " + (list.empty() ? "brak" : list) + ")");
+            vm.error("play(): the model has no animation '" + name + "' (it has: " + (list.empty() ? "none" : list) + ")");
         }
         Value restart = kw(k, "restart");
         bool loop = kw(k, "loop").isNil() ? true : vm.truthy(kw(k, "loop"));
@@ -448,7 +448,7 @@ void Engine::bind() {
         std::string n = vm.toStr(a[1]);
         if (m) for (size_t i = 0; i < m->nodes.size() && i < e->nodeWorld.size(); i++)
             if (m->nodes[i].name == n) { V3 p = (e->world * e->nodeWorld[i]).point(V3()); return tuple(vm, {p.x, p.y, p.z}); }
-        vm.error("bone(): brak kości '" + n + "'");
+        vm.error("bone(): there is no bone '" + n + "'");
     });
     method("bones", [this](VM& vm, int, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
@@ -472,19 +472,19 @@ void Engine::bind() {
         return Value::num(id);
     });
 
-    // ---- tworzenie obiektów
+    // ---- making objects
     def("spawn", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string shape = "cube";
         Value sv = argOrKw(argc, a, 0, k, "shape");
         if (sv.isObj() && sv.o()->type == vx::OT::Str) shape = ((ObjStr*)sv.o())->s;
         int mesh = -1;
         for (int i = 0; i < MESH_BUILTIN_COUNT; i++) if (shape == SHAPES[i]) mesh = i;
-        // spawn("lis.glb") albo spawn(model="lis.glb") – model 3D zamiast kształtu
+        // spawn("fox.glb") or spawn(model="fox.glb") – a 3D model instead of a shape
         std::string ex = assets::ext(shape);
         if (mesh < 0 && (ex == "glb" || ex == "gltf" || ex == "obj")) mesh = MESH_CUBE;
         if (mesh < 0 && shape == "light") mesh = MESH_SPHERE;
-        if (mesh < 0) vm.error("spawn(): nieznany kształt '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule)");
-        if (ents.size() >= 20000) vm.error("Za dużo obiektów na scenie (limit 20000)");
+        if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule)");
+        if (ents.size() >= 20000) vm.error("Too many objects in the scene (limit 20000)");
         auto e = std::make_unique<Entity>();
         e->mesh = mesh;
         ObjInst* in = vm.alloc<ObjInst>(entityClass);
@@ -503,7 +503,7 @@ void Engine::bind() {
         if (size.isNum()) sx = sy = sz = size.n();
         else if (size.isObj() && size.o()->type == vx::OT::List) {
             auto& l = ((ObjList*)size.o())->v;
-            if (l.size() != 3) vm.error("size=(szerokość, wysokość, głębokość)");
+            if (l.size() != 3) vm.error("size=(width, height, depth)");
             sx = vm.numArg(l[0], "size"); sy = vm.numArg(l[1], "size"); sz = vm.numArg(l[2], "size");
         }
         if (mesh == MESH_PLANE && !size.isObj() && !size.isNum()) { sx = sz = 10; }
@@ -516,7 +516,7 @@ void Engine::bind() {
         f[vm.str("on_ground")] = Value::boolean(false);
         Value body = kw(k, "body");
         f[vm.str("body")] = body.isNil() ? (mesh == MESH_PLANE ? vm.strv("static") : vm.strv("none")) : body;
-        // pozostałe argumenty nazwane → pola (name, tag, gravity, bounce, emissive...)
+        // the other named arguments → fields (name, tag, gravity, bounce, emissive...)
         if (k) for (auto& [kk, v] : *k) {
             const std::string& n = kk->s;
             if (n == "shape" || n == "x" || n == "y" || n == "z" || n == "size" || n == "color" || n == "body") continue;
@@ -551,7 +551,7 @@ void Engine::bind() {
     });
     def("clear_scene", [this](VM&, int, Value*, const KwArgs*) { for (auto& e : ents) e->dead = true; follow = nullptr; return Value::nil(); });
 
-    // ---- kamera i świat
+    // ---- camera and world
     def("camera", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         scene3D = true;
         camPos = V3((float)num(vm, argc, a, 0, k, "x", camPos.x), (float)num(vm, argc, a, 1, k, "y", camPos.y), (float)num(vm, argc, a, 2, k, "z", camPos.z));
@@ -674,7 +674,7 @@ void Engine::bind() {
         return Value::nil();
     });
     def("tri", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
-        if (argc < 6) vm.error("tri(x1, y1, x2, y2, x3, y3, kolor)");
+        if (argc < 6) vm.error("tri(x1, y1, x2, y2, x3, y3, color)");
         tri((float)vm.numArg(a[0], "tri"), (float)vm.numArg(a[1], "tri"), (float)vm.numArg(a[2], "tri"), (float)vm.numArg(a[3], "tri"),
             (float)vm.numArg(a[4], "tri"), (float)vm.numArg(a[5], "tri"), argColor(vm, argOrKw(argc, a, 6, k, "color")));
         return Value::nil();
@@ -699,7 +699,7 @@ void Engine::bind() {
     });
     def("text_width", [this](VM& vm, int argc, Value* a, const KwArgs* k) { return Value::num(textWidth(vm.toStr(a[0]), (float)num(vm, argc, a, 1, k, "size", 20))); });
 
-    // ---- wejście
+    // ---- input
     def("use_pad", [this](VM& vm, int argc, Value* a, const KwArgs* k) { padOn = argc == 0 || vm.truthy(a[0]); padButtons = (int)num(vm, argc, a, 1, k, "buttons", 2); return Value::nil(); });
     def("pad", [this](VM& vm, int, Value*, const KwArgs*) {
         vx::ObjDict* d = vm.dict();
@@ -724,7 +724,7 @@ void Engine::bind() {
         return Value::boolean(false);
     });
 
-    // ---- dźwięk (odtwarza platforma)
+    // ---- sound (played by the platform)
     def("sfx", [this](VM& vm, int, Value* a, const KwArgs*) { emitAudio("sfx:" + vm.toStr(a[0])); return Value::nil(); });
     def("tone", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         emitAudio("tone:" + vx::fmtNum(num(vm, argc, a, 0, k, "freq", 440)) + ":" + vx::fmtNum(num(vm, argc, a, 1, k, "duration", 0.2)));
@@ -737,11 +737,11 @@ void Engine::bind() {
     def("stop_music", [this](VM&, int, Value*, const KwArgs*) { emitAudio("music:stop"); return Value::nil(); });
     def("time", [this](VM&, int, Value*, const KwArgs*) { return Value::num(time); });
 
-    // ---- zasoby, sprite'y, efekty obrazu, dźwięk z plików
+    // ---- assets, sprites, image effects, sound from files
     def("sprite", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string name = vm.toStr(argOrKw(argc, a, 0, k, "image"));
         int t = textureIndex(name, true);
-        if (t < 0) vm.error("sprite(): nie ma obrazu '" + name + "'");
+        if (t < 0) vm.error("sprite(): there is no image '" + name + "'");
         const TextureData& td = texList[t];
         int cols = (int)std::max(1.0, num(vm, 0, a, 9, k, "cols", 1)), rows = (int)std::max(1.0, num(vm, 0, a, 9, k, "rows", 1));
         int frame = (int)num(vm, 0, a, 9, k, "frame", 0);
@@ -806,7 +806,7 @@ void Engine::bind() {
     });
     def("load_scene", [this](VM& vm, int argc, Value* a, const KwArgs*) {
         std::string n = argc > 0 ? vm.toStr(a[0]) : "";
-        if (!project.isObj() || !project["scenes"][n].isObj()) vm.error("load_scene(): nie ma sceny '" + n + "'");
+        if (!project.isObj() || !project["scenes"][n].isObj()) vm.error("load_scene(): there is no scene '" + n + "'");
         pendingScene = n;
         return Value::nil();
     });
@@ -814,25 +814,25 @@ void Engine::bind() {
     def("spawn_prefab", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string n = argc > 0 ? vm.toStr(a[0]) : "";
         const Json& pf = project["prefabs"][n];
-        if (!pf.isObj()) vm.error("spawn_prefab(): nie ma prefabu '" + n + "'");
+        if (!pf.isObj()) vm.error("spawn_prefab(): there is no prefab '" + n + "'");
         V3 at((float)num(vm, argc, a, 1, k, "x", 0), (float)num(vm, argc, a, 2, k, "y", 0), (float)num(vm, argc, a, 3, k, "z", 0));
         Value root = instantiate(pf, at);
         if (!root.isNil() && !started) {}
         return root;
     });
 
-    // silnik jako moduł: import engine / from engine import *
+    // the engine as a module: import engine / from engine import *
     vx::ObjDict* mod = vm.module("engine");
     for (size_t i = 0; i < vm.globals->size(); i++) mod->set(vm.globals->keys()[i], vm.globals->vals()[i]);
     mod->set(vm.strv("Entity"), Value::obj(entityClass));
     vm.setGlobal("Entity", Value::obj(entityClass));
-    // Unity-podobne zachowanie bazowe: class Gracz(Behaviour)
+    // Base class of behaviours, as in Unity: class Player(Behaviour)
     vm.run(PRELUDE, "engine");
     for (const char* n : {"Behaviour", "Vec3", "after", "every", "tween", "cancel"}) mod->set(vm.strv(n), vm.global(n));
     vm.markHost = [this](VM& v) { for (auto& e : ents) v.markObj(e->inst); };
 }
 
-// ====================================================================== cykl życia
+// ====================================================================== life cycle
 
 Engine::Engine() : vmp(std::make_unique<VM>()) {
     for (int i = 0; i < MESH_BUILTIN_COUNT; i++) meshList.push_back(buildMesh(i));
@@ -846,7 +846,7 @@ Engine::~Engine() = default;
 std::string Engine::load(const std::string& src) {
     err.clear();
     try {
-        vmp->run(src, "gra");
+        vmp->run(src, "game");
     } catch (vx::VxError& e) {
         err = e.full();
     } catch (std::exception& e) {
@@ -889,7 +889,7 @@ int Engine::textureIndex(const std::string& name, bool srgb) {
         td.srgb = srgb;
         texList.push_back(std::move(td));
         idx = (int)texList.size() - 1;
-    } else logLines.push_back("Brak obrazu '" + name + "'" + (e.empty() ? "" : ": " + e));
+    } else logLines.push_back("There is no image '" + name + "'" + (e.empty() ? "" : ": " + e));
     texByName[key] = idx;
     return idx;
 }
@@ -900,7 +900,7 @@ int Engine::modelIndex(const std::string& name) {
     if (it != modelByName.end()) return it->second;
     modelByName[name] = -1;
     std::vector<uint8_t> b;
-    if (!readAsset(name, b)) { logLines.push_back("Brak modelu '" + name + "'"); return -1; }
+    if (!readAsset(name, b)) { logLines.push_back("There is no model '" + name + "'"); return -1; }
     assets::Sink sink;
     sink.addMesh = [this](MeshData&& m) { meshList.push_back(std::move(m)); return (int)meshList.size() - 1; };
     sink.addMaterial = [this](const Material& m) { matList.push_back(m); return (int)matList.size() - 1; };
@@ -929,7 +929,7 @@ std::shared_ptr<const std::vector<uint8_t>> Engine::soundBytes(const std::string
     auto v = std::make_shared<std::vector<uint8_t>>();
     std::shared_ptr<const std::vector<uint8_t>> r;
     if (readAsset(name, *v) && !v->empty()) r = v;
-    else logLines.push_back("Brak dźwięku '" + name + "'");
+    else logLines.push_back("There is no sound '" + name + "'");
     soundCache[name] = r;
     return r;
 }
@@ -955,7 +955,7 @@ void Engine::updatePositional() {
 
 Value Engine::instantiate(const Json& prefab, V3 at) {
     VM& vm = *vmp;
-    // prefab: {"entities": [...]} – pierwszy obiekt to korzeń; id wewnątrz prefabu są lokalne
+    // prefab: {"entities": [...]} – the first object is the root; ids inside a prefab are local
     const Json& list = prefab["entities"];
     if (!list.isArr() || list.size() == 0) return Value::nil();
     std::unordered_map<int, int> remap;
@@ -1000,7 +1000,7 @@ void Engine::attachScript(Entity* me, const std::string& cls) {
     if (editMode || cls.empty()) return;
     VM& vm = *vmp;
     Value c = vm.global(cls);
-    if (c.isNil()) throw std::runtime_error("Obiekt '" + vm.toStr(me->inst->fields[vm.str("name")]) + "': nie ma klasy zachowania '" + cls + "'");
+    if (c.isNil()) throw std::runtime_error("Object '" + vm.toStr(me->inst->fields[vm.str("name")]) + "': there is no behaviour class '" + cls + "'");
     Value b = vm.call(c, {});
     vm.roots.push_back(b);
     Value* add = entityClass->lookup(vm.str("add"));
@@ -1010,7 +1010,7 @@ void Engine::attachScript(Entity* me, const std::string& cls) {
 }
 
 void Engine::loadSceneNow(const std::string& name) {
-    // nowa scena: obiekty znikają, skrypty i stan globalny gry zostają (jak SceneManager.LoadScene)
+    // new scene: the objects disappear, the scripts and the global state of the game stay (like SceneManager.LoadScene)
     for (auto& e : ents) e->dead = true;
     follow = nullptr;
     joints.clear();
@@ -1123,7 +1123,7 @@ float Engine::animTime(int id) {
     return e ? e->anim.time : 0;
 }
 
-// ====================================================================== projekty
+// ====================================================================== projects
 
 Value Engine::jsonToValue(const Json& j) {
     VM& vm = *vmp;
@@ -1218,7 +1218,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
         if (j.has(k)) setv(k, Value::num(j[k].num()));
     for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
-    // zmiana animacji w edytorze → od razu widać nowy klip
+    // the animation changed in the editor → the new clip shows at once
     if (j.has("animation")) e->modelName = "\x01";
     const Json& props = j["props"];
     if (props.isObj()) for (auto& [k, v] : props.fields()) f[vm.str(k)] = jsonToValue(v);
@@ -1231,7 +1231,7 @@ void Engine::addEntityJson(const Json& j) {
     int id = (int)j["id"].num(0);
     in->fields[vm.str("_id")] = Value::num(id);
     applyEntityJson(id, j);
-    // Rodzic (po id) – ustawiany po utworzeniu wszystkich obiektów w loadProject
+    // Parent (by id) – set in loadProject after all objects have been made
 }
 
 void Engine::removeEntity(int id) {
@@ -1244,7 +1244,7 @@ std::string Engine::loadProject(const Json& proj, bool edit, const std::string& 
     editMode = edit;
     VM& vm = *vmp;
     try {
-        if (proj["format"].str() != "vx-project") throw std::runtime_error("To nie jest projekt VX (brak \"format\": \"vx-project\")");
+        if (proj["format"].str() != "vx-project") throw std::runtime_error("This is not a VX project (no \"format\": \"vx-project\")");
         std::string sn = sceneName.empty() ? proj["settings"]["start_scene"].str("main") : sceneName;
         project = proj;
         this->sceneName = sn;
@@ -1252,17 +1252,17 @@ std::string Engine::loadProject(const Json& proj, bool edit, const std::string& 
         for (auto& [name, a] : proj["assets"].fields())
             if (a["data"].isStr()) embedded[name] = assets::base64Decode(a["data"].str());
         const Json& scene = proj["scenes"][sn];
-        if (!scene.isObj()) throw std::runtime_error("Brak sceny '" + sn + "'");
+        if (!scene.isObj()) throw std::runtime_error("There is no scene '" + sn + "'");
         if (proj["settings"].has("screen_width")) virtW = (float)proj["settings"]["screen_width"].num(360);
         applyEnvironment(scene["environment"]);
-        // Skrypty: wszystkie pliki poza main.vx (klasy zachowań), na końcu main.vx (start/update/draw)
+        // Scripts: every file except main.vx (behaviour classes), main.vx last (start/update/draw)
         const Json& scripts = proj["scripts"];
         if (!edit) {
             for (auto& [name, code] : scripts.fields()) {
                 if (name == "main.vx") continue;
                 try { vm.run(code.str(), name); } catch (vx::VxError& e) { throw std::runtime_error(name + ": " + e.full()); }
             }
-            // skrypty wizualne (grafy / bloki) → klasy Graf_<nazwa>
+            // visual scripts (graphs / blocks) → classes Graf_<name>
             for (auto& [name, g] : proj["graphs"].fields()) {
                 std::string gerr, code = visual::compile(name, g, gerr);
                 if (!gerr.empty()) throw std::runtime_error("graf " + name + ": " + gerr);
@@ -1275,7 +1275,7 @@ std::string Engine::loadProject(const Json& proj, bool edit, const std::string& 
             }
         }
         for (auto& e : scene["entities"].items()) addEntityJson(e);
-        // hierarchia i zachowania
+        // hierarchy and behaviours
         for (auto& e : scene["entities"].items()) {
             int pid = (int)e["parent"].num(0);
             Entity* me = findById((int)e["id"].num(0));
@@ -1292,7 +1292,7 @@ std::string Engine::loadProject(const Json& proj, bool edit, const std::string& 
     } catch (std::exception& e) {
         err = e.what();
     }
-    if (edit) started = true;   // w edytorze start() nie jest wołane
+    if (edit) started = true;   // start() is not called in the editor
     return err;
 }
 
@@ -1300,7 +1300,7 @@ int Engine::pick(float px, float py) {
     if (!fd.has3D) return 0;
     sync();
     float x = 2 * px / fd.width - 1, y = 1 - 2 * py / fd.height;
-    // odwrotność projekcji: kierunek promienia w przestrzeni kamery
+    // inverse of the projection: direction of the ray in camera space
     float t = 1.0f / std::tan(fov * 0.0087266463f), aspect = (float)fd.width / std::max(1, fd.height);
     V3 dirCam(x * aspect / t, y / t, -1);
     V3 f = (camTarget - camPos).norm(), up(0, 1, 0);
@@ -1323,7 +1323,7 @@ int Engine::pick(float px, float py) {
             t0 = std::max(t0, ta); t1 = std::min(t1, tb);
             if (t0 > t1) hit = false;
         }
-        // płaszczyzny są „za” obiektami – wybieramy je tylko, gdy nic innego nie trafiło
+        // planes are "behind" objects – they are picked only when nothing else was hit
         if (hit && e->mesh == MESH_PLANE) t0 += 1000;
         if (hit && t0 < bt) { bt = t0; best = e.get(); }
     }
@@ -1387,7 +1387,7 @@ void Engine::sync() {
             e->nodeWorld.clear();
             e->animDirty = true;
             if (const ModelAsset* m = model(e->model)) {
-                // automatyczna animacja z pola "animation" (edytor / projekt)
+                // automatic animation from the field "animation" (editor / project)
                 if (const std::string* an = strField(in, "animation"))
                     for (size_t i = 0; i < m->clips.size(); i++) if (m->clips[i].name == *an) e->anim = Entity::Track{(int)i, 0, 1, true, 1};
             }
@@ -1395,14 +1395,14 @@ void Engine::sync() {
         if (const ModelAsset* m = model(e->model)) { e->lmin = m->bmin; e->lmax = m->bmax; }
         else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
         else { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; }
-        // tekstury na kształtach i modelach
+        // textures on shapes and models
         const std::string* tn = strField(in, "texture");
         std::string tw = tn ? *tn : "";
         if (tw != e->texName) { e->texName = tw; e->tex = textureIndex(tw, true); }
         const std::string* nn = strField(in, "normal_map");
         std::string nw = nn ? *nn : "";
         if (nw != e->normalName) { e->normalName = nw; e->normalTex = textureIndex(nw, false); }
-        // światło
+        // light
         e->light = 0;
         if (const std::string* l = strField(in, "light")) e->light = *l == "point" ? 1 : *l == "spot" ? 2 : 0;
         if (e->light) {
@@ -1422,15 +1422,15 @@ void Engine::sync() {
     }
 }
 
-// ====================================================================== fizyka (pudełka obrócone, kule, kapsuły, wyzwalacze, stawy)
+// ====================================================================== physics (rotated boxes, spheres, capsules, triggers, joints)
 
 namespace {
 
 struct Shape {
-    int kind;        // 0 OBB, 1 kula, 2 kapsuła
-    V3 c, ax[3], h;  // środek, osie, połówki
-    float r = 0;     // promień (kula, kapsuła)
-    V3 p0, p1;       // odcinek kapsuły
+    int kind;        // 0 OBB, 1 sphere, 2 capsule
+    V3 c, ax[3], h;  // centre, axes, half extents
+    float r = 0;     // radius (sphere, capsule)
+    V3 p0, p1;       // segment of the capsule
 };
 
 Shape shapeOf(const Entity& e) {
@@ -1482,7 +1482,7 @@ void segSeg(V3 p1, V3 q1, V3 p2, V3 q2, V3& c1, V3& c2) {
     c1 = p1 + d1 * s; c2 = p2 + d2 * t;
 }
 
-// Kula (środek p, promień r) kontra kształt b. Normalna od b do kuli.
+// Sphere (centre p, radius r) against shape b. Normal from b to the sphere.
 bool sphereVs(V3 p, float r, const Shape& b, V3& n, float& depth) {
     V3 q;
     float rb = 0;
@@ -1492,7 +1492,7 @@ bool sphereVs(V3 p, float r, const Shape& b, V3& n, float& depth) {
         float l = d.len();
         if (l > r) return false;
         if (l > 1e-5f) { n = d * (1 / l); depth = r - l; return true; }
-        // środek kuli w pudełku – wyjście najkrótszą drogą
+        // centre of the sphere inside the box – out along the shortest way
         V3 loc = p - b.c;
         float hh[3] = {b.h.x, b.h.y, b.h.z}, best = 1e9f;
         for (int i = 0; i < 3; i++) {
@@ -1527,7 +1527,7 @@ bool boxBox(const Shape& a, const Shape& b, V3& n, float& depth) {
         if (o < depth - 1e-4f) { depth = o; n = d < 0 ? -L : L; }
         return true;
     };
-    // osie ścian mają pierwszeństwo (stabilne stanie na podłodze), potem iloczyny krawędzi
+    // face axes go first (stable standing on a floor), then the products of edges
     for (int i = 0; i < 3; i++) if (!test(b.ax[i])) return false;
     for (int i = 0; i < 3; i++) if (!test(a.ax[i])) return false;
     float faceDepth = depth;
@@ -1537,7 +1537,7 @@ bool boxBox(const Shape& a, const Shape& b, V3& n, float& depth) {
     return true;
 }
 
-// Kontakt a–b: normalna wskazuje od b do a.
+// Contact a–b: the normal points from b to a.
 bool contact(const Shape& a, const Shape& b, V3& n, float& depth) {
     if (a.kind == 1) return sphereVs(a.c, a.r, b, n, depth);
     if (b.kind == 1) { if (!sphereVs(b.c, b.r, a, n, depth)) return false; n = -n; return true; }
@@ -1552,7 +1552,7 @@ bool contact(const Shape& a, const Shape& b, V3& n, float& depth) {
         return true;
     }
     if (a.kind == 2) {
-        // punkt odcinka najbliższy pudełku (kilka przybliżeń), potem kula–pudełko
+        // the point of the segment nearest to the box (a few iterations), then sphere–box
         V3 p = closestOnSeg(a.p0, a.p1, b.c);
         for (int i = 0; i < 3; i++) p = closestOnSeg(a.p0, a.p1, closestOnBox(b, p));
         return sphereVs(p, a.r, b, n, depth);
@@ -1577,10 +1577,10 @@ void Engine::physics(float step) {
         e->onGround = false;
         if (e->body != 1) { if (e->body == 3) e->pos += e->vel * step; continue; }
         e->vel.y -= gravity * e->grav * step;
-        // podział kroku przy dużych prędkościach (mniej przenikania przez cienkie ściany)
+        // smaller steps at high speeds (less tunnelling through thin walls)
         e->pos += e->vel * step;
     }
-    // faza szeroka: sortowanie po osi X
+    // broad phase: sorted along the X axis
     std::vector<std::pair<float, Entity*>> order;
     std::vector<Shape> shapes(bodies.size());
     std::vector<V3> mins(bodies.size()), maxs(bodies.size());
@@ -1617,7 +1617,7 @@ void Engine::physics(float step) {
                     if (vn < 0) e->vel += nn * (-vn * (1 + e->bounce) * k);
                 };
                 if (b->body == 1) {
-                    // wymiana pędu wzdłuż normalnej
+                    // exchange of momentum along the normal
                     float va = a->vel.dot(n), vb = b->vel.dot(n);
                     if (va - vb < 0) {
                         float bounce = std::max(a->bounce, b->bounce);
@@ -1626,7 +1626,7 @@ void Engine::physics(float step) {
                         b->vel += n * (-jimp / b->mass);
                     }
                 } else resolve(a, n, 1);
-                if (b->body == 3) a->pos += b->vel * step * (n.y > 0.5f ? 1.0f : 0.0f);   // stojąc na platformie, jedź z nią
+                if (b->body == 3) a->pos += b->vel * step * (n.y > 0.5f ? 1.0f : 0.0f);   // standing on a platform, ride with it
                 if (n.y > 0.5f) a->onGround = true;
                 if (n.y < -0.5f && b->body == 1) b->onGround = true;
                 if (iter == 0) { a->contacts.push_back(b); b->contacts.push_back(a); }
@@ -1635,7 +1635,7 @@ void Engine::physics(float step) {
             }
         }
     }
-    // stawy (więzy odległości)
+    // joints (distance constraints)
     for (auto& j : joints) {
         if (j.a->dead || j.b->dead) continue;
         V3 d = j.b->pos - j.a->pos;
@@ -1660,7 +1660,7 @@ void Engine::physics(float step) {
         fl[vm.str("on_ground")] = Value::boolean(e->onGround);
     }
     for (Entity* e : bodies) if (e->body == 3) { auto& fl = e->inst->fields; fl[vm.str("x")] = Value::num(e->pos.x); fl[vm.str("y")] = Value::num(e->pos.y); fl[vm.str("z")] = Value::num(e->pos.z); }
-    // Zdarzenia dla skryptów: on_collision, on_trigger_enter, on_trigger_exit
+    // Events for scripts: on_collision, on_trigger_enter, on_trigger_exit
     auto fire = [&](Entity* e, const char* name, const std::vector<Entity*>& others) -> bool {
         if (others.empty()) return true;
         auto it = e->inst->fields.find(vm.str("_scripts"));
@@ -1692,7 +1692,7 @@ void Engine::destroyMarked() {
     for (auto& e : ents) if (e->dead) dead.insert(e.get());
     if (dead.empty()) return;
     if (follow && dead.count(follow)) follow = nullptr;
-    // Obiekt skryptu żyje dalej w VM (inne skrypty mogą go trzymać), ale traci połączenie z silnikiem.
+    // The script object lives on in the VM (other scripts may hold it) but loses its connection to the engine.
     for (Entity* e : dead) if (e->inst) e->inst->host = nullptr;
     for (auto& p : positional) if (p.e && dead.count(p.e)) { mix.stop(p.id); p.e = nullptr; }
     positional.erase(std::remove_if(positional.begin(), positional.end(), [](const Positional& p) { return !p.e; }), positional.end());
@@ -1721,7 +1721,7 @@ void Engine::updatePad() {
     pad.b = pad.b || input.b;
     float sx = input.stickX, sy = input.stickY;
     if (padOn && touchUi) {
-        // lewa połowa dołu ekranu = drążek, prawa = przyciski
+        // left half of the bottom of the screen = stick, right = buttons
         float cx = W * 0.2f, cy = H - W * 0.22f, rad = W * 0.13f;
         float bx = W * 0.84f, by = H - W * 0.2f, br = W * 0.085f;
         for (auto& [x, y] : touchesNow) {
@@ -1751,7 +1751,7 @@ void Engine::drawPad() {
     }
 }
 
-// ====================================================================== animacja szkieletowa
+// ====================================================================== skeletal animation
 
 void Engine::animate(Entity* e, float step) {
     const ModelAsset* m = model(e->model);
@@ -1809,7 +1809,7 @@ void Engine::build3D() {
     fd.has3D = scene3D || !ents.empty();
     if (!fd.has3D) return;
     for (auto& e : ents) if (e->model >= 0) animate(e.get(), editMode && !overlay ? 0 : dt);
-    // Macierze świata z hierarchią rodzic → dziecko (także przyczepienie do kości modelu rodzica)
+    // World matrices with the hierarchy parent → child (attachment to a bone of the parent's model included)
     for (auto& e : ents) e->world = M4::translate(e->pos) * M4::rotate(e->rot) * M4::scale(e->scale);
     std::function<M4(Entity*, int)> parentChain = [&](Entity* e, int depth) -> M4 {
         Entity* p = e->parent;
@@ -1841,7 +1841,7 @@ void Engine::build3D() {
         V3 fwd = (camTarget - camPos).norm();
         fd.shadowCenter = camTarget + V3(fwd.x, 0, fwd.z) * (shadowSize * 0.3f);
     }
-    // cząsteczki
+    // particles
     fd.particles.clear();
     for (auto& p : parts) {
         float t = 1 - p.life / p.maxLife;
@@ -1863,7 +1863,7 @@ void Engine::build3D() {
             if (L.type == 1) { L.outer = std::cos(e->spotAngle * 0.5f * 0.0174533f); L.inner = std::cos(e->spotAngle * 0.4f * 0.0174533f); }
             fd.lights.push_back(L);
             if (overlay) {
-                // ikona światła: mały krzyżyk, zasięg dla zaznaczonego
+                // light icon: a small cross, the range for the selected one
                 Color c{1, 0.85f, 0.3f, 1};
                 for (int ax = 0; ax < 3; ax++) { V3 d(ax == 0 ? 0.3f : 0, ax == 1 ? 0.3f : 0, ax == 2 ? 0.3f : 0); fd.lines.push_back({L.pos - d, L.pos + d}); fd.lineColors.push_back(c); }
                 if (sel) for (int i = 0; i < 48; i++) {
@@ -1919,7 +1919,7 @@ void Engine::build3D() {
             fd.items.push_back(it);
         }
         if (overlay && sel && (e->body != 0 || e->trigger) && e->collider != 3) {
-            // obrys kolidera zaznaczonego obiektu (zielony jak w Unity)
+            // collider outline of the selected object (green as in Unity)
             Shape s = shapeOf(*e);
             Color c{0.45f, 1, 0.45f, 1};
             if (s.kind == 0) {
@@ -1947,7 +1947,7 @@ void Engine::build3D() {
             }
         }
     }
-    // Cienie: plama pod obiektem na najbliższej powierzchni poniżej (gdy nie ma mapy cieni)
+    // Shadows: a blob under the object on the nearest surface below (when there is no shadow map)
     if (!shadowsOn) {
         std::vector<Entity*> ground;
         for (auto& e : ents) if (e->visible && (e->body == 2 || e->mesh == MESH_PLANE)) ground.push_back(e.get());
@@ -1970,7 +1970,7 @@ void Engine::build3D() {
             fd.shadows.push_back({MESH_DISC, M4::translate(V3(p.x, bestY + 0.02f, p.z)) * M4::scale(V3(size, 1, size)), Color{0, 0, 0, alpha}, 0, false});
         }
     }
-    // przezroczyste od najdalszych
+    // transparent ones, farthest first
     std::stable_sort(fd.items.begin(), fd.items.end(), [](const Item3D& a, const Item3D& b) {
         bool ta = a.depth > 0, tb = b.depth > 0;
         if (ta != tb) return !ta;
@@ -1985,7 +1985,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     input = in;
     fd.width = std::max(1, width);
     fd.height = std::max(1, height);
-    // Jednostki 2D: krótszy bok ekranu = screen() (domyślnie 360) – tekst i HUD mają ten sam rozmiar w pionie i poziomie
+    // 2D units: the shorter side of the screen = screen() (360 by default) – text and HUD have the same size in portrait and landscape
     if (fd.width >= fd.height) { fd.virtH = virtW; fd.virtW = virtW * fd.width / fd.height; }
     else { fd.virtW = virtW; fd.virtH = virtW * fd.height / fd.width; }
     fd.tris2d.clear();
@@ -1993,7 +1993,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     VM& vm = *vmp;
     vm.setGlobal("__time", Value::num(time));
     if (!pendingScene.empty() && !editMode) { std::string n = pendingScene; pendingScene.clear(); loadSceneNow(n); }
-    // dotyk w jednostkach 2D
+    // touch in 2D units
     float k = fd.virtW / fd.width;
     touchesNow.clear();
     tapsNow.clear();
@@ -2011,7 +2011,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
         if (!started) { started = true; callHook("start", {}); }
         callHook("_engine_tick", {});
         callHook("update", {Value::num(dt)});
-        // zachowania obiektów (Behaviour.update)
+        // behaviours of objects (Behaviour.update)
         for (size_t i = 0; i < ents.size() && err.empty(); i++) {
             Entity* e = ents[i].get();
             if (e->dead) continue;
@@ -2044,8 +2044,8 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     if (!editMode) drawPad();
     if (!err.empty()) {
         rect(0, 0, fd.virtW, fd.virtH, 0xd0101018);
-        text("Błąd w skrypcie gry", 16, 24, 22, 0xff6a6aff, 0);
-        // zawijanie komunikatu
+        text("Error in the game script", 16, 24, 22, 0xff6a6aff, 0);
+        // wrapping of the message
         std::string msg = err, lineTxt;
         float y = 60;
         size_t pos = 0;

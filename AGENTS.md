@@ -21,6 +21,7 @@ Read this first, then open only the files you need. Project language: **English*
 | `tests/bridge.py`, `tests/bridge/` | numpy programs through the bridge, compared with CPython | bridge |
 | `tests/build.py`, `tests/native/` | `vx new/run/build`, program files, modules in C and C++, the cache of compiled modules | `bundle.cpp`, `native_api.cpp`, `bytecode.cpp`, `lib/vxbuild.vx`, `include/`, the CLI |
 | `include/` | Headers for extension modules: `vx_api.h` (C, a stable table: only add at its end), `vx.hpp` (C++). Embedded by `tools/embed_lib.py` | |
+| `tests/cpython/` | Runs CPython's own `Lib/test` (not in this repository) in VX; `expected.json` = what passes | broad changes of the language or library |
 | `tests/security.py` | Attempts to break out of the sandbox or crash the VM | security |
 | `assets/vx/` | Example games; `language/` = CLI examples; `szablony/` = studio templates (VirtualExchange loads them **by name**, do not rename) | |
 | `docs/ROADMAP.md` | What is done and what is next · `VX_AND_PYTHON.md` differences from Python · `VXENGINE.md` engine manual · `HANDOFF.md` history and decisions | |

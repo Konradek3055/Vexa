@@ -1,4 +1,4 @@
-# Roguelike 2D: lochy z ziarna, potwory, mikstury, klucz i schody w dół. Ruch drążkiem / strzałkami, atak – dotknij / A.
+# 2D roguelike: dungeons from a seed, monsters, potions, a key and stairs down. Stick / arrows to move, touch / A to attack.
 FLOORS = max(2, min(8, C.get("levels", 4)))
 W = 15
 H = 21
@@ -43,7 +43,7 @@ def make_floor():
     hero["x"] = first[0] + 1
     hero["y"] = first[1] + 1
     last = rooms[-1]
-    tiles[last[1] + last[3] - 1][last[0] + last[2] - 1] = 2       # schody
+    tiles[last[1] + last[3] - 1][last[0] + last[2] - 1] = 2       # stairs
     mobs = []
     items = []
     has_key = False

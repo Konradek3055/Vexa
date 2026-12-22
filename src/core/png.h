@@ -1,4 +1,4 @@
-// Zapis PNG bez zależności (deflate w trybie „store”) – zrzuty z edytora, testów i API.
+// PNG writer without dependencies (deflate in "store" mode) – screenshots from the editor, tests and API.
 #pragma once
 #include <cstdint>
 #include <algorithm>
@@ -16,7 +16,7 @@ inline uint32_t pngCrc(const uint8_t* d, size_t n, uint32_t c = 0xffffffffu) {
     return c;
 }
 
-/** rgba: wiersze od góry; flipY – dane z glReadPixels (od dołu). */
+/** rgba: rows from the top; flipY – data from glReadPixels (from the bottom). */
 inline bool writePng(const std::string& path, int w, int h, const uint8_t* rgba, bool flipY) {
     std::vector<uint8_t> raw;
     raw.reserve((size_t)(w * 3 + 1) * h);

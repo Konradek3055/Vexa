@@ -1,0 +1,40 @@
+# profile: standard
+"""Checks Python and VX files and writes them in compiled form (the format is that of marshal in VX, CPython cannot read it)."""
+import builtins, enum, marshal, os, sys, traceback
+__all__ = ["compile", "main", "PyCompileError", "PycInvalidationMode"]
+_compile = builtins.compile
+class PyCompileError(Exception):
+    def __init__(self, exc_type, exc_value, file, msg=""):
+        text = "".join(traceback.format_exception_only(exc_type, exc_value))
+        if exc_type is SyntaxError: text = text.replace('File "<string>"', f'File "{file}"')
+        Exception.__init__(self, msg or text, exc_type.__name__, exc_value, file)
+        self.exc_type_name, self.exc_value, self.file, self.msg = exc_type.__name__, exc_value, file, msg or text
+    def __str__(self): return self.msg
+class PycInvalidationMode(enum.Enum):
+    TIMESTAMP, CHECKED_HASH, UNCHECKED_HASH = 1, 2, 3
+def compile(file, cfile=None, dfile=None, doraise=False, optimize=-1, invalidation_mode=None, quiet=0):
+    from importlib.util import cache_from_source
+    file = os.fspath(file)
+    if cfile is None: cfile = cache_from_source(file)
+    if os.path.islink(cfile): raise FileExistsError(f"{cfile} is a symlink and will be changed into a regular file if import writes a byte-compiled file to it")
+    if os.path.exists(cfile) and not os.path.isfile(cfile): raise FileExistsError(f"{cfile} is a non-regular file and will be changed into a regular one if import writes a byte-compiled file to it")
+    with open(file, "rb") as f: source = f.read()
+    try: code = _compile(source, dfile or file, "exec")
+    except Exception as e:
+        error = PyCompileError(type(e), e, dfile or file)
+        if quiet < 2:
+            if doraise: raise error from None
+            print(error.msg, file=sys.stderr)
+        return None
+    folder = os.path.dirname(cfile)
+    if folder: os.makedirs(folder, exist_ok=True)
+    with open(cfile, "wb") as f: f.write(b"VXC\n" + b"\0" * 12 + marshal.dumps(code))
+    return cfile
+def main():
+    failed = 0
+    for name in sys.argv[1:]:
+        try: compile(name, doraise=True)
+        except PyCompileError as e: failed = 1; print(e.msg, file=sys.stderr)
+        except OSError as e: failed = 1; print(f"{name}: {e}", file=sys.stderr)
+    return failed
+if __name__ == "__main__": sys.exit(main())

@@ -1,4 +1,4 @@
-# Tower defense 2D: wrogowie idą ścieżką; dotknij wolnego pola, by postawić wieżę (dotknij wieży – ulepsz).
+# 2D tower defense: enemies walk along a path; touch a free field to build a tower (touch a tower to upgrade it).
 WAVES = max(3, min(15, C.get("waves", 8)))
 GW = 8
 GH = 12

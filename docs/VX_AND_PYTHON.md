@@ -65,6 +65,22 @@ Tried so far: numpy 2.4 and 2.5, pandas 3.1, on Linux with CPython 3.11, 3.12, 3
 | `marshal`, `dis` | the bytecode of VX is its own; `marshal` stores it in its own format, `dis` does not exist |
 | Not there | `ctypes`, `tkinter`, `curses`, `readline`, `termios`, `xml.dom`, `ftplib`, `imaplib`, `poplib`, `mailbox` |
 
+## The tests of CPython itself
+
+`tests/cpython/run.py` runs the files of `Lib/test` of CPython 3.13.5 in VX, without those about the C API, the bytecode, tkinter and the
+like. First result, December 22, 2026:
+
+| | |
+|---|---|
+| Tests that pass | 5751 |
+| Tests that fail | 4126 |
+| Skipped by the tests themselves | 1467 |
+| Files that do not load | 108 (a module that VX does not have, or a private name of CPython) |
+| Files that stop on the way | 14 (too slow, or the test ends the program) |
+
+What fails most: `sys.settrace` events (`bdb`, `pdb`), the encodings of East Asia, private names of CPython modules (`subprocess._cleanup`, `zipfile._path`),
+warnings and exact error messages, ranges and slices beyond 2^63. `tests/cpython/expected.json` lists what passes: it must not get shorter.
+
 ## Only in VX
 
 - Profiles: untrusted code runs in a sandbox without files, network or system access, with budgets it cannot catch or raise.

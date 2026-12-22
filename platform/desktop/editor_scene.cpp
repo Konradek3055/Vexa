@@ -1,5 +1,5 @@
-// Edytor VX Engine – widok Sceny (kamera latająca, wybór, uchwyty przesuń/obróć/skaluj w osiach świata albo
-// obiektu, przyciąganie, widżet osi, upuszczanie zasobów) i widok Gry (proporcje ekranu, wejście, pauza).
+// Editor of VX Engine – Scene view (flying camera, picking, handles for move/rotate/scale along the axes of the world or
+// the object, snapping, axis widget, dropping assets) and Game view (aspect ratio, input, pause).
 #include "editor.h"
 
 #define GLFW_INCLUDE_NONE
@@ -16,7 +16,7 @@ namespace {
 
 constexpr float FOV = 55;
 
-// macierz obrotu (Y·X·Z jak w silniku) → kąty Eulera w stopniach
+// rotation matrix (Y·X·Z as in the engine) → Euler angles in degrees
 V3 eulerFrom(const M4& m) {
     auto el = [&](int r, int c) { return m.m[c * 4 + r]; };
     float sx = -el(1, 2);
@@ -113,7 +113,7 @@ void Editor::tickPlay(float dt, const Input& in) {
     play->frame(step, gameW, gameH, in);
 }
 
-// ---------------------------------------------------------------------------- uchwyty
+// ---------------------------------------------------------------------------- handles
 
 bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, bool hovered, bool draw) {
     Json* e = selEntity();
@@ -123,7 +123,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
     V3 c(world.m[12], world.m[13], world.m[14]);
     float cx, cy;
     if (!toScreen(c, cx, cy, vw, vh)) return false;
-    // osie: świata albo obiektu (dla obrotu i skali zawsze obiektu przy skali)
+    // axes: of the world or the object (scaling always uses the object's)
     V3 ax[3] = {V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)};
     bool local = localSpace || gizmoMode == 3;
     if (local) for (int i = 0; i < 3; i++) ax[i] = world.dir(ax[i]).norm();
@@ -132,7 +132,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
     float ex[3], ey[3];
     bool vis[3];
     for (int a = 0; a < 3; a++) vis[a] = toScreen(c + ax[a] * L, ex[a], ey[a], vw, vh);
-    // ---- wybór uchwytu pod kursorem
+    // ---- picking the handle under the cursor
     int hover = -1;
     if (hovered && gizmoAxis < 0) {
         float best = 10;
@@ -144,7 +144,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
                 if (d < best && t > 0.2f) { best = d; hover = a; }
             }
             if (gizmoMode == 1 && hover < 0) {
-                // kwadraty płaszczyzn (YZ, XZ, XY) przy środku
+                // squares of the planes (YZ, XZ, XY) near the centre
                 for (int p = 0; p < 3; p++) {
                     int a1 = (p + 1) % 3, a2 = (p + 2) % 3;
                     V3 q[4] = {c + (ax[a1] * 0.0f + ax[a2] * 0.0f) * L, c + ax[a1] * (0.3f * L), c + (ax[a1] + ax[a2]) * (0.3f * L), c + ax[a2] * (0.3f * L)};
@@ -152,7 +152,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
                     bool ok = true;
                     for (int k = 0; k < 4; k++) ok &= toScreen(q[k], sx[k], sy[k], vw, vh);
                     if (!ok) continue;
-                    // punkt w czworokącie: znaki iloczynów wektorowych
+                    // point in a quadrilateral: signs of the cross products
                     int pos = 0, neg = 0;
                     for (int k = 0; k < 4; k++) {
                         float cr = (sx[(k + 1) % 4] - sx[k]) * (my - sy[k]) - (sy[(k + 1) % 4] - sy[k]) * (mx - sx[k]);
@@ -186,7 +186,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
                 for (int k = 0; k <= 64; k++) {
                     float t = 6.2831853f * k / 64, sx, sy;
                     V3 p = c + (ax[a1] * std::cos(t) + ax[a2] * std::sin(t)) * L;
-                    // tylna połowa okręgu słabiej
+                    // the back half of the circle is fainter
                     if (toScreen(p, sx, sy, vw, vh)) pts.push_back(ImVec2(ox + sx, oy + sy));
                 }
                 dl->AddPolyline(pts.data(), (int)pts.size(), active == a ? HOT : AXIS_COL[a], 0, active == a ? 3.5f : 2.4f);
@@ -226,10 +226,10 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
         }
         return false;
     }
-    // ---- przeciąganie
+    // ---- dragging
     ImGuiIO& io = ImGui::GetIO();
     bool snapNow = snap || io.KeyCtrl;
-    // macierz rodzica (tylko obrót+przesunięcie): delty świata → przestrzeń rodzica
+    // matrix of the parent (rotation + translation only): deltas of the world → space of the parent
     M4 parentRot = M4::identity();
     int pid = (int)(*e)["parent"].num(0);
     if (pid) {
@@ -244,7 +244,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
     auto toParent = [&](V3 d) { return inverse(parentRot).dir(d); };
     V3 ro, rd;
     mouseRay(mx, my, vw, vh, ro, rd);
-    // punkt promienia najbliższy prostej (c, axis)
+    // the point of the ray nearest to the line (c, axis)
     auto axisParam = [&](V3 axis) {
         V3 w0 = ro - c;
         float a = rd.dot(rd), b = rd.dot(axis), cc = axis.dot(axis), d = rd.dot(w0), ee = axis.dot(w0);
@@ -272,7 +272,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
             else planeHit(camFwd(), gizmoStartHit);
         }
         if (gizmoMode == 2) gizmoStartAngle = std::atan2(my - cy, mx - cx);
-        // Alt + przeciągnięcie = kopia (jak w Unreal)
+        // Alt + drag = copy (as in Unreal)
         if (io.KeyAlt) { int keep = selected; duplicateEntity(keep); gizmoStartVal = *selEntity(); }
         return true;
     }
@@ -292,7 +292,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
         V3 p0 = jv3(st["pos"], 0);
         V3 np = p0 + toParent(delta);
         if (snapNow) { np.x = std::round(np.x / snapMove) * snapMove; np.y = std::round(np.y / snapMove) * snapMove; np.z = std::round(np.z / snapMove) * snapMove;
-            // tylko osie, którymi ruszamy
+            // only the axes being moved
             if (gizmoAxis < 3 && !local) { if (gizmoAxis != 0) np.x = p0.x; if (gizmoAxis != 1) np.y = p0.y; if (gizmoAxis != 2) np.z = p0.z; } }
         ent.set("pos", v3j(np));
         applySelected();
@@ -301,7 +301,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
         float dDeg = (ang - gizmoStartAngle) * 57.2957795f;
         while (dDeg > 180) dDeg -= 360;
         while (dDeg < -180) dDeg += 360;
-        // kierunek obrotu zgodny z tym, jak oś patrzy na kamerę
+        // the direction of the rotation follows how the axis faces the camera
         V3 axis = ax[gizmoAxis];
         if (axis.dot(camEye - c) < 0) dDeg = -dDeg;
         gizmoAccum[0] = -dDeg;
@@ -334,7 +334,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
 }
 
 void Editor::axisWidget(float ox, float oy, float vw) {
-    // mały widżet osi w prawym górnym rogu (kliknięcie = widok wzdłuż osi)
+    // small axis widget in the upper right corner (click = view along an axis)
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float R = 34;
     ImVec2 c(ox + vw - R - 14, oy + R + 14);
@@ -343,7 +343,7 @@ void Editor::axisWidget(float ox, float oy, float vw) {
     struct A { V3 d; ImU32 col; const char* n; float yaw, pitch; };
     A axes[6] = {{V3(1, 0, 0), AXIS_COL[0], "X", -1.5708f, 0}, {V3(0, 1, 0), AXIS_COL[1], "Y", yaw, -1.5607f}, {V3(0, 0, 1), AXIS_COL[2], "Z", 3.14159f, 0},
                  {V3(-1, 0, 0), AXIS_COL[0] & 0x80ffffff, "", 1.5708f, 0}, {V3(0, -1, 0), AXIS_COL[1] & 0x80ffffff, "", yaw, 1.5607f}, {V3(0, 0, -1), AXIS_COL[2] & 0x80ffffff, "", 0, 0}};
-    // od najdalszych
+    // farthest first
     int order[6] = {0, 1, 2, 3, 4, 5};
     std::sort(order, order + 6, [&](int a, int b) { return view.dir(axes[a].d).z < view.dir(axes[b].d).z; });
     ImGuiIO& io = ImGui::GetIO();
@@ -361,11 +361,11 @@ void Editor::axisWidget(float ox, float oy, float vw) {
     }
 }
 
-// ---------------------------------------------------------------------------- widok Sceny
+// ---------------------------------------------------------------------------- Scene view
 
 void Editor::sceneView(float dt) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    bool open = ImGui::Begin("Scena");
+    bool open = ImGui::Begin("Scene");
     ImGui::PopStyleVar();
     if (!open) { ImGui::End(); return; }
     ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -377,7 +377,7 @@ void Editor::sceneView(float dt) {
     bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h;
     bool focused = ImGui::IsWindowFocused();
     static bool flying = false, orbiting = false, panning = false;
-    // ---- kamera
+    // ---- camera
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { flying = true; ImGui::SetWindowFocus(); }
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyAlt) orbiting = true;
     if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (gizmoMode == 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt))) panning = true;
@@ -418,7 +418,7 @@ void Editor::sceneView(float dt) {
         if (ImGui::IsKeyPressed(ImGuiKey_F) && selected) focusSelected();
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selected) deleteEntity(selected);
     }
-    // ---- uchwyty i wybór
+    // ---- handles and picking
     bool gizmoHot = false;
     if (!play && selected && !flying && !orbiting) gizmoHot = gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, false);
     if (!play && hovered && !flying && !orbiting && gizmoMode != 0 && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !gizmoHot) {
@@ -450,7 +450,7 @@ void Editor::sceneView(float dt) {
     renderer.draw(fd, eng->meshes(), eng->textures());
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
     ImGui::Image((ImTextureID)(intptr_t)sceneRT.color, ImVec2((float)w, (float)h), ImVec2(0, 1), ImVec2(1, 0));
-    // upuszczanie zasobów z Projektu
+    // dropping assets from the Project
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ASSET")) {
             std::string s((const char*)pl->Data, pl->DataSize);
@@ -458,60 +458,60 @@ void Editor::sceneView(float dt) {
             edit->setEditorCamera(camEye, pivot(), FOV);
             int target = edit->pick(mx, my);
             Json* te = project::entity(proj, target, sceneName);
-            if (te && (*te)["shape"].str() == "plane" && s.substr(0, bar) != "image") target = 0;   // na podłogę = nowy obiekt
+            if (te && (*te)["shape"].str() == "plane" && s.substr(0, bar) != "image") target = 0;   // on the floor = a new object
             dropAssetOnScene(s.substr(bar + 1), s.substr(0, bar), groundAt(mx, my, (float)w, (float)h), target);
         }
         ImGui::EndDragDropTarget();
     }
     if (!play && selected) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
     axisWidget(origin.x, origin.y, (float)w);
-    // pasek nakładki (lewy górny róg)
+    // overlay bar (upper left corner)
     ImGui::SetCursorScreenPos(ImVec2(origin.x + 8, origin.y + 8));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.08f, 0.09f, 0.82f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5);
     ImGui::BeginChild("nakladka", ImVec2(0, 0), ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::Checkbox("Siatka", &showGrid);
+    ImGui::Checkbox("Grid", &showGrid);
     ImGui::SameLine();
-    ImGui::Checkbox("Kolidery i światła", &showColliders);
+    ImGui::Checkbox("Colliders and lights", &showColliders);
     ImGui::SameLine();
-    ImGui::Checkbox("Statystyki", &showStats);
+    ImGui::Checkbox("Statistics", &showStats);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90);
-    ImGui::SliderFloat("##lot", &flySpeed, 0.5f, 100, "lot %.0f", ImGuiSliderFlags_Logarithmic);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Prędkość latania kamerą (PPM + WSAD; kółko w trakcie lotu też zmienia)");
+    ImGui::SliderFloat("##lot", &flySpeed, 0.5f, 100, "flight %.0f", ImGuiSliderFlags_Logarithmic);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Speed of the flying camera (RMB + WSAD; the wheel changes it during the flight)");
     if (showStats) {
-        ImGui::Text("Rysowania: %d   Trójkąty: %d   Obiekty: %zu   %.0f FPS", renderer.drawCalls(), renderer.triangles(), eng->entityCount(), fps);
-        ImGui::Text("Światła: %zu   Kości: %zu", fd.lights.size(), fd.bones.size() / 16);
+        ImGui::Text("Draws: %d   Triangles: %d   Objects: %zu   %.0f FPS", renderer.drawCalls(), renderer.triangles(), eng->entityCount(), fps);
+        ImGui::Text("Lights: %zu   Bones: %zu", fd.lights.size(), fd.bones.size() / 16);
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     if (play) {
         ImGui::GetWindowDrawList()->AddRect(origin, ImVec2(origin.x + w, origin.y + h), IM_COL32(0, 112, 224, 200), 0.0f, 0, 2.0f);
-        ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 10, origin.y + h - 24), IM_COL32(140, 190, 255, 255), "Gra działa – widok sceny z kamery edytora");
+        ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 10, origin.y + h - 24), IM_COL32(140, 190, 255, 255), "The game is running – scene view from the editor camera");
     }
     ImGui::End();
 }
 
-// ---------------------------------------------------------------------------- widok Gry
+// ---------------------------------------------------------------------------- Game view
 
 void Editor::gameView(float dt) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    bool open = ImGui::Begin("Gra");
+    bool open = ImGui::Begin("Game");
     ImGui::PopStyleVar();
     if (!open) {
         ImGui::End();
         if (play) { Input none; tickPlay(dt, none); }
         return;
     }
-    // pasek: proporcje, pauza
+    // bar: aspect ratio, pause
     ImGui::SetCursorPos(ImVec2(8, 4));
-    const char* aspects[] = {"Dowolne proporcje", "16:9 (PC)", "9:16 (telefon)", "4:3"};
+    const char* aspects[] = {"Any aspect", "16:9 (PC)", "9:16 (phone)", "4:3"};
     ImGui::SetNextItemWidth(150);
     ImGui::Combo("##prop", &gameAspect, aspects, 4);
     ImGui::SameLine();
-    if (!play) ImGui::TextDisabled("Podgląd z kamery startowej – naciśnij Play");
-    else ImGui::TextColored(paused ? ImVec4(1, 0.8f, 0.3f, 1) : ImVec4(0.45f, 0.85f, 0.45f, 1), paused ? "PAUZA" : "Gra działa – klawiatura i mysz trafiają do gry");
+    if (!play) ImGui::TextDisabled("Preview from the start camera – press Play");
+    else ImGui::TextColored(paused ? ImVec4(1, 0.8f, 0.3f, 1) : ImVec4(0.45f, 0.85f, 0.45f, 1), paused ? "PAUSED" : "The game is running – keyboard and mouse go to the game");
     ImVec2 avail = ImGui::GetContentRegionAvail();
     float aw = avail.x, ah = avail.y - 2;
     float W = aw, H = ah;
@@ -544,7 +544,7 @@ void Editor::gameView(float dt) {
         tickPlay(dt, in);
         renderer.draw(play->frameData(), play->meshes(), play->textures());
     } else {
-        // podgląd: scena z edytora widziana kamerą startową, bez pomocy edytora
+        // preview: the scene of the editor seen by the start camera, without the helpers
         edit->setEditorOverlay(false);
         FrameData fd = edit->frameData();
         const Json& cam = sceneJson()["environment"]["camera"];
@@ -570,7 +570,7 @@ void Editor::gameView(float dt) {
     ImGui::Image((ImTextureID)(intptr_t)gameRT.color, ImVec2((float)w, (float)h), ImVec2(0, 1), ImVec2(1, 0));
     if (play && !play->error().empty()) {
         ImGui::SetCursorScreenPos(ImVec2(origin.x + 10, origin.y + h - 60));
-        if (ImGui::Button("Pokaż błąd w skrypcie")) {
+        if (ImGui::Button("Show the error in the script")) {
             std::string e = play->error();
             size_t ln = e.find("Line ");
             int line = ln != std::string::npos ? std::atoi(e.c_str() + ln + 5) : -1;
@@ -581,10 +581,10 @@ void Editor::gameView(float dt) {
     ImGui::End();
 }
 
-// ---------------------------------------------------------------------------- zasoby na scenę
+// ---------------------------------------------------------------------------- assets onto the scene
 
 void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, V3 at, int targetId) {
-    if (play) { status("Zatrzymaj grę, żeby zmieniać scenę"); return; }
+    if (play) { status("Stop the game to change the scene"); return; }
     Json* target = targetId ? project::entity(proj, targetId, sceneName) : nullptr;
     auto place = [&](Json& e) {
         Json p = Json::array();
@@ -598,7 +598,7 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
         e.set("name", stem);
         e.set("model", name);
         e.set("color", "#ffffff");
-        // dopasowanie rozmiaru: modele bywają w centymetrach – wysokość ok. 1,8 m
+        // fitting the size: some models are in centimetres – about 1.8 m high
         int mi = edit->modelIndex(name);
         float k = 1;
         if (const ModelAsset* m = edit->model(mi)) {
@@ -607,7 +607,7 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
             k = std::round(k * 10000) / 10000;
             at.y -= m->bmin.y * k;
             if (!m->clips.empty()) {
-                // preferuj klip „Idle/Survey/Walk”, inaczej pierwszy
+                // prefer the clip "Idle/Survey/Walk", otherwise the first one
                 std::string pick = m->clips[0].name;
                 for (auto& c : m->clips) { std::string n = c.name; for (auto& ch : n) ch = (char)std::tolower((unsigned char)ch); if (n.find("idle") != std::string::npos || n.find("survey") != std::string::npos) { pick = c.name; break; } }
                 e.set("animation", pick);
@@ -617,12 +617,12 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
         e.set("scale", sc);
         place(e);
         addEntity(e, false);
-        status("Dodano model " + name);
+        status("Added model " + name);
     } else if (kind == "image") {
-        if (target) { target->set("texture", name); if ((*target)["color"].str() == "#e0e0e0") target->set("color", "#ffffff"); select(targetId); applySelected(); snapshot(); status("Tekstura → " + (*target)["name"].str()); }
+        if (target) { target->set("texture", name); if ((*target)["color"].str() == "#e0e0e0") target->set("color", "#ffffff"); select(targetId); applySelected(); snapshot(); status("Texture → " + (*target)["name"].str()); }
         else {
             Json e = project::newEntity(proj, "cube");
-            e.set("name", "Obraz");
+            e.set("name", "Image");
             e.set("texture", name);
             e.set("color", "#ffffff");
             Json sc = Json::array(); sc.push(2.0); sc.push(2.0); sc.push(0.1); e.set("scale", sc);
@@ -631,10 +631,10 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
             addEntity(e, false);
         }
     } else if (kind == "sound") {
-        if (target) { target->set("sound", name); select(targetId); applySelected(); snapshot(); status("Dźwięk → " + (*target)["name"].str() + " (gra w pętli, słychać go w pobliżu)"); }
+        if (target) { target->set("sound", name); select(targetId); applySelected(); snapshot(); status("Sound → " + (*target)["name"].str() + " (plays in a loop, heard nearby)"); }
         else {
             Json e = project::newEntity(proj, "sphere");
-            e.set("name", "Dźwięk");
+            e.set("name", "Sound");
             e.set("sound", name);
             e.set("visible", false);
             e.set("shadow", false);
@@ -642,15 +642,15 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
             addEntity(e, false);
         }
     } else if (kind == "script") {
-        // pierwsza klasa zachowania z pliku
+        // the first behaviour class of the file
         std::string src = proj["scripts"][name].str(), cls;
         size_t i = src.find("class ");
         if (i != std::string::npos) { size_t j = i + 6; while (j < src.size() && (std::isalnum((unsigned char)src[j]) || src[j] == '_')) cls += src[j++]; }
-        if (target && !cls.empty()) { target->set("script", cls); select(targetId); applySelected(); snapshot(); status("Zachowanie " + cls + " → " + (*target)["name"].str()); }
-        else status(cls.empty() ? "Ten plik nie ma klasy zachowania (class Nazwa(Behaviour))" : "Upuść skrypt na obiekt w scenie albo w Hierarchii");
+        if (target && !cls.empty()) { target->set("script", cls); select(targetId); applySelected(); snapshot(); status("Behaviour " + cls + " → " + (*target)["name"].str()); }
+        else status(cls.empty() ? "This file has no behaviour class (class Name(Behaviour))" : "Drop the script on an object in the scene or in the Hierarchy");
     } else if (kind == "prefab") {
         Json added = project::instancePrefab(proj, name, at, sceneName);
-        if (added.size()) { rebuild(); select((int)added[0].num()); snapshot(); status("Wstawiono prefab " + name); }
+        if (added.size()) { rebuild(); select((int)added[0].num()); snapshot(); status("Placed the prefab " + name); }
     } else if (kind == "scene") switchScene(name);
     else if (kind == "graph") {
         if (target) { target->set("script", "Graf_" + name.substr(0, name.find('.'))); select(targetId); applySelected(); snapshot(); }

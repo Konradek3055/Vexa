@@ -1,4 +1,4 @@
-# Gra logiczna: łącz po 3 (dotknij klejnot, potem sąsiedni, by je zamienić). Cel punktowy w limicie ruchów.
+# Puzzle game: match 3 (touch a gem, then a neighbour to swap them). A score to reach within a limit of moves.
 COLS = 7
 ROWS = 8
 KINDS = max(4, min(6, 3 + DIFF))
@@ -10,7 +10,7 @@ score = 0
 level = 1
 moves = 0
 target = 0
-falling = []        # animacja: (kolumna, wiersz, przesunięcie)
+falling = []        # animation: (column, row, offset)
 pop_t = 0
 combo = 0
 cursor = [3, 4]

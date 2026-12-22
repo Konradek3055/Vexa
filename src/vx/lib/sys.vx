@@ -30,7 +30,8 @@ class _Info:
     def __init__(self, **kw): self.__dict__.update(kw)
     def __repr__(self): return "(" + ", ".join([f"{k}={v!r}" for k, v in self.__dict__.items()]) + ")"
 class _Implementation(_Info): pass
-implementation = _Implementation(name="vexa", version=version_info, cache_tag=None, hexversion=hexversion)
+implementation = _Implementation(name="vexa", version=version_info, cache_tag="vexa-11", hexversion=hexversion)
+thread_info = _Info(name="nt" if platform == "win32" else "pthread", lock=None if platform == "win32" else "semaphore", version=None)
 float_info = _Info(max=1.7976931348623157e308, max_exp=1024, max_10_exp=308, min=2.2250738585072014e-308, min_exp=-1021, min_10_exp=-307, dig=15, mant_dig=53, epsilon=2.220446049250313e-16, radix=2, rounds=1)
 int_info = _Info(bits_per_digit=32, sizeof_digit=4, default_max_str_digits=4300, str_digits_check_threshold=640)
 hash_info = _Info(width=53, modulus=9007199254740881, inf=314159, nan=0)
@@ -101,6 +102,7 @@ def getsizeof(x, default=0):
     n = len(x) if hasattr(x, "__len__") else 0
     return {str: 49 + n, bytes: 33 + n, list: 56 + 16 * n, tuple: 40 + 16 * n, dict: 64 + 40 * n, set: 64 + 40 * n}.get(type(x), 32 if isinstance(x, (int, float)) else 64)
 def getdefaultencoding(): return "utf-8"
+def getfilesystemencodeerrors(): return "surrogatepass" if platform == "win32" else "surrogateescape"
 def getfilesystemencoding(): return "utf-8"
 def getrefcount(x): return 2
 def gettrace(): return None

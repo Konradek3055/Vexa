@@ -1,9 +1,9 @@
-// VX Engine na PC – jedna aplikacja, kilka trybów:
-//   vxengine [projekt.vxp]                 edytor (hierarchia, Inspector, skrypty, podgląd 2D/3D, Play/Stop)
-//   vxengine --play projekt.vxp|gra.vx     sama gra w oknie (F11 pełny ekran, Esc wyjście)
-//   vxengine --test projekt.vxp [--frames 300] [--shot test.png] [--keys right,space]
-//                                          uruchamia bez pokazywania okna, wypisuje JSON (błędy, log, zrzut)
-//   vxengine --api [projekt.vxp]           polecenia JSON na wejściu (jedno na linię) – dla AI i narzędzi
+// VX Engine on PC – one application, several modes:
+//   vxengine [project.vxp]                 editor (hierarchy, Inspector, scripts, 2D/3D preview, Play/Stop)
+//   vxengine --play project.vxp|game.vx    the game alone in a window (F11 full screen, Esc quits)
+//   vxengine --test project.vxp [--frames 300] [--shot test.png] [--keys right,space]
+//                                          runs without showing a window, prints JSON (errors, log, screenshot)
+//   vxengine --api [project.vxp]           JSON commands on the input (one per line) – for AI and tools
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -42,7 +42,7 @@ static GLFWwindow* makeWindow(int w, int h, bool visible, const char* title) {
     return win;
 }
 
-/** Render klatki silnika do bufora poza ekranem (zrzuty w trybie --test i --api). */
+/** Renders a frame of the engine into an off-screen buffer (screenshots in the modes --test and --api). */
 static std::vector<uint8_t> offscreen(Renderer& r, Engine& eng, int w, int h) {
     GLuint fbo, tex, rb;
     glGenFramebuffers(1, &fbo); glGenTextures(1, &tex); glGenRenderbuffers(1, &rb);
@@ -79,13 +79,13 @@ static int runPlay(const std::string& path) {
     Json proj;
     std::string err;
     if (!project::load(path, proj, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
-    GLFWwindow* win = makeWindow(1280, 720, true, ("VX Engine – " + proj["name"].str("gra")).c_str());
-    if (!win) { fprintf(stderr, "Brak OpenGL 3.3\n"); return 1; }
+    GLFWwindow* win = makeWindow(1280, 720, true, ("VX Engine – " + proj["name"].str("game")).c_str());
+    if (!win) { fprintf(stderr, "OpenGL 3.3 is missing\n"); return 1; }
     glfwSwapInterval(1);
     glEnable(GL_MULTISAMPLE);
     Renderer r;
     std::string rerr = r.init();
-    if (!rerr.empty()) { fprintf(stderr, "Shadery: %s\n", rerr.c_str()); return 1; }
+    if (!rerr.empty()) { fprintf(stderr, "Shaders: %s\n", rerr.c_str()); return 1; }
     Engine eng;
     eng.setTouchUi(false);
     eng.setAssetReader(project::folderReader(path));
@@ -157,7 +157,7 @@ static int runApi(const std::string& path, const std::vector<std::string>& args)
         if (!res["ok"].boolean()) std::cout << res.dump() << std::endl;
     }
     if (!args.empty()) {
-        // --test: jedno polecenie „run” z argumentów
+        // --test: one command "run" made of the arguments
         Json c = Json::object();
         c.set("cmd", "run");
         for (size_t i = 0; i + 1 < args.size(); i += 2) {
@@ -188,19 +188,19 @@ static int runApi(const std::string& path, const std::vector<std::string>& args)
 
 static int runEditor(const std::string& path) {
     GLFWwindow* win = makeWindow(1600, 900, true, "VX Engine");
-    if (!win) { fprintf(stderr, "Brak OpenGL 3.3\n"); return 1; }
+    if (!win) { fprintf(stderr, "OpenGL 3.3 is missing\n"); return 1; }
     glfwSwapInterval(1);
     glfwMaximizeWindow(win);
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = "vxengine_layout2.ini";   // nowy układ (Unity/Unreal) – stary plik ignorujemy
+    io.IniFilename = "vxengine_layout3.ini";   // names of the windows changed: files of older versions are ignored
     bool firstRun = !fs::exists(io.IniFilename);
-    // Czcionka systemowa z polskimi znakami (od ImGui 1.92 znaki ładowane w locie)
+    // System font with accented letters (since ImGui 1.92 glyphs are loaded on demand)
     for (const char* f : {"C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"})
         if (fs::exists(f)) { io.Fonts->AddFontFromFileTTF(f, 16.0f); break; }
-    // czcionka o stałej szerokości dla edytora kodu (druga w atlasie)
+    // fixed-width font for the code editor (the second one in the atlas)
     for (const char* f : {"C:\\Windows\\Fonts\\consola.ttf", "C:\\Windows\\Fonts\\cour.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"})
         if (fs::exists(f)) { io.Fonts->AddFontFromFileTTF(f, 15.0f); break; }
     ImGui::StyleColorsDark();
@@ -210,7 +210,7 @@ static int runEditor(const std::string& path) {
     {
         Editor ed(win, path);
         if (firstRun) ed.resetLayout();
-        // pliki przeciągnięte z Eksploratora → import do projektu
+        // files dragged from the Explorer → import into the project
         static Editor* edp = &ed;
         glfwSetDropCallback(win, [](GLFWwindow*, int n, const char** files) {
             std::vector<std::string> v(files, files + n);
@@ -254,9 +254,9 @@ int main(int argc, char** argv) {
         else if (a == "--frames" || a == "--shot" || a == "--keys") { if (i + 1 < args.size()) { extra.push_back(a); extra.push_back(args[++i]); } }
         else if (path.empty()) path = fs::absolute(a, ec).string();
     }
-    // Uruchomienie z Eksploratora: katalog roboczy = folder programu (examples/, układ okien)
+    // Started from the Explorer: working directory = folder of the program (examples/, window layout)
     if (mode == "edit" || mode == "play") if (!exeDir.empty()) fs::current_path(exeDir, ec);
-    if (!glfwInit()) { fprintf(stderr, "GLFW nie wystartował\n"); return 1; }
+    if (!glfwInit()) { fprintf(stderr, "GLFW did not start\n"); return 1; }
     int rc;
     if (mode == "play") rc = path.empty() ? 1 : runPlay(path);
     else if (mode == "api") rc = runApi(path, {});

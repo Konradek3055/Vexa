@@ -1,4 +1,4 @@
-# Scena pokazowa: materiały, cienie, cząsteczki, animacje (tween), timery i fizyka.
+# Show scene: materials, shadows, particles, animations (tween), timers and physics.
 import math
 from random import uniform, choice
 
@@ -9,13 +9,13 @@ def start():
     fog("#dbe9f6", 35, 110)
     shadows(True, size=22)
     spawn("plane", 0, 0, 0, size=(60, 1, 60), color="#c9c2b0", pattern="tiles", pattern_scale=0.5, pattern_color=(0.25, 0.22, 0.2, 0.5), roughness=0.85)
-    # ściany z cegieł
+    # brick walls
     for i in range(5):
         spawn("cube", -6 + i * 3, 1.5, -7, size=(3, 3, 0.6), color="#a5533b", pattern="bricks", pattern_scale=2, pattern_color=(0.9, 0.85, 0.8, 0.55), body="static")
-    # drewniane skrzynie
+    # wooden crates
     for i in range(4):
         spawn("cube", 5, 0.5 + i * 1.02, -3, size=1, color="#b8864b", pattern="wood", pattern_color=(0.35, 0.2, 0.08, 0.6), body="dynamic", ry=i * 12)
-    # metal i szkło
+    # metal and glass
     spawn("sphere", -3, 1, 0, size=2, color="#d9dce3", metal=1, roughness=0.15)
     spawn("sphere", 0, 0.8, 1.5, size=1.6, color="#ffb300", metal=1, roughness=0.3)
     spawn("torus", 3, 1.2, 1, size=2.2, color="#26a69a", roughness=0.25, rx=70)
@@ -39,4 +39,4 @@ def update(dt):
 
 def draw():
     text("VX Engine", 16, 14, 26, "white")
-    text("cienie · PBR · materiały · cząsteczki", 16, 46, 15, (1, 1, 1, 0.75))
+    text("shadows · PBR · materials · particles", 16, 46, 15, (1, 1, 1, 0.75))

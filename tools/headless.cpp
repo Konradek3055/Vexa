@@ -1,5 +1,5 @@
-// Uruchamia grę VX bez okna (EGL + OpenGL ES 3 programowo) i zapisuje klatki jako PPM.
-// Użycie: headless gra.vx wynik_prefix [klatki=120] [szer=720] [wys=1280] [co_ile_zapis=60]
+// Runs a VX game without a window (EGL + OpenGL ES 3 in software) and saves frames as PPM.
+// Usage: headless game.vx output_prefix [frames=120] [width=720] [height=1280] [save_every=60]
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -15,7 +15,7 @@
 #include "../src/render/renderer.h"
 
 int main(int argc, char** argv) {
-    if (argc < 3) { fprintf(stderr, "headless gra.vx prefix [klatki] [w] [h] [co]\n"); return 2; }
+    if (argc < 3) { fprintf(stderr, "headless game.vx prefix [frames] [w] [h] [every]\n"); return 2; }
     int frames = argc > 3 ? atoi(argv[3]) : 120, W = argc > 4 ? atoi(argv[4]) : 720, H = argc > 5 ? atoi(argv[5]) : 1280, every = argc > 6 ? atoi(argv[6]) : 60;
     EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (!eglInitialize(dpy, nullptr, nullptr)) { fprintf(stderr, "EGL init\n"); return 1; }
@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
     std::stringstream ss; ss << f.rdbuf();
     vxe::Engine eng;
     std::string src = ss.str();
-    // zasoby projektu: pliki obok projektu
+    // project assets: files beside the project
     std::string dir = argv[1];
     size_t sl = dir.find_last_of('/');
     dir = sl == std::string::npos ? "" : dir.substr(0, sl + 1);
@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
         try { err = eng.loadProject(vxe::Json::parse(src), edit); } catch (std::exception& e) { err = e.what(); }
         if (edit) eng.setSelected(2);
     } else err = eng.load(src);
-    if (!err.empty()) fprintf(stderr, "Błąd: %s\n", err.c_str());
+    if (!err.empty()) fprintf(stderr, "Error: %s\n", err.c_str());
     vxe::Renderer r;
     std::string rerr = r.init();
     if (!rerr.empty()) { fprintf(stderr, "Shader: %s\n", rerr.c_str()); return 1; }
@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i <= frames; i++) {
         vxe::Input in;
         if (fuzz) {
-            // „Tester”: zmienia kierunki co ~1,5 s, skacze/strzela i dotyka różnych miejsc ekranu (szablony gier ze studia)
+            // "Tester": changes direction every ~1.5 s, jumps/shoots and touches different places of the screen (game templates of the studio)
             static const char* dirs[] = {"right", "right", "left", "up", "down", "right"};
             in.keysDown.push_back(dirs[(i / 90) % 6]);
             if (i % 40 < 6) in.keysDown.push_back("space");
@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
                 in.touches.push_back({1, W * (0.1f + 0.8f * fx), H * (0.15f + 0.8f * fy), true});
             }
         } else {
-            // Symulowany gracz: trzyma „w prawo”, co sekundę skacze, czasem dotyka ekranu
+            // Simulated player: holds "right", jumps every second, touches the screen now and then
             in.keysDown.push_back("right");
             if (i % 60 < 8) in.keysDown.push_back("space");
             if (i % 90 == 45) in.touches.push_back({1, W * 0.5f, H * 0.4f, true});
@@ -85,8 +85,8 @@ int main(int argc, char** argv) {
         }
     }
     for (auto& l : eng.log()) printf("log: %s\n", l.c_str());
-    if (!eng.error().empty()) printf("BŁĄD: %s\n", eng.error().c_str());
-    printf("obiekty: %zu\n", eng.entityCount());
+    if (!eng.error().empty()) printf("ERROR: %s\n", eng.error().c_str());
+    printf("objects: %zu\n", eng.entityCount());
     GLenum ge = glGetError();
     if (ge) printf("GL error %x\n", ge);
     return eng.error().empty() ? 0 : 1;

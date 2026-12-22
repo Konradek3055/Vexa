@@ -975,9 +975,16 @@ bool VM::truthy(Value v) const {
                     VM* self = const_cast<VM*>(this);
                     bool done = false;
                     Value r = self->instanceOp(v, "__bool__", Value::nil(), done);
-                    if (done) return self->truthy(r);
+                    if (done) {
+                        if (r.isBool()) return r.b();
+                        self->fail("TypeError", std::string("__bool__ should return bool, returned ") + (r.isNil() ? "NoneType" : self->typeName(r)));
+                    }
                     r = self->instanceOp(v, "__len__", Value::nil(), done);
-                    if (done) return self->intArg(r, "__len__") != 0;
+                    if (done) {
+                        const int64_t n = self->intArg(r, "__len__");
+                        if (n < 0) self->fail("ValueError", "__len__() should return >= 0");
+                        return n != 0;
+                    }
                     return true;
                 }
                 default: return true;
@@ -2779,7 +2786,7 @@ Value VM::binary(int op, Value a, Value b) {
         return Value::obj(r);
     }
     if (a.isBool() && b.isBool() && (op == B_AND || op == B_OR || op == B_XOR)) return Value::boolean(op == B_AND ? a.b() && b.b() : op == B_OR ? a.b() || b.b() : a.b() != b.b());
-    if ((a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) return binary(op, a.isNum() ? a : Value::num(numArg(a, "")), b.isNum() ? b : Value::num(numArg(b, "")));
+    if ((a.isBool() || b.isBool()) && (a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) return binary(op, a.isNum() ? a : Value::num(numArg(a, "")), b.isNum() ? b : Value::num(numArg(b, "")));
     if (!tried) {
     bool done = false;
     Value r = instanceOp(a, names[op], b, done);
@@ -3006,11 +3013,18 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
 void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
     Value fn = stack[callee];
     if (!fn.isObj()) fail("TypeError", std::string("'") + (fn.isNil() ? "NoneType" : typeName(fn)) + "' object is not callable");
+    // an object whose __call__ is an object with __call__ …
+    auto next = [&] {
+        DepthGuard g(dataDepth);
+        if (dataDepth > limits.maxDepth) fail("RecursionError", "maximum recursion depth exceeded in __call__");
+        checkStack();
+        callAt(callee, argc, kw, false);
+    };
     if (fn.o()->sub == 1) {
         Value* m = subInfo(fn.o())->cls->lookup(str("__call__"));
         if (!m) fail("TypeError", std::string("'") + typeName(fn) + "' object is not callable");
         stack[callee] = bindMember(fn, *m, subInfo(fn.o())->cls);
-        callAt(callee, argc, kw, false);
+        next();
         return;
     }
     switch (fn.o()->type) {
@@ -3022,12 +3036,12 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
             Value* m = ((ObjInst*)fn.o())->cls->lookup(key);
             if (!m && ((ObjInst*)fn.o())->cls->slotAllowed(key)) {        // __slots__ = ("__call__", …): the value in the slot
                 auto it = ((ObjInst*)fn.o())->fields.find(key);
-                if (it != ((ObjInst*)fn.o())->fields.end()) { stack[callee] = it->second; callAt(callee, argc, kw, false); return; }
+                if (it != ((ObjInst*)fn.o())->fields.end()) { stack[callee] = it->second; next(); return; }
             }
             if (!m) fail("TypeError", "'" + ((ObjInst*)fn.o())->cls->name->s + "' object is not callable");
             if (m->isObj() && m->o()->type == OT::Closure) { enterClosure((ObjClosure*)m->o(), callee, callee, argc + 1, kw, false); return; }
             stack[callee] = bindMember(fn, *m, ((ObjInst*)fn.o())->cls);
-            callAt(callee, argc, kw, false);
+            next();
             return;
         }
         case OT::Native: {
@@ -3436,7 +3450,7 @@ bool VM::agenStep(ObjLazy* z, Value& out, Value send, const Value* thr) {
             default: return false;
         }
         if (r <= -(int64_t)INT_LIMIT || r >= (int64_t)INT_LIMIT) [[unlikely]] return false;
-        out = Value::small(r);
+        out = Value::whole(r);
         return true;
     }
     if (!a.isNum() || !b.isNum()) return false;
@@ -3792,7 +3806,7 @@ void VM::execute(size_t stopDepth, bool single) {
                             auto* r = (ObjRange*)it->src.o();
                             if (r->ints) [[likely]] {
                                 const int64_t v = r->istart + it->i * r->istep;
-                                if (r->istep > 0 ? v < r->istop : v > r->istop) { it->i++; var = Value::small(v); } else ip = f->cl->fn->code.data() + target;
+                                if (r->istep > 0 ? v < r->istop : v > r->istop) { it->i++; var = Value::whole(v); } else ip = f->cl->fn->code.data() + target;
                                 break;
                             }
                             double v = r->start + (double)it->i * r->step;
@@ -4103,7 +4117,7 @@ void VM::execute(size_t stopDepth, bool single) {
                             auto* r = (ObjRange*)it->src.o();
                             if (r->ints) [[likely]] {
                                 const int64_t v = r->istart + it->i * r->istep;
-                                if (r->istep > 0 ? v < r->istop : v > r->istop) { it->i++; push(Value::small(v)); } else ip = f->cl->fn->code.data() + target;
+                                if (r->istep > 0 ? v < r->istop : v > r->istop) { it->i++; push(Value::whole(v)); } else ip = f->cl->fn->code.data() + target;
                                 break;
                             }
                             double v = r->start + (double)it->i * r->step;

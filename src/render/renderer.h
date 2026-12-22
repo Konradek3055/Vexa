@@ -1,8 +1,8 @@
-// Renderer OpenGL ES 3.0 (Android, tryb bez okna) / OpenGL 3.3 core (PC) – ten sam kod, inne nagłówki.
+// Renderer for OpenGL ES 3.0 (Android, windowless mode) / OpenGL 3.3 core (PC) – the same code, other headers.
 //
-// Przebiegi: mapa cieni słońca → niebo → obiekty nieprzezroczyste (PBR: tekstury, normalne, światła punktowe
-// i reflektory, skórowanie na GPU) → obrys zaznaczenia → przezroczyste (od najdalszych) → cząsteczki → linie edytora
-// → efekty obrazu (bloom, SSAO, winieta – tylko gdy włączone) → 2D (HUD, tekst, sprite'y).
+// Passes: shadow map of the sun → sky → opaque objects (PBR: textures, normals, point and spot
+// lights, skinning on the GPU) → outline of the selection → transparent (farthest first) → particles → editor lines
+// → image effects (bloom, SSAO, vignette – only when on) → 2D (HUD, text, sprites).
 #pragma once
 
 #include <string>
@@ -15,12 +15,12 @@ namespace vxe {
 
 class Renderer {
 public:
-    /** Wywołać z aktywnym kontekstem GL. Zwraca pusty napis albo błąd kompilacji shaderów. */
+    /** Call with an active GL context. Returns an empty text or a shader compile error. */
     std::string init();
     void draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures);
-    /** Po utracie kontekstu (Android) – zasoby trzeba utworzyć od nowa. */
+    /** After the context was lost (Android) – the resources have to be made again. */
     void lost();
-    /** Liczba wywołań rysowania w ostatniej klatce (statystyki edytora). */
+    /** Number of draw calls in the last frame (editor statistics). */
     int drawCalls() const { return calls; }
     int triangles() const { return tris; }
 
@@ -33,7 +33,7 @@ private:
     GLuint atlas = 0, vao2d = 0, vbo2d = 0, vaoEmpty = 0, vaoPart = 0, vboPart = 0, vaoLine = 0, vboLine = 0;
     GLuint shadowTex = 0, shadowFbo = 0, boneTex = 0, whiteTex = 0;
     bool shadowOk = false;
-    // efekty obrazu: scena (MSAA) → rozwiązanie do tekstur → bloom w 1/4 → złożenie
+    // image effects: scene (MSAA) → resolved to textures → bloom at 1/4 → composition
     GLuint msFbo = 0, msColor = 0, msDepth = 0, sceneFbo = 0, sceneTex = 0, sceneDepth = 0;
     GLuint blurFbo[2] = {0, 0}, blurTex[2] = {0, 0};
     int postW = 0, postH = 0, samples = 0;

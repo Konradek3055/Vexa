@@ -80,11 +80,16 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 - [ ] Program files for macOS, and with the CPython bridge inside
 - [ ] `vx test`, a debugger with breakpoints for editors
 
+**G. Tests of CPython itself** (`tests/cpython/run.py`, `Lib/test` of 3.13 in the profile `trusted`)
+- [x] A runner, a list of what does not concern VX (C API, bytecode, tkinter, …), and `expected.json`: what passes now must keep passing
+- [ ] The failures: what they have in common first. The table is in `VX_AND_PYTHON.md`
+
 **F. English everywhere**
 - [x] Language core, `vx` program, samples, tests, language documentation
-- [ ] Engine: script-facing errors, comments, visual-scripting block names (`src/engine`, `src/app`, `src/core`, `src/render`, `src/audio`)
-- [ ] Desktop editor interface (`platform/desktop`), Android layer, build tools
-- [ ] `docs/VXENGINE.md`, demo games, names and comments of the studio templates (together with VirtualExchange, which loads them by name)
+- [x] Engine, editor, Android layer, build tools, `docs/VXENGINE.md`, demo games, comments of the studio templates
+- [ ] File names of the studio templates and assets (`assets/vx/szablony`, `modele`, `tekstury`, `dzwieki`): VirtualExchange loads them by name, so
+  both repositories have to change together. The game texts there are a table of translations whose key is the Polish text
+- [ ] The class of a visual script is still called `Graf_<name>`: saved projects use it
 
 ## 2. What exists today (December 2026)
 
