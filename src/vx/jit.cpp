@@ -140,6 +140,48 @@ CallFrame& at(VM& vm, uint32_t pc, uint32_t depth) {
     vm.sp = f.base + (size_t)f.cl->fn->nlocals + depth;
     return f;
 }
+/** Instructions on values of built-in types: done here, without starting the interpreter. false = not one of these, nothing has happened. */
+bool shortcut(VM& vm, CallFrame& f, uint32_t w) {
+    auto plain = [](const Value& v) { return !v.isObj() || (!v.o()->sub && v.o()->type != OT::Inst && v.o()->type != OT::Class); };
+    Value* top = &vm.stack[vm.sp];          // the operands stay on the stack, for the GC, until the result replaces them
+    const uint32_t arg = argOf(w);
+    auto done = [&](int used, Value r) { vm.sp -= (size_t)used; vm.stack[vm.sp++] = r; return true; };
+    switch (opOf(w)) {
+        case OP_GET_INDEX: {
+            const Value i = top[-1], o = top[-2];
+            if (!o.isObj() || o.o()->sub || !plain(i)) return false;
+            if (o.o()->type == OT::Dict && !((ObjDict*)o.o())->isSet) {
+                const Value* v = ((ObjDict*)o.o())->look(i);
+                return v && done(2, *v);
+            }
+            if (o.o()->type != OT::List && o.o()->type != OT::Str && o.o()->type != OT::Bytes) return false;
+            f.ip++;
+            return done(2, vm.getIndex(o, i));
+        }
+        case OP_SET_INDEX: {
+            const Value o = arg ? top[-2] : top[-3], i = arg ? top[-1] : top[-2], v = arg ? top[-3] : top[-1];
+            if (!o.isObj() || o.o()->sub || !plain(i) || (o.o()->type != OT::List && o.o()->type != OT::Dict && o.o()->type != OT::Bytes)) return false;
+            f.ip++;
+            vm.setIndex(o, i, v);
+            vm.sp -= 3;
+            return true;
+        }
+        case OP_BIN: {
+            const Value b = top[-1], a = top[-2];
+            if (!plain(a) || !plain(b)) return false;
+            f.ip++;
+            return done(2, arg & 32 ? vm.inplace((int)(arg & 31), a, b) : vm.binary((int)arg, a, b));
+        }
+        case OP_GET_ATTR: {
+            const Value o = top[-1];
+            if (!o.isObj() || !plain(o)) return false;
+            f.ip++;
+            return done(1, vm.getAttr(o, (ObjStr*)f.cl->fn->consts[arg].o()));
+        }
+        case OP_NOT: f.ip++; return done(1, Value::boolean(!vm.truthy(top[-1])));
+        default: return false;
+    }
+}
 /** One instruction by the interpreter, with the whole call when it is one. */
 int64_t step(VM* vm, int64_t pc, int64_t depth) {
     CallFrame& f = at(*vm, (uint32_t)pc, (uint32_t)depth);
@@ -157,6 +199,14 @@ int64_t step(VM* vm, int64_t pc, int64_t depth) {
     }
     return safely(*vm, [&] {
         const size_t n = vm->frames.size();
+        if (opOf(w) == OP_CALL || opOf(w) == OP_INVOKE) {       // most calls: the interpreter is not needed
+            f.ip += opOf(w) == OP_CALL ? 1 : 2;                 // the line of an error
+            const int argc = (int)argOf(w);
+            const size_t base = vm->sp - (size_t)argc - 1;
+            if (opOf(w) == OP_CALL ? vm->callBuiltin(base, argc) : vm->invokeBuiltin(base, (ObjStr*)f.cl->fn->consts[f.cl->fn->code[(size_t)pc + 1]].o(), argc)) return DONE;
+            vm->frames.back().ip = vm->frames.back().cl->fn->code.data() + pc;
+        }
+        if (shortcut(*vm, f, w)) return DONE;
         vm->execute(n, true);
         if (vm->frames.size() > n) vm->execute(n);
         return DONE;

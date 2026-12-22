@@ -123,6 +123,7 @@ struct ObjStr : Obj {
     bool hashed = true;
     bool field = false;     // some object has or had an attribute of this name in its own fields: a method of that name may be hidden
     bool owned = false;
+    int8_t ofDict = -1;     // the name of a method of dict (-1 = not checked yet)
     int8_t ascii = -1;      // all bytes < 0x80 (-1 = not checked yet): character positions are byte positions
     uint32_t nchars = UINT32_MAX;                // characters in a text that is not ASCII (UINT32_MAX = not counted yet)
     std::unique_ptr<uint32_t[]> marks;           // … and where every 64th of them starts, for long texts: indexing takes no walk from the start
@@ -150,6 +151,14 @@ inline bool sameText(ObjStr* a, ObjStr* b) {
 }
 
 /** Hash of a dict key / set item. Instances with __hash__ run VX code; lists, dicts and sets raise TypeError. */
+/** Hash of a number as a key. Equal numbers have equal hashes: 1, 1.0 and True, and a long integer that a float can hold. */
+inline size_t numHash(double d) {
+    uint64_t x;
+    if (d == 0) d = 0;          // -0.0
+    std::memcpy(&x, &d, 8);
+    x = (x ^ (x >> 32)) * 0x9E3779B97F4A7C15ull;
+    return (size_t)(x ^ (x >> 29));
+}
 struct ValueHash { size_t operator()(const Value& v) const; };
 /** Same, but an instance's hash computed by the last ValueHash is reused: no VX code runs while a table is rebuilt. */
 size_t cachedHash(const Value& v);
@@ -1222,6 +1231,10 @@ struct VM {
     Value makeFunction(int argc, Value* args, const KwArgs* kw);
     struct Counted { const ObjStr* name = nullptr; uint32_t key = 0; };
     Counted counted[512];                           // calls of built-in methods whose number of arguments was right
+    /** A call that needs no new frame: of a built-in function, or of a method of a built-in type. false = not one of these, nothing has happened. */
+    bool callBuiltin(size_t callee, int argc);
+    bool invokeBuiltin(size_t recvIdx, ObjStr* name, int argc);
+    static bool isDictMethod(ObjStr* name);
     void checkCount(Value recv, ObjStr* name, int argc, bool keywords);
     Value typeOf(Value v);                          // type(v)
     std::unordered_map<std::string, ObjNative*> typeObjs;

@@ -61,8 +61,8 @@ size_t cachedHash(const Value& v) { return hashDepth(v, 0, true); }
 static size_t hashDepth(const Value& v, int depth, bool cached) {
     switch (v.t()) {
         case VT::Nil: return 0x9e3779b9;
-        case VT::Bool: return std::hash<double>()(v.b() ? 1.0 : 0.0);      // True == 1: the same key
-        case VT::Num: { double d = v.n() == 0 ? 0.0 : v.n(); return std::hash<double>()(d); }
+        case VT::Bool: return numHash(v.b() ? 1.0 : 0.0);      // True == 1: the same key
+        case VT::Num: { double d = v.n() == 0 ? 0.0 : v.n(); return numHash(d); }
         case VT::Obj:
             if (v.o()->sub == 1) {
                 auto* si = subInfo(v.o());
@@ -3097,6 +3097,43 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
     }
 }
 
+bool VM::isDictMethod(ObjStr* name) {
+    if (name->ofDict < 0) name->ofDict = builtinHas("dict", name->s);
+    return name->ofDict;
+}
+bool VM::callBuiltin(size_t callee, int argc) {
+    const Value fn = stack[callee];
+    if (!fn.isObj() || fn.o()->type != OT::Native || fn.o()->sub == 1) return false;
+    auto* nf = (ObjNative*)fn.o();
+    if (gcPending) safePoint();
+    Value r;
+    { NativeScope ns(*this); ArgScope as(*this); noMore(nf, &stack[callee + 1], argc); r = nf->fn(*this, argc, &stack[callee + 1], nullptr); }
+    sp = callee;
+    push(r);
+    return true;
+}
+bool VM::invokeBuiltin(size_t recvIdx, ObjStr* name, int argc) {
+    const Value recv = stack[recvIdx];
+    if (!recv.isObj() || recv.o()->sub) return false;
+    switch (recv.o()->type) {
+        case OT::Str: case OT::List: case OT::Bytes: break;
+        case OT::Dict: if (!((ObjDict*)recv.o())->isSet && !isDictMethod(name)) return false; break;
+        case OT::Module: {
+            Value* v = ((ObjModule*)recv.o())->d->find(Value::obj(name));
+            if (!v || !v->isObj() || v->o()->type != OT::Native) return false;
+            stack[recvIdx] = *v;
+            return callBuiltin(recvIdx, argc);
+        }
+        default: return false;
+    }
+    bool found = false;
+    Value r;
+    { NativeScope ns(*this); ArgScope as(*this); r = invokeBuiltinMethod(recv, name, argc, &stack[recvIdx + 1], nullptr, found); }
+    if (!found) return false;
+    sp = recvIdx;
+    push(r);
+    return true;
+}
 void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
     Value fn = stack[callee];
     if (!fn.isObj()) fail("TypeError", std::string("'") + (fn.isNil() ? "NoneType" : typeName(fn)) + "' object is not callable");
@@ -4074,7 +4111,7 @@ void VM::execute(size_t stopDepth, bool single) {
                                 callAt(recvIdx, argc, nullptr, false);
                                 handled = true;
                             } else if (recv.o()->type == OT::Dict && !((ObjDict*)recv.o())->isSet) {
-                                Value* v = !builtinHas("dict", name->s) ? ((ObjDict*)recv.o())->find(Value::obj(name)) : nullptr;
+                                Value* v = !isDictMethod(name) ? ((ObjDict*)recv.o())->find(Value::obj(name)) : nullptr;
                                 if (v) { stack[recvIdx] = *v; callAt(recvIdx, argc, nullptr, false); handled = true; }
                             }
                         }

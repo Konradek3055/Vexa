@@ -380,7 +380,7 @@ size_t bigHash(Value v) {
         size_t low = 0;                         // a value that a float holds exactly has the hash of that float
         while (!o->mag[low / 32]) low += 32;
         low += (size_t)std::countr_zero(o->mag[low / 32]);
-        if (bitsOf(o->mag) - low <= 53) return std::hash<double>()(d);
+        if (bitsOf(o->mag) - low <= 53) return numHash(d);
     }
     size_t h = o->neg ? 0x9e3779b97f4a7c15ull : 0;
     for (uint32_t w : o->mag) h = h * 1000003 ^ w;
