@@ -72,14 +72,14 @@ like. December 22, 2026:
 
 | | first run | now |
 |---|---|---|
-| Tests that pass | 5751 | 7133 |
-| Tests that fail | 4126 | 3964 |
-| Skipped by the tests themselves | 1467 | 1763 |
-| Files that do not load | 108 | 103 (a module that VX does not have, or a private name of CPython) |
-| Files that stop on the way | 14 | 14 (too slow, or the test ends the program) |
+| Tests that pass | 5751 | 14241 |
+| Tests that fail | 4126 | 6155 (many files load only now) |
+| Skipped by the tests themselves | 1467 | 2595 |
+| Files that do not load | 108 | 71 (a module that VX does not have, or a private name of CPython) |
+| Files that stop on the way | 14 | 12 (too slow, or the test ends the program) |
 
 CPython itself loads about 40,800 tests from these files. The largest group is not tests that fail but files that do not load for a missing
-name: `argparse` (1844 tests), `email` (1749), `pathlib` (1518), `enum` (1081), `datetime` (1036), `pickle` (881), `typing` (688), `asyncio` (2659, stops early).
+name: `email` (1749 tests), `pathlib` (1518), `io` (656), `tarfile` (627), `xml` (about 750), `mailbox` (376); `asyncio` (2659) stops early.
 
 What fails most in the files that load: `sys.settrace` events (`bdb`, `pdb`), the encodings of East Asia, `BufferError` for exported buffers, warnings and exact error messages. `tests/cpython/expected.json` lists what passes: it must not get shorter.
 

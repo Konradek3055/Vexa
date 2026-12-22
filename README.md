@@ -81,7 +81,7 @@ Packages with compiled extensions (numpy, pandas) run in a real CPython inside t
 installed CPython 3.10–3.14 with its shared library (`libpython3.x.so`, `python3xx.dll`); `VX_PYTHON` may name the library.
 
 ```
-vx --profile trusted pm add --cpython numpy
+vxpm --profile trusted add --cpython numpy
 vx --profile trusted program.vx                 import numpy as np
 ```
 

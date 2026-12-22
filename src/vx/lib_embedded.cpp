@@ -15645,24 +15645,37 @@ class groupby:
             self._advance()
             yield x
 
+class _tee:
+    """One of the readers tee() makes. They share a chain of blocks [values, next]; a block nobody can reach any more is freed."""
+    __slots__ = ("_src", "_block", "_at", "__weakref__")
+    def __new__(cls, iterable):
+        t = object.__new__(cls)
+        if isinstance(iterable, _tee): t._src, t._block, t._at = iterable._src, iterable._block, iterable._at
+        else: t._src, t._block, t._at = [iter(iterable), False], [[], None], 0
+        return t
+    def __iter__(self): return self
+    def __copy__(self): return _tee(self)
+    def __next__(self):
+        values, i = self._block[0], self._at
+        if i == 64:
+            if self._block[1] is None: self._block[1] = [[], None]
+            self._block, i = self._block[1], 0
+            values = self._block[0]
+        if i == len(values):
+            src = self._src
+            if src[1]: raise RuntimeError("reentrant or concurrent call to a tee() iterator")
+            src[1] = True
+            try: values.append(next(src[0]))
+            finally: src[1] = False
+        self._at = i + 1
+        return values[i]
+_tee.__name__ = _tee.__qualname__ = "_tee"
 def tee(iterable, n=2):
-    it = iter(iterable)
-    queues = [[] for _ in range(n)]
-    def reader(mine):
-        i = 0
-        while True:
-            if i == len(mine):
-                mine.clear()
-                i = 0
-                x = next(it, _END)
-                if x is _END:
-                    return
-                for q in queues:
-                    q.append(x)
-            x = mine[i]
-            i += 1
-            yield x
-    return tuple([reader(q) for q in queues])
+    if not isinstance(n, int): raise TypeError(f"'{type(n).__name__}' object cannot be interpreted as an integer")
+    if n < 0: raise ValueError("n must be >= 0")
+    if n == 0: return ()
+    first = _tee(iterable)
+    return (first, *[_tee(first) for _ in range(n - 1)])
 )VX", nullptr};
 const char* const M136[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
 )VX", nullptr};
@@ -27523,7 +27536,7 @@ def pick_file(files, native=None):
         if wheels: return "it has no wheel for this computer and this CPython", None
     for f in files:                              # the .py files of the source, without the parts in C: many packages have a slower replacement for those
         if f["packagetype"] == "sdist" and f["filename"].endswith((".tar.gz", ".zip")): return "vx", f
-    return "it has only wheels with machine code (try: vx --profile trusted install --cpython NAME)" if wheels else "it has no files", None
+    return "it has only wheels with machine code (try: vxpm --profile trusted install --cpython NAME)" if wheels else "it has no files", None
 
 # ---- finding versions that fit together
 class _Conflict(Exception):
@@ -27907,7 +27920,7 @@ For a vx that is not in PATH: vx -m vxpm <command>, like python -m pip.
 Options: --pre (allow pre-releases), --cpython (the package has machine code: it runs in a real CPython through the bridge)"""
 def _native():
     try: from cpython import wheel_tags as tags
-    except ImportError: raise PackageError("packages with machine code run in CPython, which needs the trusted profile: vx --profile trusted pm …") from None
+    except ImportError: raise PackageError("packages with machine code run in CPython, which needs the trusted profile: vxpm --profile trusted …") from None
     return {t: n for n, t in enumerate(tags())}
 def _install(p, names=None, opts=()):
     before, after = p.update(names, "--pre" in opts)

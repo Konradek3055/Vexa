@@ -235,7 +235,7 @@ def pick_file(files, native=None):
         if wheels: return "it has no wheel for this computer and this CPython", None
     for f in files:                              # the .py files of the source, without the parts in C: many packages have a slower replacement for those
         if f["packagetype"] == "sdist" and f["filename"].endswith((".tar.gz", ".zip")): return "vx", f
-    return "it has only wheels with machine code (try: vx --profile trusted install --cpython NAME)" if wheels else "it has no files", None
+    return "it has only wheels with machine code (try: vxpm --profile trusted install --cpython NAME)" if wheels else "it has no files", None
 
 # ---- finding versions that fit together
 class _Conflict(Exception):
@@ -619,7 +619,7 @@ For a vx that is not in PATH: vx -m vxpm <command>, like python -m pip.
 Options: --pre (allow pre-releases), --cpython (the package has machine code: it runs in a real CPython through the bridge)"""
 def _native():
     try: from cpython import wheel_tags as tags
-    except ImportError: raise PackageError("packages with machine code run in CPython, which needs the trusted profile: vx --profile trusted pm …") from None
+    except ImportError: raise PackageError("packages with machine code run in CPython, which needs the trusted profile: vxpm --profile trusted …") from None
     return {t: n for n, t in enumerate(tags())}
 def _install(p, names=None, opts=()):
     before, after = p.update(names, "--pre" in opts)

@@ -85,3 +85,19 @@ with tempfile.TemporaryDirectory(prefix="vx") as d:
     with tempfile.NamedTemporaryFile("w+", dir=d) as f: f.write("hi"); f.seek(0); print(f.read(), os.path.exists(f.name))
     print(os.path.exists(f.name))
     s = tempfile.SpooledTemporaryFile(max_size=4); s.write(b"abc"); print(s._rolled); s.write(b"def"); print(s._rolled); s.seek(1); print(s.read()); s.close()
+import codecs, copy, itertools
+a, b = itertools.tee(iter(range(5)))
+print(next(a), next(a), list(copy.copy(a)), list(b), list(a), itertools.tee("ab", 0))
+c, d = itertools.tee("xyz"); e, f = itertools.tee(c); print(next(e), next(c) if e is not c else next(e), list(d), list(f))
+class Loop:
+    count = 0
+    def __iter__(self): return self
+    def __next__(self): return next(g)
+g, h = itertools.tee(Loop())
+try: next(g)
+except RuntimeError as x: print("tee" in str(x))
+def longer(exc): exc.object = b"\0" * 8; return "?", exc.start
+codecs.register_error("vx.longer", longer)
+print(repr(b"\0".decode("utf-16", "vx.longer")), repr(b"\0".decode("utf-32", "vx.longer")))
+M = sys.maxsize
+for s in ("a b a", b"a b a"): b = s[:1]; print(s.split(None, M), s.rsplit(b, M), s.find(b, -M, M), s.count(b, -M - 1, M), s.replace(b, b + b, M), s.rfind(b, -10**30, 10**30))

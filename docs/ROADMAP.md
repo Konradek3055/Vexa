@@ -35,7 +35,7 @@ The profile is chosen by the host (engine, `vx` CLI or server) and can never be 
 
 ## 1b. State and what is left (December 22, 2026)
 
-**Now:** the language, library, VM, JIT, package manager and builds of programs work on Windows, Linux x64/ARM64 and Android. 7133 tests of CPython pass.
+**Now:** the language, library, VM, JIT, package manager and builds of programs work on Windows, Linux x64/ARM64 and Android. 14,241 tests of CPython pass.
 **Next, in this order:** 1. tests of CPython to 10,000 (block G); 2. the rebuild of the engine (`ENGINE_PLAN.md`); 3. between its stages: tests to 25,000, small operations as fast as in CPython.
 
 The order set by the owner: everything Python has first, then speed, then an advanced VM, then PyPI. Every item needs
@@ -90,6 +90,10 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 **G. Tests of CPython itself** (`tests/cpython/run.py`, `Lib/test` of 3.13 in the profile `trusted`)
 - [x] A runner, a list of what does not concern VX (C API, bytecode, tkinter, …), and `expected.json`: what passes now must keep passing
 - [x] First round of failures, December 22: argument counts, iterators as objects, large ranges, missing names (5751 → 7133 of about 40,800)
+- [x] Second round, December 22: complete `os.path`, `shutil`, `tempfile`, `pickletools`; annotations of modules; classes from `enumerate`, `zip`, `map`, `filter`, `reversed`; generic `TypedDict`; modules can be imported afresh (7133 → 14,241)
+- [x] Found on the way: `bytes.find(x, start)` copied everything (pickle was quadratic: 45 times faster now), searching for long texts was quadratic, an annotation could crash the VM when a program replaced `__annotations__`
+- [ ] `zlib.decompressobj` starts from the beginning for every piece: slow for big data in small pieces
+- [ ] Next largest: `email`, `pathlib`, `io`/`_pyio`, `tarfile`, `xml`, `mailbox`, `asyncio`
 - [ ] **Next: 10,000.** The files that do not load for one missing name (`argparse`, `pathlib`, `enum`, `datetime`, `pickle`, `typing`, `email`, `asyncio`: about 11,000 tests). Then 25,000.
       The table is in `VX_AND_PYTHON.md`
 

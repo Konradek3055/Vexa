@@ -245,21 +245,34 @@ class groupby:
             self._advance()
             yield x
 
+class _tee:
+    """One of the readers tee() makes. They share a chain of blocks [values, next]; a block nobody can reach any more is freed."""
+    __slots__ = ("_src", "_block", "_at", "__weakref__")
+    def __new__(cls, iterable):
+        t = object.__new__(cls)
+        if isinstance(iterable, _tee): t._src, t._block, t._at = iterable._src, iterable._block, iterable._at
+        else: t._src, t._block, t._at = [iter(iterable), False], [[], None], 0
+        return t
+    def __iter__(self): return self
+    def __copy__(self): return _tee(self)
+    def __next__(self):
+        values, i = self._block[0], self._at
+        if i == 64:
+            if self._block[1] is None: self._block[1] = [[], None]
+            self._block, i = self._block[1], 0
+            values = self._block[0]
+        if i == len(values):
+            src = self._src
+            if src[1]: raise RuntimeError("reentrant or concurrent call to a tee() iterator")
+            src[1] = True
+            try: values.append(next(src[0]))
+            finally: src[1] = False
+        self._at = i + 1
+        return values[i]
+_tee.__name__ = _tee.__qualname__ = "_tee"
 def tee(iterable, n=2):
-    it = iter(iterable)
-    queues = [[] for _ in range(n)]
-    def reader(mine):
-        i = 0
-        while True:
-            if i == len(mine):
-                mine.clear()
-                i = 0
-                x = next(it, _END)
-                if x is _END:
-                    return
-                for q in queues:
-                    q.append(x)
-            x = mine[i]
-            i += 1
-            yield x
-    return tuple([reader(q) for q in queues])
+    if not isinstance(n, int): raise TypeError(f"'{type(n).__name__}' object cannot be interpreted as an integer")
+    if n < 0: raise ValueError("n must be >= 0")
+    if n == 0: return ()
+    first = _tee(iterable)
+    return (first, *[_tee(first) for _ in range(n - 1)])

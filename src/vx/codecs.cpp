@@ -44,17 +44,29 @@ Value makeError(VM& vm, bool decode, Enc e, Value obj, size_t from, size_t to, c
     return vm.callValue(Value::obj(vm.errClasses[decode ? "UnicodeDecodeError" : "UnicodeEncodeError"]), 5, args);
 }
 /** An error handler registered with codecs.register_error(): (replacement, position to go on from). */
-Value askHandler(VM& vm, const std::string& errors, Value error, int64_t length, size_t& next) {
+Value askHandler(VM& vm, const std::string& errors, Value error, int64_t length, size_t& next, std::string* data = nullptr) {
     const size_t keep = vm.roots.size();
     vm.roots.push_back(error);
     Value args[2] = {vm.strv(errors), error};
     Value r = vm.callValue(vm.getAttr(vm.importModule(vm.str("codecs")), vm.str("_handle")), 2, args);
-    vm.roots.resize(keep);
+    vm.roots.resize(keep + 1);
     if (!r.isObj() || r.o()->type != OT::List || ((ObjList*)r.o())->v.size() != 2) vm.fail("TypeError", "error handler must return (str/bytes, int) tuple");
     int64_t at = vm.intArg(((ObjList*)r.o())->v[1], "position");
+    if (data) {                     // the handler may have put other data into the exception
+        const Value v = ((ObjList*)r.o())->v[0];
+        vm.roots.push_back(v);
+        if (const Value now = vm.getAttr(error, vm.str("object")); now.isObj() && now.o()->type == OT::Bytes) *data = ((ObjBytes*)now.o())->data;
+        else vm.fail("TypeError", "object attribute must be bytes");
+        vm.roots.resize(keep);
+        length = (int64_t)data->size();
+        next = (size_t)(at < 0 ? at + length : at);
+        if (at + (at < 0 ? length : 0) < 0 || (int64_t)next > length) vm.fail("IndexError", "position " + std::to_string(at) + " from error handler out of bounds");
+        return v;
+    }
     if (at < 0) at += length;
     if (at < 0 || at > length) vm.fail("IndexError", "position " + std::to_string(at) + " from error handler out of bounds");
     next = (size_t)at;
+    vm.roots.resize(keep);
     return ((ObjList*)r.o())->v[0];
 }
 std::string hex(const char* f, uint32_t c) { char b[16]; snprintf(b, sizeof b, f, c); return b; }
@@ -158,7 +170,7 @@ std::string decodeText(VM& vm, Value bv, const std::string& encoding, const std:
         if (!r.isObj() || r.o()->type != OT::Str) vm.fail("TypeError", "'" + encoding + "' decoder returned '" + vm.typeName(r) + "' instead of 'str'; use codecs.decode() to decode to arbitrary types");
         return ((ObjStr*)r.o())->s;
     }
-    const std::string d = ((ObjBytes*)bv.o())->data;              // a copy: an error handler may change a bytearray
+    std::string d = ((ObjBytes*)bv.o())->data;                    // a copy: an error handler may change a bytearray, or put other data into the exception
     std::string out;
     size_t i = 0;
     /** Bytes from..to are wrong: writes the replacement and sets the position to go on from. */
@@ -188,7 +200,8 @@ std::string decodeText(VM& vm, Value bv, const std::string& encoding, const std:
             i = from + n;
             return;
         }
-        Value v = askHandler(vm, errors, makeError(vm, true, e, bv, from, to, reason), (int64_t)d.size(), i);
+        Value v = askHandler(vm, errors, makeError(vm, true, e, bv, from, to, reason), 0, i, &d);
+        if (out.size() > vm.limits.maxString) vm.error("String would be too long");
         if (!v.isObj() || v.o()->type != OT::Str) vm.fail("TypeError", "decoding error handler must return (str, int) tuple");
         out += ((ObjStr*)v.o())->s;
     };
