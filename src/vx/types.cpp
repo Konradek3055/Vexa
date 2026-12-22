@@ -120,6 +120,15 @@ Value VM::newNative(ObjClass* c, int argc, Value* args, const KwArgs* kw) {
 }
 
 Value VM::typeDunder(const std::string& type, ObjStr* name) {
+    {   // property.__get__, type(f).__get__ …: the method of the object given first
+        const bool fn = type == "function", st = type == "staticmethod" || type == "classmethod";
+        const std::string& n = name->s;
+        if (((type == "property" || st || fn) && n == "__get__") || (type == "property" && (n == "__set__" || n == "__delete__" || n == "fget" || n == "fset" || n == "fdel" || n == "getter" || n == "setter" || n == "deleter")))
+            return Value::obj(alloc<ObjNative>(n, [n](VM& vm, int argc, Value* a, const KwArgs*) -> Value {
+                if (argc < 1) vm.fail("TypeError", "unbound method " + n + "() needs an argument");
+                return vm.callValue(vm.getAttr(a[0], vm.str(n)), argc - 1, a + 1);
+            }));
+    }
     if (type == "type" && objectClass && (name->s == "__eq__" || name->s == "__ne__" || name->s == "__hash__")) if (Value* m = objectClass->lookup(name)) return *m;        // classes compare by identity
     if (name->s.size() < 5 || !dunders(type).count(name->s)) return Value::nil();
     ObjNative*& n = dunderCache[type + "." + name->s];

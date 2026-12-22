@@ -146,3 +146,26 @@ class Px:
     @property
     def __class__(self): return self._v.__class__
 print(isinstance(Px("a"), str), isinstance(Px(1), (str, int)), isinstance(Px(1), str), type(Px(1)).__name__, isinstance(Px(1), Px))
+def f(b, a=1):
+    c = 2; return dir()
+print(f(1), "f" in dir())
+class A:
+    z = 1; y = 2; print([n for n in dir() if n[0] != "_"])
+class Dd:
+    def __init__(s, n): s.n = n
+    def __get__(s, o, t=None): return s if o is None else ("got", o.__dict__[s.n])
+    def __set__(s, o, v): o.__dict__[s.n] = v
+class Sh:
+    x = Dd("x")
+    @property
+    def p(self): return self.__dict__["p"] + 1
+    def __init__(self): self.x = 5; self.__dict__["p"] = 1; self.y = 2
+    def m(self): return self.x, self.p, self.y
+s = Sh(); print(s.x, s.p, s.y, s.m(), getattr(s, "x"), s.__dict__, vars(s)["x"])
+print([hasattr(t, n) for t in (property, staticmethod, classmethod, type(f)) for n in ("__get__", "__set__", "__delete__")], property.__get__(Sh.__dict__["p"], s), type(f).__get__(f, 7)(1))
+def ff2(self): return self
+print(ff2.__get__(3)(), hasattr(type(len), "__set__"))
+class Ns:
+    def __set__(s, o, v): o.__dict__["q"] = v * 2
+class Oq: q = Ns()
+o = Oq(); o.q = 4; print(o.q, o.__dict__); o.__dict__["q"] = 1; print(o.q)

@@ -387,6 +387,9 @@ class _Code:
     co_argcount = co_posonlyargcount = co_kwonlyargcount = co_nlocals = co_flags = co_stacksize = 0
     co_varnames = co_names = co_consts = co_freevars = co_cellvars = ()
     def co_lines(self): return iter(())
+    def _key(self): return self.co_filename, self.co_qualname, self.co_firstlineno, self.co_varnames, self.co_flags
+    def __eq__(self, o): return self is o or isinstance(o, _Code) and self._key() == o._key() and getattr(self, "co_source", None) == getattr(o, "co_source", None)
+    def __hash__(self): return hash(self._key())
     def co_positions(self): return iter(())
     def __init__(self, file, name, line): self.co_filename, self.co_name, self.co_qualname, self.co_firstlineno = file, name, name, line
 class _member:
@@ -416,10 +419,20 @@ def _code_from(attributes):
     c.__dict__.update(attributes)
     return c
 class _Frame:
-    def __init__(self, file, name, line):
-        self.f_code = _Code(file, name, line)
-        self.f_lineno = line
-        self.f_globals, self.f_locals, self.f_back = {"__name__": name, "__file__": file}, {}, None
+    def __init__(self, file, name, line, globals=None, function=None):
+        self._place, self._function, self._code, self.f_lineno, self.f_lasti = (file, name, line), function, None, line, 0
+        self.f_globals, self.f_locals, self.f_back = {"__name__": name, "__file__": file} if globals is None else globals, {}, None
+    @property
+    def f_code(self):
+        if self._code is None:
+            self._code = _Code(*self._place) if self._function is None else __code_of(self._function)
+            self._code.co_name = self._place[1]
+        return self._code
+    @f_code.setter
+    def f_code(self, c): self._code = c
+    f_builtins = property(lambda self: __import__("builtins").__dict__)
+    def clear(self): pass
+    def __repr__(self): return f"<frame at {id(self):#x}, file {self._place[0]!r}, line {self.f_lineno}, code {self._place[1]}>"
 class traceback:
     def __init__(self, tb_next, tb_frame, tb_lasti, tb_lineno=None):
         self.tb_next, self.tb_frame = tb_next, tb_frame
@@ -431,8 +444,8 @@ class traceback:
             n, t = 0, tb
             while t is not None: n, t = n + 1, t.tb_next
             trace = trace[:len(trace) - n]
-        for file, line, name in reversed(trace):
-            tb = traceback(tb, _Frame(file, name, line), line)
+        for file, line, name, globals, function in reversed(trace):
+            tb = traceback(tb, _Frame(file, name, line, globals, function), line)
         return tb
 _Traceback = traceback
 

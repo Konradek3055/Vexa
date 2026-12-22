@@ -94,6 +94,7 @@ class _NoLogs:
         n = logging.getLevelName(self.level)
         if self.none and self.watcher.records: raise self.case.failureException(f"Unexpected logs found: {self.watcher.output!r}")
         if not self.none and not self.watcher.records: raise self.case.failureException(f"no logs of level {n} or higher triggered on {self.logger.name}")
+_subtest_msg_sentinel = object()
 class TestCase:
     failureException, longMessage, maxDiff, _diffThreshold = AssertionError, True, 80 * 8, 2 ** 16
     _classSetupFailed = False

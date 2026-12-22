@@ -842,7 +842,8 @@ def parse(source, filename="<unknown>", mode="exec", *, type_comments=False, fea
     if source[:1] == "\ufeff": source = source[1:]
     if "\0" in source: raise SyntaxError("source code string cannot contain null bytes")
     if mode == "eval":
-        p = _Parser(source.lstrip(" \t"), str(filename))
+        if re.match(r"(?:[ \t]*(?:#.*)?\n)*[ \t]+[^ \t\n#]", source): raise IndentationError("unexpected indent", (str(filename), 1, 1, source.split("\n")[0]))
+        p = _Parser(source, str(filename))
         e = p.star_list_or_yield()
         while p.k == "N": p.step()
         if p.k != "E": p.fail()

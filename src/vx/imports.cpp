@@ -52,7 +52,21 @@ Value VM::importModule(ObjStr* nameStr) {
         if (!m.isNil()) return attach(m);
     }
     std::string src, path;
-    if (!moduleLoader || !moduleLoader(name, src, path)) fail("ModuleNotFoundError", "No module named '" + name + "'");
+    if (!moduleLoader || !moduleLoader(name, src, path)) {
+        // an archive in sys.path, or a package that came from one
+        Value from = Value::nil();
+        const size_t dot = name.rfind('.');
+        if (dot != std::string::npos) { if (Value* p = modules->find(strv(name.substr(0, dot))); p && moduleDict(*p)) if (Value* l = moduleDict(*p)->find(strv("__path__"))) from = *l; }
+        else if (Value* sys = modules->find(strv("sys")); sys && moduleDict(*sys)) if (Value* l = moduleDict(*sys)->find(strv("path"))) from = *l;
+        bool archive = false;
+        if (from.isObj() && from.o->type == OT::List) for (const Value& v : ((ObjList*)from.o)->v) if (v.isObj() && v.o->type == OT::Str) for (const char* end : {".zip", ".whl", ".egg", ".pyz"}) archive = archive || ((ObjStr*)v.o)->s.find(end) != std::string::npos;
+        if (archive) {
+            Value args[2] = {Value::obj(nameStr), from};
+            const Value m = callValue(getAttr(importModule(str("importlib.util")), str("_from_zip")), 2, args);
+            if (!m.isNil()) return attach(m);
+        }
+        fail("ModuleNotFoundError", "No module named '" + name + "'");
+    }
     if (importing.size() >= 64) fail("ImportError", "Imports nested too deeply");
     importing.push_back(name);
     struct Pop { std::vector<std::string>& v; ~Pop() { v.pop_back(); } } popGuard{importing};

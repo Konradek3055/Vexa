@@ -86,6 +86,27 @@ def _from_meta_path(name):
             sys.modules.pop(name, None)
             raise
         return sys.modules[name]
+    return _from_zip(name, path)
+def _from_zip(name, path):
+    """Archives in sys.path, and packages inside them."""
+    import os
+    for p in list(sys.path if path is None else path):
+        if not isinstance(p, str) or not p or os.path.isdir(p): continue
+        file, inside = p, ""
+        while file and not os.path.exists(file) and os.path.dirname(file) != file: file, tail = os.path.split(file); inside = tail + "/" + inside
+        if not file or not os.path.isfile(file): continue
+        import zipimport
+        try: z = zipimport.zipimporter(p)
+        except zipimport.ZipImportError: continue
+        spec = z.find_spec(name)
+        if spec is None: continue
+        m = module_from_spec(spec)
+        sys.modules[name] = m
+        try: spec.loader.exec_module(m)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        return sys.modules[name]
     return None
 def _spec_of(m):
     """__spec__ of a module that was loaded natively, made when somebody asks."""

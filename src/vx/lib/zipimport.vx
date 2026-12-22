@@ -12,6 +12,7 @@ class zipimporter:
         if not zipfile.is_zipfile(archive): raise ZipImportError(f"not a Zip file: {path!r}")
         self.archive = archive
         self._files = {n: (n, 0, 0, 0, 0, 0, 0, 0) for n in zipfile.ZipFile(archive).namelist()}
+    def _get_files(self): return self._files
     def get_data(self, pathname):
         import zipfile
         name = pathname[len(self.archive) + 1:] if pathname.startswith(self.archive) else pathname
@@ -29,3 +30,23 @@ class zipimporter:
     def get_source(self, fullname): f = self._find(fullname); return None if f is None else self.get_data(f[0]).decode()
     def get_filename(self, fullname): f = self._find(fullname); return f"{self.archive}/{f[0]}" if f else None
     def __repr__(self): return f'<zipimporter object "{self.archive}/{self.prefix}">'
+def _find_spec(self, fullname, target=None):
+    from importlib.machinery import ModuleSpec
+    f = self._find(fullname)
+    if f is None: return None
+    s = ModuleSpec(fullname, self, origin=f"{self.archive}/{f[0]}", is_package=f[1])
+    s.has_location = True
+    if f[1]: s.submodule_search_locations = [f"{self.archive}/{f[0].rpartition('/')[0]}"]
+    return s
+def _exec_module(self, module):
+    f = self._find(module.__name__)
+    module.__file__ = f"{self.archive}/{f[0]}"
+    exec(compile(self.get_data(f[0]), module.__file__, "exec"), module.__dict__)
+def _load_module(self, fullname):
+    import sys, importlib.util
+    m = sys.modules[fullname] = importlib.util.module_from_spec(self.find_spec(fullname))
+    self.exec_module(m)
+    return m
+def _get_code(self, fullname): f = self._find(fullname); return compile(self.get_data(f[0]), f"{self.archive}/{f[0]}", "exec")
+zipimporter.find_spec, zipimporter.exec_module, zipimporter.load_module, zipimporter.get_code, zipimporter.create_module = _find_spec, _exec_module, _load_module, _get_code, lambda self, spec: None
+zipimporter.invalidate_caches = lambda self: zipimporter.__init__(self, self.archive + "/" + self.prefix if self.prefix else self.archive)

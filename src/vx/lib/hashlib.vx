@@ -66,8 +66,7 @@ def new(name, data=b"", **kw):
     return (_Shake if n[:5] == "shake" else _Hash)(n, data)
 def _make(n):
     def f(string=b"", *, usedforsecurity=True): return new(n, string)
-    f.__name__ = f.__qualname__ = n if n[0:4] in ("sha3", "shak") else "openssl_" + n
-    return f
+    return __plain(f, n if n[0:4] in ("sha3", "shak") else "openssl_" + n)
 md5, sha1, sha224, sha256, sha384, sha512, sha3_224, sha3_256, sha3_384, sha3_512, shake_128, shake_256 = [_make(n) for n in list(_SIZES)[:12]]
 def file_digest(fileobj, digest, /, *, _bufsize=262144):
     h = new(digest) if isinstance(digest, str) else digest()

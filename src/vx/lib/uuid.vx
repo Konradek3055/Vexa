@@ -79,3 +79,6 @@ def uuid7():
 def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int.from_bytes(__urandom(6), "big")) & 0xFFFFFFFFFFFF) << 80 | ((b if b is not None else int.from_bytes(__urandom(2), "big")) & 0xFFF) << 64 | (c if c is not None else int.from_bytes(__urandom(8), "big")) & 0x3FFFFFFFFFFFFFFF, version=8)
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
+
+def _load_system_functions(): pass
+_uuid_generate_time = _generate_time_safe = _UuidCreate = None            # VX has no such functions of the system; other packages look here

@@ -1067,6 +1067,7 @@ struct VM {
      *  are disabled (sandbox). The host decides where modules may come from. */
     std::function<bool(const std::string& name, std::string& source, std::string& path)> moduleLoader;
     std::string compilingFile;
+    bool fromProgram = false;                       // compile() and exec() of a program are running
     bool keepSources = false;                       // tracebacks show the source lines
     std::unordered_map<std::string, std::string> sources;
     ObjDict* compilingGlobals = nullptr;      // set while compiling a module: functions get these globals

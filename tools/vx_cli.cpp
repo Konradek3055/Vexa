@@ -124,6 +124,17 @@ static void setupImports(VM& vm, const std::string& baseDir) {
             where.clear();
             for (auto& x : ((ObjList*)p->o)->v) if (x.isObj() && x.o->type == OT::Str) where.push_back(((ObjStr*)x.o)->s.empty() ? "." : ((ObjStr*)x.o)->s);
         }
+        const size_t dot = name.rfind('.');
+        if (!sandbox && dot != std::string::npos) if (Value* parent = vm.modules->find(vm.strv(name.substr(0, dot)))) {        // pkg.sub: in the places the package names
+            Value p;
+            VM::Attempt attempt(vm);
+            try { p = vm.getAttr(*parent, vm.str("__path__")); } catch (VxError& e) { if (e.fatal) throw; attempt.undo(); }
+            if (p.isObj() && p.o->type == OT::List) {
+                where.clear();
+                rel = name.substr(dot + 1);
+                for (auto& x : ((ObjList*)p.o)->v) if (x.isObj() && x.o->type == OT::Str) where.push_back(((ObjStr*)x.o)->s);
+            }
+        }
         std::error_code ec;
         std::string folder;
         for (auto& d : where) {

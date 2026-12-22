@@ -601,7 +601,8 @@ private:
     }
 
     // ------------------------------------------------------------------ private names: __x in class C is _C__x
-    static bool isPrivate(const std::string& n) { return n.size() > 2 && n[0] == '_' && n[1] == '_' && !(n[n.size() - 1] == '_' && n[n.size() - 2] == '_') && n.find('.') == std::string::npos && n.rfind("__with_", 0) != 0 && n.rfind("__match_", 0) != 0 && n.rfind("__eg_", 0) != 0; }
+    static bool isPrivate(const std::string& n) { if (n.rfind("__vxn_", 0) == 0) return false;        // a name of a syntax tree that is no VX name
+        return n.size() > 2 && n[0] == '_' && n[1] == '_' && !(n[n.size() - 1] == '_' && n[n.size() - 2] == '_') && n.find('.') == std::string::npos && n.rfind("__with_", 0) != 0 && n.rfind("__match_", 0) != 0 && n.rfind("__eg_", 0) != 0; }
     struct Mangler {
         VM& vm;
         std::string prefix;
@@ -1303,7 +1304,7 @@ private:
 
 ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool expr, bool scope) {
     vm.checkStack(vm.limits.nativeStack / 4);       // the parser and the compiler recurse too
-    if (vm.keepSources) vm.sources[name] = src;
+    if (vm.keepSources && (!vm.fromProgram || name.empty() || name[0] == '<')) vm.sources[name] = src;       // compile(…, "file"): the lines shown are those of the file
     Block b = parseVx(expr ? src.substr(std::min(src.size(), src.find_first_not_of(" \t\n"))) : src);
     if (expr && (b.size() != 1 || b[0]->k != SK::Expr || !b[0]->e)) throw VxError("invalid syntax", b.empty() ? 1 : b.back()->line);
     Compiler c(vm);

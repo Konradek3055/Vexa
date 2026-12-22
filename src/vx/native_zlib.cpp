@@ -291,10 +291,38 @@ std::string deflate(const std::string& d, int level) {
         codes(ll, cl); codes(ld, cd); codes(lc, cc);
         size_t nc = 19;
         while (nc > 4 && !lc[CL_ORDER[nc - 1]]) nc--;
-        w.put(i >= n, 1); w.put(2, 2);
+        // the smallest of three kinds of blocks: own codes, the codes of the standard, or the bytes as they are
+        uint64_t own = 14 + 3 * nc, fixed = 0;
+        for (auto& r : rle) own += lc[r.first] + (r.first < 16 ? 0u : r.first == 16 ? 2u : r.first == 17 ? 3u : 7u);
+        auto standard = [](size_t k) { return (uint8_t)(k < 144 ? 8 : k < 256 ? 9 : k < 280 ? 7 : 8); };
+        for (size_t k = 0; k < 286; k++) { own += (uint64_t)fl[k] * ll[k]; fixed += (uint64_t)fl[k] * standard(k); }
+        for (size_t k = 0; k < 30; k++) { own += (uint64_t)fd[k] * ld[k]; fixed += (uint64_t)fd[k] * 5; }
+        uint64_t extra = 0;
+        for (size_t k = 0; k < 29; k++) extra += (uint64_t)fl[257 + k] * LEN_EXTRA[k];
+        for (size_t k = 0; k < 30; k++) extra += (uint64_t)fd[k] * DIST_EXTRA[k];
+        if ((i - from) * 8 + ((i - from) / 65535 + 1) * 40 <= std::min(own, fixed) + extra) {
+            for (size_t k = from; k < i;) {
+                const size_t len = std::min<size_t>(65535, i - k);
+                w.put(k + len == n, 1); w.put(0, 2); w.align();
+                w.put((uint32_t)len, 16); w.put((uint32_t)len ^ 0xFFFF, 16); w.align();
+                w.out.append(d, k, len);
+                k += len;
+            }
+            continue;
+        }
+        const bool std_ = fixed <= own;
+        if (std_) {
+            ll.assign(288, 0);
+            for (size_t k = 0; k < 288; k++) ll[k] = standard(k);
+            ld.assign(30, 5);
+            codes(ll, cl); codes(ld, cd);
+        }
+        w.put(i >= n, 1); w.put(std_ ? 1 : 2, 2);
+        if (!std_) {
         w.put((uint32_t)nl - 257, 5); w.put((uint32_t)nd - 1, 5); w.put((uint32_t)nc - 4, 4);
         for (size_t k = 0; k < nc; k++) w.put(lc[CL_ORDER[k]], 3);
         for (auto& r : rle) { w.put(cc[r.first], lc[r.first]); if (r.first >= 16) w.put(r.second, r.first == 16 ? 2 : r.first == 17 ? 3 : 7); }
+        }
         for (auto& s : syms) {
             if (!s.dist) { w.put(cl[s.len], ll[s.len]); continue; }
             const size_t back = s.dist == 0xFFFF ? 32768 : s.dist;

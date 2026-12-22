@@ -1301,6 +1301,7 @@ void VM::builtins() {
     def("str", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         if (argc == 0) return vm.text("");
         if (argc > 1 || (kw && !kw->empty())) {         // str(b"…", "utf-8")
+            if (a[0].isObj() && a[0].o->type == OT::Inst) a[0] = vm.asBytes(a[0]);
             if (!a[0].isObj() || a[0].o->type != OT::Bytes) vm.fail("TypeError", "decoding to str: need a bytes-like object, " + std::string(vm.typeName(a[0])) + " found");
             bool f;
             return vm.invokeBuiltinMethod(a[0], vm.str("decode"), argc - 1, a + 1, kw, f);
@@ -1572,7 +1573,8 @@ void VM::builtins() {
     def("hex", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "hex", argc, 1, 1); return vm.text(formatSpec(vm, a[0], "#x")); });
     // dir(x): attribute names, sorted
     def("dir", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        needArgs(vm, "dir", argc, 1, 1);
+        needArgs(vm, "dir", argc, 0, 1);
+        if (argc == 0) { Value names = vm.callValue(vm.global("locals"), 0, nullptr); return vm.callValue(vm.global("sorted"), 1, &names); }
         std::set<std::string> names;
         if (is(a[0], OT::Class) && ((ObjClass*)a[0].o)->meta) if (Value* dm = ((ObjClass*)a[0].o)->meta->lookup(vm.str("__dir__"))) {
             Value r = vm.callValue(*dm, 1, a);
@@ -2050,6 +2052,20 @@ void VM::builtins() {
     });
     def("globals", [](VM& vm, int, Value*, const KwArgs*) { return Value::obj(vm.moduleGlobals()); });
     def("locals", [](VM& vm, int, Value*, const KwArgs*) {
+        if (!vm.frames.empty()) {                    // in the body of a class: what it has defined so far
+            auto& f = vm.frames.back();
+            for (int i = f.cl->fn->nlocals; i-- > 0;) {
+                const Value v = vm.stack[f.base + (size_t)i];
+                if (!is(v, OT::Class) || !((ObjClass*)v.o)->open) continue;
+                auto* c = (ObjClass*)v.o;
+                if (!c->ns.isNil()) return c->ns;
+                ObjDict* d = vm.dict();
+                if (c->module) d->set(vm.strv("__module__"), Value::obj(c->module));
+                d->set(vm.strv("__qualname__"), Value::obj(c->qualname()));
+                for (auto* k : c->order) if (auto it = c->methods.find(k); it != c->methods.end()) d->set(Value::obj(k), it->second);
+                return Value::obj(d);
+            }
+        }
         if (vm.frames.empty() || vm.frames.back().cl->fn->name == vm.frames.back().cl->fn->file) return Value::obj(vm.moduleGlobals());
         auto& f = vm.frames.back();
         ObjDict* d = vm.dict();
@@ -2152,10 +2168,12 @@ void VM::builtins() {
         vm.compilingGlobals = g == vm.globals ? nullptr : g;
         struct Show { VM& vm; bool was; ~Show() { vm.showValues = was; } } show{vm, vm.showValues};
         vm.showValues = single;
+        struct From { VM& vm; bool was; ~From() { vm.fromProgram = was; } } from{vm, vm.fromProgram};
+        vm.fromProgram = true;
         try { fn = compile(vm, src, name, expr, separate); }
         catch (VxError& e) { vm.compilingGlobals = saved; if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         vm.compilingGlobals = saved;
-        if (is(lineMap, OT::List)) mapLines(vm, fn, ((ObjList*)lineMap.o)->v);
+        if (is(lineMap, OT::List)) { mapLines(vm, fn, ((ObjList*)lineMap.o)->v); vm.sources.erase(name); }        // the text was made from a tree: its lines are not those of the file
         {
             VM::RootScope keep(vm);
             for (Value v : {gv, lv, Value::obj(g), Value::obj(vm.alloc<ObjClosure>(fn))}) vm.roots.push_back(v);
@@ -2167,7 +2185,7 @@ void VM::builtins() {
                 c->ns = lv;
                 vm.roots.push_back(self = Value::obj(c));
             }
-            vm.showValues = false;
+            vm.showValues = vm.fromProgram = false;
             VM::GcOpen open(vm);
             const Value out = vm.callValue(run, separate ? 1 : 0, &self);
             return expr && result ? out : Value::nil();
@@ -2197,6 +2215,8 @@ void VM::builtins() {
         Value mode = argc > 2 ? a[2] : kwarg(kw, "mode");
         const std::string kind = mode.isNil() ? "exec" : vm.toStr(mode);
         if (kind != "exec" && kind != "eval" && kind != "single") vm.fail("ValueError", "compile() mode must be 'exec', 'eval' or 'single'");
+        struct From { VM& vm; bool was; ~From() { vm.fromProgram = was; } } from{vm, vm.fromProgram};
+        vm.fromProgram = true;
         try { compile(vm, src, name, kind == "eval"); }
         catch (VxError& e) { if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         ObjDict* d = vm.dict();
@@ -2265,7 +2285,7 @@ void VM::builtins() {
         if (l) for (size_t i = l->v.size(); i >= 2; i -= 2) {
             if (!is(l->v[i - 2], OT::Func)) continue;
             auto* f = (ObjFunc*)l->v[i - 2].o;
-            out->v.push_back(newList(vm, {vm.strv(f->file), l->v[i - 1], vm.strv(f->name == f->file ? "<module>" : f->name)}, true));
+            out->v.push_back(newList(vm, {vm.strv(f->file), l->v[i - 1], vm.strv(f->name == f->file ? "<module>" : f->name), Value::obj(f->globals ? f->globals : vm.globals), Value::obj(vm.alloc<ObjClosure>(f))}, true));
         }
         return Value::obj(out);
     });
@@ -2286,6 +2306,13 @@ void VM::builtins() {
         Value tb = a[1];
         for (int i = 0; i < 2000 && is(tb, OT::Inst); i++) {
             const Value frame = vm.getAttr(tb, vm.str("tb_frame")), code = vm.getAttr(frame, vm.str("f_code"));
+            if (is(code, OT::Inst)) if (auto it = ((ObjInst*)code.o)->fields.find(vm.str("_function")); it != ((ObjInst*)code.o)->fields.end() && is(it->second, OT::Closure)) {        // a frame VX has made
+                const Value line = vm.getAttr(tb, vm.str("tb_lineno"));
+                t.push_back({((ObjClosure*)it->second.o)->fn, line.isNum() ? line : Value::num(0)});
+                vm.roots.push_back(it->second);
+                tb = vm.getAttr(tb, vm.str("tb_next"));
+                continue;
+            }
             auto* f = vm.alloc<ObjFunc>();
             vm.roots.push_back(Value::obj(f));
             f->file = vm.toStr(vm.getAttr(code, vm.str("co_filename")));
@@ -2299,6 +2326,14 @@ void VM::builtins() {
         for (size_t i = t.size(); i-- > 0;) { l->v.push_back(Value::obj(t[i].first)); l->v.push_back(t[i].second); }
         in->aux = l;
         return Value::nil();
+    });
+    // __plain(f, name): f as a built-in function: in a class it does not become a method (hashlib.sha256 …)
+    def("__plain", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "__plain", argc, 2, 2);
+        const Value f = a[0];
+        auto* n = vm.holding(vm.toStr(a[1]), f, [f](VM& vm, int argc, Value* args, const KwArgs* kw) { return vm.callValue(f, argc, args, kw); });
+        n->plain = true;
+        return Value::obj(n);
     });
     def("__exc_text", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc < 1 || !is(a[0], OT::Inst)) return vm.text("NoneType: None\n");

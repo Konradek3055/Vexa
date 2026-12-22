@@ -1487,6 +1487,7 @@ Value VM::instDict(ObjInst* in) {
         ObjDict* d = dict();
         d->owner = in;
         in->fields.moveTo(d);
+        if (!in->sub && in->cls->anyProp()) in->sub = 2;         // the dict may get a name that is a property too: the property wins
     }
     return Value::obj(in->fields.dict);
 }
@@ -1548,6 +1549,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
         switch (obj.o->type) {
             case OT::Inst: {
                 auto* in = (ObjInst*)obj.o;
+                if (in->sub == 2) if (Value* m = in->cls->lookup(name); m && m->isObj() && ((m->o->type == OT::Desc && ((ObjDesc*)m->o)->kind == ObjDesc::Property) || (m->o->type == OT::Inst && ((ObjInst*)m->o)->cls->lookup(str("__set__")) && ((ObjInst*)m->o)->cls->lookup(str("__get__"))))) return memberOf(obj, *m, in->cls, name);
                 auto it = in->fields.find(name);
                 if (it != in->fields.end()) return it->second;
                 if (in->aux && name->s == "__traceback__") { Value a[1] = {obj}; 
@@ -1720,6 +1722,13 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     }
                     if (name->s == "__dict__") { ObjDict* d = dict(); d->frozen = true; return Value::obj(d); }
                     if (name->s == "__class__") return typeOf(obj);
+                    if (name->s == "__subclasses__") return Value::obj(holding("__subclasses__", obj, [n = (ObjNative*)obj.o](VM& vm, int, Value*, const KwArgs*) -> Value {
+                        ObjList* l = vm.list();
+                        vm.eachObj([&](Obj* o) { if (o->type == OT::Class && ((ObjClass*)o)->nat == n && ((ObjClass*)o)->natAt >= 0) l->v.push_back(Value::obj(o)); });
+                        std::sort(l->v.begin(), l->v.end(), [](const Value& x, const Value& y) { return ((ObjClass*)x.o)->serial < ((ObjClass*)y.o)->serial; });
+                        if (n->name == "int") l->v.insert(l->v.begin(), vm.global("bool"));
+                        return Value::obj(l);
+                    }));
                     if (name->s == "__class_getitem__") return Value::obj(holding("__class_getitem__", obj, [obj](VM&, int, Value*, const KwArgs*) { return obj; }));
                     Value d = typeDunder(n->name, name);
                     if (!d.isNil()) return d;

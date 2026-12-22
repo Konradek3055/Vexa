@@ -1558,6 +1558,9 @@ class _Code:
     co_argcount = co_posonlyargcount = co_kwonlyargcount = co_nlocals = co_flags = co_stacksize = 0
     co_varnames = co_names = co_consts = co_freevars = co_cellvars = ()
     def co_lines(self): return iter(())
+    def _key(self): return self.co_filename, self.co_qualname, self.co_firstlineno, self.co_varnames, self.co_flags
+    def __eq__(self, o): return self is o or isinstance(o, _Code) and self._key() == o._key() and getattr(self, "co_source", None) == getattr(o, "co_source", None)
+    def __hash__(self): return hash(self._key())
     def co_positions(self): return iter(())
     def __init__(self, file, name, line): self.co_filename, self.co_name, self.co_qualname, self.co_firstlineno = file, name, name, line
 class _member:
@@ -1587,10 +1590,20 @@ def _code_from(attributes):
     c.__dict__.update(attributes)
     return c
 class _Frame:
-    def __init__(self, file, name, line):
-        self.f_code = _Code(file, name, line)
-        self.f_lineno = line
-        self.f_globals, self.f_locals, self.f_back = {"__name__": name, "__file__": file}, {}, None
+    def __init__(self, file, name, line, globals=None, function=None):
+        self._place, self._function, self._code, self.f_lineno, self.f_lasti = (file, name, line), function, None, line, 0
+        self.f_globals, self.f_locals, self.f_back = {"__name__": name, "__file__": file} if globals is None else globals, {}, None
+    @property
+    def f_code(self):
+        if self._code is None:
+            self._code = _Code(*self._place) if self._function is None else __code_of(self._function)
+            self._code.co_name = self._place[1]
+        return self._code
+    @f_code.setter
+    def f_code(self, c): self._code = c
+    f_builtins = property(lambda self: __import__("builtins").__dict__)
+    def clear(self): pass
+    def __repr__(self): return f"<frame at {id(self):#x}, file {self._place[0]!r}, line {self.f_lineno}, code {self._place[1]}>"
 class traceback:
     def __init__(self, tb_next, tb_frame, tb_lasti, tb_lineno=None):
         self.tb_next, self.tb_frame = tb_next, tb_frame
@@ -1598,12 +1611,12 @@ class traceback:
     @staticmethod
     def of(exc):
         tb, trace = __exc_last_tb(exc), __exc_trace(exc)
-        if tb is not None:                                  # the error went on through more frames: their entries come before the old ones
+)VX", R"VX(        if tb is not None:                                  # the error went on through more frames: their entries come before the old ones
             n, t = 0, tb
             while t is not None: n, t = n + 1, t.tb_next
             trace = trace[:len(trace) - n]
-        for file, line, name in reversed(trace):
-            tb = traceback(tb, _Frame(file, name, line), line)
+        for file, line, name, globals, function in reversed(trace):
+            tb = traceback(tb, _Frame(file, name, line, globals, function), line)
         return tb
 _Traceback = traceback
 
@@ -1617,7 +1630,7 @@ class property_base:                    # what `class X(property)` inherits from
         if obj is None: return self
         if self.fget is None: raise AttributeError("property has no getter")
         return self.fget(obj)
-)VX", R"VX(    def __set__(self, obj, v):
+    def __set__(self, obj, v):
         if self.fset is None: raise AttributeError("property has no setter")
         self.fset(obj, v)
     def __delete__(self, obj):
@@ -3278,7 +3291,8 @@ def parse(source, filename="<unknown>", mode="exec", *, type_comments=False, fea
     if source[:1] == "\ufeff": source = source[1:]
     if "\0" in source: raise SyntaxError("source code string cannot contain null bytes")
     if mode == "eval":
-        p = _Parser(source.lstrip(" \t"), str(filename))
+        if re.match(r"(?:[ \t]*(?:#.*)?\n)*[ \t]+[^ \t\n#]", source): raise IndentationError("unexpected indent", (str(filename), 1, 1, source.split("\n")[0]))
+        p = _Parser(source, str(filename))
         e = p.star_list_or_yield()
         while p.k == "N": p.step()
         if p.k != "E": p.fail()
@@ -3332,11 +3346,11 @@ def dump(node, annotate_fields=True, include_attributes=False, *, indent=None, s
                     if not names: args += held; held = []
                 t, s = go(v, level)
                 simple = simple and s
-                args.append(f"{f}={t}" if names else t)
+)VX", R"VX(                args.append(f"{f}={t}" if names else t)
             if include_attributes:
                 for a in n._attributes:
                     try: v = getattr(n, a)
-)VX", R"VX(                    except AttributeError: continue
+                    except AttributeError: continue
                     if v is None and a in cls._optional: continue
                     t, s = go(v, level)
                     simple = simple and s
@@ -3576,11 +3590,11 @@ class _Writer:
         self.body(n.body, True)
     def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{self.name(k.arg)}={self.e(k.value)}"
     def arg(self, a): return self.name(a.arg) + (f": {self.e(a.annotation)}" if a.annotation else "")
-    def args(self, g):
+)VX", R"VX(    def args(self, g):
         pos, out = g.posonlyargs + g.args, []
         d = [None] * (len(pos) - len(g.defaults)) + g.defaults
         for i, (a, v) in enumerate(zip(pos, d), 1):
-)VX", R"VX(            out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
+            out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
             if i == len(g.posonlyargs): out.append("/")
         if g.vararg or g.kwonlyargs: out.append("*" + (self.arg(g.vararg) if g.vararg else ""))
         for a, v in zip(g.kwonlyargs, g.kw_defaults): out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
@@ -3748,8 +3762,8 @@ def _check(tree):
         for a in ("lineno", "col_offset"):
             if a in n._attributes and not hasattr(n, a): raise TypeError(f"required field \"{a}\" missing from {_BASES[type(n).__mro__[1].__name__] if type(n).__mro__[1].__name__ in _BASES else type(n).__name__}")
         for f in n._fields:
-            if not hasattr(n, f): raise TypeError(f"required field \"{f}\" missing from {type(n).__name__}")
-)VX", R"VX(_BASES = {"stmt": "stmt", "expr": "expr", "excepthandler": "excepthandler", "pattern": "pattern"}
+)VX", R"VX(            if not hasattr(n, f): raise TypeError(f"required field \"{f}\" missing from {type(n).__name__}")
+_BASES = {"stmt": "stmt", "expr": "expr", "excepthandler": "excepthandler", "pattern": "pattern"}
 )VX", nullptr};
 const char* const M17[] = {R"VX(# Names of the event loop that other packages look for.
 from asyncio import *
@@ -12052,8 +12066,7 @@ def new(name, data=b"", **kw):
     return (_Shake if n[:5] == "shake" else _Hash)(n, data)
 def _make(n):
     def f(string=b"", *, usedforsecurity=True): return new(n, string)
-    f.__name__ = f.__qualname__ = n if n[0:4] in ("sha3", "shak") else "openssl_" + n
-    return f
+    return __plain(f, n if n[0:4] in ("sha3", "shak") else "openssl_" + n)
 md5, sha1, sha224, sha256, sha384, sha512, sha3_224, sha3_256, sha3_384, sha3_512, shake_128, shake_256 = [_make(n) for n in list(_SIZES)[:12]]
 def file_digest(fileobj, digest, /, *, _bufsize=262144):
     h = new(digest) if isinstance(digest, str) else digest()
@@ -13471,6 +13484,27 @@ def _from_meta_path(name):
         m = module_from_spec(spec)
         sys.modules[name] = m
         if spec.loader is None: return sys.modules[name]
+        try: spec.loader.exec_module(m)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        return sys.modules[name]
+    return _from_zip(name, path)
+def _from_zip(name, path):
+    """Archives in sys.path, and packages inside them."""
+    import os
+    for p in list(sys.path if path is None else path):
+        if not isinstance(p, str) or not p or os.path.isdir(p): continue
+        file, inside = p, ""
+        while file and not os.path.exists(file) and os.path.dirname(file) != file: file, tail = os.path.split(file); inside = tail + "/" + inside
+        if not file or not os.path.isfile(file): continue
+        import zipimport
+        try: z = zipimport.zipimporter(p)
+        except zipimport.ZipImportError: continue
+        spec = z.find_spec(name)
+        if spec is None: continue
+        m = module_from_spec(spec)
+        sys.modules[name] = m
         try: spec.loader.exec_module(m)
         except BaseException:
             sys.modules.pop(name, None)
@@ -20258,6 +20292,31 @@ def unraisablehook(unraisable, /):
     print(f"{unraisable.err_msg or 'Exception ignored in'}: {unraisable.object!r}", file=stderr)
     traceback.print_exception(unraisable.exc_value, file=stderr)
 __unraisablehook__ = unraisablehook
+
+class _Events:
+    PY_START, PY_RESUME, PY_RETURN, PY_YIELD, CALL, LINE, INSTRUCTION, JUMP, BRANCH, STOP_ITERATION, RAISE, EXCEPTION_HANDLED, PY_UNWIND, PY_THROW, RERAISE, C_RETURN, C_RAISE = [1 << i for i in range(17)]
+    NO_EVENTS = 0
+class _Monitoring:
+    """sys.monitoring: tools can be registered, but VX reports no events to them."""
+    DEBUGGER_ID, COVERAGE_ID, PROFILER_ID, OPTIMIZER_ID, events = 0, 1, 2, 5, _Events
+    class DISABLE: pass
+    class MISSING: pass
+    def __init__(self): self._tools, self._events = {}, {}
+    def use_tool_id(self, i, name):
+        if i in self._tools: raise ValueError(f"tool {i} is already in use")
+        self._tools[i] = name
+    def free_tool_id(self, i):
+        self._tools.pop(i, None)
+        self._events.pop(i, None)
+    clear_tool_id = free_tool_id
+    def get_tool(self, i): return self._tools.get(i)
+    def register_callback(self, i, event, f): return None
+    def get_events(self, i): return self._events.get(i, 0)
+    def set_events(self, i, events): self._events[i] = events
+    def get_local_events(self, i, code): return 0
+    def set_local_events(self, i, code, events): pass
+    def restart_events(self): pass
+monitoring = _Monitoring()
 )VX", nullptr};
 const char* const M165[] = {R"VX(# profile: standard
 # Where VX keeps its files.
@@ -22308,6 +22367,7 @@ class _NoLogs:
         n = logging.getLevelName(self.level)
         if self.none and self.watcher.records: raise self.case.failureException(f"Unexpected logs found: {self.watcher.output!r}")
         if not self.none and not self.watcher.records: raise self.case.failureException(f"no logs of level {n} or higher triggered on {self.logger.name}")
+_subtest_msg_sentinel = object()
 class TestCase:
     failureException, longMessage, maxDiff, _diffThreshold = AssertionError, True, 80 * 8, 2 ** 16
     _classSetupFailed = False
@@ -22421,8 +22481,8 @@ class TestCase:
     def debug(self):
         self._callSetUp(); self._callTestMethod(getattr(self, self._testMethodName)); self._callTearDown()
         while self._cleanups: f, a, k = self._cleanups.pop(); self._callCleanup(f, *a, **k)
-    def skipTest(self, reason): raise SkipTest(reason)
-)VX", R"VX(    # ---- assertions
+)VX", R"VX(    def skipTest(self, reason): raise SkipTest(reason)
+    # ---- assertions
     def fail(self, msg=None): raise self.failureException(msg)
     def _formatMessage(self, msg, standard):
         if not self.longMessage: return msg or standard
@@ -24475,6 +24535,9 @@ def uuid7():
 def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int.from_bytes(__urandom(6), "big")) & 0xFFFFFFFFFFFF) << 80 | ((b if b is not None else int.from_bytes(__urandom(2), "big")) & 0xFFF) << 64 | (c if c is not None else int.from_bytes(__urandom(8), "big")) & 0x3FFFFFFFFFFFFFFF, version=8)
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
+
+def _load_system_functions(): pass
+_uuid_generate_time = _generate_time_safe = _UuidCreate = None            # VX has no such functions of the system; other packages look here
 )VX", nullptr};
 const char* const M194[] = {R"VX(# profile: standard
 """VXPM, the package manager of VX: vx pm <command>.
@@ -27537,6 +27600,7 @@ class zipimporter:
         if not zipfile.is_zipfile(archive): raise ZipImportError(f"not a Zip file: {path!r}")
         self.archive = archive
         self._files = {n: (n, 0, 0, 0, 0, 0, 0, 0) for n in zipfile.ZipFile(archive).namelist()}
+    def _get_files(self): return self._files
     def get_data(self, pathname):
         import zipfile
         name = pathname[len(self.archive) + 1:] if pathname.startswith(self.archive) else pathname
@@ -27554,6 +27618,26 @@ class zipimporter:
     def get_source(self, fullname): f = self._find(fullname); return None if f is None else self.get_data(f[0]).decode()
     def get_filename(self, fullname): f = self._find(fullname); return f"{self.archive}/{f[0]}" if f else None
     def __repr__(self): return f'<zipimporter object "{self.archive}/{self.prefix}">'
+def _find_spec(self, fullname, target=None):
+    from importlib.machinery import ModuleSpec
+    f = self._find(fullname)
+    if f is None: return None
+    s = ModuleSpec(fullname, self, origin=f"{self.archive}/{f[0]}", is_package=f[1])
+    s.has_location = True
+    if f[1]: s.submodule_search_locations = [f"{self.archive}/{f[0].rpartition('/')[0]}"]
+    return s
+def _exec_module(self, module):
+    f = self._find(module.__name__)
+    module.__file__ = f"{self.archive}/{f[0]}"
+    exec(compile(self.get_data(f[0]), module.__file__, "exec"), module.__dict__)
+def _load_module(self, fullname):
+    import sys, importlib.util
+    m = sys.modules[fullname] = importlib.util.module_from_spec(self.find_spec(fullname))
+    self.exec_module(m)
+    return m
+def _get_code(self, fullname): f = self._find(fullname); return compile(self.get_data(f[0]), f"{self.archive}/{f[0]}", "exec")
+zipimporter.find_spec, zipimporter.exec_module, zipimporter.load_module, zipimporter.get_code, zipimporter.create_module = _find_spec, _exec_module, _load_module, _get_code, lambda self, spec: None
+zipimporter.invalidate_caches = lambda self: zipimporter.__init__(self, self.archive + "/" + self.prefix if self.prefix else self.archive)
 )VX", nullptr};
 const char* const M221[] = {R"VX(import _deflate as _d
 class error(Exception): pass
