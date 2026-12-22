@@ -16,7 +16,7 @@ def _checkLevel(level):
     if not isinstance(level, str): raise TypeError(f"Level not an integer or a valid string: {level!r}")
     if level not in _levels: raise ValueError(f"Unknown level: {level!r}")
     return _levels[level]
-def _thread():
+def _threads():
     t = sys.modules.get("threading")
     if t is None: return 1, "MainThread"
     c = t.current_thread()
@@ -31,7 +31,7 @@ class LogRecord:
         self.created = time.time()
         self.msecs = int((self.created - int(self.created)) * 1000) + 0.0
         self.relativeCreated = (self.created - _start) * 1000
-        self.thread, self.threadName = _thread()
+        self.thread, self.threadName = _threads()
         self.processName, self.process, self.taskName = "MainProcess", None, None
     def getMessage(self): return str(self.msg) % self.args if self.args else str(self.msg)
     def __repr__(self): return f'<LogRecord: {self.name}, {self.levelno}, {self.pathname}, {self.lineno}, "{self.msg}">'

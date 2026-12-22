@@ -1,0 +1,31 @@
+# profile: standard
+# Modules inside a zip file.
+class ZipImportError(ImportError): pass
+class zipimporter:
+    def __init__(self, path):
+        import os, zipfile
+        archive, self.prefix = str(path), ""
+        while archive and not os.path.isfile(archive):
+            archive, part = os.path.split(archive)
+            self.prefix = part + "/" + self.prefix
+            if not part: raise ZipImportError(f"not a Zip file: {path!r}")
+        if not zipfile.is_zipfile(archive): raise ZipImportError(f"not a Zip file: {path!r}")
+        self.archive = archive
+        self._files = {n: (n, 0, 0, 0, 0, 0, 0, 0) for n in zipfile.ZipFile(archive).namelist()}
+    def get_data(self, pathname):
+        import zipfile
+        name = pathname[len(self.archive) + 1:] if pathname.startswith(self.archive) else pathname
+        if name not in self._files: raise OSError(0, "", name)
+        with zipfile.ZipFile(self.archive) as z: return z.read(name)
+    def _find(self, name):
+        base = self.prefix + name.rpartition(".")[2]
+        for end, package in (("/__init__.py", True), ("/__init__.vx", True), (".py", False), (".vx", False)):
+            if base + end in self._files: return base + end, package
+        return None
+    def is_package(self, fullname):
+        f = self._find(fullname)
+        if f is None: raise ZipImportError(f"can't find module {fullname!r}")
+        return f[1]
+    def get_source(self, fullname): f = self._find(fullname); return None if f is None else self.get_data(f[0]).decode()
+    def get_filename(self, fullname): f = self._find(fullname); return f"{self.archive}/{f[0]}" if f else None
+    def __repr__(self): return f'<zipimporter object "{self.archive}/{self.prefix}">'

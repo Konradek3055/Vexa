@@ -1,0 +1,44 @@
+# profile: standard
+# A small web server for WSGI applications.
+import sys, urllib.parse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from wsgiref.handlers import SimpleHandler
+__version__, __all__ = "0.2", ["WSGIServer", "WSGIRequestHandler", "demo_app", "make_server"]
+server_version = "WSGIServer/0.2"
+class ServerHandler(SimpleHandler):
+    server_software = server_version
+    def close(self):
+        try: self.request_handler.log_request(self.status.split(" ", 1)[0], self.bytes_sent)
+        finally: SimpleHandler.close(self)
+class WSGIServer(HTTPServer):
+    application = None
+    def server_bind(self): HTTPServer.server_bind(self); self.setup_environ()
+    def setup_environ(self): self.base_environ = {"SERVER_NAME": getattr(self, "server_name", "localhost"), "GATEWAY_INTERFACE": "CGI/1.1", "SERVER_PORT": str(self.server_address[1]), "REMOTE_HOST": "", "CONTENT_LENGTH": "", "SCRIPT_NAME": ""}
+    def get_app(self): return self.application
+    def set_app(self, application): self.application = application
+class WSGIRequestHandler(BaseHTTPRequestHandler):
+    server_version = server_version
+    def get_environ(self):
+        e = self.server.base_environ.copy()
+        path, _, query = self.path.partition("?")
+        e.update({"SERVER_PROTOCOL": self.request_version, "SERVER_SOFTWARE": self.server_version, "REQUEST_METHOD": self.command, "PATH_INFO": urllib.parse.unquote(path, "iso-8859-1"), "QUERY_STRING": query, "REMOTE_ADDR": self.client_address[0], "CONTENT_TYPE": self.headers.get("content-type") or "text/plain"})
+        n = self.headers.get("content-length")
+        if n: e["CONTENT_LENGTH"] = n
+        for k, v in self.headers.items():
+            k, v = k.replace("-", "_").upper(), v.strip()
+            if k in e: continue
+            e["HTTP_" + k] = e["HTTP_" + k] + "," + v if "HTTP_" + k in e else v
+        return e
+    def get_stderr(self): return sys.stderr
+    def handle(self):
+        self.raw_requestline = self.rfile.readline(65537)
+        if len(self.raw_requestline) > 65536: self.requestline = self.request_version = self.command = ""; self.send_error(414); return
+        if not self.parse_request(): return
+        h = ServerHandler(self.rfile, self.wfile, self.get_stderr(), self.get_environ(), multithread=False)
+        h.request_handler = self
+        h.run(self.server.get_app())
+def demo_app(environ, start_response):
+    out = ["Hello world!", ""] + [f"{k} = {v!r}" for k, v in sorted(environ.items())]
+    start_response("200 OK", [("Content-Type", "text/plain; charset=utf-8")])
+    return ["\n".join(out).encode("utf-8")]
+def make_server(host, port, app, server_class=WSGIServer, handler_class=WSGIRequestHandler): s = server_class((host, port), handler_class); s.set_app(app); return s

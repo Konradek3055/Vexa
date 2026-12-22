@@ -1,0 +1,337 @@
+# Command-line options, the older module (argparse is the newer one).
+import sys, os, textwrap
+from gettext import gettext as _, ngettext
+__all__ = ["Option", "make_option", "SUPPRESS_HELP", "SUPPRESS_USAGE", "Values", "OptionContainer", "OptionGroup", "OptionParser", "HelpFormatter", "IndentedHelpFormatter", "TitledHelpFormatter", "OptParseError", "OptionError", "OptionConflictError", "OptionValueError", "BadOptionError", "check_choice"]
+NO_DEFAULT, SUPPRESS_HELP, SUPPRESS_USAGE = ("NO", "DEFAULT"), "SUPPRESS" + "HELP", "SUPPRESS" + "USAGE"
+class OptParseError(Exception):
+    def __init__(self, msg): self.msg = msg
+    def __str__(self): return self.msg
+class OptionError(OptParseError):
+    def __init__(self, msg, option): self.msg, self.option_id = msg, str(option)
+    def __str__(self): return f"option {self.option_id}: {self.msg}" if self.option_id else self.msg
+class OptionConflictError(OptionError): pass
+class OptionValueError(OptParseError): pass
+class BadOptionError(OptParseError):
+    def __init__(self, opt_str): self.opt_str = opt_str
+    def __str__(self): return _("no such option: %s") % self.opt_str
+class AmbiguousOptionError(BadOptionError):
+    def __init__(self, opt_str, possibilities): BadOptionError.__init__(self, opt_str); self.possibilities = possibilities
+    def __str__(self): return _("ambiguous option: %s (%s?)") % (self.opt_str, ", ".join(self.possibilities))
+class HelpFormatter:
+    NO_DEFAULT_VALUE = "none"
+    def __init__(self, indent_increment, max_help_position, width, short_first):
+        self.parser, self.indent_increment = None, indent_increment
+        if width is None: width = int(os.environ.get("COLUMNS") or 80) - 2 if hasattr(os, "environ") else 78
+        self.width, self.help_position = width, min(max_help_position, max(width - 20, indent_increment * 2))
+        self.max_help_position, self.current_indent, self.level, self.help_width, self.short_first, self.default_tag, self.option_strings = self.help_position, 0, 0, None, short_first, "%default", {}
+        self._short_opt_fmt, self._long_opt_fmt = "%s %s", "%s=%s"
+    def set_parser(self, parser): self.parser = parser
+    def set_short_opt_delimiter(self, d): self._short_opt_fmt = "%s" + d + "%s"
+    def set_long_opt_delimiter(self, d): self._long_opt_fmt = "%s" + d + "%s"
+    def indent(self): self.current_indent += self.indent_increment; self.level += 1
+    def dedent(self): self.current_indent -= self.indent_increment; self.level -= 1
+    def format_usage(self, usage): raise NotImplementedError("subclasses must implement")
+    def format_heading(self, heading): raise NotImplementedError("subclasses must implement")
+    def _format_text(self, text): w = max(self.width - self.current_indent, 11); i = " " * self.current_indent; return textwrap.fill(text, w, initial_indent=i, subsequent_indent=i)
+    def format_description(self, description): return self._format_text(description) + "\n" if description else ""
+    def format_epilog(self, epilog): return "\n" + self._format_text(epilog) + "\n" if epilog else ""
+    def expand_default(self, option):
+        if self.parser is None or not self.default_tag: return option.help
+        v = self.parser.defaults.get(option.dest)
+        return option.help.replace(self.default_tag, str(self.NO_DEFAULT_VALUE if v is NO_DEFAULT or v is None else v))
+    def format_option(self, option):
+        out, opts, w = [], self.option_strings[option], self.help_position - self.current_indent - 2
+        if len(opts) > w: out.append(f"{'':{self.current_indent}}{opts}\n"); first = self.help_position
+        else: out.append(f"{'':{self.current_indent}}{opts:<{w}}  "); first = 0
+        if option.help:
+            lines = textwrap.wrap(self.expand_default(option), self.help_width)
+            out.append(f"{'':{first}}{lines[0]}\n")
+            out += [f"{'':{self.help_position}}{l}\n" for l in lines[1:]]
+        elif opts[-1] != "\n": out.append("\n")
+        return "".join(out)
+    def store_option_strings(self, parser):
+        self.indent()
+        top = 0
+        def add(options):
+            nonlocal top
+            for o in options: s = self.option_strings[o] = self.format_option_strings(o); top = max(top, len(s) + self.current_indent)
+        add(parser.option_list)
+        self.indent()
+        for g in parser.option_groups: add(g.option_list)
+        self.dedent()
+        self.dedent()
+        self.help_position = min(top + 2, self.max_help_position)
+        self.help_width = max(self.width - self.help_position, 11)
+    def format_option_strings(self, option):
+        s, l = option._short_opts, option._long_opts
+        if option.takes_value(): m = option.metavar or option.dest.upper(); s, l = [self._short_opt_fmt % (o, m) for o in s], [self._long_opt_fmt % (o, m) for o in l]
+        return ", ".join(s + l if self.short_first else l + s)
+class IndentedHelpFormatter(HelpFormatter):
+    def __init__(self, indent_increment=2, max_help_position=24, width=None, short_first=1): HelpFormatter.__init__(self, indent_increment, max_help_position, width, short_first)
+    def format_usage(self, usage): return _("Usage: %s\n") % usage
+    def format_heading(self, heading): return f"{'':{self.current_indent}}{heading}:\n"
+class TitledHelpFormatter(HelpFormatter):
+    def __init__(self, indent_increment=0, max_help_position=24, width=None, short_first=0): HelpFormatter.__init__(self, indent_increment, max_help_position, width, short_first)
+    def format_usage(self, usage): return f"{self.format_heading(_('Usage'))}  {usage}\n"
+    def format_heading(self, heading): return f"{heading}\n{'=-'[self.level] * len(heading)}\n"
+def _int(v): v = v.strip(); return int(v, 16 if v[:2].lower() == "0x" else 2 if v[:2].lower() == "0b" else 8 if v[:1] == "0" and len(v) > 1 else 10) if v[:2].lower() not in ("0b",) else int(v[2:] or "0", 2)
+_builtin = {"int": (_int, "integer"), "long": (_int, "integer"), "float": (float, "floating-point"), "complex": (complex, "complex")}
+def check_builtin(option, opt, value):
+    f, what = _builtin[option.type]
+    try: return f(value)
+    except ValueError: raise OptionValueError(f"option {opt}: invalid {what} value: {value!r}") from None
+def check_choice(option, opt, value):
+    if value in option.choices: return value
+    raise OptionValueError(f"option {opt}: invalid choice: {value!r} (choose from {', '.join([repr(c) for c in option.choices])})")
+class Option:
+    ATTRS = ["action", "type", "dest", "default", "nargs", "const", "choices", "callback", "callback_args", "callback_kwargs", "help", "metavar"]
+    ACTIONS = ("store", "store_const", "store_true", "store_false", "append", "append_const", "count", "callback", "help", "version")
+    STORE_ACTIONS, TYPED_ACTIONS, ALWAYS_TYPED_ACTIONS, CONST_ACTIONS = ("store", "store_const", "store_true", "store_false", "append", "append_const", "count"), ("store", "append", "callback"), ("store", "append"), ("store_const", "append_const")
+    TYPES, TYPE_CHECKER = ("string", "int", "long", "float", "complex", "choice"), {"int": check_builtin, "long": check_builtin, "float": check_builtin, "complex": check_builtin, "choice": check_choice}
+    CHECK_METHODS = None
+    def __init__(self, *opts, **attrs):
+        self._short_opts, self._long_opts = [], []
+        opts = [o for o in opts if o]
+        if not opts: raise TypeError("at least one option string must be supplied")
+        self._set_opt_strings(opts)
+        for a in self.ATTRS: setattr(self, a, attrs.pop(a) if a in attrs else NO_DEFAULT if a == "default" else None)
+        if attrs: raise OptionError(f"invalid keyword arguments: {', '.join(sorted(attrs))}", self)
+        self._check()
+        for f in self.CHECK_METHODS or (): f(self)
+    def _set_opt_strings(self, opts):
+        for o in opts:
+            if len(o) < 2: raise OptionError(f"invalid option string {o!r}: must be at least two characters long", self)
+            if len(o) == 2:
+                if not (o[0] == "-" and o[1] != "-"): raise OptionError(f"invalid short option string {o!r}: must be of the form -x, (x any non-dash char)", self)
+                self._short_opts.append(o)
+            else:
+                if not (o[0:2] == "--" and o[2] != "-"): raise OptionError(f"invalid long option string {o!r}: must start with --, followed by non-dash", self)
+                self._long_opts.append(o)
+    def _check(self):
+        err = lambda m: OptionError(m, self)
+        if self.action is None: self.action = "store"
+        elif self.action not in self.ACTIONS: raise err(f"invalid action: {self.action!r}")
+        if self.type is None:
+            if self.action in self.ALWAYS_TYPED_ACTIONS: self.type = "choice" if self.choices is not None else "string"
+        else:
+            if isinstance(self.type, type): self.type = self.type.__name__
+            if self.type == "str": self.type = "string"
+            if self.type not in self.TYPES: raise err(f"invalid option type: {self.type!r}")
+            if self.action not in self.TYPED_ACTIONS: raise err(f"must not supply a type for action {self.action!r}")
+        if self.type == "choice":
+            if self.choices is None: raise err("must supply a list of choices for type 'choice'")
+            if not isinstance(self.choices, (tuple, list)): raise err(f"choices must be a list of strings ({type(self.choices).__name__!r} supplied)")
+        elif self.choices is not None: raise err(f"must not supply choices for type {self.type!r}")
+        if self.dest is None and (self.action in self.STORE_ACTIONS or self.type is not None): self.dest = self._long_opts[0][2:].replace("-", "_") if self._long_opts else self._short_opts[0][1]
+        if self.action not in self.CONST_ACTIONS and self.const is not None: raise err(f"'const' must not be supplied for action {self.action!r}")
+        if self.action in self.TYPED_ACTIONS:
+            if self.nargs is None and self.type is not None: self.nargs = 1
+        elif self.nargs is not None: raise err(f"'nargs' must not be supplied for action {self.action!r}")
+        if self.action == "callback":
+            if not callable(self.callback): raise err(f"callback not callable: {self.callback!r}")
+            if self.callback_args is not None and not isinstance(self.callback_args, tuple): raise err(f"callback_args, if supplied, must be a tuple: not {self.callback_args!r}")
+            if self.callback_kwargs is not None and not isinstance(self.callback_kwargs, dict): raise err(f"callback_kwargs, if supplied, must be a dict: not {self.callback_kwargs!r}")
+        elif self.callback is not None: raise err(f"callback supplied ({self.callback!r}) for non-callback option")
+    def __str__(self): return "/".join(self._short_opts + self._long_opts)
+    def __repr__(self): return f"<{type(self).__name__} at {id(self):#x}: {self}>"
+    def takes_value(self): return self.type is not None
+    def get_opt_string(self): return self._long_opts[0] if self._long_opts else self._short_opts[0]
+    def check_value(self, opt, value): c = self.TYPE_CHECKER.get(self.type); return value if c is None else c(self, opt, value)
+    def convert_value(self, opt, value):
+        if value is not None: return self.check_value(opt, value) if self.nargs == 1 else tuple([self.check_value(opt, v) for v in value])
+    def process(self, opt, value, values, parser): return self.take_action(self.action, self.dest, opt, self.convert_value(opt, value), values, parser)
+    def take_action(self, action, dest, opt, value, values, parser):
+        if action == "store": setattr(values, dest, value)
+        elif action == "store_const": setattr(values, dest, self.const)
+        elif action == "store_true": setattr(values, dest, True)
+        elif action == "store_false": setattr(values, dest, False)
+        elif action == "append": values.ensure_value(dest, []).append(value)
+        elif action == "append_const": values.ensure_value(dest, []).append(self.const)
+        elif action == "count": setattr(values, dest, values.ensure_value(dest, 0) + 1)
+        elif action == "callback": self.callback(self, opt, value, parser, *(self.callback_args or ()), **(self.callback_kwargs or {}))
+        elif action == "help": parser.print_help(); parser.exit()
+        elif action == "version": parser.print_version(); parser.exit()
+        else: raise ValueError(f"unknown action {self.action!r}")
+        return 1
+make_option = Option
+class Values:
+    def __init__(self, defaults=None):
+        for k, v in (defaults or {}).items(): setattr(self, k, v)
+    def __str__(self): return str(self.__dict__)
+    def __repr__(self): return f"<{type(self).__name__} at {id(self):#x}: {self}>"
+    def __eq__(self, o): return self.__dict__ == o.__dict__ if isinstance(o, Values) else self.__dict__ == o if isinstance(o, dict) else NotImplemented
+    def _update(self, d, mode):
+        if mode not in ("careful", "loose"): raise ValueError(f"invalid update mode: {mode!r}")
+        for k, v in d.items():
+            if mode == "loose" or k in self.__dict__ and v is not None: setattr(self, k, v)
+    def ensure_value(self, attr, value):
+        if getattr(self, attr, None) is None: setattr(self, attr, value)
+        return getattr(self, attr)
+class OptionContainer:
+    def __init__(self, option_class, conflict_handler, description): self._create_option_list(); self.option_class = option_class; self.set_conflict_handler(conflict_handler); self.set_description(description)
+    def _create_option_mappings(self): self._short_opt, self._long_opt, self.defaults = {}, {}, {}
+    def _share_option_mappings(self, parser): self._short_opt, self._long_opt, self.defaults = parser._short_opt, parser._long_opt, parser.defaults
+    def set_conflict_handler(self, handler):
+        if handler not in ("error", "resolve"): raise ValueError(f"invalid conflict_resolution value {handler!r}")
+        self.conflict_handler = handler
+    def set_description(self, description): self.description = description
+    def get_description(self): return self.description
+    def destroy(self): self._short_opt = self._long_opt = self.defaults = None
+    def add_option(self, *args, **kwargs):
+        if isinstance(args[0], str): o = self.option_class(*args, **kwargs)
+        elif len(args) == 1 and not kwargs:
+            o = args[0]
+            if not isinstance(o, Option): raise TypeError(f"not an Option instance: {o!r}")
+        else: raise TypeError("invalid arguments")
+        clash = [(s, self._short_opt[s]) for s in o._short_opts if s in self._short_opt] + [(s, self._long_opt[s]) for s in o._long_opts if s in self._long_opt]
+        if clash:
+            if self.conflict_handler == "error": raise OptionConflictError(f"conflicting option string(s): {', '.join([s for s, _ in clash])}", o)
+            for s, c in clash:
+                if s.startswith("--"): c._long_opts.remove(s); del self._long_opt[s]
+                else: c._short_opts.remove(s); del self._short_opt[s]
+                if not (c._short_opts or c._long_opts): c.container.option_list.remove(c)
+        self.option_list.append(o)
+        o.container = self
+        for s in o._short_opts: self._short_opt[s] = o
+        for s in o._long_opts: self._long_opt[s] = o
+        if o.dest is not None:
+            if o.default is not NO_DEFAULT: self.defaults[o.dest] = o.default
+            elif o.dest not in self.defaults: self.defaults[o.dest] = None
+        return o
+    def add_options(self, option_list):
+        for o in option_list: self.add_option(o)
+    def get_option(self, opt_str): return self._short_opt.get(opt_str) or self._long_opt.get(opt_str)
+    def has_option(self, opt_str): return opt_str in self._short_opt or opt_str in self._long_opt
+    def remove_option(self, opt_str):
+        o = self.get_option(opt_str)
+        if o is None: raise ValueError(f"no such option {opt_str!r}")
+        for s in o._short_opts: del self._short_opt[s]
+        for s in o._long_opts: del self._long_opt[s]
+        o.container.option_list.remove(o)
+    def format_option_help(self, formatter): return "".join([formatter.format_option(o) for o in self.option_list if o.help is not SUPPRESS_HELP]) if self.option_list else ""
+    def format_description(self, formatter): return formatter.format_description(self.get_description())
+    def format_help(self, formatter): return "\n".join(([self.format_description(formatter)] if self.description else []) + [self.format_option_help(formatter)])
+class OptionGroup(OptionContainer):
+    def __init__(self, parser, title, description=None): self.parser = parser; OptionContainer.__init__(self, parser.option_class, parser.conflict_handler, description); self.title = title
+    def _create_option_list(self): self.option_list = []; self._share_option_mappings(self.parser)
+    def set_title(self, title): self.title = title
+    def format_help(self, formatter):
+        r = formatter.format_heading(self.title)
+        formatter.indent()
+        r += OptionContainer.format_help(self, formatter)
+        formatter.dedent()
+        return r
+class OptionParser(OptionContainer):
+    standard_option_list = []
+    def __init__(self, usage=None, option_list=None, option_class=Option, version=None, conflict_handler="error", description=None, formatter=None, add_help_option=True, prog=None, epilog=None):
+        OptionContainer.__init__(self, option_class, conflict_handler, description)
+        self.set_usage(usage)
+        self.prog, self.version, self.allow_interspersed_args, self.process_default_values, self.formatter, self.epilog = prog, version, True, True, formatter or IndentedHelpFormatter(), epilog
+        self.formatter.set_parser(self)
+        self.add_options(self.standard_option_list)
+        if option_list: self.add_options(option_list)
+        if version: self.add_option("--version", action="version", help=_("show program's version number and exit"))
+        if add_help_option: self.add_option("-h", "--help", action="help", help=_("show this help message and exit"))
+        self._init_parsing_state()
+    def destroy(self): OptionContainer.destroy(self); self.formatter = None
+    def _create_option_list(self): self.option_list, self.option_groups = [], []; self._create_option_mappings()
+    def _init_parsing_state(self): self.rargs = self.largs = self.values = None
+    def set_usage(self, usage): self.usage = _("%prog [options]") if usage is None else None if usage is SUPPRESS_USAGE else usage[7:] if usage.lower().startswith("usage: ") else usage
+    def enable_interspersed_args(self): self.allow_interspersed_args = True
+    def disable_interspersed_args(self): self.allow_interspersed_args = False
+    def set_process_default_values(self, process): self.process_default_values = process
+    def set_default(self, dest, value): self.defaults[dest] = value
+    def set_defaults(self, **kwargs): self.defaults.update(kwargs)
+    def get_default_values(self):
+        if not self.process_default_values: return Values(self.defaults)
+        d = self.defaults.copy()
+        for o in self.option_list + [o for g in self.option_groups for o in g.option_list]:
+            v = d.get(o.dest)
+            if isinstance(v, str): d[o.dest] = o.check_value(o.get_opt_string(), v)
+        return Values(d)
+    def add_option_group(self, *args, **kwargs):
+        if isinstance(args[0], str): g = OptionGroup(self, *args, **kwargs)
+        elif len(args) == 1 and not kwargs:
+            g = args[0]
+            if not isinstance(g, OptionGroup): raise TypeError(f"not an OptionGroup instance: {g!r}")
+            if g.parser is not self: raise ValueError("invalid OptionGroup (wrong parser)")
+        else: raise TypeError("invalid arguments")
+        self.option_groups.append(g)
+        return g
+    def get_option_group(self, opt_str): o = self.get_option(opt_str); return o.container if o and o.container is not self else None
+    def parse_args(self, args=None, values=None):
+        self.rargs, self.largs, self.values = sys.argv[1:] if args is None else list(args), [], self.get_default_values() if values is None else values
+        try: self._process_args(self.largs, self.rargs, self.values)
+        except (BadOptionError, OptionValueError) as e: self.error(str(e))
+        return self.check_values(self.values, self.largs + self.rargs)
+    def check_values(self, values, args): return values, args
+    def _process_args(self, largs, rargs, values):
+        while rargs:
+            a = rargs[0]
+            if a == "--": del rargs[0]; return
+            if a[:2] == "--": self._process_long_opt(rargs, values)
+            elif a[:1] == "-" and len(a) > 1: self._process_short_opts(rargs, values)
+            elif self.allow_interspersed_args: largs.append(a); del rargs[0]
+            else: return
+    def _match_long_opt(self, opt):
+        if opt in self._long_opt: return opt
+        hits = sorted([o for o in self._long_opt if o.startswith(opt)])
+        if len(hits) == 1: return hits[0]
+        raise AmbiguousOptionError(opt, hits) if hits else BadOptionError(opt)
+    def _take(self, o, opt, rargs):
+        n = o.nargs
+        if len(rargs) < n: self.error(ngettext("%(option)s option requires %(number)d argument", "%(option)s option requires %(number)d arguments", n) % {"option": opt, "number": n})
+        if n == 1: return rargs.pop(0)
+        v = tuple(rargs[:n])
+        del rargs[:n]
+        return v
+    def _process_long_opt(self, rargs, values):
+        a = rargs.pop(0)
+        opt, eq, value = a.partition("=")
+        if eq: rargs.insert(0, value)
+        opt = self._match_long_opt(opt)
+        o = self._long_opt[opt]
+        v = None
+        if o.takes_value(): v = self._take(o, opt, rargs)
+        elif eq: self.error(_("%s option does not take a value") % opt)
+        o.process(opt, v, values, self)
+    def _process_short_opts(self, rargs, values):
+        a, stop, i = rargs.pop(0), False, 1
+        for c in a[1:]:
+            opt = "-" + c
+            o = self._short_opt.get(opt)
+            i += 1
+            if not o: raise BadOptionError(opt)
+            v = None
+            if o.takes_value():
+                if i < len(a): rargs.insert(0, a[i:]); stop = True
+                v = self._take(o, opt, rargs)
+            o.process(opt, v, values, self)
+            if stop: break
+    def get_prog_name(self): return os.path.basename(sys.argv[0]) if self.prog is None else self.prog
+    def expand_prog_name(self, s): return s.replace("%prog", self.get_prog_name())
+    def get_description(self): return self.expand_prog_name(self.description) if self.description else self.description
+    def exit(self, status=0, msg=None):
+        if msg: sys.stderr.write(msg)
+        sys.exit(status)
+    def error(self, msg): self.print_usage(sys.stderr); self.exit(2, f"{self.get_prog_name()}: error: {msg}\n")
+    def get_usage(self): return self.formatter.format_usage(self.expand_prog_name(self.usage)) if self.usage else ""
+    def print_usage(self, file=None):
+        if self.usage: print(self.get_usage(), file=file or sys.stdout)
+    def get_version(self): return self.expand_prog_name(self.version) if self.version else ""
+    def print_version(self, file=None):
+        if self.version: print(self.get_version(), file=file or sys.stdout)
+    def format_option_help(self, formatter=None):
+        f = formatter or self.formatter
+        f.store_option_strings(self)
+        out = [f.format_heading(_("Options"))]
+        f.indent()
+        if self.option_list: out += [OptionContainer.format_option_help(self, f), "\n"]
+        for g in self.option_groups: out += [g.format_help(f), "\n"]
+        f.dedent()
+        return "".join(out[:-1])
+    def format_epilog(self, formatter): return formatter.format_epilog(self.epilog)
+    def format_help(self, formatter=None):
+        f = formatter or self.formatter
+        return "".join(([self.get_usage() + "\n"] if self.usage else []) + ([self.format_description(f) + "\n"] if self.description else []) + [self.format_option_help(f), self.format_epilog(f)])
+    def print_help(self, file=None): (file or sys.stdout).write(self.format_help())

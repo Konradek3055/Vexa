@@ -18,6 +18,7 @@ void installThreads(VM& vm);
 void installSockets(VM& vm);
 void installSqlite(VM& vm);
 void installZlib(VM& vm);
+void installPack(VM& vm);
 
 namespace {
 
@@ -397,10 +398,11 @@ void VM::closeFiles() {
 
 bool installNative(VM& vm, const std::string& name) {
     if (name == "fs" || name == "_os" || name == "_process") installSys(vm, name);
-    else if (name == "_thread") installThreads(vm);
+    else if (name == "_threads") installThreads(vm);
     else if (name == "_socket") installSockets(vm);
     else if (name == "_sqlite3") installSqlite(vm);
     else if (name == "_deflate") installZlib(vm);
+    else if (name == "_pack") installPack(vm);
     else return false;
     return true;
 }

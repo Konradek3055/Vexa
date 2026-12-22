@@ -1,0 +1,9 @@
+# The two functions behind string.Formatter.
+import string as _s
+def formatter_parser(text): return iter(list(_s.Formatter().parse(text)))
+def formatter_field_name_split(name): 
+    import re
+    m = re.match(r"[^.\[]*", name)
+    first, rest = m[0], []
+    for a, i in re.findall(r"\.([^.\[]+)|\[([^\]]*)\]", name[m.end():]): rest.append((True, a) if a else (False, int(i) if i.isdigit() else i))
+    return int(first) if first.isdigit() else first, iter(rest)

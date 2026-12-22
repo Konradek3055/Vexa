@@ -88,6 +88,7 @@ def _from_meta_path(name):
     return None
 def _spec_of(m):
     """__spec__ of a module that was loaded natively, made when somebody asks."""
+    if m.__name__ == "__main__": return None
     f = getattr(m, "__file__", None)
     if f is None: return ModuleSpec(m.__name__, BuiltinImporter, origin="built-in")
     return spec_from_file_location(m.__name__, f)

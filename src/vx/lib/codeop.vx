@@ -1,0 +1,26 @@
+# Is the text a whole statement, or the start of one?
+__all__ = ["compile_command", "Compile", "CommandCompiler"]
+def _open(source):
+    """Does the text stop in the middle of something?"""
+    import io, tokenize
+    try:
+        depth, last = 0, None
+        for t in tokenize.generate_tokens(io.StringIO(source).readline):
+            if t.type not in (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.DEDENT, tokenize.ENDMARKER, tokenize.INDENT): last = t
+        return last is not None and last.string == ":"
+    except tokenize.TokenError as e: return "EOF" in str(e) or "triple" in str(e)
+    except SyntaxError: return False
+def compile_command(source, filename="<input>", symbol="single"):
+    if not [l for l in source.split("\n") if l.strip() and l.strip()[0] != "#"]:
+        if symbol != "eval": source = "pass"
+    lines = source.split("\n")
+    if _open(source): return None
+    if symbol == "single" and len(lines) > 1 and lines[-1][:1] in (" ", "\t") and lines[-1].strip(): return None      # an indented block ends with an empty line
+    if symbol == "single" and len(lines) == 1 and source.lstrip()[:1] == "@": return None
+    return compile(source, filename, symbol)
+class Compile:
+    def __init__(self): self.flags = 0
+    def __call__(self, source, filename, symbol, **kw): return compile(source, filename, symbol)
+class CommandCompiler:
+    def __init__(self): self.compiler = Compile()
+    def __call__(self, source, filename="<input>", symbol="single"): return compile_command(source, filename, symbol)

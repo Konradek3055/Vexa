@@ -1,0 +1,504 @@
+# XML as a tree of elements.
+import io, re
+__all__ = ["Comment", "dump", "Element", "ElementTree", "canonicalize", "fromstring", "fromstringlist", "indent", "iselement", "iterparse", "parse", "ParseError", "PI", "ProcessingInstruction", "QName", "SubElement", "tostring", "tostringlist", "TreeBuilder", "VERSION", "XML", "XMLID", "XMLParser", "XMLPullParser", "register_namespace"]
+VERSION = "1.3.0"
+class ParseError(SyntaxError): pass
+def iselement(element): return hasattr(element, "tag")
+class Element:
+    tag = attrib = text = tail = None
+    def __init__(self, tag, attrib={}, **extra):
+        if not isinstance(attrib, dict): raise TypeError(f"attrib must be dict, not {type(attrib).__name__}")
+        self.tag, self.attrib, self._children = tag, {**attrib, **extra}, []
+    def __repr__(self): return f"<Element {self.tag!r} at {id(self):#x}>"
+    def makeelement(self, tag, attrib): return type(self)(tag, attrib)
+    def __copy__(self): e = self.makeelement(self.tag, self.attrib); e.text, e.tail = self.text, self.tail; e[:] = self; return e
+    def __len__(self): return len(self._children)
+    def __bool__(self): return len(self._children) != 0
+    def __getitem__(self, i): return self._children[i]
+    def __setitem__(self, i, e):
+        for x in e if isinstance(i, slice) else (e,): self._check(x)
+        self._children[i] = list(e) if isinstance(i, slice) else e
+    def __delitem__(self, i): del self._children[i]
+    def __iter__(self): return iter(self._children)
+    def _check(self, e):
+        if not isinstance(e, Element): raise TypeError(f"expected an Element, not {type(e).__name__}")
+    def append(self, e): self._check(e); self._children.append(e)
+    def extend(self, elements):
+        for e in elements: self.append(e)
+    def insert(self, i, e): self._check(e); self._children.insert(i, e)
+    def remove(self, e):
+        for i, x in enumerate(self._children):
+            if x is e: del self._children[i]; return
+        raise ValueError("list.remove(x): x not in list")
+    def find(self, path, namespaces=None): return next(iter(_select(self, path, namespaces)), None)
+    def findtext(self, path, default=None, namespaces=None): e = self.find(path, namespaces); return default if e is None else e.text or ""
+    def findall(self, path, namespaces=None): return list(_select(self, path, namespaces))
+    def iterfind(self, path, namespaces=None): return iter(_select(self, path, namespaces))
+    def clear(self): self.attrib.clear(); self._children = []; self.text = self.tail = None
+    def get(self, key, default=None): return self.attrib.get(key, default)
+    def set(self, key, value): self.attrib[key] = value
+    def keys(self): return self.attrib.keys()
+    def items(self): return self.attrib.items()
+    def iter(self, tag=None):
+        if tag == "*": tag = None
+        stack = [self]
+        while stack:
+            e = stack.pop()
+            if tag is None or e.tag == tag: yield e
+            stack.extend(reversed(e._children))
+    def itertext(self):
+        stack = [self]
+        while stack:
+            e = stack.pop()
+            if isinstance(e, str): yield e; continue
+            if not isinstance(e.tag, str) and e.tag is not None: continue
+            if e.text: yield e.text
+            for c in reversed(e._children):
+                if c.tail: stack.append(c.tail)
+                stack.append(c)
+def SubElement(parent, tag, attrib={}, **extra): e = parent.makeelement(tag, {**attrib, **extra}); parent.append(e); return e
+def Comment(text=None): e = Element(Comment); e.text = text; return e
+def ProcessingInstruction(target, text=None): e = Element(ProcessingInstruction); e.text = f"{target} {text}" if text else target; return e
+PI = ProcessingInstruction
+class QName:
+    def __init__(self, text_or_uri, tag=None): self.text = f"{{{text_or_uri}}}{tag}" if tag else text_or_uri
+    def __str__(self): return self.text
+    def __repr__(self): return f"<QName {self.text!r}>"
+    def __hash__(self): return hash(self.text)
+    def _k(self, o): return o.text if isinstance(o, QName) else o
+    def __eq__(self, o): return self.text == self._k(o)
+    def __lt__(self, o): return self.text < self._k(o)
+    def __le__(self, o): return self.text <= self._k(o)
+    def __gt__(self, o): return self.text > self._k(o)
+    def __ge__(self, o): return self.text >= self._k(o)
+
+# ---- paths: a small part of XPath
+_step = re.compile(r"('[^']*'|\"[^\"]*\")|(::|//?|\.\.|\(\)|!=|[/.*:\[\]()@=])|((?:\{[^}]+\})?[^/\[\]()@!=\s]+)|\s+")
+_cache = {}
+def _tokens(path, spaces):
+    default = (spaces or {}).get("")
+    out, attr = [], False
+    for q, op, tag in _step.findall(path):
+        if tag and tag[0] != "{":
+            if ":" in tag:
+                p, _, t = tag.partition(":")
+                if not spaces or p not in spaces: raise SyntaxError(f"prefix {p!r} not found in prefix map")
+                tag = f"{{{spaces[p]}}}{t}"
+            elif default and not attr and not (out and out[-1][0] == "@"): tag = f"{{{default}}}{tag}"
+        if q or op or tag: out.append((q or op, tag))
+        attr = op == "@"
+    return out
+def _match(tag):
+    if tag == "*": return lambda e: True
+    if tag[:3] == "{*}": t = tag[3:]; return (lambda e: isinstance(e.tag, str)) if t == "*" else lambda e: isinstance(e.tag, str) and (e.tag == t or e.tag.endswith("}" + t))
+    if tag[:2] == "{}": return (lambda e: isinstance(e.tag, str) and e.tag[0] != "{") if tag == "{}*" else lambda e: e.tag == tag[2:]
+    if tag.endswith("}*"): return lambda e: isinstance(e.tag, str) and e.tag.startswith(tag[:-1])
+    return lambda e: e.tag == tag
+def _predicate(toks, at):
+    shape, args = [], []
+    while True:
+        if at >= len(toks): raise SyntaxError("invalid path")
+        q, tag = toks[at]
+        at += 1
+        if q == "]": break
+        if q and q[0] in "'\"": shape.append("'"); args.append(q[1:-1])
+        elif tag and re.fullmatch(r"-?\d+", tag): shape.append("#"); args.append(int(tag))
+        elif tag: shape.append("t"); args.append(tag)
+        else: shape.append(q)
+    s = "".join(shape)
+    text = lambda e: "".join(e.itertext())
+    if s == "@t": k = args[0]; return at, lambda es, up: [e for e in es if e.get(k) is not None]
+    if s in ("@t='", "@t!='"): k, v = args; return at, (lambda es, up: [e for e in es if e.get(k) == v]) if "!" not in s else lambda es, up: [e for e in es if e.get(k) not in (None, v)]
+    if s == "t" and not re.match(r"\-?\d+$", args[0]): k = args[0]; return at, lambda es, up: [e for e in es if e.find(k) is not None]
+    if s in (".='", ".!='"): v = args[0]; return at, lambda es, up: [e for e in es if (text(e) == v) == (s == ".='")]
+    if s in ("t='", "t!='"): k, v = args; return at, lambda es, up: [e for e in es if any([(text(x) == v) == (s == "t='") for x in e.findall(k)])]
+    if s == "#" or s in ("t()", "t()#"):
+        if s == "#":
+            n = args[0] - 1
+            if n < 0: raise SyntaxError("XPath position >= 1 expected")
+        else:
+            if args[0] != "last": raise SyntaxError("unsupported function")
+            n = args[1] - 1 if len(args) > 1 else -1
+            if n > -1: raise SyntaxError("XPath offset from last() must be negative") if len(args) > 1 else n
+            if len(args) > 1: n = args[1] - 1
+        def pick(es, up):
+            out = []
+            for e in es:
+                p = up().get(e)
+                if p is None: continue
+                same = [x for x in p if x.tag == e.tag]
+                if -len(same) <= n < len(same) and same[n] is e: out.append(e)
+            return out
+        return at, pick
+    raise SyntaxError("invalid predicate")
+def _select(root, path, spaces=None):
+    path = path.text if isinstance(path, QName) else path
+    if path[-1:] == "/": path += "*"
+    key = (path, tuple(sorted(spaces.items())) if spaces else None)
+    toks = _cache.get(key)
+    if toks is None:
+        if path[:1] == "/": raise SyntaxError("cannot use absolute path on element")
+        if len(_cache) > 100: _cache.clear()
+        toks = _cache[key] = _tokens(path, spaces)
+    parents = None
+    def up():
+        nonlocal parents
+        if parents is None: parents = {c: p for p in root.iter() for c in p}
+        return parents
+    now, at, deep = [root], 0, False
+    if not toks: return []
+    while at < len(toks):
+        q, tag = toks[at]
+        at += 1
+        if q == "[": at, f = _predicate(toks, at); now = f(now, up); continue
+        if q == "/": continue
+        if q == "//":
+            if at >= len(toks): raise SyntaxError("invalid path")
+            if toks[at][0] == ".": at += 1; continue
+            t = toks[at][1] or toks[at][0]
+            at += 1
+            test, out, seen = _match(t), [], set()
+            for e in now:
+                for x in e.iter():
+                    if x is not e and test(x) and id(x) not in seen: seen.add(id(x)); out.append(x)
+            now = out
+        elif q == ".": pass
+        elif q == "..":
+            out, seen = [], set()
+            for e in now:
+                p = up().get(e)
+                if p is not None and id(p) not in seen: seen.add(id(p)); out.append(p)
+            now = out
+        elif tag or q == "*": test = _match(tag or q); now = [x for e in now for x in e if test(x)]
+        else: raise SyntaxError("invalid path")
+    return now
+
+# ---- text
+_namespace_map = {"http://www.w3.org/XML/1998/namespace": "xml", "http://www.w3.org/1999/xhtml": "html", "http://www.w3.org/1999/02/22-rdf-syntax-ns#": "rdf", "http://schemas.xmlsoap.org/wsdl/": "wsdl", "http://www.w3.org/2001/XMLSchema": "xs", "http://www.w3.org/2001/XMLSchema-instance": "xsi", "http://purl.org/dc/elements/1.1/": "dc"}
+def register_namespace(prefix, uri):
+    if re.match(r"ns\d+$", prefix): raise ValueError("Prefix format reserved for internal use")
+    for k, v in list(_namespace_map.items()):
+        if k == uri or v == prefix: del _namespace_map[k]
+    _namespace_map[uri] = prefix
+def _names(root, default):
+    """Names as they are written, and the namespaces used."""
+    names, spaces = {None: None}, {}
+    if default: spaces[default] = ""
+    def add(q):
+        if q in names: return
+        if q[:1] == "{":
+            uri, tag = q[1:].rsplit("}", 1)
+            p = spaces.get(uri)
+            if p is None:
+                p = _namespace_map.get(uri) or f"ns{len(spaces)}"
+                if p != "xml": spaces[uri] = p
+            names[q] = f"{p}:{tag}" if p else tag
+        else:
+            if default: raise ValueError("cannot use non-qualified names with default_namespace option")
+            names[q] = q
+    for e in root.iter():
+        t = e.tag
+        if isinstance(t, QName): t = t.text
+        if isinstance(t, str): add(t)
+        elif t is not None and t is not Comment and t is not PI: _cannot(t)
+        for k, v in e.items():
+            if isinstance(k, QName): k = k.text
+            if not isinstance(k, str): _cannot(k)
+            add(k)
+            if isinstance(v, QName): add(v.text)
+        if isinstance(e.text, QName): add(e.text.text)
+    return names, spaces
+def _cannot(t): raise TypeError(f"cannot serialize {t!r} (type {type(t).__name__})")
+def _esc(t):
+    if not isinstance(t, str): _cannot(t)
+    if "&" in t: t = t.replace("&", "&amp;")
+    if "<" in t: t = t.replace("<", "&lt;")
+    if ">" in t: t = t.replace(">", "&gt;")
+    return t
+def _esc_attr(t):
+    t = _esc(t)
+    for a, b in (('"', "&quot;"), ("\r", "&#13;"), ("\n", "&#10;"), ("\t", "&#09;")):
+        if a in t: t = t.replace(a, b)
+    return t
+HTML_EMPTY = _VOID = {"area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input", "isindex", "link", "meta", "param", "source", "track", "wbr"}
+def _write(w, e, names, spaces, short, html=False):
+    stack = [e]
+    while stack:                                             # no recursion: a tree may be very deep
+        e = stack.pop()
+        if isinstance(e, str): w(e); continue
+        tag, text = e.tag, e.text
+        if tag is Comment: w(f"<!--{text if not html else _esc(text)}-->")
+        elif tag is PI: w(f"<?{text}?>")
+        else:
+            tag = names[tag.text if isinstance(tag, QName) else tag]
+            if tag is None:
+                if text: w(_esc(text))
+                if e.tail: stack.append(_esc(e.tail))
+                stack.extend(reversed(e._children))
+                continue
+            head = "<" + tag
+            if spaces:
+                for uri, p in sorted(spaces.items(), key=lambda x: x[1]): head += f' xmlns{":" + p if p else ""}="{_esc_attr(uri)}"'
+                spaces = None
+            for k, v in e.items(): head += f' {names[k.text if isinstance(k, QName) else k]}="{names[v.text] if isinstance(v, QName) else _esc_attr(v)}"'
+            if html:
+                w(head + ">")
+                low = tag.lower()
+                if text: w(text if low in ("script", "style") else _esc(text))
+                if e.tail: stack.append(_esc(e.tail))
+                if low not in _VOID: stack.append(f"</{tag}>")
+                stack.extend(reversed(e._children))
+                continue
+            if text or len(e) or not short:
+                w(head + ">")
+                if text: w(names[text.text] if isinstance(text, QName) else _esc(text))
+                if e.tail: stack.append(_esc(e.tail))
+                stack.append(f"</{tag}>")
+                stack.extend(reversed(e._children))
+                continue
+            w(head + " />")
+        if e.tail: stack.append(_esc(e.tail))
+class ElementTree:
+    def __init__(self, element=None, file=None):
+        self._root = element
+        if file: self.parse(file)
+    def getroot(self): return self._root
+    def _setroot(self, element): self._root = element
+    def parse(self, source, parser=None):
+        own = not hasattr(source, "read")
+        f = open(source, "rb") if own else source
+        try:
+            p = parser or XMLParser()
+            while data := f.read(1 << 16): p.feed(data)
+            self._root = p.close()
+            return self._root
+        finally:
+            if own: f.close()
+    def iter(self, tag=None): return self._root.iter(tag)
+    def _path(self, p): return "." + p if p[:1] == "/" else p
+    def find(self, path, namespaces=None): return self._root.find(self._path(path), namespaces)
+    def findtext(self, path, default=None, namespaces=None): return self._root.findtext(self._path(path), default, namespaces)
+    def findall(self, path, namespaces=None): return self._root.findall(self._path(path), namespaces)
+    def iterfind(self, path, namespaces=None): return self._root.iterfind(self._path(path), namespaces)
+    def write(self, file_or_filename, encoding=None, xml_declaration=None, default_namespace=None, method=None, *, short_empty_elements=True):
+        method = method or "xml"
+        if method not in ("xml", "html", "text", "c14n"): raise ValueError(f"unknown method {method!r}")
+        encoding = encoding or ("utf-8" if method == "c14n" else "us-ascii")
+        parts = []
+        if method == "xml" and (xml_declaration or xml_declaration is None and encoding.lower() not in ("utf-8", "us-ascii", "unicode")): parts.append(f"<?xml version='1.0' encoding='{'utf-8' if encoding.lower() == 'unicode' else encoding}'?>\n")
+        if method == "text": parts += list(self._root.itertext())
+        elif method == "c14n": parts.append(canonicalize(tostring(self._root, "unicode")))
+        else: names, spaces = _names(self._root, default_namespace); _write(parts.append, self._root, names, spaces, short_empty_elements, method == "html")
+        text = "".join(parts)
+        data = text if encoding.lower() == "unicode" else text.encode(encoding, "xmlcharrefreplace")
+        if hasattr(file_or_filename, "write"): file_or_filename.write(data)
+        elif isinstance(data, str):
+            with open(file_or_filename, "w", encoding="utf-8", errors="xmlcharrefreplace") as f: f.write(data)
+        else:
+            with open(file_or_filename, "wb") as f: f.write(data)
+    def write_c14n(self, file): return self.write(file, method="c14n")
+def tostring(element, encoding=None, method=None, *, xml_declaration=None, default_namespace=None, short_empty_elements=True):
+    f = io.StringIO() if encoding == "unicode" else io.BytesIO()
+    ElementTree(element).write(f, encoding, xml_declaration=xml_declaration, default_namespace=default_namespace, method=method, short_empty_elements=short_empty_elements)
+    return f.getvalue()
+def tostringlist(element, encoding=None, method=None, **kw): return [tostring(element, encoding, method, **kw)]
+def dump(elem):
+    import sys
+    if not isinstance(elem, ElementTree): elem = ElementTree(elem)
+    elem.write(sys.stdout, encoding="unicode")
+    if not elem.getroot().tail or elem.getroot().tail[-1] != "\n": sys.stdout.write("\n")
+def indent(tree, space="  ", level=0):
+    if isinstance(tree, ElementTree): tree = tree.getroot()
+    if level < 0: raise ValueError(f"Initial indentation level must be >= 0, got {level}")
+    if not len(tree): return
+    def one(e, level):
+        inner = "\n" + space * (level + 1)
+        if not e.text or not e.text.strip(): e.text = inner
+        for c in e:
+            if len(c): one(c, level + 1)
+            if not c.tail or not c.tail.strip(): c.tail = inner
+        if not c.tail.strip(): c.tail = "\n" + space * level
+    one(tree, level)
+
+# ---- reading
+class TreeBuilder:
+    def __init__(self, element_factory=None, *, comment_factory=None, pi_factory=None, insert_comments=False, insert_pis=False):
+        self._data, self._elem, self._last, self._tail, self._root, self._factory = [], [], None, False, None, element_factory or Element
+        self._comment, self._pi, self.insert_comments, self.insert_pis = comment_factory or Comment, pi_factory or ProcessingInstruction, insert_comments, insert_pis
+    def close(self):
+        assert len(self._elem) == 0, "missing end tags"
+        assert self._root is not None, "missing toplevel element"
+        return self._root
+    def _flush(self):
+        if self._data:
+            if self._last is not None:
+                t = "".join(self._data)
+                if self._tail: self._last.tail = t
+                else: self._last.text = t
+            self._data = []
+    def data(self, data): self._data.append(data)
+    def start(self, tag, attrs):
+        self._flush()
+        self._last = e = self._factory(tag, attrs)
+        if self._elem: self._elem[-1].append(e)
+        elif self._root is None: self._root = e
+        self._elem.append(e)
+        self._tail = False
+        return e
+    def end(self, tag):
+        self._flush()
+        self._last = self._elem.pop()
+        assert self._last.tag == tag, f"end tag mismatch (expected {self._last.tag}, got {tag})"
+        self._tail = True
+        return self._last
+    def _single(self, make, insert, *args):
+        e = make(*args)
+        if insert:
+            self._flush()
+            self._last = e
+            if self._elem: self._elem[-1].append(e)
+            self._tail = True
+        return e
+    def comment(self, text): return self._single(self._comment, self.insert_comments, text)
+    def pi(self, target, text=None): return self._single(self._pi, self.insert_pis, target, text)
+def _full(n): return "{" + n if "}" in n else n
+class XMLParser:
+    def __init__(self, *, target=None, encoding=None):
+        from xml.parsers import expat
+        self.target = t = TreeBuilder() if target is None else target
+        self.parser = self._parser = p = expat.ParserCreate(encoding, "}")
+        self._error, self.entity = expat.ExpatError, {}
+        self.version = expat.EXPAT_VERSION
+        p.buffer_text = True
+        if hasattr(t, "start"):
+            start = t.start
+            p.StartElementHandler = lambda tag, a: start("{" + tag if "}" in tag else tag, {_full(k): v for k, v in a.items()} if a else a)
+        if hasattr(t, "end"): end = t.end; p.EndElementHandler = lambda tag: end("{" + tag if "}" in tag else tag)
+        if hasattr(t, "start_ns"): p.StartNamespaceDeclHandler = lambda q, uri: t.start_ns(q or "", uri or "")
+        if hasattr(t, "end_ns"): p.EndNamespaceDeclHandler = lambda q: t.end_ns(q or "")
+        if hasattr(t, "data"): p.CharacterDataHandler = t.data
+        if hasattr(t, "comment"): p.CommentHandler = t.comment
+        if hasattr(t, "pi"): p.ProcessingInstructionHandler = t.pi
+        p.SkippedEntityHandler = self._skipped
+    def _skipped(self, name, parameter):
+        if name in self.entity: self.target.data(self.entity[name]); return
+        line, col = self._parser.CurrentLineNumber, self._parser.CurrentColumnNumber
+        e = self._error(f"undefined entity &{name};: line {line}, column {col}")
+        e.code, e.lineno, e.offset = 11, line, col
+        raise e
+    def _raise(self, e):
+        err = ParseError(str(e))
+        err.code, err.position = e.code, (e.lineno, e.offset)
+        raise err from None
+    def feed(self, data):
+        try: self._parser.Parse(data, False)
+        except self._error as e: self._raise(e)
+    def close(self):
+        try: self._parser.Parse(b"", True)
+        except self._error as e: self._raise(e)
+        return self.target.close() if hasattr(self.target, "close") else None
+    def flush(self): pass
+class XMLPullParser:
+    def __init__(self, events=None, *, _parser=None):
+        self._events, self._parser = [], _parser or XMLParser(target=TreeBuilder())
+        want, p, t = tuple(events) if events else ("end",), self._parser._parser, self._parser.target
+        for w in want:
+            if w not in ("start", "end", "start-ns", "end-ns", "comment", "pi"): raise ValueError(f"unknown event {w!r}")
+        ev = self._events
+        if "start" in want: f = p.StartElementHandler; p.StartElementHandler = lambda n, a: ev.append(("start", f(n, a)))
+        if "end" in want: g = p.EndElementHandler; p.EndElementHandler = lambda n: ev.append(("end", g(n)))
+        if "start-ns" in want: p.StartNamespaceDeclHandler = lambda q, uri: ev.append(("start-ns", (q or "", uri or "")))
+        if "end-ns" in want: p.EndNamespaceDeclHandler = lambda q: ev.append(("end-ns", None))
+        if "comment" in want: p.CommentHandler = lambda s: ev.append(("comment", t.comment(s)))
+        if "pi" in want: p.ProcessingInstructionHandler = lambda n, s: ev.append(("pi", t.pi(n, s)))
+    def feed(self, data):
+        if self._parser is None: raise ValueError("feed() called after end of stream")
+        if data:
+            try: self._parser.feed(data)
+            except SyntaxError as e: self._events.append(e)
+    def _close_and_return_root(self): p, self._parser = self._parser, None; return p.close()
+    def close(self): self._close_and_return_root()
+    def read_events(self):
+        while self._events:
+            e = self._events.pop(0)
+            if isinstance(e, Exception): raise e
+            yield e
+    def flush(self): pass
+class iterparse:
+    def __init__(self, source, events=None, parser=None):
+        self._own = not hasattr(source, "read")
+        self._f, self._p, self.root = open(source, "rb") if self._own else source, XMLPullParser(events, _parser=parser), None
+        self._g = self._run()
+    def _run(self):
+        try:
+            while True:
+                yield from self._p.read_events()
+                data = self._f.read(1 << 14)
+                if not data: break
+                self._p.feed(data)
+            root = self._p._close_and_return_root()
+            yield from self._p.read_events()
+            self.root = root
+        finally: self.close()
+    def close(self):
+        if self._own: self._f.close()
+    def __iter__(self): return self
+    def __next__(self): return next(self._g)
+def parse(source, parser=None): t = ElementTree(); t.parse(source, parser); return t
+def XML(text, parser=None): p = parser or XMLParser(target=TreeBuilder()); p.feed(text); return p.close()
+fromstring = XML
+def XMLID(text, parser=None): t = XML(text, parser); return t, {e.get("id"): e for e in t.iter() if e.get("id")}
+def fromstringlist(sequence, parser=None):
+    p = parser or XMLParser(target=TreeBuilder())
+    for t in sequence: p.feed(t)
+    return p.close()
+def canonicalize(xml_data=None, *, out=None, from_file=None, with_comments=False, strip_text=False, rewrite_prefixes=False, qname_aware_tags=None, qname_aware_attrs=None, exclude_attrs=None, exclude_tags=None):
+    """C14N 2.0 without qname_aware_*."""
+    if qname_aware_tags or qname_aware_attrs: raise NotImplementedError("qname_aware_tags and qname_aware_attrs are not supported")
+    if xml_data is None and from_file is None: raise ValueError("Either 'xml_data' or 'from_file' must be provided as input")
+    from xml.parsers import expat
+    parts, scopes, declared, skip, data = [], [{}], [{}], 0, []
+    p = expat.ParserCreate()
+    p.buffer_text = True
+    esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\r", "&#xD;")
+    att = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;").replace("\t", "&#x9;").replace("\n", "&#xA;").replace("\r", "&#xD;")
+    def flush():
+        if data:
+            t = "".join(data)
+            data.clear()
+            if strip_text: t = t.strip()
+            if t and len(scopes) > 1 and not skip: parts.append(esc(t))
+    def start(name, a):
+        nonlocal skip
+        flush()
+        if skip: skip += 1; return
+        scope = {**scopes[-1], **{k[6:] if k != "xmlns" else "": v for k, v in a.items() if k == "xmlns" or k.startswith("xmlns:")}}
+        full = lambda n, attr=False: (lambda q, c, l: ("", n) if attr and not c else (scope.get(q if c else "", "") if q != "xml" else "http://www.w3.org/XML/1998/namespace", l if c else n))(*n.partition(":"))
+        uri, local = full(name)
+        if exclude_tags and (f"{{{uri}}}{local}" if uri else local) in exclude_tags: skip = 1; return
+        at = [(full(k, True), k, v) for k, v in a.items() if k != "xmlns" and not k.startswith("xmlns:") and not (exclude_attrs and k in exclude_attrs)]
+        new, seen = {}, dict(declared[-1])
+        for q in [name.partition(":")[0] if ":" in name else ""] + [k.partition(":")[0] for _, k, _ in at if ":" in k]:
+            if q != "xml" and seen.get(q, "") != scope.get(q, ""): new[q] = seen[q] = scope.get(q, "")
+        scopes.append(scope)
+        declared.append(seen)
+        parts.append("<" + name + "".join([f' xmlns{":" + q if q else ""}="{att(u)}"' for q, u in sorted(new.items())]) + "".join([f' {k}="{att(v)}"' for _, k, v in sorted(at)]) + ">")
+    def end(name):
+        nonlocal skip
+        flush()
+        if skip: skip -= 1; return
+        scopes.pop()
+        declared.pop()
+        parts.append(f"</{name}>")
+    def comment(t):
+        if with_comments and not skip: flush(); parts.append(("\n" if len(scopes) == 1 and parts else "") + f"<!--{esc(t)}-->" + ("\n" if len(scopes) == 1 and not parts else ""))
+    def pi(n, t):
+        if not skip: flush(); parts.append(("\n" if len(scopes) == 1 and parts else "") + f"<?{n}{' ' + esc(t) if t else ''}?>" + ("\n" if len(scopes) == 1 and not parts else ""))
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler, p.CommentHandler, p.ProcessingInstructionHandler = start, end, data.append, comment, pi
+    if xml_data is not None: p.Parse(xml_data, True)
+    elif hasattr(from_file, "read"): p.ParseFile(from_file)
+    else:
+        with open(from_file, "rb") as f: p.ParseFile(f)
+    text = "".join(parts)
+    if out is None: return text
+    out.write(text)

@@ -1,6 +1,6 @@
 # Paths as text. The functions that look at the disk need the standard profile.
 import sys
-_nt = sys.platform == "win32"
+_nt = __name__ == "ntpath" or __name__ != "posixpath" and sys.platform == "win32"
 sep = "\\" if _nt else "/"
 altsep = "/" if _nt else None
 extsep, curdir, pardir, pathsep, defpath, devnull = ".", ".", "..", ";" if _nt else ":", ".;C:\\bin" if _nt else "/bin:/usr/bin", "nul" if _nt else "/dev/null"

@@ -1,0 +1,194 @@
+# Source text as tokens (Python and VX have the same ones).
+import io, re, token
+from collections import namedtuple as _nt
+from token import *
+from token import EXACT_TOKEN_TYPES
+cookie_re = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.ASCII)
+_blank = re.compile(rb"^[ \t\f]*(?:[#\r\n]|$)", re.ASCII)
+class TokenError(Exception): pass
+class TokenInfo(_nt("TokenInfo", "type string start end line")):
+    def __repr__(self): return f"TokenInfo(type={self.type} ({tok_name[self.type]}), string={self.string!r}, start={self.start!r}, end={self.end!r}, line={self.line!r})"
+    @property
+    def exact_type(self): return EXACT_TOKEN_TYPES.get(self.string, self.type) if self.type == OP else self.type
+_number = re.compile(r"0[xX](?:_?[0-9a-fA-F])+|0[bB](?:_?[01])+|0[oO](?:_?[0-7])+|(?:[0-9](?:_?[0-9])*\.(?:[0-9](?:_?[0-9])*)?|\.[0-9](?:_?[0-9])*|[0-9](?:_?[0-9])*)(?:[eE][-+]?[0-9](?:_?[0-9])*)?[jJ]?")
+_word = re.compile(r"[^\W\d]\w*")
+_op = re.compile("|".join([re.escape(s) for s in sorted(EXACT_TOKEN_TYPES, key=len, reverse=True)]))
+_string = re.compile(r"([rRbBuUfFtT]{0,3})('''|\"\"\"|'|\")")
+_space = re.compile(r"[ \t\f]*")
+def _tokens(readline):
+    """Without the ENCODING token; `readline` gives text."""
+    no, indents, depth, cont = 0, [0], 0, False
+    lines = [""]
+    def more():
+        nonlocal no
+        try: s = readline()
+        except StopIteration: s = ""
+        no += 1
+        return s
+    line = more()
+    last_nl = True
+    while line:
+        pos, n = 0, len(line)
+        if depth == 0 and not cont:
+            pos = _space.match(line).end()
+            col = 0
+            for c in line[:pos]: col = 0 if c == "\f" else (col // 8 + 1) * 8 if c == "\t" else col + 1
+            if pos >= n or line[pos] in "#\r\n":
+                if pos < n and line[pos] == "#": text = line[pos:].rstrip("\r\n"); yield TokenInfo(COMMENT, text, (no, pos), (no, pos + len(text)), line); pos += len(text)
+                yield TokenInfo(NL, line[pos:], (no, pos), (no, len(line) if pos < n else pos + 1), line)
+                line = more()
+                continue
+            if col > indents[-1]: indents.append(col); yield TokenInfo(INDENT, line[:pos], (no, 0), (no, pos), line)
+            while col < indents[-1]:
+                if col not in indents: raise IndentationError("unindent does not match any outer indentation level", ("<string>", no, pos, line))
+                indents.pop()
+                yield TokenInfo(DEDENT, "", (no, pos), (no, pos), line)
+        cont = False
+        while pos < n:
+            pos = _space.match(line, pos).end()
+            if pos >= n: break
+            c = line[pos]
+            if c in "\r\n":
+                yield TokenInfo(NL if depth else NEWLINE, line[pos:], (no, pos), (no, n), line)
+                last_nl = True
+                pos = n
+                break
+            last_nl = False
+            if c == "#": text = line[pos:].rstrip("\r\n"); yield TokenInfo(COMMENT, text, (no, pos), (no, pos + len(text)), line); pos += len(text); continue
+            if c == "\\" and line[pos + 1:].strip("\r\n") == "" and n > pos + 1: cont = True; break
+            m = _string.match(line, pos)
+            if m:
+                prefix, quote = m.groups()
+                start, first, at, isf = (no, pos), line, m.end(), "f" in prefix.lower() or "t" in prefix.lower()
+                text, whole, nest = line[pos:], line, []
+                at -= pos
+                while True:
+                    done = False
+                    while at < len(text):
+                        ch = text[at]
+                        if ch == "\\" and not nest: at += 2; continue
+                        if isf and not nest and ch == "{":
+                            if text[at + 1:at + 2] == "{": at += 2; continue
+                            nest.append("{"); at += 1; continue
+                        if nest:
+                            if ch in "'\"":                          # a string inside a replacement field
+                                q = _string.match(text, at)[2]
+                                if q == quote and len(quote) == 1 and False: pass
+                                e = at + len(q)
+                                while e < len(text) and not text.startswith(q, e): e += 2 if text[e] == "\\" else 1
+                                at = e + len(q)
+                                continue
+                            if ch in "([{": nest.append(ch)
+                            elif ch in ")]}": nest.pop()
+                            at += 1
+                            continue
+                        if text.startswith(quote, at): at += len(quote); done = True; break
+                        if ch == "\n" and len(quote) == 1 and text[at - 1:at] != "\\": raise TokenError("unterminated string literal (detected at line %d)" % start[0], start)
+                        at += 1
+                    if done: break
+                    s = more()
+                    if not s: raise TokenError("unterminated triple-quoted string literal" if len(quote) == 3 else "unterminated string literal", start)
+                    text += s
+                    whole += s
+                nl = text.rfind("\n", 0, at)
+                end = (no, at - nl - 1 if nl >= 0 else start[1] + at)
+                yield TokenInfo(STRING, text[:at], start, end, whole)
+                line = whole[whole.rfind("\n", 0, len(whole) - 1) + 1:] if nl >= 0 else first
+                pos, n = end[1], len(line)
+                continue
+            m = _number.match(line, pos)
+            kind = NUMBER
+            if m is None: m, kind = _word.match(line, pos), NAME
+            if m is None: m, kind = _op.match(line, pos), OP
+            if m is None: yield TokenInfo(ERRORTOKEN, c, (no, pos), (no, pos + 1), line); pos += 1; continue
+            if kind == OP:
+                if m[0] in "([{": depth += 1
+                elif m[0] in ")]}": depth -= 1
+            yield TokenInfo(kind, m[0], (no, pos), (no, m.end()), line)
+            pos = m.end()
+        if line[-1:] not in ("\n", "\r") and not depth and not cont: yield TokenInfo(NEWLINE, "", (no, n), (no, n + 1), line)
+        line = more()
+    if depth > 0 or cont: raise TokenError("unexpected EOF in multi-line statement", (no, 0))
+    for _ in indents[1:]: yield TokenInfo(DEDENT, "", (no, 0), (no, 0), "")
+    yield TokenInfo(ENDMARKER, "", (no, 0), (no, 0), "")
+def generate_tokens(readline): return _tokens(readline)
+def tokenize(readline):
+    encoding, first = detect_encoding(readline)
+    yield TokenInfo(ENCODING, encoding, (0, 0), (0, 0), "")
+    first = [x[3:] if i == 0 and x[:3] == b"\xef\xbb\xbf" else x for i, x in enumerate(first)]
+    def text():
+        if first: return first.pop(0).decode(encoding)
+        try: return readline().decode(encoding)
+        except StopIteration: return ""
+    yield from _tokens(text)
+def detect_encoding(readline):
+    import codecs
+    def get():
+        try: return readline()
+        except StopIteration: return b""
+    def cookie(line):
+        try: t = line.decode("utf-8")
+        except UnicodeDecodeError: raise SyntaxError("invalid or missing encoding declaration") from None
+        m = cookie_re.match(t)
+        if not m: return None
+        e = m[1].lower().replace("_", "-")
+        e = "utf-8" if e == "utf-8" or e.startswith("utf-8-") else "iso-8859-1" if e in ("latin-1", "iso-8859-1", "iso-latin-1") else m[1]
+        try: codecs.lookup(e)
+        except LookupError: raise SyntaxError("unknown encoding: " + e) from None
+        if bom:
+            if e != "utf-8": raise SyntaxError("encoding problem: utf-8")
+            e += "-sig"
+        return e
+    first = get()
+    bom = first.startswith(codecs.BOM_UTF8)
+    default = "utf-8-sig" if bom else "utf-8"
+    if bom: first = first[3:]
+    if not first: return default, []
+    e = cookie(first)
+    if e: return e, [first]
+    if not _blank.match(first): return default, [first]
+    second = get()
+    if not second: return default, [first]
+    e = cookie(second)
+    return e or default, [first, second]
+def open(filename):
+    import builtins
+    f = builtins.open(filename, "rb")
+    try: enc, _ = detect_encoding(f.readline); f.seek(0); t = io.TextIOWrapper(f, enc, line_buffering=True); t.mode = "r"; return t
+    except BaseException: f.close(); raise
+def untokenize(iterable):
+    toks = [tuple(t) for t in iterable]
+    enc, out, row, col = None, [], 1, 0
+    if toks and len(toks[0]) == 2 or any([len(t) == 2 for t in toks]):
+        indents, start, prev = [], True, False
+        for t in toks:
+            k, s = t[:2]
+            if k == ENCODING: enc = s; continue
+            if k in (NAME, NUMBER): s += " "
+            if k == STRING:
+                if prev: s = " " + s
+                prev = True
+            else: prev = False
+            if k == INDENT: indents.append(s); continue
+            if k == DEDENT: indents.pop(); continue
+            if k in (NEWLINE, NL): start = True
+            elif start and indents: out.append(indents[-1]); start = False
+            out.append(s)
+    else:
+        before = ""
+        for k, s, (r, c), (er, ec), line in toks:
+            if k == ENCODING: enc = s; continue
+            if k == ENDMARKER: break
+            if k in (INDENT, DEDENT):
+                if k == INDENT: pass
+                else: continue
+            if r > row:
+                rest = before[before.rfind("\n", 0, len(before) - 1) + 1:][col:]
+                out.append((rest if rest.strip() == "\\" else "\\\n") + "\\\n" * (r - row - 1))
+                row, col = r, 0
+            if c > col: out.append(" " * (c - col))
+            out.append(s)
+            row, col, before = er, ec, line
+            if k in (NEWLINE, NL): row, col = row + 1, 0
+    text = "".join(out)
+    return text.encode(enc) if enc else text

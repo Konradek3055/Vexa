@@ -1,0 +1,9 @@
+# Messages written to files.
+class Generator:
+    def __init__(self, outfp, mangle_from_=None, maxheaderlen=None, *, policy=None): self._fp, self.policy = outfp, policy
+    def write(self, s): self._fp.write(s)
+    def flatten(self, msg, unixfrom=False, linesep=None): t = msg.as_string(unixfrom); self._fp.write(t if linesep in (None, "\n") else t.replace("\n", linesep))
+    def clone(self, fp): return type(self)(fp, policy=self.policy)
+class BytesGenerator(Generator):
+    def flatten(self, msg, unixfrom=False, linesep=None): b = msg.as_bytes(); self._fp.write(b if linesep in (None, "\n") else b.replace(b"\n", linesep.encode()))
+DecodedGenerator = Generator

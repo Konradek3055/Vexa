@@ -1,0 +1,8 @@
+# Names of the event loop that other packages look for.
+from asyncio import *
+from asyncio import AbstractEventLoop
+import asyncio as _a
+BaseEventLoop = getattr(_a, "BaseEventLoop", AbstractEventLoop)
+def _run_until_complete_cb(fut):
+    if not fut.cancelled() and isinstance(fut.exception(), (SystemExit, KeyboardInterrupt)): return
+    fut.get_loop().stop()

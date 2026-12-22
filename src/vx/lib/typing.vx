@@ -6,6 +6,7 @@ import _collections_abc as _abc, collections as _col, re as _re, contextlib as _
 class _Alias(GenericAlias):
     """typing.List[int], Callable[[int], str], Literal["a"]…"""
     __slots__ = ("_form",)
+    def __init_subclass__(cls, /, *args, _root=False, **kwds): pass
     def __init__(self, form, args):
         GenericAlias.__init__(self, form.__origin__ or form, args)
         object.__setattr__(self, "_form", form)
@@ -17,7 +18,28 @@ class _Alias(GenericAlias):
         a, n = self.__args__, self._form._name
         if n == "Callable" and len(a) > 1: return f"typing.Callable[[{', '.join([_type_name(x) for x in a[:-1]])}], {_type_name(a[-1])}]" if a[0] is not ... else f"typing.Callable[..., {_type_name(a[-1])}]"
         return f"typing.{n}[{', '.join([_type_name(x) for x in a])}]" if n != "Literal" else f"typing.Literal[{', '.join(map(repr, a))}]"
-class _Form:
+class _Final:
+    """Subclasses are made only with _root=True."""
+    __slots__ = ("__weakref__",)
+    def __init_subclass__(cls, /, *args, _root=False, **kwds):
+        if not _root: raise TypeError("Cannot subclass special typing classes")
+class _SpecialForm(_Final, _root=True):
+    """A form made from a function: typing_extensions defines new ones this way."""
+    __slots__ = ("_name", "__doc__", "_getitem", "__dict__")
+    def __init__(self, getitem): self._getitem, self._name, self.__doc__ = getitem, getitem.__name__, getitem.__doc__
+    def __getattr__(self, item):
+        if item in ("__name__", "__qualname__"): return self._name
+        raise AttributeError(item)
+    def __mro_entries__(self, bases): raise TypeError(f"Cannot subclass {self!r}")
+    def __repr__(self): return "typing." + self._name
+    def __reduce__(self): return self._name
+    def __call__(self, *a, **kw): raise TypeError(f"Cannot instantiate {self!r}")
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __instancecheck__(self, v): raise TypeError(f"{self} cannot be used with isinstance()")
+    def __subclasscheck__(self, c): raise TypeError(f"{self} cannot be used with issubclass()")
+    def __getitem__(self, parameters): return self._getitem(self, parameters)
+class _Form(_SpecialForm, _root=True):
     def __init__(self, name, origin=None): self._name, self.__name__, self.__origin__, self.__args__, self.__parameters__ = name, name, origin, (), ()
     def __getitem__(self, item):
         n = self._name
@@ -53,7 +75,17 @@ class _Form:
 def _hint(x): return NoneType if x is None else ForwardRef(x) if isinstance(x, str) else x
 def _union(a, b): return _union_type(_hint(a), _hint(b))
 class ForwardRef:
-    def __init__(self, arg, is_argument=True, module=None, *, is_class=False): self.__forward_arg__ = arg
+    __slots__ = ("__forward_arg__", "__forward_code__", "__forward_evaluated__", "__forward_value__", "__forward_is_argument__", "__forward_is_class__", "__forward_module__")
+    def __init__(self, arg, is_argument=True, module=None, *, is_class=False):
+        if not isinstance(arg, str): raise TypeError(f"Forward reference must be a string -- got {arg!r}")
+        try: self.__forward_code__ = compile(f"({arg}\n)" if not arg.startswith("*") else f"({arg},)[0]", "<string>", "eval")
+        except SyntaxError: raise SyntaxError(f"Forward reference must be an expression -- got {arg!r}") from None
+        self.__forward_arg__, self.__forward_evaluated__, self.__forward_value__, self.__forward_is_argument__, self.__forward_is_class__, self.__forward_module__ = arg, False, None, is_argument, is_class, module
+    def _evaluate(self, globalns, localns, type_params=(), *, recursive_guard=frozenset()):
+        g = globalns if globalns is not None else localns or {}
+        self.__forward_value__ = _resolve(self, g, localns if localns is not None else g, True)
+        self.__forward_evaluated__ = True
+        return self.__forward_value__
     def __eq__(self, o): return isinstance(o, ForwardRef) and self.__forward_arg__ == o.__forward_arg__
     def __hash__(self): return hash(self.__forward_arg__)
     def __or__(self, o): return _union(self, o)
@@ -122,17 +154,18 @@ def _members(cls):
     for b in cls.__mro__:
         if b in (object, Protocol, Generic): continue
         for n in list(b.__dict__) + list(b.__dict__.get("__annotations__", ())):
-            if n not in ("__module__", "__doc__", "__annotations__", "__dict__", "__slots__", "__qualname__", "_is_protocol", "_is_runtime_protocol", "__orig_bases__", "__parameters__", "__init__", "__subclasshook__", "__abstractmethods__", "__match_args__"): out.add(n)
+            if n not in ("__module__", "__doc__", "__annotations__", "__dict__", "__slots__", "__qualname__", "_is_protocol", "_is_runtime_protocol", "__orig_bases__", "__parameters__", "__init__", "__subclasshook__", "__abstractmethods__", "__match_args__", "_abc_registry", "_abc_impl", "__class_getitem__"): out.add(n)
     return out
-class _ProtocolMeta(type):
+from abc import ABCMeta as _ABCMeta
+class _ProtocolMeta(_ABCMeta):
     def __instancecheck__(cls, v):
-        if type.__instancecheck__(cls, v): return True
+        if type.__instancecheck__(cls, v) or any([isinstance(v, r) for r in cls.__dict__.get("_abc_registry", ())]): return True
         if not cls.__dict__.get("_is_protocol"): return False
         if cls is Protocol: return False
         if not cls.__dict__.get("_is_runtime_protocol"): raise TypeError("Instance and class checks can only be used with @runtime_checkable protocols")
         return all(hasattr(v, n) for n in _members(cls))
     def __subclasscheck__(cls, c):
-        if type.__subclasscheck__(cls, c): return True
+        if type.__subclasscheck__(cls, c) or any([issubclass(c, r) for r in cls.__dict__.get("_abc_registry", ())]): return True
         if not cls.__dict__.get("_is_protocol") or cls is Protocol: return False
         if not cls.__dict__.get("_is_runtime_protocol"): raise TypeError("Instance and class checks can only be used with @runtime_checkable protocols")
         return all(hasattr(c, n) for n in _members(cls))
@@ -268,3 +301,53 @@ class _TypedDict:
 _TypedDictBase = type.__new__(_TypedDictMeta, "TypedDict", (), {})
 TypedDict = _TypedDict()
 def is_typeddict(tp): return isinstance(tp, _TypedDictMeta)
+
+# Names inside `typing` that other packages (typing_extensions first of all) build upon.
+class _GenericAlias(_Alias, _root=True):
+    def __init_subclass__(cls, /, *args, _root=False, **kwds): pass
+    def __init__(self, origin, args, *, inst=True, name=None):
+        GenericAlias.__init__(self, origin, args if isinstance(args, tuple) else (args,))
+        object.__setattr__(self, "_form", _Form(name or getattr(origin, "_name", None) or getattr(origin, "__name__", "?"), origin))
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_inst", inst)
+    def copy_with(self, args): return type(self)(self.__origin__, args, name=self._name, inst=self._inst)
+    def __getitem__(self, item): return self.copy_with(_substitute(self.__args__, self.__parameters__, item))
+    def __repr__(self): return f"{_type_name(self.__origin__) if not isinstance(self.__origin__, _SpecialForm) else self.__origin__!r}[{', '.join([_type_name(a) for a in self.__args__])}]"
+class _SpecialGenericAlias(_Final, _root=True):
+    def __init_subclass__(cls, /, *args, **kwds): pass
+    def __init__(self, origin, nparams, *, inst=True, name=None, defaults=()): self.__origin__, self._nparams, self._inst, self._name, self._defaults = origin, nparams, inst, name or origin.__name__, defaults
+    def __getitem__(self, params): return self.copy_with(tuple([_hint(p) for p in params]) if isinstance(params, tuple) else (_hint(params),))
+    def copy_with(self, params): return _GenericAlias(self.__origin__, params, name=self._name, inst=self._inst)
+    def __call__(self, *a, **kw): return self.__origin__(*a, **kw)
+    def __mro_entries__(self, bases): return (self.__origin__,)
+    def __instancecheck__(self, v): return isinstance(v, self.__origin__)
+    def __subclasscheck__(self, c): return issubclass(c, self.__origin__)
+    def __or__(self, o): return _union(self, o)
+    def __ror__(self, o): return _union(o, self)
+    def __repr__(self): return "typing." + self._name
+_BaseGenericAlias, _AnnotatedAlias = _GenericAlias, _Annotated
+class _ConcatenateGenericAlias(_GenericAlias, _root=True): pass
+class _UnpackGenericAlias(_GenericAlias, _root=True): pass
+_LiteralGenericAlias = _Alias
+_UnionGenericAlias = UnionType
+def _type_check(arg, msg, is_argument=True, module=None, *, allow_special_forms=False):
+    arg = _type_convert(arg, module=module, allow_special_forms=allow_special_forms)
+    if arg in (Any, NoReturn, Never, Self, LiteralString, Final, ClassVar, TypeAlias): return arg
+    if type(arg) is tuple or not (callable(arg) or isinstance(arg, (GenericAlias, UnionType, _SpecialForm, _Annotated, ForwardRef, TypeVar))): raise TypeError(f"{msg} Got {arg!r:.100}.")
+    return arg
+def _type_convert(arg, module=None, *, allow_special_forms=False): return NoneType if arg is None else ForwardRef(arg, module=module, is_class=allow_special_forms) if isinstance(arg, str) else arg
+def _type_repr(obj): return _type_name(obj)
+def _eval_type(t, globalns, localns, type_params=(), *, recursive_guard=frozenset(), **kw): return _resolve(t, globalns or {}, localns or {}, True)
+def _tp_cache(func=None, /, *, typed=False): return (lambda f: f) if func is None else func
+def _collect_parameters(args, *, enforce_default_ordering=True): return _parameters(tuple(args))
+_collect_type_vars = _collect_parameters
+def _deduplicate(params, *, unhashable_fallback=False): return list(dict.fromkeys(params))
+def _check_generic(cls, parameters, elen):
+    if not elen: raise TypeError(f"{cls} is not a generic class")
+    if len(parameters) != elen: raise TypeError(f"Too {'many' if len(parameters) > elen else 'few'} arguments for {cls}; actual {len(parameters)}, expected {elen}")
+def _is_param_expr(arg): return arg is ... or isinstance(arg, (tuple, list, ParamSpec, _ConcatenateGenericAlias))
+def _generic_class_getitem(cls, args): return Generic.__class_getitem__.__func__(cls, args)
+def _get_defaults(func): return {k: p.default for k, p in __import__("inspect").signature(func).parameters.items() if p.default is not p.empty}
+_prohibited = frozenset({"__new__", "__init__", "__slots__", "__getnewargs__", "_fields", "_field_defaults", "_field_types", "_make", "_replace", "_asdict", "_source"})
+_special, _ASSERT_NEVER_REPR_MAX_LENGTH = frozenset({"__module__", "__name__", "__annotations__"}), 100
+EXCLUDED_ATTRIBUTES = frozenset({"_abc_impl", "_is_protocol", "_is_runtime_protocol", "__abstractmethods__", "__annotations__", "__dict__", "__doc__", "__init__", "__module__", "__new__", "__slots__", "__subclasshook__", "__weakref__", "__class_getitem__", "__match_args__", "__static_attributes__", "__firstlineno__", "__orig_bases__", "__parameters__", "__protocol_attrs__", "__non_callable_proto_members__", "__type_params__"})

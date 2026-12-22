@@ -1,0 +1,19 @@
+# profile: standard
+# Users of the system.
+from collections import namedtuple as _nt
+struct_passwd = _nt("struct_passwd", "pw_name pw_passwd pw_uid pw_gid pw_gecos pw_dir pw_shell", module="pwd")
+def getpwall():
+    out = []
+    with open("/etc/passwd") as f:
+        for line in f:
+            p = line.rstrip("\n").split(":")
+            if len(p) == 7: out.append(struct_passwd(p[0], p[1], int(p[2]), int(p[3]), *p[4:]))
+    return out
+def getpwuid(uid):
+    for p in getpwall():
+        if p.pw_uid == uid: return p
+    raise KeyError(f"getpwuid(): uid not found: {uid}")
+def getpwnam(name):
+    for p in getpwall():
+        if p.pw_name == name: return p
+    raise KeyError(f"getpwnam(): name not found: {name!r}")

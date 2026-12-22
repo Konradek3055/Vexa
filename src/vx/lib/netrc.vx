@@ -1,0 +1,44 @@
+# profile: standard
+# Names and passwords from ~/.netrc.
+import os, shlex
+__all__ = ["netrc", "NetrcParseError"]
+class NetrcParseError(Exception):
+    def __init__(self, msg, filename=None, lineno=None): self.msg, self.filename, self.lineno = msg, filename, lineno; Exception.__init__(self, msg)
+    def __str__(self): return f"{self.msg} ({self.filename}, line {self.lineno})"
+class netrc:
+    def __init__(self, file=None):
+        file = file or os.path.join(os.path.expanduser("~"), ".netrc")
+        self.hosts, self.macros = {}, {}
+        try:
+            with open(file, encoding="utf-8") as f: text = f.read()
+        except UnicodeDecodeError:
+            with open(file, encoding="latin-1") as f: text = f.read()
+        self._parse(file, text)
+    def _parse(self, file, text):
+        toks, macro = [], None
+        for n, line in enumerate(text.split("\n"), 1):
+            if macro is not None:
+                if line.strip(): self.macros[macro].append(line + "\n"); continue
+                macro = None
+            words = shlex.shlex(line, posix=True)
+            words.whitespace_split, words.commenters, words.quotes = True, "", '"'
+            for w in words:
+                if w.startswith("#") and (not toks or toks[-1][0] not in ("password", "login", "account", "user")): break
+                toks.append((w, n))
+                if len(toks) > 1 and toks[-2][0] == "macdef": macro = w; self.macros[w] = []; del toks[-2:]
+        i = 0
+        while i < len(toks):
+            w, n = toks[i]
+            if w == "machine" and i + 1 < len(toks): host = toks[i + 1][0]; i += 2
+            elif w == "default": host = "default"; i += 1
+            else: raise NetrcParseError(f"bad toplevel token {w!r}", file, n)
+            d = {"login": "", "account": "", "password": ""}
+            while i < len(toks) and toks[i][0] not in ("machine", "default"):
+                k, n = toks[i]
+                k = {"user": "login"}.get(k, k)
+                if k not in d or i + 1 >= len(toks): raise NetrcParseError(f"bad follower token {k!r}", file, n)
+                d[k] = toks[i + 1][0]
+                i += 2
+            self.hosts[host] = (d["login"], d["account"], d["password"])
+    def authenticators(self, host): return self.hosts.get(host) or self.hosts.get("default")
+    def __repr__(self): return "".join([f"machine {h}\n\tlogin {l}\n" + (f"\taccount {a}\n" if a else "") + f"\tpassword {p}\n" for h, (l, a, p) in self.hosts.items()] + [f"macdef {m}\n{''.join(b)}\n" for m, b in self.macros.items()])

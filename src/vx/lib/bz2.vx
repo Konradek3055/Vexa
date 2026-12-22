@@ -1,0 +1,97 @@
+# bzip2 compression.
+import io, _pack
+__all__ = ["BZ2File", "BZ2Compressor", "BZ2Decompressor", "open", "compress", "decompress"]
+_file = open
+def _bytes(b):
+    if isinstance(b, (str, int)): raise TypeError(f"a bytes-like object is required, not '{type(b).__name__}'")
+    return b if type(b) is bytes else bytes(b)
+def _level(n):
+    if not 1 <= n <= 9: raise ValueError("compresslevel must be between 1 and 9")
+    return n
+def compress(data, compresslevel=9): return _pack.bz2_encode(_bytes(data), _level(compresslevel))
+class BZ2Compressor:
+    def __init__(self, compresslevel=9, /): self._level, self._parts, self._done = _level(compresslevel), [], False
+    def compress(self, data, /):
+        if self._done: raise ValueError("Compressor has been flushed")
+        self._parts.append(_bytes(data))
+        return b""
+    def flush(self):
+        if self._done: raise ValueError("Repeated call to flush()")
+        self._done = True
+        return _pack.bz2_encode(b"".join(self._parts), self._level)
+class _Decompressor:
+    """Collects the input until a whole stream is there."""
+    _error = OSError
+    def __init__(self): self._in, self._out, self._pos, self.eof, self.unused_data = bytearray(), b"", 0, False, b""
+    needs_input = property(lambda s: not s.eof and s._pos >= len(s._out))
+    def decompress(self, data, max_length=-1):
+        if self.eof and self._pos >= len(self._out): raise EOFError("End of stream already reached")
+        if data and not self.eof:
+            data = _bytes(data)
+            old = len(self._in)
+            self._in += data
+            if self._ends(bytes(self._in[max(0, old - 12):])):
+                try: r = self._decode(bytes(self._in))
+                except ValueError as e: raise self._error(str(e)) from None
+                if r is not None: self._out, self.eof, self.unused_data, self._in = r[0], True, bytes(self._in[r[1]:]), bytearray(); self.check = r[2]
+            elif old < 4: self._look(bytes(self._in[:6]))
+        end = len(self._out) if max_length < 0 else min(len(self._out), self._pos + max_length)
+        part = self._out[self._pos:end]
+        self._pos = end
+        return part
+class BZ2Decompressor(_Decompressor):
+    _ends, _decode = staticmethod(_pack.bz2_ends), staticmethod(_pack.bz2_decode)
+    def _look(self, head):
+        if not b"BZh".startswith(head[:3]): raise OSError("Invalid data stream")
+def _all(data, make, error):
+    out = []
+    while data:
+        d = make()
+        try: part = d.decompress(data)
+        except (OSError, error):
+            if out: break                          # what follows the last stream is not ours
+            raise
+        if not d.eof: raise ValueError("Compressed data ended before the end-of-stream marker was reached")
+        out.append(part)
+        data = d.unused_data
+    return b"".join(out)
+def decompress(data): return _all(_bytes(data), BZ2Decompressor, OSError)
+class _PackedFile(io.BytesIO):
+    """A file whose content is read whole, or written when it is closed."""
+    def __init__(self, filename, mode, what):
+        kind = mode.replace("b", "")
+        if kind not in ("r", "w", "a", "x"): raise ValueError(f"Invalid mode: {mode!r}")
+        self._writing, self._own = kind != "r", isinstance(filename, (str, bytes)) or hasattr(filename, "__fspath__")
+        if not self._own and not hasattr(filename, "read" if kind == "r" else "write"): raise TypeError(f"filename must be a str, bytes, file or PathLike object")
+        self._fp = _file(filename, kind + "b") if self._own else filename
+        self.name, self.mode = getattr(self._fp, "name", None), "wb" if self._writing else "rb"
+        try: super().__init__(b"" if self._writing else self._unpack(self._fp.read()))
+        except ValueError as e:
+            if self._own: self._fp.close()
+            raise EOFError("Compressed file ended before the end-of-stream marker was reached") from None
+    def readable(self): return not self._writing
+    def writable(self): return self._writing
+    def write(self, data):
+        if not self._writing: raise io.UnsupportedOperation("File not open for writing")
+        return super().write(data)
+    def read(self, size=-1):
+        if self._writing: raise io.UnsupportedOperation("File not open for reading")
+        return super().read(size)
+    def peek(self, n=0): return self.getvalue()[self.tell():]
+    def close(self):
+        if self.closed: return
+        try:
+            if self._writing: self._fp.write(self._squeeze(self.getvalue()))
+        finally:
+            super().close()
+            if self._own: self._fp.close()
+class BZ2File(_PackedFile):
+    def __init__(self, filename, mode="r", *, compresslevel=9): self._level = _level(compresslevel); super().__init__(filename, mode, "bz2")
+    def _unpack(self, data): return decompress(data)
+    def _squeeze(self, data): return compress(data, self._level)
+def _text(f, mode, encoding, errors, newline): return io.TextIOWrapper(f, encoding, errors, newline) if "t" in mode else f
+def open(filename, mode="rb", compresslevel=9, encoding=None, errors=None, newline=None):
+    if "t" in mode:
+        if "b" in mode: raise ValueError(f"Invalid mode: {mode!r}")
+    elif (encoding, errors, newline) != (None, None, None): raise ValueError("Argument 'encoding' not supported in binary mode")
+    return _text(BZ2File(filename, mode.replace("t", ""), compresslevel=compresslevel), mode, encoding, errors, newline)

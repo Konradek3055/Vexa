@@ -70,7 +70,7 @@ class ZipFile:
     fp = None
     def __init__(self, file, mode="r", compression=ZIP_STORED, allowZip64=True, compresslevel=None, *, strict_timestamps=True, metadata_encoding=None):
         if mode not in ("r", "w", "x", "a"): raise ValueError("ZipFile requires mode 'r', 'w', 'x', or 'a'")
-        if compression not in (0, 8): raise NotImplementedError("That compression method is not supported")
+        if compression not in (0, 8, 12, 14): raise NotImplementedError("That compression method is not supported")
         self.compression, self.compresslevel, self.mode, self.NameToInfo, self.filelist, self.pwd, self.comment, self._writing, self.debug = compression, compresslevel, mode, {}, [], None, b"", False, 0
         self._own = not hasattr(file, "read") and not hasattr(file, "write")
         if self._own:
@@ -143,12 +143,17 @@ class ZipFile:
         ln, le = struct.unpack("<HH", h[26:30])
         self.fp.seek(ln + le, 1)
         if z.flag_bits & 1: raise RuntimeError(f"File {z.filename!r} is encrypted, password required for extraction")
-        if z.compress_type not in (0, 8): raise NotImplementedError("That compression method is not supported")
+        if z.compress_type not in (0, 8, 12, 14): raise NotImplementedError("That compression method is not supported")
         data = self.fp.read(z.compress_size)
         if len(data) < z.compress_size: raise EOFError
         if z.compress_type == 8:
             try: data = zlib.decompressobj(-15).decompress(data, z.file_size + 1)       # never more than the directory promises
             except zlib.error as e: raise BadZipFile(f"{z.filename}: {e}") from None
+        elif z.compress_type:
+            try:
+                if z.compress_type == 12: import bz2; data = bz2.decompress(data)
+                else: import _pack; r = _pack.lzma_decode(data[4:9] + (b"\xff" * 8 if z.flag_bits & 2 else z.file_size.to_bytes(8, "little")) + data[9:], True); data = r[0] if r else b""
+            except (OSError, ValueError) as e: raise BadZipFile(f"{z.filename}: {e}") from None
         if len(data) != z.file_size or zlib.crc32(data) != z.CRC: raise BadZipFile(f"Bad CRC-32 for file {z.filename!r}")
         return data
     def open(self, name, mode="r", pwd=None, *, force_zip64=False):
@@ -193,6 +198,8 @@ class ZipFile:
         z.CRC, z.file_size = zlib.crc32(data), len(data)
         if z.is_dir() or not data: z.compress_type = 0 if z.is_dir() else z.compress_type
         body = zlib._d.deflate(data, -1 if z.compress_level is None else z.compress_level) if z.compress_type == 8 else data
+        if z.compress_type == 12: import bz2; body = bz2.compress(data, z.compress_level or 9)
+        elif z.compress_type == 14: import _pack; a = _pack.lzma_encode(data, True, 0, 6); body = b"\x09\x04\x05\x00" + a[:5] + a[13:]; z.flag_bits |= 2
         z.compress_size, z.header_offset = len(body), self.start_dir
         name = z.filename.encode()
         if not z.filename.isascii(): z.flag_bits |= 0x800

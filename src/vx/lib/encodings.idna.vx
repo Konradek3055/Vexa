@@ -1,0 +1,26 @@
+# International domain names (RFC 3490).
+import codecs, unicodedata
+ace_prefix = b"xn--"
+def _punycode(text): return codecs.encode(text, 'punycode')
+def _unpunycode(data): return codecs.decode(data, 'punycode')
+def nameprep(label): return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", "".join([c for c in label if c not in "\xad\u200b\u200c\u200d\u2060\ufeff"])).casefold())
+def ToASCII(label):
+    try: b = label.encode("ascii")
+    except UnicodeError:
+        label = nameprep(label)
+        if label.startswith("xn--"): raise UnicodeError("Label starts with ACE prefix") from None
+        b = label.encode("ascii") if label.isascii() else ace_prefix + _punycode(label)
+    if 0 < len(b) < 64: return b
+    raise UnicodeError("label empty or too long" if not b else "label too long")
+def ToUnicode(label):
+    if isinstance(label, bytes): label = label.decode("ascii")
+    return _unpunycode(label[4:].encode("ascii")) if label.lower().startswith("xn--") else label
+def encode(text, errors="strict"):
+    if not text: return b"", 0
+    parts = text.replace("\u3002", ".").replace("\uff0e", ".").replace("\uff61", ".").split(".")
+    tail = b""
+    if not parts[-1]: parts.pop(); tail = b"."
+    return b".".join([ToASCII(p) for p in parts]) + tail, len(text)
+def decode(data, errors="strict"):
+    data = bytes(data)
+    return ".".join([ToUnicode(p) if p else "" for p in data.split(b".")]), len(data)

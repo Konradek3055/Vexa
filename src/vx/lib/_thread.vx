@@ -1,0 +1,23 @@
+# profile: standard
+# The older names of the parts of `threading`.
+import threading, _threads
+from threading import RLock, get_ident, get_native_id, TIMEOUT_MAX, local as _local, stack_size, ExceptHookArgs as _ExceptHookArgs, excepthook as _excepthook
+LockType = threading.Lock
+allocate_lock = allocate = threading.Lock
+error = RuntimeError
+def start_new_thread(function, args, kwargs={}, /):
+    if not callable(function): raise TypeError("first arg must be callable")
+    if not isinstance(args, tuple): raise TypeError("2nd arg must be a tuple")
+    def run():
+        try: function(*args, **kwargs)
+        except SystemExit: pass
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t.ident
+start_new = start_new_thread
+def exit(): raise SystemExit
+exit_thread = exit
+def interrupt_main(signum=2, /):
+    import signal
+    signal.raise_signal(signum)
+def _count(): return len(threading._active) - 1

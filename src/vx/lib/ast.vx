@@ -1,8 +1,1000 @@
-# Values from source text. VX has no syntax tree for programs to look at, so parse() is not available.
-__all__ = ["literal_eval"]
+# Programs as trees: a parser of its own (the one of VX makes bytecode straight away), unparse() and tools.
+import re, sys
+PyCF_ONLY_AST, PyCF_TYPE_COMMENTS, PyCF_ALLOW_TOP_LEVEL_AWAIT, PyCF_OPTIMIZED_AST = 1024, 4096, 8192, 33792
+class AST:
+    _fields, _attributes, __match_args__ = (), (), ()
+    _optional, _lists = (), ()
+    def __init__(self, *args, **kwargs):
+        names = self._fields
+        if len(args) > len(names): raise TypeError(f"{type(self).__name__} constructor takes at most {len(names)} positional argument{'s' if len(names) != 1 else ''}")
+        d = self.__dict__
+        for n in self._optional: d[n] = None
+        for n in self._lists: d[n] = []
+        for n, v in zip(names, args): d[n] = v
+        for n, v in kwargs.items():
+            if n in names[:len(args)]: raise TypeError(f"{type(self).__name__} got multiple values for argument {n!r}")
+            setattr(self, n, v)
+        if "ctx" in names and "ctx" not in d: d["ctx"] = Load()
+    def __repr__(self): return f"{type(self).__name__}({', '.join([f'{n}={_short(getattr(self, n, None))}' for n in self._fields])})"
+    def __reduce_ex__(self, protocol): return _rebuild, (type(self), dict(self.__dict__))
+def _short(v): return f"[{_short(v[0])}{', ...' if len(v) > 2 else ''}{', ' + _short(v[-1]) if len(v) > 1 else ''}]" if isinstance(v, list) and v else repr(v)
+def _rebuild(cls, d): n = cls.__new__(cls); n.__dict__.update(d); return n
+_POS = ("lineno", "col_offset", "end_lineno", "end_col_offset")
+def _group(base, attrs, text):
+    g = globals()
+    b = g[base] = type(base, (AST,), {"_attributes": attrs, "__module__": "ast"})
+    for line in text.split(";"):
+        name, _, rest = line.strip().partition("(")
+        fields = [f for f in rest.rstrip(")").split(",") if f]
+        g[name] = type(name, (b,), {"_fields": tuple([f.rstrip("?*") for f in fields]), "__match_args__": tuple([f.rstrip("?*") for f in fields]), "_optional": tuple([f[:-1] for f in fields if f[-1] == "?"]) + tuple([a for a in attrs if a.startswith("end_")]), "_lists": tuple([f[:-1] for f in fields if f[-1] == "*"]), "__module__": "ast", "__doc__": f"{name}({', '.join([f.rstrip('?') for f in fields])})" if fields else name})
+_group("mod", (), "Module(body*,type_ignores*);Interactive(body*);Expression(body);FunctionType(argtypes*,returns)")
+_group("stmt", _POS, "FunctionDef(name,args,body*,decorator_list*,returns?,type_comment?,type_params*);AsyncFunctionDef(name,args,body*,decorator_list*,returns?,type_comment?,type_params*);ClassDef(name,bases*,keywords*,body*,decorator_list*,type_params*);Return(value?);Delete(targets*);Assign(targets*,value,type_comment?);TypeAlias(name,type_params*,value);AugAssign(target,op,value);AnnAssign(target,annotation,value?,simple);For(target,iter,body*,orelse*,type_comment?);AsyncFor(target,iter,body*,orelse*,type_comment?);While(test,body*,orelse*);If(test,body*,orelse*);With(items*,body*,type_comment?);AsyncWith(items*,body*,type_comment?);Match(subject,cases*);Raise(exc?,cause?);Try(body*,handlers*,orelse*,finalbody*);TryStar(body*,handlers*,orelse*,finalbody*);Assert(test,msg?);Import(names*);ImportFrom(module?,names*,level?);Global(names*);Nonlocal(names*);Expr(value);Pass;Break;Continue")
+_group("expr", _POS, "BoolOp(op,values*);NamedExpr(target,value);BinOp(left,op,right);UnaryOp(op,operand);Lambda(args,body);IfExp(test,body,orelse);Dict(keys*,values*);Set(elts*);ListComp(elt,generators*);SetComp(elt,generators*);DictComp(key,value,generators*);GeneratorExp(elt,generators*);Await(value);Yield(value?);YieldFrom(value);Compare(left,ops*,comparators*);Call(func,args*,keywords*);FormattedValue(value,conversion,format_spec?);JoinedStr(values*);Constant(value,kind?);Attribute(value,attr,ctx);Subscript(value,slice,ctx);Starred(value,ctx);Name(id,ctx);List(elts*,ctx);Tuple(elts*,ctx);Slice(lower?,upper?,step?)")
+_group("expr_context", (), "Load;Store;Del")
+_group("boolop", (), "And;Or")
+_group("operator", (), "Add;Sub;Mult;MatMult;Div;Mod;Pow;LShift;RShift;BitOr;BitXor;BitAnd;FloorDiv")
+_group("unaryop", (), "Invert;Not;UAdd;USub")
+_group("cmpop", (), "Eq;NotEq;Lt;LtE;Gt;GtE;Is;IsNot;In;NotIn")
+_group("excepthandler", _POS, "ExceptHandler(type?,name?,body*)")
+_group("pattern", _POS, "MatchValue(value);MatchSingleton(value);MatchSequence(patterns*);MatchMapping(keys*,patterns*,rest?);MatchClass(cls,patterns*,kwd_attrs*,kwd_patterns*);MatchStar(name?);MatchAs(pattern?,name?);MatchOr(patterns*)")
+_group("type_ignore", (), "TypeIgnore(lineno,tag)")
+_group("type_param", _POS, "TypeVar(name,bound?,default_value?);ParamSpec(name,default_value?);TypeVarTuple(name,default_value?)")
+def _plain(name, attrs, fields):
+    globals()[name] = type(name, (AST,), {"_attributes": attrs, "_fields": tuple([f.rstrip("?*") for f in fields]), "__match_args__": tuple([f.rstrip("?*") for f in fields]), "_optional": tuple([f[:-1] for f in fields if f[-1] == "?"]) + tuple([a for a in attrs if a.startswith("end_")]), "_lists": tuple([f[:-1] for f in fields if f[-1] == "*"]), "__module__": "ast"})
+_plain("comprehension", (), ["target", "iter", "ifs*", "is_async"])
+_plain("arguments", (), ["posonlyargs*", "args*", "vararg?", "kwonlyargs*", "kw_defaults*", "kwarg?", "defaults*"])
+_plain("arg", _POS, ["arg", "annotation?", "type_comment?"])
+_plain("keyword", _POS, ["arg?", "value"])
+_plain("alias", _POS, ["name", "asname?"])
+_plain("withitem", (), ["context_expr", "optional_vars?"])
+_plain("match_case", (), ["pattern", "guard?", "body*"])
+
+# ---- the parser
+_KEYWORDS = {"False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"}
+_BIN = {"|": (1, BitOr), "^": (2, BitXor), "&": (3, BitAnd), "<<": (4, LShift), ">>": (4, RShift), "+": (5, Add), "-": (5, Sub), "*": (6, Mult), "/": (6, Div), "//": (6, FloorDiv), "%": (6, Mod), "@": (6, MatMult)}
+_CMP = {"==": Eq, "!=": NotEq, "<": Lt, "<=": LtE, ">": Gt, ">=": GtE}
+_AUG = {"+=": Add, "-=": Sub, "*=": Mult, "/=": Div, "//=": FloorDiv, "%=": Mod, "@=": MatMult, "&=": BitAnd, "|=": BitOr, "^=": BitXor, "<<=": LShift, ">>=": RShift, "**=": Pow}
+_CONST = {"True": True, "False": False, "None": None}
+class _Parser:
+    """self.k: kind of the token (n name, w keyword, # number, s string, o sign, N line end, I, D, E end), self.s: its text."""
+    def __init__(self, text, filename="<unknown>", where=(1, 0), inner=False):
+        import io, tokenize as t
+        self.file, self.toks, self.base, self.lines = filename, [], where, None
+        kinds = {t.NUMBER: "#", t.STRING: "s", t.OP: "o", t.NEWLINE: "N", t.INDENT: "I", t.DEDENT: "D", t.ENDMARKER: "E"}
+        skip = (t.COMMENT, t.NL)
+        try:
+            for x in t.generate_tokens(io.StringIO(text, newline=None if "\r" in text else "").readline):
+                k = x[0]
+                if k in skip: continue
+                s, a, b, line = x[1:]
+                k = ("w" if s in _KEYWORDS else "n") if k == t.NAME else kinds.get(k)
+                if k is None: raise SyntaxError("invalid syntax", (filename, a[0], a[1] + 1, line))
+                if not line.isascii():                      # columns count UTF-8 bytes
+                    a = a[0], len(line.split("\n")[0][:a[1]].encode())
+                    b = b[0], len(line.split("\n")[b[0] - x[2][0]][:b[1]].encode()) if b[0] - x[2][0] < len(line.split("\n")) else b[1]
+                self.toks.append((k, s, a, b))
+        except t.TokenError as e: raise SyntaxError(e.args[0], (filename, e.args[1][0], e.args[1][1] + 1, None)) from None
+        if where != (1, 0): l, c = where; f = lambda p: (p[0] + l - 1, p[1] + c if p[0] == 1 else p[1]); self.toks = [(k, s, f(a), f(b)) for k, s, a, b in self.toks]
+        if inner: self.toks = [x for x in self.toks if x[0] not in "NID"]
+        self.i, self.depth = 0, 0
+        self.k, self.s = self.toks[0][:2]
+    def step(self):
+        t = self.toks[self.i]
+        self.i += 1
+        self.k, self.s = self.toks[self.i][:2] if self.i < len(self.toks) else ("E", "")
+        return t
+    def fail(self, text="invalid syntax"): a = self.toks[min(self.i, len(self.toks) - 1)][2]; raise SyntaxError(text, (self.file, a[0], a[1] + 1, None))
+    def at(self, *signs): return self.k in "ow" and self.s in signs
+    def take(self, sign):
+        if self.k in "ow" and self.s == sign: self.step(); return True
+        return False
+    def need(self, sign):
+        if self.k in "ow" and self.s == sign: return self.step()
+        self.fail(f"expected '{sign}'" if sign == ":" else "invalid syntax")
+    def name(self):
+        if self.k != "n": self.fail()
+        return self.step()[1]
+    def start(self): return self.toks[self.i][2]
+    def done(self, node, a):
+        d, b = node.__dict__, self.toks[self.i - 1][3]
+        d["lineno"], d["col_offset"], d["end_lineno"], d["end_col_offset"] = a[0], a[1], b[0], b[1]
+        return node
+    def span(self, node, a, b):
+        d = node.__dict__
+        d["lineno"], d["col_offset"], d["end_lineno"], d["end_col_offset"] = a[0], a[1], b[0], b[1]
+        return node
+
+    # statements
+    def module(self):
+        out = []
+        while self.k != "E":
+            if self.k == "I": raise IndentationError("unexpected indent", (self.file, self.start()[0], self.start()[1] + 1, None))
+            self.statement(out)
+        return out
+    def block(self):
+        self.need(":")
+        if self.k != "N": out = []; self.simple(out); return out
+        self.step()
+        if self.k != "I": raise IndentationError("expected an indented block", (self.file, self.start()[0], self.start()[1] + 1, None))
+        self.step()
+        self.depth += 1
+        if self.depth > 100: raise IndentationError("too many levels of indentation", (self.file, self.start()[0], 1, None))
+        out = []
+        while self.k != "D" and self.k != "E": self.statement(out)
+        if self.k == "D": self.step()
+        self.depth -= 1
+        return out
+    def simple(self, out):
+        while True:
+            out.append(self.small())
+            if not self.take(";"): break
+            if self.k == "N": break
+        if self.k == "N": self.step()
+        elif self.k != "E": self.fail()
+    def statement(self, out):
+        if self.k == "w" or self.k == "o" and self.s == "@":
+            f = getattr(self, "s_" + ("deco" if self.s == "@" else self.s), None)
+            if f is not None:
+                a, last = self.start(), self.i
+                n = f(a)
+                b = self.toks[self.i - 1]                       # a block ends with its last real token
+                j = self.i - 1
+                while self.toks[j][0] in "NDI": j -= 1
+                out.append(self.span(n, a if n.__dict__.get("_start") is None else n.__dict__.pop("_start"), self.toks[j][3]))
+                return
+        if self.k == "n" and self.s == "match" and self._is_match():
+            a = self.start()
+            n = self.s_match()
+            j = self.i - 1
+            while self.toks[j][0] in "NDI": j -= 1
+            out.append(self.span(n, a, self.toks[j][3]))
+            return
+        self.simple(out)
+    def _is_match(self):
+        """`match` is a name as well: it starts a statement when the line ends with a colon and a case follows."""
+        k, s = self.toks[self.i + 1][:2]
+        if k in "NE" or k == "o" and s not in ("(", "[", "{", "-", "~", "*", "...") or k == "w" and s not in ("not", "lambda", "await", "None", "True", "False"): return False
+        depth, j = 0, self.i + 1
+        while self.toks[j][0] not in "NE": j += 1
+        return self.toks[j - 1][1] == ":" and self.toks[j][0] == "N" and self.toks[j + 1][0] == "I" and self.toks[j + 2][1] == "case"
+    def small(self):
+        a = self.start()
+        if self.k == "w":
+            s = self.s
+            if s == "pass": self.step(); return self.done(Pass(), a)
+            if s == "break": self.step(); return self.done(Break(), a)
+            if s == "continue": self.step(); return self.done(Continue(), a)
+            if s == "return": self.step(); return self.done(Return(None if self.k in "NE" or self.at(";") else self.star_list()), a)
+            if s == "raise":
+                self.step()
+                exc = cause = None
+                if self.k not in "NE" and not self.at(";"):
+                    exc = self.test()
+                    if self.take("from"): cause = self.test()
+                return self.done(Raise(exc, cause), a)
+            if s in ("global", "nonlocal"):
+                self.step()
+                names = [self.name()]
+                while self.take(","): names.append(self.name())
+                return self.done((Global if s == "global" else Nonlocal)(names), a)
+            if s == "del":
+                self.step()
+                t = []
+                while True:
+                    t.append(self.target(self.primary_only(), Del))
+                    if not self.take(",") or self.k in "NE" or self.at(";"): break
+                return self.done(Delete(t), a)
+            if s == "assert":
+                self.step()
+                t = self.test()
+                return self.done(Assert(t, self.test() if self.take(",") else None), a)
+            if s == "import":
+                self.step()
+                names = [self.alias(True)]
+                while self.take(","): names.append(self.alias(True))
+                return self.done(Import(names), a)
+            if s == "from": return self.from_import(a)
+        elif self.k == "n" and self.s == "type" and self.toks[self.i + 1][0] == "n" and self.toks[self.i + 2][1] in ("=", "["):
+            self.step()
+            b = self.start()
+            n = self.done(Name(self.name(), Store()), b)
+            p = self.type_params()
+            self.need("=")
+            return self.done(TypeAlias(n, p, self.test()), a)
+        paren = self.at("(")
+        e = self.star_list_or_yield()
+        if self.k == "o":
+            s = self.s
+            if s == "=":
+                targets = []
+                while self.take("="):
+                    targets.append(self.target(e, Store))
+                    e = self.star_list_or_yield()
+                return self.done(Assign(targets, e, None), a)
+            if s in _AUG:
+                self.step()
+                if not isinstance(e, (Name, Attribute, Subscript)): self.fail(f"'{_what(e)}' is an illegal expression for augmented assignment")
+                return self.done(AugAssign(self.target(e, Store), _AUG[s](), self.star_list_or_yield()), a)
+            if s == ":":
+                self.step()
+                if not isinstance(e, (Name, Attribute, Subscript)): self.fail("illegal target for annotation")
+                t = self.target(e, Store)
+                ann = self.test()
+                return self.done(AnnAssign(t, ann, self.star_list_or_yield() if self.take("=") else None, int(isinstance(t, Name) and not paren)), a)
+        return self.done(Expr(e), a)
+    def alias(self, dotted):
+        a, n = self.start(), self.name()
+        while dotted and self.take("."): n += "." + self.name()
+        return self.done(alias(n, self.name() if self.take("as") else None), a)
+    def from_import(self, a):
+        self.step()
+        level, mod = 0, None
+        while self.at(".", "..."): level += len(self.step()[1])
+        if not self.at("import"):
+            mod = self.name()
+            while self.take("."): mod += "." + self.name()
+        self.need("import")
+        if self.at("*"): b = self.start(); self.step(); return self.done(ImportFrom(mod, [self.done(alias("*", None), b)], level), a)
+        paren = self.take("(")
+        names = [self.alias(False)]
+        while self.take(","):
+            if paren and self.at(")"): break
+            names.append(self.alias(False))
+        if paren: self.need(")")
+        return self.done(ImportFrom(mod, names, level), a)
+    def s_if(self, a):
+        self.step()
+        t, body, rest = self.named(), self.block(), []
+        if self.at("elif"): b = self.start(); n = self.s_if(b); j = self.i - 1; rest = [self._tail(n, b)]
+        elif self.take("else"): rest = self.block()
+        return If(t, body, rest)
+    def _tail(self, n, a):
+        j = self.i - 1
+        while self.toks[j][0] in "NDI": j -= 1
+        return self.span(n, a, self.toks[j][3])
+    def s_while(self, a): self.step(); t = self.named(); b = self.block(); return While(t, b, self.block() if self.take("else") else [])
+    def s_for(self, a, cls=None):
+        self.step()
+        t = self.target(self.targets(), Store)
+        self.need("in")
+        it = self.star_list()
+        b = self.block()
+        return (cls or For)(t, it, b, self.block() if self.take("else") else [], None)
+    def targets(self):
+        """What stands before `in`."""
+        a, items, comma = self.start(), [self.star_primary()], False
+        while self.take(","):
+            comma = True
+            if self.at("in"): break
+            items.append(self.star_primary())
+        return self.done(Tuple(items, Load()), a) if comma else items[0]
+    def star_primary(self):
+        if self.at("*"): a = self.start(); self.step(); return self.done(Starred(self.primary_only(), Load()), a)
+        return self.primary_only()
+    def primary_only(self): return self.binary(1)
+    def s_try(self, a):
+        self.step()
+        body, handlers, orelse, final, star = self.block(), [], [], [], False
+        while self.at("except"):
+            b = self.start()
+            self.step()
+            t = name = None
+            if self.take("*"): star = True
+            if not self.at(":"):
+                c = self.start()
+                t = self.test()
+                if self.at(","):
+                    items = [t]
+                    while self.take(","):
+                        if self.at(":", "as"): break
+                        items.append(self.test())
+                    t = self.done(Tuple(items, Load()), c)
+                if self.take("as"): name = self.name()
+            handlers.append(self._tail(ExceptHandler(t, name, self.block()), b))
+        if self.take("else"): orelse = self.block()
+        if self.take("finally"): final = self.block()
+        if not handlers and not final: self.fail("expected 'except' or 'finally' block")
+        return (TryStar if star else Try)(body, handlers, orelse, final)
+    def s_with(self, a, cls=None):
+        self.step()
+        items = None
+        if self.at("("):                                       # with (a as b, c): or an expression in parentheses
+            save = self.i
+            try:
+                self.step()
+                items = []
+                while not self.at(")"):
+                    items.append(self.withitem())
+                    if not self.take(","): break
+                self.need(")")
+                if not self.at(":"): raise SyntaxError
+            except SyntaxError: items = None; self.i = save; self.k, self.s = self.toks[save][:2]
+        if items is None:
+            items = [self.withitem()]
+            while self.take(","): items.append(self.withitem())
+        return (cls or With)(items, self.block(), None)
+    def withitem(self):
+        e = self.test()
+        return withitem(e, self.target(self.star_primary(), Store) if self.take("as") else None)
+    def s_async(self, a):
+        self.step()
+        if self.at("def"): return self.s_def(a, AsyncFunctionDef)
+        if self.at("for"): return self.s_for(a, AsyncFor)
+        if self.at("with"): return self.s_with(a, AsyncWith)
+        self.fail()
+    def s_deco(self, a):
+        decos = []
+        while self.take("@"):
+            decos.append(self.named())
+            if self.k != "N": self.fail()
+            self.step()
+        b = self.start()
+        if self.at("class"): n = self.s_class(b)
+        elif self.at("def"): n = self.s_def(b)
+        elif self.at("async") and self.toks[self.i + 1][1] == "def": self.step(); n = self.s_def(b, AsyncFunctionDef)
+        else: self.fail()
+        n.decorator_list = decos
+        n.__dict__["_start"] = b
+        return n
+    def s_def(self, a, cls=None):
+        self.step()
+        name = self.name()
+        p = self.type_params()
+        self.need("(")
+        args = self.arguments(")", True)
+        self.need(")")
+        ret = self.test() if self.take("->") else None
+        return (cls or FunctionDef)(name, args, self.block(), [], ret, None, p)
+    def s_class(self, a):
+        self.step()
+        name = self.name()
+        p, args, kws = self.type_params(), [], []
+        if self.take("("): args, kws = self.call_args(); self.need(")")
+        return ClassDef(name, args, kws, self.block(), [], p)
+    def type_params(self):
+        if not self.take("["): return []
+        out = []
+        while not self.at("]"):
+            a, stars = self.start(), self.step()[1] if self.at("*", "**") else ""
+            n = self.name()
+            bound = self.test() if not stars and self.take(":") else None
+            d = (self.star_test() if stars == "*" else self.test()) if self.take("=") else None
+            out.append(self.done(TypeVarTuple(n, d) if stars == "*" else ParamSpec(n, d) if stars else TypeVar(n, bound, d), a))
+            if not self.take(","): break
+        self.need("]")
+        return out
+    def arguments(self, end, annotated):
+        g = arguments([], [], None, [], [], None, [])
+        only = False
+        def one(star=False):
+            a = self.start()
+            n, ann = self.name(), None
+            if annotated and self.take(":"): ann = self.star_test() if star else self.test()
+            return self.done(arg(n, ann, None), a)
+        while not self.at(end):
+            if self.take("**"): g.kwarg = one(); self.take(","); break
+            if self.take("*"):
+                if only: self.fail()
+                only = True
+                if not self.at(","): g.vararg = one(True)
+                elif self.toks[self.i + 1][1] == end: self.fail("named arguments must follow bare *")
+            elif self.take("/"):
+                if g.posonlyargs or not g.args or only: self.fail()
+                g.posonlyargs, g.args = g.args, []
+            else:
+                x = one()
+                d = self.test() if self.take("=") else None
+                if only: g.kwonlyargs.append(x); g.kw_defaults.append(d)
+                else:
+                    g.args.append(x)
+                    if d is not None: g.defaults.append(d)
+                    elif g.defaults: self.fail("parameter without a default follows parameter with a default")
+            if not self.take(","): break
+        return g
+    # match
+    def s_match(self):
+        self.step()
+        a, e = self.start(), self.star_named()
+        if self.at(","):
+            items = [e]
+            while self.take(","):
+                if self.at(":"): break
+                items.append(self.star_named())
+            e = self.done(Tuple(items, Load()), a)
+        self.need(":")
+        self.step()
+        self.step()
+        cases = []
+        while self.k == "n" and self.s == "case":
+            self.step()
+            b = self.start()
+            p = self.pattern_as()
+            if self.at(","):
+                items = [p]
+                while self.take(","):
+                    if self.at(":", "if"): break
+                    items.append(self.pattern_as())
+                p = self.done(MatchSequence(items), b)
+            elif isinstance(p, MatchStar): p = self.done(MatchSequence([p]), b)
+            g = self.named() if self.take("if") else None
+            cases.append(match_case(p, g, self.block()))
+        if self.k == "D": self.step()
+        return Match(e, cases)
+    def pattern_as(self):
+        a = self.start()
+        if self.take("*"): n = self.name(); return self.done(MatchStar(None if n == "_" else n), a)
+        p = self.pattern()
+        if self.at("|"):
+            items = [p]
+            while self.take("|"): items.append(self.pattern())
+            p = self.done(MatchOr(items), a)
+        if self.take("as"): p = self.done(MatchAs(p, self.name()), a)
+        return p
+    def pattern(self):
+        a = self.start()
+        if self.k in "#s" or self.at("-"):
+            e = self.binary(5)
+            return self.done(MatchValue(e), a)
+        if self.k == "w" and self.s in _CONST: return self.done(MatchSingleton(_CONST[self.step()[1]]), a)
+        if self.k == "n":
+            n = self.step()[1]
+            if not self.at(".", "("): return self.done(MatchAs(None, None if n == "_" else n), a)
+            e = self.done(Name(n, Load()), a)
+            while self.take("."): e = self.done(Attribute(e, self.name(), Load()), a)
+            if not self.take("("): return self.done(MatchValue(e), a)
+            c = MatchClass(e, [], [], [])
+            while not self.at(")"):
+                if self.k == "n" and self.toks[self.i + 1][1] == "=": c.kwd_attrs.append(self.step()[1]); self.step(); c.kwd_patterns.append(self.pattern_as())
+                else: c.patterns.append(self.pattern_as())
+                if not self.take(","): break
+            self.need(")")
+            return self.done(c, a)
+        if self.at("(", "["):
+            end, items, comma = ")" if self.s == "(" else "]", [], False
+            self.step()
+            while not self.at(end):
+                items.append(self.pattern_as())
+                comma = self.take(",")
+                if not comma: break
+            self.need(end)
+            if end == ")" and len(items) == 1 and not comma and not isinstance(items[0], MatchStar): return items[0]
+            return self.done(MatchSequence(items), a)
+        if self.take("{"):
+            m = MatchMapping([], [], None)
+            while not self.at("}"):
+                if self.take("**"): m.rest = self.name()
+                else:
+                    k = self.pattern()
+                    m.keys.append(self.span(Constant(k.value, None), (k.lineno, k.col_offset), (k.end_lineno, k.end_col_offset)) if isinstance(k, MatchSingleton) else k.value)
+                    self.need(":")
+                    m.patterns.append(self.pattern_as())
+                if not self.take(","): break
+            self.need("}")
+            return self.done(m, a)
+        self.fail()
+
+    # expressions
+    def target(self, e, ctx):
+        t = type(e)
+        if t in (Name, Attribute, Subscript): e.ctx = ctx()
+        elif t in (Tuple, List): e.ctx = ctx(); [self.target(x, ctx) for x in e.elts]
+        elif t is Starred and ctx is Store: e.ctx = ctx(); self.target(e.value, ctx)
+        else: raise SyntaxError(f"cannot {'delete' if ctx is Del else 'assign to'} {_what(e)}", (self.file, e.lineno, e.col_offset + 1, None))
+        return e
+    def star_list_or_yield(self): return self.yields() if self.at("yield") else self.star_list()
+    def yields(self):
+        a = self.start()
+        self.step()
+        if self.take("from"): return self.done(YieldFrom(self.test()), a)
+        return self.done(Yield(None if self.k in "NE" or self.at(")", "]", "}", "=", ";", ",", ":") else self.star_list()), a)
+    def star_test(self):
+        if self.at("*"): a = self.start(); self.step(); return self.done(Starred(self.binary(1), Load()), a)
+        return self.test()
+    def star_named(self): return self.star_test() if self.at("*") else self.named()
+    def star_list(self):
+        a = self.start()
+        e = self.star_test()
+        if not self.at(","):
+            return e
+        items = [e]
+        while self.take(","):
+            if self.k in "NE" or self.at("=", ")", "]", "}", ":", ";") or self.k == "o" and self.s in _AUG: break
+            items.append(self.star_test())
+        return self.done(Tuple(items, Load()), a)
+    def named(self):
+        if self.k == "n" and self.toks[self.i + 1][1] == ":=":
+            a = self.start()
+            n = self.done(Name(self.step()[1], Store()), a)
+            self.step()
+            return self.done(NamedExpr(n, self.test()), a)
+        return self.test()
+    def test(self):
+        if self.k == "w" and self.s == "lambda":
+            a = self.start()
+            self.step()
+            g = self.arguments(":", False)
+            self.need(":")
+            return self.done(Lambda(g, self.test()), a)
+        a = self.start()
+        e = self.disjunction()
+        if self.k == "w" and self.s == "if":
+            self.step()
+            t = self.disjunction()
+            if not self.take("else"): self.fail("expected 'else' after 'if' expression")
+            return self.done(IfExp(t, e, self.test()), a)
+        return e
+    def disjunction(self):
+        a = self.start()
+        e = self.conjunction()
+        if self.k == "w" and self.s == "or":
+            v = [e]
+            while self.take("or"): v.append(self.conjunction())
+            return self.done(BoolOp(Or(), v), a)
+        return e
+    def conjunction(self):
+        a = self.start()
+        e = self.inversion()
+        if self.k == "w" and self.s == "and":
+            v = [e]
+            while self.take("and"): v.append(self.inversion())
+            return self.done(BoolOp(And(), v), a)
+        return e
+    def inversion(self):
+        if self.k == "w" and self.s == "not": a = self.start(); self.step(); return self.done(UnaryOp(Not(), self.inversion()), a)
+        a = self.start()
+        e = self.binary(1)
+        ops, right = None, None
+        while True:
+            s = self.s
+            if self.k == "o" and s in _CMP: self.step(); op = _CMP[s]()
+            elif self.k != "w": break
+            elif s == "in": self.step(); op = In()
+            elif s == "is": self.step(); op = IsNot() if self.take("not") else Is()
+            elif s == "not" and self.toks[self.i + 1][1] == "in": self.step(); self.step(); op = NotIn()
+            else: break
+            if ops is None: ops, right = [], []
+            ops.append(op)
+            right.append(self.binary(1))
+        return e if ops is None else self.done(Compare(e, ops, right), a)
+    def binary(self, level):
+        a = self.start()
+        e = self.factor()
+        while self.k == "o":
+            b = _BIN.get(self.s)
+            if b is None or b[0] < level: break
+            self.step()
+            e = self.done(BinOp(e, b[1](), self.binary(b[0] + 1)), a)
+        return e
+    def factor(self):
+        if self.k == "o" and self.s in "+-~" and self.s:
+            a, s = self.start(), self.step()[1]
+            self.depth += 1
+            if self.depth > 200: self.fail("too many nested parentheses")
+            e = self.done(UnaryOp({"+": UAdd, "-": USub, "~": Invert}[s](), self.factor()), a)
+            self.depth -= 1
+            return e
+        a = self.start()
+        if self.k == "w" and self.s == "await": self.step(); e = self.done(Await(self.primary()), a)
+        else: e = self.primary()
+        if self.k == "o" and self.s == "**": self.step(); return self.done(BinOp(e, Pow(), self.factor()), a)
+        return e
+    def primary(self):
+        a = self.start()
+        e = self.atom()
+        while self.k == "o":
+            s = self.s
+            if s == ".": self.step(); e = self.done(Attribute(e, self.name(), Load()), a)
+            elif s == "(":
+                self.step()
+                args, kws = self.call_args()
+                self.need(")")
+                e = self.done(Call(e, args, kws), a)
+            elif s == "[":
+                self.step()
+                b = self.start()
+                x = self.subscript()
+                if self.at(","):
+                    items = [x]
+                    while self.take(","):
+                        if self.at("]"): break
+                        items.append(self.subscript())
+                    x = self.done(Tuple(items, Load()), b)
+                elif type(x) is Starred: x = self.done(Tuple([x], Load()), b)
+                self.need("]")
+                e = self.done(Subscript(e, x, Load()), a)
+            else: break
+        return e
+    def subscript(self):
+        a = self.start()
+        low = None if self.at(":") else self.star_named()
+        if not self.take(":"): return low
+        up = None if self.at(":", ",", "]") else self.test()
+        step = None
+        if self.take(":") and not self.at(",", "]"): step = self.test()
+        return self.done(Slice(low, up, step), a)
+    def call_args(self):
+        args, kws = [], []
+        while not self.at(")"):
+            a = self.start()
+            if self.take("**"): kws.append(self.done(keyword(None, self.test()), a))
+            elif self.take("*"):
+                args.append(self.done(Starred(self.test(), Load()), a))
+            elif self.k == "n" and self.toks[self.i + 1][1] == "=":
+                n = self.step()[1]
+                self.step()
+                kws.append(self.done(keyword(n, self.test()), a))
+            else:
+                e = self.named()
+                if self.at("for", "async"):
+                    g = self.comprehensions()
+                    # a generator alone in a call has the parentheses of the call
+                    if args or kws or not self.at(")"): self.fail("Generator expression must be parenthesized")
+                    e = self.span(GeneratorExp(e, g), self.toks[self._open(a)][2], self.toks[self.i][3])
+                elif [k for k in kws if k.arg is not None]: self.fail("positional argument follows keyword argument")
+                args.append(e)
+            if not self.take(","): break
+        return args, kws
+    def _open(self, a):
+        j = self.i
+        while self.toks[j][2] != a: j -= 1
+        return j - 1
+    def comprehensions(self):
+        out = []
+        while self.at("for", "async"):
+            asy = int(self.take("async"))
+            self.need("for")
+            t = self.target(self.targets(), Store)
+            self.need("in")
+            it, ifs = self.disjunction(), []
+            while self.take("if"): ifs.append(self.walrus_disjunction())
+            out.append(comprehension(t, it, ifs, asy))
+        return out
+    def walrus_disjunction(self): return self.named() if self.k == "n" and self.toks[self.i + 1][1] == ":=" else self.disjunction()
+    def atom(self):
+        k, s, a = self.k, self.s, self.start()
+        if k == "n": self.step(); return self.done(Name(s, Load()), a)
+        if k == "#": self.step(); return self.done(Constant(_number(s), None), a)
+        if k == "s": return self.strings(a)
+        if k == "w" and s in _CONST: self.step(); return self.done(Constant(_CONST[s], None), a)
+        if k != "o": self.fail()
+        if s == "...": self.step(); return self.done(Constant(..., None), a)
+        self.depth += 1
+        if self.depth > 200: self.fail("too many nested parentheses")
+        try:
+            if s == "(":
+                self.step()
+                if self.take(")"): return self.done(Tuple([], Load()), a)
+                if self.at("yield"): e = self.yields(); self.need(")"); return e
+                e = self.star_named()
+                if self.at("for", "async"): g = self.comprehensions(); self.need(")"); return self.done(GeneratorExp(e, g), a)
+                if not self.at(","):
+                    if type(e) is Starred: self.fail("cannot use starred expression here")
+                    self.need(")")
+                    return e
+                items = [e]
+                while self.take(","):
+                    if self.at(")"): break
+                    items.append(self.star_named())
+                self.need(")")
+                return self.done(Tuple(items, Load()), a)
+            if s == "[":
+                self.step()
+                items = []
+                while not self.at("]"):
+                    items.append(self.star_named())
+                    if len(items) == 1 and self.at("for", "async"): g = self.comprehensions(); self.need("]"); return self.done(ListComp(items[0], g), a)
+                    if not self.take(","): break
+                self.need("]")
+                return self.done(List(items, Load()), a)
+            if s == "{":
+                self.step()
+                if self.take("}"): return self.done(Dict([], []), a)
+                keys, values, items = [], [], None
+                while not self.at("}"):
+                    if self.take("**"): keys.append(None); values.append(self.binary(1))
+                    else:
+                        e = self.star_named()
+                        if items is None and not keys and not self.at(":"): items = []
+                        if items is not None:
+                            items.append(e)
+                            if len(items) == 1 and self.at("for", "async"): g = self.comprehensions(); self.need("}"); return self.done(SetComp(e, g), a)
+                        else:
+                            self.need(":")
+                            keys.append(e)
+                            values.append(self.test())
+                            if len(keys) == 1 and self.at("for", "async"): g = self.comprehensions(); self.need("}"); return self.done(DictComp(e, values[0], g), a)
+                    if not self.take(","): break
+                self.need("}")
+                return self.done(Dict(keys, values) if items is None else Set(items), a)
+        finally: self.depth -= 1
+        self.fail()
+    def strings(self, a):
+        parts, kind, isf, isb = [], None, False, None
+        while self.k == "s":
+            _, s, b, e = self.step()
+            m = re.match(r"([A-Za-z]*)('''|\"\"\"|'|\")", s)
+            p, q = m[1].lower(), m[2]
+            if isb is not None and isb != ("b" in p): self.fail("cannot mix bytes and nonbytes literals")
+            isb = "b" in p
+            if not parts and m[1] == "u": kind = "u"
+            if "f" in p:
+                isf = True
+                self.fparts(parts, s[m.end():-len(q)], "r" in p, (b[0], b[1] + m.end()), b, e)
+            else: parts.append((_text(s, self), b, e))
+        if not isf:
+            v = parts[0][0] if len(parts) == 1 else (b"" if isb else "").join([x[0] for x in parts])
+            return self.done(Constant(v, kind), a)
+        out = []
+        for x in parts:                                       # neighbouring texts become one
+            if isinstance(x, AST): out.append(x)
+            elif out and type(out[-1]) is tuple: t = out[-1]; out[-1] = (t[0] + x[0], t[1], x[2])
+            else: out.append(x)
+        return self.done(JoinedStr([x if isinstance(x, AST) else self.span(Constant(x[0], kind), x[1], x[2]) for x in out if isinstance(x, AST) or x[0]]), a)
+    def fparts(self, out, body, raw, where, b, e, spec=False):
+        """The pieces of an f-string: (text, from, to) and FormattedValue."""
+        i, n, line, col, text, begin = 0, len(body), where[0], where[1], [], where
+        move = lambda s, l, c: (l + s.count("\n"), len(s[s.rfind("\n") + 1:].encode())) if "\n" in s else (l, c + len(s.encode()))
+        def flush(end):
+            t = "".join(text)
+            text.clear()
+            if t: out.append((t if raw else _unescape(t, self), begin, end))
+        while i < n:
+            c = body[i]
+            if c in "{}" and body[i + 1:i + 2] == c and not spec: text.append(c); i += 2; col += 2; continue
+            if c == "}": self.fail("f-string: single '}' is not allowed")
+            if c != "{":
+                if c == "\\" and not raw and i + 1 < n:
+                    if body[i + 1] == "N" and body[i + 2:i + 3] == "{": j = body.index("}", i) + 1
+                    else: j = i + (1 if body[i + 1] in "{}" else 2)
+                    s = body[i:j] if j > i + 1 else "\\\\"
+                    if s == "\\\\" and j == i + 1: text.append("\\\\"); i, col = j, col + 1; continue
+                else: s = c
+                text.append(s)
+                line, col = move(s, line, col)
+                i += len(s)
+                continue
+            flush((line, col))
+            j = _field_end(body, i + 1)
+            if j < 0: self.fail("f-string: expecting '}'")
+            inner, start = body[i + 1:j], (line, col)
+            k, code, conv, fmt = _split_field(inner), inner, -1, None
+            code, rest = inner[:k], inner[k:]
+            if rest[:1] == "!": conv = ord(rest[1:2] or " "); rest = rest[2:].lstrip(); 
+            if conv not in (-1, 114, 115, 97): self.fail("f-string: invalid conversion character")
+            if rest[:1] == ":": fmt = rest[1:]
+            shown = code.rstrip()
+            debug = shown.endswith("=") and not shown.endswith(("==", "!=", "<=", ">="))
+            if debug:
+                out.append((code, (line, col + 1), move(code, line, col + 1)))
+                shown = shown[:-1]
+                if conv == -1 and fmt is None: conv = 114
+            if not shown.strip(): self.fail("f-string: valid expression required before '}'")
+            at = move("{", line, col)
+            p = _Parser("(" + shown + "\n)", self.file, (at[0], at[1] - 1), True)
+            p.step()
+            v = p.yields() if p.at("yield") else p.star_list()
+            p.need(")")
+            fs = None
+            if fmt is not None:
+                at2 = move(body[i:j - len(fmt)], line, col)
+                sub = []
+                self.fparts(sub, fmt, raw, at2, at2, move(fmt, *at2), True)
+                fs = self.span(JoinedStr([x if isinstance(x, AST) else self.span(Constant(x[0], None), x[1], x[2]) for x in sub if isinstance(x, AST) or x[0]]), (at2[0], at2[1] - 1), move(fmt, *at2))
+            line, col = move(body[i:j + 1], line, col)
+            out.append(self.span(FormattedValue(v, conv, fs), start, (line, col)))
+            i, begin = j + 1, (line, col)
+        flush((line, col))
+def _what(e):
+    t = type(e)
+    if t is Constant: return {True: "True", False: "False", None: "None", ...: "ellipsis"}[e.value] if e.value is None or e.value is ... or isinstance(e.value, bool) else "literal"
+    return {Call: "function call", BinOp: "expression", UnaryOp: "expression", BoolOp: "expression", Compare: "comparison", Lambda: "lambda", IfExp: "conditional expression", Dict: "dict literal", Set: "set display", ListComp: "list comprehension", SetComp: "set comprehension", DictComp: "dict comprehension", GeneratorExp: "generator expression", Yield: "yield expression", YieldFrom: "yield expression", Await: "await expression", JoinedStr: "f-string expression", NamedExpr: "named expression", Starred: "starred", Name: "name", Attribute: "attribute", Subscript: "subscript", Tuple: "tuple", List: "list"}.get(t, "expression")
+def _skip_string(s, k):
+    q = s[k:k + 3] if s[k:k + 3] in ("'''", '"""') else s[k]
+    j = k
+    while j and s[j - 1].isalpha(): j -= 1
+    isf, k = "f" in s[j:k].lower() and k - j < 3, k + len(q)
+    while k < len(s) and not s.startswith(q, k):
+        if s[k] == "\\": k += 2
+        elif isf and s[k] == "{" and s[k + 1:k + 2] != "{": k = _field_end(s, k + 1) + 1
+        elif isf and s[k] == "{": k += 2
+        else: k += 1
+    return k + len(q)
+def _field_end(s, k):
+    """The } of a replacement field."""
+    depth = 0
+    while k < len(s):
+        c = s[k]
+        if c in "'\"": k = _skip_string(s, k); continue
+        if c == "#": k = s.find("\n", k); k = len(s) if k < 0 else k; continue
+        if c in "([{": depth += 1
+        elif c == "}" and not depth: return k
+        elif c in ")]}": depth -= 1
+        elif c == ":" and not depth:
+            k += 1
+            while k < len(s) and s[k] != "}": k = _field_end(s, k + 1) + 1 if s[k] == "{" else k + 1
+            return k if k < len(s) else -1
+        k += 1
+    return -1
+def _split_field(s):
+    """Where the expression stops: before !r, before :format or at the end."""
+    depth = k = 0
+    while k < len(s):
+        c = s[k]
+        if c in "'\"": k = _skip_string(s, k); continue
+        if c == "#": k = s.find("\n", k); k = len(s) if k < 0 else k; continue
+        if c in "([{": depth += 1
+        elif c in ")]}": depth -= 1
+        elif not depth and (c == ":" or c == "!" and s[k + 1:k + 2] != "="): return k
+        k += 1
+    return k
+def _number(s): return eval(s)
+def _text(s, p):
+    try: return eval(s)
+    except SyntaxError as e: p.fail(str(e.args[0]) if e.args else "invalid string")
+def _unescape(s, p): return _text('"""' + s.replace('"', '\\"') + '"""', p) if "\\" in s else s
+
+# ---- the functions of the module
+def parse(source, filename="<unknown>", mode="exec", *, type_comments=False, feature_version=None, optimize=-1):
+    if isinstance(source, AST): return source
+    if isinstance(source, (bytes, bytearray)):
+        import tokenize, io
+        source = bytes(source).decode(tokenize.detect_encoding(io.BytesIO(source).readline)[0])
+    if source[:1] == "\ufeff": source = source[1:]
+    if "\0" in source: raise SyntaxError("source code string cannot contain null bytes")
+    if mode == "eval":
+        p = _Parser(source.lstrip(" \t"), str(filename))
+        e = p.star_list_or_yield()
+        while p.k == "N": p.step()
+        if p.k != "E": p.fail()
+        return Expression(e)
+    if mode not in ("exec", "single", "func_type"): raise ValueError("compile() mode must be 'exec', 'eval', 'single' or 'func_type'")
+    body = _Parser(source, str(filename)).module()
+    return Interactive(body) if mode == "single" else Module(body, [])
 def literal_eval(node_or_string):
-    if not isinstance(node_or_string, str): raise ValueError(f"malformed node or string: {node_or_string!r}")
-    return _Reader(node_or_string.lstrip(" \t")).run()
+    if isinstance(node_or_string, str): return _Reader(node_or_string.lstrip(" \t")).run()
+    n = node_or_string.body if isinstance(node_or_string, Expression) else node_or_string
+    def bad(x): raise ValueError(f"malformed node or string{f' on line {x.lineno}' if getattr(x, 'lineno', None) else ''}: {x!r}")
+    def num(x):
+        if type(x) is not Constant or type(x.value) not in (int, float, complex): bad(x)
+        return x.value
+    def signed(x):
+        if type(x) is UnaryOp and isinstance(x.op, (UAdd, USub)): v = num(x.operand); return +v if isinstance(x.op, UAdd) else -v
+        return num(x)
+    def go(x):
+        t = type(x)
+        if t is Constant: return x.value
+        if t is Tuple: return tuple([go(e) for e in x.elts])
+        if t is List: return [go(e) for e in x.elts]
+        if t is Set: return {go(e) for e in x.elts}
+        if t is Call and type(x.func) is Name and x.func.id == "set" and not x.args and not x.keywords: return set()
+        if t is Dict:
+            if len(x.keys) != len(x.values): bad(x)
+            return {go(k): go(v) for k, v in zip(x.keys, x.values)}
+        if t is BinOp and isinstance(x.op, (Add, Sub)):
+            a, b = signed(x.left), num(x.right)
+            if isinstance(a, (int, float)) and isinstance(b, complex): return a + b if isinstance(x.op, Add) else a - b
+        return signed(x)
+    return go(n)
+def dump(node, annotate_fields=True, include_attributes=False, *, indent=None, show_empty=None):
+    if show_empty is None: show_empty = sys.version_info < (3, 13)
+    if not isinstance(node, AST): raise TypeError(f"expected AST, got {type(node).__name__!r}")
+    if indent is not None and not isinstance(indent, str): indent = " " * indent
+    def go(n, level=0):
+        level += 1
+        pre, sep = ("\n" + indent * level, ",\n" + indent * level) if indent is not None else ("", ", ")
+        if isinstance(n, AST):
+            cls, args, simple, names = type(n), [], True, annotate_fields
+            held = []
+            for f in n._fields:
+                try: v = getattr(n, f)
+                except AttributeError: names = True; continue
+                if v is None and f in cls._optional: names = True; continue
+                if not show_empty:
+                    if v == [] and isinstance(v, list): 
+                        if not names: held.append(repr(v))
+                        continue
+                    if not names: args += held; held = []
+                t, s = go(v, level)
+                simple = simple and s
+                args.append(f"{f}={t}" if names else t)
+            if include_attributes:
+                for a in n._attributes:
+                    try: v = getattr(n, a)
+                    except AttributeError: continue
+                    if v is None and a in cls._optional: continue
+                    t, s = go(v, level)
+                    simple = simple and s
+                    args.append(f"{a}={t}")
+            if simple and len(args) <= 3: return f"{cls.__name__}({', '.join(args)})", not args
+            return f"{cls.__name__}({pre}{sep.join(args)})", False
+        if isinstance(n, list): return (f"[{pre}{sep.join([go(x, level)[0] for x in n])}]", False) if n else ("[]", True)
+        return repr(n), True
+    return go(node)[0]
+def copy_location(new_node, old_node):
+    for a in _POS:
+        if a in old_node._attributes and a in new_node._attributes:
+            v = getattr(old_node, a, None)
+            if v is not None or hasattr(old_node, a) and a.startswith("end_"): setattr(new_node, a, v)
+    return new_node
+def fix_missing_locations(node):
+    def go(n, l, c, el, ec):
+        if "lineno" in n._attributes:
+            if not hasattr(n, "lineno"): n.lineno = l
+            else: l = n.lineno
+            if getattr(n, "end_lineno", None) is None: n.end_lineno = el
+            else: el = n.end_lineno
+            if not hasattr(n, "col_offset"): n.col_offset = c
+            else: c = n.col_offset
+            if getattr(n, "end_col_offset", None) is None: n.end_col_offset = ec
+            else: ec = n.end_col_offset
+        for x in iter_child_nodes(n): go(x, l, c, el, ec)
+    go(node, 1, 0, 1, 0)
+    return node
+def increment_lineno(node, n=1):
+    for x in walk(node):
+        if isinstance(x, TypeIgnore): x.lineno = getattr(x, "lineno", 0) + n; continue
+        if "lineno" in x._attributes: x.lineno = getattr(x, "lineno", 0) + n
+        if getattr(x, "end_lineno", None) is not None: x.end_lineno += n
+    return node
+def iter_fields(node):
+    for f in node._fields:
+        try: yield f, getattr(node, f)
+        except AttributeError: pass
+def iter_child_nodes(node):
+    d = node.__dict__
+    for f in node._fields:
+        v = d.get(f)
+        if isinstance(v, AST): yield v
+        elif isinstance(v, list):
+            for x in v:
+                if isinstance(x, AST): yield x
+def walk(node):
+    todo, i = [node], 0
+    while i < len(todo):
+        n = todo[i]
+        i += 1
+        todo.extend(iter_child_nodes(n))
+        yield n
+def get_docstring(node, clean=True):
+    if not isinstance(node, (AsyncFunctionDef, FunctionDef, ClassDef, Module)): raise TypeError(f"{type(node).__name__!r} can't have docstrings")
+    if not (node.body and isinstance(node.body[0], Expr) and isinstance(node.body[0].value, Constant) and isinstance(node.body[0].value.value, str)): return None
+    t = node.body[0].value.value
+    if clean: import inspect; t = inspect.cleandoc(t)
+    return t
+def get_source_segment(source, node, *, padded=False):
+    if None in [getattr(node, a, None) for a in _POS]: return None
+    lines = [l.encode() for l in re.split(r"(?<=\n)|(?<=\r)(?!\n)", source)]
+    a, b = node.lineno - 1, node.end_lineno - 1
+    if a == b: return lines[a][node.col_offset:node.end_col_offset].decode()
+    first = lines[a][node.col_offset:].decode()
+    if padded: first = re.sub(r"[^\f\t]", " ", lines[a][:node.col_offset].decode()) + first
+    return first + b"".join(lines[a + 1:b]).decode() + lines[b][:node.end_col_offset].decode()
+class NodeVisitor:
+    def visit(self, node): return getattr(self, "visit_" + type(node).__name__, self.generic_visit)(node)
+    def generic_visit(self, node):
+        for _, v in iter_fields(node):
+            if isinstance(v, list):
+                for x in v:
+                    if isinstance(x, AST): self.visit(x)
+            elif isinstance(v, AST): self.visit(v)
+class NodeTransformer(NodeVisitor):
+    def generic_visit(self, node):
+        for f, old in iter_fields(node):
+            if isinstance(old, list):
+                new = []
+                for v in old:
+                    if isinstance(v, AST):
+                        v = self.visit(v)
+                        if v is None: continue
+                        if not isinstance(v, AST): new.extend(v); continue
+                    new.append(v)
+                old[:] = new
+            elif isinstance(old, AST):
+                v = self.visit(old)
+                if v is None: delattr(node, f)
+                else: setattr(node, f, v)
+        return node
+
 class _Reader:
     """Reads literals only: no names, calls or attributes, so any text is safe."""
     import re as _re
@@ -97,6 +1089,223 @@ class _Reader:
             if not self.op("}"): self.wrong()
             return d
         self.wrong()
-def __getattr__(name):
-    if name in ("parse", "unparse", "walk", "NodeVisitor", "NodeTransformer", "dump"): raise AttributeError(f"ast.{name} is not available in VX (only ast.literal_eval is)")
-    raise AttributeError(f"module 'ast' has no attribute {name!r}")
+
+# ---- back to text
+_OPS = {Add: ("+", 12), Sub: ("-", 12), Mult: ("*", 13), MatMult: ("@", 13), Div: ("/", 13), Mod: ("%", 13), FloorDiv: ("//", 13), LShift: ("<<", 11), RShift: (">>", 11), BitOr: ("|", 8), BitXor: ("^", 9), BitAnd: ("&", 10), Pow: ("**", 15)}
+_CMPS = {Eq: "==", NotEq: "!=", Lt: "<", LtE: "<=", Gt: ">", GtE: ">=", Is: "is", IsNot: "is not", In: "in", NotIn: "not in"}
+_NAMED, _TUPLE, _YIELD, _TEST, _OR, _AND, _NOT, _COMPARE, _EXPR, _FACTOR, _AWAIT, _ATOM = 0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 16, 17
+class _Writer:
+    def __init__(self): self.out, self.pad, self.where, self.now = [], "", [], 1
+    def line(self, t): self.out.append(self.pad + t); self.where += [self.now] * (t.count("\n") + 1)
+    def body(self, stmts, doc=False):
+        old, self.pad = self.pad, self.pad + "    "
+        for i, s in enumerate(stmts):
+            if i == 0 and doc and isinstance(s, Expr) and isinstance(s.value, Constant) and isinstance(s.value.value, str): self.line(self.docstring(s.value))
+            else: self.stmt(s)
+        self.pad = old
+    def docstring(self, c):
+        s = c.value
+        r = re.sub(r"\\(?![\\'\"])", r"\\\\", s) if False else s.replace("\\", "\\\\")
+        r = "".join([ch if ch.isprintable() or ch in "\n\t" else repr(ch)[1:-1] for ch in r])
+        q = '"""' if '"""' not in r else "'''" if "'''" not in r else None
+        if q is None: r = r.replace('"""', '\\"\\"\\"'); q = '"""'
+        if r[-1:] == q[0]: r = r[:-1] + "\\" + q[0]
+        return ("u" if c.kind == "u" else "") + q + r + q
+    def stmt(self, n): self.now = getattr(n, "lineno", None) or self.now; getattr(self, "s_" + type(n).__name__)(n)
+    def e(self, n, level=_TEST):
+        t, p = getattr(self, "e_" + type(n).__name__)(n)
+        return f"({t})" if p < level else t
+    def s_Expr(self, n): self.line(self.e(n.value, _YIELD))
+    def tup(self, n): return self.e(n, _TUPLE)
+    def s_FunctionDef(self, n, a=""):
+        if self.out or self.pad: self.out.append(""); self.where.append(self.now)
+        for d in n.decorator_list: self.line("@" + self.e(d))
+        self.line(f"{a}def {n.name}{self.params(n)}({self.args(n.args)}){' -> ' + self.e(n.returns) if n.returns else ''}:")
+        self.body(n.body, True)
+    def s_AsyncFunctionDef(self, n): self.s_FunctionDef(n, "async ")
+    def params(self, n):
+        p = getattr(n, "type_params", None)
+        if not p: return ""
+        one = lambda x: ({TypeVar: "", TypeVarTuple: "*", ParamSpec: "**"}[type(x)] + x.name + (f": {self.e(x.bound)}" if getattr(x, "bound", None) else "") + (f" = {self.e(x.default_value)}" if getattr(x, "default_value", None) else ""))
+        return f"[{', '.join([one(x) for x in p])}]"
+    def s_ClassDef(self, n):
+        if self.out or self.pad: self.out.append(""); self.where.append(self.now)
+        for d in n.decorator_list: self.line("@" + self.e(d))
+        a = [self.e(b) for b in n.bases] + [self.kw(k) for k in n.keywords]
+        self.line(f"class {n.name}{self.params(n)}{'(' + ', '.join(a) + ')' if a else ''}:")
+        self.body(n.body, True)
+    def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{k.arg}={self.e(k.value)}"
+    def arg(self, a): return a.arg + (f": {self.e(a.annotation)}" if a.annotation else "")
+    def args(self, g):
+        pos, out = g.posonlyargs + g.args, []
+        d = [None] * (len(pos) - len(g.defaults)) + g.defaults
+        for i, (a, v) in enumerate(zip(pos, d), 1):
+            out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
+            if i == len(g.posonlyargs): out.append("/")
+        if g.vararg or g.kwonlyargs: out.append("*" + (self.arg(g.vararg) if g.vararg else ""))
+        for a, v in zip(g.kwonlyargs, g.kw_defaults): out.append(self.arg(a) + (f"={self.e(v)}" if v else ""))
+        if g.kwarg: out.append("**" + self.arg(g.kwarg))
+        return ", ".join(out)
+    def s_Return(self, n): self.line("return" + (" " + self.e(n.value) if n.value else ""))
+    def s_Delete(self, n): self.line("del " + ", ".join([self.e(t) for t in n.targets]))
+    def s_Assign(self, n): self.line(" = ".join([self.tup(t) for t in n.targets] + [self.e(n.value)]))
+    def s_AugAssign(self, n): self.line(f"{self.e(n.target)} {_OPS[type(n.op)][0]}= {self.e(n.value)}")
+    def s_AnnAssign(self, n): t = self.e(n.target); self.line(f"{'(' + t + ')' if not n.simple and isinstance(n.target, Name) else t}: {self.e(n.annotation)}{' = ' + self.e(n.value) if n.value else ''}")
+    def s_TypeAlias(self, n): self.line(f"type {self.e(n.name)}{self.params(n)} = {self.e(n.value)}")
+    def s_For(self, n, a=""):
+        self.line(f"{a}for {self.tup(n.target)} in {self.e(n.iter)}:")
+        self.body(n.body)
+        if n.orelse: self.line("else:"); self.body(n.orelse)
+    def s_AsyncFor(self, n): self.s_For(n, "async ")
+    def s_While(self, n):
+        self.line(f"while {self.e(n.test)}:")
+        self.body(n.body)
+        if n.orelse: self.line("else:"); self.body(n.orelse)
+    def s_If(self, n):
+        word = "if"
+        while True:
+            self.line(f"{word} {self.e(n.test)}:")
+            self.body(n.body)
+            if len(n.orelse) == 1 and isinstance(n.orelse[0], If): n, word = n.orelse[0], "elif"; continue
+            if n.orelse: self.line("else:"); self.body(n.orelse)
+            return
+    def s_With(self, n, a=""):
+        self.line(f"{a}with {', '.join([self.e(i.context_expr) + (' as ' + self.e(i.optional_vars) if i.optional_vars else '') for i in n.items])}:")
+        self.body(n.body)
+    def s_AsyncWith(self, n): self.s_With(n, "async ")
+    def s_Match(self, n):
+        self.line(f"match {self.e(n.subject)}:")
+        old, self.pad = self.pad, self.pad + "    "
+        for c in n.cases: self.line(f"case {self.p(c.pattern, 0)}{' if ' + self.e(c.guard) if c.guard else ''}:"); self.body(c.body)
+        self.pad = old
+    def p(self, n, level=1):
+        t = type(n)
+        if t is MatchValue: return self.e(n.value)
+        if t is MatchSingleton: return repr(n.value)
+        if t is MatchSequence: return f"[{', '.join([self.p(x, 0) for x in n.patterns])}]"
+        if t is MatchStar: return "*" + (n.name or "_")
+        if t is MatchMapping: return "{" + ", ".join([f"{self.e(k)}: {self.p(v, 0)}" for k, v in zip(n.keys, n.patterns)] + (["**" + n.rest] if n.rest else [])) + "}"
+        if t is MatchClass: return f"{self.e(n.cls)}({', '.join([self.p(x, 0) for x in n.patterns] + [f'{k}={self.p(v, 0)}' for k, v in zip(n.kwd_attrs, n.kwd_patterns)])})"
+        if t is MatchOr: s = " | ".join([self.p(x, 2) for x in n.patterns]); return f"({s})" if level > 1 else s
+        if n.pattern is None: return n.name or "_"
+        s = f"{self.p(n.pattern, 1)} as {n.name}"
+        return f"({s})" if level > 0 else s
+    def s_Raise(self, n): self.line("raise" + (" " + self.e(n.exc) if n.exc else "") + (" from " + self.e(n.cause) if n.cause else ""))
+    def s_Try(self, n, star=""):
+        self.line("try:")
+        self.body(n.body)
+        for h in n.handlers: self.line(f"except{star}{' ' + self.e(h.type) if h.type else ''}{' as ' + h.name if h.name else ''}:"); self.body(h.body)
+        if n.orelse: self.line("else:"); self.body(n.orelse)
+        if n.finalbody: self.line("finally:"); self.body(n.finalbody)
+    def s_TryStar(self, n): self.s_Try(n, "*")
+    def s_Assert(self, n): self.line("assert " + self.e(n.test) + (", " + self.e(n.msg) if n.msg else ""))
+    def al(self, a): return a.name + (" as " + a.asname if a.asname else "")
+    def s_Import(self, n): self.line("import " + ", ".join([self.al(a) for a in n.names]))
+    def s_ImportFrom(self, n): self.line(f"from {'.' * (n.level or 0)}{n.module or ''} import {', '.join([self.al(a) for a in n.names])}")
+    def s_Global(self, n): self.line("global " + ", ".join(n.names))
+    def s_Nonlocal(self, n): self.line("nonlocal " + ", ".join(n.names))
+    def s_Pass(self, n): self.line("pass")
+    def s_Break(self, n): self.line("break")
+    def s_Continue(self, n): self.line("continue")
+    # expressions: (text, how strongly it holds together)
+    def e_Name(self, n): return n.id, _ATOM
+    def e_Constant(self, n):
+        v = n.value
+        if v is ...: return "...", _ATOM
+        if isinstance(v, (float, complex)): t = repr(v).replace("inf", "1e309").replace("nan", "(1e309-1e309)"); return t, _ATOM
+        if isinstance(v, tuple): return f"({', '.join([self.e(Constant(x)) for x in v])}{',' if len(v) == 1 else ''})", _ATOM
+        return ("u" if n.kind == "u" else "") + repr(v), _ATOM
+    def e_NamedExpr(self, n): return f"{self.e(n.target, _ATOM)} := {self.e(n.value, _ATOM)}", _NAMED
+    def e_BoolOp(self, n):
+        word, level = ("and", _AND) if isinstance(n.op, And) else ("or", _OR)
+        return f" {word} ".join([self.e(v, min(level + i, _ATOM)) for i, v in enumerate(n.values, 1)]), level
+    def e_BinOp(self, n):
+        s, level = _OPS[type(n.op)]
+        if s == "**": return f"{self.e(n.left, 16)} ** {self.e(n.right, 15)}", 15
+        return f"{self.e(n.left, level)} {s} {self.e(n.right, level + 1)}", level
+    def e_UnaryOp(self, n):
+        if isinstance(n.op, Not): return "not " + self.e(n.operand, _NOT), _NOT
+        return {Invert: "~", UAdd: "+", USub: "-"}[type(n.op)] + self.e(n.operand, _FACTOR), _FACTOR
+    def e_Lambda(self, n): a = self.args(n.args); return f"lambda{' ' + a if a else ''}: {self.e(n.body)}", _TEST
+    def e_IfExp(self, n): return f"{self.e(n.body, _OR)} if {self.e(n.test, _OR)} else {self.e(n.orelse)}", _TEST
+    def e_Dict(self, n): return "{" + ", ".join([f"**{self.e(v, _EXPR)}" if k is None else f"{self.e(k)}: {self.e(v)}" for k, v in zip(n.keys, n.values)]) + "}", _ATOM
+    def e_Set(self, n): return "{" + ", ".join([self.e(x) for x in n.elts]) + "}" if n.elts else "{*()}", _ATOM
+    def gens(self, gs): return "".join([f" {'async ' if g.is_async else ''}for {self.tup(g.target)} in {self.e(g.iter, _OR)}" + "".join([f" if {self.e(i, _OR)}" for i in g.ifs]) for g in gs])
+    def e_ListComp(self, n): return f"[{self.e(n.elt)}{self.gens(n.generators)}]", _ATOM
+    def e_SetComp(self, n): return f"{{{self.e(n.elt)}{self.gens(n.generators)}}}", _ATOM
+    def e_GeneratorExp(self, n): return f"({self.e(n.elt)}{self.gens(n.generators)})", _ATOM
+    def e_DictComp(self, n): return f"{{{self.e(n.key)}: {self.e(n.value)}{self.gens(n.generators)}}}", _ATOM
+    def e_Await(self, n): return f"await {self.e(n.value, _ATOM)}", _AWAIT
+    def e_Yield(self, n): return f"yield{' ' + self.e(n.value, _ATOM) if n.value else ''}", _YIELD
+    def e_YieldFrom(self, n): return f"yield from {self.e(n.value, _ATOM)}", _YIELD
+    def e_Compare(self, n): return self.e(n.left, _EXPR) + "".join([f" {_CMPS[type(o)]} {self.e(c, _EXPR)}" for o, c in zip(n.ops, n.comparators)]), _COMPARE
+    def e_Call(self, n):
+        return f"{self.e(n.func, _ATOM)}({', '.join([self.e(a) for a in n.args] + [self.kw(k) for k in n.keywords])})", _ATOM
+    def e_Attribute(self, n):
+        t = self.e(n.value, _ATOM)
+        if isinstance(n.value, Constant) and isinstance(n.value.value, int) and not isinstance(n.value.value, bool): t += " "
+        return f"{t}.{n.attr}", _ATOM
+    def e_Subscript(self, n):
+        s = n.slice
+        if isinstance(s, Tuple) and s.elts: t = ", ".join([self.e(x) for x in s.elts]) + ("," if len(s.elts) == 1 and not isinstance(s.elts[0], Starred) else "")
+        else: t = self.e(s)
+        return f"{self.e(n.value, _ATOM)}[{t}]", _ATOM
+    def e_Starred(self, n): return "*" + self.e(n.value, _EXPR), _ATOM
+    def e_List(self, n): return f"[{', '.join([self.e(x) for x in n.elts])}]", _ATOM
+    def e_Tuple(self, n): return (", ".join([self.e(x) for x in n.elts]) + ("," if len(n.elts) == 1 else ""), _TUPLE) if n.elts else ("()", _ATOM)
+    def e_Slice(self, n): return (self.e(n.lower) if n.lower else "") + ":" + (self.e(n.upper) if n.upper else "") + (":" + self.e(n.step) if n.step else ""), _ATOM
+    def fv(self, n, q):
+        t = self.e(n.value, _OR)
+        return "{" + (" " if t[:1] == "{" else "") + t + (f"!{chr(n.conversion)}" if n.conversion != -1 else "") + (":" + self.fbody(n.format_spec, q, True) if n.format_spec else "") + "}"
+    def fbody(self, n, q, spec=False):
+        out = ""
+        for v in n.values:
+            if isinstance(v, Constant):
+                s = v.value if spec else v.value.replace("{", "{{").replace("}", "}}")
+                s = s.replace("\\", "\\\\")
+                out += "".join(["\\" + c if c == q else c if c.isprintable() else repr(c)[1:-1] for c in s])
+            elif isinstance(v, JoinedStr): out += self.fbody(v, q, spec)
+            else: out += self.fv(v, q)
+        return out
+    def e_JoinedStr(self, n):
+        best = None
+        for q in ("'", '"', "'''", '"""'):                      # quotes that nothing inside uses, when there are any
+            t = self.fbody(n, q[0])
+            texts = [v.value for v in n.values if isinstance(v, Constant)]
+            if any([q in self.fv(v, q[0]) for v in n.values if isinstance(v, FormattedValue)]) or any([q[0] in x for x in texts]) and (len(q) == 1 or any([q in x or x.endswith(q[0]) for x in texts])): best = best or (q, t); continue
+            if len(q) == 3: t = self.fbody(n, "")
+            return f"f{q}{t}{q}", _ATOM
+        return f"f{best[0]}{best[1]}{best[0]}", _ATOM
+    def e_FormattedValue(self, n): return f"f'{self.fv(n, chr(39))}'", _ATOM
+def unparse(ast_obj):
+    w = _Writer()
+    if isinstance(ast_obj, (Module, Interactive)):
+        for i, s in enumerate(ast_obj.body):
+            if i == 0 and isinstance(ast_obj, Module) and isinstance(s, Expr) and isinstance(s.value, Constant) and isinstance(s.value.value, str): w.line(w.docstring(s.value))
+            else: w.stmt(s)
+    elif isinstance(ast_obj, Expression): return w.e(ast_obj.body)
+    elif isinstance(ast_obj, stmt): w.stmt(ast_obj)
+    elif isinstance(ast_obj, pattern): return w.p(ast_obj, 0)
+    elif isinstance(ast_obj, arguments): return w.args(ast_obj)
+    elif isinstance(ast_obj, arg): return w.arg(ast_obj)
+    elif isinstance(ast_obj, keyword): return w.kw(ast_obj)
+    elif isinstance(ast_obj, alias): return w.al(ast_obj)
+    else: return w.e(ast_obj)
+    return "\n".join(w.out)
+def _compile(tree, filename, mode):
+    """For compile(): the text of a tree and the line of the tree for each line of the text."""
+    want = {"exec": Module, "eval": Expression, "single": Interactive}.get(mode)
+    if want is None: raise ValueError("compile() mode must be 'exec', 'eval' or 'single'")
+    if not isinstance(tree, want): raise TypeError(f"expected {want.__name__} node, got {type(tree).__name__}")
+    _check(tree)
+    if mode == "eval": return unparse(tree), [getattr(tree.body, "lineno", 1)]
+    w = _Writer()
+    for x in tree.body: w.stmt(x)
+    return "\n".join(w.out), w.where
+def _check(tree):
+    for n in walk(tree):
+        for a in ("lineno", "col_offset"):
+            if a in n._attributes and not hasattr(n, a): raise TypeError(f"required field \"{a}\" missing from {_BASES[type(n).__mro__[1].__name__] if type(n).__mro__[1].__name__ in _BASES else type(n).__name__}")
+        for f in n._fields:
+            if not hasattr(n, f): raise TypeError(f"required field \"{f}\" missing from {type(n).__name__}")
+_BASES = {"stmt": "stmt", "expr": "expr", "excepthandler": "excepthandler", "pattern": "pattern"}

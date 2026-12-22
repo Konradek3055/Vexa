@@ -1,3 +1,43 @@
+# How messages are read and written.
+from email.charset import DEFAULT_CHARSET
+__all__ = ["Compat32", "compat32", "Policy", "EmailPolicy", "default", "strict", "SMTP", "HTTP"]
 class Policy:
-    def clone(self, **kw): return self
-default = compat32 = SMTP = HTTP = strict = Policy()
+    raise_on_defect, linesep, cte_type, max_line_length, mangle_from_, message_factory, verify_generated_headers = False, "\n", "8bit", 78, False, None, True
+    def __init__(self, **kw): self._set(kw)
+    def _set(self, kw):
+        for k, v in kw.items():
+            if not hasattr(type(self), k): raise TypeError(f"{k!r} is an invalid keyword argument for {type(self).__name__}")
+            self.__dict__[k] = v
+    def __setattr__(self, name, value): raise AttributeError(f"{type(self).__name__!r} object attribute {name!r} is read-only" if hasattr(self, name) else f"{type(self).__name__!r} object has no attribute {name!r}")
+    def __repr__(self): return f"{type(self).__name__}({', '.join([f'{k}={v!r}' for k, v in self.__dict__.items()])})"
+    def clone(self, **kw):
+        n = type(self).__new__(type(self))
+        n.__dict__.update(self.__dict__)
+        n._set(kw)
+        return n
+    def __add__(self, other): return self.clone(**other.__dict__)
+    def handle_defect(self, obj, defect):
+        if self.raise_on_defect: raise defect
+        self.register_defect(obj, defect)
+    def register_defect(self, obj, defect): obj.defects.append(defect)
+    def header_max_count(self, name): return None
+    def header_source_parse(self, sourcelines): name, value = sourcelines[0].split(":", 1); return name, "".join((value.lstrip(" \t"), *sourcelines[1:])).rstrip("\r\n")
+    def header_store_parse(self, name, value): return name, value
+    def header_fetch_parse(self, name, value): return value
+    def fold(self, name, value):
+        text = str(value)
+        if not text.isascii() and not getattr(self, "utf8", False): from email.header import Header; text = Header(text, "utf-8", header_name=name).encode(linesep=self.linesep)
+        return f"{name}: {text}{self.linesep}"
+    def fold_binary(self, name, value): return self.fold(name, value).encode("ascii", "surrogateescape")
+class Compat32(Policy): mangle_from_ = True
+class EmailPolicy(Policy):
+    utf8, refold_source, content_manager = False, "long", None
+    header_factory = staticmethod(lambda name, value: value)
+    def header_max_count(self, name): return 1 if name.lower() in ("date", "from", "sender", "reply-to", "to", "cc", "bcc", "message-id", "in-reply-to", "references", "subject", "mime-version", "content-type", "content-transfer-encoding", "content-disposition") else None
+    def header_store_parse(self, name, value):
+        if hasattr(value, "name") and value.name.lower() == name.lower(): return name, value
+        if len(str(value).splitlines()) > 1: raise ValueError("Header values may not contain linefeed or carriage return characters")
+        return name, value
+    def header_fetch_parse(self, name, value): return "".join(value.splitlines()) if isinstance(value, str) else value
+compat32, default = Compat32(), EmailPolicy()
+strict, SMTP, HTTP, SMTPUTF8 = default.clone(raise_on_defect=True), default.clone(linesep="\r\n"), default.clone(linesep="\r\n", max_line_length=None), default.clone(linesep="\r\n", utf8=True)

@@ -50,9 +50,12 @@ def unsetenv(k): environ.pop(k, None)
 def fsencode(p): return fspath(p).encode() if isinstance(fspath(p), str) else fspath(p)
 def fsdecode(p): return fspath(p).decode() if isinstance(fspath(p), bytes) else fspath(p)
 
-class PathLike:
+from abc import ABC as _ABC
+class PathLike(_ABC):
     @classmethod
     def __class_getitem__(cls, item): return cls
+    @classmethod
+    def __subclasshook__(cls, c): return hasattr(c, "__fspath__") if cls is PathLike else NotImplemented
 
 class stat_result(tuple):
     st_mode = property(lambda s: s[0])

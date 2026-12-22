@@ -1,0 +1,75 @@
+# XML as a series of calls.
+from xml.sax import handler, xmlreader
+from xml.sax.handler import ContentHandler, ErrorHandler
+from xml.sax.xmlreader import InputSource, AttributesImpl
+class SAXException(Exception):
+    def __init__(self, msg, exception=None): self._msg, self._exception = msg, exception; Exception.__init__(self, msg)
+    def getMessage(self): return self._msg
+    def getException(self): return self._exception
+    def __str__(self): return self._msg
+class SAXParseException(SAXException):
+    def __init__(self, msg, exception, locator): SAXException.__init__(self, msg, exception); self._line, self._col, self._id = locator.getLineNumber(), locator.getColumnNumber(), locator.getSystemId()
+    def getLineNumber(self): return self._line
+    def getColumnNumber(self): return self._col
+    def getSystemId(self): return self._id
+    def __str__(self): return f"{self._id or '<unknown>'}:{self._line}:{self._col}: {self._msg}"
+class SAXNotRecognizedException(SAXException): pass
+class SAXNotSupportedException(SAXException): pass
+class _Reader:
+    def __init__(self): self._content, self._error, self._features, self._p, self._id = ContentHandler(), ErrorHandler(), {}, None, None
+    def setContentHandler(self, h): self._content = h
+    def getContentHandler(self): return self._content
+    def setErrorHandler(self, h): self._error = h
+    def getErrorHandler(self): return self._error
+    def setDTDHandler(self, h): pass
+    def setEntityResolver(self, h): pass
+    def setFeature(self, name, state):
+        if state and "external" in name: raise SAXNotSupportedException("external entities are never read")
+        self._features[name] = state
+    def getFeature(self, name): return self._features.get(name, False)
+    def setProperty(self, name, value): self._features[name] = value
+    def getProperty(self, name): return self._features.get(name)
+    def getLineNumber(self): return self._p.CurrentLineNumber
+    def getColumnNumber(self): return self._p.CurrentColumnNumber
+    def getSystemId(self): return self._id
+    def getPublicId(self): return None
+    def reset(self): self._p = None
+    def _begin(self):
+        from xml.parsers import expat
+        ns = self._features.get(handler.feature_namespaces)
+        self._p = p = expat.ParserCreate(None, " " if ns else None)
+        h = self._content
+        p.buffer_text = True
+        split = lambda n: tuple(n.split(" ", 1)) if " " in n else (None, n)
+        if ns:
+            p.StartElementHandler = lambda n, a: h.startElementNS(split(n), None, AttributesImpl({split(k): v for k, v in a.items()}))
+            p.EndElementHandler = lambda n: h.endElementNS(split(n), None)
+            p.StartNamespaceDeclHandler, p.EndNamespaceDeclHandler = h.startPrefixMapping, h.endPrefixMapping
+        else: p.StartElementHandler, p.EndElementHandler = lambda n, a: h.startElement(n, AttributesImpl(a)), h.endElement
+        p.CharacterDataHandler, p.ProcessingInstructionHandler = h.characters, h.processingInstruction
+        h.setDocumentLocator(self)
+        h.startDocument()
+    def feed(self, data, isFinal=False):
+        from xml.parsers import expat
+        if self._p is None: self._begin()
+        try: self._p.Parse(data, isFinal)
+        except expat.ExpatError as e: self._error.fatalError(SAXParseException(str(e).split(":")[0], e, self))
+    def close(self): self.feed("", True); self._content.endDocument(); self._p = None
+    def parse(self, source):
+        f, own = source, False
+        if isinstance(source, InputSource): f = source.getCharacterStream() or source.getByteStream() or source.getSystemId()
+        if isinstance(f, str) or hasattr(f, "__fspath__"): self._id = str(f); f, own = open(f, "rb"), True
+        try:
+            while data := f.read(1 << 16): self.feed(data)
+            self.close()
+        finally:
+            if own: f.close()
+def make_parser(parser_list=()): return _Reader()
+def parse(source, handler, errorHandler=None):
+    r = make_parser()
+    r.setContentHandler(handler)
+    if errorHandler: r.setErrorHandler(errorHandler)
+    r.parse(source)
+def parseString(string, handler, errorHandler=None):
+    import io
+    parse(io.StringIO(string) if isinstance(string, str) else io.BytesIO(string), handler, errorHandler)

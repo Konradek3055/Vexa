@@ -1,0 +1,7 @@
+# Transfer encodings of message bodies.
+import base64, quopri
+def _bytes(msg): p = msg.get_payload(decode=True); return p if isinstance(p, bytes) else (p or "").encode()
+def encode_base64(msg): msg.set_payload(base64.encodebytes(_bytes(msg)).decode("ascii")); msg["Content-Transfer-Encoding"] = "base64"
+def encode_quopri(msg): msg.set_payload(quopri.encodestring(_bytes(msg), quotetabs=True).decode("ascii").replace(" ", "=20")); msg["Content-Transfer-Encoding"] = "quoted-printable"
+def encode_7or8bit(msg): msg["Content-Transfer-Encoding"] = "7bit" if _bytes(msg).isascii() else "8bit"
+def encode_noop(msg): pass

@@ -1,0 +1,24 @@
+# Where resources come from.
+import pathlib
+from importlib.resources.abc import TraversableResources
+class FileReader(TraversableResources):
+    def __init__(self, loader): self.path = pathlib.Path(loader.path).parent
+    def resource_path(self, resource): return str(self.path.joinpath(resource))
+    def files(self): return self.path
+class MultiplexedPath:
+    def __init__(self, *paths):
+        self._paths = [pathlib.Path(p) for p in paths]
+        if not self._paths: raise FileNotFoundError("MultiplexedPath must contain at least one path")
+    def iterdir(self):
+        seen = set()
+        for p in self._paths:
+            for f in p.iterdir():
+                if f.name not in seen: seen.add(f.name); yield f
+    def joinpath(self, *parts):
+        for p in self._paths:
+            if p.joinpath(*parts).exists(): return p.joinpath(*parts)
+        return self._paths[0].joinpath(*parts)
+    __truediv__ = joinpath
+    def is_dir(self): return True
+    def is_file(self): return False
+    name = property(lambda s: s._paths[0].name)

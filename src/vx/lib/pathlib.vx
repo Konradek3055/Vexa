@@ -46,6 +46,8 @@ class PurePath:
         r._drive, r._root, r._parts = drive, root, list(parts)
         return r
     def with_segments(self, *a): return type(self)(*a)
+    @property
+    def parser(self): import ntpath, posixpath; return ntpath if self._nt else posixpath
     def __str__(self):
         if self._text is None:
             sep = "\\" if self._nt else "/"

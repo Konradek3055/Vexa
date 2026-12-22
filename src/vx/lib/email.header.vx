@@ -1,0 +1,67 @@
+# Header values with other character sets: =?utf-8?b?...?=
+import re
+from email.errors import HeaderParseError
+_word = re.compile(r"=\?([^?]*?)\?([qQbB])\?(.*?)\?=")
+def decode_header(header):
+    """[(text or bytes, charset or None)]"""
+    if hasattr(header, "_chunks"): return [(t.encode(c or "us-ascii") if c else t, c) for t, c in header._chunks]
+    if not _word.search(header): return [(header, None)]
+    import base64, binascii, quopri
+    out = []
+    for line in header.splitlines():
+        pos, first, line = 0, True, line.lstrip() if out else line
+        for m in _word.finditer(line):
+            plain = line[pos:m.start()]
+            if first: plain = plain.lstrip()
+            if plain and not (plain.isspace() and not first): out.append((plain.encode("raw-unicode-escape"), None))
+            cs, enc, data = m.groups()
+            if enc in "qQ": b = quopri.decodestring(data.replace("_", " ").encode())
+            else:
+                try: b = base64.b64decode(data + "=" * (-len(data) % 4))
+                except binascii.Error: raise HeaderParseError("Base64 decoding error") from None
+            out.append((b, cs.lower()))
+            pos, first = m.end(), False
+        rest = line[pos:].rstrip()
+        if rest: out.append((rest.encode("raw-unicode-escape"), None))
+    joined = []
+    for b, cs in out:
+        if joined and joined[-1][1] == cs: joined[-1] = (joined[-1][0] + (b" " if cs is None else b"") + b, cs)
+        else: joined.append((b, cs))
+    return joined
+def make_header(decoded_seq, maxlinelen=None, header_name=None, continuation_ws=" "):
+    h = Header(maxlinelen=maxlinelen, header_name=header_name, continuation_ws=continuation_ws)
+    for s, c in decoded_seq: h.append(s, c)
+    return h
+class Header:
+    def __init__(self, s=None, charset=None, maxlinelen=None, header_name=None, continuation_ws=" ", errors="strict"):
+        self._chunks, self._charset, self._max, self._ws = [], str(charset) if charset else None, maxlinelen or 76, continuation_ws
+        if s is not None: self.append(s, charset, errors)
+    def append(self, s, charset=None, errors="strict"):
+        c = str(charset) if charset else self._charset
+        if isinstance(s, bytes): s = s.decode(c or "us-ascii", errors)
+        self._chunks.append((s, c))
+    def __str__(self):
+        out, last = "", None
+        for i, (t, c) in enumerate(self._chunks):
+            if i and (c in (None, "us-ascii") or last in (None, "us-ascii")) and out[-1:] not in " \t" and t[:1] not in " \t": out += " "
+            out, last = out + t, c
+        return out
+    def __eq__(self, o): return o == str(self)
+    def encode(self, splitchars=";, \t", maxlinelen=None, linesep="\n"):
+        import base64
+        out, limit = [], self._max if maxlinelen is None else maxlinelen
+        for t, c in self._chunks:
+            if t.isascii() and c in (None, "us-ascii"): out.append(t); continue
+            c, part = c if c and c != "us-ascii" else "utf-8", ""
+            for ch in t:                             # an encoded word has at most 75 characters
+                if len(base64.b64encode((part + ch).encode(c))) > 75 - 7 - len(c): out.append(f"=?{c}?b?{base64.b64encode(part.encode(c)).decode()}?="); part = ch
+                else: part += ch
+            if part: out.append(f"=?{c}?b?{base64.b64encode(part.encode(c)).decode()}?=")
+        text, lines = " ".join(out), []
+        while limit and len(text) > limit:
+            cut = max([text.rfind(s, 1, limit) for s in splitchars])
+            if cut <= 0: break
+            at = cut + (0 if text[cut] in " \t" else 1)
+            lines.append(text[:at])
+            text = text[at:].lstrip(" ")
+        return (linesep + self._ws).join(lines + [text])

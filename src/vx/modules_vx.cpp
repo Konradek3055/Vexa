@@ -72,7 +72,10 @@ void VM::runModule(const std::string& name, const std::string& src) {
     ObjDict* mod = module(name);
     mod->set(strv("__name__"), strv(name));
     const size_t dot = name.rfind('.');
-    mod->set(strv("__package__"), strv(dot == std::string::npos ? "" : name.substr(0, dot)));
+    bool package = false;               // `from importlib import metadata` looks for submodules only in packages
+    for (const LibModule* m = LIB_MODULES; m->name && !package; m++) package = std::string_view(m->name).size() > name.size() && std::string_view(m->name).substr(0, name.size()) == name && m->name[name.size()] == '.';
+    if (package) mod->set(strv("__path__"), Value::obj(list()));
+    mod->set(strv("__package__"), strv(package ? name : dot == std::string::npos ? "" : name.substr(0, dot)));
     ObjDict* saved = compilingGlobals;
     compilingGlobals = mod;
     NativeScope ns(*this);
@@ -92,7 +95,7 @@ bool VM::installVxModule(const std::string& name) {
     if (name == "base64") installBase64Natives();
     if (name == "struct") installStructNatives();
     if (name == "unicodedata") installUnicodeNatives();
-    static const std::unordered_map<std::string, int> native = {{"fs", 1}, {"_os", 1}, {"_process", 1}, {"_thread", 1}, {"_socket", 1}, {"_sqlite3", 1}, {"_deflate", 0}};
+    static const std::unordered_map<std::string, int> native = {{"fs", 1}, {"_os", 1}, {"_process", 1}, {"_threads", 1}, {"_socket", 1}, {"_sqlite3", 1}, {"_deflate", 0}, {"_pack", 0}};
     if (auto it = native.find(name); it != native.end()) {
         if (level < it->second) blocked(it->second);
         return installNative(*this, name);

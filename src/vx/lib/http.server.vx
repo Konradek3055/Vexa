@@ -20,18 +20,24 @@ class BaseHTTPRequestHandler(socketserver.StreamRequestHandler):
         if not line:
             self.close_connection = True
             return
-        self.requestline = line.decode("latin-1").rstrip("\r\n")
+        self.raw_requestline = line
+        if not self.parse_request(): return
+        f = getattr(self, "do_" + self.command, None)
+        if f is None: return self.send_error(501, f"Unsupported method ({self.command!r})")
+        f()
+    def parse_request(self):
+        """Reads the headers after raw_requestline; False when an error was sent."""
+        self.close_connection = True
+        self.requestline = self.raw_requestline.decode("latin-1").rstrip("\r\n")
         p = self.requestline.split()
         self.command, self.path, self.request_version, self._head = None, "", "HTTP/1.0", []
-        if len(p) != 3 or not p[2].startswith("HTTP/"): return self.send_error(400, f"Bad request syntax ({self.requestline!r})")
+        if len(p) != 3 or not p[2].startswith("HTTP/"): self.send_error(400, f"Bad request syntax ({self.requestline!r})"); return False
         self.command, self.path, self.request_version = p
         if self.path.startswith("//"): self.path = "/" + self.path.lstrip("/")
         self.headers = http.client._read_headers(self.rfile)
         c = (self.headers.get("connection") or "").lower()
         self.close_connection = not (self.protocol_version >= "HTTP/1.1" and p[2] >= "HTTP/1.1" and c != "close" or c == "keep-alive" and self.protocol_version >= "HTTP/1.1")
-        f = getattr(self, "do_" + self.command, None)
-        if f is None: return self.send_error(501, f"Unsupported method ({self.command!r})")
-        f()
+        return True
     def send_error(self, code, message=None, explain=None):
         message = message or _phrase.get(code, "???")
         self.log_error("code %d, message %s", code, message)

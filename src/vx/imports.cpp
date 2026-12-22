@@ -33,8 +33,10 @@ Value VM::importModule(ObjStr* nameStr) {
         const std::string pn = name.substr(0, dot);
         if (Value* p = modules->find(strv(pn))) parent = *p;
         else {
+            Attempt attempt(*this);
             try { parent = importModule(str(pn)); }
             catch (VxError& e) {
+                attempt.undo();
                 std::string src, path;                  // pkg.sub exists without pkg/__init__: a namespace package
                 if (!errorIs(e, "ModuleNotFoundError") || !(installVxModule(name) || (moduleLoader && moduleLoader(name, src, path)))) throw;
                 parent = moduleOf(module(pn));
@@ -112,20 +114,22 @@ Value VM::importRelative(const std::string& name, ObjDict* from) {
 
 Value VM::importFrom(Value mod, ObjStr* name) {
     std::string mn = "?";
+    Attempt attempt(*this);
     if (ObjDict* d = moduleDict(mod)) {
         if (Value* v = d->find(Value::obj(name))) return *v;
         if (Value* n = d->find(strv("__name__")); n && n->isObj() && n->o->type == OT::Str) mn = ((ObjStr*)n->o)->s;
+        if (d == globals) if (Value* v = lazyGlobal(name)) return *v;
         if (Value* s = modules->find(strv(mn + "." + name->s))) return *s;
         if (d->find(strv("__getattr__"))) {
-            try { return getAttr(mod, name); } catch (VxError& e) { if (!errorIs(e, "AttributeError")) throw; }
+            try { return getAttr(mod, name); } catch (VxError& e) { if (!errorIs(e, "AttributeError")) throw; attempt.undo(); }
         }
         if (d->find(strv("__path__"))) {
             try { return importModule(str(mn + "." + name->s)); }
-            catch (VxError& e) { if (e.fatal || e.kind != "ModuleNotFoundError" || std::string(e.what()) != "No module named '" + mn + "." + name->s + "'") throw; }
+            catch (VxError& e) { if (e.fatal || e.kind != "ModuleNotFoundError" || std::string(e.what()) != "No module named '" + mn + "." + name->s + "'") throw; attempt.undo(); }
         }
     }
     try { return getAttr(mod, name); }
-    catch (VxError& e) { if (e.fatal || e.kind != "AttributeError") throw; }
+    catch (VxError& e) { if (e.fatal || e.kind != "AttributeError") throw; attempt.undo(); }
     fail("ImportError", "cannot import name '" + name->s + "' from '" + mn + "'");
 }
 

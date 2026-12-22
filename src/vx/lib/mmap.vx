@@ -1,0 +1,82 @@
+# profile: standard
+# Files as memory. VX reads the file when the map is made and writes changes back on flush() and close().
+import os
+ACCESS_DEFAULT, ACCESS_READ, ACCESS_WRITE, ACCESS_COPY = 0, 1, 2, 3
+MAP_SHARED, MAP_PRIVATE, MAP_ANON, MAP_ANONYMOUS, PROT_READ, PROT_WRITE, PROT_EXEC, PAGESIZE, ALLOCATIONGRANULARITY = 1, 2, 32, 32, 1, 2, 4, 4096, 4096
+error = OSError
+class mmap:
+    def __init__(self, fileno, length, flags=MAP_SHARED, prot=PROT_READ | PROT_WRITE, access=ACCESS_DEFAULT, offset=0, tagname=None):
+        if length < 0: raise OverflowError("memory mapped length must be positive")
+        if offset < 0 or offset % ALLOCATIONGRANULARITY: raise ValueError("mmap offset is invalid")
+        self._write, self._pos, self._from, self._dirty, self.closed, self._fd = access != ACCESS_READ and bool(prot & PROT_WRITE), 0, offset, False, False, None
+        self._save = self._write and access != ACCESS_COPY and not flags & MAP_PRIVATE
+        if fileno == -1: self._b = bytearray(length); self._save = False; return
+        size = os.fstat(fileno).st_size
+        if not length:
+            if size <= offset: raise ValueError("cannot mmap an empty file" if not size else "mmap offset is greater than file size")
+            length = size - offset
+        elif offset + length > size: raise ValueError("mmap length is greater than file size")
+        self._fd = fd = os.dup(fileno)
+        os.lseek(fd, offset, 0)
+        parts, left = [], length
+        while left:
+            d = os.read(fd, min(left, 1 << 20))
+            if not d: break
+            parts.append(d)
+            left -= len(d)
+        self._b = bytearray(b"".join(parts))
+        if not self._save: os.close(fd); self._fd = None
+    def _open(self):
+        if self.closed: raise ValueError("mmap closed or invalid")
+        return self._b
+    def _change(self):
+        self._open()
+        if not self._write: raise TypeError("mmap can't modify a readonly memory map.")
+        self._dirty = True
+    def flush(self, offset=0, size=None):
+        self._open()
+        if self._dirty and self._save: os.lseek(self._fd, self._from, 0); os.write(self._fd, bytes(self._b)); self._dirty = False
+    def close(self):
+        if self.closed: return
+        self.flush()
+        if self._fd is not None: os.close(self._fd)
+        self.closed = True
+        self._b = bytearray()
+    def __enter__(self): self._open(); return self
+    def __exit__(self, *a): self.close()
+    def __len__(self): return len(self._open())
+    def size(self): return len(self._open())
+    def __getitem__(self, i): r = self._open()[i]; return bytes(r) if isinstance(i, slice) else r
+    def __setitem__(self, i, v):
+        self._change()
+        if isinstance(i, slice) and len(self._b[i]) != len(v): raise IndexError("mmap slice assignment is wrong size")
+        self._b[i] = v
+    def __contains__(self, v): return v in self._open()
+    def __iter__(self): return iter([bytes([c]) for c in self._open()]) if False else (self._b[i:i + 1] for i in range(len(self._open())))
+    def __bytes__(self): return bytes(self._open())
+    def read(self, n=None): b = self._open(); e = len(b) if n is None or n < 0 else min(len(b), self._pos + n); r = bytes(b[self._pos:e]); self._pos = max(e, self._pos); return r
+    def read_byte(self):
+        b = self._open()
+        if self._pos >= len(b): raise ValueError("read byte out of range")
+        self._pos += 1
+        return b[self._pos - 1]
+    def readline(self): k = self._open().find(b"\n", self._pos); return self.read(None if k < 0 else k + 1 - self._pos)
+    def write(self, data):
+        self._change()
+        if self._pos + len(data) > len(self._b): raise ValueError("data out of range")
+        self._b[self._pos:self._pos + len(data)] = data
+        self._pos += len(data)
+        return len(data)
+    def write_byte(self, c): self.write(bytes([c]))
+    def seek(self, pos, whence=0):
+        p = pos + (0 if whence == 0 else self._pos if whence == 1 else len(self._open()))
+        if not 0 <= p <= len(self._open()): raise ValueError("seek out of range")
+        self._pos = p
+        return p
+    def tell(self): self._open(); return self._pos
+    def seekable(self): return True
+    def find(self, sub, start=None, end=None): return self._open().find(sub, self._pos if start is None else start, len(self._b) if end is None else end)
+    def rfind(self, sub, start=None, end=None): return self._open().rfind(sub, self._pos if start is None else start, len(self._b) if end is None else end)
+    def move(self, dest, src, count): self._change(); self._b[dest:dest + count] = bytes(self._b[src:src + count])
+    def madvise(self, *a): pass
+    def resize(self, n): raise SystemError("mmap: resizing not available")

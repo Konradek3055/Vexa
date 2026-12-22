@@ -1,0 +1,41 @@
+# profile: standard
+# VX cannot start copies of itself: one process only. The shared objects work between threads.
+import os, threading as _t
+from threading import Lock, RLock, Condition, Semaphore, BoundedSemaphore, Event, Barrier
+class ProcessError(Exception): pass
+class BufferTooShort(ProcessError): pass
+class TimeoutError(ProcessError): pass
+class AuthenticationError(ProcessError): pass
+class _Current:
+    name, daemon, exitcode, authkey, _parent_pid, _identity = "MainProcess", False, None, b"", None, ()
+    pid = ident = property(lambda s: os.getpid())
+    def is_alive(self): return True
+    def __repr__(self): return "<_MainProcess name='MainProcess' parent=None started>"
+_me = _Current()
+def current_process(): return _me
+def parent_process(): return None
+def active_children(): return []
+def cpu_count(): return os.cpu_count() or 1
+def freeze_support(): pass
+def get_start_method(allow_none=False): return "spawn"
+def get_all_start_methods(): return ["spawn"]
+def set_start_method(method, force=False): pass
+class Process:
+    def __init__(self, group=None, target=None, name=None, args=(), kwargs={}, *, daemon=None): self.name, self.daemon, self.exitcode = name or "Process", daemon, None
+    def start(self): raise NotImplementedError("VX has no multiprocessing: use threading, concurrent.futures.ThreadPoolExecutor or subprocess")
+    def is_alive(self): return False
+    def join(self, timeout=None): raise AssertionError("can only join a started process")
+class _Value:
+    def __init__(self, typecode_or_type, *args, lock=True): self.value, self._lock = (args[0] if args else 0), _t.RLock()
+    def get_lock(self): return self._lock
+    def get_obj(self): return self
+def Value(typecode_or_type, *args, lock=True): return _Value(typecode_or_type, *args)
+def Array(typecode_or_type, size_or_initializer, *, lock=True): return [0] * size_or_initializer if isinstance(size_or_initializer, int) else list(size_or_initializer)
+def Queue(maxsize=0): import queue; return queue.Queue(maxsize)
+def SimpleQueue(): import queue; return queue.SimpleQueue()
+JoinableQueue = Queue
+def Pool(*a, **kw): raise NotImplementedError("VX has no multiprocessing: use concurrent.futures.ThreadPoolExecutor")
+Manager = Pipe = Pool
+class _Context:
+    def __getattr__(self, n): return globals()[n]
+def get_context(method=None): return _Context()

@@ -1,0 +1,65 @@
+# The .xz and .lzma formats.
+import io, _pack
+from bz2 import _bytes, _Decompressor, _PackedFile, _text, _all
+FORMAT_AUTO, FORMAT_XZ, FORMAT_ALONE, FORMAT_RAW = 0, 1, 2, 3
+CHECK_NONE, CHECK_CRC32, CHECK_CRC64, CHECK_SHA256, CHECK_ID_MAX, CHECK_UNKNOWN = 0, 1, 4, 10, 15, 16
+FILTER_LZMA1, FILTER_LZMA2, FILTER_DELTA, FILTER_X86, FILTER_POWERPC, FILTER_IA64, FILTER_ARM, FILTER_ARMTHUMB, FILTER_SPARC = 0x4000000000000001, 0x21, 3, 4, 5, 6, 7, 8, 9
+MF_HC3, MF_HC4, MF_BT2, MF_BT3, MF_BT4, MODE_FAST, MODE_NORMAL, PRESET_DEFAULT, PRESET_EXTREME = 3, 4, 18, 19, 20, 1, 2, 6, 1 << 31
+class LZMAError(Exception): pass
+def is_check_supported(check_id): return check_id in (0, 1, 4, 10)
+def _settings(format, check, preset, filters):
+    if format not in (FORMAT_XZ, FORMAT_ALONE): raise ValueError(f"Invalid container format: {format}" if format != FORMAT_RAW else "FORMAT_RAW is not supported")
+    if format == FORMAT_ALONE and check not in (-1, CHECK_NONE): raise ValueError("Integrity checks are only supported by FORMAT_XZ")
+    if preset is not None and filters is not None: raise ValueError("Cannot specify both preset and filter chain")
+    if filters is not None:
+        if [f for f in filters if f["id"] not in (FILTER_LZMA1, FILTER_LZMA2)]: raise LZMAError("only the LZMA filters can be used for writing")
+        preset = filters[-1].get("preset", 6)
+    if check == -1: check = CHECK_CRC64
+    if not is_check_supported(check): raise LZMAError("Unsupported integrity check")
+    preset = 6 if preset is None else preset & 0xFFFF
+    if preset > 9: raise LZMAError(f"Invalid or unsupported preset level: {preset}" if False else "Invalid or unsupported options")
+    return format == FORMAT_ALONE, check, preset
+def compress(data, format=FORMAT_XZ, check=-1, preset=None, filters=None): return _pack.lzma_encode(_bytes(data), *_settings(format, check, preset, filters))
+class LZMACompressor:
+    def __init__(self, format=FORMAT_XZ, check=-1, preset=None, filters=None): self._how, self._parts, self._done = _settings(format, check, preset, filters), [], False
+    def compress(self, data, /):
+        if self._done: raise ValueError("Compressor has been flushed")
+        self._parts.append(_bytes(data))
+        return b""
+    def flush(self):
+        if self._done: raise ValueError("Repeated call to flush()")
+        self._done = True
+        return _pack.lzma_encode(b"".join(self._parts), *self._how)
+class LZMADecompressor(_Decompressor):
+    _error = LZMAError
+    def __init__(self, format=FORMAT_AUTO, memlimit=None, filters=None):
+        if format == FORMAT_RAW or filters is not None: raise ValueError("FORMAT_RAW is not supported")
+        if format not in (0, 1, 2): raise ValueError(f"Invalid container format: {format}")
+        super().__init__()
+        self._format, self.check = format, CHECK_UNKNOWN
+    def _alone(self): h = bytes(self._in[:1]); return self._format == FORMAT_ALONE or self._format == FORMAT_AUTO and h != b"\xfd"
+    def _ends(self, piece): return self._alone() or b"YZ" in piece
+    def _decode(self, data): return _pack.lzma_decode(data, self._alone())
+    def _look(self, head):
+        if not self._alone() and head != b"\xfd7zXZ\0"[:len(head)]: raise LZMAError("Input format not supported by decoder")
+def decompress(data, format=FORMAT_AUTO, memlimit=None, filters=None):
+    try: return _all(_bytes(data), lambda: LZMADecompressor(format, memlimit, filters), LZMAError)
+    except ValueError as e:
+        if "ended before" in str(e): raise LZMAError(str(e)) from None
+        raise
+class LZMAFile(_PackedFile):
+    def __init__(self, filename=None, mode="r", *, format=None, check=-1, preset=None, filters=None):
+        self._how = (format, check, preset, filters)
+        if "r" not in mode: _settings(format or FORMAT_XZ, check, preset, filters)
+        super().__init__(filename, mode, "lzma")
+    def _unpack(self, data):
+        try: return decompress(data, self._how[0] or FORMAT_AUTO)
+        except LZMAError as e:
+            if "ended before" in str(e): raise ValueError(str(e)) from None
+            raise
+    def _squeeze(self, data): f, *rest = self._how; return compress(data, f or FORMAT_XZ, *rest)
+def open(filename, mode="rb", *, format=None, check=-1, preset=None, filters=None, encoding=None, errors=None, newline=None):
+    if "t" in mode:
+        if "b" in mode: raise ValueError(f"Invalid mode: {mode!r}")
+    elif (encoding, errors, newline) != (None, None, None): raise ValueError("Argument 'encoding' not supported in binary mode")
+    return _text(LZMAFile(filename, mode.replace("t", ""), format=format, check=check, preset=preset, filters=filters), mode, encoding, errors, newline)

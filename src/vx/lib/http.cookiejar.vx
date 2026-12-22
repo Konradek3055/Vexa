@@ -1,0 +1,240 @@
+# Cookies of HTTP clients (RFC 6265, with the interface of the old RFC 2965 names).
+import re, time, copy
+from calendar import timegm
+from urllib.parse import urlparse, quote, unquote
+__all__ = ["Cookie", "CookieJar", "CookiePolicy", "DefaultCookiePolicy", "FileCookieJar", "LWPCookieJar", "LoadError", "MozillaCookieJar"]
+DEFAULT_HTTP_PORT, debug = "80", False
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+class LoadError(OSError): pass
+def time2isoz(t=None): return time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(t))
+def time2netscape(t=None): return time.strftime("%a, %d-%b-%Y %H:%M:%S GMT", time.gmtime(t))
+_date = re.compile(r"(?:[A-Za-z]+,?\s+)?(\d{1,2})[\s-]+([A-Za-z]{3})[a-z]*[\s-]+(\d{2,4})(?:[\s:]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*([-+]\d{4}|[A-Za-z]+)?")
+def http2time(text):
+    m = _date.fullmatch(text.strip())
+    if m is None: return None
+    d, mon, y, h, mi, s, tz = m.groups()
+    if mon.lower() not in _MONTHS: return None
+    y, off = int(y), 0
+    if y < 100: y += 2000 if y < 70 else 1900
+    if tz and tz[0] in "+-": off = (int(tz[1:3]) * 3600 + int(tz[3:5]) * 60) * (1 if tz[0] == "+" else -1)
+    elif tz and tz.upper() not in ("GMT", "UTC", "UT", "Z"): return None
+    d, h, mi, s = int(d), int(h or 0), int(mi or 0), int(s or 0)
+    if not (1 <= d <= 31 and h < 24 and mi < 60 and s < 62): return None
+    r = timegm((y, _MONTHS.index(mon.lower()) + 1, d, h, mi, s)) - off
+    return float(r) if re.fullmatch(r"[SMTWF][a-z][a-z], \d\d [JFMASOND][a-z][a-z] \d{4} \d\d:\d\d:\d\d GMT", text) else r
+def is_HDN(text): return not re.search(r"\.\d+$", text) and bool(text) and text[0] != "." and text[-1] != "."
+def domain_match(A, B):
+    A, B = A.lower(), B.lower()
+    if A == B: return True
+    return is_HDN(A) and B.startswith(".") and A.endswith(B) and len(A) > len(B) and is_HDN(B[1:])
+def user_domain_match(A, B):
+    A, B = A.lower(), B.lower()
+    return A == B or B.startswith(".") and A.endswith(B)
+def request_host(request):
+    host = urlparse(request.get_full_url())[1] or request.get_header("Host", "")
+    return re.sub(r":\d+$", "", host, count=1).lower()
+def eff_request_host(request): h = request_host(request); return h, h + ".local" if "." not in h else h
+def request_path(request): p = urlparse(request.get_full_url()).path; return p if p.startswith("/") else "/" + p
+def request_port(request):
+    p = urlparse(request.get_full_url())
+    return str(p.port) if p.port else {"https": "443"}.get(p.scheme, DEFAULT_HTTP_PORT)
+class Cookie:
+    def __init__(self, version, name, value, port, port_specified, domain, domain_specified, domain_initial_dot, path, path_specified, secure, expires, discard, comment, comment_url, rest, rfc2109=False):
+        if port is None and port_specified is True: raise ValueError("if port is None, port_specified must be false")
+        self.version, self.name, self.value, self.port, self.port_specified, self.domain, self.domain_specified, self.domain_initial_dot = int(version) if version is not None else None, name, value, port, port_specified, domain.lower(), domain_specified, domain_initial_dot
+        self.path, self.path_specified, self.secure, self.expires, self.discard, self.comment, self.comment_url, self.rfc2109 = path, path_specified, secure, int(float(expires)) if expires is not None else None, discard, comment, comment_url, rfc2109
+        self._rest = copy.copy(rest)
+    def has_nonstandard_attr(self, name): return name in self._rest
+    def get_nonstandard_attr(self, name, default=None): return self._rest.get(name, default)
+    def set_nonstandard_attr(self, name, value): self._rest[name] = value
+    def is_expired(self, now=None): return self.expires is not None and self.expires <= (time.time() if now is None else now)
+    def __str__(self): return f"<Cookie {self.name + '=' + self.value if self.value is not None else self.name} for {self.domain}{'' if self.port is None else ':' + self.port}{self.path}>"
+    def __repr__(self): return "Cookie(" + ", ".join([f"{n}={getattr(self, n)!r}" for n in ("version", "name", "value", "port", "port_specified", "domain", "domain_specified", "domain_initial_dot", "path", "path_specified", "secure", "expires", "discard", "comment", "comment_url")]) + f", rest={self._rest!r}, rfc2109={self.rfc2109!r})"
+class CookiePolicy:
+    def set_ok(self, cookie, request): raise NotImplementedError()
+    def return_ok(self, cookie, request): raise NotImplementedError()
+    def domain_return_ok(self, domain, request): return True
+    def path_return_ok(self, path, request): return True
+class DefaultCookiePolicy(CookiePolicy):
+    DomainStrictNoDots, DomainStrictNonDomain, DomainRFC2965Match, DomainLiberal, DomainStrict = 1, 2, 4, 0, 3
+    def __init__(self, blocked_domains=None, allowed_domains=None, netscape=True, rfc2965=False, rfc2109_as_netscape=None, hide_cookie2=False, strict_domain=False, strict_rfc2965_unverifiable=True, strict_ns_unverifiable=False, strict_ns_domain=0, strict_ns_set_initial_dollar=False, strict_ns_set_path=False, secure_protocols=("https", "wss")):
+        self.netscape, self.rfc2965, self.rfc2109_as_netscape, self.hide_cookie2, self.strict_domain, self.strict_rfc2965_unverifiable, self.strict_ns_unverifiable, self.strict_ns_domain, self.strict_ns_set_initial_dollar, self.strict_ns_set_path, self.secure_protocols = netscape, rfc2965, rfc2109_as_netscape, hide_cookie2, strict_domain, strict_rfc2965_unverifiable, strict_ns_unverifiable, strict_ns_domain, strict_ns_set_initial_dollar, strict_ns_set_path, secure_protocols
+        self.set_blocked_domains(blocked_domains or ())
+        self.set_allowed_domains(allowed_domains)
+    def blocked_domains(self): return self._blocked_domains
+    def set_blocked_domains(self, d): self._blocked_domains = tuple(d)
+    def is_blocked(self, domain): return any([user_domain_match(domain, b) for b in self._blocked_domains])
+    def allowed_domains(self): return self._allowed_domains
+    def set_allowed_domains(self, d): self._allowed_domains = None if d is None else tuple(d)
+    def is_not_allowed(self, domain): return self._allowed_domains is not None and not any([user_domain_match(domain, a) for a in self._allowed_domains])
+    def set_ok(self, cookie, request):
+        if cookie.name is None: return False
+        host, erhn = eff_request_host(request)
+        if self.strict_ns_set_initial_dollar and cookie.name.startswith("$"): return False
+        if cookie.path_specified and self.strict_ns_set_path and not self.path_return_ok(cookie.path, request): return False
+        if self.is_blocked(cookie.domain) or self.is_not_allowed(cookie.domain): return False
+        if cookie.domain_specified:
+            d = cookie.domain
+            plain = d[1:] if d.startswith(".") else d
+            if self.strict_domain and d.count(".") >= 2 and len(d) - d.rfind(".") - 1 == 2 and d[1:d.rfind(".")].lower() in ("co", "ac", "com", "edu", "org", "net", "gov", "mil", "int"): return False
+            if "." not in plain and d != ".local": return False
+            if cookie.version == 0 and not erhn.endswith(d) and not erhn.startswith(".") and not ("." + erhn).endswith(d): return False
+            if self.strict_ns_domain & self.DomainStrictNoDots and "." in host[:-len(d)] and not re.search(r"\.\d+$", host): return False
+        if cookie.port_specified:
+            p = request_port(request)
+            if not any([q == p for q in cookie.port.split(",")]): return False
+        return True
+    def return_ok(self, cookie, request):
+        if cookie.secure and request.type not in self.secure_protocols: return False
+        if cookie.is_expired(self._now if hasattr(self, "_now") else None): return False
+        if cookie.port and request_port(request) not in cookie.port.split(","): return False
+        host, erhn = eff_request_host(request)
+        d = "." + cookie.domain if cookie.domain and not cookie.domain.startswith(".") else cookie.domain
+        if self.strict_ns_domain & self.DomainStrictNonDomain and not cookie.domain_specified and cookie.domain != erhn: return False
+        if not cookie.domain_specified and cookie.domain != erhn: return False           # a cookie of one host stays with it
+        return ("." + erhn).endswith(d)
+    def domain_return_ok(self, domain, request):
+        host, erhn = ["." + h if not h.startswith(".") else h for h in eff_request_host(request)]
+        d = "." + domain if domain and not domain.startswith(".") else domain
+        return (host.endswith(d) or erhn.endswith(d)) and not self.is_blocked(domain) and not self.is_not_allowed(domain)
+    def path_return_ok(self, path, request): p = request_path(request); return p == path or p.startswith(path) and (path.endswith("/") or p[len(path):len(path) + 1] == "/")
+class CookieJar:
+    def __init__(self, policy=None):
+        import threading
+        self._policy, self._cookies, self._cookies_lock = policy or DefaultCookiePolicy(), {}, threading.RLock()
+    def set_policy(self, policy): self._policy = policy
+    def _cookies_for_request(self, request):
+        out = []
+        for domain, paths in self._cookies.items():
+            if not self._policy.domain_return_ok(domain, request): continue
+            for path, cookies in paths.items():
+                if self._policy.path_return_ok(path, request): out += [c for c in cookies.values() if self._policy.return_ok(c, request)]
+        return out
+    def _cookie_attrs(self, cookies): return [c.name if c.value is None else f"{c.name}={c.value}" for c in sorted(cookies, key=lambda c: len(c.path), reverse=True)]
+    def add_cookie_header(self, request):
+        with self._cookies_lock:
+            self._policy._now = self._now = int(time.time())
+            attrs = self._cookie_attrs(self._cookies_for_request(request))
+            if attrs and not request.has_header("Cookie"): request.add_unredirected_header("Cookie", "; ".join(attrs))
+        self.clear_expired_cookies()
+    def _parse(self, text, request):
+        first, *rest = text.split(";")
+        name, eq, value = first.partition("=")
+        name, value = name.strip(), value.strip() if eq else None
+        if not name and value is None: return None
+        a = {}
+        for r in rest:
+            k, eq, v = r.partition("=")
+            k = k.strip()
+            if k: a[k.lower()] = (k, v.strip().strip('"') if eq else None)
+        now = int(time.time())
+        expires = http2time(a["expires"][1]) if a.get("expires", (0, None))[1] else None
+        if a.get("max-age", (0, None))[1] is not None:
+            try: expires = now + int(a["max-age"][1])
+            except ValueError: pass
+        path, given = a.get("path", (0, None))[1], True
+        if not path or not path.startswith("/"): given = "path" in a and bool(path); p = request_path(request); path = p[:p.rfind("/")] or "/"
+        domain = a.get("domain", (0, None))[1]
+        spec = bool(domain)
+        dot = spec and domain.startswith(".")
+        if spec: domain = domain.lower() if dot else "." + domain.lower()
+        else: domain = eff_request_host(request)[1]
+        port = a.get("port", (0, None))[1]
+        known = {"expires", "max-age", "path", "domain", "port", "secure", "version", "comment", "commenturl", "discard"}
+        return Cookie(0, name if name else value, value if name else None, port, port is not None, domain, spec, dot, path, given, "secure" in a, expires, expires is None, a.get("comment", (0, None))[1], a.get("commenturl", (0, None))[1], {k: v for low, (k, v) in a.items() if low not in known})
+    def make_cookies(self, response, request):
+        out = {}
+        for h in response.info().get_all("Set-Cookie", []):
+            c = self._parse(h, request)
+            if c is None: continue
+            if c.is_expired():
+                try: self.clear(c.domain, c.path, c.name)
+                except KeyError: pass
+                continue
+            out[c.domain, c.path, c.name] = c
+        return list(out.values())
+    def set_cookie_if_ok(self, cookie, request):
+        if self._policy.set_ok(cookie, request): self.set_cookie(cookie)
+    def set_cookie(self, cookie):
+        with self._cookies_lock: self._cookies.setdefault(cookie.domain, {}).setdefault(cookie.path, {})[cookie.name] = cookie
+    def extract_cookies(self, response, request):
+        with self._cookies_lock:
+            for c in self.make_cookies(response, request): self.set_cookie_if_ok(c, request)
+    def clear(self, domain=None, path=None, name=None):
+        if name is not None:
+            if domain is None or path is None: raise ValueError("domain and path must be given to remove a cookie by name")
+            del self._cookies[domain][path][name]
+        elif path is not None:
+            if domain is None: raise ValueError("domain must be given to remove cookies by path")
+            del self._cookies[domain][path]
+        elif domain is not None: del self._cookies[domain]
+        else: self._cookies = {}
+    def clear_session_cookies(self):
+        for c in list(self):
+            if c.discard: self.clear(c.domain, c.path, c.name)
+    def clear_expired_cookies(self):
+        now = time.time()
+        for c in list(self):
+            if c.is_expired(now): self.clear(c.domain, c.path, c.name)
+    def __iter__(self): return iter([c for p in self._cookies.values() for n in p.values() for c in n.values()])
+    def __len__(self): return len(list(iter(self)))
+    def __repr__(self): return f"<{type(self).__name__}[{', '.join([repr(c) for c in self])}]>"
+    def __str__(self): return f"<{type(self).__name__}[{', '.join([str(c) for c in self])}]>"
+class FileCookieJar(CookieJar):
+    def __init__(self, filename=None, delayload=False, policy=None): CookieJar.__init__(self, policy); self.filename, self.delayload = None if filename is None else str(filename), bool(delayload)
+    def save(self, filename=None, ignore_discard=False, ignore_expires=False): raise NotImplementedError()
+    def _file(self, filename):
+        if filename is not None: return filename
+        if self.filename is not None: return self.filename
+        raise ValueError("a filename was not supplied (nor was the CookieJar instance initialised with one)")
+    def _keep(self, discard, expires): return [c for c in self if (discard or not c.discard) and (expires or not c.is_expired())]
+    def load(self, filename=None, ignore_discard=False, ignore_expires=False):
+        filename = self._file(filename)
+        with open(filename) as f: self._read(f, filename, ignore_discard, ignore_expires)
+    def revert(self, filename=None, ignore_discard=False, ignore_expires=False):
+        old = copy.copy(self._cookies)
+        self._cookies = {}
+        try: self.load(filename, ignore_discard, ignore_expires)
+        except OSError: self._cookies = old; raise
+class MozillaCookieJar(FileCookieJar):
+    def _read(self, f, filename, ignore_discard, ignore_expires):
+        if not re.match("#( Netscape)? HTTP Cookie File", f.readline()): raise LoadError(f"{filename!r} does not look like a Netscape format cookies file")
+        for line in f:
+            rest, line = {}, line.rstrip("\n")
+            if line.startswith("#HttpOnly_"): rest, line = {"HttpOnly": ""}, line[10:]
+            if not line.strip() or line.strip().startswith(("#", "$")): continue
+            try: domain, spec, path, secure, expires, name, value = line.split("\t")
+            except ValueError: raise LoadError(f"invalid Netscape format cookies file {filename!r}: {line!r}") from None
+            if not name: name, value = value, None
+            c = Cookie(0, name, value, None, False, domain, spec == "TRUE", domain.startswith("."), path, False, secure == "TRUE", expires or None, not expires, None, None, rest)
+            if (ignore_discard or not c.discard) and (ignore_expires or not c.is_expired()): self.set_cookie(c)
+    def save(self, filename=None, ignore_discard=False, ignore_expires=False):
+        with open(self._file(filename), "w") as f:
+            f.write("# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n\n")
+            for c in self._keep(ignore_discard, ignore_expires):
+                name, value = ("", c.name) if c.value is None else (c.name, c.value)
+                f.write("\t".join([("#HttpOnly_" if c.has_nonstandard_attr("HttpOnly") else "") + c.domain, "TRUE" if c.domain.startswith(".") else "FALSE", c.path, "TRUE" if c.secure else "FALSE", str(c.expires) if c.expires is not None else "", name, value]) + "\n")
+class LWPCookieJar(FileCookieJar):
+    def as_lwp_str(self, ignore_discard=True, ignore_expires=True):
+        out = []
+        for c in self._keep(ignore_discard, ignore_expires):
+            q = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"' if not re.fullmatch(r"\w+", v) else v
+            h = [(c.name, c.value), ("path", c.path), ("domain", c.domain)] + [("port", c.port)] * (c.port is not None) + [("path_spec", None)] * c.path_specified + [("port_spec", None)] * c.port_specified + [("domain_dot", None)] * c.domain_initial_dot + [("secure", None)] * c.secure
+            if c.expires: h.append(("expires", time2isoz(float(c.expires))))
+            if c.discard: h.append(("discard", None))
+            h += [(k, str(c._rest[k]) if c._rest[k] is not None else None) for k in sorted(c._rest)] + [("version", str(c.version))]
+            out.append("Set-Cookie3: " + "; ".join([k if v is None else f"{k}={q(v)}" for k, v in h]))
+        return "\n".join(out + [""])
+    def save(self, filename=None, ignore_discard=False, ignore_expires=False):
+        with open(self._file(filename), "w") as f: f.write("#LWP-Cookies-2.0\n" + self.as_lwp_str(ignore_discard, ignore_expires))
+    def _read(self, f, filename, ignore_discard, ignore_expires):
+        if not re.match("#LWP-Cookies-(\\d+\\.\\d+)", f.readline()): raise LoadError(f"{filename!r} does not look like a Set-Cookie3 (LWP) format file")
+        for line in f:
+            if not line.startswith("Set-Cookie3:"): continue
+            h = [(m[1], (re.sub(r"\\(.)", r"\1", m[2]) if m[2] is not None else m[3])) for m in re.finditer(r';?\s*([^=;\s]+)(?:=(?:"((?:[^"\\]|\\.)*)"|([^;]*)))?', line[12:].strip())]
+            name, value = h[0]
+            a = dict(h[1:])
+            rest = {k: v for k, v in h[1:] if k not in ("port", "path", "domain", "expires", "comment", "commenturl", "version", "port_spec", "path_spec", "domain_dot", "secure", "discard")}
+            e = timegm(time.strptime(a["expires"], "%Y-%m-%d %H:%M:%SZ")) if a.get("expires") else None
+            c = Cookie(a.get("version"), name, value, a.get("port"), "port_spec" in a, a["domain"], a["domain"].startswith("."), "domain_dot" in a, a["path"], "path_spec" in a, "secure" in a, e, "discard" in a or e is None, a.get("comment"), a.get("commenturl"), rest)
+            if (ignore_discard or not c.discard) and (ignore_expires or not c.is_expired()): self.set_cookie(c)

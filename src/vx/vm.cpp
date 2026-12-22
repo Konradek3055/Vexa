@@ -1,4 +1,5 @@
 // The VX virtual machine: bytecode execution, objects, garbage collection.
+#include <unordered_set>
 #include <charconv>
 #include <algorithm>
 #include <cmath>
@@ -1162,7 +1163,9 @@ Value VM::getIndex(Value obj, Value idx) {
                 Value fn = m->isObj() && m->o->type == OT::Desc ? ((ObjDesc*)m->o)->fn : *m, args[2] = {obj, idx};
                 return callValue(fn, 2, args);
             }
-            break;
+            if (((ObjClass*)obj.o)->name->s == "type" && global("type").o == obj.o) { Value args[2] = {obj, idx}; return callValue(*lazyGlobal(str("_generic_alias")), 2, args); }
+            if (((ObjClass*)obj.o)->nat) { const std::string& nn = ((ObjClass*)obj.o)->nat->name; if (nn == "dict" || nn == "list" || nn == "tuple" || nn == "set" || nn == "frozenset") { Value args[2] = {obj, idx}; return callValue(*lazyGlobal(str("_generic_alias")), 2, args); } }
+            fail("TypeError", "type '" + ((ObjClass*)obj.o)->name->s + "' is not subscriptable");
         }
         case OT::Native: if (((ObjNative*)obj.o)->isType) { Value args[2] = {obj, idx}; return callValue(*lazyGlobal(str("_generic_alias")), 2, args); } break;         // list[int], dict[str, int]
         case OT::Inst: { bool done = false; Value r = instanceOp(obj, "__getitem__", idx, done); if (done) return r; break; }
@@ -1177,7 +1180,7 @@ Value VM::getIndex(Value obj, Value idx) {
         case OT::Vec: { auto* w = (ObjVec*)obj.o; int64_t k = normIndex(*this, intArg(idx, "index"), 3); return Value::num(k == 0 ? w->x : k == 1 ? w->y : w->z); }
         default: break;
     }
-    fail("TypeError", std::string("Cannot index type ") + typeName(obj));
+    fail("TypeError", std::string("'") + typeName(obj) + "' object is not subscriptable");
 }
 
 void VM::setIndex(Value obj, Value idx, Value v) {
@@ -1447,6 +1450,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     else if (c->mro.empty()) l->v.push_back(obj);
                     else for (auto* b : c->mro) l->v.push_back(Value::obj(b));
                     if (c->nat && (ns == "__mro__" || c->bases.empty())) l->v.push_back(Value::obj(c->nat));
+                    if ((c->flags & ObjClass::F_ISMETA) && !c->nat && (ns == "__mro__" || c->bases.empty())) l->v.push_back(global("type"));
                     if (c != objectClass && (ns == "__mro__" || (c->bases.empty() && !c->nat))) l->v.push_back(Value::obj(objectClass));
                     return Value::obj(l);
                 }
@@ -1456,6 +1460,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     d->frozen = true;
                     return Value::obj(d);
                 }
+                if ((((ObjClass*)obj.o)->flags & ObjClass::F_ISMETA) && ns.size() > 4 && ns[0] == '_' && ns[1] == '_') { Value d = typeDunder("type", name); if (!d.isNil()) return d; }       // ABCMeta.__new__ is the one of type
                 if (objectClass) if (Value* om = objectClass->lookup(name)) return om->isObj() && om->o->type == OT::Desc ? ((ObjDesc*)om->o)->fn : *om;
                 fail("AttributeError", "type object '" + ((ObjClass*)obj.o)->name->s + "' has no attribute '" + name->s + "'");
             }
@@ -1502,7 +1507,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     if (argc < 2 || a[1].isNil()) return a[0];
                     return Value::obj(vm.alloc<ObjBound>(a[1], a[0]));
                 }))));
-                fail("AttributeError", "'function' object has no attribute '" + name->s + "'");
+                break;
             }
             case OT::Native: {
                 auto* n = (ObjNative*)obj.o;
@@ -1539,16 +1544,25 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                         return r;
                     }));
                 }
-                fail("AttributeError", (n->isType ? "type object '" + n->name + "'" : std::string("function")) + " has no attribute '" + name->s + "'");
+                if (name->s == "__get__" && n->name.rfind("__", 0) == 0) return Value::obj(alloc<ObjBound>(obj, Value::obj(alloc<ObjNative>("__get__", [](VM& vm, int argc, Value* a, const KwArgs*) {      // object.__setattr__.__get__(x)
+                    if (argc < 2 || a[1].isNil()) return a[0];
+                    return Value::obj(vm.alloc<ObjBound>(a[1], a[0]));
+                }))));
+                if (n->isType) fail("AttributeError", "type object '" + n->name + "' has no attribute '" + name->s + "'");
+                break;
             }
             case OT::Bound: {
                 auto* b = (ObjBound*)obj.o;
                 if (name->s == "__self__") return b->self;
                 if (name->s == "__func__") return b->method;
+                if (name->s == "__class__") return typeOf(obj);
+                static const std::unordered_set<std::string> own = {"__class__", "__reduce__", "__reduce_ex__", "__eq__", "__ne__", "__hash__", "__repr__", "__str__", "__format__", "__dir__", "__sizeof__"};
+                if (name->s[0] == '_' && own.count(name->s)) break;      // of the method object, not of its function
                 return getAttr(b->method, name);
             }
             case OT::Dict: {
                 auto* dd = (ObjDict*)obj.o;
+                if (!dd->isSet && name->s == "fromkeys") return global("__dict_fromkeys");
                 if (dd->isSet || obj.o->sub) break;
                 if (builtinHas("dict", name->s)) break;      // d.items is the method even when there is a key "items"
                 if (Value* v = dd->find(Value::obj(name))) return *v;
@@ -1607,7 +1621,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 }))));
                 if (name->s == "__isabstractmethod__") {
                     for (Value f : {d->fn, d->setter, d->deleter}) if (f.isObj() && f.o->type != OT::Native) {
-                        try { if (truthy(getAttr(f, name))) return Value::boolean(true); } catch (VxError& e) { if (!errorIs(e, "AttributeError")) throw; }
+                        { Attempt attempt(*this); try { if (truthy(getAttr(f, name))) return Value::boolean(true); } catch (VxError& e) { if (!errorIs(e, "AttributeError")) throw; attempt.undo(); } }
                     }
                     return Value::boolean(false);
                 }
@@ -1749,10 +1763,57 @@ Value VM::typeOf(Value v) {
     if (n == "function" && v.o->type == OT::Native) n = "builtin_function_or_method";
     ObjNative*& t = typeObjs[n];
     if (!t) {
-        t = alloc<ObjNative>(n, [n](VM& vm, int, Value*, const KwArgs*) -> Value { vm.fail("TypeError", "cannot create '" + n + "' instances"); });
+        t = alloc<ObjNative>(n, [n](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
+            if (n == "function") return vm.makeFunction(argc, args, kw);
+            vm.fail("TypeError", "cannot create '" + n + "' instances"); });
         t->isType = true;
     }
     return Value::obj(t);
+}
+
+/** types.FunctionType(code, globals, name, argdefs, closure): the function behind the code object with other globals. */
+Value VM::makeFunction(int argc, Value* args, const KwArgs* kw) {
+    Value a[5];
+    static const char* names[5] = {"code", "globals", "name", "argdefs", "closure"};
+    for (int i = 0; i < argc && i < 5; i++) a[i] = args[i];
+    if (kw) for (auto& [k, v] : *kw) for (int i = 0; i < 5; i++) if (k->s == names[i]) a[i] = v;
+    const Value hidden = a[0].isObj() && a[0].o->type == OT::Inst && ((ObjInst*)a[0].o)->fields.count(str("_function")) ? getAttr(a[0], str("_function")) : Value::nil();
+    if (!hidden.isObj() || hidden.o->type != OT::Closure) fail("TypeError", "function() argument 'code' must be the code of a function");
+    if (!a[1].isObj() || a[1].o->type != OT::Dict) fail("TypeError", "function() argument 'globals' must be dict");
+    auto* src = (ObjClosure*)hidden.o;
+    auto* g = (ObjDict*)a[1].o;
+    NativeScope scope(*this);
+    std::vector<std::pair<ObjFunc*, ObjFunc*>> made;
+    std::function<ObjFunc*(ObjFunc*)> clone = [&](ObjFunc* f) {
+        for (auto& [x, y] : made) if (x == f) return y;
+        ObjFunc* c = alloc<ObjFunc>();
+        c->copyFrom(*f);
+        c->globals = g == globals ? nullptr : g;
+        made.push_back({f, c});
+        for (auto& k : c->consts) if (k.isObj() && k.o->type == OT::Func) k = Value::obj(clone((ObjFunc*)k.o));
+        return c;
+    };
+    ObjFunc* f = clone(src->fn);
+    const Value name = a[2].isNil() ? getAttr(a[0], str("co_name")) : a[2];
+    if (name.isObj() && name.o->type == OT::Str) { f->name = ((ObjStr*)name.o)->s; f->qual.clear(); }
+    f->file = toStr(getAttr(a[0], str("co_filename")));
+    auto* cl = alloc<ObjClosure>(f);
+    cl->up = src->up;
+    if (a[4].isObj() && a[4].o->type == OT::List) {
+        auto& cells = ((ObjList*)a[4].o)->v;
+        if (cells.size() != cl->up.size()) fail("ValueError", src->fn->name + " requires closure of length " + std::to_string(cl->up.size()) + ", not " + std::to_string(cells.size()));
+        for (size_t i = 0; i < cells.size(); i++) {
+            const Value now = getAttr(cells[i], str("cell_contents"));
+            if (now.t == cl->up[i]->loc->t && (now.isObj() ? now.o == cl->up[i]->loc->o : equal(now, *cl->up[i]->loc))) continue;       // the same variable
+            auto* u = alloc<ObjUpval>(nullptr);
+            u->closed = now;
+            u->loc = &u->closed;
+            cl->up[i] = u;
+        }
+    } else if (!cl->up.empty()) fail("TypeError", "arg 5 (closure) must be tuple");
+    cl->defaults = src->defaults;
+    setAttr(Value::obj(cl), str("__defaults__"), a[3]);
+    return Value::obj(cl);
 }
 
 [[noreturn]] void VM::stopIteration(Value result) {
@@ -1833,6 +1894,29 @@ void VM::setAttrRaw(Value obj, ObjStr* name, Value v) {
             }
             if (names != globals && !names->find(Value::obj(name)) && globals->find(Value::obj(name))) shadowed(names);
             names->set(Value::obj(name), v);
+            return;
+        }
+        if (obj.o->type == OT::Closure && (name->s == "__defaults__" || name->s == "__kwdefaults__")) {        // the function gets code of its own: others may share it
+            auto* c = (ObjClosure*)obj.o;
+            const bool kw = name->s[2] == 'k';
+            if (!v.isNil() && !(v.isObj() && v.o->type == (kw ? OT::Dict : OT::List))) fail("TypeError", name->s + (kw ? " must be set to a dict object" : " must be set to a tuple object"));
+            NativeScope scope(*this);
+            ObjFunc* f = alloc<ObjFunc>();
+            f->copyFrom(*c->fn);
+            std::vector<Value> d;
+            const int n = f->npos, given = kw || v.isNil() ? 0 : (int)std::min<size_t>(((ObjList*)v.o)->v.size(), (size_t)n);
+            for (int i = 0; i < f->nparams; i++) {
+                int16_t& at = f->defIdx[(size_t)i];
+                Value x = Value::unset();
+                if (kw == (i >= n)) {
+                    if (!kw && i >= n - given) x = ((ObjList*)v.o)->v[((ObjList*)v.o)->v.size() - (size_t)(n - i)];
+                    if (kw && !v.isNil()) if (Value* k = ((ObjDict*)v.o)->find(Value::obj(f->paramNames[(size_t)i]))) x = *k;
+                } else if (at >= 0) x = c->defaults[(size_t)at];
+                at = x.isUnset() ? -1 : (int16_t)d.size();
+                if (at >= 0) d.push_back(x);
+            }
+            c->fn = f;
+            c->defaults = d;
             return;
         }
         if (obj.o->type == OT::Closure) {
@@ -2508,6 +2592,9 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
             sp = callee; push(Value::obj(in));
             return;
         }
+        case OT::Desc:
+            if (((ObjDesc*)fn.o)->kind == ObjDesc::Static) { stack[callee] = ((ObjDesc*)fn.o)->fn; return callAt(callee, argc, kw, false); }         // a staticmethod object is callable
+            [[fallthrough]];
         default: fail("TypeError", std::string("'") + typeName(fn) + "' object is not callable");
     }
 }
@@ -2830,6 +2917,9 @@ void VM::execute(size_t stopDepth) {
         try {
             while (true) {
                 if (--tick == 0) [[unlikely]] { tick = 64; SAVE(); budget(64); if (onTick) onTick(*this); if (interrupted.exchange(false, std::memory_order_relaxed)) fail("KeyboardInterrupt", ""); }
+#ifdef VX_CHECK_STACK
+                if (sp < f->base + (size_t)f->cl->fn->nlocals) { fprintf(stderr, "stack: %s:%d op %d before it %d (sp %zu, base %zu, locals %d)\n", f->cl->fn->file.c_str(), f->cl->fn->lines[(size_t)(ip - f->cl->fn->code.data())], (int)opOf(*ip), ip > f->cl->fn->code.data() ? (int)opOf(ip[-1]) : -1, sp, f->base, f->cl->fn->nlocals); abort(); }
+#endif
                 uint32_t w = *ip++;
                 uint32_t arg = argOf(w);
                 switch (opOf(w)) {
@@ -2866,7 +2956,13 @@ void VM::execute(size_t stopDepth) {
                         ObjDict* d = G;
                         if (i == SIZE_MAX && G != globals) { i = globals->slot(key); d = globals; tag = 0x80000000u; }
                         if (i == SIZE_MAX) { SAVE(); if (Value* lz = lazyGlobal(KSTR(arg))) { Value lv = *lz; RELOAD(); push(lv); break; } }
-                        if (i == SIZE_MAX) { SAVE(); fail("NameError", "name '" + KSTR(arg)->s + "' is not defined"); }
+                        if (i == SIZE_MAX) {
+                            SAVE();
+                            const std::string& ns = KSTR(arg)->s;
+                            if (ns == "__spec__" || ns == "__loader__") { push(G == globals ? Value::nil() : getAttr(moduleOf(G), KSTR(arg))); break; }
+                            if (ns == "__builtins__") { NativeScope scope(*this); push(importModule(str("builtins"))); break; }
+                            fail("NameError", "name '" + ns + "' is not defined");
+                        }
                         gc_[arg] = (uint32_t)(i + 1) | tag;
                         push(d->rawVal(i));
                         break;
@@ -3535,6 +3631,15 @@ void VM::execute(size_t stopDepth) {
                         if (!v) v = lazyGlobal(KSTR(arg));
                         if (!v && KSTR(arg)->s == "__module__" && c->module) { peek() = Value::obj(c->module); break; }
                         if (!v && KSTR(arg)->s == "__qualname__") { peek() = Value::obj(c->qualname()); break; }
+                        if (v && KSTR(arg)->s == "locals") {         // the names of the class body so far
+                            if (!c->ns.isNil()) { peek() = Value::obj(holding("locals", c->ns, [m = c->ns](VM&, int, Value*, const KwArgs*) { return m; })); break; }
+                            peek() = Value::obj(holding("locals", Value::obj(c), [c](VM& vm, int, Value*, const KwArgs*) {
+                                ObjDict* d = vm.dict();
+                                for (auto* n : c->order) if (auto it = c->methods.find(n); it != c->methods.end()) d->set(Value::obj(n), it->second);
+                                return Value::obj(d);
+                            }));
+                            break;
+                        }
                         if (!v) fail("NameError", "name '" + KSTR(arg)->s + "' is not defined");
                         peek() = *v;
                         RELOAD();

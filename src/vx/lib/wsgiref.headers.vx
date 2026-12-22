@@ -1,0 +1,23 @@
+# Response headers.
+class Headers:
+    def __init__(self, headers=None):
+        self._headers = [] if headers is None else headers
+        if type(self._headers) is not list: raise TypeError("Headers must be a list of name/value tuples")
+    def __len__(self): return len(self._headers)
+    def __setitem__(self, name, val): del self[name]; self._headers.append((name, val))
+    def __delitem__(self, name): self._headers[:] = [kv for kv in self._headers if kv[0].lower() != name.lower()]
+    def __getitem__(self, name): return self.get(name)
+    def __contains__(self, name): return self.get(name) is not None
+    def get_all(self, name): return [v for k, v in self._headers if k.lower() == name.lower()]
+    def get(self, name, default=None): return next((v for k, v in self._headers if k.lower() == name.lower()), default)
+    def keys(self): return [k for k, _ in self._headers]
+    def values(self): return [v for _, v in self._headers]
+    def items(self): return self._headers[:]
+    def __repr__(self): return f"Headers({self._headers!r})"
+    def __str__(self): return "\r\n".join([f"{k}: {v}" for k, v in self._headers] + ["", ""])
+    def __bytes__(self): return str(self).encode("iso-8859-1")
+    def setdefault(self, name, value):
+        r = self.get(name)
+        if r is None: self._headers.append((name, value)); return value
+        return r
+    def add_header(self, _name, _value, **_params): self._headers.append((_name, "; ".join(([_value] if _value is not None else []) + [k.replace("_", "-") if v is None else f'{k.replace("_", "-")}="{v}"' for k, v in _params.items()])))

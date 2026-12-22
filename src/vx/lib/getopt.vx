@@ -1,0 +1,54 @@
+# Command-line options in the style of the C function getopt().
+__all__ = ["GetoptError", "error", "getopt", "gnu_getopt"]
+class GetoptError(Exception):
+    def __init__(self, msg, opt=""): self.msg, self.opt = msg, opt; Exception.__init__(self, msg, opt)
+    def __str__(self): return self.msg
+error = GetoptError
+def _long(opts, text, longopts, args):
+    name, eq, value = text.partition("=")
+    hits = [o for o in longopts if o.startswith(name)]
+    if not hits: raise GetoptError(f"option --{name} not recognized", name)
+    exact = [o for o in hits if o.rstrip("=?") == name]
+    if not exact and len(hits) > 1: raise GetoptError(f"option --{name} not a unique prefix", name)
+    full = (exact or hits)[0]
+    takes, maybe = full.endswith("="), full.endswith("=?")
+    full = full.rstrip("=?")
+    if takes and not eq:
+        if not args: raise GetoptError(f"option --{full} requires argument", full)
+        value, args = args[0], args[1:]
+    elif eq and not takes and not maybe: raise GetoptError(f"option --{full} must not have an argument", full)
+    opts.append(("--" + full, value))
+    return args
+def _short(opts, text, shortopts, args):
+    while text:
+        c, text = text[0], text[1:]
+        i = shortopts.find(c)
+        if c == ":" or i < 0: raise GetoptError(f"option -{c} not recognized", c)
+        value = ""
+        if shortopts[i + 1:i + 2] == ":":
+            if text or shortopts[i + 2:i + 3] == ":": value, text = text, ""
+            elif not args: raise GetoptError(f"option -{c} requires argument", c)
+            else: value, args = args[0], args[1:]
+        opts.append(("-" + c, value))
+    return args
+def getopt(args, shortopts, longopts=[]):
+    opts, longopts = [], [longopts] if isinstance(longopts, str) else list(longopts)
+    while args and args[0].startswith("-") and args[0] != "-":
+        if args[0] == "--": args = args[1:]; break
+        args = _long(opts, args[0][2:], longopts, args[1:]) if args[0].startswith("--") else _short(opts, args[0][1:], shortopts, args[1:])
+    return opts, args
+def gnu_getopt(args, shortopts, longopts=[]):
+    import os
+    opts, rest, longopts = [], [], [longopts] if isinstance(longopts, str) else list(longopts)
+    keep_order = shortopts.startswith("-")
+    if keep_order: shortopts = shortopts[1:]
+    stop = shortopts.startswith("+")
+    if stop: shortopts = shortopts[1:]
+    while args:
+        a = args[0]
+        if a == "--": rest += args[1:]; break
+        if a[:2] == "--": args = _long(opts, a[2:], longopts, args[1:])
+        elif a[:1] == "-" and a != "-": args = _short(opts, a[1:], shortopts, args[1:])
+        elif stop: rest += args; break
+        else: rest.append(a); args = args[1:]
+    return opts, rest

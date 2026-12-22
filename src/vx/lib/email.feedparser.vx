@@ -1,0 +1,4 @@
+# Messages given in pieces.
+from email.parser import FeedParser
+class BytesFeedParser(FeedParser):
+    def feed(self, data): FeedParser.feed(self, data.decode("ascii", "surrogateescape"))

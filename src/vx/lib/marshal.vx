@@ -1,0 +1,52 @@
+# Plain values as bytes. The format is VX's own (the one of Python changes with every version, too).
+version = 5
+def _write(w, v, depth):
+    if depth > 1000: raise ValueError("object too deeply nested to marshal")
+    t = type(v)
+    if v is None: w(b"N")
+    elif v is True: w(b"T")
+    elif v is False: w(b"F")
+    elif v is Ellipsis: w(b".")
+    elif v is StopIteration: w(b"S")
+    elif t is int: b = str(v).encode() if -10 ** 4000 < v < 10 ** 4000 else hex(v).encode(); w(b"i" + len(b).to_bytes(4, "little") + b)
+    elif t is float: import struct; w(b"g" + struct.pack("<d", v))
+    elif t is complex: import struct; w(b"y" + struct.pack("<dd", v.real, v.imag))
+    elif t is str: b = v.encode("utf-8", "surrogatepass"); w(b"u" + len(b).to_bytes(4, "little") + b)
+    elif t in (bytes, bytearray): w(b"s" + len(v).to_bytes(4, "little") + bytes(v))
+    elif t in (tuple, list, set, frozenset):
+        w({tuple: b"(", list: b"[", set: b"<", frozenset: b">"}[t] + len(v).to_bytes(4, "little"))
+        for x in v: _write(w, x, depth + 1)
+    elif t is dict:
+        w(b"{" + len(v).to_bytes(4, "little"))
+        for k, x in v.items(): _write(w, k, depth + 1); _write(w, x, depth + 1)
+    elif t.__name__ == "code" and hasattr(v, "co_source"): w(b"c"); _write(w, (v.co_source, v.co_filename), depth + 1)
+    else: raise ValueError("unmarshallable object")
+class _Reader:
+    def __init__(self, data): self.d, self.p = data, 0
+    def take(self, n):
+        if self.p + n > len(self.d): raise EOFError("marshal data too short")
+        b = self.d[self.p:self.p + n]
+        self.p += n
+        return b
+    def size(self): return int.from_bytes(self.take(4), "little")
+    def read(self, depth=0):
+        if depth > 1000: raise ValueError("bad marshal data")
+        c = self.take(1)
+        if c in (b"N", b"T", b"F", b".", b"S"): return {b"N": None, b"T": True, b"F": False, b".": Ellipsis, b"S": StopIteration}[c]
+        if c == b"i": t = self.take(self.size()).decode(); return int(t, 16 if "x" in t else 10)
+        if c in (b"g", b"y"): import struct; return struct.unpack("<d", self.take(8))[0] if c == b"g" else complex(*struct.unpack("<dd", self.take(16)))
+        if c == b"u": return self.take(self.size()).decode("utf-8", "surrogatepass")
+        if c == b"s": return self.take(self.size())
+        if c in (b"(", b"[", b"<", b">"): l = [self.read(depth + 1) for _ in range(self.size())]; return {b"(": tuple, b"[": list, b"<": set, b">": frozenset}[c](l)
+        if c == b"{": return {self.read(depth + 1): self.read(depth + 1) for _ in range(self.size())}
+        if c == b"c": src, name = self.read(depth + 1); return compile(src, name, "exec")
+        raise ValueError("bad marshal data (unknown type code)")
+def dumps(value, version=5, /, *, allow_code=True): out = []; _write(out.append, value, 0); return b"".join(out)
+def loads(data, /, *, allow_code=True): return _Reader(bytes(data)).read()
+def dump(value, file, version=5, /, *, allow_code=True): file.write(dumps(value))
+def load(file, /, *, allow_code=True):
+    data = file.read()
+    r = _Reader(data)
+    v = r.read()
+    if r.p < len(data) and hasattr(file, "seek"): file.seek(r.p - len(data), 1)
+    return v

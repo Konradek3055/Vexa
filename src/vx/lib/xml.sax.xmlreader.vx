@@ -1,0 +1,26 @@
+# Attributes and sources of SAX.
+class AttributesImpl:
+    def __init__(self, attrs): self._attrs = attrs
+    def getLength(self): return len(self._attrs)
+    def getType(self, name): return "CDATA"
+    def getValue(self, name): return self._attrs[name]
+    getValueByQName = getValue
+    def getNames(self): return list(self._attrs.keys())
+    getQNames = keys = getNames
+    def __len__(self): return len(self._attrs)
+    def __getitem__(self, name): return self._attrs[name]
+    def __contains__(self, name): return name in self._attrs
+    has_key = __contains__
+    def get(self, name, alternative=None): return self._attrs.get(name, alternative)
+    def copy(self): return type(self)(self._attrs)
+    def items(self): return list(self._attrs.items())
+    def values(self): return list(self._attrs.values())
+class InputSource:
+    def __init__(self, system_id=None): self._system, self._bytes, self._chars, self._encoding = system_id, None, None, None
+    def getSystemId(self): return self._system
+    def setByteStream(self, f): self._bytes = f
+    def getByteStream(self): return self._bytes
+    def setCharacterStream(self, f): self._chars = f
+    def getCharacterStream(self): return self._chars
+    def setEncoding(self, e): self._encoding = e
+    def getEncoding(self): return self._encoding

@@ -1,0 +1,17 @@
+# The codecs by the names of their modules.
+import codecs
+class CodecRegistryError(LookupError, SystemError): pass
+def normalize_encoding(encoding):
+    if isinstance(encoding, bytes): encoding = encoding.decode("ascii")
+    out, gap = [], False
+    for c in encoding:
+        if c.isalnum() or c == ".":
+            if gap and out: out.append("_")
+            if c.isascii(): out.append(c)
+            gap = False
+        else: gap = True
+    return "".join(out)
+def search_function(encoding):
+    try: return codecs.lookup(encoding)
+    except LookupError: return None
+from encodings import aliases

@@ -1,0 +1,12 @@
+# VX has no crashes of its own code to report: errors are exceptions. The functions exist so that programs can call them.
+_on = False
+def enable(file=None, all_threads=True): global _on; _on = True
+def disable(): global _on; r, _on = _on, False; return r
+def is_enabled(): return _on
+def dump_traceback(file=None, all_threads=True):
+    import traceback, sys
+    traceback.print_stack(file=file or sys.stderr)
+def dump_traceback_later(timeout, repeat=False, file=None, exit=False): pass
+def cancel_dump_traceback_later(): pass
+def register(signum, file=None, all_threads=True, chain=False): pass
+def unregister(signum): return False

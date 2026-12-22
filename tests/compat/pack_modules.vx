@@ -1,0 +1,36 @@
+import bz2, lzma, io, zipfile, tarfile, os, tempfile, random, hashlib
+random.seed(5)
+words = [bytes(random.choices(b"abcdefgh", k=random.randint(2, 9))) for _ in range(200)]
+D = {"empty": b"", "one": b"a", "run": b"a" * 100000, "runs": b"".join([bytes([i % 7]) * (i % 300) for i in range(900)]), "text": b" ".join(random.choices(words, k=20000)), "random": random.randbytes(70000), "all": bytes(range(256)) * 40, "period": b"abcabcabd" * 3000, "mixed": random.randbytes(3000) + b"xyz" * 9000 + random.randbytes(100)}
+import base64
+theirs = {"bz2": "QlpoOTFBWSZTWUTywkIAAAKfgEAEAEAAgCJjnAAgACIBo0ZDEAAGgLRxAlfcoLOLuSKcKEgieWEhAA==", "xz": "/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4ABjABZdADSbykbjG1pD2Q3VKWG4AAAAAAAAdJ8U7hhy8eoAATJk9ZYCBh+2830BAAAAAARZWg=="}
+for k, d in D.items():
+    b, x, a = bz2.compress(d), lzma.compress(d), lzma.compress(d, lzma.FORMAT_ALONE)
+    print(k, bz2.decompress(b) == d, lzma.decompress(x) == d, lzma.decompress(a) == d, len(b) < len(d) * 1.02 + 60, len(x) < len(d) * 1.01 + 80, bz2.decompress(bz2.compress(d, 1)) == d, [lzma.decompress(lzma.compress(d, check=c, preset=0)) == d for c in (0, 1, 4, 10)])
+print(bz2.decompress(b"BZh9\x17rE8P\x90\0\0\0\0"), bz2.decompress(bz2.compress(b"a") + bz2.compress(b"b")), lzma.decompress(lzma.compress(b"a") + lzma.compress(b"b")))
+z = bz2.BZ2Decompressor(); c = bz2.compress(D["text"]) + b"tail"; out = b""
+for i in range(0, len(c), 1000):
+    if not z.eof: out += z.decompress(c[i:i + 1000])
+print(out == D["text"], z.eof, z.needs_input)
+z = lzma.LZMADecompressor(); c = lzma.compress(D["text"]); out = b""; i = 0
+while not z.eof: out += z.decompress(c[i:i + 777]); i += 777
+print(out == D["text"], z.check == lzma.CHECK_CRC64, z.unused_data)
+for f, a in ((bz2.decompress, b"hello"), (bz2.decompress, bz2.compress(b"x" * 99)[:-3]), (lzma.decompress, b"\xfd7zXZ\0bad"), (lzma.decompress, lzma.compress(b"q" * 99)[:-3]), (bz2.decompress, bz2.compress(b"x" * 99)[:20] + b"\0" + bz2.compress(b"x" * 99)[21:])):
+    try: print(f(a))
+    except Exception as e: print(type(e).__name__)
+b = bytearray(lzma.compress(b"hello world" * 9)); b[30] ^= 1
+try: lzma.decompress(bytes(b)); print("?")
+except lzma.LZMAError: print("LZMAError")
+with tempfile.TemporaryDirectory() as t:
+    p = os.path.join(t, "f")
+    for m, o in ((bz2, {}), (lzma, {"preset": 1})):
+        with m.open(p, "wt", encoding="utf-8", **o) as f: f.write("zażółć\nb\n")
+        with m.open(p, "rt", encoding="utf-8") as f: print(f.readlines())
+        with m.open(p) as f: print(f.read(3), f.readable(), f.writable())
+    for how in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+        with zipfile.ZipFile(p, "w", how) as f: f.writestr("a.txt", D["text"]); f.writestr("e", b"")
+        with zipfile.ZipFile(p) as f: print(f.testzip(), f.read("a.txt") == D["text"], f.infolist()[0].compress_type)
+    for ext in ("bz2", "xz", "gz"):
+        with tarfile.open(p, "w:" + ext) as f: i = tarfile.TarInfo("x"); i.size = 5; f.addfile(i, io.BytesIO(b"hello"))
+        with tarfile.open(p) as f: print(f.getnames(), f.extractfile("x").read())
+        with tarfile.open(p, "r:" + ext) as f: print(len(f.getmembers()))

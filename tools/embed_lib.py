@@ -14,6 +14,7 @@ LIMIT = 12000
 out = ["// Made by tools/embed_lib.py from src/vx/lib/*.vx – do not edit; run the script after changing a module.",
        '#include "lib_embedded.h"', "", "namespace vx {", "namespace {"]
 table = []
+ALIASES = {"os.path": ("posixpath", "ntpath")}       # the same source under other names; it looks at __name__
 for i, p in enumerate(sorted((root / "src/vx/lib").glob("*.vx"))):
     text = p.read_text(encoding="utf-8")
     level = {"# profile: standard": 1, "# profile: trusted": 2}.get(text.split("\n", 1)[0].strip(), 0)
@@ -29,7 +30,7 @@ for i, p in enumerate(sorted((root / "src/vx/lib").glob("*.vx"))):
     if ')VX"' in text:
         sys.exit(f"{p.name}: the text must not contain )VX\"")
     out.append(f"const char* const M{i}[] = {{" + ", ".join(f'R"VX({t})VX"' for t in parts) + ", nullptr};")
-    table.append(f'    {{"{p.stem}", {level}, M{i}}},')
+    table += [f'    {{"{n}", {level}, M{i}}},' for n in (p.stem, *ALIASES.get(p.stem, ()))]
 out += ["}  // namespace", "", "const LibModule LIB_MODULES[] = {", *table, "    {nullptr, 0, nullptr}};", "", "}  // namespace vx", ""]
 target = root / "src/vx/lib_embedded.cpp"
 data = "\n".join(out)

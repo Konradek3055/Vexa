@@ -360,6 +360,8 @@ struct ObjFunc : Obj {
     ObjStr* doc = nullptr;
     int varargs = -1, varkw = -1;   // slots of *args / **kwargs (−1: none)
     ObjFunc() : Obj(OT::Func) {}
+    /** Everything but the header of the GC; the caches start empty. */
+    void copyFrom(const ObjFunc& o) { const Obj header = *this; *this = o; (Obj&)*this = header; icIdx.clear(); ic.clear(); gcache.clear(); }
 };
 
 struct ObjUpval : Obj {
@@ -935,6 +937,7 @@ struct VM {
     int compare(Value a, Value b);
     bool richCompare(int op, Value a, Value b);     // < > <= >= for anything but two numbers
     Value compareOp(int op, Value a, Value b);      // every comparison operator, including in / is
+    Value makeFunction(int argc, Value* args, const KwArgs* kw);
     Value typeOf(Value v);                          // type(v)
     std::unordered_map<std::string, ObjNative*> typeObjs;
     ObjClass* objectClass = nullptr;
@@ -1089,6 +1092,12 @@ struct VM {
         runs may be a whole program. If another native function is active further out, the GC stays off. */
     struct GcOpen { VM& vm; int was; explicit GcOpen(VM& v) : vm(v), was(v.nativeDepth) { if (was > 0) vm.nativeDepth--; } ~GcOpen() { vm.nativeDepth = was; } };
     struct RootScope { VM& vm; size_t n; explicit RootScope(VM& v) : vm(v), n(v.roots.size()) {} ~RootScope() { vm.roots.resize(n); } };
+    /** The state to go back to when C++ code catches an error of VX code and carries on: without undo() the stack keeps the dead frames. */
+    struct Attempt {
+        VM& vm; size_t frames, sp, handlers;
+        explicit Attempt(VM& v) : vm(v), frames(v.frames.size()), sp(v.sp), handlers(v.handlers.size()) {}
+        void undo() { vm.closeUpvals(sp); vm.frames.resize(frames); vm.sp = sp; vm.handlers.resize(handlers); }
+    };
     void safePoint() { if (gcPending && nativeDepth == 0 && (contexts.empty() || !gcBlocked())) gc(); }
     ObjStr* s_init; ObjStr* s_str; ObjStr* s_len; ObjStr* s_empty = nullptr;
     std::unordered_map<const char*, ObjStr*> nameCache;

@@ -1,0 +1,160 @@
+# profile: standard
+# Translated messages (.mo files).
+import os, re, struct, locale
+_default_dir, _domain, _dirs = "/usr/share/locale", "messages", {}
+_token = re.compile(r"\s*(?:(\d+)|(n)|(\|\||&&|==|!=|<=|>=|[-+*/%<>!?:()]))")
+def c2py(plural):
+    """The C expression of a Plural-Forms header as a function; only numbers, n and operators are accepted."""
+    if len(plural) > 1000: raise ValueError("plural form expression is too long")
+    tokens, pos = [], 0
+    text = plural.strip()
+    while pos < len(text):
+        m = _token.match(text, pos)
+        if m is None: raise ValueError(f"invalid token in plural form: {text[pos:pos + 1]}")
+        tokens.append(m[0].strip())
+        pos = m.end()
+    tokens.append(None)
+    at = 0
+    levels = [["||"], ["&&"], ["==", "!="], ["<", ">", "<=", ">="], ["+", "-"], ["*", "/", "%"]]
+    names = {"||": "or", "&&": "and", "/": "//"}
+    def take(): nonlocal at; at += 1; return tokens[at - 1]
+    def ternary():
+        c = binary(0)
+        if tokens[at] != "?": return c
+        take()
+        a = ternary()
+        if take() != ":": raise ValueError("unexpected token in plural form")
+        return f"({a} if {c} else {ternary()})"
+    def binary(level):
+        if level == len(levels): return unary()
+        a = binary(level + 1)
+        while tokens[at] in levels[level]: op = take(); a = f"({a} {names.get(op, op)} {binary(level + 1)})"
+        return a
+    def unary():
+        t = take()
+        if t == "!": return f"(not {unary()})"
+        if t == "(":
+            e = ternary()
+            if take() != ")": raise ValueError("unbalanced parenthesis in plural form")
+            return e
+        if t is None or not (t == "n" or t.isdigit()): raise ValueError(f"unexpected token in plural form: {t}" if t else "unexpected end of plural form")
+        return t
+    code = ternary()
+    if tokens[at] is not None: raise ValueError(f"unexpected token in plural form: {tokens[at]}")
+    f = eval(f"lambda n: int({code})")
+    def func(n):
+        if not isinstance(n, int):
+            if not isinstance(n, float) or n != int(n): raise TypeError(f"Plural value must be an integer, got {type(n).__name__}")
+            n = int(n)
+        return f(n)
+    return func
+class NullTranslations:
+    def __init__(self, fp=None):
+        self._info, self._charset, self._fallback = {}, None, None
+        if fp is not None: self._parse(fp)
+    def _parse(self, fp): pass
+    def add_fallback(self, fallback):
+        if self._fallback: self._fallback.add_fallback(fallback)
+        else: self._fallback = fallback
+    def gettext(self, message): return self._fallback.gettext(message) if self._fallback else message
+    def ngettext(self, msgid1, msgid2, n): return self._fallback.ngettext(msgid1, msgid2, n) if self._fallback else msgid1 if n == 1 else msgid2
+    def pgettext(self, context, message): return self._fallback.pgettext(context, message) if self._fallback else message
+    def npgettext(self, context, msgid1, msgid2, n): return self._fallback.npgettext(context, msgid1, msgid2, n) if self._fallback else msgid1 if n == 1 else msgid2
+    def info(self): return self._info
+    def charset(self): return self._charset
+    def install(self, names=None):
+        import builtins
+        builtins._ = self.gettext
+        for n in names or ():
+            if n in ("gettext", "ngettext", "pgettext", "npgettext"): setattr(builtins, n, getattr(self, n))
+class GNUTranslations(NullTranslations):
+    CONTEXT = "%s\x04%s"
+    def _parse(self, fp):
+        data, name = fp.read(), getattr(fp, "name", "")
+        magic = data[:4]
+        order = "<" if magic == b"\xde\x12\x04\x95" else ">" if magic == b"\x95\x04\x12\xde" else None
+        if order is None: raise OSError(0, "Bad magic number", name)
+        version, count, ids, texts = struct.unpack(order + "4I", data[4:20])
+        if version >> 16 not in (0, 1): raise OSError(0, f"Bad version number {version >> 16}", name)
+        self._catalog, self.plural = {}, lambda n: int(n != 1)
+        for i in range(count):
+            n1, o1 = struct.unpack(order + "II", data[ids + 8 * i:ids + 8 * i + 8])
+            n2, o2 = struct.unpack(order + "II", data[texts + 8 * i:texts + 8 * i + 8])
+            if o1 + n1 >= len(data) or o2 + n2 >= len(data): raise OSError(0, "File is corrupt", name)
+            key, text = data[o1:o1 + n1], data[o2:o2 + n2]
+            if not key:
+                for line in text.decode("latin-1").split("\n"):
+                    k, colon, v = line.partition(":")
+                    if colon: self._info[k.strip().lower()] = v.strip()
+                if "charset=" in self._info.get("content-type", ""): self._charset = self._info["content-type"].split("charset=")[1]
+                if "plural=" in self._info.get("plural-forms", ""): self.plural = c2py(self._info["plural-forms"].split("plural=")[1].split(";")[0])
+            enc = self._charset or "ascii"
+            if b"\x00" in key:
+                one = key.split(b"\x00")[0].decode(enc)
+                for k, t in enumerate(text.split(b"\x00")): self._catalog[one, k] = t.decode(enc)
+            else: self._catalog[key.decode(enc)] = text.decode(enc)
+    def _find(self, key, fallback):
+        t = self._catalog.get(key)
+        if t is None: t = self._catalog.get((key, self.plural(1)))
+        return fallback() if t is None else t
+    def gettext(self, message): return self._find(message, lambda: NullTranslations.gettext(self, message))
+    def pgettext(self, context, message): return self._find(self.CONTEXT % (context, message), lambda: NullTranslations.pgettext(self, context, message))
+    def ngettext(self, msgid1, msgid2, n):
+        t = self._catalog.get((msgid1, self.plural(n)))
+        return NullTranslations.ngettext(self, msgid1, msgid2, n) if t is None else t
+    def npgettext(self, context, msgid1, msgid2, n):
+        t = self._catalog.get((self.CONTEXT % (context, msgid1), self.plural(n)))
+        return NullTranslations.npgettext(self, context, msgid1, msgid2, n) if t is None else t
+def _expand(lang):
+    lang = locale.normalize(lang) if hasattr(locale, "normalize") else lang
+    m = re.fullmatch(r"([^_.@]+)(_[^.@]+)?(\.[^@]+)?(@.+)?", lang)
+    if m is None: return [lang]
+    base, terr, code, mod = [g or "" for g in m.groups()]
+    out = []
+    for mask in range(7, -1, -1):
+        t = base + (terr if mask & 2 else "") + (code if mask & 1 else "") + (mod if mask & 4 else "")
+        if t not in out: out.append(t)
+    return out
+def find(domain, localedir=None, languages=None, all=False):
+    if languages is None:
+        languages = next((os.environ[v].split(":") for v in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(v)), [])
+        if "C" not in languages: languages = languages + ["C"]
+    out = []
+    for lang in languages:
+        if lang == "C": break
+        for l in _expand(lang):
+            p = os.path.join(localedir or _default_dir, l, "LC_MESSAGES", f"{domain}.mo")
+            if os.path.exists(p):
+                if not all: return p
+                if p not in out: out.append(p)
+    return out if all else None
+def translation(domain, localedir=None, languages=None, class_=None, fallback=False):
+    files = find(domain, localedir, languages, all=True)
+    if not files:
+        if fallback: return NullTranslations()
+        import errno
+        raise FileNotFoundError(errno.ENOENT, "No translation file found for domain", domain)
+    first = None
+    for p in files:
+        with open(p, "rb") as f: t = (class_ or GNUTranslations)(f)
+        if first is None: first = t
+        else: first.add_fallback(t)
+    return first
+def install(domain, localedir=None, *, names=None): translation(domain, localedir, fallback=True).install(names)
+def textdomain(domain=None):
+    global _domain
+    if domain is not None: _domain = domain
+    return _domain
+def bindtextdomain(domain, localedir=None):
+    if localedir is not None: _dirs[domain] = localedir
+    return _dirs.get(domain, _default_dir)
+def _of(domain): return translation(domain, _dirs.get(domain), fallback=True)
+def dgettext(domain, message): return _of(domain).gettext(message)
+def dngettext(domain, msgid1, msgid2, n): return _of(domain).ngettext(msgid1, msgid2, n)
+def dpgettext(domain, context, message): return _of(domain).pgettext(context, message)
+def dnpgettext(domain, context, msgid1, msgid2, n): return _of(domain).npgettext(context, msgid1, msgid2, n)
+def gettext(message): return dgettext(_domain, message)
+def ngettext(msgid1, msgid2, n): return dngettext(_domain, msgid1, msgid2, n)
+def pgettext(context, message): return dpgettext(_domain, context, message)
+def npgettext(context, msgid1, msgid2, n): return dnpgettext(_domain, context, msgid1, msgid2, n)
+Catalog = translation

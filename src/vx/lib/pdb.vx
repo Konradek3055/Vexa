@@ -1,0 +1,8 @@
+# See bdb: a debugger is not available in VX.
+import bdb
+class Restart(Exception): pass
+class Pdb(bdb.Bdb):
+    def __init__(self, *args, **kwargs): bdb.Bdb.__init__(self); self.prompt = "(Pdb) "
+def set_trace(*, header=None): raise NotImplementedError("VX has no debugger hooks (sys.settrace): use print() or the traceback module")
+def post_mortem(t=None): import traceback; traceback.print_exc()
+pm = run = runcall = runeval = set_trace

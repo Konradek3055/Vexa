@@ -1,0 +1,43 @@
+# Helpers for WSGI programs.
+import posixpath
+from urllib.parse import quote
+class FileWrapper:
+    def __init__(self, filelike, blksize=8192):
+        self.filelike, self.blksize = filelike, blksize
+        if hasattr(filelike, "close"): self.close = filelike.close
+    def __iter__(self): return self
+    def __next__(self):
+        d = self.filelike.read(self.blksize)
+        if d: return d
+        raise StopIteration
+def guess_scheme(environ): return "https" if environ.get("HTTPS") in ("yes", "on", "1") else "http"
+def application_uri(environ):
+    s, host = environ["wsgi.url_scheme"], environ.get("HTTP_HOST")
+    if not host: host = environ["SERVER_NAME"] + ("" if environ["SERVER_PORT"] == {"https": "443"}.get(s, "80") else ":" + environ["SERVER_PORT"])
+    return f"{s}://{host}" + quote(environ.get("SCRIPT_NAME") or "/", encoding="latin1")
+def request_uri(environ, include_query=True):
+    p = quote(environ.get("PATH_INFO", ""), safe="/;=,", encoding="latin1")
+    return application_uri(environ) + (p[1:] if not environ.get("SCRIPT_NAME") else p) + ("?" + environ["QUERY_STRING"] if include_query and environ.get("QUERY_STRING") else "")
+def shift_path_info(environ):
+    parts = environ.get("PATH_INFO", "").split("/")
+    if not environ.get("PATH_INFO"): return None
+    parts[1:-1] = [p for p in parts[1:-1] if p and p != "."]
+    if len(parts) < 2: return None
+    name = parts.pop(1)
+    script = posixpath.normpath(environ.get("SCRIPT_NAME", "") + "/" + name)
+    if script.endswith("/"): script = script[:-1]
+    if not name and not script.endswith("/"): script += "/"
+    environ["SCRIPT_NAME"], environ["PATH_INFO"] = script, "/".join(parts)
+    return None if name == "." else name
+def setup_testing_defaults(environ):
+    from io import BytesIO
+    for k, v in {"SERVER_NAME": "127.0.0.1", "SERVER_PROTOCOL": "HTTP/1.0", "REQUEST_METHOD": "GET"}.items(): environ.setdefault(k, v)
+    environ.setdefault("HTTP_HOST", environ["SERVER_NAME"])
+    if "SCRIPT_NAME" not in environ and "PATH_INFO" not in environ: environ.setdefault("SCRIPT_NAME", ""); environ.setdefault("PATH_INFO", "/")
+    for k, v in {"wsgi.version": (1, 0), "wsgi.run_once": 0, "wsgi.multithread": 0, "wsgi.multiprocess": 0}.items(): environ.setdefault(k, v)
+    environ.setdefault("wsgi.input", BytesIO())
+    environ.setdefault("wsgi.errors", BytesIO())
+    environ.setdefault("wsgi.url_scheme", guess_scheme(environ))
+    environ.setdefault("SERVER_PORT", {"http": "80", "https": "443"}[environ["wsgi.url_scheme"]])
+_hop = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
+def is_hop_by_hop(header_name): return header_name.lower() in _hop

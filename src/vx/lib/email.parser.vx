@@ -1,7 +1,11 @@
 import re
-from email.message import Message
+from email.message import Message, EmailMessage
 class Parser:
-    def __init__(self, _class=None, *, policy=None): self._c = _class or Message
+    def __init__(self, _class=None, *, policy=None):
+        from email.policy import compat32
+        self.policy = policy
+        make = _class or (policy.message_factory if policy is not None and policy.message_factory else Message if policy is None or policy is compat32 else EmailMessage)
+        self._c = make if policy is None or policy is compat32 else lambda: make(policy=policy)
     def parse(self, fp, headersonly=False): return self.parsestr(fp.read(), headersonly)
     def parsestr(self, text, headersonly=False):
         m, lines, i = self._c(), re.split(r"(?<=\n)|(?<=\r)(?!\n)", text) if "\r" in text else text.splitlines(True), 0
@@ -34,6 +38,6 @@ class BytesParser(Parser):
     def parsebytes(self, b, headersonly=False): return self.parsestr(b.decode("utf-8", "surrogateescape"), headersonly)
 BytesHeaderParser = BytesParser
 class FeedParser:
-    def __init__(self, _factory=None, *, policy=None): self._c, self._t = _factory, []
+    def __init__(self, _factory=None, *, policy=None): self._c, self._t, self._p = _factory, [], policy
     def feed(self, s): self._t.append(s)
-    def close(self): return Parser(self._c).parsestr("".join(self._t))
+    def close(self): return Parser(self._c, policy=self._p).parsestr("".join(self._t))

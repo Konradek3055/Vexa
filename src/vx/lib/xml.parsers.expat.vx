@@ -1,0 +1,328 @@
+# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
+import re
+from xml.parsers.expat import errors, model
+version_info, EXPAT_VERSION, native_encoding = (2, 6, 0), "expat_2.6.0", "UTF-8"
+XML_PARAM_ENTITY_PARSING_NEVER, XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE, XML_PARAM_ENTITY_PARSING_ALWAYS = 0, 1, 2
+class ExpatError(Exception): pass
+error = ExpatError
+_NAME = r"[A-Za-z_:\u00c0-\U000effff][A-Za-z0-9_:.\-\u00b7\u00c0-\U000effff]*"
+_name = re.compile(_NAME)
+_attr = re.compile(rf"\s+({_NAME})\s*=\s*(?:\"([^\"<]*)\"|'([^'<]*)')")
+_tag_end = re.compile(r"\s*(/?)>")
+_ref = re.compile(rf"&(?:#(\d+)|#x([0-9a-fA-F]+)|({_NAME}));|&")
+_bad = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+_LIMIT = 8 << 20
+_BUILTIN = {"lt": "<", "gt": ">", "amp": "&", "quot": '"', "apos": "'"}
+_HANDLERS = ("StartElementHandler", "EndElementHandler", "CharacterDataHandler", "ProcessingInstructionHandler", "CommentHandler", "StartCdataSectionHandler", "EndCdataSectionHandler", "DefaultHandler", "DefaultHandlerExpand", "StartNamespaceDeclHandler", "EndNamespaceDeclHandler", "XmlDeclHandler",
+    "StartDoctypeDeclHandler", "EndDoctypeDeclHandler", "EntityDeclHandler", "ElementDeclHandler", "AttlistDeclHandler", "NotationDeclHandler", "UnparsedEntityDeclHandler", "ExternalEntityRefHandler", "NotStandaloneHandler", "SkippedEntityHandler")
+def ErrorString(code): return errors.messages.get(code)
+class XMLParserType:
+    def __init__(self, encoding=None, namespace_separator=None, intern=None):
+        for h in _HANDLERS: setattr(self, h, None)
+        self.encoding, self._sep, self.intern = encoding, namespace_separator, {} if intern is None else intern
+        self.buffer_text, self.buffer_size, self.buffer_used, self.ordered_attributes, self.specified_attributes, self.namespace_prefixes = False, 8192, 0, False, False, False
+        self.ErrorCode, self.ErrorLineNumber, self.ErrorColumnNumber, self.ErrorByteIndex = 0, 1, 0, 0
+        self._raw, self._decoder, self._buf, self._pos, self._line, self._col, self._bytes = b"", None, "", 0, 1, 0, 0
+        self._stack, self._scopes, self._started, self._root_done, self._done, self._entities, self._expanded, self._pending, self._foreign = [], [{"xml": "http://www.w3.org/XML/1998/namespace"}], False, False, False, {}, 0, [], False
+    CurrentLineNumber = property(lambda s: s._where()[0])
+    CurrentColumnNumber = property(lambda s: s._where()[1])
+    CurrentByteIndex = property(lambda s: s._bytes + len(s._buf[:s._pos].encode("utf-8", "surrogatepass")))
+    def _where(self):
+        n = self._buf.count("\n", 0, self._pos)
+        return (self._line + n, self._pos - self._buf.rfind("\n", 0, self._pos) - 1) if n else (self._line, self._col + self._pos)
+    def _fail(self, text, at=None):
+        if at is not None: self._pos = at
+        line, col = self._where()
+        code = errors.codes.get(text, 1)
+        self.ErrorCode, self.ErrorLineNumber, self.ErrorColumnNumber, self.ErrorByteIndex = code, line, col, self.CurrentByteIndex
+        e = ExpatError(f"{text}: line {line}, column {col}")
+        e.code, e.lineno, e.offset = code, line, col
+        self._done = True
+        raise e
+    def SetBase(self, base): self._base = base
+    def GetBase(self): return getattr(self, "_base", None)
+    def GetInputContext(self): return self._buf[self._pos:].encode()
+    def UseForeignDTD(self, flag=True): self._foreign = flag
+    def SetParamEntityParsing(self, flag): return 1
+    def GetReparseDeferralEnabled(self): return False
+    def SetReparseDeferralEnabled(self, enabled): pass
+    def ParseFile(self, file):
+        while True:
+            data = file.read(1 << 16)
+            r = self.Parse(data, not data)
+            if not data: return r
+    def _decode(self, data, final):
+        if self._decoder is None:
+            self._raw += data
+            if len(self._raw) < 4 and not final: return ""
+            raw, enc = self._raw, self.encoding
+            if raw[:3] == b"\xef\xbb\xbf": raw, enc = raw[3:], "utf-8"
+            elif raw[:2] in (b"\xff\xfe", b"\xfe\xff"): enc = "utf-16"
+            elif enc is None and raw[:4] in (b"<\0?\0", b"\0<\0?"): enc = "utf-16-le" if raw[1] == 0 else "utf-16-be"
+            elif enc is None:
+                if raw[:5] == b"<?xml" and b"?>" not in raw and not final and len(raw) < 1024: return ""
+                m = re.match(rb"<\?xml[^>]*?encoding\s*=\s*[\"']([A-Za-z0-9._-]+)[\"']", raw)
+                enc = m[1].decode() if m else "utf-8"
+            import codecs
+            try: self._decoder = codecs.getincrementaldecoder(enc)("strict")
+            except LookupError: self._fail("unknown encoding")
+            data, self._raw = raw, b""
+        try: return self._decoder.decode(data, final)
+        except UnicodeDecodeError: self._fail("not well-formed (invalid token)")
+    def Parse(self, data, isfinal=False, /):
+        if self._done: self._fail("parsing finished")
+        text = data if isinstance(data, str) else self._decode(bytes(data), isfinal)
+        if self._pos:                                      # what was read already is dropped
+            line, col = self._where()
+            self._bytes = self.CurrentByteIndex
+            self._line, self._col, self._buf, self._pos = line, col, self._buf[self._pos:], 0
+        self._buf += text
+        if self._buf.endswith("\r") and not isfinal: self._buf, keep = self._buf[:-1], "\r"
+        else: keep = ""
+        if "\r" in self._buf: self._buf = self._buf.replace("\r\n", "\n").replace("\r", "\n")
+        self._run(isfinal)
+        self._buf += keep
+        if isfinal:
+            if not self._root_done: self._fail("no element found" if not self._stack else "no element found", len(self._buf))
+            self._done = True
+        return 1
+    def _text(self, s):
+        if s and self.CharacterDataHandler:
+            m = _bad.search(s)
+            if m: self._fail("not well-formed (invalid token)", self._pos + m.start())
+            if self.buffer_text or "\n" not in s: self.CharacterDataHandler(s)
+            else:
+                for part in re.split(r"(\n)", s):
+                    if part: self.CharacterDataHandler(part)
+        elif s and (self.DefaultHandlerExpand or self.DefaultHandler): (self.DefaultHandlerExpand or self.DefaultHandler)(s)
+    def _char(self, m, at):
+        code = int(m[1]) if m[1] else int(m[2], 16)
+        if code > 0x10FFFF or code == 0 or _bad.match(chr(code)) or 0xD800 <= code < 0xE000: self._fail("reference to invalid character number", at)
+        return chr(code)
+    def _entity(self, name, at, depth):
+        """The text of an entity with the entities in it. The limit stops texts that grow without end."""
+        if name in _BUILTIN: return _BUILTIN[name]
+        v = self._entities.get(name)
+        if v is None: self._fail("undefined entity", at)
+        if depth > 20: self._fail("recursive entity reference", at)
+        self._expanded += len(v)
+        if self._expanded > _LIMIT: self._fail("limit on input amplification factor (from DTD and entities) breached", at)
+        return _ref.sub(lambda m: self._char(m, at) if m[1] or m[2] else self._entity(m[3], at, depth + 1) if m[3] else self._fail("not well-formed (invalid token)", at), v)
+    def _value(self, v, at):
+        if "&" in v: v = _ref.sub(lambda m: self._char(m, at) if m[1] or m[2] else self._entity(m[3], at, 0) if m[3] else self._fail("not well-formed (invalid token)", at), v.replace("\n", " ").replace("\t", " "))
+        elif "\n" in v or "\t" in v: v = v.replace("\n", " ").replace("\t", " ")
+        return v
+    def _expand(self, name, attribute=False):
+        prefix, colon, local = name.partition(":")
+        if not colon:
+            if attribute: return name
+            prefix, local = "", name
+        for s in reversed(self._scopes):
+            if prefix in s:
+                uri = s[prefix]
+                if not uri: return local
+                return uri + self._sep + local + (self._sep + prefix if self.namespace_prefixes and prefix else "")
+        if prefix: self._fail("unbound prefix")
+        return name
+    def _run(self, final):
+        buf, n = self._buf, len(self._buf)
+        if not self._started:
+            if n < 5 and not final: return
+            self._started = True
+            if buf.startswith("<?xml") and buf[5:6].isspace(): pass
+        while self._pos < n:
+            i = self._pos
+            c = buf[i]
+            if c == "&" and self._stack:
+                m = _ref.match(buf, i)
+                if m[0] == "&":
+                    if not final and ";" not in buf[i:i + 1000] and n - i < 1000: return
+                    self._fail("not well-formed (invalid token)", i + 1)
+                if m[1] or m[2]: s = self._char(m, i)
+                elif m[3] not in _BUILTIN and m[3] not in self._entities and (self._foreign or self.SkippedEntityHandler or self.DefaultHandlerExpand or self.DefaultHandler):
+                    if not self._foreign and not self._has_dtd: self._fail("undefined entity", i)
+                    if self.SkippedEntityHandler: self.SkippedEntityHandler(m[3], False)
+                    elif self.DefaultHandlerExpand or self.DefaultHandler: (self.DefaultHandlerExpand or self.DefaultHandler)(m[0])
+                    self._pos = m.end()
+                    continue
+                else: s = self._entity(m[3], i, 0)
+                if "<" in s and m[3] not in _BUILTIN and m[3]: self._nested(s)
+                else: self._text(s)
+                self._pos = m.end()
+                continue
+            if c != "<":
+                j = buf.find("<", i)
+                k = buf.find("&", i, j if j >= 0 else n)
+                end = k if k >= 0 else j if j >= 0 else n
+                if not self._stack:
+                    s = buf[i:end if k < 0 else k + 1]
+                    if s.strip(" \n\t"): self._fail("junk after document element" if self._root_done else "syntax error" if self._stack or s.lstrip(" \n\t") else "not well-formed (invalid token)", i + len(s) - len(s.lstrip(" \n\t")))
+                    self._pos = end
+                    continue
+                if "]]>" in buf[i:end + 3] and buf.find("]]>", i) < end: self._fail("not well-formed (invalid token)", buf.find("]]>", i))
+                if end == n and not final and buf.endswith(("]", "]]")): end = len(buf.rstrip("]")); 
+                if end <= i: return
+                self._text(buf[i:end])
+                self._pos = end
+                continue
+            d = buf[i + 1:i + 2]
+            if d == "/":
+                j = buf.find(">", i)
+                if j < 0: return self._more(final, "unclosed token")
+                name = buf[i + 2:j].rstrip(" \n\t")
+                if not self._stack or self._stack[-1][0] != name: self._fail("mismatched tag" if self._stack and _name.fullmatch(name) else "not well-formed (invalid token)", i + 2)
+                self._end()
+                self._pos = j + 1
+            elif d == "!":
+                if buf.startswith("<!--", i):
+                    j = buf.find("--", i + 4)
+                    if j < 0 or j + 2 >= n: return self._more(final, "unclosed token")
+                    if buf[j + 2] != ">": self._fail("not well-formed (invalid token)", j + 2)
+                    if self.CommentHandler: self.CommentHandler(buf[i + 4:j])
+                    elif self.DefaultHandlerExpand or self.DefaultHandler: (self.DefaultHandlerExpand or self.DefaultHandler)(buf[i:j + 3])
+                    self._pos = j + 3
+                elif buf.startswith("<![CDATA[", i):
+                    if not self._stack: self._fail("not well-formed (invalid token)", i + 2)
+                    j = buf.find("]]>", i)
+                    if j < 0: return self._more(final, "unclosed CDATA section")
+                    if self.StartCdataSectionHandler: self.StartCdataSectionHandler()
+                    self._text(buf[i + 9:j])
+                    if self.EndCdataSectionHandler: self.EndCdataSectionHandler()
+                    self._pos = j + 3
+                elif buf.startswith("<!DOCTYPE", i):
+                    if self._stack or self._root_done: self._fail("not well-formed (invalid token)", i + 2)
+                    j = self._doctype(i)
+                    if j is None: return self._more(final, "unclosed token")
+                    self._pos = j
+                elif n - i < 9 and not final: return
+                else: self._fail("not well-formed (invalid token)", i + 2)
+            elif d == "?":
+                j = buf.find("?>", i)
+                if j < 0: return self._more(final, "unclosed token")
+                m = _name.match(buf, i + 2)
+                if m is None: self._fail("not well-formed (invalid token)", i + 2)
+                data = buf[m.end():j].lstrip(" \n\t")
+                if m[0].lower() == "xml":
+                    if i != 0 or self._bytes: self._fail("XML or text declaration not at start of entity", i)
+                    d = dict([(k, a or b) for k, a, b in _attr.findall(" " + data)])
+                    if "version" not in d: self._fail("XML declaration not well-formed", i + 6)
+                    if self.XmlDeclHandler: self.XmlDeclHandler(d["version"], d.get("encoding"), {"yes": 1, "no": 0}.get(d.get("standalone"), -1))
+                elif self.ProcessingInstructionHandler: self.ProcessingInstructionHandler(m[0], data)
+                elif self.DefaultHandlerExpand or self.DefaultHandler: (self.DefaultHandlerExpand or self.DefaultHandler)(buf[i:j + 2])
+                self._pos = j + 2
+            else:
+                m = _name.match(buf, i + 1)
+                if m is None:
+                    if i + 1 >= n: return self._more(final, "unclosed token")
+                    self._fail("not well-formed (invalid token)", i + 1)
+                p, attrs = m.end(), []
+                while True:
+                    a = _attr.match(buf, p)
+                    if a is None: break
+                    attrs.append((a[1], self._value(a[2] if a[2] is not None else a[3], a.start(1))))
+                    p = a.end()
+                e = _tag_end.match(buf, p)
+                if e is None:
+                    if not final and not self._broken(buf, p): return
+                    q = p + len(buf[p:]) - len(buf[p:].lstrip(" \n\t"))
+                    if q >= n: self._more(final, "unclosed token")
+                    nm = _name.match(buf, q)
+                    if nm:
+                        q = nm.end()
+                        rest = re.compile(r"\s*=\s*").match(buf, q)
+                        if rest: q = rest.end() + (1 if buf[rest.end():rest.end() + 1] in ("'", '"') and buf[rest.end():rest.end() + 1] else 0)
+                        if q >= n: self._more(final, "unclosed token")
+                        if rest and buf[q - 1] in "'\"": q = min([x for x in (buf.find("<", q), n) if x >= 0])
+                    self._fail("not well-formed (invalid token)", q)
+                if self._root_done and not self._stack: self._fail("junk after document element", i)
+                if len(attrs) > 1 and len({k for k, _ in attrs}) != len(attrs): self._fail("duplicate attribute", m.end() + 1)
+                self._start(m[0], attrs)
+                if e[1]: self._end()
+                self._pos = e.end()
+            if self._buf is not buf: buf, n = self._buf, len(self._buf)
+    @staticmethod
+    def _broken(buf, p): """A tag that no further text can repair."""; rest = buf[p:].lstrip(" \n\t"); return bool(rest) and (rest[0] in "<'\"=&" or ">" in rest and not re.match(rf"{_NAME}?\s*=?\s*(\"[^\"<]*|'[^'<]*)?$", rest) or p < len(buf) and buf[p] not in " \n\t/>")
+    def _more(self, final, text):
+        if final: self._fail(text)
+    def _nested(self, text):
+        """Markup inside an entity."""
+        saved, depth = (self._buf, self._pos), len(self._stack)
+        self._buf, self._pos = text, 0
+        self._run(True)
+        if len(self._stack) != depth: self._fail("asynchronous entity")
+        self._buf, self._pos = saved
+    def _start(self, name, attrs):
+        spaces = []
+        if self._sep is not None:
+            scope = {}
+            for k, v in attrs:
+                if k == "xmlns" or k.startswith("xmlns:"):
+                    p = k[6:]
+                    if p and not v: self._fail("must not undeclare prefix")
+                    scope[p] = v
+                    spaces.append(p or None)
+                    if self.StartNamespaceDeclHandler: self.StartNamespaceDeclHandler(p or None, v or None)
+            self._scopes.append(scope)
+            full, attrs = self._expand(name), [(self._expand(k, True), v) for k, v in attrs if k != "xmlns" and not k.startswith("xmlns:")]
+        else: full = name
+        self._stack.append((name, full, spaces))
+        if self.StartElementHandler: self.StartElementHandler(full, [x for kv in attrs for x in kv] if self.ordered_attributes else dict(attrs))
+    def _end(self):
+        _, full, spaces = self._stack.pop()
+        if self.EndElementHandler: self.EndElementHandler(full)
+        if self._sep is not None:
+            self._scopes.pop()
+            for p in reversed(spaces):
+                if self.EndNamespaceDeclHandler: self.EndNamespaceDeclHandler(p)
+        if not self._stack: self._root_done = True
+    _has_dtd = False
+    _doc = re.compile(rf"<!DOCTYPE\s+({_NAME})(?:\s+(?:PUBLIC\s+(\"[^\"]*\"|'[^']*')\s*(\"[^\"]*\"|'[^']*')?|SYSTEM\s+(\"[^\"]*\"|'[^']*')))?\s*")
+    _ent = re.compile(rf"<!ENTITY\s+(%\s+)?({_NAME})\s+(?:(\"[^\"]*\"|'[^']*')|(?:PUBLIC\s+(\"[^\"]*\"|'[^']*')|SYSTEM)\s+(\"[^\"]*\"|'[^']*')(?:\s+NDATA\s+({_NAME}))?)\s*>")
+    def _doctype(self, i):
+        buf = self._buf
+        m = self._doc.match(buf, i)
+        if m is None:
+            if ">" in buf[i:]: self._fail("syntax error", i + 9)
+            return None
+        p, cut = m.end(), lambda s: s[1:-1] if s else None
+        inner = buf[p:p + 1] == "["
+        items = []
+        if inner:
+            p += 1
+            while True:
+                ws = re.compile(r"\s*").match(buf, p)
+                p = ws.end()
+                if p >= len(buf): return None
+                if buf[p] == "]": p += 1; break
+                if buf.startswith("<!--", p): q = buf.find("-->", p); q += 3 if q >= 0 else 0; kind = "comment"
+                elif buf.startswith("<?", p): q = buf.find("?>", p); q += 2 if q >= 0 else 0; kind = "pi"
+                elif buf.startswith("<!ENTITY", p):
+                    e = self._ent.match(buf, p)
+                    if e is None:
+                        if ">" in buf[p:]: self._fail("not well-formed (invalid token)", p + 8)
+                        return None
+                    items.append(e)
+                    p = e.end()
+                    continue
+                elif buf[p] == "%": q = buf.find(";", p) + 1
+                elif buf.startswith("<!", p):
+                    q = re.compile(r"(?:[^\"'>]|\"[^\"]*\"|'[^']*')*>").match(buf, p)
+                    q = q.end() if q else -1
+                else: self._fail("syntax error", p)
+                if q <= 0: return None
+                p = q
+            while buf[p:p + 1].isspace(): p += 1
+        if p >= len(buf): return None
+        if buf[p] != ">": self._fail("syntax error", p)
+        self._has_dtd = bool(m[2] or m[4]) or any([e[1] for e in items])
+        if self.StartDoctypeDeclHandler: self.StartDoctypeDeclHandler(m[1], cut(m[3] or m[4]), cut(m[2]), int(inner))
+        for e in items:
+            param, name, value, public, system, ndata = e.groups()
+            if value is not None and not param and name not in self._entities:
+                self._entities[name] = re.sub(r"&#(?:(\d+)|x([0-9a-fA-F]+));", lambda c: chr(int(c[1]) if c[1] else int(c[2], 16)), cut(value))
+            if self.EntityDeclHandler: self.EntityDeclHandler(name, int(bool(param)), cut(value), self.GetBase(), cut(system), cut(public), ndata)
+        if self.EndDoctypeDeclHandler: self.EndDoctypeDeclHandler()
+        return p + 1
+def ParserCreate(encoding=None, namespace_separator=None, intern=None):
+    if namespace_separator is not None and len(namespace_separator) > 1: raise ValueError("namespace_separator must be at most one character, omitted, or None")
+    return XMLParserType(encoding, namespace_separator, intern)

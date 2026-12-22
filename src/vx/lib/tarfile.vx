@@ -100,13 +100,21 @@ class TarFile:
         m, _, comp = mode.replace("|", ":").partition(":")
         m = m or "r"
         if comp == "*": comp = ""
-        if comp in ("bz2", "xz", "zst"): raise CompressionError(f"{comp} compression is not available")
+        if comp == "zst": raise CompressionError(f"{comp} compression is not available")
         import gzip
         if m == "r":
             f = fileobj or _open(name, "rb")
             at = f.tell() if hasattr(f, "tell") else 0
-            head = f.read(2)
+            head = f.read(6)
             f.seek(at)
+            free = not comp and ":" not in mode.rstrip(":*").rstrip("*")
+            if comp in ("bz2", "xz") or free and (head[:3] == b"BZh" or head == b"\xfd7zXZ\0"):
+                import bz2, lzma
+                try: data = (bz2 if comp == "bz2" or not comp and head[:3] == b"BZh" else lzma).decompress(f.read())
+                except (OSError, EOFError, ValueError, lzma.LZMAError) as e: raise ReadError(f"not a {comp or 'compressed'} file: {e}") from None
+                if fileobj is None: f.close()
+                f = io.BytesIO(data)
+            head = head[:2]
             if comp == "gz" or not comp and head == b"\x1f\x8b" and ":" not in mode.rstrip(":*").rstrip("*"):
                 try: data = gzip.decompress(f.read())
                 except (OSError, EOFError) as e: raise ReadError(f"not a gzip file: {e}") from None
@@ -114,6 +122,11 @@ class TarFile:
                 f = io.BytesIO(data)
             t = cls(name, "r", f, **kw)
             t._own = True if fileobj is None else False
+            return t
+        if comp in ("bz2", "xz"):
+            import bz2, lzma
+            t = cls(name, m, bz2.BZ2File(fileobj or name, m + "b", compresslevel=kw.pop("compresslevel", 9)) if comp == "bz2" else lzma.LZMAFile(fileobj or name, m + "b", preset=kw.pop("preset", None)), **kw)
+            t._own = True
             return t
         if comp == "gz":
             g = gzip.GzipFile(None if fileobj else name, m + "b", kw.pop("compresslevel", 9), fileobj)

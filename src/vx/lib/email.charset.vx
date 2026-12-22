@@ -1,0 +1,19 @@
+# Character sets of e-mail.
+QP, BASE64, SHORTEST, RFC2047_CHROME_LEN, DEFAULT_CHARSET, UNKNOWN8BIT = 1, 2, 3, 7, "us-ascii", "unknown-8bit"
+ALIASES = {"latin_1": "iso-8859-1", "latin-1": "iso-8859-1", "ascii": "us-ascii", "utf8": "utf-8"}
+CHARSETS = {"utf-8": (SHORTEST, BASE64, "utf-8"), "us-ascii": (None, None, None), "iso-8859-1": (QP, QP, None)}
+def add_charset(charset, header_enc=None, body_enc=None, output_charset=None): CHARSETS[charset] = (header_enc, body_enc, output_charset)
+def add_alias(alias, canonical): ALIASES[alias] = canonical
+class Charset:
+    def __init__(self, input_charset=DEFAULT_CHARSET):
+        c = str(input_charset).lower()
+        self.input_charset = ALIASES.get(c, c)
+        self.header_encoding, self.body_encoding, out = CHARSETS.get(self.input_charset, (SHORTEST, BASE64, None))
+        self.output_charset = out or self.input_charset
+        self.input_codec = self.output_codec = self.output_charset
+    def __repr__(self): return self.input_charset
+    __str__ = __repr__
+    def __eq__(self, o): return str(self) == str(o).lower()
+    def __hash__(self): return hash(self.input_charset)
+    def get_output_charset(self): return self.output_charset
+    def get_body_encoding(self): return {QP: "quoted-printable", BASE64: "base64"}.get(self.body_encoding, "7bit")

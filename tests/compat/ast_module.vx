@@ -1,0 +1,60 @@
+import ast, traceback, copy, pickle
+src = '''"""doc"""
+from . import a as b, c
+from ..x.y import *
+import os.path as p, sys
+@deco(1)
+async def f(a, /, b: int = 2, *c: str, d, e=3, **g) -> "r":
+    """d"""
+    async with a as (b, c), d: await x; return
+    async for i, *j in y: yield i
+    else: pass
+    return [z async for z in q if z if not z], (yield), (yield from a), {**k, 1: 2}, {1, *s}, {k: v for k, v in d}
+class A(B, metaclass=M, **kw):
+    x: int; (y): str = "a" 'b'[0]; z.w: int = 1
+    def m[T: int, *U, **V](self): nonlocal q; global r; del a, b[1], c.d; assert x, "m"; raise E from None
+type L[T] = list[T]
+if a < b <= c is not d not in e: x = y = 1, 2
+elif not a or b and c: x += 1; y @= 2; z //= 3
+else: x[1:2, ::3, ...] = a if b else c
+while 1:
+    try: break
+    except (A, B) as e: continue
+    except* C: pass
+    else: pass
+    finally: pass
+'''.replace("    except* C: pass\n", "") + r'''
+try: pass
+except* C: pass
+for x in 1, 2: lambda *a, k=1, **kw: (a := 5)
+with (open(a) as f, g(),): pass
+with (a, b): pass
+match x, y:
+    case [1, -2.5, "s", *_] | {"k": v, **rest} if g: pass
+    case A.B(1, x=C()) as q: pass
+    case None | True | (a) | a.b: pass
+    case _: pass
+print(f"a{x!r:>{w}} {{}} {y=} {z:%d\n}" 'q' f'{a["b"]}', *a, k=1, **kw); -x ** -y; ~a + b * c - (d - e); a.b.c(x for x in y)[0](1)(2); 1j; 0xff; 1_000.5e3; b"\x00"; u"u"; "\u017c\n"; (); (1,); [*a, b]; not (a and b) or c; (a or b) and c; -(-1); (a, b) == c; a if (b if c else d) else e; (lambda: 1)()
+'''
+t = ast.parse(src)
+print(ast.dump(t, indent=1, include_attributes=True, show_empty=True)); u = ast.unparse(t); print(u); print(ast.dump(ast.parse(u)) == ast.dump(t))
+for s in ("a b", "f(a=1, 2)", "x = = 1", "def f(a=1, b): pass", "1 = x", "f() += 1", "if x:\npass", "  x", "(a, b", "'abc", "f(**a, *b) = 1", "del f()", "for 1 in x: pass", "f'{'", "try: pass", "x if y", "import a.b as", "class A(", "a: b: c", "return", "*a", "lambda x=1, y: 0", "[a for b in c, d]"):
+    try: ast.parse(s); print("ok", s)
+    except SyntaxError as e: print(type(e).__name__, s)
+class V(ast.NodeVisitor):
+    def visit_Name(self, n): out.append(n.id)
+out = []; V().visit(ast.parse("a + b(c)[d]")); print(out)
+class T(ast.NodeTransformer):
+    def visit_Constant(self, n): return ast.copy_location(ast.Constant(n.value * 2), n)
+    def visit_Pass(self, n): return None
+m = ast.fix_missing_locations(T().visit(ast.parse("pass\nr = 1 + 2.5\n\ndef g(x):\n    return x / 0\ns = [i for i in (1, 2)]")))
+ns = {}; exec(compile(m, "<t>", "exec"), ns); print(ns["r"], ns["s"], eval(compile(ast.parse("1+2", mode="eval"), "e", "eval")))
+try: ns["g"](1)
+except ZeroDivisionError as e: print(traceback.extract_tb(e.__traceback__)[-1].lineno)
+n = ast.Name("x"); print(ast.dump(n), type(n.ctx).__name__, ast.Name(id="y", ctx=ast.Store())._fields, ast.dump(ast.BinOp(n, ast.Add(), ast.Constant(1))), ast.dump(copy.deepcopy(n)), ast.dump(pickle.loads(pickle.dumps(n))))
+try: compile(ast.Module([ast.Expr(ast.Name("x", ast.Load()))], []), "f", "exec")
+except TypeError as e: print(e)
+print(ast.get_docstring(t), ast.get_docstring(t.body[4]), ast.get_source_segment("a = (b +\n  c)", ast.parse("a = (b +\n  c)").body[0].value), type(compile("x", "f", "exec", ast.PyCF_ONLY_AST)).__name__, [type(x).__name__ for x in ast.walk(ast.parse("a.b"))], isinstance(n, ast.expr), isinstance(n, ast.AST))
+for s in ("{'a': [1, (2, 3)], 'b': {4}}", "-1+2j", "None"): print(ast.literal_eval(ast.parse(s, mode="eval")), ast.literal_eval(s))
+try: ast.literal_eval(ast.parse("f()", mode="eval"))
+except ValueError as e: print("ValueError")

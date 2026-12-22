@@ -1,0 +1,19 @@
+# profile: standard
+# Groups of the system.
+from collections import namedtuple as _nt
+struct_group = _nt("struct_group", "gr_name gr_passwd gr_gid gr_mem", module="grp")
+def getgrall():
+    out = []
+    with open("/etc/group") as f:
+        for line in f:
+            p = line.rstrip("\n").split(":")
+            if len(p) == 4: out.append(struct_group(p[0], p[1], int(p[2]), [m for m in p[3].split(",") if m]))
+    return out
+def getgrgid(gid):
+    for g in getgrall():
+        if g.gr_gid == gid: return g
+    raise KeyError(f"getgrgid(): gid not found: {gid}")
+def getgrnam(name):
+    for g in getgrall():
+        if g.gr_name == name: return g
+    raise KeyError(f"getgrnam(): name not found: {name!r}")

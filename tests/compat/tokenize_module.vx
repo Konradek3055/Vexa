@@ -1,0 +1,39 @@
+import tokenize, io, token, codeop, code, marshal, getopt, colorsys, gettext, struct
+src = '''# c
+@d(1)
+def f(a, *b, c=0x1F, **k) -> int:
+    """doc
+    more"""
+    if a <= 1.5e3 and \\
+       b != 2j:
+        return {1: [2, (3,)], "x": 'y'}[1]   # tail
+
+    x = a // 2 ** -1; y @= ~z
+class A: pass
+'''
+for t in tokenize.generate_tokens(io.StringIO(src).readline): print(t.string, t.start, t.end, token.tok_name[t.type], token.tok_name[t.exact_type])
+print([t.string for t in tokenize.tokenize(io.BytesIO(b"# -*- coding: latin-1 -*-\nx = '\xe9'\n").readline)])
+print(tokenize.untokenize(tokenize.generate_tokens(io.StringIO(src).readline)) == src)
+print(tokenize.detect_encoding(io.BytesIO(b"\xef\xbb\xbfx").readline), tokenize.detect_encoding(io.BytesIO(b"#!/bin/x\n# vim: set fileencoding=utf_8 :\n").readline))
+for bad in ("(1,", "'''a", "x = (\n"):
+    try: list(tokenize.generate_tokens(io.StringIO(bad).readline)); print("ok")
+    except tokenize.TokenError as e: print("TokenError")
+for s in ("a = 1", "if x:", "if x:\n  y = 1", "if x:\n  y = 1\n", "(1,", "'''x", "# c", "x = ["): print(repr(s), codeop.compile_command(s) is not None)
+try: codeop.compile_command("a b c")
+except SyntaxError: print("SyntaxError")
+v = [1, -2 ** 100, 2.5, 1j, None, True, "ż", b"b", (1, 2), {"a": {1, 2}}, frozenset([3]), ...]; print(marshal.loads(marshal.dumps(v)) == v)
+for f, a in ((getopt.getopt, (["-a", "-bval", "--long=1", "--fl", "x", "-c"], "ab:c", ["long=", "flag"])), (getopt.gnu_getopt, (["x", "-a", "y", "--", "-b"], "ab"))): print(f(*a))
+for a in ((["-z"], "a"), (["-b"], "b:"), (["--no"], "", ["yes"]), (["--f"], "", ["foo", "far"]), (["--foo=1"], "", ["foo"])):
+    try: getopt.getopt(*a)
+    except getopt.GetoptError as e: print(str(e).split(";")[0], repr(e.opt))
+print([round(x, 9) for x in colorsys.rgb_to_hls(0.2, 0.4, 0.4) + colorsys.hls_to_rgb(0.5, 0.3, 0.3) + colorsys.rgb_to_hsv(0.2, 0.4, 0.4) + colorsys.hsv_to_rgb(0.5, 0.5, 0.4) + colorsys.rgb_to_yiq(0.1, 0.9, 0.3) + colorsys.yiq_to_rgb(0.5, 0.2, -0.1)])
+def mo(pairs):
+    pairs = sorted(pairs); ids = b"".join(k + b"\0" for k, _ in pairs); vals = b"".join(v + b"\0" for _, v in pairs); n = len(pairs); o1 = 28 + 16 * n; o2 = o1 + len(ids); a = b""; b = b""
+    for k, v in pairs: a += struct.pack("<II", len(k), o1); o1 += len(k) + 1; b += struct.pack("<II", len(v), o2); o2 += len(v) + 1
+    return struct.pack("<7I", 0x950412de, 0, n, 28, 28 + 8 * n, 0, 0) + a + b + ids + vals
+g = gettext.GNUTranslations(io.BytesIO(mo([(b"", b"Content-Type: text/plain; charset=UTF-8\nPlural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"), (b"cat", "kot ż".encode()), (b"file\0files", b"plik\0pliki\0plikow"), (b"menu\x04Open", b"Otworz")])))
+print(g.gettext("cat"), g.gettext("dog"), [g.ngettext("file", "files", n) for n in (0, 1, 2, 5, 12, 22, 25)], g.pgettext("menu", "Open"), g.charset(), g.ngettext("a", "b", 2))
+for s in ("n+", "__import__('os')", "(n", "n n", "x"):
+    try: gettext.c2py(s); print("ok")
+    except ValueError: print("ValueError")
+c = code.InteractiveInterpreter({}); out = []; c.write = out.append; print(c.runsource("x = 2"), c.runsource("if x:"), c.runsource("1/0"), c.locals["x"], out[-1].splitlines()[-1])

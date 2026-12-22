@@ -1040,6 +1040,7 @@ private:
 
     void call(Expr* e) {
         int l = e->line;
+        if (e->a->k == EK::Name && e->a->s == "vars" && e->items.empty() && e->ops.empty()) e->a->s = "locals";         // vars() is locals(); the function vars() would see its own names
         if (isSuper(e)) {               // s = super()
             emit(OP_GET_GLOBAL, nameConst("super"), l);
             emit(OP_NIL, 0, l); emit(OP_GET_SUPER, nameConst(""), l);

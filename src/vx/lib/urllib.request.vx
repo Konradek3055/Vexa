@@ -160,3 +160,5 @@ def url2pathname(u):
     p = unquote(u)
     return p.lstrip("/").replace("/", "\\") if _os.name == "nt" and p[2:3] == ":" else p
 def parse_http_list(s): return [x.strip() for x in s.split(",")]
+getproxies_environment = getproxies
+proxy_bypass_environment = proxy_bypass

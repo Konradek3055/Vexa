@@ -1,0 +1,10 @@
+# The debugger needs hooks inside the interpreter, which VX does not have: only the names exist.
+__all__ = ["BdbQuit", "Bdb", "Breakpoint"]
+class BdbQuit(Exception): pass
+class Breakpoint: pass
+class Bdb:
+    def __init__(self, skip=None, nosigint=False): self.skip, self.breaks = set(skip) if skip else None, {}
+    def reset(self): pass
+    def set_trace(self, frame=None): raise NotImplementedError("VX has no debugger hooks (sys.settrace)")
+    run = runeval = runcall = runctx = set_trace
+    def set_quit(self): raise BdbQuit

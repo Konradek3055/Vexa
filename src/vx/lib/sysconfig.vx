@@ -1,0 +1,18 @@
+# profile: standard
+# Where VX keeps its files.
+import os, sys
+def get_python_version(): return f"{sys.version_info[0]}.{sys.version_info[1]}"
+def get_platform():
+    import platform
+    return "win-amd64" if os.name == "nt" else f"{sys.platform}-{platform.machine()}"
+_packages = next((p for p in sys.path if p.replace("\\", "/").endswith("vx_packages")), "vx_packages")
+_vars = {"py_version_short": get_python_version(), "prefix": sys.prefix if hasattr(sys, "prefix") else "", "SOABI": None, "EXT_SUFFIX": None, "Py_GIL_DISABLED": 0, "Py_DEBUG": 0}
+def get_config_vars(*names): return [_vars.get(n) for n in names] if names else dict(_vars)
+def get_config_var(name): return _vars.get(name)
+def get_scheme_names(): return ("vx",)
+def get_default_scheme(): return "vx"
+def get_preferred_scheme(key): return "vx"
+def get_path_names(): return ("stdlib", "platstdlib", "purelib", "platlib", "include", "scripts", "data")
+def get_paths(scheme="vx", vars=None, expand=True): return {n: _packages if n in ("purelib", "platlib") else os.path.join(_packages, n) for n in get_path_names()}
+def get_path(name, scheme="vx", vars=None, expand=True): return get_paths()[name]
+def is_python_build(check_home=None): return False

@@ -1,0 +1,2 @@
+# Checks of the interface.
+def validator(application): return application

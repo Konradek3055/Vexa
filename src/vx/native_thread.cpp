@@ -121,7 +121,7 @@ bool VM::stopThreads(double seconds) {
 void installThreads(VM& vm) {
     if (!vm.policy.threads) vm.fail("ImportError", "threads are not available in this profile");
     if (!vm.threads) vm.threads = std::make_shared<VM::Threads>();
-    ObjDict* m = vm.module("_thread");
+    ObjDict* m = vm.module("_threads");
     // start(fn, args): runs fn(*args) in a new thread → its number. The function must handle its own errors.
     put(vm, m, "start", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "start", argc, 2, 2);

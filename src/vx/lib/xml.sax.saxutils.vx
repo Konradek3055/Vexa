@@ -1,0 +1,36 @@
+# Escaping of text for XML.
+def escape(data, entities={}):
+    data = data.replace("&", "&amp;").replace(">", "&gt;").replace("<", "&lt;")
+    for k, v in entities.items(): data = data.replace(k, v)
+    return data
+def unescape(data, entities={}):
+    data = data.replace("&lt;", "<").replace("&gt;", ">")
+    for k, v in entities.items(): data = data.replace(k, v)
+    return data.replace("&amp;", "&")
+def quoteattr(data, entities={}):
+    data = escape(data, {**entities, "\n": "&#10;", "\r": "&#13;", "\t": "&#9;"})
+    if '"' not in data: return f'"{data}"'
+    return f"'{data}'" if "'" not in data else '"' + data.replace('"', "&quot;") + '"'
+from xml.sax.handler import ContentHandler
+class XMLGenerator(ContentHandler):
+    def __init__(self, out=None, encoding="iso-8859-1", short_empty_elements=False):
+        import sys
+        self._out, self._encoding, self._short, self._open = out or sys.stdout, encoding, short_empty_elements, False
+        try: out.write(""); self._w = self._out.write
+        except (TypeError, AttributeError): self._w = (lambda s: self._out.write(s.encode(encoding, "xmlcharrefreplace"))) if out is not None else self._out.write
+    def _close(self):
+        if self._open: self._w(">"); self._open = False
+    def startDocument(self): self._w(f'<?xml version="1.0" encoding="{self._encoding}"?>\n')
+    def endDocument(self): pass
+    def startElement(self, name, attrs):
+        self._close()
+        self._w("<" + name + "".join([f" {k}={quoteattr(v)}" for k, v in attrs.items()]))
+        if self._short: self._open = True
+        else: self._w(">")
+    def endElement(self, name):
+        if self._open: self._w("/>"); self._open = False
+        else: self._w(f"</{name}>")
+    def characters(self, content):
+        if content: self._close(); self._w(escape(content if isinstance(content, str) else content.decode(self._encoding)))
+    def ignorableWhitespace(self, content): self._close(); self._w(content)
+    def processingInstruction(self, target, data): self._close(); self._w(f"<?{target} {data}?>")

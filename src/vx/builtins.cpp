@@ -1572,7 +1572,7 @@ void VM::builtins() {
     });
     def("callable", [](VM& vm, int, Value* a, const KwArgs*) {
         if (a[0].isObj() && a[0].o->type != OT::Class && vm.opClass(a[0])) return Value::boolean(vm.opClass(a[0])->lookup(vm.str("__call__")) != nullptr);
-        return Value::boolean(a[0].isObj() && (a[0].o->type == OT::Closure || a[0].o->type == OT::Native || a[0].o->type == OT::Bound || a[0].o->type == OT::Class));
+        return Value::boolean(a[0].isObj() && (a[0].o->type == OT::Closure || a[0].o->type == OT::Native || a[0].o->type == OT::Bound || a[0].o->type == OT::Class || (a[0].o->type == OT::Desc && ((ObjDesc*)a[0].o)->kind == ObjDesc::Static)));
     });
     def("clamp", [](VM& vm, int, Value* a, const KwArgs*) {
         double x = vm.numArg(a[0], "clamp"), lo = vm.numArg(a[1], "clamp"), hi = vm.numArg(a[2], "clamp");
@@ -2042,6 +2042,15 @@ void VM::builtins() {
             return a[1];
         }
     });
+    static const auto mapLines = [](ObjFunc* fn, const ValVec& map) {         // code made from a tree: lines of its text → lines of the tree
+        std::vector<ObjFunc*> todo{fn};
+        while (!todo.empty()) {
+            ObjFunc* f = todo.back();
+            todo.pop_back();
+            for (auto& l : f->lines) if (l >= 1 && (size_t)l <= map.size() && map[(size_t)l - 1].isNum()) l = (int)map[(size_t)l - 1].n;
+            for (auto& c : f->consts) if (c.isObj() && c.o->type == OT::Func) todo.push_back((ObjFunc*)c.o);
+        }
+    };
     auto codeObject = [](VM& vm, ObjDict* d) {
         Value a[1] = {Value::obj(d)};
         return vm.callValue(vm.getAttr(vm.importModule(vm.str("_types")), vm.str("_code_from")), 1, a);
@@ -2065,11 +2074,13 @@ void VM::builtins() {
         ObjList* defs = vm.list();              // parameter → index of its default (VX): used by inspect
         for (int16_t i : f->defIdx) defs->v.push_back(Value::num(i));
         put("co_defaults", Value::obj(defs));
+        put("_function", a[0].isObj() && a[0].o->type == OT::Bound ? ((ObjBound*)a[0].o)->method : a[0]);
         put("co_doc", f->doc ? Value::obj(f->doc) : Value::nil());
         return codeObject(vm, d);
     });
     // eval / exec / compile: VX source run inside the same VM with the same limits
-    auto runSource = [](VM& vm, const char* what, int argc, Value* a, const KwArgs* kw, bool expr) -> Value {
+    auto runSource = [](VM& vm, const char* what, int argc, Value* a, const KwArgs* kw, const bool result) -> Value {
+        bool expr = result;
         needArgs(vm, what, argc, 1, 3);
         Value gv = argc > 1 ? a[1] : kwarg(kw, "globals"), lv = argc > 2 ? a[2] : kwarg(kw, "locals");
         ObjFunc* fn = nullptr;
@@ -2082,9 +2093,12 @@ void VM::builtins() {
             if (g != vm.globals) for (size_t i = 0; i < g->size(); i++) if (!scope->find(g->keys()[i])) scope->set(g->keys()[i], g->vals()[i]);
         }
         std::string src, name = "<string>";
+        Value lineMap;
         if (a[0].isObj() && a[0].o->type == OT::Inst && ((ObjInst*)a[0].o)->fields.count(vm.str("co_source"))) {               // compile(...)
             src = vm.toStr(vm.getAttr(a[0], vm.str("co_source")));
             name = vm.toStr(vm.getAttr(a[0], vm.str("co_filename")));
+            if (((ObjInst*)a[0].o)->fields.count(vm.str("co_mode"))) expr = vm.toStr(vm.getAttr(a[0], vm.str("co_mode"))) == "eval";
+            if (((ObjInst*)a[0].o)->fields.count(vm.str("co_linemap"))) lineMap = vm.getAttr(a[0], vm.str("co_linemap"));
         } else if (is(a[0], OT::Bytes)) src = ((ObjBytes*)a[0].o)->data;
         else if (is(a[0], OT::Str)) src = ((ObjStr*)a[0].o)->s;
         else vm.fail("TypeError", std::string(what) + "() arg 1 must be a string, bytes or code object");
@@ -2093,19 +2107,36 @@ void VM::builtins() {
         try { fn = compile(vm, src, name, expr); }
         catch (VxError& e) { vm.compilingGlobals = saved; if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         vm.compilingGlobals = saved;
+        if (is(lineMap, OT::List)) mapLines(fn, ((ObjList*)lineMap.o)->v);
         {
             VM::RootScope keep(vm);
             for (Value v : {gv, lv, Value::obj(g), Value::obj(scope), Value::obj(vm.alloc<ObjClosure>(fn))}) vm.roots.push_back(v);
             const Value run = vm.roots.back();
             VM::GcOpen open(vm);
             const Value out = vm.callValue(run, 0, nullptr);
-            return expr ? out : Value::nil();
+            return expr && result ? out : Value::nil();
         }
     };
     def("eval", [runSource](VM& vm, int argc, Value* a, const KwArgs* kw) { return runSource(vm, "eval", argc, a, kw, true); });
     def("exec", [runSource](VM& vm, int argc, Value* a, const KwArgs* kw) { return runSource(vm, "exec", argc, a, kw, false); });
     def("compile", [codeObject](VM& vm, int argc, Value* a, const KwArgs* kw) {
         needArgs(vm, "compile", argc, 1, 6);
+        Value lineMap;
+        const Value flags = argc > 3 ? a[3] : kwarg(kw, "flags");
+        const bool isTree = a[0].isObj() && a[0].o->type == OT::Inst && vm.modules->find(vm.strv("ast")) && ((ObjInst*)a[0].o)->cls->isSubclassOf((ObjClass*)vm.getAttr(vm.importModule(vm.str("ast")), vm.str("AST")).o);
+        if (isTree || (flags.isNum() && ((int64_t)flags.n & 1024))) {
+            Value file = argc > 1 ? a[1] : kwarg(kw, "filename"), m = argc > 2 ? a[2] : kwarg(kw, "mode"), args[3] = {a[0], file.isNil() ? vm.strv("<unknown>") : file, m.isNil() ? vm.strv("exec") : m};
+            const Value ast = vm.importModule(vm.str("ast"));
+            if (!isTree) return vm.callValue(vm.getAttr(ast, vm.str("parse")), 3, args);
+            if (flags.isNum() && ((int64_t)flags.n & 1024)) return a[0];
+            const Value t = vm.callValue(vm.getAttr(ast, vm.str("_compile")), 3, args);
+            VM::RootScope keep(vm);
+            vm.roots.push_back(t);
+            Value again[3] = {((ObjList*)t.o)->v[0], args[1], args[2]};
+            const Value code = vm.callValue(vm.global("compile"), 3, again);
+            vm.setAttr(code, vm.str("co_linemap"), ((ObjList*)t.o)->v[1]);
+            return code;
+        }
         std::string src = is(a[0], OT::Bytes) ? ((ObjBytes*)a[0].o)->data : asStr(vm, a[0], "compile")->s, name = argc > 1 ? vm.toStr(a[1]) : "<string>";
         Value mode = argc > 2 ? a[2] : kwarg(kw, "mode");
         const std::string kind = mode.isNil() ? "exec" : vm.toStr(mode);
@@ -2116,7 +2147,7 @@ void VM::builtins() {
         VM::RootScope keep(vm);
         vm.roots.push_back(Value::obj(d));
         auto put = [&](const char* k, Value v) { d->set(vm.strv(k), v); };
-        put("co_source", vm.text(src)); put("co_filename", vm.text(name)); put("co_name", vm.strv("<module>")); put("co_qualname", vm.strv("<module>")); put("co_firstlineno", Value::num(1));
+        put("co_mode", vm.strv(kind)); put("co_source", vm.text(src)); put("co_filename", vm.text(name)); put("co_name", vm.strv("<module>")); put("co_qualname", vm.strv("<module>")); put("co_firstlineno", Value::num(1));
         for (const char* k : {"co_argcount", "co_posonlyargcount", "co_kwonlyargcount", "co_nlocals", "co_flags"}) put(k, Value::num(0));
         return codeObject(vm, d);
     });
@@ -2285,6 +2316,7 @@ void VM::builtins() {
     objectClass = (ObjClass*)global("object").o;
     installObject();
     sliceClass = (ObjClass*)global("slice").o;
+    setGlobal("__debug__", Value::boolean(true));
     setGlobal("__type", global("type"));
     setGlobal("__isinstance", global("isinstance"));
     setGlobal("__hasattr", global("hasattr"));

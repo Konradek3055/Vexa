@@ -1,0 +1,36 @@
+import optparse, sys, io, contextlib, threading, urllib.request
+from optparse import OptionParser, OptionGroup, make_option
+sys.argv = ["prog.py"]
+def mk():
+    p = OptionParser(usage="usage: %prog [options] arg", version="%prog 1.0", description="Some long description text that goes on and on, to see how it is wrapped by the formatter at the right side.", epilog="The end.")
+    p.add_option("-f", "--file", dest="filename", help="write report to FILE", metavar="FILE", default="out")
+    p.add_option("-q", "--quiet", action="store_false", dest="verbose", default=True, help="don't print [default: %default] and a longer help text that needs more than a line")
+    p.add_option("-n", type="int", dest="num"); p.add_option("-c", action="count", default=0); p.add_option("--pt", nargs=2, type="float"); p.add_option("-a", action="append"); p.add_option("--mode", choices=["x", "y"])
+    g = OptionGroup(p, "Dangerous", "Careful."); g.add_option("-g", "--very-long-option-name-here", action="store_true", help="Group option."); p.add_option_group(g)
+    return p
+print(mk().format_help())
+for a in (["-f", "x", "-qn", "5", "rest", "--pt", "1", "2", "-ccc", "-a1", "-a", "2"], ["--fil=z", "--", "-q"], ["--mode", "y"], ["-n0x1f"]): o, r = mk().parse_args(a); print(sorted(o.__dict__.items()), r)
+for a in (["-n", "q"], ["-z"], ["--ver=1"], ["--mode", "k"], ["--pt", "1"], ["--v"], ["--help"], ["--version"]):
+    e, s = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stderr(e), contextlib.redirect_stdout(s):
+        try: mk().parse_args(a)
+        except SystemExit as x: c = x.code
+    print(c, e.getvalue().splitlines()[-1:], len(s.getvalue()))
+from http.cookiejar import CookieJar, http2time, MozillaCookieJar, DefaultCookiePolicy
+class R:
+    def __init__(s, *h): s.h = h
+    def info(s): return s
+    def get_all(s, n, d=None): return list(s.h)
+j = CookieJar(); q = urllib.request.Request("http://www.example.com/a/b")
+j.extract_cookies(R("a=1; Path=/; HttpOnly", "b=2; Domain=example.com; Max-Age=100; Secure", "c=3; Expires=Wed, 09 Jun 2100 10:18:14 GMT", "d=4; Domain=other.com", "e=5; Max-Age=0", "f=\"q w\""), q)
+print(sorted([(c.name, c.value, c.domain, c.path, c.secure, c.discard, c.domain_specified) for c in j]), len(j))
+for u in ("http://www.example.com/a/x", "https://sub.example.com/a", "http://www.example.com/", "http://zz.com/"): r = urllib.request.Request(u); j.add_cookie_header(r); print(u, r.get_header("Cookie"))
+print(http2time("Wed, 09 Feb 1994 22:23:32 GMT"), http2time("09-Feb-94 22:23:32 GMT"), http2time("Wed Feb  9 22:23:32 1994"), http2time("zz"), http2time("9 Feb 1994 22:23:32 +0100"))
+from wsgiref.simple_server import make_server, WSGIRequestHandler
+from wsgiref import util, headers
+class Q(WSGIRequestHandler):
+    def log_message(self, *a): pass
+def app(env, start): start("201 Made", [("Content-Type", "text/plain"), ("X-A", "b")]); return [f"{env['REQUEST_METHOD']} {env['PATH_INFO']} {env['QUERY_STRING']} {env['wsgi.input'].read(int(env.get('CONTENT_LENGTH') or 0))}".encode()]
+s = make_server("127.0.0.1", 0, app, handler_class=Q); t = threading.Thread(target=lambda: [s.handle_request() for _ in range(2)]); t.start()
+u = f"http://127.0.0.1:{s.server_address[1]}"; r = urllib.request.urlopen(u + "/x%20y?q=1"); print(r.status, r.reason, r.headers["X-A"], r.headers["Content-Length"], r.read()); print(urllib.request.urlopen(u + "/p", b"data").read()); t.join(); s.server_close()
+e = {"PATH_INFO": "/a/b"}; util.setup_testing_defaults(e); print(util.request_uri(e), util.shift_path_info(e), e["SCRIPT_NAME"], e["PATH_INFO"]); h = headers.Headers([("A", "1")]); h.add_header("C", "d", x="y"); h["a"] = "2"; print(h, bytes(h))

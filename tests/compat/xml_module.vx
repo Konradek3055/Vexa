@@ -1,0 +1,32 @@
+import xml.etree.ElementTree as ET, io, xml.sax, xml.sax.saxutils as su
+from xml.parsers import expat
+src = """<?xml version="1.0"?><!DOCTYPE d [<!ENTITY hi "hello &amp; bye"><!ENTITY m "<b>in</b>">]>
+<data xmlns:q="urn:q" a='1 &lt; 2'><!-- c --><c name="A"><r>1</r><y>2008</y><n name="X"/><n name="Y" d="E"/></c>
+ tail &hi; &#65;&#x42; <c name="B"><r>4</r><q:z q:k="v">t</q:z></c><![CDATA[<raw> & ]]>&m;</data>"""
+root = ET.fromstring(src)
+print(root.tag, root.attrib, len(root), [c.tag for c in root], repr(root[0].tail))
+for p in ("c", "./c/n", ".//n", "c/n[@name='Y']", "c[2]", "c[last()]", "c[r='4']", "c[r]/r", ".//n[@d]", "*", ".//n/..", "c/n[last()-1]", "{urn:q}z", ".//{urn:q}z", ".//{*}z", "c[@name!='A']", ".//r[.='1']"):
+    print(p, [(e.tag, dict(e.attrib)) for e in root.findall(p)])
+print(root.find(".//q:z", {"q": "urn:q"}).text, root.findtext("c/r"), root.findtext("zz", "none"), root.find("zz"))
+print(ET.tostring(root)); print(ET.tostring(root, encoding="unicode")); print(ET.tostring(root, encoding="utf-8", xml_declaration=True)[:50])
+e = ET.Element("a", {"x": 'q"<\n'}, y="2"); b = ET.SubElement(e, "b"); b.text = "ż<&>"; b.tail = "T"; e.append(ET.Comment("hey")); e.append(ET.PI("t", "d")); ET.SubElement(e, "{http://www.w3.org/1999/xhtml}p")
+print(ET.tostring(e), ET.tostring(e, "utf-8"), ET.tostring(e, "unicode", short_empty_elements=False), ET.tostring(e, "iso-8859-2"))
+ET.indent(root); print(ET.tostring(root, "unicode")); ET.dump(e)
+for bad in ("", "<a>", "<a></b>", "<a", "<a x=1/>", "<a x='1' x='2'/>", "<a/><b/>", "text", "<a>&zz;</a>", "<a>&</a>", "<a:b/>", "<a>\x01</a>", "<a b/>", "<1/>", "<a><!-- -- --></a>", "<a>]]></a>", "  <?xml version='1.0'?><a/>"):
+    try: ET.fromstring(bad); print("ok", bad)
+    except ET.ParseError as x: print(repr(bad), type(x).__name__, x if bad not in ("<a b/>", "<a><!-- -- --></a>", "<a>]]></a>", "<a x='1' x='2'/>", "<a>&</a>", "<a x=1/>") else str(x).split(":")[0], x.code)
+lol = "<!DOCTYPE l [<!ENTITY a0 'lollollollol'>" + "".join([f"<!ENTITY a{i} '{'&a%d;' % (i - 1) * 10}'>" for i in range(1, 10)]) + "]><l>&a9;</l>"
+try: ET.fromstring(lol); print("grew")
+except ET.ParseError as x: print("limit" in str(x))
+for ev, el in ET.iterparse(io.BytesIO(b"<a xmlns='u'><b>1</b><b>2</b></a>"), ("start", "end", "start-ns", "end-ns")): print(ev, el if not ET.iselement(el) else (el.tag, el.text))
+p = ET.XMLPullParser(["end"]); p.feed("<a><b/>"); print([x[1].tag for x in p.read_events()]); p.feed("</a>"); print([x[1].tag for x in p.read_events()])
+class H(xml.sax.ContentHandler):
+    def startElement(self, n, a): print("start", n, dict(a.items()))
+    def endElement(self, n): print("end", n)
+    def characters(self, c): print("text", repr(c))
+xml.sax.parseString("<x a='1'><y/>t&amp;u</x>", H())
+print(su.escape("<a&>"), su.unescape("&lt;&amp;"), su.quoteattr('a"b'), su.quoteattr("a\"'b"))
+P = expat.ParserCreate(); P.StartElementHandler = lambda *a: print(a, P.CurrentLineNumber); P.CharacterDataHandler = lambda s: print(repr(s)); P.Parse("<a>\n <b c='d'/></a>", True)
+print(ET.canonicalize("<a  b='1' a='2'><c/>x &lt;</a>"), ET.canonicalize('<r xmlns:n="u" xmlns="d"><n:x z="1" n:a="2"/></r>'))
+t = ET.ElementTree(ET.fromstring("<a><b/>é</a>")); f = io.BytesIO(); t.write(f, encoding="utf-8", xml_declaration=True); print(f.getvalue()); print(ET.parse(io.BytesIO("<?xml version='1.0' encoding='iso-8859-1'?><a>é</a>".encode("latin-1"))).getroot().text)
+import copy; c = copy.deepcopy(root[0]); print(ET.tostring(c, "unicode") == ET.tostring(root[0], "unicode"), c is root[0], list(root[0].itertext())[:3], bool(ET.QName("u", "t") == "{u}t"))

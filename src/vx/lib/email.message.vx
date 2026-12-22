@@ -1,22 +1,40 @@
 # Messages with headers: e-mail, HTTP, package metadata.
 class Message:
-    def __init__(self, policy=None): self._h, self._payload, self.preamble, self.epilogue, self.defects = [], None, None, None, []
+    _policy = None                    # None: the plain old rules, without asking a policy object
+    @property
+    def policy(self):
+        if self._policy is not None: return self._policy
+        from email.policy import compat32, default
+        return default if isinstance(self, EmailMessage) else compat32
+    @policy.setter
+    def policy(self, p): self._policy = p
+    def __init__(self, policy=None):
+        self._h, self._payload, self.preamble, self.epilogue, self.defects = [], None, None, None, []
+        if policy is not None: self._policy = policy
     def __len__(self): return len(self._h)
     def __contains__(self, n): return any([k.lower() == n.lower() for k, _ in self._h])
     def __getitem__(self, n): return self.get(n)
-    def __setitem__(self, n, v): self._h.append((n, str(v)))
+    def __setitem__(self, n, v):
+        p = self._policy
+        if p is not None:
+            most = p.header_max_count(n)
+            if most and len(self.get_all(n, [])) >= most: raise ValueError(f"There may be at most {most} {n} headers in a message")
+            self._h.append(p.header_store_parse(n, v))
+        else: self._h.append((n, str(v)))
+    def _v(self, n, v): return v if self._policy is None else self._policy.header_fetch_parse(n, v)
+    def set_raw(self, n, v): self._h.append((n, v))
     def __delitem__(self, n): self._h = [(k, v) for k, v in self._h if k.lower() != n.lower()]
     def __iter__(self): return iter(self.keys())
     def get(self, n, default=None):
         for k, v in self._h:
-            if k.lower() == n.lower(): return v
+            if k.lower() == n.lower(): return self._v(k, v)
         return default
-    def get_all(self, n, default=None): return [v for k, v in self._h if k.lower() == n.lower()] or default
+    def get_all(self, n, default=None): return [self._v(k, v) for k, v in self._h if k.lower() == n.lower()] or default
     getheader = get
     def keys(self): return [k for k, _ in self._h]
-    def values(self): return [v for _, v in self._h]
-    def items(self): return list(self._h)
-    raw_items = items
+    def values(self): return [self._v(k, v) for k, v in self._h]
+    def items(self): return [(k, self._v(k, v)) for k, v in self._h]
+    def raw_items(self): return list(self._h)
     def add_header(self, n, v, **params): self._h.append((n, "; ".join(([v] if v is not None else []) + [k.replace("_", "-") if x is None else f'{k.replace("_", "-")}="{x}"' for k, x in params.items()])))
     def replace_header(self, n, v):
         for i, (k, _) in enumerate(self._h):
@@ -64,8 +82,9 @@ class Message:
     def get_filename(self, failobj=None): return self.get_param("filename", None, "content-disposition") or self.get_param("name", failobj)
     def get_boundary(self, failobj=None): return self.get_param("boundary", failobj)
     def get_content_disposition(self): return (self._params("content-disposition")[0] or "").lower() or None
-    def as_string(self, unixfrom=False, maxheaderlen=0):
-        head = "".join([f"{k}: {v}\n" for k, v in self._h])
+    def as_string(self, unixfrom=False, maxheaderlen=0, policy=None):
+        p = policy or self._policy
+        head = "".join([f"{k}: {v}\n" if p is None else p.fold(k, v) for k, v in self._h])
         if not self.is_multipart(): return head + "\n" + (self._payload or "")
         b = self.get_boundary()
         if not b:
@@ -74,9 +93,9 @@ class Message:
             else: self["Content-Type"] = f'multipart/mixed; boundary="{b}"'
             return self.as_string()
         return head + "\n" + "".join([f"--{b}\n{p.as_string()}\n" for p in self._payload]) + f"--{b}--\n"
-    __str__ = as_string
-    def as_bytes(self, *a): return self.as_string().encode("utf-8", "surrogateescape")
-    __bytes__ = as_bytes
+    def __str__(self): return self.as_string()
+    def as_bytes(self, unixfrom=False, policy=None): return self.as_string(unixfrom, policy=policy).encode("utf-8", "surrogateescape")
+    def __bytes__(self): return self.as_bytes()
 class EmailMessage(Message):
     def set_content(self, text, subtype="plain", charset="utf-8", **kw):
         if isinstance(text, bytes):
