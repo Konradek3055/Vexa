@@ -31,7 +31,7 @@ Their own test suites, run with pytest inside VX (December 22, 2026, profile `st
 | six | 183 passed | 178 passed | 4 modules and names VX left out, 1 starts another program |
 | tabulate | 288 passed, 7 failed | 273 passed, 7 failed, 15 more skipped | needs numpy or another program |
 | blinker | 25 passed | 20 passed | weak references are cleared by the collector, not at once |
-| attrs | 1382 passed, 1 failed | 1344 passed | details of `repr`, `typing`, weak references; being worked on |
+| attrs | 1382 passed, 1 failed | 1353 passed | details of `repr`, `typing`, weak references; being worked on |
 
 pytest itself and hypothesis (6.130, pure Python) run in VX. A package that is not in this table may work; nobody has checked.
 
@@ -74,17 +74,19 @@ Tried so far: numpy 2.4 and 2.5, pandas 3.1, on Linux with CPython 3.11, 3.12, 3
 
 ## Speed
 
-`bench.vx` on one machine (Linux, 2 cores; best of three, milliseconds; less is better):
+December 22, 2026, one machine (Linux x64, 2 cores), best of nine, milliseconds; less is better. "Interpreter" is `--no-jit`.
 
-| | VX | CPython 3.13 |
-|---|---|---|
-| arithmetic, 3M steps | 97 | 164 |
-| fib(30) | 104 | 123 |
-| attributes, 300k | 16 | 24 |
-| objects of a class, 300k | 58 | 60 |
-| dicts as objects, 300k | 56 | 53 |
-| class with operators, 300k | 77 | 78 |
-| dict with 200k new texts | about 235 | about 170 |
+| | VX | VX interpreter | CPython 3.13 |
+|---|---|---|---|
+| arithmetic, 3M steps | 15 | 87 | 146 |
+| fib(30) | 23 | 83 | 82 |
+| attributes, 300k | 3.5 | 15 | 18 |
+| objects of a class, 300k | 13 | 43 | 35 |
+| class with operators, 300k | 16 | 59 | 45 |
+| dicts as objects, 300k | 35 | 42 | 33 |
+| dict with 200k new texts | 163 | 147 | 102 |
+| loop with floats, 1M | 2 | 29 | 101 |
+| prime sieve to 1M | 35 | 220 | 144 |
 
-VX is faster in arithmetic, calls and attributes, equal in making objects, and slower where many texts are made. Large
-library code (pytest) is still 5 to 15 times slower than in CPython: importing and compiling is not cached yet.
+The JIT helps code that loops over numbers and calls small functions and methods. It does nothing for code that spends its time in many
+different functions: the test suite of jinja2 needs 16 s in VX and 2 s in CPython, that of attrs 75 s and 15 s. Making texts is slower too.

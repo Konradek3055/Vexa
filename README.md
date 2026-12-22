@@ -34,6 +34,8 @@ vx --profile trusted build.vx                   may start other programs
 vx --profile sandbox --allow-read=data a.vx     single rights: --allow-… and --deny-… for read, write, net, env, threads, run
 ```
 
+Hot loops and functions become machine code (x64, ARM64); `--no-jit` turns that off, `--jit` turns it on in the sandbox.
+
 Only the host or the person at the command line chooses the profile. A program cannot change it.
 
 ## Packages

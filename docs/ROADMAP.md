@@ -53,17 +53,22 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 
 **C. Speed** (numbers in `VX_AND_PYTHON.md`)
 - [x] O(1) string indexing also outside ASCII, faster joining of texts, `deque.popleft` in O(1)
-- [ ] Faster than CPython on every line: open are creating strings and dicts
-- [ ] Compiled modules kept on disk: importing big packages is 5 to 15 times slower than in CPython
+- [x] JIT: 3 to 40 times faster loops, calls and attributes; missing attributes and exceptions no longer cost thousands of ns
+- [ ] Faster than CPython on every line: open are creating strings and dicts, methods of built-in types (`d.get`, `s.split`)
+- [ ] Large programs: the test suites of packages are still 5 to 8 times slower than in CPython
+- [ ] Compiled modules kept on disk: importing pytest takes 0.6 s, CPython with its cache 0.45 s
 - [ ] The owner's `bench_full.vx` in the repository, run in CI
 
 **D. Advanced VM** (details in 4.8)
 - [x] Inline caches for attributes and globals
 - [x] Garbage collection inside built-in calls; sweeping by chunks; memory goes back to the system
-- [ ] Hidden classes, quickening
-- [ ] 8-byte values (NaN-boxing): not started
-- [ ] Generational GC: not started
-- [ ] Baseline JIT for x64 and ARM64 with an interpreter fallback: not started
+- [x] Baseline JIT for x64 and ARM64 with an interpreter fallback (`src/vx/jit.cpp`); tested with random programs against the interpreter and
+  CPython on Linux x64, Linux ARM64 and Windows. Off in the sandbox and in the engine until it has more hours behind it (`--jit` turns it on)
+- [x] Generational GC: old garbage waits, small collections see only what is new or changed; no moving
+- [ ] JIT: float and int lists without boxes, inlining of small functions, texts and dicts, loops with `try`
+- [ ] 8-byte values (NaN-boxing): looked at, put off. The JIT already keeps numbers in registers, and lists of numbers already take less memory
+  than in CPython. It would halve them again, but integers would be exact only to about 2^50 before they become big ones, and every line
+  that touches a value changes: the VM, the JIT, the engine
 
 **E. PyPI and VXPM** (details in 4.4–4.6)
 - [x] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache, `vx pm check`

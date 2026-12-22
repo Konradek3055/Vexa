@@ -135,6 +135,15 @@ Next: the checklist in `docs/ROADMAP.md`, section 1b (features first, then speed
 7. Remaining English cleanup: engine, editor and studio templates (ROADMAP 1b, part F).
 8. Rename to the final name (command, extensions, messages) when the owner decides.
 
+### December 22, 2026
+
+- CPython bridge (`lib/cpython.vx`, `native_python.cpp`): numpy and pandas in VX programs, `trusted` only. Test: `tests/bridge.py`.
+- JIT (`jit.cpp`, `jit_asm.h`) for loops, functions, methods, constructors. Test: `tests/jit.py`; run it with several seeds and also with other
+  values of `VX_JIT_HOT` after every change: one bug showed only when the GC interrupted a loop at the first instruction of a function.
+- Generational GC. `-DVX_GC_STRESS=331 -DVX_GC_VERIFY` proves that no write was missed.
+- Where time goes in large programs: count it per VX function before guessing. `hasattr` on a missing attribute had cost 200 times what it costs
+  in CPython, because of a C++ exception; `findAttr` and `handle` in `VM::execute` are the ways around it.
+
 ## 4. Engine state and next steps
 
 - **Works:**
