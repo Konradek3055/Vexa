@@ -1,0 +1,26 @@
+# Cells of closures, source text, types.new_class
+import types, inspect, typing, copy
+def mk():
+    n=1; m=2
+    def f(): return n+m
+    def g(v): nonlocal n; n=v
+    return f,g
+f,g=mk(); print(f.__code__.co_freevars, [c.cell_contents for c in f.__closure__]); f.__closure__[0].cell_contents=10; print(f()); g(5); print(f.__closure__[0].cell_contents, f.__closure__[1]==f.__closure__[1])
+class A:
+    def w(self): return __class__
+    def s(self): return super().__init__
+    def p(self): return 1
+print(A.w.__code__.co_freevars, A.w.__closure__[0].cell_contents, A.p.__closure__)
+class B: pass
+A.w.__closure__[0].cell_contents=B; print(A().w())
+c=types.CellType()
+try: c.cell_contents
+except ValueError as e: print(e)
+c.cell_contents=3; print(c.cell_contents, types.CellType(1)==types.CellType(1))
+print(type(None)(), type(...)(), type(NotImplemented)(), typing.List[int] is typing.List[int], typing.Dict[str,int] is typing.Dict[str,int])
+T=typing.TypeVar("T"); N=types.new_class("N",(typing.Generic[T],),{},lambda ns: ns.update(a=1)); print(N.__orig_bases__, N.a, N.__bases__)
+l = lambda x: x+1
+q = [lambda a,
+       b: a, 5]
+print(inspect.getsource(l), inspect.getsource(q[0]), inspect.getsourcelines(mk)[1], inspect.getsource(A.w), inspect.getsource(A))
+print(str.lower is str.lower, str.lower == str.lower, list.append is list.append, {str.lower: 1}[str.lower])

@@ -1098,7 +1098,7 @@ _NAMED, _TUPLE, _YIELD, _TEST, _OR, _AND, _NOT, _COMPARE, _EXPR, _FACTOR, _AWAIT
 class _Writer:
     def __init__(self): self.out, self.pad, self.where, self.now = [], "", [], 1
     def line(self, t): self.out.append(self.pad + t); self.where += [self.now] * (t.count("\n") + 1)
-    compiling = False
+    compiling, at, plain = False, None, True
     def name(self, n):
         """Trees may hold names that are no names in a text; compile() turns these back."""
         return "__vxn_" + n.encode().hex() + "_" if self.compiling and not n.isidentifier() else n
@@ -1118,6 +1118,12 @@ class _Writer:
         return ("u" if c.kind == "u" else "") + q + r + q
     def stmt(self, n): self.now = getattr(n, "lineno", None) or self.now; getattr(self, "s_" + type(n).__name__)(n)
     def e(self, n, level=_TEST):
+        at, old = getattr(n, "lineno", None), self.at
+        if self.compiling and self.plain and at is not None and at != (old or self.now):
+            self.at = at
+            t, p = getattr(self, "e_" + type(n).__name__)(n)
+            self.at = old
+            return f"\2{at}\2({t})\2{old or 0}\2" if p < level else f"\2{at}\2{t}\2{old or 0}\2"
         t, p = getattr(self, "e_" + type(n).__name__)(n)
         return f"({t})" if p < level else t
     def s_Expr(self, n): self.line(self.e(n.value, _YIELD))
@@ -1273,6 +1279,10 @@ class _Writer:
             else: out += self.fv(v if isinstance(v, FormattedValue) else FormattedValue(v, -1, None), q)
         return out
     def e_JoinedStr(self, n):
+        old, self.plain = self.plain, False
+        try: return self._joined(n)
+        finally: self.plain = old
+    def _joined(self, n):
         best = None
         for q in ("'", '"', "'''", '"""'):                      # quotes that nothing inside uses, when there are any
             t = self.fbody(n, q[0])
@@ -1281,7 +1291,10 @@ class _Writer:
             if len(q) == 3: t = self.fbody(n, "")
             return f"f{q}{t}{q}", _ATOM
         return f"f{best[0]}{best[1]}{best[0]}", _ATOM
-    def e_FormattedValue(self, n): return f"f'{self.fv(n, chr(39))}'", _ATOM
+    def e_FormattedValue(self, n):
+        old, self.plain = self.plain, False
+        try: return f"f'{self.fv(n, chr(39))}'", _ATOM
+        finally: self.plain = old
 def unparse(ast_obj):
     w = _Writer()
     if isinstance(ast_obj, (Module, Interactive)):

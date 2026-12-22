@@ -149,13 +149,12 @@ def _template(pattern, t):
     if t in pattern._t: return pattern._t[t]
     b = isinstance(t, (bytes, bytearray))
     if not b and not isinstance(t, str): raise TypeError(f"decoding to str: need a bytes-like object, {type(t).__name__} found" if isinstance(pattern.pattern, str) else "sequence item 0: expected a bytes-like object")
-    if b is isinstance(pattern.pattern, str): raise TypeError("sequence item 1: expected str instance, bytes found" if b else "sequence item 1: expected a bytes-like object, str found")
     s = bytes(t).decode("latin-1") if b else str(t)
     out, i, n, text = [], 0, len(s), []
     def group(g, at):
-        if text:
-            out.append("".join(text))
-            text.clear()
+        x = "".join(text)
+        if x: out.append(x)
+        text.clear()
         if g > pattern.groups: raise PatternError(f"invalid group reference {g}", t, at)
         out.append(g)
     while i < n:
@@ -198,7 +197,10 @@ def _template(pattern, t):
             e = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}.get(d)
             if e is None and d.isascii() and d.isalpha(): raise PatternError("bad escape \\" + d, t, k)
             text.append("\\" + d if e is None else e)
-    if text: out.append("".join(text))
+    x = "".join(text)
+    if x: out.append(x)
+    wrong = b is isinstance(pattern.pattern, str)
+    if wrong and any([isinstance(x, str) for x in out]): raise TypeError("sequence item 1: expected str instance, bytes found" if b else "sequence item 1: expected a bytes-like object, str found")
     if b: out = [x if isinstance(x, int) else x.encode("latin-1") for x in out]
     if len(pattern._t) > 50: pattern._t.clear()
     pattern._t[t] = out

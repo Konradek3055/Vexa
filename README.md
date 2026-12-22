@@ -4,7 +4,7 @@ Vexa is the home of the **VX language** and **VX Engine**:
 
 - **VX** – a fast, general-purpose, Python-like programming language with its own compiler and C++20 bytecode VM.
   It is designed for standalone applications, command-line tools, automation, data processing and other software.
-  It supports generators, `match`, big integers, `re`, `datetime`, `collections`, `hashlib` and more.
+  It covers the Python 3.13 language, about 200 modules of its standard library, and installs pure-Python packages from PyPI.
   Runs independently as `vx` / `vx.exe` on Windows, Linux (x64/ARM64) and Android ARM64.
 - **VXScript** – the game scripting layer built on the same VM core and engine APIs. It does not replace or limit
   the general-purpose VX language.
@@ -21,22 +21,31 @@ The engine powers the game studio in [VirtualExchange](https://github.com/Konrad
 VX uses host-selected execution profiles. They control which capabilities a program receives;
 they do not define separate languages or separate virtual machines.
 
-| Profile | Purpose | Current status |
+| Profile | What a program may do | Used by |
 |---|---|---|
-| `sandbox` | Restricted execution for game scripts and AI-generated content. Filesystem, network and OS access are disabled by default; execution and memory budgets apply. | Used by the engine host. |
-| `standard` | Standalone applications with filesystem, OS, socket and HTTP modules, plus larger resource limits. | Default profile of the standalone `vx` CLI. |
-| `trusted` | Intended for explicitly trusted code and future native integrations. | Planned; not yet available as a complete profile. |
+| `sandbox` | No files, network, environment, threads or other programs. Budgets for instructions, memory and recursion that a program cannot catch. | Game scripts and AI code in the engine; `--profile sandbox` |
+| `standard` | Files, network, environment, threads. No other programs. | Default of the `vx` command |
+| `trusted` | Everything in `standard`, and running other programs (`subprocess`, `os.system`). | `--profile trusted` |
 
-### Selecting a profile
+```
+vx program.vx                                   standard
+vx --profile sandbox program.vx                 for code you do not trust
+vx --profile trusted build.vx                   may start other programs
+vx --profile sandbox --allow-read=data a.vx     single rights: --allow-… and --deny-… for read, write, net, env, threads, run
+```
 
-- `vx program.vx` runs in `standard` automatically.
-- Running `vx` without a file starts the REPL in `standard`.
-- VX Engine creates a restricted `sandbox` VM for its game scripts.
-- There is currently no public `--profile` command-line switch.
-- `trusted` cannot currently be selected.
+Only the host or the person at the command line chooses the profile. A program cannot change it.
 
-Profile selection is controlled by the host application. A VX program cannot grant itself
-additional permissions by changing its source code.
+## Packages
+
+VXPM (`vx pm`) installs packages from PyPI that are written in Python: it reads the metadata, solves the versions, checks
+SHA-256 hashes, and writes `vx.toml` and `vx.lock`. No code of a package runs during installation.
+
+```
+vx pm init · vx pm add jinja2 click · vx pm install --locked · vx pm list | tree | verify | check | run
+```
+
+Results of the packages' own test suites are in `docs/VX_AND_PYTHON.md`. Packages with compiled extensions (numpy) do not run yet.
 
 ## Build on Windows
 
@@ -70,7 +79,10 @@ Linux: `./build_pc.sh`.
 ## Tests
 
 ```
-g++ -std=c++20 -O2 src/vx/*.cpp tests/vx_tests.cpp -o vx_tests && ./vx_tests
+g++ -std=c++20 -O2 src/vx/*.cpp tests/vx_tests.cpp -o vx_tests -ldl -lpthread && ./vx_tests
+python3 tests/compat.py ./vx      # the same programs in VX and CPython
+python3 tests/packages.py ./vx    # programs that use packages from PyPI
+python3 tests/security.py ./vx    # attempts to leave the sandbox or crash the VM
 ```
 
 CI runs the tests (also under ASan/UBSan), renders the examples headless and builds Windows, Linux and Android.

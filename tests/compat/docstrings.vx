@@ -1,0 +1,30 @@
+# Docstrings, __getattribute__, hash()
+def f():
+    """One.
+
+        two
+      three
+    """
+class A:
+    """  Doc
+
+    x
+    	tab
+    """
+    def __getattr__(self, n): return "ga"
+    @property
+    def p(self): raise AttributeError("I am")
+    def q(self): 
+        """a
+        b"""
+        try: return object.__getattribute__(self, "p")
+        except AttributeError as e: return str(e)
+    def __hash__(self): print("h"); return 5
+print(repr(f.__doc__), repr(A.__doc__), repr(A.q.__doc__), A().q(), A().p, A().zz)
+hash(A())
+class G:
+    def __getattribute__(self, n): return super().__getattribute__(n)
+    def __getattr__(self, n): print("G", n); return 1
+print(G().a)
+for t in ("a", "\n  a\n  b\n", "x\n\n    y\n   z  \n", " \n", "a\n b\nc"):
+    exec("def g():\n  " + repr(t)); print(repr(g.__doc__))

@@ -38,37 +38,36 @@ The profile is chosen by the host (engine, `vx` CLI or server) and can never be 
 The order set by the owner: everything Python has first, then speed, then an advanced VM, then PyPI. Every item needs
 tests compared with CPython, clean sanitizers and a benchmark before and after. The sandbox is never weakened.
 
-**A. Language**
-- [ ] `async` / `await`, async generators, a task scheduler (`asyncio`-style)
-- [ ] Subclassing built-in types: `class X(dict)`, `list`, `str`, `int`, `tuple`
-- [ ] `__new__` in metaclasses, `__getattribute__`, enforced `__slots__`
-- [ ] `__context__` of exceptions, `except*`, stack traces with every frame
-- [ ] Live `obj.__dict__`, live dict views (`keys`, `items`, `values`)
-- [ ] `bytearray`, `memoryview`, `complex`; `with (a as x, b as y):`; hex literals above 13 digits
+**A. Language** (done, December 22, 2026)
+- [x] `async` / `await`, async generators, `asyncio`
+- [x] Subclassing built-in types, `__new__` in metaclasses, `__getattribute__`, enforced `__slots__`
+- [x] `__context__`, `except*`, stack traces with every frame, real globals and code in frames
+- [x] Live `obj.__dict__` and dict views, `bytearray`, `memoryview.cast`, `complex`, long hex literals
+- [x] Type parameters (`def f[T]`, `class X[T]`, `type X = …`), character names (`\N{…}`)
 
-**B. Standard library**
-- [ ] `pathlib`, `logging`, `argparse`, `decimal`, `fractions`
-- [ ] `os.path`, `subprocess` (trusted profile only), `threading`, `queue`
-- [ ] `zlib`, `gzip`, `zipfile`, `sqlite3`, `uuid`, `secrets`, `pprint`, `cmath`
-- [ ] `tzinfo` in `datetime`, lookbehind in `re`, `https` (TLS)
+**B. Standard library** (done except for the names in `VX_AND_PYTHON.md`, "Not there")
+- [x] pathlib, logging, argparse, decimal, fractions, os.path, subprocess (`trusted`), threading, queue, zlib, gzip,
+  zipfile, sqlite3, uuid, secrets, pprint, cmath, tzinfo and zoneinfo, lookbehind in `re`, TLS
+- [x] ast, xml, email, unittest, doctest, xmlrpc, smtplib, shelve, wave and more
+- [ ] ctypes, termios, xml.dom, readline, profilers
 
-**C. Speed: faster than CPython on every benchmark line**
-- [ ] Creating strings (about 3x slower today; suspects: interning of every short string, GC growth)
-- [ ] Creating instances and dicts (about 2x slower)
-- [ ] Function calls, operators on user classes
-- [ ] O(1) string indexing, `deque.popleft` in O(1)
+**C. Speed** (numbers in `VX_AND_PYTHON.md`)
+- [x] O(1) string indexing also outside ASCII, faster joining of texts, `deque.popleft` in O(1)
+- [ ] Faster than CPython on every line: open are creating strings and dicts
+- [ ] Compiled modules kept on disk: importing big packages is 5 to 15 times slower than in CPython
 - [ ] The owner's `bench_full.vx` in the repository, run in CI
 
 **D. Advanced VM** (details in 4.8)
-- [ ] Hidden classes and attribute inline caches
-- [ ] Quickening (type-specialised opcodes)
-- [ ] 8-byte values (NaN-boxing experiment)
-- [ ] Generational GC
-- [ ] Baseline JIT for x64 and ARM64 with an interpreter fallback
+- [x] Inline caches for attributes and globals
+- [x] Garbage collection inside built-in calls; sweeping by chunks; memory goes back to the system
+- [ ] Hidden classes, quickening
+- [ ] 8-byte values (NaN-boxing): not started
+- [ ] Generational GC: not started
+- [ ] Baseline JIT for x64 and ARM64 with an interpreter fallback: not started
 
 **E. PyPI and VXPM** (details in 4.4–4.6)
-- [ ] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache
-- [ ] Pure-Python packages compiled to VX bytecode, checked with each package's own tests
+- [x] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache, `vx pm check`
+- [x] Pure-Python packages, checked with each package's own tests (table in `VX_AND_PYTHON.md`)
 - [ ] Native C ABI for extensions
 - [ ] Optional CPython bridge for packages such as numpy
 

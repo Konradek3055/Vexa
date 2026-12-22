@@ -128,23 +128,10 @@ def findsource(o):
     while n > 0 and not re.match(rf"\s*(async\s+)?def\s+{re.escape(name)}\b|.*\blambda\b", lines[n]): n -= 1
     while n > 0 and lines[n - 1].lstrip().startswith("@"): n -= 1
     return lines, n
-def getblock(lines):
-    ind = len(lines[0]) - len(lines[0].lstrip())
-    out, body, depth = [], False, 0
-    for l in lines:
-        s = l.strip()
-        if out and s and not s.startswith("#") and depth <= 0:
-            n = len(l) - len(l.lstrip())
-            if n < ind or n == ind and body and not s.startswith((")", "]", "}")): break
-        out.append(l)
-        if s and not s.startswith(("@", "#")):
-            depth += sum([s.count(c) for c in "([{"]) - sum([s.count(c) for c in ")]}"])
-            if depth <= 0: body = True
-    while out and not out[-1].strip() or out and out[-1].strip().startswith("#") and len(out[-1]) - len(out[-1].lstrip()) <= ind: out.pop()
-    return out
 def getsourcelines(o):
     lines, n = findsource(o)
     return (lines, 0) if ismodule(o) else (getblock(lines[n:]), n + 1)
+def _lambda_lines(lines): return getblock(lines)
 def getsource(o): return "".join(getsourcelines(o)[0])
 def getcomments(o): return None
 

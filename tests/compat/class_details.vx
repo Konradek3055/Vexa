@@ -169,3 +169,21 @@ class Ns:
     def __set__(s, o, v): o.__dict__["q"] = v * 2
 class Oq: q = Ns()
 o = Oq(); o.q = 4; print(o.q, o.__dict__); o.__dict__["q"] = 1; print(o.q)
+import functools, re
+class I(int): pass
+class H:
+    def __hash__(self): return I(7)
+print(hash(H()), {H():1} is not None)
+class S:
+    __slots__=("__call__","v")
+    def __init__(self): self.__call__=lambda a: a+1
+print(S()(4), callable(S()))
+def mk(_c):
+    __class__=_c
+    def __getattr__(self, n): return super().__repr__()[:3], n
+    return __getattr__
+class Z: pass
+Z.__getattr__=mk(Z); print(Z().q)
+for b in ("__lt__","__le__","__gt__","__ge__"):
+    C=functools.total_ordering(type("C",(),{b: lambda s,o: True, "__eq__": lambda s,o: False}))
+    print([getattr(C,n).__doc__ for n in ("__lt__","__le__","__gt__","__ge__") if n!=b])

@@ -22,11 +22,10 @@ VX uses host-selected execution profiles:
   Filesystem, network and OS access are disabled by default, with execution and memory budgets.
 - **`standard`** – the default profile of the standalone `vx` CLI. It provides filesystem, OS, socket and HTTP modules,
   with larger resource limits.
-- **`trusted`** – planned for explicitly trusted code and future native integrations. It is not yet available
-  as a complete profile.
+- **`trusted`** – `standard` plus the right to run other programs, for code you trust.
 
-Run `vx program.vx` to use the `standard` profile. The engine selects its restricted sandbox internally.
-There is currently no public `--profile` switch.
+`vx program.vx` uses `standard`; `vx --profile sandbox|standard|trusted` and `--allow-…` / `--deny-…` change it.
+The engine selects its restricted sandbox internally.
 
 ## VXScript and VX Engine
 

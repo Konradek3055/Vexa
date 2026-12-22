@@ -34,6 +34,31 @@ struct FuncState {
     int nslots = 0;         // local slots handed out so far
 };
 
+/** A docstring without the indentation its lines share (as Python 3.13 stores it). */
+std::string cleanDoc(const std::string& given) {
+    std::string s;
+    size_t col = 0;
+    for (char c : given) {
+        if (c == '\t') { do { s += ' '; } while (++col % 8); continue; }
+        s += c;
+        col = c == '\n' ? 0 : col + (((unsigned char)c & 0xC0) != 0x80);
+    }
+    size_t margin = std::string::npos;
+    for (size_t i = s.find('\n'); i != std::string::npos; i = s.find('\n', i + 1)) {
+        size_t k = i + 1;
+        while (k < s.size() && s[k] == ' ') k++;
+        if (k < s.size() && s[k] != '\n') margin = std::min(margin, k - i - 1);
+    }
+    std::string out;
+    size_t i = 0;
+    while (i < s.size() && s[i] == ' ') i++;
+    for (; i < s.size(); i++) {
+        out += s[i];
+        if (s[i] == '\n') for (size_t k = 0; k < (margin == std::string::npos ? s.size() : margin) && i + 1 < s.size() && s[i + 1] == ' '; k++) i++;
+    }
+    return out;
+}
+
 class Compiler {
 public:
     Compiler(VM& vm) : vm(vm) {}
@@ -48,7 +73,7 @@ public:
         fs.module = true;
         fn->file = name;
         file = name;
-        if (!body.empty() && body[0]->k == SK::Expr && body[0]->e && body[0]->e->k == EK::Str) fn->doc = vm.str(body[0]->e->s);
+        if (!body.empty() && body[0]->k == SK::Expr && body[0]->e && body[0]->e->k == EK::Str) fn->doc = vm.str(cleanDoc(body[0]->e->s));
         cur = &fs;
         { std::set<std::string> globs; collect(body, moduleNames, globs); if (scope) fs.globals = globs; }
         if (scope) {                    // the argument holds the locals; names are looked up like in the body of a class
@@ -154,7 +179,7 @@ private:
     int resolveUpval(FuncState* fs, const std::string& n) {
         if (n == ".0" && fs->enclosing && fs->enclosing->module && !fs->enclosing->classes.empty() && fs->enclosing->classes.back().scope) {        // the locals of exec() in a comprehension
             for (size_t i = 0; i < fs->upvalNames.size(); i++) if (fs->upvalNames[i] == n) return (int)i;
-            fs->upvalNames.push_back(n);
+            fs->upvalNames.push_back(n); fs->fn->upNames.push_back(n);
             fs->fn->upvals.push_back({true, 0});
             return (int)fs->upvalNames.size() - 1;
         }
@@ -163,14 +188,14 @@ private:
         FuncState* enc = fs->enclosing;
         auto it = enc->locals.find(n);
         if (it != enc->locals.end() && !enc->globals.count(n)) {
-            fs->upvalNames.push_back(n);
+            fs->upvalNames.push_back(n); fs->fn->upNames.push_back(n);
             fs->fn->upvals.push_back({true, (uint16_t)it->second});
             return (int)fs->upvalNames.size() - 1;
         }
         if (enc->globals.count(n)) return -1;
         int up = resolveUpval(enc, n);
         if (up < 0) return -1;
-        fs->upvalNames.push_back(n);
+        fs->upvalNames.push_back(n); fs->fn->upNames.push_back(n);
         fs->fn->upvals.push_back({false, (uint16_t)up});
         return (int)fs->upvalNames.size() - 1;
     }
@@ -195,7 +220,7 @@ private:
             int up = resolveUpval(cur, n);
             if (up >= 0) { emit(OP_GET_UPVAL, up, line); return; }
             if (cur->inlined) if (const int s = resolveUpval(cur, ".0"); s >= 0) { emit(OP_GET_UPVAL, s, line); emit(OP_CLASS_NAME, nameConst(n), line); return; }
-            if (n == "__class__") { emit(OP_NIL, 0, line); emit(OP_GET_SUPER, nameConst(""), line); return; }      // the class around this method
+            if (n == "__class__") { cur->fn->usesClass = true; emit(OP_NIL, 0, line); emit(OP_GET_SUPER, nameConst(""), line); return; }      // the class around this method
         }
         if (!cur->classes.empty() && !cur->globals.count(n)) { emit(OP_GET_LOCAL, cur->classes.back().slot, line); emit(OP_CLASS_NAME, nameConst(n), line); return; }
         emit(OP_GET_GLOBAL, nameConst(n), line);
@@ -382,6 +407,7 @@ private:
                 break;
             case SK::Def:
                 for (auto& d : s->decos) expr(d.get());
+                defLine = s->decos.empty() ? 0 : s->decos[0]->line;
                 function(s->name, s->params, s->body, nullptr, l, cur->inClass() || (cur->fn && cur->fn->isMethod && cur->fn->name.rfind("<generic parameters of ", 0) == 0), s->async, s->ann.get());
                 if (cur->inClass()) emit(OP_SET_OWNER, cur->classes.back().slot, l);
                 for (size_t i = 0; i < s->decos.size(); i++) emit(OP_CALL, 1, l);
@@ -680,7 +706,7 @@ private:
         cur->tries.clear();
         cur->classes.push_back({slot, {}, qualify(s->name)});
         if (!s->body.empty() && s->body[0]->k == SK::Expr && s->body[0]->e->k == EK::Str) {
-            emit(OP_CONST, nameConst(s->body[0]->e->s), l);
+            emit(OP_CONST, nameConst(cleanDoc(s->body[0]->e->s)), l);
             storeName("__doc__", l);
         }
         for (auto& m : s->body) {
@@ -784,6 +810,7 @@ private:
         for (auto& [n, slot] : fs.locals) if (slot < fn->nlocals) fn->localNames[(size_t)slot] = n;
     }
 
+    int defLine = 0;                     // line of the first decorator of the next function
     void function(const std::string& name, const std::vector<Param>& params, const Block& body, Expr* lambdaBody, int line, bool method, bool async = false, Expr* returns = nullptr) {
         const std::string qual = qualify(name);
         // Default values are evaluated in the defining scope
@@ -799,6 +826,8 @@ private:
         uint32_t k = constant(Value::obj(fn));
         fn->name = name;
         fn->globals = vm.compilingGlobals;
+        fn->firstLine = defLine ? defLine : line;
+        defLine = 0;
         if (qual != name) fn->qual = qual;
         fn->isMethod = method;
         fn->file = file;
@@ -831,7 +860,7 @@ private:
         for (auto& g : globs) if (g[0] != '\x02') fs.globals.insert(g);
         for (auto& n : assigned) if (!globs.count(n) && !globs.count("\x02" + n) && !fs.locals.count(n)) fs.locals[n] = (int)fs.locals.size();
         fs.nslots = fn->nlocals = (int)fs.locals.size();
-        if (!body.empty() && body[0]->k == SK::Expr && body[0]->e && body[0]->e->k == EK::Str) fn->doc = vm.str(body[0]->e->s);
+        if (!body.empty() && body[0]->k == SK::Expr && body[0]->e && body[0]->e->k == EK::Str) fn->doc = vm.str(cleanDoc(body[0]->e->s));
         FuncState* saved = cur;
         cur = &fs;
         if (async) { YieldFinder y; for (auto& s2 : body) y.stmt(s2.get()); fs.yields = y.found; }
@@ -1061,7 +1090,16 @@ private:
     }
 
     /** super() without arguments: the class and the object are those of the method around it. */
-    bool isSuper(Expr* e) { return e->k == EK::Call && e->a->k == EK::Name && e->a->s == "super" && e->items.empty() && e->ops.empty(); }
+    bool isSuper(Expr* e) {
+        if (!(e->k == EK::Call && e->a->k == EK::Name && e->a->s == "super" && e->items.empty() && e->ops.empty())) return false;
+        // a function made outside of a class whose surroundings define __class__ themselves (attrs builds methods this way)
+        if (cur->fn && !cur->module && !cur->fn->paramNames.empty()) for (FuncState* f = cur; f && !f->module; f = f->enclosing) if (f->locals.count("__class__")) {
+            for (const std::string& n : {std::string("__class__"), cur->fn->paramNames[0]->s}) { auto x = std::make_unique<Expr>(EK::Name, e->line); x->s = n; e->items.push_back(std::move(x)); }
+            return false;
+        }
+        if (cur->fn) cur->fn->usesClass = true;
+        return true;
+    }
     void loadSelf(int l) {
         FuncState* m = cur;
         while (m && !m->module && (!m->fn->isMethod || (m->fn->nparams == 0 && m->fn->varargs != 0))) m = m->enclosing;

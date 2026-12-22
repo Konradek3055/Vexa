@@ -40,9 +40,31 @@ class ModuleType(metaclass=_ModuleMeta):
 ModuleType.__name__ = ModuleType.__qualname__ = "module"
 ModuleType.__module__ = "builtins"
 class CellType:
+    __slots__ = ("_v", "_fn", "_i")
     def __init__(self, *v):
-        if v: self.cell_contents = v[0]
-    def __repr__(self): return "<cell>" if hasattr(self, "cell_contents") else "<cell: empty>"
+        if len(v) > 1: raise TypeError(f"cell expected at most 1 argument, got {len(v)}")
+        self._fn, self._v = None, v
+    @property
+    def cell_contents(self):
+        if self._fn is not None: return __cell(self._fn, self._i)
+        if not self._v: raise ValueError("Cell is empty")
+        return self._v[0]
+    @cell_contents.setter
+    def cell_contents(self, v):
+        if self._fn is not None: __cell(self._fn, self._i, v)
+        else: self._v = (v,)
+    @cell_contents.deleter
+    def cell_contents(self): self._v = ()
+    def _key(self):
+        try: return (self.cell_contents,)
+        except ValueError: return ()
+    def __eq__(self, o): return self._key() == o._key() if isinstance(o, CellType) else NotImplemented
+    __hash__ = None
+    def __repr__(self): k = self._key(); return f"<cell at {id(self):#x}: {type(k[0]).__name__} object at {id(k[0]):#x}>" if k else f"<cell at {id(self):#x}: empty>"
+def _closure_cell(fn, i):
+    c = CellType()
+    c._fn, c._i = fn, i
+    return c
 CellType.__name__ = CellType.__qualname__ = "cell"
 class mappingproxy:
     """Read-only view of a dict."""
@@ -76,10 +98,15 @@ def resolve_bases(bases):
 def get_original_bases(cls): return cls.__dict__.get("__orig_bases__", cls.__bases__)
 def prepare_class(name, bases=(), kwds=None):
     kwds = dict(kwds or {})
-    return kwds.pop("metaclass", type(bases[0]) if bases else type), {}, kwds
+    meta = kwds.pop("metaclass", type(bases[0]) if bases else type)
+    if isinstance(meta, type):
+        for b in bases:
+            if issubclass(type(b), meta): meta = type(b)
+            elif not issubclass(meta, type(b)): raise TypeError("metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases")
+    return meta, meta.__prepare__(name, bases, **kwds) if hasattr(meta, "__prepare__") else {}, kwds
 def new_class(name, bases=(), kwds=None, exec_body=None):
-    ns = {}
-    if exec_body is not None:
-        exec_body(ns)
-    kwds = dict(kwds or {})
-    return kwds.pop("metaclass", type(bases[0]) if bases else type)(name, resolve_bases(bases), ns, **kwds)
+    resolved = resolve_bases(bases)
+    meta, ns, kwds = prepare_class(name, resolved, kwds)
+    if exec_body is not None: exec_body(ns)
+    if resolved != tuple(bases): ns["__orig_bases__"] = tuple(bases)
+    return meta(name, resolved, ns, **kwds)

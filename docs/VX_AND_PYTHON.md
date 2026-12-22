@@ -1,50 +1,77 @@
 # VX and Python
 
 VX reads like Python on purpose: people and AI models already know the syntax. The implementation is separate: its own
-lexer, parser, compiler and virtual machine in C++20. What is planned is in `docs/ROADMAP.md`.
-
-## Running VX
-
-```
-vx                      console
-vx program.vx a b c     run a program (arguments in `args` and `sys.argv`)
-vx --check program.vx   check the syntax only
-```
-
-Samples: `assets/vx/language/hello.vx`, `guess.vx`, `speed.vx` (`speed.vx` also runs in Python).
+lexer, parser, compiler, virtual machine and standard library in C++20 and VX. What comes next is in `docs/ROADMAP.md`.
 
 ## The same as in Python
 
-Checked by running the same programs in both (`tests/compat/*.vx`, `python3 tests/compat.py path/to/vx`, also in CI):
+Checked by running the same programs in both (`tests/compat/`, `tests/packages/`, against CPython 3.13 and 3.14, also in CI):
 
-- functions, closures, decorators, `*args`/`**kwargs`, keyword-only parameters, generators, comprehensions, unpacking with `*`;
-- classes: multiple inheritance, `super()`, properties, descriptors, `__new__`, `__init_subclass__`, metaclasses, operators;
-- exceptions with `raise … from`, `with`, `match`, f-strings and the whole format mini-language;
-- exact integers of any size, `bytes`, sets, `frozenset`;
-- modules: abc, base64, bisect, collections, contextlib, copy, csv, dataclasses, datetime, enum, functools, hashlib, heapq,
-  io, itertools, json, math, operator, random, re, statistics, string, sys, textwrap, time, types, typing.
+- **Language:** everything in the grammar of Python 3.13: classes with metaclasses, descriptors, `__slots__`, classes derived
+  from built-in types; generators, `async`; `match`; `except*`, exception groups, `__context__`; `def f[T]`, `type X = …`;
+  f-strings with any nesting; integers of any size; `\N{…}`; `exec`, `eval`, `compile` (also of `ast` trees).
+- **Library:** about 200 modules, among them asyncio, ast, argparse, collections, concurrent.futures, csv, dataclasses,
+  datetime with zoneinfo, decimal, doctest, email, enum, fractions, functools, hashlib, http, importlib, inspect, io,
+  itertools, json, logging, lzma, multiprocessing (one process), pathlib, pickle, re, shelve, smtplib, socket, sqlite3, ssl,
+  statistics, struct, subprocess, tarfile, threading, tokenize, tomllib, typing, unittest with mock, urllib, uuid, wave,
+  weakref, xml, xmlrpc, zipfile, zlib.
 
-A module covers the commonly used part of its Python namesake, not every function.
+## Packages from PyPI
+
+Their own test suites, run with pytest inside VX (December 22, 2026, profile `standard`):
+
+| Package | CPython 3.13 | VX | What fails in VX |
+|---|---|---|---|
+| jinja2 (without the async tests, they need trio) | 784 passed | 784 passed | |
+| itsdangerous | 297 passed | 297 passed | |
+| pluggy | 219 passed | 219 passed | |
+| iniconfig | 54 passed | 54 passed | |
+| markupsafe | 39 passed, 41 skipped | the same | |
+| idna | 6476 passed | 6473 passed | 3 start another program (needs `trusted`) |
+| six | 183 passed | 178 passed | 4 modules and names VX left out, 1 starts another program |
+| tabulate | 288 passed, 7 failed | 273 passed, 7 failed, 15 more skipped | needs numpy or another program |
+| blinker | 25 passed | 20 passed | weak references are cleared by the collector, not at once |
+| attrs | 1382 passed, 1 failed | 1344 passed | details of `repr`, `typing`, weak references; being worked on |
+
+pytest itself and hypothesis (6.130, pure Python) run in VX. A package that is not in this table may work; nobody has checked.
+**Packages with compiled extensions (numpy, pandas, pydantic-core …) do not run.** The bridge for them is the next stage.
 
 ## Different from Python
 
 | Topic | VX |
 |---|---|
-| `"a" + 1` | allowed, gives `"a1"` |
-| `dict.keys()`, `.values()`, `.items()` | return lists, not live views |
-| `obj.__dict__` | a read-only snapshot; use `setattr` |
-| `json.dumps` | writes non-ASCII characters as they are (`ensure_ascii=True` escapes them) |
-| `class X(dict)`, `class X(int)` | not supported yet: `TypeError` (enumerations such as `class E(str, Enum)` work) |
-| `__new__` in a metaclass, `__getattribute__` | not supported yet: a clear error |
-| `__slots__` | accepted, not enforced |
-| a class with only `__lt__` | also gets `>`, `<=`, `>=` |
-| random numbers | a different generator: the same seed gives other numbers |
+| Lifetime of objects | A tracing collector, no reference counts: `__del__`, weak reference callbacks and closing of files without `with` happen later, at the latest when the program ends |
+| `"a" + 1` | allowed, gives `"a1"`; also `"".join([1, 2])` |
+| `d.key` on a dict | reads the key when there is no such method |
+| Limits | instructions, memory and recursion have limits; running into the first two ends the program and cannot be caught |
+| `sys.setrecursionlimit` | may lower the limit, not raise it above the limit of the host |
+| `repr` of objects | `<m.C object>`, without the address |
+| Frames of a traceback | code, line and globals, no local variables |
+| `sys.settrace`, `sys.setprofile`, `sys.monitoring` | accepted, but nothing is reported; so no `pdb` stepping, `coverage` or `cProfile` |
+| `multiprocessing` | one process only |
+| `marshal`, `dis` | the bytecode of VX is its own; `marshal` stores it in its own format, `dis` does not exist |
+| Not there | `ctypes`, `tkinter`, `curses`, `readline`, `termios`, `xml.dom`, `ftplib`, `imaplib`, `poplib`, `mailbox` |
 
 ## Only in VX
 
+- Profiles: untrusted code runs in a sandbox without files, network or system access, with budgets it cannot catch or raise.
 - `Vec3`, a native 3D vector: arithmetic, `length()`, `normalized()`, `dot()`, `cross()`, `distance()`, `lerp()`.
-- Events: `@on("coin")`, `send("coin", 5)`, `off(...)`.
-- `clamp(x, a, b)` and `lerp(a, b, t)`.
-- Profiles: games and AI code run in a sandbox without files, network or system access and with limits on instructions,
-  recursion and memory that a program cannot catch or raise. `open()`, `fs`, `os`, `socket` and `http` exist only in the
-  `vx` program.
+- Events: `@on("coin")`, `send("coin", 5)`, `off(...)`; `clamp(x, a, b)`, `lerp(a, b, t)`.
+- One program file of about 5 MB for the language, the library and the package manager; it embeds into a C++ program.
+
+## Speed
+
+`bench.vx` on one machine (Linux, 2 cores; best of three, milliseconds; less is better):
+
+| | VX | CPython 3.13 |
+|---|---|---|
+| arithmetic, 3M steps | 97 | 164 |
+| fib(30) | 104 | 123 |
+| attributes, 300k | 16 | 24 |
+| objects of a class, 300k | 58 | 60 |
+| dicts as objects, 300k | 56 | 53 |
+| class with operators, 300k | 77 | 78 |
+| dict with 200k new texts | about 235 | about 170 |
+
+VX is faster in arithmetic, calls and attributes, equal in making objects, and slower where many texts are made. Large
+library code (pytest) is still 5 to 15 times slower than in CPython: importing and compiling is not cached yet.

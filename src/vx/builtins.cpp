@@ -1128,7 +1128,7 @@ bool builtinHas(const std::string& type, const std::string& n) {
 void VM::installObject() {
     auto m = [&](const char* n, NativeFn f) { objectClass->define(str(n), Value::obj(alloc<ObjNative>(n, std::move(f)))); };
     m("__setattr__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__setattr__", argc, 3, 3); vm.setAttrRaw(a[0], vm.intern(asStr(vm, a[1], "__setattr__")), a[2]); return Value::nil(); });
-    m("__getattribute__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__getattribute__", argc, 2, 2); return vm.getAttrRaw(a[0], vm.intern(asStr(vm, a[1], "__getattribute__"))); });
+    m("__getattribute__", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "__getattribute__", argc, 2, 2); ObjStr* n = vm.intern(asStr(vm, a[1], "__getattribute__")); vm.skipGetattr = true; return vm.getAttrRaw(a[0], n); });
     m("__delattr__", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "__delattr__", argc, 2, 2);
         ObjStr* n = vm.intern(asStr(vm, a[1], "__delattr__"));
@@ -1553,10 +1553,10 @@ void VM::builtins() {
     // hash: 53 bits (exact in a VX number); equal values hash equally (1 == 1.0, same strings)
     def("hash", [](VM& vm, int, Value* a, const KwArgs*) {
         if (vm.opClass(a[0]) && (a[0].o->type != OT::Class || vm.opClass(a[0])->lookup(vm.str("__hash__")))) {
-            (void)ValueHash()(a[0]);            // TypeError when unhashable
+            if (!vm.opClass(a[0])->lookup(vm.str("__hash__")) || vm.opClass(a[0])->lookup(vm.str("__hash__"))->isNil()) (void)ValueHash()(a[0]);            // TypeError when unhashable
             bool done = false;
             Value r = vm.instanceOp(a[0], "__hash__", Value::nil(), done);
-            if (done) { if (!isIntLike(r)) vm.fail("TypeError", "__hash__ method should return an integer"); return r; }
+            if (done) { r = unbox(r); if (!isIntLike(r)) vm.fail("TypeError", "__hash__ method should return an integer"); return r; }
             a[0] = unbox(a[0]);
         }
         if (a[0].isBool() || (a[0].isNum() && a[0].n == std::floor(a[0].n) && std::fabs(a[0].n) < 9007199254740992.0)) { double n = a[0].isBool() ? (a[0].b ? 1 : 0) : a[0].n; return Value::num(n == -1 ? -2 : n); }
@@ -1607,7 +1607,7 @@ void VM::builtins() {
         return Value::nil();
     });
     def("callable", [](VM& vm, int, Value* a, const KwArgs*) {
-        if (a[0].isObj() && a[0].o->type != OT::Class && vm.opClass(a[0])) return Value::boolean(vm.opClass(a[0])->lookup(vm.str("__call__")) != nullptr);
+        if (a[0].isObj() && a[0].o->type != OT::Class && vm.opClass(a[0])) return Value::boolean(vm.opClass(a[0])->lookup(vm.str("__call__")) != nullptr || vm.opClass(a[0])->slotAllowed(vm.str("__call__")));
         return Value::boolean(a[0].isObj() && (a[0].o->type == OT::Closure || a[0].o->type == OT::Native || a[0].o->type == OT::Bound || a[0].o->type == OT::Class || (a[0].o->type == OT::Desc && ((ObjDesc*)a[0].o)->kind == ObjDesc::Static)));
     });
     def("clamp", [](VM& vm, int, Value* a, const KwArgs*) {
@@ -2111,7 +2111,9 @@ void VM::builtins() {
             for (auto& n : f->localNames) real(n);
             for (auto*& n : f->paramNames) if (n->s.rfind("__vxn_", 0) == 0) { std::string s = n->s; real(s); n = vm.str(s); }
             for (auto& c : f->consts) if (is(c, OT::Str) && ((ObjStr*)c.o)->s.rfind("__vxn_", 0) == 0) { std::string s = ((ObjStr*)c.o)->s; real(s); c = vm.strv(s); }
-            for (auto& l : f->lines) if (l >= 1 && (size_t)l <= map.size() && map[(size_t)l - 1].isNum()) l = (int)map[(size_t)l - 1].n;
+            auto place = [&](int& l) { if (l < 0) l = -l; else if (l >= 1 && (size_t)l <= map.size() && map[(size_t)l - 1].isNum()) l = (int)map[(size_t)l - 1].n; };
+            for (auto& l : f->lines) place(l);
+            place(f->firstLine);
             for (auto& c : f->consts) if (c.isObj() && c.o->type == OT::Func) todo.push_back((ObjFunc*)c.o);
         }
     };
@@ -2119,6 +2121,21 @@ void VM::builtins() {
         Value a[1] = {Value::obj(d)};
         return vm.callValue(vm.getAttr(vm.importModule(vm.str("_types")), vm.str("_code_from")), 1, a);
     };
+    // __cell(function, i[, value]): the variable i of a closure; the one after the last is the class of a method
+    def("__cell", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc < 2 || !is(a[0], OT::Closure)) vm.fail("TypeError", "not a function");
+        auto* c = (ObjClosure*)a[0].o;
+        const size_t i = (size_t)vm.intArg(a[1], "cell");
+        if (i > c->up.size()) vm.fail("IndexError", "no such cell");
+        if (argc > 2) {
+            if (i < c->up.size()) *c->up[i]->loc = a[2];
+            else if (is(a[2], OT::Class)) c->owner = (ObjClass*)a[2].o;
+            return Value::nil();
+        }
+        const Value v = i < c->up.size() ? *c->up[i]->loc : c->owner ? Value::obj(c->owner) : Value::unset();
+        if (v.isUnset()) vm.fail("ValueError", "Cell is empty");
+        return v;
+    });
     def("__code_of", [codeObject](VM& vm, int, Value* a, const KwArgs*) {
         if (!is(a[0], OT::Closure)) vm.fail("TypeError", "not a function");
         auto* f = ((ObjClosure*)a[0].o)->fn;
@@ -2127,7 +2144,7 @@ void VM::builtins() {
         vm.roots.push_back(Value::obj(d));
         auto put = [&](const char* k, Value v) { d->set(vm.strv(k), v); };
         put("co_name", vm.strv(f->name)); put("co_qualname", vm.strv(f->qualname())); put("co_filename", vm.strv(f->file));
-        put("co_firstlineno", Value::num(f->lines.empty() ? 0 : f->lines[0]));
+        put("co_firstlineno", Value::num(f->firstLine));
         put("co_argcount", Value::num(f->npos)); put("co_posonlyargcount", Value::num(f->posOnly)); put("co_kwonlyargcount", Value::num(f->nparams - f->npos));
         put("co_flags", Value::num(3 + (f->varargs >= 0 ? 4 : 0) + (f->varkw >= 0 ? 8 : 0) + (f->async == ObjFunc::Coroutine ? 128 : f->async == ObjFunc::AsyncGen ? 512 : f->isGenerator ? 32 : 0)));
         put("co_nlocals", Value::num(f->nlocals));
@@ -2135,6 +2152,9 @@ void VM::builtins() {
         for (auto* n : f->paramNames) names->v.push_back(Value::obj(n));
         for (int s : {f->varargs, f->varkw}) if (s >= 0) names->v.push_back(vm.strv(f->localNames[(size_t)s]));
         put("co_varnames", Value::obj(names));
+        ObjList* freeNames = vm.list(); freeNames->tuple = true;
+        put("co_freevars", Value::obj(freeNames));
+        for (size_t i : f->freeOrder(f->usesClass && ((ObjClosure*)a[0].o)->owner)) freeNames->v.push_back(vm.strv(i < f->upNames.size() ? f->upNames[i] : "__class__"));
         ObjList* defs = vm.list();              // parameter → index of its default (VX): used by inspect
         for (int16_t i : f->defIdx) defs->v.push_back(Value::num(i));
         put("co_defaults", Value::obj(defs));

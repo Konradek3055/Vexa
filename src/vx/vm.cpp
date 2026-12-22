@@ -1,5 +1,6 @@
 // The VX virtual machine: bytecode execution, objects, garbage collection.
 #include <unordered_set>
+#include <utility>
 #include <charconv>
 #include <algorithm>
 #include <cmath>
@@ -39,7 +40,7 @@ static size_t classHash(Obj* o, ObjClass* cls, size_t& hcache, bool cached, bool
     if (!m) { if (plain) { *plain = true; return 0; } return std::hash<void*>()(o); }
     VM::NativeScope ns(*vm);                    // no GC: the caller may hold values that are not on the stack
     Value self = Value::obj(o);
-    Value r = vm->callValue(*m, 1, &self);
+    Value r = unbox(vm->callValue(*m, 1, &self));
     if (!isIntLike(r)) throw VxError("__hash__ method should return an integer", 0, "TypeError");
     size_t h = r.isNum() && r.n == vm->lastHash ? vm->lastKeyHash : ValueHash()(r);
     hcache = h ? h : 1;
@@ -1517,13 +1518,13 @@ void VM::setInstDict(ObjInst* in, Value v) {
 }
 
 /** What the class member m gives for obj. A property that raises AttributeError leaves the answer to __getattr__. */
-Value VM::memberOf(Value obj, Value m, ObjClass* cls, ObjStr* name) {
+Value VM::memberOf(Value obj, Value m, ObjClass* cls, ObjStr* name, bool hook) {
     const bool runs = m.isObj() && ((m.o->type == OT::Desc && ((ObjDesc*)m.o)->kind == ObjDesc::Property) || m.o->type == OT::Inst);
     if (!runs) return bindMember(obj, m, cls);
     static const char* GA = "__getattr__";
     ObjStr*& ga = nameCache[GA];
     if (!ga) ga = str(GA);
-    if (name == ga || !cls->lookup(ga)) return bindMember(obj, m, cls);
+    if (!hook || name == ga || !cls->lookup(ga)) return bindMember(obj, m, cls);
     Attempt attempt(*this);
     try { return bindMember(obj, m, cls); } catch (VxError& e) { if (e.fatal || !errorIs(e, "AttributeError")) throw; attempt.undo(); }
     Value args[2] = {obj, Value::obj(name)};
@@ -1531,17 +1532,18 @@ Value VM::memberOf(Value obj, Value m, ObjClass* cls, ObjStr* name) {
 }
 
 Value VM::getAttrRaw(Value obj, ObjStr* name) {
+    const bool hook = !std::exchange(skipGetattr, false);        // object.__getattribute__ never asks __getattr__
     if (obj.isObj() && obj.o->sub == 1) {            // instance of class X(dict)
         auto* si = subInfo(obj.o);
         if (si->attrs) { auto it = si->attrs->fields.find(name); if (it != si->attrs->fields.end()) return it->second; }
-        if (Value* m = si->cls->lookup(name)) return memberOf(obj, *m, si->cls, name);
+        if (Value* m = si->cls->lookup(name)) return memberOf(obj, *m, si->cls, name, hook);
         if (name->s == "__class__") return Value::obj(si->cls);
         if (name->s == "__dict__") { if (!si->attrs) si->attrs = newInst(si->cls); return instDict(si->attrs); }
         if (name->s == "__doc__" || name->s == "__module__") return getAttr(Value::obj(si->cls), name);
         Value d = typeDunder(si->cls->nat->name, name);
         if (!d.isNil()) return Value::obj(alloc<ObjBound>(obj, d));
         if (!builtinHas(si->cls->nat->name, name->s)) {
-            if (Value* ga = si->cls->lookup(str("__getattr__"))) { Value args[2] = {obj, Value::obj(name)}; return callValue(*ga, 2, args); }
+            if (Value* ga = hook ? si->cls->lookup(str("__getattr__")) : nullptr) { Value args[2] = {obj, Value::obj(name)}; return callValue(*ga, 2, args); }
             fail("AttributeError", "'" + si->cls->name->s + "' object has no attribute '" + name->s + "'");
         }
     }
@@ -1549,7 +1551,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
         switch (obj.o->type) {
             case OT::Inst: {
                 auto* in = (ObjInst*)obj.o;
-                if (in->sub == 2) if (Value* m = in->cls->lookup(name); m && m->isObj() && ((m->o->type == OT::Desc && ((ObjDesc*)m->o)->kind == ObjDesc::Property) || (m->o->type == OT::Inst && ((ObjInst*)m->o)->cls->lookup(str("__set__")) && ((ObjInst*)m->o)->cls->lookup(str("__get__"))))) return memberOf(obj, *m, in->cls, name);
+                if (in->sub == 2) if (Value* m = in->cls->lookup(name); m && m->isObj() && ((m->o->type == OT::Desc && ((ObjDesc*)m->o)->kind == ObjDesc::Property) || (m->o->type == OT::Inst && ((ObjInst*)m->o)->cls->lookup(str("__set__")) && ((ObjInst*)m->o)->cls->lookup(str("__get__"))))) return memberOf(obj, *m, in->cls, name, hook);
                 auto it = in->fields.find(name);
                 if (it != in->fields.end()) return it->second;
                 if (in->aux && name->s == "__traceback__") { Value a[1] = {obj}; 
@@ -1562,7 +1564,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     }
                 }
                 Value* m = in->cls->lookup(name);
-                if (m) return memberOf(obj, *m, in->cls, name);
+                if (m) return memberOf(obj, *m, in->cls, name, hook);
                 const std::string& ns = name->s;
                 if (ns.size() > 4 && ns[0] == '_' && ns[1] == '_') {
                     if (ns == "__class__") return Value::obj(in->cls);
@@ -1576,7 +1578,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 static const char* GA = "__getattr__";
                 ObjStr*& gaKey = nameCache[GA];
                 if (!gaKey) gaKey = str(GA);
-                if (Value* ga = in->cls->lookup(gaKey)) { Value args[2] = {obj, Value::obj(name)}; return callValue(*ga, 2, args); }
+                if (Value* ga = hook ? in->cls->lookup(gaKey) : nullptr) { Value args[2] = {obj, Value::obj(name)}; return callValue(*ga, 2, args); }
                 fail("AttributeError", "'" + in->cls->name->s + "' object has no attribute '" + name->s + "'");
             }
             case OT::Class: {
@@ -1678,14 +1680,14 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     return Value::obj(d);
                 }
                 if (name->s == "__closure__") {
-                    if (c->up.empty()) return Value::nil();
+                    const bool cls = c->owner && c->fn->usesClass;
+                    if (c->up.empty() && !cls) return Value::nil();
                     ObjList* l = list(); l->tuple = true;
                     NativeScope ns(*this);
-                    for (auto* u : c->up) {
-                        Value v = *u->loc;
-                        Value cell = callValue(getAttr(importModule(str("types")), str("CellType")), v.isUnset() ? 0 : 1, &v);
-                        l->v.push_back(cell);
-                    }
+                    const RootScope scope(*this);
+                    roots.push_back(Value::obj(l));
+                    const Value make = getAttr(importModule(str("types")), str("_closure_cell"));
+                    for (size_t i : c->fn->freeOrder(cls)) { Value a[2] = {obj, Value::num((double)i)}; l->v.push_back(callValue(make, 2, a)); }
                     return Value::obj(l);
                 }
                 if (name->s == "__type_params__") { ObjList* l = list(); l->tuple = true; return Value::obj(l); }
@@ -1735,7 +1737,9 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     if (Value* om = objectClass->lookup(name)) return om->isObj() && om->o->type == OT::Desc ? ((ObjDesc*)om->o)->fn : *om;
                 }
                 if (n->isType && name->s[0] != '_' && builtinHas(n->name, name->s)) {      // str.upper, list.append…: an unbound method, obj is the first argument
-                    return Value::obj(holding(name->s, Value::obj(name), [name, tn = n->name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
+                    ObjNative*& known = dunderCache["." + n->name + "." + name->s];            // str.lower is str.lower
+                    if (known) return Value::obj(known);
+                    return Value::obj(known = holding(name->s, Value::obj(name), [name, tn = n->name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
                         if (argc < 1) vm.fail("TypeError", "unbound method " + tn + "." + name->s + "() needs an argument");
                         bool found = false;
                         Value r = vm.invokeBuiltinMethod(args[0], name, argc - 1, args + 1, kw, found);
@@ -1983,6 +1987,9 @@ Value VM::typeOf(Value v) {
                 if (args[1].isNil()) vm.fail("TypeError", "instance must not be None");
                 return Value::obj(vm.alloc<ObjBound>(args[1], args[0]));
             }
+            if (!argc && n == "NoneType") return Value::nil();
+            if (!argc && n == "NotImplementedType") return vm.notImplemented;
+            if (!argc && n == "ellipsis") return vm.global("Ellipsis");
             vm.fail("TypeError", "cannot create '" + n + "' instances"); });
         t->isType = true;
     }
@@ -2799,6 +2806,10 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
             ObjStr*& key = nameCache[CALL];
             if (!key) key = str(CALL);
             Value* m = ((ObjInst*)fn.o)->cls->lookup(key);
+            if (!m && ((ObjInst*)fn.o)->cls->slotAllowed(key)) {        // __slots__ = ("__call__", …): the value in the slot
+                auto it = ((ObjInst*)fn.o)->fields.find(key);
+                if (it != ((ObjInst*)fn.o)->fields.end()) { stack[callee] = it->second; callAt(callee, argc, kw, false); return; }
+            }
             if (!m) fail("TypeError", "'" + ((ObjInst*)fn.o)->cls->name->s + "' object is not callable");
             if (m->isObj() && m->o->type == OT::Closure) { enterClosure((ObjClosure*)m->o, callee, callee, argc + 1, kw, false); return; }
             stack[callee] = bindMember(fn, *m, ((ObjInst*)fn.o)->cls);

@@ -45,7 +45,12 @@ public:
                 }
             }
             char c = src[i];
-            if (c == '\n') {
+            struct Place { std::vector<Tok>& out; const int& at; size_t n; ~Place() { if (at) for (size_t k = n; k < out.size(); k++) out[k].line = -at; } } place{out, given, out.size()};
+            if (c == 2 && i + 1 < src.size()) {          // \x02 number \x02: line of the tree this text was made from, 0 = back to counting (compile() of a tree)
+                given = 0;
+                for (i++; i < src.size() && src[i] >= '0' && src[i] <= '9'; i++) given = given * 10 + (src[i] - '0');
+                if (i < src.size() && src[i] == 2) i++;
+            } else if (c == '\n') {
                 if (depth == 0 && !out.empty() && out.back().t != TT::Newline) out.push_back({TT::Newline, "", line});
                 line++; i++;
                 if (depth == 0) lineStart = true;
@@ -82,6 +87,7 @@ public:
     }
 
 private:
+    int given = 0;
     const std::string& src;
     size_t i = 0;
     int line = 1;

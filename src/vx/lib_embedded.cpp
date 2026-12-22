@@ -3547,7 +3547,7 @@ _NAMED, _TUPLE, _YIELD, _TEST, _OR, _AND, _NOT, _COMPARE, _EXPR, _FACTOR, _AWAIT
 class _Writer:
     def __init__(self): self.out, self.pad, self.where, self.now = [], "", [], 1
     def line(self, t): self.out.append(self.pad + t); self.where += [self.now] * (t.count("\n") + 1)
-    compiling = False
+    compiling, at, plain = False, None, True
     def name(self, n):
         """Trees may hold names that are no names in a text; compile() turns these back."""
         return "__vxn_" + n.encode().hex() + "_" if self.compiling and not n.isidentifier() else n
@@ -3567,6 +3567,12 @@ class _Writer:
         return ("u" if c.kind == "u" else "") + q + r + q
     def stmt(self, n): self.now = getattr(n, "lineno", None) or self.now; getattr(self, "s_" + type(n).__name__)(n)
     def e(self, n, level=_TEST):
+        at, old = getattr(n, "lineno", None), self.at
+        if self.compiling and self.plain and at is not None and at != (old or self.now):
+            self.at = at
+            t, p = getattr(self, "e_" + type(n).__name__)(n)
+            self.at = old
+            return f"\2{at}\2({t})\2{old or 0}\2" if p < level else f"\2{at}\2{t}\2{old or 0}\2"
         t, p = getattr(self, "e_" + type(n).__name__)(n)
         return f"({t})" if p < level else t
     def s_Expr(self, n): self.line(self.e(n.value, _YIELD))
@@ -3585,12 +3591,12 @@ class _Writer:
     def s_ClassDef(self, n):
         if self.out or self.pad: self.out.append(""); self.where.append(self.now)
         for d in n.decorator_list: self.line("@" + self.e(d))
-        a = [self.e(b) for b in n.bases] + [self.kw(k) for k in n.keywords]
+)VX", R"VX(        a = [self.e(b) for b in n.bases] + [self.kw(k) for k in n.keywords]
         self.line(f"class {self.name(n.name)}{self.params(n)}{'(' + ', '.join(a) + ')' if a else ''}:")
         self.body(n.body, True)
     def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{self.name(k.arg)}={self.e(k.value)}"
     def arg(self, a): return self.name(a.arg) + (f": {self.e(a.annotation)}" if a.annotation else "")
-)VX", R"VX(    def args(self, g):
+    def args(self, g):
         pos, out = g.posonlyargs + g.args, []
         d = [None] * (len(pos) - len(g.defaults)) + g.defaults
         for i, (a, v) in enumerate(zip(pos, d), 1):
@@ -3722,6 +3728,10 @@ class _Writer:
             else: out += self.fv(v if isinstance(v, FormattedValue) else FormattedValue(v, -1, None), q)
         return out
     def e_JoinedStr(self, n):
+        old, self.plain = self.plain, False
+        try: return self._joined(n)
+        finally: self.plain = old
+    def _joined(self, n):
         best = None
         for q in ("'", '"', "'''", '"""'):                      # quotes that nothing inside uses, when there are any
             t = self.fbody(n, q[0])
@@ -3730,7 +3740,10 @@ class _Writer:
             if len(q) == 3: t = self.fbody(n, "")
             return f"f{q}{t}{q}", _ATOM
         return f"f{best[0]}{best[1]}{best[0]}", _ATOM
-    def e_FormattedValue(self, n): return f"f'{self.fv(n, chr(39))}'", _ATOM
+    def e_FormattedValue(self, n):
+        old, self.plain = self.plain, False
+        try: return f"f'{self.fv(n, chr(39))}'", _ATOM
+        finally: self.plain = old
 def unparse(ast_obj):
     w = _Writer()
     if isinstance(ast_obj, (Module, Interactive)):
@@ -3749,7 +3762,7 @@ def unparse(ast_obj):
 def _compile(tree, filename, mode):
     """For compile(): the text of a tree and the line of the tree for each line of the text."""
     want = {"exec": Module, "eval": Expression, "single": Interactive}.get(mode)
-    if want is None: raise ValueError("compile() mode must be 'exec', 'eval' or 'single'")
+)VX", R"VX(    if want is None: raise ValueError("compile() mode must be 'exec', 'eval' or 'single'")
     if not isinstance(tree, want): raise TypeError(f"expected {want.__name__} node, got {type(tree).__name__}")
     _check(tree)
     if mode == "eval": return unparse(tree), [getattr(tree.body, "lineno", 1)]
@@ -3762,7 +3775,7 @@ def _check(tree):
         for a in ("lineno", "col_offset"):
             if a in n._attributes and not hasattr(n, a): raise TypeError(f"required field \"{a}\" missing from {_BASES[type(n).__mro__[1].__name__] if type(n).__mro__[1].__name__ in _BASES else type(n).__name__}")
         for f in n._fields:
-)VX", R"VX(            if not hasattr(n, f): raise TypeError(f"required field \"{f}\" missing from {type(n).__name__}")
+            if not hasattr(n, f): raise TypeError(f"required field \"{f}\" missing from {type(n).__name__}")
 _BASES = {"stmt": "stmt", "expr": "expr", "excepthandler": "excepthandler", "pattern": "pattern"}
 )VX", nullptr};
 const char* const M17[] = {R"VX(# Names of the event loop that other packages look for.
@@ -11459,6 +11472,12 @@ def total_ordering(cls):
                 return r
             return not r and not self == other if name == "__gt__" else not r
         method.__name__ = name
+        same, other = base in ("__lt__", "__le__") and name in ("__lt__", "__le__") or base in ("__gt__", "__ge__") and name in ("__gt__", "__ge__"), {"__lt__": "<", "__le__": "<=", "__gt__": ">", "__ge__": ">="}
+        strict, plain = base in ("__lt__", "__gt__"), name in ("__lt__", "__gt__")
+        how = f"(a {other[base]} b)" if same else f"(not a {other[base]} b)"
+        if same: how += " or (a == b)" if strict else " and (a != b)"
+        else: how += ("" if strict != plain else " and (a != b)" if strict else " or (a == b)")
+        method.__doc__ = f"Return a {other[name]} b.  Computed by @total_ordering from {how}."
         return method
     for n in ("__lt__", "__le__", "__gt__", "__ge__"):
         if n not in have:
@@ -11558,7 +11577,7 @@ class singledispatchmethod:
         def method(*args, **kw):
             if not args: raise TypeError(f"{name} requires at least 1 positional argument")
             f = dispatch(args[0].__class__)
-            return (f.__get__(obj, cls) if hasattr(f, "__get__") else f)(*args, **kw)
+)VX", R"VX(            return (f.__get__(obj, cls) if hasattr(f, "__get__") else f)(*args, **kw)
         method.__isabstractmethod__ = getattr(self.func, "__isabstractmethod__", False)
         method.register = self.register
         return update_wrapper(method, self.func) if hasattr(self.func, "__name__") else method
@@ -13680,23 +13699,10 @@ def findsource(o):
     while n > 0 and not re.match(rf"\s*(async\s+)?def\s+{re.escape(name)}\b|.*\blambda\b", lines[n]): n -= 1
     while n > 0 and lines[n - 1].lstrip().startswith("@"): n -= 1
     return lines, n
-def getblock(lines):
-    ind = len(lines[0]) - len(lines[0].lstrip())
-    out, body, depth = [], False, 0
-    for l in lines:
-        s = l.strip()
-        if out and s and not s.startswith("#") and depth <= 0:
-            n = len(l) - len(l.lstrip())
-            if n < ind or n == ind and body and not s.startswith((")", "]", "}")): break
-        out.append(l)
-        if s and not s.startswith(("@", "#")):
-            depth += sum([s.count(c) for c in "([{"]) - sum([s.count(c) for c in ")]}"])
-            if depth <= 0: body = True
-    while out and not out[-1].strip() or out and out[-1].strip().startswith("#") and len(out[-1]) - len(out[-1].lstrip()) <= ind: out.pop()
-    return out
 def getsourcelines(o):
     lines, n = findsource(o)
     return (lines, 0) if ismodule(o) else (getblock(lines[n:]), n + 1)
+def _lambda_lines(lines): return getblock(lines)
 def getsource(o): return "".join(getsourcelines(o)[0])
 def getcomments(o): return None
 
@@ -13771,7 +13777,7 @@ class Signature:
         self.parameters, self.return_annotation = types.MappingProxyType(seen), return_annotation
     @classmethod
     def from_callable(cls, f, *, follow_wrapped=True, **kw): return signature(f, follow_wrapped=follow_wrapped)
-)VX", R"VX(    def replace(self, *, parameters=None, return_annotation=None): return type(self)(list(self.parameters.values()) if parameters is None else parameters, return_annotation=self.return_annotation if return_annotation is None else return_annotation)
+    def replace(self, *, parameters=None, return_annotation=None): return type(self)(list(self.parameters.values()) if parameters is None else parameters, return_annotation=self.return_annotation if return_annotation is None else return_annotation)
     __replace__ = replace
     def _bind(self, args, kw, partial):
         out, args, kw = {}, list(args), dict(kw)
@@ -13783,7 +13789,7 @@ class Signature:
             elif p.kind in (_PO, _PK):
                 if args:
                     if p.kind == _PK and p.name in kw: raise TypeError(f"multiple values for argument {p.name!r}")
-                    out[p.name] = args.pop(0)
+)VX", R"VX(                    out[p.name] = args.pop(0)
                 elif p.kind == _PK and p.name in kw: out[p.name] = kw.pop(p.name)
                 elif p.kind == _PO and p.name in kw and p.default is _empty and not any([q.kind == _VK for q in ps]): raise TypeError(f"{p.name!r} parameter is positional only, but was passed as a keyword")
                 elif p.default is _empty and not partial: raise TypeError(f"missing a required argument: {p.name!r}")
@@ -18031,13 +18037,12 @@ def _template(pattern, t):
     if t in pattern._t: return pattern._t[t]
     b = isinstance(t, (bytes, bytearray))
     if not b and not isinstance(t, str): raise TypeError(f"decoding to str: need a bytes-like object, {type(t).__name__} found" if isinstance(pattern.pattern, str) else "sequence item 0: expected a bytes-like object")
-    if b is isinstance(pattern.pattern, str): raise TypeError("sequence item 1: expected str instance, bytes found" if b else "sequence item 1: expected a bytes-like object, str found")
     s = bytes(t).decode("latin-1") if b else str(t)
     out, i, n, text = [], 0, len(s), []
     def group(g, at):
-        if text:
-            out.append("".join(text))
-            text.clear()
+        x = "".join(text)
+        if x: out.append(x)
+        text.clear()
         if g > pattern.groups: raise PatternError(f"invalid group reference {g}", t, at)
         out.append(g)
     while i < n:
@@ -18080,7 +18085,10 @@ def _template(pattern, t):
             e = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}.get(d)
             if e is None and d.isascii() and d.isalpha(): raise PatternError("bad escape \\" + d, t, k)
             text.append("\\" + d if e is None else e)
-    if text: out.append("".join(text))
+    x = "".join(text)
+    if x: out.append(x)
+    wrong = b is isinstance(pattern.pattern, str)
+    if wrong and any([isinstance(x, str) for x in out]): raise TypeError("sequence item 1: expected str instance, bytes found" if b else "sequence item 1: expected a bytes-like object, str found")
     if b: out = [x if isinstance(x, int) else x.encode("latin-1") for x in out]
     if len(pattern._t) > 50: pattern._t.clear()
     pattern._t[t] = out
@@ -21707,9 +21715,31 @@ class ModuleType(metaclass=_ModuleMeta):
 ModuleType.__name__ = ModuleType.__qualname__ = "module"
 ModuleType.__module__ = "builtins"
 class CellType:
+    __slots__ = ("_v", "_fn", "_i")
     def __init__(self, *v):
-        if v: self.cell_contents = v[0]
-    def __repr__(self): return "<cell>" if hasattr(self, "cell_contents") else "<cell: empty>"
+        if len(v) > 1: raise TypeError(f"cell expected at most 1 argument, got {len(v)}")
+        self._fn, self._v = None, v
+    @property
+    def cell_contents(self):
+        if self._fn is not None: return __cell(self._fn, self._i)
+        if not self._v: raise ValueError("Cell is empty")
+        return self._v[0]
+    @cell_contents.setter
+    def cell_contents(self, v):
+        if self._fn is not None: __cell(self._fn, self._i, v)
+        else: self._v = (v,)
+    @cell_contents.deleter
+    def cell_contents(self): self._v = ()
+    def _key(self):
+        try: return (self.cell_contents,)
+        except ValueError: return ()
+    def __eq__(self, o): return self._key() == o._key() if isinstance(o, CellType) else NotImplemented
+    __hash__ = None
+    def __repr__(self): k = self._key(); return f"<cell at {id(self):#x}: {type(k[0]).__name__} object at {id(k[0]):#x}>" if k else f"<cell at {id(self):#x}: empty>"
+def _closure_cell(fn, i):
+    c = CellType()
+    c._fn, c._i = fn, i
+    return c
 CellType.__name__ = CellType.__qualname__ = "cell"
 class mappingproxy:
     """Read-only view of a dict."""
@@ -21743,13 +21773,18 @@ def resolve_bases(bases):
 def get_original_bases(cls): return cls.__dict__.get("__orig_bases__", cls.__bases__)
 def prepare_class(name, bases=(), kwds=None):
     kwds = dict(kwds or {})
-    return kwds.pop("metaclass", type(bases[0]) if bases else type), {}, kwds
+    meta = kwds.pop("metaclass", type(bases[0]) if bases else type)
+    if isinstance(meta, type):
+        for b in bases:
+            if issubclass(type(b), meta): meta = type(b)
+            elif not issubclass(meta, type(b)): raise TypeError("metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases")
+    return meta, meta.__prepare__(name, bases, **kwds) if hasattr(meta, "__prepare__") else {}, kwds
 def new_class(name, bases=(), kwds=None, exec_body=None):
-    ns = {}
-    if exec_body is not None:
-        exec_body(ns)
-    kwds = dict(kwds or {})
-    return kwds.pop("metaclass", type(bases[0]) if bases else type)(name, resolve_bases(bases), ns, **kwds)
+    resolved = resolve_bases(bases)
+    meta, ns, kwds = prepare_class(name, resolved, kwds)
+    if exec_body is not None: exec_body(ns)
+    if resolved != tuple(bases): ns["__orig_bases__"] = tuple(bases)
+    return meta(name, resolved, ns, **kwds)
 )VX", nullptr};
 const char* const M176[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
 from _types import GenericAlias, UnionType, _union_type, _type_name, _parameters, _substitute
@@ -21798,9 +21833,20 @@ class _SpecialForm(_Final, _root=True):
     def __instancecheck__(self, v): raise TypeError(f"{self} cannot be used with isinstance()")
     def __subclasscheck__(self, c): raise TypeError(f"{self} cannot be used with issubclass()")
     def __getitem__(self, parameters): return self._getitem(self, parameters)
+_made = {}                        # typing.List[int] is the same object every time
 class _Form(_SpecialForm, _root=True):
     def __init__(self, name, origin=None): self._name, self.__name__, self.__origin__, self.__args__, self.__parameters__ = name, name, origin, (), ()
     def __getitem__(self, item):
+        key = (self._name, item, type(item), tuple([type(x) for x in item]) if isinstance(item, tuple) else None)
+        try: return _made[key]
+        except (KeyError, TypeError): pass
+        r = self._get(item)
+        try:
+            if len(_made) > 2000: _made.clear()
+            _made[key] = r
+        except TypeError: pass
+        return r
+    def _get(self, item):
         n = self._name
         if n in ("Union", "Optional"):
             items = item if isinstance(item, tuple) and n == "Union" else (item,)
@@ -21918,13 +21964,13 @@ class TypeVar(_TypeParam):
 AnyStr = TypeVar("AnyStr", bytes, str)
 class ParamSpecArgs:
     def __init__(self, origin): self.__origin__ = origin
-    def __eq__(self, o): return type(o) is type(self) and self.__origin__ == o.__origin__
+)VX", R"VX(    def __eq__(self, o): return type(o) is type(self) and self.__origin__ == o.__origin__
     def __hash__(self): return hash((type(self), self.__origin__))
     def __repr__(self): return self.__origin__.__name__ + ".args"
 class ParamSpecKwargs(ParamSpecArgs):
     def __repr__(self): return self.__origin__.__name__ + ".kwargs"
 class ParamSpec(_TypeParam):
-)VX", R"VX(    def __init__(self, name, *, bound=None, covariant=False, contravariant=False, infer_variance=False, default=NoDefault):
+    def __init__(self, name, *, bound=None, covariant=False, contravariant=False, infer_variance=False, default=NoDefault):
         self.__name__, self.__bound__, self.__covariant__, self.__contravariant__, self._default, self.__infer_variance__ = name, bound, bool(covariant), bool(contravariant), default, bool(infer_variance)
         self._inferred = self.__infer_variance__
     @property
@@ -22112,7 +22158,7 @@ def final(f):
     except (AttributeError, TypeError): pass
     return f
 def override(f):
-    try: f.__override__ = True
+)VX", R"VX(    try: f.__override__ = True
     except (AttributeError, TypeError): pass
     return f
 def no_type_check(f): return f
@@ -22121,7 +22167,7 @@ def dataclass_transform(**kw): return lambda f: f
 def assert_never(value): raise AssertionError(f"Expected code to be unreachable, but got: {value!r}")
 def assert_type(value, tp): return value
 def reveal_type(value):
-)VX", R"VX(    print(f"Runtime type is {type(value).__name__!r}", file=_sys.stderr)
+    print(f"Runtime type is {type(value).__name__!r}", file=_sys.stderr)
     return value
 
 class _NamedTupleMeta(type):

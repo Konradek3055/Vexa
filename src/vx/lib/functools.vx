@@ -147,6 +147,12 @@ def total_ordering(cls):
                 return r
             return not r and not self == other if name == "__gt__" else not r
         method.__name__ = name
+        same, other = base in ("__lt__", "__le__") and name in ("__lt__", "__le__") or base in ("__gt__", "__ge__") and name in ("__gt__", "__ge__"), {"__lt__": "<", "__le__": "<=", "__gt__": ">", "__ge__": ">="}
+        strict, plain = base in ("__lt__", "__gt__"), name in ("__lt__", "__gt__")
+        how = f"(a {other[base]} b)" if same else f"(not a {other[base]} b)"
+        if same: how += " or (a == b)" if strict else " and (a != b)"
+        else: how += ("" if strict != plain else " and (a != b)" if strict else " or (a == b)")
+        method.__doc__ = f"Return a {other[name]} b.  Computed by @total_ordering from {how}."
         return method
     for n in ("__lt__", "__le__", "__gt__", "__ge__"):
         if n not in have:

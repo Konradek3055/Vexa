@@ -350,6 +350,17 @@ struct ObjFunc : Obj {
     std::vector<int> lines;
     std::vector<Value> consts;
     std::vector<UpvalDesc> upvals;
+    std::vector<std::string> upNames;       // names of `upvals`
+    /** Places of the variables of a closure in the order of their names (as in Python); upvals.size() stands for the class. */
+    std::vector<size_t> freeOrder(bool cls) const {
+        std::vector<size_t> o;
+        for (size_t i = 0; i < upvals.size() + cls; i++) o.push_back(i);
+        auto n = [&](size_t i) { return i < upNames.size() ? upNames[i] : std::string("__class__"); };
+        std::sort(o.begin(), o.end(), [&](size_t a, size_t b) { return n(a) < n(b); });
+        return o;
+    }
+    int firstLine = 0;                      // of its def, its first decorator or its lambda
+    bool usesClass = false;                 // super() or __class__: its closure has a cell for the class
     std::vector<uint16_t> icIdx;    // instruction → position in `ic` + 1 (attribute instructions only)
     std::vector<AttrIC> ic;
     std::string file;
@@ -1010,7 +1021,8 @@ struct VM {
     [[noreturn]] void stopInside(Value cause, const std::string& text);
     bool showValues = false;            // compile() mode "single": the values of expressions go to sys.displayhook
     void finishText(VxError& e);
-    Value memberOf(Value obj, Value m, ObjClass* cls, ObjStr* name);
+    Value memberOf(Value obj, Value m, ObjClass* cls, ObjStr* name, bool hook = true);
+    bool skipGetattr = false;
     Value concat(ObjStr* a, ObjStr* b);
     Value asBytes(Value v);             // an object with __buffer__ (memoryview, array) → its bytes; anything else as it is
     void inheritAll(ObjClass* c, ObjList* written);

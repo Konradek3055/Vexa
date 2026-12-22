@@ -45,9 +45,20 @@ class _SpecialForm(_Final, _root=True):
     def __instancecheck__(self, v): raise TypeError(f"{self} cannot be used with isinstance()")
     def __subclasscheck__(self, c): raise TypeError(f"{self} cannot be used with issubclass()")
     def __getitem__(self, parameters): return self._getitem(self, parameters)
+_made = {}                        # typing.List[int] is the same object every time
 class _Form(_SpecialForm, _root=True):
     def __init__(self, name, origin=None): self._name, self.__name__, self.__origin__, self.__args__, self.__parameters__ = name, name, origin, (), ()
     def __getitem__(self, item):
+        key = (self._name, item, type(item), tuple([type(x) for x in item]) if isinstance(item, tuple) else None)
+        try: return _made[key]
+        except (KeyError, TypeError): pass
+        r = self._get(item)
+        try:
+            if len(_made) > 2000: _made.clear()
+            _made[key] = r
+        except TypeError: pass
+        return r
+    def _get(self, item):
         n = self._name
         if n in ("Union", "Optional"):
             items = item if isinstance(item, tuple) and n == "Union" else (item,)
