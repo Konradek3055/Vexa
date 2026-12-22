@@ -11,6 +11,7 @@ permissions: { contents: read }
 jobs:
   linux:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-22.04, kind: linux-x64 }
@@ -71,8 +72,11 @@ jobs:
       - name: OpenSSL for https (vx install)
         shell: pwsh
         run: |
-          $git = "C:\Program Files\Git\mingw64"
-          Copy-Item "$git\bin\libssl-3-x64.dll", "$git\bin\libcrypto-3-x64.dll" out\VXEngine\
+          $ssl = Get-ChildItem "C:\Program Files\OpenSSL*", "C:\Program Files\Git" -Recurse -Filter libssl-3-x64.dll -ErrorAction SilentlyContinue | Where-Object { Test-Path "$($_.DirectoryName)\libcrypto-3-x64.dll" }
+          $ssl | ForEach-Object { Write-Host $_.FullName $_.VersionInfo.FileVersion }
+          if (!$ssl) { throw "no OpenSSL found" }
+          $from = $ssl[0].DirectoryName
+          Copy-Item "$from\libssl-3-x64.dll", "$from\libcrypto-3-x64.dll" out\VXEngine\
           Set-Content out\VXEngine\THIRD_PARTY.txt "libssl-3-x64.dll and libcrypto-3-x64.dll are OpenSSL 3, https://www.openssl.org, under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0"
       - name: Installer
         shell: pwsh

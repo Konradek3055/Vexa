@@ -209,6 +209,9 @@ struct OpenSsl {
             std::vector<std::string> dirs;
             auto add = [&](const char* var, const std::string& rest) { if (const char* d = std::getenv(var)) dirs.push_back(std::string(d) + rest); };
             add("ProgramFiles", "\\Git\\mingw64\\bin\\");
+            add("ProgramFiles", "\\Git\\ucrt64\\bin\\");             // Git from 2.56 on
+            add("ProgramFiles", "\\OpenSSL-Win64\\bin\\");
+            add("ProgramFiles", "\\OpenSSL\\bin\\");
             add("LOCALAPPDATA", "\\Programs\\Git\\mingw64\\bin\\");
             for (const char* v : {"13", "14", "12", "11"}) { add("LOCALAPPDATA", std::string("\\Programs\\Python\\Python3") + v + "\\DLLs\\"); add("ProgramFiles", std::string("\\Python3") + v + "\\DLLs\\"); }
             for (auto& d : dirs) for (const char* end : {"-3-x64.dll", "-3.dll"}) {
