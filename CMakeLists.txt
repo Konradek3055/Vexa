@@ -36,6 +36,8 @@ else()
     endif()
     if(MSVC)
         target_compile_options(vx PRIVATE /utf-8 /O2 /EHsc)
+        # nothing else is needed on the PC where vx.exe, or a program made with `vx build`, runs
+        set_target_properties(vx PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
         target_compile_options(vx_tests PRIVATE /utf-8 /EHsc)
     endif()
     option(VXE_DESKTOP "Aplikacja na PC: edytor + gra + testy + API (GLFW, OpenGL 3.3, Dear ImGui)" OFF)

@@ -20543,7 +20543,9 @@ platform = __sys_platform()
 argv = __sys_argv()
 path = __sys_path()
 orig_argv = list(argv)
-executable = ""
+executable, _bundle = __sys_program()
+if _bundle: frozen, _MEIPASS = True, _bundle     # made with `vx build`
+del _bundle
 prefix = base_prefix = exec_prefix = base_exec_prefix = ""
 api_version = 1013
 abiflags = ""
@@ -24950,7 +24952,432 @@ NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 def _load_system_functions(): pass
 _uuid_generate_time = _generate_time_safe = _UuidCreate = None            # VX has no such functions of the system; other packages look here
 )VX", nullptr};
-const char* const M195[] = {R"VX(# profile: standard
+const char* const M195[] = {R"VX(# profile: trusted
+"""Projects of VX: vx new, vx run and vx build.
+
+A project is a folder with vx.toml (the same file `vx pm` uses):
+
+    [project]
+    name = "hello"
+    version = "0.1.0"
+    [build]
+    main = "src/main.vx"        # the program; also main.vx beside vx.toml
+    include = ["data/**"]       # files the program reads (beside main), or modules that are imported by a computed name
+    exclude = ["tests/**"]
+    profile = "standard"        # rights of the finished program: sandbox, standard or trusted
+    options = ["--deny-net"]    # more switches of vx
+    windowed = false            # Windows: no console window
+    icon = "app.ico"            # Windows
+    extract = false             # true: write also the source files to disk when the program starts
+
+Extension modules in C and C++ are found in the folder native: native/NAME.c or .cpp is the module NAME, and so is a folder native/NAME
+with any number of .c, .cpp and .h files. More settings, when they are needed:
+
+    [native.NAME]
+    sources = ["native/NAME/*.cpp"]
+    include = ["third_party/include"]
+    define = ["FAST=1"]
+    flags = ["-O3"]
+    libs = ["z"]                # libraries to link
+    libdirs = []
+"""
+import ast, fnmatch, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile, tomllib, zlib
+from os import path
+
+class BuildError(Exception): pass
+CODE = (".vx", ".py")
+WINDOWS = sys.platform == "win32"
+SKIP_DIRS = {"__pycache__", ".git", "build", "dist", "node_modules"}
+SKIP_FILES = (".pyc", ".pyo", ".pyi", ".so", ".pyd", ".dylib", ".c", ".cpp", ".pyx", ".pxd")
+HEADERS = (".h", ".hpp", ".hh", ".hxx", ".inl", ".inc", ".ipp")
+SOURCES = (".c", ".cpp", ".cc", ".cxx")
+
+def read(p):
+    with open(p, "rb") as f: return f.read()
+def write(p, data):
+    os.makedirs(path.dirname(p) or ".", exist_ok=True)
+    with open(p, "wb") as f: f.write(data if isinstance(data, bytes) else data.encode())
+def say(text): print(text, file=sys.stderr)
+def slashes(p): return p.replace("\\", "/")
+
+# ---- the project
+class Project:
+    def __init__(self, folder):
+        self.folder = path.abspath(folder)
+        file = path.join(self.folder, "vx.toml")
+        try: data = tomllib.loads(read(file).decode())
+        except FileNotFoundError: raise BuildError(f"no vx.toml in {self.folder} (make a project with: vx new NAME)") from None
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e: raise BuildError(f"vx.toml: {e}") from None
+        project, build = data.get("project", {}), data.get("build", {})
+        self.name = self.want(project, "name", str, path.basename(self.folder))
+        if not re.fullmatch(r"[\w][\w .-]*", self.name): raise BuildError(f"vx.toml: bad name {self.name!r}")
+        self.version = self.want(project, "version", str, "0")
+        unknown = set(build) - {"main", "include", "exclude", "profile", "options", "windowed", "icon", "extract"}
+        if unknown: raise BuildError(f"vx.toml: unknown setting in [build]: {', '.join(sorted(unknown))}")
+        main = self.want(build, "main", str, None)
+        if main is None:
+            for n in ("src/main.vx", "main.vx", "src/main.py", "main.py"):
+                if path.isfile(path.join(self.folder, n)): main = n; break
+            else: raise BuildError("no src/main.vx or main.vx (set main in [build] of vx.toml)")
+        self.main = path.normpath(path.join(self.folder, main))
+        if not path.isfile(self.main): raise BuildError(f"the program {main} does not exist")
+        self.include, self.exclude = self.want(build, "include", list, []), self.want(build, "exclude", list, [])
+        self.profile = self.want(build, "profile", str, "standard")
+        if self.profile not in ("sandbox", "standard", "trusted"): raise BuildError("vx.toml: profile must be sandbox, standard or trusted")
+        self.options = self.want(build, "options", list, [])
+        self.windowed, self.extract = self.want(build, "windowed", bool, False), self.want(build, "extract", bool, False)
+        icon = self.want(build, "icon", str, None)
+        self.icon = path.join(self.folder, icon) if icon else None
+        self.native = data.get("native", {})
+    def want(self, table, key, type, default):
+        v = table.get(key, default)
+        if v is not default and not isinstance(v, type): raise BuildError(f"vx.toml: {key} must be a {type.__name__}")
+        if type is list and not all([isinstance(x, str) for x in v]): raise BuildError(f"vx.toml: {key} must be a list of texts")
+        return v
+
+    def natives(self):
+        """name → settings of every extension module"""
+        found, base = {}, path.join(self.folder, "native")
+        if path.isdir(base):
+            for n in sorted(os.listdir(base)):
+                p, (stem, end) = path.join(base, n), path.splitext(n)
+                if end in SOURCES and path.isfile(p): found.setdefault(stem, []).append(p)
+                elif path.isdir(p):
+                    files = [f for f in sorted(glob.glob(path.join(glob.escape(p), "**", "*"), recursive=True)) if f.endswith(SOURCES)]
+                    if files: found.setdefault(n, []).extend(files)
+        out = {}
+        for name in dict.fromkeys([*found, *self.native]):
+            t = self.native.get(name, {})
+            if not isinstance(t, dict): raise BuildError(f"vx.toml: [native.{name}] must be a table")
+            unknown = set(t) - {"sources", "include", "define", "flags", "libs", "libdirs"}
+            if unknown: raise BuildError(f"vx.toml: unknown setting in [native.{name}]: {', '.join(sorted(unknown))}")
+            files = found.get(name, [])
+            if "sources" in t:
+                files = []
+                for s in self.want(t, "sources", list, []):
+                    m = sorted(glob.glob(path.join(self.folder, s), recursive=True))
+                    if not m: raise BuildError(f"[native.{name}]: no file fits {s}")
+                    files += [f for f in m if f not in files]
+            if not name.isidentifier(): raise BuildError(f"native/{name}: the name of a module must be an identifier")
+            if not files: raise BuildError(f"[native.{name}] has no sources")
+            here = [path.join(self.folder, d) for d in self.want(t, "include", list, [])]
+            out[name] = dict(sources=files, include=[*dict.fromkeys([path.dirname(f) for f in files]), *([base] if path.isdir(base) else []), *here],
+                             define=self.want(t, "define", list, []), flags=self.want(t, "flags", list, []), libs=self.want(t, "libs", list, []),
+                             libdirs=[path.join(self.folder, d) for d in self.want(t, "libdirs", list, [])])
+        return out
+
+# ---- C and C++
+def _msvc():
+    base = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    where = path.join(base, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    if not path.isfile(where): return None
+    r = subprocess.run([where, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], capture_output=True, text=True)
+    vars = path.join(r.stdout.strip(), "VC", "Auxiliary", "Build", "vcvars64.bat")
+    if not r.stdout.strip() or not path.isfile(vars): return None
+    r = subprocess.run(f'cmd /d /s /c ""{vars}" >nul && set"', capture_output=True, text=True, errors="replace")
+    env = dict([line.split("=", 1) for line in r.stdout.splitlines() if "=" in line[1:]])
+    cl = shutil.which("cl", path=env.get("PATH") or env.get("Path"))
+    return ("msvc", cl, cl, env) if cl else None
+def compiler():
+    """(kind, C compiler, C++ compiler, environment)"""
+    cc, cxx = os.environ.get("CC"), os.environ.get("CXX")
+    if cc or cxx: return ("gnu", cc or cxx, cxx or cc, None)
+    if WINDOWS:
+        if shutil.which("cl") and os.environ.get("INCLUDE"): return ("msvc", "cl", "cl", None)
+        m = _msvc()
+        if m: return m
+    for c, x in (("gcc", "g++"), ("clang", "clang++"), ("cc", "c++")):
+        if shutil.which(x): return ("gnu", shutil.which(c) or x, shutil.which(x), None)
+    raise BuildError("no C++ compiler was found. " + ("Install the Build Tools for Visual Studio (C++) from visualstudio.microsoft.com" if WINDOWS else
+                     "Install g++ or clang (Debian, Ubuntu: apt install g++; Termux: pkg install clang)") + ", or set CC and CXX")
+
+def _run_all(jobs, env):
+    """Runs [(what, command)], as many at a time as there are processors."""
+    waiting, running, failed = list(jobs), [], False
+    limit = os.cpu_count() or 2
+    while waiting or running:
+        while waiting and len(running) < limit and not failed:
+            what, cmd = waiting.pop(0)
+            say(f"  {what}")
+            out = tempfile.TemporaryFile()
+            try: running.append((what, subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=env), out))
+            except OSError as e: raise BuildError(f"{cmd[0]}: {e}") from None
+        if not running: break
+        what, p, out = running.pop(0)
+        code = p.wait()
+        out.seek(0)
+        text = out.read().decode(errors="replace").strip()
+        out.close()
+        if code: failed = True
+        if text and (code or "warning" in text): say(text)
+    if failed: raise BuildError("the compiler reported errors")
+
+def build_natives(project):
+    """Compiles what has changed → {module: file}"""
+    todo = project.natives()
+    if not todo: return {}
+    kind, cc, cxx, env = compiler()
+    out = path.join(project.folder, "build", f"{sys.platform}-{os.uname().machine if hasattr(os, 'uname') else 'x64'}")
+    headers = path.join(out, "include")
+    for n in ("vx_api.h", "vx.hpp"):
+        text = __vx_header(n).encode()
+        p = path.join(headers, n)
+        if not path.isfile(p) or read(p) != text: write(p, text)
+    result, compiles, links = {}, [], []
+    for name, s in todo.items():
+        include = [headers, *s["include"]]
+        newest = max([0.0] + [path.getmtime(f) for d in s["include"] + [headers] for f in glob.glob(path.join(glob.escape(d), "**", "*"), recursive=True) if f.endswith(HEADERS)])
+        objects, changed = [], False
+        for src in s["sources"]:
+            c = src.endswith(".c")
+            if kind == "msvc":
+                cmd = [cc, "/nologo", "/c", "/O2", "/EHsc", "/MT", "/utf-8", "/DNDEBUG", *([] if c else ["/std:c++17", "/Zc:__cplusplus"]), *["/I" + d for d in include], *["/D" + d for d in s["define"]], *s["flags"], src]
+            else:
+                cmd = [cc if c else cxx, "-c", "-O2", "-DNDEBUG", *([] if WINDOWS else ["-fPIC", "-fvisibility=hidden"]), *([] if c else ["-std=c++17"]), *["-I" + d for d in include], *["-D" + d for d in s["define"]], *s["flags"], src]
+            obj = path.join(out, "obj", name, path.splitext(path.basename(src))[0] + "-" + hashlib.sha256("\0".join(cmd).encode()).hexdigest()[:12] + ".o")
+            objects.append(obj)
+            if path.isfile(obj) and path.getmtime(obj) > max(newest, path.getmtime(src)): continue
+            changed = True
+            os.makedirs(path.dirname(obj), exist_ok=True)
+            compiles.append((slashes(path.relpath(src, project.folder)), cmd + (["/Fo" + obj] if kind == "msvc" else ["-o", obj])))
+        file = result[name] = path.join(out, name + ".vxn")
+        if kind == "msvc":
+            cmd = [cxx, "/nologo", "/LD", "/MT", *objects, "/Fe" + file, "/link", "/IMPLIB:" + path.join(out, "obj", name, name + ".lib"), *["/LIBPATH:" + d for d in s["libdirs"]], *[x if x.endswith(".lib") else x + ".lib" for x in s["libs"]]]
+        else:
+            cmd = [cxx, "-shared", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else []), *objects, "-o", file, *["-L" + d for d in s["libdirs"]], *["-l" + x for x in s["libs"]], *(["-static", "-s"] if WINDOWS else [])]
+        note, state = path.join(out, "obj", name, "link.txt"), "\0".join(cmd)
+        if changed or not path.isfile(file) or not path.isfile(note) or read(note).decode() != state: links.append((name + ".vxn", cmd, note, state, file))
+)VX", R"VX(    _run_all(compiles, env)
+    for _, _, note, _, file in links:
+        for p in (note, file):
+            if path.exists(p): os.remove(p)             # a running program keeps the old file; it is not overwritten
+    _run_all([(what, cmd) for what, cmd, *_ in links], env)
+    for _, _, note, state, _ in links: write(note, state)
+    return result
+
+# ---- which files the program needs
+def imports_of(source, name):
+    try: tree = ast.parse(source)
+    except SyntaxError as e: raise BuildError(f"{name}: {e}") from None
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names: yield a.name
+        elif isinstance(n, ast.ImportFrom):
+            if not n.level and n.module:
+                yield n.module
+                for a in n.names:
+                    if a.name != "*": yield n.module + "." + a.name
+        elif isinstance(n, ast.Call) and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str):
+            f = n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else ""
+            if f in ("import_module", "__import__") and re.fullmatch(r"[\w.]+", n.args[0].value): yield n.args[0].value
+
+def tree(folder):
+    for d, dirs, files in os.walk(folder):
+        dirs[:] = sorted([x for x in dirs if x not in SKIP_DIRS])
+        for f in sorted(files):
+            if not f.endswith(SKIP_FILES): yield path.join(d, f)
+
+class Files:
+    """What goes into the program: name → (data, flags)"""
+    def __init__(self, where):
+        self.where, self.files, self.seen, self.queue, self.missing = where, {}, set(), [], set()
+        self.own = set(sys.stdlib_module_names)
+    def add(self, name, file, disk=False):
+        name = slashes(name)
+        if name in self.files: return
+        code = name.endswith(CODE)
+        data = read(file)
+        self.files[name] = (data, (1 if code else 0) | (2 if disk or not code else 0))
+        if code: self.queue.append((name, data))
+    def need(self, module):
+        top = module.split(".")[0]
+        if top in self.seen or not top: return
+        self.seen.add(top)
+        space = False
+        for d in self.where:
+            p = path.join(d, top)
+            for init in ("__init__.vx", "init.vx", "__init__.py"):
+                if path.isfile(path.join(p, init)):
+                    for f in tree(p): self.add(path.relpath(f, d), f)
+                    self.metadata(d, top)
+                    return
+            for end in CODE:
+                if path.isfile(p + end):
+                    self.add(top + end, p + end)
+                    self.metadata(d, top)
+                    return
+            if path.isdir(p) and top not in self.own:           # a namespace package: parts of it may be in several folders
+                files = [f for f in tree(p) if f.endswith(CODE)]
+                if files:
+                    space = True
+                    for f in tree(p): self.add(path.relpath(f, d), f)
+        if not space and top not in self.own: self.missing.add(top)
+    def metadata(self, folder, top):
+        for info in glob.glob(path.join(glob.escape(folder), "*.dist-info")):
+            try: record = read(path.join(info, "RECORD")).decode(errors="replace")
+            except OSError: continue
+            if re.search(rf"^{re.escape(top)}(/|\.)", record, re.M):
+                for f in tree(info): self.add(path.relpath(f, folder), f)
+    def follow(self):
+        while self.queue:
+            name, data = self.queue.pop()
+            for m in imports_of(data, name): self.need(m)
+
+def pack(files, manifest):
+    out = [struct.pack("<I", len(files) + 1)]
+    lines = "".join([f"{k}={v}\n" for k, v in manifest.items()]).encode()
+    for name, (data, flags) in {"vx.manifest": (lines, 1), **files}.items():
+        if len(data) >= 1 << 31: raise BuildError(f"{name} is too large for a program file (2 GB)")
+        c = zlib.compressobj(6, zlib.DEFLATED, -15)
+        packed = c.compress(data) + c.flush()
+        n = name.encode()
+        out.append(struct.pack("<I", len(n)) + n + struct.pack("<BII", flags, len(data), len(packed)) + packed)
+    return b"VXB1" + b"".join(out)
+
+def machine(data):
+    """(system, processor) of a program file"""
+    if data[:4] == b"\x7fELF":
+        android = b"/system/bin/linker" in data[:4096]
+        return ("android" if android else "linux", {62: "x64", 183: "arm64"}.get(struct.unpack_from("<H", data, 18)[0], "?"))
+    if data[:2] == b"MZ":
+        pe = struct.unpack_from("<I", data, 60)[0]
+        return ("windows", {0x8664: "x64", 0xaa64: "arm64"}.get(struct.unpack_from("<H", data, pe + 4)[0], "?"))
+    if data[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"): return ("macos", "?")
+    raise BuildError("this is not the program file of vx")
+
+def make(project, output=None, runtime=None):
+    own = read(sys.executable)
+    engine = read(runtime) if runtime else own
+    if engine[-8:] == b"VXBUNDLE": raise BuildError("this vx is a finished program; use vx itself")
+    if b"VXBUNDLE" not in engine: raise BuildError(f"{runtime} is too old: its programs cannot be put into one file")
+    system, cpu = machine(engine)
+    if system == "macos": raise BuildError("one-file programs for macOS are not supported yet")
+    source = path.dirname(project.main)
+    natives = project.natives()
+    if natives and (system, cpu) != machine(own): raise BuildError(f"the project has modules in C or C++: build it on {system} {cpu}")
+    natives = build_natives(project)
+    files = Files([source, path.join(source, "vx_packages"), path.join(project.folder, "vx_packages"), *[p for p in os.environ.get("VX_PATH", "").split(os.pathsep) if p], *__vx_packages()])
+    files.seen.update(natives)
+    main = path.basename(project.main)
+    files.add(main, project.main)
+    for pattern in project.include:
+        hits = 0
+        for base in dict.fromkeys([project.folder, source]):
+            for f in sorted(glob.glob(path.join(glob.escape(base), pattern), recursive=True)):
+                for x in ([f] if path.isfile(f) else tree(f)):
+                    rel = path.relpath(x, source)
+                    if rel.startswith(".."): rel = path.relpath(x, project.folder)
+                    if rel.startswith("..") or path.isabs(rel): raise BuildError(f"include: {x} is outside the project")
+                    files.add(rel, x, True)
+                    hits += 1
+        if not hits: raise BuildError(f"include: no file fits {pattern}")
+    files.follow()
+    for name, file in natives.items(): files.files[name + ".vxn"] = (read(file), 2)
+    chosen = {}
+    for n, (data, flags) in sorted(files.files.items()):
+        if n != main and any([fnmatch.fnmatch(n, x) for x in project.exclude]): continue
+        chosen[n] = (data, flags | 2 if project.extract else flags)
+    if files.missing: say("note: not found, so not included: " + ", ".join(sorted(files.missing)))
+    options = ["--profile=" + project.profile, *project.options]
+    for o in options:
+        if "\t" in o or "\n" in o or not o.startswith("--"): raise BuildError(f"vx.toml: bad option {o!r}")
+    payload = pack(chosen, dict(main=main, name=project.name, version=project.version, options="\t".join(options), windowed=int(project.windowed)))
+    output = path.abspath(output or path.join(project.folder, "dist", project.name + (".exe" if system == "windows" else "")))
+    if path.exists(output) and path.samefile(output, sys.executable): raise BuildError("the output would overwrite vx itself")
+    engine = bytearray(engine)
+    if project.windowed and system == "windows":
+        pe = struct.unpack_from("<I", engine, 60)[0]
+        struct.pack_into("<H", engine, pe + 24 + 68, 2)         # the subsystem: windows, no console
+    part = output + ".part"
+    write(part, bytes(engine))
+    try:
+        if project.icon and system == "windows":
+            if not WINDOWS: say("note: the icon can be set only when the program is built on Windows")
+            else: __vx_icon(part, read(project.icon))
+        with open(part, "ab") as f: f.write(payload + struct.pack("<Q", len(payload)) + hashlib.sha256(payload).digest() + b"VXBUNDLE")
+        os.chmod(part, 0o755)
+        os.replace(part, output)
+    except BaseException:
+        if path.exists(part): os.remove(part)
+        raise
+    say(f"{output}  ({path.getsize(output) / 1048576:.1f} MB, {len(chosen)} files, {system} {cpu})")
+    return output
+
+# ---- vx new
+def new(name, cpp):
+    if not re.fullmatch(r"[A-Za-z_][\w-]*", path.basename(name)): raise BuildError("the name must have only letters, digits, - and _")
+    if path.exists(name): raise BuildError(f"{name} exists already")
+    title = path.basename(name)
+    toml = f'[project]\nname = "{title}"\nversion = "0.1.0"\n\n[build]\nmain = "src/main.vx"\nprofile = "standard"\n'
+    files = {"vx.toml": toml, ".gitignore": "build/\ndist/\nvx_packages/\n",
+             "src/main.vx": 'import sys\nfrom greeting import greet\n\ndef main():\n    print(greet(sys.argv[1] if len(sys.argv) > 1 else "world"))\n\nif __name__ == "__main__":\n    main()\n',
+             "src/greeting.vx": 'def greet(name):\n    return f"Hello, {name}!"\n'}
+    if cpp:
+        files["src/main.vx"] = 'import sys\nimport fast\nfrom greeting import greet\n\ndef main():\n    print(greet(sys.argv[1] if len(sys.argv) > 1 else "world"))\n    print("sum in C++:", fast.total([1.5, 2, 3.5]))\n\nif __name__ == "__main__":\n    main()\n'
+        files["native/fast/total.h"] = "#pragma once\n#include <vector>\n\ndouble total(const std::vector<double>& numbers);\n"
+        files["native/fast/total.cpp"] = '#include "total.h"\n\ndouble total(const std::vector<double>& numbers) {\n    double sum = 0;\n    for (double x : numbers) sum += x;\n    return sum;\n}\n'
+        files["native/fast/module.cpp"] = '#include "vx.hpp"\n#include "total.h"\n\nVX_MODULE(m) {\n    m.def("total", total);\n    m.def("twice", [](int x) { return 2 * x; });\n}\n'
+    for n, text in files.items(): write(path.join(name, n), text)
+    say(f"{name}: made. Start it with:\n  cd {name}\n  vx run\nMake a program file of it with:\n  vx build")
+
+HELP = """
+  vx new NAME [--cpp]       make a project (--cpp: with a module in C++)
+  vx run [options] [FOLDER] [arguments]    compile what has changed and start the project
+  vx build [FOLDER | program.vx] [-o FILE] [--runtime FILE]
+                            make one program file that runs without VX
+      --runtime FILE        the vx of another system (vx-linux-x64, vx-windows-x64.exe, …) to build for that system
+      --include FILES  --icon FILE  --windowed  --extract  --profile=NAME  --allow-…  --deny-…
+                            the same settings as in vx.toml
+"""
+def main(args):
+    """→ exit status, or for `run` what the interpreter has to start"""
+    try:
+        command, args = args[0], args[1:]
+        if "-h" in args or "--help" in args and command != "run": print(HELP); return 0
+        if command == "new":
+            names = [a for a in args if not a.startswith("-")]
+            if len(names) != 1 or set(args) - {names[0], "--cpp"}: raise BuildError("use: vx new NAME [--cpp]")
+            new(names[0], "--cpp" in args)
+            return 0
+        if command == "run":
+            p = Project(args[0])
+            natives = build_natives(p)
+            return [p.main, path.join(p.folder, "vx_packages"), path.dirname(next(iter(natives.values()))) if natives else "", "--profile=" + p.profile, *p.options]
+        output = runtime = None
+        rest, extra, options = [], [], []
+        args = list(args)
+        while args:
+            a = args.pop(0)
+            if a in ("-o", "--runtime"):
+                if not args: raise BuildError(f"{a} needs a file")
+                if a == "-o": output = args.pop(0)
+                else: runtime = args.pop(0)
+            elif a in ("--windowed", "--extract", "--icon", "--include"):
+                if a in ("--icon", "--include") and not args: raise BuildError(f"{a} needs a file")
+)VX", R"VX(                extra.append((a[2:], args.pop(0) if a in ("--icon", "--include") else True))
+            elif a.startswith(("--profile=", "--allow-", "--deny-", "--max-", "--no-jit", "--no-cache")): options.append(a)
+            elif a.startswith("-"): raise BuildError(f"unknown option {a}\n{HELP}")
+            else: rest.append(a)
+        if len(rest) > 1: raise BuildError("vx build needs one folder or program")
+        target = rest[0] if rest else "."
+        if path.isfile(target) and target.endswith(CODE):       # a single program without a project
+            p = Project.__new__(Project)
+            p.folder, p.main = path.dirname(path.abspath(target)), path.abspath(target)
+            p.name, p.version, p.profile = path.splitext(path.basename(target))[0], "0", "standard"
+            p.include, p.exclude, p.options, p.windowed, p.extract, p.icon, p.native = [], [], [], False, False, None, {}
+            p.natives = lambda: {}
+        else: p = Project(target)
+        p.options = [*p.options, *options]
+        for k, v in extra:
+            if k == "include": p.include = [*p.include, v]
+            else: setattr(p, k, path.abspath(v) if k == "icon" else v)
+        make(p, output, runtime)
+        return 0
+    except (BuildError, OSError) as e:
+        say(f"vx {command}: {e}")
+        return 1
+)VX", nullptr};
+const char* const M196[] = {R"VX(# profile: standard
 """VXPM, the package manager of VX: vx pm <command>.
 
 vx.toml   what a project needs (written by hand or by `vx pm add`)
@@ -25686,7 +26113,7 @@ def main(argv=None):
         return 1
 def _cli(argv=None): raise SystemExit(main(argv))
 )VX", nullptr};
-const char* const M196[] = {R"VX(import sys
+const char* const M197[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -25796,7 +26223,7 @@ def _setoption(arg):
     import re
     filterwarnings(_getaction(action), re.escape(message) if message else "", _getcategory(category), re.escape(module) + r"\Z" if module else "", int(lineno or 0))
 )VX", nullptr};
-const char* const M197[] = {R"VX(# profile: standard
+const char* const M198[] = {R"VX(# profile: standard
 # WAV files with PCM sound.
 import struct, builtins
 from collections import namedtuple
@@ -25959,7 +26386,7 @@ def open(f, mode=None):
     if mode in ("w", "wb"): return Wave_write(f)
     raise Error("mode must be 'r', 'rb', 'w', or 'wb'")
 )VX", nullptr};
-const char* const M198[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M199[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -26136,7 +26563,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M199[] = {R"VX(# profile: standard
+const char* const M200[] = {R"VX(# profile: standard
 # Opens a page in the browser of the system. Starting programs needs the right to run them.
 import os, sys
 class Error(Exception): pass
@@ -26164,7 +26591,7 @@ def open(url, new=0, autoraise=True): return get().open(url, new, autoraise)
 def open_new(url): return open(url, 1)
 def open_new_tab(url): return open(url, 2)
 )VX", nullptr};
-const char* const M200[] = {R"VX(# profile: standard
+const char* const M201[] = {R"VX(# profile: standard
 # Runs WSGI applications.
 import sys, time
 from wsgiref.util import FileWrapper, guess_scheme, is_hop_by_hop
@@ -26254,7 +26681,7 @@ class CGIHandler(BaseCGIHandler):
         import os
         BaseCGIHandler.__init__(self, sys.stdin.buffer, sys.stdout.buffer, sys.stderr, dict(os.environ), multithread=False, multiprocess=True)
 )VX", nullptr};
-const char* const M201[] = {R"VX(# Response headers.
+const char* const M202[] = {R"VX(# Response headers.
 class Headers:
     def __init__(self, headers=None):
         self._headers = [] if headers is None else headers
@@ -26278,7 +26705,7 @@ class Headers:
         return r
     def add_header(self, _name, _value, **_params): self._headers.append((_name, "; ".join(([_value] if _value is not None else []) + [k.replace("_", "-") if v is None else f'{k.replace("_", "-")}="{v}"' for k, v in _params.items()])))
 )VX", nullptr};
-const char* const M202[] = {R"VX(# profile: standard
+const char* const M203[] = {R"VX(# profile: standard
 # A small web server for WSGI applications.
 import sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -26323,7 +26750,7 @@ def demo_app(environ, start_response):
     return ["\n".join(out).encode("utf-8")]
 def make_server(host, port, app, server_class=WSGIServer, handler_class=WSGIRequestHandler): s = server_class((host, port), handler_class); s.set_app(app); return s
 )VX", nullptr};
-const char* const M203[] = {R"VX(# Helpers for WSGI programs.
+const char* const M204[] = {R"VX(# Helpers for WSGI programs.
 import posixpath
 from urllib.parse import quote
 class FileWrapper:
@@ -26367,12 +26794,12 @@ def setup_testing_defaults(environ):
 _hop = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 def is_hop_by_hop(header_name): return header_name.lower() in _hop
 )VX", nullptr};
-const char* const M204[] = {R"VX(# Checks of the interface.
+const char* const M205[] = {R"VX(# Checks of the interface.
 def validator(application): return application
 )VX", nullptr};
-const char* const M205[] = {R"VX(# The interface between web servers and applications (PEP 3333).
+const char* const M206[] = {R"VX(# The interface between web servers and applications (PEP 3333).
 )VX", nullptr};
-const char* const M206[] = {R"VX(# XML as a tree of elements.
+const char* const M207[] = {R"VX(# XML as a tree of elements.
 import io, re
 __all__ = ["Comment", "dump", "Element", "ElementTree", "canonicalize", "fromstring", "fromstringlist", "indent", "iselement", "iterparse", "parse", "ParseError", "PI", "ProcessingInstruction", "QName", "SubElement", "tostring", "tostringlist", "TreeBuilder", "VERSION", "XML", "XMLID", "XMLParser", "XMLPullParser", "register_namespace"]
 VERSION = "1.3.0"
@@ -26877,18 +27304,18 @@ def canonicalize(xml_data=None, *, out=None, from_file=None, with_comments=False
     if out is None: return text
     out.write(text)
 )VX", nullptr};
-const char* const M207[] = {R"VX(# Trees of elements.
+const char* const M208[] = {R"VX(# Trees of elements.
 )VX", nullptr};
-const char* const M208[] = {R"VX(# Texts and numbers of the errors.
+const char* const M209[] = {R"VX(# Texts and numbers of the errors.
 messages = {1: "out of memory", 2: "syntax error", 3: "no element found", 4: "not well-formed (invalid token)", 5: "unclosed token", 6: "partial character", 7: "mismatched tag", 8: "duplicate attribute", 9: "junk after document element", 10: "illegal parameter entity reference", 11: "undefined entity", 12: "recursive entity reference", 13: "asynchronous entity", 14: "reference to invalid character number", 15: "reference to binary entity", 16: "reference to external entity in attribute", 17: "XML or text declaration not at start of entity", 18: "unknown encoding", 19: "encoding specified in XML declaration is incorrect", 20: "unclosed CDATA section", 27: "unbound prefix", 28: "must not undeclare prefix", 30: "XML declaration not well-formed", 36: "parsing finished", 43: "limit on input amplification factor (from DTD and entities) breached"}
 codes = {v: k for k, v in messages.items()}
 XML_ERROR_SYNTAX, XML_ERROR_NO_ELEMENTS, XML_ERROR_INVALID_TOKEN, XML_ERROR_UNCLOSED_TOKEN, XML_ERROR_TAG_MISMATCH, XML_ERROR_DUPLICATE_ATTRIBUTE, XML_ERROR_JUNK_AFTER_DOC_ELEMENT, XML_ERROR_UNDEFINED_ENTITY, XML_ERROR_UNKNOWN_ENCODING, XML_ERROR_FINISHED = [messages[n] for n in (2, 3, 4, 5, 7, 8, 9, 11, 18, 36)]
 )VX", nullptr};
-const char* const M209[] = {R"VX(# Numbers of element models.
+const char* const M210[] = {R"VX(# Numbers of element models.
 XML_CTYPE_EMPTY, XML_CTYPE_ANY, XML_CTYPE_MIXED, XML_CTYPE_NAME, XML_CTYPE_CHOICE, XML_CTYPE_SEQ = 1, 2, 3, 4, 5, 6
 XML_CQUANT_NONE, XML_CQUANT_OPT, XML_CQUANT_REP, XML_CQUANT_PLUS = 0, 1, 2, 3
 )VX", nullptr};
-const char* const M210[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
+const char* const M211[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
 import re
 from xml.parsers.expat import errors, model
 version_info, EXPAT_VERSION, native_encoding = (2, 6, 0), "expat_2.6.0", "UTF-8"
@@ -27217,9 +27644,9 @@ def ParserCreate(encoding=None, namespace_separator=None, intern=None):
     if namespace_separator is not None and len(namespace_separator) > 1: raise ValueError("namespace_separator must be at most one character, omitted, or None")
     return XMLParserType(encoding, namespace_separator, intern)
 )VX", nullptr};
-const char* const M211[] = {R"VX(# XML parsers.
+const char* const M212[] = {R"VX(# XML parsers.
 )VX", nullptr};
-const char* const M212[] = {R"VX(# What a SAX program overrides.
+const char* const M213[] = {R"VX(# What a SAX program overrides.
 version = "2.0beta"
 class ErrorHandler:
     def error(self, exception): raise exception
@@ -27248,7 +27675,7 @@ class EntityResolver:
 feature_namespaces, feature_external_ges, feature_external_pes, feature_validation = [f"http://xml.org/sax/features/{n}" for n in ("namespaces", "external-general-entities", "external-parameter-entities", "validation")]
 property_lexical_handler = "http://xml.org/sax/properties/lexical-handler"
 )VX", nullptr};
-const char* const M213[] = {R"VX(# Escaping of text for XML.
+const char* const M214[] = {R"VX(# Escaping of text for XML.
 def escape(data, entities={}):
     data = data.replace("&", "&amp;").replace(">", "&gt;").replace("<", "&lt;")
     for k, v in entities.items(): data = data.replace(k, v)
@@ -27285,7 +27712,7 @@ class XMLGenerator(ContentHandler):
     def ignorableWhitespace(self, content): self._close(); self._w(content)
     def processingInstruction(self, target, data): self._close(); self._w(f"<?{target} {data}?>")
 )VX", nullptr};
-const char* const M214[] = {R"VX(# XML as a series of calls.
+const char* const M215[] = {R"VX(# XML as a series of calls.
 from xml.sax import handler, xmlreader
 from xml.sax.handler import ContentHandler, ErrorHandler
 from xml.sax.xmlreader import InputSource, AttributesImpl
@@ -27361,7 +27788,7 @@ def parseString(string, handler, errorHandler=None):
     import io
     parse(io.StringIO(string) if isinstance(string, str) else io.BytesIO(string), handler, errorHandler)
 )VX", nullptr};
-const char* const M215[] = {R"VX(# Attributes and sources of SAX.
+const char* const M216[] = {R"VX(# Attributes and sources of SAX.
 class AttributesImpl:
     def __init__(self, attrs): self._attrs = attrs
     def getLength(self): return len(self._attrs)
@@ -27388,9 +27815,9 @@ class InputSource:
     def setEncoding(self, e): self._encoding = e
     def getEncoding(self): return self._encoding
 )VX", nullptr};
-const char* const M216[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
+const char* const M217[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
 )VX", nullptr};
-const char* const M217[] = {R"VX(# profile: standard
+const char* const M218[] = {R"VX(# profile: standard
 import base64, datetime, time, decimal, urllib.parse, http.client, gzip, io
 from xml.sax.saxutils import escape as _esc
 from xml.etree import ElementTree as _ET
@@ -27599,7 +28026,7 @@ class ServerProxy:
     def __exit__(self, *a): self.__close()
 Server = ServerProxy
 )VX", nullptr};
-const char* const M218[] = {R"VX(# profile: standard
+const char* const M219[] = {R"VX(# profile: standard
 from xmlrpc.client import Fault, dumps, loads, gzip_encode, gzip_decode
 from http.server import BaseHTTPRequestHandler
 from functools import partial
@@ -27696,9 +28123,9 @@ class CGIXMLRPCRequestHandler(SimpleXMLRPCDispatcher):
         r = self._marshaled_dispatch(request_text)
         sys.stdout.write(f"Content-Type: text/xml\nContent-Length: {len(r)}\n\n{r.decode(self.encoding)}")
 )VX", nullptr};
-const char* const M219[] = {R"VX(# XML-RPC: xmlrpc.client and xmlrpc.server
+const char* const M220[] = {R"VX(# XML-RPC: xmlrpc.client and xmlrpc.server
 )VX", nullptr};
-const char* const M220[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M221[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -28002,7 +28429,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M221[] = {R"VX(# profile: standard
+const char* const M222[] = {R"VX(# profile: standard
 # Modules inside a zip file.
 class ZipImportError(ImportError): pass
 class zipimporter:
@@ -28055,7 +28482,7 @@ def _get_code(self, fullname): f = self._find(fullname); return compile(self.get
 zipimporter.find_spec, zipimporter.exec_module, zipimporter.load_module, zipimporter.get_code, zipimporter.create_module = _find_spec, _exec_module, _load_module, _get_code, lambda self, spec: None
 zipimporter.invalidate_caches = lambda self: zipimporter.__init__(self, self.archive + "/" + self.prefix if self.prefix else self.archive)
 )VX", nullptr};
-const char* const M222[] = {R"VX(import _deflate as _d
+const char* const M223[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -28158,7 +28585,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M223[] = {R"VX(# profile: standard
+const char* const M224[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -28343,6 +28770,408 @@ def available_timezones():
                 with open(p, "rb") as h:
                     if h.read(4) == b"TZif": out.add(_os.path.relpath(p, root).replace(_os.sep, "/"))
     return out - {"posixrules", "localtime", "Factory"}
+)VX", nullptr};
+const char* const M225[] = {R"VX(// VX extension modules in C++17: ordinary functions, converted by their types. Header only; the C interface below it is vx_api.h.
+//
+//     #include "vx.hpp"
+//     double mean(const std::vector<double>& xs) { if (xs.empty()) throw vx::Error("ValueError", "no numbers"); …}
+//     VX_MODULE(m) {
+//         m.def("mean", mean);
+//         m.def("greet", [](std::string name) { return "hello " + name; });
+//         m.set("version", 3);
+//     }
+//
+// Types: bool, integers, float, double, std::string, vx::Bytes, std::vector, std::map and std::unordered_map, std::pair, std::tuple,
+// std::optional (None), T* made with vx::own, and vx::Value for anything. C++ exceptions become exceptions of VX.
+#pragma once
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <typeinfo>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "vx_api.h"
+
+namespace vx {
+
+inline const VxApi*& api() { static const VxApi* a = nullptr; return a; }
+
+/** Throw this for an exception of VX of a certain class. */
+struct Error : std::runtime_error {
+    std::string kind;
+    Error(std::string k, const std::string& message) : std::runtime_error(message), kind(std::move(k)) {}
+};
+/** An exception of VX is set already (a call of the API failed): passes it on. */
+struct Pending {};
+
+struct Bytes { std::string data; };
+template <class T> struct Convert;
+
+/** Any value of VX, valid during the call that got it. */
+class Value {
+public:
+    VxCtx* ctx = nullptr;
+    VxValue v = nullptr;
+    Value() = default;
+    Value(VxCtx* c, VxValue x) : ctx(c), v(x) { if (!x) throw Pending(); }
+    VxType type() const { return api()->type_of(ctx, v); }
+    bool isNone() const { return type() == VX_NONE; }
+    template <class T> T as() const { return Convert<std::decay_t<T>>::from(ctx, v); }
+    template <class T> static Value make(VxCtx* c, T&& x) { return Value(c, Convert<std::decay_t<T>>::to(c, std::forward<T>(x))); }
+    Value attr(const char* name) const { return Value(ctx, api()->get_attr(ctx, v, name)); }
+    template <class T> void set(const char* name, T&& x) const { if (!api()->set_attr(ctx, v, name, make(ctx, std::forward<T>(x)).v)) throw Pending(); }
+    template <class K> Value operator[](K&& key) const { return Value(ctx, api()->get_item(ctx, v, make(ctx, std::forward<K>(key)).v)); }
+    int64_t size() const { const int64_t n = api()->length(ctx, v); if (n < 0) throw Pending(); return n; }
+    template <class... A> Value operator()(A&&... a) const {
+        const VxValue args[sizeof...(A) + 1] = {make(ctx, std::forward<A>(a)).v..., nullptr};
+        return Value(ctx, api()->call(ctx, v, (int)sizeof...(A), args));
+    }
+};
+
+/** A value that lives longer than one call, a callback for example. Copies share it. Use it only from the thread that runs VX code. */
+class Kept {
+    struct Box { VxCtx* ctx; VxRef r; ~Box() { api()->drop(ctx, r); } };
+    std::shared_ptr<Box> box;
+public:
+    Kept() = default;
+    explicit Kept(const Value& v) : box(new Box{v.ctx, api()->keep(v.ctx, v.v)}) {}
+    Value get(VxCtx* ctx) const { return Value(ctx, api()->kept(ctx, box->r)); }
+};
+
+/** Other VX threads run while this is alive. Touch no value of VX meanwhile. */
+class Unlocked {
+    VxCtx* c;
+    void* token;
+public:
+    explicit Unlocked(VxCtx* ctx) : c(ctx), token(api()->release(ctx)) {}
+    ~Unlocked() { api()->acquire(c, token); }
+    Unlocked(const Unlocked&) = delete;
+};
+
+/** An object of C++ that VX owns from now on: functions may take T* or T&. */
+template <class T> struct Own { std::unique_ptr<T> p; };
+template <class T, class... A> Own<T> own(A&&... a) { return {std::make_unique<T>(std::forward<A>(a)...)}; }
+
+inline void check(int ok) { if (!ok) throw Pending(); }
+template <class T> struct isValue : std::false_type {};
+
+template <> struct Convert<Value> { static Value from(VxCtx* c, VxValue v) { return Value(c, v); } static VxValue to(VxCtx*, const Value& v) { return v.v; } };
+template <> struct Convert<bool> {
+    static bool from(VxCtx* c, VxValue v) { int b; check(api()->as_bool(c, v, &b)); return b != 0; }
+    static VxValue to(VxCtx* c, bool b) { return api()->boolean(c, b); }
+};
+template <class T> struct ConvertInt {
+    static T from(VxCtx* c, VxValue v) {
+        int64_t n;
+        check(api()->as_int(c, v, &n));
+        if constexpr (std::is_unsigned_v<T>) { if (n < 0 || (uint64_t)n > (uint64_t)std::numeric_limits<T>::max()) throw Error("OverflowError", "integer out of range"); }
+        else if (n < (int64_t)std::numeric_limits<T>::min() || n > (int64_t)std::numeric_limits<T>::max()) throw Error("OverflowError", "integer out of range");
+        return (T)n;
+    }
+    static VxValue to(VxCtx* c, T n) {
+        if constexpr (std::is_unsigned_v<T> && sizeof(T) == 8) if (n > (T)INT64_MAX) throw Error("OverflowError", "integer out of range");
+        return api()->integer(c, (int64_t)n);
+    }
+};
+template <class T> struct ConvertFloat {
+    static T from(VxCtx* c, VxValue v) { double d; check(api()->as_float(c, v, &d)); return (T)d; }
+    static VxValue to(VxCtx* c, T d) { return api()->number(c, (double)d); }
+};
+template <class T> struct Item {                    // a class of C++ that VX owns
+    static T& from(VxCtx* c, VxValue v) { void* p = api()->as_native(c, v, typeid(T).name()); if (!p) throw Pending(); return *(T*)p; }
+};
+template <class T> struct Convert : std::conditional_t<std::is_integral_v<T>, ConvertInt<T>, std::conditional_t<std::is_floating_point_v<T>, ConvertFloat<T>, Item<T>>> {};
+template <class T> struct Convert<T*> { static T* from(VxCtx* c, VxValue v) { return &Item<std::remove_const_t<T>>::from(c, v); } };
+template <class T> struct Convert<Own<T>> {
+    static VxValue to(VxCtx* c, Own<T> o) { return api()->native(c, typeid(T).name(), o.p.release(), [](void* p) { delete (T*)p; }); }
+};
+template <> struct Convert<std::string> {
+    static std::string from(VxCtx* c, VxValue v) { const char* s; size_t n; check(api()->as_text(c, v, &s, &n)); return std::string(s, n); }
+    static VxValue to(VxCtx* c, const std::string& s) { return api()->text(c, s.data(), s.size()); }
+};
+template <> struct Convert<const char*> { static VxValue to(VxCtx* c, const char* s) { return api()->text(c, s, (size_t)-1); } };
+template <> struct Convert<char*> : Convert<const char*> {};
+template <> struct Convert<Bytes> {
+    static Bytes from(VxCtx* c, VxValue v) { const void* s; size_t n; check(api()->as_bytes(c, v, &s, &n)); return {std::string((const char*)s, n)}; }
+    static VxValue to(VxCtx* c, const Bytes& b) { return api()->bytes(c, b.data.data(), b.data.size()); }
+};
+template <class T> struct Convert<std::vector<T>> {
+    static std::vector<T> from(VxCtx* c, VxValue v) {
+        const VxType t = api()->type_of(c, v);
+        if (t != VX_LIST && t != VX_TUPLE) throw Error("TypeError", "a list is needed");
+        std::vector<T> out;
+        const int64_t n = api()->length(c, v);
+        out.reserve((size_t)n);
+        for (int64_t i = 0; i < n; i++) {
+            const size_t m = api()->mark(c);
+            VxValue x = api()->at(c, v, i);
+            if (!x) throw Pending();
+            out.push_back(Convert<T>::from(c, x));
+            if constexpr (!std::is_same_v<T, Value>) api()->rewind(c, m);
+        }
+        return out;
+    }
+    static VxValue to(VxCtx* c, const std::vector<T>& xs) {
+        VxValue l = api()->list(c, 0, nullptr);
+        if (!l) return l;
+        for (const auto& x : xs) {
+            const size_t m = api()->mark(c);
+            VxValue i = Convert<T>::to(c, x);
+            if (!i || !api()->append(c, l, i)) return nullptr;
+            api()->rewind(c, m);
+        }
+        return l;
+    }
+};
+template <class M, class K, class T> struct ConvertMap {
+    static M from(VxCtx* c, VxValue v) {
+        if (api()->type_of(c, v) != VX_DICT) throw Error("TypeError", "a dict is needed");
+        M out;
+        size_t at = 0;
+        VxValue k, x;
+        while (true) { const size_t m = api()->mark(c); if (!api()->next(c, v, &at, &k, &x)) break; out.emplace(Convert<K>::from(c, k), Convert<T>::from(c, x)); if constexpr (!std::is_same_v<T, Value>) api()->rewind(c, m); }
+        if (api()->error(c)) throw Pending();
+        return out;
+    }
+    static VxValue to(VxCtx* c, const M& m) {
+        VxValue d = api()->dict(c);
+        for (const auto& [k, x] : m) {
+            const size_t at = api()->mark(c);
+            VxValue a = Convert<K>::to(c, k), b = a ? Convert<T>::to(c, x) : nullptr;
+            if (!b || !api()->set_item(c, d, a, b)) return nullptr;
+            api()->rewind(c, at);
+        }
+        return d;
+    }
+};
+template <class K, class T> struct Convert<std::map<K, T>> : ConvertMap<std::map<K, T>, K, T> {};
+template <class K, class T> struct Convert<std::unordered_map<K, T>> : ConvertMap<std::unordered_map<K, T>, K, T> {};
+template <class T> struct Convert<std::optional<T>> {
+    static std::optional<T> from(VxCtx* c, VxValue v) { if (api()->type_of(c, v) == VX_NONE) return std::nullopt; return Convert<T>::from(c, v); }
+    static VxValue to(VxCtx* c, const std::optional<T>& x) { return x ? Convert<T>::to(c, *x) : api()->none(c); }
+};
+template <class... T> struct Convert<std::tuple<T...>> {
+    static std::tuple<T...> from(VxCtx* c, VxValue v) { return read(c, v, std::index_sequence_for<T...>()); }
+    static VxValue to(VxCtx* c, const std::tuple<T...>& t) { return write(c, t, std::index_sequence_for<T...>()); }
+private:
+    template <size_t... I> static std::tuple<T...> read(VxCtx* c, VxValue v, std::index_sequence<I...>) {
+        const VxType t = api()->type_of(c, v);
+        if ((t != VX_LIST && t != VX_TUPLE) || api()->length(c, v) != (int64_t)sizeof...(T)) throw Error("TypeError", "a tuple of " + std::to_string(sizeof...(T)) + " is needed");
+        return std::tuple<T...>{Convert<T>::from(c, api()->at(c, v, (int64_t)I))...};
+    }
+    template <size_t... I> static VxValue write(VxCtx* c, const std::tuple<T...>& t, std::index_sequence<I...>) {
+        const VxValue x[sizeof...(T) + 1] = {Convert<T>::to(c, std::get<I>(t))..., nullptr};
+        for (size_t i = 0; i < sizeof...(T); i++) if (!x[i]) return nullptr;
+        return api()->tuple(c, sizeof...(T), x);
+    }
+};
+template <class A, class B> struct Convert<std::pair<A, B>> {
+    static std::pair<A, B> from(VxCtx* c, VxValue v) { auto t = Convert<std::tuple<A, B>>::from(c, v); return {std::get<0>(t), std::get<1>(t)}; }
+    static VxValue to(VxCtx* c, const std::pair<A, B>& p) { return Convert<std::tuple<A, B>>::to(c, std::tuple<A, B>(p.first, p.second)); }
+};
+
+// ---- functions
+template <class F> struct Signature : Signature<decltype(&F::operator())> {};
+template <class R, class... A> struct Signature<R (*)(A...)> { using Result = R; using Args = std::tuple<A...>; };
+template <class R, class... A> struct Signature<R (*)(A...) noexcept> : Signature<R (*)(A...)> {};
+template <class C, class R, class... A> struct Signature<R (C::*)(A...) const> { using Result = R; using Args = std::tuple<A...>; };
+template <class C, class R, class... A> struct Signature<R (C::*)(A...)> { using Result = R; using Args = std::tuple<A...>; };
+
+template <class P> decltype(auto) argument(VxCtx* c, VxValue v) {
+    using T = std::remove_cv_t<std::remove_reference_t<P>>;
+    if constexpr (std::is_lvalue_reference_v<P> && std::is_base_of_v<Item<T>, Convert<T>>) return Item<T>::from(c, v);       // T&: the object itself
+    else return Convert<T>::from(c, v);
+}
+struct Callable { virtual ~Callable() = default; virtual VxValue run(VxCtx*, int, const VxValue*) = 0; std::string name; };
+template <class F> struct CallableOf final : Callable {
+    F f;
+    explicit CallableOf(F g) : f(std::move(g)) {}
+    using S = Signature<std::decay_t<F>>;
+    static constexpr size_t N = std::tuple_size_v<typename S::Args>;
+)VX", R"VX(    static constexpr bool WITH_CTX = [] { if constexpr (N > 0) return std::is_same_v<std::tuple_element_t<0, typename S::Args>, VxCtx*>; else return false; }();
+    template <size_t I> static decltype(auto) one(VxCtx* c, const VxValue* v) {
+        using P = std::tuple_element_t<I, typename S::Args>;
+        if constexpr (I == 0 && WITH_CTX) return (VxCtx*)c; else return argument<P>(c, v[I - (WITH_CTX ? 1 : 0)]);
+    }
+    template <size_t... I> VxValue go(VxCtx* c, const VxValue* v, std::index_sequence<I...>) {
+        using R = typename S::Result;
+        (void)v;
+        if constexpr (std::is_void_v<R>) { f(one<I>(c, v)...); return api()->none(c); }
+        else return Convert<std::decay_t<R>>::to(c, f(one<I>(c, v)...));
+    }
+    VxValue run(VxCtx* c, int argc, const VxValue* argv) override {
+        constexpr size_t want = N - (WITH_CTX ? 1 : 0);
+        if ((size_t)argc != want) throw Error("TypeError", name + "() takes " + std::to_string(want) + " argument" + (want == 1 ? "" : "s") + " but " + std::to_string(argc) + (argc == 1 ? " was" : " were") + " given");
+        return go(c, argv, std::make_index_sequence<N>());
+    }
+};
+/** Runs f; what it throws becomes the exception of VX. */
+template <class F> VxValue guarded(VxCtx* c, F&& f) {
+    try { return f(); }
+    catch (Pending&) { return nullptr; }
+    catch (Error& e) { return api()->raise(c, e.kind.c_str(), e.what()); }
+    catch (std::bad_alloc&) { return api()->raise(c, "MemoryError", "out of memory"); }
+    catch (std::out_of_range& e) { return api()->raise(c, "IndexError", e.what()); }
+    catch (std::invalid_argument& e) { return api()->raise(c, "ValueError", e.what()); }
+    catch (std::exception& e) { return api()->raise(c, "RuntimeError", e.what()); }
+    catch (...) { return api()->raise(c, "RuntimeError", "unknown C++ exception"); }
+}
+inline VxValue trampoline(VxCtx* c, void* data, int argc, const VxValue* argv) { return guarded(c, [&] { return ((Callable*)data)->run(c, argc, argv); }); }
+
+class Module : public Value {
+public:
+    using Value::Value;
+    template <class F> Module& def(const char* name, F f) {
+        static std::vector<std::unique_ptr<Callable>> all;      // they live as long as the module: until the process ends
+        auto* p = new CallableOf<F>(std::move(f));
+        all.emplace_back(p);
+        p->name = name;
+        Value::set(name, Value(ctx, api()->function(ctx, name, trampoline, p)));
+        return *this;
+    }
+};
+
+}  // namespace vx
+
+#define VX_MODULE(m)                                                                                                \
+    static void vx_fill(vx::Module& m);                                                                             \
+    extern "C" VX_EXPORT uint32_t vx_abi_version(void) { return VX_ABI_VERSION; }                                   \
+    extern "C" VX_EXPORT int vx_module(const VxApi* a, VxCtx* c, VxValue v) {                                       \
+        vx::api() = a;                                                                                              \
+        return vx::guarded(c, [&] { vx::Module x(c, v); vx_fill(x); return v; }) != nullptr;                        \
+    }                                                                                                               \
+    static void vx_fill(vx::Module& m)
+)VX", nullptr};
+const char* const M226[] = {R"VX(/* VX extension modules in C (or anything that can export C functions).
+ *
+ *   #include "vx_api.h"
+ *   static VxValue add(VxCtx* c, void* data, int argc, const VxValue* argv) {
+ *       int64_t a, b;
+ *       if (argc != 2) return vx->raise(c, "TypeError", "add() takes 2 arguments");
+ *       if (!vx->as_int(c, argv[0], &a) || !vx->as_int(c, argv[1], &b)) return NULL;
+ *       return vx->integer(c, a + b);
+ *   }
+ *   VX_MODULE_C(c, module) { return vx->set_attr(c, module, "add", vx->function(c, "add", add, NULL)); }
+ *
+ * Build it as a shared library and name it NAME.vxn: `import NAME` finds it in the program's folder or in the project
+ * (`vx run` and `vx build` compile the .c and .cpp files of a project themselves). For C++ see vx.hpp.
+ *
+ * Rules
+ *  - A VxValue is a handle. It is valid until the function that got it returns; keep() makes one that lasts.
+ *  - NULL (or 0 from a function that gives an int) means: an exception is set. Return NULL to pass it on, or clear() it.
+ *  - Machine code is not limited by the profile of VX: it can do anything the user can. VX loads it only in the trusted profile,
+ *    or when it belongs to the project or program that is started.
+ *  - The table only grows at its end. A module made for version 1 works with every later VX that has version 1. */
+#ifndef VX_API_H
+#define VX_API_H
+#include <stddef.h>
+#include <stdint.h>
+
+#define VX_ABI_VERSION 1
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct VxCtx VxCtx;                     /* one call from VX */
+typedef struct VxHandle* VxValue;
+typedef struct VxKept* VxRef;                   /* a value that stays alive until drop() */
+typedef VxValue (*VxFn)(VxCtx* ctx, void* data, int argc, const VxValue* argv);
+
+typedef enum { VX_NONE, VX_BOOL, VX_INT, VX_FLOAT, VX_STR, VX_BYTES, VX_LIST, VX_TUPLE, VX_DICT, VX_SET, VX_CALLABLE, VX_NATIVE, VX_OBJECT } VxType;
+
+typedef struct VxApi {
+    uint32_t version;                           /* VX_ABI_VERSION of the VX that runs */
+    uint32_t size;                              /* bytes of this table */
+    VxType (*type_of)(VxCtx*, VxValue);
+
+    /* making values */
+    VxValue (*none)(VxCtx*);
+    VxValue (*boolean)(VxCtx*, int);
+    VxValue (*integer)(VxCtx*, int64_t);
+    VxValue (*number)(VxCtx*, double);
+    VxValue (*text)(VxCtx*, const char* utf8, size_t length);           /* length (size_t)-1: up to the 0 */
+    VxValue (*bytes)(VxCtx*, const void* data, size_t length);
+    VxValue (*list)(VxCtx*, size_t count, const VxValue* items);        /* items may be NULL when count is 0 */
+    VxValue (*tuple)(VxCtx*, size_t count, const VxValue* items);
+    VxValue (*dict)(VxCtx*);
+    VxValue (*function)(VxCtx*, const char* name, VxFn fn, void* data);
+    /* A pointer of yours inside a VX object. destroy(pointer) runs when nobody uses it any more; type tells kinds of pointers apart. */
+    VxValue (*native)(VxCtx*, const char* type, void* pointer, void (*destroy)(void*));
+
+    /* reading them: 1, or 0 with an exception set. The memory of a text or bytes stays valid as long as the handle. */
+    int (*as_bool)(VxCtx*, VxValue, int* out);                          /* truth, of any value */
+    int (*as_int)(VxCtx*, VxValue, int64_t* out);
+    int (*as_float)(VxCtx*, VxValue, double* out);
+    int (*as_text)(VxCtx*, VxValue, const char** out, size_t* length);
+    int (*as_bytes)(VxCtx*, VxValue, const void** out, size_t* length);
+    void* (*as_native)(VxCtx*, VxValue, const char* type);              /* NULL with an exception when it is something else */
+
+    /* containers: works for every object with these operations */
+    int64_t (*length)(VxCtx*, VxValue);                                 /* -1: exception */
+    VxValue (*get_item)(VxCtx*, VxValue, VxValue key);
+    int (*set_item)(VxCtx*, VxValue, VxValue key, VxValue item);
+    VxValue (*at)(VxCtx*, VxValue list, int64_t index);
+    int (*append)(VxCtx*, VxValue list, VxValue item);
+    int (*next)(VxCtx*, VxValue dict, size_t* position, VxValue* key, VxValue* value);      /* start with 0; 0 at the end */
+
+    VxValue (*get_attr)(VxCtx*, VxValue, const char* name);
+    int (*set_attr)(VxCtx*, VxValue, const char* name, VxValue value);
+    VxValue (*call)(VxCtx*, VxValue function, int argc, const VxValue* argv);
+    VxValue (*import)(VxCtx*, const char* module);
+    VxValue (*repr)(VxCtx*, VxValue);
+
+    /* exceptions */
+    VxValue (*raise)(VxCtx*, const char* exception, const char* message);                   /* always NULL */
+    const char* (*error)(VxCtx*);                                       /* "ValueError: text", or NULL when none is set */
+    void (*clear)(VxCtx*);
+
+    /* values beyond one call; only from the thread that runs VX code */
+    VxRef (*keep)(VxCtx*, VxValue);
+    VxValue (*kept)(VxCtx*, VxRef);
+    void (*drop)(VxCtx*, VxRef);
+
+    /* Other VX threads may run between release() and acquire(). Touch no value and call nothing else of this table meanwhile. */
+    void* (*release)(VxCtx*);
+    void (*acquire)(VxCtx*, void* token);
+
+    /* handles for a stretch of a long loop: everything made after mark() is given up by rewind(mark) */
+    size_t (*mark)(VxCtx*);
+    void (*rewind)(VxCtx*, size_t mark);
+} VxApi;
+
+#if defined(_WIN32)
+#define VX_EXPORT __declspec(dllexport)
+#else
+#define VX_EXPORT __attribute__((visibility("default")))
+#endif
+
+/* What a module exports: the version it was built with, and the function that fills the module (1, or 0 with an exception). */
+typedef int (*VxModuleFn)(const VxApi* api, VxCtx* ctx, VxValue module);
+
+#ifdef __cplusplus
+}
+#define VX_EXTERN extern "C"
+#else
+#define VX_EXTERN
+#endif
+
+#define VX_MODULE_C(ctx, module)                                                                    \
+    static const VxApi* vx;                                                                         \
+    static int vx_fill(VxCtx* ctx, VxValue module);                                                 \
+    VX_EXTERN VX_EXPORT uint32_t vx_abi_version(void) { return VX_ABI_VERSION; }                    \
+    VX_EXTERN VX_EXPORT int vx_module(const VxApi* a, VxCtx* c, VxValue m) { vx = a; return vx_fill(c, m); } \
+    static int vx_fill(VxCtx* ctx, VxValue module)
+#endif
 )VX", nullptr};
 }  // namespace
 
@@ -28544,35 +29373,38 @@ const LibModule LIB_MODULES[] = {
     {"urllib.robotparser", 0, M192},
     {"urllib", 0, M193},
     {"uuid", 0, M194},
-    {"vxpm", 1, M195},
-    {"warnings", 0, M196},
-    {"wave", 1, M197},
-    {"weakref", 0, M198},
-    {"webbrowser", 1, M199},
-    {"wsgiref.handlers", 1, M200},
-    {"wsgiref.headers", 0, M201},
-    {"wsgiref.simple_server", 1, M202},
-    {"wsgiref.util", 0, M203},
-    {"wsgiref.validate", 0, M204},
-    {"wsgiref", 0, M205},
-    {"xml.etree.ElementTree", 0, M206},
-    {"xml.etree", 0, M207},
-    {"xml.parsers.expat.errors", 0, M208},
-    {"xml.parsers.expat.model", 0, M209},
-    {"xml.parsers.expat", 0, M210},
-    {"xml.parsers", 0, M211},
-    {"xml.sax.handler", 0, M212},
-    {"xml.sax.saxutils", 0, M213},
-    {"xml.sax", 0, M214},
-    {"xml.sax.xmlreader", 0, M215},
-    {"xml", 0, M216},
-    {"xmlrpc.client", 1, M217},
-    {"xmlrpc.server", 1, M218},
-    {"xmlrpc", 0, M219},
-    {"zipfile", 0, M220},
-    {"zipimport", 1, M221},
-    {"zlib", 0, M222},
-    {"zoneinfo", 1, M223},
+    {"vxbuild", 2, M195},
+    {"vxpm", 1, M196},
+    {"warnings", 0, M197},
+    {"wave", 1, M198},
+    {"weakref", 0, M199},
+    {"webbrowser", 1, M200},
+    {"wsgiref.handlers", 1, M201},
+    {"wsgiref.headers", 0, M202},
+    {"wsgiref.simple_server", 1, M203},
+    {"wsgiref.util", 0, M204},
+    {"wsgiref.validate", 0, M205},
+    {"wsgiref", 0, M206},
+    {"xml.etree.ElementTree", 0, M207},
+    {"xml.etree", 0, M208},
+    {"xml.parsers.expat.errors", 0, M209},
+    {"xml.parsers.expat.model", 0, M210},
+    {"xml.parsers.expat", 0, M211},
+    {"xml.parsers", 0, M212},
+    {"xml.sax.handler", 0, M213},
+    {"xml.sax.saxutils", 0, M214},
+    {"xml.sax", 0, M215},
+    {"xml.sax.xmlreader", 0, M216},
+    {"xml", 0, M217},
+    {"xmlrpc.client", 1, M218},
+    {"xmlrpc.server", 1, M219},
+    {"xmlrpc", 0, M220},
+    {"zipfile", 0, M221},
+    {"zipimport", 1, M222},
+    {"zlib", 0, M223},
+    {"zoneinfo", 1, M224},
+    {"_include/vx.hpp", 0, M225},
+    {"_include/vx_api.h", 0, M226},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

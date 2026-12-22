@@ -38,6 +38,18 @@ Hot loops and functions become machine code (x64, ARM64); `--no-jit` turns that 
 
 Only the host or the person at the command line chooses the profile. A program cannot change it.
 
+## Projects and program files
+
+```
+vx new hello --cpp      a project with a module in C++ (without --cpp: only VX)
+vx run                  compile what has changed and start it
+vx build                one file, dist/hello or dist\hello.exe, that runs where VX is not installed
+vx build program.vx     the same for a single program
+```
+
+Programs contain their modules, packages and data. C and C++ functions are exported in a line each (`include/vx.hpp`). Everything about it:
+`docs/PROJECTS.md`.
+
 ## Packages
 
 VXPM (`vx pm`) installs packages from PyPI that are written in Python: it reads the metadata, solves the versions, checks
@@ -81,6 +93,7 @@ Linux: `./build_pc.sh`.
 | Folder | Contents |
 |---|---|
 | `src/vx` | VX language: lexer, parser, compiler, VM, GC, standard library |
+| `include` | headers for modules in C (`vx_api.h`) and C++ (`vx.hpp`) |
 | `src/core`, `src/engine`, `src/render`, `src/audio`, `src/app` | engine: math/JSON/PNG, scene and physics, renderer, sound, project format and API |
 | `platform/desktop`, `platform/android` | PC editor (Dear ImGui) and Android (JNI) |
 | `tools` | `vx` CLI, headless renderer for tests, font generator |
@@ -95,6 +108,7 @@ g++ -std=c++20 -O2 src/vx/*.cpp tests/vx_tests.cpp -o vx_tests -ldl -lpthread &&
 python3 tests/compat.py ./vx      # the same programs in VX and CPython
 python3 tests/packages.py ./vx    # programs that use packages from PyPI
 python3 tests/bridge.py ./vx      # numpy through the CPython bridge
+python3 tests/build.py ./vx       # projects, program files, modules in C and C++, the cache
 python3 tests/security.py ./vx    # attempts to leave the sandbox or crash the VM
 ```
 

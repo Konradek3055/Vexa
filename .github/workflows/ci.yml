@@ -28,6 +28,7 @@ jobs:
           ./vx_asan
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx_san
           python3 tests/security.py ./vx_san --fuzz 150 --seed $GITHUB_RUN_NUMBER
+          python3 tests/build.py ./vx_san
       - name: GC (every small collection checked with a full marking)
         run: |
           g++ -std=c++20 -O1 -w -DVX_GC_STRESS=331 -DVX_GC_VERIFY src/vx/*.cpp tests/vx_tests.cpp -o vx_gc
@@ -40,6 +41,8 @@ jobs:
           ./vx --check assets/vx/language/guess.vx
       - name: Compare with CPython
         run: python3 tests/compat.py ./vx
+      - name: Projects, one-file programs, modules in C and C++
+        run: python3 tests/build.py ./vx
       - name: JIT against the interpreter and CPython
         run: |
           VX_TEST_JIT=1 VX_JIT_HOT=1 ./vx_tests
@@ -93,7 +96,7 @@ jobs:
 
       - name: Linux x64
         run: |
-          g++ -std=c++20 -O2 -DNDEBUG -g0 -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx-linux-x64
+          g++ -std=c++20 -O2 -DNDEBUG -g0 -static-libstdc++ -static-libgcc -Wno-unused-parameter src/vx/*.cpp tools/vx_cli.cpp -o vx-linux-x64
           strip --strip-unneeded vx-linux-x64
           ./vx-linux-x64 assets/vx/language/speed.vx
           ls -lh vx-linux-x64
@@ -144,6 +147,7 @@ jobs:
           VX_TEST_JIT=1 VX_JIT_HOT=1 ./vx_tests
           VX_JIT_HOT=1 python3 tests/compat.py ./vx
           python3 tests/jit.py ./vx --programs 60 --seed $GITHUB_RUN_NUMBER
+          python3 tests/build.py ./vx
 
   windows:
     # VX Engine for Windows: vxengine.exe + vx.exe + examples
@@ -155,6 +159,9 @@ jobs:
         run: call build.bat Release nostart
       - uses: actions/setup-python@v6
         with: { python-version: "3.13" }
+      - name: Projects, one-file programs, modules in C and C++
+        env: { PYTHONUTF8: "1" }
+        run: python tests\build.py out\VXEngine\vx.exe
       - name: CPython bridge (numpy inside VX)
         run: python tests\bridge.py out\VXEngine\vx.exe
       - name: JIT against the interpreter and CPython

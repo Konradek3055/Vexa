@@ -14,7 +14,9 @@ platform = __sys_platform()
 argv = __sys_argv()
 path = __sys_path()
 orig_argv = list(argv)
-executable = ""
+executable, _bundle = __sys_program()
+if _bundle: frozen, _MEIPASS = True, _bundle     # made with `vx build`
+del _bundle
 prefix = base_prefix = exec_prefix = base_exec_prefix = ""
 api_version = 1013
 abiflags = ""

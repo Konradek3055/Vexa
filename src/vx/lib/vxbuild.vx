@@ -1,0 +1,424 @@
+# profile: trusted
+"""Projects of VX: vx new, vx run and vx build.
+
+A project is a folder with vx.toml (the same file `vx pm` uses):
+
+    [project]
+    name = "hello"
+    version = "0.1.0"
+    [build]
+    main = "src/main.vx"        # the program; also main.vx beside vx.toml
+    include = ["data/**"]       # files the program reads (beside main), or modules that are imported by a computed name
+    exclude = ["tests/**"]
+    profile = "standard"        # rights of the finished program: sandbox, standard or trusted
+    options = ["--deny-net"]    # more switches of vx
+    windowed = false            # Windows: no console window
+    icon = "app.ico"            # Windows
+    extract = false             # true: write also the source files to disk when the program starts
+
+Extension modules in C and C++ are found in the folder native: native/NAME.c or .cpp is the module NAME, and so is a folder native/NAME
+with any number of .c, .cpp and .h files. More settings, when they are needed:
+
+    [native.NAME]
+    sources = ["native/NAME/*.cpp"]
+    include = ["third_party/include"]
+    define = ["FAST=1"]
+    flags = ["-O3"]
+    libs = ["z"]                # libraries to link
+    libdirs = []
+"""
+import ast, fnmatch, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile, tomllib, zlib
+from os import path
+
+class BuildError(Exception): pass
+CODE = (".vx", ".py")
+WINDOWS = sys.platform == "win32"
+SKIP_DIRS = {"__pycache__", ".git", "build", "dist", "node_modules"}
+SKIP_FILES = (".pyc", ".pyo", ".pyi", ".so", ".pyd", ".dylib", ".c", ".cpp", ".pyx", ".pxd")
+HEADERS = (".h", ".hpp", ".hh", ".hxx", ".inl", ".inc", ".ipp")
+SOURCES = (".c", ".cpp", ".cc", ".cxx")
+
+def read(p):
+    with open(p, "rb") as f: return f.read()
+def write(p, data):
+    os.makedirs(path.dirname(p) or ".", exist_ok=True)
+    with open(p, "wb") as f: f.write(data if isinstance(data, bytes) else data.encode())
+def say(text): print(text, file=sys.stderr)
+def slashes(p): return p.replace("\\", "/")
+
+# ---- the project
+class Project:
+    def __init__(self, folder):
+        self.folder = path.abspath(folder)
+        file = path.join(self.folder, "vx.toml")
+        try: data = tomllib.loads(read(file).decode())
+        except FileNotFoundError: raise BuildError(f"no vx.toml in {self.folder} (make a project with: vx new NAME)") from None
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e: raise BuildError(f"vx.toml: {e}") from None
+        project, build = data.get("project", {}), data.get("build", {})
+        self.name = self.want(project, "name", str, path.basename(self.folder))
+        if not re.fullmatch(r"[\w][\w .-]*", self.name): raise BuildError(f"vx.toml: bad name {self.name!r}")
+        self.version = self.want(project, "version", str, "0")
+        unknown = set(build) - {"main", "include", "exclude", "profile", "options", "windowed", "icon", "extract"}
+        if unknown: raise BuildError(f"vx.toml: unknown setting in [build]: {', '.join(sorted(unknown))}")
+        main = self.want(build, "main", str, None)
+        if main is None:
+            for n in ("src/main.vx", "main.vx", "src/main.py", "main.py"):
+                if path.isfile(path.join(self.folder, n)): main = n; break
+            else: raise BuildError("no src/main.vx or main.vx (set main in [build] of vx.toml)")
+        self.main = path.normpath(path.join(self.folder, main))
+        if not path.isfile(self.main): raise BuildError(f"the program {main} does not exist")
+        self.include, self.exclude = self.want(build, "include", list, []), self.want(build, "exclude", list, [])
+        self.profile = self.want(build, "profile", str, "standard")
+        if self.profile not in ("sandbox", "standard", "trusted"): raise BuildError("vx.toml: profile must be sandbox, standard or trusted")
+        self.options = self.want(build, "options", list, [])
+        self.windowed, self.extract = self.want(build, "windowed", bool, False), self.want(build, "extract", bool, False)
+        icon = self.want(build, "icon", str, None)
+        self.icon = path.join(self.folder, icon) if icon else None
+        self.native = data.get("native", {})
+    def want(self, table, key, type, default):
+        v = table.get(key, default)
+        if v is not default and not isinstance(v, type): raise BuildError(f"vx.toml: {key} must be a {type.__name__}")
+        if type is list and not all([isinstance(x, str) for x in v]): raise BuildError(f"vx.toml: {key} must be a list of texts")
+        return v
+
+    def natives(self):
+        """name → settings of every extension module"""
+        found, base = {}, path.join(self.folder, "native")
+        if path.isdir(base):
+            for n in sorted(os.listdir(base)):
+                p, (stem, end) = path.join(base, n), path.splitext(n)
+                if end in SOURCES and path.isfile(p): found.setdefault(stem, []).append(p)
+                elif path.isdir(p):
+                    files = [f for f in sorted(glob.glob(path.join(glob.escape(p), "**", "*"), recursive=True)) if f.endswith(SOURCES)]
+                    if files: found.setdefault(n, []).extend(files)
+        out = {}
+        for name in dict.fromkeys([*found, *self.native]):
+            t = self.native.get(name, {})
+            if not isinstance(t, dict): raise BuildError(f"vx.toml: [native.{name}] must be a table")
+            unknown = set(t) - {"sources", "include", "define", "flags", "libs", "libdirs"}
+            if unknown: raise BuildError(f"vx.toml: unknown setting in [native.{name}]: {', '.join(sorted(unknown))}")
+            files = found.get(name, [])
+            if "sources" in t:
+                files = []
+                for s in self.want(t, "sources", list, []):
+                    m = sorted(glob.glob(path.join(self.folder, s), recursive=True))
+                    if not m: raise BuildError(f"[native.{name}]: no file fits {s}")
+                    files += [f for f in m if f not in files]
+            if not name.isidentifier(): raise BuildError(f"native/{name}: the name of a module must be an identifier")
+            if not files: raise BuildError(f"[native.{name}] has no sources")
+            here = [path.join(self.folder, d) for d in self.want(t, "include", list, [])]
+            out[name] = dict(sources=files, include=[*dict.fromkeys([path.dirname(f) for f in files]), *([base] if path.isdir(base) else []), *here],
+                             define=self.want(t, "define", list, []), flags=self.want(t, "flags", list, []), libs=self.want(t, "libs", list, []),
+                             libdirs=[path.join(self.folder, d) for d in self.want(t, "libdirs", list, [])])
+        return out
+
+# ---- C and C++
+def _msvc():
+    base = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    where = path.join(base, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    if not path.isfile(where): return None
+    r = subprocess.run([where, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], capture_output=True, text=True)
+    vars = path.join(r.stdout.strip(), "VC", "Auxiliary", "Build", "vcvars64.bat")
+    if not r.stdout.strip() or not path.isfile(vars): return None
+    r = subprocess.run(f'cmd /d /s /c ""{vars}" >nul && set"', capture_output=True, text=True, errors="replace")
+    env = dict([line.split("=", 1) for line in r.stdout.splitlines() if "=" in line[1:]])
+    cl = shutil.which("cl", path=env.get("PATH") or env.get("Path"))
+    return ("msvc", cl, cl, env) if cl else None
+def compiler():
+    """(kind, C compiler, C++ compiler, environment)"""
+    cc, cxx = os.environ.get("CC"), os.environ.get("CXX")
+    if cc or cxx: return ("gnu", cc or cxx, cxx or cc, None)
+    if WINDOWS:
+        if shutil.which("cl") and os.environ.get("INCLUDE"): return ("msvc", "cl", "cl", None)
+        m = _msvc()
+        if m: return m
+    for c, x in (("gcc", "g++"), ("clang", "clang++"), ("cc", "c++")):
+        if shutil.which(x): return ("gnu", shutil.which(c) or x, shutil.which(x), None)
+    raise BuildError("no C++ compiler was found. " + ("Install the Build Tools for Visual Studio (C++) from visualstudio.microsoft.com" if WINDOWS else
+                     "Install g++ or clang (Debian, Ubuntu: apt install g++; Termux: pkg install clang)") + ", or set CC and CXX")
+
+def _run_all(jobs, env):
+    """Runs [(what, command)], as many at a time as there are processors."""
+    waiting, running, failed = list(jobs), [], False
+    limit = os.cpu_count() or 2
+    while waiting or running:
+        while waiting and len(running) < limit and not failed:
+            what, cmd = waiting.pop(0)
+            say(f"  {what}")
+            out = tempfile.TemporaryFile()
+            try: running.append((what, subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=env), out))
+            except OSError as e: raise BuildError(f"{cmd[0]}: {e}") from None
+        if not running: break
+        what, p, out = running.pop(0)
+        code = p.wait()
+        out.seek(0)
+        text = out.read().decode(errors="replace").strip()
+        out.close()
+        if code: failed = True
+        if text and (code or "warning" in text): say(text)
+    if failed: raise BuildError("the compiler reported errors")
+
+def build_natives(project):
+    """Compiles what has changed → {module: file}"""
+    todo = project.natives()
+    if not todo: return {}
+    kind, cc, cxx, env = compiler()
+    out = path.join(project.folder, "build", f"{sys.platform}-{os.uname().machine if hasattr(os, 'uname') else 'x64'}")
+    headers = path.join(out, "include")
+    for n in ("vx_api.h", "vx.hpp"):
+        text = __vx_header(n).encode()
+        p = path.join(headers, n)
+        if not path.isfile(p) or read(p) != text: write(p, text)
+    result, compiles, links = {}, [], []
+    for name, s in todo.items():
+        include = [headers, *s["include"]]
+        newest = max([0.0] + [path.getmtime(f) for d in s["include"] + [headers] for f in glob.glob(path.join(glob.escape(d), "**", "*"), recursive=True) if f.endswith(HEADERS)])
+        objects, changed = [], False
+        for src in s["sources"]:
+            c = src.endswith(".c")
+            if kind == "msvc":
+                cmd = [cc, "/nologo", "/c", "/O2", "/EHsc", "/MT", "/utf-8", "/DNDEBUG", *([] if c else ["/std:c++17", "/Zc:__cplusplus"]), *["/I" + d for d in include], *["/D" + d for d in s["define"]], *s["flags"], src]
+            else:
+                cmd = [cc if c else cxx, "-c", "-O2", "-DNDEBUG", *([] if WINDOWS else ["-fPIC", "-fvisibility=hidden"]), *([] if c else ["-std=c++17"]), *["-I" + d for d in include], *["-D" + d for d in s["define"]], *s["flags"], src]
+            obj = path.join(out, "obj", name, path.splitext(path.basename(src))[0] + "-" + hashlib.sha256("\0".join(cmd).encode()).hexdigest()[:12] + ".o")
+            objects.append(obj)
+            if path.isfile(obj) and path.getmtime(obj) > max(newest, path.getmtime(src)): continue
+            changed = True
+            os.makedirs(path.dirname(obj), exist_ok=True)
+            compiles.append((slashes(path.relpath(src, project.folder)), cmd + (["/Fo" + obj] if kind == "msvc" else ["-o", obj])))
+        file = result[name] = path.join(out, name + ".vxn")
+        if kind == "msvc":
+            cmd = [cxx, "/nologo", "/LD", "/MT", *objects, "/Fe" + file, "/link", "/IMPLIB:" + path.join(out, "obj", name, name + ".lib"), *["/LIBPATH:" + d for d in s["libdirs"]], *[x if x.endswith(".lib") else x + ".lib" for x in s["libs"]]]
+        else:
+            cmd = [cxx, "-shared", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else []), *objects, "-o", file, *["-L" + d for d in s["libdirs"]], *["-l" + x for x in s["libs"]], *(["-static", "-s"] if WINDOWS else [])]
+        note, state = path.join(out, "obj", name, "link.txt"), "\0".join(cmd)
+        if changed or not path.isfile(file) or not path.isfile(note) or read(note).decode() != state: links.append((name + ".vxn", cmd, note, state, file))
+    _run_all(compiles, env)
+    for _, _, note, _, file in links:
+        for p in (note, file):
+            if path.exists(p): os.remove(p)             # a running program keeps the old file; it is not overwritten
+    _run_all([(what, cmd) for what, cmd, *_ in links], env)
+    for _, _, note, state, _ in links: write(note, state)
+    return result
+
+# ---- which files the program needs
+def imports_of(source, name):
+    try: tree = ast.parse(source)
+    except SyntaxError as e: raise BuildError(f"{name}: {e}") from None
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names: yield a.name
+        elif isinstance(n, ast.ImportFrom):
+            if not n.level and n.module:
+                yield n.module
+                for a in n.names:
+                    if a.name != "*": yield n.module + "." + a.name
+        elif isinstance(n, ast.Call) and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str):
+            f = n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else ""
+            if f in ("import_module", "__import__") and re.fullmatch(r"[\w.]+", n.args[0].value): yield n.args[0].value
+
+def tree(folder):
+    for d, dirs, files in os.walk(folder):
+        dirs[:] = sorted([x for x in dirs if x not in SKIP_DIRS])
+        for f in sorted(files):
+            if not f.endswith(SKIP_FILES): yield path.join(d, f)
+
+class Files:
+    """What goes into the program: name → (data, flags)"""
+    def __init__(self, where):
+        self.where, self.files, self.seen, self.queue, self.missing = where, {}, set(), [], set()
+        self.own = set(sys.stdlib_module_names)
+    def add(self, name, file, disk=False):
+        name = slashes(name)
+        if name in self.files: return
+        code = name.endswith(CODE)
+        data = read(file)
+        self.files[name] = (data, (1 if code else 0) | (2 if disk or not code else 0))
+        if code: self.queue.append((name, data))
+    def need(self, module):
+        top = module.split(".")[0]
+        if top in self.seen or not top: return
+        self.seen.add(top)
+        space = False
+        for d in self.where:
+            p = path.join(d, top)
+            for init in ("__init__.vx", "init.vx", "__init__.py"):
+                if path.isfile(path.join(p, init)):
+                    for f in tree(p): self.add(path.relpath(f, d), f)
+                    self.metadata(d, top)
+                    return
+            for end in CODE:
+                if path.isfile(p + end):
+                    self.add(top + end, p + end)
+                    self.metadata(d, top)
+                    return
+            if path.isdir(p) and top not in self.own:           # a namespace package: parts of it may be in several folders
+                files = [f for f in tree(p) if f.endswith(CODE)]
+                if files:
+                    space = True
+                    for f in tree(p): self.add(path.relpath(f, d), f)
+        if not space and top not in self.own: self.missing.add(top)
+    def metadata(self, folder, top):
+        for info in glob.glob(path.join(glob.escape(folder), "*.dist-info")):
+            try: record = read(path.join(info, "RECORD")).decode(errors="replace")
+            except OSError: continue
+            if re.search(rf"^{re.escape(top)}(/|\.)", record, re.M):
+                for f in tree(info): self.add(path.relpath(f, folder), f)
+    def follow(self):
+        while self.queue:
+            name, data = self.queue.pop()
+            for m in imports_of(data, name): self.need(m)
+
+def pack(files, manifest):
+    out = [struct.pack("<I", len(files) + 1)]
+    lines = "".join([f"{k}={v}\n" for k, v in manifest.items()]).encode()
+    for name, (data, flags) in {"vx.manifest": (lines, 1), **files}.items():
+        if len(data) >= 1 << 31: raise BuildError(f"{name} is too large for a program file (2 GB)")
+        c = zlib.compressobj(6, zlib.DEFLATED, -15)
+        packed = c.compress(data) + c.flush()
+        n = name.encode()
+        out.append(struct.pack("<I", len(n)) + n + struct.pack("<BII", flags, len(data), len(packed)) + packed)
+    return b"VXB1" + b"".join(out)
+
+def machine(data):
+    """(system, processor) of a program file"""
+    if data[:4] == b"\x7fELF":
+        android = b"/system/bin/linker" in data[:4096]
+        return ("android" if android else "linux", {62: "x64", 183: "arm64"}.get(struct.unpack_from("<H", data, 18)[0], "?"))
+    if data[:2] == b"MZ":
+        pe = struct.unpack_from("<I", data, 60)[0]
+        return ("windows", {0x8664: "x64", 0xaa64: "arm64"}.get(struct.unpack_from("<H", data, pe + 4)[0], "?"))
+    if data[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"): return ("macos", "?")
+    raise BuildError("this is not the program file of vx")
+
+def make(project, output=None, runtime=None):
+    own = read(sys.executable)
+    engine = read(runtime) if runtime else own
+    if engine[-8:] == b"VXBUNDLE": raise BuildError("this vx is a finished program; use vx itself")
+    if b"VXBUNDLE" not in engine: raise BuildError(f"{runtime} is too old: its programs cannot be put into one file")
+    system, cpu = machine(engine)
+    if system == "macos": raise BuildError("one-file programs for macOS are not supported yet")
+    source = path.dirname(project.main)
+    natives = project.natives()
+    if natives and (system, cpu) != machine(own): raise BuildError(f"the project has modules in C or C++: build it on {system} {cpu}")
+    natives = build_natives(project)
+    files = Files([source, path.join(source, "vx_packages"), path.join(project.folder, "vx_packages"), *[p for p in os.environ.get("VX_PATH", "").split(os.pathsep) if p], *__vx_packages()])
+    files.seen.update(natives)
+    main = path.basename(project.main)
+    files.add(main, project.main)
+    for pattern in project.include:
+        hits = 0
+        for base in dict.fromkeys([project.folder, source]):
+            for f in sorted(glob.glob(path.join(glob.escape(base), pattern), recursive=True)):
+                for x in ([f] if path.isfile(f) else tree(f)):
+                    rel = path.relpath(x, source)
+                    if rel.startswith(".."): rel = path.relpath(x, project.folder)
+                    if rel.startswith("..") or path.isabs(rel): raise BuildError(f"include: {x} is outside the project")
+                    files.add(rel, x, True)
+                    hits += 1
+        if not hits: raise BuildError(f"include: no file fits {pattern}")
+    files.follow()
+    for name, file in natives.items(): files.files[name + ".vxn"] = (read(file), 2)
+    chosen = {}
+    for n, (data, flags) in sorted(files.files.items()):
+        if n != main and any([fnmatch.fnmatch(n, x) for x in project.exclude]): continue
+        chosen[n] = (data, flags | 2 if project.extract else flags)
+    if files.missing: say("note: not found, so not included: " + ", ".join(sorted(files.missing)))
+    options = ["--profile=" + project.profile, *project.options]
+    for o in options:
+        if "\t" in o or "\n" in o or not o.startswith("--"): raise BuildError(f"vx.toml: bad option {o!r}")
+    payload = pack(chosen, dict(main=main, name=project.name, version=project.version, options="\t".join(options), windowed=int(project.windowed)))
+    output = path.abspath(output or path.join(project.folder, "dist", project.name + (".exe" if system == "windows" else "")))
+    if path.exists(output) and path.samefile(output, sys.executable): raise BuildError("the output would overwrite vx itself")
+    engine = bytearray(engine)
+    if project.windowed and system == "windows":
+        pe = struct.unpack_from("<I", engine, 60)[0]
+        struct.pack_into("<H", engine, pe + 24 + 68, 2)         # the subsystem: windows, no console
+    part = output + ".part"
+    write(part, bytes(engine))
+    try:
+        if project.icon and system == "windows":
+            if not WINDOWS: say("note: the icon can be set only when the program is built on Windows")
+            else: __vx_icon(part, read(project.icon))
+        with open(part, "ab") as f: f.write(payload + struct.pack("<Q", len(payload)) + hashlib.sha256(payload).digest() + b"VXBUNDLE")
+        os.chmod(part, 0o755)
+        os.replace(part, output)
+    except BaseException:
+        if path.exists(part): os.remove(part)
+        raise
+    say(f"{output}  ({path.getsize(output) / 1048576:.1f} MB, {len(chosen)} files, {system} {cpu})")
+    return output
+
+# ---- vx new
+def new(name, cpp):
+    if not re.fullmatch(r"[A-Za-z_][\w-]*", path.basename(name)): raise BuildError("the name must have only letters, digits, - and _")
+    if path.exists(name): raise BuildError(f"{name} exists already")
+    title = path.basename(name)
+    toml = f'[project]\nname = "{title}"\nversion = "0.1.0"\n\n[build]\nmain = "src/main.vx"\nprofile = "standard"\n'
+    files = {"vx.toml": toml, ".gitignore": "build/\ndist/\nvx_packages/\n",
+             "src/main.vx": 'import sys\nfrom greeting import greet\n\ndef main():\n    print(greet(sys.argv[1] if len(sys.argv) > 1 else "world"))\n\nif __name__ == "__main__":\n    main()\n',
+             "src/greeting.vx": 'def greet(name):\n    return f"Hello, {name}!"\n'}
+    if cpp:
+        files["src/main.vx"] = 'import sys\nimport fast\nfrom greeting import greet\n\ndef main():\n    print(greet(sys.argv[1] if len(sys.argv) > 1 else "world"))\n    print("sum in C++:", fast.total([1.5, 2, 3.5]))\n\nif __name__ == "__main__":\n    main()\n'
+        files["native/fast/total.h"] = "#pragma once\n#include <vector>\n\ndouble total(const std::vector<double>& numbers);\n"
+        files["native/fast/total.cpp"] = '#include "total.h"\n\ndouble total(const std::vector<double>& numbers) {\n    double sum = 0;\n    for (double x : numbers) sum += x;\n    return sum;\n}\n'
+        files["native/fast/module.cpp"] = '#include "vx.hpp"\n#include "total.h"\n\nVX_MODULE(m) {\n    m.def("total", total);\n    m.def("twice", [](int x) { return 2 * x; });\n}\n'
+    for n, text in files.items(): write(path.join(name, n), text)
+    say(f"{name}: made. Start it with:\n  cd {name}\n  vx run\nMake a program file of it with:\n  vx build")
+
+HELP = """
+  vx new NAME [--cpp]       make a project (--cpp: with a module in C++)
+  vx run [options] [FOLDER] [arguments]    compile what has changed and start the project
+  vx build [FOLDER | program.vx] [-o FILE] [--runtime FILE]
+                            make one program file that runs without VX
+      --runtime FILE        the vx of another system (vx-linux-x64, vx-windows-x64.exe, …) to build for that system
+      --include FILES  --icon FILE  --windowed  --extract  --profile=NAME  --allow-…  --deny-…
+                            the same settings as in vx.toml
+"""
+def main(args):
+    """→ exit status, or for `run` what the interpreter has to start"""
+    try:
+        command, args = args[0], args[1:]
+        if "-h" in args or "--help" in args and command != "run": print(HELP); return 0
+        if command == "new":
+            names = [a for a in args if not a.startswith("-")]
+            if len(names) != 1 or set(args) - {names[0], "--cpp"}: raise BuildError("use: vx new NAME [--cpp]")
+            new(names[0], "--cpp" in args)
+            return 0
+        if command == "run":
+            p = Project(args[0])
+            natives = build_natives(p)
+            return [p.main, path.join(p.folder, "vx_packages"), path.dirname(next(iter(natives.values()))) if natives else "", "--profile=" + p.profile, *p.options]
+        output = runtime = None
+        rest, extra, options = [], [], []
+        args = list(args)
+        while args:
+            a = args.pop(0)
+            if a in ("-o", "--runtime"):
+                if not args: raise BuildError(f"{a} needs a file")
+                if a == "-o": output = args.pop(0)
+                else: runtime = args.pop(0)
+            elif a in ("--windowed", "--extract", "--icon", "--include"):
+                if a in ("--icon", "--include") and not args: raise BuildError(f"{a} needs a file")
+                extra.append((a[2:], args.pop(0) if a in ("--icon", "--include") else True))
+            elif a.startswith(("--profile=", "--allow-", "--deny-", "--max-", "--no-jit", "--no-cache")): options.append(a)
+            elif a.startswith("-"): raise BuildError(f"unknown option {a}\n{HELP}")
+            else: rest.append(a)
+        if len(rest) > 1: raise BuildError("vx build needs one folder or program")
+        target = rest[0] if rest else "."
+        if path.isfile(target) and target.endswith(CODE):       # a single program without a project
+            p = Project.__new__(Project)
+            p.folder, p.main = path.dirname(path.abspath(target)), path.abspath(target)
+            p.name, p.version, p.profile = path.splitext(path.basename(target))[0], "0", "standard"
+            p.include, p.exclude, p.options, p.windowed, p.extract, p.icon, p.native = [], [], [], False, False, None, {}
+            p.natives = lambda: {}
+        else: p = Project(target)
+        p.options = [*p.options, *options]
+        for k, v in extra:
+            if k == "include": p.include = [*p.include, v]
+            else: setattr(p, k, path.abspath(v) if k == "icon" else v)
+        make(p, output, runtime)
+        return 0
+    except (BuildError, OSError) as e:
+        say(f"vx {command}: {e}")
+        return 1

@@ -2532,7 +2532,7 @@ void VM::builtins() {
     setGlobal("__hasattr", global("hasattr"));
     setGlobal("__list", global("list"));
     setGlobal("__BaseException", global("BaseException"));
-    for (const char* n : {"BaseException", "Exception", "StopAsyncIteration", "UnboundLocalError", "LookupError", "ArithmeticError", "MemoryError", "KeyboardInterrupt", "BrokenPipeError", "ConnectionResetError", "ConnectionRefusedError", "ConnectionAbortedError", "InterruptedError", "BlockingIOError", "ChildProcessError", "ProcessLookupError", "IsADirectoryError", "NotADirectoryError", "BufferError", "UnicodeError",
+    for (const char* n : {"SystemError", "ReferenceError", "FloatingPointError", "BaseException", "Exception", "StopAsyncIteration", "UnboundLocalError", "LookupError", "ArithmeticError", "MemoryError", "KeyboardInterrupt", "BrokenPipeError", "ConnectionResetError", "ConnectionRefusedError", "ConnectionAbortedError", "InterruptedError", "BlockingIOError", "ChildProcessError", "ProcessLookupError", "IsADirectoryError", "NotADirectoryError", "BufferError", "UnicodeError",
                           "Error", "RecursionError", "UnicodeDecodeError", "UnicodeEncodeError", "FileExistsError", "PermissionError", "ModuleNotFoundError", "TimeoutError", "ConnectionError", "EOFError", "SyntaxError", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
                           "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError", "OverflowError", "GeneratorExit", "SystemExit"}) {
         Value c = global(n);

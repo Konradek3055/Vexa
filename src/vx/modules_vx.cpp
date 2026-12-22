@@ -49,6 +49,7 @@ void VM::installSysNatives() {
         return Value::nil();
     });
     defineNative("__sys_flush", [](VM& vm, int, Value* a, const KwArgs*) { vm.emitText("", vm.truthy(a[0]), true); return Value::nil(); });
+    defineNative("__sys_program", [strList](VM& vm, int, Value*, const KwArgs*) { return strList(vm, {vm.executable, vm.bundleRoot}); });
     defineNative("__sys_modules", [](VM& vm, int, Value*, const KwArgs*) { return Value::obj(vm.modules); });
     defineNative("__sys_library", [](VM& vm, int, Value*, const KwArgs*) {
         ObjList* l = vm.list();
@@ -80,7 +81,7 @@ void VM::runModule(const std::string& name, const std::string& src) {
     compilingGlobals = mod;
     NativeScope ns(*this);
     ObjFunc* fn;
-    try { fn = compile(*this, src, "<" + name + ">"); } catch (VxError& e) { compilingGlobals = saved; modules->erase(strv(name)); if (e.kind.empty() && !e.fatal) fail("SyntaxError", std::string(e.what()) + " (<" + name + ">, line " + std::to_string(e.line) + ")"); throw; }
+    try { fn = compileModule(*this, src, "<" + name + ">"); } catch (VxError& e) { compilingGlobals = saved; modules->erase(strv(name)); if (e.kind.empty() && !e.fatal) fail("SyntaxError", std::string(e.what()) + " (<" + name + ">, line " + std::to_string(e.line) + ")"); throw; }
     compilingGlobals = saved;
     try { callValue(Value::obj(alloc<ObjClosure>(fn)), 0, nullptr); } catch (...) { modules->erase(strv(name)); throw; }
 }

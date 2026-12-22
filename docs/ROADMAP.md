@@ -56,7 +56,7 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 - [x] JIT: 3 to 40 times faster loops, calls and attributes; missing attributes and exceptions no longer cost thousands of ns
 - [ ] Faster than CPython on every line: open are creating strings and dicts, methods of built-in types (`d.get`, `s.split`)
 - [ ] Large programs: the test suites of packages are still 5 to 8 times slower than in CPython
-- [ ] Compiled modules kept on disk: importing pytest takes 0.6 s, CPython with its cache 0.45 s
+- [x] Compiled modules kept on disk (`bytecode.cpp`): importing pytest takes 0.25 s, CPython with its cache 0.45 s
 - [ ] The owner's `bench_full.vx` in the repository, run in CI
 
 **D. Advanced VM** (details in 4.8)
@@ -74,7 +74,12 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 - [x] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache, `vx pm check`
 - [x] Pure-Python packages, checked with each package's own tests (table in `VX_AND_PYTHON.md`)
 - [x] Optional CPython bridge for packages such as numpy and pandas (`trusted` only, `lib/cpython.vx`)
-- [ ] Native C ABI for extensions of VX itself
+- [x] Native C ABI for extensions of VX itself (`include/vx_api.h`, `vx.hpp`)
+
+**E2. Projects and program files** (`PROJECTS.md`)
+- [x] `vx new`, `vx run`, `vx build`: projects with C and C++ sources, one-file programs for Windows, Linux x64 and ARM64
+- [ ] Program files for macOS, and with the CPython bridge inside
+- [ ] `vx test`, a debugger with breakpoints for editors
 
 **F. English everywhere**
 - [x] Language core, `vx` program, samples, tests, language documentation

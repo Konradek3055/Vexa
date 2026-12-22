@@ -350,6 +350,18 @@ uint32_t adler32(const std::string& d, uint32_t x) {
 
 }  // namespace
 
+/** Unpacks a deflate stream that has `size` bytes when it is unpacked. */
+bool inflateRaw(const char* data, size_t n, size_t size, std::string& out) {
+    Inflater f;
+    f.in = (const uint8_t*)data;
+    f.n = n;
+    f.limit = size;
+    f.out.reserve(size);
+    if (!f.run() || f.out.size() != size) return false;
+    out = std::move(f.out);
+    return true;
+}
+
 void installZlib(VM& vm) {
     ObjDict* m = vm.module("_deflate");
     put(vm, m, "deflate", [](VM& vm, int argc, Value* a, const KwArgs*) {

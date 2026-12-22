@@ -1,0 +1,59 @@
+import capi, cppapi, gc
+def raises(kind, f, *a):
+    try: f(*a)
+    except Exception as e:
+        assert type(e).__name__ == kind, f"{type(e).__name__}: {e} instead of {kind}"
+        return str(e)
+    assert False, f"no {kind}"
+class Thing:
+    def __init__(self, data): self.data = data
+    def __bool__(self): return False
+assert capi.kinds(None, True, 1, 2.0, "x", b"x", [], (), {}, set(), len, capi.box(1), Thing(1), 10**30) == ["none", "bool", "int", "float", "str", "bytes", "list", "tuple", "dict", "set", "callable", "native", "object", "int"]
+assert capi.add(2, 3) == 5 and capi.add10(2, True) == 13 and capi.add(2**62, 2**61) == 2**62 + 2**61
+raises("TypeError", capi.add, 1); raises("TypeError", capi.add, 1, "2"); raises("TypeError", capi.add, 1, 2.0); raises("OverflowError", capi.add, 1, 2**70)
+assert repr(capi.make()) == r"{'all': [None, True, -9223372036854775808, 0.5, 'zaż\x00ó', b'\x00\xff', (None, True)]}", repr(capi.make())
+assert capi.total({"a": [1, 2.5], "b": (3,), 1: []}) == 6.5 and capi.total({i: [i] * 50 for i in range(2000)}) == 50 * 1999000
+raises("TypeError", capi.total, {"a": ["x"]}); raises("TypeError", capi.total, {"a": 5}); raises("TypeError", capi.total, 5)
+b = capi.box(41); capi.unbox(b); assert capi.unbox(b) == 42
+raises("TypeError", capi.unbox, 5); raises("TypeError", capi.wrong, b); raises("TypeError", b)
+del b; gc.collect(); assert capi.count() >= 2, capi.count()
+def cb(*a): return [a, [i for i in range(100)]]
+capi.remember(cb); del cb
+junk = [[i] for i in range(200000)]; gc.collect()
+assert capi.fire(1, "a")[0] == (1, "a")
+capi.remember(lambda: 1 / 0); raises("ZeroDivisionError", capi.fire)
+assert capi.attempt(lambda: 5) == 5 and capi.attempt(lambda: {}["k"]) == "KeyError: 'k'"
+t = Thing({0: "zero"}); assert capi.misc(t) == "'zero'" and t.root == 4.0
+assert "without an exception" in raises("SystemError", capi.silent)
+raises("SystemError", capi.invalid); assert capi.views("zaż", b"12345") == 4006
+raises("TypeError", lambda: capi.add(a=1, b=2))
+# an exception of VX goes through machine code unchanged, with its class and its cause
+class Mine(Exception): pass
+def boom(): raise Mine("x") from ValueError("y")
+capi.remember(boom)
+try: capi.fire()
+except Mine as e: assert isinstance(e.__cause__, ValueError)
+def deep(): return capi.attempt(deep)
+assert "RecursionError" in deep()
+
+c = cppapi
+assert c.version == 3 and c.half(5) == 2.5 and c.half(True) == 0.5 and c.small(200) == 200 and c.greet("ż") == "hello ż"
+raises("OverflowError", c.small, 256); raises("OverflowError", c.small, -1); raises("TypeError", c.greet, 5); raises("TypeError", c.half)
+assert c.words(["a", "b", "a"]) == {"a": 2, "b": 1} and c.flip({1: "x", 2: "y"}) == {"x": 1, "y": 2}
+assert c.pair((3, True), [1.5, "s"]) == (True, 3, "s", 1.5); raises("TypeError", c.pair, (3,), (1.5, "s"))
+assert c.maybe(1) == 2 and c.maybe(None) is None and c.bytes(b"abc") == b"cba" and c.grid([[1, 2], [3.5]]) == 6.5
+k = c.counter(5); c.step(k, 2); assert c.value(k) == 7 and c.alive() == 1; raises("TypeError", c.step, capi.box(1), 1)
+del k; gc.collect(); assert c.alive() == 0
+assert "gone" in raises("KeyError", c.fail, "vx"); raises("IndexError", c.fail, "range"); assert raises("RuntimeError", c.fail, "std") == "oops"
+raises("MemoryError", c.fail, "memory"); raises("RuntimeError", c.fail, "?")
+assert c.apply(lambda x: x * 2, [1, 2.5]) == [2.0, 5.0]; raises("ZeroDivisionError", c.apply, lambda x: 1 / x, [0])
+c.save(lambda *a: a); gc.collect(); assert c.saved(7) == (7, "text", 1.5)
+t.w, t.h = 2, 3; c.shape(t); assert t.area == 6.0; raises("AttributeError", c.shape, 5)
+assert capi.__name__ == "capi" and capi.__file__.endswith("capi.vxn")
+import threading
+out = []
+ts = [threading.Thread(target=lambda n=n: out.extend([capi.add(i, n) for i in range(500)])) for n in range(4)]
+for x in ts: x.start()
+for x in ts: x.join()
+assert sum(out) == 4 * sum(range(500)) + 500 * 6
+print("extension modules OK")

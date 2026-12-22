@@ -20,6 +20,7 @@
 #include <exception>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -1302,6 +1303,13 @@ struct VM {
     bool gcPending = false;
     std::exception_ptr jitError;                    // an exception on its way through machine code
     Value jitOut;                                   // result of an __init__ nobody needs
+    /** Extension modules (.vxn): where to look, and whether machine code from there may run. Not set: none. */
+    std::function<std::string(const std::string& module)> findExtension;
+    std::string executable;         // sys.executable; empty: unknown
+    std::string bundleRoot;         // the folder of a program made with `vx build`: sys._MEIPASS
+    std::string cacheDir;                           // compiled modules of earlier runs ("" = none), see bytecode.cpp
+    bool cacheWrite = false;
+    bool useCache(const std::string& base, const std::string& build, bool write);
     const uint32_t jitHeat;
     bool jitOn = false;                             // the host may turn it on; it changes speed, never results
 #ifdef VX_GC_STRESS
@@ -1397,6 +1405,25 @@ template <class T, class... A> T* VM::allocX(size_t extra, A&&... a) {
 
 /** Compiles source to a module function (used by VM::run). */
 ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool expr = false, bool scope = false);      // expr: one expression, returned by the function; scope: exec() with locals
+
+#ifdef _WIN32
+std::string setIcon(const std::string& file, const std::string& ico);       // bundle.cpp; empty: done, otherwise what went wrong
+#endif
+/** The program inside an executable made by `vx build` (bundle.cpp). */
+struct Bundle {
+    std::map<std::string, std::string> files, manifest;
+    std::set<std::string> folders;
+    std::vector<std::string> onDisk;
+    std::string id, root, error;
+    int open(const std::string& file);
+    bool unpack(const std::string& base);
+    const std::string* find(const std::string& path) const;
+    bool folder(const std::string& path) const;
+};
+Value loadExtension(VM& vm, const std::string& name, const std::string& file);      // native_api.cpp
+ObjFunc* compileModule(VM& vm, const std::string& src, const std::string& name);      // of a file or the library: may come from the cache
+std::string saveCode(ObjFunc* f);
+ObjFunc* loadCode(VM& vm, const std::string& data);
 
 std::string fmtNum(double d);
 double floorDiv(double x, double y);

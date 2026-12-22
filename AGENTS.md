@@ -19,6 +19,8 @@ Read this first, then open only the files you need. Project language: **English*
 | `tests/packages/`, `tests/packages.py` | Programs that use packages from PyPI, compared with CPython | packages |
 | `tests/jit.py` | Random programs: JIT = interpreter = CPython | every change in `jit*` or in number operations of the VM |
 | `tests/bridge.py`, `tests/bridge/` | numpy programs through the bridge, compared with CPython | bridge |
+| `tests/build.py`, `tests/native/` | `vx new/run/build`, program files, modules in C and C++, the cache of compiled modules | `bundle.cpp`, `native_api.cpp`, `bytecode.cpp`, `lib/vxbuild.vx`, `include/`, the CLI |
+| `include/` | Headers for extension modules: `vx_api.h` (C, a stable table: only add at its end), `vx.hpp` (C++). Embedded by `tools/embed_lib.py` | |
 | `tests/security.py` | Attempts to break out of the sandbox or crash the VM | security |
 | `assets/vx/` | Example games; `language/` = CLI examples; `szablony/` = studio templates (VirtualExchange loads them **by name**, do not rename) | |
 | `docs/ROADMAP.md` | What is done and what is next · `VX_AND_PYTHON.md` differences from Python · `VXENGINE.md` engine manual · `HANDOFF.md` history and decisions | |
@@ -42,12 +44,15 @@ Read this first, then open only the files you need. Project language: **English*
 | `lib/vxpm.vx` · `lib/ast.vx` · `lib/_async_net.vx` | package manager `vx pm` · parser and writer of syntax trees · asyncio over sockets |
 | `jit.cpp`, `jit_asm.h`, `jit.h` | JIT for hot loops: bytecode → x64 / ARM64. Read the top of `jit.cpp`. `VX_JIT_TRACE=1` says what is compiled and why not, `VX_JIT_HOT=1` compiles at once, `--no-jit` turns it off |
 | `native_python.cpp`, `lib/cpython.vx` | CPython bridge: loads libpython at run time, wraps its objects, callbacks, GIL. Read the rules at its top first |
+| `bytecode.cpp` | Compiled modules kept on disk. A new field in `ObjFunc` or a new constant type must be written and read here |
+| `native_api.cpp` | The C interface: `VxCtx` holds the handles of one call; nothing may be thrown through a module |
+| `bundle.cpp`, `lib/vxbuild.vx` | Reader · writer of program files; projects and calls of the C++ compiler |
 | `lib_embedded.cpp` | GENERATED: never read or edit it |
 
 ## Rules
 
 1. **Never weaken the sandbox.** Games and AI-written code run in the profile `sandbox`: no files, network, processes or environment. Rights come only from the host or the command line, never from a program. Limits (instructions, memory, recursion) cannot be caught.
-2. After changing `src/vx/lib/`: `python3 tools/embed_lib.py`, and commit the generated file.
+2. After changing `src/vx/lib/` or `include/`: `python3 tools/embed_lib.py`, and commit the generated file.
 3. A module that needs more than the sandbox starts with `# profile: standard` or `# profile: trusted`.
 4. New behaviour gets a test; behaviour that Python also has goes to `tests/compat/`.
 5. After changing the VM or the GC, also build with `-fsanitize=address,undefined -DVX_GC_STRESS=331 -DVX_GC_VERIFY` and run `tests/compat.py`.

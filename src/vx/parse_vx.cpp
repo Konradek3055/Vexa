@@ -12,7 +12,23 @@ enum class TT { Num, Str, FStr, Bytes, Name, Op, Newline, Indent, Dedent, Eof };
 
 /** Part of an f-string: literal text, or the source of a replacement field (what stands between the braces). */
 struct FPart { bool field; std::string text; int line; };
-struct Tok { TT t; std::string s; int line; double num = 0; bool isFloat = false; std::shared_ptr<std::vector<FPart>> parts = nullptr; };
+/** Up to 8 characters as one number: comparing names and signs of the language costs one instruction. Longer: 0. */
+static constexpr uint64_t packed(std::string_view s) {
+    if (s.size() > 8) return 0;
+    uint64_t w = 0;
+    for (size_t k = 0; k < s.size(); k++) w |= (uint64_t)(unsigned char)s[k] << (8 * k);
+    return w;
+}
+struct Tok {
+    TT t; std::string s; int line; double num = 0; bool isFloat = false; std::shared_ptr<std::vector<FPart>> parts = nullptr;
+    uint64_t w = 0;                 // packed(s) of names and signs
+};
+/** A word or sign the parser looks for; made while compiling. */
+struct Sign {
+    const char* s;
+    uint64_t w;
+    constexpr Sign(const char* p) : s(p), w(packed(p)) {}
+};
 
 static bool isIdStart(unsigned char c) { return std::isalpha(c) || c == '_' || c >= 0x80; }
 static bool isId(unsigned char c) { return std::isalnum(c) || c == '_' || c >= 0x80; }
@@ -23,6 +39,7 @@ public:
 
     std::vector<Tok> lex() {
         bool lineStart = true;
+        out.reserve(src.size() / 4 + 16);
         while (i < src.size()) {
             if (lineStart) {
                 lineStart = false;
@@ -65,15 +82,15 @@ public:
             } else if (isIdStart((unsigned char)c)) {
                 size_t st = i;
                 while (i < src.size() && isId((unsigned char)src[i])) i++;
-                std::string w = src.substr(st, i - st);
+                const std::string_view w = std::string_view(src).substr(st, i - st);
+                const bool quote = i < src.size() && (src[i] == '"' || src[i] == '\'') && w.size() <= 2;
                 std::string lw;
-                for (char ch : w) lw += (char)std::tolower((unsigned char)ch);
-                bool quote = i < src.size() && (src[i] == '"' || src[i] == '\'');
+                if (quote) for (char ch : w) lw += (char)std::tolower((unsigned char)ch);
                 if (quote && (lw == "f" || lw == "rf" || lw == "fr")) str(true, false, lw.size() == 2);
                 else if (quote && (lw == "b" || lw == "rb" || lw == "br")) str(false, true, lw.size() == 2);
                 else if (quote && lw == "r") str(false, false, true);
                 else if (quote && lw == "u") str(false);
-                else out.push_back({TT::Name, w, line});
+                else word(TT::Name, w);
             } else if (c == '"' || c == '\'') {
                 str(false);
             } else {
@@ -83,10 +100,11 @@ public:
         if (!out.empty() && out.back().t != TT::Newline) out.push_back({TT::Newline, "", line});
         while (indents.size() > 1) { indents.pop_back(); out.push_back({TT::Dedent, "", line}); }
         out.push_back({TT::Eof, "", line});
-        return out;
+        return std::move(out);
     }
 
 private:
+    void word(TT t, std::string_view s) { Tok& k = out.emplace_back(Tok{t, std::string(s), line}); k.w = packed(s); }
     int given = 0;
     const std::string& src;
     size_t i = 0;
@@ -215,7 +233,7 @@ private:
                 continue;
             }
             if (f && c == '\\' && i + 1 < src.size() && (src[i + 1] == '{' || src[i + 1] == '}')) { sb += c; i++; continue; }
-            if (triple && src.compare(i, 3, std::string(3, q)) == 0) { i += 3; break; }
+            if (triple && c == q && i + 2 < src.size() && src[i + 1] == q && src[i + 2] == q) { i += 3; break; }
             if (!triple && !whole && c == q) { i++; break; }
             if (!triple && !whole && c == '\n') throw VxError("Unterminated string", startLine);
             if (c == '\n') line++;
@@ -295,7 +313,11 @@ private:
                 continue;
             }
             if (isBytes && (unsigned char)c >= 0x80) throw VxError("bytes can only contain ASCII characters (use \\xHH)", line);
-            sb += c; i++;
+            // everything up to the next character that means something
+            size_t e = i + 1;
+            while (e < src.size()) { const char x = src[e]; if (x == q || x == '\\' || x == '\n' || x == '{' || x == '}' || (isBytes && (unsigned char)x >= 0x80)) break; e++; }
+            sb.append(src, i, e - i);
+            i = e;
         }
         if (isBytes) {
             out.push_back({TT::Bytes, sb, startLine});
@@ -308,14 +330,16 @@ private:
     void op() {
         static const char* ops3[] = {"**=", "//=", "...", "<<=", ">>="};
         static const char* ops2[] = {"@=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "**", "//", "->", ":=", "<<", ">>", "&=", "|=", "^="};
-        for (auto o : ops3) if (src.compare(i, 3, o) == 0) { out.push_back({TT::Op, o, line}); i += 3; return; }
-        for (auto o : ops2) if (src.compare(i, 2, o) == 0) { out.push_back({TT::Op, o, line}); i += 2; return; }
-        char c = src[i];
-        if (std::string("+-*/%<>=()[]{},:.;@&|^~").find(c) == std::string::npos)
+        const char c = src[i], d = i + 1 < src.size() ? src[i + 1] : 0;
+        if (d && std::string_view("=*/.<>:-").find(d) != std::string_view::npos) {           // the second characters of the longer signs ("->" has '>')
+            for (auto o : ops3) if (c == o[0] && d == o[1] && src.compare(i, 3, o) == 0) { word(TT::Op, o); i += 3; return; }
+            for (auto o : ops2) if (c == o[0] && d == o[1]) { word(TT::Op, o); i += 2; return; }
+        }
+        if (std::string_view("+-*/%<>=()[]{},:.;@&|^~").find(c) == std::string_view::npos)
             throw VxError(std::string("Unexpected character '") + c + "'", line);
         if (c == '(' || c == '[' || c == '{') depth++;
         if (c == ')' || c == ']' || c == '}') depth = depth > 0 ? depth - 1 : 0;
-        out.push_back({TT::Op, std::string(1, c), line});
+        word(TT::Op, std::string_view(&src[i], 1));
         i++;
     }
 };
@@ -389,12 +413,12 @@ private:
     std::vector<Tok> toks;
     size_t p = 0;
 
-    const Tok& peek(int o = 0) { return toks[std::min(p + o, toks.size() - 1)]; }
+    const Tok& peek(int o = 0) { return toks[std::min(p + (size_t)o, toks.size() - 1)]; }
     const Tok& next() { return toks[p++]; }
-    bool at(const char* s) { const Tok& t = peek(); return (t.t == TT::Op || t.t == TT::Name) && t.s == s; }
-    bool accept(const char* s) { if (at(s)) { p++; return true; } return false; }
-    void expect(const char* s) {
-        if (!at(s)) throw VxError(std::string("Expected '") + s + "', got '" + describe(peek()) + "'", peek().line);
+    bool at(Sign s) { const Tok& t = peek(); return (t.t == TT::Op || t.t == TT::Name) && t.w == s.w && (s.w || t.s == s.s); }
+    bool accept(Sign s) { if (at(s)) { p++; return true; } return false; }
+    void expect(Sign s) {
+        if (!at(s)) throw VxError(std::string("Expected '") + s.s + "', got '" + describe(peek()) + "'", peek().line);
         p++;
     }
     static std::string describe(const Tok& t) {

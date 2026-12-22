@@ -21,6 +21,8 @@ struct FuncState {
     std::unordered_map<std::string, int> locals;
     std::set<std::string> globals;
     std::vector<std::string> upvalNames;
+    std::map<std::pair<uint64_t, uint8_t>, uint32_t> constAt;       // of many constants: value → position
+    size_t constSeen = 0;
     std::vector<Loop> loops;
     /** Active try-blocks of this function, outermost first: the finally block, or null (except only). */
     struct TryCtx { const Block* fin; int restore = -1; const std::string* unset = nullptr; };       // restore >= 0: inside an except / finally body
@@ -112,8 +114,21 @@ private:
     void patch(size_t at, uint32_t target) { cur->fn->code[at] = enc(opOf(cur->fn->code[at]), target); }
     void patchRaw(size_t at, uint32_t v) { cur->fn->code[at] = v; }
 
+    static std::pair<uint64_t, uint8_t> constKey(const Value& v) {
+        uint64_t w;
+        std::memcpy(&w, v.isNum() ? (const void*)&v.n : (const void*)&v.o, 8);
+        return {w, (uint8_t)(v.isNum() ? 1 + v.fl : 0)};
+    }
     uint32_t constant(Value v) {
         auto& c = cur->fn->consts;
+        // functions with many constants: a table instead of looking at each
+        if (c.size() > 24 && (v.isNum() || v.isObj())) {
+            auto& t = cur->constAt;
+            while (cur->constSeen < c.size()) { const Value& x = c[cur->constSeen]; if (x.isNum() || x.isObj()) t.emplace(constKey(x), (uint32_t)cur->constSeen); cur->constSeen++; }
+            const auto [it, fresh] = t.emplace(constKey(v), (uint32_t)c.size());
+            if (fresh) { c.push_back(v); cur->constSeen++; }
+            return it->second;
+        }
         for (size_t i = 0; i < c.size(); i++) {
             if (c[i].t == v.t && ((v.isNum() && c[i].n == v.n && c[i].fl == v.fl && std::signbit(c[i].n) == std::signbit(v.n)) || (v.isObj() && c[i].o == v.o))) return (uint32_t)i;
         }
