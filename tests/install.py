@@ -43,5 +43,17 @@ check("unknown package", "not found" in run("install", "no-such-package-vexa-1",
 check("uninstall", "- six" in run("uninstall", "six", cwd=b))
 check("is gone", "six" not in run("pip", "list", cwd=b))
 check("help", "vx install" in run("pip", cwd=b))
+run("install", "requests", "flask", "rich", "beautifulsoup4", cwd=b)
+(b / "web.vx").write_text("""import requests, flask, rich, bs4
+print(requests.get("https://pypi.org/pypi/idna/json", timeout=30).json()["info"]["name"])
+print(bs4.BeautifulSoup("<p>hi <b>you</b></p>", "html.parser").b.text)
+rich.print("[bold]rich[/bold]")
+app = flask.Flask("x")
+@app.route("/")
+def index(): return "flask"
+print(app.test_client().get("/").data.decode())
+""", encoding="utf-8")
+out = run("web.vx", cwd=b)
+check("requests over https, flask, rich, beautifulsoup4", out.split() == ["idna", "you", "rich", "flask"], out[-1500:])
 print("all good" if not bad else f"{bad} failed")
 sys.exit(bad != 0)

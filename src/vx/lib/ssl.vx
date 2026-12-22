@@ -13,10 +13,21 @@ CERT_NONE, CERT_OPTIONAL, CERT_REQUIRED = VerifyMode
 class TLSVersion(_enum.IntEnum): MINIMUM_SUPPORTED, TLSv1_2, TLSv1_3, MAXIMUM_SUPPORTED = -2, 771, 772, -1
 class Purpose(_enum.Enum): SERVER_AUTH, CLIENT_AUTH = "1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"
 PROTOCOL_TLS, PROTOCOL_TLS_CLIENT, PROTOCOL_TLS_SERVER, HAS_SNI, HAS_TLSv1_3, OP_NO_SSLv2, OP_NO_SSLv3, OP_NO_COMPRESSION, OP_ALL = 2, 16, 17, True, True, 0, 0x2000000, 0x20000, 0x80000050
+OP_NO_TLSv1, OP_NO_TLSv1_1, OP_NO_TLSv1_2, OP_NO_TLSv1_3, OP_NO_TICKET, OP_CIPHER_SERVER_PREFERENCE = 0x4000000, 0x10000000, 0x8000000, 0x20000000, 0x4000, 0x400000
+VERIFY_DEFAULT, VERIFY_X509_STRICT, VERIFY_X509_TRUSTED_FIRST, VERIFY_X509_PARTIAL_CHAIN, OPENSSL_VERSION_NUMBER = 0, 0x20, 0x8000, 0x80000, 0x30000000
+HAS_ALPN, HAS_NPN, HAS_NEVER_CHECK_COMMON_NAME = False, False, True
 OPENSSL_VERSION, OPENSSL_VERSION_INFO = "OpenSSL (system library)", (3, 0, 0, 0, 0)
 class SSLContext:
+    verify_flags, hostname_checks_common_name, keylog_filename, post_handshake_auth, sni_callback = VERIFY_DEFAULT, True, None, False, None
     def __init__(self, protocol=PROTOCOL_TLS_CLIENT): self.protocol, self.verify_mode, self.check_hostname, self._ca, self.options, self.minimum_version, self.maximum_version = protocol, CERT_REQUIRED, True, None, 0, TLSVersion.TLSv1_2, TLSVersion.MAXIMUM_SUPPORTED
-    def load_verify_locations(self, cafile=None, capath=None, cadata=None): self._ca = cafile
+    def load_verify_locations(self, cafile=None, capath=None, cadata=None):
+        if cafile is None and capath is None and cadata is None: raise TypeError("cafile, capath and cadata cannot be all omitted")
+        if cafile is None: raise NotImplementedError("only a file of certificates is supported (cafile)")
+        import os
+        self._ca = os.fspath(cafile)
+        if not os.path.isfile(self._ca): raise FileNotFoundError(2, "No such file or directory", self._ca)
+    def get_ca_certs(self, binary_form=False): return []
+    def cert_store_stats(self): return {"x509": 0, "crl": 0, "x509_ca": 0}
     def load_default_certs(self, purpose=None): pass
     def set_default_verify_paths(self): pass
     def set_ciphers(self, c): pass

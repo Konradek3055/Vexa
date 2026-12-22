@@ -3,6 +3,7 @@ import io, socket, sys as _sys
 from email.message import Message
 from http import HTTPStatus, _phrase as responses
 HTTP_PORT, HTTPS_PORT = 80, 443
+_MAXLINE, _MAXHEADERS = 65536, 100
 for _x in HTTPStatus: globals()[_x.name] = _x
 class HTTPException(Exception): pass
 class NotConnected(HTTPException): pass
@@ -138,21 +139,34 @@ class HTTPConnection:
             if c and p.isdigit() and not (":" in h and not h.endswith("]")): host, port = h, int(p)
             elif c and not p: host = h
             elif c and "]" not in host and ":" not in h: raise InvalidURL(f"nonnumeric port: '{p}'")
-        self.host, self.port, self.timeout, self.sock, self._tunnel, self._buf, self._res = host.strip("[]"), port or self.default_port, timeout, None, None, None, None
+        self.host, self.port, self.timeout, self.source_address, self.blocksize = host.strip("[]"), port or self.default_port, timeout, source_address, blocksize
+        self.sock, self._buf, self._method, self._create_connection = None, None, None, socket.create_connection
+        self._tunnel_host, self._tunnel_port, self._tunnel_headers, self._raw_proxy_headers = None, None, {}, None
         if any([ord(x) < 33 or ord(x) == 127 for x in self.host]): raise InvalidURL(f"URL can't contain control characters. {self.host!r}")
     def set_debuglevel(self, n): pass
-    def set_tunnel(self, host, port=None, headers=None): self._tunnel = (host, port or 443, headers or {})
+    def set_tunnel(self, host, port=None, headers=None):
+        if self.sock: raise RuntimeError("Can't set up tunnel for established connection")
+        if port is None:
+            h, c, p = host.rpartition(":")
+            if c and p.isdigit() and not (":" in h and not h.endswith("]")): host, port = h, int(p)
+        self._tunnel_host, self._tunnel_port, self._tunnel_headers = host.strip("[]"), port or self.default_port, dict(headers or {})
+    def get_proxy_response_headers(self): return self._raw_proxy_headers
+    def _tunnel(self):
+        h, p, heads = self._tunnel_host, self._tunnel_port, self._tunnel_headers
+        h = f"[{h}]" if ":" in h else h
+        for k, v in heads.items():
+            if "\r" in k + v or "\n" in k + v: raise ValueError(f"Invalid header value {v!r}")
+        if "host" not in {k.lower() for k in heads}: heads = {"Host": f"{h}:{p}", **heads}
+        self.sock.sendall(f"CONNECT {h}:{p} HTTP/1.1\r\n".encode() + "".join([f"{k}: {v}\r\n" for k, v in heads.items()]).encode("latin-1") + b"\r\n")
+        r = HTTPResponse(self.sock, method="CONNECT")
+        line = r.fp.readline(65537).decode("latin-1").split(None, 2)
+        self._raw_proxy_headers = _read_headers(r.fp)
+        if len(line) < 2 or line[1] != "200":
+            self.close()
+            raise OSError(f"Tunnel connection failed: {' '.join(line[1:]).strip()}")
     def connect(self):
-        self.sock = socket.create_connection((self.host, self.port), self.timeout)
-        if self._tunnel:
-            h, p, heads = self._tunnel
-            self.sock.sendall(f"CONNECT {h}:{p} HTTP/1.1\r\nHost: {h}:{p}\r\n".encode() + "".join([f"{k}: {v}\r\n" for k, v in heads.items()]).encode("latin-1") + b"\r\n")
-            r = HTTPResponse(self.sock, method="CONNECT")
-            line = r.fp.readline(65537).decode("latin-1").split(None, 2)
-            _read_headers(r.fp)
-            if len(line) < 2 or line[1] != "200":
-                self.close()
-                raise OSError(f"Tunnel connection failed: {' '.join(line[1:]).strip()}")
+        self.sock = self._create_connection((self.host, self.port), self.timeout, self.source_address)
+        if self._tunnel_host: self._tunnel()
     def putrequest(self, method, url, skip_host=False, skip_accept_encoding=False):
         import re
         if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", method): raise ValueError(f"method can't contain control characters. {method!r}")
@@ -160,7 +174,7 @@ class HTTPConnection:
         self._method = method
         self._buf = [f"{method} {url or '/'} {self._http_vsn_str}"]
         if not skip_host:
-            h, p = (self._tunnel[0], self._tunnel[1]) if self._tunnel else (self.host, self.port)
+            h, p = (self._tunnel_host, self._tunnel_port) if self._tunnel_host else (self.host, self.port)
             h = f"[{h}]" if ":" in h else h
             self.putheader("Host", h if p == self.default_port else f"{h}:{p}")
         if not skip_accept_encoding: self.putheader("Accept-Encoding", "identity")
@@ -220,10 +234,10 @@ class HTTPConnection:
 class HTTPSConnection(HTTPConnection):
     default_port = 443
     def __init__(self, host, port=None, *, timeout=None, source_address=None, context=None, blocksize=8192):
-        super().__init__(host, port, timeout)
+        super().__init__(host, port, timeout, source_address, blocksize)
         self._context = context
     def connect(self):
         import ssl
         HTTPConnection.connect(self)
-        name = self._tunnel[0] if self._tunnel else self.host
+        name = self._tunnel_host or self.host
         self.sock = (self._context or ssl._create_default_https_context()).wrap_socket(self.sock, server_hostname=name)

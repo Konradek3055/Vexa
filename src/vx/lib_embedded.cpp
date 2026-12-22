@@ -13078,6 +13078,7 @@ import io, socket, sys as _sys
 from email.message import Message
 from http import HTTPStatus, _phrase as responses
 HTTP_PORT, HTTPS_PORT = 80, 443
+_MAXLINE, _MAXHEADERS = 65536, 100
 for _x in HTTPStatus: globals()[_x.name] = _x
 class HTTPException(Exception): pass
 class NotConnected(HTTPException): pass
@@ -13213,21 +13214,34 @@ class HTTPConnection:
             if c and p.isdigit() and not (":" in h and not h.endswith("]")): host, port = h, int(p)
             elif c and not p: host = h
             elif c and "]" not in host and ":" not in h: raise InvalidURL(f"nonnumeric port: '{p}'")
-        self.host, self.port, self.timeout, self.sock, self._tunnel, self._buf, self._res = host.strip("[]"), port or self.default_port, timeout, None, None, None, None
+        self.host, self.port, self.timeout, self.source_address, self.blocksize = host.strip("[]"), port or self.default_port, timeout, source_address, blocksize
+        self.sock, self._buf, self._method, self._create_connection = None, None, None, socket.create_connection
+        self._tunnel_host, self._tunnel_port, self._tunnel_headers, self._raw_proxy_headers = None, None, {}, None
         if any([ord(x) < 33 or ord(x) == 127 for x in self.host]): raise InvalidURL(f"URL can't contain control characters. {self.host!r}")
     def set_debuglevel(self, n): pass
-    def set_tunnel(self, host, port=None, headers=None): self._tunnel = (host, port or 443, headers or {})
+    def set_tunnel(self, host, port=None, headers=None):
+        if self.sock: raise RuntimeError("Can't set up tunnel for established connection")
+        if port is None:
+            h, c, p = host.rpartition(":")
+            if c and p.isdigit() and not (":" in h and not h.endswith("]")): host, port = h, int(p)
+        self._tunnel_host, self._tunnel_port, self._tunnel_headers = host.strip("[]"), port or self.default_port, dict(headers or {})
+    def get_proxy_response_headers(self): return self._raw_proxy_headers
+    def _tunnel(self):
+        h, p, heads = self._tunnel_host, self._tunnel_port, self._tunnel_headers
+        h = f"[{h}]" if ":" in h else h
+        for k, v in heads.items():
+            if "\r" in k + v or "\n" in k + v: raise ValueError(f"Invalid header value {v!r}")
+        if "host" not in {k.lower() for k in heads}: heads = {"Host": f"{h}:{p}", **heads}
+        self.sock.sendall(f"CONNECT {h}:{p} HTTP/1.1\r\n".encode() + "".join([f"{k}: {v}\r\n" for k, v in heads.items()]).encode("latin-1") + b"\r\n")
+        r = HTTPResponse(self.sock, method="CONNECT")
+        line = r.fp.readline(65537).decode("latin-1").split(None, 2)
+        self._raw_proxy_headers = _read_headers(r.fp)
+        if len(line) < 2 or line[1] != "200":
+            self.close()
+            raise OSError(f"Tunnel connection failed: {' '.join(line[1:]).strip()}")
     def connect(self):
-        self.sock = socket.create_connection((self.host, self.port), self.timeout)
-        if self._tunnel:
-            h, p, heads = self._tunnel
-            self.sock.sendall(f"CONNECT {h}:{p} HTTP/1.1\r\nHost: {h}:{p}\r\n".encode() + "".join([f"{k}: {v}\r\n" for k, v in heads.items()]).encode("latin-1") + b"\r\n")
-            r = HTTPResponse(self.sock, method="CONNECT")
-            line = r.fp.readline(65537).decode("latin-1").split(None, 2)
-            _read_headers(r.fp)
-            if len(line) < 2 or line[1] != "200":
-                self.close()
-                raise OSError(f"Tunnel connection failed: {' '.join(line[1:]).strip()}")
+        self.sock = self._create_connection((self.host, self.port), self.timeout, self.source_address)
+        if self._tunnel_host: self._tunnel()
     def putrequest(self, method, url, skip_host=False, skip_accept_encoding=False):
         import re
         if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", method): raise ValueError(f"method can't contain control characters. {method!r}")
@@ -13235,7 +13249,7 @@ class HTTPConnection:
         self._method = method
         self._buf = [f"{method} {url or '/'} {self._http_vsn_str}"]
         if not skip_host:
-            h, p = (self._tunnel[0], self._tunnel[1]) if self._tunnel else (self.host, self.port)
+            h, p = (self._tunnel_host, self._tunnel_port) if self._tunnel_host else (self.host, self.port)
             h = f"[{h}]" if ":" in h else h
             self.putheader("Host", h if p == self.default_port else f"{h}:{p}")
         if not skip_accept_encoding: self.putheader("Accept-Encoding", "identity")
@@ -13272,7 +13286,7 @@ class HTTPConnection:
             elif body is not None:
                 chunk = True
                 self.putheader("Transfer-Encoding", "chunked")
-            elif method in ("PUT", "POST", "PATCH"): self.putheader("Content-Length", "0")
+)VX", R"VX(            elif method in ("PUT", "POST", "PATCH"): self.putheader("Content-Length", "0")
         for k, v in headers.items(): self.putheader(k, v)
         self.endheaders(body, encode_chunked=encode_chunked or chunk)
     def getresponse(self):
@@ -13295,12 +13309,12 @@ class HTTPConnection:
 class HTTPSConnection(HTTPConnection):
     default_port = 443
     def __init__(self, host, port=None, *, timeout=None, source_address=None, context=None, blocksize=8192):
-        super().__init__(host, port, timeout)
+        super().__init__(host, port, timeout, source_address, blocksize)
         self._context = context
-)VX", R"VX(    def connect(self):
+    def connect(self):
         import ssl
         HTTPConnection.connect(self)
-        name = self._tunnel[0] if self._tunnel else self.host
+        name = self._tunnel_host or self.host
         self.sock = (self._context or ssl._create_default_https_context()).wrap_socket(self.sock, server_hostname=name)
 )VX", nullptr};
 const char* const M112[] = {R"VX(# Cookies of HTTP clients (RFC 6265, with the interface of the old RFC 2965 names).
@@ -19739,14 +19753,21 @@ ntohs = htons
 def htonl(x): return int.from_bytes(x.to_bytes(4, "little"), "big")
 ntohl = htonl
 def inet_aton(s):
-    p = [int(x) for x in s.split(".")]
-    if len(p) != 4 or any([not 0 <= x <= 255 for x in p]): raise OSError("illegal IP address string passed to inet_aton")
-    return bytes(p)
+    """1.2.3.4, and as in C also 127.1, 0x7f.1 and a single number."""
+    p = s.split()[0].split(".") if s.strip() else []
+    try: p = [int(x, 16) if x[:2] in ("0x", "0X") else int(x, 8) if x[:1] == "0" and len(x) > 1 else int(x) for x in p if x.isalnum() or _no_address()]
+    except ValueError: p = []
+    if not 1 <= len(p) <= 4 or any([x > 255 for x in p[:-1]]) or p[-1] >= 256 ** (5 - len(p)): _no_address()
+    return bytes(p[:-1]) + p[-1].to_bytes(5 - len(p), "big")
+def _no_address(): raise OSError("illegal IP address string passed to inet_aton")
 def inet_ntoa(b): return ".".join(map(str, b))
 def inet_pton(family, s):
-    if family == AF_INET: return inet_aton(s)
+    if family == AF_INET:
+        if s.count(".") != 3 or not s.replace(".", "").isdigit() or any([len(x) > 1 and x[0] == "0" for x in s.split(".")]): raise OSError("illegal IP address string passed to inet_pton")
+        return inet_aton(s)
     import ipaddress
-    return ipaddress.IPv6Address(s).packed
+    try: return ipaddress.IPv6Address(s.partition("%")[0]).packed
+    except ValueError: raise OSError("illegal IP address string passed to inet_pton") from None
 def inet_ntop(family, b):
     if family == AF_INET: return inet_ntoa(b)
     import ipaddress
@@ -20097,10 +20118,21 @@ CERT_NONE, CERT_OPTIONAL, CERT_REQUIRED = VerifyMode
 class TLSVersion(_enum.IntEnum): MINIMUM_SUPPORTED, TLSv1_2, TLSv1_3, MAXIMUM_SUPPORTED = -2, 771, 772, -1
 class Purpose(_enum.Enum): SERVER_AUTH, CLIENT_AUTH = "1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"
 PROTOCOL_TLS, PROTOCOL_TLS_CLIENT, PROTOCOL_TLS_SERVER, HAS_SNI, HAS_TLSv1_3, OP_NO_SSLv2, OP_NO_SSLv3, OP_NO_COMPRESSION, OP_ALL = 2, 16, 17, True, True, 0, 0x2000000, 0x20000, 0x80000050
+OP_NO_TLSv1, OP_NO_TLSv1_1, OP_NO_TLSv1_2, OP_NO_TLSv1_3, OP_NO_TICKET, OP_CIPHER_SERVER_PREFERENCE = 0x4000000, 0x10000000, 0x8000000, 0x20000000, 0x4000, 0x400000
+VERIFY_DEFAULT, VERIFY_X509_STRICT, VERIFY_X509_TRUSTED_FIRST, VERIFY_X509_PARTIAL_CHAIN, OPENSSL_VERSION_NUMBER = 0, 0x20, 0x8000, 0x80000, 0x30000000
+HAS_ALPN, HAS_NPN, HAS_NEVER_CHECK_COMMON_NAME = False, False, True
 OPENSSL_VERSION, OPENSSL_VERSION_INFO = "OpenSSL (system library)", (3, 0, 0, 0, 0)
 class SSLContext:
+    verify_flags, hostname_checks_common_name, keylog_filename, post_handshake_auth, sni_callback = VERIFY_DEFAULT, True, None, False, None
     def __init__(self, protocol=PROTOCOL_TLS_CLIENT): self.protocol, self.verify_mode, self.check_hostname, self._ca, self.options, self.minimum_version, self.maximum_version = protocol, CERT_REQUIRED, True, None, 0, TLSVersion.TLSv1_2, TLSVersion.MAXIMUM_SUPPORTED
-    def load_verify_locations(self, cafile=None, capath=None, cadata=None): self._ca = cafile
+    def load_verify_locations(self, cafile=None, capath=None, cadata=None):
+        if cafile is None and capath is None and cadata is None: raise TypeError("cafile, capath and cadata cannot be all omitted")
+        if cafile is None: raise NotImplementedError("only a file of certificates is supported (cafile)")
+        import os
+        self._ca = os.fspath(cafile)
+        if not os.path.isfile(self._ca): raise FileNotFoundError(2, "No such file or directory", self._ca)
+    def get_ca_certs(self, binary_form=False): return []
+    def cert_store_stats(self): return {"x509": 0, "crl": 0, "x509_ca": 0}
     def load_default_certs(self, purpose=None): pass
     def set_default_verify_paths(self): pass
     def set_ciphers(self, c): pass
@@ -22898,7 +22930,7 @@ class _Parameters(GenericAlias):         # Generic[T] in a list of bases
     __slots__ = ()
     def __mro_entries__(self, bases):
         later = bases[[b is self for b in bases].index(True) + 1:]
-        if self.__origin__ is Generic and (any([b is Protocol or isinstance(b, _Parameters) and b.__origin__ is Protocol for b in bases]) or any([isinstance(b, (_ClassAlias, _Parameters)) or isinstance(b, type) and issubclass(b, Generic) for b in later])): return ()
+        if self.__origin__ is Generic and (any([b is Protocol or isinstance(b, _Parameters) and b.__origin__ is Protocol for b in bases]) or any([isinstance(b, (_Alias, _ClassAlias, _Parameters)) or isinstance(b, type) and issubclass(b, Generic) for b in later])): return ()
         return (self.__origin__,)
 def _members(cls):
     out = set()

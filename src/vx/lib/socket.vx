@@ -155,14 +155,21 @@ ntohs = htons
 def htonl(x): return int.from_bytes(x.to_bytes(4, "little"), "big")
 ntohl = htonl
 def inet_aton(s):
-    p = [int(x) for x in s.split(".")]
-    if len(p) != 4 or any([not 0 <= x <= 255 for x in p]): raise OSError("illegal IP address string passed to inet_aton")
-    return bytes(p)
+    """1.2.3.4, and as in C also 127.1, 0x7f.1 and a single number."""
+    p = s.split()[0].split(".") if s.strip() else []
+    try: p = [int(x, 16) if x[:2] in ("0x", "0X") else int(x, 8) if x[:1] == "0" and len(x) > 1 else int(x) for x in p if x.isalnum() or _no_address()]
+    except ValueError: p = []
+    if not 1 <= len(p) <= 4 or any([x > 255 for x in p[:-1]]) or p[-1] >= 256 ** (5 - len(p)): _no_address()
+    return bytes(p[:-1]) + p[-1].to_bytes(5 - len(p), "big")
+def _no_address(): raise OSError("illegal IP address string passed to inet_aton")
 def inet_ntoa(b): return ".".join(map(str, b))
 def inet_pton(family, s):
-    if family == AF_INET: return inet_aton(s)
+    if family == AF_INET:
+        if s.count(".") != 3 or not s.replace(".", "").isdigit() or any([len(x) > 1 and x[0] == "0" for x in s.split(".")]): raise OSError("illegal IP address string passed to inet_pton")
+        return inet_aton(s)
     import ipaddress
-    return ipaddress.IPv6Address(s).packed
+    try: return ipaddress.IPv6Address(s.partition("%")[0]).packed
+    except ValueError: raise OSError("illegal IP address string passed to inet_pton") from None
 def inet_ntop(family, b):
     if family == AF_INET: return inet_ntoa(b)
     import ipaddress

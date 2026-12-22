@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for n, text in HELPERS.items(): (work / n).write_text(text)
     (work / "for_cpython").mkdir()
     (work / "for_cpython" / "cpython.py").write_text(PLAIN)
+    subprocess.run([vx, "pm", "init"], cwd=work, env=env)
     if subprocess.run([vx, "--profile", "trusted", "pm", "add", "--cpython", "numpy"], cwd=work, env=env).returncode: sys.exit("numpy could not be installed")
     programs = sorted(here.glob("*.vx"))
     for p in programs:

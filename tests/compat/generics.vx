@@ -77,3 +77,27 @@ class Q(object, metaclass=M): pass
 class H1: pass
 class R(H1, dict): pass
 print(R.__bases__, R.__mro__)
+
+# typing.Generic[…] before another generic base
+def _more():
+    import typing, collections.abc
+    K, V = typing.TypeVar("K"), typing.TypeVar("V")
+    class R(typing.Generic[K, V], typing.MutableMapping[K, V]):
+        def __init__(self): self.d = {}
+        def __getitem__(self, k): return self.d[k]
+        def __setitem__(self, k, v): self.d[k] = v
+        def __delitem__(self, k): del self.d[k]
+        def __iter__(self): return iter(self.d)
+        def __len__(self): return len(self.d)
+    r = R(); r[1] = 2
+    print([c.__name__ for c in R.__mro__], dict(r), R.__parameters__)
+    class T(typing.Generic[K], collections.abc.Sequence[K]): pass
+    for c in (T,): print([x.__name__ for x in c.__mro__], c.__parameters__)
+_more()
+import socket
+for a in ("1.2.3.4", "127.1", "0x7f.1", "1", "pypi.org", "", "1.2.3.400", "a", "-1"):
+    try: print(a, socket.inet_aton(a))
+    except OSError as e: print(a, e)
+for a in ("1.2.3.4", "127.1", "01.2.3.4", "x"):
+    try: print(a, socket.inet_pton(socket.AF_INET, a))
+    except OSError as e: print(a, e)

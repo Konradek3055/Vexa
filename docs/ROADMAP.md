@@ -52,6 +52,7 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 - [x] pathlib, logging, argparse, decimal, fractions, os.path, subprocess (`trusted`), threading, queue, zlib, gzip,
   zipfile, sqlite3, uuid, secrets, pprint, cmath, tzinfo and zoneinfo, lookbehind in `re`, TLS
 - [x] ast, xml, email, unittest, doctest, xmlrpc, smtplib, shelve, wave and more
+- [ ] `class S(list, M)`: a built-in base always comes last in the order of the bases, so methods of `M` win where CPython takes those of `list`
 - [ ] ctypes, termios, xml.dom, readline, profilers
 
 **C. Speed** (numbers in `VX_AND_PYTHON.md`)

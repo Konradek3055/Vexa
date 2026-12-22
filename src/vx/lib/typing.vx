@@ -273,7 +273,7 @@ class _Parameters(GenericAlias):         # Generic[T] in a list of bases
     __slots__ = ()
     def __mro_entries__(self, bases):
         later = bases[[b is self for b in bases].index(True) + 1:]
-        if self.__origin__ is Generic and (any([b is Protocol or isinstance(b, _Parameters) and b.__origin__ is Protocol for b in bases]) or any([isinstance(b, (_ClassAlias, _Parameters)) or isinstance(b, type) and issubclass(b, Generic) for b in later])): return ()
+        if self.__origin__ is Generic and (any([b is Protocol or isinstance(b, _Parameters) and b.__origin__ is Protocol for b in bases]) or any([isinstance(b, (_Alias, _ClassAlias, _Parameters)) or isinstance(b, type) and issubclass(b, Generic) for b in later])): return ()
         return (self.__origin__,)
 def _members(cls):
     out = set()
