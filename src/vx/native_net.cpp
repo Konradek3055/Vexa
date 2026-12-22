@@ -444,7 +444,7 @@ void installSockets(VM& vm) {
         if (!isType(a[0], OT::List)) vm.fail("TypeError", "poll: expected a list");
         std::vector<pollfd_t> ps;
         std::vector<int64_t> ids;
-        for (auto& x : ((ObjList*)a[0].o())->v) {
+        for (auto& x : arg<ObjList>(a[0])->v) {
             if (!isType(x, OT::List) || ((ObjList*)x.o())->v.size() != 2) vm.fail("TypeError", "poll: expected (socket, events)");
             pollfd_t p{};
             const Value id = ((ObjList*)x.o())->v[0];

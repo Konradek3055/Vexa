@@ -902,7 +902,7 @@ Value operate(VM& vm, const std::shared_ptr<Program>& prog, bool bytes, int argc
             if constexpr (sizeof(C) == 1) out.append((const char*)m.s + x, (size_t)(y - x)); else for (; x < y; x++) uni::encode(out, m.s[x]);
             if (out.size() > vm.limits.maxString) vm.error("String would be too long");
         };
-        const Rooted<ValVec> tmpl(vm, ((ObjList*)a[5].o())->v);
+        const Rooted<ValVec> tmpl(vm, arg<ObjList>(a[5])->v);
         int64_t last = 0, n = 0;
         while ((most == 0 || n < most) && m.find(pos, true)) {
             copy(last, m.caps[0]);
@@ -930,7 +930,7 @@ void VM::installRegexNatives() {
     // __re_methods(Match, IndexError text…) → match, search, fullmatch of Pattern; group, start, end, span of Match: programs call them very often
     defineNative("__re_methods", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc != 1 || !a[0].isObj() || a[0].o()->type != OT::Class) vm.fail("TypeError", "__re_methods(class)");
-        auto* cls = (ObjClass*)a[0].o();
+        auto* cls = arg<ObjClass>(a[0]);
         ObjList* kept = vm.list();                          // the class and the names: what the functions below use stays alive
         const Value keep = Value::obj(kept);
         Rooted<ValVec> hold(vm, std::initializer_list<Value>{keep});
@@ -1030,7 +1030,7 @@ void VM::installRegexNatives() {
         const bool bytes = argc > 0 && a[0].isObj() && a[0].o()->type == OT::Bytes;
         if (argc < 2 || !a[0].isObj() || (a[0].o()->type != OT::Str && !bytes)) vm.fail("TypeError", "first argument must be string or compiled pattern");
         std::vector<uint32_t> cps;
-        if (bytes) for (unsigned char c : ((ObjBytes*)a[0].o())->data) cps.push_back(c); else cps = uni::decode(((ObjStr*)a[0].o())->s);
+        if (bytes) for (unsigned char c : arg<ObjBytes>(a[0])->data) cps.push_back(c); else cps = uni::decode(arg<ObjStr>(a[0])->s);
         auto prog = compileRegex(vm, cps, (int)vm.intArg(a[1], "flags"), bytes);
         ObjDict* names = vm.dict();
         std::vector<std::pair<int, std::string>> order;      // in the order of the groups

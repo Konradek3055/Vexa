@@ -259,7 +259,7 @@ std::string decodeText(VM& vm, Value bv, const std::string& encoding, const std:
 void VM::installCodecNatives() {
     defineNative("__known_encoding", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc != 1 || !a[0].isObj() || a[0].o()->type != OT::Str) vm.fail("TypeError", "encoding must be str");
-        return Value::boolean(knownEncoding(((ObjStr*)a[0].o())->s));
+        return Value::boolean(knownEncoding(arg<ObjStr>(a[0])->s));
     });
 }
 
@@ -269,7 +269,7 @@ void VM::installBase64Natives() {
         if (argc != 2 || !a[1].isObj() || a[1].o()->type != OT::Bytes) vm.fail("TypeError", "base64: expected bytes");
         static const char TABLE[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         const int64_t op = vm.intArg(a[0], "op");
-        const std::string& d = ((ObjBytes*)a[1].o())->data;
+        const std::string& d = arg<ObjBytes>(a[1])->data;
         vm.budget((int64_t)d.size() / 16 + 1);
         std::string out;
         if (op == 0) {

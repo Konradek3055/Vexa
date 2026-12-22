@@ -182,8 +182,8 @@ void installThreads(VM& vm) {
     // A lock is a list [taken]; these two functions change it without interruption.
     put(vm, m, "acquire", [](VM& vm, int argc, Value* a, const KwArgs*) {           // (lock, seconds or None) → got it?
         needArgs(vm, "acquire", argc, 2, 2);
-        if (!isType(a[0], OT::List) || ((ObjList*)a[0].o())->v.empty()) vm.fail("TypeError", "not a lock");
-        auto* l = (ObjList*)a[0].o();
+        if (!isType(a[0], OT::List) || arg<ObjList>(a[0])->v.empty()) vm.fail("TypeError", "not a lock");
+        auto* l = arg<ObjList>(a[0]);
         const bool forever = a[1].isNil();
         const double s = forever ? 0 : vm.numArg(a[1], "timeout");
         const auto until = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(std::max(0.0, std::min(s, 1e8))));
@@ -199,8 +199,8 @@ void installThreads(VM& vm) {
     });
     put(vm, m, "release", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "release", argc, 1, 1);
-        if (!isType(a[0], OT::List) || ((ObjList*)a[0].o())->v.empty() || !vm.truthy(((ObjList*)a[0].o())->v[0])) vm.fail("RuntimeError", "release unlocked lock");
-        ((ObjList*)a[0].o())->v[0] = Value::boolean(false);
+        if (!isType(a[0], OT::List) || arg<ObjList>(a[0])->v.empty() || !vm.truthy(arg<ObjList>(a[0])->v[0])) vm.fail("RuntimeError", "release unlocked lock");
+        arg<ObjList>(a[0])->v[0] = Value::boolean(false);
         std::unique_lock<std::mutex> lk(vm.threads->m);
         vm.threads->epoch++;
         vm.threads->changed.notify_all();

@@ -14789,7 +14789,10 @@ def summarize_address_range(first, last):
 const char* const M113[] = {R"VX(_END = object()
 
 def count(start=0, step=1):
-    n = start
+    for x in (start, step):
+        if isinstance(x, (str, bytes, list, tuple, dict)) or not (hasattr(x, "__add__") or hasattr(x, "__index__") or hasattr(x, "__float__")): raise TypeError("a number is required")
+    return _count(start, step)
+def _count(n, step):
     while True:
         yield n
         n += step
@@ -15066,7 +15069,8 @@ def iskeyword(s): return s in kwlist
 def issoftkeyword(s): return s in softkwlist
 )VX", nullptr};
 const char* const M117[] = {R"VX(# Lines of source files, kept in memory.
-import os
+try: import os
+except ImportError: os = None           # the sandbox has no files: only what is loaded already
 __all__ = ["getline", "clearcache", "checkcache", "lazycache"]
 cache = {}
 def clearcache(): cache.clear()
@@ -15078,14 +15082,14 @@ def getline(filename, lineno, module_globals=None):
     return lines[lineno - 1] if 1 <= lineno <= len(lines) else ""
 def checkcache(filename=None):
     for f in list(cache) if filename is None else [filename]:
-        if f not in cache or len(cache[f]) != 4: continue
+        if os is None or f not in cache or len(cache[f]) != 4: continue
         size, mtime, lines, full = cache[f]
         if mtime is None: continue
         try: st = os.stat(full)
         except OSError: cache.pop(f, None); continue
         if size != st.st_size or mtime != st.st_mtime: cache.pop(f, None)
 def updatecache(filename, module_globals=None):
-    if not filename or filename[0] == "<" and filename[-1] == ">": return []
+    if os is None or not filename or filename[0] == "<" and filename[-1] == ">": return []
     try:
         st = os.stat(filename)
         with open(filename, encoding="utf-8", errors="replace") as f: lines = f.readlines()

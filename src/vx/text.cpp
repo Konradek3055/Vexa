@@ -614,7 +614,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                 const bool dict = a[0].isObj() && a[0].o()->type == OT::Dict;
                 if (!dict) vm.fail("TypeError", "translate() needs a dict (see str.maketrans)");
                 for (uint32_t c : uni::decode(s)) {
-                    Value* v = ((ObjDict*)a[0].o())->find(Value::num(c));
+                    Value* v = arg<ObjDict>(a[0])->find(Value::num(c));
                     if (!v) uni::encode(r, c);
                     else if (isStr(*v)) r += S(*v);
                     else if (!v->isNil()) uni::encode(r, (uint32_t)vm.intArg(*v, "translate"));
@@ -638,7 +638,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
     size_t lo, hi;
     if (argc < 1) vm.fail("TypeError", m + "() takes at least 1 argument");
     bool in = range(1, lo, hi), ok = false;
-    Rooted<ValVec> opts(vm, a[0].isObj() && a[0].o()->type == OT::List && ((ObjList*)a[0].o())->tuple ? ((ObjList*)a[0].o())->v : ValVec{a[0]});
+    Rooted<ValVec> opts(vm, a[0].isObj() && a[0].o()->type == OT::List && arg<ObjList>(a[0])->tuple ? arg<ObjList>(a[0])->v : ValVec{a[0]});
     for (auto& x : opts) {
         if (!isStr(x)) vm.fail("TypeError", m + " first arg must be str or a tuple of str, not " + vm.typeName(x));
         auto& p = S(x);

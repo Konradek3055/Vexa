@@ -412,7 +412,7 @@ Value start(VM& vm, int argc, Value* a, const KwArgs*) {
     if (!isType(a[0], OT::Class) || !isType(a[1], OT::Str) || !isType(a[2], OT::List)) vm.fail("TypeError", "start(class, str, list)");
     Lib lib = nullptr;
     std::string used, missing;
-    for (Value v : ((ObjList*)a[2].o())->v) {
+    for (Value v : arg<ObjList>(a[2])->v) {
         used = strArg(vm, v, "start");
         Lib l = openLib(used);
         if (!l) continue;
@@ -448,7 +448,7 @@ Value start(VM& vm, int argc, Value* a, const KwArgs*) {
     }
     B = new Bridge();                                       // stays until the process ends
     B->vm = &vm;
-    B->cls = (ObjClass*)a[0].o();
+    B->cls = arg<ObjClass>(a[0]);
     B->mod = moduleDict(*vm.modules->find(vm.strv("_cpython")));
     vm.pinned.push_back(&B->kept);
     B->kept.push_back(a[0]);                                // id 0: the class and the module stay alive
@@ -460,7 +460,7 @@ Value start(VM& vm, int argc, Value* a, const KwArgs*) {
     py.PyDict_SetItemString(names.o, "__builtins__", builtins.o);
     py.PyDict_SetItemString(names.o, "_call", c.o);
     py.PyDict_SetItemString(names.o, "_drop", d.o);
-    Ref code(py.Py_CompileString(((ObjStr*)a[1].o())->s.c_str(), "<the VX side of cpython>", 257));
+    Ref code(py.Py_CompileString(arg<ObjStr>(a[1])->s.c_str(), "<the VX side of cpython>", 257));
     Ref ran(code ? py.PyEval_EvalCode(code.o, names.o, names.o) : nullptr);
     if (!ran) vm.fail("ImportError", "the CPython bridge does not start in " + used);
     return foreign(names.o);

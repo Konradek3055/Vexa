@@ -288,25 +288,26 @@ struct ObjDict : Obj {
     bool changed() const { return ks.changed || vs.changed; }
     const void* changedAt() const { return &vs.changed; }
     /** find() for a reader. */
-    const Value* look(const Value& k) const { const size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vs[i]; }
+    const Value* look(Value k) const { const size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vs[i]; }
     void touch() { ks.w(); }
     void settled() { ks.changed = vs.changed = false; }
     void copyFrom(ObjDict* o) { ver++; ks = o->keys(); vs = o->vals(); index = o->index; tombs = o->tombs; holes = head = 0; }
     void reserve(size_t n) { ks.reserve(n); vs.reserve(n); }
     /** Position of a key (raw), or SIZE_MAX. */
-    size_t slot(const Value& k) const {
+    size_t slot(Value k) const {
         if (index.empty()) {
             const size_t n = ks.size();
             if (k.t() == VT::Obj && k.o()->type == OT::Str && ((ObjStr*)k.o())->interned) {     // interned text: same object = same key
                 for (size_t i = 0; i < n; i++) if (ks[i].t() == VT::Obj) {
                     Obj* o = ks[i].o();
                     if (o == k.o()) return i;
-                    if (o->type == OT::Str ? !((ObjStr*)o)->interned && ((ObjStr*)o)->s == ((ObjStr*)k.o())->s : o->type == OT::Inst && ValueEq()(ks[i], k)) return i;
+                    if (o->type == OT::Str) { if (!((ObjStr*)o)->interned && ((ObjStr*)o)->s == ((ObjStr*)k.o())->s) return i; }
+                    else if (o->type == OT::Inst && sameKey(i, k)) return i;
                 }
                 return SIZE_MAX;
             }
             if (k.t() == VT::Num && k.n() < INT_LIMIT && k.n() > -INT_LIMIT) {       // larger floats may equal a long integer
-                for (size_t i = 0; i < n; i++) if ((ks[i].t() == VT::Num && ks[i].n() == k.n()) || (ks[i].t() == VT::Bool && (ks[i].b() ? 1.0 : 0.0) == k.n()) || (ks[i].t() == VT::Obj && complexKey(ks[i]) && ValueEq()(ks[i], k))) return i;
+                for (size_t i = 0; i < n; i++) if ((ks[i].t() == VT::Num && ks[i].n() == k.n()) || (ks[i].t() == VT::Bool && (ks[i].b() ? 1.0 : 0.0) == k.n()) || (ks[i].t() == VT::Obj && complexKey(ks[i]) && sameKey(i, k))) return i;
                 return SIZE_MAX;
             }
             const uint32_t v0 = ver;
@@ -356,8 +357,8 @@ struct ObjDict : Obj {
             checkVer(v0);
         }
     }
-    Value* find(const Value& k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vs[i]; }
-    void set(const Value& k0, const Value& v) {
+    Value* find(Value k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vs[i]; }
+    void set(Value k0, Value v) {
         const Value k = owner ? ownerKey(k0) : k0;
         size_t i = slot(k);
         if (i != SIZE_MAX) { vs[i] = v; return; }
@@ -367,7 +368,7 @@ struct ObjDict : Obj {
         if (!index.empty()) { if ((ks.size() + tombs) * 2 > index.size()) reindex(ks.size() - holes < index.size() / 4 ? index.size() : index.size() * 2); else insertIndex(ks.size() - 1); }
         else if (ks.size() > SMALL) reindex(32);
     }
-    bool erase(const Value& k) {
+    bool erase(Value k) {
         size_t i = slot(k);
         if (i == SIZE_MAX) return false;
         ver++;
@@ -395,6 +396,8 @@ private:
     // Open-addressing index over ks (0 = empty, otherwise position + 1); empty while the dict is small.
     // One allocation for the whole table instead of one node per key (std::unordered_map).
     std::vector<uint32_t, CountAlloc<uint32_t>> index;
+    /** key number i == k, where __eq__ of the program may run and change this dict: then the search is over with an error. */
+    bool sameKey(size_t i, const Value& k) const { const uint32_t v0 = ver; const Value key = ks[i]; const bool same = ValueEq()(key, k); checkVer(v0); return same; }
     void checkVer(uint32_t v0) const { if (ver != v0) [[unlikely]] changedDuringLookup(); }
     [[noreturn]] static void changedDuringLookup();
     void compact() {
@@ -983,6 +986,58 @@ struct ObjGen : Obj {
     bool inYieldFrom = false;           // suspended inside `yield from` (resumes the same instruction)
     explicit ObjGen(ObjClosure* c) : Obj(OT::Gen), cl(c) {}
 };
+
+/** The object behind an argument of a built-in function, which must be of this type: programs can call every built-in function with anything. */
+template <class T> struct TypeTag;
+struct ObjStr;
+template <> struct TypeTag<ObjStr> { static constexpr OT type = OT::Str; };
+struct ObjList;
+template <> struct TypeTag<ObjList> { static constexpr OT type = OT::List; };
+struct ObjDict;
+template <> struct TypeTag<ObjDict> { static constexpr OT type = OT::Dict; };
+struct ObjFunc;
+template <> struct TypeTag<ObjFunc> { static constexpr OT type = OT::Func; };
+struct ObjClosure;
+template <> struct TypeTag<ObjClosure> { static constexpr OT type = OT::Closure; };
+struct ObjNative;
+template <> struct TypeTag<ObjNative> { static constexpr OT type = OT::Native; };
+struct ObjClass;
+template <> struct TypeTag<ObjClass> { static constexpr OT type = OT::Class; };
+struct ObjBigInt;
+template <> struct TypeTag<ObjBigInt> { static constexpr OT type = OT::BigInt; };
+struct ObjBytes;
+template <> struct TypeTag<ObjBytes> { static constexpr OT type = OT::Bytes; };
+struct ObjLazy;
+template <> struct TypeTag<ObjLazy> { static constexpr OT type = OT::Lazy; };
+struct ObjDesc;
+template <> struct TypeTag<ObjDesc> { static constexpr OT type = OT::Desc; };
+struct ObjView;
+template <> struct TypeTag<ObjView> { static constexpr OT type = OT::View; };
+struct ObjNumBox;
+template <> struct TypeTag<ObjNumBox> { static constexpr OT type = OT::NumBox; };
+struct ObjWeak;
+template <> struct TypeTag<ObjWeak> { static constexpr OT type = OT::Weak; };
+struct ObjInst;
+template <> struct TypeTag<ObjInst> { static constexpr OT type = OT::Inst; };
+struct ObjBound;
+template <> struct TypeTag<ObjBound> { static constexpr OT type = OT::Bound; };
+struct ObjRange;
+template <> struct TypeTag<ObjRange> { static constexpr OT type = OT::Range; };
+struct ObjVec;
+template <> struct TypeTag<ObjVec> { static constexpr OT type = OT::Vec; };
+struct ObjIter;
+template <> struct TypeTag<ObjIter> { static constexpr OT type = OT::Iter; };
+struct ObjGen;
+template <> struct TypeTag<ObjGen> { static constexpr OT type = OT::Gen; };
+struct ObjModule;
+template <> struct TypeTag<ObjModule> { static constexpr OT type = OT::Module; };
+[[noreturn]] inline void badArgument() { throw VxError("bad argument type for a built-in function", 0, "TypeError"); }
+template <class T> inline T* arg(const Value& v) {
+    if (!v.isObj() || v.o()->type != TypeTag<T>::type) [[unlikely]] badArgument();
+    return (T*)v.o();
+}
+/** A built-in function may look at arguments it did not get: they have no value, and not that of an earlier call. */
+inline void noMore(Value* a, int argc) { for (int i = argc; i < 6; i++) a[i] = Value::unset(); }
 
 struct VM {
     VM();

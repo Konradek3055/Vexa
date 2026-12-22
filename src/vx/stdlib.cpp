@@ -300,7 +300,7 @@ void VM::installJson() {
         if (kw) for (auto& [k, v] : *kw) if (k->s != "object_hook" && k->s != "object_pairs_hook" && k->s != "parse_float" && k->s != "parse_int" && k->s != "parse_constant" && k->s != "strict" && k->s != "_at")
             vm.fail("TypeError", "loads() got an unexpected keyword argument '" + k->s + "'");
         if (!isType(a[0], OT::Bytes) && !isType(a[0], OT::Str)) vm.fail("TypeError", std::string("the JSON object must be str, bytes or bytearray, not ") + vm.typeName(a[0]));
-        std::string s = isType(a[0], OT::Bytes) ? ((ObjBytes*)a[0].o())->data : strArg(vm, a[0], "json.loads");
+        std::string s = isType(a[0], OT::Bytes) ? arg<ObjBytes>(a[0])->data : strArg(vm, a[0], "json.loads");
         if (s.rfind("\xEF\xBB\xBF", 0) == 0) s.erase(0, 3);
         JsonParser p{vm, s, 0, 0, option(kw, "object_hook"), option(kw, "object_pairs_hook"), option(kw, "parse_float"), option(kw, "parse_int"), option(kw, "parse_constant")};
         if (Value x = option(kw, "strict"); !x.isNil()) p.strict = vm.truthy(x);

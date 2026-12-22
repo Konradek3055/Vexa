@@ -139,7 +139,7 @@ void VM::installStructNatives() {
     defineNative("__struct_pack", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc != 2 || !a[1].isObj() || a[1].o()->type != OT::List) vm.fail("TypeError", "pack: expected a tuple");
         const Layout l = parse(vm, format(vm, a[0]));
-        const Rooted<ValVec> v(vm, ((ObjList*)a[1].o())->v);           // a copy: __index__ may run VX code
+        const Rooted<ValVec> v(vm, arg<ObjList>(a[1])->v);           // a copy: __index__ may run VX code
         if (values(l) != v.size()) bad(vm, "pack expected " + std::to_string(values(l)) + " items for packing (got " + std::to_string(v.size()) + ")");
         vm.budget((int64_t)l.total / 8 + 1);
         if (l.total > vm.limits.maxString) vm.outOfMemory();
@@ -196,7 +196,7 @@ void VM::installStructNatives() {
         if (vm.truthy(a[3])) { if (d.size() != l.total) bad(vm, "unpack requires a buffer of " + std::to_string(l.total) + " bytes"); }
         else {
             if (from < 0) from += (int64_t)d.size();
-            if (from < 0 || from + (int64_t)l.total > (int64_t)d.size()) bad(vm, "unpack_from requires a buffer of at least " + std::to_string((int64_t)l.total + std::max<int64_t>(from, 0)) + " bytes for unpacking " + std::to_string(l.total) + " bytes at offset " + std::to_string(from) + " (actual buffer size is " + std::to_string(d.size()) + ")");
+            if (from < 0 || from > (int64_t)d.size() || l.total > d.size() - (size_t)from) bad(vm, "unpack_from requires a buffer of at least " + std::to_string((int64_t)l.total + std::max<int64_t>(from, 0)) + " bytes for unpacking " + std::to_string(l.total) + " bytes at offset " + std::to_string(from) + " (actual buffer size is " + std::to_string(d.size()) + ")");
         }
         vm.budget((int64_t)values(l) + 1);
         ObjList* out = vm.list();

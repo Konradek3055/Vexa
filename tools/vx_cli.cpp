@@ -180,8 +180,8 @@ static void setupImports(VM& vm, const std::string& baseDir, const std::string& 
         if (!cur.empty()) dirs.push_back(cur);
     }
     if (std::string u = userPackages(); !bundled && !u.empty()) dirs.push_back(u);
-    vm.sysPath = dirs;
     const bool sandbox = vm.policy.profile == Policy::Sandbox;
+    if (!sandbox) vm.sysPath = dirs;           // nothing about the computer for a program that is not trusted
     auto places = [&vm, dirs, sandbox](const std::string& name, std::string& rel) {
         rel = name;
         for (char& c : rel) if (c == '.') c = '/';
@@ -427,7 +427,7 @@ static int buildTool(const std::vector<std::string>& args, std::vector<std::stri
     });
 #ifdef _WIN32
     vm.defineNative("__vx_icon", [](VM& vm, int, Value* a, const KwArgs*) {
-        if (const std::string e = setIcon(vm.toStr(a[0]), ((ObjBytes*)a[1].o())->data); !e.empty()) vm.fail("OSError", e);
+        if (const std::string e = setIcon(vm.toStr(a[0]), arg<ObjBytes>(a[1])->data); !e.empty()) vm.fail("OSError", e);
         return Value::nil();
     });
 #endif

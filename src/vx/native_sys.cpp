@@ -420,7 +420,7 @@ void installOs(VM& vm) {
     });
     def("fd_write", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
         const int fd = sysFd(vm, a[0]);
-        const std::string d = ((ObjBytes*)a[1].o())->data;
+        const std::string d = arg<ObjBytes>(a[1])->data;
         int64_t n;
         int err;
         { VM::Unlocked u(vm); do n = ::write(fd, d.data(), (unsigned)std::min<size_t>(d.size(), 1 << 30)); while (n < 0 && errno == EINTR); err = errno; }
@@ -695,13 +695,13 @@ void installProcess(VM& vm) {
         if (isType(a[0], OT::Str)) { raw = true; argv.push_back(pathArg(vm, a[0], "subprocess")); }
 #endif
         if (!raw && !isType(a[0], OT::List)) vm.fail("TypeError", "the program and its arguments must be a list");
-        if (!raw) for (auto& x : ((ObjList*)a[0].o())->v) argv.push_back(pathArg(vm, x, "subprocess"));
+        if (!raw) for (auto& x : arg<ObjList>(a[0])->v) argv.push_back(pathArg(vm, x, "subprocess"));
         if (argv.empty() || argv[0].empty()) vm.fail("ValueError", "empty command");
         const std::string cwd = a[1].isNil() ? "" : pathArg(vm, a[1], "cwd");
         std::vector<std::string> env;
         if (!a[2].isNil()) {
             if (!isType(a[2], OT::Dict)) vm.fail("TypeError", "env must be a dict");
-            auto* d = (ObjDict*)a[2].o();
+            auto* d = arg<ObjDict>(a[2]);
             for (size_t i = 0; i < d->size(); i++) env.push_back(pathArg(vm, d->keys()[i], "env") + "=" + pathArg(vm, d->vals()[i], "env"));
         }
         int mode[3];
@@ -1036,16 +1036,19 @@ void installTime(VM& vm) {
         needArgs(vm, "sleep", argc, 1, 1);
         const double s = vm.numArg(a[0], "sleep");
         if (!(s >= 0)) vm.fail("ValueError", "sleep length must be non-negative");
+        if (vm.policy.profile == Policy::Sandbox) vm.budget((int64_t)(std::min(s, 1e9) * 1e8));       // waiting is work, too: a script must not stand still for ever
         fflush(stdout);
         VM::Unlocked u(vm);
         std::this_thread::sleep_for(std::chrono::duration<double>(std::min(s, 1e9)));
         return Value::nil();
     });
     // strftime, localtime, struct_time…: written in VX, loaded when somebody asks
-    put(vm, m, "__getattr__", [](VM& vm, int, Value* a, const KwArgs*) {
-        const std::string& n = ((ObjStr*)a[0].o())->s;
+    put(vm, m, "__getattr__", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "__getattr__", argc, 1, 1);
+        if (!isType(a[0], OT::Str)) vm.fail("TypeError", "attribute name must be string");
+        const std::string& n = arg<ObjStr>(a[0])->s;
         if (n.rfind("__", 0) == 0) vm.fail("AttributeError", "module 'time' has no attribute '" + n + "'");
-        return vm.getAttr(vm.importModule(vm.str("_time")), (ObjStr*)a[0].o());
+        return vm.getAttr(vm.importModule(vm.str("_time")), arg<ObjStr>(a[0]));
     });
     // offset from UTC in seconds at a moment of the wall clock, whether it is summer time, and the zone's name
     put(vm, m, "_local", [](VM& vm, int argc, Value* a, const KwArgs*) {

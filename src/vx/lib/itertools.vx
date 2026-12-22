@@ -1,7 +1,10 @@
 _END = object()
 
 def count(start=0, step=1):
-    n = start
+    for x in (start, step):
+        if isinstance(x, (str, bytes, list, tuple, dict)) or not (hasattr(x, "__add__") or hasattr(x, "__index__") or hasattr(x, "__float__")): raise TypeError("a number is required")
+    return _count(start, step)
+def _count(n, step):
     while True:
         yield n
         n += step

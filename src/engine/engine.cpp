@@ -680,7 +680,7 @@ void Engine::bind() {
         return Value::nil();
     });
     def("poly", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
-        auto pts = ((ObjList*)a[0].o())->v;
+        auto pts = arg<ObjList>(a[0])->v;
         uint32_t c = argColor(vm, argOrKw(argc, a, 1, k, "color"));
         auto P = [&](size_t i, float& x, float& y) { auto& p = ((ObjList*)pts[i].o())->v; x = (float)vm.numArg(p[0], "poly"); y = (float)vm.numArg(p[1], "poly"); };
         if (pts.size() < 3) return Value::nil();

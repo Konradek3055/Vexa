@@ -227,7 +227,7 @@ void VM::installUnicodeNatives() {
     defineNative("__uni", [](VM& vm, int argc, Value* a, const KwArgs*) {
         const int64_t what = vm.intArg(a[0], "unicodedata");
         if (argc < 2 || !a[1].isObj() || a[1].o()->type != OT::Str) vm.fail("TypeError", "argument must be a unicode character, not " + std::string(vm.typeName(a[1])));
-        const auto v = uni::decode(((ObjStr*)a[1].o())->s);
+        const auto v = uni::decode(arg<ObjStr>(a[1])->s);
         vm.budget((int64_t)v.size() + 1);
         if (what == 9) {                            // normal form
             const int64_t form = vm.intArg(a[2], "form");
@@ -236,7 +236,7 @@ void VM::installUnicodeNatives() {
             if (s.size() > vm.limits.maxString) vm.error("String would be too long");
             return vm.strv(s);
         }
-        if (what == 12) { vm.budget(20000); const std::string t = uni::byName(((ObjStr*)a[1].o())->s, true); return t.empty() ? Value::nil() : vm.strv(t); }
+        if (what == 12) { vm.budget(20000); const std::string t = uni::byName(arg<ObjStr>(a[1])->s, true); return t.empty() ? Value::nil() : vm.strv(t); }
         if (v.size() != 1) vm.fail("TypeError", "argument must be a unicode character, not a string of length " + std::to_string(v.size()));
         const uint32_t c = v[0];
         switch (what) {
