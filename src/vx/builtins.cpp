@@ -211,6 +211,7 @@ def __call_iter(fn, sentinel):
             return
         yield v
 
+@staticmethod
 def __dict_fromkeys(keys, value=None):
     d = {}
     for k in keys:
@@ -368,6 +369,11 @@ ObjStr* asStr(VM& vm, Value v, const char* what) {
 ObjList* asList(VM& vm, Value v, const char* what) {
     if (!v.isObj() || v.o()->type != OT::List) vm.fail("TypeError", std::string(what) + ": expected a list, got " + (v.isNil() ? "NoneType" : vm.typeName(v)));
     return (ObjList*)v.o();
+}
+/** The name given to getattr(), setattr() … */
+ObjStr* attrName(VM& vm, Value v) {
+    if (Value t = unbox(v); is(t, OT::Str)) return (ObjStr*)t.o();
+    vm.fail("TypeError", std::string("attribute name must be string, not '") + (v.isNil() ? "NoneType" : vm.typeName(v)) + "'");
 }
 void needArgs(VM& vm, const char* name, int argc, int lo, int hi) {
     if (argc >= lo && argc <= hi) return;
@@ -897,9 +903,12 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             if (meq(m, "sort")) {
                 if (argc) fail("TypeError", "sort() takes no positional arguments");
                 if (kw) for (auto& [k, x] : *kw) if (k->s != "key" && k->s != "reverse") fail("TypeError", "sort() got an unexpected keyword argument '" + k->s + "'");
-                Rooted<ValVec> tmp(*this, v);
-                sortValues(*this, tmp, kwarg(kw, "key"), truthy(kwarg(kw, "reverse")));
-                l->v = tmp;
+                Rooted<ValVec> tmp(*this, std::move(v));        // empty while it is sorted: key() and __lt__ of the program do not see it half sorted
+                l->v = ValVec();
+                auto finish = [&] { const bool touched = !l->v.empty(); l->v = std::move((ValVec&)tmp); return touched; };
+                try { sortValues(*this, tmp, kwarg(kw, "key"), truthy(kwarg(kw, "reverse"))); }
+                catch (...) { finish(); throw; }
+                if (finish()) fail("ValueError", "list modified during sort");
                 return Value::nil();
             }
         }
@@ -1282,7 +1291,7 @@ void VM::builtins() {
         double st = 0, en, step = 1;
         for (int i = 0; i < argc; i++) {        // numbers beyond ±2^51: exact integers, in VX
             if (vm.opClass(a[i])) { bool done = false; Value r = vm.instanceOp(a[i], "__index__", Value::nil(), done); if (done) a[i] = r; }
-            if (is(a[i], OT::BigInt)) return vm.callValue(vm.global("_big_range"), argc, a);
+            if (is(a[i], OT::BigInt)) return vm.callValue(*vm.lazyGlobal(vm.str("_big_range")), argc, a);
         }
         if (argc == 1) en = (double)vm.intArg(a[0], "range");
         else { st = (double)vm.intArg(a[0], "range"); en = (double)vm.intArg(a[1], "range"); if (argc == 3) step = (double)vm.intArg(a[2], "range"); }
@@ -1373,6 +1382,10 @@ void VM::builtins() {
     });
     auto minmax = [](bool isMax) {
         return [isMax](VM& vm, int argc, Value* a, const KwArgs* kw) {
+            if (kw) for (auto& [k, x] : *kw) {
+                if (k->s != "key" && k->s != "default") vm.fail("TypeError", std::string(isMax ? "max" : "min") + "() got an unexpected keyword argument '" + k->s + "'");
+                if (k->s == "default" && argc > 1) vm.fail("TypeError", std::string("Cannot specify a default for ") + (isMax ? "max" : "min") + "() with multiple positional arguments");
+            }
             Rooted<ValVec> v(vm, argc == 1 ? toVec(vm, a[0]) : ValVec(a, a + argc));
             if (v.empty()) { Value d = kwarg(kw, "default"); if (kw) for (auto& kv : *kw) if (kv.first->s == "default") return d; vm.fail("ValueError", isMax ? "max() iterable argument is empty" : "min() iterable argument is empty"); }
             Value key = kwarg(kw, "key");
@@ -1566,8 +1579,12 @@ void VM::builtins() {
         ((ObjLazy*)z.o())->counter = st;
         return z;
     });
-    def("zip", [lazy](VM& vm, int argc, Value* a, const KwArgs*) {
-        return lazy(vm, ObjLazy::Zip, Value::nil(), a, argc);
+    def("zip", [lazy](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        bool strict = false;
+        if (kw) for (auto& [k, v] : *kw) { if (k->s != "strict") vm.fail("TypeError", "zip() got an unexpected keyword argument '" + k->s + "'"); strict = vm.truthy(v); }
+        Value z = lazy(vm, ObjLazy::Zip, Value::nil(), a, argc);
+        arg<ObjLazy>(z)->strict = strict;
+        return z;
     });
     def("map", [lazy](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc < 2) vm.fail("TypeError", "map() must have at least two arguments.");
@@ -1612,19 +1629,19 @@ void VM::builtins() {
     });
     def("hasattr", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "hasattr", argc, 2, 2);
-        ObjStr* n = vm.intern(asStr(vm, a[1], "hasattr"));
+        ObjStr* n = vm.intern(attrName(vm, a[1]));
         if (a[0].isObj() && a[0].o()->type == OT::Inst && !a[0].o()->sub) { auto* in = arg<ObjInst>(a[0]); if (in->fields.count(n)) return Value::boolean(true); }
         Value v;
         return Value::boolean(vm.findAttr(a[0], n, v));
     });
     def("getattr", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "getattr", argc, 2, 3);
-        ObjStr* n = vm.intern(asStr(vm, a[1], "getattr"));
+        ObjStr* n = vm.intern(attrName(vm, a[1]));
         if (argc <= 2) return vm.getAttr(a[0], n);
         Value v;
         return vm.findAttr(a[0], n, v) ? v : a[2];           // only a missing attribute gives the default
     });
-    def("setattr", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "setattr", argc, 3, 3); vm.setAttr(a[0], vm.intern(asStr(vm, a[1], "setattr")), a[2]); return Value::nil(); });
+    def("setattr", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "setattr", argc, 3, 3); vm.setAttr(a[0], vm.intern(attrName(vm, a[1])), a[2]); return Value::nil(); });
     def("chr", [](VM& vm, int, Value* a, const KwArgs*) {
         int64_t c = vm.intArg(a[0], "chr");
         if (c < 0 || c > 0x10FFFF) vm.fail("ValueError", "chr() arg not in range(0x110000)");
@@ -1696,7 +1713,7 @@ void VM::builtins() {
     // id: unique while the object lives (address; 48-bit on all supported 64-bit platforms)
     def("id", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num(a[0].isObj() ? (double)((uintptr_t)a[0].o() & ((1ULL << 51) - 1)) : (double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 51) - 1))); });
     def("ascii", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "ascii", argc, 1, 1); return vm.text(asciiRepr(vm.toStr(a[0], true))); });
-    def("delattr", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "delattr", argc, 2, 2); vm.delAttr(a[0], vm.intern(asStr(vm, a[1], "delattr"))); return Value::nil(); });
+    def("delattr", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "delattr", argc, 2, 2); vm.delAttr(a[0], vm.intern(attrName(vm, a[1]))); return Value::nil(); });
     def("bin", [](VM& vm, int argc, Value* a, const KwArgs*) { if (!a[0].isBool() && !(a[0].isNum() && !a[0].fl()) && !is(a[0], OT::BigInt)) { bool done = false; if (vm.opClass(a[0])) a[0] = vm.instanceOp(a[0], "__index__", Value::nil(), done); if (!done) vm.fail("TypeError", std::string("'") + vm.typeName(a[0]) + "' object cannot be interpreted as an integer"); } return vm.text(formatSpec(vm, a[0], "#b")); });
     def("oct", [](VM& vm, int argc, Value* a, const KwArgs*) { if (!a[0].isBool() && !(a[0].isNum() && !a[0].fl()) && !is(a[0], OT::BigInt)) { bool done = false; if (vm.opClass(a[0])) a[0] = vm.instanceOp(a[0], "__index__", Value::nil(), done); if (!done) vm.fail("TypeError", std::string("'") + vm.typeName(a[0]) + "' object cannot be interpreted as an integer"); } return vm.text(formatSpec(vm, a[0], "#o")); });
     def("hex", [](VM& vm, int argc, Value* a, const KwArgs*) { if (!a[0].isBool() && !(a[0].isNum() && !a[0].fl()) && !is(a[0], OT::BigInt)) { bool done = false; if (vm.opClass(a[0])) a[0] = vm.instanceOp(a[0], "__index__", Value::nil(), done); if (!done) vm.fail("TypeError", std::string("'") + vm.typeName(a[0]) + "' object cannot be interpreted as an integer"); } return vm.text(formatSpec(vm, a[0], "#x")); });
@@ -2667,6 +2684,10 @@ void VM::builtins() {
                            Count{"iter", 1, 2}, Count{"bytes bytearray str", 0, 3}, Count{"int round format", 0, 2}, Count{"setattr", 3, 3}, Count{"getattr", 2, 3}, Count{"next", 1, 2}, Count{"sum", 1, 2}, Count{"max min", 1, 255}}) {
         std::istringstream in(c.names);
         for (std::string n; in >> n;) if (Value* f = globals->find(strv(n)); f && is(*f, OT::Native)) { auto* nf = (ObjNative*)f->o(); nf->minArgs = c.lo; nf->maxArgs = c.hi; }
+    }
+    {
+        std::istringstream in("bin oct hex chr ord callable hash id len ascii repr any all bool list tuple set frozenset float divmod isinstance issubclass hasattr delattr iter setattr getattr next abs range filter dir vars reversed");
+        for (std::string n; in >> n;) if (Value* f = globals->find(strv(n)); f && is(*f, OT::Native)) ((ObjNative*)f->o())->noKeywords = true;
     }
     sliceClass = (ObjClass*)global("slice").o();
     setGlobal("__debug__", Value::boolean(true));

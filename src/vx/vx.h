@@ -294,7 +294,7 @@ struct ObjDict : Obj {
     void copyFrom(ObjDict* o) { ver++; ks = o->keys(); vs = o->vals(); index = o->index; tombs = o->tombs; holes = head = 0; }
     void reserve(size_t n) { ks.reserve(n); vs.reserve(n); }
     /** Position of a key (raw), or SIZE_MAX. */
-    size_t slot(Value k) const {
+    size_t slot(Value k, int tries = 0) const {
         if (index.empty()) {
             const size_t n = ks.size();
             if (k.t() == VT::Obj && k.o()->type == OT::Str && ((ObjStr*)k.o())->interned) {     // interned text: same object = same key
@@ -311,12 +311,12 @@ struct ObjDict : Obj {
                 return SIZE_MAX;
             }
             const uint32_t v0 = ver;
-            if (complexKey(k)) { (void)ValueHash()(k); checkVer(v0); }      // unhashable → TypeError; refreshes the cached hash
+            if (complexKey(k)) { (void)ValueHash()(k); if (ver != v0) [[unlikely]] return again(k, tries); }      // unhashable → TypeError; refreshes the cached hash
             ValueEq eq;
             for (size_t i = 0; i < n; i++) {
                 const Value key = ks[i];
-                if (eq(key, k)) { checkVer(v0); return i; }
-                checkVer(v0);
+                if (eq(key, k)) { if (ver != v0) [[unlikely]] return again(k, tries); return i; }
+                if (ver != v0) [[unlikely]] return again(k, tries);
             }
             return SIZE_MAX;
         }
@@ -339,13 +339,13 @@ struct ObjDict : Obj {
                 const uint32_t v0 = ver;
                 const Value kv = key;
                 const bool same = ValueEq()(kv, k);
-                checkVer(v0);
+                if (ver != v0) [[unlikely]] return again(k, tries);
                 if (same) return e - 1;
             }
         }
         const uint32_t v0 = ver;
         const size_t hv = mix(ValueHash()(k));
-        checkVer(v0);
+        if (ver != v0) [[unlikely]] return again(k, tries);
         ValueEq eq;
         for (size_t h = hv & mask;; h = (h + 1) & mask) {
             const uint32_t e = index[h];
@@ -353,10 +353,12 @@ struct ObjDict : Obj {
             if (e == TOMB) continue;
             const Value key = ks[e - 1];
             if (k.t() == VT::Num && key.t() == VT::Num) { if (key.n() == k.n()) return e - 1; continue; }
-            if (eq(key, k)) { checkVer(v0); return e - 1; }
-            checkVer(v0);
+            if (eq(key, k)) { if (ver != v0) [[unlikely]] return again(k, tries); return e - 1; }
+            if (ver != v0) [[unlikely]] return again(k, tries);
         }
     }
+    /** __eq__ or __hash__ of a key has changed the dict: the search starts again, a limited number of times. */
+    size_t again(const Value& k, int tries) const { if (tries > 100) changedDuringLookup(); return slot(k, tries + 1); }
     Value* find(Value k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vs[i]; }
     void set(Value k0, Value v) {
         const Value k = owner ? ownerKey(k0) : k0;
@@ -548,6 +550,7 @@ struct ObjNative : Obj {
     Value keep;                       // an object the C++ function has captured: alive as long as the function
     bool isType = false;              // int, str, list…: a type object (isinstance, type(x) is int)
     uint8_t minArgs = 0, maxArgs = 255;     // checked before every call
+    bool noKeywords = false;                // named arguments are an error
     bool plain = false;               // a global function like len(): as a class attribute it does not become a method
     bool binds() const { return !isType && !plain; }
     ObjNative(std::string n, NativeFn f) : Obj(OT::Native), name(std::move(n)), fn(std::move(f)) {}
@@ -651,7 +654,7 @@ struct ObjLazy : Obj {
     Value fn;                   // map/filter function (filter: None = truthiness)
     std::vector<Value> its;     // source iterators (ObjIter)
     double counter = 0;         // enumerate
-    bool done = false, started = false;
+    bool done = false, started = false, strict = false;     // zip(strict=True)
     explicit ObjLazy(Kind k) : Obj(OT::Lazy), kind(k) {}
 };
 

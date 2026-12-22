@@ -2388,8 +2388,9 @@ const char* const M30[] = {R"VX(import struct as _s
 typecodes = "bBuwhHiIlLqQfd"
 class array:
     """Numbers of one type, stored as they are in memory: array("i", [1, 2])."""
-    __slots__ = ("typecode", "itemsize", "_b", "_f", "_n", "__dict__", "__weakref__")
-    def __new__(cls, typecode, initializer=(), /):
+    __slots__ = ("typecode", "itemsize", "_b", "_f", "_n", "__weakref__")
+    def __new__(cls, typecode, initializer=(), /, **kw):
+        if kw and cls is array: raise TypeError("array.array() takes no keyword arguments")
         if not isinstance(typecode, str) or len(typecode) != 1: raise TypeError("array() argument 1 must be a unicode character, not " + type(typecode).__name__)
         if typecode not in typecodes: raise ValueError("bad typecode (must be b, B, u, w, h, H, i, I, l, L, q, Q, f or d)")
         a = object.__new__(cls)
@@ -2402,7 +2403,7 @@ class array:
         elif isinstance(initializer, (bytes, bytearray)): a.frombytes(initializer)
         else: a.extend(list(initializer) if isinstance(initializer, array) else initializer)
         return a
-    def __init__(self, *a): pass
+    def __init__(self, *a, **kw): pass
     def _pack(self, x):
         t = self.typecode
         if t in "uw":
@@ -2509,13 +2510,10 @@ class array:
     def __deepcopy__(self, memo): return self._new(bytearray(self._b))
     def __reduce_ex__(self, protocol):
         d = getattr(self, "__dict__", None) or None
-        return (type(self), (self.typecode, self._all()), d)
+        if protocol < 3: return (type(self), (self.typecode, self._all()), d)
+        return (_array_reconstructor, (type(self), self.typecode, _CODES[self.typecode], self.tobytes()), d)
     def __len__(self): return len(self._b) // self._n
-    def __iter__(self):
-        i = 0
-        while i < len(self):
-            yield self[i]
-            i += 1
+    def __iter__(self): return arrayiterator(self)
     def __contains__(self, x): return x in self._all()
     def __getitem__(self, i):
         n = self._n
@@ -2549,10 +2547,13 @@ class array:
         if not isinstance(o, array): raise TypeError(f"can only extend with array (not \"{type(o).__name__}\")")
         self.extend(o)
         return self
-    def __mul__(self, n): return self._new(self._b * n) if isinstance(n, int) else NotImplemented
+    def __mul__(self, n):
+        if not hasattr(n, "__index__"): raise TypeError(f"can't multiply sequence by non-int of type '{type(n).__name__}'")
+        return self._new(self._b * n.__index__())
     __rmul__ = __mul__
     def __imul__(self, n):
-        self._b *= n
+        if not hasattr(n, "__index__"): raise TypeError(f"can't multiply sequence by non-int of type '{type(n).__name__}'")
+        self._b *= n.__index__()
         return self
     def _cmp(self, o, f): return f(self._all(), o._all()) if isinstance(o, array) else NotImplemented
     def __eq__(self, o): return self._cmp(o, lambda a, b: a == b)
@@ -2563,11 +2564,42 @@ class array:
     def __ge__(self, o): return self._cmp(o, lambda a, b: a >= b)
     __hash__ = None
     def __repr__(self): return f"{type(self).__name__}({self.typecode!r})" if not self._b else f"{type(self).__name__}({self.typecode!r}, {self.tounicode() if self.typecode in 'uw' else self._all()!r})"
+class arrayiterator:
+    __slots__ = "_a", "_i"
+    def __init__(self, a): self._a, self._i = a, 0
+    def __iter__(self): return self
+    def __next__(self):
+        a = self._a
+        if a is not None:
+            if self._i < len(a): self._i += 1; return a[self._i - 1]
+            self._a = None
+        raise StopIteration
+    def __reduce__(self): return (iter, (self._a,), self._i) if self._a is not None else (iter, ((),))
+    def __setstate__(self, i): self._i = max(0, min(i, len(self._a) if self._a is not None else 0))
 ArrayType = array
-def _array_reconstructor(kind, typecode, code, data):
-    a = kind(typecode)
-    a.frombytes(data)
-    return a
+import _collections_abc as _abc
+_abc.MutableSequence.register(array)
+# how the numbers of a pickled array are written: (type, byte order)
+_FORMATS = [("B", "<"), ("b", "<"), ("H", "<"), ("H", ">"), ("h", "<"), ("h", ">"), ("I", "<"), ("I", ">"), ("i", "<"), ("i", ">"), ("Q", "<"), ("Q", ">"), ("q", "<"), ("q", ">"),
+            ("f", "<"), ("f", ">"), ("d", "<"), ("d", ">"), ("utf-16-le", ""), ("utf-16-be", ""), ("utf-32-le", ""), ("utf-32-be", "")]
+_CODES = {"b": 1, "B": 0, "u": 20, "w": 20, "h": 4, "H": 2, "i": 8, "I": 6, "l": 12, "L": 10, "q": 12, "Q": 10, "f": 14, "d": 16}
+def _array_reconstructor(kind, typecode, code, data, /):
+    if not isinstance(kind, type): raise TypeError("first argument must be a type object, not " + type(kind).__name__)
+    if not issubclass(kind, array): raise TypeError(f"{kind.__name__} is not a subtype of array.array")
+    if not isinstance(typecode, str) or len(typecode) != 1: raise TypeError("_array_reconstructor() argument 2 must be a unicode character, not " + type(typecode).__name__)
+)VX", R"VX(    if typecode not in typecodes: raise ValueError("second parameter must be a valid type code")
+    if not isinstance(code, int): raise TypeError(f"'{type(code).__name__}' object cannot be interpreted as an integer")
+    if not 0 <= code < len(_FORMATS): raise ValueError("third parameter must be a valid machine format code.")
+    if not isinstance(data, bytes): raise TypeError("fourth argument should be bytes, not " + type(data).__name__)
+    f, order = _FORMATS[code]
+    if not order: return array.__new__(kind, typecode, data.decode(f, "surrogatepass" if typecode in "uw" else "strict"))
+    n = _s.calcsize(order + f)
+    if len(data) % n: raise ValueError("bytes length not a multiple of item size")
+    if order == "<" and _CODES[typecode] == code:
+        a = array.__new__(kind, typecode)
+        a.frombytes(data)
+        return a
+    return array.__new__(kind, typecode, _s.unpack(f"{order}{len(data) // n}{f}", data))
 )VX", nullptr};
 const char* const M31[] = {R"VX(# Programs as trees: a parser of its own (the one of VX makes bytecode straight away), unparse() and tools.
 import re, sys
@@ -5521,6 +5553,8 @@ def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0):
     a, b = complex(a), complex(b)
     if a != b and (isinf(a) or isinf(b)): return False
     return a == b or abs(a - b) <= max(rel_tol * max(abs(a), abs(b)), abs_tol)
+
+isclose = staticmethod(isclose)       # as a class attribute it does not become a method
 )VX", nullptr};
 const char* const M43[] = {R"VX(# Command interpreters: a class with do_<command> methods.
 import sys, string

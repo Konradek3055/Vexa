@@ -1479,9 +1479,10 @@ static int64_t normIndex(VM& vm, int64_t i, int64_t n) {
     return i;
 }
 /** The index first: __index__ of the program may change the size. */
-template <class F> static int64_t normIndex(VM& vm, Value idx, F size) {
+template <class F> static int64_t normIndex(VM& vm, Value idx, F size, const char* what = "list indices") {
     if (idx.isObj() && idx.o()->type == OT::BigInt) vm.fail("IndexError", "cannot fit 'int' into an index-sized integer");
-    const int64_t i = vm.intArg(idx, "index"); 
+    if (!idx.isNum() && !idx.isBool() && !vm.opClass(idx)) vm.fail("TypeError", std::string(what) + " must be integers or slices, not " + (idx.isNil() ? "NoneType" : vm.typeName(idx)));
+    const int64_t i = vm.intArg(idx, "index");
     return normIndex(vm, i, (int64_t)size());
 }
 
@@ -1500,8 +1501,8 @@ Value VM::getIndex(Value obj, Value idx) {
         return sliceGet(obj, part("start"), part("stop"), part("step"));
     }
     if (obj.isObj()) switch (obj.o()->type) {
-        case OT::List: { const auto& v = ((ObjList*)obj.o())->v; return v[normIndex(*this, idx, [&] { return (int64_t)v.size(); })]; }
-        case OT::Bytes: { auto& d = ((ObjBytes*)obj.o())->data; return Value::num((unsigned char)d[normIndex(*this, idx, [&] { return (int64_t)d.size(); })]); }
+        case OT::List: { const auto& v = ((ObjList*)obj.o())->v; return v[normIndex(*this, idx, [&] { return (int64_t)v.size(); }, ((ObjList*)obj.o())->tuple ? "tuple indices" : "list indices")]; }
+        case OT::Bytes: { auto& d = ((ObjBytes*)obj.o())->data; return Value::num((unsigned char)d[normIndex(*this, idx, [&] { return (int64_t)d.size(); }, "byte indices")]); }
         case OT::Str: {
             auto& s = ((ObjStr*)obj.o())->s;
             if (((ObjStr*)obj.o())->isAscii()) return Value::obj(charStr[(unsigned char)s[normIndex(*this, idx, [&] { return (int64_t)s.size(); })]]);
@@ -2609,7 +2610,16 @@ bool VM::iterNext(ObjIter* it, Value& out) {
                     roots.push_back(Value::obj(t));
                     for (size_t i = 0; i < z->its.size(); i++) {
                         Value x;
-                        if (!nextOf(i, x)) { roots.pop_back(); z->done = true; return false; }
+                        if (!nextOf(i, x)) {
+                            z->done = true;
+                            if (z->strict) {
+                                auto say = [&](size_t k, const char* how) { fail("ValueError", "zip() argument " + std::to_string(k + 1) + " is " + how + " than argument" + (k == 1 ? " 1" : "s 1-" + std::to_string(k))); };
+                                if (i) say(i, "shorter");
+                                for (size_t k = 1; k < z->its.size(); k++) if (nextOf(k, x)) say(k, "longer");
+                            }
+                            roots.pop_back();
+                            return false;
+                        }
                         t->v.push_back(x);
                     }
                     roots.pop_back();
@@ -3123,7 +3133,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
         case OT::Native: {
             auto* nf = (ObjNative*)fn.o();
             Value r;
-            { NativeScope ns(*this); ArgScope as(*this); noMore(nf, &stack[callee + 1], argc); r = nf->fn(*this, argc, &stack[callee + 1], kw); }
+            { if (kw && nf->noKeywords && !kw->empty()) fail("TypeError", nf->name + "() takes no keyword arguments"); NativeScope ns(*this); ArgScope as(*this); noMore(nf, &stack[callee + 1], argc); r = nf->fn(*this, argc, &stack[callee + 1], kw); }
             sp = callee;
             push(r);
             return;
@@ -3893,7 +3903,7 @@ void VM::execute(size_t stopDepth, bool single) {
                         if (it->src.isObj() && it->src.o()->type == OT::List) {
                             const auto& lv = ((ObjList*)it->src.o())->v;
                             if (it->i < (int64_t)lv.size()) var = lv[it->i++];
-                            else ip = f->cl->fn->code.data() + target;
+                            else { it->i = INT64_MAX; ip = f->cl->fn->code.data() + target; }
                             break;
                         }
                         SAVE();
@@ -4204,7 +4214,7 @@ void VM::execute(size_t stopDepth, bool single) {
                         if (it->src.isObj() && it->src.o()->type == OT::List) {
                             const auto& lv = ((ObjList*)it->src.o())->v;
                             if (it->i < (int64_t)lv.size()) push(lv[it->i++]);
-                            else ip = f->cl->fn->code.data() + target;
+                            else { it->i = INT64_MAX; ip = f->cl->fn->code.data() + target; }
                             break;
                         }
                         SAVE();

@@ -45,3 +45,5 @@ def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0):
     a, b = complex(a), complex(b)
     if a != b and (isinf(a) or isinf(b)): return False
     return a == b or abs(a - b) <= max(rel_tol * max(abs(a), abs(b)), abs_tol)
+
+isclose = staticmethod(isclose)       # as a class attribute it does not become a method
