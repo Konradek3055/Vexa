@@ -1,0 +1,40 @@
+# Time of small pieces of code.
+import time, itertools
+__all__ = ["Timer", "timeit", "repeat", "default_timer"]
+default_timer, default_number, default_repeat = time.perf_counter, 1000000, 5
+class Timer:
+    def __init__(self, stmt="pass", setup="pass", timer=default_timer, globals=None):
+        self.timer = timer
+        ns = {"_stmt": stmt, "_setup": setup}
+        indent = lambda s, n: s.replace("\n", "\n" + " " * n)
+        for x in (stmt, setup):
+            if not isinstance(x, str) and not callable(x): raise ValueError("stmt is neither a string nor callable" if x is stmt else "setup is neither a string nor callable")
+        self.src = "def inner(_it, _timer):\n    " + (indent(setup, 4) if isinstance(setup, str) else "_setup()") + "\n    _t0 = _timer()\n    for _i in _it:\n        " + (indent(stmt, 8) if isinstance(stmt, str) else "_stmt()") + "\n    _t1 = _timer()\n    return _t1 - _t0\n"
+        g = dict(globals or {})
+        g.update(ns)
+        exec(self.src, g)
+        self.inner = g["inner"]
+    def print_exc(self, file=None): import traceback; traceback.print_exc(file=file)
+    def timeit(self, number=default_number): return self.inner(itertools.repeat(None, number), self.timer)
+    def repeat(self, repeat=default_repeat, number=default_number): return [self.timeit(number) for _ in range(repeat)]
+    def autorange(self, callback=None):
+        i = 1
+        while True:
+            for j in (1, 2, 5):
+                n = i * j
+                t = self.timeit(n)
+                if callback: callback(n, t)
+                if t >= 0.2: return n, t
+            i *= 10
+def timeit(stmt="pass", setup="pass", timer=default_timer, number=default_number, globals=None): return Timer(stmt, setup, timer, globals).timeit(number)
+def repeat(stmt="pass", setup="pass", timer=default_timer, repeat=default_repeat, number=default_number, globals=None): return Timer(stmt, setup, timer, globals).repeat(repeat, number)
+def _cli(args):
+    import argparse
+    p = argparse.ArgumentParser("timeit")
+    p.add_argument("-n", "--number", type=int, default=0); p.add_argument("-r", "--repeat", type=int, default=default_repeat); p.add_argument("-s", "--setup", action="append", default=[]); p.add_argument("stmt", nargs="*", default=["pass"])
+    a = p.parse_args(args)
+    t = Timer("\n".join(a.stmt), "\n".join(a.setup) or "pass")
+    n = a.number or t.autorange()[0]
+    best = min(t.repeat(a.repeat, n)) / n
+    for u, k in (("nsec", 1e-9), ("usec", 1e-6), ("msec", 1e-3), ("sec", 1.0)):
+        if best < k * 1000 or u == "sec": print(f"{n} loop{'s' if n != 1 else ''}, best of {a.repeat}: {best / k:.3g} {u} per loop"); return 0

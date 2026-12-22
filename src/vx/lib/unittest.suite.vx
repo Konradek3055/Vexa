@@ -1,0 +1,80 @@
+import sys
+from unittest.case import SkipTest, TestCase, doModuleCleanups
+class BaseTestSuite:
+    _cleanup = True
+    def __init__(self, tests=()): self._tests = []; self.addTests(tests)
+    def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} tests={list(self)}>"
+    def __eq__(self, o): return list(self) == list(o) if isinstance(o, type(self)) else NotImplemented
+    __hash__ = object.__hash__
+    def __iter__(self): return iter(self._tests)
+    def countTestCases(self): return sum([t.countTestCases() for t in self if t])
+    def addTest(self, test):
+        if not callable(test): raise TypeError(f"{test!r} is not callable")
+        if isinstance(test, type): raise TypeError("TestCases and TestSuites must be instantiated before passing them to addTest()")
+        self._tests.append(test)
+    def addTests(self, tests):
+        if isinstance(tests, str): raise TypeError("tests must be an iterable of tests, not a string")
+        for t in tests: self.addTest(t)
+    def run(self, result):
+        for t in self:
+            if result.shouldStop: break
+            t(result)
+        return result
+    def __call__(self, *a, **k): return self.run(*a, **k)
+    def debug(self):
+        for t in self: t.debug()
+class _ErrorHolder:
+    failureException = None
+    def __init__(self, description): self.description = description
+    def id(self): return self.description
+    def shortDescription(self): return None
+    def __repr__(self): return f"<ErrorHolder description={self.description!r}>"
+    __str__ = id
+    def run(self, result): pass
+    def __call__(self, result): pass
+    def countTestCases(self): return 0
+class TestSuite(BaseTestSuite):
+    def run(self, result, debug=False):
+        top = not getattr(result, "_running_suite", False)
+        if top: result._running_suite, result._current = True, None
+        try:
+            for t in self:
+                if result.shouldStop: break
+                if isinstance(t, TestCase): self._fixtures(type(t), result)
+                if isinstance(t, TestCase) and (getattr(type(t), "_classSetupFailed", False) or result._moduleSetUpFailed): continue
+                t(result)
+        finally:
+            if top: self._fixtures(None, result); result._running_suite = False
+        return result
+    def _error(self, result, name, e):
+        h = _ErrorHolder(name)
+        if isinstance(e, SkipTest): result.addSkip(h, str(e))
+        else: result.addError(h, (type(e), e, e.__traceback__))
+    def _fixtures(self, cls, result):
+        old = result._current
+        if cls is old: return
+        result._current = cls
+        name = lambda c: f"{c.__module__}.{c.__qualname__}"
+        if old is not None and not old.__dict__.get("__unittest_skip__") and not getattr(old, "_classSetupFailed", False) and not result._moduleSetUpFailed:
+            try: old.tearDownClass()
+            except Exception as e: self._error(result, f"tearDownClass ({name(old)})", e)
+            old.doClassCleanups()
+            for x in old.tearDown_exceptions: self._error(result, f"tearDownClass ({name(old)})", x[1])
+        a, b = old.__module__ if old else None, cls.__module__ if cls else None
+        if a != b:
+            if a is not None and not result._moduleSetUpFailed:
+                try:
+                    if f := getattr(sys.modules.get(a), "tearDownModule", None): f()
+                    doModuleCleanups()
+                except Exception as e: self._error(result, f"tearDownModule ({a})", e)
+            result._moduleSetUpFailed = False
+            if b is not None and (f := getattr(sys.modules.get(b), "setUpModule", None)):
+                try: f()
+                except Exception as e: result._moduleSetUpFailed = True; self._error(result, f"setUpModule ({b})", e)
+        if cls is None or getattr(cls, "__unittest_skip__", False) or result._moduleSetUpFailed: return
+        cls._classSetupFailed = False
+        try: cls.setUpClass()
+        except Exception as e:
+            cls._classSetupFailed = True
+            self._error(result, f"setUpClass ({name(cls)})", e)
+            cls.doClassCleanups()

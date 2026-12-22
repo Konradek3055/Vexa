@@ -1,0 +1,331 @@
+# Test cases.
+import sys, functools, difflib, pprint, re, warnings, collections, contextlib, traceback
+from unittest.util import safe_repr, _common_shorten_repr, _count_diff_all_purpose
+class SkipTest(Exception): pass
+class _ShouldStop(Exception): pass
+class _ExpectedFailure(Exception): pass
+_module_cleanups = []
+def addModuleCleanup(function, /, *args, **kwargs): _module_cleanups.append((function, args, kwargs))
+def doModuleCleanups():
+    errors = []
+    while _module_cleanups:
+        f, a, k = _module_cleanups.pop()
+        try: f(*a, **k)
+        except Exception as e: errors.append(e)
+    if errors: raise errors[0]
+def enterModuleContext(cm): r = cm.__enter__(); addModuleCleanup(cm.__exit__, None, None, None); return r
+def skip(reason):
+    def decorator(item):
+        if not isinstance(item, type):
+            @functools.wraps(item)
+            def wrapper(*a, **k): raise SkipTest(reason)
+            item = wrapper
+        item.__unittest_skip__, item.__unittest_skip_why__ = True, reason
+        return item
+    if callable(reason) and not isinstance(reason, str): f, reason = reason, ""; return decorator(f)
+    return decorator
+def _id(o): return o
+def skipIf(condition, reason): return skip(reason) if condition else _id
+def skipUnless(condition, reason): return _id if condition else skip(reason)
+def expectedFailure(test_item): test_item.__unittest_expecting_failure__ = True; return test_item
+class _Raises:
+    def __init__(self, expected, case, regex=None): self.expected, self.case, self.regex, self.msg, self.obj_name = expected, case, re.compile(regex) if isinstance(regex, (str, bytes)) else regex, None, None
+    kind = (BaseException, "an exception type or tuple of exception types")
+    def _fail(self, text): raise self.case.failureException(self.case._formatMessage(self.msg, text))
+    def handle(self, name, args, kwargs):
+        ok = self.expected if isinstance(self.expected, tuple) else (self.expected,)
+        if not all([isinstance(t, type) and issubclass(t, self.kind[0]) for t in ok]): raise TypeError(f"{name}() arg 1 must be {self.kind[1]}")
+        if not args:
+            self.msg = kwargs.pop("msg", None)
+            if kwargs: raise TypeError(f"{next(iter(kwargs))!r} is an invalid keyword argument for this function")
+            return self
+        f, *args = args
+        self.obj_name = getattr(f, "__name__", None) or str(f)
+        with self: f(*args, **kwargs)
+    def _names(self): return self.expected.__name__ if isinstance(self.expected, type) else str(self.expected)
+    def __enter__(self): return self
+    def __exit__(self, t, v, tb):
+        if t is None: self._fail(f"{self._names()} not raised" + (f" by {self.obj_name}" if self.obj_name else ""))
+        if not issubclass(t, self.expected): return False
+        self.exception = v
+        if self.regex is not None and not self.regex.search(str(v)): self._fail(f'"{self.regex.pattern}" does not match "{v}"')
+        return True
+class _Warns(_Raises):
+    kind = (Warning, "a warning type or tuple of warning types")
+    def __enter__(self):
+        self._cm = warnings.catch_warnings(record=True)
+        self.warnings = self._cm.__enter__()
+        warnings.simplefilter("always")
+        return self
+    def __exit__(self, t, v, tb):
+        self._cm.__exit__(t, v, tb)
+        if t is not None: return
+        first = None
+        for w in self.warnings:
+            if not isinstance(w.message, self.expected): continue
+            if first is None: first = w.message
+            if self.regex is not None and not self.regex.search(str(w.message)): continue
+            self.warning, self.filename, self.lineno = w.message, w.filename, w.lineno
+            return
+        if first is not None: self._fail(f'"{self.regex.pattern}" does not match "{first}"')
+        self._fail(f"{self._names()} not triggered" + (f" by {self.obj_name}" if self.obj_name else ""))
+class _NoLogs:
+    def __init__(self, case, logger, level, none): self.case, self.logger_name, self.level, self.none = case, logger, level, none
+    def __enter__(self):
+        import logging
+        self.level = logging._nameToLevel.get(self.level, self.level) if self.level else logging.INFO
+        self.logger = l = self.logger_name if isinstance(self.logger_name, logging.Logger) else logging.getLogger(self.logger_name)
+        Watch = collections.namedtuple("_LoggingWatcher", ["records", "output"])
+        self.watcher = watcher = Watch([], [])
+        class Capture(logging.Handler):
+            def emit(self, record): watcher.records.append(record); watcher.output.append(self.format(record))
+        h = Capture()
+        h.setLevel(self.level)
+        h.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(message)s"))
+        self._old = l.handlers[:], l.level, l.propagate
+        l.handlers, l.propagate = [h], False
+        l.setLevel(self.level)
+        return None if self.none else watcher
+    def __exit__(self, t, v, tb):
+        import logging
+        self.logger.handlers, self.logger.propagate = self._old[0], self._old[2]
+        self.logger.setLevel(self._old[1])
+        if t is not None: return False
+        n = logging.getLevelName(self.level)
+        if self.none and self.watcher.records: raise self.case.failureException(f"Unexpected logs found: {self.watcher.output!r}")
+        if not self.none and not self.watcher.records: raise self.case.failureException(f"no logs of level {n} or higher triggered on {self.logger.name}")
+class TestCase:
+    failureException, longMessage, maxDiff, _diffThreshold = AssertionError, True, 80 * 8, 2 ** 16
+    _classSetupFailed = False
+    _class_cleanups = []
+    def __init_subclass__(cls, *a, **k): cls._class_cleanups = []; super().__init_subclass__(*a, **k)
+    def __init__(self, methodName="runTest"):
+        self._testMethodName, self._cleanups, self._subtest, self._result = methodName, [], None, None
+        try: m = getattr(self, methodName)
+        except AttributeError:
+            if methodName != "runTest": raise ValueError(f"no such test method in {type(self)}: {methodName}") from None
+            self._testMethodDoc = "No test"
+        else: self._testMethodDoc = m.__doc__
+        self._equal = {dict: "assertDictEqual", list: "assertListEqual", tuple: "assertTupleEqual", set: "assertSetEqual", frozenset: "assertSetEqual", str: "assertMultiLineEqual"}
+    def addTypeEqualityFunc(self, typeobj, function): self._equal[typeobj] = function
+    def addCleanup(self, function, /, *args, **kwargs): self._cleanups.append((function, args, kwargs))
+    def enterContext(self, cm): r = cm.__enter__(); self.addCleanup(cm.__exit__, None, None, None); return r
+    @classmethod
+    def addClassCleanup(cls, function, /, *args, **kwargs): cls._class_cleanups.append((function, args, kwargs))
+    @classmethod
+    def enterClassContext(cls, cm): r = cm.__enter__(); cls.addClassCleanup(cm.__exit__, None, None, None); return r
+    def setUp(self): pass
+    def tearDown(self): pass
+    @classmethod
+    def setUpClass(cls): pass
+    @classmethod
+    def tearDownClass(cls): pass
+    def countTestCases(self): return 1
+    def defaultTestResult(self): from unittest.result import TestResult; return TestResult()
+    def shortDescription(self): return self._testMethodDoc.strip().split("\n")[0].strip() if self._testMethodDoc else None
+    def id(self): return f"{type(self).__module__}.{type(self).__qualname__}.{self._testMethodName}"
+    def __eq__(self, o): return self._testMethodName == o._testMethodName if type(self) is type(o) else NotImplemented
+    def __hash__(self): return hash((type(self), self._testMethodName))
+    def __str__(self): return f"{self._testMethodName} ({type(self).__module__}.{type(self).__qualname__}.{self._testMethodName})"
+    def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} testMethod={self._testMethodName}>"
+    @contextlib.contextmanager
+    def subTest(self, msg=None, **params):
+        if self._result is None: yield; return
+        outer = self._subtest
+        merged = {**(outer.params if outer else {}), **params}
+        self._subtest = sub = _SubTest(self, msg, merged)
+        try: yield
+        except KeyboardInterrupt: raise
+        except SkipTest as e: self._result.addSkip(sub, str(e))
+        except _ShouldStop: raise
+        except Exception as e:
+            self._ok = False
+            self._result.addSubTest(self, sub, (type(e), e, e.__traceback__))
+            if self._result.failfast: raise _ShouldStop
+        else: self._result.addSubTest(self, sub, None)
+        finally: self._subtest = outer
+    def _callSetUp(self): self.setUp()
+    def _callTestMethod(self, method): method()
+    def _callTearDown(self): self.tearDown()
+    def _callCleanup(self, function, /, *args, **kwargs): function(*args, **kwargs)
+    def _part(self, result, f, *args):
+        """Runs one part of the test; False when it failed."""
+        try: f(*args)
+        except KeyboardInterrupt: raise
+        except SkipTest as e: self._ok = False; self._skipped = True; result.addSkip(self, str(e)); return False
+        except _ShouldStop: self._ok = False; return False
+        except Exception as e:
+            self._ok = False
+            if self._expecting: self._expected = (type(e), e, e.__traceback__)
+            elif isinstance(e, self.failureException): result.addFailure(self, (type(e), e, e.__traceback__))
+            else: result.addError(self, (type(e), e, e.__traceback__))
+            return False
+        return True
+    def run(self, result=None):
+        started = None
+        if result is None:
+            result = started = self.defaultTestResult()
+            result.startTestRun()
+        result.startTest(self)
+        try:
+            method = getattr(self, self._testMethodName)
+            if getattr(type(self), "__unittest_skip__", False) or getattr(method, "__unittest_skip__", False):
+                result.addSkip(self, getattr(type(self), "__unittest_skip_why__", "") or getattr(method, "__unittest_skip_why__", ""))
+                return result
+            self._result, self._ok, self._expected, self._skipped = result, True, None, False
+            self._expecting = getattr(self, "__unittest_expecting_failure__", False) or getattr(method, "__unittest_expecting_failure__", False)
+            try:
+                expecting, self._expecting = self._expecting, False
+                if self._part(result, self._callSetUp):
+                    self._expecting = expecting
+                    self._part(result, self._callTestMethod, method)
+                    self._expecting = False
+                    self._part(result, self._callTearDown)
+                self.doCleanups()
+                if expecting and self._expected: result.addExpectedFailure(self, self._expected)
+                elif self._ok: result.addUnexpectedSuccess(self) if expecting else result.addSuccess(self)
+            finally: self._result = None
+            return result
+        finally:
+            result.stopTest(self)
+            if started is not None: result.stopTestRun()
+    def doCleanups(self):
+        ok = True
+        while self._cleanups:
+            f, a, k = self._cleanups.pop()
+            if self._result is None: self._callCleanup(f, *a, **k)
+            else: ok = self._part(self._result, lambda: self._callCleanup(f, *a, **k)) and ok
+        return ok
+    @classmethod
+    def doClassCleanups(cls):
+        cls.tearDown_exceptions = []
+        while cls._class_cleanups:
+            f, a, k = cls._class_cleanups.pop()
+            try: f(*a, **k)
+            except Exception as e: cls.tearDown_exceptions.append((type(e), e, e.__traceback__))
+    def __call__(self, *a, **k): return self.run(*a, **k)
+    def debug(self):
+        self._callSetUp(); self._callTestMethod(getattr(self, self._testMethodName)); self._callTearDown()
+        while self._cleanups: f, a, k = self._cleanups.pop(); self._callCleanup(f, *a, **k)
+    def skipTest(self, reason): raise SkipTest(reason)
+    # ---- assertions
+    def fail(self, msg=None): raise self.failureException(msg)
+    def _formatMessage(self, msg, standard):
+        if not self.longMessage: return msg or standard
+        return standard if msg is None else f"{standard} : {msg}"
+    def _check(self, ok, msg, standard):
+        if not ok: raise self.failureException(self._formatMessage(msg, standard))
+    def assertFalse(self, expr, msg=None): self._check(not expr, msg, f"{safe_repr(expr)} is not false")
+    def assertTrue(self, expr, msg=None): self._check(expr, msg, f"{safe_repr(expr)} is not true")
+    def _baseAssertEqual(self, first, second, msg=None):
+        if not first == second: self._check(False, msg, "%s != %s" % _common_shorten_repr(first, second))
+    def assertEqual(self, first, second, msg=None):
+        f = self._equal.get(type(first)) if type(first) is type(second) else None
+        if f is None: self._baseAssertEqual(first, second, msg)
+        else: (getattr(self, f) if isinstance(f, str) else f)(first, second, msg=msg)
+    def assertNotEqual(self, first, second, msg=None): self._check(first != second, msg, f"{safe_repr(first)} == {safe_repr(second)}")
+    def assertAlmostEqual(self, first, second, places=None, msg=None, delta=None):
+        if first == second: return
+        if delta is not None and places is not None: raise TypeError("specify delta or places not both")
+        diff = abs(first - second)
+        if delta is not None: self._check(diff <= delta, msg, f"{safe_repr(first)} != {safe_repr(second)} within {safe_repr(delta)} delta ({safe_repr(diff)} difference)")
+        else:
+            places = 7 if places is None else places
+            self._check(round(diff, places) == 0, msg, f"{safe_repr(first)} != {safe_repr(second)} within {places} places ({safe_repr(diff)} difference)")
+    def assertNotAlmostEqual(self, first, second, places=None, msg=None, delta=None):
+        if delta is not None and places is not None: raise TypeError("specify delta or places not both")
+        diff = abs(first - second)
+        if delta is not None: self._check(first != second and diff > delta, msg, f"{safe_repr(first)} == {safe_repr(second)} within {safe_repr(delta)} delta ({safe_repr(diff)} difference)")
+        else:
+            places = 7 if places is None else places
+            self._check(first != second and round(diff, places) != 0, msg, f"{safe_repr(first)} == {safe_repr(second)} within {places} places")
+    def _truncateMessage(self, message, diff):
+        return message + diff if self.maxDiff is None or len(diff) <= self.maxDiff else message + f"\nDiff is {len(diff)} characters long. Set self.maxDiff to None to see it."
+    def assertSequenceEqual(self, seq1, seq2, msg=None, seq_type=None):
+        name = "sequence" if seq_type is None else seq_type.__name__
+        if seq_type is not None:
+            for i, s in (("First", seq1), ("Second", seq2)):
+                if not isinstance(s, seq_type): raise self.failureException(f"{i} sequence is not a {name}: {safe_repr(s)}")
+        if seq1 == seq2: return
+        text = f"{name.capitalize()}s differ: %s != %s\n" % _common_shorten_repr(seq1, seq2)
+        n1, n2 = len(seq1), len(seq2)
+        for i in range(min(n1, n2)):
+            if seq1[i] != seq2[i]: text += f"\nFirst differing element {i}:\n%s\n%s\n" % _common_shorten_repr(seq1[i], seq2[i]); break
+        else:
+            if n1 == n2 and seq_type is None and type(seq1) != type(seq2): return
+        if n1 != n2:
+            which, more, n, at = ("First", seq1, n1 - n2, n2) if n1 > n2 else ("Second", seq2, n2 - n1, n1)
+            text += f"\n{which} {name} contains {n} additional elements.\nFirst extra element {at}:\n{safe_repr(more[at])}\n"
+        self.fail(self._formatMessage(msg, self._truncateMessage(text, "\n" + "\n".join(difflib.ndiff(pprint.pformat(seq1).splitlines(), pprint.pformat(seq2).splitlines())))))
+    def assertListEqual(self, list1, list2, msg=None): self.assertSequenceEqual(list1, list2, msg, seq_type=list)
+    def assertTupleEqual(self, tuple1, tuple2, msg=None): self.assertSequenceEqual(tuple1, tuple2, msg, seq_type=tuple)
+    def assertSetEqual(self, set1, set2, msg=None):
+        try: a, b = set1.difference(set2), set2.difference(set1)
+        except (TypeError, AttributeError) as e: self.fail(f"invalid type when attempting set difference: {e}")
+        if not a and not b: return
+        lines = []
+        for x, n in ((a, "first"), (b, "second")):
+            if x: lines.append(f"Items in the {n} set but not the {'second' if n == 'first' else 'first'}:"); lines += [repr(i) for i in x]
+        self.fail(self._formatMessage(msg, "\n".join(lines)))
+    def assertIn(self, member, container, msg=None): self._check(member in container, msg, f"{safe_repr(member)} not found in {safe_repr(container)}")
+    def assertNotIn(self, member, container, msg=None): self._check(member not in container, msg, f"{safe_repr(member)} unexpectedly found in {safe_repr(container)}")
+    def assertIs(self, expr1, expr2, msg=None): self._check(expr1 is expr2, msg, f"{safe_repr(expr1)} is not {safe_repr(expr2)}")
+    def assertIsNot(self, expr1, expr2, msg=None): self._check(expr1 is not expr2, msg, f"unexpectedly identical: {safe_repr(expr1)}")
+    def assertDictEqual(self, d1, d2, msg=None):
+        self.assertIsInstance(d1, dict, "First argument is not a dictionary")
+        self.assertIsInstance(d2, dict, "Second argument is not a dictionary")
+        if d1 != d2: self.fail(self._formatMessage(msg, self._truncateMessage("%s != %s" % _common_shorten_repr(d1, d2), "\n" + "\n".join(difflib.ndiff(pprint.pformat(d1).splitlines(), pprint.pformat(d2).splitlines())))))
+    def assertCountEqual(self, first, second, msg=None):
+        a, b = list(first), list(second)
+        diff = _count_diff_all_purpose(a, b)
+        if diff: self.fail(self._formatMessage(msg, self._truncateMessage("Element counts were not equal:\n", "\n".join([f"First has {x}, Second has {y}:  {e!r}" for x, y, e in diff]))))
+    def assertMultiLineEqual(self, first, second, msg=None):
+        self.assertIsInstance(first, str, "First argument is not a string")
+        self.assertIsInstance(second, str, "Second argument is not a string")
+        if first == second: return
+        if len(first) > self._diffThreshold or len(second) > self._diffThreshold: self._baseAssertEqual(first, second, msg)
+        a, b = first, second
+        if a and b and a[-1] != "\n" and b[-1] != "\n" or a and not b and a[-1] != "\n" or b and not a and b[-1] != "\n": a += "\n"; b += "\n"
+        self.fail(self._formatMessage(msg, self._truncateMessage("%s != %s" % _common_shorten_repr(first, second), "\n" + "".join(difflib.ndiff(a.splitlines(keepends=True), b.splitlines(keepends=True))))))
+    def assertLess(self, a, b, msg=None): self._check(a < b, msg, f"{safe_repr(a)} not less than {safe_repr(b)}")
+    def assertLessEqual(self, a, b, msg=None): self._check(a <= b, msg, f"{safe_repr(a)} not less than or equal to {safe_repr(b)}")
+    def assertGreater(self, a, b, msg=None): self._check(a > b, msg, f"{safe_repr(a)} not greater than {safe_repr(b)}")
+    def assertGreaterEqual(self, a, b, msg=None): self._check(a >= b, msg, f"{safe_repr(a)} not greater than or equal to {safe_repr(b)}")
+    def assertIsNone(self, obj, msg=None): self._check(obj is None, msg, f"{safe_repr(obj)} is not None")
+    def assertIsNotNone(self, obj, msg=None): self._check(obj is not None, msg, "unexpectedly None")
+    def assertIsInstance(self, obj, cls, msg=None): self._check(isinstance(obj, cls), msg, f"{safe_repr(obj)} is not an instance of {cls!r}")
+    def assertNotIsInstance(self, obj, cls, msg=None): self._check(not isinstance(obj, cls), msg, f"{safe_repr(obj)} is an instance of {cls!r}")
+    def assertRaises(self, expected_exception, *args, **kwargs): return _Raises(expected_exception, self).handle("assertRaises", args, kwargs)
+    def assertRaisesRegex(self, expected_exception, expected_regex, *args, **kwargs): return _Raises(expected_exception, self, expected_regex).handle("assertRaisesRegex", args, kwargs)
+    def assertWarns(self, expected_warning, *args, **kwargs): return _Warns(expected_warning, self).handle("assertWarns", args, kwargs)
+    def assertWarnsRegex(self, expected_warning, expected_regex, *args, **kwargs): return _Warns(expected_warning, self, expected_regex).handle("assertWarnsRegex", args, kwargs)
+    def assertLogs(self, logger=None, level=None): return _NoLogs(self, logger, level, False)
+    def assertNoLogs(self, logger=None, level=None): return _NoLogs(self, logger, level, True)
+    def assertRegex(self, text, expected_regex, msg=None):
+        if isinstance(expected_regex, (str, bytes)): expected_regex = re.compile(expected_regex)
+        self._check(expected_regex.search(text), msg, f"Regex didn't match: {expected_regex.pattern!r} not found in {text!r}")
+    def assertNotRegex(self, text, unexpected_regex, msg=None):
+        if isinstance(unexpected_regex, (str, bytes)): unexpected_regex = re.compile(unexpected_regex)
+        m = unexpected_regex.search(text)
+        if m: self._check(False, msg, f"Regex matched: {text[m.start():m.end()]!r} matches {unexpected_regex.pattern!r} in {text!r}")
+class FunctionTestCase(TestCase):
+    def __init__(self, testFunc, setUp=None, tearDown=None, description=None): super().__init__(); self._f, self._s, self._t, self._d = testFunc, setUp, tearDown, description
+    def setUp(self):
+        if self._s is not None: self._s()
+    def tearDown(self):
+        if self._t is not None: self._t()
+    def runTest(self): self._f()
+    def id(self): return self._f.__name__
+    def __str__(self): return f"{type(self).__qualname__} ({self._f.__name__})"
+    def shortDescription(self): return self._d or (self._f.__doc__ or "").split("\n")[0].strip() or None
+class _SubTest(TestCase):
+    def __init__(self, test_case, message, params): super().__init__(); self._message, self.test_case, self.params, self.failureException = message, test_case, params, test_case.failureException
+    def runTest(self): raise NotImplementedError("subtests cannot be run directly")
+    def _description(self):
+        p = []
+        if self._message is not None: p.append(f"[{self._message}]")
+        if self.params: p.append(f"({', '.join([f'{k}={safe_repr(v)}' for k, v in self.params.items()])})")
+        return " ".join(p) or "(<subtest>)"
+    def id(self): return f"{self.test_case.id()} {self._description()}"
+    def shortDescription(self): return self.test_case.shortDescription()
+    def __str__(self): return f"{self.test_case} {self._description()}"

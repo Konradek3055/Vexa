@@ -130,3 +130,17 @@ def t(f, *a, **k):
     except Exception as e: return f"{type(e).__name__}: {e}"
 print(t(sorted,[1,"a"]), t(lambda: 1<"a"), t(max,1,"a"), t(lambda: [1]<["a"]), t(lambda: {}<{}), t(lambda: None>=1), t(lambda:(1,)<[1]), t(min,[1,None]), t(lambda:1j<2))
 import json; print(json.dumps(-0.0))
+class D(dict):
+    def __setitem__(s,k,v):
+        if isinstance(v,float): v=int(v)
+        super().__setitem__(k,v)
+class M(type):
+    @classmethod
+    def __prepare__(m,n,b,**k): return D()
+class A(metaclass=M):
+    x=1.5
+    y=x+1
+    def f(self): return __class__
+    for i in range(2): z=i
+    q=[1 for _ in range(2)]
+print(A.x,A.y,A().f(),A.q)

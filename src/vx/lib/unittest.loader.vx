@@ -1,0 +1,86 @@
+import sys, os, functools, types
+from fnmatch import fnmatchcase
+from unittest import case, suite
+VALID_MODULE_NAME = __import__("re").compile(r"[_a-z]\w*\.(?:py|vx)$", 2)
+class _FailedTest(case.TestCase):
+    def __init__(self, name, exception): self._exception = exception; self._testMethodName = name; self._fail_name = name; super().__init__("runTest"); self._testMethodName = name
+    def __getattr__(self, name):
+        if name != self.__dict__.get("_fail_name"): raise AttributeError(name)
+        def fail(): raise self._exception
+        return fail
+    def runTest(self): raise self._exception
+class TestLoader:
+    testMethodPrefix, sortTestMethodsUsing, testNamePatterns, suiteClass = "test", staticmethod(lambda a, b: (a > b) - (a < b)), None, suite.TestSuite
+    def __init__(self): self.errors = []
+    def getTestCaseNames(self, testCaseClass):
+        def good(n):
+            if not n.startswith(self.testMethodPrefix) or not callable(getattr(testCaseClass, n)): return False
+            return self.testNamePatterns is None or any([fnmatchcase(f"{testCaseClass.__module__}.{testCaseClass.__qualname__}.{n}", p) for p in self.testNamePatterns])
+        names = [n for n in dir(testCaseClass) if good(n)]
+        if self.sortTestMethodsUsing: names.sort(key=functools.cmp_to_key(self.sortTestMethodsUsing))
+        return names
+    def loadTestsFromTestCase(self, testCaseClass):
+        if issubclass(testCaseClass, suite.TestSuite): raise TypeError("Test cases should not be derived from TestSuite. Maybe you meant to derive from TestCase?")
+        names = self.getTestCaseNames(testCaseClass) if testCaseClass not in (case.TestCase, case.FunctionTestCase) else []
+        if not names and hasattr(testCaseClass, "runTest"): names = ["runTest"]
+        return self.suiteClass(list(map(testCaseClass, names)))
+    def loadTestsFromModule(self, module, *, pattern=None):
+        tests = [self.loadTestsFromTestCase(o) for n in dir(module) if isinstance(o := getattr(module, n), type) and issubclass(o, case.TestCase) and o not in (case.TestCase, case.FunctionTestCase)]
+        tests = self.suiteClass(tests)
+        f = getattr(module, "load_tests", None)
+        if f is not None:
+            try: return f(self, tests, pattern)
+            except Exception as e: self.errors.append(f"Failed to call load_tests:\n{e}"); return self.suiteClass([_FailedTest(module.__name__, e)])
+        return tests
+    def loadTestsFromName(self, name, module=None):
+        parts = name.split(".")
+        if module is None:
+            used = parts[:]
+            while used:
+                try: __import__(".".join(used)); module = sys.modules[".".join(used)]; break
+                except ImportError as e:
+                    last = used.pop()
+                    if not used: self.errors.append(f"Failed to import test module: {last}\n{e}"); return self.suiteClass([_FailedTest(last, ImportError(f"Failed to import test module: {last}\n{e}"))])
+            parts = parts[len(used):]
+        obj = module
+        parent = None
+        for p in parts:
+            try: parent, obj = obj, getattr(obj, p)
+            except AttributeError as e: self.errors.append(str(e)); return self.suiteClass([_FailedTest(p, e)])
+        if isinstance(obj, types.ModuleType): return self.loadTestsFromModule(obj)
+        if isinstance(obj, type) and issubclass(obj, case.TestCase): return self.loadTestsFromTestCase(obj)
+        if isinstance(parent, type) and issubclass(parent, case.TestCase): return self.suiteClass([parent(parts[-1])])
+        if isinstance(obj, suite.TestSuite): return obj
+        if callable(obj):
+            t = obj()
+            if isinstance(t, suite.TestSuite): return t
+            if isinstance(t, case.TestCase): return self.suiteClass([t])
+            raise TypeError(f"calling {obj} returned {t}, not a test")
+        raise TypeError(f"don't know how to make test from: {obj}")
+    def loadTestsFromNames(self, names, module=None): return self.suiteClass([self.loadTestsFromName(n, module) for n in names])
+    def discover(self, start_dir, pattern="test*.py", top_level_dir=None):
+        if not os.path.isdir(start_dir) and "." in start_dir or not os.path.exists(start_dir):
+            __import__(start_dir)
+            start_dir = os.path.dirname(sys.modules[start_dir].__file__)
+        top = os.path.abspath(top_level_dir or start_dir)
+        if top not in sys.path: sys.path.insert(0, top)
+        return self.suiteClass(list(self._find(os.path.abspath(start_dir), pattern, top)))
+    def _find(self, folder, pattern, top):
+        for n in sorted(os.listdir(folder)):
+            p = os.path.join(folder, n)
+            name = os.path.relpath(os.path.splitext(p)[0], top).replace(os.sep, ".")
+            if os.path.isfile(p):
+                if not VALID_MODULE_NAME.match(n) or not fnmatchcase(n, pattern) and not (pattern.endswith(".py") and fnmatchcase(n, pattern[:-3] + ".vx")): continue
+                try: __import__(name); m = sys.modules[name]
+                except case.SkipTest as e: yield self.suiteClass([_skipped(name, str(e))])
+                except Exception as e:
+                    import traceback
+                    self.errors.append(f"Failed to import test module: {name}\n{traceback.format_exc()}")
+                    yield self.suiteClass([_FailedTest(name.rpartition(".")[2], ImportError(f"Failed to import test module: {name}\n{traceback.format_exc()}"))])
+                else: yield self.loadTestsFromModule(m, pattern=pattern)
+            elif os.path.isdir(p) and any([os.path.isfile(os.path.join(p, "__init__" + e)) for e in (".py", ".vx")]): yield from self._find(p, pattern, top)
+def _skipped(name, reason):
+    @case.skip(reason)
+    def f(self): pass
+    return type("ModuleSkipped", (case.TestCase,), {name: f})(name)
+defaultTestLoader = TestLoader()

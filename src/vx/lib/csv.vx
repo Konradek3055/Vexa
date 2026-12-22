@@ -1,99 +1,287 @@
-QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONNUMERIC, QUOTE_NONE = 0, 1, 2, 3
+# Reading and writing tables of text separated by commas or other characters.
+from io import StringIO as _StringIO
+__version__ = "1.0"
+__all__ = ["QUOTE_MINIMAL", "QUOTE_ALL", "QUOTE_NONNUMERIC", "QUOTE_NONE", "QUOTE_STRINGS", "QUOTE_NOTNULL", "Error", "Dialect", "excel", "excel_tab", "field_size_limit", "reader", "writer", "register_dialect", "get_dialect", "list_dialects", "Sniffer", "unregister_dialect", "DictReader", "DictWriter", "unix_dialect"]
+QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONNUMERIC, QUOTE_NONE, QUOTE_STRINGS, QUOTE_NOTNULL = 0, 1, 2, 3, 4, 5
 class Error(Exception): pass
 
-def reader(lines, dialect="excel", *, delimiter=",", quotechar='"', skipinitialspace=False, **kw):
-    row = []
-    field = []
-    quoted = started = False            # inside quotes / the record has begun
-    for line in lines:
-        i = 0
-        n = len(line)
-        begin = not started
-        started = True
-        while i < n:
-            c = line[i]
-            if quoted:
-                if c == quotechar:
-                    if i + 1 < n and line[i + 1] == quotechar:
+_none = object()
+_DEFAULTS = {"delimiter": ",", "doublequote": True, "escapechar": None, "lineterminator": "\r\n", "quotechar": '"', "quoting": QUOTE_MINIMAL, "skipinitialspace": False, "strict": False}
+class _Format:
+    """Checked settings of a dialect."""
+    def __init__(self, dialect=None, **kw):
+        if isinstance(dialect, str): dialect = get_dialect(dialect)
+        for k in kw:
+            if k not in _DEFAULTS: raise TypeError(f"this function got an unexpected keyword argument '{k}'")
+        for k, d in _DEFAULTS.items():
+            v = kw[k] if k in kw else getattr(dialect, k, d) if dialect is not None else d
+            setattr(self, k, v)
+        given = "quoting" in kw or getattr(dialect, "quoting", None) is not None and "quoting" not in kw and dialect is not None
+        for k in ("delimiter", "quotechar", "escapechar"):
+            v = getattr(self, k)
+            if v is None and k != "delimiter": continue
+            if not isinstance(v, str): raise TypeError(f'"{k}" must be a unicode character' + ("" if k == "delimiter" else " or None") + f", not {type(v).__name__}")
+            if len(v) != 1: raise TypeError(f'"{k}" must be a unicode character' + ("" if k == "delimiter" else " or None") + f", not a string of length {len(v)}")
+            if v in "\r\n": raise ValueError(f"bad {k} value")
+        if not isinstance(self.quoting, int) or isinstance(self.quoting, bool): raise TypeError('"quoting" must be an integer, not ' + type(self.quoting).__name__)
+        if not 0 <= self.quoting <= 5: raise TypeError('bad "quoting" value')
+        if self.quotechar is None and self.quoting != QUOTE_NONE:
+            if "quoting" in kw: raise TypeError("quotechar must be set if quoting enabled")
+            self.quoting = QUOTE_NONE
+        if self.lineterminator is None or not isinstance(self.lineterminator, str): raise TypeError('"lineterminator" must be a string, not ' + type(self.lineterminator).__name__)
+        self.doublequote, self.skipinitialspace, self.strict = bool(self.doublequote), bool(self.skipinitialspace), bool(self.strict)
+
+class Dialect:
+    _name, _valid = "", False
+    delimiter = quotechar = escapechar = doublequote = skipinitialspace = lineterminator = quoting = None
+    def __init__(self):
+        if self.__class__ != Dialect: self._valid = True
+        try: _Format(self)
+        except (TypeError, ValueError) as e: raise Error(str(e)) from None
+class excel(Dialect):
+    delimiter, quotechar, doublequote, skipinitialspace, lineterminator, quoting = ",", '"', True, False, "\r\n", QUOTE_MINIMAL
+class excel_tab(excel): delimiter = "\t"
+class unix_dialect(Dialect):
+    delimiter, quotechar, doublequote, skipinitialspace, lineterminator, quoting = ",", '"', True, False, "\n", QUOTE_ALL
+_dialects = {}
+def register_dialect(name, dialect=None, **fmtparams):
+    if not isinstance(name, str): raise TypeError("dialect name must be a string")
+    _dialects[name] = _Format(dialect, **fmtparams)
+def unregister_dialect(name):
+    if name not in _dialects: raise Error("unknown dialect")
+    del _dialects[name]
+def get_dialect(name):
+    if name not in _dialects: raise Error("unknown dialect")
+    return _dialects[name]
+def list_dialects(): return list(_dialects)
+register_dialect("excel", excel)
+register_dialect("excel-tab", excel_tab)
+register_dialect("unix", unix_dialect)
+_limit = 131072
+def field_size_limit(new_limit=None):
+    global _limit
+    old = _limit
+    if new_limit is not None:
+        if not isinstance(new_limit, int): raise TypeError("limit must be an integer")
+        _limit = new_limit
+    return old
+
+class reader:
+    def __init__(self, iterable, /, dialect="excel", **fmtparams):
+        self.dialect = _Format(dialect, **fmtparams)
+        self._lines, self.line_num = iter(iterable), 0
+        d = self.dialect
+        self._simple = d.escapechar is None and not d.skipinitialspace and not d.strict and d.quoting in (QUOTE_MINIMAL, QUOTE_ALL)
+    def __iter__(self): return self
+    def __next__(self):
+        d = self.dialect
+        sep, quote, esc, quoting = d.delimiter, d.quotechar, d.escapechar, d.quoting
+        if quoting == QUOTE_NONE: quote = None
+        row, field = [], []
+        state = 0                       # 0 start of record, 1 start of field, 2 in field, 3 in quotes, 4 quote in quotes, 5 escape, 6 escape in quotes, 7 after the end of the line
+        was_quoted = False
+        def save():
+            s = "".join(field)
+            if not was_quoted:
+                if quoting == QUOTE_NONNUMERIC or quoting == QUOTE_STRINGS and s: s = float(s)
+                elif quoting in (QUOTE_NOTNULL, QUOTE_STRINGS) and not s: s = None
+            row.append(s)
+            field.clear()
+        while True:
+            line = next(self._lines, _none)
+            if line is _none:
+                if state == 0 or state == 7: raise StopIteration
+                if d.strict and (field or state in (3, 5, 6)): raise Error("unexpected end of data")
+                save()
+                return row
+            if not isinstance(line, str): raise Error(f"iterator should return strings, not {type(line).__name__} (the file should be opened in text mode)")
+            self.line_num += 1
+            if state == 0 and self._simple and quote not in line:        # the usual line: no quotes at all
+                s = line.rstrip("\r\n")
+                if "\r" not in s and "\n" not in s:
+                    if not s: return []
+                    row = s.split(sep)
+                    if len(s) > _limit and max([len(x) for x in row]) > _limit: raise Error(f"field larger than field limit ({_limit})")
+                    return row
+            for c in line:
+                if state == 3:
+                    if c == esc: state = 6
+                    elif c == quote: state = 4 if d.doublequote else 2
+                    else: field.append(c)
+                    if len(field) > _limit: raise Error(f"field larger than field limit ({_limit})")
+                    continue
+                if c == "\r" or c == "\n":
+                    if state in (5, 6):
                         field.append(c)
-                        i += 1
-                    else:
-                        quoted = False
-                else:
-                    field.append(c)
-            elif c == quotechar and not field:
-                quoted = True
-            elif c == delimiter:
-                row.append("".join(field))
-                field = []
-            elif c == "\n" or c == "\r":
-                break
-            elif not (skipinitialspace and c == " " and not field):
-                field.append(c)
-            i += 1
-        if quoted:
-            continue
-        if line.strip("\r\n") == "" and begin:
-            yield []
-        else:
-            row.append("".join(field))
-            yield row
-        row = []
-        field = []
-        started = False
-    if quoted:
-        row.append("".join(field))
-        yield row
+                        state = 2 if state == 5 else 3
+                        continue
+                    if state == 0: state = 7; continue
+                    if state != 7: save(); was_quoted = False
+                    state = 7
+                    continue
+                if state == 7: raise Error("new-line character seen in unquoted field - do you need to open the file with newline=''?")
+                if state in (0, 1):
+                    was_quoted = False
+                    if c == quote: was_quoted, state = True, 3
+                    elif c == esc: state = 5
+                    elif c == " " and d.skipinitialspace: state = 1
+                    elif c == sep: save(); state = 1
+                    else: field.append(c); state = 2
+                elif state == 2:
+                    if c == esc: state = 5
+                    elif c == sep: save(); was_quoted = False; state = 1
+                    else: field.append(c)
+                elif state == 4:
+                    if c == quote: field.append(c); state = 3
+                    elif c == sep: save(); was_quoted = False; state = 1
+                    elif d.strict: raise Error(f"'{sep}' expected after '{quote}'")
+                    else: field.append(c); state = 2
+                else: field.append(c); state = 2 if state == 5 else 3
+                if len(field) > _limit: raise Error(f"field larger than field limit ({_limit})")
+            if state == 7: return row
+            if state == 0: return row
+            if state in (1, 2, 4): save(); return row
+            if state == 5: field.append("\n"); state = 2; continue
+            if state == 6: field.append("\n"); state = 3
 
 class writer:
-    def __init__(self, f, dialect="excel", *, delimiter=",", quotechar='"', lineterminator="\r\n", quoting=0, **kw):
-        self._f, self._d, self._q, self._t, self._quoting = f, delimiter, quotechar, lineterminator, quoting
+    def __init__(self, csvfile, /, dialect="excel", **fmtparams):
+        self.dialect = _Format(dialect, **fmtparams)
+        if not callable(getattr(csvfile, "write", None)): raise TypeError('argument 1 must have a "write" method')
+        self._write = csvfile.write
+        d = self.dialect
+        self._special = [c for c in (d.delimiter, d.quotechar, d.escapechar, "\r", "\n", *d.lineterminator) if c]
     def _cell(self, v, only):
-        s = "" if v is None else str(v)
+        d = self.dialect
+        q, quoting = d.quotechar, d.quoting
         number = isinstance(v, (int, float))
-        need = self._quoting == 1 or self._quoting == 2 and not number
-        if self._quoting != 3 and (need or self._d in s or self._q in s or "\n" in s or "\r" in s or only and s == ""):
-            return self._q + s.replace(self._q, self._q * 2) + self._q
-        return s
-    def writerow(self, row):
-        row = list(row)
-        return self._f.write(self._d.join([self._cell(v, len(row) == 1) for v in row]) + self._t)
-    def writerows(self, rows):
-        for r in rows:
-            self.writerow(r)
+        if v is None: s = ""
+        elif isinstance(v, str): s = v
+        else: s = repr(v) if isinstance(v, float) else str(v)
+        need = quoting == QUOTE_ALL or quoting == QUOTE_NONNUMERIC and not number or quoting == QUOTE_STRINGS and isinstance(v, str) or quoting == QUOTE_NOTNULL and v is not None
+        hit = False
+        for c in self._special:
+            if c in s: hit = True; break
+        if not hit:
+            if only and not s:
+                if quoting == QUOTE_NONE or v is None and quoting in (QUOTE_STRINGS, QUOTE_NOTNULL): raise Error("single empty field record must be quoted")
+                need = True
+            if d.delimiter == " " and d.skipinitialspace and not s: need = True
+            return q + s + q if need else s
+        out = []
+        for c in s:
+            if c in self._special:
+                if quoting == QUOTE_NONE: escape = True
+                elif c == q:
+                    escape = not d.doublequote
+                    if d.doublequote: out.append(q); need = True
+                elif c == d.escapechar: escape = True
+                else: escape, need = False, True
+                if escape:
+                    if d.escapechar is None: raise Error("need to escape, but no escapechar set")
+                    out.append(d.escapechar)
+            out.append(c)
+        s = "".join(out)
+        return q + s + q if need else s
+    def writerow(self, row, /):
+        try: row = list(row)
+        except TypeError: raise Error(f"iterable expected, not {type(row).__name__}") from None
+        only = len(row) == 1
+        return self._write(self.dialect.delimiter.join([self._cell(v, only) for v in row]) + self.dialect.lineterminator)
+    def writerows(self, rows, /):
+        for r in rows: self.writerow(r)
 
 class DictReader:
-    def __init__(self, f, fieldnames=None, restkey=None, restval=None, **kw):
-        self._r = reader(f, **kw)
-        self._names = fieldnames
-        self.restkey, self.restval = restkey, restval
+    def __init__(self, f, fieldnames=None, restkey=None, restval=None, dialect="excel", *args, **kwds):
+        if fieldnames is not None and iter(fieldnames) is fieldnames: fieldnames = list(fieldnames)
+        self._fieldnames, self.restkey, self.restval = fieldnames, restkey, restval
+        self.reader, self.dialect, self.line_num = reader(f, dialect, *args, **kwds), dialect, 0
+    def __iter__(self): return self
     @property
     def fieldnames(self):
-        if self._names is None:
-            self._names = next(self._r, None)
-        return self._names
-    def __iter__(self):
+        if self._fieldnames is None:
+            try: self._fieldnames = next(self.reader)
+            except StopIteration: pass
+        self.line_num = self.reader.line_num
+        return self._fieldnames
+    @fieldnames.setter
+    def fieldnames(self, value): self._fieldnames = value
+    def __next__(self):
+        if self.line_num == 0: self.fieldnames
+        row = next(self.reader)
+        self.line_num = self.reader.line_num
+        while row == []: row = next(self.reader)
         names = self.fieldnames
-        for row in self._r:
-            if not row:
-                continue
-            d = dict(zip(names, row))
-            if len(row) > len(names):
-                d[self.restkey] = row[len(names):]
-            for k in names[len(row):]:
-                d[k] = self.restval
-            yield d
-
+        d = dict(zip(names, row))
+        if len(names) < len(row): d[self.restkey] = row[len(names):]
+        else:
+            for k in names[len(row):]: d[k] = self.restval
+        return d
 class DictWriter:
-    def __init__(self, f, fieldnames, restval="", extrasaction="raise", **kw):
-        self.fieldnames, self.restval, self.extrasaction = fieldnames, restval, extrasaction
-        self._w = writer(f, **kw)
-    def writeheader(self): return self._w.writerow(self.fieldnames)
-    def writerow(self, d):
-        extra = [k for k in d if k not in self.fieldnames]
-        if extra and self.extrasaction == "raise":
-            raise ValueError("dict contains fields not in fieldnames: " + ", ".join([repr(k) for k in extra]))
-        return self._w.writerow([d.get(k, self.restval) for k in self.fieldnames])
-    def writerows(self, rows):
-        for r in rows:
-            self.writerow(r)
+    def __init__(self, f, fieldnames, restval="", extrasaction="raise", dialect="excel", *args, **kwds):
+        if fieldnames is not None and iter(fieldnames) is fieldnames: fieldnames = list(fieldnames)
+        self.fieldnames, self.restval = fieldnames, restval
+        if extrasaction.lower() not in ("raise", "ignore"): raise ValueError(f"extrasaction ({extrasaction}) must be 'raise' or 'ignore'")
+        self.extrasaction, self.writer = extrasaction.lower(), writer(f, dialect, *args, **kwds)
+    def writeheader(self): return self.writerow(dict(zip(self.fieldnames, self.fieldnames)))
+    def _row(self, d):
+        if self.extrasaction == "raise":
+            wrong = [k for k in d if k not in self.fieldnames]
+            if wrong: raise ValueError("dict contains fields not in fieldnames: " + ", ".join([repr(x) for x in wrong]))
+        return [d.get(k, self.restval) for k in self.fieldnames]
+    def writerow(self, rowdict): return self.writer.writerow(self._row(rowdict))
+    def writerows(self, rowdicts): return self.writer.writerows(map(self._row, rowdicts))
+
+class Sniffer:
+    """Guesses the dialect of a sample."""
+    def __init__(self): self.preferred = [",", "\t", ";", " ", ":"]
+    def sniff(self, sample, delimiters=None):
+        import re
+        quote, double, delim, space = "", False, "", False
+        found = []
+        for pattern in (r"(?P<delim>[^\w\n\"'])(?P<space> ?)(?P<quote>[\"']).*?(?P=quote)(?P=delim)", r"(?:^|\n)(?P<quote>[\"']).*?(?P=quote)(?P<delim>[^\w\n\"'])(?P<space> ?)", r"(?P<delim>[^\w\n\"'])(?P<space> ?)(?P<quote>[\"']).*?(?P=quote)(?:$|\n)", r"(?:^|\n)(?P<quote>[\"']).*?(?P=quote)(?:$|\n)"):
+            found = [m.groupdict() for m in re.compile(pattern, re.DOTALL | re.MULTILINE).finditer(sample)]
+            if found: break
+        if found:
+            count = lambda key: max(sorted({m.get(key) for m in found if m.get(key) and (key != "delim" or delimiters is None or m[key] in delimiters)}), key=lambda v: sum([m.get(key) == v for m in found]), default="")
+            quote, delim = count("quote"), count("delim")
+            space = bool(delim) and all([m.get("space") for m in found if m.get("delim") == delim])
+            if delim == "\n": delim = ""
+            double = bool(re.search(re.escape(quote) * 2 + "[^" + re.escape(delim or ",") + "\n]", sample)) if quote else False
+        if not delim: delim, space = self._guess(sample, delimiters)
+        if not delim: raise Error("Could not determine delimiter")
+        class dialect(Dialect): _name, lineterminator, quoting = "sniffed", "\r\n", QUOTE_MINIMAL
+        dialect.doublequote, dialect.delimiter, dialect.quotechar, dialect.skipinitialspace = double, delim, quote or '"', space
+        return dialect
+    def _guess(self, sample, delimiters):
+        lines = [l for l in sample.split("\n") if l]
+        if not lines: return "", False
+        good = {}
+        for c in sorted({c for l in lines for c in l if ord(c) < 127 and not c.isalnum()}):
+            if delimiters is not None and c not in delimiters: continue
+            counts = [l.count(c) for l in lines[:100]]
+            top = max(set(counts), key=counts.count)
+            if top and counts.count(top) >= 0.9 * len(counts): good[c] = top
+        best = [d for d in self.preferred if d in good] or sorted(good, key=lambda c: -good[c])
+        if not best: return "", False
+        d = best[0]
+        return d, lines[0].count(d) == lines[0].count(d + " ")
+    def has_header(self, sample):
+        rows = reader(_StringIO(sample), self.sniff(sample))
+        header = next(rows)
+        types = {i: None for i in range(len(header))}
+        for n, row in enumerate(rows):
+            if n > 20: break
+            if len(row) != len(header): continue
+            for i in list(types):
+                try: complex(row[i]); t = complex
+                except (ValueError, OverflowError): t = len(row[i])
+                if types[i] is None: types[i] = t
+                elif types[i] != t: del types[i]
+        votes = 0
+        for i, t in types.items():
+            if isinstance(t, int): votes += 1 if len(header[i]) != t else -1
+            else:
+                try: complex(header[i]); votes -= 1
+                except (ValueError, TypeError): votes += 1
+        return votes > 0

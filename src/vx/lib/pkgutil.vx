@@ -1,0 +1,68 @@
+# Finding modules inside packages.
+import os, sys
+from collections import namedtuple as _nt
+__all__ = ["get_importer", "iter_importers", "walk_packages", "iter_modules", "get_data", "resolve_name", "extend_path", "ModuleInfo"]
+ModuleInfo = _nt("ModuleInfo", "module_finder name ispkg")
+def get_importer(path_item):
+    from importlib.machinery import FileFinder
+    return FileFinder(path_item)
+def iter_importers(fullname=""):
+    path = sys.path
+    if "." in fullname:
+        import importlib
+        path = importlib.import_module(fullname.rpartition(".")[0]).__path__
+    for p in path: yield get_importer(p)
+def iter_modules(path=None, prefix=""):
+    if isinstance(path, str): raise ValueError("path must be None or list of paths to look for modules in")
+    seen = set()
+    for d in sys.path if path is None else path:
+        try: names = sorted(os.listdir(d or "."))
+        except OSError: continue
+        for n in names:
+            base, ext = os.path.splitext(n)
+            full = os.path.join(d or ".", n)
+            pkg = os.path.isdir(full) and any([os.path.isfile(os.path.join(full, "__init__" + e)) for e in (".vx", ".py")])
+            if pkg: base = n
+            elif ext not in (".vx", ".py") or base == "__init__" or "." in base: continue
+            if base in seen or not base.isidentifier(): continue
+            seen.add(base)
+            yield ModuleInfo(get_importer(d), prefix + base, pkg)
+def walk_packages(path=None, prefix="", onerror=None):
+    for info in iter_modules(path, prefix):
+        yield info
+        if not info.ispkg: continue
+        try: __import__(info.name)
+        except ImportError:
+            if onerror is not None: onerror(info.name)
+        except Exception:
+            if onerror is None: raise
+            onerror(info.name)
+        else: yield from walk_packages(getattr(sys.modules[info.name], "__path__", None) or [], info.name + ".", onerror)
+def get_data(package, resource):
+    import importlib
+    m = importlib.import_module(package)
+    if not hasattr(m, "__file__"): return None
+    with open(os.path.join(os.path.dirname(m.__file__), *resource.split("/")), "rb") as f: return f.read()
+def resolve_name(name):
+    import importlib, re
+    m = re.match(r"^(?!\d)([\w.]+)(:(?!\d)([\w.]*))?$", name)
+    if not m: raise ValueError(f"invalid format: {name!r}")
+    if m[2] is not None:
+        obj = importlib.import_module(m[1])
+        parts = m[3].split(".") if m[3] else []
+    else:
+        parts = name.split(".")
+        path = parts.pop(0)
+        obj = importlib.import_module(path)
+        while parts:
+            try: obj = importlib.import_module(path + "." + parts[0]); path += "." + parts.pop(0)
+            except ImportError: break
+    for p in parts: obj = getattr(obj, p)
+    return obj
+def extend_path(path, name):
+    if not isinstance(path, list): return path
+    path = path[:]
+    for d in sys.path:
+        p = os.path.join(d, *name.split("."))
+        if os.path.isdir(p) and p not in path: path.append(p)
+    return path

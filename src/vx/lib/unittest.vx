@@ -1,0 +1,42 @@
+# Tests. The parts are in unittest.case, .suite, .loader, .result, .runner and .mock.
+import sys
+__all__ = ["TestResult", "TestCase", "IsolatedAsyncioTestCase", "TestSuite", "TextTestRunner", "TestLoader", "FunctionTestCase", "main", "defaultTestLoader", "SkipTest", "skip", "skipIf", "skipUnless", "expectedFailure", "TextTestResult", "installHandler", "registerResult", "removeResult", "removeHandler", "addModuleCleanup", "doModuleCleanups", "enterModuleContext"]
+from unittest.result import TestResult
+from unittest.case import addModuleCleanup, TestCase, FunctionTestCase, SkipTest, skip, skipIf, skipUnless, expectedFailure, doModuleCleanups, enterModuleContext
+from unittest.suite import BaseTestSuite, TestSuite
+from unittest.loader import TestLoader, defaultTestLoader
+from unittest.runner import TextTestRunner, TextTestResult
+def installHandler(): pass
+def registerResult(result): pass
+def removeResult(result): return True
+def removeHandler(method=None): return method
+class TestProgram:
+    def __init__(self, module="__main__", defaultTest=None, argv=None, testRunner=None, testLoader=defaultTestLoader, exit=True, verbosity=1, failfast=None, catchbreak=None, buffer=None, warnings=None, *, tb_locals=False, durations=None):
+        import argparse
+        argv = sys.argv if argv is None else argv
+        self.module = __import__(module, fromlist=["x"]) if isinstance(module, str) and module != "__main__" else sys.modules["__main__"] if module == "__main__" else module
+        p = argparse.ArgumentParser(prog="unittest")
+        p.add_argument("-v", "--verbose", dest="verbosity", action="store_const", const=2, default=verbosity); p.add_argument("-q", "--quiet", dest="verbosity", action="store_const", const=0)
+        p.add_argument("-f", "--failfast", action="store_true", default=bool(failfast)); p.add_argument("-b", "--buffer", action="store_true", default=bool(buffer)); p.add_argument("-c", "--catch", action="store_true"); p.add_argument("-k", dest="patterns", action="append")
+        discover = module is None and (len(argv) < 2 or argv[1] == "discover")
+        if discover:
+            p.add_argument("-s", "--start-directory", default="."); p.add_argument("-p", "--pattern", default="test*.py"); p.add_argument("-t", "--top-level-directory", default=None)
+            a = p.parse_args(argv[2:])
+        else: p.add_argument("tests", nargs="*"); a = p.parse_args(argv[1:])
+        if a.patterns: testLoader.testNamePatterns = [k if "*" in k else f"*{k}*" for k in a.patterns]
+        names = getattr(a, "tests", None) or ([defaultTest] if isinstance(defaultTest, str) else defaultTest)
+        if discover: self.test = testLoader.discover(a.start_directory, a.pattern, a.top_level_directory)
+        elif names: self.test = testLoader.loadTestsFromNames([n[:-3].replace("/", ".") if n.endswith((".py", ".vx")) else n for n in names], self.module if module is not None else None)
+        else: self.test = testLoader.loadTestsFromModule(self.module)
+        runner = testRunner if testRunner is not None else TextTestRunner
+        if isinstance(runner, type): runner = runner(verbosity=a.verbosity, failfast=a.failfast, buffer=a.buffer)
+        self.result = runner.run(self.test)
+        if exit: sys.exit(5 if self.result.testsRun == 0 and not self.result.skipped else not self.result.wasSuccessful())
+main = TestProgram
+def _cli(args): main(module=None, argv=["unittest"] + args)
+def __getattr__(name):
+    if name == "IsolatedAsyncioTestCase":
+        from unittest.async_case import IsolatedAsyncioTestCase
+        return IsolatedAsyncioTestCase
+    if name in ("mock", "util", "case", "suite", "loader", "runner", "result", "async_case"): __import__("unittest." + name); return sys.modules["unittest." + name]
+    raise AttributeError(f"module 'unittest' has no attribute {name!r}")

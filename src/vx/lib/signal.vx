@@ -1,0 +1,42 @@
+# Signals: handlers set here run when this program raises the signal itself; the operating system's Ctrl+C ends a program with KeyboardInterrupt.
+import enum as _e, os, sys
+class Signals(_e.IntEnum):
+    SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV, SIGUSR2, SIGPIPE, SIGALRM, SIGTERM = range(1, 16)
+    SIGCHLD, SIGCONT, SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGURG, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGWINCH = range(17, 29)
+class Handlers(_e.IntEnum): SIG_DFL, SIG_IGN = 0, 1
+class Sigmasks(_e.IntEnum): SIG_BLOCK, SIG_UNBLOCK, SIG_SETMASK = 0, 1, 2
+globals().update(Signals.__members__); globals().update(Handlers.__members__); globals().update(Sigmasks.__members__)
+NSIG = 65
+ItimerError = OSError
+def default_int_handler(signum=None, frame=None, /): raise KeyboardInterrupt
+_handlers = {n: Handlers.SIG_DFL for n in range(1, NSIG)}
+_handlers[2] = default_int_handler
+def _enum(v, c):
+    try: return c(v)
+    except ValueError: return v
+def signal(signalnum, handler, /):
+    n = int(signalnum)
+    if not 1 <= n < NSIG: raise ValueError("signal number out of range")
+    if not callable(handler) and handler not in (0, 1): raise TypeError("signal handler must be signal.SIG_IGN, signal.SIG_DFL, or a callable object")
+    if n in (9, 19): raise OSError(22, "Invalid argument")
+    old = _handlers[n]
+    _handlers[n] = _enum(handler, Handlers) if isinstance(handler, int) else handler
+    return old
+def getsignal(signalnum, /):
+    if not 1 <= int(signalnum) < NSIG: raise ValueError("signal number out of range")
+    return _handlers[int(signalnum)]
+def raise_signal(signalnum, /):
+    h = getsignal(signalnum)
+    if h == 1: return
+    if h == 0:
+        if signalnum in (17, 18, 23, 28): return
+        os._exit(128 + int(signalnum))
+    h(int(signalnum), sys._getframe(1))
+def valid_signals(): return {_enum(n, Signals) for n in range(1, NSIG) if n not in (32, 33)}
+def strsignal(signalnum, /): return {1: "Hangup", 2: "Interrupt", 3: "Quit", 6: "Aborted", 8: "Floating point exception", 9: "Killed", 11: "Segmentation fault", 13: "Broken pipe", 14: "Alarm clock", 15: "Terminated"}.get(int(signalnum))
+def siginterrupt(signalnum, flag, /): pass
+def set_wakeup_fd(fd, /, *, warn_on_full_buffer=True): return -1
+def pthread_sigmask(how, mask, /): return set()
+def alarm(seconds, /): raise NotImplementedError("signal.alarm() is not supported; use threading.Timer")
+def setitimer(which, seconds, interval=0.0, /): raise NotImplementedError("signal.setitimer() is not supported; use threading.Timer")
+def pause(): raise NotImplementedError("signal.pause() is not supported")

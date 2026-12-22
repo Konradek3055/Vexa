@@ -27,13 +27,17 @@ _c.close()
 AsyncGeneratorType = type(_ag())
 EllipsisType, NotImplementedType = type(...), type(NotImplemented)
 from _types import GenericAlias, UnionType, traceback as TracebackType, _Frame as FrameType, _Code as CodeType
-class ModuleType:
-    """module(name): a new module."""
-    def __new__(cls, name="", doc=None): return __new_module(name, doc)
-    def __instancecheck__(self, v): return False
 class _ModuleMeta(type):
-    def __instancecheck__(cls, v): return __is_module(v)
-ModuleType = _ModuleMeta("ModuleType", (), {"__new__": ModuleType.__dict__["__new__"], "__doc__": "module(name): a new module."})
+    def __instancecheck__(cls, v): return __is_module(v) if cls is ModuleType else type.__instancecheck__(cls, v)
+    def __repr__(cls): return "<class 'module'>" if cls is ModuleType else type.__repr__(cls)
+class ModuleType(metaclass=_ModuleMeta):
+    """module(name): a new module."""
+    def __new__(cls, name="", doc=None, *args, **kwargs): return __new_module(name, doc) if cls is ModuleType else object.__new__(cls)
+    def __init__(self, name, doc=None):                 # only for subclasses: their modules are ordinary objects
+        self.__name__, self.__doc__, self.__package__, self.__loader__, self.__spec__ = name, doc, None, None, None
+    def __repr__(self): return f"<module {self.__name__!r}>"
+ModuleType.__name__ = ModuleType.__qualname__ = "module"
+ModuleType.__module__ = "builtins"
 class CellType:
     def __init__(self, *v):
         if v: self.cell_contents = v[0]

@@ -402,8 +402,22 @@ Value VM::makeError(const std::string& kind, const std::string& msg) {
     roots.push_back(v);
     Value m = strv(msg);
     in->fields[str("message")] = m;
-    ObjList* args = list(); args->tuple = true; args->v.push_back(m);
+    ObjList* args = list(); args->tuple = true; if (!msg.empty()) args->v.push_back(m);
     in->fields[str("args")] = Value::obj(args);
+    // the fields programs look at, taken from the text of our own messages
+    auto quoted = [&](size_t from) { const size_t a = msg.find('\'', from), b = a == std::string::npos ? a : msg.find('\'', a + 1); return b == std::string::npos ? std::string() : msg.substr(a + 1, b - a - 1); };
+    if (kind == "ModuleNotFoundError") { in->fields[str("name")] = strv(quoted(0)); in->fields[str("msg")] = m; }
+    else if (kind == "ImportError") {
+        in->fields[str("msg")] = m;
+        if (const size_t at = msg.find("' from '"); at != std::string::npos) { in->fields[str("name")] = strv(quoted(at + 6)); in->fields[str("name_from")] = strv(quoted(0)); }
+    } else if (kind == "NameError" || kind == "UnboundLocalError") { if (const std::string n = quoted(0); !n.empty()) in->fields[str("name")] = strv(n); }
+    else if (kind == "AttributeError") { if (const size_t at = msg.find("no attribute '"); at != std::string::npos) in->fields[str("name")] = strv(quoted(at)); }
+    else if (kind == "SyntaxError" || kind == "IndentationError") {
+        const size_t at = msg.rfind(" ("), ln = msg.rfind(", line ");
+        const bool where = at != std::string::npos && ln != std::string::npos && ln > at && msg.back() == ')';
+        in->fields[str("msg")] = where ? strv(msg.substr(0, at)) : m;
+        if (where) { in->fields[str("filename")] = strv(msg.substr(at + 2, ln - at - 2)); in->fields[str("lineno")] = Value::num(std::atoi(msg.c_str() + ln + 7)); }
+    }
     roots.pop_back();
     return v;
 }
@@ -470,7 +484,7 @@ void VM::markObj(Obj* root) {
             case OT::Native: pv(((ObjNative*)o)->self); pv(((ObjNative*)o)->keep); break;
             case OT::Desc: { auto* d = (ObjDesc*)o; pv(d->fn); pv(d->setter); pv(d->deleter); break; }
             case OT::Lazy: { auto* z = (ObjLazy*)o; pv(z->fn); for (auto& x : z->its) pv(x); break; }
-            case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->qual); push(c->base); push(c->meta); push(c->module); push(c->nat); for (auto* s : c->slots) push(s); for (auto* b : c->mro) push(b); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
+            case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->qual); push(c->base); push(c->meta); push(c->module); push(c->nat); pv(c->ns); for (auto* s : c->slots) push(s); for (auto* b : c->mro) push(b); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
             case OT::Inst: { auto* i = (ObjInst*)o; push(i->cls); push(i->aux); if (i->fields.dict) push(i->fields.dict); else for (uint32_t k = 0; k < i->fields.n; k++) { push(i->fields.items[k].first); pv(i->fields.items[k].second); } break; }
             case OT::Bound: pv(((ObjBound*)o)->self); pv(((ObjBound*)o)->method); break;
             case OT::Range: break;
@@ -673,8 +687,17 @@ int64_t VM::intArg(Value v, const char* what) {
 // Guards against C++ recursion driven by script data (a list that contains itself, very deep nesting)
 
 std::string VM::toStr(Value v, bool repr) {
-    if (v.isObj() && (v.o->type == OT::List || v.o->type == OT::Dict) && dataDepth >= 100) return "[…]";
+    const bool container = v.isObj() && (v.o->type == OT::List || v.o->type == OT::Dict);
+    if (container) {
+        for (Obj* p : reprPath) if (p == v.o) {             // it contains itself
+            if (v.o->type == OT::List) return ((ObjList*)v.o)->tuple ? "(...)" : "[...]";
+            return ((ObjDict*)v.o)->isSet ? "set(...)" : "{...}";
+        }
+        if (dataDepth >= 100) return "[…]";
+    }
     DepthGuard g(dataDepth);
+    struct Path { std::vector<Obj*>& p; size_t n; ~Path() { p.resize(n); } } path{reprPath, reprPath.size()};
+    if (container && !v.o->sub) reprPath.push_back(v.o);
     if (v.isObj() && v.o->sub == 1) {            // class X(list) with its own __str__ / __repr__
         for (const char* n : {repr ? "__repr__" : "__str__", "__repr__"}) {
             if (!repr && n[2] == 'r' && v.o->type == OT::Str) break;            // str(text): the text itself
@@ -773,13 +796,13 @@ std::string VM::toStr(Value v, bool repr) {
             for (size_t i = 0; i < d->size(); i++) { if (i) r += ", "; r += toStr(d->keys()[i], true) + ": " + toStr(d->vals()[i], true); if (r.size() > limits.maxString) error("String would be too long"); }
             return r + "}";
         }
-        case OT::Closure: return "<function " + ((ObjClosure*)v.o)->fn->name + ">";
+        case OT::Closure: return "<function " + ((ObjClosure*)v.o)->fn->qualname() + ">";
         case OT::Native: return (((ObjNative*)v.o)->isType ? "<class '" + ((ObjNative*)v.o)->name + "'>" : "<built-in function " + ((ObjNative*)v.o)->name + ">");
         case OT::Module: {
             auto* d = ((ObjModule*)v.o)->d;
             auto text = [&](const char* k) { Value* x = d->find(strv(k)); return x && x->isObj() && x->o->type == OT::Str ? ((ObjStr*)x->o)->s : std::string(); };
             const std::string n = text("__name__"), f = text("__file__");
-            return "<module '" + (n.empty() ? "?" : n) + "'" + (f.empty() ? n == "__main__" ? ">" : " (built-in)>" : " from '" + f + "'>");
+            return "<module '" + (n.empty() ? "?" : n) + "'" + (f.empty() ? n == "__main__" || d->find(strv("__loader__")) ? ">" : " (built-in)>" : " from '" + f + "'>");
         }
         case OT::Bound: {
             auto* b = (ObjBound*)v.o;
@@ -1537,6 +1560,12 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 if (name->s == "__dict__") return Value::obj(dd);
                 if (name->s == "__class__") return getAttr(importModule(str("types")), str("ModuleType"));
                 if (Value* ga = dd->find(Value::obj(str("__getattr__")))) { Value a[1] = {Value::obj(name)}; return callValue(*ga, 1, a); }
+                if ((name->s == "__spec__" || name->s == "__loader__") && policy.profile != Policy::Sandbox) {
+                    Value self = obj, spec = callValue(getAttr(importModule(str("importlib.util")), str("_spec_of")), 1, &self);
+                    dd->set(strv("__spec__"), spec);
+                    dd->set(strv("__loader__"), spec.isNil() ? spec : getAttr(spec, str("loader")));
+                    return *dd->find(Value::obj(name));
+                }
                 // a submodule imported by someone else: `import os.path` / `import pkg.sub`
                 Value* mn = dd->find(strv("__name__"));
                 if (mn && mn->isObj() && mn->o->type == OT::Str) if (Value* sm = modules->find(text(((ObjStr*)mn->o)->s + "." + name->s))) return *sm;
@@ -1657,10 +1686,20 @@ void VM::setAttr(Value obj, ObjStr* name, Value v) {
         if (!key) key = str(SA);
         if (Value* m = ((ObjInst*)obj.o)->cls->lookup(key)) { Value args[3] = {obj, Value::obj(name), v}; callValue(*m, 3, args); return; }
     }
+    if (obj.isObj() && obj.o->type == OT::Class && ((ObjClass*)obj.o)->meta && !((ObjClass*)obj.o)->open)
+        if (Value* m = ((ObjClass*)obj.o)->meta->lookup(str("__setattr__"))) { Value args[3] = {obj, Value::obj(name), v}; callValue(*m, 3, args); return; }
     setAttrRaw(obj, name, v);
 }
 
 void VM::delAttrRaw(Value obj, ObjStr* name) {
+    if (obj.o->type == OT::Class) {
+        auto* c = (ObjClass*)obj.o;
+        classVer++;
+        if (!c->methods.erase(name)) fail("AttributeError", "type object '" + c->name->s + "'" + " has no attribute '" + name->s + "'");
+        c->order.erase(std::find(c->order.begin(), c->order.end(), name));
+        return;
+    }
+    if (obj.o->type != OT::Inst) return delAttr(obj, name);
     auto* in = (ObjInst*)obj.o;
     if (in->cls->anyProp()) if (Value* m = in->cls->lookup(name); m && m->isObj()) {
         if (m->o->type == OT::Desc && ((ObjDesc*)m->o)->kind == ObjDesc::Property) {
@@ -1693,16 +1732,15 @@ void VM::delAttr(Value obj, ObjStr* name) {
     }
     if (obj.isObj() && obj.o->type == OT::Class) {
         auto* c = (ObjClass*)obj.o;
-        classVer++;
-        if (!c->methods.erase(name)) fail("AttributeError", "type object '" + c->name->s + "'" + " has no attribute '" + name->s + "'");
-        c->order.erase(std::find(c->order.begin(), c->order.end(), name));
-        return;
+        if (c->meta && !c->open) if (Value* m = c->meta->lookup(str("__delattr__"))) { Value args[2] = {obj, Value::obj(name)}; callValue(*m, 2, args); return; }
+        return delAttrRaw(obj, name);
     }
     if (obj.isObj() && obj.o->type == OT::Closure && ((ObjClosure*)obj.o)->attrs && ((ObjClosure*)obj.o)->attrs->erase(Value::obj(name))) return;
     fail("AttributeError", std::string("Cannot delete attribute '") + name->s + "' of type " + typeName(obj));
 }
 
 Value VM::typeOf(Value v) {
+    if (moduleDict(v)) return getAttr(importModule(str("types")), str("ModuleType"));
     if (v.isObj() && v.o->type == OT::Inst) return Value::obj(((ObjInst*)v.o)->cls);
     if (v.isObj() && v.o->sub == 1) return Value::obj(subInfo(v.o)->cls);
     if (v.isObj() && v.o->type == OT::Class && ((ObjClass*)v.o)->meta) return Value::obj(((ObjClass*)v.o)->meta);
@@ -3438,6 +3476,7 @@ void VM::execute(size_t stopDepth) {
                         const size_t dot = cn->s.rfind('.');
                         auto* c = alloc<ObjClass>(dot == std::string::npos ? cn : str(cn->s.substr(dot + 1)));
                         if (dot != std::string::npos) c->qual = cn;
+                        c->open = true;
                         if (!objectClass && KSTR(arg)->s == "BaseException") c->flags = ObjClass::F_EXC;
                         push(Value::obj(c));
                         Value* mn = G->find(strv("__name__"));
@@ -3449,15 +3488,11 @@ void VM::execute(size_t stopDepth) {
                         if (gcPending) safePoint();
                         Value kwargs = pop();
                         auto* c = (ObjClass*)peek().o;
+                        c->open = false;
                         if (kwargs.isObj()) {
                             roots.push_back(kwargs);
                             auto* d = (ObjDict*)kwargs.o;
-                            Value mk = strv("metaclass");
-                            if (Value* m = d->find(mk)) {
-                                if (m->isObj() && m->o->type == OT::Class && (((ObjClass*)m->o)->flags & ObjClass::F_ISMETA)) { c->meta = (ObjClass*)m->o; c->flags |= ObjClass::F_META; }
-                                else if (!(m->isObj() && m->o->type == OT::Native && ((ObjNative*)m->o)->name == "type")) { roots.pop_back(); fail("TypeError", "metaclass must be a class derived from type"); }
-                                d->erase(mk);
-                            }
+                            pickMeta(c, d);
                             roots.pop_back();
                         }
                         {
@@ -3470,7 +3505,41 @@ void VM::execute(size_t stopDepth) {
                     }
                     case OP_SET_ANNOT: { Value fnv = stack[sp - 2]; if (fnv.isObj() && fnv.o->type == OT::Closure) ((ObjClosure*)fnv.o)->annot = stack[sp - 1].o; sp--; break; }
                     case OP_SET_OWNER: if (peek().isObj() && peek().o->type == OT::Closure) ((ObjClosure*)peek().o)->owner = (ObjClass*)slots[arg].o; break;
-                    case OP_DEL_ATTR: { SAVE(); Value o = pop(); delAttr(o, KSTR(arg)); break; }
+                    case OP_DEL_ATTR: {
+                        SAVE();
+                        Value o = pop();
+                        delAttr(o, KSTR(arg));
+                        if (o.isObj() && o.o->type == OT::Class && !((ObjClass*)o.o)->ns.isNil()) delIndex(((ObjClass*)o.o)->ns, (*consts)[arg]);
+                        break;
+                    }
+                    case OP_CLASS_PREP: {
+                        SAVE();
+                        {
+                            NativeScope scope(*this);
+                            prepareClass((ObjClass*)peek(1).o, peek());
+                        }
+                        sp -= 2;
+                        RELOAD();
+                        break;
+                    }
+                    case OP_CLASS_NAME: {
+                        SAVE();
+                        auto* c = (ObjClass*)peek().o;
+                        const Value key = (*consts)[arg];
+                        if (!c->ns.isNil()) {
+                            NativeScope scope(*this);
+                            if (contains(c->ns, key)) { Value v = getIndex(c->ns, key); peek() = v; break; }
+                        } else if (auto it = c->methods.find(KSTR(arg)); it != c->methods.end()) { peek() = it->second; break; }
+                        Value* v = G->find(key);
+                        if (!v && G != globals) v = globals->find(key);
+                        if (!v) v = lazyGlobal(KSTR(arg));
+                        if (!v && KSTR(arg)->s == "__module__" && c->module) { peek() = Value::obj(c->module); break; }
+                        if (!v && KSTR(arg)->s == "__qualname__") { peek() = Value::obj(c->qualname()); break; }
+                        if (!v) fail("NameError", "name '" + KSTR(arg)->s + "' is not defined");
+                        peek() = *v;
+                        RELOAD();
+                        break;
+                    }
                     case OP_UNPACK_EX: {
                         SAVE();
                         const size_t before = arg & 0xFFF, after = arg >> 12;
@@ -3569,6 +3638,7 @@ void VM::execute(size_t stopDepth) {
                         if (gcPending) { push(v); safePoint(); sp--; }
                         SAVE();
                         storeMember(*this, c, KSTR(arg), v);
+                        if (!c->ns.isNil()) { NativeScope scope(*this); setIndex(c->ns, (*consts)[arg], v); }
                         break;
                     }
                     case OP_GET_SUPER: {

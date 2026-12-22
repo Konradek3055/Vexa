@@ -6,7 +6,6 @@
 
 namespace vx {
 
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
 
 inline bool isType(Value v, OT t) { return v.isObj() && v.o->type == t; }
 inline void put(VM& vm, ObjDict* m, const char* name, NativeFn fn) { m->set(vm.strv(name), Value::obj(vm.alloc<ObjNative>(name, std::move(fn)))); }

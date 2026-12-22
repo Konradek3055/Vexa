@@ -267,7 +267,7 @@ public:
             int l = next().line;
             if (accept("from")) { if (asyncDepth) throw VxError("'yield from' inside async function", l); auto e = std::make_unique<Expr>(EK::YieldFrom, l); e->a = expr(); return e; }
             auto e = std::make_unique<Expr>(EK::Yield, l);
-            if (!(peek().t == TT::Newline || at(")") || at("]") || at("}") || at(",") || at("=") || peek().t == TT::Eof)) e->a = exprList();
+            if (!(peek().t == TT::Newline || at(")") || at("]") || at("}") || at(",") || at("=") || at(";") || peek().t == TT::Eof)) e->a = exprList();
             return e;
         }
         if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == ":=") {     // name := value

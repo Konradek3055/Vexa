@@ -1,0 +1,40 @@
+import io, sys, traceback
+class TestResult:
+    _previousTestClass = None
+    _moduleSetUpFailed = False
+    def __init__(self, stream=None, descriptions=None, verbosity=None, *, durations=None):
+        self.failfast, self.failures, self.errors, self.testsRun, self.skipped = False, [], [], 0, []
+        self.expectedFailures, self.unexpectedSuccesses, self.collectedDurations, self.shouldStop, self.buffer, self.tb_locals, self._saved = [], [], [], False, False, False, None
+    def startTest(self, test):
+        self.testsRun += 1
+        if self.buffer: self._saved = sys.stdout, sys.stderr; sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+    def stopTest(self, test):
+        if self._saved: sys.stdout, sys.stderr = self._saved; self._saved = None
+    def startTestRun(self): pass
+    def stopTestRun(self): pass
+    def stop(self): self.shouldStop = True
+    def _stop(self):
+        if self.failfast: self.stop()
+    def addError(self, test, err): self.errors.append((test, self._exc_info_to_string(err, test))); self._stop()
+    def addFailure(self, test, err): self.failures.append((test, self._exc_info_to_string(err, test))); self._stop()
+    def addSubTest(self, test, subtest, err):
+        if err is not None: (self.failures if issubclass(err[0], test.failureException) else self.errors).append((subtest, self._exc_info_to_string(err, test))); self._stop()
+    def addSuccess(self, test): pass
+    def addSkip(self, test, reason): self.skipped.append((test, reason))
+    def addExpectedFailure(self, test, err): self.expectedFailures.append((test, self._exc_info_to_string(err, test)))
+    def addUnexpectedSuccess(self, test): self.unexpectedSuccesses.append(test); self._stop()
+    def addDuration(self, test, elapsed): self.collectedDurations.append((str(test), elapsed))
+    def wasSuccessful(self): return not self.failures and not self.errors and not self.unexpectedSuccesses
+    def _exc_info_to_string(self, err, test):
+        t, v, tb = err
+        while tb is not None and tb.tb_frame.f_code.co_filename.startswith("<unittest"): tb = tb.tb_next
+        x = traceback.TracebackException(t, v, tb, compact=True)
+        if isinstance(v, AssertionError):
+            while x.stack and x.stack[-1].filename.startswith("<unittest"): x.stack.pop()
+        s = "".join(x.format())
+        if self.buffer and self._saved:
+            for n, f in (("Stdout", sys.stdout), ("Stderr", sys.stderr)):
+                if o := f.getvalue(): s += f"\n{n}:\n{o if o.endswith(chr(10)) else o + chr(10)}"
+        return s
+    def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} run={self.testsRun} errors={len(self.errors)} failures={len(self.failures)}>"
+def failfast(method): return method

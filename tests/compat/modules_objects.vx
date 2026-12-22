@@ -1,0 +1,18 @@
+l=[1]; l.append(l); print(l); d={}; d["a"]=d; print(d); t=([],); t[0].append(t); print(t); s={1:[l]}; print(s)
+import collections; q=collections.deque(); q.append(q); print(q)
+import sys, types
+print(type(sys), isinstance(sys, types.ModuleType), type(sys) is types.ModuleType, sys.__class__)
+m=types.ModuleType("mm","doc"); m.x=1; print(m, m.__dict__["x"], vars(m)["__doc__"], sorted(k for k in dir(m)))
+class LM(types.ModuleType):
+    def __init__(self, n): super().__init__(n); self.z=5
+    def __getattr__(self, n):
+        if n=="lazy": return 7
+        raise AttributeError(n)
+lm=LM("lm"); print(lm.__name__, lm.z, lm.lazy, isinstance(lm, types.ModuleType)); sys.modules["lm"]=lm
+import lm as q; print(q.lazy, q is lm)
+from lm import z, lazy; print(z, lazy)
+del m.x
+try: m.x
+except AttributeError as e: print(e)
+try: iter(sys)
+except TypeError as e: print(e)

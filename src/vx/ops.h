@@ -24,6 +24,8 @@ enum Op : uint8_t {
     OP_DICT_PUT, OP_DICT_MERGE,     // {**a, k: v}; merge arg 1 = call keywords (duplicates are an error)
     OP_CONVERT,         // f"{x!r}": 1 repr, 2 str, 3 ascii
     OP_CLASS_END, OP_SET_OWNER, OP_DEL_ATTR,
+    OP_CLASS_PREP,      // class, keywords → class, keywords: runs __prepare__ of the metaclass
+    OP_CLASS_NAME,      // class → value of a name read in the class body: its namespace, then the globals
     OP_EXC_SAVE, OP_EXC_RESTORE,    // slot that keeps the outer error while an except block runs
     OP_AWAIT,           // object → iterator for `await` (then YIELD_FROM)
     OP_LL_BIN, OP_LK_BIN, OP_LL_CMP, OP_LK_CMP,     // local op local, local op constant: a | b << 8 | op << 20 (local: 8 bits, constant: 12 bits)

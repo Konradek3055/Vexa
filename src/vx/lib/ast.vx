@@ -1,0 +1,102 @@
+# Values from source text. VX has no syntax tree for programs to look at, so parse() is not available.
+__all__ = ["literal_eval"]
+def literal_eval(node_or_string):
+    if not isinstance(node_or_string, str): raise ValueError(f"malformed node or string: {node_or_string!r}")
+    return _Reader(node_or_string.lstrip(" \t")).run()
+class _Reader:
+    """Reads literals only: no names, calls or attributes, so any text is safe."""
+    import re as _re
+    _token = _re.compile(r"""\s*(?:\#[^\n]*\n\s*)*(?:(?P<str>(?:[rRbBuU]{0,2})(?:'\''(?:\\.|[^\\])*?'\''|\"\"\"(?:\\.|[^\\])*?\"\"\"|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"))|(?P<num>0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?[jJ]?)|(?P<name>[A-Za-z_]\w*)|(?P<op>[\[\](){},:+-])|(?P<end>\Z))""", _re.S)
+    def __init__(self, text): self.text, self.pos = text, 0; self.next()
+    def next(self):
+        m = self._token.match(self.text, self.pos)
+        if m is None: self.wrong()
+        self.pos, self.kind, self.value = m.end(), m.lastgroup, m[m.lastgroup]
+    def wrong(self):
+        try: compile(self.text, "<unknown>", "eval")
+        except SyntaxError: raise
+        raise ValueError(f"malformed node or string: {self.text!r}")
+    def op(self, c):
+        if self.kind == "op" and self.value == c: self.next(); return True
+        return False
+    def run(self):
+        v = self.sequence_or_value(None)
+        if self.kind != "end": self.wrong()
+        return v
+    def sequence_or_value(self, close):
+        first = self.item()
+        if not self.op(","): return first
+        out = [first]
+        while self.kind != "end" and not (self.kind == "op" and self.value == close):
+            out.append(self.item())
+            if not self.op(","): break
+        return tuple(out)
+    def item(self):
+        v = self.signed()
+        while self.kind == "op" and self.value in "+-":         # 1+2j
+            sign = self.value
+            self.next()
+            w = self.atom()
+            if type(v) not in (int, float) or type(w) is not complex: self.wrong()
+            v = v + w if sign == "+" else v - w
+        return v
+    def signed(self):
+        if self.kind == "op" and self.value in "+-":
+            sign = self.value
+            self.next()
+            v = self.signed()
+            if type(v) not in (int, float, complex): self.wrong()
+            return -v if sign == "-" else v
+        return self.atom()
+    def atom(self):
+        kind, value = self.kind, self.value
+        if kind == "str":
+            self.next()
+            v = eval(value)
+            while self.kind == "str":
+                w = eval(self.value)
+                if type(w) is not type(v): self.wrong()
+                v += w
+                self.next()
+            return v
+        if kind == "num": self.next(); return eval(value)
+        if kind == "name":
+            if value in ("True", "False", "None"): self.next(); return {"True": True, "False": False, "None": None}[value]
+            if value == "set":
+                self.next()
+                if self.op("(") and self.op(")"): return set()
+            self.wrong()
+        if self.op("("):
+            if self.op(")"): return ()
+            v = self.sequence_or_value(")")
+            if not self.op(")"): self.wrong()
+            return v
+        if self.op("["):
+            out = []
+            while not self.op("]"):
+                out.append(self.item())
+                if not self.op(","):
+                    if not self.op("]"): self.wrong()
+                    break
+            return out
+        if self.op("{"):
+            if self.op("}"): return {}
+            k = self.item()
+            if self.op(":"):
+                d = {k: self.item()}
+                while self.op(","):
+                    if self.kind == "op" and self.value == "}": break
+                    k = self.item()
+                    if not self.op(":"): self.wrong()
+                    d[k] = self.item()
+            else:
+                d = {k}
+                while self.op(","):
+                    if self.kind == "op" and self.value == "}": break
+                    d.add(self.item())
+            if not self.op("}"): self.wrong()
+            return d
+        self.wrong()
+def __getattr__(name):
+    if name in ("parse", "unparse", "walk", "NodeVisitor", "NodeTransformer", "dump"): raise AttributeError(f"ast.{name} is not available in VX (only ast.literal_eval is)")
+    raise AttributeError(f"module 'ast' has no attribute {name!r}")

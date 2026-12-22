@@ -1,0 +1,66 @@
+# Number and money formats; VX always runs in the "C" locale with UTF-8 text.
+import re
+LC_CTYPE, LC_NUMERIC, LC_TIME, LC_COLLATE, LC_MONETARY, LC_MESSAGES, LC_ALL, CHAR_MAX = 0, 1, 2, 3, 4, 5, 6, 127
+class Error(Exception): pass
+_conv = {"int_curr_symbol": "", "currency_symbol": "", "mon_decimal_point": "", "mon_thousands_sep": "", "mon_grouping": [], "positive_sign": "", "negative_sign": "", "int_frac_digits": 127, "frac_digits": 127, "p_cs_precedes": 127, "p_sep_by_space": 127, "n_cs_precedes": 127, "n_sep_by_space": 127, "p_sign_posn": 127, "n_sign_posn": 127, "decimal_point": ".", "thousands_sep": "", "grouping": []}
+_override_localeconv = {}
+def localeconv(): return {**_conv, **_override_localeconv}
+def setlocale(category, locale=None):
+    if isinstance(locale, tuple): locale = ".".join([x for x in locale if x])
+    if locale in (None, "", "C", "POSIX", "C.UTF-8", "C.utf8"): return "C.UTF-8" if category in (LC_CTYPE,) else "C"
+    raise Error("unsupported locale setting")
+def getlocale(category=LC_CTYPE): return ("en_US", "UTF-8") if category == LC_CTYPE else (None, None)
+def getdefaultlocale(envvars=()): return ("en_US", "UTF-8")
+def getpreferredencoding(do_setlocale=True): return "utf-8"
+def getencoding(): return "utf-8"
+def normalize(localename): return localename
+def resetlocale(category=LC_ALL): pass
+def strcoll(a, b): return (a > b) - (a < b)
+def strxfrm(s): return s
+def _group(s, monetary=False):
+    c = localeconv()
+    sep, grouping = c["mon_thousands_sep" if monetary else "thousands_sep"], c["mon_grouping" if monetary else "grouping"]
+    if not grouping or not sep: return s, 0
+    tail = ""
+    if s[-1] == " ": t = s.rstrip(); tail, s = s[len(t):], t
+    m = re.match(r"([^\d]*)(\d+)(.*)", s)
+    if not m: return s + tail, 0
+    head, digits, rest = m.groups()
+    out, i = [], 0
+    size = grouping[0]
+    while digits:
+        if i < len(grouping):
+            if grouping[i] == CHAR_MAX: out.append(digits); break
+            size = grouping[i] or size
+            i += 1
+        out.append(digits[-size:])
+        digits = digits[:-size]
+    return head + sep.join(reversed(out)) + rest + tail, len(out) - 1
+def format_string(f, val, grouping=False, monetary=False):
+    spec = re.compile(r"%(?:\((?P<key>.*?)\))?(?P<modifiers>[-#0-9 +*.hlL]*?)[eEfFgGdiouxXcrs%]")
+    parts, new = list(spec.finditer(f)), spec.sub("%s", f)
+    out, i = [], 0
+    if not isinstance(val, (tuple, dict)): val = (val,)
+    for p in parts:
+        t = p.group()
+        if t[-1] == "%": out.append("%"); continue
+        if isinstance(val, dict): v = (val,) if p["key"] else val
+        else: n = 1 + p["modifiers"].count("*"); v = val[i:i + n]; i += n
+        s = t % (v if not isinstance(val, dict) else val)
+        if t[-1] in "eEfFgG" and grouping: s = _group(s, monetary)[0]
+        elif t[-1] in "diu" and grouping: s = _group(s, monetary)[0]
+        out.append(s.replace(".", localeconv()["decimal_point"]) if t[-1] in "eEfFgG" else s)
+    return new % tuple(out)
+def currency(val, symbol=True, grouping=False, international=False):
+    c = localeconv()
+    digits = c["int_frac_digits" if international else "frac_digits"]
+    if digits == 127: raise ValueError("Currency formatting is not possible using the 'C' locale.")
+    s = "<" + _group(f"{abs(val):.{digits}f}", True)[0] + ">" if grouping else f"<{abs(val):.{digits}f}>"
+    if symbol: s = c["currency_symbol"] + s
+    return ("-" if val < 0 else "") + s.replace("<", "").replace(">", "")
+def str(val): return format_string("%.12g", val)
+def delocalize(s): return s.replace(localeconv()["thousands_sep"], "").replace(localeconv()["decimal_point"], ".") if localeconv()["thousands_sep"] else s.replace(localeconv()["decimal_point"], ".")
+def localize(s, grouping=False, monetary=False): return s
+def atof(s, func=float): return func(delocalize(s))
+def atoi(s): return int(delocalize(s))
+def nl_langinfo(key): return ""

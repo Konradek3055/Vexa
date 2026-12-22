@@ -1,59 +1,83 @@
-from enum import Enum, IntEnum, StrEnum, Flag, IntFlag, auto, unique
-class Color(Enum):
-    RED = 1
-    GREEN = 2
-    BLUE = auto()
-    CRIMSON = 1
-    def describe(self): return f"{self.name}={self.value}"
+import enum
+from enum import *
+def t(f,*a,**k):
+    try: return f(*a,**k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+class C(Enum):
+    RED=1; GREEN=2; CRIMSON=1
+    def hi(self): return self.name.lower()
     @classmethod
-    def default(cls): return cls.GREEN
-print(Color.RED, repr(Color.RED), Color.BLUE.value, Color.CRIMSON is Color.RED, Color(2), Color["GREEN"], Color.RED.describe(), Color.default())
-print(list(Color), len(Color), Color.RED == Color.RED, Color.RED == 1, Color.RED != Color.BLUE, Color.RED in Color, {Color.RED: "r"}[Color(1)], list(Color.__members__), isinstance(Color.RED, Color))
-for bad in [lambda: Color(9), lambda: Color["X"], lambda: Color.RED < Color.BLUE, lambda: setattr(Color.RED, "value", 5)]:
-    try:
-        bad()
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
-        print(type(e).__name__, e if isinstance(e, (ValueError, KeyError)) else "")
-class Planet(Enum):
-    EARTH = (5.97, 6.37)
-    MARS = (0.64, 3.39)
-    def __init__(self, mass, radius):
-        self.mass = mass
-        self.radius = radius
+    def first(cls): return cls.RED
     @property
-    def ratio(self): return round(self.mass / self.radius, 3)
-print(Planet.EARTH.ratio, Planet.MARS.mass, Planet((0.64, 3.39)))
-class Level(IntEnum):
-    LOW = 1
-    HIGH = 10
-print(Level.HIGH > Level.LOW, Level.HIGH + 1, Level.LOW == 1, sorted([Level.HIGH, Level.LOW]), [0, 5][Level.LOW], str(Level.HIGH), f"{Level.HIGH}", int(Level.HIGH), repr(Level(10)), max(Level), {1: "one"}[Level.LOW], Level.HIGH * 2, 20 / Level.HIGH, "%d" % Level.HIGH, isinstance(Level.LOW, IntEnum))
-class Mode(StrEnum):
-    READ = auto()
-    WRITE = "w"
-print(Mode.READ, Mode.WRITE == "w", Mode.READ.upper(), f"{Mode.READ:>6}", repr(Mode.READ), Mode("w"), "ea" in Mode.READ)
-class Kind(str, Enum):
-    A = "a"
-print(Kind.A == "a", Kind("a") is Kind.A, Kind.A.value, repr(Kind.A), Kind.A.name)
-class Perm(Flag):
-    R = auto()
-    W = auto()
-    X = auto()
-    RW = R | W
-rw = Perm.R | Perm.W
-print(rw, rw is Perm.RW, Perm.R in rw, Perm.X in rw, bool(rw & Perm.X), repr(Perm.R | Perm.X), (rw ^ Perm.R), ~Perm.R, list(rw), Perm(0), Perm.X.value)
-class Bits(IntFlag):
-    A = 1
-    B = 2
-print(Bits.A | Bits.B, int(Bits.A | Bits.B), Bits.A | 2 == 3, Bits(3))
-try:
+    def dbl(self): return self.value*2
+print(list(C), C.RED, repr(C.RED), C(1), C["GREEN"], C.CRIMSON is C.RED, C.__members__, len(C), C.RED.hi(), C.first(), C.RED.dbl, t(C,9), t(lambda: C["x"]), C.RED in C, 1 in C, 9 in C, hash(C.RED)==hash(C.RED), bool(C.RED), C.__name__)
+class F(Flag):
+    A=auto(); B=auto(); D=auto(); AB=A|B
+print(F.A|F.D, repr(F.A|F.D), F.AB, ~F.A, F(0), repr(F(0)), list(F.AB), len(F.AB), F.A in F.AB, F(3), t(F,8), bool(F(0)), F.A^F.AB, F.A&F.B, list(F), F.A.name, (F.A|F.D).name, (F.A|F.D).value)
+class IF(IntFlag): R=4; W=2; X=1
+print(IF.R|IF.W, repr(IF.R|IF.W), IF(8), repr(IF(9)), IF.R|8, ~IF.R, IF.R+1, isinstance(IF.R,int), f"{IF.R}", str(IF.R|IF.X))
+class I(IntEnum): ONE=1; TWO=2
+print(I.ONE, repr(I.ONE), I.ONE<I.TWO, I.ONE+1, f"{I.ONE:03}", I(2), sorted([I.TWO,I.ONE]), [10,20,30][I.ONE], I.ONE==1)
+class S(StrEnum): FOO=auto(); BAR="b"
+print(S.FOO, repr(S.FOO), S.FOO=="foo", S.BAR.upper(), f"{S.BAR:>3}")
+class P(Enum):
+    EARTH=(5.9,6.3); MARS=(6.4,3.3)
+    def __init__(self,m,r): self.m,self.r=m,r
+print(P.EARTH.m, P.MARS.value, P((6.4,3.3)))
+class M(Enum):
+    X=1
+    @classmethod
+    def _missing_(cls,v): return cls.X if v=="any" else None
+print(M("any"), t(M,"zz"))
+print(Enum("Anim","ant bee"), list(Enum("Anim","ant bee",start=5)), list(Enum("Q",{"a":1})), list(Enum("Q",[("z",3)],type=int)))
+def dup():
     @unique
-    class Dup(Enum):
-        A = 1
-        B = 1
-except ValueError as e:
-    print(e)
-match Color.RED:
-    case Color.GREEN: print("green")
-    case Color.RED: print("matched red")
-Animal = Enum("Animal", "CAT DOG")
-print(list(Animal), Animal.DOG.value)
+    class U(Enum): A=1; B=1
+print(t(dup))
+class G(Enum):
+    def _generate_next_value_(name,start,count,last): return name*2
+    AA=auto(); BB=auto()
+print(list(G), G.AA.value)
+def re1(): C.RED=5
+def re2(): 
+    class Z(C): pass
+def re3():
+    class Z(Enum): A=1; A=2
+def re4(): del C.RED
+print(t(re1),t(re2),t(re3),t(re4))
+class O(Enum):
+    _order_="A B"; _ignore_=["tmp"]; tmp=5; A=1; B=2
+print(list(O), hasattr(O,"tmp"))
+class ST(Flag, boundary=STRICT): A=1; B=2
+class CO(Flag, boundary=CONFORM): A=1; B=2
+class EJ(Flag, boundary=EJECT): A=1; B=2
+print(t(ST,5), CO(5), EJ(5), type(EJ(5)))
+class N(Enum):
+    A=1
+    @member
+    def f(self): return 1
+    @nonmember
+    class Inner: pass
+    k=nonmember(5)
+@verify(CONTINUOUS)
+class V1(IntEnum): A=1; B=2
+def v2():
+    @verify(CONTINUOUS)
+    class V(IntEnum): A=1; B=5
+print(t(v2))
+def v3():
+    @verify(UNIQUE)
+    class V(IntEnum): A=1; B=1
+print(t(v3))
+class DD(str, Enum): A="x"; B="y"
+print(DD.A, repr(DD.A), DD.A=="x", f"{DD.A}", "x" in DD)
+import pickle,copy; print(pickle.loads(pickle.dumps(C.RED)) is C.RED, copy.deepcopy(F.A) is F.A)
+print(C.RED.__class__, C.__doc__, C.RED.__objclass__ if hasattr(C.RED,"__objclass__") else 0, dir(C)[:3], C.RED.name.__class__, reversed(C).__class__ is not None, list(reversed(C)), C.RED.value, C._member_map_, C._value2member_map_, C._member_names_)
+import dataclasses
+class Ab(Enum):
+    def __str__(self): return "s"+self.name
+    def __eq__(self,o): return self is o
+    def __hash__(self): return 1
+    Z=[1,2]
+print(Ab.Z, f"{Ab.Z}", Ab([1,2]), {Ab.Z:1})
+print(isinstance(C, EnumType), EnumMeta is EnumType, issubclass(I,int), I.__bases__)

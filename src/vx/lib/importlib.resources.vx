@@ -1,0 +1,30 @@
+# Data files inside packages.
+from contextlib import contextmanager as _cm
+from pathlib import Path as _Path
+__all__ = ["Package", "Anchor", "as_file", "files", "contents", "is_resource", "open_binary", "open_text", "path", "read_binary", "read_text"]
+Package = Anchor = object
+def _module(anchor):
+    if anchor is None:
+        import sys
+        return sys.modules[sys._getframe(2).f_globals["__name__"].rpartition(".")[0] or sys._getframe(2).f_globals["__name__"]]
+    if isinstance(anchor, str):
+        from importlib import import_module
+        return import_module(anchor)
+    return anchor
+def files(anchor=None):
+    m = _module(anchor)
+    p = getattr(m, "__path__", None)
+    if p: return _Path(list(p)[0])
+    f = getattr(m, "__file__", None)
+    if f is None: raise TypeError(f"{m.__name__!r} has no files")
+    return _Path(f).parent
+@_cm
+def as_file(path): yield path
+def _at(anchor, names): return files(anchor).joinpath(*names)
+def open_binary(anchor, *path_names): return _at(anchor, path_names).open("rb")
+def open_text(anchor, *path_names, encoding="utf-8", errors="strict"): return _at(anchor, path_names).open("r", encoding=encoding, errors=errors)
+def read_binary(anchor, *path_names): return _at(anchor, path_names).read_bytes()
+def read_text(anchor, *path_names, encoding="utf-8", errors="strict"): return _at(anchor, path_names).read_text(encoding=encoding, errors=errors)
+def path(anchor, *path_names): return as_file(_at(anchor, path_names))
+def is_resource(anchor, *path_names): return _at(anchor, path_names).is_file()
+def contents(anchor, *path_names): return (p.name for p in _at(anchor, path_names).iterdir())

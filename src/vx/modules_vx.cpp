@@ -7,7 +7,6 @@
 
 namespace vx {
 
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
 // Returns true and installs the module if `name` is one of the VX-written standard modules.
 void VM::emitText(const std::string& text, bool err, bool flush) {
     if (writeRaw) { if (!text.empty()) writeRaw(text, err); return; }
@@ -78,7 +77,7 @@ void VM::runModule(const std::string& name, const std::string& src) {
     compilingGlobals = mod;
     NativeScope ns(*this);
     ObjFunc* fn;
-    try { fn = compile(*this, src, "<" + name + ">"); } catch (...) { compilingGlobals = saved; modules->erase(strv(name)); throw; }
+    try { fn = compile(*this, src, "<" + name + ">"); } catch (VxError& e) { compilingGlobals = saved; modules->erase(strv(name)); if (e.kind.empty() && !e.fatal) fail("SyntaxError", std::string(e.what()) + " (<" + name + ">, line " + std::to_string(e.line) + ")"); throw; }
     compilingGlobals = saved;
     try { callValue(Value::obj(alloc<ObjClosure>(fn)), 0, nullptr); } catch (...) { modules->erase(strv(name)); throw; }
 }

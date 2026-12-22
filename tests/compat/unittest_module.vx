@@ -1,0 +1,74 @@
+import unittest, io, ast, traceback, re, asyncio
+from unittest import mock
+def t(f, *a, **k):
+    try: return f(*a, **k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+class T(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls): print("setUpClass")
+    @classmethod
+    def tearDownClass(cls): print("tearDownClass")
+    def setUp(self): self.addCleanup(print, "cleanup", self._testMethodName)
+    def test_ok(self): self.assertEqual(1, 1); self.assertRaises(ValueError, int, "x")
+    def test_fail(self): self.assertEqual([1, 2, 3], [1, 5, 3], "why")
+    def test_error(self): raise KeyError("k")
+    @unittest.skip("later")
+    def test_skip(self): pass
+    @unittest.expectedFailure
+    def test_expected(self): self.fail("x")
+    @unittest.expectedFailure
+    def test_unexpected(self): pass
+    def test_sub(self):
+        for i in range(4):
+            with self.subTest("m", i=i): self.assertNotEqual(i % 2, 1)
+    def test_logs(self):
+        import logging
+        with self.assertLogs("a.b", "INFO") as cm: logging.getLogger("a.b").info("hey %d", 5)
+        self.assertEqual(cm.output, ["INFO:a.b:hey 5"])
+    def test_doc(self):
+        "First line."
+        with self.assertRaisesRegex(TypeError, "b.d") as cm: raise TypeError("bad")
+        self.assertEqual(str(cm.exception), "bad")
+        with self.assertWarns(UserWarning): __import__("warnings").warn("w")
+class A(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self): self.x = 1
+    async def test_a(self): await asyncio.sleep(0); self.assertEqual(self.x, 1)
+out = io.StringIO()
+r = unittest.TextTestRunner(out, verbosity=2).run(unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromTestCase(c) for c in (T, A)]))
+text = re.sub(r"in \d+\.\d+s", "in Xs", out.getvalue())
+print("\n".join([l for l in text.splitlines() if not re.match(r"\s+[\^~]+$", l)]))
+print(r, r.wasSuccessful(), len(r.failures), len(r.errors))
+C = unittest.TestCase()
+for n, a in (("assertEqual", ("a\nb\n", "a\nc\n")), ("assertEqual", ({"a": 1}, {"a": 2})), ("assertEqual", ({1, 2}, {2, 3})), ("assertEqual", ((1,), (1, 2))), ("assertEqual", ("x" * 200 + "a", "x" * 200 + "b")), ("assertTrue", (0,)), ("assertIn", (1, [2])), ("assertIs", (1, 2)), ("assertIsNone", (5,)), ("assertAlmostEqual", (1.0, 1.1)), ("assertAlmostEqual", (1, 1.00000001)),
+             ("assertCountEqual", ([1, 2, 2], [2, 1, 1])), ("assertRegex", ("abc", "x")), ("assertNotRegex", ("abc", "b")), ("assertGreater", (1, 2)), ("assertIsInstance", (1, str)), ("assertRaises", (ValueError, int, "5")), ("assertListEqual", ([], ())), ("assertLess", (1, 2))): print(n, t(getattr(C, n), *a))
+# mock
+m = mock.Mock(return_value=3); print(m(1, a=2), m.called, m.call_count, m.call_args, m.call_args_list, m.call_args.args, m.call_args.kwargs, m.assert_called_with(1, a=2), t(m.assert_called_with, 5), t(m.assert_not_called))
+m = mock.Mock(side_effect=[1, 2, ValueError("e")]); print(m(), m(), t(m), t(m))
+m = mock.MagicMock(); m.a.b.c(5); m["x"] = 1; m.__len__.return_value = 4; print(m.mock_calls, len(m), bool(m), int(m), m.a.b.c.call_args, isinstance(m, mock.Mock), [x for x in m])
+m = mock.Mock(spec=["x"]); m.x; print(t(lambda: m.y)); m.configure_mock(**{"x.return_value": 7}); print(m.x())
+import os.path, json
+with mock.patch("os.path.exists", return_value="yes") as p: print(os.path.exists("q"), p.call_count)
+print(os.path.exists("/nonexistent"))
+with mock.patch.object(json, "dumps", new=lambda o: "D"): print(json.dumps(1))
+with mock.patch.dict("os.environ", {"ZZ": "1"}, clear=False): print(__import__("os").environ["ZZ"])
+@mock.patch("json.loads")
+def f(a, l): l.return_value = a; return json.loads("x")
+print(f(5), json.loads("6"), mock.call(1, b=2), mock.ANY == 5, mock.sentinel.foo)
+with mock.patch("builtins.open", mock.mock_open(read_data="l1\nl2\n")) as o:
+    with open("f") as h: print(h.read(), o.call_args)
+class K:
+    def m(self, a, b=1): return a
+s = mock.create_autospec(K); i = s(); i.m(1); print(t(i.m), i.m.call_args)
+am = mock.AsyncMock(return_value=8); print(asyncio.run(am(1)), am.await_count)
+m = mock.Mock(); m.f(1); m.g(2); m.assert_has_calls([mock.call.f(1), mock.call.g(2)]); print(t(m.f.assert_called_once_with, 2)); m.reset_mock(); print(m.mock_calls)
+with mock.patch.object(K, "m", autospec=True) as q: K().m(5); print(q.call_count)
+for s in ("[1, 'a', (2,), {'k': [None, True]}, {1, 2}, -5, 2.5e3, 1+2j, b'x', ()]", "  5", "'a' 'b'", "{}", "set()", "(1)", "0x1f", "[1,]", '"""q\n"""'): print(ast.literal_eval(s))
+for s in ("f(1)", "a", "1+1", "[1", "", "x.y", "{**a}"): print(t(ast.literal_eval, s).split(":")[0])
+def rec(n): return 1 / 0 if n == 0 else rec(n - 1)
+try: rec(8)
+except ZeroDivisionError as e: print("\n".join([l for l in traceback.format_exc().splitlines() if "^" not in l and "~" not in l]).replace(__file__, "F").replace(": float division by zero", ": division by zero"))
+try:
+    raise ExceptionGroup("g", [ValueError(1), ExceptionGroup("h", [KeyError("k")])])
+except ExceptionGroup as e: print("".join(traceback.format_exception(e)).replace(__file__, "F"))
+def g(): return traceback.extract_stack()[-1].name, "g" in traceback.format_stack()[-1]
+print(g(), traceback.format_exception_only(ValueError("x")), traceback.format_exception_only(SyntaxError("bad", ("f.py", 3, 2, "a b", 3, 3))))

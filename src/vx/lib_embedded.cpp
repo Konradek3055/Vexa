@@ -310,6 +310,7 @@ def _join_group(original, rest, new):
     if len(new) == 1 and rest is None:
         raise new[0]
     raise BaseExceptionGroup("", new + ([rest] if rest is not None else []))
+BaseExceptionGroup.__module__ = ExceptionGroup.__module__ = "builtins"
 )VX", nullptr};
 const char* const M4[] = {R"VX(# profile: standard
 # open(): file objects on top of the native file handles.
@@ -1091,7 +1092,14 @@ def _union_type(a, b):
     return out[0] if len(out) == 1 else UnionType(tuple(out))
 
 class _Code:
+    def __repr__(self): return f'<code object {self.co_name} at {id(self):#x}, file "{self.co_filename}", line {self.co_firstlineno}>'
     def __init__(self, file, name, line): self.co_filename, self.co_name, self.co_qualname, self.co_firstlineno = file, name, name, line
+_Code.__name__ = _Code.__qualname__ = "code"
+_Code.__module__ = "builtins"
+def _code_from(attributes):
+    c = object.__new__(_Code)
+    c.__dict__.update(attributes)
+    return c
 class _Frame:
     def __init__(self, file, name, line):
         self.f_code = _Code(file, name, line)
@@ -1103,14 +1111,14 @@ class traceback:
     @staticmethod
     def of(exc):
         tb = None
-        for file, line, name in reversed(__exc_trace(exc)):
+)VX", R"VX(        for file, line, name in reversed(__exc_trace(exc)):
             tb = traceback(tb, _Frame(file, name, line), line)
         return tb
 _Traceback = traceback
 
 class property_base:                    # what `class X(property)` inherits from
     __stands_for__ = "property"
-)VX", R"VX(    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
+    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
         self.fget, self.fset, self.fdel = fget, fset, fdel
         self.__doc__ = doc if doc is not None else getattr(fget, "__doc__", None)
     def __set_name__(self, owner, name): self.__name__ = name
@@ -1836,7 +1844,110 @@ class array:
     def __repr__(self): return f"array({self.typecode!r})" if not self._v else f"array({self.typecode!r}, {self.tounicode() if self.typecode in 'uw' else self._v!r})"
 ArrayType = array
 )VX", nullptr};
-const char* const M12[] = {R"VX(class CancelledError(BaseException): pass
+const char* const M12[] = {R"VX(# Values from source text. VX has no syntax tree for programs to look at, so parse() is not available.
+__all__ = ["literal_eval"]
+def literal_eval(node_or_string):
+    if not isinstance(node_or_string, str): raise ValueError(f"malformed node or string: {node_or_string!r}")
+    return _Reader(node_or_string.lstrip(" \t")).run()
+class _Reader:
+    """Reads literals only: no names, calls or attributes, so any text is safe."""
+    import re as _re
+    _token = _re.compile(r"""\s*(?:\#[^\n]*\n\s*)*(?:(?P<str>(?:[rRbBuU]{0,2})(?:'\''(?:\\.|[^\\])*?'\''|\"\"\"(?:\\.|[^\\])*?\"\"\"|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"))|(?P<num>0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?[jJ]?)|(?P<name>[A-Za-z_]\w*)|(?P<op>[\[\](){},:+-])|(?P<end>\Z))""", _re.S)
+    def __init__(self, text): self.text, self.pos = text, 0; self.next()
+    def next(self):
+        m = self._token.match(self.text, self.pos)
+        if m is None: self.wrong()
+        self.pos, self.kind, self.value = m.end(), m.lastgroup, m[m.lastgroup]
+    def wrong(self):
+        try: compile(self.text, "<unknown>", "eval")
+        except SyntaxError: raise
+        raise ValueError(f"malformed node or string: {self.text!r}")
+    def op(self, c):
+        if self.kind == "op" and self.value == c: self.next(); return True
+        return False
+    def run(self):
+        v = self.sequence_or_value(None)
+        if self.kind != "end": self.wrong()
+        return v
+    def sequence_or_value(self, close):
+        first = self.item()
+        if not self.op(","): return first
+        out = [first]
+        while self.kind != "end" and not (self.kind == "op" and self.value == close):
+            out.append(self.item())
+            if not self.op(","): break
+        return tuple(out)
+    def item(self):
+        v = self.signed()
+        while self.kind == "op" and self.value in "+-":         # 1+2j
+            sign = self.value
+            self.next()
+            w = self.atom()
+            if type(v) not in (int, float) or type(w) is not complex: self.wrong()
+            v = v + w if sign == "+" else v - w
+        return v
+    def signed(self):
+        if self.kind == "op" and self.value in "+-":
+            sign = self.value
+            self.next()
+            v = self.signed()
+            if type(v) not in (int, float, complex): self.wrong()
+            return -v if sign == "-" else v
+        return self.atom()
+    def atom(self):
+        kind, value = self.kind, self.value
+        if kind == "str":
+            self.next()
+            v = eval(value)
+            while self.kind == "str":
+                w = eval(self.value)
+                if type(w) is not type(v): self.wrong()
+                v += w
+                self.next()
+            return v
+        if kind == "num": self.next(); return eval(value)
+        if kind == "name":
+            if value in ("True", "False", "None"): self.next(); return {"True": True, "False": False, "None": None}[value]
+            if value == "set":
+                self.next()
+                if self.op("(") and self.op(")"): return set()
+            self.wrong()
+        if self.op("("):
+            if self.op(")"): return ()
+            v = self.sequence_or_value(")")
+            if not self.op(")"): self.wrong()
+            return v
+        if self.op("["):
+            out = []
+            while not self.op("]"):
+                out.append(self.item())
+                if not self.op(","):
+                    if not self.op("]"): self.wrong()
+                    break
+            return out
+        if self.op("{"):
+            if self.op("}"): return {}
+            k = self.item()
+            if self.op(":"):
+                d = {k: self.item()}
+                while self.op(","):
+                    if self.kind == "op" and self.value == "}": break
+                    k = self.item()
+                    if not self.op(":"): self.wrong()
+                    d[k] = self.item()
+            else:
+                d = {k}
+                while self.op(","):
+                    if self.kind == "op" and self.value == "}": break
+                    d.add(self.item())
+            if not self.op("}"): self.wrong()
+            return d
+        self.wrong()
+def __getattr__(name):
+    if name in ("parse", "unparse", "walk", "NodeVisitor", "NodeTransformer", "dump"): raise AttributeError(f"ast.{name} is not available in VX (only ast.literal_eval is)")
+    raise AttributeError(f"module 'ast' has no attribute {name!r}")
+)VX", nullptr};
+const char* const M13[] = {R"VX(class CancelledError(BaseException): pass
 TimeoutError = TimeoutError
 class InvalidStateError(Exception): pass
 class QueueEmpty(Exception): pass
@@ -1853,7 +1964,7 @@ class LimitOverrunError(Exception):
         super().__init__(message)
         self.consumed = consumed
 )VX", nullptr};
-const char* const M13[] = {R"VX(# Event loop, tasks and streams, written in VX. One loop runs coroutines in one thread; sockets are watched with poll.
+const char* const M14[] = {R"VX(# Event loop, tasks and streams, written in VX. One loop runs coroutines in one thread; sockets are watched with poll.
 import heapq, contextvars as _cv
 from collections import deque
 import asyncio.exceptions as exceptions
@@ -2734,7 +2845,7 @@ async def create_subprocess_shell(cmd, stdin=None, stdout=None, stderr=None, **k
 class _Sub: PIPE, STDOUT, DEVNULL = -1, -2, -3
 subprocess = _Sub
 )VX", nullptr};
-const char* const M14[] = {R"VX(_fns = []
+const char* const M15[] = {R"VX(_fns = []
 def register(fn, *a, **kw):
     _fns.append((fn, a, kw))
     return fn
@@ -2749,7 +2860,7 @@ def _run_exitfuncs():
             traceback.print_exception(e)
 _at_end = _run_exitfuncs
 )VX", nullptr};
-const char* const M15[] = {R"VX(# Base 16, 32, 64, 85 encodings of bytes.
+const char* const M16[] = {R"VX(# Base 16, 32, 64, 85 encodings of bytes.
 __all__ = ["encode", "decode", "encodebytes", "decodebytes", "b64encode", "b64decode", "b32encode", "b32decode", "b32hexencode", "b32hexdecode", "b16encode", "b16decode",
            "b85encode", "b85decode", "a85encode", "a85decode", "z85encode", "z85decode", "standard_b64encode", "standard_b64decode", "urlsafe_b64encode", "urlsafe_b64decode"]
 MAXLINESIZE = 76
@@ -2906,7 +3017,7 @@ def encode(input, output):
 def decode(input, output):
     while line := input.readline(): output.write(b64decode(line))
 )VX", nullptr};
-const char* const M16[] = {R"VX(import base64 as _b, _deflate as _d
+const char* const M17[] = {R"VX(import base64 as _b, _deflate as _d
 class Error(ValueError): pass
 class Incomplete(Exception): pass
 def _bytes(b): return b.encode("ascii") if isinstance(b, str) else bytes(b)
@@ -2927,7 +3038,7 @@ def crc_hqx(data, crc):
         for _ in range(8): crc = (crc << 1 ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
     return crc
 )VX", nullptr};
-const char* const M17[] = {R"VX(def bisect_right(a, x, lo=0, hi=None, *, key=None):
+const char* const M18[] = {R"VX(def bisect_right(a, x, lo=0, hi=None, *, key=None):
     if lo < 0:
         raise ValueError("lo must be non-negative")
     hi = len(a) if hi is None else hi
@@ -2958,7 +3069,146 @@ def insort_left(a, x, lo=0, hi=None, *, key=None):
 bisect = bisect_right
 insort = insort_right
 )VX", nullptr};
-const char* const M18[] = {R"VX(import math as _m
+const char* const M19[] = {R"VX(# Calendars.
+import datetime, sys
+from enum import IntEnum as _IE, global_enum as _ge
+from itertools import repeat as _repeat
+__all__ = ["IllegalMonthError", "IllegalWeekdayError", "setfirstweekday", "firstweekday", "isleap", "leapdays", "weekday", "monthrange", "monthcalendar", "prmonth", "month", "prcal", "calendar", "timegm", "month_name", "month_abbr", "day_name", "day_abbr", "Calendar", "TextCalendar", "HTMLCalendar", "weekheader", "Day", "Month"]
+error = ValueError
+class IllegalMonthError(ValueError, IndexError):
+    def __init__(self, month): self.month = month
+    def __str__(self): return f"bad month number {self.month!r}; must be 1-12"
+class IllegalWeekdayError(ValueError):
+    def __init__(self, weekday): self.weekday = weekday
+    def __str__(self): return f"bad weekday number {self.weekday!r}; must be 0 (Monday) to 6 (Sunday)"
+@_ge
+class Month(_IE): JANUARY, FEBRUARY, MARCH, APRIL, MAY, JUNE, JULY, AUGUST, SEPTEMBER, OCTOBER, NOVEMBER, DECEMBER = range(1, 13)
+@_ge
+class Day(_IE): MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY = range(7)
+January, February = 1, 2
+mdays = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+month_name = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+day_name = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+month_abbr, day_abbr = [m[:3] for m in month_name], [d[:3] for d in day_name]
+def isleap(year): return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+def leapdays(y1, y2): y1 -= 1; y2 -= 1; return (y2 // 4 - y1 // 4) - (y2 // 100 - y1 // 100) + (y2 // 400 - y1 // 400)
+def weekday(year, month, day):
+    if not datetime.MINYEAR <= year <= datetime.MAXYEAR: year = 2000 + year % 400
+    return Day(datetime.date(year, month, day).weekday())
+def monthrange(year, month):
+    if not 1 <= month <= 12: raise IllegalMonthError(month)
+    return weekday(year, month, 1), mdays[month] + (month == 2 and isleap(year))
+def _prev(y, m): return (y - 1, 12) if m == 1 else (y, m - 1)
+def _next(y, m): return (y + 1, 1) if m == 12 else (y, m + 1)
+class Calendar:
+    def __init__(self, firstweekday=0): self.firstweekday = firstweekday
+    @property
+    def firstweekday(self): return self._first % 7
+    @firstweekday.setter
+    def firstweekday(self, v): self._first = v
+    def getfirstweekday(self): return self.firstweekday
+    def setfirstweekday(self, v): self.firstweekday = v
+    def iterweekdays(self):
+        for i in range(self.firstweekday, self.firstweekday + 7): yield i % 7
+    def itermonthdays(self, year, month):
+        day1, n = monthrange(year, month)
+        before = (day1 - self.firstweekday) % 7
+        yield from _repeat(0, before)
+        yield from range(1, n + 1)
+        yield from _repeat(0, (self.firstweekday - day1 - n) % 7)
+    def itermonthdays2(self, year, month):
+        for i, d in enumerate(self.itermonthdays(year, month), self.firstweekday): yield d, i % 7
+    def itermonthdays3(self, year, month):
+        day1, n = monthrange(year, month)
+        before, after = (day1 - self.firstweekday) % 7, (self.firstweekday - day1 - n) % 7
+        y, m = _prev(year, month)
+        end = mdays[m] + (m == 2 and isleap(y)) + 1
+        for d in range(end - before, end): yield y, m, d
+        for d in range(1, n + 1): yield year, month, d
+        y, m = _next(year, month)
+        for d in range(1, after + 1): yield y, m, d
+    def itermonthdays4(self, year, month):
+        for i, (y, m, d) in enumerate(self.itermonthdays3(year, month)): yield y, m, d, (self.firstweekday + i) % 7
+    def itermonthdates(self, year, month):
+        for y, m, d in self.itermonthdays3(year, month): yield datetime.date(y, m, d)
+    def _weeks(self, it): l = list(it); return [l[i:i + 7] for i in range(0, len(l), 7)]
+    def monthdatescalendar(self, year, month): return self._weeks(self.itermonthdates(year, month))
+    def monthdays2calendar(self, year, month): return self._weeks(self.itermonthdays2(year, month))
+    def monthdayscalendar(self, year, month): return self._weeks(self.itermonthdays(year, month))
+    def _year(self, f, year, width): m = [f(year, i) for i in range(1, 13)]; return [m[i:i + width] for i in range(0, 12, width)]
+    def yeardatescalendar(self, year, width=3): return self._year(self.monthdatescalendar, year, width)
+    def yeardays2calendar(self, year, width=3): return self._year(self.monthdays2calendar, year, width)
+    def yeardayscalendar(self, year, width=3): return self._year(self.monthdayscalendar, year, width)
+class TextCalendar(Calendar):
+    def prweek(self, theweek, width): print(self.formatweek(theweek, width), end="")
+    def formatday(self, day, weekday, width): return ("" if day == 0 else "%2i" % day).center(width)
+    def formatweek(self, theweek, width): return " ".join([self.formatday(d, wd, width) for d, wd in theweek])
+    def formatweekday(self, day, width): return (day_name if width >= 9 else day_abbr)[day][:width].center(width)
+    def formatweekheader(self, width): return " ".join([self.formatweekday(i, width) for i in self.iterweekdays()])
+    def formatmonthname(self, theyear, themonth, width, withyear=True):
+        if not 1 <= themonth <= 12: raise IllegalMonthError(themonth)
+        return (f"{month_name[themonth]} {theyear!r}" if withyear else month_name[themonth]).center(width)
+    def prmonth(self, theyear, themonth, w=0, l=0): print(self.formatmonth(theyear, themonth, w, l), end="")
+    def formatmonth(self, theyear, themonth, w=0, l=0):
+        w, l = max(2, w), max(1, l)
+        s = self.formatmonthname(theyear, themonth, 7 * (w + 1) - 1).rstrip() + "\n" * l + self.formatweekheader(w).rstrip() + "\n" * l
+        for week in self.monthdays2calendar(theyear, themonth): s += self.formatweek(week, w).rstrip() + "\n" * l
+        return s
+    def formatyear(self, theyear, w=2, l=1, c=6, m=3):
+        w, l, c = max(2, w), max(1, l), max(2, c)
+        cw = (w + 1) * 7 - 1
+        out = [repr(theyear).center(cw * m + c * (m - 1)).rstrip(), "\n" * l]
+        header = self.formatweekheader(w)
+        for i, row in enumerate(self.yeardays2calendar(theyear, m)):
+            months = range(m * i + 1, min(m * (i + 1) + 1, 13))
+            out += ["\n" * l, formatstring([self.formatmonthname(theyear, k, cw, False) for k in months], cw, c).rstrip(), "\n" * l, formatstring([header for k in months], cw, c).rstrip(), "\n" * l]
+            for j in range(max([len(cal) for cal in row])):
+                out += [formatstring(["" if j >= len(cal) else self.formatweek(cal[j], w) for cal in row], cw, c).rstrip(), "\n" * l]
+        return "".join(out)
+    def pryear(self, theyear, w=0, l=0, c=6, m=3): print(self.formatyear(theyear, w, l, c, m), end="")
+class HTMLCalendar(Calendar):
+    cssclasses = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    cssclasses_weekday_head, cssclass_noday, cssclass_month_head, cssclass_month, cssclass_year_head, cssclass_year = cssclasses, "noday", "month", "month", "year", "year"
+    def formatday(self, day, weekday): return f'<td class="{self.cssclass_noday}">&nbsp;</td>' if day == 0 else f'<td class="{self.cssclasses[weekday]}">{day}</td>'
+    def formatweek(self, theweek): return "<tr>" + "".join([self.formatday(d, wd) for d, wd in theweek]) + "</tr>"
+    def formatweekday(self, day): return f'<th class="{self.cssclasses_weekday_head[day]}">{day_abbr[day]}</th>'
+    def formatweekheader(self): return "<tr>" + "".join([self.formatweekday(i) for i in self.iterweekdays()]) + "</tr>"
+    def formatmonthname(self, theyear, themonth, withyear=True):
+        if not 1 <= themonth <= 12: raise IllegalMonthError(themonth)
+        return f'<tr><th colspan="7" class="{self.cssclass_month_head}">{month_name[themonth]}{" " + str(theyear) if withyear else ""}</th></tr>'
+    def formatmonth(self, theyear, themonth, withyear=True):
+        return f'<table border="0" cellpadding="0" cellspacing="0" class="{self.cssclass_month}">\n' + self.formatmonthname(theyear, themonth, withyear) + "\n" + self.formatweekheader() + "\n" + "".join([self.formatweek(w) + "\n" for w in self.monthdays2calendar(theyear, themonth)]) + "</table>\n"
+    def formatyear(self, theyear, width=3):
+        width = max(width, 1)
+        v = [f'<table border="0" cellpadding="0" cellspacing="0" class="{self.cssclass_year}">', "\n", f'<tr><th colspan="{width}" class="{self.cssclass_year_head}">{theyear}</th></tr>']
+        for i in range(1, 13, width): v += ["<tr>"] + [f"<td>{self.formatmonth(theyear, m, withyear=False)}</td>" for m in range(i, min(i + width, 13))] + ["</tr>"]
+        return "".join(v) + "</table>"
+    def formatyearpage(self, theyear, width=3, css="calendar.css", encoding=None):
+        encoding = encoding or "utf-8"
+        return ('<?xml version="1.0" encoding="%s"?>\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">\n<html>\n<head>\n<meta http-equiv="Content-Type" content="text/html; charset=%s" />\n' % (encoding, encoding) + (f'<link rel="stylesheet" type="text/css" href="{css}" />\n' if css is not None else "") + f"<title>Calendar for {theyear}</title>\n</head>\n<body>\n{self.formatyear(theyear, width)}</body>\n</html>\n").encode(encoding, "xmlcharrefreplace")
+class LocaleTextCalendar(TextCalendar):
+    def __init__(self, firstweekday=0, locale=None): super().__init__(firstweekday); self.locale = locale
+class LocaleHTMLCalendar(HTMLCalendar):
+    def __init__(self, firstweekday=0, locale=None): super().__init__(firstweekday); self.locale = locale
+c = TextCalendar()
+def firstweekday(): return c.firstweekday
+def setfirstweekday(firstweekday):
+    if not 0 <= firstweekday <= 6: raise IllegalWeekdayError(firstweekday)
+    c.firstweekday = firstweekday
+monthcalendar, prweek, week, weekheader, prmonth, month, calendar, prcal = c.monthdayscalendar, c.prweek, c.formatweek, c.formatweekheader, c.prmonth, c.formatmonth, c.formatyear, c.pryear
+_colwidth, _spacing = 20, 6
+def formatstring(cols, colwidth=_colwidth, spacing=_spacing): return (" " * spacing).join([x.center(colwidth) for x in cols])
+def format(cols, colwidth=_colwidth, spacing=_spacing): print(formatstring(cols, colwidth, spacing))
+EPOCH = 1970
+def timegm(tuple):
+    year, month, day, hour, minute, second = tuple[:6]
+    return ((datetime.date(year, month, 1).toordinal() - 719163 + day - 1) * 24 + hour) * 3600 + minute * 60 + second
+def _cli(args):
+    if not args: print(calendar(datetime.date.today().year), end="")
+    elif len(args) == 1: print(calendar(int(args[0])), end="")
+    else: print(month(int(args[0]), int(args[1])), end="")
+)VX", nullptr};
+const char* const M20[] = {R"VX(import math as _m
 pi, e, tau, inf, nan, infj, nanj = _m.pi, _m.e, _m.tau, _m.inf, _m.nan, complex(0, _m.inf), complex(0, _m.nan)
 def _c(z): return z if isinstance(z, complex) else complex(z)
 def phase(z): return _m.atan2(_c(z).imag, _c(z).real)
@@ -3002,7 +3252,7 @@ def isinf(z): return _m.isinf(_c(z).real) or _m.isinf(_c(z).imag)
 def isnan(z): return _m.isnan(_c(z).real) or _m.isnan(_c(z).imag)
 def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0): return a == b or abs(a - b) <= max(rel_tol * max(abs(a), abs(b)), abs_tol)
 )VX", nullptr};
-const char* const M19[] = {R"VX(# Text and byte encodings. The usual ones are native (codecs.cpp); here are the registry, streams, and the rarer encodings.
+const char* const M21[] = {R"VX(# Text and byte encodings. The usual ones are native (codecs.cpp); here are the registry, streams, and the rarer encodings.
 import sys as _sys
 __all__ = ["register", "lookup", "open", "EncodedFile", "BOM", "BOM_BE", "BOM_LE", "BOM32_BE", "BOM32_LE", "BOM64_BE", "BOM64_LE", "BOM_UTF8", "BOM_UTF16", "BOM_UTF16_LE", "BOM_UTF16_BE", "BOM_UTF32", "BOM_UTF32_LE", "BOM_UTF32_BE",
            "CodecInfo", "Codec", "IncrementalEncoder", "IncrementalDecoder", "StreamReader", "StreamWriter", "StreamReaderWriter", "StreamRecoder", "getencoder", "getdecoder", "getincrementalencoder", "getincrementaldecoder", "getreader", "getwriter",
@@ -3522,11 +3772,12 @@ def charmap_encode(s, errors="strict", mapping=None):
         out += bytes([b]) if isinstance(b, int) else b
     return bytes(out), len(s)
 )VX", nullptr};
-const char* const M20[] = {R"VX(from _collections_abc import *
+const char* const M22[] = {R"VX(from _collections_abc import *
 from _collections_abc import __all__
 )VX", nullptr};
-const char* const M21[] = {R"VX(from _collections_abc import *
+const char* const M23[] = {R"VX(from _collections_abc import *
 
+_active = set()             # deques whose text is being made
 class deque:
     """List with a gap at the front: both ends in constant time."""
     __slots__ = ("_l", "_h", "maxlen", "__weakref__")
@@ -3627,7 +3878,11 @@ class deque:
         return self
     def __mul__(self, n): return type(self)(self._norm() * n, self.maxlen)
     __rmul__ = __mul__
-    def __repr__(self): return f"deque({self._norm()!r}" + (")" if self.maxlen is None else f", maxlen={self.maxlen})")
+    def __repr__(self):
+        if id(self) in _active: return "[...]"
+        _active.add(id(self))
+        try: return f"deque({self._norm()!r}" + (")" if self.maxlen is None else f", maxlen={self.maxlen})")
+        finally: _active.discard(id(self))
 
 class defaultdict(dict):
     __slots__ = ("default_factory",)
@@ -3783,10 +4038,10 @@ class UserDict(MutableMapping):
 class UserList(MutableSequence):
     def __init__(self, l=None): self.data = list(l.data if isinstance(l, UserList) else l or ())
     def __len__(self): return len(self.data)
-    def __getitem__(self, i): return type(self)(self.data[i]) if isinstance(i, slice) else self.data[i]
+)VX", R"VX(    def __getitem__(self, i): return type(self)(self.data[i]) if isinstance(i, slice) else self.data[i]
     def __setitem__(self, i, v): self.data[i] = v
     def __delitem__(self, i): del self.data[i]
-)VX", R"VX(    def insert(self, i, v): self.data.insert(i, v)
+    def insert(self, i, v): self.data.insert(i, v)
     def __eq__(self, o): return self.data == (o.data if isinstance(o, UserList) else o)
     def __add__(self, o): return type(self)(self.data + list(o))
     def __mul__(self, n): return type(self)(self.data * n)
@@ -3885,7 +4140,7 @@ def __getattr__(name):
         return m
     raise AttributeError(f"module 'collections' has no attribute '{name}'")
 )VX", nullptr};
-const char* const M22[] = {R"VX(# profile: standard
+const char* const M24[] = {R"VX(# profile: standard
 import threading, queue as _q, time as _time
 FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED = "FIRST_COMPLETED", "FIRST_EXCEPTION", "ALL_COMPLETED"
 class Error(Exception): pass
@@ -4018,9 +4273,9 @@ def as_completed(fs, timeout=None):
         try: yield q.get(timeout=None if end is None else max(0, end - _time.monotonic()))
         except _q.Empty: raise TimeoutError(f"{len(fs)} futures unfinished") from None
 )VX", nullptr};
-const char* const M23[] = {R"VX(# package
+const char* const M25[] = {R"VX(# package
 )VX", nullptr};
-const char* const M24[] = {R"VX(import re as _re, collections as _c
+const char* const M26[] = {R"VX(import re as _re, collections as _c
 DEFAULTSECT, MAX_INTERPOLATION_DEPTH = "DEFAULT", 10
 class Error(Exception):
     def __init__(self, msg=""):
@@ -4316,7 +4571,7 @@ class SectionProxy(_c.abc.MutableMapping):
         return lambda option, fallback=None, **kw: f(self._name, option, fallback=fallback, **kw)
     def __repr__(self): return f"<Section: {self._name}>"
 )VX", nullptr};
-const char* const M25[] = {R"VX(from functools import wraps
+const char* const M27[] = {R"VX(from functools import wraps
 
 class AbstractContextManager:
     def __enter__(self): return self
@@ -4511,7 +4766,7 @@ class AsyncExitStack(ExitStack):
         if value is not None and value is not original: raise value
         return original is not None and value is None
 )VX", nullptr};
-const char* const M26[] = {R"VX(_current = [{}]
+const char* const M28[] = {R"VX(_current = [{}]
 _missing = object()
 class Token:
     MISSING = _missing
@@ -4564,7 +4819,7 @@ def copy_context():
     c._d = _current[0]
     return c
 )VX", nullptr};
-const char* const M27[] = {R"VX(# Shallow and deep copies.
+const char* const M29[] = {R"VX(# Shallow and deep copies.
 from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _restore, __newobj__
 __all__ = ["Error", "copy", "deepcopy", "replace"]
 class Error(Exception): pass
@@ -4638,7 +4893,7 @@ def replace(obj, /, **changes):
     if f is None: raise TypeError(f"replace() does not support {type(obj).__name__} objects")
     return f(obj, **changes)
 )VX", nullptr};
-const char* const M28[] = {R"VX(# How objects are taken apart and put together again: used by copy and pickle.
+const char* const M30[] = {R"VX(# How objects are taken apart and put together again: used by copy and pickle.
 __all__ = ["pickle", "constructor", "add_extension", "remove_extension", "clear_extension_cache"]
 dispatch_table = {}
 
@@ -4752,107 +5007,295 @@ def _restore(obj, state):
     for d in (state, slots):
         for k, v in (d or {}).items(): object.__setattr__(obj, k, v)
 )VX", nullptr};
-const char* const M29[] = {R"VX(QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONNUMERIC, QUOTE_NONE = 0, 1, 2, 3
+const char* const M31[] = {R"VX(# Reading and writing tables of text separated by commas or other characters.
+from io import StringIO as _StringIO
+__version__ = "1.0"
+__all__ = ["QUOTE_MINIMAL", "QUOTE_ALL", "QUOTE_NONNUMERIC", "QUOTE_NONE", "QUOTE_STRINGS", "QUOTE_NOTNULL", "Error", "Dialect", "excel", "excel_tab", "field_size_limit", "reader", "writer", "register_dialect", "get_dialect", "list_dialects", "Sniffer", "unregister_dialect", "DictReader", "DictWriter", "unix_dialect"]
+QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONNUMERIC, QUOTE_NONE, QUOTE_STRINGS, QUOTE_NOTNULL = 0, 1, 2, 3, 4, 5
 class Error(Exception): pass
 
-def reader(lines, dialect="excel", *, delimiter=",", quotechar='"', skipinitialspace=False, **kw):
-    row = []
-    field = []
-    quoted = started = False            # inside quotes / the record has begun
-    for line in lines:
-        i = 0
-        n = len(line)
-        begin = not started
-        started = True
-        while i < n:
-            c = line[i]
-            if quoted:
-                if c == quotechar:
-                    if i + 1 < n and line[i + 1] == quotechar:
+_none = object()
+_DEFAULTS = {"delimiter": ",", "doublequote": True, "escapechar": None, "lineterminator": "\r\n", "quotechar": '"', "quoting": QUOTE_MINIMAL, "skipinitialspace": False, "strict": False}
+class _Format:
+    """Checked settings of a dialect."""
+    def __init__(self, dialect=None, **kw):
+        if isinstance(dialect, str): dialect = get_dialect(dialect)
+        for k in kw:
+            if k not in _DEFAULTS: raise TypeError(f"this function got an unexpected keyword argument '{k}'")
+        for k, d in _DEFAULTS.items():
+            v = kw[k] if k in kw else getattr(dialect, k, d) if dialect is not None else d
+            setattr(self, k, v)
+        given = "quoting" in kw or getattr(dialect, "quoting", None) is not None and "quoting" not in kw and dialect is not None
+        for k in ("delimiter", "quotechar", "escapechar"):
+            v = getattr(self, k)
+            if v is None and k != "delimiter": continue
+            if not isinstance(v, str): raise TypeError(f'"{k}" must be a unicode character' + ("" if k == "delimiter" else " or None") + f", not {type(v).__name__}")
+            if len(v) != 1: raise TypeError(f'"{k}" must be a unicode character' + ("" if k == "delimiter" else " or None") + f", not a string of length {len(v)}")
+            if v in "\r\n": raise ValueError(f"bad {k} value")
+        if not isinstance(self.quoting, int) or isinstance(self.quoting, bool): raise TypeError('"quoting" must be an integer, not ' + type(self.quoting).__name__)
+        if not 0 <= self.quoting <= 5: raise TypeError('bad "quoting" value')
+        if self.quotechar is None and self.quoting != QUOTE_NONE:
+            if "quoting" in kw: raise TypeError("quotechar must be set if quoting enabled")
+            self.quoting = QUOTE_NONE
+        if self.lineterminator is None or not isinstance(self.lineterminator, str): raise TypeError('"lineterminator" must be a string, not ' + type(self.lineterminator).__name__)
+        self.doublequote, self.skipinitialspace, self.strict = bool(self.doublequote), bool(self.skipinitialspace), bool(self.strict)
+
+class Dialect:
+    _name, _valid = "", False
+    delimiter = quotechar = escapechar = doublequote = skipinitialspace = lineterminator = quoting = None
+    def __init__(self):
+        if self.__class__ != Dialect: self._valid = True
+        try: _Format(self)
+        except (TypeError, ValueError) as e: raise Error(str(e)) from None
+class excel(Dialect):
+    delimiter, quotechar, doublequote, skipinitialspace, lineterminator, quoting = ",", '"', True, False, "\r\n", QUOTE_MINIMAL
+class excel_tab(excel): delimiter = "\t"
+class unix_dialect(Dialect):
+    delimiter, quotechar, doublequote, skipinitialspace, lineterminator, quoting = ",", '"', True, False, "\n", QUOTE_ALL
+_dialects = {}
+def register_dialect(name, dialect=None, **fmtparams):
+    if not isinstance(name, str): raise TypeError("dialect name must be a string")
+    _dialects[name] = _Format(dialect, **fmtparams)
+def unregister_dialect(name):
+    if name not in _dialects: raise Error("unknown dialect")
+    del _dialects[name]
+def get_dialect(name):
+    if name not in _dialects: raise Error("unknown dialect")
+    return _dialects[name]
+def list_dialects(): return list(_dialects)
+register_dialect("excel", excel)
+register_dialect("excel-tab", excel_tab)
+register_dialect("unix", unix_dialect)
+_limit = 131072
+def field_size_limit(new_limit=None):
+    global _limit
+    old = _limit
+    if new_limit is not None:
+        if not isinstance(new_limit, int): raise TypeError("limit must be an integer")
+        _limit = new_limit
+    return old
+
+class reader:
+    def __init__(self, iterable, /, dialect="excel", **fmtparams):
+        self.dialect = _Format(dialect, **fmtparams)
+        self._lines, self.line_num = iter(iterable), 0
+        d = self.dialect
+        self._simple = d.escapechar is None and not d.skipinitialspace and not d.strict and d.quoting in (QUOTE_MINIMAL, QUOTE_ALL)
+    def __iter__(self): return self
+    def __next__(self):
+        d = self.dialect
+        sep, quote, esc, quoting = d.delimiter, d.quotechar, d.escapechar, d.quoting
+        if quoting == QUOTE_NONE: quote = None
+        row, field = [], []
+        state = 0                       # 0 start of record, 1 start of field, 2 in field, 3 in quotes, 4 quote in quotes, 5 escape, 6 escape in quotes, 7 after the end of the line
+        was_quoted = False
+        def save():
+            s = "".join(field)
+            if not was_quoted:
+                if quoting == QUOTE_NONNUMERIC or quoting == QUOTE_STRINGS and s: s = float(s)
+                elif quoting in (QUOTE_NOTNULL, QUOTE_STRINGS) and not s: s = None
+            row.append(s)
+            field.clear()
+        while True:
+            line = next(self._lines, _none)
+            if line is _none:
+                if state == 0 or state == 7: raise StopIteration
+                if d.strict and (field or state in (3, 5, 6)): raise Error("unexpected end of data")
+                save()
+                return row
+            if not isinstance(line, str): raise Error(f"iterator should return strings, not {type(line).__name__} (the file should be opened in text mode)")
+            self.line_num += 1
+            if state == 0 and self._simple and quote not in line:        # the usual line: no quotes at all
+                s = line.rstrip("\r\n")
+                if "\r" not in s and "\n" not in s:
+                    if not s: return []
+                    row = s.split(sep)
+                    if len(s) > _limit and max([len(x) for x in row]) > _limit: raise Error(f"field larger than field limit ({_limit})")
+                    return row
+            for c in line:
+                if state == 3:
+                    if c == esc: state = 6
+                    elif c == quote: state = 4 if d.doublequote else 2
+                    else: field.append(c)
+                    if len(field) > _limit: raise Error(f"field larger than field limit ({_limit})")
+                    continue
+                if c == "\r" or c == "\n":
+                    if state in (5, 6):
                         field.append(c)
-                        i += 1
-                    else:
-                        quoted = False
-                else:
-                    field.append(c)
-            elif c == quotechar and not field:
-                quoted = True
-            elif c == delimiter:
-                row.append("".join(field))
-                field = []
-            elif c == "\n" or c == "\r":
-                break
-            elif not (skipinitialspace and c == " " and not field):
-                field.append(c)
-            i += 1
-        if quoted:
-            continue
-        if line.strip("\r\n") == "" and begin:
-            yield []
-        else:
-            row.append("".join(field))
-            yield row
-        row = []
-        field = []
-        started = False
-    if quoted:
-        row.append("".join(field))
-        yield row
+                        state = 2 if state == 5 else 3
+                        continue
+                    if state == 0: state = 7; continue
+                    if state != 7: save(); was_quoted = False
+                    state = 7
+                    continue
+                if state == 7: raise Error("new-line character seen in unquoted field - do you need to open the file with newline=''?")
+                if state in (0, 1):
+                    was_quoted = False
+                    if c == quote: was_quoted, state = True, 3
+                    elif c == esc: state = 5
+                    elif c == " " and d.skipinitialspace: state = 1
+                    elif c == sep: save(); state = 1
+                    else: field.append(c); state = 2
+                elif state == 2:
+                    if c == esc: state = 5
+                    elif c == sep: save(); was_quoted = False; state = 1
+                    else: field.append(c)
+                elif state == 4:
+                    if c == quote: field.append(c); state = 3
+                    elif c == sep: save(); was_quoted = False; state = 1
+                    elif d.strict: raise Error(f"'{sep}' expected after '{quote}'")
+                    else: field.append(c); state = 2
+                else: field.append(c); state = 2 if state == 5 else 3
+                if len(field) > _limit: raise Error(f"field larger than field limit ({_limit})")
+            if state == 7: return row
+            if state == 0: return row
+            if state in (1, 2, 4): save(); return row
+            if state == 5: field.append("\n"); state = 2; continue
+            if state == 6: field.append("\n"); state = 3
 
 class writer:
-    def __init__(self, f, dialect="excel", *, delimiter=",", quotechar='"', lineterminator="\r\n", quoting=0, **kw):
-        self._f, self._d, self._q, self._t, self._quoting = f, delimiter, quotechar, lineterminator, quoting
+    def __init__(self, csvfile, /, dialect="excel", **fmtparams):
+        self.dialect = _Format(dialect, **fmtparams)
+        if not callable(getattr(csvfile, "write", None)): raise TypeError('argument 1 must have a "write" method')
+        self._write = csvfile.write
+        d = self.dialect
+        self._special = [c for c in (d.delimiter, d.quotechar, d.escapechar, "\r", "\n", *d.lineterminator) if c]
     def _cell(self, v, only):
-        s = "" if v is None else str(v)
+        d = self.dialect
+        q, quoting = d.quotechar, d.quoting
         number = isinstance(v, (int, float))
-        need = self._quoting == 1 or self._quoting == 2 and not number
-        if self._quoting != 3 and (need or self._d in s or self._q in s or "\n" in s or "\r" in s or only and s == ""):
-            return self._q + s.replace(self._q, self._q * 2) + self._q
-        return s
-    def writerow(self, row):
-        row = list(row)
-        return self._f.write(self._d.join([self._cell(v, len(row) == 1) for v in row]) + self._t)
-    def writerows(self, rows):
-        for r in rows:
-            self.writerow(r)
+        if v is None: s = ""
+        elif isinstance(v, str): s = v
+        else: s = repr(v) if isinstance(v, float) else str(v)
+        need = quoting == QUOTE_ALL or quoting == QUOTE_NONNUMERIC and not number or quoting == QUOTE_STRINGS and isinstance(v, str) or quoting == QUOTE_NOTNULL and v is not None
+        hit = False
+        for c in self._special:
+            if c in s: hit = True; break
+        if not hit:
+            if only and not s:
+                if quoting == QUOTE_NONE or v is None and quoting in (QUOTE_STRINGS, QUOTE_NOTNULL): raise Error("single empty field record must be quoted")
+                need = True
+            if d.delimiter == " " and d.skipinitialspace and not s: need = True
+            return q + s + q if need else s
+        out = []
+        for c in s:
+            if c in self._special:
+                if quoting == QUOTE_NONE: escape = True
+                elif c == q:
+                    escape = not d.doublequote
+                    if d.doublequote: out.append(q); need = True
+                elif c == d.escapechar: escape = True
+                else: escape, need = False, True
+                if escape:
+                    if d.escapechar is None: raise Error("need to escape, but no escapechar set")
+                    out.append(d.escapechar)
+            out.append(c)
+        s = "".join(out)
+        return q + s + q if need else s
+    def writerow(self, row, /):
+        try: row = list(row)
+        except TypeError: raise Error(f"iterable expected, not {type(row).__name__}") from None
+        only = len(row) == 1
+        return self._write(self.dialect.delimiter.join([self._cell(v, only) for v in row]) + self.dialect.lineterminator)
+    def writerows(self, rows, /):
+        for r in rows: self.writerow(r)
 
 class DictReader:
-    def __init__(self, f, fieldnames=None, restkey=None, restval=None, **kw):
-        self._r = reader(f, **kw)
-        self._names = fieldnames
-        self.restkey, self.restval = restkey, restval
+    def __init__(self, f, fieldnames=None, restkey=None, restval=None, dialect="excel", *args, **kwds):
+        if fieldnames is not None and iter(fieldnames) is fieldnames: fieldnames = list(fieldnames)
+        self._fieldnames, self.restkey, self.restval = fieldnames, restkey, restval
+        self.reader, self.dialect, self.line_num = reader(f, dialect, *args, **kwds), dialect, 0
+    def __iter__(self): return self
     @property
     def fieldnames(self):
-        if self._names is None:
-            self._names = next(self._r, None)
-        return self._names
-    def __iter__(self):
+        if self._fieldnames is None:
+            try: self._fieldnames = next(self.reader)
+            except StopIteration: pass
+        self.line_num = self.reader.line_num
+        return self._fieldnames
+    @fieldnames.setter
+    def fieldnames(self, value): self._fieldnames = value
+    def __next__(self):
+        if self.line_num == 0: self.fieldnames
+        row = next(self.reader)
+        self.line_num = self.reader.line_num
+        while row == []: row = next(self.reader)
         names = self.fieldnames
-        for row in self._r:
-            if not row:
-                continue
-            d = dict(zip(names, row))
-            if len(row) > len(names):
-                d[self.restkey] = row[len(names):]
-            for k in names[len(row):]:
-                d[k] = self.restval
-            yield d
-
+        d = dict(zip(names, row))
+        if len(names) < len(row): d[self.restkey] = row[len(names):]
+        else:
+            for k in names[len(row):]: d[k] = self.restval
+        return d
 class DictWriter:
-    def __init__(self, f, fieldnames, restval="", extrasaction="raise", **kw):
-        self.fieldnames, self.restval, self.extrasaction = fieldnames, restval, extrasaction
-        self._w = writer(f, **kw)
-    def writeheader(self): return self._w.writerow(self.fieldnames)
-    def writerow(self, d):
-        extra = [k for k in d if k not in self.fieldnames]
-        if extra and self.extrasaction == "raise":
-            raise ValueError("dict contains fields not in fieldnames: " + ", ".join([repr(k) for k in extra]))
-        return self._w.writerow([d.get(k, self.restval) for k in self.fieldnames])
-    def writerows(self, rows):
-        for r in rows:
-            self.writerow(r)
+)VX", R"VX(    def __init__(self, f, fieldnames, restval="", extrasaction="raise", dialect="excel", *args, **kwds):
+        if fieldnames is not None and iter(fieldnames) is fieldnames: fieldnames = list(fieldnames)
+        self.fieldnames, self.restval = fieldnames, restval
+        if extrasaction.lower() not in ("raise", "ignore"): raise ValueError(f"extrasaction ({extrasaction}) must be 'raise' or 'ignore'")
+        self.extrasaction, self.writer = extrasaction.lower(), writer(f, dialect, *args, **kwds)
+    def writeheader(self): return self.writerow(dict(zip(self.fieldnames, self.fieldnames)))
+    def _row(self, d):
+        if self.extrasaction == "raise":
+            wrong = [k for k in d if k not in self.fieldnames]
+            if wrong: raise ValueError("dict contains fields not in fieldnames: " + ", ".join([repr(x) for x in wrong]))
+        return [d.get(k, self.restval) for k in self.fieldnames]
+    def writerow(self, rowdict): return self.writer.writerow(self._row(rowdict))
+    def writerows(self, rowdicts): return self.writer.writerows(map(self._row, rowdicts))
+
+class Sniffer:
+    """Guesses the dialect of a sample."""
+    def __init__(self): self.preferred = [",", "\t", ";", " ", ":"]
+    def sniff(self, sample, delimiters=None):
+        import re
+        quote, double, delim, space = "", False, "", False
+        found = []
+        for pattern in (r"(?P<delim>[^\w\n\"'])(?P<space> ?)(?P<quote>[\"']).*?(?P=quote)(?P=delim)", r"(?:^|\n)(?P<quote>[\"']).*?(?P=quote)(?P<delim>[^\w\n\"'])(?P<space> ?)", r"(?P<delim>[^\w\n\"'])(?P<space> ?)(?P<quote>[\"']).*?(?P=quote)(?:$|\n)", r"(?:^|\n)(?P<quote>[\"']).*?(?P=quote)(?:$|\n)"):
+            found = [m.groupdict() for m in re.compile(pattern, re.DOTALL | re.MULTILINE).finditer(sample)]
+            if found: break
+        if found:
+            count = lambda key: max(sorted({m.get(key) for m in found if m.get(key) and (key != "delim" or delimiters is None or m[key] in delimiters)}), key=lambda v: sum([m.get(key) == v for m in found]), default="")
+            quote, delim = count("quote"), count("delim")
+            space = bool(delim) and all([m.get("space") for m in found if m.get("delim") == delim])
+            if delim == "\n": delim = ""
+            double = bool(re.search(re.escape(quote) * 2 + "[^" + re.escape(delim or ",") + "\n]", sample)) if quote else False
+        if not delim: delim, space = self._guess(sample, delimiters)
+        if not delim: raise Error("Could not determine delimiter")
+        class dialect(Dialect): _name, lineterminator, quoting = "sniffed", "\r\n", QUOTE_MINIMAL
+        dialect.doublequote, dialect.delimiter, dialect.quotechar, dialect.skipinitialspace = double, delim, quote or '"', space
+        return dialect
+    def _guess(self, sample, delimiters):
+        lines = [l for l in sample.split("\n") if l]
+        if not lines: return "", False
+        good = {}
+        for c in sorted({c for l in lines for c in l if ord(c) < 127 and not c.isalnum()}):
+            if delimiters is not None and c not in delimiters: continue
+            counts = [l.count(c) for l in lines[:100]]
+            top = max(set(counts), key=counts.count)
+            if top and counts.count(top) >= 0.9 * len(counts): good[c] = top
+        best = [d for d in self.preferred if d in good] or sorted(good, key=lambda c: -good[c])
+        if not best: return "", False
+        d = best[0]
+        return d, lines[0].count(d) == lines[0].count(d + " ")
+    def has_header(self, sample):
+        rows = reader(_StringIO(sample), self.sniff(sample))
+        header = next(rows)
+        types = {i: None for i in range(len(header))}
+        for n, row in enumerate(rows):
+            if n > 20: break
+            if len(row) != len(header): continue
+            for i in list(types):
+                try: complex(row[i]); t = complex
+                except (ValueError, OverflowError): t = len(row[i])
+                if types[i] is None: types[i] = t
+                elif types[i] != t: del types[i]
+        votes = 0
+        for i, t in types.items():
+            if isinstance(t, int): votes += 1 if len(header[i]) != t else -1
+            else:
+                try: complex(header[i]); votes -= 1
+                except (ValueError, TypeError): votes += 1
+        return votes > 0
 )VX", nullptr};
-const char* const M30[] = {R"VX(# Classes that mostly hold data. The methods are generated as source and compiled once, so they run as fast as hand-written ones.
+const char* const M32[] = {R"VX(# Classes that mostly hold data. The methods are generated as source and compiled once, so they run as fast as hand-written ones.
 class _Missing:
     def __repr__(self): return "<dataclasses._MISSING_TYPE object>"
 MISSING = _Missing()
@@ -5090,7 +5533,7 @@ def make_dataclass(cls_name, fields, *, bases=(), namespace=None, init=True, rep
     ns["__annotations__"] = ann
     return dataclass(type(cls_name, bases, ns), init=init, repr=repr, eq=eq, order=order, unsafe_hash=unsafe_hash, frozen=frozen, match_args=match_args, kw_only=kw_only, slots=slots, weakref_slot=weakref_slot)
 )VX", nullptr};
-const char* const M31[] = {R"VX(MINYEAR = 1
+const char* const M33[] = {R"VX(MINYEAR = 1
 MAXYEAR = 9999
 
 _DIM = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -5773,7 +6216,7 @@ def _now():
     import time as _t
     return _t.time()
 )VX", nullptr};
-const char* const M32[] = {R"VX(# Decimal arithmetic: exact coefficient (int of any size) and exponent, rounded to the precision of the context.
+const char* const M34[] = {R"VX(# Decimal arithmetic: exact coefficient (int of any size) and exponent, rounded to the precision of the context.
 import math as _m, contextvars as _cv
 ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP, ROUND_05UP = "ROUND_CEILING", "ROUND_DOWN", "ROUND_FLOOR", "ROUND_HALF_DOWN", "ROUND_HALF_EVEN", "ROUND_HALF_UP", "ROUND_UP", "ROUND_05UP"
 MAX_PREC = MAX_EMAX = 999999999999999999
@@ -6398,7 +6841,7 @@ BasicContext = Context(9, ROUND_HALF_UP, traps=[DivisionByZero, Overflow, Invali
 ExtendedContext = Context(9, ROUND_HALF_EVEN, traps=[], flags=[])
 NaN = Decimal._new(0, 0, 0, "n")
 )VX", nullptr};
-const char* const M33[] = {R"VX(import re as _re
+const char* const M35[] = {R"VX(import re as _re
 from heapq import nlargest as _nlargest
 from collections import namedtuple as _nt
 Match = _nt("Match", "a b size")
@@ -6616,7 +7059,7 @@ def restore(delta, which):
     for l in delta:
         if l[:2] in ("  ", {1: "- ", 2: "+ "}[int(which)]): yield l[2:]
 )VX", nullptr};
-const char* const M34[] = {R"VX(# Messages with headers: e-mail, HTTP, package metadata.
+const char* const M36[] = {R"VX(# Messages with headers: e-mail, HTTP, package metadata.
 class Message:
     def __init__(self, policy=None): self._h, self._payload, self.preamble, self.epilogue, self.defects = [], None, None, None, []
     def __len__(self): return len(self._h)
@@ -6730,27 +7173,27 @@ class EmailMessage(Message):
         p._payload = base64.encodebytes(data.encode() if isinstance(data, str) else data).decode()
         self._payload.append(p)
 )VX", nullptr};
-const char* const M35[] = {R"VX(from email.message import Message
+const char* const M37[] = {R"VX(from email.message import Message
 class MIMEBase(Message):
     def __init__(self, _maintype, _subtype, **params):
         super().__init__()
         self.add_header("Content-Type", f"{_maintype}/{_subtype}", **params)
         self["MIME-Version"] = "1.0"
 )VX", nullptr};
-const char* const M36[] = {R"VX(from email.mime.base import MIMEBase
+const char* const M38[] = {R"VX(from email.mime.base import MIMEBase
 class MIMEMultipart(MIMEBase):
     def __init__(self, _subtype="mixed", boundary=None, _subparts=None, **params):
         super().__init__("multipart", _subtype, **({"boundary": boundary} if boundary else {}), **params)
         self._payload = list(_subparts or [])
 )VX", nullptr};
-const char* const M37[] = {R"VX(from email.mime.base import MIMEBase
+const char* const M39[] = {R"VX(from email.mime.base import MIMEBase
 class MIMEText(MIMEBase):
     def __init__(self, _text, _subtype="plain", _charset=None):
         super().__init__("text", _subtype, charset=_charset or ("us-ascii" if _text.isascii() else "utf-8"))
         self.set_payload(_text)
 )VX", nullptr};
-const char* const M38[] = {R"VX()VX", nullptr};
-const char* const M39[] = {R"VX(import re
+const char* const M40[] = {R"VX()VX", nullptr};
+const char* const M41[] = {R"VX(import re
 from email.message import Message
 class Parser:
     def __init__(self, _class=None, *, policy=None): self._c = _class or Message
@@ -6790,11 +7233,11 @@ class FeedParser:
     def feed(self, s): self._t.append(s)
     def close(self): return Parser(self._c).parsestr("".join(self._t))
 )VX", nullptr};
-const char* const M40[] = {R"VX(class Policy:
+const char* const M42[] = {R"VX(class Policy:
     def clone(self, **kw): return self
 default = compat32 = SMTP = HTTP = strict = Policy()
 )VX", nullptr};
-const char* const M41[] = {R"VX(import re
+const char* const M43[] = {R"VX(import re
 from datetime import datetime, timezone, timedelta
 _D, _M = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 def format_datetime(dt, usegmt=False):
@@ -6833,7 +7276,7 @@ def make_msgid(idstring=None, domain="localhost"):
 def quote(s): return s.replace("\\", "\\\\").replace('"', '\\"')
 def unquote(s): return s[1:-1].replace('\\"', '"').replace("\\\\", "\\") if len(s) > 1 and s[0] == s[-1] == '"' else s
 )VX", nullptr};
-const char* const M42[] = {R"VX(from email.message import Message, EmailMessage
+const char* const M44[] = {R"VX(from email.message import Message, EmailMessage
 def message_from_string(s, _class=None, *, policy=None):
     from email.parser import Parser
     return Parser(_class).parsestr(s)
@@ -6841,212 +7284,547 @@ def message_from_bytes(b, _class=None, *, policy=None): return message_from_stri
 def message_from_file(f, *a, **kw): return message_from_string(f.read(), *a, **kw)
 def message_from_binary_file(f, *a, **kw): return message_from_bytes(f.read(), *a, **kw)
 )VX", nullptr};
-const char* const M43[] = {R"VX(class auto:
-    def __init__(self): self.value = None
-    def _get(self): return self.value
-    def __or__(self, o): return _Later(self, o, lambda a, b: a | b)         # RW = R | W before R and W have values
-    def __and__(self, o): return _Later(self, o, lambda a, b: a & b)
-    def __xor__(self, o): return _Later(self, o, lambda a, b: a ^ b)
-    __ror__, __rand__, __rxor__ = __or__, __and__, __xor__
-class _Later(auto):
-    def __init__(self, a, b, f): self._a, self._b, self._f = a, b, f
-    def _get(self): return self._f(*[x._get() if isinstance(x, auto) else x for x in (self._a, self._b)])
+const char* const M45[] = {R"VX(# Enumerations. The body of an enum class is collected by EnumDict, EnumType turns the values into members.
+import types as _t
+__all__ = ["EnumType", "EnumMeta", "EnumDict", "Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum", "auto", "unique", "property", "verify", "member", "nonmember", "FlagBoundary", "STRICT", "CONFORM", "EJECT", "KEEP",
+           "global_flag_repr", "global_enum_repr", "global_str", "global_enum", "EnumCheck", "CONTINUOUS", "NAMED_FLAGS", "UNIQUE", "pickle_by_global_name", "pickle_by_enum_name"]
+_native_property = property
+_unset = object()
+Enum = Flag = ReprEnum = EJECT = KEEP = STRICT = CONFORM = _stdlib_enums = None
 
-def _is_member(name, value):
-    if name.startswith("__") and name.endswith("__") or name.startswith("_") and name.endswith("_"):
-        return False
-    if type(value).__name__ in ("function", "staticmethod", "classmethod", "property", "type"):
-        return False
-    return not hasattr(type(value), "__get__")
+class nonmember:
+    def __init__(self, value): self.value = value
+class member:
+    def __init__(self, value): self.value = value
 
-_NATIVE = (int, str, float, bytes, tuple)
-class EnumMeta(type):
-    def __init__(cls, name, bases, ns, **kw):
-        native = None                       # class Color(str, Enum), class N(int, Enum): members are real str / int objects
-        for c in cls.__mro__:
-            if c in _NATIVE:
-                native = c
-        cls._member_type_ = native
-        if native is not None:
-            if "__hash__" not in ns:
-                cls.__hash__ = native.__hash__
-            if "__eq__" not in ns:
-                cls.__eq__ = native.__eq__
-        make = ns.get("__new__")
+class _auto_null:
+    def __repr__(self): return "_auto_null"
+_auto_null = _auto_null()
+class auto:
+    """A value chosen by _generate_next_value_."""
+    def __init__(self, value=_auto_null): self.value = value
+    def __repr__(self): return f"auto({self.value!r})"
+
+class property(_t.DynamicClassAttribute):
+    """An attribute of members that an enum may also have as the name of a member."""
+    member = _name = clsname = None
+    def __get__(self, instance, ownerclass=None):
+        if instance is None:
+            if self.member is not None: return self.member
+            raise AttributeError(f"{ownerclass!r} has no attribute {self._name!r}")
+        if self.fget is not None: return self.fget(instance)
+        if self.member is not None: return self.member
+        raise AttributeError(f"{ownerclass!r} member has no attribute {self._name!r}")
+    def __set__(self, instance, value):
+        if self.fset is not None: return self.fset(instance, value)
+        raise AttributeError(f"<enum {self.clsname!r}> cannot set attribute {self._name!r}")
+    def __delete__(self, instance):
+        if self.fdel is not None: return self.fdel(instance)
+        raise AttributeError(f"<enum {self.clsname!r}> cannot delete attribute {self._name!r}")
+    def __set_name__(self, ownerclass, name): self._name, self.clsname = name, ownerclass.__name__
+
+def _is_descriptor(x): return not isinstance(x, type) and (hasattr(type(x), "__get__") or hasattr(type(x), "__set__") or hasattr(type(x), "__delete__")) or type(x).__name__ in ("function", "property", "staticmethod", "classmethod")
+def _is_dunder(n): return len(n) > 4 and n[:2] == "__" == n[-2:] and n[2] != "_" and n[-3] != "_"
+def _is_sunder(n): return len(n) > 2 and n[0] == "_" == n[-1] and n[1] != "_" and n[-2] != "_"
+def _is_single_bit(v): return v > 0 and v & (v - 1) == 0
+def _bits_of(v):
+    if v < 0: raise ValueError(f"{v} is not a positive integer")
+    while v:
+        b = v & -v
+        yield b
+        v ^= b
+def _hidden(cls, name): return name.startswith(f"_{cls}__") and not name.endswith("_")
+def bin(num, max_bits=None):
+    """The sign bit first, then the bits."""
+    top = 2 ** num.bit_length()
+    s = __import__("builtins").bin(num + top).replace("1", "0", 1) if num >= 0 else __import__("builtins").bin(~num ^ (top - 1) + top)
+    sign, digits = s[:3], s[3:]
+    if max_bits is not None and len(digits) < max_bits: digits = (sign[-1] * max_bits + digits)[-max_bits:]
+    return f"{sign} {digits}"
+
+class EnumDict(dict):
+    def __init__(self, cls_name=None):
+        super().__init__()
+        self._member_names, self._last_values, self._ignore, self._auto_called, self._cls_name = {}, [], [], False, cls_name
+    member_names = _native_property(lambda self: list(self._member_names))
+    def __setitem__(self, key, value):
+        if self._cls_name is not None and _hidden(self._cls_name, key): pass
+        elif _is_sunder(key):
+            if key not in ("_order_", "_generate_next_value_", "_numeric_repr_", "_missing_", "_ignore_", "_iter_member_", "_iter_member_by_value_", "_iter_member_by_def_", "_add_alias_", "_add_value_alias_"):
+                raise ValueError(f"_sunder_ names, such as {key!r}, are reserved for future Enum use")
+            if key == "_generate_next_value_":
+                if self._auto_called: raise TypeError("_generate_next_value_ must be defined before members")
+                self._generate = value.__func__ if isinstance(value, staticmethod) else value
+            elif key == "_ignore_":
+                value = value.replace(",", " ").split() if isinstance(value, str) else list(value)
+                self._ignore = value
+                already = set(value) & set(self._member_names)
+                if already: raise ValueError(f"_ignore_ cannot specify already set names: {already!r}")
+        elif _is_dunder(key):
+            if key == "__order__": key = "_order_"
+        elif key in self._member_names: raise TypeError(f"{key!r} already defined as {self[key]!r}")
+        elif key in self._ignore: pass
+        elif isinstance(value, nonmember): value = value.value
+        elif isinstance(value, member) or not _is_descriptor(value):
+            if isinstance(value, member): value = value.value
+            if key in self: raise TypeError(f"{key!r} already defined as {self[key]!r}")
+            if isinstance(value, auto): value = self._auto(key, value)
+            elif isinstance(value, tuple) and any([isinstance(v, auto) for v in value]):
+                value = [self._auto(key, v) if isinstance(v, auto) else v for v in value]
+                value = tuple(value)
+            self._member_names[key] = None
+            self._last_values.append(value)
+        super().__setitem__(key, value)
+    def _auto(self, key, a):
+        if a.value is _auto_null:
+            a.value = self._generate(key, 1, len(self._member_names), self._last_values[:])
+            self._auto_called = True
+        return a.value
+    def update(self, members, **more):
+        for k, v in (members.items() if hasattr(members, "keys") else members): self[k] = v
+        for k, v in more.items(): self[k] = v
+_EnumDict = EnumDict
+
+_NATIVE = (int, str, float, bytes, tuple, complex)
+class EnumType(type):
+    @classmethod
+    def __prepare__(metacls, cls, bases, **kwds):
+        metacls._check_for_existing_members_(cls, bases)
+        ns = EnumDict(cls)
+        member_type, first_enum = metacls._get_mixins_(cls, bases)
+        if first_enum is not None:
+            g = getattr(first_enum, "_generate_next_value_", None)
+            ns["_generate_next_value_"] = g
+        return ns
+    def __new__(metacls, cls, bases, classdict, *, boundary=None, _simple=False, **kwds):
+        if _simple or not isinstance(classdict, EnumDict): return super().__new__(metacls, cls, bases, classdict, **kwds)
+        ignore = classdict._ignore
+        body = {k: v for k, v in classdict.items() if k not in ignore and k != "_ignore_"}
+        names = [n for n in classdict._member_names if n not in ignore]
+        bad = set(names) & {"mro", ""}
+        if bad: raise ValueError(f"invalid enum member name(s) {', '.join([repr(n) for n in bad])}")
+        order = body.pop("_order_", None)
+        if isinstance(order, str): order = order.replace(",", " ").split()
+        gen = body.get("_generate_next_value_")
+        if gen is not None and not isinstance(gen, staticmethod): body["_generate_next_value_"] = staticmethod(gen)
+        member_type, first_enum = metacls._get_mixins_(cls, bases)
+        values = [(n, body.pop(n)) for n in names]
+        # who makes a member: __new__ of this class, of the enum it extends, or of the data type
+        own_new = body.get("__new__")
+        maker = own_new.__func__ if isinstance(own_new, staticmethod) else own_new
+        if maker is None and first_enum is not None:
+            maker = getattr(first_enum, "_new_member_", None)
+        save_new = own_new is not None
+        if save_new: body["__new_member__"] = body["_new_member_"] = own_new if isinstance(own_new, staticmethod) else staticmethod(own_new); del body["__new__"]
+        use_args = member_type is not object or maker is not None
+        body["_member_names_"], body["_member_map_"], body["_value2member_map_"], body["_unhashable_values_"], body["_hashable_values_"] = [], {}, {}, [], []
+        body["_member_type_"], body["_use_args_"], body["_value_repr_"] = member_type, use_args, metacls._find_data_repr_(cls, bases)
+        flag = Flag is not None and first_enum is not None and issubclass(first_enum, Flag)
+        if boundary is None: boundary = getattr(first_enum, "_boundary_", None)
+        body["_boundary_"] = boundary
+        body["_flag_mask_"] = body["_singles_mask_"] = body["_all_bits_"] = 0
+        body["_inverted_"] = None
+        enum = super().__new__(metacls, cls, bases, body, **kwds)
+        if member_type is not object:
+            for n, f in (("__hash__", member_type.__hash__), ("__eq__", member_type.__eq__)):
+                if n not in body and all([n not in c.__dict__ or c is Enum or c is Flag for c in enum.__mro__ if isinstance(c, EnumType)]): setattr(enum, n, f)
         init = None
-        for c in cls.__mro__:
-            if "__init__" in c.__dict__:
+        for c in enum.__mro__:
+            if "__init__" in c.__dict__ and c not in _NATIVE and c is not object and c is not Enum:
                 init = c.__dict__["__init__"]
                 break
-        cls._member_map_ = {}               # name → member, aliases included
-        cls._member_names_ = []
-        cls._value_list_ = []
-        previous = []
-        for k, v in ns.items():
-            if not _is_member(k, v):
-                continue
-            if isinstance(v, _Later):
-                v = v._get()
-            elif isinstance(v, auto):
-                v.value = v = cls._generate_next_value_(k, 1, len(previous), previous)
-            elif isinstance(v, tuple) and any(isinstance(x, auto) for x in v):
-                v = tuple([cls._generate_next_value_(k, 1, len(previous), previous) if isinstance(x, auto) else x for x in v])
-            m = None
-            if init is None and make is None:
-                for other in cls._value_list_:
-                    if other._value_ == v:
-                        m = other
-            if m is None:
-                args = v if isinstance(v, tuple) else (v,)
-                if make is not None:
-                    m = make(cls, *args)
-                elif native is not None:
-                    m = native.__new__(cls, *args)
-                    v = native(*args)
-                else:
-                    m = object.__new__(cls)
-                object.__setattr__(m, "_name_", k)
-                if "_value_" not in m.__dict__:
-                    object.__setattr__(m, "_value_", v)
-                v = m._value_
-                if init is not None:
-                    if isinstance(v, tuple): init(m, *v)
-                    else: init(m, v)
-                for other in cls._value_list_:
-                    if other._value_ == m._value_:
-                        m = other
-                        break
-                else:
-                    cls._member_names_.append(k)
-                    cls._value_list_.append(m)
-            previous.append(m._value_)
-            cls._member_map_[k] = m
-            setattr(cls, k, m)
-        cls._value_map_ = {}
-        for m in cls._value_list_:
-            try:
-                cls._value_map_[m._value_] = m
-            except TypeError:
-                pass
-        cls.__members__ = cls._member_map_
-    def __call__(cls, value, names=None):
-        if names is not None:
-            return _functional(cls, value, names)
-        if type(value) is cls:
-            return value
-        try:
-            m = cls._value_map_.get(value)
-        except TypeError:
-            m = None
-        if m is None:
-            for x in cls._value_list_:
-                if x._value_ == value:
-                    return x
-            m = cls._missing_(value)
-        if m is None:
-            raise ValueError(f"{value!r} is not a valid {cls.__name__}")
-        return m
-    def __iter__(cls): return iter(list(cls._value_list_))
-    def __reversed__(cls): return reversed(cls._value_list_)
-    def __len__(cls): return len(cls._value_list_)
+        for name, value in values: _add_member(enum, name, value, maker, member_type, init, flag)
+        if flag: _finish_flag(enum, boundary)
+        if first_enum is not None:
+            for n in ("__repr__", "__str__", "__format__", "__reduce_ex__"):
+                if n not in body and member_type is not object:
+                    found = getattr(enum, n, None)
+                    if n not in enum.__dict__ and found is not None and getattr(member_type, n, None) is found: setattr(enum, n, getattr(first_enum, n))
+            if ReprEnum is not None and ReprEnum in bases and member_type is not object:
+                if "__format__" not in body: enum.__format__ = lambda self, spec: format(member_type(self._value_), spec)
+                if "__str__" not in body: enum.__str__ = lambda self: str(member_type(self._value_)) if member_type is not str else self._value_
+        if order is not None:
+            have = [n for n in enum._member_names_]
+            order = [n for n in order if n not in enum._member_map_ or n in have and not (flag and not _is_single_bit(enum._member_map_[n]._value_))]
+            if order != have: raise TypeError(f"member order does not match _order_:\n  {order}\n  {have}")
+        return enum
+    def __init__(cls, *args, **kwds): pass
     def __bool__(cls): return True
+    def __call__(cls, value=_unset, names=_unset, *values, module=None, qualname=None, type=None, start=1, boundary=None):
+        if cls._member_map_:
+            if names is not _unset: value = (value, names) + values
+            if value is _unset: raise TypeError(f"{cls.__name__}.__call__() missing 1 required positional argument: 'value'")
+            return _lookup(cls, value)
+        if names is _unset and type is None: return _lookup(cls, value)
+        return cls._create_(value, names, module=module, qualname=qualname, type=type, start=start, boundary=boundary)
+    def __contains__(cls, value):
+        if isinstance(value, cls): return True
+        try: return value in cls._value2member_map_
+        except TypeError: return value in cls._unhashable_values_
+    def __delattr__(cls, attr):
+        if attr in cls.__dict__.get("_member_map_", {}): raise AttributeError(f"{cls.__name__!r} cannot delete member {attr!r}.")
+        super().__delattr__(attr)
+    def __dir__(cls):
+        base = {"__class__", "__contains__", "__doc__", "__getitem__", "__iter__", "__len__", "__members__", "__module__", "__name__", "__qualname__"} | set(cls._member_names_)
+        if cls._member_type_ is object: return sorted(base | {"__init_subclass__"})
+        return sorted(set(dir(cls._member_type_)) | base)
     def __getitem__(cls, name): return cls._member_map_[name]
-    def __contains__(cls, x):
-        return x in cls._value_list_ if isinstance(x, Enum) else any(m._value_ == x for m in cls._value_list_)
-    def __repr__(cls): return f"<enum '{cls.__name__}'>" if not issubclass(cls, Flag) else f"<flag '{cls.__name__}'>"
+    def __iter__(cls): return iter([cls._member_map_[n] for n in cls._member_names_])
+)VX", R"VX(    def __reversed__(cls): return reversed([cls._member_map_[n] for n in cls._member_names_])
+    def __len__(cls): return len(cls._member_names_)
+    def __repr__(cls): return f"<flag {cls.__name__!r}>" if Flag is not None and issubclass(cls, Flag) else f"<enum {cls.__name__!r}>"
+    def __setattr__(cls, name, value):
+        if name in cls.__dict__.get("_member_map_", {}): raise AttributeError(f"cannot reassign member {name!r}")
+        super().__setattr__(name, value)
+    @_native_property
+    def __members__(cls): return _t.MappingProxyType(cls._member_map_)
+    def _create_(cls, class_name, names, *, module=None, qualname=None, type=None, start=1, boundary=None):
+        metacls = cls.__class__
+        bases = (cls,) if type is None else (type, cls)
+        ns = metacls.__prepare__(class_name, bases)
+        if isinstance(names, str): names = names.replace(",", " ").split()
+        if isinstance(names, (tuple, list)) and names and isinstance(names[0], str):
+            original, names, last = names, [], []
+            for i, name in enumerate(original):
+                v = cls._generate_next_value_(name, start, i, last[:])
+                last.append(v)
+                names.append((name, v))
+        if names is None: names = ()
+        for item in names:
+            name, value = (item, names[item]) if isinstance(item, str) else item
+            ns[name] = value
+        if module is None:
+            try: module = __import__("sys")._getframemodulename(2)
+            except Exception: pass
+        if module is not None: ns["__module__"] = module
+        if qualname is not None: ns["__qualname__"] = qualname
+        return metacls.__new__(metacls, class_name, bases, ns, boundary=boundary)
+    def _convert_(cls, name, module, filter, source=None, *, boundary=None, as_global=False):
+        module_globals = __import__("sys").modules[module].__dict__
+        source = source.__dict__ if source else module_globals
+        members = [(n, source[n]) for n in list(source) if filter(n)]
+        try: members.sort(key=lambda t: (t[1], t[0]))
+        except TypeError: members.sort(key=lambda t: t[0])
+        made = cls(name, members, module=module, boundary=boundary or KEEP)
+        module_globals.update(made.__members__)
+        module_globals[name] = made
+        return global_enum(made) if as_global else made
+    @classmethod
+    def _check_for_existing_members_(mcls, name, bases):
+        for b in bases:
+            for c in b.__mro__:
+                if isinstance(c, EnumType) and c.__dict__.get("_member_names_"): raise TypeError(f"<enum {name!r}> cannot extend {c!r}")
+    @classmethod
+    def _get_mixins_(mcls, name, bases):
+        if not bases or Enum is None: return object, None
+        first = bases[-1]
+        if not isinstance(first, EnumType): raise TypeError("new enumerations should be created as `EnumName([mixin_type, ...] [data_type,] enum_type)`")
+        return mcls._find_data_type_(name, bases) or object, first
+    @classmethod
+    def _find_data_repr_(mcls, name, bases):
+        for chain in bases:
+            for base in chain.__mro__:
+                if base is object: continue
+                if isinstance(base, EnumType):
+                    if (r := base.__dict__.get("_value_repr_")) is not None: return r
+                elif base in _NATIVE: return base.__repr__
+                elif "__repr__" in base.__dict__: return base.__dict__["__repr__"]
+        return None
+    @classmethod
+    def _find_data_type_(mcls, name, bases):
+        found = []
+        for chain in bases:
+            candidate = None
+            for base in chain.__mro__:
+                if base is object: continue
+                if isinstance(base, EnumType):
+                    if base._member_type_ is not object:
+                        if base._member_type_ not in found: found.append(base._member_type_)
+                        break
+                elif base in _NATIVE or "__new__" in base.__dict__ or "__dataclass_fields__" in base.__dict__:
+                    if (candidate or base) not in found: found.append(candidate or base)
+                    break
+                else: candidate = candidate or base
+        if len(found) > 1: raise TypeError(f"too many data types for {name!r}: {set(found)!r}")
+        return found[0] if found else None
+EnumMeta = EnumType
 
-def _functional(base, name, names):
-    if isinstance(names, str):
-        names = names.replace(",", " ").split()
-    items = names.items() if isinstance(names, dict) else [(n, auto()) if isinstance(n, str) else n for n in names]
-    return type(name, (base,), dict(items))
+def _add_member(enum, name, value, maker, member_type, init, flag):
+    args = value if isinstance(value, tuple) else (value,)
+    if member_type is tuple: args = (args,)
+    if maker is not None: m = maker(enum, *args) if enum._use_args_ else maker(enum)
+    elif member_type is object: m = object.__new__(enum)
+    else: m = member_type.__new__(enum, *args)
+    if "_value_" not in m.__dict__:
+        if member_type is object: m._value_ = value
+        else:
+            try: m._value_ = member_type(*args)
+            except Exception as e:
+                n = TypeError("_value_ not set in __new__, unable to create it")
+                raise n from e
+    value = m._value_
+    m._name_, m.__objclass__, m._sort_order_ = name, enum, len(enum._member_names_)
+    if init is not None: init(m, *args)
+    if flag and not isinstance(value, int): raise TypeError(f"{enum.__name__} members must be integers")
+    twin = None
+    try: twin = enum._value2member_map_.get(value)
+    except TypeError:
+        for other in enum._member_map_.values():
+            if other._value_ == value: twin = other; break
+    if twin is not None: m = twin
+    elif not flag or _is_single_bit(value): enum._member_names_.append(name)
+    if flag and value > 0:
+        enum._flag_mask_ |= value
+        if _is_single_bit(value): enum._singles_mask_ |= value
+        enum._all_bits_ = 2 ** enum._flag_mask_.bit_length() - 1
+    _attach(enum, name, m)
+    if twin is None:
+        try: enum._value2member_map_.setdefault(value, m); enum._hashable_values_.append(value)
+        except TypeError: enum._unhashable_values_.append(value)
 
-class Flag: pass
-class Enum(metaclass=EnumMeta):
+def _attach(enum, name, m):
+    for c in enum.__mro__[1:]:
+        d = c.__dict__.get(name)
+        if d is not None:
+            if isinstance(d, property):                 # a member with the name of a property: both work
+                p = property(d.fget, d.fset, d.fdel)
+                p.member, p._name, p.clsname = m, name, enum.__name__
+                type.__setattr__(enum, name, p)
+                enum._member_map_[name] = m
+                return
+            break
+    enum._member_map_.pop(name, None)
+    type.__setattr__(enum, name, m)
+    enum._member_map_[name] = m
+
+def _finish_flag(enum, boundary):
+    names = enum._member_names_
+    order = [enum._member_map_[n]._value_ for n in names]
+    if order != sorted(order): enum._iter_member_ = enum._iter_member_by_def_
+
+def _lookup(cls, value):
+    if type(value) is cls: return value
+    try: return cls._value2member_map_[value]
+    except KeyError: pass
+    except TypeError:
+        for n, m in cls._member_map_.items():
+            if m._value_ == value: return m
+    if not cls._member_map_: raise TypeError(f"{cls!r} has no members defined" if cls in _BASES else f"{cls!r} has no members")
+    try: result, problem = cls._missing_(value), None
+    except Exception as e: result, problem = None, e
+    if isinstance(result, cls) or Flag is not None and issubclass(cls, Flag) and cls._boundary_ is EJECT and isinstance(result, int): return result
+    invalid = ValueError(f"{value!r} is not a valid {cls.__qualname__}")
+    if result is None and problem is None: raise invalid
+    if problem is None: problem = TypeError(f"error in {cls.__name__}._missing_: returned {result!r} instead of None or a valid member")
+    if not isinstance(problem, ValueError): problem.__context__ = invalid
+    raise problem
+
+class Enum(metaclass=EnumType):
+    @staticmethod
     def _generate_next_value_(name, start, count, last_values):
-        return max(last_values) + 1 if last_values else start
+        if not last_values: return start
+        try: top = sorted(last_values)[-1]
+        except TypeError: raise TypeError("unable to sort non-numeric values") from None
+        try: return top + 1
+        except TypeError: raise TypeError(f"unable to increment {top!r}") from None
     @classmethod
     def _missing_(cls, value): return None
+    def __repr__(self):
+        r = type(self)._value_repr_
+        v = r(self._value_) if r is not None else repr(self._value_)
+        return f"<{type(self).__name__}.{self._name_}: {v}>"
+    def __str__(self): return f"{type(self).__name__}.{self._name_}"
+    def __dir__(self): return sorted({"__class__", "__doc__", "__eq__", "__hash__", "__module__", "name", "value"} | {n for c in type(self).__mro__ for n in c.__dict__ if n[0] != "_" and n not in type(self)._member_map_})
+    def __format__(self, format_spec): return format(str(self), format_spec)
+    def __hash__(self): return hash(self._name_)
+    def __eq__(self, other): return self is other
+    def __reduce_ex__(self, proto): return type(self), (self._value_,)
+    def __deepcopy__(self, memo): return self
+    def __copy__(self): return self
     @property
     def name(self): return self._name_
     @property
     def value(self): return self._value_
-    def __setattr__(self, k, v):
-        if k in ("name", "value"):
-            raise AttributeError(f"<enum '{type(self).__name__}'> cannot set attribute '{k}'")
-        object.__setattr__(self, k, v)
-    def __repr__(self): return f"<{type(self).__name__}.{self._name_}: {self._value_!r}>"
-    def __str__(self): return f"{type(self).__name__}.{self._name_}"
-    def __format__(self, spec): return format(str(self), spec)
-    def __hash__(self): return hash(self._name_)
-    def __eq__(self, o): return self is o
+    def _add_alias_(self, name):
+        if name in type(self)._member_map_ and type(self)._member_map_[name] is not self: raise NameError(f"{name!r} is already bound: {type(self)._member_map_[name]!r}")
+        _attach(type(self), name, self)
+    def _add_value_alias_(self, value):
+        cls = type(self)
+        try:
+            if value in cls._value2member_map_:
+                if cls._value2member_map_[value] is not self: raise ValueError(f"{value!r} is already bound: {cls._value2member_map_[value]!r}")
+                return
+            cls._value2member_map_[value] = self
+        except TypeError: cls._unhashable_values_.append(value)
 
-class IntEnum(int, Enum):
-    def __str__(self): return str(self._value_)
-
-class StrEnum(str, Enum):
+class ReprEnum(Enum): """Only changes the repr(): str() and format() are those of the data type."""
+class IntEnum(int, ReprEnum): """Enum where members are also integers."""
+class StrEnum(str, ReprEnum):
+    def __new__(cls, *values):
+        if len(values) > 3: raise TypeError(f"too many arguments for str(): {values!r}")
+        if len(values) == 1 and not isinstance(values[0], str): raise TypeError(f"{values[0]!r} is not a string")
+        value = str(*values)
+        m = str.__new__(cls, value)
+        m._value_ = value
+        return m
+    @staticmethod
     def _generate_next_value_(name, start, count, last_values): return name.lower()
-    def __str__(self): return self._value_
 
-class Flag(Enum):
+def pickle_by_global_name(self, proto): return self.name
+_reduce_ex_by_global_name = pickle_by_global_name
+def pickle_by_enum_name(self, proto): return getattr, (self.__class__, self._name_)
+
+class FlagBoundary(StrEnum):
+    STRICT = auto()
+    CONFORM = auto()
+    EJECT = auto()
+    KEEP = auto()
+STRICT, CONFORM, EJECT, KEEP = FlagBoundary
+
+class Flag(Enum, boundary=STRICT):
+    _numeric_repr_ = repr
+    @staticmethod
     def _generate_next_value_(name, start, count, last_values):
-        return 1 << max(last_values).bit_length() if last_values else start
+        if not last_values: return start if start is not None else 1
+        top = max(last_values)
+        try: return 2 ** top.bit_length()
+        except Exception: raise TypeError(f"invalid flag value {top!r}") from None
+    @classmethod
+    def _iter_member_by_value_(cls, value):
+        for v in _bits_of(value & cls._flag_mask_): yield cls._value2member_map_.get(v)
+    @classmethod
+    def _iter_member_by_def_(cls, value): return iter(sorted(cls._iter_member_by_value_(value), key=lambda m: m._sort_order_))
+    _iter_member_ = _iter_member_by_value_
     @classmethod
     def _missing_(cls, value):
-        if not isinstance(value, int):
-            return None
-        known = 0
-        for m in cls._value_list_:
-            known |= m._value_
+        if not isinstance(value, int): raise ValueError(f"{value!r} is not a valid {cls.__qualname__}")
+        mask, singles, every = cls._flag_mask_, cls._singles_mask_, cls._all_bits_
+        neg = None
+        if not ~every <= value <= every or value & (every ^ mask):
+            if cls._boundary_ is STRICT:
+                n = max(value.bit_length(), mask.bit_length())
+                raise ValueError(f"{cls!r} invalid value {value!r}\n    given {bin(value, n)}\n  allowed {bin(mask, n)}")
+)VX", R"VX(            if cls._boundary_ is CONFORM: value = value & mask
+            elif cls._boundary_ is EJECT: return value
+            elif cls._boundary_ is KEEP:
+                if value < 0: value = max(every + 1, 2 ** value.bit_length()) + value
+            else: raise ValueError(f"{cls!r} unknown flag boundary {cls._boundary_!r}")
         if value < 0:
-            value = known & value
-        if value & ~known:
-            raise ValueError(f"{value!r} is not a valid {cls.__name__}")
-        for m in cls._value_list_:
-            if m._value_ == value:
-                return m
-        m = object.__new__(cls) if cls._member_type_ is None else cls._member_type_.__new__(cls, value)
-        object.__setattr__(m, "_value_", value)
-        names = [x._name_ for x in cls._value_list_ if x._value_ & value == x._value_ and x._value_ and x._value_ & (x._value_ - 1) == 0]
-        object.__setattr__(m, "_name_", "|".join(names) if names else None)
-        cls._value_map_[value] = m
+            neg = value
+            value = every + 1 + value if cls._boundary_ in (EJECT, KEEP) else singles & value
+        unknown = value & ~mask
+        aliases = value & ~singles
+        known = value & singles
+        if unknown and cls._boundary_ is not KEEP: raise ValueError(f"{cls.__name__}({value!r}) -->  unknown values {unknown!r} [{bin(unknown)}]")
+        if value in cls._value2member_map_: return cls._value2member_map_[value]
+        m = object.__new__(cls) if cls._member_type_ is object else cls._member_type_.__new__(cls, value)
+        m._value_ = value
+        names = [x._name_ for x in cls._iter_member_(value) if x is not None and known & x._value_]
+        combined = known
+        if aliases:
+            for n, x in cls._member_map_.items():
+                if n not in names and x._value_ and x._value_ & aliases == x._value_ & ~singles and x._value_ & aliases and x._value_ & value == x._value_: names.append(n); combined |= x._value_
+        rest = value ^ combined
+        m._name_ = "|".join(names) or None
+        if m._name_ is not None and rest: m._name_ += f"|{cls._numeric_repr_(rest)}"
+        m._sort_order_ = 0
+        m = cls._value2member_map_.setdefault(value, m)
+        if neg is not None: cls._value2member_map_[neg] = m
         return m
-    def _bits(self, o):
-        return o._value_ if type(o) is type(self) else o if isinstance(self, IntFlag) and isinstance(o, int) else None
-    def __or__(self, o):
-        b = self._bits(o)
-        return NotImplemented if b is None else type(self)(self._value_ | b)
-    def __and__(self, o):
-        b = self._bits(o)
-        return NotImplemented if b is None else type(self)(self._value_ & b)
-    def __xor__(self, o):
-        b = self._bits(o)
-        return NotImplemented if b is None else type(self)(self._value_ ^ b)
-    __ror__ = __or__
-    __rand__ = __and__
-    __rxor__ = __xor__
-    def __invert__(self): return type(self)(~self._value_)
-    def __contains__(self, o): return o._value_ & self._value_ == o._value_
-    def __bool__(self): return self._value_ != 0
-    def __iter__(self): return iter([m for m in type(self)._value_list_ if m._value_ & self._value_ and m._value_ & (m._value_ - 1) == 0])
-    def __len__(self): return len(list(iter(self)))
+    def __contains__(self, other):
+        if not isinstance(other, type(self)): raise TypeError(f"unsupported operand type(s) for 'in': {type(other).__qualname__!r} and {type(self).__qualname__!r}")
+        return other._value_ & self._value_ == other._value_
+    def __iter__(self): return iter(list(self._iter_member_(self._value_)))
+    def __len__(self): return self._value_.bit_count()
     def __repr__(self):
-        return f"<{type(self).__name__}: {self._value_}>" if self._name_ is None else f"<{type(self).__name__}.{self._name_}: {self._value_}>"
-    def __str__(self): return f"{type(self).__name__}({self._value_})" if self._name_ is None else f"{type(self).__name__}.{self._name_}"
+        r = type(self)._value_repr_ or repr
+        return f"<{type(self).__name__}: {r(self._value_)}>" if self._name_ is None else f"<{type(self).__name__}.{self._name_}: {r(self._value_)}>"
+    def __str__(self): return f"{type(self).__name__}({self._value_!r})" if self._name_ is None else f"{type(self).__name__}.{self._name_}"
+    def __bool__(self): return bool(self._value_)
+    def _get_value(self, o):
+        if isinstance(o, type(self)): return o._value_
+        if type(self)._member_type_ is not object and isinstance(o, type(self)._member_type_): return o
+        return NotImplemented
+    def _join(self, o, f):
+        v = self._get_value(o)
+        if v is NotImplemented: return v
+        if self._value_ is None or v is None: raise TypeError(f"'{self}' cannot be combined with other flags with |")
+        return type(self)(f(self._value_, v))
+    def __or__(self, o): return self._join(o, lambda a, b: a | b)
+    def __and__(self, o): return self._join(o, lambda a, b: a & b)
+    def __xor__(self, o): return self._join(o, lambda a, b: a ^ b)
+    __ror__, __rand__, __rxor__ = __or__, __and__, __xor__
+    def __invert__(self):
+        cls = type(self)
+        if cls._boundary_ in (EJECT, KEEP): return cls(~self._value_)
+        return cls(cls._singles_mask_ & ~self._value_)
+class IntFlag(int, ReprEnum, Flag, boundary=KEEP): """Support for integer-based Flags."""
+_BASES = (Enum, ReprEnum, IntEnum, StrEnum, Flag, IntFlag)
 
-class IntFlag(int, Flag):
-    def __str__(self): return str(self._value_)
-    def __iter__(self): return iter([m for m in type(self)._value_list_ if m._value_ & self._value_ and m._value_ & (m._value_ - 1) == 0])
+def unique(enumeration):
+    dup = [f"{n} -> {m._name_}" for n, m in enumeration.__members__.items() if n != m._name_]
+    if dup: raise ValueError(f"duplicate values found in {enumeration!r}: {', '.join(dup)}")
+    return enumeration
 
-EnumType = EnumMeta
-
-def unique(cls):
-    dup = [f"{k} -> {m._name_}" for k, m in cls._member_map_.items() if k != m._name_]
-    if dup:
-        raise ValueError(f"duplicate values found in {cls!r}: " + ", ".join(dup))
+def show_flag_values(value): return list(_bits_of(value))
+def _power_of_two(v): return v > 0 and v.bit_count() == 1
+def global_enum_repr(self): return f"{self.__class__.__module__.split('.')[-1]}.{self._name_}"
+def global_flag_repr(self):
+    module, name = self.__class__.__module__.split(".")[-1], self.__class__.__name__
+    if self._name_ is None: return f"{module}.{name}({self._value_})"
+    if _is_single_bit(self._value_): return f"{module}.{self._name_}"
+    if self._boundary_ is not KEEP: return "|".join([f"{module}.{n}" for n in self._name_.split("|")])
+    return "|".join([n if n[0].isdigit() else f"{module}.{n}" for n in self._name_.split("|")])
+def global_str(self): return f"{self.__class__.__name__}({self._value_})" if self._name_ is None else self._name_
+def global_enum(cls, update_str=False):
+    cls.__repr__ = global_flag_repr if issubclass(cls, Flag) else global_enum_repr
+    if not issubclass(cls, ReprEnum) or update_str: cls.__str__ = global_str
+    __import__("sys").modules[cls.__module__].__dict__.update(cls.__members__)
     return cls
+
+class EnumCheck(StrEnum):
+    CONTINUOUS = "no skipped integer values"
+    NAMED_FLAGS = "multi-flag aliases may not contain unnamed flags"
+    UNIQUE = "one name per value"
+CONTINUOUS, NAMED_FLAGS, UNIQUE = EnumCheck
+class verify:
+    def __init__(self, *checks): self.checks = checks
+    def __call__(self, enumeration):
+        cls_name, flag = enumeration.__name__, issubclass(enumeration, Flag)
+        if not flag and not issubclass(enumeration, Enum): raise TypeError("the 'verify' decorator only works with Enum and Flag")
+        for check in self.checks:
+            if check is UNIQUE:
+                dup = [f"{n} -> {m._name_}" for n, m in enumeration.__members__.items() if n != m._name_]
+                if dup: raise ValueError(f"aliases found in {enumeration!r}: {', '.join(dup)}")
+            elif check is CONTINUOUS:
+                values = {m._value_ for m in enumeration}
+                if len(values) < 2: continue
+                low, high = min(values), max(values)
+                if flag: missing = [2 ** i for i in range(low.bit_length(), high.bit_length()) if 2 ** i not in values]
+                else: missing = [i for i in range(low + 1, high) if i not in values]
+                if missing: raise ValueError(f"invalid {'flag' if flag else 'enum'} {cls_name!r}: missing values {', '.join([str(m) for m in missing])}"[:256])
+            elif check is NAMED_FLAGS:
+                names, bits = [], 0
+                known = [m._value_ for m in enumeration]
+                for n, a in enumeration._member_map_.items():
+                    if n in enumeration._member_names_ or a._value_ < 0: continue
+                    missed = [v for v in _bits_of(a._value_) if v not in known]
+                    if missed:
+                        names.append(n)
+                        for v in missed: bits |= v
+                if names: raise ValueError(f"invalid Flag {cls_name!r}: {'alias ' + repr(names[0]) + ' is' if len(names) == 1 else 'aliases ' + ', '.join([repr(n) for n in names[:-1]]) + ' and ' + repr(names[-1]) + ' are'} missing {'combined values of ' if bits.bit_count() > 1 else 'value '}{bin(bits)} [use enum.show_flag_values(value) for details]")
+        return enumeration
+
+def _simple_enum(etype=Enum, *, boundary=None, use_args=None):
+    def convert(cls):
+        body = etype.__class__.__prepare__(cls.__name__, (etype,))
+        for k, v in cls.__dict__.items():
+            if k not in ("__dict__", "__weakref__", "__doc__"): body[k] = v
+        body["__module__"] = cls.__module__
+        return etype.__class__(cls.__name__, (etype,), body, boundary=boundary)
+    return convert
 )VX", nullptr};
-const char* const M44[] = {R"VX(EPERM, ENOENT, ESRCH, EINTR, EIO, ENXIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN, ENOMEM, EACCES, EFAULT = range(1, 15)
+const char* const M46[] = {R"VX(EPERM, ENOENT, ESRCH, EINTR, EIO, ENXIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN, ENOMEM, EACCES, EFAULT = range(1, 15)
 EBUSY, EEXIST, EXDEV, ENODEV, ENOTDIR, EISDIR, EINVAL, ENFILE, EMFILE, ENOTTY = range(16, 26)
 EFBIG, ENOSPC, ESPIPE, EROFS, EMLINK, EPIPE, EDOM, ERANGE = range(27, 35)
 import sys as _s
@@ -7060,7 +7838,7 @@ else:
     EADDRINUSE, ECONNABORTED, ECONNREFUSED, ECONNRESET, EHOSTUNREACH, EINPROGRESS, EISCONN, ENETUNREACH, ENOTCONN, ENOTEMPTY, ETIMEDOUT, ENAMETOOLONG, ELOOP, ENOSYS = 98, 103, 111, 104, 113, 115, 106, 101, 107, 39, 110, 36, 40, 38
 errorcode = {v: k for k, v in list(globals().items()) if k[:1] == "E" and isinstance(v, int) and k != "EWOULDBLOCK"}
 )VX", nullptr};
-const char* const M45[] = {R"VX(import re
+const char* const M47[] = {R"VX(import re
 _cache = {}
 def translate(pat):
     out, i = "", 0
@@ -7105,7 +7883,7 @@ def filterfalse(names, pat):
     keep = set(filter(names, pat))
     return [n for n in names if n not in keep]
 )VX", nullptr};
-const char* const M46[] = {R"VX(import math, re
+const char* const M48[] = {R"VX(import math, re
 _FORMAT = re.compile(r"\s*([-+]?)(?=\d|\.\d)(\d*(?:_\d+)*)(?:(?:/(\d+(?:_\d+)*))?|(?:\.(\d*(?:_\d+)*))?(?:[eE]([-+]?\d+))?)\s*\Z")
 def _pair(x):
     """(numerator, denominator) of an exact number, or None."""
@@ -7259,7 +8037,7 @@ class Fraction:
     def __copy__(self): return self
     def __deepcopy__(self, memo): return self
 )VX", nullptr};
-const char* const M47[] = {R"VX(from reprlib import recursive_repr
+const char* const M49[] = {R"VX(from reprlib import recursive_repr
 WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__")
 WRAPPER_UPDATES = ("__dict__",)
 
@@ -7512,7 +8290,7 @@ class singledispatchmethod:
         method.register = self.register
         return update_wrapper(method, self.func) if hasattr(self.func, "__name__") else method
 )VX", nullptr};
-const char* const M48[] = {R"VX(DEBUG_LEAK, DEBUG_STATS = 38, 1
+const char* const M50[] = {R"VX(DEBUG_LEAK, DEBUG_STATS = 38, 1
 callbacks, garbage = [], []
 _on = True
 def collect(generation=2): return __gc_collect()
@@ -7533,7 +8311,25 @@ def get_referrers(*a): return []
 def get_referents(*a): return []
 def is_tracked(x): return not isinstance(x, (int, float, str, bytes))
 )VX", nullptr};
-const char* const M49[] = {R"VX(# profile: standard
+const char* const M51[] = {R"VX(import os, sys
+__all__ = ["getpass", "getuser", "GetPassWarning"]
+class GetPassWarning(UserWarning): pass
+def getuser():
+    for n in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+        if u := os.environ.get(n): return u
+    raise OSError("No username set in the environment")
+def getpass(prompt="Password: ", stream=None):
+    import warnings
+    hidden = False
+    if sys.platform != "win32" and sys.stdin.isatty():
+        import subprocess
+        hidden = subprocess.run(["stty", "-echo"]).returncode == 0
+    if not hidden: warnings.warn("Can not control echo on the terminal.", GetPassWarning, stacklevel=2)
+    try: return input(prompt)
+    finally:
+        if hidden: subprocess.run(["stty", "echo"]); print()
+)VX", nullptr};
+const char* const M52[] = {R"VX(# profile: standard
 import os, re, fnmatch as _f
 def has_magic(s): return any(c in s for c in "*?[")
 def escape(p): return re.sub(r"([*?[])", r"[\1]", p)
@@ -7587,7 +8383,7 @@ def iglob(pathname, *, root_dir=None, dir_fd=None, recursive=False, include_hidd
         yield r + "/" if dirs else r
 def glob(pathname, **kw): return list(iglob(pathname, **kw))
 )VX", nullptr};
-const char* const M50[] = {R"VX(class CycleError(ValueError): pass
+const char* const M53[] = {R"VX(class CycleError(ValueError): pass
 class TopologicalSorter:
     def __init__(self, graph=None):
         self._pre, self._ready, self._out, self._done, self._started = {}, [], set(), set(), False
@@ -7656,7 +8452,7 @@ class TopologicalSorter:
             for n in r: yield n
             self.done(*r)
 )VX", nullptr};
-const char* const M51[] = {R"VX(import zlib, io, time as _time
+const char* const M54[] = {R"VX(import zlib, io, time as _time
 class BadGzipFile(OSError): pass
 READ, WRITE = "rb", "wb"
 def compress(data, compresslevel=9, *, mtime=None):
@@ -7693,7 +8489,7 @@ def open(filename, mode="rb", compresslevel=9, encoding=None, errors=None, newli
     return io.TextIOWrapper(f, encoding, errors, newline) if "t" in mode else f
 
 )VX", nullptr};
-const char* const M52[] = {R"VX(# Hash objects over the native functions of hashing.cpp.
+const char* const M55[] = {R"VX(# Hash objects over the native functions of hashing.cpp.
 _SIZES = {"md5": (16, 64), "sha1": (20, 64), "sha224": (28, 64), "sha256": (32, 64), "sha384": (48, 128), "sha512": (64, 128),
           "sha3_224": (28, 144), "sha3_256": (32, 136), "sha3_384": (48, 104), "sha3_512": (64, 72), "shake_128": (0, 168), "shake_256": (0, 136), "blake2b": (64, 128), "blake2s": (32, 64)}
 algorithms_guaranteed = set(_SIZES)
@@ -7781,7 +8577,7 @@ def scrypt(password, *, salt, n, r, p, maxmem=0, dklen=64):
     mixed = __hash_more("scrypt", __pbkdf2("sha256", _bytes(password), _bytes(salt), 1, p * 128 * r), n, str(r).encode(), False)
     return __pbkdf2("sha256", _bytes(password), mixed, 1, dklen)
 )VX", nullptr};
-const char* const M53[] = {R"VX(def _up(heap, pos, stop=0):
+const char* const M56[] = {R"VX(def _up(heap, pos, stop=0):
     item = heap[pos]
     while pos > stop:
         parent = (pos - 1) >> 1
@@ -7863,7 +8659,7 @@ def merge(*iterables, key=None, reverse=False):
         else:
             heads.pop(best)
 )VX", nullptr};
-const char* const M54[] = {R"VX(import hashlib as _h
+const char* const M57[] = {R"VX(import hashlib as _h
 trans_5C, trans_36 = bytes([x ^ 0x5C for x in range(256)]), bytes([x ^ 0x36 for x in range(256)])
 class HMAC:
     blocksize = 64
@@ -7900,7 +8696,7 @@ def compare_digest(a, b):
     for x, y in zip(a, b if len(a) == len(b) else a): r |= x ^ y
     return r == 0
 )VX", nullptr};
-const char* const M55[] = {R"VX(# Names of HTML entities: HTML 4 and the common ones of HTML 5.
+const char* const M58[] = {R"VX(# Names of HTML entities: HTML 4 and the common ones of HTML 5.
 name2codepoint = {}
 for _p in """AElig 198, Aacute 193, Acirc 194, Agrave 192, Alpha 913, Aring 197, Atilde 195, Auml 196, Beta 914, Ccedil 199, Chi 935, Dagger 8225, Delta 916, ETH 208,
 Eacute 201, Ecirc 202, Egrave 200, Epsilon 917, Eta 919, Euml 203, Gamma 915, Iacute 205, Icirc 206, Igrave 204, Iota 921, Iuml 207, Kappa 922,
@@ -7929,7 +8725,7 @@ html5 = {k + ";": chr(v) for k, v in name2codepoint.items()}
 for _k in """AElig Aacute Acirc Agrave Aring Atilde Auml Ccedil ETH Eacute Ecirc Egrave Euml Iacute Icirc Igrave Iuml Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml THORN Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml""".split(): html5[_k] = chr(name2codepoint[_k])
 html5.update({"AMP;": '&', "apos;": "'", "ast;": '*', "bsol;": '\\', "check;": '\u2713', "colon;": ':', "comma;": ',', "commat;": '@', "COPY;": '\xa9', "cross;": '\u2717', "dash;": '\u2010', "dollar;": '$', "equals;": '=', "excl;": '!', "female;": '\u2640', "grave;": '`', "GT;": '>', "half;": '\xbd', "Hat;": '^', "hyphen;": '\u2010', "lbrace;": '{', "lbrack;": '[', "lcub;": '{', "lowbar;": '_', "lpar;": '(', "lsqb;": '[', "LT;": '<', "male;": '\u2642', "nbsp;": '\xa0', "NewLine;": '\n', "num;": '#', "percnt;": '%', "period;": '.', "phone;": '\u260e', "plus;": '+', "quest;": '?', "QUOT;": '"', "rbrace;": '}', "rbrack;": ']', "rcub;": '}', "REG;": '\xae', "rpar;": ')', "rsqb;": ']', "semi;": ';', "sol;": '/', "star;": '\u2606', "Tab;": '\t', "TRADE;": '\u2122', "verbar;": '|', "vert;": '|'})
 )VX", nullptr};
-const char* const M56[] = {R"VX(import re, html as _html
+const char* const M59[] = {R"VX(import re, html as _html
 _ATTR = re.compile(r"""\s*([^\s/>=][^\s/>=]*)(?:\s*=\s*('[^']*'|"[^"]*"|[^\s>"']*))?""")
 class HTMLParser:
     CDATA_CONTENT_ELEMENTS = ("script", "style")
@@ -8054,7 +8850,7 @@ class HTMLParser:
     def handle_entityref(self, name): pass
     def unknown_decl(self, data): pass
 )VX", nullptr};
-const char* const M57[] = {R"VX(import html.entities as _e, re as _re
+const char* const M60[] = {R"VX(import html.entities as _e, re as _re
 def escape(s, quote=True):
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return s.replace('"', "&quot;").replace("'", "&#x27;") if quote else s
@@ -8071,7 +8867,7 @@ def _one(m):
     return "&" + t
 def unescape(s): return _re.sub(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)", _one, s) if "&" in s else s
 )VX", nullptr};
-const char* const M58[] = {R"VX(# profile: standard
+const char* const M61[] = {R"VX(# profile: standard
 import io, socket, sys as _sys
 from email.message import Message
 from http import HTTPStatus, _phrase as responses
@@ -8301,7 +9097,7 @@ class HTTPSConnection(HTTPConnection):
         name = self._tunnel[0] if self._tunnel else self.host
         self.sock = (self._context or ssl._create_default_https_context()).wrap_socket(self.sock, server_hostname=name)
 )VX", nullptr};
-const char* const M59[] = {R"VX(import re
+const char* const M62[] = {R"VX(import re
 class CookieError(Exception): pass
 class Morsel(dict):
     _names = {"expires": "expires", "path": "Path", "comment": "Comment", "domain": "Domain", "max-age": "Max-Age", "secure": "Secure", "httponly": "HttpOnly", "version": "Version", "samesite": "SameSite", "partitioned": "Partitioned"}
@@ -8356,7 +9152,7 @@ class SimpleCookie(BaseCookie):
     def value_decode(self, v): return _unquote(v), v
     def value_encode(self, v): return str(v), _quote(str(v))
 )VX", nullptr};
-const char* const M60[] = {R"VX(# profile: standard
+const char* const M63[] = {R"VX(# profile: standard
 import html, io, os, sys, time, socket, socketserver, email.utils, http.client
 from http import HTTPStatus, _phrase
 from urllib.parse import unquote, quote
@@ -8482,7 +9278,7 @@ def _cli(args):
         try: s.serve_forever()
         except KeyboardInterrupt: print("\nKeyboard interrupt received, exiting.")
 )VX", nullptr};
-const char* const M61[] = {R"VX(# profile: standard
+const char* const M64[] = {R"VX(# profile: standard
 # Short requests: http.get(url) → {"status", "headers", "body"}, and HTTPStatus / HTTPMethod like in Python.
 import enum as _enum
 _CODES = """100 Continue|101 Switching Protocols|102 Processing|103 Early Hints|200 OK|201 Created|202 Accepted|203 Non-Authoritative Information|204 No Content|205 Reset Content|206 Partial Content|207 Multi-Status|208 Already Reported|226 IM Used|300 Multiple Choices|301 Moved Permanently|302 Found|303 See Other|304 Not Modified|305 Use Proxy|307 Temporary Redirect|308 Permanent Redirect|400 Bad Request|401 Unauthorized|402 Payment Required|403 Forbidden|404 Not Found|405 Method Not Allowed|406 Not Acceptable|407 Proxy Authentication Required|408 Request Timeout|409 Conflict|410 Gone|411 Length Required|412 Precondition Failed|413 Content Too Large|414 URI Too Long|415 Unsupported Media Type|416 Range Not Satisfiable|417 Expectation Failed|418 I'm a Teapot|421 Misdirected Request|422 Unprocessable Content|423 Locked|424 Failed Dependency|425 Too Early|426 Upgrade Required|428 Precondition Required|429 Too Many Requests|431 Request Header Fields Too Large|451 Unavailable For Legal Reasons|500 Internal Server Error|501 Not Implemented|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|505 HTTP Version Not Supported|506 Variant Also Negotiates|507 Insufficient Storage|508 Loop Detected|510 Not Extended|511 Network Authentication Required"""
@@ -8504,7 +9300,429 @@ def request(method, url, body="", headers=None, timeout=30):
 def get(url, headers=None): return request("GET", url, "", headers)
 def post(url, body, headers=None): return request("POST", url, body, headers)
 )VX", nullptr};
-const char* const M62[] = {R"VX(import types, enum, functools as _ft, sys, collections as _col
+const char* const M65[] = {R"VX(from abc import ABCMeta, abstractmethod
+from importlib.machinery import *
+class Loader(metaclass=ABCMeta):
+    def create_module(self, spec): return None
+    def load_module(self, fullname): raise ImportError
+class MetaPathFinder(metaclass=ABCMeta):
+    def invalidate_caches(self): pass
+class PathEntryFinder(metaclass=ABCMeta):
+    def invalidate_caches(self): pass
+class ResourceLoader(Loader):
+    @abstractmethod
+    def get_data(self, path): raise OSError
+class InspectLoader(Loader):
+    def is_package(self, fullname): raise ImportError
+    def get_code(self, fullname): return self.source_to_code(self.get_source(fullname))
+    @abstractmethod
+    def get_source(self, fullname): raise ImportError
+    @staticmethod
+    def source_to_code(data, path="<string>"): return compile(data, path, "exec")
+    def exec_module(self, module): exec(self.get_code(module.__name__), module.__dict__)
+class ExecutionLoader(InspectLoader):
+    @abstractmethod
+    def get_filename(self, fullname): raise ImportError
+class FileLoader(ResourceLoader, ExecutionLoader): pass
+class SourceLoader(ResourceLoader, ExecutionLoader):
+    def get_source(self, fullname): return self.get_data(self.get_filename(fullname)).decode("utf-8")
+from importlib.resources.abc import Traversable, ResourceReader, TraversableResources
+)VX", nullptr};
+const char* const M66[] = {R"VX(# Descriptions of modules and how they are found.
+import sys
+SOURCE_SUFFIXES, BYTECODE_SUFFIXES, EXTENSION_SUFFIXES = [".vx", ".py"], [], []
+DEBUG_BYTECODE_SUFFIXES = OPTIMIZED_BYTECODE_SUFFIXES = []
+def all_suffixes(): return SOURCE_SUFFIXES + BYTECODE_SUFFIXES + EXTENSION_SUFFIXES
+class ModuleSpec:
+    def __init__(self, name, loader, *, origin=None, loader_state=None, is_package=None):
+        self.name, self.loader, self.origin, self.loader_state = name, loader, origin, loader_state
+        self.submodule_search_locations = [] if is_package else None
+        self._set_fileattr, self.cached = False, None
+    @property
+    def parent(self): return self.name.rpartition(".")[0] if self.submodule_search_locations is None else self.name
+    @property
+    def has_location(self): return self._set_fileattr
+    @has_location.setter
+    def has_location(self, v): self._set_fileattr = bool(v)
+    def __repr__(self):
+        a = [f"name={self.name!r}", f"loader={self.loader!r}"]
+        if self.origin is not None: a.append(f"origin={self.origin!r}")
+        if self.submodule_search_locations is not None: a.append(f"submodule_search_locations={self.submodule_search_locations}")
+        return f"{type(self).__name__}({', '.join(a)})"
+    def __eq__(self, o): return (self.name, self.loader, self.origin, self.submodule_search_locations) == (o.name, o.loader, o.origin, o.submodule_search_locations) if isinstance(o, ModuleSpec) else NotImplemented
+class BuiltinImporter:
+    @staticmethod
+    def find_spec(fullname, path=None, target=None): return ModuleSpec(fullname, BuiltinImporter, origin="built-in") if fullname in sys.builtin_module_names or fullname in sys.stdlib_module_names else None
+    @staticmethod
+    def create_module(spec): return sys.modules.get(spec.name) or __import__(spec.name) and sys.modules[spec.name]
+    @staticmethod
+    def exec_module(module): pass
+    @staticmethod
+    def is_package(fullname): return False
+class FrozenImporter:
+    @staticmethod
+    def find_spec(fullname, path=None, target=None): return None
+class SourceFileLoader:
+    def __init__(self, fullname, path): self.name, self.path = fullname, path
+    def __eq__(self, o): return type(self) is type(o) and self.__dict__ == o.__dict__
+    def __hash__(self): return hash(self.name) ^ hash(self.path)
+    def create_module(self, spec): return None
+    def get_filename(self, name=None): return self.path
+    def get_data(self, path):
+        with open(path, "rb") as f: return f.read()
+    def get_source(self, fullname=None): return self.get_data(self.path).decode("utf-8")
+    def get_code(self, fullname=None): return compile(self.get_source(), self.path, "exec")
+    def is_package(self, fullname=None):
+        import os
+        return os.path.basename(self.path).rsplit(".", 1)[0] == "__init__" and self.name.rpartition(".")[2] != "__init__"
+    def exec_module(self, module): exec(self.get_code(), module.__dict__)
+    def load_module(self, fullname=None):
+        import importlib.util as u
+        m = u.module_from_spec(u.spec_from_file_location(self.name, self.path))
+        sys.modules[self.name] = m
+        self.exec_module(m)
+        return m
+    def get_resource_reader(self, name=None): return None
+class SourcelessFileLoader(SourceFileLoader): pass
+class ExtensionFileLoader(SourceFileLoader): pass
+class NamespaceLoader:
+    def __init__(self, name, path, path_finder=None): self._path = path
+    def is_package(self, fullname): return True
+    def create_module(self, spec): return None
+    def exec_module(self, module): pass
+class FileFinder:
+    def __init__(self, path, *loader_details): self.path = path or "."
+    def find_spec(self, fullname, target=None): return _in_folder(fullname, self.path)
+    def invalidate_caches(self): pass
+    @classmethod
+    def path_hook(cls, *loader_details): return lambda path: cls(path, *loader_details)
+    def __repr__(self): return f"FileFinder({self.path!r})"
+def _in_folder(fullname, folder):
+    import os
+    import importlib.util as u
+    base = os.path.join(folder or ".", fullname.rpartition(".")[2])
+    for end in SOURCE_SUFFIXES:
+        p = os.path.join(base, "__init__" + end)
+        if os.path.isfile(p): return u.spec_from_file_location(fullname, p, submodule_search_locations=[base])
+    for end in SOURCE_SUFFIXES:
+        if os.path.isfile(base + end): return u.spec_from_file_location(fullname, base + end)
+    if os.path.isdir(base):
+        s = ModuleSpec(fullname, NamespaceLoader(fullname, [base]), is_package=True)
+        s.submodule_search_locations = [base]
+        return s
+    return None
+class PathFinder:
+    @classmethod
+    def find_spec(cls, fullname, path=None, target=None):
+        spaces = []
+        for d in sys.path if path is None else path:
+            if not isinstance(d, str): continue
+            s = _in_folder(fullname, d)
+            if s is None: continue
+            if not isinstance(s.loader, NamespaceLoader): return s
+            spaces += s.submodule_search_locations
+        if not spaces: return None
+        s = ModuleSpec(fullname, NamespaceLoader(fullname, spaces), is_package=True)
+        s.submodule_search_locations = spaces
+        return s
+    @classmethod
+    def invalidate_caches(cls): pass
+    @staticmethod
+    def find_distributions(context=None):
+        from importlib.metadata import distributions
+        return distributions()
+WindowsRegistryFinder = FrozenImporter
+)VX", nullptr};
+const char* const M67[] = {R"VX(# Data about installed packages: name-version.dist-info folders on sys.path.
+import os, re, sys
+from pathlib import Path as _Path
+__all__ = ["Distribution", "DistributionFinder", "PackageMetadata", "PackageNotFoundError", "distribution", "distributions", "entry_points", "files", "metadata", "packages_distributions", "requires", "version"]
+class PackageNotFoundError(ModuleNotFoundError):
+    def __str__(self): return f"No package metadata was found for {self.name}"
+    @property
+    def name(self): return self.args[0]
+class EntryPoint(tuple):
+    _pattern = re.compile(r"(?P<module>[\w.]+)\s*(:\s*(?P<attr>[\w.]+)\s*)?((?P<extras>\[.*\])\s*)?$")
+    dist = None
+    def __new__(cls, name, value, group): return tuple.__new__(cls, (name, value, group))
+    name, value, group = property(lambda s: s[0]), property(lambda s: s[1]), property(lambda s: s[2])
+    def load(self):
+        from importlib import import_module
+        m = self._pattern.match(self.value)
+        obj = import_module(m["module"])
+        for a in filter(None, (m["attr"] or "").split(".")): obj = getattr(obj, a)
+        return obj
+    module = property(lambda s: s._pattern.match(s.value)["module"])
+    attr = property(lambda s: s._pattern.match(s.value)["attr"] or "")
+    extras = property(lambda s: re.findall(r"\w+", s._pattern.match(s.value)["extras"] or ""))
+    def matches(self, **params): return all([getattr(self, k) == v for k, v in params.items()])
+    def __repr__(self): return f"EntryPoint(name={self.name!r}, value={self.value!r}, group={self.group!r})"
+class EntryPoints(tuple):
+    def __getitem__(self, name):
+        for e in self:
+            if e.name == name: return e
+        raise KeyError(name)
+    def select(self, **params): return EntryPoints([e for e in self if e.matches(**params)])
+    names = property(lambda s: {e.name for e in s})
+    groups = property(lambda s: {e.group for e in s})
+    def __repr__(self): return f"EntryPoints({tuple(self)!r})"
+class PackagePath(type(_Path("."))):
+    hash = size = dist = None
+    def locate(self): return self.dist.locate_file(self)
+class DistributionFinder: pass
+PackageMetadata = object
+def _norm(name): return re.sub(r"[-_.]+", "-", name).lower().replace("-", "_")
+class Distribution:
+    def __init__(self, path): self._path = _Path(path)
+    @classmethod
+    def from_name(cls, name):
+        if not name: raise ValueError("A distribution name is required.")
+        for d in cls.discover(name=name): return d
+        raise PackageNotFoundError(name)
+    @classmethod
+    def discover(cls, *, context=None, name=None, path=None):
+        for d in path or sys.path:
+            try: items = sorted(os.listdir(d or "."))
+            except OSError: continue
+            for i in items:
+                low = i.lower()
+                if not low.endswith((".dist-info", ".egg-info")): continue
+                if name is not None and _norm(i.rsplit(".", 1)[0].split("-")[0]) != _norm(name): continue
+                yield PathDistribution(os.path.join(d or ".", i))
+    @staticmethod
+    def at(path): return PathDistribution(path)
+    def read_text(self, filename):
+        try: return self._path.joinpath(filename).read_text(encoding="utf-8")
+        except OSError: return None
+    def locate_file(self, path): return self._path.parent / path
+    @property
+    def metadata(self):
+        from email import message_from_string
+        return message_from_string(self.read_text("METADATA") or self.read_text("PKG-INFO") or "")
+    @property
+    def name(self): return self.metadata["Name"]
+    @property
+    def version(self): return self.metadata["Version"]
+    @property
+    def entry_points(self):
+        out, group = [], None
+        for line in (self.read_text("entry_points.txt") or "").splitlines():
+            line = line.split("#")[0].strip()
+            if line[:1] == "[": group = line[1:-1].strip()
+            elif "=" in line and group: n, v = line.split("=", 1); out.append(_ep(n.strip(), v.strip(), group, self))
+        return EntryPoints(out)
+    @property
+    def files(self):
+        text = self.read_text("RECORD")
+        if text is None: return None
+        import csv
+        out = []
+        for row in csv.reader(text.splitlines()):
+            p = PackagePath(row[0])
+            p.hash, p.size, p.dist = row[1] or None if len(row) > 1 else None, int(row[2]) if len(row) > 2 and row[2] else None, self
+            out.append(p)
+        return out
+    @property
+    def requires(self): return self.metadata.get_all("Requires-Dist")
+class PathDistribution(Distribution): pass
+def _ep(n, v, g, dist): e = EntryPoint(n, v, g); e.dist = dist; return e
+def distribution(distribution_name): return Distribution.from_name(distribution_name)
+def distributions(**kwargs): return Distribution.discover(**kwargs)
+def metadata(distribution_name): return Distribution.from_name(distribution_name).metadata
+def version(distribution_name): return distribution(distribution_name).version
+def files(distribution_name): return distribution(distribution_name).files
+def requires(distribution_name): return distribution(distribution_name).requires
+def entry_points(**params):
+    seen, out = set(), []
+    for d in distributions():
+        n = _norm(d.name or "")
+        if n in seen: continue
+        seen.add(n)
+        out += d.entry_points
+    return EntryPoints(out).select(**params)
+def packages_distributions():
+    out = {}
+    for d in distributions():
+        tops = (d.read_text("top_level.txt") or "").split() or {str(f).split("/")[0].rsplit(".", 1)[0] for f in d.files or () if str(f).endswith((".py", ".vx"))}
+        for t in tops: out.setdefault(t, []).append(d.metadata["Name"])
+    return out
+)VX", nullptr};
+const char* const M68[] = {R"VX(from abc import ABCMeta, abstractmethod
+from typing import Protocol, runtime_checkable
+class ResourceReader(metaclass=ABCMeta): pass
+@runtime_checkable
+class Traversable(Protocol):
+    def iterdir(self): ...
+    def read_bytes(self): ...
+    def read_text(self, encoding=None): ...
+    def is_dir(self): ...
+    def is_file(self): ...
+    def joinpath(self, *descendants): ...
+    def open(self, mode="r", *args, **kwargs): ...
+    @property
+    def name(self): ...
+class TraversableResources(ResourceReader):
+    @abstractmethod
+    def files(self): ...
+)VX", nullptr};
+const char* const M69[] = {R"VX(# Data files inside packages.
+from contextlib import contextmanager as _cm
+from pathlib import Path as _Path
+__all__ = ["Package", "Anchor", "as_file", "files", "contents", "is_resource", "open_binary", "open_text", "path", "read_binary", "read_text"]
+Package = Anchor = object
+def _module(anchor):
+    if anchor is None:
+        import sys
+        return sys.modules[sys._getframe(2).f_globals["__name__"].rpartition(".")[0] or sys._getframe(2).f_globals["__name__"]]
+    if isinstance(anchor, str):
+        from importlib import import_module
+        return import_module(anchor)
+    return anchor
+def files(anchor=None):
+    m = _module(anchor)
+    p = getattr(m, "__path__", None)
+    if p: return _Path(list(p)[0])
+    f = getattr(m, "__file__", None)
+    if f is None: raise TypeError(f"{m.__name__!r} has no files")
+    return _Path(f).parent
+@_cm
+def as_file(path): yield path
+def _at(anchor, names): return files(anchor).joinpath(*names)
+def open_binary(anchor, *path_names): return _at(anchor, path_names).open("rb")
+def open_text(anchor, *path_names, encoding="utf-8", errors="strict"): return _at(anchor, path_names).open("r", encoding=encoding, errors=errors)
+def read_binary(anchor, *path_names): return _at(anchor, path_names).read_bytes()
+def read_text(anchor, *path_names, encoding="utf-8", errors="strict"): return _at(anchor, path_names).read_text(encoding=encoding, errors=errors)
+def path(anchor, *path_names): return as_file(_at(anchor, path_names))
+def is_resource(anchor, *path_names): return _at(anchor, path_names).is_file()
+def contents(anchor, *path_names): return (p.name for p in _at(anchor, path_names).iterdir())
+)VX", nullptr};
+const char* const M70[] = {R"VX(# Helpers for code that loads modules itself.
+import sys
+from importlib.machinery import ModuleSpec, SourceFileLoader, PathFinder, BuiltinImporter
+def resolve_name(name, package):
+    if not name.startswith("."): return name
+    if not package: raise ImportError(f"no package specified for {name!r} (required for relative module names)")
+    level = len(name) - len(name.lstrip("."))
+    parts = package.rsplit(".", level - 1)
+    if len(parts) < level: raise ImportError("attempted relative import beyond top-level package")
+    rest = name[level:]
+    return f"{parts[0]}.{rest}" if rest else parts[0]
+def spec_from_loader(name, loader, *, origin=None, is_package=None):
+    if hasattr(loader, "get_filename") and origin is None: return spec_from_file_location(name, loader=loader)
+    if is_package is None and hasattr(loader, "is_package"):
+        try: is_package = loader.is_package(name)
+        except ImportError: pass
+    return ModuleSpec(name, loader, origin=origin, is_package=bool(is_package))
+_auto = object()
+def spec_from_file_location(name, location=None, *, loader=None, submodule_search_locations=_auto):
+    import os
+    if location is None:
+        location = loader.get_filename(name) if hasattr(loader, "get_filename") else "<unknown>"
+    location = os.path.abspath(os.fspath(location))
+    if loader is None:
+        if not location.endswith((".vx", ".py")): return None
+        loader = SourceFileLoader(name, location)
+    spec = ModuleSpec(name, loader, origin=location)
+    spec.has_location = True
+    if submodule_search_locations is _auto: spec.submodule_search_locations = [os.path.dirname(location)] if hasattr(loader, "is_package") and loader.is_package(name) else None
+    else: spec.submodule_search_locations = submodule_search_locations
+    return spec
+def module_from_spec(spec):
+    from types import ModuleType
+    m = spec.loader.create_module(spec) if hasattr(spec.loader, "create_module") else None
+    if m is None: m = ModuleType(spec.name)
+    m.__name__, m.__loader__, m.__package__, m.__spec__ = spec.name, spec.loader, spec.parent, spec
+    if spec.submodule_search_locations is not None: m.__path__ = spec.submodule_search_locations
+    if spec.has_location: m.__file__ = spec.origin
+    return m
+def find_spec(name, package=None):
+    full = resolve_name(name, package) if name.startswith(".") else name
+    if full in sys.modules:
+        m = sys.modules[full]
+        if m is None: return None
+        s = getattr(m, "__spec__", None)
+        if s is not None: return s
+        f = getattr(m, "__file__", None)
+        return spec_from_file_location(full, f) if f else ModuleSpec(full, BuiltinImporter, origin="built-in")
+    parent = full.rpartition(".")[0]
+    path = None
+    if parent:
+        p = __import__(parent, fromlist=["__path__"])
+        try: path = p.__path__
+        except AttributeError: raise ModuleNotFoundError(f"__path__ attribute not found on {parent!r} while trying to find {full!r}", name=full) from None
+    for finder in sys.meta_path:
+        if hasattr(finder, "find_spec") and (s := finder.find_spec(full, path)) is not None: return s
+    return PathFinder.find_spec(full, path) or BuiltinImporter.find_spec(full)
+def source_hash(b): import hashlib; return hashlib.sha256(b).digest()[:8]
+def cache_from_source(path, debug_override=None, *, optimization=None):
+    import os
+    head, tail = os.path.split(path)
+    return os.path.join(head, "__pycache__", tail.rsplit(".", 1)[0] + "." + sys.implementation.cache_tag + ".pyc")
+def source_from_cache(path): raise NotImplementedError("VX keeps no bytecode files")
+def decode_source(b): return b.decode("utf-8-sig").replace("\r\n", "\n")
+MAGIC_NUMBER = b"VX\r\n"
+class Loader:
+    def create_module(self, spec): return None
+class LazyLoader(Loader):
+    def __init__(self, loader): self.loader = loader
+    @classmethod
+    def factory(cls, loader): return lambda *a, **k: cls(loader(*a, **k))
+    def create_module(self, spec): return self.loader.create_module(spec)
+    def exec_module(self, module): self.loader.exec_module(module)
+def _from_meta_path(name):
+    parent = sys.modules.get(name.rpartition(".")[0])
+    path = getattr(parent, "__path__", None)
+    for finder in list(sys.meta_path):
+        find = getattr(finder, "find_spec", None)
+        spec = find(name, path, None) if find is not None else None
+        if spec is None: continue
+        m = module_from_spec(spec)
+        sys.modules[name] = m
+        try: spec.loader.exec_module(m)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        return sys.modules[name]
+    return None
+def _spec_of(m):
+    """__spec__ of a module that was loaded natively, made when somebody asks."""
+    f = getattr(m, "__file__", None)
+    if f is None: return ModuleSpec(m.__name__, BuiltinImporter, origin="built-in")
+    return spec_from_file_location(m.__name__, f)
+)VX", nullptr};
+const char* const M71[] = {R"VX(# Importing by name.
+import sys
+_import = __import__
+from importlib.machinery import ModuleSpec as _Spec
+__all__ = ["__import__", "import_module", "invalidate_caches", "reload"]
+def import_module(name, package=None):
+    level = 0
+    while level < len(name) and name[level] == ".": level += 1
+    if level:
+        if not package: raise TypeError(f"the 'package' argument is required to perform a relative import for {name!r}")
+        base = package
+        for _ in range(level - 1):
+            base, dot, _r = base.rpartition(".")
+            if not dot: raise ImportError("attempted relative import beyond top-level package")
+        name = base + "." + name[level:] if name[level:] else base
+    if name in sys.modules:
+        if sys.modules[name] is None: raise ModuleNotFoundError(f"import of {name} halted; None in sys.modules", name=name)
+        return sys.modules[name]
+    _import(name)
+    return sys.modules[name]
+def invalidate_caches(): pass
+def reload(module):
+    try: name = module.__spec__.name if getattr(module, "__spec__", None) is not None else module.__name__
+    except AttributeError: raise TypeError("reload() argument must be a module") from None
+    if sys.modules.get(name) is not module: raise ImportError(f"module {name} not in sys.modules", name=name)
+    path = getattr(module, "__file__", None)
+    if path is None: return module
+    with open(path, encoding="utf-8") as f: src = f.read()
+    exec(compile(src, path, "exec"), module.__dict__)
+    return sys.modules[name]
+from builtins import __import__
+)VX", nullptr};
+const char* const M72[] = {R"VX(import types, enum, functools as _ft, sys, collections as _col
 CO_OPTIMIZED, CO_NEWLOCALS, CO_VARARGS, CO_VARKEYWORDS, CO_NESTED, CO_GENERATOR, CO_COROUTINE, CO_ITERABLE_COROUTINE, CO_ASYNC_GENERATOR = 1, 2, 4, 8, 16, 32, 128, 256, 512
 def ismodule(o): return isinstance(o, types.ModuleType)
 def isclass(o): return isinstance(o, type)
@@ -8856,7 +10074,7 @@ def getgeneratorstate(g): return GEN_RUNNING if g.gi_running else GEN_CLOSED if 
 def getcoroutinestate(g): return "CORO" + (GEN_RUNNING if g.cr_running else GEN_CLOSED if g.cr_frame is None else GEN_SUSPENDED if __gen_started(g) else GEN_CREATED)[3:]
 class BufferFlags(enum.IntFlag): SIMPLE = 0
 )VX", nullptr};
-const char* const M63[] = {R"VX(SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
+const char* const M73[] = {R"VX(SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
 class UnsupportedOperation(OSError): pass
 
 class _Memory:
@@ -9071,7 +10289,7 @@ def __getattr__(name):
     raise AttributeError(f"module 'io' has no attribute '{name}'")
 def text_encoding(e, stacklevel=2): return e or "utf-8"
 )VX", nullptr};
-const char* const M64[] = {R"VX(import functools as _f
+const char* const M74[] = {R"VX(import functools as _f
 class AddressValueError(ValueError): pass
 class NetmaskValueError(ValueError): pass
 def _v4(s):
@@ -9272,7 +10490,7 @@ def summarize_address_range(first, last):
         yield (IPv4Network if first.version == 4 else IPv6Network)((a, m - k))
         a += 1 << k
 )VX", nullptr};
-const char* const M65[] = {R"VX(_END = object()
+const char* const M75[] = {R"VX(_END = object()
 
 def count(start=0, step=1):
     n = start
@@ -9535,9 +10753,9 @@ def tee(iterable, n=2):
             yield x
     return tuple([reader(q) for q in queues])
 )VX", nullptr};
-const char* const M66[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
+const char* const M76[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
 )VX", nullptr};
-const char* const M67[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
+const char* const M77[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
 def py_encode_basestring(s):
     import json
     return json.dumps(s, ensure_ascii=False)
@@ -9546,12 +10764,109 @@ def py_encode_basestring_ascii(s):
     return json.dumps(s)
 encode_basestring, encode_basestring_ascii = py_encode_basestring, py_encode_basestring_ascii
 )VX", nullptr};
-const char* const M68[] = {R"VX(kwlist = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]
+const char* const M78[] = {R"VX(kwlist = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]
 softkwlist = ["_", "case", "match", "type"]
 def iskeyword(s): return s in kwlist
 def issoftkeyword(s): return s in softkwlist
 )VX", nullptr};
-const char* const M69[] = {R"VX(# profile: standard
+const char* const M79[] = {R"VX(# Lines of source files, kept in memory.
+import os
+__all__ = ["getline", "clearcache", "checkcache", "lazycache"]
+cache = {}
+def clearcache(): cache.clear()
+def getlines(filename, module_globals=None):
+    if filename in cache and len(cache[filename]) == 4: return cache[filename][2]
+    return updatecache(filename, module_globals)
+def getline(filename, lineno, module_globals=None):
+    lines = getlines(filename, module_globals)
+    return lines[lineno - 1] if 1 <= lineno <= len(lines) else ""
+def checkcache(filename=None):
+    for f in list(cache) if filename is None else [filename]:
+        if f not in cache or len(cache[f]) != 4: continue
+        size, mtime, lines, full = cache[f]
+        if mtime is None: continue
+        try: st = os.stat(full)
+        except OSError: cache.pop(f, None); continue
+        if size != st.st_size or mtime != st.st_mtime: cache.pop(f, None)
+def updatecache(filename, module_globals=None):
+    if not filename or filename[0] == "<" and filename[-1] == ">": return []
+    try:
+        st = os.stat(filename)
+        with open(filename, encoding="utf-8", errors="replace") as f: lines = f.readlines()
+    except (OSError, PermissionError): return []
+    if lines and not lines[-1].endswith("\n"): lines[-1] += "\n"
+    cache[filename] = st.st_size, st.st_mtime, lines, filename
+    return lines
+def lazycache(filename, module_globals): return False
+)VX", nullptr};
+const char* const M80[] = {R"VX(# Number and money formats; VX always runs in the "C" locale with UTF-8 text.
+import re
+LC_CTYPE, LC_NUMERIC, LC_TIME, LC_COLLATE, LC_MONETARY, LC_MESSAGES, LC_ALL, CHAR_MAX = 0, 1, 2, 3, 4, 5, 6, 127
+class Error(Exception): pass
+_conv = {"int_curr_symbol": "", "currency_symbol": "", "mon_decimal_point": "", "mon_thousands_sep": "", "mon_grouping": [], "positive_sign": "", "negative_sign": "", "int_frac_digits": 127, "frac_digits": 127, "p_cs_precedes": 127, "p_sep_by_space": 127, "n_cs_precedes": 127, "n_sep_by_space": 127, "p_sign_posn": 127, "n_sign_posn": 127, "decimal_point": ".", "thousands_sep": "", "grouping": []}
+_override_localeconv = {}
+def localeconv(): return {**_conv, **_override_localeconv}
+def setlocale(category, locale=None):
+    if isinstance(locale, tuple): locale = ".".join([x for x in locale if x])
+    if locale in (None, "", "C", "POSIX", "C.UTF-8", "C.utf8"): return "C.UTF-8" if category in (LC_CTYPE,) else "C"
+    raise Error("unsupported locale setting")
+def getlocale(category=LC_CTYPE): return ("en_US", "UTF-8") if category == LC_CTYPE else (None, None)
+def getdefaultlocale(envvars=()): return ("en_US", "UTF-8")
+def getpreferredencoding(do_setlocale=True): return "utf-8"
+def getencoding(): return "utf-8"
+def normalize(localename): return localename
+def resetlocale(category=LC_ALL): pass
+def strcoll(a, b): return (a > b) - (a < b)
+def strxfrm(s): return s
+def _group(s, monetary=False):
+    c = localeconv()
+    sep, grouping = c["mon_thousands_sep" if monetary else "thousands_sep"], c["mon_grouping" if monetary else "grouping"]
+    if not grouping or not sep: return s, 0
+    tail = ""
+    if s[-1] == " ": t = s.rstrip(); tail, s = s[len(t):], t
+    m = re.match(r"([^\d]*)(\d+)(.*)", s)
+    if not m: return s + tail, 0
+    head, digits, rest = m.groups()
+    out, i = [], 0
+    size = grouping[0]
+    while digits:
+        if i < len(grouping):
+            if grouping[i] == CHAR_MAX: out.append(digits); break
+            size = grouping[i] or size
+            i += 1
+        out.append(digits[-size:])
+        digits = digits[:-size]
+    return head + sep.join(reversed(out)) + rest + tail, len(out) - 1
+def format_string(f, val, grouping=False, monetary=False):
+    spec = re.compile(r"%(?:\((?P<key>.*?)\))?(?P<modifiers>[-#0-9 +*.hlL]*?)[eEfFgGdiouxXcrs%]")
+    parts, new = list(spec.finditer(f)), spec.sub("%s", f)
+    out, i = [], 0
+    if not isinstance(val, (tuple, dict)): val = (val,)
+    for p in parts:
+        t = p.group()
+        if t[-1] == "%": out.append("%"); continue
+        if isinstance(val, dict): v = (val,) if p["key"] else val
+        else: n = 1 + p["modifiers"].count("*"); v = val[i:i + n]; i += n
+        s = t % (v if not isinstance(val, dict) else val)
+        if t[-1] in "eEfFgG" and grouping: s = _group(s, monetary)[0]
+        elif t[-1] in "diu" and grouping: s = _group(s, monetary)[0]
+        out.append(s.replace(".", localeconv()["decimal_point"]) if t[-1] in "eEfFgG" else s)
+    return new % tuple(out)
+def currency(val, symbol=True, grouping=False, international=False):
+    c = localeconv()
+    digits = c["int_frac_digits" if international else "frac_digits"]
+    if digits == 127: raise ValueError("Currency formatting is not possible using the 'C' locale.")
+    s = "<" + _group(f"{abs(val):.{digits}f}", True)[0] + ">" if grouping else f"<{abs(val):.{digits}f}>"
+    if symbol: s = c["currency_symbol"] + s
+    return ("-" if val < 0 else "") + s.replace("<", "").replace(">", "")
+def str(val): return format_string("%.12g", val)
+def delocalize(s): return s.replace(localeconv()["thousands_sep"], "").replace(localeconv()["decimal_point"], ".") if localeconv()["thousands_sep"] else s.replace(localeconv()["decimal_point"], ".")
+def localize(s, grouping=False, monetary=False): return s
+def atof(s, func=float): return func(delocalize(s))
+def atoi(s): return int(delocalize(s))
+def nl_langinfo(key): return ""
+)VX", nullptr};
+const char* const M81[] = {R"VX(# profile: standard
 import logging, logging.handlers, importlib
 def _name(path):
     if not isinstance(path, str): return path
@@ -9638,7 +10953,7 @@ def fileConfig(fname, defaults=None, disable_existing_loggers=True, encoding=Non
         for h in s.get("handlers", "").split(","):
             if h.strip(): o.addHandler(handlers[h.strip()])
 )VX", nullptr};
-const char* const M70[] = {R"VX(# profile: standard
+const char* const M82[] = {R"VX(# profile: standard
 import logging, os, time, re
 DEFAULT_TCP_LOGGING_PORT, SYSLOG_UDP_PORT = 9020, 514
 class BaseRotatingHandler(logging.FileHandler):
@@ -9761,7 +11076,7 @@ class QueueListener:
         self._thread.join()
         self._thread = None
 )VX", nullptr};
-const char* const M71[] = {R"VX(import sys, time, io, traceback as _tb
+const char* const M83[] = {R"VX(import sys, time, io, traceback as _tb
 CRITICAL = FATAL = 50
 ERROR, WARNING, INFO, DEBUG, NOTSET = 40, 30, 20, 10, 0
 WARN = WARNING
@@ -9770,6 +11085,7 @@ _levels = {**{v: k for k, v in _names.items()}, "WARN": 30, "FATAL": 50}
 raiseExceptions = True
 logThreads = logMultiprocessing = logProcesses = logAsyncioTasks = True
 _start = time.time()
+_nameToLevel, _levelToName = _levels, _names
 def getLevelName(level): return _names[level] if level in _names else _levels[level] if level in _levels else f"Level {level}"
 def getLevelNamesMapping(): return dict(_levels)
 def addLevelName(level, name): _names[level], _levels[name] = name, level
@@ -9992,8 +11308,8 @@ class Logger(Filterer):
         if self.isEnabledFor(ERROR): self._log(ERROR, msg, args, **kw)
     def exception(self, msg, *args, exc_info=True, **kw):
         if self.isEnabledFor(ERROR): self._log(ERROR, msg, args, exc_info=exc_info, **kw)
-    def critical(self, msg, *args, **kw):
-)VX", R"VX(        if self.isEnabledFor(CRITICAL): self._log(CRITICAL, msg, args, **kw)
+)VX", R"VX(    def critical(self, msg, *args, **kw):
+        if self.isEnabledFor(CRITICAL): self._log(CRITICAL, msg, args, **kw)
     fatal = critical
     def log(self, level, msg, *args, **kw):
         if not isinstance(level, int): raise TypeError("level must be an integer")
@@ -10129,7 +11445,7 @@ def shutdown(handlers=None):
 import atexit
 atexit.register(shutdown)
 )VX", nullptr};
-const char* const M72[] = {R"VX(import re
+const char* const M84[] = {R"VX(import re
 _T = """application/javascript js mjs|application/json json|application/manifest+json webmanifest|application/msword doc|application/octet-stream bin exe dll so o obj a|application/pdf pdf|application/postscript ps ai eps|application/rtf rtf|application/vnd.ms-excel xls|application/vnd.ms-powerpoint ppt|application/vnd.openxmlformats-officedocument.wordprocessingml.document docx|application/vnd.openxmlformats-officedocument.spreadsheetml.sheet xlsx|application/vnd.openxmlformats-officedocument.presentationml.presentation pptx|application/wasm wasm|application/x-tar tar|application/x-sh sh|application/xml xsl rdf wsdl|application/zip zip|application/x-7z-compressed 7z|application/vnd.android.package-archive apk|audio/aac aac|audio/mp4 m4a|audio/mpeg mp3 mp2|audio/ogg ogg oga opus|audio/x-wav wav|audio/flac flac|image/avif avif|image/bmp bmp|image/gif gif|image/jpeg jpg jpeg jpe|image/png png|image/svg+xml svg|image/tiff tiff tif|image/vnd.microsoft.icon ico|image/webp webp|text/css css|text/csv csv|text/html html htm|text/markdown md markdown|text/plain txt bat c h ksh pl srt|text/x-python py|text/x-vx vx|text/xml xml|text/calendar ics|text/tab-separated-values tsv|video/mp4 mp4|video/mpeg mpeg mpg|video/quicktime mov qt|video/webm webm|video/x-msvideo avi|video/x-matroska mkv|font/ttf ttf|font/otf otf|font/woff woff|font/woff2 woff2"""
 types_map = {}
 for _l in _T.split("|"):
@@ -10159,7 +11475,7 @@ def guess_all_extensions(t, strict=True): return [e for e, x in types_map.items(
 def guess_extension(t, strict=True): return next(iter(guess_all_extensions(t)), None)
 def add_type(t, ext, strict=True): types_map[ext] = t
 )VX", nullptr};
-const char* const M73[] = {R"VX(from abc import ABCMeta
+const char* const M85[] = {R"VX(from abc import ABCMeta
 class _Num(ABCMeta):
     def __subclasscheck__(cls, c): return super().__subclasscheck__(c) or any(b.__name__ in cls._natural for b in c.__mro__)
 class Number(metaclass=_Num): _natural = ("int", "float", "complex", "bool", "Decimal", "Fraction")
@@ -10168,7 +11484,7 @@ class Real(Complex): _natural = ("int", "float", "bool", "Fraction")
 class Rational(Real): _natural = ("int", "bool", "Fraction")
 class Integral(Rational): _natural = ("int", "bool")
 )VX", nullptr};
-const char* const M74[] = {R"VX(def lt(a, b): return a < b
+const char* const M86[] = {R"VX(def lt(a, b): return a < b
 def le(a, b): return a <= b
 def eq(a, b): return a == b
 def ne(a, b): return a != b
@@ -10311,7 +11627,7 @@ __all__ = [n for n in list(globals()) if not n.startswith("_")]
 for _n in __all__:                              # operator.__add__ and so on
     if _n not in ("attrgetter", "itemgetter", "methodcaller", "countOf", "indexOf", "length_hint", "is_", "is_not", "truth"): globals()[f"__{_n.strip('_')}__"] = globals()[_n]
 )VX", nullptr};
-const char* const M75[] = {R"VX(# Paths as text. The functions that look at the disk need the standard profile.
+const char* const M87[] = {R"VX(# Paths as text. The functions that look at the disk need the standard profile.
 import sys
 _nt = sys.platform == "win32"
 sep = "\\" if _nt else "/"
@@ -10464,7 +11780,7 @@ def relpath(p, start=None):
     i = len(commonprefix([a, b]))
     return sep.join([".."] * (len(a) - i) + b[i:]) or "."
 )VX", nullptr};
-const char* const M76[] = {R"VX(# profile: standard
+const char* const M88[] = {R"VX(# profile: standard
 # Operating system: files and folders, environment, the process. `args`, `env`, `cwd`, `platform` and `arch` are VX additions.
 import _os, sys
 import os.path as path
@@ -10667,7 +11983,7 @@ supports_follow_symlinks = {stat}
 supports_dir_fd = set()
 supports_fd = set()
 )VX", nullptr};
-const char* const M77[] = {R"VX(# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
+const char* const M89[] = {R"VX(# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
 import os.path as _p, sys as _sys
 
 class PurePath:
@@ -10908,7 +12224,7 @@ class WindowsPath(Path, PureWindowsPath):
     _nt = True
 UnsupportedOperation = NotImplementedError
 )VX", nullptr};
-const char* const M78[] = {R"VX(# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
+const char* const M90[] = {R"VX(# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
 import struct as _s, sys as _sys
 from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _extension_registry, _inverted_registry, _restore
 HIGHEST_PROTOCOL, DEFAULT_PROTOCOL, format_version = 5, 4, "4.0"
@@ -11365,7 +12681,120 @@ def loads(data, /, *, fix_imports=True, encoding="ASCII", errors="strict", buffe
     return u.load()
 _Pickler, _Unpickler, _dumps, _loads = Pickler, Unpickler, dumps, loads
 )VX", nullptr};
-const char* const M79[] = {R"VX(import io as _io
+const char* const M91[] = {R"VX(# Finding modules inside packages.
+import os, sys
+from collections import namedtuple as _nt
+__all__ = ["get_importer", "iter_importers", "walk_packages", "iter_modules", "get_data", "resolve_name", "extend_path", "ModuleInfo"]
+ModuleInfo = _nt("ModuleInfo", "module_finder name ispkg")
+def get_importer(path_item):
+    from importlib.machinery import FileFinder
+    return FileFinder(path_item)
+def iter_importers(fullname=""):
+    path = sys.path
+    if "." in fullname:
+        import importlib
+        path = importlib.import_module(fullname.rpartition(".")[0]).__path__
+    for p in path: yield get_importer(p)
+def iter_modules(path=None, prefix=""):
+    if isinstance(path, str): raise ValueError("path must be None or list of paths to look for modules in")
+    seen = set()
+    for d in sys.path if path is None else path:
+        try: names = sorted(os.listdir(d or "."))
+        except OSError: continue
+        for n in names:
+            base, ext = os.path.splitext(n)
+            full = os.path.join(d or ".", n)
+            pkg = os.path.isdir(full) and any([os.path.isfile(os.path.join(full, "__init__" + e)) for e in (".vx", ".py")])
+            if pkg: base = n
+            elif ext not in (".vx", ".py") or base == "__init__" or "." in base: continue
+            if base in seen or not base.isidentifier(): continue
+            seen.add(base)
+            yield ModuleInfo(get_importer(d), prefix + base, pkg)
+def walk_packages(path=None, prefix="", onerror=None):
+    for info in iter_modules(path, prefix):
+        yield info
+        if not info.ispkg: continue
+        try: __import__(info.name)
+        except ImportError:
+            if onerror is not None: onerror(info.name)
+        except Exception:
+            if onerror is None: raise
+            onerror(info.name)
+        else: yield from walk_packages(getattr(sys.modules[info.name], "__path__", None) or [], info.name + ".", onerror)
+def get_data(package, resource):
+    import importlib
+    m = importlib.import_module(package)
+    if not hasattr(m, "__file__"): return None
+    with open(os.path.join(os.path.dirname(m.__file__), *resource.split("/")), "rb") as f: return f.read()
+def resolve_name(name):
+    import importlib, re
+    m = re.match(r"^(?!\d)([\w.]+)(:(?!\d)([\w.]*))?$", name)
+    if not m: raise ValueError(f"invalid format: {name!r}")
+    if m[2] is not None:
+        obj = importlib.import_module(m[1])
+        parts = m[3].split(".") if m[3] else []
+    else:
+        parts = name.split(".")
+        path = parts.pop(0)
+        obj = importlib.import_module(path)
+        while parts:
+            try: obj = importlib.import_module(path + "." + parts[0]); path += "." + parts.pop(0)
+            except ImportError: break
+    for p in parts: obj = getattr(obj, p)
+    return obj
+def extend_path(path, name):
+    if not isinstance(path, list): return path
+    path = path[:]
+    for d in sys.path:
+        p = os.path.join(d, *name.split("."))
+        if os.path.isdir(p) and p not in path: path.append(p)
+    return path
+)VX", nullptr};
+const char* const M92[] = {R"VX(# What the program runs on.
+import os, sys
+from collections import namedtuple as _nt
+_U = _nt("uname_result", "system node release version machine processor")
+def _raw():
+    try:
+        u = os.uname()
+        return u.sysname, u.nodename, u.release, u.version, u.machine
+    except AttributeError:
+        m = os.environ.get("PROCESSOR_ARCHITECTURE", "AMD64")
+        return "Windows" if sys.platform == "win32" else sys.platform, os.environ.get("COMPUTERNAME", ""), "10", "", m
+def uname():
+    s, n, r, v, m = _raw()
+    return _U(s, n, r, v, m, "")
+def system(): return uname().system
+def node(): return uname().node
+def release(): return uname().release
+def version(): return uname().version
+def machine(): return uname().machine
+def processor(): return ""
+def architecture(executable=None, bits="", linkage=""): return ("64bit" if sys.maxsize > 2 ** 32 else "32bit", "WindowsPE" if sys.platform == "win32" else "ELF")
+def platform(aliased=False, terse=False):
+    u = uname()
+    return "-".join([x for x in (u.system, u.release, u.machine if not terse else "") if x])
+def python_version(): return ".".join(map(str, sys.version_info[:3]))
+def python_version_tuple(): return tuple(map(str, sys.version_info[:3]))
+def python_implementation(): return "VX"
+def python_compiler(): return "VX"
+def python_branch(): return ""
+def python_revision(): return ""
+def python_build(): return ("", "")
+def libc_ver(executable=None, lib="", version="", chunksize=16384): return (lib, version)
+def win32_ver(release="", version="", csd="", ptype=""): return (release, version, csd, ptype)
+def win32_edition(): return None
+def win32_is_iot(): return False
+def mac_ver(release="", versioninfo=("", "", ""), machine=""): return (release, versioninfo, machine)
+def java_ver(release="", vendor="", vminfo=("", "", ""), osinfo=("", "", "")): return (release, vendor, vminfo, osinfo)
+def freedesktop_os_release():
+    for p in ("/etc/os-release", "/usr/lib/os-release"):
+        try:
+            with open(p) as f: return {k: v.strip().strip("\"'") for k, _, v in [l.partition("=") for l in f if "=" in l and l[0] != "#"]}
+        except OSError: pass
+    raise OSError("Unable to read files /etc/os-release, /usr/lib/os-release")
+)VX", nullptr};
+const char* const M93[] = {R"VX(import io as _io
 def pprint(object, stream=None, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): PrettyPrinter(indent, width, depth, stream, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pprint(object)
 def pp(object, *args, sort_dicts=False, **kw): pprint(object, *args, sort_dicts=sort_dicts, **kw)
 def pformat(object, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): return PrettyPrinter(indent, width, depth, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pformat(object)
@@ -11541,7 +12970,7 @@ class PrettyPrinter:
         if cur: chunks.append(repr(cur))
         out.write(("(" if p else "") + ("\n" + " " * at).join(chunks) + (")" if p else ""))
 )VX", nullptr};
-const char* const M80[] = {R"VX(# profile: standard
+const char* const M94[] = {R"VX(# profile: standard
 import threading, heapq as _h
 from collections import deque as _deque
 from time import monotonic as _now
@@ -11608,7 +13037,7 @@ class LifoQueue(Queue):
     def _get(self): return self.queue.pop()
 SimpleQueue = Queue
 )VX", nullptr};
-const char* const M81[] = {R"VX(import re
+const char* const M95[] = {R"VX(import re
 def decodestring(s, header=False):
     s = s.encode() if isinstance(s, str) else s
     if header: s = s.replace(b"_", b" ")
@@ -11635,7 +13064,7 @@ def encodestring(s, quotetabs=False, header=False):
         out.append(cur + "\n")
     return "".join(out)[:-1].encode()
 )VX", nullptr};
-const char* const M82[] = {R"VX(import enum as _enum
+const char* const M96[] = {R"VX(import enum as _enum
 class RegexFlag(_enum.IntFlag):
     NOFLAG, IGNORECASE, LOCALE, MULTILINE, DOTALL, UNICODE, VERBOSE, DEBUG, ASCII = 0, 2, 4, 8, 16, 32, 64, 128, 256
     I, L, M, S, U, X, A = 2, 4, 8, 16, 32, 64, 256
@@ -11868,7 +13297,7 @@ def purge(): _cache.clear()
 _SPECIAL = {ord(c): "\\" + c for c in "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"}
 def escape(s): return s.translate(_SPECIAL) if isinstance(s, str) else s.decode("latin-1").translate(_SPECIAL).encode("latin-1")
 )VX", nullptr};
-const char* const M83[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
+const char* const M97[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
 from itertools import islice
 __all__ = ["Repr", "repr", "recursive_repr"]
 _repr = repr
@@ -11952,7 +13381,7 @@ class Repr:
 aRepr = Repr()
 repr = aRepr.repr
 )VX", nullptr};
-const char* const M84[] = {R"VX(# Running modules as programs (vx -m name).
+const char* const M98[] = {R"VX(# Running modules as programs (vx -m name).
 import sys
 def _source(name):
     for d in sys.path:
@@ -11991,7 +13420,48 @@ def _main(name):
         raise SystemExit(f"vx: module {name!r} cannot be run as a program")
     raise SystemExit(m._cli(sys.argv[1:]))
 )VX", nullptr};
-const char* const M85[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
+const char* const M99[] = {R"VX(# Events at given times.
+import time, heapq, threading
+from collections import namedtuple as _nt
+from itertools import count as _count
+__all__ = ["scheduler"]
+_E = _nt("Event", "time, priority, sequence, action, argument, kwargs")
+class Event(_E):
+    def __eq__(self, o): return (self.time, self.priority, self.sequence) == (o.time, o.priority, o.sequence)
+    def __lt__(self, o): return (self.time, self.priority, self.sequence) < (o.time, o.priority, o.sequence)
+    __hash__ = object.__hash__
+class scheduler:
+    def __init__(self, timefunc=time.monotonic, delayfunc=time.sleep): self._queue, self._lock, self.timefunc, self.delayfunc, self._next = [], threading.RLock(), timefunc, delayfunc, _count()
+    def enterabs(self, time, priority, action, argument=(), kwargs=None):
+        with self._lock:
+            e = Event(time, priority, next(self._next), action, argument, kwargs or {})
+            heapq.heappush(self._queue, e)
+        return e
+    def enter(self, delay, priority, action, argument=(), kwargs=None): return self.enterabs(self.timefunc() + delay, priority, action, argument, kwargs)
+    def cancel(self, event):
+        with self._lock:
+            for i, e in enumerate(self._queue):
+                if e is event: del self._queue[i]; heapq.heapify(self._queue); return
+        raise ValueError("list.remove(x): x not in list")
+    def empty(self): return not self._queue
+    def run(self, blocking=True):
+        while True:
+            with self._lock:
+                if not self._queue: break
+                e = self._queue[0]
+                now = self.timefunc()
+                wait = e.time > now
+                if not wait: heapq.heappop(self._queue)
+            if wait:
+                if not blocking: return e.time - now
+                self.delayfunc(e.time - now)
+            else:
+                e.action(*e.argument, **e.kwargs)
+                self.delayfunc(0)
+    @property
+    def queue(self): return sorted(self._queue)
+)VX", nullptr};
+const char* const M100[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
 from hmac import compare_digest
 from random import SystemRandom
 DEFAULT_ENTROPY = 32
@@ -12009,7 +13479,7 @@ def token_urlsafe(n=None):
     import base64
     return base64.urlsafe_b64encode(token_bytes(n)).rstrip(b"=").decode()
 )VX", nullptr};
-const char* const M86[] = {R"VX(# profile: standard
+const char* const M101[] = {R"VX(# profile: standard
 import _socket as _s
 error = OSError
 def _fd(x): return x if isinstance(x, int) else x.fileno()
@@ -12020,7 +13490,7 @@ def select(rlist, wlist, xlist, timeout=None):
     got = dict(_s.poll(list(want.items()), timeout))
     return [x for x in rlist if got.get(_fd(x), 0) & 1], [x for x in wlist if got.get(_fd(x), 0) & 2], []
 )VX", nullptr};
-const char* const M87[] = {R"VX(# profile: standard
+const char* const M102[] = {R"VX(# profile: standard
 import _socket as _s
 from collections import namedtuple
 EVENT_READ, EVENT_WRITE = 1, 2
@@ -12050,7 +13520,7 @@ class BaseSelector:
 class DefaultSelector(BaseSelector): pass
 SelectSelector = PollSelector = DefaultSelector
 )VX", nullptr};
-const char* const M88[] = {R"VX(import re as _re
+const char* const M103[] = {R"VX(import re as _re
 def quote(s):
     if not s: return "''"
     return s if s.isascii() and _re.fullmatch(r"[\w@%+=:,./-]+", s) else "'" + s.replace("'", "'\"'\"'") + "'"
@@ -12137,7 +13607,7 @@ def split(s, comments=False, posix=True):
     if not comments: l.commenters = ""
     return list(l)
 )VX", nullptr};
-const char* const M89[] = {R"VX(# profile: standard
+const char* const M104[] = {R"VX(# profile: standard
 import os
 class Error(OSError): pass
 class SameFileError(Error): pass
@@ -12249,7 +13719,50 @@ def unpack_archive(filename, extract_dir=None, format=None):
         import tarfile
         with tarfile.open(name) as t: t.extractall(extract_dir or os.curdir)
 )VX", nullptr};
-const char* const M90[] = {R"VX(# profile: standard
+const char* const M105[] = {R"VX(# Signals: handlers set here run when this program raises the signal itself; the operating system's Ctrl+C ends a program with KeyboardInterrupt.
+import enum as _e, os, sys
+class Signals(_e.IntEnum):
+    SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV, SIGUSR2, SIGPIPE, SIGALRM, SIGTERM = range(1, 16)
+    SIGCHLD, SIGCONT, SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGURG, SIGXCPU, SIGXFSZ, SIGVTALRM, SIGPROF, SIGWINCH = range(17, 29)
+class Handlers(_e.IntEnum): SIG_DFL, SIG_IGN = 0, 1
+class Sigmasks(_e.IntEnum): SIG_BLOCK, SIG_UNBLOCK, SIG_SETMASK = 0, 1, 2
+globals().update(Signals.__members__); globals().update(Handlers.__members__); globals().update(Sigmasks.__members__)
+NSIG = 65
+ItimerError = OSError
+def default_int_handler(signum=None, frame=None, /): raise KeyboardInterrupt
+_handlers = {n: Handlers.SIG_DFL for n in range(1, NSIG)}
+_handlers[2] = default_int_handler
+def _enum(v, c):
+    try: return c(v)
+    except ValueError: return v
+def signal(signalnum, handler, /):
+    n = int(signalnum)
+    if not 1 <= n < NSIG: raise ValueError("signal number out of range")
+    if not callable(handler) and handler not in (0, 1): raise TypeError("signal handler must be signal.SIG_IGN, signal.SIG_DFL, or a callable object")
+    if n in (9, 19): raise OSError(22, "Invalid argument")
+    old = _handlers[n]
+    _handlers[n] = _enum(handler, Handlers) if isinstance(handler, int) else handler
+    return old
+def getsignal(signalnum, /):
+    if not 1 <= int(signalnum) < NSIG: raise ValueError("signal number out of range")
+    return _handlers[int(signalnum)]
+def raise_signal(signalnum, /):
+    h = getsignal(signalnum)
+    if h == 1: return
+    if h == 0:
+        if signalnum in (17, 18, 23, 28): return
+        os._exit(128 + int(signalnum))
+    h(int(signalnum), sys._getframe(1))
+def valid_signals(): return {_enum(n, Signals) for n in range(1, NSIG) if n not in (32, 33)}
+def strsignal(signalnum, /): return {1: "Hangup", 2: "Interrupt", 3: "Quit", 6: "Aborted", 8: "Floating point exception", 9: "Killed", 11: "Segmentation fault", 13: "Broken pipe", 14: "Alarm clock", 15: "Terminated"}.get(int(signalnum))
+def siginterrupt(signalnum, flag, /): pass
+def set_wakeup_fd(fd, /, *, warn_on_full_buffer=True): return -1
+def pthread_sigmask(how, mask, /): return set()
+def alarm(seconds, /): raise NotImplementedError("signal.alarm() is not supported; use threading.Timer")
+def setitimer(which, seconds, interval=0.0, /): raise NotImplementedError("signal.setitimer() is not supported; use threading.Timer")
+def pause(): raise NotImplementedError("signal.pause() is not supported")
+)VX", nullptr};
+const char* const M106[] = {R"VX(# profile: standard
 # Sockets like in Python, plus the short VX functions connect / listen / accept / send / recv / close.
 import _socket as _s, enum as _enum, io as _io, sys as _sys
 _win = _sys.platform == "win32"
@@ -12426,7 +13939,7 @@ def recv(fd, size=65536): return _s.recv(fd, size).decode("utf-8", "replace")
 def recv_bytes(fd, size=65536): return _s.recv(fd, size)
 def close(fd): _s.close(fd)
 )VX", nullptr};
-const char* const M91[] = {R"VX(# profile: standard
+const char* const M107[] = {R"VX(# profile: standard
 import socket, sys, threading, selectors
 class BaseServer:
     timeout = None
@@ -12543,10 +14056,10 @@ class DatagramRequestHandler(BaseRequestHandler):
         self.rfile, self.wfile = io.BytesIO(self.packet), io.BytesIO()
     def finish(self): self.socket.sendto(self.wfile.getvalue(), self.client_address)
 )VX", nullptr};
-const char* const M92[] = {R"VX(# profile: standard
+const char* const M108[] = {R"VX(# profile: standard
 from sqlite3 import *
 )VX", nullptr};
-const char* const M93[] = {R"VX(# profile: standard
+const char* const M109[] = {R"VX(# profile: standard
 import _sqlite3 as _s, _collections_abc as _abc
 class Warning(Exception): pass
 class Error(Exception): sqlite_errorcode = sqlite_errorname = None
@@ -12738,7 +14251,7 @@ class Connection:
     def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()
 def connect(database, timeout=5.0, *a, factory=Connection, **kw): return (factory or Connection)(database, timeout, *a, **kw)
 )VX", nullptr};
-const char* const M94[] = {R"VX(# profile: standard
+const char* const M110[] = {R"VX(# profile: standard
 # TLS for clients, by the OpenSSL of the system.
 import _socket as _s, socket as _so, enum as _enum
 class SSLError(OSError): pass
@@ -12787,7 +14300,7 @@ def _create_unverified_context(*a, **kw):
 _create_default_https_context = create_default_context
 def wrap_socket(sock, **kw): return create_default_context().wrap_socket(sock, **kw)
 )VX", nullptr};
-const char* const M95[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
+const char* const M111[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
 S_ISUID, S_ISGID, S_ISVTX = 0o4000, 0o2000, 0o1000
 S_IRWXU, S_IRUSR, S_IWUSR, S_IXUSR = 0o700, 0o400, 0o200, 0o100
 S_IRWXG, S_IRGRP, S_IWGRP, S_IXGRP = 0o70, 0o40, 0o20, 0o10
@@ -12814,7 +14327,7 @@ def filemode(m):
             out[pos] = ch if out[pos] == "x" else ch.upper()
     return kind + "".join(out)
 )VX", nullptr};
-const char* const M96[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
+const char* const M112[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
 import math
 import random as _random
 from bisect import bisect_left, bisect_right
@@ -13204,7 +14717,7 @@ def _inverse_normal(p, mu, sigma):
     else: x = _poly(_E, r - 5.0) / _poly(_F, r - 5.0)
     return mu + (-x if q < 0.0 else x) * sigma
 )VX", nullptr};
-const char* const M97[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
+const char* const M113[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
 ascii_lowercase = "abcdefghijklmnopqrstuvwxyz"
 ascii_uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ascii_letters = ascii_lowercase + ascii_uppercase
@@ -13369,7 +14882,7 @@ def _split_field(name):
         else: raise ValueError("Only '.' or '[' may follow ']' in format field specifier")
     return int(first) if first.isdecimal() else first, rest
 )VX", nullptr};
-const char* const M98[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
+const char* const M114[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
 class error(Exception): pass
 def calcsize(fmt): return __struct_size(fmt)
 def pack(fmt, *values): return __struct_pack(fmt, values)
@@ -13395,7 +14908,7 @@ class Struct:
     def iter_unpack(self, buffer): return iter_unpack(self.format, buffer)
     def __repr__(self): return f"_struct.Struct({self.format!r})"
 )VX", nullptr};
-const char* const M99[] = {R"VX(# profile: standard
+const char* const M115[] = {R"VX(# profile: standard
 # Running other programs. The module can be imported in the standard profile, but starting a program needs the trusted one.
 import _process, os, sys, io, time as _time
 PIPE, STDOUT, DEVNULL = -1, -2, -3
@@ -13548,7 +15061,7 @@ def getstatusoutput(cmd, *, encoding=None, errors=None):
     return r.returncode, r.stdout.removesuffix("\n")
 def getoutput(cmd, **kw): return getstatusoutput(cmd)[1]
 )VX", nullptr};
-const char* const M100[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
+const char* const M116[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
 maxsize = 9223372036854775807
 maxunicode = 0x10FFFF
 byteorder = "little"
@@ -13672,7 +15185,7 @@ def _getframe(depth=0):
     return out
 def _getframemodulename(depth=0): return __stack()[1 + depth][3]
 )VX", nullptr};
-const char* const M101[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
+const char* const M117[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
 import io, struct, time as _time
 class TarError(Exception): pass
 class ReadError(TarError): pass
@@ -13939,7 +15452,7 @@ def is_tarfile(name):
         with TarFile.open(name if not hasattr(name, "read") else None, "r", name if hasattr(name, "read") else None): return True
     except (TarError, OSError): return False
 )VX", nullptr};
-const char* const M102[] = {R"VX(# profile: standard
+const char* const M118[] = {R"VX(# profile: standard
 import os, shutil as _sh
 tempdir = None
 template = "tmp"
@@ -14007,7 +15520,7 @@ class TemporaryDirectory:
         if os.path.exists(self.name): _sh.rmtree(self.name, ignore_errors=self._ignore)
     def __repr__(self): return f"<TemporaryDirectory {self.name!r}>"
 )VX", nullptr};
-const char* const M103[] = {R"VX(import re
+const char* const M119[] = {R"VX(import re
 __all__ = ["TextWrapper", "wrap", "fill", "dedent", "indent", "shorten"]
 
 def dedent(text):
@@ -14104,7 +15617,7 @@ def wrap(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).wr
 def fill(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).fill(text)
 def shorten(text, width, **kwargs): return TextWrapper(width=width, max_lines=1, **kwargs).fill(" ".join(text.strip().split()))
 )VX", nullptr};
-const char* const M104[] = {R"VX(# profile: standard
+const char* const M120[] = {R"VX(# profile: standard
 # Threads and locks on top of _thread: a lock is a list [taken] that only acquire/release change.
 import _thread, time as _time
 from collections import deque as _deque
@@ -14335,7 +15848,48 @@ def _at_end():              # the program waits for its ordinary threads
     for t in list(_active.values()):
         if t is not _active[0] and not t.daemon: t.join()
 )VX", nullptr};
-const char* const M105[] = {R"VX(# TOML 1.0 reader.
+const char* const M121[] = {R"VX(# Time of small pieces of code.
+import time, itertools
+__all__ = ["Timer", "timeit", "repeat", "default_timer"]
+default_timer, default_number, default_repeat = time.perf_counter, 1000000, 5
+class Timer:
+    def __init__(self, stmt="pass", setup="pass", timer=default_timer, globals=None):
+        self.timer = timer
+        ns = {"_stmt": stmt, "_setup": setup}
+        indent = lambda s, n: s.replace("\n", "\n" + " " * n)
+        for x in (stmt, setup):
+            if not isinstance(x, str) and not callable(x): raise ValueError("stmt is neither a string nor callable" if x is stmt else "setup is neither a string nor callable")
+        self.src = "def inner(_it, _timer):\n    " + (indent(setup, 4) if isinstance(setup, str) else "_setup()") + "\n    _t0 = _timer()\n    for _i in _it:\n        " + (indent(stmt, 8) if isinstance(stmt, str) else "_stmt()") + "\n    _t1 = _timer()\n    return _t1 - _t0\n"
+        g = dict(globals or {})
+        g.update(ns)
+        exec(self.src, g)
+        self.inner = g["inner"]
+    def print_exc(self, file=None): import traceback; traceback.print_exc(file=file)
+    def timeit(self, number=default_number): return self.inner(itertools.repeat(None, number), self.timer)
+    def repeat(self, repeat=default_repeat, number=default_number): return [self.timeit(number) for _ in range(repeat)]
+    def autorange(self, callback=None):
+        i = 1
+        while True:
+            for j in (1, 2, 5):
+                n = i * j
+                t = self.timeit(n)
+                if callback: callback(n, t)
+                if t >= 0.2: return n, t
+            i *= 10
+def timeit(stmt="pass", setup="pass", timer=default_timer, number=default_number, globals=None): return Timer(stmt, setup, timer, globals).timeit(number)
+def repeat(stmt="pass", setup="pass", timer=default_timer, repeat=default_repeat, number=default_number, globals=None): return Timer(stmt, setup, timer, globals).repeat(repeat, number)
+def _cli(args):
+    import argparse
+    p = argparse.ArgumentParser("timeit")
+    p.add_argument("-n", "--number", type=int, default=0); p.add_argument("-r", "--repeat", type=int, default=default_repeat); p.add_argument("-s", "--setup", action="append", default=[]); p.add_argument("stmt", nargs="*", default=["pass"])
+    a = p.parse_args(args)
+    t = Timer("\n".join(a.stmt), "\n".join(a.setup) or "pass")
+    n = a.number or t.autorange()[0]
+    best = min(t.repeat(a.repeat, n)) / n
+    for u, k in (("nsec", 1e-9), ("usec", 1e-6), ("msec", 1e-3), ("sec", 1.0)):
+        if best < k * 1000 or u == "sec": print(f"{n} loop{'s' if n != 1 else ''}, best of {a.repeat}: {best / k:.3g} {u} per loop"); return 0
+)VX", nullptr};
+const char* const M122[] = {R"VX(# TOML 1.0 reader.
 import re as _re
 class TOMLDecodeError(ValueError):
     def __init__(self, msg="", doc=None, pos=None):
@@ -14564,79 +16118,180 @@ class _Parser:
         for v in d.values():
             if isinstance(v, dict): self.freeze(v)
 )VX", nullptr};
-const char* const M106[] = {R"VX(import sys
+const char* const M123[] = {R"VX(# Text of errors and stacks.
+import sys
+__all__ = ["extract_stack", "extract_tb", "format_exception", "format_exception_only", "format_list", "format_stack", "format_tb", "print_exc", "format_exc", "print_exception", "print_last", "print_stack", "print_tb", "clear_frames", "FrameSummary", "StackSummary", "TracebackException", "walk_stack", "walk_tb", "print_list"]
 class FrameSummary:
-    def __init__(self, filename, lineno, name, *, lookup_line=True, locals=None, line=None):
-        self.filename, self.lineno, self.name, self.locals = filename, lineno, name, locals
-        self._line = line
+    def __init__(self, filename, lineno, name, *, lookup_line=True, locals=None, line=None, end_lineno=None, colno=None, end_colno=None, **kw):
+        self.filename, self.lineno, self.name, self._line = filename, lineno, name, line
+        self.end_lineno, self.colno, self.end_colno = lineno if end_lineno is None else end_lineno, colno, end_colno
+        self.locals = {k: repr(v) for k, v in locals.items()} if locals else None
     @property
     def line(self):
-        if self._line is None: self._line = __source_line(self.filename, self.lineno or 0).strip()
-        return self._line
+        if self._line is None:
+            if self.lineno is None: return None
+            self._line = __source_line(self.filename, self.lineno)
+            if not self._line:
+                try: from linecache import getline; self._line = getline(self.filename, self.lineno)
+                except ImportError: pass
+        return self._line.strip()
     def __iter__(self): return iter((self.filename, self.lineno, self.name, self.line))
     def __getitem__(self, i): return (self.filename, self.lineno, self.name, self.line)[i]
     def __len__(self): return 4
+    def __eq__(self, o):
+        if isinstance(o, FrameSummary): return (self.filename, self.lineno, self.name, self.locals) == (o.filename, o.lineno, o.name, o.locals)
+        return (self.filename, self.lineno, self.name, self.line) == o if isinstance(o, tuple) else NotImplemented
     def __repr__(self): return f"<FrameSummary file {self.filename}, line {self.lineno} in {self.name}>"
 class StackSummary(list):
     @classmethod
-    def from_list(cls, items): return cls([x if isinstance(x, FrameSummary) else FrameSummary(x[0], x[1], x[2], line=x[3]) for x in items])
-    def format(self):
-        return [f'  File "{f.filename}", line {f.lineno}, in {f.name}\n' + (f"    {f.line}\n" if f.line else "") for f in self]
-def extract_tb(tb, limit=None):
-    out = StackSummary()
-    while tb is not None:
-        out.append(FrameSummary(tb.tb_frame.f_code.co_filename, tb.tb_lineno, tb.tb_frame.f_code.co_name))
-        tb = tb.tb_next
-    return out if limit is None else StackSummary(out[:limit] if limit >= 0 else out[limit:])
-def extract_stack(f=None, limit=None): return StackSummary()
-def format_list(l): return StackSummary.from_list(l).format()
-def format_tb(tb, limit=None): return extract_tb(tb, limit).format()
-def print_tb(tb, limit=None, file=None): print("".join(format_tb(tb, limit)), end="", file=file or sys.stderr)
-def _title(e):
-    t = type(e)
-    mod = t.__module__
-    n = t.__name__ if mod in ("builtins", "__main__", None, "vx") else mod + "." + t.__name__
-    s = str(e)
-    return n + (f": {s}" if s else "") + "\n" + "".join([x + "\n" for x in getattr(e, "__notes__", None) or ()])
-_none = object()
-def _exc(exc, value): return value if value is not _none else exc if isinstance(exc, BaseException) else None
-def format_exception_only(exc, value=_none, **kw):
-    e = _exc(exc, value)
-    return ["NoneType: None\n"] if e is None else [_title(e)]
-def format_exception(exc, value=_none, tb=None, limit=None, chain=True, **kw):
-    e = _exc(exc, value)
-    if e is None: return ["NoneType: None\n"]
-    out = []
-    if chain:
-        if e.__cause__ is not None: out += format_exception(e.__cause__) + ["\nThe above exception was the direct cause of the following exception:\n\n"]
-        elif e.__context__ is not None and not e.__suppress_context__: out += format_exception(e.__context__) + ["\nDuring handling of the above exception, another exception occurred:\n\n"]
-    frames = format_tb(e.__traceback__, limit)
-    if frames: out += ["Traceback (most recent call last):\n"] + frames
-    out.append(_title(e))
-    if isinstance(e, BaseExceptionGroup):
-        for i, x in enumerate(e.exceptions): out += [f"  +---------------- {i + 1} ----------------\n"] + ["  | " + l + "\n" for l in "".join(format_exception(x)).splitlines()]
-    return out
-def print_exception(exc, value=_none, tb=None, limit=None, file=None, chain=True, **kw): print("".join(format_exception(exc, value, tb, limit, chain)), end="", file=file or sys.stderr)
-def format_exc(limit=None, chain=True): return "".join(format_exception(__exc_current(), limit=limit, chain=chain))
-def print_exc(limit=None, file=None, chain=True): print(format_exc(limit, chain), end="", file=file or sys.stderr)
-def print_stack(*a, **kw): pass
-def format_stack(*a, **kw): return []
+    def extract(cls, frame_gen, *, limit=None, lookup_lines=True, capture_locals=False):
+        out = cls([FrameSummary(f.f_code.co_filename, n, f.f_code.co_name, locals=f.f_locals if capture_locals else None) for f, n in frame_gen])
+        return _cut(out, limit)
+    @classmethod
+    def from_list(cls, a_list): return cls([x if isinstance(x, FrameSummary) else FrameSummary(x[0], x[1], x[2], line=x[3]) for x in a_list])
+    def format_frame_summary(self, f, **kw):
+        s = f'  File "{f.filename}", line {f.lineno}, in {f.name}\n' + (f"    {f.line}\n" if f.line else "")
+        if f.locals: s += "".join([f"    {k} = {v}\n" for k, v in sorted(f.locals.items())])
+        return s
+    def format(self, **kw):
+        out, last, count = [], None, 0
+        for f in self:
+            key = f.filename, f.lineno, f.name
+            count = count + 1 if key == last else 1
+            if key != last and out and hidden: out.append(f"  [Previous line repeated {hidden} more time{'s' if hidden > 1 else ''}]\n")
+            if key != last: hidden = 0
+            last = key
+            if count > 3: hidden += 1; continue
+            s = self.format_frame_summary(f)
+            if s is not None: out.append(s)
+        if out and hidden: out.append(f"  [Previous line repeated {hidden} more time{'s' if hidden > 1 else ''}]\n")
+        return out
+def _cut(out, limit):
+    if limit is None: limit = getattr(sys, "tracebacklimit", None)
+    return out if limit is None else type(out)(out[:limit] if limit >= 0 else out[limit:])
 def walk_tb(tb):
     while tb is not None:
         yield tb.tb_frame, tb.tb_lineno
         tb = tb.tb_next
+def walk_stack(f):
+    if f is None: f = sys._getframe(1)
+    while f is not None:
+        yield f, f.f_lineno
+        f = f.f_back
+def extract_tb(tb, limit=None): return StackSummary.extract(walk_tb(tb), limit=limit)
+def _stack(f, limit):
+    out = StackSummary.extract(walk_stack(f))
+    out.reverse()
+    return out if limit is None else StackSummary(out[-limit:] if limit > 0 else out[:-limit])
+def extract_stack(f=None, limit=None): return _stack(f or sys._getframe(1), limit)
+def format_list(extracted_list): return StackSummary.from_list(extracted_list).format()
+def print_list(extracted_list, file=None): print("".join(format_list(extracted_list)), end="", file=file or sys.stderr)
+def format_tb(tb, limit=None): return extract_tb(tb, limit).format()
+def print_tb(tb, limit=None, file=None): print("".join(format_tb(tb, limit)), end="", file=file or sys.stderr)
+def print_stack(f=None, limit=None, file=None): print("".join(_stack(f or sys._getframe(1), limit).format()), end="", file=file or sys.stderr)
+def format_stack(f=None, limit=None): return _stack(f or sys._getframe(1), limit).format()
+def _name(t):
+    m = t.__module__
+    return t.__qualname__ if m in ("builtins", "__main__", None, "vx") else m + "." + t.__qualname__
 class TracebackException:
-    def __init__(self, exc_type, exc_value, exc_traceback=None, **kw):
-        self.exc_type, self._e = exc_type, exc_value
-        self.stack = extract_tb(exc_value.__traceback__)
-        self._str = str(exc_value)
+    def __init__(self, exc_type, exc_value, exc_traceback, *, limit=None, lookup_lines=True, capture_locals=False, compact=False, max_group_width=15, max_group_depth=10, save_exc_type=True, _seen=None):
+        seen = _seen or set()
+        seen.add(id(exc_value))
+        self.stack = StackSummary.extract(walk_tb(exc_traceback), limit=limit, capture_locals=capture_locals)
+        self.exc_type, self.exc_type_str = exc_type, _name(exc_type) if exc_type is not None else None
+        try: self._str = str(exc_value)
+        except Exception: self._str = "<exception str() failed>"
+        self.__notes__ = getattr(exc_value, "__notes__", None)
+        self.max_group_width, self.max_group_depth = max_group_width, max_group_depth
+        self.syntax = exc_value if isinstance(exc_value, SyntaxError) else None
+        if self.syntax is not None: self.filename, self.lineno, self.text, self.offset, self.msg = exc_value.filename, exc_value.lineno, exc_value.text, exc_value.offset, exc_value.msg
+        def make(e):
+            if e is None or id(e) in seen: return None
+            return TracebackException(type(e), e, e.__traceback__, limit=limit, capture_locals=capture_locals, max_group_width=max_group_width, max_group_depth=max_group_depth, _seen=seen)
+        self.__suppress_context__ = exc_value.__suppress_context__ if exc_value is not None else False
+        self.__cause__ = make(exc_value.__cause__) if exc_value is not None else None
+        self.__context__ = make(exc_value.__context__) if exc_value is not None and not (compact and (self.__cause__ is not None or self.__suppress_context__)) else None
+        self.exceptions = [TracebackException(type(e), e, e.__traceback__, limit=limit, capture_locals=capture_locals, max_group_width=max_group_width, max_group_depth=max_group_depth, _seen=set(seen)) for e in exc_value.exceptions] if isinstance(exc_value, BaseExceptionGroup) else None
     @classmethod
-    def from_exception(cls, e, **kw): return cls(type(e), e, e.__traceback__)
-    def format(self, *, chain=True, **kw): return iter(format_exception(self._e, chain=chain))
-    def format_exception_only(self, **kw): return iter(format_exception_only(self._e))
+    def from_exception(cls, exc, *args, **kwargs): return cls(type(exc), exc, exc.__traceback__, *args, **kwargs)
     def __str__(self): return self._str
+    def format_exception_only(self, *, show_group=False, _depth=0, **kw):
+        pad = "   " * _depth
+        if self.exc_type is None: yield pad + "None\n" if self._str == "None" else self._str + "\n"; return
+        if self.syntax is not None and self.syntax.lineno is not None:
+            e = self.syntax
+            yield f'{pad}  File "{e.filename or "<string>"}", line {e.lineno}\n'
+            if e.text is not None:
+                t = e.text.rstrip("\n")
+                yield f"{pad}    {t.lstrip()}\n"
+                if e.offset: yield f"{pad}    {' ' * max(0, e.offset - 1 - (len(t) - len(t.lstrip())))}^\n"
+            yield f"{pad}{self.exc_type_str}: {e.msg}\n"
+        else: yield pad + self.exc_type_str + (f": {self._str}" if self._str else "") + "\n"
+        notes = self.__notes__
+        if isinstance(notes, (list, tuple)):
+            for n in notes: yield from [pad + l + "\n" for l in str(n).split("\n")]
+        elif notes is not None: yield f"{pad}{notes!r}\n"
+        if self.exceptions and show_group:
+            for x in self.exceptions: yield from x.format_exception_only(show_group=True, _depth=_depth + 1)
+    def format(self, *, chain=True, _level=0, **kw):
+        def push(lines):
+            for l in lines: yield "".join(["  " * _level + "| " + x for x in l.splitlines(True)]) if _level else l
+        if chain:
+            if self.__cause__ is not None:
+                yield from self.__cause__.format(chain=chain, _level=_level)
+                yield from push(["\nThe above exception was the direct cause of the following exception:\n\n"])
+            elif self.__context__ is not None and not self.__suppress_context__:
+                yield from self.__context__.format(chain=chain, _level=_level)
+                yield from push(["\nDuring handling of the above exception, another exception occurred:\n\n"])
+        if self.exceptions is None:
+            if self.stack: yield from push(["Traceback (most recent call last):\n"]); yield from push(self.stack.format())
+            yield from push(self.format_exception_only())
+            return
+        if _level > self.max_group_depth: yield from push([f"... (max_group_depth is {self.max_group_depth})\n"]); return
+        top = _level == 0
+        level = _level or 1
+        pad = "  " * level
+        def inside(lines, first=False):
+            for l in lines: yield "".join([pad + "| " + x for x in l.splitlines(True)])
+        if self.stack:
+            yield (pad + "+ " if top else pad + "| ") + "Exception Group Traceback (most recent call last):\n"
+            yield from inside(self.stack.format())
+        yield from inside(self.format_exception_only())
+        n = len(self.exceptions)
+        shown = n if n <= self.max_group_width else self.max_group_width + 1
+        for i in range(shown):
+            title = "..." if i >= self.max_group_width else str(i + 1)
+            yield ("  " * level + "+-" if i == 0 else "  " * (level + 1)) + f"+---------------- {title} ----------------\n"
+            if i >= self.max_group_width: yield "  " * (level + 1) + f"| and {n - self.max_group_width} more exception{'s' if n - self.max_group_width > 1 else ''}\n"
+            else: yield from self.exceptions[i].format(chain=chain, _level=level + 1)
+        if not self.exceptions[-1].exceptions: yield "  " * (level + 1) + "+------------------------------------\n"
+    def print(self, *, file=None, chain=True, **kw): print("".join(self.format(chain=chain)), end="", file=file or sys.stderr)
+    def __eq__(self, o): return self.__dict__ == o.__dict__ if isinstance(o, TracebackException) else NotImplemented
+_none = object()
+def _pair(exc, value, tb):
+    if value is _none or tb is _none:
+        if (value is _none) != (tb is _none): raise ValueError("Both or neither of value and tb must be given")
+        if exc is None: return None, None
+        if isinstance(exc, BaseException): return exc, exc.__traceback__
+        raise TypeError(f"Exception expected for value, {type(exc).__name__} found")
+    return value, tb
+def format_exception(exc, /, value=_none, tb=_none, limit=None, chain=True, **kw):
+    v, tb = _pair(exc, value, tb)
+    if v is None: return ["NoneType: None\n"]
+    return list(TracebackException(type(v), v, tb, limit=limit, compact=True).format(chain=chain))
+def format_exception_only(exc, /, value=_none, *, show_group=False, **kw):
+    v = exc if value is _none else value
+    if v is None: return ["NoneType: None\n"]
+    return list(TracebackException(type(v), v, None, compact=True).format_exception_only(show_group=show_group))
+def print_exception(exc, /, value=_none, tb=_none, limit=None, file=None, chain=True, **kw): print("".join(format_exception(exc, value, tb, limit, chain)), end="", file=file or sys.stderr)
+def format_exc(limit=None, chain=True): return "".join(format_exception(sys.exception(), limit=limit, chain=chain))
+def print_exc(limit=None, file=None, chain=True): print(format_exc(limit, chain), end="", file=file or sys.stderr)
+def print_last(limit=None, file=None, chain=True):
+    if not hasattr(sys, "last_exc"): raise ValueError("no last exception")
+)VX", R"VX(    print_exception(sys.last_exc, limit=limit, file=file, chain=chain)
+def clear_frames(tb): pass
 )VX", nullptr};
-const char* const M107[] = {R"VX(class SimpleNamespace:
+const char* const M124[] = {R"VX(class SimpleNamespace:
     def __init__(self, mapping=None, /, **kw):
         for k, v in {**(mapping or {}), **kw}.items():
             setattr(self, k, v)
@@ -14665,13 +16320,17 @@ _c.close()
 AsyncGeneratorType = type(_ag())
 EllipsisType, NotImplementedType = type(...), type(NotImplemented)
 from _types import GenericAlias, UnionType, traceback as TracebackType, _Frame as FrameType, _Code as CodeType
-class ModuleType:
-    """module(name): a new module."""
-    def __new__(cls, name="", doc=None): return __new_module(name, doc)
-    def __instancecheck__(self, v): return False
 class _ModuleMeta(type):
-    def __instancecheck__(cls, v): return __is_module(v)
-ModuleType = _ModuleMeta("ModuleType", (), {"__new__": ModuleType.__dict__["__new__"], "__doc__": "module(name): a new module."})
+    def __instancecheck__(cls, v): return __is_module(v) if cls is ModuleType else type.__instancecheck__(cls, v)
+    def __repr__(cls): return "<class 'module'>" if cls is ModuleType else type.__repr__(cls)
+class ModuleType(metaclass=_ModuleMeta):
+    """module(name): a new module."""
+    def __new__(cls, name="", doc=None, *args, **kwargs): return __new_module(name, doc) if cls is ModuleType else object.__new__(cls)
+    def __init__(self, name, doc=None):                 # only for subclasses: their modules are ordinary objects
+        self.__name__, self.__doc__, self.__package__, self.__loader__, self.__spec__ = name, doc, None, None, None
+    def __repr__(self): return f"<module {self.__name__!r}>"
+ModuleType.__name__ = ModuleType.__qualname__ = "module"
+ModuleType.__module__ = "builtins"
 class CellType:
     def __init__(self, *v):
         if v: self.cell_contents = v[0]
@@ -14716,7 +16375,7 @@ def new_class(name, bases=(), kwds=None, exec_body=None):
     kwds = dict(kwds or {})
     return kwds.pop("metaclass", type(bases[0]) if bases else type)(name, resolve_bases(bases), ns, **kwds)
 )VX", nullptr};
-const char* const M108[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
+const char* const M125[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
 from _types import GenericAlias, UnionType, _union_type, _type_name, _parameters, _substitute
 from types import MappingProxyType, NoneType
 import _collections_abc as _abc, collections as _col, re as _re, contextlib as _ctx, sys as _sys
@@ -14987,7 +16646,7 @@ _TypedDictBase = type.__new__(_TypedDictMeta, "TypedDict", (), {})
 TypedDict = _TypedDict()
 def is_typeddict(tp): return isinstance(tp, _TypedDictMeta)
 )VX", nullptr};
-const char* const M109[] = {R"VX(# Properties of characters. Names (name, lookup) are left out: they would add more than a megabyte.
+const char* const M126[] = {R"VX(# Properties of characters. Names (name, lookup) are left out: they would add more than a megabyte.
 unidata_version = __uni(10, "a")
 _none = object()
 def _or(v, default, what):
@@ -15013,7 +16672,1485 @@ def name(c, default=_none):
     return default
 def lookup(name): raise KeyError(f"undefined character name '{name}' (VX has no table of character names)")
 )VX", nullptr};
-const char* const M110[] = {R"VX(class URLError(OSError):
+const char* const M127[] = {R"VX(import asyncio, inspect
+from unittest.case import TestCase
+class IsolatedAsyncioTestCase(TestCase):
+    loop_factory = None
+    def __init__(self, methodName="runTest"): super().__init__(methodName); self._runner = None
+    async def asyncSetUp(self): pass
+    async def asyncTearDown(self): pass
+    def addAsyncCleanup(self, func, /, *args, **kwargs): self.addCleanup(func, *args, **kwargs)
+    async def enterAsyncContext(self, cm): r = await cm.__aenter__(); self.addAsyncCleanup(cm.__aexit__, None, None, None); return r
+    def _await(self, x): return self._runner.run(x) if inspect.isawaitable(x) else x
+    def _callSetUp(self): self.setUp(); self._await(self.asyncSetUp())
+    def _callTestMethod(self, method): self._await(method())
+    def _callTearDown(self): self._await(self.asyncTearDown()); self.tearDown()
+    def _callCleanup(self, function, /, *args, **kwargs): self._await(function(*args, **kwargs))
+    def run(self, result=None):
+        self._runner = asyncio.Runner()
+        try: return super().run(result)
+        finally: self._runner.close(); self._runner = None
+    def debug(self):
+        self._runner = asyncio.Runner()
+        try: super().debug()
+        finally: self._runner.close()
+)VX", nullptr};
+const char* const M128[] = {R"VX(# Test cases.
+import sys, functools, difflib, pprint, re, warnings, collections, contextlib, traceback
+from unittest.util import safe_repr, _common_shorten_repr, _count_diff_all_purpose
+class SkipTest(Exception): pass
+class _ShouldStop(Exception): pass
+class _ExpectedFailure(Exception): pass
+_module_cleanups = []
+def addModuleCleanup(function, /, *args, **kwargs): _module_cleanups.append((function, args, kwargs))
+def doModuleCleanups():
+    errors = []
+    while _module_cleanups:
+        f, a, k = _module_cleanups.pop()
+        try: f(*a, **k)
+        except Exception as e: errors.append(e)
+    if errors: raise errors[0]
+def enterModuleContext(cm): r = cm.__enter__(); addModuleCleanup(cm.__exit__, None, None, None); return r
+def skip(reason):
+    def decorator(item):
+        if not isinstance(item, type):
+            @functools.wraps(item)
+            def wrapper(*a, **k): raise SkipTest(reason)
+            item = wrapper
+        item.__unittest_skip__, item.__unittest_skip_why__ = True, reason
+        return item
+    if callable(reason) and not isinstance(reason, str): f, reason = reason, ""; return decorator(f)
+    return decorator
+def _id(o): return o
+def skipIf(condition, reason): return skip(reason) if condition else _id
+def skipUnless(condition, reason): return _id if condition else skip(reason)
+def expectedFailure(test_item): test_item.__unittest_expecting_failure__ = True; return test_item
+class _Raises:
+    def __init__(self, expected, case, regex=None): self.expected, self.case, self.regex, self.msg, self.obj_name = expected, case, re.compile(regex) if isinstance(regex, (str, bytes)) else regex, None, None
+    kind = (BaseException, "an exception type or tuple of exception types")
+    def _fail(self, text): raise self.case.failureException(self.case._formatMessage(self.msg, text))
+    def handle(self, name, args, kwargs):
+        ok = self.expected if isinstance(self.expected, tuple) else (self.expected,)
+        if not all([isinstance(t, type) and issubclass(t, self.kind[0]) for t in ok]): raise TypeError(f"{name}() arg 1 must be {self.kind[1]}")
+        if not args:
+            self.msg = kwargs.pop("msg", None)
+            if kwargs: raise TypeError(f"{next(iter(kwargs))!r} is an invalid keyword argument for this function")
+            return self
+        f, *args = args
+        self.obj_name = getattr(f, "__name__", None) or str(f)
+        with self: f(*args, **kwargs)
+    def _names(self): return self.expected.__name__ if isinstance(self.expected, type) else str(self.expected)
+    def __enter__(self): return self
+    def __exit__(self, t, v, tb):
+        if t is None: self._fail(f"{self._names()} not raised" + (f" by {self.obj_name}" if self.obj_name else ""))
+        if not issubclass(t, self.expected): return False
+        self.exception = v
+        if self.regex is not None and not self.regex.search(str(v)): self._fail(f'"{self.regex.pattern}" does not match "{v}"')
+        return True
+class _Warns(_Raises):
+    kind = (Warning, "a warning type or tuple of warning types")
+    def __enter__(self):
+        self._cm = warnings.catch_warnings(record=True)
+        self.warnings = self._cm.__enter__()
+        warnings.simplefilter("always")
+        return self
+    def __exit__(self, t, v, tb):
+        self._cm.__exit__(t, v, tb)
+        if t is not None: return
+        first = None
+        for w in self.warnings:
+            if not isinstance(w.message, self.expected): continue
+            if first is None: first = w.message
+            if self.regex is not None and not self.regex.search(str(w.message)): continue
+            self.warning, self.filename, self.lineno = w.message, w.filename, w.lineno
+            return
+        if first is not None: self._fail(f'"{self.regex.pattern}" does not match "{first}"')
+        self._fail(f"{self._names()} not triggered" + (f" by {self.obj_name}" if self.obj_name else ""))
+class _NoLogs:
+    def __init__(self, case, logger, level, none): self.case, self.logger_name, self.level, self.none = case, logger, level, none
+    def __enter__(self):
+        import logging
+        self.level = logging._nameToLevel.get(self.level, self.level) if self.level else logging.INFO
+        self.logger = l = self.logger_name if isinstance(self.logger_name, logging.Logger) else logging.getLogger(self.logger_name)
+        Watch = collections.namedtuple("_LoggingWatcher", ["records", "output"])
+        self.watcher = watcher = Watch([], [])
+        class Capture(logging.Handler):
+            def emit(self, record): watcher.records.append(record); watcher.output.append(self.format(record))
+        h = Capture()
+        h.setLevel(self.level)
+        h.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(message)s"))
+        self._old = l.handlers[:], l.level, l.propagate
+        l.handlers, l.propagate = [h], False
+        l.setLevel(self.level)
+        return None if self.none else watcher
+    def __exit__(self, t, v, tb):
+        import logging
+        self.logger.handlers, self.logger.propagate = self._old[0], self._old[2]
+        self.logger.setLevel(self._old[1])
+        if t is not None: return False
+        n = logging.getLevelName(self.level)
+        if self.none and self.watcher.records: raise self.case.failureException(f"Unexpected logs found: {self.watcher.output!r}")
+        if not self.none and not self.watcher.records: raise self.case.failureException(f"no logs of level {n} or higher triggered on {self.logger.name}")
+class TestCase:
+    failureException, longMessage, maxDiff, _diffThreshold = AssertionError, True, 80 * 8, 2 ** 16
+    _classSetupFailed = False
+    _class_cleanups = []
+    def __init_subclass__(cls, *a, **k): cls._class_cleanups = []; super().__init_subclass__(*a, **k)
+    def __init__(self, methodName="runTest"):
+        self._testMethodName, self._cleanups, self._subtest, self._result = methodName, [], None, None
+        try: m = getattr(self, methodName)
+        except AttributeError:
+            if methodName != "runTest": raise ValueError(f"no such test method in {type(self)}: {methodName}") from None
+            self._testMethodDoc = "No test"
+        else: self._testMethodDoc = m.__doc__
+        self._equal = {dict: "assertDictEqual", list: "assertListEqual", tuple: "assertTupleEqual", set: "assertSetEqual", frozenset: "assertSetEqual", str: "assertMultiLineEqual"}
+    def addTypeEqualityFunc(self, typeobj, function): self._equal[typeobj] = function
+    def addCleanup(self, function, /, *args, **kwargs): self._cleanups.append((function, args, kwargs))
+    def enterContext(self, cm): r = cm.__enter__(); self.addCleanup(cm.__exit__, None, None, None); return r
+    @classmethod
+    def addClassCleanup(cls, function, /, *args, **kwargs): cls._class_cleanups.append((function, args, kwargs))
+    @classmethod
+    def enterClassContext(cls, cm): r = cm.__enter__(); cls.addClassCleanup(cm.__exit__, None, None, None); return r
+    def setUp(self): pass
+    def tearDown(self): pass
+    @classmethod
+    def setUpClass(cls): pass
+    @classmethod
+    def tearDownClass(cls): pass
+    def countTestCases(self): return 1
+    def defaultTestResult(self): from unittest.result import TestResult; return TestResult()
+    def shortDescription(self): return self._testMethodDoc.strip().split("\n")[0].strip() if self._testMethodDoc else None
+    def id(self): return f"{type(self).__module__}.{type(self).__qualname__}.{self._testMethodName}"
+    def __eq__(self, o): return self._testMethodName == o._testMethodName if type(self) is type(o) else NotImplemented
+    def __hash__(self): return hash((type(self), self._testMethodName))
+    def __str__(self): return f"{self._testMethodName} ({type(self).__module__}.{type(self).__qualname__}.{self._testMethodName})"
+    def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} testMethod={self._testMethodName}>"
+    @contextlib.contextmanager
+    def subTest(self, msg=None, **params):
+        if self._result is None: yield; return
+        outer = self._subtest
+        merged = {**(outer.params if outer else {}), **params}
+        self._subtest = sub = _SubTest(self, msg, merged)
+        try: yield
+        except KeyboardInterrupt: raise
+        except SkipTest as e: self._result.addSkip(sub, str(e))
+        except _ShouldStop: raise
+        except Exception as e:
+            self._ok = False
+            self._result.addSubTest(self, sub, (type(e), e, e.__traceback__))
+            if self._result.failfast: raise _ShouldStop
+        else: self._result.addSubTest(self, sub, None)
+        finally: self._subtest = outer
+    def _callSetUp(self): self.setUp()
+    def _callTestMethod(self, method): method()
+    def _callTearDown(self): self.tearDown()
+    def _callCleanup(self, function, /, *args, **kwargs): function(*args, **kwargs)
+    def _part(self, result, f, *args):
+        """Runs one part of the test; False when it failed."""
+        try: f(*args)
+        except KeyboardInterrupt: raise
+        except SkipTest as e: self._ok = False; self._skipped = True; result.addSkip(self, str(e)); return False
+        except _ShouldStop: self._ok = False; return False
+        except Exception as e:
+            self._ok = False
+            if self._expecting: self._expected = (type(e), e, e.__traceback__)
+            elif isinstance(e, self.failureException): result.addFailure(self, (type(e), e, e.__traceback__))
+            else: result.addError(self, (type(e), e, e.__traceback__))
+            return False
+        return True
+    def run(self, result=None):
+        started = None
+        if result is None:
+            result = started = self.defaultTestResult()
+            result.startTestRun()
+        result.startTest(self)
+        try:
+            method = getattr(self, self._testMethodName)
+            if getattr(type(self), "__unittest_skip__", False) or getattr(method, "__unittest_skip__", False):
+                result.addSkip(self, getattr(type(self), "__unittest_skip_why__", "") or getattr(method, "__unittest_skip_why__", ""))
+                return result
+            self._result, self._ok, self._expected, self._skipped = result, True, None, False
+            self._expecting = getattr(self, "__unittest_expecting_failure__", False) or getattr(method, "__unittest_expecting_failure__", False)
+            try:
+                expecting, self._expecting = self._expecting, False
+                if self._part(result, self._callSetUp):
+                    self._expecting = expecting
+                    self._part(result, self._callTestMethod, method)
+                    self._expecting = False
+                    self._part(result, self._callTearDown)
+                self.doCleanups()
+                if expecting and self._expected: result.addExpectedFailure(self, self._expected)
+                elif self._ok: result.addUnexpectedSuccess(self) if expecting else result.addSuccess(self)
+            finally: self._result = None
+            return result
+        finally:
+            result.stopTest(self)
+            if started is not None: result.stopTestRun()
+    def doCleanups(self):
+        ok = True
+        while self._cleanups:
+            f, a, k = self._cleanups.pop()
+            if self._result is None: self._callCleanup(f, *a, **k)
+            else: ok = self._part(self._result, lambda: self._callCleanup(f, *a, **k)) and ok
+        return ok
+    @classmethod
+    def doClassCleanups(cls):
+        cls.tearDown_exceptions = []
+        while cls._class_cleanups:
+            f, a, k = cls._class_cleanups.pop()
+            try: f(*a, **k)
+            except Exception as e: cls.tearDown_exceptions.append((type(e), e, e.__traceback__))
+    def __call__(self, *a, **k): return self.run(*a, **k)
+    def debug(self):
+        self._callSetUp(); self._callTestMethod(getattr(self, self._testMethodName)); self._callTearDown()
+        while self._cleanups: f, a, k = self._cleanups.pop(); self._callCleanup(f, *a, **k)
+    def skipTest(self, reason): raise SkipTest(reason)
+)VX", R"VX(    # ---- assertions
+    def fail(self, msg=None): raise self.failureException(msg)
+    def _formatMessage(self, msg, standard):
+        if not self.longMessage: return msg or standard
+        return standard if msg is None else f"{standard} : {msg}"
+    def _check(self, ok, msg, standard):
+        if not ok: raise self.failureException(self._formatMessage(msg, standard))
+    def assertFalse(self, expr, msg=None): self._check(not expr, msg, f"{safe_repr(expr)} is not false")
+    def assertTrue(self, expr, msg=None): self._check(expr, msg, f"{safe_repr(expr)} is not true")
+    def _baseAssertEqual(self, first, second, msg=None):
+        if not first == second: self._check(False, msg, "%s != %s" % _common_shorten_repr(first, second))
+    def assertEqual(self, first, second, msg=None):
+        f = self._equal.get(type(first)) if type(first) is type(second) else None
+        if f is None: self._baseAssertEqual(first, second, msg)
+        else: (getattr(self, f) if isinstance(f, str) else f)(first, second, msg=msg)
+    def assertNotEqual(self, first, second, msg=None): self._check(first != second, msg, f"{safe_repr(first)} == {safe_repr(second)}")
+    def assertAlmostEqual(self, first, second, places=None, msg=None, delta=None):
+        if first == second: return
+        if delta is not None and places is not None: raise TypeError("specify delta or places not both")
+        diff = abs(first - second)
+        if delta is not None: self._check(diff <= delta, msg, f"{safe_repr(first)} != {safe_repr(second)} within {safe_repr(delta)} delta ({safe_repr(diff)} difference)")
+        else:
+            places = 7 if places is None else places
+            self._check(round(diff, places) == 0, msg, f"{safe_repr(first)} != {safe_repr(second)} within {places} places ({safe_repr(diff)} difference)")
+    def assertNotAlmostEqual(self, first, second, places=None, msg=None, delta=None):
+        if delta is not None and places is not None: raise TypeError("specify delta or places not both")
+        diff = abs(first - second)
+        if delta is not None: self._check(first != second and diff > delta, msg, f"{safe_repr(first)} == {safe_repr(second)} within {safe_repr(delta)} delta ({safe_repr(diff)} difference)")
+        else:
+            places = 7 if places is None else places
+            self._check(first != second and round(diff, places) != 0, msg, f"{safe_repr(first)} == {safe_repr(second)} within {places} places")
+    def _truncateMessage(self, message, diff):
+        return message + diff if self.maxDiff is None or len(diff) <= self.maxDiff else message + f"\nDiff is {len(diff)} characters long. Set self.maxDiff to None to see it."
+    def assertSequenceEqual(self, seq1, seq2, msg=None, seq_type=None):
+        name = "sequence" if seq_type is None else seq_type.__name__
+        if seq_type is not None:
+            for i, s in (("First", seq1), ("Second", seq2)):
+                if not isinstance(s, seq_type): raise self.failureException(f"{i} sequence is not a {name}: {safe_repr(s)}")
+        if seq1 == seq2: return
+        text = f"{name.capitalize()}s differ: %s != %s\n" % _common_shorten_repr(seq1, seq2)
+        n1, n2 = len(seq1), len(seq2)
+        for i in range(min(n1, n2)):
+            if seq1[i] != seq2[i]: text += f"\nFirst differing element {i}:\n%s\n%s\n" % _common_shorten_repr(seq1[i], seq2[i]); break
+        else:
+            if n1 == n2 and seq_type is None and type(seq1) != type(seq2): return
+        if n1 != n2:
+            which, more, n, at = ("First", seq1, n1 - n2, n2) if n1 > n2 else ("Second", seq2, n2 - n1, n1)
+            text += f"\n{which} {name} contains {n} additional elements.\nFirst extra element {at}:\n{safe_repr(more[at])}\n"
+        self.fail(self._formatMessage(msg, self._truncateMessage(text, "\n" + "\n".join(difflib.ndiff(pprint.pformat(seq1).splitlines(), pprint.pformat(seq2).splitlines())))))
+    def assertListEqual(self, list1, list2, msg=None): self.assertSequenceEqual(list1, list2, msg, seq_type=list)
+    def assertTupleEqual(self, tuple1, tuple2, msg=None): self.assertSequenceEqual(tuple1, tuple2, msg, seq_type=tuple)
+    def assertSetEqual(self, set1, set2, msg=None):
+        try: a, b = set1.difference(set2), set2.difference(set1)
+        except (TypeError, AttributeError) as e: self.fail(f"invalid type when attempting set difference: {e}")
+        if not a and not b: return
+        lines = []
+        for x, n in ((a, "first"), (b, "second")):
+            if x: lines.append(f"Items in the {n} set but not the {'second' if n == 'first' else 'first'}:"); lines += [repr(i) for i in x]
+        self.fail(self._formatMessage(msg, "\n".join(lines)))
+    def assertIn(self, member, container, msg=None): self._check(member in container, msg, f"{safe_repr(member)} not found in {safe_repr(container)}")
+    def assertNotIn(self, member, container, msg=None): self._check(member not in container, msg, f"{safe_repr(member)} unexpectedly found in {safe_repr(container)}")
+    def assertIs(self, expr1, expr2, msg=None): self._check(expr1 is expr2, msg, f"{safe_repr(expr1)} is not {safe_repr(expr2)}")
+    def assertIsNot(self, expr1, expr2, msg=None): self._check(expr1 is not expr2, msg, f"unexpectedly identical: {safe_repr(expr1)}")
+    def assertDictEqual(self, d1, d2, msg=None):
+        self.assertIsInstance(d1, dict, "First argument is not a dictionary")
+        self.assertIsInstance(d2, dict, "Second argument is not a dictionary")
+        if d1 != d2: self.fail(self._formatMessage(msg, self._truncateMessage("%s != %s" % _common_shorten_repr(d1, d2), "\n" + "\n".join(difflib.ndiff(pprint.pformat(d1).splitlines(), pprint.pformat(d2).splitlines())))))
+    def assertCountEqual(self, first, second, msg=None):
+        a, b = list(first), list(second)
+        diff = _count_diff_all_purpose(a, b)
+        if diff: self.fail(self._formatMessage(msg, self._truncateMessage("Element counts were not equal:\n", "\n".join([f"First has {x}, Second has {y}:  {e!r}" for x, y, e in diff]))))
+    def assertMultiLineEqual(self, first, second, msg=None):
+        self.assertIsInstance(first, str, "First argument is not a string")
+        self.assertIsInstance(second, str, "Second argument is not a string")
+        if first == second: return
+        if len(first) > self._diffThreshold or len(second) > self._diffThreshold: self._baseAssertEqual(first, second, msg)
+        a, b = first, second
+        if a and b and a[-1] != "\n" and b[-1] != "\n" or a and not b and a[-1] != "\n" or b and not a and b[-1] != "\n": a += "\n"; b += "\n"
+        self.fail(self._formatMessage(msg, self._truncateMessage("%s != %s" % _common_shorten_repr(first, second), "\n" + "".join(difflib.ndiff(a.splitlines(keepends=True), b.splitlines(keepends=True))))))
+    def assertLess(self, a, b, msg=None): self._check(a < b, msg, f"{safe_repr(a)} not less than {safe_repr(b)}")
+    def assertLessEqual(self, a, b, msg=None): self._check(a <= b, msg, f"{safe_repr(a)} not less than or equal to {safe_repr(b)}")
+    def assertGreater(self, a, b, msg=None): self._check(a > b, msg, f"{safe_repr(a)} not greater than {safe_repr(b)}")
+    def assertGreaterEqual(self, a, b, msg=None): self._check(a >= b, msg, f"{safe_repr(a)} not greater than or equal to {safe_repr(b)}")
+    def assertIsNone(self, obj, msg=None): self._check(obj is None, msg, f"{safe_repr(obj)} is not None")
+    def assertIsNotNone(self, obj, msg=None): self._check(obj is not None, msg, "unexpectedly None")
+    def assertIsInstance(self, obj, cls, msg=None): self._check(isinstance(obj, cls), msg, f"{safe_repr(obj)} is not an instance of {cls!r}")
+    def assertNotIsInstance(self, obj, cls, msg=None): self._check(not isinstance(obj, cls), msg, f"{safe_repr(obj)} is an instance of {cls!r}")
+    def assertRaises(self, expected_exception, *args, **kwargs): return _Raises(expected_exception, self).handle("assertRaises", args, kwargs)
+    def assertRaisesRegex(self, expected_exception, expected_regex, *args, **kwargs): return _Raises(expected_exception, self, expected_regex).handle("assertRaisesRegex", args, kwargs)
+    def assertWarns(self, expected_warning, *args, **kwargs): return _Warns(expected_warning, self).handle("assertWarns", args, kwargs)
+    def assertWarnsRegex(self, expected_warning, expected_regex, *args, **kwargs): return _Warns(expected_warning, self, expected_regex).handle("assertWarnsRegex", args, kwargs)
+    def assertLogs(self, logger=None, level=None): return _NoLogs(self, logger, level, False)
+    def assertNoLogs(self, logger=None, level=None): return _NoLogs(self, logger, level, True)
+    def assertRegex(self, text, expected_regex, msg=None):
+        if isinstance(expected_regex, (str, bytes)): expected_regex = re.compile(expected_regex)
+        self._check(expected_regex.search(text), msg, f"Regex didn't match: {expected_regex.pattern!r} not found in {text!r}")
+    def assertNotRegex(self, text, unexpected_regex, msg=None):
+        if isinstance(unexpected_regex, (str, bytes)): unexpected_regex = re.compile(unexpected_regex)
+        m = unexpected_regex.search(text)
+        if m: self._check(False, msg, f"Regex matched: {text[m.start():m.end()]!r} matches {unexpected_regex.pattern!r} in {text!r}")
+class FunctionTestCase(TestCase):
+    def __init__(self, testFunc, setUp=None, tearDown=None, description=None): super().__init__(); self._f, self._s, self._t, self._d = testFunc, setUp, tearDown, description
+    def setUp(self):
+        if self._s is not None: self._s()
+    def tearDown(self):
+        if self._t is not None: self._t()
+    def runTest(self): self._f()
+    def id(self): return self._f.__name__
+    def __str__(self): return f"{type(self).__qualname__} ({self._f.__name__})"
+    def shortDescription(self): return self._d or (self._f.__doc__ or "").split("\n")[0].strip() or None
+class _SubTest(TestCase):
+    def __init__(self, test_case, message, params): super().__init__(); self._message, self.test_case, self.params, self.failureException = message, test_case, params, test_case.failureException
+    def runTest(self): raise NotImplementedError("subtests cannot be run directly")
+    def _description(self):
+        p = []
+        if self._message is not None: p.append(f"[{self._message}]")
+        if self.params: p.append(f"({', '.join([f'{k}={safe_repr(v)}' for k, v in self.params.items()])})")
+        return " ".join(p) or "(<subtest>)"
+    def id(self): return f"{self.test_case.id()} {self._description()}"
+    def shortDescription(self): return self.test_case.shortDescription()
+    def __str__(self): return f"{self.test_case} {self._description()}"
+)VX", nullptr};
+const char* const M129[] = {R"VX(import sys, os, functools, types
+from fnmatch import fnmatchcase
+from unittest import case, suite
+VALID_MODULE_NAME = __import__("re").compile(r"[_a-z]\w*\.(?:py|vx)$", 2)
+class _FailedTest(case.TestCase):
+    def __init__(self, name, exception): self._exception = exception; self._testMethodName = name; self._fail_name = name; super().__init__("runTest"); self._testMethodName = name
+    def __getattr__(self, name):
+        if name != self.__dict__.get("_fail_name"): raise AttributeError(name)
+        def fail(): raise self._exception
+        return fail
+    def runTest(self): raise self._exception
+class TestLoader:
+    testMethodPrefix, sortTestMethodsUsing, testNamePatterns, suiteClass = "test", staticmethod(lambda a, b: (a > b) - (a < b)), None, suite.TestSuite
+    def __init__(self): self.errors = []
+    def getTestCaseNames(self, testCaseClass):
+        def good(n):
+            if not n.startswith(self.testMethodPrefix) or not callable(getattr(testCaseClass, n)): return False
+            return self.testNamePatterns is None or any([fnmatchcase(f"{testCaseClass.__module__}.{testCaseClass.__qualname__}.{n}", p) for p in self.testNamePatterns])
+        names = [n for n in dir(testCaseClass) if good(n)]
+        if self.sortTestMethodsUsing: names.sort(key=functools.cmp_to_key(self.sortTestMethodsUsing))
+        return names
+    def loadTestsFromTestCase(self, testCaseClass):
+        if issubclass(testCaseClass, suite.TestSuite): raise TypeError("Test cases should not be derived from TestSuite. Maybe you meant to derive from TestCase?")
+        names = self.getTestCaseNames(testCaseClass) if testCaseClass not in (case.TestCase, case.FunctionTestCase) else []
+        if not names and hasattr(testCaseClass, "runTest"): names = ["runTest"]
+        return self.suiteClass(list(map(testCaseClass, names)))
+    def loadTestsFromModule(self, module, *, pattern=None):
+        tests = [self.loadTestsFromTestCase(o) for n in dir(module) if isinstance(o := getattr(module, n), type) and issubclass(o, case.TestCase) and o not in (case.TestCase, case.FunctionTestCase)]
+        tests = self.suiteClass(tests)
+        f = getattr(module, "load_tests", None)
+        if f is not None:
+            try: return f(self, tests, pattern)
+            except Exception as e: self.errors.append(f"Failed to call load_tests:\n{e}"); return self.suiteClass([_FailedTest(module.__name__, e)])
+        return tests
+    def loadTestsFromName(self, name, module=None):
+        parts = name.split(".")
+        if module is None:
+            used = parts[:]
+            while used:
+                try: __import__(".".join(used)); module = sys.modules[".".join(used)]; break
+                except ImportError as e:
+                    last = used.pop()
+                    if not used: self.errors.append(f"Failed to import test module: {last}\n{e}"); return self.suiteClass([_FailedTest(last, ImportError(f"Failed to import test module: {last}\n{e}"))])
+            parts = parts[len(used):]
+        obj = module
+        parent = None
+        for p in parts:
+            try: parent, obj = obj, getattr(obj, p)
+            except AttributeError as e: self.errors.append(str(e)); return self.suiteClass([_FailedTest(p, e)])
+        if isinstance(obj, types.ModuleType): return self.loadTestsFromModule(obj)
+        if isinstance(obj, type) and issubclass(obj, case.TestCase): return self.loadTestsFromTestCase(obj)
+        if isinstance(parent, type) and issubclass(parent, case.TestCase): return self.suiteClass([parent(parts[-1])])
+        if isinstance(obj, suite.TestSuite): return obj
+        if callable(obj):
+            t = obj()
+            if isinstance(t, suite.TestSuite): return t
+            if isinstance(t, case.TestCase): return self.suiteClass([t])
+            raise TypeError(f"calling {obj} returned {t}, not a test")
+        raise TypeError(f"don't know how to make test from: {obj}")
+    def loadTestsFromNames(self, names, module=None): return self.suiteClass([self.loadTestsFromName(n, module) for n in names])
+    def discover(self, start_dir, pattern="test*.py", top_level_dir=None):
+        if not os.path.isdir(start_dir) and "." in start_dir or not os.path.exists(start_dir):
+            __import__(start_dir)
+            start_dir = os.path.dirname(sys.modules[start_dir].__file__)
+        top = os.path.abspath(top_level_dir or start_dir)
+        if top not in sys.path: sys.path.insert(0, top)
+        return self.suiteClass(list(self._find(os.path.abspath(start_dir), pattern, top)))
+    def _find(self, folder, pattern, top):
+        for n in sorted(os.listdir(folder)):
+            p = os.path.join(folder, n)
+            name = os.path.relpath(os.path.splitext(p)[0], top).replace(os.sep, ".")
+            if os.path.isfile(p):
+                if not VALID_MODULE_NAME.match(n) or not fnmatchcase(n, pattern) and not (pattern.endswith(".py") and fnmatchcase(n, pattern[:-3] + ".vx")): continue
+                try: __import__(name); m = sys.modules[name]
+                except case.SkipTest as e: yield self.suiteClass([_skipped(name, str(e))])
+                except Exception as e:
+                    import traceback
+                    self.errors.append(f"Failed to import test module: {name}\n{traceback.format_exc()}")
+                    yield self.suiteClass([_FailedTest(name.rpartition(".")[2], ImportError(f"Failed to import test module: {name}\n{traceback.format_exc()}"))])
+                else: yield self.loadTestsFromModule(m, pattern=pattern)
+            elif os.path.isdir(p) and any([os.path.isfile(os.path.join(p, "__init__" + e)) for e in (".py", ".vx")]): yield from self._find(p, pattern, top)
+def _skipped(name, reason):
+    @case.skip(reason)
+    def f(self): pass
+    return type("ModuleSkipped", (case.TestCase,), {name: f})(name)
+defaultTestLoader = TestLoader()
+)VX", nullptr};
+const char* const M130[] = {R"VX(# Objects that stand in for others in tests and remember how they were used.
+import asyncio, builtins, contextlib, functools, inspect, sys
+from types import MethodType, ModuleType
+__all__ = ["Mock", "MagicMock", "patch", "sentinel", "DEFAULT", "ANY", "call", "create_autospec", "AsyncMock", "ThreadingMock", "FILTER_DIR", "NonCallableMock", "NonCallableMagicMock", "mock_open", "PropertyMock", "seal"]
+FILTER_DIR = True
+class InvalidSpecError(Exception): pass
+class _SentinelObject:
+    def __init__(self, name): self.name = name
+    def __repr__(self): return f"sentinel.{self.name}"
+    def __reduce__(self): return f"sentinel.{self.name}"
+class _Sentinel:
+    def __init__(self): self._sentinels = {}
+    def __getattr__(self, name):
+        if name == "__bases__": raise AttributeError
+        return self._sentinels.setdefault(name, _SentinelObject(name))
+sentinel = _Sentinel()
+DEFAULT, _missing, _deleted = sentinel.DEFAULT, sentinel.MISSING, sentinel.DELETED
+class _Any:
+    def __eq__(self, o): return True
+    def __ne__(self, o): return False
+    __hash__ = object.__hash__
+    def __repr__(self): return "<ANY>"
+ANY = _Any()
+
+def _signature_text(name, args, kwargs): return f"{name}({', '.join([repr(a) for a in args] + [f'{k}={v!r}' for k, v in kwargs.items()])})"
+class _Call(tuple):
+    """(name, args, kwargs) or, `two`, (args, kwargs)"""
+    def __new__(cls, value=(), name="", parent=None, two=False, from_kall=True):
+        args, kwargs = (), {}
+        n = len(value)
+        if n == 3: name, args, kwargs = value
+        elif n == 2:
+            a, b = value
+            if isinstance(a, str): name = a; args, kwargs = (b, {}) if isinstance(b, tuple) else ((), b)
+            else: args, kwargs = a, b
+        elif n == 1:
+            v = value[0]
+            if isinstance(v, str): name = v
+            elif isinstance(v, tuple): args = v
+            else: kwargs = v
+        return tuple.__new__(cls, (args, kwargs) if two else (name, args, kwargs))
+    def __init__(self, value=(), name=None, parent=None, two=False, from_kall=True): self._mock_name, self._mock_parent, self._mock_from_kall = name, parent, from_kall
+    def _parts(self): return ("", self[0], self[1]) if len(self) == 2 else tuple(self)
+    def __eq__(self, other):
+        if not isinstance(other, tuple): return NotImplemented
+        if len(self) > 2 and isinstance(other, _Call) and self._mock_parent and other._mock_parent and self._mock_parent != other._mock_parent: return False
+        name, args, kwargs = self._parts()
+        if isinstance(other, _Call): oname, oargs, okwargs = other._parts()
+        elif len(other) == 0: oname, oargs, okwargs = "", (), {}
+        elif len(other) == 3: oname, oargs, okwargs = other
+        elif len(other) == 1: v = other[0]; oname, oargs, okwargs = ("", v, {}) if isinstance(v, tuple) else (v, (), {}) if isinstance(v, str) else ("", (), v)
+        elif len(other) == 2:
+            a, b = other
+            if isinstance(a, str): oname = a; oargs, okwargs = (b, {}) if isinstance(b, tuple) else ((), b)
+            else: oname, oargs, okwargs = "", a, b
+        else: return False
+        if len(self) > 2 and oname != name and not (isinstance(other, _Call) and len(other) == 2): return False
+        return (tuple(oargs), okwargs) == (tuple(args), kwargs)
+    def __ne__(self, o): r = self.__eq__(o); return r if r is NotImplemented else not r
+    __hash__ = None
+    def __call__(self, *args, **kwargs):
+        if self._mock_name is None: return _Call(("", args, kwargs), name="()")
+        return _Call((self._mock_name, args, kwargs), name=self._mock_name + "()", parent=self)
+    def __getattr__(self, attr):
+        if attr[:2] == "__" and attr != "__call__" and attr not in _MAGIC or attr.startswith("_mock_"): raise AttributeError(attr)
+        return _Call(name=attr if self._mock_name is None else f"{self._mock_name}.{attr}", parent=self, from_kall=False)
+    args = property(lambda s: s[0] if len(s) == 2 else s[1])
+    kwargs = property(lambda s: s[1] if len(s) == 2 else s[2])
+    def __repr__(self):
+        if not self._mock_from_kall:
+            n = self._mock_name or "call"
+            return n if n == "call" else "call" + n if n.startswith("()") else f"call.{n}"
+        name, args, kwargs = self._parts()
+        return _signature_text("call" if not name else "call" + name if name.startswith("()") else f"call.{name}", args, kwargs)
+    def call_list(self):
+        out, x = [], self
+        while x is not None:
+            if x._mock_from_kall: out.append(x)
+            x = x._mock_parent
+        return _CallList(reversed(out))
+call = _Call(from_kall=False)
+class _CallList(list):
+    def __contains__(self, value):
+        if not isinstance(value, list): return list.__contains__(self, value)
+        n = len(value)
+        return any([list(self[i:i + n]) == value for i in range(len(self) - n + 1)])
+    def __repr__(self): return "[" + ",\n ".join([repr(c) for c in self]) + "]"
+
+_NUMERIC = "add sub mul matmul truediv floordiv mod lshift rshift and xor or pow".split()
+_MAGIC = {f"__{n}__" for n in ("lt gt le ge eq ne getitem setitem delitem len contains str sizeof enter exit divmod rdivmod neg pos abs invert complex int float index round trunc floor ceil bool next fspath aiter hash repr dir format get set delete reversed missing reduce reduce_ex getinitargs getnewargs getstate setstate getformat iter call aenter aexit anext subclasses" .split() + _NUMERIC + ["i" + n for n in _NUMERIC] + ["r" + n for n in _NUMERIC])}
+_UNSUPPORTED = {"__getattr__", "__setattr__", "__init__", "__new__", "__prepare__", "__instancecheck__", "__subclasscheck__", "__del__"}
+_ASYNC_MAGIC = {"__aenter__", "__aexit__", "__anext__"}
+_ON_DEMAND = {"__get__", "__set__", "__delete__", "__reversed__", "__missing__", "__reduce__", "__reduce_ex__", "__getinitargs__", "__getnewargs__", "__getstate__", "__setstate__", "__getformat__", "__repr__", "__dir__", "__subclasses__", "__format__", "__call__"}
+_DEFAULT_MAGIC = _MAGIC - _ON_DEMAND - {f"__r{n}__" for n in _NUMERIC} - {"__rdivmod__"} | {f"__r{n}__" for n in _NUMERIC} | {"__rdivmod__"}
+_RETURNS = {"__hash__": lambda self: object.__hash__(self), "__str__": lambda self: object.__str__(self), "__sizeof__": lambda self: 64, "__fspath__": lambda self: f"{type(self).__name__}/{self._extract_mock_name()}/{id(self)}"}
+_VALUES = {"__lt__": NotImplemented, "__gt__": NotImplemented, "__le__": NotImplemented, "__ge__": NotImplemented, "__int__": 1, "__contains__": False, "__len__": 0, "__exit__": False, "__complex__": 1j, "__float__": 1.0, "__bool__": True, "__index__": 1, "__aexit__": False}
+
+def _is_async(o): return inspect.iscoroutinefunction(o) or isinstance(o, AsyncMockMixin) if "AsyncMockMixin" in globals() else inspect.iscoroutinefunction(o)
+def _is_exception(o): return isinstance(o, BaseException) or isinstance(o, type) and issubclass(o, BaseException)
+def _is_mock(o): return isinstance(o, NonCallableMock) or isinstance(o, type) and issubclass(o, NonCallableMock)
+def _signature_of(spec, instance):
+    """The signature a mock of `spec` is called with, or None."""
+    f, skip = spec, False
+    try:
+        if isinstance(spec, type):
+            if instance: f = getattr(spec, "__call__", None); f = spec.__dict__.get("__call__") or f; skip = True
+            else:
+                init = spec.__init__
+                if init is object.__init__: return inspect.Signature([]) if spec.__new__ is object.__new__ else None
+                f, skip = init, True
+        elif not inspect.isroutine(spec) and callable(spec): f = type(spec).__call__; skip = True
+        elif isinstance(spec, (staticmethod, classmethod)): f, skip = spec.__func__, isinstance(spec, classmethod)
+        sig = inspect.signature(f)
+    except (ValueError, TypeError, AttributeError): return None
+    params = list(sig.parameters.values())
+    if skip and not inspect.ismethod(f) and params and params[0].kind in (0, 1): params = params[1:]
+    return sig.replace(parameters=params)
+
+class _MockProperty:
+    """An attribute kept by the mock and shared with the function that hides it (autospec)."""
+    def __init__(self, name): self.name = "_mock_" + name
+    def __get__(self, o, cls=None):
+        if o is None: return self
+        d = o.__dict__["_mock_delegate"] if "_mock_delegate" in o.__dict__ else None
+        return o.__dict__[self.name] if d is None else getattr(d, self.name[6:])
+    def __set__(self, o, v):
+        d = o.__dict__.get("_mock_delegate")
+        if d is None: o.__dict__[self.name] = v
+        else: setattr(d, self.name[6:], v)
+
+class NonCallableMock:
+    def __new__(cls, *args, **kw):
+        bases = (cls,)
+        if not issubclass(cls, AsyncMockMixin):
+            spec = kw.get("spec_set") or kw.get("spec") or (args[0] if args else None)
+            if spec is not None and not isinstance(spec, (list, tuple, set)) and _is_async(spec) and not isinstance(spec, type): bases = (AsyncMockMixin, cls)
+        return object.__new__(type(cls.__name__, bases, {"__doc__": cls.__doc__, "__module__": cls.__module__, "_mock_own_class": True}))       # a class of its own: special methods can be set on it
+    def __init__(self, spec=None, wraps=None, name=None, spec_set=None, parent=None, _spec_state=None, _new_name="", _new_parent=None, _spec_as_instance=False, _eat_self=None, unsafe=False, **kwargs):
+        d = self.__dict__
+        d["_mock_parent"], d["_mock_name"], d["_mock_new_name"], d["_mock_new_parent"], d["_mock_sealed"] = parent, name, _new_name, _new_parent if _new_parent is not None else parent, False
+        if spec_set is not None: spec = spec_set
+        d["_spec_set"], d["_spec_class"], d["_mock_methods"], d["_spec_signature"] = bool(spec_set is not None), None, None, None
+        d["_mock_children"], d["_mock_wraps"], d["_mock_delegate"], d["_mock_unsafe"], d["_mock_return"] = {}, wraps, None, unsafe, DEFAULT
+        d["_mock_called"], d["_mock_call_args"], d["_mock_call_count"], d["_mock_call_args_list"], d["_mock_mock_calls"], d["_mock_method_calls"], d["_mock_side_effect"] = False, None, 0, _CallList(), _CallList(), _CallList(), None
+        self._mock_add_spec(spec, d["_spec_set"], _spec_as_instance)
+        if kwargs: self.configure_mock(**kwargs)
+    called, call_count, call_args, call_args_list, mock_calls = [_MockProperty(n) for n in ("called", "call_count", "call_args", "call_args_list", "mock_calls")]
+    method_calls = property(lambda s: s.__dict__["_mock_method_calls"])
+    def mock_add_spec(self, spec, spec_set=False): self._mock_add_spec(spec, spec_set)
+    def _mock_add_spec(self, spec, spec_set, as_instance=False):
+        d = self.__dict__
+        if spec is not None and not isinstance(spec, (list, tuple)):
+            d["_spec_class"] = spec if isinstance(spec, type) else type(spec)
+            d["_spec_signature"] = _signature_of(spec, as_instance or not isinstance(spec, type) and not inspect.isroutine(spec))
+            d["_spec_async"] = [n for n in dir(spec) if inspect.iscoroutinefunction(inspect.getattr_static(spec, n, None))]
+            spec = dir(spec)
+        d["_spec_set"], d["_mock_methods"] = spec_set, None if spec is None else list(spec)
+    @property
+    def __class__(self): return type(self) if self.__dict__.get("_spec_class") is None else self.__dict__["_spec_class"]
+    @property
+    def return_value(self):
+        d = self.__dict__
+        if d["_mock_delegate"] is not None: return d["_mock_delegate"].return_value
+        if d["_mock_return"] is DEFAULT: d["_mock_return"] = self._get_child_mock(_new_parent=self, _new_name="()")
+        return d["_mock_return"]
+    @return_value.setter
+    def return_value(self, value):
+        d = self.__dict__
+        if d["_mock_delegate"] is not None: d["_mock_delegate"].return_value = value
+        else: d["_mock_return"] = value; _attach(self, value, None, "()")
+    @property
+    def side_effect(self):
+        d = self.__dict__
+)VX", R"VX(        return d["_mock_side_effect"] if d["_mock_delegate"] is None else d["_mock_delegate"].side_effect
+    @side_effect.setter
+    def side_effect(self, value):
+        if value is not None and not callable(value) and not _is_exception(value) and not isinstance(value, _SentinelObject):
+            try: value = iter(value)
+            except TypeError: pass
+        d = self.__dict__
+        if d["_mock_delegate"] is not None: d["_mock_delegate"].side_effect = value
+        else: d["_mock_side_effect"] = value
+    def reset_mock(self, *, return_value=False, side_effect=False, _seen=None):
+        seen = _seen or []
+        if id(self) in seen: return
+        seen.append(id(self))
+        d = self.__dict__
+        self.called, self.call_args, self.call_count = False, None, 0
+        self.mock_calls, self.call_args_list, d["_mock_method_calls"] = _CallList(), _CallList(), _CallList()
+        if return_value: d["_mock_return"] = DEFAULT
+        if side_effect: d["_mock_side_effect"] = None
+        for c in d["_mock_children"].values():
+            if _is_mock(c): c.reset_mock(_seen=seen, return_value=return_value, side_effect=side_effect)
+        r = d["_mock_return"]
+        if _is_mock(r) and r is not self: r.reset_mock(_seen=seen)
+    def configure_mock(self, /, **kwargs):
+        for path, v in sorted(kwargs.items(), key=lambda e: e[0].count(".")):
+            obj = self
+            *parts, last = path.split(".")
+            for p in parts: obj = getattr(obj, p)
+            setattr(obj, last, v)
+    def __getattr__(self, name):
+        d = self.__dict__
+        if name in ("_mock_methods", "_mock_unsafe", "_mock_children"): raise AttributeError(name)
+        if d["_mock_methods"] is not None:
+            if name not in d["_mock_methods"] or name in _MAGIC: raise AttributeError(f"Mock object has no attribute {name!r}")
+        elif name[:2] == "__" == name[-2:]: raise AttributeError(name)
+        if not d["_mock_unsafe"] and (not d["_mock_methods"] or name not in d["_mock_methods"]) and name.startswith(("assert", "assret", "asert", "aseert", "assrt")):
+            raise AttributeError(f"{name!r} is not a valid assertion. Use a spec for the mock if {name!r} is meant to be an attribute.")
+        r = d["_mock_children"].get(name)
+        if r is _deleted: raise AttributeError(name)
+        if r is None:
+            w = getattr(d["_mock_wraps"], name) if d["_mock_wraps"] is not None else None
+            r = d["_mock_children"][name] = self._get_child_mock(parent=self, name=name, wraps=w, _new_name=name, _new_parent=self)
+        elif isinstance(r, _SpecState):
+            r = d["_mock_children"][name] = create_autospec(r.spec, r.spec_set, r.instance, r.parent, r.name)
+        return r
+    def __setattr__(self, name, value):
+        d = self.__dict__
+        if name in ("return_value", "side_effect", "called", "call_count", "call_args", "call_args_list", "mock_calls", "_mock_methods"): object.__setattr__(self, name, value); return
+        if name in d and name.startswith(("_mock", "_spec")): d[name] = value; return
+        if d["_spec_set"] and d["_mock_methods"] is not None and name not in d["_mock_methods"] and name not in d: raise AttributeError(f"Mock object has no attribute '{name}'")
+        if name in _UNSUPPORTED: raise AttributeError(f"Attempting to set unsupported magic method {name!r}.")
+        if name in _MAGIC:
+            if d["_mock_methods"] is not None and name not in d["_mock_methods"]: raise AttributeError(f"Mock object has no attribute '{name}'")
+            if _is_mock(value):
+                _attach(self, value, None, name)
+                setattr(type(self), name, _magic_caller(name, value))
+                d["_mock_children"][name] = value
+            else:
+                setattr(type(self), name, (lambda f: lambda self, *a, **k: f(self, *a, **k))(value))
+                d["_mock_children"][name] = value
+                d.setdefault("_mock_plain", {})[name] = value
+            return
+        if name == "__class__": d["_spec_class"] = value; return
+        if d["_mock_sealed"] and not hasattr(self, name): raise AttributeError(f"Cannot set {self._extract_mock_name()}.{name}")
+        if isinstance(value, PropertyMock): _attach(self, value, None, name); setattr(type(self), name, value); return
+        if _attach(self, value, name, name): d["_mock_children"][name] = value; d.pop(name, None); return
+        d["_mock_children"].pop(name, None)
+        object.__setattr__(self, name, value)
+    def __delattr__(self, name):
+        d = self.__dict__
+        if name in _MAGIC and name in type(self).__dict__:
+            delattr(type(self), name)
+            if name not in d["_mock_children"]: return
+        if name in d and not name.startswith("_mock"): del d[name]
+        elif d["_mock_children"].get(name) is _deleted: raise AttributeError(name)
+        d["_mock_children"][name] = _deleted
+    def __dir__(self):
+        extra = self.__dict__["_mock_methods"] or []
+        own = [n for n in ("assert_any_call", "assert_called", "assert_called_once", "assert_called_once_with", "assert_called_with", "assert_has_calls", "assert_not_called", "attach_mock", "call_args", "call_args_list", "call_count", "called", "configure_mock", "method_calls", "mock_add_spec", "mock_calls", "reset_mock", "return_value", "side_effect")]
+        return sorted(set(extra) | set(own) | {n for n in self.__dict__ if n[0] != "_"} | {n for n, v in self.__dict__["_mock_children"].items() if v is not _deleted})
+    def _extract_mock_name(self):
+        parts, dot, p, last = [self.__dict__["_mock_new_name"]], ".", self.__dict__["_mock_new_parent"], self
+        if parts == ["()"]: dot = ""
+        while p is not None:
+            last = p
+            parts.append(p.__dict__["_mock_new_name"] + dot)
+            dot = "" if p.__dict__["_mock_new_name"] == "()" else "."
+            p = p.__dict__["_mock_new_parent"]
+        parts = list(reversed(parts))
+        first = last.__dict__["_mock_name"] or "mock"
+        if len(parts) > 1 and parts[1] not in ("()", "()."): first += "."
+        parts[0] = first
+        return "".join(parts)
+    def __repr__(self):
+        name = self._extract_mock_name()
+        text = f" name={name!r}" if name not in ("mock", "mock.") else ""
+        spec = self.__dict__["_spec_class"]
+        kind = f" spec{'_set' if self.__dict__['_spec_set'] else ''}={spec.__name__!r}" if spec is not None else ""
+        return f"<{type(self).__name__}{text}{kind} id='{id(self)}'>"
+    # ---- checks
+    def _match(self, c):
+        """A call with its arguments put in order by the signature, so f(1, b=2) equals f(1, 2)."""
+        sig = self.__dict__["_spec_signature"]
+        if not isinstance(c, tuple): return c
+        if isinstance(c, _Call) and len(c) == 3 and c[0]:
+            m = self
+            for p in c[0].replace("()", "").split("."):
+                m = m.__dict__["_mock_children"].get(p) if _is_mock(m) else None
+                if not _is_mock(m): m = None; break
+            sig = m.__dict__["_spec_signature"] if m is not None else None
+        if sig is None: return c
+        name, args, kwargs = c._parts() if isinstance(c, _Call) else ("", *c)
+        try: b = sig.bind(*args, **kwargs); return _Call((name, b.args, b.kwargs))
+        except TypeError as e: return e.with_traceback(None)
+    def _name(self): return self.__dict__["_mock_name"] or "mock"
+    def _text(self, args, kwargs): return _signature_text(self._name(), args, kwargs)
+    def _calls_repr(self): return f"\nCalls: {safe_repr(self.mock_calls)}." if self.mock_calls else ""
+    def assert_not_called(self):
+        if self.call_count: raise AssertionError(f"Expected '{self._name()}' to not have been called. Called {self.call_count} times.{self._calls_repr()}")
+    def assert_called(self):
+        if not self.call_count: raise AssertionError(f"Expected '{self._name()}' to have been called.")
+    def assert_called_once(self):
+        if self.call_count != 1: raise AssertionError(f"Expected '{self._name()}' to have been called once. Called {self.call_count} times.{self._calls_repr()}")
+    def assert_called_with(self, /, *args, **kwargs):
+        if self.call_args is None: raise AssertionError(f"expected call not found.\nExpected: {self._text(args, kwargs)}\n  Actual: not called.")
+        want, have = self._match(_Call((args, kwargs), two=True)), self._match(self.call_args)
+        if have != want:
+            cause = want if isinstance(want, Exception) else None
+            raise AssertionError(f"expected call not found.\nExpected: {self._text(args, kwargs)}\n  Actual: {self._text(*self.call_args)}") from cause
+    def assert_called_once_with(self, /, *args, **kwargs):
+        if self.call_count != 1: raise AssertionError(f"Expected '{self._name()}' to be called once. Called {self.call_count} times.{self._calls_repr()}")
+        return self.assert_called_with(*args, **kwargs)
+    def assert_any_call(self, /, *args, **kwargs):
+        want = self._match(_Call((args, kwargs), two=True))
+        if isinstance(want, Exception) or not any([self._match(c) == want for c in self.call_args_list]):
+            raise AssertionError(f"{self._text(args, kwargs)} call not found") from (want if isinstance(want, Exception) else None)
+    def assert_has_calls(self, calls, any_order=False):
+        want = [self._match(c) for c in calls]
+        bad = [e for e in want if isinstance(e, Exception)]
+        have = _CallList([self._match(c) for c in self.mock_calls])
+        if not any_order:
+            if want not in have:
+                raise AssertionError(f"{'Calls not found.' if not bad else 'Error processing expected calls.' + chr(10) + f'Errors: {[e if isinstance(e, Exception) else None for e in want]}'}\nExpected: {_CallList(calls)!r}\n  Actual: {safe_repr(self.mock_calls)}" if self.mock_calls or bad else f"Calls not found.\nExpected: {_CallList(calls)!r}\n  Actual: []")
+            return
+        have, missing = list(have), []
+        for c in want:
+            try: have.remove(c)
+            except ValueError: missing.append(c)
+        if missing: raise AssertionError(f"{self._name()!r} does not contain all of {tuple(missing)!r} in its call list, found {have!r} instead")
+    def attach_mock(self, mock, attribute):
+        i = _unwrap(mock)
+        i.__dict__["_mock_parent"] = i.__dict__["_mock_new_parent"] = None
+        i.__dict__["_mock_name"], i.__dict__["_mock_new_name"] = "", None
+        setattr(self, attribute, mock)
+    def _get_child_mock(self, /, **kw):
+        if self.__dict__["_mock_sealed"]:
+            a = f".{kw['name']}" if "name" in kw else "()"
+            raise AttributeError(self._extract_mock_name() + a)
+        if kw.get("_new_name") in self.__dict__.get("_spec_async", ()): return AsyncMock(**kw)
+        cls = type(self).__mro__[1] if "_mock_own_class" in type(self).__dict__ else type(self)
+        if cls is AsyncMockMixin: cls = type(self).__mro__[2]
+        if issubclass(cls, AsyncMock):
+            if kw.get("_new_name") in ("return_value", "()") : cls = MagicMock
+            elif self.__dict__["_spec_class"] is not None: cls = MagicMock
+        elif issubclass(cls, NonCallableMock) and not issubclass(cls, CallableMixin): cls = MagicMock if issubclass(cls, MagicMixin) else Mock
+        return cls(**kw)
+def safe_repr(o): return repr(o)
+def _unwrap(m): return m.mock if not _is_mock(m) and _is_mock(getattr(m, "mock", None)) else m
+def _attach(parent, value, name, new_name):
+    m = _unwrap(value)
+    if not _is_mock(m) or isinstance(m, type): return False
+    d = m.__dict__
+    if d["_mock_name"] or d["_mock_new_name"] or d["_mock_parent"] is not None or d["_mock_new_parent"] is not None: return False
+    p = parent
+    while p is not None:
+        if p is m: return False
+        p = p.__dict__["_mock_new_parent"]
+    if new_name: d["_mock_new_parent"], d["_mock_new_name"] = parent, new_name
+    if name: d["_mock_parent"], d["_mock_name"] = parent, name
+    return True
+
+class CallableMixin:
+)VX", R"VX(    def __call__(self, /, *args, **kwargs):
+        sig = self.__dict__["_spec_signature"]
+        if sig is not None: sig.bind(*args, **kwargs)
+        self._increment(args, kwargs)
+        return self._execute(args, kwargs)
+    def _increment(self, args, kwargs):
+        self.called = True
+        self.call_count += 1
+        c = _Call((args, kwargs), two=True)
+        self.call_args = c
+        self.call_args_list.append(c)
+        d = self.__dict__
+        methods, method_name = d["_mock_parent"] is not None, d["_mock_name"]
+        name = d["_mock_new_name"]
+        is_call = name == "()"
+        self.mock_calls.append(_Call(("", args, kwargs)))
+        p = d["_mock_new_parent"]
+        while p is not None:
+            pd = p.__dict__
+            if methods:
+                pd["_mock_method_calls"].append(_Call((method_name, args, kwargs)))
+                methods = pd["_mock_parent"] is not None
+                if methods: method_name = pd["_mock_name"] + "." + method_name
+            p.mock_calls.append(_Call((name, args, kwargs)))
+            if pd["_mock_new_name"]: name = pd["_mock_new_name"] + ("" if is_call else ".") + name
+            is_call = pd["_mock_new_name"] == "()"
+            p = pd["_mock_new_parent"]
+    def _execute(self, args, kwargs):
+        effect = self.side_effect
+        if effect is not None:
+            if _is_exception(effect): raise effect
+            if not callable(effect):
+                r = next(effect)
+                if _is_exception(r): raise r
+                return self.return_value if r is DEFAULT else r
+            r = effect(*args, **kwargs)
+            if r is not DEFAULT: return r
+        d = self.__dict__
+        if d["_mock_delegate"] is not None and d["_mock_delegate"].return_value is not DEFAULT: return d["_mock_delegate"].return_value
+        if d["_mock_return"] is not DEFAULT: return d["_mock_return"]
+        if d["_mock_wraps"] is not None: return d["_mock_wraps"](*args, **kwargs)
+        return self.return_value
+
+def _magic_caller(name, m):
+    if name == "__call__": return lambda self, *a, **k: m(*a, **k)
+    return lambda self, *a, **k: m(*a, **k)
+class MagicMixin:
+    def __init__(self, /, *args, **kw):
+        super().__init__(*args, **kw)
+        self._set_magics()
+    def __getattribute__(self, name):
+        if name in _MAGIC:
+            m = object.__getattribute__(self, "__dict__").get("_mock_magic", {}).get(name)
+            if m is not None: return m
+            f = type(self).__dict__.get(name)
+            if getattr(f, "_mock_lazy", False): return _make_magic(self, name)
+        return object.__getattribute__(self, name)
+    def _set_magics(self):
+        d = self.__dict__
+        cls = type(self)
+        for n in _DEFAULT_MAGIC:
+            if d["_mock_methods"] is not None and n not in d["_mock_methods"]: continue
+            if n in cls.__dict__: continue
+            setattr(cls, n, _lazy_magic(n))
+    def mock_add_spec(self, spec, spec_set=False): self._mock_add_spec(spec, spec_set); self._set_magics()
+def _lazy_magic(name):
+    """A special method that becomes a mock when it is first used."""
+    f = lambda self, /, *args, **kwargs: _make_magic(self, name)(*args, **kwargs)
+    f._mock_lazy = True
+    return f
+def _make_magic(owner, n):
+    m = (AsyncMock if n in _ASYNC_MAGIC else MagicMock)(name=n, _new_name=n, _new_parent=owner, parent=owner)
+    d = m.__dict__
+    if n == "__eq__": m.side_effect = lambda o: owner is o if d["_mock_return"] is DEFAULT else DEFAULT
+    elif n == "__ne__": m.side_effect = lambda o: owner is not o if d["_mock_return"] is DEFAULT else DEFAULT
+    elif n == "__iter__": m.side_effect = lambda: iter([]) if d["_mock_return"] is DEFAULT else iter(d["_mock_return"])
+    elif n in _VALUES: d["_mock_return"] = _VALUES[n]
+    elif n in _RETURNS: d["_mock_return"] = _RETURNS[n](owner)
+    owner.__dict__["_mock_children"][n] = m
+    setattr(type(owner), n, _magic_caller(n, m))
+    owner.__dict__.setdefault("_mock_magic", {})[n] = m
+    return m
+class Mock(CallableMixin, NonCallableMock):
+    """Callable stand-in: attributes are created when they are used."""
+class NonCallableMagicMock(MagicMixin, NonCallableMock): pass
+class MagicMock(MagicMixin, Mock): pass
+class ThreadingMock(MagicMock):
+    def wait_until_called(self, *, timeout=None):
+        import time
+        end = None if timeout is None else time.monotonic() + timeout
+        while not self.called:
+            if end is not None and time.monotonic() > end: raise AssertionError(f"{self._name()} was not called before timeout({timeout}).")
+            time.sleep(0.001)
+class PropertyMock(Mock):
+    def _get_child_mock(self, /, **kw): return MagicMock(**kw)
+    def __get__(self, obj, obj_type=None): return self()
+    def __set__(self, obj, val): self(val)
+
+class AsyncMockMixin:
+    def __init__(self, /, *args, **kw):
+        super().__init__(*args, **kw)
+        d = self.__dict__
+        d["_mock_await_count"], d["_mock_await_args"], d["_mock_await_args_list"] = 0, None, _CallList()
+    await_count, await_args, await_args_list = [_MockProperty(n) for n in ("await_count", "await_args", "await_args_list")]
+    async def _wait(self, args, kwargs):
+        c = _Call((args, kwargs), two=True)
+        d = self.__dict__
+        d["_mock_await_count"] += 1
+        d["_mock_await_args"] = c
+        d["_mock_await_args_list"].append(c)
+        effect = self.side_effect
+        if effect is not None:
+            if _is_exception(effect): raise effect
+            if not callable(effect):
+                try: r = next(effect)
+                except StopIteration: raise StopAsyncIteration from None
+                if _is_exception(r): raise r
+                return r if r is not DEFAULT else self.return_value
+            r = effect(*args, **kwargs)
+            if inspect.isawaitable(r): r = await r
+            if r is not DEFAULT: return r
+        if d["_mock_return"] is not DEFAULT: return d["_mock_return"]
+        if d["_mock_wraps"] is not None:
+            r = d["_mock_wraps"](*args, **kwargs)
+            return await r if inspect.isawaitable(r) else r
+        return self.return_value
+    def __call__(self, /, *args, **kwargs):
+        sig = self.__dict__["_spec_signature"]
+        if sig is not None: sig.bind(*args, **kwargs)
+        self._increment(args, kwargs)
+        return self._wait(args, kwargs)
+    def assert_awaited(self):
+        if not self.await_count: raise AssertionError(f"Expected {self._name()} to have been awaited.")
+    def assert_awaited_once(self):
+        if self.await_count != 1: raise AssertionError(f"Expected {self._name()} to have been awaited once. Awaited {self.await_count} times.")
+    def assert_awaited_with(self, /, *args, **kwargs):
+        if self.await_args is None: raise AssertionError(f"Expected await: {self._text(args, kwargs)}\nNot awaited")
+        if self._match(self.await_args) != self._match(_Call((args, kwargs), two=True)): raise AssertionError(f"expected await not found.\nExpected: {self._text(args, kwargs)}\n  Actual: {self._text(*self.await_args)}")
+    def assert_awaited_once_with(self, /, *args, **kwargs): self.assert_awaited_once(); self.assert_awaited_with(*args, **kwargs)
+    def assert_any_await(self, /, *args, **kwargs):
+        if _Call((args, kwargs), two=True) not in self.await_args_list: raise AssertionError(f"{self._text(args, kwargs)} await not found")
+    def assert_not_awaited(self):
+        if self.await_count: raise AssertionError(f"Expected {self._name()} to not have been awaited. Awaited {self.await_count} times.")
+    def assert_has_awaits(self, calls, any_order=False):
+        have = self.await_args_list
+        if (any([c not in have for c in calls]) if any_order else list(calls) not in have): raise AssertionError(f"Awaits not found.\nExpected: {_CallList(calls)}\nActual: {have}")
+    def reset_mock(self, /, *args, **kwargs):
+        super().reset_mock(*args, **kwargs)
+        self.__dict__["_mock_await_count"], self.__dict__["_mock_await_args"], self.__dict__["_mock_await_args_list"] = 0, None, _CallList()
+class AsyncMock(AsyncMockMixin, MagicMixin, Mock): pass
+
+# ---- patch
+_NEW_KW = object()
+class _patch:
+    attribute_name = None
+    _active = []
+    def __init__(self, getter, attribute, new, spec, create, spec_set, autospec, new_callable, kwargs, *, unsafe=False):
+        if new_callable is not None:
+            if new is not DEFAULT: raise ValueError("Cannot use 'new' and 'new_callable' together")
+            if autospec is not None: raise ValueError("Cannot use 'autospec' and 'new_callable' together")
+        self.getter, self.attribute, self.new, self.new_callable, self.spec, self.create, self.spec_set, self.autospec, self.kwargs, self.additional_patchers, self.has_local, self.is_started = getter, attribute, new, new_callable, spec, create, spec_set, autospec, kwargs, [], False, False
+    def copy(self):
+        p = _patch(self.getter, self.attribute, self.new, self.spec, self.create, self.spec_set, self.autospec, self.new_callable, self.kwargs)
+        p.attribute_name, p.additional_patchers = self.attribute_name, [x.copy() for x in self.additional_patchers]
+        return p
+    def __call__(self, func):
+        if isinstance(func, type):
+            for n in dir(func):
+                if not n.startswith(patch.TEST_PREFIX): continue
+                v = getattr(func, n)
+                if hasattr(v, "__call__"): setattr(func, n, self.copy()(v))
+            return func
+        if hasattr(func, "patchings"): func.patchings.append(self); return func
+        @contextlib.contextmanager
+        def running(args, kw):
+            more = []
+            with contextlib.ExitStack() as st:
+                for p in patched.patchings:
+                    a = st.enter_context(p)
+                    if p.attribute_name is not None: kw.update(a)
+                    elif p.new is DEFAULT: more.append(a)
+                yield args + tuple(more), kw
+        if inspect.iscoroutinefunction(func):
+            @functools.wraps(func)
+            async def patched(*args, **kw):
+                with running(args, kw) as (a, k): return await func(*a, **k)
+        else:
+            @functools.wraps(func)
+            def patched(*args, **kw):
+                with running(args, kw) as (a, k): return func(*a, **k)
+        patched.patchings = [self]
+        return patched
+    def get_original(self):
+        target, name = self.getter(), self.attribute
+        original, local = DEFAULT, False
+        try: original, local = target.__dict__[name], True
+        except (AttributeError, KeyError): original = getattr(target, name, DEFAULT)
+        if name in dir(builtins) and isinstance(target, ModuleType): self.create = True
+        if not self.create and original is DEFAULT: raise AttributeError(f"{target} does not have the attribute {name!r}")
+        return original, local
+    def __enter__(self):
+        if self.is_started: raise RuntimeError("Patch is already started")
+        new, spec, spec_set, autospec, kwargs = self.new, self.spec, self.spec_set, self.autospec, dict(self.kwargs)
+        if spec is False: spec = None
+        if spec_set is False: spec_set = None
+        if autospec is False: autospec = None
+        if spec is not None and autospec is not None: raise TypeError("Can't specify spec and autospec")
+        if (spec is not None or autospec is not None) and spec_set not in (True, None): raise TypeError("Can't provide explicit spec_set *and* spec or autospec")
+        self.target = self.getter()
+        original, local = self.get_original()
+        if new is DEFAULT and autospec is None:
+            inherit = False
+            if spec is True:
+                spec = original
+                if spec_set is True: spec_set, spec = original, None
+            elif spec is not None:
+                if spec_set is True: spec_set, spec = spec, None
+            elif spec_set is True: spec_set = original
+            if spec is not None or spec_set is not None:
+)VX", R"VX(                if original is DEFAULT: raise TypeError("Can't use 'spec' with create=True")
+                inherit = isinstance(original, type)
+            base = AsyncMock if spec is None and _is_async(original) else MagicMock
+            Klass = self.new_callable or base
+            kw = {}
+            if spec is not None: kw["spec"] = spec
+            if spec_set is not None: kw["spec_set"] = spec_set
+            if isinstance(Klass, type) and issubclass(Klass, NonCallableMock) and self.attribute: kw["name"] = self.attribute
+            kw.update(kwargs)
+            new = Klass(**kw)
+            if inherit and _is_mock(new):
+                this = spec if spec is not None else spec_set
+                if not isinstance(this, (list, tuple)): new.return_value = Klass(**{k: v for k, v in kw.items() if k in ("spec", "spec_set")}, _new_parent=new, _new_name="()")
+        elif autospec is not None:
+            if new is not DEFAULT: raise TypeError("autospec creates the mock for you. Can't specify autospec and new.")
+            if original is DEFAULT: raise TypeError("Can't use 'autospec' with create=True")
+            new = create_autospec(original if autospec is True else autospec, spec_set=bool(spec_set), _name=self.attribute, _method=isinstance(self.target, type), **kwargs)
+        elif kwargs: raise TypeError("Can't pass kwargs to a mock we aren't creating")
+        self.temp_original, self.is_local, self.is_started = original, local, True
+        self._exit = contextlib.ExitStack()
+        self._exit.__enter__()
+        try:
+            setattr(self.target, self.attribute, new)
+            if self.attribute_name is not None:
+                extra = {self.attribute_name: new} if self.new is DEFAULT else {}
+                for p in self.additional_patchers:
+                    a = self._exit.enter_context(p)
+                    if p.new is DEFAULT: extra.update(a)
+                return extra
+            return new
+        except BaseException:
+            if not self.__exit__(*sys.exc_info()): raise
+    def __exit__(self, *exc_info):
+        if not self.is_started: return None
+        if self.is_local and self.temp_original is not DEFAULT: setattr(self.target, self.attribute, self.temp_original)
+        else:
+            delattr(self.target, self.attribute)
+            if not self.create and (not hasattr(self.target, self.attribute) or self.attribute in ("__doc__", "__module__", "__defaults__", "__annotations__", "__kwdefaults__")): setattr(self.target, self.attribute, self.temp_original)
+        self.is_started = False
+        return self._exit.__exit__(*exc_info)
+    def start(self): r = self.__enter__(); self._active.append(self); return r
+    def stop(self):
+        if self not in self._active: return None
+        self._active.remove(self)
+        return self.__exit__(None, None, None)
+def _importer(name):
+    from pkgutil import resolve_name
+    return resolve_name(name)
+def _target(target):
+    try: t, a = target.rsplit(".", 1)
+    except (TypeError, ValueError, AttributeError): raise TypeError(f"Need a valid target to patch. You supplied: {target!r}") from None
+    return functools.partial(_importer, t), a
+def patch(target, new=DEFAULT, spec=None, create=False, spec_set=None, autospec=None, new_callable=None, *, unsafe=False, **kwargs):
+    getter, attribute = _target(target)
+    return _patch(getter, attribute, new, spec, create, spec_set, autospec, new_callable, kwargs)
+def _patch_object(target, attribute, new=DEFAULT, spec=None, create=False, spec_set=None, autospec=None, new_callable=None, *, unsafe=False, **kwargs):
+    if isinstance(target, str): raise TypeError(f"{target!r} must be the actual object to be patched, not a str")
+    return _patch(lambda: target, attribute, new, spec, create, spec_set, autospec, new_callable, kwargs)
+def _patch_multiple(target, spec=None, create=False, spec_set=None, autospec=None, new_callable=None, **kwargs):
+    getter = functools.partial(_importer, target) if isinstance(target, str) else lambda: target
+    if not kwargs: raise ValueError("Must supply at least one keyword argument with patch.multiple")
+    items = [_patch(getter, a, n, spec, create, spec_set, autospec, new_callable, {}) for a, n in kwargs.items()]
+    for p, a in zip(items, kwargs): p.attribute_name = a
+    items[0].additional_patchers = items[1:]
+    return items[0]
+class _patch_dict:
+    def __init__(self, in_dict, values=(), clear=False, **kwargs): self.in_dict, self.values, self.clear, self._original = in_dict, dict(values), clear, None; self.values.update(kwargs)
+    def __call__(self, f):
+        if isinstance(f, type):
+            for n in dir(f):
+                if n.startswith(patch.TEST_PREFIX) and callable(getattr(f, n)): setattr(f, n, _patch_dict(self.in_dict, self.values, self.clear)(getattr(f, n)))
+            return f
+        if inspect.iscoroutinefunction(f):
+            @functools.wraps(f)
+            async def inner(*a, **k):
+                with self: return await f(*a, **k)
+        else:
+            @functools.wraps(f)
+            def inner(*a, **k):
+                with self: return f(*a, **k)
+        return inner
+    def __enter__(self):
+        if isinstance(self.in_dict, str): self.in_dict = _importer(self.in_dict)
+        d = self.in_dict
+        try: self._original = d.copy()
+        except AttributeError: self._original = {k: d[k] for k in d}
+        if self.clear: self._clear()
+        try: d.update(self.values)
+        except AttributeError:
+            for k in self.values: d[k] = self.values[k]
+        return d
+    def _clear(self):
+        try: self.in_dict.clear()
+        except AttributeError:
+            for k in list(self.in_dict): del self.in_dict[k]
+    def __exit__(self, *a):
+        if self._original is None: return False
+        self._clear()
+        try: self.in_dict.update(self._original)
+        except AttributeError:
+            for k in self._original: self.in_dict[k] = self._original[k]
+        self._original = None
+        return False
+    def start(self): r = self.__enter__(); _patch._active.append(self); return r
+    def stop(self):
+        if self not in _patch._active: return None
+        _patch._active.remove(self)
+        return self.__exit__(None, None, None)
+def _stopall():
+    for p in reversed(list(_patch._active)): p.stop()
+patch.object, patch.dict, patch.multiple, patch.stopall, patch.TEST_PREFIX = _patch_object, _patch_dict, _patch_multiple, _stopall, "test"
+
+# ---- autospec
+class _SpecState:
+    def __init__(self, spec, spec_set=False, parent=None, name=None, ids=None, instance=False): self.spec, self.spec_set, self.parent, self.name, self.instance = spec, spec_set, parent, name, instance
+def create_autospec(spec, spec_set=False, instance=False, _parent=None, _name=None, *, unsafe=False, _method=False, **kwargs):
+    if isinstance(spec, (list, tuple)): spec = type(spec)
+    is_type = isinstance(spec, type)
+    if _is_mock(spec) and not is_type: raise InvalidSpecError(f"Cannot autospec a Mock object. [object={spec!r}]")
+    kw = {"spec_set" if spec_set else "spec": spec}
+    if spec is None: kw = {}
+    kw.update(kwargs)
+    Klass = MagicMock
+    if isinstance(spec, property) or inspect.isdatadescriptor(spec) and not is_type: kw = {}
+    elif is_type and instance and not hasattr(spec, "__call__") or not callable(spec): Klass = NonCallableMagicMock
+    elif is_type and instance and "__call__" not in dir(spec): Klass = NonCallableMagicMock
+    if _is_async(spec) and not is_type: Klass = AsyncMock
+    m = Klass(parent=_parent, _new_parent=_parent, _new_name=_name if _parent is not None else "", name=_name, _spec_as_instance=instance, **kw)
+    if is_type and instance and Klass is MagicMock: m.__dict__["_spec_signature"] = _signature_of(spec, True)
+    out = m
+    if inspect.isfunction(spec) and _parent is None: out = _as_function(m, spec, _method)
+    if is_type and not instance and "return_value" not in kwargs: m.return_value = create_autospec(spec, spec_set, instance=True, _name="()", _parent=m)
+    for e in dir(spec) if spec is not None else ():
+        if e in _MAGIC or e[:2] == "__": continue
+        try: original = getattr(spec, e)
+        except AttributeError: continue
+        if not inspect.isroutine(original) and not isinstance(original, type):
+            m.__dict__["_mock_children"][e] = _SpecState(original, spec_set, m, e, instance=False) if not _is_mock(original) else original
+            continue
+        static = inspect.getattr_static(spec, e, None)
+        child = (AsyncMock if _is_async(original) else MagicMock)(parent=m, name=e, _new_name=e, _new_parent=m, spec=original) if not isinstance(original, type) else _SpecState(original, spec_set, m, e)
+        if not isinstance(original, type):
+            sig = child.__dict__["_spec_signature"]
+            if sig is not None and is_type and inspect.isfunction(static) and instance:
+                p = list(sig.parameters.values())
+                child.__dict__["_spec_signature"] = sig.replace(parameters=p[1:])
+        m.__dict__["_mock_children"][e] = child
+    return out
+def _as_function(m, spec, method=False):
+    """A real function that forwards to the mock, so it binds to instances like the original."""
+    if inspect.iscoroutinefunction(spec):
+        async def f(*args, **kwargs): return await m(*args, **kwargs)
+    else:
+        def f(*args, **kwargs): return m(*args, **kwargs)
+    functools.update_wrapper(f, spec)
+    f.__wrapped__ = spec
+    f.mock = m
+    for n in ("assert_called_with", "assert_called_once_with", "assert_any_call", "assert_has_calls", "assert_not_called", "assert_called", "assert_called_once", "reset_mock"): setattr(f, n, getattr(m, n))
+    f.called, f.call_count, f.call_args, f.call_args_list, f.method_calls, f.mock_calls, f.return_value, f.side_effect = False, 0, None, _CallList(), _CallList(), _CallList(), m.return_value, None
+    m.__dict__["_mock_delegate"] = f
+    return f
+def seal(mock):
+    d = mock.__dict__
+    d["_mock_sealed"] = True
+    for n, c in list(d["_mock_children"].items()):
+        if _is_mock(c) and c.__dict__["_mock_new_parent"] is mock and not isinstance(c, _SpecState): seal(c)
+
+def mock_open(mock=None, read_data=""):
+    import io
+    data = lambda: io.StringIO(read_data) if isinstance(read_data, str) else io.BytesIO(read_data)
+    if mock is None: mock = MagicMock(name="open", spec=open)
+    h = MagicMock(name="handle", spec=["close", "closed", "detach", "fileno", "flush", "isatty", "read", "readable", "readline", "readlines", "seek", "seekable", "tell", "truncate", "writable", "write", "writelines", "__enter__", "__exit__", "__iter__", "__next__", "mode", "name"])
+    state = [data()]
+    h.__enter__.return_value = h
+    h.write.return_value = None
+    for n in ("read", "readline", "readlines"):
+        getattr(h, n).return_value = None
+        getattr(h, n).side_effect = (lambda n: lambda *a, **k: getattr(state[0], n)(*a, **k) if getattr(h, n).return_value is None else getattr(h, n).return_value)(n)
+    h.__iter__.side_effect = lambda: iter(state[0])
+    h.__next__.side_effect = lambda: next(state[0])
+    h.__exit__.side_effect = lambda *a: h.close() and False
+    def reset(*a, **k): state[0] = data(); return DEFAULT
+    mock.side_effect, mock.return_value = reset, h
+    return mock
+)VX", nullptr};
+const char* const M131[] = {R"VX(import io, sys, traceback
+class TestResult:
+    _previousTestClass = None
+    _moduleSetUpFailed = False
+    def __init__(self, stream=None, descriptions=None, verbosity=None, *, durations=None):
+        self.failfast, self.failures, self.errors, self.testsRun, self.skipped = False, [], [], 0, []
+        self.expectedFailures, self.unexpectedSuccesses, self.collectedDurations, self.shouldStop, self.buffer, self.tb_locals, self._saved = [], [], [], False, False, False, None
+    def startTest(self, test):
+        self.testsRun += 1
+        if self.buffer: self._saved = sys.stdout, sys.stderr; sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+    def stopTest(self, test):
+        if self._saved: sys.stdout, sys.stderr = self._saved; self._saved = None
+    def startTestRun(self): pass
+    def stopTestRun(self): pass
+    def stop(self): self.shouldStop = True
+    def _stop(self):
+        if self.failfast: self.stop()
+    def addError(self, test, err): self.errors.append((test, self._exc_info_to_string(err, test))); self._stop()
+    def addFailure(self, test, err): self.failures.append((test, self._exc_info_to_string(err, test))); self._stop()
+    def addSubTest(self, test, subtest, err):
+        if err is not None: (self.failures if issubclass(err[0], test.failureException) else self.errors).append((subtest, self._exc_info_to_string(err, test))); self._stop()
+    def addSuccess(self, test): pass
+    def addSkip(self, test, reason): self.skipped.append((test, reason))
+    def addExpectedFailure(self, test, err): self.expectedFailures.append((test, self._exc_info_to_string(err, test)))
+    def addUnexpectedSuccess(self, test): self.unexpectedSuccesses.append(test); self._stop()
+    def addDuration(self, test, elapsed): self.collectedDurations.append((str(test), elapsed))
+    def wasSuccessful(self): return not self.failures and not self.errors and not self.unexpectedSuccesses
+    def _exc_info_to_string(self, err, test):
+        t, v, tb = err
+        while tb is not None and tb.tb_frame.f_code.co_filename.startswith("<unittest"): tb = tb.tb_next
+        x = traceback.TracebackException(t, v, tb, compact=True)
+        if isinstance(v, AssertionError):
+            while x.stack and x.stack[-1].filename.startswith("<unittest"): x.stack.pop()
+        s = "".join(x.format())
+        if self.buffer and self._saved:
+            for n, f in (("Stdout", sys.stdout), ("Stderr", sys.stderr)):
+                if o := f.getvalue(): s += f"\n{n}:\n{o if o.endswith(chr(10)) else o + chr(10)}"
+        return s
+    def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} run={self.testsRun} errors={len(self.errors)} failures={len(self.failures)}>"
+def failfast(method): return method
+)VX", nullptr};
+const char* const M132[] = {R"VX(import sys, time, warnings
+from unittest import result
+class _Out:
+    def __init__(self, stream): self.stream = stream
+    def __getattr__(self, n):
+        if n in ("stream", "__getstate__"): raise AttributeError(n)
+        return getattr(self.stream, n)
+    def writeln(self, arg=None): self.write((arg or "") + "\n")
+_WritelnDecorator = _Out
+class TextTestResult(result.TestResult):
+    separator1, separator2 = "=" * 70, "-" * 70
+    def __init__(self, stream, descriptions, verbosity, *, durations=None): super().__init__(stream, descriptions, verbosity); self.stream, self.showAll, self.dots, self.descriptions, self._newline = stream, verbosity > 1, verbosity == 1, descriptions, True
+    def getDescription(self, test): d = test.shortDescription(); return "\n".join((str(test), d)) if self.descriptions and d else str(test)
+    def startTest(self, test):
+        super().startTest(test)
+        if self.showAll: self.stream.write(self.getDescription(test) + " ... "); self.stream.flush(); self._newline = False
+    def _say(self, test, long, short):
+        if self.showAll:
+            if self._newline: self.stream.write(("  " if hasattr(test, "test_case") else "") + self.getDescription(test) + " ... ")
+            self.stream.writeln(long); self._newline = True
+        elif self.dots: self.stream.write(short); self.stream.flush()
+    def addSubTest(self, test, subtest, err):
+        if err is not None:
+            if self.showAll and not self._newline: self.stream.writeln(); self._newline = True
+            f = issubclass(err[0], subtest.failureException)
+            self._say(subtest, "FAIL" if f else "ERROR", "F" if f else "E")
+        super().addSubTest(test, subtest, err)
+    def addSuccess(self, test): super().addSuccess(test); self._say(test, "ok", ".")
+    def addError(self, test, err): super().addError(test, err); self._say(test, "ERROR", "E")
+    def addFailure(self, test, err): super().addFailure(test, err); self._say(test, "FAIL", "F")
+    def addSkip(self, test, reason): super().addSkip(test, reason); self._say(test, f"skipped {reason!r}", "s")
+    def addExpectedFailure(self, test, err): super().addExpectedFailure(test, err); self._say(test, "expected failure", "x")
+    def addUnexpectedSuccess(self, test): super().addUnexpectedSuccess(test); self._say(test, "unexpected success", "u")
+    def printErrors(self):
+        if self.dots or self.showAll: self.stream.writeln()
+        for name, items in (("ERROR", self.errors), ("FAIL", self.failures)):
+            for test, err in items: self.stream.writeln(self.separator1); self.stream.writeln(f"{name}: {self.getDescription(test)}"); self.stream.writeln(self.separator2); self.stream.writeln(str(err))
+        if self.unexpectedSuccesses:
+            self.stream.writeln(self.separator1)
+            for t in self.unexpectedSuccesses: self.stream.writeln(f"UNEXPECTED SUCCESS: {self.getDescription(t)}")
+class TextTestRunner:
+    resultclass = TextTestResult
+    def __init__(self, stream=None, descriptions=True, verbosity=1, failfast=False, buffer=False, resultclass=None, warnings=None, *, tb_locals=False, durations=None):
+        self.stream, self.descriptions, self.verbosity, self.failfast, self.buffer = _Out(stream or sys.stderr), descriptions, verbosity, failfast, buffer
+        if resultclass is not None: self.resultclass = resultclass
+    def _makeResult(self): return self.resultclass(self.stream, self.descriptions, self.verbosity)
+    def run(self, test):
+        r = self._makeResult()
+        r.failfast, r.buffer = self.failfast, self.buffer
+        t0 = time.perf_counter()
+        with warnings.catch_warnings():
+            r.startTestRun()
+            try: test(r)
+            finally: r.stopTestRun()
+        took = time.perf_counter() - t0
+        if hasattr(r, "printErrors"): r.printErrors()
+        if hasattr(r, "separator2"): self.stream.writeln(r.separator2)
+        self.stream.writeln(f"Ran {r.testsRun} test{'s' if r.testsRun != 1 else ''} in {took:.3f}s")
+        self.stream.writeln()
+        info = []
+        if not r.wasSuccessful():
+            self.stream.write("FAILED")
+            if r.failures: info.append(f"failures={len(r.failures)}")
+            if r.errors: info.append(f"errors={len(r.errors)}")
+        else: self.stream.write("NO TESTS RAN" if r.testsRun == 0 and not r.skipped else "OK")
+        if r.skipped: info.append(f"skipped={len(r.skipped)}")
+        if r.expectedFailures: info.append(f"expected failures={len(r.expectedFailures)}")
+        if r.unexpectedSuccesses: info.append(f"unexpected successes={len(r.unexpectedSuccesses)}")
+        self.stream.writeln(f" ({', '.join(info)})" if info else "")
+        self.stream.flush()
+        return r
+)VX", nullptr};
+const char* const M133[] = {R"VX(import sys
+from unittest.case import SkipTest, TestCase, doModuleCleanups
+class BaseTestSuite:
+    _cleanup = True
+    def __init__(self, tests=()): self._tests = []; self.addTests(tests)
+    def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} tests={list(self)}>"
+    def __eq__(self, o): return list(self) == list(o) if isinstance(o, type(self)) else NotImplemented
+    __hash__ = object.__hash__
+    def __iter__(self): return iter(self._tests)
+    def countTestCases(self): return sum([t.countTestCases() for t in self if t])
+    def addTest(self, test):
+        if not callable(test): raise TypeError(f"{test!r} is not callable")
+        if isinstance(test, type): raise TypeError("TestCases and TestSuites must be instantiated before passing them to addTest()")
+        self._tests.append(test)
+    def addTests(self, tests):
+        if isinstance(tests, str): raise TypeError("tests must be an iterable of tests, not a string")
+        for t in tests: self.addTest(t)
+    def run(self, result):
+        for t in self:
+            if result.shouldStop: break
+            t(result)
+        return result
+    def __call__(self, *a, **k): return self.run(*a, **k)
+    def debug(self):
+        for t in self: t.debug()
+class _ErrorHolder:
+    failureException = None
+    def __init__(self, description): self.description = description
+    def id(self): return self.description
+    def shortDescription(self): return None
+    def __repr__(self): return f"<ErrorHolder description={self.description!r}>"
+    __str__ = id
+    def run(self, result): pass
+    def __call__(self, result): pass
+    def countTestCases(self): return 0
+class TestSuite(BaseTestSuite):
+    def run(self, result, debug=False):
+        top = not getattr(result, "_running_suite", False)
+        if top: result._running_suite, result._current = True, None
+        try:
+            for t in self:
+                if result.shouldStop: break
+                if isinstance(t, TestCase): self._fixtures(type(t), result)
+                if isinstance(t, TestCase) and (getattr(type(t), "_classSetupFailed", False) or result._moduleSetUpFailed): continue
+                t(result)
+        finally:
+            if top: self._fixtures(None, result); result._running_suite = False
+        return result
+    def _error(self, result, name, e):
+        h = _ErrorHolder(name)
+        if isinstance(e, SkipTest): result.addSkip(h, str(e))
+        else: result.addError(h, (type(e), e, e.__traceback__))
+    def _fixtures(self, cls, result):
+        old = result._current
+        if cls is old: return
+        result._current = cls
+        name = lambda c: f"{c.__module__}.{c.__qualname__}"
+        if old is not None and not old.__dict__.get("__unittest_skip__") and not getattr(old, "_classSetupFailed", False) and not result._moduleSetUpFailed:
+            try: old.tearDownClass()
+            except Exception as e: self._error(result, f"tearDownClass ({name(old)})", e)
+            old.doClassCleanups()
+            for x in old.tearDown_exceptions: self._error(result, f"tearDownClass ({name(old)})", x[1])
+        a, b = old.__module__ if old else None, cls.__module__ if cls else None
+        if a != b:
+            if a is not None and not result._moduleSetUpFailed:
+                try:
+                    if f := getattr(sys.modules.get(a), "tearDownModule", None): f()
+                    doModuleCleanups()
+                except Exception as e: self._error(result, f"tearDownModule ({a})", e)
+            result._moduleSetUpFailed = False
+            if b is not None and (f := getattr(sys.modules.get(b), "setUpModule", None)):
+                try: f()
+                except Exception as e: result._moduleSetUpFailed = True; self._error(result, f"setUpModule ({b})", e)
+        if cls is None or getattr(cls, "__unittest_skip__", False) or result._moduleSetUpFailed: return
+        cls._classSetupFailed = False
+        try: cls.setUpClass()
+        except Exception as e:
+            cls._classSetupFailed = True
+            self._error(result, f"setUpClass ({name(cls)})", e)
+            cls.doClassCleanups()
+)VX", nullptr};
+const char* const M134[] = {R"VX(from collections import namedtuple as _nt
+_MAX_LENGTH = 80
+_Mismatch = _nt("Mismatch", "actual expected value")
+def safe_repr(obj, short=False):
+    try: r = repr(obj)
+    except Exception: r = object.__repr__(obj)
+    return r if not short or len(r) < _MAX_LENGTH else r[:_MAX_LENGTH] + " [truncated]..."
+def _shorten(s, a, b): skip = len(s) - a - b; return f"{s[:a]}[{skip} chars]{s[len(s) - b:]}" if skip > 12 else s
+def _common_shorten_repr(*args):
+    args = tuple([safe_repr(a) for a in args])
+    top = max([len(a) for a in args])
+    if top <= _MAX_LENGTH: return args
+    n = 0
+    while n < min([len(a) for a in args]) and len({a[n] for a in args}) == 1: n += 1
+    prefix = args[0][:n]
+    common = _MAX_LENGTH - (top - n + 5 + 12)
+    if common > 5:
+        prefix = _shorten(prefix, 5, common)
+        return tuple([prefix + a[n:] for a in args])
+    prefix = _shorten(prefix, 5, 5)
+    return tuple([prefix + _shorten(a[n:], 41, 5) for a in args])
+def strclass(cls): return f"{cls.__module__}.{cls.__qualname__}"
+def _count_diff_all_purpose(actual, expected):
+    a, b, out = list(actual), list(expected), []
+    gone = object()
+    for i, x in enumerate(a):
+        if x is gone: continue
+        n = m = 0
+        for j in range(i, len(a)):
+            if a[j] is not gone and a[j] == x: n += 1; a[j] = gone
+        for j in range(len(b)):
+            if b[j] is not gone and b[j] == x: m += 1; b[j] = gone
+        if n != m: out.append(_Mismatch(n, m, x))
+    for i, x in enumerate(b):
+        if x is gone: continue
+        n = 0
+        for j in range(i, len(b)):
+            if b[j] is not gone and b[j] == x: n += 1; b[j] = gone
+        out.append(_Mismatch(0, n, x))
+    return out
+)VX", nullptr};
+const char* const M135[] = {R"VX(# Tests. The parts are in unittest.case, .suite, .loader, .result, .runner and .mock.
+import sys
+__all__ = ["TestResult", "TestCase", "IsolatedAsyncioTestCase", "TestSuite", "TextTestRunner", "TestLoader", "FunctionTestCase", "main", "defaultTestLoader", "SkipTest", "skip", "skipIf", "skipUnless", "expectedFailure", "TextTestResult", "installHandler", "registerResult", "removeResult", "removeHandler", "addModuleCleanup", "doModuleCleanups", "enterModuleContext"]
+from unittest.result import TestResult
+from unittest.case import addModuleCleanup, TestCase, FunctionTestCase, SkipTest, skip, skipIf, skipUnless, expectedFailure, doModuleCleanups, enterModuleContext
+from unittest.suite import BaseTestSuite, TestSuite
+from unittest.loader import TestLoader, defaultTestLoader
+from unittest.runner import TextTestRunner, TextTestResult
+def installHandler(): pass
+def registerResult(result): pass
+def removeResult(result): return True
+def removeHandler(method=None): return method
+class TestProgram:
+    def __init__(self, module="__main__", defaultTest=None, argv=None, testRunner=None, testLoader=defaultTestLoader, exit=True, verbosity=1, failfast=None, catchbreak=None, buffer=None, warnings=None, *, tb_locals=False, durations=None):
+        import argparse
+        argv = sys.argv if argv is None else argv
+        self.module = __import__(module, fromlist=["x"]) if isinstance(module, str) and module != "__main__" else sys.modules["__main__"] if module == "__main__" else module
+        p = argparse.ArgumentParser(prog="unittest")
+        p.add_argument("-v", "--verbose", dest="verbosity", action="store_const", const=2, default=verbosity); p.add_argument("-q", "--quiet", dest="verbosity", action="store_const", const=0)
+        p.add_argument("-f", "--failfast", action="store_true", default=bool(failfast)); p.add_argument("-b", "--buffer", action="store_true", default=bool(buffer)); p.add_argument("-c", "--catch", action="store_true"); p.add_argument("-k", dest="patterns", action="append")
+        discover = module is None and (len(argv) < 2 or argv[1] == "discover")
+        if discover:
+            p.add_argument("-s", "--start-directory", default="."); p.add_argument("-p", "--pattern", default="test*.py"); p.add_argument("-t", "--top-level-directory", default=None)
+            a = p.parse_args(argv[2:])
+        else: p.add_argument("tests", nargs="*"); a = p.parse_args(argv[1:])
+        if a.patterns: testLoader.testNamePatterns = [k if "*" in k else f"*{k}*" for k in a.patterns]
+        names = getattr(a, "tests", None) or ([defaultTest] if isinstance(defaultTest, str) else defaultTest)
+        if discover: self.test = testLoader.discover(a.start_directory, a.pattern, a.top_level_directory)
+        elif names: self.test = testLoader.loadTestsFromNames([n[:-3].replace("/", ".") if n.endswith((".py", ".vx")) else n for n in names], self.module if module is not None else None)
+        else: self.test = testLoader.loadTestsFromModule(self.module)
+        runner = testRunner if testRunner is not None else TextTestRunner
+        if isinstance(runner, type): runner = runner(verbosity=a.verbosity, failfast=a.failfast, buffer=a.buffer)
+        self.result = runner.run(self.test)
+        if exit: sys.exit(5 if self.result.testsRun == 0 and not self.result.skipped else not self.result.wasSuccessful())
+main = TestProgram
+def _cli(args): main(module=None, argv=["unittest"] + args)
+def __getattr__(name):
+    if name == "IsolatedAsyncioTestCase":
+        from unittest.async_case import IsolatedAsyncioTestCase
+        return IsolatedAsyncioTestCase
+    if name in ("mock", "util", "case", "suite", "loader", "runner", "result", "async_case"): __import__("unittest." + name); return sys.modules["unittest." + name]
+    raise AttributeError(f"module 'unittest' has no attribute {name!r}")
+)VX", nullptr};
+const char* const M136[] = {R"VX(class URLError(OSError):
     def __init__(self, reason, filename=None):
         super().__init__(reason)
         self.reason = reason
@@ -15036,7 +18173,7 @@ class ContentTooShortError(URLError):
         super().__init__(message)
         self.content = content
 )VX", nullptr};
-const char* const M111[] = {R"VX(import re, collections as _c
+const char* const M137[] = {R"VX(import re, collections as _c
 _SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
 _HIER = {"", "ftp", "http", "https", "ws", "wss", "file", "sftp", "nfs", "imap", "gopher", "wais", "mms", "shttp", "prospero", "rtsp", "rtsps", "rtspu", "svn", "svn+ssh"}
 uses_relative, uses_netloc, uses_params = sorted(_HIER), sorted(_HIER | {"git", "git+ssh", "telnet", "snews", "rsync", "nntp"}), ["", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"]
@@ -15170,7 +18307,7 @@ def urldefrag(url):
     return DefragResult(urlunparse(p._replace(fragment="")), p.fragment) if "#" in url else DefragResult(url, "")
 def unwrap(url): return url.strip().removeprefix("<").removesuffix(">").removeprefix("URL:")
 )VX", nullptr};
-const char* const M112[] = {R"VX(# profile: standard
+const char* const M138[] = {R"VX(# profile: standard
 import http.client, base64 as _b64, io as _io, os as _os
 from urllib.parse import urlsplit, urljoin, unquote, quote, urlparse
 from urllib.error import URLError, HTTPError
@@ -15333,9 +18470,9 @@ def url2pathname(u):
     return p.lstrip("/").replace("/", "\\") if _os.name == "nt" and p[2:3] == ":" else p
 def parse_http_list(s): return [x.strip() for x in s.split(",")]
 )VX", nullptr};
-const char* const M113[] = {R"VX()VX", nullptr};
-const char* const M114[] = {R"VX()VX", nullptr};
-const char* const M115[] = {R"VX(import hashlib as _h
+const char* const M139[] = {R"VX()VX", nullptr};
+const char* const M140[] = {R"VX()VX", nullptr};
+const char* const M141[] = {R"VX(import hashlib as _h
 RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
 class SafeUUID:
     safe, unsafe, unknown = 0, -1, None
@@ -15417,7 +18554,7 @@ def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 )VX", nullptr};
-const char* const M116[] = {R"VX(import sys
+const char* const M142[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -15500,7 +18637,7 @@ class deprecated:
         g.__deprecated__ = msg
         return g
 )VX", nullptr};
-const char* const M117[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M143[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -15677,7 +18814,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M118[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M144[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -15974,7 +19111,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M119[] = {R"VX(import _deflate as _d
+const char* const M145[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -16077,7 +19214,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M120[] = {R"VX(# profile: standard
+const char* const M146[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -16278,115 +19415,141 @@ const LibModule LIB_MODULES[] = {
     {"abc", 0, M9},
     {"argparse", 0, M10},
     {"array", 0, M11},
-    {"asyncio.exceptions", 0, M12},
-    {"asyncio", 0, M13},
-    {"atexit", 0, M14},
-    {"base64", 0, M15},
-    {"binascii", 0, M16},
-    {"bisect", 0, M17},
-    {"cmath", 0, M18},
-    {"codecs", 0, M19},
-    {"collections.abc", 0, M20},
-    {"collections", 0, M21},
-    {"concurrent.futures", 1, M22},
-    {"concurrent", 0, M23},
-    {"configparser", 0, M24},
-    {"contextlib", 0, M25},
-    {"contextvars", 0, M26},
-    {"copy", 0, M27},
-    {"copyreg", 0, M28},
-    {"csv", 0, M29},
-    {"dataclasses", 0, M30},
-    {"datetime", 0, M31},
-    {"decimal", 0, M32},
-    {"difflib", 0, M33},
-    {"email.message", 0, M34},
-    {"email.mime.base", 0, M35},
-    {"email.mime.multipart", 0, M36},
-    {"email.mime.text", 0, M37},
-    {"email.mime", 0, M38},
-    {"email.parser", 0, M39},
-    {"email.policy", 0, M40},
-    {"email.utils", 0, M41},
-    {"email", 0, M42},
-    {"enum", 0, M43},
-    {"errno", 0, M44},
-    {"fnmatch", 0, M45},
-    {"fractions", 0, M46},
-    {"functools", 0, M47},
-    {"gc", 0, M48},
-    {"glob", 1, M49},
-    {"graphlib", 0, M50},
-    {"gzip", 0, M51},
-    {"hashlib", 0, M52},
-    {"heapq", 0, M53},
-    {"hmac", 0, M54},
-    {"html.entities", 0, M55},
-    {"html.parser", 0, M56},
-    {"html", 0, M57},
-    {"http.client", 1, M58},
-    {"http.cookies", 0, M59},
-    {"http.server", 1, M60},
-    {"http", 1, M61},
-    {"inspect", 0, M62},
-    {"io", 0, M63},
-    {"ipaddress", 0, M64},
-    {"itertools", 0, M65},
-    {"json.decoder", 0, M66},
-    {"json.encoder", 0, M67},
-    {"keyword", 0, M68},
-    {"logging.config", 1, M69},
-    {"logging.handlers", 1, M70},
-    {"logging", 0, M71},
-    {"mimetypes", 0, M72},
-    {"numbers", 0, M73},
-    {"operator", 0, M74},
-    {"os.path", 0, M75},
-    {"os", 1, M76},
-    {"pathlib", 0, M77},
-    {"pickle", 0, M78},
-    {"pprint", 0, M79},
-    {"queue", 1, M80},
-    {"quopri", 0, M81},
-    {"re", 0, M82},
-    {"reprlib", 0, M83},
-    {"runpy", 0, M84},
-    {"secrets", 0, M85},
-    {"select", 1, M86},
-    {"selectors", 1, M87},
-    {"shlex", 0, M88},
-    {"shutil", 1, M89},
-    {"socket", 1, M90},
-    {"socketserver", 1, M91},
-    {"sqlite3.dbapi2", 1, M92},
-    {"sqlite3", 1, M93},
-    {"ssl", 1, M94},
-    {"stat", 0, M95},
-    {"statistics", 0, M96},
-    {"string", 0, M97},
-    {"struct", 0, M98},
-    {"subprocess", 1, M99},
-    {"sys", 0, M100},
-    {"tarfile", 0, M101},
-    {"tempfile", 1, M102},
-    {"textwrap", 0, M103},
-    {"threading", 1, M104},
-    {"tomllib", 0, M105},
-    {"traceback", 0, M106},
-    {"types", 0, M107},
-    {"typing", 0, M108},
-    {"unicodedata", 0, M109},
-    {"urllib.error", 0, M110},
-    {"urllib.parse", 0, M111},
-    {"urllib.request", 1, M112},
-    {"urllib.response", 0, M113},
-    {"urllib", 0, M114},
-    {"uuid", 0, M115},
-    {"warnings", 0, M116},
-    {"weakref", 0, M117},
-    {"zipfile", 0, M118},
-    {"zlib", 0, M119},
-    {"zoneinfo", 1, M120},
+    {"ast", 0, M12},
+    {"asyncio.exceptions", 0, M13},
+    {"asyncio", 0, M14},
+    {"atexit", 0, M15},
+    {"base64", 0, M16},
+    {"binascii", 0, M17},
+    {"bisect", 0, M18},
+    {"calendar", 0, M19},
+    {"cmath", 0, M20},
+    {"codecs", 0, M21},
+    {"collections.abc", 0, M22},
+    {"collections", 0, M23},
+    {"concurrent.futures", 1, M24},
+    {"concurrent", 0, M25},
+    {"configparser", 0, M26},
+    {"contextlib", 0, M27},
+    {"contextvars", 0, M28},
+    {"copy", 0, M29},
+    {"copyreg", 0, M30},
+    {"csv", 0, M31},
+    {"dataclasses", 0, M32},
+    {"datetime", 0, M33},
+    {"decimal", 0, M34},
+    {"difflib", 0, M35},
+    {"email.message", 0, M36},
+    {"email.mime.base", 0, M37},
+    {"email.mime.multipart", 0, M38},
+    {"email.mime.text", 0, M39},
+    {"email.mime", 0, M40},
+    {"email.parser", 0, M41},
+    {"email.policy", 0, M42},
+    {"email.utils", 0, M43},
+    {"email", 0, M44},
+    {"enum", 0, M45},
+    {"errno", 0, M46},
+    {"fnmatch", 0, M47},
+    {"fractions", 0, M48},
+    {"functools", 0, M49},
+    {"gc", 0, M50},
+    {"getpass", 0, M51},
+    {"glob", 1, M52},
+    {"graphlib", 0, M53},
+    {"gzip", 0, M54},
+    {"hashlib", 0, M55},
+    {"heapq", 0, M56},
+    {"hmac", 0, M57},
+    {"html.entities", 0, M58},
+    {"html.parser", 0, M59},
+    {"html", 0, M60},
+    {"http.client", 1, M61},
+    {"http.cookies", 0, M62},
+    {"http.server", 1, M63},
+    {"http", 1, M64},
+    {"importlib.abc", 0, M65},
+    {"importlib.machinery", 0, M66},
+    {"importlib.metadata", 0, M67},
+    {"importlib.resources.abc", 0, M68},
+    {"importlib.resources", 0, M69},
+    {"importlib.util", 0, M70},
+    {"importlib", 0, M71},
+    {"inspect", 0, M72},
+    {"io", 0, M73},
+    {"ipaddress", 0, M74},
+    {"itertools", 0, M75},
+    {"json.decoder", 0, M76},
+    {"json.encoder", 0, M77},
+    {"keyword", 0, M78},
+    {"linecache", 0, M79},
+    {"locale", 0, M80},
+    {"logging.config", 1, M81},
+    {"logging.handlers", 1, M82},
+    {"logging", 0, M83},
+    {"mimetypes", 0, M84},
+    {"numbers", 0, M85},
+    {"operator", 0, M86},
+    {"os.path", 0, M87},
+    {"os", 1, M88},
+    {"pathlib", 0, M89},
+    {"pickle", 0, M90},
+    {"pkgutil", 0, M91},
+    {"platform", 0, M92},
+    {"pprint", 0, M93},
+    {"queue", 1, M94},
+    {"quopri", 0, M95},
+    {"re", 0, M96},
+    {"reprlib", 0, M97},
+    {"runpy", 0, M98},
+    {"sched", 0, M99},
+    {"secrets", 0, M100},
+    {"select", 1, M101},
+    {"selectors", 1, M102},
+    {"shlex", 0, M103},
+    {"shutil", 1, M104},
+    {"signal", 0, M105},
+    {"socket", 1, M106},
+    {"socketserver", 1, M107},
+    {"sqlite3.dbapi2", 1, M108},
+    {"sqlite3", 1, M109},
+    {"ssl", 1, M110},
+    {"stat", 0, M111},
+    {"statistics", 0, M112},
+    {"string", 0, M113},
+    {"struct", 0, M114},
+    {"subprocess", 1, M115},
+    {"sys", 0, M116},
+    {"tarfile", 0, M117},
+    {"tempfile", 1, M118},
+    {"textwrap", 0, M119},
+    {"threading", 1, M120},
+    {"timeit", 0, M121},
+    {"tomllib", 0, M122},
+    {"traceback", 0, M123},
+    {"types", 0, M124},
+    {"typing", 0, M125},
+    {"unicodedata", 0, M126},
+    {"unittest.async_case", 0, M127},
+    {"unittest.case", 0, M128},
+    {"unittest.loader", 0, M129},
+    {"unittest.mock", 0, M130},
+    {"unittest.result", 0, M131},
+    {"unittest.runner", 0, M132},
+    {"unittest.suite", 0, M133},
+    {"unittest.util", 0, M134},
+    {"unittest", 0, M135},
+    {"urllib.error", 0, M136},
+    {"urllib.parse", 0, M137},
+    {"urllib.request", 1, M138},
+    {"urllib.response", 0, M139},
+    {"urllib", 0, M140},
+    {"uuid", 0, M141},
+    {"warnings", 0, M142},
+    {"weakref", 0, M143},
+    {"zipfile", 0, M144},
+    {"zlib", 0, M145},
+    {"zoneinfo", 1, M146},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

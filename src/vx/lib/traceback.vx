@@ -1,71 +1,172 @@
+# Text of errors and stacks.
 import sys
+__all__ = ["extract_stack", "extract_tb", "format_exception", "format_exception_only", "format_list", "format_stack", "format_tb", "print_exc", "format_exc", "print_exception", "print_last", "print_stack", "print_tb", "clear_frames", "FrameSummary", "StackSummary", "TracebackException", "walk_stack", "walk_tb", "print_list"]
 class FrameSummary:
-    def __init__(self, filename, lineno, name, *, lookup_line=True, locals=None, line=None):
-        self.filename, self.lineno, self.name, self.locals = filename, lineno, name, locals
-        self._line = line
+    def __init__(self, filename, lineno, name, *, lookup_line=True, locals=None, line=None, end_lineno=None, colno=None, end_colno=None, **kw):
+        self.filename, self.lineno, self.name, self._line = filename, lineno, name, line
+        self.end_lineno, self.colno, self.end_colno = lineno if end_lineno is None else end_lineno, colno, end_colno
+        self.locals = {k: repr(v) for k, v in locals.items()} if locals else None
     @property
     def line(self):
-        if self._line is None: self._line = __source_line(self.filename, self.lineno or 0).strip()
-        return self._line
+        if self._line is None:
+            if self.lineno is None: return None
+            self._line = __source_line(self.filename, self.lineno)
+            if not self._line:
+                try: from linecache import getline; self._line = getline(self.filename, self.lineno)
+                except ImportError: pass
+        return self._line.strip()
     def __iter__(self): return iter((self.filename, self.lineno, self.name, self.line))
     def __getitem__(self, i): return (self.filename, self.lineno, self.name, self.line)[i]
     def __len__(self): return 4
+    def __eq__(self, o):
+        if isinstance(o, FrameSummary): return (self.filename, self.lineno, self.name, self.locals) == (o.filename, o.lineno, o.name, o.locals)
+        return (self.filename, self.lineno, self.name, self.line) == o if isinstance(o, tuple) else NotImplemented
     def __repr__(self): return f"<FrameSummary file {self.filename}, line {self.lineno} in {self.name}>"
 class StackSummary(list):
     @classmethod
-    def from_list(cls, items): return cls([x if isinstance(x, FrameSummary) else FrameSummary(x[0], x[1], x[2], line=x[3]) for x in items])
-    def format(self):
-        return [f'  File "{f.filename}", line {f.lineno}, in {f.name}\n' + (f"    {f.line}\n" if f.line else "") for f in self]
-def extract_tb(tb, limit=None):
-    out = StackSummary()
-    while tb is not None:
-        out.append(FrameSummary(tb.tb_frame.f_code.co_filename, tb.tb_lineno, tb.tb_frame.f_code.co_name))
-        tb = tb.tb_next
-    return out if limit is None else StackSummary(out[:limit] if limit >= 0 else out[limit:])
-def extract_stack(f=None, limit=None): return StackSummary()
-def format_list(l): return StackSummary.from_list(l).format()
-def format_tb(tb, limit=None): return extract_tb(tb, limit).format()
-def print_tb(tb, limit=None, file=None): print("".join(format_tb(tb, limit)), end="", file=file or sys.stderr)
-def _title(e):
-    t = type(e)
-    mod = t.__module__
-    n = t.__name__ if mod in ("builtins", "__main__", None, "vx") else mod + "." + t.__name__
-    s = str(e)
-    return n + (f": {s}" if s else "") + "\n" + "".join([x + "\n" for x in getattr(e, "__notes__", None) or ()])
-_none = object()
-def _exc(exc, value): return value if value is not _none else exc if isinstance(exc, BaseException) else None
-def format_exception_only(exc, value=_none, **kw):
-    e = _exc(exc, value)
-    return ["NoneType: None\n"] if e is None else [_title(e)]
-def format_exception(exc, value=_none, tb=None, limit=None, chain=True, **kw):
-    e = _exc(exc, value)
-    if e is None: return ["NoneType: None\n"]
-    out = []
-    if chain:
-        if e.__cause__ is not None: out += format_exception(e.__cause__) + ["\nThe above exception was the direct cause of the following exception:\n\n"]
-        elif e.__context__ is not None and not e.__suppress_context__: out += format_exception(e.__context__) + ["\nDuring handling of the above exception, another exception occurred:\n\n"]
-    frames = format_tb(e.__traceback__, limit)
-    if frames: out += ["Traceback (most recent call last):\n"] + frames
-    out.append(_title(e))
-    if isinstance(e, BaseExceptionGroup):
-        for i, x in enumerate(e.exceptions): out += [f"  +---------------- {i + 1} ----------------\n"] + ["  | " + l + "\n" for l in "".join(format_exception(x)).splitlines()]
-    return out
-def print_exception(exc, value=_none, tb=None, limit=None, file=None, chain=True, **kw): print("".join(format_exception(exc, value, tb, limit, chain)), end="", file=file or sys.stderr)
-def format_exc(limit=None, chain=True): return "".join(format_exception(__exc_current(), limit=limit, chain=chain))
-def print_exc(limit=None, file=None, chain=True): print(format_exc(limit, chain), end="", file=file or sys.stderr)
-def print_stack(*a, **kw): pass
-def format_stack(*a, **kw): return []
+    def extract(cls, frame_gen, *, limit=None, lookup_lines=True, capture_locals=False):
+        out = cls([FrameSummary(f.f_code.co_filename, n, f.f_code.co_name, locals=f.f_locals if capture_locals else None) for f, n in frame_gen])
+        return _cut(out, limit)
+    @classmethod
+    def from_list(cls, a_list): return cls([x if isinstance(x, FrameSummary) else FrameSummary(x[0], x[1], x[2], line=x[3]) for x in a_list])
+    def format_frame_summary(self, f, **kw):
+        s = f'  File "{f.filename}", line {f.lineno}, in {f.name}\n' + (f"    {f.line}\n" if f.line else "")
+        if f.locals: s += "".join([f"    {k} = {v}\n" for k, v in sorted(f.locals.items())])
+        return s
+    def format(self, **kw):
+        out, last, count = [], None, 0
+        for f in self:
+            key = f.filename, f.lineno, f.name
+            count = count + 1 if key == last else 1
+            if key != last and out and hidden: out.append(f"  [Previous line repeated {hidden} more time{'s' if hidden > 1 else ''}]\n")
+            if key != last: hidden = 0
+            last = key
+            if count > 3: hidden += 1; continue
+            s = self.format_frame_summary(f)
+            if s is not None: out.append(s)
+        if out and hidden: out.append(f"  [Previous line repeated {hidden} more time{'s' if hidden > 1 else ''}]\n")
+        return out
+def _cut(out, limit):
+    if limit is None: limit = getattr(sys, "tracebacklimit", None)
+    return out if limit is None else type(out)(out[:limit] if limit >= 0 else out[limit:])
 def walk_tb(tb):
     while tb is not None:
         yield tb.tb_frame, tb.tb_lineno
         tb = tb.tb_next
+def walk_stack(f):
+    if f is None: f = sys._getframe(1)
+    while f is not None:
+        yield f, f.f_lineno
+        f = f.f_back
+def extract_tb(tb, limit=None): return StackSummary.extract(walk_tb(tb), limit=limit)
+def _stack(f, limit):
+    out = StackSummary.extract(walk_stack(f))
+    out.reverse()
+    return out if limit is None else StackSummary(out[-limit:] if limit > 0 else out[:-limit])
+def extract_stack(f=None, limit=None): return _stack(f or sys._getframe(1), limit)
+def format_list(extracted_list): return StackSummary.from_list(extracted_list).format()
+def print_list(extracted_list, file=None): print("".join(format_list(extracted_list)), end="", file=file or sys.stderr)
+def format_tb(tb, limit=None): return extract_tb(tb, limit).format()
+def print_tb(tb, limit=None, file=None): print("".join(format_tb(tb, limit)), end="", file=file or sys.stderr)
+def print_stack(f=None, limit=None, file=None): print("".join(_stack(f or sys._getframe(1), limit).format()), end="", file=file or sys.stderr)
+def format_stack(f=None, limit=None): return _stack(f or sys._getframe(1), limit).format()
+def _name(t):
+    m = t.__module__
+    return t.__qualname__ if m in ("builtins", "__main__", None, "vx") else m + "." + t.__qualname__
 class TracebackException:
-    def __init__(self, exc_type, exc_value, exc_traceback=None, **kw):
-        self.exc_type, self._e = exc_type, exc_value
-        self.stack = extract_tb(exc_value.__traceback__)
-        self._str = str(exc_value)
+    def __init__(self, exc_type, exc_value, exc_traceback, *, limit=None, lookup_lines=True, capture_locals=False, compact=False, max_group_width=15, max_group_depth=10, save_exc_type=True, _seen=None):
+        seen = _seen or set()
+        seen.add(id(exc_value))
+        self.stack = StackSummary.extract(walk_tb(exc_traceback), limit=limit, capture_locals=capture_locals)
+        self.exc_type, self.exc_type_str = exc_type, _name(exc_type) if exc_type is not None else None
+        try: self._str = str(exc_value)
+        except Exception: self._str = "<exception str() failed>"
+        self.__notes__ = getattr(exc_value, "__notes__", None)
+        self.max_group_width, self.max_group_depth = max_group_width, max_group_depth
+        self.syntax = exc_value if isinstance(exc_value, SyntaxError) else None
+        if self.syntax is not None: self.filename, self.lineno, self.text, self.offset, self.msg = exc_value.filename, exc_value.lineno, exc_value.text, exc_value.offset, exc_value.msg
+        def make(e):
+            if e is None or id(e) in seen: return None
+            return TracebackException(type(e), e, e.__traceback__, limit=limit, capture_locals=capture_locals, max_group_width=max_group_width, max_group_depth=max_group_depth, _seen=seen)
+        self.__suppress_context__ = exc_value.__suppress_context__ if exc_value is not None else False
+        self.__cause__ = make(exc_value.__cause__) if exc_value is not None else None
+        self.__context__ = make(exc_value.__context__) if exc_value is not None and not (compact and (self.__cause__ is not None or self.__suppress_context__)) else None
+        self.exceptions = [TracebackException(type(e), e, e.__traceback__, limit=limit, capture_locals=capture_locals, max_group_width=max_group_width, max_group_depth=max_group_depth, _seen=set(seen)) for e in exc_value.exceptions] if isinstance(exc_value, BaseExceptionGroup) else None
     @classmethod
-    def from_exception(cls, e, **kw): return cls(type(e), e, e.__traceback__)
-    def format(self, *, chain=True, **kw): return iter(format_exception(self._e, chain=chain))
-    def format_exception_only(self, **kw): return iter(format_exception_only(self._e))
+    def from_exception(cls, exc, *args, **kwargs): return cls(type(exc), exc, exc.__traceback__, *args, **kwargs)
     def __str__(self): return self._str
+    def format_exception_only(self, *, show_group=False, _depth=0, **kw):
+        pad = "   " * _depth
+        if self.exc_type is None: yield pad + "None\n" if self._str == "None" else self._str + "\n"; return
+        if self.syntax is not None and self.syntax.lineno is not None:
+            e = self.syntax
+            yield f'{pad}  File "{e.filename or "<string>"}", line {e.lineno}\n'
+            if e.text is not None:
+                t = e.text.rstrip("\n")
+                yield f"{pad}    {t.lstrip()}\n"
+                if e.offset: yield f"{pad}    {' ' * max(0, e.offset - 1 - (len(t) - len(t.lstrip())))}^\n"
+            yield f"{pad}{self.exc_type_str}: {e.msg}\n"
+        else: yield pad + self.exc_type_str + (f": {self._str}" if self._str else "") + "\n"
+        notes = self.__notes__
+        if isinstance(notes, (list, tuple)):
+            for n in notes: yield from [pad + l + "\n" for l in str(n).split("\n")]
+        elif notes is not None: yield f"{pad}{notes!r}\n"
+        if self.exceptions and show_group:
+            for x in self.exceptions: yield from x.format_exception_only(show_group=True, _depth=_depth + 1)
+    def format(self, *, chain=True, _level=0, **kw):
+        def push(lines):
+            for l in lines: yield "".join(["  " * _level + "| " + x for x in l.splitlines(True)]) if _level else l
+        if chain:
+            if self.__cause__ is not None:
+                yield from self.__cause__.format(chain=chain, _level=_level)
+                yield from push(["\nThe above exception was the direct cause of the following exception:\n\n"])
+            elif self.__context__ is not None and not self.__suppress_context__:
+                yield from self.__context__.format(chain=chain, _level=_level)
+                yield from push(["\nDuring handling of the above exception, another exception occurred:\n\n"])
+        if self.exceptions is None:
+            if self.stack: yield from push(["Traceback (most recent call last):\n"]); yield from push(self.stack.format())
+            yield from push(self.format_exception_only())
+            return
+        if _level > self.max_group_depth: yield from push([f"... (max_group_depth is {self.max_group_depth})\n"]); return
+        top = _level == 0
+        level = _level or 1
+        pad = "  " * level
+        def inside(lines, first=False):
+            for l in lines: yield "".join([pad + "| " + x for x in l.splitlines(True)])
+        if self.stack:
+            yield (pad + "+ " if top else pad + "| ") + "Exception Group Traceback (most recent call last):\n"
+            yield from inside(self.stack.format())
+        yield from inside(self.format_exception_only())
+        n = len(self.exceptions)
+        shown = n if n <= self.max_group_width else self.max_group_width + 1
+        for i in range(shown):
+            title = "..." if i >= self.max_group_width else str(i + 1)
+            yield ("  " * level + "+-" if i == 0 else "  " * (level + 1)) + f"+---------------- {title} ----------------\n"
+            if i >= self.max_group_width: yield "  " * (level + 1) + f"| and {n - self.max_group_width} more exception{'s' if n - self.max_group_width > 1 else ''}\n"
+            else: yield from self.exceptions[i].format(chain=chain, _level=level + 1)
+        if not self.exceptions[-1].exceptions: yield "  " * (level + 1) + "+------------------------------------\n"
+    def print(self, *, file=None, chain=True, **kw): print("".join(self.format(chain=chain)), end="", file=file or sys.stderr)
+    def __eq__(self, o): return self.__dict__ == o.__dict__ if isinstance(o, TracebackException) else NotImplemented
+_none = object()
+def _pair(exc, value, tb):
+    if value is _none or tb is _none:
+        if (value is _none) != (tb is _none): raise ValueError("Both or neither of value and tb must be given")
+        if exc is None: return None, None
+        if isinstance(exc, BaseException): return exc, exc.__traceback__
+        raise TypeError(f"Exception expected for value, {type(exc).__name__} found")
+    return value, tb
+def format_exception(exc, /, value=_none, tb=_none, limit=None, chain=True, **kw):
+    v, tb = _pair(exc, value, tb)
+    if v is None: return ["NoneType: None\n"]
+    return list(TracebackException(type(v), v, tb, limit=limit, compact=True).format(chain=chain))
+def format_exception_only(exc, /, value=_none, *, show_group=False, **kw):
+    v = exc if value is _none else value
+    if v is None: return ["NoneType: None\n"]
+    return list(TracebackException(type(v), v, None, compact=True).format_exception_only(show_group=show_group))
+def print_exception(exc, /, value=_none, tb=_none, limit=None, file=None, chain=True, **kw): print("".join(format_exception(exc, value, tb, limit, chain)), end="", file=file or sys.stderr)
+def format_exc(limit=None, chain=True): return "".join(format_exception(sys.exception(), limit=limit, chain=chain))
+def print_exc(limit=None, file=None, chain=True): print(format_exc(limit, chain), end="", file=file or sys.stderr)
+def print_last(limit=None, file=None, chain=True):
+    if not hasattr(sys, "last_exc"): raise ValueError("no last exception")
+    print_exception(sys.last_exc, limit=limit, file=file, chain=chain)
+def clear_frames(tb): pass

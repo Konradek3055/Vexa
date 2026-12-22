@@ -7,6 +7,7 @@ _levels = {**{v: k for k, v in _names.items()}, "WARN": 30, "FATAL": 50}
 raiseExceptions = True
 logThreads = logMultiprocessing = logProcesses = logAsyncioTasks = True
 _start = time.time()
+_nameToLevel, _levelToName = _levels, _names
 def getLevelName(level): return _names[level] if level in _names else _levels[level] if level in _levels else f"Level {level}"
 def getLevelNamesMapping(): return dict(_levels)
 def addLevelName(level, name): _names[level], _levels[name] = name, level

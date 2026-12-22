@@ -1,0 +1,27 @@
+from abc import ABCMeta, abstractmethod
+from importlib.machinery import *
+class Loader(metaclass=ABCMeta):
+    def create_module(self, spec): return None
+    def load_module(self, fullname): raise ImportError
+class MetaPathFinder(metaclass=ABCMeta):
+    def invalidate_caches(self): pass
+class PathEntryFinder(metaclass=ABCMeta):
+    def invalidate_caches(self): pass
+class ResourceLoader(Loader):
+    @abstractmethod
+    def get_data(self, path): raise OSError
+class InspectLoader(Loader):
+    def is_package(self, fullname): raise ImportError
+    def get_code(self, fullname): return self.source_to_code(self.get_source(fullname))
+    @abstractmethod
+    def get_source(self, fullname): raise ImportError
+    @staticmethod
+    def source_to_code(data, path="<string>"): return compile(data, path, "exec")
+    def exec_module(self, module): exec(self.get_code(module.__name__), module.__dict__)
+class ExecutionLoader(InspectLoader):
+    @abstractmethod
+    def get_filename(self, fullname): raise ImportError
+class FileLoader(ResourceLoader, ExecutionLoader): pass
+class SourceLoader(ResourceLoader, ExecutionLoader):
+    def get_source(self, fullname): return self.get_data(self.get_filename(fullname)).decode("utf-8")
+from importlib.resources.abc import Traversable, ResourceReader, TraversableResources

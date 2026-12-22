@@ -1,5 +1,6 @@
 from _collections_abc import *
 
+_active = set()             # deques whose text is being made
 class deque:
     """List with a gap at the front: both ends in constant time."""
     __slots__ = ("_l", "_h", "maxlen", "__weakref__")
@@ -100,7 +101,11 @@ class deque:
         return self
     def __mul__(self, n): return type(self)(self._norm() * n, self.maxlen)
     __rmul__ = __mul__
-    def __repr__(self): return f"deque({self._norm()!r}" + (")" if self.maxlen is None else f", maxlen={self.maxlen})")
+    def __repr__(self):
+        if id(self) in _active: return "[...]"
+        _active.add(id(self))
+        try: return f"deque({self._norm()!r}" + (")" if self.maxlen is None else f", maxlen={self.maxlen})")
+        finally: _active.discard(id(self))
 
 class defaultdict(dict):
     __slots__ = ("default_factory",)

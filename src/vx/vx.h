@@ -398,7 +398,9 @@ struct ObjClass : Obj {
     enum : uint8_t { F_NEW = 1, F_EXC = 2, F_META = 4, F_ISMETA = 8, F_NAT = 16, F_GETATTR = 32 };
     uint8_t flags = 0;                            // F_NEW: __new__, F_EXC: exception, F_META: has a metaclass, F_ISMETA: is one,
                                                   // F_NAT: derived from a built-in type, F_GETATTR: defines __getattribute__
+    Value ns;                                     // the namespace __prepare__ returned, while the class body runs
     ObjNative* nat = nullptr;                     // the built-in type (dict, list, str, int…) for F_NAT
+    bool open = false;                            // its class statement is still running
     bool slotted = false;                         // every class in the MRO has __slots__: only these names may be set
     std::vector<ObjStr*> slots;
     bool slotAllowed(ObjStr* n) const { for (auto* s : slots) if (s == n) return true; return false; }
@@ -894,6 +896,7 @@ struct VM {
     void mark(Value v);
     void markObj(Obj* o);
     MemCount mem;
+    std::vector<Obj*> reprPath;             // containers whose text is being made
     size_t strBytes = 0, nextGcBytes = 32u << 20;   // text bytes since the last GC / threshold
     void gc();
     size_t objectCount() const { return nobjects; }
@@ -936,6 +939,8 @@ struct VM {
     Value newNative(ObjClass* c, int argc, Value* args, const KwArgs* kw);
     Value typeDunder(const std::string& type, ObjStr* name);        // dict.__getitem__, (5).__add__ … or None
     Value rawOp(const std::string& name, int argc, Value* a, const KwArgs* kw);
+    void pickMeta(ObjClass* c, ObjDict* kw);        // takes metaclass= out of the keywords of a class statement
+    void prepareClass(ObjClass* c, Value kwargs);
     Value makeClass(ObjClass* meta, int argc, Value* a, const KwArgs* kw);      // type(name, bases, dict)
     ObjClass* pendingClass = nullptr;               // class statement that waits for the metaclass's __new__
     void inherit(ObjClass* c, Value base);
@@ -1130,7 +1135,7 @@ template <class T, class... A> T* VM::allocX(size_t extra, A&&... a) {
 }
 
 /** Compiles source to a module function (used by VM::run). */
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
+ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool expr = false);      // expr: one expression, returned by the function
 
 std::string fmtNum(double d);
 double floorDiv(double x, double y);

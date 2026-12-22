@@ -36,7 +36,7 @@ class Compiler {
 public:
     Compiler(VM& vm) : vm(vm) {}
 
-    ObjFunc* module(const Block& body, const std::string& name) {
+    ObjFunc* module(const Block& body, const std::string& name, bool expr = false) {
         ObjFunc* fn = vm.alloc<ObjFunc>();
         vm.roots.push_back(Value::obj(fn));
         fn->name = name;
@@ -49,8 +49,8 @@ public:
         if (!body.empty() && body[0]->k == SK::Expr && body[0]->e && body[0]->e->k == EK::Str) fn->doc = vm.str(body[0]->e->s);
         cur = &fs;
         { std::set<std::string> globs; collect(body, moduleNames, globs); }
-        for (auto& s : body) stmt(s.get());
-        emit(OP_NIL, 0, 0);
+        if (expr) this->expr(body[0]->e.get());
+        else { for (auto& s : body) stmt(s.get()); emit(OP_NIL, 0, 0); }
         emit(OP_RETURN, 0, 0);
         fn->nlocals = fs.nslots;
         fn->fastArgc = 0;
@@ -169,7 +169,7 @@ private:
     void loadName(const std::string& n, int line) {
         if (!cur->classes.empty() && cur->classes.back().members.count(n)) {     // defined earlier in this class body
             emit(OP_GET_LOCAL, cur->classes.back().slot, line);
-            emit(OP_GET_ATTR, nameConst(n), line);
+            emit(OP_CLASS_NAME, nameConst(n), line);
             return;
         }
         if (!cur->module && !cur->globals.count(n)) {
@@ -179,6 +179,7 @@ private:
             if (up >= 0) { emit(OP_GET_UPVAL, up, line); return; }
             if (n == "__class__") { emit(OP_NIL, 0, line); emit(OP_GET_SUPER, nameConst(""), line); return; }      // the class around this method
         }
+        if (!cur->classes.empty() && !cur->globals.count(n)) { emit(OP_GET_LOCAL, cur->classes.back().slot, line); emit(OP_CLASS_NAME, nameConst(n), line); return; }
         emit(OP_GET_GLOBAL, nameConst(n), line);
     }
 
@@ -635,6 +636,11 @@ private:
                 emit(OP_CONST, nameConst(p.name), l); expr(p.def.get()); emit(OP_DICT_PUT, 0, l);
             }
             emit(OP_SET_LOCAL, kwSlot, l);
+        }
+        if (kwSlot >= 0 || !s->targets.empty()) {
+            emit(OP_GET_LOCAL, slot, l);
+            if (kwSlot >= 0) emit(OP_GET_LOCAL, kwSlot, l); else emit(OP_NIL, 0, l);
+            emit(OP_CLASS_PREP, 0, l);
         }
         auto loops = std::move(cur->loops);         // break/continue cannot leave the class body
         cur->loops.clear();
@@ -1258,12 +1264,13 @@ private:
 
 }  // namespace
 
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name) {
+ObjFunc* compile(VM& vm, const std::string& src, const std::string& name, bool expr) {
     vm.checkStack(vm.limits.nativeStack / 4);       // the parser and the compiler recurse too
     if (vm.keepSources) vm.sources[name] = src;
-    Block b = parseVx(src);
+    Block b = parseVx(expr ? src.substr(std::min(src.size(), src.find_first_not_of(" \t\n"))) : src);
+    if (expr && (b.size() != 1 || b[0]->k != SK::Expr || !b[0]->e)) throw VxError("invalid syntax", b.empty() ? 1 : b.back()->line);
     Compiler c(vm);
-    return c.module(b, name);
+    return c.module(b, name, expr);
 }
 
 ObjFunc* compileBlock(VM& vm, const Block& b, const std::string& name) {

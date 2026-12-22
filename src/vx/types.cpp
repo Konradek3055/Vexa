@@ -42,7 +42,7 @@ const std::set<std::string>& dunders(const std::string& type) {
     static const std::set<std::string> view = with({"__iter__", "__len__", "__contains__"});
     static const std::set<std::string> range = with({"__iter__", "__len__", "__contains__", "__getitem__", "__reversed__"});
     static const std::set<std::string> none = with({"__bool__"});
-    static const std::set<std::string> meta = with({"__call__", "__setattr__", "__getattribute__", "__prepare__", "__instancecheck__", "__subclasscheck__", "__subclasses__"});
+    static const std::set<std::string> meta = with({"__call__", "__setattr__", "__delattr__", "__getattribute__", "__prepare__", "__instancecheck__", "__subclasscheck__", "__subclasses__"});
     if (type == "type") return meta;
     if (type == "str" || type == "bytes") return str;
     if (type == "tuple") return seq;
@@ -140,6 +140,7 @@ Value VM::typeDunder(const std::string& type, ObjStr* name) {
                 if (argc < 2 || !is(a[1], OT::Str)) vm.fail("TypeError", "attribute name must be string");
                 ObjStr* an = vm.intern((ObjStr*)a[1].o);
                 if (nm == "__setattr__") { vm.setAttrRaw(a[0], an, argc > 2 ? a[2] : Value::nil()); return Value::nil(); }
+                if (nm == "__delattr__") { vm.delAttrRaw(a[0], an); return Value::nil(); }
                 return vm.getAttrRaw(a[0], an);
             }
             if (nm == "__new__") {
@@ -352,6 +353,40 @@ void VM::readyClass(ObjClass* c, const KwArgs& kw) {
     } else if (!kw.empty() && !c->meta) fail("TypeError", c->name->s + ".__init_subclass__() takes no keyword arguments");
 }
 
+void VM::pickMeta(ObjClass* c, ObjDict* kw) {
+    const Value key = strv("metaclass");
+    Value* m = kw->find(key);
+    if (!m) return;
+    if (is(*m, OT::Class) && (((ObjClass*)m->o)->flags & ObjClass::F_ISMETA)) {
+        auto* want = (ObjClass*)m->o;
+        if (!c->meta || want->isSubclassOf(c->meta)) c->meta = want;
+        else if (!c->meta->isSubclassOf(want)) fail("TypeError", "metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases");
+        c->flags |= ObjClass::F_META;
+    } else if (!(is(*m, OT::Native) && ((ObjNative*)m->o)->name == "type")) fail("TypeError", "metaclass must be a class derived from type");
+    kw->erase(key);
+}
+
+/** Before the body of a class statement: a metaclass with its own __prepare__ gives the mapping the body writes to. */
+void VM::prepareClass(ObjClass* c, Value kwargs) {
+    if (kwargs.isObj()) pickMeta(c, (ObjDict*)kwargs.o);
+    if (!c->meta) return;
+    Value* m = c->meta->lookup(str("__prepare__"));
+    if (!m) return;
+    KwArgs kw;
+    if (kwargs.isObj()) { auto* d = (ObjDict*)kwargs.o; for (size_t i = 0; i < d->size(); i++) kw.push_back({intern((ObjStr*)d->keys()[i].o), d->vals()[i]}); }
+    const RootScope keep(*this);
+    ObjList* b = list(); b->tuple = true;
+    roots.push_back(Value::obj(b));
+    if (c->nat) b->v.push_back(Value::obj(c->nat));
+    for (auto* x : c->bases) b->v.push_back(Value::obj(x));
+    Value args[2] = {Value::obj(c->name), Value::obj(b)};
+    Value ns = callValue(getAttr(Value::obj(c->meta), str("__prepare__")), 2, args, kw.empty() ? nullptr : &kw);
+    if (is(ns, OT::Dict) && !ns.o->sub && ((ObjDict*)ns.o)->empty()) return;           // an ordinary dict: nothing special
+    c->ns = ns;
+    if (c->module) setIndex(ns, strv("__module__"), Value::obj(c->module));
+    setIndex(ns, strv("__qualname__"), Value::obj(c->qualname()));
+}
+
 /** The class statement has run its body: the metaclass (if any) finishes the class. Returns what the name is bound to. */
 Value VM::finishClass(ObjClass* c, Value kwargs) {
     KwArgs kw;
@@ -363,19 +398,29 @@ Value VM::finishClass(ObjClass* c, Value kwargs) {
     struct Pop { VM& vm; ~Pop() { vm.roots.pop_back(); } } pop{*this};
     if (c->nat) b->v.push_back(Value::obj(c->nat));
     for (auto* x : c->bases) b->v.push_back(Value::obj(x));
-    ObjDict* ns = dict();
-    b->v.push_back(Value::obj(ns));             // keeps it alive
-    b->v.pop_back();
-    roots.push_back(Value::obj(ns));
+    Value space = c->ns;
+    c->ns = Value::nil();
+    if (space.isNil()) space = Value::obj(dict());
+    roots.push_back(space);
     Pop pop2{*this};
-    for (auto* k : c->order) if (auto it = c->methods.find(k); it != c->methods.end()) ns->set(Value::obj(k), it->second);
-    Value args[4] = {Value::obj(c->meta), Value::obj(c->name), Value::obj(b), Value::obj(ns)};
+    if (is(space, OT::Dict) && ((ObjDict*)space.o)->empty()) {
+        auto* ns = (ObjDict*)space.o;
+        if (c->module) ns->set(strv("__module__"), Value::obj(c->module));
+        ns->set(strv("__qualname__"), Value::obj(c->qualname()));
+        for (auto* k : c->order) if (auto it = c->methods.find(k); it != c->methods.end()) ns->set(Value::obj(k), it->second);
+    }
+    Value args[4] = {Value::obj(c->meta), Value::obj(c->name), Value::obj(b), space};
     Value r = self;
     if (Value* nw = c->meta->lookup(str("__new__"))) {
         ObjClass* saved = pendingClass;
         pendingClass = c;
         struct Restore { VM& vm; ObjClass* s; ~Restore() { vm.pendingClass = s; } } rs{*this, saved};
         r = callValue(is(*nw, OT::Desc) ? ((ObjDesc*)nw->o)->fn : *nw, 4, args, kw.empty() ? nullptr : &kw);
+    } else if (const bool made = is(space, OT::Dict) && std::all_of(c->order.begin(), c->order.end(), [&](ObjStr* k) { Value* v = ((ObjDict*)space.o)->find(Value::obj(k)); auto it = c->methods.find(k); return v && it != c->methods.end() && v->t == it->second.t && (v->isObj() ? v->o == it->second.o : ValueEq()(*v, it->second)); }); !made) {
+        ObjClass* saved = pendingClass;
+        pendingClass = c;
+        struct Restore { VM& vm; ObjClass* s; ~Restore() { vm.pendingClass = s; } } rs{*this, saved};
+        r = makeClass(c->meta, 3, args + 1, kw.empty() ? nullptr : &kw);
     } else readyClass(c, {});
     if (!is(r, OT::Class) || !((ObjClass*)r.o)->meta || !((ObjClass*)r.o)->meta->isSubclassOf(c->meta)) return r;
     if (Value* m = c->meta->lookup(s_init)) { args[0] = r; roots.push_back(r); Pop pop3{*this}; callValue(*m, 4, args, kw.empty() ? nullptr : &kw); }
@@ -416,6 +461,7 @@ Value VM::makeClass(ObjClass* meta, int argc, Value* a, const KwArgs* kw) {
         if (!is(ns->keys()[i], OT::Str)) fail("TypeError", "names in a class namespace must be strings");
         ObjStr* k = intern((ObjStr*)ns->keys()[i].o);
         Value v = ns->vals()[i];
+        if (k->s == "__module__" || k->s == "__qualname__") { if (is(v, OT::Str)) (k->s == "__module__" ? c->module : c->qual) = intern((ObjStr*)v.o); continue; }
         auto it = c->methods.find(k);
         if (it != c->methods.end() && it->second.t == v.t && (v.isObj() ? it->second.o == v.o : ValueEq()(it->second, v))) continue;
         if (is(v, OT::Closure) && !((ObjClosure*)v.o)->owner) ((ObjClosure*)v.o)->owner = c;

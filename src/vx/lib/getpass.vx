@@ -1,0 +1,17 @@
+import os, sys
+__all__ = ["getpass", "getuser", "GetPassWarning"]
+class GetPassWarning(UserWarning): pass
+def getuser():
+    for n in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+        if u := os.environ.get(n): return u
+    raise OSError("No username set in the environment")
+def getpass(prompt="Password: ", stream=None):
+    import warnings
+    hidden = False
+    if sys.platform != "win32" and sys.stdin.isatty():
+        import subprocess
+        hidden = subprocess.run(["stty", "-echo"]).returncode == 0
+    if not hidden: warnings.warn("Can not control echo on the terminal.", GetPassWarning, stacklevel=2)
+    try: return input(prompt)
+    finally:
+        if hidden: subprocess.run(["stty", "echo"]); print()

@@ -242,7 +242,14 @@ def _union_type(a, b):
     return out[0] if len(out) == 1 else UnionType(tuple(out))
 
 class _Code:
+    def __repr__(self): return f'<code object {self.co_name} at {id(self):#x}, file "{self.co_filename}", line {self.co_firstlineno}>'
     def __init__(self, file, name, line): self.co_filename, self.co_name, self.co_qualname, self.co_firstlineno = file, name, name, line
+_Code.__name__ = _Code.__qualname__ = "code"
+_Code.__module__ = "builtins"
+def _code_from(attributes):
+    c = object.__new__(_Code)
+    c.__dict__.update(attributes)
+    return c
 class _Frame:
     def __init__(self, file, name, line):
         self.f_code = _Code(file, name, line)

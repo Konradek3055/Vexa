@@ -1,0 +1,40 @@
+from collections import namedtuple as _nt
+_MAX_LENGTH = 80
+_Mismatch = _nt("Mismatch", "actual expected value")
+def safe_repr(obj, short=False):
+    try: r = repr(obj)
+    except Exception: r = object.__repr__(obj)
+    return r if not short or len(r) < _MAX_LENGTH else r[:_MAX_LENGTH] + " [truncated]..."
+def _shorten(s, a, b): skip = len(s) - a - b; return f"{s[:a]}[{skip} chars]{s[len(s) - b:]}" if skip > 12 else s
+def _common_shorten_repr(*args):
+    args = tuple([safe_repr(a) for a in args])
+    top = max([len(a) for a in args])
+    if top <= _MAX_LENGTH: return args
+    n = 0
+    while n < min([len(a) for a in args]) and len({a[n] for a in args}) == 1: n += 1
+    prefix = args[0][:n]
+    common = _MAX_LENGTH - (top - n + 5 + 12)
+    if common > 5:
+        prefix = _shorten(prefix, 5, common)
+        return tuple([prefix + a[n:] for a in args])
+    prefix = _shorten(prefix, 5, 5)
+    return tuple([prefix + _shorten(a[n:], 41, 5) for a in args])
+def strclass(cls): return f"{cls.__module__}.{cls.__qualname__}"
+def _count_diff_all_purpose(actual, expected):
+    a, b, out = list(actual), list(expected), []
+    gone = object()
+    for i, x in enumerate(a):
+        if x is gone: continue
+        n = m = 0
+        for j in range(i, len(a)):
+            if a[j] is not gone and a[j] == x: n += 1; a[j] = gone
+        for j in range(len(b)):
+            if b[j] is not gone and b[j] == x: m += 1; b[j] = gone
+        if n != m: out.append(_Mismatch(n, m, x))
+    for i, x in enumerate(b):
+        if x is gone: continue
+        n = 0
+        for j in range(i, len(b)):
+            if b[j] is not gone and b[j] == x: n += 1; b[j] = gone
+        out.append(_Mismatch(0, n, x))
+    return out

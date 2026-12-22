@@ -1,0 +1,43 @@
+# What the program runs on.
+import os, sys
+from collections import namedtuple as _nt
+_U = _nt("uname_result", "system node release version machine processor")
+def _raw():
+    try:
+        u = os.uname()
+        return u.sysname, u.nodename, u.release, u.version, u.machine
+    except AttributeError:
+        m = os.environ.get("PROCESSOR_ARCHITECTURE", "AMD64")
+        return "Windows" if sys.platform == "win32" else sys.platform, os.environ.get("COMPUTERNAME", ""), "10", "", m
+def uname():
+    s, n, r, v, m = _raw()
+    return _U(s, n, r, v, m, "")
+def system(): return uname().system
+def node(): return uname().node
+def release(): return uname().release
+def version(): return uname().version
+def machine(): return uname().machine
+def processor(): return ""
+def architecture(executable=None, bits="", linkage=""): return ("64bit" if sys.maxsize > 2 ** 32 else "32bit", "WindowsPE" if sys.platform == "win32" else "ELF")
+def platform(aliased=False, terse=False):
+    u = uname()
+    return "-".join([x for x in (u.system, u.release, u.machine if not terse else "") if x])
+def python_version(): return ".".join(map(str, sys.version_info[:3]))
+def python_version_tuple(): return tuple(map(str, sys.version_info[:3]))
+def python_implementation(): return "VX"
+def python_compiler(): return "VX"
+def python_branch(): return ""
+def python_revision(): return ""
+def python_build(): return ("", "")
+def libc_ver(executable=None, lib="", version="", chunksize=16384): return (lib, version)
+def win32_ver(release="", version="", csd="", ptype=""): return (release, version, csd, ptype)
+def win32_edition(): return None
+def win32_is_iot(): return False
+def mac_ver(release="", versioninfo=("", "", ""), machine=""): return (release, versioninfo, machine)
+def java_ver(release="", vendor="", vminfo=("", "", ""), osinfo=("", "", "")): return (release, vendor, vminfo, osinfo)
+def freedesktop_os_release():
+    for p in ("/etc/os-release", "/usr/lib/os-release"):
+        try:
+            with open(p) as f: return {k: v.strip().strip("\"'") for k, _, v in [l.partition("=") for l in f if "=" in l and l[0] != "#"]}
+        except OSError: pass
+    raise OSError("Unable to read files /etc/os-release, /usr/lib/os-release")

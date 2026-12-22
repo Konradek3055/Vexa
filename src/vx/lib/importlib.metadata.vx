@@ -1,0 +1,113 @@
+# Data about installed packages: name-version.dist-info folders on sys.path.
+import os, re, sys
+from pathlib import Path as _Path
+__all__ = ["Distribution", "DistributionFinder", "PackageMetadata", "PackageNotFoundError", "distribution", "distributions", "entry_points", "files", "metadata", "packages_distributions", "requires", "version"]
+class PackageNotFoundError(ModuleNotFoundError):
+    def __str__(self): return f"No package metadata was found for {self.name}"
+    @property
+    def name(self): return self.args[0]
+class EntryPoint(tuple):
+    _pattern = re.compile(r"(?P<module>[\w.]+)\s*(:\s*(?P<attr>[\w.]+)\s*)?((?P<extras>\[.*\])\s*)?$")
+    dist = None
+    def __new__(cls, name, value, group): return tuple.__new__(cls, (name, value, group))
+    name, value, group = property(lambda s: s[0]), property(lambda s: s[1]), property(lambda s: s[2])
+    def load(self):
+        from importlib import import_module
+        m = self._pattern.match(self.value)
+        obj = import_module(m["module"])
+        for a in filter(None, (m["attr"] or "").split(".")): obj = getattr(obj, a)
+        return obj
+    module = property(lambda s: s._pattern.match(s.value)["module"])
+    attr = property(lambda s: s._pattern.match(s.value)["attr"] or "")
+    extras = property(lambda s: re.findall(r"\w+", s._pattern.match(s.value)["extras"] or ""))
+    def matches(self, **params): return all([getattr(self, k) == v for k, v in params.items()])
+    def __repr__(self): return f"EntryPoint(name={self.name!r}, value={self.value!r}, group={self.group!r})"
+class EntryPoints(tuple):
+    def __getitem__(self, name):
+        for e in self:
+            if e.name == name: return e
+        raise KeyError(name)
+    def select(self, **params): return EntryPoints([e for e in self if e.matches(**params)])
+    names = property(lambda s: {e.name for e in s})
+    groups = property(lambda s: {e.group for e in s})
+    def __repr__(self): return f"EntryPoints({tuple(self)!r})"
+class PackagePath(type(_Path("."))):
+    hash = size = dist = None
+    def locate(self): return self.dist.locate_file(self)
+class DistributionFinder: pass
+PackageMetadata = object
+def _norm(name): return re.sub(r"[-_.]+", "-", name).lower().replace("-", "_")
+class Distribution:
+    def __init__(self, path): self._path = _Path(path)
+    @classmethod
+    def from_name(cls, name):
+        if not name: raise ValueError("A distribution name is required.")
+        for d in cls.discover(name=name): return d
+        raise PackageNotFoundError(name)
+    @classmethod
+    def discover(cls, *, context=None, name=None, path=None):
+        for d in path or sys.path:
+            try: items = sorted(os.listdir(d or "."))
+            except OSError: continue
+            for i in items:
+                low = i.lower()
+                if not low.endswith((".dist-info", ".egg-info")): continue
+                if name is not None and _norm(i.rsplit(".", 1)[0].split("-")[0]) != _norm(name): continue
+                yield PathDistribution(os.path.join(d or ".", i))
+    @staticmethod
+    def at(path): return PathDistribution(path)
+    def read_text(self, filename):
+        try: return self._path.joinpath(filename).read_text(encoding="utf-8")
+        except OSError: return None
+    def locate_file(self, path): return self._path.parent / path
+    @property
+    def metadata(self):
+        from email import message_from_string
+        return message_from_string(self.read_text("METADATA") or self.read_text("PKG-INFO") or "")
+    @property
+    def name(self): return self.metadata["Name"]
+    @property
+    def version(self): return self.metadata["Version"]
+    @property
+    def entry_points(self):
+        out, group = [], None
+        for line in (self.read_text("entry_points.txt") or "").splitlines():
+            line = line.split("#")[0].strip()
+            if line[:1] == "[": group = line[1:-1].strip()
+            elif "=" in line and group: n, v = line.split("=", 1); out.append(_ep(n.strip(), v.strip(), group, self))
+        return EntryPoints(out)
+    @property
+    def files(self):
+        text = self.read_text("RECORD")
+        if text is None: return None
+        import csv
+        out = []
+        for row in csv.reader(text.splitlines()):
+            p = PackagePath(row[0])
+            p.hash, p.size, p.dist = row[1] or None if len(row) > 1 else None, int(row[2]) if len(row) > 2 and row[2] else None, self
+            out.append(p)
+        return out
+    @property
+    def requires(self): return self.metadata.get_all("Requires-Dist")
+class PathDistribution(Distribution): pass
+def _ep(n, v, g, dist): e = EntryPoint(n, v, g); e.dist = dist; return e
+def distribution(distribution_name): return Distribution.from_name(distribution_name)
+def distributions(**kwargs): return Distribution.discover(**kwargs)
+def metadata(distribution_name): return Distribution.from_name(distribution_name).metadata
+def version(distribution_name): return distribution(distribution_name).version
+def files(distribution_name): return distribution(distribution_name).files
+def requires(distribution_name): return distribution(distribution_name).requires
+def entry_points(**params):
+    seen, out = set(), []
+    for d in distributions():
+        n = _norm(d.name or "")
+        if n in seen: continue
+        seen.add(n)
+        out += d.entry_points
+    return EntryPoints(out).select(**params)
+def packages_distributions():
+    out = {}
+    for d in distributions():
+        tops = (d.read_text("top_level.txt") or "").split() or {str(f).split("/")[0].rsplit(".", 1)[0] for f in d.files or () if str(f).endswith((".py", ".vx"))}
+        for t in tops: out.setdefault(t, []).append(d.metadata["Name"])
+    return out

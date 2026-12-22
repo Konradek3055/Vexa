@@ -6,7 +6,6 @@
 
 namespace vx {
 
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
 
 Value ObjDict::ownerKey(const Value& k) const {
     VM* vm = owner->cls->vm;
@@ -27,6 +26,7 @@ Value VM::importModule(ObjStr* nameStr) {
     Value parent;
     auto attach = [&](Value mod) {               // `import a.b`: b becomes an attribute of a
         if (dot != std::string::npos && moduleDict(parent)) moduleDict(parent)->set(strv(name.substr(dot + 1)), mod);
+        else if (dot != std::string::npos && !parent.isNil()) setAttr(parent, str(name.substr(dot + 1)), mod);
         return mod;
     };
     if (dot != std::string::npos) {
@@ -44,6 +44,11 @@ Value VM::importModule(ObjStr* nameStr) {
     }
     // built-in modules written partly in VX are installed on first import (keeps VM start-up fast)
     if (installVxModule(name)) return attach(*modules->find(Value::obj(nameStr)));
+    // finders a program has put in sys.meta_path
+    if (Value* sys = modules->find(strv("sys")); sys && moduleDict(*sys)) if (Value* mp = moduleDict(*sys)->find(strv("meta_path")); mp && mp->isObj() && mp->o->type == OT::List && !((ObjList*)mp->o)->v.empty()) {
+        Value n = Value::obj(nameStr), m = callValue(getAttr(importModule(str("importlib.util")), str("_from_meta_path")), 1, &n);
+        if (!m.isNil()) return attach(m);
+    }
     std::string src, path;
     if (!moduleLoader || !moduleLoader(name, src, path)) fail("ModuleNotFoundError", "No module named '" + name + "'");
     if (importing.size() >= 64) fail("ImportError", "Imports nested too deeply");
@@ -69,7 +74,8 @@ Value VM::importModule(ObjStr* nameStr) {
     compilingGlobals = mod;
     try {
         ObjFunc* fn;
-        try { fn = compile(*this, src, path); } catch (...) { compilingGlobals = saved; throw; }
+        try { fn = compile(*this, src, path); }
+        catch (VxError& e) { compilingGlobals = saved; if (e.kind.empty() && !e.fatal) fail("SyntaxError", std::string(e.what()) + " (" + path + ", line " + std::to_string(e.line) + ")"); throw; }
         compilingGlobals = saved;
         roots.push_back(Value::obj(fn));
         if (fn->doc) mod->set(strv("__doc__"), Value::obj(fn->doc));

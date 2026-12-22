@@ -1,0 +1,32 @@
+import importlib, importlib.util, importlib.machinery, sys, pkgutil, calendar, csv, io, sched, timeit, platform, locale, signal, types
+print(importlib.import_module("json") is sys.modules["json"], importlib.util.find_spec("json").name, importlib.util.find_spec("nope_x"), importlib.util.resolve_name("..a", "b.c"))
+class Finder:
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name=="virt": return importlib.machinery.ModuleSpec(name, Finder)
+    @staticmethod
+    def create_module(spec): return None
+    @staticmethod
+    def exec_module(m): m.x=42; m.__dict__["y"]=[1]
+sys.meta_path.insert(0, Finder)
+import virt; from virt import y
+print(virt.x, y, virt.__spec__.name)
+try: import nope_y
+except ModuleNotFoundError as e: print(e, e.name)
+print(calendar.month(2024,2), calendar.monthrange(2023,2), calendar.isleap(2000), calendar.timegm((2024,1,2,3,4,5)), calendar.calendar(2025)[:300], calendar.HTMLCalendar().formatmonth(2024,2)[:200], repr(calendar.MONDAY))
+def t(f,*a,**k):
+    try: return f(*a,**k)
+    except Exception as e: return f"{type(e).__name__}: {e}"
+for s,k in (('a,b,c\n1,"x,""y""\nz",3\n',{}),("a;b\n'q;';2",dict(delimiter=";",quotechar="'")),("a\\,b,c\n",dict(escapechar="\\")),("1,2.5,\"x\"\n",dict(quoting=csv.QUOTE_NONNUMERIC)),("a, b\n",dict(skipinitialspace=True)),("a\r\n\r\nb\r\n",{}),('"a"b,c',{}),("",{}),("a,",{}),('a\t"b\tc"\n',dict(dialect="excel-tab"))): print(list(csv.reader(io.StringIO(s,newline=""),**k)))
+print(t(lambda: list(csv.reader(['"a'],strict=True))), t(lambda: list(csv.reader([b"a"]))), t(lambda: list(csv.reader(['"a"b'],strict=True))), t(lambda: csv.get_dialect("zz")))
+def w(rows,**k):
+    f=io.StringIO(); csv.writer(f,**k).writerows(rows); return f.getvalue()
+R=[["a",1,2.5,None,""],["x,y",'q"r',"l\nm"," s","é"]]
+for k in ({},dict(quoting=1),dict(quoting=2),dict(quoting=3,escapechar="\\"),dict(delimiter="|",lineterminator="\n"),dict(doublequote=False,escapechar="\\"),dict(quoting=4),dict(quoting=5)): print(repr(w(R,**k)))
+print(t(w,R,quoting=3), repr(w([[""],[None]])), t(w,[5]), repr(w([[True, 1e100]])))
+f=io.StringIO(); d=csv.DictWriter(f,["a","b"],extrasaction="ignore"); d.writeheader(); d.writerow({"a":1,"c":5}); print(repr(f.getvalue())); f.seek(0); r=csv.DictReader(f); print(r.fieldnames,list(r)); print(list(csv.DictReader(["a,b","1","1,2,3"])))
+print(csv.Sniffer().sniff("a;b;c\n1;2;3\n").delimiter, csv.Sniffer().has_header("name,age\nbob,5\nann,6\n"), csv.list_dialects())
+s=sched.scheduler(timefunc=lambda:0, delayfunc=lambda x:None); 
+print(timeit.timeit("x=1",number=10)>=0, locale.format_string("%d %.2f",(1000,2.5)), signal.SIGINT, signal.Signals(15).name)
+print(sorted(m.name for m in pkgutil.iter_modules(["/nonexistent"])))
+def doc(): "d"

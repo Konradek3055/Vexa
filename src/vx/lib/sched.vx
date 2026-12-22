@@ -1,0 +1,40 @@
+# Events at given times.
+import time, heapq, threading
+from collections import namedtuple as _nt
+from itertools import count as _count
+__all__ = ["scheduler"]
+_E = _nt("Event", "time, priority, sequence, action, argument, kwargs")
+class Event(_E):
+    def __eq__(self, o): return (self.time, self.priority, self.sequence) == (o.time, o.priority, o.sequence)
+    def __lt__(self, o): return (self.time, self.priority, self.sequence) < (o.time, o.priority, o.sequence)
+    __hash__ = object.__hash__
+class scheduler:
+    def __init__(self, timefunc=time.monotonic, delayfunc=time.sleep): self._queue, self._lock, self.timefunc, self.delayfunc, self._next = [], threading.RLock(), timefunc, delayfunc, _count()
+    def enterabs(self, time, priority, action, argument=(), kwargs=None):
+        with self._lock:
+            e = Event(time, priority, next(self._next), action, argument, kwargs or {})
+            heapq.heappush(self._queue, e)
+        return e
+    def enter(self, delay, priority, action, argument=(), kwargs=None): return self.enterabs(self.timefunc() + delay, priority, action, argument, kwargs)
+    def cancel(self, event):
+        with self._lock:
+            for i, e in enumerate(self._queue):
+                if e is event: del self._queue[i]; heapq.heapify(self._queue); return
+        raise ValueError("list.remove(x): x not in list")
+    def empty(self): return not self._queue
+    def run(self, blocking=True):
+        while True:
+            with self._lock:
+                if not self._queue: break
+                e = self._queue[0]
+                now = self.timefunc()
+                wait = e.time > now
+                if not wait: heapq.heappop(self._queue)
+            if wait:
+                if not blocking: return e.time - now
+                self.delayfunc(e.time - now)
+            else:
+                e.action(*e.argument, **e.kwargs)
+                self.delayfunc(0)
+    @property
+    def queue(self): return sorted(self._queue)

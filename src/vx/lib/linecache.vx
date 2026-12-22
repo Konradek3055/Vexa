@@ -1,0 +1,29 @@
+# Lines of source files, kept in memory.
+import os
+__all__ = ["getline", "clearcache", "checkcache", "lazycache"]
+cache = {}
+def clearcache(): cache.clear()
+def getlines(filename, module_globals=None):
+    if filename in cache and len(cache[filename]) == 4: return cache[filename][2]
+    return updatecache(filename, module_globals)
+def getline(filename, lineno, module_globals=None):
+    lines = getlines(filename, module_globals)
+    return lines[lineno - 1] if 1 <= lineno <= len(lines) else ""
+def checkcache(filename=None):
+    for f in list(cache) if filename is None else [filename]:
+        if f not in cache or len(cache[f]) != 4: continue
+        size, mtime, lines, full = cache[f]
+        if mtime is None: continue
+        try: st = os.stat(full)
+        except OSError: cache.pop(f, None); continue
+        if size != st.st_size or mtime != st.st_mtime: cache.pop(f, None)
+def updatecache(filename, module_globals=None):
+    if not filename or filename[0] == "<" and filename[-1] == ">": return []
+    try:
+        st = os.stat(filename)
+        with open(filename, encoding="utf-8", errors="replace") as f: lines = f.readlines()
+    except (OSError, PermissionError): return []
+    if lines and not lines[-1].endswith("\n"): lines[-1] += "\n"
+    cache[filename] = st.st_size, st.st_mtime, lines, filename
+    return lines
+def lazycache(filename, module_globals): return False

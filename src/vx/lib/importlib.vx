@@ -1,0 +1,31 @@
+# Importing by name.
+import sys
+_import = __import__
+from importlib.machinery import ModuleSpec as _Spec
+__all__ = ["__import__", "import_module", "invalidate_caches", "reload"]
+def import_module(name, package=None):
+    level = 0
+    while level < len(name) and name[level] == ".": level += 1
+    if level:
+        if not package: raise TypeError(f"the 'package' argument is required to perform a relative import for {name!r}")
+        base = package
+        for _ in range(level - 1):
+            base, dot, _r = base.rpartition(".")
+            if not dot: raise ImportError("attempted relative import beyond top-level package")
+        name = base + "." + name[level:] if name[level:] else base
+    if name in sys.modules:
+        if sys.modules[name] is None: raise ModuleNotFoundError(f"import of {name} halted; None in sys.modules", name=name)
+        return sys.modules[name]
+    _import(name)
+    return sys.modules[name]
+def invalidate_caches(): pass
+def reload(module):
+    try: name = module.__spec__.name if getattr(module, "__spec__", None) is not None else module.__name__
+    except AttributeError: raise TypeError("reload() argument must be a module") from None
+    if sys.modules.get(name) is not module: raise ImportError(f"module {name} not in sys.modules", name=name)
+    path = getattr(module, "__file__", None)
+    if path is None: return module
+    with open(path, encoding="utf-8") as f: src = f.read()
+    exec(compile(src, path, "exec"), module.__dict__)
+    return sys.modules[name]
+from builtins import __import__

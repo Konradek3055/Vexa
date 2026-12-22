@@ -1,0 +1,93 @@
+# Helpers for code that loads modules itself.
+import sys
+from importlib.machinery import ModuleSpec, SourceFileLoader, PathFinder, BuiltinImporter
+def resolve_name(name, package):
+    if not name.startswith("."): return name
+    if not package: raise ImportError(f"no package specified for {name!r} (required for relative module names)")
+    level = len(name) - len(name.lstrip("."))
+    parts = package.rsplit(".", level - 1)
+    if len(parts) < level: raise ImportError("attempted relative import beyond top-level package")
+    rest = name[level:]
+    return f"{parts[0]}.{rest}" if rest else parts[0]
+def spec_from_loader(name, loader, *, origin=None, is_package=None):
+    if hasattr(loader, "get_filename") and origin is None: return spec_from_file_location(name, loader=loader)
+    if is_package is None and hasattr(loader, "is_package"):
+        try: is_package = loader.is_package(name)
+        except ImportError: pass
+    return ModuleSpec(name, loader, origin=origin, is_package=bool(is_package))
+_auto = object()
+def spec_from_file_location(name, location=None, *, loader=None, submodule_search_locations=_auto):
+    import os
+    if location is None:
+        location = loader.get_filename(name) if hasattr(loader, "get_filename") else "<unknown>"
+    location = os.path.abspath(os.fspath(location))
+    if loader is None:
+        if not location.endswith((".vx", ".py")): return None
+        loader = SourceFileLoader(name, location)
+    spec = ModuleSpec(name, loader, origin=location)
+    spec.has_location = True
+    if submodule_search_locations is _auto: spec.submodule_search_locations = [os.path.dirname(location)] if hasattr(loader, "is_package") and loader.is_package(name) else None
+    else: spec.submodule_search_locations = submodule_search_locations
+    return spec
+def module_from_spec(spec):
+    from types import ModuleType
+    m = spec.loader.create_module(spec) if hasattr(spec.loader, "create_module") else None
+    if m is None: m = ModuleType(spec.name)
+    m.__name__, m.__loader__, m.__package__, m.__spec__ = spec.name, spec.loader, spec.parent, spec
+    if spec.submodule_search_locations is not None: m.__path__ = spec.submodule_search_locations
+    if spec.has_location: m.__file__ = spec.origin
+    return m
+def find_spec(name, package=None):
+    full = resolve_name(name, package) if name.startswith(".") else name
+    if full in sys.modules:
+        m = sys.modules[full]
+        if m is None: return None
+        s = getattr(m, "__spec__", None)
+        if s is not None: return s
+        f = getattr(m, "__file__", None)
+        return spec_from_file_location(full, f) if f else ModuleSpec(full, BuiltinImporter, origin="built-in")
+    parent = full.rpartition(".")[0]
+    path = None
+    if parent:
+        p = __import__(parent, fromlist=["__path__"])
+        try: path = p.__path__
+        except AttributeError: raise ModuleNotFoundError(f"__path__ attribute not found on {parent!r} while trying to find {full!r}", name=full) from None
+    for finder in sys.meta_path:
+        if hasattr(finder, "find_spec") and (s := finder.find_spec(full, path)) is not None: return s
+    return PathFinder.find_spec(full, path) or BuiltinImporter.find_spec(full)
+def source_hash(b): import hashlib; return hashlib.sha256(b).digest()[:8]
+def cache_from_source(path, debug_override=None, *, optimization=None):
+    import os
+    head, tail = os.path.split(path)
+    return os.path.join(head, "__pycache__", tail.rsplit(".", 1)[0] + "." + sys.implementation.cache_tag + ".pyc")
+def source_from_cache(path): raise NotImplementedError("VX keeps no bytecode files")
+def decode_source(b): return b.decode("utf-8-sig").replace("\r\n", "\n")
+MAGIC_NUMBER = b"VX\r\n"
+class Loader:
+    def create_module(self, spec): return None
+class LazyLoader(Loader):
+    def __init__(self, loader): self.loader = loader
+    @classmethod
+    def factory(cls, loader): return lambda *a, **k: cls(loader(*a, **k))
+    def create_module(self, spec): return self.loader.create_module(spec)
+    def exec_module(self, module): self.loader.exec_module(module)
+def _from_meta_path(name):
+    parent = sys.modules.get(name.rpartition(".")[0])
+    path = getattr(parent, "__path__", None)
+    for finder in list(sys.meta_path):
+        find = getattr(finder, "find_spec", None)
+        spec = find(name, path, None) if find is not None else None
+        if spec is None: continue
+        m = module_from_spec(spec)
+        sys.modules[name] = m
+        try: spec.loader.exec_module(m)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        return sys.modules[name]
+    return None
+def _spec_of(m):
+    """__spec__ of a module that was loaded natively, made when somebody asks."""
+    f = getattr(m, "__file__", None)
+    if f is None: return ModuleSpec(m.__name__, BuiltinImporter, origin="built-in")
+    return spec_from_file_location(m.__name__, f)

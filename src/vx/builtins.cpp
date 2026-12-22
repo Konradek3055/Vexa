@@ -113,12 +113,14 @@ class StopIteration(Error):
         Error.__init__(self, *args)
         self.value = args[0] if args else None
 class AttributeError(Error):
+    name = obj = None
     def __init__(self, *args, name=None, obj=None):
         Error.__init__(self, *args)
         self.name, self.obj = name, obj
 class NotImplementedError(RuntimeError): pass
 class AssertionError(Error): pass
 class ImportError(Error):
+    name = path = msg = name_from = None
     def __init__(self, *args, name=None, path=None):
         Error.__init__(self, *args)
         self.name, self.path = name, path
@@ -155,9 +157,26 @@ class ProcessLookupError(OSError): pass
 class TimeoutError(OSError): pass
 class EOFError(Error): pass
 class OverflowError(ArithmeticError): pass
-class NameError(Error): pass
+class NameError(Error):
+    name = None
+    def __init__(self, *args, name=None):
+        Error.__init__(self, *args)
+        self.name = name
 class UnboundLocalError(NameError): pass
-class SyntaxError(Error): pass
+class SyntaxError(Error):
+    msg = filename = lineno = offset = text = end_lineno = end_offset = print_file_and_line = None
+    def __init__(self, *args):
+        Error.__init__(self, *args)
+        if args: self.msg = args[0]
+        if len(args) == 2:
+            d = tuple(args[1])
+            if len(d) not in (4, 6): raise TypeError(f"function takes at least 4 arguments ({len(d)} given)" if len(d) < 4 else "end_offset must be provided when end_lineno is provided")
+            self.filename, self.lineno, self.offset, self.text = d[:4]
+            if len(d) == 6: self.end_lineno, self.end_offset = d[4:]
+    def __str__(self):
+        if self.filename is not None and self.lineno is not None: return f"{self.msg} ({self.filename.replace(chr(92), '/').rpartition('/')[2]}, line {self.lineno})"
+        if self.filename is not None: return f"{self.msg} ({self.filename})"
+        return f"{self.msg} (line {self.lineno})" if self.lineno is not None else str(self.msg)
 class IndentationError(SyntaxError): pass
 class TabError(IndentationError): pass
 class MemoryError(Error): pass
@@ -315,7 +334,6 @@ def send(name, *args, **kw):
     return n
 )VX";
 
-ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
 
 namespace {
 
@@ -1532,6 +1550,10 @@ void VM::builtins() {
     def("dir", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "dir", argc, 1, 1);
         std::set<std::string> names;
+        if (is(a[0], OT::Class) && ((ObjClass*)a[0].o)->meta) if (Value* dm = ((ObjClass*)a[0].o)->meta->lookup(vm.str("__dir__"))) {
+            Value r = vm.callValue(*dm, 1, a);
+            return vm.callValue(vm.global("sorted"), 1, &r);
+        }
         if (vm.opClass(a[0])) if (Value* dm = vm.opClass(a[0])->lookup(vm.str("__dir__")); dm && a[0].o->type != OT::Class && !(vm.objectClass && vm.objectClass->lookup(vm.str("__dir__")) && dm->isObj() && dm->o == vm.objectClass->lookup(vm.str("__dir__"))->o)) {
             Value r = vm.callValue(vm.bindMember(a[0], *dm, vm.opClass(a[0])), 0, nullptr);
             return vm.callValue(vm.global("sorted"), 1, &r);
@@ -2020,13 +2042,17 @@ void VM::builtins() {
             return a[1];
         }
     });
-    def("__code_of", [](VM& vm, int, Value* a, const KwArgs*) {
+    auto codeObject = [](VM& vm, ObjDict* d) {
+        Value a[1] = {Value::obj(d)};
+        return vm.callValue(vm.getAttr(vm.importModule(vm.str("_types")), vm.str("_code_from")), 1, a);
+    };
+    def("__code_of", [codeObject](VM& vm, int, Value* a, const KwArgs*) {
         if (!is(a[0], OT::Closure)) vm.fail("TypeError", "not a function");
         auto* f = ((ObjClosure*)a[0].o)->fn;
         ObjDict* d = vm.dict();
-        vm.moduleOf(d);                         // a plain object with attributes is enough: code.co_name
+        VM::RootScope keep(vm);
+        vm.roots.push_back(Value::obj(d));
         auto put = [&](const char* k, Value v) { d->set(vm.strv(k), v); };
-        put("__name__", vm.strv("code"));
         put("co_name", vm.strv(f->name)); put("co_qualname", vm.strv(f->qualname())); put("co_filename", vm.strv(f->file));
         put("co_firstlineno", Value::num(f->lines.empty() ? 0 : f->lines[0]));
         put("co_argcount", Value::num(f->npos)); put("co_posonlyargcount", Value::num(f->posOnly)); put("co_kwonlyargcount", Value::num(f->nparams - f->npos));
@@ -2040,7 +2066,7 @@ void VM::builtins() {
         for (int16_t i : f->defIdx) defs->v.push_back(Value::num(i));
         put("co_defaults", Value::obj(defs));
         put("co_doc", f->doc ? Value::obj(f->doc) : Value::nil());
-        return vm.moduleOf(d);
+        return codeObject(vm, d);
     });
     // eval / exec / compile: VX source run inside the same VM with the same limits
     auto runSource = [](VM& vm, const char* what, int argc, Value* a, const KwArgs* kw, bool expr) -> Value {
@@ -2056,15 +2082,15 @@ void VM::builtins() {
             if (g != vm.globals) for (size_t i = 0; i < g->size(); i++) if (!scope->find(g->keys()[i])) scope->set(g->keys()[i], g->vals()[i]);
         }
         std::string src, name = "<string>";
-        if (ObjDict* code = moduleDict(a[0])) {               // compile(...)
-            if (Value* s = code->find(vm.strv("co_source"))) src = vm.toStr(*s);
-            if (Value* s = code->find(vm.strv("co_filename"))) name = vm.toStr(*s);
+        if (a[0].isObj() && a[0].o->type == OT::Inst && ((ObjInst*)a[0].o)->fields.count(vm.str("co_source"))) {               // compile(...)
+            src = vm.toStr(vm.getAttr(a[0], vm.str("co_source")));
+            name = vm.toStr(vm.getAttr(a[0], vm.str("co_filename")));
         } else if (is(a[0], OT::Bytes)) src = ((ObjBytes*)a[0].o)->data;
-        else src = asStr(vm, a[0], what)->s;
-        if (expr) src = "__eval_result = (" + src.substr(std::min(src.size(), src.find_first_not_of(" \t\n"))) + "\n)";
+        else if (is(a[0], OT::Str)) src = ((ObjStr*)a[0].o)->s;
+        else vm.fail("TypeError", std::string(what) + "() arg 1 must be a string, bytes or code object");
         ObjDict* saved = vm.compilingGlobals;
         vm.compilingGlobals = scope == vm.globals ? nullptr : scope;
-        try { fn = compile(vm, src, name); }
+        try { fn = compile(vm, src, name, expr); }
         catch (VxError& e) { vm.compilingGlobals = saved; if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         vm.compilingGlobals = saved;
         {
@@ -2072,28 +2098,27 @@ void VM::builtins() {
             for (Value v : {gv, lv, Value::obj(g), Value::obj(scope), Value::obj(vm.alloc<ObjClosure>(fn))}) vm.roots.push_back(v);
             const Value run = vm.roots.back();
             VM::GcOpen open(vm);
-            vm.callValue(run, 0, nullptr);
+            const Value out = vm.callValue(run, 0, nullptr);
+            return expr ? out : Value::nil();
         }
-        if (!expr) return Value::nil();
-        Value key = vm.strv("__eval_result");
-        Value* r = scope->find(key);
-        Value out = r ? *r : Value::nil();
-        scope->erase(key);
-        return out;
     };
     def("eval", [runSource](VM& vm, int argc, Value* a, const KwArgs* kw) { return runSource(vm, "eval", argc, a, kw, true); });
     def("exec", [runSource](VM& vm, int argc, Value* a, const KwArgs* kw) { return runSource(vm, "exec", argc, a, kw, false); });
-    def("compile", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+    def("compile", [codeObject](VM& vm, int argc, Value* a, const KwArgs* kw) {
         needArgs(vm, "compile", argc, 1, 6);
         std::string src = is(a[0], OT::Bytes) ? ((ObjBytes*)a[0].o)->data : asStr(vm, a[0], "compile")->s, name = argc > 1 ? vm.toStr(a[1]) : "<string>";
         Value mode = argc > 2 ? a[2] : kwarg(kw, "mode");
-        try { compile(vm, !mode.isNil() && vm.toStr(mode) == "eval" ? "(" + src + "\n)" : src, name); }
+        const std::string kind = mode.isNil() ? "exec" : vm.toStr(mode);
+        if (kind != "exec" && kind != "eval" && kind != "single") vm.fail("ValueError", "compile() mode must be 'exec', 'eval' or 'single'");
+        try { compile(vm, src, name, kind == "eval"); }
         catch (VxError& e) { if (e.kind.empty()) vm.fail("SyntaxError", std::string(e.what()) + " (" + name + ", line " + std::to_string(e.line) + ")"); throw; }
         ObjDict* d = vm.dict();
-        d->set(vm.strv("__name__"), vm.strv("code"));
-        d->set(vm.strv("co_source"), vm.text(src));
-        d->set(vm.strv("co_filename"), vm.text(name));
-        return vm.moduleOf(d);
+        VM::RootScope keep(vm);
+        vm.roots.push_back(Value::obj(d));
+        auto put = [&](const char* k, Value v) { d->set(vm.strv(k), v); };
+        put("co_source", vm.text(src)); put("co_filename", vm.text(name)); put("co_name", vm.strv("<module>")); put("co_qualname", vm.strv("<module>")); put("co_firstlineno", Value::num(1));
+        for (const char* k : {"co_argcount", "co_posonlyargcount", "co_kwonlyargcount", "co_nlocals", "co_flags"}) put(k, Value::num(0));
+        return codeObject(vm, d);
     });
     def("__import__", [](VM& vm, int argc, Value* a, const KwArgs*) {
         ObjStr* n = vm.intern(asStr(vm, argc ? a[0] : Value::nil(), "__import__"));

@@ -1,0 +1,22 @@
+import asyncio, inspect
+from unittest.case import TestCase
+class IsolatedAsyncioTestCase(TestCase):
+    loop_factory = None
+    def __init__(self, methodName="runTest"): super().__init__(methodName); self._runner = None
+    async def asyncSetUp(self): pass
+    async def asyncTearDown(self): pass
+    def addAsyncCleanup(self, func, /, *args, **kwargs): self.addCleanup(func, *args, **kwargs)
+    async def enterAsyncContext(self, cm): r = await cm.__aenter__(); self.addAsyncCleanup(cm.__aexit__, None, None, None); return r
+    def _await(self, x): return self._runner.run(x) if inspect.isawaitable(x) else x
+    def _callSetUp(self): self.setUp(); self._await(self.asyncSetUp())
+    def _callTestMethod(self, method): self._await(method())
+    def _callTearDown(self): self._await(self.asyncTearDown()); self.tearDown()
+    def _callCleanup(self, function, /, *args, **kwargs): self._await(function(*args, **kwargs))
+    def run(self, result=None):
+        self._runner = asyncio.Runner()
+        try: return super().run(result)
+        finally: self._runner.close(); self._runner = None
+    def debug(self):
+        self._runner = asyncio.Runner()
+        try: super().debug()
+        finally: self._runner.close()

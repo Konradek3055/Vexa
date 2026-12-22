@@ -69,3 +69,4 @@ def _join_group(original, rest, new):
     if len(new) == 1 and rest is None:
         raise new[0]
     raise BaseExceptionGroup("", new + ([rest] if rest is not None else []))
+BaseExceptionGroup.__module__ = ExceptionGroup.__module__ = "builtins"
