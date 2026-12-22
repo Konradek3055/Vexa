@@ -547,6 +547,7 @@ struct ObjNative : Obj {
     Value self;                       // for methods of built-in types
     Value keep;                       // an object the C++ function has captured: alive as long as the function
     bool isType = false;              // int, str, list…: a type object (isinstance, type(x) is int)
+    uint8_t minArgs = 0, maxArgs = 255;     // checked before every call
     bool plain = false;               // a global function like len(): as a class attribute it does not become a method
     bool binds() const { return !isType && !plain; }
     ObjNative(std::string n, NativeFn f) : Obj(OT::Native), name(std::move(n)), fn(std::move(f)) {}
@@ -840,6 +841,7 @@ struct ObjIter : Obj {
     Value src;
     int64_t i = 0;
     uint32_t seen = 0, epoch = 0;       // dict: items given so far, ObjDict::epoch
+    bool reversed = false;              // made by reversed(): `src` holds the items in the order in which they are given
     size_t n = 0;       // size of a dict when the iteration began: adding or removing keys meanwhile is an error
     void start(ObjDict* d) { n = d->size(); i = (int64_t)d->rawFirst(); epoch = d->epoch; }
     /** Raw position of the next key of a dict, or -1 at the end. The caller has checked the size. */
@@ -1037,7 +1039,12 @@ template <class T> inline T* arg(const Value& v) {
     return (T*)v.o();
 }
 /** A built-in function may look at arguments it did not get: they have no value, and not that of an earlier call. */
-inline void noMore(Value* a, int argc) { for (int i = argc; i < 6; i++) a[i] = Value::unset(); }
+[[noreturn]] void wrongCount(const ObjNative* f, int argc);
+/** Before every call of a C++ function: the number of arguments is right, and those that are missing read as unset. */
+inline void noMore(const ObjNative* f, Value* a, int argc) {
+    if (argc < f->minArgs || (argc > f->maxArgs && f->maxArgs != 255)) [[unlikely]] wrongCount(f, argc);
+    for (int i = argc; i < 6; i++) a[i] = Value::unset();
+}
 
 struct VM {
     VM();
@@ -1210,6 +1217,9 @@ struct VM {
     bool richCompare(int op, Value a, Value b);     // < > <= >= for anything but two numbers
     Value compareOp(int op, Value a, Value b);      // every comparison operator, including in / is
     Value makeFunction(int argc, Value* args, const KwArgs* kw);
+    struct Counted { const ObjStr* name = nullptr; uint32_t key = 0; };
+    Counted counted[512];                           // calls of built-in methods whose number of arguments was right
+    void checkCount(Value recv, ObjStr* name, int argc, bool keywords);
     Value typeOf(Value v);                          // type(v)
     std::unordered_map<std::string, ObjNative*> typeObjs;
     ObjClass* objectClass = nullptr;

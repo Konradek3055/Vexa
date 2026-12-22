@@ -1,0 +1,3 @@
+# profile: standard
+# The name that CPython gives to the part of socket written in C.
+from socket import *

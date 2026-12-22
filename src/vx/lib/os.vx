@@ -57,6 +57,7 @@ class PathLike(_ABC):
     @classmethod
     def __subclasshook__(cls, c): return hasattr(c, "__fspath__") if cls is PathLike else NotImplemented
 
+def _ns(t): whole = int(t // 1); return whole * 1000000000 + round((t - whole) * 1000000000)
 class stat_result(tuple):
     st_mode = property(lambda s: s[0])
     st_ino = property(lambda s: s[1])
@@ -68,9 +69,9 @@ class stat_result(tuple):
     st_atime = property(lambda s: s._t[0])
     st_mtime = property(lambda s: s._t[1])
     st_ctime = property(lambda s: s._t[2])
-    st_atime_ns = property(lambda s: int(s._t[0] * 1000000000))
-    st_mtime_ns = property(lambda s: int(s._t[1] * 1000000000))
-    st_ctime_ns = property(lambda s: int(s._t[2] * 1000000000))
+    st_atime_ns = property(lambda s: _ns(s._t[0]))
+    st_mtime_ns = property(lambda s: _ns(s._t[1]))
+    st_ctime_ns = property(lambda s: _ns(s._t[2]))
     def __repr__(self): return f"os.stat_result(st_mode={self[0]}, st_ino={self[1]}, st_dev={self[2]}, st_nlink={self[3]}, st_uid={self[4]}, st_gid={self[5]}, st_size={self[6]}, st_atime={self[7]}, st_mtime={self[8]}, st_ctime={self[9]})"
 def stat(p, *, dir_fd=None, follow_symlinks=True):
     mode, size, mt, at, ct, ino, links, uid, gid, dev = _os.stat(p, follow_symlinks)
@@ -165,7 +166,13 @@ def symlink(src, dst, target_is_directory=False): _os.symlink(src, dst, target_i
 def readlink(p): return _os.readlink(p)
 def access(p, mode): return _os.access(p, mode)
 def chmod(p, mode, **kw): _os.chmod(p, mode)
-def utime(p, times=None, *, ns=None): _os.utime(p, None if times is None and ns is None else times[1] if ns is None else ns[1] / 1000000000)
+def utime(p, times=None, *, ns=None, dir_fd=None, follow_symlinks=True):
+    if times is not None and ns is not None: raise ValueError("utime: you may specify either 'times' or 'ns' but not both")
+    if ns is not None:
+        if not isinstance(ns, tuple) or len(ns) != 2: raise TypeError("utime: 'ns' must be a tuple of two ints")
+        times = ns[0] / 1000000000, ns[1] / 1000000000
+    elif times is not None and (not isinstance(times, tuple) or len(times) != 2): raise TypeError("utime: 'times' must be either a tuple of two ints or None")
+    _os.utime(p, times and times[1], times and times[0])
 def truncate(p, length):
     with __import__("builtins").open(p, "r+b") as f:
         f.truncate(length)

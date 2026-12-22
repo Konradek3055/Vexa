@@ -148,6 +148,8 @@ class Barrier:
 
 _names = [0]
 _active = {}
+import weakref as _weakref
+_dangling = _weakref.WeakSet()       # threads that are alive or not joined yet, for tests
 class Thread:
     _main = False
     def __init__(self, group=None, target=None, name=None, args=(), kwargs=None, *, daemon=None, context=None):
@@ -157,6 +159,7 @@ class Thread:
         self._target, self._args, self._kwargs, self.name = target, tuple(args), dict(kwargs or {}), str(name)
         self.daemon = current_thread().daemon if daemon is None else bool(daemon)
         self.ident, self._started, self._done = None, False, [True]
+        _dangling.add(self)
     native_id = property(lambda s: s.ident)
     def start(self):
         if self._started: raise RuntimeError("threads can only be started once")

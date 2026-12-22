@@ -159,7 +159,7 @@ Value VM::importFrom(Value mod, ObjStr* name) {
 
 Value* VM::lazyGlobal(ObjStr* name) {
     static const std::unordered_map<std::string, const char*> table = {
-        {"complex", "_types"}, {"memoryview", "_types"}, {"_union_type", "_types"}, {"super", "_types"}, {"_generic_alias", "_types"}, {"_property_base", "_types"}, {"_staticmethod_base", "_types"}, {"_classmethod_base", "_types"}, {"_Traceback", "_types"},
+        {"complex", "_types"}, {"memoryview", "_types"}, {"_big_range", "_types"}, {"_union_type", "_types"}, {"super", "_types"}, {"_generic_alias", "_types"}, {"_property_base", "_types"}, {"_staticmethod_base", "_types"}, {"_classmethod_base", "_types"}, {"_Traceback", "_types"},
         {"ExceptionGroup", "_excgroup"}, {"BaseExceptionGroup", "_excgroup"}, {"_split_group", "_excgroup"}, {"_join_group", "_excgroup"}};
     auto it = table.find(name->s);
     if (it == table.end()) return nullptr;

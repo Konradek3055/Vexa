@@ -445,8 +445,17 @@ void installOs(VM& vm) {
         struct stat s{};
         if (fstat(fd, &s) != 0) osFail(vm, errno);
 #endif
+#ifdef _WIN32
+        const Value atime = Value::fnum((double)s.st_atime), mtime = Value::fnum((double)s.st_mtime), ctime = Value::fnum((double)s.st_ctime);
+#elif defined(__APPLE__)
+        auto exact = [](const timespec& t) { return Value::fnum((double)t.tv_sec + (double)t.tv_nsec * 1e-9); };
+        const Value atime = exact(s.st_atimespec), mtime = exact(s.st_mtimespec), ctime = exact(s.st_ctimespec);
+#else
+        auto exact = [](const timespec& t) { return Value::fnum((double)t.tv_sec + (double)t.tv_nsec * 1e-9); };
+        const Value atime = exact(s.st_atim), mtime = exact(s.st_mtim), ctime = exact(s.st_ctim);
+#endif
         return tuple(vm, {Value::num((double)s.st_mode), Value::num((double)s.st_size), Value::num((double)s.st_ino), Value::num((double)s.st_nlink), Value::num((double)s.st_uid), Value::num((double)s.st_gid),
-                          Value::num((double)s.st_dev), Value::fnum((double)s.st_atime), Value::fnum((double)s.st_mtime), Value::fnum((double)s.st_ctime)});
+                          Value::num((double)s.st_dev), atime, mtime, ctime});
     });
     def("fd_flags", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { const File& f = fileOf(vm, a[0], 0); return tuple(vm, {Value::boolean(f.canRead), Value::boolean(f.canWrite)}); });
     def("fclose", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {
@@ -514,13 +523,27 @@ void installOs(VM& vm) {
         return Value::nil();
     });
     def("chmod", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) { auto p = pathArg(vm, a[0], "chmod"); vm.checkWrite(p); std::error_code ec; fs::permissions(P(p), (fs::perms)(vm.intArg(a[1], "chmod") & 07777), ec); check(vm, ec, p); return Value::nil(); });
-    def("utime", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
+    def("utime", 2, 3, [](VM& vm, int argc, Value* a, const KwArgs*) {        // path, time of the change, time of the last use
         auto p = pathArg(vm, a[0], "utime");
         vm.checkWrite(p);
+#ifdef _WIN32
         std::error_code ec;
         const double d = a[1].isNil() ? 0 : vm.numArg(a[1], "utime") - std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
         fs::last_write_time(P(p), fs::file_time_type::clock::now() + std::chrono::duration_cast<fs::file_time_type::duration>(std::chrono::duration<double>(d)), ec);
         check(vm, ec, p);
+        (void)argc;
+#else
+        struct timespec t[2];
+        for (int i = 0; i < 2; i++) {
+            const Value v = i == 1 ? a[1] : argc > 2 ? a[2] : a[1];
+            if (v.isNil()) { t[i].tv_sec = 0; t[i].tv_nsec = UTIME_NOW; continue; }
+            const double d = vm.numArg(v, "utime"), whole = std::floor(d);
+            if (!(std::fabs(d) < 1e15)) vm.fail("OverflowError", "timestamp out of range");
+            t[i].tv_sec = (time_t)whole;
+            t[i].tv_nsec = std::min(999999999L, (long)std::llround((d - whole) * 1e9));
+        }
+        if (utimensat(AT_FDCWD, p.c_str(), t, 0) != 0) osFail(vm, errno);
+#endif
         return Value::nil();
     });
     def("disk", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { auto p = pathArg(vm, a[0], "disk_usage"); vm.checkRead(p); std::error_code ec; auto s = fs::space(P(p), ec); check(vm, ec, p); return tuple(vm, {bigNum(vm, (int64_t)s.capacity), bigNum(vm, (int64_t)(s.capacity - s.free)), bigNum(vm, (int64_t)s.available)}); });

@@ -28,13 +28,59 @@ class Timer:
             i *= 10
 def timeit(stmt="pass", setup="pass", timer=default_timer, number=default_number, globals=None): return Timer(stmt, setup, timer, globals).timeit(number)
 def repeat(stmt="pass", setup="pass", timer=default_timer, repeat=default_repeat, number=default_number, globals=None): return Timer(stmt, setup, timer, globals).repeat(repeat, number)
-def _cli(args):
-    import argparse
-    p = argparse.ArgumentParser("timeit")
-    p.add_argument("-n", "--number", type=int, default=0); p.add_argument("-r", "--repeat", type=int, default=default_repeat); p.add_argument("-s", "--setup", action="append", default=[]); p.add_argument("stmt", nargs="*", default=["pass"])
-    a = p.parse_args(args)
-    t = Timer("\n".join(a.stmt), "\n".join(a.setup) or "pass")
-    n = a.number or t.autorange()[0]
-    best = min(t.repeat(a.repeat, n)) / n
-    for u, k in (("nsec", 1e-9), ("usec", 1e-6), ("msec", 1e-3), ("sec", 1.0)):
-        if best < k * 1000 or u == "sec": print(f"{n} loop{'s' if n != 1 else ''}, best of {a.repeat}: {best / k:.3g} {u} per loop"); return 0
+_HELP = """Measure how long a statement runs.
+
+usage: timeit [-n N] [-r N] [-u unit] [-s setup] [-p] [-v] [-h] [--] [statement ...]
+
+  -n/--number N    how many times to run the statement (default: chosen so that it takes 0.2 s or more)
+  -r/--repeat N    how many times to repeat the measurement (default 5)
+  -s/--setup S     a statement run once at the beginning (default 'pass'); may be given more than once
+  -p/--process     measure the time of the processor instead of the time of the clock
+  -u/--unit U      unit of the result: nsec, usec, msec or sec
+  -v/--verbose     print the time of every repetition; more digits
+  -h/--help        this text
+"""
+def main(args=None, *, _wrap_timer=None):
+    import getopt, sys
+    if args is None: args = sys.argv[1:]
+    try: opts, args = getopt.getopt(args, "n:u:s:r:pvh", ["number=", "setup=", "repeat=", "process", "verbose", "unit=", "help"])
+    except getopt.error as err:
+        print(err)
+        print("use -h/--help for command line help")
+        return 2
+    units = {"nsec": 1e-9, "usec": 1e-6, "msec": 1e-3, "sec": 1.0}
+    timer, number, setup, repeat, verbose, digits, unit = default_timer, 0, [], default_repeat, 0, 3, None
+    for o, a in opts:
+        if o in ("-n", "--number"): number = int(a)
+        if o in ("-s", "--setup"): setup.append(a)
+        if o in ("-u", "--unit"):
+            if a not in units: print("Unrecognized unit. Please select nsec, usec, msec, or sec.", file=sys.stderr); return 2
+            unit = a
+        if o in ("-r", "--repeat"): repeat = max(int(a), 1)
+        if o in ("-p", "--process"): timer = time.process_time
+        if o in ("-v", "--verbose"): digits += 1 if verbose else 0; verbose += 1
+        if o in ("-h", "--help"): print(_HELP, end=""); return 0
+    if _wrap_timer is not None: timer = _wrap_timer(timer)
+    import os
+    if hasattr(os, "curdir") and os.curdir not in sys.path: sys.path.insert(0, os.curdir)
+    t = Timer("\n".join(args) or "pass", "\n".join(setup) or "pass", timer)
+    def show(dt):
+        u = unit or next((n for n, k in sorted(units.items(), key=lambda p: -p[1]) if dt >= k), "nsec")
+        return "%.*g %s" % (digits, dt / units[u], u)
+    if not number:
+        report = None
+        if verbose:
+            def report(n, taken): print(f"{n} loop{'s' if n != 1 else ''} -> {taken:.{digits}g} secs")
+        try: number, _ = t.autorange(report)
+        except Exception: t.print_exc(); return 1
+        if verbose: print()
+    try: raw = t.repeat(repeat, number)
+    except Exception: t.print_exc(); return 1
+    if verbose: print("raw times: " + ", ".join([show(x) for x in raw])); print()
+    times = [x / number for x in raw]
+    best, worst = min(times), max(times)
+    print("%d loop%s, best of %d: %s per loop" % (number, "s" if number != 1 else "", repeat, show(best)))
+    if worst >= best * 4:
+        import warnings
+        warnings.warn_explicit(f"The test results are likely unreliable. The worst time ({show(worst)}) was more than four times slower than the best time ({show(best)}).", UserWarning, "", 0)
+_cli = main

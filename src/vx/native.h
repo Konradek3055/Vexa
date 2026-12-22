@@ -10,7 +10,12 @@ namespace vx {
 inline bool isType(Value v, OT t) { return v.isObj() && v.o()->type == t; }
 inline void put(VM& vm, ObjDict* m, const char* name, NativeFn fn) { m->set(vm.strv(name), Value::obj(vm.alloc<ObjNative>(name, std::move(fn)))); }
 inline void needArgs(VM& vm, const char* fn, int argc, int lo, int hi) {
-    if (argc < lo || argc > hi) vm.fail("TypeError", std::string(fn) + "() takes " + std::to_string(lo) + (lo == hi ? "" : " to " + std::to_string(hi)) + " arguments, got " + std::to_string(argc));
+    if (argc >= lo && argc <= hi) return;
+    const std::string n = fn, got = std::to_string(argc);
+    auto many = [](int k) { return std::to_string(k) + (k == 1 ? " argument" : " arguments"); };
+    if (!hi) vm.fail("TypeError", n + "() takes no arguments (" + got + " given)");
+    if (lo == hi && lo == 1) vm.fail("TypeError", n + "() takes exactly one argument (" + got + " given)");
+    vm.fail("TypeError", n + " expected " + (lo == hi ? "" : argc < lo ? "at least " : "at most ") + many(argc < lo ? lo : hi) + ", got " + got);
 }
 /** Text argument; objects with __fspath__ (pathlib.Path) are accepted too. */
 inline std::string strArg(VM& vm, Value v, const char* fn) {

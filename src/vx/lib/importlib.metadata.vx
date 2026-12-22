@@ -5,7 +5,9 @@ __all__ = ["Distribution", "DistributionFinder", "PackageMetadata", "PackageNotF
 class PackageNotFoundError(ModuleNotFoundError):
     def __str__(self): return f"No package metadata was found for {self.name}"
     @property
-    def name(self): return self.args[0]
+    def name(self): return self.args[0] if self.args else None
+    @name.setter
+    def name(self, value): pass
 class EntryPoint(tuple):
     _pattern = re.compile(r"(?P<module>[\w.]+)\s*(:\s*(?P<attr>[\w.]+)\s*)?((?P<extras>\[.*\])\s*)?$")
     dist = None

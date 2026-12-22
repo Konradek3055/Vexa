@@ -134,7 +134,7 @@ int main() {
     expectError("limit_nested_except", "def f():\n    try:\n        try:\n            while True: pass\n        finally:\n            pass\n    except:\n        return 'caught'\nwhile True:\n    try:\n        f()\n    except Error:\n        pass", "infinite loop");
     expectError("vec3_bad_field", "v = Vec3(1, 2, 3)\nv.w = 1", "only the fields x, y, z");
     expectError("vec3_division", "print(Vec3(1, 1, 1) / 0)", "division by zero");
-    expectError("iter_without_next", "class A:\n    def __iter__(s): return s\nfor x in A(): pass", "without __next__");
+    expectError("iter_without_next", "class A:\n    def __iter__(s): return s\nfor x in A(): pass", "non-iterator");
     expectError("sandbox_fs", "import fs", "No module named 'fs'");
     expectError("sandbox_socket", "import socket", "No module named 'socket'");
     expectError("sandbox_http", "import http", "No module named 'http'");

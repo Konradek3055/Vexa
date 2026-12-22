@@ -11,7 +11,8 @@ def doModuleCleanups():
     while _module_cleanups:
         f, a, k = _module_cleanups.pop()
         try: f(*a, **k)
-        except Exception as e: errors.append(e)
+        except KeyboardInterrupt: raise
+        except BaseException as e: errors.append(e)
     if errors: raise errors[0]
 def enterModuleContext(cm): r = cm.__enter__(); addModuleCleanup(cm.__exit__, None, None, None); return r
 def skip(reason):
@@ -139,7 +140,8 @@ class TestCase:
         except KeyboardInterrupt: raise
         except SkipTest as e: self._result.addSkip(sub, str(e))
         except _ShouldStop: raise
-        except Exception as e:
+        except KeyboardInterrupt: raise
+        except BaseException as e:
             self._ok = False
             self._result.addSubTest(self, sub, (type(e), e, e.__traceback__))
             if self._result.failfast: raise _ShouldStop
@@ -155,7 +157,8 @@ class TestCase:
         except KeyboardInterrupt: raise
         except SkipTest as e: self._ok = False; self._skipped = True; result.addSkip(self, str(e)); return False
         except _ShouldStop: self._ok = False; return False
-        except Exception as e:
+        except KeyboardInterrupt: raise
+        except BaseException as e:
             self._ok = False
             if self._expecting: self._expected = (type(e), e, e.__traceback__)
             elif isinstance(e, self.failureException): result.addFailure(self, (type(e), e, e.__traceback__))
@@ -203,7 +206,8 @@ class TestCase:
         while cls._class_cleanups:
             f, a, k = cls._class_cleanups.pop()
             try: f(*a, **k)
-            except Exception as e: cls.tearDown_exceptions.append((type(e), e, e.__traceback__))
+            except KeyboardInterrupt: raise
+            except BaseException as e: cls.tearDown_exceptions.append((type(e), e, e.__traceback__))
     def __call__(self, *a, **k): return self.run(*a, **k)
     def debug(self):
         self._callSetUp(); self._callTestMethod(getattr(self, self._testMethodName)); self._callTearDown()

@@ -1,7 +1,7 @@
 # profile: standard
 # Translated messages (.mo files).
 import os, re, struct, locale
-_default_dir, _domain, _dirs = "/usr/share/locale", "messages", {}
+_default_dir, _domain, _localedirs, _translations = "/usr/share/locale", "messages", {}, {}
 _token = re.compile(r"\s*(?:(\d+)|(n)|(\|\||&&|==|!=|<=|>=|[-+*/%<>!?:()]))")
 def c2py(plural):
     """The C expression of a Plural-Forms header as a function; only numbers, n and operators are accepted."""
@@ -136,7 +136,11 @@ def translation(domain, localedir=None, languages=None, class_=None, fallback=Fa
         raise FileNotFoundError(errno.ENOENT, "No translation file found for domain", domain)
     first = None
     for p in files:
-        with open(p, "rb") as f: t = (class_ or GNUTranslations)(f)
+        key = class_ or GNUTranslations, os.path.abspath(p)
+        if key not in _translations:
+            with open(p, "rb") as f: _translations[key] = key[0](f)
+        import copy
+        t = copy.copy(_translations[key])
         if first is None: first = t
         else: first.add_fallback(t)
     return first
@@ -146,9 +150,9 @@ def textdomain(domain=None):
     if domain is not None: _domain = domain
     return _domain
 def bindtextdomain(domain, localedir=None):
-    if localedir is not None: _dirs[domain] = localedir
-    return _dirs.get(domain, _default_dir)
-def _of(domain): return translation(domain, _dirs.get(domain), fallback=True)
+    if localedir is not None: _localedirs[domain] = localedir
+    return _localedirs.get(domain, _default_dir)
+def _of(domain): return translation(domain, _localedirs.get(domain), fallback=True)
 def dgettext(domain, message): return _of(domain).gettext(message)
 def dngettext(domain, msgid1, msgid2, n): return _of(domain).ngettext(msgid1, msgid2, n)
 def dpgettext(domain, context, message): return _of(domain).pgettext(context, message)

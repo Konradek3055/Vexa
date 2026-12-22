@@ -1,0 +1,2 @@
+# The name that CPython gives to the part of struct written in C.
+from struct import *

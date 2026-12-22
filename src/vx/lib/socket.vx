@@ -16,8 +16,12 @@ timeout = TimeoutError
 class herror(OSError): pass
 class gaierror(OSError): pass
 _default = None
+def _no_number(t): raise TypeError(f"'{type(t).__name__}' object cannot be interpreted as an integer")
 def setdefaulttimeout(t):
     global _default
+    if t is not None:
+        t = float(t) if hasattr(t, "__float__") or hasattr(t, "__index__") else _no_number(t)
+        if t < 0: raise ValueError("Timeout value out of range")
     _default = t
 def getdefaulttimeout(): return _default
 class socket:

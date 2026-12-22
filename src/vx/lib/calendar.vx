@@ -132,7 +132,35 @@ EPOCH = 1970
 def timegm(tuple):
     year, month, day, hour, minute, second = tuple[:6]
     return ((datetime.date(year, month, 1).toordinal() - 719163 + day - 1) * 24 + hour) * 3600 + minute * 60 + second
-def _cli(args):
-    if not args: print(calendar(datetime.date.today().year), end="")
-    elif len(args) == 1: print(calendar(int(args[0])), end="")
-    else: print(month(int(args[0]), int(args[1])), end="")
+def main(args=None):
+    import argparse, sys
+    p = argparse.ArgumentParser(prog=None if args is None else "calendar")
+    text, page = p.add_argument_group("text only arguments"), p.add_argument_group("html only arguments")
+    text.add_argument("-w", "--width", type=int, default=2, help="width of date column (default 2)")
+    text.add_argument("-l", "--lines", type=int, default=1, help="number of lines for each week (default 1)")
+    text.add_argument("-s", "--spacing", type=int, default=6, help="spacing between months (default 6)")
+    text.add_argument("-m", "--months", type=int, default=3, help="months per row (default 3)")
+    page.add_argument("-c", "--css", default="calendar.css", help="CSS to use for page")
+    p.add_argument("-L", "--locale", default=None, help="locale to use for month and weekday names")
+    p.add_argument("-e", "--encoding", default=None, help="encoding to use for output (default utf-8)")
+    p.add_argument("-t", "--type", default="text", choices=("text", "html"), help="output type (text or html)")
+    p.add_argument("-f", "--first-weekday", type=int, default=0, help="weekday (0 is Monday, 6 is Sunday) to start each week (default 0)")
+    p.add_argument("year", nargs="?", type=int, help="year number")
+    p.add_argument("month", nargs="?", type=int, help="month number (1-12, text only)")
+    o = p.parse_args(args)
+    if o.locale and not o.encoding: p.error("if --locale is specified --encoding is required")
+    where = o.locale, o.encoding
+    if o.type == "html":
+        if o.month: p.error("incorrect number of arguments")
+        cal = LocaleHTMLCalendar(locale=where) if o.locale else HTMLCalendar()
+        cal.setfirstweekday(o.first_weekday)
+        out = sys.stdout.buffer
+        out.write(cal.formatyearpage(datetime.date.today().year if o.year is None else o.year, css=o.css, encoding=o.encoding or "utf-8"))
+        return
+    cal = LocaleTextCalendar(locale=where) if o.locale else TextCalendar()
+    cal.setfirstweekday(o.first_weekday)
+    if o.month is None: r = cal.formatyear(datetime.date.today().year if o.year is None else o.year, w=o.width, l=o.lines, c=o.spacing, m=o.months)
+    else: r = cal.formatmonth(o.year, o.month, w=o.width, l=o.lines)
+    if o.encoding: sys.stdout.buffer.write(r.encode(o.encoding))
+    else: sys.stdout.write(r)
+_cli = main

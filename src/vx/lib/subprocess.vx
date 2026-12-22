@@ -151,3 +151,6 @@ def getstatusoutput(cmd, *, encoding=None, errors=None):
     r = run(cmd, shell=True, text=True, stdout=PIPE, stderr=STDOUT)
     return r.returncode, r.stdout.removesuffix("\n")
 def getoutput(cmd, **kw): return getstatusoutput(cmd)[1]
+
+_active = []        # processes whose Popen object is gone while they still run: VX waits for them itself
+def _cleanup(): pass

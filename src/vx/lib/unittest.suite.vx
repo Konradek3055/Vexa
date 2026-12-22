@@ -57,7 +57,8 @@ class TestSuite(BaseTestSuite):
         name = lambda c: f"{c.__module__}.{c.__qualname__}"
         if old is not None and not old.__dict__.get("__unittest_skip__") and not getattr(old, "_classSetupFailed", False) and not result._moduleSetUpFailed:
             try: old.tearDownClass()
-            except Exception as e: self._error(result, f"tearDownClass ({name(old)})", e)
+            except KeyboardInterrupt: raise
+            except BaseException as e: self._error(result, f"tearDownClass ({name(old)})", e)
             old.doClassCleanups()
             for x in old.tearDown_exceptions: self._error(result, f"tearDownClass ({name(old)})", x[1])
         a, b = old.__module__ if old else None, cls.__module__ if cls else None
@@ -66,15 +67,18 @@ class TestSuite(BaseTestSuite):
                 try:
                     if f := getattr(sys.modules.get(a), "tearDownModule", None): f()
                     doModuleCleanups()
-                except Exception as e: self._error(result, f"tearDownModule ({a})", e)
+                except KeyboardInterrupt: raise
+                except BaseException as e: self._error(result, f"tearDownModule ({a})", e)
             result._moduleSetUpFailed = False
             if b is not None and (f := getattr(sys.modules.get(b), "setUpModule", None)):
                 try: f()
-                except Exception as e: result._moduleSetUpFailed = True; self._error(result, f"setUpModule ({b})", e)
+                except KeyboardInterrupt: raise
+                except BaseException as e: result._moduleSetUpFailed = True; self._error(result, f"setUpModule ({b})", e)
         if cls is None or getattr(cls, "__unittest_skip__", False) or result._moduleSetUpFailed: return
         cls._classSetupFailed = False
         try: cls.setUpClass()
-        except Exception as e:
+        except KeyboardInterrupt: raise
+        except BaseException as e:
             cls._classSetupFailed = True
             self._error(result, f"setUpClass ({name(cls)})", e)
             cls.doClassCleanups()

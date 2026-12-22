@@ -387,3 +387,36 @@ def _inverse_normal(p, mu, sigma):
     if r <= 5.0: x = _poly(_C, r - 1.6) / _poly(_D, r - 1.6)
     else: x = _poly(_E, r - 5.0) / _poly(_F, r - 5.0)
     return mu + (-x if q < 0.0 else x) * sigma
+
+# Names that programs and tests take from CPython's module
+def _exact_ratio(x):
+    e = _exact(x)
+    return (x, None) if e is None else e
+def _isfinite(x):
+    try: return x.is_finite()
+    except AttributeError: return math.isfinite(x)
+def _coerce(T, S):
+    if T is S or S is int or S is bool: return T
+    if T is int: return S
+    if issubclass(S, T): return S
+    if issubclass(T, S): return T
+    if issubclass(T, int): return S
+    if issubclass(S, int): return T
+    if issubclass(T, Fraction) and issubclass(S, float): return S
+    if issubclass(T, float) and issubclass(S, Fraction): return T
+    raise TypeError(f"don't know how to coerce {T.__name__} and {S.__name__}")
+def _convert(value, T):
+    if type(value) is T: return value
+    if issubclass(T, int) and value.denominator != 1: T = float
+    try: return T(value)
+    except TypeError:
+        if issubclass(T, Decimal): return T(value.numerator) / value.denominator
+        raise
+def _fail_neg(values, errmsg="negative value"):
+    for x in values:
+        if x < 0: raise StatisticsError(errmsg)
+        yield x
+def _float_sqrt_of_frac(n, m): return _root(Fraction(n, m))
+def _integer_sqrt_of_frac_rto(n, m): return _odd_root(n, m)
+def _decimal_sqrt_of_frac(n, m): return (Decimal(n) / m).sqrt()
+_sqrtprod = lambda x, y: math.sqrt(x * y)

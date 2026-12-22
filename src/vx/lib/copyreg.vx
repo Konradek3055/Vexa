@@ -58,12 +58,13 @@ def _object__reduce_ex__(obj, protocol):
     kind = cls.__name__
     if kind == "method" and cls.__module__ == "builtins": return getattr, (obj.__self__, obj.__func__.__name__)
     if cls.__module__ == "builtins" and cls not in _PLAIN:
+        if (kind.endswith("iterator") or kind in ("map", "filter", "zip", "enumerate")) and (parts := __iter_parts(obj)) is not None: return parts if parts[2] is not None or kind == "range_iterator" else parts[:2]
         if kind in ("list_iterator", "tuple_iterator", "str_iterator", "iterator", "map", "filter", "zip", "enumerate", "generator", "function", "module", "type", "builtin_function_or_method", "dict_keys", "dict_values", "dict_items", "property", "staticmethod", "classmethod", "code", "frame", "traceback", "mappingproxy", "memoryview", "coroutine", "super"): _cannot(obj)
     if protocol < 2:
         for base in cls.__mro__:
             if base in _PLAIN: break
         else: base = object
-        if base is cls: _cannot(obj)
+        if base is cls and cls is not object: _cannot(obj)
         if _slotnames(cls) and type(obj).__getstate__ is object.__getstate__: raise TypeError(f"a class that defines __slots__ without defining __getstate__ cannot be pickled with protocol {protocol}")
         state = obj.__getstate__()
         args = (cls, base, None if base is object else base(obj))

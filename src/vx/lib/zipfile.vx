@@ -214,7 +214,7 @@ class ZipFile:
         self._dirty = True
     @staticmethod
     def _when(z):
-        y, mo, d, h, mi, s = z.date_time
+        y, mo, d, h, mi, s = z.date_time[:6]
         return h << 11 | mi << 5 | s // 2, (y - 1980) << 9 | mo << 5 | d
     def _target(self, z, path):
         import os

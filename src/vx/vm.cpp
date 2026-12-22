@@ -24,7 +24,7 @@ namespace vx {
 
 // ====================================================================== values
 
-[[noreturn]] void ObjDict::changedDuringLookup() { throw VxError("dictionary changed during key comparison", 0, "RuntimeError"); }
+[[noreturn]] void ObjDict::changedDuringLookup() { throw VxError("dictionary changed size during iteration of its keys (by __eq__ or __hash__)", 0, "RuntimeError"); }
 
 /** Hash of an instance used as a dict key / set item, like Python: the first class in the MRO that defines __hash__ or
  *  __eq__ decides. __eq__ without __hash__ makes the instance unhashable; neither → identity (or, for a class derived
@@ -915,6 +915,13 @@ const char* VM::typeName(Value v) {
     return rawTypeName(v);
 }
 
+void wrongCount(const ObjNative* f, int argc) {
+    const std::string got = std::to_string(argc);
+    if (f->minArgs == 1 && f->maxArgs == 1) throw VxError(f->name + "() takes exactly one argument (" + got + " given)", 0, "TypeError");
+    const int need = argc < f->minArgs ? f->minArgs : f->maxArgs;
+    throw VxError(f->name + " expected " + (f->minArgs == f->maxArgs ? "" : argc < f->minArgs ? "at least " : "at most ") + std::to_string(need) + (need == 1 ? " argument" : " arguments") + ", got " + got, 0, "TypeError");
+}
+
 const char* VM::rawTypeName(Value v) {
     v = unbox(v);
     switch (v.t()) {
@@ -936,7 +943,22 @@ const char* VM::rawTypeName(Value v) {
                 case OT::Gen: { static const char* n[] = {"generator", "coroutine", "async_generator"}; return n[((ObjGen*)v.o())->cl->fn->async]; }
                 case OT::Bytes: return ((ObjBytes*)v.o())->mut ? "bytearray" : "bytes";
                 case OT::BigInt: return "int";
-                case OT::Lazy: { static const char* n[] = {"map", "filter", "zip", "enumerate"}; return n[((ObjLazy*)v.o())->kind]; }
+                case OT::Iter: {
+                    auto* it = (ObjIter*)v.o();
+                    if (it->reversed) return "list_reverseiterator";
+                    if (!it->src.isObj()) return "iterator";
+                    switch (it->src.o()->type) {
+                        case OT::List: return ((ObjList*)it->src.o())->tuple ? "tuple_iterator" : "list_iterator";
+                        case OT::Dict: return ((ObjDict*)it->src.o())->isSet ? "set_iterator" : "dict_keyiterator";
+                        case OT::View: { static const char* n[] = {"dict_keyiterator", "dict_valueiterator", "dict_itemiterator"}; return n[((ObjView*)it->src.o())->kind]; }
+                        case OT::Str: return "str_ascii_iterator";
+                        case OT::Range: return "range_iterator";
+                        case OT::Bytes: return ((ObjBytes*)it->src.o())->mut ? "bytearray_iterator" : "bytes_iterator";
+                        case OT::Iter: case OT::Gen: case OT::Lazy: return rawTypeName(it->src);
+                        default: return "iterator";
+                    }
+                }
+                case OT::Lazy: { static const char* n[] = {"map", "filter", "zip", "enumerate", "async_generator_asend"}; return n[((ObjLazy*)v.o())->kind]; }
                 case OT::Module: return "module";
                 case OT::Desc: return ((ObjDesc*)v.o())->kind == ObjDesc::Property ? "property" : ((ObjDesc*)v.o())->kind == ObjDesc::Static ? "staticmethod" : "classmethod";
                 case OT::Vec: return "Vec3";
@@ -1163,7 +1185,7 @@ std::string VM::toStr(Value v, bool repr) {
             return "<" + (in->cls->module ? in->cls->module->s + "." : "") + in->cls->qualname()->s + " object>";
         }
         case OT::Range: { auto* r = (ObjRange*)v.o(); return "range(" + fmtNum(r->start) + ", " + fmtNum(r->stop) + (r->step != 1 ? ", " + fmtNum(r->step) : "") + ")"; }
-        case OT::Gen: return std::string("<") + rawTypeName(v) + " " + ((ObjGen*)v.o())->cl->fn->name + ">";
+        case OT::Gen: return std::string("<") + rawTypeName(v) + " object " + ((ObjGen*)v.o())->cl->fn->name + ">";
         case OT::Lazy: return std::string("<") + typeName(v) + " object>";
         case OT::Vec: {
             auto* w = (ObjVec*)v.o();
@@ -1171,6 +1193,7 @@ std::string VM::toStr(Value v, bool repr) {
             snprintf(b, sizeof b, "Vec3(%.2f, %.2f, %.2f)", w->x, w->y, w->z);
             return b;
         }
+        case OT::Iter: return std::string("<") + rawTypeName(v) + " object>";
         default: return "<object>";
     }
 }
@@ -1456,7 +1479,11 @@ static int64_t normIndex(VM& vm, int64_t i, int64_t n) {
     return i;
 }
 /** The index first: __index__ of the program may change the size. */
-template <class F> static int64_t normIndex(VM& vm, Value idx, F size) { const int64_t i = vm.intArg(idx, "index"); return normIndex(vm, i, (int64_t)size()); }
+template <class F> static int64_t normIndex(VM& vm, Value idx, F size) {
+    if (idx.isObj() && idx.o()->type == OT::BigInt) vm.fail("IndexError", "cannot fit 'int' into an index-sized integer");
+    const int64_t i = vm.intArg(idx, "index"); 
+    return normIndex(vm, i, (int64_t)size());
+}
 
 Value VM::getIndex(Value obj, Value idx) {
     if (obj.isObj() && obj.o()->sub == 1) {
@@ -1932,7 +1959,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 if (n->isType && name->s == "fromkeys" && n->name == "dict") return global("__dict_fromkeys");
                 if (n->isType && name->s == "maketrans" && n->name == "str") return global("__str_maketrans");
                 if (n->isType && name->s == "maketrans" && n->name == "bytes") return global("__bytes_maketrans");
-                if (n->isType && name->s == "fromhex") return global(n->name == "bytes" ? "__bytes_fromhex" : "__float_fromhex");
+                if (n->isType && name->s == "fromhex") return global(n->name == "bytes" ? "__bytes_fromhex" : n->name == "bytearray" ? "__bytearray_fromhex" : "__float_fromhex");
                 if (n->isType && n->name == "float" && name->s == "__getformat__") return global("__float_getformat");
                 if (n->isType && name->s == "from_bytes" && n->name == "int") return global("__int_from_bytes");
                 if (n->isType && name->s[0] == '_') {
@@ -2007,6 +2034,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 // a submodule imported by someone else: `import os.path` / `import pkg.sub`
                 Value* mn = dd->find(strv("__name__"));
                 if (mn && mn->isObj() && mn->o()->type == OT::Str) if (Value* sm = modules->find(text(((ObjStr*)mn->o())->s + "." + name->s))) return *sm;
+                if (dd == globals) if (Value* late = lazyGlobal(name)) return *late;
                 if (quiet) { missed = true; return Value(); }
                 fail("AttributeError", "module '" + (mn ? toStr(*mn) : "?") + "' has no attribute '" + name->s + "'");
             }
@@ -2100,6 +2128,29 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
             if (ns == "gi_code" || ns == "cr_code" || ns == "ag_code") { Value a[1] = {Value::obj(g->cl)}; return callValue(global("__code_of"), 1, a); }
             if (ns == "gi_yieldfrom" || ns == "cr_await" || ns == "ag_await") return Value::nil();
             if (ns == "__name__" || ns == "__qualname__") return strv(g->cl->fn->name);
+        } else if (v.isObj() && v.o()->type == OT::Iter && ns == "__setstate__") {
+            return Value::obj(alloc<ObjBound>(obj, Value::obj(alloc<ObjNative>("__setstate__", [](VM& vm, int argc, Value* a, const KwArgs*) -> Value {
+                if (argc != 2) vm.fail("TypeError", "__setstate__() takes exactly one argument (" + std::to_string(argc - 1) + " given)");
+                auto* it = arg<ObjIter>(a[0]);
+                const double to = vm.numArg(a[1], "__setstate__");
+                if (!it->src.isObj() || it->i == INT64_MAX) return Value::nil();
+                int64_t size;
+                switch (it->src.o()->type) {
+                    case OT::List: size = (int64_t)((ObjList*)it->src.o())->v.size(); break;
+                    case OT::Range: size = ((ObjRange*)it->src.o())->size(); break;
+                    case OT::Bytes: size = (int64_t)((ObjBytes*)it->src.o())->data.size(); break;
+                    case OT::Str: {         // the position is kept in bytes
+                        const std::string& s = ((ObjStr*)it->src.o())->s;
+                        int64_t left = to > 0 ? (int64_t)std::min(to, (double)s.size()) : 0, at = 0;
+                        while (left > 0 && at < (int64_t)s.size()) { at++; while (at < (int64_t)s.size() && ((unsigned char)s[at] & 0xC0) == 0x80) at++; left--; }
+                        it->i = at;
+                        return Value::nil();
+                    }
+                    default: vm.fail("TypeError", std::string("the position of a ") + vm.typeName(a[0]) + " cannot be set");
+                }
+                it->i = to > 0 ? (int64_t)std::min(to, (double)size) : 0;
+                return Value::nil();
+            }))));
         } else if (v.isObj() && v.o()->type == OT::Iter && ns == "__length_hint__") {
             return Value::obj(alloc<ObjBound>(obj, Value::obj(alloc<ObjNative>("__length_hint__", [](VM& vm, int, Value* a, const KwArgs*) -> Value {
                 if (!a[0].isObj() || a[0].o()->type != OT::Iter) vm.fail("TypeError", "not an iterator");
@@ -2117,6 +2168,8 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
             }))));
         } else if (isView(v) && ns == "mapping") return Value::obj(((ObjView*)v.o())->d);
     }
+    if ((name->s == "fromhex" || name->s == "from_bytes" || name->s == "maketrans" || name->s == "fromkeys") && builtinHas(rawTypeName(obj), name->s))      // (5).from_bytes(…): of the type
+        if (Value* t = globals->find(strv(rawTypeName(obj))); t && t->isObj() && t->o()->type == OT::Native) return getAttr(*t, name);
     // A method of a built-in type used as a value (f = items.append)
     auto* n = holding(name->s, Value::obj(name), [name](VM& vm, int argc, Value* args, const KwArgs* kw) -> Value {
         bool found = false;
@@ -2464,8 +2517,11 @@ Value VM::iterate(Value src) {
             case OT::Inst: {
                 // iterator protocol: __iter__() returns a collection or an object with __next__ (StopIteration ends it)
                 Value cur = src;
-                for (int depth = 0; depth < 8; depth++) {
-                    if (!cur.isObj() || cur.o()->type != OT::Inst) return iterate(cur);
+                for (int depth = 0; depth < 2; depth++) {
+                    if (!cur.isObj() || cur.o()->type != OT::Inst) {
+                        if (depth && (!cur.isObj() || (cur.o()->type != OT::Iter && cur.o()->type != OT::Gen && cur.o()->type != OT::Lazy && cur.o()->type != OT::List))) fail("TypeError", std::string("iter() returned non-iterator of type '") + (cur.isNil() ? "NoneType" : typeName(cur)) + "'");
+                        return iterate(cur);
+                    }
                     auto* in = (ObjInst*)cur.o();
                     if (depth > 0 && in->cls->lookup(str("__next__"))) return Value::obj(alloc<ObjIter>(cur));
                     Value* m = in->cls->lookup(str("__iter__"));
@@ -2479,12 +2535,13 @@ Value VM::iterate(Value src) {
                     }
                     Value next = callValue(*m, 1, &cur);
                     if (next.isObj() && next.o() == cur.o()) {      // __iter__ returned self
-                        if (!in->cls->lookup(str("__next__"))) error("__iter__ returned an object without __next__");
+                        if (!in->cls->lookup(str("__next__"))) fail("TypeError", "iter() returned non-iterator of type '" + in->cls->name->s + "'");
                         return Value::obj(alloc<ObjIter>(cur));
                     }
                     cur = next;
                 }
-                error("__iter__ nested too deeply");
+                if (cur.o() != src.o()) fail("TypeError", std::string("iter() returned non-iterator of type '") + typeName(cur) + "'");
+                break;
             }
             default: break;
         }
@@ -2495,7 +2552,7 @@ Value VM::iterate(Value src) {
 bool VM::iterNext(ObjIter* it, Value& out) {
     Value s = it->src;
     switch (s.o()->type) {
-        case OT::List: { const auto& v = ((ObjList*)s.o())->v; if (it->i >= (int64_t)v.size()) return false; out = v[it->i++]; return true; }
+        case OT::List: { const auto& v = ((ObjList*)s.o())->v; if (it->i >= (int64_t)v.size()) { it->i = INT64_MAX; return false; } out = v[it->i++]; return true; }
         case OT::Dict: {
             auto* d = (ObjDict*)s.o();
             if (it->i == INT64_MAX) return false;
@@ -2519,7 +2576,7 @@ bool VM::iterNext(ObjIter* it, Value& out) {
         case OT::Range: { auto* r = (ObjRange*)s.o(); if (it->i >= r->size()) return false; out = Value::num(r->start + (it->i++) * r->step); return true; }
         case OT::Gen: return resumeGen((ObjGen*)s.o(), out);
         case OT::Iter: return iterNext((ObjIter*)s.o(), out);
-        case OT::Bytes: { auto& d = ((ObjBytes*)s.o())->data; if (it->i >= (int64_t)d.size()) return false; out = Value::num((unsigned char)d[it->i++]); return true; }
+        case OT::Bytes: { auto& d = ((ObjBytes*)s.o())->data; if (it->i >= (int64_t)d.size()) { it->i = INT64_MAX; return false; } out = Value::num((unsigned char)d[it->i++]); return true; }
         case OT::Lazy: {
             auto* z = (ObjLazy*)s.o();
             if (z->done) return false;
@@ -2527,6 +2584,12 @@ bool VM::iterNext(ObjIter* it, Value& out) {
             auto nextOf = [&](size_t i, Value& x) { return iterNext((ObjIter*)z->its[i].o(), x); };
             switch (z->kind) {
                 case ObjLazy::Map: {
+                    if (z->its.size() > 16) {
+                        Rooted<ValVec> many(*this, ValVec(z->its.size()));
+                        for (size_t i = 0; i < z->its.size(); i++) if (!nextOf(i, many[i])) { z->done = true; return false; }
+                        out = callValue(z->fn, (int)many.size(), many.data());
+                        return true;
+                    }
                     Value args[16];
                     for (size_t i = 0; i < z->its.size(); i++) if (!nextOf(i, args[i])) { z->done = true; return false; }
                     out = callValue(z->fn, (int)z->its.size(), args);
@@ -2573,7 +2636,7 @@ bool VM::iterNext(ObjIter* it, Value& out) {
             if (it->i >= (int64_t)str_.size()) return false;
             size_t st = it->i, e = st + 1;
             while (e < str_.size() && ((unsigned char)str_[e] & 0xC0) == 0x80) e++;
-            it->i = e;
+            it->i = (int64_t)e;
             out = e - st == 1 ? Value::obj(charStr[(unsigned char)str_[st] & 127]) : strv(str_.substr(st, e - st));
             return true;
         }
@@ -2609,17 +2672,28 @@ bool VM::contains(Value c, Value item) {
         case OT::List: { auto& v = ((ObjList*)c.o())->v; for (size_t i = 0; i < v.size(); i++) if (equal(v[i], item)) return true; return false; }      // __eq__ may change the list
         case OT::Bytes: {
             auto& d = ((ObjBytes*)c.o())->data;
-            if (item.isNum()) { int64_t b = intArg(item, "in"); return b >= 0 && b < 256 && d.find((char)b) != std::string::npos; }
+            if (item.isNum() || item.isBool()) { int64_t b = intArg(item, "in"); if (b < 0 || b > 255) fail("ValueError", "byte must be in range(0, 256)"); return d.find((char)b) != std::string::npos; }
             if (item.isObj() && item.o()->type == OT::Inst) item = asBytes(item);
             if (item.isObj() && item.o()->type == OT::Bytes) return d.find(((ObjBytes*)item.o())->data) != std::string::npos;
             fail("TypeError", "a bytes-like object or int is required");
         }
-        case OT::Dict: return ((ObjDict*)c.o())->find(item) != nullptr;
+        case OT::Dict: {
+            auto* d = (ObjDict*)c.o();
+            if (d->isSet && item.isObj() && item.o()->type == OT::Dict && ((ObjDict*)item.o())->isSet && !((ObjDict*)item.o())->frozen && !(item.o()->sub == 1 && subInfo(item.o())->cls->lookup(str("__hash__")))) {       // a set stands for the frozenset with the same items
+                const RootScope scope(*this);
+                ObjDict* f = dict();
+                roots.push_back(Value::obj(f));
+                f->copyFrom((ObjDict*)item.o());
+                f->isSet = f->frozen = true;
+                return d->find(Value::obj(f)) != nullptr;
+            }
+            return d->find(item) != nullptr;
+        }
         case OT::View: {
             auto* w = (ObjView*)c.o();
             if (w->kind == ObjView::Keys) return w->d->find(item) != nullptr;
             if (w->kind == ObjView::Items) {
-                if (!item.isObj() || item.o()->type != OT::List || ((ObjList*)item.o())->v.size() != 2) return false;
+                if (!item.isObj() || item.o()->type != OT::List || !((ObjList*)item.o())->tuple || ((ObjList*)item.o())->v.size() != 2) return false;
                 Value* x = w->d->find(((ObjList*)item.o())->v[0]);
                 return x && equal(*x, ((ObjList*)item.o())->v[1]);
             }
@@ -3049,7 +3123,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
         case OT::Native: {
             auto* nf = (ObjNative*)fn.o();
             Value r;
-            { NativeScope ns(*this); ArgScope as(*this); noMore(&stack[callee + 1], argc); r = nf->fn(*this, argc, &stack[callee + 1], kw); }
+            { NativeScope ns(*this); ArgScope as(*this); noMore(nf, &stack[callee + 1], argc); r = nf->fn(*this, argc, &stack[callee + 1], kw); }
             sp = callee;
             push(r);
             return;
@@ -3061,7 +3135,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
             if (m.isObj() && m.o()->type == OT::Closure) { enterClosure((ObjClosure*)m.o(), callee, callee, argc + 1, kw, false); return; }
             if (m.isObj() && m.o()->type == OT::Native) {
                 Value r;
-                { NativeScope ns(*this); ArgScope as(*this); noMore(&stack[callee], argc + 1); r = ((ObjNative*)m.o())->fn(*this, argc + 1, &stack[callee], kw); }
+                { NativeScope ns(*this); ArgScope as(*this); noMore((ObjNative*)m.o(), &stack[callee], argc + 1); r = ((ObjNative*)m.o())->fn(*this, argc + 1, &stack[callee], kw); }
                 sp = callee; push(r); return;
             }
             // staticmethod(classmethod), partial … as a method: call it with self in front
@@ -3095,7 +3169,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
             Value* init = c->initM;
             if (init && init->isObj() && init->o()->type == OT::Closure) { enterClosure((ObjClosure*)init->o(), callee, callee, argc + 1, kw, true); return; }
             if (init && init->isObj() && init->o()->type == OT::Native) {
-                { NativeScope ns(*this); ArgScope as(*this); noMore(&stack[callee], argc + 1); ((ObjNative*)init->o())->fn(*this, argc + 1, &stack[callee], kw); }
+                { NativeScope ns(*this); ArgScope as(*this); noMore((ObjNative*)init->o(), &stack[callee], argc + 1); ((ObjNative*)init->o())->fn(*this, argc + 1, &stack[callee], kw); }
                 sp = callee; push(Value::obj(in)); return;
             }
             if (init && init->isObj() && (init->o()->type == OT::Inst || init->o()->type == OT::Desc || init->o()->type == OT::Bound)) {      // __init__ = partialmethod(…)
@@ -3970,7 +4044,7 @@ void VM::execute(size_t stopDepth, bool single) {
                                     else if (m->isObj() && m->o()->type == OT::Closure) { enterClosure((ObjClosure*)m->o(), recvIdx, recvIdx, argc + 1, nullptr, false); }
                                     else if (m->isObj() && m->o()->type == OT::Native && ((ObjNative*)m->o())->binds()) {
                                         Value r;
-                                        { NativeScope ns(*this); ArgScope as(*this); noMore(&stack[recvIdx], argc + 1); r = ((ObjNative*)m->o())->fn(*this, argc + 1, &stack[recvIdx], nullptr); }
+                                        { NativeScope ns(*this); ArgScope as(*this); noMore((ObjNative*)m->o(), &stack[recvIdx], argc + 1); r = ((ObjNative*)m->o())->fn(*this, argc + 1, &stack[recvIdx], nullptr); }
                                         sp = recvIdx; push(r);
                                     } else { stack[recvIdx] = *m; callAt(recvIdx, argc, nullptr, false); }
                                     handled = true;

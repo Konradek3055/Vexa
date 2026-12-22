@@ -22,6 +22,13 @@ class GzipFile(io.BytesIO):
         self.fileobj = _file(filename, ((mode or "rb").replace("b", "")) + "b") if self._own else fileobj
         self.name, self._level, self._mtime, self.mode = filename or getattr(fileobj, "name", ""), compresslevel, mtime, "wb" if self._writing else "rb"
         super().__init__(b"" if self._writing else decompress(self.fileobj.read()))
+    def fileno(self): return self.fileobj.fileno()
+    def rewind(self): self.seek(0)
+    def peek(self, n=1):
+        if self._writing: raise OSError(9, "peek() on write-only GzipFile object")
+        at = self.tell()
+        try: return self.read(max(n, 100))
+        finally: self.seek(at)
     def readable(self): return not self._writing
     def writable(self): return self._writing
     def close(self):

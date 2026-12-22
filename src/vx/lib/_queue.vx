@@ -1,0 +1,3 @@
+# profile: standard
+# The name that CPython gives to the part of queue written in C.
+from queue import *

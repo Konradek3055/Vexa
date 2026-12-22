@@ -1,7 +1,33 @@
 # The debugger needs hooks inside the interpreter, which VX does not have: only the names exist.
 __all__ = ["BdbQuit", "Bdb", "Breakpoint"]
 class BdbQuit(Exception): pass
-class Breakpoint: pass
+class Breakpoint:
+    """A place to stop at: file, line, condition, how many times to skip it."""
+    next, bplist, bpbynumber = 1, {}, [None]
+    def __init__(self, file, line, temporary=False, cond=None, funcname=None):
+        self.func_first_executable_line = None
+        self.file, self.line, self.temporary, self.cond, self.funcname = file, line, temporary, cond, funcname
+        self.enabled, self.ignore, self.hits, self.number = True, 0, 0, Breakpoint.next
+        Breakpoint.next += 1
+        self.bpbynumber.append(self)
+        self.bplist.setdefault((file, line), []).append(self)
+    @staticmethod
+    def clearBreakpoints(): Breakpoint.next, Breakpoint.bplist, Breakpoint.bpbynumber = 1, {}, [None]
+    def deleteMe(self):
+        place = self.file, self.line
+        self.bpbynumber[self.number] = None
+        self.bplist[place].remove(self)
+        if not self.bplist[place]: del self.bplist[place]
+    def enable(self): self.enabled = True
+    def disable(self): self.enabled = False
+    def bpformat(self):
+        out = "%-4dbreakpoint   %s at %s:%d" % (self.number, ("del  " if self.temporary else "keep ") + ("yes  " if self.enabled else "no   "), self.file, self.line)
+        if self.cond: out += f"\n\tstop only if {self.cond}"
+        if self.ignore: out += f"\n\tignore next {self.ignore} hits"
+        if self.hits: out += f"\n\tbreakpoint already hit {self.hits} time{'s' if self.hits > 1 else ''}"
+        return out
+    def bpprint(self, out=None): print(self.bpformat(), file=out)
+    def __str__(self): return f"breakpoint {self.number} at {self.file}:{self.line}"
 class Bdb:
     def __init__(self, skip=None, nosigint=False): self.skip, self.breaks = set(skip) if skip else None, {}
     def reset(self): pass

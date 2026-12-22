@@ -20,7 +20,7 @@ def copymode(src, dst, *, follow_symlinks=True): os.chmod(dst, os.stat(src).st_m
 def copystat(src, dst, *, follow_symlinks=True):
     s = os.stat(src)
     os.chmod(dst, s.st_mode & 0o7777)
-    os.utime(dst, (s.st_atime, s.st_mtime))
+    os.utime(dst, ns=(s.st_atime_ns, s.st_mtime_ns))
 def _into(src, dst): return os.path.join(dst, os.path.basename(src)) if os.path.isdir(dst) else dst
 def copy(src, dst, *, follow_symlinks=True):
     dst = _into(src, dst)

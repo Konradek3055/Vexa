@@ -165,3 +165,20 @@ class _Monitoring:
     def set_local_events(self, i, code, events): pass
     def restart_events(self): pass
 monitoring = _Monitoring()
+
+def breakpointhook(*args, **kws):
+    """breakpoint(): calls the function that PYTHONBREAKPOINT names; pdb.set_trace when it is not set."""
+    try: import os
+    except ImportError: return None         # the sandbox has no debugger
+    name = os.environ.get("PYTHONBREAKPOINT")
+    if name == "0": return None
+    if not name: name = "pdb.set_trace"
+    module, _, f = name.rpartition(".")
+    import importlib, warnings
+    try: hook = getattr(importlib.import_module(module or "builtins"), f)
+    except Exception:
+        warnings.warn(f"Ignoring unimportable $PYTHONBREAKPOINT: \"{name}\"", RuntimeWarning, 2)
+        return None
+    return hook(*args, **kws)
+__breakpointhook__ = breakpointhook
+_git = "CPython", "", ""

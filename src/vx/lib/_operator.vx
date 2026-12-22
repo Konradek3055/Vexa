@@ -1,0 +1,2 @@
+# The name that CPython gives to the part of operator written in C.
+from operator import *

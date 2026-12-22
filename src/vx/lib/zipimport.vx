@@ -1,9 +1,13 @@
 # profile: standard
 # Modules inside a zip file.
+_zip_directory_cache = {}
 class ZipImportError(ImportError): pass
+__all__ = ["ZipImportError", "zipimporter"]
 class zipimporter:
     def __init__(self, path):
         import os, zipfile
+        if not isinstance(path, str): path = os.fsdecode(path)
+        if not path: raise ZipImportError("archive path is empty", path=path)
         archive, self.prefix = str(path), ""
         while archive and not os.path.isfile(archive):
             archive, part = os.path.split(archive)
@@ -11,7 +15,9 @@ class zipimporter:
             if not part: raise ZipImportError(f"not a Zip file: {path!r}")
         if not zipfile.is_zipfile(archive): raise ZipImportError(f"not a Zip file: {path!r}")
         self.archive = archive
-        self._files = {n: (n, 0, 0, 0, 0, 0, 0, 0) for n in zipfile.ZipFile(archive).namelist()}
+        if archive not in _zip_directory_cache:
+            with zipfile.ZipFile(archive) as z: _zip_directory_cache[archive] = {i.filename: (f"{archive}/{i.filename}", i.compress_type, i.compress_size, i.file_size, i.header_offset, 0, 0, i.CRC) for i in z.infolist()}
+        self._files = _zip_directory_cache[archive]
     def _get_files(self): return self._files
     def get_data(self, pathname):
         import zipfile
@@ -49,4 +55,7 @@ def _load_module(self, fullname):
     return m
 def _get_code(self, fullname): f = self._find(fullname); return compile(self.get_data(f[0]), f"{self.archive}/{f[0]}", "exec")
 zipimporter.find_spec, zipimporter.exec_module, zipimporter.load_module, zipimporter.get_code, zipimporter.create_module = _find_spec, _exec_module, _load_module, _get_code, lambda self, spec: None
-zipimporter.invalidate_caches = lambda self: zipimporter.__init__(self, self.archive + "/" + self.prefix if self.prefix else self.archive)
+def _again(self):
+    _zip_directory_cache.pop(self.archive, None)
+    zipimporter.__init__(self, self.archive + "/" + self.prefix if self.prefix else self.archive)
+zipimporter.invalidate_caches = _again

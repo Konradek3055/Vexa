@@ -1,0 +1,2 @@
+# The name that CPython gives to the part of signal written in C.
+from signal import *

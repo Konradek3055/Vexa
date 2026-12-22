@@ -1,0 +1,2 @@
+# The name that CPython gives to the part of heapq written in C.
+from heapq import *

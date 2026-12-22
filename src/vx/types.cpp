@@ -1,5 +1,6 @@
 // Object model beyond plain instances: special methods of the built-in types, classes derived from them
 // (class X(dict)), classes made at run time, live dict views, slices, tracebacks.
+#include <sstream>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -53,7 +54,7 @@ const std::set<std::string>& dunders(const std::string& type) {
     if (type == "int" || type == "bool") return num;
     if (type == "float") return flt;
     if (type == "range") return range;
-    if (type == "generator" || type == "map" || type == "filter" || type == "zip" || type == "enumerate" || type == "object") return iter;
+    if (type == "generator" || type == "map" || type == "filter" || type == "zip" || type == "enumerate" || type == "object" || (type.size() > 8 && type.compare(type.size() - 8, 8, "iterator") == 0)) return iter;
     if (type == "dict_keys" || type == "dict_values" || type == "dict_items") return view;
     if (type == "None" || type == "NoneType") return none;
     return common;
@@ -172,11 +173,106 @@ Value VM::typeDunder(const std::string& type, ObjStr* name) {
     return Value::obj(n);
 }
 
+/** How many arguments the methods of the built-in types take. */
+static void methodCounts(std::unordered_map<std::string, std::pair<int, int>>& out) {
+    struct Row { int lo, hi; const char *types, *names; };
+    static const Row rows[] = {
+        {0, 0, "bool bytes float int str tuple", "__getnewargs__"},
+        {0, 0, "bool float int", "__abs__ __ceil__ __float__ __floor__ __int__ __neg__ __pos__ __trunc__ as_integer_ratio conjugate is_integer"},
+        {0, 0, "bool float int range", "__bool__"},
+        {0, 0, "bool int", "__index__ __invert__ bit_count bit_length"},
+        {0, 0, "bytearray bytes dict dict_items dict_keys dict_values frozenset list range set str tuple", "__iter__ __len__"},
+        {0, 0, "bytearray bytes str", "capitalize isalnum isalpha isascii isdigit islower isspace istitle isupper lower swapcase title upper"},
+        {0, 0, "bytearray dict frozenset list set", "copy"},
+        {0, 0, "bytearray dict list set", "clear"},
+        {0, 0, "bytearray list", "reverse"},
+        {0, 0, "bytes", "__bytes__"},
+        {0, 0, "dict", "items keys popitem values"},
+        {0, 0, "dict dict_items dict_keys dict_values list range", "__reversed__"},
+        {0, 0, "float", "hex"},
+        {0, 0, "list", "sort"},
+        {0, 0, "set", "pop"},
+        {0, 0, "str", "casefold isdecimal isidentifier isnumeric isprintable"},
+        {0, 1, "bool float int", "__round__"},
+        {0, 1, "bytearray bytes str", "expandtabs lstrip rstrip splitlines strip"},
+        {0, 1, "bytearray list", "pop"},
+        {0, 1, "dict", "update"},
+        {0, 2, "bool int", "to_bytes"},
+        {0, 2, "bytearray bytes", "decode hex"},
+        {0, 2, "bytearray bytes str", "rsplit split"},
+        {0, 2, "str", "encode"},
+        {1, 1, "bool bytearray bytes dict dict_items dict_keys dict_values float frozenset int list range set str tuple", "__eq__ __format__ __ge__ __gt__ __le__ __lt__ __ne__"},
+        {1, 1, "bool bytearray bytes float int list str tuple", "__add__ __mul__ __rmul__"},
+        {1, 1, "bool bytearray bytes float int str", "__mod__ __rmod__"},
+        {1, 1, "bool dict dict_items dict_keys frozenset int set", "__or__ __ror__"},
+        {1, 1, "bool dict_items dict_keys float frozenset int set", "__rsub__ __sub__"},
+        {1, 1, "bool dict_items dict_keys frozenset int set", "__and__ __rand__ __rxor__ __xor__"},
+        {1, 1, "bool float int", "__divmod__ __floordiv__ __radd__ __rdivmod__ __rfloordiv__ __rtruediv__ __truediv__"},
+        {1, 1, "bool int", "__lshift__ __rlshift__ __rrshift__ __rshift__"},
+        {1, 1, "bytearray bytes dict dict_items dict_keys frozenset list range set str tuple", "__contains__"},
+        {1, 1, "bytearray bytes dict list range str tuple", "__getitem__"},
+        {1, 1, "bytearray bytes float", "fromhex"},
+        {1, 1, "bytearray bytes str", "join partition removeprefix removesuffix rpartition zfill"},
+        {1, 1, "bytearray dict list", "__delitem__"},
+        {1, 1, "bytearray list", "__iadd__ __imul__ append extend"},
+        {1, 1, "bytearray list set", "remove"},
+        {1, 1, "dict set", "__ior__"},
+        {1, 1, "dict_items dict_keys frozenset set", "isdisjoint"},
+        {1, 1, "frozenset set", "issubset issuperset symmetric_difference"},
+        {1, 1, "list range tuple", "count"},
+        {1, 1, "range", "index"},
+        {1, 1, "set", "__iand__ __isub__ __ixor__ add discard symmetric_difference_update"},
+        {1, 1, "str", "format_map translate"},
+        {1, 2, "bool float int", "__pow__ __rpow__"},
+        {1, 2, "bool int", "from_bytes"},
+        {1, 2, "bytearray bytes", "translate"},
+        {1, 2, "bytearray bytes str", "center ljust rjust"},
+        {1, 2, "dict", "fromkeys get pop setdefault"},
+        {1, 3, "bytearray bytes list str tuple", "index"},
+        {1, 3, "bytearray bytes str", "count endswith find rfind rindex startswith"},
+        {1, 3, "str", "maketrans"},
+        {2, 2, "bytearray bytes", "maketrans"},
+        {2, 2, "bytearray dict list", "__setitem__"},
+        {2, 2, "bytearray list", "insert"},
+        {2, 3, "bytearray bytes str", "replace"},
+    };
+    for (const Row& r : rows) {
+        std::istringstream types(r.types);
+        for (std::string t; types >> t;) {
+            std::istringstream names(r.names);
+            for (std::string n; names >> n;) out[t + "." + n] = {r.lo, r.hi};
+        }
+    }
+}
+/** TypeError when a method of a built-in type gets too many or too few arguments. What was right once is remembered. */
+void VM::checkCount(Value recv, ObjStr* name, int argc, bool keywords) {
+    if (!recv.isObj() && !recv.isNum() && !recv.isBool()) return;
+    const uint32_t kind = recv.isObj() ? ((uint32_t)recv.o()->type << 2) + (recv.o()->type == OT::List ? ((ObjList*)recv.o())->tuple : recv.o()->type == OT::Dict ? ((ObjDict*)recv.o())->isSet * 2 + ((ObjDict*)recv.o())->frozen : recv.o()->type == OT::Bytes ? ((ObjBytes*)recv.o())->mut : recv.o()->type == OT::View ? ((ObjView*)recv.o())->kind : 0)
+                                      : 0xFFF0 + (recv.isBool() ? 0 : recv.fl() ? 1 : 2);
+    const uint32_t key = (kind << 9) + ((uint32_t)std::min(argc, 255) << 1) + keywords;
+    auto& known = counted[(((uintptr_t)name >> 4) ^ (key * 0x9E3779B1u >> 20)) % (sizeof counted / sizeof *counted)];
+    if (known.name == name && known.key == key) [[likely]] return;
+    static const auto table = [] { std::unordered_map<std::string, std::pair<int, int>> t; methodCounts(t); return t; }();
+    const auto it = table.find(std::string(rawTypeName(recv)) + "." + name->s);
+    if (it != table.end()) {
+        const auto [lo, hi] = it->second;
+        if ((argc < lo && !keywords) || (argc > hi && hi != 255)) {
+            const std::string n = rawTypeName(recv) + ("." + name->s), got = std::to_string(argc);
+            if (!hi) fail("TypeError", n + "() takes no arguments (" + got + " given)");
+            if (lo == 1 && hi == 1) fail("TypeError", n + "() takes exactly one argument (" + got + " given)");
+            const int need = argc < lo ? lo : hi;
+            fail("TypeError", name->s + " expected " + (lo == hi ? "" : argc < lo ? "at least " : "at most ") + std::to_string(need) + (need == 1 ? " argument" : " arguments") + ", got " + got);
+        }
+    }
+    known = {name, key};
+}
+
 /** Special method `n` of a built-in type; a[0] is the object. */
 Value VM::rawOp(const std::string& n, int argc, Value* a, const KwArgs* kw) {
     const Value orig = a[0];
     NoSub raw(orig);
     const Value self = unbox(orig);
+    if (argc > 1 || n != "__init__") checkCount(self, str(n), argc - 1, kw && !kw->empty());
     auto need = [&](int k) { if (argc != k + 1) fail("TypeError", "expected " + std::to_string(k) + " argument" + (k == 1 ? "" : "s") + ", got " + std::to_string(argc - 1)); };
     const std::string m = n.substr(2, n.size() - 4);
     if (m == "init") {
@@ -196,14 +292,15 @@ Value VM::rawOp(const std::string& n, int argc, Value* a, const KwArgs* kw) {
     if (m == "reversed") { Value x = self; return callValue(global("reversed"), 1, &x); }
     if (m == "str") return text(toStr(self));
     if (m == "repr") return text(toStr(self, true));
-    if (m == "format") { need(1); return text(formatSpec(*this, self, toStr(a[1]))); }
+    if (m == "format") { need(1); if (!is(unbox(a[1]), OT::Str)) fail("TypeError", std::string("__format__() argument must be str, not ") + typeName(a[1])); return text(formatSpec(*this, self, toStr(a[1]))); }
     if (m == "hash") { need(0); Value x = self; return callValue(global("hash"), 1, &x); }
     if (m == "bool") return Value::boolean(truthy(self));
     if (m == "sizeof") return Value::num(64);
     if (m == "eq" || m == "ne") {
         need(1);
         const Value o = unbox(a[1]);
-        bool same = (number(self) && number(o)) || (self.isObj() && o.isObj() && self.o()->type == o.o()->type && (!is(self, OT::List) || isTuple(self) == isTuple(o))) || (self.isNil() && o.isNil());
+        if (isIntLike(self) && o.isNum() && o.fl()) return notImplemented;
+        bool same = (number(self) && number(o)) || (self.isObj() && o.isObj() && self.o()->type == o.o()->type && (!is(self, OT::List) || isTuple(self) == isTuple(o)) && (!is(self, OT::Dict) || ((ObjDict*)self.o())->isSet == ((ObjDict*)o.o())->isSet)) || (self.isNil() && o.isNil());
         if (!same) return notImplemented;
         NoSub raw2(a[1]);
         return Value::boolean(equal(self, o) == (m == "eq"));
@@ -211,7 +308,8 @@ Value VM::rawOp(const std::string& n, int argc, Value* a, const KwArgs* kw) {
     if (m == "lt" || m == "le" || m == "gt" || m == "ge") {
         need(1);
         const Value o = unbox(a[1]);
-        if (!((number(self) && number(o)) || (self.isObj() && o.isObj() && self.o()->type == o.o()->type && isTuple(self) == isTuple(o)))) return notImplemented;
+        if (isIntLike(self) && o.isNum() && o.fl()) return notImplemented;
+        if (!((number(self) && number(o)) || (self.isObj() && o.isObj() && self.o()->type == o.o()->type && isTuple(self) == isTuple(o) && !(is(self, OT::Dict) && (!((ObjDict*)self.o())->isSet || !((ObjDict*)o.o())->isSet))))) return notImplemented;
         NoSub raw2(a[1]);
         return Value::boolean(richCompare(m == "lt" ? C_LT : m == "gt" ? C_GT : m == "le" ? C_LE : C_GE, self, o));
     }
@@ -223,15 +321,16 @@ Value VM::rawOp(const std::string& n, int argc, Value* a, const KwArgs* kw) {
     if (m == "index") return self.isBool() ? Value::num(self.b()) : self;
     if (m == "float") { Value x = self; return callValue(global("float"), 1, &x); }
     if (m == "floor" || m == "ceil") {
-        if (isIntLike(self)) return self;
+        if (isIntLike(self)) return self.isBool() ? Value::num(self.b()) : self;
         Value x = Value::fnum(m == "floor" ? std::floor(self.n()) : std::ceil(self.n()));
         return callValue(global("int"), 1, &x);
     }
     if (m == "round") { Value x[2] = {self, argc > 1 ? a[1] : Value::nil()}; return callValue(global("round"), argc > 1 ? 2 : 1, x); }
-    if (m == "divmod" || m == "rdivmod") { need(1); Value o = unbox(a[1]); if (!number(o)) return notImplemented; Value x[2] = {m[0] == 'r' ? o : self, m[0] == 'r' ? self : o}; return callValue(global("divmod"), 2, x); }
+    if (m == "divmod" || m == "rdivmod") { need(1); Value o = unbox(a[1]); if (!number(o) || (isIntLike(self) && o.isNum() && o.fl())) return notImplemented; Value x[2] = {m[0] == 'r' ? o : self, m[0] == 'r' ? self : o}; return callValue(global("divmod"), 2, x); }
     for (auto& [name, op] : OPS) {
         need(1);
         const Value o = unbox(a[1]);
+        if (isIntLike(self) && o.isNum() && o.fl()) return notImplemented;
         if (m == name) { if (!operands(op, self, o)) return notImplemented; NoSub raw2(a[1]); return binary(op, self, o); }
         if (m[0] == 'r' && m.compare(1, std::string::npos, name) == 0) {
             if (op == B_MUL && !number(self)) return number(o) ? binary(op, self, o) : notImplemented;
@@ -561,6 +660,7 @@ struct Span { int64_t from, step, count; int64_t at(int64_t i) const { return fr
 /** The size is asked for last: __index__ of the program may change it. */
 template <class F> static Span spanOf(VM& vm, F size, Value lo, Value hi, Value st) {
     for (Value* v : {&st, &lo, &hi}) if (!v->isNil() && !v->isInt()) {
+        if (is(*v, OT::BigInt)) { *v = Value::whole(bigToDouble(*v) < 0 ? -1000000000000000 : 1000000000000000); continue; }
         const double d = vm.numArg(*v, "slice");
         if (std::isnan(d)) vm.fail("TypeError", "slice indices must be integers or None");
         *v = Value::whole((int64_t)std::floor(std::max(-1e15, std::min(1e15, d))));
@@ -682,6 +782,7 @@ void VM::delIndex(Value o, Value i) {
         if (is(o, OT::Bytes) && ((ObjBytes*)o.o())->mut) { cutOut(((ObjBytes*)o.o())->data); return; }
     }
     auto pos = [&](auto& of) {
+        if (is(i, OT::BigInt)) fail("IndexError", "cannot fit 'int' into an index-sized integer");
         int64_t k = intArg(i, "index");
         const int64_t n = (int64_t)of.size();
         if (k < 0) k += n;

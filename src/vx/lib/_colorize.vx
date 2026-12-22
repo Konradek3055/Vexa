@@ -1,0 +1,24 @@
+# Colours for the terminal.
+COLORIZE = True
+class ANSIColors:
+    RESET, BLACK, BLUE, CYAN, GREEN, GREY, MAGENTA, RED, WHITE, YELLOW = "\x1b[0m", "\x1b[30m", "\x1b[34m", "\x1b[36m", "\x1b[32m", "\x1b[90m", "\x1b[35m", "\x1b[31m", "\x1b[37m", "\x1b[33m"
+    BOLD_BLACK, BOLD_BLUE, BOLD_CYAN, BOLD_GREEN, BOLD_MAGENTA, BOLD_RED, BOLD_WHITE, BOLD_YELLOW = ["\x1b[1;" + str(n) + "m" for n in (30, 34, 36, 32, 35, 31, 37, 33)]
+    INTENSE_RED, INTENSE_YELLOW, BACKGROUND_YELLOW, BACKGROUND_RED = "\x1b[91m", "\x1b[93m", "\x1b[43m", "\x1b[41m"
+class _NoColors(ANSIColors): pass
+for _n in dir(ANSIColors):
+    if _n[0] != "_": setattr(_NoColors, _n, "")
+def get_colors(colorize=False, *, file=None): return ANSIColors() if colorize or can_colorize(file=file) else _NoColors()
+def can_colorize(*, file=None):
+    import sys
+    try: import os
+    except ImportError: return False
+    if file is None: file = sys.stdout
+    env = os.environ
+    if env.get("PYTHON_COLORS") == "0": return False
+    if env.get("PYTHON_COLORS") == "1": return True
+    if "NO_COLOR" in env: return False
+    if not COLORIZE: return False
+    if "FORCE_COLOR" in env: return True
+    if env.get("TERM") == "dumb" or not hasattr(file, "fileno"): return False
+    try: return os.isatty(file.fileno())
+    except Exception: return hasattr(file, "isatty") and file.isatty()

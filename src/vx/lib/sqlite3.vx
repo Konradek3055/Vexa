@@ -16,7 +16,7 @@ PARSE_DECLTYPES, PARSE_COLNAMES, SQLITE_OK, SQLITE_DENY, SQLITE_IGNORE, LEGACY_T
 import datetime as _dt, time as _time
 Date, Time, Timestamp, Binary = _dt.date, _dt.time, _dt.datetime, memoryview
 STRING, BINARY, NUMBER, DATETIME, ROWID = str, bytes, float, _dt.datetime, int
-_adapters, _converters = {_dt.date: lambda d: d.isoformat(), _dt.datetime: lambda d: d.isoformat(" ")}, {"DATE": lambda b: _dt.date.fromisoformat(b.decode()), "TIMESTAMP": lambda b: _dt.datetime.fromisoformat(b.decode())}
+adapters, converters = _adapters, _converters = {_dt.date: lambda d: d.isoformat(), _dt.datetime: lambda d: d.isoformat(" ")}, {"DATE": lambda b: _dt.date.fromisoformat(b.decode()), "TIMESTAMP": lambda b: _dt.datetime.fromisoformat(b.decode())}
 def register_adapter(t, f): _adapters[t] = f
 def register_converter(name, f): _converters[name.upper()] = f
 def complete_statement(s): return s.rstrip().endswith(";")

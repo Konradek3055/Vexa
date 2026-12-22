@@ -1,0 +1,2 @@
+# The name that CPython gives to the part of weakref written in C.
+from weakref import *

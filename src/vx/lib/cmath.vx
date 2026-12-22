@@ -40,4 +40,8 @@ def atan(z): w = atanh(1j * _c(z)); return complex(w.imag, -w.real)
 def isfinite(z): return _m.isfinite(_c(z).real) and _m.isfinite(_c(z).imag)
 def isinf(z): return _m.isinf(_c(z).real) or _m.isinf(_c(z).imag)
 def isnan(z): return _m.isnan(_c(z).real) or _m.isnan(_c(z).imag)
-def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0): return a == b or abs(a - b) <= max(rel_tol * max(abs(a), abs(b)), abs_tol)
+def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0):
+    if rel_tol < 0 or abs_tol < 0: raise ValueError("tolerances must be non-negative")
+    a, b = complex(a), complex(b)
+    if a != b and (isinf(a) or isinf(b)): return False
+    return a == b or abs(a - b) <= max(rel_tol * max(abs(a), abs(b)), abs_tol)

@@ -1,0 +1,2 @@
+# The name that CPython gives to the part of statistics written in C.
+from statistics import *

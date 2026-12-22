@@ -1,0 +1,2 @@
+# The name that CPython gives to the part of functools written in C.
+from functools import *

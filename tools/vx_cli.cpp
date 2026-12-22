@@ -473,6 +473,8 @@ int main(int argc, char** argv) {
         if (mode == "run" && a == "--") break;
         if (const int r = option(o, line, i); r < 0) return 2; else if (r) { if (a.rfind("--profile", 0) == 0 || a.rfind("--allow", 0) == 0 || a.rfind("--deny", 0) == 0) chosen = true; continue; }
         if (a == "--check" || a == "-c" || a == "-m") { mode = a; target = ++i < (int)line.size() ? line[i] : ""; i++; break; }
+        if (a.rfind("-X", 0) == 0 || a.rfind("-W", 0) == 0) { if (a.size() == 2) i++; continue; }        // settings of CPython's interpreter: accepted, no effect
+        if (a == "-u" || a == "-B" || a == "-E" || a == "-s" || a == "-I" || a == "-S" || a == "-O" || a == "-q" || a == "-bb" || a == "-b") continue;
         if (a.size() > 1 && a[0] == '-') { fprintf(stderr, "vx: unknown option %s (vx --help)\n", a.c_str()); return 2; }
         if (a == "pm") { mode = "-m"; target = "vxpm"; i++; break; }
         if (mode.empty() && a == "run") { mode = "run"; continue; }
