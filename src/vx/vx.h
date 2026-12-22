@@ -24,10 +24,12 @@
 #include <random>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <initializer_list>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <new>
 #include <unordered_map>
 #include <vector>
@@ -233,6 +235,7 @@ struct ObjDict : Obj {
     Value ownerKey(const Value& k) const;       // attribute names are interned strings
     Obj* module = nullptr;      // the ObjModule whose names these are
     ObjInst* owner = nullptr;   // obj.__dict__: this table holds the attributes of that instance
+    uint32_t shadows = 0;   // names of a module: how often one appeared that hides a built-in name
     uint32_t ver = 0;       // changes with every structural change: detects a __hash__/__eq__ that modifies this table
     ObjDict() : Obj(OT::Dict) {}
     static size_t mix(size_t h) { h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33; return h; }
@@ -455,6 +458,7 @@ struct ObjFunc : Obj {
     std::string file;
     enum : uint8_t { Plain, Coroutine, AsyncGen } async = Plain;     // async def
     std::vector<uint32_t> gcache;   // inline cache of globals: constant → index in globals + 1
+    uint32_t gshadows = 0;          // ObjDict::shadows of its module when the built-in names in gcache were found
     bool isMethod = false;
     bool isGenerator = false;   // contains yield: calling it returns a generator
     int npos = 0;               // positional parameters before *args
@@ -1096,6 +1100,7 @@ struct VM {
     [[noreturn]] void error(const std::string& m);
     /** An error of a given class (TypeError, IndexError, KeyError, …) that except can catch. */
     [[noreturn]] void fail(const char* kind, const std::string& m);
+    Value keyError(Value key, const std::string& m);
     [[noreturn]] void failKey(Value key, const std::string& m);    // KeyError with args == (key,) like Python
     /** raise value: an error instance or class, or any value (becomes Error). */
     [[noreturn]] void throwValue(Value v);
@@ -1105,6 +1110,8 @@ struct VM {
     std::unordered_map<std::string, ObjClass*> errClasses;
     Twister rng{12345};                             // every VM has its own random generator
     Value getAttr(Value obj, ObjStr* name);
+    bool findAttr(Value obj, ObjStr* name, Value& out);
+    bool quietMiss = false, missed = false;         // between findAttr and getAttrRaw
     void setAttr(Value obj, ObjStr* name, Value v);
     Value getIndex(Value obj, Value idx);
     void setIndex(Value obj, Value idx, Value v);
@@ -1256,6 +1263,7 @@ struct VM {
     static Chunk* chunkOf(const void* p) { return (Chunk*)((uintptr_t)p & ~(uintptr_t)(CHUNK - 1)); }
     std::vector<Chunk*> avail[POOL_MAX / POOL_GRAN + 1];      // chunks with free blocks
     std::vector<Obj*> remembered;                             // old containers that were changed since the last GC
+    std::vector<ObjClass*> allClasses;                        // that exist, the oldest first
     std::vector<Obj*> others;                                 // old objects of the kinds that are always looked at
     std::map<uintptr_t, size_t> bigObjs;                      // objects outside the pool: address, size
     FreeNode* freeLists[POOL_MAX / POOL_GRAN + 1] = {};
@@ -1382,7 +1390,7 @@ template <class T, class... A> T* VM::allocX(size_t extra, A&&... a) {
     try { o = new (mem) T(std::forward<A>(a)...); } catch (...) { poolFree(mem, cls, cls ? 0 : sizeof(T) + extra); throw; }
     o->pool = cls;
     if (!cls) o->bigSize = (uint32_t)(sizeof(T) + extra);
-    if constexpr (std::is_same_v<T, ObjClass>) { o->vm = this; o->serial = ++classes; }
+    if constexpr (std::is_same_v<T, ObjClass>) { o->vm = this; o->serial = ++classes; allClasses.push_back(o); }
     nobjects++;
     return o;
 }

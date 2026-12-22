@@ -2454,16 +2454,7 @@ class AST:
     _fields, _attributes, __match_args__ = (), (), ()
     _optional, _lists = (), ()
     def __init__(self, *args, **kwargs):
-        names = self._fields
-        if len(args) > len(names): raise TypeError(f"{type(self).__name__} constructor takes at most {len(names)} positional argument{'s' if len(names) != 1 else ''}")
-        d = self.__dict__
-        for n in self._optional: d[n] = None
-        for n in self._lists: d[n] = []
-        for n, v in zip(names, args): d[n] = v
-        for n, v in kwargs.items():
-            if n in names[:len(args)]: raise TypeError(f"{type(self).__name__} got multiple values for argument {n!r}")
-            setattr(self, n, v)
-        if "ctx" in names and "ctx" not in d: d["ctx"] = Load()
+        if __tree_init(self, args, kwargs): self.ctx = Load()
     def __repr__(self): return f"{type(self).__name__}({', '.join([f'{n}={_short(getattr(self, n, None))}' for n in self._fields])})"
     def __reduce_ex__(self, protocol): return _rebuild, (type(self), dict(self.__dict__))
 def _short(v): return f"[{_short(v[0])}{', ...' if len(v) > 2 else ''}{', ' + _short(v[-1]) if len(v) > 1 else ''}]" if isinstance(v, list) and v else repr(v)
@@ -2545,12 +2536,11 @@ class _Parser:
         return self.step()[1]
     def start(self): return self.toks[self.i][2]
     def done(self, node, a):
-        d, b = node.__dict__, self.toks[self.i - 1][3]
-        d["lineno"], d["col_offset"], d["end_lineno"], d["end_col_offset"] = a[0], a[1], b[0], b[1]
+        b = self.toks[self.i - 1][3]
+        node.lineno, node.col_offset, node.end_lineno, node.end_col_offset = a[0], a[1], b[0], b[1]
         return node
     def span(self, node, a, b):
-        d = node.__dict__
-        d["lineno"], d["col_offset"], d["end_lineno"], d["end_col_offset"] = a[0], a[1], b[0], b[1]
+        node.lineno, node.col_offset, node.end_lineno, node.end_col_offset = a[0], a[1], b[0], b[1]
         return node
 
     # statements
@@ -2611,7 +2601,7 @@ class _Parser:
         if self.k == "w":
             s = self.s
             if s == "pass": self.step(); return self.done(Pass(), a)
-)VX", R"VX(            if s == "break": self.step(); return self.done(Break(), a)
+            if s == "break": self.step(); return self.done(Break(), a)
             if s == "continue": self.step(); return self.done(Continue(), a)
             if s == "return": self.step(); return self.done(Return(None if self.k in "NE" or self.at(";") else self.star_list()), a)
             if s == "raise":
@@ -2621,7 +2611,7 @@ class _Parser:
                     exc = self.test()
                     if self.take("from"): cause = self.test()
                 return self.done(Raise(exc, cause), a)
-            if s in ("global", "nonlocal"):
+)VX", R"VX(            if s in ("global", "nonlocal"):
                 self.step()
                 names = [self.name()]
                 while self.take(","): names.append(self.name())
@@ -2875,7 +2865,7 @@ class _Parser:
         p = self.pattern()
         if self.at("|"):
             items = [p]
-)VX", R"VX(            while self.take("|"): items.append(self.pattern())
+            while self.take("|"): items.append(self.pattern())
             p = self.done(MatchOr(items), a)
         if self.take("as"): p = self.done(MatchAs(p, self.name()), a)
         return p
@@ -2887,7 +2877,7 @@ class _Parser:
         if self.k == "w" and self.s in _CONST: return self.done(MatchSingleton(_CONST[self.step()[1]]), a)
         if self.k == "n":
             n = self.step()[1]
-            if not self.at(".", "("): return self.done(MatchAs(None, None if n == "_" else n), a)
+)VX", R"VX(            if not self.at(".", "("): return self.done(MatchAs(None, None if n == "_" else n), a)
             e = self.done(Name(n, Load()), a)
             while self.take("."): e = self.done(Attribute(e, self.name(), Load()), a)
             if not self.take("("): return self.done(MatchValue(e), a)
@@ -3134,7 +3124,7 @@ class _Parser:
                     if len(items) == 1 and self.at("for", "async"): g = self.comprehensions(); self.need("]"); return self.done(ListComp(items[0], g), a)
                     if not self.take(","): break
                 self.need("]")
-)VX", R"VX(                return self.done(List(items, Load()), a)
+                return self.done(List(items, Load()), a)
             if s == "{":
                 self.step()
                 if self.take("}"): return self.done(Dict([], []), a)
@@ -3144,7 +3134,7 @@ class _Parser:
                     else:
                         e = self.star_named()
                         if items is None and not keys and not self.at(":"): items = []
-                        if items is not None:
+)VX", R"VX(                        if items is not None:
                             items.append(e)
                             if len(items) == 1 and self.at("for", "async"): g = self.comprehensions(); self.need("}"); return self.done(SetComp(e, g), a)
                         else:
@@ -3346,7 +3336,7 @@ def dump(node, annotate_fields=True, include_attributes=False, *, indent=None, s
                     if not names: args += held; held = []
                 t, s = go(v, level)
                 simple = simple and s
-)VX", R"VX(                args.append(f"{f}={t}" if names else t)
+                args.append(f"{f}={t}" if names else t)
             if include_attributes:
                 for a in n._attributes:
                     try: v = getattr(n, a)
@@ -3356,11 +3346,14 @@ def dump(node, annotate_fields=True, include_attributes=False, *, indent=None, s
                     simple = simple and s
                     args.append(f"{a}={t}")
             if simple and len(args) <= 3: return f"{cls.__name__}({', '.join(args)})", not args
-            return f"{cls.__name__}({pre}{sep.join(args)})", False
+)VX", R"VX(            return f"{cls.__name__}({pre}{sep.join(args)})", False
         if isinstance(n, list): return (f"[{pre}{sep.join([go(x, level)[0] for x in n])}]", False) if n else ("[]", True)
         return repr(n), True
     return go(node)[0]
 def copy_location(new_node, old_node):
+    if old_node._attributes == new_node._attributes == _POS and __lacks(old_node, _POS) is None:
+        v = old_node.lineno, old_node.col_offset, old_node.end_lineno, old_node.end_col_offset
+        if v[0] is not None and v[1] is not None: __set_fields(new_node, _POS, v); return new_node
     for a in _POS:
         if a in old_node._attributes and a in new_node._attributes:
             v = getattr(old_node, a, None)
@@ -3591,10 +3584,10 @@ class _Writer:
     def s_ClassDef(self, n):
         if self.out or self.pad: self.out.append(""); self.where.append(self.now)
         for d in n.decorator_list: self.line("@" + self.e(d))
-)VX", R"VX(        a = [self.e(b) for b in n.bases] + [self.kw(k) for k in n.keywords]
+        a = [self.e(b) for b in n.bases] + [self.kw(k) for k in n.keywords]
         self.line(f"class {self.name(n.name)}{self.params(n)}{'(' + ', '.join(a) + ')' if a else ''}:")
         self.body(n.body, True)
-    def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{self.name(k.arg)}={self.e(k.value)}"
+)VX", R"VX(    def kw(self, k): return f"**{self.e(k.value)}" if k.arg is None else f"{self.name(k.arg)}={self.e(k.value)}"
     def arg(self, a): return self.name(a.arg) + (f": {self.e(a.annotation)}" if a.annotation else "")
     def args(self, g):
         pos, out = g.posonlyargs + g.args, []
@@ -3762,20 +3755,18 @@ def unparse(ast_obj):
 def _compile(tree, filename, mode):
     """For compile(): the text of a tree and the line of the tree for each line of the text."""
     want = {"exec": Module, "eval": Expression, "single": Interactive}.get(mode)
-)VX", R"VX(    if want is None: raise ValueError("compile() mode must be 'exec', 'eval' or 'single'")
+    if want is None: raise ValueError("compile() mode must be 'exec', 'eval' or 'single'")
     if not isinstance(tree, want): raise TypeError(f"expected {want.__name__} node, got {type(tree).__name__}")
     _check(tree)
     if mode == "eval": return unparse(tree), [getattr(tree.body, "lineno", 1)]
-    w = _Writer()
+)VX", R"VX(    w = _Writer()
     w.compiling = True
     for x in tree.body: w.stmt(x)
     return "\n".join(w.out), w.where
 def _check(tree):
     for n in walk(tree):
-        for a in ("lineno", "col_offset"):
-            if a in n._attributes and not hasattr(n, a): raise TypeError(f"required field \"{a}\" missing from {_BASES[type(n).__mro__[1].__name__] if type(n).__mro__[1].__name__ in _BASES else type(n).__name__}")
-        for f in n._fields:
-            if not hasattr(n, f): raise TypeError(f"required field \"{f}\" missing from {type(n).__name__}")
+        if n._attributes and (a := __lacks(n, n._attributes[:2])) is not None: raise TypeError(f"required field \"{a}\" missing from {_BASES[type(n).__mro__[1].__name__] if type(n).__mro__[1].__name__ in _BASES else type(n).__name__}")
+        if (f := __lacks(n, n._fields)) is not None: raise TypeError(f"required field \"{f}\" missing from {type(n).__name__}")
 _BASES = {"stmt": "stmt", "expr": "expr", "excepthandler": "excepthandler", "pattern": "pattern"}
 )VX", nullptr};
 const char* const M17[] = {R"VX(# Names of the event loop that other packages look for.
@@ -6850,10 +6841,7 @@ class _GeneratorContext(ContextDecorator):
             raise RuntimeError("generator didn't yield") from None
     def __exit__(self, kind, value, tb):
         if kind is None:
-            try:
-                next(self.gen)
-            except StopIteration:
-                return False
+            if next(self.gen, _DONE) is _DONE: return False
             raise RuntimeError("generator didn't stop")
         if value is None:
             value = kind()
@@ -6867,6 +6855,7 @@ class _GeneratorContext(ContextDecorator):
             raise
         raise RuntimeError("generator didn't stop after throw()")
 
+_DONE = object()
 def contextmanager(func):
     @wraps(func)
     def helper(*args, **kw):
@@ -18304,9 +18293,7 @@ class Match:
     lastindex = property(lambda self: None if self._s[-1] < 0 else self._s[-1])
     @property
     def lastgroup(self):
-        i = self._s[-1]
-        for k, v in self.re.groupindex.items():
-            if v == i: return k
+        return self.re._by.get(self._s[-1])
     def _idx(self, g):
         if isinstance(g, str):
             i = self.re.groupindex.get(g)
@@ -18316,18 +18303,13 @@ class Match:
         if g < 0 or g > self.re.groups: raise IndexError("no such group")
         return g
     def _one(self, g):
-        i = 2 * self._idx(g)
+        i = 2 * g if type(g) is int and 0 <= g <= self.re.groups else 2 * self._idx(g)
         s, e = self._s[i], self._s[i + 1]
         return None if s < 0 or e < 0 else self.string[s:e]
-    def group(self, *gs): return self._one(0) if not gs else self._one(gs[0]) if len(gs) == 1 else tuple([self._one(g) for g in gs])
-    def __getitem__(self, g): return self._one(g)
     def groups(self, default=None):
         s, t = self._s, self.string
         return tuple([t[s[i]:s[i + 1]] if s[i] >= 0 and s[i + 1] >= 0 else default for i in range(2, len(s) - 1, 2)])
     def groupdict(self, default=None): return {k: default if (x := self._one(v)) is None else x for k, v in self.re.groupindex.items()}
-    def start(self, g=0): return self._s[2 * self._idx(g)] if self._s[2 * self._idx(g) + 1] >= 0 else -1
-    def end(self, g=0): return self._s[2 * self._idx(g) + 1]
-    def span(self, g=0): return (self.start(g), self.end(g))
     @property
     def regs(self): return tuple([(self._s[i], self._s[i + 1]) for i in range(0, len(self._s) - 1, 2)])
     def expand(self, template): return _expand(self, _template(self.re, template))
@@ -18336,8 +18318,12 @@ class Match:
     def __repr__(self): return f"<re.Match object; span={self.span()}, match={self._one(0)!r}>"
     def __class_getitem__(cls, i): return cls
 
+_native_methods = __re_methods(Match)
+Match.group, Match.start, Match.end, Match.span = _native_methods[3:]
+Match.__getitem__ = _native_methods[3]
+
 class Pattern:
-    __slots__ = ("pattern", "flags", "groups", "groupindex", "_run", "_t")
+    __slots__ = ("pattern", "flags", "groups", "groupindex", "_run", "_t", "_by")
     def __init__(self, pattern, flags=0):
         global _now
         if not isinstance(pattern, (str, bytes)): raise TypeError("first argument must be string or compiled pattern")
@@ -18349,20 +18335,13 @@ class Pattern:
         _now = pattern
         self.pattern, self._t = pattern, {}
         self._run, self.groups, self.groupindex, self.flags = __re_compile(pattern, flags)
-    def match(self, string, pos=0, endpos=None):
-        s = self._run(0, string, pos, endpos, None)
-        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
-    def search(self, string, pos=0, endpos=None):
-        s = self._run(1, string, pos, endpos, None)
-        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
-    def fullmatch(self, string, pos=0, endpos=None):
-        s = self._run(2, string, pos, endpos, None)
-        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
+        self._by = {v: k for k, v in self.groupindex.items()}
+    match, search, fullmatch = _native_methods[:3]
     def finditer(self, string, pos=0, endpos=None): return self._iter(string, pos, endpos, self._run(3, string, pos, endpos, 16))
     def _iter(self, string, pos, endpos, found):
         end, k, n = len(string) if endpos is None else min(endpos, len(string)), max(pos, 0), 16
         while found:
-            for s in found: yield Match(self, string, s, k, end)
+            for s in found: yield __make(Match, self, string, s, k, end)
             if len(found) < n: return
             n = 256
             found = self._run(3, string, found[-1][1], endpos, n, found[-1][0] == found[-1][1])
@@ -18498,7 +18477,7 @@ def compile(pattern, flags=0): return _compile(pattern, flags)
 def match(pattern, string, flags=0): return _compile(pattern, flags).match(string)
 def search(pattern, string, flags=0): return _compile(pattern, flags).search(string)
 def fullmatch(pattern, string, flags=0): return _compile(pattern, flags).fullmatch(string)
-)VX", R"VX(def findall(pattern, string, flags=0): return _compile(pattern, flags).findall(string)
+def findall(pattern, string, flags=0): return _compile(pattern, flags).findall(string)
 def finditer(pattern, string, flags=0): return _compile(pattern, flags).finditer(string)
 def sub(pattern, repl, string, count=0, flags=0): return _compile(pattern, flags).subn(repl, string, count)[0]
 def subn(pattern, repl, string, count=0, flags=0): return _compile(pattern, flags).subn(repl, string, count)

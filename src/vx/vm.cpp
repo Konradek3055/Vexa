@@ -517,6 +517,9 @@ void VM::fail(const char* kind, const std::string& m) { throw VxError(m, 0, kind
 
 void VM::failKey(Value key, const std::string& m) {
     if (!errClasses.count("KeyError")) fail("KeyError", m);
+    throwValue(keyError(key, m));
+}
+Value VM::keyError(Value key, const std::string& m) {
     roots.push_back(key);
     Value v = makeError("KeyError", m);
     roots.push_back(v);
@@ -524,7 +527,7 @@ void VM::failKey(Value key, const std::string& m) {
     ((ObjInst*)v.o)->fields[str("args")] = Value::obj(args);
     roots.pop_back();
     roots.pop_back();
-    throwValue(v);
+    return v;
 }
 
 Value VM::makeError(const std::string& kind, const std::string& msg) {
@@ -801,6 +804,7 @@ void VM::gc(bool full, bool nested) {
         }
         weaks.swap(live);
     }
+    allClasses.erase(std::remove_if(allClasses.begin(), allClasses.end(), [](ObjClass* c) { return !c->marked; }), allClasses.end());
     // Weak string table (a small collection takes the dying texts out one by one)
     if (full) {
         // only live strings stay (no new allocation unless the table is far too large)
@@ -1595,7 +1599,25 @@ void VM::computeMro(ObjClass* c) {
     c->mro = std::move(out);
 }
 
+/** getattr() for callers that expect the attribute to be missing: no exception for the usual case. false: there is none. */
+bool VM::findAttr(Value obj, ObjStr* name, Value& out) {
+    missed = false;
+    quietMiss = true;
+    const size_t fr = frames.size(), st = sp, hd = handlers.size();
+    try { out = getAttr(obj, name); }
+    catch (VxError& e) {
+        if (!errorIs(e, "AttributeError")) throw;
+        closeUpvals(st);
+        frames.resize(fr);
+        sp = st;
+        handlers.resize(hd);
+        return false;
+    }
+    return !std::exchange(missed, false);
+}
+
 Value VM::getAttr(Value obj, ObjStr* name) {
+    const bool quiet = std::exchange(quietMiss, false);
     if (obj.isObj() && obj.o->sub == 2) {
         auto* c = ((ObjInst*)obj.o)->cls;
         if (Value* m = c->lookup(str("__getattribute__"))) {
@@ -1610,6 +1632,7 @@ Value VM::getAttr(Value obj, ObjStr* name) {
             }
         }
     }
+    quietMiss = quiet;
     return getAttrRaw(obj, name);
 }
 
@@ -1663,7 +1686,10 @@ Value VM::memberOf(Value obj, Value m, ObjClass* cls, ObjStr* name, bool hook) {
     return callValue(*cls->lookup(ga), 2, args);
 }
 
+template <class F> static void eachClass(VM& vm, F f) { for (ObjClass* c : vm.allClasses) f((Obj*)c); }
+
 Value VM::getAttrRaw(Value obj, ObjStr* name) {
+    const bool quiet = std::exchange(quietMiss, false);
     const bool hook = !std::exchange(skipGetattr, false);        // object.__getattribute__ never asks __getattr__
     if (obj.isObj() && obj.o->sub == 1) {            // instance of class X(dict)
         auto* si = subInfo(obj.o);
@@ -1711,6 +1737,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 ObjStr*& gaKey = nameCache[GA];
                 if (!gaKey) gaKey = str(GA);
                 if (Value* ga = hook ? in->cls->lookup(gaKey) : nullptr) { Value args[2] = {obj, Value::obj(name)}; return callValue(*ga, 2, args); }
+                if (quiet) { missed = true; return Value(); }
                 fail("AttributeError", "'" + in->cls->name->s + "' object has no attribute '" + name->s + "'");
             }
             case OT::Class: {
@@ -1737,7 +1764,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     return Value::obj(alloc<ObjBound>(obj, Value::obj(alloc<ObjNative>(ns, [subs](VM& vm, int, Value* a, const KwArgs*) -> Value {
                         if (!subs) { Value m = vm.getAttr(a[0], vm.str("__mro__")); ObjList* l = vm.list(); l->v = ((ObjList*)m.o)->v; return Value::obj(l); }
                         ObjList* l = vm.list();
-                        vm.eachObj([&](Obj* o) { if (o->type == OT::Class) for (auto* b : ((ObjClass*)o)->bases) if (b == a[0].o) l->v.push_back(Value::obj(o)); });
+                        eachClass(vm, [&](Obj* o) { if (o->type == OT::Class) for (auto* b : ((ObjClass*)o)->bases) if (b == a[0].o) l->v.push_back(Value::obj(o)); });
                         std::sort(l->v.begin(), l->v.end(), [](const Value& x, const Value& y) { return ((ObjClass*)x.o)->serial < ((ObjClass*)y.o)->serial; });
                         return Value::obj(l);
                     }))));
@@ -1782,6 +1809,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 if (objectClass) if (Value* om = objectClass->lookup(name)) return om->isObj() && om->o->type == OT::Desc ? ((ObjDesc*)om->o)->fn : *om;
                 for (auto* k : ((ObjClass*)obj.o)->mro.empty() ? std::vector<ObjClass*>{(ObjClass*)obj.o} : ((ObjClass*)obj.o)->mro) if (!k->slots.empty() && k->slotAllowed(name)) { Value a[2] = {Value::obj(k), Value::obj(name)}; return callValue(getAttr(importModule(str("_types")), str("_member")), 2, a); }       // P.x of a class with __slots__
                 if (c->meta) if (Value* ga = c->meta->lookup(str("__getattr__"))) { Value args[2] = {obj, Value::obj(name)}; return callValue(*ga, 2, args); }
+                if (quiet) { missed = true; return Value(); }
                 fail("AttributeError", "type object '" + ((ObjClass*)obj.o)->name->s + "' has no attribute '" + name->s + "'");
             }
             case OT::Closure: {
@@ -1858,7 +1886,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     if (name->s == "__class__") return typeOf(obj);
                     if (name->s == "__subclasses__") return Value::obj(holding("__subclasses__", obj, [n = (ObjNative*)obj.o](VM& vm, int, Value*, const KwArgs*) -> Value {
                         ObjList* l = vm.list();
-                        vm.eachObj([&](Obj* o) { if (o->type == OT::Class && ((ObjClass*)o)->nat == n && ((ObjClass*)o)->natAt >= 0) l->v.push_back(Value::obj(o)); });
+                        eachClass(vm, [&](Obj* o) { if (o->type == OT::Class && ((ObjClass*)o)->nat == n && ((ObjClass*)o)->natAt >= 0) l->v.push_back(Value::obj(o)); });
                         std::sort(l->v.begin(), l->v.end(), [](const Value& x, const Value& y) { return ((ObjClass*)x.o)->serial < ((ObjClass*)y.o)->serial; });
                         if (n->name == "int") l->v.insert(l->v.begin(), vm.global("bool"));
                         return Value::obj(l);
@@ -1883,7 +1911,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                     if (argc < 2 || a[1].isNil()) return a[0];
                     return Value::obj(vm.alloc<ObjBound>(a[1], a[0]));
                 }))));
-                if (n->isType) fail("AttributeError", "type object '" + n->name + "' has no attribute '" + name->s + "'");
+                if (n->isType) { if (quiet) { missed = true; return Value(); } fail("AttributeError", "type object '" + n->name + "' has no attribute '" + name->s + "'"); }
                 break;
             }
             case OT::Bound: {
@@ -1918,6 +1946,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 // a submodule imported by someone else: `import os.path` / `import pkg.sub`
                 Value* mn = dd->find(strv("__name__"));
                 if (mn && mn->isObj() && mn->o->type == OT::Str) if (Value* sm = modules->find(text(((ObjStr*)mn->o)->s + "." + name->s))) return *sm;
+                if (quiet) { missed = true; return Value(); }
                 fail("AttributeError", "module '" + (mn ? toStr(*mn) : "?") + "' has no attribute '" + name->s + "'");
             }
             case OT::Desc: {
@@ -2035,7 +2064,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
         return r;
     });
     bool exists = !obj.isNil() && (builtinHas(rawTypeName(obj), name->s) || (obj.isObj() && obj.o->type == OT::Vec));
-    if (!exists) fail("AttributeError", std::string("'") + (obj.isNil() ? "NoneType" : typeName(obj)) + "' object has no attribute '" + name->s + "'");
+    if (!exists) { if (quiet) { missed = true; return Value(); } fail("AttributeError", std::string("'") + (obj.isNil() ? "NoneType" : typeName(obj)) + "' object has no attribute '" + name->s + "'"); }
     return Value::obj(alloc<ObjBound>(obj, Value::obj(n)));
 }
 
@@ -3104,7 +3133,7 @@ void VM::runMain(const std::string& source, const std::string& name) {
 
 /** `mod` got a name that the root globals have too: cached lookups that found the old one are forgotten. */
 void VM::shadowed(ObjDict* mod) {
-    eachObj([&](Obj* o) { if (o->type == OT::Func && ((ObjFunc*)o)->globals == mod) std::fill(((ObjFunc*)o)->gcache.begin(), ((ObjFunc*)o)->gcache.end(), 0u); });
+    mod->shadows++;
 }
 
 void VM::run(const std::string& source, const std::string& name) {
@@ -3349,6 +3378,32 @@ void VM::execute(size_t stopDepth, bool single) {
 #define KSTR(i) ((ObjStr*)(*consts)[i].o)
 
     ObjDict* G = frames.back().cl->fn->globals ? frames.back().cl->fn->globals : globals;   // globals of the running function's module
+    uint32_t target = 0;
+    /** Is there a try block for this error in the frames of this call? Then the frames above it go away, and the program goes on at `target`. */
+    auto handle = [&](VxError& e) {
+        if (bareRaise) { bareRaise = false; e.traceLo = std::min(e.traceLo, frames.empty() ? 0 : frames.size() - 1); }
+        // The nearest try-block in the frames of this execute() call
+        if (!e.fatal && !handlers.empty() && handlers.back().frame >= stopDepth && handlers.back().frame < frames.size()) {
+            Handler h = handlers.back();
+            noteTrace(e, h.frame);
+            handlers.pop_back();
+            closeUpvals(h.stack);
+            frames.resize(h.frame + 1);
+            sp = h.stack;
+            Value exc = e.payload;
+            if (exc.isNil()) {
+                std::string msg = e.what();
+                exc = makeError(e.kind, msg);
+            }
+            settleError(e, exc);
+            prevExc = h.exc;
+            curExc = exc;
+            push(exc);
+            target = h.target;
+            return true;
+        }
+        return false;
+    };
     int tick = single ? 2 : 64;      // the budget is charged every 64 instructions (a local counter in a register: cheap)
     while (true) {
         try {
@@ -3383,6 +3438,11 @@ void VM::execute(size_t stopDepth, bool single) {
                         if (gc_.size() <= arg) gc_.resize(f->cl->fn->consts.size(), 0);
                         uint32_t c = gc_[arg];
                         const Value& key = (*consts)[arg];
+                        if ((c & 0x80000000u) && G->shadows != f->cl->fn->gshadows) [[unlikely]] {      // a built-in name may be hidden by now
+                            for (uint32_t& x : gc_) if (x & 0x80000000u) x = 0;
+                            f->cl->fn->gshadows = G->shadows;
+                            c = 0;
+                        }
                         if (c) [[likely]] {
                             ObjDict* d = (c & 0x80000000u) ? globals : G;
                             uint32_t i = (c & 0x7FFFFFFFu) - 1;
@@ -3464,7 +3524,24 @@ void VM::execute(size_t stopDepth, bool single) {
                         setAttr(o, KSTR(arg), v);
                         break;
                     }
-                    case OP_GET_INDEX: { SAVE(); Value i = pop(); Value o = pop(); push(getIndex(o, i)); break; }
+                    case OP_GET_INDEX: {
+                        SAVE();
+                        Value i = pop(), o = pop();
+                        if (o.isObj() && o.o->type == OT::Dict && !o.o->sub && !((ObjDict*)o.o)->isSet) {
+                            if (const Value* v = ((ObjDict*)o.o)->look(i)) { push(*v); break; }
+                            if (errClasses.count("KeyError")) {         // often expected: no detour through C++ when the handler is near
+                                VxError e("KeyError", 0, "KeyError");
+                                e.payload = keyError(i, "Key not found: " + toStr(i, true) + " in dict");
+                                e.pending = true;
+                                if (!handle(e)) throw e;
+                                RELOAD();
+                                ip = f->cl->fn->code.data() + target;
+                                break;
+                            }
+                        }
+                        push(getIndex(o, i));
+                        break;
+                    }
                     case OP_SET_INDEX: {
                         SAVE();
                         Value o, i, v;
@@ -4248,7 +4325,16 @@ void VM::execute(size_t stopDepth, bool single) {
                         Value v = arg == 1 ? curExc : pop();
                         if (arg == 1 && v.isNil()) fail("RuntimeError", "No active exception to reraise");
                         bareRaise = arg == 1 || arg == 3;           // the traceback already has this frame
-                        throwValue(v);
+                        if (v.isObj() && v.o->type == OT::Class) v = callValue(v, 0, nullptr);
+                        if (!(v.isObj() && v.o->type == OT::Inst)) throwValue(v);
+                        // as throwValue(), without the detour through C++ when the handler is near
+                        VxError e(((ObjInst*)v.o)->cls->name->s, 0, ((ObjInst*)v.o)->cls->name->s);
+                        e.payload = v;
+                        e.pending = true;
+                        if (!handle(e)) throw e;
+                        RELOAD();
+                        ip = f->cl->fn->code.data() + target;
+                        break;
                     }
                     case OP_EXC_SAVE: slots[arg] = prevExc; prevExc = Value::nil(); break;
                     case OP_EXC_RESTORE: curExc = slots[arg]; if (curExc.isNil()) curExc = Value::nil(); break;
@@ -4422,28 +4508,7 @@ void VM::execute(size_t stopDepth, bool single) {
             }
         } catch (VxError& e) {
             int line = e.line ? e.line : currentLine();
-            if (bareRaise) { bareRaise = false; e.traceLo = std::min(e.traceLo, frames.empty() ? 0 : frames.size() - 1); }
-            // The nearest try-block in the frames of this execute() call
-            if (!e.fatal && !handlers.empty() && handlers.back().frame >= stopDepth && handlers.back().frame < frames.size()) {
-                Handler h = handlers.back();
-                noteTrace(e, h.frame);
-                handlers.pop_back();
-                closeUpvals(h.stack);
-                frames.resize(h.frame + 1);
-                sp = h.stack;
-                Value exc = e.payload;
-                if (exc.isNil()) {
-                    std::string msg = e.what();
-                    exc = makeError(e.kind, msg);
-                }
-                settleError(e, exc);
-                prevExc = h.exc;
-                curExc = exc;
-                push(exc);
-                RELOAD();
-                ip = f->cl->fn->code.data() + h.target;
-                continue;
-            }
+            if (handle(e)) { RELOAD(); ip = f->cl->fn->code.data() + target; continue; }
             VxError up(e.what(), line, e.kind);
             up.pending = e.pending;
             up.payload = e.payload;

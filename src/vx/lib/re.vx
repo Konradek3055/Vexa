@@ -30,9 +30,7 @@ class Match:
     lastindex = property(lambda self: None if self._s[-1] < 0 else self._s[-1])
     @property
     def lastgroup(self):
-        i = self._s[-1]
-        for k, v in self.re.groupindex.items():
-            if v == i: return k
+        return self.re._by.get(self._s[-1])
     def _idx(self, g):
         if isinstance(g, str):
             i = self.re.groupindex.get(g)
@@ -42,18 +40,13 @@ class Match:
         if g < 0 or g > self.re.groups: raise IndexError("no such group")
         return g
     def _one(self, g):
-        i = 2 * self._idx(g)
+        i = 2 * g if type(g) is int and 0 <= g <= self.re.groups else 2 * self._idx(g)
         s, e = self._s[i], self._s[i + 1]
         return None if s < 0 or e < 0 else self.string[s:e]
-    def group(self, *gs): return self._one(0) if not gs else self._one(gs[0]) if len(gs) == 1 else tuple([self._one(g) for g in gs])
-    def __getitem__(self, g): return self._one(g)
     def groups(self, default=None):
         s, t = self._s, self.string
         return tuple([t[s[i]:s[i + 1]] if s[i] >= 0 and s[i + 1] >= 0 else default for i in range(2, len(s) - 1, 2)])
     def groupdict(self, default=None): return {k: default if (x := self._one(v)) is None else x for k, v in self.re.groupindex.items()}
-    def start(self, g=0): return self._s[2 * self._idx(g)] if self._s[2 * self._idx(g) + 1] >= 0 else -1
-    def end(self, g=0): return self._s[2 * self._idx(g) + 1]
-    def span(self, g=0): return (self.start(g), self.end(g))
     @property
     def regs(self): return tuple([(self._s[i], self._s[i + 1]) for i in range(0, len(self._s) - 1, 2)])
     def expand(self, template): return _expand(self, _template(self.re, template))
@@ -62,8 +55,12 @@ class Match:
     def __repr__(self): return f"<re.Match object; span={self.span()}, match={self._one(0)!r}>"
     def __class_getitem__(cls, i): return cls
 
+_native_methods = __re_methods(Match)
+Match.group, Match.start, Match.end, Match.span = _native_methods[3:]
+Match.__getitem__ = _native_methods[3]
+
 class Pattern:
-    __slots__ = ("pattern", "flags", "groups", "groupindex", "_run", "_t")
+    __slots__ = ("pattern", "flags", "groups", "groupindex", "_run", "_t", "_by")
     def __init__(self, pattern, flags=0):
         global _now
         if not isinstance(pattern, (str, bytes)): raise TypeError("first argument must be string or compiled pattern")
@@ -75,20 +72,13 @@ class Pattern:
         _now = pattern
         self.pattern, self._t = pattern, {}
         self._run, self.groups, self.groupindex, self.flags = __re_compile(pattern, flags)
-    def match(self, string, pos=0, endpos=None):
-        s = self._run(0, string, pos, endpos, None)
-        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
-    def search(self, string, pos=0, endpos=None):
-        s = self._run(1, string, pos, endpos, None)
-        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
-    def fullmatch(self, string, pos=0, endpos=None):
-        s = self._run(2, string, pos, endpos, None)
-        return None if s is None else Match(self, string, s, max(pos, 0), len(string) if endpos is None else min(endpos, len(string)))
+        self._by = {v: k for k, v in self.groupindex.items()}
+    match, search, fullmatch = _native_methods[:3]
     def finditer(self, string, pos=0, endpos=None): return self._iter(string, pos, endpos, self._run(3, string, pos, endpos, 16))
     def _iter(self, string, pos, endpos, found):
         end, k, n = len(string) if endpos is None else min(endpos, len(string)), max(pos, 0), 16
         while found:
-            for s in found: yield Match(self, string, s, k, end)
+            for s in found: yield __make(Match, self, string, s, k, end)
             if len(found) < n: return
             n = 256
             found = self._run(3, string, found[-1][1], endpos, n, found[-1][0] == found[-1][1])

@@ -927,6 +927,99 @@ Value operate(VM& vm, const std::shared_ptr<Program>& prog, bool bytes, int argc
 
 void VM::installRegexNatives() {
     // __re_compile(pattern, flags) → (function that runs it, number of groups, {name: number}, flags)
+    // __re_methods(Match, IndexError text…) → match, search, fullmatch of Pattern; group, start, end, span of Match: programs call them very often
+    defineNative("__re_methods", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc != 1 || !a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "__re_methods(class)");
+        auto* cls = (ObjClass*)a[0].o;
+        ObjList* kept = vm.list();                          // the class and the names: what the functions below use stays alive
+        const Value keep = Value::obj(kept);
+        Rooted<ValVec> hold(vm, std::initializer_list<Value>{keep});
+        kept->v.push_back(a[0]);
+        auto name = [&](const char* n) { ObjStr* s = vm.str(n); kept->v.push_back(Value::obj(s)); return s; };
+        struct Names { ObjStr *re, *string, *s, *pos, *endpos, *run, *groups, *index; };
+        const Names n{name("re"), name("string"), name("_s"), name("pos"), name("endpos"), name("_run"), name("groups"), name("groupindex")};
+        static const auto get = [](VM& vm, Value o, ObjStr* k) -> Value {
+            if (!o.isObj() || o.o->type != OT::Inst) vm.fail("TypeError", "descriptor requires a re object");
+            auto& f = ((ObjInst*)o.o)->fields;
+            const size_t i = f.index(k);
+            if (i == f.size()) return vm.getAttr(o, k);
+            return f.read(i);
+        };
+        ObjList* out = vm.list();
+        out->tuple = true;
+        hold.push_back(Value::obj(out));
+        auto add = [&](const char* what, NativeFn f) { ObjNative* x = vm.holding(what, keep, std::move(f)); out->v.push_back(Value::obj(x)); };
+        const char* kinds[] = {"match", "search", "fullmatch"};
+        for (int kind = 0; kind < 3; kind++) add(kinds[kind], [cls, n, kind](VM& vm, int argc, Value* a, const KwArgs* kw) {
+            Value v[4] = {argc > 0 ? a[0] : Value::nil(), argc > 1 ? a[1] : Value::nil(), argc > 2 ? a[2] : Value::num(0), argc > 3 ? a[3] : Value::nil()};
+            bool text = argc > 1, known = false;
+            if (argc < 1 || argc > 4) vm.fail("TypeError", "match() takes 1 to 3 arguments");
+            if (kw) for (auto& [k, x] : *kw) { if (k == n.string) { v[1] = x; text = true; } else if (k == n.pos) v[2] = x; else if (k == n.endpos) v[3] = x; else vm.fail("TypeError", "match() got an unexpected keyword argument '" + k->s + "'"); }
+            if (!text) vm.fail("TypeError", "match() missing required argument 'string' (pos 1)");
+            const Value run = get(vm, v[0], n.run);
+            Value args[5] = {Value::num(kind), v[1], v[2], v[3], Value::nil()};
+            const Value s = run.isObj() && run.o->type == OT::Native ? ((ObjNative*)run.o)->fn(vm, 5, args, nullptr) : vm.callValue(run, 5, args);
+            if (s.isNil()) return s;
+            const double len = v[1].isObj() && v[1].o->type == OT::Str ? (double)((ObjStr*)v[1].o)->chars() : v[1].isObj() && v[1].o->type == OT::Bytes ? (double)((ObjBytes*)v[1].o)->data.size() : vm.instanceOp(v[1], "__len__", Value::nil(), known).n;
+            ObjInst* in = vm.newInst(cls);
+            in->fields[n.re] = v[0];
+            in->fields[n.string] = v[1];
+            in->fields[n.s] = s;
+            const double p = v[2].isNum() ? v[2].n : (double)vm.intArg(v[2], "pos");
+            in->fields[n.pos] = Value::num(std::min(std::max(p, 0.0), len));
+            in->fields[n.endpos] = Value::num(v[3].isNil() ? len : std::max(0.0, std::min((double)vm.intArg(v[3], "endpos"), len)));
+            if (in->fields.n > cls->fieldHint) cls->fieldHint = in->fields.n;
+            return Value::obj(in);
+        });
+        // number of a group given by number or name
+        static const auto group = [](VM& vm, const Names& n, Value m, Value g) -> size_t {
+            const Value re = get(vm, m, n.re);
+            if (g.isObj() && g.o->type == OT::Str) {
+                const Value names = get(vm, re, n.index);
+                const Value* v = names.isObj() && names.o->type == OT::Dict ? ((ObjDict*)names.o)->look(g) : nullptr;
+                if (!v) vm.fail("IndexError", "no such group");
+                return (size_t)v->n;
+            }
+            const int64_t k = vm.intArg(g, "group"), most = vm.intArg(get(vm, re, n.groups), "groups");
+            if (k < 0 || k > most) vm.fail("IndexError", "no such group");
+            return (size_t)k;
+        };
+        static const auto spans = [](VM& vm, const Names& n, Value m) -> const ValVec& { return ((ObjList*)get(vm, m, n.s).o)->v; };
+        static const auto one = [](VM& vm, const Names& n, Value m, Value g) -> Value {
+            const size_t k = g.isNum() && !g.fl && g.n == 0 ? 0 : group(vm, n, m, g);
+            const ValVec& s = spans(vm, n, m);
+            const double from = s[2 * k].n, to = s[2 * k + 1].n;
+            if (from < 0 || to < 0) return Value::nil();
+            const Value t = get(vm, m, n.string);
+            if (t.isObj() && t.o->type == OT::Str && !t.o->sub && ((ObjStr*)t.o)->isAscii()) return vm.strv(std::string_view(((ObjStr*)t.o)->s).substr((size_t)from, (size_t)std::max(0.0, to - from)));
+            return vm.sliceGet(t, s[2 * k], s[2 * k + 1], Value::nil());
+        };
+        add("group", [n](VM& vm, int argc, Value* a, const KwArgs*) {
+            if (argc <= 1) return one(vm, n, a[0], Value::num(0));
+            if (argc == 2) return one(vm, n, a[0], a[1]);
+            ObjList* t = vm.list();
+            t->tuple = true;
+            Rooted<ValVec> hold(vm, std::initializer_list<Value>{Value::obj(t)});
+            for (int i = 1; i < argc; i++) t->v.push_back(one(vm, n, a[0], a[i]));
+            return Value::obj(t);
+        });
+        static const auto limit = [](VM& vm, const Names& n, int argc, Value* a, int which) -> Value {
+            if (argc > 2) vm.fail("TypeError", "expected at most 1 argument");
+            const size_t k = argc > 1 ? group(vm, n, a[0], a[1]) : 0;
+            const ValVec& s = spans(vm, n, a[0]);
+            return s[2 * k].n < 0 || s[2 * k + 1].n < 0 ? Value::num(-1) : s[2 * k + (size_t)which];
+        };
+        add("start", [n](VM& vm, int argc, Value* a, const KwArgs*) { return limit(vm, n, argc, a, 0); });
+        add("end", [n](VM& vm, int argc, Value* a, const KwArgs*) { return limit(vm, n, argc, a, 1); });
+        add("span", [n](VM& vm, int argc, Value* a, const KwArgs*) {
+            const Value x = limit(vm, n, argc, a, 0), y = limit(vm, n, argc, a, 1);
+            ObjList* t = vm.list();
+            t->tuple = true;
+            t->v = {x, y};
+            return Value::obj(t);
+        });
+        return Value::obj(out);
+    });
     defineNative("__re_compile", [](VM& vm, int argc, Value* a, const KwArgs*) {
         const bool bytes = argc > 0 && a[0].isObj() && a[0].o->type == OT::Bytes;
         if (argc < 2 || !a[0].isObj() || (a[0].o->type != OT::Str && !bytes)) vm.fail("TypeError", "first argument must be string or compiled pattern");

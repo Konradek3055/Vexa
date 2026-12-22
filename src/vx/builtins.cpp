@@ -1494,23 +1494,15 @@ void VM::builtins() {
         needArgs(vm, "hasattr", argc, 2, 2);
         ObjStr* n = vm.intern(asStr(vm, a[1], "hasattr"));
         if (a[0].isObj() && a[0].o->type == OT::Inst && !a[0].o->sub) { auto* in = (ObjInst*)a[0].o; if (in->fields.count(n)) return Value::boolean(true); }
-        size_t fr = vm.frames.size(), st = vm.sp, hd = vm.handlers.size();
-        try { vm.getAttr(a[0], n); return Value::boolean(true); }
-        catch (VxError& e) {
-            if (!vm.errorIs(e, "AttributeError")) throw;
-            vm.closeUpvals(st); vm.frames.resize(fr); vm.sp = st; vm.handlers.resize(hd);
-            return Value::boolean(false);
-        }
+        Value v;
+        return Value::boolean(vm.findAttr(a[0], n, v));
     });
     def("getattr", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "getattr", argc, 2, 3);
-        size_t fr = vm.frames.size(), st = vm.sp, hd = vm.handlers.size();
-        try { return vm.getAttr(a[0], vm.intern(asStr(vm, a[1], "getattr"))); }
-        catch (VxError& e) {
-            if (argc <= 2 || !vm.errorIs(e, "AttributeError")) throw;      // only a missing attribute gives the default
-            vm.closeUpvals(st); vm.frames.resize(fr); vm.sp = st; vm.handlers.resize(hd);
-            return a[2];
-        }
+        ObjStr* n = vm.intern(asStr(vm, a[1], "getattr"));
+        if (argc <= 2) return vm.getAttr(a[0], n);
+        Value v;
+        return vm.findAttr(a[0], n, v) ? v : a[2];           // only a missing attribute gives the default
     });
     def("setattr", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "setattr", argc, 3, 3); vm.setAttr(a[0], vm.intern(asStr(vm, a[1], "setattr")), a[2]); return Value::nil(); });
     def("chr", [](VM& vm, int, Value* a, const KwArgs*) {
@@ -1601,6 +1593,76 @@ void VM::builtins() {
         for (auto& n : names) l->v.push_back(vm.strv(n));
         vm.roots.pop_back();
         return Value::obj(l);
+    });
+    // ---- helpers of library modules that make very many small objects
+    static const auto setField = [](VM& vm, Value o, Value name, Value v) {
+        auto* in = (ObjInst*)o.o;
+        if (o.o->sub || in->cls->anyProp()) vm.setAttr(o, (ObjStr*)name.o, v); else in->fields[vm.intern((ObjStr*)name.o)] = v;
+    };
+    static const auto names = [](VM& vm, Value cls, const char* what) {
+        const Value v = vm.getAttr(cls, vm.str(what));
+        if (!v.isObj() || v.o->type != OT::List) vm.fail("TypeError", std::string(what) + " must be a tuple");
+        for (const Value& x : std::as_const(((ObjList*)v.o)->v)) if (!x.isObj() || x.o->type != OT::Str) vm.fail("TypeError", std::string(what) + " must hold names");
+        return (ObjList*)v.o;
+    };
+    // __tree_init(node, args, kwargs): AST.__init__. True: the field `ctx` is still missing
+    defineNative("__tree_init", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "__tree_init", argc, 3, 3);
+        if (!a[0].isObj() || a[0].o->type != OT::Inst || !is(a[1], OT::List) || !is(a[2], OT::Dict)) vm.fail("TypeError", "a node, a tuple and a dict are needed");
+        const Value cls = Value::obj(((ObjInst*)a[0].o)->cls);
+        ObjList* fields = names(vm, a[0], "_fields");
+        const auto& f = std::as_const(fields->v);
+        const auto& given = std::as_const(((ObjList*)a[1].o)->v);
+        const std::string cn = ((ObjInst*)a[0].o)->cls->name->s;
+        if (given.size() > f.size()) vm.fail("TypeError", cn + " constructor takes at most " + std::to_string(f.size()) + " positional argument" + (f.size() != 1 ? "s" : ""));
+        for (const Value& n : std::as_const(names(vm, cls, "_optional")->v)) setField(vm, a[0], n, Value::nil());
+        for (const Value& n : std::as_const(names(vm, cls, "_lists")->v)) setField(vm, a[0], n, Value::obj(vm.list()));
+        for (size_t i = 0; i < given.size(); i++) setField(vm, a[0], f[i], given[i]);
+        auto* kw = (ObjDict*)a[2].o;
+        bool ctx = false, has = false;
+        for (size_t i = 0; i < f.size(); i++) { const bool c = ((ObjStr*)f[i].o)->s == "ctx"; ctx = ctx || c; has = has || (c && i < given.size()); }
+        const ValVec ks = kw->keys(), vs = kw->vals();
+        for (size_t k = 0; k < ks.size(); k++) {
+            if (!ks[k].isObj() || ks[k].o->type != OT::Str) vm.fail("TypeError", "keywords must be strings");
+            const std::string& n = ((ObjStr*)ks[k].o)->s;
+            for (size_t i = 0; i < given.size(); i++) if (((ObjStr*)f[i].o)->s == n) vm.fail("TypeError", cn + " got multiple values for argument '" + n + "'");
+            has = has || n == "ctx";
+            vm.setAttr(a[0], vm.intern((ObjStr*)ks[k].o), vs[k]);
+        }
+        return Value::boolean(ctx && !has);
+    });
+    // __set_fields(object, names, values): object.name = value for each
+    defineNative("__set_fields", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "__set_fields", argc, 3, 3);
+        if (!a[0].isObj() || a[0].o->type != OT::Inst || !is(a[1], OT::List) || !is(a[2], OT::List)) vm.fail("TypeError", "an object and two tuples are needed");
+        const auto& n = std::as_const(((ObjList*)a[1].o)->v);
+        const auto& v = std::as_const(((ObjList*)a[2].o)->v);
+        for (size_t i = 0; i < n.size() && i < v.size(); i++) { if (!is(n[i], OT::Str)) vm.fail("TypeError", "attribute names must be strings"); setField(vm, a[0], n[i], v[i]); }
+        return Value::nil();
+    });
+    // __lacks(object, names): the first name that is no attribute of the object, or None
+    defineNative("__lacks", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "__lacks", argc, 2, 2);
+        if (!is(a[1], OT::List)) vm.fail("TypeError", "a tuple of names is needed");
+        const ValVec n = ((ObjList*)a[1].o)->v;
+        for (size_t i = 0; i < n.size(); i++) {
+            if (!is(n[i], OT::Str)) vm.fail("TypeError", "attribute names must be strings");
+            auto* k = vm.intern((ObjStr*)n[i].o);
+            if (a[0].isObj() && a[0].o->type == OT::Inst && !a[0].o->sub) { auto& fl = ((ObjInst*)a[0].o)->fields; if (fl.index(k) != fl.size()) continue; }
+            Value v;
+            if (!vm.findAttr(a[0], k, v)) return n[i];
+        }
+        return Value::nil();
+    });
+    // __make(class, values…): an object with these values in the slots of the class, without __init__
+    defineNative("__make", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc < 1 || !is(a[0], OT::Class) || ((ObjClass*)a[0].o)->flags || ((ObjClass*)a[0].o)->nat) vm.fail("TypeError", "__make() needs a plain class");
+        auto* c = (ObjClass*)a[0].o;
+        if (c->slots.size() != (size_t)argc - 1) vm.fail("TypeError", "__make() needs a value for every slot");
+        ObjInst* in = vm.newInst(c);
+        for (int i = 1; i < argc; i++) in->fields[c->slots[(size_t)i - 1]] = a[i];
+        if (in->fields.n > c->fieldHint) c->fieldHint = in->fields.n;
+        return Value::obj(in);
     });
     defineNative("__exc_init", [](VM& vm, int, Value* a, const KwArgs*) {        // self.args = args; self.message = the text of the first one (VX), whatever the class calls `message`
         auto* in = (ObjInst*)a[0].o;

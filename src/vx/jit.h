@@ -11,7 +11,7 @@ namespace vx::jit {
 
 using Code = uint64_t (*)(Value* slots, VM* vm, int64_t* budget, Value* result);
 
-constexpr uint32_t HEAT = 100;          // jumps back in a function before the JIT looks at it
+constexpr uint32_t HEAT = 300;          // jumps back in a function before the JIT looks at it
 
 struct Loop {
     uint32_t head;
