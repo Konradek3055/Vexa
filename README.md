@@ -62,17 +62,17 @@ Programs contain their modules, packages and data. C and C++ functions are expor
 ## Packages
 
 ```
-vx install requests              for all your programs, like pip (vx uninstall requests, vx pip list)
+vxpm install requests            for all your programs, like pip (vxpm uninstall requests, vxpm list -g)
 ```
 
-The packages go to `~/.vx/packages`; every program finds them, in whatever folder it lies. A project can have packages of its own instead: `vx pm init`,
-`vx pm add NAME` write `vx.toml` and put them into its `vx_packages`.
+The packages go to `~/.vx/packages`; every program finds them, in whatever folder it lies. A project can have packages of its own instead: `vxpm init`,
+`vxpm add NAME` write `vx.toml` and put them into its `vx_packages`.
 
-VXPM (`vx pm`) installs packages from PyPI that are written in Python: it reads the metadata, solves the versions, checks
+`vxpm` (or `vx pm`) installs packages from PyPI that are written in Python: it reads the metadata, solves the versions, checks
 SHA-256 hashes, and writes `vx.toml` and `vx.lock`. No code of a package runs during installation.
 
 ```
-vx pm init · vx pm add jinja2 click · vx pm install --locked · vx pm list | tree | verify | check | run
+vxpm init · vxpm add jinja2 click · vxpm install --locked · vxpm list | tree | verify | check | run
 ```
 
 Results of the packages' own test suites are in `docs/VX_AND_PYTHON.md`.

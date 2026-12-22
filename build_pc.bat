@@ -41,6 +41,7 @@ if exist out\VXEngine rmdir /s /q out\VXEngine
 mkdir out\VXEngine
 copy /y build-pc\%CONFIG%\vxengine.exe out\VXEngine\ >nul
 copy /y build-pc\%CONFIG%\vx.exe out\VXEngine\ >nul
+copy /y build-pc\%CONFIG%\vx.exe out\VXEngine\vxpm.exe >nul
 xcopy /e /i /y build-pc\%CONFIG%\examples out\VXEngine\examples >nul
 if exist docs\VXENGINE.md copy /y docs\VXENGINE.md out\VXEngine\ >nul
 if exist ..\docs\VXENGINE.md copy /y ..\docs\VXENGINE.md out\VXEngine\ >nul

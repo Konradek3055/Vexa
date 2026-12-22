@@ -57,6 +57,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Components: engine; 
 
 [Files]
 Source: "{#Source}\vx.exe"; DestDir: "{app}"; Components: language; Flags: ignoreversion
+; the same program: under this name it is the package manager
+Source: "{#Source}\vx.exe"; DestDir: "{app}"; DestName: "vxpm.exe"; Components: language; Flags: ignoreversion
 Source: "{#Source}\*.dll"; DestDir: "{app}"; Components: language; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Source}\*.txt"; DestDir: "{app}"; Components: language; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Source}\vxengine.exe"; DestDir: "{app}"; Components: engine; Flags: ignoreversion

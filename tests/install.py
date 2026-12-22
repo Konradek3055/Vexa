@@ -55,5 +55,13 @@ print(app.test_client().get("/").data.decode())
 """, encoding="utf-8")
 out = run("web.vx", cwd=b)
 check("requests over https, flask, rich, beautifulsoup4", out.split() == ["idna", "you", "rich", "flask"], out[-1500:])
+# the program under the name vxpm
+import shutil
+pm = home / ("vxpm.exe" if os.name == "nt" else "vxpm")
+shutil.copy(vx, pm)
+def vxpm(*args, cwd): r = subprocess.run([str(pm), *args], cwd=cwd, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=300); return r.stdout + r.stderr
+check("vxpm install, in a project folder", "+ six" in vxpm("install", "six", cwd=a) and "six" not in (a / "vx.toml").read_text() and "six" in vxpm("list", "-g", cwd=a) and "six" not in vxpm("list", cwd=a))
+check("vxpm help", "vxpm install" in vxpm(cwd=b))
+check("vxpm uninstall", "- six" in vxpm("uninstall", "six", cwd=a))
 print("all good" if not bad else f"{bad} failed")
 sys.exit(bad != 0)

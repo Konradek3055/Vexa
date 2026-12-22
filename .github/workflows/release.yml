@@ -40,7 +40,7 @@ jobs:
         run: |
           mkdir t && tar -xzf vexa-${{ matrix.kind }}.tar.gz -C t
           sh t/install.sh
-          bash -lc 'cd /tmp && vx --version && vx -c "print(sum(range(10)))"'
+          bash -lc 'cd /tmp && vxpm --version && vx --version && vx -c "print(sum(range(10)))"'
           python3 tests/install.py ~/.vx/bin/vx
           sh t/install.sh --uninstall && test ! -e ~/.vx/bin/vx && ! grep -qs Vexa ~/.profile ~/.bash_profile ~/.bashrc
       - uses: actions/upload-artifact@v6
@@ -99,6 +99,8 @@ jobs:
           Set-Location C:\
           vx --version
           if ($LASTEXITCODE) { throw "vx does not start" }
+          vxpm --version
+          if ($LASTEXITCODE) { throw "vxpm does not start" }
           & $env:pythonLocation\python.exe $env:GITHUB_WORKSPACE\tests\install.py $app\vx.exe
           if ($LASTEXITCODE) { throw "tests failed" }
           "print('from the explorer')" | Set-Content C:\Users\Public\x.vx

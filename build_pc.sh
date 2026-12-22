@@ -7,5 +7,6 @@ cmake -S . -B build-pc -DVXE_DESKTOP=ON -DCMAKE_BUILD_TYPE=$CONFIG
 cmake --build build-pc --target vxengine vx --parallel
 mkdir -p out/VXEngine
 cp build-pc/vxengine build-pc/vx out/VXEngine/
+ln -sf vx out/VXEngine/vxpm
 cp -r build-pc/examples out/VXEngine/
 echo "Gotowe: $(pwd)/out/VXEngine/vxengine"

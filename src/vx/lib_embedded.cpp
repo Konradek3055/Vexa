@@ -26440,7 +26440,7 @@ class Project:
         folder = path.abspath(start)
         while not path.exists(path.join(folder, "vx.toml")):
             up = path.dirname(folder)
-            if up == folder: raise NoProject("no vx.toml here or in a folder above (make one with: vx pm init)")
+            if up == folder: raise NoProject("no vx.toml here or in a folder above (make one with: vxpm init)")
             folder = up
         return cls(folder)
     @staticmethod
@@ -26592,27 +26592,27 @@ class Project:
 _HELP = """VXPM, the package manager of VX
 
 For all your programs (like pip; the packages go to ~/.vx/packages):
-  vx install PKG...              install packages: vx install requests "idna>=3" "rich[jupyter]"
-  vx install -r FILE             what a requirements.txt asks for
-  vx install -U PKG...           a newer version
-  vx uninstall PKG...            remove packages
-  vx pip ...                     the same with the words of pip: vx pip install requests, vx pip list
+  vxpm install PKG...            install packages: vxpm install requests "idna>=3" "rich[jupyter]"
+  vxpm install -r FILE           what a requirements.txt asks for
+  vxpm install -U PKG...         a newer version
+  vxpm uninstall PKG...          remove packages
 
 For one project (a folder with vx.toml; other people get exactly the same versions):
-  vx pm init [name]              make a vx.toml in this folder
-  vx pm add PKG... [--dev]       add packages and install them into vx_packages
-  vx pm install [--locked]       install what vx.lock says (made from vx.toml when needed)
+  vxpm init [name]               make a vx.toml in this folder
+  vxpm add PKG... [--dev]        add packages and install them into vx_packages
+  vxpm install [--locked]        install what vx.lock says (made from vx.toml when needed)
 
 Both (the project when there is one here, else the packages of the user; -g: always those of the user):
-  vx pm remove PKG...            remove packages
-  vx pm update [PKG...]          newer versions within the limits of vx.toml
-  vx pm list                     installed packages
-  vx pm tree                     what needs what
-  vx pm show PKG                 information from the index
-  vx pm verify                   compare the installed files with their hashes
-  vx pm check [PKG...]           import every installed module and report what works in VX
-  vx pm run NAME [ARGS...]       run a command of an installed package
+  vxpm remove PKG...             remove packages
+  vxpm update [PKG...]           newer versions within the limits of vx.toml
+  vxpm list                      installed packages
+  vxpm tree                      what needs what
+  vxpm show PKG                  information from the index
+  vxpm verify                    compare the installed files with their hashes
+  vxpm check [PKG...]            import every installed module and report what works in VX
+  vxpm run NAME [ARGS...]        run a command of an installed package
 
+`vx install` and `vx pm` do the same as `vxpm`.
 Options: --pre (allow pre-releases), --cpython (the package has machine code: it runs in a real CPython through the bridge)"""
 def _native():
     try: from cpython import wheel_tags as tags
@@ -26624,9 +26624,9 @@ def _install(p, names=None, opts=()):
     print(f"{len(after)} package{'s' if len(after) != 1 else ''}, {n} change{'s' if n != 1 else ''}")
 def cmd_init(args, opts): Project.create(".", args[0] if args else None); print("vx.toml written")
 def cmd_add(args, opts):
-    if not args: raise PackageError("which package? (vx install NAME)")
+    if not args: raise PackageError("which package? (vxpm install NAME)")
     p = Project.of(opts)
-    if p.is_user and "--dev" in opts: raise PackageError("--dev is for projects: make one with vx pm init")
+    if p.is_user and "--dev" in opts: raise PackageError("--dev is for projects: make one with vxpm init")
     old_lock = None
     if path.exists(p.lock):
         with open(p.lock, encoding="utf-8") as h: old_lock = h.read()
@@ -26638,7 +26638,7 @@ def cmd_add(args, opts):
         spec = str(r.specifier)
         have = p.data.get("dependencies", {}).get(r.key) if p.is_user else None
         if have is not None and "--upgrade" not in opts and not spec and not r.extras and not native:
-            if r.key in p.installed(): print(f"{r.key} {p.installed()[r.key]['version']} is installed already (newer: vx install -U {r.key})")
+            if r.key in p.installed(): print(f"{r.key} {p.installed()[r.key]['version']} is installed already (newer: vxpm install -U {r.key})")
             continue
         if not spec and p.is_user:                               # any version: programs that share a folder should not fight about limits
             spec = "*"
@@ -26661,17 +26661,17 @@ def cmd_add(args, opts):
             with open(p.lock, "w", encoding="utf-8", newline="\n") as h: h.write(old_lock)
         raise
 def cmd_remove(args, opts):
-    if not args: raise PackageError("which package? (vx uninstall NAME)")
+    if not args: raise PackageError("which package? (vxpm uninstall NAME)")
     p = Project.of(opts)
     known = {normalize(n) for t in ("dependencies", "dev-dependencies") for n in p.data.get(t, {})}
     for a in args:
-        if normalize(a) not in known: raise PackageError(f"{a} was not installed by name" + (": another package needs it (vx pm tree)" if normalize(a) in p.installed() else ""))
+        if normalize(a) not in known: raise PackageError(f"{a} was not installed by name" + (": another package needs it (vxpm tree)" if normalize(a) in p.installed() else ""))
         p.set_dependency(a, None)
     p.save()
     _install(p, set(), opts)
 def cmd_install(args, opts):
     if args: return cmd_add(args, opts)
-    if "--global" in opts: raise PackageError("which package? (vx install NAME)")
+    if "--global" in opts: raise PackageError("which package? (vxpm install NAME)")
     p = Project.find()
     lock = p.read_lock()
     if lock is None or lock.get("requirements") != p.fingerprint():
@@ -26770,7 +26770,7 @@ def main(argv=None):
     if argv[0] == "--version": print(f"vxpm {VERSION}"); return 0
     argv[0] = _WORDS.get(argv[0], argv[0])
     f = globals().get(f"cmd_{argv[0]}")
-    if f is None: print(f"vxpm: unknown command {argv[0]!r} (vx pm help)", file=sys.stderr); return 2
+    if f is None: print(f"vxpm: unknown command {argv[0]!r} (vxpm help)", file=sys.stderr); return 2
     rest = argv[1:]
     if argv[0] == "run":
         opts = []

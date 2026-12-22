@@ -18,7 +18,7 @@ if [ -n "$TERMUX" ]; then BIN=$PREFIX/bin; else BIN=$HOME_DIR/bin; fi       # th
 MARK='# Vexa'
 
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -f "$BIN/vx" "$BIN/vxengine"
+    rm -f "$BIN/vx" "$BIN/vxpm" "$BIN/vxengine"
     rm -rf "$HOME_DIR/engine"
     for f in "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.bashrc" "$HOME/.zshrc"; do
         if [ -f "$f" ] && grep -q "$MARK\$" "$f"; then grep -v "$MARK\$" "$f" > "$f.vexa" || true; cat "$f.vexa" > "$f"; rm -f "$f.vexa"; fi
@@ -62,6 +62,7 @@ fi
 mkdir -p "$BIN"
 put() { cp "$1" "$2.new"; chmod 755 "$2.new"; mv -f "$2.new" "$2"; }        # works while an older one runs
 put "$FROM/vx" "$BIN/vx"
+ln -sf vx "$BIN/vxpm"
 "$BIN/vx" --version >/dev/null 2>&1 || {
     "$BIN/vx" --version || true
     fail "vx does not start on this system (see the message above)"
@@ -86,4 +87,4 @@ esac
 say "$("$BIN/vx" --version) is installed: $BIN/vx"
 if [ -n "$NEW" ]; then say "Open a new terminal, or type:  export PATH=\"$BIN:\$PATH\""; fi
 say "Try:  vx            (console)"
-say "      vx install requests"
+say "      vxpm install requests"
