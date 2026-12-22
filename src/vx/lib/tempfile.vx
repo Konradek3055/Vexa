@@ -35,9 +35,11 @@ def _create(mode, suffix, prefix, dir, **kw):
         except FileExistsError: pass
     raise FileExistsError("No usable temporary file name found")
 def mkstemp(suffix=None, prefix=None, dir=None, text=False):
-    """Unlike Python the first item is an open file object, not a number: it has close() and write()."""
-    f = _create("w" if text else "wb", suffix, prefix, dir)
-    return f, f.name
+    for _ in range(100):
+        p = _name(prefix, suffix, dir)
+        try: return os.open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600), p
+        except FileExistsError: pass
+    raise FileExistsError("No usable temporary file name found")
 def mktemp(suffix="", prefix=None, dir=None): return _name(prefix, suffix, dir)
 class _Temporary:
     def __init__(self, f, delete): self.file, self.name, self.delete = f, f.name, delete

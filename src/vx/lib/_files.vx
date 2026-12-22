@@ -157,8 +157,13 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None,
     if "b" in mode and (encoding is not None or errors is not None or newline is not None):
         raise ValueError("binary mode doesn't take an encoding, errors or newline argument")
     if isinstance(file, int):
-        raise ValueError("open() by file descriptor is not supported")
-    id = _os.fopen(file, kind[0] + "b" + ("+" if "+" in mode else ""))
+        if file < 3: raise ValueError("open() of a standard stream is not supported: use sys.stdin, sys.stdout or sys.stderr")
+        if not closefd: file = _os.fd_dup(file)
+        id = file
+        _os.fd_flags(id)
+    elif opener is not None:
+        id = opener(file, {"r": 0, "w": 1 | 64 | 512, "a": 1 | 64 | 1024, "x": 1 | 64 | 128}[kind[0]] if "+" not in mode else {"r": 2, "w": 2 | 64 | 512, "a": 2 | 64 | 1024, "x": 2 | 64 | 128}[kind[0]])
+    else: id = _os.fopen(file, kind[0] + "b" + ("+" if "+" in mode else ""))
     name = file if isinstance(file, (str, bytes)) else str(file)
     reads, writes = kind[0] == "r" or "+" in mode, kind[0] != "r" or "+" in mode
     f = BinaryFile(id, name, mode, reads, writes) if "b" in mode else TextFile(id, name, mode, reads, writes, encoding or "utf-8", errors or "strict", newline)

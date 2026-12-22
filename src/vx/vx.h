@@ -41,6 +41,8 @@ struct ObjInst;
 struct ObjClass;
 
 
+// VX_INLINE: small functions of the interpreter loop; without it GCC stops inlining when the loop grows.
+
 enum class VT : uint8_t { Nil, Bool, Num, Obj };
 
 struct Value {
@@ -344,11 +346,15 @@ struct ObjFunc : Obj {
     std::string qual;           // qualified name when it differs from `name`: Class.method, f.<locals>.g
     const std::string& qualname() const { return qual.empty() ? name : qual; }
     int posOnly = 0;            // parameters before `/`: not accepted by name
-    AttrIC& cacheAt(size_t at) {
-        if (icIdx.empty()) [[unlikely]] { icIdx.assign(code.size(), 0); ic.reserve(8); ic.emplace_back(); }
-        uint16_t i = icIdx[at];
-        if (!i) [[unlikely]] { if (ic.size() > 60000) return ic[0]; i = icIdx[at] = (uint16_t)ic.size(); ic.emplace_back(); }
-        return ic[i];
+    VX_INLINE AttrIC& cacheAt(size_t at) {
+        if (!icIdx.empty()) [[likely]] { if (uint16_t i = icIdx[at]) [[likely]] return ic[i]; }
+        return newCache(at);
+    }
+    AttrIC& newCache(size_t at) {
+        if (icIdx.empty()) { icIdx.assign(code.size(), 0); ic.reserve(8); ic.emplace_back(); }
+        if (ic.size() > 60000) return ic[0];
+        icIdx[at] = (uint16_t)ic.size();
+        return ic.emplace_back();
     }
     ObjDict* globals = nullptr; // module globals (nullptr = the VM's root globals)
     ObjStr* doc = nullptr;

@@ -9,7 +9,9 @@ namespace vx {
 
 enum class TT { Num, Str, FStr, Bytes, Name, Op, Newline, Indent, Dedent, Eof };
 
-struct Tok { TT t; std::string s; int line; double num = 0; bool isFloat = false; };
+/** Part of an f-string: literal text, or the source of a replacement field (what stands between the braces). */
+struct FPart { bool field; std::string text; int line; };
+struct Tok { TT t; std::string s; int line; double num = 0; bool isFloat = false; std::shared_ptr<std::vector<FPart>> parts = nullptr; };
 
 static bool isIdStart(unsigned char c) { return std::isalpha(c) || c == '_' || c >= 0x80; }
 static bool isId(unsigned char c) { return std::isalnum(c) || c == '_' || c >= 0x80; }
@@ -130,18 +132,85 @@ private:
         out.push_back({TT::Num, t, line, v, t.find_first_of(".eE") != std::string::npos});
     }
 
-    void str(bool f, bool isBytes = false, bool raw = false) {
-        char q = src[i];
-        bool triple = src.compare(i, 3, std::string(3, q)) == 0;
-        i += triple ? 3 : 1;
+public:
+    /** The string literal whose opening quote is s[k]: position after its closing quote. */
+    static size_t skipString(const std::string& s, size_t k, bool f, int line, int deep) {
+        const char q = s[k];
+        const bool triple = s.compare(k, 3, std::string(3, q)) == 0;
+        for (k += triple ? 3 : 1; k < s.size();) {
+            if (s[k] == '\\') { k += 2; continue; }
+            if (s[k] == q && (!triple || s.compare(k, 3, std::string(3, q)) == 0)) return k + (triple ? 3 : 1);
+            if (f && s[k] == '{') { if (k + 1 < s.size() && s[k + 1] == '{') { k += 2; continue; } k = skipField(s, k + 1, line, deep + 1) + 1; continue; }
+            if (!triple && s[k] == '\n') break;
+            k++;
+        }
+        throw VxError("Unterminated string", line);
+    }
+    /** Is the quote s[k] the start of an f-string? `from`: where to stop looking for the letters before it. */
+    static bool isFQuote(const std::string& s, size_t k, size_t from) {
+        size_t b = k;
+        while (b > from && isId((unsigned char)s[b - 1])) b--;
+        return k - b <= 2 && k > b && s.find_first_of("fFtT", b) < k;
+    }
+    /** The replacement field that starts at s[k], just after '{': position of its '}'. */
+    static size_t skipField(const std::string& s, size_t k, int line, int deep = 0) {
+        if (deep > 100) throw VxError("f-string: too many nested parentheses", line);
+        const size_t from = k;
+        for (int depth = 0; k < s.size();) {
+            const char c = s[k];
+            if (c == '"' || c == '\'') { k = skipString(s, k, isFQuote(s, k, from), line, deep); continue; }
+            if (c == '#') { while (k < s.size() && s[k] != '\n') k++; continue; }
+            if (c == '(' || c == '[' || c == '{') depth++;
+            else if (c == '}' && depth == 0) return k;
+            else if (c == ')' || c == ']' || c == '}') depth--;
+            else if (c == ':' && depth == 0) {              // the format: ordinary text and fields
+                for (k++; k < s.size(); k++) {
+                    if (s[k] == '}') return k;
+                    if (s[k] == '{') k = skipField(s, k + 1, line, deep + 1);
+                }
+                break;
+            }
+            k++;
+        }
+        throw VxError("Unclosed { in f-string", line);
+    }
+    /** The parts of a format: f"{x:>{width}}". */
+    std::shared_ptr<std::vector<FPart>> format(int atLine) {
+        line = atLine;
+        str(true, false, false, true);
+        return out.back().parts;
+    }
+
+private:
+    void str(bool f, bool isBytes = false, bool raw = false, bool whole = false) {
+        char q = whole ? 0 : src[i];
+        bool triple = !whole && src.compare(i, 3, std::string(3, q)) == 0;
+        i += whole ? 0 : triple ? 3 : 1;
+        auto parts = f ? std::make_shared<std::vector<FPart>>() : nullptr;
         std::string sb;
         int startLine = line;
         while (true) {
-            if (i >= src.size()) throw VxError("Unterminated string", startLine);
+            if (i >= src.size()) { if (whole) break; throw VxError("Unterminated string", startLine); }
             char c = src[i];
+            if (f && c == '{') {
+                if (!whole && i + 1 < src.size() && src[i + 1] == '{') { sb += '{'; i += 2; continue; }
+                const size_t end = skipField(src, i + 1, line);
+                parts->push_back({false, sb, line});
+                sb.clear();
+                parts->push_back({true, src.substr(i + 1, end - i - 1), line});
+                line += (int)std::count(src.begin() + (long)i, src.begin() + (long)end, '\n');
+                i = end + 1;
+                continue;
+            }
+            if (f && c == '}') {
+                if (i + 1 >= src.size() || src[i + 1] != '}') throw VxError("f-string: single '}' is not allowed", line);
+                sb += '}'; i += 2;
+                continue;
+            }
+            if (f && c == '\\' && i + 1 < src.size() && (src[i + 1] == '{' || src[i + 1] == '}')) { sb += c; i++; continue; }
             if (triple && src.compare(i, 3, std::string(3, q)) == 0) { i += 3; break; }
-            if (!triple && c == q) { i++; break; }
-            if (!triple && c == '\n') throw VxError("Unterminated string", startLine);
+            if (!triple && !whole && c == q) { i++; break; }
+            if (!triple && !whole && c == '\n') throw VxError("Unterminated string", startLine);
             if (c == '\n') line++;
             if (raw && c == '\\' && i + 1 < src.size()) {      // raw string: backslash kept, escapes the next char only for termination
                 sb += c;
@@ -215,7 +284,8 @@ private:
             out.push_back({TT::Bytes, sb, startLine});
             return;
         }
-        out.push_back({f ? TT::FStr : TT::Str, sb, startLine});
+        if (f) parts->push_back({false, sb, line});
+        out.push_back({f ? TT::FStr : TT::Str, f ? "" : sb, startLine, 0, false, parts});
     }
 
     void op() {
@@ -1342,7 +1412,7 @@ private:
                 return;
             }
             EP part;
-            if (t.t == TT::FStr) part = fstring(t.s, t.line);
+            if (t.t == TT::FStr) part = fstring(*t.parts, t.line);
             else { part = std::make_unique<Expr>(EK::FStr, t.line); part->texts.push_back(t.s); }
             if (!e) { e = std::move(part); return; }
             if (e->k == EK::Str) { part->texts[0] = e->s + part->texts[0]; e = std::move(part); return; }
@@ -1445,79 +1515,60 @@ private:
         throw VxError("Unexpected '" + describe(t) + "'", t.line);
     }
 
-    /** End of the replacement field that starts at s[i] (just after '{'): position of its '}'. Quotes and brackets are skipped. */
-    static size_t fieldEnd(const std::string& s, size_t i, int line) {
-        int depth = 1;
-        bool spec = false;          // after the top-level ':' quotes are ordinary characters
-        for (int br = 0; i < s.size(); i++) {
-            char c = s[i];
-            if (!spec && (c == '"' || c == '\'')) {
-                size_t k = s.find(c, i + 1);
-                if (k != std::string::npos) { i = k; continue; }
-            }
-            if (c == '(' || c == '[') br++;
-            else if (c == ')' || c == ']') br--;
-            else if (c == ':' && br == 0 && depth == 1) spec = true;
-            else if (c == '{') depth++;
-            else if (c == '}' && --depth == 0) return i;
-        }
-        throw VxError("Unclosed { in f-string", line);
-    }
-
-    EP fstring(const std::string& s, int line) {
+    EP fstring(const std::vector<FPart>& parts, int line) {
         Nest guard(*this, line);
         auto e = std::make_unique<Expr>(EK::FStr, line);
         std::string sb;
-        size_t i = 0;
-        while (i < s.size()) {
-            char c = s[i];
-            if (c == '{' && i + 1 < s.size() && s[i + 1] == '{') { sb += '{'; i += 2; continue; }
-            if (c == '}' && i + 1 < s.size() && s[i + 1] == '}') { sb += '}'; i += 2; continue; }
-            if (c == '}') throw VxError("f-string: single '}' is not allowed", line);
-            if (c == '{') {
-                size_t j = fieldEnd(s, i + 1, line);
-                std::string inner = s.substr(i + 1, j - i - 1), code = inner, fmt;
-                char conv = 0;
-                bool hasFmt = false;
-                int d = 0;
-                for (size_t k = 0; k < inner.size(); k++) {
-                    char ch = inner[k];
-                    if (ch == '"' || ch == '\'') { size_t q = inner.find(ch, k + 1); if (q != std::string::npos) { k = q; continue; } }
-                    if (ch == '(' || ch == '[' || ch == '{') d++;
-                    if (ch == ')' || ch == ']' || ch == '}') d--;
-                    if (ch == '!' && d == 0 && k + 1 < inner.size() && inner[k + 1] != '=') {
-                        conv = inner[k + 1];
-                        if ((conv != 'r' && conv != 's' && conv != 'a') || (k + 2 < inner.size() && inner[k + 2] != ':')) throw VxError("f-string: invalid conversion (use !r, !s or !a)", line);
-                        code = inner.substr(0, k);
-                        if (k + 2 < inner.size()) { fmt = inner.substr(k + 3); hasFmt = true; }
-                        break;
-                    }
-                    if (ch == ':' && d == 0) { code = inner.substr(0, k); fmt = inner.substr(k + 1); hasFmt = true; break; }
+        for (auto& p : parts) {
+            if (!p.field) { sb += p.text; continue; }
+            const std::string& inner = p.text;
+            std::string code = inner, fmt;
+            char conv = 0;
+            bool hasFmt = false;
+            int d = 0;
+            for (size_t k = 0; k < inner.size(); k++) {
+                const char ch = inner[k];
+                if (ch == '"' || ch == '\'') { k = Lexer::skipString(inner, k, Lexer::isFQuote(inner, k, 0), line, 0) - 1; continue; }
+                if (ch == '#') { while (k + 1 < inner.size() && inner[k + 1] != '\n') k++; continue; }
+                if (ch == '(' || ch == '[' || ch == '{') d++;
+                if (ch == ')' || ch == ']' || ch == '}') d--;
+                if (ch == '!' && d == 0 && k + 1 < inner.size() && inner[k + 1] != '=') {
+                    conv = inner[k + 1];
+                    size_t after = k + 2;
+                    while (after < inner.size() && inner[after] == ' ') after++;
+                    if ((conv != 'r' && conv != 's' && conv != 'a') || (after < inner.size() && inner[after] != ':')) throw VxError("f-string: invalid conversion (use !r, !s or !a)", line);
+                    code = inner.substr(0, k);
+                    if (after < inner.size()) { fmt = inner.substr(after + 1); hasFmt = true; }
+                    break;
                 }
-                // f"{x = }": the text of the expression, then its repr
-                size_t last = code.find_last_not_of(" \t");
-                if (last != std::string::npos && code[last] == '=') {
-                    sb += code;
-                    code.resize(last);
-                    if (!conv && !hasFmt) conv = 'r';
-                }
-                if (code.find_first_not_of(" \t\n") == std::string::npos) throw VxError("f-string: empty expression not allowed", line);
-                Lexer lx(code = "(" + code + ")");         // parentheses: line breaks inside a triple-quoted f-string are fine
-                auto toks2 = lx.lex();
-                for (auto& t2 : toks2) t2.line = line;
-                Parser sub(toks2);
-                sub.nest = nest;
-                sub.asyncDepth = asyncDepth;
-                e->texts.push_back(sb); sb.clear();
-                e->items.push_back(sub.expr());
-                if (sub.peek().t != TT::Newline) throw VxError("f-string: invalid expression '" + code + "'", line);
-                e->convs += conv;
-                e->specs.push_back(fmt.find('{') != std::string::npos ? fstring(fmt, line) : nullptr);
-                e->fmts.push_back(e->specs.back() ? "" : fmt);
-                i = j + 1;
-                continue;
+                if (ch == ':' && d == 0) { code = inner.substr(0, k); fmt = inner.substr(k + 1); hasFmt = true; break; }
             }
-            sb += c; i++;
+            // f"{x = }": the text of the expression, then its repr
+            size_t last = code.find_last_not_of(" \t\n");
+            if (last != std::string::npos && code[last] == '=' && !(last && std::string_view("=!<>").find(code[last - 1]) != std::string_view::npos)) {
+                sb += code;
+                code.resize(last);
+                if (!conv && !hasFmt) conv = 'r';
+            }
+            if (code.find_first_not_of(" \t\n") == std::string::npos) throw VxError("f-string: empty expression not allowed", line);
+            Lexer lx(code = "(" + code + "\n)");         // parentheses: line breaks inside a field are fine; the last one ends a comment
+            auto toks2 = lx.lex();
+            for (auto& t2 : toks2) t2.line += p.line - 1;
+            Parser sub(toks2);
+            sub.nest = nest;
+            sub.asyncDepth = asyncDepth;
+            e->texts.push_back(sb); sb.clear();
+            e->items.push_back(sub.expr());
+            if (sub.peek().t != TT::Newline) throw VxError("f-string: invalid expression '" + code.substr(1, code.size() - 3) + "'", line);
+            e->convs += conv;
+            EP spec;
+            if (hasFmt) {
+                auto fp = Lexer(fmt).format(p.line);
+                if (fp->size() == 1) fmt = (*fp)[0].text;
+                else spec = fstring(*fp, line);
+            }
+            e->fmts.push_back(spec ? "" : fmt);
+            e->specs.push_back(std::move(spec));
         }
         e->texts.push_back(sb);    // closing text (texts has one element more than items)
         return e;

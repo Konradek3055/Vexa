@@ -13,6 +13,8 @@ error = OSError
 F_OK, R_OK, W_OK, X_OK = 0, 4, 2, 1
 SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
 O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_EXCL, O_TRUNC, O_APPEND = 0, 1, 2, 64, 128, 512, 1024
+if name == "nt": O_BINARY, O_TEXT, O_NOINHERIT = 32768, 16384, 128 << 20
+else: O_NONBLOCK, O_DIRECTORY, O_NOFOLLOW, O_CLOEXEC, O_SYNC = 2048, 65536, 131072, 524288, 1052672
 
 class _Environ(dict):
     """The environment as a dict; changes reach programs started from here."""
@@ -162,8 +164,34 @@ def access(p, mode): return _os.access(p, mode)
 def chmod(p, mode, **kw): _os.chmod(p, mode)
 def utime(p, times=None, *, ns=None): _os.utime(p, None if times is None and ns is None else times[1] if ns is None else ns[1] / 1000000000)
 def truncate(p, length):
-    with open(p, "r+b") as f:
+    with __import__("builtins").open(p, "r+b") as f:
         f.truncate(length)
+# file descriptors: numbers of the open files of this program
+def open(path, flags, mode=0o777, *, dir_fd=None): return _os.fd_open(path, flags, mode)
+def close(fd): _os.fclose(fd)
+def read(fd, n): return _os.fd_read(fd, n)
+def write(fd, data): return _os.fd_write(fd, bytes(data))
+def lseek(fd, position, whence): return _os.fseek(fd, position, whence)
+def fsync(fd): _os.fd_sync(fd if isinstance(fd, int) else fd.fileno())
+fdatasync = fsync
+def ftruncate(fd, length): _os.ftruncate(fd, length)
+def dup(fd, inheritable=True): return _os.fd_dup(fd)
+def pipe(): return _os.fd_pipe()
+def fdopen(fd, *args, **kwargs):
+    if not isinstance(fd, int): return fd
+    import io
+    return io.open(fd, *args, **kwargs)
+def fstat(fd):
+    mode, size, ino, links, uid, gid, dev, at, mt, ct = _os.fd_info(fd)
+    r = stat_result((mode, ino, dev, links, uid, gid, size, int(at), int(mt), int(ct)))
+    r._t = (at, mt, ct)
+    return r
+def get_inheritable(fd): return False
+def closerange(low, high):
+    for fd in range(low, high):
+        try: close(fd)
+        except OSError: pass
+        except ValueError: pass
 def getcwd(): return _os.getcwd()
 cwd = getcwd
 def getcwdb(): return _os.getcwd().encode()
@@ -191,10 +219,14 @@ def kill(pid, sig):
     _process.kill(pid, int(sig))
 def _exit(code): raise SystemExit(code)
 def abort(): raise SystemExit(134)
-def uname():
-    from platform import uname as u
-    return u()
 if name != "nt":
+    def uname():
+        global _uname
+        if _uname is None:
+            from collections import namedtuple
+            _uname = namedtuple("uname_result", "sysname nodename release version machine", module="posix")
+        return _uname(*_os.uname())
+    _uname = None
     def getuid(): return _os.stat("/proc/self" if path.exists("/proc/self") else ".")[7]
     geteuid = getuid
 supports_follow_symlinks = {stat}

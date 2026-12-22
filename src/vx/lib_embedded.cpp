@@ -471,8 +471,13 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None,
     if "b" in mode and (encoding is not None or errors is not None or newline is not None):
         raise ValueError("binary mode doesn't take an encoding, errors or newline argument")
     if isinstance(file, int):
-        raise ValueError("open() by file descriptor is not supported")
-    id = _os.fopen(file, kind[0] + "b" + ("+" if "+" in mode else ""))
+        if file < 3: raise ValueError("open() of a standard stream is not supported: use sys.stdin, sys.stdout or sys.stderr")
+        if not closefd: file = _os.fd_dup(file)
+        id = file
+        _os.fd_flags(id)
+    elif opener is not None:
+        id = opener(file, {"r": 0, "w": 1 | 64 | 512, "a": 1 | 64 | 1024, "x": 1 | 64 | 128}[kind[0]] if "+" not in mode else {"r": 2, "w": 2 | 64 | 512, "a": 2 | 64 | 1024, "x": 2 | 64 | 128}[kind[0]])
+    else: id = _os.fopen(file, kind[0] + "b" + ("+" if "+" in mode else ""))
     name = file if isinstance(file, (str, bytes)) else str(file)
     reads, writes = kind[0] == "r" or "+" in mode, kind[0] != "r" or "+" in mode
     f = BinaryFile(id, name, mode, reads, writes) if "b" in mode else TextFile(id, name, mode, reads, writes, encoding or "utf-8", errors or "strict", newline)
@@ -11795,6 +11800,8 @@ error = OSError
 F_OK, R_OK, W_OK, X_OK = 0, 4, 2, 1
 SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
 O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_EXCL, O_TRUNC, O_APPEND = 0, 1, 2, 64, 128, 512, 1024
+if name == "nt": O_BINARY, O_TEXT, O_NOINHERIT = 32768, 16384, 128 << 20
+else: O_NONBLOCK, O_DIRECTORY, O_NOFOLLOW, O_CLOEXEC, O_SYNC = 2048, 65536, 131072, 524288, 1052672
 
 class _Environ(dict):
     """The environment as a dict; changes reach programs started from here."""
@@ -11944,8 +11951,34 @@ def access(p, mode): return _os.access(p, mode)
 def chmod(p, mode, **kw): _os.chmod(p, mode)
 def utime(p, times=None, *, ns=None): _os.utime(p, None if times is None and ns is None else times[1] if ns is None else ns[1] / 1000000000)
 def truncate(p, length):
-    with open(p, "r+b") as f:
+    with __import__("builtins").open(p, "r+b") as f:
         f.truncate(length)
+# file descriptors: numbers of the open files of this program
+def open(path, flags, mode=0o777, *, dir_fd=None): return _os.fd_open(path, flags, mode)
+def close(fd): _os.fclose(fd)
+def read(fd, n): return _os.fd_read(fd, n)
+def write(fd, data): return _os.fd_write(fd, bytes(data))
+def lseek(fd, position, whence): return _os.fseek(fd, position, whence)
+def fsync(fd): _os.fd_sync(fd if isinstance(fd, int) else fd.fileno())
+fdatasync = fsync
+def ftruncate(fd, length): _os.ftruncate(fd, length)
+def dup(fd, inheritable=True): return _os.fd_dup(fd)
+def pipe(): return _os.fd_pipe()
+def fdopen(fd, *args, **kwargs):
+    if not isinstance(fd, int): return fd
+    import io
+    return io.open(fd, *args, **kwargs)
+def fstat(fd):
+    mode, size, ino, links, uid, gid, dev, at, mt, ct = _os.fd_info(fd)
+    r = stat_result((mode, ino, dev, links, uid, gid, size, int(at), int(mt), int(ct)))
+    r._t = (at, mt, ct)
+    return r
+def get_inheritable(fd): return False
+def closerange(low, high):
+    for fd in range(low, high):
+        try: close(fd)
+        except OSError: pass
+        except ValueError: pass
 def getcwd(): return _os.getcwd()
 cwd = getcwd
 def getcwdb(): return _os.getcwd().encode()
@@ -11973,10 +12006,14 @@ def kill(pid, sig):
     _process.kill(pid, int(sig))
 def _exit(code): raise SystemExit(code)
 def abort(): raise SystemExit(134)
-def uname():
-    from platform import uname as u
-    return u()
 if name != "nt":
+    def uname():
+        global _uname
+        if _uname is None:
+            from collections import namedtuple
+            _uname = namedtuple("uname_result", "sysname nodename release version machine", module="posix")
+        return _uname(*_os.uname())
+    _uname = None
     def getuid(): return _os.stat("/proc/self" if path.exists("/proc/self") else ".")[7]
     geteuid = getuid
 supports_follow_symlinks = {stat}
@@ -15489,9 +15526,11 @@ def _create(mode, suffix, prefix, dir, **kw):
         except FileExistsError: pass
     raise FileExistsError("No usable temporary file name found")
 def mkstemp(suffix=None, prefix=None, dir=None, text=False):
-    """Unlike Python the first item is an open file object, not a number: it has close() and write()."""
-    f = _create("w" if text else "wb", suffix, prefix, dir)
-    return f, f.name
+    for _ in range(100):
+        p = _name(prefix, suffix, dir)
+        try: return os.open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600), p
+        except FileExistsError: pass
+    raise FileExistsError("No usable temporary file name found")
 def mktemp(suffix="", prefix=None, dir=None): return _name(prefix, suffix, dir)
 class _Temporary:
     def __init__(self, f, delete): self.file, self.name, self.delete = f, f.name, delete
@@ -18554,7 +18593,735 @@ def uuid8(a=None, b=None, c=None): return UUID(int=((a if a is not None else int
 NAMESPACE_DNS, NAMESPACE_URL, NAMESPACE_OID, NAMESPACE_X500 = [UUID(f"6ba7b81{n}-9dad-11d1-80b4-00c04fd430c8") for n in (0, 1, 2, 4)]
 NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 )VX", nullptr};
-const char* const M142[] = {R"VX(import sys
+const char* const M142[] = {R"VX(# profile: standard
+"""VXPM, the package manager of VX: vx pm <command>.
+
+vx.toml   what a project needs (written by hand or by `vx pm add`)
+vx.lock   the exact versions, files and SHA-256 hashes (written by VXPM)
+vx_packages/   the installed packages, found by `import`
+
+Installing never runs code of a package: only wheels are used, they are unpacked and checked, nothing else.
+"""
+import hashlib, io, json, os, re, shutil, sys, tempfile, tomllib, zipfile
+from os import path
+from urllib.parse import quote, unquote, urlparse
+VERSION = "1.0"
+INDEX = "https://pypi.org/pypi"
+MAX_FILE, MAX_UNPACKED, MAX_FILES = 512 << 20, 2 << 30, 100_000
+class PackageError(Exception): pass
+
+# ---- versions (PEP 440)
+_VERSION = re.compile(r"\s*v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(alpha|a|beta|b|preview|pre|c|rc)[-_.]?(\d*))?(?:-(\d+)|[-_.]?(post|rev|r)[-_.]?(\d*))?(?:[-_.]?(dev)[-_.]?(\d*))?(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?\s*", re.I)
+_PRE = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}
+_INF = float("inf")
+class Version:
+    def __init__(self, text):
+        m = _VERSION.fullmatch(text)
+        if m is None: raise ValueError(f"Invalid version: {text!r}")
+        epoch, release, pre, pre_n, post_n1, post, post_n2, dev, dev_n, local = m.groups()
+        self.epoch, self.release = int(epoch or 0), tuple([int(x) for x in release.split(".")])
+        self.pre = (_PRE.get(pre.lower(), pre.lower()), int(pre_n or 0)) if pre else None
+        self.post = int(post_n1 or post_n2 or 0) if post_n1 or post else None
+        self.dev = int(dev_n or 0) if dev else None
+        self.local = tuple([(int(p), "") if p.isdigit() else (-1, p) for p in re.split(r"[-_.]", local.lower())]) if local else None
+        r = self.release
+        while len(r) > 1 and r[-1] == 0: r = r[:-1]
+        pre_key = (self.pre[0], self.pre[1]) if self.pre else ("", 0) if self.dev is not None and self.post is None else ("z", 0)
+        self.key = (self.epoch, r, pre_key, -1 if self.post is None else self.post, _INF if self.dev is None else self.dev, self.local or ())
+    is_prerelease = property(lambda s: s.pre is not None or s.dev is not None)
+    @property
+    def public(self): return str(self).split("+")[0]
+    def __str__(self):
+        s = (f"{self.epoch}!" if self.epoch else "") + ".".join([str(x) for x in self.release])
+        if self.pre: s += f"{self.pre[0]}{self.pre[1]}"
+        if self.post is not None: s += f".post{self.post}"
+        if self.dev is not None: s += f".dev{self.dev}"
+        return s + ("+" + ".".join([str(n) if n >= 0 else t for n, t in self.local]) if self.local else "")
+    def __repr__(self): return f"<Version('{self}')>"
+    def __hash__(self): return hash(self.key)
+    def __eq__(self, o): return self.key == o.key if isinstance(o, Version) else NotImplemented
+    def __lt__(self, o): return self.key < o.key
+    def __le__(self, o): return self.key <= o.key
+    def __gt__(self, o): return self.key > o.key
+    def __ge__(self, o): return self.key >= o.key
+class Specifiers:
+    """>=1.2,<2: every part must hold."""
+    _one = re.compile(r"\s*(~=|===?|!=|<=|>=|<|>)\s*([^\s,;)]+)\s*")
+    def __init__(self, text=""):
+        self.parts = []
+        for part in (text or "").split(","):
+            if not part.strip(): continue
+            m = self._one.fullmatch(part)
+            if m is None: raise ValueError(f"Invalid specifier: {part.strip()!r}")
+            op, v = m.groups()
+            if op != "===": Version(v[:-2] if v.endswith(".*") else v)       # an error now, not later
+            self.parts.append((op, v))
+    prereleases = property(lambda s: any([op in ("==", ">=", "<=", "~=", "===") and not v.endswith(".*") and Version(v).is_prerelease for op, v in s.parts]))
+    def __str__(self): return ",".join([op + v for op, v in self.parts])
+    def __bool__(self): return bool(self.parts)
+    def contains(self, version): return all([self._holds(op, v, version) for op, v in self.parts])
+    @staticmethod
+    def _starts(version, prefix):
+        p = Version(prefix)
+        r = version.release + (0,) * (len(p.release) - len(version.release))
+        return version.epoch == p.epoch and r[:len(p.release)] == p.release
+    def _holds(self, op, v, version):
+        if op == "===": return str(version).lower() == v.lower()
+        if v.endswith(".*"):
+            same = self._starts(version, v[:-2])
+            return same if op == "==" else not same
+        w = Version(v)
+        if op == "~=": return version >= w and self._starts(version, ".".join([str(x) for x in w.release[:-1]]))
+        have = version if w.local else Version(version.public)
+        if op == "==": return have == w
+        if op == "!=": return have != w
+        if op == "<=": return have <= w
+        if op == ">=": return have >= w
+        if op == "<": return version < w and not (version.is_prerelease and not w.is_prerelease and version.release == w.release)
+        return version > w and not (version.post is not None and w.post is None and Version(version.public).key[1] == w.key[1]) and not (version.local and Version(version.public) == w)
+
+# ---- requirements and markers (PEP 508)
+def normalize(name): return re.sub(r"[-_.]+", "-", name).lower()
+def environment():
+    import platform
+    v = sys.version_info
+    return {"python_version": f"{v[0]}.{v[1]}", "python_full_version": platform.python_version(), "os_name": os.name, "sys_platform": sys.platform, "platform_release": platform.release(), "platform_system": platform.system(),
+            "platform_version": platform.version(), "platform_machine": platform.machine(), "platform_python_implementation": "Vexa", "implementation_name": "vexa", "implementation_version": platform.python_version(), "extra": ""}
+class Marker:
+    _token = re.compile(r"""\s*(?:(\(|\))|(<=|>=|==|!=|~=|===|<|>|\bnot\s+in\b|\bin\b|\band\b|\bor\b)|'([^']*)'|"([^"]*)"|([a-z_.]+))""")
+    def __init__(self, text):
+        self.text, pos, self.tokens = text.strip(), 0, []
+        while pos < len(self.text):
+            m = self._token.match(self.text, pos)
+            if m is None: raise ValueError(f"Invalid marker: {text!r}")
+            paren, op, s1, s2, name = m.groups()
+            self.tokens.append(("(" if paren == "(" else ")", None) if paren else ("op", " ".join(op.split())) if op else ("name", name.replace("os.name", "os_name").replace("sys.platform", "sys_platform")) if name else ("str", s1 if s1 is not None else s2))
+            pos = m.end()
+        self.at = 0
+        self.tree = self._or()
+        if self.at != len(self.tokens): raise ValueError(f"Invalid marker: {text!r}")
+    def __str__(self): return self.text
+    def _peek(self): return self.tokens[self.at] if self.at < len(self.tokens) else (None, None)
+    def _next(self): t = self._peek(); self.at += 1; return t
+    def _or(self):
+        a = self._and()
+        while self._peek() == ("op", "or"): self.at += 1; a = ("or", a, self._and())
+        return a
+    def _and(self):
+        a = self._atom()
+        while self._peek() == ("op", "and"): self.at += 1; a = ("and", a, self._atom())
+        return a
+    def _atom(self):
+        if self._peek()[0] == "(":
+            self.at += 1
+            a = self._or()
+            if self._next()[0] != ")": raise ValueError(f"Invalid marker: {self.text!r}")
+            return a
+        a, op, b = self._next(), self._next(), self._next()
+        if a[0] not in ("name", "str") or op[0] != "op" or op[1] in ("and", "or") or b[0] not in ("name", "str"): raise ValueError(f"Invalid marker: {self.text!r}")
+        return ("cmp", a, op[1], b)
+    def evaluate(self, env): return self._value(self.tree, env)
+    def _value(self, t, env):
+        if t[0] == "or": return self._value(t[1], env) or self._value(t[2], env)
+        if t[0] == "and": return self._value(t[1], env) and self._value(t[2], env)
+        _, a, op, b = t
+        if "extra" in (a[1], b[1]) and (a[0] == "name" or b[0] == "name"): env = {**env, "extra": normalize(env.get("extra", ""))}; a, b = [(k, normalize(v) if k == "str" else v) for k, v in (a, b)]
+        x, y = [env.get(v, "") if k == "name" else v for k, v in (a, b)]
+        if op == "in": return x in y
+        if op == "not in": return x not in y
+        if a[1] != "extra" and b[1] != "extra":
+            try: return Specifiers(op + y).contains(Version(x))
+            except ValueError: pass
+        return {"==": x == y, "===": x == y, "!=": x != y, "<": x < y, ">": x > y, "<=": x <= y, ">=": x >= y, "~=": x == y}[op]
+class Requirement:
+    _head = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[([^\]]*)\])?\s*(.*)", re.S)
+    def __init__(self, text):
+        m = self._head.fullmatch(text)
+        if m is None: raise ValueError(f"Invalid requirement: {text!r}")
+        self.name, extras, rest = m.groups()
+        self.key = normalize(self.name)
+        self.extras = frozenset([normalize(e) for e in (extras or "").split(",") if e.strip()])
+        spec, _, marker = rest.partition(";")
+        self.marker = Marker(marker) if marker.strip() else None
+        spec = spec.strip()
+        if spec.startswith("@"): raise ValueError(f"Direct links are not supported: {text!r}")
+        if spec.startswith("(") and spec.endswith(")"): spec = spec[1:-1]
+        self.specifier = Specifiers(spec)
+    def __str__(self): return self.name + (f"[{','.join(sorted(self.extras))}]" if self.extras else "") + str(self.specifier) + (f"; {self.marker}" if self.marker else "")
+    def applies(self, env, extras=()): return self.marker is None or any([self.marker.evaluate({**env, "extra": e}) for e in (extras or ("",))])
+
+# ---- the index
+def cache_dir():
+    base = os.environ.get("VXPM_CACHE") or (path.join(os.environ.get("LOCALAPPDATA", path.expanduser("~")), "vxpm") if os.name == "nt" else path.join(os.environ.get("XDG_CACHE_HOME") or path.join(path.expanduser("~"), ".cache"), "vxpm"))
+    os.makedirs(base, exist_ok=True)
+    return base
+def _read_limited(r, limit):
+    parts, n = [], 0
+    while chunk := r.read(1 << 16):
+        n += len(chunk)
+        if n > limit: raise PackageError(f"the server sent more than {limit} bytes")
+        parts.append(chunk)
+    return b"".join(parts)
+def _fetch(url, limit):
+    from urllib.request import Request, urlopen
+    if urlparse(url).scheme != "https": raise PackageError(f"only https links are used: {url}")
+    last = None
+    for attempt in range(3):
+        try:
+            with urlopen(Request(url, headers={"User-Agent": f"vxpm/{VERSION}", "Accept": "application/json, */*"}), timeout=60) as r:
+                if urlparse(r.url).scheme != "https": raise PackageError(f"{url} was redirected to an address without https")
+                return _read_limited(r, limit)
+        except PackageError: raise
+        except OSError as e:
+            if getattr(e, "code", None) == 404: raise PackageError("not found") from None
+            last = e
+    raise PackageError(f"cannot download {url}: {last}")
+class Index:
+    """Package data from PyPI (or another server with the same JSON answers)."""
+    def __init__(self, url=None): self.url, self._projects, self._requires = (url or os.environ.get("VXPM_INDEX") or INDEX).rstrip("/"), {}, {}
+    def project(self, name):
+        if name not in self._projects:
+            try: self._projects[name] = json.loads(_fetch(f"{self.url}/{quote(name)}/json", 256 << 20))
+            except PackageError as e: raise PackageError(f"package {name!r}: {e}" if str(e) == "not found" else str(e)) from None
+        return self._projects[name]
+    def versions(self, name):
+        """[(Version, files)], the newest first."""
+        out = []
+        for text, files in self.project(name)["releases"].items():
+            try: out.append((Version(text), files))
+            except ValueError: pass
+        return sorted(out, key=lambda e: e[0], reverse=True)
+    def requires(self, name, version):
+        if (name, version) not in self._requires:
+            p = self.project(name)
+)VX", R"VX(            info = p["info"] if p["info"]["version"] == str(version) else json.loads(_fetch(f"{self.url}/{quote(name)}/{version}/json", 64 << 20))["info"]
+            out = []
+            for text in info.get("requires_dist") or ():
+                try: out.append(Requirement(text))
+                except ValueError as e: raise PackageError(f"{name} {version}: {e}") from None
+            self._requires[name, version] = out
+        return self._requires[name, version]
+def wheel_tags(filename):
+    """The (python, abi, platform) tags of a wheel's file name."""
+    parts = filename[:-4].split("-")
+    if len(parts) not in (5, 6): return []
+    return [(py, abi, plat) for py in parts[-3].split(".") for abi in parts[-2].split(".") for plat in parts[-1].split(".")]
+def _pure(filename):
+    v = sys.version_info
+    ok = {"py3", f"cp{v[0]}{v[1]}"} | {f"py3{n}" for n in range(v[1] + 1)}
+    return any([py in ok and abi == "none" and plat == "any" for py, abi, plat in wheel_tags(filename)])
+def pick_file(files, native=None):
+    """The file to use and how it runs: ("vx", file), ("cpython", file) or (reason, None)."""
+    files = [f for f in files if not f.get("yanked")]
+    wheels = [f for f in files if f["packagetype"] == "bdist_wheel"]
+    for f in wheels:
+        if _pure(f["filename"]): return "vx", f
+    if native:
+        best = None
+        for f in wheels:
+            for tag in wheel_tags(f["filename"]):
+                if tag in native and (best is None or native[tag] < best[0]): best = native[tag], f
+        if best: return "cpython", best[1]
+        if wheels: return "it has no wheel for this computer and this CPython", None
+    for f in files:                              # the .py files of the source, without the parts in C: many packages have a slower replacement for those
+        if f["packagetype"] == "sdist" and f["filename"].endswith((".tar.gz", ".zip")): return "vx", f
+    return "it has only wheels with machine code (try: vx pm add NAME --cpython)" if wheels else "it has no files", None
+
+# ---- finding versions that fit together
+class _Conflict(Exception):
+    """`because`: the packages whose choice led here. Others are not tried again: that would change nothing."""
+    def __init__(self, text, because): super().__init__(text); self.because = because
+class Resolver:
+    def __init__(self, index, env=None, prefer=None, native=None, pre=False): self.index, self.env, self.prefer, self.native, self.pre, self.tries, self.why, self._found = index, env or environment(), prefer or {}, native, pre, 0, None, {}
+    def candidates(self, key, needs):
+        specs = [r.specifier for _, r, _ in needs]
+        native = self.native if any([n for _, _, n in needs]) else None
+        python = Version(self.env["python_full_version"])
+        if key not in self._found: self._found[key] = self.index.versions(key)
+        found, before, reason = [], [], None
+        for version, files in self._found[key]:
+            if not all([s.contains(version) for s in specs]): continue
+            usable = []
+            for f in files:
+                try: fits = Specifiers(f.get("requires_python")).contains(python)
+                except ValueError: fits = True
+                if fits: usable.append(f)
+            how, f = pick_file(usable, native)
+            if f is None:
+                if reason is None and files: reason = f"{version}: {how if usable else 'it needs another version of Python'}"
+                continue
+            (before if version.is_prerelease and not self.pre and not any([s.prereleases for s in specs]) else found).append((version, how, f))
+        found = found or before
+        want = self.prefer.get(key)
+        if want is not None: found.sort(key=lambda c: str(c[0]) != want)       # what vx.lock has stays while it fits
+        if not found:
+            asked = ", ".join([f"{r} (needed by {' '.join(by)})" for by, r, _ in needs])
+            raise _Conflict(f"no version of {key} fits {asked}" + (f"; {reason}" if reason else ""), {by[0] for by, _, _ in needs})
+        return found
+    def resolve(self, roots):
+        """{name: (Version, how, file, extras)}; roots: [((who, version), Requirement, may run in CPython)]"""
+        try: return self._solve([e for e in roots if e[1].applies(self.env)], {}, {})
+        except _Conflict as e: raise PackageError(str(self.why or e)) from None
+    def _solve(self, todo, pins, needs):
+        while todo:
+            by, r, native = todo[0]
+            todo = todo[1:]
+            known = needs.get(r.key, ())
+            needs = {**needs, r.key: (*known, (by, r, native))}
+            because = {b[0] for b, _, _ in needs[r.key]}
+            if r.key in pins:
+                version, how, f, extras = pins[r.key]
+                if not r.specifier.contains(version):
+                    e = _Conflict(f"{' '.join(by)} needs {r}, but {r.key} {version} was chosen for {', '.join([f'{' '.join(b)} ({q})' for b, q, _ in known])}", because | {r.key})
+                    self.why = self.why or e
+                    raise e
+                new = r.extras - extras
+                if new: pins = {**pins, r.key: (version, how, f, extras | new)}; todo = todo + self._children(r.key, version, new, how)
+                continue
+            blame = set()
+            for version, how, f in self.candidates(r.key, needs[r.key]):
+                self.tries += 1
+                if self.tries > 5000: raise PackageError(f"no fitting set of versions was found in 5000 steps: give tighter versions in vx.toml ({self.why})")
+                try: return self._solve(self._children(r.key, version, r.extras | {""}, how) + todo, {**pins, r.key: (version, how, f, r.extras)}, needs)
+                except _Conflict as e:
+                    if self.why is None: self.why = e
+                    if r.key not in e.because: raise
+                    blame |= e.because
+            raise _Conflict(f"no version of {r.key} works: {self.why}", blame - {r.key} | because)
+        self.why = None
+        return pins
+    def _children(self, key, version, extras, how="vx"):
+        env = self.env if how == "vx" else {**self.env, "platform_python_implementation": "CPython", "implementation_name": "cpython"}
+        return [((key, str(version)), q, how == "cpython") for q in self.index.requires(key, version) if q.applies(env, tuple(extras)) and q.key != key]
+
+# ---- wheels
+def download(f):
+    """The file from the cache or the net, always with the right SHA-256."""
+    want = f["sha256"].lower()
+    if not re.fullmatch("[0-9a-f]{64}", want): raise PackageError(f"{f['filename']}: no usable SHA-256 hash")
+    place = path.join(cache_dir(), want)
+    if path.exists(place):
+        with open(place, "rb") as h: data = h.read()
+        if hashlib.sha256(data).hexdigest() == want: return data
+        os.remove(place)                                                       # damaged
+    data = _fetch(f["url"], MAX_FILE)
+    have = hashlib.sha256(data).hexdigest()
+    if have != want: raise PackageError(f"{f['filename']}: wrong SHA-256 hash\n  expected {want}\n  got      {have}")
+    fd, tmp = tempfile.mkstemp(dir=cache_dir())
+    with os.fdopen(fd, "wb") as h: h.write(data)
+    os.replace(tmp, place)
+    return data
+_BAD_NAME = re.compile(r'[<>:"|?*\\\x00-\x1f]')
+def _safe_name(name):
+    parts = name.split("/")
+    if name.startswith("/") or _BAD_NAME.search(name) or any([p in ("", ".", "..") or p.endswith((" ", ".")) for p in parts]): raise PackageError(f"dangerous file name in the wheel: {name!r}")
+    return parts
+def _record(z, names):
+    import base64, csv
+    rows = [n for n in names if n.count("/") == 1 and n.endswith(".dist-info/RECORD")]
+    if len(rows) != 1: raise PackageError("the wheel has no RECORD")
+    out = {}
+    for row in csv.reader(io.StringIO(z.read(rows[0]).decode("utf-8"))):
+        if row and len(row) > 1 and row[1].startswith("sha256="): out[row[0]] = base64.urlsafe_b64decode(row[1][7:] + "=" * (-len(row[1][7:]) % 4))
+    return rows[0], out
+def _write(folder, parts, content):
+    place = path.join(folder, *parts)
+    os.makedirs(path.dirname(place), exist_ok=True)
+    with open(place, "wb") as h: h.write(content)
+    return "/".join(parts)
+def unpack_source(data, folder, filename, name):
+    """The importable .py files of a source archive. Its build program is never run, so parts in C are missing."""
+    import tarfile
+    entries, total = {}, 0
+    try:
+        if filename.endswith(".zip"):
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                infos = [i for i in z.infolist() if not i.filename.endswith("/")]
+                if len(infos) > MAX_FILES or sum([i.file_size for i in infos]) > MAX_UNPACKED: raise PackageError("the archive is too big")
+                for i in infos: entries[i.filename] = z.read(i)
+        else:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+                for m in t:
+                    if not m.isfile(): continue
+                    total += m.size
+                    if len(entries) > MAX_FILES or total > MAX_UNPACKED: raise PackageError("the archive is too big")
+                    if m.name.endswith((".c", ".h", ".so", ".pyd")): continue
+                    entries[m.name] = t.extractfile(m).read()
+    except (zipfile.BadZipFile, tarfile.TarError, EOFError) as e: raise PackageError(f"damaged archive: {e}") from None
+    files = {}
+    for full, content in entries.items():
+        rest = full.removeprefix("./").split("/")[1:]
+        if rest: files[tuple(rest)] = content
+    base = None
+    want = normalize(name).replace("-", "_")
+    for root in ((), ("src",), ("lib",), ("lib3",), ("python",)):                        # where the packages are
+        n = len(root)
+        tops = {f[n] for f in files if len(f) == n + 2 and f[:n] == root and f[-1] == "__init__.py"} | {f[n][:-3] for f in files if len(f) == n + 1 and f[:n] == root and f[-1].endswith(".py")}
+        tops -= {"setup", "conftest", "tests", "test", "docs", "doc", "examples", "example", "benchmarks", "tools", "scripts", "noxfile", "tasks", "bin"}
+        score = 2 if want in {t.lower() for t in tops} else 1 if tops and root else 0
+        for line in b"\n".join([c for f, c in files.items() if f[-1] == "top_level.txt"]).decode("utf-8", "replace").split():
+            if line in tops: score = 3
+        if score and (base is None or score > base[0]): base = score, root, tops
+    if base is None: raise PackageError("no importable files were found in the source archive")
+    _, root, tops = base
+    declared = {t for t in b"\n".join([c for f, c in files.items() if f[-1] == "top_level.txt"]).decode("utf-8", "replace").split() if t in tops}
+    tops = declared or {t for t in tops if t.lower() == want} or tops
+    written, n = [], len(root)
+    for f, content in files.items():
+        if f[:n] != root or len(f) == n: continue
+        rest = f[n:]
+        top = rest[0][:-3] if len(rest) == 1 and rest[0].endswith(".py") else rest[0] if len(rest) > 1 else None
+        if top not in tops: continue
+        _safe_name("/".join(rest))
+        written.append(_write(folder, rest, content))
+    for f, content in files.items():
+        if f == ("PKG-INFO",): written.append(_write(folder, (f"{want}-{filename.removesuffix('.zip').removesuffix('.tar.gz').rpartition('-')[2]}.dist-info", "METADATA"), content))
+    return written
+def unpack(data, folder):
+    """Unpacks a wheel into `folder`; returns the names written."""
+    try: z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as e: raise PackageError(f"damaged wheel: {e}") from None
+    with z:
+        infos = [i for i in z.infolist() if not i.filename.endswith("/")]
+        if len(infos) > MAX_FILES or sum([i.file_size for i in infos]) > MAX_UNPACKED: raise PackageError("the wheel is too big")
+        record_name, record = _record(z, [i.filename for i in infos])
+        written, seen = [], set()
+        for i in infos:
+            name = i.filename
+)VX", R"VX(            parts = _safe_name(name)
+            if (i.external_attr >> 16) & 0o170000 == 0o120000: raise PackageError(f"the wheel holds a link: {name!r}")
+            content = z.read(i)
+            if name != record_name and not name.endswith((".dist-info/RECORD.jws", ".dist-info/RECORD.p7s")):
+                if name not in record: raise PackageError(f"{name} is not listed in RECORD")
+                if hashlib.sha256(content).digest() != record[name]: raise PackageError(f"{name} does not match its hash in RECORD")
+            if parts[0].endswith(".data"):
+                if len(parts) < 3 or parts[1] not in ("purelib", "platlib"): continue       # headers, data and scripts have no place in a VX project
+                parts = parts[2:]
+            target = "/".join(parts)
+            if target.lower() in seen: raise PackageError(f"two files of the wheel have the name {target!r}")
+            seen.add(target.lower())
+            written.append(_write(folder, parts, content))
+    return written
+
+# ---- projects
+def _toml_text(s): return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
+class Project:
+    def __init__(self, folder):
+        self.folder = folder
+        self.toml, self.lock, self.packages = [path.join(folder, n) for n in ("vx.toml", "vx.lock", "vx_packages")]
+        try:
+            with open(self.toml, encoding="utf-8") as f: self.text = f.read()
+            self.data = tomllib.loads(self.text)
+        except tomllib.TOMLDecodeError as e: raise PackageError(f"vx.toml: {e}") from None
+    @classmethod
+    def find(cls, start="."):
+        folder = path.abspath(start)
+        while not path.exists(path.join(folder, "vx.toml")):
+            up = path.dirname(folder)
+            if up == folder: raise PackageError("no vx.toml here or in a folder above (make one with: vx pm init)")
+            folder = up
+        return cls(folder)
+    @staticmethod
+    def create(folder, name=None):
+        place = path.join(folder, "vx.toml")
+        if path.exists(place): raise PackageError("there is a vx.toml already")
+        with open(place, "w", encoding="utf-8", newline="\n") as f: f.write(f'[project]\nname = {_toml_text(name or path.basename(path.abspath(folder)) or "project")}\nversion = "0.1.0"\n\n[dependencies]\n')
+    def requirements(self, dev=True):
+        out = []
+        for table, by in (("dependencies", "vx.toml"), ("dev-dependencies", "vx.toml"))[:2 if dev else 1]:
+            for name, v in self.data.get(table, {}).items():
+                extras, marker, native = "", "", False
+                if isinstance(v, dict):
+                    extras = f"[{','.join(v['extras'])}]" if v.get("extras") else ""
+                    marker = f"; {v['marker']}" if v.get("marker") else ""
+                    native = v.get("runs") == "cpython"
+                    if "path" in v: raise PackageError(f"vx.toml: {name}: path dependencies are not supported yet")
+                    v = v.get("version", "*")
+                v = "" if v.strip() == "*" else v.strip()
+                if v[:1].isdigit(): v = "==" + v
+                try: out.append(((by, ""), Requirement(f"{name}{extras}{v}{marker}"), native))
+                except ValueError as e: raise PackageError(f"vx.toml: {e}") from None
+        return out
+    def set_dependency(self, name, value, table="dependencies"):
+        """Changes one line of vx.toml and keeps the rest as it is; None removes the package."""
+        lines, out, here, done, last = self.text.split("\n"), [], None, value is None, None
+        for line in lines:
+            m = re.match(r"\s*\[([^\[\]]+)\]\s*(#.*)?$", line)
+            if m: here = m[1].strip()
+            k = re.match(r"""\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*=""", line)
+            if k and normalize(k[1] or k[2] or k[3]) == normalize(name) and (here == table or value is None and here in ("dependencies", "dev-dependencies")):
+                if value is None: continue
+                line, done = f"{line[:line.index('=')].rstrip()} = {value}", True
+            out.append(line)
+            if here == table and line.strip(): last = len(out)
+        if not done:
+            key = name if re.fullmatch("[A-Za-z0-9_-]+", name) else _toml_text(name)
+            if last is None:
+                while out and not out[-1].strip(): out.pop()
+                out += ["", f"[{table}]"]
+                last = len(out)
+            out.insert(last, f"{key} = {value}")
+        self.text = "\n".join(out).rstrip("\n") + "\n"
+        self.data = tomllib.loads(self.text)
+    def save(self):
+        with open(self.toml, "w", encoding="utf-8", newline="\n") as f: f.write(self.text)
+    # vx.lock
+    def fingerprint(self): return hashlib.sha256(json.dumps([[str(r), native] for _, r, native in self.requirements()]).encode()).hexdigest()[:32]
+    def read_lock(self):
+        try:
+            with open(self.lock, encoding="utf-8") as f: d = tomllib.loads(f.read())
+        except FileNotFoundError: return None
+        except tomllib.TOMLDecodeError as e: raise PackageError(f"vx.lock: {e}") from None
+        if d.get("lock-version") != 1: raise PackageError("vx.lock was written by another version of VXPM: run vx pm update")
+        return d
+    def write_lock(self, pins, resolver):
+        lines = ["# Written by VXPM. Do not edit: use vx pm add, remove and update.", "lock-version = 1", f'requirements = "{self.fingerprint()}"']
+        for key in sorted(pins):
+            version, how, f, extras = pins[key]
+            needs = sorted({q.key for _, q, _ in resolver._children(key, version, tuple(extras | {""}), how)})
+            lines += ["", "[[package]]", f"name = {_toml_text(key)}", f'version = "{version}"', f'runs = "{how}"', f"file = {_toml_text(f['filename'])}", f"url = {_toml_text(f['url'])}", f'sha256 = "{f["digests"]["sha256"]}"', f"requires = [{', '.join([_toml_text(n) for n in needs])}]"]
+        with open(self.lock, "w", encoding="utf-8", newline="\n") as h: h.write("\n".join(lines) + "\n")
+    def update(self, names=None, pre=False):
+        """Finds versions and writes vx.lock. `names`: only these packages may change."""
+        old = self.read_lock() if path.exists(self.lock) else None
+        prefer = {p["name"]: p["version"] for p in (old or {}).get("package", ()) if names is not None and p["name"] not in names}
+        reqs = self.requirements()
+        r = Resolver(Index(), prefer=prefer, native=_native() if any([e[2] for e in reqs]) else None, pre=pre)
+        self.write_lock(r.resolve(reqs), r)
+        return {p["name"]: p["version"] for p in (old or {}).get("package", ())}, {p["name"]: p["version"] for p in self.read_lock().get("package", ())}
+    # vx_packages
+    def installed(self):
+        try:
+            with open(path.join(self.packages, ".vxpm.json"), encoding="utf-8") as f: return json.load(f)["packages"]
+        except (FileNotFoundError, ValueError, KeyError): return {}
+    def _write_installed(self, d):
+        place = path.join(self.packages, ".vxpm.json")
+        with open(place + ".new", "w", encoding="utf-8") as f: json.dump({"version": 1, "packages": d}, f, indent=1, sort_keys=True)
+        os.replace(place + ".new", place)
+    def sync(self, say=print):
+        """Makes vx_packages equal to vx.lock."""
+        lock = self.read_lock()
+        if lock is None: raise PackageError("there is no vx.lock (run: vx pm install)")
+        want = {p["name"]: p for p in lock.get("package", ())}
+        os.makedirs(self.packages, exist_ok=True)
+        have = self.installed()
+        changed = 0
+        for name in sorted(have):
+            if name in want and want[name]["sha256"] == have[name]["sha256"]: continue
+            self._remove(have.pop(name)["files"])
+            self._write_installed(have)
+            changed += 1
+            if name not in want: say(f"  - {name}")
+        for name in sorted(want):
+            if name in have: continue
+            p = want[name]
+            data = download({"filename": p["file"], "url": p["url"], "sha256": p["sha256"]})
+            stage = tempfile.mkdtemp(prefix=".stage-", dir=self.packages)
+            try:
+                files = unpack(data, stage) if p["file"].endswith(".whl") else unpack_source(data, stage, p["file"], name)
+                for f in files:
+                    place = path.join(self.packages, *f.split("/"))
+                    if path.exists(place) and not f.endswith("/__init__.py"): raise PackageError(f"{name}: {f} belongs to another package already")
+                for f in files:
+                    place = path.join(self.packages, *f.split("/"))
+                    os.makedirs(path.dirname(place), exist_ok=True)
+                    os.replace(path.join(stage, *f.split("/")), place)
+            finally: shutil.rmtree(stage, ignore_errors=True)
+            have[name] = {"version": p["version"], "sha256": p["sha256"], "runs": p["runs"], "files": files}
+            self._write_installed(have)
+            changed += 1
+            say(f"  + {name} {p['version']}" + ("  (runs in CPython)" if p["runs"] == "cpython" else "" if p["file"].endswith(".whl") else "  (from source, without parts in C)"))
+        return changed
+    def _remove(self, files):
+        folders = set()
+        for f in files:
+            place = path.join(self.packages, *_safe_name(f))
+            try: os.remove(place)
+            except FileNotFoundError: pass
+            d = path.dirname(place)
+            while len(d) > len(self.packages): folders.add(d); d = path.dirname(d)
+        for d in sorted(folders, key=len, reverse=True):
+            shutil.rmtree(path.join(d, "__pycache__"), ignore_errors=True)
+            try: os.rmdir(d)
+            except OSError: pass
+    def verify(self):
+        """Names of installed files that differ from the wheel."""
+        out = []
+        for name, p in sorted(self.installed().items()):
+            if not self._url(name).endswith(".whl"): continue
+            with zipfile.ZipFile(io.BytesIO(download({"filename": name, "url": self._url(name), "sha256": p["sha256"]}))) as z: _, record = _record(z, z.namelist())
+            for f, digest in record.items():
+                parts = f.split("/")
+                if parts[0].endswith(".data"):
+                    if parts[1] not in ("purelib", "platlib"): continue
+                    parts = parts[2:]
+                try:
+                    with open(path.join(self.packages, *parts), "rb") as h: same = hashlib.sha256(h.read()).digest() == digest
+                except FileNotFoundError: same = False
+                if not same: out.append(f"{name}: {'/'.join(parts)}")
+        return out
+    def _url(self, name): return {p["name"]: p["url"] for p in self.read_lock().get("package", ())}.get(name, "")
+
+# ---- commands
+_HELP = """VXPM, the package manager of VX
+
+  vx pm init [name]              make a vx.toml in this folder
+  vx pm add PKG... [--dev]       add packages ("requests", "idna>=3", "rich[jupyter]") and install them
+  vx pm remove PKG...            remove packages
+  vx pm install [--locked]       install what vx.lock says (made from vx.toml when needed)
+  vx pm update [PKG...]          newer versions within the limits of vx.toml
+  vx pm list                     installed packages
+  vx pm tree                     what needs what
+  vx pm show PKG                 information from the index
+  vx pm verify                   compare the installed files with their hashes
+  vx pm check [PKG...]           import every installed module and report what works in VX
+  vx pm run NAME [ARGS...]       run a command of an installed package
+
+Options: --pre (allow pre-releases), --cpython (the package has machine code: it runs in a real CPython through the bridge)"""
+def _native():
+    try: from _cpython import wheel_tags as tags
+    except ImportError: raise PackageError("this build of VX has no CPython bridge") from None
+    return {t: n for n, t in enumerate(tags())}
+def _install(p, names=None, opts=()):
+    before, after = p.update(names, "--pre" in opts)
+)VX", R"VX(    n = p.sync()
+    print(f"{len(after)} package{'s' if len(after) != 1 else ''}, {n} change{'s' if n != 1 else ''}")
+def cmd_init(args, opts): Project.create(".", args[0] if args else None); print("vx.toml written")
+def cmd_add(args, opts):
+    if not args: raise PackageError("vx pm add needs the name of a package")
+    if not path.exists("vx.toml"):
+        try: p = Project.find()
+        except PackageError: Project.create("."); print("vx.toml written")
+    p = Project.find()
+    old_lock = None
+    if path.exists(p.lock):
+        with open(p.lock, encoding="utf-8") as h: old_lock = h.read()
+    old, table, index, native = p.text, "dev-dependencies" if "--dev" in opts else "dependencies", Index(), "--cpython" in opts
+    names = set()
+    for text in args:
+        try: r = Requirement(text)
+        except ValueError as e: raise PackageError(str(e)) from None
+        spec = str(r.specifier)
+        if not spec:                                             # ">=newest, <next big one"
+            try: v = Resolver(index, native=_native() if native else None, pre="--pre" in opts).candidates(r.key, [(("vx pm add", ""), r, native)])[0][0]
+            except _Conflict as e: raise PackageError(str(e)) from None
+            spec = f">={v}" + (f",<{v.release[0] + 1}" if v.release[0] and v.release[0] < 1900 else "")
+        value = _toml_text(spec)
+        if r.extras or r.marker or native: value = f"{{ version = {value}" + (f", extras = [{', '.join([_toml_text(e) for e in sorted(r.extras)])}]" if r.extras else "") + (f", marker = {_toml_text(str(r.marker))}" if r.marker else "") + (', runs = "cpython"' if native else "") + " }"
+        p.set_dependency(r.key, value, table)
+        names.add(r.key)
+    p.save()
+    try: _install(p, names, opts)
+    except BaseException:
+        p.text = old
+        p.save()
+        if old_lock is None:
+            if path.exists(p.lock): os.remove(p.lock)
+        else:
+            with open(p.lock, "w", encoding="utf-8", newline="\n") as h: h.write(old_lock)
+        raise
+def cmd_remove(args, opts):
+    p = Project.find()
+    known = {normalize(n) for t in ("dependencies", "dev-dependencies") for n in p.data.get(t, {})}
+    for a in args:
+        if normalize(a) not in known: raise PackageError(f"{a} is not in vx.toml")
+        p.set_dependency(a, None)
+    p.save()
+    _install(p, set(), opts)
+def cmd_install(args, opts):
+    if args: return cmd_add(args, opts)
+    p = Project.find()
+    lock = p.read_lock()
+    if lock is None or lock.get("requirements") != p.fingerprint():
+        if "--locked" in opts: raise PackageError("vx.lock does not fit vx.toml (--locked)")
+        return _install(p, set(), opts)
+    n = p.sync()
+    print(f"{len(lock.get('package', ()))} package(s), {n} change(s)")
+def cmd_update(args, opts): _install(Project.find(), {normalize(a) for a in args} if args else None, opts)
+def cmd_list(args, opts):
+    for name, d in sorted(Project.find().installed().items()): print(f"{name} {d['version']}" + ("  (CPython)" if d["runs"] == "cpython" else ""))
+def cmd_tree(args, opts):
+    p = Project.find()
+    d = {x["name"]: x for x in (p.read_lock() or {}).get("package", ())}
+    def show(name, depth, above):
+        x = d.get(name)
+        again = name in above
+        print("  " * depth + name + (f" {x['version']}" if x else " (not installed)") + (" (again)" if again else ""))
+        if x and not again:
+            for q in x["requires"]: show(q, depth + 1, above | {name})
+    for _, r, _ in p.requirements(): show(r.key, 0, frozenset())
+def cmd_show(args, opts):
+    index = Index()
+    for a in args:
+        i = index.project(normalize(a))["info"]
+        print(f"{i['name']} {i['version']}\n  {i.get('summary') or ''}\n  license: {i.get('license_expression') or (i.get('license') or 'unknown').splitlines()[0][:80]}\n  python: {i.get('requires_python') or 'any'}\n  home: {i.get('home_page') or i.get('package_url')}")
+        need = [str(r) for r in index.requires(normalize(a), i["version"]) if r.applies(environment())]
+        print(f"  requires: {', '.join(need) or 'nothing'}")
+def cmd_verify(args, opts):
+    bad = Project.find().verify()
+    for b in bad: print(f"changed or missing: {b}")
+    if bad: raise PackageError(f"{len(bad)} files are not as they were installed")
+    print("every file is as it was installed")
+def modules_of(files):
+    out = []
+    for f in files:
+        if not f.endswith((".py", ".vx")) or ".dist-info/" in f: continue
+        parts = f.rsplit(".", 1)[0].split("/")
+        if parts[-1] == "__init__": parts.pop()
+        if parts and all([q.isidentifier() for q in parts]) and parts[-1] != "__main__" and not ({"tests", "test", "testing"} & set(parts)): out.append(".".join(parts))
+    return sorted(out)
+def cmd_check(args, opts):
+    import importlib
+    p = Project.find()
+    if p.packages not in sys.path: sys.path.insert(0, p.packages)
+    have, bad = p.installed(), 0
+    for name in [normalize(a) for a in args] or sorted(have):
+        if name not in have: raise PackageError(f"{name} is not installed")
+        mods, failed = modules_of(have[name]["files"]), []
+        for m in mods:
+            try: importlib.import_module(m)
+            except (Exception, SystemExit) as e: failed.append((m, f"{type(e).__name__}: {e}"))
+        print(f"{name} {have[name]['version']}: {len(mods) - len(failed)} of {len(mods)} modules import")
+        for m, why in failed[:None if "--all" in opts else 10]: print(f"    {m}: {why.splitlines()[0][:200]}")
+        bad += len(failed)
+    if bad: raise PackageError(f"{bad} modules do not import")
+def cmd_run(args, opts):
+    if not args: raise PackageError("vx pm run needs the name of a command")
+    import configparser, importlib
+    p = Project.find()
+    if p.packages not in sys.path: sys.path.insert(0, p.packages)
+    for d in p.installed().values():
+        for f in d["files"]:
+            if not f.endswith(".dist-info/entry_points.txt"): continue
+            c = configparser.RawConfigParser(delimiters=("=",))
+            c.optionxform = str
+            c.read(path.join(p.packages, *f.split("/")), encoding="utf-8")
+            if c.has_option("console_scripts", args[0]):
+                mod, _, attr = c.get("console_scripts", args[0]).split("[")[0].strip().partition(":")
+                sys.argv = list(args)
+                o = importlib.import_module(mod)
+                for a in attr.split("."): o = getattr(o, a)
+                raise SystemExit(o())
+    raise PackageError(f"no installed package has the command {args[0]!r}")
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("help", "--help", "-h"): print(_HELP); return 0
+    if argv[0] == "--version": print(f"vxpm {VERSION}"); return 0
+    f = globals().get(f"cmd_{argv[0]}")
+    if f is None: print(f"vxpm: unknown command {argv[0]!r} (vx pm help)", file=sys.stderr); return 2
+    rest = argv[1:]
+    if argv[0] == "run": opts = []
+    else:
+        opts = [a for a in rest if a.startswith("-")]
+        rest = [a for a in rest if not a.startswith("-")]
+        for o in opts:
+            if o not in ("--dev", "--locked", "--pre", "--cpython", "--all"): print(f"vxpm: unknown option {o}", file=sys.stderr); return 2
+    try: f(rest, opts); return 0
+    except PackageError as e: print(f"vxpm: {e}", file=sys.stderr); return 1
+    except OSError as e: print(f"vxpm: {e}", file=sys.stderr); return 1
+def _cli(argv=None): raise SystemExit(main(argv))
+)VX", nullptr};
+const char* const M143[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -18637,7 +19404,7 @@ class deprecated:
         g.__deprecated__ = msg
         return g
 )VX", nullptr};
-const char* const M143[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M144[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -18814,7 +19581,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M144[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M145[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -19111,7 +19878,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M145[] = {R"VX(import _deflate as _d
+const char* const M146[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -19214,7 +19981,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M146[] = {R"VX(# profile: standard
+const char* const M147[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -19545,11 +20312,12 @@ const LibModule LIB_MODULES[] = {
     {"urllib.response", 0, M139},
     {"urllib", 0, M140},
     {"uuid", 0, M141},
-    {"warnings", 0, M142},
-    {"weakref", 0, M143},
-    {"zipfile", 0, M144},
-    {"zlib", 0, M145},
-    {"zoneinfo", 1, M146},
+    {"vxpm", 1, M142},
+    {"warnings", 0, M143},
+    {"weakref", 0, M144},
+    {"zipfile", 0, M145},
+    {"zlib", 0, M146},
+    {"zoneinfo", 1, M147},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

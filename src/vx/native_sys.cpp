@@ -33,6 +33,7 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #ifndef __ANDROID__
 extern char** environ;
@@ -84,6 +85,32 @@ File& fileOf(VM& vm, Value v, int dir) {
     if (dir) f.last = dir;
     f.dirty |= dir == 2;
     return f;
+}
+/** 0, 1 and 2 are the standard streams of the process. */
+bool std_(VM& vm, Value v) { const int64_t n = vm.intArg(v, "file"); return n >= 0 && n < 3; }
+int sysFd(VM& vm, Value v) {
+    if (std_(vm, v)) { fflush(stdout); return (int)v.n; }
+    auto& t = files(vm).open;
+    auto it = t.find((int)vm.intArg(v, "file"));
+    if (it == t.end()) osFail(vm, EBADF);
+    if (it->second.dirty) { fflush(it->second.f); it->second.dirty = false; }
+#ifdef _WIN32
+    return _fileno(it->second.f);
+#else
+    return fileno(it->second.f);
+#endif
+}
+Value newFd(VM& vm, int fd, bool rd, bool wr) {
+#ifdef _WIN32
+    FILE* f = _fdopen(fd, rd && wr ? "r+b" : wr ? "wb" : "rb");
+#else
+    FILE* f = fdopen(fd, rd && wr ? "r+b" : wr ? "wb" : "rb");
+#endif
+    if (!f) osFail(vm, errno);
+    setvbuf(f, nullptr, _IONBF, 0);         // os.read() and os.write() work on the descriptor itself
+    auto& t = files(vm);
+    t.open[t.next] = {f, rd, wr, 0};
+    return Value::num(t.next++);
 }
 /** What a program wrote is visible to its next file operation even when it forgot close(): open(p, "w").write(x); open(p).read() */
 void settle(VM& vm) {
@@ -309,6 +336,102 @@ void installOs(VM& vm) {
 #endif
         return a[1];
     });
+    // os.open() and friends. The numbers are handles of this VM, not of the process: a program cannot reach files of its host.
+    def("fd_open", 3, 3, [](VM& vm, int, Value* a, const KwArgs*) {
+        const std::string p = pathArg(vm, a[0], "open");
+        const int64_t flags = vm.intArg(a[1], "open"), mode = vm.intArg(a[2], "open");
+        const int access = (int)(flags & 3);
+        const bool rd = access != 1, wr = access != 0 || (flags & (64 | 512));
+        if (rd) vm.checkRead(p);
+        if (wr) vm.checkWrite(p);
+        if (files(vm).open.size() > 4000) osFail(vm, EMFILE, p);
+#ifdef _WIN32
+        int f = (access == 0 ? _O_RDONLY : access == 1 ? _O_WRONLY : _O_RDWR) | _O_BINARY | _O_NOINHERIT;
+        if (flags & 64) f |= _O_CREAT;
+        if (flags & 128) f |= _O_EXCL;
+        if (flags & 512) f |= _O_TRUNC;
+        if (flags & 1024) f |= _O_APPEND;
+        const int fd = _wopen(P(p).c_str(), f, mode & 0200 ? _S_IREAD | _S_IWRITE : _S_IREAD);
+#else
+        int f = (access == 0 ? O_RDONLY : access == 1 ? O_WRONLY : O_RDWR) | O_CLOEXEC;
+        if (flags & 64) f |= O_CREAT;
+        if (flags & 128) f |= O_EXCL;
+        if (flags & 512) f |= O_TRUNC;
+        if (flags & 1024) f |= O_APPEND;
+        if (flags & 2048) f |= O_NONBLOCK;
+        if (flags & 65536) f |= O_DIRECTORY;
+        if (flags & 131072) f |= O_NOFOLLOW;
+        const int fd = ::open(p.c_str(), f, (mode_t)mode);
+#endif
+        if (fd < 0) osFail(vm, errno, p);
+        return newFd(vm, fd, rd, access != 0);
+    });
+    def("fd_pipe", 0, 0, [](VM& vm, int, Value*, const KwArgs*) {
+        int p[2];
+#ifdef _WIN32
+        if (_pipe(p, 65536, _O_BINARY | _O_NOINHERIT) != 0) osFail(vm, errno);
+#else
+        if (pipe(p) != 0) osFail(vm, errno);
+        for (int x : p) fcntl(x, F_SETFD, FD_CLOEXEC);
+#endif
+        const Value r = newFd(vm, p[0], true, false), w = newFd(vm, p[1], false, true);
+        return tuple(vm, {r, w});
+    });
+    def("fd_dup", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {
+        const int fd = sysFd(vm, a[0]);
+        const File f = std_(vm, a[0]) ? File{nullptr, true, true} : fileOf(vm, a[0], 0);
+#ifdef _WIN32
+        const int n = _dup(fd);
+#else
+        const int n = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+#endif
+        if (n < 0) osFail(vm, errno);
+        return newFd(vm, n, f.canRead, f.canWrite);
+    });
+    def("fd_read", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
+        const int64_t want = std::min<int64_t>(vm.intArg(a[1], "read"), 1 << 30);
+        if (want < 0) osFail(vm, EINVAL);
+        const int fd = sysFd(vm, a[0]);
+        if ((size_t)want > vm.limits.maxStringBytes) vm.fail("MemoryError", "read of too many bytes");
+        std::string d((size_t)want, 0);
+        int64_t n;
+        int err;
+        { VM::Unlocked u(vm); do n = ::read(fd, d.data(), (unsigned)want); while (n < 0 && errno == EINTR); err = errno; }
+        if (n < 0) osFail(vm, err);
+        d.resize((size_t)n);
+        return vm.bytes(std::move(d));
+    });
+    def("fd_write", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
+        const int fd = sysFd(vm, a[0]);
+        const std::string d = ((ObjBytes*)a[1].o)->data;
+        int64_t n;
+        int err;
+        { VM::Unlocked u(vm); do n = ::write(fd, d.data(), (unsigned)std::min<size_t>(d.size(), 1 << 30)); while (n < 0 && errno == EINTR); err = errno; }
+        if (n < 0) osFail(vm, err);
+        return Value::num((double)n);
+    });
+    def("fd_sync", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {
+        const int fd = sysFd(vm, a[0]);
+#ifdef _WIN32
+        if (_commit(fd) != 0) osFail(vm, errno);
+#else
+        if (fsync(fd) != 0) osFail(vm, errno);
+#endif
+        return Value::nil();
+    });
+    def("fd_info", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {        // (mode, size, inode, links, uid, gid, device, atime, mtime, ctime)
+        const int fd = sysFd(vm, a[0]);
+#ifdef _WIN32
+        struct _stat64 s{};
+        if (_fstat64(fd, &s) != 0) osFail(vm, errno);
+#else
+        struct stat s{};
+        if (fstat(fd, &s) != 0) osFail(vm, errno);
+#endif
+        return tuple(vm, {Value::num((double)s.st_mode), Value::num((double)s.st_size), Value::num((double)s.st_ino), Value::num((double)s.st_nlink), Value::num((double)s.st_uid), Value::num((double)s.st_gid),
+                          Value::num((double)s.st_dev), Value::fnum((double)s.st_atime), Value::fnum((double)s.st_mtime), Value::fnum((double)s.st_ctime)});
+    });
+    def("fd_flags", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) { const File& f = fileOf(vm, a[0], 0); return tuple(vm, {Value::boolean(f.canRead), Value::boolean(f.canWrite)}); });
     def("fclose", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {
         auto& t = files(vm).open;
         auto it = t.find((int)vm.intArg(a[0], "close"));
@@ -411,6 +534,15 @@ void installOs(VM& vm) {
 #endif
         return Value::nil();
     });
+#ifndef _WIN32
+    def("uname", 0, 0, [](VM& vm, int, Value*, const KwArgs*) {
+        utsname u{};
+        ::uname(&u);
+        ObjList* l = vm.list();
+        for (const char* s : {u.sysname, u.nodename, u.release, u.version, u.machine}) l->v.push_back(vm.strv(s));
+        return Value::obj(l);
+    });
+#endif
     def("getpid", 0, 0, [](VM&, int, Value*, const KwArgs*) {
 #ifdef _WIN32
         return Value::num(_getpid());
