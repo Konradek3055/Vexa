@@ -24,7 +24,7 @@ Read this first, then open only the files you need. Project language: **English*
 | `tests/cpython/` | Runs CPython's own `Lib/test` (not in this repository) in VX; `expected.json` = what passes | broad changes of the language or library |
 | `tests/security.py` | Attempts to break out of the sandbox or crash the VM | security |
 | `assets/vx/` | Example games; `language/` = CLI examples; `szablony/` = studio templates (VirtualExchange loads them **by name**, do not rename) | |
-| `docs/ROADMAP.md` | What is done and what is next · `VX_AND_PYTHON.md` differences from Python · `VXENGINE.md` engine manual · `HANDOFF.md` history and decisions | |
+| `docs/ROADMAP.md` | What is done and what is next · `VX_AND_PYTHON.md` differences from Python · `VXENGINE.md` engine manual · `ENGINE_PLAN.md` its rebuild · `HANDOFF.md` history and decisions | |
 
 ## Inside `src/vx/`
 

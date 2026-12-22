@@ -20,7 +20,7 @@ MARK='# Vexa'
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$BIN/vx" "$BIN/vxengine"
     rm -rf "$HOME_DIR/engine"
-    for f in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+    for f in "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.bashrc" "$HOME/.zshrc"; do
         if [ -f "$f" ] && grep -q "$MARK\$" "$f"; then grep -v "$MARK\$" "$f" > "$f.vexa" || true; cat "$f.vexa" > "$f"; rm -f "$f.vexa"; fi
     done
     say "Vexa is removed. Packages and settings are still in $HOME_DIR."
@@ -78,7 +78,7 @@ case ":$PATH:" in
     *":$BIN:"*) ;;
     *)
         NEW=1
-        for f in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+        for f in "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.bashrc" "$HOME/.zshrc"; do
             [ -f "$f" ] || [ "$f" = "$HOME/.profile" ] || continue
             grep -q "$MARK\$" "$f" 2>/dev/null || printf '\nexport PATH="%s:$PATH"  %s\n' "$BIN" "$MARK" >> "$f"
         done ;;

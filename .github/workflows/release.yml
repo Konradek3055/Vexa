@@ -41,7 +41,7 @@ jobs:
           sh t/install.sh
           bash -lc 'cd /tmp && vx --version && vx -c "print(sum(range(10)))"'
           python3 tests/install.py ~/.vx/bin/vx
-          sh t/install.sh --uninstall && test ! -e ~/.vx/bin/vx && ! grep -q Vexa ~/.profile
+          sh t/install.sh --uninstall && test ! -e ~/.vx/bin/vx && ! grep -qs Vexa ~/.profile ~/.bash_profile ~/.bashrc
       - uses: actions/upload-artifact@v6
         with: { name: "vexa-${{ matrix.kind }}", path: "vexa-*.tar.gz" }
 
