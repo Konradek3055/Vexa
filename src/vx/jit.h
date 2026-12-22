@@ -1,6 +1,7 @@
 // The part of the JIT that the VM sees. See jit.cpp.
 #pragma once
 #include <cstdint>
+#include <deque>
 #include <unordered_map>
 #include <vector>
 
@@ -25,7 +26,7 @@ struct Loop {
 
 /** What the JIT knows about one function. */
 struct Info {
-    std::vector<Loop> loops;
+    std::deque<Loop> loops;                             // stays in place: new ones appear while an older one runs
     Loop whole{0};                                      // the function itself
     uint8_t ret = 255;                                  // kind of its result, 255: not known
     std::vector<std::pair<void*, size_t>> old;          // replaced code; it may still be running further out
