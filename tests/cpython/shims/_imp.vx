@@ -1,0 +1,10 @@
+def extension_suffixes(): return []
+def source_hash(key, source): return b"\0" * 8
+def lock_held(): return False
+def acquire_lock(): pass
+def release_lock(): pass
+def is_builtin(name): return 0
+def is_frozen(name): return False
+check_hash_based_pycs = "default"
+def _override_frozen_modules_for_tests(x): pass
+def _override_multi_interp_extensions_check(x): return 0

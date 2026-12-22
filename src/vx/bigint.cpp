@@ -453,6 +453,65 @@ Value bigBits(VM& vm, int op, Value a, Value b) {
     return make(vm, r);
 }
 
+/** int(text, base): 0 takes the base from the prefix. false: this is not a number. */
+bool parseInt(VM& vm, const std::string& s, int base, Value& out) {
+    size_t i = 0, end = s.size();
+    auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    while (i < end && space(s[i])) i++;
+    while (end > i && space(s[end - 1])) end--;
+    bool neg = false;
+    if (i < end && (s[i] == '+' || s[i] == '-')) neg = s[i++] == '-';
+    bool prefix = false, zeros = false;
+    if (i + 1 < end && s[i] == '0') {
+        const char c = (char)(s[i + 1] | 32);
+        const int b = c == 'x' ? 16 : c == 'o' ? 8 : c == 'b' ? 2 : 0;
+        if (b && (base == 0 || base == b)) { base = b; i += 2; prefix = true; }
+        else if (base == 0) zeros = true;           // 0 and 00 are numbers, 010 is not
+    }
+    if (base == 0) base = 10;
+    if (i < end && s[i] == '_' && prefix) i++;
+    if (i >= end || s[i] == '_' || s[end - 1] == '_') return false;
+    Big b;
+    const int bits = base == 2 ? 1 : base == 4 ? 2 : base == 8 ? 3 : base == 16 ? 4 : base == 32 ? 5 : 0;
+    std::vector<uint8_t> digits;
+    digits.reserve(end - i);
+    for (; i < end; i++) {
+        const char c = s[i];
+        if (c == '_') { if (s[i - 1] == '_') return false; continue; }
+        const int d = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'z' ? (c | 32) - 'a' + 10 : 99;
+        if (d >= base) return false;
+        digits.push_back((uint8_t)d);
+    }
+    if (zeros) for (uint8_t d : digits) if (d) return false;
+    auto check = [&] { if (b.mag.size() > vm.limits.maxIntWords) vm.fail("ValueError", "integer string too long"); };
+    if (bits) {                                     // the digits are the bits
+        uint64_t acc = 0;
+        int have = 0;
+        vm.budget((int64_t)digits.size() / 16);
+        for (size_t k = digits.size(); k--;) {
+            acc |= (uint64_t)digits[k] << have;
+            have += bits;
+            if (have >= 32) { b.mag.push_back((uint32_t)acc); acc >>= 32; have -= 32; }
+        }
+        if (acc) b.mag.push_back((uint32_t)acc);
+        check();
+    } else {
+        for (size_t k = 0; k < digits.size();) {
+            uint32_t chunk = 0, scale = 1;          // as many digits at a time as fit
+            while (k < digits.size() && (uint64_t)scale * base <= UINT32_MAX) { chunk = chunk * base + digits[k++]; scale *= base; }
+            uint64_t carry = chunk;
+            for (auto& w : b.mag) { const uint64_t t = (uint64_t)w * scale + carry; w = (uint32_t)t; carry = t >> 32; }
+            if (carry) b.mag.push_back((uint32_t)carry);
+            vm.budget((int64_t)b.mag.size() / 8);
+            check();
+        }
+    }
+    while (!b.mag.empty() && !b.mag.back()) b.mag.pop_back();
+    b.neg = neg && !b.mag.empty();
+    out = make(vm, b);
+    return true;
+}
+
 // int("123…") for long decimal literals and strings
 bool parseBigInt(VM& vm, const std::string& s, Value& out) {
     size_t i = 0;

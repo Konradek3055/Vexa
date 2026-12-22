@@ -1288,6 +1288,7 @@ private:
         FuncState* savedCur = cur;
         cur = &fs;
         emit(OP_GET_LOCAL, 0, l);
+        if (!e->fors[0].async) emit(OP_GET_ITER, 0, l);         // an iterator already, except when a program calls this code with something else
         compLoops(e, kind);
         emit(OP_RETURN, 0, l);
         fn->nlocals = fs.nslots;

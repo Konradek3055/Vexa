@@ -1,0 +1,4 @@
+# Internals of CPython that test.support looks at; VX has other bytecode.
+ENABLE_SPECIALIZATION = False
+def stack_effect(*a, **kw): raise ValueError("no CPython bytecode")
+def is_valid(op): return False

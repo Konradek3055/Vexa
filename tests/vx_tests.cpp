@@ -39,7 +39,7 @@ static std::vector<Case> cases = {
     {"own_exceptions", "class BrakAmunicji(Error):\n    pass\ntry:\n    raise BrakAmunicji('pusto')\nexcept ValueError:\n    print('zle')\nexcept Error as e:\n    print('ok', e, isinstance(e, BrakAmunicji))", "ok pusto True\n"},
     {"finally", "log=[]\ndef f(x):\n    try:\n        if x: raise ValueError('x')\n        return 'ok'\n    except ValueError:\n        log.append('ex')\n        return 'bl'\n    finally:\n        log.append('fin')\nprint(f(0), f(1), log)", "ok bl ['fin', 'ex', 'fin']\n"},
     {"finally_in_loop", "n=[]\nfor i in range(3):\n    try:\n        if i==1: continue\n        if i==2: break\n        n.append(i)\n    finally:\n        n.append('f')\nprint(n)\ntry:\n    x=1/0\nexcept ZeroDivisionError:\n    pass\nprint('po')", "[0, 'f', 'f', 'f']\npo\n"},
-    {"reraise", "def f():\n    try:\n        raise KeyError('k')\n    except KeyError:\n        raise\ntry:\n    f()\nexcept Error as e:\n    print(type(e).__name__, e)\ntry:\n    try:\n        raise 'tekst'\n    finally:\n        print('sprzątanie')\nexcept Error as e:\n    print(e)", "KeyError 'k'\nsprzątanie\ntekst\n"},
+    {"reraise", "def f():\n    try:\n        raise KeyError('k')\n    except KeyError:\n        raise\ntry:\n    f()\nexcept Error as e:\n    print(type(e).__name__, e)\ntry:\n    try:\n        raise Error('tekst')\n    finally:\n        print('sprzątanie')\nexcept Error as e:\n    print(e)", "KeyError 'k'\nsprzątanie\ntekst\n"},
     {"try_else", "try:\n    x=1\nexcept Error:\n    print('nie')\nelse:\n    print('else', x)", "else 1\n"},
     {"decorators", "def dwa_razy(f):\n    def w(*a, **k):\n        return f(*a, **k) * 2\n    return w\n@dwa_razy\ndef suma(a, b=1):\n    return a + b\nprint(suma(3), suma(3, b=4), suma.__class__ if False else 'ok')", "8 14 ok\n"},
     {"args_kwargs", "def f(a, *reszta, x=0, **opcje):\n    return a, reszta, x, sorted(opcje.items())\nprint(f(1))\nprint(f(1, 2, 3, x=5, k='v'))\nl=[7,8]\nd={'x': 1, 'z': 2}\nprint(f(*l, **d))", "(1, (), 0, [])\n(1, (2, 3), 5, [('k', 'v')])\n(7, (8,), 1, [('z', 2)])\n"},
@@ -129,8 +129,8 @@ int main() {
     expectError("re_catastrophic", "import re\nre.match(r'(a+)+$', 'a' * 40 + 'b')", "infinite loop");
     expectError("re_bad_repeat", "import re\nre.compile('a**')", "multiple repeat");
     expectError("re_huge_repeat", "import re\nre.compile('(?:a|b){10}c' * 30000)", "too large");
-    expectError("data_nesting", "a = []\nfor i in range(100000): a = [a]\nb = []\nfor i in range(100000): b = [b]\nprint(a == b)", "nested too deeply");
-    expectError("deep_tuples", "t = ()\nu = ()\nfor i in range(100000):\n    t = (t,)\n    u = (u,)\nd = {t: 1}\nprint(d[u])", "nested too deeply");
+    expectError("data_nesting", "a = []\nfor i in range(100000): a = [a]\nb = []\nfor i in range(100000): b = [b]\nprint(a == b)", "recursion depth");
+    expectError("deep_tuples", "t = ()\nu = ()\nfor i in range(100000):\n    t = (t,)\n    u = (u,)\nd = {t: 1}\nprint(d[u])", "recursion depth");
     expectError("limit_nested_except", "def f():\n    try:\n        try:\n            while True: pass\n        finally:\n            pass\n    except:\n        return 'caught'\nwhile True:\n    try:\n        f()\n    except Error:\n        pass", "infinite loop");
     expectError("vec3_bad_field", "v = Vec3(1, 2, 3)\nv.w = 1", "only the fields x, y, z");
     expectError("vec3_division", "print(Vec3(1, 1, 1) / 0)", "division by zero");

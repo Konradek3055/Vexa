@@ -236,6 +236,9 @@ def __bytes_fromhex(s):
         raise ValueError("non-hexadecimal number found in fromhex() arg")
     return bytes([int(s[i:i + 2], 16) for i in range(0, len(s), 2)])
 
+def __float_getformat(kind):
+    if kind not in ("double", "float"): raise ValueError("__getformat__() argument 1 must be 'double' or 'float'")
+    return "IEEE, little-endian"
 def __float_fromhex(s):
     t = s.strip().lower()
     neg = t.startswith("-")
@@ -1233,29 +1236,14 @@ void VM::builtins() {
         Value withBase[2] = {a[0], kwarg(kw, "base")};
         if (argc == 1 && !withBase[1].isNil()) { a = withBase; argc = 2; }
         if (a[0].isObj() && a[0].o->type == OT::Str) {
-            // int("123"), int(" -42 "), int("1_000"), exact for any size; "3.5" or "12abc" are errors (like Python)
-            Value r;
+                        Value r;
             if (argc > 1) {
                 int64_t base = vm.intArg(a[1], "int");
                 if (base != 0 && (base < 2 || base > 36)) vm.fail("ValueError", "int() base must be >= 2 and <= 36, or 0");
-                std::string s = ((ObjStr*)a[0].o)->s;
-                for (auto& ch : s) ch = (char)std::tolower((unsigned char)ch);
-                size_t i = 0; while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
-                bool neg = false; if (i < s.size() && (s[i] == '-' || s[i] == '+')) neg = s[i++] == '-';
-                if (base == 0) base = s.compare(i, 2, "0x") == 0 ? 16 : s.compare(i, 2, "0b") == 0 ? 2 : s.compare(i, 2, "0o") == 0 ? 8 : 10;
-                if (base == 16 && s.compare(i, 2, "0x") == 0) i += 2; else if (base == 2 && s.compare(i, 2, "0b") == 0) i += 2; else if (base == 8 && s.compare(i, 2, "0o") == 0) i += 2;
-                Value acc = Value::num(0); size_t nd = 0;
-                for (; i < s.size() && !std::isspace((unsigned char)s[i]); i++) {
-                    if (s[i] == '_') continue;
-                    int d = std::isdigit((unsigned char)s[i]) ? s[i] - '0' : std::isalpha((unsigned char)s[i]) ? std::tolower((unsigned char)s[i]) - 'a' + 10 : 99;
-                    if (d >= base) vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
-                    acc = vm.binary(B_ADD, vm.binary(B_MUL, acc, Value::num((double)base)), Value::num(d)); nd++;
-                }
-                while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
-                if (nd == 0 || i < s.size()) vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
-                return neg ? vm.binary(B_SUB, Value::num(0), acc) : acc;
+                if (parseInt(vm, ((ObjStr*)a[0].o)->s, (int)base, r)) return r;
+                vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
             }
-            if (parseBigInt(vm, ((ObjStr*)a[0].o)->s, r)) return r;
+            if (parseInt(vm, ((ObjStr*)a[0].o)->s, 10, r)) return r;
             vm.fail("ValueError", "invalid literal for int() with base 10: " + vm.toStr(a[0], true));
         }
         if (a[0].isObj() && a[0].o->type == OT::BigInt) return a[0];

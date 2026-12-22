@@ -603,6 +603,7 @@ Value bigBits(VM& vm, int op, Value a, Value b);
 int64_t bitLength(VM& vm, Value v, int64_t* ones = nullptr);
 size_t bigHash(Value v);
 bool parseBigInt(VM& vm, const std::string& s, Value& out);
+bool parseInt(VM& vm, const std::string& s, int base, Value& out);
 
 /** Immutable byte string (Python `bytes`): b"..." literals, str.encode(), bytes(...). Not interned. */
 struct ObjBytes : Obj {
@@ -982,6 +983,7 @@ struct VM {
     static std::string check(const std::string& source);
 
     Value call(Value fn, const std::vector<Value>& args);
+    Value exceptionOf(Value v);             // what `raise v` raises: an exception object, or a TypeError
     Value global(const std::string& name);
     bool hasGlobal(const std::string& name);
     void setGlobal(const std::string& name, Value v);
@@ -1329,6 +1331,7 @@ struct VM {
 #endif
     }
     const char* stackBase = nullptr;        // about where the C++ stack was when the host called the VM
+    void tooDeep(const char* what);         // data inside data: a RecursionError when it gets dangerous
     void checkStack(size_t need = 0) {
         const char* p = stackNow();
         const size_t used = p < stackBase ? (size_t)(stackBase - p) : (size_t)(p - stackBase);

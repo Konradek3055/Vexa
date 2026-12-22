@@ -566,9 +566,20 @@ static ObjClass* errorBase(VM& vm, ObjClass* c) {
     return nullptr;
 }
 
+Value VM::exceptionOf(Value v) {
+    auto it = errClasses.find("BaseException");
+    if (it == errClasses.end()) return v;                       // the built-in classes are being made
+    auto good = [&](Value x) { return x.isObj() && x.o->type == OT::Inst && ((ObjInst*)x.o)->cls->isSubclassOf(it->second); };
+    if (good(v)) return v;
+    if (!v.isObj() || v.o->type != OT::Class || !((ObjClass*)v.o)->isSubclassOf(it->second)) fail("TypeError", "exceptions must derive from BaseException");
+    const RootScope scope(*this);
+    roots.push_back(v);
+    const Value made = callValue(v, 0, nullptr);
+    if (!good(made)) fail("TypeError", "calling " + toStr(v) + " should have returned an instance of BaseException, not " + toStr(callValue(global("type"), 1, const_cast<Value*>(&made))));
+    return made;
+}
 void VM::throwValue(Value v) {
-    if (v.isObj() && v.o->type == OT::Class) v = callValue(v, 0, nullptr);      // raise ValueError
-    if (!(v.isObj() && v.o->type == OT::Inst)) v = makeError("Error", toStr(v)); // raise "text"
+    v = exceptionOf(v);
     VxError e(((ObjInst*)v.o)->cls->name->s, 0, ((ObjInst*)v.o)->cls->name->s);
     e.payload = v;
     e.pending = true;
@@ -959,15 +970,21 @@ int64_t VM::intArg(Value v, const char* what) {
 
 // Guards against C++ recursion driven by script data (a list that contains itself, very deep nesting)
 
+void VM::tooDeep(const char* what) {
+    if (dataDepth >= limits.maxDepth) fail("RecursionError", std::string("maximum recursion depth exceeded ") + what);
+    checkStack();
+}
+
 std::string VM::toStr(Value v, bool repr) {
-    const bool container = v.isObj() && (v.o->type == OT::List || v.o->type == OT::Dict);
+    const bool container = v.isObj() && (v.o->type == OT::List || v.o->type == OT::Dict || v.o->type == OT::View);
     if (container) {
         for (Obj* p : reprPath) if (p == v.o) {             // it contains itself
+            if (v.o->type == OT::View) return "...";
             if (v.o->type == OT::List) return ((ObjList*)v.o)->tuple ? "(...)" : "[...]";
             return ((ObjDict*)v.o)->isSet ? "set(...)" : "{...}";
         }
-        if (dataDepth >= 100) return "[…]";
     }
+    if (dataDepth >= 100) tooDeep("while getting the repr of an object");
     DepthGuard g(dataDepth);
     struct Path { std::vector<Obj*>& p; size_t n; ~Path() { p.resize(n); } } path{reprPath, reprPath.size()};
     if (container && !v.o->sub) reprPath.push_back(v.o);
@@ -1129,7 +1146,7 @@ static bool identical(Value a, Value b) {
 }
 
 bool VM::equal(Value a, Value b) {
-    if (dataDepth >= 200) error("Data nested too deeply to compare");
+    if (dataDepth >= 100) tooDeep("in comparison");
     DepthGuard g(dataDepth);
     if ((a.isObj() && a.o->sub == 1) || (b.isObj() && b.o->sub == 1)) {
         bool done = false;
@@ -1209,7 +1226,7 @@ bool VM::equal(Value a, Value b) {
 }
 
 int VM::compare(Value a, Value b) {
-    if (dataDepth >= 200) error("Data nested too deeply to compare");
+    if (dataDepth >= 100) tooDeep("in comparison");
     DepthGuard g(dataDepth);
     if (a.isNum() && b.isNum()) return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
     if ((a.isObj() && a.o->sub == 1) || (b.isObj() && b.o->sub == 1)) {
@@ -1286,7 +1303,7 @@ bool VM::richCompare(int op, Value a, Value b) {
     }
     if ((a.isNum() && std::isnan(a.n)) || (b.isNum() && std::isnan(b.n))) return false;
     if (a.isObj() && b.isObj() && a.o->type == OT::List && b.o->type == OT::List && ((ObjList*)a.o)->tuple == ((ObjList*)b.o)->tuple) {
-        if (dataDepth >= 200) error("Data nested too deeply to compare");
+        if (dataDepth >= 100) tooDeep("in comparison");
         DepthGuard g(dataDepth);
         auto &x = ((ObjList*)a.o)->v, &y = ((ObjList*)b.o)->v;
         for (size_t i = 0; i < x.size() && i < y.size(); i++) {
@@ -1873,6 +1890,7 @@ Value VM::getAttrRaw(Value obj, ObjStr* name) {
                 if (n->isType && name->s == "maketrans" && n->name == "str") return global("__str_maketrans");
                 if (n->isType && name->s == "maketrans" && n->name == "bytes") return global("__bytes_maketrans");
                 if (n->isType && name->s == "fromhex") return global(n->name == "bytes" ? "__bytes_fromhex" : "__float_fromhex");
+                if (n->isType && n->name == "float" && name->s == "__getformat__") return global("__float_getformat");
                 if (n->isType && name->s == "from_bytes" && n->name == "int") return global("__int_from_bytes");
                 if (n->isType && name->s[0] == '_') {
                     if (name->s == "__mro__" || name->s == "__bases__") {
@@ -3225,8 +3243,7 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
     if (thr) {
         // throw(): raise at the suspended yield. Same steps as the handler search in execute(), done here so the
         // interpreter loop carries no extra check.
-        if (thrown.isObj() && thrown.o->type == OT::Class) thrown = callValue(thrown, 0, nullptr);
-        if (!(thrown.isObj() && thrown.o->type == OT::Inst)) thrown = makeError("Error", toStr(thrown));
+        thrown = exceptionOf(thrown);
         genThrow = thrown;                       // rooted while the frame runs
         if (handlers.empty() || handlers.back().frame != me) {
             // no try-block in the generator: it ends and the exception goes to the caller
@@ -4312,10 +4329,11 @@ void VM::execute(size_t stopDepth, bool single) {
                         budget(16);
                         if (arg == 2) {                         // raise X from Y
                             Value v = peek(1);
-                            if (v.isObj() && v.o->type == OT::Class) { v = callValue(v, 0, nullptr); peek(1) = v; }
+                            v = exceptionOf(v);
+                            peek(1) = v;
                             Value c = peek();
                             if (c.isObj() && c.o->type == OT::Class) { c = callValue(c, 0, nullptr); peek() = c; }
-                            if (!c.isNil() && !(c.isObj() && c.o->type == OT::Inst)) fail("TypeError", "exception causes must derive from BaseException");
+                            if (!c.isNil() && !(c.isObj() && c.o->type == OT::Inst && ((ObjInst*)c.o)->cls->isSubclassOf(errClasses["BaseException"]))) fail("TypeError", "exception causes must derive from BaseException");
                             if (v.isObj() && v.o->type == OT::Inst) {
                                 ((ObjInst*)v.o)->fields[str("__cause__")] = c;
                                 ((ObjInst*)v.o)->fields[str("__suppress_context__")] = Value::boolean(true);
@@ -4325,8 +4343,7 @@ void VM::execute(size_t stopDepth, bool single) {
                         Value v = arg == 1 ? curExc : pop();
                         if (arg == 1 && v.isNil()) fail("RuntimeError", "No active exception to reraise");
                         bareRaise = arg == 1 || arg == 3;           // the traceback already has this frame
-                        if (v.isObj() && v.o->type == OT::Class) v = callValue(v, 0, nullptr);
-                        if (!(v.isObj() && v.o->type == OT::Inst)) throwValue(v);
+                        v = exceptionOf(v);
                         // as throwValue(), without the detour through C++ when the handler is near
                         VxError e(((ObjInst*)v.o)->cls->name->s, 0, ((ObjInst*)v.o)->cls->name->s);
                         e.payload = v;

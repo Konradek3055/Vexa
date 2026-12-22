@@ -38,7 +38,7 @@ Value VM::importModule(ObjStr* nameStr) {
             catch (VxError& e) {
                 attempt.undo();
                 std::string src, path;                  // pkg.sub exists without pkg/__init__: a namespace package
-                if (!errorIs(e, "ModuleNotFoundError") || !(installVxModule(name) || (moduleLoader && moduleLoader(name, src, path)))) throw;
+                if (!errorIs(e, "ModuleNotFoundError") || std::string_view(e.what()).find("'" + pn + "'") == std::string_view::npos || !(installVxModule(name) || (moduleLoader && moduleLoader(name, src, path)))) throw;
                 parent = moduleOf(module(pn));
             }
         }
