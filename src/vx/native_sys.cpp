@@ -733,14 +733,29 @@ void installProcess(VM& vm) {
         for (auto& x : argv) { if (!cmd.empty()) cmd += L' '; cmd += raw ? W(x) : quoteArg(W(x)); }
         for (auto& e : env) { block += W(e); block += L'\0'; }
         block += L'\0';
-        STARTUPINFOW si{};
-        si.cb = sizeof si;
+        STARTUPINFOEXW ex{};
+        STARTUPINFOW& si = ex.StartupInfo;
+        si.cb = sizeof ex;
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdInput = give[0]; si.hStdOutput = give[1]; si.hStdError = give[2];
         PROCESS_INFORMATION pi{};
         const std::wstring wd = W(cwd);
-        const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT, a[2].isNil() ? nullptr : block.data(), cwd.empty() ? nullptr : wd.c_str(), &si, &pi);
+        // the program gets its three streams and nothing else: another one would keep files and pipes of this one open
+        std::vector<HANDLE> pass;
+        for (HANDLE h : give) {
+            DWORD flags = 0;
+            if (h && h != INVALID_HANDLE_VALUE && GetHandleInformation(h, &flags) && std::find(pass.begin(), pass.end(), h) == pass.end()) { SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT); pass.push_back(h); }
+        }
+        SIZE_T bytes = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+        std::vector<char> room(bytes);
+        ex.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)room.data();
+        const bool listed = !pass.empty() && InitializeProcThreadAttributeList(ex.lpAttributeList, 1, 0, &bytes);
+        const bool limited = listed && UpdateProcThreadAttribute(ex.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass.data(), pass.size() * sizeof(HANDLE), nullptr, nullptr);
+        if (!limited) { ex.lpAttributeList = nullptr; si.cb = sizeof si; }
+        const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | (limited ? EXTENDED_STARTUPINFO_PRESENT : 0), a[2].isNil() ? nullptr : block.data(), cwd.empty() ? nullptr : wd.c_str(), &si, &pi);
         const DWORD err = GetLastError();
+        if (listed) DeleteProcThreadAttributeList((LPPROC_THREAD_ATTRIBUTE_LIST)room.data());
         for (HANDLE h : toClose) CloseHandle(h);
         if (!ok) { for (HANDLE h : keep) if (h) CloseHandle(h); osFail(vm, err == ERROR_ACCESS_DENIED ? EACCES : ENOENT, argv[0]); }
         CloseHandle(pi.hThread);

@@ -89,7 +89,6 @@ template <class T> struct Own { std::unique_ptr<T> p; };
 template <class T, class... A> Own<T> own(A&&... a) { return {std::make_unique<T>(std::forward<A>(a)...)}; }
 
 inline void check(int ok) { if (!ok) throw Pending(); }
-template <class T> struct isValue : std::false_type {};
 
 template <> struct Convert<Value> { static Value from(VxCtx* c, VxValue v) { return Value(c, v); } static VxValue to(VxCtx*, const Value& v) { return v.v; } };
 template <> struct Convert<bool> {
@@ -218,13 +217,15 @@ template <class P> decltype(auto) argument(VxCtx* c, VxValue v) {
     if constexpr (std::is_lvalue_reference_v<P> && std::is_base_of_v<Item<T>, Convert<T>>) return Item<T>::from(c, v);       // T&: the object itself
     else return Convert<T>::from(c, v);
 }
+template <class Args> struct TakesCtx : std::false_type {};
+template <class... A> struct TakesCtx<std::tuple<VxCtx*, A...>> : std::true_type {};
 struct Callable { virtual ~Callable() = default; virtual VxValue run(VxCtx*, int, const VxValue*) = 0; std::string name; };
 template <class F> struct CallableOf final : Callable {
     F f;
     explicit CallableOf(F g) : f(std::move(g)) {}
     using S = Signature<std::decay_t<F>>;
     static constexpr size_t N = std::tuple_size_v<typename S::Args>;
-    static constexpr bool WITH_CTX = [] { if constexpr (N > 0) return std::is_same_v<std::tuple_element_t<0, typename S::Args>, VxCtx*>; else return false; }();
+    static constexpr bool WITH_CTX = TakesCtx<typename S::Args>::value;
     template <size_t I> static decltype(auto) one(VxCtx* c, const VxValue* v) {
         using P = std::tuple_element_t<I, typename S::Args>;
         if constexpr (I == 0 && WITH_CTX) return (VxCtx*)c; else return argument<P>(c, v[I - (WITH_CTX ? 1 : 0)]);

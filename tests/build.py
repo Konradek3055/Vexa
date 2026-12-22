@@ -72,7 +72,7 @@ write(api / "native/cppapi.cpp", (here / "native/cppapi.cpp").read_bytes())
 for more in ({}, {"VX_JIT_HOT": "1"}):
     code, out, err = run(vx, "run", api, **more)
     check("extension modules" + " with a hot JIT" * bool(more), (code, out), (0, "extension modules OK\n"))
-    if code: print(err[-1500:])
+    if code: print("\n".join([l for l in err.splitlines() if "error" in l][:15]), err[-1500:])
 native = next((api / "build").glob("*/capi.vxn")).parent
 shutil.copy(native / "capi.vxn", api / "capi.vxn")
 write(api / "one.vx", "import capi\nprint(capi.add(1, 2))\n")

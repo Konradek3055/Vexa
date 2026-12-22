@@ -92,3 +92,23 @@ f(); f()
 print(next(s))
 next(s)
 print(f())
+
+# things that must be a TypeError, not something quiet or endless
+class NotBool:
+    def __bool__(self): return self
+class Negative:
+    def __len__(self): return -1
+class Loop: pass
+Loop.__call__ = Loop()
+def new_wrong(cls, *a): return object()
+class Strange(Exception): __new__ = new_wrong
+def thrower(x):
+    raise x
+for f in (lambda: 1 @ 1, lambda: True @ 2.5, lambda: bool(NotBool()), lambda: bool(Negative()), lambda: Loop()(), lambda: thrower(5), lambda: thrower("text"), lambda: thrower(object()), lambda: thrower(int),
+          lambda: thrower(Strange), lambda: int("1__0"), lambda: int("_1"), lambda: int("0x", 16), lambda: int("08", 0), lambda: int("", 10)):
+    try: print(f())
+    except Exception as e: print(type(e).__name__, e if not isinstance(e, RecursionError) else "")
+print(int("0b1_01", 0), int("-0x_ff", 16), int("  +zz ", 36), int("0", 0), int("00", 0), int("f" * 40, 16), int("7" * 60, 8) % 1000007, int("z" * 50, 36) % 1000007)
+l = []
+for i in range(60): l = [l]
+print(len(repr(l)), l == eval(repr(l)))

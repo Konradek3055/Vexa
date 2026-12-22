@@ -2786,7 +2786,7 @@ Value VM::binary(int op, Value a, Value b) {
         return Value::obj(r);
     }
     if (a.isBool() && b.isBool() && (op == B_AND || op == B_OR || op == B_XOR)) return Value::boolean(op == B_AND ? a.b() && b.b() : op == B_OR ? a.b() || b.b() : a.b() != b.b());
-    if ((a.isBool() || b.isBool()) && (a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) return binary(op, a.isNum() ? a : Value::num(numArg(a, "")), b.isNum() ? b : Value::num(numArg(b, "")));
+    if (op != B_MATMUL && (a.isBool() || b.isBool()) && (a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) return binary(op, a.isNum() ? a : Value::num(numArg(a, "")), b.isNum() ? b : Value::num(numArg(b, "")));
     if (!tried) {
     bool done = false;
     Value r = instanceOp(a, names[op], b, done);
