@@ -1,13 +1,14 @@
 import re
 _cache = {}
+def _plain(c): return "\\" + c if c in "\\[&~|" else c
 def translate(pat):
-    out, i = "", 0
+    out, parts, i = "", [], 0          # parts: the text between the stars
     while i < len(pat):
         c = pat[i]
         i += 1
         if c == "*":
-            if not out.endswith(".*"):
-                out += ".*"
+            if out or not parts: parts.append(out)
+            out = ""
         elif c == "?":
             out += "."
         elif c == "[":
@@ -18,27 +19,39 @@ def translate(pat):
             if j >= len(pat):
                 out += "\\["
             else:
-                body = pat[i:j].replace("\\", "\\\\").replace("[", "\\[")
-                i = j + 1
-                out += "[" + ("^" + body[1:] if body[0] == "!" else "\\" + body if body[0] == "^" else body) + "]"
+                body, i = pat[i:j], j + 1
+                neg, body = body[0] == "!", body[body[0] == "!":]
+                chars, k = "", 0
+                while k < len(body):
+                    if body[k + 1:k + 2] == "-" and k + 2 < len(body):
+                        if body[k] <= body[k + 2]: chars += _plain(body[k]) + "-" + _plain(body[k + 2])       # [z-a] stands for nothing
+                        k += 3
+                    else: chars += _plain(body[k]); k += 1
+                if chars[:1] == "^" and not neg: chars = "\\" + chars
+                out += "[" + "^" * neg + chars + "]" if chars else "." if neg else "(?!)"
         else:
             out += re.escape(c)
-    return "(?s:" + out + ")\\Z"
+    if not parts: return f"(?s:{out})\\Z"
+    # atomic groups: the text between two stars is taken where it comes first, so nothing is tried twice
+    return "(?s:" + parts[0] + "".join([f"(?>.*?{p})" for p in parts[1:]]) + f".*{out})\\Z"
 def _rx(pat):
     r = _cache.get(pat)
     if r is None:
         if len(_cache) > 500:
             _cache.clear()
-        r = _cache[pat] = re.compile(translate(pat))
+        r = _cache[pat] = re.compile(translate(pat.decode("latin-1")).encode("latin-1") if isinstance(pat, bytes) else translate(pat))
     return r
-def fnmatchcase(name, pat): return _rx(pat).match(name) is not None
+def fnmatchcase(name, pat):
+    if isinstance(name, bytes) != isinstance(pat, bytes): raise TypeError("cannot use a %s pattern on a %s object" % (("bytes", "string") if isinstance(pat, bytes) else ("string", "bytes-like")))
+    return _rx(pat).match(name) is not None
 def fnmatch(name, pat):
     from os.path import normcase
+    if isinstance(name, bytes) != isinstance(pat, bytes): return fnmatchcase(name, pat)
     return fnmatchcase(normcase(name), normcase(pat))
 def filter(names, pat):
     from os.path import normcase
     r = _rx(normcase(pat))
-    return [n for n in names if r.match(normcase(n))]
+    return [n for n in names if fnmatch(n, pat)] if isinstance(pat, bytes) else [n for n in names if r.match(normcase(n))]
 def filterfalse(names, pat):
     keep = set(filter(names, pat))
     return [n for n in names if n not in keep]

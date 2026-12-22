@@ -1,0 +1,80 @@
+# How many arguments built-in functions and methods take, iterators as objects, large ranges, waiting for locks.
+import copy, pickle, queue, threading, fnmatch, zipfile, io
+def kind(f, *a, **k):
+    try: f(*a, **k)
+    except Exception as e: return type(e).__name__
+    return "ok"
+for name in "abs bin bool callable chr float hash hex id int iter len list oct ord repr reversed round set sorted str sum tuple".split():
+    f = getattr(__import__("builtins"), name)
+    print(name, [kind(f, *[1] * n) for n in (2, 5)], kind(f, nothing=1))
+for x, calls in (([1, 2], "append clear copy count extend index insert pop remove reverse sort"), ({1: 2}, "clear copy get items keys pop popitem setdefault update values"),
+                 ({1, 2}, "add clear copy discard pop remove issubset isdisjoint symmetric_difference"), ("ab", "upper split strip find count startswith isdigit join zfill"),
+                 (b"ab", "upper split strip find count hex decode"), (5, "bit_length bit_count conjugate as_integer_ratio"), (2.5, "hex is_integer"), ((1, 2), "count index")):
+    for m in calls.split(): print(type(x).__name__, m, [kind(getattr(copy.copy(x), m), *[x] * n) for n in (0, 4, 7)], end="; ")
+    print()
+print((5).__add__(2.5), (2.5).__add__(5), {1}.__le__([1]), (0.1).hex(), float.fromhex("0x1.8p+1"), bytearray.fromhex("ff00"), (5).from_bytes(b"\x01\x02"))
+
+def rest(it):
+    a = copy.copy(it)
+    b = pickle.loads(pickle.dumps(it))
+    return type(it).__name__, list(it), list(a), list(b)
+for it in (iter([1, 2, 3]), iter((1, 2, 3)), iter("zaż"), iter(b"abc"), iter(range(5, 50, 5)), iter({1: 2, 3: 4}), iter({1: 2, 3: 4}.items()), reversed([1, 2, 3])):
+    next(it)
+    print(rest(it))
+print(list(copy.copy(zip([1, 2], [3, 4]))), list(copy.copy(enumerate("ab", 5))), list(copy.copy(map(str, [1, 2]))))
+l = [1]
+i = iter(l)
+for _ in i: pass
+l.append(2)
+print(list(i), i.__length_hint__())
+for a in (([1, 2], [3]), ([1], [2, 3]), ([1], [2], [3, 4]), ([1, 2], [1, 2], [1]), ([1, 2], [3, 4])):
+    try: print(list(zip(*a, strict=True)))
+    except ValueError as e: print(e)
+print(next(zip(*[[1, 2]] * 40)) == (1,) * 40, list(map(lambda *a: sum(a), *[[1, 2]] * 30)))
+
+r = range(2 ** 60, 2 ** 60 + 10, 3)
+print(list(r), len(r), r[1], r[-1], 2 ** 60 + 3 in r, r.index(2 ** 60 + 6), list(reversed(r)), r[1:], isinstance(r, range), r == range(2 ** 60, 2 ** 60 + 12, 3), range(2 ** 70)[2 ** 65])
+print([1, 2, 3][:2 ** 70], [1, 2, 3][-2 ** 70:2], [1, 2, 3][::2 ** 70])
+
+class Changing:         # changes the dict while its key is looked up: the search starts again
+    busy = False
+    def __init__(self, n): self.n = n
+    def __hash__(self): return 5
+    def __eq__(self, o):
+        if not Changing.busy and len(d) > 3:
+            Changing.busy = True
+            d.clear()
+        return self is o
+d = {}
+keys = [Changing(k) for k in range(8)]
+for k in keys: d[k] = k.n
+print(list(d.values()), keys[-1] in d, keys[0] in d)
+l = [3, 1, 2]
+def key(x): l.append(1); return x
+try: l.sort(key=key)
+except ValueError as e: print(e, l)
+print({frozenset([1])} | set(), {1} in {frozenset([1])})
+class A: f = dict.fromkeys
+print(A().f([1, 2]))
+class Yes:
+    def __bool__(self): return self
+print(kind(bool, Yes()))
+print([fnmatch.fnmatch("a" * 50 + x, "*a*a*a*a*a*a*a*a*a*a*a*a") for x in ("", "b")], fnmatch.filter(["a.py", "b.txt", "[x].c"], "[[]x].*"), fnmatch.fnmatch("d", "[z-ab-e]"))
+
+q = queue.Queue()       # threads that ask all the time do not starve the one that writes
+def write():
+    for i in range(3000): q.put(i)
+    q.shutdown()
+def read(got):
+    while True:
+        try: got.append(q.get(False))
+        except queue.Empty: pass
+        except queue.ShutDown: return
+got = [[], [], []]
+ts = [threading.Thread(target=write)] + [threading.Thread(target=read, args=(g,)) for g in got]
+for t in ts: t.start()
+for t in ts: t.join()
+print(sorted(sum(got, [])) == list(range(3000)))
+f = io.BytesIO()
+with zipfile.ZipFile(f, "w") as z: z.writestr(zipfile.ZipInfo("a.txt", (2024, 1, 2, 3, 4, 5, 6, 7, 8)), "text")
+print(zipfile.ZipFile(f).read("a.txt"))

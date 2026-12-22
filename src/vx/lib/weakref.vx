@@ -37,6 +37,10 @@ class ProxyType:
     def __getitem__(self, k): return ProxyType._o(self)[k]
     def __len__(self): return len(ProxyType._o(self))
     def __iter__(self): return iter(ProxyType._o(self))
+    def __next__(self):
+        o = ProxyType._o(self)
+        if not hasattr(type(o), "__next__"): raise TypeError("Weakref proxy referenced a non-iterator '%s' object" % type(o).__name__)
+        return next(o)
     def __bool__(self): return bool(ProxyType._o(self))
     def __eq__(self, o): return ProxyType._o(self) == o
     def __hash__(self): raise TypeError("unhashable type: 'weakref.ProxyType'")

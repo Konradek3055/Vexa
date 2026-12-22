@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 #include "native.h"
 
@@ -12,11 +14,15 @@ namespace vx {
 
 struct VM::Threads {
     std::mutex m;
-    std::condition_variable turn, changed;      // turn: the VM is free; changed: a lock was released or a thread ended
+    std::condition_variable turn, taken;        // turn: the VM is free; taken: a waiting thread has got it
+    /** A thread that waits for a lock. The first one is woken when the lock is released; after 5 ms of waiting it gets the lock itself, so nobody starves. */
+    struct Waiter { std::condition_variable cv; bool woken = false, granted = false; std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now(); };
+    std::unordered_map<Obj*, std::deque<Waiter*>> locks;
+    void wakeAll() { for (auto& [lock, queue] : locks) for (Waiter* w : queue) { w->woken = true; w->cv.notify_one(); } }
     bool held = true;                           // the VM belongs to somebody
     int waiting = 0;
     int alive = 0;                              // threads besides the main one
-    uint64_t epoch = 0;                         // counts `changed`
+    uint64_t turns = 0;                         // how often the VM changed hands
     int64_t next = 1;
     bool stopping = false;
     int ticks = 0;
@@ -53,6 +59,8 @@ void acquire(VM& vm, std::unique_lock<std::mutex>& lk) {
     t.turn.wait(lk, [&] { return !t.held; });
     t.waiting--;
     t.held = true;
+    t.turns++;
+    t.taken.notify_all();
     vm.contexts.erase(std::find(vm.contexts.begin(), vm.contexts.end(), mine));
     vm.swapContext(*mine);
 }
@@ -70,22 +78,8 @@ void tick(VM& vm) {
     if (t.stopping && myId) { lk.unlock(); stop(); }
     if (!t.waiting) return;
     release(vm, lk);
-    lk.unlock();
-    std::this_thread::yield();
-    lk.lock();
+    t.taken.wait_for(lk, std::chrono::milliseconds(5), [&, seen = t.turns] { return t.turns != seen; });     // one of the waiting threads really runs
     acquire(vm, lk);
-}
-
-/** Waits for a change (a released lock, an ended thread) or the end of the time. The VM is free meanwhile. */
-bool waitChange(VM& vm, std::unique_lock<std::mutex>& lk, uint64_t seen, std::chrono::steady_clock::time_point until, bool forever) {
-    auto& t = *vm.threads;
-    release(vm, lk);
-    auto ready = [&] { return t.epoch != seen || (t.stopping && myId); };
-    bool ok = true;
-    if (forever) t.changed.wait(lk, ready); else ok = t.changed.wait_until(lk, until, ready);
-    acquire(vm, lk);
-    if (t.stopping && myId) { lk.unlock(); stop(); }
-    return ok;
 }
 
 }  // namespace
@@ -107,7 +101,7 @@ bool VM::stopThreads(double seconds) {
     std::unique_lock<std::mutex> lk(threads->m);
     if (!threads->alive) { lk.unlock(); for (auto& t : threads->joinable) t.join(); threads->joinable.clear(); return true; }
     threads->stopping = true;
-    threads->changed.notify_all();
+    threads->wakeAll();
     release(*this, lk);
     const bool ok = threads->turn.wait_for(lk, std::chrono::duration<double>(seconds), [&] { threads->turn.notify_one(); return !threads->alive; });
     if (ok) {
@@ -168,8 +162,7 @@ void installThreads(VM& vm) {
             vm.swapContext(*c);
             t.held = false;
             t.alive--;
-            t.epoch++;
-            t.changed.notify_all();
+            t.wakeAll();
             t.turn.notify_all();
             lk.unlock();
             delete c;
@@ -187,11 +180,27 @@ void installThreads(VM& vm) {
         const bool forever = a[1].isNil();
         const double s = forever ? 0 : vm.numArg(a[1], "timeout");
         const auto until = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(std::max(0.0, std::min(s, 1e8))));
-        while (!l->v.empty() && vm.truthy(l->v[0])) {
+        if (vm.truthy(l->v[0])) {
             if (!forever && s <= 0) return Value::boolean(false);
-            std::unique_lock<std::mutex> lk(vm.threads->m);
-            if (!vm.threads->alive && forever) { lk.unlock(); vm.fail("RuntimeError", "deadlock: the lock is taken and no other thread is running"); }
-            if (!waitChange(vm, lk, vm.threads->epoch, until, forever)) { lk.unlock(); if (vm.truthy(l->v[0])) return Value::boolean(false); }
+            auto& t = *vm.threads;
+            VM::Threads::Waiter w;
+            std::unique_lock<std::mutex> lk(t.m);
+            t.locks[l].push_back(&w);
+            auto leave = [&] { auto it = t.locks.find(l); if (it == t.locks.end()) return; std::erase(it->second, &w); if (it->second.empty()) t.locks.erase(it); };
+            while (true) {
+                if (!t.alive && forever) { leave(); lk.unlock(); vm.fail("RuntimeError", "deadlock: the lock is taken and no other thread is running"); }
+                release(vm, lk);
+                auto ready = [&] { return w.woken || (t.stopping && myId); };
+                bool inTime = true;
+                if (forever) w.cv.wait(lk, ready); else inTime = w.cv.wait_until(lk, until, ready);
+                acquire(vm, lk);
+                if (w.granted) return Value::boolean(true);
+                if (t.stopping && myId) { leave(); lk.unlock(); stop(); }
+                if (l->v.empty() || !vm.truthy(l->v[0])) break;
+                if (!inTime) { leave(); return Value::boolean(false); }
+                w.woken = false;
+            }
+            leave();
         }
         if (l->v.empty()) vm.fail("RuntimeError", "broken lock");
         l->v[0] = Value::boolean(true);
@@ -202,8 +211,17 @@ void installThreads(VM& vm) {
         if (!isType(a[0], OT::List) || arg<ObjList>(a[0])->v.empty() || !vm.truthy(arg<ObjList>(a[0])->v[0])) vm.fail("RuntimeError", "release unlocked lock");
         arg<ObjList>(a[0])->v[0] = Value::boolean(false);
         std::unique_lock<std::mutex> lk(vm.threads->m);
-        vm.threads->epoch++;
-        vm.threads->changed.notify_all();
+        if (auto it = vm.threads->locks.find(a[0].o()); it != vm.threads->locks.end()) {
+            auto* w = it->second.front();
+            w->woken = true;
+            if (std::chrono::steady_clock::now() - w->since > std::chrono::milliseconds(5)) {
+                w->granted = true;
+                arg<ObjList>(a[0])->v[0] = Value::boolean(true);
+                it->second.pop_front();
+                if (it->second.empty()) vm.threads->locks.erase(it);
+            }
+            w->cv.notify_one();
+        }
         return Value::nil();
     });
 }

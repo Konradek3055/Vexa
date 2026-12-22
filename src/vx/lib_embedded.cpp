@@ -11781,14 +11781,15 @@ def hook_encoded(encoding, errors=None): return lambda filename, mode: open(file
 )VX", nullptr};
 const char* const M94[] = {R"VX(import re
 _cache = {}
+def _plain(c): return "\\" + c if c in "\\[&~|" else c
 def translate(pat):
-    out, i = "", 0
+    out, parts, i = "", [], 0          # parts: the text between the stars
     while i < len(pat):
         c = pat[i]
         i += 1
         if c == "*":
-            if not out.endswith(".*"):
-                out += ".*"
+            if out or not parts: parts.append(out)
+            out = ""
         elif c == "?":
             out += "."
         elif c == "[":
@@ -11799,27 +11800,39 @@ def translate(pat):
             if j >= len(pat):
                 out += "\\["
             else:
-                body = pat[i:j].replace("\\", "\\\\").replace("[", "\\[")
-                i = j + 1
-                out += "[" + ("^" + body[1:] if body[0] == "!" else "\\" + body if body[0] == "^" else body) + "]"
+                body, i = pat[i:j], j + 1
+                neg, body = body[0] == "!", body[body[0] == "!":]
+                chars, k = "", 0
+                while k < len(body):
+                    if body[k + 1:k + 2] == "-" and k + 2 < len(body):
+                        if body[k] <= body[k + 2]: chars += _plain(body[k]) + "-" + _plain(body[k + 2])       # [z-a] stands for nothing
+                        k += 3
+                    else: chars += _plain(body[k]); k += 1
+                if chars[:1] == "^" and not neg: chars = "\\" + chars
+                out += "[" + "^" * neg + chars + "]" if chars else "." if neg else "(?!)"
         else:
             out += re.escape(c)
-    return "(?s:" + out + ")\\Z"
+    if not parts: return f"(?s:{out})\\Z"
+    # atomic groups: the text between two stars is taken where it comes first, so nothing is tried twice
+    return "(?s:" + parts[0] + "".join([f"(?>.*?{p})" for p in parts[1:]]) + f".*{out})\\Z"
 def _rx(pat):
     r = _cache.get(pat)
     if r is None:
         if len(_cache) > 500:
             _cache.clear()
-        r = _cache[pat] = re.compile(translate(pat))
+        r = _cache[pat] = re.compile(translate(pat.decode("latin-1")).encode("latin-1") if isinstance(pat, bytes) else translate(pat))
     return r
-def fnmatchcase(name, pat): return _rx(pat).match(name) is not None
+def fnmatchcase(name, pat):
+    if isinstance(name, bytes) != isinstance(pat, bytes): raise TypeError("cannot use a %s pattern on a %s object" % (("bytes", "string") if isinstance(pat, bytes) else ("string", "bytes-like")))
+    return _rx(pat).match(name) is not None
 def fnmatch(name, pat):
     from os.path import normcase
+    if isinstance(name, bytes) != isinstance(pat, bytes): return fnmatchcase(name, pat)
     return fnmatchcase(normcase(name), normcase(pat))
 def filter(names, pat):
     from os.path import normcase
     r = _rx(normcase(pat))
-    return [n for n in names if r.match(normcase(n))]
+    return [n for n in names if fnmatch(n, pat)] if isinstance(pat, bytes) else [n for n in names if r.match(normcase(n))]
 def filterfalse(names, pat):
     keep = set(filter(names, pat))
     return [n for n in names if n not in keep]
@@ -16916,7 +16929,10 @@ def splitext(p):
     if d > s and p[s + 1:d].strip("."):
         return p[:d], p[d:]
     return p, ""
-def normcase(p): return _s(p).replace("/", "\\").lower() if _nt else _s(p)
+def normcase(p):
+    p = fspath(p)
+    if not _nt: return p
+    return p.replace(b"/", b"\\").lower() if isinstance(p, bytes) else p.replace("/", "\\").lower()
 def normpath(p):
     d, r = splitdrive(p)
     if _nt:
@@ -23512,18 +23528,20 @@ class TestLoader:
     def loadTestsFromName(self, name, module=None):
         parts = name.split(".")
         if module is None:
-            used = parts[:]
+            used, broken = parts[:], None
             while used:
                 try: __import__(".".join(used)); module = sys.modules[".".join(used)]; break
                 except ImportError as e:
-                    last = used.pop()
+                    last, broken = used.pop(), e
                     if not used: self.errors.append(f"Failed to import test module: {last}\n{e}"); return self.suiteClass([_FailedTest(last, ImportError(f"Failed to import test module: {last}\n{e}"))])
             parts = parts[len(used):]
         obj = module
         parent = None
         for p in parts:
             try: parent, obj = obj, getattr(obj, p)
-            except AttributeError as e: self.errors.append(str(e)); return self.suiteClass([_FailedTest(p, e)])
+            except AttributeError as e:
+                if module is not None and obj is module and isinstance(obj, types.ModuleType) and parent is None and locals().get("broken") is not None: e = ImportError(f"Failed to import test module: {name}\n{broken}")
+                self.errors.append(str(e)); return self.suiteClass([_FailedTest(p, e)])
         if isinstance(obj, types.ModuleType): return self.loadTestsFromModule(obj)
         if isinstance(obj, type) and issubclass(obj, case.TestCase): return self.loadTestsFromTestCase(obj)
         if isinstance(parent, type) and issubclass(parent, case.TestCase): return self.suiteClass([parent(parts[-1])])
@@ -26887,6 +26905,10 @@ class ProxyType:
     def __getitem__(self, k): return ProxyType._o(self)[k]
     def __len__(self): return len(ProxyType._o(self))
     def __iter__(self): return iter(ProxyType._o(self))
+    def __next__(self):
+        o = ProxyType._o(self)
+        if not hasattr(type(o), "__next__"): raise TypeError("Weakref proxy referenced a non-iterator '%s' object" % type(o).__name__)
+        return next(o)
     def __bool__(self): return bool(ProxyType._o(self))
     def __eq__(self, o): return ProxyType._o(self) == o
     def __hash__(self): raise TypeError("unhashable type: 'weakref.ProxyType'")

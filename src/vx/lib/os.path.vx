@@ -65,7 +65,10 @@ def splitext(p):
     if d > s and p[s + 1:d].strip("."):
         return p[:d], p[d:]
     return p, ""
-def normcase(p): return _s(p).replace("/", "\\").lower() if _nt else _s(p)
+def normcase(p):
+    p = fspath(p)
+    if not _nt: return p
+    return p.replace(b"/", b"\\").lower() if isinstance(p, bytes) else p.replace("/", "\\").lower()
 def normpath(p):
     d, r = splitdrive(p)
     if _nt:

@@ -1299,7 +1299,17 @@ void VM::builtins() {
         return Value::obj(vm.alloc<ObjRange>(st, en, step));
     });
     def("int", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (kw) for (auto& [k, v] : *kw) {
+            if (k->s != "base") vm.fail("TypeError", "int() got an unexpected keyword argument '" + k->s + "'");
+            if (!argc) vm.fail("TypeError", "int() missing string argument");
+        }
         if (argc == 0) return Value::num(0);
+        if (argc > 1 && !is(unbox(a[0]), OT::Str) && !is(unbox(a[0]), OT::Bytes)) {
+            const int64_t base = is(a[1], OT::BigInt) ? -1 : vm.intArg(a[1], "int");
+            if (base != 0 && (base < 2 || base > 36)) vm.fail("ValueError", "int() base must be >= 2 and <= 36, or 0");
+            vm.fail("TypeError", "int() can't convert non-string with explicit base");
+        }
+        if (is(a[0], OT::Inst) && vm.opClass(a[0])->lookup(vm.str("__buffer__"))) a[0] = vm.asBytes(a[0]);
         if (a[0].isObj() && a[0].o()->type == OT::Bytes) { Value t[2] = {vm.text(arg<ObjBytes>(a[0])->data), argc > 1 ? a[1] : Value::nil()}; return vm.callValue(vm.global("int"), std::min(argc, 2), t, kw); }
         Value ascii[2] = {a[0], argc > 1 ? a[1] : Value::nil()};
         if (asciiDigits(vm, a[0], ascii[0])) a = ascii;
@@ -1308,7 +1318,7 @@ void VM::builtins() {
         if (a[0].isObj() && a[0].o()->type == OT::Str) {
                         Value r;
             if (argc > 1) {
-                int64_t base = vm.intArg(a[1], "int");
+                int64_t base = is(a[1], OT::BigInt) ? -1 : vm.intArg(a[1], "int");
                 if (base != 0 && (base < 2 || base > 36)) vm.fail("ValueError", "int() base must be >= 2 and <= 36, or 0");
                 if (parseInt(vm, arg<ObjStr>(a[0])->s, (int)base, r)) return r;
                 vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
@@ -1317,7 +1327,13 @@ void VM::builtins() {
             vm.fail("ValueError", "invalid literal for int() with base 10: " + vm.toStr(a[0], true));
         }
         if (a[0].isObj() && a[0].o()->type == OT::BigInt) return a[0];
-        if (vm.opClass(a[0])) for (const char* n : {"__int__", "__index__", "__trunc__"}) { bool done = false; Value r = vm.instanceOp(a[0], n, Value::nil(), done); if (done) return r; }
+        if (vm.opClass(a[0])) for (const char* n : {"__int__", "__index__", "__trunc__"}) { bool done = false; Value r = vm.instanceOp(a[0], n, Value::nil(), done);
+            if (!done) continue;
+            const Value plain = unbox(r);
+            if (plain.isBool()) return Value::num(plain.b());
+            if (!(plain.isNum() && !plain.fl()) && !is(plain, OT::BigInt)) vm.fail("TypeError", std::string(n) + " returned non-int (type " + (r.isNil() ? "NoneType" : vm.typeName(r)) + ")");
+            return plain;
+        }
         a[0] = unbox(a[0]);
         if (a[0].isObj() && a[0].o()->type == OT::BigInt) return a[0];
         if (!a[0].isNum() && !a[0].isBool()) vm.fail("TypeError", std::string("int() argument must be a string, a bytes-like object or a real number, not '") + (a[0].isNil() ? "NoneType" : vm.typeName(a[0])) + "'");
@@ -1357,6 +1373,7 @@ void VM::builtins() {
         return Value::fnum(vm.numArg(a[0], "float"));
     });
     def("str", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (kw) for (auto& [k, v] : *kw) if (k->s != "encoding" && k->s != "errors" && k->s != "object") vm.fail("TypeError", "str() got an unexpected keyword argument '" + k->s + "'");
         if (argc == 0) return vm.text("");
         if (argc > 1 || (kw && !kw->empty())) {         // str(b"…", "utf-8")
             if (a[0].isObj() && a[0].o()->type == OT::Inst) a[0] = vm.asBytes(a[0]);

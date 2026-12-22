@@ -35,18 +35,20 @@ class TestLoader:
     def loadTestsFromName(self, name, module=None):
         parts = name.split(".")
         if module is None:
-            used = parts[:]
+            used, broken = parts[:], None
             while used:
                 try: __import__(".".join(used)); module = sys.modules[".".join(used)]; break
                 except ImportError as e:
-                    last = used.pop()
+                    last, broken = used.pop(), e
                     if not used: self.errors.append(f"Failed to import test module: {last}\n{e}"); return self.suiteClass([_FailedTest(last, ImportError(f"Failed to import test module: {last}\n{e}"))])
             parts = parts[len(used):]
         obj = module
         parent = None
         for p in parts:
             try: parent, obj = obj, getattr(obj, p)
-            except AttributeError as e: self.errors.append(str(e)); return self.suiteClass([_FailedTest(p, e)])
+            except AttributeError as e:
+                if module is not None and obj is module and isinstance(obj, types.ModuleType) and parent is None and locals().get("broken") is not None: e = ImportError(f"Failed to import test module: {name}\n{broken}")
+                self.errors.append(str(e)); return self.suiteClass([_FailedTest(p, e)])
         if isinstance(obj, types.ModuleType): return self.loadTestsFromModule(obj)
         if isinstance(obj, type) and issubclass(obj, case.TestCase): return self.loadTestsFromTestCase(obj)
         if isinstance(parent, type) and issubclass(parent, case.TestCase): return self.suiteClass([parent(parts[-1])])

@@ -951,7 +951,7 @@ const char* VM::rawTypeName(Value v) {
                         case OT::List: return ((ObjList*)it->src.o())->tuple ? "tuple_iterator" : "list_iterator";
                         case OT::Dict: return ((ObjDict*)it->src.o())->isSet ? "set_iterator" : "dict_keyiterator";
                         case OT::View: { static const char* n[] = {"dict_keyiterator", "dict_valueiterator", "dict_itemiterator"}; return n[((ObjView*)it->src.o())->kind]; }
-                        case OT::Str: return "str_ascii_iterator";
+                        case OT::Str: { for (char c : ((ObjStr*)it->src.o())->s) if ((unsigned char)c > 127) return "str_iterator"; return "str_ascii_iterator"; }
                         case OT::Range: return "range_iterator";
                         case OT::Bytes: return ((ObjBytes*)it->src.o())->mut ? "bytearray_iterator" : "bytes_iterator";
                         case OT::Iter: case OT::Gen: case OT::Lazy: return rawTypeName(it->src);
@@ -973,7 +973,8 @@ bool VM::truthy(Value v) const {
         VM* self = const_cast<VM*>(this);
         bool done = false;
         Value r = self->instanceOp(v, "__bool__", Value::nil(), done);
-        if (done) return self->truthy(r);
+        if (done && !r.isBool()) self->fail("TypeError", std::string("__bool__ should return bool, returned ") + (r.isNil() ? "NoneType" : self->typeName(r)));
+        if (done) return r.b();
         r = self->instanceOp(v, "__len__", Value::nil(), done);
         if (done) return self->intArg(r, "__len__") != 0;
     }
