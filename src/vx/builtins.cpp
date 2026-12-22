@@ -1473,6 +1473,11 @@ void VM::builtins() {
     def("isinstance", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "isinstance", argc, 2, 2); return Value::boolean(vm.isInstance(a[0], a[1])); });
     def("issubclass", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "issubclass", argc, 2, 2);
+        if (a[1].isObj() && a[1].o->type == OT::Inst && vm.opClass(a[1])) {         // a class of CPython decides itself
+            bool done = false;
+            const Value r = vm.instanceOp(a[1], "__subclasscheck__", a[0], done);
+            if (done) return Value::boolean(vm.truthy(r));
+        }
         if (!a[0].isObj() || !(a[0].o->type == OT::Class || (a[0].o->type == OT::Native && ((ObjNative*)a[0].o)->isType))) vm.fail("TypeError", "issubclass() arg 1 must be a class");
         return Value::boolean(vm.isSubclass(a[0], a[1]));
     });

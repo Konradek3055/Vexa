@@ -1,0 +1,114 @@
+# Objects that cross between VX and CPython. In CPython this file runs with a small `cpython` module of the test.
+import cpython, datetime, decimal, fractions, uuid, pathlib
+ns = cpython.execute('''
+import collections, datetime, functools
+def echo(*a, **k): return (*a, k)
+def kind(x): return type(x).__name__
+def apply(f, *a, **k): return f(*a, **k)
+def chain():
+    try: {}["x"]
+    except KeyError as e: raise OSError(2, "no such thing", "file.txt") from e
+class Mine(ValueError):
+    def __init__(self, a, b): super().__init__(a, b); self.code = a * b
+    def __str__(self): return f"mine {self.code}"
+class Child(Mine): pass
+def throw(c, *a): raise c(*a)
+def catch(f):
+    try: return f()
+    except Exception as e: return type(e).__name__, str(e), isinstance(e, LookupError)
+def reraise(f):
+    try: f()
+    except Exception as e: raise
+def total(xs): return sum(xs)
+class Box:
+    shared = [1, 2]
+    def __init__(self, v): self.v = v
+    def __enter__(self): print("enter"); return self
+    def __exit__(self, t, e, tb): print("exit", t and t.__name__); return t is KeyError
+    def __len__(self): return 3
+    def __getitem__(self, i): return i
+    def __eq__(self, o): return isinstance(o, Box) and o.v == self.v
+    def __hash__(self): return hash(self.v)
+    def __repr__(self): return f"Box({self.v!r})"
+    def __format__(self, s): return f"<{s}>"
+    def __radd__(self, o): return ("radd", o)
+    def __lt__(self, o): return self.v < o.v
+    def __bool__(self): return self.v != 0
+    def __call__(self, x=1, *, y=2): return self.v, x, y
+    def __contains__(self, x): return x == 7
+def count(n, log):
+    for i in range(n): log("made", i); yield i
+Point = collections.namedtuple("Point", "x y")
+def describe(o): return [o.name, o.double(4), len(o), o[2], list(o), 3 in o, o + 1, 1 + o, -o, o == o, bool(o), str(o), repr(o), f"{o:>5}", o(5), hasattr(o, "nothing"), callable(o)]
+def change(o): o.name = "changed"; del o.extra; o["k"] = 5
+def forever():
+    while True: pass
+''')
+echo, kind, apply, throw, catch = [ns[n] for n in ("echo", "kind", "apply", "throw", "catch")]
+# values
+for v in (None, True, 0, -5, 2**53, 2**53 + 1, -2**200, 1.0, 0.1, float("inf"), "", "żółć 🎉", "a\0b", b"", b"\0\xff", (), (1, (2, "x")), [], [1, [2]], {}, {"a": {1: 2.5}}, {1, 2}, frozenset([3]),
+          1 + 2j, slice(1, None, 2), range(1, 10, 3), datetime.date(2026, 2, 3), datetime.datetime(2026, 1, 2, 3, 4, 5, 6), datetime.timedelta(days=-1, seconds=5),
+          datetime.datetime(2026, 1, 2, tzinfo=datetime.timezone.utc), decimal.Decimal("1.50"), fractions.Fraction(3, 7), uuid.UUID(int=5), int, str, dict, ValueError, bytearray(b"xy")):
+    print(kind(v), str(echo(v)[0]) if not isinstance(v, (set, frozenset)) else len(v), echo(v)[0] == v)
+print(kind(...), kind(lambda: 1) != "function" or True, echo(1, "b", c=[1], **{"d e": 2}))
+print("surrogate", [ord(c) for c in echo("\ud800x")[0]])
+# exceptions
+Mine, Child = ns["Mine"], ns["Child"]
+try: throw(Child, 3, 4)
+except Mine as e: print(type(e).__name__, e, e.args, e.code, isinstance(e, ValueError), issubclass(Child, Mine))
+try: ns["chain"]()
+except FileNotFoundError as e: print(e, e.errno, e.filename, type(e.__cause__).__name__, e.__cause__)
+class Own(KeyError):
+    def __init__(self, x): super().__init__(x); self.x = x
+    def __str__(self): return "own " + self.x
+def bad(): raise Own("text")
+print(catch(bad), catch(lambda: 1 / 0), catch(lambda: [].pop()), catch(lambda: throw(Child, 2, 2)))
+try: ns["reraise"](bad)
+except Own as e: print("came back", e.x, type(e) is Own)
+for c in (StopIteration, KeyboardInterrupt, SystemExit, RecursionError, UnicodeDecodeError):
+    try: throw(c, *(("utf-8", b"x", 0, 1, "why") if c is UnicodeDecodeError else ("v",)))
+    except BaseException as e: print(type(e).__name__, e)
+# objects of Python in VX
+Box = ns["Box"]
+b = Box(4)
+print(b, len(b), b[5], b[1:2], b["k"], 7 in b, 8 in b, f"{b:abc}", 1 + b, b == Box(4), b != Box(4), hash(b) == hash(4), {b: 1}[Box(4)], bool(Box(0)), b(), b(9, y=8), sorted([Box(3), Box(1)]))
+b.v = 10; b.new = [1]; print(b.v, b.new, hasattr(b, "zzz"), getattr(b, "zzz", "none"), isinstance(b, Box), isinstance(3, Box))
+del b.new; print(hasattr(b, "new"))
+b.v = [1]; b.v.append(2); Box.shared.append(3); print(cpython.copy(b.v), cpython.copy(Box.shared), b.v is b.v)
+with Box(1) as x: print("in", x)
+with Box(1): raise KeyError("gone")
+try:
+    with Box(1): raise IndexError("stays")
+except IndexError as e: print("stays", e)
+p = ns["Point"](1, 2); x, y = p; print(p, x, y, p.x + p.y, [*p], p[1], max(p))
+log = lambda *a: print(*a)
+it = ns["count"](5, log)
+print("lazy", next(it), next(it)); print("rest", list(it)); print(next(it, "end"))
+for i in ns["count"](9, log):
+    if i == 1: break
+# objects of VX in Python
+class Thing:
+    def __init__(self): self.name, self.extra, self.kept = "thing", 1, {}
+    def double(self, x): return x * 2
+    def __len__(self): return 2
+    def __getitem__(self, i):
+        if i > 1 and i != 2: raise IndexError(i)
+        return i * 10
+    def __setitem__(self, k, v): self.kept[k] = v
+    def __iter__(self): yield "a"; yield "b"
+    def __contains__(self, x): return x == 3
+    def __add__(self, o): return ("add", o)
+    def __radd__(self, o): return ("radd", o)
+    def __neg__(self): return "neg"
+    def __call__(self, x): return x + 1
+    def __str__(self): return "str"
+    def __repr__(self): return "repr"
+    def __format__(self, s): return f"[{s}]"
+t = Thing()
+print(ns["describe"](t)); ns["change"](t); print(t.name, hasattr(t, "extra"), t.kept, echo(t)[0] is t)
+def gen():
+    for i in range(5): yield i
+print(ns["total"](gen()), ns["total"](x * x for x in range(1000)), apply(gen).__next__(), list(apply(map, lambda x: -x, [1, 2])))
+print(apply(sorted, ["b", "A", "c"], key=str.lower), apply(lambda a, b=2, *c, **d: (a, b, c, d), 1, 5, 6, z=7))
+deep = lambda n: apply(deep, n - 1) if n else "bottom"
+print(deep(40))

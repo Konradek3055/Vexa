@@ -627,6 +627,7 @@ void VM::gc() {
     for (auto& k : modules->keys()) mark(k);
     for (auto& v : modules->vals()) mark(v);
     for (auto& v : roots) mark(v);
+    for (auto* p : pinned) for (auto& v : *p) mark(v);
     mark(curExc);
     mark(genThrow);
     mark(notImplemented);
@@ -4221,7 +4222,15 @@ void VM::execute(size_t stopDepth) {
                     case OP_IMPORT_STAR: {
                         Value m = pop();
                         auto* d = moduleDict(m);
-                        if (!d) { SAVE(); fail("TypeError", "import * works only for modules"); }
+                        if (!d) {
+                            SAVE();
+                            NativeScope ns(*this);
+                            if (!policy.ffi) fail("TypeError", "import * works only for modules");
+                            const Value names = callValue(getAttr(importModule(str("cpython")), str("_star")), 1, &m);        // a module of CPython
+                            for (Value n : Rooted<ValVec>(*this, ((ObjList*)names.o)->v)) { Value v = importFrom(m, (ObjStr*)n.o); G->set(n, v); }
+                            RELOAD();
+                            break;
+                        }
                         if (Value* all = d->find(strv("__all__")); all && all->isObj() && all->o->type == OT::List) {
                             SAVE();
                             NativeScope ns(*this);

@@ -68,8 +68,8 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 **E. PyPI and VXPM** (details in 4.4–4.6)
 - [x] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache, `vx pm check`
 - [x] Pure-Python packages, checked with each package's own tests (table in `VX_AND_PYTHON.md`)
-- [ ] Native C ABI for extensions
-- [ ] Optional CPython bridge for packages such as numpy
+- [x] Optional CPython bridge for packages such as numpy and pandas (`trusted` only, `lib/cpython.vx`)
+- [ ] Native C ABI for extensions of VX itself
 
 **F. English everywhere**
 - [x] Language core, `vx` program, samples, tests, language documentation

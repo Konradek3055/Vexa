@@ -1,0 +1,9 @@
+# 200 arrays of 32 MB one after another: the GC has to see the memory behind the small objects.
+import numpy as np
+total = 0.0
+for i in range(200):
+    a = np.full(4_000_000, i, dtype=float)
+    total += float(a[-1])
+print(total)
+import resource_use
+print(resource_use.peak_mb() < 1500)

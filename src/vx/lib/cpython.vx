@@ -1,0 +1,385 @@
+# profile: trusted
+"""A real CPython inside VX, for packages with compiled extensions such as numpy.
+
+    import cpython
+    np = cpython.import_module("numpy")         # from that CPython's own packages
+
+Packages installed with `vx pm add --cpython numpy` need only `import numpy`.
+
+Numbers, texts, bytes and tuples are copied between the two. Lists, dicts and sets are copied on the way in; on the way out they are copied
+when nothing in Python refers to them any more, otherwise you get the Python object itself. Every other object of Python is an `Object`:
+attributes, calls, operators and iteration go to CPython. Functions and objects of VX can be given to Python and are called back there.
+"""
+import _cpython as _c, os, sys, operator, builtins as _b
+_VB = vars(_b)
+from os import path
+__all__ = ["Object", "import_module", "builtins", "evaluate", "execute", "keep", "copy", "enable", "wheel_tags", "version"]
+
+class Object:
+    """An object of CPython."""
+    def __init_subclass__(cls, **kw): raise TypeError("a class of VX cannot be derived from a class of CPython")
+    def __mro_entries__(self, bases): raise TypeError("a class of VX cannot be derived from a class of CPython")
+
+# What runs inside CPython
+_INSIDE = r'''
+import sys, os, operator, builtins, importlib, traceback, inspect, threading
+if hasattr(sys, "set_int_max_str_digits"): sys.set_int_max_str_digits(0)
+class Proxy:
+    """An object of VX."""
+    __slots__ = ("_vx_id", "__weakref__")
+    _vx_proxy = True
+    def __init__(self, id): object.__setattr__(self, "_vx_id", id)
+    def __del__(self, _drop=_drop): _drop(self._vx_id)
+    def __getattr__(self, name): return _call("getattr", self._vx_id, name)
+    def __setattr__(self, name, value): _call("setattr", self._vx_id, name, value)
+    def __delattr__(self, name): _call("delattr", self._vx_id, name)
+    def __repr__(self): return _call("repr", self._vx_id)
+    def __str__(self): return _call("str", self._vx_id)
+    def __format__(self, spec): return _call("format", self._vx_id, spec)
+    def __dir__(self): return _call("dir", self._vx_id)
+    def __eq__(self, other): return _call("eq", self._vx_id, other)
+    def __ne__(self, other): return _call("ne", self._vx_id, other)
+    def __hash__(self): return _call("hash", self._vx_id)
+    def __reduce_ex__(self, protocol): raise TypeError("objects of VX cannot be pickled by CPython")
+def _method(name):
+    def method(self, *args, **kw): return _call("method", self._vx_id, name, args, kw)
+    method.__name__ = name
+    return method
+class Function(Proxy):
+    __slots__ = ()
+    def __call__(self, *args, **kw): return _call("call", self._vx_id, args, kw)
+    @property
+    def __signature__(self):
+        P = inspect.Parameter
+        return inspect.Signature([P(n, P(n, P.POSITIONAL_ONLY).kind.__class__(k), **({"default": d[0]} if d else {})) for n, k, d in _call("signature", self._vx_id)])
+_kinds = {}
+def make(id, names):
+    names = tuple(names)
+    cls = _kinds.get(names)
+    if cls is None: cls = _kinds[names] = type("VX", (Function if "__call__" in names else Proxy,), {"__slots__": (), **{n: _method(n) for n in names if n != "__call__"}})
+    return cls(id)
+_errors = {}
+def error(base, name, args, text, vx):
+    """An exception of VX as one of Python. `base`: the nearest class both have."""
+    if name:
+        key = base, name
+        if key not in _errors: _errors[key] = type(name, (base,), {"__str__": lambda self: self._vx_text, "__init__": lambda self, *a: None, "__module__": "vx"})
+        e = _errors[key](*args)
+        e._vx_text = text
+    else:
+        try: e = base(*args)
+        except Exception: e = RuntimeError(text)
+    e._vx = vx
+    return e
+def vx_of(e): return e.__dict__.get("_vx")
+def about(e):
+    tb = e.__traceback__
+    return type(e), e.args, "".join(traceback.format_tb(tb)) if tb else ""
+class Out:
+    """sys.stdout and sys.stderr: through VX, so that the order of the output is right."""
+    encoding, errors, closed, newlines = "utf-8", "strict", False, None
+    def __init__(self, vx, real): self._vx, self._real, self._home = vx, real, threading.get_ident()
+    def write(self, text):
+        if threading.get_ident() == self._home: self._vx.write(text)
+        else: self._real.write(text); self._real.flush()
+        return len(text)
+    def writelines(self, lines):
+        for x in lines: self.write(x)
+    def flush(self):
+        if threading.get_ident() == self._home: self._vx.flush()
+    def __getattr__(self, name): return getattr(self._real, name)
+def setup(out, err, argv, places):
+    sys.stdout, sys.stderr = Out(out, sys.stdout), Out(err, sys.stderr)
+    sys.argv[:] = argv
+    at = next((n for n, d in enumerate(sys.path) if d.rstrip("/\\").endswith(("site-packages", "dist-packages"))), len(sys.path))
+    sys.path[at:at] = places
+def add_path(d):
+    if d not in sys.path: sys.path.append(d)
+    importlib.invalidate_caches()
+def finish():
+    import atexit
+    threading._shutdown()
+    atexit._run_exitfuncs()
+    for f in (sys.__stdout__, sys.__stderr__):
+        try: f.flush()
+        except Exception: pass
+def evaluate(code, names): return eval(code, names)
+def execute(code, names): exec(compile(code, "<cpython.execute>", "exec"), names)
+def namespace(): return {"__name__": "__vx__", "__builtins__": builtins}
+def tags():
+    import platform, sysconfig
+    v, out = sys.version_info, []
+    if sys.platform == "win32": plats = [sysconfig.get_platform().replace("-", "_").replace(".", "_")]
+    elif sys.platform == "darwin":
+        major, minor = (int(x) for x in (platform.mac_ver()[0].split(".") + ["0"])[:2])
+        arch = platform.machine()
+        olds = [(n, 0) for n in range(major, 10, -1)] + [(10, n) for n in range(16, 8, -1)] if major > 10 else [(10, n) for n in range(minor, 8, -1)]
+        plats = [f"macosx_{a}_{b}_{k}" for a, b in olds for k in (arch, "universal2") if arch != "arm64" or a > 10 or k == "universal2"]
+    else:
+        arch, plats = sysconfig.get_platform().rsplit("-", 1)[-1], []
+        if hasattr(sys, "getandroidapilevel"): plats += [f"android_{n}_{ {'aarch64': 'arm64_v8a'}.get(arch, arch)}" for n in range(sys.getandroidapilevel(), 20, -1)]
+        else:
+            try: glibc = tuple(int(x) for x in os.confstr("CS_GNU_LIBC_VERSION").split()[1].split(".")[:2])
+            except Exception: glibc = None
+            if glibc:
+                for n in range(glibc[1], 4, -1):
+                    plats.append(f"manylinux_2_{n}_{arch}")
+                    if n in (17, 12, 5): plats.append(f"manylinux{ {17: '2014', 12: '2010', 5: '1'}[n]}_{arch}")
+            else: plats += [f"musllinux_1_{n}_{arch}" for n in range(5, 0, -1)]
+        plats.append(f"linux_{arch}")
+    me = f"cp{v[0]}{v[1]}"
+    out += [(me, me, p) for p in plats]
+    for n in range(v[1], 1, -1): out += [(f"cp3{n}", "abi3", p) for p in plats]
+    out += [(py, "none", p) for py in (me, f"py3{v[1]}", "py3") for p in plats]
+    return out
+'''
+
+def _places():
+    """Where a CPython library may be, the best first."""
+    if one := os.environ.get("VX_PYTHON"): return [one]
+    out, versions = [], (13, 14, 12, 11, 10)
+    if sys.platform == "win32":
+        local = [path.join(os.environ.get(k, "C:\\"), *rest) for k, rest in (("LOCALAPPDATA", ("Programs", "Python")), ("ProgramFiles", ()), ("SystemDrive", ()))]
+        for n in versions:
+            name = f"python3{n}.dll"
+            for d in [*[path.join(x, f"Python3{n}") for x in local], *os.environ.get("PATH", "").split(";")]:
+                if d and path.exists(path.join(d, name)): out.append(path.join(d, name))
+        return out
+    folders = ["/data/data/com.termux/files/usr/lib", "/usr/local/lib", "/usr/lib", "/usr/lib64", *[f"/usr/lib/{a}-linux-gnu" for a in ("x86_64", "aarch64")]]
+    for n in versions:
+        if sys.platform == "darwin":
+            out += [f"{d}/Frameworks/Python.framework/Versions/3.{n}/Python" for d in ("/Library", f"/opt/homebrew/opt/python@3.{n}", f"/usr/local/opt/python@3.{n}")]
+        else: out += [f"libpython3.{n}.so.1.0", f"libpython3.{n}.so", *[f"{d}/libpython3.{n}.so" for d in folders]]
+    return out
+
+_SPECIAL = """__len__ __length_hint__ __getitem__ __setitem__ __delitem__ __contains__ __iter__ __next__ __reversed__ __bool__ __int__ __float__ __index__
+__complex__ __bytes__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __invert__ __enter__ __exit__ __round__ __fspath__ __array__ __array_interface__""".split()
+for _n in "add sub mul truediv floordiv mod divmod pow matmul lshift rshift and or xor".split(): _SPECIAL += [f"__{_n}__", f"__r{_n}__"]
+_BASIC = ("int", "float", "str", "bool", "list", "dict", "tuple", "bytes", "bytearray", "set", "frozenset", "object", "complex", "range", "slice", "type")
+_inside = None
+
+def _start():
+    global _inside, version, builtins
+    import atexit
+    _c._out, _c._in, _c._class, _c._error, _c._raise = _out, _in, _class, _error, _raise
+    _inside = ns = _c.start(Object, _INSIDE, _places())
+    get = _c.function
+    # `ns` is a dict of Python. Until Object has its methods, call() is all there is.
+    evaluator = _c.call
+    first = _c.names(ns)
+    global _py
+    _py = first
+    op = first("operator")
+    pick = first("getattr")
+    fetch = lambda name: evaluator(pick, op, name)
+    for n in "add sub mul truediv floordiv mod pow matmul lshift rshift and_ or_ xor".split():
+        f, plain = fetch(n), n.rstrip("_")
+        setattr(Object, f"__{plain}__", get(f))
+        setattr(Object, f"__i{plain}__", get(fetch("i" + plain)))
+        setattr(Object, f"__r{plain}__", lambda self, other, f=f: evaluator(f, other, self))
+    for n in "eq ne lt le gt ge neg pos invert index getitem setitem delitem contains".split(): setattr(Object, f"__{n}__", get(fetch(n)))
+    for n in "abs len str repr format hash dir int float complex bytes round divmod reversed bool".split(): setattr(Object, f"__{n}__", get(first(n)))
+    Object.__rdivmod__ = lambda self, other: evaluator(first("divmod"), other, self)
+    Object.__call__ = _c.call
+    Object.__enter__ = lambda self: evaluator(evaluator(pick, evaluator(first("type"), self), "__enter__"), self)
+    Object.__exit__ = lambda self, t, e, tb: evaluator(evaluator(pick, evaluator(first("type"), self), "__exit__"), self, None if e is None else _raise_class(e), None if e is None else _raise(e), None)
+    Object.__fspath__ = lambda self: evaluator(evaluator(pick, first("os"), "fspath"), self)
+    Object.__instancecheck__ = lambda self, x: evaluator(first("isinstance"), x, self)
+    Object.__subclasscheck__ = lambda self, x: evaluator(first("issubclass"), x, self)
+    Object.__iter__ = _iterate
+    Object.__next__ = _next
+    Object.__getattribute__ = get(pick)
+    Object.__setattr__ = get(first("setattr"))
+    Object.__delattr__ = get(first("delattr"))
+    builtins = first("builtins")
+    version = builtins.str(first("sys").version).split()[0]
+    first("setup")(_Stream("stdout"), _Stream("stderr"), [str(a) for a in getattr(sys, "argv", [""])], [x for d in sys.path if path.isdir(path.join(d, "_cpython")) for x in (path.join(d, "_cpython"), d)])
+    atexit.register(first("finish"))
+
+class _Stream:
+    def __init__(self, name): self._name = name
+    def write(self, text): getattr(sys, self._name).write(text)
+    def flush(self): getattr(sys, self._name).flush()
+
+def _need():
+    if _inside is None: _start()
+
+# ---- called by C++
+_EAGER = ("list", "tuple", "range", "dict", "set", "frozenset", "ndarray")          # reading ahead changes nothing for the program
+def _iterate(self):
+    it = _py("iter")(self)
+    if it is self: return self
+    return _chunks(it, 256 if _py("type")(self).__name__ in _EAGER else 1)
+def _chunks(it, n):
+    while part := _c.take(it, n):
+        yield from part
+        if len(part) < n: return
+def _next(self):
+    for x in _c.take(self, 1): return x
+    raise StopIteration
+def _names(v):
+    t = type(v)
+    out = [n for n in _SPECIAL if hasattr(t, n) and getattr(t, n) is not None]
+    if callable(v): out.append("__call__")
+    return out
+def _out(v):
+    """An object of Python for an object of VX that has no direct equal."""
+    t = type(v)
+    if t is slice: return builtins.slice(v.start, v.stop, v.step)
+    if t is complex: return builtins.complex(v.real, v.imag)
+    if v is ...: return _py("Ellipsis")
+    if v is NotImplemented: return _py("NotImplemented")
+    if t is range: return builtins.range(v.start, v.stop, v.step)
+    if isinstance(v, type):
+        if (raw := v.__dict__.get("__cpython_class__")) is not None: return raw[0]
+        n = v.__name__
+        if n in _BASIC and v is _VB[n] or issubclass(v, BaseException) and v is _VB.get(n): return _py(n)
+    elif isinstance(v, BaseException): return _raise(v)
+    m = t.__module__
+    if m == "datetime":
+        d = _py("importlib").import_module("datetime")
+        n = t.__name__
+        if n == "timedelta": return d.timedelta(v.days, v.seconds, v.microseconds)
+        if n == "date": return d.date(v.year, v.month, v.day)
+        if n == "timezone": return d.timezone(v.utcoffset(None))
+        if n == "time": return d.time(v.hour, v.minute, v.second, v.microsecond, v.tzinfo, fold=v.fold)
+        if n == "datetime": return d.datetime(v.year, v.month, v.day, v.hour, v.minute, v.second, v.microsecond, v.tzinfo, fold=v.fold)
+    if m.startswith("zoneinfo") and t.__name__ == "ZoneInfo" and v.key: return _py("importlib").import_module("zoneinfo").ZoneInfo(v.key)
+    if m == "decimal" and t.__name__ == "Decimal": return _py("importlib").import_module("decimal").Decimal(str(v))
+    if m == "fractions" and t.__name__ == "Fraction": return _py("importlib").import_module("fractions").Fraction(v.numerator, v.denominator)
+    if m == "uuid" and t.__name__ == "UUID": return _py("importlib").import_module("uuid").UUID(str(v))
+    if m.startswith("pathlib") and hasattr(v, "__fspath__"): return _py("importlib").import_module("pathlib").Path(str(v))
+    if m == "array" and t.__name__ == "array": return _c.call(_py("importlib").import_module("array").array, v.typecode, v.tobytes())
+    if t is memoryview: return builtins.memoryview(v.tobytes())
+    return _c.raw(_py("make"), _c.keep(v), _names(v))
+def _in(op, v, *rest):
+    """What Python asks of an object of VX."""
+    match op:
+        case "call": return v(*rest[0], **_plain(rest[1]))
+        case "method": return _special(v, rest[0], rest[1], _plain(rest[2]))
+        case "getattr": return getattr(v, rest[0])
+        case "setattr": setattr(v, *rest)
+        case "delattr": delattr(v, *rest)
+        case "repr": return repr(v)
+        case "str": return str(v)
+        case "format": return format(v, rest[0])
+        case "dir": return dir(v)
+        case "eq" | "ne":
+            other, t = rest[0], type(v)
+            if type(other) is not Object: return (v == other) is (op == "eq")
+            if op == "eq" and t.__eq__ is not object.__eq__: return t.__eq__(v, other)       # not `==`: it would ask Python again
+            if op == "ne" and t.__ne__ is not object.__ne__: return t.__ne__(v, other)
+            return NotImplemented
+        case "hash": return hash(v)
+        case "signature":
+            import inspect
+            return [(p.name, int(p.kind), () if p.default is inspect.Parameter.empty else (p.default,)) for p in inspect.signature(v).parameters.values()]
+def _plain(kw): return kw if type(kw) is dict else {k: kw[k] for k in kw}
+_OPS = {"__len__": len, "__iter__": iter, "__next__": next, "__bool__": bool, "__int__": int, "__float__": float, "__contains__": operator.contains,
+    "__getitem__": operator.getitem, "__setitem__": operator.setitem, "__delitem__": operator.delitem, "__reversed__": reversed, "__abs__": abs}
+def _special(v, name, args, kw):
+    if f := _OPS.get(name): return f(v, *args)
+    return getattr(type(v), name)(v, *args, **kw)
+def _class(raw):
+    """The VX class for an exception class of Python."""
+    n = raw.__name__
+    if raw.__module__ == "builtins" and isinstance(c := _VB.get(n), type): return c
+    bases = tuple([b for b in raw.__bases__ if isinstance(b, type)])
+    return type(n, bases, {"__module__": raw.__module__, "__doc__": raw.__doc__, "__cpython_class__": (raw,), "__init__": _error_init, "__str__": _error_str, "__getattr__": _error_get})
+def _error_init(self, *args, **kw):
+    if "__cpython__" not in self.__dict__: self.__dict__["__cpython__"] = (type(self).__cpython_class__[0](*args, **kw),)
+def _error_str(self): return str(self.__cpython__[0]) if "__cpython__" in self.__dict__ else BaseException.__str__(self)
+def _error_get(self, name):
+    if name.startswith("__") or "__cpython__" not in self.__dict__: raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+    return getattr(self.__cpython__[0], name)
+def _error(e):
+    """The VX exception for one of Python."""
+    if (own := _py("vx_of")(e)) is not None: return own
+    cls, args, trace = _py("about")(e)
+    if type(args) is not tuple: args = tuple(args)
+    if "__cpython_class__" in cls.__dict__:
+        x = cls.__new__(cls, *args)
+        x.__dict__["__cpython__"] = (e,)
+        x.args = args
+    else:
+        if issubclass(cls, OSError) and len(args) == 2 and e.filename is not None: args = (*args, e.filename)
+        try: x = cls(*args)
+        except Exception: x = RuntimeError(_py("str")(e))
+        x.__cpython__ = (e,)
+    if trace: x.add_note("In CPython:\n" + trace.rstrip("\n"))
+    if (cause := e.__cause__) is not None: x.__cause__ = cause if isinstance(cause, BaseException) else _error(cause)
+    return x
+def _raise(e):
+    """The Python exception for one of VX."""
+    if own := getattr(e, "__cpython__", None): return own[0]
+    for c in type(e).__mro__:
+        raw = c.__dict__.get("__cpython_class__")
+        if raw or c is _VB.get(c.__name__): break
+    base = raw[0] if raw else _py(c.__name__)
+    return _py("error")(base, None if c is type(e) else type(e).__name__, e.args, str(e), _c.raw(_py("make"), _c.keep(e), ()))
+def _raise_class(e): return _py("type")(_raise(e))
+def _import(name, parent):
+    """import of a package VXPM installed for CPython, or of a module inside one."""
+    if type(parent) is not Object:
+        top = name.partition(".")[0]
+        if not _enabled(top) and not any([_has(path.join(d, "_cpython"), top) for d in sys.path]): return None
+    _need()
+    return _py("importlib").import_module(name)
+def _star(module):
+    if type(module) is not Object: raise TypeError("import * works only for modules")
+    names = getattr(module, "__all__", None)
+    return [sys.intern(str(n)) for n in (names if names is not None else [n for n in dir(module) if n[:1] != "_"])]
+def _has(d, top):
+    if path.isfile(path.join(d, top, "__init__.py")) or path.isfile(path.join(d, top + ".py")): return True
+    try: return any([n.startswith(top + ".") and n.endswith((".so", ".pyd")) for n in os.listdir(d)])
+    except OSError: return False
+_on = set()
+def _enabled(top): return top in _on
+
+# ---- for programs
+def import_module(name):
+    _need()
+    return _py("importlib").import_module(name)
+def enable(*names):
+    """From now on `import name` in VX takes these packages from CPython."""
+    _on.update(names)
+def evaluate(code, names=None):
+    """The value of an expression of Python."""
+    _need()
+    return _py("evaluate")(code, _names_for(names))
+def execute(code, names=None):
+    """Runs Python code in CPython and gives back its namespace, a dict of Python."""
+    _need()
+    ns = _names_for(names)
+    _py("execute")(code, ns)
+    return ns
+def _names_for(names):
+    if type(names) is Object: return names
+    ns = _c.raw(_py("namespace"))
+    if names: ns.update(names)
+    return ns
+def keep(x):
+    """x as an object of Python that stays one: a list Python functions change for you, for example."""
+    _need()
+    return _c.hold(x)
+def copy(x):
+    """Values of VX for a list, dict, set or tuple of Python and all in it."""
+    if type(x) is Object:
+        n = _py("type")(x).__name__
+        if n == "list": return [copy(v) for v in x]
+        if n == "dict": return {copy(k): copy(x[k]) for k in x}
+        if n in ("set", "frozenset"): return {copy(v) for v in x}
+        return x
+    if type(x) is list: return [copy(v) for v in x]
+    if type(x) is tuple: return tuple([copy(v) for v in x])
+    if type(x) is dict: return {copy(k): copy(v) for k, v in x.items()}
+    return x
+def wheel_tags():
+    """(python, abi, platform) of the wheels this CPython can load, the best first."""
+    _need()
+    return [tuple(t) for t in _py("tags")()]
+def __getattr__(name):
+    if name in ("builtins", "version") and _inside is None:
+        _start()
+        return globals()[name]
+    raise AttributeError(f"module 'cpython' has no attribute '{name}'")

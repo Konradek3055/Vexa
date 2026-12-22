@@ -95,7 +95,7 @@ bool VM::installVxModule(const std::string& name) {
     if (name == "base64") installBase64Natives();
     if (name == "struct") installStructNatives();
     if (name == "unicodedata") installUnicodeNatives();
-    static const std::unordered_map<std::string, int> native = {{"fs", 1}, {"_os", 1}, {"_process", 1}, {"_threads", 1}, {"_socket", 1}, {"_sqlite3", 1}, {"_deflate", 0}, {"_pack", 0}};
+    static const std::unordered_map<std::string, int> native = {{"fs", 1}, {"_os", 1}, {"_process", 1}, {"_threads", 1}, {"_socket", 1}, {"_sqlite3", 1}, {"_deflate", 0}, {"_pack", 0}, {"_cpython", 2}};
     if (auto it = native.find(name); it != native.end()) {
         if (level < it->second) blocked(it->second);
         return installNative(*this, name);

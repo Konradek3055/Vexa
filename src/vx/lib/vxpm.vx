@@ -524,13 +524,17 @@ class Project:
             stage = tempfile.mkdtemp(prefix=".stage-", dir=self.packages)
             try:
                 files = unpack(data, stage) if p["file"].endswith(".whl") else unpack_source(data, stage, p["file"], name)
+                source = {f: f for f in files}
+                if p["runs"] == "cpython":                       # out of the way of `import` in VX: the bridge looks there
+                    source = {"_cpython/" + f: f for f in files}
+                    files = list(source)
                 for f in files:
                     place = path.join(self.packages, *f.split("/"))
                     if path.exists(place) and not f.endswith("/__init__.py"): raise PackageError(f"{name}: {f} belongs to another package already")
                 for f in files:
                     place = path.join(self.packages, *f.split("/"))
                     os.makedirs(path.dirname(place), exist_ok=True)
-                    os.replace(path.join(stage, *f.split("/")), place)
+                    os.replace(path.join(stage, *source[f].split("/")), place)
             finally: shutil.rmtree(stage, ignore_errors=True)
             have[name] = {"version": p["version"], "sha256": p["sha256"], "runs": p["runs"], "files": files}
             self._write_installed(have)
@@ -561,7 +565,7 @@ class Project:
                     if parts[1] not in ("purelib", "platlib"): continue
                     parts = parts[2:]
                 try:
-                    with open(path.join(self.packages, *parts), "rb") as h: same = hashlib.sha256(h.read()).digest() == digest
+                    with open(path.join(self.packages, *(["_cpython"] if p["runs"] == "cpython" else []), *parts), "rb") as h: same = hashlib.sha256(h.read()).digest() == digest
                 except FileNotFoundError: same = False
                 if not same: out.append(f"{name}: {'/'.join(parts)}")
         return out
@@ -584,8 +588,8 @@ _HELP = """VXPM, the package manager of VX
 
 Options: --pre (allow pre-releases), --cpython (the package has machine code: it runs in a real CPython through the bridge)"""
 def _native():
-    try: from _cpython import wheel_tags as tags
-    except ImportError: raise PackageError("this build of VX has no CPython bridge") from None
+    try: from cpython import wheel_tags as tags
+    except ImportError: raise PackageError("packages with machine code run in CPython, which needs the trusted profile: vx --profile trusted pm …") from None
     return {t: n for n, t in enumerate(tags())}
 def _install(p, names=None, opts=()):
     before, after = p.update(names, "--pre" in opts)
@@ -673,6 +677,7 @@ def modules_of(files):
         if not f.endswith((".py", ".vx")) or ".dist-info/" in f: continue
         parts = f.rsplit(".", 1)[0].split("/")
         if parts[-1] == "__init__": parts.pop()
+        if parts and parts[0] == "_cpython": del parts[0]
         if parts and all([q.isidentifier() for q in parts]) and parts[-1] != "__main__" and not ({"tests", "test", "testing"} & set(parts)): out.append(".".join(parts))
     return sorted(out)
 def cmd_check(args, opts):

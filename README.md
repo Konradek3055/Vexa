@@ -45,7 +45,17 @@ SHA-256 hashes, and writes `vx.toml` and `vx.lock`. No code of a package runs du
 vx pm init · vx pm add jinja2 click · vx pm install --locked · vx pm list | tree | verify | check | run
 ```
 
-Results of the packages' own test suites are in `docs/VX_AND_PYTHON.md`. Packages with compiled extensions (numpy) do not run yet.
+Results of the packages' own test suites are in `docs/VX_AND_PYTHON.md`.
+
+Packages with compiled extensions (numpy, pandas) run in a real CPython inside the VX process. That needs the `trusted` profile and an
+installed CPython 3.10–3.14 with its shared library (`libpython3.x.so`, `python3xx.dll`); `VX_PYTHON` may name the library.
+
+```
+vx --profile trusted pm add --cpython numpy
+vx --profile trusted program.vx                 import numpy as np
+```
+
+Without VXPM: `import cpython; np = cpython.import_module("numpy")` takes the packages of that CPython. Details: `docs/VX_AND_PYTHON.md`.
 
 ## Build on Windows
 
@@ -82,6 +92,7 @@ Linux: `./build_pc.sh`.
 g++ -std=c++20 -O2 src/vx/*.cpp tests/vx_tests.cpp -o vx_tests -ldl -lpthread && ./vx_tests
 python3 tests/compat.py ./vx      # the same programs in VX and CPython
 python3 tests/packages.py ./vx    # programs that use packages from PyPI
+python3 tests/bridge.py ./vx      # numpy through the CPython bridge
 python3 tests/security.py ./vx    # attempts to leave the sandbox or crash the VM
 ```
 

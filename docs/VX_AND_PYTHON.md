@@ -34,7 +34,20 @@ Their own test suites, run with pytest inside VX (December 22, 2026, profile `st
 | attrs | 1382 passed, 1 failed | 1344 passed | details of `repr`, `typing`, weak references; being worked on |
 
 pytest itself and hypothesis (6.130, pure Python) run in VX. A package that is not in this table may work; nobody has checked.
-**Packages with compiled extensions (numpy, pandas, pydantic-core …) do not run.** The bridge for them is the next stage.
+
+### Packages with compiled extensions: the CPython bridge
+
+`vx --profile trusted pm add --cpython pandas` installs wheels with machine code; `import pandas` then runs them in a real CPython (3.10 to
+3.14, found on the computer) inside the VX process. `tests/bridge/` runs the same numpy programs in both and compares the output.
+Tried so far: numpy 2.4 and 2.5, pandas 3.1, on Linux with CPython 3.11, 3.12, 3.13 and 3.14.
+
+- Numbers, texts, bytes and tuples are copied. Lists, dicts and sets are copied on the way in; on the way out when nobody in Python can
+  still see them, otherwise you get the Python object itself (`cpython.copy(x)` makes values of VX from it).
+- Functions, generators and objects of VX can be given to Python. Exceptions keep their classes in both directions.
+- A Python function that changes a list you gave it changes a copy; `cpython.keep([…])` gives a list that lives in Python.
+- `type(x)` of such an object is `cpython.Object`; `isinstance(x, np.ndarray)` works. `isinstance(np.float64(1), float)` is false.
+- Not possible: deriving a VX class from a class of CPython; calling VX functions from threads that Python made; more than one CPython.
+- Machine code can do anything: the bridge exists only in the `trusted` profile. The limits of VX do not count what CPython does.
 
 ## Different from Python
 

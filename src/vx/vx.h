@@ -966,6 +966,7 @@ struct VM {
     template <class T, class... A> T* alloc(A&&... a) { return allocX<T>(0, std::forward<A>(a)...); }
     template <class T, class... A> T* allocX(size_t extra, A&&... a);      // extra bytes right after the object
     void mark(Value v);
+    std::vector<std::vector<Value>*> pinned;      // values C++ code keeps for good (CPython bridge)
     void markObj(Obj* o);
     MemCount mem;
     std::vector<Obj*> reprPath;             // containers whose text is being made

@@ -65,6 +65,11 @@ Value VM::importModule(ObjStr* nameStr) {
             const Value m = callValue(getAttr(importModule(str("importlib.util")), str("_from_zip")), 2, args);
             if (!m.isNil()) return attach(m);
         }
+        if (policy.ffi) {                               // packages that VXPM installed for CPython, and what is inside them
+            Value args[2] = {Value::obj(nameStr), parent};
+            const Value m = callValue(getAttr(importModule(str("cpython")), str("_import")), 2, args);
+            if (!m.isNil()) { modules->set(Value::obj(nameStr), m); return m; }
+        }
         fail("ModuleNotFoundError", "No module named '" + name + "'");
     }
     if (importing.size() >= 64) fail("ImportError", "Imports nested too deeply");

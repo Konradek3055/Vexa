@@ -38,6 +38,10 @@ jobs:
         run: python3 tests/compat.py ./vx
       - name: Packages from PyPI (vx pm, exact versions with hashes)
         run: python3 tests/packages.py ./vx
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - name: CPython bridge (numpy inside VX)
+        run: python tests/bridge.py ./vx
 
   engine:
     # Engine without a window (Mesa llvmpipe): examples and every studio template must run without errors
@@ -126,6 +130,10 @@ jobs:
       - name: Build (the same script as on your PC)
         shell: cmd
         run: call build.bat Release nostart
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - name: CPython bridge (numpy inside VX)
+        run: python tests\bridge.py out\VXEngine\vx.exe
       - uses: actions/upload-artifact@v6
         with:
           name: VXEngine-Windows
