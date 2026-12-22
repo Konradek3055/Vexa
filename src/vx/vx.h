@@ -857,6 +857,7 @@ struct VM {
         CallFrame* end() { return d + n; }
     };
     FrameStack frames;
+    bool ownsProcess = false;       // the vx command: the program may redirect the standard streams
     Policy policy;
     void checkRead(const std::string& path);        // PermissionError when the policy does not allow it
     void checkWrite(const std::string& path);

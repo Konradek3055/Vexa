@@ -334,6 +334,7 @@ int main(int argc, char** argv) {
         auto* vm = new VM();
         running = vm;
         configure(*vm, args, o);
+        vm->ownsProcess = true;
         vm->sysArgv.push_back(mode == "-c" ? "-c" : path);
         for (auto& a : args) vm->sysArgv.push_back(a);
         setupImports(*vm, base);

@@ -723,5 +723,8 @@ def main(argv=None):
             if o not in ("--dev", "--locked", "--pre", "--cpython", "--all"): print(f"vxpm: unknown option {o}", file=sys.stderr); return 2
     try: f(rest, opts); return 0
     except PackageError as e: print(f"vxpm: {e}", file=sys.stderr); return 1
-    except OSError as e: print(f"vxpm: {e}", file=sys.stderr); return 1
+    except OSError as e:
+        if argv[0] == "run": raise                  # an error of the program, not of vxpm
+        print(f"vxpm: {e}", file=sys.stderr)
+        return 1
 def _cli(argv=None): raise SystemExit(main(argv))

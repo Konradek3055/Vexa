@@ -379,7 +379,10 @@ void installOs(VM& vm) {
     });
     def("fd_dup", 1, 1, [](VM& vm, int, Value* a, const KwArgs*) {
         const int fd = sysFd(vm, a[0]);
-        const File f = std_(vm, a[0]) ? File{nullptr, true, true} : fileOf(vm, a[0], 0);
+        File f = std_(vm, a[0]) ? File{nullptr, fd == 0, fd != 0} : fileOf(vm, a[0], 0);
+#ifndef _WIN32
+        if (fd < 3) { const int how = fcntl(fd, F_GETFL) & O_ACCMODE; f.canRead = how != O_WRONLY; f.canWrite = how != O_RDONLY; }
+#endif
 #ifdef _WIN32
         const int n = _dup(fd);
 #else
@@ -387,6 +390,20 @@ void installOs(VM& vm) {
 #endif
         if (n < 0) osFail(vm, errno);
         return newFd(vm, n, f.canRead, f.canWrite);
+    });
+    // dup2(): the target is an open file of the program, or a standard stream when the process belongs to the program (the vx command)
+    def("fd_dup2", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
+        const int from = sysFd(vm, a[0]);
+        if (std_(vm, a[1]) && !vm.ownsProcess) osFail(vm, EPERM);
+        const int to = sysFd(vm, a[1]);
+        fflush(stdout);
+        fflush(stderr);
+#ifdef _WIN32
+        if (_dup2(from, to) != 0) osFail(vm, errno);
+#else
+        if (dup2(from, to) < 0) osFail(vm, errno);
+#endif
+        return a[1];
     });
     def("fd_read", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
         const int64_t want = std::min<int64_t>(vm.intArg(a[1], "read"), 1 << 30);

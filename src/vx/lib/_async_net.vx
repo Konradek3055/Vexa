@@ -1,0 +1,277 @@
+# profile: standard
+# asyncio: transports for protocols on top of sockets.
+import asyncio, socket as _so
+from collections import deque
+class _Transport(asyncio.Transport):
+    """A connected stream socket. SSL sockets of VX hold decrypted data back, so they are always asked first."""
+    def __init__(self, loop, sock, protocol, extra=None, server=None, waiter=None):
+        super().__init__(extra)
+        self._loop, self._sock, self._protocol, self._out, self._closing, self._paused, self._eof, self._held, self._server, self._lost = loop, sock, protocol, bytearray(), False, False, False, False, server, False
+        self._high, self._low = 65536, 16384
+        sock.setblocking(False)
+        self._extra["socket"] = sock
+        for n, f in (("peername", sock.getpeername), ("sockname", sock.getsockname)):
+            try: self._extra[n] = f()
+            except OSError: pass
+        for n in ("version", "cipher", "getpeercert"):
+            if hasattr(sock, n) and hasattr(sock, "server_hostname"): self._extra.setdefault("ssl_object", sock)
+        if server is not None: server._attach(self)
+        loop.call_soon(self._begin, waiter)
+    def _begin(self, waiter):
+        self._protocol.connection_made(self)
+        if not self._closing and not self._paused: self._listen(); self._loop.call_soon(self._readable)
+        if waiter is not None and not waiter.done(): waiter.set_result(None)
+    def _listen(self): self._loop.add_reader(self._sock, self._readable)
+    def __repr__(self): return f"<{type(self).__name__} {'closing' if self._closing else 'open'}>"
+    def set_protocol(self, protocol): self._protocol = protocol
+    def get_protocol(self): return self._protocol
+    def is_closing(self): return self._closing
+    def is_reading(self): return not self._closing and not self._paused
+    def pause_reading(self):
+        if not self._paused and not self._closing: self._paused = True; self._loop.remove_reader(self._sock)
+    def resume_reading(self):
+        if self._paused and not self._closing: self._paused = False; self._listen(); self._loop.call_soon(self._readable)
+    def _readable(self):
+        if self._closing or self._paused or self._eof is None: return
+        try: data = self._sock.recv(65536)
+        except (BlockingIOError, InterruptedError): return
+        except OSError as e:
+            if type(e).__name__ in ("SSLWantReadError", "SSLWantWriteError"): return
+            self._fatal(e); return
+        if data:
+            if isinstance(self._protocol, asyncio.BufferedProtocol):
+                while data:
+                    b = self._protocol.get_buffer(len(data))
+                    n = min(len(b), len(data))
+                    b[:n] = data[:n]
+                    self._protocol.buffer_updated(n)
+                    data = data[n:]
+            else: self._protocol.data_received(data)
+            if hasattr(self._sock, "pending") and not self._closing and self._sock.pending(): self._loop.call_soon(self._readable)
+            return
+        self._loop.remove_reader(self._sock)
+        keep = self._protocol.eof_received()
+        self._eof = None
+        if not keep: self.close()
+    def write(self, data):
+        if not isinstance(data, (bytes, bytearray, memoryview)): raise TypeError(f"data argument must be a bytes-like object, not {type(data).__name__!r}")
+        if self._eof is True: raise RuntimeError("Cannot call write() after write_eof()")
+        if not data or self._lost: return
+        data = bytes(data)
+        if not self._out:
+            try: n = self._sock.send(data)
+            except (BlockingIOError, InterruptedError): n = 0
+            except OSError as e: self._fatal(e); return
+            data = data[n:]
+            if not data: return
+            self._loop.add_writer(self._sock, self._writable)
+        self._out += data
+        if len(self._out) > self._high and not self._held: self._held = True; self._protocol.pause_writing()
+    def writelines(self, parts): self.write(b"".join([bytes(p) for p in parts]))
+    def _writable(self):
+        try: n = self._sock.send(bytes(self._out[:262144]))
+        except (BlockingIOError, InterruptedError): return
+        except OSError as e: self._loop.remove_writer(self._sock); self._out.clear(); self._fatal(e); return
+        del self._out[:n]
+        if self._held and len(self._out) <= self._low: self._held = False; self._protocol.resume_writing()
+        if not self._out:
+            self._loop.remove_writer(self._sock)
+            if self._closing: self._call_lost(None)
+            elif self._eof is True: self._shut()
+    def _shut(self):
+        try: self._sock.shutdown(_so.SHUT_WR)
+        except OSError: pass
+    def can_write_eof(self): return "ssl_object" not in self._extra
+    def write_eof(self):
+        if self._closing or self._eof is True: return
+        self._eof = True
+        if not self._out: self._shut()
+        self._eof = True
+    def get_write_buffer_size(self): return len(self._out)
+    def get_write_buffer_limits(self): return self._low, self._high
+    def set_write_buffer_limits(self, high=None, low=None):
+        if high is None: high = 65536 if low is None else 4 * low
+        if low is None: low = high // 4
+        if not high >= low >= 0: raise ValueError(f"high ({high!r}) must be >= low ({low!r}) must be >= 0")
+        self._high, self._low = high, low
+    def close(self):
+        if self._closing: return
+        self._closing = True
+        self._loop.remove_reader(self._sock)
+        if not self._out: self._call_lost(None)
+    def abort(self): self._force(None)
+    def _fatal(self, e): self._force(e)
+    def _force(self, e):
+        if self._lost: return
+        self._out.clear()
+        self._loop.remove_writer(self._sock)
+        if not self._closing: self._closing = True; self._loop.remove_reader(self._sock)
+        self._call_lost(e)
+    def _call_lost(self, e):
+        if self._lost: return
+        self._lost = True
+        self._loop.call_soon(self._end, e)
+    def _end(self, e):
+        try: self._protocol.connection_lost(e)
+        finally:
+            self._sock.close()
+            if self._server is not None: self._server._detach(self)
+class _Datagram(asyncio.DatagramTransport):
+    def __init__(self, loop, sock, protocol, address, waiter):
+        super().__init__()
+        self._loop, self._sock, self._protocol, self._address, self._closing = loop, sock, protocol, address, False
+        sock.setblocking(False)
+        self._extra["socket"] = sock
+        try: self._extra["sockname"] = sock.getsockname()
+        except OSError: pass
+        if address: self._extra["peername"] = address
+        def begin():
+            protocol.connection_made(self)
+            loop.add_reader(sock, self._readable)
+            if not waiter.done(): waiter.set_result(None)
+        loop.call_soon(begin)
+    def _readable(self):
+        try: data, addr = self._sock.recvfrom(65536)
+        except (BlockingIOError, InterruptedError): return
+        except OSError as e: self._protocol.error_received(e); return
+        self._protocol.datagram_received(data, addr)
+    def sendto(self, data, addr=None):
+        if self._address and addr not in (None, self._address): raise ValueError(f"Invalid address: must be None or {self._address}")
+        try: self._sock.sendto(bytes(data), addr or self._address)
+        except (BlockingIOError, InterruptedError): pass
+        except OSError as e: self._protocol.error_received(e)
+    def is_closing(self): return self._closing
+    def close(self):
+        if self._closing: return
+        self._closing = True
+        self._loop.remove_reader(self._sock)
+        self._loop.call_soon(self._end)
+    abort = close
+    def _end(self): self._protocol.connection_lost(None); self._sock.close()
+class _Server(asyncio.Server):
+    def __init__(self, loop, socks, factory, ssl): self._loop, self._socks, self._factory, self._ssl, self._live, self._on, self._waiters, self._forever = loop, socks, factory, ssl, set(), False, [], None
+    sockets = property(lambda s: tuple(s._socks or ()))
+    def get_loop(self): return self._loop
+    def _attach(self, t): self._live.add(t)
+    def _detach(self, t): self._live.discard(t); self._wake()
+    def _wake(self):
+        if self._socks is None and not self._live:
+            for w in self._waiters:
+                if not w.done(): w.set_result(None)
+            self._waiters = []
+    def is_serving(self): return self._on
+    def _start(self):
+        if self._on: return
+        self._on = True
+        for s in self._socks: self._loop.add_reader(s, self._accept, s)
+    async def start_serving(self): self._start()
+    def _accept(self, s):
+        for _ in range(100):
+            try: c, _addr = s.accept()
+            except (BlockingIOError, InterruptedError): return
+            except OSError: return
+            if self._ssl is None: _Transport(self._loop, c, self._factory(), server=self)
+            else: self._loop.create_task(self._secure(c))
+    async def _secure(self, c):
+        try: c.setblocking(True); c = await asyncio.to_thread(self._ssl.wrap_socket, c, server_side=True)
+        except OSError: c.close(); return
+        _Transport(self._loop, c, self._factory(), server=self)
+    async def serve_forever(self):
+        if self._forever is not None: raise RuntimeError(f"server {self!r} is already being awaited on serve_forever()")
+        if self._socks is None: raise RuntimeError(f"server {self!r} is closed")
+        self._start()
+        self._forever = self._loop.create_future()
+        try: await self._forever
+        except asyncio.CancelledError:
+            self.close()
+            await self.wait_closed()
+            raise
+        finally: self._forever = None
+    def close(self):
+        if self._socks is None: return
+        for s in self._socks: self._loop.remove_reader(s); s.close()
+        self._socks, self._on = None, False
+        if self._forever is not None and not self._forever.done(): self._forever.cancel()
+        self._wake()
+    def close_clients(self):
+        for t in list(self._live): t.close()
+    def abort_clients(self):
+        for t in list(self._live): t.abort()
+    async def wait_closed(self):
+        if self._socks is None and not self._live: return
+        w = self._loop.create_future()
+        self._waiters.append(w)
+        await w
+    async def __aenter__(self): return self
+    async def __aexit__(self, *a): self.close(); await self.wait_closed()
+async def _wrap_tls(sock, ssl, hostname, server_side=False):
+    import ssl as _ssl
+    ctx = ssl if isinstance(ssl, _ssl.SSLContext) else _ssl.create_default_context()
+    sock.setblocking(True)
+    return await asyncio.to_thread(ctx.wrap_socket, sock, server_side=server_side, server_hostname=hostname)
+async def create_connection(loop, factory, host=None, port=None, *, ssl=None, family=0, proto=0, flags=0, sock=None, local_addr=None, server_hostname=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None, happy_eyeballs_delay=None, interleave=None, all_errors=False):
+    if server_hostname is not None and not ssl: raise ValueError("server_hostname is only meaningful with ssl")
+    if host is not None or port is not None:
+        if sock is not None: raise ValueError("host/port and sock can not be specified at the same time")
+        errors = []
+        for fam, kind, pr, _n, addr in await asyncio.to_thread(_so.getaddrinfo, host, port, family, _so.SOCK_STREAM):
+            s = _so.socket(fam, kind, pr)
+            s.setblocking(False)
+            try:
+                if local_addr is not None: s.bind(local_addr)
+                await loop.sock_connect(s, addr)
+                sock = s
+                break
+            except OSError as e: s.close(); errors.append(e)
+            except BaseException: s.close(); raise
+        if sock is None: raise errors[0] if errors else OSError("getaddrinfo() returned empty list")
+    elif sock is None: raise ValueError("host and port was not specified and no sock specified")
+    if ssl: sock = await _wrap_tls(sock, ssl, server_hostname or host)
+    protocol, waiter = factory(), loop.create_future()
+    t = _Transport(loop, sock, protocol, waiter=waiter)
+    await waiter
+    return t, protocol
+async def create_server(loop, factory, host=None, port=None, *, family=0, flags=0, sock=None, backlog=100, ssl=None, reuse_address=None, reuse_port=None, keep_alive=None, ssl_handshake_timeout=None, ssl_shutdown_timeout=None, start_serving=True):
+    if sock is None:
+        socks = []
+        for h in [host] if isinstance(host, str) or host is None else host:
+            v6 = h is not None and ":" in h
+            s = _so.socket(_so.AF_INET6 if v6 else _so.AF_INET, _so.SOCK_STREAM)
+            try:
+                s.setsockopt(_so.SOL_SOCKET, _so.SO_REUSEADDR, 1)
+                s.bind((h or "0.0.0.0", port or 0))
+                s.listen(backlog)
+            except BaseException: s.close(); [x.close() for x in socks]; raise
+            socks.append(s)
+    else: socks = [sock]; sock.listen(backlog)
+    for s in socks: s.setblocking(False)
+    server = _Server(loop, socks, factory, ssl)
+    if start_serving: server._start()
+    return server
+async def connect_accepted_socket(loop, factory, sock, *, ssl=None, **kw):
+    if ssl: sock = await _wrap_tls(sock, ssl, None, True)
+    protocol, waiter = factory(), loop.create_future()
+    t = _Transport(loop, sock, protocol, waiter=waiter)
+    await waiter
+    return t, protocol
+async def create_datagram_endpoint(loop, factory, local_addr=None, remote_addr=None, *, family=0, proto=0, flags=0, reuse_port=None, allow_broadcast=None, sock=None):
+    if sock is None:
+        if local_addr is None and remote_addr is None and not family: raise ValueError("unexpected address family")
+        sock = _so.socket(family or _so.AF_INET, _so.SOCK_DGRAM)
+        try:
+            if local_addr is not None: sock.bind(local_addr)
+            if remote_addr is not None: remote_addr = (await asyncio.to_thread(_so.getaddrinfo, remote_addr[0], remote_addr[1], _so.AF_INET, _so.SOCK_DGRAM))[0][4]
+        except BaseException: sock.close(); raise
+    protocol, waiter = factory(), loop.create_future()
+    t = _Datagram(loop, sock, protocol, remote_addr, waiter)
+    await waiter
+    return t, protocol
+async def start_tls(loop, transport, protocol, sslcontext, *, server_side=False, server_hostname=None, **kw):
+    transport.pause_reading()
+    sock = await _wrap_tls(transport._sock, sslcontext, server_hostname, server_side)
+    t = _Transport.__new__(_Transport)
+    t.__dict__.update(transport.__dict__)
+    t._extra, t._sock, t._protocol, t._paused = {**transport._extra, "ssl_object": sock, "socket": sock}, sock, protocol, True
+    sock.setblocking(False)
+    t.resume_reading()
+    return t

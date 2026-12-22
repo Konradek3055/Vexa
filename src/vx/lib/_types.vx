@@ -243,6 +243,10 @@ def _union_type(a, b):
 
 class _Code:
     def __repr__(self): return f'<code object {self.co_name} at {id(self):#x}, file "{self.co_filename}", line {self.co_firstlineno}>'
+    co_argcount = co_posonlyargcount = co_kwonlyargcount = co_nlocals = co_flags = co_stacksize = 0
+    co_varnames = co_names = co_consts = co_freevars = co_cellvars = ()
+    def co_lines(self): return iter(())
+    def co_positions(self): return iter(())
     def __init__(self, file, name, line): self.co_filename, self.co_name, self.co_qualname, self.co_firstlineno = file, name, name, line
 class _member:
     """What Class.x gives when x is in __slots__."""

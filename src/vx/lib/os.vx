@@ -179,6 +179,7 @@ def fsync(fd): _os.fd_sync(fd if isinstance(fd, int) else fd.fileno())
 fdatasync = fsync
 def ftruncate(fd, length): _os.ftruncate(fd, length)
 def dup(fd, inheritable=True): return _os.fd_dup(fd)
+def dup2(fd, fd2, inheritable=True): return _os.fd_dup2(fd, fd2)
 def pipe(): return _os.fd_pipe()
 def fdopen(fd, *args, **kwargs):
     if not isinstance(fd, int): return fd

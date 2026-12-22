@@ -178,31 +178,72 @@ class BufferedWriter(BufferedIOBase):
 class BufferedRandom(BufferedReader): pass
 class TextIOWrapper(TextIOBase):
     """Text on top of a binary file object."""
-    def __init__(self, buffer, encoding=None, errors=None, newline=None, line_buffering=False, write_through=False): self.buffer, self.encoding, self.errors, self._nl, self._text = buffer, encoding or "utf-8", errors or "strict", newline, None
-    def readable(self): return True
-    def writable(self): return True
+    def __init__(self, buffer, encoding=None, errors=None, newline=None, line_buffering=False, write_through=False):
+        if newline not in (None, "", "\n", "\r", "\r\n"): raise ValueError(f"illegal newline value: {newline!r}")
+        self.buffer, self.encoding, self.errors, self._nl, self._text, self._start, self.closed, self.line_buffering, self.write_through = buffer, encoding or "utf-8", errors or "strict", newline, None, 0, False, line_buffering, write_through
+    name = property(lambda s: s.buffer.name)
+    mode = property(lambda s: s.buffer.mode.replace("b", ""))
+    newlines = None
+    def __repr__(self):
+        n = getattr(self, "name", None)
+        return f"<{type(self).__module__}.{type(self).__qualname__}" + (f" name={n!r}" if n is not None else "") + f" encoding={self.encoding!r}>"
+    def _live(self):
+        if self.closed: raise ValueError("I/O operation on closed file.")
+        return self.buffer
+    def readable(self): f = getattr(self._live(), "readable", None); return True if f is None else f()
+    def writable(self): f = getattr(self._live(), "writable", None); return True if f is None else f()
+    def seekable(self): f = getattr(self._live(), "seekable", None); return True if f is None else f()
+    def fileno(self): return self._live().fileno()
+    def isatty(self): f = getattr(self._live(), "isatty", None); return False if f is None else f()
     def _t(self):
         if self._text is None:
-            t = self.buffer.read().decode(self.encoding, self.errors)
+            b = self._live()
+            try: self._start = b.tell()
+            except (OSError, AttributeError): self._start = 0
+            t = b.read().decode(self.encoding, self.errors)
             self._text = StringIO(t.replace("\r\n", "\n").replace("\r", "\n") if self._nl is None else t)
         return self._text
-    def read(self, n=-1): return self._t().read(n)
-    def readline(self, n=-1): return self._t().readline(n)
-    def __iter__(self): return iter(self._t())
+    def read(self, n=-1): self._live(); return self._t().read(-1 if n is None else n)
+    def readline(self, n=-1): self._live(); return self._t().readline(n)
+    def __iter__(self): return self
+    def __next__(self):
+        l = self.readline()
+        if not l: raise StopIteration
+        return l
     def write(self, s):
-        self.buffer.write(s.encode(self.encoding, self.errors))
+        if not isinstance(s, str): raise TypeError(f"write() argument must be str, not {type(s).__name__}")
+        b = self._live()
+        if self._text is not None:                      # after reading: at the place the program has reached
+            at = self.tell()
+            self._text = None
+            b.seek(at)
+        t = s
+        if "\n" in s and self._nl not in ("", "\n"):
+            import sys
+            end = self._nl or ("\r\n" if sys.platform == "win32" else "\n")
+            if end != "\n": t = s.replace("\n", end)
+        b.write(t.encode(self.encoding, self.errors))
+        if self.line_buffering and "\n" in s: self.flush()
         return len(s)
-    def flush(self): self.buffer.flush()
-    def detach(self): return self.buffer
-    def reconfigure(self, **kw): pass
-    def seek(self, p, w=0):
+    def flush(self): f = getattr(self._live(), "flush", None); f is not None and f()
+    def detach(self): b = self._live(); self.flush(); self.buffer = None; return b
+    def reconfigure(self, *, encoding=None, errors=None, newline=None, line_buffering=None, write_through=None):
+        if encoding is not None: self.encoding, self.errors = encoding, errors or "strict"
+        elif errors is not None: self.errors = errors
+        if newline is not None: self._nl = newline
+        if line_buffering is not None: self.line_buffering = line_buffering
+        if write_through is not None: self.write_through = write_through
+    def seek(self, p, w=0): b = self._live(); self._text = None; return b.seek(p, w)
+    def tell(self): b = self._live(); return b.tell() if self._text is None else self._start + len(self._text.getvalue()[:self._text.tell()].encode(self.encoding, self.errors))
+    def truncate(self, pos=None):
+        at = self.tell() if pos is None else pos
         self._text = None
-        return self.buffer.seek(p, w)
-    def tell(self): return self.buffer.tell()
+        self.flush()
+        return self.buffer.truncate(at)
     def close(self):
-        if not self.closed:
-            self.closed = True
-            self.buffer.close()
+        if not self.closed and self.buffer is not None:
+            try: self.flush()
+            finally: self.closed = True; self.buffer.close()
 def __getattr__(name):
     if name in ("open", "open_code"):
         try: return globals().get("open") or open

@@ -1,0 +1,40 @@
+import asyncio, threading, time, socket
+log = []
+class Echo(asyncio.Protocol):
+    def connection_made(self, t): self.t = t; log.append("srv made " + str(t.get_extra_info("peername")[0]))
+    def data_received(self, d): log.append(("srv", len(d))) if len(d) < 100 else None; self.t.write(d)
+    def eof_received(self): log.append("srv eof")
+    def connection_lost(self, e): log.append(("srv lost", e))
+class Client(asyncio.Protocol):
+    def __init__(self): self.buf = b""; self.done = asyncio.get_running_loop().create_future()
+    def connection_made(self, t): self.t = t; t.write(b"hello"); t.writelines([b"a", b"b"])
+    def data_received(self, d): self.buf += d; (len(self.buf) >= 7 and not self.done.done()) and self.done.set_result(None)
+    def connection_lost(self, e): log.append(("cli lost", e))
+class Buf(asyncio.BufferedProtocol):
+    def __init__(self): self.b = bytearray(4); self.got = b""; self.done = asyncio.get_running_loop().create_future()
+    def connection_made(self, t): self.t = t; t.write(b"0123456789")
+    def get_buffer(self, n): return self.b
+    def buffer_updated(self, n): self.got += self.b[:n]; (len(self.got) == 10 and not self.done.done()) and self.done.set_result(None)
+class Dg(asyncio.DatagramProtocol):
+    def __init__(self, reply): self.reply = reply; self.got = asyncio.get_running_loop().create_future()
+    def connection_made(self, t): self.t = t
+    def datagram_received(self, d, a):
+        if self.reply: self.t.sendto(d.upper(), a)
+        else: self.got.set_result(d)
+async def main():
+    loop = asyncio.get_running_loop()
+    s = await loop.create_server(Echo, "127.0.0.1", 0); port = s.sockets[0].getsockname()[1]; print(s.is_serving())
+    t, p = await loop.create_connection(Client, "127.0.0.1", port); await p.done; print(p.buf, t.is_closing(), t.is_reading(), t.get_protocol() is p, t.can_write_eof())
+    big = b"z" * 3_000_000; p.buf = b""; t.write(big);
+    while len(p.buf) < len(big): await asyncio.sleep(0.001)
+    print(p.buf == big); t.close(); print(t.is_closing()); await asyncio.sleep(0.02); print([x for x in log if x != ("srv", 7)][-3:] if False else sorted(map(str, log)))
+    t, p = await loop.create_connection(Buf, "127.0.0.1", port); await p.done; print(p.got); t.abort()
+    s.close(); await s.wait_closed(); print(s.is_serving())
+    try: await loop.create_connection(Client, "127.0.0.1", port)
+    except OSError as e: print("refused")
+    a, pa = await loop.create_datagram_endpoint(lambda: Dg(True), local_addr=("127.0.0.1", 0)); b, pb = await loop.create_datagram_endpoint(lambda: Dg(False), remote_addr=a.get_extra_info("sockname")); b.sendto(b"ping"); print(await pb.got); a.close(); b.close()
+    f = loop.create_future(); th = threading.Thread(target=lambda: (time.sleep(0.05), loop.call_soon_threadsafe(f.set_result, "from thread"))); th.start(); print(await f); th.join()
+    order = []
+    async def co(n): order.append(n); await asyncio.sleep(0); order.append(-n)
+    loop.set_task_factory(asyncio.eager_task_factory); x = asyncio.create_task(co(1)); order.append("after"); await x; print(order, asyncio.current_task() is not None); loop.set_task_factory(None)
+asyncio.run(main())

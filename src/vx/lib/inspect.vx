@@ -349,3 +349,15 @@ GEN_CREATED, GEN_RUNNING, GEN_SUSPENDED, GEN_CLOSED = CORO_CREATED, CORO_RUNNING
 def getgeneratorstate(g): return GEN_RUNNING if g.gi_running else GEN_CLOSED if g.gi_frame is None else GEN_SUSPENDED if __gen_started(g) else GEN_CREATED
 def getcoroutinestate(g): return "CORO" + (GEN_RUNNING if g.cr_running else GEN_CLOSED if g.cr_frame is None else GEN_SUSPENDED if __gen_started(g) else GEN_CREATED)[3:]
 class BufferFlags(enum.IntFlag): SIMPLE = 0
+from collections import namedtuple as _nt2
+Arguments = _nt2("Arguments", "args, varargs, varkw")
+ArgInfo = _nt2("ArgInfo", "args varargs keywords locals")
+def getargs(co):
+    if not hasattr(co, "co_varnames"): raise TypeError(f"{co!r} is not a code object")
+    n, k = co.co_argcount, co.co_kwonlyargcount
+    names, at = list(co.co_varnames), n + k
+    var = kw = None
+    if co.co_flags & 4: var = names[at]; at += 1
+    if co.co_flags & 8: kw = names[at]
+    return Arguments(names[:n + k], var, kw)
+def getargvalues(frame): a = getargs(frame.f_code); return ArgInfo(*a, frame.f_locals)

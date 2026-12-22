@@ -21,6 +21,7 @@ abiflags = ""
 builtin_module_names = ()
 modules = __sys_modules()
 meta_path, path_hooks, path_importer_cache, warnoptions = [], [], {}, []
+pycache_prefix = None
 dont_write_bytecode = True
 stdlib_module_names = frozenset(__sys_library())
 class _Info:
@@ -121,3 +122,12 @@ def _getframe(depth=0):
     if out is None: raise ValueError("call stack is not deep enough")
     return out
 def _getframemodulename(depth=0): return __stack()[1 + depth][3]
+class UnraisableHookArgs(tuple):
+    """What unraisablehook gets."""
+    def __new__(cls, args): return tuple.__new__(cls, args)
+    exc_type, exc_value, exc_traceback, err_msg, object = [property(lambda s, i=i: s[i]) for i in range(5)]
+def unraisablehook(unraisable, /):
+    import traceback
+    print(f"{unraisable.err_msg or 'Exception ignored in'}: {unraisable.object!r}", file=stderr)
+    traceback.print_exception(unraisable.exc_value, file=stderr)
+__unraisablehook__ = unraisablehook
