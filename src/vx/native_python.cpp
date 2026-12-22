@@ -195,7 +195,7 @@ Value toVx(PyObject* o, int level = 0) {
         Ref s(py.PyObject_Str(o));
         ok(s.o);
         Value text = toVx(s.o), r;
-        if (!parseBigInt(vm, ((ObjStr*)text.o)->s, r)) vm.fail("OverflowError", "int too large");
+        if (!parseBigInt(vm, ((ObjStr*)text.o())->s, r)) vm.fail("OverflowError", "int too large");
         return r;
     }
     if (t == py.PyFloat_Type) return Value::fnum(py.PyFloat_AsDouble(o));
@@ -253,16 +253,16 @@ Ref toPy(Value v, int level = 0) {
     VM& vm = *B->vm;
     auto made = [](PyObject* o) { ok(o); return Ref(o); };
     if (v.isNil()) return Ref(share(py._Py_NoneStruct));
-    if (v.isBool()) return Ref(share(v.b ? py._Py_TrueStruct : py._Py_FalseStruct));
-    if (v.isNum()) return made(v.fl ? py.PyFloat_FromDouble(v.n) : py.PyLong_FromLongLong((long long)v.n));
+    if (v.isBool()) return Ref(share(v.b() ? py._Py_TrueStruct : py._Py_FalseStruct));
+    if (v.isNum()) return made(v.fl() ? py.PyFloat_FromDouble(v.n()) : py.PyLong_FromLongLong((long long)v.n()));
     if (level > 200) vm.fail("RecursionError", "a list or dict that contains itself cannot be given to CPython");
-    if (v.o->type == OT::Inst && ((ObjInst*)v.o)->cls == B->cls && ((ObjInst*)v.o)->host) return Ref(share((PyObject*)((ObjInst*)v.o)->host));
-    if (!v.o->sub) switch (v.o->type) {                     // sub: class X(dict) and the like stay objects of VX
-        case OT::Str: { const std::string& s = ((ObjStr*)v.o)->s; return made(py.PyUnicode_DecodeUTF8(s.data(), (Ssize)s.size(), "surrogatepass")); }
+    if (v.o()->type == OT::Inst && ((ObjInst*)v.o())->cls == B->cls && ((ObjInst*)v.o())->host) return Ref(share((PyObject*)((ObjInst*)v.o())->host));
+    if (!v.o()->sub) switch (v.o()->type) {                     // sub: class X(dict) and the like stay objects of VX
+        case OT::Str: { const std::string& s = ((ObjStr*)v.o())->s; return made(py.PyUnicode_DecodeUTF8(s.data(), (Ssize)s.size(), "surrogatepass")); }
         case OT::BigInt: return made(py.PyLong_FromString(bigToString(v).c_str(), nullptr, 10));
-        case OT::Bytes: { auto* b = (ObjBytes*)v.o; return made((b->mut ? py.PyByteArray_FromStringAndSize : py.PyBytes_FromStringAndSize)(b->data.data(), (Ssize)b->data.size())); }
+        case OT::Bytes: { auto* b = (ObjBytes*)v.o(); return made((b->mut ? py.PyByteArray_FromStringAndSize : py.PyBytes_FromStringAndSize)(b->data.data(), (Ssize)b->data.size())); }
         case OT::List: {
-            auto* l = (ObjList*)v.o;
+            auto* l = (ObjList*)v.o();
             const bool tuple = l->tuple;
             const size_t n = l->v.size();
             Ref r = made(tuple ? py.PyTuple_New((Ssize)n) : py.PyList_New((Ssize)n));
@@ -273,7 +273,7 @@ Ref toPy(Value v, int level = 0) {
             return r;
         }
         case OT::Dict: {
-            auto* d = (ObjDict*)v.o;
+            auto* d = (ObjDict*)v.o();
             if (d->owner || d->module) break;
             Rooted<ValVec> all(vm);
             for (const Value& k : d->keys()) { all.push_back(k); all.push_back(Value::nil()); }
@@ -294,8 +294,8 @@ Ref toPy(Value v, int level = 0) {
     }
     Value r;
     { Leave out; r = vm.callValue(fn("_out"), 1, &v); }
-    if (!isType(r, OT::Inst) || ((ObjInst*)r.o)->cls != B->cls || !((ObjInst*)r.o)->host) vm.fail("TypeError", std::string("cannot give this ") + vm.typeName(v) + " to CPython");
-    return Ref(share((PyObject*)((ObjInst*)r.o)->host));
+    if (!isType(r, OT::Inst) || ((ObjInst*)r.o())->cls != B->cls || !((ObjInst*)r.o())->host) vm.fail("TypeError", std::string("cannot give this ") + vm.typeName(v) + " to CPython");
+    return Ref(share((PyObject*)((ObjInst*)r.o())->host));
 }
 
 /** The error set in Python as an exception of VX. */
@@ -334,8 +334,8 @@ Value invoke(VM& vm, PyObject* f, int argc, Value* args, const KwArgs* kw, bool 
     return raw ? foreign(r.o, true) : toVx(r.o);
 }
 PyObject* hostOf(VM& vm, Value v) {
-    if (!isType(v, OT::Inst) || ((ObjInst*)v.o)->cls != B->cls || !((ObjInst*)v.o)->host) vm.fail("TypeError", "expected an object of CPython");
-    return (PyObject*)((ObjInst*)v.o)->host;
+    if (!isType(v, OT::Inst) || ((ObjInst*)v.o())->cls != B->cls || !((ObjInst*)v.o())->host) vm.fail("TypeError", "expected an object of CPython");
+    return (PyObject*)((ObjInst*)v.o())->host;
 }
 
 /** _vx.call(op, id, args, kwargs) in Python: runs `_in` of lib/cpython.vx. */
@@ -412,7 +412,7 @@ Value start(VM& vm, int argc, Value* a, const KwArgs*) {
     if (!isType(a[0], OT::Class) || !isType(a[1], OT::Str) || !isType(a[2], OT::List)) vm.fail("TypeError", "start(class, str, list)");
     Lib lib = nullptr;
     std::string used, missing;
-    for (Value v : ((ObjList*)a[2].o)->v) {
+    for (Value v : ((ObjList*)a[2].o())->v) {
         used = strArg(vm, v, "start");
         Lib l = openLib(used);
         if (!l) continue;
@@ -448,7 +448,7 @@ Value start(VM& vm, int argc, Value* a, const KwArgs*) {
     }
     B = new Bridge();                                       // stays until the process ends
     B->vm = &vm;
-    B->cls = (ObjClass*)a[0].o;
+    B->cls = (ObjClass*)a[0].o();
     B->mod = moduleDict(*vm.modules->find(vm.strv("_cpython")));
     vm.pinned.push_back(&B->kept);
     B->kept.push_back(a[0]);                                // id 0: the class and the module stay alive
@@ -460,7 +460,7 @@ Value start(VM& vm, int argc, Value* a, const KwArgs*) {
     py.PyDict_SetItemString(names.o, "__builtins__", builtins.o);
     py.PyDict_SetItemString(names.o, "_call", c.o);
     py.PyDict_SetItemString(names.o, "_drop", d.o);
-    Ref code(py.Py_CompileString(((ObjStr*)a[1].o)->s.c_str(), "<the VX side of cpython>", 257));
+    Ref code(py.Py_CompileString(((ObjStr*)a[1].o())->s.c_str(), "<the VX side of cpython>", 257));
     Ref ran(code ? py.PyEval_EvalCode(code.o, names.o, names.o) : nullptr);
     if (!ran) vm.fail("ImportError", "the CPython bridge does not start in " + used);
     return foreign(names.o);
@@ -511,7 +511,7 @@ void installPython(VM& vm) {
         Enter in;
         PyObject* it = hostOf(vm, a[0]);
         ObjList* l = vm.list();
-        for (double n = a[1].isNum() ? a[1].n : 0; n > 0; n--) {
+        for (double n = a[1].isNum() ? a[1].n() : 0; n > 0; n--) {
             Ref x(py.PyIter_Next(it));
             if (!x) { if (py.PyErr_Occurred() || B->fatal) pyFail(); break; }
             l->v.push_back(toVx(x.o));
@@ -528,7 +528,7 @@ void installPython(VM& vm) {
     });
     put(vm, m, "kept", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "kept", argc, 1, 1);
-        return a[0].isNum() && a[0].n >= 0 && a[0].n < (double)B->kept.size() ? B->kept[(size_t)a[0].n] : Value::nil();
+        return a[0].isNum() && a[0].n() >= 0 && a[0].n() < (double)B->kept.size() ? B->kept[(size_t)a[0].n()] : Value::nil();
     });
     put(vm, m, "same", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "same", argc, 2, 2); return Value::boolean(hostOf(vm, a[0]) == hostOf(vm, a[1])); });
 }

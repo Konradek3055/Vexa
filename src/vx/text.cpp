@@ -17,8 +17,8 @@ namespace {
 
 constexpr int MAX_WIDTH = 100000, MAX_PREC = 1000;
 
-bool isStr(Value v) { return v.isObj() && v.o->type == OT::Str; }
-const std::string& S(Value v) { return ((ObjStr*)v.o)->s; }
+bool isStr(Value v) { return v.isObj() && v.o()->type == OT::Str; }
+const std::string& S(Value v) { return ((ObjStr*)v.o())->s; }
 const std::string& strArg(VM& vm, int argc, Value* a, int i, const char* what) {
     if (i >= argc) vm.fail("TypeError", std::string(what) + "() missing an argument");
     if (!isStr(a[i])) vm.fail("TypeError", std::string(what) + "() argument must be str, not " + vm.typeName(a[i]));
@@ -215,9 +215,9 @@ static size_t spaceBefore(const std::string& s, size_t e) {
 /** "…" % args */
 std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) {      // raw: b"…" % args
     Rooted<ValVec> a(vm);
-    const bool tuple = args.isObj() && args.o->type == OT::List && ((ObjList*)args.o)->tuple;
-    const bool mapping = args.isObj() && ((args.o->type == OT::Dict && !((ObjDict*)args.o)->isSet) || (args.o->type == OT::Inst && ((ObjInst*)args.o)->cls->lookup(vm.str("__getitem__"))));
-    if (tuple) a = ((ObjList*)args.o)->v; else a.push_back(args);
+    const bool tuple = args.isObj() && args.o()->type == OT::List && ((ObjList*)args.o())->tuple;
+    const bool mapping = args.isObj() && ((args.o()->type == OT::Dict && !((ObjDict*)args.o())->isSet) || (args.o()->type == OT::Inst && ((ObjInst*)args.o())->cls->lookup(vm.str("__getitem__"))));
+    if (tuple) a = ((ObjList*)args.o())->v; else a.push_back(args);
     VM::RootScope roots(vm);
     std::string out;
     size_t k = 0;
@@ -237,7 +237,7 @@ std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) 
             if (e == std::string::npos) vm.fail("ValueError", "incomplete format key");
             if (!mapping) vm.fail("TypeError", "format requires a mapping");
             v = vm.getIndex(args, raw ? vm.bytes(fmt.substr(i + 1, e - i - 1)) : vm.strv(fmt.substr(i + 1, e - i - 1)));
-            if (args.o->type == OT::Inst) vm.roots.push_back(v);
+            if (args.o()->type == OT::Inst) vm.roots.push_back(v);
             have = named = true;
             i = e + 1;
         }
@@ -267,10 +267,10 @@ std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) 
         char t = fmt[i];
         if (left) { f.align = '<'; f.zero = false; }
         auto number = [&]() {
-            if (v.isObj() && v.o->type == OT::Inst) {
+            if (v.isObj() && v.o()->type == OT::Inst) {
                 const bool real = std::strchr("eEfFgG", t), whole = std::strchr("diu", t);
-                for (const char* n : {real ? "__float__" : whole ? "__int__" : "__index__", "__index__"}) if (Value* m = ((ObjInst*)v.o)->cls->lookup(vm.str(n))) {
-                    v = vm.callValue(vm.bindMember(v, *m, ((ObjInst*)v.o)->cls), 0, nullptr);
+                for (const char* n : {real ? "__float__" : whole ? "__int__" : "__index__", "__index__"}) if (Value* m = ((ObjInst*)v.o())->cls->lookup(vm.str(n))) {
+                    v = vm.callValue(vm.bindMember(v, *m, ((ObjInst*)v.o())->cls), 0, nullptr);
                     vm.roots.push_back(v);
                     break;
                 }
@@ -301,7 +301,7 @@ std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) 
             case 'c': {
                 std::string c;
                 if (raw) {
-                    if (v.isObj() && v.o->type == OT::Bytes && ((ObjBytes*)v.o)->data.size() == 1) c = ((ObjBytes*)v.o)->data;
+                    if (v.isObj() && v.o()->type == OT::Bytes && ((ObjBytes*)v.o())->data.size() == 1) c = ((ObjBytes*)v.o())->data;
                     else if (isIntLike(v) && !v.isObj() && vm.intArg(v, "%c") >= 0 && vm.intArg(v, "%c") < 256) c = (char)vm.intArg(v, "%c");
                     else vm.fail("TypeError", "%c requires an integer in range(256) or a single byte");
                 } else if (isStr(v)) c = S(v); else uni::encode(c, (uint32_t)vm.intArg(v, "%c"));
@@ -313,9 +313,9 @@ std::string percentFormat(VM& vm, const std::string& fmt, Value args, bool raw) 
                 [[fallthrough]];
             case 's': case 'r': case 'a': {
                 if (raw && (t == 's' || t == 'b')) {
-                    if (v.isObj() && v.o->type != OT::Bytes && vm.opClass(v)) { bool done = false; Value r = vm.instanceOp(v, "__bytes__", Value::nil(), done); if (done) v = r; }
-                    if (!v.isObj() || v.o->type != OT::Bytes) vm.fail("TypeError", std::string("%b requires a bytes-like object, or an object that implements __bytes__, not '") + vm.typeName(v) + "'");
-                    std::string s = ((ObjBytes*)v.o)->data;
+                    if (v.isObj() && v.o()->type != OT::Bytes && vm.opClass(v)) { bool done = false; Value r = vm.instanceOp(v, "__bytes__", Value::nil(), done); if (done) v = r; }
+                    if (!v.isObj() || v.o()->type != OT::Bytes) vm.fail("TypeError", std::string("%b requires a bytes-like object, or an object that implements __bytes__, not '") + vm.typeName(v) + "'");
+                    std::string s = ((ObjBytes*)v.o())->data;
                     if (f.prec >= 0) s = s.substr(0, (size_t)f.prec);
                     if ((int)s.size() < f.width) s = f.align == '<' ? s + std::string((size_t)f.width - s.size(), ' ') : std::string((size_t)f.width - s.size(), ' ') + s;
                     out += s;
@@ -419,7 +419,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
     auto range = [&](int first, size_t& lo, size_t& hi) {
         lo = 0; hi = s.size();
         if (argc <= first) return true;
-        auto* str = (ObjStr*)recv.o;
+        auto* str = (ObjStr*)recv.o();
         int64_t n = (int64_t)str->chars(), st = a[first].isNil() ? 0 : vm.intArg(a[first], m.c_str()), en = argc > first + 1 && !a[first + 1].isNil() ? vm.intArg(a[first + 1], m.c_str()) : n;
         if (st < 0) st = std::max<int64_t>(0, st + n);
         if (en < 0) en += n;
@@ -536,7 +536,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
                     else { k = std::string_view(s).substr(0, hi).find(p, lo); if (k == std::string_view::npos) k = std::string::npos; }
                 }
                 if (k == std::string::npos) { if (m == "index" || m == "rindex") vm.fail("ValueError", "substring not found"); out = Value::num(-1); return true; }
-                out = Value::num((double)((ObjStr*)recv.o)->charAt(k));         // in characters, not bytes
+                out = Value::num((double)((ObjStr*)recv.o())->charAt(k));         // in characters, not bytes
                 return true;
             }
             if (m == "count") {
@@ -551,7 +551,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
             }
             if (m == "format") { int idx = 0; out = vm.strv(strFormat(vm, s, argc, a, kw, Value::nil(), idx, 0)); return true; }
             if (m == "format_map") { if (argc != 1) vm.fail("TypeError", "format_map() takes exactly one argument"); int idx = 0; out = vm.strv(strFormat(vm, s, 0, nullptr, nullptr, a[0], idx, 0)); return true; }
-            if (m == "isascii") { out = Value::boolean(((ObjStr*)recv.o)->isAscii()); return true; }
+            if (m == "isascii") { out = Value::boolean(((ObjStr*)recv.o())->isAscii()); return true; }
             if (m == "isidentifier") {
                 bool ok = !s.empty(), first = true;
                 for (uint32_t c : uni::decode(s)) { ok = ok && (uni::flags(c) & (first ? uni::F_START : uni::F_CONTINUE)); first = false; }
@@ -611,10 +611,10 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
             if (m == "translate") {
                 if (argc != 1) vm.fail("TypeError", "translate() takes exactly one argument");
                 std::string r;
-                const bool dict = a[0].isObj() && a[0].o->type == OT::Dict;
+                const bool dict = a[0].isObj() && a[0].o()->type == OT::Dict;
                 if (!dict) vm.fail("TypeError", "translate() needs a dict (see str.maketrans)");
                 for (uint32_t c : uni::decode(s)) {
-                    Value* v = ((ObjDict*)a[0].o)->find(Value::num(c));
+                    Value* v = ((ObjDict*)a[0].o())->find(Value::num(c));
                     if (!v) uni::encode(r, c);
                     else if (isStr(*v)) r += S(*v);
                     else if (!v->isNil()) uni::encode(r, (uint32_t)vm.intArg(*v, "translate"));
@@ -638,7 +638,7 @@ bool strMethod(VM& vm, Value recv, const std::string& m, int argc, Value* a, con
     size_t lo, hi;
     if (argc < 1) vm.fail("TypeError", m + "() takes at least 1 argument");
     bool in = range(1, lo, hi), ok = false;
-    Rooted<ValVec> opts(vm, a[0].isObj() && a[0].o->type == OT::List && ((ObjList*)a[0].o)->tuple ? ((ObjList*)a[0].o)->v : ValVec{a[0]});
+    Rooted<ValVec> opts(vm, a[0].isObj() && a[0].o()->type == OT::List && ((ObjList*)a[0].o())->tuple ? ((ObjList*)a[0].o())->v : ValVec{a[0]});
     for (auto& x : opts) {
         if (!isStr(x)) vm.fail("TypeError", m + " first arg must be str or a tuple of str, not " + vm.typeName(x));
         auto& p = S(x);

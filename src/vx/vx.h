@@ -53,23 +53,50 @@ struct ObjClass;
 
 enum class VT : uint8_t { Nil, Bool, Num, Obj };
 
+/** Whole numbers below this (2^51) are kept inside a Value, larger ones are BigInt objects. */
+constexpr double INT_LIMIT = 2251799813685248.0;
+struct Value;
+Value bigValue(double v);       // bigint.cpp: a whole number that does not fit into a Value, as an object of the VM of this thread
+
+/** One value in 8 bytes: a double, or something else in the bit patterns that no computed double has (they would all be "not a number").
+ *
+ *    below 7FF8…, 8000… to FFF0…     float; the only NaN is 7FF8 0000 0000 0000
+ *    7FFA 0000 0000 000x             None, no value, False, True
+ *    7FFC pppp pppp pppp             object: its address in 48 bits
+ *    FFF0 0000 0000 0001 …           int: FFF8 0000 0000 0000 + n, for |n| < 2^51 */
 struct Value {
-    VT t = VT::Nil;
-    bool fl = false;        // number is a float (1.0, 2/1, math.sqrt…); otherwise an int-like number (exact up to 2^53)
-    union { bool b; double n; Obj* o; };
-    Value() : n(0) {}
+    static constexpr uint64_t INT0 = 0xFFF8000000000000ull, INT_MIN_W = 0xFFF0000000000001ull, NAN_W = 0x7FF8000000000000ull;
+    static constexpr uint64_t NIL_W = 0x7FFA000000000000ull, UNSET_W = NIL_W + 1, FALSE_W = NIL_W + 2, TRUE_W = NIL_W + 3, OBJ_W = 0x7FFC000000000000ull;
+    uint64_t w = NIL_W;
+    Value() = default;
+    static Value raw(uint64_t bits) { Value x; x.w = bits; return x; }
     static Value nil() { return Value(); }
-    static Value unset() { Value x; x.fl = true; return x; }      // local variable without a value (reads as an error, never leaves its slot)
-    bool isUnset() const { return t == VT::Nil && fl; }
-    static Value boolean(bool v) { Value x; x.t = VT::Bool; x.b = v; return x; }
-    static Value num(double v) { Value x; x.t = VT::Num; x.n = v; return x; }
-    static Value fnum(double v) { Value x; x.t = VT::Num; x.fl = true; x.n = v; return x; }
-    static Value numf(double v, bool isFloat) { Value x; x.t = VT::Num; x.fl = isFloat; x.n = v; return x; }
-    static Value obj(Obj* v) { Value x; x.t = VT::Obj; x.o = v; return x; }
-    bool isNil() const { return t == VT::Nil; }
-    bool isNum() const { return t == VT::Num; }
-    bool isBool() const { return t == VT::Bool; }
-    bool isObj() const { return t == VT::Obj; }
+    static Value unset() { return raw(UNSET_W); }                 // local variable without a value (reads as an error, never leaves its slot)
+    static Value boolean(bool v) { return raw(FALSE_W + v); }
+    /** For |v| < 2^51. */
+    static Value small(int64_t v) { return raw(INT0 + (uint64_t)v); }
+    static Value fnum(double v) { return raw(v == v ? std::bit_cast<uint64_t>(v) : NAN_W); }
+    /** An int; a number with a fraction, infinity and NaN become a float. */
+    static Value num(double v) {
+        if (v > -INT_LIMIT && v < INT_LIMIT) [[likely]] { const int64_t n = (int64_t)v; return (double)n == v ? small(n) : fnum(v); }
+        return bigValue(v);
+    }
+    static Value numf(double v, bool isFloat) { return isFloat ? fnum(v) : num(v); }
+    static Value obj(Obj* v) { return raw(OBJ_W | (uint64_t)(uintptr_t)v); }
+    bool isUnset() const { return w == UNSET_W; }
+    bool isNil() const { return (w & ~1ull) == NIL_W; }
+    bool isBool() const { return (w | 1) == TRUE_W; }
+    bool isObj() const { return w >> 50 == OBJ_W >> 50; }
+    bool isNum() const { return w - NIL_W >= 0x0006000000000000ull; }
+    bool isInt() const { return w >= INT_MIN_W; }
+    bool isFloat() const { return w < INT_MIN_W && isNum(); }
+    VT t() const { return isNum() ? VT::Num : isObj() ? VT::Obj : isBool() ? VT::Bool : VT::Nil; }
+    bool fl() const { return isFloat(); }                         // a number that is a float
+    bool b() const { return w & 1; }
+    int64_t i() const { return (int64_t)(w - INT0); }             // of an int
+    double f() const { return std::bit_cast<double>(w); }         // of a float
+    double n() const { return isInt() ? (double)i() : f(); }
+    Obj* o() const { return (Obj*)(uintptr_t)(w & 0x0000FFFFFFFFFFFFull); }
 };
 
 enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes, BigInt, View, NumBox, Weak, Module };
@@ -131,7 +158,9 @@ inline bool complexKey(const Value& v);
 struct ValueEq { bool operator()(const Value& a, const Value& b) const; };
 
 /** Memory of lists, dicts and long integers outside the object pool, counted per VM while it is held. */
+struct VM;
 struct MemCount {
+    VM* vm = nullptr;
     std::atomic<int64_t> bytes{0};
     int64_t soft = 32 << 20;            // above this the GC runs at the next safe point
     int64_t hard = INT64_MAX;           // above this the program ends (sandbox limit)
@@ -268,16 +297,16 @@ struct ObjDict : Obj {
     size_t slot(const Value& k) const {
         if (index.empty()) {
             const size_t n = ks.size();
-            if (k.t == VT::Obj && k.o->type == OT::Str && ((ObjStr*)k.o)->interned) {     // interned text: same object = same key
-                for (size_t i = 0; i < n; i++) if (ks[i].t == VT::Obj) {
-                    Obj* o = ks[i].o;
-                    if (o == k.o) return i;
-                    if (o->type == OT::Str ? !((ObjStr*)o)->interned && ((ObjStr*)o)->s == ((ObjStr*)k.o)->s : o->type == OT::Inst && ValueEq()(ks[i], k)) return i;
+            if (k.t() == VT::Obj && k.o()->type == OT::Str && ((ObjStr*)k.o())->interned) {     // interned text: same object = same key
+                for (size_t i = 0; i < n; i++) if (ks[i].t() == VT::Obj) {
+                    Obj* o = ks[i].o();
+                    if (o == k.o()) return i;
+                    if (o->type == OT::Str ? !((ObjStr*)o)->interned && ((ObjStr*)o)->s == ((ObjStr*)k.o())->s : o->type == OT::Inst && ValueEq()(ks[i], k)) return i;
                 }
                 return SIZE_MAX;
             }
-            if (k.t == VT::Num && k.n < 9007199254740992.0 && k.n > -9007199254740992.0) {       // larger floats may equal a long integer
-                for (size_t i = 0; i < n; i++) if ((ks[i].t == VT::Num && ks[i].n == k.n) || (ks[i].t == VT::Bool && (ks[i].b ? 1.0 : 0.0) == k.n) || (ks[i].t == VT::Obj && complexKey(ks[i]) && ValueEq()(ks[i], k))) return i;
+            if (k.t() == VT::Num && k.n() < INT_LIMIT && k.n() > -INT_LIMIT) {       // larger floats may equal a long integer
+                for (size_t i = 0; i < n; i++) if ((ks[i].t() == VT::Num && ks[i].n() == k.n()) || (ks[i].t() == VT::Bool && (ks[i].b() ? 1.0 : 0.0) == k.n()) || (ks[i].t() == VT::Obj && complexKey(ks[i]) && ValueEq()(ks[i], k))) return i;
                 return SIZE_MAX;
             }
             const uint32_t v0 = ver;
@@ -291,18 +320,18 @@ struct ObjDict : Obj {
             return SIZE_MAX;
         }
         const size_t mask = index.size() - 1;
-        if (k.t == VT::Obj && k.o->type == OT::Str && !k.o->sub) [[likely]] {
-            auto* str = (ObjStr*)k.o;
+        if (k.t() == VT::Obj && k.o()->type == OT::Str && !k.o()->sub) [[likely]] {
+            auto* str = (ObjStr*)k.o();
             const size_t h0 = str->getHash();
             for (size_t h = mix(h0) & mask;; h = (h + 1) & mask) {
                 const uint32_t e = index[h];
                 if (!e) return SIZE_MAX;
                 if (e == TOMB) continue;
                 const Value& key = ks[e - 1];
-                if (key.t != VT::Obj) continue;
-                if (key.o == k.o) return e - 1;
-                if (key.o->type == OT::Str && !key.o->sub) {
-                    auto* o = (ObjStr*)key.o;
+                if (key.t() != VT::Obj) continue;
+                if (key.o() == k.o()) return e - 1;
+                if (key.o()->type == OT::Str && !key.o()->sub) {
+                    auto* o = (ObjStr*)key.o();
                     if (!(o->interned && str->interned) && o->getHash() == h0 && o->s == str->s) return e - 1;
                     continue;
                 }
@@ -322,7 +351,7 @@ struct ObjDict : Obj {
             if (!e) return SIZE_MAX;
             if (e == TOMB) continue;
             const Value key = ks[e - 1];
-            if (k.t == VT::Num && key.t == VT::Num) { if (key.n == k.n) return e - 1; continue; }
+            if (k.t() == VT::Num && key.t() == VT::Num) { if (key.n() == k.n()) return e - 1; continue; }
             if (eq(key, k)) { checkVer(v0); return e - 1; }
             checkVer(v0);
         }
@@ -404,7 +433,7 @@ struct ObjModule : Obj {
     explicit ObjModule(ObjDict* names) : Obj(OT::Module), d(names) {}
 };
 /** The names of a module, or null when the value is something else. */
-inline ObjDict* moduleDict(const Value& v) { return v.isObj() && v.o->type == OT::Module ? ((ObjModule*)v.o)->d : nullptr; }
+inline ObjDict* moduleDict(const Value& v) { return v.isObj() && v.o()->type == OT::Module ? ((ObjModule*)v.o())->d : nullptr; }
 
 /** Cache of one attribute access in the code: where the name was found last time. */
 struct AttrIC {
@@ -648,7 +677,7 @@ struct ObjWeak : Obj {
     Obj* owner;             // object to call when the target dies (null: nobody), itself held weakly
     ObjWeak(Obj* t, Obj* o) : Obj(OT::Weak), target(t), owner(o) {}
 };
-inline Value unbox(Value v) { return v.t == VT::Obj && v.o->type == OT::NumBox ? ((ObjNumBox*)v.o)->v : v; }
+inline Value unbox(Value v) { return v.t() == VT::Obj && v.o()->type == OT::NumBox ? ((ObjNumBox*)v.o())->v : v; }
 
 /** Class and attributes of an instance of a class derived from a built-in type; stored right after the object. */
 struct SubInfo { ObjClass* cls = nullptr; ObjInst* attrs = nullptr; size_t hcache = 0; };
@@ -691,7 +720,7 @@ public:
     FieldMap& operator=(const FieldMap&) = delete;
     ~FieldMap() { if (items && !inl) std::free((void*)items); std::free(table); }
     void useInline(void* mem, uint32_t c) { items = (Entry*)mem; cap = c; inl = true; }
-    Ref at(size_t i) { touch(); if (dict) [[unlikely]] return {(ObjStr*)dict->keys()[i].o, dict->vals()[i]}; return {items[i].first, items[i].second}; }
+    Ref at(size_t i) { touch(); if (dict) [[unlikely]] return {(ObjStr*)dict->keys()[i].o(), dict->vals()[i]}; return {items[i].first, items[i].second}; }
     size_t size() const { return dict ? dict->size() : n; }
     bool empty() const { return size() == 0; }
     iterator begin() { return {this, 0}; }
@@ -791,7 +820,7 @@ struct ObjRange : Obj {
     int64_t istart = 0, istop = 0, istep = 0;       // the same as integers, when `ints` (for the JIT)
     bool ints;
     ObjRange(double a, double b, double s) : Obj(OT::Range), start(a), stop(b), step(s) {
-        constexpr double M = 9007199254740992.0;
+        constexpr double M = INT_LIMIT;
         ints = std::fabs(a) < M && std::fabs(b) < M && std::fabs(s) < M;
         if (ints) { istart = (int64_t)a; istop = (int64_t)b; istep = (int64_t)s; ints = (double)istart == a && (double)istop == b && (double)istep == s; }
     }
@@ -820,8 +849,8 @@ struct ObjIter : Obj {
         return i++;
     }
     explicit ObjIter(Value s) : Obj(OT::Iter), src(s) {
-        if (s.isObj() && s.o->type == OT::Dict) start((ObjDict*)s.o);
-        else if (s.isObj() && s.o->type == OT::View) start(((ObjView*)s.o)->d);
+        if (s.isObj() && s.o()->type == OT::Dict) start((ObjDict*)s.o());
+        else if (s.isObj() && s.o()->type == OT::View) start(((ObjView*)s.o())->d);
     }
 };
 
@@ -1161,7 +1190,7 @@ struct VM {
     std::string traceText(const VxError& e);        // "Traceback (most recent call last): …" for an unhandled error
     bool viewMethod(ObjView* v, const std::string& m, int argc, Value* a, Value& out);
     Value viewSet(ObjView* v);
-    bool isView(Value v) const { return v.isObj() && v.o->type == OT::View; }
+    bool isView(Value v) const { return v.isObj() && v.o()->type == OT::View; }
     std::function<void(VM&)> onTick;                // called now and then between instructions (thread switch, Ctrl+C)
     double lastHash = -1;                           // last result of hash(x) and the full key hash behind it, so that an
     size_t lastKeyHash = 0;                         // object whose __hash__ is hash(x) matches x itself as a dict key
@@ -1238,7 +1267,7 @@ struct VM {
     Value* lazyGlobal(ObjStr* name);                // built-in names whose code is loaded on first use (complex, memoryview…)
     bool resumeGen(ObjGen* g, Value& out, Value send = Value::nil(), const Value* thr = nullptr);   // send()/throw()
     Value notImplemented;                           // the NotImplemented singleton (binary dunders return it to decline)
-    bool isNotImpl(Value v) const { return v.isObj() && notImplemented.isObj() && v.o == notImplemented.o; }
+    bool isNotImpl(Value v) const { return v.isObj() && notImplemented.isObj() && v.o() == notImplemented.o(); }
     Value genThrow;                                 // exception thrown into a generator as it resumes
     std::vector<std::function<void()>> onDestroy;      // host/stdlib cleanup (closes sockets)     // sockets opened by this VM (only these may be used or closed)
     /** Registers a module for import (math, random, the engine). */
@@ -1380,7 +1409,7 @@ struct VM {
 };
 
 inline bool complexKey(const Value& v) {
-    return v.t == VT::Obj && (v.o->type == OT::Inst || v.o->type == OT::List || v.o->type == OT::Dict || v.o->type == OT::NumBox || v.o->sub);
+    return v.t() == VT::Obj && (v.o()->type == OT::Inst || v.o()->type == OT::List || v.o()->type == OT::Dict || v.o()->type == OT::NumBox || v.o()->sub);
 }
 inline bool ObjClass::anyProp() {
     if (propVer != vm->classVer) { propVer = vm->classVer; propCache = findProp(); }

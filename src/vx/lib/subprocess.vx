@@ -75,11 +75,12 @@ class Popen:
         enc = encoding or "utf-8" if text else None
         if shell:
             cmd = args if isinstance(args, str) else list2cmdline(args)
-            if os.name == "nt": argv = [os.environ.get("COMSPEC", "cmd.exe"), "/c", cmd]
+            if os.name == "nt": argv = f'{os.environ.get("COMSPEC", "cmd.exe")} /c "{cmd}"'
             else: argv = ["/system/bin/sh" if sys.platform == "android" and not os.path.exists("/bin/sh") else "/bin/sh", "-c", cmd]
+        elif os.name == "nt" and isinstance(args, str): argv = args
         elif isinstance(args, (str, bytes)) or hasattr(args, "__fspath__"): argv = [os.fsdecode(args)]
         else: argv = [os.fsdecode(a) for a in args]
-        if executable is not None: argv[0] = os.fsdecode(executable)
+        if executable is not None and not isinstance(argv, str): argv[0] = os.fsdecode(executable)
         sys.stdout.flush()
         self.pid, i, o, e = _process.spawn(argv, cwd, None if env is None else {os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}, _stdio(stdin), _stdio(stdout), _stdio(stderr))
         self.stdin, self.stdout, self.stderr = [None if p is None else _Pipe(p, enc, errors) for p in (i, o, e)]

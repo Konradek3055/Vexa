@@ -50,12 +50,12 @@ Value askHandler(VM& vm, const std::string& errors, Value error, int64_t length,
     Value args[2] = {vm.strv(errors), error};
     Value r = vm.callValue(vm.getAttr(vm.importModule(vm.str("codecs")), vm.str("_handle")), 2, args);
     vm.roots.resize(keep);
-    if (!r.isObj() || r.o->type != OT::List || ((ObjList*)r.o)->v.size() != 2) vm.fail("TypeError", "error handler must return (str/bytes, int) tuple");
-    int64_t at = vm.intArg(((ObjList*)r.o)->v[1], "position");
+    if (!r.isObj() || r.o()->type != OT::List || ((ObjList*)r.o())->v.size() != 2) vm.fail("TypeError", "error handler must return (str/bytes, int) tuple");
+    int64_t at = vm.intArg(((ObjList*)r.o())->v[1], "position");
     if (at < 0) at += length;
     if (at < 0 || at > length) vm.fail("IndexError", "position " + std::to_string(at) + " from error handler out of bounds");
     next = (size_t)at;
-    return ((ObjList*)r.o)->v[0];
+    return ((ObjList*)r.o())->v[0];
 }
 std::string hex(const char* f, uint32_t c) { char b[16]; snprintf(b, sizeof b, f, c); return b; }
 std::string escaped(uint32_t c) { return c < 0x100 ? hex("\\x%02x", c) : c < 0x10000 ? hex("\\u%04x", c) : hex("\\U%08x", c); }
@@ -75,10 +75,10 @@ std::string encodeText(VM& vm, Value sv, const std::string& encoding, const std:
     const Enc e = codec.e;
     if (e == Enc::Unknown) {
         Value r = otherCodec(vm, "_encode_text", sv, encoding, errors);
-        if (!r.isObj() || r.o->type != OT::Bytes) vm.fail("TypeError", "'" + encoding + "' encoder returned '" + vm.typeName(r) + "' instead of 'bytes'; use codecs.encode() to encode to arbitrary types");
-        return ((ObjBytes*)r.o)->data;
+        if (!r.isObj() || r.o()->type != OT::Bytes) vm.fail("TypeError", "'" + encoding + "' encoder returned '" + vm.typeName(r) + "' instead of 'bytes'; use codecs.encode() to encode to arbitrary types");
+        return ((ObjBytes*)r.o())->data;
     }
-    const std::string& s = ((ObjStr*)sv.o)->s;
+    const std::string& s = ((ObjStr*)sv.o())->s;
     if (e == Enc::Utf8 || e == Enc::Utf8Sig) {
         size_t i = 0;                                           // text is UTF-8 already; only lone surrogates (ED A0..BF) are special
         while ((i = s.find('\xED', i)) != std::string::npos && !(i + 1 < s.size() && (unsigned char)s[i + 1] >= 0xA0)) i++;
@@ -138,8 +138,8 @@ std::string encodeText(VM& vm, Value sv, const std::string& encoding, const std:
         } else if (errors == "surrogatepass") fail(pos);
         else {
             Value v = askHandler(vm, errors, makeError(vm, false, e, sv, pos, end, utf ? "surrogates not allowed" : e == Enc::Ascii ? "ordinal not in range(128)" : e == Enc::Latin1 ? "ordinal not in range(256)" : "character maps to <undefined>"), (int64_t)text.size(), end);
-            if (v.isObj() && v.o->type == OT::Bytes) { raw = true; r = ((ObjBytes*)v.o)->data; }
-            else if (v.isObj() && v.o->type == OT::Str) r = ((ObjStr*)v.o)->s;
+            if (v.isObj() && v.o()->type == OT::Bytes) { raw = true; r = ((ObjBytes*)v.o())->data; }
+            else if (v.isObj() && v.o()->type == OT::Str) r = ((ObjStr*)v.o())->s;
             else vm.fail("TypeError", "encoding error handler must return (str/bytes, int) tuple");
         }
         if (raw) out += r;
@@ -155,10 +155,10 @@ std::string decodeText(VM& vm, Value bv, const std::string& encoding, const std:
     Enc e = codec.e;
     if (e == Enc::Unknown) {
         Value r = otherCodec(vm, "_decode_text", bv, encoding, errors);
-        if (!r.isObj() || r.o->type != OT::Str) vm.fail("TypeError", "'" + encoding + "' decoder returned '" + vm.typeName(r) + "' instead of 'str'; use codecs.decode() to decode to arbitrary types");
-        return ((ObjStr*)r.o)->s;
+        if (!r.isObj() || r.o()->type != OT::Str) vm.fail("TypeError", "'" + encoding + "' decoder returned '" + vm.typeName(r) + "' instead of 'str'; use codecs.decode() to decode to arbitrary types");
+        return ((ObjStr*)r.o())->s;
     }
-    const std::string d = ((ObjBytes*)bv.o)->data;              // a copy: an error handler may change a bytearray
+    const std::string d = ((ObjBytes*)bv.o())->data;              // a copy: an error handler may change a bytearray
     std::string out;
     size_t i = 0;
     /** Bytes from..to are wrong: writes the replacement and sets the position to go on from. */
@@ -189,8 +189,8 @@ std::string decodeText(VM& vm, Value bv, const std::string& encoding, const std:
             return;
         }
         Value v = askHandler(vm, errors, makeError(vm, true, e, bv, from, to, reason), (int64_t)d.size(), i);
-        if (!v.isObj() || v.o->type != OT::Str) vm.fail("TypeError", "decoding error handler must return (str, int) tuple");
-        out += ((ObjStr*)v.o)->s;
+        if (!v.isObj() || v.o()->type != OT::Str) vm.fail("TypeError", "decoding error handler must return (str, int) tuple");
+        out += ((ObjStr*)v.o())->s;
     };
     if (e == Enc::Utf8Sig) { if (d.rfind("\xEF\xBB\xBF", 0) == 0) i = 3; e = Enc::Utf8; }
     if (e == Enc::Utf8) {
@@ -258,18 +258,18 @@ std::string decodeText(VM& vm, Value bv, const std::string& encoding, const std:
 /** What codecs.vx needs: __known_encoding(name). */
 void VM::installCodecNatives() {
     defineNative("__known_encoding", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc != 1 || !a[0].isObj() || a[0].o->type != OT::Str) vm.fail("TypeError", "encoding must be str");
-        return Value::boolean(knownEncoding(((ObjStr*)a[0].o)->s));
+        if (argc != 1 || !a[0].isObj() || a[0].o()->type != OT::Str) vm.fail("TypeError", "encoding must be str");
+        return Value::boolean(knownEncoding(((ObjStr*)a[0].o())->s));
     });
 }
 
 /** __base64(op, data): 0 = encode, 1 = decode and skip foreign characters, 2 = decode strictly. The text of an error is returned as str. */
 void VM::installBase64Natives() {
     defineNative("__base64", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc != 2 || !a[1].isObj() || a[1].o->type != OT::Bytes) vm.fail("TypeError", "base64: expected bytes");
+        if (argc != 2 || !a[1].isObj() || a[1].o()->type != OT::Bytes) vm.fail("TypeError", "base64: expected bytes");
         static const char TABLE[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         const int64_t op = vm.intArg(a[0], "op");
-        const std::string& d = ((ObjBytes*)a[1].o)->data;
+        const std::string& d = ((ObjBytes*)a[1].o())->data;
         vm.budget((int64_t)d.size() / 16 + 1);
         std::string out;
         if (op == 0) {

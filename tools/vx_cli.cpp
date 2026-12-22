@@ -186,19 +186,19 @@ static void setupImports(VM& vm, const std::string& baseDir, const std::string& 
         rel = name;
         for (char& c : rel) if (c == '.') c = '/';
         std::vector<std::string> where = dirs;
-        if (!sandbox) if (Value* sys = vm.modules->find(vm.strv("sys"))) if (moduleDict(*sys)) if (Value* p = moduleDict(*sys)->find(vm.strv("path")); p && p->isObj() && p->o->type == OT::List) {
+        if (!sandbox) if (Value* sys = vm.modules->find(vm.strv("sys"))) if (moduleDict(*sys)) if (Value* p = moduleDict(*sys)->find(vm.strv("path")); p && p->isObj() && p->o()->type == OT::List) {
             where.clear();
-            for (auto& x : ((ObjList*)p->o)->v) if (x.isObj() && x.o->type == OT::Str) where.push_back(((ObjStr*)x.o)->s.empty() ? "." : ((ObjStr*)x.o)->s);
+            for (auto& x : ((ObjList*)p->o())->v) if (x.isObj() && x.o()->type == OT::Str) where.push_back(((ObjStr*)x.o())->s.empty() ? "." : ((ObjStr*)x.o())->s);
         }
         const size_t dot = name.rfind('.');
         if (!sandbox && dot != std::string::npos) if (Value* parent = vm.modules->find(vm.strv(name.substr(0, dot)))) {        // pkg.sub: in the places the package names
             Value p;
             VM::Attempt attempt(vm);
             try { p = vm.getAttr(*parent, vm.str("__path__")); } catch (VxError& e) { if (e.fatal) throw; attempt.undo(); }
-            if (p.isObj() && p.o->type == OT::List) {
+            if (p.isObj() && p.o()->type == OT::List) {
                 where.clear();
                 rel = name.substr(dot + 1);
-                for (auto& x : ((ObjList*)p.o)->v) if (x.isObj() && x.o->type == OT::Str) where.push_back(((ObjStr*)x.o)->s);
+                for (auto& x : ((ObjList*)p.o())->v) if (x.isObj() && x.o()->type == OT::Str) where.push_back(((ObjStr*)x.o())->s);
             }
         }
         return where;
@@ -290,7 +290,7 @@ static int finish(VM& vm) {
 static int finish(VM& vm, VxError& e, const std::string& path) {
     const std::string trace = vm.lastTrace;
     vm.lastTrace.clear();
-    const bool exits = e.payload.isObj() && e.payload.o->type == OT::Inst && vm.isInstance(e.payload, vm.global("SystemExit"));
+    const bool exits = e.payload.isObj() && e.payload.o()->type == OT::Inst && vm.isInstance(e.payload, vm.global("SystemExit"));
     int code = 1;
     std::string text;
     if (exits) {                                // sys.exit(code): number → status, text → stderr and status 1
@@ -427,7 +427,7 @@ static int buildTool(const std::vector<std::string>& args, std::vector<std::stri
     });
 #ifdef _WIN32
     vm.defineNative("__vx_icon", [](VM& vm, int, Value* a, const KwArgs*) {
-        if (const std::string e = setIcon(vm.toStr(a[0]), ((ObjBytes*)a[1].o)->data); !e.empty()) vm.fail("OSError", e);
+        if (const std::string e = setIcon(vm.toStr(a[0]), ((ObjBytes*)a[1].o())->data); !e.empty()) vm.fail("OSError", e);
         return Value::nil();
     });
 #endif
@@ -436,8 +436,8 @@ static int buildTool(const std::vector<std::string>& args, std::vector<std::stri
         vm.runMain("import sys, vxbuild\n__answer = vxbuild.main(sys.argv[1:])\n", "<vx build>");
         const Value* found = vm.module("__main__")->find(vm.strv("__answer"));
         const Value r = found ? *found : Value::nil();
-        if (r.isObj() && r.o->type == OT::List) { code = 0; for (const Value& x : std::as_const(((ObjList*)r.o)->v)) answer.push_back(vm.toStr(x)); }
-        else code = r.isNum() ? (int)r.n : 1;
+        if (r.isObj() && r.o()->type == OT::List) { code = 0; for (const Value& x : std::as_const(((ObjList*)r.o())->v)) answer.push_back(vm.toStr(x)); }
+        else code = r.isNum() ? (int)r.n() : 1;
         vm.closeFiles();
         finish(vm);
     } catch (VxError& e) { code = finish(vm, e, "<vx build>"); }

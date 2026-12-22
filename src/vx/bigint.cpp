@@ -1,7 +1,7 @@
-// Exact integers beyond 2^53 (Python-style arbitrary precision).
+// Exact integers beyond 2^51 (Python-style arbitrary precision).
 //
-// Small integers stay plain numbers in Value (fast path, exact up to 2^53). When an integer operation leaves that
-// range, the VM switches to ObjBigInt: sign + magnitude in base 2^32. Results that fit back into 2^53 become plain
+// Small integers stay plain numbers in Value (fast path, exact up to 2^51). When an integer operation leaves that
+// range, the VM switches to ObjBigInt: sign + magnitude in base 2^32. Results that fit back into 2^51 become plain
 // numbers again. Size is limited (MAX_WORDS) and the work is charged to the VM budget, so the sandbox stays safe.
 #include <algorithm>
 #include <bit>
@@ -15,7 +15,7 @@ namespace vx {
 
 namespace {
 
-constexpr double SAFE = 9007199254740992.0;      // 2^53
+constexpr double SAFE = INT_LIMIT;
 
 using Mag = Words;
 
@@ -240,16 +240,16 @@ double toDouble(const Big& b) {
 }
 
 Big toBig(VM& vm, Value v) {
-    if (v.isObj() && v.o->type == OT::BigInt) { auto* o = (ObjBigInt*)v.o; return {o->neg, o->mag}; }
-    if (v.isBool()) return fromDouble(v.b ? 1 : 0);
-    if (!v.isNum() || v.fl || v.n != std::floor(v.n)) vm.fail("TypeError", "big int operation needs integers");
-    return fromDouble(v.n);
+    if (v.isObj() && v.o()->type == OT::BigInt) { auto* o = (ObjBigInt*)v.o(); return {o->neg, o->mag}; }
+    if (v.isBool()) return fromDouble(v.b() ? 1 : 0);
+    if (!v.isNum() || v.fl() || v.n() != std::floor(v.n())) vm.fail("TypeError", "big int operation needs integers");
+    return fromDouble(v.n());
 }
 
 Value make(VM& vm, Big b) {
     trim(b.mag);
     if (b.mag.size() > vm.limits.maxIntWords) tooLarge(vm);
-    if (b.mag.size() <= 1 || (b.mag.size() == 2 && b.mag[1] < (1u << 21))) return Value::num(b.mag.empty() ? 0.0 : toDouble(b));
+    if (b.mag.size() <= 1 || (b.mag.size() == 2 && b.mag[1] < (1u << 19))) return Value::num(b.mag.empty() ? 0.0 : toDouble(b));
     auto* o = vm.alloc<ObjBigInt>();
     o->neg = b.neg && !b.mag.empty();
     o->mag = std::move(b.mag);
@@ -267,14 +267,18 @@ Big addBig(const Big& a, const Big& b) {
 }  // namespace
 
 bool isIntLike(Value v) {
-    return (v.isNum() && !v.fl && v.n == std::floor(v.n)) || v.isBool() || (v.isObj() && v.o->type == OT::BigInt);
+    return (v.isNum() && !v.fl() && v.n() == std::floor(v.n())) || v.isBool() || (v.isObj() && v.o()->type == OT::BigInt);
 }
 
-double bigToDouble(Value v) { auto* o = (ObjBigInt*)v.o; return toDouble({o->neg, o->mag}); }
+double bigToDouble(Value v) { auto* o = (ObjBigInt*)v.o(); return toDouble({o->neg, o->mag}); }
 
 // Integer arithmetic with exact results. Returns false when the operation is not an exact integer operation
 // (then the caller uses floats or reports a type error).
 Value intOf(VM& vm, double whole) { return make(vm, fromDouble(whole)); }
+Value bigValue(double v) {
+    MemCount* c = MemCount::current();
+    return std::isfinite(v) && v == std::floor(v) && c && c->vm ? intOf(*c->vm, v) : Value::fnum(v);
+}
 Value makeInt(VM& vm, bool neg, Words mag) { return make(vm, {neg, std::move(mag)}); }
 
 bool bigArith(VM& vm, int op, Value a, Value b, Value& out) {
@@ -348,13 +352,13 @@ int bigCompare(VM& vm, Value a, Value b) {
 
 bool bigEquals(Value v, double d) {
     if (!std::isfinite(d) || d != std::floor(d)) return false;
-    auto* o = (ObjBigInt*)v.o;
+    auto* o = (ObjBigInt*)v.o();
     const Big b = fromDouble(d);
     return b.neg == o->neg && b.mag == o->mag;
 }
 
 std::string bigToString(Value v) {
-    auto* o = (ObjBigInt*)v.o;
+    auto* o = (ObjBigInt*)v.o();
     Mag m = o->mag;
     std::string digits;
     while (!m.empty()) {
@@ -370,7 +374,7 @@ std::string bigToString(Value v) {
 }
 
 size_t bigHash(Value v) {
-    auto* o = (ObjBigInt*)v.o;
+    auto* o = (ObjBigInt*)v.o();
     const double d = bigToDouble(v);
     if (std::isfinite(d)) {
         size_t low = 0;                         // a value that a float holds exactly has the hash of that float

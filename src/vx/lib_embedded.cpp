@@ -20451,11 +20451,12 @@ class Popen:
         enc = encoding or "utf-8" if text else None
         if shell:
             cmd = args if isinstance(args, str) else list2cmdline(args)
-            if os.name == "nt": argv = [os.environ.get("COMSPEC", "cmd.exe"), "/c", cmd]
+            if os.name == "nt": argv = f'{os.environ.get("COMSPEC", "cmd.exe")} /c "{cmd}"'
             else: argv = ["/system/bin/sh" if sys.platform == "android" and not os.path.exists("/bin/sh") else "/bin/sh", "-c", cmd]
+        elif os.name == "nt" and isinstance(args, str): argv = args
         elif isinstance(args, (str, bytes)) or hasattr(args, "__fspath__"): argv = [os.fsdecode(args)]
         else: argv = [os.fsdecode(a) for a in args]
-        if executable is not None: argv[0] = os.fsdecode(executable)
+        if executable is not None and not isinstance(argv, str): argv[0] = os.fsdecode(executable)
         sys.stdout.flush()
         self.pid, i, o, e = _process.spawn(argv, cwd, None if env is None else {os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}, _stdio(stdin), _stdio(stdout), _stdio(stderr))
         self.stdin, self.stdout, self.stderr = [None if p is None else _Pipe(p, enc, errors) for p in (i, o, e)]
@@ -25074,7 +25075,7 @@ def _msvc():
     r = subprocess.run([where, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], capture_output=True, text=True)
     vars = path.join(r.stdout.strip(), "VC", "Auxiliary", "Build", "vcvars64.bat")
     if not r.stdout.strip() or not path.isfile(vars): return None
-    r = subprocess.run(f'cmd /d /s /c ""{vars}" >nul && set"', capture_output=True, text=True, errors="replace")
+    r = subprocess.run(f'chcp 65001 >nul && "{vars}" >nul && set', shell=True, capture_output=True, text=True, errors="replace")
     env = dict([line.split("=", 1) for line in r.stdout.splitlines() if "=" in line[1:]])
     cl = shutil.which("cl", path=env.get("PATH") or env.get("Path"))
     return ("msvc", cl, cl, env) if cl else None
@@ -25146,8 +25147,8 @@ def build_natives(project):
         else:
             cmd = [cxx, "-shared", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else []), *objects, "-o", file, *["-L" + d for d in s["libdirs"]], *["-l" + x for x in s["libs"]], *(["-static", "-s"] if WINDOWS else [])]
         note, state = path.join(out, "obj", name, "link.txt"), "\0".join(cmd)
-        if changed or not path.isfile(file) or not path.isfile(note) or read(note).decode() != state: links.append((name + ".vxn", cmd, note, state, file))
-)VX", R"VX(    _run_all(compiles, env)
+)VX", R"VX(        if changed or not path.isfile(file) or not path.isfile(note) or read(note).decode() != state: links.append((name + ".vxn", cmd, note, state, file))
+    _run_all(compiles, env)
     for _, _, note, _, file in links:
         for p in (note, file):
             if path.exists(p): os.remove(p)             # a running program keeps the old file; it is not overwritten
@@ -25352,9 +25353,9 @@ def main(args):
                 if not args: raise BuildError(f"{a} needs a file")
                 if a == "-o": output = args.pop(0)
                 else: runtime = args.pop(0)
-            elif a in ("--windowed", "--extract", "--icon", "--include"):
+)VX", R"VX(            elif a in ("--windowed", "--extract", "--icon", "--include"):
                 if a in ("--icon", "--include") and not args: raise BuildError(f"{a} needs a file")
-)VX", R"VX(                extra.append((a[2:], args.pop(0) if a in ("--icon", "--include") else True))
+                extra.append((a[2:], args.pop(0) if a in ("--icon", "--include") else True))
             elif a.startswith(("--profile=", "--allow-", "--deny-", "--max-", "--no-jit", "--no-cache")): options.append(a)
             elif a.startswith("-"): raise BuildError(f"unknown option {a}\n{HELP}")
             else: rest.append(a)

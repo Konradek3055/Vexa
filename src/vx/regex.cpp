@@ -794,18 +794,18 @@ struct Decoded { const Obj* of = nullptr; uint64_t gc = 0; std::vector<uint32_t>
 
 /** Calls f(matcher, slice) with the right kind of characters. slice(a, b) → that part of the text as a value. */
 template <class F> Value withText(VM& vm, const Program& prog, bool bytes, Value v, Value pos, Value endpos, F f) {
-    if (v.isObj() && v.o->type == OT::Inst) {               // memoryview
+    if (v.isObj() && v.o()->type == OT::Inst) {               // memoryview
         Value t;
         bool done = false;
         if (bytes) t = vm.instanceOp(v, "__bytes__", Value::nil(), done);
         if (done) v = t;
     }
-    const bool isBytes = v.isObj() && v.o->type == OT::Bytes;
-    if (!isBytes && !(v.isObj() && v.o->type == OT::Str)) vm.fail("TypeError", std::string("expected string or bytes-like object, got '") + vm.typeName(v) + "'");
+    const bool isBytes = v.isObj() && v.o()->type == OT::Bytes;
+    if (!isBytes && !(v.isObj() && v.o()->type == OT::Str)) vm.fail("TypeError", std::string("expected string or bytes-like object, got '") + vm.typeName(v) + "'");
     if (isBytes != bytes) vm.fail("TypeError", bytes ? "cannot use a bytes pattern on a string-like object" : "cannot use a string pattern on a bytes-like object");
-    const std::string& s = isBytes ? ((ObjBytes*)v.o)->data : ((ObjStr*)v.o)->s;
+    const std::string& s = isBytes ? ((ObjBytes*)v.o())->data : ((ObjStr*)v.o())->s;
     struct Root { VM& vm; Root(VM& m, Value x) : vm(m) { vm.roots.push_back(x); } ~Root() { vm.roots.pop_back(); } } root{vm, v};
-    vm.budget(!isBytes && ((ObjStr*)v.o)->ascii >= 0 ? 1 : (int64_t)s.size() / 512 + 1);
+    vm.budget(!isBytes && ((ObjStr*)v.o())->ascii >= 0 ? 1 : (int64_t)s.size() / 512 + 1);
     auto go = [&](auto* data, int64_t n, auto slice) {
         using C = std::remove_const_t<std::remove_pointer_t<decltype(data)>>;
         auto limit = [&](Value x, int64_t dflt) { if (x.isNil()) return dflt; if (x.isObj()) return n; const double d = vm.numArg(x, "re"); return d < 0 ? (int64_t)0 : d > (double)n ? n : (int64_t)d; };
@@ -815,15 +815,15 @@ template <class F> Value withText(VM& vm, const Program& prog, bool bytes, Value
         m.regs.assign((size_t)prog.registers, -1);
         return f(m, start, slice);
     };
-    if (isBytes) { const std::string kept = ((ObjBytes*)v.o)->mut ? s : std::string(); const std::string& copy = ((ObjBytes*)v.o)->mut ? kept : s; return go((const uint8_t*)copy.data(), (int64_t)copy.size(), [&](int64_t a, int64_t b) { return vm.bytes(copy.substr((size_t)a, (size_t)(b - a))); }); }
-    if (((ObjStr*)v.o)->isAscii()) return go((const uint8_t*)s.data(), (int64_t)s.size(), [&](int64_t a, int64_t b) { return a == 0 && b == (int64_t)s.size() && !v.o->sub ? v : vm.strv(std::string_view(s).substr((size_t)a, (size_t)(b - a))); });
+    if (isBytes) { const std::string kept = ((ObjBytes*)v.o())->mut ? s : std::string(); const std::string& copy = ((ObjBytes*)v.o())->mut ? kept : s; return go((const uint8_t*)copy.data(), (int64_t)copy.size(), [&](int64_t a, int64_t b) { return vm.bytes(copy.substr((size_t)a, (size_t)(b - a))); }); }
+    if (((ObjStr*)v.o())->isAscii()) return go((const uint8_t*)s.data(), (int64_t)s.size(), [&](int64_t a, int64_t b) { return a == 0 && b == (int64_t)s.size() && !v.o()->sub ? v : vm.strv(std::string_view(s).substr((size_t)a, (size_t)(b - a))); });
     auto& keep = vm.nativeState["re"];
     if (!keep) keep = std::make_shared<Decoded>();
     auto d = std::static_pointer_cast<Decoded>(keep);
-    if (d->of != v.o || d->gc != vm.gcRuns || d->cps.size() > s.size()) {
+    if (d->of != v.o() || d->gc != vm.gcRuns || d->cps.size() > s.size()) {
         d = std::make_shared<Decoded>();
         d->cps = uni::decode(s);
-        d->of = v.o; d->gc = vm.gcRuns;
+        d->of = v.o(); d->gc = vm.gcRuns;
         keep = d;
         vm.budget((int64_t)s.size() / 16 + 1);
     }
@@ -895,21 +895,21 @@ Value operate(VM& vm, const std::shared_ptr<Program>& prog, bool bytes, int argc
     // 6: replace at most `extra` matches with a[5]: a list of texts and group numbers → (text, count)
     if (op == 6) return withText(vm, *prog, bytes, a[1], a[2], a[3], [&](auto& m, int64_t pos, auto) {
         using C = std::remove_cv_t<std::remove_reference_t<decltype(m.s[0])>>;
-        if (argc < 6 || !a[5].isObj() || a[5].o->type != OT::List) vm.fail("TypeError", "re: bad template");
+        if (argc < 6 || !a[5].isObj() || a[5].o()->type != OT::List) vm.fail("TypeError", "re: bad template");
         const int64_t most = vm.intArg(extra, "count");
         std::string out;
         auto copy = [&](int64_t x, int64_t y) {
             if constexpr (sizeof(C) == 1) out.append((const char*)m.s + x, (size_t)(y - x)); else for (; x < y; x++) uni::encode(out, m.s[x]);
             if (out.size() > vm.limits.maxString) vm.error("String would be too long");
         };
-        const Rooted<ValVec> tmpl(vm, ((ObjList*)a[5].o)->v);
+        const Rooted<ValVec> tmpl(vm, ((ObjList*)a[5].o())->v);
         int64_t last = 0, n = 0;
         while ((most == 0 || n < most) && m.find(pos, true)) {
             copy(last, m.caps[0]);
             for (const Value& t : tmpl) {
-                if (t.isNum()) { const size_t g = (size_t)t.n; if (g > ng) vm.fail("IndexError", "no such group"); if (m.caps[2 * g] >= 0 && m.caps[2 * g + 1] >= 0) copy(m.caps[2 * g], m.caps[2 * g + 1]); }
-                else if (t.isObj() && t.o->type == OT::Str && !bytes) out += ((ObjStr*)t.o)->s;
-                else if (t.isObj() && t.o->type == OT::Bytes && bytes) out += ((ObjBytes*)t.o)->data;
+                if (t.isNum()) { const size_t g = (size_t)t.n(); if (g > ng) vm.fail("IndexError", "no such group"); if (m.caps[2 * g] >= 0 && m.caps[2 * g + 1] >= 0) copy(m.caps[2 * g], m.caps[2 * g + 1]); }
+                else if (t.isObj() && t.o()->type == OT::Str && !bytes) out += ((ObjStr*)t.o())->s;
+                else if (t.isObj() && t.o()->type == OT::Bytes && bytes) out += ((ObjBytes*)t.o())->data;
                 else vm.fail("TypeError", "re: bad template");
             }
             last = m.caps[1];
@@ -929,8 +929,8 @@ void VM::installRegexNatives() {
     // __re_compile(pattern, flags) → (function that runs it, number of groups, {name: number}, flags)
     // __re_methods(Match, IndexError text…) → match, search, fullmatch of Pattern; group, start, end, span of Match: programs call them very often
     defineNative("__re_methods", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc != 1 || !a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "__re_methods(class)");
-        auto* cls = (ObjClass*)a[0].o;
+        if (argc != 1 || !a[0].isObj() || a[0].o()->type != OT::Class) vm.fail("TypeError", "__re_methods(class)");
+        auto* cls = (ObjClass*)a[0].o();
         ObjList* kept = vm.list();                          // the class and the names: what the functions below use stays alive
         const Value keep = Value::obj(kept);
         Rooted<ValVec> hold(vm, std::initializer_list<Value>{keep});
@@ -939,8 +939,8 @@ void VM::installRegexNatives() {
         struct Names { ObjStr *re, *string, *s, *pos, *endpos, *run, *groups, *index; };
         const Names n{name("re"), name("string"), name("_s"), name("pos"), name("endpos"), name("_run"), name("groups"), name("groupindex")};
         static const auto get = [](VM& vm, Value o, ObjStr* k) -> Value {
-            if (!o.isObj() || o.o->type != OT::Inst) vm.fail("TypeError", "descriptor requires a re object");
-            auto& f = ((ObjInst*)o.o)->fields;
+            if (!o.isObj() || o.o()->type != OT::Inst) vm.fail("TypeError", "descriptor requires a re object");
+            auto& f = ((ObjInst*)o.o())->fields;
             const size_t i = f.index(k);
             if (i == f.size()) return vm.getAttr(o, k);
             return f.read(i);
@@ -964,14 +964,14 @@ void VM::installRegexNatives() {
             if (!text) vm.fail("TypeError", "match() missing required argument 'string' (pos 1)");
             const Value run = get(vm, v[0], n.run);
             Value args[5] = {Value::num(kind), v[1], v[2], v[3], Value::nil()};
-            const Value s = run.isObj() && run.o->type == OT::Native ? ((ObjNative*)run.o)->fn(vm, 5, args, nullptr) : vm.callValue(run, 5, args);
+            const Value s = run.isObj() && run.o()->type == OT::Native ? ((ObjNative*)run.o())->fn(vm, 5, args, nullptr) : vm.callValue(run, 5, args);
             if (s.isNil()) return s;
-            const double len = v[1].isObj() && v[1].o->type == OT::Str ? (double)((ObjStr*)v[1].o)->chars() : v[1].isObj() && v[1].o->type == OT::Bytes ? (double)((ObjBytes*)v[1].o)->data.size() : vm.instanceOp(v[1], "__len__", Value::nil(), known).n;
+            const double len = v[1].isObj() && v[1].o()->type == OT::Str ? (double)((ObjStr*)v[1].o())->chars() : v[1].isObj() && v[1].o()->type == OT::Bytes ? (double)((ObjBytes*)v[1].o())->data.size() : vm.instanceOp(v[1], "__len__", Value::nil(), known).n();
             ObjInst* in = vm.newInst(cls);
             in->fields[n.re] = v[0];
             in->fields[n.string] = v[1];
             in->fields[n.s] = s;
-            const double p = v[2].isNum() ? v[2].n : (double)vm.intArg(v[2], "pos");
+            const double p = v[2].isNum() ? v[2].n() : (double)vm.intArg(v[2], "pos");
             in->fields[n.pos] = Value::num(std::min(std::max(p, 0.0), len));
             in->fields[n.endpos] = Value::num(v[3].isNil() ? len : std::max(0.0, std::min((double)vm.intArg(v[3], "endpos"), len)));
             if (in->fields.n > cls->fieldHint) cls->fieldHint = in->fields.n;
@@ -980,24 +980,24 @@ void VM::installRegexNatives() {
         // number of a group given by number or name
         static const auto group = [](VM& vm, const Names& n, Value m, Value g) -> size_t {
             const Value re = get(vm, m, n.re);
-            if (g.isObj() && g.o->type == OT::Str) {
+            if (g.isObj() && g.o()->type == OT::Str) {
                 const Value names = get(vm, re, n.index);
-                const Value* v = names.isObj() && names.o->type == OT::Dict ? ((ObjDict*)names.o)->look(g) : nullptr;
+                const Value* v = names.isObj() && names.o()->type == OT::Dict ? ((ObjDict*)names.o())->look(g) : nullptr;
                 if (!v) vm.fail("IndexError", "no such group");
-                return (size_t)v->n;
+                return (size_t)v->n();
             }
             const int64_t k = vm.intArg(g, "group"), most = vm.intArg(get(vm, re, n.groups), "groups");
             if (k < 0 || k > most) vm.fail("IndexError", "no such group");
             return (size_t)k;
         };
-        static const auto spans = [](VM& vm, const Names& n, Value m) -> const ValVec& { return ((ObjList*)get(vm, m, n.s).o)->v; };
+        static const auto spans = [](VM& vm, const Names& n, Value m) -> const ValVec& { return ((ObjList*)get(vm, m, n.s).o())->v; };
         static const auto one = [](VM& vm, const Names& n, Value m, Value g) -> Value {
-            const size_t k = g.isNum() && !g.fl && g.n == 0 ? 0 : group(vm, n, m, g);
+            const size_t k = g.isNum() && !g.fl() && g.n() == 0 ? 0 : group(vm, n, m, g);
             const ValVec& s = spans(vm, n, m);
-            const double from = s[2 * k].n, to = s[2 * k + 1].n;
+            const double from = s[2 * k].n(), to = s[2 * k + 1].n();
             if (from < 0 || to < 0) return Value::nil();
             const Value t = get(vm, m, n.string);
-            if (t.isObj() && t.o->type == OT::Str && !t.o->sub && ((ObjStr*)t.o)->isAscii()) return vm.strv(std::string_view(((ObjStr*)t.o)->s).substr((size_t)from, (size_t)std::max(0.0, to - from)));
+            if (t.isObj() && t.o()->type == OT::Str && !t.o()->sub && ((ObjStr*)t.o())->isAscii()) return vm.strv(std::string_view(((ObjStr*)t.o())->s).substr((size_t)from, (size_t)std::max(0.0, to - from)));
             return vm.sliceGet(t, s[2 * k], s[2 * k + 1], Value::nil());
         };
         add("group", [n](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -1013,7 +1013,7 @@ void VM::installRegexNatives() {
             if (argc > 2) vm.fail("TypeError", "expected at most 1 argument");
             const size_t k = argc > 1 ? group(vm, n, a[0], a[1]) : 0;
             const ValVec& s = spans(vm, n, a[0]);
-            return s[2 * k].n < 0 || s[2 * k + 1].n < 0 ? Value::num(-1) : s[2 * k + (size_t)which];
+            return s[2 * k].n() < 0 || s[2 * k + 1].n() < 0 ? Value::num(-1) : s[2 * k + (size_t)which];
         };
         add("start", [n](VM& vm, int argc, Value* a, const KwArgs*) { return limit(vm, n, argc, a, 0); });
         add("end", [n](VM& vm, int argc, Value* a, const KwArgs*) { return limit(vm, n, argc, a, 1); });
@@ -1027,10 +1027,10 @@ void VM::installRegexNatives() {
         return Value::obj(out);
     });
     defineNative("__re_compile", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        const bool bytes = argc > 0 && a[0].isObj() && a[0].o->type == OT::Bytes;
-        if (argc < 2 || !a[0].isObj() || (a[0].o->type != OT::Str && !bytes)) vm.fail("TypeError", "first argument must be string or compiled pattern");
+        const bool bytes = argc > 0 && a[0].isObj() && a[0].o()->type == OT::Bytes;
+        if (argc < 2 || !a[0].isObj() || (a[0].o()->type != OT::Str && !bytes)) vm.fail("TypeError", "first argument must be string or compiled pattern");
         std::vector<uint32_t> cps;
-        if (bytes) for (unsigned char c : ((ObjBytes*)a[0].o)->data) cps.push_back(c); else cps = uni::decode(((ObjStr*)a[0].o)->s);
+        if (bytes) for (unsigned char c : ((ObjBytes*)a[0].o())->data) cps.push_back(c); else cps = uni::decode(((ObjStr*)a[0].o())->s);
         auto prog = compileRegex(vm, cps, (int)vm.intArg(a[1], "flags"), bytes);
         ObjDict* names = vm.dict();
         std::vector<std::pair<int, std::string>> order;      // in the order of the groups

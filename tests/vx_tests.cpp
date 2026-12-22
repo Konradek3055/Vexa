@@ -130,7 +130,7 @@ int main() {
     expectError("re_bad_repeat", "import re\nre.compile('a**')", "multiple repeat");
     expectError("re_huge_repeat", "import re\nre.compile('(?:a|b){10}c' * 30000)", "too large");
     expectError("data_nesting", "a = []\nfor i in range(100000): a = [a]\nb = []\nfor i in range(100000): b = [b]\nprint(a == b)", "recursion depth");
-    expectError("deep_tuples", "t = ()\nu = ()\nfor i in range(100000):\n    t = (t,)\n    u = (u,)\nd = {t: 1}\nprint(d[u])", "recursion depth");
+    expectError("deep_tuples", "t = ()\nu = ()\nfor i in range(100000):\n    t = (t,)\n    u = (u,)\nd = {t: 1}\nprint(d[u])", "nested too deeply");
     expectError("limit_nested_except", "def f():\n    try:\n        try:\n            while True: pass\n        finally:\n            pass\n    except:\n        return 'caught'\nwhile True:\n    try:\n        f()\n    except Error:\n        pass", "infinite loop");
     expectError("vec3_bad_field", "v = Vec3(1, 2, 3)\nv.w = 1", "only the fields x, y, z");
     expectError("vec3_division", "print(Vec3(1, 1, 1) / 0)", "division by zero");

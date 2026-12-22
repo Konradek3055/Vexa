@@ -9,8 +9,8 @@ namespace vx {
 
 Value ObjDict::ownerKey(const Value& k) const {
     VM* vm = owner->cls->vm;
-    if (!k.isObj() || k.o->type != OT::Str) vm->fail("TypeError", "attribute names must be strings");
-    return Value::obj(vm->intern((ObjStr*)k.o));
+    if (!k.isObj() || k.o()->type != OT::Str) vm->fail("TypeError", "attribute names must be strings");
+    return Value::obj(vm->intern((ObjStr*)k.o()));
 }
 
 Value VM::importModule(ObjStr* nameStr) {
@@ -47,7 +47,7 @@ Value VM::importModule(ObjStr* nameStr) {
     // built-in modules written partly in VX are installed on first import (keeps VM start-up fast)
     if (installVxModule(name)) return attach(*modules->find(Value::obj(nameStr)));
     // finders a program has put in sys.meta_path
-    if (Value* sys = modules->find(strv("sys")); sys && moduleDict(*sys)) if (Value* mp = moduleDict(*sys)->find(strv("meta_path")); mp && mp->isObj() && mp->o->type == OT::List && !((ObjList*)mp->o)->v.empty()) {
+    if (Value* sys = modules->find(strv("sys")); sys && moduleDict(*sys)) if (Value* mp = moduleDict(*sys)->find(strv("meta_path")); mp && mp->isObj() && mp->o()->type == OT::List && !((ObjList*)mp->o())->v.empty()) {
         Value n = Value::obj(nameStr), m = callValue(getAttr(importModule(str("importlib.util")), str("_from_meta_path")), 1, &n);
         if (!m.isNil()) return attach(m);
     }
@@ -59,7 +59,7 @@ Value VM::importModule(ObjStr* nameStr) {
         if (dot != std::string::npos) { if (Value* p = modules->find(strv(name.substr(0, dot))); p && moduleDict(*p)) if (Value* l = moduleDict(*p)->find(strv("__path__"))) from = *l; }
         else if (Value* sys = modules->find(strv("sys")); sys && moduleDict(*sys)) if (Value* l = moduleDict(*sys)->find(strv("path"))) from = *l;
         bool archive = false;
-        if (from.isObj() && from.o->type == OT::List) for (const Value& v : ((ObjList*)from.o)->v) if (v.isObj() && v.o->type == OT::Str) for (const char* end : {".zip", ".whl", ".egg", ".pyz"}) archive = archive || ((ObjStr*)v.o)->s.find(end) != std::string::npos;
+        if (from.isObj() && from.o()->type == OT::List) for (const Value& v : ((ObjList*)from.o())->v) if (v.isObj() && v.o()->type == OT::Str) for (const char* end : {".zip", ".whl", ".egg", ".pyz"}) archive = archive || ((ObjStr*)v.o())->s.find(end) != std::string::npos;
         if (archive) {
             Value args[2] = {Value::obj(nameStr), from};
             const Value m = callValue(getAttr(importModule(str("importlib.util")), str("_from_zip")), 2, args);
@@ -126,7 +126,7 @@ Value VM::importRelative(const std::string& name, ObjDict* from) {
     size_t dots = 0;
     while (dots < name.size() && name[dots] == '.') dots++;
     Value* pv = from->find(strv("__package__"));
-    std::string pkg = pv && pv->isObj() && pv->o->type == OT::Str ? ((ObjStr*)pv->o)->s : "";
+    std::string pkg = pv && pv->isObj() && pv->o()->type == OT::Str ? ((ObjStr*)pv->o())->s : "";
     if (pkg.empty()) fail("ImportError", "attempted relative import with no known parent package");
     for (size_t i = 1; i < dots; i++) {
         size_t p = pkg.rfind('.');
@@ -141,7 +141,7 @@ Value VM::importFrom(Value mod, ObjStr* name) {
     Attempt attempt(*this);
     if (ObjDict* d = moduleDict(mod)) {
         if (Value* v = d->find(Value::obj(name))) return *v;
-        if (Value* n = d->find(strv("__name__")); n && n->isObj() && n->o->type == OT::Str) mn = ((ObjStr*)n->o)->s;
+        if (Value* n = d->find(strv("__name__")); n && n->isObj() && n->o()->type == OT::Str) mn = ((ObjStr*)n->o())->s;
         if (d == globals) if (Value* v = lazyGlobal(name)) return *v;
         if (Value* s = modules->find(strv(mn + "." + name->s))) return *s;
         if (d->find(strv("__getattr__"))) {
@@ -204,7 +204,7 @@ std::string VM::traceText(const VxError& e) {
     };
     auto stored = [&](ObjInst* in) {
         std::vector<std::pair<ObjFunc*, int>> t;
-        if (auto* l = (ObjList*)in->aux) for (size_t i = 0; i + 1 < l->v.size(); i += 2) if (l->v[i].isObj() && l->v[i].o->type == OT::Func) t.push_back({(ObjFunc*)l->v[i].o, (int)l->v[i + 1].n});
+        if (auto* l = (ObjList*)in->aux) for (size_t i = 0; i + 1 < l->v.size(); i += 2) if (l->v[i].isObj() && l->v[i].o()->type == OT::Func) t.push_back({(ObjFunc*)l->v[i].o(), (int)l->v[i + 1].n()});
         return t;
     };
     auto title = [&](ObjInst* in) {
@@ -213,21 +213,21 @@ std::string VM::traceText(const VxError& e) {
         try { m = toStr(Value::obj(in)); } catch (VxError&) { m = "<exception str() failed>"; }
         return n + (m.empty() ? "" : ": " + m) + "\n";
     };
-    ObjInst* in = e.payload.isObj() && e.payload.o->type == OT::Inst ? (ObjInst*)e.payload.o : nullptr;
+    ObjInst* in = e.payload.isObj() && e.payload.o()->type == OT::Inst ? (ObjInst*)e.payload.o() : nullptr;
     NativeScope ns(*this);
     std::vector<std::pair<ObjInst*, bool>> chain;      // (error, is the cause of the next one)
     for (ObjInst* x = in; x && chain.size() < 20;) {
         Value c = field(x, "__cause__"), ctx = field(x, "__context__");
         ObjInst* nx = nullptr;
         bool cause = false;
-        if (c.isObj() && c.o->type == OT::Inst) { nx = (ObjInst*)c.o; cause = true; }
-        else if (ctx.isObj() && ctx.o->type == OT::Inst && !truthy(field(x, "__suppress_context__"))) nx = (ObjInst*)ctx.o;
+        if (c.isObj() && c.o()->type == OT::Inst) { nx = (ObjInst*)c.o(); cause = true; }
+        else if (ctx.isObj() && ctx.o()->type == OT::Inst && !truthy(field(x, "__suppress_context__"))) nx = (ObjInst*)ctx.o();
         if (!nx) break;
         if (std::any_of(chain.begin(), chain.end(), [&](auto& p) { return p.first == nx; }) || nx == in) break;
         chain.push_back({nx, cause});
         x = nx;
     }
-    if (!in && curExc.isObj() && curExc.o->type == OT::Inst) chain.push_back({(ObjInst*)curExc.o, false});       // raised by the VM while handling another one
+    if (!in && curExc.isObj() && curExc.o()->type == OT::Inst) chain.push_back({(ObjInst*)curExc.o(), false});       // raised by the VM while handling another one
     for (size_t i = chain.size(); i-- > 0;) {
         out += frames(stored(chain[i].first)) + title(chain[i].first);
         out += chain[i].second ? "\nThe above exception was the direct cause of the following exception:\n\n" : "\nDuring handling of the above exception, another exception occurred:\n\n";

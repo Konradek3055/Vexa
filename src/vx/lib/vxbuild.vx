@@ -120,7 +120,7 @@ def _msvc():
     r = subprocess.run([where, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], capture_output=True, text=True)
     vars = path.join(r.stdout.strip(), "VC", "Auxiliary", "Build", "vcvars64.bat")
     if not r.stdout.strip() or not path.isfile(vars): return None
-    r = subprocess.run(f'cmd /d /s /c ""{vars}" >nul && set"', capture_output=True, text=True, errors="replace")
+    r = subprocess.run(f'chcp 65001 >nul && "{vars}" >nul && set', shell=True, capture_output=True, text=True, errors="replace")
     env = dict([line.split("=", 1) for line in r.stdout.splitlines() if "=" in line[1:]])
     cl = shutil.which("cl", path=env.get("PATH") or env.get("Path"))
     return ("msvc", cl, cl, env) if cl else None

@@ -29,7 +29,7 @@ Read this first, then open only the files you need. Project language: **English*
 
 | File | Contents |
 |---|---|
-| `vx.h` | Every type (`Value`, `Obj…`), the class `VM`, `Limits`, `Policy` (profiles) |
+| `vx.h` | Every type (`Value`: 8 bytes, read the comment on it; `Obj…`), the class `VM`, `Limits`, `Policy` (profiles) |
 | `ast.h`, `parse_vx.cpp` | Syntax tree · lexer and parser |
 | `ops.h`, `compiler.cpp` | Bytecode · syntax tree → bytecode |
 | `vm.cpp` | Interpreter loop (`run`), attributes, operators, calls, garbage collector |

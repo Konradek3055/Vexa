@@ -208,7 +208,7 @@ public:
         const bool strict = c == LT || c == GT;
         jump(when ? (strict ? 0x87 : 0x83) : (strict ? 0x86 : 0x82), l);
     }
-    /** Jumps to l unless -2^53 < a < 2^53. */
+    /** Jumps to l unless -2^51 < a < 2^51. */
     void brWide(R a, Label l) { iopImm(I_ADD, T0, a, 0); rex(true, KREG, T0); b(0x01); modReg(KREG, T0); rex(true, T0, SP); b(0x3B); modMem(T0, SP, LIMIT_AT); jump(0x87, l); }
     static constexpr int LIMIT_AT = SHADOW, BUDGET_AT = SHADOW + 8, SAVE_AT = SHADOW + 16;
     void bind(Label l) { labels[(size_t)l.id] = (int64_t)code.size(); }
@@ -227,8 +227,8 @@ public:
         st(ARG[2], SP, SAVE_AT);                            // where the budget comes from
         ld(T0, ARG[2], 0);
         st(T0, SP, BUDGET_AT);
-        imm(KREG, (1ll << 53) - 1);
-        imm(T0, (1ll << 54) - 2);
+        imm(KREG, (1ll << 51) - 1);
+        imm(T0, (1ll << 52) - 2);
         st(T0, SP, LIMIT_AT);
     }
     void epilogue() {                                       // the result is in RET
@@ -392,8 +392,8 @@ public:
         st(ARG[2], SP, SAVE_AT);
         ld(T0, ARG[2], 0);
         st(T0, SP, BUDGET_AT);
-        imm(KREG, (1ll << 53) - 1);
-        imm(LREG, (1ll << 54) - 2);
+        imm(KREG, (1ll << 51) - 1);
+        imm(LREG, (1ll << 52) - 2);
     }
     void epilogue() {
         ld(T1, SP, SAVE_AT);

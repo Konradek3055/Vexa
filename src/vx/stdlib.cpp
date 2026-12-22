@@ -162,7 +162,7 @@ struct JsonParser {
         if (i == st || (i == st + 1 && s[st] == '-')) { i = st; bad("Expecting value"); }
         if (Value h = fl ? floatHook : intHook; !h.isNil()) return hook(h, vm.text(s.substr(st, i - st)));
         const double d = std::strtod(s.c_str() + st, nullptr);
-        if (!fl && std::fabs(d) >= 9007199254740992.0) { Value big; if (parseBigInt(vm, s.substr(st, i - st), big)) return big; bad("integer too large"); }
+        if (!fl && std::fabs(d) >= INT_LIMIT) { Value big; if (parseBigInt(vm, s.substr(st, i - st), big)) return big; bad("integer too large"); }
         return Value::numf(d, fl);
     }
 };
@@ -209,11 +209,11 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
     auto nl = [&](int lv) { if (o.pretty) { out += '\n'; for (int i = 0; i < lv; i++) out += o.indent; } };
     v = unbox(v);
     if (v.isNil()) { out += "null"; return; }
-    if (v.isBool()) { out += v.b ? "true" : "false"; return; }
+    if (v.isBool()) { out += v.b() ? "true" : "false"; return; }
     if (v.isNum()) {
-        if (!std::isfinite(v.n)) {
+        if (!std::isfinite(v.n())) {
             if (!o.allowNan) vm.fail("ValueError", "Out of range float values are not JSON compliant: " + vm.toStr(v));
-            out += std::isnan(v.n) ? "NaN" : v.n > 0 ? "Infinity" : "-Infinity";
+            out += std::isnan(v.n()) ? "NaN" : v.n() > 0 ? "Infinity" : "-Infinity";
             return;
         }
         out += vm.toStr(v);
@@ -221,14 +221,14 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
     }
     struct Path { std::vector<Obj*>& p; ~Path() { p.pop_back(); } };
     if (v.isObj()) {
-        if (v.o->type == OT::List || v.o->type == OT::Dict) for (Obj* p : o.path) if (p == v.o) vm.fail("ValueError", "Circular reference detected");
-        o.path.push_back(v.o);
+        if (v.o()->type == OT::List || v.o()->type == OT::Dict) for (Obj* p : o.path) if (p == v.o()) vm.fail("ValueError", "Circular reference detected");
+        o.path.push_back(v.o());
         Path guard{o.path};
-        switch (v.o->type) {
-            case OT::Str: jsonEscape(out, ((ObjStr*)v.o)->s, o.ascii); return;
+        switch (v.o()->type) {
+            case OT::Str: jsonEscape(out, ((ObjStr*)v.o())->s, o.ascii); return;
             case OT::BigInt: out += vm.toStr(v); return;
             case OT::List: {
-                const Rooted<ValVec> l(vm, ((ObjList*)v.o)->v);         // a copy: default= may run code that changes the list
+                const Rooted<ValVec> l(vm, ((ObjList*)v.o())->v);         // a copy: default= may run code that changes the list
                 out += '[';
                 for (size_t i = 0; i < l.size(); i++) { if (i) out += o.itemSep; nl(level + 1); jsonDump(vm, l[i], out, o, level + 1); }
                 if (!l.empty()) nl(level);
@@ -236,32 +236,32 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
                 return;
             }
             case OT::Dict: {
-                auto* d = (ObjDict*)v.o;
+                auto* d = (ObjDict*)v.o();
                 if (d->isSet) break;
                 const Rooted<ValVec> keys(vm, d->keys()), vals(vm, d->vals());
                 std::vector<size_t> order(keys.size());
                 for (size_t i = 0; i < order.size(); i++) order[i] = i;
                 if (o.sortKeys) {
-                    const bool text = std::all_of(keys.begin(), keys.end(), [](const Value& k) { return k.isObj() && k.o->type == OT::Str; });
-                    if (text) std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return ((ObjStr*)keys[a].o)->s < ((ObjStr*)keys[b].o)->s; });
+                    const bool text = std::all_of(keys.begin(), keys.end(), [](const Value& k) { return k.isObj() && k.o()->type == OT::Str; });
+                    if (text) std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return ((ObjStr*)keys[a].o())->s < ((ObjStr*)keys[b].o())->s; });
                     else {
                         Rooted<ValVec> pairs(vm);                       // (key, position)
                         for (size_t i = 0; i < keys.size(); i++) pairs.push_back(tuple(vm, {keys[i], Value::num((double)i)}));
                         sortValues(vm, pairs, Value::nil(), false);
-                        for (size_t i = 0; i < order.size(); i++) order[i] = (size_t)((ObjList*)pairs[i].o)->v[1].n;
+                        for (size_t i = 0; i < order.size(); i++) order[i] = (size_t)((ObjList*)pairs[i].o())->v[1].n();
                     }
                 }
                 out += '{';
                 bool first = true;
                 for (size_t i : order) {
-                    if (o.skipKeys && !(keys[i].isNil() || keys[i].isBool() || keys[i].isNum() || keys[i].o->type == OT::Str || keys[i].o->type == OT::BigInt)) continue;
+                    if (o.skipKeys && !(keys[i].isNil() || keys[i].isBool() || keys[i].isNum() || keys[i].o()->type == OT::Str || keys[i].o()->type == OT::BigInt)) continue;
                     if (!first) out += o.itemSep;
                     first = false;
                     nl(level + 1);
                     Value k = keys[i];
-                    if (k.isObj() && k.o->type == OT::Str) jsonEscape(out, ((ObjStr*)k.o)->s, o.ascii);
-                    else if (k.isNil() || k.isBool()) out += k.isNil() ? "\"null\"" : k.b ? "\"true\"" : "\"false\"";
-                    else if (k.isNum() || k.o->type == OT::BigInt) jsonEscape(out, vm.toStr(k), o.ascii);
+                    if (k.isObj() && k.o()->type == OT::Str) jsonEscape(out, ((ObjStr*)k.o())->s, o.ascii);
+                    else if (k.isNil() || k.isBool()) out += k.isNil() ? "\"null\"" : k.b() ? "\"true\"" : "\"false\"";
+                    else if (k.isNum() || k.o()->type == OT::BigInt) jsonEscape(out, vm.toStr(k), o.ascii);
                     else vm.fail("TypeError", std::string("keys must be str, int, float, bool or None, not ") + vm.typeName(k));
                     out += o.keySep;
                     jsonDump(vm, vals[i], out, o, level + 1);
@@ -270,7 +270,7 @@ void jsonDump(VM& vm, Value v, std::string& out, const JsonOut& o, int level) {
                 out += '}';
                 return;
             }
-            case OT::Vec: { auto* w = (ObjVec*)v.o; out += "[" + vm.toStr(Value::fnum(w->x)) + ", " + vm.toStr(Value::fnum(w->y)) + ", " + vm.toStr(Value::fnum(w->z)) + "]"; return; }
+            case OT::Vec: { auto* w = (ObjVec*)v.o(); out += "[" + vm.toStr(Value::fnum(w->x)) + ", " + vm.toStr(Value::fnum(w->y)) + ", " + vm.toStr(Value::fnum(w->z)) + "]"; return; }
             default: break;
         }
     }
@@ -300,7 +300,7 @@ void VM::installJson() {
         if (kw) for (auto& [k, v] : *kw) if (k->s != "object_hook" && k->s != "object_pairs_hook" && k->s != "parse_float" && k->s != "parse_int" && k->s != "parse_constant" && k->s != "strict" && k->s != "_at")
             vm.fail("TypeError", "loads() got an unexpected keyword argument '" + k->s + "'");
         if (!isType(a[0], OT::Bytes) && !isType(a[0], OT::Str)) vm.fail("TypeError", std::string("the JSON object must be str, bytes or bytearray, not ") + vm.typeName(a[0]));
-        std::string s = isType(a[0], OT::Bytes) ? ((ObjBytes*)a[0].o)->data : strArg(vm, a[0], "json.loads");
+        std::string s = isType(a[0], OT::Bytes) ? ((ObjBytes*)a[0].o())->data : strArg(vm, a[0], "json.loads");
         if (s.rfind("\xEF\xBB\xBF", 0) == 0) s.erase(0, 3);
         JsonParser p{vm, s, 0, 0, option(kw, "object_hook"), option(kw, "object_pairs_hook"), option(kw, "parse_float"), option(kw, "parse_int"), option(kw, "parse_constant")};
         if (Value x = option(kw, "strict"); !x.isNil()) p.strict = vm.truthy(x);
@@ -322,7 +322,7 @@ void VM::installJson() {
             if (k->s == "indent") {
                 if (v.isNil()) continue;
                 o.pretty = true;
-                o.indent = v.isObj() && v.o->type == OT::Str ? ((ObjStr*)v.o)->s.substr(0, 16) : std::string((size_t)std::max<int64_t>(0, std::min<int64_t>(16, vm.intArg(v, "indent"))), ' ');
+                o.indent = v.isObj() && v.o()->type == OT::Str ? ((ObjStr*)v.o())->s.substr(0, 16) : std::string((size_t)std::max<int64_t>(0, std::min<int64_t>(16, vm.intArg(v, "indent"))), ' ');
                 if (!sep) o.itemSep = ",";
             } else if (k->s == "sort_keys") o.sortKeys = vm.truthy(v);
             else if (k->s == "ensure_ascii") o.ascii = vm.truthy(v);
@@ -330,8 +330,8 @@ void VM::installJson() {
             else if (k->s == "default") o.def = v;
             else if (k->s == "separators") {
                 if (v.isNil()) continue;
-                if (!v.isObj() || v.o->type != OT::List || ((ObjList*)v.o)->v.size() != 2) vm.fail("TypeError", "separators must be (item_separator, key_separator)");
-                o.itemSep = vm.toStr(((ObjList*)v.o)->v[0]); o.keySep = vm.toStr(((ObjList*)v.o)->v[1]);
+                if (!v.isObj() || v.o()->type != OT::List || ((ObjList*)v.o())->v.size() != 2) vm.fail("TypeError", "separators must be (item_separator, key_separator)");
+                o.itemSep = vm.toStr(((ObjList*)v.o())->v[0]); o.keySep = vm.toStr(((ObjList*)v.o())->v[1]);
                 sep = true;
             } else if (k->s == "skipkeys") o.skipKeys = vm.truthy(v);
             else if (k->s != "check_circular" && k->s != "cls") vm.fail("TypeError", "dumps() got an unexpected keyword argument '" + k->s + "'");

@@ -89,7 +89,7 @@ File& fileOf(VM& vm, Value v, int dir) {
 /** 0, 1 and 2 are the standard streams of the process. */
 bool std_(VM& vm, Value v) { const int64_t n = vm.intArg(v, "file"); return n >= 0 && n < 3; }
 int sysFd(VM& vm, Value v) {
-    if (std_(vm, v)) { fflush(stdout); return (int)v.n; }
+    if (std_(vm, v)) { fflush(stdout); return (int)v.n(); }
     auto& t = files(vm).open;
     auto it = t.find((int)vm.intArg(v, "file"));
     if (it == t.end()) osFail(vm, EBADF);
@@ -420,7 +420,7 @@ void installOs(VM& vm) {
     });
     def("fd_write", 2, 2, [](VM& vm, int, Value* a, const KwArgs*) {
         const int fd = sysFd(vm, a[0]);
-        const std::string d = ((ObjBytes*)a[1].o)->data;
+        const std::string d = ((ObjBytes*)a[1].o())->data;
         int64_t n;
         int err;
         { VM::Unlocked u(vm); do n = ::write(fd, d.data(), (unsigned)std::min<size_t>(d.size(), 1 << 30)); while (n < 0 && errno == EINTR); err = errno; }
@@ -690,14 +690,18 @@ void installProcess(VM& vm) {
     // spawn(argv, cwd, env, stdin, stdout, stderr): None = inherit, -1 = pipe, -2 = same as stdout, -3 = discard, id = open file → (id, in, out, err)
     def("spawn", 6, 6, [](VM& vm, int, Value* a, const KwArgs*) {
         std::vector<std::string> argv;
-        if (!isType(a[0], OT::List)) vm.fail("TypeError", "the program and its arguments must be a list");
-        for (auto& x : ((ObjList*)a[0].o)->v) argv.push_back(pathArg(vm, x, "subprocess"));
+        bool raw = false;                   // Windows: a text is the command line itself, as the program will see it
+#ifdef _WIN32
+        if (isType(a[0], OT::Str)) { raw = true; argv.push_back(pathArg(vm, a[0], "subprocess")); }
+#endif
+        if (!raw && !isType(a[0], OT::List)) vm.fail("TypeError", "the program and its arguments must be a list");
+        if (!raw) for (auto& x : ((ObjList*)a[0].o())->v) argv.push_back(pathArg(vm, x, "subprocess"));
         if (argv.empty() || argv[0].empty()) vm.fail("ValueError", "empty command");
         const std::string cwd = a[1].isNil() ? "" : pathArg(vm, a[1], "cwd");
         std::vector<std::string> env;
         if (!a[2].isNil()) {
             if (!isType(a[2], OT::Dict)) vm.fail("TypeError", "env must be a dict");
-            auto* d = (ObjDict*)a[2].o;
+            auto* d = (ObjDict*)a[2].o();
             for (size_t i = 0; i < d->size(); i++) env.push_back(pathArg(vm, d->keys()[i], "env") + "=" + pathArg(vm, d->vals()[i], "env"));
         }
         int mode[3];
@@ -726,7 +730,7 @@ void installProcess(VM& vm) {
             } else give[i] = GetStdHandle(i == 0 ? STD_INPUT_HANDLE : i == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
         }
         std::wstring cmd, block;
-        for (auto& x : argv) { if (!cmd.empty()) cmd += L' '; cmd += quoteArg(W(x)); }
+        for (auto& x : argv) { if (!cmd.empty()) cmd += L' '; cmd += raw ? W(x) : quoteArg(W(x)); }
         for (auto& e : env) { block += W(e); block += L'\0'; }
         block += L'\0';
         STARTUPINFOW si{};
@@ -1024,9 +1028,9 @@ void installTime(VM& vm) {
     });
     // strftime, localtime, struct_time…: written in VX, loaded when somebody asks
     put(vm, m, "__getattr__", [](VM& vm, int, Value* a, const KwArgs*) {
-        const std::string& n = ((ObjStr*)a[0].o)->s;
+        const std::string& n = ((ObjStr*)a[0].o())->s;
         if (n.rfind("__", 0) == 0) vm.fail("AttributeError", "module 'time' has no attribute '" + n + "'");
-        return vm.getAttr(vm.importModule(vm.str("_time")), (ObjStr*)a[0].o);
+        return vm.getAttr(vm.importModule(vm.str("_time")), (ObjStr*)a[0].o());
     });
     // offset from UTC in seconds at a moment of the wall clock, whether it is summer time, and the zone's name
     put(vm, m, "_local", [](VM& vm, int argc, Value* a, const KwArgs*) {

@@ -165,3 +165,17 @@ print(isinstance(True, int), isinstance(1, bool), isinstance(1, (str, (int, floa
 print(list(map(str.upper, ["a", "b"])), str.join("-", ["x", "y"]), dict.fromkeys("ab", 0), sorted(["b", "A"], key=str.lower))
 print(1 == True, [1] == (1,), {1} == {1.0}, range(3) == range(0, 3), range(0, 10, 3), reversed([1, 2]).__next__(), list(reversed("abc")))
 print([n for n in dir(Base()) if n[0] != '_'], vars(P(1, 2)), P(1, 2).__class__.__name__, callable(P), ascii("ż€😀"))
+
+# more values at a time than there are registers
+class Header:
+    def __init__(self, name):
+        self.a, self.b, self.c, self.d, self.e, self.f, self.g, self.h, self.i, self.j, self.k, self.l, self.m, self.n, self.o, self.p = name, 0o644, 0, 1, 2, 3, b"0", "", "x", "y", 4, 5, 6, 7, {}, 8
+headers = [Header(str(i)) for i in range(400)]
+print(sum([h.b + h.c + h.d + h.e + h.f + h.k + h.l + h.m + h.n + h.p for h in headers]), {repr(h.o) + h.i + h.j for h in headers})
+# whole numbers around the size that fits into a value without an object
+print([round(x, -k) for x in (0, 5, 15, 25, -15, -25, 149, 150, 151, 2**63, -2**63, 10**20 + 50, True) for k in (0, 1, 2, 3, 25)], round(7, 2), round(-250, -2))
+for n in (2**50, 2**51 - 2, 2**52, 2**53 - 1, 2**53, 2**63):
+    for m in (n, -n):
+        k, total = m - 5, 0
+        for _ in range(10): k += 1; total += k
+        print(k, total, k * 3, m // 7, m % 7, -m, m * m, m == float(m), hash(m) == hash(m + 0), {m: 1}[m + 0], m & 0xFF, m >> 3, float(m), m / 3, int(m / 1), [m, k].index(k), abs(m), divmod(m, 1000), m < k, max(m, k), sum([m, m, 1]), str(m), f"{m:,}", round(m, -2))

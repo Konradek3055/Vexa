@@ -27,7 +27,7 @@ struct VxCtx {
     std::string text;               // for error()
     explicit VxCtx(VM& v) : vm(v), values(v), thrown(v) {}
     VxValue give(Value v) {
-        if (v.isObj() && v.o->type == OT::Str) ((ObjStr*)v.o)->owned = false;       // from now on more than one place holds it
+        if (v.isObj() && v.o()->type == OT::Str) ((ObjStr*)v.o())->owned = false;       // from now on more than one place holds it
         values.push_back(v);
         return (VxValue)(uintptr_t)values.size();
     }
@@ -58,8 +58,8 @@ struct Pointer { std::string type; void* p; void (*destroy)(void*); ~Pointer() {
 /** The box of a native pointer: a function object that only holds it. */
 struct Holder { std::shared_ptr<Pointer> p; Value operator()(VM& vm, int, Value*, const KwArgs*) const { vm.fail("TypeError", "a native pointer cannot be called"); } };
 Pointer* held(Value v) {
-    if (!v.isObj() || v.o->type != OT::Native) return nullptr;
-    const auto* h = ((ObjNative*)v.o)->fn.target<Holder>();
+    if (!v.isObj() || v.o()->type != OT::Native) return nullptr;
+    const auto* h = ((ObjNative*)v.o())->fn.target<Holder>();
     return h ? h->p.get() : nullptr;
 }
 
@@ -75,13 +75,13 @@ VxType typeOf(VxCtx* c, VxValue h) {
         const Value v = c->get(h);
         if (v.isNil()) return VX_NONE;
         if (v.isBool()) return VX_BOOL;
-        if (v.isNum()) return v.fl ? VX_FLOAT : VX_INT;
-        switch (v.o->type) {
+        if (v.isNum()) return v.fl() ? VX_FLOAT : VX_INT;
+        switch (v.o()->type) {
             case OT::BigInt: return VX_INT;
             case OT::Str: return VX_STR;
             case OT::Bytes: return VX_BYTES;
-            case OT::List: return ((ObjList*)v.o)->tuple ? VX_TUPLE : VX_LIST;
-            case OT::Dict: return ((ObjDict*)v.o)->isSet ? VX_SET : VX_DICT;
+            case OT::List: return ((ObjList*)v.o())->tuple ? VX_TUPLE : VX_LIST;
+            case OT::Dict: return ((ObjDict*)v.o())->isSet ? VX_SET : VX_DICT;
             case OT::Closure: case OT::Bound: case OT::Class: return VX_CALLABLE;
             case OT::Native: return held(v) ? VX_NATIVE : VX_CALLABLE;
             default: return VX_OBJECT;
@@ -136,28 +136,28 @@ const VxApi API = {
     [](VxCtx* c, VxValue v, int* out) -> int { OK({ *out = c->vm.truthy(c->get(v)); return 1; }); },
     [](VxCtx* c, VxValue v, int64_t* out) -> int { OK({
         const Value x = c->get(v);
-        if (x.isNum() && x.fl) c->vm.fail("TypeError", "'float' object cannot be interpreted as an integer");
+        if (x.isNum() && x.fl()) c->vm.fail("TypeError", "'float' object cannot be interpreted as an integer");
         *out = c->vm.intArg(x, "argument");
         return 1;
     }); },
     [](VxCtx* c, VxValue v, double* out) -> int { OK({
         const Value x = c->get(v);
-        if (x.isNum()) *out = x.n;
-        else if (x.isBool()) *out = x.b;
-        else if (x.isObj() && x.o->type == OT::BigInt) *out = bigToDouble(x);
+        if (x.isNum()) *out = x.n();
+        else if (x.isBool()) *out = x.b();
+        else if (x.isObj() && x.o()->type == OT::BigInt) *out = bigToDouble(x);
         else {
             bool done = false;
             const Value r = c->vm.opClass(x) ? c->vm.instanceOp(x, "__float__", Value::nil(), done) : Value::nil();
             if (!done || !r.isNum()) c->vm.fail("TypeError", std::string("must be real number, not ") + (x.isNil() ? "NoneType" : c->vm.typeName(x)));
-            *out = r.n;
+            *out = r.n();
         }
         return 1;
     }); },
     [](VxCtx* c, VxValue v, const char** out, size_t* n) -> int { OK({
         const Value x = c->get(v);
         if (!isType(x, OT::Str)) c->vm.fail("TypeError", std::string("expected a str, got ") + (x.isNil() ? "NoneType" : c->vm.typeName(x)));
-        *out = ((ObjStr*)x.o)->s.c_str();
-        if (n) *n = ((ObjStr*)x.o)->s.size();
+        *out = ((ObjStr*)x.o())->s.c_str();
+        if (n) *n = ((ObjStr*)x.o())->s.size();
         return 1;
     }); },
     [](VxCtx* c, VxValue v, const void** out, size_t* n) -> int { OK({
@@ -174,28 +174,28 @@ const VxApi API = {
     }); },
     [](VxCtx* c, VxValue v) -> int64_t { return guarded<int64_t>(c, -1, [&]() -> int64_t {
         const Value x = c->get(v);
-        if (isType(x, OT::List) && !x.o->sub) return (int64_t)((ObjList*)x.o)->v.size();
-        if (isType(x, OT::Dict) && !x.o->sub) return (int64_t)((ObjDict*)x.o)->size();
+        if (isType(x, OT::List) && !x.o()->sub) return (int64_t)((ObjList*)x.o())->v.size();
+        if (isType(x, OT::Dict) && !x.o()->sub) return (int64_t)((ObjDict*)x.o())->size();
         return c->vm.intArg(c->vm.call(*c->vm.globals->find(c->vm.strv("len")), {x}), "len");
     }); },
     [](VxCtx* c, VxValue o, VxValue k) -> VxValue { GIVE({ return c->give(c->vm.getIndex(c->get(o), c->get(k))); }); },
     [](VxCtx* c, VxValue o, VxValue k, VxValue v) -> int { OK({ c->vm.setIndex(c->get(o), c->get(k), c->get(v)); return 1; }); },
     [](VxCtx* c, VxValue o, int64_t i) -> VxValue { GIVE({
         const Value x = c->get(o);
-        if (isType(x, OT::List) && !x.o->sub) { const auto& l = std::as_const(((ObjList*)x.o)->v); if (i >= 0 && i < (int64_t)l.size()) return c->give(l[(size_t)i]); }
+        if (isType(x, OT::List) && !x.o()->sub) { const auto& l = std::as_const(((ObjList*)x.o())->v); if (i >= 0 && i < (int64_t)l.size()) return c->give(l[(size_t)i]); }
         return c->give(c->vm.getIndex(x, bigNum(c->vm, i)));
     }); },
     [](VxCtx* c, VxValue o, VxValue v) -> int { OK({
         const Value x = c->get(o);
-        if (!isType(x, OT::List) || ((ObjList*)x.o)->tuple) c->vm.fail("TypeError", "append() needs a list");
-        if (((ObjList*)x.o)->v.size() >= c->vm.limits.maxCollection) c->vm.error("List is too large");
-        ((ObjList*)x.o)->v.push_back(c->get(v));
+        if (!isType(x, OT::List) || ((ObjList*)x.o())->tuple) c->vm.fail("TypeError", "append() needs a list");
+        if (((ObjList*)x.o())->v.size() >= c->vm.limits.maxCollection) c->vm.error("List is too large");
+        ((ObjList*)x.o())->v.push_back(c->get(v));
         return 1;
     }); },
     [](VxCtx* c, VxValue o, size_t* at, VxValue* k, VxValue* v) -> int { OK({
         const Value x = c->get(o);
         if (!isType(x, OT::Dict)) c->vm.fail("TypeError", "next() needs a dict");
-        const auto* d = (const ObjDict*)x.o;
+        const auto* d = (const ObjDict*)x.o();
         while (*at < d->rawSize() && !d->rawLive(*at)) ++*at;
         if (*at >= d->rawSize()) return 0;
         if (k) *k = c->give(d->rawKey(*at));
@@ -218,7 +218,7 @@ const VxApi API = {
         try { std::rethrow_exception(c->error); }
         catch (VxError& e) {
             c->text = (e.kind.empty() ? "Error" : e.kind) + ": " + e.what();
-            if (e.payload.isObj() && e.payload.o->type == OT::Inst) {
+            if (e.payload.isObj() && e.payload.o()->type == OT::Inst) {
                 const std::string kind = c->vm.typeName(e.payload);
                 const VM::RootScope scope(c->vm);
                 c->vm.roots.push_back(e.payload);

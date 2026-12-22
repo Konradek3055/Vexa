@@ -128,8 +128,8 @@ static const std::unordered_map<std::string, uint32_t> NAMED = {
 
 static Color parseColor(VM& vm, Value v, Color def = {}) {
     if (v.isNil()) return def;
-    if (v.isObj() && v.o->type == vx::OT::Str) {
-        std::string s = ((ObjStr*)v.o)->s;
+    if (v.isObj() && v.o()->type == vx::OT::Str) {
+        std::string s = ((ObjStr*)v.o())->s;
         if (!s.empty() && s[0] == '#') {
             std::string h = s.substr(1);
             if (h.size() == 3 || h.size() == 4) { std::string e; for (char c : h) { e += c; e += c; } h = e; }
@@ -147,8 +147,8 @@ static Color parseColor(VM& vm, Value v, Color def = {}) {
         uint32_t x = it->second;
         return {((x >> 16) & 255) / 255.0f, ((x >> 8) & 255) / 255.0f, (x & 255) / 255.0f, 1};
     }
-    if (v.isObj() && v.o->type == vx::OT::List) {
-        auto& l = ((ObjList*)v.o)->v;
+    if (v.isObj() && v.o()->type == vx::OT::List) {
+        auto& l = ((ObjList*)v.o())->v;
         if (l.size() < 3) vm.error("Kolor jako krotka: (r, g, b) albo (r, g, b, a)");
         float c[4] = {1, 1, 1, 1};
         bool big = false;
@@ -274,8 +274,8 @@ ObjStr* K(VM& vm, const char* s) { return vm.str(s); }
 double fieldNum(VM& vm, ObjInst* in, const char* k, double def) {
     auto it = in->fields.find(K(vm, k));
     if (it == in->fields.end()) return def;
-    if (it->second.isNum()) return it->second.n;
-    if (it->second.isBool()) return it->second.b ? 1 : 0;
+    if (it->second.isNum()) return it->second.n();
+    if (it->second.isBool()) return it->second.b() ? 1 : 0;
     return def;
 }
 
@@ -296,8 +296,8 @@ Value argOrKw(int argc, Value* a, int i, const KwArgs* k, const char* name) {
 }
 
 Entity* ent(VM& vm, Value v) {
-    if (!v.isObj() || v.o->type != vx::OT::Inst || !((ObjInst*)v.o)->host) vm.error("Oczekiwano obiektu sceny (Entity)");
-    auto* e = (Entity*)((ObjInst*)v.o)->host;
+    if (!v.isObj() || v.o()->type != vx::OT::Inst || !((ObjInst*)v.o())->host) vm.error("Oczekiwano obiektu sceny (Entity)");
+    auto* e = (Entity*)((ObjInst*)v.o())->host;
     if (e->dead) vm.error("Ten obiekt został już usunięty (destroy)");
     return e;
 }
@@ -325,7 +325,7 @@ void Engine::bind() {
     method("look_at", [](VM& vm, int argc, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
         V3 t;
-        if (argc >= 2 && a[1].isObj() && a[1].o->type == vx::OT::Inst) { Entity* o = ent(vm, a[1]); t = V3((float)fieldNum(vm, o->inst, "x", 0), (float)fieldNum(vm, o->inst, "y", 0), (float)fieldNum(vm, o->inst, "z", 0)); }
+        if (argc >= 2 && a[1].isObj() && a[1].o()->type == vx::OT::Inst) { Entity* o = ent(vm, a[1]); t = V3((float)fieldNum(vm, o->inst, "x", 0), (float)fieldNum(vm, o->inst, "y", 0), (float)fieldNum(vm, o->inst, "z", 0)); }
         else t = V3((float)vm.numArg(a[1], "look_at"), (float)vm.numArg(a[2], "look_at"), (float)vm.numArg(a[3], "look_at"));
         V3 p((float)fieldNum(vm, e->inst, "x", 0), (float)fieldNum(vm, e->inst, "y", 0), (float)fieldNum(vm, e->inst, "z", 0));
         V3 d = t - p;
@@ -347,7 +347,7 @@ void Engine::bind() {
         Entity* e = ent(vm, a[0]);
         double x = fieldNum(vm, e->inst, "x", 0), y = fieldNum(vm, e->inst, "y", 0), z = fieldNum(vm, e->inst, "z", 0);
         double ox, oy, oz;
-        if (argc >= 2 && a[1].isObj() && a[1].o->type == vx::OT::Inst) { Entity* o = ent(vm, a[1]); ox = fieldNum(vm, o->inst, "x", 0); oy = fieldNum(vm, o->inst, "y", 0); oz = fieldNum(vm, o->inst, "z", 0); }
+        if (argc >= 2 && a[1].isObj() && a[1].o()->type == vx::OT::Inst) { Entity* o = ent(vm, a[1]); ox = fieldNum(vm, o->inst, "x", 0); oy = fieldNum(vm, o->inst, "y", 0); oz = fieldNum(vm, o->inst, "z", 0); }
         else { ox = vm.numArg(a[1], "distance"); oy = vm.numArg(a[2], "distance"); oz = argc > 3 ? vm.numArg(a[3], "distance") : 0; }
         return Value::num(std::sqrt((x - ox) * (x - ox) + (y - oy) * (y - oy) + (z - oz) * (z - oz)));
     });
@@ -374,16 +374,16 @@ void Engine::bind() {
     method("add", [](VM& vm, int, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
         Value b = a[1];
-        if (!b.isObj() || b.o->type != vx::OT::Inst) vm.error("add(): oczekiwano obiektu klasy (zachowania) z metodą update")
+        if (!b.isObj() || b.o()->type != vx::OT::Inst) vm.error("add(): oczekiwano obiektu klasy (zachowania) z metodą update")
             ;
-        ((ObjInst*)b.o)->fields[vm.str("entity")] = a[0];
+        ((ObjInst*)b.o())->fields[vm.str("entity")] = a[0];
         auto key = vm.str("_scripts");
         auto it = e->inst->fields.find(key);
         ObjList* l;
         if (it == e->inst->fields.end() || !it->second.isObj()) { l = vm.list(); e->inst->fields[key] = Value::obj(l); }
-        else l = (ObjList*)it->second.o;
+        else l = (ObjList*)it->second.o();
         l->v.push_back(b);
-        auto* in = (ObjInst*)b.o;
+        auto* in = (ObjInst*)b.o();
         if (Value* st = in->cls->lookup(vm.str("start"))) vm.callValue(Value::obj(vm.alloc<vx::ObjBound>(b, *st)), 0, nullptr);
         return b;
     });
@@ -406,7 +406,7 @@ void Engine::bind() {
                 for (auto& c : n) c = (char)std::tolower((unsigned char)c);
                 if (n == low) clip = (int)i;
             }
-            if (clip < 0 && a[1].isNum() && a[1].n >= 0 && a[1].n < m->clips.size()) clip = (int)a[1].n;
+            if (clip < 0 && a[1].isNum() && a[1].n() >= 0 && a[1].n() < m->clips.size()) clip = (int)a[1].n();
         }
         if (clip < 0) {
             std::string list;
@@ -476,7 +476,7 @@ void Engine::bind() {
     def("spawn", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string shape = "cube";
         Value sv = argOrKw(argc, a, 0, k, "shape");
-        if (sv.isObj() && sv.o->type == vx::OT::Str) shape = ((ObjStr*)sv.o)->s;
+        if (sv.isObj() && sv.o()->type == vx::OT::Str) shape = ((ObjStr*)sv.o())->s;
         int mesh = -1;
         for (int i = 0; i < MESH_BUILTIN_COUNT; i++) if (shape == SHAPES[i]) mesh = i;
         // spawn("lis.glb") albo spawn(model="lis.glb") – model 3D zamiast kształtu
@@ -500,9 +500,9 @@ void Engine::bind() {
         for (const char* n : {"rx", "ry", "rz", "vx", "vy", "vz"}) f[vm.str(n)] = Value::num(0);
         double sx = 1, sy = 1, sz = 1;
         Value size = kw(k, "size");
-        if (size.isNum()) sx = sy = sz = size.n;
-        else if (size.isObj() && size.o->type == vx::OT::List) {
-            auto& l = ((ObjList*)size.o)->v;
+        if (size.isNum()) sx = sy = sz = size.n();
+        else if (size.isObj() && size.o()->type == vx::OT::List) {
+            auto& l = ((ObjList*)size.o())->v;
             if (l.size() != 3) vm.error("size=(szerokość, wysokość, głębokość)");
             sx = vm.numArg(l[0], "size"); sy = vm.numArg(l[1], "size"); sz = vm.numArg(l[2], "size");
         }
@@ -629,7 +629,7 @@ void Engine::bind() {
         float bt = maxd;
         for (auto& e : ents) {
             if (e->dead || !e->visible) continue;
-            if (ignore.isObj() && ignore.o == e->inst) continue;
+            if (ignore.isObj() && ignore.o() == e->inst) continue;
             V3 mn = e->aabbMin(), mx = e->aabbMax();
             float t0 = 0, t1 = bt;
             bool hit = true;
@@ -680,9 +680,9 @@ void Engine::bind() {
         return Value::nil();
     });
     def("poly", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
-        auto pts = ((ObjList*)a[0].o)->v;
+        auto pts = ((ObjList*)a[0].o())->v;
         uint32_t c = argColor(vm, argOrKw(argc, a, 1, k, "color"));
-        auto P = [&](size_t i, float& x, float& y) { auto& p = ((ObjList*)pts[i].o)->v; x = (float)vm.numArg(p[0], "poly"); y = (float)vm.numArg(p[1], "poly"); };
+        auto P = [&](size_t i, float& x, float& y) { auto& p = ((ObjList*)pts[i].o())->v; x = (float)vm.numArg(p[0], "poly"); y = (float)vm.numArg(p[1], "poly"); };
         if (pts.size() < 3) return Value::nil();
         float x0, y0; P(0, x0, y0);
         for (size_t i = 1; i + 1 < pts.size(); i++) { float x1, y1, x2, y2; P(i, x1, y1); P(i + 1, x2, y2); tri(x0, y0, x1, y1, x2, y2, c); }
@@ -692,7 +692,7 @@ void Engine::bind() {
         std::string s = vm.toStr(argOrKw(argc, a, 0, k, "text"));
         Value al = argOrKw(argc, a, 5, k, "align");
         int align = 0;
-        if (al.isObj() && al.o->type == vx::OT::Str) { auto& t = ((ObjStr*)al.o)->s; align = t == "center" ? 1 : t == "right" ? 2 : 0; }
+        if (al.isObj() && al.o()->type == vx::OT::Str) { auto& t = ((ObjStr*)al.o())->s; align = t == "center" ? 1 : t == "right" ? 2 : 0; }
         float w = text(s, (float)num(vm, argc, a, 1, k, "x", 0), (float)num(vm, argc, a, 2, k, "y", 0), (float)num(vm, argc, a, 3, k, "size", 20),
                        argColor(vm, argOrKw(argc, a, 4, k, "color")), align);
         return Value::num(w);
@@ -1064,11 +1064,11 @@ Json Engine::entityJson(int id) {
         const std::string& n = k->s;
         if (n.empty() || n[0] == '_' || n == "x" || n == "y" || n == "z" || n == "rx" || n == "ry" || n == "rz" || n == "sx" || n == "sy" || n == "sz" ||
             n == "vx" || n == "vy" || n == "vz") continue;
-        if (v.isNum()) j.set(n, v.n);
-        else if (v.isBool()) j.set(n, v.b);
-        else if (v.isObj() && v.o->type == vx::OT::Str) j.set(n, ((ObjStr*)v.o)->s);
-        else if (v.isObj() && v.o->type == vx::OT::Inst && ((ObjInst*)v.o)->host) {
-            if (n == "parent") j.set("parent", (int)fieldNum(vm, ((ObjInst*)v.o), "_id", 0));
+        if (v.isNum()) j.set(n, v.n());
+        else if (v.isBool()) j.set(n, v.b());
+        else if (v.isObj() && v.o()->type == vx::OT::Str) j.set(n, ((ObjStr*)v.o())->s);
+        else if (v.isObj() && v.o()->type == vx::OT::Inst && ((ObjInst*)v.o())->host) {
+            if (n == "parent") j.set("parent", (int)fieldNum(vm, ((ObjInst*)v.o()), "_id", 0));
         } else if (!v.isNil()) j.set(n, vm.toStr(v));
     }
     j.set("on_ground", e->onGround);
@@ -1227,7 +1227,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
 void Engine::addEntityJson(const Json& j) {
     VM& vm = *vmp;
     Value inst = callNative("spawn", {vm.strv(j["shape"].str("cube"))});
-    auto* in = (ObjInst*)inst.o;
+    auto* in = (ObjInst*)inst.o();
     int id = (int)j["id"].num(0);
     in->fields[vm.str("_id")] = Value::num(id);
     applyEntityJson(id, j);
@@ -1337,8 +1337,8 @@ void Engine::sync() {
     static const char* bodies[] = {"none", "dynamic", "static", "kinematic"};
     auto strField = [&](ObjInst* in, const char* k) -> const std::string* {
         auto it = in->fields.find(vm.str(k));
-        if (it == in->fields.end() || !it->second.isObj() || it->second.o->type != vx::OT::Str) return nullptr;
-        return &((ObjStr*)it->second.o)->s;
+        if (it == in->fields.end() || !it->second.isObj() || it->second.o()->type != vx::OT::Str) return nullptr;
+        return &((ObjStr*)it->second.o())->s;
     };
     for (auto& up : ents) {
         Entity* e = up.get();
@@ -1374,8 +1374,8 @@ void Engine::sync() {
         e->body = 0;
         if (const std::string* b = strField(in, "body")) for (int i = 0; i < 4; i++) if (*b == bodies[i]) e->body = i;
         auto pt = in->fields.find(vm.str("parent"));
-        e->parent = (pt != in->fields.end() && pt->second.isObj() && pt->second.o->type == vx::OT::Inst && ((ObjInst*)pt->second.o)->host)
-                        ? (Entity*)((ObjInst*)pt->second.o)->host : nullptr;
+        e->parent = (pt != in->fields.end() && pt->second.isObj() && pt->second.o()->type == vx::OT::Inst && ((ObjInst*)pt->second.o())->host)
+                        ? (Entity*)((ObjInst*)pt->second.o())->host : nullptr;
         if (e->parent && e->parent->dead) e->parent = nullptr;
         // model 3D
         const std::string* mn = strField(in, "model");
@@ -1665,9 +1665,9 @@ void Engine::physics(float step) {
         if (others.empty()) return true;
         auto it = e->inst->fields.find(vm.str("_scripts"));
         if (it == e->inst->fields.end() || !it->second.isObj()) return true;
-        auto scripts = ((ObjList*)it->second.o)->v;
+        auto scripts = ((ObjList*)it->second.o())->v;
         for (Value s : scripts) {
-            Value* m = ((ObjInst*)s.o)->cls->lookup(vm.str(name));
+            Value* m = ((ObjInst*)s.o())->cls->lookup(vm.str(name));
             if (!m) continue;
             for (Entity* o : others) {
                 if (o->dead || !o->inst) continue;
@@ -2016,10 +2016,10 @@ void Engine::frame(float step, int width, int height, const Input& in) {
             Entity* e = ents[i].get();
             if (e->dead) continue;
             auto it = e->inst->fields.find(vm.str("_scripts"));
-            if (it == e->inst->fields.end() || !it->second.isObj() || it->second.o->type != vx::OT::List) continue;
-            auto scripts = ((ObjList*)it->second.o)->v;
+            if (it == e->inst->fields.end() || !it->second.isObj() || it->second.o()->type != vx::OT::List) continue;
+            auto scripts = ((ObjList*)it->second.o())->v;
             for (Value s : scripts) {
-                Value* m = ((ObjInst*)s.o)->cls->lookup(vm.str("update"));
+                Value* m = ((ObjInst*)s.o())->cls->lookup(vm.str("update"));
                 if (!m) continue;
                 try { vm.call(Value::obj(vm.alloc<vx::ObjBound>(s, *m)), {Value::num(dt)}); }
                 catch (vx::VxError& er) { scriptError(er.full()); break; }

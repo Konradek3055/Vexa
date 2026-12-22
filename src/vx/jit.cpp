@@ -36,7 +36,8 @@ namespace vx {
 namespace jit {
 namespace {
 
-constexpr int T_NIL = 0, T_BOOL = 1, T_INT = 2, T_FLT = 0x102, T_OBJ = 3, T_UNSET = 0x100;      // first two bytes of a Value
+constexpr int64_t VS = sizeof(Value);
+constexpr int VSHIFT = 3;
 
 /** Where the fields of the VM's objects are; measured once on real objects, so no compiler has to be trusted with offsetof. */
 struct Layout {
@@ -87,23 +88,19 @@ struct Layout {
         nameField = at((Obj*)&s, &s.field);
         void* p[2];
         std::memcpy((void*)p, (const void*)&l.v, sizeof p);
-        Value v = Value::fnum(1.5);
-        uint16_t tag;
-        std::memcpy(&tag, (void*)&v, 2);
-        good = p[0] == (void*)std::as_const(l.v).data() && p[1] == (void*)(std::as_const(l.v).data() + 3) && sizeof(Value) == 16 && tag == T_FLT && at(&v, &v.n) == 8
-            && sizeof(FieldMap::Entry) == 24 && sizeof(CallFrame) == 40 && offsetof(CallFrame, ip) == 8 && offsetof(CallFrame, base) == 16 && offsetof(CallFrame, ret) == 20 && offsetof(CallFrame, init) == 24 && offsetof(CallFrame, binop) == 25 && offsetof(CallFrame, gen) == 32 && at(o, o) == 0;
+        good = p[0] == (void*)std::as_const(l.v).data() && p[1] == (void*)(std::as_const(l.v).data() + 3) && sizeof(Value) == 1 << VSHIFT
+            && sizeof(FieldMap::Entry) == 16 && sizeof(CallFrame) == 40 && offsetof(CallFrame, ip) == 8 && offsetof(CallFrame, base) == 16 && offsetof(CallFrame, ret) == 20 && offsetof(CallFrame, init) == 24 && offsetof(CallFrame, binop) == 25 && offsetof(CallFrame, gen) == 32 && at(o, o) == 0;
         it->~ObjIter();
     }
 };
 
 enum Kind : uint8_t { K_INT, K_FLT, K_BOOL, K_NIL, K_OBJ, K_ANY };
 inline Kind kindOf(const Value& v) {
-    if (v.isNum()) return v.fl ? K_FLT : K_INT;
+    if (v.isNum()) return v.fl() ? K_FLT : K_INT;
     if (v.isBool()) return K_BOOL;
     if (v.isObj()) return K_OBJ;
     return v.isUnset() ? K_ANY : K_NIL;
 }
-inline int tagOf(Kind k) { constexpr int t[] = {T_INT, T_FLT, T_BOOL, T_NIL, T_OBJ}; return t[k]; }
 
 /** A value during compilation: where it is and what is known about it. */
 struct Val {
@@ -184,7 +181,7 @@ int64_t nextItem(VM* vm, int64_t pc, int64_t depth) {
         Value x;
         const size_t base = f.base, sp = vm->sp;
         const uint32_t slot = opOf(w) == OP_FOR_LOCAL ? argOf(w) & 0xFFF : argOf(w);
-        if (!vm->iterNext((ObjIter*)vm->stack[base + slot].o, x)) return (int64_t)0;
+        if (!vm->iterNext((ObjIter*)vm->stack[base + slot].o(), x)) return (int64_t)0;
         vm->stack[sp] = x;
         return (int64_t)1;
     });
@@ -282,31 +279,26 @@ struct Compiler {
     }
 
     // ---- values
-    int64_t place(size_t i) const { return (int64_t)(fn->nlocals + (int)i) * 16; }
+    int64_t place(size_t i) const { return (int64_t)(fn->nlocals + (int)i) * VS; }
+    /** Writes a value into its box. Uses T0, FT0, FT1. */
     void store(const Val& v, R base, int64_t o) {
-        switch (v.kind) {
-            case K_NIL: a.stImm(0, base, o); return;
-            case K_ANY:
-                if (v.where == Val::Stack) { a.qld(Asm::FT0, Asm::SLOTS, v.i); a.qst(Asm::FT0, base, o); }
-                else a.qst(v.reg, base, o);
-                return;
-            default: break;
+        constexpr R T0 = Asm::T0;
+        if (v.where == Val::Stack) { if (base == Asm::SLOTS && o == v.i) return; a.fld(Asm::FT0, Asm::SLOTS, v.i); a.fst(Asm::FT0, base, o); return; }
+        if (v.kind == K_ANY) { a.fst(v.reg, base, o); return; }
+        if (v.kind == K_FLT && v.where != Val::Const) {
+            a.fst(v.reg, base, o);
+            Label number = a.newLabel();
+            a.fbr(EQ, v.reg, v.reg, true, number);
+            a.imm(T0, (int64_t)Value::NAN_W);           // the processor has made some NaN: in a box there is only one
+            a.st(T0, base, o);
+            a.bind(number);
+            return;
         }
-        if (v.where == Val::Stack) { if (base == Asm::SLOTS && o == v.i) return; a.qld(Asm::FT0, Asm::SLOTS, v.i); a.qst(Asm::FT0, base, o); return; }
-        a.stImm(tagOf(v.kind), base, o);
-        storeRaw(v, base, o + 8);
-    }
-    void storeRaw(const Val& v, R base, int64_t o) {
-        if (v.where == Val::Const) {
-            double d = v.kind == K_INT ? (double)v.i : v.d;
-            int64_t bits;
-            std::memcpy(&bits, &d, 8);
-            if (v.kind == K_BOOL || v.kind == K_OBJ) bits = v.i;
-            a.imm(Asm::T0, bits);
-            a.st(Asm::T0, base, o);
-        } else if (v.kind == K_INT) { a.i2f(Asm::FT0, v.reg); a.fst(Asm::FT0, base, o); }
-        else if (v.kind == K_FLT) a.fst(v.reg, base, o);
-        else a.st(v.reg, base, o);
+        if (v.kind == K_NIL) a.imm(T0, (int64_t)Value::NIL_W);
+        else if (v.where == Val::Const) a.imm(T0, (int64_t)(v.kind == K_INT ? Value::small(v.i) : v.kind == K_FLT ? Value::fnum(v.d) : v.kind == K_BOOL ? Value::boolean(v.i != 0) : Value::obj((Obj*)(intptr_t)v.i)).w);
+        else if (v.kind == K_INT) { a.iop(I_SUB, T0, v.reg, Asm::KREG); a.iopImm(I_SUB, T0, T0, 1); }           // KREG + 1 = 2^51 = -INT0
+        else { a.imm(T0, (int64_t)(v.kind == K_BOOL ? Value::FALSE_W : Value::OBJ_W)); a.iop(I_ADD, T0, T0, v.reg); }
+        a.st(T0, base, o);
     }
     void toStack(size_t i) {
         Val& v = st[i];
@@ -317,16 +309,48 @@ struct Compiler {
         v.i = place(i);
         v.reg = -1;
     }
-    /** Loads the 8 bytes of a Value of known kind. */
-    void loadRaw(Kind k, int reg, R base, int64_t o, Label bad) {
-        if (k == K_FLT) a.fld(reg, base, o);
-        else if (k == K_INT) {                      // "int" values of Vec3 fields may have a fraction
-            a.fld(Asm::FT0, base, o);
-            a.f2i(reg, Asm::FT0);
-            a.i2f(Asm::FT1, reg);
-            a.fbr(EQ, Asm::FT0, Asm::FT1, false, bad);
-        } else if (k == K_BOOL) a.ld8(reg, base, o);
-        else a.ld(reg, base, o);
+    /** T0 holds a box: takes out the value of kind k. With `bad`, anything else jumps there; without, the kind is certain. Uses T0, T1. */
+    void unbox(Kind k, int reg, Label bad = {}) {
+        constexpr R T0 = Asm::T0, T1 = Asm::T1;
+        const bool check = bad.id >= 0;
+        switch (k) {
+            case K_INT:
+                a.iop(I_ADD, reg, T0, Asm::KREG);
+                a.iopImm(I_ADD, reg, reg, 1);
+                if (check) a.brWide(reg, bad);              // every other box is outside of the range now
+                return;
+            case K_BOOL:
+                a.imm(T1, (int64_t)Value::FALSE_W);
+                a.iop(I_SUB, reg, T0, T1);
+                if (check) { a.imm(T1, 2); a.brAbove(reg, T1, bad); }
+                return;
+            case K_OBJ:
+                a.imm(T1, (int64_t)Value::OBJ_W);
+                a.iop(I_SUB, reg, T0, T1);
+                if (check) { a.mov(T1, reg); a.sar(T1, 48); a.brImm(NE, T1, 0, bad); }
+                return;
+            case K_FLT:
+                a.fromBits(reg, T0);
+                if (check) isFloat(reg, bad);
+                return;
+            case K_NIL: if (check) { a.imm(T1, (int64_t)Value::NIL_W); a.br(NE, T0, T1, bad); } return;
+            default: bail("kind");
+        }
+    }
+    /** What is no float looks like a NaN; the box of the real NaN is in the register, too. */
+    void isFloat(F f, Label bad) {
+        Label number = a.newLabel();
+        a.fbr(EQ, f, f, true, number);
+        a.low(Asm::T0, f);
+        a.imm(Asm::T1, (int64_t)Value::NAN_W);
+        a.br(NE, Asm::T0, Asm::T1, bad);
+        a.bind(number);
+    }
+    void loadBox(Kind k, int reg, R base, int64_t o, Label bad = {}) {
+        if (k == K_FLT) { a.fld(reg, base, o); if (bad.id >= 0) isFloat(reg, bad); return; }
+        if (k == K_NIL && bad.id < 0) return;
+        a.ld(Asm::T0, base, o);
+        unbox(k, reg, bad);
     }
     Val loaded(Kind k) { Val v; v.where = Val::Reg; v.kind = k; if (k != K_NIL) v.reg = v.inF() ? tempF() : tempR(); return v; }
     /** The value of a box in memory. Its kind is guessed from the sample and checked; without a sample it stays `any`. */
@@ -335,16 +359,17 @@ struct Compiler {
         Val v;
         if (k == K_ANY) {
             v = loaded(K_ANY);
-            a.qld(v.reg, base, o);
+            a.fld(v.reg, base, o);
             Label ok = a.newLabel();
-            a.br16(EQ, base, o, T_UNSET, guard());
-            if (text) { a.br16(NE, base, o, T_OBJ, ok); a.ld(Asm::T0, base, o + 8); a.br8(NE, Asm::T0, L.objType, (int)OT::Str, ok); unown(Asm::T0); }
+            a.low(Asm::T0, v.reg);
+            a.imm(Asm::T1, (int64_t)Value::UNSET_W);
+            a.br(EQ, Asm::T0, Asm::T1, guard());
+            if (text) { unbox(K_OBJ, Asm::T0, ok); a.br8(NE, Asm::T0, L.objType, (int)OT::Str, ok); unown(Asm::T0); }
             a.bind(ok);
             return v;
         }
         v = loaded(k);
-        a.br16(NE, base, o, tagOf(k), guard());
-        if (k != K_NIL) loadRaw(k, v.reg, base, o + 8, guard());
+        loadBox(k, v.reg, base, o, guard());
         if (k == K_OBJ) shared(v.reg, *sample);
         v.sample = *sample;
         v.sampled = true;
@@ -353,7 +378,7 @@ struct Compiler {
     void unown(R o) { a.imm(Asm::T1, 0); a.st8(Asm::T1, o, L.strOwned); }
     /** A text that gets a second owner may no longer be changed in place (ObjStr::owned). */
     void shared(R o, const Value& sample) {
-        if (sample.o->type == OT::Str) { a.br8(NE, o, L.objType, (int)OT::Str, guard()); unown(o); }
+        if (sample.o()->type == OT::Str) { a.br8(NE, o, L.objType, (int)OT::Str, guard()); unown(o); }
         else a.br8(EQ, o, L.objType, (int)OT::Str, guard());
     }
     void push(Val v) { if ((size_t)fn->nlocals + st.size() > 4000) bail("stack"); st.push_back(std::move(v)); }
@@ -365,9 +390,7 @@ struct Compiler {
         if (v.where == Val::Stack) {
             Val n = loaded(v.kind);
             const int64_t at = v.i;
-            if (v.kind == K_ANY) a.qld(n.reg, Asm::SLOTS, at);
-            else if (v.kind == K_INT) { a.fld(Asm::FT0, Asm::SLOTS, at + 8); a.f2i(n.reg, Asm::FT0); }
-            else if (v.kind != K_NIL) loadRaw(v.kind, n.reg, Asm::SLOTS, at + 8, Label{});
+            if (v.kind == K_ANY) a.fld(n.reg, Asm::SLOTS, at); else loadBox(v.kind, n.reg, Asm::SLOTS, at);
             n.sample = v.sample;
             n.sampled = v.sampled;
             // exits made earlier for this instruction still see it on the stack
@@ -410,10 +433,10 @@ struct Compiler {
         c.kind = kindOf(v);
         c.sample = v;
         c.sampled = true;
-        if (c.kind == K_INT) { c.i = (int64_t)v.n; c.d = v.n; if ((double)c.i != v.n) c.kind = K_ANY; }
-        else if (c.kind == K_FLT) c.d = v.n;
-        else if (c.kind == K_BOOL) c.i = v.b;
-        else if (c.kind == K_OBJ) c.i = (int64_t)(intptr_t)v.o;
+        if (c.kind == K_INT) { c.i = (int64_t)v.n(); c.d = v.n(); if ((double)c.i != v.n()) c.kind = K_ANY; }
+        else if (c.kind == K_FLT) c.d = v.n();
+        else if (c.kind == K_BOOL) c.i = v.b();
+        else if (c.kind == K_OBJ) c.i = (int64_t)(intptr_t)v.o();
         return c;
     }
     /** A value of unknown kind that has to be a number, an object …: looks at the sample, or tries what was seen here before. */
@@ -422,20 +445,9 @@ struct Compiler {
         Kind k = v.sampled ? kindOf(v.sample) : want;
         if (k == K_ANY || info.wild(pc)) bail("type unknown");
         Val n;
-        a.low(Asm::T0, v.reg);
         n = loaded(k);
-        a.imm(Asm::T1, 0xFFFF);
-        a.iop(I_AND, Asm::T0, Asm::T0, Asm::T1);
-        a.brImm(NE, Asm::T0, tagOf(k), guard());
-        if (k == K_FLT) { a.high(Asm::T0, v.reg); a.fromBits(n.reg, Asm::T0); }
-        else if (k == K_INT) {
-            a.high(Asm::T0, v.reg);
-            a.fromBits(Asm::FT0, Asm::T0);
-            a.f2i(n.reg, Asm::FT0);
-            a.i2f(Asm::FT1, n.reg);
-            a.fbr(EQ, Asm::FT0, Asm::FT1, false, guard());
-        } else if (k == K_BOOL) { a.high(n.reg, v.reg); a.imm(Asm::T0, 255); a.iop(I_AND, n.reg, n.reg, Asm::T0); }
-        else if (k == K_OBJ) a.high(n.reg, v.reg);
+        a.low(Asm::T0, v.reg);
+        unbox(k, n.reg, guard());
         n.sample = v.sample;
         n.sampled = v.sampled;
         drop(v);
@@ -481,14 +493,12 @@ struct Compiler {
         if (localKind[(size_t)l] == 255) bail("variable without a value");
         if (localReg[(size_t)l] >= 0 && !asg[(size_t)l]) bail("variable without a value");
         if (localReg[(size_t)l] >= 0) { Val v; v.where = Val::Local; v.kind = k; v.reg = localReg[(size_t)l]; v.i = l; return v; }
-        const int64_t o = (int64_t)l * 16;
+        const int64_t o = (int64_t)l * VS;
         const bool sure = asg[(size_t)l] && !inMemory[(size_t)l];
-        if (k == K_NIL) { if (!sure) a.br16(NE, Asm::SLOTS, o, T_NIL, guard()); Val v; return v; }
-        if (!sure && k != K_ANY) a.br16(NE, Asm::SLOTS, o, tagOf(k), guard());
         if (k == K_ANY) return load(Asm::SLOTS, o, slots[l].isUnset() ? nullptr : &slots[l], text);
-        Val v = loaded(k);                          // the kind is certain, the value is in memory
-        if (k == K_INT) { a.fld(Asm::FT0, Asm::SLOTS, o + 8); a.f2i(v.reg, Asm::FT0); }
-        else loadRaw(k, v.reg, Asm::SLOTS, o + 8, Label{});
+        Val v = loaded(k);                          // the value is in memory, and when it is `sure` the kind is certain
+        loadBox(k, v.reg, Asm::SLOTS, o, sure ? Label{} : guard());
+        if (k == K_NIL) return v;
         v.sampled = kindOf(slots[l]) == k;
         if (v.sampled) v.sample = slots[l];
         if (k == K_OBJ && text) {
@@ -524,7 +534,7 @@ struct Compiler {
                 else a.imm(r, v.i);
             } else if (v.kind == K_FLT) a.fmov(r, v.reg);
             else a.mov(r, v.reg);
-        } else store(v, Asm::SLOTS, (int64_t)l * 16);
+        } else store(v, Asm::SLOTS, (int64_t)l * VS);
         asg[(size_t)l] = true;
         drop(v);
     }
@@ -717,9 +727,7 @@ struct Compiler {
         r.where = Val::Reg;
         r.reg = tempR();
         a.low(Asm::T0, x.reg);
-        a.imm(Asm::T1, 0xFFFF);
-        a.iop(I_AND, Asm::T0, Asm::T0, Asm::T1);
-        a.imm(Asm::T1, 0);
+        a.imm(Asm::T1, (int64_t)Value::NIL_W);
         a.iset(is ? EQ : NE, Asm::T0, Asm::T1, r.reg);
         drop(x);
         push(r);
@@ -734,8 +742,8 @@ struct Compiler {
     }
     /** Checks that the object is a plain instance and finds the field: T0 = its entry (name, value). */
     bool field(R obj, const Value& sample, ObjStr* name, int64_t& off, Value& now) {
-        if (!sample.isObj() || sample.o->type != OT::Inst || sample.o->sub) return false;
-        auto& fl = ((ObjInst*)sample.o)->fields;
+        if (!sample.isObj() || sample.o()->type != OT::Inst || sample.o()->sub) return false;
+        auto& fl = ((ObjInst*)sample.o())->fields;
         if (fl.dict) return false;
         const size_t i = fl.index(name);
         if (i == fl.size()) return false;
@@ -774,8 +782,8 @@ struct Compiler {
     }
     /** position in T0 = address of the element; checks type and bounds */
     void element(Val& o, Val& i, Value& now, bool write) {
-        if (o.kind != K_OBJ || !o.sampled || o.sample.o->type != OT::List || o.sample.o->sub) bail("index");
-        auto* l = (ObjList*)o.sample.o;
+        if (o.kind != K_OBJ || !o.sampled || o.sample.o()->type != OT::List || o.sample.o()->sub) bail("index");
+        auto* l = (ObjList*)o.sample.o();
         if (i.kind != K_INT) bail("index");
         const R obj = intReg(o);
         plain(obj, OT::List);
@@ -784,23 +792,23 @@ struct Compiler {
         a.ld(Asm::T1, obj, L.listData);
         a.ld(Asm::T2, obj, L.listEnd);
         a.iop(I_SUB, Asm::T2, Asm::T2, Asm::T1);
-        a.sar(Asm::T2, 4);
+        a.sar(Asm::T2, VSHIFT);
         const R at = tempR();
         a.mov(at, idx);
-        if (!(i.sampled && i.sample.isNum() && i.sample.n >= 0)) {
+        if (!(i.sampled && i.sample.isNum() && i.sample.n() >= 0)) {
             Label pos = a.newLabel();
             a.brImm(GE, at, 0, pos);
             a.iop(I_ADD, at, at, Asm::T2);
             a.bind(pos);
         }
         a.brAbove(at, Asm::T2, guard());
-        a.elem(Asm::T0, Asm::T1, at, 4);
+        a.elem(Asm::T0, Asm::T1, at, VSHIFT);
         a.mov(at, Asm::T0);
         freeReg(at);
         lastElem = at;
         now = Value::unset();
         if (!l->v.empty()) {
-            const int64_t n = (int64_t)l->v.size(), k = i.sampled && i.sample.isNum() ? (int64_t)i.sample.n : 0;
+            const int64_t n = (int64_t)l->v.size(), k = i.sampled && i.sample.isNum() ? (int64_t)i.sample.n() : 0;
             now = l->v[(size_t)(k >= 0 && k < n ? k : 0)];
         }
     }
@@ -808,15 +816,14 @@ struct Compiler {
     void rangeNext(uint32_t iterSlot, uint32_t to, int varSlot) {
         const Value& cur = slots[iterSlot];
         if (!isIter(cur)) bail("iterator");
-        const Value src = ((ObjIter*)cur.o)->src;
+        const Value src = ((ObjIter*)cur.o())->src;
         if (!src.isObj()) bail("iterator");
         const R it = tempR();
-        a.ld(it, Asm::SLOTS, (int64_t)iterSlot * 16 + 8);
+        loadBox(K_OBJ, it, Asm::SLOTS, (int64_t)iterSlot * VS);
         const R s = tempR();
-        a.br16(NE, it, L.iterSrc, T_OBJ, guard());
-        a.ld(s, it, L.iterSrc + 8);
-        if (src.o->type == OT::Range) {
-            auto* r = (ObjRange*)src.o;
+        loadBox(K_OBJ, s, it, L.iterSrc, guard());
+        if (src.o()->type == OT::Range) {
+            auto* r = (ObjRange*)src.o();
             if (!r->ints) bail("range");
             a.br8(NE, s, L.objType, (int)OT::Range, guard());
             a.br8(EQ, s, L.rangeInt, 0, guard());
@@ -841,17 +848,17 @@ struct Compiler {
             if (varSlot >= 0) setLocal(varSlot, v); else push(v);
             return;
         }
-        if (src.o->type != OT::List) bail("iterator");
-        auto* l = (ObjList*)src.o;
+        if (src.o()->type != OT::List) bail("iterator");
+        auto* l = (ObjList*)src.o();
         a.br8(NE, s, L.objType, (int)OT::List, guard());
         a.ld(Asm::T0, it, L.iterI);
         a.ld(Asm::T1, s, L.listData);
         a.ld(Asm::T2, s, L.listEnd);
         const R e = tempR();
-        a.elem(e, Asm::T1, Asm::T0, 4);
+        a.elem(e, Asm::T1, Asm::T0, VSHIFT);
         const Label end = over(to);
         a.brAbove(e, Asm::T2, end);
-        const int64_t k = std::max<int64_t>(0, ((ObjIter*)cur.o)->i - 1);
+        const int64_t k = std::max<int64_t>(0, ((ObjIter*)cur.o())->i - 1);
         const Value now = (size_t)k < l->v.size() ? l->v[(size_t)k] : l->v.empty() ? Value::unset() : l->v[0];
         Val v = load(e, 0, now.isUnset() ? nullptr : &now, false);
         a.incMem(it, L.iterI);
@@ -864,7 +871,7 @@ struct Compiler {
         if (!st.empty()) bail("for inside an expression");
         return target(to);
     }
-    static bool isIter(const Value& v) { return v.isObj() && v.o->type == OT::Iter; }
+    static bool isIter(const Value& v) { return v.isObj() && v.o()->type == OT::Iter; }
     /** The entry of a global variable: T0 = address of its value. */
     Value global(uint32_t k, bool write) {
         const Value key = fn->consts[k];
@@ -878,12 +885,12 @@ struct Compiler {
         a.ld(Asm::T1, Asm::T0, L.dictKeys + 8);
         a.ld(Asm::T2, Asm::T0, L.dictKeys);
         a.iop(I_SUB, Asm::T1, Asm::T1, Asm::T2);
-        a.brImm(LE, Asm::T1, (int32_t)(i * 16), guard());
-        a.ld(Asm::T1, Asm::T2, (int64_t)i * 16 + 8);
-        a.imm(Asm::T2, (int64_t)(intptr_t)key.o);
+        a.brImm(LE, Asm::T1, (int32_t)(i * VS), guard());
+        a.ld(Asm::T1, Asm::T2, (int64_t)i * VS);
+        a.imm(Asm::T2, (int64_t)key.w);
         a.br(NE, Asm::T1, Asm::T2, guard());
         a.ld(Asm::T0, Asm::T0, L.dictVals);
-        gOff = (int64_t)i * 16;
+        gOff = (int64_t)i * VS;
         return d->rawVal(i);
     }
     bool usesShadow = false, usesClasses = false;           // the code depends on names the module lacks, on classes having no properties
@@ -929,7 +936,7 @@ struct Compiler {
             v.where = Val::Local;
             v.kind = (Kind)localKind[(size_t)l];
             v.reg = localReg[(size_t)l];
-            store(v, Asm::SLOTS, (int64_t)l * 16);
+            store(v, Asm::SLOTS, (int64_t)l * VS);
         }
     }
     /** What an instruction takes from the stack and leaves there; false: it does more than that. */
@@ -988,9 +995,8 @@ struct Compiler {
         if (guess >= K_ANY) return;
         const Label bad = exitAt(next, true);
         const int64_t o = st.back().i;
-        a.br16(NE, Asm::SLOTS, o, tagOf(guess), bad);
         Val n = loaded(guess);
-        if (guess != K_NIL) loadRaw(guess, n.reg, Asm::SLOTS, o + 8, bad);
+        loadBox(guess, n.reg, Asm::SLOTS, o, bad);
         st.back() = n;
     }
     void nextByInterpreter(uint32_t w) {
@@ -1006,7 +1012,7 @@ struct Compiler {
         // from here on the round has begun: a wrong guess leaves with the variable set
         const int l = (int)(argOf(w) >> 12);
         Val v = pop();
-        a.qst(v.reg, Asm::SLOTS, (int64_t)l * 16);
+        a.fst(v.reg, Asm::SLOTS, (int64_t)l * VS);
         drop(v);
         if (localKind[(size_t)l] == 255) { localKind[(size_t)l] = K_ANY; again = true; }
         const Kind k = (Kind)localKind[(size_t)l];
@@ -1017,9 +1023,10 @@ struct Compiler {
         if (r >= 0) asg[(size_t)l] = false;         // its register has nothing yet, the box is right
         const Label bad = exitAt(pc + 1, true);
         asg = now;
-        a.br16(NE, Asm::SLOTS, (int64_t)l * 16, tagOf(k), bad);
-        if (r >= 0) loadRaw(k, r, Asm::SLOTS, (int64_t)l * 16 + 8, bad);
+        checkBox(k, r, (int64_t)l * VS, bad);
     }
+    /** The box of a variable must be of kind k; its value goes into its register when it has one. */
+    void checkBox(Kind k, int r, int64_t o, Label bad) { loadBox(k, r >= 0 ? r : k == K_FLT ? (int)Asm::FT1 : (int)Asm::T0, Asm::SLOTS, o, bad); }
     static bool simple(ObjFunc* f, int argc) { return f->fastArgc == argc && !f->isGenerator && f->async == ObjFunc::Plain; }
     /** Calls the machine code of c. Everything is on the stack; its variables begin at `first`, the result goes to `to`. Without code for it,
         or with other types, the interpreter makes the call. */
@@ -1034,8 +1041,8 @@ struct Compiler {
         a.ld(T1, T1, 0);
         a.brImm(EQ, T1, 0, slow);
         a.ld(T0, Asm::VMREG, L.stackData);
-        a.lea(T1, Asm::SLOTS, base + ((int64_t)F->nlocals + 64) * 16);
-        a.imm(T2, (int64_t)VM::STACK_MAX * 16);
+        a.lea(T1, Asm::SLOTS, base + ((int64_t)F->nlocals + 64) * VS);
+        a.imm(T2, (int64_t)VM::STACK_MAX * VS);
         a.iop(I_ADD, T0, T0, T2);
         a.brAbove(T1, T0, slow);
         a.ld(T0, Asm::VMREG, L.framesN);
@@ -1057,7 +1064,7 @@ struct Compiler {
         a.imm(T0, (int64_t)(intptr_t)c);
         a.st(T0, T2, 0);
         a.ld32(T0, T2, -24);                        // base of this frame
-        a.iopImm(I_ADD, T0, T0, (int32_t)(base / 16));
+        a.iopImm(I_ADD, T0, T0, (int32_t)(base / VS));
         a.st32(T0, T2, 16);
         if (to != first) a.iopImm(I_ADD, T0, T0, (int32_t)to - (int32_t)first);
         a.st32(T0, T2, 20);
@@ -1105,8 +1112,8 @@ struct Compiler {
         f.ip++;
         return safely(*vm, [&] {
             const size_t callee = vm->sp - (size_t)argc - 1, n = vm->frames.size();
-            ObjClass* c = ((ObjInst*)vm->stack[callee].o)->cls;
-            vm->enterClosure((ObjClosure*)c->lookup(vm->s_init)->o, callee, callee, argc + 1, nullptr, true);
+            ObjClass* c = ((ObjInst*)vm->stack[callee].o())->cls;
+            vm->enterClosure((ObjClosure*)c->lookup(vm->s_init)->o(), callee, callee, argc + 1, nullptr, true);
             if (vm->frames.size() > n) vm->execute(n);
             return DONE;
         });
@@ -1116,7 +1123,7 @@ struct Compiler {
         const size_t callee = st.size() - (size_t)argc - 1;
         const Val c = st[callee];
         if (!c.sampled || !c.sample.isObj() || c.kind != K_OBJ) bail("call");
-        Obj* o = c.sample.o;
+        Obj* o = c.sample.o();
         if (o->type == OT::Closure && simple(((ObjClosure*)o)->fn, argc)) {
             needCalls();
             if (again) return;
@@ -1130,7 +1137,7 @@ struct Compiler {
         }
         if (o->type == OT::Native && argc == 1 && ((ObjNative*)o)->name == "len" && ((ObjNative*)o)->plain) {
             const Val x = top(0);
-            if (x.kind != K_OBJ || !x.sampled || x.sample.o->type != OT::List) bail("len");
+            if (x.kind != K_OBJ || !x.sampled || x.sample.o()->type != OT::List) bail("len");
             plain(x.reg, OT::List);
             Val f = top(1);
             const R fr = intReg(f);
@@ -1141,7 +1148,7 @@ struct Compiler {
             a.ld(r.reg, x.reg, L.listEnd);
             a.ld(Asm::T0, x.reg, L.listData);
             a.iop(I_SUB, r.reg, r.reg, Asm::T0);
-            a.sar(r.reg, 4);
+            a.sar(r.reg, VSHIFT);
             st.pop_back();
             st.pop_back();
             drop(x);
@@ -1154,7 +1161,7 @@ struct Compiler {
         if (o->type == OT::Class) {
             auto* k = (ObjClass*)o;
             Value* init = k->lookup(vm.s_init);
-            if (k->flags || k->meta || !init || !init->isObj() || init->o->type != OT::Closure || !simple(((ObjClosure*)init->o)->fn, argc + 1)) bail("class");
+            if (k->flags || k->meta || !init || !init->isObj() || init->o()->type != OT::Closure || !simple(((ObjClosure*)init->o())->fn, argc + 1)) bail("class");
             needCalls();
             if (again) return;
             settle();
@@ -1167,7 +1174,7 @@ struct Compiler {
             a.call((const void*)create);
             around(false);
             a.brImm(NE, Asm::RET, 0, thrown());
-            callFn((ObjClosure*)init->o, callee, callee, true, 0);
+            callFn((ObjClosure*)init->o(), callee, callee, true, 0);
             st.resize(callee);
             result(K_OBJ, pc + 1);
             return;
@@ -1177,21 +1184,21 @@ struct Compiler {
     /** The object in this place on the stack is the one that was there when the code was made. */
     void same(size_t i, Obj* o) {
         info.keep(o);
-        a.ld(Asm::T0, Asm::SLOTS, place(i) + 8);
-        a.imm(Asm::T1, (int64_t)(intptr_t)o);
+        a.ld(Asm::T0, Asm::SLOTS, place(i));
+        a.imm(Asm::T1, (int64_t)Value::obj(o).w);
         a.br(NE, Asm::T0, Asm::T1, guard());
     }
     void invoke(int argc, ObjStr* name) {
         const size_t at = st.size() - (size_t)argc - 1;
         const Val c = st[at];
         if (!c.sampled || !c.sample.isObj() || c.kind != K_OBJ) bail("method");
-        Obj* o = c.sample.o;
+        Obj* o = c.sample.o();
         if (o->type == OT::List && !o->sub && !((ObjList*)o)->tuple && argc == 1 && name->s == "append") {
             needCalls();
             if (again) return;
             settle();
             const R r = tempR();
-            a.ld(r, Asm::SLOTS, place(at) + 8);
+            loadBox(K_OBJ, r, Asm::SLOTS, place(at));
             plain(r, OT::List);
             a.br8(NE, r, L.listTuple, 0, guard());
             around(true);
@@ -1211,14 +1218,14 @@ struct Compiler {
         if (o->type != OT::Inst || o->sub) bail("method");
         ObjClass* k = ((ObjInst*)o)->cls;
         Value* m = k->lookup(name);
-        if (!m || !m->isObj() || m->o->type != OT::Closure || name->field || !simple(((ObjClosure*)m->o)->fn, argc + 1)) bail("method");
+        if (!m || !m->isObj() || m->o()->type != OT::Closure || name->field || !simple(((ObjClosure*)m->o())->fn, argc + 1)) bail("method");
         needCalls();
         if (again) return;
         settle();
         receiver(at, k);
         a.imm(Asm::T0, (int64_t)(intptr_t)name);
         a.br8(NE, Asm::T0, L.nameField, 0, guard());
-        auto* f = (ObjClosure*)m->o;
+        auto* f = (ObjClosure*)m->o();
         callFn(f, at, at, false, 0);
         st.resize(at);
         result(guessOf(f->fn), pc + 2);
@@ -1227,7 +1234,7 @@ struct Compiler {
     void receiver(size_t i, ObjClass* k) {
         info.keep(k);
         const R r = tempR();
-        a.ld(r, Asm::SLOTS, place(i) + 8);
+        loadBox(K_OBJ, r, Asm::SLOTS, place(i));
         plain(r, OT::Inst);
         a.ld(Asm::T0, r, instCls());
         a.imm(Asm::T1, (int64_t)(intptr_t)k);
@@ -1241,25 +1248,24 @@ struct Compiler {
     bool operatorCall(int op) {
         if (op >= 13 || st.size() < 2) return false;
         const Val &x = st[st.size() - 2], &y = st[st.size() - 1];
-        if (x.kind != K_OBJ || y.kind != K_OBJ || !x.sampled || !y.sampled || x.sample.o->type != OT::Inst || y.sample.o->type != OT::Inst || x.sample.o->sub || y.sample.o->sub) return false;
-        ObjClass* k = ((ObjInst*)x.sample.o)->cls;
-        if (((ObjInst*)y.sample.o)->cls != k) return false;
+        if (x.kind != K_OBJ || y.kind != K_OBJ || !x.sampled || !y.sampled || x.sample.o()->type != OT::Inst || y.sample.o()->type != OT::Inst || x.sample.o()->sub || y.sample.o()->sub) return false;
+        ObjClass* k = ((ObjInst*)x.sample.o())->cls;
+        if (((ObjInst*)y.sample.o())->cls != k) return false;
         static const char* names[] = {"__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__", "__pow__", "__matmul__", "__and__", "__or__", "__xor__", "__lshift__", "__rshift__"};
         Value* m = k->lookup(vm.str(names[op]));
-        if (!m || !m->isObj() || m->o->type != OT::Closure || !simple(((ObjClosure*)m->o)->fn, 2)) return false;
+        if (!m || !m->isObj() || m->o()->type != OT::Closure || !simple(((ObjClosure*)m->o())->fn, 2)) return false;
         needCalls();
         if (again) return true;
         settle();
         const size_t at = st.size() - 2;
         receiver(at, k);
         receiver(at + 1, k);
-        auto* f = (ObjClosure*)m->o;
+        auto* f = (ObjClosure*)m->o();
         callFn(f, at, at, false, op + 1);
         // NotImplemented: the other class does not know this operator either, it is the same class
         Label fine = a.newLabel();
-        a.br16(NE, Asm::SLOTS, place(at), T_OBJ, fine);
-        a.ld(Asm::T0, Asm::SLOTS, place(at) + 8);
-        a.ld(Asm::T1, Asm::VMREG, L.notImpl + 8);
+        a.ld(Asm::T0, Asm::SLOTS, place(at));
+        a.ld(Asm::T1, Asm::VMREG, L.notImpl);
         a.br(NE, Asm::T0, Asm::T1, fine);
         around(true);
         a.mov(Asm::ARG[0], Asm::VMREG);
@@ -1294,7 +1300,7 @@ struct Compiler {
             case OP_DUP: copy(0); break;
             case OP_DUP2: copy(1); copy(1); break;
             case OP_PICK: copy(arg); break;
-            case OP_SWAP: { if (st.size() < 2) bail("stack"); top(0); top(1); std::swap(st[st.size() - 1], st[st.size() - 2]); break; }
+            case OP_SWAP: { if (st.size() < 2) bail("stack"); top(0); top(1); if (st.back().where == Val::Stack) bail("registers"); std::swap(st[st.size() - 1], st[st.size() - 2]); break; }
             case OP_GET_LOCAL: push(getLocal((int)arg)); break;
             case OP_SET_LOCAL: { Val v = pop(); setLocal((int)arg, v); break; }
             case OP_AUG_LOCAL: {
@@ -1347,12 +1353,13 @@ struct Compiler {
             case OP_REVERSE: {
                 if (st.size() < arg) bail("stack");
                 for (uint32_t i = 0; i < arg; i++) top(i);          // off their places in memory, which now belong to others
+                for (uint32_t i = 0; i < arg; i++) if (st[st.size() - 1 - i].where == Val::Stack) bail("registers");      // one went back to make room
                 std::reverse(st.end() - arg, st.end());
                 break;
             }
             case OP_JUMP: jumpTo(arg); break;
             case OP_CALL: call((int)arg); break;
-            case OP_INVOKE: invoke((int)arg, (ObjStr*)fn->consts[fn->code[pc + 1]].o); pc++; break;
+            case OP_INVOKE: invoke((int)arg, (ObjStr*)fn->consts[fn->code[pc + 1]].o()); pc++; break;
             case OP_RETURN: {
                 if (!isFn) { settle(); a.jmp(exitAt(pc, false)); dead = true; break; }
                 Val v = pop();
@@ -1399,19 +1406,19 @@ struct Compiler {
                 break;
             }
             case OP_SET_GLOBAL: { a.imm(Asm::T0, (int64_t)(intptr_t)(Obj*)G); mayChange(Asm::T0, L.dictChanged); global(arg, true); const R at = tempR(); a.mov(at, Asm::T0); Val v = pop(); store(v, at, gOff); drop(v); freeReg(at); break; }
-            case OP_GET_ATTR: { Val o = pop(); getAttr(o, (ObjStr*)fn->consts[arg].o); break; }
-            case OP_LOCAL_ATTR: { Val o = getLocal((int)(arg & 0xFF), false); getAttr(o, (ObjStr*)fn->consts[arg >> 8].o); break; }
+            case OP_GET_ATTR: { Val o = pop(); getAttr(o, (ObjStr*)fn->consts[arg].o()); break; }
+            case OP_LOCAL_ATTR: { Val o = getLocal((int)(arg & 0xFF), false); getAttr(o, (ObjStr*)fn->consts[arg >> 8].o()); break; }
             case OP_SET_ATTR: {
                 Val v = pop(), o = narrow(pop(), K_OBJ);
-                if (o.kind != K_OBJ || !o.sampled || !o.sample.isObj() || o.sample.o->type != OT::Inst) bail("attribute");
-                ObjClass* c = ((ObjInst*)o.sample.o)->cls;
+                if (o.kind != K_OBJ || !o.sampled || !o.sample.isObj() || o.sample.o()->type != OT::Inst) bail("attribute");
+                ObjClass* c = ((ObjInst*)o.sample.o())->cls;
                 if (c->anyProp() || c->slotted) bail("attribute");
                 info.keep(c);
                 // a class cannot get a property or slots while this code runs, but the object may have another class
                 const R obj = intReg(o);
-                auto* name = (ObjStr*)fn->consts[arg].o;
-                auto& fl = ((ObjInst*)o.sample.o)->fields;
-                const size_t i = o.sample.o->sub || fl.dict ? SIZE_MAX : fl.index(name);
+                auto* name = (ObjStr*)fn->consts[arg].o();
+                auto& fl = ((ObjInst*)o.sample.o())->fields;
+                const size_t i = o.sample.o()->sub || fl.dict ? SIZE_MAX : fl.index(name);
                 if (i >= fl.size() || i > 1000 || name->s[0] == '_') bail("attribute");
                 plain(obj, OT::Inst);
                 a.ld(Asm::T1, obj, instCls());
@@ -1506,7 +1513,7 @@ struct Compiler {
         // variables that functions inside this one share live in memory
         for (uint32_t p = 0; p < fn->code.size(); p++) {
             const uint32_t w = fn->code[p];
-            if (opOf(w) == OP_CLOSURE) for (auto& u : ((ObjFunc*)fn->consts[argOf(w) & 0xFFFF].o)->upvals) if (u.local) { if (isFn) throw Bail{"shared variables", OP_CLOSURE}; captured.push_back(u.index); }
+            if (opOf(w) == OP_CLOSURE) for (auto& u : ((ObjFunc*)fn->consts[argOf(w) & 0xFFFF].o())->upvals) if (u.local) { if (isFn) throw Bail{"shared variables", OP_CLOSURE}; captured.push_back(u.index); }
             p += width(w) - 1;
         }
         for (uint32_t p = head; p <= last; p++) {
@@ -1541,17 +1548,15 @@ struct Compiler {
             a.prologue();
             a.stImm(1, Asm::SP, Asm::SAVE_AT + 24);
             a.st(Asm::ARG[3], Asm::SP, Asm::SAVE_AT + 32);
-            for (int l = fn->fastArgc; l < fn->nlocals; l++) a.stImm(T_UNSET, Asm::SLOTS, (int64_t)l * 16);
+            if (fn->fastArgc < fn->nlocals) a.imm(Asm::T0, (int64_t)Value::UNSET_W);
+            for (int l = fn->fastArgc; l < fn->nlocals; l++) a.st(Asm::T0, Asm::SLOTS, (int64_t)l * VS);
             a.bind(both);
         }
         for (int l = 0; l < fn->nlocals; l++) {
             const uint8_t k = localKind[(size_t)l];
             if (!localUse[(size_t)l] || k >= K_ANY || !asg[(size_t)l]) continue;
-            const int64_t o = (int64_t)l * 16;
-            a.br16(NE, Asm::SLOTS, o, tagOf((Kind)k), bad);
-            const int r = localReg[(size_t)l];
-            if (r >= 0) loadRaw((Kind)k, r, Asm::SLOTS, o + 8, bad);
-            else if (k == K_INT) { a.fld(Asm::FT0, Asm::SLOTS, o + 8); a.f2i(Asm::T0, Asm::FT0); a.i2f(Asm::FT1, Asm::T0); a.fbr(EQ, Asm::FT0, Asm::FT1, false, bad); }
+            const int64_t o = (int64_t)l * VS;
+            checkBox((Kind)k, localReg[(size_t)l], o, bad);
         }
         if (usesClasses) { a.ld32(Asm::T0, Asm::VMREG, L.classVer); a.imm(Asm::T1, (int64_t)vm.classVer); a.br(NE, Asm::T0, Asm::T1, bad); }
         if (usesShadow) { a.imm(Asm::T0, (int64_t)(intptr_t)(Obj*)G); a.ld32(Asm::T0, Asm::T0, L.dictVer); a.imm(Asm::T1, (int64_t)G->ver); a.br(NE, Asm::T0, Asm::T1, bad); }
@@ -1572,7 +1577,7 @@ struct Compiler {
             v.where = Val::Local;
             v.kind = (Kind)localKind[(size_t)l];
             v.reg = localReg[(size_t)l];
-            store(v, Asm::SLOTS, (int64_t)l * 16);
+            store(v, Asm::SLOTS, (int64_t)l * VS);
         }
         if (x.thrown) { a.imm(Asm::RET, THROWN); a.epilogue(); return; }
         a.imm(Asm::RET, (int64_t)x.pc | (int64_t)x.st.size() << 32 | (int64_t)x.guard << 48 | (int64_t)1 << 49);        // bit 49: never the same as DONE

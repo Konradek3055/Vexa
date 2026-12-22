@@ -157,20 +157,20 @@ void giveBack(VM& vm, void* ctx, Value r) {
     const Value v = unbox(r);
     void* copy = (void*)-1;
     if (v.isNil()) L.result_null(ctx);
-    else if (v.isBool()) L.result_int(ctx, v.b);
-    else if (isType(v, OT::Str)) { auto& s = ((ObjStr*)v.o)->s; L.result_text(ctx, s.data(), (int)s.size(), copy); }
-    else if (isType(v, OT::Bytes)) { auto& s = ((ObjBytes*)v.o)->data; L.result_blob(ctx, s.data(), (int)s.size(), copy); }
-    else if (v.isNum() && v.fl) L.result_double(ctx, v.n);
+    else if (v.isBool()) L.result_int(ctx, v.b());
+    else if (isType(v, OT::Str)) { auto& s = ((ObjStr*)v.o())->s; L.result_text(ctx, s.data(), (int)s.size(), copy); }
+    else if (isType(v, OT::Bytes)) { auto& s = ((ObjBytes*)v.o())->data; L.result_blob(ctx, s.data(), (int)s.size(), copy); }
+    else if (v.isNum() && v.fl()) L.result_double(ctx, v.n());
     else if (isIntLike(v)) {
         if (v.isObj() && (vm.compare(v, bigNum(vm, INT64_MAX)) > 0 || vm.compare(v, bigNum(vm, INT64_MIN)) < 0)) vm.fail("OverflowError", "int too large");
-        L.result_int(ctx, v.isNum() ? (long long)v.n : std::stoll(bigToString(v)));
+        L.result_int(ctx, v.isNum() ? (long long)v.n() : std::stoll(bigToString(v)));
     } else vm.fail("TypeError", "unsupported type");
 }
 void callFunction(void* ctx, int n, void** v) {
     auto& c = *(Callback*)lib().user_data(ctx);
     if (!guarded(c, [&] { VM::RootScope keep(*c.vm); auto a = argsOf(*c.vm, n, v); giveBack(*c.vm, ctx, c.vm->callValue(c.fn, n, a.data())); })) lib().result_error(ctx, "user-defined function raised exception", -1);
 }
-ObjDict* live(VM& vm) { return (ObjDict*)vm.module("_sqlite3")->find(vm.strv("_live"))->o; }
+ObjDict* live(VM& vm) { return (ObjDict*)vm.module("_sqlite3")->find(vm.strv("_live"))->o(); }
 void callStep(void* ctx, int n, void** v) {
     auto& c = *(Callback*)lib().user_data(ctx);
     auto* id = (int64_t*)lib().aggregate(ctx, sizeof(int64_t));
@@ -278,13 +278,13 @@ void installSqlite(VM& vm) {
         void* copy = (void*)-1;                     // SQLITE_TRANSIENT: SQLite makes its own copy
         int r = 0;
         if (v.isNil()) r = lib().bind_null(st, i);
-        else if (v.isBool()) r = lib().bind_int(st, i, v.b);
-        else if (isType(v, OT::Str)) { auto& s = ((ObjStr*)v.o)->s; r = lib().bind_text(st, i, s.data(), (int)s.size(), copy); }
-        else if (isType(v, OT::Bytes)) { auto& s = ((ObjBytes*)v.o)->data; r = lib().bind_blob(st, i, s.data(), (int)s.size(), copy); }
-        else if (v.isNum() && v.fl) r = lib().bind_double(st, i, v.n);
+        else if (v.isBool()) r = lib().bind_int(st, i, v.b());
+        else if (isType(v, OT::Str)) { auto& s = ((ObjStr*)v.o())->s; r = lib().bind_text(st, i, s.data(), (int)s.size(), copy); }
+        else if (isType(v, OT::Bytes)) { auto& s = ((ObjBytes*)v.o())->data; r = lib().bind_blob(st, i, s.data(), (int)s.size(), copy); }
+        else if (v.isNum() && v.fl()) r = lib().bind_double(st, i, v.n());
         else if (isIntLike(v)) {
             if (v.isObj() && (vm.compare(v, bigNum(vm, INT64_MAX)) > 0 || vm.compare(v, bigNum(vm, INT64_MIN)) < 0)) vm.fail("OverflowError", "Python int too large to convert to SQLite INTEGER");
-            r = lib().bind_int(st, i, v.isNum() ? (long long)v.n : std::stoll(bigToString(v)));
+            r = lib().bind_int(st, i, v.isNum() ? (long long)v.n() : std::stoll(bigToString(v)));
         } else return Value::boolean(false);
         return Value::boolean(r == 0);
     });

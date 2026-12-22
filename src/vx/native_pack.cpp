@@ -804,7 +804,7 @@ std::string sha256Of(const std::string& s);
 void installPack(VM& vm) {
     ObjDict* m = vm.module("_pack");
     auto def = [&](const char* name, NativeFn fn) { m->set(vm.strv(name), Value::obj(vm.alloc<ObjNative>(name, fn))); };
-    auto data = [](VM& vm, Value v) -> const std::string& { if (!isType(v, OT::Bytes)) vm.fail("TypeError", "a bytes-like object is required"); return ((ObjBytes*)v.o)->data; };
+    auto data = [](VM& vm, Value v) -> const std::string& { if (!isType(v, OT::Bytes)) vm.fail("TypeError", "a bytes-like object is required"); return ((ObjBytes*)v.o())->data; };
     // work is paid for by the sizes, so a small "bomb" cannot escape the limits
     static const auto room = [](VM& vm) { return std::min<size_t>(vm.limits.maxString, (size_t)std::max<int64_t>(0, std::min<int64_t>(vm.instructionsLeft, INT64_MAX / 4)) * 4); };
     auto result = [](VM& vm, std::string s, size_t used, int extra) {

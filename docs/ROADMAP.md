@@ -66,9 +66,8 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
   CPython on Linux x64, Linux ARM64 and Windows. Off in the sandbox and in the engine until it has more hours behind it (`--jit` turns it on)
 - [x] Generational GC: old garbage waits, small collections see only what is new or changed; no moving
 - [ ] JIT: float and int lists without boxes, inlining of small functions, texts and dicts, loops with `try`
-- [ ] 8-byte values (NaN-boxing): looked at, put off. The JIT already keeps numbers in registers, and lists of numbers already take less memory
-  than in CPython. It would halve them again, but integers would be exact only to about 2^50 before they become big ones, and every line
-  that touches a value changes: the VM, the JIT, the engine
+- [x] 8-byte values (NaN-boxing, `Value` in `vx.h`): lists and dicts of numbers take half the memory. Integers up to 2^51 are kept inside a value, larger ones
+  are objects as before; results are the same for every size
 
 **E. PyPI and VXPM** (details in 4.4–4.6)
 - [x] VXPM: `vx.toml`, `vx.lock`, resolver, hashes, cache, `vx pm check`

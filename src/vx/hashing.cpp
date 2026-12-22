@@ -269,10 +269,10 @@ std::string sha256Of(const std::string& s) { return sha256(s); }
 void VM::installHashNatives() {
     // __hash_more(name, data, size, param, last): the hashes with options
     defineNative("__hash_more", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        auto text = [&](int i, OT t) { return i < argc && a[i].isObj() && a[i].o->type == t; };
+        auto text = [&](int i, OT t) { return i < argc && a[i].isObj() && a[i].o()->type == t; };
         if (argc != 5 || !text(0, OT::Str) || !text(1, OT::Bytes) || !text(3, OT::Bytes)) vm.fail("TypeError", "hash: expected bytes");
-        const std::string& n = ((ObjStr*)a[0].o)->s;
-        const std::string &d = ((ObjBytes*)a[1].o)->data, &param = ((ObjBytes*)a[3].o)->data;
+        const std::string& n = ((ObjStr*)a[0].o())->s;
+        const std::string &d = ((ObjBytes*)a[1].o())->data, &param = ((ObjBytes*)a[3].o())->data;
         const int64_t size = vm.intArg(a[2], "size");
         if (size < 0 || (uint64_t)size > vm.limits.maxString) vm.fail("ValueError", "invalid digest size");
         vm.budget((int64_t)(d.size() + (size_t)size) / 16 + 1);
@@ -292,10 +292,10 @@ void VM::installHashNatives() {
     });
     // __pbkdf2(hash, password, salt, iterations, dklen)
     defineNative("__pbkdf2", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        auto text = [&](int i, OT t) { return i < argc && a[i].isObj() && a[i].o->type == t; };
+        auto text = [&](int i, OT t) { return i < argc && a[i].isObj() && a[i].o()->type == t; };
         if (argc != 5 || !text(0, OT::Str) || !text(1, OT::Bytes) || !text(2, OT::Bytes)) vm.fail("TypeError", "pbkdf2: expected bytes");
-        const std::string n = ((ObjStr*)a[0].o)->s, salt = ((ObjBytes*)a[2].o)->data;
-        std::string key = ((ObjBytes*)a[1].o)->data;
+        const std::string n = ((ObjStr*)a[0].o())->s, salt = ((ObjBytes*)a[2].o())->data;
+        std::string key = ((ObjBytes*)a[1].o())->data;
         const int64_t rounds = vm.intArg(a[3], "iterations"), len = vm.intArg(a[4], "dklen");
         if (rounds < 1) vm.fail("ValueError", "iteration value must be great than 0.");
         if (len < 1 || (uint64_t)len > vm.limits.maxString) vm.fail("ValueError", "key length must be greater than 0.");
@@ -319,9 +319,9 @@ void VM::installHashNatives() {
         return vm.bytes(out);
     });
     defineNative("__hash_bytes", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc != 2 || !a[1].isObj() || a[1].o->type != OT::Bytes || !a[0].isObj() || a[0].o->type != OT::Str) vm.fail("TypeError", "hash: expected bytes");
-        const std::string& n = ((ObjStr*)a[0].o)->s;
-        const std::string& d = ((ObjBytes*)a[1].o)->data;
+        if (argc != 2 || !a[1].isObj() || a[1].o()->type != OT::Bytes || !a[0].isObj() || a[0].o()->type != OT::Str) vm.fail("TypeError", "hash: expected bytes");
+        const std::string& n = ((ObjStr*)a[0].o())->s;
+        const std::string& d = ((ObjBytes*)a[1].o())->data;
         vm.budget((int64_t)d.size() / 16 + 1);
         if (n == "sha256") return vm.bytes(sha256(d));
         if (n == "sha224") return vm.bytes(sha256(d, 28));

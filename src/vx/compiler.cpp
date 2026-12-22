@@ -21,7 +21,7 @@ struct FuncState {
     std::unordered_map<std::string, int> locals;
     std::set<std::string> globals;
     std::vector<std::string> upvalNames;
-    std::map<std::pair<uint64_t, uint8_t>, uint32_t> constAt;       // of many constants: value → position
+    std::map<uint64_t, uint32_t> constAt;       // of many constants: value → position
     size_t constSeen = 0;
     std::vector<Loop> loops;
     /** Active try-blocks of this function, outermost first: the finally block, or null (except only). */
@@ -114,11 +114,7 @@ private:
     void patch(size_t at, uint32_t target) { cur->fn->code[at] = enc(opOf(cur->fn->code[at]), target); }
     void patchRaw(size_t at, uint32_t v) { cur->fn->code[at] = v; }
 
-    static std::pair<uint64_t, uint8_t> constKey(const Value& v) {
-        uint64_t w;
-        std::memcpy(&w, v.isNum() ? (const void*)&v.n : (const void*)&v.o, 8);
-        return {w, (uint8_t)(v.isNum() ? 1 + v.fl : 0)};
-    }
+    static uint64_t constKey(const Value& v) { return v.w; }
     uint32_t constant(Value v) {
         auto& c = cur->fn->consts;
         // functions with many constants: a table instead of looking at each
@@ -130,7 +126,7 @@ private:
             return it->second;
         }
         for (size_t i = 0; i < c.size(); i++) {
-            if (c[i].t == v.t && ((v.isNum() && c[i].n == v.n && c[i].fl == v.fl && std::signbit(c[i].n) == std::signbit(v.n)) || (v.isObj() && c[i].o == v.o))) return (uint32_t)i;
+            if (c[i].t() == v.t() && ((v.isNum() && c[i].n() == v.n() && c[i].fl() == v.fl() && std::signbit(c[i].n()) == std::signbit(v.n())) || (v.isObj() && c[i].o() == v.o()))) return (uint32_t)i;
         }
         c.push_back(v);
         return (uint32_t)(c.size() - 1);
@@ -946,7 +942,7 @@ private:
             emit(ll, (uint32_t)x | (uint32_t)y << 8 | op << 20, l);
             return true;
         }
-        if (b->k != EK::Num || !(b->isFloat || std::fabs(b->num) < 9007199254740992.0)) return false;
+        if (b->k != EK::Num || !(b->isFloat || std::fabs(b->num) < INT_LIMIT)) return false;
         const uint32_t k = constant(Value::numf(b->num, b->isFloat));
         if (k > 0xFFF) return false;
         emit(lk, (uint32_t)x | k << 8 | op << 20, l);
@@ -957,7 +953,7 @@ private:
         int l = e->line;
         switch (e->k) {
             case EK::Num: {
-                if (!e->isFloat && std::fabs(e->num) >= 9007199254740992.0 && !e->s.empty()) {   // exact big integer literal
+                if (!e->isFloat && std::fabs(e->num) >= INT_LIMIT && !e->s.empty()) {   // exact big integer literal
                     Value big;
                     if (parseBigInt(vm, e->s, big)) { emit(OP_CONST, constant(big), l); break; }
                 }
@@ -1040,7 +1036,7 @@ private:
                 uint32_t op = binop(e->s, l);
                 if (fused(e->a.get(), e->b.get(), op, OP_LL_BIN, OP_LK_BIN, l)) break;
                 expr(e->a.get());
-                if (e->b->k == EK::Num && (e->b->isFloat || std::fabs(e->b->num) < 9007199254740992.0)) { uint32_t k = constant(Value::numf(e->b->num, e->b->isFloat)); if (k < 0x100000) { emit(OP_BIN_K, op | (k << 4), l); break; } }
+                if (e->b->k == EK::Num && (e->b->isFloat || std::fabs(e->b->num) < INT_LIMIT)) { uint32_t k = constant(Value::numf(e->b->num, e->b->isFloat)); if (k < 0x100000) { emit(OP_BIN_K, op | (k << 4), l); break; } }
                 expr(e->b.get());
                 emit(OP_BIN, op, l);
                 break;
@@ -1052,7 +1048,7 @@ private:
                     uint32_t c = cmpop(e->ops[0]);
                     if (c <= C_NE && fused(e->items[0].get(), e->items[1].get(), c, OP_LL_CMP, OP_LK_CMP, l)) break;
                     expr(e->items[0].get());
-                    if (e->items[1]->k == EK::Num && c <= C_NE && (e->items[1]->isFloat || std::fabs(e->items[1]->num) < 9007199254740992.0)) { uint32_t k = constant(Value::numf(e->items[1]->num, e->items[1]->isFloat)); if (k < 0x100000) { emit(OP_CMP_K, c | (k << 4), l); break; } }
+                    if (e->items[1]->k == EK::Num && c <= C_NE && (e->items[1]->isFloat || std::fabs(e->items[1]->num) < INT_LIMIT)) { uint32_t k = constant(Value::numf(e->items[1]->num, e->items[1]->isFloat)); if (k < 0x100000) { emit(OP_CMP_K, c | (k << 4), l); break; } }
                     expr(e->items[1].get());
                     emit(OP_CMP, c, l);
                     break;

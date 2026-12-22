@@ -84,15 +84,15 @@ double fromHalf(uint16_t h) {
 
 /** An integer of any size → 64 bits; false when it does not fit. */
 bool toInt(VM& vm, Value v, bool isSigned, size_t size, uint64_t& out) {
-    if (v.isBool()) { out = v.b; return true; }
+    if (v.isBool()) { out = v.b(); return true; }
     if (!isIntLike(v)) {
         if (vm.opClass(v)) { bool done = false; Value r = vm.instanceOp(v, "__index__", Value::nil(), done); if (done && isIntLike(r)) return toInt(vm, r, isSigned, size, out); }
         bad(vm, "required argument is not an integer");
     }
     bool neg;
-    if (v.isNum()) { neg = v.n < 0; out = neg ? (uint64_t)(int64_t)v.n : (uint64_t)v.n; }
+    if (v.isNum()) { neg = v.n() < 0; out = neg ? (uint64_t)(int64_t)v.n() : (uint64_t)v.n(); }
     else {
-        const auto* b = (ObjBigInt*)v.o;
+        const auto* b = (ObjBigInt*)v.o();
         neg = b->neg;
         if (b->mag.size() > 2) return false;
         uint64_t m = 0;
@@ -111,24 +111,24 @@ Value fromInt(VM& vm, uint64_t v, size_t size, bool isSigned) {
     if (isSigned) {
         const int shift = 64 - (int)size * 8;
         const int64_t x = (int64_t)(v << shift) >> shift;
-        if (x > -9007199254740992 && x < 9007199254740992) return Value::num((double)x);
+        if (x > -(int64_t)INT_LIMIT && x < (int64_t)INT_LIMIT) return Value::num((double)x);
         Value r;
         parseBigInt(vm, std::to_string(x), r);
         return r;
     }
-    if (v < 9007199254740992ull) return Value::num((double)v);
+    if (v < (uint64_t)INT_LIMIT) return Value::num((double)v);
     Value r;
     parseBigInt(vm, std::to_string(v), r);
     return r;
 }
 const std::string& data(VM& vm, Value v) {
-    if (!v.isObj() || v.o->type != OT::Bytes) vm.fail("TypeError", std::string("a bytes-like object is required, not '") + vm.typeName(v) + "'");
-    return ((ObjBytes*)v.o)->data;
+    if (!v.isObj() || v.o()->type != OT::Bytes) vm.fail("TypeError", std::string("a bytes-like object is required, not '") + vm.typeName(v) + "'");
+    return ((ObjBytes*)v.o())->data;
 }
 const std::string& format(VM& vm, Value v) {
-    if (v.isObj() && v.o->type == OT::Bytes) return ((ObjBytes*)v.o)->data;
-    if (!v.isObj() || v.o->type != OT::Str) vm.fail("TypeError", "Struct() argument 1 must be a str or bytes object");
-    return ((ObjStr*)v.o)->s;
+    if (v.isObj() && v.o()->type == OT::Bytes) return ((ObjBytes*)v.o())->data;
+    if (!v.isObj() || v.o()->type != OT::Str) vm.fail("TypeError", "Struct() argument 1 must be a str or bytes object");
+    return ((ObjStr*)v.o())->s;
 }
 
 }  // namespace
@@ -137,9 +137,9 @@ void VM::installStructNatives() {
     defineNative("__struct_size", [](VM& vm, int argc, Value* a, const KwArgs*) { if (argc != 1) vm.fail("TypeError", "calcsize() takes 1 argument"); return Value::num((double)parse(vm, format(vm, a[0])).total); });
     // (format, tuple of values) → bytes
     defineNative("__struct_pack", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        if (argc != 2 || !a[1].isObj() || a[1].o->type != OT::List) vm.fail("TypeError", "pack: expected a tuple");
+        if (argc != 2 || !a[1].isObj() || a[1].o()->type != OT::List) vm.fail("TypeError", "pack: expected a tuple");
         const Layout l = parse(vm, format(vm, a[0]));
-        const Rooted<ValVec> v(vm, ((ObjList*)a[1].o)->v);           // a copy: __index__ may run VX code
+        const Rooted<ValVec> v(vm, ((ObjList*)a[1].o())->v);           // a copy: __index__ may run VX code
         if (values(l) != v.size()) bad(vm, "pack expected " + std::to_string(values(l)) + " items for packing (got " + std::to_string(v.size()) + ")");
         vm.budget((int64_t)l.total / 8 + 1);
         if (l.total > vm.limits.maxString) vm.outOfMemory();
@@ -150,8 +150,8 @@ void VM::installStructNatives() {
             size_t at = l.at[i];
             if (it.code == 'x') continue;
             if (it.code == 's' || it.code == 'p') {
-                if (!v[k].isObj() || v[k].o->type != OT::Bytes) bad(vm, std::string("argument for '") + it.code + "' must be a bytes object");
-                const std::string& s = ((ObjBytes*)v[k++].o)->data;
+                if (!v[k].isObj() || v[k].o()->type != OT::Bytes) bad(vm, std::string("argument for '") + it.code + "' must be a bytes object");
+                const std::string& s = ((ObjBytes*)v[k++].o())->data;
                 if (it.code == 's') std::memcpy(out.data() + at, s.data(), std::min(s.size(), it.count));
                 else if (it.count) { const size_t n = std::min<size_t>({s.size(), it.count - 1, 255}); out[at] = (char)n; std::memcpy(out.data() + at + 1, s.data(), n); }
                 continue;
@@ -159,7 +159,7 @@ void VM::installStructNatives() {
             for (size_t r = 0; r < it.count; r++, at += it.size) {
                 Value x = v[k++];
                 switch (it.code) {
-                    case 'c': if (!x.isObj() || x.o->type != OT::Bytes || ((ObjBytes*)x.o)->data.size() != 1) bad(vm, "char format requires a bytes object of length 1"); out[at] = ((ObjBytes*)x.o)->data[0]; break;
+                    case 'c': if (!x.isObj() || x.o()->type != OT::Bytes || ((ObjBytes*)x.o())->data.size() != 1) bad(vm, "char format requires a bytes object of length 1"); out[at] = ((ObjBytes*)x.o())->data[0]; break;
                     case '?': out[at] = vm.truthy(x) ? 1 : 0; break;
                     case 'e': case 'f': case 'd': {
                         if (!x.isNum() && !x.isBool() && !isIntLike(x) && !vm.opClass(x)) bad(vm, "required argument is not a float");

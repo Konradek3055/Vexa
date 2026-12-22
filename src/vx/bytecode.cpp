@@ -28,17 +28,17 @@ struct Writer {
     void text(const std::string& s) { num((int64_t)s.size()); out += s; }
     void value(const Value& v) {
         if (v.isNil()) { u8(v.isUnset() ? 1 : 0); return; }
-        if (v.isBool()) { u8(v.b ? 3 : 2); return; }
-        if (v.isNum()) { u8(v.fl ? 5 : 4); out.append((const char*)&v.n, 8); return; }
-        if (v.o->sub) throw Cannot();
-        switch (v.o->type) {
-            case OT::Str: u8(6); text(((ObjStr*)v.o)->s); return;
-            case OT::Bytes: if (((ObjBytes*)v.o)->mut) throw Cannot(); u8(7); text(((ObjBytes*)v.o)->data); return;
+        if (v.isBool()) { u8(v.b() ? 3 : 2); return; }
+        if (v.isNum()) { u8(v.fl() ? 5 : 4); const double d = v.n(); out.append((const char*)&d, 8); return; }
+        if (v.o()->sub) throw Cannot();
+        switch (v.o()->type) {
+            case OT::Str: u8(6); text(((ObjStr*)v.o())->s); return;
+            case OT::Bytes: if (((ObjBytes*)v.o())->mut) throw Cannot(); u8(7); text(((ObjBytes*)v.o())->data); return;
             case OT::BigInt: u8(8); text(bigToString(v)); return;
-            case OT::Func: u8(9); func((ObjFunc*)v.o); return;
+            case OT::Func: u8(9); func((ObjFunc*)v.o()); return;
             case OT::List: {
-                const auto& l = std::as_const(((ObjList*)v.o)->v);
-                u8(((ObjList*)v.o)->tuple ? 10 : 11);
+                const auto& l = std::as_const(((ObjList*)v.o())->v);
+                u8(((ObjList*)v.o())->tuple ? 10 : 11);
                 num((int64_t)l.size());
                 for (const Value& x : l) value(x);
                 return;

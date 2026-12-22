@@ -130,7 +130,7 @@ private:
             if (digits.empty() || digits.size() > 20000) throw VxError(std::string("Invalid ") + (base == 16 ? "hex" : base == 8 ? "octal" : "binary") + " literal", line);
             double v = 0;
             for (int d : digits) v = v * base + d;
-            if (v < 9007199254740992.0) { out.push_back({TT::Num, "0b", line, v}); return; }
+            if (v < INT_LIMIT) { out.push_back({TT::Num, "0b", line, v}); return; }
             std::vector<uint32_t> dec{0};                  // exact: decimal digits in groups of nine
             for (int d : digits) {
                 uint64_t carry = (uint64_t)d;
