@@ -219,6 +219,8 @@ template <class P> decltype(auto) argument(VxCtx* c, VxValue v) {
 }
 template <class Args> struct TakesCtx : std::false_type {};
 template <class... A> struct TakesCtx<std::tuple<VxCtx*, A...>> : std::true_type {};
+template <class R> struct Result { template <class F> static VxValue of(VxCtx* c, F&& f) { return Convert<std::decay_t<R>>::to(c, f()); } };
+template <> struct Result<void> { template <class F> static VxValue of(VxCtx* c, F&& f) { f(); return api()->none(c); } };
 struct Callable { virtual ~Callable() = default; virtual VxValue run(VxCtx*, int, const VxValue*) = 0; std::string name; };
 template <class F> struct CallableOf final : Callable {
     F f;
@@ -231,10 +233,8 @@ template <class F> struct CallableOf final : Callable {
         if constexpr (I == 0 && WITH_CTX) return (VxCtx*)c; else return argument<P>(c, v[I - (WITH_CTX ? 1 : 0)]);
     }
     template <size_t... I> VxValue go(VxCtx* c, const VxValue* v, std::index_sequence<I...>) {
-        using R = typename S::Result;
         (void)v;
-        if constexpr (std::is_void_v<R>) { f(one<I>(c, v)...); return api()->none(c); }
-        else return Convert<std::decay_t<R>>::to(c, f(one<I>(c, v)...));
+        return Result<typename S::Result>::of(c, [&]() -> typename S::Result { return f(one<I>(c, v)...); });
     }
     VxValue run(VxCtx* c, int argc, const VxValue* argv) override {
         constexpr size_t want = N - (WITH_CTX ? 1 : 0);
