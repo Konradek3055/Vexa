@@ -1,7 +1,7 @@
 # VX Engine – plan of the rebuild
 
-Written December 22, 2026, after an audit of the code. Work starts after the owner's go-ahead. The aim: a 2D/3D engine whose games look modern on a PC, run
-well on a phone, and whose editor is a pleasure to use. Godot is the measure for what it can do, Unreal for how a scene should look. One engine, one project
+Written December 22, 2026, after an audit of the code; changed December 23 after the owner's remarks (DirectX 11 and 12, PhysX, closer to Unity). Work starts after the owner's go-ahead. The aim: a 2D/3D engine whose games look modern on a PC, run
+well on a phone, and whose editor is a pleasure to use. Unity is the measure for how one works with it and what it can do, Unreal for how a scene should look. One engine, one project
 format, several targets: no separate "mobile engine".
 
 ## What the audit found
@@ -21,15 +21,27 @@ format, several targets: no separate "mobile engine".
 
 ## Decisions
 
-1. **Renderer: Vulkan first, OpenGL ES 3 stays** for old phones and as a reference. Between them and the engine lies a thin layer of our own (buffers, textures,
-   pipelines, passes as a render graph). The new renderer is made beside the old one and becomes the default when it passes the same pictures.
+1. **Renderer: four graphics APIs behind one thin layer of our own** (buffers, textures, pipelines, passes as a render graph). The engine above it does not know which one runs.
+
+   | API | Where | Role |
+   |---|---|---|
+   | Direct3D 12 | Windows 10/11 | default on Windows; ray tracing (DXR), mesh shaders later |
+   | Vulkan 1.3 (1.1 on phones) | Android, Linux, Windows by choice | default on Android and Linux; ray queries |
+   | Direct3D 11 | older Windows PCs and cards | the same picture without ray tracing and the heaviest effects |
+   | OpenGL ES 3 | old phones | fallback |
+
+   Shaders are written once in HLSL: DXC makes DXIL (D3D12) and SPIR-V (Vulkan), SPIRV-Cross makes the versions for D3D11 and ES 3. Vulkan and D3D12 come first and together, because they
+   work alike and keep the layer honest; D3D11 follows. The API is chosen by itself, or in the settings and with `--gfx d3d12|d3d11|vulkan|gles`. The new renderer is made beside the old one and
+   becomes the default when it passes the same pictures. CI can check D3D11 and D3D12 without a graphics card (WARP), and Vulkan with lavapipe.
 2. **Two quality paths, one set of materials.** *Desktop*: clustered lights, cascaded shadows, IBL, SSAO, reflections, TAA, volumetric fog. *Mobile*: forward+,
    made for tile-based GPUs, fewer passes, dynamic resolution. Every effect has a switch and a cheaper stand-in.
-3. **Ray tracing is an extra, never needed.** Ray queries (`VK_KHR_ray_query`) for shadows, reflections and ambient occlusion on GPUs that report them: RTX/RX
+3. **Ray tracing is an extra, never needed.** DXR 1.1 on D3D12 and `VK_KHR_ray_query` on Vulkan for shadows, reflections and ambient occlusion on GPUs that report them: RTX/RX
    and Arc on PC, and recent phones of the upper class. The same code serves both; without it the raster effects take over. Off by default on phones (heat, battery).
-4. **Physics: Jolt** (MIT) instead of an own solver: rotation, stacks, vehicles, ragdolls, character controller, continuous collision. Fixed step of 1/60 s with interpolation.
-   2D physics: Box2D v3 (MIT). Writing these ourselves would take long and end up worse; the VX API over them is ours.
-5. **Scene: objects made of components** in tight arrays; VX sees them through live properties instead of copies. Jobs on several cores for culling, animation, particles.
+4. **Physics: NVIDIA PhysX 5**, the family of engines behind the 3D physics of Unity (open source, Apache 2.0/BSD-3), instead of an own solver: rotation, stacks, vehicles, ragdolls, character controller,
+   continuous collision. It runs on the CPU everywhere; simulation on an NVIDIA GPU is an extra for PCs. Fixed step of 1/60 s with interpolation. 2D physics: Box2D v3 (MIT), which Unity uses as well.
+   NVIDIA ships build files for Windows and Linux (x64, ARM64) but not for Android; the O3DE project has run PhysX 5.1 there. So stage 3 starts with an Android build of the CPU part. Should that fail, phones
+   get PhysX 4.1, which supports Android officially, behind the same VX API.
+5. **Scene: objects made of components** in tight arrays; VX sees them through live properties instead of copies. The model is the one Unity users know: GameObject + components, prefabs with variants, scenes, `start()` / `update()` / `fixed_update()` / `on_collision_enter()`. Jobs on several cores for culling, animation, particles.
 6. **Everything measured.** Reference scenes, pictures compared in CI, frame times written down before and after each stage.
 
 ## Stages
@@ -40,11 +52,11 @@ Each stage ends with something the owner can start and look at, on `beta`, with 
 |---|---|---|
 | 0 | **Safety net** | reference scenes and pictures of today, a benchmark scene (10,000 objects, 100 lights), profiler overlay (CPU, GPU, memory) |
 | 1 | **New core** | `engine.cpp` split into modules, components, jobs, fixed step; the same games run as before, measurably faster |
-| 2 | **Vulkan renderer, first picture** | render graph, PBR with IBL, cascaded shadows, culling, instancing, HDR and tone mapping, TAA; a showcase scene beside today's |
-| 3 | **Physics** | Jolt and Box2D behind the VX API: falling towers, vehicles, characters, ragdolls |
+| 2 | **New renderer, first picture** (D3D12 and Vulkan, then D3D11) | render graph, PBR with IBL, cascaded shadows, culling, instancing, HDR and tone mapping, TAA; a showcase scene beside today's |
+| 3 | **Physics** | PhysX and Box2D behind the VX API: falling towers, vehicles, characters, ragdolls |
 | 4 | **Assets** | import once into a cache: compressed textures (BC7/ASTC), mesh LODs, streaming; hot reload |
-| 5 | **Editor** | new look, docking layouts, gizmos and snapping, material editor, animation state machine, terrain, asset browser with previews, build button for Windows, Linux and Android |
-| 6 | **Runtime and Android** | small player without the editor, APK export, quality levels chosen from the GPU, thermal control (ADPF), Vulkan with fallback to ES 3 |
+| 5 | **Editor** | laid out like Unity (Hierarchy, Scene/Game, Inspector, Project, Console), docking layouts, gizmos and snapping, material editor, animation state machine, terrain, asset browser with previews, build button for Windows, Linux and Android |
+| 6 | **Runtime and Android** | small player without the editor, APK export, quality levels chosen from the GPU, thermal control (ADPF), Vulkan with fallback to ES 3; on Windows the best of D3D12, Vulkan and D3D11 |
 | 7 | **The look** | SSR, volumetric fog and clouds, global illumination (probes first), decals, GPU particles, water; ray queries where the GPU has them |
 | 8 | **Mobile editor** | an interface made for touch (not a shrunken desktop), on the same core |
 | 9 | **AI and network** | the JSON API extended for AI tools, scenes from a description, multiplayer basics |
@@ -52,6 +64,8 @@ Each stage ends with something the owner can start and look at, on `beta`, with 
 Stages 0–3 are the foundation and come in this order. After stage 2 the owner looks at the picture and says what should change before the rest follows.
 
 ## What this plan does not promise
+
+Four graphics APIs cost time: every effect has to be right on each of them. That is why D3D11 and ES 3 get the simpler versions of the heavy effects.
 
 Nanite, Lumen, MetaHuman and the tools around them are the work of hundreds of people over many years. The aim is a clean, fast engine with modern lighting, whose structure
 leaves room for more. Real phones and graphics cards are needed for testing: CI only has a software renderer, so speed and ray tracing are checked on the owner's PC (RTX 4070) and phone.
