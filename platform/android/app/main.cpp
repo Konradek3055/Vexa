@@ -1,0 +1,344 @@
+// VX Engine as an app: the editor on a phone, drawn with Vulkan. Android's part is Main.java; here are the window, the fingers and the loop.
+#include <android/asset_manager.h>
+#include <android/log.h>
+#include <android_native_app_glue.h>
+#include <jni.h>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <unistd.h>
+
+#include "../../desktop/editor.h"
+#include "../../desktop/screen.h"
+
+namespace fs = std::filesystem;
+using namespace vxe;
+
+namespace {
+
+void say(const std::string& s) { __android_log_write(ANDROID_LOG_INFO, "vxengine", s.c_str()); }
+
+// ---- what Java tells from its own threads
+struct FromJava {
+    std::mutex lock;
+    struct Typed { std::string text; int key; };
+    std::vector<Typed> typed;
+    std::vector<std::string> files;
+    int edge[4] = {};
+} java;
+
+std::string text(JNIEnv* env, jstring s) {                  // UTF-16 → UTF-8; Java's own "UTF-8" writes emoji in its own way
+    if (!s) return "";
+    const jsize n = env->GetStringLength(s);
+    const jchar* c = env->GetStringChars(s, nullptr);
+    std::string o;
+    for (jsize i = 0; i < n; i++) {
+        uint32_t u = c[i];
+        if (u >= 0xD800 && u < 0xDC00 && i + 1 < n && c[i + 1] >= 0xDC00 && c[i + 1] < 0xE000) u = 0x10000 + ((u - 0xD800) << 10) + (c[++i] - 0xDC00u);
+        if (u < 0x80) o += (char)u;
+        else if (u < 0x800) { o += (char)(0xC0 | u >> 6); o += (char)(0x80 | (u & 63)); }
+        else if (u < 0x10000) { o += (char)(0xE0 | u >> 12); o += (char)(0x80 | (u >> 6 & 63)); o += (char)(0x80 | (u & 63)); }
+        else { o += (char)(0xF0 | u >> 18); o += (char)(0x80 | (u >> 12 & 63)); o += (char)(0x80 | (u >> 6 & 63)); o += (char)(0x80 | (u & 63)); }
+    }
+    env->ReleaseStringChars(s, c);
+    return o;
+}
+
+/** Calls a method of Main. */
+class Java {
+public:
+    explicit Java(ANativeActivity* a) : activity(a) { a->vm->AttachCurrentThread(&env, nullptr); cls = (jclass)env->NewGlobalRef(env->GetObjectClass(a->clazz)); }
+    ~Java() { env->DeleteGlobalRef(cls); activity->vm->DetachCurrentThread(); }
+    void call(const char* name) { env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "()V")); clear(); }
+    void call(const char* name, bool v) { env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "(Z)V"), (jboolean)v); clear(); }
+    void call(const char* name, const std::string& s) {
+        jstring j = make(s);
+        env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "(Ljava/lang/String;)V"), j);
+        clear();
+        env->DeleteLocalRef(j);
+    }
+    std::string ask(const char* name) {
+        auto j = (jstring)env->CallObjectMethod(activity->clazz, env->GetMethodID(cls, name, "()Ljava/lang/String;"));
+        if (env->ExceptionCheck()) { clear(); return ""; }
+        std::string s = text(env, j);
+        env->DeleteLocalRef(j);
+        return s;
+    }
+
+private:
+    ANativeActivity* activity;
+    JNIEnv* env = nullptr;
+    jclass cls = nullptr;
+    void clear() { if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); } }
+    jstring make(const std::string& s) {
+        std::u16string o;
+        for (size_t i = 0; i < s.size();) {
+            const auto c = (unsigned char)s[i];
+            const int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+            uint32_t u = n == 1 ? c : c & (0xFFu >> (n + 1));
+            for (int k = 1; k < n && i + (size_t)k < s.size(); k++) u = u << 6 | ((unsigned char)s[i + (size_t)k] & 63u);
+            i += (size_t)n;
+            if (u >= 0x10000) { o += (char16_t)(0xD800 + ((u - 0x10000) >> 10 & 0x3FF)); o += (char16_t)(0xDC00 + (u & 0x3FF)); } else o += (char16_t)u;
+        }
+        return env->NewString((const jchar*)o.data(), (jsize)o.size());
+    }
+};
+
+struct App {
+    android_app* android = nullptr;
+    std::unique_ptr<gpu::Device> dev;
+    std::unique_ptr<UiRenderer> ui;
+    std::unique_ptr<Editor> editor;
+    Shell shell;
+    bool window = false, active = false, failed = false;
+    // fingers
+    struct Finger { int id; float x, y; };
+    std::vector<Finger> fingers;
+    bool mouse = false;                      // the first finger plays the mouse until a second one comes
+    float midX = 0, midY = 0, spread = 0;
+    bool two = false;
+};
+
+void command(android_app* a, int32_t c) {
+    App& app = *(App*)a->userData;
+    if (c == APP_CMD_INIT_WINDOW && a->window) {
+        app.window = true;
+        if (app.dev) app.dev->attach(a->window, ANativeWindow_getWidth(a->window), ANativeWindow_getHeight(a->window));
+    } else if (c == APP_CMD_TERM_WINDOW) {
+        app.window = false;
+        if (app.dev) app.dev->attach(nullptr, 0, 0);
+    } else if (c == APP_CMD_GAINED_FOCUS || c == APP_CMD_RESUME) app.active = true;
+    else if (c == APP_CMD_PAUSE) { app.active = false; if (app.editor) app.editor->sleep(); }
+}
+
+ImGuiKey keyOf(int c) {
+    switch (c) {
+        case AKEYCODE_DEL: return ImGuiKey_Backspace; case AKEYCODE_FORWARD_DEL: return ImGuiKey_Delete; case AKEYCODE_ENTER: return ImGuiKey_Enter;
+        case AKEYCODE_TAB: return ImGuiKey_Tab; case AKEYCODE_DPAD_LEFT: return ImGuiKey_LeftArrow; case AKEYCODE_DPAD_RIGHT: return ImGuiKey_RightArrow;
+        case AKEYCODE_DPAD_UP: return ImGuiKey_UpArrow; case AKEYCODE_DPAD_DOWN: return ImGuiKey_DownArrow; case AKEYCODE_ESCAPE: return ImGuiKey_Escape;
+        case AKEYCODE_SPACE: return ImGuiKey_Space; case AKEYCODE_MOVE_HOME: return ImGuiKey_Home; case AKEYCODE_MOVE_END: return ImGuiKey_End;
+        case AKEYCODE_PAGE_UP: return ImGuiKey_PageUp; case AKEYCODE_PAGE_DOWN: return ImGuiKey_PageDown;
+        case AKEYCODE_SHIFT_LEFT: return ImGuiKey_LeftShift; case AKEYCODE_SHIFT_RIGHT: return ImGuiKey_RightShift; case AKEYCODE_CTRL_LEFT: return ImGuiKey_LeftCtrl;
+        default:
+            if (c >= AKEYCODE_A && c <= AKEYCODE_Z) return (ImGuiKey)(ImGuiKey_A + (c - AKEYCODE_A));
+            if (c >= AKEYCODE_0 && c <= AKEYCODE_9) return (ImGuiKey)(ImGuiKey_0 + (c - AKEYCODE_0));
+            return ImGuiKey_None;
+    }
+}
+
+int32_t input(android_app* a, AInputEvent* e) {
+    App& app = *(App*)a->userData;
+    if (!app.editor) return 0;
+    ImGuiIO& io = ImGui::GetIO();
+    if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY) {
+        const int code = AKeyEvent_getKeyCode(e), act = AKeyEvent_getAction(e);
+        if (code == AKEYCODE_BACK) {
+            if (act == AKEY_EVENT_ACTION_UP && !app.editor->back()) ANativeActivity_finish(a->activity);
+            return 1;
+        }
+        const ImGuiKey k = keyOf(code);
+        const int meta = AKeyEvent_getMetaState(e);
+        io.AddKeyEvent(ImGuiMod_Ctrl, (meta & AMETA_CTRL_ON) != 0);
+        io.AddKeyEvent(ImGuiMod_Shift, (meta & AMETA_SHIFT_ON) != 0);
+        if (k == ImGuiKey_None) return 0;
+        io.AddKeyEvent(k, act == AKEY_EVENT_ACTION_DOWN);
+        return 1;
+    }
+    if (AInputEvent_getType(e) != AINPUT_EVENT_TYPE_MOTION) return 0;
+    const int32_t raw = AMotionEvent_getAction(e), act = raw & AMOTION_EVENT_ACTION_MASK;
+    const auto which = (size_t)((raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+    const float s = 1 / app.shell.scale;
+    if (AInputEvent_getSource(e) == AINPUT_SOURCE_MOUSE) {  // a mouse or a trackpad at the phone
+        io.AddMousePosEvent(AMotionEvent_getX(e, 0) * s, AMotionEvent_getY(e, 0) * s);
+        const int b = AMotionEvent_getButtonState(e);
+        io.AddMouseButtonEvent(0, (b & AMOTION_EVENT_BUTTON_PRIMARY) != 0);
+        io.AddMouseButtonEvent(1, (b & AMOTION_EVENT_BUTTON_SECONDARY) != 0);
+        if (act == AMOTION_EVENT_ACTION_SCROLL) io.AddMouseWheelEvent(0, AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_VSCROLL, 0));
+        return 1;
+    }
+    app.fingers.clear();
+    const bool up = act == AMOTION_EVENT_ACTION_UP || act == AMOTION_EVENT_ACTION_CANCEL;
+    if (!up)
+        for (size_t i = 0; i < AMotionEvent_getPointerCount(e); i++) {
+            if (act == AMOTION_EVENT_ACTION_POINTER_UP && i == which) continue;
+            app.fingers.push_back({AMotionEvent_getPointerId(e, i), AMotionEvent_getX(e, i) * s, AMotionEvent_getY(e, i) * s});
+        }
+    io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+    if (act == AMOTION_EVENT_ACTION_DOWN && !app.fingers.empty()) {
+        io.AddMousePosEvent(app.fingers[0].x, app.fingers[0].y);
+        io.AddMouseButtonEvent(0, true);
+        app.mouse = true;
+    } else if (app.fingers.size() > 1 && app.mouse) {       // two fingers are a gesture, not a click
+        io.AddMouseButtonEvent(0, false);
+        app.editor->letGo();
+        app.mouse = false;
+    } else if (app.mouse && !app.fingers.empty()) io.AddMousePosEvent(app.fingers[0].x, app.fingers[0].y);
+    else if (up && app.mouse) {
+        io.AddMouseButtonEvent(0, false);
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        app.mouse = false;
+    }
+    return 1;
+}
+
+void gesture(App& app) {
+    Shell& sh = app.shell;
+    sh.pinch = 1; sh.panX = sh.panY = 0;
+    sh.fingers = (int)app.fingers.size();
+    sh.touches.clear();
+    for (const App::Finger& f : app.fingers) sh.touches.push_back({f.id, f.x, f.y, true});
+    if (app.fingers.size() < 2) { app.two = false; return; }
+    const App::Finger &a = app.fingers[0], &b = app.fingers[1];
+    const float mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = std::max(20.0f, std::hypot(a.x - b.x, a.y - b.y));
+    if (app.two) { sh.panX = mx - app.midX; sh.panY = my - app.midY; sh.pinch = d / app.spread; }
+    app.midX = mx; app.midY = my; app.spread = d; app.two = true;
+}
+
+/** The example projects of the APK, once: what the user changed later stays. */
+void unpack(AAssetManager* am, const fs::path& to) {
+    auto read = [&](const std::string& name, std::string& out) {
+        AAsset* a = AAssetManager_open(am, name.c_str(), AASSET_MODE_BUFFER);
+        if (!a) return false;
+        out.assign((const char*)AAsset_getBuffer(a), (size_t)AAsset_getLength64(a));
+        AAsset_close(a);
+        return true;
+    };
+    std::string list;
+    if (!read("projects.txt", list)) return;
+    std::error_code ec;
+    size_t at = 0;
+    while (at < list.size()) {
+        size_t end = list.find('\n', at);
+        if (end == std::string::npos) end = list.size();
+        const std::string name = list.substr(at, end - at);
+        at = end + 1;
+        const fs::path f = to / fs::u8path(name);
+        std::string bytes;
+        if (name.empty() || fs::exists(f, ec) || !read("projects/" + name, bytes)) continue;
+        fs::create_directories(f.parent_path(), ec);
+        std::ofstream(f, std::ios::binary).write(bytes.data(), (std::streamsize)bytes.size());
+    }
+}
+
+void run(App& app) {
+    android_app* a = app.android;
+    Java main(a->activity);
+    static Java* m;
+    m = &main;
+    const fs::path home = a->activity->internalDataPath;
+    std::error_code ec;
+    fs::create_directories(home, ec);
+    if (chdir(home.c_str()) != 0) say("no folder of the app");
+    app.shell.phone = true;
+    app.shell.projects = (home / "projects").string();
+    app.shell.scale = std::clamp((float)AConfiguration_getDensity(a->config) / 160.0f, 1.0f, 4.0f);
+    app.shell.pick = [] { m->call("choose"); };
+    app.shell.exportFile = [](const std::string& p) { m->call("export", p); };
+    unpack(a->activity->assetManager, home / "projects");
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
+    for (const char* f : {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf", "/system/fonts/DroidSans.ttf"})
+        if (fs::exists(f, ec)) { io.Fonts->AddFontFromFileTTF(f, 16.0f); break; }
+    if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
+    for (const char* f : {"/system/fonts/DroidSansMono.ttf", "/system/fonts/CutiveMono.ttf"})
+        if (fs::exists(f, ec)) { io.Fonts->AddFontFromFileTTF(f, 15.0f); break; }
+    ImGui::StyleColorsDark();
+    ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+    static std::string clip;
+    pio.Platform_GetClipboardTextFn = [](ImGuiContext*) { clip = m->ask("clipboard"); return clip.c_str(); };
+    pio.Platform_SetClipboardTextFn = [](ImGuiContext*, const char* t) { m->call("copy", t); };
+
+    auto last = std::chrono::steady_clock::now();
+    bool keyboard = false;
+    int quiet = 0;
+    while (!a->destroyRequested) {
+        const bool draws = app.window && app.active && !app.failed;
+        android_poll_source* src = nullptr;
+        while (ALooper_pollOnce(draws ? 0 : 200, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; if (!draws) break; }
+        if (a->destroyRequested) break;
+        if (!(app.window && app.active) || app.failed) { last = std::chrono::steady_clock::now(); continue; }
+        const int w = ANativeWindow_getWidth(a->window), h = ANativeWindow_getHeight(a->window);
+        if (w < 1 || h < 1) continue;
+        if (!app.dev) {
+            gpu::Options o;
+            o.api = gpu::Api::Vulkan;
+            o.window.native = a->window; o.window.w = w; o.window.h = h;
+            std::string err;
+            app.dev = gpu::create(o, err);
+            if (!app.dev) { say("No graphics: " + err); app.failed = true; ANativeActivity_finish(a->activity); continue; }
+            say("Graphics: " + app.dev->caps().device);
+            app.ui = std::make_unique<UiRenderer>(*app.dev);
+            // the project that was open last, else the example
+            std::string first = (home / "projects/courtyard/courtyard.vxp").string(), was;
+            if (std::ifstream f(home / "last.txt"); f && std::getline(f, was) && fs::exists(fs::u8path(was), ec)) first = was;
+            app.editor = std::make_unique<Editor>(app.shell, *app.dev, first);
+        }
+        {
+            std::lock_guard<std::mutex> l(java.lock);
+            for (const auto& t : java.typed) {
+                if (t.key) { const ImGuiKey k = keyOf(t.key); if (k != ImGuiKey_None) { io.AddKeyEvent(k, true); io.AddKeyEvent(k, false); } }
+                else io.AddInputCharactersUTF8(t.text.c_str());
+            }
+            java.typed.clear();
+            for (const std::string& f : java.files) { if (f[0] == '!') app.editor->tell(f.substr(1)); else app.editor->receive(f); }
+            java.files.clear();
+            for (int i = 0; i < 4; i++) app.shell.edge[i] = (float)java.edge[i] / app.shell.scale;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::chrono::duration<float>(now - last).count();
+        last = now;
+        gesture(app);
+        app.dev->resize(w, h);
+        if (!app.dev->begin()) { usleep(5000); continue; }
+        io.DisplaySize = ImVec2((float)w / app.shell.scale, (float)h / app.shell.scale);
+        io.DisplayFramebufferScale = ImVec2(app.shell.scale, app.shell.scale);
+        io.DeltaTime = std::clamp(dt, 0.0001f, 0.25f);
+        ImGui::NewFrame();
+        app.editor->frame(dt);
+        ImGui::Render();
+        app.ui->draw(ImGui::GetDrawData(), app.dev->backbuffer());
+        app.dev->end(true);
+        if (static bool first = true; first) { first = false; say("First picture"); }
+        app.editor->between();
+        for (const std::string& s : app.dev->messages) say(s);
+        app.dev->messages.clear();
+        // the keyboard goes away only when nothing wanted it for a few frames: moving to the next field must not close it
+        quiet = app.shell.wantsText ? 0 : quiet + 1;
+        if (app.shell.wantsText != keyboard && (app.shell.wantsText || quiet > 8)) { keyboard = app.shell.wantsText; main.call("keyboard", keyboard); }
+        if (app.editor->wantsQuit()) ANativeActivity_finish(a->activity);
+    }
+    if (app.editor) { app.editor->sleep(); app.dev->wait(); }
+    app.editor.reset();
+    app.ui.reset();
+    app.dev.reset();
+    ImGui::DestroyContext();
+}
+
+}  // namespace
+
+extern "C" {
+JNIEXPORT void JNICALL Java_dev_vexa_engine_Main_typed(JNIEnv* env, jclass, jstring s) { std::string t = text(env, s); std::lock_guard<std::mutex> l(java.lock); if (t == "\n") java.typed.push_back({"", AKEYCODE_ENTER}); else java.typed.push_back({t, 0}); }
+JNIEXPORT void JNICALL Java_dev_vexa_engine_Main_key(JNIEnv*, jclass, jint c) { std::lock_guard<std::mutex> l(java.lock); java.typed.push_back({"", c}); }
+JNIEXPORT void JNICALL Java_dev_vexa_engine_Main_picked(JNIEnv* env, jclass, jstring s) { std::string t = text(env, s); std::lock_guard<std::mutex> l(java.lock); if (!t.empty()) java.files.push_back(t); }
+JNIEXPORT void JNICALL Java_dev_vexa_engine_Main_edges(JNIEnv*, jclass, jint l, jint t, jint r, jint b) { std::lock_guard<std::mutex> g(java.lock); java.edge[0] = l; java.edge[1] = t; java.edge[2] = r; java.edge[3] = b; }
+}
+
+void android_main(android_app* a) {
+    App app;
+    app.android = a;
+    a->userData = &app;
+    a->onAppCmd = command;
+    a->onInputEvent = input;
+    try { run(app); } catch (std::exception& e) { say(std::string("Error: ") + e.what()); ANativeActivity_finish(a->activity); while (!a->destroyRequested) { android_poll_source* s = nullptr; if (ALooper_pollOnce(-1, nullptr, nullptr, (void**)&s) >= 0 && s) s->process(a, s); } }
+}

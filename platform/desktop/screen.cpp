@@ -1,5 +1,6 @@
 #include "screen.h"
 
+#ifndef __ANDROID__
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
 #endif
@@ -8,12 +9,13 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #endif
+#endif
 #include <imgui.h>
 
 #include <algorithm>
 #include <cstring>
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__ANDROID__)
 // from vulkan_core.h, which GLFW does not need
 extern "C" int glfwCreateWindowSurface(void* instance, GLFWwindow* window, const void* allocator, uint64_t* surface);
 #endif
@@ -22,6 +24,7 @@ namespace vxe {
 
 using namespace gpu;
 
+#ifndef __ANDROID__
 GLFWwindow* makeWindow(int w, int h, const char* title) {
     glfwDefaultWindowHints();
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -49,6 +52,8 @@ std::unique_ptr<Device> makeDevice(GLFWwindow* win, Api api, std::string& error)
     }
     return create(o, error);
 }
+
+#endif
 
 // ---------------------------------------------------------------------------------------------- Dear ImGui
 
@@ -141,6 +146,7 @@ void UiRenderer::draw(ImDrawData* data, Texture* target) {
 
 // ---------------------------------------------------------------------------------------------- pictures
 
+#ifndef __ANDROID__
 Shots::Shots(Api api) {
     std::string e;
     dev = makeDevice(nullptr, api, e);
@@ -165,5 +171,7 @@ std::vector<uint8_t> Shots::take(Engine& eng, int w, int h) {
     dev->messages.clear();
     return px;
 }
+
+#endif
 
 }  // namespace vxe

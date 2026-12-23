@@ -4,10 +4,12 @@
 // editor with colours and suggestions, Console, Animation (clip preview), Graphs (visual scripts).
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -17,10 +19,11 @@
 #include "../../src/app/visual.h"
 #include "screen.h"
 
-struct GLFWwindow;
 class TextEditor;
 
 namespace vxe {
+
+inline float labelWidth = 136;             // where the values of the Inspector begin
 
 struct Thumb { gpu::Texture* tex = nullptr; int w = 0, h = 0; bool tried = false; };
 
@@ -31,9 +34,24 @@ struct AssetItem {
     bool embedded = false;
 };
 
+/** What the editor asks of the program around it: a window on a PC, the app on a phone. */
+struct Shell {
+    std::function<void(const std::string&)> title = [](const std::string&) {};
+    std::function<void(const std::string&)> exportFile;  // phones: the user chooses where a copy of this file goes
+    float edge[4] = {};                               // left, top, right, bottom: the camera hole and the keyboard, in units
+    std::function<void()> pick;                       // phones: the file chooser of the system; the file comes back through dropFiles()
+    bool phone = false;                               // big buttons, sheets instead of docked panels
+    float scale = 1;                                  // pixels in a unit of the interface
+    std::string projects;                             // phones: the folder with the projects
+    float pinch = 1, panX = 0, panY = 0;              // two fingers in this frame
+    int fingers = 0;
+    std::vector<Touch> touches;                       // all of them, in units of the interface
+    bool wantsText = false;                           // the keyboard of the phone should be there
+};
+
 class Editor {
 public:
-    Editor(GLFWwindow* win, gpu::Device& dev, std::string path);
+    Editor(Shell& shell, gpu::Device& dev, std::string path);
     ~Editor();
     /** One frame of the interface (call between ImGui::NewFrame and ImGui::Render). */
     void frame(float dt);
@@ -51,9 +69,19 @@ public:
     void resetLayout() { layoutPending = true; }
     /** Files dropped on the window (Explorer) → import into the project. */
     void dropFiles(const std::vector<std::string>& files);
+    /** Phones: a file the user chose. A project becomes a project of the app, anything else a file of the open project. */
+    void receive(const std::string& file);
+    /** Phones: a message of the program around the editor. */
+    void tell(const std::string& text) { status(text); }
+    /** Phones: the button "back". false: there is nothing left to close. */
+    bool back();
+    /** Phones: the app goes to the background and may never return. */
+    void sleep();
+    /** A second finger came: what the first one began is dropped. */
+    void letGo();
 
 private:
-    GLFWwindow* win;
+    Shell& shell;
     gpu::Device& dev;
     std::string otherApi;
     std::string path;
@@ -143,6 +171,7 @@ private:
 
     // ---- core
     void rebuild();
+    void viewFromGame();
     void snapshot();
     void doUndo();
     void doRedo();
@@ -168,6 +197,19 @@ private:
     std::vector<std::string> behaviourClasses();
 
     // ---- windows
+    /** ImGui::Begin; on a phone the panel fills its sheet. */
+    bool panel(const char* name);
+    void phoneFrame(float dt);
+    bool phoneButton(const char* id, const char* icon, float x, float y, float size, bool on, const char* tip, float width = 0);
+    /** Size of a picture for that many units; a phone has more pixels than its GPU can fill. */
+    int pixels(int units) const { const float k = shell.phone ? (renderer.quality.level == 0 ? 0.6f : renderer.quality.level == 1 ? 0.75f : 1.0f) : 1.0f; return std::max(16, (int)((float)units * std::max(1.0f, shell.scale * k))); }
+    void phoneMenu();
+    void longPress();
+    void shareProject();
+    void touchScroll();
+    ImVec2 sheetAt, sheetSize;
+    std::string sheet;                                // the panel that is open on a phone
+    bool drawer = false;                              // the menu
     void menuBar();
     void toolbar();
     void hierarchy();

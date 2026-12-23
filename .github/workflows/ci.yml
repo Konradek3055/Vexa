@@ -167,6 +167,41 @@ jobs:
           python3 tests/jit.py ./vx --programs 60 --seed $GITHUB_RUN_NUMBER
           python3 tests/build.py ./vx
 
+  android:
+    # VX Engine as an app: the APK, and a run of it in an emulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - name: APK
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build
+          export ANDROID_NDK=$ANDROID_NDK_LATEST_HOME
+          export BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1) PLATFORM=$ANDROID_HOME/platforms/android-35
+          [ -d $PLATFORM ] || PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -1)
+          ABIS=x86_64 WORK=$PWD/build-apk platform/android/build_apk.sh emulator.apk
+          ABIS=arm64-v8a WORK=$PWD/build-apk platform/android/build_apk.sh vxengine-arm64.apk
+      - uses: actions/upload-artifact@v6
+        with: { name: vxengine-android, path: vxengine-arm64.apk }
+      - name: Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: tests/engine/android.sh emulator.apk
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: android-shots, path: shots }
+
   windows:
     # VX Engine for Windows: vxengine.exe + vx.exe + examples
     runs-on: windows-latest

@@ -157,7 +157,7 @@ static int runApi(const std::string& path, const std::vector<std::string>& args,
 
 
 /** The editor; when another graphics API is chosen in it, the window is opened again. */
-static int runEditor(std::string path, std::string api) {
+static int runEditor(std::string path, std::string api, bool phone) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -174,17 +174,27 @@ static int runEditor(std::string path, std::string api) {
     int rc = 0;
     for (bool again = true; again;) {
         again = false;
-        GLFWwindow* win = makeWindow(1600, 900, "VX Engine");
+        GLFWwindow* win = makeWindow(phone ? 1380 : 1600, phone ? 636 : 900, "VX Engine");
         if (!win) { fprintf(stderr, "No window\n"); rc = 1; break; }
         std::string err;
         auto dev = makeDevice(win, apiFrom(api), err);
         if (!dev && apiFrom(api) != gpu::Api::Auto) { fprintf(stderr, "%s: %s\n", api.c_str(), err.c_str()); api = "auto"; dev = makeDevice(win, gpu::Api::Auto, err); }
         if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); glfwDestroyWindow(win); rc = 1; break; }
-        if (!getenv("VXE_WINDOW")) glfwMaximizeWindow(win);
+        if (!getenv("VXE_WINDOW") && !phone) glfwMaximizeWindow(win);
+        // the interface works in units of its own: on a dense screen a unit has more pixels
+        static Shell shell;
+        shell = Shell();
+        shell.phone = phone;
+        shell.title = [win](const std::string& t) { glfwSetWindowTitle(win, t.c_str()); };
+        float cs = 1, csy = 1;
+        glfwGetWindowContentScale(win, &cs, &csy);
+        shell.scale = phone ? 1.5f : std::clamp(std::round(cs * 4) / 4, 1.0f, 4.0f);
+        if (phone) shell.projects = utf8(fs::current_path() / "projects");
         ImGui_ImplGlfw_InitForOther(win, true);
+        glfwSetCursorPosCallback(win, [](GLFWwindow* w, double x, double y) { ImGui_ImplGlfw_CursorPosCallback(w, x / (double)shell.scale, y / (double)shell.scale); });
         {
             UiRenderer ui(*dev);
-            Editor ed(win, *dev, path);
+            Editor ed(shell, *dev, path);
             if (firstRun) ed.resetLayout();
             firstRun = false;
             // files dragged from the Explorer → import into the project
@@ -208,6 +218,10 @@ static int runEditor(std::string path, std::string api) {
                 dev->resize(w, h);
                 if (!dev->begin()) continue;
                 ImGui_ImplGlfw_NewFrame();
+                io.DisplaySize = ImVec2((float)w / shell.scale, (float)h / shell.scale);
+                io.DisplayFramebufferScale = ImVec2(shell.scale, shell.scale);
+                shell.touches.clear();
+                if (phone && io.MouseDown[0]) shell.touches.push_back({0, io.MousePos.x, io.MousePos.y, true});
                 ImGui::NewFrame();
                 ed.frame(dt);
                 ImGui::Render();
@@ -232,10 +246,12 @@ int main(int argc, char** argv) {
     fs::path exeDir = fs::absolute(argv[0], ec).parent_path();
     std::vector<std::string> args(argv + 1, argv + argc);
     std::string mode = "edit", path, api = "auto";
+    bool phone = false;
     std::vector<std::string> extra;
     for (size_t i = 0; i < args.size(); i++) {
         const std::string& a = args[i];
         if (a == "--play" || a == "--api" || a == "--test") mode = a.substr(2);
+        else if (a == "--phone") phone = true;
         else if (a == "--vulkan" || a == "--d3d12" || a == "--d3d11") api = a.substr(2);
         else if (a == "--frames" || a == "--shot" || a == "--keys") { if (i + 1 < args.size()) { extra.push_back(a); extra.push_back(args[++i]); } }
         else if (path.empty()) path = fs::absolute(a, ec).string();
@@ -251,7 +267,7 @@ int main(int argc, char** argv) {
     else if (mode == "test") { if (extra.empty()) extra = {"--frames", "120"}; rc = runApi(path, extra, apiFrom(api)); }
     else {
         if (path.empty() && fs::exists("examples/courtyard/courtyard.vxp")) path = fs::absolute("examples/courtyard/courtyard.vxp", ec).string();
-        rc = runEditor(path, api);
+        rc = runEditor(path, api, phone);
     }
     glfwTerminate();
     return rc;

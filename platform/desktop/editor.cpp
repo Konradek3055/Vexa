@@ -2,8 +2,6 @@
 // undo/redo, Play/Pause/Step, scenes, prefabs, vector icons.
 #include "editor.h"
 
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -159,6 +157,21 @@ void draw(const char* k, float x, float y, float s, unsigned col) {
         else { d->AddLine(ImVec2(cx, cy), ImVec2(cx + r * 0.7f, cy - r * 0.7f), c, 1.6f); d->AddLine(ImVec2(cx, cy), ImVec2(cx, cy - r), c, 1.6f); d->AddLine(ImVec2(cx, cy), ImVec2(cx - r * 0.8f, cy + r * 0.4f), c, 1.6f); }
     } else if (n == "plus") { d->AddLine(ImVec2(cx - r, cy), ImVec2(cx + r, cy), c, 2); d->AddLine(ImVec2(cx, cy - r), ImVec2(cx, cy + r), c, 2); }
     else if (n == "grid") { for (int i = 0; i < 4; i++) { float t = 0.2f + i * 0.2f; d->AddLine(ImVec2(x + s * t, y + s * 0.2f), ImVec2(x + s * t, y + s * 0.8f), c, 1.2f); d->AddLine(ImVec2(x + s * 0.2f, y + s * t), ImVec2(x + s * 0.8f, y + s * t), c, 1.2f); } }
+    else if (n == "menu") { for (int i = 0; i < 3; i++) d->AddLine(ImVec2(x + s * 0.12f, y + s * (0.25f + 0.25f * i)), ImVec2(x + s * 0.88f, y + s * (0.25f + 0.25f * i)), c, s * 0.09f); }
+    else if (n == "tree") { d->AddLine(ImVec2(x + s * 0.2f, y + s * 0.15f), ImVec2(x + s * 0.2f, y + s * 0.82f), c, s * 0.07f); for (int i = 0; i < 3; i++) { const float t = y + s * (0.22f + 0.3f * i); d->AddLine(ImVec2(x + s * 0.2f, t), ImVec2(x + s * 0.4f, t), c, s * 0.07f); d->AddRectFilled(ImVec2(x + s * 0.46f, t - s * 0.08f), ImVec2(x + s * 0.9f, t + s * 0.08f), c, 1); } }
+    else if (n == "undo" || n == "redo") {
+        const float m = n == "undo" ? 1.0f : -1.0f;
+        d->PathArcTo(ImVec2(cx, cy + s * 0.1f), s * 0.28f, m > 0 ? -2.4f : -0.74f, m > 0 ? 1.3f : -4.44f, 14); d->PathStroke(c, 0, s * 0.09f);
+        const ImVec2 e(cx - m * s * 0.21f, cy - s * 0.09f);
+        d->AddTriangleFilled(ImVec2(e.x - m * s * 0.2f, e.y + s * 0.02f), ImVec2(e.x + m * s * 0.12f, e.y - s * 0.24f), ImVec2(e.x + m * s * 0.12f, e.y + s * 0.18f), c);
+    }
+    else if (n == "sliders") { const float k[3] = {0.65f, 0.35f, 0.6f}; for (int i = 0; i < 3; i++) { const float t = y + s * (0.22f + 0.28f * i); d->AddLine(ImVec2(x + s * 0.1f, t), ImVec2(x + s * 0.9f, t), c, s * 0.07f); d->AddCircleFilled(ImVec2(x + s * k[i], t), s * 0.11f, c); } }
+    else if (n == "bin") { d->AddLine(ImVec2(x + s * 0.15f, y + s * 0.26f), ImVec2(x + s * 0.85f, y + s * 0.26f), c, s * 0.08f); d->AddLine(ImVec2(x + s * 0.4f, y + s * 0.14f), ImVec2(x + s * 0.6f, y + s * 0.14f), c, s * 0.08f); d->AddRect(ImVec2(x + s * 0.25f, y + s * 0.3f), ImVec2(x + s * 0.75f, y + s * 0.88f), c, 2, 0, s * 0.08f); }
+    else if (n == "close") { d->AddLine(ImVec2(x + s * 0.22f, y + s * 0.22f), ImVec2(x + s * 0.78f, y + s * 0.78f), c, s * 0.1f); d->AddLine(ImVec2(x + s * 0.78f, y + s * 0.22f), ImVec2(x + s * 0.22f, y + s * 0.78f), c, s * 0.1f); }
+    else if (n == "back") { d->AddLine(ImVec2(x + s * 0.65f, y + s * 0.18f), ImVec2(x + s * 0.32f, y + s * 0.5f), c, s * 0.1f); d->AddLine(ImVec2(x + s * 0.32f, y + s * 0.5f), ImVec2(x + s * 0.65f, y + s * 0.82f), c, s * 0.1f); }
+    else if (n == "save") { d->AddRect(ImVec2(x + s * 0.15f, y + s * 0.15f), ImVec2(x + s * 0.85f, y + s * 0.85f), c, 2, 0, s * 0.08f); d->AddRectFilled(ImVec2(x + s * 0.32f, y + s * 0.15f), ImVec2(x + s * 0.68f, y + s * 0.38f), c); d->AddRectFilled(ImVec2(x + s * 0.3f, y + s * 0.55f), ImVec2(x + s * 0.7f, y + s * 0.85f), c); }
+    else if (n == "import") { d->AddLine(ImVec2(cx, y + s * 0.1f), ImVec2(cx, y + s * 0.55f), c, s * 0.09f); d->AddTriangleFilled(ImVec2(cx - s * 0.2f, y + s * 0.42f), ImVec2(cx + s * 0.2f, y + s * 0.42f), ImVec2(cx, y + s * 0.68f), c); d->AddLine(ImVec2(x + s * 0.15f, y + s * 0.86f), ImVec2(x + s * 0.85f, y + s * 0.86f), c, s * 0.09f); }
+    else if (n == "console") { d->AddRect(ImVec2(x + s * 0.08f, y + s * 0.16f), ImVec2(x + s * 0.92f, y + s * 0.84f), c, 3, 0, s * 0.07f); d->AddLine(ImVec2(x + s * 0.24f, y + s * 0.36f), ImVec2(x + s * 0.42f, y + s * 0.5f), c, s * 0.08f); d->AddLine(ImVec2(x + s * 0.42f, y + s * 0.5f), ImVec2(x + s * 0.24f, y + s * 0.64f), c, s * 0.08f); d->AddLine(ImVec2(x + s * 0.5f, y + s * 0.66f), ImVec2(x + s * 0.74f, y + s * 0.66f), c, s * 0.08f); }
     else if (n == "empty") d->AddCircle(ImVec2(cx, cy), r * 0.5f, c, 12, 1.4f);
     else d->AddCircleFilled(ImVec2(cx, cy), r * 0.4f, c);
 }
@@ -181,7 +194,8 @@ bool button(const char* id, const char* kind, bool active, const char* tip, floa
 
 namespace {
 
-void applyTheme() {
+void applyTheme(bool phone) {
+    labelWidth = phone ? 92.0f : 136.0f;
     // Graphite panels with one warm accent, close to the layout people know from Unity
     ImGuiStyle& st = ImGui::GetStyle();
     st.WindowPadding = ImVec2(10, 8);
@@ -197,6 +211,7 @@ void applyTheme() {
     st.TabBarOverlineSize = 2;
     st.WindowMenuButtonPosition = ImGuiDir_None;
     st.DockingSeparatorSize = 2;
+    if (phone) { st.WindowPadding = ImVec2(12, 10); st.FramePadding = ImVec2(9, 8); st.ItemSpacing = ImVec2(8, 8); st.ScrollbarSize = 5; st.GrabMinSize = 16; st.FrameRounding = 7; st.ChildRounding = 8; st.TouchExtraPadding = ImVec2(3, 3); }
     ImVec4* c = st.Colors;
     auto g = [](float v, float a = 1) { return ImVec4(v * 0.93f, v, v * 1.13f, a); };
     ImVec4 accent(1.0f, 0.541f, 0.239f, 1), accentHi(1.0f, 0.64f, 0.38f, 1);
@@ -257,8 +272,9 @@ const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyr
 
 }  // namespace
 
-Editor::Editor(GLFWwindow* w, gpu::Device& d, std::string p) : win(w), dev(d), path(std::move(p)), renderer(d) {
-    applyTheme();
+Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), path(std::move(p)), renderer(d) {
+    applyTheme(shell.phone);
+    if (shell.phone) renderer.quality = Quality::low();
     loadSettings();
     std::string err;
     if (!path.empty() && !project::load(path, proj, err)) { log("Error: " + err); path.clear(); }
@@ -284,6 +300,7 @@ Editor::Editor(GLFWwindow* w, gpu::Device& d, std::string p) : win(w), dev(d), p
     ac.callback = [](TextEditor::AutoCompleteState& st) { vxlang::complete(st, (TextEditor*)st.userData); };
     code->SetAutoCompleteConfig(&ac);
     rebuild();
+    viewFromGame();
     undoBase = proj.dump();
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     setTitle();
@@ -345,7 +362,7 @@ void Editor::status(const std::string& s) {
 
 void Editor::setTitle() {
     std::string t = "VX Engine – " + proj["name"].str("project") + " – " + sceneName + (path.empty() ? "" : " (" + fs::path(path).filename().string() + ")") + (dirty ? " *" : "");
-    glfwSetWindowTitle(win, t.c_str());
+    shell.title(t);
 }
 
 AssetReader Editor::reader() const {
@@ -362,6 +379,19 @@ void Editor::select(int id) {
     if (edit) edit->setSelected(id);
     if (play) play->setSelected(id);
     animClip.clear();
+}
+
+/** The view begins where the camera of the game is. */
+void Editor::viewFromGame() {
+    const Json& c = sceneJson()["environment"]["camera"];
+    if (c["pos"].size() != 3 || c["target"].size() != 3) return;
+    const V3 p((float)c["pos"][0].num(), (float)c["pos"][1].num(), (float)c["pos"][2].num()), t((float)c["target"][0].num(), (float)c["target"][1].num(), (float)c["target"][2].num());
+    const V3 d = (t - p).norm();
+    if (d.len() < 0.5f) return;
+    camEye = p;
+    yaw = std::atan2(d.x, d.z);
+    pitch = std::asin(std::clamp(d.y, -1.0f, 1.0f));
+    pivotDist = std::clamp((t - p).len(), 2.0f, 40.0f);
 }
 
 void Editor::rebuild() {
@@ -437,6 +467,7 @@ void Editor::openProject(const std::string& p) {
     assetScanAt = -10;
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     rebuild();
+    viewFromGame();
     setTitle();
     status("Opened " + fs::path(p).filename().string());
 }
@@ -631,6 +662,14 @@ static void defaultDock(ImGuiID dock) {
     ImGui::DockBuilderFinish(dock);
 }
 
+bool Editor::panel(const char* name) {
+    if (!shell.phone) return ImGui::Begin(name);
+    ImGui::SetNextWindowPos(sheetAt);
+    ImGui::SetNextWindowSize(sheetSize);
+    return ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
+                                     (!strcmp(name, "Scene") || !strcmp(name, "Game") ? ImGuiWindowFlags_NoBringToFrontOnFocus : 0));
+}
+
 void Editor::frame(float dt) {
     if (const char* todo = testFrame++ == 5 ? getenv("VXE_DO") : nullptr) {              // tests: select=ID, play, tab=NAME, separated by ;
         std::stringstream ss(todo);
@@ -647,6 +686,7 @@ void Editor::frame(float dt) {
     fps = 1 / std::max(frameTime, 1e-4f);
     if (statusTime > 0) statusTime -= dt;
     ImGuiIO& io = ImGui::GetIO();
+    if (shell.phone) { phoneFrame(dt); return; }
     menuBar();
     toolbar();
     statusBar();
@@ -978,7 +1018,7 @@ void Editor::statusBar() {
 
 /** Where the time of a frame goes: on the graphics card by pass, physics, the game's scripts. */
 void Editor::profilerPanel() {
-    if (!ImGui::Begin("Profiler")) { ImGui::End(); return; }
+    if (!panel("Profiler")) { ImGui::End(); return; }
     float gpuMs = 0;
     std::vector<std::pair<std::string, float>> sum;
     for (auto& [n, t] : dev.times()) {
@@ -1014,7 +1054,7 @@ void Editor::profilerPanel() {
 // ====================================================================== hierarchy
 
 void Editor::hierarchy() {
-    if (!ImGui::Begin("Hierarchy")) { ImGui::End(); return; }
+    if (!panel("Hierarchy")) { ImGui::End(); return; }
     if (play) {
         // live objects of the game (those made by spawn() too)
         ImGui::TextColored(ImVec4(1, 0.68f, 0.42f, 1), "The game is running – live objects");

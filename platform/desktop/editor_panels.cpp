@@ -2,8 +2,6 @@
 // Project (assets with thumbnails, folders, import), Scripts (colours, suggestions, errors), Console, Animation.
 #include "editor.h"
 
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -46,7 +44,7 @@ std::string toHex(const float c[4], bool alpha) {
 void label(const char* t) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(t);
-    ImGui::SameLine(136);
+    ImGui::SameLine(std::max(labelWidth, ImGui::CalcTextSize(t).x + 16));
     ImGui::SetNextItemWidth(-1);
 }
 
@@ -57,7 +55,7 @@ bool vec3Row(const char* name, Json& obj, const char* key, float speed, float de
     ImGui::PushID(key);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(name);
-    ImGui::SameLine(136);
+    ImGui::SameLine(labelWidth);
     float full = ImGui::GetContentRegionAvail().x - (lock ? 26 : 0);
     float w = (full - 3 * 16 - 8) / 3;
     bool ch = false;
@@ -102,7 +100,8 @@ bool colorRow(const char* name, Json& obj, const char* key, const char* def, boo
     if (!parseHex(obj[key].str(def), c)) parseHex(def, c);
     label(name);
     ImGui::PushID(key);
-    bool ch = alpha ? ImGui::ColorEdit4("##c", c, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf) : ImGui::ColorEdit3("##c", c);
+    const ImGuiColorEditFlags hex = labelWidth < 120 ? ImGuiColorEditFlags_DisplayHex : 0;
+    bool ch = alpha ? ImGui::ColorEdit4("##c", c, hex | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf) : ImGui::ColorEdit3("##c", c, hex);
     ImGui::PopID();
     if (ch) obj.set(key, toHex(c, alpha));
     return ch;
@@ -223,7 +222,7 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
 // ====================================================================== Inspector
 
 void Editor::inspector() {
-    if (!ImGui::Begin("Inspector")) { ImGui::End(); return; }
+    if (!panel("Inspector")) { ImGui::End(); return; }
     if (play) { inspectorPlay(); ImGui::End(); return; }
     Json* ep = selEntity();
     if (!ep) {
@@ -534,7 +533,7 @@ void Editor::inspectorPlay() {
 // ====================================================================== World
 
 void Editor::worldSettings() {
-    if (!ImGui::Begin("World")) { ImGui::End(); return; }
+    if (!panel("World")) { ImGui::End(); return; }
     Json& env = sceneJson().ref("environment");
     bool ch = false;
     if (component("Sky and sun", "light")) {
@@ -744,7 +743,7 @@ void Editor::importFile(const std::string& file, bool embed) {
 }
 
 void Editor::projectPanel() {
-    if (!ImGui::Begin("Project")) { ImGui::End(); return; }
+    if (!panel("Project")) { ImGui::End(); return; }
     scanAssets();
     // bar: import, search, tile size
     if (ImGui::Button("Import…")) {
@@ -954,7 +953,7 @@ void Editor::openScript(const std::string& file, int line) {
 }
 
 void Editor::scriptPanel() {
-    if (!ImGui::Begin("Scripts")) { ImGui::End(); return; }
+    if (!panel("Scripts")) { ImGui::End(); return; }
     Json& scr = proj.ref("scripts");
     if (!scr.isObj()) scr = Json::object();
     // files as tabs
@@ -1024,7 +1023,7 @@ void Editor::scriptPanel() {
 // ====================================================================== Console
 
 void Editor::consolePanel() {
-    if (!ImGui::Begin("Console")) { ImGui::End(); return; }
+    if (!panel("Console")) { ImGui::End(); return; }
     static bool onlyErrors = false;
     if (ImGui::SmallButton("Clear")) console.clear();
     ImGui::SameLine();
@@ -1058,7 +1057,7 @@ void Editor::consolePanel() {
 // ====================================================================== Animation
 
 void Editor::animationPanel() {
-    if (!ImGui::Begin("Animation")) { ImGui::End(); return; }
+    if (!panel("Animation")) { ImGui::End(); return; }
     Json* e = selEntity();
     const ModelAsset* m = e && !(*e)["model"].str().empty() ? edit->model(edit->modelIndex((*e)["model"].str())) : nullptr;
     if (!m || m->clips.empty()) {

@@ -1,0 +1,305 @@
+// Editor of VX Engine on a phone: the scene fills the screen, round buttons lie on it, the panels of the big editor slide in as
+// sheets. Works with a finger; the same code runs on a PC with --phone, to try it out.
+#include "editor.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <misc/cpp/imgui_stdlib.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+namespace fs = std::filesystem;
+
+namespace vxe {
+
+bool Editor::phoneButton(const char* id, const char* icon, float x, float y, float size, bool on, const char* tip, float width) {
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    const float w = width > 0 ? width : size;
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(w, size));
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const bool down = ImGui::IsItemActive();
+    d->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + size), on ? IM_COL32(255, 138, 61, 255) : down ? IM_COL32(70, 76, 88, 245) : IM_COL32(35, 38, 45, 228), 11);
+    const float s = size * 0.52f;
+    icons::draw(icon, x + (w - s) * 0.5f, y + (size - s) * 0.5f, s, on ? IM_COL32(30, 20, 12, 255) : IM_COL32(236, 238, 242, 255));
+    (void)tip;
+    return pressed;
+}
+
+/** A finger that moves up or down over a sheet scrolls it, whatever it began on. */
+void Editor::touchScroll() {
+    ImGuiContext& c = *ImGui::GetCurrentContext();
+    static ImGuiWindow* held = nullptr;
+    static float speed = 0;
+    ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        held = nullptr;
+        speed = 0;
+        for (ImGuiWindow* w = c.HoveredWindow; w; w = w->ParentWindow) {
+            if (w->Flags & ImGuiWindowFlags_NoScrollWithMouse) break;                      // canvases move by themselves
+            if (w->ScrollMax.y > 0) { held = w; break; }
+        }
+    }
+    if (held && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0);
+        static bool rolling = false;
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) rolling = false;
+        if (!rolling && std::fabs(d.y) > 9 && std::fabs(d.y) > std::fabs(d.x) * 1.4f) { rolling = true; ImGui::ClearActiveID(); }
+        if (!rolling && std::fabs(d.x) > 9) held = nullptr;                                // sideways: a slider or a value
+        else if (rolling) { ImGui::SetScrollY(held, held->Scroll.y - io.MouseDelta.y); speed = speed * 0.5f - io.MouseDelta.y * 0.5f; ImGui::ClearActiveID(); }
+    } else if (held && std::fabs(speed) > 0.2f) { ImGui::SetScrollY(held, held->Scroll.y + speed); speed *= 0.94f; }
+}
+
+/** A finger that rests on something opens its menu, as the right button does. */
+void Editor::longPress() {
+    ImGuiIO& io = ImGui::GetIO();
+    static bool done = false;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { done = false; return; }
+    ImGuiWindow* w = ImGui::GetCurrentContext()->HoveredWindow;
+    if (done || play || !w || !strncmp(w->Name, "Scene", 5) || w->Name[0] == '#') return;
+    if (io.MouseDownDuration[0] < 0.5f || io.MouseDragMaxDistanceSqr[0] > 60) return;
+    done = true;
+    ImGui::ClearActiveID();
+    io.AddMouseButtonEvent(1, true);
+    io.AddMouseButtonEvent(1, false);
+}
+
+void Editor::letGo() { ImGui::ClearActiveID(); }
+
+bool Editor::back() {
+    if (play) stopPlay();
+    else if (drawer) drawer = false;
+    else if (!sheet.empty()) sheet.clear();
+    else return false;
+    return true;
+}
+
+void Editor::sleep() {
+    if (dirty && !path.empty()) saveProject(path);
+    saveSettings();
+    if (!path.empty()) std::ofstream("last.txt") << path << "\n";
+}
+
+void Editor::receive(const std::string& file) {
+    if (assets::ext(file) != "vxp") { dropFiles({file}); std::error_code ec; fs::remove(fs::u8path(file), ec); return; }
+    std::error_code ec;
+    const std::string stem = utf8(fs::u8path(file).stem());
+    fs::path dir = fs::u8path(shell.projects) / fs::u8path(stem);
+    for (int i = 2; fs::exists(dir, ec); i++) dir = fs::u8path(shell.projects) / fs::u8path(stem + " " + std::to_string(i));
+    fs::create_directories(dir, ec);
+    const fs::path to = dir / fs::u8path(file).filename();
+    fs::copy_file(fs::u8path(file), to, ec);
+    fs::remove(fs::u8path(file), ec);
+    if (dirty && !path.empty()) saveProject(path);
+    openProject(utf8(to));
+    sheet.clear();
+}
+
+/** One file with everything in it, to be given to somebody. */
+void Editor::shareProject() {
+    if (path.empty()) { status("Save the project first"); return; }
+    Json all = Json::parse(proj.dump());
+    const fs::path from = fs::u8path(path).parent_path();
+    scanAssets();
+    for (const AssetItem& a : assetList) {
+        if (a.embedded || a.kind == "script" || a.kind == "prefab" || a.kind == "scene" || a.kind == "graph" || !assets::safeName(a.name)) continue;
+        std::ifstream in(from / fs::u8path(a.name), std::ios::binary);
+        if (!in) continue;
+        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        Json one = Json::object();
+        one.set("type", project::assetKind(a.name));
+        one.set("data", assets::base64Encode(b.data(), b.size()));
+        all.ref("assets").set(a.name, one);
+    }
+    std::error_code ec;
+    fs::create_directories("share", ec);
+    const std::string to = utf8(fs::current_path() / "share" / fs::u8path(path).filename());
+    std::string err;
+    if (!project::save(to, all, err)) { status(err); return; }
+    if (shell.exportFile) shell.exportFile(to); else status("Written: " + to);
+}
+
+void Editor::phoneMenu() {
+    auto item = [&](const char* icon, const char* text) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const bool hit = ImGui::Selectable((std::string("          ") + text).c_str(), false, 0, ImVec2(0, 26));
+        icons::draw(icon, p.x + 4, p.y + 3, 20, IM_COL32(200, 206, 216, 255));
+        if (hit) drawer = false;
+        return hit;
+    };
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0, 0.5f));
+    ImGui::TextColored(ImVec4(1, 0.541f, 0.239f, 1), "%s", proj["name"].str("Project").c_str());
+    ImGui::TextDisabled("%s", dirty ? "unsaved changes" : "saved");
+    ImGui::Separator();
+    if (item("save", "Save")) { if (path.empty()) path = shell.projects + "/" + (proj["name"].str("project")) + ".vxp"; saveProject(path); }
+    if (item("scene", "Projects")) sheet = "Projects";
+    if (item("import", "Import a file")) { if (shell.pick) shell.pick(); else status("The file chooser is on the phone only"); }
+    if (item("save", "Give a copy away")) shareProject();
+    ImGui::Separator();
+    if (item("tree", "Hierarchy")) sheet = "Hierarchy";
+    if (item("light", "Sky, light, picture")) sheet = "World";
+    if (item("image", "Files of the project")) sheet = "Project";
+    if (item("script", "Scripts")) sheet = "Scripts";
+    if (item("graph", "Blueprints and blocks")) sheet = "Graphs";
+    if (item("model", "Animations")) sheet = "Animation";
+    if (item("console", "Console")) sheet = "Console";
+    if (item("grid", "Profiler")) sheet = "Profiler";
+    ImGui::Separator();
+    ImGui::TextDisabled("Quality");
+    const char* levels[] = {"Low", "Medium", "High"};
+    int q = renderer.quality.level;
+    for (int i = 0; i < 3; i++) { if (i) ImGui::SameLine(0, 4); if (ImGui::RadioButton(levels[i], q == i)) setQuality(i); }
+    ImGui::Checkbox("Grid", &showGrid);
+    ImGui::SameLine();
+    ImGui::Checkbox("Outlines", &showColliders);
+    ImGui::TextDisabled("%s, %.0f FPS", dev.caps().device.c_str(), (double)fps);
+    ImGui::PopStyleVar();
+}
+
+void Editor::phoneFrame(float dt) {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 at = vp->Pos, size = vp->Size;
+    ImGuiIO& io = ImGui::GetIO();
+    touchScroll();
+    longPress();
+    gameTicked = false;
+    // ---- the game fills the screen
+    if (play) {
+        sheetAt = at; sheetSize = size;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        play->setTouchUi(true);
+        gameView(dt);
+        ImGui::PopStyleVar();
+    } else { sheetAt = at; sheetSize = size; sceneView(dt); }
+    // the scene lies under the hole of the camera, what is pressed and read does not
+    at.x += shell.edge[0]; at.y += shell.edge[1];
+    size.x -= shell.edge[0] + shell.edge[2]; size.y -= shell.edge[1] + shell.edge[3];
+
+    const ImGuiWindowFlags bare = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking;
+    const float B = 46, M = 14, G = 8;
+    const bool tall = size.y > size.x;
+    // ---- what lies on the scene
+    auto bar = [&](const char* name, ImVec2 p, ImVec2 s) { ImGui::SetNextWindowPos(p); ImGui::SetNextWindowSize(s); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0)); ImGui::Begin(name, nullptr, bare | ImGuiWindowFlags_NoBackground); ImGui::PopStyleVar(); };
+    if (play) {
+        bar("##playing", ImVec2(at.x + size.x * 0.5f - B - G / 2, at.y + M), ImVec2(B * 2 + G, B));
+        if (phoneButton("stop", "stop", at.x + size.x * 0.5f - B - G / 2, at.y + M, B, true, "Stop")) stopPlay();
+        else if (phoneButton("pause", "pause", at.x + size.x * 0.5f + G / 2, at.y + M, B, paused, "Pause")) paused = !paused;
+        ImGui::End();
+        return;
+    }
+    const bool full = !sheet.empty() && sheet != "Hierarchy" && sheet != "World" && sheet != "Inspector";
+    const float side = tall ? size.x : std::min(330.0f, size.x * 0.42f);
+    if (!full) {
+        bar("##top", ImVec2(at.x + M, at.y + M), ImVec2(B * 4 + G * 3, B));
+        if (phoneButton("menu", "menu", at.x + M, at.y + M, B, drawer, "Menu")) { drawer = !drawer; if (sheet == "Inspector" || sheet == "World") sheet.clear(); }
+        if (phoneButton("tree", "tree", at.x + M + B + G, at.y + M, B, sheet == "Hierarchy", "Hierarchy")) sheet = sheet == "Hierarchy" ? "" : "Hierarchy";
+        if (phoneButton("undo", "undo", at.x + M + (B + G) * 2, at.y + M, B, false, "Undo")) doUndo();
+        if (phoneButton("redo", "redo", at.x + M + (B + G) * 3, at.y + M, B, false, "Redo")) doRedo();
+        ImGui::End();
+        const float y = at.y + size.y - M - B;
+        const bool leftOpen = drawer || sheet == "Hierarchy";
+        if (!(tall && (!sheet.empty() || drawer))) {
+            const float x = at.x + M + (leftOpen ? side : 0);
+            bar("##tools", ImVec2(x, y), ImVec2(B * 4 + G * 4, B));
+            const char* kinds[] = {"move", "rotate", "scale"};
+            for (int i = 0; i < 3; i++) if (phoneButton(kinds[i], kinds[i], x + (float)i * (B + G), y, B, gizmoMode == i + 1, "")) gizmoMode = i + 1;
+            if (phoneButton("add", "plus", x + 3 * (B + G) + G, y, B, false, "Add")) ImGui::OpenPopup("add");
+            ImGui::SetNextWindowPos(ImVec2(x, y - 8), ImGuiCond_Always, ImVec2(0, 1));
+            if (ImGui::BeginPopup("add")) {
+                const char* shapes[] = {"cube", "sphere", "plane", "cylinder", "cone", "capsule", "torus", "pyramid"};
+                for (int i = 0; i < 8; i++) { if (i % 4) ImGui::SameLine(); if (ImGui::Button(shapes[i], ImVec2(78, 0))) { addEntity(project::newEntity(proj, shapes[i])); ImGui::CloseCurrentPopup(); } }
+                if (ImGui::Button("Lamp", ImVec2(160, 0))) { Json e = project::newEntity(proj, "light"); addEntity(e); ImGui::CloseCurrentPopup(); }
+                ImGui::SameLine();
+                if (ImGui::Button("From the files", ImVec2(160, 0))) { sheet = "Project"; ImGui::CloseCurrentPopup(); }
+                ImGui::EndPopup();
+            }
+            ImGui::End();
+            const float px = at.x + size.x - (sheet == "Inspector" || sheet == "World" ? side : 0) - M - 66;
+            bar("##play", ImVec2(px, y), ImVec2(66, B));
+            if (phoneButton("play", "play", px, y, B, true, "Play", 66)) { sheet.clear(); drawer = false; startPlay(); }
+            ImGui::End();
+        }
+        if (selected && sheet != "Inspector" && sheet != "World") {
+            const float x = at.x + size.x - M - B;
+            bar("##sel", ImVec2(x, at.y + M), ImVec2(B, B * 2 + G));
+            if (phoneButton("props", "sliders", x, at.y + M, B, false, "Inspector")) sheet = "Inspector";
+            if (phoneButton("bin", "bin", x, at.y + M + B + G, B, false, "Delete")) deleteEntity(selected);
+            ImGui::End();
+        }
+        if (statusTime > 0) {
+            const ImVec2 t = ImGui::CalcTextSize(statusMsg.c_str(), nullptr, false, size.x * 0.6f);
+            ImDrawList* d = ImGui::GetForegroundDrawList();
+            const ImVec2 p(at.x + (size.x - t.x) * 0.5f, at.y + size.y - M - B - t.y - 24);
+            d->AddRectFilled(ImVec2(p.x - 12, p.y - 7), ImVec2(p.x + t.x + 12, p.y + t.y + 7), IM_COL32(25, 28, 33, 235), 9);
+            d->AddText(nullptr, 0, p, IM_COL32(236, 238, 242, 255), statusMsg.c_str(), nullptr, size.x * 0.6f);
+        }
+    }
+
+    // ---- sheets
+    auto closeAt = [&](float x, float y) { bar("##close", ImVec2(x, y), ImVec2(40, 40)); const bool c = phoneButton("close", "close", x, y, 38, false, "Close"); ImGui::End(); return c; };
+    if (drawer) {
+        ImGui::SetNextWindowPos(at);
+        ImGui::SetNextWindowSize(ImVec2(side, size.y));
+        ImGui::Begin("##menu", nullptr, bare & ~ImGuiWindowFlags_NoScrollbar);
+        phoneMenu();
+        ImGui::End();
+        if (closeAt(at.x + side - 48, at.y + 10)) drawer = false;
+        if (ImGui::IsMouseClicked(0) && io.MousePos.x > at.x + side) drawer = false;
+    }
+    if (sheet == "Hierarchy") { sheetAt = ImVec2(at.x, at.y + (tall ? size.y * 0.55f : 0)); sheetSize = ImVec2(side, tall ? size.y * 0.45f : size.y); hierarchy(); if (closeAt(at.x + side - 48, sheetAt.y + 10)) sheet.clear(); }
+    else if (sheet == "Inspector" || sheet == "World") {
+        if (sheet == "Inspector" && !selected) sheet.clear();
+        else {
+            sheetAt = ImVec2(at.x + size.x - side, at.y + (tall ? size.y * 0.55f : 0)); sheetSize = ImVec2(side, tall ? size.y * 0.45f : size.y);
+            if (sheet == "World") worldSettings(); else inspector();
+            if (closeAt(at.x + size.x - 48, sheetAt.y + 10)) sheet.clear();
+        }
+    } else if (full) {
+        const float top = 50;
+        ImGui::SetNextWindowPos(at);
+        ImGui::SetNextWindowSize(ImVec2(size.x, top));
+        ImGui::Begin("##title", nullptr, bare);
+        if (phoneButton("back", "back", at.x + 8, at.y + 6, 38, false, "Back")) sheet.clear();
+        ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + 60, at.y + 16), IM_COL32_WHITE, sheet.c_str());
+        ImGui::End();
+        sheetAt = ImVec2(at.x, at.y + top); sheetSize = ImVec2(size.x, size.y - top);
+        if (sheet == "Scripts") scriptPanel();
+        else if (sheet == "Graphs") graphPanel();
+        else if (sheet == "Project") projectPanel();
+        else if (sheet == "Console") consolePanel();
+        else if (sheet == "Animation") animationPanel();
+        else if (sheet == "Profiler") profilerPanel();
+        else if (sheet == "Projects") {
+            panel("Projects");
+            static std::string name = "My game";
+            ImGui::SetNextItemWidth(220);
+            ImGui::InputText("##name", &name);
+            ImGui::SameLine();
+            if (ImGui::Button("New project") && !name.empty() && assets::safeName(name)) {
+                if (dirty && !path.empty()) saveProject(path);
+                const fs::path dir = fs::u8path(shell.projects) / fs::u8path(name);
+                std::error_code ec;
+                fs::create_directories(dir, ec);
+                const std::string f = utf8(dir / fs::u8path(name + ".vxp"));
+                if (fs::exists(fs::u8path(f), ec)) status("This name is taken");
+                else { std::string err; Json p = project::create(name); if (project::save(f, p, err)) { openProject(f); sheet.clear(); } else status(err); }
+            }
+            ImGui::SeparatorText("On this phone");
+            std::error_code ec;
+            for (auto& d : fs::recursive_directory_iterator(fs::u8path(shell.projects), fs::directory_options::skip_permission_denied, ec)) {
+                const std::string f = utf8(d.path());
+                if (assets::ext(f) != "vxp") continue;
+                if (ImGui::Selectable(utf8(d.path().stem()).c_str(), f == path, 0, ImVec2(0, 30))) { if (dirty && !path.empty()) saveProject(path); openProject(f); sheet.clear(); }
+            }
+            ImGui::End();
+        }
+    }
+    dialogs();
+    if (statusTime > 0 && full) ImGui::GetForegroundDrawList()->AddText(ImVec2(at.x + 200, at.y + 16), IM_COL32(255, 200, 160, 255), statusMsg.c_str());
+    shell.wantsText = io.WantTextInput;
+}
+
+}  // namespace vxe

@@ -236,7 +236,7 @@ bool Editor::graphSide(Json& g, bool blocks) {
 }
 
 void Editor::graphPanel() {
-    if (!ImGui::Begin("Graphs")) { ImGui::End(); return; }
+    if (!panel("Graphs")) { ImGui::End(); return; }
     Json& graphs = proj.ref("graphs");
     if (!graphs.isObj()) graphs = Json::object();
     if (graphFile.empty() || !graphs.has(graphFile)) { graphFile = graphs.size() ? graphs.fields()[0].first : ""; gview = GraphView(); }
@@ -323,9 +323,10 @@ void Editor::canvasMove(ImVec2 c0, ImVec2 size, bool hovered) {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (hovered && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 3) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0))) { gview.panX += io.MouseDelta.x; gview.panY += io.MouseDelta.y; }
-    if (hovered && io.MouseWheel != 0) {
+    if (shell.fingers >= 2) { gview.panX += shell.panX; gview.panY += shell.panY; }
+    if (hovered && (io.MouseWheel != 0 || (shell.fingers >= 2 && shell.pinch != 1))) {
         const float before = gview.zoom, mx = io.MousePos.x - c0.x, my = io.MousePos.y - c0.y;
-        gview.zoom = std::clamp(gview.zoom * std::pow(1.12f, io.MouseWheel), 0.35f, 1.8f);
+        gview.zoom = std::clamp(gview.zoom * std::pow(1.12f, io.MouseWheel) * (shell.fingers >= 2 ? shell.pinch : 1), 0.35f, 1.8f);
         const float k = gview.zoom / before;
         gview.panX = mx - (mx - gview.panX) * k;
         gview.panY = my - (my - gview.panY) * k;
@@ -574,7 +575,10 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
 
     // ---- choosing with a frame
     if (hovered && !over && !at && gview.linkNode < 0 && ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { gview.framing = true; gview.frameX = io.MousePos.x; gview.frameY = io.MousePos.y; if (!io.KeyCtrl && !io.KeyShift) gview.sel.clear(); }
-    if (gview.framing) {
+    if (gview.framing && shell.phone) {                     // a finger on an empty place moves the canvas
+        gview.panX += io.MouseDelta.x; gview.panY += io.MouseDelta.y;
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) gview.framing = false;
+    } else if (gview.framing) {
         const ImVec2 a(std::min(gview.frameX, io.MousePos.x), std::min(gview.frameY, io.MousePos.y)), b(std::max(gview.frameX, io.MousePos.x), std::max(gview.frameY, io.MousePos.y));
         dl->AddRectFilled(a, b, IM_COL32(255, 138, 61, 24));
         dl->AddRect(a, b, IM_COL32(255, 138, 61, 160));

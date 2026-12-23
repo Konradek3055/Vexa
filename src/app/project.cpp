@@ -168,7 +168,7 @@ std::string importAsset(Json& proj, const std::string& projectPath, const std::s
     if (!in) { err = "Cannot open " + file; return ""; }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     std::string kind = assetKind(file);
-    std::string folder = kind == "model" ? "modele/" : kind == "image" ? "textures/" : kind == "sound" ? "sounds/" : "zasoby/";
+    std::string folder = kind == "model" ? "models/" : kind == "image" ? "textures/" : kind == "sound" ? "sounds/" : "files/";
     std::string name = folder + src.filename().string();
     Json a = Json::object();
     a.set("type", kind);

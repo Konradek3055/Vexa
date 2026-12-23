@@ -725,11 +725,12 @@ public:
 
     // ---- the frame
     bool begin() override {
+        if (windowless) return false;
         if (surface) {
             if (swapStale || !swap) makeSwapchain();
             if (!swap) return false;
             const VkResult r = f.vkAcquireNextImageKHR(dev, swap, UINT64_MAX, frames[cur].acquired, VK_NULL_HANDLE, &swapIndex);
-            if (r == VK_ERROR_OUT_OF_DATE_KHR) { makeSwapchain(); return false; }
+            if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) { swapStale = true; return false; }
             if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) check(r, "vkAcquireNextImageKHR");
             for (Use& u : swapTex[swapIndex]->state) u = Use::None;
         }
@@ -884,8 +885,8 @@ public:
         if (swap) {
             VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, nullptr, 1, &swapDone[swapIndex], 1, &swap, &swapIndex, nullptr};
             const VkResult r = f.vkQueuePresentKHR(queue, &pi);
-            if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR || vsync != vsyncOn) swapStale = true;
-            else check(r, "vkQueuePresentKHR");
+            if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !rotated) || vsync != vsyncOn) swapStale = true;
+            else if (r != VK_SUBOPTIMAL_KHR) check(r, "vkQueuePresentKHR");
             vsyncOn = vsync;
         }
         frameNo++;
@@ -894,17 +895,39 @@ public:
     }
 
     // ---- window
-    void makeSwapchain() {
-        f.vkDeviceWaitIdle(dev);
-        swapStale = false;
-        VkSurfaceCapabilitiesKHR sc;
-        check(f.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, surface, &sc), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
-        VkExtent2D e = sc.currentExtent;
-        if (e.width == UINT32_MAX) e = {std::clamp((uint32_t)window.w, sc.minImageExtent.width, sc.maxImageExtent.width), std::clamp((uint32_t)window.h, sc.minImageExtent.height, sc.maxImageExtent.height)};
+    bool windowless = false, rotated = false;
+    void dropViews() {
         for (Tex* t : swapTex) { forget(t, nullptr); for (auto it = framebuffers.begin(); it != framebuffers.end();) if (std::find(it->second.uses.begin(), it->second.uses.end(), t) != it->second.uses.end()) { f.vkDestroyFramebuffer(dev, it->second.fb, nullptr); it = framebuffers.erase(it); } else ++it; freeTex(t); }
         swapTex.clear();
         for (VkSemaphore s : swapDone) f.vkDestroySemaphore(dev, s, nullptr);
         swapDone.clear();
+    }
+    void dropSwapchain() {
+        dropViews();
+        if (swap) f.vkDestroySwapchainKHR(dev, swap, nullptr);
+        swap = VK_NULL_HANDLE;
+    }
+    void attach(void* native, int w, int h) override {
+        f.vkDeviceWaitIdle(dev);
+        dropSwapchain();
+        if (surface) f.vkDestroySurfaceKHR(inst, surface, nullptr);
+        surface = VK_NULL_HANDLE;
+        window.native = native; window.w = w; window.h = h;
+        windowless = !native;
+        swapStale = true;
+        if (native) makeSurface();
+    }
+    void makeSwapchain() {
+        f.vkDeviceWaitIdle(dev);
+        swapStale = false;
+        VkSurfaceCapabilitiesKHR sc;
+        const VkResult cr = f.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, surface, &sc);
+        if (cr == VK_ERROR_SURFACE_LOST_KHR) { dropSwapchain(); swapStale = true; return; }      // a new window will come
+        check(cr, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        rotated = sc.currentTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;                   // Android calls every such picture suboptimal, always
+        VkExtent2D e = sc.currentExtent;
+        if (e.width == UINT32_MAX) e = {std::clamp((uint32_t)window.w, sc.minImageExtent.width, sc.maxImageExtent.width), std::clamp((uint32_t)window.h, sc.minImageExtent.height, sc.maxImageExtent.height)};
+        dropViews();
         const VkSwapchainKHR old = swap;
         swap = VK_NULL_HANDLE;
         if (!e.width || !e.height) { if (old) f.vkDestroySwapchainKHR(dev, old, nullptr); return; }

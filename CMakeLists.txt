@@ -18,10 +18,29 @@ include_directories(${CMAKE_CURRENT_LIST_DIR}/third_party/vulkan)
 set(AUDIO_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/audio/audio.cpp)
 
 if(ANDROID)
-    add_library(vxengine SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp
+    add_library(vxengine SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/renderer.cpp ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp
                 ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/android/vxe_jni.cpp)
     target_compile_options(vxengine PRIVATE -O2 -fexceptions -frtti)
-    target_link_libraries(vxengine GLESv3 log android dl)
+    add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third_party/physx physx)
+    target_link_libraries(vxengine GLESv3 log android dl physx)
+    # The editor as an app (platform/android/build_apk.sh makes the APK)
+    if(VXE_APP)
+        include(FetchContent)
+        FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.93.1-docking GIT_SHALLOW TRUE)
+        FetchContent_Declare(textedit GIT_REPOSITORY https://github.com/goossens/ImGuiColorTextEdit.git GIT_TAG 22dd074d789c425fa9538b639a91e3577e1cdc01)
+        FetchContent_MakeAvailable(imgui textedit)
+        set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
+        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp)
+        add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp
+                    ${EDITOR_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/android/app/main.cpp ${GLUE}/android_native_app_glue.c
+                    ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+                    ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp ${textedit_SOURCE_DIR}/TextEditor.cpp)
+        target_include_directories(vxapp PRIVATE ${imgui_SOURCE_DIR} ${textedit_SOURCE_DIR} ${GLUE})
+        target_compile_options(vxapp PRIVATE -O2 $<$<COMPILE_LANGUAGE:CXX>:-fexceptions> $<$<COMPILE_LANGUAGE:CXX>:-frtti>)
+        target_link_options(vxapp PRIVATE -u ANativeActivity_onCreate -Wl,-z,max-page-size=16384)
+        target_link_libraries(vxapp log android dl physx)
+        set_target_properties(vxapp PROPERTIES EXCLUDE_FROM_ALL ON)
+    endif()
     # VX language as a standalone command-line program (runs in Termux / adb shell, Android ARM64)
     add_executable(vx ${VX_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/tools/vx_cli.cpp)
     if(WIN32 AND MSVC)

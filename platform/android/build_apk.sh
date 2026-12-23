@@ -1,0 +1,45 @@
+#!/bin/bash
+# Builds the editor as an app for Android phones (ARM64): platform/android/build_apk.sh [out.apk]
+# Needs: ANDROID_NDK, BUILD_TOOLS (folder with aapt2, d8, zipalign, apksigner), PLATFORM (folder with android.jar), JDK 17+, cmake, ninja.
+# KEYSTORE, KEY_ALIAS and KEY_PASS sign it for a release; without them a throwaway key is made, good for trying it out.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+OUT=$(realpath -m "${1:-vxengine.apk}")
+WORK=${WORK:-$ROOT/build-apk}
+APP=$ROOT/platform/android/app
+: "${ANDROID_NDK:?}" "${BUILD_TOOLS:?}" "${PLATFORM:?}"
+ABIS=${ABIS:-arm64-v8a}                                  # also: "arm64-v8a x86_64" (emulators)
+mkdir -p "$WORK"
+
+for abi in $ABIS; do
+cmake -S "$ROOT" -B "$WORK/$abi" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static -DVXE_APP=ON ${CMAKE_EXTRA:-} > "$WORK/cmake.log" || { tail -20 "$WORK/cmake.log"; exit 1; }
+cmake --build "$WORK/$abi" --target vxapp
+done
+
+rm -rf "$WORK/apk" "$WORK/classes" "$WORK/res" "$WORK/gen"
+mkdir -p "$WORK/classes" "$WORK/res" "$WORK/gen" "$WORK/apk/assets/projects"
+for abi in $ABIS; do mkdir -p "$WORK/apk/lib/$abi"; "$ANDROID_NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip -o "$WORK/apk/lib/$abi/libvxapp.so" "$WORK/$abi/libvxapp.so"; done
+
+# the example projects
+cp -r "$ROOT/assets/vx/courtyard" "$WORK/apk/assets/projects/"
+for f in "$ROOT"/assets/vx/templates/*.vxp; do
+    [ -f "$f" ] || continue
+    n=$(basename "$f" .vxp); mkdir -p "$WORK/apk/assets/projects/$n"; cp "$f" "$WORK/apk/assets/projects/$n/"
+done
+(cd "$WORK/apk/assets/projects" && find . -type f | sed 's|^\./||' | sort) > "$WORK/apk/assets/projects.txt"
+
+"$BUILD_TOOLS/aapt2" compile --dir "$APP/res" -o "$WORK/res/res.zip"
+"$BUILD_TOOLS/aapt2" link -I "$PLATFORM/android.jar" --manifest "$APP/AndroidManifest.xml" --java "$WORK/gen" -A "$WORK/apk/assets" \
+    ${VERSION_CODE:+--version-code "$VERSION_CODE" --replace-version} ${VERSION_NAME:+--version-name "$VERSION_NAME"} -0 vxp -0 glb -o "$WORK/base.apk" "$WORK/res/res.zip"
+javac -nowarn --release 11 -classpath "$PLATFORM/android.jar" -d "$WORK/classes" $(find "$APP/java" "$WORK/gen" -name '*.java') 2>&1 | grep -v "^warning\|^Note" || true
+(cd "$WORK" && "$BUILD_TOOLS/d8" --release --min-api 26 --lib "$PLATFORM/android.jar" --output apk $(find classes -name '*.class'))
+(cd "$WORK/apk" && zip -q ../base.apk classes.dex && zip -q -0 ../base.apk $(find lib -name '*.so'))     # not packed: the system maps it from the APK
+"$BUILD_TOOLS/zipalign" -f -p 4 "$WORK/base.apk" "$WORK/aligned.apk"
+if [ -z "${KEYSTORE:-}" ]; then
+    KEYSTORE=$WORK/try.keystore KEY_ALIAS=try KEY_PASS=trying
+    [ -f "$KEYSTORE" ] || keytool -genkeypair -keystore "$KEYSTORE" -alias try -storepass trying -keypass trying -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=VX Engine" 2> /dev/null
+fi
+"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" --ks-pass "pass:$KEY_PASS" --key-pass "pass:$KEY_PASS" --out "$OUT" "$WORK/aligned.apk"
+"$BUILD_TOOLS/apksigner" verify "$OUT"
+ls -l "$OUT" | awk '{print "APK:", $5, $9}'

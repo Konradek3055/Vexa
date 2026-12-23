@@ -2,8 +2,6 @@
 // the object, snapping, axis widget, dropping assets) and Game view (aspect ratio, input, pause).
 #include "editor.h"
 
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -124,9 +122,10 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
     // ---- picking the handle under the cursor
     int hover = -1;
     if (hovered && gizmoAxis < 0) {
-        float best = 10;
+        const float near = shell.phone ? 24 : 10;
+        float best = near;
         if (gizmoMode == 1 || gizmoMode == 3) {
-            if (std::hypot(mx - cx, my - cy) < 9) { hover = 6; best = 0; }
+            if (std::hypot(mx - cx, my - cy) < (shell.phone ? 17 : 9)) { hover = 6; best = 0; }
             for (int a = 0; a < 3 && hover != 6; a++) {
                 if (!vis[a]) continue;
                 float t, d = segDist(mx, my, cx, cy, ex[a], ey[a], &t);
@@ -354,12 +353,12 @@ void Editor::axisWidget(float ox, float oy, float vw) {
 
 void Editor::sceneView(float dt) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    bool open = ImGui::Begin("Scene");
+    bool open = panel("Scene");
     ImGui::PopStyleVar();
     if (!open) { ImGui::End(); return; }
     ImVec2 avail = ImGui::GetContentRegionAvail();
     int w = std::max(16, (int)avail.x), h = std::max(16, (int)avail.y);
-    ensureTarget(sceneRT, w, h);
+    ensureTarget(sceneRT, pixels(w), pixels(h));
     ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGuiIO& io = ImGui::GetIO();
     float mx = io.MousePos.x - origin.x, my = io.MousePos.y - origin.y;
@@ -373,7 +372,31 @@ void Editor::sceneView(float dt) {
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) flying = false;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) orbiting = false;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle) && !(gizmoMode == 0 && ImGui::IsMouseDown(ImGuiMouseButton_Left))) panning = false;
-    if (flying) {
+    if (shell.phone && !play) {                             // one finger turns the view, two move it and come nearer
+        static bool turning = false;
+        static float moved = 0;
+        const bool two = shell.fingers >= 2;
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { turning = true; moved = 0; }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            if (turning && moved < 12 && hovered && gizmoAxis < 0) { edit->setEditorCamera(camEye, pivot(), FOV); select(edit->pick(mx, my)); }         // a tap
+            turning = false;
+        }
+        if (two) {
+            const V3 f = camFwd(), r = f.cross(V3(0, 1, 0)).norm(), u = r.cross(f), pv = pivot();
+            const float nd = std::clamp(pivotDist / std::max(0.2f, shell.pinch), 0.5f, 600.0f);
+            camEye = pv - camFwd() * nd + (r * -shell.panX + u * shell.panY) * (nd * 0.0022f);
+            pivotDist = nd;
+            moved = 100;
+        } else if (turning && gizmoAxis < 0) {
+            moved += std::fabs(io.MouseDelta.x) + std::fabs(io.MouseDelta.y);
+            if (moved >= 12) {
+                const V3 pv = pivot();
+                yaw -= io.MouseDelta.x * 0.008f;
+                pitch = std::clamp(pitch - io.MouseDelta.y * 0.008f, -1.55f, 1.55f);
+                camEye = pv - camFwd() * pivotDist;
+            }
+        }
+    } else if (flying) {
         yaw -= io.MouseDelta.x * 0.0045f;
         pitch = std::max(-1.55f, std::min(1.55f, pitch - io.MouseDelta.y * 0.0045f));
         V3 f = camFwd(), r = f.cross(V3(0, 1, 0)).norm();
@@ -410,7 +433,7 @@ void Editor::sceneView(float dt) {
     // ---- handles and picking
     bool gizmoHot = false;
     if (!play && selected && !flying && !orbiting) gizmoHot = gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, false);
-    if (!play && hovered && !flying && !orbiting && gizmoMode != 0 && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !gizmoHot) {
+    if (!shell.phone && !play && hovered && !flying && !orbiting && gizmoMode != 0 && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !gizmoHot) {
         edit->setEditorCamera(camEye, pivot(), FOV);
         int id = edit->pick(mx, my);
         select(id);
@@ -449,6 +472,7 @@ void Editor::sceneView(float dt) {
         ImGui::EndDragDropTarget();
     }
     if (!play && selected) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
+    if (shell.phone) { ImGui::End(); return; }
     axisWidget(origin.x, origin.y, (float)w);
     // overlay bar (upper left corner)
     ImGui::SetCursorScreenPos(ImVec2(origin.x + 8, origin.y + 8));
@@ -482,7 +506,7 @@ void Editor::sceneView(float dt) {
 
 void Editor::gameView(float dt) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    bool open = ImGui::Begin("Game");
+    bool open = panel("Game");
     ImGui::PopStyleVar();
     if (!open) {
         ImGui::End();
@@ -490,6 +514,7 @@ void Editor::gameView(float dt) {
         return;
     }
     // bar: aspect ratio, pause
+    if (shell.phone) ImGui::SetCursorPos(ImVec2(0, 0)); else {
     ImGui::SetCursorPos(ImVec2(8, 4));
     const char* aspects[] = {"Any aspect", "16:9 (PC)", "9:16 (phone)", "4:3"};
     ImGui::SetNextItemWidth(150);
@@ -497,16 +522,17 @@ void Editor::gameView(float dt) {
     ImGui::SameLine();
     if (!play) ImGui::TextDisabled("Preview from the start camera – press Play");
     else ImGui::TextColored(paused ? ImVec4(1, 0.8f, 0.3f, 1) : ImVec4(0.45f, 0.85f, 0.45f, 1), paused ? "PAUSED" : "The game is running – keyboard and mouse go to the game");
+    }
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    float aw = avail.x, ah = avail.y - 2;
+    float aw = avail.x, ah = avail.y - (shell.phone ? 0 : 2);
     float W = aw, H = ah;
-    if (gameAspect) {
+    if (gameAspect && !shell.phone) {
         float r = gameAspect == 1 ? 16.0f / 9 : gameAspect == 2 ? 9.0f / 16 : 4.0f / 3;
         if (aw / ah > r) W = ah * r; else H = aw / r;
     }
     int w = std::max(16, (int)W), h = std::max(16, (int)H);
     gameW = w; gameH = h;
-    ensureTarget(gameRT, w, h);
+    ensureTarget(gameRT, pixels(w), pixels(h));
     ImVec2 base = ImGui::GetCursorScreenPos();
     ImVec2 origin(base.x + (aw - w) * 0.5f, base.y + (ah - h) * 0.5f);
     ImGuiIO& io = ImGui::GetIO();
@@ -522,7 +548,8 @@ void Editor::gameView(float dt) {
             for (int c = 0; c < 26; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_A + c))) in.keysDown.push_back(std::string(1, (char)('a' + c)));
             for (int c = 0; c < 10; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_0 + c))) in.keysDown.push_back(std::string(1, (char)('0' + c)));
         }
-        if (hovered && ImGui::IsMouseDown(ImGuiMouseButton_Left)) in.touches.push_back({0, mx, my, true});
+        if (shell.phone) { for (const Touch& t : shell.touches) in.touches.push_back({t.id, t.x - origin.x, t.y - origin.y, t.down}); }
+        else if (hovered && ImGui::IsMouseDown(ImGuiMouseButton_Left)) in.touches.push_back({0, mx, my, true});
         tickPlay(dt, in);
         renderer.draw(gameRT.view, playAssets, play->frameData(), play->meshes(), play->textures(), gameRT.color);
     } else {

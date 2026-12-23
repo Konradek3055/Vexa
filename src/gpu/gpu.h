@@ -132,6 +132,8 @@ public:
     /** The picture of the window in this frame (Format of the window), or nullptr without a window. */
     virtual Texture* backbuffer() = 0;
     virtual void resize(int w, int h) = 0;
+    /** Android takes the window away and gives another one; nullptr: none for now. Everything on the GPU stays. */
+    virtual void attach(void* native, int w, int h) { (void)native; (void)w; (void)h; }
     /** Pixels of mip 0, layer 0 of a texture, as they are in memory, without padding. Waits for the GPU. Call it between frames. */
     virtual bool read(Texture* t, std::vector<uint8_t>& out) = 0;
     virtual void wait() = 0;
