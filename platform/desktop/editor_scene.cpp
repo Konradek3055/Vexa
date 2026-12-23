@@ -444,20 +444,11 @@ void Editor::sceneView(float dt) {
     ImVec2 avail = ImGui::GetContentRegionAvail();
     int w = std::max(16, (int)avail.x), h = std::max(16, (int)avail.y);
     ImVec2 origin = ImGui::GetCursorScreenPos();
-    const bool film = filmLooks();
-    if (film) {
-        // the picture of the film has its own shape
-        const float k = (float)room->film.width / (float)room->film.height, W = std::min(avail.x, avail.y * k), H = W / k;
-        ImGui::GetWindowDrawList()->AddRectFilled(origin, ImVec2(origin.x + avail.x, origin.y + avail.y), IM_COL32(12, 13, 15, 255));
-        w = std::max(16, (int)W); h = std::max(16, (int)H);
-        origin = ImVec2(std::floor(origin.x + (avail.x - W) * 0.5f), std::floor(origin.y + (avail.y - H) * 0.5f));
-        ImGui::SetCursorScreenPos(origin);
-        filmCameraIn();
-    } else filmFree();
     ensureTarget(sceneRT, pixels(w), pixels(h));
     ImGuiIO& io = ImGui::GetIO();
     float mx = io.MousePos.x - origin.x, my = io.MousePos.y - origin.y;
     bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h && (shell.phone || std::hypot(mx - ((float)w - 48), my - 48) > 42);        // the ball in the corner takes its own clicks
+    if (filmOn() && ImGui::IsMouseHoveringRect(room->insetA, room->insetB)) hovered = false;
     bool focused = ImGui::IsWindowFocused();
     static bool flying = false, orbiting = false, panning = false;
     // ---- camera
@@ -517,7 +508,6 @@ void Editor::sceneView(float dt) {
         camEye = pv - camFwd() * nd;
         pivotDist = nd;
     }
-    if (film) filmCameraOut();
     if (focused && !flying && !io.WantTextInput && !play) {
         if (ImGui::IsKeyPressed(ImGuiKey_Q)) gizmoMode = 0;
         if (ImGui::IsKeyPressed(ImGuiKey_W)) gizmoMode = 1;
@@ -540,8 +530,7 @@ void Editor::sceneView(float dt) {
     // ---- render
     Engine* eng = play ? play.get() : edit.get();
     Input none;
-    if (film) filmPicture(w, h);
-    if (!play && !film) {
+    if (!play) {
         edit->setEditorCamera(camEye, pivot(), viewFov, viewUp);
         edit->setEditorOverlay(true);
         edit->frame(dt, w, h, none);
@@ -558,7 +547,7 @@ void Editor::sceneView(float dt) {
     fd.tris2d.clear();
     fd.batches2d.clear();
     if (play) { V3 f = camFwd(); fd.shadowCenter = pivot() + V3(f.x, 0, f.z) * (fd.shadowSize * 0.3f); }
-    if (!film) renderer.draw(sceneRT.view, play ? playAssets : editAssets, fd, eng->meshes(), eng->textures(), sceneRT.color);
+    renderer.draw(sceneRT.view, play ? playAssets : editAssets, fd, eng->meshes(), eng->textures(), sceneRT.color);
     ImGui::Image((ImTextureID)(intptr_t)sceneRT.color, ImVec2((float)w, (float)h));
     // dropping assets from the Project
     if (ImGui::BeginDragDropTarget()) {
@@ -592,10 +581,10 @@ void Editor::sceneView(float dt) {
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
     }
-    if (!play && selected && !terrainOn() && !(film && room->playing)) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
+    if (!play && selected && !terrainOn() && !(filmOn() && room->playing)) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
     if (shell.phone) { ImGui::End(); return; }
-    if (!film) axisWidget(origin.x, origin.y, (float)w);
-    if (filmOn()) { filmOverlay(origin, (float)w); ImGui::End(); return; }
+    axisWidget(origin.x, origin.y, (float)w);
+    if (filmOn()) { filmOverlay(origin, (float)w, (float)h); ImGui::End(); return; }
     // overlay bar (upper left corner)
     ImGui::SetCursorScreenPos(ImVec2(origin.x + 8, origin.y + 8));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.08f, 0.09f, 0.82f));

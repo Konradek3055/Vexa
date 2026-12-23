@@ -58,7 +58,8 @@ private:
     bool card(const char* id, const std::string& pic, const std::string& title, const std::string& sub, ImVec2 size, bool menu, bool& wantsMenu, bool& wantsPlay);
     void projectsPage(float w);
     void newPage(float w);
-    bool filming = false;                       // the new project is a film, not a game
+    std::string group = "Start";                // the kind of project that is chosen on the page "New"
+    bool newOpened = false;
     void learnPage(float w);
     void settingsPage(float w);
     void popups();

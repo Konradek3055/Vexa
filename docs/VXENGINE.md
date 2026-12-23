@@ -222,7 +222,7 @@ editor; blocks can be turned into a blueprint. The format is `project.graphs[nam
 
 A new project is a *Game* or a *Film or animation*; the tabs at the top of the editor go between the two at any time. The section *Film* has a timeline of its own:
 
-- **Cameras** with position, turn, field of view, focus and blur of the lens; one can look at an object. **Cuts** choose the camera, hard or as a travel from one to the next.
+- **Cameras** with position, turn, field of view, focus and blur of the lens; one can look at an object. The view of the stage stays free; what the camera sees is a small picture in its corner, and + there puts the camera where the view is. **Cuts** choose the camera, hard or as a travel from one to the next.
 - **Keys** for objects (position, colour, light, …), cameras and the world. With the red dot on, whatever you move gets a key. The way to the next key: even, slow, jumping, bouncing …, or a curve you pull.
 - **Clips** (animations of a model that blend into each other), **sounds**, **titles**, a **curtain** for fades. *Record physics* turns falling and rolling things into keys.
 - **Make a video**: MP4 (on Windows; on Linux through ffmpeg), AVI, or PNG pictures with a WAV. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.

@@ -332,12 +332,11 @@ Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), pa
 }
 
 Editor::~Editor() {
-    if (filmOn()) filmFree();
     saveSettings();
     dev.wait();
     filmDrop();
     dropThumbs();
-    for (Target* t : {&sceneRT, &gameRT}) { renderer.drop(t->view); if (t->color) dev.destroy(t->color); }
+    for (Target* t : {&sceneRT, &gameRT, &filmRT}) { renderer.drop(t->view); if (t->color) dev.destroy(t->color); }
     for (gpu::Texture* t : old) dev.destroy(t);
     renderer.drop(editAssets);
     renderer.drop(playAssets);
@@ -1195,7 +1194,7 @@ void Editor::upscalingMenu() {
 }
 
 void Editor::setQuality(int level) {
-    ViewState* views[] = {&sceneRT.view, &gameRT.view};
+    ViewState* views[] = {&sceneRT.view, &gameRT.view, &filmRT.view};
     for (ViewState* v : views) renderer.drop(*v);
     applyQuality(level);
     saveSettings();
@@ -1493,7 +1492,7 @@ void Editor::hierarchy() {
 
 /** The settings of the program; what was changed is in force at once. */
 void Editor::settingsPanel() {
-    if (settingsPage->draw(shell, dev, ImGui::GetContentRegionAvail().x, true)) { ViewState* views[] = {&sceneRT.view, &gameRT.view}; for (ViewState* v : views) renderer.drop(*v); loadSettings(); }
+    if (settingsPage->draw(shell, dev, ImGui::GetContentRegionAvail().x, true)) { ViewState* views[] = {&sceneRT.view, &gameRT.view, &filmRT.view}; for (ViewState* v : views) renderer.drop(*v); loadSettings(); }
     if (!settingsPage->api.empty()) { std::string to; to.swap(settingsPage->api); if (apiFrom(to) != dev.api() || to == "auto") ask([this, to] { otherApi = to; }); }
     if (settingsPage->restoreLayout) { settingsPage->restoreLayout = false; resetLayout(); }
 }

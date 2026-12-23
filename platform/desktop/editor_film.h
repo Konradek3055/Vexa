@@ -24,7 +24,9 @@ struct FilmRoom {
     bool stale = true;
     int version = 0;
     double t = 0, clock = 0;            // the line; the time since playing began
-    bool playing = false, loop = true, record = true, through = true;
+    bool playing = false, loop = true, record = true;
+    ImVec2 insetA, insetB;              // where it is
+    int preview = 1;                    // what the camera sees, in the corner of the scene: hidden, small, large
     // ---- the line of time
     double from = -0.25;                // time at the left edge
     float zoom = 90, side = 236, scroll = 0, width = 0;       // pixels for a second, width of the names
@@ -55,9 +57,6 @@ struct FilmRoom {
     int beforeId = 0;
     // ---- the picture
     film::Shot shot;
-    bool looked = false;                // the view was taken over by the camera
-    V3 eye, freeEye;
-    float eyeYaw = 0, eyePitch = 0, freeYaw = 0, freePitch = 0;
     gpu::Texture* sum = nullptr;
     int gathered = 0;
     float live = 1;                     // pictures for a frame while it plays

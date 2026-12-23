@@ -295,40 +295,101 @@ void Hub::projectsPage(float w) {
     }
 }
 
+/** What can be made: tiles on the left, what to begin with in the middle, everything about it on the right. On a phone one list. */
 void Hub::newPage(float w) {
     title("New project");
-    if (!shell.phone) {
-        // the first question: which of the two parts of the engine
-        ImGui::Dummy(ImVec2(0, 4));
-        const float each = std::min(420.0f, (w - 14) / 2), high = 92;
-        for (int i = 0; i < 2; i++) {
-            if (i) ImGui::SameLine(0, 14);
-            const ImVec2 at = ImGui::GetCursorScreenPos(), to(at.x + each, at.y + high);
-            if (ImGui::InvisibleButton(i ? "##film" : "##game", ImVec2(each, high))) filming = i == 1;
-            const bool on = filming == (i == 1), hot = ImGui::IsItemHovered();
-            ImDrawList* d = ImGui::GetWindowDrawList();
-            d->AddRectFilled(at, to, on ? (ACCENT & 0x00ffffff) | 0x28000000 : ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 8);
-            d->AddRect(at, to, on ? ACCENT : ImGui::GetColorU32(ImGuiCol_Border), 8, 0, on ? 2.0f : 1.0f);
-            ImGui::PushFont(nullptr, 20);
-            d->AddText(ImVec2(at.x + 18, at.y + 14), on ? ACCENT : ImGui::GetColorU32(ImGuiCol_Text), i ? T("Film or animation") : T("Game"));
-            ImGui::PopFont();
-            d->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(at.x + 18, at.y + 44), ImGui::GetColorU32(ImGuiCol_TextDisabled), i ? T("Cameras, a timeline with keys, cuts, titles, and a video at the end") : T("Scenes, scripts, blueprints, physics, and a program at the end"), nullptr, each - 36);
-        }
-        ImGui::Dummy(ImVec2(0, 6));
-    }
-    grey(filming ? T("Choose the stage to begin with. You can go between Game and Film at the top of the editor at any time.") : T("Choose what to begin with. Every template is a whole game: open its scripts and change them."));
-    ImGui::Dummy(ImVec2(0, 4));
-    std::string last;
+    const auto nameOf = [](const Template& t) { return std::string(T(t.id == "empty_film" ? "My film" : t.id == "empty3d" || t.id == "empty2d" ? "My game" : t.name.c_str())); };
+    const auto pictureOf = [](const Template& t) { return t.picture.empty() ? std::string() : "examples/" + t.picture; };
     int columns, n = 0;
-    const ImVec2 size = grid(w, shell.phone, columns);
+    if (shell.phone) {
+        grey("Choose what to begin with. Every template is a whole game: open its scripts and change them.");
+        ImGui::Dummy(ImVec2(0, 4));
+        const ImVec2 size = grid(w, true, columns);
+        std::string last;
+        for (size_t i = 0; i < templates.size(); i++) {
+            const Template& t = templates[i];
+            if (t.film) continue;
+            if (t.kind != last) { last = t.kind; n = 0; ImGui::Dummy(ImVec2(0, 4)); ImGui::PushFont(nullptr, 18); ImGui::TextUnformatted(T(t.kind.c_str())); ImGui::PopFont(); }
+            if (n++ % columns) ImGui::SameLine(0, 14);
+            bool a = false, b = false;
+            if (card(t.id.c_str(), pictureOf(t), T(t.name.c_str()), T(t.about.c_str()), size, false, a, b)) { pick = (int)i; newName = nameOf(t); askNew = true; }
+        }
+        return;
+    }
+    struct Group { const char *kind, *name, *about, *show; };
+    const Group groups[] = {
+        {"Start", T("Empty game"), T("Begin with nothing"), "empty3d"},
+        {"Games", T("3D games"), T("Cars, figures, shooting"), "racing"},
+        {"2D games", T("2D games"), T("Platforms, puzzles, rhythm"), "platformer"},
+        {"Worlds", T("Worlds"), T("Islands, water, light"), "courtyard"},
+        {"Films", T("Film or animation"), T("Cameras, timeline, video"), "first_film"},
+    };
+    const auto choose = [&](int i) { pick = i; newName = nameOf(templates[(size_t)i]); };
+    const auto firstOf = [&](const std::string& kind) { for (size_t i = 0; i < templates.size(); i++) if (templates[i].kind == kind) return (int)i; return 0; };
+    if (newName.empty() && !newOpened) choose(firstOf(group));
+    newOpened = true;
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    const float left = 236, right = w > 900 ? 320.0f : 270.0f, gap = 18, mid = std::max(180.0f, w - left - right - gap * 2);
+
+    // ---- what it will be
+    float y = top.y;
+    for (const Group& g : groups) {
+        const ImVec2 a(top.x, y), b(top.x + left, y + 84);
+        ImGui::SetCursorScreenPos(a);
+        if (ImGui::InvisibleButton(g.kind, ImVec2(left, 84)) && group != g.kind) { group = g.kind; choose(firstOf(group)); }
+        const bool on = group == g.kind, hot = ImGui::IsItemHovered();
+        d->AddRectFilled(a, b, CARD, 8);
+        std::string pic;
+        for (const Template& t : templates) if (t.id == g.show) pic = pictureOf(t);
+        if (gpu::Texture* t = picture(pic)) d->AddImageRounded((ImTextureID)(intptr_t)t, a, b, ImVec2(0, 0.18f), ImVec2(1, 0.82f), on ? IM_COL32_WHITE : hot ? IM_COL32(215, 215, 215, 255) : IM_COL32(135, 135, 135, 255), 8);
+        d->AddRectFilledMultiColor(ImVec2(a.x + 2, y + 24), ImVec2(b.x - 2, b.y - 2), 0, 0, IM_COL32(0, 0, 0, 225), IM_COL32(0, 0, 0, 225));
+        d->AddRect(a, b, on ? ACCENT : hot ? IM_COL32(150, 154, 162, 255) : IM_COL32(52, 56, 64, 255), 8, 0, on ? 2.4f : 1.0f);
+        textIn(d, ImVec2(a.x + 12, b.y - 43), left - 24, on ? ACCENT : WHITE, g.name, 17.5f);
+        textIn(d, ImVec2(a.x + 12, b.y - 22), left - 24, IM_COL32(205, 208, 214, 255), g.about, 13);
+        y += 94;
+    }
+
+    // ---- what to begin with
+    ImGui::SetCursorScreenPos(ImVec2(top.x + left + gap, top.y));
+    ImGui::BeginGroup();
+    columns = std::max(1, (int)((mid + 14) / (210 + 14)));
+    const float cw = std::min(300.0f, std::floor((mid - 14 * (float)(columns - 1)) / (float)columns));
+    const ImVec2 size(cw, std::floor(cw * 9 / 16 + 60));
     for (size_t i = 0; i < templates.size(); i++) {
         const Template& t = templates[i];
-        if (t.film != filming) continue;
-        if (t.kind != last) { last = t.kind; n = 0; ImGui::Dummy(ImVec2(0, 4)); ImGui::PushFont(nullptr, 18); ImGui::TextUnformatted(T(t.kind.c_str())); ImGui::PopFont(); }
+        if (t.kind != group) continue;
         if (n++ % columns) ImGui::SameLine(0, 14);
         bool a = false, b = false;
-        if (card(t.id.c_str(), t.picture.empty() ? "" : "examples/" + t.picture, T(t.name.c_str()), T(t.about.c_str()), size, false, a, b)) { pick = (int)i; newName = T(t.id == "empty_film" ? "My film" : t.id == "empty3d" || t.id == "empty2d" ? "My game" : t.name.c_str()); askNew = true; }
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (card(t.id.c_str(), pictureOf(t), T(t.name.c_str()), T(t.about.c_str()), size, false, a, b)) choose((int)i);
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { choose((int)i); create(t, newName); }
+        if (pick == (int)i) d->AddRect(at, ImVec2(at.x + size.x, at.y + size.y), ACCENT, 9, 0, 2.4f);
     }
+    ImGui::EndGroup();
+
+    // ---- everything about it
+    const Template& t = templates[(size_t)std::clamp(pick, 0, (int)templates.size() - 1)];
+    const float x = top.x + left + mid + gap * 2, ph = right * 9 / 16;
+    if (gpu::Texture* p = picture(pictureOf(t))) d->AddImageRounded((ImTextureID)(intptr_t)p, ImVec2(x, top.y), ImVec2(x + right, top.y + ph), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 9);
+    else d->AddRectFilled(ImVec2(x, top.y), ImVec2(x + right, top.y + ph), CARD, 9);
+    ImGui::SetCursorScreenPos(ImVec2(x, top.y + ph + 14));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + right);
+    ImGui::PushFont(nullptr, 20); ImGui::TextUnformatted(T(t.name.c_str())); ImGui::PopFont();
+    ImGui::TextUnformatted(T(t.about.c_str()));
+    ImGui::Dummy(ImVec2(0, 2));
+    ImGui::TextDisabled("%s", t.film ? T("Opens in the section Film. You can go between Game and Film at the top of the editor at any time.") : T("Everything in it can be opened and changed: scenes, scripts, models."));
+    ImGui::Dummy(ImVec2(0, 8));
+    ImGui::TextUnformatted("Name of the project");
+    ImGui::SetNextItemWidth(right);
+    const bool enter = ImGui::InputText("##newname", &newName, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::TextDisabled("in %s", shell.projects.c_str());
+    if (messageTime > 0) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "%s", message.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 6));
+    if ((orange("Create", ImVec2(right, 42)) || enter) && !newName.empty()) create(t, newName);
+    ImGui::EndGroup();
 }
 
 void Hub::create(const Template& t, const std::string& name) {

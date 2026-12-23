@@ -81,16 +81,12 @@ void Editor::showFilm(bool on) {
     r.playing = false;
     r.out.close();
     if (on) {
-        r.freeEye = camEye; r.freeYaw = yaw; r.freePitch = pitch;
         if (!proj["films"].isObj()) proj.set("films", Json::object());
         if (!proj["films"].has(r.name)) r.name.clear();
         if (r.name.empty() && proj["films"].size()) openFilm(proj["films"].fields()[0].first);
         else if (r.name.empty()) newFilm();
         else openFilm(r.name);
     } else {
-        camEye = r.freeEye; yaw = r.freeYaw; pitch = r.freePitch;
-        viewFov = 55;
-        viewUp = V3(0, 1, 0);
         rebuild();                      // everything stands where the scene says
     }
 }
@@ -118,7 +114,7 @@ void Editor::newFilm() {
     Json f = film::make(sceneName);
     Json& c = film::cameraTrack(f, T("Camera") + std::string(" 1"));
     const V3 look = film::lookRotation(camFwd());
-    film::setKey(c, "pos", 0, vec(r.freeEye.len() > 0 && r.through ? r.freeEye : camEye));
+    film::setKey(c, "pos", 0, vec(camEye));
     film::setKey(c, "rot", 0, vec(look));
     film::setKey(c, "fov", 0, 50);
     Json cut = Json::object();
@@ -308,47 +304,15 @@ void Editor::filmKeyHere() {
 
 // ---------------------------------------------------------------- the view
 
-/** The view shows what the camera of the film sees. */
-bool Editor::filmLooks() const { return filmOn() && !play && room->through && room->shot.any; }
-
-/** The view of the editor goes where the camera is; before the mouse and the keys move it. */
-void Editor::filmCameraIn() {
+/** The camera that films now goes to where the view is. */
+void Editor::filmCameraHere() {
     FilmRoom& r = *room;
-    if (!r.looked) { r.freeEye = camEye; r.freeYaw = yaw; r.freePitch = pitch; r.looked = true; }
-    const V3 f = M4::rotate(r.shot.rot).dir(V3(0, 0, 1));
-    camEye = r.shot.pos;
-    yaw = std::atan2(f.x, f.z);
-    pitch = std::asin(std::clamp(f.y, -1.0f, 1.0f));
-    viewFov = r.shot.fov;
-    viewUp = M4::rotate(r.shot.rot).dir(V3(0, 1, 0));
-    r.eye = camEye; r.eyeYaw = yaw; r.eyePitch = pitch;
-}
-void Editor::filmFree() {
-    if (!room || !room->looked) return;
-    FilmRoom& r = *room;
-    r.looked = false;
-    camEye = r.freeEye; yaw = r.freeYaw; pitch = r.freePitch;
-    viewFov = 55;
-    viewUp = V3(0, 1, 0);
-}
-
-/** Whoever flies while looking through the camera moves the camera. */
-void Editor::filmCameraOut() {
-    FilmRoom& r = *room;
-    const bool moved = (camEye - r.eye).len() > 1e-5f, turned = std::fabs(yaw - r.eyeYaw) > 1e-6f || std::fabs(pitch - r.eyePitch) > 1e-6f;
-    if (!moved && !turned) return;
     const std::string name = r.film.cameraAt(r.t);
     const Track* c = r.film.camera(name);
-    if (!c || r.playing) return;
-    if (!r.record) { r.lost = true; return; }
+    if (!c) return;
     Json& k = film::cameraTrack(filmJson(), name);
-    V3 rot = film::lookRotation(camFwd());
-    rot.z = r.shot.rot.z;
-    if (moved) film::setKey(k, "pos", r.t, vec(camEye));
-    if (turned && !c->lookAt) film::setKey(k, "rot", r.t, vec(rot));
-    r.shot.pos = camEye;
-    if (!c->lookAt) r.shot.rot = rot;
-    r.eye = camEye; r.eyeYaw = yaw; r.eyePitch = pitch;
+    film::setKey(k, "pos", r.t, vec(camEye));
+    if (!c->lookAt) film::setKey(k, "rot", r.t, vec(film::lookRotation(camFwd())));
     r.camera = name;
     r.unsaved = true;
     filmChanged();
@@ -357,7 +321,8 @@ void Editor::filmCameraOut() {
 /** The frame as it will be in the video: it gets better while nothing changes, and is made of a few pictures while the film plays. */
 void Editor::filmPicture(int w, int h) {
     FilmRoom& r = *room;
-    Target& to = sceneRT;
+    Target& to = filmRT;
+    ensureTarget(to, pixels(w), pixels(h));
     if (r.stale) { r.film = film::Film::parse(filmJson()); r.stale = false; }
     if (!r.sum || r.sum->d.w != to.w || r.sum->d.h != to.h) {
         if (r.sum) old.push_back(r.sum);
@@ -442,25 +407,46 @@ void Editor::filmLines(FrameData& fd) {
     }
 }
 
-/** Buttons over the view. */
-void Editor::filmOverlay(ImVec2 origin, float w) {
+/** The view is free; what the camera of the film sees is a small picture in its corner. */
+void Editor::filmOverlay(ImVec2 origin, float w, float h) {
     FilmRoom& r = *room;
-    ImGui::SetCursorScreenPos(ImVec2(origin.x + 8, origin.y + 8));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.08f, 0.09f, 0.82f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5);
-    ImGui::BeginChild("over", ImVec2(0, 0), ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    if (ImGui::Checkbox("Through the camera", &r.through)) { filmFree(); r.key.clear(); }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The picture of the film. Fly in it (right button + WSAD) and the camera flies along. Off: a free view of the stage");
-    if (filmLooks()) {
-        ImGui::SameLine();
-        if (r.playing) ImGui::TextDisabled("%s · %d×", r.film.cameraAt(r.t).c_str(), std::max(1, (int)r.live));
-        else ImGui::TextDisabled("%s · %d / %d", r.film.cameraAt(r.t).c_str(), std::min(r.gathered, r.film.samples), r.film.samples);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many pictures are in this frame already. They make its edges smooth, the motion blur and the blur of the lens; nothing comes from the frames before");
-    } else if (!r.shot.any) { ImGui::SameLine(); ImGui::TextDisabled("The film has no camera"); }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    (void)w;
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float k = (float)r.film.width / (float)r.film.height, share = r.preview == 2 ? 0.6f : 0.32f, bar = 28, pad = 10;
+    const bool shown = r.preview > 0 && r.shot.any;
+    float W = 250, H = 0;
+    if (shown) {
+        W = w * share; H = W / k;
+        if (H > h * (share + 0.12f)) { H = h * (share + 0.12f); W = H * k; }
+        W = std::floor(std::max(W, 120.0f)); H = std::floor(W / k);
+        filmPicture((int)W, (int)H);
+    }
+    const float wide = std::max(W, 250.0f);
+    const ImVec2 b(origin.x + w - pad, origin.y + h - pad), a(b.x - wide, b.y - H - bar);
+    r.insetA = a; r.insetB = b;
+    d->AddRectFilled(a, b, IM_COL32(20, 21, 24, 240), 6);
+    if (shown && filmRT.color) d->AddImage((ImTextureID)(intptr_t)filmRT.color, ImVec2(b.x - wide * 0.5f - W * 0.5f, b.y - H), ImVec2(b.x - wide * 0.5f + W * 0.5f, b.y));
+    d->AddRect(a, b, IM_COL32(255, 138, 61, 200), 6, 0, 1.5f);
+    const std::string name = r.shot.any ? r.film.cameraAt(r.t) : std::string(T("The film has no camera"));
+    d->PushClipRect(a, ImVec2(b.x - 126, b.y), true);
+    d->AddText(ImVec2(a.x + 10, a.y + 6), IM_COL32(230, 232, 236, 255), name.c_str());
+    d->PopClipRect();
+    float x = b.x - 4;
+    const auto button = [&](const char* id, const char* text, const char* tip, float size, bool on) {
+        x -= size;
+        ImGui::SetCursorScreenPos(ImVec2(x, a.y + 3));
+        ImGui::SetNextItemAllowOverlap();
+        const bool hit = ImGui::InvisibleButton(id, ImVec2(size - 3, bar - 6));
+        const bool hot = ImGui::IsItemHovered();
+        if (hot) ImGui::SetTooltip("%s", T(tip));
+        d->AddRectFilled(ImVec2(x, a.y + 3), ImVec2(x + size - 3, a.y + bar - 3), hot ? IM_COL32(74, 79, 90, 255) : on ? IM_COL32(255, 138, 61, 70) : IM_COL32(44, 47, 54, 255), 4);
+        const ImVec2 t = ImGui::CalcTextSize(text);
+        d->AddText(ImVec2(x + (size - 3 - t.x) * 0.5f, a.y + bar * 0.5f - t.y * 0.5f), IM_COL32(230, 232, 236, 255), text);
+        return hit;
+    };
+    if (button("##off", "-", "Hide the picture of the camera", 26, r.preview == 0)) r.preview = 0;
+    if (button("##small", "S", "Small picture", 26, r.preview == 1)) r.preview = 1;
+    if (button("##large", "L", "Large picture", 26, r.preview == 2)) r.preview = 2;
+    if (r.shot.any && button("##here", "+", "Put the camera where the view is now, with a key at the line", 34, false)) filmCameraHere();
 }
 
 // ---------------------------------------------------------------- the line of time
@@ -1209,7 +1195,7 @@ void Editor::filmPanel() {
             else if (floatRow("Sharp at (m)", v, "focus", 8, 0.05f, 0.05f, 500, "%.2f")) put("focus");
             if (selected && ImGui::Button("Sharp at the selected object", ImVec2(-1, 0))) { V3 at; if (edit->entityMiddle(selected, at)) { v.set("focus", std::round((double)(at - s.pos).len() * 100) / 100); put("focus"); } }
         }
-        if (!filmLooks() && ImGui::Button("Put it where the view is", ImVec2(-1, 0))) { v.set("pos", vec(camEye)); put("pos"); v.set("rot", vec(film::lookRotation(camFwd()))); put("rot"); }
+        if (ImGui::Button("Put it where the view is", ImVec2(-1, 0))) { v.set("pos", vec(camEye)); put("pos"); v.set("rot", vec(film::lookRotation(camFwd()))); put("rot"); }
     }
     // ---- a clip, a cut, a sound, a title
     if (r.barTrack >= 0 && r.barTrack < (int)tracks.size()) {

@@ -244,7 +244,10 @@
   "kind": "Films",
   "film": true,
   "file": "first_film.vxp",
-  "picture": "pictures/first_film.jpg"
+  "picture": "pictures/first_film.jpg",
+  "with": [
+   "modele"
+  ]
  },
  {
   "id": "courtyard_film",

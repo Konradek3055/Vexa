@@ -154,7 +154,7 @@ private:
     std::vector<std::string> console;
     // scene view: flying camera (as in Unity: RMB + WSAD, Alt+LMB orbit, middle button – pan)
     struct Target { gpu::Texture* color = nullptr; ViewState view; int w = 0, h = 0; };
-    Target sceneRT, gameRT;
+    Target sceneRT, gameRT, filmRT;
     V3 camEye{8, 7, 12};
     float yaw = 3.75f, pitch = -0.42f, pivotDist = 14;
     float flySpeed = 8;
@@ -315,14 +315,11 @@ private:
     double filmSoundLength(const std::string& file);
     void filmJump(int way);
     void filmKeyHere();
-    bool filmLooks() const;
-    void filmCameraIn();
-    void filmCameraOut();
-    void filmFree();
+    void filmCameraHere();
     void filmShow(const char* window);                // its tab comes to the front
     void filmPicture(int w, int h);
     void filmLines(FrameData& fd);
-    void filmOverlay(ImVec2 origin, float w);
+    void filmOverlay(ImVec2 origin, float w, float h);
     std::string trackTitle(const Json& t);
     Json filmValue(const Json& track, const std::string& prop);
     void filmMoveKeys(double by);
