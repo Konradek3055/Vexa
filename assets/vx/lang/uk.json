@@ -1009,6 +1009,13 @@
   "Film in the courtyard": "Фільм на подвір'ї",
   "A finished stage with light and reflections: put your cameras into it": "Готова сцена зі світлом і відбиттями: поставте в ній свої камери",
   "Needs Direct3D 12. A click opens the editor again with it.": "Потребує Direct3D 12. Клацання відкриє редактор знову вже з ним.",
-  "Only on Windows, with Direct3D 12": "Тільки на Windows, з Direct3D 12"
+  "Only on Windows, with Direct3D 12": "Тільки на Windows, з Direct3D 12",
+  "Clear coat": "Лак",
+  "Light through it": "Просвічування",
+  "Velvet": "Оксамит",
+  "As the model has it": "Як у моделі",
+  "A layer of varnish: paint of cars, lacquered wood, glazed clay": "Шар лаку: фарба авто, лаковане дерево, глазур",
+  "Leaves, skin, wax, paper and thin cloth: they glow when the light is behind them": "Листя, шкіра, віск, папір і тонка тканина: світяться, коли світло позаду",
+  "Fibres that stand up: cloth, moss, dust. Bright at the edges": "Стоячі волокна: тканина, мох, пил. Світліші на краях"
  }
 }

@@ -30,7 +30,7 @@ namespace {
 /** What can change over time, with the name for it and the value where the project says nothing. */
 struct Prop { const char *key, *name, *def; };
 const Prop OBJECT[] = {{"pos", "Position", "[0,0,0]"}, {"rot", "Rotation", "[0,0,0]"}, {"scale", "Scale", "[1,1,1]"}, {"visible", "Visible", "true"}, {"color", "Color", "\"#e0e0e0\""}, {"emissive", "Glow", "0"},
-                       {"roughness", "Roughness", "0.6"}, {"metal", "Metalness", "0"}, {"uv_scale", "UV repeats", "1"}, {"pattern_scale", "Pattern scale", "1"}, {"pattern_color", "Pattern color", "\"#999999\""},
+                       {"roughness", "Roughness", "0.6"}, {"metal", "Metalness", "0"}, {"coat", "Clear coat", "0"}, {"light_through", "Light through it", "0"}, {"velvet", "Velvet", "0"}, {"uv_scale", "UV repeats", "1"}, {"pattern_scale", "Pattern scale", "1"}, {"pattern_color", "Pattern color", "\"#999999\""},
                        {"light_color", "Light color", "\"#ffffff\""}, {"intensity", "Intensity", "1"}, {"range", "Range", "10"}, {"spot_angle", "Cone angle", "35"}, {"waves", "Waves (m)", "0.25"}, {"wave_dir", "Direction", "0.6"}};
 const Prop CAMERA[] = {{"pos", "Position", "[0,2,8]"}, {"rot", "Rotation", "[0,180,0]"}, {"fov", "Field of view", "50"}, {"focus", "Sharp at (m)", "8"}, {"blur", "Lens blur", "0"}};
 const Prop WORLD[] = {{"fade", "Curtain", "0"}, {"exposure", "Exposure", "1"}, {"sun", "Sun direction", "[-0.5,-1,-0.35]"}, {"sun_power", "Sun power", "1"}, {"sun_color", "Sun color", "\"#fff4e0\""}, {"sky_top", "Sky – top", "\"#4a90d9\""},

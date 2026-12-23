@@ -870,6 +870,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (mirrored) f |= MIRRORED;
         o.flags[0] = f;
         o.flags[1] = o.flags[3] = (uint32_t)std::max(0, it.boneOffset);
+        const auto byte = [](float x) { return (uint32_t)(std::clamp(x, 0.0f, 1.0f) * 255 + 0.5f); };
+        o.flags[2] = byte(m.coat) | byte(m.thin) << 8 | byte(m.velvet) << 16;
         if (skinned && it.id) {
             if (const auto was = v.lastBoneAt.find(it.id); was != v.lastBoneAt.end() && v.hasLast && (size_t)(was->second + it.boneCount) * 12 <= v.lastBones.size()) o.flags[3] = (uint32_t)(fd.bones.size() / 16) + (uint32_t)was->second;
             boneAt.emplace(it.id, it.boneOffset);

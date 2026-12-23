@@ -24,7 +24,7 @@ namespace vxe {
 
 namespace {
 
-const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "uv_scale", "roughness", "metal", "emissive", "pattern", "pattern_color", "pattern_scale", "lit"};
+const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern", "pattern_color", "pattern_scale", "lit"};
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
@@ -273,6 +273,15 @@ void Editor::inspector() {
         ch |= floatRow("Roughness", e, "roughness", 0.6f, 0.01f, 0.02f, 1);
         ch |= floatRow("Metalness", e, "metal", 0, 0.01f, 0, 1);
         ch |= floatRow("Glow", e, "emissive", 0, 0.01f, 0, 5);
+        const bool model = !e["model"].str().empty();
+        const auto more = [&](const char* name, const char* key, const char* tip) {
+            if (model && !e.has(key)) { label(name); if (ImGui::Button((std::string(T("As the model has it")) + "##" + key).c_str(), ImVec2(-1, 0))) { e.set(key, 0.0); ch = true; } }
+            else ch |= floatRow(name, e, key, 0, 0.01f, 0, 1);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", tip);
+        };
+        more("Clear coat", "coat", T("A layer of varnish: paint of cars, lacquered wood, glazed clay"));
+        more("Light through it", "light_through", T("Leaves, skin, wax, paper and thin cloth: they glow when the light is behind them"));
+        more("Velvet", "velvet", T("Fibres that stand up: cloth, moss, dust. Bright at the edges"));
         ch |= comboRow("Pattern", e, "pattern", PATTERNS, PATTERN_NAMES, 11, "");
         if (!e["pattern"].str().empty()) {
             ch |= colorRow("Pattern color", e, "pattern_color", "#00000040", true);

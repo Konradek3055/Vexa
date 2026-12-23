@@ -1455,7 +1455,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
     for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "animation",
                           "light", "light_color", "collider", "parent_bone", "sound"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
-    for (const char* k : {"roughness", "metal", "emissive", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
+    for (const char* k : {"roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
                           "waves", "wave_length", "wave_dir", "foam", "clear", "floats"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
@@ -1614,6 +1614,7 @@ void Engine::sync() {
         e->mat.rough = (float)fieldNum(vm, in, "roughness", 0.6);
         e->mat.metal = (float)fieldNum(vm, in, "metal", 0);
         e->mat.patScale = (float)fieldNum(vm, in, "pattern_scale", 1);
+        e->mat.coat = (float)fieldNum(vm, in, "coat", -1); e->mat.thin = (float)fieldNum(vm, in, "light_through", -1); e->mat.velvet = (float)fieldNum(vm, in, "velvet", -1);      // below 0: as the model has it
         e->mat.pattern = 0;
         e->uvScale = (float)fieldNum(vm, in, "uv_scale", 1);
         e->mass = (float)std::max(0.01, fieldNum(vm, in, "mass", 1));
@@ -1979,6 +1980,9 @@ void Engine::build3D() {
                     if (e->tex >= 0) it.mat.texAlbedo = e->tex;
                     if (e->normalTex >= 0) it.mat.texNormal = e->normalTex;
                     it.color = Color{e->color.r * it.mat.base.r, e->color.g * it.mat.base.g, e->color.b * it.mat.base.b, e->color.a * it.mat.base.a};
+                    if (e->mat.coat >= 0) it.mat.coat = e->mat.coat;
+                    if (e->mat.thin >= 0) it.mat.thin = e->mat.thin;
+                    if (e->mat.velvet >= 0) it.mat.velvet = e->mat.velvet;
                     if (e->mat.pattern) { it.mat.pattern = e->mat.pattern; it.mat.patColor = e->mat.patColor; it.mat.patScale = e->mat.patScale; }
                     it.castShadow = e->shadow;
                     it.id = (uint64_t)(uintptr_t)e.get() * 1024 + ni * 32 + (size_t)(&p - m->groups[node.group].data()) + 1;

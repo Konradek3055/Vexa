@@ -252,6 +252,10 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         mt.cutoff = m.alpha_cutoff;
         mt.doubleSided = m.double_sided;
         mt.unlit = m.unlit;
+        if (m.has_clearcoat) mt.coat = m.clearcoat.clearcoat_factor;
+        if (m.has_sheen) mt.velvet = std::max({m.sheen.sheen_color_factor[0], m.sheen.sheen_color_factor[1], m.sheen.sheen_color_factor[2]});
+        if (m.has_diffuse_transmission) mt.thin = m.diffuse_transmission.diffuse_transmission_factor;
+        else if (mt.alpha == 1 && mt.doubleSided && mt.metal < 0.3f) mt.thin = 0.4f;            // cut out and seen from both sides: leaves, mostly
         matIdx[&m] = sink.addMaterial(mt);
     }
 

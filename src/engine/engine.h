@@ -55,6 +55,7 @@ struct Material {
     int alpha = 0;                 // 0 opaque, 1 cut out (cutoff), 2 blended
     float cutoff = 0.5f;
     bool doubleSided = true, unlit = false;
+    float coat = 0, thin = 0, velvet = 0;     // varnish over it; light goes through it (leaves, skin, wax); fibres that stand up (cloth)
     int kind = 0;                  // 1 terrain: the five textures are the layers' weights and the layers; 2 water: see extra
     float extra[4] = {};           // terrain: repeats per metre of each layer; water: height, length, direction of the waves, foam
     int texFar = -1;               // terrain: one picture of all of it, for rays

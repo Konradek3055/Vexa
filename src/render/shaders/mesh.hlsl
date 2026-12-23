@@ -9,7 +9,7 @@ struct Instance {
     float4 emissive;                    // linear; w: alpha below which the pixel is left out
     float4 pattern;                     // linear colour, strength
     float4 pattern2;                    // kind, scale, texture scale
-    uint4 flags;                        // bits (see below), first bone, -, -
+    uint4 flags;                        // bits (see below), first bone, clear coat + light through it * 256 + velvet * 65536 (each 0 to 255), first bone in the last frame
 };
 static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192;
 
@@ -219,7 +219,7 @@ float4 patternRelief(int kind, float scale, float3 p, float3 n) {
     return float4(a * 0.7 + b * 0.18, 0.84 + 0.3 * a, (b - 0.5) * 0.1, saturate(0.45 - a) * 0.6);
 }
 
-struct Surface { float3 base; float alpha; float3 n; float3 face; float rough, metal, occ; float3 emissive; };
+struct Surface { float3 base; float alpha; float3 n; float3 face; float rough, metal, occ; float3 emissive; float coat, thin, velvet; };
 
 /** Normal map without tangents in the mesh: a frame from the derivatives on the screen. */
 float3 perturb(float3 N, float3 p, float2 uv, float3 tn) {
@@ -241,7 +241,7 @@ float4 layerAt(Texture2D t, float2 p, float2 dx, float2 dy, float part) {
 }
 /** The four layers of a terrain, mixed by their heights: stones stand out of the grass before the grass ends. */
 Surface groundAt(VsOut i, Instance I) {
-    Surface s;
+    Surface s = (Surface)0;
     float4 w = AlbedoTex.Sample(Clamp, i.uv);
     const float3 p = i.local, dx = ddx(p), dy = ddy(p), n = normalize(i.normal);
     const float part = smoothstep(0.35, 0.65, noise3(float3(p.xz * 0.11, 0.0))) * 0.85;
@@ -286,7 +286,7 @@ Surface groundAt(VsOut i, Instance I) {
 
 Surface objectAt(VsOut i, bool front) {
     const Instance I = Instances[i.id];
-    Surface s;
+    Surface s = (Surface)0;
     float4 c = I.color;
     if (I.flags.x & HAS_COLOR) { const float4 t = (I.flags.x & NEAREST) != 0 ? AlbedoTex.Sample(PointRepeat, i.uv) : AlbedoTex.SampleBias(Repeat, i.uv, Ambient.w); c = float4(c.rgb * t.rgb, c.a * t.a); }       // the texture is in an sRGB format
     if ((I.flags.x & CUT) != 0 && c.a < I.emissive.w) discard;
@@ -324,6 +324,7 @@ Surface objectAt(VsOut i, bool front) {
     }
     s.rough = saturate(I.surface.x + worn);
     s.metal = I.surface.y;
+    s.coat = (I.flags.z & 255) / 255.0; s.thin = (I.flags.z >> 8 & 255) / 255.0; s.velvet = (I.flags.z >> 16 & 255) / 255.0;
     if (I.flags.x & HAS_MR) { const float4 mr = MetalRoughTex.SampleBias(Repeat, i.uv, Ambient.w); s.rough *= mr.g; s.metal *= mr.b; }
     if (kind < 5 && kind != 3) s.occ = 1.0;
     if (I.flags.x & HAS_OCC) s.occ = OcclusionTex.SampleBias(Repeat, i.uv, Ambient.w).r;
@@ -407,7 +408,8 @@ struct PreOut { float4 normal : SV_Target0; float2 motion : SV_Target1; };
 PreOut prePs(VsOut i, bool front : SV_IsFrontFace) {
     const Surface s = surfaceAt(i, front);
     PreOut o;
-    o.normal = float4(s.n, s.rough);
+    // what the reflections go by is the uppermost layer
+    o.normal = float4(s.coat > 0.0 ? normalize(lerp(s.n, s.face, s.coat)) : s.n, lerp(s.rough, min(s.rough, 0.06), s.coat));
     o.motion = (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5);
     return o;
 }
@@ -455,6 +457,25 @@ float cascadeShadow(float3 w, float3 n, float dist, float2 px) {
     return c == count - 1 ? lerp(s, 1.0, saturate((part - 0.8) / 0.2)) : s;
 }
 
+/** How much sunlight gets through to a point inside or behind something: the map of shadows knows how thick the thing is there. far: metres after which a third is left. */
+float sunThrough(float3 w, float dist, float2 px, float far) {
+    const int count = (int)Counts.z;
+    int c = 0;
+    while (c < count && dist > CascadeEnd[c]) c++;
+    if (c >= count) return 1.0;
+    const float4 p = mul(Cascade[c], float4(w, 1.0));
+    const float2 uv = toUv(p.xy);
+    float2 size; float layers;
+    SunShadow.GetDimensions(size.x, size.y, layers);
+    const float metres = length(Cascade[c][2].xyz), angle = ign(px, Look.w) * 6.2831853;
+    float s = 0.0;
+    [unroll] for (int k = 0; k < 6; k++) {
+        const float a = angle + k * 2.39996, r = sqrt((k + 0.5) / 6.0) * (1.0 + 0.25 * far / CascadeTexel[c]);
+        s += exp(-max(SunShadow.SampleLevel(Point, float3(uv + float2(cos(a), sin(a)) * min(r, 8.0) / size, c), 0) - p.z, 0.0) / metres / far);
+    }
+    return s / 6.0;
+}
+
 float spotShadow(int map, float3 w, float3 n, float2 px) {
     const float4 p = mul(SpotMatrix[map], float4(w + n * 0.03, 1.0));
     if (p.w <= 0.0) return 1.0;
@@ -484,7 +505,27 @@ float3 shade(Surface s, float3 V, float3 L, float3 F0, float3 radiance, float si
     const float3 F = F0 + (1.0 - F0) * pow(1.0 - VdH, 5.0);
     const float f90 = 0.5 + 2.0 * s.rough * VdH * VdH;                          // rough things are brighter against the light (Burley)
     const float soft = (1.0 + (f90 - 1.0) * pow(1.0 - NdL, 5.0)) * (1.0 + (f90 - 1.0) * pow(1.0 - NdV, 5.0));
-    return ((1.0 - F) * (1.0 - s.metal) * s.base / PI * soft + D * vis * F * again) * radiance * NdL;
+    float3 o = (1.0 - F) * (1.0 - s.metal) * s.base / PI * soft + D * vis * F * again;
+    if (s.velvet > 0.0) {                                                      // fibres that stand up: bright against the light (Charlie, Neubelt)
+        const float e = 1.0 / 0.35, fuzz = (2.0 + e) * pow(max(1.0 - NdH * NdH, 1e-4), e * 0.5) / (2.0 * PI);
+        o = o * (1.0 - 0.35 * s.velvet) + s.velvet * lerp(s.base, 1.0, 0.25) * fuzz * 0.6 / (4.0 * (NdL + NdV - NdL * NdV));
+    }
+    o *= NdL;
+    if (s.coat > 0.0) {                                                        // varnish: smooth, over everything, of the shape alone
+        const float cL = saturate(dot(s.face, L)), cV = max(dot(s.face, V), 1e-3), cH = saturate(dot(s.face, H)), c2 = max(0.000013, size);
+        const float q = cH * cH * (c2 - 1.0) + 1.0, fc = (0.04 + 0.96 * pow(1.0 - VdH, 5.0)) * s.coat;
+        o = o * (1.0 - fc) + c2 / (PI * q * q) * 0.5 / max(cL * sqrt(cV * cV * (1.0 - c2) + c2) + cV * sqrt(cL * cL * (1.0 - c2) + c2), 1e-5) * fc * cL;
+    }
+    return o * radiance;
+}
+
+/** Light that goes into a leaf, skin, wax or cloth and comes out elsewhere: past the edge of the shadow, and on the other side. */
+float3 inside(Surface s, float3 V, float3 L, float3 radiance) {
+    const float NdL = dot(s.n, L);
+    const float3 tint = s.base / max(max(s.base.r, max(s.base.g, s.base.b)), 1e-3);
+    const float3 w = 0.5 * s.thin * lerp(1.0, tint, 0.8), past = max(saturate((NdL + w) / ((1.0 + w) * (1.0 + w))) - saturate(NdL), 0.0);
+    const float behind = saturate(-NdL) * 0.45 + pow(saturate(dot(V, -normalize(L + s.n * 0.35))), 5.0) * 0.9;
+    return (past + behind * s.thin * lerp(1.0, tint, 0.7)) * s.base * (1.0 - s.metal) / PI * radiance;
 }
 
 /** How much of the light from all around is reflected (Karis' approximation of the integral). */
@@ -523,7 +564,11 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         const float3 whole = envBrdf(1.0, s.rough, NoV), again = 1.0 + F0 * (1.0 / max(whole.x, 0.05) - 1.0);
         const float3 sun = -SunDir.xyz;
         const float facing = dot(s.face, sun);
-        if (dot(SunColor.rgb, 1.0) > 0.0 && (facing > -0.05 || through > 0.0)) {
+        if (dot(SunColor.rgb, 1.0) > 0.0 && (facing > -0.05 || through > 0.0 || s.thin > 0.0)) {
+            if (s.thin > 0.0) {                                     // the thing itself does not stop this light, others do
+                const float open = sunThrough(world, dist, px, 0.04 + 0.22 * s.thin) * cloudShade(world);
+                if (open > 0.0) col += inside(s, V, sun, SunColor.rgb * open * PI * 0.42);
+            }
             float sh = cascadeShadow(world, s.face, dist, px) * cloudShade(world);
 #ifdef RAYS
             // the rays know every small thing; the maps those that rays do not see: figures that are bent by bones
@@ -547,6 +592,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             att = att * att / (r * r * 0.25 + 0.6);
             if (l.dir.w > 0.5) att *= smoothstep(l.cone.y, l.cone.x, dot(-L, l.dir.xyz));
             if (att <= 0.0) continue;
+            if (s.thin > 0.0) col += inside(s, V, L, l.color.rgb * att * 4.0) * (l.cone.z >= 0.0 && dot(s.face, L) <= 0.0 ? 0.6f : 1.0f);
             if (l.cone.z >= 0.0) {
                 int map = (int)l.cone.z;
                 if (l.dir.w < 0.5) { const float3 m = abs(d); map += m.x > m.y && m.x > m.z ? (d.x < 0.0 ? 0 : 1) : m.y > m.z ? (d.y < 0.0 ? 2 : 3) : (d.z < 0.0 ? 4 : 5); }
@@ -582,18 +628,28 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             spec *= lerp(0.06, 1.0, open);
             around = b.rgb * lerp(1.0, bounce, 0.55);
         }
-        if (Look.z > 0.0 && (flags & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); spec = lerp(spec, ssr.rgb, ssr.a * Look.z); }
-        const float3 inside = s.base * (1.0 - s.metal) * (1.0 - E) * around;
+        float3 top = 0.0, under = 1.0;
+        if (s.coat > 0.0) {
+            const float cV = saturate(dot(s.face, V)), fc = envBrdf(0.04, 0.06, cV).x * s.coat;
+            top = EnvSpecular.SampleLevel(Clamp, reflect(-V, s.face), 0.3).rgb * SkyBottom.w * lerp(1.0, Ambient.rgb, 0.5) * saturate(pow(cV + ao, 0.3) - 1.0 + ao);
+            if (More.x > 0.0 && (flags & BLENDED) == 0) top *= spec.g / max(EnvSpecular.SampleLevel(Clamp, lerp(R, s.n, s.rough * s.rough * 0.5), s.rough * 5.0).g * SkyBottom.w * lerp(1.0, Ambient.g, 0.5) * specOcc, 1e-3);
+            under = 1.0 - fc;
+            top *= fc;
+            if (Look.z > 0.0 && (flags & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); top = lerp(top, ssr.rgb * fc, ssr.a * Look.z); spec = lerp(spec, ssr.rgb, ssr.a * Look.z * (1.0 - s.coat)); }
+        } else if (Look.z > 0.0 && (flags & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); spec = lerp(spec, ssr.rgb, ssr.a * Look.z); }
+        if (s.thin > 0.0) around += EnvDiffuse.SampleLevel(Clamp, -s.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.35 * s.thin * ao;      // the sky behind it
+        if (s.velvet > 0.0) around += irr * Ambient.rgb * SkyBottom.w * ao * s.velvet * pow(1.0 - NdV, 3.0) * 1.2;
+        const float3 deep = s.base * (1.0 - s.metal) * (1.0 - E) * around;
 #ifdef RAYS
         if (AirSun.w > 0.5 && (flags & BLENDED) != 0 && s.rough < 0.5) {
             // glass: what it mirrors is as strong as it is, however clear the glass itself may be
             const float3 seen = lerp(seenFrom(world + s.face * 0.012, dot(R, s.face) > 0.0 ? R : reflect(-V, s.face), px), spec, smoothstep(0.2, 0.5, s.rough));
             const float full = 1.0 - (1.0 - alpha) * (1.0 - saturate(luma(E)));
-            col = ((col + inside) * alpha + seen * E) / max(full, 1e-3);
+            col = ((col + deep) * alpha + seen * E) / max(full, 1e-3);
             alpha = full;
         } else
 #endif
-        col += inside + spec * E;
+        col += (deep + spec * E) * under + top;
     }
     // fog of the scene
     const float f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
@@ -681,7 +737,7 @@ PreOut grassPrePs(Blade i) {
     return o;
 }
 float4 grassPs(Blade i) : SV_Target {
-    Surface s;
+    Surface s = (Surface)0;
     s.base = i.tint * lerp(0.35, 1.15, i.up);
     s.alpha = 1.0;
     s.n = s.face = normalize(i.normal);

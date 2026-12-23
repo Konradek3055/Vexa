@@ -1009,6 +1009,13 @@
   "Film in the courtyard": "Film dans la cour",
   "A finished stage with light and reflections: put your cameras into it": "Un décor fini avec lumière et reflets : placez-y vos caméras",
   "Needs Direct3D 12. A click opens the editor again with it.": "Demande Direct3D 12. Un clic rouvre l'éditeur avec lui.",
-  "Only on Windows, with Direct3D 12": "Seulement sous Windows, avec Direct3D 12"
+  "Only on Windows, with Direct3D 12": "Seulement sous Windows, avec Direct3D 12",
+  "Clear coat": "Vernis",
+  "Light through it": "Laisse passer la lumière",
+  "Velvet": "Velours",
+  "As the model has it": "Comme dans le modèle",
+  "A layer of varnish: paint of cars, lacquered wood, glazed clay": "Une couche de vernis : peinture de voiture, bois laqué, terre émaillée",
+  "Leaves, skin, wax, paper and thin cloth: they glow when the light is behind them": "Feuilles, peau, cire, papier et tissu fin : ils luisent quand la lumière est derrière",
+  "Fibres that stand up: cloth, moss, dust. Bright at the edges": "Fibres dressées : tissu, mousse, poussière. Claires sur les bords"
  }
 }

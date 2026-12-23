@@ -64,7 +64,7 @@ inline const std::vector<Item>& members() {
         {"x", "position"}, {"y", "position"}, {"z", "position"}, {"rx", "rotation °"}, {"ry", "rotation °"}, {"rz", "rotation °"}, {"sx", "scale"}, {"sy", "scale"},
         {"sz", "scale"}, {"vx", "velocity"}, {"vy", "velocity"}, {"vz", "velocity"}, {"color", "color"}, {"visible", "is it drawn"}, {"body", "none/static/dynamic/kinematic"},
         {"model", "\"file.glb\""}, {"texture", "\"image.png\""}, {"normal_map", "\"image_n.png\""}, {"uv_scale", "texture repeats"},
-        {"roughness", "0–1"}, {"metal", "0–1"}, {"emissive", "glow"}, {"pattern", "pattern"}, {"light", "point/spot"}, {"intensity", "intensity"},
+        {"roughness", "0–1"}, {"metal", "0–1"}, {"emissive", "glow"}, {"coat", "varnish 0–1"}, {"light_through", "leaves, skin, wax: 0–1"}, {"velvet", "cloth 0–1"}, {"pattern", "pattern"}, {"light", "point/spot"}, {"intensity", "intensity"},
         {"range", "range of the light"}, {"spot_angle", "angle of the spot light"}, {"collider", "box/sphere/capsule/none"}, {"trigger", "a zone: events instead of collisions"}, {"mass", "kilograms"},
         {"bounce", "0–1"}, {"friction", "0–2"}, {"gravity", "gravity factor"}, {"on_ground", "stands on the ground"}, {"in_water", "0–1, how much is under water"}, {"floats", "0 sinks, 1 lies half in the water"}, {"material", "a material of the project"}, {"parent", "object it hangs on"},
         {"parent_bone", "bone of the parent"}, {"name", "name"}, {"tag", "tag"}, {"anim", "current animation"},
