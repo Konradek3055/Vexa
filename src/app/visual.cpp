@@ -81,6 +81,8 @@ std::vector<NodeDef> build() {
     act("raycast", "Ray", "What is in this direction?", {vec("from", "From"), vec("dir", "Direction", "0, -1, 0"), num("max", "Length", "100")},
         "_v = {from}\n_w = {dir}\n_h = raycast(_v[0], _v[1], _v[2], _w[0], _w[1], _w[2], {max}, ignore=self.entity)\n{.hit} = _h is not None\n{.object} = _h[\"entity\"] if _h else None\n{.point} = (_h[\"x\"], _h[\"y\"], _h[\"z\"]) if _h else _v\n{.distance} = _h[\"distance\"] if _h else {max}",
         {}, {out("hit", "Hit", P::Bool), out("object", "Object", P::Object), out("point", "Point", P::Vector), out("distance", "Distance", P::Number)});
+    act("ragdoll", "Ragdoll", "A figure falls: physics moves its bones", {obj(), num("strength", "Muscles 0–1", "0"), vec("push", "Push", "0, 0, 0")}, "if getattr({target}, \"model\", None):\n    {target}.ragdoll(strength={strength}, push={push})");
+    act("get_up", "Get up", "The figure goes back to its animation", {obj(), num("fade", "Blend (s)", "0.5")}, "if getattr({target}, \"model\", None):\n    {target}.get_up(fade={fade})");
     act("drive", "Drive", "A car made with car() in a script", {obj(), num("throttle", "Gas", "1"), num("steer", "Steer", "0"), num("brake", "Brake", "0")}, "{target}.drive({throttle}, {steer}, {brake})");
     act("set_gravity", "World gravity", "", {num("g", "Metres per second²", "9.81")}, "gravity({g})");
 

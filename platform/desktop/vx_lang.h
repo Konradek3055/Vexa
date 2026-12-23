@@ -67,7 +67,7 @@ inline const std::vector<Item>& members() {
         {"range", "range of the light"}, {"spot_angle", "angle of the spot light"}, {"collider", "box/sphere/capsule/none"}, {"trigger", "a zone: events instead of collisions"}, {"mass", "kilograms"},
         {"bounce", "0–1"}, {"friction", "0–2"}, {"gravity", "gravity factor"}, {"on_ground", "stands on the ground"}, {"in_water", "0–1, how much is under water"}, {"floats", "0 sinks, 1 lies half in the water"}, {"material", "a material of the project"}, {"parent", "object it hangs on"},
         {"parent_bone", "bone of the parent"}, {"name", "name"}, {"tag", "tag"}, {"anim", "current animation"},
-        {"destroy", "destroy()"}, {"impulse", "impulse(x, y, z)"}, {"force", "force(x, y, z)"}, {"twist", "twist(x, y, z)"}, {"set_material", "set_material(\"Rust\")"},
+        {"destroy", "destroy()"}, {"impulse", "impulse(x, y, z)"}, {"force", "force(x, y, z)"}, {"twist", "twist(x, y, z)"}, {"ragdoll", "ragdoll(strength=0, push=(x, y, z), bone=\"Head\")"}, {"get_up", "get_up(fade=0.5)"}, {"is_ragdoll", "is_ragdoll()"}, {"set_material", "set_material(\"Rust\")"},
         {"height_at", "height_at(x, z) → metres"}, {"normal_at", "normal_at(x, z) → (x, y, z)"}, {"raise_ground", "raise_ground(x, z, radius, metres)"},
         {"flatten_ground", "flatten_ground(x, z, radius, height)"}, {"smooth_ground", "smooth_ground(x, z, radius)"}, {"paint_ground", "paint_ground(x, z, radius, \"rock\")"}, {"look_at", "look_at(obj or x, y, z)"}, {"forward", "forward() → (x, y, z)"}, {"right", "right() → (x, y, z)"},
         {"distance", "distance(obj) → number"}, {"touching", "touching(obj) → True/False"}, {"push", "push(vx, vy, vz)"}, {"add", "add(MyBehaviour())"},

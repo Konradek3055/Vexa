@@ -160,6 +160,9 @@ y = ground.height_at(10, 5)
 * Looking: `raycast(x, y, z, dx, dy, dz, max=100, radius=0)`, `bodies_in(x, y, z, radius)`.
 * Joints: `joint(a, b, kind="distance" | "fixed" | "hinge" | "ball" | "slider" | "spring", anchor=…, axis=…, limits=(low, high), motor=…, force=…, breaks=…)`, `unjoint(a, b)`.
 * Cars: `e.car(wheels, …)`, then `e.drive(gas, steer, brake)`, `e.speed()`.
+* Ragdolls: `e.ragdoll()` lets a figure fall, `e.get_up(fade=0.5)` brings it back to its animation. The capsules and how far the joints bend are read from the model and its
+  animations. `strength=0…1` gives it muscles that pull towards the animation, `push=(x, y, z), bone="Head"` hits it somewhere; `impulse`, `force`, `explode`, joints and water
+  work on it, and `e.x e.y e.z` follow where it lies.
 * Events of behaviours: `on_collision_enter(other)`, `on_collision(other)`, `on_collision_exit(other)`; with `trigger=True` `on_trigger_enter`, `on_trigger_stay`, `on_trigger_exit`.
 
 ### Flat games

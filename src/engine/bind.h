@@ -57,6 +57,13 @@ inline Entity* ent(VM& vm, Value v) {
     return e;
 }
 
+/** (x, y, z) */
+inline V3 point(VM& vm, Value v, const char* f) {
+    if (!v.isObj() || (v.o()->type != vx::OT::List) || ((ObjList*)v.o())->v.size() != 3) vm.error(std::string(f) + ": a point is (x, y, z)");
+    auto& l = ((ObjList*)v.o())->v;
+    return V3((float)vm.numArg(l[0], f), (float)vm.numArg(l[1], f), (float)vm.numArg(l[2], f));
+}
+
 inline Value tuple(VM& vm, std::initializer_list<double> xs) {
     ObjList* l = vm.list();
     l->tuple = true;

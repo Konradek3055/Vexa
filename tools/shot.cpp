@@ -33,6 +33,7 @@ static int run(int argc, char** argv) {
     vxe::Engine eng;
     eng.setAssetReader([dir](const std::string& n, std::vector<uint8_t>& out) {
         std::ifstream in(dir + n, std::ios::binary);
+        if (const char* more = getenv("VXE_ASSETS"); !in && more) in.open(std::string(more) + "/" + n, std::ios::binary);        // tests use the models of the examples
         if (!in) return false;
         out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         return true;

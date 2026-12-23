@@ -58,12 +58,23 @@ public:
     /** Metres per second along the car. */
     float carSpeed(const Entity* e) const;
 
+    /** Lets a figure fall: from now on physics moves its bones. `world`: the matrices of its nodes. False: this model has nothing to fall. */
+    bool fall(Entity* e, const std::vector<M4>& world, float gravity, float strength);
+    void stand(Entity* e);
+    bool fallen(const Entity* e) const;
+    /** The bones of a figure that fell (`known` says which are set), and the pose that its muscles should pull towards. */
+    void figure(const Entity* e, std::vector<M4>& world, std::vector<char>& known) const;
+    void aim(const Entity* e, const std::vector<M4>& world);
+    void pushBone(const Entity* e, int node, V3 impulse);
+    /** Height of the water at a place, if there is any. */
+    std::function<bool(float x, float z, float& y)> water;
+
     /** Bodies only; objects without a body are left to the engine. `radius` > 0 throws a ball instead of a ray. */
     bool ray(V3 from, V3 dir, float max, float radius, const Entity* ignore, RayHit& out);
     std::vector<Entity*> inside(V3 center, float radius);
     void explode(V3 center, float radius, float speed);
 
-    struct Stats { int bodies = 0, awake = 0, joints = 0; float ms = 0; };
+    struct Stats { int bodies = 0, awake = 0, joints = 0, figures = 0; float ms = 0; };
     Stats stats() const;
 
 private:

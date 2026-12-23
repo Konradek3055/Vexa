@@ -350,12 +350,7 @@ void Engine::bind() {
     });
     // pushes that depend on the mass; `at` is a point in the world
     auto vec3 = [](VM& vm, int argc, Value* a, const char* f) { V3 v; for (int i = 1; i <= 3 && i < argc; i++) (i == 1 ? v.x : i == 2 ? v.y : v.z) = (float)vm.numArg(a[i], f); return v; };
-    auto point = [](VM& vm, Value v, const char* f) {
-        if (!v.isObj() || (v.o()->type != vx::OT::List) || ((ObjList*)v.o())->v.size() != 3) vm.error(std::string(f) + ": a point is (x, y, z)");
-        auto& l = ((ObjList*)v.o())->v;
-        return V3((float)vm.numArg(l[0], f), (float)vm.numArg(l[1], f), (float)vm.numArg(l[2], f));
-    };
-    method("impulse", [vec3, point](VM& vm, int argc, Value* a, const KwArgs* k) {
+    method("impulse", [vec3](VM& vm, int argc, Value* a, const KwArgs* k) {
         Entity* e = ent(vm, a[0]);
         e->impulse += vec3(vm, argc, a, "impulse");
         Value at = kw(k, "at");
@@ -464,6 +459,12 @@ void Engine::bind() {
         Entity* e = ent(vm, a[0]);
         const ModelAsset* m = model(e->model);
         std::string n = vm.toStr(a[1]);
+        if (!m || e->nodeWorld.size() != m->nodes.size()) {                 // asked before the first picture
+            sync();
+            m = model(e->model);
+            if (m) animate(e, 0);
+            if (!e->parent) e->world = M4::translate(e->pos) * M4::rotate(e->rot) * M4::scale(e->scale);
+        }
         if (m) for (size_t i = 0; i < m->nodes.size() && i < e->nodeWorld.size(); i++)
             if (m->nodes[i].name == n) { V3 p = (e->world * e->nodeWorld[i]).point(V3()); return tuple(vm, {p.x, p.y, p.z}); }
         vm.error("bone(): there is no bone '" + n + "'");
@@ -898,7 +899,7 @@ void Engine::bind() {
     def("sound_playing", [this](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && mix.playing((int)vm.numArg(a[0], "sound_playing"))); });
     def("volume", [this](VM& vm, int argc, Value* a, const KwArgs* k) { mix.setMaster((float)std::max(0.0, std::min(1.0, num(vm, argc, a, 0, k, "value", 0.9)))); return Value::nil(); });
     // joint(a, b=None, length=None, stiffness=1, kind="distance", anchor=(x, y, z), axis=(0, 1, 0), limits=(low, high), motor=0, force=0, breaks=0)
-    def("joint", [this, point](VM& vm, int argc, Value* a, const KwArgs* k) {
+    def("joint", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         if (argc < 1) vm.error("joint(a, b=None, length=None, stiffness=1, kind=\"distance\", anchor=None, axis=(0, 1, 0), limits=None, motor=0, force=0, breaks=0)");
         JointSpec s;
         s.a = ent(vm, a[0]);
@@ -968,6 +969,7 @@ Engine::Engine() : vmp(std::make_unique<VM>()) {
     vmp->limits.instructionsPerRun = 20'000'000;
     phys.meshes = &meshList;
     phys.model = [this](int i) { return model(i); };
+    phys.water = [this](float x, float z, float& y) { return waterAt(x, z, y); };
     bind();
 }
 
@@ -1611,13 +1613,13 @@ void Engine::physics(float step) {
     auto set = [&](Entity* e, const char* x, const char* y, const char* z, V3 v) { auto& f = e->inst->fields; f[vm.str(x)] = Value::num(v.x); f[vm.str(y)] = Value::num(v.y); f[vm.str(z)] = Value::num(v.z); };
     for (Entity* e : bodies) {
         if (e->dead) continue;
-        if (e->body == 1 || e->body == 3 || e->body == 4 || e->wheel) set(e, "x", "y", "z", e->pos);
+        if (e->body == 1 || e->body == 3 || e->body == 4 || e->wheel || e->limp) set(e, "x", "y", "z", e->pos);
         if (e->body == 1 || e->body == 3 || e->wheel) set(e, "rx", "ry", "rz", e->rot);
-        if (e->body == 1 || e->body == 4) {
+        if (e->body == 1 || e->body == 4 || e->limp) {
             set(e, "vx", "vy", "vz", e->vel);
             e->inst->fields[vm.str("on_ground")] = Value::boolean(e->onGround);
         }
-        if (e->body == 1) set(e, "spin_x", "spin_y", "spin_z", e->spin);
+        if (e->body == 1 && !e->limp) set(e, "spin_x", "spin_y", "spin_z", e->spin);
     }
     bodies.erase(std::remove_if(bodies.begin(), bodies.end(), [](Entity* e) { return e->contacts.empty() && e->hadContacts.empty() && e->triggerNow.empty() && e->triggerPrev.empty(); }), bodies.end());
     // Events for scripts: on_collision, on_trigger_enter, on_trigger_exit
@@ -1723,6 +1725,7 @@ void Engine::animate(Entity* e, float step) {
     size_t n = m->nodes.size();
     std::vector<V3> T(n), S(n);
     std::vector<Quat> R(n);
+    if (e->limp && !phys.fallen(e)) e->limp = false;
     for (size_t i = 0; i < n; i++) { T[i] = m->nodes[i].t; R[i] = m->nodes[i].r; S[i] = m->nodes[i].s; }
     auto advance = [&](Entity::Track& tr) {
         if (tr.clip < 0 || tr.clip >= (int)m->clips.size()) return;
@@ -1748,6 +1751,15 @@ void Engine::animate(Entity* e, float step) {
         }
         if (w >= 1) e->fadeLen = 0;
     }
+    if (e->riseLen > 0 && e->risen.size() == n && !e->limp) {              // out of the pose in which it lay
+        e->rise += step;
+        float w = std::clamp(e->rise / e->riseLen, 0.0f, 1.0f);
+        if (w >= 1) { e->riseLen = 0; e->risen.clear(); }
+        else {
+            w = w * w * (3 - 2 * w);
+            for (size_t i = 0; i < n; i++) { const auto& o = e->risen[i]; T[i] = o.t + (T[i] - o.t) * w; S[i] = o.s + (S[i] - o.s) * w; R[i] = Quat::slerp(o.r, R[i], w); }
+        }
+    }
     e->nodeWorld.assign(n, M4::identity());
     std::vector<char> done(n, 0);
     std::function<const M4&(size_t, int)> world = [&](size_t i, int depth) -> const M4& {
@@ -1759,6 +1771,16 @@ void Engine::animate(Entity* e, float step) {
         return e->nodeWorld[i];
     };
     for (size_t i = 0; i < n; i++) world(i, 0);
+    if (e->limp) {
+        const M4 own = M4::translate(e->pos) * M4::rotate(e->rot) * M4::scale(e->scale), back = inverse(own);
+        for (M4& x : e->nodeWorld) x = own * x;
+        phys.aim(e, e->nodeWorld);
+        // bones with a body are where it is, the others hang on them as in the animation
+        std::fill(done.begin(), done.end(), 0);
+        phys.figure(e, e->nodeWorld, done);
+        for (size_t i = 0; i < n; i++) if (done[i]) e->nodeWorld[i] = back * e->nodeWorld[i];
+        for (size_t i = 0; i < n; i++) world(i, 0);
+    }
     e->boneNode = -1;
 }
 

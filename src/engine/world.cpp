@@ -239,6 +239,22 @@ static double sure(VM& vm, int argc, Value* a, int i, const KwArgs* k, const cha
     return v;
 }
 
+/** Place, turning and size out of a matrix. */
+static Entity::Bone apart(const M4& m) {
+    V3 x(m.m[0], m.m[1], m.m[2]), y(m.m[4], m.m[5], m.m[6]), z(m.m[8], m.m[9], m.m[10]);
+    V3 s(x.len(), y.len(), z.len());
+    if (x.cross(y).dot(z) < 0) s.x = -s.x;
+    const auto unit = [](V3 v, float l) { return std::fabs(l) > 1e-12f ? v * (1 / l) : V3(); };
+    x = unit(x, s.x); y = unit(y, s.y); z = unit(z, s.z);
+    const float t = x.x + y.y + z.z;
+    Quat q;
+    if (t > 0) { const float k = std::sqrt(t + 1) * 2; q = Quat((y.z - z.y) / k, (z.x - x.z) / k, (x.y - y.x) / k, k / 4); }
+    else if (x.x > y.y && x.x > z.z) { const float k = std::sqrt(std::max(1e-12f, 1 + x.x - y.y - z.z)) * 2; q = Quat(k / 4, (y.x + x.y) / k, (z.x + x.z) / k, (y.z - z.y) / k); }
+    else if (y.y > z.z) { const float k = std::sqrt(std::max(1e-12f, 1 + y.y - x.x - z.z)) * 2; q = Quat((y.x + x.y) / k, k / 4, (z.y + y.z) / k, (z.x - x.z) / k); }
+    else { const float k = std::sqrt(std::max(1e-12f, 1 + z.z - x.x - y.y)) * 2; q = Quat((z.x + x.z) / k, (z.y + y.z) / k, k / 4, (x.y - y.x) / k); }
+    return {V3(m.m[12], m.m[13], m.m[14]), q.norm(), s};
+}
+
 void Engine::bindWorld() {
     VM& vm = *vmp;
     auto def = [&](const char* n, vx::NativeFn f) { vm.defineNative(n, std::move(f)); };
@@ -332,6 +348,58 @@ void Engine::bindWorld() {
             return Value::nil();
         };
     };
+    // ---- figures that fall
+    method("ragdoll", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        Entity* e = ent(vm, a[0]);
+        sync();
+        const ModelAsset* m = model(e->model);
+        if (!m) vm.error("ragdoll(): the object has no model");
+        if (e->parent) vm.error("ragdoll(): the object hangs on another one; take it off first (e.parent = None)");
+        const double strength = sure(vm, argc, a, 1, k, "strength", 0);
+        V3 push;
+        if (const Value v = kw(k, "push"); !v.isNil()) push = point(vm, v, "ragdoll");
+        int bone = -1;
+        if (const Value v = kw(k, "bone"); !v.isNil()) {
+            const std::string n = vm.toStr(v);
+            for (size_t i = 0; i < m->nodes.size(); i++) if (m->nodes[i].name == n) bone = (int)i;
+            if (bone < 0) vm.error("ragdoll(): there is no bone '" + n + "'");
+        }
+        if (!phys.fallen(e)) {
+            if (phys.stats().figures >= 100) vm.error("ragdoll(): at most 100 at the same time");
+            for (float x : {e->pos.x, e->pos.y, e->pos.z, e->rot.x, e->rot.y, e->rot.z, e->scale.x, e->scale.y, e->scale.z}) if (!std::isfinite(x) || std::fabs(x) > 1e6f) vm.error("ragdoll(): the object has no usable place or size");
+            if (!(std::isfinite(e->vel.x + e->vel.y + e->vel.z))) e->vel = V3();
+            if (e->nodeWorld.size() != m->nodes.size()) animate(e, 0);
+            const M4 own = M4::translate(e->pos) * M4::rotate(e->rot) * M4::scale(e->scale);
+            std::vector<M4> world = e->nodeWorld;
+            for (M4& x : world) x = own * x;
+            if (!phys.fall(e, world, gravity, (float)strength)) return Value::boolean(false);
+            e->limp = true;
+            e->riseLen = 0;
+        }
+        if (push.dot(push) > 0) phys.pushBone(e, bone, push);
+        return Value::boolean(true);
+    });
+    method("get_up", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        Entity* e = ent(vm, a[0]);
+        const float fade = (float)std::clamp(sure(vm, argc, a, 1, k, "fade", 0.5), 0.0, 10.0);
+        const ModelAsset* m = model(e->model);
+        if (!e->limp || !phys.fallen(e)) return Value::boolean(false);
+        phys.stand(e);
+        e->limp = false;
+        e->vel = V3();
+        for (const char* n : {"vx", "vy", "vz"}) e->inst->fields[vm.str(n)] = Value::num(0);
+        if (m && fade > 0 && e->nodeWorld.size() == m->nodes.size()) {
+            e->risen.resize(m->nodes.size());
+            for (size_t i = 0; i < m->nodes.size(); i++) {
+                const int p = m->nodes[i].parent;
+                e->risen[i] = apart(p >= 0 && p < (int)m->nodes.size() ? inverse(e->nodeWorld[(size_t)p]) * e->nodeWorld[i] : e->nodeWorld[i]);
+            }
+            e->rise = 0;
+            e->riseLen = fade;
+        }
+        return Value::boolean(true);
+    });
+    method("is_ragdoll", [this](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(phys.fallen(ent(vm, a[0]))); });
     method("raise_ground", brush("raise_ground", Terrain::Tool::Raise));
     method("flatten_ground", brush("flatten_ground", Terrain::Tool::Flatten));
     method("smooth_ground", brush("smooth_ground", Terrain::Tool::Smooth));

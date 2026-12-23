@@ -1,0 +1,76 @@
+# Figures that fall and get up. Run with the models of the examples:   VXE_ASSETS=assets/vx shot tests/engine/ragdoll.vx - 420 0 0 0 none
+import math
+
+floor = spawn("plane", 0, 0, 0, size=40, body="static", tag="floor")
+fox = spawn("modele/lis.glb", 0, 3, 0, size=0.02, body="character", collider="capsule")
+man = spawn("modele/ludzik.glb", 4, 2, 0, size=1, body="dynamic", collider="capsule")
+stiff = spawn("modele/ludzik.glb", 8, 0, 0, size=1)
+flying = spawn("modele/ludzik.glb", 12, 1, 0, size=1)
+stone = spawn("cube", 4, 0.5, 6, size=1, body="dynamic", mass=5)
+t = 0
+hits = []
+
+class Feels(Behaviour):
+    def on_collision_enter(self, other):
+        hits.append(other.tag)
+
+def check(ok, text):
+    print("ok  " if ok else "FAIL", text)
+
+def tall(who, bones):
+    ys = [who.bone(b)[1] for b in bones]
+    return max(ys) - min(ys)
+
+MAN = ["Skeleton_neck_joint_2", "Skeleton_torso_joint_1", "leg_joint_L_5", "leg_joint_R_5"]
+
+def update(dt):
+    global t, lay, was
+    t += 1
+    if t == 1:
+        fox.play("Run")
+        man.add(Feels())
+        stiff.play()
+        was = tall(man, MAN)
+    if t == 5:
+        check(fox.ragdoll() and man.ragdoll() and man.is_ragdoll() and man.ragdoll(), "ragdoll()")
+        check(stiff.ragdoll(strength=1), "with muscles, without a body")
+        check(flying.ragdoll(push=(0, 0, 8), bone="Skeleton_neck_joint_2"), "a push on a bone")
+        try:
+            stone.ragdoll()
+            check(False, "a cube has no bones")
+        except Exception as e:
+            check("no model" in str(e), "a cube has no bones")
+    if t == 7:
+        s = physics_stats()
+        check(s["awake"] > 30 and s["joints"] > 30, "parts and joints")
+    if t == 180:
+        check(fox.y > -0.1 and fox.y < 0.3 and abs(fox.x) < 2, "the fox lies on the floor")
+        check(tall(man, MAN) < was * 0.6 and man.on_ground, "the figure lies")
+        check(physics_stats()["awake"] < 40, "they come to rest")
+        check("floor" in hits, "on_collision_enter with the floor")
+        check(flying.z > 0.5, "pushed away")
+        check(all(math.isfinite(v) for v in [fox.x, fox.y, man.x, man.vy, *man.bone(MAN[0])]), "numbers")
+        hit = raycast(man.x, 5, man.z, 0, -1, 0)
+        check(hit is not None and hit["entity"] is man, "a ray hits the figure")
+        check(man in bodies_in(man.x, man.y, man.z, 1), "bodies_in")
+        lay = man.x
+        man.x += 3
+    if t == 183:
+        check(abs(man.x - lay - 3) < 0.4 and man.y < 0.5, "moved by a script")
+        man.vy = 6
+    if t == 190:
+        check(man.y > 0.2, "thrown up by its speed")
+        explode(fox.x, -0.5, fox.z, 4, 14)
+    if t == 195:
+        check(fox.y > 0.1, "an explosion throws it")
+    if t == 330:
+        check(man.get_up(0.4) and fox.get_up() and not man.is_ragdoll() and not man.get_up(), "get_up()")
+    if t == 400:
+        check(tall(man, MAN) > was * 0.85, "it stands again")
+        man.ragdoll()
+        man.destroy()
+        flying.destroy()
+    if t == 410:
+        clear_scene()
+        check(len(entities()) == 0, "cleared")
+        print("ragdoll: done")

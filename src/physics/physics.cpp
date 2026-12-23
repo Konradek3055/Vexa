@@ -9,6 +9,7 @@
 #include <unordered_map>
 
 #include "../engine/engine.h"
+#include "ragdoll.h"
 
 #include <PxPhysicsAPI.h>
 
@@ -69,11 +70,12 @@ std::shared_ptr<Shared> shared() {
     return s;
 }
 
-enum : PxU32 { POINTS = 1, FAST = 2, MOVES = 4 };
+enum : PxU32 { POINTS = 1, FAST = 2, MOVES = 4 };        // word0; the parts of a figure also have its number (word1), their bit and the bits they pass through
 
 PxFilterFlags filter(PxFilterObjectAttributes a0, PxFilterData d0, PxFilterObjectAttributes a1, PxFilterData d1, PxPairFlags& flags, const void*, PxU32) {
     if (PxFilterObjectIsTrigger(a0) || PxFilterObjectIsTrigger(a1)) { flags = PxPairFlag::eTRIGGER_DEFAULT; return PxFilterFlag::eDEFAULT; }
     if (!((d0.word0 | d1.word0) & MOVES)) return PxFilterFlag::eSUPPRESS;
+    if (d0.word1 && d0.word1 == d1.word1 && (d0.word3 & d1.word2)) return PxFilterFlag::eSUPPRESS;
     flags = PxPairFlag::eCONTACT_DEFAULT | PxPairFlag::eNOTIFY_TOUCH_FOUND | PxPairFlag::eNOTIFY_TOUCH_LOST | PxPairFlag::eNOTIFY_CONTACT_POINTS;
     if ((d0.word0 | d1.word0) & POINTS) flags |= PxPairFlag::eNOTIFY_TOUCH_PERSISTS;
     if ((d0.word0 | d1.word0) & FAST) flags |= PxPairFlag::eDETECT_CCD_CONTACT;
@@ -111,6 +113,9 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
     std::unordered_map<size_t, PxConvexMesh*> hullOf;
     std::vector<Rope> ropes;
     std::unordered_map<const Entity*, Car> cars;
+    std::unordered_map<const Entity*, std::unique_ptr<Ragdoll>> figures;
+    std::map<std::pair<int, std::string>, std::shared_ptr<const RagdollPlan>> plans;
+    PxU32 figureNumber = 0;
     std::map<Pair, V3> touching;            // normal towards the first one
     std::set<Pair> triggers;
     Physics* self = nullptr;
@@ -151,6 +156,8 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
         for (Rope& r : ropes) dropJoint(r);
         ropes.clear();
         cars.clear();
+        figures.clear();
+        plans.clear();
         for (auto& b : bodies) drop(b.second);
         bodies.clear();
         for (auto& m : meshOf) if (m.second) m.second->release();
@@ -322,7 +329,7 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
     void onContact(const PxContactPairHeader& h, const PxContactPair* pairs, PxU32 n) override {
         if (h.flags & (PxContactPairHeaderFlag::eREMOVED_ACTOR_0 | PxContactPairHeaderFlag::eREMOVED_ACTOR_1)) return;
         const auto *a = (const Entity*)h.actors[0]->userData, *b = (const Entity*)h.actors[1]->userData;
-        if (!a || !b) return;
+        if (!a || !b || a == b) return;
         for (PxU32 i = 0; i < n; i++) {
             if (pairs[i].events & PxPairFlag::eNOTIFY_TOUCH_LOST) { touching.erase(pairOf(a, b)); continue; }
             PxContactPairPoint pt[16];
@@ -370,7 +377,7 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
     // ---- joints
     void connect(Rope& r) {
         const JointSpec& s = r.s;
-        auto actor = [&](const Entity* e) -> PxRigidActor* { auto it = e ? bodies.find(e) : bodies.end(); return it == bodies.end() || it->second.walker ? nullptr : it->second.actor; };
+        auto actor = [&](const Entity* e) -> PxRigidActor* { if (const auto f = figures.find(e); f != figures.end()) return f->second->root(); auto it = e ? bodies.find(e) : bodies.end(); return it == bodies.end() || it->second.walker ? nullptr : it->second.actor; };
         PxRigidActor *a = actor(s.a), *b = actor(s.b);
         if (!a && !b) return;
         const PxTransform ta = a ? a->getGlobalPose() : s.a ? poseOf(*s.a) : PxTransform(PxIdentity), tb = b ? b->getGlobalPose() : s.b ? poseOf(*s.b) : PxTransform(vec(s.anchor));
@@ -497,6 +504,7 @@ void Physics::remove(Entity* e) {
     p->forget(e);
     p->ropes.erase(std::remove_if(p->ropes.begin(), p->ropes.end(), [&](const Impl::Rope& r) { return r.s.a == e || r.s.b == e; }), p->ropes.end());
     p->cars.erase(e);
+    p->figures.erase(e);
     for (auto& c : p->cars) for (auto& w : c.second.wheels) if (w.e == e) w.e = nullptr;
     auto it = p->bodies.find(e);
     if (it != p->bodies.end()) { p->drop(it->second); p->bodies.erase(it); }
@@ -578,8 +586,38 @@ std::vector<Entity*> Physics::inside(V3 center, float radius) {
     return out;
 }
 
+bool Physics::fall(Entity* e, const std::vector<M4>& world, float gravity, float strength) {
+    const ModelAsset* m = model ? model(e->model) : nullptr;
+    if (!m || !meshes || !p->open(gravity)) return false;
+    char size[64];
+    snprintf(size, sizeof size, "%.4g %.4g %.4g", (double)e->scale.x, (double)e->scale.y, (double)e->scale.z);
+    if (p->plans.size() > 256) p->plans.clear();
+    auto& plan = p->plans[{e->model, size}];
+    if (!plan) plan = std::make_shared<RagdollPlan>(RagdollPlan::make(*m, *meshes, e->scale));
+    if (plan->parts.empty()) return false;
+    stand(e);
+    p->forget(e);
+    if (const auto it = p->bodies.find(e); it != p->bodies.end()) { p->drop(it->second); p->bodies.erase(it); }
+    auto r = std::make_unique<Ragdoll>(*p->px->physics, *p->scene, plan, e, world, strength, ++p->figureNumber);
+    if (!r->fine()) return false;
+    r->placed = e->pos;
+    r->told = e->vel;
+    p->figures[e] = std::move(r);
+    return true;
+}
+void Physics::stand(Entity* e) {
+    if (!p->figures.count(e)) return;
+    p->forget(e);
+    p->figures.erase(e);
+}
+bool Physics::fallen(const Entity* e) const { return p->figures.count(e) > 0; }
+void Physics::figure(const Entity* e, std::vector<M4>& world, std::vector<char>& known) const { if (const auto it = p->figures.find(e); it != p->figures.end()) it->second->pose(world, known); }
+void Physics::aim(const Entity* e, const std::vector<M4>& world) { if (const auto it = p->figures.find(e); it != p->figures.end()) it->second->aim(world); }
+void Physics::pushBone(const Entity* e, int node, V3 impulse) { if (const auto it = p->figures.find(e); it != p->figures.end() && fine(impulse)) it->second->pushPart(node, impulse); }
+
 void Physics::explode(V3 center, float radius, float speed) {
     for (Entity* e : inside(center, radius)) {
+        if (const auto f = p->figures.find(e); f != p->figures.end()) { f->second->explode(center, radius, speed); continue; }
         auto it = p->bodies.find(e);
         auto* d = it == p->bodies.end() || it->second.walker || !it->second.actor ? nullptr : it->second.actor->is<PxRigidDynamic>();
         if (!d || (d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC)) continue;
@@ -601,6 +639,7 @@ Physics::Stats Physics::stats() const {
     s.bodies = (int)p->bodies.size();
     s.joints = (int)p->ropes.size();
     for (auto& b : p->bodies) if (b.second.actor) if (auto* d = b.second.actor->is<PxRigidDynamic>()) s.awake += !(d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC) && !d->isSleeping();
+    for (auto& f : p->figures) { s.figures++; s.bodies += f.second->count(); s.joints += f.second->count() - 1; if (f.second->awake()) s.awake += f.second->count(); }
     s.ms = p->ms;
     return s;
 }
@@ -611,10 +650,10 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
         e->contacts.clear();
         std::swap(e->triggerPrev, e->triggerNow);
         e->triggerNow.clear();
-        if (!e->dead && (e->body != 0 || e->trigger) && e->collider != 3) live.push_back(e);
+        if (!e->dead && (e->body != 0 || e->trigger) && e->collider != 3 && !p->figures.count(e)) live.push_back(e);
         else if (p->bodies.count(e)) { p->forget(e); p->drop(p->bodies[e]); p->bodies.erase(e); }
     }
-    if (live.empty() || dt <= 0 || !p->open(gravity)) return;
+    if ((live.empty() && p->figures.empty()) || dt <= 0 || !p->open(gravity)) return;
     const auto t0 = std::chrono::steady_clock::now();
     if (p->scene->getGravity().y != -gravity) { p->scene->setGravity(PxVec3(0, -gravity, 0)); for (auto& b : p->bodies) if (b.second.actor && !b.second.walker) if (auto* d = b.second.actor->is<PxRigidDynamic>(); d && !(d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC)) d->wakeUp(); }
 
@@ -645,6 +684,15 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
             d->setAngularDamping(std::max(0.0f, e->spinDamping));
         }
     }
+    std::vector<std::pair<const Entity*, std::pair<const Pair, V3>>> before;
+    for (auto& [q, f] : p->figures) {
+        auto* e = const_cast<Entity*>(q);
+        if (fine(e->pos)) { if (const V3 by = e->pos - f->placed; by.dot(by) > 0) f->move(by); } else e->pos = f->placed;
+        if (fine(e->vel)) { if (const V3 by = e->vel - f->told; by.dot(by) > 0) f->addSpeed(by); } else e->vel = f->told;
+        if (fine(e->impulse) && e->impulse.dot(e->impulse) > 0) f->push(e->impulse, e->impulseAt && fine(e->impulsePos) ? &e->impulsePos : nullptr);
+        // what it touches is told again and again while it moves, and not once more when it falls asleep
+        if (f->awake()) for (auto t = p->touching.begin(); t != p->touching.end();) if (t->first.a == q || t->first.b == q) { before.push_back({q, *t}); t = p->touching.erase(t); } else ++t;
+    }
     for (Impl::Rope& r : p->ropes) if (!r.j) p->connect(r);
 
     // ---- steps of at most 1/60 s
@@ -672,6 +720,12 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
             // a figure that stands loses its speed over the ground quickly: it stops when nobody pushes it
             if (b.upright && e->onGround) { PxVec3 v = d->getLinearVelocity(); const float k = std::max(0.0f, 1 - e->friction * 8 * h); d->setLinearVelocity(PxVec3(v.x * k, v.y, v.z * k), false); }
         }
+        for (auto& [e, f] : p->figures) {
+            if (e->force.dot(e->force) > 0 && fine(e->force)) f->force(e->force);
+            if (!f->awake()) continue;
+            if (e->grav != 1 && std::isfinite(e->grav)) f->pull(-gravity * (std::clamp(e->grav, -100.0f, 100.0f) - 1));
+            if (water) f->swim(water, gravity, std::clamp(e->floats, 0.0f, 4.0f));
+        }
         p->driveCars(h, gravity);
         p->scene->simulate(h);
         p->scene->fetchResults(true);
@@ -690,6 +744,7 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
             e->pos = V3((float)at.x - b.offset.x, (float)at.y - b.offset.y, (float)at.z - b.offset.z);
         }
     }
+    for (auto& [q, t] : before) if (!p->figures.at(q)->awake()) p->touching.insert(t);
     p->ropes.erase(std::remove_if(p->ropes.begin(), p->ropes.end(), [&](Impl::Rope& r) { if (r.s.a) return false; p->dropJoint(r); return true; }), p->ropes.end());
 
     // ---- back to the engine
@@ -709,12 +764,19 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
         }
         b.pos = e->pos; b.rot = e->rot; b.vel = e->vel; b.spin = e->spin;
     }
+    for (auto& [q, f] : p->figures) {
+        auto* e = const_cast<Entity*>(q);
+        e->force = e->impulse = e->twist = V3();
+        e->impulseAt = e->onGround = false;
+        if (V3 at = f->place(); fine(at)) { at.y -= e->lmin.y * e->scale.y; e->pos = f->placed = at; }
+        if (const V3 v = f->speed(); fine(v)) e->vel = f->told = v;
+    }
     for (auto& [q, n] : p->touching) {
         auto *a = const_cast<Entity*>(q.a), *b = const_cast<Entity*>(q.b);
         a->contacts.push_back(b);
         b->contacts.push_back(a);
-        if (n.y > 0.5f && a->body == 1) a->onGround = true;
-        if (n.y < -0.5f && b->body == 1) b->onGround = true;
+        if (n.y > 0.5f && (a->body == 1 || p->figures.count(a))) a->onGround = true;
+        if (n.y < -0.5f && (b->body == 1 || p->figures.count(b))) b->onGround = true;
     }
     for (const Pair& q : p->triggers) {
         auto *a = const_cast<Entity*>(q.a), *b = const_cast<Entity*>(q.b);
@@ -724,6 +786,7 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
     // the order of addresses differs from run to run: events come in the order of the objects
     auto sort = [](std::vector<Entity*>& v) { std::sort(v.begin(), v.end(), [](const Entity* a, const Entity* b) { return a->order < b->order; }); };
     for (Entity* e : live) { sort(e->contacts); sort(e->triggerNow); }
+    for (auto& f : p->figures) { auto* e = const_cast<Entity*>(f.first); sort(e->contacts); sort(e->triggerNow); }
     p->placeWheels();
     p->ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }

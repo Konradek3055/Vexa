@@ -46,6 +46,11 @@ def start():
     for i in range(6):
         things.append(spawn("cube", i, 3, 0, body="dynamic"))
         things.append(body2d(i * 40, 100, 30))
+    try:
+        for i in range(3):
+            things.append(spawn("modele/lis.glb", i, 2, 3, size=0.02, body="dynamic"))
+    except Exception:
+        pass                    # without the models of the examples
 
 def update(dt):
     global calls, frame_no
@@ -69,7 +74,7 @@ def update(dt):
         try:
             k = choice(KEYS + ["vx", "vy", "vz", "rx", "ry", "rz", "spin", "spin_x", "visible", "model", "tag"])
             setattr(t, k, named(k))
-            m = getattr(t, choice(["impulse", "force", "twist", "car", "drive", "touching", "on_ground", "play", "look_at", "distance", "add", "move"]))
+            m = getattr(t, choice(["impulse", "force", "twist", "car", "drive", "touching", "on_ground", "play", "look_at", "distance", "add", "move", "ragdoll", "ragdoll", "get_up", "is_ragdoll", "stop_anim", "bone", "raise_ground", "height_at", "set_material"]))
             m(*[nonsense() for k in range(randint(0, 3))])
         except Exception:
             pass
@@ -80,5 +85,10 @@ def update(dt):
                 pass
     if frame_no % 200 == 199:
         clear_scene()
+    if frame_no % 200 == 100:
+        try:
+            things.append(spawn("modele/ludzik.glb", uniform(-3, 3), 2, 3, body="character"))
+        except Exception:
+            pass
     if len(things) > 40:
         del things[1:20]

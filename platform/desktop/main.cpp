@@ -5,7 +5,9 @@
 //                                          runs without showing a window, prints JSON (errors, log, screenshot)
 //   vxengine --export windows|linux|android project.vxp [file]   a finished game in one file
 //   vxengine --api [project.vxp]           JSON commands on the input (one per line) – for AI and tools
+#ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
+#endif
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>

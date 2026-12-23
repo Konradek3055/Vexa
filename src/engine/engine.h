@@ -326,6 +326,10 @@ struct Entity {
     Track anim, prevAnim;             // current clip and the previous one (cross-fade)
     float fade = 0, fadeLen = 0;
     std::vector<M4> nodeWorld;        // matrices of the model's nodes (model space)
+    bool limp = false;                // a ragdoll: physics moves the bones
+    struct Bone { V3 t; Quat r; V3 s; };
+    std::vector<Bone> risen;          // the pose it gets up from
+    float rise = 0, riseLen = 0;
     bool animDirty = true;
     int boneNode = -1;                // attachment to a bone of the parent (parent_bone)
     std::string boneName;
