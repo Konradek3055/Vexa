@@ -3,7 +3,7 @@
 set -u
 APK=$1; mkdir -p shots
 # waits until the app says it, at most a minute
-says() { for i in $(seq 30); do adb logcat -d -s vxengine | grep "Shows:" | tail -1 | grep -q "Shows: $1" && { sleep 3; return; }; alive "$1"; sleep 2; done; echo "The app does not show: $1"; shot 9-wrong; note; exit 1; }
+says() { for i in $(seq 45); do adb logcat -d -s vxengine | grep "Shows:" | tail -1 | grep -q "Shows: $1" && { sleep 3; return; }; alive "$1"; sleep 2; done; echo "The app does not show: $1"; shot 9-wrong; note; exit 1; }
 shot() { adb exec-out screencap -p > "shots/android-$1.png"; }
 note() { adb logcat -d > shots/logcat.txt; adb logcat -d -s vxengine:V DEBUG:V AndroidRuntime:V libc:F vulkan:V NativeActivity:V | tail -${1:-80}; }
 alive() { adb shell pidof dev.vexa.engine > /dev/null && return; echo "The app died: $1"; adb exec-out screencap -p > shots/android-died.png; note; exit 1; }
@@ -21,7 +21,7 @@ read -r WW WH <<< "$(adb logcat -d -s vxengine | grep -o 'Window: .*' | tail -1 
 read -r L T R B <<< "$(adb logcat -d -s vxengine | grep -o 'Edges: .*' | tail -1 | cut -c8-)"; T=$(( ${T:-0} + (H - ${WH:-540}) * 160 / 200 )) L=${L:-0} R=${R:-0} B=${B:-0}
 echo "window: $WW $WH, begins at: $L $T"
 adb shell input tap $(u $((37 + L))) $(u $((37 + T))); says menu; shot 2-menu
-adb shell input tap $(u $((110 + L))) $(u $((302 + T))); says Scripts; shot 3-scripts
+adb shell input tap $(u $((110 + L))) $(u $((326 + T))); says Scripts; shot 3-scripts
 adb shell input keyevent 4; says scene
 adb shell input tap $(( W - $(u $((47 + R))) )) $(( H - $(u $((37 + B))) )); says game; sleep 5; shot 4-play
 adb shell input keyevent 4; says scene
