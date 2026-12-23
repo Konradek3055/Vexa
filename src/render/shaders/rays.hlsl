@@ -24,6 +24,16 @@ float3 lightFrom(RayHit h, float3 p, float seed, bool deep) {
     return h.emissive + h.base * (l + around);
 }
 
+/** The shine of a point that is seen in a mirror: the sky in its varnish, and the sun. */
+float3 shineOf(RayHit h, float3 on, float3 p) {
+    const float c = saturate(-dot(on, h.n)), k = (1.0 - h.rough) * (1.0 - h.rough);
+    const float3 F0 = lerp(0.04, saturate(h.base / max(1.0 - 0.6 * h.metal, 0.05)), h.metal), F = F0 + (max(1.0 - h.rough, F0) - F0) * pow(1.0 - c, 5.0), r = reflect(on, h.n), sun = -SunDir.xyz;
+    float3 l = Cube.SampleLevel(Clamp, r, h.rough * 5.0).rgb * SkyBottom.w * 0.6;
+    const float a2 = max(pow(h.rough, 4.0), 0.0004), d = saturate(dot(h.n, normalize(sun - on))), q = d * d * (a2 - 1.0) + 1.0, NdL = dot(h.n, sun);
+    if (NdL > 0.0 && dot(SunColor.rgb, 1.0) > 0.0 && d > 0.7 && !blocked(p + h.n * 0.012, sun, 300.0)) l += SunColor.rgb * min(a2 / (PI * q * q) * 0.25 * NdL, 30.0) * 1.3;
+    return l * F * lerp(0.6, 1.0, k);
+}
+
 /** Does the sun arrive? Rays to points of its disc: x how much of it, y how far away the thing is that takes it. A.x: rays for a pixel. */
 float4 sunRayPs(Full i) : SV_Target {
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
@@ -85,7 +95,7 @@ float4 bouncePs(Full i) : SV_Target {
             now = next;
         }
     }
-    const float limit = 6.0 / max(Look.x, 0.05), y = luma(l);
+    const float limit = (A.w > 0.5 ? 24.0 : 6.0) / max(Look.x, 0.05), y = luma(l);      // a film takes the average of many pictures: it may be brighter there
     if (y > limit) l *= limit / y;                                  // a rare very bright ray would leave a spot for many frames
     return float4(l, h.t < 0.0 ? 40.0 : min(h.t, 40.0));
 }
@@ -113,6 +123,7 @@ float4 reflectRayPs(Full i) : SV_Target {
         [loop] for (int k = 0; k <= more; k++) {
             const float again = k < more ? now.metal * (1.0 - smoothstep(0.3, 0.55, now.rough)) : 0.0;
             l += keep * lightFrom(now, p, ign(i.pos.xy + 13.0 + k * 29.0, Look.w), A.y > 0.5) * (1.0 - again);
+            if (again < 0.5) l += keep * shineOf(now, on, p) * (1.0 - again);
             if (again < 0.02) break;
             keep *= now.base / (1.0 - 0.6 * now.metal) * again;
             on = reflect(on, now.n);

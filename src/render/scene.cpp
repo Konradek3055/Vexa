@@ -29,7 +29,7 @@ Quality Quality::withRays(int n, bool phone, const RayParts& parts) const {
     // rays to the sun, how rough a mirror may be, a bounced ray for a square of that many pixels, how often it goes on, lamps; then what the level has on by itself
     struct Level { int sun; float mirror; int bounce, bounces, lamps; bool on[4]; };
     static const Level LEVELS[6] = {{1, 0, 4, 1, 0, {}}, {1, 0, 4, 1, 2, {true, false, false, false}}, {1, 0, 3, 1, 4, {true, true, true, false}}, {2, 0.1f, 2, 1, 1000, {true, true, true, true}},
-                                    {4, 0.2f, 1, 1, 1000, {true, true, true, true}}, {4, 1, 1, 4, 1000, {true, true, true, true}}};
+                                    {4, 0.35f, 1, 2, 1000, {true, true, true, true}}, {4, 1, 1, 6, 1000, {true, true, true, true}}};
     Level o = LEVELS[n];
     if (n < RaysPath) for (int i = 0; i < 4; i++) if (parts.on[i] >= 0) o.on[i] = parts.on[i] > 0;
     if (n == RaysOff && o.on[PartLamps]) o.lamps = 4;
@@ -87,7 +87,7 @@ struct FrameBlock {                     // the same as Frame in shaders/common.h
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
 static_assert(sizeof(InstanceData) == 192 && sizeof(LightData) == 64);
-enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192 };
+enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384 };
 
 float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
@@ -598,8 +598,9 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         own->rayTriBuf = own->rayTris.empty() ? dev.buffer(BufUse::Storage, 24, 24, none) : dev.buffer(BufUse::Storage, own->rayTris.size() * 4, 24, own->rayTris.data());
         own->rayTrisOnCard = own->rayTris.size();
     }
-    if (!own->rayColors || own->rayLayers.size() > layersBefore) {
-        const int size = 256, layers = std::max(2, (int)(own->rayLayers.size() + 7) / 8 * 8);
+    const int size = quality.rayLevel >= RaysUltra ? 512 : 256;                 // what rays see of a texture
+    if (!own->rayColors || own->rayColors->d.w != size || own->rayLayers.size() > layersBefore) {
+        const int layers = std::max(2, (int)(own->rayLayers.size() + 7) / 8 * 8);
         if (own->rayColors) dev.destroy(own->rayColors);
         std::vector<uint8_t> px((size_t)size * size * 4 * (size_t)layers, 255);
         for (size_t l = 0; l < own->rayLayers.size(); l++) {
@@ -867,6 +868,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (m.alpha == 1) f |= CUT;
         if (skinned) f |= SKINNED;
         if (m.kind == 1) { f |= TERRAIN; o.pattern = {m.extra[0], m.extra[1], m.extra[2], m.extra[3]}; o.pattern2 = {0, 1, 1, 1}; }
+        if (it.mesh == MESH_CUBE && !blended) f |= BOX;
         if (it.selected) { f |= SELECTED; selection = true; }
         if (blended) f |= BLENDED;
         if (mirrored) f |= MIRRORED;
@@ -1072,7 +1074,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         fb.air = {1, fd.dust, exact ? 28.0f : quality.level == 0 ? 10.0f : quality.level == 1 ? 18.0f : quality.level == 2 ? 32.0f : 52.0f, dark * 0.8f};
         fb.airSun = airSun;
     }
-    fb.world = {fd.wet, fd.life, fd.rain, 0};
+    fb.world = {fd.wet, fd.life, fd.rain, quality.level >= 1 && fd.life > 0 ? 1.0f : 0.0f};
     fb.airSun.w = quality.rayGlass ? 1.0f : 0.0f;
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
@@ -1155,7 +1157,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (bounced) {
         Texture *before = v.bounce[(v.now + 1) & 1], *beforeMeta = v.bounceMeta[(v.now + 1) & 1], *now = v.bounce[v.now & 1], *meta = v.bounceMeta[v.now & 1];
         const float bw = (float)now->d.w, bh = (float)now->d.h;
-        float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, (float)quality.bounces, quality.rayLevel == RaysPath ? 72.0f : 26.0f, 0, bw, bh};
+        float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, (float)quality.bounces, quality.rayLevel == RaysPath ? 72.0f : 26.0f, exact ? 1.0f : 0.0f, bw, bh};
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[5] = skyBlur; in[6] = before; in[8] = skyDiffuse;
         if (quality.rayBounce) { in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.last;

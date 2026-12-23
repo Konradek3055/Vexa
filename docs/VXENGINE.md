@@ -68,6 +68,11 @@ A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `moti
 
 `Ctrl+K` finds everything by its name: actions, objects, files, settings, weather. The small sun over the scene has the time of the day and the weather, with eight ready ones. The colour of the interface is in *Settings → General*.
 
+**Several objects.** Shift or Ctrl and a click, or a frame drawn in the empty scene; `Ctrl+A` takes all. They move, turn and scale together, and what is changed in the Inspector changes on all of them.
+`Ctrl+C / X / V` also between scenes and projects (materials come along). `Ctrl+G` makes a group, `Ctrl+Shift+G` takes it apart, `End` puts things on the ground, `L` locks (clicks go through), `H` hides.
+*Edit → Arrange* (`Alt+A`): lining up, equal gaps, rows of copies, copies scattered on the ground. In the move mode the middle of the arrows with Shift slides an object over whatever is under the mouse.
+`Ctrl+1 … 9` remembers a view, `1 … 9` goes there. Every key can be another one: *Settings → Keys and mouse*.
+
 The page *Learn* of the launcher (and the menu *Help*) has two lessons, a first game and a first film: a card over the editor says what to do next, marks the place and sees when it is done (`platform/desktop/editor_guide.cpp`).
 
 ```
@@ -169,6 +174,7 @@ the texts to translate, the file goes beside the others and appears in the list.
 * Models glTF 2.0 / GLB (meshes, PBR materials, textures, skeletons, animations) and OBJ + MTL.
 * Animations: `e.play("Run", fade=0.25, speed=1, loop=True)`, `e.stop_anim()`, `e.animations()`, `e.bone("Head")`,
   attachment to a bone: the field `parent_bone`.
+* Boxes have round, slightly worn edges and pictures without a normal map get a little relief; how much is `surface_life` of the world (0: none).
 * Materials: `texture`, `normal_map`, `uv_scale`, `roughness`, `metal`, `emissive`, procedural patterns; `coat` (varnish: paint of cars, lacquer), `light_through` (leaves, skin, wax: they glow with the light behind them, and the edge of the shadow is soft) and `velvet` (cloth), each 0 to 1. Models bring them along (glTF clearcoat, sheen, diffuse transmission); leaves that are cut out and seen from both sides let 40% through by themselves.
 * Lights: `spawn("light", x, y, z, color=..., intensity=2, range=10)`, spot light: `light="spot", spot_angle=40`.
 * Effects: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)`, `clouds(0.5)`, `reflections(1)`,
@@ -264,6 +270,7 @@ A new project is a *Game* or a *Film or animation*; the tabs at the top of the e
 - **Clips** (animations of a model that blend into each other), **sounds**, **titles**, a **curtain** for fades. *Record physics* turns falling and rolling things into keys.
 - **Make a video**: MP4 with H.264, H.265 or AV1 (by the encoder of the card on Windows; else through ffmpeg), GIF, AVI, PNG pictures with a WAV; with ffmpeg on the PC or `ffmpeg.exe` beside the program also ProRes (.mov), VP9 (.webm) and FFV1 (.mkv). Frames in which nothing moves are made of fewer pictures. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
 - Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--codec h265] [--from s] [--to s]`.
+- A frame is ready when more pictures change nothing one can see (measured on the card), so that `samples` is the most it takes; `--careful` makes them all.
 - In games: `play_film(name, loop=False, start=0, camera=True)`, `stop_film()`, `film_time()`, `film_playing()`, and the hook `on_film_end(name)`.
 
 Keys: Space plays, arrows go by a frame (Shift: ten), Ctrl+arrows from key to key, Home and End, K makes a key.

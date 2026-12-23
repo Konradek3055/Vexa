@@ -11,7 +11,7 @@ struct Instance {
     float4 pattern2;                    // kind, scale, texture scale
     uint4 flags;                        // bits (see below), first bone, clear coat + light through it * 256 + velvet * 65536 (each 0 to 255), first bone in the last frame
 };
-static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192;
+static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384;
 
 struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six), wants shadows
 
@@ -323,6 +323,15 @@ Surface objectAt(VsOut i, bool front) {
         }
     }
     s.rough = saturate(I.surface.x + worn);
+    // a picture without a map of its relief: what is dark in it lies a little deeper and shines less
+    if (World.y > 0.0 && Counts.w >= 2.0 && (I.flags.x & (HAS_COLOR | HAS_NORMAL | HAS_MR | NEAREST | UNLIT | BLENDED | SKINNED | CUT)) == HAS_COLOR) {
+        const float2 ux = ddx(i.uv), uy = ddy(i.uv);
+        const float h0 = luma(c.rgb / max(I.color.rgb, 0.02)), hx = luma(AlbedoTex.SampleGrad(Repeat, i.uv + ux, ux, uy).rgb), hy = luma(AlbedoTex.SampleGrad(Repeat, i.uv + uy, ux, uy).rgb);
+        const float3 wx = ddx(i.world), wy = ddy(i.world), r1 = cross(wy, n), r2 = cross(n, wx);
+        const float det = dot(wx, r1), pixel = max(length(wx), length(wy)), deep = min(0.012, pixel * 1.6) * World.y * 2.0;
+        s.n = n = normalize(abs(det) * n - (det < 0.0 ? -1.0 : 1.0) * ((sqrt(hx) - sqrt(h0)) * r1 + (sqrt(hy) - sqrt(h0)) * r2) * deep);
+        s.rough = saturate(s.rough + (0.32 - sqrt(h0)) * 0.3 * World.y * 2.0 * min(s.rough * 2.0, 1.0));
+    }
     s.metal = I.surface.y;
     s.coat = (I.flags.z & 255) / 255.0; s.thin = (I.flags.z >> 8 & 255) / 255.0; s.velvet = (I.flags.z >> 16 & 255) / 255.0;
     if (I.flags.x & HAS_MR) { const float4 mr = MetalRoughTex.SampleBias(Repeat, i.uv, Ambient.w); s.rough *= mr.g; s.metal *= mr.b; }
@@ -336,6 +345,26 @@ Surface objectAt(VsOut i, bool front) {
     const float wide = min(dot(dx, dx) + dot(dy, dy), 0.18);
     s.rough = clamp(sqrt(sqrt(saturate(pow(s.rough, 4.0) + wide * 0.45))), 0.045, 1.0);
     return s;
+}
+
+/** No edge of a real thing is a line without width: the last millimetres of a box are round and catch the light, and there the surface is worn first. */
+void roundEdges(inout Surface s, VsOut i, Instance I) {
+    const float3 cx = float3(I.row0.x, I.row1.x, I.row2.x), cy = float3(I.row0.y, I.row1.y, I.row2.y), cz = float3(I.row0.z, I.row1.z, I.row2.z);
+    const float3 size = float3(length(cx), length(cy), length(cz)), ln = normalize(i.localNormal), e = size * 0.5 - abs(i.local);        // metres to each pair of sides
+    const float3 wx = ddx(i.world), wy = ddy(i.world);
+    const float pixel = max(length(wx), length(wy)), wide = clamp(min(size.x, min(size.y, size.z)) * 0.06, 0.0015, 0.03);
+    const float seen = saturate(wide * 1.6 / max(pixel, 1e-5) - 0.35) * World.w;                                                        // gone before it is smaller than a pixel
+    if (seen <= 0.0) return;
+    const float3 other = 1.0 - step(0.5, abs(ln)), k = saturate(1.0 - e / wide) * other;
+    const float3 l = ln + sign(i.local) * k * k * seen;
+    const float3 n = normalize(cx / size.x * l.x + cy / size.y * l.y + cz / size.z * l.z), plain = normalize(cx / size.x * ln.x + cy / size.y * ln.y + cz / size.z * ln.z);
+    s.n = normalize(s.n + (n - plain));
+    s.face = normalize(s.face + (n - plain));
+    const float3 near3 = lerp(1e3, e, other);
+    const float near = min(near3.x, min(near3.y, near3.z)), p = noise3(i.local * 7.0 + 5.0) * 0.6 + noise3(i.local * 31.0) * 0.4;
+    const float worn = saturate(1.0 - near / (wide * (0.4 + 3.2 * p * p))) * smoothstep(0.35, 0.7, p) * seen * World.y;
+    s.base = lerp(s.base, saturate(s.base * 1.5 + 0.05), worn * 0.55);
+    s.rough = lerp(s.rough, s.metal > 0.5 ? s.rough * 0.7 : min(s.rough + 0.12, 1.0), worn);
 }
 
 /** Nothing real is the same all over: traces of hands and weather in the gloss, a fine grain in the shape. For surfaces that have no pictures of their own. */
@@ -400,6 +429,7 @@ Surface surfaceAt(VsOut i, bool front) {
     const uint flags = I.flags.x;
     [branch] if ((flags & TERRAIN) != 0) s = groundAt(i, I); else s = objectAt(i, front);
     [branch] if (World.y > 0.0 && (flags & (HAS_COLOR | HAS_NORMAL | HAS_MR | UNLIT | TERRAIN | BLENDED | SKINNED)) == 0) giveLife(s, i, I);
+    [branch] if ((flags & (BOX | UNLIT)) == BOX) roundEdges(s, i, I);
     [branch] if (World.x > 0.0 && (flags & UNLIT) == 0) makeWet(s, i, (flags & BLENDED) != 0);
     return s;
 }
