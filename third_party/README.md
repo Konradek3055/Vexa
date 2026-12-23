@@ -16,3 +16,7 @@ Downloaded when the editor is built: Dear ImGui (MIT), GLFW (zlib), ImGuiColorTe
 
 Not in this repository, but in the packages for Windows (folder `upscalers`): the signed libraries of FSR and XeSS, fetched by `tools/upscalers.ps1` from the repositories of AMD and
 Intel and passed on unchanged with their licences.
+
+`arm_asr` – Arm Accuracy Super Resolution, https://github.com/arm/accuracy-super-resolution-generic-library (MIT). Only the ready shaders that the engine uses
+(light with a high range, reversed depth) are here; `include/vulkan/vulkan.h` is ours, and three places in its sources are marked "Vexa": two includes, and memory types of graphics
+without memory of their own.

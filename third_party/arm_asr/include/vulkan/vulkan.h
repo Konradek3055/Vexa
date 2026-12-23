@@ -1,0 +1,18 @@
+// For Arm's sources: Vulkan without a library to link with. The few functions that they call by name come from the engine (src/gpu/upscale_vulkan.cpp).
+#pragma once
+#define VK_NO_PROTOTYPES 1
+#include "../../../vulkan/vulkan_core.h"
+extern PFN_vkGetDeviceProcAddr asr_vkGetDeviceProcAddr;
+extern PFN_vkEnumerateDeviceExtensionProperties asr_vkEnumerateDeviceExtensionProperties;
+extern PFN_vkGetPhysicalDeviceMemoryProperties asr_vkGetPhysicalDeviceMemoryProperties;
+extern PFN_vkGetPhysicalDeviceProperties2 asr_vkGetPhysicalDeviceProperties2;
+extern PFN_vkGetPhysicalDeviceFeatures2 asr_vkGetPhysicalDeviceFeatures2;
+extern PFN_vkCmdSetViewport asr_vkCmdSetViewport;
+extern PFN_vkCmdSetScissor asr_vkCmdSetScissor;
+#define vkGetDeviceProcAddr asr_vkGetDeviceProcAddr
+#define vkEnumerateDeviceExtensionProperties asr_vkEnumerateDeviceExtensionProperties
+#define vkGetPhysicalDeviceMemoryProperties asr_vkGetPhysicalDeviceMemoryProperties
+#define vkGetPhysicalDeviceProperties2 asr_vkGetPhysicalDeviceProperties2
+#define vkGetPhysicalDeviceFeatures2 asr_vkGetPhysicalDeviceFeatures2
+#define vkCmdSetViewport asr_vkCmdSetViewport
+#define vkCmdSetScissor asr_vkCmdSetScissor

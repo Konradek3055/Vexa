@@ -218,7 +218,7 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const auto called = [&](Upscaler u) { const std::string n = dev.name(u); return !n.empty() ? n : std::string(u == Upscaler::FSR ? "AMD FSR" : u == Upscaler::XeSS ? "Intel XeSS" : u == Upscaler::DLSS ? "NVIDIA DLSS" : "Vexa"); };
     if (ImGui::BeginCombo("##upscaler", called(dev.can(now) ? now : Upscaler::Own).c_str())) {
         for (Upscaler u : all) {
-            if (shell.phone && u != Upscaler::Own) continue;
+            if (shell.phone && !dev.can(u)) continue;
             ImGui::BeginDisabled(!dev.can(u));
             if (ImGui::Selectable(called(u).c_str(), u == now)) r.keep("upscaler", (int)u);
             ImGui::EndDisabled();

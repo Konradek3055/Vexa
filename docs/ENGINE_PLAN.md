@@ -93,6 +93,6 @@ leaves room for more. Real phones and graphics cards are needed for testing: CI 
 
 ## Asked for by the owner, not begun (December 23, 2026)
 
-- [ ] Upscaling on phones as a choice of its own: FSR (its shaders are open and there is a version for Vulkan) and what the makers of phone chips give
-  (Snapdragon, Exynos, MediaTek): first find out which of them are open, run on Vulkan and may be passed on
+- [x] Upscaling on phones as a choice of its own: Arm Accuracy Super Resolution, which is AMD's FSR 2 made lighter for phones (MIT), on Vulkan, for every maker of chips
+- [ ] Snapdragon Game Super Resolution 2 (BSD-3, two passes: lighter), as a second choice for weak phones. MediaTek and Samsung have no open one of their own that was found
 - [ ] The film section and the lessons on phones

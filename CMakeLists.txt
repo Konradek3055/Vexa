@@ -15,6 +15,8 @@ file(GLOB ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/engine/*.cpp)
 list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/app/visual.cpp)
 file(GLOB CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/core/*.cpp)
 file(GLOB GPU_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/gpu/*.cpp)
+include(${CMAKE_CURRENT_LIST_DIR}/third_party/arm_asr/sources.cmake)
+list(APPEND GPU_SOURCES ${ASR_SOURCES})
 list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/physics/physics.cpp ${CMAKE_CURRENT_LIST_DIR}/src/physics/flat.cpp ${CMAKE_CURRENT_LIST_DIR}/src/physics/ragdoll.cpp)
 set(RENDER_SOURCES ${GPU_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/scene.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/shaders_embedded.cpp
     ${CMAKE_CURRENT_LIST_DIR}/third_party/meshoptimizer/simplifier.cpp ${CMAKE_CURRENT_LIST_DIR}/third_party/meshoptimizer/allocator.cpp)

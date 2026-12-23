@@ -19,6 +19,8 @@
 #include "../../third_party/vulkan/vulkan_android.h"
 #endif
 
+#include "upscale_vulkan.h"
+
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -311,7 +313,15 @@ public:
             fs = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &fa, VK_TRUE};
             fq = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &fs, VK_TRUE};
         }
-        VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, cap.rayQuery ? &fq : nullptr, 0, 1, &q, 0, nullptr, (uint32_t)ext.size(), ext.data(), &want};
+        // Arm's upscaler counts with half numbers
+        VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures groups{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_EXTENDED_TYPES_FEATURES, cap.rayQuery ? &fq : nullptr, VK_TRUE};
+        VkPhysicalDeviceShaderFloat16Int8Features half{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES, &groups, VK_TRUE};
+        canScale = ArmUpscaler::possible(f.gipa, inst, phys);
+        if (canScale) {
+            for (const char* x : {"VK_KHR_spirv_1_4", "VK_KHR_shader_float_controls", "VK_KHR_shader_float16_int8", "VK_KHR_shader_subgroup_extended_types"}) if (std::none_of(ext.begin(), ext.end(), [&](const char* e) { return !strcmp(e, x); })) ext.push_back(x);
+            want.shaderInt16 = want.fragmentStoresAndAtomics = want.shaderStorageImageExtendedFormats = VK_TRUE;
+        }
+        VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, canScale ? (void*)&half : cap.rayQuery ? &fq : nullptr, 0, 1, &q, 0, nullptr, (uint32_t)ext.size(), ext.data(), &want};
         check(f.vkCreateDevice(phys, &ci, nullptr, &dev), "vkCreateDevice");
 #define X(n) load(f.n, #n, true);
         VK_DEVICE(X)
@@ -319,6 +329,32 @@ public:
         if (cap.rayQuery) { VK_RAYS(X) }
 #undef X
         f.vkGetDeviceQueue(dev, family, 0, &queue);
+    }
+
+    bool canScale = false;
+    std::unique_ptr<ArmUpscaler> scaler;
+    ArmUpscaler* arm() {
+        if (!canScale) return nullptr;
+#ifdef __ANDROID__
+        const bool phone = true;
+#else
+        const bool phone = false;
+#endif
+        if (!scaler) scaler = std::make_unique<ArmUpscaler>(f.gipa, inst, phys, dev, [this](std::string t) { messages.push_back(std::move(t)); }, phone);
+        return scaler->works() ? scaler.get() : nullptr;
+    }
+    bool can(Upscaler u) override { return u == Upscaler::Own || (u == Upscaler::FSR && arm()); }
+    std::string name(Upscaler u) override { return u == Upscaler::FSR && arm() ? "Arm ASR (FSR 2)" : ""; }
+    bool upscale(Upscaler u, const Upscale& d) override {
+        if (u != Upscaler::FSR || !arm()) return false;
+        Frame& fr = frames[cur];
+        for (Texture* t : {d.color, d.depth, d.motion, d.mask, d.out}) barrier(fr.cmd, (Tex*)t, t->d.format == Format::D32F ? Use::DepthRead : Use::Read);
+        const bool timed = fr.queries && queryCount + 2 <= QUERIES;
+        if (timed) { fr.names.push_back("upscaling"); f.vkCmdWriteTimestamp(fr.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, fr.queries, (uint32_t)queryCount); }
+        const auto im = [](Texture* t) { return ((Tex*)t)->image; };
+        const bool ok = scaler->run(d, {im(d.color), im(d.depth), im(d.motion), im(d.mask), im(d.out)}, fr.cmd, [this](std::function<void()> fn) { later(std::move(fn)); });
+        if (timed) { f.vkCmdWriteTimestamp(fr.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, fr.queries, (uint32_t)queryCount + 1); queryCount += 2; }
+        return ok;
     }
 
     void makeFixed() {
@@ -625,6 +661,7 @@ public:
         ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         if (d.use & SAMPLED) ci.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
         if (d.use & TARGET) ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if ((d.use & WRITTEN) && canScale) ci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
         if (d.use & DEPTH) ci.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         check(f.vkCreateImage(dev, &ci, nullptr, &t->image), "vkCreateImage");
         VkMemoryRequirements r;
@@ -692,6 +729,7 @@ public:
         if (!tt) return;
         auto* t = (Tex*)tt;
         forget(t, nullptr);
+        if (scaler && (t->d.use & WRITTEN)) scaler->forget(t->id, [this](std::function<void()> fn) { later(std::move(fn)); });
         for (auto it = framebuffers.begin(); it != framebuffers.end();)
             if (std::find(it->second.uses.begin(), it->second.uses.end(), tt) != it->second.uses.end()) { later([this, fb = it->second.fb] { f.vkDestroyFramebuffer(dev, fb, nullptr); }); it = framebuffers.erase(it); }
             else ++it;
@@ -1168,6 +1206,7 @@ public:
             for (VkSemaphore s : swapDone) f.vkDestroySemaphore(dev, s, nullptr);
             if (swap) f.vkDestroySwapchainKHR(dev, swap, nullptr);
             for (Frame& fr : frames) { for (auto& fn : fr.trash) fn(); fr.trash.clear(); }
+            scaler.reset();
             for (Texture* t : textures) freeTex((Tex*)t);
             for (Buf* b : buffers) { if (!b->dynamic) f.vkDestroyBuffer(dev, b->buffer, nullptr); delete b; }
             for (Frame& fr : frames) {
