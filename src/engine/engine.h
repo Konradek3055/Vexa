@@ -171,6 +171,10 @@ public:
     int textureIndex(const std::string& name, bool srgb = true);
     /** The terrain with this name (a file or one made by a script); null: there is none. */
     Terrain* terrain(const std::string& name);
+    /** Where a ray meets the ground of a terrain. */
+    bool terrainRay(int id, V3 from, V3 dir, V3& at);
+    /** A material of the project changed: every object that has it changes its look. */
+    void setMaterial(const std::string& name, const Json& m);
     /** After a change of its heights or its paint inside `a`; `settings`: the layers or the grass changed too. */
     void terrainChanged(const std::string& name, const Terrain::Area& a, bool heights, bool paint, bool settings = false);
     /** Height of the waves of a sheet of water at a place in the world, and whether there is water at all. */
@@ -232,6 +236,8 @@ private:
     std::unordered_map<int, std::unique_ptr<Land>> lands;       // by the number of their model
     int addTerrain(const std::string& name, Terrain&& t);
     int modelIndexOf(const Entity& e);
+    bool rayLand(const Entity& e, V3 from, V3 dir, float t0, float t1, float& t) const;
+    void wear(Entity* e, const Json& material);
     void dressTerrain(Land& l);
     void farPicture(Land& l);
     void water(float step);

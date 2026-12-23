@@ -262,6 +262,22 @@ private:
     void setQuality(int level);
     void saveSettings() const;
     void loadSettings();
+    void renameMaterial(const std::string& from, const std::string& to);
+    // ---- terrain and water
+    Terrain* selectedTerrain(std::string* name = nullptr);
+    /** A brush is chosen and a terrain is selected. */
+    bool terrainOn() { return terrainTool && selectedTerrain(); }
+    void keepTerrain(const std::string& name);
+    void newTerrain();
+    void newWater();
+    bool inspectorWater(Json& e);
+    void inspectorTerrain(const std::string& name);
+    bool terrainBrush(float mx, float my, float vw, float vh, bool hovered, float dt);
+    int terrainTool = 0, brushLayer = 0;
+    float brushRadius = 6, brushStrength = 0.4f, flattenTo = 0;
+    bool brushing = false;
+    std::vector<std::pair<V3, V3>> brushRing;
+    struct { float size = 120, height = 18, rough = 0.4f; int points = 129, seed = 1; bool island = false; } hills;
     void buildGame();
     void exportDialog();
     std::unique_ptr<exporter::Options> exportOptions;

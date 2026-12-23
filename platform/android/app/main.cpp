@@ -348,6 +348,7 @@ void run(App& app) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+        if (!getenv("VXE_GPU_DEBUG")) ImGui::GetIO().ConfigErrorRecoveryEnableTooltip = false;      // mistakes of ours are for the log
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;

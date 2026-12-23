@@ -378,7 +378,7 @@ void Editor::sceneView(float dt) {
         const bool two = shell.fingers >= 2;
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { turning = true; moved = 0; }
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (turning && moved < 12 && hovered && gizmoAxis < 0) { edit->setEditorCamera(camEye, pivot(), FOV); select(edit->pick(mx, my)); }         // a tap
+            if (turning && moved < 12 && hovered && gizmoAxis < 0 && !terrainOn()) { edit->setEditorCamera(camEye, pivot(), FOV); select(edit->pick(mx, my)); }         // a tap
             turning = false;
         }
         if (two) {
@@ -387,7 +387,7 @@ void Editor::sceneView(float dt) {
             camEye = pv - camFwd() * nd + (r * -shell.panX + u * shell.panY) * (nd * 0.0022f);
             pivotDist = nd;
             moved = 100;
-        } else if (turning && gizmoAxis < 0) {
+        } else if (turning && gizmoAxis < 0 && !brushing) {
             moved += std::fabs(io.MouseDelta.x) + std::fabs(io.MouseDelta.y);
             if (moved >= 12) {
                 const V3 pv = pivot();
@@ -432,7 +432,9 @@ void Editor::sceneView(float dt) {
     }
     // ---- handles and picking
     bool gizmoHot = false;
-    if (!play && selected && !flying && !orbiting) gizmoHot = gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, false);
+    const bool shaping = !flying && !orbiting && !panning && terrainBrush(mx, my, (float)w, (float)h, hovered, dt);
+    if (shaping) gizmoHot = true;
+    else if (!play && selected && !terrainOn() && !flying && !orbiting) gizmoHot = gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, false);
     if (!shell.phone && !play && hovered && !flying && !orbiting && gizmoMode != 0 && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !gizmoHot) {
         edit->setEditorCamera(camEye, pivot(), FOV);
         int id = edit->pick(mx, my);
@@ -453,6 +455,7 @@ void Editor::sceneView(float dt) {
     fd.camPos = camEye;
     fd.grid = showGrid;
     if (!showColliders) { fd.lines.clear(); fd.lineColors.clear(); }
+    for (const auto& l : brushRing) { fd.lines.push_back(l); fd.lineColors.push_back({1, 0.55f, 0.2f, 1}); }
     fd.tris2d.clear();
     fd.batches2d.clear();
     if (play) { V3 f = camFwd(); fd.shadowCenter = pivot() + V3(f.x, 0, f.z) * (fd.shadowSize * 0.3f); }
@@ -485,11 +488,12 @@ void Editor::sceneView(float dt) {
         if (ImGui::Button("Play", ImVec2(142, 34))) startPlay();
         ImGui::SameLine(0, 12);
         if (ImGui::Button("Open the script", ImVec2(142, 34))) { openScript(file); if (shell.phone) sheet = "Scripts"; else ImGui::SetWindowFocus("Scripts"); }
+        ImGui::PopStyleColor();
         ImGui::EndChild();
         ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor();
     }
-    if (!play && selected) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
+    if (!play && selected && !terrainOn()) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
     if (shell.phone) { ImGui::End(); return; }
     axisWidget(origin.x, origin.y, (float)w);
     // overlay bar (upper left corner)

@@ -184,6 +184,7 @@ static int runApi(const std::string& path, const std::vector<std::string>& args,
 static int runEditor(std::string path, std::string api, bool phone) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+        if (!getenv("VXE_GPU_DEBUG")) ImGui::GetIO().ConfigErrorRecoveryEnableTooltip = false;      // mistakes of ours are for the log
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = "vxengine_layout4.ini";                // other windows than in older versions: their files are left alone

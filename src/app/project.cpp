@@ -161,7 +161,7 @@ AssetReader folderReader(const std::string& projectPath) {
 
 std::string assetKind(const std::string& name) {
     std::string e = assets::ext(name);
-    if (e == "glb" || e == "gltf" || e == "obj") return "model";
+    if (e == "glb" || e == "gltf" || e == "obj" || e == "terrain") return "model";
     if (e == "png" || e == "jpg" || e == "jpeg" || e == "tga" || e == "bmp" || e == "gif") return "image";
     if (e == "wav" || e == "mp3" || e == "ogg" || e == "flac") return "sound";
     if (e == "vx") return "script";

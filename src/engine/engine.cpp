@@ -544,9 +544,8 @@ void Engine::bind() {
             if (n == "shape" || n == "x" || n == "y" || n == "z" || n == "size" || n == "color" || n == "body") continue;
             f[kk] = v;
         }
-        Entity* raw = e.get();
+        if (Value m = kw(k, "material"); !m.isNil()) { const std::string n = vm.toStr(m); if (!project["materials"].has(n)) vm.error("spawn(): the project has no material '" + n + "'"); wear(e.get(), project["materials"][n]); }
         ents.push_back(std::move(e));
-        (void)raw;
         return Value::obj(in);
     });
     def("find", [this](VM& vm, int, Value* a, const KwArgs*) {
@@ -1371,6 +1370,11 @@ void Engine::applyEntityJson(int id, const Json& j) {
         if (j.has(k)) setv(k, Value::num(j[k].num()));
     for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
+    if (j.has("material")) {
+        const std::string n = j["material"].str();
+        setv("material", n.empty() ? Value::nil() : vm.strv(n));
+        if (project["materials"].has(n)) wear(e, project["materials"][n]);
+    }
     // the animation changed in the editor → the new clip shows at once
     if (j.has("animation")) e->modelName = "\x01";
     const Json& props = j["props"];
@@ -1476,15 +1480,7 @@ int Engine::pick(float px, float py) {
             t0 = std::max(t0, ta); t1 = std::min(t1, tb);
             if (t0 > t1) hit = false;
         }
-        if (hit && lands.count(e->model)) {
-            // the box of a terrain is mostly air: walk along the ray until it is under the ground
-            const Terrain& t = lands[e->model]->t;
-            const float step = std::max(0.2f, t.size * e->scale.x / (float)t.n * 0.5f);
-            float s = t0;
-            for (; s < t1; s += step) { const V3 p = camPos + d * s - e->pos; if (p.y < t.height(p.x / e->scale.x, p.z / e->scale.z) * e->scale.y) break; }
-            hit = s < t1;
-            t0 = s;
-        }
+        if (hit && lands.count(e->model)) hit = rayLand(*e, camPos, d, t0, t1, t0);
         // planes are "behind" objects – they are picked only when nothing else was hit
         if (hit && e->model < 0 && (e->mesh == MESH_PLANE || e->mesh == MESH_WATER)) t0 += 1000;
         if (hit && t0 < bt) { bt = t0; best = e.get(); }

@@ -1,6 +1,7 @@
 // Editor of VX Engine – Inspector (components as in Unity), World (environment, image effects, start camera),
 // Project (assets with thumbnails, folders, import), Scripts (colours, suggestions, errors), Console, Animation.
 #include "editor.h"
+#include "editor_rows.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -21,146 +22,9 @@ namespace vxe {
 
 namespace {
 
-bool parseHex(const std::string& s, float c[4]) {
-    if (s.size() < 4 || s[0] != '#') return false;
-    std::string h = s.substr(1);
-    if (h.size() == 3 || h.size() == 4) { std::string e; for (char x : h) { e += x; e += x; } h = e; }
-    if (h.size() != 6 && h.size() != 8) return false;
-    unsigned long v = std::stoul(h, nullptr, 16);
-    if (h.size() == 6) { c[0] = ((v >> 16) & 255) / 255.f; c[1] = ((v >> 8) & 255) / 255.f; c[2] = (v & 255) / 255.f; c[3] = 1; }
-    else { c[0] = ((v >> 24) & 255) / 255.f; c[1] = ((v >> 16) & 255) / 255.f; c[2] = ((v >> 8) & 255) / 255.f; c[3] = (v & 255) / 255.f; }
-    return true;
-}
-
-std::string toHex(const float c[4], bool alpha) {
-    char b[16];
-    auto ch = [](float v) { return (int)std::lround(std::max(0.f, std::min(1.f, v)) * 255); };
-    if (alpha && c[3] < 0.999f) snprintf(b, sizeof b, "#%02x%02x%02x%02x", ch(c[0]), ch(c[1]), ch(c[2]), ch(c[3]));
-    else snprintf(b, sizeof b, "#%02x%02x%02x", ch(c[0]), ch(c[1]), ch(c[2]));
-    return b;
-}
-
-// A property row: label on the left, the control over the rest of the width (as in Unity)
-void label(const char* t) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(t);
-    ImGui::SameLine(std::max(labelWidth, ImGui::CalcTextSize(t).x + 16));
-    ImGui::SetNextItemWidth(-1);
-}
-
-bool vec3Row(const char* name, Json& obj, const char* key, float speed, float def, bool* lock = nullptr) {
-    float v[3] = {def, def, def};
-    const Json& a = obj[key];
-    for (int i = 0; i < 3 && a.isArr(); i++) v[i] = (float)a[(size_t)i].num(def);
-    ImGui::PushID(key);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(name);
-    ImGui::SameLine(labelWidth);
-    float full = ImGui::GetContentRegionAvail().x - (lock ? 26 : 0);
-    float w = (full - 3 * 16 - 8) / 3;
-    bool ch = false;
-    const ImU32 cols[3] = {IM_COL32(200, 55, 55, 255), IM_COL32(85, 170, 45, 255), IM_COL32(50, 105, 215, 255)};
-    const char* ax[3] = {"X", "Y", "Z"};
-    float before[3] = {v[0], v[1], v[2]};
-    for (int i = 0; i < 3; i++) {
-        if (i) ImGui::SameLine(0, 4);
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float hgt = ImGui::GetFrameHeight();
-        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + 16, p.y + hgt), cols[i], 3, ImDrawFlags_RoundCornersLeft);
-        ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 4, p.y + (hgt - ImGui::GetFontSize()) * 0.5f), IM_COL32(255, 255, 255, 255), ax[i]);
-        ImGui::SetCursorScreenPos(ImVec2(p.x + 16, p.y));
-        ImGui::SetNextItemWidth(w);
-        ImGui::PushID(i);
-        if (ImGui::DragFloat("##v", &v[i], speed, 0, 0, "%.3g")) ch = true;
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Right)) { v[i] = def; ch = true; }
-        ImGui::PopID();
-    }
-    if (lock) {
-        ImGui::SameLine(0, 4);
-        if (icons::button("lock", *lock ? "magnet" : "empty", *lock, *lock ? "Uniform scale (on)" : "Uniform scale (off)", ImGui::GetFrameHeight())) *lock = !*lock;
-        if (ch && *lock) {
-            for (int i = 0; i < 3; i++) if (v[i] != before[i] && before[i] != 0) {
-                float k = v[i] / before[i];
-                for (int j = 0; j < 3; j++) if (j != i) v[j] = before[j] * k;
-                break;
-            }
-        }
-    }
-    if (ch) {
-        Json n = Json::array();
-        for (float x : v) n.push((double)std::round(x * 1000) / 1000);
-        obj.set(key, n);
-    }
-    ImGui::PopID();
-    return ch;
-}
-
-bool colorRow(const char* name, Json& obj, const char* key, const char* def, bool alpha = false) {
-    float c[4] = {1, 1, 1, 1};
-    if (!parseHex(obj[key].str(def), c)) parseHex(def, c);
-    label(name);
-    ImGui::PushID(key);
-    const ImGuiColorEditFlags hex = labelWidth < 120 ? ImGuiColorEditFlags_DisplayHex : 0;
-    bool ch = alpha ? ImGui::ColorEdit4("##c", c, hex | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf) : ImGui::ColorEdit3("##c", c, hex);
-    ImGui::PopID();
-    if (ch) obj.set(key, toHex(c, alpha));
-    return ch;
-}
-
-bool floatRow(const char* name, Json& obj, const char* key, float def, float speed, float lo, float hi, const char* fmt = "%.3g") {
-    float v = (float)obj[key].num(def);
-    label(name);
-    ImGui::PushID(key);
-    bool ch = lo < hi && hi - lo <= 10 && speed < 0.05f ? ImGui::SliderFloat("##f", &v, lo, hi, fmt) : ImGui::DragFloat("##f", &v, speed, lo, hi, fmt);
-    ImGui::PopID();
-    if (ch) obj.set(key, (double)std::round(v * 1000) / 1000);
-    return ch;
-}
-
-bool boolRow(const char* name, Json& obj, const char* key, bool def) {
-    bool b = obj[key].boolean(def);
-    label(name);
-    ImGui::PushID(key);
-    bool ch = ImGui::Checkbox("##b", &b);
-    ImGui::PopID();
-    if (ch) obj.set(key, b);
-    return ch;
-}
-
-bool comboRow(const char* name, Json& obj, const char* key, const char* const* values, const char* const* names, int n, const char* def) {
-    std::string cur = obj[key].str(def);
-    int idx = 0;
-    for (int i = 0; i < n; i++) if (cur == values[i]) idx = i;
-    label(name);
-    ImGui::PushID(key);
-    bool ch = ImGui::Combo("##c", &idx, names, n);
-    ImGui::PopID();
-    if (ch) obj.set(key, values[idx]);
-    return ch;
-}
-
-// Header of a component with an icon and a remove button
-bool component(const char* title, const char* icon, bool* remove = nullptr) {
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.165f, 0.177f, 0.2f, 1));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 5));
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool open = ImGui::CollapsingHeader((std::string("      ") + title + "###" + title).c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    icons::draw(icon, p.x + 22, p.y + 3, 20, IM_COL32(190, 200, 215, 255));
-    if (remove) {
-        ImGui::SameLine(ImGui::GetContentRegionMax().x - 22);
-        ImGui::PushID(title);
-        if (ImGui::SmallButton("×")) *remove = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove component");
-        ImGui::PopID();
-    }
-    return open;
-}
-
+const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "uv_scale", "roughness", "metal", "emissive", "pattern", "pattern_color", "pattern_scale", "lit"};
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water"};
-const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule"};
+const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
 const char* BODY_NAMES[] = {"None", "Static (wall, floor)", "Dynamic", "Kinematic (moved by a script)", "Character"};
 const char* COLLIDERS[] = {"", "box", "sphere", "capsule", "hull", "mesh", "none"};
@@ -204,6 +68,14 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
     if (ImGui::BeginPopup("wybor")) {
         scanAssets();
         if (ImGui::Selectable("(none)")) { obj.remove(key); ch = true; }
+        if (std::string(kind) == "image" && ImGui::BeginMenu("Made by the engine")) {
+            for (const std::string& n : surfaceNames()) {
+                AssetItem a{n, "image", "", false};
+                if (Thumb& t = thumb(a); t.tex) { ImGui::Image((ImTextureID)(intptr_t)t.tex, ImVec2(22, 22)); ImGui::SameLine(0, 6); }
+                if (ImGui::Selectable(n.c_str(), n == cur)) { obj.set(key, n); ch = true; ImGui::CloseCurrentPopup(); }
+            }
+            ImGui::EndMenu();
+        }
         for (auto& a : assetList) {
             if (a.kind != kind) continue;
             if (ImGui::Selectable(a.name.c_str(), a.name == cur)) { obj.set(key, a.name); ch = true; }
@@ -217,6 +89,16 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
     }
     ImGui::PopID();
     return ch;
+}
+
+void Editor::renameMaterial(const std::string& from, const std::string& to) {
+    Json all = Json::object();
+    for (auto& [n, m] : proj["materials"].fields()) all.set(n == from ? to : n, m);
+    proj.set("materials", all);
+    for (auto& [sn, sc] : proj.ref("scenes").fields()) { (void)sn; for (Json& e : sc.ref("entities").items()) if (e["material"].str() == from) e.set("material", to); }
+    for (auto& [pn, pf] : proj.ref("prefabs").fields()) { (void)pn; for (Json& e : pf.ref("entities").items()) if (e["material"].str() == from) e.set("material", to); }
+    rebuild();
+    snapshot();
 }
 
 // ====================================================================== Inspector
@@ -302,15 +184,24 @@ void Editor::inspector() {
             }
         }
     }
+    if (const std::string land = e["model"].str(); assets::ext(land) == "terrain") {
+        if (ch) applySelected();
+        inspectorTerrain(land);
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) || ImGui::IsKeyReleased(ImGuiKey_Enter)) snapshot();
+        ImGui::End();
+        return;
+    }
     // ---- Look: shape or model
     bool isLight = !e["light"].str().empty();
+    const bool isWater = e["model"].str().empty() && e["shape"].str() == "water";
+    if (isWater) ch |= inspectorWater(e);
     if (component("Look", e["model"].str().empty() ? "cube" : "model")) {
         if (e["model"].str().empty()) {
             std::string sh = e["shape"].str("cube");
             int idx = 0;
-            for (int i = 0; i < 9; i++) if (sh == SHAPES[i]) idx = i;
+            for (int i = 0; i < 10; i++) if (sh == SHAPES[i]) idx = i;
             label("Shape");
-            if (ImGui::Combo("##ksztalt", &idx, SHAPE_NAMES, 9)) { e.set("shape", SHAPES[idx]); ch = rebuildNeeded = true; }
+            if (ImGui::Combo("##ksztalt", &idx, SHAPE_NAMES, 10)) { e.set("shape", SHAPES[idx]); ch = rebuildNeeded = true; }
         }
         if (assetField("3D model", e, "model", "model")) { ch = rebuildNeeded = true; if (e["color"].str() == "#e0e0e0") e.set("color", "#ffffff"); }
         if (!e["model"].str().empty()) {
@@ -331,7 +222,46 @@ void Editor::inspector() {
         if (ImGui::Checkbox("##cien", &sh)) { e.set("shadow", sh); ch = true; }
     }
     // ---- Material
-    if (!isLight || vis) if (component("Material", "sphere")) {
+    if ((!isLight || vis) && !isWater) if (component("Material", "sphere")) {
+        std::string shared = e["material"].str();
+        label("Shared as");
+        if (ImGui::BeginCombo("##material", shared.empty() ? "(only this object)" : shared.c_str())) {
+            if (ImGui::Selectable("(only this object)", shared.empty()) && !shared.empty()) {
+                for (auto& [k, v] : proj["materials"][shared].fields()) e.set(k, v);         // it keeps its look
+                e.remove("material");
+                ch = true;
+            }
+            for (auto& [n, m] : proj["materials"].fields()) {
+                (void)m;
+                AssetItem a{n, "material", "", false};
+                if (Thumb& t = thumb(a); t.tex) { ImGui::Image((ImTextureID)(intptr_t)t.tex, ImVec2(22, 22)); ImGui::SameLine(0, 6); }
+                if (ImGui::Selectable(n.c_str(), n == shared)) { e.set("material", n); ch = true; }
+            }
+            ImGui::Separator();
+            if (ImGui::Selectable("New material out of this one…")) {
+                std::string n;
+                for (int i = 1; i < 1000; i++) { n = "Material " + std::to_string(i); if (!proj["materials"].has(n)) break; }
+                Json m = Json::object();
+                const Json& from = shared.empty() ? e : proj["materials"][shared];
+                for (const char* k : MATERIAL_KEYS) if (from.has(k)) m.set(k, from[k]);
+                if (!proj["materials"].isObj()) proj.set("materials", Json::object());
+                proj.ref("materials").set(n, m);
+                e.set("material", n);
+                ch = true;
+            }
+            ImGui::EndCombo();
+        }
+        shared = e["material"].str();
+        Json& own = e;
+        Json& e = !shared.empty() && proj["materials"].has(shared) ? proj.ref("materials").ref(shared) : own;       // the rows below change the shared one
+        const bool before = ch;
+        ch = false;
+        if (&e != &own) {
+            label("Name");
+            static std::string renaming, buf;
+            if (renaming != shared) { renaming = shared; buf = shared; }
+            if (ImGui::InputText("##mname", &buf, ImGuiInputTextFlags_EnterReturnsTrue) && !buf.empty() && buf != shared && !proj["materials"].has(buf)) { renameMaterial(shared, buf); renaming = buf; ImGui::End(); return; }
+        }
         ch |= colorRow("Color", e, "color", "#e0e0e0", true);
         ch |= assetField("Texture", e, "texture", "image");
         ch |= assetField("Normal map", e, "normal_map", "image");
@@ -345,6 +275,8 @@ void Editor::inspector() {
             ch |= floatRow("Pattern scale", e, "pattern_scale", 1, 0.01f, 0.05f, 20);
         }
         ch |= boolRow("Lit", e, "lit", true);
+        if (&e != &own && ch) { if (auto t = thumbs.find("material:" + shared); t != thumbs.end()) { if (t->second.tex) old.push_back(t->second.tex); thumbs.erase(t); } edit->setMaterial(shared, e); dirty = true; }
+        ch |= before;
     }
     // ---- Light
     if (isLight) {
@@ -660,7 +592,7 @@ Thumb& Editor::thumb(const AssetItem& a) {
     static int madeThisFrame = 0;
     static int frameNo = -1;
     if (ImGui::GetFrameCount() != frameNo) { frameNo = ImGui::GetFrameCount(); madeThisFrame = 0; }
-    if (!t.tried && madeThisFrame < 2 && (a.kind == "image" || a.kind == "model" || a.kind == "prefab")) {
+    if (!t.tried && madeThisFrame < 2 && (a.kind == "image" || a.kind == "model" || a.kind == "prefab" || a.kind == "material")) {
         t.tried = true;
         madeThisFrame++;
         makeThumb(a.name, a.kind, t);
@@ -677,7 +609,8 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
         else if (auto rd = reader()) ok = rd(name, b);
         TextureData td;
         std::string err;
-        if (!ok || !assets::decodeImage(b, td, err)) return;
+        if (!makeSurface(name, false, td) && (!ok || !assets::decodeImage(b, td, err))) return;
+        if (!ok) for (size_t i = 3; i < td.rgba.size(); i += 4) td.rgba[i] = 255;             // the alpha of the engine's own is a height
         // scaled down to 128 px
         int W = td.w, H = td.h;
         while (W > 128 || H > 128) { W = std::max(1, W / 2); H = std::max(1, H / 2); }
@@ -695,7 +628,8 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
     env.set("sky_top", "#3a3f48"); env.set("sky_bottom", "#5a606b"); env.set("ambient", "#9aa6b8"); env.set("sun_disc", false);
     Json fog = Json::array(); fog.push("#5a606b"); fog.push(400.0); fog.push(500.0); env.set("fog", fog);
     Json ents = Json::array();
-    if (kind == "model") { Json e = Json::object(); e.set("id", 1); e.set("model", name); e.set("color", "#ffffff"); ents.push(e); }
+    if (kind == "material") { tp.set("materials", proj["materials"]); Json e = Json::object(); e.set("id", 1); e.set("shape", "sphere"); e.set("material", name); ents.push(e); }
+    else if (kind == "model") { Json e = Json::object(); e.set("id", 1); e.set("model", name); e.set("color", "#ffffff"); ents.push(e); }
     else for (auto& e : proj["prefabs"][name]["entities"].items()) ents.push(e);
     tp.ref("scenes").ref("main").set("entities", ents);
     Engine te;

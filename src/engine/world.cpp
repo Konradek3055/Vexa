@@ -104,6 +104,63 @@ void Engine::terrainChanged(const std::string& name, const Terrain::Area& a, boo
     if (settings) dressTerrain(l);
 }
 
+/** The box of a terrain is mostly air: this walks along the ray until it is under the ground. */
+bool Engine::rayLand(const Entity& e, V3 from, V3 dir, float t0, float t1, float& t) const {
+    const auto it = lands.find(e.model);
+    if (it == lands.end()) return false;
+    const Terrain& g = it->second->t;
+    const V3 k = e.scale;
+    auto over = [&](float s) { const V3 p = from + dir * s - e.pos; return p.y - g.height(p.x / k.x, p.z / k.z) * k.y; };
+    float step = std::max(0.05f, g.size * std::fabs(k.x) / (float)g.n * 0.5f), s = t0;
+    if (over(s) < 0) { t = s; return true; }
+    for (int i = 0; i < 20000 && s < t1; i++, s += step) {
+        if (over(s) >= 0) continue;
+        float lo = s - step, hi = s;
+        for (int j = 0; j < 12; j++) { const float m = (lo + hi) / 2; if (over(m) < 0) hi = m; else lo = m; }
+        t = hi;
+        return true;
+    }
+    return false;
+}
+
+bool Engine::terrainRay(int id, V3 from, V3 dir, V3& at) {
+    const Entity* e = findById(id);
+    if (!e || !lands.count(e->model)) return false;
+    const V3 mn = e->aabbMin(), mx = e->aabbMax();
+    float t0 = 0, t1 = 1e5f;
+    const float o[3] = {from.x, from.y, from.z}, d[3] = {dir.x, dir.y, dir.z}, lo[3] = {mn.x, mn.y - 1, mn.z}, hi[3] = {mx.x, mx.y + 1, mx.z};
+    for (int a = 0; a < 3; a++) {
+        if (std::fabs(d[a]) < 1e-8f) { if (o[a] < lo[a] || o[a] > hi[a]) return false; continue; }
+        const float p = (lo[a] - o[a]) / d[a], q = (hi[a] - o[a]) / d[a];
+        t0 = std::max(t0, std::min(p, q)); t1 = std::min(t1, std::max(p, q));
+    }
+    float t;
+    if (t0 > t1 || !rayLand(*e, from, dir, t0, t1, t)) return false;
+    at = from + dir * t;
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------- materials of the project
+
+void Engine::wear(Entity* e, const Json& m) {
+    VM& vm = *vmp;
+    auto& f = e->inst->fields;
+    for (const char* k : {"color", "texture", "normal_map", "pattern", "pattern_color"}) {
+        const Json& v = m[k];
+        if (v.isStr() && !v.str().empty()) f[vm.str(k)] = vm.strv(v.str()); else if (std::string(k) == "color") f[vm.str(k)] = vm.strv("#e0e0e0"); else f[vm.str(k)] = Value::nil();
+    }
+    const std::pair<const char*, double> numbers[] = {{"uv_scale", 1}, {"roughness", 0.6}, {"metal", 0}, {"emissive", 0}, {"pattern_scale", 1}};
+    for (auto& [k, d] : numbers) f[vm.str(k)] = Value::num(m[k].num(d));
+    f[vm.str("lit")] = Value::boolean(m["lit"].boolean(true));
+}
+
+void Engine::setMaterial(const std::string& name, const Json& m) {
+    if (!project["materials"].isObj()) project.set("materials", Json::object());
+    project.ref("materials").set(name, m);
+    const Value n = vmp->strv(name);
+    for (auto& e : ents) if (!e->dead) if (const auto it = e->inst->fields.find(vmp->str("material")); it != e->inst->fields.end() && vmp->equal(it->second, n)) wear(e.get(), m);
+}
+
 // ---------------------------------------------------------------------------------------------- water
 
 /** The same waves as `waves` in shaders/mesh.hlsl. */
@@ -204,6 +261,14 @@ void Engine::bindWorld() {
         std::vector<std::pair<std::string, Value>> kv;
         for (const char* n : {"x", "y", "z", "name", "tag", "friction"}) if (Value v = kw(k, n); !v.isNil()) kv.push_back({n, v});
         return callNative("spawn", {vm.strv(name)}, kv);
+    });
+    method("set_material", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        Entity* e = ent(vm, a[0]);
+        const std::string n = vm.toStr(argOrKw(argc, a, 1, k, "name"));
+        if (!project["materials"].has(n)) vm.error("set_material(): the project has no material '" + n + "'");
+        e->inst->fields[vm.str("material")] = vm.strv(n);
+        wear(e, project["materials"][n]);
+        return Value::nil();
     });
     def("ground_height", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const float x = (float)num(vm, argc, a, 0, k, "x", 0), z = (float)num(vm, argc, a, 1, k, "z", 0);

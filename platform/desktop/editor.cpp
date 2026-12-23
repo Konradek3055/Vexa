@@ -269,7 +269,7 @@ void applyTheme(bool phone) {
 namespace {
 
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water"};
-const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule"};
+const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule"};             // water has a menu item of its own
 
 }  // namespace
 
@@ -796,6 +796,8 @@ void Editor::menuBar() {
             for (int i = 0; i < 9; i++) if (ImGui::MenuItem(SHAPE_NAMES[i])) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
             ImGui::EndMenu();
         }
+        if (ImGui::MenuItem("Terrain")) newTerrain();
+        if (ImGui::MenuItem("Water")) newWater();
         if (ImGui::BeginMenu("Light")) {
             for (int k = 0; k < 2; k++) if (ImGui::MenuItem(k ? "Spot light" : "Point light")) {
                 Json e = project::newEntity(proj, "sphere");
@@ -1067,6 +1069,9 @@ void Editor::hierarchy() {
     if (ImGui::BeginPopup("add")) {
         if (ImGui::MenuItem("Empty object")) { Json e = project::newEntity(proj, "cube"); e.set("name", "Empty " + std::to_string((int)e["id"].num())); e.set("visible", false); addEntity(e); }
         for (int i = 0; i < 9; i++) if (ImGui::MenuItem(SHAPE_NAMES[i])) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Terrain")) newTerrain();
+        if (ImGui::MenuItem("Water")) newWater();
         ImGui::Separator();
         if (ImGui::MenuItem("Point light")) {
             Json e = project::newEntity(proj, "sphere"); e.set("name", "Light " + std::to_string((int)e["id"].num()));
