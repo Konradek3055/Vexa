@@ -126,6 +126,11 @@ public class Main extends NativeActivity {
         });
     }
 
+    /** The engine cannot go on: say why, then close. */
+    void sorry(final String why) {
+        runOnUiThread(() -> new android.app.AlertDialog.Builder(this).setTitle("VX Engine cannot start").setMessage(why).setCancelable(false).setPositiveButton("Close", (d, w) -> finish()).show());
+    }
+
     void choose() {
         runOnUiThread(() -> {
             final Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);

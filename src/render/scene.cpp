@@ -35,6 +35,34 @@ float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
 void rows(const M4& m, float* o) { for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) o[r * 4 + c] = m.m[c * 4 + r]; }
 
+/** What finalPs in shaders/screen.hlsl makes of a linear colour. */
+void toned(const FrameData& fd, const float in[3], float out[3]) {
+    float c[3];
+    for (int i = 0; i < 3; i++) c[i] = in[i] * fd.exposure;
+    if (!fd.tone) { for (int i = 0; i < 3; i++) { const float x = c[i]; out[i] = std::pow(std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f), 1 / 2.2f); } return; }
+    static const float A[3][3] = {{0.842479f, 0.0784336f, 0.0792237f}, {0.0423282f, 0.878469f, 0.0791661f}, {0.0423757f, 0.0784336f, 0.879143f}}, B[3][3] = {{1.196879f, -0.0980209f, -0.0990297f}, {-0.0528969f, 1.151903f, -0.0989612f}, {-0.0529716f, -0.0980435f, 1.151074f}};
+    float d[3];
+    for (int i = 0; i < 3; i++) {
+        const float x = std::clamp((std::clamp(std::log2(std::max(A[i][0] * c[0] + A[i][1] * c[1] + A[i][2] * c[2], 1e-10f)), -12.47393f, 4.026069f) + 12.47393f) / 16.5f, 0.0f, 1.0f), x2 = x * x, x4 = x2 * x2;
+        d[i] = std::pow(std::max(0.0f, 15.5f * x4 * x2 - 40.14f * x4 * x + 31.96f * x4 - 6.868f * x2 * x + 0.4298f * x2 + 0.1191f * x - 0.00232f), fd.contrast);
+    }
+    const float l = d[0] * 0.2126f + d[1] * 0.7152f + d[2] * 0.0722f;
+    for (float& x : d) x = l + (x - l) * fd.saturation;
+    for (int i = 0; i < 3; i++) out[i] = std::clamp(B[i][0] * d[0] + B[i][1] * d[1] + B[i][2] * d[2], 0.0f, 1.0f);
+}
+/** The light that looks like this colour on the screen: a sky that was asked to be blue is that blue, not a grey one. */
+F4 seenAs(const FrameData& fd, Color c, float w) {
+    const float want[3] = {std::clamp(c.r, 0.0f, 0.97f), std::clamp(c.g, 0.0f, 0.97f), std::clamp(c.b, 0.0f, 0.97f)}, most = 6 / std::max(fd.exposure, 0.01f);
+    float x[3] = {lin(c.r) + 1e-4f, lin(c.g) + 1e-4f, lin(c.b) + 1e-4f}, y[3];
+    for (int k = 0; k < 40; k++) {
+        toned(fd, x, y);
+        for (int i = 0; i < 3; i++) x[i] = std::clamp(x[i] * std::pow((want[i] + 0.004f) / (y[i] + 0.004f), 0.9f), 0.0f, most);
+    }
+    // a colour that the curve cannot reach would take the others with it
+    const float before = 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b), now = 0.2126f * x[0] + 0.7152f * x[1] + 0.0722f * x[2], k = now > before * 4 && now > 0 ? before * 4 / now : 1;
+    return {x[0] * k, x[1] * k, x[2] * k, w};
+}
+
 /** The planes that bound what a matrix shows (without the far one): a point is inside where all are ≥ 0. */
 std::vector<float> planesOf(const M4& m, bool nearToo) {
     std::vector<float> p;
@@ -633,13 +661,18 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.proj = {px, py, jx, jy};
     fb.sunDir = {sun.x, sun.y, sun.z, fd.time};
     fb.sunColor = {lin(fd.sunColor.r) * 3, lin(fd.sunColor.g) * 3, lin(fd.sunColor.b) * 3, fd.sunDisc ? 1.0f : 0.0f};
-    fb.skyTop = lin(fd.skyTop, fd.clouds);
-    fb.skyBottom = lin(fd.skyBottom, fd.skyLight);
+    fb.skyTop = seenAs(fd, fd.skyTop, fd.clouds);
+    fb.skyBottom = seenAs(fd, fd.skyBottom, 0);
+    {   // the light that the sky gives stays what its colours say
+        const F4 t = lin(fd.skyTop, 0), b = lin(fd.skyBottom, 0);
+        auto l = [](const F4& c) { return c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f; };
+        fb.skyBottom.w = fd.skyLight * std::clamp((l(t) + l(b) + 1e-3f) / (l(fb.skyTop) + l(fb.skyBottom) + 1e-3f), 0.2f, 1.5f);
+    }
     // the colour of the ambient light tints what comes from the sky; its default is neutral
     const float a = std::max({fd.ambient.r, fd.ambient.g, fd.ambient.b, 0.01f});
     fb.ambient = {0.6f + 0.4f * fd.ambient.r / a, 0.6f + 0.4f * fd.ambient.g / a, 0.6f + 0.4f * fd.ambient.b / a, 0};
     for (float* c : {&fb.ambient.x, &fb.ambient.y, &fb.ambient.z}) *c *= std::min(a / 0.45f, 2.0f);
-    fb.fog = lin(fd.fogColor, fd.fogNear);
+    fb.fog = seenAs(fd, fd.fogColor, fd.fogNear);
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};

@@ -276,7 +276,7 @@ void run(App& app) {
             o.window.native = a->window; o.window.w = w; o.window.h = h;
             std::string err;
             app.dev = gpu::create(o, err);
-            if (!app.dev) { say("No graphics: " + err); app.failed = true; ANativeActivity_finish(a->activity); continue; }
+            if (!app.dev) { say("No graphics: " + err); app.failed = true; main.call("sorry", "This phone has no graphics driver that the engine can use (Vulkan 1.1).\n\n" + err); continue; }
             say("Graphics: " + app.dev->caps().device);
             app.ui = std::make_unique<UiRenderer>(*app.dev);
             // the project that was open last, else the example
@@ -340,5 +340,8 @@ void android_main(android_app* a) {
     a->userData = &app;
     a->onAppCmd = command;
     a->onInputEvent = input;
-    try { run(app); } catch (std::exception& e) { say(std::string("Error: ") + e.what()); ANativeActivity_finish(a->activity); while (!a->destroyRequested) { android_poll_source* s = nullptr; if (ALooper_pollOnce(-1, nullptr, nullptr, (void**)&s) >= 0 && s) s->process(a, s); } }
+    try { run(app); } catch (std::exception& e) {
+        say(std::string("Error: ") + e.what());
+        { Java j(a->activity); j.call("sorry", std::string(e.what())); }
+        while (!a->destroyRequested) { android_poll_source* s = nullptr; if (ALooper_pollOnce(-1, nullptr, nullptr, (void**)&s) >= 0 && s) s->process(a, s); } }
 }

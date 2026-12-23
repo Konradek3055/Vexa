@@ -1,6 +1,6 @@
 # 2D shooter (space / vertical): waves of enemies, upgrades, a boss every few waves.
 WAVES = max(3, min(12, C.get("waves", 6)))
-ENEMY_NAMES = C.get("enemy_names", ["Dron", "Łowca", "Kolos"])
+ENEMY_NAMES = C.get("enemy_names", ["Drone", "Hunter", "Colossus"])
 ship = None
 bullets = []
 foes = []
@@ -186,8 +186,8 @@ def draw():
         tri(ship.x, ship.y - 22, ship.x - 18, ship.y + 16, ship.x + 18, ship.y + 16, MAIN)
         if ART > 0.4:
             circle(ship.x, ship.y + 20, 5 + math.sin(time() * 40) * 2, ACCENT)
-    hud(tr("Fala {}/{}   Punkty {}   Osłona {}   Moc {}", wave, WAVES, score, max(0, hp), power))
+    hud(tr("Wave {}/{}   Score {}   Shield {}   Power {}", wave, WAVES, score, max(0, hp), power))
     if state == "title":
-        title_screen(tr("Ruch: drążek / palec · strzały same"))
+        title_screen(tr("Move: stick / finger · auto fire"))
     elif state in ("over", "win"):
-        end_screen(state == "win", tr("Punkty: {}", score))
+        end_screen(state == "win", tr("Score: {}", score))

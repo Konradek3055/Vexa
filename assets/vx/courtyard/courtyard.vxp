@@ -9,8 +9,8 @@
  "scenes": {
   "main": {
    "environment": {
-    "sky_top": "#3c5488",
-    "sky_bottom": "#c49a7c",
+    "sky_top": "#5d7296",
+    "sky_bottom": "#dcb491",
     "sun": [
      0.62,
      -0.5,
@@ -24,7 +24,7 @@
     "haze": 0.0025,
     "haze_falloff": 0.03,
     "fog": [
-     "#c99a78",
+     "#d8b093",
      60,
      400
     ],

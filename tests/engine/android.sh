@@ -3,7 +3,8 @@
 set -u
 APK=$1; mkdir -p shots
 shot() { adb exec-out screencap -p > "shots/android-$1.png"; }
-alive() { adb shell pidof dev.vexa.engine > /dev/null || { echo "The app died: $1"; adb logcat -d | grep -E "vxengine|DEBUG|AndroidRuntime|libc" | tail -60; exit 1; }; }
+note() { adb logcat -d > shots/logcat.txt; adb logcat -d -s vxengine:V DEBUG:V AndroidRuntime:V libc:F vulkan:V ActivityManager:W ActivityTaskManager:W | tail -${1:-80}; }
+alive() { adb shell pidof dev.vexa.engine > /dev/null && return; echo "The app died: $1"; adb exec-out screencap -p > shots/android-died.png; note; exit 1; }
 adb install -r "$APK" || exit 1
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1
@@ -19,6 +20,6 @@ adb shell input keyevent 4; sleep 5
 adb shell input tap $(( W - $(u 47) )) $(( H - $(u 37) )); sleep 25; alive play; shot 3-play
 adb shell input keyevent 4; sleep 5
 adb shell input keyevent 3; sleep 4; adb shell am start -n dev.vexa.engine/.Main; sleep 15; alive "coming back"; shot 4-back
-adb logcat -d -s vxengine | tail -30
+note 30
 adb logcat -d | grep -E "FATAL|SIGSEGV|SIGABRT" && exit 1
 echo "the app: all right"

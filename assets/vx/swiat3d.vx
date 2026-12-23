@@ -33,15 +33,17 @@ laps = 0
 frame_no = 0.0
 
 def start():
-    sky("#0f1a33", "#d9824a")
-    sun(-0.8, -0.3, -0.2, color="#ff9a5c", power=0.45)
-    ambient("#36405a")
-    fog("#b86a45", 30, 90)
+    sky("#1c2a52", "#e08a55")
+    clouds(0.45)
+    sun(-0.75, -0.26, 0.55, color="#ff9a5c", power=1.1)
+    ambient("#7682a8")
+    fog("#a86a5a", 35, 130)
+    haze(0.012, 0.12)
     shadows(True, size=20)
-    bloom(0.7, 0.8)
-    ambient_occlusion(0.6)
-    vignette(0.35)
-    spawn("plane", 0, 0, 0, size=(60, 1, 60), texture="tekstury/trawa.png", uv_scale=12, roughness=0.95)
+    bloom(0.5, 1.0)
+    ambient_occlusion(0.8)
+    vignette(0.3)
+    spawn("plane", 0, 0, 0, size=(120, 1, 120), texture="tekstury/trawa.png", uv_scale=30, roughness=0.95)
     # brick wall with a normal map
     for i in range(4):
         spawn("cube", -7.5 + i * 5, 1.5, -10, size=(5, 3, 0.8), texture="tekstury/cegly.png", normal_map="tekstury/cegly_n.png", uv_scale=1, body="static")
@@ -51,9 +53,19 @@ def start():
     for i, (x, z) in enumerate([(-6, 2), (6, 2), (0, -7)]):
         spawn("cylinder", x, 1.5, z, size=(0.15, 3, 0.15), color="#2b2b2b", metal=0.8, roughness=0.4, body="static", shadow=False)
         spawn("sphere", x, 3.1, z, size=0.35, color="#ffd58a", emissive=2.5, shadow=False)
-        spawn("light", x, 3.1, z, color="#ffb648", intensity=2.5, range=9)
+        spawn("light", x, 2.95, z, color="#ffb648", intensity=3, range=10)
     # spot light on the wall
     spawn("light", 0, 6, 0, light="spot", color="#9fd0ff", intensity=3, range=20, spot_angle=40, rx=35, ry=180)
+    # trees behind the wall, stones on the grass
+    for i in range(16):
+        a = 2.4 + i * 0.29
+        x, z, h = math.sin(a * 2.1) * 20, -15 - (i * 7 % 11), 3.4 + (i * 13 % 7) * 0.4
+        spawn("cylinder", x, h * 0.15, z, size=(0.4, h * 0.3, 0.4), color="#4c3524", roughness=1)
+        for k in range(3):
+            spawn("cone", x, h * (0.38 + k * 0.2), z, size=(h * (0.62 - k * 0.14), h * 0.36, h * (0.62 - k * 0.14)), color=("#22402c", "#294b33", "#32573b")[k], roughness=0.95)
+    for i in range(18):
+        a, r = i * 2.4, 3.5 + (i * 5 % 9)
+        spawn("sphere", math.cos(a) * r, 0.03, math.sin(a) * r, size=(0.25 + i % 3 * 0.12, 0.22, 0.3), color="#7d7a78", roughness=0.9)
     fox = spawn("modele/lis.glb", 6, 0, -2, size=0.025, name="fox", body="kinematic", collider="capsule")
     fox.add(Fox())
     person = spawn("modele/ludzik.glb", -3, 0, 0, size=1.6)

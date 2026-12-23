@@ -183,10 +183,10 @@ def draw():
         rect(ox + sel[1] * s, oy + sel[0] * s, s, 3, "white")
         rect(ox + sel[1] * s, oy + sel[0] * s + s - 3, s, 3, "white")
     rect(ox + cursor[1] * s, oy + cursor[0] * s + s - 2, s, 2, (1, 1, 1, 0.4))
-    hud(tr("Poziom {}/{}   Punkty {}/{}   Ruchy {}", level, GOALS, score, target, moves))
+    hud(tr("Level {}/{}   Score {}/{}   Moves {}", level, GOALS, score, target, moves))
     if combo > 1 and state == "play":
-        text(tr("Kombo ×{}!", combo), width() / 2, oy + ROWS * s + 16, 20, ACCENT, "center")
+        text(tr("Combo ×{}!", combo), width() / 2, oy + ROWS * s + 16, 20, ACCENT, "center")
     if state == "title":
-        title_screen(tr("Dotknij klejnot, potem sąsiedni – ułóż 3 w rzędzie"))
+        title_screen(tr("Tap a gem, then its neighbour – line up 3"))
     elif state in ("over", "win"):
-        end_screen(state == "win", tr("Punkty: {}", score))
+        end_screen(state == "win", tr("Score: {}", score))

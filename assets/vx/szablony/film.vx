@@ -3,9 +3,9 @@ SHOTS = C.get("shots", [])
 CAST = C.get("cast", [])
 STUDIO = C.get("studio", "")
 if not CAST:
-    CAST = [{"name": "Bohater", "color": MAIN, "kind": "kid"}, {"name": "Przyjaciel", "color": ACCENT, "kind": "animal"}]
+    CAST = [{"name": "Hero", "color": MAIN, "kind": "kid"}, {"name": "Friend", "color": ACCENT, "kind": "animal"}]
 if not SHOTS:
-    SHOTS = [{"place": "forest", "who": 0, "line": "Dzień dobry!", "action": "wave", "camera": "wide"}]
+    SHOTS = [{"place": "forest", "who": 0, "line": "Good morning!", "action": "wave", "camera": "wide"}]
 PLACES = {
     "forest": ("#5aa0e6", "#d8ecd0", "#6d9f58", "tree"),
     "city": ("#7fa7d6", "#e9eef5", "#8c8f96", "house"),
@@ -102,16 +102,18 @@ def set_place(name):
     sky_top, sky_bot, ground, prop = PLACES.get(name, PLACES["forest"])
     sky(sky_top, sky_bot)
     fog(sky_bot, 25, 80)
-    sun(-0.4, -1, -0.6)
+    sun(-0.5, -0.8, -0.55, color="#fff0d6", power=1.2)
     shadows(ART > 0.3)
+    if ART > 0.35 and prop != "star":
+        clouds(0.5)
+        haze(0.003, 0.05)
     spawn("plane", 0, 0, 0, size=(80, 1, 80), color=ground, pattern="noise" if ART > 0.45 else "")
     n = int(6 + 14 * ART)
     for i in range(n):
         x = uniform(-25, 25)
         z = uniform(-30, -6)
         if prop == "tree":
-            spawn("cylinder", x, 1, z, size=(0.4, 2, 0.4), color="#6d4c41")
-            spawn("cone", x, 3, z, size=(2.2, 3, 2.2), color="#2e7d32" if name != "snow" else "#e8f1f5")
+            tree(x, 0, z, uniform(1.4, 2.2), "#2e7d32" if name != "snow" else "#e8f1f5")
         elif prop == "house":
             h = uniform(3, 9)
             spawn("cube", x, h / 2, z, size=(4, h, 4), color=choice(["#90a4ae", "#b0bec5", "#a1887f", "#cfd8dc"]))
@@ -204,14 +206,14 @@ def draw():
         rect(0, 0, width(), height(), (0, 0, 0, 0.35))
         big_text(TITLE, height() * 0.38, 36, ACCENT)
         if STUDIO:
-            text(tr("Studio {} przedstawia", STUDIO), width() / 2, height() * 0.38 - 36, 16, "white", "center")
+            text(tr("Studio {} presents", STUDIO), width() / 2, height() * 0.38 - 36, 16, "white", "center")
         intro = C.get("intro", "")
         if intro:
             text(intro, width() / 2, height() * 0.38 + 56, 16, "white", "center")
         return
     if state == "win":
         rect(0, 0, width(), height(), (0, 0, 0, 0.6))
-        big_text(tr("Koniec"), height() * 0.36, 42, ACCENT)
+        big_text(tr("The End"), height() * 0.36, 42, ACCENT)
         y = height() * 0.36 + 70
         for a in CAST[:3]:
             text(a.get("name", ""), width() / 2, y, 16, "white", "center")
@@ -219,7 +221,7 @@ def draw():
         if STUDIO:
             text(tr("Studio {}", STUDIO), width() / 2, y + 16, 15, (1, 1, 1, 0.7), "center")
         if state_t > 2:
-            text(tr("Dotknij, aby obejrzeć jeszcze raz"), width() / 2, height() * 0.75, 15, (1, 1, 1, 0.8), "center")
+            text(tr("Tap to watch again"), width() / 2, height() * 0.75, 15, (1, 1, 1, 0.8), "center")
         return
     rect(0, 0, width(), 46, (0, 0, 0, 1))
     rect(0, height() - 150, width(), 150, (0, 0, 0, 1))
