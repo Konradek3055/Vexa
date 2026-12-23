@@ -955,6 +955,21 @@ void Engine::bind() {
         fd.motionBlur = std::isfinite(b) ? (float)std::clamp(b, 0.0, 1.0) : 0;
         return Value::nil();
     });
+    // look("cinema" | "file.cube", strength): the colours of a film; look() takes it away
+    def("look", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value n = argOrKw(argc, a, 0, k, "name");
+        fd.look = n.isNil() ? -1 : lookIndex(vm.toStr(n));
+        fd.lookPower = (float)std::clamp(num(vm, argc, a, 1, k, "strength", 1), 0.0, 1.0);
+        return Value::nil();
+    });
+    // lens(flare, streaks, fringe, halation): what glass and film add to the picture
+    def("lens", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        fd.flare = (float)std::clamp(num(vm, argc, a, 0, k, "flare", 0), 0.0, 1.0);
+        fd.streaks = (float)std::clamp(num(vm, argc, a, 1, k, "streaks", 0), 0.0, 1.0);
+        fd.fringe = (float)std::clamp(num(vm, argc, a, 2, k, "fringe", 0), 0.0, 1.0);
+        fd.halation = (float)std::clamp(num(vm, argc, a, 3, k, "halation", 0), 0.0, 1.0);
+        return Value::nil();
+    });
     // film("agx" | "aces", contrast, saturation, grain): how light becomes the colours of the screen
     def("film", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const Value curve = argOrKw(argc, a, 0, k, "curve");
@@ -1109,6 +1124,46 @@ int Engine::textureIndex(const std::string& name, bool srgb) {
     } else logLines.push_back("There is no image '" + name + "'" + (e.empty() ? "" : ": " + e));
     texByName[key] = idx;
     return idx;
+}
+
+int Engine::reliefIndex(const std::string& normals, const std::string& heights) {
+    if (heights.empty()) return textureIndex(normals, false);
+    const std::string key = normals + "#H" + heights;
+    if (const auto it = texByName.find(key); it != texByName.end()) return it->second;
+    std::vector<uint8_t> b;
+    TextureData hi, no;
+    std::string e;
+    if (!readAsset(heights, b) || !assets::decodeImage(b, hi, e)) { logLines.push_back("There is no image '" + heights + "'" + (e.empty() ? "" : ": " + e)); return texByName[key] = textureIndex(normals, false); }
+    const auto h = [&](int x, int y) { x = (x % hi.w + hi.w) % hi.w; y = (y % hi.h + hi.h) % hi.h; return (float)hi.rgba[((size_t)y * (size_t)hi.w + (size_t)x) * 4] / 255; };
+    TextureData made;
+    if (const int at = textureIndex(normals, false); at >= 0) made = texList[(size_t)at];
+    else {
+        made.w = hi.w; made.h = hi.h;
+        made.rgba.assign((size_t)hi.w * (size_t)hi.h * 4, 255);
+        const float k = (float)hi.w / 512 * 3;
+        for (int y = 0; y < hi.h; y++) for (int x = 0; x < hi.w; x++) {
+            const V3 n = V3((h(x - 1, y) - h(x + 1, y)) * k, (h(x, y + 1) - h(x, y - 1)) * k, 1).norm();
+            uint8_t* o = &made.rgba[((size_t)y * (size_t)hi.w + (size_t)x) * 4];
+            o[0] = (uint8_t)((n.x * 0.5f + 0.5f) * 255 + 0.5f); o[1] = (uint8_t)((n.y * 0.5f + 0.5f) * 255 + 0.5f); o[2] = (uint8_t)((n.z * 0.5f + 0.5f) * 255 + 0.5f);
+        }
+    }
+    for (int y = 0; y < made.h; y++) for (int x = 0; x < made.w; x++) made.rgba[((size_t)y * (size_t)made.w + (size_t)x) * 4 + 3] = (uint8_t)(h((int)((float)x * (float)hi.w / (float)made.w), (int)((float)y * (float)hi.h / (float)made.h)) * 255 + 0.5f);
+    made.name = heights; made.srgb = false; made.deep = true; made.version = nextVersion();
+    texList.push_back(std::move(made));
+    return texByName[key] = (int)texList.size() - 1;
+}
+
+int Engine::lookIndex(const std::string& name) {
+    if (name.empty() || name == "none") return -1;
+    const std::string key = "look:" + name;
+    if (const auto it = texByName.find(key); it != texByName.end()) return it->second;
+    std::vector<uint8_t> b;
+    TextureData td;
+    std::string e;
+    int idx = -1;
+    if (makeLook(name, td) || (readAsset(name, b) && readLook(b, td, e))) { texList.push_back(std::move(td)); idx = (int)texList.size() - 1; }
+    else logLines.push_back("There is no look '" + name + "'" + (e.empty() ? "" : ": " + e));
+    return texByName[key] = idx;
 }
 
 int Engine::modelIndex(const std::string& name) {
@@ -1486,6 +1541,10 @@ void Engine::applyEnvironment(const Json& env) {
     fd.contrast = (float)env["contrast"].num(base.contrast);
     fd.saturation = (float)env["saturation"].num(base.saturation);
     fd.grain = (float)env["grain"].num(base.grain);
+    fd.look = lookIndex(env["look"].str());
+    fd.lookPower = (float)std::clamp(env["look_power"].num(1), 0.0, 1.0);
+    fd.halation = (float)std::clamp(env["halation"].num(0), 0.0, 1.0); fd.flare = (float)std::clamp(env["flare"].num(0), 0.0, 1.0);
+    fd.streaks = (float)std::clamp(env["streaks"].num(0), 0.0, 1.0); fd.fringe = (float)std::clamp(env["fringe"].num(0), 0.0, 1.0);
     fd.smooth = env["smoothing"].boolean(true);
     fd.sharpness = (float)env["sharpness"].num(base.sharpness);
     fd.focus = (float)std::clamp(env["focus"].num(5), 0.0, 1e5); fd.focusBlur = (float)std::clamp(env["focus_blur"].num(0), 0.0, 1.0); fd.motionBlur = (float)std::clamp(env["motion_blur"].num(0), 0.0, 1.0);
@@ -1510,10 +1569,10 @@ void Engine::applyEntityJson(int id, const Json& j) {
         for (int i = 0; i < MESH_BUILTIN_COUNT; i++) if (sh == SHAPES[i]) e->mesh = i;
         setv("shape", vm.strv(sh));
     }
-    for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "animation",
+    for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "height_map", "animation",
                           "light", "light_color", "collider", "parent_bone", "sound"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
-    for (const char* k : {"roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
+    for (const char* k : {"roughness", "metal", "emissive", "coat", "light_through", "velvet", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
                           "waves", "wave_length", "wave_dir", "foam", "clear", "floats"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
@@ -1648,7 +1707,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -1749,7 +1808,12 @@ void Engine::sync() {
         if (tw != e->texName) { e->texName = tw; e->tex = textureIndex(tw, true); }
         const std::string* nn = text(54);
         std::string nw = nn ? *nn : "";
-        if (nw != e->normalName) { e->normalName = nw; e->normalTex = textureIndex(nw, false); }
+        const std::string* hn = text(59);
+        const std::string high = hn ? *hn : "";
+        // the surfaces that the engine makes have a body: their relief comes along by itself
+        if (nw.empty() && high.empty() && e->tex >= 0 && std::find(surfaceNames().begin(), surfaceNames().end(), tw) != surfaceNames().end()) nw = tw;
+        if (nw + "|" + high != e->normalName) { e->normalName = nw + "|" + high; e->normalTex = reliefIndex(nw, high); }
+        e->mat.relief = e->normalTex >= 0 && texList[(size_t)e->normalTex].deep ? (float)std::clamp(finite(F(58, 0.5)), 0.0, 1.0) : 0;
         // light
         e->light = 0;
         if (const std::string* l = text(55)) e->light = *l == "point" ? 1 : *l == "spot" ? 2 : 0;
@@ -2067,7 +2131,7 @@ void Engine::build3D() {
                     Item3D it{p.mesh, mm, e->color, e->emissive, e->lit};
                     it.mat = p.mat >= 0 && p.mat < (int)matList.size() ? matList[p.mat] : Material();
                     if (e->tex >= 0) it.mat.texAlbedo = e->tex;
-                    if (e->normalTex >= 0) it.mat.texNormal = e->normalTex;
+                    if (e->normalTex >= 0) { it.mat.texNormal = e->normalTex; it.mat.relief = e->mat.relief; }
                     it.color = Color{e->color.r * it.mat.base.r, e->color.g * it.mat.base.g, e->color.b * it.mat.base.b, e->color.a * it.mat.base.a};
                     if (e->mat.coat >= 0) it.mat.coat = e->mat.coat;
                     if (e->mat.thin >= 0) it.mat.thin = e->mat.thin;

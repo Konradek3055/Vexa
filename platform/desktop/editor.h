@@ -492,7 +492,7 @@ private:
 };
 
 /** What can be imported, for the dialog. */
-inline constexpr const char* IMPORT_FILES = "Assets|*.glb;*.gltf;*.obj;*.blend;*.fbx;*.stl;*.ply;*.usd;*.usda;*.usdc;*.usdz;*.abc;*.dae;*.unitypackage;*.unity;*.prefab;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|All files|*.*";
+inline constexpr const char* IMPORT_FILES = "Assets|*.glb;*.gltf;*.obj;*.blend;*.fbx;*.stl;*.ply;*.usd;*.usda;*.usdc;*.usdz;*.abc;*.dae;*.unitypackage;*.unity;*.prefab;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.cube;*.vx|All files|*.*";
 
 /** File dialog of the system (Windows); elsewhere an empty text = use the text field. */
 

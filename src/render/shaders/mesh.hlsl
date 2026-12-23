@@ -22,6 +22,10 @@ TextureCube EnvSpecular : PASS(3);
 TextureCube EnvDiffuse : PASS(4);
 Texture2D Reflections : PASS(5);
 Texture2D Bounce : PASS(6);            // light from other surfaces, by rays; a: how far they went
+#ifndef RAYS
+TextureCube Near : PASS(7);             // the scene around the camera, blurred for rough surfaces; a: how much of it is not sky
+TextureCube NearFar : PASS(8);          // the same, sharp; a: how far things are
+#endif
 Texture2D<float> Contact : PASS(9);       // shadows of small things, from the screen
 StructuredBuffer<Instance> Instances : PASS(10);
 StructuredBuffer<Light> Lights : PASS(11);
@@ -219,7 +223,7 @@ float4 patternRelief(int kind, float scale, float3 p, float3 n) {
     return float4(a * 0.7 + b * 0.18, 0.84 + 0.3 * a, (b - 0.5) * 0.1, saturate(0.45 - a) * 0.6);
 }
 
-struct Surface { float3 base; float alpha; float3 n; float3 face; float rough, metal, occ; float3 emissive; float coat, thin, velvet; };
+struct Surface { float3 base; float alpha; float3 n; float3 face; float rough, metal, occ; float3 emissive; float coat, thin, velvet; float buried; };         // buried: how much of the sun its own relief takes away
 
 /** Normal map without tangents in the mesh: a frame from the derivatives on the screen. */
 float3 perturb(float3 N, float3 p, float2 uv, float3 tn) {
@@ -284,19 +288,60 @@ Surface groundAt(VsOut i, Instance I) {
     return s;
 }
 
+float4 pick(Texture2D t, float2 plain, float2 uv, float2 gx, float2 gy, float deep) {
+    [branch] if (deep > 0.0) return t.SampleGrad(Repeat, uv, gx, gy);
+    return t.SampleBias(Repeat, plain, Ambient.w);
+}
 Surface objectAt(VsOut i, bool front) {
     const Instance I = Instances[i.id];
     Surface s = (Surface)0;
+    float3 n = normalize(i.normal);
+    if (front == ((I.flags.x & MIRRORED) != 0)) n = -n;
+    // ---- a body of its own: the line of sight goes on into the picture until it meets the heights in it
+    float2 uv = i.uv;
+    const float2 gx = ddx(i.uv) * exp2(Ambient.w), gy = ddy(i.uv) * exp2(Ambient.w);
+    const float deep = (I.flags.x & HAS_NORMAL) != 0 && Counts.w >= 1.0 ? (I.flags.z >> 24) / 255.0 * 0.0625 * saturate(1.6 - max(length(gx), length(gy)) * 90.0) : 0.0;
+    float pit = 0.0;
+    [branch] if (deep > 0.0) {
+        const float3 wx = ddx(i.world), wy = ddy(i.world), r1 = cross(wy, n), r2 = cross(n, wx);
+        const float det = dot(wx, r1), k = 1.0 / ((abs(det) + 1e-14) * (det < 0.0 ? -1.0 : 1.0));
+        const float2 dx = ddx(i.uv), dy = ddy(i.uv);
+        const float3 gu = (r1 * dx.x + r2 * dy.x) * k, gv = (r1 * dx.y + r2 * dy.y) * k;       // how the picture lies in the world
+        const float size = 2.0 / max(length(gu) + length(gv), 1e-6);                            // metres of one picture
+        const float3 V = normalize(CamPos.xyz - i.world), L = -SunDir.xyz;
+        const float NdV = max(dot(n, V), 0.0);
+        const float2 all = -float2(dot(V, gu), dot(V, gv)) * size * deep / max(NdV, 0.22);
+        const int steps = (int)lerp(Counts.w >= 2.0 ? 30.0 : 14.0, Counts.w >= 2.0 ? 10.0 : 6.0, NdV);
+        const float step = 1.0 / steps, part = ign(i.pos.xy, Look.w);
+        float t = 0.0, last = 0.0, over = 1.0 - NormalTex.SampleGrad(Repeat, uv, gx, gy).a, was = over;
+        [loop] for (int q = 0; q < steps && over > 0.0; q++) {
+            last = t; was = over;
+            t = min((q + part + 0.001) * step, 1.0);
+            over = 1.0 - t - NormalTex.SampleGrad(Repeat, i.uv + all * t, gx, gy).a;
+        }
+        if (over <= 0.0) t = lerp(last, t, saturate(was / max(was - over, 1e-4)));
+        uv = i.uv + all * t;
+        pit = t * saturate(deep * 60.0);
+        // what stands between this point and the sun
+        const float NdL = dot(n, L);
+        [branch] if (Counts.w >= 2.0 && NdL > 0.03 && t > 0.02) {
+            const float2 out2 = float2(dot(L, gu), dot(L, gv)) * size * deep / max(NdL, 0.15);
+            float cover = 0.0;
+            [loop] for (int q = 0; q < 8; q++) {
+                const float z = t * (q + 0.5 + part * 0.5) / 8.5;
+                cover = max(cover, (NormalTex.SampleGrad(Repeat, uv + out2 * z, gx, gy).a - (1.0 - t + z)) * (1.0 - z / t * 0.6));
+            }
+            s.buried = saturate(cover * 7.0);
+        }
+    }
     float4 c = I.color;
-    if (I.flags.x & HAS_COLOR) { const float4 t = (I.flags.x & NEAREST) != 0 ? AlbedoTex.Sample(PointRepeat, i.uv) : AlbedoTex.SampleBias(Repeat, i.uv, Ambient.w); c = float4(c.rgb * t.rgb, c.a * t.a); }       // the texture is in an sRGB format
+    if (I.flags.x & HAS_COLOR) { const float4 t = (I.flags.x & NEAREST) != 0 ? AlbedoTex.Sample(PointRepeat, i.uv) : pick(AlbedoTex, i.uv, uv, gx, gy, deep); c = float4(c.rgb * t.rgb, c.a * t.a); }       // the texture is in an sRGB format
     if ((I.flags.x & CUT) != 0 && c.a < I.emissive.w) discard;
     s.base = c.rgb;
     s.alpha = c.a;
-    float3 n = normalize(i.normal);
-    if (front == ((I.flags.x & MIRRORED) != 0)) n = -n;
     s.face = n;
     if (I.flags.x & HAS_NORMAL) {
-        float3 tn = NormalTex.SampleBias(Repeat, i.uv, Ambient.w).xyz * 2.0 - 1.0;
+        float3 tn = pick(NormalTex, i.uv, uv, gx, gy, deep).xyz * 2.0 - 1.0;
         tn.xy *= I.surface.z;
         n = perturb(n, i.world, i.uv, normalize(tn));
     }
@@ -334,11 +379,12 @@ Surface objectAt(VsOut i, bool front) {
     }
     s.metal = I.surface.y;
     s.coat = (I.flags.z & 255) / 255.0; s.thin = (I.flags.z >> 8 & 255) / 255.0; s.velvet = (I.flags.z >> 16 & 255) / 255.0;
-    if (I.flags.x & HAS_MR) { const float4 mr = MetalRoughTex.SampleBias(Repeat, i.uv, Ambient.w); s.rough *= mr.g; s.metal *= mr.b; }
+    if (I.flags.x & HAS_MR) { const float4 mr = pick(MetalRoughTex, i.uv, uv, gx, gy, deep); s.rough *= mr.g; s.metal *= mr.b; }
     if (kind < 5 && kind != 3) s.occ = 1.0;
-    if (I.flags.x & HAS_OCC) s.occ = OcclusionTex.SampleBias(Repeat, i.uv, Ambient.w).r;
+    if (I.flags.x & HAS_OCC) s.occ = pick(OcclusionTex, i.uv, uv, gx, gy, deep).r;
+    s.occ *= 1.0 - 0.75 * pit;                     // less of the sky is seen from down there
     s.emissive = I.emissive.rgb;
-    if (I.flags.x & HAS_EMISSIVE) s.emissive *= EmissiveTex.SampleBias(Repeat, i.uv, Ambient.w).rgb;
+    if (I.flags.x & HAS_EMISSIVE) s.emissive *= pick(EmissiveTex, i.uv, uv, gx, gy, deep).rgb;
     s.emissive = s.emissive * 2.0 + s.base * I.surface.w * 2.0;
     // a bumpy surface seen from far away is a rough one
     const float3 dx = ddx(n), dy = ddy(n);
@@ -578,6 +624,31 @@ float3 seenFrom(float3 from, float3 dir, float2 px) {
 }
 #endif
 
+/** What is around, as a surface with this roughness mirrors it: the things near the camera where a cube of them was drawn, and the sky behind them. */
+float3 surroundings(float3 world, float3 dir, float rough, float3 sky, float open, float2 px) {
+#ifndef RAYS
+    if (NearAt.w > 0.0) {
+        // the cube was seen from the camera, not from here: look for the point where the reflected line meets what stands there
+        const float3 o = world - NearAt.xyz;
+        float2 size;
+        NearFar.GetDimensions(size.x, size.y);
+        // a little beside: the points of the cube become grain, and that the frames together make smooth
+        const float3 beside = (float3(ign(px, Look.w), ign(px + 19.0, Look.w), ign(px + 47.0, Look.w)) - 0.5) * 3.4 / size.x;
+        const float b = dot(o, dir), c = dot(o, o);
+        float t = 60.0;
+        [unroll] for (int k = 0; k < 4; k++) {
+            const float far = NearFar.SampleLevel(Point, normalize(o + dir * t) + beside, 0.0).a;
+            const float reach = far > 0.0 ? far : 500.0;
+            const float q = b * b - c + reach * reach;
+            t = lerp(t, max(q > 0.0 ? sqrt(q) - b : 0.0, 0.05), k == 0 ? 1.0 : 0.75);
+        }
+        const float4 near = Near.SampleLevel(Clamp, normalize(o + dir * t) + beside, rough * 5.0);
+        return near.rgb * NearAt.w + sky * (1.0 - near.a * NearAt.w) * open;
+    }
+#endif
+    return sky * open;
+}
+
 /** All light on a surface, and the fog in front of it. depth: distance along the view; through: how much sun comes through from behind. */
 float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, float through) {
     const float3 toCam = CamPos.xyz - world;
@@ -606,6 +677,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
 #endif
             if ((flags & BLENDED) == 0) sh *= Contact.SampleLevel(Point, uv, 0);
             if (through > 0.0) col += s.base * SunColor.rgb * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
+            sh *= 1.0 - s.buried;
             if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.42, 0.00002, again);
         }
         // lamps: only those that reach this part of the view
@@ -650,19 +722,19 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         const float specOcc = saturate(pow(NdV + ao, exp2(-16.0 * s.rough - 1.0)) - 1.0 + ao);
         // light that surfaces throw at each other: near white ones corners stay brighter
         const float3 bounce = max(ao.xxx, ((2.0404 * s.base - 0.3324) * ao - 4.7951 * s.base + 0.6417) * ao * ao + (2.7552 * s.base + 0.6903) * ao);
-        spec *= specOcc;
+        float open = 1.0;
         float3 around = irr * Ambient.rgb * SkyBottom.w * bounce;
         if (More.x > 0.0 && (flags & BLENDED) == 0) {
             const float4 b = Bounce.SampleLevel(Clamp, uv, 0);
-            const float open = saturate(luma(b.rgb) / max(luma(EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb) * SkyBottom.w, 1e-4));      // indoors no sky is mirrored
-            spec *= lerp(0.06, 1.0, open);
+            open = lerp(0.06, 1.0, saturate(luma(b.rgb) / max(luma(EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb) * SkyBottom.w, 1e-4)));      // indoors no sky is mirrored
             around = b.rgb * lerp(1.0, bounce, 0.55);
         }
+        spec = surroundings(world, normalize(lerp(R, s.n, s.rough * s.rough * 0.5)), s.rough, spec, open, px) * specOcc;
         float3 top = 0.0, under = 1.0;
         if (s.coat > 0.0) {
             const float cV = saturate(dot(s.face, V)), fc = envBrdf(0.04, 0.06, cV).x * s.coat;
-            top = EnvSpecular.SampleLevel(Clamp, reflect(-V, s.face), 0.3).rgb * SkyBottom.w * lerp(1.0, Ambient.rgb, 0.5) * saturate(pow(cV + ao, 0.3) - 1.0 + ao);
-            if (More.x > 0.0 && (flags & BLENDED) == 0) top *= spec.g / max(EnvSpecular.SampleLevel(Clamp, lerp(R, s.n, s.rough * s.rough * 0.5), s.rough * 5.0).g * SkyBottom.w * lerp(1.0, Ambient.g, 0.5) * specOcc, 1e-3);
+            const float3 r = reflect(-V, s.face);
+            top = surroundings(world, r, 0.06, EnvSpecular.SampleLevel(Clamp, r, 0.3).rgb * SkyBottom.w * lerp(1.0, Ambient.rgb, 0.5), open, px) * saturate(pow(cV + ao, 0.3) - 1.0 + ao);
             under = 1.0 - fc;
             top *= fc;
             if (Look.z > 0.0 && (flags & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); top = lerp(top, ssr.rgb * fc, ssr.a * Look.z); spec = lerp(spec, ssr.rgb, ssr.a * Look.z * (1.0 - s.coat)); }
@@ -739,6 +811,44 @@ float4 decalPs(VsOut i) : SV_Target {
 #endif
 
 /** White where a selected object is. */
+#if !defined(RAYS) && !defined(GRASS)
+/** The scene as the surroundings of the camera are drawn, for mirrors: sun, lamps and a part of the light of the sky. a: how far away. */
+float4 aroundPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
+    const Instance I = Instances[i.id];
+    const Surface s = surfaceAt(i, !front);                         // the sides of a cube are drawn as in a mirror
+    const float3 to = CamPos.xyz - i.world;
+    const float dist = max(length(to), 1e-3);
+    float3 col = s.emissive;
+    if (I.flags.x & UNLIT) col += s.base;
+    else {
+        const float3 V = to / dist, F0 = lerp(0.04, s.base, s.metal), body = s.base * (1.0 - s.metal) + F0 * 0.6;
+        const float NdL = dot(s.n, -SunDir.xyz);
+        if (NdL > 0.0 && dot(SunColor.rgb, 1.0) > 0.0) col += body * SunColor.rgb * (NdL * 0.42 * cascadeShadow(i.world, s.face, dist, i.pos.xy) * cloudShade(i.world));
+        const uint many = min((uint)Counts.x, 24);
+        [loop] for (uint k = 0; k < many; k++) {
+            const Light l = Lights[k];
+            const float3 d = l.pos.xyz - i.world;
+            const float r = length(d), x = r / l.pos.w;
+            const float3 L = d / max(r, 1e-4);
+            float att = saturate(1.0 - x * x * x * x);
+            att = att * att / (r * r * 0.25 + 0.6) * saturate(dot(s.n, L));
+            if (l.dir.w > 0.5) att *= smoothstep(l.cone.y, l.cone.x, dot(-L, l.dir.xyz));
+            if (att <= 0.001) continue;
+            if (l.cone.z >= 0.0) {
+                int map = (int)l.cone.z;
+                if (l.dir.w < 0.5) { const float3 m = abs(d); map += m.x > m.y && m.x > m.z ? (d.x < 0.0 ? 0 : 1) : m.y > m.z ? (d.y < 0.0 ? 2 : 3) : (d.z < 0.0 ? 4 : 5); }
+                att *= spotShadow(map, i.world, s.face, i.pos.xy);
+            }
+            col += body * l.color.rgb * att * 4.0 / PI;
+        }
+        col += body * EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb * SkyBottom.w * (0.45 * s.occ);
+    }
+    const float f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
+    float3 fog = Fog.rgb;
+    if (Air.x > 0.5) fog = EnvSpecular.SampleLevel(Clamp, normalize(float3(-to.x, max(-to.y, 0.03 * dist), -to.z)), 1.5).rgb;
+    return float4(min(clean(lerp(col, fog, f * f * (3.0 - 2.0 * f))), 60.0), dist);
+}
+#endif
 float4 maskPs(VsOut i) : SV_Target { return 1.0; }
 
 #ifdef GRASS

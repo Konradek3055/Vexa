@@ -164,9 +164,9 @@ bool makeSurface(const std::string& name, bool normals, TextureData& out) {
             auto at = [&](int i, int j) { return h[(size_t)((y + j) & (N - 1)) * N + (size_t)((x + i) & (N - 1))]; };
             const V3 n = V3((at(-1, 0) - at(1, 0)) * 3, (at(0, 1) - at(0, -1)) * 3, 1).norm();
             uint8_t* o = &out.rgba[((size_t)y * N + (size_t)x) * 4];
-            o[0] = (uint8_t)((n.x * 0.5f + 0.5f) * 255 + 0.5f); o[1] = (uint8_t)((n.y * 0.5f + 0.5f) * 255 + 0.5f); o[2] = (uint8_t)((n.z * 0.5f + 0.5f) * 255 + 0.5f); o[3] = 255;
+            o[0] = (uint8_t)((n.x * 0.5f + 0.5f) * 255 + 0.5f); o[1] = (uint8_t)((n.y * 0.5f + 0.5f) * 255 + 0.5f); o[2] = (uint8_t)((n.z * 0.5f + 0.5f) * 255 + 0.5f); o[3] = (uint8_t)(h[(size_t)y * N + (size_t)x] * 255 + 0.5f);
         }
-        out.srgb = !normals;
+        out.srgb = !normals; out.deep = normals;
         return true;
     }
     return false;

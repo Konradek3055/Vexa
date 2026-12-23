@@ -36,6 +36,7 @@ struct Quality {
     bool rays = false, raySun = false, rayMirror = false, rayBounce = false;
     bool rayHaze = false, rayMirrors = false, rayGlass = false, rayCorners = false, raySoftLamps = false;      // the extras, see RayPart
     int sunRays = 1, bounces = 1;
+    int around = 256;                   // size of the cube that mirrors what stands around the camera, 0 none: for mirrors without rays
     float roughMirror = 0;              // how much rougher surfaces may be that still mirror by rays
     int raysPart = 2, rayLamps = 0, calm = 3;        // one bounced ray for a square of that many pixels, lamps without a shadow map that get rays, smoothing passes
     bool smallMirror = false;           // reflections in half size
@@ -46,7 +47,7 @@ struct Quality {
     static Quality low();
     static Quality medium();
     static Quality high() { return {}; }
-    static Quality ultra() { Quality q; q.level = 3; q.shadowSize = 4096; q.lampMaps = 18; q.grassNear = 46; q.grassFar = 150; q.lodPixels = 0.7f; return q; }
+    static Quality ultra() { Quality q; q.level = 3; q.around = 512; q.shadowSize = 4096; q.lampMaps = 18; q.grassNear = 46; q.grassFar = 150; q.lodPixels = 0.7f; return q; }
     /** The same with another amount of ray tracing. */
     Quality withRays(int level, bool phone = false, const RayParts& parts = {}) const;
     static Quality of(int level) { return level <= 0 ? low() : level == 1 ? medium() : level == 2 ? high() : ultra(); }
@@ -60,12 +61,15 @@ public:
     int outW = 0, outH = 0;                 // size of the picture
     gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
-    gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {};          // how much of the sun arrives, by rays; and how far away the thing is that takes it
+    gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {}, *lens[4] = {}, *around[2] = {}, *aroundBlur[2] = {}, *aroundMips = nullptr;          // how much of the sun arrives, by rays; and how far away the thing is that takes it
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
     gpu::Texture* last = nullptr;           // the smooth picture of the last frame: one of history, or grown (made by a foreign upscaler, see `upscaler`)
     V3 lastAt, lastAhead;
     float lastTime = 0;
+    V3 aroundFrom[2];                       // where the surroundings were seen from: the cube that is shown, the one that is being drawn
+    int aroundShown = -1, aroundFace = 0;
+    float aroundTime = -1e9f;
     std::vector<float> lastBones;           // rows of the bones of the last frame, and where those of an object begin
     std::unordered_map<uint64_t, int> lastBoneAt;
     bool hasLast = false, fresh = false;    // fresh: the targets of the scene are new, the last picture is not
@@ -172,6 +176,8 @@ private:
     void rayLight(ViewState& v, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures);
     int rayLayer(int tex, std::vector<TextureData>& textures);
     void updateSky(const FrameData& fd);
+    gpu::Texture* aroundDepth = nullptr;
+    V3 aroundAt;
     void drawGrass(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, bool lit);
     void draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& b, gpu::Format f);
 };

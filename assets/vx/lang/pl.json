@@ -1087,6 +1087,17 @@
   "Blender": "Blender",
   "The path of blender.exe, if it is installed. .blend files are read without it too, but then without modifiers, bones and animations.": "Ścieżka do blender.exe, jeśli jest zainstalowany. Pliki .blend wczytują się też bez niego, ale wtedy bez modyfikatorów, kości i animacji.",
   "It reads .blend files in the background, with modifiers, bones and animations.": "W tle wczytuje pliki .blend z modyfikatorami, kośćmi i animacjami.",
-  "Parts of others: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. The licences of all parts are in LICENCES.txt.": "Części innych autorów: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. Licencje wszystkich części są w LICENCES.txt."
+  "Parts of others: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. The licences of all parts are in LICENCES.txt.": "Części innych autorów: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. Licencje wszystkich części są w LICENCES.txt.",
+  "Strength of the look": "Siła stylu",
+  "Red light around lamps": "Czerwona poświata wokół świateł",
+  "Reflections in the lens": "Odbicia w obiektywie",
+  "Long lines of light": "Długie smugi światła",
+  "Coloured edges": "Kolorowe krawędzie",
+  "Film look": "Wygląd filmowy",
+  "Like a film": "Jak w filmie",
+  "Without": "Bez",
+  "Tables of other programs too: import a .cube file.": "Można też wczytać tabelę z innego programu: plik .cube.",
+  "Height map": "Mapa wysokości",
+  "Depth of the relief": "Głębokość reliefu"
  }
 }

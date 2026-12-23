@@ -190,9 +190,15 @@ the texts to translate, the file goes beside the others and appears in the list.
   attachment to a bone: the field `parent_bone`.
 * Boxes have round, slightly worn edges and pictures without a normal map get a little relief; how much is `surface_life` of the world (0: none).
 * Materials: `texture`, `normal_map`, `uv_scale`, `roughness`, `metal`, `emissive`, procedural patterns; `coat` (varnish: paint of cars, lacquer), `light_through` (leaves, skin, wax: they glow with the light behind them, and the edge of the shadow is soft) and `velvet` (cloth), each 0 to 1. Models bring them along (glTF clearcoat, sheen, diffuse transmission); leaves that are cut out and seen from both sides let 40% through by themselves.
+* Relief: a `normal_map` with a `height_map` (white is high) gets a real depth, `relief` 0 to 1 says how much: the line of sight goes into the picture, stones hide the joints behind them and
+  throw shadows on each other. The surfaces of the engine (`texture="rock"`, `"bricks"`, `"planks"`, `"tiles"`…) have it by themselves.
+* Mirrors without ray tracing: what is not on the screen is taken from a cube that shows the surroundings of the camera, one side of it is drawn in every frame (from the quality *Medium* on).
 * Lights: `spawn("light", x, y, z, color=..., intensity=2, range=10)`, spot light: `light="spot", spot_angle=40`.
 * Effects: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)`, `clouds(0.5)`, `reflections(1)`,
   `smoothing(True)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
+* The look of a film: `look("cinema" | "blockbuster" | "golden" | "nordic" | "faded" | "bleach" | "noir" | "night" | "vivid", strength)` colours the finished picture, also with a table
+  of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the
+  red light that film gets around bright things. In the editor: *World → Film look*, with *Like a film* for all of it at once; films can change them over time.
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
 * `upscaling("vexa" | "fsr" | "xess" | "dlss", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames. Vexa's own works
   everywhere, FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.

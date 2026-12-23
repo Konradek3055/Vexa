@@ -30,12 +30,13 @@ namespace {
 /** What can change over time, with the name for it and the value where the project says nothing. */
 struct Prop { const char *key, *name, *def; };
 const Prop OBJECT[] = {{"pos", "Position", "[0,0,0]"}, {"rot", "Rotation", "[0,0,0]"}, {"scale", "Scale", "[1,1,1]"}, {"visible", "Visible", "true"}, {"color", "Color", "\"#e0e0e0\""}, {"emissive", "Glow", "0"},
-                       {"roughness", "Roughness", "0.6"}, {"metal", "Metalness", "0"}, {"coat", "Clear coat", "0"}, {"light_through", "Light through it", "0"}, {"velvet", "Velvet", "0"}, {"uv_scale", "UV repeats", "1"}, {"pattern_scale", "Pattern scale", "1"}, {"pattern_color", "Pattern color", "\"#999999\""},
+                       {"roughness", "Roughness", "0.6"}, {"metal", "Metalness", "0"}, {"coat", "Clear coat", "0"}, {"light_through", "Light through it", "0"}, {"velvet", "Velvet", "0"}, {"relief", "Depth of the relief", "0.5"}, {"uv_scale", "UV repeats", "1"}, {"pattern_scale", "Pattern scale", "1"}, {"pattern_color", "Pattern color", "\"#999999\""},
                        {"light_color", "Light color", "\"#ffffff\""}, {"intensity", "Intensity", "1"}, {"range", "Range", "10"}, {"spot_angle", "Cone angle", "35"}, {"waves", "Waves (m)", "0.25"}, {"wave_dir", "Direction", "0.6"}};
 const Prop CAMERA[] = {{"pos", "Position", "[0,2,8]"}, {"rot", "Rotation", "[0,180,0]"}, {"fov", "Field of view", "50"}, {"focus", "Sharp at (m)", "8"}, {"blur", "Lens blur", "0"}};
 const Prop WORLD[] = {{"fade", "Curtain", "0"}, {"exposure", "Exposure", "1"}, {"sun", "Sun direction", "[-0.5,-1,-0.35]"}, {"sun_power", "Sun power", "1"}, {"sun_color", "Sun color", "\"#fff4e0\""}, {"sky_top", "Sky – top", "\"#4a90d9\""},
                       {"sky_bottom", "Sky – horizon", "\"#cfe6f5\""}, {"ambient", "Ambient light", "\"#8fa6c4\""}, {"fog.0", "Fog color", "\"#cfe6f5\""}, {"fog.1", "Fog begins", "40"}, {"fog.2", "Fog is full", "150"}, {"haze", "Haze", "0"},
-                      {"clouds", "Clouds", "0"}, {"contrast", "Contrast", "1.3"}, {"saturation", "Saturation", "1.25"}, {"bloom", "Bloom", "0.25"}, {"vignette", "Vignette", "0"}, {"grain", "Film grain", "0"}};
+                      {"clouds", "Clouds", "0"}, {"contrast", "Contrast", "1.3"}, {"saturation", "Saturation", "1.25"}, {"bloom", "Bloom", "0.25"}, {"vignette", "Vignette", "0"}, {"grain", "Film grain", "0"},
+                      {"look_power", "Strength of the look", "1"}, {"halation", "Red light around lamps", "0"}, {"flare", "Reflections in the lens", "0"}, {"streaks", "Long lines of light", "0"}, {"fringe", "Coloured edges", "0"}};
 const char* const EASE_NAMES[] = {"Smooth", "Even", "Jump", "Begins slowly", "Ends slowly", "Slow at both ends", "Swings past", "Bounces", "Like rubber"};
 const ImU32 PART[4] = {IM_COL32(232, 84, 84, 255), IM_COL32(120, 200, 80, 255), IM_COL32(84, 144, 255, 255), IM_COL32(210, 210, 210, 255)};
 #define HOT accent32()

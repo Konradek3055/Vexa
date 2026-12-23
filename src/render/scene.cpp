@@ -14,8 +14,8 @@ namespace vxe {
 
 using namespace gpu;
 
-Quality Quality::low() { Quality q; q.level = 0; q.shadowSize = 1024; q.cascades = 2; q.lampSize = 512; q.lampMaps = 4; q.lodPixels = 2; q.grassNear = 22; q.grassFar = 55; q.grassGap = 0.3f; q.occlusion = q.reflections = q.haze = q.bounce = false; return q; }
-Quality Quality::medium() { Quality q; q.level = 1; q.bounce = false; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; q.lodPixels = 1.4f; q.grassNear = 28; q.grassFar = 80; q.grassGap = 0.23f; return q; }
+Quality Quality::low() { Quality q; q.level = 0; q.around = 0; q.shadowSize = 1024; q.cascades = 2; q.lampSize = 512; q.lampMaps = 4; q.lodPixels = 2; q.grassNear = 22; q.grassFar = 55; q.grassGap = 0.3f; q.occlusion = q.reflections = q.haze = q.bounce = false; return q; }
+Quality Quality::medium() { Quality q; q.level = 1; q.around = 128; q.bounce = false; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; q.lodPixels = 1.4f; q.grassNear = 28; q.grassFar = 80; q.grassGap = 0.23f; return q; }
 
 int rayPart(const std::string& name) {
     static const char* const names[RAY_PARTS] = {"sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps"};
@@ -62,6 +62,7 @@ Quality Quality::forPhone() const {
     q.scale = level == 0 ? 0.6f : level == 1 ? 0.66f : level == 2 ? 0.75f : 0.6f;
     q.shadowSize = std::min(q.shadowSize, 1536);
     q.lampSize = 512;
+    q.around = level < 2 ? 0 : 96;
     q.lampMaps = std::min(q.lampMaps, 8);
     q.cascades = std::min(q.cascades, level < 2 ? 2 : 3);
     q.raysPart = 3; q.calm = 2;
@@ -82,7 +83,7 @@ struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 struct FrameBlock {                     // the same as Frame in shaders/common.hlsl
     M4 view, viewProj, invViewProj, viewProjStill, prevViewProj, cascade[4];
     float cascadeEnd[4], cascadeTexel[4];
-    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world;
+    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world, around;
 };
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
@@ -263,7 +264,7 @@ void SceneRenderer::init() {
 }
 
 void SceneRenderer::setQuality(const Quality& q) {
-    for (Texture** t : {&atlas, &flatNormal, &black, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds}) if (*t) { dev.destroy(*t); *t = nullptr; }
+    for (Texture** t : {&atlas, &flatNormal, &black, &aroundDepth, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds}) if (*t) { dev.destroy(*t); *t = nullptr; }
     skyKey.clear();
     drawnShadows.clear();
     ready = false;
@@ -271,7 +272,7 @@ void SceneRenderer::setQuality(const Quality& q) {
 }
 
 SceneRenderer::~SceneRenderer() {
-    for (Texture* t : {atlas, flatNormal, black, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds}) if (t) dev.destroy(t);
+    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds}) if (t) dev.destroy(t);
     for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
 }
 
@@ -290,7 +291,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -648,11 +649,12 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         if (kind == 0) { d.vs = b.skinned ? "shadowSkinVs" : "shadowVs"; d.ps = b.cut ? "shadowCutPs" : ""; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; d.slopeBias = -1.5f; d.bias = -1; d.clampDepth = !lampShadow; }
         else {
             d.vs = b.skinned ? "meshSkinVs" : "meshVs";
-            d.ps = kind == 1 ? "prePs" : kind == 4 ? "maskPs" : quality.rays ? "litRayPs" : "litPs";
+            d.ps = kind == 1 ? "prePs" : kind == 5 ? "aroundPs" : kind == 4 ? "maskPs" : quality.rays ? "litRayPs" : "litPs";
             d.color = {color};
             if (kind == 1) { d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
             else if (kind == 2) d.cmp = Cmp::Equal;
             else if (kind == 3) { d.cmp = Cmp::GreaterEqual; d.blend = Blend::Alpha; }
+            else if (kind == 5) { d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; }
         }
         bool first = true;
         auto run = [&](int from, int to, int lod) {
@@ -680,9 +682,9 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         int from = -1, last = -1, lod = 0;
         for (int i = b.first; i < b.first + b.count; i++) {
             const Sphere& s = spheres[(size_t)i];
-            const bool seen = (s.always || sees(planes, s.c, s.r)) && (kind != 0 || s.casts) && (kind != 4 || s.selected);
+            const bool seen = (s.always || sees(planes, s.c, s.r)) && (kind != 0 || s.casts) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
             if (!seen) { stats.culled++; if (from >= 0 && (i - last > 3 || kind == 4)) { run(from, last + 1, lod); from = -1; } continue; }
-            const int mine = kind == 0 ? s.shadowLod : s.lod;
+            const int mine = kind == 0 || kind == 5 ? s.shadowLod : s.lod;
             if (from >= 0 && mine != lod) { run(from, last + 1, lod); from = -1; }
             if (from < 0) from = i;
             lod = mine;
@@ -887,7 +889,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (mirrored) f |= MIRRORED;
         o.flags[0] = f;
         o.flags[1] = o.flags[3] = (uint32_t)std::max(0, it.boneOffset);
-        o.flags[2] = byte(m.coat) | byte(m.thin) << 8 | byte(m.velvet) << 16;
+        o.flags[2] = byte(m.coat) | byte(m.thin) << 8 | byte(m.velvet) << 16 | byte(m.relief) << 24;
         if (skinned && it.id) {
             if (const auto was = v.lastBoneAt.find(it.id); was != v.lastBoneAt.end() && v.hasLast && (size_t)(was->second + it.boneCount) * 12 <= v.lastBones.size()) o.flags[3] = (uint32_t)(fd.bones.size() / 16) + (uint32_t)was->second;
             boneAt.emplace(it.id, it.boneOffset);
@@ -925,7 +927,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.surface = {std::clamp(m.rough, 0.0f, 1.0f), std::clamp(m.metal, 0.0f, 1.0f), m.normalScale, it.emissive};
         o.pattern2 = {0, 1, m.uvScale[0], m.uvScale[1]};
         o.flags[0] = (texture(m.texAlbedo, textures) ? HAS_COLOR : 0) | (texture(m.texNormal, textures) ? HAS_NORMAL : 0) | (!it.lit || m.unlit ? UNLIT : 0);
-        o.flags[2] = byte(m.coat) | byte(m.thin) << 8 | byte(m.velvet) << 16;
+        o.flags[2] = byte(m.coat) | byte(m.thin) << 8 | byte(m.velvet) << 16 | byte(m.relief) << 24;
         inst.push_back(o);
     }
     fill(instances, BufUse::Storage, inst.data(), inst.size() * sizeof(InstanceData), sizeof(InstanceData));
@@ -1134,6 +1136,60 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     for (int c = 0; c < cascades; c++) shadow(sunMap, c, fb.cascade[c], false, "shadows of the sun");
     for (size_t i = 0; i < lampVP.size(); i++) shadow(lampMap, (int)i, lampVP[i], true, "shadows of lamps");
 
+    // ---- what stands around the camera, for mirrors: one side of a cube in a frame, for films all at once
+    fb.around = {};
+    if (quality.around && !quality.rays && fd.reflections > 0) {
+        const int size = quality.around;
+        const auto cube = [&](Texture*& t, int mips, const char* name) { if (t && t->d.w != size) { dev.destroy(t); t = nullptr; v.aroundShown = -1; v.aroundFace = 0; } if (!t) t = dev.texture({size, size, COLOR, mips, 6, SAMPLED | TARGET, true, name}); };
+        for (int i = 0; i < 2; i++) { cube(v.around[i], 1, "surroundings"); cube(v.aroundBlur[i], 6, "surroundings, blurred"); }
+        cube(v.aroundMips, 6, "surroundings");
+        if (aroundDepth && aroundDepth->d.w != size) { dev.destroy(aroundDepth); aroundDepth = nullptr; }
+        if (!aroundDepth) aroundDepth = dev.texture({size, size, Format::D32F, 1, 1, DEPTH, false, "surroundings"});
+        const bool first = v.aroundShown < 0;
+        const float moved = first ? 1e9f : (fd.camPos - v.aroundFrom[v.aroundShown]).len();
+        // a picture of its own for every sample of a film would be too much: only when the camera or the time went on
+        const bool all = first || moved > 8 || exact, need = !exact || first || moved > 0.2f || std::fabs(fd.time - v.aroundTime) > 0.15f;
+        const int make = v.aroundShown == 0 ? 1 : 0;
+        for (int n = 0; need && n < (all ? 6 : 1); n++) {
+            if (all && !n) v.aroundFace = 0;
+            if (!v.aroundFace) v.aroundFrom[make] = fd.camPos;
+            const V3 from = v.aroundFrom[make];
+            static const V3 ahead[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}, right[6] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0}}, up[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
+            const int face = v.aroundFace;
+            M4 m{};
+            for (int c = 0; c < 3; c++) { m.m[c * 4] = (&right[face].x)[c]; m.m[c * 4 + 1] = (&up[face].x)[c]; m.m[c * 4 + 3] = (&ahead[face].x)[c]; }
+            m.m[12] = -right[face].dot(from); m.m[13] = -up[face].dot(from); m.m[14] = 0.1f; m.m[15] = -ahead[face].dot(from);
+            auto side = fb;
+            side.viewProj = m; side.viewProjStill = m;
+            side.camPos = {from.x, from.y, from.z, 0.1f};
+            side.ambient.w = 1;                                  // small pictures of the textures will do
+            dev.constants(0, &side, sizeof side);
+            std::vector<View> in(16);
+            in[0] = sunMap; in[1] = lampMap; in[3] = skyBlur; in[4] = skyDiffuse; in[7] = skyBlur; in[8] = skyBlur;
+            in[10] = instances.b; in[11] = lights.b; in[12] = clusters.b; in[13] = lightList.b; in[14] = bones.b; in[15] = lampMatrix.b;
+            PassDesc p;
+            p.color = {{v.around[make], 0, face, Load::Clear}};
+            p.depth = {aroundDepth, 0, 0, Load::Clear, {0}};
+            p.reads = {sunMap, lampMap, skyBlur, skyDiffuse};
+            p.name = "surroundings";
+            dev.pass(p);
+            dev.bind(dev.set(0, in));
+            aroundAt = from;
+            drawBatches(fd, textures, planesOf(m, false), 5, COLOR, Format::D32F);
+            dev.endPass();
+            if (++v.aroundFace < 6) continue;
+            v.aroundFace = 0;
+            for (int f = 0; f < 6; f++) { const float k[16] = {(float)f}; full("aroundPackPs", {{}, {}, {}, {}, {}, v.around[make]}, k, sizeof k, {v.aroundMips, 0, f}, COLOR, Blend::Off, "surroundings: blur"); }
+            for (int l = 1; l < 6; l++) for (int f = 0; f < 6; f++) { const float k[16] = {(float)f}; full("cubeDownPs", {{}, {}, {}, {}, {}, View(v.aroundMips, l - 1)}, k, sizeof k, {v.aroundMips, l, f}, COLOR, Blend::Off, "surroundings: blur"); }
+            for (int l = 0; l < 6; l++) for (int f = 0; f < 6; f++) { const float k[16] = {(float)f, (float)l / 5, (float)size}; full("envSpecularPs", {{}, {}, {}, {}, {}, v.aroundMips}, k, sizeof k, {v.aroundBlur[make], l, f}, COLOR, Blend::Off, "surroundings: blur"); }
+            v.aroundShown = make;
+            v.aroundTime = fd.time;
+        }
+        if (v.aroundShown >= 0) { const V3 p = v.aroundFrom[v.aroundShown]; fb.around = {p.x, p.y, p.z, 1}; }
+        dev.constants(0, &fb, sizeof fb);
+    }
+    const bool near = fb.around.w > 0;
+
     // ---- depth, normals, motion
     {
         PassDesc p;
@@ -1226,13 +1282,14 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
 
     // ---- light
-    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.mirrorCalm : black, bounced ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(), sunRays ? View(v.shadeNew) : View(), contact ? v.contact : dev.white(), instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
+    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.mirrorCalm : black, bounced ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(near ? v.aroundBlur[v.aroundShown] : skyBlur), quality.rays ? sunRays ? View(v.shadeNew) : View() : View(near ? v.around[v.aroundShown] : skyBlur), contact ? v.contact : dev.white(), instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
     std::vector<Texture*> litReads = {sunMap, lampMap, skyBlur, skyDiffuse};
     if (ao) litReads.push_back(v.ao);
     if (mirror) litReads.push_back(v.mirrorCalm);
     if (bounced) litReads.push_back(v.bounceFull);
     if (sunRays) litReads.push_back(v.shadeNew);
     if (contact) litReads.push_back(v.contact);
+    if (near) { litReads.push_back(v.aroundBlur[v.aroundShown]); litReads.push_back(v.around[v.aroundShown]); }
     {
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Clear}};
@@ -1452,7 +1509,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         full("localPs", {shown}, k, sizeof k, {v.local[0]}, Format::RG16F, Blend::Off, "light around");
         for (int i = 0; i < 2; i++) { const float b[16] = {i ? 0.0f : 1 / (float)lw, i ? 1 / (float)lh : 0.0f}; full("localBlurPs", {v.local[i]}, b, sizeof b, {v.local[1 - i]}, Format::RG16F, Blend::Off, "light around"); }
     }
-    const bool glow = fd.bloom > 0 && !v.glow.empty();
+    const bool glow = (fd.bloom > 0 || fd.halation > 0) && !v.glow.empty();
     if (glow) {
         for (size_t i = 0; i < v.glow.size(); i++) {
             Texture* src = i ? v.glow[i - 1] : shown;
@@ -1464,6 +1521,23 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             full("bloomUpPs", {v.glow[i]}, k, sizeof k, {v.glow[i - 1], 0, 0, Load::Keep}, GLOW, Blend::Add, "glow");
         }
     }
+    // ---- the glasses of the lens
+    const bool glass = fd.flare > 0 || fd.streaks > 0;
+    if (glass) {
+        const int gw = std::max(8, outW / 4), gh = std::max(8, outH / 4);
+        const auto make = [&](Texture*& t, int d) { if (!t) t = dev.texture({std::max(4, gw / d), std::max(4, gh / d), GLOW, 1, 1, SAMPLED | TARGET, false, "lens"}); };
+        for (int i = 0; i < 4; i++) make(v.lens[i], i == 1 ? 2 : 1);
+        const float k[16] = {1 / (float)outW, 1 / (float)outH, 2.2f};
+        full("lensBrightPs", {shown, {}, {}, eye ? eye : dev.white()}, k, sizeof k, {v.lens[0]}, GLOW, Blend::Off, "lens: light");
+        if (fd.streaks > 0) for (int i = 0; i < 4; i++) {
+            const float s[16] = {1 / (float)gw, std::pow(4.0f, (float)i), 0.962f};
+            full("streakPs", {i ? v.lens[i & 1 ? 2 : 3] : v.lens[0]}, s, sizeof s, {v.lens[i & 1 ? 3 : 2]}, GLOW, Blend::Off, "lens: lines");
+        }
+        const float d[16] = {1 / (float)gw, 1 / (float)gh};
+        full("bloomDownPs", {v.lens[0]}, d, sizeof d, {v.lens[1]}, GLOW, Blend::Off, "lens: light");
+        const float g[16] = {fd.flare, fd.streaks, (float)outW / (float)outH};
+        full("lensGlassPs", {v.lens[1], v.lens[3]}, g, sizeof g, {v.lens[2]}, GLOW, Blend::Off, "lens: ghosts");
+    }
     if (selection) {
         PassDesc p;
         p.color = {{v.mask, 0, 0, Load::Clear}};
@@ -1474,8 +1548,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
     {
-        const float k[16] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, local ? fd.localLight : 0, 1 / (float)outW, 1 / (float)outH};
-        full("finalPs", {shown, glow ? v.glow[0] : black, selection ? v.mask : black, eye ? eye : dev.white(), {}, {}, local ? v.local[0] : black}, k, sizeof k, {target}, out, Blend::Off, "final picture");
+        Texture* look = fd.lookPower > 0 ? texture(fd.look, textures) : nullptr;
+        const float k[20] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, local ? fd.localLight : 0, 1 / (float)outW, 1 / (float)outH, glow ? fd.halation : 0, fd.fringe, look ? fd.lookPower : 0, glass ? 1.0f : 0.0f};
+        full("finalPs", {shown, glow ? v.glow[0] : black, selection ? v.mask : black, eye ? eye : dev.white(), {}, {}, local ? v.local[0] : black, {}, look ? look : black, glass ? v.lens[2] : black}, k, sizeof k, {target}, out, Blend::Off, "final picture");
     }
 
     // ---- lines of the editor and 2D

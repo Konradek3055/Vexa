@@ -24,6 +24,7 @@ struct TextureData {
     std::vector<uint8_t> rgba;
     int version = nextVersion();   // another number for every content: what is on the GPU is found by it
     bool srgb = true;      // colour (sRGB) or data (normals, roughness)
+    bool deep = false;     // a normal map with heights in the fourth channel
     bool nearest = false;  // pixel art: no smoothing
 };
 

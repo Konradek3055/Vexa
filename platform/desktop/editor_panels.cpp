@@ -24,7 +24,7 @@ namespace vxe {
 
 namespace {
 
-const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern", "pattern_color", "pattern_scale", "lit"};
+const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "height_map", "relief", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern", "pattern_color", "pattern_scale", "lit"};
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water", "decal"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water", "Decal"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
@@ -279,6 +279,8 @@ void Editor::inspector() {
         ch |= colorRow("Color", e, "color", "#e0e0e0", true);
         ch |= assetField("Texture", e, "texture", "image");
         ch |= assetField("Normal map", e, "normal_map", "image");
+        ch |= assetField("Height map", e, "height_map", "image");
+        if (!e["height_map"].str().empty() || std::find(surfaceNames().begin(), surfaceNames().end(), e["normal_map"].str(e["texture"].str())) != surfaceNames().end()) ch |= floatRow("Depth of the relief", e, "relief", 0.5f, 0.01f, 0, 1);
         if (!e["texture"].str().empty() || !e["normal_map"].str().empty()) ch |= floatRow("UV repeats", e, "uv_scale", 1, 0.05f, 0.01f, 200);
         ch |= floatRow("Roughness", e, "roughness", 0.6f, 0.01f, 0.02f, 1);
         ch |= floatRow("Metalness", e, "metal", 0, 0.01f, 0, 1);
@@ -553,6 +555,30 @@ void Editor::worldSettings() {
         ch |= floatRow("Lens blur", env, "focus_blur", 0, 0.01f, 0, 1);
         if (env["focus_blur"].num(0) > 0) ch |= floatRow("Sharp at (m)", env, "focus", 5, 0.05f, 0.1f, 1000);
     }
+    if (component("Film look", "film")) {
+        // everything of a camera and a film at once; each can be changed or taken away afterwards
+        if (ImGui::Button("Like a film")) {
+            for (const auto& [k, x] : {std::pair{"look_power", 0.7}, {"halation", 0.3}, {"flare", 0.15}, {"streaks", 0.15}, {"fringe", 0.2}, {"grain", 0.02}, {"vignette", 0.2}, {"bloom", 0.3}}) env.set(k, x);
+            env.set("look", "cinema");
+            ch = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Without")) { for (const char* k : {"look", "look_power", "halation", "flare", "streaks", "fringe", "grain", "vignette"}) env.remove(k); ch = true; }
+        label("Look");
+        const std::string now = env["look"].str();
+        if (ImGui::BeginCombo("##look", now.empty() ? T("None") : now.c_str())) {
+            if (ImGui::Selectable("None", now.empty())) { env.remove("look"); ch = true; }
+            for (const std::string& n : lookNames()) if (ImGui::Selectable(n.c_str(), n == now)) { env.set("look", n); ch = true; }
+            for (const AssetItem& a : assetList) if (a.kind == "look" && ImGui::Selectable(a.name.c_str(), a.name == now)) { env.set("look", a.name); ch = true; }
+            ImGui::EndCombo();
+        }
+        if (!now.empty()) ch |= floatRow("Strength", env, "look_power", 1, 0.01f, 0, 1);
+        else ImGui::TextDisabled("Tables of other programs too: import a .cube file.");
+        ch |= floatRow("Red light around lamps", env, "halation", 0, 0.01f, 0, 1);
+        ch |= floatRow("Reflections in the lens", env, "flare", 0, 0.01f, 0, 1);
+        ch |= floatRow("Long lines of light", env, "streaks", 0, 0.01f, 0, 1);
+        ch |= floatRow("Coloured edges", env, "fringe", 0, 0.01f, 0, 1);
+    }
     if (component("World physics", "magnet")) ch |= floatRow("Gravity", env, "gravity", 20, 0.1f, 0, 100);
     if (component("Start camera of the game", "scene")) {
         if (!env["camera"].isObj()) { Json cj = Json::object(); Json a = Json::array(); a.push(0.0); a.push(6.0); a.push(12.0); Json b = Json::array(); b.push(0.0); b.push(0.0); b.push(0.0); cj.set("pos", a); cj.set("target", b); cj.set("fov", 60.0); env.set("camera", cj); }
@@ -601,7 +627,7 @@ static std::vector<std::pair<std::string, std::string>> filesIn(const fs::path& 
         if (!it->is_regular_file(ec)) continue;
         count++;
         const std::string rel = utf8(it->path().lexically_relative(root).generic_u8string()), kind = project::assetKind(rel);
-        if (kind == "model" || kind == "image" || kind == "sound" || kind == "source") out.push_back({rel, kind});
+        if (kind == "model" || kind == "image" || kind == "sound" || kind == "source" || kind == "look") out.push_back({rel, kind});
     }
     return out;
 }

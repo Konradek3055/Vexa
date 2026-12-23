@@ -1087,6 +1087,17 @@
   "Blender": "Blender",
   "The path of blender.exe, if it is installed. .blend files are read without it too, but then without modifiers, bones and animations.": "Le chemin de blender.exe, s'il est installé. Les fichiers .blend se lisent aussi sans lui, mais sans modificateurs, os ni animations.",
   "It reads .blend files in the background, with modifiers, bones and animations.": "Il lit les fichiers .blend en arrière-plan, avec modificateurs, os et animations.",
-  "Parts of others: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. The licences of all parts are in LICENCES.txt.": "Parties d'autres auteurs : PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. Les licences de toutes les parties sont dans LICENCES.txt."
+  "Parts of others: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. The licences of all parts are in LICENCES.txt.": "Parties d'autres auteurs : PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. Les licences de toutes les parties sont dans LICENCES.txt.",
+  "Strength of the look": "Force du style",
+  "Red light around lamps": "Halo rouge autour des lumières",
+  "Reflections in the lens": "Reflets dans l'objectif",
+  "Long lines of light": "Longues traînées de lumière",
+  "Coloured edges": "Bords colorés",
+  "Film look": "Aspect de film",
+  "Like a film": "Comme un film",
+  "Without": "Sans",
+  "Tables of other programs too: import a .cube file.": "Aussi les tables d'autres programmes : importez un fichier .cube.",
+  "Height map": "Carte de hauteurs",
+  "Depth of the relief": "Profondeur du relief"
  }
 }

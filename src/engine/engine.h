@@ -39,6 +39,10 @@ MeshData buildMesh(int kind);
 /** Names of the textures that the engine makes itself, usable everywhere an image is. */
 const std::vector<std::string>& surfaceNames();
 bool makeSurface(const std::string& name, bool normals, TextureData& out);
+/** Looks (colour grading): the names of the built-in ones, one of them as a table of 32 × 32 × 32 colours in a picture, and one out of a .cube file. */
+const std::vector<std::string>& lookNames();
+bool makeLook(const std::string& name, TextureData& out);
+bool readLook(const std::vector<uint8_t>& file, TextureData& out, std::string& err);
 uint32_t packColor(Color c);
 
 /** PBR material: colour, roughness, metalness, textures (colour, normals, metal/roughness, emission, AO),
@@ -57,6 +61,7 @@ struct Material {
     float cutoff = 0.5f;
     bool doubleSided = true, unlit = false;
     float coat = 0, thin = 0, velvet = 0;     // varnish over it; light goes through it (leaves, skin, wax); fibres that stand up (cloth)
+    float relief = 0;              // how deep its normal map goes, when that has heights: 1 is a sixteenth of the picture
     int kind = 0;                  // 3 decal: a picture on whatever is in its box; 1 terrain: the five textures are the layers' weights and the layers; 2 water: see extra
     float extra[4] = {};           // terrain: repeats per metre of each layer; water: height, length, direction of the waves, foam
     int texFar = -1;               // terrain: one picture of all of it, for rays
@@ -118,6 +123,9 @@ struct FrameData {
     float haze = 0, hazeFalloff = 0.15f, hazeLevel = 0;   // density of the air per metre, how fast it thins with height, ground level
     float clouds = 0;                       // 0–1
     float skyLight = 1;                     // strength of the light from the surroundings
+    int look = -1;                          // a table of colours among the textures, see makeLook()
+    float lookPower = 1;
+    float halation = 0, flare = 0, streaks = 0, fringe = 0;      // of the film: red light around bright things; of the lens: ghosts of lights, long lines, coloured edges (0 … 1)
     int tone = 1;                           // tone curve: 0 ACES, 1 AgX
     float contrast = 1.3f, saturation = 1.25f, grain = 0, sharpness = 0.6f;
     bool realSky = false;                   // the sky of the earth, worked out from where the sun stands; clouds have a body
@@ -203,6 +211,9 @@ public:
     /** Assets embedded in the project (base64 from project.assets) – read before files. */
     bool readAsset(const std::string& name, std::vector<uint8_t>& out);
     int modelIndex(const std::string& name);
+    int lookIndex(const std::string& name);
+    /** A normal map with heights in its fourth channel; without a normal map it is made from the heights. */
+    int reliefIndex(const std::string& normals, const std::string& heights);
     int textureIndex(const std::string& name, bool srgb = true);
     /** The terrain with this name (a file or one made by a script); null: there is none. */
     Terrain* terrain(const std::string& name);

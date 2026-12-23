@@ -36,6 +36,7 @@ cbuffer Frame : register(b0) {
     float4 Air;                     // x: 1 the sky is that of the earth, worked out from its air; y dust in it; z steps through clouds; w stars
     float4 AirSun;                  // the sun above the air; w: 1 glass and water mirror by rays
     float4 World;                   // how wet it is, how much life surfaces have, rain, round edges
+    float4 NearAt;                  // from where the surroundings were seen (Near in mesh.hlsl); w: 1 they were
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic

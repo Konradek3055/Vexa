@@ -171,6 +171,7 @@ std::string assetKind(const std::string& name) {
     if (convert::foreign(e)) return "source";
     if (e == "png" || e == "jpg" || e == "jpeg" || e == "tga" || e == "bmp" || e == "gif") return "image";
     if (e == "wav" || e == "mp3" || e == "ogg" || e == "flac") return "sound";
+    if (e == "cube") return "look";
     if (e == "vx") return "script";
     if (e == "unitypackage" || e == "unity" || e == "prefab") return "unity";
     return "other";
@@ -275,7 +276,7 @@ std::string importAsset(Json& proj, const std::string& projectPath, const std::s
     if (!in) { err = "Cannot open " + file; return ""; }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     std::string kind = assetKind(file);
-    std::string folder = kind == "model" ? "models/" : kind == "image" ? "textures/" : kind == "sound" ? "sounds/" : "files/";
+    std::string folder = kind == "model" ? "models/" : kind == "image" ? "textures/" : kind == "sound" ? "sounds/" : kind == "look" ? "looks/" : "files/";
     std::string name = folder + src.filename().string();
     Json a = Json::object();
     a.set("type", kind);

@@ -1087,6 +1087,17 @@
   "Blender": "Blender",
   "The path of blender.exe, if it is installed. .blend files are read without it too, but then without modifiers, bones and animations.": "Шлях до blender.exe, якщо він встановлений. Файли .blend читаються й без нього, але тоді без модифікаторів, кісток та анімацій.",
   "It reads .blend files in the background, with modifiers, bones and animations.": "Він читає файли .blend у фоні, з модифікаторами, кістками та анімаціями.",
-  "Parts of others: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. The licences of all parts are in LICENCES.txt.": "Частини інших авторів: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. Ліцензії всіх частин – у LICENCES.txt."
+  "Parts of others: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. The licences of all parts are in LICENCES.txt.": "Частини інших авторів: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. Ліцензії всіх частин – у LICENCES.txt.",
+  "Strength of the look": "Сила стилю",
+  "Red light around lamps": "Червоне світло навколо ламп",
+  "Reflections in the lens": "Відблиски в об'єктиві",
+  "Long lines of light": "Довгі смуги світла",
+  "Coloured edges": "Кольорові краї",
+  "Film look": "Вигляд кіно",
+  "Like a film": "Як у кіно",
+  "Without": "Без",
+  "Tables of other programs too: import a .cube file.": "Також таблиці інших програм: імпортуйте файл .cube.",
+  "Height map": "Карта висот",
+  "Depth of the relief": "Глибина рельєфу"
  }
 }

@@ -9,11 +9,13 @@ Texture2DArray<float> SunShadow : PASS(4);
 TextureCube Cube : PASS(5);
 Texture2D T7 : PASS(7);
 Texture2D Around2 : PASS(6);            // how bright it is around, see localPs
+Texture2D Grade : PASS(8);              // the look: 32 squares of 32 × 32 colours side by side
+Texture2D Glass : PASS(9);              // light that wanders in the lens
 Texture2DArray<float> SpotShadow2 : PASS(1);
 struct HazeLight { float4 pos; float4 color; float4 dir; float4 cone; };        // as in mesh.hlsl
 StructuredBuffer<HazeLight> HazeLights : PASS(11);
 StructuredBuffer<float4x4> HazeMatrix : PASS(15);
-cbuffer PassData : register(b1) { float4 A; float4 B; float4 C; float4 D; };
+cbuffer PassData : register(b1) { float4 A; float4 B; float4 C; float4 D; float4 E; };
 
 Full fullVs(uint id : SV_VertexID) {
     Full o;
@@ -117,13 +119,15 @@ float4 envSkyPs(Full i) : SV_Target {
     if (Air.x > 0.5) { const float4 c = clouds3d(dir, 0.5, 14); l = l * c.a + c.rgb; }
     return float4(min(l, 60.0), 1.0);
 }
+/** The surroundings of the camera before they are blurred: a says no longer how far, but whether anything is there. */
+float4 aroundPackPs(Full i) : SV_Target { const float4 c = Cube.SampleLevel(Clamp, faceDir(i.uv, (int)A.x), 0); return float4(c.rgb, c.a > 0.0 ? 1.0 : 0.0); }
 float4 envSpecularPs(Full i) : SV_Target {
     const float3 n = faceDir(i.uv, (int)A.x);
     if (A.y <= 0.0) return Cube.SampleLevel(Clamp, n, 0);
     float3 t, b;
     frameOf(n, t, b);
     const float a = A.y * A.y;
-    float3 sum = 0.0;
+    float4 sum = 0.0;
     float weight = 0.0;
     [loop] for (uint k = 0; k < 64; k++) {
         const float2 u = hammersley(k, 64);
@@ -134,10 +138,10 @@ float4 envSpecularPs(Full i) : SV_Target {
         if (w <= 0.0) continue;
         const float d = (c * a * a - c) * c + 1.0, pdf = a * a / (PI * d * d) * 0.25;
         const float mip = 0.5 * log2(6.0 * A.z * A.z / (4.0 * PI * 64.0 * max(pdf, 1e-4)));
-        sum += Cube.SampleLevel(Clamp, l, max(mip, 0.0)).rgb * w;
+        sum += Cube.SampleLevel(Clamp, l, max(mip, 0.0)) * w;
         weight += w;
     }
-    return float4(sum / max(weight, 1e-3), 1.0);
+    return sum / max(weight, 1e-3);
 }
 float4 envDiffusePs(Full i) : SV_Target {
     const float3 n = faceDir(i.uv, (int)A.x);
@@ -674,7 +678,65 @@ float2 localBlurPs(Full i) : SV_Target {
     return s / w;
 }
 
+// ---- light that wanders between the glasses of a lens. T0 picture, T3 how much the eye got used to; A.xy a pixel of the source, A.z what counts as bright
+float4 lensBrightPs(Full i) : SV_Target {
+    float3 s = 0.0;
+    [unroll] for (int k = 0; k < 4; k++) s += min(T0.SampleLevel(Clamp, i.uv + (float2(k & 1, k >> 1) * 2.0 - 1.0) * A.xy, 0).rgb, 400.0);
+    s *= 0.25 * Look.x * T3.SampleLevel(Point, float2(0.5, 0.5), 0).r;
+    const float l = luma(s), edge = min(min(i.uv.x, 1.0 - i.uv.x), min(i.uv.y, 1.0 - i.uv.y));
+    return float4(s * smoothstep(A.z, A.z * 3.0, l) * min(1.0, 12.0 / max(l, 1e-3)) * smoothstep(0.0, 0.02, edge), 1.0);       // nothing jumps in at the border
+}
+/** Long lines, as anamorphic lenses draw them: every pass four times as far as the last (Kawase). A.x a pixel sideways, A.y how far, A.z how much is left after one step. */
+float4 streakPs(Full i) : SV_Target {
+    float3 s = 0.0;
+    float w = 0.0;
+    [unroll] for (int k = -3; k <= 3; k++) { const float g = pow(A.z, A.y * abs(k)); s += T0.SampleLevel(Clamp, i.uv + float2(A.x * A.y * k, 0), 0).rgb * g; w += g; }
+    return float4(s / lerp(w, 1.0, 0.38), 1.0);
+}
+/** Ghosts and the ring. T0 what is bright, blurred; T1 the lines; A.x ghosts, A.y lines, A.z the picture is this much wider than high. */
+float4 lensGlassPs(Full i) : SV_Target {
+    float3 o = 0.0;
+    if (A.x > 0.0) {
+        const float2 q = 1.0 - i.uv, to = 0.5 - q;                  // a light shows on the other side of the middle
+        const float far[5] = {0.25, 0.62, 1.38, 1.75, 2.6}, power[5] = {0.5, 0.9, 0.35, 0.6, 0.25};
+        const float3 tint[5] = {float3(0.5, 0.8, 1.0), float3(1.0, 0.62, 0.35), float3(0.4, 1.0, 0.6), float3(0.75, 0.5, 1.0), float3(1.0, 0.8, 0.5)};
+        [unroll] for (int k = 0; k < 5; k++) {
+            const float2 u = q + to * far[k];
+            const float2 m = (u - 0.5) * 2.0;
+            const float near = pow(saturate(1.0 - dot(m, m) * 0.5), 3.0);
+            const float2 c = to * 0.012 * (k + 1);                  // glass bends every colour differently
+            o += float3(T0.SampleLevel(Clamp, u - c, 0).r, T0.SampleLevel(Clamp, u, 0).g, T0.SampleLevel(Clamp, u + c, 0).b) * tint[k] * power[k] * near;
+        }
+        float2 d = to * float2(A.z, 1.0);
+        d = d / max(length(d), 1e-4) * 0.46 / float2(A.z, 1.0);
+        const float2 u = q + d;
+        const float2 m = (u - 0.5) * 2.0;
+        const float ring = pow(saturate(1.0 - dot(m, m) * 0.6), 6.0);
+        o += float3(T0.SampleLevel(Clamp, q + d * 0.94, 0).r, T0.SampleLevel(Clamp, u, 0).g, T0.SampleLevel(Clamp, q + d * 1.06, 0).b) * ring * 0.22;
+        o = lerp(luma(o), o, 0.6);
+        o *= A.x * 0.10;
+    }
+    if (A.y > 0.0) { const float3 l = T1.SampleLevel(Clamp, i.uv, 0).rgb; o += lerp(l, luma(l) * float3(0.30, 0.62, 1.55), 0.7) * A.y * 0.34; }
+    return float4(o, 1.0);
+}
+
 // ---- the final image: T0 picture, T1 glow, T2 mask of the selection; A: glow, vignette, tone curve, sharpness; B.rgb colour of the outline; C: contrast, saturation, grain; D.xy one pixel
+// D.z red light around bright things, D.w coloured edges, E.x strength of the look
+/** Silver in the film: soft grains a little larger than a pixel, most seen in the middle tones, others in every picture. */
+float3 grainOf(float2 px, float seed, float3 c, float amount) {
+    const float2 p = px / 1.6 + frac(seed * float2(0.7548776662, 0.5698402910)) * 512.0, f = frac(p), g = f * f * (3.0 - 2.0 * f);
+    const float2 b = floor(p);
+    #define GRAIN(o) (hash13(float3(b + o, 7.0)) + hash13(float3(b + o, 19.0)) - 1.0)
+    const float n = lerp(lerp(GRAIN(float2(0, 0)), GRAIN(float2(1, 0)), g.x), lerp(GRAIN(float2(0, 1)), GRAIN(float2(1, 1)), g.x), g.y);
+    const float l = saturate(luma(c));
+    return c + n * amount * 0.9 * (0.25 + 3.0 * l * (1.0 - l)) ;
+}
+float3 graded(float3 c) {
+    c = saturate(c) * 31.0;
+    const float b = min(floor(c.b), 30.0);
+    const float2 u = float2((c.r + 0.5) / 1024.0, (c.g + 0.5) / 32.0);
+    return lerp(Grade.SampleLevel(Clamp, u + float2(b / 32.0, 0.0), 0).rgb, Grade.SampleLevel(Clamp, u + float2((b + 1.0) / 32.0, 0.0), 0).rgb, c.b - b);
+}
 float3 aces(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }
 /** AgX (Troy Sobotka), with the polynomial of Benjamin Wrensch. */
 float3 agx(float3 c) {
@@ -695,8 +757,18 @@ float4 finalPs(Full i) : SV_Target {
         const float3 k = sqrt(saturate(min(lo, 1.0 - min(hi, 1.0)) / max(hi, 1e-4))) * -0.2 * A.w;
         c = clamp((c + (a + b + d + e) * k) / (1.0 + 4.0 * k), lo, hi);
     }
-    c += T1.SampleLevel(Clamp, i.uv, 0).rgb * A.x;
+    if (D.w > 0.0) {                                                            // red and blue are drawn a little larger and smaller
+        const float2 q = i.uv - 0.5, e = q * dot(q, q) * 0.022 * D.w;
+        c.r = (T0.SampleLevel(Clamp, i.uv + e, 0).r + T0.SampleLevel(Clamp, i.uv + e * 0.5, 0).r) * 0.5;
+        c.b = (T0.SampleLevel(Clamp, i.uv - e, 0).b + T0.SampleLevel(Clamp, i.uv - e * 0.5, 0).b) * 0.5;
+    }
+    const float3 glow = T1.SampleLevel(Clamp, i.uv, 0).rgb;
+    c += glow * A.x;
     c *= Look.x * T3.SampleLevel(Point, float2(0.5, 0.5), 0).r;                // T3: how much the eye got used to
+    if (D.z > 0.0) {                                                            // light that went through the film and came back from behind, through the red layer
+        const float3 g = glow * Look.x * T3.SampleLevel(Point, float2(0.5, 0.5), 0).r;
+        c += max(luma(g) - 0.35, 0.0) * float3(1.0, 0.20, 0.045) * D.z * 0.13;
+    }
     if (C.w > 0.0) {
         const float2 m = Around2.SampleLevel(Clamp, i.uv, 0).xy;
         const float vary = max(m.y - m.x * m.x, 0.0), a = vary / (vary + 1.4), l = log2(max(luma(c), 1e-4)), seen = log2(max(Look.x * T3.SampleLevel(Point, float2(0.5, 0.5), 0).r, 1e-4));
@@ -704,8 +776,11 @@ float4 finalPs(Full i) : SV_Target {
         c *= exp2(clamp(-base * (base > 0.0 ? 0.55 : 0.75) * C.w, -1.6, 1.6));
     }
     if (A.y > 0.0) { const float2 q = i.uv - 0.5; c *= 1.0 - A.y * smoothstep(0.25, 0.75, dot(q, q) * 2.0); }
+    c += Glass.SampleLevel(Clamp, i.uv, 0).rgb * E.y;
     c = A.z > 0.5 ? agx(c) : pow(aces(c), 1.0 / 2.2);
-    c += (ign(i.pos.xy, Look.w) - 0.5) * (1.0 / 255.0 + C.z);       // no bands in smooth gradients
+    if (E.x > 0.0) c = lerp(c, graded(c), E.x);
+    if (C.z > 0.0) c = grainOf(i.pos.xy, Look.w, c, C.z);
+    c += (ign(i.pos.xy, Look.w) - 0.5) / 255.0;                     // no bands in smooth gradients
     if (B.w > 0.0) {
         const float2 t = D.xy * 1.5;
         const float m = T2.SampleLevel(Clamp, i.uv, 0).r;
@@ -742,5 +817,7 @@ float4 doubtPs(Full i) : SV_Target {
 float4 developPs(Full i) : SV_Target {
     const float4 s = T0.Load(int3(i.pos.xy, 0));                    // a: how many were gathered
     const float3 l = saturate(s.rgb / max(s.a, 1e-6));
-    return float4(lerp(l * 12.92, 1.055 * pow(max(l, 1e-8), 1.0 / 2.4) - 0.055, step(0.0031308, l)) + (ign(i.pos.xy, A.y) - 0.5) * (1.0 / 255.0 + A.x), 1.0);
+    float3 c = lerp(l * 12.92, 1.055 * pow(max(l, 1e-8), 1.0 / 2.4) - 0.055, step(0.0031308, l));
+    if (A.x > 0.0) c = grainOf(i.pos.xy, A.y, c, A.x);
+    return float4(c + (ign(i.pos.xy, A.y) - 0.5) / 255.0, 1.0);
 }
