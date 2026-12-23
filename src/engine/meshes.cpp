@@ -33,6 +33,7 @@ struct B {
 MeshData buildMesh(int kind) {
     B b;
     switch (kind) {
+        case MESH_DECAL:                                    // its box; the shader finds what lies in it
         case MESH_CUBE: {
             float h = 0.5f;
             b.quad({-h, -h, h}, {h, -h, h}, {h, h, h}, {-h, h, h}, {0, 0, 1});

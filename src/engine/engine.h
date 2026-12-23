@@ -4,6 +4,7 @@
 // → Renderer (OpenGL ES 3 / OpenGL 3.3). The platform (Android, PC, windowless mode) supplies time, screen and touch.
 #pragma once
 
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
@@ -23,7 +24,7 @@
 
 namespace vxe {
 
-enum Mesh : int { MESH_CUBE, MESH_SPHERE, MESH_PLANE, MESH_CYLINDER, MESH_CONE, MESH_PYRAMID, MESH_DISC, MESH_TORUS, MESH_CAPSULE, MESH_WATER, MESH_BUILTIN_COUNT };
+enum Mesh : int { MESH_CUBE, MESH_SPHERE, MESH_PLANE, MESH_CYLINDER, MESH_CONE, MESH_PYRAMID, MESH_DISC, MESH_TORUS, MESH_CAPSULE, MESH_WATER, MESH_DECAL, MESH_BUILTIN_COUNT };
 
 struct MeshData {
     std::vector<float> verts;       // x y z nx ny nz u v
@@ -56,7 +57,7 @@ struct Material {
     float cutoff = 0.5f;
     bool doubleSided = true, unlit = false;
     float coat = 0, thin = 0, velvet = 0;     // varnish over it; light goes through it (leaves, skin, wax); fibres that stand up (cloth)
-    int kind = 0;                  // 1 terrain: the five textures are the layers' weights and the layers; 2 water: see extra
+    int kind = 0;                  // 3 decal: a picture on whatever is in its box; 1 terrain: the five textures are the layers' weights and the layers; 2 water: see extra
     float extra[4] = {};           // terrain: repeats per metre of each layer; water: height, length, direction of the waves, foam
     int texFar = -1;               // terrain: one picture of all of it, for rays
 };
@@ -255,6 +256,7 @@ private:
     std::unordered_map<int, double> traced;
     bool traceGraphs = false;
     uint32_t made = 0;                      // objects so far
+    std::deque<uint32_t> marks;             // those of mark(), the oldest first
     std::shared_ptr<const std::vector<uint8_t>> soundBytes(const std::string& name);
     struct Positional { int id; Entity* e; float vol, range; };
     std::vector<Positional> positional;     // sounds attached to objects (volume and panning from the position)

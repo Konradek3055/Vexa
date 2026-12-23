@@ -91,6 +91,17 @@ void Editor::newWater() {
     addEntity(e, false);
 }
 
+void Editor::newDecal() {
+    if (play) return;
+    Json e = project::newEntity(proj, "decal");
+    e.set("name", "Decal " + std::to_string((int)e["id"].num()));
+    e.set("color", "#ffffff");
+    e.set("shadow", false);
+    Json s = Json::array(); s.push(2.0); s.push(1.0); s.push(2.0);
+    e.set("scale", s);
+    addEntity(e);
+}
+
 bool Editor::inspectorWater(Json& e) {
     bool ch = false;
     if (!component("Water", "sphere")) return false;

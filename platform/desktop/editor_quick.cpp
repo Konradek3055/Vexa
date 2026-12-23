@@ -135,6 +135,7 @@ void Editor::finder() {
         for (int i = 0; i < 8; i++) all.push_back({T(called[i]), T("New object"), "plus", [this, i] { Json e = project::newEntity(proj, shapes[i]); e.set("name", std::string(called[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }});
         act("model", "Terrain", [this] { newTerrain(); }, T("New object"));
         act("model", "Water", [this] { newWater(); }, T("New object"));
+        act("model", "Decal", [this] { newDecal(); }, T("New object"));
         for (int i = 0; i < IM_ARRAYSIZE(WEATHER); i++) all.push_back({T(WEATHER[i].name), T("Light and weather"), "light", [this, i] {
             const Weather& w = WEATHER[i];
             Json& env = sceneJson().ref("environment");

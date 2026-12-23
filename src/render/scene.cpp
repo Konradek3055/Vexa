@@ -523,7 +523,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         own->rayTrisOnCard = SIZE_MAX;
     }
     for (const Item3D& it : fd.items) {
-        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind == 2 || it.color.a < 0.999f || it.mat.alpha == 2) continue;
+        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind >= 2 || it.color.a < 0.999f || it.mat.alpha == 2) continue;
         const bool bends = it.boneOffset >= 0;
         const bool unlit = !it.lit || it.mat.unlit;
         if (unlit && !it.castShadow) continue;                                                // a painted sky
@@ -794,12 +794,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- objects → instances, sorted so that equal ones are drawn together
     struct Order { uint64_t key; int item; float depth; };
     std::vector<Order> order;
-    std::vector<int> waters;
+    std::vector<int> waters, decals;
     order.reserve(fd.items.size());
     for (size_t i = 0; i < fd.items.size(); i++) {
         const Item3D& it = fd.items[i];
         if (it.mesh < 0 || (size_t)it.mesh >= meshes.size() || it.color.a <= 0.002f || !mesh((size_t)it.mesh, meshes[(size_t)it.mesh]).verts) continue;
         if (it.mat.kind == 2) { waters.push_back((int)i); continue; }
+        if (it.mat.kind == 3) { decals.push_back((int)i); continue; }
         const bool blended = it.mat.alpha == 2 || it.color.a < 0.999f;
         uint64_t k = ((uint64_t)it.mesh + 1) << 32;
         for (int t : {it.mat.texAlbedo, it.mat.texNormal, it.mat.texMR, it.mat.texEmissive, it.mat.texOcc}) k = (k ^ (uint64_t)(t + 2)) * 0x9E3779B97F4A7C15ull, k ^= k >> 31;
@@ -823,6 +824,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         }
     }
     std::vector<InstanceData> inst(order.size());
+    const auto byte = [](float x) { return (uint32_t)(std::clamp(x, 0.0f, 1.0f) * 255 + 0.5f); };
     batches.clear();
     spheres.assign(order.size(), {});
     std::unordered_map<uint64_t, M4> models;
@@ -870,7 +872,6 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (mirrored) f |= MIRRORED;
         o.flags[0] = f;
         o.flags[1] = o.flags[3] = (uint32_t)std::max(0, it.boneOffset);
-        const auto byte = [](float x) { return (uint32_t)(std::clamp(x, 0.0f, 1.0f) * 255 + 0.5f); };
         o.flags[2] = byte(m.coat) | byte(m.thin) << 8 | byte(m.velvet) << 16;
         if (skinned && it.id) {
             if (const auto was = v.lastBoneAt.find(it.id); was != v.lastBoneAt.end() && v.hasLast && (size_t)(was->second + it.boneCount) * 12 <= v.lastBones.size()) o.flags[3] = (uint32_t)(fd.bones.size() / 16) + (uint32_t)was->second;
@@ -897,6 +898,19 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.color = lin(it.color, it.color.a);
         o.emissive = {0.9f, 0.95f, 1, 0};
         o.pattern = {it.mat.extra[0], it.mat.extra[1], it.mat.extra[2], it.mat.extra[3]};
+        inst.push_back(o);
+    }
+    for (int i : decals) {
+        const Item3D& it = fd.items[(size_t)i];
+        const Material& m = it.mat;
+        InstanceData o{};
+        rows(it.model, o.now);
+        rows(it.model, o.before);
+        o.color = lin(it.color, it.color.a);
+        o.surface = {std::clamp(m.rough, 0.0f, 1.0f), std::clamp(m.metal, 0.0f, 1.0f), m.normalScale, it.emissive};
+        o.pattern2 = {0, 1, m.uvScale[0], m.uvScale[1]};
+        o.flags[0] = (texture(m.texAlbedo, textures) ? HAS_COLOR : 0) | (texture(m.texNormal, textures) ? HAS_NORMAL : 0) | (!it.lit || m.unlit ? UNLIT : 0);
+        o.flags[2] = byte(m.coat) | byte(m.thin) << 8 | byte(m.velvet) << 16;
         inst.push_back(o);
     }
     fill(instances, BufUse::Storage, inst.data(), inst.size() * sizeof(InstanceData), sizeof(InstanceData));
@@ -1219,6 +1233,36 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         behind[7] = fd.realSky && cloudNoise ? cloudNoise : noClouds;
         dev.bind(dev.set(0, behind));
         dev.draw(3);
+        dev.endPass();
+    }
+    if (!decals.empty()) {                                  // pictures on whatever is in their boxes, with the light that is there
+        PassDesc p;
+        p.color = {{v.color, 0, 0, Load::Keep}};
+        p.reads = litReads;
+        p.reads.push_back(v.depth);
+        p.reads.push_back(v.normal);
+        p.name = "decals";
+        dev.pass(p);
+        dev.bind(dev.set(0, lit));
+        PipeDesc d;
+        d.vs = "meshVs"; d.ps = quality.rays ? "decalRayPs" : "decalPs"; d.layout = Layout::Mesh; d.color = {COLOR}; d.cull = Cull::Front; d.blend = Blend::KeepAlpha;
+        dev.bind(dev.pipeline(d));
+        for (size_t i = 0; i < decals.size(); i++) {
+            const Item3D& it = fd.items[(size_t)decals[i]];
+            const V3 x = it.model.dir(V3(0.5f, 0, 0)), y = it.model.dir(V3(0, 0.5f, 0)), z = it.model.dir(V3(0, 0, 0.5f));
+            if (!sees(camPlanes, it.model.point(V3(0, 0, 0)), std::sqrt(x.dot(x) + y.dot(y) + z.dot(z)))) { stats.culled++; continue; }
+            std::vector<View> s(8);
+            Texture *t = texture(it.mat.texAlbedo, textures), *n = texture(it.mat.texNormal, textures);
+            s[0] = t ? t : dev.white(); s[1] = n ? n : flatNormal; s[5] = v.normal; s[6] = v.depth;
+            dev.bind(dev.set(1, s));
+            const Mesh& g = own->meshes[(size_t)it.mesh];
+            dev.vertices(g.verts);
+            dev.indices(g.index);
+            const uint32_t c[4] = {(uint32_t)(order.size() + waters.size() + i)};
+            dev.constants(2, c, sizeof c);
+            dev.drawIndexed(g.lods[0].count, 0);
+            stats.draws++;
+        }
         dev.endPass();
     }
     if (air) {

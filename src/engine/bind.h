@@ -19,7 +19,7 @@ using vx::VM;
 /** "#ff8800", "red" or (r, g, b); an error in the script when it is none of them. */
 Color parseColor(VM& vm, Value v, Color def = {});
 
-inline const char* const SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water"};
+inline const char* const SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water", "decal"};
 
 inline ObjStr* K(VM& vm, const char* s) { return vm.str(s); }
 

@@ -46,7 +46,7 @@ const Tool TOOLS[] = {
     {"project_info", "What is in the project", "Scenes with their objects (id, name, kind, position), scripts, assets, films, prefabs and mistakes in scripts.", R"({"type":"object","properties":{}})", true},
     {"objects_get", "Read objects", "All fields of objects. Without ids: all objects of the scene, and its environment (sky, sun, fog, picture).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}}}})", true},
-    {"objects_add", "Add objects", "Adds objects to a scene and returns their ids. Fields: name, shape (cube sphere plane cylinder cone pyramid disc torus capsule water) or model (an asset), pos, rot, scale [x,y,z], color \"#rrggbb\", "
+    {"objects_add", "Add objects", "Adds objects to a scene and returns their ids. Fields: name, shape (cube sphere plane cylinder cone pyramid disc torus capsule water decal) or model (an asset), pos, rot, scale [x,y,z], color \"#rrggbb\", "
      "texture, normal_map, roughness, metal, emissive, coat (varnish 0-1), light_through (leaves, skin, wax 0-1), velvet (cloth 0-1), pattern (checker grid noise stripes bricks wood tiles stone concrete metal), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
      "parent (id), script (name of a class), tag, visible, shadow, animation (a clip of the model), sound.",
      R"({"type":"object","properties":{"scene":{"type":"string"},"objects":{"type":"array","items":{"type":"object"}}},"required":["objects"]})", false},

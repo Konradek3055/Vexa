@@ -25,8 +25,8 @@ namespace vxe {
 namespace {
 
 const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern", "pattern_color", "pattern_scale", "lit"};
-const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water"};
-const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water"};
+const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water", "decal"};
+const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water", "Decal"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
 const char* BODY_NAMES[] = {"None", "Static (wall, floor)", "Dynamic", "Kinematic (moved by a script)", "Character"};
 const char* COLLIDERS[] = {"", "box", "sphere", "capsule", "hull", "mesh", "none"};
@@ -203,9 +203,9 @@ void Editor::inspector() {
         if (e["model"].str().empty()) {
             std::string sh = e["shape"].str("cube");
             int idx = 0;
-            for (int i = 0; i < 10; i++) if (sh == SHAPES[i]) idx = i;
+            for (int i = 0; i < 11; i++) if (sh == SHAPES[i]) idx = i;
             label("Shape");
-            if (ImGui::Combo("##ksztalt", &idx, SHAPE_NAMES, 10)) { e.set("shape", SHAPES[idx]); ch = rebuildNeeded = true; }
+            if (ImGui::Combo("##ksztalt", &idx, SHAPE_NAMES, 11)) { e.set("shape", SHAPES[idx]); ch = rebuildNeeded = true; }
         }
         if (assetField("3D model", e, "model", "model")) { ch = rebuildNeeded = true; if (e["color"].str() == "#e0e0e0") e.set("color", "#ffffff"); }
         if (!e["model"].str().empty()) {

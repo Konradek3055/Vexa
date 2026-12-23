@@ -665,6 +665,48 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     return light(s, i.world, i.now.w, i.pos.xy, Instances[i.id].flags.x, 0.0);
 }
 
+#ifndef GRASS
+/** A picture on whatever lies in the box of the instance; it comes from above, along Y. SceneDepth: how far things are, SceneColor: normals and roughness. */
+float4 decalPs(VsOut i) : SV_Target {
+    const Instance I = Instances[i.id];
+    const int3 at = int3(i.pos.xy, 0);
+    const float z = SceneDepth.Load(at);
+    const float3 w = worldAt(i.pos.xy * Screen.zw, max(z, 1e-7));
+    const float3 wx = ddx(w), wy = ddy(w);
+    const float3 cx = float3(I.row0.x, I.row1.x, I.row2.x), cy = float3(I.row0.y, I.row1.y, I.row2.y), cz = float3(I.row0.z, I.row1.z, I.row2.z);
+    const float3 d = w - float3(I.row0.w, I.row1.w, I.row2.w);
+    const float3 p = float3(dot(cx, d) / max(dot(cx, cx), 1e-9), dot(cy, d) / max(dot(cy, cy), 1e-9), dot(cz, d) / max(dot(cz, cz), 1e-9));
+    if (z <= 0.0 || any(abs(p) > 0.5)) discard;
+    const float4 under = SceneColor.Load(at);
+    const float3 n = normalize(under.xyz), X = normalize(cx), Y = normalize(cy), Z = normalize(cz);
+    float a = I.color.a * smoothstep(0.08, 0.4, dot(n, Y)) * smoothstep(0.5, 0.4, abs(p.y));       // not down the sides of things
+    float2 uv = (p.xz + 0.5) * I.pattern2.zw;
+    const float pixel = min(length(wx), length(wy));                                                 // at the edges of things one of them is far too long
+    Surface s = (Surface)0;
+    s.base = I.color.rgb;
+    if (I.flags.x & HAS_COLOR) {
+        float2 size;
+        AlbedoTex.GetDimensions(size.x, size.y);
+        const float4 t = AlbedoTex.SampleLevel(Repeat, uv, max(0.0, log2(pixel * max(size.x * I.pattern2.z / length(cx), size.y * I.pattern2.w / length(cz))) + Ambient.w));
+        s.base *= t.rgb; a *= t.a;
+    } else a *= smoothstep(1.0, 0.55, length(p.xz) * 2.0 + (noise3(float3(p.xz * 9.0, I.row0.w * 7.0 + I.row2.w * 3.0)) - 0.3) * 0.45);      // a spot
+    if (a < 0.004) discard;
+    s.n = s.face = n;
+    if (I.flags.x & HAS_NORMAL) {
+        float2 size;
+        NormalTex.GetDimensions(size.x, size.y);
+        const float3 tn = NormalTex.SampleLevel(Repeat, uv, max(0.0, log2(pixel * size.x * I.pattern2.z / length(cx)) + Ambient.w)).xyz * 2.0 - 1.0;
+        s.n = normalize(n * max(tn.z, 0.1) + (X * tn.x - Z * tn.y) * I.surface.z);
+    }
+    s.rough = clamp(min(I.surface.x, lerp(1.0, under.w, World.x)), 0.045, 1.0);                      // wet, where the ground is wet
+    s.metal = I.surface.y;
+    s.coat = (I.flags.z & 255) / 255.0; s.thin = (I.flags.z >> 8 & 255) / 255.0; s.velvet = (I.flags.z >> 16 & 255) / 255.0;
+    s.occ = 1.0; s.alpha = 1.0;
+    s.emissive = s.base * I.surface.w * 2.0;
+    return float4(light(s, w, mul(ViewProjStill, float4(w, 1.0)).w, i.pos.xy, I.flags.x & UNLIT, 0.0).rgb, a);
+}
+#endif
+
 /** White where a selected object is. */
 float4 maskPs(VsOut i) : SV_Target { return 1.0; }
 

@@ -137,7 +137,7 @@ Every answer is one line of JSON with `ok` (and `error` when something went wron
 Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbox`: no files, network or system; limits for the instructions per
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
-haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
+haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)
@@ -206,6 +206,8 @@ y = ground.height_at(10, 5)
 * Colliders: `collider="box" | "sphere" | "capsule" | "hull" | "mesh" | "none"`, `mass`, `bounce`, `friction`, `damping`, `spin_damping`,
   `upright=True` (does not tip over), `fast=True` (does not fly through thin walls).
 * Pushing: `e.impulse(x, y, z)`, `e.force(…)`, `e.twist(…)`, the fields `vx vy vz` and `spin_x spin_y spin_z`, `explode(x, y, z, radius, speed)`.
+* Decals: the shape `decal` puts its texture (or a soft spot of its colour) on whatever lies in its box, from above along its Y, lit like everything else: dirt, paint, signs, holes.
+  `mark(hit, size=0.3, texture="hole.png")` puts one where a `raycast` met something; of more than 256 the oldest go.
 * Looking: `raycast(x, y, z, dx, dy, dz, max=100, radius=0)`, `bodies_in(x, y, z, radius)`.
 * Joints: `joint(a, b, kind="distance" | "fixed" | "hinge" | "ball" | "slider" | "spring", anchor=…, axis=…, limits=(low, high), motor=…, force=…, breaks=…)`, `unjoint(a, b)`.
 * Cars: `e.car(wheels, …)`, then `e.drive(gas, steer, brake)`, `e.speed()`.

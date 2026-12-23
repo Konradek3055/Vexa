@@ -382,6 +382,7 @@ private:
     void newTerrain();
     void seeFar(float metres);
     void newWater();
+    void newDecal();
     bool inspectorWater(Json& e);
     void inspectorTerrain(const std::string& name);
     bool terrainBrush(float mx, float my, float vw, float vh, bool hovered, float dt);

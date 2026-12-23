@@ -494,7 +494,7 @@ void Engine::bind() {
     bindWorld();
     bindFilm();
     // ---- making objects
-    def("spawn", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+    const vx::NativeFn spawn = [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string shape = "cube";
         Value sv = argOrKw(argc, a, 0, k, "shape");
         if (sv.isObj() && sv.o()->type == vx::OT::Str) shape = ((ObjStr*)sv.o())->s;
@@ -505,7 +505,7 @@ void Engine::bind() {
         const bool isModel = ex == "glb" || ex == "gltf" || ex == "obj" || ex == "terrain";
         if (mesh < 0 && isModel) mesh = MESH_CUBE;
         if (mesh < 0 && shape == "light") mesh = MESH_SPHERE;
-        if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule, water)");
+        if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule, water, decal)");
         if (ents.size() >= 20000) vm.error("Too many objects in the scene (limit 20000)");
         auto e = std::make_unique<Entity>();
         e->order = ++made;
@@ -530,6 +530,7 @@ void Engine::bind() {
             sx = vm.numArg(l[0], "size"); sy = vm.numArg(l[1], "size"); sz = vm.numArg(l[2], "size");
         }
         if (mesh == MESH_PLANE && !size.isObj() && !size.isNum()) { sx = sz = 10; }
+        if (mesh == MESH_DECAL && !size.isObj()) sy = 0.5;
         if (mesh == MESH_WATER) { if (!size.isObj() && !size.isNum()) sx = sz = 200; sy = 1; }
         f[vm.str("sx")] = Value::num(sx); f[vm.str("sy")] = Value::num(sy); f[vm.str("sz")] = Value::num(sz);
         f[vm.str("color")] = kw(k, "color").isNil() ? vm.strv(mesh == MESH_WATER ? "#1c6a78" : "white") : kw(k, "color");
@@ -550,6 +551,28 @@ void Engine::bind() {
         if (Value m = kw(k, "material"); !m.isNil()) { const std::string n = vm.toStr(m); if (!project["materials"].has(n)) vm.error("spawn(): the project has no material '" + n + "'"); wear(e.get(), project["materials"][n]); }
         ents.push_back(std::move(e));
         return Value::obj(in);
+    };
+    def("spawn", spawn);
+    // mark(hit, size=0.3, texture=…, color=…): a decal where a raycast met something, turned to the surface: holes of bullets, dirt, blood, paint. The oldest of more than 256 go
+    def("mark", [this, spawn](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value hit = argOrKw(argc, a, 0, k, "hit");
+        if (!hit.isObj() || hit.o()->type != vx::OT::Dict) vm.error("mark(): needs what raycast() gave");
+        const auto part = [&](const char* n) { const Value* v = ((vx::ObjDict*)hit.o())->look(vm.strv(n)); if (!v || !v->isNum()) vm.error("mark(): needs what raycast() gave"); return finite(v->n()); };
+        const double nx = part("nx"), ny = part("ny"), nz = part("nz"), size = std::clamp(finite(num(vm, argc, a, 1, k, "size", 0.3)), 0.001, 1000.0);
+        KwArgs more;
+        bool colored = false;
+        if (k) for (auto& [n, v] : *k) if (n->s != "hit" && n->s != "size") { more.push_back({n, v}); colored |= n->s == "color" || n->s == "texture" || n->s == "material"; }
+        Value at[4] = {vm.strv("decal"), Value::num(part("x")), Value::num(part("y")), Value::num(part("z"))};
+        const Value made = spawn(vm, 4, at, &more);
+        auto& f = ((ObjInst*)made.o())->fields;
+        f[vm.str("sx")] = f[vm.str("sz")] = Value::num(size);
+        f[vm.str("sy")] = Value::num(std::max(0.1, size * 0.5));
+        f[vm.str("rx")] = Value::num(std::acos(std::clamp(ny, -1.0, 1.0)) * 57.29578);
+        f[vm.str("ry")] = Value::num(std::atan2(nx, nz) * 57.29578);
+        if (!colored) f[vm.str("color")] = vm.strv("#15120f");
+        marks.push_back(ents.back()->order);
+        if (marks.size() > 256) { for (auto& e : ents) if (e->order == marks.front()) e->dead = true; marks.pop_front(); }
+        return made;
     });
     def("find", [this](VM& vm, int, Value* a, const KwArgs*) {
         for (auto& e : ents) {
@@ -688,7 +711,7 @@ void Engine::bind() {
         if (phys.ray(o, d, maxd, radius, skip, h)) best = h;
         // things that are only seen: their boxes
         for (auto& e : ents) {
-            if (e->dead || !e->visible || e.get() == skip || e->light || ((e->body != 0 || e->trigger) && e->collider != 3)) continue;
+            if (e->dead || !e->visible || e.get() == skip || e->light || e->mesh == MESH_DECAL || ((e->body != 0 || e->trigger) && e->collider != 3)) continue;
             const Shape s = shapeOf(*e);
             const V3 rel = s.c - o;
             const float half[3] = {s.h.x + radius, s.h.y + radius, s.h.z + radius};
@@ -1574,6 +1597,7 @@ int Engine::pick(float px, float py) {
         if (hit && lands.count(e->model)) hit = rayLand(*e, camPos, d, t0, t1, t0);
         // planes are "behind" objects – they are picked only when nothing else was hit
         if (hit && e->model < 0 && (e->mesh == MESH_PLANE || e->mesh == MESH_WATER)) t0 += 1000;
+        if (hit && e->model < 0 && e->mesh == MESH_DECAL) t0 += 500;
         if (hit && t0 < bt) { bt = t0; best = e.get(); }
     }
     return best ? (int)fieldNum(*vmp, best->inst, "_id", 0) : 0;
@@ -1609,7 +1633,7 @@ void Engine::sync() {
         { auto sc = in->fields.find(vm.str("_scripts")); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
         e->emissive = (float)fieldNum(vm, in, "emissive", 0);
         e->visible = fieldNum(vm, in, "visible", 1) != 0;
-        e->shadow = fieldNum(vm, in, "shadow", e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER ? 0 : 1) != 0;
+        e->shadow = fieldNum(vm, in, "shadow", e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
         e->lit = fieldNum(vm, in, "lit", 1) != 0;
         e->mat.rough = (float)fieldNum(vm, in, "roughness", 0.6);
         e->mat.metal = (float)fieldNum(vm, in, "metal", 0);
@@ -1658,7 +1682,8 @@ void Engine::sync() {
             e->foam = std::clamp((float)finite(fieldNum(vm, in, "foam", 0.8)), 0.0f, 2.0f);
             e->clearness = std::clamp((float)finite(fieldNum(vm, in, "clear", 4)), 0.05f, 100.0f);
             e->body = 0;
-        } else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
+        } else if (e->mesh == MESH_DECAL) { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; e->body = 0; }
+        else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
         else { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; }
         // textures on shapes and models
         const std::string* tn = strField(in, "texture");
@@ -2009,6 +2034,17 @@ void Engine::build3D() {
                 it.color.a = e->clearness;
                 it.castShadow = false;
                 it.model = M4::translate(V3(e->world.m[12], e->world.m[13], e->world.m[14])) * M4::scale(V3(e->scale.x, 1, e->scale.z));
+                fd.items.push_back(it);
+                continue;
+            }
+            if (e->mesh == MESH_DECAL) {
+                it.mat.kind = 3;
+                it.castShadow = false;
+                if (overlay && sel) {
+                    const V3 c = e->world.point(V3(0, 0, 0)), x = e->world.dir(V3(0.5f, 0, 0)), y = e->world.dir(V3(0, 0.5f, 0)), z = e->world.dir(V3(0, 0, 0.5f));
+                    const auto corner = [&](int i) { return c + x * (i & 1 ? 1.0f : -1.0f) + y * (i & 2 ? 1.0f : -1.0f) + z * (i & 4 ? 1.0f : -1.0f); };
+                    for (int i = 0; i < 8; i++) for (int b = 0; b < 3; b++) if (!(i & (1 << b))) { fd.lines.push_back({corner(i), corner(i | (1 << b))}); fd.lineColors.push_back(Color{1, 0.75f, 0.35f, 1}); }
+                }
                 fd.items.push_back(it);
                 continue;
             }
