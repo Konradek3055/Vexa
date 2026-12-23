@@ -34,9 +34,18 @@ std::string toHex(const float c[4], bool alpha) {
 void label(const char* t) { labelOf(T(t)); }
 void labelOf(const std::string& name) {
     const char* t = name.c_str();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(t);
-    ImGui::SameLine(std::max(labelWidth, ImGui::CalcTextSize(t).x + 16));
+    // one column for all names, so that the values stand under each other; a name that is too long is cut
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float room = labelWidth - (ImGui::GetCursorPosX() - ImGui::GetCursorStartPos().x) - 8, h = ImGui::GetFrameHeight();
+    std::string shown = name;
+    if (ImGui::CalcTextSize(t).x > room) {
+        while (!shown.empty() && ImGui::CalcTextSize((shown + "…").c_str()).x > room) { do shown.pop_back(); while (!shown.empty() && ((unsigned char)shown.back() & 0xC0) == 0x80 && shown.size() > 1); if (!shown.empty() && ((unsigned char)shown.back() & 0xC0) == 0xC0) shown.pop_back(); }
+        shown += "…";
+    }
+    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x, p.y + (h - ImGui::GetFontSize()) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text, 0.86f), shown.c_str());
+    ImGui::Dummy(ImVec2(std::max(room, 1.0f), h));
+    if (shown.size() != name.size() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t);
+    ImGui::SameLine(labelWidth);
     ImGui::SetNextItemWidth(-1);
 }
 
@@ -45,25 +54,23 @@ bool vec3Row(const char* name, Json& obj, const char* key, float speed, float de
     const Json& a = obj[key];
     for (int i = 0; i < 3 && a.isArr(); i++) v[i] = (float)a[(size_t)i].num(def);
     ImGui::PushID(key);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(T(name));
-    ImGui::SameLine(labelWidth);
+    label(name);
     float full = ImGui::GetContentRegionAvail().x - (lock ? 26 : 0);
-    float w = (full - 3 * 16 - 8) / 3;
+    float w = (full - 8) / 3;
     bool ch = false;
-    const ImU32 cols[3] = {IM_COL32(200, 55, 55, 255), IM_COL32(85, 170, 45, 255), IM_COL32(50, 105, 215, 255)};
+    const ImU32 cols[3] = {IM_COL32(225, 70, 66, 255), IM_COL32(108, 190, 62, 255), IM_COL32(66, 128, 240, 255)};
     const char* ax[3] = {"X", "Y", "Z"};
     float before[3] = {v[0], v[1], v[2]};
     for (int i = 0; i < 3; i++) {
         if (i) ImGui::SameLine(0, 4);
         ImVec2 p = ImGui::GetCursorScreenPos();
         float hgt = ImGui::GetFrameHeight();
-        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + 16, p.y + hgt), cols[i], 3, ImDrawFlags_RoundCornersLeft);
-        ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 4, p.y + (hgt - ImGui::GetFontSize()) * 0.5f), IM_COL32(255, 255, 255, 255), ax[i]);
-        ImGui::SetCursorScreenPos(ImVec2(p.x + 16, p.y));
         ImGui::SetNextItemWidth(w);
         ImGui::PushID(i);
         if (ImGui::DragFloat("##v", &v[i], speed, 0, 0, "%.3g")) ch = true;
+        // the axis: a line in its colour, and its name when the mouse is there
+        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + 4, p.y + hgt), cols[i], 4, ImDrawFlags_RoundCornersLeft);
+        if (ImGui::IsItemHovered() && !ImGui::IsItemActive()) ImGui::SetTooltip("%s", ax[i]);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Right)) { v[i] = def; ch = true; }
         ImGui::PopID();
     }
@@ -92,7 +99,7 @@ bool colorRow(const char* name, Json& obj, const char* key, const char* def, boo
     if (!parseHex(obj[key].str(def), c)) parseHex(def, c);
     label(name);
     ImGui::PushID(key);
-    const ImGuiColorEditFlags hex = labelWidth < 120 ? ImGuiColorEditFlags_DisplayHex : 0;
+    const ImGuiColorEditFlags hex = ImGui::CalcItemWidth() < 260 ? ImGuiColorEditFlags_DisplayHex : 0;
     bool ch = alpha ? ImGui::ColorEdit4("##c", c, hex | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf) : ImGui::ColorEdit3("##c", c, hex);
     ImGui::PopID();
     if (ch) obj.set(key, toHex(c, alpha));

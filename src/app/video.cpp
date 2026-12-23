@@ -13,12 +13,17 @@
 #include "video.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <thread>
 
 #include "../core/png.h"
 
@@ -259,6 +264,9 @@ public:
 #ifdef _WIN32
 template <class T> struct Com { T* p = nullptr; ~Com() { if (p) p->Release(); } T* operator->() const { return p; } T** operator&() { if (p) { p->Release(); p = nullptr; } return &p; } operator T*() const { return p; } };
 
+const GUID AV1 = {0x31305641, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};                       // MFVideoFormat_AV1, which older headers do not have
+const GUID VIDEO_ENCODER = {0xf79eac7d, 0xe545, 0x4387, {0xbd, 0xee, 0xd6, 0x47, 0xd7, 0xbd, 0xe4, 0x2a}};             // MFT_CATEGORY_VIDEO_ENCODER
+
 struct Mf {
     HMODULE plat = LoadLibraryW(L"mfplat.dll"), rw = LoadLibraryW(L"mfreadwrite.dll");
     template <class F> static F* get(HMODULE m, const char* n) { return m ? reinterpret_cast<F*>(reinterpret_cast<void*>(GetProcAddress(m, n))) : nullptr; }
@@ -268,7 +276,19 @@ struct Mf {
     decltype(&MFCreateSample) sample = get<std::remove_pointer_t<decltype(&MFCreateSample)>>(plat, "MFCreateSample");
     decltype(&MFCreateMemoryBuffer) buffer = get<std::remove_pointer_t<decltype(&MFCreateMemoryBuffer)>>(plat, "MFCreateMemoryBuffer");
     decltype(&MFCreateSinkWriterFromURL) writer = get<std::remove_pointer_t<decltype(&MFCreateSinkWriterFromURL)>>(rw, "MFCreateSinkWriterFromURL");
+    decltype(&MFTEnumEx) list = get<std::remove_pointer_t<decltype(&MFTEnumEx)>>(plat, "MFTEnumEx");
     bool ok = false;
+    /** Is there an encoder, in the card or in Windows? */
+    bool encodes(const GUID& what) const {
+        if (!ok || !list) return false;
+        MFT_REGISTER_TYPE_INFO to{MFMediaType_Video, what};
+        IMFActivate** found = nullptr;
+        UINT32 n = 0;
+        const bool good = SUCCEEDED(list(VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, nullptr, &to, &found, &n)) && n > 0;
+        for (UINT32 i = 0; i < n; i++) found[i]->Release();
+        if (found) CoTaskMemFree(found);
+        return good;
+    }
     Mf() { ok = startup && mediaType && attributes && sample && buffer && writer && SUCCEEDED(startup(MF_VERSION, MFSTARTUP_LITE)); }
 };
 Mf& mf() { static Mf m; return m; }
@@ -292,7 +312,7 @@ public:
     }
     LONGLONG at(int64_t frame) const { return (LONGLONG)std::llround((double)frame * 1e7 / o.fps); }
     Mp4(const std::string& path, VideoOptions opt) : o(std::move(opt)), w(o.width & ~1), h(o.height & ~1) {
-        by = "H.264";
+        by = o.codec == "h265" ? "H.265" : o.codec == "av1" ? "AV1" : "H.264";
         co = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
         if (!mf().ok) { error = "This Windows has no Media Foundation (the editions N need the Media Feature Pack): choose .avi"; return; }
         Com<IMFAttributes> a;
@@ -320,16 +340,17 @@ public:
         Com<IMFMediaType> to, from;
         if (!check(mf().mediaType(&to), "Media type") || !check(mf().mediaType(&from), "Media type")) return false;
         common(to);
-        to->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+        const bool hevc = o.codec == "h265", av1 = o.codec == "av1";
+        to->SetGUID(MF_MT_SUBTYPE, hevc ? MFVideoFormat_HEVC : av1 ? AV1 : MFVideoFormat_H264);
         // bits for a pixel: 0.05 looks like the web, 0.35 like the original
         const double bits = 0.04 + 0.36 * std::pow(std::clamp(o.quality, 1, 100) / 100.0, 2);
-        to->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)std::clamp(bits * w * h * o.fps, 1e6, 200e6));
-        to->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
-        if (!check(out->AddStream(to, &video), "The encoder for H.264")) return false;
+        to->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)std::clamp(bits * (hevc ? 0.6 : av1 ? 0.5 : 1.0) * w * h * o.fps, 1e6, 240e6));
+        if (!hevc && !av1) to->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
+        if (!check(out->AddStream(to, &video), ("The encoder for " + by).c_str())) return false;
         common(from);
         from->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
         from->SetUINT32(MF_MT_DEFAULT_STRIDE, (UINT32)w);
-        if (!check(out->SetInputMediaType(video, from, nullptr), "The encoder for H.264")) return false;
+        if (!check(out->SetInputMediaType(video, from, nullptr), ("The encoder for " + by).c_str())) return false;
         if (!o.sound.empty()) {
             Com<IMFMediaType> at, af;
             if (!check(mf().mediaType(&at), "Media type") || !check(mf().mediaType(&af), "Media type")) return false;
@@ -400,52 +421,315 @@ public:
     }
     ~Mp4() override { close(); }
 };
-#elif !defined(__ANDROID__)
-class Mp4 : public Video {
-public:
-    VideoOptions o;
-    FILE* p = nullptr;
-    std::string sound;
-    static std::string quoted(const std::string& s) { std::string r = "'"; for (char c : s) if (c == '\'') r += "'\\''"; else r += c; return r + "'"; }
-    Mp4(const std::string& path, VideoOptions opt) : o(std::move(opt)) {
-        by = "H.264 (ffmpeg)";
-        std::string cmd = "ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgba -s " + std::to_string(o.width) + "x" + std::to_string(o.height) + " -r " + std::to_string(o.fps) + " -i -";
-        if (!o.sound.empty()) {
-            sound = path + ".wav.part";
-            std::ofstream f(fs::u8path(sound), std::ios::binary);
-            f << wav(o.sound, o.rate);
-            cmd += " -i " + quoted(sound) + " -c:a aac -b:a 192k";
-        }
-        const int crf = (int)std::lround(38 - 0.24 * std::clamp(o.quality, 1, 100));
-        cmd += " -c:v libx264 -preset medium -crf " + std::to_string(crf) + " -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=yuv420p' -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart " + quoted(path);
-        p = popen(cmd.c_str(), "w");
-        if (!p) error = "ffmpeg does not start";
-    }
-    bool frame(const uint8_t* rgba) override {
-        const size_t n = (size_t)o.width * (size_t)o.height * 4;
-        if (error.empty() && (!p || fwrite(rgba, 1, n, p) != n)) error = "ffmpeg stopped";
-        return error.empty();
-    }
-    std::string close() override {
-        if (p) { const int r = pclose(p); p = nullptr; if (r && error.empty()) error = "ffmpeg could not make the file"; std::error_code ec; if (!sound.empty()) fs::remove(fs::u8path(sound), ec); }
-        return error;
-    }
-    ~Mp4() override { close(); }
-};
 #endif
 
-}  // namespace
+// ---------------------------------------------------------------- everything else: ffmpeg, a program of its own that gets the pictures through a pipe
 
-bool canMp4() {
+#ifndef __ANDROID__
 #ifdef _WIN32
-    return mf().ok;
-#elif defined(__ANDROID__)
-    return false;
+/** ffmpeg.exe beside the program, in "ffmpeg" or "upscalers" there, or where Windows looks for programs. */
+const std::wstring& ffmpegPath() {
+    static const std::wstring found = [] {
+        wchar_t me[MAX_PATH * 4] = L"";
+        GetModuleFileNameW(nullptr, me, MAX_PATH * 4);
+        std::error_code ec;
+        for (const wchar_t* d : {L"ffmpeg.exe", L"ffmpeg/ffmpeg.exe", L"ffmpeg/bin/ffmpeg.exe"}) if (const fs::path p = fs::path(me).parent_path() / d; fs::exists(p, ec)) return p.wstring();
+        wchar_t out[MAX_PATH * 4] = L"";
+        return SearchPathW(nullptr, L"ffmpeg.exe", nullptr, MAX_PATH * 4, out, nullptr) ? std::wstring(out) : std::wstring();
+    }();
+    return found;
+}
+#endif
+bool hasFfmpeg() {
+#ifdef _WIN32
+    return !ffmpegPath().empty();
 #else
     static const bool there = system("ffmpeg -version > /dev/null 2>&1") == 0;
     return there;
 #endif
 }
+
+class Ffmpeg : public Video {
+public:
+    VideoOptions o;
+    std::string sound;
+#ifdef _WIN32
+    HANDLE pipe = nullptr, process = nullptr;
+    static std::string quoted(const std::string& s) { return "\"" + s + "\""; }        // the name of a file has no " in Windows
+#else
+    FILE* pipe = nullptr;
+    static std::string quoted(const std::string& s) { std::string r = "'"; for (char c : s) if (c == '\'') r += "'\\''"; else r += c; return r + "'"; }
+#endif
+    Ffmpeg(const std::string& path, VideoOptions opt) : o(std::move(opt)) {
+        const std::string c = o.codec;
+        const int q = std::clamp(o.quality, 1, 100);
+        std::string cmd = "ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgba -s " + std::to_string(o.width) + "x" + std::to_string(o.height) + " -r " + std::to_string(o.fps) + " -i -";
+        if (!o.sound.empty()) {
+            sound = path + ".wav.part";
+            std::ofstream f(fs::u8path(sound), std::ios::binary);
+            f << wav(o.sound, o.rate);
+            cmd += " -i " + quoted(sound) + (c == "prores" || c == "ffv1" ? " -c:a pcm_s16le" : c == "vp9" ? " -c:a libopus -b:a 160k" : " -c:a aac -b:a 192k");
+        }
+        std::string pix = "yuv420p";
+        if (c == "h265") { by = "H.265"; cmd += " -c:v libx265 -preset medium -tag:v hvc1 -x265-params log-level=error -crf " + std::to_string((int)std::lround(41 - 0.24 * q)); }
+        else if (c == "av1") { by = "AV1"; cmd += " -c:v libsvtav1 -preset 6 -crf " + std::to_string((int)std::lround(60 - 0.42 * q)); }
+        else if (c == "vp9") { by = "VP9"; cmd += " -c:v libvpx-vp9 -row-mt 1 -deadline good -cpu-used 3 -b:v 0 -crf " + std::to_string((int)std::lround(56 - 0.4 * q)); }
+        else if (c == "prores") { by = "ProRes 422 HQ"; pix = "yuv422p10le"; cmd += " -c:v prores_ks -profile:v 3 -vendor apl0"; }
+        else if (c == "ffv1") { by = "FFV1"; pix = "bgr0"; cmd += " -c:v ffv1 -level 3 -slices 16"; }
+        else { by = "H.264"; cmd += " -c:v libx264 -preset medium -crf " + std::to_string((int)std::lround(38 - 0.24 * q)); }
+        by += " (ffmpeg)";
+        if (c == "ffv1") cmd += " -pix_fmt bgr0";
+        else cmd += " -vf " + quoted("scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=" + pix) + " -colorspace bt709 -color_primaries bt709 -color_trc bt709";
+        if (path.size() > 4 && path.substr(path.size() - 4) == ".mp4") cmd += " -movflags +faststart";
+        cmd += " " + quoted(path);
+#ifdef _WIN32
+        SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+        HANDLE in = nullptr, nothing = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+        if (!CreatePipe(&in, &pipe, &sa, 1 << 20)) { error = "ffmpeg does not start"; return; }
+        SetHandleInformation(pipe, HANDLE_FLAG_INHERIT, 0);
+        STARTUPINFOW si{};
+        si.cb = sizeof si;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = in; si.hStdOutput = nothing; si.hStdError = nothing;
+        PROCESS_INFORMATION pi{};
+        std::wstring line = L"\"" + ffmpegPath() + L"\"" + fs::u8path(cmd.substr(6)).wstring();
+        const bool ok = CreateProcessW(ffmpegPath().c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+        CloseHandle(in);
+        if (nothing != INVALID_HANDLE_VALUE) CloseHandle(nothing);
+        if (!ok) { error = "ffmpeg does not start"; return; }
+        CloseHandle(pi.hThread);
+        process = pi.hProcess;
+#else
+        pipe = popen(cmd.c_str(), "w");
+        if (!pipe) error = "ffmpeg does not start";
+#endif
+    }
+    bool frame(const uint8_t* rgba) override {
+        if (!error.empty()) return false;
+        size_t n = (size_t)o.width * (size_t)o.height * 4;
+#ifdef _WIN32
+        while (n) { DWORD did = 0; if (!pipe || !WriteFile(pipe, rgba, (DWORD)std::min<size_t>(n, 1 << 24), &did, nullptr) || !did) { error = "ffmpeg stopped"; return false; } rgba += did; n -= did; }
+#else
+        if (!pipe || fwrite(rgba, 1, n, pipe) != n) error = "ffmpeg stopped";
+#endif
+        return error.empty();
+    }
+    std::string close() override {
+#ifdef _WIN32
+        if (pipe) { CloseHandle(pipe); pipe = nullptr; }
+        if (process) { WaitForSingleObject(process, INFINITE); DWORD r = 1; GetExitCodeProcess(process, &r); CloseHandle(process); process = nullptr; if (r && error.empty()) error = "ffmpeg could not make the file: this ffmpeg may lack the encoder"; }
+#else
+        if (pipe) { const int r = pclose(pipe); pipe = nullptr; if (r && error.empty()) error = "ffmpeg could not make the file: this ffmpeg may lack the encoder"; }
+#endif
+        std::error_code ec;
+        if (!sound.empty()) { fs::remove(fs::u8path(sound), ec); sound.clear(); }
+        return error;
+    }
+    ~Ffmpeg() override { close(); }
+};
+#endif
+
+// ---------------------------------------------------------------- GIF
+
+/** Every frame has the 256 colours that suit it best, and a fine pattern between them; at most 50 frames in a second, more is not shown by anybody. */
+class Gif : public Video {
+public:
+    VideoOptions o;
+    std::ofstream f;
+    int64_t n = 0;
+    long long told = 0;
+    std::vector<uint8_t> px;
+    std::string out;
+    Gif(const std::string& path, VideoOptions opt) : o(std::move(opt)), f(fs::u8path(path), std::ios::binary) {
+        by = "GIF";
+        if (o.width > 65535 || o.height > 65535) { error = "This size cannot be written"; return; }
+        std::string h = "GIF89a";
+        const auto two = [&](int v) { h += (char)(v & 255); h += (char)(v >> 8 & 255); };
+        two(o.width); two(o.height);
+        h += (char)0x70; h += '\0'; h += '\0';
+        h += std::string("\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00", 19);          // for ever
+        f << h;
+        if (!f) error = "Cannot write " + path;
+    }
+    bool frame(const uint8_t* rgba) override {
+        if (!error.empty()) return false;
+        const long long until = std::llround((double)++n * 100 / o.fps), wait = until - told;
+        if (wait < 2) return true;
+        told = until;
+        static const int bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+        px.resize((size_t)o.width * (size_t)o.height);
+        // colours in 32 steps, counted; boxes of them are cut in two until there are 256 (Heckbert's median cut)
+        struct Bin { uint32_t n = 0; uint64_t sum[3] = {}; };
+        static thread_local std::vector<Bin> bins;
+        bins.assign(32768, {});
+        for (size_t i = 0; i < px.size(); i++) { const uint8_t* p = rgba + i * 4; Bin& b = bins[(size_t)(p[0] >> 3) << 10 | (size_t)(p[1] >> 3) << 5 | (size_t)(p[2] >> 3)]; b.n++; for (int k = 0; k < 3; k++) b.sum[k] += p[k]; }
+        std::vector<int> used;
+        for (int i = 0; i < 32768; i++) if (bins[(size_t)i].n) used.push_back(i);
+        struct Box { size_t from, to; double worth; int axis; };
+        const auto part = [](int bin, int axis) { return bin >> (10 - 5 * axis) & 31; };
+        const auto box = [&](size_t from, size_t to) {
+            Box b{from, to, 0, 0};
+            for (int k = 0; k < 3; k++) {
+                double n = 0, s = 0, q = 0;
+                for (size_t i = from; i < to; i++) { const double c = part(used[i], k), w = bins[(size_t)used[i]].n; n += w; s += c * w; q += c * c * w; }
+                const double v = (q - s * s / n) * (k == 1 ? 1.6 : k == 0 ? 1.1 : 0.7);
+                if (v > b.worth) { b.worth = v; b.axis = k; }
+            }
+            return b;
+        };
+        std::vector<Box> all = {box(0, used.size())};
+        while (all.size() < 256) {
+            const auto it = std::max_element(all.begin(), all.end(), [](const Box& a, const Box& b) { return a.worth < b.worth; });
+            if (it->worth <= 0) break;
+            const Box b = *it;
+            std::sort(used.begin() + (long)b.from, used.begin() + (long)b.to, [&](int x, int y) { const int p = part(x, b.axis), q = part(y, b.axis); return p != q ? p < q : x < y; });
+            double n = 0, half = 0;
+            for (size_t i = b.from; i < b.to; i++) n += bins[(size_t)used[i]].n;
+            size_t cut = b.from;
+            while (cut + 1 < b.to && half + bins[(size_t)used[cut]].n * 0.5 < n / 2) half += bins[(size_t)used[cut++]].n;
+            cut = std::clamp(cut, b.from + 1, b.to - 1);
+            *it = box(b.from, cut);
+            all.push_back(box(cut, b.to));
+        }
+        std::string table(768, '\0');
+        static thread_local std::vector<int16_t> which;
+        which.assign(32768, -1);
+        int colors[256][3] = {};
+        for (size_t i = 0; i < all.size(); i++) {
+            uint64_t n = 0, s[3] = {};
+            for (size_t k = all[i].from; k < all[i].to; k++) { const Bin& b = bins[(size_t)used[k]]; n += b.n; for (int c = 0; c < 3; c++) s[c] += b.sum[c]; }
+            for (int c = 0; c < 3; c++) { colors[i][c] = (int)(s[c] / std::max<uint64_t>(n, 1)); table[i * 3 + (size_t)c] = (char)colors[i][c]; }
+        }
+        for (int y = 0; y < o.height; y++) for (int x = 0; x < o.width; x++) {
+            const uint8_t* p = rgba + ((size_t)y * (size_t)o.width + (size_t)x) * 4;
+            const int d = bayer[(y & 3) * 4 + (x & 3)] - 7;
+            const int q[3] = {std::clamp(p[0] + d, 0, 255), std::clamp(p[1] + d, 0, 255), std::clamp(p[2] + d, 0, 255)};
+            int16_t& w = which[(size_t)(q[0] >> 3) << 10 | (size_t)(q[1] >> 3) << 5 | (size_t)(q[2] >> 3)];
+            if (w < 0) {
+                int best = INT_MAX;
+                for (size_t i = 0; i < all.size(); i++) {
+                    int e = 0;
+                    static const int much[3] = {3, 6, 2};
+                    for (int c = 0; c < 3; c++) { const int k = ((q[c] & 0xF8) | 4) - colors[i][c]; e += k * k * much[c]; }
+                    if (e < best) { best = e; w = (int16_t)i; }
+                }
+            }
+            px[(size_t)y * (size_t)o.width + (size_t)x] = (uint8_t)w;
+        }
+        out.clear();
+        const auto two = [&](int v) { out += (char)(v & 255); out += (char)(v >> 8 & 255); };
+        out += "\x21\xF9\x04"; out += (char)4; two((int)wait); out += '\0'; out += '\0';
+        out += ','; two(0); two(0); two(o.width); two(o.height); out += (char)0x87; out += table;
+        lzw();
+        f << out;
+        if (!f) error = "The disk is full, or the file cannot be written";
+        return error.empty();
+    }
+    void lzw() {
+        out += (char)8;
+        std::string block;
+        uint32_t bits = 0;
+        int have = 0, size = 9, next = 258;
+        const auto put = [&](int code) {
+            bits |= (uint32_t)code << have; have += size;
+            while (have >= 8) { block += (char)(bits & 255); bits >>= 8; have -= 8; if (block.size() == 255) { out += (char)255; out += block; block.clear(); } }
+        };
+        static thread_local std::vector<int16_t> child(4096 * 256);
+        std::fill(child.begin(), child.end(), (int16_t)-1);
+        put(256);
+        int now = px[0];
+        for (size_t i = 1; i < px.size(); i++) {
+            int16_t& c = child[(size_t)now * 256 + px[i]];
+            if (c >= 0) { now = c; continue; }
+            put(now);
+            if (next < 4096) { c = (int16_t)next++; if (next - 1 == 1 << size && size < 12) size++; }
+            else { put(256); std::fill(child.begin(), child.end(), (int16_t)-1); size = 9; next = 258; }
+            now = px[i];
+        }
+        put(now);
+        put(257);
+        if (have) block += (char)(bits & 255);
+        if (!block.empty()) { out += (char)block.size(); out += block; }
+        out += '\0';
+    }
+    std::string close() override { if (f.is_open()) { f << ';'; f.close(); if (!f && error.empty()) error = "The file could not be finished"; } return error; }
+};
+
+// ---------------------------------------------------------------- a thread of its own for the file: the graphics card goes on with the next frame
+
+class Beside : public Video {
+public:
+    std::unique_ptr<Video> to;
+    size_t bytes;
+    std::deque<std::vector<uint8_t>> waiting, spare;
+    std::mutex lock;
+    std::condition_variable news;
+    bool over = false;
+    std::string end;
+    std::thread work;
+    Beside(std::unique_ptr<Video> v, size_t frame) : to(std::move(v)), bytes(frame) {
+        by = to->by;
+        work = std::thread([this] {
+            for (;;) {
+                std::vector<uint8_t> f;
+                { std::unique_lock l(lock); news.wait(l, [&] { return over || !waiting.empty(); }); if (waiting.empty()) break; f = std::move(waiting.front()); waiting.pop_front(); }
+                const bool ok = to->frame(f.data());
+                std::lock_guard l(lock);
+                if (!ok && end.empty()) end = to->error.empty() ? "The file cannot be written" : to->error;
+                spare.push_back(std::move(f));
+                news.notify_all();
+            }
+        });
+    }
+    bool frame(const uint8_t* rgba) override {
+        std::unique_lock l(lock);
+        news.wait(l, [&] { return waiting.size() < 3; });
+        if (!end.empty()) { error = end; return false; }
+        std::vector<uint8_t> f;
+        if (!spare.empty()) { f = std::move(spare.front()); spare.pop_front(); }
+        f.assign(rgba, rgba + bytes);
+        waiting.push_back(std::move(f));
+        news.notify_all();
+        return true;
+    }
+    std::string close() override {
+        if (work.joinable()) { { std::lock_guard l(lock); over = true; } news.notify_all(); work.join(); const std::string e = to->close(); error = end.empty() ? e : end; }
+        return error;
+    }
+    ~Beside() override { close(); }
+};
+
+}  // namespace
+
+const std::vector<VideoKind>& videoKinds() {
+    static const std::vector<VideoKind> all = {
+        {"h264", ".mp4", "MP4 (H.264): small, for everywhere", true},
+        {"h265", ".mp4", "MP4 (H.265, HEVC): half the size, for 4K", true},
+        {"av1", ".mp4", "MP4 (AV1): the smallest, for new devices", true},
+        {"vp9", ".webm", "WebM (VP9): for web pages", true},
+        {"prores", ".mov", "MOV (ProRes 422 HQ): for cutting programs", false},
+        {"ffv1", ".mkv", "MKV (FFV1): without any loss", false},
+        {"gif", ".gif", "GIF: short loops without sound", false},
+        {"avi", ".avi", "AVI (Motion JPEG): large, always works", true},
+        {"png", ".png", "Pictures (PNG) and WAV: for other programs", false},
+    };
+    return all;
+}
+
+bool canVideo(const std::string& c) {
+    if (c == "gif" || c == "avi" || c == "png") return true;
+#ifdef __ANDROID__
+    return false;
+#else
+#ifdef _WIN32
+    if (c == "h264" && mf().ok) return true;
+    if ((c == "h265" || c == "av1") && mf().encodes(c == "av1" ? AV1 : MFVideoFormat_HEVC)) return true;
+#endif
+    return hasFfmpeg();
+#endif
+}
+
+bool canMp4() { return canVideo("h264"); }
 
 std::unique_ptr<Video> openVideo(const std::string& path, VideoOptions o, std::string& err) {
     err.clear();
@@ -455,18 +739,29 @@ std::unique_ptr<Video> openVideo(const std::string& path, VideoOptions o, std::s
     if (o.width < 2 || o.height < 2 || o.width > 16384 || o.height > 16384 || !(o.fps > 0)) { err = "This size cannot be written"; return nullptr; }
     std::error_code ec;
     if (const fs::path dir = fs::u8path(path).parent_path(); !dir.empty()) fs::create_directories(dir, ec);
+    if (o.codec.empty() || end != std::string([&] { for (const VideoKind& k : videoKinds()) if (o.codec == k.codec) return k.end; return ""; }())) {
+        o.codec.clear();
+        for (const VideoKind& k : videoKinds()) if (o.codec.empty() && end == k.end) o.codec = k.codec;
+    }
+    if (o.codec.empty()) { err = "A film is .mp4, .mov, .webm, .mkv, .gif, .avi or .png (a picture for every frame)"; return nullptr; }
+    const std::string c = o.codec;
+    if (!canVideo(c)) { err = c == "h264" || c == "h265" || c == "av1" ? "This system has no encoder for this .mp4: put ffmpeg beside the program, or choose .avi" : "This kind of file needs ffmpeg: install it, or put it beside the program"; return nullptr; }
+    const size_t bytes = (size_t)o.width * (size_t)o.height * 4;
     std::unique_ptr<Video> v;
-    if (end == ".avi") v = std::make_unique<Avi>(path, std::move(o));
-    else if (end == ".png") v = std::make_unique<Pictures>(path, std::move(o));
+    if (c == "avi") v = std::make_unique<Avi>(path, std::move(o));
+    else if (c == "png") v = std::make_unique<Pictures>(path, std::move(o));
+    else if (c == "gif") v = std::make_unique<Gif>(path, std::move(o));
 #ifndef __ANDROID__
-    else if (end == ".mp4") {
-        if (!canMp4()) { err = "This system cannot make .mp4 (on Linux it needs ffmpeg): choose .avi"; return nullptr; }
-        v = std::make_unique<Mp4>(path, std::move(o));
+#ifdef _WIN32
+    else if (mf().ok && (c == "h264" || ((c == "h265" || c == "av1") && mf().encodes(c == "av1" ? AV1 : MFVideoFormat_HEVC)))) {
+        v = std::make_unique<Mp4>(path, o);
+        if (!v->error.empty() && hasFfmpeg()) v = std::make_unique<Ffmpeg>(path, std::move(o));       // a size that the encoder of the card does not take
     }
 #endif
-    else { err = "A film is .mp4, .avi or .png (a picture for every frame)"; return nullptr; }
+    else v = std::make_unique<Ffmpeg>(path, std::move(o));
+#endif
     if (!v->error.empty()) { err = v->error; return nullptr; }
-    return v;
+    return std::make_unique<Beside>(std::move(v), bytes);
 }
 
 }  // namespace vxe

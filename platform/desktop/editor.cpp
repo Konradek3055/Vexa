@@ -201,9 +201,9 @@ bool button(const char* id, const char* kind, bool active, const char* tip, floa
     bool pressed = ImGui::InvisibleButton(id, ImVec2(size, size));
     bool hov = ImGui::IsItemHovered();
     ImDrawList* d = ImGui::GetWindowDrawList();
-    if (active) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(255, 138, 61, 255), 4);
+    if (active) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(255, 138, 61, hov ? 70 : 50), 5);
     else if (hov) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(255, 255, 255, 28), 4);
-    draw(kind, p.x + size * 0.12f, p.y + size * 0.12f, size * 0.76f, active ? IM_COL32(24, 20, 16, 255) : IM_COL32(210, 214, 220, 255));
+    draw(kind, p.x + size * 0.12f, p.y + size * 0.12f, size * 0.76f, active ? IM_COL32(255, 156, 88, 255) : IM_COL32(210, 214, 220, 255));
     if (hov && tip && *tip) ImGui::SetTooltip("%s", T(tip));
     return pressed;
 }
@@ -222,25 +222,25 @@ void applyTheme(bool phone) {
     st.ItemInnerSpacing = ImVec2(6, 4);
     st.IndentSpacing = 16;
     st.ScrollbarSize = 11;
-    st.GrabMinSize = 9;
-    st.WindowRounding = 0; st.ChildRounding = 4; st.FrameRounding = 4; st.PopupRounding = 6;
-    st.ScrollbarRounding = 6; st.GrabRounding = 4; st.TabRounding = 0;
+    st.GrabMinSize = 5;
+    st.WindowRounding = 0; st.ChildRounding = 6; st.FrameRounding = 5; st.PopupRounding = 8;
+    st.ScrollbarRounding = 6; st.GrabRounding = 3; st.TabRounding = 5;
     st.WindowBorderSize = 0; st.FrameBorderSize = 0; st.TabBorderSize = 0; st.PopupBorderSize = 1;
     st.TabBarOverlineSize = 2;
     st.WindowMenuButtonPosition = ImGuiDir_None;
-    st.DockingSeparatorSize = 2;
+    st.DockingSeparatorSize = 3;
     if (phone) { st.WindowPadding = ImVec2(12, 10); st.FramePadding = ImVec2(9, 8); st.ItemSpacing = ImVec2(8, 8); st.ScrollbarSize = 5; st.GrabMinSize = 16; st.FrameRounding = 7; st.ChildRounding = 8; st.TouchExtraPadding = ImVec2(3, 3); }
     ImVec4* c = st.Colors;
     auto g = [](float v, float a = 1) { return ImVec4(v * 0.93f, v, v * 1.13f, a); };
     ImVec4 accent(1.0f, 0.541f, 0.239f, 1), accentHi(1.0f, 0.64f, 0.38f, 1);
     c[ImGuiCol_Text] = ImVec4(0.88f, 0.89f, 0.91f, 1);
     c[ImGuiCol_TextDisabled] = ImVec4(0.50f, 0.52f, 0.55f, 1);
-    c[ImGuiCol_WindowBg] = g(0.142f);
-    c[ImGuiCol_ChildBg] = g(0.142f, 0);
+    c[ImGuiCol_WindowBg] = g(0.128f);
+    c[ImGuiCol_ChildBg] = g(0.128f, 0);
     c[ImGuiCol_PopupBg] = g(0.115f, 0.99f);
     c[ImGuiCol_Border] = g(0.2f);
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg] = g(0.085f);
+    c[ImGuiCol_FrameBg] = g(0.072f);
     c[ImGuiCol_FrameBgHovered] = g(0.115f);
     c[ImGuiCol_FrameBgActive] = g(0.14f);
     c[ImGuiCol_TitleBg] = g(0.095f);
@@ -268,10 +268,10 @@ void applyTheme(bool phone) {
     c[ImGuiCol_ResizeGripActive] = accentHi;
     c[ImGuiCol_Tab] = g(0.095f);
     c[ImGuiCol_TabHovered] = g(0.18f);
-    c[ImGuiCol_TabSelected] = g(0.142f);
+    c[ImGuiCol_TabSelected] = g(0.128f);
     c[ImGuiCol_TabSelectedOverline] = accent;
     c[ImGuiCol_TabDimmed] = g(0.095f);
-    c[ImGuiCol_TabDimmedSelected] = g(0.142f);
+    c[ImGuiCol_TabDimmedSelected] = g(0.128f);
     c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(accent.x, accent.y, accent.z, 0.45f);
     c[ImGuiCol_DockingPreview] = ImVec4(accent.x, accent.y, accent.z, 0.6f);
     c[ImGuiCol_DockingEmptyBg] = g(0.08f);
@@ -1409,20 +1409,20 @@ void Editor::hierarchy() {
                 ImVec2 rowPos = ImGui::GetCursorScreenPos();
                 const bool chosen = id == selected;
                 if (chosen) {
-                    const ImVec4 on(1.0f, 0.541f, 0.239f, 1);
+                    const ImVec4 on(1.0f, 0.541f, 0.239f, 0.2f);
                     for (ImGuiCol k : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive}) ImGui::PushStyleColor(k, on);
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.08f, 0.06f, 1));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
                 }
                 open = ImGui::TreeNodeEx("##n", fl, "      %s", name.c_str());
-                if (chosen) ImGui::PopStyleColor(4);
+                if (chosen) { ImGui::PopStyleColor(4); const ImVec2 q = ImGui::GetItemRectMax(); ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(ImGui::GetWindowPos().x + 3, rowPos.y), ImVec2(ImGui::GetWindowPos().x + 6, q.y), IM_COL32(255, 138, 61, 255), 1.5f); }
                 // icon of the kind
                 bool vis = e["visible"].boolean(true);
                 const char* kind = !e["light"].str().empty() ? "light" : !e["animation"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"
                                    : e["shape"].str() == "sphere" ? "sphere" : e["shape"].str() == "plane" ? "plane" : (vis ? "cube" : "empty");
-                ImU32 col = chosen ? IM_COL32(26, 20, 15, 255) : !e["prefab"].str().empty() ? IM_COL32(120, 195, 235, 255) : !e["light"].str().empty() ? IM_COL32(255, 210, 90, 255) : IM_COL32(170, 178, 190, 255);
+                ImU32 col = chosen ? IM_COL32(255, 176, 120, 255) : !e["prefab"].str().empty() ? IM_COL32(120, 195, 235, 255) : !e["light"].str().empty() ? IM_COL32(255, 210, 90, 255) : IM_COL32(170, 178, 190, 255);
                 float ix = rowPos.x + ImGui::GetTreeNodeToLabelSpacing() + depth * 0.0f;
                 icons::draw(kind, ix - 2, rowPos.y + 1, 18, col);
-                if (!e["script"].str().empty()) ImGui::GetWindowDrawList()->AddText(ImVec2(ix + 24 + ImGui::CalcTextSize(name.c_str()).x + 10, rowPos.y + 1), chosen ? IM_COL32(60, 35, 15, 255) : IM_COL32(120, 128, 140, 255), e["script"].str().c_str());   // drawn, not an item: the row stays one thing to click
+                if (!e["script"].str().empty()) ImGui::GetWindowDrawList()->AddText(ImVec2(ix + 24 + ImGui::CalcTextSize(name.c_str()).x + 10, rowPos.y + 1), chosen ? IM_COL32(255, 176, 120, 255) : IM_COL32(120, 128, 140, 255), e["script"].str().c_str());   // drawn, not an item: the row stays one thing to click
             }
             ImGui::PopStyleVar();
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) select(id);

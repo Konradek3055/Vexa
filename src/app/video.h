@@ -1,5 +1,8 @@
 // Writes a film to disk, frame by frame.
 //   .mp4   H.264 and AAC: by Windows itself (the encoder of the graphics card, when there is one); on Linux by ffmpeg, when it is installed
+//          codec: "h265" or "av1" instead, where Windows has an encoder for them (new cards do), or by ffmpeg
+//   .mov .webm .mkv   ProRes for cutting, VP9 for the web, FFV1 without any loss: by ffmpeg, when it is installed or lies beside the program
+//   .gif   short loops: made here
 //   .avi   every frame a JPEG, the sound as it is: made here, works everywhere, large files
 //   .png   a picture for every frame (name_0001.png …) and name.wav, for other video programs
 #pragma once
@@ -15,6 +18,7 @@ struct VideoOptions {
     int width = 1920, height = 1080;
     double fps = 30;
     int quality = 85;                       // 1…100
+    std::string codec;                      // see VideoKind; empty: by the ending of the file
     std::vector<int16_t> sound;             // left, right, …; the whole film
     int rate = 48000;
 };
@@ -31,7 +35,12 @@ public:
     std::string by;
 };
 
-/** The kind of file by its ending. */
+struct VideoKind { const char *codec, *end, *name; bool quality; };
+/** Everything that can be made, in the order of a menu. */
+const std::vector<VideoKind>& videoKinds();
+/** Does this system have what it needs? */
+bool canVideo(const std::string& codec);
+/** The kind of file by its codec, or by its ending. Works beside the caller: frames are written by a thread of its own. */
 std::unique_ptr<Video> openVideo(const std::string& path, VideoOptions o, std::string& err);
 /** Can this system write .mp4? */
 bool canMp4();

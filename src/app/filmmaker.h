@@ -21,6 +21,8 @@ struct FilmOrder {
     double from = 0, to = 0;                // seconds; to = 0: to the end
     int level = 2;                          // quality of the scene (Quality::of)
     int quality = 85;                       // of the file
+    std::string codec;                      // see videoKinds(); empty: by the ending
+    bool careful = false;                   // every picture is made, also where nothing moves and fewer give the same
     bool sound = true;
 };
 
@@ -58,6 +60,8 @@ public:
     const FilmOrder& what() const { return order; }
 
 private:
+    bool moves = false;                     // something changes within this frame
+    uint64_t looks = 0;
     gpu::Device& dev;
     FilmOrder order;
     std::unique_ptr<Engine> eng;

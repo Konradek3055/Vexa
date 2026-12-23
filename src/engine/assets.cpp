@@ -1,9 +1,14 @@
 // Import of assets: images (stb_image), glTF 2.0 / GLB (cgltf) with skinning and animations, OBJ + MTL.
 #include "assets.h"
 
+#include "../core/parallel.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <map>
 #include <sstream>
 
@@ -83,7 +88,7 @@ std::string base64Encode(const uint8_t* d, size_t n) {
     return out;
 }
 
-bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err) {
+static bool decodeAnew(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err) {
     int w, h, n;
     unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &n, 4);
     if (!px) { err = std::string("the image cannot be read: ") + stbi_failure_reason(); return false; }
@@ -103,6 +108,36 @@ bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::strin
     } else out.rgba.assign(px, px + (size_t)w * h * 4);
     stbi_image_free(px);
     out.w = w; out.h = h;
+    return true;
+}
+
+/** Pictures that were unpacked a moment ago are kept: the editor reads the same ones again whenever a game starts or a step is undone. */
+bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err) {
+    struct Kept { std::shared_ptr<const TextureData> t; uint64_t used; };
+    static std::mutex lock;
+    static std::map<std::pair<uint64_t, size_t>, Kept> kept;
+    static uint64_t clock = 0;
+    static size_t total = 0;
+#ifdef __ANDROID__
+    const size_t most = 96u << 20;
+#else
+    const size_t most = 1024u << 20;
+#endif
+    uint64_t h = 1469598103934665603ull;
+    size_t i = 0;
+    for (; i + 8 <= bytes.size(); i += 8) { uint64_t v; std::memcpy(&v, &bytes[i], 8); h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
+    for (; i < bytes.size(); i++) h = (h ^ bytes[i]) * 1099511628211ull;
+    const auto key = std::make_pair(h, bytes.size());
+    std::shared_ptr<const TextureData> known;
+    { std::lock_guard l(lock); if (const auto it = kept.find(key); it != kept.end()) { it->second.used = ++clock; known = it->second.t; } }
+    if (known) { out.rgba = known->rgba; out.w = known->w; out.h = known->h; return true; }
+    if (!decodeAnew(bytes, out, err)) return false;
+    if (out.rgba.size() > most / 4) return true;
+    auto t = std::make_shared<TextureData>();
+    t->rgba = out.rgba; t->w = out.w; t->h = out.h;
+    std::lock_guard l(lock);
+    if (kept.emplace(key, Kept{t, ++clock}).second) total += t->rgba.size();
+    while (total > most) { auto old = kept.begin(); for (auto it = kept.begin(); it != kept.end(); ++it) if (it->second.used < old->second.used) old = it; total -= old->second.t->rgba.size(); kept.erase(old); }
     return true;
 }
 
@@ -152,6 +187,17 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
 
     out.name = name;
     // ---- textures (images) in index order; made on first use as colour or data
+    // unpacking pictures takes most of the time of a model: all cores do it together
+    struct Unpacked { bool ok = false; TextureData td; };
+    std::vector<Unpacked> unpacked(data->images_count);
+    parallelFor(data->images_count, [&](size_t i) {
+        const cgltf_image& img = data->images[i];
+        std::string e;
+        try {
+            if (img.buffer_view) { if (const uint8_t* p = cgltf_buffer_view_data(img.buffer_view)) unpacked[i].ok = decodeImage(std::vector<uint8_t>(p, p + img.buffer_view->size), unpacked[i].td, e); }
+            else if (img.uri && !strncmp(img.uri, "data:", 5)) { const char* c = strchr(img.uri, ','); const std::string raw = base64Decode(c ? c + 1 : ""); unpacked[i].ok = decodeImage(std::vector<uint8_t>(raw.begin(), raw.end()), unpacked[i].td, e); }
+        } catch (std::exception&) { unpacked[i].ok = false; }                 // a picture too large for the memory: the model comes without it
+    });
     std::map<std::pair<const cgltf_image*, bool>, int> texCache;
     auto tex = [&](const cgltf_texture_view& tv, bool srgb) -> int {
         if (!tv.texture || !tv.texture->image) return -1;
@@ -160,30 +206,14 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         auto it = texCache.find(key);
         if (it != texCache.end()) return it->second;
         int idx = -1;
-        if (img->buffer_view) {
-            const uint8_t* p = cgltf_buffer_view_data(img->buffer_view);
-            std::vector<uint8_t> b(p, p + img->buffer_view->size);
-            TextureData td;
-            std::string e;
-            if (decodeImage(b, td, e)) {
+        if (img->buffer_view || (img->uri && !strncmp(img->uri, "data:", 5))) {
+            if (const Unpacked& u = unpacked[(size_t)(img - data->images)]; u.ok) {
+                TextureData td = u.td;
                 td.srgb = srgb;
                 td.name = name + "#" + std::to_string(img - data->images) + (srgb ? "" : "L");
                 idx = sink.addTexture(td.name, std::move(td));
             }
-        } else if (img->uri) {
-            std::string u = img->uri;
-            if (u.rfind("data:", 0) == 0) {
-                size_t c = u.find(',');
-                std::string raw = base64Decode(u.substr(c + 1));
-                TextureData td;
-                std::string e;
-                if (decodeImage(std::vector<uint8_t>(raw.begin(), raw.end()), td, e)) {
-                    td.srgb = srgb;
-                    td.name = name + "#" + std::to_string(img - data->images) + (srgb ? "" : "L");
-                    idx = sink.addTexture(td.name, std::move(td));
-                }
-            } else idx = sink.texture(ctx.dir + uriDecode(u.c_str()), srgb);
-        }
+        } else if (img->uri) idx = sink.texture(ctx.dir + uriDecode(img->uri), srgb);
         if (idx >= 0 && tv.texture->sampler && tv.texture->sampler->mag_filter == 9728) { /* NEAREST – the default stays */ }
         texCache[key] = idx;
         return idx;

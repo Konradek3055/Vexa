@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "../core/parallel.h"
 #include "../../third_party/meshoptimizer/meshoptimizer.h"
 #include "font_atlas.h"
 
@@ -164,6 +165,7 @@ void SceneRenderer::init() {
 void SceneRenderer::setQuality(const Quality& q) {
     for (Texture** t : {&atlas, &flatNormal, &black, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse}) if (*t) { dev.destroy(*t); *t = nullptr; }
     skyKey.clear();
+    drawnShadows.clear();
     ready = false;
     quality = q.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : q.level >= 3 ? 3 : 0, phone);
 }
@@ -346,7 +348,9 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if (g.t && g.version == td.version) return g.t;
     const Format f = td.srgb ? Format::SRGBA8 : Format::RGBA8;
     int mips = 1;
-    const std::vector<uint8_t> data = withMips(td, mips);
+    std::vector<uint8_t> data;
+    if (const auto it = own->prepared.find(i); it != own->prepared.end()) { if (it->second.version == td.version) { data = std::move(it->second.data); mips = it->second.mips; } own->prepared.erase(it); }
+    if (data.empty()) data = withMips(td, mips);
     if (g.t) dev.destroy(g.t);
     g.t = dev.texture({td.w, td.h, f, mips, 1, SAMPLED, false, td.name.c_str()}, data.data());
     g.version = td.version;
@@ -675,6 +679,17 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (a.key >> 63 && a.depth != b.depth) return a.depth > b.depth;                      // transparent: the farthest first
         return a.key != b.key ? a.key < b.key : a.item < b.item;
     });
+    {   // new pictures: their smaller versions are made by all cores together
+        std::vector<int> fresh;
+        for (const Order& q : order) { const Material& m = fd.items[(size_t)q.item].mat; for (int t : {m.texAlbedo, m.texNormal, m.texMR, m.texEmissive, m.texOcc}) if (t >= 0 && (size_t)t < textures.size() && ((size_t)t >= own->textures.size() || !own->textures[(size_t)t].t || own->textures[(size_t)t].version != textures[(size_t)t].version)) fresh.push_back(t); }
+        std::sort(fresh.begin(), fresh.end());
+        fresh.erase(std::unique(fresh.begin(), fresh.end()), fresh.end());
+        if (fresh.size() > 1) {
+            std::vector<SceneAssets::Small> made(fresh.size());
+            parallelFor(fresh.size(), [&](size_t k) { const TextureData& t = textures[(size_t)fresh[k]]; if (t.w < 1 || t.h < 1 || t.rgba.size() < (size_t)t.w * (size_t)t.h * 4) return; made[k].version = t.version; made[k].data = withMips(t, made[k].mips); });
+            for (size_t k = 0; k < fresh.size(); k++) if (made[k].version >= 0) own->prepared[fresh[k]] = std::move(made[k]);
+        }
+    }
     std::vector<InstanceData> inst(order.size());
     batches.clear();
     spheres.assign(order.size(), {});
@@ -889,7 +904,26 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- shadows
     std::vector<View> none(16);
     none[10] = instances.b; none[14] = bones.b;
+    const auto mix64 = [](uint64_t h, const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (; n >= 4; n -= 4, b += 4) { uint32_t v; std::memcpy(&v, b, 4); h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; } return h; };
+    std::vector<uint64_t> looks(order.size());
+    for (size_t n = 0; n < order.size(); n++) {
+        if (!spheres[n].casts) continue;
+        const Item3D& it = fd.items[(size_t)order[n].item];
+        uint64_t h = mix64(own->meshes[(size_t)it.mesh].index ? (uint64_t)(uintptr_t)own->meshes[(size_t)it.mesh].index : 1, inst[n].now, sizeof inst[n].now);
+        const uint32_t more[4] = {(uint32_t)it.mesh, inst[n].flags[0] & ~SELECTED, spheres[n].shadowLod, (uint32_t)own->meshes[(size_t)it.mesh].version};
+        h = mix64(h, more, sizeof more);
+        if ((inst[n].flags[0] & SKINNED) && it.boneOffset >= 0 && (size_t)(it.boneOffset + it.boneCount) * 16 <= fd.bones.size()) h = mix64(h, &fd.bones[(size_t)it.boneOffset * 16], (size_t)it.boneCount * 64);
+        looks[n] = h | 1;
+    }
+    drawnShadows.resize((size_t)(4 + std::max(2, quality.lampMaps)), 0);
     auto shadow = [&](Texture* map, int layer, const M4& m, bool lamp, const char* name) {
+        const std::vector<float> planes = planesOf(m, lamp);
+        uint64_t h = mix64((uint64_t)(uintptr_t)own, m.m, sizeof m.m);
+        for (size_t n = 0; n < order.size(); n++) if (looks[n] && (spheres[n].always || sees(planes, spheres[n].c, spheres[n].r))) h = (h ^ looks[n]) * 0x9E3779B97F4A7C15ull, h ^= h >> 31;
+        uint64_t& drawn = drawnShadows[(size_t)(lamp ? 4 + layer : layer)];
+        if (drawn == h) return;
+        drawn = h;
+        stats.shadows++;
         PassDesc p;
         p.depth = {map, 0, layer, Load::Clear, {0}};
         p.name = name;
@@ -897,7 +931,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.bind(dev.set(0, none));
         dev.constants(1, &m, 64);
         lampShadow = lamp;
-        drawBatches(fd, textures, planesOf(m, lamp), 0, Format::None, Format::D32F);
+        drawBatches(fd, textures, planes, 0, Format::None, Format::D32F);
         dev.endPass();
     };
     for (int c = 0; c < cascades; c++) shadow(sunMap, c, fb.cascade[c], false, "shadows of the sun");

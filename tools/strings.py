@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LANG = ROOT / "assets/vx/lang"
-COMPLETE = ["pl", "de", "es"]
+COMPLETE = ["pl", "de", "es", "fr", "uk"]
 SOURCES = sorted((ROOT / "platform/desktop").glob("*.cpp"))
 # not of the interface: files of other parts
 SKIP_FILES = {"lang.cpp", "mcp.cpp", "screen.cpp", "vx_lang.cpp"}
@@ -70,6 +70,8 @@ def texts():
                     continue
             if t not in SAME and not re.fullmatch(r'((Ctrl|Alt|Shift|Esc|F\d+|[A-Z,])([+, /]+|$))+', t) and 'json.loads' not in t:
                 out.setdefault(t, f.name)
+    for m in re.finditer(r'\{"\w+", "\.\w+", "([^"]+)"', (ROOT / "src/app/video.cpp").read_text(encoding='utf-8')):       # kinds of video
+        out.setdefault(m.group(1), "video.cpp")
     for t in json.loads((ROOT / "assets/vx/templates.json").read_text(encoding='utf-8')):
         for k in ("name", "about", "kind"):
             if t.get(k):

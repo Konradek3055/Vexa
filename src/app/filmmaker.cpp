@@ -181,9 +181,12 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     eng->showFilm(true);
     r.rayWish = order.level >= 3 ? 4 : 0;
     r.setQuality(filmQuality(order.level, dev.caps()));
+    if (order.samples >= 16) {              // many pictures come together: one ray in each is as good as many in one, and nothing has to be smoothed
+        r.quality.sunRays = 1; r.quality.calm = 1; r.quality.raysPart = std::max(r.quality.raysPart, 2);
+    }
     r.exact = true;
     VideoOptions v;
-    v.width = order.width; v.height = order.height; v.fps = order.fps; v.quality = order.quality; v.rate = audio::RATE;
+    v.width = order.width; v.height = order.height; v.fps = order.fps; v.quality = order.quality; v.codec = order.codec; v.rate = audio::RATE;
     if (order.sound) v.sound = filmSound(film, [&](const std::string& n) { std::vector<uint8_t> b; return eng->readAsset(n, b) ? std::make_shared<const std::vector<uint8_t>>(std::move(b)) : nullptr; }, order.from, order.to);
     video = openVideo(order.out, std::move(v), err);
     if (!video) { done = true; return; }
@@ -219,6 +222,16 @@ void FilmMaker::draw(double t, const FilmSample& s) {
     eng->setTime(t);
     eng->frame(0, order.width, order.height, Input());
     FrameData fd = eng->frameData();
+    {   // does anything move while the shutter is open?
+        uint64_t h = 1469598103934665603ull;
+        const auto add = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (; n >= 8; n -= 8, b += 8) { uint64_t v; memcpy(&v, b, 8); h = (h ^ v) * 1099511628211ull; h ^= h >> 29; } for (; n; n--, b++) h = (h ^ *b) * 1099511628211ull; };
+        add(fd.view.m, sizeof fd.view.m); add(fd.proj.m, sizeof fd.proj.m);
+        for (const Item3D& it : fd.items) { add(it.model.m, sizeof it.model.m); add(&it.color, sizeof it.color); add(&it.emissive, sizeof it.emissive); if (it.mat.kind == 2) moves = true; }
+        if (!fd.bones.empty()) add(fd.bones.data(), fd.bones.size() * sizeof fd.bones[0]);
+        for (const Light& l : fd.lights) { add(&l.pos, sizeof l.pos); add(&l.color, sizeof l.color); add(&l.intensity, sizeof l.intensity); }
+        if (!fd.particles.empty() || eng->filmShot().blur > 0) moves = true;
+        if (sample == 0) looks = h; else if (h != looks) moves = true;
+    }
     throughLens(fd, eng->filmShot(), s, order.width, order.height);
     grain = fd.grain;
     fd.grain = 0;                       // the grain of film belongs to the frame, not to the pictures it is made of
@@ -231,9 +244,11 @@ bool FilmMaker::work(double budget) {
         if (!dev.begin(false)) return true;
         const double t = order.from + now / order.fps;
         if (now == 0 && sample == 0) for (int i = 0; i < 3; i++) draw(t, {});                  // sky, light and reflections from the first picture on
-        draw(t, filmSample(sample, order.samples));
+        if (sample == 0) moves = false;
+        draw(t, filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
         r.gather(sum, one, 1, sample == 0);
-        const bool whole = ++sample >= order.samples;
+        const int enough = order.careful || moves ? order.samples : std::min(order.samples, order.level >= 3 ? 40 : 24);        // only edges have to become smooth
+        const bool whole = ++sample >= enough;
         if (whole) r.develop(sum, shown, grain, now);
         dev.end();
         if (!eng->error().empty()) { err = eng->error(); cancel(); break; }

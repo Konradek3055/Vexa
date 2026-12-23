@@ -1370,8 +1370,8 @@ void Editor::filmDialogs() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18, 14));
     if (ImGui::Begin("Make a video", &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
         labelWidth = 170;
-        static const char* const ENDS[] = {".mp4", ".avi", ".png"};
-        static const char* const KINDS[] = {"MP4 (H.264): small, for everywhere", "AVI (Motion JPEG): large, always works", "Pictures (PNG) and WAV: for other programs"};
+        const std::vector<VideoKind>& kinds = videoKinds();
+        r.kind = std::clamp(r.kind, 0, (int)kinds.size() - 1);
         if (r.maker) {
             const FilmMaker& m = *r.maker;
             const float part = (float)m.frame() / (float)std::max(1, m.frames());
@@ -1390,17 +1390,22 @@ void Editor::filmDialogs() {
         } else {
             Json& g = filmJson();
             bool c = false;
-            if (!canMp4() && r.kind == 0) r.kind = 1;
+            static const std::vector<bool> able = [&] { std::vector<bool> v; for (const VideoKind& k : kinds) v.push_back(canVideo(k.codec)); return v; }();
+            for (int i = 0; i < (int)kinds.size() && !able[(size_t)r.kind]; i++) if (able[(size_t)i]) r.kind = i;
             label("File");
-            if (ImGui::BeginCombo("##kind", T(KINDS[r.kind]))) { for (int i = 0; i < 3; i++) { ImGui::BeginDisabled(i == 0 && !canMp4()); if (ImGui::Selectable(L(KINDS[i]), r.kind == i)) r.kind = i; ImGui::EndDisabled(); } ImGui::EndCombo(); }
+            if (ImGui::BeginCombo("##kind", T(kinds[(size_t)r.kind].name), ImGuiComboFlags_HeightLargest)) {
+                for (int i = 0; i < (int)kinds.size(); i++) { ImGui::BeginDisabled(!able[(size_t)i]); if (ImGui::Selectable(L(kinds[(size_t)i].name), r.kind == i)) r.kind = i; ImGui::EndDisabled(); }
+                if (!canVideo("prores")) { ImGui::Separator(); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340); ImGui::TextDisabled("The grey ones need ffmpeg: put ffmpeg.exe beside vxengine.exe, or install it"); ImGui::PopTextWrapPos(); }
+                ImGui::EndCombo();
+            }
             c |= filmSizeRow(g);
             c |= filmSamplesRow(g);
             c |= floatRow("Shutter", g, "shutter", 180, 1, 0, 360, "%.0f°");
             if (c) { r.unsaved = true; filmChanged(); }
             label("Scene drawn as");
-            const char* levels[] = {"Low", "Medium", "High", "Ultra (rays)"};
+            const char* levels[] = {"Low", "Medium", "High", "Ultra (ray tracing)"};
             ImGui::Combo("##lv", &r.level, levels, dev.caps().rayQuery ? 4 : 3);
-            if (r.kind < 2) { label("Quality of the file"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
+            if (kinds[(size_t)r.kind].quality) { label("Quality of the file"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
             label("Only a part");
             ImGui::Checkbox("##part", &r.part);
             if (r.part) {
@@ -1420,9 +1425,9 @@ void Editor::filmDialogs() {
                     for (char& x : file) if (strchr("<>:\"/\\|?*", x) || (unsigned char)x < 32) x = '_';
                     r.order = FilmOrder();
                     r.order.name = r.name;
-                    r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file + ENDS[r.kind]));
-                    if (r.kind == 2) r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file) / fs::u8path(file + ".png"));
-                    r.order.quality = r.quality; r.order.level = r.level;
+                    r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file + kinds[(size_t)r.kind].end));
+                    if (kinds[(size_t)r.kind].codec == std::string("png")) r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file) / fs::u8path(file + ".png"));
+                    r.order.quality = r.quality; r.order.codec = kinds[(size_t)r.kind].codec; r.order.level = r.level;
                     if (r.part) { r.order.from = r.recordFrom; r.order.to = r.recordTo; }
                     r.says.clear(); r.made.clear();
                     filmRun(false);
@@ -1448,7 +1453,7 @@ void Editor::filmWork() {
     char t[96];
     snprintf(t, sizeof t, T("%d frames in %.0f s"), r.maker->frames(), r.maker->seconds());
     r.says = r.stopped ? T("Stopped") : !e.empty() ? T("Error: ") + e : T("Ready: ") + r.order.out + "\n" + t + (r.maker->log().empty() ? "" : ", " + r.maker->log());
-    if (e.empty()) { r.made = r.order.out; if (r.kind == 2) r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.png"; log(r.says); }
+    if (e.empty()) { r.made = r.order.out; if (r.order.codec == "png") r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.png"; log(r.says); }
     dev.wait();
     r.maker.reset();
 }

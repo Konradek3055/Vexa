@@ -590,12 +590,12 @@ void Editor::sceneView(float dt) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.08f, 0.09f, 0.82f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5);
     ImGui::BeginChild("nakladka", ImVec2(0, 0), ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::Checkbox("Grid", &showGrid);
-    ImGui::SameLine();
-    ImGui::Checkbox("Colliders and lights", &showColliders);
-    ImGui::SameLine();
-    ImGui::Checkbox("Statistics", &showStats);
-    ImGui::SameLine();
+    if (icons::button("grid", "grid", showGrid, "Grid", 26)) showGrid = !showGrid;
+    ImGui::SameLine(0, 3);
+    if (icons::button("colliders", "cube", showColliders, "Colliders and lights", 26)) showColliders = !showColliders;
+    ImGui::SameLine(0, 3);
+    if (icons::button("statistics", "curve", showStats, "Statistics", 26)) showStats = !showStats;
+    ImGui::SameLine(0, 8);
     ImGui::SetNextItemWidth(90);
     ImGui::SliderFloat("##lot", &flySpeed, 0.5f, 100, T("flight %.0f"), ImGuiSliderFlags_Logarithmic);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Speed of the flying camera (RMB + WSAD; the wheel changes it during the flight)");

@@ -240,8 +240,8 @@ A new project is a *Game* or a *Film or animation*; the tabs at the top of the e
 - **Cameras** with position, turn, field of view, focus and blur of the lens; one can look at an object. The view of the stage stays free; what the camera sees is a small picture in its corner, and + there puts the camera where the view is. **Cuts** choose the camera, hard or as a travel from one to the next.
 - **Keys** for objects (position, colour, light, …), cameras and the world. With the red dot on, whatever you move gets a key. The way to the next key: even, slow, jumping, bouncing …, or a curve you pull.
 - **Clips** (animations of a model that blend into each other), **sounds**, **titles**, a **curtain** for fades. *Record physics* turns falling and rolling things into keys.
-- **Make a video**: MP4 (on Windows; on Linux through ffmpeg), AVI, or PNG pictures with a WAV. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
-- Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--from s] [--to s]`.
+- **Make a video**: MP4 with H.264, H.265 or AV1 (by the encoder of the card on Windows; else through ffmpeg), GIF, AVI, PNG pictures with a WAV; with ffmpeg on the PC or `ffmpeg.exe` beside the program also ProRes (.mov), VP9 (.webm) and FFV1 (.mkv). Frames in which nothing moves are made of fewer pictures. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
+- Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--codec h265] [--from s] [--to s]`.
 - In games: `play_film(name, loop=False, start=0, camera=True)`, `stop_film()`, `film_time()`, `film_playing()`, and the hook `on_film_end(name)`.
 
 Keys: Space plays, arrows go by a frame (Shift: ten), Ctrl+arrows from key to key, Home and End, K makes a key.

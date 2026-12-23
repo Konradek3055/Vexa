@@ -71,6 +71,8 @@ public:
     struct Tex { gpu::Texture* t = nullptr; int version = 0; };
     std::vector<Mesh> meshes;
     std::vector<Tex> textures;
+    struct Small { int version = -1, mips = 1; std::vector<uint8_t> data; };
+    std::unordered_map<int, Small> prepared;                // pictures with their smaller versions, on the way to the card
     // what rays need: every triangle in one buffer, a small copy of every picture in one texture
     std::vector<uint32_t> rayTris;
     gpu::Buffer* rayTriBuf = nullptr;
@@ -115,7 +117,7 @@ public:
     /** How much of the size of the picture the scene has now. */
     float scale() const { return pacing ? paced : size > 0 ? size : quality.scale; }
 
-    struct Stats { int draws = 0, instances = 0, triangles = 0, culled = 0, lights = 0; } stats;
+    struct Stats { int draws = 0, shadows = 0, instances = 0, triangles = 0, culled = 0, lights = 0; } stats;
 
 private:
     using Mesh = SceneAssets::Mesh;
@@ -126,6 +128,7 @@ private:
 
     gpu::Device& dev;
     int askedFor = -1, askedRays = -1;
+    std::vector<uint64_t> drawnShadows;     // what each layer of the shadow maps shows: one where nothing moved is not drawn again
     bool ready = false, pacing = false;
     float paced = 1, paceSum = 0, paceBefore = 0;
     int paceFrames = 0, paceQuiet = 0, paceUseless = 0;

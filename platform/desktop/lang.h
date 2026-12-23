@@ -4,6 +4,8 @@
 // are, because they may be names of the user; for tables of texts there is T(). tools/strings.py checks the files against the code.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -38,6 +40,16 @@ using namespace ImGui;
 using vxe::L; using vxe::T; using vxe::W;
 template <size_t N> using Lit = const char (&)[N];
 
+/** Colours a slider up to its value. */
+inline void filled(float a, float b, float v, ImGuiSliderFlags g) {
+    if (!(b > a) || !ImGui::IsItemVisible()) return;
+    float k = (g & ImGuiSliderFlags_Logarithmic) && a > 0 ? std::log(std::max(v, a) / a) / std::log(b / a) : (v - a) / (b - a);
+    k = std::clamp(k, 0.0f, 1.0f);
+    const ImVec2 p = ImGui::GetItemRectMin(), q(p.x + ImGui::CalcItemWidth(), ImGui::GetItemRectMax().y);
+    const float x = p.x + (std::min(q.x, ImGui::GetItemRectMax().x) - p.x) * k;
+    if (x > p.x + 2) ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(x, q.y), IM_COL32(255, 138, 61, 52), ImGui::GetStyle().FrameRounding, k < 0.98f ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersAll);
+}
+
 // ---- labels
 template <size_t N> bool Button(Lit<N> l, const ImVec2& s = {}) { return ImGui::Button(L(l), s); }
 inline bool Button(const std::string& l, const ImVec2& s = {}) { return ImGui::Button(l.c_str(), s); }
@@ -52,19 +64,22 @@ template <size_t N> bool CollapsingHeader(Lit<N> l, ImGuiTreeNodeFlags f = 0) { 
 template <size_t N> bool TreeNode(Lit<N> l) { return ImGui::TreeNode(L(l)); }
 template <size_t N> bool TreeNodeEx(Lit<N> l, ImGuiTreeNodeFlags f = 0) { return ImGui::TreeNodeEx(L(l), f); }
 template <size_t N> bool DragFloat(Lit<N> l, float* v, float s = 1, float a = 0, float b = 0, const char* f = "%.3f", ImGuiSliderFlags g = 0) { return ImGui::DragFloat(L(l), v, s, a, b, f, g); }
-template <size_t N> bool SliderFloat(Lit<N> l, float* v, float a, float b, const char* f = "%.3f", ImGuiSliderFlags g = 0) { return ImGui::SliderFloat(L(l), v, a, b, f, g); }
-template <size_t N> bool SliderInt(Lit<N> l, int* v, int a, int b, const char* f = "%d", ImGuiSliderFlags g = 0) { return ImGui::SliderInt(L(l), v, a, b, f, g); }
+template <size_t N> bool SliderFloat(Lit<N> l, float* v, float a, float b, const char* f = "%.3f", ImGuiSliderFlags g = 0) { const bool c = ImGui::SliderFloat(L(l), v, a, b, f, g); filled(a, b, *v, g); return c; }
+template <size_t N> bool SliderInt(Lit<N> l, int* v, int a, int b, const char* f = "%d", ImGuiSliderFlags g = 0) { const bool c = ImGui::SliderInt(L(l), v, a, b, f, g); filled((float)a, (float)b, (float)*v, g); return c; }
 template <size_t N> bool InputInt(Lit<N> l, int* v, int s = 1, int f = 100, ImGuiInputTextFlags g = 0) { return ImGui::InputInt(L(l), v, s, f, g); }
 template <size_t N> bool ColorEdit3(Lit<N> l, float* c, ImGuiColorEditFlags f = 0) { return ImGui::ColorEdit3(L(l), c, f); }
 template <size_t N> bool ColorEdit4(Lit<N> l, float* c, ImGuiColorEditFlags f = 0) { return ImGui::ColorEdit4(L(l), c, f); }
 template <size_t N, size_t M, class... A> bool InputTextWithHint(Lit<N> l, Lit<M> h, A&&... a) { return ImGui::InputTextWithHint(L(l), T(h), std::forward<A>(a)...); }
-template <size_t N> bool BeginCombo(Lit<N> l, const char* v, ImGuiComboFlags f = 0) { return ImGui::BeginCombo(L(l), T(v), f); }
+template <size_t N> bool BeginCombo(Lit<N> l, const char* v, ImGuiComboFlags f = 0) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg)); const bool c = ImGui::BeginCombo(L(l), T(v), f); ImGui::PopStyleColor(); return c; }
 /** The entries of a table are texts of the program. */
 template <size_t N> bool Combo(Lit<N> l, int* v, const char* const items[], int n, int high = -1) {
     static thread_local std::vector<const char*> t;
     t.clear();
     for (int i = 0; i < n; i++) t.push_back(T(items[i]));
-    return ImGui::Combo(L(l), v, t.data(), n, high);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    const bool c = ImGui::Combo(L(l), v, t.data(), n, high);
+    ImGui::PopStyleColor();
+    return c;
 }
 template <size_t N> bool Combo(Lit<N> l, int* v, const char* zeros, int high = -1) { return ImGui::Combo(L(l), v, zeros, high); }
 template <size_t N> void SeparatorText(Lit<N> l) { ImGui::SeparatorText(T(l)); }
