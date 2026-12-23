@@ -336,7 +336,7 @@ bool Editor::blockCanvas(Json& g) {
         return true;                                        // places found in this frame are gone
     }
     if (holding) {
-        P.dl = dl = ImGui::GetForegroundDrawList();
+        ImDrawList* under = ImGui::GetWindowDrawList();
         P.z = gview.zoom;
         const ImVec2 at(io.MousePos.x - gview.holdX * (gview.holdX > 40 ? 0.6f : 1), io.MousePos.y - std::min(gview.holdY, 20.0f));
         const NodeDef* first = visual::def(gview.held[0]["type"].str());
@@ -352,15 +352,20 @@ bool Editor::blockCanvas(Json& g) {
             if (d < near) { near = d; best = &s; }
         }
         if (best) {
-            ImDrawList* w = ImGui::GetWindowDrawList();
+            ImDrawList* w = under;
             if (best->holder) w->AddRect(ImVec2(best->pos.x - 2, best->pos.y - 2), ImVec2(best->pos.x + best->w + 2, best->pos.y + ImGui::GetFontSize() * P.z + 8), IM_COL32_WHITE, 10, 0, 2.5f);
             else w->AddRectFilled(ImVec2(best->pos.x, best->pos.y - 3), ImVec2(best->pos.x + 170 * P.z, best->pos.y + 3), IM_COL32_WHITE, 3);
         }
         style(P.z);
-        Json copy = gview.held;                             // drawn, not touched
-        dl->PushClipRectFullScreen();
+        Json copy = gview.held;                             // drawn, not touched; in a window above all others
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->Pos);
+        ImGui::SetNextWindowSize(vp->Size);
+        ImGui::Begin("##held", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        P.dl = dl = ImGui::GetWindowDrawList();
         stack(copy, 0, at, false, false);
-        dl->PopClipRect();
+        ImGui::End();
         unstyle();
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         if (!ImGui::IsMouseDown(0)) {
