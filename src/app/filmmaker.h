@@ -1,0 +1,76 @@
+// Turns a film of a project into a video. Every frame is made of many pictures: each at another moment while the shutter is open, through another point of the lens and
+// shifted by another part of a pixel. Together they have smooth edges, real motion blur and real depth of field; nothing is taken over from the frame before, so nothing
+// smears (Movie Render Queue of Unreal and Cycles of Blender work the same way).
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../engine/engine.h"
+#include "../render/scene.h"
+#include "video.h"
+
+namespace vxe {
+
+struct FilmOrder {
+    std::string name, out;
+    int width = 0, height = 0, samples = 0; // 0: as the film says
+    double fps = 0, shutter = -1;
+    double from = 0, to = 0;                // seconds; to = 0: to the end
+    int level = 2;                          // quality of the scene (Quality::of)
+    int quality = 85;                       // of the file
+    bool sound = true;
+};
+
+/** Offsets of one of many pictures. */
+struct FilmSample { double time = 0; float x = 0, y = 0, lensX = 0, lensY = 0; };      // time −0.5…0.5 of the open shutter, x and y in pixels, the lens is a circle with radius 1
+FilmSample filmSample(int i, int n);
+/** The picture for one of them: the camera of the engine moved on its lens. */
+void throughLens(FrameData& fd, const film::Shot& shot, const FilmSample& s, int w, int h);
+/** Better than any game: nothing is left out because it is far away. */
+Quality filmQuality(int level, const gpu::Caps& caps);
+
+/** The sounds of a film from `from` to `to`, mixed: left, right, … */
+std::vector<int16_t> filmSound(const film::Film& f, const std::function<std::shared_ptr<const std::vector<uint8_t>>(const std::string&)>& file, double from, double to);
+
+class FilmMaker {
+public:
+    FilmMaker(gpu::Device& dev, const Json& project, AssetReader files, FilmOrder order);
+    ~FilmMaker();
+    /** Works for about that long, between two frames of the window. false: it is finished (see error()). */
+    bool work(double seconds);
+    /** Stops and removes what is there of the file. */
+    void cancel();
+    const std::string& error() const { return err; }
+    const std::string& log() const { return says; }
+    int frame() const { return now; }
+    int frames() const { return total; }
+    double seconds() const;                 // since the beginning
+    double left() const;                    // to the end, as far as one can tell
+    /** The last finished frame. */
+    gpu::Texture* picture() const { return shown; }
+    const FilmOrder& what() const { return order; }
+
+private:
+    gpu::Device& dev;
+    FilmOrder order;
+    std::unique_ptr<Engine> eng;
+    film::Film film;
+    SceneRenderer r;
+    SceneAssets assets;
+    ViewState view;
+    gpu::Texture *one = nullptr, *sum = nullptr, *shown = nullptr;
+    std::unique_ptr<Video> video;
+    std::string err, says;
+    int now = 0, total = 0, sample = 0;
+    bool done = false;
+    float grain = 0;
+    double began = 0;
+    std::vector<uint8_t> px;
+    void draw(double t, const FilmSample& s);
+    void drop();
+};
+
+}  // namespace vxe

@@ -24,14 +24,14 @@ namespace vxe {
 
 using namespace gpu;
 
+Api apiFrom(const std::string& n) { return n == "vulkan" ? Api::Vulkan : n == "d3d12" ? Api::D3D12 : n == "d3d11" ? Api::D3D11 : Api::Auto; }
+
 #ifndef __ANDROID__
 GLFWwindow* makeWindow(int w, int h, const char* title) {
     glfwDefaultWindowHints();
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     return glfwCreateWindow(w, h, title, nullptr, nullptr);
 }
-
-Api apiFrom(const std::string& n) { return n == "vulkan" ? Api::Vulkan : n == "d3d12" ? Api::D3D12 : n == "d3d11" ? Api::D3D11 : Api::Auto; }
 
 std::unique_ptr<Device> makeDevice(GLFWwindow* win, Api api, std::string& error) {
     Options o;

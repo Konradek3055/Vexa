@@ -6,11 +6,13 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "../audio/audio.h"
+#include "film.h"
 #include "../core/json.h"
 #include "../core/vmath.h"
 #include "../physics/flat.h"
@@ -117,6 +119,7 @@ struct FrameData {
     int upscaler = -1;                      // who makes a large picture out of a small one (gpu::Upscaler), -1 the program around the game decides
     float sceneSize = 0;                    // how much of the size of the picture the scene is drawn in, 0 the same
     bool smooth = true;                     // temporal anti-aliasing
+    float shiftX = 0, shiftY = 0;           // without it: moves the picture by a part of itself (−1…1 is all of it); films take many shifted pictures for one
     bool grid = false;                      // floor grid (scene view in the editor)
     std::vector<std::pair<V3, V3>> lines;   // helper lines (editor: colliders, lights)
     std::vector<Color> lineColors;
@@ -151,7 +154,19 @@ public:
     void removeEntity(int id);
     /** Ray from a screen pixel → object id (0 = nothing). */
     int pick(float px, float py);
-    void setEditorCamera(V3 pos, V3 target, float fovDeg) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; }
+    void setEditorCamera(V3 pos, V3 target, float fovDeg) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; camUp = V3(0, 1, 0); }
+    // ---- films (film.h)
+    /** Puts everything that the film moves where it is at a time; `camera`: and looks through its camera. */
+    void holdFilm(const film::Film& f, double t, bool camera);
+    void lookThrough(const film::Shot& s);
+    /** The camera of the last holdFilm(). */
+    const film::Shot& filmShot() const { return filmed; }
+    /** The middle of an object in the world. */
+    bool entityMiddle(int id, V3& at);
+    /** Curtain and titles are drawn into the picture, also in the editor. */
+    void showFilm(bool on) { filmShown = on; }
+    /** For what follows from the time alone: clouds, water. */
+    void setTime(double t) { time = t; }
     void setSelected(int id) { selectedId = id; }
     bool isEditMode() const { return editMode; }
     /** Touch screen: the virtual pad of use_pad() is drawn and handled (PC: keyboard/hardware gamepad). */
@@ -265,8 +280,21 @@ private:
 
     // camera and world
     V3 camPos{0, 4, 10}, camTarget{0, 0, 0};
+    V3 camUp{0, 1, 0};
     float fov = 60;
     Entity* follow = nullptr;
+    // films
+    struct Playing { std::string name; film::Film film; double t = 0; bool loop = false, camera = true; std::map<int, int> sounds; std::set<int> heard; V3 camPos, camTarget; float fov = 60; Entity* follow = nullptr; };
+    struct FilmText { std::string text; float x, y, size; int align; Color color; };
+    std::unique_ptr<Playing> playing;
+    film::Shot filmed;
+    std::vector<FilmText> filmTexts;
+    float filmFade = 0;
+    bool filmShown = false;
+    void bindFilm();
+    void tickFilm(float step);
+    void endFilm(bool told);
+    void drawFilm();
     float followDist = 8, followHeight = 4, followSmooth = 6;
     bool camFollowRot = true;
     float gravity = 20;
@@ -328,6 +356,7 @@ struct Entity {
     Track anim, prevAnim;             // current clip and the previous one (cross-fade)
     float fade = 0, fadeLen = 0;
     std::vector<M4> nodeWorld;        // matrices of the model's nodes (model space)
+    bool filmed = false;              // a film holds its animation
     bool limp = false;                // a ragdoll: physics moves the bones
     struct Bone { V3 t; Quat r; V3 s; };
     std::vector<Bone> risen;          // the pose it gets up from

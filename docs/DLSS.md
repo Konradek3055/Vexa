@@ -7,15 +7,15 @@ downloaded. Whoever wants DLSS adds it to their own build. Everything else works
 
 1. Read the licence: <https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt>. Only an adult can accept it, or somebody whose parent or guardian agrees.
 2. `tools\get_dlss.bat` asks whether you accept it and fetches the SDK (version 310.9.16) into `external\dlss`. Git ignores that folder; do not commit it.
-3. Put NVIDIA's logo, from <https://www.nvidia.com/en-us/about-nvidia/legal-info/logo-brand-usage/>, into `external\dlss` as `nvidia-logo.png`. Do not draw or change it.
-4. `build.bat`. It says "With NVIDIA DLSS", and the list of qualities in the editor has the entry NVIDIA DLSS on a GeForce RTX card with Direct3D 12.
+3. `build.bat`. It says "With NVIDIA DLSS", and the list of qualities in the editor has the entry NVIDIA DLSS on a GeForce RTX card with Direct3D 12.
 
 ## What the licence asks for, and what the engine does about it
 
 | The licence | Vexa |
 |---|---|
-| Say that DLSS is used, with the marks of NVIDIA, on the splash screen, in the about box and in the credits | The launcher and Help → About the program show it. A game that carries DLSS shows it by itself when it starts; this cannot be turned off |
-| No marks, no DLSS | Export leaves DLSS out when `nvidia-logo.png` is missing, and says so |
+| Say that DLSS is used, with the marks of NVIDIA, on the splash screen, in the about box and in the credits | The launcher and Help → About the program show it. A game that finds `nvngx_dlss.dll` beside it begins with a short animation that names NVIDIA DLSS and NVIDIA GeForce RTX (`platform/desktop/splash.h`); no setting turns it off. Add a line to the credits of your game yourself |
+| The marks as NVIDIA wants them | The licence means the names; they are plain, still text. Their logo must not be drawn again or get effects, so the engine does not carry it |
+| A sample of how the marks are used goes to NVIDIA at least two weeks before the release, and they approve it; no answer in ten working days means no | Yours to do before you publish a game with DLSS: nvidia-rtx-license-questions@nvidia.com, with a video of the start of the game |
 | Tell NVIDIA before a commercial release: <https://developer.nvidia.com/sw-notification> | Yours to do: name, publisher, SDK (DLSS Super Resolution), platform, date, a link. Free games and the open source engine are not a commercial release; when in doubt, ask nvidia-rtx-license-questions@nvidia.com |
 | Pass the library on only inside a program, unchanged, under terms that protect NVIDIA as much as its own | The licence text goes along as `NVIDIA-DLSS-LICENSE.txt` |
 | Not for the SDK itself to be put under an open source licence | It stays outside of the repository |

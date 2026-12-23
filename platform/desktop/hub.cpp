@@ -479,9 +479,7 @@ void Hub::frame(float dt) {
         if (!low) textIn(d, ImVec2(at.x + 16, at.y + size.y - 30), rail - 26, GREY, dev.caps().device, 12.5f);
         // the licence of DLSS wants the marks of NVIDIA where the program begins
         if (!low && dev.can(gpu::Upscaler::DLSS)) {
-            float y = at.y + size.y - 50;
-            textIn(d, ImVec2(at.x + 16, y), rail - 26, GREY, T("With NVIDIA DLSS"), 12.5f);
-            if (gpu::Texture* t = picture("upscalers/nvidia-logo.png")) { const float k = std::min(96.0f / (float)t->d.w, 56.0f / (float)t->d.h); d->AddImage((ImTextureID)(intptr_t)t, ImVec2(at.x + 16, y - 8 - (float)t->d.h * k), ImVec2(at.x + 16 + (float)t->d.w * k, y - 8)); }
+            textIn(d, ImVec2(at.x + 16, at.y + size.y - 50), rail - 26, GREY, T("With NVIDIA DLSS"), 12.5f);
         }
         ImGui::End();
     } else {

@@ -1,0 +1,638 @@
+{
+ "format": "vx-project",
+ "version": 1,
+ "name": "First film",
+ "settings": {
+  "start_scene": "main"
+ },
+ "scenes": {
+  "main": {
+   "environment": {
+    "sky_top": "#3f7fd6",
+    "sky_bottom": "#dbe9f6",
+    "sun": [
+     -0.5,
+     -0.75,
+     -0.4
+    ],
+    "sun_color": "#fff3dc",
+    "sun_power": 1.1,
+    "ambient": "#8fa6c4",
+    "fog": [
+     "#dbe9f6",
+     35,
+     110
+    ],
+    "shadows": true,
+    "shadow_size": 22,
+    "camera": {
+     "pos": [
+      7,
+      4,
+      10
+     ],
+     "target": [
+      0,
+      1,
+      0
+     ],
+     "fov": 50
+    }
+   },
+   "entities": [
+    {
+     "name": "Floor",
+     "shape": "plane",
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      200,
+      1,
+      200
+     ],
+     "color": "#8a93a3",
+     "pattern": "grid",
+     "pattern_color": "#79818f",
+     "body": "static",
+     "roughness": 0.75,
+     "id": 1
+    },
+    {
+     "name": "Fox",
+     "model": "modele/lis.glb",
+     "pos": [
+      -7,
+      0,
+      0
+     ],
+     "rot": [
+      0,
+      90,
+      0
+     ],
+     "scale": [
+      0.02,
+      0.02,
+      0.02
+     ],
+     "id": 2
+    },
+    {
+     "name": "Walker",
+     "model": "modele/ludzik.glb",
+     "pos": [
+      2.5,
+      0,
+      -3
+     ],
+     "rot": [
+      0,
+      -90,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "id": 3
+    },
+    {
+     "name": "Ball",
+     "shape": "sphere",
+     "pos": [
+      1.5,
+      6,
+      2
+     ],
+     "scale": [
+      1.2,
+      1.2,
+      1.2
+     ],
+     "color": "#ff7a2f",
+     "roughness": 0.25,
+     "id": 4
+    },
+    {
+     "name": "Crate",
+     "shape": "cube",
+     "pos": [
+      -3.5,
+      0.6,
+      -1.5
+     ],
+     "scale": [
+      1.2,
+      1.2,
+      1.2
+     ],
+     "color": "#4a90e2",
+     "roughness": 0.4,
+     "id": 5
+    },
+    {
+     "name": "Pillar 1",
+     "shape": "cylinder",
+     "pos": [
+      12.01,
+      2,
+      4.97
+     ],
+     "scale": [
+      0.8,
+      4,
+      0.8
+     ],
+     "color": "#d9dde4",
+     "roughness": 0.5,
+     "id": 6
+    },
+    {
+     "name": "Pillar 2",
+     "shape": "cylinder",
+     "pos": [
+      4.97,
+      2,
+      12.01
+     ],
+     "scale": [
+      0.8,
+      4,
+      0.8
+     ],
+     "color": "#d9dde4",
+     "roughness": 0.5,
+     "id": 7
+    },
+    {
+     "name": "Pillar 3",
+     "shape": "cylinder",
+     "pos": [
+      -4.97,
+      2,
+      12.01
+     ],
+     "scale": [
+      0.8,
+      4,
+      0.8
+     ],
+     "color": "#d9dde4",
+     "roughness": 0.5,
+     "id": 8
+    },
+    {
+     "name": "Pillar 4",
+     "shape": "cylinder",
+     "pos": [
+      -12.01,
+      2,
+      4.97
+     ],
+     "scale": [
+      0.8,
+      4,
+      0.8
+     ],
+     "color": "#d9dde4",
+     "roughness": 0.5,
+     "id": 9
+    },
+    {
+     "name": "Pillar 5",
+     "shape": "cylinder",
+     "pos": [
+      -12.01,
+      2,
+      -4.97
+     ],
+     "scale": [
+      0.8,
+      4,
+      0.8
+     ],
+     "color": "#d9dde4",
+     "roughness": 0.5,
+     "id": 10
+    },
+    {
+     "name": "Pillar 6",
+     "shape": "cylinder",
+     "pos": [
+      -4.97,
+      2,
+      -12.01
+     ],
+     "scale": [
+      0.8,
+      4,
+      0.8
+     ],
+     "color": "#d9dde4",
+     "roughness": 0.5,
+     "id": 11
+    },
+    {
+     "name": "Pillar 7",
+     "shape": "cylinder",
+     "pos": [
+      4.97,
+      2,
+      -12.01
+     ],
+     "scale": [
+      0.8,
+      4,
+      0.8
+     ],
+     "color": "#d9dde4",
+     "roughness": 0.5,
+     "id": 12
+    },
+    {
+     "name": "Pillar 8",
+     "shape": "cylinder",
+     "pos": [
+      12.01,
+      2,
+      -4.97
+     ],
+     "scale": [
+      0.8,
+      4,
+      0.8
+     ],
+     "color": "#d9dde4",
+     "roughness": 0.5,
+     "id": 13
+    },
+    {
+     "name": "Lamp",
+     "light": "point",
+     "shape": "sphere",
+     "visible": false,
+     "pos": [
+      0,
+      2.5,
+      1
+     ],
+     "light_color": "#ffb066",
+     "intensity": 6,
+     "range": 12,
+     "id": 14
+    }
+   ]
+  }
+ },
+ "prefabs": {},
+ "scripts": {},
+ "assets": {},
+ "films": {
+  "Film 1": {
+   "scene": "main",
+   "fps": 24,
+   "length": 8,
+   "size": [
+    1920,
+    1080
+   ],
+   "samples": 16,
+   "shutter": 180,
+   "tracks": [
+    {
+     "cuts": [
+      {
+       "t": 0,
+       "camera": "Camera 1"
+      },
+      {
+       "t": 4,
+       "camera": "Camera 2"
+      }
+     ]
+    },
+    {
+     "camera": "Camera 1",
+     "look_at": 2,
+     "curves": {
+      "pos": [
+       {
+        "t": 0,
+        "v": [
+         -4,
+         1.1,
+         7
+        ]
+       },
+       {
+        "t": 4,
+        "v": [
+         3,
+         2.4,
+         6
+        ]
+       }
+      ],
+      "rot": [
+       {
+        "t": 0,
+        "v": [
+         0,
+         180,
+         0
+        ]
+       }
+      ],
+      "fov": [
+       {
+        "t": 0,
+        "v": 40
+       }
+      ],
+      "blur": [
+       {
+        "t": 0,
+        "v": 4
+       }
+      ]
+     }
+    },
+    {
+     "camera": "Camera 2",
+     "curves": {
+      "pos": [
+       {
+        "t": 4,
+        "v": [
+         6.5,
+         0.9,
+         6.5
+        ]
+       },
+       {
+        "t": 8,
+        "v": [
+         2.5,
+         2.6,
+         8.5
+        ]
+       }
+      ],
+      "rot": [
+       {
+        "t": 4,
+        "v": [
+         1,
+         -150,
+         0
+        ]
+       },
+       {
+        "t": 8,
+        "v": [
+         9,
+         -188,
+         0
+        ]
+       }
+      ],
+      "fov": [
+       {
+        "t": 4,
+        "v": 50
+       },
+       {
+        "t": 8,
+        "v": 38
+       }
+      ]
+     }
+    },
+    {
+     "object": 2,
+     "curves": {
+      "pos": [
+       {
+        "t": 0,
+        "v": [
+         -7,
+         0,
+         0
+        ],
+        "ease": "linear"
+       },
+       {
+        "t": 4,
+        "v": [
+         2,
+         0,
+         0
+        ],
+        "ease": "out"
+       },
+       {
+        "t": 6,
+        "v": [
+         4.5,
+         0,
+         0.6
+        ]
+       }
+      ],
+      "rot": [
+       {
+        "t": 0,
+        "v": [
+         0,
+         90,
+         0
+        ]
+       },
+       {
+        "t": 4,
+        "v": [
+         0,
+         90,
+         0
+        ]
+       },
+       {
+        "t": 6,
+        "v": [
+         0,
+         40,
+         0
+        ]
+       }
+      ]
+     },
+     "clips": [
+      {
+       "t": 0,
+       "len": 4.4,
+       "clip": "Run"
+      },
+      {
+       "t": 4.4,
+       "len": 1.6,
+       "clip": "Walk",
+       "fade": 0.4
+      },
+      {
+       "t": 6,
+       "len": 2,
+       "clip": "Survey",
+       "fade": 0.5
+      }
+     ]
+    },
+    {
+     "object": 4,
+     "curves": {
+      "pos": [
+       {
+        "t": 1,
+        "v": [
+         1.5,
+         6,
+         2
+        ],
+        "ease": "bounce"
+       },
+       {
+        "t": 3,
+        "v": [
+         1.5,
+         0.6,
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "object": 5,
+     "curves": {
+      "rot": [
+       {
+        "t": 3.5,
+        "v": [
+         0,
+         0,
+         0
+        ],
+        "ease": "back"
+       },
+       {
+        "t": 4.5,
+        "v": [
+         0,
+         135,
+         0
+        ]
+       }
+      ],
+      "color": [
+       {
+        "t": 3.5,
+        "v": "#4a90e2"
+       },
+       {
+        "t": 5.5,
+        "v": "#e24a7a"
+       }
+      ]
+     }
+    },
+    {
+     "world": true,
+     "curves": {
+      "sun_power": [
+       {
+        "t": 0,
+        "v": 1.1
+       },
+       {
+        "t": 8,
+        "v": 0.5
+       }
+      ],
+      "sky_top": [
+       {
+        "t": 0,
+        "v": "#3f7fd6"
+       },
+       {
+        "t": 8,
+        "v": "#2a3a78"
+       }
+      ],
+      "sky_bottom": [
+       {
+        "t": 0,
+        "v": "#dbe9f6"
+       },
+       {
+        "t": 8,
+        "v": "#ffb08a"
+       }
+      ],
+      "fade": [
+       {
+        "t": 0,
+        "v": 1
+       },
+       {
+        "t": 0.6,
+        "v": 0
+       },
+       {
+        "t": 7.3,
+        "v": 0
+       },
+       {
+        "t": 8,
+        "v": 1
+       }
+      ],
+      "fog.0": [
+       {
+        "t": 0,
+        "v": "#dbe9f6"
+       },
+       {
+        "t": 8,
+        "v": "#ffb08a"
+       }
+      ]
+     }
+    },
+    {
+     "sounds": [
+      {
+       "t": 2.45,
+       "file": "dzwieki/pling.wav",
+       "volume": 0.8
+      }
+     ]
+    },
+    {
+     "texts": [
+      {
+       "t": 0.8,
+       "len": 2.4,
+       "text": "My first film",
+       "size": 8,
+       "y": 0.82
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "workspace": "film"
+}

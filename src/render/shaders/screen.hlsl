@@ -416,3 +416,13 @@ float4 finalPs(Full i) : SV_Target {
 /** Alpha of the scene alone: what a foreign upscaler wants to know of things that are see-through. */
 float maskOfPs(Full i) : SV_Target { return min(T0.Load(int3(i.pos.xy, 0)).a, 0.9); }
 float4 copyPs(Full i) : SV_Target { return T0.SampleLevel(Clamp, i.uv, 0); }
+/** Films: many pictures become one. They are added as light, because half of a white and a black picture is not the grey with half the number. */
+float4 gatherFramePs(Full i) : SV_Target {
+    const float3 c = T0.Load(int3(i.pos.xy, 0)).rgb;
+    return float4(lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c)) * A.x, A.x);
+}
+float4 developPs(Full i) : SV_Target {
+    const float4 s = T0.Load(int3(i.pos.xy, 0));                    // a: how many were gathered
+    const float3 l = saturate(s.rgb / max(s.a, 1e-6));
+    return float4(lerp(l * 12.92, 1.055 * pow(max(l, 1e-8), 1.0 / 2.4) - 0.055, step(0.0031308, l)) + (ign(i.pos.xy, A.y) - 0.5) * (1.0 / 255.0 + A.x), 1.0);
+}

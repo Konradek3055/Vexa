@@ -77,6 +77,7 @@ jobs:
           ./build/shot tests/engine/flat.vx - 400 0 0 0 none | tee flat.txt; ! grep -q FAIL flat.txt && grep -q 'flat: done' flat.txt
           ./build/shot tests/engine/world.vx - 440 0 0 0 none | tee world.txt; ! grep -q FAIL world.txt && grep -q 'world: done' world.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/ragdoll.vx - 420 0 0 0 none | tee ragdoll.txt; ! grep -q FAIL ragdoll.txt && grep -q 'ragdoll: done' ragdoll.txt
+          VXE_ASSETS=assets/vx ./build/shot tests/engine/film.vxp - 345 0 0 0 none | tee film.txt; ! grep -q FAIL film.txt && grep -q 'film: done' film.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz | grep -q 'calls:'
       - name: Visual scripts
         run: python3 tests/engine/graphs.py ./build/vxengine
@@ -242,6 +243,9 @@ jobs:
           $flat = & $shot tests\engine\flat.vx - 400 0 0 0 none; $flat; if (($flat -match "FAIL") -or -not ($flat -match "flat: done")) { throw "2D physics" }
           $world = & $shot tests\engine\world.vx - 440 0 0 0 none; $world; if (($world -match "FAIL") -or -not ($world -match "world: done")) { throw "terrain and water" }
           $env:VXE_ASSETS = "assets/vx"; $fall = & $shot tests\engine\ragdoll.vx - 420 0 0 0 none; $fall; if (($fall -match "FAIL") -or -not ($fall -match "ragdoll: done")) { throw "ragdolls" }
+          $film = & $shot tests\engine\film.vxp - 345 0 0 0 none; $film; if (($film -match "FAIL") -or -not ($film -match "film: done")) { throw "films" }
+          # a video by the encoder of Windows, and one of our own
+          foreach ($end in "mp4", "avi") { & build-pc\Release\vxengine.exe --film assets\vx\first_film.vxp "Film 1" shots\film.$end --size 640x360 --samples 4 --fps 12 --to 3 --d3d12; if ($LASTEXITCODE) { if ($end -eq "mp4") { "::warning::no .mp4 on this Windows" } else { throw "film .$end" } } }
           foreach ($api in "d3d11", "d3d12") {
             & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_$api 24 960 540 24 $api 2; if ($LASTEXITCODE) { throw "$api courtyard" }
             & $shot assets\vx\swiat3d.vx shots\world_$api 24 960 540 24 $api 1; if ($LASTEXITCODE) { throw "$api world" }

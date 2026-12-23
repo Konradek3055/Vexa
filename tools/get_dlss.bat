@@ -15,6 +15,4 @@ if errorlevel 1 exit /b 1
 git -C external\dlss sparse-checkout set include lib/Windows_x86_64/x64 lib/Windows_x86_64/rel
 if errorlevel 1 exit /b 1
 echo.
-echo Done. Now the logo of NVIDIA as external\dlss\nvidia-logo.png, from
-echo   https://www.nvidia.com/en-us/about-nvidia/legal-info/logo-brand-usage/
-echo and then build.bat.
+echo Done. Now build.bat.

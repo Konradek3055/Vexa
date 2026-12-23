@@ -78,6 +78,10 @@ public:
     Quality quality;
     /** Records the picture into `target`; between begin() and end() of the device. */
     void draw(ViewState& v, SceneAssets& a, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, gpu::Texture* target);
+    /** One of many pictures that become one frame of a film: adds `from` to `sum` (RGBA32F), as light and not as numbers of a screen. `first`: clears it before. */
+    void gather(gpu::Texture* sum, gpu::Texture* from, float weight, bool first);
+    /** The frame that was gathered, for a screen or a file. */
+    void develop(gpu::Texture* sum, gpu::Texture* to, float grain = 0, int frame = 0);
     void drop(ViewState& v);
     void drop(SceneAssets& a);
     /** Views made before have to be dropped first. */
@@ -88,6 +92,7 @@ public:
         if (fd.sceneSize > 0) size = fd.sceneSize;
         if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); }
     }
+    bool exact = false;                      // films: nothing is spread over several frames
     bool phone = false;                      // follow() takes the smaller settings for phones
 
     /** Who makes the picture smooth and large. One that is missing here, or stops working, is the engine's own again. */

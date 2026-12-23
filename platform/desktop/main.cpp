@@ -26,11 +26,13 @@
 #include <vector>
 
 #include "../../src/app/exporter.h"
+#include "../../src/app/filmmaker.h"
 #include "../../src/app/project.h"
 #include "hub.h"
 #include "editor_settings.h"
 #include "settings.h"
 #include "screen.h"
+#include "splash.h"
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -64,41 +66,25 @@ static int sorry(const std::string& text) {
     return 1;
 }
 
-/** The licence of DLSS asks for it: a program that carries it says so when it starts, with the marks of NVIDIA. It stays for three seconds. */
+/** The licence of DLSS asks for it: a program that carries it says so when it starts (splash.h). No project and no setting can turn it off. */
 static void marks(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r) {
-    const fs::path dir = fs::u8path(exporter::selfPath()).parent_path() / "upscalers";
     std::error_code ec;
-    if (!fs::exists(dir / "nvngx_dlss.dll", ec) || !dev.can(gpu::Upscaler::DLSS)) return;
+    if (!fs::exists(fs::u8path(exporter::selfPath()).parent_path() / "upscalers" / "nvngx_dlss.dll", ec) || !dev.can(gpu::Upscaler::DLSS)) return;
     Engine e;
-    e.setAssetReader([dir](const std::string& n, std::vector<uint8_t>& out) {
-        std::ifstream f(dir / fs::u8path(n), std::ios::binary);
-        out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-        return !out.empty();
-    });
-    const bool logo = fs::exists(dir / "nvidia-logo.png", ec);
-    e.load(std::string("LOGO = ") + (logo ? "True" : "False") + R"(
-def start():
-    background("#000000")
-def draw():
-    screen(900)
-    y = height() / 2
-    if LOGO:
-        w, h = image_size("nvidia-logo.png")
-        k = min(300 / w, 200 / h)
-        sprite("nvidia-logo.png", 450, y - 60, w * k, h * k)
-        y += 70
-    text("This game uses NVIDIA DLSS", 450, y, 24, "white", align="center")
-    text("NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.", 450, height() - 40, 10, "#9a9a9a", align="center")
-)");
+    e.load(SPLASH);
     ViewState v;
     SceneAssets a;
-    const auto from = std::chrono::steady_clock::now();
-    while (!glfwWindowShouldClose(win) && std::chrono::steady_clock::now() - from < std::chrono::seconds(3)) {
+    auto last = std::chrono::steady_clock::now();
+    for (float t = 0; !glfwWindowShouldClose(win) && t < SPLASH_SECONDS;) {
         glfwPollEvents();
         int w, h;
         glfwGetFramebufferSize(win, &w, &h);
         if (w <= 0 || h <= 0) { glfwWaitEventsTimeout(0.1); continue; }
-        e.frame(1.0f / 60, w, h, Input());
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::min(0.05f, std::chrono::duration<float>(now - last).count());
+        last = now;
+        t += dt;
+        e.frame(dt, w, h, Input());
         dev.resize(w, h);
         if (dev.begin()) { r.draw(v, a, e.frameData(), e.meshes(), e.textures(), dev.backbuffer()); dev.end(true); }
     }
@@ -240,6 +226,50 @@ static int runApi(const std::string& path, const std::vector<std::string>& args,
 }
 
 
+/** --film project.vxp name out.mp4 [--size 1920x1080] [--samples 16] [--fps 30] [--shutter 180] [--quality 85] [--level 2] [--from 0] [--to 5] [--d3d12 …]: a film of a project as a video, without a window. */
+static int makeFilm(const std::vector<std::string>& args) {
+    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|file.avi|file.png [--size 1920x1080] [--samples 16] [--fps 30] [--shutter 180] [--quality 85] [--level 0-3] [--from 0] [--to 5]\n"); return 2; }
+    FilmOrder o;
+    o.name = args[1];
+    o.out = args[2];
+    std::string api = "auto";
+    for (size_t i = 3; i < args.size(); i++) {
+        const std::string& a = args[i];
+        if (a == "--vulkan" || a == "--d3d12" || a == "--d3d11") { api = a.substr(2); continue; }
+        if (i + 1 >= args.size()) break;
+        const std::string& v = args[++i];
+        if (a == "--size") sscanf(v.c_str(), "%dx%d", &o.width, &o.height);
+        else if (a == "--samples") o.samples = atoi(v.c_str());
+        else if (a == "--fps") o.fps = atof(v.c_str());
+        else if (a == "--shutter") o.shutter = atof(v.c_str());
+        else if (a == "--quality") o.quality = atoi(v.c_str());
+        else if (a == "--level") o.level = atoi(v.c_str());
+        else if (a == "--from") o.from = atof(v.c_str());
+        else if (a == "--to") o.to = atof(v.c_str());
+    }
+    Json proj;
+    std::string err;
+    if (!project::load(args[0], proj, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    gpu::Options g;
+    g.api = apiFrom(api);
+    g.debug = getenv("VXE_GPU_DEBUG") != nullptr;
+    g.software = getenv("VXE_GPU_SOFTWARE") != nullptr;
+    auto dev = gpu::create(g, err);
+    if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); return 1; }
+    int rc = 0;
+    {
+        FilmMaker m(*dev, proj, project::folderReader(args[0]), o);
+        int told = -1;
+        while (m.work(1)) if (m.frame() * 100 / std::max(1, m.frames()) != told) { told = m.frame() * 100 / std::max(1, m.frames()); fprintf(stderr, "\r%d of %d frames, %.0f s left   ", m.frame(), m.frames(), m.left()); }
+        fprintf(stderr, "\n");
+        if (!m.error().empty()) { fprintf(stderr, "%s\n", m.error().c_str()); rc = 1; }
+        else printf("%s: %d frames, %d x %d, %d pictures for a frame, %s, %.1f s\n", o.out.c_str(), m.frames(), m.what().width, m.what().height, m.what().samples, m.log().c_str(), m.seconds());
+    }
+    for (auto& t : dev->messages) fprintf(stderr, "Graphics: %s\n", t.c_str());
+    if (!dev->messages.empty()) rc = 1;
+    return rc;
+}
+
 /** The editor; when another graphics API is chosen in it, the window is opened again. */
 static int runEditor(std::string path, std::string api, bool phone) {
     IMGUI_CHECKVERSION();
@@ -367,6 +397,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "%s\n", err.c_str());
         return 1;
     }
+    if (!args.empty() && args[0] == "--film") return makeFilm({args.begin() + 1, args.end()});
     std::string mode = "edit", path, api = "auto";
     bool phone = false;
     std::vector<std::string> extra;

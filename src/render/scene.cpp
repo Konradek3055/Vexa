@@ -355,7 +355,7 @@ void SceneRenderer::updateSky(const FrameData& fd) {
     std::vector<float> key = {fd.skyTop.r, fd.skyTop.g, fd.skyTop.b, fd.skyBottom.r, fd.skyBottom.g, fd.skyBottom.b, fd.sunDir.x, fd.sunDir.y, fd.sunDir.z, fd.sunColor.r, fd.sunColor.g, fd.sunColor.b, fd.clouds};
     skyAge++;
     // a sky that changes all the time (the hour of the day, clouds) is not worth a new light in every frame
-    if (skyKey.size() && (key == skyKey ? fd.clouds <= 0 || skyAge < 120 : skyAge < 8)) return;
+    if (skyKey.size() && (key == skyKey ? fd.clouds <= 0 || skyAge < 120 : skyAge < 8 && !exact)) return;
     skyKey = key;
     skyAge = 0;
     for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("envSkyPs", {}, a, sizeof a, {sky, 0, face}, COLOR, Blend::Off, "sky light"); }
@@ -617,7 +617,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- camera
     const float NEAR = 0.08f;
     const float px = fd.proj.m[0], py = fd.proj.m[5];
-    const float jx = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 2) - 0.5f) * 2 / (float)W : 0, jy = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 3) - 0.5f) * 2 / (float)H : 0;
+    const float jx = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 2) - 0.5f) * 2 / (float)W : fd.shiftX, jy = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 3) - 0.5f) * 2 / (float)H : fd.shiftY;
     auto project = [&](float ox, float oy) { M4 p{}; p.m[0] = px; p.m[5] = py; p.m[8] = -ox; p.m[9] = -oy; p.m[11] = -1; p.m[14] = NEAR; return p; };
     FrameBlock fb{};
     fb.view = fd.view;
@@ -1175,6 +1175,18 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     v.hasLast = true;
     v.fresh = false;
     (void)right; (void)up;
+}
+
+void SceneRenderer::gather(Texture* sum, Texture* from, float weight, bool first) {
+    if (!ready) init();
+    const float k[16] = {weight};
+    full("gatherFramePs", {from}, k, sizeof k, {sum, 0, 0, first ? Load::Clear : Load::Keep}, sum->d.format, Blend::Add, "film: gather");
+}
+
+void SceneRenderer::develop(Texture* sum, Texture* to, float grain, int frame) {
+    if (!ready) init();
+    const float k[16] = {grain, (float)(frame % 64)};
+    full("developPs", {sum}, k, sizeof k, {to}, to->d.format, Blend::Off, "film: develop");
 }
 
 }  // namespace vxe

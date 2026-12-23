@@ -492,6 +492,7 @@ void Engine::bind() {
     });
 
     bindWorld();
+    bindFilm();
     // ---- making objects
     def("spawn", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string shape = "cube";
@@ -580,6 +581,7 @@ void Engine::bind() {
         camPos = V3((float)num(vm, argc, a, 0, k, "x", camPos.x), (float)num(vm, argc, a, 1, k, "y", camPos.y), (float)num(vm, argc, a, 2, k, "z", camPos.z));
         camTarget = V3((float)num(vm, argc, a, 3, k, "tx", camTarget.x), (float)num(vm, argc, a, 4, k, "ty", camTarget.y), (float)num(vm, argc, a, 5, k, "tz", camTarget.z));
         fov = (float)num(vm, argc, a, 6, k, "fov", fov);
+        camUp = V3(0, 1, 0);
         follow = nullptr;
         return Value::nil();
     });
@@ -1673,6 +1675,7 @@ void Engine::destroyMarked() {
     for (auto& e : ents) if (e->dead) dead.insert(e.get());
     if (dead.empty()) return;
     if (follow && dead.count(follow)) follow = nullptr;
+    if (playing && playing->follow && dead.count(playing->follow)) playing->follow = nullptr;
     // The script object lives on in the VM (other scripts may hold it) but loses its connection to the engine.
     for (Entity* e : dead) if (e->inst) e->inst->host = nullptr;
     for (auto& p : positional) if (p.e && dead.count(p.e)) { mix.stop(p.id); p.e = nullptr; }
@@ -1810,7 +1813,7 @@ void Engine::build3D() {
     fd.grid = overlay;
     fd.has3D = scene3D || !ents.empty();
     if (!fd.has3D) return;
-    for (auto& e : ents) if (e->model >= 0) animate(e.get(), editMode && !overlay ? 0 : dt);
+    for (auto& e : ents) if (e->model >= 0) animate(e.get(), e->filmed || (editMode && !overlay) ? 0 : dt);
     // World matrices with the hierarchy parent → child (attachment to a bone of the parent's model included)
     for (auto& e : ents) e->world = M4::translate(e->pos) * M4::rotate(e->rot) * M4::scale(e->scale);
     std::function<M4(Entity*, int)> parentChain = [&](Entity* e, int depth) -> M4 {
@@ -1834,7 +1837,7 @@ void Engine::build3D() {
         camTarget = camTarget + ((follow->pos + V3(0, 1, 0)) - camTarget) * std::min(1.0f, k * 1.5f);
     }
     float aspect = (float)fd.width / std::max(1, fd.height);
-    fd.view = M4::lookAt(camPos, camTarget, V3(0, 1, 0));
+    fd.view = M4::lookAt(camPos, camTarget, camUp);
     fd.proj = M4::perspective(fov, aspect, 0.1f, 500);
     fd.camPos = camPos;
     fd.shadowMap = shadowsOn;
@@ -2045,6 +2048,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
                 catch (vx::VxError& er) { scriptError(er.full()); break; }
             }
         }
+        tickFilm(dt);
         sync();
         physics(dt);
         flat.step(*vmp, dt, [this](const std::string& m) { scriptError(m); });
@@ -2063,6 +2067,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     if (!positional.empty()) updatePositional();
     if (!editMode) for (auto& [n, l] : labels) text(l.text, l.x, l.y, l.size, l.color, 0);
     if (err.empty() && !editMode) callHook("draw", {});
+    if (!editMode || filmShown) drawFilm();
     if (!editMode) drawPad();
     if (!err.empty()) {
         rect(0, 0, fd.virtW, fd.virtH, 0xd0101018);
