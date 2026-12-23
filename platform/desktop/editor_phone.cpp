@@ -135,10 +135,25 @@ void Editor::phoneMenu() {
         if (static std::set<std::string> told; shell.place && told.insert(text).second) shell.place(text, (p.x + 60) * shell.scale, (p.y + 13) * shell.scale);
         return hit;
     };
+    const auto quality = [&] {
+        ImGui::Separator();
+        ImGui::TextDisabled("Quality");
+        const char* levels[] = {"Low", "Medium", "High", "Ultra"};
+        int q = renderer.quality.level;
+        for (int i = 0; i < 4; i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(levels[i]), q == i)) setQuality(i); }
+        if (dev.caps().rayQuery && ImGui::TreeNode("Ray tracing")) { raysMenu(); ImGui::TreePop(); }
+        if (ImGui::TreeNode("Upscaling")) { upscalingMenu(); ImGui::TreePop(); }
+        ImGui::Checkbox("Grid", &showGrid);
+        ImGui::SameLine();
+        ImGui::Checkbox("Outlines", &showColliders);
+        ImGui::TextDisabled("%s, %.0f FPS", dev.caps().device.c_str(), (double)fps);
+    };
     ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0, 0.5f));
     ImGui::TextColored(accentVec(1), "%s", proj["name"].str("Project").c_str());
     ImGui::TextDisabled("%s", dirty ? T("unsaved changes") : T("saved"));
     ImGui::Separator();
+    const bool two = ImGui::GetWindowWidth() > 420 && ImGui::BeginTable("##two", 2, ImGuiTableFlags_BordersInnerV);
+    if (two) ImGui::TableNextColumn();
     if (item("scene", "Find anything")) wantFinder = true;
     if (item("save", "Save")) { if (path.empty()) path = shell.projects + "/" + (proj["name"].str("project")) + ".vxp"; saveProject(path); }
     if (item("scene", "All projects")) leave();
@@ -146,7 +161,8 @@ void Editor::phoneMenu() {
     if (item("import", "Import a file")) { if (shell.pick) shell.pick(); else status(T("The file chooser is on the phone only")); }
     if (item("save", "Give a copy away")) shareProject();
     if (item("play", "Export the game")) showBuild = true;
-    ImGui::Separator();
+    if (two) quality();
+    if (two) ImGui::TableNextColumn(); else ImGui::Separator();
     if (item("tree", "Hierarchy")) sheet = "Hierarchy";
     if (item("light", "Light and weather")) wantLight = true;
     if (item("light", "Sky, light, picture")) sheet = "World";
@@ -158,17 +174,7 @@ void Editor::phoneMenu() {
     if (item("grid", "Profiler")) sheet = "Profiler";
     if (item("sliders", "Settings")) sheet = "Settings";
     if (item("cube", "Lesson: the first game")) { sheet.clear(); startLesson(0); }
-    ImGui::Separator();
-    ImGui::TextDisabled("Quality");
-    const char* levels[] = {"Low", "Medium", "High", "Ultra"};
-    int q = renderer.quality.level;
-    for (int i = 0; i < 4; i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(levels[i]), q == i)) setQuality(i); }
-    if (dev.caps().rayQuery && ImGui::TreeNode("Ray tracing")) { raysMenu(); ImGui::TreePop(); }
-    if (ImGui::TreeNode("Upscaling")) { upscalingMenu(); ImGui::TreePop(); }
-    ImGui::Checkbox("Grid", &showGrid);
-    ImGui::SameLine();
-    ImGui::Checkbox("Outlines", &showColliders);
-    ImGui::TextDisabled("%s, %.0f FPS", dev.caps().device.c_str(), (double)fps);
+    if (two) ImGui::EndTable(); else quality();
     ImGui::PopStyleVar();
 }
 
@@ -260,13 +266,14 @@ void Editor::phoneFrame(float dt) {
     // ---- sheets
     auto closeAt = [&](float x, float y) { bar("##close", ImVec2(x, y), ImVec2(40, 40)); const bool c = phoneButton("close", "close", x, y, 38, false, "Close"); ImGui::End(); return c; };
     if (drawer) {
+        const float wide = tall ? side : std::min(size.x - 60, 540.0f);           // held sideways the menu has two columns: all of it is seen
         ImGui::SetNextWindowPos(at);
-        ImGui::SetNextWindowSize(ImVec2(side, size.y));
+        ImGui::SetNextWindowSize(ImVec2(wide, size.y));
         ImGui::Begin("##menu", nullptr, bare & ~ImGuiWindowFlags_NoScrollbar);
         phoneMenu();
         ImGui::End();
-        if (closeAt(at.x + side - 48, at.y + 10)) drawer = false;
-        if (ImGui::IsMouseClicked(0) && io.MousePos.x > at.x + side) drawer = false;
+        if (closeAt(at.x + wide - 48, at.y + 10)) drawer = false;
+        if (ImGui::IsMouseClicked(0) && io.MousePos.x > at.x + wide) drawer = false;
     }
     if (sheet == "Hierarchy") { sheetAt = ImVec2(at.x, at.y + (tall ? size.y * 0.55f : 0)); sheetSize = ImVec2(side, tall ? size.y * 0.45f : size.y); hierarchy(); if (closeAt(at.x + side - 48, sheetAt.y + 10)) sheet.clear(); }
     else if (sheet == "Inspector" || sheet == "World") {
