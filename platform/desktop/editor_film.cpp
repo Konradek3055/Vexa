@@ -447,6 +447,7 @@ void Editor::filmOverlay(ImVec2 origin, float w, float h) {
     if (button("##small", "S", "Small picture", 26, r.preview == 1)) r.preview = 1;
     if (button("##large", "L", "Large picture", 26, r.preview == 2)) r.preview = 2;
     if (r.shot.any && button("##here", "+", "Put the camera where the view is now, with a key at the line", 34, false)) filmCameraHere();
+    if (r.shot.any) guideMark("here");
 }
 
 // ---------------------------------------------------------------- the line of time
@@ -684,6 +685,7 @@ void Editor::timelinePanel() {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0.62f, 0.36f, 1));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
     if (ImGui::Button("Make a video", ImVec2(124, 28))) r.showRender = true;
+    guideMark("video");
     ImGui::PopStyleColor(3);
 
     // ---- rows

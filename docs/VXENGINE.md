@@ -64,6 +64,8 @@ A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `moti
 
 ## The application on PC
 
+The page *Learn* of the launcher (and the menu *Help*) has two lessons, a first game and a first film: a card over the editor says what to do next, marks the place and sees when it is done (`platform/desktop/editor_guide.cpp`).
+
 ```
 vxengine.exe [project.vxp]                          editor
 vxengine.exe --play project.vxp                     game in a window

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <array>
 #include <map>
 #include <memory>
 #include <set>
@@ -113,6 +114,8 @@ public:
     /** Back to the projects: at once, or after a question when something is not saved. */
     void leave();
     bool wantsHub() const { return toHub; }
+    /** A lesson over the editor: 0 the first game, 1 the first film. */
+    void startLesson(int n);
     /** The game starts with the first frame. */
     void playAtOnce() { startSoon = 3; }
 
@@ -303,6 +306,22 @@ private:
     void settingsPanel();
     void statusBar();
     void profilerPanel();
+    // ---- lessons (editor_guide.cpp)
+    struct Guide {
+        int lesson = -1, step = 0, cube = 0, objects = 0, keys = 0;
+        float age = 0, done = 0;                          // of the step; since it was done
+        bool placed = false, seen = false;
+        V3 eye;
+        float yaw = 0, pitch = 0;
+        double time = 0;
+        std::map<std::string, std::array<float, 5>> marks;       // where buttons are, and in which frame that was
+    };
+    Guide guide;
+    void guideMark(const char* name);                     // the button before it can be shown by a lesson
+    void guideBegin();
+    bool guideDone();
+    void guideScript();
+    void guideFrame(float dt);
     // ---- films (editor_film.cpp)
     std::unique_ptr<struct FilmRoom> room;
     int changes = 0;                                  // of the scene in the editor: a picture that was put together before is old

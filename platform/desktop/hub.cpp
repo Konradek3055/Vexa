@@ -477,8 +477,33 @@ void Hub::create(const Template& t, const std::string& name) {
     chosen = utf8(file);
 }
 
+/** A project of its own for a lesson, then the editor with the lesson over it. */
+void Hub::beginLesson(int n) {
+    loadTemplates();
+    for (const Template& t : templates) if (t.id == (n ? "courtyard" : "empty3d")) {
+        std::error_code ec;
+        const std::string base = T(n ? "My first film" : "My first game");
+        std::string name = base;
+        for (int i = 2; fs::exists(fs::u8path(shell.projects) / fs::u8path(name), ec); i++) name = base + " " + std::to_string(i);
+        create(t, name);
+        if (!chosen.empty()) wantsLesson = n;
+        return;
+    }
+}
+
 void Hub::learnPage(float w) {
     title("Learn");
+    if (!shell.phone) {
+        grey("The program shows what to do, step by step, and sees when it is done.");
+        ImGui::Dummy(ImVec2(0, 4));
+        int columns = 0;
+        const ImVec2 size = grid(w, false, columns);
+        bool no = false;
+        if (card("lesson0", "examples/pictures/empty3d.jpg", T("Your first game"), T("10 steps: a cube, physics, a script"), size, false, no, no)) beginLesson(0);
+        ImGui::SameLine(0, 14);
+        if (card("lesson1", "examples/pictures/courtyard.jpg", T("Your first film"), T("7 steps: a camera, keys, a video"), size, false, no, no)) beginLesson(1);
+        ImGui::Dummy(ImVec2(0, 14));
+    }
     grey("Everything a script can call. The same list is in the code editor (Ctrl+Space).");
     ImGui::Dummy(ImVec2(0, 4));
     ImGui::SetNextItemWidth(std::min(w, 340.0f));
@@ -714,6 +739,7 @@ void Studio::between() {
     hub->between();
     bool play = false;
     const std::string f = hub->take(play);
+    const int lesson = hub->lesson();
     if (f.empty()) return;
     Json test;
     std::string err;
@@ -723,6 +749,7 @@ void Studio::between() {
     if (firstLayout) editor->resetLayout();
     firstLayout = false;
     if (play) editor->playAtOnce();
+    if (lesson >= 0) editor->startLesson(lesson);
     Hub::remember(f);
 }
 

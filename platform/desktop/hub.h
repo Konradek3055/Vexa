@@ -23,6 +23,8 @@ public:
     void between();
     /** The project that was chosen, once; `play`: start the game at once. */
     std::string take(bool& play);
+    /** The lesson that it is opened for, once; -1: none. */
+    int lesson() { const int l = wantsLesson; wantsLesson = -1; return l; }
     std::string wantsApi() const { return otherApi; }
     bool wantsQuit() const { return quit; }
     void close() { quit = true; }
@@ -49,7 +51,7 @@ private:
     bool playIt = false, quit = false, askDelete = false, askRename = false, askNew = false;
     float messageTime = 0;
     double scanned = -100;
-    int pick = 0;
+    int pick = 0, wantsLesson = -1;
     int loads = 0;                      // pictures read in this frame
 
     void scan();
@@ -61,6 +63,7 @@ private:
     std::string group = "Start";                // the kind of project that is chosen on the page "New"
     bool newOpened = false;
     void learnPage(float w);
+    void beginLesson(int n);
     void settingsPage(float w);
     void popups();
     void create(const Template& t, const std::string& name);

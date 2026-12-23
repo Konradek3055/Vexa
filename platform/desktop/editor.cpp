@@ -851,6 +851,8 @@ void Editor::frame(float dt) {
             else if (w == "play") startPlay();
             else if (w == "stop") stopPlay();
             else if (w == "build") showBuild = true;
+            else if (w.rfind("lesson=", 0) == 0) startLesson(std::atoi(w.c_str() + 7));
+            else if (w.rfind("step=", 0) == 0) { guide.step = std::atoi(w.c_str() + 5); guideBegin(); }
             else if (w == "film") showFilm(true);
             else if (w == "video") { showFilm(true); room->showRender = true; }
             else if (w == "curves") { showFilm(true); room->curves = true; }
@@ -920,6 +922,7 @@ void Editor::frame(float dt) {
         filmEnd();
         dialogs();
         filmDialogs();
+        guideFrame(dt);
         if (focusScene > 0 && --focusScene == 0) for (const char* n : {"Film", "Timeline", "Scene"}) filmShow(n);
         return;
     }
@@ -938,6 +941,7 @@ void Editor::frame(float dt) {
     scriptPanel();
     graphPanel();
     dialogs();
+    guideFrame(dt);
     if (focusScene > 0 && --focusScene == 0) { ImGui::SetWindowFocus("Scene"); ImGui::SetWindowFocus("Project"); ImGui::SetWindowFocus("Inspector"); ImGui::SetWindowFocus("Scene"); }
 }
 
@@ -992,7 +996,7 @@ void Editor::menuBar() {
     if (ImGui::BeginMenu("Object")) {
         if (ImGui::MenuItem("Empty object")) { Json e = project::newEntity(proj, "cube"); e.set("name", "Empty " + std::to_string((int)e["id"].num())); e.set("visible", false); addEntity(e); }
         if (ImGui::BeginMenu("3D object")) {
-            for (int i = 0; i < 9; i++) if (ImGui::MenuItem(SHAPE_NAMES[i])) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
+            for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(SHAPE_NAMES[i]))) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
             ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Terrain")) newTerrain();
@@ -1068,6 +1072,9 @@ void Editor::menuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
+        if (ImGui::MenuItem("Lesson: the first game")) startLesson(0);
+        if (ImGui::MenuItem("Lesson: the first film")) startLesson(1);
+        ImGui::Separator();
         if (ImGui::MenuItem("Keys and mouse")) { settingsPage->open(SettingsPage::Keys); showSettings = true; }
         if (ImGui::MenuItem("About the program")) { settingsPage->open(SettingsPage::About); showSettings = true; }
         ImGui::EndMenu();
@@ -1081,6 +1088,7 @@ void Editor::menuBar() {
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const float w = i ? w1 : w0, h = ImGui::GetFrameHeight();
             if (ImGui::InvisibleButton(i ? "##film" : "##game", ImVec2(w, h))) showFilm(i == 1);
+            if (i) guideMark("film");
             const bool on = filmOn() == (i == 1), hot = ImGui::IsItemHovered();
             if (hot) ImGui::SetTooltip("%s", i ? T("Films and animations: cameras, keys on a line of time, a video at the end") : T("The game: scenes, scripts, physics, export"));
             ImDrawList* d = ImGui::GetWindowDrawList();
@@ -1127,6 +1135,7 @@ void Editor::toolbar() {
         if (!filmOn()) {
             ImGui::SameLine(right * 0.5f - 46);
             if (icons::button("play", play ? "stop" : "play", play != nullptr, play ? "Stop (Ctrl+P)" : "Run the game (Ctrl+P)", 28)) { if (play) stopPlay(); else startPlay(); }
+            guideMark("play");
             ImGui::SameLine(0, 4);
             if (icons::button("pause", "pause", paused, "Pause", 28) && play) paused = !paused;
             ImGui::SameLine(0, 4);
@@ -1169,6 +1178,7 @@ void Editor::toolbar() {
         }
         ImGui::SameLine(0, 4);
         if (ImGui::Button("Export", ImVec2(96, 28))) showBuild = true;
+        guideMark("export");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The finished game for Windows, Linux or Android");
         ImGui::End();
     } else ImGui::PopStyleColor();
@@ -1359,7 +1369,7 @@ void Editor::hierarchy() {
     ImGui::InputTextWithHint("##szukaj", "Search…", &hierarchyFilter);
     if (ImGui::BeginPopup("add")) {
         if (ImGui::MenuItem("Empty object")) { Json e = project::newEntity(proj, "cube"); e.set("name", "Empty " + std::to_string((int)e["id"].num())); e.set("visible", false); addEntity(e); }
-        for (int i = 0; i < 9; i++) if (ImGui::MenuItem(SHAPE_NAMES[i])) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
+        for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(SHAPE_NAMES[i]))) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
         ImGui::Separator();
         if (ImGui::MenuItem("Terrain")) newTerrain();
         if (ImGui::MenuItem("Water")) newWater();
