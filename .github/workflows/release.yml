@@ -49,6 +49,7 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    outputs: { signed: "${{ steps.key.outputs.signed }}" }
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -66,20 +67,36 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21" }
       - name: APK
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
-          KEY_PASS_SECRET: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           sudo apt-get update -q && sudo apt-get install -yq ninja-build
-          export ANDROID_NDK=$ANDROID_NDK_LATEST_HOME BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1) PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-3[5-9] | sort -V | head -1)
-          # with a key of the owner updates can be installed over each other; without one every build has a new key
-          if [ -n "$KEYSTORE_BASE64" ]; then echo "$KEYSTORE_BASE64" | base64 -d > $RUNNER_TEMP/k.jks; export KEYSTORE=$RUNNER_TEMP/k.jks KEY_ALIAS=vexa KEY_PASS="$KEY_PASS_SECRET"; fi
-          VERSION_CODE=$GITHUB_RUN_NUMBER WORK=$RUNNER_TEMP/apk platform/android/build_apk.sh VXEngine-android-arm64.apk
+          { echo "ANDROID_NDK=$ANDROID_NDK_LATEST_HOME"; echo "BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)"
+            echo "PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-3[5-9] | sort -V | head -1)"; echo "WORK=$RUNNER_TEMP/apk"; } >> "$GITHUB_ENV"
+          export $(tail -4 "$GITHUB_ENV")
+          VERSION_CODE=$GITHUB_RUN_NUMBER platform/android/build_apk.sh VXEngine-android-arm64.apk     # a throwaway key
+      - name: Sign with the release key
+        id: key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VEXA_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.VEXA_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.VEXA_ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.VEXA_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "No key given: this APK keeps its throwaway key and is not published."; exit 0; fi
+          umask 077; dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+          printf %s "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$dir/release.jks"
+          SIGN_ONLY=1 KEYSTORE="$dir/release.jks" platform/android/build_apk.sh VXEngine-android-arm64.apk
+          echo signed=true >> "$GITHUB_OUTPUT"
+      - name: Is it the release certificate, the same as in the published APK?
+        if: steps.key.outputs.signed == 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/before.apk" "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly/VXEngine-android-arm64.apk" || true
+          packaging/signing/android.sh VXEngine-android-arm64.apk "$RUNNER_TEMP/before.apk"
       - uses: actions/upload-artifact@v6
         with: { name: vxengine-apk, path: VXEngine-android-arm64.apk }
 
   windows:
     runs-on: windows-latest
+    outputs: { signed: "${{ steps.key.outputs.signed }}" }
     steps:
       - uses: actions/checkout@v6
       - name: Build
@@ -94,12 +111,24 @@ jobs:
           $from = $ssl[0].DirectoryName
           Copy-Item "$from\libssl-3-x64.dll", "$from\libcrypto-3-x64.dll" out\VXEngine\
           Set-Content out\VXEngine\THIRD_PARTY.txt "libssl-3-x64.dll and libcrypto-3-x64.dll are OpenSSL 3, https://www.openssl.org, under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0"
+      - name: Sign the programs
+        id: key
+        shell: pwsh
+        env:
+          VEXA_CODESIGN_PFX: ${{ secrets.VEXA_CODESIGN_PFX }}
+          VEXA_CODESIGN_PASSWORD: ${{ secrets.VEXA_CODESIGN_PASSWORD }}
+        run: |
+          packaging\signing\windows.ps1 prepare
+          if (Select-String -Quiet "VEXA_SIGN=1" $env:GITHUB_ENV) { packaging\signing\windows.ps1 sign (Get-ChildItem out\VXEngine\*.exe).FullName }
       - name: Installer
         shell: pwsh
         run: |
+          $sign = @()
+          # the installer signs its uninstaller and itself with the same script
+          if ($env:VEXA_SIGN) { $sign = "/DSign", ('/Svexa=pwsh -NoProfile -File $q' + "$pwd\packaging\signing\windows.ps1" + '$q sign $f') }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
-          & $iscc /Q "/DSource=$pwd\out\VXEngine" packaging\vexa.iss
+          & $iscc /Q @sign "/DSource=$pwd\out\VXEngine" packaging\vexa.iss
           if ($LASTEXITCODE) { exit 1 }
       - uses: actions/setup-python@v6
         with: { python-version: "3.13" }
@@ -123,28 +152,42 @@ jobs:
           $cmd = (Get-ItemProperty "HKCU:\Software\Classes\Vexa.Program\shell\open\command")."(default)"
           Write-Host $cmd
           if (!(Test-Path $app\vxengine.exe)) { throw "no engine" }
+          if ($env:VEXA_SIGN) {
+            & $env:GITHUB_WORKSPACE\packaging\signing\windows.ps1 verify $env:GITHUB_WORKSPACE\out\VexaSetup-x64.exe $app\vx.exe $app\vxpm.exe $app\vxengine.exe $app\unins000.exe
+            if ($LASTEXITCODE) { throw "signatures" }
+          }
           Start-Process -Wait "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
           Start-Sleep 3
           if (Test-Path $app\vx.exe) { throw "still there" }
           if ([Environment]::GetEnvironmentVariable("Path", "User").Contains($app)) { throw "still in PATH" }
+      - name: Remove the key
+        if: always()
+        shell: pwsh
+        run: packaging\signing\windows.ps1 finish
       - uses: actions/upload-artifact@v6
         with: { name: vexa-windows, path: out/VexaSetup-x64.exe }
 
   publish:
     needs: [linux, android, windows]
+    # nothing unsigned is published: a copy of the repository without the secrets only builds
+    if: needs.android.outputs.signed == 'true' && needs.windows.outputs.signed == 'true'
     runs-on: ubuntu-latest
     permissions: { contents: write }
     env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
     steps:
+      - uses: actions/checkout@v6
+        with: { path: source, sparse-checkout: packaging/signing }
       - uses: actions/download-artifact@v7
         with: { path: files, merge-multiple: true }
+      - run: source/packaging/signing/android.sh files/VXEngine-android-arm64.apk
       - run: |
           cd files && sha256sum * > SHA256SUMS && cat SHA256SUMS
           cat > ../notes.md <<'N'
           Built from the branch `beta` after every change; may have rough edges.
 
           **Windows:** download and start `VexaSetup-x64.exe`.
-          **VX Engine on an Android phone:** `VXEngine-android-arm64.apk` (Android 8, Vulkan 1.1). If an older build refuses to be replaced, remove it first (its projects go with it: "Give a copy away" saves them).
+          **VX Engine on an Android phone:** `VXEngine-android-arm64.apk` (Android 8, Vulkan 1.1). Updates install over each other. Only a build from before 23 December 2026 has to be removed first (its projects go with it: "Give a copy away" saves them).
+          The Windows programs are signed with our own certificate (`Vexa Developer`), which Windows does not know: SmartScreen may still ask.
           **Linux x64 / ARM64, Termux (Android ARM64):**
           ```
           curl -fsSL https://raw.githubusercontent.com/Konradek3055/Vexa/beta/install.sh | sh

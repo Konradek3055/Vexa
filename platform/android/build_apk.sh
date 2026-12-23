@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the editor as an app for Android phones (ARM64): platform/android/build_apk.sh [out.apk]
 # Needs: ANDROID_NDK, BUILD_TOOLS (folder with aapt2, d8, zipalign, apksigner), PLATFORM (folder with android.jar), JDK 17+, cmake, ninja.
-# KEYSTORE, KEY_ALIAS and KEY_PASS sign it for a release; without them a throwaway key is made, good for trying it out.
+# KEYSTORE, KEYSTORE_PASS, KEY_ALIAS and KEY_PASS sign it for a release; without them a throwaway key is made, good for trying it out.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$(realpath -m "${1:-vxengine.apk}")
@@ -11,6 +11,7 @@ APP=$ROOT/platform/android/app
 ABIS=${ABIS:-arm64-v8a}                                  # also: "arm64-v8a x86_64" (emulators)
 mkdir -p "$WORK"
 
+if [ -z "${SIGN_ONLY:-}" ]; then                            # SIGN_ONLY=1 signs what was built before, so the build itself never sees the key
 for abi in $ABIS; do
 cmake -S "$ROOT" -B "$WORK/$abi" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static -DVXE_APP=ON ${CMAKE_EXTRA:-} > "$WORK/cmake.log" || { tail -20 "$WORK/cmake.log"; exit 1; }
@@ -38,10 +39,12 @@ javac -nowarn --release 11 -classpath "$PLATFORM/android.jar" -d "$WORK/classes"
 (cd "$WORK" && "$BUILD_TOOLS/d8" --release --min-api 26 --lib "$PLATFORM/android.jar" --output apk $(find classes -name '*.class'))
 (cd "$WORK/apk" && zip -q ../base.apk classes.dex && zip -q -0 ../base.apk $(find lib -name '*.so'))     # not packed: the system maps it from the APK
 "$BUILD_TOOLS/zipalign" -f -p 4 "$WORK/base.apk" "$WORK/aligned.apk"
+fi
 if [ -z "${KEYSTORE:-}" ]; then
-    KEYSTORE=$WORK/try.keystore KEY_ALIAS=try KEY_PASS=trying
+    KEYSTORE=$WORK/try.keystore KEY_ALIAS=try KEYSTORE_PASS=trying KEY_PASS=trying
     [ -f "$KEYSTORE" ] || keytool -genkeypair -keystore "$KEYSTORE" -alias try -storepass trying -keypass trying -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=VX Engine" 2> /dev/null
 fi
-"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" --ks-pass "pass:$KEY_PASS" --key-pass "pass:$KEY_PASS" --out "$OUT" "$WORK/aligned.apk"
+export KEYSTORE_PASS KEY_PASS                            # through the environment: a command line can be seen by others
+"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASS --key-pass env:KEY_PASS --out "$OUT" "$WORK/aligned.apk"
 "$BUILD_TOOLS/apksigner" verify "$OUT"
 ls -l "$OUT" | awk '{print "APK:", $5, $9}'

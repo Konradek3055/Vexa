@@ -8,3 +8,7 @@ out/
 /vx_headless
 vx_packages/
 *.apk
+*.jks
+*.keystore
+*.pfx
+*.p12

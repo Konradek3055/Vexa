@@ -27,6 +27,10 @@ OutputDir=..\out
 OutputBaseFilename=VexaSetup-x64
 UninstallDisplayName=Vexa
 UninstallDisplayIcon={app}\vx.exe
+#ifdef Sign
+SignTool=vexa
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
