@@ -228,5 +228,37 @@
    }
   },
   "picture": "pictures/rhythm.jpg"
+ },
+ {
+  "id": "empty_film",
+  "name": "Empty film",
+  "about": "A floor, the sun and one camera",
+  "kind": "Films",
+  "film": true,
+  "picture": "pictures/empty3d.jpg"
+ },
+ {
+  "id": "first_film",
+  "name": "First film",
+  "about": "Two cameras, cuts, moving objects, titles and a fade: everything to take apart",
+  "kind": "Films",
+  "film": true,
+  "file": "first_film.vxp",
+  "picture": "pictures/first_film.jpg"
+ },
+ {
+  "id": "courtyard_film",
+  "name": "Film in the courtyard",
+  "about": "A finished stage with light and reflections: put your cameras into it",
+  "kind": "Films",
+  "film": true,
+  "file": "courtyard/courtyard.vxp",
+  "with": [
+   "courtyard/yard.glb",
+   "courtyard/crate.glb",
+   "courtyard/barrel.glb",
+   "courtyard/drone.glb"
+  ],
+  "picture": "pictures/courtyard.jpg"
  }
 ]

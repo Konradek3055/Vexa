@@ -1,5 +1,8 @@
 // The settings of the program. Every row says what it does in one line below it when that is not plain.
 #include "editor_settings.h"
+#ifndef __ANDROID__
+#include "mcp.h"
+#endif
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -202,6 +205,32 @@ void keys(Rows& r) {
     list("Mouse and files", {{"A file onto the window", "import of a model, texture, sound or script"}, {"A file of the project onto an object", "texture, model or behaviour of the object"}});
 }
 
+void ai(float w) {
+#ifndef __ANDROID__
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(640.0f, w));
+    ImGui::TextUnformatted("AI programs can build with this engine: they get tools for scenes, scripts, blueprints, films, pictures and exports (Model Context Protocol). What they change appears in the open editor.");
+    ImGui::TextDisabled("They only write inside the folder of projects. Copy the line for your program into a terminal, or the text into its settings, and start it again.");
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 6));
+    static const std::vector<McpClient> all = mcpClients(exporter::selfPath());
+    static int copied = -1;
+    for (int i = 0; i < (int)all.size(); i++) {
+        ImGui::PushID(i);
+        ImGui::TextUnformatted(all[(size_t)i].name);
+        std::string t = all[(size_t)i].text;
+        const float lines = 1 + (float)std::count(t.begin(), t.end(), '\n'), width = std::min(640.0f, w) - 100;
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputTextMultiline("##t", &t, ImVec2(width, ImGui::GetTextLineHeight() * lines + ImGui::GetStyle().FramePadding.y * 2 + (lines > 1 ? 0.0f : 2.0f)), ImGuiInputTextFlags_ReadOnly);
+        ImGui::SameLine(0, 8);
+        if (ImGui::Button(copied == i ? L("Copied") : L("Copy"), ImVec2(90, 0))) { ImGui::SetClipboardText(all[(size_t)i].text.c_str()); copied = i; }
+        ImGui::Dummy(ImVec2(0, 3));
+        ImGui::PopID();
+    }
+#else
+    (void)w;
+#endif
+}
+
 void about(gpu::Device& dev, float w) {
     ImGui::Text("VX Engine %s", VXE_VERSION);
     ImGui::TextDisabled("%s, %s%s", dev.caps().device.c_str(), gpu::apiName(dev.api()), dev.caps().rayQuery ? T(", ray tracing") : "");
@@ -222,15 +251,15 @@ void about(gpu::Device& dev, float w) {
 }  // namespace
 
 bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) {
-    const char* const names[] = {"General", "Graphics", "Scene", "Scripts", "Keys and mouse", "About the program"};
-    const char* const marks[] = {"sliders", "image", "scene", "script", "hand", "cube"};
+    const char* const names[] = {"General", "Graphics", "Scene", "Scripts", "Keys and mouse", "AI programs", "About the program"};
+    const char* const marks[] = {"sliders", "image", "scene", "script", "hand", "graph", "cube"};
     const bool wide = w > 620;
     const float side = wide ? 180.0f : 0;
     if (wide) ImGui::BeginChild("sections", ImVec2(side, 0), ImGuiChildFlags_AutoResizeY);
     int n = 0;
     float x = 0;
-    for (int i = 0; i < 6; i++) {
-        if (shell.phone && i == Keys) continue;
+    for (int i = 0; i < 7; i++) {
+        if (shell.phone && (i == Keys || i == Ai)) continue;
         const float each = wide ? side : ImGui::CalcTextSize(T(names[i])).x + 44;
         if (!wide && n && x + each < w) ImGui::SameLine(0, 4); else x = 0;
         x += each + 4;
@@ -259,6 +288,7 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     else if (page == Scene) scene(r);
     else if (page == Scripts) scripts(r);
     else if (page == Keys) keys(r);
+    else if (page == Ai) ai(room);
     else about(dev, room);
     if (page <= Scripts) {
         ImGui::Dummy(ImVec2(0, 14));

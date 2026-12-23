@@ -1480,7 +1480,7 @@ int Engine::pick(float px, float py) {
     // inverse of the projection: direction of the ray in camera space
     float t = 1.0f / std::tan(fov * 0.0087266463f), aspect = (float)fd.width / std::max(1, fd.height);
     V3 dirCam(x * aspect / t, y / t, -1);
-    V3 f = (camTarget - camPos).norm(), up(0, 1, 0);
+    V3 f = (camTarget - camPos).norm(), up = camUp;
     if (std::fabs(f.dot(up)) > 0.999f) up = V3(0, 0, 1);
     V3 r = f.cross(up).norm(), u = r.cross(f);
     V3 d = (r * dirCam.x + u * dirCam.y + f * -dirCam.z).norm();

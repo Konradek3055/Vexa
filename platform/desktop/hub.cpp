@@ -66,20 +66,22 @@ bool contains(const std::string& a, const std::string& b) {
 
 }  // namespace
 
+std::string projectsFolder() {
+    std::string p = settings()["projects_folder"].str();
+    if (p.empty() && portable()) p = utf8(fs::current_path() / "Projects");
+    if (p.empty()) {
+        const char* home = getenv("USERPROFILE");
+        if (!home) home = getenv("HOME");
+        const fs::path base = home ? fs::u8path(home) : fs::current_path();
+        std::error_code ec;
+        p = utf8((fs::exists(base / "Documents", ec) ? base / "Documents" : base) / "VX Projects");
+    }
+    return p;
+}
+
 Hub::Hub(Shell& s, gpu::Device& d) : shell(s), dev(d) {
     applyTheme(shell.phone);
-    if (shell.projects.empty()) {
-        std::string p = settings()["projects_folder"].str();
-        if (p.empty() && portable()) p = utf8(fs::current_path() / "Projects");
-        if (p.empty()) {
-            const char* home = getenv("USERPROFILE");
-            if (!home) home = getenv("HOME");
-            const fs::path base = home ? fs::u8path(home) : fs::current_path();
-            std::error_code ec;
-            p = utf8((fs::exists(base / "Documents", ec) ? base / "Documents" : base) / "VX Projects");
-        }
-        shell.projects = p;
-    }
+    if (shell.projects.empty()) shell.projects = projectsFolder();
     loadTemplates();
     shell.title("VX Engine");
 }
@@ -107,7 +109,7 @@ void Hub::loadTemplates() {
     try {
         const Json t = Json::parse(read("examples/templates.json"));
         for (const Json& j : t.items()) {
-            Template x{j["id"].str(), j["name"].str(), j["about"].str(), j["kind"].str(), j["file"].str(), j["picture"].str(), {}, {}, j["config"]};
+            Template x{j["id"].str(), j["name"].str(), j["about"].str(), j["kind"].str(), j["file"].str(), j["picture"].str(), {}, {}, j["config"], j["film"].boolean(false)};
             for (const Json& w : j["with"].items()) x.with.push_back(w.str());
             for (const Json& w : j["parts"].items()) x.parts.push_back(w.str());
             if (x.id == "empty3d") templates[0].picture = x.picture; else templates.push_back(x);
@@ -295,17 +297,37 @@ void Hub::projectsPage(float w) {
 
 void Hub::newPage(float w) {
     title("New project");
-    grey("Choose what to begin with. Every template is a whole game: open its scripts and change them.");
+    if (!shell.phone) {
+        // the first question: which of the two parts of the engine
+        ImGui::Dummy(ImVec2(0, 4));
+        const float each = std::min(420.0f, (w - 14) / 2), high = 92;
+        for (int i = 0; i < 2; i++) {
+            if (i) ImGui::SameLine(0, 14);
+            const ImVec2 at = ImGui::GetCursorScreenPos(), to(at.x + each, at.y + high);
+            if (ImGui::InvisibleButton(i ? "##film" : "##game", ImVec2(each, high))) filming = i == 1;
+            const bool on = filming == (i == 1), hot = ImGui::IsItemHovered();
+            ImDrawList* d = ImGui::GetWindowDrawList();
+            d->AddRectFilled(at, to, on ? (ACCENT & 0x00ffffff) | 0x28000000 : ImGui::GetColorU32(hot ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 8);
+            d->AddRect(at, to, on ? ACCENT : ImGui::GetColorU32(ImGuiCol_Border), 8, 0, on ? 2.0f : 1.0f);
+            ImGui::PushFont(nullptr, 20);
+            d->AddText(ImVec2(at.x + 18, at.y + 14), on ? ACCENT : ImGui::GetColorU32(ImGuiCol_Text), i ? T("Film or animation") : T("Game"));
+            ImGui::PopFont();
+            d->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(at.x + 18, at.y + 44), ImGui::GetColorU32(ImGuiCol_TextDisabled), i ? T("Cameras, a timeline with keys, cuts, titles, and a video at the end") : T("Scenes, scripts, blueprints, physics, and a program at the end"), nullptr, each - 36);
+        }
+        ImGui::Dummy(ImVec2(0, 6));
+    }
+    grey(filming ? T("Choose the stage to begin with. You can go between Game and Film at the top of the editor at any time.") : T("Choose what to begin with. Every template is a whole game: open its scripts and change them."));
     ImGui::Dummy(ImVec2(0, 4));
     std::string last;
     int columns, n = 0;
     const ImVec2 size = grid(w, shell.phone, columns);
     for (size_t i = 0; i < templates.size(); i++) {
         const Template& t = templates[i];
+        if (t.film != filming) continue;
         if (t.kind != last) { last = t.kind; n = 0; ImGui::Dummy(ImVec2(0, 4)); ImGui::PushFont(nullptr, 18); ImGui::TextUnformatted(T(t.kind.c_str())); ImGui::PopFont(); }
         if (n++ % columns) ImGui::SameLine(0, 14);
         bool a = false, b = false;
-        if (card(t.id.c_str(), t.picture.empty() ? "" : "examples/" + t.picture, T(t.name.c_str()), T(t.about.c_str()), size, false, a, b)) { pick = (int)i; newName = T(t.name == "Empty 3D" || t.name == "Empty 2D" ? "My game" : t.name.c_str()); askNew = true; }
+        if (card(t.id.c_str(), t.picture.empty() ? "" : "examples/" + t.picture, T(t.name.c_str()), T(t.about.c_str()), size, false, a, b)) { pick = (int)i; newName = T(t.id == "empty_film" ? "My film" : t.id == "empty3d" || t.id == "empty2d" ? "My game" : t.name.c_str()); askNew = true; }
     }
 }
 
@@ -325,9 +347,10 @@ void Hub::create(const Template& t, const std::string& name) {
         p = project::create(name);
         project::scene(p).ref("entities") = Json::array();
         p.ref("scripts").set("main.vx", code);
-    } else if (t.file.empty()) p = project::create(name);
+    } else if (t.file.empty()) p = project::create(name);              // nothing but a floor
     else if (!project::load("examples/" + t.file, p, err)) { tell(err); return; }
     p.set("name", name);
+    if (t.film) p.set("workspace", "film"); else p.remove("workspace");
     for (const std::string& w : t.with) {
         const fs::path from = fs::u8path("examples/" + w), to = dir / (fs::is_directory(from, ec) ? fs::u8path(w) : from.filename());
         fs::create_directories(to.parent_path(), ec);
@@ -595,7 +618,7 @@ void Studio::dropFiles(const std::vector<std::string>& files) {
 
 void Studio::shoot(gpu::Device& dev, const std::string& file, int w, int h, UiRenderer& ui) {
     gpu::Texture* t = dev.texture({w, h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED | gpu::TARGET, false, "window picture"});
-    if (dev.begin()) {
+    if (dev.begin(false)) {
         ui.draw(ImGui::GetDrawData(), t);
         dev.end();
         std::vector<uint8_t> px;

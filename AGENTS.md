@@ -15,6 +15,8 @@ Read this first, then open only the files you need. Project language: **English*
 | `src/physics/` | `physics.cpp` PhysX 5 for the scene, `flat.cpp` Box2D for `body2d()` | bodies, joints, cars |
 | `src/core/` | JSON, PNG, math shared by the engine | |
 | `platform/desktop/` | The editor: `main.cpp` window, `editor*.cpp` panels, `editor_phone.cpp` its layout for fingers, `hub.cpp` the launcher, `settings.h` where things are kept (also portable) | windows, input, editor UI |
+| `platform/desktop/editor_film.*`, `src/engine/film.*`, `src/app/{filmmaker,video}.*` | The section Film · tracks and keys · videos | films |
+| `platform/desktop/mcp.cpp` | Tools for AI programs (`--mcp`), test: `tests/mcp.py` | |
 | `platform/android/` | `app/` the app (Java and C++), `build_apk.sh`, `vxe_jni.cpp` for VirtualExchange | Android |
 | `tools/vx_cli.cpp` | The `vx` command: profiles and switches, `-c`, `-m`, `--check`, `pm` | command line |
 | `tools/shot.cpp` | Runs a game without a window: pictures on any graphics API, tests | |

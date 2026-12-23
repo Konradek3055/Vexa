@@ -878,9 +878,11 @@ public:
     }
 
     // ---- the frame
-    bool begin() override {
+    bool aside = false;                 // this frame is not for the window
+    bool begin(bool forWindow) override {
         if (windowless) return false;
-        if (surface) {
+        aside = !forWindow;
+        if (surface && !aside) {
             if (swapStale || !swap) makeSwapchain();
             if (!swap) return false;
             const VkResult r = f.vkAcquireNextImageKHR(dev, swap, UINT64_MAX, frames[cur].acquired, VK_NULL_HANDLE, &swapIndex);
@@ -1007,7 +1009,7 @@ public:
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = (uint32_t)c.size();
         si.pCommandBuffers = c.data();
-        if (frame && swap) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &fr.acquired; si.pWaitDstStageMask = &at; si.signalSemaphoreCount = 1; si.pSignalSemaphores = &swapDone[swapIndex]; }
+        if (frame && swap && !aside) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &fr.acquired; si.pWaitDstStageMask = &at; si.signalSemaphoreCount = 1; si.pSignalSemaphores = &swapDone[swapIndex]; }
         check(f.vkQueueSubmit(queue, 1, &si, fr.fence), "vkQueueSubmit");
         fr.pending = true;
     }
@@ -1036,10 +1038,10 @@ public:
         raySet = VK_NULL_HANDLE;
     }
     void end(bool vsync) override {
-        if (swap) barrier(frames[cur].cmd, swapTex[swapIndex], Use::Present);
+        if (swap && !aside) barrier(frames[cur].cmd, swapTex[swapIndex], Use::Present);
         recording = false;
         submit(true);
-        if (swap) {
+        if (swap && !aside) {
             VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, nullptr, 1, &swapDone[swapIndex], 1, &swap, &swapIndex, nullptr};
             const VkResult r = f.vkQueuePresentKHR(queue, &pi);
             if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !rotated) || vsync != vsyncOn) swapStale = true;

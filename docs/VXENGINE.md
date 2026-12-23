@@ -76,6 +76,8 @@ vxengine.exe --api [project.vxp]                    JSON commands (one per line)
 
 ## API for AI (`--api`)
 
+For Claude Code, Codex, Cursor and others there is a server of its own: [MCP.md](MCP.md). `--api` is the simple form of it.
+
 | Command | Fields |
 |---|---|
 | `help` | list of the commands |
@@ -215,6 +217,19 @@ Two ways to make a game without writing code, both in the tab Graphs. *Blueprint
 Scratch. 122 nodes: events, movement, physics, sound, looks, 2D, variables, lists, maths, functions of your own, and waiting in the middle of a chain. While the
 game runs, the wires that are used light up. Either compiles to an ordinary behaviour, the class `Graph_<Name>`, whose VX code can be read in the
 editor; blocks can be turned into a blueprint. The format is `project.graphs[name]`, described in `src/app/visual.h`.
+
+## Films
+
+A new project is a *Game* or a *Film or animation*; the tabs at the top of the editor go between the two at any time. The section *Film* has a timeline of its own:
+
+- **Cameras** with position, turn, field of view, focus and blur of the lens; one can look at an object. **Cuts** choose the camera, hard or as a travel from one to the next.
+- **Keys** for objects (position, colour, light, …), cameras and the world. With the red dot on, whatever you move gets a key. The way to the next key: even, slow, jumping, bouncing …, or a curve you pull.
+- **Clips** (animations of a model that blend into each other), **sounds**, **titles**, a **curtain** for fades. *Record physics* turns falling and rolling things into keys.
+- **Make a video**: MP4 (on Windows; on Linux through ffmpeg), AVI, or PNG pictures with a WAV. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
+- Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--from s] [--to s]`.
+- In games: `play_film(name, loop=False, start=0, camera=True)`, `stop_film()`, `film_time()`, `film_playing()`, and the hook `on_film_end(name)`.
+
+Keys: Space plays, arrows go by a frame (Shift: ten), Ctrl+arrows from key to key, Home and End, K makes a key.
 
 ## Finished games
 

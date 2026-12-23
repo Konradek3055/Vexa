@@ -24,6 +24,8 @@ public:
     /** Sound file from memory (shared bytes – many voices may play the same file). Returns the voice id or 0. */
     int play(std::shared_ptr<const std::vector<uint8_t>> bytes, float volume, float pan, float pitch, bool loop, bool isMusic);
     void stop(int id);
+    /** Goes to a place in the file, in seconds. */
+    void seek(int id, double seconds);
     void set(int id, float volume, float pan, float pitch);
     bool playing(int id);
     void stopAll();
@@ -46,6 +48,9 @@ private:
     uint32_t noise = 12345;
     int decodeFails = 0;
 };
+
+/** How long a sound file is; 0: it cannot be read. */
+double seconds(const std::vector<uint8_t>& file);
 
 /** Output to the device (absent in windowless mode). */
 class Device {

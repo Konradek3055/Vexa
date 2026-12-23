@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <tuple>
 
 #include "../audio/audio.h"
 
@@ -80,7 +81,7 @@ std::vector<int16_t> filmSound(const film::Film& f, const std::function<std::sha
         for (; c < cues.size() && std::llround(cues[c].t * audio::RATE) <= s; c++) {
             const film::Bar& b = *bars[(size_t)cues[c].i];
             if (!cues[c].on) { mix.stop(voices[cues[c].i]); continue; }
-            if (auto bytes = file(b.what)) voices[cues[c].i] = mix.play(bytes, (float)b.json["volume"].num(1), (float)b.json["pan"].num(0), 1, b.json["loop"].boolean(false), true);
+            if (auto bytes = file(b.what)) voices[cues[c].i] = mix.play(bytes, (float)b.json["volume"].num(1), (float)b.json["pan"].num(0), 1, b.json["loop"].boolean(false), false);
         }
         long long next = std::min(end, s + 4096);
         if (c < cues.size()) next = std::min(next, std::max(s + 1, (long long)std::llround(cues[c].t * audio::RATE)));
@@ -91,6 +92,71 @@ std::vector<int16_t> filmSound(const film::Film& f, const std::function<std::sha
         s = next;
     }
     return out;
+}
+
+std::string recordPhysics(Json& project, const std::string& name, AssetReader files, const std::vector<int>& objects, double from, double to) {
+    if (!project["films"][name].isObj()) return "There is no film \"" + name + "\"";
+    film::Film f = film::Film::parse(project["films"][name]);
+    from = std::clamp(from, 0.0, f.length);
+    to = std::clamp(to, from, f.length);
+    // the world at the first moment, without scripts
+    Json p = project;
+    p.set("scripts", Json::object());
+    p.set("graphs", Json::object());
+    std::vector<int> moving;
+    for (Json& e : p.ref("scenes").ref(f.scene).ref("entities").items()) {
+        e.remove("script");
+        const int id = (int)e["id"].num();
+        const bool chosen = std::find(objects.begin(), objects.end(), id) != objects.end();
+        for (const film::Track& k : f.tracks) if (k.kind == film::Track::Object && k.object == id) for (const auto& [n, c] : k.curves) e.set(n, c.json(from));
+        if (chosen) { if (e["body"].str() != "dynamic") e.set("body", "dynamic"); moving.push_back(id); }
+    }
+    if (moving.empty()) return "None of these objects is in the scene of the film";
+    // those that are recorded are left alone by the film, and so are camera, sound and light
+    f.tracks.erase(std::remove_if(f.tracks.begin(), f.tracks.end(), [&](const film::Track& k) { return k.kind != film::Track::Object || std::find(moving.begin(), moving.end(), k.object) != moving.end(); }), f.tracks.end());
+    Engine eng;
+    eng.setAssetReader(std::move(files));
+    if (const std::string e = eng.loadProject(p, false, f.scene); !e.empty()) return e;
+    const int steps = std::max(1, (int)std::lround(60 / f.fps)), frames = (int)std::lround((to - from) * f.fps);
+    std::map<int, std::pair<Json, Json>> keys;
+    std::map<int, V3> before;
+    for (int i = 0; i <= frames; i++) {
+        const double t = from + i / f.fps;
+        for (int id : moving) {
+            const Json now = eng.entityJson(id);
+            if (now["pos"].size() != 3) continue;
+            V3 r((float)now["rot"][0].num(), (float)now["rot"][1].num(), (float)now["rot"][2].num());
+            if (before.count(id)) r = film::nearTurn(r, before[id]);
+            before[id] = r;
+            Json rot = Json::array(), a = Json::object(), b = Json::object();
+            for (float x : {r.x, r.y, r.z}) rot.push(std::round((double)x * 1000) / 1000);
+            const double at = std::round(t * 100000) / 100000;
+            a.set("t", at); a.set("v", now["pos"]);
+            b.set("t", at); b.set("v", rot);
+            keys[id].first.push(a);
+            keys[id].second.push(b);
+        }
+        for (int s = 0; s < steps; s++) {
+            if (!f.tracks.empty()) eng.holdFilm(f, t + (double)s / steps / f.fps, false);
+            eng.frame((float)(1 / f.fps / steps), 640, 360, Input());
+        }
+        if (!eng.error().empty()) return eng.error();
+    }
+    for (auto& [id, k] : keys) {
+        Json& track = film::objectTrack(project.ref("films").ref(name), id);
+        Json& curves = track.ref("curves");
+        if (!curves.isObj()) curves = Json::object();
+        for (auto [prop, made, error] : {std::tuple<const char*, Json*, double>{"pos", &k.first, 0.004}, {"rot", &k.second, 0.25}}) {
+            film::thin(*made, error);
+            // keys before and after the recorded part stay
+            Json all = Json::array();
+            for (const Json& x : curves[prop].items()) if (x["t"].num() < from - 1e-4) all.push(x);
+            for (const Json& x : made->items()) all.push(x);
+            for (const Json& x : curves[prop].items()) if (x["t"].num() > to + 1e-4) all.push(x);
+            curves.set(prop, all);
+        }
+    }
+    return "";
 }
 
 FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, FilmOrder o) : dev(d), order(std::move(o)), r(d) {
@@ -161,7 +227,7 @@ void FilmMaker::draw(double t, const FilmSample& s) {
 bool FilmMaker::work(double budget) {
     const double until = clockNow() + budget;
     while (!done) {
-        if (!dev.begin()) return true;
+        if (!dev.begin(false)) return true;
         const double t = order.from + now / order.fps;
         if (now == 0 && sample == 0) for (int i = 0; i < 3; i++) draw(t, {});                  // sky, light and reflections from the first picture on
         draw(t, filmSample(sample, order.samples));

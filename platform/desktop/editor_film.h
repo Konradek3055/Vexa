@@ -1,0 +1,81 @@
+// What the section "Film" of the editor remembers. editor_film.cpp works with it.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <imgui.h>
+
+#include "../../src/app/filmmaker.h"
+#include "../../src/audio/audio.h"
+#include "../../src/engine/film.h"
+
+namespace vxe {
+
+struct FilmRoom {
+    FilmRoom();
+    ~FilmRoom();
+    bool on = false;                    // this section is shown, not the game
+    std::string name;                   // the film that is open
+    film::Film film;                    // out of the project; `stale`: the project is newer
+    bool stale = true;
+    int version = 0;
+    double t = 0, clock = 0;            // the line; the time since playing began
+    bool playing = false, loop = true, record = true, through = true;
+    // ---- the line of time
+    double from = -0.25;                // time at the left edge
+    float zoom = 90, side = 236, scroll = 0, width = 0;       // pixels for a second, width of the names
+    bool curves = false;
+    std::set<std::string> folded;
+    struct Pick { int track; std::string prop; double t; bool operator<(const Pick& o) const { return track != o.track ? track < o.track : prop != o.prop ? prop < o.prop : t < o.t - 1e-5; } };
+    std::set<Pick> keys;                // that are selected
+    int barTrack = -1, bar = -1;        // or a clip, cut, sound, title
+    std::string camera;                 // or a camera
+    int lastSelected = 0;
+    int curveTrack = -1;
+    std::string curveProp;
+    double low = 0, high = 1;           // of the curves
+    enum Drag { None, Scrub, Pan, Box, Keys, Bar, Left, Right, Point, In, Out } drag = None;
+    double grab = 0, dragKey = 0;
+    size_t dragPart = 0;
+    Json dragFrom;
+    std::set<Pick> dragKeys;
+    ImVec2 boxAt;
+    bool moved = false, unsaved = false, lost = false;
+    struct Copied { int track; std::string prop; Json key; };
+    std::vector<Copied> copied;
+    // ---- the scene as it is at the line
+    struct Base { int id; std::string prop; Json base, shown; bool had; };
+    std::vector<Base> base;
+    bool posed = false;
+    Json before;
+    int beforeId = 0;
+    // ---- the picture
+    film::Shot shot;
+    bool looked = false;                // the view was taken over by the camera
+    V3 eye, freeEye;
+    float eyeYaw = 0, eyePitch = 0, freeYaw = 0, freePitch = 0;
+    gpu::Texture* sum = nullptr;
+    int gathered = 0;
+    float live = 1;                     // pictures for a frame while it plays
+    std::vector<double> key;            // what the gathered pictures show
+    // ---- sound
+    audio::Mixer mix;
+    audio::Device out;
+    std::map<int, int> voices;
+    std::set<int> heard;
+    std::map<std::string, double> lengths;
+    double begin = 0;
+    // ---- physics and the video
+    bool askPhysics = false, showRender = false, part = false, start = false, stopped = false;
+    int recordAll = 0, kind = 0, level = 2, quality = 85;
+    double recordFrom = 0, recordTo = 0;
+    std::unique_ptr<FilmMaker> maker;
+    FilmOrder order;
+    std::string says, made;
+};
+
+}  // namespace vxe

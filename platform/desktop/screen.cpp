@@ -162,7 +162,7 @@ std::vector<uint8_t> Shots::take(Engine& eng, int w, int h) {
     SceneAssets a;
     Texture* t = dev->texture({w, h, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "picture"});
     // several times the same moment: edges, shadows and reflections come together over frames
-    for (int i = 0; i < 12; i++) { if (!dev->begin()) break; renderer->draw(v, a, eng.frameData(), eng.meshes(), eng.textures(), t); dev->end(); }
+    for (int i = 0; i < 12; i++) { if (!dev->begin(false)) break; renderer->draw(v, a, eng.frameData(), eng.meshes(), eng.textures(), t); dev->end(); }
     dev->read(t, px);
     renderer->drop(v);
     renderer->drop(a);

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <map>
@@ -56,6 +57,9 @@ struct Shell {
     std::vector<Touch> touches;                       // all of them, in units of the interface
     bool wantsText = false;                           // the keyboard of the phone should be there
 };
+
+/** Opens the folder of a file, with the file marked. */
+void showInFolder(const std::string& file);
 
 /** The key of the user for Android games, in the folder of the user. */
 std::string signingKeyFile();
@@ -119,6 +123,12 @@ private:
     double copiedAt = 0;
     std::string copied;               // what the last copy holds
     bool askCopy = false;
+    // another program (an AI through MCP, a version control) may write the project too
+    std::filesystem::file_time_type fileSeen{};
+    double fileLooked = 0;
+    bool askOther = false;
+    void stampFile();
+    void lookAtFile();
     std::string copyFile() const;
     void keepCopy();
     void dropCopy();
@@ -214,6 +224,7 @@ private:
     void rebuild();
     void viewFromGame();
     void snapshot();
+    void keepStep();
     void doUndo();
     void doRedo();
     void startPlay();
@@ -282,6 +293,52 @@ private:
     void settingsPanel();
     void statusBar();
     void profilerPanel();
+    // ---- films (editor_film.cpp)
+    std::unique_ptr<struct FilmRoom> room;
+    int changes = 0;                                  // of the scene in the editor: a picture that was put together before is old
+    float viewFov = 55;                               // of the scene view; a camera of a film has its own
+    V3 viewUp{0, 1, 0};
+    bool filmOn() const;
+    void showFilm(bool on);
+    Json& filmJson();
+    double filmSnap(double t) const;
+    void filmChanged();
+    void openFilm(const std::string& name);
+    void newFilm();
+    void filmPose();
+    bool filmUnpose();
+    void filmBegin(float dt);
+    void filmEnd();
+    void filmRun(bool on);
+    void filmSounds(double t);
+    void filmSoundsFrom(double t);
+    double filmSoundLength(const std::string& file);
+    void filmJump(int way);
+    void filmKeyHere();
+    bool filmLooks() const;
+    void filmCameraIn();
+    void filmCameraOut();
+    void filmFree();
+    void filmShow(const char* window);                // its tab comes to the front
+    void filmPicture(int w, int h);
+    void filmLines(FrameData& fd);
+    void filmOverlay(ImVec2 origin, float w);
+    std::string trackTitle(const Json& t);
+    Json filmValue(const Json& track, const std::string& prop);
+    void filmMoveKeys(double by);
+    void filmDeleteSelected();
+    void filmCopy();
+    void filmPaste();
+    void filmAddMenu();
+    void filmAddSound(const std::string& file, double t);
+    void timelinePanel();
+    void filmCurves(ImVec2 a, ImVec2 b, bool over, bool& hit);
+    void filmPanel();
+    bool filmSizeRow(Json& f);
+    bool filmSamplesRow(Json& f);
+    void filmDialogs();
+    void filmWork();
+    void filmDrop();
     void setQuality(int level);
     void saveSettings() const;
     void loadSettings();

@@ -1,6 +1,7 @@
 // Editor of VX Engine – core: main window, menu, toolbar, hierarchy, dialogs, status bar,
 // undo/redo, Play/Pause/Step, scenes, prefabs, vector icons.
 #include "editor.h"
+#include "editor_film.h"
 #include "editor_settings.h"
 #include "settings.h"
 
@@ -183,6 +184,14 @@ void draw(const char* k, float x, float y, float s, unsigned col) {
     else if (n == "save") { d->AddRect(ImVec2(x + s * 0.15f, y + s * 0.15f), ImVec2(x + s * 0.85f, y + s * 0.85f), c, 2, 0, s * 0.08f); d->AddRectFilled(ImVec2(x + s * 0.32f, y + s * 0.15f), ImVec2(x + s * 0.68f, y + s * 0.38f), c); d->AddRectFilled(ImVec2(x + s * 0.3f, y + s * 0.55f), ImVec2(x + s * 0.7f, y + s * 0.85f), c); }
     else if (n == "import") { d->AddLine(ImVec2(cx, y + s * 0.1f), ImVec2(cx, y + s * 0.55f), c, s * 0.09f); d->AddTriangleFilled(ImVec2(cx - s * 0.2f, y + s * 0.42f), ImVec2(cx + s * 0.2f, y + s * 0.42f), ImVec2(cx, y + s * 0.68f), c); d->AddLine(ImVec2(x + s * 0.15f, y + s * 0.86f), ImVec2(x + s * 0.85f, y + s * 0.86f), c, s * 0.09f); }
     else if (n == "console") { d->AddRect(ImVec2(x + s * 0.08f, y + s * 0.16f), ImVec2(x + s * 0.92f, y + s * 0.84f), c, 3, 0, s * 0.07f); d->AddLine(ImVec2(x + s * 0.24f, y + s * 0.36f), ImVec2(x + s * 0.42f, y + s * 0.5f), c, s * 0.08f); d->AddLine(ImVec2(x + s * 0.42f, y + s * 0.5f), ImVec2(x + s * 0.24f, y + s * 0.64f), c, s * 0.08f); d->AddLine(ImVec2(x + s * 0.5f, y + s * 0.66f), ImVec2(x + s * 0.74f, y + s * 0.66f), c, s * 0.08f); }
+    else if (n == "camera") { d->AddRectFilled(ImVec2(x + s * 0.1f, y + s * 0.3f), ImVec2(x + s * 0.64f, y + s * 0.74f), c, 3); d->AddTriangleFilled(ImVec2(x + s * 0.66f, y + s * 0.52f), ImVec2(x + s * 0.9f, y + s * 0.34f), ImVec2(x + s * 0.9f, y + s * 0.7f), c); }
+    else if (n == "film") { d->AddRect(ImVec2(x + s * 0.14f, y + s * 0.2f), ImVec2(x + s * 0.86f, y + s * 0.8f), c, 2, 0, s * 0.07f); for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) { const ImVec2 q(x + s * (0.24f + 0.17f * i), y + s * (k ? 0.68f : 0.32f)); d->AddRectFilled(ImVec2(q.x - s * 0.04f, q.y - s * 0.04f), ImVec2(q.x + s * 0.04f, q.y + s * 0.04f), c); } }
+    else if (n == "key") d->AddQuadFilled(ImVec2(cx, cy - r * 0.8f), ImVec2(cx + r * 0.8f, cy), ImVec2(cx, cy + r * 0.8f), ImVec2(cx - r * 0.8f, cy), c);
+    else if (n == "record") d->AddCircleFilled(ImVec2(cx, cy), r * 0.72f, IM_COL32(236, 66, 60, 255));
+    else if (n == "first") { d->AddRectFilled(ImVec2(x + s * 0.24f, y + s * 0.24f), ImVec2(x + s * 0.34f, y + s * 0.76f), c); d->AddTriangleFilled(ImVec2(x + s * 0.78f, y + s * 0.22f), ImVec2(x + s * 0.78f, y + s * 0.78f), ImVec2(x + s * 0.38f, cy), c); }
+    else if (n == "keyback" || n == "keynext") { const float m = n == "keynext" ? 1.0f : -1.0f; d->AddQuadFilled(ImVec2(cx + m * r * 0.55f, cy - r * 0.5f), ImVec2(cx + m * r * 0.55f + r * 0.5f, cy), ImVec2(cx + m * r * 0.55f, cy + r * 0.5f), ImVec2(cx + m * r * 0.55f - r * 0.5f, cy), c); d->AddTriangleFilled(ImVec2(cx - m * r * 0.9f, cy - r * 0.65f), ImVec2(cx - m * r * 0.9f, cy + r * 0.65f), ImVec2(cx - m * r * 0.05f, cy), c); }
+    else if (n == "loop") { d->PathArcTo(ImVec2(cx, cy), r * 0.8f, -0.4f, 4.9f, 20); d->PathStroke(c, 0, s * 0.08f); const ImVec2 e(cx + std::cos(-0.4f) * r * 0.8f, cy + std::sin(-0.4f) * r * 0.8f); d->AddTriangleFilled(ImVec2(e.x - s * 0.14f, e.y + s * 0.02f), ImVec2(e.x + s * 0.12f, e.y + s * 0.02f), ImVec2(e.x + s * 0.01f, e.y - s * 0.18f), c); }
+    else if (n == "curve") { d->AddBezierCubic(ImVec2(x + s * 0.12f, y + s * 0.8f), ImVec2(x + s * 0.55f, y + s * 0.8f), ImVec2(x + s * 0.45f, y + s * 0.2f), ImVec2(x + s * 0.88f, y + s * 0.2f), c, s * 0.08f); d->AddCircleFilled(ImVec2(x + s * 0.12f, y + s * 0.8f), s * 0.09f, c); d->AddCircleFilled(ImVec2(x + s * 0.88f, y + s * 0.2f), s * 0.09f, c); }
     else if (n == "empty") d->AddCircle(ImVec2(cx, cy), r * 0.5f, c, 12, 1.4f);
     else d->AddCircleFilled(ImVec2(cx, cy), r * 0.4f, c);
 }
@@ -311,18 +320,22 @@ Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), pa
     code->SetAutoCompleteConfig(&ac);
     loadSettings();
     rebuild();
+    stampFile();
     findCopy();
     viewFromGame();
     undoBase = proj.dump();
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     setTitle();
     sound = std::make_unique<audio::Device>();
+    if (proj["workspace"].str() == "film") showFilm(true);
     log(T("VX Engine is ready. All keys are in Help → Keys and mouse."));
 }
 
 Editor::~Editor() {
+    if (filmOn()) filmFree();
     saveSettings();
     dev.wait();
+    filmDrop();
     dropThumbs();
     for (Target* t : {&sceneRT, &gameRT}) { renderer.drop(t->view); if (t->color) dev.destroy(t->color); }
     for (gpu::Texture* t : old) dev.destroy(t);
@@ -338,6 +351,7 @@ void Editor::dropThumbs() {
 void Editor::between() {
     for (gpu::Texture* t : old) dev.destroy(t);
     old.clear();
+    filmWork();
     if (wantPicture && !play && !scriptOnly()) makePicture(sceneRT);
     wantPicture = false;
     if (gamePicture > 0 && play && --gamePicture == 0 && scriptOnly()) makePicture(gameRT);
@@ -398,6 +412,7 @@ Json* Editor::selEntity() { return project::entity(proj, selected, sceneName); }
 
 void Editor::select(int id) {
     selected = id;
+    if (room) room->camera.clear();
     if (edit) edit->setSelected(id);
     if (play) play->setSelected(id);
     animClip.clear();
@@ -417,6 +432,7 @@ void Editor::viewFromGame() {
 }
 
 void Editor::rebuild() {
+    changes++;
     renderer.drop(editAssets);
     edit = std::make_unique<Engine>();
     edit->setAssetReader(reader());
@@ -428,8 +444,17 @@ void Editor::rebuild() {
 }
 
 void Editor::snapshot() {
+    // in the section "Film" the scene shows a moment of the film: that is not what the project says
+    const bool posed = filmUnpose();
+    if (posed && room->stale) { room->film = film::Film::parse(filmJson()); room->stale = false; }
+    keepStep();
+    if (posed) filmPose();
+}
+
+void Editor::keepStep() {
     std::string now = proj.dump();
     if (now == undoBase) return;
+    changes++;
     undo.push_back(undoBase);
     while (undo.size() > undoSteps) undo.erase(undo.begin());
     redo.clear();
@@ -443,6 +468,7 @@ void Editor::doUndo() {
     redo.push_back(proj.dump());
     proj = Json::parse(undo.back());
     undo.pop_back();
+    if (room) filmChanged();
     undoBase = proj.dump();
     if (!proj["scenes"].has(sceneName)) sceneName = proj["settings"]["start_scene"].str("main");
     rebuild();
@@ -455,6 +481,7 @@ void Editor::doRedo() {
     undo.push_back(proj.dump());
     proj = Json::parse(redo.back());
     redo.pop_back();
+    if (room) filmChanged();
     undoBase = proj.dump();
     rebuild();
     openScript(codeFile);
@@ -463,10 +490,15 @@ void Editor::doRedo() {
 
 void Editor::saveProject(const std::string& p) {
     std::string err;
+    // the section it was made in is the one it opens in
+    const bool same = proj.dump() == undoBase;
+    if (filmOn()) proj.set("workspace", "film"); else proj.remove("workspace");
+    if (same) undoBase = proj.dump();
     if (project::save(p, proj, err)) {
         bool moved = p != path;
         dropCopy();
         path = p;
+        stampFile();
         dirty = false;
         wantPicture = true;
         status(T("Saved ") + fs::path(p).filename().string());
@@ -480,8 +512,12 @@ void Editor::openProject(const std::string& p) {
     std::string err;
     if (!project::load(p, np, err)) { status(T("Error: ") + err); return; }
     stopPlay();
+    filmUnpose();
+    if (filmOn()) showFilm(false);
+    filmDrop();
     proj = np;
     path = p;
+    stampFile();
     sceneName = proj["settings"]["start_scene"].str("main");
     selected = 0;
     undo.clear(); redo.clear();
@@ -494,7 +530,42 @@ void Editor::openProject(const std::string& p) {
     viewFromGame();
     setTitle();
     findCopy();
+    if (proj["workspace"].str() == "film") showFilm(true);
     status(T("Opened ") + fs::path(p).filename().string());
+}
+
+void Editor::stampFile() {
+    std::error_code ec;
+    fileSeen = path.empty() ? fs::file_time_type{} : fs::last_write_time(fs::u8path(path), ec);
+}
+
+/** Once in a second: did somebody else write the project? What is not changed here is simply read again. */
+void Editor::lookAtFile() {
+    if (path.empty() || ImGui::GetTime() - fileLooked < 1 || (room && room->maker)) return;
+    fileLooked = ImGui::GetTime();
+    std::error_code ec;
+    const auto now = fs::last_write_time(fs::u8path(path), ec);
+    if (ec || now == fileSeen) return;
+    if (ImGui::IsAnyItemActive() || play) return;                 // not in the middle of something
+    fileSeen = now;
+    if (dirty) { askOther = true; return; }
+    Json np;
+    std::string err;
+    if (!project::load(path, np, err)) return;                    // it is being written: the next time
+    if (np.dump() == undoBase) return;
+    // a step that can be undone
+    const int keep = selected;
+    proj = np;
+    if (!proj["scenes"].has(sceneName)) sceneName = proj["settings"]["start_scene"].str("main");
+    if (room) filmChanged();
+    keepStep();
+    dirty = false;
+    assetScanAt = -10;
+    rebuild();
+    select(project::entity(proj, keep, sceneName) ? keep : 0);
+    openScript(proj["scripts"].has(codeFile) ? codeFile : "main.vx");
+    setTitle();
+    status(T("Another program changed the project: this is how it is now"));
 }
 
 /** Does it now, or after the question whether to save. */
@@ -569,6 +640,7 @@ bool Editor::scriptOnly() { return project::scene(proj, sceneName)["entities"].s
 
 void Editor::startPlay() {
     if (play) return;
+    if (filmOn()) showFilm(false);
     if (dirty && !path.empty() && settings()["save_before_play"].boolean(false)) saveProject(path);
     const Json checked = project::check(proj);
     for (auto& [name, err] : checked.fields())
@@ -673,6 +745,7 @@ void Editor::applySelected() {
     if (Json* e = selEntity()) {
         if (play) return;
         edit->applyEntityJson(selected, *e);
+        changes++;
         dirty = true;
     }
 }
@@ -745,7 +818,24 @@ static void defaultDock(ImGuiID dock) {
     ImGui::DockBuilderFinish(dock);
 }
 
+static void defaultFilmDock(ImGuiID dock) {
+    ImGui::DockBuilderRemoveNode(dock);
+    ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->WorkSize);
+    ImGuiID left, right, bottom, center = dock;
+    ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.36f, &bottom, &center);
+    ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.16f, &left, &center);
+    ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.27f, &right, &center);
+    const auto put = [](const char* n, ImGuiID d) { ImGui::DockBuilderDockWindow((std::string("###") + n + "Film").c_str(), d); };
+    put("Hierarchy", left);
+    put("Film", right); put("Inspector", right); put("World", right);
+    put("Timeline", bottom); put("Project", bottom); put("Console", bottom);
+    put("Scene", center);
+    ImGui::DockBuilderFinish(dock);
+}
+
 bool Editor::panel(const char* name) {
+    if (filmOn()) return ImGui::Begin((std::string(T(name)) + "###" + name + "Film").c_str());
     if (!shell.phone) return ImGui::Begin(name);
     ImGui::SetNextWindowPos(sheetAt);
     ImGui::SetNextWindowSize(sheetSize);
@@ -761,6 +851,10 @@ void Editor::frame(float dt) {
             else if (w == "play") startPlay();
             else if (w == "stop") stopPlay();
             else if (w == "build") showBuild = true;
+            else if (w == "film") showFilm(true);
+            else if (w == "video") { showFilm(true); room->showRender = true; }
+            else if (w == "curves") { showFilm(true); room->curves = true; }
+            else if (w.rfind("time=", 0) == 0) { showFilm(true); room->t = std::atof(w.c_str() + 5); }
             else if (w.rfind("settings=", 0) == 0) { settingsPage->open(std::atoi(w.c_str() + 9)); showSettings = true; }
             else if (w.rfind("tab=", 0) == 0) ImGui::SetWindowFocus(w.c_str() + 4);
             else if (w.rfind("graph=", 0) == 0) { graphFile = w.substr(6); ImGui::SetWindowFocus("Graphs"); }
@@ -771,14 +865,31 @@ void Editor::frame(float dt) {
     if (statusTime > 0) statusTime -= dt;
     renderer.pace(dt, goal());
     if (!play) keepCopy();
-    shell.busy = play || exporting.valid();
+    lookAtFile();
+    shell.busy = play || exporting.valid() || (filmOn() && (room->playing || room->maker));
     if (startSoon > 0 && --startSoon == 0) startPlay();
     ImGuiIO& io = ImGui::GetIO();
     if (shell.phone) { phoneFrame(dt); return; }
     menuBar();
     toolbar();
     statusBar();
-    ImGuiID dock = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+    // the game and the film have windows of their own; those of the other section wait
+    ImGuiID dock, filmDock;
+    {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->WorkPos);
+        ImGui::SetNextWindowSize(vp->WorkSize);
+        ImGui::SetNextWindowViewport(vp->ID);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0); ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::Begin("##sections", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::PopStyleVar(3);
+        dock = ImGui::GetID("game"); filmDock = ImGui::GetID("film");
+        ImGui::DockSpace(filmOn() ? dock : filmDock, ImVec2(0, 0), ImGuiDockNodeFlags_KeepAliveOnly);
+        ImGui::DockSpace(filmOn() ? filmDock : dock);
+        ImGui::End();
+    }
+    if (filmOn() && (layoutPending || !ImGui::DockBuilderGetNode(filmDock) || !ImGui::DockBuilderGetNode(filmDock)->IsSplitNode())) { defaultFilmDock(filmDock); layoutPending = false; focusScene = 3; }
+    if (!filmOn() && !layoutPending && !layout) if (const ImGuiDockNode* n = ImGui::DockBuilderGetNode(dock); !n || (!n->IsSplitNode() && n->Windows.empty())) layoutPending = true;
     if (layoutPending || layout) {
         defaultDock(dock);
         layoutPending = false;
@@ -795,6 +906,22 @@ void Editor::frame(float dt) {
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) ask([this] { newProject(); });
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Comma)) showSettings = true;
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) wantShot = true;
+    }
+    if (filmOn()) {
+        filmBegin(dt);
+        hierarchy();
+        inspector();
+        worldSettings();
+        projectPanel();
+        consolePanel();
+        filmPanel();
+        sceneView(dt);
+        timelinePanel();
+        filmEnd();
+        dialogs();
+        filmDialogs();
+        if (focusScene > 0 && --focusScene == 0) for (const char* n : {"Film", "Timeline", "Scene"}) filmShow(n);
+        return;
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P) || ImGui::IsKeyPressed(ImGuiKey_F5, false)) { if (play) stopPlay(); else startPlay(); }
     if (play && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) stopPlay();
@@ -925,7 +1052,8 @@ void Editor::menuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem("Check the scripts")) {
             int errs = 0;
-            for (auto& [n, e] : project::check(proj).fields()) if (!e.str().empty()) { errs++; log(n + ": " + e.str()); }
+            const Json checked = project::check(proj);
+            for (auto& [n, e] : checked.fields()) if (!e.str().empty()) { errs++; log(n + ": " + e.str()); }
             status(errs ? std::to_string(errs) + T(" file(s) with errors – details in the Console") : T("No syntax errors in the scripts"));
         }
         ImGui::MenuItem("API commands (for AI)", nullptr, &showApi);
@@ -943,6 +1071,23 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Keys and mouse")) { settingsPage->open(SettingsPage::Keys); showSettings = true; }
         if (ImGui::MenuItem("About the program")) { settingsPage->open(SettingsPage::About); showSettings = true; }
         ImGui::EndMenu();
+    }
+    // the two sections
+    {
+        const char* names[] = {T("Game"), T("Film")};
+        const float w0 = ImGui::CalcTextSize(names[0]).x + 34, w1 = ImGui::CalcTextSize(names[1]).x + 34;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 20, ImGui::GetWindowWidth() * 0.5f - (w0 + w1) * 0.5f));
+        for (int i = 0; i < 2; i++) {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = i ? w1 : w0, h = ImGui::GetFrameHeight();
+            if (ImGui::InvisibleButton(i ? "##film" : "##game", ImVec2(w, h))) showFilm(i == 1);
+            const bool on = filmOn() == (i == 1), hot = ImGui::IsItemHovered();
+            if (hot) ImGui::SetTooltip("%s", i ? T("Films and animations: cameras, keys on a line of time, a video at the end") : T("The game: scenes, scripts, physics, export"));
+            ImDrawList* d = ImGui::GetWindowDrawList();
+            if (on || hot) d->AddRectFilled(ImVec2(p.x, p.y + 1), ImVec2(p.x + w, p.y + h), on ? IM_COL32(255, 138, 61, 40) : IM_COL32(255, 255, 255, 16), 5);
+            d->AddText(ImVec2(p.x + 17, p.y + ImGui::GetStyle().FramePadding.y), on ? IM_COL32(255, 160, 96, 255) : IM_COL32(170, 176, 188, 255), names[i]);
+            ImGui::SameLine(0, 2);
+        }
     }
     ImGui::EndMainMenuBar();
 }
@@ -979,12 +1124,14 @@ void Editor::toolbar() {
         ImGui::SameLine(0, 3);
         if (icons::button("gridbtn", "grid", showGrid, "Floor grid", 28)) showGrid = !showGrid;
         // Play / Pause / Step in the middle
-        ImGui::SameLine(right * 0.5f - 46);
-        if (icons::button("play", play ? "stop" : "play", play != nullptr, play ? "Stop (Ctrl+P)" : "Run the game (Ctrl+P)", 28)) { if (play) stopPlay(); else startPlay(); }
-        ImGui::SameLine(0, 4);
-        if (icons::button("pause", "pause", paused, "Pause", 28) && play) paused = !paused;
-        ImGui::SameLine(0, 4);
-        if (icons::button("step", "step", false, "One frame", 28) && play) { paused = true; stepOnce = true; }
+        if (!filmOn()) {
+            ImGui::SameLine(right * 0.5f - 46);
+            if (icons::button("play", play ? "stop" : "play", play != nullptr, play ? "Stop (Ctrl+P)" : "Run the game (Ctrl+P)", 28)) { if (play) stopPlay(); else startPlay(); }
+            ImGui::SameLine(0, 4);
+            if (icons::button("pause", "pause", paused, "Pause", 28) && play) paused = !paused;
+            ImGui::SameLine(0, 4);
+            if (icons::button("step", "step", false, "One frame", 28) && play) { paused = true; stepOnce = true; }
+        }
         // on the right: how the picture is made, and the finished game
         ImGui::SameLine(right - 366);
         ImGui::SetNextItemWidth(130);
@@ -1435,6 +1582,15 @@ void Editor::dialogs() {
         ImGui::PopStyleVar();
         if (open) settingsPanel();
         ImGui::End();
+    }
+    if (askOther) { askOther = false; ImGui::OpenPopup("Changed by another program"); }
+    if (ImGui::BeginPopupModal("Changed by another program", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Another program saved this project, and here are changes that are not saved. Which one stays?");
+        ImGui::Dummy(ImVec2(0, 4));
+        if (ImGui::Button("What is here", ImVec2(170, 0))) ImGui::CloseCurrentPopup();
+        ImGui::SameLine();
+        if (ImGui::Button("What is in the file", ImVec2(170, 0))) { dirty = false; const std::string p = path; openProject(p); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
     }
     if (askCopy) { askCopy = false; ImGui::OpenPopup("Not saved last time"); }
     if (ImGui::BeginPopupModal("Not saved last time", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {

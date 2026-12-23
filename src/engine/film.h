@@ -52,6 +52,7 @@ struct Bar { double t = 0, len = 1; std::string what; Json json; double end() co
 
 struct Track {
     enum Kind { Object, Camera, Cuts, World, Sounds, Texts } kind = Object;
+    int index = 0;                          // in the list of the project
     int object = 0;
     std::string name;                       // of a camera
     int lookAt = 0;

@@ -289,7 +289,9 @@
   }
  },
  "prefabs": {},
- "scripts": {},
+ "scripts": {
+  "main.vx": "# The film is made in the section \"Film\". In a game it is played like this:\ndef start():\n    play_film(\"Film 1\", loop=True)\n"
+ },
  "assets": {},
  "films": {
   "Film 1": {

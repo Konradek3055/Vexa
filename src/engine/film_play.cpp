@@ -71,6 +71,17 @@ void Engine::holdFilm(const film::Film& f, double t, bool camera) {
         }
         e->filmed = true;
     }
+    // what has an animation of its own and none in the film goes on with it: the picture depends on the time alone
+    if (editMode) for (auto& e : ents) {
+        const ModelAsset* m = e->dead || e->anim.clip < 0 ? nullptr : model(e->model);
+        if (!m || e->anim.clip >= (int)m->clips.size()) continue;
+        bool held = false;
+        for (const film::Track& k : f.tracks) held |= k.kind == film::Track::Object && !k.mute && !k.bars.empty() && k.object == (int)fieldNum(vm, e->inst, "_id", 0);
+        if (held) continue;
+        e->anim.time = (float)std::fmod(t, std::max(1e-4, (double)m->clips[(size_t)e->anim.clip].duration));
+        e->fadeLen = 0;
+        e->filmed = true;
+    }
     filmed = f.shot(t, [this](int id, V3& at) { return entityMiddle(id, at); });
     if (camera && filmed.any) lookThrough(filmed);
     // titles
@@ -143,7 +154,7 @@ void Engine::tickFilm(float step) {
         const int i = n++;
         if (t >= b.t && !p.heard.count(i)) {
             p.heard.insert(i);
-            if (t - b.t < 0.5) if (auto bytes = soundBytes(b.what)) if (const int id = mix.play(bytes, (float)b.json["volume"].num(1), 0, 1, b.json["loop"].boolean(false), true)) p.sounds[i] = id;
+            if (t - b.t < 0.5) if (auto bytes = soundBytes(b.what)) if (const int id = mix.play(bytes, (float)b.json["volume"].num(1), 0, 1, b.json["loop"].boolean(false), false)) p.sounds[i] = id;
         }
         if (b.json.has("len") && t >= b.end()) if (const auto s = p.sounds.find(i); s != p.sounds.end()) { mix.stop(s->second); p.sounds.erase(s); }
     }

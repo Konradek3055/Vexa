@@ -17,7 +17,7 @@ public:
     bool restoreLayout = false;
     void open(int section) { page = section; }
 
-    enum { General, Graphics, Scene, Scripts, Keys, About };
+    enum { General, Graphics, Scene, Scripts, Keys, Ai, About };
 private:
     int page = General;
 };

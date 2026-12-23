@@ -81,6 +81,8 @@ jobs:
           VXE_ASSETS=assets/vx ./build/shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz | grep -q 'calls:'
       - name: Visual scripts
         run: python3 tests/engine/graphs.py ./build/vxengine
+      - name: Tools for AI programs (MCP)
+        run: python3 tests/mcp.py ./build/vxengine
       - name: Examples and templates
         env: { VXE_GPU_DEBUG: "1" }
         run: |
@@ -269,6 +271,8 @@ jobs:
       - name: Projects, one-file programs, modules in C and C++
         env: { PYTHONUTF8: "1" }
         run: python tests\build.py out\VXEngine\vx.exe
+      - name: Tools for AI programs (MCP)
+        run: python tests\mcp.py out\VXEngine\vxengine.exe
       - name: CPython bridge (numpy inside VX)
         run: python tests\bridge.py out\VXEngine\vx.exe
       - name: JIT against the interpreter and CPython

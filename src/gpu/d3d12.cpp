@@ -625,8 +625,10 @@ public:
         built(c, res(d.out));
         return ok;
     }
-    bool begin() override {
-        if (window.native) { if (swapStale || !swap) makeSwapchain(); if (!swap || !back[0]) return false; }
+    bool aside = false;                 // this frame is not for the window
+    bool begin(bool forWindow) override {
+        aside = !forWindow;
+        if (window.native && !aside) { if (swapStale || !swap) makeSwapchain(); if (!swap || !back[0]) return false; }
         Frame& f = frames[cur];
         check(f.cmd->Reset(f.alloc.Get(), nullptr), "Reset");
         ID3D12DescriptorHeap* h = heap.Get();
@@ -760,11 +762,11 @@ public:
     }
     void end(bool vsync) override {
         Frame& f = frames[cur];
-        if (swap) barrier(f.cmd.Get(), back[swap->GetCurrentBackBufferIndex()], 0, 1, 0, 1, D3D12_RESOURCE_STATE_PRESENT);
+        if (swap && !aside) barrier(f.cmd.Get(), back[swap->GetCurrentBackBufferIndex()], 0, 1, 0, 1, D3D12_RESOURCE_STATE_PRESENT);
         if (queries && queryCount) f.cmd->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(cur * QUERIES), (UINT)queryCount, queryData.Get(), (UINT64)(cur * QUERIES) * 8);
         recording = false;
         submit(true);
-        if (swap) check(swap->Present(vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
+        if (swap && !aside) check(swap->Present(vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
         frameNo++;
         trimSets();
         advance();

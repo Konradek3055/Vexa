@@ -40,7 +40,7 @@ std::string signingKeyFile() {
     return utf8(p / "signing_key.json");
 }
 
-static void showInFolder(const std::string& file) {
+void showInFolder(const std::string& file) {
 #ifdef _WIN32
     const std::wstring a = L"/select,\"" + fs::u8path(file).wstring() + L"\"";
     ShellExecuteW(nullptr, L"open", L"explorer.exe", a.c_str(), nullptr, SW_SHOWNORMAL);

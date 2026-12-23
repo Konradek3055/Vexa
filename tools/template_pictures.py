@@ -8,7 +8,7 @@ shot, only = sys.argv[1], sys.argv[2:]
 (ROOT / "pictures").mkdir(exist_ok=True)
 FRAMES = {"tumble": 70, "fox": 160, "racing": 330, "platformer": 200, "courtyard": 40, "islands": 60, "studio": 90, "island": 60}
 for t in json.load(open(ROOT / "templates.json")):
-    if only and t["id"] not in only: continue
+    if only and t["id"] not in only or t["id"] in ("empty_film", "courtyard_film"): continue
     with tempfile.TemporaryDirectory() as d:
         f = ROOT / t["file"] if "file" in t else pathlib.Path(d) / "game.vx"
         if "parts" in t: f.write_text('import json\nCONFIG = json.loads("""' + json.dumps(t["config"]) + '""")\n' + "\n".join((ROOT / p).read_text() for p in t["parts"]))

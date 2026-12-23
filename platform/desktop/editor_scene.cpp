@@ -1,6 +1,7 @@
 // Editor of VX Engine – Scene view (flying camera, picking, handles for move/rotate/scale along the axes of the world or
 // the object, snapping, axis widget, dropping assets) and Game view (aspect ratio, input, pause).
 #include "editor.h"
+#include "editor_film.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -13,8 +14,6 @@
 namespace vxe {
 
 namespace {
-
-constexpr float FOV = 55;
 
 // rotation matrix (Y·X·Z as in the engine) → Euler angles in degrees
 V3 eulerFrom(const M4& m) {
@@ -63,7 +62,7 @@ void Editor::ensureTarget(Target& t, int w, int h) {
 }
 
 bool Editor::toScreen(V3 p, float& sx, float& sy, float vw, float vh) const {
-    M4 vp = M4::perspective(FOV, vw / vh, 0.1f, 500) * M4::lookAt(camEye, pivot(), V3(0, 1, 0));
+    M4 vp = M4::perspective(viewFov, vw / vh, 0.1f, 500) * M4::lookAt(camEye, pivot(), viewUp);
     float x = vp.m[0] * p.x + vp.m[4] * p.y + vp.m[8] * p.z + vp.m[12];
     float y = vp.m[1] * p.x + vp.m[5] * p.y + vp.m[9] * p.z + vp.m[13];
     float w = vp.m[3] * p.x + vp.m[7] * p.y + vp.m[11] * p.z + vp.m[15];
@@ -75,8 +74,8 @@ bool Editor::toScreen(V3 p, float& sx, float& sy, float vw, float vh) const {
 
 void Editor::mouseRay(float mx, float my, float vw, float vh, V3& o, V3& d) const {
     float x = 2 * mx / vw - 1, y = 1 - 2 * my / vh;
-    float t = 1.0f / std::tan(FOV * 0.0087266463f), aspect = vw / vh;
-    V3 f = camFwd(), up(0, 1, 0);
+    float t = 1.0f / std::tan(viewFov * 0.0087266463f), aspect = vw / vh;
+    V3 f = camFwd(), up = viewUp;
     if (std::fabs(f.dot(up)) > 0.999f) up = V3(0, 0, 1);
     V3 r = f.cross(up).norm(), u = r.cross(f);
     o = camEye;
@@ -444,8 +443,18 @@ void Editor::sceneView(float dt) {
     if (!open) { ImGui::End(); return; }
     ImVec2 avail = ImGui::GetContentRegionAvail();
     int w = std::max(16, (int)avail.x), h = std::max(16, (int)avail.y);
-    ensureTarget(sceneRT, pixels(w), pixels(h));
     ImVec2 origin = ImGui::GetCursorScreenPos();
+    const bool film = filmLooks();
+    if (film) {
+        // the picture of the film has its own shape
+        const float k = (float)room->film.width / (float)room->film.height, W = std::min(avail.x, avail.y * k), H = W / k;
+        ImGui::GetWindowDrawList()->AddRectFilled(origin, ImVec2(origin.x + avail.x, origin.y + avail.y), IM_COL32(12, 13, 15, 255));
+        w = std::max(16, (int)W); h = std::max(16, (int)H);
+        origin = ImVec2(std::floor(origin.x + (avail.x - W) * 0.5f), std::floor(origin.y + (avail.y - H) * 0.5f));
+        ImGui::SetCursorScreenPos(origin);
+        filmCameraIn();
+    } else filmFree();
+    ensureTarget(sceneRT, pixels(w), pixels(h));
     ImGuiIO& io = ImGui::GetIO();
     float mx = io.MousePos.x - origin.x, my = io.MousePos.y - origin.y;
     bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h && (shell.phone || std::hypot(mx - ((float)w - 48), my - 48) > 42);        // the ball in the corner takes its own clicks
@@ -464,7 +473,7 @@ void Editor::sceneView(float dt) {
         const bool two = shell.fingers >= 2;
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { turning = true; moved = 0; }
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (turning && moved < 12 && hovered && gizmoAxis < 0 && !terrainOn()) { edit->setEditorCamera(camEye, pivot(), FOV); select(edit->pick(mx, my)); }         // a tap
+            if (turning && moved < 12 && hovered && gizmoAxis < 0 && !terrainOn()) { edit->setEditorCamera(camEye, pivot(), viewFov, viewUp); select(edit->pick(mx, my)); }         // a tap
             turning = false;
         }
         if (two) {
@@ -508,6 +517,7 @@ void Editor::sceneView(float dt) {
         camEye = pv - camFwd() * nd;
         pivotDist = nd;
     }
+    if (film) filmCameraOut();
     if (focused && !flying && !io.WantTextInput && !play) {
         if (ImGui::IsKeyPressed(ImGuiKey_Q)) gizmoMode = 0;
         if (ImGui::IsKeyPressed(ImGuiKey_W)) gizmoMode = 1;
@@ -523,37 +533,39 @@ void Editor::sceneView(float dt) {
     if (shaping) gizmoHot = true;
     else if (!play && selected && !terrainOn() && !flying && !orbiting) gizmoHot = gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, false);
     if (!shell.phone && !play && hovered && !flying && !orbiting && gizmoMode != 0 && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !gizmoHot) {
-        edit->setEditorCamera(camEye, pivot(), FOV);
+        edit->setEditorCamera(camEye, pivot(), viewFov, viewUp);
         int id = edit->pick(mx, my);
         select(id);
     }
     // ---- render
     Engine* eng = play ? play.get() : edit.get();
     Input none;
-    if (!play) {
-        edit->setEditorCamera(camEye, pivot(), FOV);
+    if (film) filmPicture(w, h);
+    if (!play && !film) {
+        edit->setEditorCamera(camEye, pivot(), viewFov, viewUp);
         edit->setEditorOverlay(true);
         edit->frame(dt, w, h, none);
     }
     FrameData fd = eng->frameData();
     fd.width = w; fd.height = h;
-    fd.view = M4::lookAt(camEye, pivot(), V3(0, 1, 0));
-    fd.proj = M4::perspective(FOV, (float)w / h, 0.1f, 500);
+    fd.view = M4::lookAt(camEye, pivot(), viewUp);
+    fd.proj = M4::perspective(viewFov, (float)w / h, 0.1f, 500);
     fd.camPos = camEye;
     fd.grid = showGrid;
     if (!showColliders) { fd.lines.clear(); fd.lineColors.clear(); }
+    if (filmOn()) { filmLines(fd); fd.smooth = true; }
     for (const auto& l : brushRing) { fd.lines.push_back(l); fd.lineColors.push_back({1, 0.55f, 0.2f, 1}); }
     fd.tris2d.clear();
     fd.batches2d.clear();
     if (play) { V3 f = camFwd(); fd.shadowCenter = pivot() + V3(f.x, 0, f.z) * (fd.shadowSize * 0.3f); }
-    renderer.draw(sceneRT.view, play ? playAssets : editAssets, fd, eng->meshes(), eng->textures(), sceneRT.color);
+    if (!film) renderer.draw(sceneRT.view, play ? playAssets : editAssets, fd, eng->meshes(), eng->textures(), sceneRT.color);
     ImGui::Image((ImTextureID)(intptr_t)sceneRT.color, ImVec2((float)w, (float)h));
     // dropping assets from the Project
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ASSET")) {
             std::string s((const char*)pl->Data, pl->DataSize);
             size_t bar = s.find('|');
-            edit->setEditorCamera(camEye, pivot(), FOV);
+            edit->setEditorCamera(camEye, pivot(), viewFov, viewUp);
             int target = edit->pick(mx, my);
             Json* te = project::entity(proj, target, sceneName);
             if (te && (*te)["shape"].str() == "plane" && s.substr(0, bar) != "image") target = 0;   // on the floor = a new object
@@ -561,7 +573,7 @@ void Editor::sceneView(float dt) {
         }
         ImGui::EndDragDropTarget();
     }
-    if (!play && scriptOnly()) {
+    if (!play && !filmOn() && scriptOnly()) {
         const std::string file = proj["scripts"].has("main.vx") ? "main.vx" : proj["scripts"].fields().begin()->first;
         const float bw = 330;
         ImGui::SetCursorScreenPos(ImVec2(origin.x + ((float)w - bw) * 0.5f, origin.y + (float)h * 0.5f - 60));
@@ -580,9 +592,10 @@ void Editor::sceneView(float dt) {
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
     }
-    if (!play && selected && !terrainOn()) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
+    if (!play && selected && !terrainOn() && !(film && room->playing)) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
     if (shell.phone) { ImGui::End(); return; }
-    axisWidget(origin.x, origin.y, (float)w);
+    if (!film) axisWidget(origin.x, origin.y, (float)w);
+    if (filmOn()) { filmOverlay(origin, (float)w); ImGui::End(); return; }
     // overlay bar (upper left corner)
     ImGui::SetCursorScreenPos(ImVec2(origin.x + 8, origin.y + 8));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.08f, 0.09f, 0.82f));

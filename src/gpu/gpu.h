@@ -144,7 +144,8 @@ public:
     virtual bool upscale(Upscaler, const Upscale&) { return false; }
 
     /** false: the window has no size or was lost, skip the frame. */
-    virtual bool begin() = 0;
+    /** `window` = false: pictures that are not for the window; it goes on showing what it shows, and nothing waits for the screen. */
+    virtual bool begin(bool window = true) = 0;
     virtual void pass(const PassDesc& d) = 0;
     virtual void viewport(int x, int y, int w, int h) = 0;
     virtual void scissor(int x, int y, int w, int h) = 0;

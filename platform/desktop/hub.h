@@ -12,6 +12,9 @@
 
 namespace vxe {
 
+/** Where the projects are: as it was chosen, or a folder in the documents of the user. */
+std::string projectsFolder();
+
 class Hub {
 public:
     Hub(Shell& shell, gpu::Device& dev);
@@ -32,7 +35,7 @@ public:
 
 private:
     struct Project { std::string path, name, when; long long time = 0; int objects = 0; bool ours = false; };
-    struct Template { std::string id, name, about, kind, file, picture; std::vector<std::string> with, parts; Json config; };
+    struct Template { std::string id, name, about, kind, file, picture; std::vector<std::string> with, parts; Json config; bool film = false; };
     struct Picture { gpu::Texture* tex = nullptr; long long stamp = 0; bool tried = false; };
     Shell& shell;
     gpu::Device& dev;
@@ -55,6 +58,7 @@ private:
     bool card(const char* id, const std::string& pic, const std::string& title, const std::string& sub, ImVec2 size, bool menu, bool& wantsMenu, bool& wantsPlay);
     void projectsPage(float w);
     void newPage(float w);
+    bool filming = false;                       // the new project is a film, not a game
     void learnPage(float w);
     void settingsPage(float w);
     void popups();

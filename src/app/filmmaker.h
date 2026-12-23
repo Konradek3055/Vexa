@@ -35,6 +35,10 @@ Quality filmQuality(int level, const gpu::Caps& caps);
 /** The sounds of a film from `from` to `to`, mixed: left, right, … */
 std::vector<int16_t> filmSound(const film::Film& f, const std::function<std::shared_ptr<const std::vector<uint8_t>>(const std::string&)>& file, double from, double to);
 
+/** Lets physics run from `from` to `to` and writes what it does with these objects as keys into the film: a car that falls from the sky, a wall that breaks.
+ *  Everything else moves as the film says. "" or what went wrong. */
+std::string recordPhysics(Json& project, const std::string& filmName, AssetReader files, const std::vector<int>& objects, double from, double to);
+
 class FilmMaker {
 public:
     FilmMaker(gpu::Device& dev, const Json& project, AssetReader files, FilmOrder order);

@@ -29,6 +29,7 @@
 #include "../../src/app/filmmaker.h"
 #include "../../src/app/project.h"
 #include "hub.h"
+#include "mcp.h"
 #include "editor_settings.h"
 #include "settings.h"
 #include "screen.h"
@@ -398,6 +399,14 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!args.empty() && args[0] == "--film") return makeFilm({args.begin() + 1, args.end()});
+    if (!args.empty() && args[0] == "--mcp") {
+        // --mcp [folder or project] [--vulkan …]: a server for AI programs on the standard input and output
+        std::string folder, by = "auto";
+        for (size_t i = 1; i < args.size(); i++) if (args[i] == "--vulkan" || args[i] == "--d3d12" || args[i] == "--d3d11") by = args[i].substr(2); else folder = utf8(fs::absolute(fs::u8path(args[i]), ec));
+        if (!exeDir.empty()) fs::current_path(exeDir, ec);
+        if (folder.empty()) { folder = projectsFolder(); fs::create_directories(fs::u8path(folder), ec); }
+        return runMcp(folder, apiFrom(by));
+    }
     std::string mode = "edit", path, api = "auto";
     bool phone = false;
     std::vector<std::string> extra;

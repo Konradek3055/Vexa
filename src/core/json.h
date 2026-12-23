@@ -46,8 +46,9 @@ public:
     const Json& operator[](int i) const { return (*this)[(size_t)(i < 0 ? 0 : i)]; }
     Json& at(size_t i) { return a_.at(i); }
     void push(Json v) { if (t != Arr) { t = Arr; a_.clear(); } a_.push_back(std::move(v)); }
-    std::vector<Json>& items() { return a_; }
-    const std::vector<Json>& items() const { return a_; }
+    std::vector<Json>& items() & { return a_; }
+    const std::vector<Json>& items() const& { return a_; }
+    const std::vector<Json>& items() const&& = delete;                              // `for (x : make().items())` would walk through memory that is gone
     void erase(size_t i) { if (t == Arr && i < a_.size()) a_.erase(a_.begin() + i); }
 
     // object (key order is kept)
@@ -76,8 +77,9 @@ public:
     void remove(const std::string& k) {
         for (size_t i = 0; i < o_.size(); i++) if (o_[i].first == k) { o_.erase(o_.begin() + i); return; }
     }
-    std::vector<std::pair<std::string, Json>>& fields() { return o_; }
-    const std::vector<std::pair<std::string, Json>>& fields() const { return o_; }
+    std::vector<std::pair<std::string, Json>>& fields() & { return o_; }
+    const std::vector<std::pair<std::string, Json>>& fields() const& { return o_; }
+    const std::vector<std::pair<std::string, Json>>& fields() const&& = delete;
 
     std::string dump(int indent = -1) const;
     /** Parsing; throws std::runtime_error with the position on an error. */

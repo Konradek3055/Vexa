@@ -154,7 +154,7 @@ public:
     void removeEntity(int id);
     /** Ray from a screen pixel → object id (0 = nothing). */
     int pick(float px, float py);
-    void setEditorCamera(V3 pos, V3 target, float fovDeg) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; camUp = V3(0, 1, 0); }
+    void setEditorCamera(V3 pos, V3 target, float fovDeg, V3 up = V3(0, 1, 0)) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; camUp = up; }
     // ---- films (film.h)
     /** Puts everything that the film moves where it is at a time; `camera`: and looks through its camera. */
     void holdFilm(const film::Film& f, double t, bool camera);

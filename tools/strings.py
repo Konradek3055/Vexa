@@ -16,17 +16,17 @@ LANG = ROOT / "assets/vx/lang"
 COMPLETE = ["pl"]
 SOURCES = sorted((ROOT / "platform/desktop").glob("*.cpp"))
 # not of the interface: files of other parts
-SKIP_FILES = {"lang.cpp", "screen.cpp", "vx_lang.cpp"}
+SKIP_FILES = {"lang.cpp", "mcp.cpp", "screen.cpp", "vx_lang.cpp"}
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 # what stands in these calls is not for eyes: files, keys of data, code
 NOT_SHOWN = re.compile(r'(getenv|_wgetenv|fopen|openFileDialog|find|rfind|strcmp|strncmp|strstr|fprintf|printf|RegisterLanguage|LookupLanguage|AddFontFromFileTTF|exists|'
                        r'makeWindow|texture|text|sorry|MessageBoxW|L|DragDropPayload|SetDragDropPayload|AcceptDragDropPayload|set|str|groupColor|project::create|'
-                       r'BeginChild|PushID|InvisibleButton|BeginTable|std::string)$')
+                       r'BeginChild|BeginPopup|OpenPopup|PushID|InvisibleButton|BeginTable|std::string)$')
 
 
 # the same in every language
 SAME = {"True", "False", "Documents", "VX Projects", "VX Engine", "VX Engine %s", "VX Engine – ", "Vexa", "XeSS", "NVIDIA DLSS", "Direct3D 11", "Direct3D 12", "Vulkan", "id %d", "Del",
-        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment",
+        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "what it looks at",
         "NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries."}
 
 

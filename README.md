@@ -99,6 +99,8 @@ Double-click **`build.bat`** (or run `build.bat Debug`). Result in `out\VXEngine
 | `vxengine.exe [project.vxp]` | editor |
 | `vxengine.exe --play game.vxp` | run a game |
 | `vxengine.exe --test game.vxp --frames 300 --shot test.png` | test without a window |
+| `vxengine.exe --mcp` | Tools for Claude Code, Codex, Cursor … ([docs/MCP.md](docs/MCP.md)) |
+| `vxengine.exe --film game.vxp "Film 1" film.mp4` | A film as a video |
 | `vxengine.exe --api game.vxp` | JSON commands for AI |
 | `vx.exe` / `vx.exe program.vx` | the VX language alone: console or a program |
 

@@ -309,8 +309,10 @@ public:
         }
         ctx->End(t.at[t.used++].Get());
     }
-    bool begin() override {
-        if (window.native) { if (swapStale || !swap) makeSwapchain(); if (!back) return false; }
+    bool aside = false;                 // this frame is not for the window
+    bool begin(bool forWindow) override {
+        aside = !forWindow;
+        if (window.native && !aside) { if (swapStale || !swap) makeSwapchain(); if (!back) return false; }
         for (int i = 0; i < 3; i++) { ID3D11Buffer* b = consts[i].Get(); ctx->VSSetConstantBuffers((UINT)i, 1, &b); ctx->PSSetConstantBuffers((UINT)i, 1, &b); }
         ID3D11SamplerState* s[6];
         for (int i = 0; i < 6; i++) s[i] = samplers[i].Get();
@@ -438,7 +440,7 @@ public:
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         if (times_[turn].whole) ctx->End(times_[turn].whole.Get());
         turn = (turn + 1) % 4;
-        if (swap) check(swap->Present(vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
+        if (swap && !aside) check(swap->Present(vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
         else ctx->Flush();
         check(dev->GetDeviceRemovedReason(), "the graphics device");
         frameNo++;

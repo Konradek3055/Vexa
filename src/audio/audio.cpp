@@ -169,6 +169,28 @@ void Mixer::stop(int id) {
     for (auto& v : voices) if (v->id == id) v->done = true;
 }
 
+void Mixer::seek(int id, double s) {
+    std::lock_guard<std::mutex> g(mu);
+    for (auto& v : voices) if (v->id == id && v->ok) {
+        ma_uint64 all = 0, to = (ma_uint64)(std::max(0.0, s) * v->srcRate);
+        if (v->loop && ma_decoder_get_length_in_pcm_frames(&v->dec, &all) == MA_SUCCESS && all) to %= all;
+        ma_decoder_seek_to_pcm_frame(&v->dec, to);
+        v->primed = false;
+    }
+}
+
+double seconds(const std::vector<uint8_t>& file) {
+    ma_decoder d;
+    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 2, 0);
+    if (file.empty() || ma_decoder_init_memory(file.data(), file.size(), &cfg, &d) != MA_SUCCESS) return 0;
+    ma_uint64 n = 0;
+    ma_uint32 rate = 0;
+    ma_decoder_get_length_in_pcm_frames(&d, &n);
+    ma_decoder_get_data_format(&d, nullptr, nullptr, &rate, nullptr, 0);
+    ma_decoder_uninit(&d);
+    return rate ? (double)n / rate : 0;
+}
+
 void Mixer::set(int id, float volume, float pan, float pitch) {
     std::lock_guard<std::mutex> g(mu);
     for (auto& v : voices) if (v->id == id) { v->vol = volume; v->pan = pan; v->pitch = std::max(0.25f, std::min(4.0f, pitch)); }

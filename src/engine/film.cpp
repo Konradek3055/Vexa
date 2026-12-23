@@ -157,8 +157,10 @@ Film Film::parse(const Json& j) {
     f.height = (int)std::clamp(j["size"][1].num(1080), 16.0, 16384.0);
     f.samples = (int)std::clamp(j["samples"].num(16), 1.0, 1024.0);
     f.shutter = std::clamp(j["shutter"].num(180), 0.0, 360.0);
+    int index = 0;
     for (const Json& t : j["tracks"].items()) {
         Track k;
+        k.index = index++;
         const char* bars = "clips";
         if (t.has("object")) { k.kind = Track::Object; k.object = (int)t["object"].num(); }
         else if (t.has("camera")) { k.kind = Track::Camera; k.name = t["camera"].str(); k.lookAt = (int)t["look_at"].num(0); }
