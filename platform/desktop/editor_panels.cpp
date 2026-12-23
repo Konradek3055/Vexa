@@ -654,16 +654,12 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
         while (W > 128 || H > 128) { W = std::max(1, W / 2); H = std::max(1, H / 2); }
         std::vector<uint8_t> px((size_t)W * H * 4);
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) std::memcpy(&px[((size_t)y * W + x) * 4], &td.rgba[((size_t)(y * td.h / H) * td.w + x * td.w / W) * 4], 4);
-        glGenTextures(1, &t.tex);
-        glBindTexture(GL_TEXTURE_2D, t.tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, td.w <= 64 ? GL_NEAREST : GL_LINEAR);
+        t.tex = dev.texture({W, H, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED, false, "thumbnail"}, px.data());
         t.w = W; t.h = H;
         return;
     }
     // model / prefab: a small scene with the object and a camera fitted to its bounds
-    Json tp = project::create("miniatura");
+    Json tp = project::create("thumbnail");
     tp.set("assets", proj["assets"]);
     tp.set("prefabs", proj["prefabs"]);
     Json& env = tp.ref("scenes").ref("main").ref("environment");
@@ -695,25 +691,15 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
     FrameData fd = te.frameData();
     fd.shadowSize = r * 2;
     fd.shadowCenter = c;
-    if (!ensureTarget(thumbRT, 128, 128)) return;
-    GLint prev = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
-    glBindFramebuffer(GL_FRAMEBUFFER, thumbRT.fbo);
-    std::vector<unsigned char> px(128 * 128 * 4);
-    {
-        Renderer r2;   // a separate renderer: other mesh and texture indices than in the scene
-        bool ok = r2.init().empty();   // init() leaves the screen bound – the target is set after it
-        glBindFramebuffer(GL_FRAMEBUFFER, thumbRT.fbo);
-        if (ok) r2.draw(fd, te.meshes(), te.textures());
-        glBindFramebuffer(GL_FRAMEBUFFER, thumbRT.fbo);
-        glReadPixels(0, 0, 128, 128, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
-    glGenTextures(1, &t.tex);
-    glBindTexture(GL_TEXTURE_2D, t.tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 128, 128, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    fd.sunDisc = false;
+    fd.smooth = false;
+    fd.vignette = 0;
+    t.tex = dev.texture({128, 128, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED | gpu::TARGET, false, "thumbnail"});
+    ViewState view;
+    SceneAssets own;
+    renderer.draw(view, own, fd, te.meshes(), te.textures(), t.tex);
+    renderer.drop(view);
+    renderer.drop(own);
     t.w = t.h = 128;
 }
 
@@ -825,7 +811,7 @@ void Editor::projectPanel() {
             float k = std::min((tileSize - 8) / t.w, (tileSize - 8) / t.h);
             float w = t.w * k, h = t.h * k;
             ImVec2 a0(p.x + (tileSize - w) * 0.5f, p.y + (tileSize - h) * 0.5f);
-            dl->AddImage((ImTextureID)(intptr_t)t.tex, a0, ImVec2(a0.x + w, a0.y + h), a.kind == "image" ? ImVec2(0, 0) : ImVec2(0, 1), a.kind == "image" ? ImVec2(1, 1) : ImVec2(1, 0));
+            dl->AddImage((ImTextureID)(intptr_t)t.tex, a0, ImVec2(a0.x + w, a0.y + h), ImVec2(0, 0), ImVec2(1, 1));
         } else {
             const char* ic = a.kind == "script" ? "script" : a.kind == "sound" ? "sound" : a.kind == "scene" ? "scene" : a.kind == "graph" ? "graph"
                            : a.kind == "prefab" ? "prefab" : a.kind == "model" ? "model" : a.kind == "image" ? "image" : "folder";
@@ -849,7 +835,7 @@ void Editor::projectPanel() {
         if (ImGui::BeginDragDropSource()) {
             std::string payload = a.kind + "|" + a.name;
             ImGui::SetDragDropPayload("VX_ASSET", payload.data(), payload.size());
-            if (t.tex) ImGui::Image((ImTextureID)(intptr_t)t.tex, ImVec2(48, 48), a.kind == "image" ? ImVec2(0, 0) : ImVec2(0, 1), a.kind == "image" ? ImVec2(1, 1) : ImVec2(1, 0));
+            if (t.tex) ImGui::Image((ImTextureID)(intptr_t)t.tex, ImVec2(48, 48), ImVec2(0, 0), ImVec2(1, 1));
             ImGui::TextUnformatted(a.name.c_str());
             ImGui::EndDragDropSource();
         }

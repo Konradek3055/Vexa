@@ -55,22 +55,11 @@ const ImU32 HOT = IM_COL32(255, 220, 60, 255);
 
 V3 Editor::camFwd() const { return V3(std::cos(pitch) * std::sin(yaw), std::sin(pitch), std::cos(pitch) * std::cos(yaw)); }
 
-bool Editor::ensureTarget(Target& t, int w, int h) {
-    if (w == t.w && h == t.h && t.fbo) return true;
+void Editor::ensureTarget(Target& t, int w, int h) {
+    if (w == t.w && h == t.h && t.color) return;
+    if (t.color) old.push_back(t.color);
     t.w = w; t.h = h;
-    if (!t.fbo) { glGenFramebuffers(1, &t.fbo); glGenTextures(1, &t.color); glGenRenderbuffers(1, &t.depth); }
-    glBindTexture(GL_TEXTURE_2D, t.color);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glBindRenderbuffer(GL_RENDERBUFFER, t.depth);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
-    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.color, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depth);
-    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    return ok;
+    t.color = dev.texture({w, h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED | gpu::TARGET, false, "view"});
 }
 
 bool Editor::toScreen(V3 p, float& sx, float& sy, float vw, float vh) const {
@@ -444,12 +433,8 @@ void Editor::sceneView(float dt) {
     fd.tris2d.clear();
     fd.batches2d.clear();
     if (play) { V3 f = camFwd(); fd.shadowCenter = pivot() + V3(f.x, 0, f.z) * (fd.shadowSize * 0.3f); }
-    GLint prev = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
-    glBindFramebuffer(GL_FRAMEBUFFER, sceneRT.fbo);
-    renderer.draw(fd, eng->meshes(), eng->textures());
-    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
-    ImGui::Image((ImTextureID)(intptr_t)sceneRT.color, ImVec2((float)w, (float)h), ImVec2(0, 1), ImVec2(1, 0));
+    renderer.draw(sceneRT.view, play ? playAssets : editAssets, fd, eng->meshes(), eng->textures(), sceneRT.color);
+    ImGui::Image((ImTextureID)(intptr_t)sceneRT.color, ImVec2((float)w, (float)h));
     // dropping assets from the Project
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ASSET")) {
@@ -480,7 +465,7 @@ void Editor::sceneView(float dt) {
     ImGui::SliderFloat("##lot", &flySpeed, 0.5f, 100, "flight %.0f", ImGuiSliderFlags_Logarithmic);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Speed of the flying camera (RMB + WSAD; the wheel changes it during the flight)");
     if (showStats) {
-        ImGui::Text("Draws: %d   Triangles: %d   Objects: %zu   %.0f FPS", renderer.drawCalls(), renderer.triangles(), eng->entityCount(), fps);
+        ImGui::Text("Draws: %d   Triangles: %d   Objects: %zu   %.0f FPS", renderer.stats.draws, renderer.stats.triangles, eng->entityCount(), fps);
         ImGui::Text("Lights: %zu   Bones: %zu", fd.lights.size(), fd.bones.size() / 16);
     }
     ImGui::EndChild();
@@ -527,9 +512,6 @@ void Editor::gameView(float dt) {
     ImGuiIO& io = ImGui::GetIO();
     float mx = io.MousePos.x - origin.x, my = io.MousePos.y - origin.y;
     bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h;
-    GLint prev = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
-    glBindFramebuffer(GL_FRAMEBUFFER, gameRT.fbo);
     if (play) {
         Input in;
         if (hovered || ImGui::IsWindowFocused()) {
@@ -542,7 +524,7 @@ void Editor::gameView(float dt) {
         }
         if (hovered && ImGui::IsMouseDown(ImGuiMouseButton_Left)) in.touches.push_back({0, mx, my, true});
         tickPlay(dt, in);
-        renderer.draw(play->frameData(), play->meshes(), play->textures());
+        renderer.draw(gameRT.view, playAssets, play->frameData(), play->meshes(), play->textures(), gameRT.color);
     } else {
         // preview: the scene of the editor seen by the start camera, without the helpers
         edit->setEditorOverlay(false);
@@ -562,12 +544,11 @@ void Editor::gameView(float dt) {
         for (auto& it : fd.items) it.selected = false;
         fd.tris2d.clear();
         fd.batches2d.clear();
-        renderer.draw(fd, edit->meshes(), edit->textures());
+        renderer.draw(gameRT.view, editAssets, fd, edit->meshes(), edit->textures(), gameRT.color);
         edit->setEditorOverlay(true);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
     ImGui::SetCursorScreenPos(origin);
-    ImGui::Image((ImTextureID)(intptr_t)gameRT.color, ImVec2((float)w, (float)h), ImVec2(0, 1), ImVec2(1, 0));
+    ImGui::Image((ImTextureID)(intptr_t)gameRT.color, ImVec2((float)w, (float)h));
     if (play && !play->error().empty()) {
         ImGui::SetCursorScreenPos(ImVec2(origin.x + 10, origin.y + h - 60));
         if (ImGui::Button("Show the error in the script")) {

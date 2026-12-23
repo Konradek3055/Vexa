@@ -12,14 +12,14 @@
 #include <vector>
 
 #include "../../src/app/project.h"
-#include "../../src/render/renderer.h"
+#include "screen.h"
 
 struct GLFWwindow;
 class TextEditor;
 
 namespace vxe {
 
-struct Thumb { unsigned tex = 0; int w = 0, h = 0; bool tried = false; };
+struct Thumb { gpu::Texture* tex = nullptr; int w = 0, h = 0; bool tried = false; };
 
 struct AssetItem {
     std::string name;      // asset name (relative path) or script file / prefab / scene / graph
@@ -30,11 +30,18 @@ struct AssetItem {
 
 class Editor {
 public:
-    Editor(GLFWwindow* win, std::string path);
+    Editor(GLFWwindow* win, gpu::Device& dev, std::string path);
     ~Editor();
     /** One frame of the interface (call between ImGui::NewFrame and ImGui::Render). */
     void frame(float dt);
     bool wantsQuit() const { return quit; }
+    /** Another graphics API was chosen: the program opens the window again with it. */
+    std::string wantsApi() const { return otherApi; }
+    const std::string& file() const { return path; }
+    /** What may only happen between two frames of the graphics device. */
+    void between();
+    /** A picture of the whole interface as it was drawn last (tests). */
+    void shootWindow(const std::string& file, int w, int h, UiRenderer& ui);
     void setTitle();
     /** Default window layout (first start or Window → Restore the window layout). */
     std::function<void(unsigned)> layout;
@@ -44,6 +51,8 @@ public:
 
 private:
     GLFWwindow* win;
+    gpu::Device& dev;
+    std::string otherApi;
     std::string path;
     Json proj;
     std::string sceneName;            // the edited scene
@@ -55,7 +64,10 @@ private:
     std::unique_ptr<Engine> play;     // the running game
     bool paused = false, stepOnce = false;
     std::unique_ptr<audio::Device> sound;
-    Renderer renderer;
+    SceneRenderer renderer;
+    SceneAssets editAssets, playAssets;
+    std::vector<gpu::Texture*> old;       // no longer needed, but perhaps still in the interface of this frame
+    bool wantShot = false;
     int selected = 0;
     std::string statusMsg;
     float statusTime = 0;
@@ -65,8 +77,8 @@ private:
     std::string undoBase;
     std::vector<std::string> console;
     // scene view: flying camera (as in Unity: RMB + WSAD, Alt+LMB orbit, middle button – pan)
-    struct Target { unsigned fbo = 0, color = 0, depth = 0; int w = 0, h = 0; };
-    Target sceneRT, gameRT, thumbRT;
+    struct Target { gpu::Texture* color = nullptr; ViewState view; int w = 0, h = 0; };
+    Target sceneRT, gameRT;
     V3 camEye{8, 7, 12};
     float yaw = 3.75f, pitch = -0.42f, pivotDist = 14;
     float flySpeed = 8;
@@ -160,7 +172,8 @@ private:
     // ---- scene view
     V3 camFwd() const;
     V3 pivot() const { return camEye + camFwd() * pivotDist; }
-    bool ensureTarget(Target& t, int w, int h);
+    void ensureTarget(Target& t, int w, int h);
+    void dropThumbs();
     bool toScreen(V3 p, float& sx, float& sy, float vw, float vh) const;
     void mouseRay(float mx, float my, float vw, float vh, V3& o, V3& d) const;
     bool gizmo(float ox, float oy, float mx, float my, float vw, float vh, bool hovered, bool draw);

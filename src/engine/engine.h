@@ -12,6 +12,7 @@
 #include "../audio/audio.h"
 #include "../core/json.h"
 #include "../core/vmath.h"
+#include "../physics/physics.h"
 #include "../vx/vx.h"
 #include "assets.h"
 
@@ -23,7 +24,7 @@ struct MeshData {
     std::vector<float> verts;       // x y z nx ny nz u v
     std::vector<float> skin;        // skinning: 4 bone indices + 4 weights per vertex (empty = none)
     std::vector<uint32_t> idx;
-    int version = 1;
+    int version = nextVersion();   // another number for every content: what is on the GPU is found by it
     V3 bmin{-0.5f, -0.5f, -0.5f}, bmax{0.5f, 0.5f, 0.5f};
 };
 
@@ -96,7 +97,7 @@ struct FrameData {
     float clouds = 0;                       // 0–1
     float skyLight = 1;                     // strength of the light from the surroundings
     int tone = 1;                           // tone curve: 0 ACES, 1 AgX
-    float contrast = 1.2f, saturation = 1.2f, grain = 0, sharpness = 0.6f;
+    float contrast = 1.3f, saturation = 1.25f, grain = 0, sharpness = 0.6f;
     bool smooth = true;                     // temporal anti-aliasing
     bool grid = false;                      // floor grid (scene view in the editor)
     std::vector<std::pair<V3, V3>> lines;   // helper lines (editor: colliders, lights)
@@ -189,8 +190,8 @@ private:
     AssetReader reader;
     audio::Mixer mix;
     bool overlay = false;
-    struct Joint { Entity* a; Entity* b; float length, stiffness; };
-    std::vector<Joint> joints;
+    Physics phys;
+    uint32_t made = 0;                      // objects so far
     std::shared_ptr<const std::vector<uint8_t>> soundBytes(const std::string& name);
     struct Positional { int id; Entity* e; float vol, range; };
     std::vector<Positional> positional;     // sounds attached to objects (volume and panning from the position)
@@ -286,8 +287,8 @@ struct Entity {
     int light = 0;                    // 0 none, 1 point, 2 spot
     Color lightColor;
     float intensity = 1, range = 10, spotAngle = 35;
-    // fizyka
-    int collider = 0;                 // 0 box (rotated), 1 sphere, 2 capsule, 3 none
+    // physics
+    int collider = 0;                 // 0 box (rotated), 1 sphere, 2 capsule, 3 none, 4 mesh (every triangle), 5 hull
     bool trigger = false;
     float mass = 1;
     std::vector<Entity*> triggerNow, triggerPrev;
@@ -296,13 +297,21 @@ struct Entity {
     float emissive = 0;
     bool visible = true, shadow = true, lit = true;
     Material mat;
-    int body = 0;                // 0 none, 1 dynamic, 2 static, 3 kinematic
-    float grav = 1, bounce = 0, friction = 0.85f;
+    int body = 0;                // 0 none, 1 dynamic, 2 static, 3 kinematic, 4 character
+    int upright = -1;            // does not fall over: 1 yes, 0 no, -1 capsules only
+    bool fast = false, hasScripts = false, kicked = false;
+    V3 spin;                     // turning speed, degrees per second
+    float damping = 0, spinDamping = 0.05f;
+    V3 force, impulse, impulsePos, twist;   // pushes since the last step
+    bool impulseAt = false;
+    uint32_t order = 0;          // when it was made
+    float grav = 1, bounce = 0, friction = 0.6f;
     bool onGround = false;
     bool dead = false;
     Entity* parent = nullptr;
     M4 world;
-    std::vector<Entity*> contacts;
+    std::vector<Entity*> contacts, hadContacts;
+    bool wheel = false;          // a car moves it
     V3 aabbMin() const;
     V3 aabbMax() const;
     V3 halfExt() const;               // half extents of the box (with a model: model bounds × scale)

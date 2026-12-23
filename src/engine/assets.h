@@ -2,6 +2,7 @@
 // and animations. Files are read by a function of the platform or come embedded in the project (base64), never from outside the project.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -14,11 +15,14 @@ namespace vxe {
 struct MeshData;
 struct Material;
 
+/** A number that no mesh and no texture had before. */
+inline int nextVersion() { static std::atomic<int> n{0}; return ++n; }
+
 struct TextureData {
     std::string name;
     int w = 0, h = 0;
     std::vector<uint8_t> rgba;
-    int version = 1;
+    int version = nextVersion();   // another number for every content: what is on the GPU is found by it
     bool srgb = true;      // colour (sRGB) or data (normals, roughness)
     bool nearest = false;  // pixel art: no smoothing
 };

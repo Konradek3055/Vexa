@@ -382,7 +382,7 @@ Json Api::handle(const Json& c) {
             std::string shot = c["screenshot"].str(c["path"].str());
             if (!shot.empty() && render) {
                 px = render(eng, w, h);
-                if (!px.empty() && writePng(shot, w, h, px.data(), true)) r.set("screenshot", shot);
+                if (!px.empty() && writePng(shot, w, h, px.data(), false)) r.set("screenshot", shot);
             }
             return r;
         }

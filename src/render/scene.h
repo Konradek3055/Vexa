@@ -36,41 +36,48 @@ public:
     std::unordered_map<uint64_t, M4> lastModel;
 };
 
+/** The meshes and textures of one Engine on the GPU; two engines (the editor's scene and the running game) must not share them. */
+class SceneAssets {
+public:
+    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; };
+    struct Tex { gpu::Texture* t = nullptr; int version = 0; };
+    std::vector<Mesh> meshes;
+    std::vector<Tex> textures;
+};
+
 class SceneRenderer {
 public:
     explicit SceneRenderer(gpu::Device& d) : dev(d) {}
     ~SceneRenderer();
     Quality quality;
     /** Records the picture into `target`; between begin() and end() of the device. */
-    void draw(ViewState& v, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, gpu::Texture* target);
+    void draw(ViewState& v, SceneAssets& a, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, gpu::Texture* target);
     void drop(ViewState& v);
-    /** After another project was loaded: forgets its meshes and textures. */
-    void dropAssets();
-    /** The texture of the engine with this index on the GPU (the editor shows it), or nullptr. */
-    gpu::Texture* texture(int i, std::vector<TextureData>& t);
+    void drop(SceneAssets& a);
 
     struct Stats { int draws = 0, instances = 0, triangles = 0, culled = 0, lights = 0; } stats;
 
 private:
-    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; };
-    struct Tex { gpu::Texture* t = nullptr; int version = 0; };
+    using Mesh = SceneAssets::Mesh;
+    using Tex = SceneAssets::Tex;
     struct Batch { int mesh; int tex[5]; int first, count; bool skinned, cut, back, casts, blended; };
     struct Sphere { V3 c; float r; bool casts, selected, always; };
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
     gpu::Device& dev;
     bool ready = false;
-    std::vector<Mesh> gmesh;
-    std::vector<Tex> gtex;
+    SceneAssets* own = nullptr;             // of the picture that is being drawn
     gpu::Texture *atlas = nullptr, *flatNormal = nullptr, *black = nullptr, *sunMap = nullptr, *lampMap = nullptr, *sky = nullptr, *skyBlur = nullptr, *skyDiffuse = nullptr;
     Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, flat, lines;
     std::vector<float> skyKey;
     int skyAge = 0;
+    bool lampShadow = false;
 
     std::vector<Batch> batches;
     std::vector<Sphere> spheres;
 
     void init();
+    gpu::Texture* texture(int i, std::vector<TextureData>& t);
     void makeTargets(ViewState& v, int w, int h);
     void fill(Grow& g, gpu::BufUse use, const void* data, size_t size, uint32_t stride);
     Mesh& mesh(size_t i, MeshData& md);

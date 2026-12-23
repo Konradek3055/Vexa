@@ -11,7 +11,7 @@
 #include "../src/render/scene.h"
 
 int main(int argc, char** argv) {
-    if (argc < 3) { puts("shot game.vx|project.vxp prefix [frames] [width] [height] [every] [vulkan|d3d12|d3d11|auto] [quality] [edit]"); return 2; }
+    if (argc < 3) { puts("shot game.vx|project.vxp prefix [frames] [width] [height] [every] [vulkan|d3d12|d3d11|auto|none] [quality] [edit]"); return 2; }
     auto num = [&](int i, int d) { return argc > i ? atoi(argv[i]) : d; };
     const int frames = num(3, 60), W = num(4, 1280), H = num(5, 720), every = std::max(1, num(6, 60)), q = num(8, 2);
     const std::string api = argc > 7 ? argv[7] : "auto";
@@ -33,6 +33,13 @@ int main(int argc, char** argv) {
         if (edit) { eng.setSelected(2); eng.setEditorOverlay(true); }
     } else err = eng.load(src);
     if (!err.empty()) fprintf(stderr, "Error: %s\n", err.c_str());
+    if (api == "none") {                                     // only the game: tests
+        for (int i = 0; i < frames && eng.error().empty(); i++) eng.frame(1.0f / 60, std::max(1, W), std::max(1, H), vxe::Input());
+        bool fail = !eng.error().empty();
+        for (auto& l : eng.log()) { puts(l.c_str()); fail |= l.rfind("FAIL", 0) == 0; }
+        if (!eng.error().empty()) fprintf(stderr, "Script: %s\n", eng.error().c_str());
+        return fail;
+    }
     vxe::gpu::Options o;
     o.api = api == "vulkan" ? vxe::gpu::Api::Vulkan : api == "d3d12" ? vxe::gpu::Api::D3D12 : api == "d3d11" ? vxe::gpu::Api::D3D11 : vxe::gpu::Api::Auto;
     o.debug = getenv("VXE_GPU_DEBUG") != nullptr;
@@ -45,13 +52,14 @@ int main(int argc, char** argv) {
         vxe::SceneRenderer r(*dev);
         r.quality = q == 0 ? vxe::Quality::low() : q == 1 ? vxe::Quality::medium() : vxe::Quality::high();
         vxe::ViewState view;
+        vxe::SceneAssets assets;
         vxe::gpu::Texture* target = dev->texture({W, H, vxe::gpu::Format::RGBA8, 1, 1, vxe::gpu::SAMPLED | vxe::gpu::TARGET, false, "picture"});
         const auto t0 = std::chrono::steady_clock::now();
         for (int i = 1; i <= frames; i++) {
             vxe::Input in;
             eng.frame(1.0f / 60, W, H, in);
             if (!dev->begin()) continue;
-            r.draw(view, eng.frameData(), eng.meshes(), eng.textures(), target);
+            r.draw(view, assets, eng.frameData(), eng.meshes(), eng.textures(), target);
             dev->end();
             if (i % every == 0 || i == frames) {
                 std::vector<uint8_t> px;
@@ -72,9 +80,11 @@ int main(int argc, char** argv) {
         for (auto& [n, t] : dev->times()) fprintf(stderr, "  %-22s %.2f ms\n", n.c_str(), t);
         dev->wait();
         r.drop(view);
+        r.drop(assets);
         dev->destroy(target);
     }
     for (auto& m : dev->messages) if (bad++ < 12) fprintf(stderr, "! %s\n", m.c_str());
+    for (auto& l : eng.log()) puts(l.c_str());
     if (!eng.error().empty()) { fprintf(stderr, "Script: %s\n", eng.error().c_str()); return 1; }
     return bad ? 1 : 0;
 }

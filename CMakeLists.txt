@@ -11,7 +11,10 @@ endif()
 file(GLOB VX_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/vx/*.cpp)
 file(GLOB ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/engine/*.cpp)
 list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/app/visual.cpp)
-set(RENDER_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/render/renderer.cpp)
+file(GLOB GPU_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/gpu/*.cpp)
+list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/physics/physics.cpp)
+set(RENDER_SOURCES ${GPU_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/scene.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/shaders_embedded.cpp)
+include_directories(${CMAKE_CURRENT_LIST_DIR}/third_party/vulkan)
 set(AUDIO_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/audio/audio.cpp)
 
 if(ANDROID)
@@ -64,20 +67,28 @@ else()
         FetchContent_MakeAvailable(glfw imgui textedit)
         add_library(imgui STATIC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
             ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/imgui_demo.cpp ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
-            ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+            ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
             ${textedit_SOURCE_DIR}/TextEditor.cpp)
         target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${textedit_SOURCE_DIR})
         target_link_libraries(imgui PUBLIC glfw)
         file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp)
-        add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/glload.cpp
+        add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES}
                        ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp
-                       ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${EDITOR_SOURCES})
-        target_link_libraries(vxengine imgui glfw)
+                       ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${EDITOR_SOURCES})
+        # pictures and tests without a window: tools/shot.cpp
+        add_executable(shot ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/tools/shot.cpp)
+        add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third_party/physx physx)
+        target_link_libraries(vxengine imgui glfw physx)
+        target_link_libraries(shot physx)
         if(UNIX)
             target_link_libraries(vxengine pthread dl m)
+            target_link_libraries(shot pthread dl m)
         endif()
         if(MSVC)
-            target_compile_options(vxengine PRIVATE /utf-8 /O2 /EHsc)
+            target_compile_options(vxengine PRIVATE /utf-8 /O2 /EHsc /MP)
+            target_compile_options(shot PRIVATE /utf-8 /O2 /EHsc /MP)
+            target_link_options(shot PRIVATE /STACK:8388608)
+            target_compile_definitions(shot PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
             target_compile_options(imgui PRIVATE /utf-8 /bigobj)
             target_compile_definitions(vxengine PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
         endif()

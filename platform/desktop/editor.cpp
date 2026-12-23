@@ -256,14 +256,12 @@ const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyr
 
 }  // namespace
 
-Editor::Editor(GLFWwindow* w, std::string p) : win(w), path(std::move(p)) {
+Editor::Editor(GLFWwindow* w, gpu::Device& d, std::string p) : win(w), dev(d), path(std::move(p)), renderer(d) {
     applyTheme();
     std::string err;
     if (!path.empty() && !project::load(path, proj, err)) { log("Error: " + err); path.clear(); }
     if (path.empty() && proj.isNull()) proj = project::create("New project");
     sceneName = proj["settings"]["start_scene"].str("main");
-    std::string r = renderer.init();
-    if (!r.empty()) log("Shaders: " + r);
     code = std::make_unique<TextEditor>();
     TextEditor::RegisterLanguage("VX", [] { return vxlang::definition(); }, {".vx"});
     code->SetLanguage(TextEditor::LookupLanguage("VX"));
@@ -293,9 +291,41 @@ Editor::Editor(GLFWwindow* w, std::string p) : win(w), path(std::move(p)) {
 }
 
 Editor::~Editor() {
-    for (Target* t : {&sceneRT, &gameRT, &thumbRT})
-        if (t->fbo) { glDeleteFramebuffers(1, &t->fbo); glDeleteTextures(1, &t->color); glDeleteRenderbuffers(1, &t->depth); }
-    for (auto& [k, t] : thumbs) if (t.tex) glDeleteTextures(1, &t.tex);
+    dev.wait();
+    dropThumbs();
+    for (Target* t : {&sceneRT, &gameRT}) { renderer.drop(t->view); if (t->color) dev.destroy(t->color); }
+    for (gpu::Texture* t : old) dev.destroy(t);
+    renderer.drop(editAssets);
+    renderer.drop(playAssets);
+}
+
+void Editor::dropThumbs() {
+    for (auto& [k, t] : thumbs) if (t.tex) old.push_back(t.tex);
+    thumbs.clear();
+}
+
+void Editor::shootWindow(const std::string& file, int w, int h, UiRenderer& ui) {
+    gpu::Texture* t = dev.texture({w, h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED | gpu::TARGET, false, "window picture"});
+    if (dev.begin()) {
+        ui.draw(ImGui::GetDrawData(), t);
+        dev.end();
+        std::vector<uint8_t> px;
+        if (dev.read(t, px)) writePng(file, w, h, px.data(), false);
+    }
+    dev.destroy(t);
+}
+
+void Editor::between() {
+    for (gpu::Texture* t : old) dev.destroy(t);
+    old.clear();
+    if (wantShot && sceneRT.color) {
+        std::vector<uint8_t> px;
+        const std::string n = "screenshot_" + std::to_string(std::time(nullptr)) + ".png";
+        if (dev.read(sceneRT.color, px) && writePng(n, sceneRT.w, sceneRT.h, px.data(), false)) status("Saved " + n);
+    }
+    wantShot = false;
+    for (auto& m : dev.messages) log("Graphics: " + m);
+    dev.messages.clear();
 }
 
 void Editor::log(const std::string& s) {
@@ -332,6 +362,7 @@ void Editor::select(int id) {
 }
 
 void Editor::rebuild() {
+    renderer.drop(editAssets);
     edit = std::make_unique<Engine>();
     edit->setAssetReader(reader());
     edit->setEditorOverlay(true);
@@ -399,8 +430,7 @@ void Editor::openProject(const std::string& p) {
     undo.clear(); redo.clear();
     undoBase = proj.dump();
     dirty = false;
-    for (auto& [k, t] : thumbs) if (t.tex) glDeleteTextures(1, &t.tex);
-    thumbs.clear();
+    dropThumbs();
     assetScanAt = -10;
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     rebuild();
@@ -427,6 +457,7 @@ void Editor::startPlay() {
     if (play) return;
     for (auto& [name, err] : project::check(proj).fields())
         if (!err.str().empty()) { status("Error in " + name + ": " + err.str()); openScript(name); return; }
+    renderer.drop(playAssets);
     play = std::make_unique<Engine>();
     play->setTouchUi(false);
     play->setAssetReader(reader());
@@ -664,16 +695,11 @@ void Editor::menuBar() {
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Import asset…")) {
-            std::string p = openFileDialog("Zasoby|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|Wszystkie|*.*", false);
+            std::string p = openFileDialog("Assets|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|All files|*.*", false);
             if (!p.empty()) dropFiles({p}); else showImport = true;
         }
         if (ImGui::MenuItem("Screenshot of the scene (PNG)", "F12")) {
-            std::vector<uint8_t> px((size_t)sceneRT.w * sceneRT.h * 4);
-            glBindFramebuffer(GL_FRAMEBUFFER, sceneRT.fbo);
-            glReadPixels(0, 0, sceneRT.w, sceneRT.h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            std::string n = "zrzut_" + std::to_string(std::time(nullptr)) + ".png";
-            if (writePng(n, sceneRT.w, sceneRT.h, px.data(), true)) status("Saved " + n);
+            wantShot = true;
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4")) quit = true;
@@ -824,7 +850,7 @@ void Editor::statusBar() {
         Engine* e = play ? play.get() : edit.get();
         char buf[160];
         snprintf(buf, sizeof buf, "%s  |  objects: %zu  |  draws: %d  |  triangles: %dk  |  %.0f FPS", play ? (paused ? "PAUSED" : "GAME") : "EDIT",
-                 e ? e->entityCount() : 0, renderer.drawCalls(), renderer.triangles() / 1000, fps);
+                 e ? e->entityCount() : 0, renderer.stats.draws, renderer.stats.triangles / 1000, fps);
         ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(buf).x - 14);
         ImGui::TextDisabled("%s", buf);
         ImGui::End();

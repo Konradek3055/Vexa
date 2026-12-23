@@ -8,7 +8,6 @@
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
-#include <imgui_impl_opengl3.h>
 #include <imgui_internal.h>
 
 #include <algorithm>
@@ -21,46 +20,11 @@
 #include <vector>
 
 #include "../../src/app/project.h"
-#include "../../src/core/png.h"
-#include "../../src/render/renderer.h"
 #include "editor.h"
+#include "screen.h"
 
 namespace fs = std::filesystem;
 using namespace vxe;
-
-static GLFWwindow* makeWindow(int w, int h, bool visible, const char* title) {
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-    glfwWindowHint(GLFW_SAMPLES, 4);
-    glfwWindowHint(GLFW_VISIBLE, visible ? GLFW_TRUE : GLFW_FALSE);
-    GLFWwindow* win = glfwCreateWindow(w, h, title, nullptr, nullptr);
-    if (!win) return nullptr;
-    glfwMakeContextCurrent(win);
-    if (!vxglLoad([](const char* n) { return (void*)glfwGetProcAddress(n); })) return nullptr;
-    return win;
-}
-
-/** Renders a frame of the engine into an off-screen buffer (screenshots in the modes --test and --api). */
-static std::vector<uint8_t> offscreen(Renderer& r, Engine& eng, int w, int h) {
-    GLuint fbo, tex, rb;
-    glGenFramebuffers(1, &fbo); glGenTextures(1, &tex); glGenRenderbuffers(1, &rb);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glBindRenderbuffer(GL_RENDERBUFFER, rb);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
-    r.draw(eng.frameData(), eng.meshes(), eng.textures());
-    std::vector<uint8_t> px((size_t)w * h * 4);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glDeleteFramebuffers(1, &fbo);
-    glDeleteTextures(1, &tex);
-    return px;
-}
 
 static std::string keyName(int k) {
     switch (k) {
@@ -75,17 +39,17 @@ static std::string keyName(int k) {
 
 static std::vector<int> g_pressed;
 
-static int runPlay(const std::string& path) {
+static int runPlay(const std::string& path, gpu::Api want) {
     Json proj;
     std::string err;
     if (!project::load(path, proj, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
-    GLFWwindow* win = makeWindow(1280, 720, true, ("VX Engine – " + proj["name"].str("game")).c_str());
-    if (!win) { fprintf(stderr, "OpenGL 3.3 is missing\n"); return 1; }
-    glfwSwapInterval(1);
-    glEnable(GL_MULTISAMPLE);
-    Renderer r;
-    std::string rerr = r.init();
-    if (!rerr.empty()) { fprintf(stderr, "Shaders: %s\n", rerr.c_str()); return 1; }
+    GLFWwindow* win = makeWindow(1280, 720, ("VX Engine – " + proj["name"].str("game")).c_str());
+    if (!win) { fprintf(stderr, "No window\n"); return 1; }
+    auto dev = makeDevice(win, want, err);
+    if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); return 1; }
+    SceneRenderer r(*dev);
+    ViewState view;
+    SceneAssets own;
     Engine eng;
     eng.setTouchUi(false);
     eng.setAssetReader(project::folderReader(path));
@@ -135,20 +99,26 @@ static int runPlay(const std::string& path) {
             in.a = gp.buttons[GLFW_GAMEPAD_BUTTON_A];
             in.b = gp.buttons[GLFW_GAMEPAD_BUTTON_B];
         }
-        if (fbw > 0 && fbh > 0) { eng.frame(dt, fbw, fbh, in); r.draw(eng.frameData(), eng.meshes(), eng.textures()); }
+        if (fbw > 0 && fbh > 0) {
+            eng.frame(dt, fbw, fbh, in);
+            dev->resize(fbw, fbh);
+            if (dev->begin()) { r.draw(view, own, eng.frameData(), eng.meshes(), eng.textures(), dev->backbuffer()); dev->end(true); }
+        } else glfwWaitEventsTimeout(0.1);
+        for (auto& m : dev->messages) fprintf(stderr, "Graphics: %s\n", m.c_str());
+        dev->messages.clear();
         for (; shown < eng.log().size(); shown++) printf("%s\n", eng.log()[shown].c_str());
         eng.takeAudio();
-        glfwSwapBuffers(win);
         prev = g_pressed;
     }
+    dev->wait();
+    r.drop(view);
+    r.drop(own);
     return 0;
 }
 
-static int runApi(const std::string& path, const std::vector<std::string>& args) {
-    GLFWwindow* win = makeWindow(64, 64, false, "VX Engine API");
-    Renderer r;
-    bool gl = win && r.init().empty();
-    Api api([&](Engine& eng, int w, int h) { return gl ? offscreen(r, eng, w, h) : std::vector<uint8_t>{}; });
+static int runApi(const std::string& path, const std::vector<std::string>& args, gpu::Api want) {
+    std::unique_ptr<Shots> shots;
+    Api api([&](Engine& eng, int w, int h) { if (!shots) shots = std::make_unique<Shots>(want); return shots->take(eng, w, h); });
     if (!path.empty()) {
         Json c = Json::object();
         c.set("cmd", "open");
@@ -186,16 +156,13 @@ static int runApi(const std::string& path, const std::vector<std::string>& args)
 }
 
 
-static int runEditor(const std::string& path) {
-    GLFWwindow* win = makeWindow(1600, 900, true, "VX Engine");
-    if (!win) { fprintf(stderr, "OpenGL 3.3 is missing\n"); return 1; }
-    glfwSwapInterval(1);
-    glfwMaximizeWindow(win);
+/** The editor; when another graphics API is chosen in it, the window is opened again. */
+static int runEditor(std::string path, std::string api) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = "vxengine_layout3.ini";   // names of the windows changed: files of older versions are ignored
+    io.IniFilename = "vxengine_layout4.ini";                // other windows than in older versions: their files are left alone
     bool firstRun = !fs::exists(io.IniFilename);
     // System font with accented letters (since ImGui 1.92 glyphs are loaded on demand)
     for (const char* f : {"C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"})
@@ -204,66 +171,85 @@ static int runEditor(const std::string& path) {
     for (const char* f : {"C:\\Windows\\Fonts\\consola.ttf", "C:\\Windows\\Fonts\\cour.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"})
         if (fs::exists(f)) { io.Fonts->AddFontFromFileTTF(f, 15.0f); break; }
     ImGui::StyleColorsDark();
-    ImGui_ImplGlfw_InitForOpenGL(win, true);
-    ImGui_ImplOpenGL3_Init("#version 330 core");
-    glEnable(GL_MULTISAMPLE);
-    {
-        Editor ed(win, path);
-        if (firstRun) ed.resetLayout();
-        // files dragged from the Explorer → import into the project
-        static Editor* edp = &ed;
-        glfwSetDropCallback(win, [](GLFWwindow*, int n, const char** files) {
-            std::vector<std::string> v(files, files + n);
-            edp->dropFiles(v);
-        });
-        auto last = std::chrono::steady_clock::now();
-        while (!glfwWindowShouldClose(win) && !ed.wantsQuit()) {
-            glfwPollEvents();
-            auto now = std::chrono::steady_clock::now();
-            float dt = std::chrono::duration<float>(now - last).count();
-            last = now;
-            ImGui_ImplOpenGL3_NewFrame();
-            ImGui_ImplGlfw_NewFrame();
-            ImGui::NewFrame();
-            ed.frame(dt);
-            ImGui::Render();
-            int w, h;
-            glfwGetFramebufferSize(win, &w, &h);
-            glViewport(0, 0, w, h);
-            glClearColor(0.06f, 0.07f, 0.08f, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-            glfwSwapBuffers(win);
+    int rc = 0;
+    for (bool again = true; again;) {
+        again = false;
+        GLFWwindow* win = makeWindow(1600, 900, "VX Engine");
+        if (!win) { fprintf(stderr, "No window\n"); rc = 1; break; }
+        std::string err;
+        auto dev = makeDevice(win, apiFrom(api), err);
+        if (!dev && apiFrom(api) != gpu::Api::Auto) { fprintf(stderr, "%s: %s\n", api.c_str(), err.c_str()); api = "auto"; dev = makeDevice(win, gpu::Api::Auto, err); }
+        if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); glfwDestroyWindow(win); rc = 1; break; }
+        if (!getenv("VXE_WINDOW")) glfwMaximizeWindow(win);
+        ImGui_ImplGlfw_InitForOther(win, true);
+        {
+            UiRenderer ui(*dev);
+            Editor ed(win, *dev, path);
+            if (firstRun) ed.resetLayout();
+            firstRun = false;
+            // files dragged from the Explorer → import into the project
+            static Editor* edp;
+            edp = &ed;
+            glfwSetDropCallback(win, [](GLFWwindow*, int n, const char** files) {
+                std::vector<std::string> v(files, files + n);
+                edp->dropFiles(v);
+            });
+            auto last = std::chrono::steady_clock::now();
+            const char* shot = getenv("VXE_SHOT");          // tests: a picture of the window after some frames
+            int frames = 0;
+            while (!glfwWindowShouldClose(win) && !ed.wantsQuit() && ed.wantsApi().empty()) {
+                glfwPollEvents();
+                int w, h;
+                glfwGetFramebufferSize(win, &w, &h);
+                if (w < 1 || h < 1) { glfwWaitEventsTimeout(0.1); continue; }
+                auto now = std::chrono::steady_clock::now();
+                float dt = std::chrono::duration<float>(now - last).count();
+                last = now;
+                dev->resize(w, h);
+                if (!dev->begin()) continue;
+                ImGui_ImplGlfw_NewFrame();
+                ImGui::NewFrame();
+                ed.frame(dt);
+                ImGui::Render();
+                ui.draw(ImGui::GetDrawData(), dev->backbuffer());
+                dev->end(true);
+                ed.between();
+                if (shot && ++frames == 30) { ed.shootWindow(shot, w, h, ui); break; }
+            }
+            if (!ed.wantsApi().empty()) { again = true; api = ed.wantsApi(); path = ed.file(); }
+            dev->wait();
         }
+        ImGui_ImplGlfw_Shutdown();
+        dev.reset();
+        glfwDestroyWindow(win);
     }
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
-    return 0;
+    return rc;
 }
 
 int main(int argc, char** argv) {
     std::error_code ec;
     fs::path exeDir = fs::absolute(argv[0], ec).parent_path();
     std::vector<std::string> args(argv + 1, argv + argc);
-    std::string mode = "edit", path;
+    std::string mode = "edit", path, api = "auto";
     std::vector<std::string> extra;
     for (size_t i = 0; i < args.size(); i++) {
         const std::string& a = args[i];
         if (a == "--play" || a == "--api" || a == "--test") mode = a.substr(2);
+        else if (a == "--vulkan" || a == "--d3d12" || a == "--d3d11") api = a.substr(2);
         else if (a == "--frames" || a == "--shot" || a == "--keys") { if (i + 1 < args.size()) { extra.push_back(a); extra.push_back(args[++i]); } }
         else if (path.empty()) path = fs::absolute(a, ec).string();
     }
     // Started from the Explorer: working directory = folder of the program (examples/, window layout)
     if (mode == "edit" || mode == "play") if (!exeDir.empty()) fs::current_path(exeDir, ec);
-    if (!glfwInit()) { fprintf(stderr, "GLFW did not start\n"); return 1; }
+    if (!glfwInit() && mode != "api" && mode != "test") { fprintf(stderr, "There is no screen\n"); return 1; }
     int rc;
-    if (mode == "play") rc = path.empty() ? 1 : runPlay(path);
-    else if (mode == "api") rc = runApi(path, {});
-    else if (mode == "test") { if (extra.empty()) extra = {"--frames", "120"}; rc = runApi(path, extra); }
+    if (mode == "play") rc = path.empty() ? 1 : runPlay(path, apiFrom(api));
+    else if (mode == "api") rc = runApi(path, {}, apiFrom(api));
+    else if (mode == "test") { if (extra.empty()) extra = {"--frames", "120"}; rc = runApi(path, extra, apiFrom(api)); }
     else {
         if (path.empty() && fs::exists("examples/demo_projekt.vxp")) path = fs::absolute("examples/demo_projekt.vxp", ec).string();
-        rc = runEditor(path);
+        rc = runEditor(path, api);
     }
     glfwTerminate();
     return rc;

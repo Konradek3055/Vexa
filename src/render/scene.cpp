@@ -29,7 +29,7 @@ struct FrameBlock {                     // the same as Frame in shaders/common.h
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
 static_assert(sizeof(InstanceData) == 192 && sizeof(LightData) == 64);
-enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048 };
+enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096 };
 
 float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
@@ -100,16 +100,15 @@ void SceneRenderer::init() {
 }
 
 SceneRenderer::~SceneRenderer() {
-    dropAssets();
     for (Texture* t : {atlas, flatNormal, black, sunMap, lampMap, sky, skyBlur, skyDiffuse}) if (t) dev.destroy(t);
     for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &flat, &lines}) if (g->b) dev.destroy(g->b);
 }
 
-void SceneRenderer::dropAssets() {
-    for (Mesh& m : gmesh) for (Buffer* b : {m.verts, m.index, m.skin}) if (b) dev.destroy(b);
-    for (Tex& t : gtex) if (t.t) dev.destroy(t.t);
-    gmesh.clear();
-    gtex.clear();
+void SceneRenderer::drop(SceneAssets& a) {
+    for (Mesh& m : a.meshes) for (Buffer* b : {m.verts, m.index, m.skin}) if (b) dev.destroy(b);
+    for (Tex& t : a.textures) if (t.t) dev.destroy(t.t);
+    a.meshes.clear();
+    a.textures.clear();
 }
 
 void SceneRenderer::drop(ViewState& v) {
@@ -151,8 +150,8 @@ void SceneRenderer::fill(Grow& g, BufUse use, const void* data, size_t size, uin
 }
 
 SceneRenderer::Mesh& SceneRenderer::mesh(size_t i, MeshData& md) {
-    if (gmesh.size() <= i) gmesh.resize(i + 1);
-    Mesh& g = gmesh[i];
+    if (own->meshes.size() <= i) own->meshes.resize(i + 1);
+    Mesh& g = own->meshes[i];
     if (g.verts && g.version == md.version) return g;
     for (Buffer* b : {g.verts, g.index, g.skin}) if (b) dev.destroy(b);
     g = Mesh();
@@ -177,8 +176,8 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if (i < 0 || i >= (int)t.size()) return nullptr;
     TextureData& td = t[(size_t)i];
     if (td.w < 1 || td.h < 1 || td.rgba.size() < (size_t)td.w * (size_t)td.h * 4) return nullptr;
-    if ((int)gtex.size() <= i) gtex.resize((size_t)i + 1);
-    Tex& g = gtex[(size_t)i];
+    if ((int)own->textures.size() <= i) own->textures.resize((size_t)i + 1);
+    Tex& g = own->textures[(size_t)i];
     if (g.t && g.version == td.version) return g.t;
     const Format f = td.srgb ? Format::SRGBA8 : Format::RGBA8;
     int mips = 1;
@@ -227,12 +226,12 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
     int lastMesh = -1;
     for (const Batch& b : batches) {
         if (kind == 0 ? !b.casts || b.blended : kind == 3 ? !b.blended : kind == 4 ? false : b.blended) continue;
-        const Mesh& m = gmesh[(size_t)b.mesh];
+        const Mesh& m = own->meshes[(size_t)b.mesh];
         PipeDesc d;
         d.layout = b.skinned ? Layout::MeshSkin : Layout::Mesh;
         d.depth = depth;
         d.cull = b.back ? Cull::Back : Cull::None;
-        if (kind == 0) { d.vs = b.skinned ? "shadowSkinVs" : "shadowVs"; d.ps = b.cut ? "shadowCutPs" : ""; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; d.slopeBias = -1.5f; d.bias = -1; d.clampDepth = true; }
+        if (kind == 0) { d.vs = b.skinned ? "shadowSkinVs" : "shadowVs"; d.ps = b.cut ? "shadowCutPs" : ""; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; d.slopeBias = -1.5f; d.bias = -1; d.clampDepth = !lampShadow; }
         else {
             d.vs = b.skinned ? "meshSkinVs" : "meshVs";
             d.ps = kind == 1 ? "prePs" : kind == 4 ? "maskPs" : "litPs";
@@ -296,8 +295,9 @@ void SceneRenderer::draw2d(const FrameData& fd, std::vector<TextureData>& textur
     for (size_t i = 0; i < list.size(); i++) run(list[i].tex, list[i].start, i + 1 < list.size() ? list[i + 1].start : v.size());
 }
 
-void SceneRenderer::draw(ViewState& v, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, Texture* target) {
+void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, Texture* target) {
     if (!ready) init();
+    own = &a_;
     stats = Stats();
     const int W = target->d.w, H = target->d.h;
     const Format out = target->d.format;
@@ -365,8 +365,10 @@ void SceneRenderer::draw(ViewState& v, const FrameData& fd, std::vector<MeshData
     bool selection = false;
     for (size_t n = 0; n < order.size(); n++) {
         const Item3D& it = fd.items[(size_t)order[n].item];
-        const Mesh& g = gmesh[(size_t)it.mesh];
+        const Mesh& g = own->meshes[(size_t)it.mesh];
         const Material& m = it.mat;
+        const M4& w = it.model;
+        const bool mirrored = V3(w.m[0], w.m[1], w.m[2]).cross(V3(w.m[4], w.m[5], w.m[6])).dot(V3(w.m[8], w.m[9], w.m[10])) < 0;
         const bool blended = order[n].key >> 63, skinned = it.boneOffset >= 0 && g.skin;
         const int tex[5] = {m.texAlbedo, m.texNormal, m.texMR, m.texEmissive, m.texOcc};
         if (n == 0 || order[n].key != lastKey) {
@@ -376,6 +378,7 @@ void SceneRenderer::draw(ViewState& v, const FrameData& fd, std::vector<MeshData
         Batch& b = batches.back();
         b.count++;
         b.casts |= it.castShadow;
+        b.back &= !mirrored;
         InstanceData& o = inst[n];
         rows(it.model, o.now);
         const auto old = it.id ? v.lastModel.find(it.id) : v.lastModel.end();
@@ -396,6 +399,7 @@ void SceneRenderer::draw(ViewState& v, const FrameData& fd, std::vector<MeshData
         if (skinned) f |= SKINNED;
         if (it.selected) { f |= SELECTED; selection = true; }
         if (blended) f |= BLENDED;
+        if (mirrored) f |= MIRRORED;
         o.flags[0] = f;
         o.flags[1] = (uint32_t)std::max(0, it.boneOffset);
         const float s = std::sqrt(std::max({it.model.dir(V3(1, 0, 0)).dot(it.model.dir(V3(1, 0, 0))), it.model.dir(V3(0, 1, 0)).dot(it.model.dir(V3(0, 1, 0))), it.model.dir(V3(0, 0, 1)).dot(it.model.dir(V3(0, 0, 1)))}));
@@ -532,6 +536,7 @@ void SceneRenderer::draw(ViewState& v, const FrameData& fd, std::vector<MeshData
         dev.pass(p);
         dev.bind(dev.set(0, none));
         dev.constants(1, &m, 64);
+        lampShadow = lamp;
         drawBatches(fd, textures, planesOf(m, lamp), 0, Format::None, Format::D32F);
         dev.endPass();
     };

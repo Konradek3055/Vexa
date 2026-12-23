@@ -11,7 +11,7 @@ struct Instance {
     float4 pattern2;                    // kind, scale, texture scale
     uint4 flags;                        // bits (see below), first bone, -, -
 };
-static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048;
+static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096;
 
 struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six)
 
@@ -153,7 +153,7 @@ Surface surfaceAt(VsOut i, bool front) {
     s.base = c.rgb;
     s.alpha = c.a;
     float3 n = normalize(i.normal);
-    if (!front) n = -n;
+    if (front == ((I.flags.x & MIRRORED) != 0)) n = -n;
     s.face = n;
     if (I.flags.x & HAS_NORMAL) {
         float3 tn = NormalTex.Sample(Repeat, i.uv).xyz * 2.0 - 1.0;
@@ -282,7 +282,7 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
         const float facing = dot(s.face, sun);
         if (dot(SunColor.rgb, 1.0) > 0.0 && facing > -0.05) {
             const float sh = cascadeShadow(i.world, s.face, dist, px);
-            if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.55, 0.00002);
+            if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.42, 0.00002);
         }
         // lamps: only those that reach this part of the view
         const float depth = i.now.w;
@@ -310,7 +310,8 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
         const float NdV = saturate(dot(s.n, V));
         const float ao = min(s.occ, (I.flags.x & BLENDED) != 0 ? 1.0 : Occlusion.SampleLevel(Clamp, uv, 0));
         const float3 R = reflect(-V, s.n);
-        const float3 irr = EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb;
+        float3 irr = EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb;
+        irr = lerp(luma(irr).xxx, irr, 0.7) * 0.7;                   // light bounces between things and loses its colour
         float3 spec = EnvSpecular.SampleLevel(Clamp, lerp(R, s.n, s.rough * s.rough * 0.5), s.rough * 5.0).rgb * SkyBottom.w * lerp(1.0, Ambient.rgb, 0.5);
         const float3 E = envBrdf(F0, s.rough, NdV);
         const float specOcc = saturate(pow(NdV + ao, exp2(-16.0 * s.rough - 1.0)) - 1.0 + ao);

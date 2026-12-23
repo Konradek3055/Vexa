@@ -117,6 +117,34 @@ static V3 worldHalf(const Entity& e) {
 V3 Entity::aabbMin() const { return center() - worldHalf(*this); }
 V3 Entity::aabbMax() const { return center() + worldHalf(*this); }
 
+namespace {
+
+/** The place and size of an object as a box, ball or capsule: for outlines in the editor and for rays. */
+struct Shape {
+    int kind;        // 0 OBB, 1 sphere, 2 capsule
+    V3 c, ax[3], h;  // centre, axes, half extents
+    float r = 0;     // radius (sphere, capsule)
+    V3 p0, p1;       // segment of the capsule
+};
+
+Shape shapeOf(const Entity& e) {
+    Shape s;
+    s.kind = e.collider == 1 ? 1 : e.collider == 2 ? 2 : 0;
+    s.c = e.center();
+    M4 r = M4::rotate(e.rot);
+    s.ax[0] = V3(r.m[0], r.m[1], r.m[2]); s.ax[1] = V3(r.m[4], r.m[5], r.m[6]); s.ax[2] = V3(r.m[8], r.m[9], r.m[10]);
+    s.h = e.halfExt();
+    if (s.kind == 1) s.r = std::max(s.h.x, std::max(s.h.y, s.h.z));
+    if (s.kind == 2) {
+        s.r = std::max(s.h.x, s.h.z);
+        float half = std::max(0.0f, s.h.y - s.r);
+        s.p0 = s.c - s.ax[1] * half; s.p1 = s.c + s.ax[1] * half;
+    }
+    return s;
+}
+
+}  // namespace
+
 // ====================================================================== colours
 
 static const std::unordered_map<std::string, uint32_t> NAMED = {
@@ -371,6 +399,47 @@ void Engine::bind() {
         add("vx", 1); add("vy", 2); add("vz", 3);
         return Value::nil();
     });
+    // pushes that depend on the mass; `at` is a point in the world
+    auto vec3 = [](VM& vm, int argc, Value* a, const char* f) { V3 v; for (int i = 1; i <= 3 && i < argc; i++) (i == 1 ? v.x : i == 2 ? v.y : v.z) = (float)vm.numArg(a[i], f); return v; };
+    auto point = [](VM& vm, Value v, const char* f) {
+        if (!v.isObj() || (v.o()->type != vx::OT::List) || ((ObjList*)v.o())->v.size() != 3) vm.error(std::string(f) + ": a point is (x, y, z)");
+        auto& l = ((ObjList*)v.o())->v;
+        return V3((float)vm.numArg(l[0], f), (float)vm.numArg(l[1], f), (float)vm.numArg(l[2], f));
+    };
+    method("impulse", [vec3, point](VM& vm, int argc, Value* a, const KwArgs* k) {
+        Entity* e = ent(vm, a[0]);
+        e->impulse += vec3(vm, argc, a, "impulse");
+        Value at = kw(k, "at");
+        if (!at.isNil()) { e->impulsePos = point(vm, at, "impulse"); e->impulseAt = true; }
+        return Value::nil();
+    });
+    method("force", [vec3](VM& vm, int argc, Value* a, const KwArgs*) { ent(vm, a[0])->force += vec3(vm, argc, a, "force"); return Value::nil(); });
+    method("twist", [vec3](VM& vm, int argc, Value* a, const KwArgs*) { ent(vm, a[0])->twist += vec3(vm, argc, a, "twist"); return Value::nil(); });
+    method("car", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        Entity* e = ent(vm, a[0]);
+        Value w = argOrKw(argc, a, 1, k, "wheels");
+        if (!w.isObj() || w.o()->type != vx::OT::List || ((ObjList*)w.o())->v.empty()) vm.error("car(wheels=[…]): the wheels are objects placed where they belong");
+        CarSpec s;
+        for (Value v : ((ObjList*)w.o())->v) s.wheels.push_back(ent(vm, v));
+        if (s.wheels.size() > 32) vm.error("car(): at most 32 wheels");
+        sync();
+        for (Entity* q : s.wheels) q->wheel = true;
+        auto f = [&](const char* n, float d, float lo, float hi) { return std::clamp((float)num(vm, 0, a, 9, k, n, d), lo, hi); };
+        s.power = f("power", s.power, 0, 1000); s.top = f("top_speed", s.top, 0.1f, 1000); s.brakes = f("brakes", s.brakes, 0, 1000); s.steer = f("steer", s.steer, 0, 89);
+        s.spring = f("spring", s.spring, 0.5f, 100); s.damping = f("damping", s.damping, 0, 5); s.travel = f("travel", s.travel, 0.02f, 5); s.grip = f("grip", s.grip, 0, 20);
+        const Value dr = kw(k, "drive");
+        const std::string d = dr.isNil() ? "rear" : vm.toStr(dr);
+        s.front = d != "rear"; s.rear = d != "front";
+        phys.car(e, s);
+        return Value::nil();
+    });
+    method("drive", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        Entity* e = ent(vm, a[0]);
+        if (!phys.isCar(e)) vm.error("drive(): call car() for this object first");
+        phys.drive(e, (float)num(vm, argc, a, 1, k, "throttle", 0), (float)num(vm, argc, a, 2, k, "steer", 0), (float)num(vm, argc, a, 3, k, "brake", 0));
+        return Value::nil();
+    });
+    method("speed", [this](VM& vm, int, Value* a, const KwArgs*) { Entity* e = ent(vm, a[0]); return Value::num(phys.isCar(e) ? phys.carSpeed(e) : e->vel.len()); });
     method("add", [](VM& vm, int, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
         Value b = a[1];
@@ -486,6 +555,7 @@ void Engine::bind() {
         if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule)");
         if (ents.size() >= 20000) vm.error("Too many objects in the scene (limit 20000)");
         auto e = std::make_unique<Entity>();
+        e->order = ++made;
         e->mesh = mesh;
         ObjInst* in = vm.alloc<ObjInst>(entityClass);
         in->host = e.get();
@@ -493,7 +563,7 @@ void Engine::bind() {
         auto& f = in->fields;
         f[vm.str("shape")] = vm.strv(shape == "light" || ex == "glb" || ex == "gltf" || ex == "obj" ? "cube" : shape);
         if (ex == "glb" || ex == "gltf" || ex == "obj") f[vm.str("model")] = vm.strv(shape);
-        if (shape == "light") { f[vm.str("light")] = vm.strv("point"); f[vm.str("shadow")] = Value::boolean(false); f[vm.str("visible")] = Value::boolean(false); }
+        if (shape == "light") { f[vm.str("light")] = vm.strv("point"); f[vm.str("visible")] = Value::boolean(false); }
         f[vm.str("x")] = Value::num(num(vm, argc, a, 1, k, "x", 0));
         f[vm.str("y")] = Value::num(num(vm, argc, a, 2, k, "y", 0));
         f[vm.str("z")] = Value::num(num(vm, argc, a, 3, k, "z", 0));
@@ -619,37 +689,64 @@ void Engine::bind() {
         return Value::nil();
     });
     def("gravity", [this](VM& vm, int argc, Value* a, const KwArgs* k) { gravity = (float)num(vm, argc, a, 0, k, "g", 20); return Value::nil(); });
-    def("raycast", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+    auto hitDict = [](VM& vm, const RayHit& h) {
+        vx::ObjDict* r = vm.dict();
+        r->set(vm.strv("entity"), Value::obj(h.entity->inst));
+        r->set(vm.strv("distance"), Value::num(h.distance));
+        const std::pair<const char*, float> parts[] = {{"x", h.at.x}, {"y", h.at.y}, {"z", h.at.z}, {"nx", h.normal.x}, {"ny", h.normal.y}, {"nz", h.normal.z}};
+        for (auto& [n, v] : parts) r->set(vm.strv(n), Value::num(v));
+        return Value::obj(r);
+    };
+    // raycast(x, y, z, dx, dy, dz, max=100, ignore=None, radius=0): the first thing on the way; radius > 0 throws a ball
+    def("raycast", [this, hitDict](VM& vm, int argc, Value* a, const KwArgs* k) {
         V3 o((float)num(vm, argc, a, 0, k, "x", 0), (float)num(vm, argc, a, 1, k, "y", 0), (float)num(vm, argc, a, 2, k, "z", 0));
         V3 d = V3((float)num(vm, argc, a, 3, k, "dx", 0), (float)num(vm, argc, a, 4, k, "dy", -1), (float)num(vm, argc, a, 5, k, "dz", 0)).norm();
-        float maxd = (float)num(vm, argc, a, 6, k, "max", 100);
+        const float maxd = (float)num(vm, argc, a, 6, k, "max", 100), radius = (float)num(vm, 0, a, 9, k, "radius", 0);
         Value ignore = kw(k, "ignore");
+        const Entity* skip = ignore.isObj() && ignore.o()->type == vx::OT::Inst ? (Entity*)((ObjInst*)ignore.o())->host : nullptr;
         sync();
-        Entity* best = nullptr;
-        float bt = maxd;
+        RayHit best;
+        best.distance = maxd;
+        RayHit h;
+        if (phys.ray(o, d, maxd, radius, skip, h)) best = h;
+        // things that are only seen: their boxes
         for (auto& e : ents) {
-            if (e->dead || !e->visible) continue;
-            if (ignore.isObj() && ignore.o() == e->inst) continue;
-            V3 mn = e->aabbMin(), mx = e->aabbMax();
-            float t0 = 0, t1 = bt;
+            if (e->dead || !e->visible || e.get() == skip || e->light || ((e->body != 0 || e->trigger) && e->collider != 3)) continue;
+            const Shape s = shapeOf(*e);
+            const V3 rel = s.c - o;
+            const float half[3] = {s.h.x + radius, s.h.y + radius, s.h.z + radius};
+            float t0 = 0, t1 = best.distance;
+            V3 n;
             bool hit = true;
-            for (int ax = 0; ax < 3 && hit; ax++) {
-                float oo = ax == 0 ? o.x : ax == 1 ? o.y : o.z, dd = ax == 0 ? d.x : ax == 1 ? d.y : d.z;
-                float lo = ax == 0 ? mn.x : ax == 1 ? mn.y : mn.z, hi = ax == 0 ? mx.x : ax == 1 ? mx.y : mx.z;
-                if (std::fabs(dd) < 1e-8f) { if (oo < lo || oo > hi) hit = false; continue; }
-                float ta = (lo - oo) / dd, tb = (hi - oo) / dd;
+            for (int i = 0; i < 3 && hit; i++) {
+                const float p = s.ax[i].dot(rel), q = s.ax[i].dot(d);
+                if (std::fabs(q) < 1e-8f) { hit = std::fabs(p) <= half[i]; continue; }
+                float ta = (p - half[i]) / q, tb = (p + half[i]) / q;
                 if (ta > tb) std::swap(ta, tb);
-                t0 = std::max(t0, ta); t1 = std::min(t1, tb);
-                if (t0 > t1) hit = false;
+                if (ta > t0) { t0 = ta; n = s.ax[i] * (q > 0 ? -1.0f : 1.0f); }
+                t1 = std::min(t1, tb);
+                hit = t0 <= t1;
             }
-            if (hit && t0 < bt) { bt = t0; best = e.get(); }
+            if (hit && t0 < best.distance) { best.entity = e.get(); best.distance = t0; best.at = o + d * t0; best.normal = n; }
         }
-        if (!best) return Value::nil();
+        return best.entity ? hitDict(vm, best) : Value::nil();
+    });
+    def("bodies_in", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        ObjList* l = vm.list();
+        for (Entity* e : phys.inside(V3((float)num(vm, argc, a, 0, k, "x", 0), (float)num(vm, argc, a, 1, k, "y", 0), (float)num(vm, argc, a, 2, k, "z", 0)), (float)num(vm, argc, a, 3, k, "radius", 5))) l->v.push_back(Value::obj(e->inst));
+        return Value::obj(l);
+    });
+    def("explode", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        sync();
+        phys.explode(V3((float)num(vm, argc, a, 0, k, "x", 0), (float)num(vm, argc, a, 1, k, "y", 0), (float)num(vm, argc, a, 2, k, "z", 0)), (float)num(vm, argc, a, 3, k, "radius", 6), (float)num(vm, argc, a, 4, k, "speed", 12));
+        for (auto& e : ents) if (e->kicked) { e->kicked = false; auto& f = e->inst->fields; f[vm.str("vx")] = Value::num(e->vel.x); f[vm.str("vy")] = Value::num(e->vel.y); f[vm.str("vz")] = Value::num(e->vel.z); }
+        return Value::nil();
+    });
+    def("physics_stats", [this](VM& vm, int, Value*, const KwArgs*) {
+        const Physics::Stats s = phys.stats();
         vx::ObjDict* r = vm.dict();
-        r->set(vm.strv("entity"), Value::obj(best->inst));
-        r->set(vm.strv("distance"), Value::num(bt));
-        V3 p = o + d * bt;
-        r->set(vm.strv("x"), Value::num(p.x)); r->set(vm.strv("y"), Value::num(p.y)); r->set(vm.strv("z"), Value::num(p.z));
+        const std::pair<const char*, double> parts[] = {{"bodies", s.bodies}, {"awake", s.awake}, {"joints", s.joints}, {"ms", (double)s.ms}};
+        for (auto& [n, v] : parts) r->set(vm.strv(n), Value::num(v));
         return Value::obj(r);
     });
 
@@ -809,18 +906,37 @@ void Engine::bind() {
     def("stop_sound", [this](VM& vm, int argc, Value* a, const KwArgs*) { if (argc > 0) mix.stop((int)vm.numArg(a[0], "stop_sound")); return Value::nil(); });
     def("sound_playing", [this](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && mix.playing((int)vm.numArg(a[0], "sound_playing"))); });
     def("volume", [this](VM& vm, int argc, Value* a, const KwArgs* k) { mix.setMaster((float)std::max(0.0, std::min(1.0, num(vm, argc, a, 0, k, "value", 0.9)))); return Value::nil(); });
-    def("joint", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
-        if (argc < 2) vm.error("joint(a, b, length=None, stiffness=1)");
-        Entity* e1 = ent(vm, a[0]);
-        Entity* e2 = ent(vm, a[1]);
+    // joint(a, b=None, length=None, stiffness=1, kind="distance", anchor=(x, y, z), axis=(0, 1, 0), limits=(low, high), motor=0, force=0, breaks=0)
+    def("joint", [this, point](VM& vm, int argc, Value* a, const KwArgs* k) {
+        if (argc < 1) vm.error("joint(a, b=None, length=None, stiffness=1, kind=\"distance\", anchor=None, axis=(0, 1, 0), limits=None, motor=0, force=0, breaks=0)");
+        JointSpec s;
+        s.a = ent(vm, a[0]);
+        const Value b = argOrKw(argc, a, 1, k, "b"), kind = kw(k, "kind"), anchor = kw(k, "anchor"), axis = kw(k, "axis"), limits = kw(k, "limits");
+        if (!b.isNil()) s.b = ent(vm, b);
+        if (s.a == s.b) vm.error("joint(): an object cannot be joined with itself");
+        if (!kind.isNil()) s.kind = vm.toStr(kind);
+        static const char* kinds[] = {"distance", "fixed", "hinge", "ball", "slider", "spring"};
+        if (std::none_of(std::begin(kinds), std::end(kinds), [&](const char* n) { return s.kind == n; })) vm.error("joint(): kind is distance, fixed, hinge, ball, slider or spring");
         sync();
-        float len = (float)num(vm, argc, a, 2, k, "length", (e2->pos - e1->pos).len());
-        joints.push_back({e1, e2, len, (float)std::max(0.0, std::min(1.0, num(vm, argc, a, 3, k, "stiffness", 1)))});
+        if (!anchor.isNil()) { s.anchor = point(vm, anchor, "joint"); s.hasAnchor = true; }
+        else if (!s.b) { s.anchor = s.a->pos; s.hasAnchor = true; }
+        if (!axis.isNil()) s.axis = point(vm, axis, "joint");
+        if (!limits.isNil()) {
+            if (!limits.isObj() || limits.o()->type != vx::OT::List || ((ObjList*)limits.o())->v.size() != 2) vm.error("joint(): limits=(low, high)");
+            s.lo = (float)vm.numArg(((ObjList*)limits.o())->v[0], "limits"); s.hi = (float)vm.numArg(((ObjList*)limits.o())->v[1], "limits"); s.hasLimits = true;
+        }
+        const V3 other = s.hasAnchor ? s.anchor : s.b->pos;
+        s.length = (float)num(vm, argc, a, 2, k, "length", (other - s.a->pos).len());
+        s.stiffness = (float)std::clamp(num(vm, argc, a, 3, k, "stiffness", 1), 0.0, 1.0);
+        s.damping = (float)num(vm, 0, a, 9, k, "damping", 0);
+        s.motor = (float)num(vm, 0, a, 9, k, "motor", 0);
+        s.force = (float)num(vm, 0, a, 9, k, "force", 0);
+        s.breakForce = (float)num(vm, 0, a, 9, k, "breaks", 0);
+        phys.joint(s);
         return Value::nil();
     });
     def("unjoint", [this](VM& vm, int argc, Value* a, const KwArgs*) {
-        Entity* e1 = argc > 0 ? ent(vm, a[0]) : nullptr;
-        joints.erase(std::remove_if(joints.begin(), joints.end(), [&](const Joint& j) { return !e1 || j.a == e1 || j.b == e1; }), joints.end());
+        phys.unjoint(argc > 0 && !a[0].isNil() ? ent(vm, a[0]) : nullptr, argc > 1 && !a[1].isNil() ? ent(vm, a[1]) : nullptr);
         return Value::nil();
     });
     def("load_scene", [this](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -857,6 +973,8 @@ Engine::Engine() : vmp(std::make_unique<VM>()) {
     for (int i = 0; i < MESH_BUILTIN_COUNT; i++) meshList.push_back(buildMesh(i));
     vmp->print = [this](const std::string& s) { logLines.push_back(s); if (logLines.size() > 200) logLines.erase(logLines.begin()); };
     vmp->limits.instructionsPerRun = 20'000'000;
+    phys.meshes = &meshList;
+    phys.model = [this](int i) { return model(i); };
     bind();
 }
 
@@ -1032,7 +1150,7 @@ void Engine::loadSceneNow(const std::string& name) {
     // new scene: the objects disappear, the scripts and the global state of the game stay (like SceneManager.LoadScene)
     for (auto& e : ents) e->dead = true;
     follow = nullptr;
-    joints.clear();
+    phys.clear();
     parts.clear();
     for (auto& p : positional) mix.stop(p.id);
     positional.clear();
@@ -1366,7 +1484,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 void Engine::sync() {
     VM& vm = *vmp;
-    static const char* bodies[] = {"none", "dynamic", "static", "kinematic"};
+    static const char* bodies[] = {"none", "dynamic", "static", "kinematic", "character"};
     auto strField = [&](ObjInst* in, const char* k) -> const std::string* {
         auto it = in->fields.find(vm.str(k));
         if (it == in->fields.end() || !it->second.isObj() || it->second.o()->type != vx::OT::Str) return nullptr;
@@ -1382,7 +1500,13 @@ void Engine::sync() {
         e->vel = V3((float)fieldNum(vm, in, "vx", 0), (float)fieldNum(vm, in, "vy", 0), (float)fieldNum(vm, in, "vz", 0));
         e->grav = (float)fieldNum(vm, in, "gravity", 1);
         e->bounce = (float)fieldNum(vm, in, "bounce", 0);
-        e->friction = (float)fieldNum(vm, in, "friction", 0.85);
+        e->friction = (float)fieldNum(vm, in, "friction", 0.6);
+        e->spin = V3((float)fieldNum(vm, in, "spin_x", 0), (float)fieldNum(vm, in, "spin_y", 0), (float)fieldNum(vm, in, "spin_z", 0));
+        e->damping = (float)fieldNum(vm, in, "damping", 0);
+        e->spinDamping = (float)fieldNum(vm, in, "spin_damping", 0.05);
+        e->fast = fieldNum(vm, in, "fast", 0) != 0;
+        e->upright = (int)fieldNum(vm, in, "upright", -1);
+        { auto sc = in->fields.find(vm.str("_scripts")); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
         e->emissive = (float)fieldNum(vm, in, "emissive", 0);
         e->visible = fieldNum(vm, in, "visible", 1) != 0;
         e->shadow = fieldNum(vm, in, "shadow", e->mesh == MESH_PLANE || e->mesh == MESH_DISC ? 0 : 1) != 0;
@@ -1404,7 +1528,7 @@ void Engine::sync() {
         auto it = in->fields.find(vm.str("color"));
         try { e->color = it == in->fields.end() ? Color{} : parseColor(vm, it->second); } catch (vx::VxError& er) { scriptError(er.what()); }
         e->body = 0;
-        if (const std::string* b = strField(in, "body")) for (int i = 0; i < 4; i++) if (*b == bodies[i]) e->body = i;
+        if (const std::string* b = strField(in, "body")) for (int i = 0; i < 5; i++) if (*b == bodies[i]) e->body = i;
         auto pt = in->fields.find(vm.str("parent"));
         e->parent = (pt != in->fields.end() && pt->second.isObj() && pt->second.o()->type == vx::OT::Inst && ((ObjInst*)pt->second.o())->host)
                         ? (Entity*)((ObjInst*)pt->second.o())->host : nullptr;
@@ -1444,254 +1568,39 @@ void Engine::sync() {
             e->range = (float)std::max(0.1, fieldNum(vm, in, "range", 10));
             e->spotAngle = (float)std::max(1.0, std::min(170.0, fieldNum(vm, in, "spot_angle", 35)));
         }
-        // kolider
+        // collider
         e->collider = 0;
-        if (const std::string* c = strField(in, "collider")) e->collider = *c == "sphere" ? 1 : *c == "capsule" ? 2 : *c == "none" ? 3 : 0;
+        if (const std::string* c = strField(in, "collider")) e->collider = *c == "sphere" ? 1 : *c == "capsule" ? 2 : *c == "none" ? 3 : *c == "mesh" ? 4 : *c == "hull" ? 5 : 0;
         else if (e->model < 0 && e->mesh == MESH_SPHERE) e->collider = 1;
-        else if (e->model < 0 && e->mesh == MESH_CAPSULE) e->collider = 2;
+        else if ((e->model < 0 && e->mesh == MESH_CAPSULE) || e->body == 4) e->collider = 2;
+        else if (e->model >= 0 && e->body) { const ModelAsset* m = model(e->model); e->collider = m && !m->skins.empty() ? 0 : e->body == 1 ? 5 : 4; }
+        else if (e->model < 0 && (e->mesh == MESH_CONE || e->mesh == MESH_PYRAMID || e->mesh == MESH_CYLINDER)) e->collider = 5;
+        else if (e->model < 0 && e->mesh == MESH_TORUS) e->collider = e->body == 1 ? 5 : 4;
         const std::string* bn = strField(in, "parent_bone");
         e->boneName = bn ? *bn : "";
     }
 }
 
-// ====================================================================== physics (rotated boxes, spheres, capsules, triggers, joints)
-
-namespace {
-
-struct Shape {
-    int kind;        // 0 OBB, 1 sphere, 2 capsule
-    V3 c, ax[3], h;  // centre, axes, half extents
-    float r = 0;     // radius (sphere, capsule)
-    V3 p0, p1;       // segment of the capsule
-};
-
-Shape shapeOf(const Entity& e) {
-    Shape s;
-    s.kind = e.collider == 1 ? 1 : e.collider == 2 ? 2 : 0;
-    s.c = e.center();
-    M4 r = M4::rotate(e.rot);
-    s.ax[0] = V3(r.m[0], r.m[1], r.m[2]); s.ax[1] = V3(r.m[4], r.m[5], r.m[6]); s.ax[2] = V3(r.m[8], r.m[9], r.m[10]);
-    s.h = e.halfExt();
-    if (s.kind == 1) s.r = std::max(s.h.x, std::max(s.h.y, s.h.z));
-    if (s.kind == 2) {
-        s.r = std::max(s.h.x, s.h.z);
-        float half = std::max(0.0f, s.h.y - s.r);
-        s.p0 = s.c - s.ax[1] * half; s.p1 = s.c + s.ax[1] * half;
-    }
-    return s;
-}
-
-V3 closestOnBox(const Shape& b, V3 p) {
-    V3 d = p - b.c, q = b.c;
-    float hh[3] = {b.h.x, b.h.y, b.h.z};
-    for (int i = 0; i < 3; i++) { float t = std::max(-hh[i], std::min(hh[i], d.dot(b.ax[i]))); q += b.ax[i] * t; }
-    return q;
-}
-
-V3 closestOnSeg(V3 a, V3 b, V3 p) {
-    V3 ab = b - a;
-    float l = ab.dot(ab);
-    float t = l > 1e-9f ? std::max(0.0f, std::min(1.0f, (p - a).dot(ab) / l)) : 0;
-    return a + ab * t;
-}
-
-void segSeg(V3 p1, V3 q1, V3 p2, V3 q2, V3& c1, V3& c2) {
-    V3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
-    float a = d1.dot(d1), e = d2.dot(d2), f = d2.dot(r), s, t;
-    if (a <= 1e-9f && e <= 1e-9f) { c1 = p1; c2 = p2; return; }
-    if (a <= 1e-9f) { s = 0; t = std::max(0.0f, std::min(1.0f, f / e)); }
-    else {
-        float c = d1.dot(r);
-        if (e <= 1e-9f) { t = 0; s = std::max(0.0f, std::min(1.0f, -c / a)); }
-        else {
-            float b = d1.dot(d2), den = a * e - b * b;
-            s = den > 1e-9f ? std::max(0.0f, std::min(1.0f, (b * f - c * e) / den)) : 0;
-            t = (b * s + f) / e;
-            if (t < 0) { t = 0; s = std::max(0.0f, std::min(1.0f, -c / a)); }
-            else if (t > 1) { t = 1; s = std::max(0.0f, std::min(1.0f, (b - c) / a)); }
-        }
-    }
-    c1 = p1 + d1 * s; c2 = p2 + d2 * t;
-}
-
-// Sphere (centre p, radius r) against shape b. Normal from b to the sphere.
-bool sphereVs(V3 p, float r, const Shape& b, V3& n, float& depth) {
-    V3 q;
-    float rb = 0;
-    if (b.kind == 0) {
-        q = closestOnBox(b, p);
-        V3 d = p - q;
-        float l = d.len();
-        if (l > r) return false;
-        if (l > 1e-5f) { n = d * (1 / l); depth = r - l; return true; }
-        // centre of the sphere inside the box – out along the shortest way
-        V3 loc = p - b.c;
-        float hh[3] = {b.h.x, b.h.y, b.h.z}, best = 1e9f;
-        for (int i = 0; i < 3; i++) {
-            float x = loc.dot(b.ax[i]), pen = hh[i] - std::fabs(x);
-            if (pen < best) { best = pen; n = b.ax[i] * (x < 0 ? -1.0f : 1.0f); }
-        }
-        depth = best + r;
-        return true;
-    }
-    if (b.kind == 1) { q = b.c; rb = b.r; }
-    else { q = closestOnSeg(b.p0, b.p1, p); rb = b.r; }
-    V3 d = p - q;
-    float l = d.len();
-    if (l >= r + rb) return false;
-    n = l > 1e-5f ? d * (1 / l) : V3(0, 1, 0);
-    depth = r + rb - l;
-    return true;
-}
-
-bool boxBox(const Shape& a, const Shape& b, V3& n, float& depth) {
-    V3 t = a.c - b.c;
-    float ha[3] = {a.h.x, a.h.y, a.h.z}, hb[3] = {b.h.x, b.h.y, b.h.z};
-    depth = 1e9f;
-    auto test = [&](V3 L) -> bool {
-        float l = L.len();
-        if (l < 1e-6f) return true;
-        L = L * (1 / l);
-        float ra = 0, rb = 0;
-        for (int i = 0; i < 3; i++) { ra += ha[i] * std::fabs(a.ax[i].dot(L)); rb += hb[i] * std::fabs(b.ax[i].dot(L)); }
-        float d = t.dot(L), o = ra + rb - std::fabs(d);
-        if (o < 0) return false;
-        if (o < depth - 1e-4f) { depth = o; n = d < 0 ? -L : L; }
-        return true;
-    };
-    // face axes go first (stable standing on a floor), then the products of edges
-    for (int i = 0; i < 3; i++) if (!test(b.ax[i])) return false;
-    for (int i = 0; i < 3; i++) if (!test(a.ax[i])) return false;
-    float faceDepth = depth;
-    V3 faceN = n;
-    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) if (!test(a.ax[i].cross(b.ax[j]))) return false;
-    if (depth > faceDepth * 0.95f) { depth = faceDepth; n = faceN; }
-    return true;
-}
-
-// Contact a–b: the normal points from b to a.
-bool contact(const Shape& a, const Shape& b, V3& n, float& depth) {
-    if (a.kind == 1) return sphereVs(a.c, a.r, b, n, depth);
-    if (b.kind == 1) { if (!sphereVs(b.c, b.r, a, n, depth)) return false; n = -n; return true; }
-    if (a.kind == 2 && b.kind == 2) {
-        V3 c1, c2;
-        segSeg(a.p0, a.p1, b.p0, b.p1, c1, c2);
-        V3 d = c1 - c2;
-        float l = d.len();
-        if (l >= a.r + b.r) return false;
-        n = l > 1e-5f ? d * (1 / l) : V3(0, 1, 0);
-        depth = a.r + b.r - l;
-        return true;
-    }
-    if (a.kind == 2) {
-        // the point of the segment nearest to the box (a few iterations), then sphere–box
-        V3 p = closestOnSeg(a.p0, a.p1, b.c);
-        for (int i = 0; i < 3; i++) p = closestOnSeg(a.p0, a.p1, closestOnBox(b, p));
-        return sphereVs(p, a.r, b, n, depth);
-    }
-    if (b.kind == 2) { if (!contact(b, a, n, depth)) return false; n = -n; return true; }
-    return boxBox(a, b, n, depth);
-}
-
-}  // namespace
+// ====================================================================== physics (done by src/physics) and what scripts hear of it
 
 void Engine::physics(float step) {
     VM& vm = *vmp;
     std::vector<Entity*> bodies;
-    for (auto& e : ents) {
+    bodies.reserve(ents.size());
+    for (auto& e : ents) bodies.push_back(e.get());
+    phys.step(bodies, gravity, step);
+    auto set = [&](Entity* e, const char* x, const char* y, const char* z, V3 v) { auto& f = e->inst->fields; f[vm.str(x)] = Value::num(v.x); f[vm.str(y)] = Value::num(v.y); f[vm.str(z)] = Value::num(v.z); };
+    for (Entity* e : bodies) {
         if (e->dead) continue;
-        e->contacts.clear();
-        std::swap(e->triggerPrev, e->triggerNow);
-        e->triggerNow.clear();
-        if ((e->body != 0 || e->trigger) && e->collider != 3) bodies.push_back(e.get());
-    }
-    for (Entity* e : bodies) {
-        e->onGround = false;
-        if (e->body != 1) { if (e->body == 3) e->pos += e->vel * step; continue; }
-        e->vel.y -= gravity * e->grav * step;
-        // smaller steps at high speeds (less tunnelling through thin walls)
-        e->pos += e->vel * step;
-    }
-    // broad phase: sorted along the X axis
-    std::vector<std::pair<float, Entity*>> order;
-    std::vector<Shape> shapes(bodies.size());
-    std::vector<V3> mins(bodies.size()), maxs(bodies.size());
-    for (size_t i = 0; i < bodies.size(); i++) { mins[i] = bodies[i]->aabbMin(); maxs[i] = bodies[i]->aabbMax(); }
-    std::vector<size_t> idx(bodies.size());
-    for (size_t i = 0; i < idx.size(); i++) idx[i] = i;
-    std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return mins[a].x < mins[b].x; });
-    for (int iter = 0; iter < 2; iter++) {
-        for (size_t i = 0; i < bodies.size(); i++) shapes[i] = shapeOf(*bodies[i]);
-        for (size_t ii = 0; ii < idx.size(); ii++) {
-            size_t i = idx[ii];
-            for (size_t jj = ii + 1; jj < idx.size(); jj++) {
-                size_t j = idx[jj];
-                if (mins[j].x > maxs[i].x + 0.01f) break;
-                Entity *a = bodies[i], *b = bodies[j];
-                if (mins[i].y > maxs[j].y || mins[j].y > maxs[i].y || mins[i].z > maxs[j].z || mins[j].z > maxs[i].z) continue;
-                bool trig = a->trigger || b->trigger;
-                if (!trig && a->body != 1 && b->body != 1) continue;
-                size_t ia = i, ib = j;
-                if (!trig && a->body != 1) { std::swap(a, b); std::swap(ia, ib); }
-                V3 n;
-                float depth;
-                if (!contact(shapes[ia], shapes[ib], n, depth)) continue;
-                if (trig) {
-                    if (iter == 0) { a->triggerNow.push_back(b); b->triggerNow.push_back(a); }
-                    continue;
-                }
-                float share = 1;
-                if (b->body == 1) share = b->mass / (a->mass + b->mass);
-                a->pos += n * (depth * share);
-                if (b->body == 1) b->pos += n * (-depth * (1 - share));
-                auto resolve = [](Entity* e, V3 nn, float k) {
-                    float vn = e->vel.dot(nn);
-                    if (vn < 0) e->vel += nn * (-vn * (1 + e->bounce) * k);
-                };
-                if (b->body == 1) {
-                    // exchange of momentum along the normal
-                    float va = a->vel.dot(n), vb = b->vel.dot(n);
-                    if (va - vb < 0) {
-                        float bounce = std::max(a->bounce, b->bounce);
-                        float jimp = -(1 + bounce) * (va - vb) / (1 / a->mass + 1 / b->mass);
-                        a->vel += n * (jimp / a->mass);
-                        b->vel += n * (-jimp / b->mass);
-                    }
-                } else resolve(a, n, 1);
-                if (b->body == 3) a->pos += b->vel * step * (n.y > 0.5f ? 1.0f : 0.0f);   // standing on a platform, ride with it
-                if (n.y > 0.5f) a->onGround = true;
-                if (n.y < -0.5f && b->body == 1) b->onGround = true;
-                if (iter == 0) { a->contacts.push_back(b); b->contacts.push_back(a); }
-                mins[ia] = a->aabbMin(); maxs[ia] = a->aabbMax();
-                mins[ib] = b->aabbMin(); maxs[ib] = b->aabbMax();
-            }
+        if (e->body == 1 || e->body == 3 || e->body == 4 || e->wheel) set(e, "x", "y", "z", e->pos);
+        if (e->body == 1 || e->body == 3 || e->wheel) set(e, "rx", "ry", "rz", e->rot);
+        if (e->body == 1 || e->body == 4) {
+            set(e, "vx", "vy", "vz", e->vel);
+            e->inst->fields[vm.str("on_ground")] = Value::boolean(e->onGround);
         }
+        if (e->body == 1) set(e, "spin_x", "spin_y", "spin_z", e->spin);
     }
-    // joints (distance constraints)
-    for (auto& j : joints) {
-        if (j.a->dead || j.b->dead) continue;
-        V3 d = j.b->pos - j.a->pos;
-        float l = d.len();
-        if (l < 1e-5f) continue;
-        V3 corr = d * ((l - j.length) / l * j.stiffness);
-        bool da = j.a->body == 1, db = j.b->body == 1;
-        if (da && db) { j.a->pos += corr * 0.5f; j.b->pos += corr * -0.5f; }
-        else if (da) j.a->pos += corr;
-        else if (db) j.b->pos += corr * -1.0f;
-        V3 nn = d * (1 / l);
-        if (da) j.a->vel += nn * (-(j.a->vel.dot(nn) - (db ? j.b->vel.dot(nn) : 0)) * 0.5f * j.stiffness);
-        if (db) j.b->vel += nn * (-(j.b->vel.dot(nn) - (da ? j.a->vel.dot(nn) : 0)) * 0.5f * j.stiffness);
-    }
-    joints.erase(std::remove_if(joints.begin(), joints.end(), [](const Joint& j) { return j.a->dead || j.b->dead; }), joints.end());
-    for (Entity* e : bodies) {
-        if (e->body != 1) continue;
-        if (e->onGround) { float f = std::max(0.0f, 1.0f - e->friction * 8 * step); e->vel.x *= f; e->vel.z *= f; if (std::fabs(e->vel.y) < 0.05f) e->vel.y = 0; }
-        auto& fl = e->inst->fields;
-        fl[vm.str("x")] = Value::num(e->pos.x); fl[vm.str("y")] = Value::num(e->pos.y); fl[vm.str("z")] = Value::num(e->pos.z);
-        fl[vm.str("vx")] = Value::num(e->vel.x); fl[vm.str("vy")] = Value::num(e->vel.y); fl[vm.str("vz")] = Value::num(e->vel.z);
-        fl[vm.str("on_ground")] = Value::boolean(e->onGround);
-    }
-    for (Entity* e : bodies) if (e->body == 3) { auto& fl = e->inst->fields; fl[vm.str("x")] = Value::num(e->pos.x); fl[vm.str("y")] = Value::num(e->pos.y); fl[vm.str("z")] = Value::num(e->pos.z); }
+    bodies.erase(std::remove_if(bodies.begin(), bodies.end(), [](Entity* e) { return e->contacts.empty() && e->hadContacts.empty() && e->triggerNow.empty() && e->triggerPrev.empty(); }), bodies.end());
     // Events for scripts: on_collision, on_trigger_enter, on_trigger_exit
     auto fire = [&](Entity* e, const char* name, const std::vector<Entity*>& others) -> bool {
         if (others.empty()) return true;
@@ -1710,7 +1619,11 @@ void Engine::physics(float step) {
         return true;
     };
     for (Entity* e : bodies) {
-        if (!fire(e, "on_collision", e->contacts)) return;
+        std::vector<Entity*> hits, left;
+        for (Entity* o : e->contacts) if (std::find(e->hadContacts.begin(), e->hadContacts.end(), o) == e->hadContacts.end()) hits.push_back(o);
+        for (Entity* o : e->hadContacts) if (std::find(e->contacts.begin(), e->contacts.end(), o) == e->contacts.end()) left.push_back(o);
+        e->hadContacts = e->contacts;
+        if (!fire(e, "on_collision_enter", hits) || !fire(e, "on_collision", e->contacts) || !fire(e, "on_collision_exit", left)) return;
         std::vector<Entity*> enter, exit;
         for (Entity* o : e->triggerNow) if (std::find(e->triggerPrev.begin(), e->triggerPrev.end(), o) == e->triggerPrev.end()) enter.push_back(o);
         for (Entity* o : e->triggerPrev) if (std::find(e->triggerNow.begin(), e->triggerNow.end(), o) == e->triggerNow.end()) exit.push_back(o);
@@ -1728,11 +1641,11 @@ void Engine::destroyMarked() {
     for (Entity* e : dead) if (e->inst) e->inst->host = nullptr;
     for (auto& p : positional) if (p.e && dead.count(p.e)) { mix.stop(p.id); p.e = nullptr; }
     positional.erase(std::remove_if(positional.begin(), positional.end(), [](const Positional& p) { return !p.e; }), positional.end());
-    joints.erase(std::remove_if(joints.begin(), joints.end(), [&](const Joint& j) { return dead.count(j.a) || dead.count(j.b); }), joints.end());
+    for (Entity* e : dead) phys.remove(e);
     for (auto& e : ents) {
         if (e->dead) continue;
         if (e->parent && dead.count(e->parent)) e->parent = nullptr;
-        for (auto* c : {&e->contacts, &e->triggerNow, &e->triggerPrev})
+        for (auto* c : {&e->contacts, &e->hadContacts, &e->triggerNow, &e->triggerPrev})
             c->erase(std::remove_if(c->begin(), c->end(), [&](Entity* x) { return dead.count(x) > 0; }), c->end());
     }
     ents.erase(std::remove_if(ents.begin(), ents.end(), [](auto& e) { return e->dead; }), ents.end());

@@ -44,7 +44,7 @@ MeshData buildMesh(int kind) {
             break;
         }
         case MESH_SPHERE: case MESH_CAPSULE: {
-            int st = 24, sl = 16;
+            int st = 48, sl = 24;
             bool cap = kind == MESH_CAPSULE;
             for (int i = 0; i <= sl; i++) {
                 float phi = PI * i / sl;
@@ -68,14 +68,14 @@ MeshData buildMesh(int kind) {
             b.m.bmin = {-0.5f, -0.05f, -0.5f}; b.m.bmax = {0.5f, 0.0f, 0.5f};
             break;
         case MESH_DISC: {
-            int seg = 24;
+            int seg = 48;
             uint32_t c = b.v({0, 0, 0}, {0, 1, 0});
             for (int i = 0; i <= seg; i++) { float a = 2 * PI * i / seg; b.v({0.5f * std::cos(a), 0, -0.5f * std::sin(a)}, {0, 1, 0}); }
             for (int i = 0; i < seg; i++) b.t(c, c + 1 + i, c + 2 + i);
             break;
         }
         case MESH_CYLINDER: case MESH_CONE: {
-            int seg = 24;
+            int seg = 48;
             bool cone = kind == MESH_CONE;
             float top = cone ? 0.0f : 0.5f;
             for (int i = 0; i < seg; i++) {
@@ -107,7 +107,7 @@ MeshData buildMesh(int kind) {
             break;
         }
         case MESH_TORUS: {
-            int st = 32, sl = 12;
+            int st = 64, sl = 20;
             float R = 0.35f, r = 0.15f;
             for (int i = 0; i <= st; i++) {
                 float u = 2 * PI * i / st;
@@ -127,6 +127,11 @@ MeshData buildMesh(int kind) {
             break;
         }
         default: break;
+    }
+    // every triangle turns the way its normals say
+    for (size_t i = 0; i + 2 < b.m.idx.size(); i += 3) {
+        auto at = [&](size_t k, int o) { const float* p = &b.m.verts[b.m.idx[i + k] * 8 + (size_t)o]; return V3(p[0], p[1], p[2]); };
+        if ((at(1, 0) - at(0, 0)).cross(at(2, 0) - at(0, 0)).dot(at(0, 3) + at(1, 3) + at(2, 3)) < 0) std::swap(b.m.idx[i + 1], b.m.idx[i + 2]);
     }
     return b.m;
 }

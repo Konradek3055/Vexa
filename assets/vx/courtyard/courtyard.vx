@@ -5,12 +5,12 @@ import math
 LANTERNS = [(-8.35, -1.6), (-8.35, 2.5), (-8.35, 6.6), (8.35, -1.6), (8.35, 2.5), (8.35, 6.6), (-2.05, 12.0), (2.05, 12.0)]
 
 def start():
-    sky("#4a6190", "#d39a6c")
+    sky("#3c5488", "#c98f66")
     sun(0.62, -0.50, 1.0, color="#ffc48c", power=2.6)
     ambient("#8a8f99")
     sky_light(0.6)
-    clouds(0.35)
-    haze(0.0035, 0.03)
+    clouds(0.3)
+    haze(0.0025, 0.03)
     fog("#c99a78", 60, 400)
     shadows(True, size=14)
     ambient_occlusion(0.8)
