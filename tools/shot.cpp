@@ -20,7 +20,7 @@ static vxe::Input player(int i, int w, int h) {
     return in;
 }
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
     if (argc < 3) { puts("shot game.vx|project.vxp prefix [frames] [width] [height] [every] [vulkan|d3d12|d3d11|auto|none] [quality] [edit|fuzz]"); return 2; }
     auto num = [&](int i, int d) { return argc > i ? atoi(argv[i]) : d; };
     const int frames = num(3, 60), W = num(4, 1280), H = num(5, 720), every = std::max(1, num(6, 60)), q = num(8, 2);
@@ -96,4 +96,9 @@ int main(int argc, char** argv) {
     for (auto& l : eng.log()) puts(l.c_str());
     if (!eng.error().empty()) { fprintf(stderr, "Script: %s\n", eng.error().c_str()); return 1; }
     return bad ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
+    try { return run(argc, argv); }
+    catch (std::exception& e) { fprintf(stderr, "! %s\n", e.what()); return 1; }
 }

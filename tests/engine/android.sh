@@ -10,6 +10,7 @@ alive() { adb shell pidof dev.vexa.engine > /dev/null && return; echo "The app d
 adb install -r "$APK" || exit 1
 adb shell wm size 1170x540; adb shell wm density 200          # a phone held sideways; small, because the emulator draws without a graphics card
 adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell settings put global hide_error_dialogs 1             # the slow system of the emulator complains about its own programs
 sleep 60                                                     # a phone that has just started is busy with itself
 adb logcat -c
 adb shell am start -W -n dev.vexa.engine/.Main

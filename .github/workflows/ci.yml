@@ -231,7 +231,7 @@ jobs:
           }
           # rays, if this version of Windows' software card has them; with the checks of Direct3D where they are installed
           $env:VXE_GPU_DEBUG = "1"
-          & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_rays 16 640 360 16 d3d12 3; if ($LASTEXITCODE) { throw "rays" }
+          foreach ($n in 1..4) { & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_rays 16 320 180 16 d3d12 3; if ($LASTEXITCODE) { throw "rays, run ${n}: exit code $LASTEXITCODE" } }
       - uses: actions/upload-artifact@v6
         if: always()
         with:
