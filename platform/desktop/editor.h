@@ -78,6 +78,8 @@ public:
     bool back();
     /** Phones: the app goes to the background and may never return. */
     void sleep();
+    /** Phones: what is on the screen, for the log and the tests. */
+    std::string shows() const { return play ? "game" : !sheet.empty() ? sheet : drawer ? "menu" : "scene"; }
     float framesPerSecond() const { return fps; }
     /** A second finger came: what the first one began is dropped. */
     void letGo();

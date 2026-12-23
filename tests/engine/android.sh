@@ -2,24 +2,28 @@
 # The app in an emulator: starts, draws, opens the menu, plays, survives the home button. Pictures in shots/. Usage: tests/engine/android.sh app.apk
 set -u
 APK=$1; mkdir -p shots
+# waits until the app says it, at most a minute
+says() { for i in $(seq 30); do adb logcat -d -s vxengine | grep "Shows:" | tail -1 | grep -q "Shows: $1" && { sleep 3; return; }; alive "$1"; sleep 2; done; echo "The app does not show: $1"; shot 9-wrong; note; exit 1; }
 shot() { adb exec-out screencap -p > "shots/android-$1.png"; }
 note() { adb logcat -d > shots/logcat.txt; adb logcat -d -s vxengine:V DEBUG:V AndroidRuntime:V libc:F vulkan:V NativeActivity:V | tail -${1:-80}; }
 alive() { adb shell pidof dev.vexa.engine > /dev/null && return; echo "The app died: $1"; adb exec-out screencap -p > shots/android-died.png; note; exit 1; }
 adb install -r "$APK" || exit 1
 adb shell wm size 1170x540; adb shell wm density 200          # a phone held sideways; small, because the emulator draws without a graphics card
 adb shell settings put secure immersive_mode_confirmations confirmed
+sleep 60                                                     # a phone that has just started is busy with itself
 adb logcat -c
 adb shell am start -W -n dev.vexa.engine/.Main
-for i in $(seq 40); do sleep 3; adb logcat -d -s vxengine | grep -q "First picture" && break; done
-sleep 15; alive start; shot 1-start
+for i in $(seq 40); do sleep 3; adb logcat -d -s vxengine | grep -q "A frame takes" && break; done
+says scene; alive start; shot 1-start
 W=1170 H=540; u() { echo $(( $1 * 200 / 160 )); }
-read -r L T R B <<< "$(adb logcat -d -s vxengine | grep -o 'Edges: .*' | tail -1 | cut -c8-)"; L=${L:-0} T=${T:-0} R=${R:-0} B=${B:-0}
-echo "edges: $L $T $R $B"
-adb shell input tap $(u $((37 + L))) $(u $((37 + T))); sleep 8; alive menu; shot 2-menu
-adb shell input tap $(u $((110 + L))) $(u $((282 + T))); sleep 10; alive scripts; shot 3-scripts
-adb shell input keyevent 4; sleep 5
-adb shell input tap $(( W - $(u $((47 + R))) )) $(( H - $(u $((37 + B))) )); sleep 15; alive play; shot 4-play
-adb shell input keyevent 4; sleep 5
+read -r WW WH <<< "$(adb logcat -d -s vxengine | grep -o 'Window: .*' | tail -1 | cut -c9-)"
+read -r L T R B <<< "$(adb logcat -d -s vxengine | grep -o 'Edges: .*' | tail -1 | cut -c8-)"; T=$(( ${T:-0} + (H - ${WH:-540}) * 160 / 200 )) L=${L:-0} R=${R:-0} B=${B:-0}
+echo "window: $WW $WH, begins at: $L $T"
+adb shell input tap $(u $((37 + L))) $(u $((37 + T))); says menu; shot 2-menu
+adb shell input tap $(u $((110 + L))) $(u $((302 + T))); says Scripts; shot 3-scripts
+adb shell input keyevent 4; says scene
+adb shell input tap $(( W - $(u $((47 + R))) )) $(( H - $(u $((37 + B))) )); says game; sleep 5; shot 4-play
+adb shell input keyevent 4; says scene
 PID=$(adb shell pidof dev.vexa.engine)
 adb shell input keyevent 3; sleep 4; adb shell am start -n dev.vexa.engine/.Main; sleep 12; alive "coming back"; shot 5-back
 [ "$(adb shell pidof dev.vexa.engine)" = "$PID" ] || { echo "The app was started again instead of coming back"; note; exit 1; }

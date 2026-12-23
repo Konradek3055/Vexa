@@ -271,6 +271,7 @@ void run(App& app) {
         if (!(app.window && app.active) || app.failed) { last = std::chrono::steady_clock::now(); continue; }
         const int w = ANativeWindow_getWidth(a->window), h = ANativeWindow_getHeight(a->window);
         if (w < 1 || h < 1) continue;
+        if (static int seen = 0; seen != w * 10000 + h) { seen = w * 10000 + h; char t[60]; snprintf(t, sizeof t, "Window: %d %d", w, h); say(t); }
         if (!app.dev) {
             gpu::Options o;
             o.api = gpu::Api::Vulkan;
@@ -314,6 +315,7 @@ void run(App& app) {
         app.dev->end(true);
         if (static bool first = true; first) { first = false; say("First picture"); }
         app.editor->between();
+        if (static std::string shown; app.editor->shows() != shown) { shown = app.editor->shows(); say("Shows: " + shown); }
         if (static int n = 0; ++n == 20 || n == 200) { char t[80]; snprintf(t, sizeof t, "A frame takes %.0f ms", (double)(1000 / std::max(app.editor->framesPerSecond(), 0.01f))); say(t); }
         for (const std::string& s : app.dev->messages) say(s);
         app.dev->messages.clear();
