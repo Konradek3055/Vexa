@@ -463,6 +463,7 @@ void Editor::startPlay() {
     renderer.drop(playAssets);
     play = std::make_unique<Engine>();
     play->setTouchUi(false);
+    play->traceVisual(true);
     play->setAssetReader(reader());
     std::string e = play->loadProject(proj, false, sceneName);
     if (!e.empty()) log("Error: " + e);

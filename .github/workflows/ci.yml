@@ -72,6 +72,8 @@ jobs:
         run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DVXE_DESKTOP=ON && cmake --build build --target vxengine shot
       - name: Physics
         run: ./build/shot tests/engine/physics.vx - 300 0 0 0 none
+      - name: Visual scripts
+        run: python3 tests/engine/graphs.py ./build/vxengine
       - name: Examples and templates
         env: { VXE_GPU_DEBUG: "1" }
         run: |

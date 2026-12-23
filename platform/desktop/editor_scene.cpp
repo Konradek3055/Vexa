@@ -634,7 +634,7 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
         if (added.size()) { rebuild(); select((int)added[0].num()); snapshot(); status("Placed the prefab " + name); }
     } else if (kind == "scene") switchScene(name);
     else if (kind == "graph") {
-        if (target) { target->set("script", "Graf_" + name.substr(0, name.find('.'))); select(targetId); applySelected(); snapshot(); }
+        if (target) { target->set("script", "Graph_" + name.substr(0, name.find('.'))); select(targetId); applySelected(); snapshot(); }
     }
 }
 

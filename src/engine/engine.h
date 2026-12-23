@@ -4,6 +4,7 @@
 // → Renderer (OpenGL ES 3 / OpenGL 3.3). The platform (Android, PC, windowless mode) supplies time, screen and touch.
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -170,6 +171,10 @@ public:
     V3 entityBoundsMax(int id);
     /** Material by index (model import). */
     std::vector<Material>& materials() { return matList; }
+    /** The editor shows which nodes of visual scripts run: number of the node → time of the last run. */
+    void traceVisual(bool on) { traceGraphs = on; }
+    const std::unordered_map<int, double>& traces() const { return traced; }
+    double now() const { return time; }
     Physics::Stats physicsStats() const { return phys.stats(); }
     size_t entityCount() const { return ents.size(); }
     vx::VM& vm() { return *vmp; }
@@ -192,6 +197,10 @@ private:
     audio::Mixer mix;
     bool overlay = false;
     Physics phys;
+    struct Label { std::string text; float x, y, size; uint32_t color; };
+    std::map<std::string, Label> labels;
+    std::unordered_map<int, double> traced;
+    bool traceGraphs = false;
     uint32_t made = 0;                      // objects so far
     std::shared_ptr<const std::vector<uint8_t>> soundBytes(const std::string& name);
     struct Positional { int id; Entity* e; float vol, range; };

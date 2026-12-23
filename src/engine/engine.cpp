@@ -870,6 +870,32 @@ void Engine::bind() {
     });
     def("vignette", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.vignette = (float)std::max(0.0, std::min(1.0, num(vm, argc, a, 0, k, "strength", 0.4))); return Value::nil(); });
     def("ambient_occlusion", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.ssao = (float)std::max(0.0, std::min(1.0, num(vm, argc, a, 0, k, "strength", 0.6))); return Value::nil(); });
+    // broadcast(name, value=None): on_message(name, value) of every behaviour, and of the main script
+    def("broadcast", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value name = argOrKw(argc, a, 0, k, "name"), value = argOrKw(argc, a, 1, k, "value");
+        std::vector<Value> hear;
+        for (auto& e : ents) {
+            if (e->dead) continue;
+            auto it = e->inst->fields.find(vm.str("_scripts"));
+            if (it != e->inst->fields.end() && it->second.isObj() && it->second.o()->type == vx::OT::List) for (Value s : ((ObjList*)it->second.o())->v) hear.push_back(s);
+        }
+        for (Value s : hear) if (Value* m = ((ObjInst*)s.o())->cls->lookup(vm.str("on_message"))) vm.call(Value::obj(vm.alloc<vx::ObjBound>(s, *m)), {name, value});
+        const Value f = vm.global("on_message");
+        if (f.isObj() && f.o()->type == vx::OT::Closure) vm.call(f, {name, value});
+        return Value::nil();
+    });
+    // label(name, text, x=14, y=14, size=20, color="white"): text on the screen until it is changed; an empty text takes it away
+    def("label", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const std::string name = vm.toStr(argOrKw(argc, a, 0, k, "name"));
+        const Value t = argOrKw(argc, a, 1, k, "text");
+        const std::string text = t.isNil() ? "" : vm.toStr(t);
+        if (text.empty()) { labels.erase(name); return Value::nil(); }
+        if (labels.size() >= 500 && !labels.count(name)) vm.error("label(): too many texts on the screen");
+        const Value c = argOrKw(argc, a, 5, k, "color");
+        labels[name] = {text.substr(0, 2000), (float)num(vm, argc, a, 2, k, "x", 14), (float)num(vm, argc, a, 3, k, "y", 14), (float)std::clamp(num(vm, argc, a, 4, k, "size", 20), 4.0, 200.0), c.isNil() ? 0xffffffffu : argColor(vm, c)};
+        return Value::nil();
+    });
+    def("_trace", [this](VM& vm, int argc, Value* a, const KwArgs*) { if (argc) { const int id = (int)vm.numArg(a[0], "_trace"); if (id >= 0 && id < 100000) traced[id] = time; } return Value::nil(); });
     // the look of the picture; everything is optional and can change in every frame
     def("haze", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         fd.haze = (float)std::clamp(num(vm, argc, a, 0, k, "density", 0.01), 0.0, 2.0);
@@ -1151,6 +1177,7 @@ void Engine::loadSceneNow(const std::string& name) {
     for (auto& e : ents) e->dead = true;
     follow = nullptr;
     phys.clear();
+    labels.clear();
     parts.clear();
     for (auto& p : positional) mix.stop(p.id);
     positional.clear();
@@ -1412,11 +1439,11 @@ std::string Engine::loadProject(const Json& proj, bool edit, const std::string& 
                 if (name == "main.vx") continue;
                 try { vm.run(code.str(), name); } catch (vx::VxError& e) { throw std::runtime_error(name + ": " + e.full()); }
             }
-            // visual scripts (graphs / blocks) → classes Graf_<name>
+            // visual scripts → classes Graph_<name>
             for (auto& [name, g] : proj["graphs"].fields()) {
-                std::string gerr, code = visual::compile(name, g, gerr);
-                if (!gerr.empty()) throw std::runtime_error("graf " + name + ": " + gerr);
-                try { vm.run(code, "graf " + name); } catch (vx::VxError& e) { throw std::runtime_error("graf " + name + ": " + e.full()); }
+                std::string gerr, code = visual::compile(name, g, gerr, traceGraphs);
+                if (!gerr.empty()) throw std::runtime_error("graph " + name + ": " + gerr);
+                try { vm.run(code, "graph " + name); } catch (vx::VxError& e) { throw std::runtime_error("graph " + name + ": " + e.full()); }
             }
         } else {
             for (auto& [name, code] : scripts.fields()) {
@@ -1989,6 +2016,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Particle& p) { return p.life <= 0; }), parts.end());
     build3D();
     if (!positional.empty()) updatePositional();
+    if (!editMode) for (auto& [n, l] : labels) text(l.text, l.x, l.y, l.size, l.color, 0);
     if (err.empty() && !editMode) callHook("draw", {});
     if (!editMode) drawPad();
     if (!err.empty()) {

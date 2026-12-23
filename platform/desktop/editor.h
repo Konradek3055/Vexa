@@ -12,6 +12,9 @@
 #include <vector>
 
 #include "../../src/app/project.h"
+#include <imgui.h>
+
+#include "../../src/app/visual.h"
 #include "screen.h"
 
 struct GLFWwindow;
@@ -123,7 +126,19 @@ private:
     bool animPlaying = true;
     // graphs (visual scripts)
     std::string graphFile;
-    struct GraphView { float panX = 40, panY = 40, zoom = 1; int dragNode = -1, linkNode = -1, linkPin = -1; bool linkOut = true; int sel = -1; };
+    struct GraphView {
+        std::string file, fn;                                     // the function that is open; empty = the events
+        float panX = 40, panY = 40, zoom = 1;
+        std::set<int> sel;
+        int linkNode = -1, menuNode = -1;                         // a wire that is being drawn, and the one that waits for a new node
+        std::string linkPin, menuPin;
+        bool linkOut = true, menuOut = true, framing = false, fit = true, code = false, pending = false;
+        float frameX = 0, frameY = 0, addX = 0, addY = 0;
+        std::string compiledFrom, source, error;
+        Json held;                                                // blocks in the hand
+        float holdX = 0, holdY = 0;
+        std::string group = "Events";
+    };
     GraphView gview;
 
     // ---- core
@@ -166,6 +181,14 @@ private:
     void consolePanel();
     void animationPanel();
     void graphPanel();
+    bool graphSide(Json& g, bool blocks);
+    bool blueprintCanvas(Json& whole, Json& part);
+    bool blockCanvas(Json& g);
+    static void cleanStacks(Json& stacks);
+    void canvasMove(ImVec2 at, ImVec2 size, bool hovered);
+    bool valueField(Json& holder, const std::string& key, visual::PinType type, const std::string& kind, const std::string& def, float w, const Json& graph);
+    void copyNodes(const Json& g);
+    bool pasteNodes(Json& g, double x, double y);
     void dialogs();
     void statusBar();
     void profilerPanel();
@@ -200,6 +223,9 @@ private:
 
 /** File dialog of the system (Windows); elsewhere an empty text = use the text field. */
 std::string openFileDialog(const char* filter, bool save, const std::string& def = "");
+
+/** Colour of a group of nodes and blocks. */
+ImU32 groupColor(const std::string& group);
 
 /** Icons drawn as vectors (no icon fonts). */
 namespace icons {

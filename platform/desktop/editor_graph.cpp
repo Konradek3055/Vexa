@@ -1,5 +1,5 @@
-// Editor of VX Engine – visual scripts (a node graph like Blueprints): events, actions, conditions and data joined
-// by wires. A graph compiles to the behaviour class Graf_<name>, which is attached to an object.
+// Editor of VX Engine: visual scripts. Blueprints are drawn here (nodes and wires, variables, functions, notes); blocks in
+// editor_blocks.cpp. While the game runs, the wires light up where the script goes.
 #include "editor.h"
 
 #include <imgui.h>
@@ -8,392 +8,713 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "../../src/app/visual.h"
 
 namespace vxe {
 
-namespace {
+using visual::NodeDef;
+using visual::Pin;
+using visual::PinType;
 
-constexpr float NODE_W = 210, HEAD_H = 26, ROW_H = 22, PARAM_H = 25;
-
-ImU32 catColor(const std::string& c) {
-    if (c == "event") return IM_COL32(170, 50, 50, 255);
-    if (c == "action") return IM_COL32(40, 95, 170, 255);
-    return IM_COL32(45, 125, 75, 255);
+ImU32 groupColor(const std::string& g) {
+    static const std::map<std::string, ImU32> c = {{"Events", IM_COL32(196, 66, 52, 255)}, {"Movement", IM_COL32(66, 118, 214, 255)}, {"Physics", IM_COL32(38, 140, 150, 255)}, {"Look", IM_COL32(150, 86, 205, 255)}, {"Sound", IM_COL32(190, 74, 150, 255)},
+        {"World", IM_COL32(70, 140, 78, 255)}, {"Flow", IM_COL32(205, 132, 30, 255)}, {"Variables", IM_COL32(214, 104, 34, 255)}, {"Lists", IM_COL32(180, 84, 50, 255)}, {"Numbers", IM_COL32(64, 146, 70, 255)}, {"Logic", IM_COL32(88, 130, 60, 255)},
+        {"Vectors", IM_COL32(176, 146, 30, 255)}, {"Text", IM_COL32(186, 70, 130, 255)}, {"Objects", IM_COL32(40, 122, 176, 255)}, {"Input", IM_COL32(48, 134, 158, 255)}, {"Code", IM_COL32(92, 98, 112, 255)}, {"Functions", IM_COL32(104, 82, 190, 255)}};
+    auto it = c.find(g);
+    return it == c.end() ? IM_COL32(100, 104, 114, 255) : it->second;
 }
 
-ImU32 pinColor(visual::PinType t) {
+namespace {
+
+ImU32 pinColor(PinType t) {
     switch (t) {
-        case visual::PinType::Exec: return IM_COL32(240, 240, 240, 255);
-        case visual::PinType::Number: return IM_COL32(120, 220, 120, 255);
-        case visual::PinType::Bool: return IM_COL32(220, 60, 60, 255);
-        case visual::PinType::Text: return IM_COL32(240, 100, 220, 255);
-        case visual::PinType::Object: return IM_COL32(70, 170, 255, 255);
-        default: return IM_COL32(180, 180, 190, 255);
+        case PinType::Exec: return IM_COL32(240, 240, 240, 255);
+        case PinType::Number: return IM_COL32(126, 214, 110, 255);
+        case PinType::Bool: return IM_COL32(222, 74, 66, 255);
+        case PinType::Text: return IM_COL32(236, 104, 210, 255);
+        case PinType::Vector: return IM_COL32(250, 202, 60, 255);
+        case PinType::Object: return IM_COL32(76, 176, 250, 255);
+        case PinType::List: return IM_COL32(250, 140, 70, 255);
+        default: return IM_COL32(176, 182, 194, 255);
     }
 }
 
-struct PinRect { int node, pin; bool out; visual::PinType type; ImVec2 pos; };
+struct PinAt { int node; std::string pin; bool out; PinType type; ImVec2 pos; };
+struct Laid { NodeDef d; Json* n; int id; ImVec2 at, size; float leftW, rightW, params; int rows; };
+
+const char* TYPES[] = {"number", "bool", "text", "vector", "object", "list", "any"};
+const char* TYPE_NAMES[] = {"Number", "Yes / no", "Text", "Vector", "Object", "List", "Anything"};
+
+bool typeCombo(const char* id, Json& v, float w) {
+    int cur = 0;
+    for (int i = 0; i < 7; i++) if (v["type"].str("number") == TYPES[i]) cur = i;
+    ImGui::SetNextItemWidth(w);
+    if (!ImGui::Combo(id, &cur, TYPE_NAMES, 7)) return false;
+    v.set("type", TYPES[cur]);
+    v.remove("value");
+    return true;
+}
+
+std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
+
+/** Wires in a list where some hold. */
+template <class F> bool cut(Json& links, F f) {
+    auto& L = links.items();
+    const size_t n = L.size();
+    L.erase(std::remove_if(L.begin(), L.end(), f), L.end());
+    return L.size() != n;
+}
 
 }  // namespace
+
+/** A field for a value in a node, a block or a variable. The width includes everything. */
+bool Editor::valueField(Json& holder, const std::string& key, PinType type, const std::string& kind, const std::string& def, float w, const Json& graph) {
+    const Json& v = holder[key];
+    bool ch = false;
+    ImGui::PushID(key.c_str());
+    ImGui::SetNextItemWidth(w);
+    auto choose = [&](const std::string& cur, const std::vector<std::string>& all, const char* none) {
+        if (ImGui::BeginCombo("##v", cur.empty() ? none : cur.c_str(), ImGuiComboFlags_NoArrowButton)) {
+            for (const std::string& o : all) if (ImGui::Selectable(o.c_str(), o == cur)) { holder.set(key, o); ch = true; }
+            ImGui::EndCombo();
+        }
+    };
+    const std::string text = v.isStr() ? v.str() : v.isNum() ? Json(v).dump() : def;
+    if (kind.rfind("choice:", 0) == 0) {
+        std::vector<std::string> o;
+        std::stringstream s(kind.substr(7));
+        for (std::string x; std::getline(s, x, '|');) o.push_back(x);
+        choose(text, o, "");
+    } else if (kind == "key") choose(text, {"left", "right", "up", "down", "space", "enter", "shift", "ctrl", "tab", "w", "a", "s", "d", "q", "e", "r", "f", "c", "x", "z", "1", "2", "3", "4", "5"}, "key");
+    else if (kind.rfind("asset:", 0) == 0) {
+        std::vector<std::string> o;
+        for (const AssetItem& a : assetList) if (a.kind == kind.substr(6)) o.push_back(a.name);
+        choose(text, o, "(choose)");
+    } else if (kind == "var") {
+        std::vector<std::string> o;
+        for (const Json& x : graph["variables"].items()) o.push_back(x["name"].str());
+        choose(text, o, "(variable)");
+    } else if (kind == "function") {
+        std::vector<std::string> o;
+        for (const Json& x : graph["functions"].items()) o.push_back(x["name"].str());
+        choose(text, o, "(function)");
+    } else if (kind == "color") {
+        unsigned rgb = 0xffffff;
+        if (text.size() >= 7) sscanf(text.c_str() + 1, "%6x", &rgb);
+        float c[3] = {(float)(rgb >> 16 & 255) / 255, (float)(rgb >> 8 & 255) / 255, (float)(rgb & 255) / 255};
+        if (ImGui::ColorEdit3("##v", c, ImGuiColorEditFlags_NoInputs)) {
+            char b[16];
+            snprintf(b, sizeof b, "#%02x%02x%02x", (int)(c[0] * 255 + 0.5f), (int)(c[1] * 255 + 0.5f), (int)(c[2] * 255 + 0.5f));
+            holder.set(key, b);
+            ch = true;
+        }
+    } else if (kind == "code") {
+        std::string t = text;
+        if (ImGui::InputTextMultiline("##v", &t, ImVec2(w, ImGui::GetFontSize() * 5.2f))) { holder.set(key, t); ch = true; }
+    } else if (type == PinType::Number || kind == "number") {
+        float x = v.isNum() ? (float)v.num() : (float)std::atof(text.c_str());
+        if (ImGui::DragFloat("##v", &x, std::max(0.01f, std::fabs(x) * 0.01f), 0, 0, "%.4g")) { holder.set(key, std::round((double)x * 1e4) / 1e4); ch = true; }
+    } else if (type == PinType::Bool || kind == "bool") {
+        bool b = v.isBool() ? v.boolean() : def == "true";
+        if (ImGui::Checkbox("##v", &b)) { holder.set(key, b); ch = true; }
+    } else if (type == PinType::Vector) {
+        float x[3] = {0, 0, 0};
+        if (v.isArr() && v.size() == 3) for (int i = 0; i < 3; i++) x[i] = (float)v[i].num();
+        else sscanf(def.c_str(), "%f, %f, %f", x, x + 1, x + 2);
+        if (ImGui::DragFloat3("##v", x, 0.05f, 0, 0, "%.4g")) { Json a = Json::array(); for (float q : x) a.push(std::round((double)q * 1e4) / 1e4); holder.set(key, a); ch = true; }
+    } else {
+        std::string t = text;
+        if (ImGui::InputText("##v", &t)) { holder.set(key, t); ch = true; }
+    }
+    ImGui::PopID();
+    return ch;
+}
+
+/** The panel on the left: variables, functions and what the chosen one takes and gives. */
+bool Editor::graphSide(Json& g, bool blocks) {
+    bool ch = false;
+    auto unique = [](const Json& list, const std::string& base) {
+        for (int i = 1;; i++) { const std::string n = i == 1 ? base : base + std::to_string(i); bool used = false; for (const Json& x : list.items()) used |= x["name"].str() == n; if (!used) return n; }
+    };
+    ImGui::SeparatorText("Variables");
+    Json& vars = g.ref("variables");
+    if (!vars.isArr()) vars = Json::array();
+    const float W = ImGui::GetContentRegionAvail().x, h = ImGui::GetFrameHeight();
+    int gone = -1;
+    for (size_t i = 0; i < vars.size(); i++) {
+        Json& v = vars.at(i);
+        ImGui::PushID((int)i);
+        std::string n = v["name"].str();
+        const std::string before = n;
+        ImGui::SetNextItemWidth(W * 0.5f - 6);
+        if (ImGui::InputText("##name", &n) && !n.empty()) {
+            // every use follows the new name
+            std::function<void(Json&)> rename = [&](Json& x) {
+                if (x.isObj()) { if (x["params"].isObj() && x["params"]["name"].str() == before && x["type"].str().find("_var") != std::string::npos) x.ref("params").set("name", n); for (auto& kv : x.fields()) rename(kv.second); }
+                else if (x.isArr()) for (Json& y : x.items()) rename(y);
+            };
+            for (const char* k : {"nodes", "functions", "stacks"}) if (g.has(k)) rename(g.ref(k));
+            v.set("name", n);
+            ch = true;
+        }
+        ImGui::SameLine(0, 4);
+        ch |= typeCombo("##type", v, W * 0.5f - h - 4);
+        ImGui::SameLine(0, 4);
+        if (ImGui::Button("×", ImVec2(h, 0))) gone = (int)i;
+        const PinType t = visual::typeFrom(v["type"].str("number"));
+        if (t != PinType::Object && t != PinType::List) ch |= valueField(v, "value", t, "", t == PinType::Vector ? "0, 0, 0" : t == PinType::Bool ? "false" : t == PinType::Number ? "0" : "", W * 0.62f, g);
+        else ImGui::TextDisabled("starts empty");
+        ImGui::SameLine();
+        bool pub = v["public"].boolean(false);
+        if (ImGui::Checkbox("Public", &pub)) { v.set("public", pub); ch = true; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every object can have its own value: add a field with this name in the Inspector");
+        ImGui::Spacing();
+        ImGui::PopID();
+    }
+    if (gone >= 0) { vars.erase((size_t)gone); ch = true; }
+    if (ImGui::Button("+ Variable", ImVec2(-1, 0))) { Json v = Json::object(); v.set("name", unique(vars, "value")); v.set("type", "number"); v.set("value", 0); vars.push(v); ch = true; }
+    if (blocks) return ch;
+
+    ImGui::SeparatorText("Functions");
+    Json& fns = g.ref("functions");
+    if (!fns.isArr()) fns = Json::array();
+    if (ImGui::Selectable("Events", gview.fn.empty())) { gview.fn.clear(); gview.sel.clear(); gview.fit = true; }
+    for (size_t i = 0; i < fns.size(); i++) { const std::string n = fns[i]["name"].str(); ImGui::PushID((int)i); if (ImGui::Selectable(n.c_str(), gview.fn == n)) { gview.fn = n; gview.sel.clear(); gview.fit = true; } ImGui::PopID(); }
+    if (ImGui::Button("+ Function", ImVec2(-1, 0))) {
+        const std::string n = unique(fns, "function");
+        Json f = Json::parse(R"({"inputs":[{"name":"x","type":"number"}],"outputs":[{"name":"result","type":"number"}],"nodes":[{"id":1,"type":"fn_entry","x":40,"y":60},{"id":2,"type":"fn_return","x":420,"y":60}],"links":[{"from":1,"out":"then","to":2,"in":"exec"},{"from":1,"out":"x","to":2,"in":"result"}]})");
+        f.set("name", n);
+        for (Json& x : f.ref("nodes").items()) x.ref("params").set("name", n);
+        fns.push(f);
+        gview.fn = n;
+        gview.sel.clear();
+        ch = true;
+    }
+    for (size_t i = 0; i < fns.size(); i++) {
+        Json& f = fns.at(i);
+        if (f["name"].str() != gview.fn) continue;
+        ImGui::SeparatorText("This function");
+        std::string n = gview.fn;
+        ImGui::SetNextItemWidth(W);
+        if (ImGui::InputText("##fname", &n) && !n.empty()) {
+            const std::string before = gview.fn;
+            auto rename = [&](Json& list) { for (Json& x : list.items()) { const std::string t = x["type"].str(); if ((t == "call" || t == "fn_entry" || t == "fn_return") && x["params"]["name"].str() == before) x.ref("params").set("name", n); } };
+            rename(g.ref("nodes"));
+            for (Json& o : fns.items()) rename(o.ref("nodes"));
+            f.set("name", n);
+            gview.fn = n;
+            ch = true;
+        }
+        for (const char* side : {"inputs", "outputs"}) {
+            ImGui::TextDisabled("%s", side[0] == 'i' ? "Takes" : "Gives");
+            Json& pins = f.ref(side);
+            if (!pins.isArr()) pins = Json::array();
+            int out = -1;
+            ImGui::PushID(side);
+            for (size_t k = 0; k < pins.size(); k++) {
+                ImGui::PushID((int)k);
+                std::string pn = pins[k]["name"].str();
+                ImGui::SetNextItemWidth(W * 0.5f - 6);
+                if (ImGui::InputText("##p", &pn) && !pn.empty()) { pins.at(k).set("name", pn); ch = true; }
+                ImGui::SameLine(0, 4);
+                ch |= typeCombo("##t", pins.at(k), W * 0.5f - h - 4);
+                ImGui::SameLine(0, 4);
+                if (ImGui::Button("×", ImVec2(h, 0))) out = (int)k;
+                ImGui::PopID();
+            }
+            if (out >= 0) { pins.erase((size_t)out); ch = true; }
+            if (ImGui::SmallButton("+ add")) { Json q = Json::object(); q.set("name", unique(pins, side[0] == 'i' ? "x" : "result")); q.set("type", "number"); pins.push(q); ch = true; }
+            ImGui::PopID();
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("Delete the function", ImVec2(-1, 0))) { fns.erase(i); gview.fn.clear(); gview.sel.clear(); ch = true; }
+        break;
+    }
+    return ch;
+}
 
 void Editor::graphPanel() {
     if (!ImGui::Begin("Graphs")) { ImGui::End(); return; }
     Json& graphs = proj.ref("graphs");
     if (!graphs.isObj()) graphs = Json::object();
-    if (graphFile.empty() || !graphs.has(graphFile)) graphFile = graphs.size() ? graphs.fields()[0].first : "";
-    // ---- toolbar
-    ImGui::SetNextItemWidth(180);
-    if (ImGui::BeginCombo("##graf", graphFile.empty() ? "(no graphs)" : graphFile.c_str())) {
-        for (auto& [n, g] : graphs.fields()) if (ImGui::Selectable(n.c_str(), n == graphFile)) graphFile = n;
-        ImGui::EndCombo();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("+ New graph")) {
-        std::string n = "graf" + std::to_string(graphs.size() + 1);
-        Json g = Json::object();
-        Json nodes = Json::array();
-        // to begin with: the event "Every frame" wired to "Rotate" – shows at once how it works
-        Json a = Json::object(); a.set("id", 1); a.set("type", "on_update"); a.set("x", 40.0); a.set("y", 60.0); a.set("params", Json::object());
-        Json b = Json::object(); b.set("id", 2); b.set("type", "rotate"); b.set("x", 320.0); b.set("y", 60.0); b.set("params", Json::object());
-        nodes.push(a); nodes.push(b);
-        Json links = Json::array();
-        Json l = Json::object(); l.set("from", 1); l.set("out", 0); l.set("to", 2); l.set("in", 0); links.push(l);
-        g.set("nodes", nodes); g.set("links", links);
-        graphs.set(n, g);
+    if (graphFile.empty() || !graphs.has(graphFile)) { graphFile = graphs.size() ? graphs.fields()[0].first : ""; gview = GraphView(); }
+    if (gview.file != graphFile) { gview = GraphView(); gview.file = graphFile; }
+    auto create = [&](const char* base, Json g) {
+        std::string n;
+        for (int i = 1; graphs.has(n = base + std::to_string(i)); i++) {}
+        graphs.set(n, std::move(g));
         graphFile = n;
         snapshot();
         assetScanAt = -10;
+    };
+    if (assetList.empty()) scanAssets();
+    // ---- toolbar
+    ImGui::SetNextItemWidth(170);
+    if (ImGui::BeginCombo("##graph", graphFile.empty() ? "(none yet)" : graphFile.c_str())) {
+        for (auto& [n, g] : graphs.fields()) if (ImGui::Selectable((n + (g["kind"].str() == "blocks" ? "   blocks" : "   blueprint")).c_str(), n == graphFile)) graphFile = n;
+        ImGui::EndCombo();
     }
-    if (graphFile.empty()) {
-        ImGui::TextDisabled("A graph is a script without writing code: you connect events (On start, Every frame, When a key…) with actions.");
-        ImGui::TextDisabled("Click \"+ New graph\", then attach it to an object.");
+    ImGui::SameLine();
+    if (ImGui::Button("+ Blueprint")) create("blueprint", visual::newBlueprint());
+    ImGui::SameLine(0, 4);
+    if (ImGui::Button("+ Blocks")) create("blocks", visual::newBlocks());
+    if (graphFile.empty() || !graphs.has(graphFile)) {
+        ImGui::Spacing();
+        ImGui::TextWrapped("Games without writing code. A blueprint joins nodes with wires, as in Unreal: events, actions, values, functions. Blocks click together, as in Scratch. Both become an ordinary behaviour in VX that you attach to an object.");
         ImGui::End();
         return;
     }
     Json& g = graphs.ref(graphFile);
-    Json& nodes = g.ref("nodes");
-    Json& links = g.ref("links");
-    if (!nodes.isArr()) nodes = Json::array();
-    if (!links.isArr()) links = Json::array();
-    std::string cls = visual::className(graphFile);
+    const bool blocks = g["kind"].str() == "blocks";
+    const std::string cls = visual::className(graphFile);
     ImGui::SameLine();
-    if (ImGui::Button("Attach to the selected", ImVec2(0, 0)) && selected && !play) {
-        if (Json* e = selEntity()) { e->set("script", cls); applySelected(); snapshot(); status(cls + " → " + (*e)["name"].str()); }
+    ImGui::BeginDisabled(!selected || play);
+    if (ImGui::Button("Attach to the selected object")) if (Json* e = selEntity()) { e->set("script", cls); applySelected(); snapshot(); status(cls + " runs on " + (*e)["name"].str()); }
+    ImGui::EndDisabled();
+    if (blocks) {
+        ImGui::SameLine(0, 4);
+        if (ImGui::Button("Copy as a blueprint")) { create("blueprint", visual::blueprintFrom(g)); ImGui::End(); return; }
     }
     ImGui::SameLine();
-    static bool showCode = false;
-    ImGui::Checkbox("VX code", &showCode);
+    ImGui::Checkbox("VX code", &gview.code);
+    // the state: compiled again only after a change
+    const std::string now = g.dump();
+    if (now != gview.compiledFrom) {
+        gview.compiledFrom = now;
+        gview.source = visual::compile(graphFile, g, gview.error);
+        if (gview.error.empty()) gview.error = vx::VM::check(gview.source);
+    }
     ImGui::SameLine();
-    std::string err, code = visual::compile(graphFile, g, err);
-    std::string syntax = err.empty() ? vx::VM::check(code) : err;
-    if (syntax.empty()) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1), "Class %s is ready", cls.c_str());
-    else ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", syntax.c_str());
-    bool changed = false;
+    if (gview.error.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.5f, 1), "%s is ready", cls.c_str());
+    else ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", gview.error.c_str());
 
-    if (showCode) {
-        ImGui::BeginChild("kod", ImVec2(380, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
-        ImGui::TextUnformatted(code.c_str());
+    bool changed = false;
+    ImGui::BeginChild("side", ImVec2(230, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
+    changed |= graphSide(g, blocks);
+    ImGui::EndChild();
+    ImGui::SameLine();
+    if (gview.code) {
+        ImGui::BeginChild("code", ImVec2(380, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::PushFont(ImGui::GetIO().Fonts->Fonts.Size > 1 ? ImGui::GetIO().Fonts->Fonts[1] : nullptr, 0);
+        ImGui::TextUnformatted(gview.source.c_str());
+        ImGui::PopFont();
         ImGui::EndChild();
         ImGui::SameLine();
     }
-    // ---- canvas
-    ImGui::BeginChild("plotno", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 c0 = ImGui::GetCursorScreenPos(), size = ImGui::GetContentRegionAvail();
-    ImVec2 origin(c0.x + gview.panX, c0.y + gview.panY);
-    ImGuiIO& io = ImGui::GetIO();
-    dl->AddRectFilled(c0, ImVec2(c0.x + size.x, c0.y + size.y), IM_COL32(24, 25, 28, 255));
-    for (float x = std::fmod(gview.panX, 24.0f); x < size.x; x += 24) dl->AddLine(ImVec2(c0.x + x, c0.y), ImVec2(c0.x + x, c0.y + size.y), IM_COL32(255, 255, 255, (int)(std::fmod(std::fabs(x - gview.panX), 120.0f) < 1 ? 16 : 7)));
-    for (float y = std::fmod(gview.panY, 24.0f); y < size.y; y += 24) dl->AddLine(ImVec2(c0.x, c0.y + y), ImVec2(c0.x + size.x, c0.y + y), IM_COL32(255, 255, 255, (int)(std::fmod(std::fabs(y - gview.panY), 120.0f) < 1 ? 16 : 7)));
-    bool canvasHovered = ImGui::IsWindowHovered();
-    // moving the canvas
-    if (canvasHovered && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 2) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0))) {
-        gview.panX += io.MouseDelta.x;
-        gview.panY += io.MouseDelta.y;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::BeginChild("canvas", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    if (blocks) changed |= blockCanvas(g);
+    else {
+        Json* part = &g;
+        if (!gview.fn.empty()) { part = nullptr; for (Json& f : g.ref("functions").items()) if (f["name"].str() == gview.fn) part = &f; if (!part) { gview.fn.clear(); part = &g; } }
+        changed |= blueprintCanvas(g, *part);
     }
-    dl->ChannelsSplit(2);
-    std::vector<PinRect> pins;
+    ImGui::EndChild();
+    if (changed && !play) { dirty = true; setTitle(); gview.pending = true; }
+    if (gview.pending && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { gview.pending = false; snapshot(); }
+    ImGui::End();
+}
+
+/** Background, moving and zooming; the same for both kinds of canvas. */
+void Editor::canvasMove(ImVec2 c0, ImVec2 size, bool hovered) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (hovered && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 3) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0))) { gview.panX += io.MouseDelta.x; gview.panY += io.MouseDelta.y; }
+    if (hovered && io.MouseWheel != 0) {
+        const float before = gview.zoom, mx = io.MousePos.x - c0.x, my = io.MousePos.y - c0.y;
+        gview.zoom = std::clamp(gview.zoom * std::pow(1.12f, io.MouseWheel), 0.35f, 1.8f);
+        const float k = gview.zoom / before;
+        gview.panX = mx - (mx - gview.panX) * k;
+        gview.panY = my - (my - gview.panY) * k;
+    }
+    dl->AddRectFilled(c0, ImVec2(c0.x + size.x, c0.y + size.y), IM_COL32(26, 28, 32, 255));
+    const float g = 24 * gview.zoom;
+    const auto line = [&](float v, float pan) { return std::fabs(std::remainder((v - pan) / g, 5.0f)) < 0.01f ? IM_COL32(255, 255, 255, 20) : IM_COL32(255, 255, 255, 7); };
+    for (float x = std::fmod(gview.panX, g); x < size.x; x += g) dl->AddLine(ImVec2(c0.x + x, c0.y), ImVec2(c0.x + x, c0.y + size.y), line(x, gview.panX));
+    for (float y = std::fmod(gview.panY, g); y < size.y; y += g) dl->AddLine(ImVec2(c0.x, c0.y + y), ImVec2(c0.x + size.x, c0.y + y), line(y, gview.panY));
+}
+
+bool Editor::blueprintCanvas(Json& whole, Json& g) {
+    Json& nodes = g.ref("nodes");
+    Json& links = g.ref("links");
+    Json& notes = g.ref("notes");
+    for (Json* a : {&nodes, &links, &notes}) if (!a->isArr()) *a = Json::array();
+    ImGuiIO& io = ImGui::GetIO();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 c0 = ImGui::GetCursorScreenPos(), size = ImGui::GetContentRegionAvail();
+    const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    if (gview.fit && size.x > 50 && size.y > 50) {          // just opened: everything can be seen
+        gview.fit = false;
+        double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (const Json& n : nodes.items()) { x0 = std::min(x0, n["x"].num()); y0 = std::min(y0, n["y"].num()); x1 = std::max(x1, n["x"].num() + 200); y1 = std::max(y1, n["y"].num() + 130); }
+        for (const Json& n : notes.items()) { x0 = std::min(x0, n["x"].num()); y0 = std::min(y0, n["y"].num()); x1 = std::max(x1, n["x"].num() + n["w"].num()); y1 = std::max(y1, n["y"].num() + n["h"].num()); }
+        if (x1 > x0) {
+            gview.zoom = std::clamp(std::min((size.x - 60) / (float)(x1 - x0), (size.y - 60) / (float)(y1 - y0)), 0.45f, 1.0f);
+            gview.panX = 30 - (float)x0 * gview.zoom;
+            gview.panY = 30 - (float)y0 * gview.zoom;
+        }
+    }
+    canvasMove(c0, size, ImGui::IsWindowHovered());
+    const float z = gview.zoom, F = 15 * z, HEAD = 26 * z, ROW = 25 * z, R = 6 * z;
+    const ImVec2 origin(c0.x + gview.panX, c0.y + gview.panY);
+    bool changed = false;
+    ImGui::PushFont(nullptr, F);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5 * z, 2 * z));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3 * z);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(18, 20, 24, 255));
+    ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1);
+    ImGui::BeginDisabled(play != nullptr);                  // while the game runs the blueprint is only watched
+
+    auto wired = [&](int id, const std::string& pin, bool out) { for (const Json& l : links.items()) if (out ? (int)l["from"].num() == id && l["out"].str() == pin : (int)l["to"].num() == id && l["in"].str() == pin) return true; return false; };
+    auto fieldW = [&](const Pin& p) {
+        if (p.type == PinType::Object || p.type == PinType::List || p.type == PinType::Exec) return 0.0f;
+        return (p.type == PinType::Vector ? 132 : p.type == PinType::Bool ? 22 : p.kind == "color" ? 24 : p.type == PinType::Number ? 58 : p.kind.empty() ? 96 : 84) * z;
+    };
     int nextId = 1;
-    for (auto& n : nodes.items()) nextId = std::max(nextId, (int)n["id"].num() + 1);
-    int deleteNode = -1;
-    bool nodeHovered = false;
-    // ---- nodes
-    for (auto& n : nodes.items()) {
-        const visual::NodeDef* d = visual::def(n["type"].str());
-        if (!d) continue;
-        int id = (int)n["id"].num();
-        ImGui::PushID(id);
-        ImVec2 p(origin.x + (float)n["x"].num(), origin.y + (float)n["y"].num());
-        int left = (d->execIn ? 1 : 0) + (int)d->ins.size(), right = (int)d->execOuts.size() + (int)d->outs.size();
-        int rows = std::max(left, right);
-        // parameters without a wired input are shown as fields
-        std::vector<const visual::Param*> shownParams;
-        for (auto& pr : d->params) {
-            bool hidden = false;
-            for (size_t i = 0; i < d->ins.size(); i++) {
-                if (d->ins[i].param != pr.key) continue;
-                int pin = (int)i + (d->execIn ? 1 : 0);
-                for (auto& l : links.items()) if ((int)l["to"].num() == id && (int)l["in"].num() == pin) hidden = true;
-            }
-            if (!hidden) shownParams.push_back(&pr);
-        }
-        float h = HEAD_H + rows * ROW_H + shownParams.size() * PARAM_H + 8;
-        dl->ChannelsSetCurrent(1);
-        bool sel = gview.sel == id;
-        dl->AddRectFilled(ImVec2(p.x + 3, p.y + 4), ImVec2(p.x + NODE_W + 3, p.y + h + 4), IM_COL32(0, 0, 0, 90), 7);
-        dl->AddRectFilled(p, ImVec2(p.x + NODE_W, p.y + h), IM_COL32(38, 40, 46, 245), 7);
-        dl->AddRectFilled(p, ImVec2(p.x + NODE_W, p.y + HEAD_H), catColor(d->category), 7, ImDrawFlags_RoundCornersTop);
-        dl->AddRect(p, ImVec2(p.x + NODE_W, p.y + h), sel ? IM_COL32(255, 180, 40, 255) : IM_COL32(0, 0, 0, 160), 7.0f, 0, sel ? 2.5f : 1.0f);
-        dl->AddText(ImVec2(p.x + 10, p.y + 5), IM_COL32(255, 255, 255, 255), d->title.c_str());
-        // header: dragging and selecting
-        ImGui::SetCursorScreenPos(p);
-        ImGui::InvisibleButton("head", ImVec2(NODE_W, HEAD_H));
-        if (ImGui::IsItemHovered()) { nodeHovered = true; if (!d->help.empty()) ImGui::SetTooltip("%s", d->help.c_str()); }
-        if (ImGui::IsItemActivated()) gview.sel = id;
+    for (const Json& n : nodes.items()) nextId = std::max(nextId, (int)n["id"].num() + 1);
+
+    // ---- notes lie under everything
+    int noteGone = -1;
+    for (size_t i = 0; i < notes.size(); i++) {
+        Json& n = notes.at(i);
+        const ImVec2 a(origin.x + (float)n["x"].num() * z, origin.y + (float)n["y"].num() * z), b(a.x + (float)n["w"].num(300) * z, a.y + (float)n["h"].num(200) * z);
+        dl->AddRectFilled(a, b, IM_COL32(255, 160, 90, 14), 6 * z);
+        dl->AddRectFilled(a, ImVec2(b.x, a.y + HEAD), IM_COL32(255, 160, 90, 34), 6 * z, ImDrawFlags_RoundCornersTop);
+        dl->AddRect(a, b, IM_COL32(255, 160, 90, 70), 6 * z);
+        ImGui::PushID(1000000 + (int)i);
+        std::string t = n["text"].str("Note");
+        dl->AddText(ImVec2(a.x + 10 * z, a.y + 5 * z), IM_COL32(255, 214, 184, 255), t.c_str());
+        ImGui::SetCursorScreenPos(a);
+        ImGui::InvisibleButton("head", ImVec2(std::max(1.0f, b.x - a.x), HEAD));
         if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1)) {
-            n.set("x", n["x"].num() + io.MouseDelta.x);
-            n.set("y", n["y"].num() + io.MouseDelta.y);
-            gview.dragNode = id;
+            // the nodes inside go along
+            const double dx = io.MouseDelta.x / z, dy = io.MouseDelta.y / z, x0 = n["x"].num(), y0 = n["y"].num(), x1 = x0 + n["w"].num(300), y1 = y0 + n["h"].num(200);
+            for (Json& q : nodes.items()) if (q["x"].num() >= x0 && q["x"].num() <= x1 && q["y"].num() >= y0 && q["y"].num() <= y1) { q.set("x", q["x"].num() + dx); q.set("y", q["y"].num() + dy); }
+            n.set("x", x0 + dx); n.set("y", y0 + dy);
+            changed = true;
         }
-        if (ImGui::IsItemDeactivated() && gview.dragNode == id) { gview.dragNode = -1; changed = true; }
-        if (ImGui::BeginPopupContextItem("ctx")) {
-            if (ImGui::MenuItem("Delete node")) deleteNode = id;
-            if (ImGui::MenuItem("Duplicate")) {
-                Json c = n;
-                c.set("id", nextId++);
-                c.set("x", n["x"].num() + 30); c.set("y", n["y"].num() + 30);
-                nodes.push(c);
-                changed = true;
-                ImGui::EndPopup();
-                ImGui::PopID();
-                break;
-            }
+        if (ImGui::BeginPopupContextItem("note")) {
+            ImGui::SetNextItemWidth(220);
+            if (ImGui::InputText("Text", &t)) { n.set("text", t); changed = true; }
+            if (ImGui::MenuItem("Delete the note")) noteGone = (int)i;
             ImGui::EndPopup();
         }
-        // pins
-        auto pinAt = [&](bool out, int row) { return ImVec2(out ? p.x + NODE_W : p.x, p.y + HEAD_H + row * ROW_H + ROW_H * 0.5f); };
-        int row = 0;
-        if (d->execIn) { pins.push_back({id, 0, false, visual::PinType::Exec, pinAt(false, row)}); row++; }
-        for (size_t i = 0; i < d->ins.size(); i++, row++) {
-            ImVec2 pp = pinAt(false, row);
-            pins.push_back({id, (int)i + (d->execIn ? 1 : 0), false, d->ins[i].type, pp});
-            dl->AddText(ImVec2(pp.x + 12, pp.y - 8), IM_COL32(210, 212, 220, 255), d->ins[i].name.c_str());
-        }
-        row = 0;
-        for (size_t i = 0; i < d->execOuts.size(); i++, row++) {
-            ImVec2 pp = pinAt(true, row);
-            pins.push_back({id, (int)i, true, visual::PinType::Exec, pp});
-            if (d->execOuts.size() > 1 || d->category != "event") { ImVec2 ts = ImGui::CalcTextSize(d->execOuts[i].c_str()); dl->AddText(ImVec2(pp.x - 12 - ts.x, pp.y - 8), IM_COL32(210, 212, 220, 255), d->execOuts[i].c_str()); }
-        }
-        for (size_t i = 0; i < d->outs.size(); i++, row++) {
-            ImVec2 pp = pinAt(true, row);
-            pins.push_back({id, (int)(i + d->execOuts.size()), true, d->outs[i].type, pp});
-            ImVec2 ts = ImGui::CalcTextSize(d->outs[i].name.c_str());
-            dl->AddText(ImVec2(pp.x - 12 - ts.x, pp.y - 8), IM_COL32(210, 212, 220, 255), d->outs[i].name.c_str());
-        }
-        // parameter fields
-        float py = p.y + HEAD_H + rows * ROW_H + 4;
-        Json& params = n.ref("params");
-        if (!params.isObj()) params = Json::object();
-        for (const visual::Param* pr : shownParams) {
-            ImGui::SetCursorScreenPos(ImVec2(p.x + 8, py));
-            ImGui::PushID(pr->key.c_str());
-            float lw = 0;
-            if (!pr->label.empty()) { dl->AddText(ImVec2(p.x + 8, py + 3), IM_COL32(170, 175, 185, 255), pr->label.c_str()); lw = 86; }
-            ImGui::SetCursorScreenPos(ImVec2(p.x + 8 + lw, py));
-            ImGui::SetNextItemWidth(NODE_W - 16 - lw);
-            if (pr->kind == "number") {
-                float v = params[pr->key].isNum() ? (float)params[pr->key].num() : (float)std::atof(pr->def.c_str());
-                if (ImGui::DragFloat("##v", &v, 0.05f, 0, 0, "%.3g")) { params.set(pr->key, (double)v); changed = true; }
-            } else if (pr->kind == "bool") {
-                bool b = params[pr->key].isBool() ? params[pr->key].boolean() : pr->def == "true";
-                if (ImGui::Checkbox("##v", &b)) { params.set(pr->key, b); changed = true; }
-            } else if (pr->kind.rfind("choice:", 0) == 0) {
-                std::vector<std::string> opts;
-                std::string s = pr->kind.substr(7);
-                size_t i = 0;
-                while (true) { size_t j = s.find('|', i); opts.push_back(s.substr(i, j - i)); if (j == std::string::npos) break; i = j + 1; }
-                std::string cur = params[pr->key].str(pr->def);
-                if (ImGui::BeginCombo("##v", cur.c_str())) {
-                    for (auto& o : opts) if (ImGui::Selectable(o.c_str(), o == cur)) { params.set(pr->key, o); changed = true; }
-                    ImGui::EndCombo();
-                }
-            } else if (pr->kind.rfind("asset:", 0) == 0) {
-                std::string kind = pr->kind.substr(6);
-                std::string cur = params[pr->key].str(pr->def);
-                if (ImGui::BeginCombo("##v", cur.empty() ? "(choose)" : cur.c_str())) {
-                    scanAssets();
-                    for (auto& a : assetList) if (a.kind == kind && ImGui::Selectable(a.name.c_str(), a.name == cur)) { params.set(pr->key, a.name); changed = true; }
-                    ImGui::EndCombo();
-                }
-            } else if (pr->kind == "key") {
-                static const char* keys[] = {"left", "right", "up", "down", "space", "enter", "shift", "a", "d", "w", "s", "e", "q", "f", "r", "1", "2", "3"};
-                std::string cur = params[pr->key].str(pr->def);
-                if (ImGui::BeginCombo("##v", cur.c_str())) {
-                    for (const char* k : keys) if (ImGui::Selectable(k, cur == k)) { params.set(pr->key, k); changed = true; }
-                    ImGui::EndCombo();
-                }
-            } else {
-                std::string v = params[pr->key].str(pr->def);
-                if (ImGui::InputText("##v", &v)) { params.set(pr->key, v); changed = true; }
-            }
-            if (ImGui::IsItemHovered()) nodeHovered = true;
-            ImGui::PopID();
-            py += PARAM_H;
-        }
+        ImGui::SetCursorScreenPos(ImVec2(b.x - 14 * z, b.y - 14 * z));
+        ImGui::InvisibleButton("size", ImVec2(14 * z, 14 * z));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNWSE);
+        if (ImGui::IsItemActive()) { n.set("w", std::max(120.0, n["w"].num(300) + io.MouseDelta.x / z)); n.set("h", std::max(60.0, n["h"].num(200) + io.MouseDelta.y / z)); changed = true; }
         ImGui::PopID();
     }
-    // ---- drawing pins and wires
-    auto findPin = [&](int node, int pin, bool out) -> const PinRect* {
-        for (auto& r : pins) if (r.node == node && r.pin == pin && r.out == out) return &r;
-        return nullptr;
-    };
-    dl->ChannelsSetCurrent(0);
-    for (auto& l : links.items()) {
-        const PinRect* a = findPin((int)l["from"].num(), (int)l["out"].num(), true);
-        const PinRect* b = findPin((int)l["to"].num(), (int)l["in"].num(), false);
-        if (!a || !b) continue;
-        float dx = std::max(40.0f, std::fabs(b->pos.x - a->pos.x) * 0.5f);
-        dl->AddBezierCubic(a->pos, ImVec2(a->pos.x + dx, a->pos.y), ImVec2(b->pos.x - dx, b->pos.y), b->pos, pinColor(a->type), a->type == visual::PinType::Exec ? 3.0f : 2.2f);
+    if (noteGone >= 0) { notes.erase((size_t)noteGone); changed = true; }
+
+    // ---- where everything is
+    std::vector<Laid> laid;
+    std::vector<PinAt> pins;
+    for (Json& n : nodes.items()) {
+        Laid l{visual::defOf(whole, n), &n, (int)n["id"].num(), {}, {}, 0, 0, 0, 0};
+        const bool action = l.d.kind == NodeDef::Action;
+        for (const Pin& p : l.d.ins) l.leftW = std::max(l.leftW, 16 * z + ImGui::CalcTextSize(p.name.c_str()).x + (wired(l.id, p.id, false) ? 0 : 8 * z + fieldW(p)));
+        for (const auto* v : {&l.d.execOuts, &l.d.outs}) for (const Pin& p : *v) l.rightW = std::max(l.rightW, 16 * z + ImGui::CalcTextSize(p.name.c_str()).x);
+        l.rows = std::max((int)l.d.ins.size() + (action ? 1 : 0), (int)(l.d.execOuts.size() + l.d.outs.size()));
+        float pw = 0;
+        for (const visual::Param& p : l.d.params) { l.params += p.kind == "code" ? F * 5.2f + 8 * z : ROW; pw = std::max(pw, (p.name.empty() ? 0 : ImGui::CalcTextSize(p.name.c_str()).x + 8 * z) + (p.kind == "code" ? 220 : 100) * z + 20 * z); }
+        l.size.x = std::max({l.leftW + l.rightW + 18 * z, ImGui::CalcTextSize(l.d.title.c_str()).x + 30 * z, pw, 110 * z});
+        l.size.y = HEAD + (float)l.rows * ROW + l.params + 7 * z;
+        l.at = ImVec2(origin.x + (float)n["x"].num() * z, origin.y + (float)n["y"].num() * z);
+        float y = l.at.y + HEAD + ROW * 0.5f + 3 * z;
+        if (action) { pins.push_back({l.id, "exec", false, PinType::Exec, ImVec2(l.at.x + 9 * z, y)}); y += ROW; }
+        for (const Pin& p : l.d.ins) { pins.push_back({l.id, p.id, false, p.type, ImVec2(l.at.x + 9 * z, y)}); y += ROW; }
+        y = l.at.y + HEAD + ROW * 0.5f + 3 * z;
+        for (const auto* v : {&l.d.execOuts, &l.d.outs}) for (const Pin& p : *v) { pins.push_back({l.id, p.id, true, p.type, ImVec2(l.at.x + l.size.x - 9 * z, y)}); y += ROW; }
+        laid.push_back(std::move(l));
     }
-    dl->ChannelsSetCurrent(1);
-    const PinRect* hoverPin = nullptr;
-    for (auto& r : pins) {
-        bool hov = std::hypot(io.MousePos.x - r.pos.x, io.MousePos.y - r.pos.y) < 9;
-        if (hov) hoverPin = &r;
-        bool connected = false;
-        for (auto& l : links.items())
-            if ((r.out && (int)l["from"].num() == r.node && (int)l["out"].num() == r.pin) || (!r.out && (int)l["to"].num() == r.node && (int)l["in"].num() == r.pin)) connected = true;
-        ImU32 col = pinColor(r.type);
-        if (r.type == visual::PinType::Exec) {
-            ImVec2 q[5] = {{r.pos.x - 5, r.pos.y - 6}, {r.pos.x + 1, r.pos.y - 6}, {r.pos.x + 6, r.pos.y}, {r.pos.x + 1, r.pos.y + 6}, {r.pos.x - 5, r.pos.y + 6}};
-            if (connected) dl->AddConvexPolyFilled(q, 5, col); else dl->AddPolyline(q, 5, col, ImDrawFlags_Closed, 1.6f);
-        } else {
-            if (connected) dl->AddCircleFilled(r.pos, 5, col); else dl->AddCircle(r.pos, 5, col, 12, 1.8f);
+    auto pinAt = [&](int id, const std::string& pin, bool out) -> const PinAt* { for (const PinAt& p : pins) if (p.node == id && p.out == out && p.pin == pin) return &p; return nullptr; };
+
+    // ---- wires; those which the running game has just used are lit
+    const double nowT = play ? play->now() : 0;
+    auto heat = [&](int id) { if (!play) return 0.0f; auto it = play->traces().find(id); return it == play->traces().end() ? 0.0f : std::max(0.0f, 1 - (float)(nowT - it->second) / 0.6f); };
+    auto wire = [&](ImVec2 a, ImVec2 b, ImU32 col, float th, float hot) {
+        const float dx = std::max(36 * z, std::fabs(b.x - a.x) * 0.5f);
+        const ImVec2 c1(a.x + dx, a.y), c2(b.x - dx, b.y);
+        dl->AddBezierCubic(a, c1, c2, b, col, th);
+        if (hot > 0) {
+            dl->AddBezierCubic(a, c1, c2, b, IM_COL32(255, 138, 61, (int)(255 * hot)), th + 1.5f * z);
+            for (int i = 0; i < 3; i++) { const float t = (float)std::fmod(ImGui::GetTime() * 1.4 + i / 3.0, 1.0); dl->AddCircleFilled(ImBezierCubicCalc(a, c1, c2, b, t), 3.5f * z, IM_COL32(255, 200, 150, (int)(255 * hot))); }
         }
-        if (hov) dl->AddCircle(r.pos, 8, IM_COL32(255, 255, 255, 120), 12, 1.5f);
+    };
+    for (const Json& l : links.items()) {
+        const PinAt *a = pinAt((int)l["from"].num(), l["out"].str(), true), *b = pinAt((int)l["to"].num(), l["in"].str(), false);
+        if (!a || !b) continue;
+        const bool ex = a->type == PinType::Exec;
+        wire(a->pos, b->pos, pinColor(a->type), (ex ? 2.6f : 2.0f) * z, ex ? std::min(heat(a->node), heat(b->node)) : 0);
     }
-    dl->ChannelsMerge();
-    // ---- making wires
-    static bool pendingAdd = false;
-    static ImVec2 addAt;
-    static int pendNode = -1, pendPin = -1;
-    static bool pendOut = true;
-    static visual::PinType pendType = visual::PinType::Exec;
-    if (hoverPin && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        if (io.KeyAlt) {
-            // Alt + click – disconnect the pin
-            auto& L = links.items();
-            L.erase(std::remove_if(L.begin(), L.end(), [&](const Json& l) {
-                return hoverPin->out ? ((int)l["from"].num() == hoverPin->node && (int)l["out"].num() == hoverPin->pin)
-                                     : ((int)l["to"].num() == hoverPin->node && (int)l["in"].num() == hoverPin->pin);
-            }), L.end());
+
+    // ---- nodes
+    bool over = false;
+    std::vector<int> gone;
+    bool duplicate = false;
+    for (Laid& l : laid) {
+        const ImVec2 p = l.at, q(p.x + l.size.x, p.y + l.size.y);
+        if (q.x < c0.x - 50 || p.x > c0.x + size.x + 50 || q.y < c0.y - 50 || p.y > c0.y + size.y + 50) continue;
+        Json& n = *l.n;
+        const bool sel = gview.sel.count(l.id) > 0, value = l.d.kind == NodeDef::Value;
+        const float hot = heat(l.id);
+        dl->AddRectFilled(ImVec2(p.x + 3 * z, p.y + 5 * z), ImVec2(q.x + 3 * z, q.y + 5 * z), IM_COL32(0, 0, 0, 80), R);
+        dl->AddRectFilled(p, q, IM_COL32(42, 45, 52, 250), R);
+        const ImU32 gc = groupColor(l.d.group);
+        dl->AddRectFilled(p, ImVec2(q.x, p.y + HEAD), value ? (gc & 0x00ffffff) | 0x90000000 : gc, R, ImDrawFlags_RoundCornersTop);
+        dl->AddText(ImVec2(p.x + 10 * z, p.y + 5 * z), IM_COL32(255, 255, 255, 255), l.d.title.c_str());
+        dl->AddRect(p, q, sel ? IM_COL32(255, 138, 61, 255) : hot > 0 ? IM_COL32(255, 138, 61, (int)(200 * hot)) : IM_COL32(12, 13, 15, 255), R, 0, (sel ? 2.4f : hot > 0 ? 2.0f : 1.0f) * z);
+        ImGui::PushID(l.id);
+        ImGui::SetCursorScreenPos(p);
+        ImGui::InvisibleButton("head", ImVec2(l.size.x, HEAD));
+        if (ImGui::IsItemHovered()) { over = true; if (!l.d.help.empty() && !ImGui::IsMouseDown(0)) ImGui::SetTooltip("%s", l.d.help.c_str()); }
+        if (ImGui::IsItemActivated()) { if (io.KeyCtrl || io.KeyShift) { if (!gview.sel.erase(l.id)) gview.sel.insert(l.id); } else if (!sel) gview.sel = {l.id}; }
+        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1)) {
+            for (Json& o : nodes.items()) if (gview.sel.count((int)o["id"].num())) { o.set("x", o["x"].num() + io.MouseDelta.x / z); o.set("y", o["y"].num() + io.MouseDelta.y / z); }
             changed = true;
-        } else { gview.linkNode = hoverPin->node; gview.linkPin = hoverPin->pin; gview.linkOut = hoverPin->out; pendType = hoverPin->type; }
+        }
+        if (ImGui::BeginPopupContextItem("node")) {
+            if (!gview.sel.count(l.id)) gview.sel = {l.id};
+            const bool fixed = l.d.type == "fn_entry";
+            if (ImGui::MenuItem("Delete", "Del", false, !fixed)) gone.assign(gview.sel.begin(), gview.sel.end());
+            if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, !fixed)) duplicate = true;
+            if (ImGui::MenuItem("Cut all wires")) { cut(links, [&](const Json& x) { return (int)x["from"].num() == l.id || (int)x["to"].num() == l.id; }); changed = true; }
+            if (l.d.type == "call" && ImGui::MenuItem("Open the function")) { gview.fn = n["params"]["name"].str(); gview.sel.clear(); }
+            ImGui::EndPopup();
+        }
+        // the inputs with their values, the names of the outputs
+        float y = p.y + HEAD + 3 * z + (l.d.kind == NodeDef::Action ? ROW : 0);
+        for (const Pin& in : l.d.ins) {
+            dl->AddText(ImVec2(p.x + 19 * z, y + (ROW - F) * 0.5f), IM_COL32(206, 210, 218, 255), in.name.c_str());
+            const float w = fieldW(in);
+            if (!wired(l.id, in.id, false)) {
+                const float x = p.x + 19 * z + (in.name.empty() ? 0 : ImGui::CalcTextSize(in.name.c_str()).x + 7 * z);
+                if (w > 0) {
+                    ImGui::SetCursorScreenPos(ImVec2(x, y + (ROW - F - 4 * z) * 0.5f));
+                    if (valueField(n.ref("in"), in.id, in.type, in.kind, in.def, w, whole)) changed = true;
+                    over |= ImGui::IsItemHovered();
+                } else if (in.def == "self") dl->AddText(ImVec2(x, y + (ROW - F) * 0.5f), IM_COL32(120, 128, 142, 255), "this");
+            }
+            y += ROW;
+        }
+        y = p.y + HEAD + 3 * z;
+        for (const auto* v : {&l.d.execOuts, &l.d.outs}) for (const Pin& o : *v) { dl->AddText(ImVec2(q.x - 19 * z - ImGui::CalcTextSize(o.name.c_str()).x, y + (ROW - F) * 0.5f), IM_COL32(206, 210, 218, 255), o.name.c_str()); y += ROW; }
+        y = p.y + HEAD + (float)l.rows * ROW + 4 * z;
+        for (const visual::Param& r : l.d.params) {
+            float x = p.x + 10 * z;
+            if (!r.name.empty()) { dl->AddText(ImVec2(x, y + (ROW - F) * 0.5f), IM_COL32(150, 157, 170, 255), r.name.c_str()); x += ImGui::CalcTextSize(r.name.c_str()).x + 8 * z; }
+            ImGui::SetCursorScreenPos(ImVec2(x, y + (r.kind == "code" ? 2 * z : (ROW - F - 4 * z) * 0.5f)));
+            if (valueField(n.ref("params"), r.id, PinType::Text, r.kind, r.def, q.x - 10 * z - x, whole)) changed = true;
+            over |= ImGui::IsItemHovered();
+            y += r.kind == "code" ? F * 5.2f + 8 * z : ROW;
+        }
+        // clicks on the body belong to the node
+        if (ImGui::IsMouseHoveringRect(p, q)) over = true;
+        ImGui::PopID();
     }
-    auto connect = [&](int fn, int fo, int tn, int ti, visual::PinType ft) {
-        auto& L = links.items();
-        // a data input has one source; an execution output leads to one place
-        L.erase(std::remove_if(L.begin(), L.end(), [&](const Json& l) {
-            if (ft == visual::PinType::Exec) return (int)l["from"].num() == fn && (int)l["out"].num() == fo;
-            return (int)l["to"].num() == tn && (int)l["in"].num() == ti;
-        }), L.end());
+
+    // ---- pins
+    const PinAt* at = nullptr;
+    for (const PinAt& p : pins) {
+        const bool hov = hovered && std::hypot(io.MousePos.x - p.pos.x, io.MousePos.y - p.pos.y) < 9 * z;
+        if (hov) at = &p;
+        const bool full = wired(p.node, p.pin, p.out);
+        const ImU32 col = pinColor(p.type);
+        const float s = z * (hov ? 1.25f : 1.0f);
+        if (p.type == PinType::Exec) {
+            const ImVec2 a[5] = {{p.pos.x - 4 * s, p.pos.y - 5 * s}, {p.pos.x + s, p.pos.y - 5 * s}, {p.pos.x + 6 * s, p.pos.y}, {p.pos.x + s, p.pos.y + 5 * s}, {p.pos.x - 4 * s, p.pos.y + 5 * s}};
+            if (full) dl->AddConvexPolyFilled(a, 5, col); else dl->AddPolyline(a, 5, col, ImDrawFlags_Closed, 1.5f * z);
+        } else if (full) dl->AddCircleFilled(p.pos, 5 * s, col);
+        else { dl->AddCircleFilled(p.pos, 5 * s, IM_COL32(24, 26, 30, 255)); dl->AddCircle(p.pos, 5 * s, col, 0, 1.8f * z); }
+    }
+
+    // ---- making and cutting wires
+    auto typeOf = [&](int id, const std::string& pin, bool out) { const PinAt* p = pinAt(id, pin, out); return p ? p->type : PinType::Any; };
+    auto connect = [&](int f, const std::string& o, int t, const std::string& i) {
+        const PinType a = typeOf(f, o, true), b = typeOf(t, i, false);
+        if (f == t || !visual::fits(a, b)) { status("These two do not fit together"); return; }
+        // an input has one source, an exit leads to one place
+        if (a == PinType::Exec) cut(links, [&](const Json& l) { return (int)l["from"].num() == f && l["out"].str() == o; });
+        else cut(links, [&](const Json& l) { return (int)l["to"].num() == t && l["in"].str() == i; });
         Json l = Json::object();
-        l.set("from", fn); l.set("out", fo); l.set("to", tn); l.set("in", ti);
+        l.set("from", f); l.set("out", o); l.set("to", t); l.set("in", i);
         links.push(l);
         changed = true;
     };
+    if (at && !play && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (io.KeyAlt) changed |= cut(links, [&](const Json& l) { return at->out ? (int)l["from"].num() == at->node && l["out"].str() == at->pin : (int)l["to"].num() == at->node && l["in"].str() == at->pin; });
+        else {
+            gview.linkNode = at->node; gview.linkPin = at->pin; gview.linkOut = at->out;
+            // taking hold of a wired input takes the wire along
+            if (!at->out && at->type != PinType::Exec) for (const Json& l : links.items()) if ((int)l["to"].num() == at->node && l["in"].str() == at->pin) {
+                gview.linkNode = (int)l["from"].num(); gview.linkPin = l["out"].str(); gview.linkOut = true;
+                const int tn = at->node; const std::string ti = at->pin;
+                cut(links, [&](const Json& x) { return (int)x["to"].num() == tn && x["in"].str() == ti; });
+                changed = true;
+                break;
+            }
+        }
+    }
+    bool openMenu = false;
     if (gview.linkNode >= 0) {
-        const PinRect* a = findPin(gview.linkNode, gview.linkPin, gview.linkOut);
-        if (a) {
-            ImVec2 m = io.MousePos;
-            float dx = std::max(40.0f, std::fabs(m.x - a->pos.x) * 0.5f);
-            if (gview.linkOut) dl->AddBezierCubic(a->pos, ImVec2(a->pos.x + dx, a->pos.y), ImVec2(m.x - dx, m.y), m, pinColor(a->type), 2.5f);
-            else dl->AddBezierCubic(m, ImVec2(m.x + dx, m.y), ImVec2(a->pos.x - dx, a->pos.y), a->pos, pinColor(a->type), 2.5f);
+        if (const PinAt* a = pinAt(gview.linkNode, gview.linkPin, gview.linkOut)) {
+            const ImU32 c = at && at->out != gview.linkOut && !visual::fits(gview.linkOut ? a->type : at->type, gview.linkOut ? at->type : a->type) ? IM_COL32(230, 60, 50, 255) : pinColor(a->type);
+            if (gview.linkOut) wire(a->pos, io.MousePos, c, 2.2f * z, 0); else wire(io.MousePos, a->pos, c, 2.2f * z, 0);
         }
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (hoverPin && hoverPin->out != gview.linkOut && hoverPin->node != gview.linkNode) {
-                bool execA = pendType == visual::PinType::Exec, execB = hoverPin->type == visual::PinType::Exec;
-                if (execA == execB) {
-                    if (gview.linkOut) connect(gview.linkNode, gview.linkPin, hoverPin->node, hoverPin->pin, pendType);
-                    else connect(hoverPin->node, hoverPin->pin, gview.linkNode, gview.linkPin, pendType);
-                }
-            } else if (!hoverPin && canvasHovered) {
-                // dropped on an empty spot – menu for a new node, which is wired at once
-                pendingAdd = true;
-                addAt = io.MousePos;
-                pendNode = gview.linkNode; pendPin = gview.linkPin; pendOut = gview.linkOut;
-                ImGui::OpenPopup("nowy_wezel");
-            }
+            if (at && at->out != gview.linkOut) { if (gview.linkOut) connect(gview.linkNode, gview.linkPin, at->node, at->pin); else connect(at->node, at->pin, gview.linkNode, gview.linkPin); }
+            else if (!at && !over && hovered) { openMenu = true; gview.menuNode = gview.linkNode; gview.menuPin = gview.linkPin; gview.menuOut = gview.linkOut; }
             gview.linkNode = -1;
         }
     }
-    if (canvasHovered && !nodeHovered && !hoverPin && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && ImGui::GetMouseDragDelta(ImGuiMouseButton_Right).x == 0 &&
-        ImGui::GetMouseDragDelta(ImGuiMouseButton_Right).y == 0) {
-        pendingAdd = true;
-        addAt = io.MousePos;
-        pendNode = -1;
-        ImGui::OpenPopup("nowy_wezel");
+
+    // ---- choosing with a frame
+    if (hovered && !over && !at && gview.linkNode < 0 && ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { gview.framing = true; gview.frameX = io.MousePos.x; gview.frameY = io.MousePos.y; if (!io.KeyCtrl && !io.KeyShift) gview.sel.clear(); }
+    if (gview.framing) {
+        const ImVec2 a(std::min(gview.frameX, io.MousePos.x), std::min(gview.frameY, io.MousePos.y)), b(std::max(gview.frameX, io.MousePos.x), std::max(gview.frameY, io.MousePos.y));
+        dl->AddRectFilled(a, b, IM_COL32(255, 138, 61, 24));
+        dl->AddRect(a, b, IM_COL32(255, 138, 61, 160));
+        for (const Laid& l : laid) if (l.at.x < b.x && l.at.x + l.size.x > a.x && l.at.y < b.y && l.at.y + l.size.y > a.y) gview.sel.insert(l.id);
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) gview.framing = false;
     }
-    if (canvasHovered && !nodeHovered && !hoverPin && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) gview.sel = -1;
-    if (ImGui::IsWindowFocused() && !io.WantTextInput && gview.sel >= 0 && (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) deleteNode = gview.sel;
-    if (ImGui::BeginPopup("nowy_wezel")) {
-        static std::string filter;
-        if (ImGui::IsWindowAppearing()) { filter.clear(); ImGui::SetKeyboardFocusHere(); }
-        ImGui::SetNextItemWidth(220);
-        ImGui::InputTextWithHint("##f", "Search nodes…", &filter);
-        const char* cats[][2] = {{"event", "Events"}, {"action", "Actions"}, {"data", "Data"}};
-        for (auto& c : cats) {
-            ImGui::SeparatorText(c[1]);
-            for (auto& d : visual::nodeDefs()) {
-                if (d.category != c[0]) continue;
-                if (!filter.empty()) {
-                    std::string a = d.title, b = filter;
-                    for (auto& ch : a) ch = (char)std::tolower((unsigned char)ch);
-                    for (auto& ch : b) ch = (char)std::tolower((unsigned char)ch);
-                    if (a.find(b) == std::string::npos) continue;
-                }
-                // while wiring: only nodes with a pin that fits
-                if (pendNode >= 0) {
-                    bool exec = pendType == visual::PinType::Exec;
-                    bool fits = pendOut ? (exec ? d.execIn : !d.ins.empty()) : (exec ? !d.execOuts.empty() : !d.outs.empty());
-                    if (!fits) continue;
-                }
-                if (ImGui::MenuItem(d.title.c_str())) {
-                    Json n = Json::object();
-                    int id = nextId++;
-                    n.set("id", id); n.set("type", d.type);
-                    n.set("x", (double)(addAt.x - origin.x)); n.set("y", (double)(addAt.y - origin.y));
-                    n.set("params", Json::object());
-                    nodes.push(n);
-                    if (pendNode >= 0) {
-                        bool exec = pendType == visual::PinType::Exec;
-                        if (pendOut) connect(pendNode, pendPin, id, exec ? 0 : (d.execIn ? 1 : 0), pendType);
-                        else connect(id, exec ? 0 : (int)d.execOuts.size(), pendNode, pendPin, pendType);
-                    }
-                    gview.sel = id;
-                    changed = true;
-                    pendingAdd = false;
-                }
-                if (ImGui::IsItemHovered() && !d.help.empty()) ImGui::SetTooltip("%s", d.help.c_str());
-            }
-        }
-        ImGui::EndPopup();
+
+    // ---- keys
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !io.WantTextInput && !play) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) gone.assign(gview.sel.begin(), gview.sel.end());
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_A)) for (const Laid& l : laid) gview.sel.insert(l.id);
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C) || duplicate) copyNodes(g);
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) changed |= pasteNodes(g, (double)((io.MousePos.x - origin.x) / z), (double)((io.MousePos.y - origin.y) / z));
+        if (ImGui::IsKeyPressed(ImGuiKey_Home)) gview.fit = true;
     }
-    if (deleteNode >= 0) {
-        auto& N = nodes.items();
-        N.erase(std::remove_if(N.begin(), N.end(), [&](const Json& n) { return (int)n["id"].num() == deleteNode; }), N.end());
-        auto& L = links.items();
-        L.erase(std::remove_if(L.begin(), L.end(), [&](const Json& l) { return (int)l["from"].num() == deleteNode || (int)l["to"].num() == deleteNode; }), L.end());
-        gview.sel = -1;
+    if (duplicate) { copyNodes(g); double x = 1e9, y = 1e9; for (const Laid& l : laid) if (gview.sel.count(l.id)) { x = std::min(x, (*l.n)["x"].num()); y = std::min(y, (*l.n)["y"].num()); } changed |= pasteNodes(g, x + 40, y + 40); }
+    if (!gone.empty()) {
+        auto dead = [&](int id) { if (std::find(gone.begin(), gone.end(), id) == gone.end()) return false; for (const Laid& l : laid) if (l.id == id) return l.d.type != "fn_entry"; return false; };
+        cut(links, [&](const Json& l) { return dead((int)l["from"].num()) || dead((int)l["to"].num()); });
+        cut(nodes, [&](const Json& n) { return dead((int)n["id"].num()); });
+        gview.sel.clear();
         changed = true;
     }
-    if (nodes.size() == 0) dl->AddText(ImVec2(c0.x + 20, c0.y + 20), IM_COL32(160, 160, 170, 255), "Right mouse button – add a node. Drag from pin to pin – connect. Alt + click on a pin – disconnect.");
-    ImGui::EndChild();
-    if (changed && !play) { dirty = true; setTitle(); if (!ImGui::IsAnyItemActive()) snapshot(); }
-    ImGui::End();
+
+    // ---- the menu of new nodes
+    if (hovered && !over && !at && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && std::hypot(ImGui::GetMouseDragDelta(ImGuiMouseButton_Right, 0).x, ImGui::GetMouseDragDelta(ImGuiMouseButton_Right, 0).y) < 4 && !ImGui::IsAnyItemHovered()) { openMenu = true; gview.menuNode = -1; }
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    ImGui::PopFont();
+    if (openMenu && !play) { gview.addX = (io.MousePos.x - origin.x) / z; gview.addY = (io.MousePos.y - origin.y) / z; ImGui::OpenPopup("add"); }
+    ImGui::SetNextWindowSizeConstraints(ImVec2(260, 120), ImVec2(420, 460));
+    if (ImGui::BeginPopup("add")) {
+        static std::string filter;
+        if (ImGui::IsWindowAppearing()) { filter.clear(); ImGui::SetKeyboardFocusHere(); }
+        ImGui::SetNextItemWidth(-1);
+        const bool enter = ImGui::InputTextWithHint("##find", "Search…", &filter, ImGuiInputTextFlags_EnterReturnsTrue);
+        const PinType have = gview.menuNode >= 0 ? typeOf(gview.menuNode, gview.menuPin, gview.menuOut) : PinType::Any;
+        // which pin of a new node would take the wire
+        auto takes = [&](const NodeDef& d) -> std::string {
+            if (gview.menuNode < 0) return "-";
+            if (gview.menuOut) { if (have == PinType::Exec) return d.kind == NodeDef::Action ? "exec" : ""; for (int pass = 0; pass < 2; pass++) for (const Pin& p : d.ins) if (pass ? visual::fits(have, p.type) : have == p.type) return p.id; }
+            else { if (have == PinType::Exec) return d.execOuts.empty() ? "" : d.execOuts[0].id; for (int pass = 0; pass < 2; pass++) for (const Pin& p : d.outs) if (pass ? visual::fits(p.type, have) : have == p.type) return p.id; }
+            return "";
+        };
+        auto place = [&](const NodeDef& d, Json params) {
+            Json n = Json::object();
+            const int id = nextId++;
+            n.set("id", id); n.set("type", d.type); n.set("x", gview.addX); n.set("y", gview.addY); n.set("params", std::move(params)); n.set("in", Json::object());
+            const NodeDef full = visual::defOf(whole, n);
+            nodes.push(n);
+            if (gview.menuNode >= 0) if (const std::string pin = takes(full); !pin.empty()) {
+                const PinType mine = have == PinType::Exec ? PinType::Exec : PinType::Any;
+                pins.push_back({id, pin, !gview.menuOut, mine, {}});
+                if (gview.menuOut) connect(gview.menuNode, gview.menuPin, id, pin); else connect(id, pin, gview.menuNode, gview.menuPin);
+            }
+            gview.sel = {id};
+            changed = true;
+            ImGui::CloseCurrentPopup();
+        };
+        const std::string f = lower(filter);
+        bool first = true;
+        auto item = [&](const std::string& title, const NodeDef& d, const Json& params) {
+            if (!f.empty() && lower(title + " " + d.group + " " + d.help).find(f) == std::string::npos) return;
+            if (ImGui::Selectable(title.c_str(), first && !f.empty()) || (first && enter)) place(d, params);
+            if (ImGui::IsItemHovered() && !d.help.empty()) ImGui::SetTooltip("%s", d.help.c_str());
+            first = false;
+        };
+        ImGui::BeginChild("list", ImVec2(300, 340));
+        for (const std::string& gr : visual::groups()) {
+            std::vector<const NodeDef*> in;
+            for (const NodeDef& d : visual::nodeDefs()) if (d.group == gr && d.type != "fn_entry" && (gview.fn.empty() ? d.type != "fn_return" : d.kind != NodeDef::Event && !d.waits)) in.push_back(&d);
+            if (gview.menuNode >= 0) in.erase(std::remove_if(in.begin(), in.end(), [&](const NodeDef* d) { return d->type != "call" && takes(*d).empty(); }), in.end());
+            if (in.empty()) continue;
+            if (f.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, groupColor(gr) | 0x00404040); const bool open = ImGui::TreeNodeEx(gr.c_str(), gview.menuNode >= 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0); ImGui::PopStyleColor(); if (!open) continue; }
+            for (const NodeDef* d : in) {
+                if (d->type == "call") { for (const Json& fn : whole["functions"].items()) { Json p = Json::object(); p.set("name", fn["name"]); item("Call " + fn["name"].str(), *d, p); } continue; }
+                if (d->type == "fn_return") { Json p = Json::object(); p.set("name", gview.fn); item("Return", *d, p); continue; }
+                if (d->type == "get_var" || d->type == "set_var" || d->type == "change_var") {
+                    for (const Json& v : whole["variables"].items()) { if (d->type == "change_var" && v["type"].str("number") != "number") continue; Json p = Json::object(); p.set("name", v["name"]); item((d->type == "get_var" ? "Get " : d->type == "set_var" ? "Set " : "Change ") + v["name"].str(), *d, p); }
+                    continue;
+                }
+                item(d->title, *d, Json::object());
+            }
+            if (f.empty()) ImGui::TreePop();
+        }
+        if (gview.menuNode < 0 && (f.empty() || lower("note comment").find(f) != std::string::npos)) if (ImGui::Selectable("Note")) {
+            Json n = Json::object();
+            n.set("x", gview.addX); n.set("y", gview.addY); n.set("w", 320); n.set("h", 180); n.set("text", "Note (right click to change)");
+            notes.push(n);
+            changed = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+    }
+    if (nodes.size() == 0) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), "Right click: a new node. Drag from pin to pin: a wire. Alt + click on a pin: cut it.");
+    const std::string where = (gview.fn.empty() ? "Events" : "Function " + gview.fn) + (play ? "   ·   running" : "");
+    dl->AddText(nullptr, 22, ImVec2(c0.x + size.x - 16 - ImGui::GetFont()->CalcTextSizeA(22, FLT_MAX, 0, where.c_str()).x, c0.y + size.y - 34), IM_COL32(255, 255, 255, 46), where.c_str());
+    return changed && !play;
+}
+
+void Editor::copyNodes(const Json& g) {
+    Json c = Json::object(), n = Json::array(), l = Json::array();
+    for (const Json& x : g["nodes"].items()) if (gview.sel.count((int)x["id"].num()) && x["type"].str() != "fn_entry") n.push(x);
+    for (const Json& x : g["links"].items()) if (gview.sel.count((int)x["from"].num()) && gview.sel.count((int)x["to"].num())) l.push(x);
+    if (!n.size()) return;
+    c.set("vx_nodes", n);
+    c.set("links", l);
+    ImGui::SetClipboardText(c.dump().c_str());
+}
+
+bool Editor::pasteNodes(Json& g, double x, double y) {
+    const char* t = ImGui::GetClipboardText();
+    if (!t || !strstr(t, "vx_nodes")) return false;
+    Json c;
+    try { c = Json::parse(t); } catch (std::exception&) { return false; }
+    int next = 1;
+    for (const Json& n : g["nodes"].items()) next = std::max(next, (int)n["id"].num() + 1);
+    double x0 = 1e9, y0 = 1e9;
+    for (const Json& n : c["vx_nodes"].items()) { x0 = std::min(x0, n["x"].num()); y0 = std::min(y0, n["y"].num()); }
+    std::map<int, int> to;
+    gview.sel.clear();
+    for (const Json& n : c["vx_nodes"].items()) {
+        Json m = n;
+        to[(int)n["id"].num()] = next;
+        gview.sel.insert(next);
+        m.set("id", next++);
+        m.set("x", n["x"].num() - x0 + x);
+        m.set("y", n["y"].num() - y0 + y);
+        g.ref("nodes").push(m);
+    }
+    for (const Json& l : c["links"].items()) {
+        const int a = (int)l["from"].num(), b = (int)l["to"].num();
+        if (!to.count(a) || !to.count(b)) continue;
+        Json m = l;
+        m.set("from", to[a]); m.set("to", to[b]);
+        g.ref("links").push(m);
+    }
+    return true;
 }
 
 }  // namespace vxe

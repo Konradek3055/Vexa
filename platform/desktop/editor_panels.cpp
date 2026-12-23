@@ -755,17 +755,18 @@ void Editor::projectPanel() {
     ImGui::SameLine();
     if (ImGui::Button("+ Script")) ImGui::OpenPopup("nowy_skrypt");
     ImGui::SameLine();
-    if (ImGui::Button("+ Graph")) {
-        std::string n = "graf" + std::to_string(proj["graphs"].size() + 1);
-        Json g = Json::object();
-        g.set("nodes", Json::array());
-        g.set("links", Json::array());
-        proj.ref("graphs").set(n, g);
+    auto newGraph = [&](const char* base, Json g) {
+        std::string n;
+        for (int i = 1; proj["graphs"].has(n = base + std::to_string(i)); i++) {}
+        proj.ref("graphs").set(n, std::move(g));
         graphFile = n;
         snapshot();
         assetScanAt = -10;
         ImGui::SetWindowFocus("Graphs");
-    }
+    };
+    if (ImGui::Button("+ Blueprint")) newGraph("blueprint", visual::newBlueprint());
+    ImGui::SameLine();
+    if (ImGui::Button("+ Blocks")) newGraph("blocks", visual::newBlocks());
     ImGui::SameLine();
     ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 140));
     ImGui::InputTextWithHint("##szukaj", "Search assets…", &assetFilter);

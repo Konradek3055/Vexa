@@ -96,7 +96,7 @@ Json check(const Json& proj) {
     for (auto& [name, code] : proj["scripts"].fields()) out.set(name, vx::VM::check(code.str()));
     for (auto& [name, g] : proj["graphs"].fields()) {
         std::string err, code = visual::compile(name, g, err);
-        out.set("graf " + name, err.empty() ? vx::VM::check(code) : err);
+        out.set("graph " + name, err.empty() ? vx::VM::check(code) : err);
     }
     return out;
 }
@@ -342,11 +342,11 @@ Json Api::handle(const Json& c) {
         if (cmd == "delete_prefab") { proj.ref("prefabs").remove(c["name"].str()); return ok(); }
         if (cmd == "graph_nodes") { Json r = ok(); r.set("nodes", visual::defsJson()); return r; }
         if (cmd == "set_graph") {
-            if (!c["graph"].isObj()) return fail("Podaj graph: {nodes:[...], links:[...]}");
-            proj.ref("graphs").set(c["name"].str("graf"), c["graph"]);
-            std::string err, code = visual::compile(c["name"].str("graf"), c["graph"], err);
+            if (!c["graph"].isObj()) return fail("Give a graph: {nodes:[...], links:[...]}");
+            proj.ref("graphs").set(c["name"].str("graph"), c["graph"]);
+            std::string err, code = visual::compile(c["name"].str("graph"), c["graph"], err);
             Json r = err.empty() ? ok() : fail(err);
-            r.set("class", visual::className(c["name"].str("graf")));
+            r.set("class", visual::className(c["name"].str("graph")));
             r.set("code", code);
             return r;
         }
