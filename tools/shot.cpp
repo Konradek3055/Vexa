@@ -56,11 +56,11 @@ int main(int argc, char** argv) {
     o.software = getenv("VXE_GPU_SOFTWARE") != nullptr;
     auto dev = vxe::gpu::create(o, err);
     if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); return 1; }
-    fprintf(stderr, "%s, %s\n", vxe::gpu::apiName(dev->api()), dev->caps().device.c_str());
+    fprintf(stderr, "%s, %s, %s\n", vxe::gpu::apiName(dev->api()), dev->caps().device.c_str(), dev->caps().rayQuery ? "rays" : "no rays");
     size_t bad = 0;
     {
         vxe::SceneRenderer r(*dev);
-        r.quality = q == 0 ? vxe::Quality::low() : q == 1 ? vxe::Quality::medium() : vxe::Quality::high();
+        r.quality = vxe::Quality::of(q);
         vxe::ViewState view;
         vxe::SceneAssets assets;
         vxe::gpu::Texture* target = dev->texture({W, H, vxe::gpu::Format::RGBA8, 1, 1, vxe::gpu::SAMPLED | vxe::gpu::TARGET, false, "picture"});

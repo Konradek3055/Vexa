@@ -82,6 +82,9 @@ jobs:
             n=$(basename "$f"); n=${n%.*}
             echo "== $n"; ./build/shot "$f" "shots/$n" 24 960 540 24 vulkan 2 | tail -3
           done
+          # ultra: rays
+          ./build/shot assets/vx/courtyard/courtyard.vxp shots/courtyard_rays 24 960 540 24 vulkan 3 | tail -3
+          ./build/shot assets/vx/swiat3d.vx shots/world_rays 24 960 540 24 vulkan 3 | tail -3
           # studio templates with an empty CONFIG (defaults) under a simulated player
           for t in platformer shooter racing puzzle tower dungeon rhythm film; do
             { printf 'import json\nCONFIG = json.loads("{}")\n'; cat assets/vx/szablony/wspolne.vx; echo; cat assets/vx/szablony/$t.vx; } > tpl_$t.vx
@@ -222,6 +225,9 @@ jobs:
             & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_$api 24 960 540 24 $api 2; if ($LASTEXITCODE) { throw "$api courtyard" }
             & $shot assets\vx\swiat3d.vx shots\world_$api 24 960 540 24 $api 1; if ($LASTEXITCODE) { throw "$api world" }
           }
+          # rays, if this version of Windows' software card has them; with the checks of Direct3D where they are installed
+          $env:VXE_GPU_DEBUG = "1"
+          & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_rays 16 640 360 16 d3d12 3; if ($LASTEXITCODE) { throw "rays" }
       - uses: actions/upload-artifact@v6
         if: always()
         with:

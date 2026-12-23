@@ -917,9 +917,9 @@ void Editor::toolbar() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Graphics API\n%s", dev.caps().device.c_str());
         ImGui::SameLine(0, 4);
         ImGui::SetNextItemWidth(104);
-        const char* levels[] = {"Low", "Medium", "High"};
+        const char* levels[] = {"Low", "Medium", "High", "Ultra (rays)"};
         int q = renderer.quality.level;
-        if (ImGui::Combo("##quality", &q, levels, 3)) setQuality(q);
+        if (ImGui::Combo("##quality", &q, levels, dev.caps().rayQuery ? 4 : 3)) setQuality(q);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quality of the picture here in the editor");
         ImGui::SameLine(0, 4);
         if (ImGui::Button("Build", ImVec2(96, 28))) showBuild = true;
@@ -932,7 +932,7 @@ void Editor::toolbar() {
 void Editor::setQuality(int level) {
     ViewState* views[] = {&sceneRT.view, &gameRT.view};
     for (ViewState* v : views) renderer.drop(*v);
-    renderer.setQuality(level == 0 ? Quality::low() : level == 1 ? Quality::medium() : Quality::high());
+    renderer.setQuality(Quality::of(level));
     saveSettings();
 }
 
@@ -954,8 +954,8 @@ void Editor::loadSettings() {
     ss << f.rdbuf();
     try {
         const Json j = Json::parse(ss.str());
-        const int q = std::clamp((int)j["quality"].num(2), 0, 2);
-        renderer.quality = q == 0 ? Quality::low() : q == 1 ? Quality::medium() : Quality::high();
+        const int q = std::clamp((int)j["quality"].num(2), 0, dev.caps().rayQuery ? 3 : 2);
+        renderer.quality = Quality::of(q);
         flySpeed = std::clamp((float)j["fly_speed"].num(8), 0.5f, 200.0f);
         showGrid = j["grid"].boolean(true);
         snap = j["snap"].boolean(false);

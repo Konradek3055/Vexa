@@ -102,6 +102,7 @@ static int runPlay(const std::string& path, gpu::Api want) {
         if (fbw > 0 && fbh > 0) {
             eng.frame(dt, fbw, fbh, in);
             dev->resize(fbw, fbh);
+            r.follow(eng.frameData(), view);
             if (dev->begin()) { r.draw(view, own, eng.frameData(), eng.meshes(), eng.textures(), dev->backbuffer()); dev->end(true); }
         } else glfwWaitEventsTimeout(0.1);
         for (auto& m : dev->messages) fprintf(stderr, "Graphics: %s\n", m.c_str());

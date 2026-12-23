@@ -149,9 +149,9 @@ void Editor::phoneMenu() {
     if (item("grid", "Profiler")) sheet = "Profiler";
     ImGui::Separator();
     ImGui::TextDisabled("Quality");
-    const char* levels[] = {"Low", "Medium", "High"};
+    const char* levels[] = {"Low", "Medium", "High", "Ultra: ray tracing"};
     int q = renderer.quality.level;
-    for (int i = 0; i < 3; i++) { if (i) ImGui::SameLine(0, 4); if (ImGui::RadioButton(levels[i], q == i)) setQuality(i); }
+    for (int i = 0; i < (dev.caps().rayQuery ? 4 : 3); i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(levels[i], q == i)) setQuality(i); }
     ImGui::Checkbox("Grid", &showGrid);
     ImGui::SameLine();
     ImGui::Checkbox("Outlines", &showColliders);

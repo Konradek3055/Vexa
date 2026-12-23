@@ -70,6 +70,8 @@ struct Tex : Texture {
     bool window = false;
 };
 struct Buf : Buffer { ComPtr<ID3D12Resource> res; D3D12_GPU_VIRTUAL_ADDRESS at = 0; ID3D12Resource* in = nullptr; uint64_t offset = 0; };
+struct Shape : RayShape { ComPtr<ID3D12Resource> res; };
+struct RayRoom { ComPtr<ID3D12Resource> res, scratch; uint64_t size = 0, scratchSize = 0; };
 struct Pipe : Pipeline { ComPtr<ID3D12PipelineState> p; bool lines = false; int strides = 0; Layout layout = Layout::None; };
 struct SetX : Set { uint32_t first = 0; int count = 0; };
 
@@ -83,12 +85,16 @@ struct Frame {
     size_t chunk = 0;
     std::vector<std::function<void()>> trash;
     std::vector<std::string> names;
+    std::vector<RayRoom> rays;
+    size_t raysUsed = 0;
 };
 
 class D3D12Device : public Device {
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter1> adapter;
     ComPtr<ID3D12Device> dev;
+    ComPtr<ID3D12Device5> dev5;
+    D3D12_GPU_VIRTUAL_ADDRESS rayAt[3] = {};                // the scene of the rays and its two buffers, for the passes that follow
     ComPtr<ID3D12CommandQueue> queue;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12DescriptorHeap> heap, rtvHeap, dsvHeap;
@@ -161,6 +167,10 @@ public:
         if (FAILED(dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm)) || sm.HighestShaderModel < D3D_SHADER_MODEL_6_0) throw std::runtime_error("the driver has no shader model 6");
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {};
         if (SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof o5))) cap.rayQuery = (int)o5.RaytracingTier >= 11;
+        if (cap.rayQuery) {
+            sm = {(D3D_SHADER_MODEL)0x65};
+            cap.rayQuery = SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm)) && (int)sm.HighestShaderModel >= 0x65 && SUCCEEDED(dev.As(&dev5));
+        }
         if (o.debug) {
             dev.As(&info);
             if (info) {
@@ -204,9 +214,10 @@ public:
         D3D12_DESCRIPTOR_RANGE r[2] = {};
         r[0] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, PASS_VIEWS, 0, 1, 0};
         r[1] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, MAT_VIEWS, 16, 2, 0};
-        D3D12_ROOT_PARAMETER p[5] = {};
+        D3D12_ROOT_PARAMETER p[8] = {};
         for (int i = 0; i < 3; i++) { p[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[i].Descriptor.ShaderRegister = (UINT)i; }
         for (int i = 0; i < 2; i++) { p[3 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; p[3 + i].DescriptorTable = {1, &r[i]}; }
+        for (int i = 0; i < 3; i++) { p[5 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; p[5 + i].Descriptor.ShaderRegister = (UINT)i; p[5 + i].Descriptor.RegisterSpace = 3; p[5 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; }
         D3D12_STATIC_SAMPLER_DESC s[6] = {};
         for (int i = 0; i < 6; i++) {
             s[i].ShaderRegister = (UINT)i;
@@ -222,19 +233,20 @@ public:
         s[2].Filter = s[5].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
         s[3].Filter = D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
         s[3].ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-        D3D12_ROOT_SIGNATURE_DESC d = {5, p, 6, s, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+        D3D12_ROOT_SIGNATURE_DESC d = {cap.rayQuery ? 8u : 5u, p, 6, s, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         ComPtr<ID3DBlob> code, err;
         check(serialize(&d, D3D_ROOT_SIGNATURE_VERSION_1, code.GetAddressOf(), err.GetAddressOf()), "D3D12SerializeRootSignature");
         check(dev->CreateRootSignature(0, code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(root.GetAddressOf())), "CreateRootSignature");
     }
 
     // ---- memory
-    ComPtr<ID3D12Resource> rawBuffer(uint64_t size, D3D12_HEAP_TYPE type, D3D12_RESOURCE_STATES state) {
+    ComPtr<ID3D12Resource> rawBuffer(uint64_t size, D3D12_HEAP_TYPE type, D3D12_RESOURCE_STATES state, bool writable = false) {
         D3D12_HEAP_PROPERTIES hp = {};
         hp.Type = type;
         D3D12_RESOURCE_DESC d = {};
         d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
         d.Width = size; d.Height = 1; d.DepthOrArraySize = 1; d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (writable) d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         ComPtr<ID3D12Resource> r;
         check(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(r.GetAddressOf())), "a buffer");
         return r;
@@ -342,7 +354,7 @@ public:
                 c->CopyBufferRegion(b->in, 0, r.res.Get(), at, size);
                 D3D12_RESOURCE_BARRIER x = {};
                 x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-                x.Transition = {b->in, 0, D3D12_RESOURCE_STATE_COPY_DEST, use == BufUse::Index ? D3D12_RESOURCE_STATE_INDEX_BUFFER : use == BufUse::Vertex ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : READ};
+                x.Transition = {b->in, 0, D3D12_RESOURCE_STATE_COPY_DEST, use == BufUse::Storage ? READ : (D3D12_RESOURCE_STATES)((use == BufUse::Index ? D3D12_RESOURCE_STATE_INDEX_BUFFER : D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER) | (cap.rayQuery ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : 0))};
                 c->ResourceBarrier(1, &x);
             }
         } else if (data) update(b.get(), data, size);
@@ -359,6 +371,87 @@ public:
         b->in = c.res.Get(); b->at = c.at + at; b->offset = at;
         b->version++;
     }
+    // ---- rays
+    void built(ID3D12GraphicsCommandList* c, ID3D12Resource* r) { D3D12_RESOURCE_BARRIER x = {}; x.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; x.UAV.pResource = r; c->ResourceBarrier(1, &x); }
+    void build(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& in, ID3D12Resource* to, ID3D12Resource* scratch) {
+        ComPtr<ID3D12GraphicsCommandList4> c4;
+        check(frames[cur].up.As(&c4), "ID3D12GraphicsCommandList4");
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC d = {};
+        d.DestAccelerationStructureData = to->GetGPUVirtualAddress();
+        d.Inputs = in;
+        d.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
+        c4->BuildRaytracingAccelerationStructure(&d, 0, nullptr);
+        built(frames[cur].up.Get(), to);
+    }
+    RayShape* rayShape(Buffer* vb, int count, Buffer* ib, int indices) override {
+        if (!cap.rayQuery || !vb || !ib || indices < 3 || vb->dynamic) return nullptr;
+        D3D12_RAYTRACING_GEOMETRY_DESC g = {};
+        g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        g.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
+        g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+        g.Triangles.IndexCount = (UINT)indices;
+        g.Triangles.VertexCount = (UINT)count;
+        g.Triangles.IndexBuffer = ((Buf*)ib)->at;
+        g.Triangles.VertexBuffer.StartAddress = ((Buf*)vb)->at;
+        g.Triangles.VertexBuffer.StrideInBytes = vb->stride;
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = {};
+        in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        in.NumDescs = 1;
+        in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        in.pGeometryDescs = &g;
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sz = {};
+        dev5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &sz);
+        auto s = std::make_unique<Shape>();
+        s->res = rawBuffer(sz.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, true);
+        ComPtr<ID3D12Resource> scratch = rawBuffer(sz.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, true);
+        uploads();
+        build(in, s->res.Get(), scratch.Get());
+        later([scratch] {});
+        return s.release();
+    }
+    void destroy(RayShape* r) override { if (r) later([s = (Shape*)r] { delete s; }); }
+    void rayScene(const std::vector<RayThing>& things, Buffer* t1, Buffer* t2) override {
+        if (!cap.rayQuery) return;
+        std::vector<D3D12_RAYTRACING_INSTANCE_DESC> all;
+        all.reserve(things.size());
+        for (const RayThing& t : things) {
+            if (!t.shape) continue;
+            D3D12_RAYTRACING_INSTANCE_DESC i = {};
+            memcpy(i.Transform, t.row, 48);
+            i.InstanceID = t.id & 0xFFFFFF;
+            i.InstanceMask = t.mask;
+            i.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | (t.opaque ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE);
+            i.AccelerationStructure = ((Shape*)t.shape)->res->GetGPUVirtualAddress();
+            all.push_back(i);
+        }
+        uploads();
+        uint64_t at;
+        Chunk& c = room(std::max<size_t>(1, all.size()) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC), D3D12_RAYTRACING_INSTANCE_DESCS_BYTE_ALIGNMENT, at);
+        if (!all.empty()) memcpy(c.ptr + at, all.data(), all.size() * sizeof all[0]);
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = {};
+        in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        in.NumDescs = (UINT)all.size();
+        in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        in.InstanceDescs = c.at + at;
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sz = {};
+        dev5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &sz);
+        Frame& f = frames[cur];
+        if (f.raysUsed == f.rays.size()) f.rays.emplace_back();
+        RayRoom& r = f.rays[f.raysUsed++];                                      // the card is done with the last use of this one
+        if (r.size < sz.ResultDataMaxSizeInBytes || r.scratchSize < sz.ScratchDataSizeInBytes) {
+            r.size = sz.ResultDataMaxSizeInBytes * 3 / 2;
+            r.scratchSize = sz.ScratchDataSizeInBytes * 3 / 2;
+            r.res = rawBuffer(r.size, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, true);
+            r.scratch = rawBuffer(r.scratchSize, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, true);
+        }
+        build(in, r.res.Get(), r.scratch.Get());
+        rayAt[0] = r.res->GetGPUVirtualAddress();
+        rayAt[1] = ((Buf*)t1)->at;
+        rayAt[2] = ((Buf*)t2)->at;
+    }
+
     void later(std::function<void()> f) { frames[cur].trash.push_back(std::move(f)); }
     void destroy(Texture* tt) override {
         if (!tt) return;
@@ -540,6 +633,7 @@ public:
         f.cmd->OMSetRenderTargets((UINT)d.color.size(), rt, FALSE, d.depth.tex ? &ds : nullptr);
         for (size_t i = 0; i < d.color.size(); i++) if (d.color[i].load == Load::Clear) f.cmd->ClearRenderTargetView(rt[i], d.color[i].clear, 0, nullptr);
         if (d.depth.tex && d.depth.load == Load::Clear) f.cmd->ClearDepthStencilView(ds, D3D12_CLEAR_FLAG_DEPTH, d.depth.clear[0], 0, 0, nullptr);
+        if (rayAt[0]) for (int i = 0; i < 3; i++) f.cmd->SetGraphicsRootShaderResourceView((UINT)(5 + i), rayAt[i]);
         viewport(0, 0, w, h);
         scissor(0, 0, w, h);
     }
@@ -629,6 +723,8 @@ public:
         f.trash.clear();
         for (Chunk& c : f.chunks) c.used = 0;
         f.chunk = 0;
+        f.raysUsed = 0;
+        for (auto& a : rayAt) a = 0;
         collect();
     }
     void end(bool vsync) override {

@@ -906,8 +906,21 @@ void Engine::bind() {
     def("clouds", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.clouds = (float)std::clamp(num(vm, argc, a, 0, k, "amount", 0.5), 0.0, 1.0); return Value::nil(); });
     def("sky_light", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.skyLight = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 10.0); return Value::nil(); });
     def("reflections", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.reflections = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 1.0); return Value::nil(); });
+    // quality("low" | "medium" | "high" | "ultra"): how much the graphics card has to do; "ultra" traces rays where the card can
+    def("quality", [this](VM& vm, int argc, Value* a, const KwArgs*) {
+        static const char* names[] = {"low", "medium", "high", "ultra"};
+        if (argc) {
+            const std::string q = vm.toStr(a[0]);
+            int found = -1;
+            for (int i = 0; i < 4; i++) if (q == names[i]) found = i;
+            if (found < 0) vm.fail("ValueError", "quality: low, medium, high or ultra");
+            fd.quality = found;
+        }
+        return Value::obj(vm.str(names[fd.quality < 0 ? 2 : fd.quality]));
+    });
     def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.smooth = argc < 1 || vm.truthy(a[0]); fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0); return Value::nil(); });
-    def("tone", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+    // film("agx" | "aces", contrast, saturation, grain): how light becomes the colours of the screen
+    def("film", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const Value curve = argOrKw(argc, a, 0, k, "curve");
         fd.tone = curve.isNil() || vm.toStr(curve) != "aces" ? 1 : 0;
         fd.contrast = (float)std::clamp(num(vm, argc, a, 1, k, "contrast", 1.2), 0.5, 2.0);

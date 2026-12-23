@@ -18,6 +18,10 @@ LIST |= {"shadowSkinVs": ("mesh.hlsl", "shadowVs", "vs", ["SKIN"]), "meshSkinVs"
 LIST |= {n: ("flat.hlsl", n, n[-2:].lower(), []) for n in ("flatVs", "flatPs", "lineVs", "linePs", "particleVs", "particlePs")}
 LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "skyPs", "envSkyPs", "envSpecularPs", "envDiffusePs", "cubeDownPs", "aoPs", "edgeBlurPs", "reflectPs", "hazePs", "hazeOverPs", "taaPs", "bloomDownPs", "bloomUpPs", "finalPs", "copyPs")}
 
+# ray tracing: shader model 6.5, not for Direct3D 11
+RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "gatherPs", "calmPs", "widenPs", "reflectRayPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"])}
+LIST |= RAYS
+
 def digest():
     h = hashlib.sha256()
     for p in sorted(SRC.glob("*.hlsl")): h.update(p.read_bytes().replace(b"\r\n", b"\n"))
@@ -32,11 +36,13 @@ def build(name, tmp):
     file, entry, stage, defs = LIST[name]
     res, errors = {}, []
     d = [x for k in defs for x in ("-D", k)]
-    for kind, extra in (("spirv", ["-spirv", "-fspv-target-env=vulkan1.1", "-fvk-b-shift", "0", "0", "-fvk-s-shift", "16", "0", "-fvk-use-dx-layout"]), ("dxil", ["-Qstrip_debug", "-Qstrip_reflect"])):
+    model = "6_5" if name in RAYS else "6_0"
+    for kind, extra in (("spirv", ["-spirv", "-fspv-target-env=vulkan1.1" + ("spirv1.4" if name in RAYS else ""), "-fvk-b-shift", "0", "0", "-fvk-s-shift", "16", "0", "-fvk-use-dx-layout"]), ("dxil", ["-Qstrip_debug", "-Qstrip_reflect"])):
         out = tmp / f"{name}.{kind}"
-        code, text = run([DXC, "-T", f"{stage}_6_0", "-E", entry, "-O3", *d, *extra, file, "-Fo", str(out), *(["-fspv-entrypoint-name=main"] if kind == "spirv" else [])])
+        code, text = run([DXC, "-T", f"{stage}_{model}", "-E", entry, "-O3", *d, *extra, file, "-Fo", str(out), *(["-fspv-entrypoint-name=main"] if kind == "spirv" else [])])
         if code: errors.append(f"{name} ({kind}): {text[:3000]}")
         else: res[kind] = out.read_bytes()
+    if name in RAYS: return name, res, errors
     out = tmp / f"{name}.dxbc"
     env = {k: os.environ[k] for k in ("HOME", "PATH", "SystemRoot", "TEMP", "WINEPREFIX") if k in os.environ} | {"WINEDEBUG": "-all"}
     for _ in range(4):                      # Wine sometimes loses its server while starting
@@ -64,7 +70,7 @@ def main():
             lines += [",".join(map(str, data[i:i + 48])) + "," for i in range(0, len(data), 48)]
             lines.append("};")
     lines += ["const ShaderCode all[] = {"]
-    lines += [f'    {{"{n}", {n}_spirv, {n}_dxil, {n}_dxbc, sizeof {n}_spirv, sizeof {n}_dxil, sizeof {n}_dxbc}},' for n, _, _ in done]
+    lines += [f'    {{"{n}", {n}_spirv, {n}_dxil, {f"{n}_dxbc" if "dxbc" in r else "nullptr"}, sizeof {n}_spirv, sizeof {n}_dxil, {f"sizeof {n}_dxbc" if "dxbc" in r else "0"}}},' for n, r, _ in done]
     lines += ["};", "}  // namespace", "", "const ShaderCode* findShader(const char* name) {", "    for (const ShaderCode& s : all) if (!strcmp(s.name, name)) return &s;", "    return nullptr;", "}", "", "}  // namespace vxe::gpu", ""]
     OUT.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     print(f"{len(done)} shaders, {sum(len(d) for _, r, _ in done for d in r.values()) // 1024} KB")

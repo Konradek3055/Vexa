@@ -16,13 +16,15 @@ namespace vxe {
 
 /** How much work the renderer puts into the picture. */
 struct Quality {
-    int level = 2;                      // 0 phones, 1 medium, 2 high
+    int level = 2;                      // 0 phones, 1 medium, 2 high, 3 ultra: rays, where the card has them
     int shadowSize = 2048, cascades = 4, lampSize = 1024, lampMaps = 12;
-    bool occlusion = true, reflections = true, haze = true;
+    bool occlusion = true, reflections = true, haze = true, rays = false;
     float shadowDistance = 0;           // 0: from the scene
     static Quality low();
     static Quality medium();
     static Quality high() { return {}; }
+    static Quality ultra() { Quality q; q.level = 3; q.rays = true; return q; }
+    static Quality of(int level) { return level <= 0 ? low() : level == 1 ? medium() : level == 2 ? high() : ultra(); }
 };
 
 /** What has to be kept between the frames of one picture: a game view and a scene view have one each. */
@@ -30,6 +32,7 @@ class ViewState {
 public:
     int w = 0, h = 0, now = 0;
     gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr;
+    gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
     bool hasLast = false;
@@ -39,10 +42,16 @@ public:
 /** The meshes and textures of one Engine on the GPU; two engines (the editor's scene and the running game) must not share them. */
 class SceneAssets {
 public:
-    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; };
+    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; };
     struct Tex { gpu::Texture* t = nullptr; int version = 0; };
     std::vector<Mesh> meshes;
     std::vector<Tex> textures;
+    // what rays need: every triangle in one buffer, a small copy of every picture in one texture
+    std::vector<uint32_t> rayTris;
+    gpu::Buffer* rayTriBuf = nullptr;
+    size_t rayTrisOnCard = 0;
+    gpu::Texture* rayColors = nullptr;
+    std::vector<std::pair<int, int>> rayLayers;             // texture, its version
 };
 
 class SceneRenderer {
@@ -56,6 +65,8 @@ public:
     void drop(SceneAssets& a);
     /** Views made before have to be dropped first. */
     void setQuality(const Quality& q);
+    /** The quality a game asked for, if it is another one than now. */
+    void follow(const FrameData& fd, ViewState& v) { if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(Quality::of(fd.quality)); } }
 
     struct Stats { int draws = 0, instances = 0, triangles = 0, culled = 0, lights = 0; } stats;
 
@@ -70,7 +81,7 @@ private:
     bool ready = false;
     SceneAssets* own = nullptr;             // of the picture that is being drawn
     gpu::Texture *atlas = nullptr, *flatNormal = nullptr, *black = nullptr, *sunMap = nullptr, *lampMap = nullptr, *sky = nullptr, *skyBlur = nullptr, *skyDiffuse = nullptr;
-    Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, flat, lines;
+    Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, flat, lines, rayThings;
     std::vector<float> skyKey;
     int skyAge = 0;
     bool lampShadow = false;
@@ -85,6 +96,8 @@ private:
     Mesh& mesh(size_t i, MeshData& md);
     void drawBatches(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, int kind, gpu::Format color, gpu::Format depth);
     void full(const char* ps, const std::vector<gpu::View>& in, const void* constants, size_t size, gpu::Target out, gpu::Format f, gpu::Blend blend = gpu::Blend::Off, const char* name = "", std::vector<gpu::Texture*> reads = {});
+    void rayLight(ViewState& v, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures);
+    int rayLayer(int tex, std::vector<TextureData>& textures);
     void updateSky(const FrameData& fd);
     void draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& b, gpu::Format f);
 };

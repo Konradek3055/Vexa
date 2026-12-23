@@ -86,6 +86,11 @@ constexpr int PASS_TEX = 10, PASS_BUF = 6, PASS_VIEWS = PASS_TEX + PASS_BUF, MAT
 
 struct Caps { std::string device; bool rayQuery = false, bc = false, astc = false, software = false, depthClamp = true; int maxTexture = 8192; float maxAnisotropy = 1; };
 
+/** The shape of a mesh, as rays see it (Caps::rayQuery). */
+struct RayShape { virtual ~RayShape() = default; };
+/** A mesh somewhere in the scene of the rays. row: model → world, three rows of four. id: InstanceID() in the shader. mask: which rays see it. */
+struct RayThing { RayShape* shape = nullptr; float row[12] = {}; uint32_t id = 0; uint8_t mask = 0xFF; bool opaque = true; };
+
 /** The window to draw in; native = HWND, ANativeWindow*, or for Vulkan elsewhere a function that makes the VkSurfaceKHR from the VkInstance. */
 struct Window {
     void* native = nullptr;
@@ -113,6 +118,12 @@ public:
 
     /** A set with these views; made once, found again by its contents. */
     Set* set(int slot, const std::vector<View>& views);
+
+    /** Positions are the first three floats of a vertex; the indices are 32 bit. */
+    virtual RayShape* rayShape(Buffer* verts, int count, Buffer* index, int indices) { (void)verts; (void)count; (void)index; (void)indices; return nullptr; }
+    virtual void destroy(RayShape* s) { (void)s; }
+    /** The scene of the rays for the passes that follow, made anew in every frame, outside of a pass. Shaders see it in space3: t0 the scene, t1 and t2 the two buffers. */
+    virtual void rayScene(const std::vector<RayThing>& things, Buffer* t1, Buffer* t2) { (void)things; (void)t1; (void)t2; }
 
     /** false: the window has no size or was lost, skip the frame. */
     virtual bool begin() = 0;

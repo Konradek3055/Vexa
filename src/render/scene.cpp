@@ -86,6 +86,7 @@ std::vector<uint8_t> withMips(const TextureData& t, int& mips) {
 
 void SceneRenderer::init() {
     ready = true;
+    if (!dev.caps().rayQuery) quality.rays = false;
     std::vector<uint8_t> px(font::atlas, font::atlas + font::ATLAS_W * font::ATLAS_H);
     for (int y = font::ATLAS_H - 3; y < font::ATLAS_H; y++) for (int x = font::ATLAS_W - 3; x < font::ATLAS_W; x++) px[(size_t)(y * font::ATLAS_W + x)] = 255;      // white, for shapes
     atlas = dev.texture({font::ATLAS_W, font::ATLAS_H, Format::R8, 1, 1, SAMPLED, false, "font"}, px.data());
@@ -104,22 +105,27 @@ void SceneRenderer::setQuality(const Quality& q) {
     skyKey.clear();
     ready = false;
     quality = q;
+    if (!dev.caps().rayQuery) quality.rays = false;
 }
 
 SceneRenderer::~SceneRenderer() {
     for (Texture* t : {atlas, flatNormal, black, sunMap, lampMap, sky, skyBlur, skyDiffuse}) if (t) dev.destroy(t);
-    for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &flat, &lines}) if (g->b) dev.destroy(g->b);
+    for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
 }
 
 void SceneRenderer::drop(SceneAssets& a) {
     for (Mesh& m : a.meshes) for (Buffer* b : {m.verts, m.index, m.skin}) if (b) dev.destroy(b);
+    for (Mesh& m : a.meshes) dev.destroy(m.shape);
     for (Tex& t : a.textures) if (t.t) dev.destroy(t.t);
+    if (a.rayTriBuf) dev.destroy(a.rayTriBuf);
+    if (a.rayColors) dev.destroy(a.rayColors);
+    a.rayTriBuf = nullptr; a.rayColors = nullptr; a.rayTris.clear(); a.rayLayers.clear(); a.rayTrisOnCard = 0;
     a.meshes.clear();
     a.textures.clear();
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.aoRaw, v.ao, v.reflect, v.haze, v.mask}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -140,6 +146,12 @@ void SceneRenderer::makeTargets(ViewState& v, int w, int h) {
     if (quality.occlusion) { v.aoRaw = make(Format::R8, hw, hh, "occlusion raw"); v.ao = make(Format::R8, w, h, "occlusion"); }
     if (quality.reflections) v.reflect = make(COLOR, w, h, "reflections");
     if (quality.haze) v.haze = make(COLOR, hw, hh, "haze");
+    if (quality.rays) {
+        for (int i = 0; i < 2; i++) { v.bounce[i] = make(COLOR, hw, hh, "bounced light"); v.bounceMeta[i] = make(Format::RGBA16F, hw, hh, "bounced light: where"); }
+        v.bounceNew = make(COLOR, hw, hh, "bounced light: new");
+        v.bounceCalm = make(COLOR, hw, hh, "bounced light: smooth");
+        v.bounceFull = make(COLOR, w, h, "bounced light: full size");
+    }
     for (int gw = hw, gh = hh; v.glow.size() < 7 && std::min(gw, gh) >= 4; gw = (gw + 1) / 2, gh = (gh + 1) / 2) v.glow.push_back(make(GLOW, gw, gh, "glow"));
 }
 
@@ -161,6 +173,7 @@ SceneRenderer::Mesh& SceneRenderer::mesh(size_t i, MeshData& md) {
     Mesh& g = own->meshes[i];
     if (g.verts && g.version == md.version) return g;
     for (Buffer* b : {g.verts, g.index, g.skin}) if (b) dev.destroy(b);
+    dev.destroy(g.shape);
     g = Mesh();
     g.version = md.version;
     if (md.verts.size() < 24 || md.idx.size() < 3) return g;
@@ -226,6 +239,105 @@ void SceneRenderer::updateSky(const FrameData& fd) {
     for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("envDiffusePs", {{}, {}, {}, {}, {}, sky}, a, sizeof a, {skyDiffuse, 0, face}, COLOR, Blend::Off, "sky light"); }
 }
 
+// ---------------------------------------------------------------------------------------------- rays
+
+/** The small copy of a texture for the rays: its layer, -1 = none. */
+int SceneRenderer::rayLayer(int tex, std::vector<TextureData>& t) {
+    if (tex < 0 || tex >= (int)t.size() || t[(size_t)tex].w < 1 || t[(size_t)tex].rgba.empty()) return -1;
+    auto& l = own->rayLayers;
+    for (size_t i = 0; i < l.size(); i++) if (l[i].first == tex) { if (l[i].second != t[(size_t)tex].version && own->rayColors) { dev.destroy(own->rayColors); own->rayColors = nullptr; } l[i].second = t[(size_t)tex].version; return (int)i; }
+    if (l.size() >= 256) return -1;
+    l.push_back({tex, t[(size_t)tex].version});
+    if (own->rayColors && own->rayColors->d.layers < (int)l.size()) { dev.destroy(own->rayColors); own->rayColors = nullptr; }
+    return (int)l.size() - 1;
+}
+
+void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures) {
+    struct Thing { F4 color, emissive, uv; int32_t at[4]; };
+    std::vector<Thing> things;
+    std::vector<RayThing> scene;
+    const size_t layersBefore = own->rayLayers.size();
+    if (own->rayTris.size() > (48u << 20)) {                  // full of shapes that no longer exist: begin again
+        for (Mesh& m : own->meshes) { dev.destroy(m.shape); m.shape = nullptr; }
+        own->rayTris.clear();
+        own->rayTrisOnCard = SIZE_MAX;
+    }
+    for (const Item3D& it : fd.items) {
+        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.color.a < 0.999f || it.mat.alpha == 2 || it.boneOffset >= 0) continue;
+        const bool unlit = !it.lit || it.mat.unlit;
+        if (unlit && !it.castShadow) continue;                                                // a painted sky
+        Mesh& g = own->meshes[(size_t)it.mesh];
+        const MeshData& md = meshes[(size_t)it.mesh];
+        if (!g.verts) continue;
+        if (!g.shape) {
+            g.shape = dev.rayShape(g.verts, (int)(md.verts.size() / 8), g.index, g.count);
+            if (!g.shape) continue;
+            g.rayTri = (uint32_t)(own->rayTris.size() / 6);
+            auto normal = [](const float* n) {
+                const float k = std::fabs(n[0]) + std::fabs(n[1]) + std::fabs(n[2]), inv = k > 1e-9f ? 1 / k : 0;
+                float x = n[0] * inv, z = n[2] * inv;
+                if (n[1] < 0) { const float ox = x; x = (1 - std::fabs(z)) * (ox >= 0 ? 1.0f : -1.0f); z = (1 - std::fabs(ox)) * (z >= 0 ? 1.0f : -1.0f); }
+                return (uint32_t)(uint16_t)(int16_t)std::lround(x * 32767) | (uint32_t)(uint16_t)(int16_t)std::lround(z * 32767) << 16;
+            };
+            auto half = [](float f) {
+                uint32_t b; std::memcpy(&b, &f, 4);
+                const int e = (int)(b >> 23 & 255) - 112;
+                return (b >> 16 & 0x8000) | (e <= 0 ? 0 : e >= 31 ? 0x7BFF : (uint32_t)e << 10 | (b >> 13 & 1023));
+            };
+            for (size_t k = 0; k + 2 < md.idx.size(); k += 3) {
+                for (size_t j = 0; j < 3; j++) own->rayTris.push_back(normal(&md.verts[(size_t)md.idx[k + j] * 8 + 3]));
+                for (size_t j = 0; j < 3; j++) { const float* q = &md.verts[(size_t)md.idx[k + j] * 8 + 6]; own->rayTris.push_back(half(q[0]) | half(q[1]) << 16); }
+            }
+        }
+        const Material& m = it.mat;
+        Thing t;
+        t.color = lin(it.color, it.color.a);
+        if (m.pattern > 0) {
+            const F4 pc = lin(m.patColor, m.patColor.a);
+            const float k = pc.w * (m.pattern == 2 || m.pattern == 5 ? 0.12f : 0.5f);
+            t.color.x += (pc.x - t.color.x) * k; t.color.y += (pc.y - t.color.y) * k; t.color.z += (pc.z - t.color.z) * k;
+        }
+        const int color = rayLayer(m.texAlbedo, textures), glow = rayLayer(m.texEmissive, textures);
+        t.emissive = {m.emissive.r * 2 + t.color.x * it.emissive * 2, m.emissive.g * 2 + t.color.y * it.emissive * 2, m.emissive.b * 2 + t.color.z * it.emissive * 2, m.alpha == 1 ? m.cutoff : -1};
+        if (unlit) { t.emissive.x += t.color.x; t.emissive.y += t.color.y; t.emissive.z += t.color.z; t.color.x = t.color.y = t.color.z = 0; }
+        t.uv = {m.uvScale[0], m.uvScale[1], m.texMR >= 0 ? 0 : m.metal, 0};
+        t.at[0] = (int32_t)g.rayTri; t.at[1] = color; t.at[2] = glow; t.at[3] = 0;
+        RayThing r;
+        r.shape = g.shape;
+        rows(it.model, r.row);
+        r.id = (uint32_t)things.size();
+        r.mask = it.castShadow ? 3 : 1;                                                       // 1: seen, 2: throws shadows
+        r.opaque = m.alpha != 1;
+        scene.push_back(r);
+        things.push_back(t);
+    }
+    if (own->rayTriBuf && own->rayTrisOnCard != own->rayTris.size()) { dev.destroy(own->rayTriBuf); own->rayTriBuf = nullptr; }
+    if (!own->rayTriBuf) {
+        static const uint32_t none[6] = {};
+        own->rayTriBuf = own->rayTris.empty() ? dev.buffer(BufUse::Storage, 24, 24, none) : dev.buffer(BufUse::Storage, own->rayTris.size() * 4, 24, own->rayTris.data());
+        own->rayTrisOnCard = own->rayTris.size();
+    }
+    if (!own->rayColors || own->rayLayers.size() > layersBefore) {
+        const int size = 256, layers = std::max(2, (int)(own->rayLayers.size() + 7) / 8 * 8);
+        if (own->rayColors) dev.destroy(own->rayColors);
+        std::vector<uint8_t> px((size_t)size * size * 4 * (size_t)layers, 255);
+        for (size_t l = 0; l < own->rayLayers.size(); l++) {
+            const TextureData& t = textures[(size_t)own->rayLayers[l].first];
+            uint8_t* o = &px[l * size * size * 4];
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++, o += 4) {
+                // the average of up to 4 × 4 pixels under this one
+                const int x0 = x * t.w / size, x1 = std::max(x0 + 1, (x + 1) * t.w / size), y0 = y * t.h / size, y1 = std::max(y0 + 1, (y + 1) * t.h / size), sx = std::max(1, (x1 - x0) / 4), sy = std::max(1, (y1 - y0) / 4);
+                int sum[4] = {}, n = 0;
+                for (int b = y0; b < y1; b += sy) for (int a = x0; a < x1; a += sx, n++) for (int c = 0; c < 4; c++) sum[c] += t.rgba[((size_t)b * (size_t)t.w + (size_t)a) * 4 + (size_t)c];
+                for (int c = 0; c < 4; c++) o[c] = (uint8_t)(sum[c] / n);
+            }
+        }
+        own->rayColors = dev.texture({size, size, Format::SRGBA8, 1, layers, SAMPLED, false, "textures for rays"}, px.data());
+    }
+    fill(rayThings, BufUse::Storage, things.data(), things.size() * sizeof(Thing), sizeof(Thing));
+    dev.rayScene(scene, rayThings.b, own->rayTriBuf);
+}
+
 /** kind: 0 shadow, 1 depth and normals, 2 light, 3 light of transparent things, 4 mask of the selection */
 void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& textures, const std::vector<float>& planes, int kind, Format color, Format depth) {
     const Pipeline* bound = nullptr;
@@ -241,7 +353,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         if (kind == 0) { d.vs = b.skinned ? "shadowSkinVs" : "shadowVs"; d.ps = b.cut ? "shadowCutPs" : ""; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; d.slopeBias = -1.5f; d.bias = -1; d.clampDepth = !lampShadow; }
         else {
             d.vs = b.skinned ? "meshSkinVs" : "meshVs";
-            d.ps = kind == 1 ? "prePs" : kind == 4 ? "maskPs" : "litPs";
+            d.ps = kind == 1 ? "prePs" : kind == 4 ? "maskPs" : quality.rays ? "litRayPs" : "litPs";
             d.color = {color};
             if (kind == 1) { d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
             else if (kind == 2) d.cmp = Cmp::Equal;
@@ -452,7 +564,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     std::vector<Lamp> lamps;
     const std::vector<float> camPlanes = planesOf(fb.viewProjStill, false);
     for (const Light& l : fd.lights) {
-        if (l.range <= 0 || l.intensity <= 0 || !sees(camPlanes, l.pos, l.range)) continue;
+        if (l.range <= 0 || l.intensity <= 0 || (!sees(camPlanes, l.pos, l.range) && !(quality.rays && (l.pos - fd.camPos).len() < l.range + 25))) continue;
         const float d = std::max(1.0f, (l.pos - fd.camPos).len());
         lamps.push_back({&l, l.intensity * l.range / d * (l.type == 1 ? 1.5f : 1.0f), -1});
     }
@@ -478,7 +590,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.color = {lin(L.color.r) * L.intensity, lin(L.color.g) * L.intensity, lin(L.color.b) * L.intensity, 0};
         const V3 d = L.dir.norm();
         o.dir = {d.x, d.y, d.z, (float)L.type};
-        o.cone = {L.inner, L.outer, (float)l.map, 0};
+        o.cone = {L.inner, L.outer, (float)l.map, L.shadow ? 1.0f : 0.0f};
         ld.push_back(o);
     }
     stats.lights = (int)lamps.size();
@@ -512,6 +624,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         fill(lights, BufUse::Storage, ld.data(), ld.size() * sizeof(LightData), sizeof(LightData));
         fill(lampMatrix, BufUse::Storage, lampVP.data(), lampVP.size() * 64, 64);
     }
+
+    if (quality.rays) rayLight(v, fd, meshes, textures);
 
     const bool ao = quality.occlusion && fd.ssao > 0, mirror = quality.reflections && fd.reflections > 0 && v.hasLast, air = quality.haze && fd.haze > 0;
     fb.camPos = {fd.camPos.x, fd.camPos.y, fd.camPos.z, NEAR};
@@ -561,6 +675,37 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         drawBatches(fd, textures, camPlanes, 1, Format::None, Format::D32F);
         dev.endPass();
     }
+    if (quality.rays) {
+        Texture *before = v.bounce[(v.now + 1) & 1], *beforeMeta = v.bounceMeta[(v.now + 1) & 1], *now = v.bounce[v.now & 1], *meta = v.bounceMeta[v.now & 1];
+        const float bw = (float)now->d.w, bh = (float)now->d.h;
+        float k[16] = {v.hasLast ? 1.0f : 0.0f, 0, 0, 0, bw, bh};
+        std::vector<View> in(16);
+        in[0] = v.depth; in[1] = v.normal; in[5] = skyBlur; in[6] = before; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
+        full("bouncePs", in, k, sizeof k, {v.bounceNew}, COLOR, Blend::Off, "light by rays");
+        {
+            PassDesc p;
+            p.color = {{now}, {meta}};
+            p.reads = {v.depth, v.normal, v.motion, v.bounceNew, before, beforeMeta};
+            p.name = "light by rays: gather";
+            dev.pass(p);
+            PipeDesc d;
+            d.vs = "fullVs"; d.ps = "gatherPs"; d.color = {COLOR, Format::RGBA16F};
+            dev.bind(dev.pipeline(d));
+            std::vector<View> g(16);
+            g[0] = v.depth; g[1] = v.normal; g[2] = v.bounceNew; g[3] = v.motion; g[6] = before; g[9] = beforeMeta;
+            dev.bind(dev.set(0, g));
+            dev.constants(1, k, sizeof k);
+            dev.draw(3);
+            dev.endPass();
+        }
+        std::vector<View> c(16);
+        c[0] = v.depth; c[1] = v.normal; c[9] = meta;
+        k[0] = 1 / bw; k[1] = 1 / bh;
+        Texture* chain[4] = {now, v.bounceCalm, v.bounceNew, v.bounceCalm};
+        for (int i = 0; i < 3; i++) { c[2] = chain[i]; k[2] = (float)(1 << i); full("calmPs", c, k, sizeof k, {chain[i + 1]}, COLOR, Blend::Off, "light by rays: smooth"); }
+        c[2] = v.bounceCalm;
+        full("widenPs", c, k, sizeof k, {v.bounceFull}, COLOR, Blend::Off, "light by rays: full size");
+    }
     if (ao) {
         const float radius = 1.1f, k[16] = {radius, 1.0f + fd.ssao * 0.8f, quality.level > 1 ? 3.0f : 2.0f, quality.level > 1 ? 5.0f : 4.0f};
         full("aoPs", {v.depth, v.normal}, k, sizeof k, {v.aoRaw}, Format::R8, Blend::Off, "ambient occlusion");
@@ -569,14 +714,19 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     if (mirror) {
         const float k[16] = {quality.level > 1 ? 40.0f : 24.0f};
-        full("reflectPs", {v.depth, v.normal, v.history[(v.now + 1) & 1]}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
+        if (quality.rays) {
+            std::vector<View> in(16);
+            in[0] = v.depth; in[1] = v.normal; in[2] = v.history[(v.now + 1) & 1]; in[5] = skyBlur; in[6] = v.bounce[(v.now + 1) & 1]; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
+            full("reflectRayPs", in, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
+        } else full("reflectPs", {v.depth, v.normal, v.history[(v.now + 1) & 1]}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
     }
 
     // ---- light
-    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.reflect : black, {}, {}, {}, {}, instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
+    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.reflect : black, quality.rays ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(), {}, {}, instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
     std::vector<Texture*> litReads = {sunMap, lampMap, skyBlur, skyDiffuse};
     if (ao) litReads.push_back(v.ao);
     if (mirror) litReads.push_back(v.reflect);
+    if (quality.rays) litReads.push_back(v.bounceFull);
     {
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Clear}};

@@ -99,6 +99,7 @@ struct FrameData {
     float skyLight = 1;                     // strength of the light from the surroundings
     int tone = 1;                           // tone curve: 0 ACES, 1 AgX
     float contrast = 1.3f, saturation = 1.25f, grain = 0, sharpness = 0.6f;
+    int quality = -1;                   // what the game asked for: 0 low … 3 ultra, -1 the program around it decides
     bool smooth = true;                     // temporal anti-aliasing
     bool grid = false;                      // floor grid (scene view in the editor)
     std::vector<std::pair<V3, V3>> lines;   // helper lines (editor: colliders, lights)

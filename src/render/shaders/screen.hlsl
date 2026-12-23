@@ -7,7 +7,6 @@ Texture2D T2 : PASS(2);
 Texture2D T3 : PASS(3);
 Texture2DArray<float> SunShadow : PASS(4);
 TextureCube Cube : PASS(5);
-Texture2D T6 : PASS(6);
 cbuffer PassData : register(b1) { float4 A; float4 B; float4 C; float4 D; };
 
 Full fullVs(uint id : SV_VertexID) {
@@ -134,21 +133,24 @@ float4 edgeBlurPs(Full i) : SV_Target {
 }
 
 // ---- reflections of what is on the screen: T0 depth, T1 normals and roughness, T2 the last picture
+/** A rough surface: a slightly different mirror in every pixel and frame, averaged over time. */
+float3 mirrorNormal(float4 nr, float2 px) {
+    float3 n = normalize(nr.xyz);
+    if (nr.w <= 0.08) return n;
+    const float r1 = ign(px, Look.w), r2 = ign(px + 71.0, Look.w);
+    float3 t, b;
+    frameOf(n, t, b);
+    const float a = nr.w * nr.w, u = r2 * 0.75, c = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), s = sqrt(1.0 - c * c), phi = r1 * 2.0 * PI;
+    return normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * c);
+}
 float4 reflectPs(Full i) : SV_Target {
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     const float4 nr = T1.SampleLevel(Point, i.uv, 0);
     const float fadeRough = 1.0 - smoothstep(0.35, 0.65, nr.w);
     if (d0 <= 0.0 || fadeRough <= 0.0) return 0.0;
     const float3 w = worldAt(i.uv, d0), V = normalize(CamPos.xyz - w);
-    float3 n = normalize(nr.xyz);
-    // a rough surface: a slightly different mirror in every pixel and frame, averaged over time
-    const float r1 = ign(i.pos.xy, Look.w), r2 = ign(i.pos.xy + 71.0, Look.w);
-    if (nr.w > 0.08) {
-        float3 t, b;
-        frameOf(n, t, b);
-        const float a = nr.w * nr.w, u = r2 * 0.75, c = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), s = sqrt(1.0 - c * c), phi = r1 * 2.0 * PI;
-        n = normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * c);
-    }
+    const float r1 = ign(i.pos.xy, Look.w);
+    const float3 n = mirrorNormal(nr, i.pos.xy);
     const float3 dir = reflect(-V, n);
     if (dot(dir, nr.xyz) <= 0.0) return 0.0;
     const float dist0 = distanceOf(d0);

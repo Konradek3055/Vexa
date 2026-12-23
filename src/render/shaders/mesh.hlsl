@@ -13,7 +13,7 @@ struct Instance {
 };
 static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096;
 
-struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six)
+struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six), wants shadows
 
 Texture2DArray<float> SunShadow : PASS(0);
 Texture2DArray<float> SpotShadow : PASS(1);
@@ -21,12 +21,17 @@ Texture2D<float> Occlusion : PASS(2);
 TextureCube EnvSpecular : PASS(3);
 TextureCube EnvDiffuse : PASS(4);
 Texture2D Reflections : PASS(5);
+Texture2D Bounce : PASS(6);            // light from other surfaces, by rays; a: how far they went
 StructuredBuffer<Instance> Instances : PASS(10);
 StructuredBuffer<Light> Lights : PASS(11);
 StructuredBuffer<uint> Clusters : PASS(12);
 StructuredBuffer<uint> LightList : PASS(13);
 StructuredBuffer<float4> Bones : PASS(14);
 StructuredBuffer<float4x4> SpotMatrix : PASS(15);
+#ifdef RAYS
+#define HAS_LIGHTS
+#include "raylib.hlsl"
+#endif
 
 Texture2D AlbedoTex : MATERIAL(16);
 Texture2D NormalTex : MATERIAL(17);
@@ -304,6 +309,15 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
                 if (l.dir.w < 0.5) { const float3 m = abs(d); map += m.x > m.y && m.x > m.z ? (d.x < 0.0 ? 0 : 1) : m.y > m.z ? (d.y < 0.0 ? 2 : 3) : (d.z < 0.0 ? 4 : 5); }
                 att *= spotShadow(map, i.world, s.face, px);
             }
+#ifdef RAYS
+            else if (l.cone.w > 0.0 && dot(s.n, L) > 0.0) {         // no map for this lamp: a ray to a point in it
+                const float2 u = spread(px + k * 17.0, Look.w);
+                const float c = u.x * 2.0 - 1.0, q = sqrt(1.0 - c * c), a = u.y * 6.2831853;
+                const float3 to = d + float3(q * cos(a), q * sin(a), c) * 0.06 - s.face * 0.015;
+                const float rr = length(to);
+                if (blocked(i.world + s.face * 0.015, to / rr, rr - 0.13)) continue;
+            }
+#endif
             col += shade(s, V, L, F0, l.color.rgb * att * 4.0, 0.00002);
         }
         // light from the surroundings
@@ -318,8 +332,17 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
         // light that surfaces throw at each other: near white ones corners stay brighter
         const float3 bounce = max(ao.xxx, ((2.0404 * s.base - 0.3324) * ao - 4.7951 * s.base + 0.6417) * ao * ao + (2.7552 * s.base + 0.6903) * ao);
         spec *= specOcc;
+        float3 around = irr * Ambient.rgb * SkyBottom.w * bounce;
+#ifdef RAYS
+        if ((I.flags.x & BLENDED) == 0) {
+            const float4 b = Bounce.SampleLevel(Clamp, uv, 0);
+            const float open = saturate(luma(b.rgb) / max(luma(EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb) * SkyBottom.w, 1e-4));      // indoors no sky is mirrored
+            spec *= lerp(0.06, 1.0, open);
+            around = b.rgb * lerp(1.0, bounce, 0.55);
+        }
+#endif
         if (Look.z > 0.0 && (I.flags.x & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); spec = lerp(spec, ssr.rgb, ssr.a * Look.z); }
-        col += (s.base * (1.0 - s.metal) * (1.0 - E) * irr * Ambient.rgb * SkyBottom.w * bounce + spec * E);
+        col += s.base * (1.0 - s.metal) * (1.0 - E) * around + spec * E;
     }
     // fog of the scene
     const float f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));

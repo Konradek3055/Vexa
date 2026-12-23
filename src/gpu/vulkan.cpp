@@ -29,7 +29,7 @@ namespace {
 
 #define VK_GLOBAL(X) X(vkCreateInstance) X(vkEnumerateInstanceLayerProperties) X(vkEnumerateInstanceExtensionProperties)
 #define VK_INSTANCE(X) X(vkDestroyInstance) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceMemoryProperties) \
-    X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceFormatProperties) X(vkEnumerateDeviceExtensionProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr)
+    X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceFormatProperties) X(vkEnumerateDeviceExtensionProperties) X(vkGetPhysicalDeviceFeatures2) X(vkGetPhysicalDeviceProperties2) X(vkCreateDevice) X(vkGetDeviceProcAddr)
 #define VK_SURFACE(X) X(vkDestroySurfaceKHR) X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceSurfacePresentModesKHR)
 #define VK_DEVICE(X) X(vkDestroyDevice) X(vkGetDeviceQueue) X(vkDeviceWaitIdle) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences) X(vkResetFences) \
     X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkResetCommandPool) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) \
@@ -42,8 +42,10 @@ namespace {
     X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdCopyBuffer) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp)
 #define VK_SWAP(X) X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
 
+#define VK_RAYS(X) X(vkCreateAccelerationStructureKHR) X(vkDestroyAccelerationStructureKHR) X(vkGetAccelerationStructureBuildSizesKHR) X(vkCmdBuildAccelerationStructuresKHR) X(vkGetAccelerationStructureDeviceAddressKHR) X(vkGetBufferDeviceAddressKHR)
+
 #define X(f) PFN_##f f = nullptr;
-struct Fn { PFN_vkGetInstanceProcAddr gipa = nullptr; VK_GLOBAL(X) VK_INSTANCE(X) VK_SURFACE(X) VK_DEVICE(X) VK_SWAP(X) };
+struct Fn { PFN_vkGetInstanceProcAddr gipa = nullptr; VK_GLOBAL(X) VK_INSTANCE(X) VK_SURFACE(X) VK_DEVICE(X) VK_SWAP(X) VK_RAYS(X) };
 #undef X
 
 [[noreturn]] void die(const std::string& what) { throw std::runtime_error(what); }
@@ -90,6 +92,10 @@ struct Buf : Buffer { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceSize offset = 0;
 struct Pipe : Pipeline { PipeDesc d; VkPipeline p = VK_NULL_HANDLE; };
 struct VkSetX : Set { VkDescriptorSet set = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE; };
 
+struct Shape : RayShape { VkAccelerationStructureKHR as = VK_NULL_HANDLE; VkBuffer buffer = VK_NULL_HANDLE; Piece mem; VkDeviceAddress address = 0; };
+/** Room for the scene of the rays in one frame. */
+struct RayRoom { VkAccelerationStructureKHR as = VK_NULL_HANDLE; VkBuffer buffer = VK_NULL_HANDLE, scratch = VK_NULL_HANDLE; Piece mem, scratchMem; VkDeviceSize size = 0, scratchSize = 0; VkDescriptorSet set = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE; };
+
 /** Memory of one frame for constants and dynamic buffers. */
 struct Chunk { VkBuffer buffer = VK_NULL_HANDLE; Piece mem; VkDeviceSize size = 0, used = 0; VkDescriptorSet constants = VK_NULL_HANDLE; };
 constexpr VkDeviceSize CONST_RANGE = 16384;
@@ -105,6 +111,8 @@ struct Frame {
     std::vector<Chunk> chunks;
     size_t chunk = 0;
     std::vector<std::function<void()>> trash;
+    std::vector<RayRoom> rays;
+    size_t raysUsed = 0;
 };
 constexpr int FRAMES = 2, QUERIES = 128;
 
@@ -131,7 +139,8 @@ public:
     int cur = 0;
     std::vector<std::unique_ptr<Block>> blocks;
     VkSampler samplers[6]{};
-    VkDescriptorSetLayout layouts[3]{};
+    VkDescriptorSetLayout layouts[4]{};
+    VkDescriptorSet raySet = VK_NULL_HANDLE;                // the scene of the rays that passes see now
     VkPipelineLayout layout = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> pools;
     std::map<std::string, VkRenderPass> passes;
@@ -278,12 +287,36 @@ public:
         cap.maxAnisotropy = have.samplerAnisotropy ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1;
         const float prio = 1;
         VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, family, 1, &prio};
-        const char* ext[] = {"VK_KHR_swapchain"};
-        VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, nullptr, 0, 1, &q, 0, nullptr, windowed ? 1u : 0u, ext, &want};
+        std::vector<const char*> ext;
+        if (windowed) ext.push_back("VK_KHR_swapchain");
+        // rays: all of these or none
+        uint32_t n = 0;
+        f.vkEnumerateDeviceExtensionProperties(phys, nullptr, &n, nullptr);
+        std::vector<VkExtensionProperties> have2(n);
+        f.vkEnumerateDeviceExtensionProperties(phys, nullptr, &n, have2.data());
+        const char* need[] = {"VK_KHR_ray_query", "VK_KHR_acceleration_structure", "VK_KHR_deferred_host_operations", "VK_KHR_buffer_device_address", "VK_EXT_descriptor_indexing", "VK_KHR_spirv_1_4", "VK_KHR_shader_float_controls"};
+        size_t found = 0;
+        for (const char* x : need) for (auto& e : have2) if (!strcmp(e.extensionName, x)) { found++; break; }
+        VkPhysicalDeviceBufferDeviceAddressFeatures fa{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
+        VkPhysicalDeviceAccelerationStructureFeaturesKHR fs{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &fa};
+        VkPhysicalDeviceRayQueryFeaturesKHR fq{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &fs};
+        if (found == std::size(need)) {
+            VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &fq, {}};
+            f.vkGetPhysicalDeviceFeatures2(phys, &f2);
+            cap.rayQuery = fa.bufferDeviceAddress && fs.accelerationStructure && fq.rayQuery;
+        }
+        if (cap.rayQuery) {
+            ext.insert(ext.end(), std::begin(need), std::end(need));
+            fa = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES, nullptr, VK_TRUE};
+            fs = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &fa, VK_TRUE};
+            fq = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &fs, VK_TRUE};
+        }
+        VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, cap.rayQuery ? &fq : nullptr, 0, 1, &q, 0, nullptr, (uint32_t)ext.size(), ext.data(), &want};
         check(f.vkCreateDevice(phys, &ci, nullptr, &dev), "vkCreateDevice");
 #define X(n) load(f.n, #n, true);
         VK_DEVICE(X)
         if (windowed) { VK_SWAP(X) }
+        if (cap.rayQuery) { VK_RAYS(X) }
 #undef X
         f.vkGetDeviceQueue(dev, family, 0, &queue);
     }
@@ -314,7 +347,11 @@ public:
         b.clear();
         for (uint32_t i = 0; i < (uint32_t)MAT_VIEWS; i++) b.push_back({(uint32_t)PASS_VIEWS + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, both, nullptr});
         makeLayout(2, b);
-        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 3, layouts, 0, nullptr};
+        if (cap.rayQuery) {
+            b = {{0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}, {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}, {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+            makeLayout(3, b);
+        }
+        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, cap.rayQuery ? 4u : 3u, layouts, 0, nullptr};
         check(f.vkCreatePipelineLayout(dev, &pl, nullptr, &layout), "vkCreatePipelineLayout");
         VkPipelineCacheCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         f.vkCreatePipelineCache(dev, &pc, nullptr, &cache);
@@ -354,7 +391,8 @@ public:
         b->size = std::max<VkDeviceSize>(r.size, r.size > (16u << 20) ? r.size : image ? 64u << 20 : 16u << 20);
         b->type = (uint32_t)type;
         b->images = image;
-        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, b->size, (uint32_t)type};
+        const VkMemoryAllocateFlagsInfo address{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, nullptr, VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT, 0};
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, cap.rayQuery && !image ? &address : nullptr, b->size, (uint32_t)type};
         VkResult e = f.vkAllocateMemory(dev, &ai, nullptr, &b->mem);
         if (e != VK_SUCCESS && b->size > r.size) { b->size = ai.allocationSize = r.size; e = f.vkAllocateMemory(dev, &ai, nullptr, &b->mem); }
         check(e, "graphics memory: vkAllocateMemory");
@@ -386,6 +424,8 @@ public:
     }
     void later(std::function<void()> fn) { frames[cur].trash.push_back(std::move(fn)); }
 
+    /** Buffers that the shapes of the rays are made from. */
+    VkBufferUsageFlags rayUse() const { return cap.rayQuery ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0; }
     VkBuffer rawBuffer(VkDeviceSize size, VkBufferUsageFlags use, VkMemoryPropertyFlags mem, Piece& piece) {
         VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, size, use, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
         VkBuffer b;
@@ -416,7 +456,7 @@ public:
         }
         Chunk c;
         c.size = std::max<VkDeviceSize>(4u << 20, size + CONST_RANGE);
-        c.buffer = rawBuffer(c.size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        c.buffer = rawBuffer(c.size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | rayUse(),
                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, c.mem);
         VkDescriptorPool pool;
         c.constants = allocSet(0, pool);
@@ -432,6 +472,119 @@ public:
         fr.chunks.push_back(c);
         fr.chunk = fr.chunks.size() - 1;
         return fr.chunks.back();
+    }
+
+    // ---- rays
+    VkDeviceAddress addressOf(VkBuffer b) { const VkBufferDeviceAddressInfo i{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, b}; return f.vkGetBufferDeviceAddressKHR(dev, &i); }
+    void rayBarrier(VkCommandBuffer c, VkPipelineStageFlags from, VkAccessFlags wrote, VkPipelineStageFlags to, VkAccessFlags reads) {
+        const VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, wrote, reads};
+        f.vkCmdPipelineBarrier(c, from, to, 0, 1, &m, 0, nullptr, 0, nullptr);
+    }
+    static constexpr VkDeviceSize SCRATCH = 256;            // no card wants more alignment
+    VkAccelerationStructureKHR makeRays(VkBuffer b, VkDeviceSize size, VkAccelerationStructureTypeKHR type) {
+        VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR, nullptr, 0, b, 0, size, type, 0};
+        VkAccelerationStructureKHR as;
+        check(f.vkCreateAccelerationStructureKHR(dev, &ci, nullptr, &as), "vkCreateAccelerationStructureKHR");
+        return as;
+    }
+    RayShape* rayShape(Buffer* v, int count, Buffer* index, int indices) override {
+        if (!cap.rayQuery || !v || !index || indices < 3 || v->dynamic) return nullptr;
+        VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR, nullptr, VK_GEOMETRY_TYPE_TRIANGLES_KHR, {}, 0};
+        auto& t = g.geometry.triangles;
+        t.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+        t.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+        t.vertexData.deviceAddress = addressOf(((Buf*)v)->buffer);
+        t.vertexStride = v->stride;
+        t.maxVertex = (uint32_t)count - 1;
+        t.indexType = VK_INDEX_TYPE_UINT32;
+        t.indexData.deviceAddress = addressOf(((Buf*)index)->buffer);
+        VkAccelerationStructureBuildGeometryInfoKHR bi{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR, nullptr, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR};
+        bi.geometryCount = 1;
+        bi.pGeometries = &g;
+        const uint32_t tris = (uint32_t)indices / 3;
+        VkAccelerationStructureBuildSizesInfoKHR sz{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        f.vkGetAccelerationStructureBuildSizesKHR(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bi, &tris, &sz);
+        auto* s = new Shape;
+        s->buffer = rawBuffer(sz.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, s->mem);
+        s->as = makeRays(s->buffer, sz.accelerationStructureSize, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR);
+        const VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, nullptr, s->as};
+        s->address = f.vkGetAccelerationStructureDeviceAddressKHR(dev, &ai);
+        Piece mem;
+        const VkBuffer scratch = rawBuffer(sz.buildScratchSize + SCRATCH, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, mem);
+        later([this, scratch, mem] { f.vkDestroyBuffer(dev, scratch, nullptr); release(mem); });
+        bi.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        bi.dstAccelerationStructure = s->as;
+        bi.scratchData.deviceAddress = (addressOf(scratch) + SCRATCH - 1) / SCRATCH * SCRATCH;
+        const VkAccelerationStructureBuildRangeInfoKHR r{tris, 0, 0, 0};
+        const VkAccelerationStructureBuildRangeInfoKHR* rp = &r;
+        const VkCommandBuffer c = uploads();
+        rayBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_SHADER_READ_BIT);
+        f.vkCmdBuildAccelerationStructuresKHR(c, 1, &bi, &rp);
+        return s;
+    }
+    void destroy(RayShape* r) override {
+        if (!r) return;
+        auto* s = (Shape*)r;
+        later([this, s] { f.vkDestroyAccelerationStructureKHR(dev, s->as, nullptr); f.vkDestroyBuffer(dev, s->buffer, nullptr); release(s->mem); delete s; });
+    }
+    void rayScene(const std::vector<RayThing>& things, Buffer* t1, Buffer* t2) override {
+        if (!cap.rayQuery) return;
+        std::vector<VkAccelerationStructureInstanceKHR> all;
+        all.reserve(things.size());
+        for (const RayThing& t : things) {
+            if (!t.shape) continue;
+            VkAccelerationStructureInstanceKHR i{};
+            memcpy(i.transform.matrix, t.row, 48);
+            i.instanceCustomIndex = t.id & 0xFFFFFF;
+            i.mask = t.mask;
+            i.flags = (VkGeometryInstanceFlagsKHR)(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR | (t.opaque ? VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR));
+            i.accelerationStructureReference = ((Shape*)t.shape)->address;
+            all.push_back(i);
+        }
+        VkDeviceSize at = 0;
+        const VkDeviceSize bytes = std::max<size_t>(1, all.size()) * sizeof(VkAccelerationStructureInstanceKHR);
+        Chunk& ch = room(bytes, 16, at);
+        if (!all.empty()) memcpy(ch.mem.ptr() + at, all.data(), all.size() * sizeof all[0]);
+        VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR, nullptr, VK_GEOMETRY_TYPE_INSTANCES_KHR, {}, 0};
+        g.geometry.instances = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR, nullptr, VK_FALSE, {}};
+        g.geometry.instances.data.deviceAddress = addressOf(ch.buffer) + at;
+        VkAccelerationStructureBuildGeometryInfoKHR bi{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR, nullptr, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR};
+        bi.geometryCount = 1;
+        bi.pGeometries = &g;
+        const auto count = (uint32_t)all.size();
+        VkAccelerationStructureBuildSizesInfoKHR sz{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        f.vkGetAccelerationStructureBuildSizesKHR(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bi, &count, &sz);
+        Frame& fr = frames[cur];
+        if (fr.raysUsed == fr.rays.size()) { fr.rays.emplace_back(); fr.rays.back().set = allocSet(3, fr.rays.back().pool); }
+        RayRoom& r = fr.rays[fr.raysUsed++];                                    // the card is done with the last use of this one
+        if (r.size < sz.accelerationStructureSize || r.scratchSize < sz.buildScratchSize) {
+            dropRays(r);
+            r.size = sz.accelerationStructureSize * 3 / 2;
+            r.scratchSize = sz.buildScratchSize * 3 / 2;
+            r.buffer = rawBuffer(r.size, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, r.mem);
+            r.scratch = rawBuffer(r.scratchSize + SCRATCH, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, r.scratchMem);
+            r.as = makeRays(r.buffer, r.size, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR);
+        }
+        bi.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        bi.dstAccelerationStructure = r.as;
+        bi.scratchData.deviceAddress = (addressOf(r.scratch) + SCRATCH - 1) / SCRATCH * SCRATCH;
+        const VkAccelerationStructureBuildRangeInfoKHR range{count, 0, 0, 0};
+        const VkAccelerationStructureBuildRangeInfoKHR* rp = &range;
+        const VkCommandBuffer c = uploads();
+        rayBarrier(c, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        f.vkCmdBuildAccelerationStructuresKHR(c, 1, &bi, &rp);
+        rayBarrier(c, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        const VkWriteDescriptorSetAccelerationStructureKHR wa{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR, nullptr, 1, &r.as};
+        const auto *b1 = (Buf*)t1, *b2 = (Buf*)t2;
+        const VkDescriptorBufferInfo i1{b1->buffer, b1->offset, b1->size}, i2{b2->buffer, b2->offset, b2->size};
+        const VkWriteDescriptorSet w[3] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, &wa, r.set, 0, 0, 1, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, nullptr, nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.set, 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &i1, nullptr}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.set, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &i2, nullptr}};
+        f.vkUpdateDescriptorSets(dev, 3, w, 0, nullptr);
+        raySet = r.set;
+    }
+    void dropRays(RayRoom& r) {
+        if (r.as) { f.vkDestroyAccelerationStructureKHR(dev, r.as, nullptr); f.vkDestroyBuffer(dev, r.buffer, nullptr); f.vkDestroyBuffer(dev, r.scratch, nullptr); release(r.mem); release(r.scratchMem); }
+        r.as = VK_NULL_HANDLE;
     }
 
     void barrier(VkCommandBuffer c, Tex* t, int mip, int mips, int layer, int layers, Use to) {
@@ -513,7 +666,7 @@ public:
         b->use = use; b->size = size; b->stride = stride; b->dynamic = dynamic; b->id = nextId++;
         buffers.push_back(b);
         if (dynamic) { if (data) update(b, data, size); return b; }
-        const VkBufferUsageFlags u = use == BufUse::Vertex ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : use == BufUse::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        const VkBufferUsageFlags u = (use == BufUse::Storage ? 0 : rayUse()) | (use == BufUse::Vertex ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : use == BufUse::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         b->buffer = rawBuffer(std::max<size_t>(size, 16), u | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b->mem);
         if (data) {
             VkDeviceSize at;
@@ -579,8 +732,8 @@ public:
             VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, pools[i], 1, &layouts[which]};
             if (f.vkAllocateDescriptorSets(dev, &ai, &s) == VK_SUCCESS) { from = pools[i]; return s; }
         }
-        VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 64}, {VK_DESCRIPTOR_TYPE_SAMPLER, 128}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 256 * PASS_TEX}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 256 * PASS_BUF}};
-        VkDescriptorPoolCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, 256, 4, ps};
+        VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 64}, {VK_DESCRIPTOR_TYPE_SAMPLER, 128}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 256 * PASS_TEX}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 256 * PASS_BUF}, {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 16}};
+        VkDescriptorPoolCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, 256, cap.rayQuery ? 5u : 4u, ps};
         VkDescriptorPool p;
         check(f.vkCreateDescriptorPool(dev, &ci, nullptr, &p), "vkCreateDescriptorPool");
         pools.push_back(p);
@@ -798,6 +951,7 @@ public:
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, nullptr, rp, it->second.fb, {{0, 0}, {(uint32_t)w, (uint32_t)h}}, (uint32_t)clear.size(), clear.data()};
         f.vkCmdBeginRenderPass(fr.cmd, &bi, VK_SUBPASS_CONTENTS_INLINE);
         inPass = true;
+        if (raySet) f.vkCmdBindDescriptorSets(fr.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 3, 1, &raySet, 0, nullptr);
         passH = h;
         viewport(0, 0, w, h);
         scissor(0, 0, w, h);
@@ -877,6 +1031,8 @@ public:
         fr.trash.clear();
         for (Chunk& c : fr.chunks) c.used = 0;
         fr.chunk = 0;
+        fr.raysUsed = 0;
+        raySet = VK_NULL_HANDLE;
     }
     void end(bool vsync) override {
         if (swap) barrier(frames[cur].cmd, swapTex[swapIndex], Use::Present);
@@ -1013,6 +1169,7 @@ public:
             for (Buf* b : buffers) { if (!b->dynamic) f.vkDestroyBuffer(dev, b->buffer, nullptr); delete b; }
             for (Frame& fr : frames) {
                 for (Chunk& c : fr.chunks) f.vkDestroyBuffer(dev, c.buffer, nullptr);
+                for (RayRoom& r : fr.rays) dropRays(r);
                 if (fr.queries) f.vkDestroyQueryPool(dev, fr.queries, nullptr);
                 if (fr.fence) f.vkDestroyFence(dev, fr.fence, nullptr);
                 if (fr.acquired) f.vkDestroySemaphore(dev, fr.acquired, nullptr);
