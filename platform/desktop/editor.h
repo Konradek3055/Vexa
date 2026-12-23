@@ -133,7 +133,7 @@ private:
     V3 camEye{8, 7, 12};
     float yaw = 3.75f, pitch = -0.42f, pivotDist = 14;
     float flySpeed = 8;
-    int gizmoMode = 1;                // 0 hand (Q), 1 move (W), 2 rotate (E), 3 scale (R)
+    int gizmoMode = 4;                // 0 hand (Q), 1 move (W), 2 rotate (E), 3 scale (R), 4 all of them (T)
     bool localSpace = false;
     bool snap = false;
     float snapMove = 0.5f, snapRot = 15, snapScale = 0.1f;
@@ -146,7 +146,9 @@ private:
     int gameW = 1280, gameH = 720;
     V3 gizmoStartPos;                 // position/rotation/scale at the beginning of a drag
     V3 gizmoStartHit;
-    float gizmoStartAngle = 0;
+    float gizmoStartAngle = 0, gizmoLastAngle = 0;
+    int gizmoKind = 1;                // which of them is dragged
+    V3 gizmoAxes[3];
     float gizmoStartMouse[2] = {0, 0};
     void tickPlay(float dt, const Input& in);
     // panels
@@ -269,6 +271,7 @@ private:
     bool terrainOn() { return terrainTool && selectedTerrain(); }
     void keepTerrain(const std::string& name);
     void newTerrain();
+    void seeFar(float metres);
     void newWater();
     bool inspectorWater(Json& e);
     void inspectorTerrain(const std::string& name);

@@ -1,0 +1,114 @@
+# Island: a fox on an island that the engine makes out of one number. Hills, grass, a sea with waves, crates that float,
+# twelve lights to be found. Arrows or WSAD walk, space jumps, shift runs; on a phone the pad. The fox can swim.
+import math
+from random import seed, uniform, choice
+
+NUMBER = 7                      # another number, another island
+ground = terrain(size=240, height=30, seed=NUMBER, island=True, rough=0.5, detail=257, grass_height=0.5)
+sea = spawn("water", 0, 0, 0, size=1400, waves=0.4, wave_length=11, clear=5)
+fox = None
+lights = []
+found = 0
+t = 0.0
+heading = 0.6
+view = 0.6
+height = 2.6
+
+def tree(x, z, s):
+    y = ground.height_at(x, z)
+    spawn("cylinder", x, y + 0.8 * s, z, size=(0.32 * s, 2 * s, 0.32 * s), color="#ffffff", texture="bark", normal_map="bark", roughness=0.95, body="static")
+    green = choice(["#2f5d2a", "#3a6b2c", "#46762f", "#2b5533"])
+    for i in range(4):
+        w = (2.5 - i * 0.55) * s
+        spawn("cone", x, y + (1.9 + i * 0.95) * s, z, size=(w, 1.7 * s, w), color=green, texture="moss", uv_scale=2, roughness=0.95, ry=i * 40)
+
+def rock(x, z, s):
+    spawn("sphere", x, ground.height_at(x, z) + s * 0.1, z, size=(s * uniform(0.8, 1.5), s * uniform(0.5, 0.9), s), color="#d8d4cc", texture="rock", normal_map="rock", roughness=0.85, ry=uniform(0, 360), body="static", collider="hull")
+
+def start():
+    global fox, heading, view
+    seed(NUMBER)
+    sky("#4a86c8", "#d9e8f1")
+    sun(-0.55, -0.55, 0.42, "#ffeccc", 1.15)
+    clouds(0.5)
+    fog("#d2e2ec", 180, 900)
+    shadows(True, 45)
+    bloom(0.3, 1.1)
+    use_pad(True, 2)
+    # the start: a flat, dry place not far from the shore
+    x = z = 0
+    for i in range(4000):
+        a, r = i * 2.4, 95 - i * 0.022
+        x, z = math.cos(a) * r, math.sin(a) * r
+        y = ground.height_at(x, z)
+        if 2 < y < 6 and ground.normal_at(x, z)[1] > 0.975:
+            break
+    heading = view = math.atan2(x, z) + 0.75            # along the shore, with the sea on one side
+    fox = spawn("modele/lis.glb", x, ground.height_at(x, z) + 1, z, size=0.018, name="fox", body="character", collider="capsule")
+    trees = 0
+    for i in range(900):
+        a, b = uniform(-112, 112), uniform(-112, 112)
+        y = ground.height_at(a, b)
+        n = ground.normal_at(a, b)
+        if y > 2.4 and n[1] > 0.86 and trees < 75 and math.hypot(a - x, b - z) > 9:
+            tree(a, b, uniform(0.8, 1.7))
+            trees += 1
+        elif y > 0.2 and n[1] < 0.93 and i % 5 == 0:
+            rock(a, b, uniform(0.8, 2.6))
+    for i in range(400):
+        a, b = uniform(-100, 100), uniform(-100, 100)
+        y = ground.height_at(a, b)
+        if y > 1.2 and len(lights) < 12 and all(math.hypot(a - l.x, b - l.z) > 22 for l in lights):
+            l = spawn("sphere", a, y + 1.1, b, size=0.5, color="#ffd25e", emissive=2.5, shadow=False)
+            l.lamp = spawn("light", a, y + 1.4, b, color="#ffcf6b", intensity=2.5, range=8, shadow=False)
+            lights.append(l)
+    # crates in the shallow water
+    for i in range(10):
+        r = 118 + i % 3 * 5
+        spawn("cube", math.cos(i * 0.63) * r, 2, math.sin(i * 0.63) * r, size=uniform(0.9, 1.5), color="#ffffff", texture="planks", normal_map="planks", body="dynamic", ry=i * 31)
+
+def update(dt):
+    global t, heading, view, height, found
+    t += dt
+    p = pad()
+    sx = p.x + (1 if key("d") else 0) - (1 if key("a") else 0)
+    sy = p.y + (1 if key("s") else 0) - (1 if key("w") else 0)
+    go = min(1, math.hypot(sx, sy))
+    wet = fox.in_water
+    speed = 9 if key("shift") or go > 0.95 and p.b else 4.2
+    if wet > 0.45:
+        speed = 2.6
+    if go > 0.1:
+        want = math.atan2(sx, sy) + view + math.pi
+        d = (want - heading + math.pi) % (2 * math.pi) - math.pi
+        heading += d * min(1, dt * 9)
+        view += d * min(1, dt * 0.9) if abs(d) < 2.4 else 0
+    k = min(1, dt * 10)
+    fox.vx += (math.sin(heading) * speed * go - fox.vx) * k
+    fox.vz += (math.cos(heading) * speed * go - fox.vz) * k
+    fox.ry = math.degrees(heading)
+    if (p.a or key("space")) and (fox.on_ground or wet > 0.45):
+        fox.vy = 7 if fox.on_ground else 3
+    fox.play("Survey" if go <= 0.1 else ("Run" if speed > 5 else "Walk"), fade=0.25)
+    for l in lights:
+        l.y += math.sin(t * 2 + l.x) * dt * 0.25
+        if math.hypot(l.x - fox.x, l.z - fox.z) < 1.6 and abs(l.y - fox.y) < 2.5:
+            emit(l.x, l.y, l.z, count=60, color="#ffe08a", color2=(1, 0.6, 0.1, 0), speed=5, life=1.1, size=0.22)
+            sfx("coin")
+            l.lamp.destroy()
+            l.destroy()
+            lights.remove(l)
+            found += 1
+            break
+    # the camera follows and never goes under the ground or the sea
+    cx, cz = fox.x - math.sin(view) * 6.5, fox.z - math.cos(view) * 6.5
+    low = max(ground_height(cx, cz), 0) + 1.1
+    height += (max(fox.y + 2.4, low) - height) * min(1, dt * 4)
+    camera(cx, height, cz, fox.x, fox.y + 0.9, fox.z, fov=62)
+
+def draw():
+    text("Lights " + str(found) + " / " + str(found + len(lights)), 14, 12, 20, "white")
+    if t < 7:
+        text("Find the lights. The fox can swim.", 14, 38, 14, (1, 1, 1, min(1, 7 - t)))
+    if not lights and t > 1:
+        text("All found!", width() / 2, 80, 34, "#ffd25e", align="center")

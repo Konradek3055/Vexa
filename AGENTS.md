@@ -10,9 +10,11 @@ Read this first, then open only the files you need. Project language: **English*
 | `src/vx/lib/*.vx` | Standard library written in VX; file name = module name (`os.path.vx`) | a library function: **start here** |
 | `src/engine/`, `src/audio/`, `src/app/` | VX Engine: scene and script API, sound, project files, blueprints and blocks | games, 2D/3D, assets |
 | `src/gpu/`, `src/render/scene.cpp`, `src/render/shaders/` | One interface over Vulkan, Direct3D 12 and 11; the renderer; shaders in HLSL (after a change: `tools/build_shaders.py`) | the picture, ray tracing |
+| `src/engine/terrain.*`, `world.cpp`, `surfaces.cpp` | Hills and their brushes · terrain and water in games and scripts · textures that the engine paints itself | ground, water |
+| `src/app/exporter.*`, `src/core/{zip,sign}.*` | Finished games: one file for Windows, Linux, Android (icon, manifest, signature) | export; test: `tests/engine/export.sh` |
 | `src/physics/` | `physics.cpp` PhysX 5 for the scene, `flat.cpp` Box2D for `body2d()` | bodies, joints, cars |
 | `src/core/` | JSON, PNG, math shared by the engine | |
-| `platform/desktop/` | The editor: `main.cpp` window, `editor*.cpp` panels, `editor_phone.cpp` its layout for fingers | windows, input, editor UI |
+| `platform/desktop/` | The editor: `main.cpp` window, `editor*.cpp` panels, `editor_phone.cpp` its layout for fingers, `hub.cpp` the launcher, `settings.h` where things are kept (also portable) | windows, input, editor UI |
 | `platform/android/` | `app/` the app (Java and C++), `build_apk.sh`, `vxe_jni.cpp` for VirtualExchange | Android |
 | `tools/vx_cli.cpp` | The `vx` command: profiles and switches, `-c`, `-m`, `--check`, `pm` | command line |
 | `tools/shot.cpp` | Runs a game without a window: pictures on any graphics API, tests | |

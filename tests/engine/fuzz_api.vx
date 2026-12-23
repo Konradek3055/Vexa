@@ -5,9 +5,9 @@ import math
 
 NAMES = ["spawn", "body2d", "joint2d", "ground2d", "raycast2d", "gravity2d", "raycast", "joint", "unjoint", "explode", "bodies_in", "haze", "clouds", "sky", "sun", "fog", "film", "quality",
          "sky_light", "reflections", "smoothing", "bloom", "vignette", "ambient_occlusion", "shadows", "camera", "camera_follow", "emit", "text", "rect", "circle", "line", "sprite", "label", "broadcast",
-         "tween", "pick", "gravity", "exposure", "ambient", "use_pad", "screen", "clear2d", "physics_stats", "triangle", "ring", "polygon", "find", "find_tag", "background"]
+         "tween", "pick", "gravity", "exposure", "ambient", "use_pad", "screen", "clear2d", "physics_stats", "triangle", "ring", "polygon", "find", "find_tag", "background", "terrain", "ground_height", "water_height"]
 KEYS = ["x", "y", "z", "size", "w", "h", "kind", "shape", "body", "angle", "color", "name", "radius", "length", "anchor", "axis", "limits", "motor", "force", "stiffness", "texture", "model", "collider",
-        "mass", "density", "bounce", "friction", "sensor", "fast", "upright", "parent", "roughness", "metal", "pattern", "pattern_scale", "count", "speed", "life", "light", "range", "breaks", "damping"]
+        "mass", "density", "bounce", "friction", "sensor", "fast", "upright", "parent", "roughness", "metal", "pattern", "pattern_scale", "count", "speed", "life", "light", "range", "breaks", "damping", "height", "rough", "island", "sea", "detail", "layers", "grass", "waves", "wave_length", "clear", "floats", "foam"]
 things = [None]
 calls = 0
 frame_no = 0
@@ -18,7 +18,7 @@ def nonsense():
     if k == 1: return float("inf") * choice([1, -1])
     if k == 2: return choice([1e30, -1e30, 1e-30, 2 ** 80, -2 ** 63])
     if k == 3: return ""
-    if k == 4: return choice(["static", "dynamic", "kinematic", "character", "hinge", "ball", "slider", "distance", "weld", "fixed", "spring", "box", "circle", "capsule", "cube", "sphere", "mesh", "hull", "point", "spot", "#ff8800", "red", "ultra", "low", "x" * 3000])
+    if k == 4: return choice(["static", "dynamic", "kinematic", "character", "hinge", "ball", "slider", "distance", "weld", "fixed", "spring", "box", "circle", "capsule", "cube", "water", "rock", "grass", "sphere", "mesh", "hull", "point", "spot", "#ff8800", "red", "ultra", "low", "x" * 3000])
     if k == 5: return (uniform(-5, 5), uniform(-5, 5), uniform(-5, 5))
     if k == 6: return (float("nan"), 1e30, -1)
     if k == 7: return [(uniform(-500, 500), uniform(-500, 500)) for i in range(randint(0, 6))]

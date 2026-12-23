@@ -169,6 +169,18 @@ jobs:
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
           & $iscc /Q @sign "/DSource=$pwd\out\VXEngine" packaging\vexa.iss
           if ($LASTEXITCODE) { exit 1 }
+      - name: Portable
+        shell: pwsh
+        run: |
+          # the same signed programs in a ZIP: the marker keeps projects, settings and the key in its folder
+          New-Item -ItemType Directory out\portable | Out-Null
+          Copy-Item -Recurse out\VXEngine out\portable\Vexa
+          Set-Content out\portable\Vexa\portable.txt "Vexa without an installer: start vxengine.exe. Projects, settings and the key for Android games stay in this folder. Without this file they go to the folders of the user."
+          Compress-Archive out\portable\Vexa out\Vexa-portable-x64.zip
+          Expand-Archive out\Vexa-portable-x64.zip out\try
+          out\try\Vexa\vx.exe --version
+          if ($LASTEXITCODE) { throw "portable" }
+          if ($env:VEXA_SIGN) { packaging\signing\windows.ps1 verify (Get-ChildItem out\try\Vexa\*.exe).FullName; if ($LASTEXITCODE) { throw "signatures" } }
       - uses: actions/setup-python@v6
         with: { python-version: "3.13" }
       - name: Install it and use it
@@ -216,7 +228,7 @@ jobs:
         shell: pwsh
         run: packaging\signing\windows.ps1 finish
       - uses: actions/upload-artifact@v6
-        with: { name: package-windows, path: out/VexaSetup-x64.exe }
+        with: { name: package-windows, path: "out/Vexa*-x64.*" }
 
   publish:
     needs: [linux, android, windows]
@@ -236,7 +248,7 @@ jobs:
           cat > ../notes.md <<'N'
           Built from the branch `beta` after every change; may have rough edges.
 
-          **Windows:** download and start `VexaSetup-x64.exe`.
+          **Windows:** download and start `VexaSetup-x64.exe`, or unpack `Vexa-portable-x64.zip` anywhere and start `vxengine.exe`.
           **VX Engine on an Android phone:** `VXEngine-android-arm64.apk` (Android 8, Vulkan 1.1). Updates install over each other. Only a build from before 23 December 2026 has to be removed first (its projects go with it: "Give a copy away" saves them).
           The Windows programs are signed with our own certificate (`Vexa Developer`), which Windows does not know: SmartScreen may still ask.
           **Linux x64 / ARM64, Termux (Android ARM64):**

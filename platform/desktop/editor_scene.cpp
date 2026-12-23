@@ -102,125 +102,176 @@ void Editor::tickPlay(float dt, const Input& in) {
 
 // ---------------------------------------------------------------------------- handles
 
+/** The handles of the selected object: arrows that move it, rings that turn it, boxes that scale it, or all of them at once (mode 4).
+ *  First called with draw = false (what is under the mouse, dragging), after the scene with draw = true. */
 bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, bool hovered, bool draw) {
     Json* e = selEntity();
     if (!e || play || gizmoMode == 0) return false;
     M4 world;
     if (!edit->entityWorld(selected, world)) return false;
-    V3 c(world.m[12], world.m[13], world.m[14]);
+    const V3 c(world.m[12], world.m[13], world.m[14]);
     float cx, cy;
     if (!toScreen(c, cx, cy, vw, vh)) return false;
-    // axes: of the world or the object (scaling always uses the object's)
-    V3 ax[3] = {V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)};
-    bool local = localSpace || gizmoMode == 3;
-    if (local) for (int i = 0; i < 3; i++) ax[i] = world.dir(ax[i]).norm();
-    float L = (c - camEye).len() * 0.17f;
+    enum { MOVE = 1, TURN = 2, SCALE = 3, ALL = 4 };
+    // axes: of the world or the object; scaling always uses the object's
+    V3 own[3] = {V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)}, ax[3] = {own[0], own[1], own[2]};
+    for (V3& a : own) a = world.dir(a).norm();
+    const bool local = localSpace;
+    if (local) for (int i = 0; i < 3; i++) ax[i] = own[i];
+    const V3 toCam = (camEye - c).norm();
+    const float L = (c - camEye).len() * (gizmoMode == ALL ? 0.165f : gizmoMode == TURN ? 0.21f : 0.17f), ringR = L, outer = L * 1.17f;
+    const float moveL = gizmoMode == ALL ? L * 1.45f : L, scaleL = gizmoMode == ALL ? L * 0.62f : L;
+    const bool all = gizmoMode == ALL, moves = all || gizmoMode == MOVE, turns = all || gizmoMode == TURN, scales = all || gizmoMode == SCALE;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float ex[3], ey[3];
-    bool vis[3];
-    for (int a = 0; a < 3; a++) vis[a] = toScreen(c + ax[a] * L, ex[a], ey[a], vw, vh);
-    // ---- picking the handle under the cursor
-    int hover = -1;
+    auto tip = [&](V3 dir, float len, float& x, float& y) { return toScreen(c + dir * len, x, y, vw, vh); };
+    // a ring around an axis: two directions in its plane
+    auto around = [&](int a, V3& u, V3& v) { if (a < 3) { u = ax[(a + 1) % 3]; v = ax[(a + 2) % 3]; } else { u = toCam.cross(std::fabs(toCam.y) < 0.95f ? V3(0, 1, 0) : V3(1, 0, 0)).norm(); v = toCam.cross(u).norm(); } };
+    auto ringAxis = [&](int a) { return a < 3 ? ax[a] : toCam; };
+    constexpr int SEG = 72;
+    // ---- picking the handle under the cursor: hover 0..2 axis, 3..5 plane, 6 everything; rings: 0..2, 3 = the one that faces the camera, 6 = turn freely
+    int hover = -1, kind = gizmoMode;
     if (hovered && gizmoAxis < 0) {
-        const float near = shell.phone ? 24 : 10;
+        const float near = shell.phone ? 24 : 9;
         float best = near;
-        if (gizmoMode == 1 || gizmoMode == 3) {
-            if (std::hypot(mx - cx, my - cy) < (shell.phone ? 17 : 9)) { hover = 6; best = 0; }
-            for (int a = 0; a < 3 && hover != 6; a++) {
-                if (!vis[a]) continue;
-                float t, d = segDist(mx, my, cx, cy, ex[a], ey[a], &t);
-                if (d < best && t > 0.2f) { best = d; hover = a; }
-            }
-            if (gizmoMode == 1 && hover < 0) {
-                // squares of the planes (YZ, XZ, XY) near the centre
-                for (int p = 0; p < 3; p++) {
-                    int a1 = (p + 1) % 3, a2 = (p + 2) % 3;
-                    V3 q[4] = {c + (ax[a1] * 0.0f + ax[a2] * 0.0f) * L, c + ax[a1] * (0.3f * L), c + (ax[a1] + ax[a2]) * (0.3f * L), c + ax[a2] * (0.3f * L)};
-                    float sx[4], sy[4];
-                    bool ok = true;
-                    for (int k = 0; k < 4; k++) ok &= toScreen(q[k], sx[k], sy[k], vw, vh);
-                    if (!ok) continue;
-                    // point in a quadrilateral: signs of the cross products
-                    int pos = 0, neg = 0;
-                    for (int k = 0; k < 4; k++) {
-                        float cr = (sx[(k + 1) % 4] - sx[k]) * (my - sy[k]) - (sy[(k + 1) % 4] - sy[k]) * (mx - sx[k]);
-                        if (cr > 0) pos++; else neg++;
-                    }
-                    if (pos == 4 || neg == 4) { hover = 3 + p; break; }
-                }
-            }
-        } else if (gizmoMode == 2) {
+        if (std::hypot(mx - cx, my - cy) < (shell.phone ? 17 : 9) && gizmoMode != TURN) { hover = 6; kind = all ? SCALE : gizmoMode; best = 0; }
+        if (scales && best > 0) for (int a = 0; a < 3; a++) {
+            float x, y, t;
+            if (!tip(own[a], scaleL, x, y)) continue;
+            const float d = all ? std::hypot(mx - x, my - y) : segDist(mx, my, cx, cy, x, y, &t);
+            if (d < best && (all || t > 0.2f)) { best = d; hover = a; kind = SCALE; }
+        }
+        if (moves && best > 0) {
             for (int a = 0; a < 3; a++) {
-                int a1 = (a + 1) % 3, a2 = (a + 2) % 3;
+                float x, y, x0 = cx, y0 = cy, t;
+                if (!tip(ax[a], moveL, x, y) || (all && !tip(ax[a], ringR * 1.08f, x0, y0))) continue;
+                const float d = segDist(mx, my, x0, y0, x, y, &t);
+                if (d < best && (all || t > 0.2f)) { best = d; hover = a; kind = MOVE; }
+            }
+            if (hover < 0) for (int p = 0; p < 3; p++) {                    // squares of the planes (YZ, XZ, XY) near the centre
+                const V3 u = ax[(p + 1) % 3] * (0.3f * L), v = ax[(p + 2) % 3] * (0.3f * L), q[4] = {c, c + u, c + u + v, c + v};
+                float sx[4], sy[4];
+                bool ok = true;
+                for (int k = 0; k < 4; k++) ok &= toScreen(q[k], sx[k], sy[k], vw, vh);
+                if (!ok) continue;
+                int pos = 0, neg = 0;
+                for (int k = 0; k < 4; k++) { if ((sx[(k + 1) % 4] - sx[k]) * (my - sy[k]) - (sy[(k + 1) % 4] - sy[k]) * (mx - sx[k]) > 0) pos++; else neg++; }
+                if (pos == 4 || neg == 4) { hover = 3 + p; kind = MOVE; best = 0; break; }
+            }
+        }
+        if (turns && best > 0) {
+            for (int a = 0; a < 4; a++) {
+                V3 u, v;
+                around(a, u, v);
                 float px = 0, py = 0;
                 bool have = false;
-                for (int k = 0; k <= 48; k++) {
-                    float t = 6.2831853f * k / 48;
-                    float sx, sy;
-                    if (!toScreen(c + (ax[a1] * std::cos(t) + ax[a2] * std::sin(t)) * L, sx, sy, vw, vh)) { have = false; continue; }
-                    if (have) { float d = segDist(mx, my, px, py, sx, sy); if (d < best) { best = d; hover = a; } }
-                    px = sx; py = sy; have = true;
+                for (int k = 0; k <= SEG; k++) {
+                    const float t = 6.2831853f * (float)k / SEG;
+                    const V3 r = u * std::cos(t) + v * std::sin(t);
+                    float x, y;
+                    // the far half of a ring lies behind the ball: it is not taken by accident
+                    if ((a < 3 && r.dot(toCam) < -0.12f) || !tip(r, a < 3 ? ringR : outer, x, y)) { have = false; continue; }
+                    if (have) { const float d = segDist(mx, my, px, py, x, y); if (d < best) { best = d; hover = a; kind = TURN; } }
+                    px = x; py = y; have = true;
                 }
             }
+            float x, y;
+            if (hover < 0 && !all && !shell.phone && tip(toCam.cross(V3(0.31f, 0.9f, 0.3f)).norm(), ringR, x, y) && std::hypot(mx - cx, my - cy) < std::hypot(x - cx, y - cy) * 0.95f) { hover = 6; kind = TURN; }
         }
     }
-    int active = gizmoAxis >= 0 ? gizmoAxis : hover;
+    const int active = gizmoAxis >= 0 ? gizmoAxis : hover;
+    if (gizmoAxis >= 0) kind = gizmoKind;
     if (draw) {
-        ImVec2 C(ox + cx, oy + cy);
-        if (gizmoMode == 2) {
-            for (int a = 0; a < 3; a++) {
-                int a1 = (a + 1) % 3, a2 = (a + 2) % 3;
+        const ImVec2 C(ox + cx, oy + cy);
+        auto fade = [](ImU32 col, float k) { return (col & 0x00ffffff) | (ImU32)((float)(col >> 24) * k) << 24; };
+        const bool dragging = gizmoAxis >= 0;
+        if (turns && !(dragging && kind != TURN)) {
+            // the ball inside: catches the eye that the thing can be turned in every direction
+            float bx, by;
+            if (tip(toCam.cross(V3(0.31f, 0.9f, 0.3f)).norm(), ringR, bx, by) && !all) dl->AddCircleFilled(C, std::hypot(bx - cx, by - cy), active == 6 && kind == TURN ? IM_COL32(255, 255, 255, 34) : IM_COL32(255, 255, 255, 10), 64);
+            for (int pass = 0; pass < 2; pass++) for (int a = 0; a < 4; a++) {
+                if (dragging && a != active && active != 6) continue;
+                const bool hot = active == a && kind == TURN;
+                const ImU32 col = hot ? HOT : a < 3 ? AXIS_COL[a] : IM_COL32(235, 235, 240, 190);
+                V3 u, v;
+                around(a, u, v);
                 std::vector<ImVec2> pts;
-                for (int k = 0; k <= 64; k++) {
-                    float t = 6.2831853f * k / 64, sx, sy;
-                    V3 p = c + (ax[a1] * std::cos(t) + ax[a2] * std::sin(t)) * L;
-                    // the back half of the circle is fainter
-                    if (toScreen(p, sx, sy, vw, vh)) pts.push_back(ImVec2(ox + sx, oy + sy));
+                auto flush = [&] { if (pts.size() > 1) dl->AddPolyline(pts.data(), (int)pts.size(), pass ? col : fade(col, 0.22f), 0, pass ? (hot ? 4.2f : a < 3 ? 3.0f : 1.8f) : 1.5f); pts.clear(); };
+                for (int k = 0; k <= SEG; k++) {
+                    const float t = 6.2831853f * (float)k / SEG;
+                    const V3 r = u * std::cos(t) + v * std::sin(t);
+                    const bool front = a == 3 || dragging || r.dot(toCam) > -0.02f;
+                    float x, y;
+                    if (front != (pass == 1) || !tip(r, a < 3 ? ringR : outer, x, y)) { flush(); continue; }
+                    pts.push_back(ImVec2(ox + x, oy + y));
                 }
-                dl->AddPolyline(pts.data(), (int)pts.size(), active == a ? HOT : AXIS_COL[a], 0, active == a ? 3.5f : 2.4f);
+                flush();
             }
-            dl->AddCircle(C, 5, IM_COL32(255, 255, 255, 200), 16, 1.5f);
-            if (gizmoAxis >= 0) {
-                char b[32];
-                snprintf(b, sizeof b, "%.1f°", gizmoAccum[0]);
-                dl->AddText(ImVec2(C.x + 14, C.y - 30), IM_COL32(255, 255, 255, 255), b);
-            }
-        } else {
-            if (gizmoMode == 1) {
-                for (int p = 0; p < 3; p++) {
-                    int a1 = (p + 1) % 3, a2 = (p + 2) % 3;
-                    V3 q[4] = {c + ax[a1] * (0.08f * L) + ax[a2] * (0.08f * L), c + ax[a1] * (0.3f * L) + ax[a2] * (0.08f * L), c + (ax[a1] + ax[a2]) * (0.3f * L), c + ax[a1] * (0.08f * L) + ax[a2] * (0.3f * L)};
-                    ImVec2 s[4];
-                    bool ok = true;
-                    for (int k = 0; k < 4; k++) { float sx, sy; ok &= toScreen(q[k], sx, sy, vw, vh); s[k] = ImVec2(ox + sx, oy + sy); }
-                    if (!ok) continue;
-                    ImU32 col = active == 3 + p ? HOT : (AXIS_COL[p] & 0x00ffffff) | 0x70000000;
-                    dl->AddConvexPolyFilled(s, 4, col);
+            if (dragging && active < 4) {
+                // how far it was turned: a slice of the ring
+                V3 u, v;
+                around(active, u, v);
+                const float R = active < 3 ? ringR : outer, turned = gizmoAccum[1] * 0.0174533f, from = gizmoStartAngle;
+                const int n = std::clamp((int)std::ceil(std::fabs(turned) * 14), 1, 400);
+                ImVec2 last;
+                for (int k = 0; k <= n; k++) {
+                    const float t = from + std::fmod(turned, 6.2831853f) * (float)k / (float)n;
+                    float x, y;
+                    if (!tip(u * std::cos(t) + v * std::sin(t), R, x, y)) continue;
+                    const ImVec2 p(ox + x, oy + y);
+                    if (k) dl->AddTriangleFilled(C, last, p, IM_COL32(255, 190, 90, 60));
+                    if (k == 0 || k == n) dl->AddLine(C, p, HOT, 2);
+                    last = p;
                 }
+            }
+            if (dragging) {
+                char t[40];
+                if (active < 4) snprintf(t, sizeof t, "%.1f°", (double)gizmoAccum[1]); else snprintf(t, sizeof t, "free");
+                const ImVec2 q = ImGui::CalcTextSize(t), p(C.x - q.x / 2, C.y - 40);
+                dl->AddRectFilled(ImVec2(p.x - 7, p.y - 4), ImVec2(p.x + q.x + 7, p.y + q.y + 4), IM_COL32(18, 20, 24, 215), 5);
+                dl->AddText(p, IM_COL32(255, 255, 255, 255), t);
+            }
+        }
+        if (moves && !(dragging && kind != MOVE)) {
+            for (int p = 0; p < 3; p++) {
+                const V3 u = ax[(p + 1) % 3], v = ax[(p + 2) % 3], q[4] = {c + (u + v) * (0.08f * L), c + u * (0.3f * L) + v * (0.08f * L), c + (u + v) * (0.3f * L), c + u * (0.08f * L) + v * (0.3f * L)};
+                ImVec2 s[4];
+                bool ok = true;
+                for (int k = 0; k < 4; k++) { float x, y; ok &= toScreen(q[k], x, y, vw, vh); s[k] = ImVec2(ox + x, oy + y); }
+                if (ok) dl->AddConvexPolyFilled(s, 4, active == 3 + p && kind == MOVE ? HOT : fade(AXIS_COL[p], 0.44f));
             }
             for (int a = 0; a < 3; a++) {
-                if (!vis[a]) continue;
-                ImU32 col = active == a ? HOT : AXIS_COL[a];
-                ImVec2 p1(ox + ex[a], oy + ey[a]);
-                dl->AddLine(C, p1, col, active == a ? 3.5f : 2.6f);
+                float x, y, x0 = cx, y0 = cy;
+                if (!tip(ax[a], moveL, x, y) || (all && !tip(ax[a], ringR * 1.08f, x0, y0))) continue;
+                const bool hot = active == a && kind == MOVE;
+                const ImU32 col = hot ? HOT : AXIS_COL[a];
+                const ImVec2 p1(ox + x, oy + y), p0(ox + x0, oy + y0);
+                dl->AddLine(p0, p1, col, hot ? 3.5f : 2.6f);
                 ImVec2 d(p1.x - C.x, p1.y - C.y);
-                float len = std::max(1.0f, std::hypot(d.x, d.y));
+                const float len = std::max(1.0f, std::hypot(d.x, d.y));
                 d = ImVec2(d.x / len, d.y / len);
-                ImVec2 n(-d.y, d.x);
-                if (gizmoMode == 1) dl->AddTriangleFilled(ImVec2(p1.x + d.x * 14, p1.y + d.y * 14), ImVec2(p1.x + n.x * 6, p1.y + n.y * 6), ImVec2(p1.x - n.x * 6, p1.y - n.y * 6), col);
-                else dl->AddRectFilled(ImVec2(p1.x - 6, p1.y - 6), ImVec2(p1.x + 6, p1.y + 6), col, 1);
+                const ImVec2 n(-d.y, d.x);
+                dl->AddTriangleFilled(ImVec2(p1.x + d.x * 14, p1.y + d.y * 14), ImVec2(p1.x + n.x * 6, p1.y + n.y * 6), ImVec2(p1.x - n.x * 6, p1.y - n.y * 6), col);
             }
-            dl->AddCircleFilled(C, 6, active == 6 ? HOT : IM_COL32(235, 235, 240, 230));
         }
+        if (scales && !(dragging && kind != SCALE)) for (int a = 0; a < 3; a++) {
+            float x, y;
+            if (!tip(own[a], scaleL, x, y)) continue;
+            const bool hot = active == a && kind == SCALE;
+            const ImU32 col = hot ? HOT : AXIS_COL[a];
+            const ImVec2 p1(ox + x, oy + y);
+            dl->AddLine(C, p1, all && !hot ? fade(col, 0.5f) : col, hot ? 3.5f : all ? 1.6f : 2.6f);
+            const float r = all ? 5.0f : 6.0f;
+            dl->AddRectFilled(ImVec2(p1.x - r, p1.y - r), ImVec2(p1.x + r, p1.y + r), col, 1.5f);
+        }
+        if (gizmoMode != TURN && !(dragging && kind == TURN)) dl->AddCircleFilled(C, 6, active == 6 ? HOT : IM_COL32(235, 235, 240, 230));
         return false;
     }
     // ---- dragging
     ImGuiIO& io = ImGui::GetIO();
-    bool snapNow = snap || io.KeyCtrl;
+    const bool snapNow = snap || io.KeyCtrl;
     // matrix of the parent (rotation + translation only): deltas of the world → space of the parent
     M4 parentRot = M4::identity();
-    int pid = (int)(*e)["parent"].num(0);
-    if (pid) {
+    if (const int pid = (int)(*e)["parent"].num(0)) {
         M4 pw;
         if (edit->entityWorld(pid, pw)) {
             V3 s(V3(pw.m[0], pw.m[1], pw.m[2]).len(), V3(pw.m[4], pw.m[5], pw.m[6]).len(), V3(pw.m[8], pw.m[9], pw.m[10]).len());
@@ -248,18 +299,36 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
         out = ro + rd * t;
         return true;
     };
+    /** Where on a ring the mouse points. A ring that is seen from the side is read off along its nearest edge. */
+    auto ringAngle = [&](int a, float& angle) {
+        V3 u, v, hit;
+        around(a, u, v);
+        const V3 n = ringAxis(a);
+        if (std::fabs(n.dot(toCam)) > 0.2f && planeHit(n, hit)) { const V3 d = hit - c; if (d.len() < 1e-5f) return false; angle = std::atan2(d.dot(v), d.dot(u)); return true; }
+        float bestD = 1e9f;
+        for (int k = 0; k < 180; k++) {
+            const float t = 6.2831853f * (float)k / 180;
+            const V3 r = u * std::cos(t) + v * std::sin(t);
+            float x, y;
+            if (r.dot(toCam) < 0 || !tip(r, ringR, x, y)) continue;
+            if (const float d = std::hypot(mx - x, my - y); d < bestD) { bestD = d; angle = t; }
+        }
+        return bestD < 1e8f;
+    };
     if (hover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         gizmoAxis = hover;
+        gizmoKind = kind;
         gizmoStartVal = *e;
         gizmoAccum[0] = gizmoAccum[1] = gizmoAccum[2] = 0;
         gizmoStartMouse[0] = mx; gizmoStartMouse[1] = my;
         gizmoStartPos = c;
-        if (gizmoMode == 1) {
+        gizmoLastAngle = 0;
+        if (kind == MOVE) {
             if (hover < 3) gizmoStartHit = c + ax[hover] * axisParam(ax[hover]);
             else if (hover < 6) planeHit(ax[hover - 3], gizmoStartHit);
             else planeHit(camFwd(), gizmoStartHit);
         }
-        if (gizmoMode == 2) gizmoStartAngle = std::atan2(my - cy, mx - cx);
+        if (kind == TURN && hover < 4) { ringAngle(hover, gizmoStartAngle); gizmoLastAngle = gizmoStartAngle; for (int i = 0; i < 3; i++) gizmoAxes[i] = ringAxis(hover); }
         // Alt + drag = copy (as in Unreal)
         if (io.KeyAlt) { int keep = selected; duplicateEntity(keep); gizmoStartVal = *selEntity(); }
         return true;
@@ -268,7 +337,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { gizmoAxis = -1; snapshot(); return true; }
     Json& ent = *selEntity();
     const Json& st = gizmoStartVal;
-    if (gizmoMode == 1) {
+    if (kind == MOVE) {
         V3 delta;
         if (gizmoAxis < 3) delta = c + ax[gizmoAxis] * axisParam(ax[gizmoAxis]) - gizmoStartHit;
         else {
@@ -284,32 +353,37 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
             if (gizmoAxis < 3 && !local) { if (gizmoAxis != 0) np.x = p0.x; if (gizmoAxis != 1) np.y = p0.y; if (gizmoAxis != 2) np.z = p0.z; } }
         ent.set("pos", v3j(np));
         applySelected();
-    } else if (gizmoMode == 2) {
-        float ang = std::atan2(my - cy, mx - cx);
-        float dDeg = (ang - gizmoStartAngle) * 57.2957795f;
-        while (dDeg > 180) dDeg -= 360;
-        while (dDeg < -180) dDeg += 360;
-        // the direction of the rotation follows how the axis faces the camera
-        V3 axis = ax[gizmoAxis];
-        if (axis.dot(camEye - c) < 0) dDeg = -dDeg;
-        gizmoAccum[0] = -dDeg;
-        float applied = -dDeg;
-        if (snapNow) applied = std::round(applied / snapRot) * snapRot;
-        V3 r0 = jv3(st["rot"], 0);
-        M4 R0 = M4::rotate(r0);
-        M4 Rw = parentRot * R0;
-        M4 Rn = axisAngle(axis, applied) * Rw;
-        V3 eul = eulerFrom(inverse(parentRot) * Rn);
-        ent.set("rot", v3j(eul));
+    } else if (kind == TURN) {
+        const M4 before = parentRot * M4::rotate(jv3(st["rot"], 0));
+        M4 now;
+        if (gizmoAxis == 6) {
+            // as if a ball were rolled under the mouse
+            const V3 f = camFwd(), r = f.cross(V3(0, 1, 0)).norm(), up = r.cross(f);
+            now = axisAngle(up, (mx - gizmoStartMouse[0]) * 0.5f) * axisAngle(r, (my - gizmoStartMouse[1]) * 0.5f) * before;
+        } else {
+            // the axes of the object turn with it: the ring keeps the axis it had when the drag began
+            if (float a; ringAngle(gizmoAxis, a)) {
+                float step = a - gizmoLastAngle;
+                while (step > 3.1415927f) step -= 6.2831853f;
+                while (step < -3.1415927f) step += 6.2831853f;
+                gizmoLastAngle = a;
+                if (std::fabs(step) < 2.6f) gizmoAccum[0] += step * 57.2957795f;
+            }
+            gizmoAccum[1] = snapNow ? std::round(gizmoAccum[0] / snapRot) * snapRot : gizmoAccum[0];
+            now = axisAngle(gizmoAxes[0], gizmoAccum[1]) * before;
+        }
+        ent.set("rot", v3j(eulerFrom(inverse(parentRot) * now)));
         applySelected();
-    } else if (gizmoMode == 3) {
+    } else if (kind == SCALE) {
         V3 s0 = jv3(st["scale"], 1);
         V3 ns = s0;
         if (gizmoAxis == 6) {
             float k = std::max(0.02f, 1 + (mx - gizmoStartMouse[0] - (my - gizmoStartMouse[1])) * 0.008f);
             ns = s0 * k;
         } else if (gizmoAxis < 3) {
-            float vx = ex[gizmoAxis] - cx, vy = ey[gizmoAxis] - cy, len = std::max(4.0f, std::hypot(vx, vy));
+            float x = cx, y = cy;
+            tip(own[gizmoAxis], scaleL, x, y);
+            float vx = x - cx, vy = y - cy, len = std::max(4.0f, std::hypot(vx, vy));
             float k = std::max(0.02f, 1 + ((mx - gizmoStartMouse[0]) * vx + (my - gizmoStartMouse[1]) * vy) / (len * len));
             float* comp = gizmoAxis == 0 ? &ns.x : gizmoAxis == 1 ? &ns.y : &ns.z;
             *comp *= k;
@@ -335,18 +409,28 @@ void Editor::axisWidget(float ox, float oy, float vw) {
     int order[6] = {0, 1, 2, 3, 4, 5};
     std::sort(order, order + 6, [&](int a, int b) { return view.dir(axes[a].d).z < view.dir(axes[b].d).z; });
     ImGuiIO& io = ImGui::GetIO();
+    // a click looks along an axis, a drag on the ball turns the view
+    static float rolled = -1;
+    const bool over = std::hypot(io.MousePos.x - c.x, io.MousePos.y - c.y) < R + 8;
+    if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) rolled = 0;
+    if (rolled >= 0 && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        rolled += std::fabs(io.MouseDelta.x) + std::fabs(io.MouseDelta.y);
+        if (rolled >= 4) { const V3 pv = pivot(); yaw -= io.MouseDelta.x * 0.012f; pitch = std::clamp(pitch - io.MouseDelta.y * 0.012f, -1.55f, 1.55f); camEye = pv - camFwd() * pivotDist; }
+    }
+    if (over || rolled >= 0) dl->AddCircle(c, R + 6, IM_COL32(255, 255, 255, 60), 0, 1.5f);
     for (int k : order) {
         V3 v = view.dir(axes[k].d);
         ImVec2 p(c.x + v.x * R, c.y - v.y * R);
         if (axes[k].n[0]) dl->AddLine(c, p, axes[k].col, 2.5f);
         dl->AddCircleFilled(p, axes[k].n[0] ? 9 : 6, axes[k].col);
         if (axes[k].n[0]) dl->AddText(ImVec2(p.x - 4, p.y - 8), IM_COL32(15, 15, 15, 255), axes[k].n);
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && std::hypot(io.MousePos.x - p.x, io.MousePos.y - p.y) < 10) {
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && rolled < 4 && rolled >= 0 && std::hypot(io.MousePos.x - p.x, io.MousePos.y - p.y) < 10) {
             V3 pv = pivot();
             yaw = axes[k].yaw; pitch = axes[k].pitch;
             camEye = pv - camFwd() * pivotDist;
         }
     }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) rolled = -1;
 }
 
 // ---------------------------------------------------------------------------- Scene view
@@ -362,7 +446,7 @@ void Editor::sceneView(float dt) {
     ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGuiIO& io = ImGui::GetIO();
     float mx = io.MousePos.x - origin.x, my = io.MousePos.y - origin.y;
-    bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h;
+    bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h && (shell.phone || std::hypot(mx - ((float)w - 48), my - 48) > 42);        // the ball in the corner takes its own clicks
     bool focused = ImGui::IsWindowFocused();
     static bool flying = false, orbiting = false, panning = false;
     // ---- camera
@@ -427,6 +511,7 @@ void Editor::sceneView(float dt) {
         if (ImGui::IsKeyPressed(ImGuiKey_W)) gizmoMode = 1;
         if (ImGui::IsKeyPressed(ImGuiKey_E)) gizmoMode = 2;
         if (ImGui::IsKeyPressed(ImGuiKey_R)) gizmoMode = 3;
+        if (ImGui::IsKeyPressed(ImGuiKey_T)) gizmoMode = 4;
         if (ImGui::IsKeyPressed(ImGuiKey_F) && selected) focusSelected();
         if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selected) deleteEntity(selected);
     }

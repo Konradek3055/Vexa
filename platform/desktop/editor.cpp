@@ -97,6 +97,13 @@ void draw(const char* k, float x, float y, float s, unsigned col) {
         d->PathArcTo(ImVec2(cx, cy), r, 0.6f, 5.6f, 20); d->PathStroke(c, 0, 2.2f);
         ImVec2 e(cx + std::cos(0.6f) * r, cy + std::sin(0.6f) * r);
         d->AddTriangleFilled(ImVec2(e.x + 4, e.y - 1), ImVec2(e.x - 4, e.y - 1), ImVec2(e.x, e.y + 5), c);
+    } else if (n == "all") {
+        d->AddCircle(ImVec2(cx, cy), r * 0.78f, c, 0, 1.6f);
+        for (int k = 0; k < 4; k++) {
+            const float a = 1.5707963f * (float)k, dx = std::cos(a), dy = std::sin(a);
+            d->AddTriangleFilled(ImVec2(cx + dx * r * 1.35f, cy + dy * r * 1.35f), ImVec2(cx + dx * r * 0.95f - dy * r * 0.3f, cy + dy * r * 0.95f + dx * r * 0.3f), ImVec2(cx + dx * r * 0.95f + dy * r * 0.3f, cy + dy * r * 0.95f - dx * r * 0.3f), c);
+        }
+        d->AddRectFilled(ImVec2(cx - 2, cy - 2), ImVec2(cx + 2, cy + 2), c);
     } else if (n == "scale") {
         d->AddRect(ImVec2(x + s * 0.2f, y + s * 0.42f), ImVec2(x + s * 0.58f, y + s * 0.8f), c, 0.0f, 0, 2.0f);
         d->AddLine(ImVec2(x + s * 0.45f, y + s * 0.55f), ImVec2(x + s * 0.8f, y + s * 0.2f), c, 2);
@@ -274,6 +281,7 @@ const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyr
 }  // namespace
 
 Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), path(std::move(p)), renderer(d) {
+    if (shell.phone) gizmoMode = 1;
     applyTheme(shell.phone);
     loadSettings();
     std::string err;
@@ -306,7 +314,7 @@ Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), pa
     setTitle();
     sound = std::make_unique<audio::Device>();
     log("VX Engine is ready. Scene: RMB + WSAD – fly, Alt + LMB – orbit, wheel – zoom, F – show the selected, "
-        "Q/W/E/R – tools, Ctrl+S – save, Ctrl+P – Play.");
+        "Q/W/E/R/T – tools, Ctrl+S – save, Ctrl+P – Play.");
 }
 
 Editor::~Editor() {
@@ -883,9 +891,9 @@ void Editor::toolbar() {
     if (ImGui::BeginViewportSideBar("##tools", vp, ImGuiDir_Up, 42, fl)) {
         ImGui::PopStyleColor();
         const float right = ImGui::GetWindowWidth();
-        const char* kinds[] = {"hand", "move", "rotate", "scale"};
-        const char* tips[] = {"Hand: moves the view (Q)", "Move (W)", "Rotate (E)", "Scale (R)"};
-        for (int i = 0; i < 4; i++) {
+        const char* kinds[] = {"hand", "move", "rotate", "scale", "all"};
+        const char* tips[] = {"Hand: moves the view (Q)", "Move (W)", "Rotate (E): pull a ring, or the ball inside for any direction", "Scale (R)", "Move, rotate and scale at once (T)"};
+        for (int i = 0; i < 5; i++) {
             if (i) ImGui::SameLine(0, 3);
             if (icons::button(kinds[i], kinds[i], gizmoMode == i, tips[i], 28)) gizmoMode = i;
         }

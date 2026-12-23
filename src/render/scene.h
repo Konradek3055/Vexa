@@ -19,7 +19,7 @@ namespace vxe {
 struct Quality {
     int level = 2;                      // 0 phones, 1 medium, 2 high, 3 ultra: rays, where the card has them
     int shadowSize = 2048, cascades = 4, lampSize = 1024, lampMaps = 12;
-    bool occlusion = true, reflections = true, haze = true, rays = false;
+    bool occlusion = true, reflections = true, haze = true, rays = false, bounce = true;       // bounce: light that surfaces throw at each other, without rays from what is on the screen
     float shadowDistance = 0;           // 0: from the scene
     float scale = 1;                    // the scene is drawn that much smaller than the picture, frames together make up for it
     int raysPart = 2, rayLamps = 1000, calm = 3;        // one bounced ray for a square of that many pixels, lamps without a shadow map that get rays, smoothing passes

@@ -33,7 +33,7 @@ std::string signingKeyFile() {
     if (const char* c = getenv("XDG_CONFIG_HOME"); c && *c) p = fs::path(c) / "vxengine";
     else if (const char* h = getenv("HOME")) p = fs::path(h) / ".config" / "vxengine";
 #endif
-    if (p.empty()) p = fs::current_path(ec);
+    if (p.empty() || portable()) p = fs::current_path(ec);
     fs::create_directories(p, ec);
     return utf8(p / "signing_key.json");
 }

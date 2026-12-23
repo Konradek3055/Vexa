@@ -13,7 +13,7 @@ z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None
 n = z.namelist(); assert "game.vxp" in n and "yard.glb" in n and not any("build" in x or ".vx/" in x for x in n), n
 assert json.loads(z.read("game.vxp"))["export"]["package"] == "my.games.courtyard"
 P
-if command -v xvfb-run > /dev/null; then
+if [ -z "${NO_RUN:-}" ] && command -v xvfb-run > /dev/null; then            # NO_RUN: a machine without Vulkan
     mkdir -p "$OUT/alone"; cp "$OUT/game" "$OUT/alone/"           # from an empty folder: everything must be in the file
     cd "$OUT/alone"; rc=0; timeout 30 xvfb-run -a -s "-screen 0 1280x720x24" ./game > "$OUT/log.txt" 2>&1 || rc=$?; cd - > /dev/null
     [ $rc = 124 ] || { echo "the game ended by itself: $rc"; tail -20 "$OUT/log.txt"; exit 1; }

@@ -36,6 +36,17 @@ void Editor::keepTerrain(const std::string& name) {
     snapshot();
 }
 
+/** The fog of a new scene ends after 160 metres: a wide land would lie in it. */
+void Editor::seeFar(float metres) {
+    Json& env = sceneJson().ref("environment");
+    const Json& f = env["fog"];
+    const std::string color = f[0].str("#cfe6f5");
+    if (f.isArr() && f[2].num(160) >= metres) return;
+    Json n = Json::array();
+    n.push(color); n.push((double)metres * 0.35); n.push((double)metres);
+    env.set("fog", n);
+}
+
 void Editor::newTerrain() {
     if (play) return;
     std::string name;
@@ -57,6 +68,7 @@ void Editor::newTerrain() {
     e.set("pos", pos);
     const int id = (int)e["id"].num();
     sceneJson().ref("entities").push(e);
+    seeFar(600);
     rebuild();
     select(id);
     snapshot();
@@ -72,6 +84,8 @@ void Editor::newWater() {
     e.set("scale", s);
     Json pos = Json::array(); pos.push(0.0); pos.push(0.0); pos.push(0.0);
     e.set("pos", pos);
+    seeFar(600);
+    rebuild();
     addEntity(e, false);
 }
 
@@ -152,6 +166,7 @@ void Editor::inspectorTerrain(const std::string& name) {
             for (int i = 0; i < 4; i++) { n.layers[i] = before.layers[i]; n.repeat[i] = before.repeat[i]; }
             n.grass = before.grass; n.grassHeight = before.grassHeight; n.grassColor = before.grassColor;
             *t = n;
+            seeFar(std::max(400.0f, hills.size * 3));
             keepTerrain(name);
             rebuild();
             return;

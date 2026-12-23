@@ -1,6 +1,7 @@
 // What every file with functions for scripts needs: reading arguments, making values.
 #pragma once
 
+#include <cmath>
 #include <initializer_list>
 #include <string>
 
@@ -29,6 +30,9 @@ inline double fieldNum(VM& vm, ObjInst* in, const char* k, double def) {
     if (it->second.isBool()) return it->second.b() ? 1 : 0;
     return def;
 }
+
+/** 0 for what is not a number one can count with. */
+inline double finite(double v) { return std::isfinite(v) && std::fabs(v) < 1e12 ? v : 0; }
 
 inline Value kw(const KwArgs* kw, const char* n) {
     if (kw) for (auto& [k, v] : *kw) if (k->s == n) return v;

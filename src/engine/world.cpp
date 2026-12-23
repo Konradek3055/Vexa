@@ -178,8 +178,9 @@ bool Engine::waterAt(float x, float z, float& y) const {
     bool any = false;
     for (const auto& e : ents) {
         if (e->dead || !e->visible || e->mesh != MESH_WATER || e->model >= 0) continue;
-        if (std::fabs(x - e->pos.x) > e->scale.x / 2 || std::fabs(z - e->pos.z) > e->scale.z / 2) continue;
+        if (!(std::fabs(x - e->pos.x) <= e->scale.x / 2 && std::fabs(z - e->pos.z) <= e->scale.z / 2)) continue;
         const float h = e->pos.y + waveHeight(*e, x, z, time);
+        if (!std::isfinite(h)) continue;
         if (!any || h > y) y = h;
         any = true;
     }
@@ -196,6 +197,7 @@ void Engine::water(float step) {
         if (e->dead || (e->body != 1 && e->body != 4) || e->trigger) continue;
         if (!any) { if (e->wet) { e->wet = false; e->inst->fields[key] = vx::Value::num(0); } continue; }
         const V3 lo = e->aabbMin(), hi = e->aabbMax();
+        if (!std::isfinite(lo.x + lo.y + lo.z + hi.x + hi.y + hi.z)) continue;
         const float tall = std::max(0.02f, hi.y - lo.y), wide = std::min((hi.x - lo.x) * 0.35f, 4.0f), deep = std::min((hi.z - lo.z) * 0.35f, 4.0f);
         float under = 0;
         int points = 0;
@@ -218,7 +220,7 @@ void Engine::water(float step) {
         if (e->body == 1) {
             const float g = gravity * e->grav;
             // a thing with floats = 1 lies in the water up to its half
-            e->force += V3(0, e->mass * g * 2 * e->floats * under, 0) - e->vel * (e->mass * 1.8f * under);
+            e->force += V3(0, e->mass * g * 2 * e->floats * under, 0) - e->vel * (e->mass * 4.5f * under);
             e->twist += (V3(lean.z, 0, -lean.x) * (e->mass * g * e->floats * 0.35f) - e->spin * (0.0174533f * e->mass * under * 0.6f * (wide * wide + deep * deep + 0.05f))) * step;
         } else if (under > 0.45f) {
             // people swim: they sink slowly and rise when nothing pulls them down
@@ -230,6 +232,13 @@ void Engine::water(float step) {
 
 // ---------------------------------------------------------------------------------------------- functions for scripts
 
+/** A number that one can count with: the shape of the ground does not forgive infinity. */
+static double sure(VM& vm, int argc, Value* a, int i, const KwArgs* k, const char* name, double def) {
+    const double v = num(vm, argc, a, i, k, name, def);
+    if (!std::isfinite(v) || std::fabs(v) > 1e9) vm.error(std::string(name) + " is not a usable number");
+    return v;
+}
+
 void Engine::bindWorld() {
     VM& vm = *vmp;
     auto def = [&](const char* n, vx::NativeFn f) { vm.defineNative(n, std::move(f)); };
@@ -240,18 +249,20 @@ void Engine::bindWorld() {
         sync();
         const auto it = lands.find(e->model);
         if (it == lands.end()) vm.error(std::string(f) + "(): this object is not a terrain");
+        const V3 p = e->pos, s = e->scale;
+        if (!std::isfinite(p.x + p.y + p.z + s.x + s.y + s.z) || std::fabs(s.x) < 1e-6f || std::fabs(s.y) < 1e-6f || std::fabs(s.z) < 1e-6f || std::fabs(p.x) + std::fabs(p.z) > 1e9f) vm.error(std::string(f) + "(): the terrain has no usable place or size");
         return {it->second.get(), e};
     };
     def("terrain", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         Terrain t;
-        const float size = (float)std::clamp(num(vm, argc, a, 0, k, "size", 200), 4.0, 8000.0), top = (float)std::clamp(num(vm, argc, a, 1, k, "height", 25), 0.0, 2000.0);
-        const double detail = num(vm, 0, a, 9, k, "detail", 129), sea = num(vm, 0, a, 9, k, "sea", -1e6);
+        const float size = (float)std::clamp(sure(vm, argc, a, 0, k, "size", 200), 4.0, 8000.0), top = (float)std::clamp(sure(vm, argc, a, 1, k, "height", 25), 0.0, 2000.0);
+        const double detail = sure(vm, 0, a, 9, k, "detail", 129), sea = sure(vm, 0, a, 9, k, "sea", -1e6);
         t.reset((int)std::clamp(detail, 33.0, 513.0), size);
         const Value isle = kw(k, "island");
         const bool island = !isle.isNil() && vm.truthy(isle);
-        if (top > 0) t.generate((uint32_t)(int64_t)num(vm, argc, a, 2, k, "seed", 1), top, (float)num(vm, 0, a, 9, k, "rough", 0.4), island, island && sea < -1e5 ? 0.0f : (float)std::clamp(sea, -5000.0, 5000.0));
-        t.grass = (float)std::clamp(num(vm, 0, a, 9, k, "grass", 1), 0.0, 2.0);
-        t.grassHeight = (float)std::clamp(num(vm, 0, a, 9, k, "grass_height", 0.45), 0.02, 5.0);
+        if (top > 0) t.generate((uint32_t)(int64_t)sure(vm, argc, a, 2, k, "seed", 1), top, (float)sure(vm, 0, a, 9, k, "rough", 0.4), island, island && sea < -1e5 ? 0.0f : (float)std::clamp(sea, -5000.0, 5000.0));
+        t.grass = (float)std::clamp(sure(vm, 0, a, 9, k, "grass", 1), 0.0, 2.0);
+        t.grassHeight = (float)std::clamp(sure(vm, 0, a, 9, k, "grass_height", 0.45), 0.02, 5.0);
         t.grassColor = parseColor(vm, kw(k, "grass_color"), t.grassColor);
         const Value l = kw(k, "layers");
         if (l.isObj() && l.o()->type == vx::OT::List) { auto& v = ((ObjList*)l.o())->v; for (size_t i = 0; i < 4 && i < v.size(); i++) t.layers[i] = vm.toStr(v[i]); }
@@ -271,7 +282,7 @@ void Engine::bindWorld() {
         return Value::nil();
     });
     def("ground_height", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
-        const float x = (float)num(vm, argc, a, 0, k, "x", 0), z = (float)num(vm, argc, a, 1, k, "z", 0);
+        const float x = (float)sure(vm, argc, a, 0, k, "x", 0), z = (float)sure(vm, argc, a, 1, k, "z", 0);
         bool any = false;
         float best = 0;
         for (auto& e : ents) {
@@ -280,41 +291,41 @@ void Engine::bindWorld() {
             const Terrain& t = it->second->t;
             const float sx = (float)fieldNum(vm, e->inst, "sx", 1), sy = (float)fieldNum(vm, e->inst, "sy", 1), sz = (float)fieldNum(vm, e->inst, "sz", 1);
             const float lx = (x - (float)fieldNum(vm, e->inst, "x", 0)) / sx, lz = (z - (float)fieldNum(vm, e->inst, "z", 0)) / sz;
-            if (std::fabs(lx) > t.size / 2 || std::fabs(lz) > t.size / 2) continue;
+            if (!(std::fabs(lx) <= t.size / 2 && std::fabs(lz) <= t.size / 2)) continue;
             const float y = (float)fieldNum(vm, e->inst, "y", 0) + t.height(lx, lz) * sy;
             if (!any || y > best) best = y;
             any = true;
         }
-        return Value::num(any ? best : num(vm, argc, a, 2, k, "default", 0));
+        return Value::num(any ? best : sure(vm, argc, a, 2, k, "default", 0));
     });
     def("water_height", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         sync();
         float y;
-        return waterAt((float)num(vm, argc, a, 0, k, "x", 0), (float)num(vm, argc, a, 1, k, "z", 0), y) ? Value::num(y) : Value::nil();
+        return waterAt((float)sure(vm, argc, a, 0, k, "x", 0), (float)sure(vm, argc, a, 1, k, "z", 0), y) ? Value::num(y) : Value::nil();
     });
     method("height_at", [land](VM& vm, int argc, Value* a, const KwArgs* k) {
         auto [l, e] = land(vm, a[0], "height_at");
-        return Value::num(e->pos.y + e->scale.y * l->t.height(((float)num(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, ((float)num(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z));
+        return Value::num(e->pos.y + e->scale.y * l->t.height(((float)sure(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, ((float)sure(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z));
     });
     method("normal_at", [land](VM& vm, int argc, Value* a, const KwArgs* k) {
         auto [l, e] = land(vm, a[0], "normal_at");
-        const V3 n = l->t.normal(((float)num(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, ((float)num(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z);
+        const V3 n = l->t.normal(((float)sure(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, ((float)sure(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z);
         return tuple(vm, {n.x, n.y, n.z});
     });
     auto brush = [this, land](const char* f, Terrain::Tool tool) {
         return [this, land, f, tool](VM& vm, int argc, Value* a, const KwArgs* k) {
             auto [l, e] = land(vm, a[0], f);
-            const float x = ((float)num(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, z = ((float)num(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z, r = (float)std::clamp(num(vm, argc, a, 3, k, "radius", 4), 0.01, 2000.0) / e->scale.x;
+            const float x = ((float)sure(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, z = ((float)sure(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z, r = (float)std::clamp(sure(vm, argc, a, 3, k, "radius", 4), 0.01, 2000.0) / e->scale.x;
             Terrain::Tool t = tool;
             float strength = 1, value = 0;
             int layer = 0;
-            if (tool == Terrain::Tool::Raise) { strength = (float)std::clamp(num(vm, argc, a, 4, k, "metres", 1), -1000.0, 1000.0) / e->scale.y; if (strength < 0) { t = Terrain::Tool::Lower; strength = -strength; } }
-            else if (tool == Terrain::Tool::Flatten) { value = ((float)num(vm, argc, a, 4, k, "height", e->pos.y + l->t.height(x, z) * e->scale.y) - e->pos.y) / e->scale.y; strength = 4; }
+            if (tool == Terrain::Tool::Raise) { strength = (float)std::clamp(sure(vm, argc, a, 4, k, "metres", 1), -1000.0, 1000.0) / e->scale.y; if (strength < 0) { t = Terrain::Tool::Lower; strength = -strength; } }
+            else if (tool == Terrain::Tool::Flatten) { value = ((float)sure(vm, argc, a, 4, k, "height", e->pos.y + l->t.height(x, z) * e->scale.y) - e->pos.y) / e->scale.y; strength = 4; }
             else if (tool == Terrain::Tool::Paint) {
                 const Value v = argOrKw(argc, a, 4, k, "layer");
                 if (v.isNum()) layer = (int)v.n();
                 else { const std::string n = v.isNil() ? l->t.layers[2] : vm.toStr(v); layer = -1; for (int i = 0; i < 4; i++) if (l->t.layers[i] == n) layer = i; if (layer < 0) vm.error(std::string(f) + "(): this terrain has no layer '" + n + "'"); }
-                strength = (float)num(vm, argc, a, 5, k, "strength", 3);
+                strength = (float)sure(vm, argc, a, 5, k, "strength", 3);
             }
             const Terrain::Area area = l->t.brush(t, x, z, r, strength, value, layer);
             if (!area.empty()) terrainChanged(e->modelName, area, tool != Terrain::Tool::Paint, tool == Terrain::Tool::Paint);

@@ -18,9 +18,10 @@ LIST |= {n: ("mesh.hlsl", n, n[-2:].lower(), []) for n in ("waterVs", "waterPs")
 LIST |= {"shadowSkinVs": ("mesh.hlsl", "shadowVs", "vs", ["SKIN"]), "meshSkinVs": ("mesh.hlsl", "meshVs", "vs", ["SKIN"])}
 LIST |= {n: ("flat.hlsl", n, n[-2:].lower(), []) for n in ("flatVs", "flatPs", "lineVs", "linePs", "particleVs", "particlePs")}
 LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "skyPs", "envSkyPs", "envSpecularPs", "envDiffusePs", "cubeDownPs", "aoPs", "edgeBlurPs", "reflectPs", "hazePs", "hazeOverPs", "taaPs", "bloomDownPs", "bloomUpPs", "finalPs", "copyPs")}
+LIST |= {n: ("bounce.hlsl", n, "ps", []) for n in ("bounceScreenPs", "gatherPs", "calmPs", "widenPs")}
 
 # ray tracing: shader model 6.5, not for Direct3D 11
-RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "gatherPs", "calmPs", "widenPs", "reflectRayPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
+RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
 LIST |= RAYS
 
 def digest():
@@ -42,7 +43,10 @@ def build(name, tmp):
         out = tmp / f"{name}.{kind}"
         code, text = run([DXC, "-T", f"{stage}_{model}", "-E", entry, "-O3", *d, *extra, file, "-Fo", str(out), *(["-fspv-entrypoint-name=main"] if kind == "spirv" else [])])
         if code: errors.append(f"{name} ({kind}): {text[:3000]}")
-        else: res[kind] = out.read_bytes()
+        else:
+            res[kind] = out.read_bytes()
+            at = res[kind].find(b"SFI0") if kind == "dxil" else -1
+            if at > 0 and res[kind][at + 8] & 1: errors.append(f"{name}: counts with doubles (a literal without f in a ? b : c), many cards cannot")
     if name in RAYS: return name, res, errors
     out = tmp / f"{name}.dxbc"
     env = {k: os.environ[k] for k in ("HOME", "PATH", "SystemRoot", "TEMP", "WINEPREFIX") if k in os.environ} | {"WINEDEBUG": "-all"}

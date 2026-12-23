@@ -35,6 +35,17 @@
   "picture": "pictures/islands.jpg"
  },
  {
+  "id": "island",
+  "name": "Island in the sea",
+  "about": "Hills, grass and waves from one number; find the lights",
+  "kind": "Worlds",
+  "file": "island.vx",
+  "with": [
+   "modele"
+  ],
+  "picture": "pictures/island.jpg"
+ },
+ {
   "id": "studio",
   "name": "Materials and physics",
   "about": "Every kind of surface; throw balls at a tower",

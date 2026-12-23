@@ -404,14 +404,12 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         const float3 bounce = max(ao.xxx, ((2.0404 * s.base - 0.3324) * ao - 4.7951 * s.base + 0.6417) * ao * ao + (2.7552 * s.base + 0.6903) * ao);
         spec *= specOcc;
         float3 around = irr * Ambient.rgb * SkyBottom.w * bounce;
-#ifdef RAYS
-        if ((flags & BLENDED) == 0) {
+        if (More.x > 0.0 && (flags & BLENDED) == 0) {
             const float4 b = Bounce.SampleLevel(Clamp, uv, 0);
             const float open = saturate(luma(b.rgb) / max(luma(EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb) * SkyBottom.w, 1e-4));      // indoors no sky is mirrored
             spec *= lerp(0.06, 1.0, open);
             around = b.rgb * lerp(1.0, bounce, 0.55);
         }
-#endif
         if (Look.z > 0.0 && (flags & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); spec = lerp(spec, ssr.rgb, ssr.a * Look.z); }
         col += s.base * (1.0 - s.metal) * (1.0 - E) * around + spec * E;
     }
@@ -468,8 +466,8 @@ Blade grassVs(uint v : SV_VertexID, uint id : SV_InstanceID) {
     const float segs = GrassColor.w, tall = GrassLook.x * (0.55 + 0.75 * r2.y) * (0.6 + 0.8 * patchy) * saturate(grows * 1.5);
     const uint tri = v / 3, corner = v % 3;
     float t, across;
-    if (tri == (uint)segs * 2 - 2) { t = corner == 2 ? 1.0 : (segs - 1.0) / segs; across = corner == 0 ? -1.0 : corner == 1 ? 1.0 : 0.0; }
-    else { const uint s = tri / 2; const bool second = (tri & 1) != 0; const uint row = second ? (corner == 0 ? 0 : 1) : (corner == 2 ? 1 : 0); across = second ? (corner == 1 ? 1.0 : corner == 0 ? 1.0 : -1.0) : (corner == 0 ? -1.0 : corner == 1 ? 1.0 : -1.0); t = (s + row) / segs; }
+    if (tri == (uint)segs * 2 - 2) { t = corner == 2 ? 1.0f : (segs - 1.0f) / segs; across = corner == 0 ? -1.0f : corner == 1 ? 1.0f : 0.0f; }
+    else { const uint s = tri / 2; const bool second = (tri & 1) != 0; const uint row = second ? (corner == 0 ? 0 : 1) : (corner == 2 ? 1 : 0); across = second ? (corner == 1 ? 1.0f : corner == 0 ? 1.0f : -1.0f) : (corner == 0 ? -1.0f : corner == 1 ? 1.0f : -1.0f); t = (s + row) / segs; }
     const float turn = r.x * 6.2831853;
     const float2 dir = float2(cos(turn), sin(turn));
     const float gust = noise3(float3(at * 0.09 - SunDir.w * float2(0.9, 0.55), SunDir.w * 0.12)), flutter = sin(SunDir.w * (2.5 + r2.x * 2.0) + turn * 3.0 + at.x) * 0.06;

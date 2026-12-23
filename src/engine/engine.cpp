@@ -536,6 +536,7 @@ void Engine::bind() {
         f[vm.str("tag")] = vm.strv("");
         f[vm.str("_id")] = Value::num(nextRuntimeId++);
         f[vm.str("on_ground")] = Value::boolean(false);
+        f[vm.str("in_water")] = Value::num(0);
         Value body = kw(k, "body");
         f[vm.str("body")] = body.isNil() ? (mesh == MESH_PLANE || ex == "terrain" ? vm.strv("static") : vm.strv("none")) : body;
         // the other named arguments → fields (name, tag, gravity, bounce, emissive...)
@@ -1512,7 +1513,7 @@ void Engine::sync() {
         e->spin = V3((float)fieldNum(vm, in, "spin_x", 0), (float)fieldNum(vm, in, "spin_y", 0), (float)fieldNum(vm, in, "spin_z", 0));
         e->damping = (float)fieldNum(vm, in, "damping", 0);
         e->spinDamping = (float)fieldNum(vm, in, "spin_damping", 0.05);
-        e->floats = (float)std::clamp(fieldNum(vm, in, "floats", 1), 0.0, 10.0);
+        e->floats = (float)std::clamp(finite(fieldNum(vm, in, "floats", 1)), 0.0, 10.0);
         e->fast = fieldNum(vm, in, "fast", 0) != 0;
         e->upright = (int)fieldNum(vm, in, "upright", -1);
         { auto sc = in->fields.find(vm.str("_scripts")); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
@@ -1560,11 +1561,11 @@ void Engine::sync() {
         if (const ModelAsset* m = model(e->model)) { e->lmin = m->bmin; e->lmax = m->bmax; }
         else if (e->mesh == MESH_WATER) {
             e->lmin = {-0.5f, -0.02f, -0.5f}; e->lmax = {0.5f, 0.02f, 0.5f};
-            e->waves = std::clamp((float)fieldNum(vm, in, "waves", 0.25), 0.0f, 20.0f);
-            e->waveLength = std::clamp((float)fieldNum(vm, in, "wave_length", 9), 0.5f, 500.0f);
-            e->waveDir = (float)fieldNum(vm, in, "wave_dir", 35) * 0.0174533f;
-            e->foam = std::clamp((float)fieldNum(vm, in, "foam", 0.8), 0.0f, 2.0f);
-            e->clearness = std::clamp((float)fieldNum(vm, in, "clear", 4), 0.05f, 100.0f);
+            e->waves = std::clamp((float)finite(fieldNum(vm, in, "waves", 0.25)), 0.0f, 20.0f);
+            e->waveLength = std::clamp((float)finite(fieldNum(vm, in, "wave_length", 9)), 0.5f, 500.0f);
+            e->waveDir = (float)finite(fieldNum(vm, in, "wave_dir", 35)) * 0.0174533f;
+            e->foam = std::clamp((float)finite(fieldNum(vm, in, "foam", 0.8)), 0.0f, 2.0f);
+            e->clearness = std::clamp((float)finite(fieldNum(vm, in, "clear", 4)), 0.05f, 100.0f);
             e->body = 0;
         } else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
         else { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; }

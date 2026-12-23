@@ -9,13 +9,13 @@ format, several targets: no separate "mobile engine".
 | # | Stage | State |
 |---|---|---|
 | 0 | Safety net | reference pictures in CI on three APIs, profiler in the editor; **no** benchmark scene with 10,000 objects |
-| 1 | New core | physics and 2D physics are modules of their own; **`engine.cpp` is still one large file**, fields are still copied to VX |
+| 1 | New core | physics, 2D physics, terrain, water and the export are modules of their own; `engine.cpp` still holds the scene, the bindings and input together |
 | 2 | Renderer | **done**: Vulkan, Direct3D 12, Direct3D 11; IBL, cascades, clustered lamps, culling, instancing, TAA, HDR |
 | 3 | Physics | **done**: PhysX 5 on Windows, Linux and Android (the build for Android worked, 4.1 is not needed), Box2D v3; **no** ragdolls |
-| 4 | Assets | **open**: compressed textures, LOD, streaming, an import cache |
-| 5 | Editor | new look, profiler, build of a game folder for the PC; **open**: material editor, animation state machine, terrain |
-| 6 | Runtime and Android | the app with Vulkan and the quality Low; **open**: export of a game as its own APK, thermal control, dynamic resolution |
-| 7 | The look | haze, clouds, reflections; with ray queries bounced light, reflections and shadows (quality Ultra); **open**: bounced light without ray queries (probes), decals, water, GPU particles |
+| 4 | Assets | simpler meshes far away (LOD) are made at loading; **open**: compressed textures, streaming, an import cache |
+| 5 | Editor | launcher with templates, profiler, material editor, terrain brushes, export with one click, rings for turning, portable version; **open**: animation state machine |
+| 6 | Runtime and Android | one-file games for Windows, Linux and Android, resolution that follows the speed on phones; **open**: thermal control |
+| 7 | The look | haze, clouds, reflections, water, grass, bounced light on every card (screen) and with rays (Ultra); **open**: decals, GPU particles |
 | 8 | Mobile editor | **done**: the editor's own layout for fingers |
 | 9 | AI and network | **open** |
 

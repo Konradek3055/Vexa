@@ -36,6 +36,7 @@ void Terrain::reset(int points, float metres) {
 }
 
 float Terrain::height(float x, float z) const {
+    if (!std::isfinite(x + z)) return 0;
     const float k = (float)(n - 1) / size, fx = std::clamp((x + size / 2) * k, 0.0f, (float)(n - 1)), fz = std::clamp((z + size / 2) * k, 0.0f, (float)(n - 1));
     const int ix = std::min((int)fx, n - 2), iz = std::min((int)fz, n - 2);
     const float u = fx - (float)ix, v = fz - (float)iz, a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1);
@@ -143,6 +144,7 @@ void Terrain::paintBySlope(float sea) {
 
 Terrain::Area Terrain::brush(Tool t, float px, float pz, float radius, float strength, float value, int layer) {
     const float cell = size / (float)(n - 1);
+    if (!std::isfinite(px + pz + radius + strength + value) || std::fabs(px) + std::fabs(pz) + radius > 1e8f) return {};
     Area a;
     a.x0 = std::max(0, (int)std::ceil((px - radius + size / 2) / cell)); a.x1 = std::min(n - 1, (int)std::floor((px + radius + size / 2) / cell));
     a.z0 = std::max(0, (int)std::ceil((pz - radius + size / 2) / cell)); a.z1 = std::min(n - 1, (int)std::floor((pz + radius + size / 2) / cell));

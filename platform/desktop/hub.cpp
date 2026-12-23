@@ -68,6 +68,7 @@ Hub::Hub(Shell& s, gpu::Device& d) : shell(s), dev(d) {
     applyTheme(shell.phone);
     if (shell.projects.empty()) {
         std::string p = settings()["projects_folder"].str();
+        if (p.empty() && portable()) p = utf8(fs::current_path() / "Projects");
         if (p.empty()) {
             const char* home = getenv("USERPROFILE");
             if (!home) home = getenv("HOME");

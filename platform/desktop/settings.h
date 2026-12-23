@@ -1,6 +1,7 @@
 // What the program remembers for its user: vxengine_settings.json beside the layout of the windows.
 #pragma once
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -8,6 +9,9 @@
 #include "../../src/core/json.h"
 
 namespace vxe {
+
+/** The program was unpacked, not installed: projects, settings and the key stay in its folder. */
+inline bool portable() { static const bool p = [] { std::error_code ec; return std::filesystem::exists("portable.txt", ec); }(); return p; }
 
 inline Json& settings() {
     static Json j = [] {

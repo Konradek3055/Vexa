@@ -100,16 +100,17 @@ Every answer is one line of JSON with `ok` (and `error` when something went wron
 Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbox`: no files, network or system; limits for the instructions per
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
-haze, clouds, film, quality, sky_light, reflections, smoothing, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
+haze, clouds, film, quality, sky_light, reflections, smoothing, terrain, ground_height, water_height, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)
 
 The layout is that of Unity/Unreal: Hierarchy (left), Scene / Game / Scripts / Graphs (middle), Inspector / World (right),
-Project / Console / Animation (bottom). Toolbar: tools Q/W/E/R, world/object axes, snapping, grid, Play / Pause / Step.
+Project / Console / Animation (bottom). Toolbar: tools Q/W/E/R/T (T: all handles at once), world/object axes, snapping, grid, Play / Pause / Step.
 
 * Scene camera: RMB + mouse and W S A D / Q E (Shift is faster), Alt + LMB – orbit, middle button – pan, wheel – zoom, F – show the selected.
-* Handles: moving along axes and planes, rotation rings, scale; Ctrl snaps, Alt + drag copies.
+* Handles: moving along axes and planes, scale, and rings around the object as in Blender: a ring turns about its axis (the slice and
+  the number show how far), the white one about the view, dragging inside turns freely. Ctrl snaps, Alt + drag copies. The ball of axes in the corner turns the view.
 * Import: drag `.glb .gltf .obj .png .jpg .wav .mp3 .ogg .flac .vx` files from the Explorer onto the window. Assets may lie
   beside the project or be embedded in the `.vxp` file (a single file is handy for the phone).
 * An asset dragged from the Project onto the scene: model → new object (fitted scale, start animation), image → texture,
@@ -127,6 +128,28 @@ Project / Console / Animation (bottom). Toolbar: tools Q/W/E/R, world/object axe
   `smoothing(True)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
 * 2D: `sprite("hero.png", x, y, w, h, cols=4, frame=k, flip=True)`, `image_size()`, `pixel_art()`.
+
+* Ready surfaces that the engine paints itself, for `texture` and `normal_map`, without files: grass, rock, dirt, sand, snow, gravel, moss, bricks, planks,
+  concrete, metal, tiles, fabric, bark.
+* Materials of the project (World → Materials) are shared: `spawn("cube", material="Rust")`, `e.set_material("Rust")`; a change shows on every object that wears it.
+* Bounced light: at High a cheap version of it works on every card (from what is on the screen); Ultra follows real rays.
+* Far away a mesh is drawn with fewer triangles by itself; nothing has to be prepared.
+
+## Terrain and water
+
+```python
+ground = terrain(size=240, height=30, seed=7, island=True, detail=257)
+sea = spawn("water", 0, 0, 0, size=1400, waves=0.4, wave_length=11)
+y = ground.height_at(10, 5)
+```
+
+* `terrain(size, height, seed, rough=0.4, island=False, detail=129, sea=…, grass=1, grass_height=0.45, grass_color=…, layers=["grass", "rock", "dirt", "sand"])`: the same
+  number gives the same hills. `height=0` is flat ground. In the editor: Add → Terrain, with brushes that raise, lower, smooth, flatten and paint.
+* `e.height_at(x, z)`, `e.normal_at(x, z)`, `ground_height(x, z, default=0)` (the highest terrain there), `water_height(x, z)` (None without water).
+* While the game runs: `e.raise_ground(x, z, radius, metres)`, `e.flatten_ground(x, z, radius, height)`, `e.smooth_ground(x, z, radius)`,
+  `e.paint_ground(x, z, radius, "rock")`. Collisions follow.
+* `spawn("water", x, y, z, size, waves, wave_length, wave_dir, foam, clear)`; `clear` is how many metres deep one can see. Dynamic bodies float: `floats=1` lies in the water up to
+  its half, `0` sinks. `e.in_water` says how much of a body is under water (0 … 1); a character swims.
 
 ## Physics
 
@@ -177,6 +200,17 @@ Two ways to make a game without writing code, both in the tab Graphs. *Blueprint
 Scratch. 122 nodes: events, movement, physics, sound, looks, 2D, variables, lists, maths, functions of your own, and waiting in the middle of a chain. While the
 game runs, the wires that are used light up. Either compiles to an ordinary behaviour, the class `Graph_<Name>`, whose VX code can be read in the
 editor; blocks can be turned into a blueprint. The format is `project.graphs[name]`, described in `src/app/visual.h`.
+
+## Finished games
+
+File → Export makes one file for Windows (`.exe`), Linux or Android (`.apk`), from any of these systems, with the name, icon and version of the game and without the editor.
+The same from the command line: `vxengine --export windows|linux|android project.vxp [file]`. The key that signs the apps is made on the computer at the first export and stays
+in the settings folder; keep a copy of it, because Android takes an update only with the same key.
+
+## Portable version
+
+`Vexa-portable-x64.zip` needs no installation: unpack it anywhere, also on a USB stick. The file `portable.txt` beside the program makes it keep projects, settings and the key in
+its own folder; delete that file and it behaves as an installed one.
 
 ## Android
 
