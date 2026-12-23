@@ -1,0 +1,174 @@
+// The graphics layer of VX Engine: one small interface over Vulkan, Direct3D 12 and Direct3D 11.
+//
+// Conventions are those of Direct3D on every API: clip space y up, depth 0…1, texture origin in the upper left corner.
+// The engine uses reversed depth (1 = near, 0 = far).
+//
+// What a shader sees:
+//   b0 the frame, b1 the pass, b2 the draw            constants(slot, data, size)
+//   t0…t15 textures and structured buffers of the pass (t10…t15 are buffers), t16…t23 textures of the material
+//   s0…s5 fixed samplers (see SAMPLERS in shaders/common.hlsl)
+//
+// Work is recorded in one list, on one thread, in this order: begin() … pass() draws endPass() … end().
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace vxe::gpu {
+
+enum class Api : uint8_t { Auto, Vulkan, D3D12, D3D11 };
+const char* apiName(Api a);
+
+enum class Format : uint8_t { None, R8, RG8, RGBA8, SRGBA8, BGRA8, RGB10A2, RG11B10F, R16F, RG16F, RGBA16F, R32F, RGBA32F, D32F, BC1, SBC1, BC3, SBC3, BC5, BC7, SBC7, ASTC4, SASTC4, Count };
+struct FormatInfo { uint8_t bytes; uint8_t block; };      // bytes of a pixel or of a block of block × block pixels
+FormatInfo formatInfo(Format f);
+
+enum TexUse : uint8_t { SAMPLED = 1, TARGET = 2, DEPTH = 4 };
+struct TexDesc { int w = 1, h = 1; Format format = Format::RGBA8; int mips = 1, layers = 1; uint8_t use = SAMPLED; bool cube = false; const char* name = ""; };
+
+struct Texture { TexDesc d; uint32_t id = 0; virtual ~Texture() = default; };
+
+enum class BufUse : uint8_t { Vertex, Index, Storage };
+struct Buffer { size_t size = 0; uint32_t stride = 0; BufUse use = BufUse::Vertex; bool dynamic = false; uint32_t id = 0; uint32_t version = 0; virtual ~Buffer() = default; };
+
+/** What a shader reads: a texture (all of it, one mip or one layer) or a structured buffer. */
+struct View {
+    Texture* tex = nullptr;
+    Buffer* buf = nullptr;
+    int8_t mip = -1, layer = -1;
+    View() = default;
+    View(Texture* t, int m = -1, int l = -1) : tex(t), mip((int8_t)m), layer((int8_t)l) {}
+    View(Buffer* b) : buf(b) {}
+    bool operator==(const View& o) const { return tex == o.tex && buf == o.buf && mip == o.mip && layer == o.layer; }
+};
+
+enum class Load : uint8_t { Keep, Clear, Discard };
+struct Target { Texture* tex = nullptr; int mip = 0, layer = 0; Load load = Load::Discard; float clear[4] = {0, 0, 0, 0}; bool store = true; };
+struct PassDesc {
+    std::vector<Target> color;
+    Target depth;
+    bool depthReadOnly = false;             // the depth is only tested, and may be read by shaders at the same time
+    std::vector<Texture*> reads;            // render targets of earlier passes that shaders read in this one
+    const char* name = "";
+};
+
+enum class Cull : uint8_t { None, Back, Front };
+enum class Cmp : uint8_t { Always, Greater, GreaterEqual, Equal, Less, LessEqual };
+enum class Blend : uint8_t { Off, Alpha, Premultiplied, Add };
+enum class Topology : uint8_t { Triangles, Lines };
+/** Vertex layouts. Mesh: position 3, normal 3, uv 2 (floats). Skin: + bones 4, weights 4 in a second stream. Flat: position 2, uv 2, colour RGBA8. Line: position 3, colour 4. */
+enum class Layout : uint8_t { None, Mesh, MeshSkin, Flat, Line };
+
+struct PipeDesc {
+    const char* vs = "";
+    const char* ps = "";                    // "" = depth only
+    Layout layout = Layout::None;
+    std::vector<Format> color;
+    Format depth = Format::None;
+    Cull cull = Cull::None;
+    Cmp cmp = Cmp::Always;
+    bool depthWrite = false;
+    Blend blend = Blend::Off;
+    Topology topology = Topology::Triangles;
+    float bias = 0, slopeBias = 0;
+    bool clampDepth = false;
+};
+struct Pipeline { virtual ~Pipeline() = default; };
+
+/** The textures and buffers of a pass (set 0) or of a material (set 1). */
+struct Set { int slot = 0; std::vector<View> views; uint64_t frame = 0; virtual ~Set() = default; };
+constexpr int PASS_TEX = 10, PASS_BUF = 6, PASS_VIEWS = PASS_TEX + PASS_BUF, MAT_VIEWS = 8;
+
+struct Caps { std::string device; bool rayQuery = false, bc = false, astc = false, software = false, depthClamp = true; int maxTexture = 8192; float maxAnisotropy = 1; };
+
+/** The window to draw in; native = HWND, ANativeWindow*, or for Vulkan elsewhere a function that makes the VkSurfaceKHR from the VkInstance. */
+struct Window {
+    void* native = nullptr;
+    int w = 0, h = 0;
+    std::function<uint64_t(void* vkInstance)> surface;
+    std::vector<const char*> extensions;    // instance extensions that `surface` needs
+};
+
+class Device {
+public:
+    virtual ~Device() = default;
+    virtual Api api() const = 0;
+    const Caps& caps() const { return cap; }
+
+    /** data: every mip of layer 0, then of layer 1 …, without padding. */
+    virtual Texture* texture(const TexDesc& d, const void* data = nullptr) = 0;
+    virtual Buffer* buffer(BufUse use, size_t size, uint32_t stride, const void* data = nullptr, bool dynamic = false) = 0;
+    /** New contents of a dynamic buffer. Draws of this frame recorded earlier keep what they had. */
+    virtual void update(Buffer* b, const void* data, size_t size) = 0;
+    /** Replaces a part of a mip of a texture. */
+    virtual void update(Texture* t, int mip, int layer, int x, int y, int w, int h, const void* data) = 0;
+    virtual Pipeline* pipeline(const PipeDesc& d) = 0;      // lives as long as the device
+    virtual void destroy(Texture* t) = 0;                   // after the GPU is done with it
+    virtual void destroy(Buffer* b) = 0;
+
+    /** A set with these views; made once, found again by its contents. */
+    Set* set(int slot, const std::vector<View>& views);
+
+    /** false: the window has no size or was lost, skip the frame. */
+    virtual bool begin() = 0;
+    virtual void pass(const PassDesc& d) = 0;
+    virtual void viewport(int x, int y, int w, int h) = 0;
+    virtual void scissor(int x, int y, int w, int h) = 0;
+    virtual void bind(Pipeline* p) = 0;
+    virtual void bind(Set* s) = 0;
+    virtual void constants(int slot, const void* data, size_t size) = 0;
+    virtual void vertices(Buffer* b, int stream = 0, size_t offset = 0) = 0;
+    virtual void indices(Buffer* b, bool wide = true, size_t offset = 0) = 0;
+    virtual void draw(int count, int first = 0, int instances = 1) = 0;
+    virtual void drawIndexed(int count, int first = 0, int base = 0, int instances = 1) = 0;
+    virtual void endPass() = 0;
+    virtual void end(bool vsync = true) = 0;
+
+    /** The picture of the window in this frame (Format of the window), or nullptr without a window. */
+    virtual Texture* backbuffer() = 0;
+    virtual void resize(int w, int h) = 0;
+    /** Pixels of mip 0, layer 0 of a texture, as they are in memory, without padding. Waits for the GPU. Call it between frames. */
+    virtual bool read(Texture* t, std::vector<uint8_t>& out) = 0;
+    virtual void wait() = 0;
+    /** Milliseconds the GPU needed for the passes of a finished frame, by name. */
+    const std::vector<std::pair<std::string, float>>& times() const { return passTimes; }
+    /** Messages of the driver's own checks (debug = true). */
+    std::vector<std::string> messages;
+
+    Texture* white() const { return dummy; }
+
+protected:
+    Caps cap;
+    Texture* dummy = nullptr;
+    std::vector<std::pair<std::string, float>> passTimes;
+    uint64_t frameNo = 1;
+    uint32_t nextId = 1;
+    struct Key { int slot; std::vector<uint64_t> v; bool operator==(const Key& o) const { return slot == o.slot && v == o.v; } };
+    struct KeyHash { size_t operator()(const Key& k) const { uint64_t h = (uint64_t)k.slot + 0x9E37; for (uint64_t x : k.v) { h ^= x; h *= 0x100000001B3ull; h ^= h >> 29; } return (size_t)h; } };
+    std::unordered_map<Key, Set*, KeyHash> sets;
+    virtual Set* makeSet(int slot, const std::vector<View>& views) = 0;
+    virtual void dropSet(Set* s) = 0;
+    /** Removes the sets that use a resource which goes away, and those not used for a while. */
+    void forget(const Texture* t, const Buffer* b);
+    void trimSets();
+};
+
+struct Options { Api api = Api::Auto; Window window; bool debug = false; bool software = false; };
+/** nullptr: this API does not work here; the reason is in `error`. Auto: Direct3D 12, Vulkan, Direct3D 11 on Windows, Vulkan elsewhere. */
+std::unique_ptr<Device> create(const Options& o, std::string& error);
+
+// one per API; empty where the system does not have it
+std::unique_ptr<Device> createVulkan(const Options& o, std::string& error);
+std::unique_ptr<Device> createD3D12(const Options& o, std::string& error);
+std::unique_ptr<Device> createD3D11(const Options& o, std::string& error);
+
+/** Compiled shaders, made by tools/build_shaders.py. */
+struct ShaderCode { const char* name; const unsigned char *spirv, *dxil, *dxbc; unsigned spirvSize, dxilSize, dxbcSize; };
+const ShaderCode* findShader(const char* name);
+
+}  // namespace vxe::gpu

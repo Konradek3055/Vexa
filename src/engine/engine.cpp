@@ -773,6 +773,25 @@ void Engine::bind() {
     });
     def("vignette", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.vignette = (float)std::max(0.0, std::min(1.0, num(vm, argc, a, 0, k, "strength", 0.4))); return Value::nil(); });
     def("ambient_occlusion", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.ssao = (float)std::max(0.0, std::min(1.0, num(vm, argc, a, 0, k, "strength", 0.6))); return Value::nil(); });
+    // the look of the picture; everything is optional and can change in every frame
+    def("haze", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        fd.haze = (float)std::clamp(num(vm, argc, a, 0, k, "density", 0.01), 0.0, 2.0);
+        fd.hazeFalloff = (float)std::clamp(num(vm, argc, a, 1, k, "falloff", 0.15), 0.0, 10.0);
+        fd.hazeLevel = (float)num(vm, argc, a, 2, k, "level", 0);
+        return Value::nil();
+    });
+    def("clouds", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.clouds = (float)std::clamp(num(vm, argc, a, 0, k, "amount", 0.5), 0.0, 1.0); return Value::nil(); });
+    def("sky_light", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.skyLight = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 10.0); return Value::nil(); });
+    def("reflections", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.reflections = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 1.0); return Value::nil(); });
+    def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.smooth = argc < 1 || vm.truthy(a[0]); fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0); return Value::nil(); });
+    def("tone", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value curve = argOrKw(argc, a, 0, k, "curve");
+        fd.tone = curve.isNil() || vm.toStr(curve) != "aces" ? 1 : 0;
+        fd.contrast = (float)std::clamp(num(vm, argc, a, 1, k, "contrast", 1.2), 0.5, 2.0);
+        fd.saturation = (float)std::clamp(num(vm, argc, a, 2, k, "saturation", 1.2), 0.0, 3.0);
+        fd.grain = (float)std::clamp(num(vm, argc, a, 3, k, "grain", 0), 0.0, 0.5);
+        return Value::nil();
+    });
     def("play_sound", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         auto bytes = soundBytes(vm.toStr(argOrKw(argc, a, 0, k, "name")));
         if (!bytes) return Value::num(0);
@@ -1185,10 +1204,23 @@ void Engine::applyEnvironment(const Json& env) {
         callNative("camera", {Value::num(p.x), Value::num(p.y), Value::num(p.z), Value::num(t.x), Value::num(t.y), Value::num(t.z), Value::num(cam["fov"].num(60))});
     }
     if (env.has("screen_width")) virtW = (float)env["screen_width"].num(360);
-    fd.bloom = (float)env["bloom"].num(0);
-    fd.bloomThreshold = (float)env["bloom_threshold"].num(0.85);
-    fd.vignette = (float)env["vignette"].num(0);
-    fd.ssao = (float)env["ssao"].num(0);
+    const FrameData base{};
+    fd.bloom = (float)env["bloom"].num(base.bloom);
+    fd.bloomThreshold = (float)env["bloom_threshold"].num(base.bloomThreshold);
+    fd.vignette = (float)env["vignette"].num(base.vignette);
+    fd.ssao = (float)env["ssao"].num(base.ssao);
+    fd.haze = (float)env["haze"].num(base.haze);
+    fd.hazeFalloff = (float)env["haze_falloff"].num(base.hazeFalloff);
+    fd.hazeLevel = (float)env["haze_level"].num(base.hazeLevel);
+    fd.clouds = (float)env["clouds"].num(base.clouds);
+    fd.skyLight = (float)env["sky_light"].num(base.skyLight);
+    fd.reflections = (float)env["reflections"].num(base.reflections);
+    fd.tone = env["tone"].str("agx") == "aces" ? 0 : 1;
+    fd.contrast = (float)env["contrast"].num(base.contrast);
+    fd.saturation = (float)env["saturation"].num(base.saturation);
+    fd.grain = (float)env["grain"].num(base.grain);
+    fd.smooth = env["smoothing"].boolean(true);
+    fd.sharpness = (float)env["sharpness"].num(base.sharpness);
     fd.sunDisc = env["sun_disc"].boolean(true);
 }
 
@@ -1858,6 +1890,7 @@ void Engine::build3D() {
             L.dir = e->world.dir(V3(0, 0, 1)).norm();
             L.color = e->lightColor;
             L.intensity = e->intensity;
+            L.shadow = e->shadow;
             L.range = e->range;
             L.type = e->light == 2 ? 1 : 0;
             if (L.type == 1) { L.outer = std::cos(e->spotAngle * 0.5f * 0.0174533f); L.inner = std::cos(e->spotAngle * 0.4f * 0.0174533f); }
@@ -1900,6 +1933,7 @@ void Engine::build3D() {
                     it.color = Color{e->color.r * it.mat.base.r, e->color.g * it.mat.base.g, e->color.b * it.mat.base.b, e->color.a * it.mat.base.a};
                     if (e->mat.pattern) { it.mat.pattern = e->mat.pattern; it.mat.patColor = e->mat.patColor; it.mat.patScale = e->mat.patScale; }
                     it.castShadow = e->shadow;
+                    it.id = (uint64_t)(uintptr_t)e.get() * 1024 + ni * 32 + (size_t)(&p - m->groups[node.group].data()) + 1;
                     it.boneOffset = boneOff;
                     it.boneCount = boneCnt;
                     it.selected = sel && editMode;
@@ -1909,6 +1943,7 @@ void Engine::build3D() {
             }
         } else {
             Item3D it{e->mesh, e->world, e->color, e->emissive, e->lit};
+            it.id = (uint64_t)(uintptr_t)e.get() * 1024;
             it.mat = e->mat;
             it.mat.texAlbedo = e->tex;
             it.mat.texNormal = e->normalTex;
@@ -1983,6 +2018,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     time += dt;
     frameNo++;
     input = in;
+    fd.time = (float)time;
     fd.width = std::max(1, width);
     fd.height = std::max(1, height);
     // 2D units: the shorter side of the screen = screen() (360 by default) – text and HUD have the same size in portrait and landscape

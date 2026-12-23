@@ -41,7 +41,7 @@ struct Material {
     Color emissive{0, 0, 0, 1};
     float normalScale = 1;
     float uvScale[2] = {1, 1};
-    int alpha = 0;                 // 0 nieprzezroczysty, 1 wycinany (cutoff), 2 mieszany
+    int alpha = 0;                 // 0 opaque, 1 cut out (cutoff), 2 blended
     float cutoff = 0.5f;
     bool doubleSided = true, unlit = false;
 };
@@ -49,12 +49,13 @@ struct Material {
 struct Item3D {
     int mesh; M4 model; Color color; float emissive = 0; bool lit = true; Material mat{}; bool castShadow = true;
     int boneOffset = -1, boneCount = 0;    // skinning: bone matrices in FrameData::bones
+    uint64_t id = 0;                       // the same object in the next frame (for its motion)
     float depth = 0;                       // distance from the camera (sorting of transparent objects)
-    bool selected = false;                 // obrys zaznaczenia (edytor)
+    bool selected = false;                 // outline of the selection (editor)
 };
 
 /** Point light or spot light (cone). */
-struct Light { V3 pos, dir{0, -1, 0}; Color color{1, 1, 1, 1}; float intensity = 1, range = 10, inner = 0, outer = -1; int type = 0; };
+struct Light { V3 pos, dir{0, -1, 0}; Color color{1, 1, 1, 1}; float intensity = 1, range = 10, inner = 0, outer = -1; int type = 0; bool shadow = true; };
 
 /** 2D batch: triangles from start to start+count with one texture (-1 = font/shape atlas). */
 struct Batch2D { int tex; uint32_t start, count; };
@@ -86,9 +87,17 @@ struct FrameData {
     std::vector<Batch2D> batches2d;         // textures of the consecutive parts of tris2d
     std::vector<float> bones;               // bone matrices (16 numbers per bone) of all skinned objects
     std::vector<Light> lights;
-    float bloom = 0.0f, bloomThreshold = 0.85f;
+    float bloom = 0.25f, bloomThreshold = 1.0f;
     float vignette = 0.0f;
-    float ssao = 0.0f;                      // approximate ambient occlusion (strength 0–1)
+    float ssao = 0.6f;                      // ambient occlusion (strength 0–1)
+    float time = 0;                         // seconds since the start
+    float reflections = 1;                  // of what is on the screen (0–1)
+    float haze = 0, hazeFalloff = 0.15f, hazeLevel = 0;   // density of the air per metre, how fast it thins with height, ground level
+    float clouds = 0;                       // 0–1
+    float skyLight = 1;                     // strength of the light from the surroundings
+    int tone = 1;                           // tone curve: 0 ACES, 1 AgX
+    float contrast = 1.2f, saturation = 1.2f, grain = 0, sharpness = 0.6f;
+    bool smooth = true;                     // temporal anti-aliasing
     bool grid = false;                      // floor grid (scene view in the editor)
     std::vector<std::pair<V3, V3>> lines;   // helper lines (editor: colliders, lights)
     std::vector<Color> lineColors;

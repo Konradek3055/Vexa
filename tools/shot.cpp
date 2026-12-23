@@ -1,0 +1,80 @@
+// Runs a VX game or a project without a window with the new renderer and saves pictures (PPM).
+// shot game.vx|project.vxp prefix [frames=60] [width=1280] [height=720] [every=60] [api=auto] [quality=2] [edit]
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+
+#include "../src/engine/engine.h"
+#include "../src/render/scene.h"
+
+int main(int argc, char** argv) {
+    if (argc < 3) { puts("shot game.vx|project.vxp prefix [frames] [width] [height] [every] [vulkan|d3d12|d3d11|auto] [quality] [edit]"); return 2; }
+    auto num = [&](int i, int d) { return argc > i ? atoi(argv[i]) : d; };
+    const int frames = num(3, 60), W = num(4, 1280), H = num(5, 720), every = std::max(1, num(6, 60)), q = num(8, 2);
+    const std::string api = argc > 7 ? argv[7] : "auto";
+    const bool edit = argc > 9 && std::string(argv[9]) == "edit";
+    std::ifstream f(argv[1], std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string src = ss.str(), path = argv[1], dir = path.substr(0, path.find_last_of("/\\") + 1);
+    vxe::Engine eng;
+    eng.setAssetReader([dir](const std::string& n, std::vector<uint8_t>& out) {
+        std::ifstream in(dir + n, std::ios::binary);
+        if (!in) return false;
+        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return true;
+    });
+    std::string err;
+    if (!src.empty() && src[0] == '{') {
+        try { err = eng.loadProject(vxe::Json::parse(src), edit); } catch (std::exception& e) { err = e.what(); }
+        if (edit) { eng.setSelected(2); eng.setEditorOverlay(true); }
+    } else err = eng.load(src);
+    if (!err.empty()) fprintf(stderr, "Error: %s\n", err.c_str());
+    vxe::gpu::Options o;
+    o.api = api == "vulkan" ? vxe::gpu::Api::Vulkan : api == "d3d12" ? vxe::gpu::Api::D3D12 : api == "d3d11" ? vxe::gpu::Api::D3D11 : vxe::gpu::Api::Auto;
+    o.debug = getenv("VXE_GPU_DEBUG") != nullptr;
+    o.software = getenv("VXE_GPU_SOFTWARE") != nullptr;
+    auto dev = vxe::gpu::create(o, err);
+    if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); return 1; }
+    fprintf(stderr, "%s, %s\n", vxe::gpu::apiName(dev->api()), dev->caps().device.c_str());
+    size_t bad = 0;
+    {
+        vxe::SceneRenderer r(*dev);
+        r.quality = q == 0 ? vxe::Quality::low() : q == 1 ? vxe::Quality::medium() : vxe::Quality::high();
+        vxe::ViewState view;
+        vxe::gpu::Texture* target = dev->texture({W, H, vxe::gpu::Format::RGBA8, 1, 1, vxe::gpu::SAMPLED | vxe::gpu::TARGET, false, "picture"});
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 1; i <= frames; i++) {
+            vxe::Input in;
+            eng.frame(1.0f / 60, W, H, in);
+            if (!dev->begin()) continue;
+            r.draw(view, eng.frameData(), eng.meshes(), eng.textures(), target);
+            dev->end();
+            if (i % every == 0 || i == frames) {
+                std::vector<uint8_t> px;
+                if (!dev->read(target, px)) { fprintf(stderr, "read failed\n"); return 1; }
+                char name[512];
+                snprintf(name, sizeof name, "%s_%04d.ppm", argv[2], i);
+                FILE* p = fopen(name, "wb");
+                if (!p) return 1;
+                fprintf(p, "P6\n%d %d\n255\n", W, H);
+                std::vector<uint8_t> rgb((size_t)W * (size_t)H * 3);
+                for (size_t k = 0; k < (size_t)W * (size_t)H; k++) for (int c = 0; c < 3; c++) rgb[k * 3 + (size_t)c] = px[k * 4 + (size_t)c];
+                fwrite(rgb.data(), 1, rgb.size(), p);
+                fclose(p);
+            }
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / frames;
+        fprintf(stderr, "%d draws, %d instances, %d triangles, %d culled, %d lamps, %.1f ms/frame\n", r.stats.draws, r.stats.instances, r.stats.triangles, r.stats.culled, r.stats.lights, ms);
+        for (auto& [n, t] : dev->times()) fprintf(stderr, "  %-22s %.2f ms\n", n.c_str(), t);
+        dev->wait();
+        r.drop(view);
+        dev->destroy(target);
+    }
+    for (auto& m : dev->messages) if (bad++ < 12) fprintf(stderr, "! %s\n", m.c_str());
+    if (!eng.error().empty()) { fprintf(stderr, "Script: %s\n", eng.error().c_str()); return 1; }
+    return bad ? 1 : 0;
+}

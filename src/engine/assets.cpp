@@ -210,6 +210,8 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
             mt.rough = 1 - sg.glossiness_factor;
             mt.texAlbedo = tex(sg.diffuse_texture, true);
         }
+        // glTF gives light, the engine keeps colours as on a screen
+        for (float* c : {&mt.base.r, &mt.base.g, &mt.base.b}) *c = std::pow(std::max(*c, 0.0f), 1 / 2.2f);
         mt.texNormal = tex(m.normal_texture, false);
         mt.normalScale = m.normal_texture.texture ? m.normal_texture.scale : 1;
         mt.texEmissive = tex(m.emissive_texture, true);

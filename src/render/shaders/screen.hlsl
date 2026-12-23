@@ -1,0 +1,355 @@
+// Passes over the whole picture: sky, light from the surroundings, occlusion, reflections, haze, anti-aliasing, glow, the final image.
+#include "common.hlsl"
+
+Texture2D T0 : PASS(0);
+Texture2D T1 : PASS(1);
+Texture2D T2 : PASS(2);
+Texture2D T3 : PASS(3);
+Texture2DArray<float> SunShadow : PASS(4);
+TextureCube Cube : PASS(5);
+Texture2D T6 : PASS(6);
+cbuffer PassData : register(b1) { float4 A; float4 B; float4 C; float4 D; };
+
+Full fullVs(uint id : SV_VertexID) {
+    Full o;
+    const float2 p = float2(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0);
+    o.uv = toUv(p);
+    o.pos = float4(p, 0.0, 1.0);                                    // the far plane
+    return o;
+}
+
+float4 skyPs(Full i) : SV_Target {
+    const float3 dir = normalize(worldAt(i.uv, 0.5) - CamPos.xyz);
+    return float4(skyColor(dir, true), 1.0);
+}
+
+// ---- light from the surroundings: the sky as a cube, blurred for rough surfaces; A.x face, A.y roughness, A.z size of the source
+float3 faceDir(float2 uv, int face) {
+    const float2 p = uv * 2.0 - 1.0;
+    if (face == 0) return normalize(float3(1.0, -p.y, -p.x));
+    if (face == 1) return normalize(float3(-1.0, -p.y, p.x));
+    if (face == 2) return normalize(float3(p.x, 1.0, p.y));
+    if (face == 3) return normalize(float3(p.x, -1.0, -p.y));
+    if (face == 4) return normalize(float3(p.x, -p.y, 1.0));
+    return normalize(float3(-p.x, -p.y, -1.0));
+}
+float2 hammersley(uint i, uint n) { return float2((float)i / n, reversebits(i) * 2.3283064365386963e-10); }
+void frameOf(float3 n, out float3 t, out float3 b) { t = normalize(cross(abs(n.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), n)); b = cross(n, t); }
+
+float4 envSkyPs(Full i) : SV_Target { return float4(min(skyColor(faceDir(i.uv, (int)A.x), false), 60.0), 1.0); }
+float4 envSpecularPs(Full i) : SV_Target {
+    const float3 n = faceDir(i.uv, (int)A.x);
+    if (A.y <= 0.0) return Cube.SampleLevel(Clamp, n, 0);
+    float3 t, b;
+    frameOf(n, t, b);
+    const float a = A.y * A.y;
+    float3 sum = 0.0;
+    float weight = 0.0;
+    [loop] for (uint k = 0; k < 64; k++) {
+        const float2 u = hammersley(k, 64);
+        const float c = sqrt((1.0 - u.y) / (1.0 + (a * a - 1.0) * u.y)), s = sqrt(1.0 - c * c), phi = u.x * 2.0 * PI;
+        const float3 h = t * (cos(phi) * s) + b * (sin(phi) * s) + n * c;
+        const float3 l = reflect(-n, h);
+        const float w = dot(n, l);
+        if (w <= 0.0) continue;
+        const float d = (c * a * a - c) * c + 1.0, pdf = a * a / (PI * d * d) * 0.25;
+        const float mip = 0.5 * log2(6.0 * A.z * A.z / (4.0 * PI * 64.0 * max(pdf, 1e-4)));
+        sum += Cube.SampleLevel(Clamp, l, max(mip, 0.0)).rgb * w;
+        weight += w;
+    }
+    return float4(sum / max(weight, 1e-3), 1.0);
+}
+float4 envDiffusePs(Full i) : SV_Target {
+    const float3 n = faceDir(i.uv, (int)A.x);
+    float3 t, b;
+    frameOf(n, t, b);
+    float3 sum = 0.0;
+    [loop] for (uint k = 0; k < 64; k++) {
+        const float2 u = hammersley(k, 64);
+        const float s = sqrt(u.y), phi = u.x * 2.0 * PI;
+        float3 l = t * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(1.0 - u.y);
+        sum += Cube.SampleLevel(Clamp, l, 3.0).rgb;
+    }
+    sum /= 64.0;
+    return float4(sum, 1.0);
+}
+float4 cubeDownPs(Full i) : SV_Target { return Cube.SampleLevel(Clamp, faceDir(i.uv, (int)A.x), 0); }
+
+// ---- ambient occlusion: how high the horizon is around a point (T0 depth, T1 normals)
+float3 viewAt(float2 uv) {
+    const float z = distanceOf(T0.SampleLevel(Point, uv, 0).r);
+    return float3((toNdc(uv) - Proj.zw) / Proj.xy * z, z);
+}
+float4 aoPs(Full i) : SV_Target {
+    const float d = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d <= 0.0) return 1.0;
+    float3 p = viewAt(i.uv);
+    p *= 0.999;
+    const float3 wn = T1.SampleLevel(Point, i.uv, 0).xyz;
+    const float3 n = normalize(float3(dot(View[0].xyz, wn), dot(View[1].xyz, wn), -dot(View[2].xyz, wn)));
+    const float3 v = -normalize(p);
+    const float radius = A.x, noise = ign(i.pos.xy, Look.w), noise2 = ign(i.pos.xy + 37.0, Look.w);
+    const float px = clamp(radius * Proj.y / p.z * 0.5, 0.004, 0.16);                   // in heights of the picture
+    const int slices = (int)A.z, steps = (int)A.w;
+    float sum = 0.0;
+    [loop] for (int k = 0; k < slices; k++) {
+        const float phi = PI * (k + noise) / slices;
+        const float2 dir = float2(cos(phi), sin(phi));
+        const float3 d3 = float3(dir, 0.0);
+        const float3 ortho = d3 - dot(d3, v) * v, axis = normalize(cross(ortho, v));
+        const float3 pn = n - axis * dot(n, axis);
+        const float len = max(length(pn), 1e-4);
+        const float gamma = (dot(ortho, pn) < 0.0 ? -1.0 : 1.0) * acos(clamp(dot(pn, v) / len, -1.0, 1.0));
+        float2 h = float2(cos(gamma + PI * 0.5), cos(gamma - PI * 0.5));
+        [loop] for (int j = 0; j < steps; j++) {
+            float t = (j + noise2) / steps;
+            t = t * t + 0.004;
+            const float2 o = float2(dir.x * Screen.y * Screen.z, -dir.y) * t * px;
+            const float3 a = viewAt(i.uv + o) - p, b = viewAt(i.uv - o) - p;
+            const float la = length(a), lb = length(b);
+            const float fa = saturate(1.0 - la * la / (radius * radius)), fb = saturate(1.0 - lb * lb / (radius * radius));
+            h.x = max(h.x, lerp(h.x, dot(a, v) / max(la, 1e-4), fa));
+            h.y = max(h.y, lerp(h.y, dot(b, v) / max(lb, 1e-4), fb));
+        }
+        const float h1 = -acos(clamp(h.y, -1.0, 1.0)), h2 = acos(clamp(h.x, -1.0, 1.0));
+        const float a1 = gamma + max(h1 - gamma, -PI * 0.5), a2 = gamma + min(h2 - gamma, PI * 0.5);
+        const float cn = cos(gamma), sn = sin(gamma);
+        sum += len * 0.25 * ((cn + 2.0 * a1 * sn - cos(2.0 * a1 - gamma)) + (cn + 2.0 * a2 * sn - cos(2.0 * a2 - gamma)));
+    }
+    return pow(saturate(sum / slices), A.y);
+}
+/** Smooths without crossing edges in the depth. T0 depth, T1 the noisy picture; A.xy step, A.z how much depth matters. */
+float4 edgeBlurPs(Full i) : SV_Target {
+    const float z = distanceOf(T0.SampleLevel(Point, i.uv, 0).r);
+    float4 sum = 0.0;
+    float weight = 0.0;
+    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) {
+        const float2 uv = i.uv + float2(x, y) * A.xy;
+        const float d = distanceOf(T0.SampleLevel(Point, uv, 0).r);
+        const float w = exp(-abs(d - z) / (z * A.z + 0.001)) * (1.0 - 0.09 * (x * x + y * y));
+        sum += T1.SampleLevel(Point, uv, 0) * w;
+        weight += w;
+    }
+    return sum / max(weight, 1e-4);
+}
+
+// ---- reflections of what is on the screen: T0 depth, T1 normals and roughness, T2 the last picture
+float4 reflectPs(Full i) : SV_Target {
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    const float4 nr = T1.SampleLevel(Point, i.uv, 0);
+    const float fadeRough = 1.0 - smoothstep(0.35, 0.65, nr.w);
+    if (d0 <= 0.0 || fadeRough <= 0.0) return 0.0;
+    const float3 w = worldAt(i.uv, d0), V = normalize(CamPos.xyz - w);
+    float3 n = normalize(nr.xyz);
+    // a rough surface: a slightly different mirror in every pixel and frame, averaged over time
+    const float r1 = ign(i.pos.xy, Look.w), r2 = ign(i.pos.xy + 71.0, Look.w);
+    if (nr.w > 0.08) {
+        float3 t, b;
+        frameOf(n, t, b);
+        const float a = nr.w * nr.w, u = r2 * 0.75, c = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), s = sqrt(1.0 - c * c), phi = r1 * 2.0 * PI;
+        n = normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * c);
+    }
+    const float3 dir = reflect(-V, n);
+    if (dot(dir, nr.xyz) <= 0.0) return 0.0;
+    const float dist0 = distanceOf(d0);
+    const float3 start = w + nr.xyz * dist0 * 0.002;
+    const float reach = 30.0;
+    const float4 c0 = mul(ViewProj, float4(start, 1.0));
+    float len = reach;
+    const float4 dc = mul(ViewProj, float4(dir, 0.0));
+    if (dc.w < 0.0) len = min(len, (c0.w - CamPos.w * 1.5) / -dc.w);
+    const float4 c1 = c0 + dc * len;
+    // equal steps on the screen
+    const float3 s0 = float3(toUv(c0.xy / c0.w), 1.0 / c0.w), s1 = float3(toUv(c1.xy / c1.w), 1.0 / c1.w);
+    float2 span = s1.xy - s0.xy;
+    float cut = 1.0;
+    if (span.x > 0.0) cut = min(cut, (1.0 - s0.x) / span.x); else if (span.x < 0.0) cut = min(cut, -s0.x / span.x);
+    if (span.y > 0.0) cut = min(cut, (1.0 - s0.y) / span.y); else if (span.y < 0.0) cut = min(cut, -s0.y / span.y);
+    const float3 e = lerp(s0, s1, saturate(cut));
+    const int steps = (int)A.x;
+    float before = 0.0;
+    float t = 0.0;
+    [loop] for (int k = 1; k <= steps; k++) {
+        const float f = (k - 1.0 + r1) / steps;
+        t = f * f * 0.6 + f * 0.4;
+        const float3 q = lerp(s0, e, t);
+        const float ray = 1.0 / q.z, scene = distanceOf(T0.SampleLevel(Point, q.xy, 0).r);
+        if (ray > scene * 1.0005) {
+            float lo = before, hi = t;
+            [unroll] for (int j = 0; j < 5; j++) {
+                const float mid = (lo + hi) * 0.5;
+                const float3 m = lerp(s0, e, mid);
+                if (1.0 / m.z > distanceOf(T0.SampleLevel(Point, m.xy, 0).r)) hi = mid; else lo = mid;
+            }
+            const float3 m = lerp(s0, e, hi);
+            const float ds = T0.SampleLevel(Point, m.xy, 0).r, hit = distanceOf(ds), gap = 1.0 / m.z - hit;
+            const float3 hn = T1.SampleLevel(Point, m.xy, 0).xyz;
+            if (gap < 0.12 + hit * 0.02 && ds > 0.0 && dot(hn, dir) < 0.05) {
+                const float4 old = mul(PrevViewProj, float4(worldAt(m.xy, ds), 1.0));
+                const float2 uv = toUv(old.xy / old.w);
+                const float2 edge = smoothstep(0.0, 0.07, m.xy) * smoothstep(0.0, 0.07, 1.0 - m.xy);
+                if (any(uv < 0.0) || any(uv > 1.0)) return 0.0;
+                const float3 c = min(T2.SampleLevel(Clamp, uv, 0).rgb, 24.0);
+                return float4(c, edge.x * edge.y * fadeRough * smoothstep(1.0, 0.75, t));
+            }
+            before = t;
+            continue;
+        }
+        before = t;
+    }
+    return 0.0;
+}
+
+// ---- haze lit by the sun, with shafts of light: T0 depth, SunShadow; A.x steps, A.y reach
+float sunAt(float3 w, float dist) {
+    const int count = (int)Counts.z;
+    if (count == 0) return 1.0;
+    int c = 0;
+    while (c < count && dist > CascadeEnd[c]) c++;
+    if (c >= count) return 1.0;
+    const float4 p = mul(Cascade[c], float4(w, 1.0));
+    return SunShadow.SampleCmpLevelZero(Shadow, float3(toUv(p.xy), c), p.z + 0.0005);
+}
+float4 hazePs(Full i) : SV_Target {
+    const float d = T0.SampleLevel(Point, i.uv, 0).r;
+    const float3 end = worldAt(i.uv, max(d, 1e-5)), ray = end - CamPos.xyz;
+    const float full = length(ray), len = min(full, A.y);
+    const float3 dir = ray / max(full, 1e-4);
+    const int steps = (int)A.x;
+    const float dt = len / steps, jitter = ign(i.pos.xy, Look.w);
+    const float c = dot(dir, -SunDir.xyz), g = 0.62;
+    const float phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-3), 1.5)) + 0.03;
+    const float3 around = lerp(SkyBottom.rgb, SkyTop.rgb, 0.35) * 0.32 * Ambient.rgb * SkyBottom.w;
+    float3 light = 0.0;
+    float through = 1.0;
+    [loop] for (int k = 0; k < steps; k++) {
+        const float s = (k + jitter) * dt;
+        const float3 w = CamPos.xyz + dir * s;
+        const float dens = Fog2.y * exp(-max(w.y - Fog2.w, 0.0) * Fog2.z);
+        const float keep = exp(-dens * dt);
+        light += (SunColor.rgb * sunAt(w, s) * phase + around) * through * (1.0 - keep);
+        through *= keep;
+    }
+    return float4(light, through);
+}
+/** Puts the haze (T1, half size) over the picture. T0 depth, T2 depth in half size is not kept: the four nearest pixels are weighed by depth. */
+float4 hazeOverPs(Full i) : SV_Target {
+    const float z = distanceOf(T0.SampleLevel(Point, i.uv, 0).r);
+    const float2 texel = A.xy, base = floor(i.uv / texel - 0.5) * texel + texel * 0.5;
+    float4 sum = 0.0;
+    float weight = 0.0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        const float2 uv = base + float2(k & 1, k >> 1) * texel, f = 1.0 - abs(i.uv - uv) / texel;
+        const float zz = distanceOf(T0.SampleLevel(Point, uv, 0).r);
+        const float w = (f.x * f.y + 0.02) / (abs(min(zz, 400.0) - min(z, 400.0)) + 0.05);
+        sum += T1.SampleLevel(Point, uv, 0) * w;
+        weight += w;
+    }
+    sum /= weight;
+    return float4(sum.rgb, 1.0 - sum.a);                            // drawn over the picture: light + picture × what gets through
+}
+
+// ---- temporal anti-aliasing: T0 this frame, T1 the result so far, T2 motion, T3 depth
+float3 yco(float3 c) { return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0.0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25))); }
+float3 rgb(float3 c) { return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+float3 squeeze(float3 c) { return c / (1.0 + luma(c)); }
+float3 unsqueeze(float3 c) { return c / max(1.0 - luma(c), 1e-3); }
+float3 history(float2 uv) {
+    // Catmull-Rom in five samples: keeps the picture sharp
+    const float2 p = uv * Screen.xy, c = floor(p - 0.5) + 0.5, f = p - c;
+    const float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+    const float2 w12 = w1 + w2, t0 = (c - 1.0) * Screen.zw, t3 = (c + 2.0) * Screen.zw, t12 = (c + w2 / w12) * Screen.zw;
+    float4 r = float4(T1.SampleLevel(Clamp, float2(t12.x, t0.y), 0).rgb, 1.0) * (w12.x * w0.y);
+    r += float4(T1.SampleLevel(Clamp, float2(t0.x, t12.y), 0).rgb, 1.0) * (w0.x * w12.y);
+    r += float4(T1.SampleLevel(Clamp, float2(t12.x, t12.y), 0).rgb, 1.0) * (w12.x * w12.y);
+    r += float4(T1.SampleLevel(Clamp, float2(t3.x, t12.y), 0).rgb, 1.0) * (w3.x * w12.y);
+    r += float4(T1.SampleLevel(Clamp, float2(t12.x, t3.y), 0).rgb, 1.0) * (w12.x * w3.y);
+    return max(r.rgb / r.a, 0.0);
+}
+float4 taaPs(Full i) : SV_Target {
+    const int2 px = int2(i.pos.xy);
+    float3 m1 = 0.0, m2 = 0.0, now = 0.0;
+    float best = -1.0;
+    int2 at = px;
+    [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) {
+        const int2 q = clamp(px + int2(x, y), 0, int2(Screen.xy) - 1);
+        const float3 c = yco(squeeze(T0.Load(int3(q, 0)).rgb));
+        if (x == 0 && y == 0) now = c;
+        m1 += c; m2 += c * c;
+        const float d = T3.Load(int3(q, 0)).r;
+        if (d > best) { best = d; at = q; }                         // the nearest neighbour decides how the pixel moves: smooth edges
+    }
+    const float2 motion = best <= 0.0 ? i.uv - toUv(mul(PrevViewProj, float4(worldAt(i.uv, 1e-6), 1.0)).xy / mul(PrevViewProj, float4(worldAt(i.uv, 1e-6), 1.0)).w) : T2.Load(int3(at, 0)).xy;
+    const float2 uv = i.uv - motion;
+    if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) return float4(unsqueeze(rgb(now)), 1.0);
+    m1 /= 9.0; m2 /= 9.0;
+    const float3 dev = sqrt(max(m2 - m1 * m1, 0.0)) * 1.25, old = yco(squeeze(history(uv)));
+    const float3 off = old - m1, unit = abs(off / max(dev, 1e-4));
+    const float far = max(unit.x, max(unit.y, unit.z));
+    const float3 kept = far > 1.0 ? m1 + off / far : old;           // what cannot belong here is pulled to the colours around
+    const float speed = saturate(length(motion * Screen.xy) * 0.05);
+    return float4(unsqueeze(max(rgb(lerp(kept, now, lerp(0.07, 0.2, speed))), 0.0)), 1.0);
+}
+
+// ---- glow: smaller and smaller copies, added up again; A.xy texel of the source, A.z first step, A.w threshold
+float4 bloomDownPs(Full i) : SV_Target {
+    const float2 t = A.xy;
+    #define S(x, y) min(T0.SampleLevel(Clamp, i.uv + float2(x, y) * t, 0).rgb, 200.0)
+    const float3 a = S(-1, -1), b = S(1, -1), c = S(-1, 1), d = S(1, 1), m = S(0, 0);
+    const float3 e = S(-2, -2), f = S(0, -2), g = S(2, -2), h = S(-2, 0), j = S(2, 0), k = S(-2, 2), l = S(0, 2), n = S(2, 2);
+    const float3 box[5] = {(a + b + c + d) * 0.25, (e + f + h + m) * 0.25, (f + g + m + j) * 0.25, (h + m + k + l) * 0.25, (m + j + l + n) * 0.25};
+    float3 sum = 0.0;
+    float w = 0.0;
+    [unroll] for (int q = 0; q < 5; q++) {
+        const float z = (q == 0 ? 0.5 : 0.125) * (A.z > 0.5 ? 1.0 / (1.0 + luma(box[q])) : 1.0);    // single bright pixels do not flicker
+        sum += box[q] * z;
+        w += z;
+    }
+    sum /= w;
+    if (A.z > 0.5 && A.w > 0.0) { const float x = luma(sum); sum *= smoothstep(A.w * 0.6, A.w * 1.6, x); }
+    return float4(sum, 1.0);
+}
+float4 bloomUpPs(Full i) : SV_Target {
+    const float2 t = A.xy;
+    float3 s = T0.SampleLevel(Clamp, i.uv, 0).rgb * 4.0;
+    s += (S(-1, 0) + S(1, 0) + S(0, -1) + S(0, 1)) * 2.0;
+    s += S(-1, -1) + S(1, -1) + S(-1, 1) + S(1, 1);
+    return float4(s / 16.0 * A.z, 1.0);
+}
+
+// ---- the final image: T0 picture, T1 glow, T2 mask of the selection; A: glow, vignette, tone curve, sharpness; B.rgb colour of the outline; C: contrast, saturation, grain
+float3 aces(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }
+/** AgX (Troy Sobotka), with the polynomial of Benjamin Wrensch. */
+float3 agx(float3 c) {
+    c = float3(dot(c, float3(0.842479062, 0.0784335999, 0.0792237451)), dot(c, float3(0.0423282422, 0.878468636, 0.0791661274)), dot(c, float3(0.0423756549, 0.0784336, 0.879142973)));
+    c = saturate((clamp(log2(max(c, 1e-10)), -12.47393, 4.026069) + 12.47393) / 16.5);
+    const float3 x2 = c * c, x4 = x2 * x2;
+    c = 15.5 * x4 * x2 - 40.14 * x4 * c + 31.96 * x4 - 6.868 * x2 * c + 0.4298 * x2 + 0.1191 * c - 0.00232;
+    const float l = luma(c);
+    c = l + (pow(max(c, 0.0), C.x) - l) * C.y;
+    return saturate(float3(dot(c, float3(1.19687900512, -0.0980208811, -0.0990297441)), dot(c, float3(-0.0528968518, 1.1519031299, -0.0989611768)), dot(c, float3(-0.0529716355, -0.0980434501, 1.1510736726))));
+}
+float4 finalPs(Full i) : SV_Target {
+    float3 c = T0.SampleLevel(Point, i.uv, 0).rgb;
+    if (A.w > 0.0) {
+        // brings back what anti-aliasing softened, without halos
+        const float3 a = T0.SampleLevel(Point, i.uv + float2(Screen.z, 0), 0).rgb, b = T0.SampleLevel(Point, i.uv - float2(Screen.z, 0), 0).rgb, d = T0.SampleLevel(Point, i.uv + float2(0, Screen.w), 0).rgb, e = T0.SampleLevel(Point, i.uv - float2(0, Screen.w), 0).rgb;
+        const float3 lo = min(c, min(min(a, b), min(d, e))), hi = max(c, max(max(a, b), max(d, e)));
+        const float3 k = sqrt(saturate(min(lo, 1.0 - min(hi, 1.0)) / max(hi, 1e-4))) * -0.2 * A.w;
+        c = clamp((c + (a + b + d + e) * k) / (1.0 + 4.0 * k), lo, hi);
+    }
+    c += T1.SampleLevel(Clamp, i.uv, 0).rgb * A.x;
+    c *= Look.x;
+    if (A.y > 0.0) { const float2 q = i.uv - 0.5; c *= 1.0 - A.y * smoothstep(0.25, 0.75, dot(q, q) * 2.0); }
+    c = A.z > 0.5 ? agx(c) : pow(aces(c), 1.0 / 2.2);
+    c += (ign(i.pos.xy, Look.w) - 0.5) * (1.0 / 255.0 + C.z);       // no bands in smooth gradients
+    if (B.w > 0.0) {
+        const float2 t = Screen.zw * 1.5;
+        const float m = T2.SampleLevel(Clamp, i.uv, 0).r;
+        float o = 0.0;
+        [unroll] for (int k = 0; k < 8; k++) { const float a = k * 0.7853982; o = max(o, T2.SampleLevel(Clamp, i.uv + float2(cos(a), sin(a)) * t, 0).r); }
+        c = lerp(c, B.rgb, saturate(o - m) * B.w);
+    }
+    return float4(c, 1.0);
+}
+float4 copyPs(Full i) : SV_Target { return T0.SampleLevel(Clamp, i.uv, 0); }
