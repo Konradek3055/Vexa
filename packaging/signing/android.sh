@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 apksigner=${BUILD_TOOLS:-$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)}/apksigner
 cert() { "$apksigner" verify --print-certs "$1" | sed -n 's/^.*certificate SHA-256 digest: //p' | head -1; }
 
-"$apksigner" verify --verbose --print-certs "$1"
+"$apksigner" verify --verbose --print-certs "$1" | grep -v "certificate DN"      # the name of the owner is not for the log
 now=$(cert "$1")
 want=$(grep -v '^#' "$here/android.sha256" 2> /dev/null | tr -d ' :\n' | tr 'A-F' 'a-f' || true)
 [ -n "$want" ] || { echo "::error::packaging/signing/android.sha256 is empty; the certificate of this APK is $now"; exit 1; }

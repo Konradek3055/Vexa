@@ -1,0 +1,18 @@
+# A 2D game: x goes to the right, y goes down, the shorter side of the screen is 360 units.
+x, y = 180.0, 320.0
+
+def start():
+    use_pad(True, buttons=1)
+    background("#1d2430")
+
+def update(dt):
+    global x, y
+    p = pad()
+    x += (p["x"] + key("right") - key("left")) * 200 * dt
+    y += (p["y"] + key("down") - key("up")) * 200 * dt
+    x = max(14, min(width() - 14, x))
+    y = max(14, min(height() - 14, y))
+
+def draw():
+    circle(x, y, 14, "#ff8a3d")
+    text("My game", 16, 14, 22, "white")

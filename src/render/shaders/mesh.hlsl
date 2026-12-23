@@ -82,7 +82,7 @@ ShadowOut shadowVs(VsIn v, uint inst : SV_InstanceID) {
 }
 void shadowCutPs(ShadowOut i) {
     const Instance I = Instances[i.id];
-    if ((I.flags.x & HAS_COLOR) != 0 && AlbedoTex.Sample(Repeat, i.uv).a * I.color.a < I.emissive.w) discard;
+    if ((I.flags.x & HAS_COLOR) != 0 && AlbedoTex.SampleBias(Repeat, i.uv, Ambient.w).a * I.color.a < I.emissive.w) discard;
 }
 
 struct VsOut {
@@ -153,7 +153,7 @@ Surface surfaceAt(VsOut i, bool front) {
     const Instance I = Instances[i.id];
     Surface s;
     float4 c = I.color;
-    if (I.flags.x & HAS_COLOR) { const float4 t = (I.flags.x & NEAREST) != 0 ? AlbedoTex.Sample(PointRepeat, i.uv) : AlbedoTex.Sample(Repeat, i.uv); c = float4(c.rgb * t.rgb, c.a * t.a); }       // the texture is in an sRGB format
+    if (I.flags.x & HAS_COLOR) { const float4 t = (I.flags.x & NEAREST) != 0 ? AlbedoTex.Sample(PointRepeat, i.uv) : AlbedoTex.SampleBias(Repeat, i.uv, Ambient.w); c = float4(c.rgb * t.rgb, c.a * t.a); }       // the texture is in an sRGB format
     if ((I.flags.x & CUT) != 0 && c.a < I.emissive.w) discard;
     s.base = c.rgb;
     s.alpha = c.a;
@@ -161,7 +161,7 @@ Surface surfaceAt(VsOut i, bool front) {
     if (front == ((I.flags.x & MIRRORED) != 0)) n = -n;
     s.face = n;
     if (I.flags.x & HAS_NORMAL) {
-        float3 tn = NormalTex.Sample(Repeat, i.uv).xyz * 2.0 - 1.0;
+        float3 tn = NormalTex.SampleBias(Repeat, i.uv, Ambient.w).xyz * 2.0 - 1.0;
         tn.xy *= I.surface.z;
         n = perturb(n, i.world, i.uv, normalize(tn));
     }
@@ -170,10 +170,10 @@ Surface surfaceAt(VsOut i, bool front) {
     if (kind > 0) s.base = lerp(s.base, I.pattern.rgb, saturate(patternMask(kind, I.pattern2.y, i.local, normalize(i.localNormal))) * I.pattern.a);
     s.rough = I.surface.x;
     s.metal = I.surface.y;
-    if (I.flags.x & HAS_MR) { const float4 mr = MetalRoughTex.Sample(Repeat, i.uv); s.rough *= mr.g; s.metal *= mr.b; }
-    s.occ = (I.flags.x & HAS_OCC) != 0 ? OcclusionTex.Sample(Repeat, i.uv).r : 1.0;
+    if (I.flags.x & HAS_MR) { const float4 mr = MetalRoughTex.SampleBias(Repeat, i.uv, Ambient.w); s.rough *= mr.g; s.metal *= mr.b; }
+    s.occ = (I.flags.x & HAS_OCC) != 0 ? OcclusionTex.SampleBias(Repeat, i.uv, Ambient.w).r : 1.0;
     s.emissive = I.emissive.rgb;
-    if (I.flags.x & HAS_EMISSIVE) s.emissive *= EmissiveTex.Sample(Repeat, i.uv).rgb;
+    if (I.flags.x & HAS_EMISSIVE) s.emissive *= EmissiveTex.SampleBias(Repeat, i.uv, Ambient.w).rgb;
     s.emissive = s.emissive * 2.0 + s.base * I.surface.w * 2.0;
     // a bumpy surface seen from far away is a rough one
     const float3 dx = ddx(n), dy = ddy(n);

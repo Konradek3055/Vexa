@@ -16,8 +16,9 @@
 #include <mutex>
 #include <unistd.h>
 
-#include "../../desktop/editor.h"
+#include "../../desktop/hub.h"
 #include "../../desktop/screen.h"
+#include "../../desktop/settings.h"
 
 namespace fs = std::filesystem;
 using namespace vxe;
@@ -59,6 +60,7 @@ public:
     ~Java() { env->DeleteGlobalRef(cls); activity->vm->DetachCurrentThread(); }
     void call(const char* name) { env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "()V")); clear(); }
     void call(const char* name, bool v) { env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "(Z)V"), (jboolean)v); clear(); }
+    void call(const char* name, int v) { env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "(I)V"), (jint)v); clear(); }
     void call(const char* name, const std::string& s) {
         jstring j = make(s);
         env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "(Ljava/lang/String;)V"), j);
@@ -96,7 +98,7 @@ struct App {
     android_app* android = nullptr;
     std::unique_ptr<gpu::Device> dev;
     std::unique_ptr<UiRenderer> ui;
-    std::unique_ptr<Editor> editor;
+    std::unique_ptr<Studio> studio;
     Shell shell;
     bool window = false, active = false, failed = false;
     // fingers
@@ -116,7 +118,7 @@ void command(android_app* a, int32_t c) {
         app.window = false;
         if (app.dev) app.dev->attach(nullptr, 0, 0);
     } else if (c == APP_CMD_GAINED_FOCUS || c == APP_CMD_RESUME) app.active = true;
-    else if (c == APP_CMD_PAUSE) { app.active = false; if (app.editor) app.editor->sleep(); }
+    else if (c == APP_CMD_PAUSE) { app.active = false; if (app.studio) app.studio->sleep(); }
 }
 
 ImGuiKey keyOf(int c) {
@@ -136,12 +138,12 @@ ImGuiKey keyOf(int c) {
 
 int32_t input(android_app* a, AInputEvent* e) {
     App& app = *(App*)a->userData;
-    if (!app.editor) return 0;
+    if (!app.studio) return 0;
     ImGuiIO& io = ImGui::GetIO();
     if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY) {
         const int code = AKeyEvent_getKeyCode(e), act = AKeyEvent_getAction(e);
         if (code == AKEYCODE_BACK) {
-            if (act == AKEY_EVENT_ACTION_UP && !app.editor->back()) ANativeActivity_finish(a->activity);
+            if (act == AKEY_EVENT_ACTION_UP && !app.studio->back()) ANativeActivity_finish(a->activity);
             return 1;
         }
         const ImGuiKey k = keyOf(code);
@@ -178,7 +180,7 @@ int32_t input(android_app* a, AInputEvent* e) {
         app.mouse = true;
     } else if (app.fingers.size() > 1 && app.mouse) {       // two fingers are a gesture, not a click
         io.AddMouseButtonEvent(0, false);
-        app.editor->letGo();
+        app.studio->letGo();
         app.mouse = false;
     } else if (app.mouse && !app.fingers.empty()) io.AddMousePosEvent(app.fingers[0].x, app.fingers[0].y);
     else if (up && app.mouse) {
@@ -202,7 +204,7 @@ void gesture(App& app) {
     app.midX = mx; app.midY = my; app.spread = d; app.two = true;
 }
 
-/** The example projects of the APK, once: what the user changed later stays. */
+/** The examples and templates of the APK, again after every update. The projects of the user lie elsewhere and are never touched. */
 void unpack(AAssetManager* am, const fs::path& to) {
     auto read = [&](const std::string& name, std::string& out) {
         AAsset* a = AAssetManager_open(am, name.c_str(), AASSET_MODE_BUFFER);
@@ -211,21 +213,27 @@ void unpack(AAssetManager* am, const fs::path& to) {
         AAsset_close(a);
         return true;
     };
-    std::string list;
-    if (!read("projects.txt", list)) return;
+    std::string list, was;
+    if (!read("examples.txt", list)) return;                // the first line changes with the contents
+    const fs::path stamp = to / ".stamp";
+    if (std::ifstream f(stamp); f) std::getline(f, was);
+    size_t at = list.find('\n');
+    if (at == std::string::npos || was == list.substr(0, at)) return;
+    const std::string now = list.substr(0, at++);
     std::error_code ec;
-    size_t at = 0;
+    fs::remove_all(to, ec);
     while (at < list.size()) {
         size_t end = list.find('\n', at);
         if (end == std::string::npos) end = list.size();
         const std::string name = list.substr(at, end - at);
         at = end + 1;
-        const fs::path f = to / fs::u8path(name);
         std::string bytes;
-        if (name.empty() || fs::exists(f, ec) || !read("projects/" + name, bytes)) continue;
+        if (name.empty() || !read("examples/" + name, bytes)) continue;
+        const fs::path f = to / fs::u8path(name);
         fs::create_directories(f.parent_path(), ec);
         std::ofstream(f, std::ios::binary).write(bytes.data(), (std::streamsize)bytes.size());
     }
+    std::ofstream(stamp) << now;
 }
 
 void run(App& app) {
@@ -239,10 +247,12 @@ void run(App& app) {
     if (chdir(home.c_str()) != 0) say("no folder of the app");
     app.shell.phone = true;
     app.shell.projects = (home / "projects").string();
-    app.shell.scale = std::clamp((float)AConfiguration_getDensity(a->config) / 160.0f, 1.0f, 4.0f);
+    app.shell.scale = std::clamp((float)AConfiguration_getDensity(a->config) / 160.0f * (float)settings()["zoom"].num(1), 0.8f, 5.0f);
     app.shell.pick = [] { m->call("choose"); };
     app.shell.exportFile = [](const std::string& p) { m->call("export", p); };
-    unpack(a->activity->assetManager, home / "projects");
+    app.shell.turn = [](int how) { m->call("turn", how); };
+    app.shell.turn((int)settings()["turn"].num(0));
+    unpack(a->activity->assetManager, home / "examples");
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -281,10 +291,7 @@ void run(App& app) {
             if (!app.dev) { say("No graphics: " + err); app.failed = true; main.call("sorry", "This phone has no graphics driver that the engine can use (Vulkan 1.1).\n\n" + err); continue; }
             say("Graphics: " + app.dev->caps().device);
             app.ui = std::make_unique<UiRenderer>(*app.dev);
-            // the project that was open last, else the example
-            std::string first = (home / "projects/courtyard/courtyard.vxp").string(), was;
-            if (std::ifstream f(home / "last.txt"); f && std::getline(f, was) && fs::exists(fs::u8path(was), ec)) first = was;
-            app.editor = std::make_unique<Editor>(app.shell, *app.dev, first);
+            app.studio = std::make_unique<Studio>(app.shell, *app.dev, "");
         }
         {
             std::lock_guard<std::mutex> l(java.lock);
@@ -293,7 +300,7 @@ void run(App& app) {
                 else io.AddInputCharactersUTF8(t.text.c_str());
             }
             java.typed.clear();
-            for (const std::string& f : java.files) { if (f[0] == '!') app.editor->tell(f.substr(1)); else app.editor->receive(f); }
+            for (const std::string& f : java.files) { if (f[0] == '!') app.studio->tell(f.substr(1)); else app.studio->receive(f); }
             java.files.clear();
             float edge[4];
             for (int i = 0; i < 4; i++) edge[i] = (float)java.edge[i] / app.shell.scale;
@@ -309,23 +316,23 @@ void run(App& app) {
         io.DisplayFramebufferScale = ImVec2(app.shell.scale, app.shell.scale);
         io.DeltaTime = std::clamp(dt, 0.0001f, 0.25f);
         ImGui::NewFrame();
-        app.editor->frame(dt);
+        app.studio->frame(dt);
         ImGui::Render();
         app.ui->draw(ImGui::GetDrawData(), app.dev->backbuffer());
         app.dev->end(true);
         if (static bool first = true; first) { first = false; say("First picture"); }
-        app.editor->between();
-        if (static std::string shown; app.editor->shows() != shown) { shown = app.editor->shows(); say("Shows: " + shown); }
-        if (static int n = 0; ++n == 20 || n == 200) { char t[80]; snprintf(t, sizeof t, "A frame takes %.0f ms", (double)(1000 / std::max(app.editor->framesPerSecond(), 0.01f))); say(t); }
+        app.studio->between();
+        if (static std::string shown; app.studio->shows() != shown) { shown = app.studio->shows(); say("Shows: " + shown); }
+        if (static int n = 0; ++n == 20 || n == 200) { char t[80]; snprintf(t, sizeof t, "A frame takes %.0f ms", (double)(1000 / std::max(app.studio->framesPerSecond(), 0.01f))); say(t); }
         for (const std::string& s : app.dev->messages) say(s);
         app.dev->messages.clear();
         // the keyboard goes away only when nothing wanted it for a few frames: moving to the next field must not close it
         quiet = app.shell.wantsText ? 0 : quiet + 1;
         if (app.shell.wantsText != keyboard && (app.shell.wantsText || quiet > 8)) { keyboard = app.shell.wantsText; main.call("keyboard", keyboard); }
-        if (app.editor->wantsQuit()) ANativeActivity_finish(a->activity);
+        if (app.studio->wantsQuit()) ANativeActivity_finish(a->activity);
     }
-    if (app.editor) { app.editor->sleep(); app.dev->wait(); }
-    app.editor.reset();
+    if (app.studio) { app.studio->sleep(); app.dev->wait(); }
+    app.studio.reset();
     app.ui.reset();
     app.dev.reset();
     ImGui::DestroyContext();

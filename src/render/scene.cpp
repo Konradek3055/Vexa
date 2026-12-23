@@ -14,6 +14,18 @@ using namespace gpu;
 Quality Quality::low() { Quality q; q.level = 0; q.shadowSize = 1024; q.cascades = 2; q.lampSize = 512; q.lampMaps = 4; q.occlusion = q.reflections = q.haze = false; return q; }
 Quality Quality::medium() { Quality q; q.level = 1; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; return q; }
 
+Quality Quality::forPhone() const {
+    Quality q = *this;
+    q.scale = level == 0 ? 0.6f : level == 1 ? 0.66f : level == 2 ? 0.75f : 0.6f;
+    q.shadowSize = std::min(q.shadowSize, 1536);
+    q.lampSize = 512;
+    q.lampMaps = std::min(q.lampMaps, 8);
+    q.cascades = std::min(q.cascades, level < 2 ? 2 : 3);
+    q.raysPart = 3; q.rayLamps = 2; q.calm = 2;
+    q.smallMirror = true;
+    return q;
+}
+
 namespace {
 
 constexpr int TILES_X = 16, TILES_Y = 9, SLICES = 24;
@@ -158,29 +170,63 @@ void SceneRenderer::drop(ViewState& v) {
     v = ViewState();
 }
 
-void SceneRenderer::makeTargets(ViewState& v, int w, int h) {
-    if (v.w == w && v.h == h) return;
+void SceneRenderer::pace(float s, float want) {
+    if (want <= 0) { pacing = false; return; }
+    static constexpr float steps[] = {1, 0.85f, 0.72f, 0.6f, 0.5f, 0.42f, 0.35f};
+    if (!pacing) { pacing = true; paced = quality.scale; for (float x : steps) if (std::fabs(x - paced) < 0.075f) { paced = x; break; } paceFrames = 0; paceSum = 0; paceQuiet = 0; }
+    paceSum += std::min(s, 0.5f);
+    if (++paceFrames < 24) return;
+    const float mean = paceSum / (float)paceFrames;
+    paceFrames = 0; paceSum = 0;
+    float gpu = 0;
+    for (auto& t : dev.times()) gpu += t.second * 0.001f;
+    int at = 0;
+    for (int i = 0; i < 7; i++) if (std::fabs(steps[i] - paced) < 0.01f) at = i;
+    if (paceUseless > 0) paceUseless--;
+    if (mean > want * 1.12f) {
+        if (paceBefore > 0 && mean > paceBefore * 0.95f && at > 0) { paced = steps[at - 1]; paceBefore = 0; paceUseless = 20; }        // smaller did not help: something else is slow
+        else if (at < 6 && !paceUseless) { paceBefore = mean; paced = steps[mean > want * 1.8f && at < 5 ? at + 2 : at + 1]; }
+        paceQuiet = 0;
+        return;
+    }
+    paceBefore = 0;
+    if (at == 0) return;
+    const float more = steps[at - 1] / steps[at];
+    // larger again when there is clearly room for it
+    if (++paceQuiet >= 4 && (gpu > 0 ? gpu * more * more < want * 0.8f : paceQuiet >= 12)) { paced = steps[at - 1]; paceQuiet = 0; }
+}
+
+void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH) {
+    if (v.w == w && v.h == h && v.outW == outW && v.outH == outH) return;
+    // only the scene changed its size: the picture so far stays
+    Texture* keep[2] = {};
+    const bool same = v.outW == outW && v.outH == outH;
+    std::vector<Texture*> glow;
+    const ViewState before = v;
+    if (same) { std::swap(keep[0], v.history[0]); std::swap(keep[1], v.history[1]); glow.swap(v.glow); }
     drop(v);
-    v.w = w; v.h = h;
+    if (same) { v.now = before.now; v.lastViewProj = before.lastViewProj; v.hasLast = before.hasLast; v.lastModel = before.lastModel; v.glow = glow; v.fresh = true; }
+    v.w = w; v.h = h; v.outW = outW; v.outH = outH;
     auto make = [&](Format f, int tw, int th, const char* name, uint8_t use = SAMPLED | TARGET) { return dev.texture({std::max(1, tw), std::max(1, th), f, 1, 1, use, false, name}); };
     const int hw = (w + 1) / 2, hh = (h + 1) / 2;
     v.depth = make(Format::D32F, w, h, "depth", SAMPLED | DEPTH);
     v.normal = make(Format::RGBA16F, w, h, "normals");
     v.motion = make(Format::RG16F, w, h, "motion");
     v.color = make(COLOR, w, h, "light");
-    v.history[0] = make(COLOR, w, h, "history 0");
-    v.history[1] = make(COLOR, w, h, "history 1");
+    v.history[0] = keep[0] ? keep[0] : make(COLOR, outW, outH, "history 0");
+    v.history[1] = keep[1] ? keep[1] : make(COLOR, outW, outH, "history 1");
     v.mask = make(Format::R8, w, h, "selection");
     if (quality.occlusion) { v.aoRaw = make(Format::R8, hw, hh, "occlusion raw"); v.ao = make(Format::R8, w, h, "occlusion"); }
-    if (quality.reflections) v.reflect = make(COLOR, w, h, "reflections");
+    if (quality.reflections) v.reflect = quality.smallMirror ? make(COLOR, hw, hh, "reflections") : make(COLOR, w, h, "reflections");
     if (quality.haze) v.haze = make(COLOR, hw, hh, "haze");
     if (quality.rays) {
+        const int hw = (w + quality.raysPart - 1) / quality.raysPart, hh = (h + quality.raysPart - 1) / quality.raysPart;
         for (int i = 0; i < 2; i++) { v.bounce[i] = make(COLOR, hw, hh, "bounced light"); v.bounceMeta[i] = make(Format::RGBA16F, hw, hh, "bounced light: where"); }
         v.bounceNew = make(COLOR, hw, hh, "bounced light: new");
         v.bounceCalm = make(COLOR, hw, hh, "bounced light: smooth");
         v.bounceFull = make(COLOR, w, h, "bounced light: full size");
     }
-    for (int gw = hw, gh = hh; v.glow.size() < 7 && std::min(gw, gh) >= 4; gw = (gw + 1) / 2, gh = (gh + 1) / 2) v.glow.push_back(make(GLOW, gw, gh, "glow"));
+    if (v.glow.empty()) for (int gw = (outW + 1) / 2, gh = (outH + 1) / 2; v.glow.size() < 7 && std::min(gw, gh) >= 4; gw = (gw + 1) / 2, gh = (gh + 1) / 2) v.glow.push_back(make(GLOW, gw, gh, "glow"));
 }
 
 void SceneRenderer::fill(Grow& g, BufUse use, const void* data, size_t size, uint32_t stride) {
@@ -446,7 +492,10 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (!ready) init();
     own = &a_;
     stats = Stats();
-    const int W = target->d.w, H = target->d.h;
+    const int outW = target->d.w, outH = target->d.h;
+    const float part = fd.smooth ? std::clamp(scale(), 0.25f, 1.0f) : 1;              // without smoothing there is nothing that fills the gaps
+    const int W = std::max(8, (int)std::lround((float)outW * part)), H = std::max(8, (int)std::lround((float)outH * part));
+    const bool grow = W < outW || H < outH;
     const Format out = target->d.format;
     const float u1 = (font::ATLAS_W - 1.5f) / font::ATLAS_W, v1 = (font::ATLAS_H - 1.5f) / font::ATLAS_H;
     if (!fd.has3D) {
@@ -461,14 +510,14 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
         return;
     }
-    makeTargets(v, W, H);
+    makeTargets(v, W, H, outW, outH);
     const bool smooth = fd.smooth;
     v.now++;
 
     // ---- camera
     const float NEAR = 0.08f;
     const float px = fd.proj.m[0], py = fd.proj.m[5];
-    const float jx = smooth ? (halton(v.now % 16 + 1, 2) - 0.5f) * 2 / (float)W : 0, jy = smooth ? (halton(v.now % 16 + 1, 3) - 0.5f) * 2 / (float)H : 0;
+    const float jx = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 2) - 0.5f) * 2 / (float)W : 0, jy = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 3) - 0.5f) * 2 / (float)H : 0;
     auto project = [&](float ox, float oy) { M4 p{}; p.m[0] = px; p.m[5] = py; p.m[8] = -ox; p.m[9] = -oy; p.m[11] = -1; p.m[14] = NEAR; return p; };
     FrameBlock fb{};
     fb.view = fd.view;
@@ -600,6 +649,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (lamps.size() > 1024) lamps.resize(1024);
     std::vector<M4> lampVP;
     std::vector<LightData> ld;
+    int rayLamps = quality.rayLamps;
     for (Lamp& l : lamps) {
         const Light& L = *l.l;
         const int need = L.type == 1 ? 1 : 6;
@@ -618,7 +668,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.color = {lin(L.color.r) * L.intensity, lin(L.color.g) * L.intensity, lin(L.color.b) * L.intensity, 0};
         const V3 d = L.dir.norm();
         o.dir = {d.x, d.y, d.z, (float)L.type};
-        o.cone = {L.inner, L.outer, (float)l.map, L.shadow ? 1.0f : 0.0f};
+        o.cone = {L.inner, L.outer, (float)l.map, L.shadow && l.map < 0 && rayLamps-- > 0 ? 1.0f : 0.0f};
         ld.push_back(o);
     }
     stats.lights = (int)lamps.size();
@@ -672,6 +722,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     const float a = std::max({fd.ambient.r, fd.ambient.g, fd.ambient.b, 0.01f});
     fb.ambient = {0.6f + 0.4f * fd.ambient.r / a, 0.6f + 0.4f * fd.ambient.g / a, 0.6f + 0.4f * fd.ambient.b / a, 0};
     for (float* c : {&fb.ambient.x, &fb.ambient.y, &fb.ambient.z}) *c *= std::min(a / 0.45f, 2.0f);
+    fb.ambient.w = grow ? std::log2((float)W / (float)outW) - 0.3f : 0;
     fb.fog = seenAs(fd, fd.fogColor, fd.fogNear);
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
@@ -711,7 +762,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (quality.rays) {
         Texture *before = v.bounce[(v.now + 1) & 1], *beforeMeta = v.bounceMeta[(v.now + 1) & 1], *now = v.bounce[v.now & 1], *meta = v.bounceMeta[v.now & 1];
         const float bw = (float)now->d.w, bh = (float)now->d.h;
-        float k[16] = {v.hasLast ? 1.0f : 0.0f, 0, 0, 0, bw, bh};
+        float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, 0, 0, 0, bw, bh};
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[5] = skyBlur; in[6] = before; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
         full("bouncePs", in, k, sizeof k, {v.bounceNew}, COLOR, Blend::Off, "light by rays");
@@ -735,8 +786,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         c[0] = v.depth; c[1] = v.normal; c[9] = meta;
         k[0] = 1 / bw; k[1] = 1 / bh;
         Texture* chain[4] = {now, v.bounceCalm, v.bounceNew, v.bounceCalm};
-        for (int i = 0; i < 3; i++) { c[2] = chain[i]; k[2] = (float)(1 << i); full("calmPs", c, k, sizeof k, {chain[i + 1]}, COLOR, Blend::Off, "light by rays: smooth"); }
-        c[2] = v.bounceCalm;
+        const int calm = std::clamp(quality.calm, 1, 3);
+        for (int i = 0; i < calm; i++) { c[2] = chain[i]; k[2] = (float)(1 << i); full("calmPs", c, k, sizeof k, {chain[i + 1]}, COLOR, Blend::Off, "light by rays: smooth"); }
+        c[2] = chain[calm];
         full("widenPs", c, k, sizeof k, {v.bounceFull}, COLOR, Blend::Off, "light by rays: full size");
     }
     if (ao) {
@@ -821,7 +873,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- the picture becomes smooth, glows, gets its tones
     Texture* result = v.history[v.now & 1];
     {
-        const float k[16] = {smooth && v.hasLast ? 1.0f : 0.0f};
+        const float k[16] = {smooth && v.hasLast ? 1.0f : 0.0f, grow ? 1.0f : 0.0f, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
         full("taaPs", {v.color, v.history[(v.now + 1) & 1], v.motion, v.depth}, k, sizeof k, {result}, COLOR, Blend::Off, "anti-aliasing");
     }
     const bool glow = fd.bloom > 0 && !v.glow.empty();
@@ -846,7 +898,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
     {
-        const float k[16] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, 0};
+        const float k[16] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, 0, 1 / (float)outW, 1 / (float)outH};
         full("finalPs", {result, glow ? v.glow[0] : black, selection ? v.mask : black}, k, sizeof k, {target}, out, Blend::Off, "final picture");
     }
 
@@ -871,17 +923,17 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (allVerts || !fd.tris2d.empty()) {
         PassDesc p;
         p.color = {{target, 0, 0, Load::Keep}};
-        p.depth = {v.depth, 0, 0, Load::Keep};
-        p.depthReadOnly = true;
+        p.reads = {v.depth};
         p.name = "2D";
         dev.pass(p);
+        dev.bind(dev.set(0, {v.depth}));
         if (allVerts) {
             fill(lines, BufUse::Vertex, lv.data(), lv.size() * 4, 28);
             PipeDesc d;
-            d.vs = "lineVs"; d.ps = "linePs"; d.layout = Layout::Line; d.color = {out}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual; d.blend = Blend::Alpha; d.topology = Topology::Lines;
-            float k[8] = {0, 0, 0, 0, fade};
+            d.vs = "lineVs"; d.ps = "linePs"; d.layout = Layout::Line; d.color = {out}; d.blend = Blend::Alpha; d.topology = Topology::Lines;
+            float k[8] = {1 / (float)outW, 1 / (float)outH, 0, 0, fade, 1};
             if (gridVerts) { dev.bind(dev.pipeline(d)); dev.vertices(lines.b); dev.constants(1, k, sizeof k); dev.draw(gridVerts); }
-            d.cmp = Cmp::Always;                                                              // colliders and icons are seen through walls
+            k[5] = 0;                                                                         // colliders and icons are seen through walls
             k[4] = 0;
             if (allVerts > gridVerts) { dev.bind(dev.pipeline(d)); dev.vertices(lines.b); dev.constants(1, k, sizeof k); dev.draw(allVerts - gridVerts, gridVerts); }
         }
@@ -897,6 +949,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     v.lastViewProj = fb.viewProjStill;
     v.hasLast = true;
+    v.fresh = false;
     (void)right; (void)up;
 }
 

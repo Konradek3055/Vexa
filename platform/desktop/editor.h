@@ -40,6 +40,7 @@ struct Shell {
     std::function<void(const std::string&)> title = [](const std::string&) {};
     std::function<void(const std::string&)> exportFile;  // phones: the user chooses where a copy of this file goes
     float edge[4] = {};                               // left, top, right, bottom: the camera hole and the keyboard, in units
+    std::function<void(int)> turn;                    // phones: 0 the screen turns with the phone, 1 always lying, 2 always standing
     std::function<void()> pick;                       // phones: the file chooser of the system; the file comes back through dropFiles()
     bool phone = false;                               // big buttons, sheets instead of docked panels
     float scale = 1;                                  // pixels in a unit of the interface
@@ -49,6 +50,11 @@ struct Shell {
     std::vector<Touch> touches;                       // all of them, in units of the interface
     bool wantsText = false;                           // the keyboard of the phone should be there
 };
+
+void applyTheme(bool phone);
+std::string openFileDialog(const char* filter, bool save, const std::string& def = "");
+/** A finger that moves up or down over a list scrolls it, whatever it began on. */
+void fingerScroll();
 
 class Editor {
 public:
@@ -62,8 +68,6 @@ public:
     const std::string& file() const { return path; }
     /** What may only happen between two frames of the graphics device. */
     void between();
-    /** A picture of the whole interface as it was drawn last (tests). */
-    void shootWindow(const std::string& file, int w, int h, UiRenderer& ui);
     void setTitle();
     /** Default window layout (first start or Window → Restore the window layout). */
     std::function<void(unsigned)> layout;
@@ -83,6 +87,11 @@ public:
     float framesPerSecond() const { return fps; }
     /** A second finger came: what the first one began is dropped. */
     void letGo();
+    /** Back to the projects: at once, or after a question when something is not saved. */
+    void leave() { askLeave = true; }
+    bool wantsHub() const { return toHub; }
+    /** The game starts with the first frame. */
+    void playAtOnce() { startSoon = 3; }
 
 private:
     Shell& shell;
@@ -92,7 +101,8 @@ private:
     Json proj;
     std::string sceneName;            // the edited scene
     bool dirty = false;
-    bool quit = false;
+    bool quit = false, askLeave = false, toHub = false;
+    int startSoon = 0;
     bool layoutPending = false;
     int focusScene = 0;
     std::unique_ptr<Engine> edit;     // the scene in the editor (without scripts)
@@ -102,7 +112,7 @@ private:
     SceneRenderer renderer;
     SceneAssets editAssets, playAssets;
     std::vector<gpu::Texture*> old;       // no longer needed, but perhaps still in the interface of this frame
-    bool wantShot = false;
+    bool wantShot = false, wantPicture = false;
     int selected = 0;
     std::string statusMsg;
     float statusTime = 0;
@@ -205,12 +215,17 @@ private:
     bool panel(const char* name);
     void phoneFrame(float dt);
     bool phoneButton(const char* id, const char* icon, float x, float y, float size, bool on, const char* tip, float width = 0);
-    /** Size of a picture for that many units; a phone has more pixels than its GPU can fill. */
-    int pixels(int units) const { const float k = dev.caps().software && shell.phone ? 0.3f : shell.phone ? (renderer.quality.level == 0 ? 0.6f : renderer.quality.level == 1 ? 0.75f : 1.0f) : 1.0f; return std::max(16, (int)((float)units * std::max(1.0f, shell.scale * k))); }
+    /** Size of a picture for that many units. */
+    int pixels(int units) const { return std::max(16, (int)((float)units * std::max(1.0f, shell.scale))); }
     void phoneMenu();
     void longPress();
     void shareProject();
-    void touchScroll();
+    void applyQuality(int level);
+    void makePicture(const Target& from);
+    /** Nothing in the scene: a script makes the whole game when it starts. */
+    bool scriptOnly();
+    int gamePicture = 0;
+    float goal() const;                               // seconds a frame may take, 0: any
     ImVec2 sheetAt, sheetSize;
     std::string sheet;                                // the panel that is open on a phone
     bool drawer = false;                              // the menu
@@ -268,7 +283,6 @@ private:
 };
 
 /** File dialog of the system (Windows); elsewhere an empty text = use the text field. */
-std::string openFileDialog(const char* filter, bool save, const std::string& def = "");
 
 /** Colour of a group of nodes and blocks. */
 ImU32 groupColor(const std::string& group);

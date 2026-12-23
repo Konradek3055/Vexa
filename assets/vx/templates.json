@@ -1,0 +1,221 @@
+[
+ {
+  "id": "empty3d",
+  "name": "Empty 3D",
+  "picture": "pictures/empty3d.jpg"
+ },
+ {
+  "id": "empty2d",
+  "name": "Empty 2D",
+  "about": "A script that draws, and a player",
+  "kind": "Start",
+  "file": "empty2d.vx",
+  "picture": "pictures/empty2d.jpg"
+ },
+ {
+  "id": "courtyard",
+  "name": "Courtyard",
+  "about": "The show scene: light, reflections, falling crates",
+  "kind": "Worlds",
+  "file": "courtyard/courtyard.vxp",
+  "with": [
+   "courtyard/yard.glb",
+   "courtyard/crate.glb",
+   "courtyard/barrel.glb",
+   "courtyard/drone.glb"
+  ],
+  "picture": "pictures/courtyard.jpg"
+ },
+ {
+  "id": "islands",
+  "name": "Floating islands",
+  "about": "Jump and collect coins, seen from behind",
+  "kind": "Worlds",
+  "file": "demo3d.vx",
+  "picture": "pictures/islands.jpg"
+ },
+ {
+  "id": "studio",
+  "name": "Materials and physics",
+  "about": "Every kind of surface; throw balls at a tower",
+  "kind": "Worlds",
+  "file": "scena3d.vx",
+  "picture": "pictures/studio.jpg"
+ },
+ {
+  "id": "fox",
+  "name": "Evening with a fox",
+  "about": "Models with animations, lanterns, sound",
+  "kind": "Worlds",
+  "file": "swiat3d.vx",
+  "with": [
+   "modele",
+   "tekstury",
+   "dzwieki",
+   "sprite"
+  ],
+  "picture": "pictures/fox.jpg"
+ },
+ {
+  "id": "racing",
+  "name": "Racing",
+  "about": "Three laps against rivals",
+  "kind": "Games",
+  "parts": [
+   "szablony/wspolne.vx",
+   "szablony/racing.vx"
+  ],
+  "config": {
+   "title": "Racing",
+   "seed": 7,
+   "lang": "en",
+   "q": {
+    "art": 90,
+    "code": 90,
+    "sound": 80,
+    "motion": 90
+   }
+  },
+  "picture": "pictures/racing.jpg"
+ },
+ {
+  "id": "platformer",
+  "name": "Platformer",
+  "about": "Seen from the side: coins, enemies, a flag",
+  "kind": "Games",
+  "parts": [
+   "szablony/wspolne.vx",
+   "szablony/platformer.vx"
+  ],
+  "config": {
+   "title": "Platformer",
+   "seed": 7,
+   "lang": "en",
+   "q": {
+    "art": 90,
+    "code": 90,
+    "sound": 80,
+    "motion": 90
+   }
+  },
+  "picture": "pictures/platformer.jpg"
+ },
+ {
+  "id": "tumble",
+  "name": "Knock it down",
+  "about": "2D physics: a sling, towers of boxes",
+  "kind": "2D games",
+  "file": "tumble.vx",
+  "picture": "pictures/tumble.jpg"
+ },
+ {
+  "id": "shooter",
+  "name": "Space shooter",
+  "about": "Waves of enemies, shields, power",
+  "kind": "2D games",
+  "parts": [
+   "szablony/wspolne.vx",
+   "szablony/shooter.vx"
+  ],
+  "config": {
+   "title": "Space shooter",
+   "seed": 7,
+   "lang": "en",
+   "q": {
+    "art": 90,
+    "code": 90,
+    "sound": 80,
+    "motion": 90
+   }
+  },
+  "picture": "pictures/shooter.jpg"
+ },
+ {
+  "id": "puzzle",
+  "name": "Match three",
+  "about": "Gems in a grid, combos",
+  "kind": "2D games",
+  "parts": [
+   "szablony/wspolne.vx",
+   "szablony/puzzle.vx"
+  ],
+  "config": {
+   "title": "Match three",
+   "seed": 7,
+   "lang": "en",
+   "q": {
+    "art": 90,
+    "code": 90,
+    "sound": 80,
+    "motion": 90
+   }
+  },
+  "picture": "pictures/puzzle.jpg"
+ },
+ {
+  "id": "tower",
+  "name": "Tower defence",
+  "about": "Build and upgrade along the road",
+  "kind": "2D games",
+  "parts": [
+   "szablony/wspolne.vx",
+   "szablony/tower.vx"
+  ],
+  "config": {
+   "title": "Tower defence",
+   "seed": 7,
+   "lang": "en",
+   "q": {
+    "art": 90,
+    "code": 90,
+    "sound": 80,
+    "motion": 90
+   }
+  },
+  "picture": "pictures/tower.jpg"
+ },
+ {
+  "id": "dungeon",
+  "name": "Dungeon",
+  "about": "Floors, keys, monsters, turn by turn",
+  "kind": "2D games",
+  "parts": [
+   "szablony/wspolne.vx",
+   "szablony/dungeon.vx"
+  ],
+  "config": {
+   "title": "Dungeon",
+   "seed": 7,
+   "lang": "en",
+   "q": {
+    "art": 90,
+    "code": 90,
+    "sound": 80,
+    "motion": 90
+   }
+  },
+  "picture": "pictures/dungeon.jpg"
+ },
+ {
+  "id": "rhythm",
+  "name": "Rhythm",
+  "about": "Tap when the note reaches the line",
+  "kind": "2D games",
+  "parts": [
+   "szablony/wspolne.vx",
+   "szablony/rhythm.vx"
+  ],
+  "config": {
+   "title": "Rhythm",
+   "seed": 7,
+   "lang": "en",
+   "q": {
+    "art": 90,
+    "code": 90,
+    "sound": 80,
+    "motion": 90
+   }
+  },
+  "picture": "pictures/rhythm.jpg"
+ }
+]

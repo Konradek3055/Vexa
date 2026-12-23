@@ -1,6 +1,7 @@
 // Editor of VX Engine – core: main window, menu, toolbar, hierarchy, dialogs, status bar,
 // undo/redo, Play/Pause/Step, scenes, prefabs, vector icons.
 #include "editor.h"
+#include "settings.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -192,8 +193,6 @@ bool button(const char* id, const char* kind, bool active, const char* tip, floa
 
 // ====================================================================== core
 
-namespace {
-
 void applyTheme(bool phone) {
     fingers = phone;
     // Graphite panels with one warm accent, close to the layout people know from Unity
@@ -267,6 +266,8 @@ void applyTheme(bool phone) {
     c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.55f);
 }
 
+namespace {
+
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule"};
 
@@ -274,7 +275,6 @@ const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyr
 
 Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), path(std::move(p)), renderer(d) {
     applyTheme(shell.phone);
-    if (shell.phone) renderer.quality = Quality::low();
     loadSettings();
     std::string err;
     if (!path.empty() && !project::load(path, proj, err)) { log("Error: " + err); path.clear(); }
@@ -324,20 +324,12 @@ void Editor::dropThumbs() {
     thumbs.clear();
 }
 
-void Editor::shootWindow(const std::string& file, int w, int h, UiRenderer& ui) {
-    gpu::Texture* t = dev.texture({w, h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED | gpu::TARGET, false, "window picture"});
-    if (dev.begin()) {
-        ui.draw(ImGui::GetDrawData(), t);
-        dev.end();
-        std::vector<uint8_t> px;
-        if (dev.read(t, px)) writePng(file, w, h, px.data(), false);
-    }
-    dev.destroy(t);
-}
-
 void Editor::between() {
     for (gpu::Texture* t : old) dev.destroy(t);
     old.clear();
+    if (wantPicture && !play && !scriptOnly()) makePicture(sceneRT);
+    wantPicture = false;
+    if (gamePicture > 0 && play && --gamePicture == 0 && scriptOnly()) makePicture(gameRT);
     if (wantShot && sceneRT.color) {
         std::vector<uint8_t> px;
         const std::string n = "screenshot_" + std::to_string(std::time(nullptr)) + ".png";
@@ -346,6 +338,25 @@ void Editor::between() {
     wantShot = false;
     for (auto& m : dev.messages) log("Graphics: " + m);
     dev.messages.clear();
+}
+
+/** The picture of the project for the first screen, 480 pixels wide: the scene view, or the game when a script builds everything. */
+void Editor::makePicture(const Target& from) {
+    std::vector<uint8_t> px;
+    if (path.empty() || !from.color || !dev.read(from.color, px)) return;
+    const int w = 480, h = 270, sw = std::min(from.w, from.h * 16 / 9), sh = sw * 9 / 16, x0 = (from.w - sw) / 2, y0 = (from.h - sh) / 2;
+    if (sw < 16 || sh < 9) return;
+    std::vector<uint8_t> out((size_t)w * h * 4, 255);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const int ax = x0 + x * sw / w, bx = std::max(ax + 1, x0 + (x + 1) * sw / w), ay = y0 + y * sh / h, by = std::max(ay + 1, y0 + (y + 1) * sh / h);
+        int sum[3] = {}, n = 0;
+        for (int v = ay; v < by; v++) for (int u = ax; u < bx; u++, n++) for (int c = 0; c < 3; c++) sum[c] += px[((size_t)v * (size_t)from.w + (size_t)u) * 4 + (size_t)c];
+        for (int c = 0; c < 3; c++) out[((size_t)y * w + (size_t)x) * 4 + (size_t)c] = (uint8_t)(sum[c] / n);
+    }
+    std::error_code ec;
+    const fs::path p = fs::u8path(path), dir = p.parent_path() / ".vx";
+    fs::create_directories(dir, ec);
+    writePng(utf8(dir / (utf8(p.stem()) + ".png")), w, h, out.data(), false);
 }
 
 void Editor::log(const std::string& s) {
@@ -445,6 +456,7 @@ void Editor::saveProject(const std::string& p) {
         bool moved = p != path;
         path = p;
         dirty = false;
+        wantPicture = true;
         status("Saved " + fs::path(p).filename().string());
         setTitle();
         if (moved) { rebuild(); assetScanAt = -10; }
@@ -487,6 +499,8 @@ void Editor::newProject() {
     setTitle();
 }
 
+bool Editor::scriptOnly() { return project::scene(proj, sceneName)["entities"].size() == 0 && proj["scripts"].size() > 0; }
+
 void Editor::startPlay() {
     if (play) return;
     for (auto& [name, err] : project::check(proj).fields())
@@ -500,6 +514,7 @@ void Editor::startPlay() {
     if (!e.empty()) log("Error: " + e);
     sound->open(&play->mixer());
     paused = false;
+    gamePicture = 90;
     status("▶ The game is running (Esc or Ctrl+P – stop)");
     ImGui::SetWindowFocus("Game");
 }
@@ -685,6 +700,8 @@ void Editor::frame(float dt) {
     frameTime += (dt - frameTime) * 0.05f;
     fps = 1 / std::max(frameTime, 1e-4f);
     if (statusTime > 0) statusTime -= dt;
+    renderer.pace(dt, goal());
+    if (startSoon > 0 && --startSoon == 0) startPlay();
     ImGuiIO& io = ImGui::GetIO();
     if (shell.phone) { phoneFrame(dt); return; }
     menuBar();
@@ -729,6 +746,8 @@ void Editor::frame(float dt) {
 void Editor::menuBar() {
     if (!ImGui::BeginMainMenuBar()) return;
     if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("Back to the projects")) leave();
+        ImGui::Separator();
         if (ImGui::MenuItem("New project", "Ctrl+N")) newProject();
         if (ImGui::MenuItem("Open project…", "Ctrl+O")) {
             std::string p = openFileDialog("VX project|*.vxp|VX script|*.vx", false);
@@ -929,38 +948,42 @@ void Editor::toolbar() {
     ImGui::PopStyleVar();
 }
 
+void Editor::applyQuality(int level) {
+    Quality q = Quality::of(std::clamp(level, 0, dev.caps().rayQuery ? 3 : 2));
+    if (shell.phone) q = q.forPhone();
+    if (dev.caps().software && shell.phone) q.scale = 0.35f;
+    renderer.setQuality(q);
+}
+
 void Editor::setQuality(int level) {
     ViewState* views[] = {&sceneRT.view, &gameRT.view};
     for (ViewState* v : views) renderer.drop(*v);
-    renderer.setQuality(Quality::of(level));
+    applyQuality(level);
     saveSettings();
 }
 
+float Editor::goal() const {
+    const double f = settings()["fps"].num(shell.phone ? (renderer.quality.level == 3 ? 30 : 60) : 0);
+    return f > 0 ? 1 / (float)f : 0;
+}
+
 void Editor::saveSettings() const {
-    Json j = Json::object();
+    Json& j = settings();
     j.set("quality", renderer.quality.level);
     j.set("fly_speed", flySpeed);
     j.set("grid", showGrid);
     j.set("snap", snap);
     j.set("snap_move", snapMove);
-    std::ofstream f("vxengine_settings.json");
-    if (f) f << j.dump(2);
+    saveSettingsFile();
 }
 
 void Editor::loadSettings() {
-    std::ifstream f("vxengine_settings.json");
-    if (!f) return;
-    std::stringstream ss;
-    ss << f.rdbuf();
-    try {
-        const Json j = Json::parse(ss.str());
-        const int q = std::clamp((int)j["quality"].num(2), 0, dev.caps().rayQuery ? 3 : 2);
-        renderer.quality = Quality::of(q);
-        flySpeed = std::clamp((float)j["fly_speed"].num(8), 0.5f, 200.0f);
-        showGrid = j["grid"].boolean(true);
-        snap = j["snap"].boolean(false);
-        snapMove = std::clamp((float)j["snap_move"].num(0.5), 0.01f, 100.0f);
-    } catch (std::exception&) {}
+    const Json& j = settings();
+    applyQuality((int)j["quality"].num(shell.phone ? 0 : 2));
+    flySpeed = std::clamp((float)j["fly_speed"].num(8), 0.5f, 200.0f);
+    showGrid = j["grid"].boolean(true);
+    snap = j["snap"].boolean(false);
+    snapMove = std::clamp((float)j["snap_move"].num(0.5), 0.01f, 100.0f);
 }
 
 /** The game as a folder that can be given to somebody: this program under the name of the game, the project and its files. */
@@ -1233,6 +1256,27 @@ void Editor::hierarchy() {
 // ====================================================================== dialogs
 
 void Editor::dialogs() {
+    if (askLeave) {
+        askLeave = false;
+        stopPlay();
+        if (dirty && shell.phone && !path.empty()) saveProject(path);
+        if (dirty) ImGui::OpenPopup("Not saved"); else toHub = true;
+    }
+    if (ImGui::BeginPopupModal("Not saved", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The project has changes that are not saved.");
+        ImGui::Dummy(ImVec2(0, 4));
+        if (ImGui::Button("Save", ImVec2(110, 0))) {
+            std::string p = path;
+            if (p.empty()) p = openFileDialog("VX project|*.vxp", true, "project.vxp");
+            if (!p.empty()) { saveProject(p); toHub = !dirty; }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Do not save", ImVec2(110, 0))) { dirty = false; toHub = true; ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(110, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     if (ImGui::BeginPopupModal("open_text", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Path of a project (.vxp) or a script (.vx):");
         ImGui::SetNextItemWidth(520);

@@ -25,7 +25,11 @@ LineOut lineVs(LineIn v) {
     o.pos = mul(ViewProjStill, float4(v.pos, 1.0));
     return o;
 }
-float4 linePs(LineOut i) : SV_Target { return i.color; }
+/** Mode.y 1: things of the scene hide the line; Scale.xy one pixel of the picture. */
+float4 linePs(LineOut i) : SV_Target {
+    if (Mode.y > 0.5 && Depth.SampleLevel(Point, i.pos.xy * Scale.xy, 0) > i.pos.z * 1.0005) discard;
+    return i.color;
+}
 
 struct Particle { float4 pos; float4 color; };                      // pos.w size
 StructuredBuffer<Particle> Particles : PASS(10);

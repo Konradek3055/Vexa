@@ -1,6 +1,8 @@
 # VirtualExchange Engine (VX). Shared library for Android (JNI), PC and tests.
 cmake_minimum_required(VERSION 3.18)
 project(vxengine C CXX)
+set(VXE_VERSION "0.3")
+add_compile_definitions(VXE_VERSION="${VXE_VERSION}")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -31,7 +33,7 @@ if(ANDROID)
         FetchContent_Declare(textedit GIT_REPOSITORY https://github.com/goossens/ImGuiColorTextEdit.git GIT_TAG 22dd074d789c425fa9538b639a91e3577e1cdc01)
         FetchContent_MakeAvailable(imgui textedit)
         set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
-        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp)
+        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp)
         add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp
                     ${EDITOR_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/android/app/main.cpp ${GLUE}/android_native_app_glue.c
                     ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
@@ -92,7 +94,7 @@ else()
         target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${textedit_SOURCE_DIR})
         target_link_libraries(imgui PUBLIC glfw)
         target_compile_definitions(imgui PUBLIC GLFW_INCLUDE_NONE)     # nothing here uses OpenGL
-        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp)
+        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp)
         add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES}
                        ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp
                        ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${EDITOR_SOURCES})

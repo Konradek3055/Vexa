@@ -19,16 +19,12 @@ cmake --build "$WORK/$abi" --target vxapp
 done
 
 rm -rf "$WORK/apk" "$WORK/classes" "$WORK/res" "$WORK/gen"
-mkdir -p "$WORK/classes" "$WORK/res" "$WORK/gen" "$WORK/apk/assets/projects"
+mkdir -p "$WORK/classes" "$WORK/res" "$WORK/gen" "$WORK/apk/assets/examples"
 for abi in $ABIS; do mkdir -p "$WORK/apk/lib/$abi"; "$ANDROID_NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip -o "$WORK/apk/lib/$abi/libvxapp.so" "$WORK/$abi/libvxapp.so"; done
 
-# the example projects
-cp -r "$ROOT/assets/vx/courtyard" "$WORK/apk/assets/projects/"
-for f in "$ROOT"/assets/vx/templates/*.vxp; do
-    [ -f "$f" ] || continue
-    n=$(basename "$f" .vxp); mkdir -p "$WORK/apk/assets/projects/$n"; cp "$f" "$WORK/apk/assets/projects/$n/"
-done
-(cd "$WORK/apk/assets/projects" && find . -type f | sed 's|^\./||' | sort) > "$WORK/apk/assets/projects.txt"
+# the examples and templates; the first line of the list changes with their contents
+cp -r "$ROOT/assets/vx/." "$WORK/apk/assets/examples"; rm -rf "$WORK/apk/assets/examples/language"
+(cd "$WORK/apk/assets/examples" && files=$(find . -type f | sed 's|^\./||' | LC_ALL=C sort) && echo "$files" | tr '\n' '\0' | xargs -0 cat | sha256sum | cut -c1-32 && echo "$files") > "$WORK/apk/assets/examples.txt"
 
 cp "$ROOT/third_party/LICENCES.txt" "$WORK/apk/assets/"
 

@@ -1,0 +1,92 @@
+// The first screen of VX Engine: projects with their pictures, templates for new ones, a list of all functions, settings.
+// The same on a PC and on a phone; it arranges itself by the size of the window.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "editor.h"
+
+namespace vxe {
+
+class Hub {
+public:
+    Hub(Shell& shell, gpu::Device& dev);
+    ~Hub();
+    void frame(float dt);
+    void between();
+    /** The project that was chosen, once; `play`: start the game at once. */
+    std::string take(bool& play);
+    std::string wantsApi() const { return otherApi; }
+    bool wantsQuit() const { return quit; }
+    void receive(const std::string& file);
+    void tell(const std::string& text) { message = text; messageTime = 4; }
+    bool back();
+    std::string shows() const { return "projects"; }
+    /** A project was opened: it goes to the top of the list. */
+    static void remember(const std::string& path);
+
+private:
+    struct Project { std::string path, name, when; long long time = 0; int objects = 0; bool ours = false; };
+    struct Template { std::string id, name, about, kind, file, picture; std::vector<std::string> with, parts; Json config; };
+    struct Picture { gpu::Texture* tex = nullptr; long long stamp = 0; bool tried = false; };
+    Shell& shell;
+    gpu::Device& dev;
+    int page = 0;                       // 0 projects, 1 new, 2 learn, 3 settings
+    std::vector<Project> projects;
+    std::vector<Template> templates;
+    std::map<std::string, Picture> pictures;
+    std::vector<gpu::Texture*> old;
+    std::string chosen, otherApi, search, find, message, newName, renamed, menuFor;
+    bool playIt = false, quit = false, askDelete = false, askRename = false, askNew = false;
+    float messageTime = 0;
+    double scanned = -100;
+    int pick = 0;
+    int loads = 0;                      // pictures read in this frame
+
+    void scan();
+    void loadTemplates();
+    gpu::Texture* picture(const std::string& file);
+    bool card(const char* id, const std::string& pic, const std::string& title, const std::string& sub, ImVec2 size, bool menu, bool& wantsMenu, bool& wantsPlay);
+    void projectsPage(float w);
+    void newPage(float w);
+    void learnPage(float w);
+    void settingsPage(float w);
+    void popups();
+    void create(const Template& t, const std::string& name);
+};
+
+/** The program around both: shows the hub, then the editor with the chosen project, then the hub again. */
+class Studio {
+public:
+    Studio(Shell& shell, gpu::Device& dev, const std::string& path);
+    ~Studio();
+    void frame(float dt);
+    void between();
+    bool wantsQuit() const { return editor ? editor->wantsQuit() : hub->wantsQuit(); }
+    std::string wantsApi() const { return editor ? editor->wantsApi() : hub->wantsApi(); }
+    std::string file() const { return editor ? editor->file() : ""; }
+    void shootWindow(const std::string& file, int w, int h, UiRenderer& ui) { shoot(dev, file, w, h, ui); }
+    void resetLayout() { if (editor) editor->resetLayout(); else firstLayout = true; }
+    void dropFiles(const std::vector<std::string>& files);
+    void receive(const std::string& file) { if (editor) editor->receive(file); else hub->receive(file); }
+    void tell(const std::string& t) { if (editor) editor->tell(t); else hub->tell(t); }
+    bool back();
+    void sleep() { if (editor) editor->sleep(); }
+    void letGo() { if (editor) editor->letGo(); }
+    std::string shows() const { return editor ? editor->shows() : hub->shows(); }
+    float framesPerSecond() const { return fps; }
+
+private:
+    static void shoot(gpu::Device& dev, const std::string& file, int w, int h, UiRenderer& ui);
+    Shell& shell;
+    gpu::Device& dev;
+    std::unique_ptr<Hub> hub;
+    std::unique_ptr<Editor> editor;
+    bool firstLayout = false;
+    float fps = 60;
+};
+
+}  // namespace vxe

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.vexa.engine" android:versionCode="1" android:versionName="0.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.vexa.engine" android:versionCode="1" android:versionName="0.3">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- No permissions: files come in through the chooser of the system, games have no network. -->
     <application android:label="@string/app_name" android:icon="@mipmap/icon" android:theme="@style/Full" android:hasCode="true"
         android:allowBackup="true" android:extractNativeLibs="false" android:isGame="false" android:appCategory="productivity">
-        <activity android:name=".Main" android:exported="true" android:launchMode="singleTask" android:screenOrientation="fullUser"
+        <activity android:name=".Main" android:exported="true" android:launchMode="singleTask" android:screenOrientation="fullSensor"
             android:windowSoftInputMode="stateHidden|adjustNothing"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
             <meta-data android:name="android.app.lib_name" android:value="vxapp" />

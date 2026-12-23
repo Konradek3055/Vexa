@@ -26,7 +26,7 @@ cbuffer Frame : register(b0) {
     float4 SunColor;                // linear, with its strength; w: size of the disc (0 = none)
     float4 SkyTop;                  // linear; w: clouds
     float4 SkyBottom;               // linear; w: strength of the light from the surroundings
-    float4 Ambient;                 // tint of that light
+    float4 Ambient;                 // tint of that light; w: sharper mips for a picture that is drawn small
     float4 Fog;                     // linear; w: near
     float4 Fog2;                    // far, density of the haze, height falloff, ground level
     float4 Look;                    // exposure, ambient occlusion, reflections, frame number

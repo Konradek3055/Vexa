@@ -1,5 +1,5 @@
 #!/bin/bash
-# The app in an emulator: starts, draws, opens the menu, plays, survives the home button. Pictures in shots/. Usage: tests/engine/android.sh app.apk
+# The app in an emulator: starts with the projects, makes one from a template, opens the menu, plays, survives the home button. Pictures in shots/. Usage: tests/engine/android.sh app.apk
 set -u
 APK=$1; mkdir -p shots
 # waits until the app says it, at most a minute
@@ -15,11 +15,14 @@ sleep 60                                                     # a phone that has 
 adb logcat -c
 adb shell am start -W -n dev.vexa.engine/.Main
 for i in $(seq 40); do sleep 3; adb logcat -d -s vxengine | grep -q "A frame takes" && break; done
-says scene; alive start; shot 1-start
+says projects; alive start; shot 0-start
 W=1170 H=540; u() { echo $(( $1 * 200 / 160 )); }
 read -r WW WH <<< "$(adb logcat -d -s vxengine | grep -o 'Window: .*' | tail -1 | cut -c9-)"
 read -r L T R B <<< "$(adb logcat -d -s vxengine | grep -o 'Edges: .*' | tail -1 | cut -c8-)"; T=$(( ${T:-0} + (H - ${WH:-540}) * 160 / 200 )) L=${L:-0} R=${R:-0} B=${B:-0}
 echo "window: $WW $WH, begins at: $L $T"
+adb shell input tap $(u $((60 + L))) $(u $((132 + T))); sleep 8; shot 1-new
+adb shell input tap $(u $((290 + L))) $(u $((190 + T))); sleep 8; shot 1-name
+adb shell input tap $(u $((WW * 80 / 200 + 104))) $(u $((T + WH * 80 / 200 + 70))); says scene; shot 1-scene
 adb shell input tap $(u $((37 + L))) $(u $((37 + T))); says menu; shot 2-menu
 adb shell input tap $(u $((110 + L))) $(u $((326 + T))); says Scripts; shot 3-scripts
 adb shell input keyevent 4; says scene

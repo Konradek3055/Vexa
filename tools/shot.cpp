@@ -61,6 +61,8 @@ static int run(int argc, char** argv) {
     {
         vxe::SceneRenderer r(*dev);
         r.quality = vxe::Quality::of(q);
+        if (getenv("VXE_PHONE")) r.quality = r.quality.forPhone();
+        if (const char* k = getenv("VXE_SCALE")) r.quality.scale = (float)atof(k);
         vxe::ViewState view;
         vxe::SceneAssets assets;
         vxe::gpu::Texture* target = dev->texture({W, H, vxe::gpu::Format::RGBA8, 1, 1, vxe::gpu::SAMPLED | vxe::gpu::TARGET, false, "picture"});

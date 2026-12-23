@@ -471,6 +471,24 @@ void Editor::sceneView(float dt) {
         }
         ImGui::EndDragDropTarget();
     }
+    if (!play && scriptOnly()) {
+        const std::string file = proj["scripts"].has("main.vx") ? "main.vx" : proj["scripts"].fields().begin()->first;
+        const float bw = 330;
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + ((float)w - bw) * 0.5f, origin.y + (float)h * 0.5f - 60));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.08f, 0.09f, 0.88f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 14));
+        ImGui::BeginChild("made by a script", ImVec2(bw, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::TextWrapped("This world is made by %s when the game starts. Objects that you add here appear in it too.", file.c_str());
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.28f, 0.30f, 0.35f, 1));
+        if (ImGui::Button("Play", ImVec2(142, 34))) startPlay();
+        ImGui::SameLine(0, 12);
+        if (ImGui::Button("Open the script", ImVec2(142, 34))) { openScript(file); if (shell.phone) sheet = "Scripts"; else ImGui::SetWindowFocus("Scripts"); }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+    }
     if (!play && selected) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
     if (shell.phone) { ImGui::End(); return; }
     axisWidget(origin.x, origin.y, (float)w);

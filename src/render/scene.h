@@ -20,6 +20,11 @@ struct Quality {
     int shadowSize = 2048, cascades = 4, lampSize = 1024, lampMaps = 12;
     bool occlusion = true, reflections = true, haze = true, rays = false;
     float shadowDistance = 0;           // 0: from the scene
+    float scale = 1;                    // the scene is drawn that much smaller than the picture, frames together make up for it
+    int raysPart = 2, rayLamps = 1000, calm = 3;        // one bounced ray for a square of that many pixels, lamps without a shadow map that get rays, smoothing passes
+    bool smallMirror = false;           // reflections in half size
+    /** For a phone: the same effects, with less of everything. */
+    Quality forPhone() const;
     static Quality low();
     static Quality medium();
     static Quality high() { return {}; }
@@ -30,12 +35,13 @@ struct Quality {
 /** What has to be kept between the frames of one picture: a game view and a scene view have one each. */
 class ViewState {
 public:
-    int w = 0, h = 0, now = 0;
+    int w = 0, h = 0, now = 0;              // size of the scene
+    int outW = 0, outH = 0;                 // size of the picture
     gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
-    bool hasLast = false;
+    bool hasLast = false, fresh = false;    // fresh: the targets of the scene are new, the last picture is not
     std::unordered_map<uint64_t, M4> lastModel;
 };
 
@@ -68,6 +74,11 @@ public:
     /** The quality a game asked for, if it is another one than now. */
     void follow(const FrameData& fd, ViewState& v) { if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(Quality::of(fd.quality)); } }
 
+    /** Keeps the time of a frame: makes the scene smaller or larger inside the picture, by steps. Call it after every frame; want = 0 turns it off. */
+    void pace(float seconds, float want);
+    /** How much of the size of the picture the scene has now. */
+    float scale() const { return pacing ? paced : quality.scale; }
+
     struct Stats { int draws = 0, instances = 0, triangles = 0, culled = 0, lights = 0; } stats;
 
 private:
@@ -78,7 +89,9 @@ private:
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
     gpu::Device& dev;
-    bool ready = false;
+    bool ready = false, pacing = false;
+    float paced = 1, paceSum = 0, paceBefore = 0;
+    int paceFrames = 0, paceQuiet = 0, paceUseless = 0;
     SceneAssets* own = nullptr;             // of the picture that is being drawn
     gpu::Texture *atlas = nullptr, *flatNormal = nullptr, *black = nullptr, *sunMap = nullptr, *lampMap = nullptr, *sky = nullptr, *skyBlur = nullptr, *skyDiffuse = nullptr;
     Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, flat, lines, rayThings;
@@ -91,7 +104,7 @@ private:
 
     void init();
     gpu::Texture* texture(int i, std::vector<TextureData>& t);
-    void makeTargets(ViewState& v, int w, int h);
+    void makeTargets(ViewState& v, int w, int h, int outW, int outH);
     void fill(Grow& g, gpu::BufUse use, const void* data, size_t size, uint32_t stride);
     Mesh& mesh(size_t i, MeshData& md);
     void drawBatches(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, int kind, gpu::Format color, gpu::Format depth);

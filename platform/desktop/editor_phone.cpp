@@ -1,6 +1,7 @@
 // Editor of VX Engine on a phone: the scene fills the screen, round buttons lie on it, the panels of the big editor slide in as
 // sheets. Works with a finger; the same code runs on a PC with --phone, to try it out.
 #include "editor.h"
+#include "settings.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -30,7 +31,8 @@ bool Editor::phoneButton(const char* id, const char* icon, float x, float y, flo
 }
 
 /** A finger that moves up or down over a sheet scrolls it, whatever it began on. */
-void Editor::touchScroll() {
+void fingerScroll() {
+    if (!fingers) return;
     ImGuiContext& c = *ImGui::GetCurrentContext();
     static ImGuiWindow* held = nullptr;
     static float speed = 0;
@@ -80,7 +82,6 @@ bool Editor::back() {
 void Editor::sleep() {
     if (dirty && !path.empty()) saveProject(path);
     saveSettings();
-    if (!path.empty()) std::ofstream("last.txt") << path << "\n";
 }
 
 void Editor::receive(const std::string& file) {
@@ -135,7 +136,8 @@ void Editor::phoneMenu() {
     ImGui::TextDisabled("%s", dirty ? "unsaved changes" : "saved");
     ImGui::Separator();
     if (item("save", "Save")) { if (path.empty()) path = shell.projects + "/" + (proj["name"].str("project")) + ".vxp"; saveProject(path); }
-    if (item("scene", "Projects")) sheet = "Projects";
+    if (item("scene", "All projects")) leave();
+    if (item("rotate", "Turn the screen")) { const int t = (int)settings()["turn"].num(0), n = ImGui::GetMainViewport()->Size.x > ImGui::GetMainViewport()->Size.y ? 2 : 1; const int next = t ? (t == n ? 0 : n) : n; remember("turn", next); if (shell.turn) shell.turn(next); }
     if (item("import", "Import a file")) { if (shell.pick) shell.pick(); else status("The file chooser is on the phone only"); }
     if (item("save", "Give a copy away")) shareProject();
     ImGui::Separator();
@@ -163,7 +165,7 @@ void Editor::phoneFrame(float dt) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImVec2 at = vp->Pos, size = vp->Size;
     ImGuiIO& io = ImGui::GetIO();
-    touchScroll();
+    fingerScroll();
     longPress();
     gameTicked = false;
     // ---- the game fills the screen
@@ -272,30 +274,6 @@ void Editor::phoneFrame(float dt) {
         else if (sheet == "Console") consolePanel();
         else if (sheet == "Animation") animationPanel();
         else if (sheet == "Profiler") profilerPanel();
-        else if (sheet == "Projects") {
-            panel("Projects");
-            static std::string name = "My game";
-            ImGui::SetNextItemWidth(220);
-            ImGui::InputText("##name", &name);
-            ImGui::SameLine();
-            if (ImGui::Button("New project") && !name.empty() && assets::safeName(name)) {
-                if (dirty && !path.empty()) saveProject(path);
-                const fs::path dir = fs::u8path(shell.projects) / fs::u8path(name);
-                std::error_code ec;
-                fs::create_directories(dir, ec);
-                const std::string f = utf8(dir / fs::u8path(name + ".vxp"));
-                if (fs::exists(fs::u8path(f), ec)) status("This name is taken");
-                else { std::string err; Json p = project::create(name); if (project::save(f, p, err)) { openProject(f); sheet.clear(); } else status(err); }
-            }
-            ImGui::SeparatorText("On this phone");
-            std::error_code ec;
-            for (auto& d : fs::recursive_directory_iterator(fs::u8path(shell.projects), fs::directory_options::skip_permission_denied, ec)) {
-                const std::string f = utf8(d.path());
-                if (assets::ext(f) != "vxp") continue;
-                if (ImGui::Selectable(utf8(d.path().stem()).c_str(), f == path, 0, ImVec2(0, 30))) { if (dirty && !path.empty()) saveProject(path); openProject(f); sheet.clear(); }
-            }
-            ImGui::End();
-        }
     }
     dialogs();
     if (statusTime > 0 && full) ImGui::GetForegroundDrawList()->AddText(ImVec2(at.x + 200, at.y + 16), IM_COL32(255, 200, 160, 255), statusMsg.c_str());

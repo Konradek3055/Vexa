@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.net.Uri;
@@ -124,6 +125,11 @@ public class Main extends NativeActivity {
             if (show) { typing.requestFocus(); m.showSoftInput(typing, 0); }
             else m.hideSoftInputFromWindow(typing.getWindowToken(), 0);
         });
+    }
+
+    /** 0 turns with the phone, also when its rotation is locked; 1 always lying; 2 always standing. */
+    void turn(final int how) {
+        runOnUiThread(() -> setRequestedOrientation(how == 1 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : how == 2 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR));
     }
 
     /** The engine cannot go on: say why, then close. */

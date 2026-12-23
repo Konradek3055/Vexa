@@ -14,13 +14,15 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "../../src/app/project.h"
-#include "editor.h"
+#include "hub.h"
+#include "settings.h"
 #include "screen.h"
 
 namespace fs = std::filesystem;
@@ -66,6 +68,7 @@ static int runPlay(const std::string& path, gpu::Api want) {
     int wx = 100, wy = 100, ww = 1280, wh = 720;
     std::vector<int> prev;
     size_t shown = 0;
+    const float keep = proj["settings"]["keep_fps"].num() > 0 ? 1 / (float)proj["settings"]["keep_fps"].num() : 0;
     while (!glfwWindowShouldClose(win)) {
         glfwPollEvents();
         auto now = std::chrono::steady_clock::now();
@@ -103,6 +106,7 @@ static int runPlay(const std::string& path, gpu::Api want) {
             eng.frame(dt, fbw, fbh, in);
             dev->resize(fbw, fbh);
             r.follow(eng.frameData(), view);
+            r.pace(dt, keep);
             if (dev->begin()) { r.draw(view, own, eng.frameData(), eng.meshes(), eng.textures(), dev->backbuffer()); dev->end(true); }
         } else glfwWaitEventsTimeout(0.1);
         for (auto& m : dev->messages) fprintf(stderr, "Graphics: %s\n", m.c_str());
@@ -175,7 +179,9 @@ static int runEditor(std::string path, std::string api, bool phone) {
     int rc = 0;
     for (bool again = true; again;) {
         again = false;
-        GLFWwindow* win = makeWindow(phone ? 1380 : 1600, phone ? 636 : 900, "VX Engine");
+        int ww = phone ? 1380 : 1600, wh = phone ? 636 : 900;
+        if (const char* s = getenv("VXE_WINDOW"); s && strchr(s, 'x')) sscanf(s, "%dx%d", &ww, &wh);           // tests
+        GLFWwindow* win = makeWindow(ww, wh, "VX Engine");
         if (!win) { fprintf(stderr, "No window\n"); rc = 1; break; }
         std::string err;
         auto dev = makeDevice(win, apiFrom(api), err);
@@ -189,18 +195,18 @@ static int runEditor(std::string path, std::string api, bool phone) {
         shell.title = [win](const std::string& t) { glfwSetWindowTitle(win, t.c_str()); };
         float cs = 1, csy = 1;
         glfwGetWindowContentScale(win, &cs, &csy);
-        shell.scale = phone ? 1.5f : std::clamp(std::round(cs * 4) / 4, 1.0f, 4.0f);
+        shell.scale = (phone ? 1.5f : std::clamp(std::round(cs * 4) / 4, 1.0f, 4.0f)) * std::clamp((float)settings()["zoom"].num(1), 0.5f, 2.0f);
         if (const char* k = getenv("VXE_SCALE")) shell.scale = std::clamp((float)atof(k), 1.0f, 4.0f);        // tests
         if (phone) shell.projects = utf8(fs::current_path() / "projects");
         ImGui_ImplGlfw_InitForOther(win, true);
         glfwSetCursorPosCallback(win, [](GLFWwindow* w, double x, double y) { ImGui_ImplGlfw_CursorPosCallback(w, x / (double)shell.scale, y / (double)shell.scale); });
         {
             UiRenderer ui(*dev);
-            Editor ed(shell, *dev, path);
+            Studio ed(shell, *dev, path);
             if (firstRun) ed.resetLayout();
             firstRun = false;
             // files dragged from the Explorer → import into the project
-            static Editor* edp;
+            static Studio* edp;
             edp = &ed;
             glfwSetDropCallback(win, [](GLFWwindow*, int n, const char** files) {
                 std::vector<std::string> v(files, files + n);
@@ -268,7 +274,7 @@ int main(int argc, char** argv) {
     else if (mode == "api") rc = runApi(path, {}, apiFrom(api));
     else if (mode == "test") { if (extra.empty()) extra = {"--frames", "120"}; rc = runApi(path, extra, apiFrom(api)); }
     else {
-        if (path.empty() && fs::exists("examples/courtyard/courtyard.vxp")) path = fs::absolute("examples/courtyard/courtyard.vxp", ec).string();
+        if (api == "auto" && !settings()["api"].str().empty()) api = settings()["api"].str();
         rc = runEditor(path, api, phone);
     }
     glfwTerminate();

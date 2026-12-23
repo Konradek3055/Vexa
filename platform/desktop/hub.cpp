@@ -1,0 +1,637 @@
+#include "hub.h"
+
+#include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <ctime>
+#include <filesystem>
+#include <set>
+
+#include "../../src/core/png.h"
+#include "settings.h"
+#include "vx_lang.h"
+
+namespace fs = std::filesystem;
+
+namespace vxe {
+
+namespace {
+
+constexpr ImU32 ACCENT = IM_COL32(255, 138, 61, 255), CARD = IM_COL32(40, 43, 50, 255), CARD_HOT = IM_COL32(50, 54, 63, 255), DARK = IM_COL32(23, 25, 29, 255), WHITE = IM_COL32(236, 238, 242, 255), GREY = IM_COL32(140, 146, 156, 255);
+
+std::string read(const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); }
+long long modified(const fs::path& p) {
+    std::error_code ec;
+    const auto t = fs::last_write_time(p, ec);
+    if (ec) return 0;
+    return std::chrono::duration_cast<std::chrono::seconds>(t - fs::file_time_type::clock::now() + std::chrono::system_clock::now().time_since_epoch()).count();
+}
+std::string ago(long long t) {
+    const long long s = std::max<long long>(0, (long long)std::time(nullptr) - t);
+    auto n = [](long long v, const char* w) { return std::to_string(v) + " " + w + (v == 1 ? "" : "s") + " ago"; };
+    return s < 90 ? "just now" : s < 5400 ? n((s + 30) / 60, "minute") : s < 129600 ? n((s + 1800) / 3600, "hour") : s < 3888000 ? n((s + 43200) / 86400, "day") : n(s / 2592000, "month");
+}
+fs::path pictureOf(const fs::path& project) { return project.parent_path() / ".vx" / (utf8(project.stem()) + ".png"); }
+/** Text that ends with … when it does not fit. */
+void textIn(ImDrawList* d, ImVec2 at, float w, ImU32 c, const std::string& s, float size = 0) {
+    ImFont* f = ImGui::GetFont();
+    if (size <= 0) size = ImGui::GetFontSize();
+    std::string t = s;
+    if (f->CalcTextSizeA(size, FLT_MAX, 0, t.c_str()).x > w) {
+        while (!t.empty() && f->CalcTextSizeA(size, FLT_MAX, 0, (t + "…").c_str()).x > w) { do t.pop_back(); while (!t.empty() && ((unsigned char)t.back() & 0xC0) == 0x80); if (!t.empty() && ((unsigned char)t.back() & 0xC0) == 0xC0) t.pop_back(); }
+        t += "…";
+    }
+    d->AddText(f, size, at, c, t.c_str());
+}
+bool orange(const char* t, ImVec2 size) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0.62f, 0.36f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.9f, 0.46f, 0.18f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
+    const bool b = ImGui::Button(t, size);
+    ImGui::PopStyleColor(4);
+    return b;
+}
+void grey(const char* t) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", t); ImGui::PopTextWrapPos(); }
+void title(const char* t) { ImGui::PushFont(nullptr, 25); ImGui::TextUnformatted(t); ImGui::PopFont(); }
+bool contains(const std::string& a, const std::string& b) {
+    auto low = [](std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; };
+    return low(a).find(low(b)) != std::string::npos;
+}
+
+}  // namespace
+
+Hub::Hub(Shell& s, gpu::Device& d) : shell(s), dev(d) {
+    applyTheme(shell.phone);
+    if (shell.projects.empty()) {
+        std::string p = settings()["projects_folder"].str();
+        if (p.empty()) {
+            const char* home = getenv("USERPROFILE");
+            if (!home) home = getenv("HOME");
+            const fs::path base = home ? fs::u8path(home) : fs::current_path();
+            std::error_code ec;
+            p = utf8((fs::exists(base / "Documents", ec) ? base / "Documents" : base) / "VX Projects");
+        }
+        shell.projects = p;
+    }
+    loadTemplates();
+    shell.title("VX Engine");
+}
+
+Hub::~Hub() {
+    dev.wait();
+    for (auto& [k, p] : pictures) if (p.tex) dev.destroy(p.tex);
+    for (gpu::Texture* t : old) dev.destroy(t);
+}
+
+void Hub::between() { for (gpu::Texture* t : old) dev.destroy(t); old.clear(); loads = 0; }
+
+void Hub::remember(const std::string& path) {
+    Json list = Json::array();
+    Json me = Json::object();
+    me.set("path", path);
+    me.set("opened", (long long)std::time(nullptr));
+    list.push(me);
+    for (const Json& j : settings()["projects"].items()) if (j["path"].str() != path && list.size() < 60) list.push(j);
+    vxe::remember("projects", list);
+}
+
+void Hub::loadTemplates() {
+    templates.push_back({"empty3d", "Empty 3D", "A floor, the sun and a camera", "Start", "", "", {}, {}, Json()});
+    try {
+        const Json t = Json::parse(read("examples/templates.json"));
+        for (const Json& j : t.items()) {
+            Template x{j["id"].str(), j["name"].str(), j["about"].str(), j["kind"].str(), j["file"].str(), j["picture"].str(), {}, {}, j["config"]};
+            for (const Json& w : j["with"].items()) x.with.push_back(w.str());
+            for (const Json& w : j["parts"].items()) x.parts.push_back(w.str());
+            if (x.id == "empty3d") templates[0].picture = x.picture; else templates.push_back(x);
+        }
+    } catch (std::exception&) {}
+}
+
+void Hub::scan() {
+    scanned = ImGui::GetTime();
+    projects.clear();
+    std::set<std::string> seen;
+    std::error_code ec;
+    auto add = [&](const fs::path& p, long long opened) {
+        std::string f = utf8(fs::weakly_canonical(p, ec));
+        if (f.empty() || seen.count(f) || !fs::is_regular_file(p, ec)) return;
+        seen.insert(f);
+        Project x;
+        x.path = f;
+        x.time = std::max(opened, modified(p));
+        x.name = utf8(p.stem());
+        // the name stands near the beginning of the file: a large project is not read as a whole for it
+        std::ifstream in(p, std::ios::binary);
+        std::string head(4096, 0);
+        in.read(head.data(), (std::streamsize)head.size());
+        head.resize((size_t)in.gcount());
+        if (const size_t a = head.find("\"name\""); a != std::string::npos) if (const size_t b = head.find('"', head.find(':', a)); b != std::string::npos) if (const size_t c = head.find('"', b + 1); c != std::string::npos && c > b + 1) { try { x.name = Json::parse(head.substr(b, c - b + 1)).str(); } catch (std::exception&) {} }
+        x.when = ago(x.time);
+        const std::string base = utf8(fs::weakly_canonical(fs::u8path(shell.projects), ec));
+        x.ours = !base.empty() && f.rfind(base, 0) == 0;
+        projects.push_back(x);
+    };
+    for (const Json& j : settings()["projects"].items()) add(fs::u8path(j["path"].str()), (long long)j["opened"].num());
+    for (fs::recursive_directory_iterator it(fs::u8path(shell.projects), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string n = utf8(it->path().filename());
+        if (it->is_directory(ec) && (it.depth() > 1 || n == "build" || (!n.empty() && n[0] == '.'))) { it.disable_recursion_pending(); continue; }
+        if (assets::ext(n) == "vxp") add(it->path(), 0);
+    }
+    std::stable_sort(projects.begin(), projects.end(), [](const Project& a, const Project& b) { return a.time > b.time; });
+}
+
+gpu::Texture* Hub::picture(const std::string& file) {
+    if (file.empty()) return nullptr;
+    Picture& p = pictures[file];
+    if (p.tried || loads >= 3) return p.tex;
+    p.tried = true;
+    loads++;
+    const std::string s = read(fs::u8path(file));
+    if (s.empty()) return nullptr;
+    TextureData t;
+    std::string err;
+    if (!assets::decodeImage(std::vector<uint8_t>(s.begin(), s.end()), t, err)) return nullptr;
+    return p.tex = dev.texture({t.w, t.h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED, false, "picture of a project"}, t.rgba.data());
+}
+
+bool Hub::card(const char* id, const std::string& pic, const std::string& name, const std::string& sub, ImVec2 size, bool menu, bool& wantsMenu, bool& wantsPlay) {
+    ImGui::PushID(id);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::SetNextItemAllowOverlap();
+    const bool hit = ImGui::InvisibleButton("card", size);
+    const bool hot = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
+    if (menu && ImGui::IsItemClicked(ImGuiMouseButton_Right)) wantsMenu = true;
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float ph = size.x * 9 / 16, r = 9;
+    d->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), hot ? CARD_HOT : CARD, r);
+    if (gpu::Texture* t = picture(pic)) {
+        // the middle of the picture, in the shape of the card
+        const float a = (float)t->d.w / (float)t->d.h, u = a > 16.0f / 9 ? 0.5f - 8.0f / 9 / a : 0, v = a < 16.0f / 9 ? 0.5f - a * 9 / 32 : 0;
+        d->AddImageRounded((ImTextureID)(intptr_t)t, p, ImVec2(p.x + size.x, p.y + ph), ImVec2(u, v), ImVec2(1 - u, 1 - v), IM_COL32_WHITE, r, ImDrawFlags_RoundCornersTop);
+    } else {
+        d->AddRectFilledMultiColor(ImVec2(p.x, p.y + r), ImVec2(p.x + size.x, p.y + ph), IM_COL32(58, 74, 98, 255), IM_COL32(46, 58, 80, 255), IM_COL32(33, 36, 43, 255), IM_COL32(33, 36, 43, 255));
+        icons::draw("cube", p.x + size.x * 0.5f - 24, p.y + ph * 0.5f - 24, 48, IM_COL32(255, 255, 255, 60));
+    }
+    if (hot) d->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), ACCENT, r, 0, 1.6f);
+    const float side = menu ? 34.0f : 0;
+    textIn(d, ImVec2(p.x + 12, p.y + ph + 9), size.x - 24 - side, WHITE, name, 16.5f);
+    textIn(d, ImVec2(p.x + 12, p.y + ph + 31), size.x - 24 - side, GREY, sub, 13.5f);
+    if (menu) {
+        // ⋯ and ▶
+        const ImVec2 back = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(p.x + size.x - 40, p.y + ph + 8));
+        if (ImGui::InvisibleButton("more", ImVec2(36, 38))) wantsMenu = true;
+        const ImU32 c = ImGui::IsItemHovered() ? WHITE : GREY;
+        for (int i = 0; i < 3; i++) d->AddCircleFilled(ImVec2(p.x + size.x - 22, p.y + ph + 20 + (float)i * 7), 1.9f, c);
+        if (hot || shell.phone) {
+            const ImVec2 m(p.x + size.x - 27, p.y + ph - 27);
+            ImGui::SetCursorScreenPos(ImVec2(m.x - 19, m.y - 19));
+            if (ImGui::InvisibleButton("play", ImVec2(38, 38))) wantsPlay = true;
+            if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("Play");
+            d->AddCircleFilled(m, 17, ImGui::IsItemHovered() || ImGui::IsItemActive() ? ACCENT : IM_COL32(20, 22, 26, 205), 32);
+            icons::draw("play", m.x - 9, m.y - 9, 18, WHITE);
+        }
+        ImGui::SetCursorScreenPos(back);
+    }
+    ImGui::PopID();
+    return hit && !wantsMenu && !wantsPlay;
+}
+
+static ImVec2 grid(float w, bool phone, int& columns) {
+    const float want = phone ? (w > 700 ? 210.0f : w > 430 ? 200.0f : 158.0f) : 250.0f, gap = 14;
+    columns = std::max(1, (int)((w + gap) / (want + gap)));
+    const float cw = std::floor((w - gap * (float)(columns - 1)) / (float)columns);
+    return ImVec2(std::min(cw, 420.0f), std::floor(std::min(cw, 420.0f) * 9 / 16 + 60));
+}
+
+void Hub::projectsPage(float w) {
+    if (ImGui::GetTime() - scanned > 4) scan();
+    title("Projects");
+    const float bw = 128, y = ImGui::GetItemRectMin().y;
+    const float right = ImGui::GetCursorScreenPos().x + w;
+    ImGui::SetCursorScreenPos(ImVec2(right - bw, y - 2));
+    if (orange("+  New project", ImVec2(bw, 34))) page = 1;
+    if (w > 520) {
+        ImGui::SetCursorScreenPos(ImVec2(right - bw - 118, y - 2));
+        if (ImGui::Button(shell.phone ? "Import…" : "Open…", ImVec2(108, 34))) {
+            if (shell.pick) shell.pick();
+            else if (const std::string f = openFileDialog("VX project|*.vxp|VX script|*.vx", false, ""); !f.empty()) chosen = f;
+        }
+    }
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::SetNextItemWidth(w > 520 ? 300 : w - (shell.phone ? 92 : 0));
+    ImGui::InputTextWithHint("##search", "Search…", &search);
+    if (w <= 520 && shell.pick) { ImGui::SameLine(); if (ImGui::Button("Import", ImVec2(-1, 0))) shell.pick(); }
+    ImGui::Dummy(ImVec2(0, 4));
+    if (projects.empty()) {
+        ImGui::Dummy(ImVec2(0, 30));
+        ImGui::TextUnformatted("No projects yet.");
+        grey("Begin with a template: a finished little game that you can take apart.");
+        ImGui::Dummy(ImVec2(0, 6));
+        if (orange("Choose a template", ImVec2(180, 36))) page = 1;
+        return;
+    }
+    int columns, n = 0;
+    const ImVec2 size = grid(w, shell.phone, columns);
+    for (const Project& p : projects) {
+        if (!search.empty() && !contains(p.name, search) && !contains(p.path, search)) continue;
+        if (n++ % columns) ImGui::SameLine(0, 14);
+        bool menu = false, start = false;
+        const std::string sub = p.when;
+        if (card(p.path.c_str(), utf8(pictureOf(fs::u8path(p.path))), p.name, sub, size, true, menu, start)) chosen = p.path;
+        if (start) { chosen = p.path; playIt = true; }
+        if (menu) { menuFor = p.path; ImGui::OpenPopup("project"); }
+        if (n % columns == 0) ImGui::Dummy(ImVec2(0, 4));
+    }
+    if (ImGui::BeginPopup("project")) {
+        const auto it = std::find_if(projects.begin(), projects.end(), [&](const Project& p) { return p.path == menuFor; });
+        if (it == projects.end()) ImGui::CloseCurrentPopup();
+        else {
+            const Project p = *it;
+            ImGui::TextDisabled("%s", p.name.c_str());
+            ImGui::Separator();
+            if (ImGui::MenuItem("Open")) chosen = p.path;
+            if (ImGui::MenuItem("Play")) { chosen = p.path; playIt = true; }
+            if (ImGui::MenuItem("Rename…")) { renamed = p.name; askRename = true; }
+            if (ImGui::MenuItem("Make a copy")) {
+                std::error_code ec;
+                const fs::path from = fs::u8path(p.path).parent_path();
+                fs::path to;
+                for (int i = 2; i < 100; i++) { to = from.parent_path() / fs::u8path(utf8(from.filename()) + " " + std::to_string(i)); if (!fs::exists(to, ec)) break; }
+                if (p.ours && from != fs::u8path(shell.projects)) fs::copy(from, to, fs::copy_options::recursive, ec);
+                else { to = fs::u8path(shell.projects) / fs::u8path(p.name + " copy"); fs::create_directories(to, ec); fs::copy_file(fs::u8path(p.path), to / fs::u8path(p.path).filename(), ec); }
+                const fs::path f = to / fs::u8path(p.path).filename();
+                Json j; std::string err;
+                if (project::load(utf8(f), j, err)) { j.set("name", p.name + " (copy)"); project::save(utf8(f), j, err); tell("Copied"); } else tell(ec ? ec.message() : err);
+                scanned = -100;
+            }
+            if (ImGui::MenuItem("Remove from the list", nullptr, false, !p.ours)) {
+                Json list = Json::array();
+                for (const Json& j : settings()["projects"].items()) if (j["path"].str() != p.path) list.push(j);
+                vxe::remember("projects", list);
+                scanned = -100;
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1));
+            if (ImGui::MenuItem("Delete…", nullptr, false, p.ours)) askDelete = true;
+            ImGui::PopStyleColor();
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(320);
+            ImGui::TextDisabled("%s", shell.phone ? ("Changed " + p.when).c_str() : p.path.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void Hub::newPage(float w) {
+    title("New project");
+    grey("Choose what to begin with. Every template is a whole game: open its scripts and change them.");
+    ImGui::Dummy(ImVec2(0, 4));
+    std::string last;
+    int columns, n = 0;
+    const ImVec2 size = grid(w, shell.phone, columns);
+    for (size_t i = 0; i < templates.size(); i++) {
+        const Template& t = templates[i];
+        if (t.kind != last) { last = t.kind; n = 0; ImGui::Dummy(ImVec2(0, 4)); ImGui::PushFont(nullptr, 18); ImGui::TextUnformatted(t.kind.c_str()); ImGui::PopFont(); }
+        if (n++ % columns) ImGui::SameLine(0, 14);
+        bool a = false, b = false;
+        if (card(t.id.c_str(), t.picture.empty() ? "" : "examples/" + t.picture, t.name, t.about, size, false, a, b)) { pick = (int)i; newName = t.name == "Empty 3D" || t.name == "Empty 2D" ? "My game" : t.name; askNew = true; }
+    }
+}
+
+void Hub::create(const Template& t, const std::string& name) {
+    std::error_code ec;
+    if (!assets::safeName(name) || name.find_first_of("<>:\"/\\|?*") != std::string::npos) { tell("This name has a character that a folder cannot have"); return; }
+    const fs::path dir = fs::u8path(shell.projects) / fs::u8path(name), file = dir / fs::u8path(name + ".vxp");
+    if (fs::exists(dir, ec)) { tell("There is a project with this name already"); return; }
+    fs::create_directories(dir, ec);
+    if (ec) { tell("The folder cannot be made: " + ec.message()); return; }
+    Json p;
+    std::string err;
+    if (!t.parts.empty()) {
+        // a game made of common parts and its own settings
+        std::string code = "import json\nCONFIG = json.loads(\"\"\"" + t.config.dump() + "\"\"\")\n";
+        for (const std::string& f : t.parts) code += read(fs::u8path("examples/" + f)) + "\n";
+        p = project::create(name);
+        project::scene(p).ref("entities") = Json::array();
+        p.ref("scripts").set("main.vx", code);
+    } else if (t.file.empty()) p = project::create(name);
+    else if (!project::load("examples/" + t.file, p, err)) { tell(err); return; }
+    p.set("name", name);
+    for (const std::string& w : t.with) {
+        const fs::path from = fs::u8path("examples/" + w), to = dir / (fs::is_directory(from, ec) ? fs::u8path(w) : from.filename());
+        fs::create_directories(to.parent_path(), ec);
+        fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        if (ec) { tell("Copying " + w + ": " + ec.message()); return; }
+    }
+    if (!t.picture.empty()) {
+        // its picture until the editor makes one
+        TextureData x;
+        const std::string s = read(fs::u8path("examples/" + t.picture));
+        fs::create_directories(dir / ".vx", ec);
+        if (assets::decodeImage(std::vector<uint8_t>(s.begin(), s.end()), x, err)) writePng(utf8(pictureOf(file)), x.w, x.h, x.rgba.data(), false);
+    }
+    if (!project::save(utf8(file), p, err)) { tell(err); return; }
+    chosen = utf8(file);
+}
+
+void Hub::learnPage(float w) {
+    title("Learn");
+    grey("Everything a script can call. The same list is in the code editor (Ctrl+Space).");
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::SetNextItemWidth(std::min(w, 340.0f));
+    ImGui::InputTextWithHint("##find", "Search a function…", &find);
+    ImGui::Dummy(ImVec2(0, 4));
+    auto list = [&](const char* name, const std::vector<vxlang::Item>& items) {
+        bool any = false;
+        for (const auto& i : items) any |= *i.sig && (find.empty() || contains(i.name, find) || contains(i.sig, find));
+        if (!any) return;
+        if (!ImGui::CollapsingHeader(name, ImGuiTreeNodeFlags_DefaultOpen)) return;
+        for (const auto& i : items) {
+            if (!*i.sig || (!find.empty() && !contains(i.name, find) && !contains(i.sig, find))) continue;
+            ImGui::TextColored(ImVec4(1, 0.62f, 0.36f, 1), "%s", i.name);
+            ImGui::SameLine(w > 520 ? 190.0f : 130.0f);
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(i.sig);
+            ImGui::PopTextWrapPos();
+        }
+    };
+    list("The game", vxlang::globals());
+    list("Objects and behaviours", vxlang::members());
+    list("math", vxlang::mathItems());
+    list("random", vxlang::randomItems());
+}
+
+void Hub::settingsPage(float w) {
+    title("Settings");
+    ImGui::Dummy(ImVec2(0, 4));
+    const float at = std::min(190.0f, w * 0.42f);
+    auto row = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(t); ImGui::SameLine(at); ImGui::SetNextItemWidth(std::min(280.0f, w - at)); };
+    Json& s = settings();
+    const char* levels[] = {"Low", "Medium", "High", "Ultra (ray tracing)"};
+    int q = std::clamp((int)s["quality"].num(shell.phone ? 0 : 2), 0, 3);
+    row("Quality");
+    if (ImGui::Combo("##q", &q, levels, dev.caps().rayQuery ? 4 : 3)) vxe::remember("quality", q);
+    const char* rates[] = {"As it comes", "30 frames", "60 frames", "120 frames"};
+    const int values[] = {0, 30, 60, 120};
+    int goal = (int)s["fps"].num(shell.phone ? (q == 3 ? 30 : 60) : 0), g = 0;
+    for (int i = 0; i < 4; i++) if (values[i] == goal) g = i;
+    row("Keep the speed at");
+    if (ImGui::Combo("##g", &g, rates, 4)) vxe::remember("fps", values[g]);
+    grey("When a scene is too much for the card, it is drawn smaller and put together from several frames.");
+    if (shell.phone) {
+        const char* turns[] = {"Turns with the phone", "Always lying (landscape)", "Always standing (portrait)"};
+        int t = std::clamp((int)s["turn"].num(0), 0, 2);
+        row("Screen");
+        if (ImGui::Combo("##t", &t, turns, 3)) { vxe::remember("turn", t); if (shell.turn) shell.turn(t); }
+    } else {
+#ifdef _WIN32
+        const std::pair<const char*, const char*> apis[] = {{"auto", "By itself"}, {"d3d12", "Direct3D 12"}, {"vulkan", "Vulkan"}, {"d3d11", "Direct3D 11"}};
+        const std::string now = s["api"].str().empty() ? "auto" : s["api"].str();
+        row("Graphics");
+        const char* shown = "By itself";
+        for (auto& [a, n] : apis) if (now == a) shown = n;
+        if (ImGui::BeginCombo("##api", shown)) { for (auto& [a, n] : apis) if (ImGui::Selectable(n, now == a)) { vxe::remember("api", std::string(a)); otherApi = a; } ImGui::EndCombo(); }
+#endif
+        row("Folder of projects");
+        std::string f = shell.projects;
+        if (ImGui::InputText("##f", &f, ImGuiInputTextFlags_EnterReturnsTrue)) { shell.projects = f; vxe::remember("projects_folder", f); scanned = -100; }
+    }
+    const char* sizes[] = {"Small", "Normal", "Large", "Very large"};
+    const float zoom[] = {0.85f, 1, 1.2f, 1.4f};
+    int z = 1;
+    for (int i = 0; i < 4; i++) if (std::fabs((float)s["zoom"].num(1) - zoom[i]) < 0.02f) z = i;
+    row("Size of the interface");
+    if (ImGui::Combo("##z", &z, sizes, 4)) { shell.scale *= zoom[z] / (float)s["zoom"].num(1); vxe::remember("zoom", zoom[z]); }
+    ImGui::Dummy(ImVec2(0, 10));
+    ImGui::SeparatorText("About");
+    ImGui::Text("VX Engine %s", VXE_VERSION);
+    ImGui::TextDisabled("%s, %s%s", dev.caps().device.c_str(), gpu::apiName(dev.api()), dev.caps().rayQuery ? ", ray tracing" : "");
+    grey("Physics: PhysX 5 and Box2D v3. The licences of all parts are in LICENCES.txt.");
+}
+
+void Hub::popups() {
+    const ImVec2 mid = ImGui::GetMainViewport()->GetCenter();
+    const float mw = std::min(420.0f, ImGui::GetMainViewport()->Size.x - 30);
+    auto begin = [&](const char* n) { ImGui::SetNextWindowPos(ImVec2(mid.x, std::max(20.0f, mid.y - (shell.wantsText ? shell.edge[3] * 0.5f : 0))), ImGuiCond_Always, ImVec2(0.5f, 0.5f)); ImGui::SetNextWindowSize(ImVec2(mw, 0)); return ImGui::BeginPopupModal(n, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar); };
+    if (askNew) { ImGui::OpenPopup("new"); askNew = false; }
+    if (askRename) { ImGui::OpenPopup("rename"); askRename = false; }
+    if (askDelete) { ImGui::OpenPopup("delete"); askDelete = false; }
+    const float half = (mw - ImGui::GetStyle().WindowPadding.x * 2 - 8) / 2;
+    if (begin("new")) {
+        const Template& t = templates[(size_t)pick];
+        ImGui::PushFont(nullptr, 20); ImGui::TextUnformatted(t.name.c_str()); ImGui::PopFont();
+        ImGui::TextDisabled("%s", t.about.c_str());
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::TextUnformatted("Name of the project");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::IsWindowAppearing() && !shell.phone) ImGui::SetKeyboardFocusHere();
+        const bool enter = ImGui::InputText("##name", &newName, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        if (!shell.phone) ImGui::TextDisabled("in %s", shell.projects.c_str());
+        if (messageTime > 0) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "%s", message.c_str());
+        ImGui::Dummy(ImVec2(0, 4));
+        if (ImGui::Button("Cancel", ImVec2(half, 38))) ImGui::CloseCurrentPopup();
+        ImGui::SameLine(0, 8);
+        if ((orange("Create", ImVec2(half, 38)) || enter) && !newName.empty()) { create(t, newName); if (!chosen.empty()) ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    if (begin("rename")) {
+        ImGui::TextUnformatted("New name");
+        ImGui::SetNextItemWidth(-1);
+        const bool enter = ImGui::InputText("##r", &renamed, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::Button("Cancel", ImVec2(half, 38))) ImGui::CloseCurrentPopup();
+        ImGui::SameLine(0, 8);
+        if ((orange("Rename", ImVec2(half, 38)) || enter) && !renamed.empty()) {
+            Json j; std::string err;
+            if (project::load(menuFor, j, err)) { j.set("name", renamed); project::save(menuFor, j, err); }
+            if (!err.empty()) tell(err);
+            scanned = -100;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    if (begin("delete")) {
+        const fs::path dir = fs::u8path(menuFor).parent_path();
+        std::error_code ec;
+        const bool alone = !fs::equivalent(dir, fs::u8path(shell.projects), ec);
+        ImGui::PushTextWrapPos(0);
+        ImGui::Text("Delete \"%s\"?", utf8(fs::u8path(menuFor).stem()).c_str());
+        ImGui::TextDisabled(alone ? "The folder of the project goes with everything in it. This cannot be undone." : "The file of the project goes. This cannot be undone.");
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 4));
+        if (ImGui::Button("Keep it", ImVec2(half, 38))) ImGui::CloseCurrentPopup();
+        ImGui::SameLine(0, 8);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.2f, 0.17f, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.27f, 0.22f, 1));
+        if (ImGui::Button("Delete", ImVec2(half, 38))) {
+            if (alone) fs::remove_all(dir, ec); else fs::remove(fs::u8path(menuFor), ec);
+            tell(ec ? ec.message() : "Deleted");
+            scanned = -100;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::EndPopup();
+    }
+}
+
+void Hub::frame(float dt) {
+    if (messageTime > 0) messageTime -= dt;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 at(vp->Pos.x + shell.edge[0], vp->Pos.y + shell.edge[1]), size(vp->Size.x - shell.edge[0] - shell.edge[2], vp->Size.y - shell.edge[1] - (shell.wantsText ? 0 : shell.edge[3]));
+    const bool wide = size.x > 640;
+    const ImGuiWindowFlags bare = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus;
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    bg->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(31, 34, 39, 255));
+    const char* names[] = {"Projects", "New", "Learn", "Settings"};
+    const char* marks[] = {"folder", "plus", "script", "sliders"};
+    const bool low = size.y < 460;
+    const float rail = low ? 150.0f : 200.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    if (wide) {
+        bg->AddRectFilled(vp->Pos, ImVec2(at.x + rail, vp->Pos.y + vp->Size.y), DARK);
+        ImGui::SetNextWindowPos(at);
+        ImGui::SetNextWindowSize(ImVec2(rail, size.y));
+        ImGui::Begin("##rail", nullptr, bare | ImGuiWindowFlags_NoBackground);
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        icons::draw("cube", at.x + 16, at.y + 16, 32, ACCENT);
+        d->AddText(ImGui::GetFont(), 19, ImVec2(at.x + 56, at.y + 15), WHITE, "VX Engine");
+        d->AddText(ImGui::GetFont(), 12.5f, ImVec2(at.x + 56, at.y + 36), GREY, VXE_VERSION);
+        for (int i = 0; i < 4; i++) {
+            const ImVec2 p(at.x + 10, at.y + (low ? 66.0f : 80.0f) + (float)i * 46);
+            ImGui::SetCursorScreenPos(p);
+            if (ImGui::InvisibleButton(names[i], ImVec2(rail - 20, 41))) page = i;
+            const bool hot = ImGui::IsItemHovered();
+            if (page == i || hot) d->AddRectFilled(p, ImVec2(p.x + rail - 20, p.y + 41), page == i ? IM_COL32(255, 138, 61, 34) : IM_COL32(255, 255, 255, 14), 7);
+            icons::draw(marks[i], p.x + 12, p.y + 11, 19, page == i ? ACCENT : GREY);
+            d->AddText(ImVec2(p.x + 42, p.y + 12), page == i ? WHITE : IM_COL32(190, 196, 206, 255), names[i]);
+        }
+        if (!low) textIn(d, ImVec2(at.x + 16, at.y + size.y - 30), rail - 26, GREY, dev.caps().device, 12.5f);
+        ImGui::End();
+    } else {
+        const float bar = 60;
+        const ImVec2 b(at.x, at.y + size.y - bar);
+        bg->AddRectFilled(ImVec2(vp->Pos.x, b.y), ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), DARK);
+        ImGui::SetNextWindowPos(b);
+        ImGui::SetNextWindowSize(ImVec2(size.x, bar));
+        ImGui::Begin("##bar", nullptr, bare | ImGuiWindowFlags_NoBackground);
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        for (int i = 0; i < 4; i++) {
+            const float cw = size.x / 4, x = b.x + cw * (float)i;
+            ImGui::SetCursorScreenPos(ImVec2(x, b.y));
+            if (ImGui::InvisibleButton(names[i], ImVec2(cw, bar))) page = i;
+            const ImU32 c = page == i ? ACCENT : GREY;
+            icons::draw(marks[i], x + cw * 0.5f - 11, b.y + 9, 22, c);
+            const float tw = ImGui::GetFont()->CalcTextSizeA(13, FLT_MAX, 0, names[i]).x;
+            d->AddText(ImGui::GetFont(), 13, ImVec2(x + (cw - tw) * 0.5f, b.y + 37), c, names[i]);
+        }
+        ImGui::End();
+        size.y -= bar;
+    }
+    ImGui::PopStyleVar();
+    const float left = wide ? rail : 0, pad = wide && !low ? 28.0f : 14.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, wide && !low ? 24.0f : 14.0f));
+    ImGui::SetNextWindowPos(ImVec2(at.x + left, at.y));
+    ImGui::SetNextWindowSize(ImVec2(size.x - left, size.y));
+    ImGui::Begin("##page", nullptr, (bare & ~ImGuiWindowFlags_NoScrollbar) | ImGuiWindowFlags_NoBackground);
+    ImGui::PopStyleVar();
+    fingerScroll();
+    if (static int before = 0; before != page) { before = page; ImGui::SetScrollY(0); }
+    const float w = ImGui::GetContentRegionAvail().x;
+    if (page == 0) projectsPage(w); else if (page == 1) newPage(w); else if (page == 2) learnPage(w); else settingsPage(w);
+    ImGui::Dummy(ImVec2(0, 12));
+    ImGui::End();
+    popups();
+    if (messageTime > 0) {
+        ImDrawList* d = ImGui::GetForegroundDrawList();
+        const ImVec2 t = ImGui::CalcTextSize(message.c_str(), nullptr, false, size.x * 0.8f), p(at.x + (size.x - t.x) * 0.5f, at.y + size.y - t.y - 26);
+        d->AddRectFilled(ImVec2(p.x - 14, p.y - 9), ImVec2(p.x + t.x + 14, p.y + t.y + 9), IM_COL32(18, 20, 24, 240), 9);
+        d->AddText(nullptr, 0, p, WHITE, message.c_str(), nullptr, size.x * 0.8f);
+    }
+    shell.wantsText = ImGui::GetIO().WantTextInput;
+}
+
+std::string Hub::take(bool& play) { std::string c; c.swap(chosen); play = playIt; playIt = false; return c; }
+
+bool Hub::back() {
+    if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) { ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true); ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); return true; }
+    if (page) { page = 0; return true; }
+    return false;
+}
+
+void Hub::receive(const std::string& file) {
+    std::error_code ec;
+    if (assets::ext(file) != "vxp") { tell("This is not a project (.vxp). Open a project first, then import files into it."); return; }
+    const std::string stem = utf8(fs::u8path(file).stem());
+    fs::path dir = fs::u8path(shell.projects) / fs::u8path(stem);
+    for (int i = 2; fs::exists(dir, ec); i++) dir = fs::u8path(shell.projects) / fs::u8path(stem + " " + std::to_string(i));
+    fs::create_directories(dir, ec);
+    const fs::path to = dir / fs::u8path(file).filename();
+    fs::copy_file(fs::u8path(file), to, ec);
+    fs::remove(fs::u8path(file), ec);
+    chosen = utf8(to);
+}
+
+// ---------------------------------------------------------------------------------------------- the program around both
+
+Studio::Studio(Shell& s, gpu::Device& d, const std::string& path) : shell(s), dev(d) {
+    if (path.empty()) hub = std::make_unique<Hub>(shell, dev);
+    else { editor = std::make_unique<Editor>(shell, dev, path); Hub::remember(path); }
+}
+Studio::~Studio() = default;
+
+void Studio::frame(float dt) {
+    fps += (1 / std::max(dt, 1e-4f) - fps) * 0.05f;
+    if (editor) editor->frame(dt); else hub->frame(dt);
+}
+
+void Studio::between() {
+    if (editor) {
+        editor->between();
+        if (editor->wantsHub()) { editor->sleep(); editor.reset(); hub = std::make_unique<Hub>(shell, dev); }
+        return;
+    }
+    hub->between();
+    bool play = false;
+    const std::string f = hub->take(play);
+    if (f.empty()) return;
+    Json test;
+    std::string err;
+    if (!project::load(f, test, err)) { hub->tell(err); return; }
+    hub.reset();
+    editor = std::make_unique<Editor>(shell, dev, f);
+    if (firstLayout) editor->resetLayout();
+    firstLayout = false;
+    if (play) editor->playAtOnce();
+    Hub::remember(f);
+}
+
+bool Studio::back() {
+    if (!editor) return hub->back();
+    if (!editor->back()) editor->leave();
+    return true;
+}
+
+void Studio::dropFiles(const std::vector<std::string>& files) {
+    if (editor) { editor->dropFiles(files); return; }
+    // a project from another folder is opened where it lies
+    for (const std::string& f : files) if (const std::string e = assets::ext(f); e == "vxp" || e == "vx") { hub.reset(); editor = std::make_unique<Editor>(shell, dev, f); Hub::remember(f); return; }
+    hub->tell("Drop a project (.vxp) here");
+}
+
+void Studio::shoot(gpu::Device& dev, const std::string& file, int w, int h, UiRenderer& ui) {
+    gpu::Texture* t = dev.texture({w, h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED | gpu::TARGET, false, "window picture"});
+    if (dev.begin()) {
+        ui.draw(ImGui::GetDrawData(), t);
+        dev.end();
+        std::vector<uint8_t> px;
+        if (dev.read(t, px)) writePng(file, w, h, px.data(), false);
+    }
+    dev.destroy(t);
+}
+
+}  // namespace vxe

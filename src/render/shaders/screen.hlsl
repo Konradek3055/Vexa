@@ -258,9 +258,9 @@ float3 squeeze(float3 c) { return c / (1.0 + luma(c)); }
 float3 unsqueeze(float3 c) { return c / max(1.0 - luma(c), 1e-3); }
 float3 history(float2 uv) {
     // Catmull-Rom in five samples: keeps the picture sharp
-    const float2 p = uv * Screen.xy, c = floor(p - 0.5) + 0.5, f = p - c;
+    const float2 p = uv * B.xy, c = floor(p - 0.5) + 0.5, f = p - c;
     const float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
-    const float2 w12 = w1 + w2, t0 = (c - 1.0) * Screen.zw, t3 = (c + 2.0) * Screen.zw, t12 = (c + w2 / w12) * Screen.zw;
+    const float2 w12 = w1 + w2, t0 = (c - 1.0) * B.zw, t3 = (c + 2.0) * B.zw, t12 = (c + w2 / w12) * B.zw;
     float4 r = float4(T1.SampleLevel(Clamp, float2(t12.x, t0.y), 0).rgb, 1.0) * (w12.x * w0.y);
     r += float4(T1.SampleLevel(Clamp, float2(t0.x, t12.y), 0).rgb, 1.0) * (w0.x * w12.y);
     r += float4(T1.SampleLevel(Clamp, float2(t12.x, t12.y), 0).rgb, 1.0) * (w12.x * w12.y);
@@ -268,8 +268,14 @@ float3 history(float2 uv) {
     r += float4(T1.SampleLevel(Clamp, float2(t12.x, t3.y), 0).rgb, 1.0) * (w12.x * w3.y);
     return max(r.rgb / r.a, 0.0);
 }
+// A.x there is a last picture; A.y the scene is drawn smaller than the result: every frame brings other points of it, together they are the full picture;
+// A.zw how far the scene was moved in this frame, in its pixels; B size of the result
 float4 taaPs(Full i) : SV_Target {
-    const int2 px = int2(i.pos.xy);
+    const bool grow = A.y > 0.5;
+    const float2 spot = i.uv * Screen.xy + A.zw;                    // where this point lies in the picture of this frame
+    const int2 px = grow ? int2(floor(spot)) : int2(i.pos.xy);
+    float sharp = 0.0, total = 0.0;
+    float3 around = 0.0;
     float3 m1 = 0.0, m2 = 0.0, now = 0.0;
     float best = -1.0;
     int2 at = px;
@@ -277,10 +283,12 @@ float4 taaPs(Full i) : SV_Target {
         const int2 q = clamp(px + int2(x, y), 0, int2(Screen.xy) - 1);
         const float3 c = yco(squeeze(T0.Load(int3(q, 0)).rgb));
         if (x == 0 && y == 0) now = c;
+        if (grow) { const float2 d = float2(px + int2(x, y)) + 0.5 - spot; const float w = exp(-2.9 * dot(d, d)); around += c * w; total += w; sharp = max(sharp, w); }
         m1 += c; m2 += c * c;
         const float d = T3.Load(int3(q, 0)).r;
         if (d > best) { best = d; at = q; }                         // the nearest neighbour decides how the pixel moves: smooth edges
     }
+    if (grow) now = around / total;
     const float2 motion = best <= 0.0 ? i.uv - toUv(mul(PrevViewProj, float4(worldAt(i.uv, 1e-6), 1.0)).xy / mul(PrevViewProj, float4(worldAt(i.uv, 1e-6), 1.0)).w) : T2.Load(int3(at, 0)).xy;
     const float2 uv = i.uv - motion;
     if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) return float4(unsqueeze(rgb(now)), 1.0);
@@ -289,7 +297,8 @@ float4 taaPs(Full i) : SV_Target {
     const float3 off = old - m1, unit = abs(off / max(dev, 1e-4));
     const float far = max(unit.x, max(unit.y, unit.z));
     const float3 kept = far > 1.0 ? m1 + off / far : old;           // what cannot belong here is pulled to the colours around
-    const float speed = saturate(length(motion * Screen.xy) * 0.05);
+    const float speed = saturate(length(motion * B.xy) * 0.05);
+    if (grow) return float4(unsqueeze(max(rgb(lerp(kept, now, lerp(0.09, 0.25, speed) * (0.25 + 0.75 * sharp))), 0.0)), 1.0);       // a point far from the middle of this pixel says little about it
     return float4(unsqueeze(max(rgb(lerp(kept, now, lerp(0.07, 0.2, speed))), 0.0)), 1.0);
 }
 
@@ -319,7 +328,7 @@ float4 bloomUpPs(Full i) : SV_Target {
     return float4(s / 16.0 * A.z, 1.0);
 }
 
-// ---- the final image: T0 picture, T1 glow, T2 mask of the selection; A: glow, vignette, tone curve, sharpness; B.rgb colour of the outline; C: contrast, saturation, grain
+// ---- the final image: T0 picture, T1 glow, T2 mask of the selection; A: glow, vignette, tone curve, sharpness; B.rgb colour of the outline; C: contrast, saturation, grain; D.xy one pixel
 float3 aces(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }
 /** AgX (Troy Sobotka), with the polynomial of Benjamin Wrensch. */
 float3 agx(float3 c) {
@@ -335,7 +344,7 @@ float4 finalPs(Full i) : SV_Target {
     float3 c = T0.SampleLevel(Point, i.uv, 0).rgb;
     if (A.w > 0.0) {
         // brings back what anti-aliasing softened, without halos
-        const float3 a = T0.SampleLevel(Point, i.uv + float2(Screen.z, 0), 0).rgb, b = T0.SampleLevel(Point, i.uv - float2(Screen.z, 0), 0).rgb, d = T0.SampleLevel(Point, i.uv + float2(0, Screen.w), 0).rgb, e = T0.SampleLevel(Point, i.uv - float2(0, Screen.w), 0).rgb;
+        const float3 a = T0.SampleLevel(Point, i.uv + float2(D.x, 0), 0).rgb, b = T0.SampleLevel(Point, i.uv - float2(D.x, 0), 0).rgb, d = T0.SampleLevel(Point, i.uv + float2(0, D.y), 0).rgb, e = T0.SampleLevel(Point, i.uv - float2(0, D.y), 0).rgb;
         const float3 lo = min(c, min(min(a, b), min(d, e))), hi = max(c, max(max(a, b), max(d, e)));
         const float3 k = sqrt(saturate(min(lo, 1.0 - min(hi, 1.0)) / max(hi, 1e-4))) * -0.2 * A.w;
         c = clamp((c + (a + b + d + e) * k) / (1.0 + 4.0 * k), lo, hi);
@@ -346,7 +355,7 @@ float4 finalPs(Full i) : SV_Target {
     c = A.z > 0.5 ? agx(c) : pow(aces(c), 1.0 / 2.2);
     c += (ign(i.pos.xy, Look.w) - 0.5) * (1.0 / 255.0 + C.z);       // no bands in smooth gradients
     if (B.w > 0.0) {
-        const float2 t = Screen.zw * 1.5;
+        const float2 t = D.xy * 1.5;
         const float m = T2.SampleLevel(Clamp, i.uv, 0).r;
         float o = 0.0;
         [unroll] for (int k = 0; k < 8; k++) { const float a = k * 0.7853982; o = max(o, T2.SampleLevel(Clamp, i.uv + float2(cos(a), sin(a)) * t, 0).r); }

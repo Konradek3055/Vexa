@@ -1,0 +1,152 @@
+# Knock it down: pull the ball back and let go. 2D physics by Box2D.
+import math
+
+boxes = []
+birds = []
+ball = None
+pull = None          # where the finger holds the ball
+wait = 0.0
+level = 1
+shots = 5
+score = 0
+over = ""
+
+def ground():
+    return height() - 70
+
+def tower(x, floors):
+    g = ground()
+    for f in range(floors):
+        top = g - f * 58
+        boxes.append(body2d(x - 26, top - 24, 10, 48, friction=0.8, tag="wood"))
+        boxes.append(body2d(x + 26, top - 24, 10, 48, friction=0.8, tag="wood"))
+        boxes.append(body2d(x, top - 53, 74, 10, friction=0.8, tag="wood"))
+        t = body2d(x, top - 13, 24, 24, shape="circle", tag="target", friction=0.9, damping=0.3)
+        boxes.append(t)
+
+def build():
+    global shots, over, ball, birds
+    clear2d()
+    boxes.clear()
+    birds = []
+    over = ""
+    shots = 4 + level
+    w, g = width(), ground()
+    ground2d([(-200, g), (w + 400, g)], friction=0.9)
+    body2d(w + 60, g - 200, 20, 600, kind="static")
+    tower(w * 0.62, min(4, 1 + level // 2))
+    tower(w * 0.86, min(4, 1 + (level + 1) // 2))
+    load()
+
+def load():
+    global ball
+    ball = None
+
+def start():
+    gravity2d(0, 700)
+    background("#8ec9f0")
+    build()
+
+def on_touch2d(a, b):
+    for t in (a, b):
+        other = b if t is a else a
+        if t and t.tag == "target":
+            speed = math.hypot(t.vx, t.vy) + (math.hypot(other.vx, other.vy) if other else 0)
+            if speed > 190:
+                pop(t)
+
+def pop(t):
+    global score
+    if not t.alive:
+        return
+    score += 100
+    sfx("coin")
+    puffs.append([t.x, t.y, 0.0])
+    boxes.remove(t)
+    t.destroy()
+
+puffs = []
+
+def sling():
+    return 70, ground() - 80
+
+def update(dt):
+    global pull, shots, wait, over, level
+    for p in puffs:
+        p[2] += dt
+    while puffs and puffs[0][2] > 0.5:
+        puffs.pop(0)
+    if over:
+        wait += dt
+        if wait > 1 and taps():
+            if over == "Cleared!":
+                level += 1
+            build()
+        return
+    sx, sy = sling()
+    t = touches()
+    if t and shots > 0:
+        x, y = t[0][0], t[0][1]
+        if pull or math.hypot(x - sx, y - sy) < 60:
+            d = min(70, math.hypot(x - sx, y - sy))
+            a = math.atan2(y - sy, x - sx)
+            pull = (sx + math.cos(a) * d, sy + math.sin(a) * d)
+    elif pull:
+        b = body2d(pull[0], pull[1], 24, shape="circle", density=4, bounce=0.2, fast=True, tag="ball")
+        b.vx, b.vy = (sx - pull[0]) * 11, (sy - pull[1]) * 11
+        birds.append(b)
+        pull = None
+        shots -= 1
+        wait = 0
+        sfx("jump")
+    left = [b for b in boxes if b.tag == "target"]
+    if not left:
+        over, wait = "Cleared!", 0
+        sfx("win")
+    elif shots == 0:
+        wait += dt
+        if wait > 5:
+            over, wait = "Try again", 0
+
+def quad(b, w, h, color):
+    a = math.radians(b.angle)
+    c, s = math.cos(a), math.sin(a)
+    poly([(b.x + dx * c - dy * s, b.y + dx * s + dy * c) for dx, dy in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))], color)
+
+def draw():
+    w, g = width(), ground()
+    for i in range(5):
+        circle(i * w / 4, g + 60, 130 + i % 2 * 40, "#7fbf73")
+    rect(0, g, w, height() - g, "#5b8f4c")
+    rect(0, g, w, 6, "#79b463")
+    sx, sy = sling()
+    rect(sx - 4, sy, 8, 80, "#6b4a2f")
+    px, py = pull or (sx, sy)
+    line(sx - 9, sy + 4, px, py, "#3a2718", 4)
+    if shots > 0 and not over:
+        circle(px, py, 12, "#d8412f")
+        circle(px - 4, py - 4, 3, "#ffffff")
+    line(sx + 9, sy + 4, px, py, "#4d3421", 4)
+    if pull:
+        for i in range(1, 12):
+            k = i * 0.06
+            circle(px + (sx - px) * 11 * k, py + (sy - py) * 11 * k + 350 * k * k, 3 - i * 0.15, (1, 1, 1, 0.7))
+    for b in boxes:
+        if b.tag == "target":
+            circle(b.x, b.y, 12, "#7ed957")
+            a = math.radians(b.angle)
+            for k in (-0.5, 0.5):
+                circle(b.x + math.sin(a + k) * 7, b.y - math.cos(a + k) * 5, 2.6, "#1d2a16")
+        else:
+            quad(b, b.w, b.h, "#a8743f")
+            quad(b, max(2, b.w - 4), max(2, b.h - 4), "#c48c50")
+    for b in birds:
+        circle(b.x, b.y, 12, "#d8412f")
+        circle(b.x - 4, b.y - 4, 3, "#ffffff")
+    for x, y, t in puffs:
+        circle(x, y, 10 + t * 50, (1, 1, 1, 0.6 - t * 1.2))
+    text(f"Level {level}   Balls {shots}   Score {score}", 16, 14, 20, "white")
+    if over:
+        rect(0, height() * 0.32, w, 110, (0, 0, 0, 0.5))
+        text(over, w / 2, height() * 0.32 + 20, 38, "white", "center")
+        text("Tap to go on", w / 2, height() * 0.32 + 72, 16, "white", "center")

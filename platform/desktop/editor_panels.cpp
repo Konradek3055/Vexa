@@ -639,7 +639,8 @@ void Editor::scanAssets() {
         int count = 0;
         for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); it != fs::recursive_directory_iterator() && count < 3000; it.increment(ec)) {
             if (ec) break;
-            if (it.depth() > 5) { it.disable_recursion_pending(); continue; }
+            const std::string leaf = utf8(it->path().filename());
+            if (it.depth() > 5 || (!leaf.empty() && leaf[0] == '.')) { it.disable_recursion_pending(); continue; }
             if (!it->is_regular_file(ec)) continue;
             count++;
             std::string rel = fs::relative(it->path(), root, ec).generic_string();
