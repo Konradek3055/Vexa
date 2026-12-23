@@ -190,6 +190,7 @@ void general(Rows& r, Shell& shell, bool inEditor) {
     const char* const undo[] = {"50 steps", "200 steps", "500 steps", "1000 steps"};
     r.choose("Steps of undo", "undo_steps", 200, steps, undo);
     if (inEditor && !shell.phone) r.check("Save before a game starts", "save_before_play", false);
+    r.check("The sign when the program starts", "opening", true);
 }
 
 void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
@@ -378,7 +379,7 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     if (page <= Scripts) {
         ImGui::Dummy(ImVec2(0, 14));
         if (ImGui::Button("This page as it was at first")) {
-            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play"}, {"quality", "rays", "ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
+            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play", "opening"}, {"quality", "rays", "ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
                 {"fly_speed", "mouse", "mouse_reversed", "wheel", "grid", "snap", "snap_move", "snap_rot", "snap_scale", "show_colliders", "handles"},
                 {"code_size", "code_lines", "code_tab", "code_complete", "code_pairs", "code_numbers", "code_wrap", "code_spaces", "code_fold", "code_map"}};
             for (const char* k : of[page]) r.s.erase(k);

@@ -11,6 +11,7 @@
 #include <set>
 
 #include "../../src/core/png.h"
+#include "logo.h"
 #include "settings.h"
 #include "vx_lang.h"
 
@@ -576,7 +577,21 @@ void Hub::popups() {
     }
 }
 
+/** The sign comes together over the page while the program starts. */
+static void opening(float dt) {
+    static float t = 0;
+    constexpr float LONG = 1.25f;
+    if (t >= LONG || !settings()["opening"].boolean(true)) return;
+    t += std::min(dt, 0.05f);
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImDrawList* d = ImGui::GetForegroundDrawList();
+    const float out = 1 - std::clamp((t - 0.95f) / 0.3f, 0.0f, 1.0f), size = std::min({220.0f, vp->Size.x * 0.4f, vp->Size.y * 0.4f}) * (1 + (1 - out) * 0.12f);
+    d->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(16, 18, 22, (int)(255 * out)));
+    drawLogo(d, vp->Pos.x + (vp->Size.x - size) / 2, vp->Pos.y + (vp->Size.y - size) / 2, size, t, out);
+}
+
 void Hub::frame(float dt) {
+    opening(dt);
     if (messageTime > 0) messageTime -= dt;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImVec2 at(vp->Pos.x + shell.edge[0], vp->Pos.y + shell.edge[1]), size(vp->Size.x - shell.edge[0] - shell.edge[2], vp->Size.y - shell.edge[1] - (shell.wantsText ? 0 : shell.edge[3]));
@@ -595,7 +610,7 @@ void Hub::frame(float dt) {
         ImGui::SetNextWindowSize(ImVec2(rail, size.y));
         ImGui::Begin("##rail", nullptr, bare | ImGuiWindowFlags_NoBackground);
         ImDrawList* d = ImGui::GetWindowDrawList();
-        icons::draw("cube", at.x + 16, at.y + 16, 32, ACCENT);
+        drawLogo(d, at.x + 13, at.y + 13, 38);
         d->AddText(ImGui::GetFont(), 19, ImVec2(at.x + 56, at.y + 15), WHITE, "VX Engine");
         d->AddText(ImGui::GetFont(), 12.5f, ImVec2(at.x + 56, at.y + 36), GREY, VXE_VERSION);
         for (int i = 0; i < 4; i++) {

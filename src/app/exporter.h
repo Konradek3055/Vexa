@@ -19,6 +19,7 @@ struct Options {
     int code = 1;                                                     // Android installs an update only when this number does not fall
     int turn = 0;                                                     // phones: 0 turns, 1 lying, 2 standing
     bool fullscreen = false;
+    bool intro = true;                                                // the sign of Vexa before the game (Windows, Linux)
     bool upscalers = false;                                           // Windows: FSR, XeSS and DLSS in a folder beside the game
     static Options of(const Json& project);
     Json json() const;

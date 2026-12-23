@@ -129,6 +129,7 @@ void Editor::exportDialog() {
         row("Screen");
         ImGui::Combo("##turn", &o.turn, turns, 3);
     } else { row("Window"); ImGui::Checkbox("Starts in full screen", &o.fullscreen);
+        row("At the start"); ImGui::Checkbox("The sign \"Made with Vexa\"", &o.intro);
         std::error_code ec;
         if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling");
             const char* by[] = {"What fits the card", "Vexa", "FSR", "XeSS", "NVIDIA DLSS"};

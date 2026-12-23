@@ -470,11 +470,12 @@ Options Options::of(const Json& project) {
     o.turn = std::clamp((int)e["turn"].num(0), 0, 2);
     o.fullscreen = e["fullscreen"].boolean();
     o.upscalers = e["upscalers"].boolean();
+    o.intro = e["intro"].boolean(true);
     return o;
 }
 Json Options::json() const {
     Json e = Json::object();
-    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers);
+    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); e.set("intro", intro);
     return e;
 }
 

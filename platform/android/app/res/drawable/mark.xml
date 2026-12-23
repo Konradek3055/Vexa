@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A cube seen from a corner, the sign of the editor -->
+<!-- The sign of Vexa, from tools/make_logo.py -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#ffb27a" android:pathData="M54,29 L76,41.5 L54,54 L32,41.5 Z" />
-    <path android:fillColor="#ff8a3d" android:pathData="M31,44.5 L52.4,56.7 L52.4,81 L31,68.8 Z" />
-    <path android:fillColor="#c95f1c" android:pathData="M77,44.5 L55.6,56.7 L55.6,81 L77,68.8 Z" />
+    <path android:fillColor="#ffa65c" android:pathData="M32,35 L44.5,35 L54,45.364 L54,59 Z" />
+    <path android:fillColor="#f0651a" android:pathData="M76,35 L63.5,35 L54,45.364 L54,59 Z" />
+    <path android:fillColor="#e4e9f2" android:pathData="M32,73 L48.156,55.375 L54,61.75 L54,62.636 L44.5,73 Z" />
+    <path android:fillColor="#8d98ae" android:pathData="M76,73 L59.844,55.375 L54,61.75 L54,62.636 L63.5,73 Z" />
 </vector>

@@ -1,3 +1,5 @@
+<img src="assets/brand/vexa.png" width="96" align="right" alt="">
+
 # Vexa
 
 Vexa is the home of the **VX language** and **VX Engine**:

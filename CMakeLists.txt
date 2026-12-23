@@ -120,6 +120,10 @@ else()
             target_link_libraries(vxengine pthread dl m)
             target_link_libraries(shot pthread dl m)
         endif()
+        if(WIN32)                                                          # the icon of the program
+            enable_language(RC)
+            target_sources(vxengine PRIVATE ${CMAKE_CURRENT_LIST_DIR}/packaging/vexa.rc)
+        endif()
         if(MSVC)
             target_sources(vxengine PRIVATE ${CMAKE_CURRENT_LIST_DIR}/tools/vx.manifest)      # paths and arguments in UTF-8
             target_compile_options(vxengine PRIVATE /utf-8 /O2 /EHsc /MP)

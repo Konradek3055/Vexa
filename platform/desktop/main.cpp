@@ -34,6 +34,7 @@
 #include "editor_settings.h"
 #include "settings.h"
 #include "screen.h"
+#include "logo.h"
 #include "splash.h"
 
 #ifdef _WIN32
@@ -68,17 +69,16 @@ static int sorry(const std::string& text) {
     return 1;
 }
 
-/** The licence of DLSS asks for it: a program that carries it says so when it starts (splash.h). No project and no setting can turn it off. */
-static void marks(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r) {
-    std::error_code ec;
-    if (!fs::exists(fs::u8path(exporter::selfPath()).parent_path() / "upscalers" / "nvngx_dlss.dll", ec) || !dev.can(gpu::Upscaler::DLSS)) return;
+/** A short show of its own before the game, see splash.h. */
+static void show(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r, const char* script, float seconds, bool skip) {
     Engine e;
-    e.load(SPLASH);
+    e.load(script);
     ViewState v;
     SceneAssets a;
     auto last = std::chrono::steady_clock::now();
-    for (float t = 0; !glfwWindowShouldClose(win) && t < SPLASH_SECONDS;) {
+    for (float t = 0; !glfwWindowShouldClose(win) && t < seconds;) {
         glfwPollEvents();
+        if (skip && t > 0.2f && (!g_pressed.empty() || glfwGetMouseButton(win, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)) break;
         int w, h;
         glfwGetFramebufferSize(win, &w, &h);
         if (w <= 0 || h <= 0) { glfwWaitEventsTimeout(0.1); continue; }
@@ -93,6 +93,12 @@ static void marks(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r) {
     dev.wait();
     r.drop(v);
     r.drop(a);
+}
+
+/** The licence of DLSS asks for it: a program that carries it says so when it starts. No project and no setting can turn it off. */
+static void marks(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r) {
+    std::error_code ec;
+    if (fs::exists(fs::u8path(exporter::selfPath()).parent_path() / "upscalers" / "nvngx_dlss.dll", ec) && dev.can(gpu::Upscaler::DLSS)) show(win, dev, r, SPLASH, SPLASH_SECONDS, false);
 }
 
 static int runPlay(const std::string& path, gpu::Api want, const exporter::Carried* game = nullptr) {
@@ -127,6 +133,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         for (auto& [n, u] : all) if ((by == n || by == "auto") && r.upscaler == Upscaler::Own && dev->can(u)) r.upscaler = u;
         r.size = std::clamp((float)proj["settings"]["scene_size"].num(0), 0.0f, 1.0f);
         if (r.size > 0) r.size = std::max(r.size, 0.33f);
+        if ((game && look.intro) || getenv("VXE_INTRO")) show(win, *dev, r, INTRO, INTRO_SECONDS, true);
         marks(win, *dev, r);
     }
     auto last = std::chrono::steady_clock::now();
@@ -303,6 +310,12 @@ static int runEditor(std::string path, std::string api, bool phone) {
         if (const char* s = getenv("VXE_WINDOW"); s && strchr(s, 'x')) sscanf(s, "%dx%d", &ww, &wh);           // tests
         GLFWwindow* win = makeWindow(ww, wh, "VX Engine");
         if (!win) { fprintf(stderr, "No window\n"); rc = 1; break; }
+        {
+            std::vector<std::vector<uint8_t>> px;
+            std::vector<GLFWimage> icons;
+            for (const int n : {16, 24, 32, 48, 64, 128}) { px.push_back(logoPixels(n)); icons.push_back({n, n, px.back().data()}); }
+            if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) glfwSetWindowIcon(win, (int)icons.size(), icons.data());
+        }
         std::string err;
         auto dev = makeDevice(win, apiFrom(api), err);
         if (!dev && apiFrom(api) != gpu::Api::Auto) { fprintf(stderr, "%s: %s\n", api.c_str(), err.c_str()); api = "auto"; dev = makeDevice(win, gpu::Api::Auto, err); }
