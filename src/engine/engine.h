@@ -13,6 +13,7 @@
 #include "../audio/audio.h"
 #include "../core/json.h"
 #include "../core/vmath.h"
+#include "../physics/flat.h"
 #include "../physics/physics.h"
 #include "../vx/vx.h"
 #include "assets.h"
@@ -198,6 +199,7 @@ private:
     audio::Mixer mix;
     bool overlay = false;
     Physics phys;
+    Flat flat;
     struct Label { std::string text; float x, y, size; uint32_t color; };
     std::map<std::string, Label> labels;
     std::unordered_map<int, double> traced;

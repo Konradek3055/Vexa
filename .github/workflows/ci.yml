@@ -71,7 +71,9 @@ jobs:
       - name: Build
         run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DVXE_DESKTOP=ON && cmake --build build --target vxengine shot
       - name: Physics
-        run: ./build/shot tests/engine/physics.vx - 300 0 0 0 none
+        run: |
+          ./build/shot tests/engine/physics.vx - 300 0 0 0 none
+          ./build/shot tests/engine/flat.vx - 400 0 0 0 none | tee flat.txt; ! grep -q FAIL flat.txt && grep -q 'flat: done' flat.txt
       - name: Visual scripts
         run: python3 tests/engine/graphs.py ./build/vxengine
       - name: Examples and templates
@@ -221,6 +223,7 @@ jobs:
           New-Item -ItemType Directory shots | Out-Null
           $shot = "build-pc\Release\shot.exe"
           & $shot tests\engine\physics.vx - 300 0 0 0 none; if ($LASTEXITCODE) { throw "physics" }
+          $flat = & $shot tests\engine\flat.vx - 400 0 0 0 none; $flat; if (($flat -match "FAIL") -or -not ($flat -match "flat: done")) { throw "2D physics" }
           foreach ($api in "d3d11", "d3d12") {
             & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_$api 24 960 540 24 $api 2; if ($LASTEXITCODE) { throw "$api courtyard" }
             & $shot assets\vx\swiat3d.vx shots\world_$api 24 960 540 24 $api 1; if ($LASTEXITCODE) { throw "$api world" }

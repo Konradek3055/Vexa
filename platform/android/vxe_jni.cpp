@@ -1,6 +1,9 @@
-// JNI bridge: Android application (Kotlin) ↔ VX engine (C++). Every call comes from the GL thread.
+// JNI bridge: Android application (Kotlin) ↔ VX engine (C++). All calls for one game come from one thread.
+// Two ways to draw: with Vulkan and the renderer of the PC version (vkAttach, vkFrame, vkDetach with a Surface), or, on phones without
+// Vulkan 1.1, with the old OpenGL ES renderer (surfaceCreated and frame, from the thread of a GLSurfaceView).
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
+#include <android/native_window_jni.h>
 #include <jni.h>
 
 #include "../../src/app/project.h"
@@ -12,6 +15,7 @@
 
 #include "../../src/engine/engine.h"
 #include "../../src/render/renderer.h"
+#include "../../src/render/scene.h"
 
 namespace {
 
@@ -23,6 +27,16 @@ struct Host {
     jobject assetsRef = nullptr;
     AAssetManager* assets = nullptr;
     std::string base, filesDir;
+    // Vulkan
+    std::unique_ptr<vxe::gpu::Device> dev;
+    std::unique_ptr<vxe::SceneRenderer> scene;
+    vxe::ViewState view;
+    vxe::SceneAssets own;
+    ANativeWindow* window = nullptr;
+    ~Host() {
+        if (dev) { dev->wait(); if (scene) { scene->drop(view); scene->drop(own); } scene.reset(); dev.reset(); }
+        if (window) ANativeWindow_release(window);
+    }
 };
 
 std::string str(JNIEnv* env, jstring s) {
@@ -31,6 +45,20 @@ std::string str(JNIEnv* env, jstring s) {
     std::string r(c);
     env->ReleaseStringUTFChars(s, c);
     return r;
+}
+
+/** touches: id, x, y of every finger; buttons: bits 0…5 = left, right, up, down, A, B of a keyboard or a gamepad. */
+vxe::Input inputOf(JNIEnv* env, jfloatArray touches, jint buttons) {
+    vxe::Input in;
+    if (touches) {
+        jsize n = env->GetArrayLength(touches);
+        jfloat* t = env->GetFloatArrayElements(touches, nullptr);
+        for (jsize i = 0; i + 2 < n; i += 3) in.touches.push_back({(int)t[i], t[i + 1], t[i + 2], true});
+        env->ReleaseFloatArrayElements(touches, t, JNI_ABORT);
+    }
+    const char* names[] = {"left", "right", "up", "down", "space", "x"};
+    for (int i = 0; i < 6; i++) if (buttons & (1 << i)) in.keysDown.push_back(names[i]);
+    return in;
 }
 
 }  // namespace
@@ -146,18 +174,52 @@ JNIEXPORT jstring JNICALL Java_pl_virtualexchange_vxengine_VxNative_surfaceCreat
 JNIEXPORT void JNICALL Java_pl_virtualexchange_vxengine_VxNative_frame(JNIEnv* env, jclass, jlong handle, jfloat dt, jint w, jint h_,
                                                                       jfloatArray touches, jint buttons) {
     auto* h = (Host*)handle;
-    vxe::Input in;
-    if (touches) {
-        jsize n = env->GetArrayLength(touches);
-        jfloat* t = env->GetFloatArrayElements(touches, nullptr);
-        for (jsize i = 0; i + 2 < n; i += 3) in.touches.push_back({(int)t[i], t[i + 1], t[i + 2], true});
-        env->ReleaseFloatArrayElements(touches, t, JNI_ABORT);
-    }
-    // keyboard/hardware gamepad: bits 0..5 = left, right, up, down, A, B
-    const char* names[] = {"left", "right", "up", "down", "space", "x"};
-    for (int i = 0; i < 6; i++) if (buttons & (1 << i)) in.keysDown.push_back(names[i]);
-    h->engine.frame(dt, w, h_, in);
+    h->engine.frame(dt, w, h_, inputOf(env, touches, buttons));
     h->renderer.draw(h->engine.frameData(), h->engine.meshes(), h->engine.textures());
+}
+
+/** Gives the game a Surface to draw on (surfaceChanged of a SurfaceView). quality: 0 low … 3 ultra. Returns "" or why there is no Vulkan: then use OpenGL ES. */
+JNIEXPORT jstring JNICALL Java_pl_virtualexchange_vxengine_VxNative_vkAttach(JNIEnv* env, jclass, jlong handle, jobject surface, jint w, jint h_, jint quality) {
+    auto* h = (Host*)handle;
+    ANativeWindow* win = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    if (!win) return env->NewStringUTF("no surface");
+    std::string err;
+    try {
+        if (h->dev) h->dev->attach(win, w, h_);
+        else {
+            vxe::gpu::Options o;
+            o.api = vxe::gpu::Api::Vulkan;
+            o.window.native = win; o.window.w = w; o.window.h = h_;
+            h->dev = vxe::gpu::create(o, err);
+            if (h->dev) { h->scene = std::make_unique<vxe::SceneRenderer>(*h->dev); h->scene->quality = vxe::Quality::of(quality); }
+        }
+    } catch (std::exception& e) { err = e.what(); }
+    if (h->window) ANativeWindow_release(h->window);
+    h->window = win;
+    return env->NewStringUTF(err.c_str());
+}
+
+/** The Surface goes away (surfaceDestroyed); must return before Android destroys it. The game stays. */
+JNIEXPORT void JNICALL Java_pl_virtualexchange_vxengine_VxNative_vkDetach(JNIEnv*, jclass, jlong handle) {
+    auto* h = (Host*)handle;
+    if (h->dev) h->dev->attach(nullptr, 0, 0);
+    if (h->window) ANativeWindow_release(h->window);
+    h->window = nullptr;
+}
+
+/** One frame: the game and its picture. Returns "" or an error of the graphics. */
+JNIEXPORT jstring JNICALL Java_pl_virtualexchange_vxengine_VxNative_vkFrame(JNIEnv* env, jclass, jlong handle, jfloat dt, jint w, jint h_, jfloatArray touches, jint buttons) {
+    auto* h = (Host*)handle;
+    std::string err;
+    try {
+        h->engine.frame(dt, w, h_, inputOf(env, touches, buttons));
+        if (h->dev && h->window) {
+            h->dev->resize(w, h_);
+            h->scene->follow(h->engine.frameData(), h->view);
+            if (h->dev->begin()) { h->scene->draw(h->view, h->own, h->engine.frameData(), h->engine.meshes(), h->engine.textures(), h->dev->backbuffer()); h->dev->end(true); }
+        }
+    } catch (std::exception& e) { err = e.what(); }
+    return env->NewStringUTF(err.c_str());
 }
 
 JNIEXPORT jstring JNICALL Java_pl_virtualexchange_vxengine_VxNative_takeAudio(JNIEnv* env, jclass, jlong handle) {

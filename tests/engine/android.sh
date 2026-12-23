@@ -3,7 +3,7 @@
 set -u
 APK=$1; mkdir -p shots
 shot() { adb exec-out screencap -p > "shots/android-$1.png"; }
-note() { adb logcat -d > shots/logcat.txt; adb logcat -d -s vxengine:V DEBUG:V AndroidRuntime:V libc:F vulkan:V ActivityManager:W ActivityTaskManager:W | tail -${1:-80}; }
+note() { adb logcat -d > shots/logcat.txt; adb logcat -d -s vxengine:V DEBUG:V AndroidRuntime:V libc:F vulkan:V NativeActivity:V | tail -${1:-80}; }
 alive() { adb shell pidof dev.vexa.engine > /dev/null && return; echo "The app died: $1"; adb exec-out screencap -p > shots/android-died.png; note; exit 1; }
 adb install -r "$APK" || exit 1
 adb shell settings put system accelerometer_rotation 0

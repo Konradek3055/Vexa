@@ -619,7 +619,7 @@ void Engine::bind() {
         for (auto& e : ents) if (!e->dead) l->v.push_back(Value::obj(e->inst));
         return Value::obj(l);
     });
-    def("clear_scene", [this](VM&, int, Value*, const KwArgs*) { for (auto& e : ents) e->dead = true; follow = nullptr; return Value::nil(); });
+    def("clear_scene", [this](VM&, int, Value*, const KwArgs*) { for (auto& e : ents) e->dead = true; flat.clear(); follow = nullptr; return Value::nil(); });
 
     // ---- camera and world
     def("camera", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -995,6 +995,8 @@ void Engine::bind() {
         return root;
     });
 
+    flat.bind(vm);
+
     // the engine as a module: import engine / from engine import *
     vx::ObjDict* mod = vm.module("engine");
     for (size_t i = 0; i < vm.globals->size(); i++) mod->set(vm.globals->keys()[i], vm.globals->vals()[i]);
@@ -1003,7 +1005,7 @@ void Engine::bind() {
     // Base class of behaviours, as in Unity: class Player(Behaviour)
     vm.run(PRELUDE, "engine");
     for (const char* n : {"Behaviour", "Vec3", "after", "every", "tween", "cancel"}) mod->set(vm.strv(n), vm.global(n));
-    vm.markHost = [this](VM& v) { for (auto& e : ents) v.markObj(e->inst); };
+    vm.markHost = [this](VM& v) { for (auto& e : ents) v.markObj(e->inst); flat.mark(v); };
 }
 
 // ====================================================================== life cycle
@@ -1190,6 +1192,7 @@ void Engine::loadSceneNow(const std::string& name) {
     for (auto& e : ents) e->dead = true;
     follow = nullptr;
     phys.clear();
+    flat.clear();
     labels.clear();
     parts.clear();
     for (auto& p : positional) mix.stop(p.id);
@@ -2016,6 +2019,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
         }
         sync();
         physics(dt);
+        flat.step(*vmp, dt, [this](const std::string& m) { scriptError(m); });
         destroyMarked();
         sync();
     }

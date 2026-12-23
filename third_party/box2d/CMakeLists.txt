@@ -1,0 +1,21 @@
+# Box2D v3 (MIT, Erin Catto): the 2D physics. Its own build also makes samples and tests; this one only the library, for every platform alike.
+# The files are unchanged; taken from https://github.com/erincatto/box2d on December 23, 2026.
+file(GLOB B2_SRC ${CMAKE_CURRENT_LIST_DIR}/src/*.c)
+add_library(box2d STATIC EXCLUDE_FROM_ALL ${B2_SRC})
+target_include_directories(box2d SYSTEM PUBLIC ${CMAKE_CURRENT_LIST_DIR}/include PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
+set_target_properties(box2d PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS YES POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(box2d PRIVATE $<$<NOT:$<CONFIG:Debug>>:NDEBUG>)       # no assertions in a finished game: the engine checks what it hands over
+if(MSVC)
+    target_compile_options(box2d PRIVATE /w /O2 /MP)
+    if(CMAKE_C_COMPILER_ARCHITECTURE_ID MATCHES "^(x64|X86)$")
+        set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/src/contact_solver_w8.c PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    endif()
+else()
+    target_compile_options(box2d PRIVATE -w -O2 -ffunction-sections -fdata-sections)
+    if(MINGW)
+        set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/src/contact_solver_w8.c PROPERTIES COMPILE_OPTIONS "-Wa,-muse-unaligned-vector-move")
+    endif()
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(box2d PUBLIC m)
+    endif()
+endif()
