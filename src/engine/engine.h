@@ -17,10 +17,11 @@
 #include "../physics/physics.h"
 #include "../vx/vx.h"
 #include "assets.h"
+#include "terrain.h"
 
 namespace vxe {
 
-enum Mesh : int { MESH_CUBE, MESH_SPHERE, MESH_PLANE, MESH_CYLINDER, MESH_CONE, MESH_PYRAMID, MESH_DISC, MESH_TORUS, MESH_CAPSULE, MESH_BUILTIN_COUNT };
+enum Mesh : int { MESH_CUBE, MESH_SPHERE, MESH_PLANE, MESH_CYLINDER, MESH_CONE, MESH_PYRAMID, MESH_DISC, MESH_TORUS, MESH_CAPSULE, MESH_WATER, MESH_BUILTIN_COUNT };
 
 struct MeshData {
     std::vector<float> verts;       // x y z nx ny nz u v
@@ -28,9 +29,14 @@ struct MeshData {
     std::vector<uint32_t> idx;
     int version = nextVersion();   // another number for every content: what is on the GPU is found by it
     V3 bmin{-0.5f, -0.5f, -0.5f}, bmax{0.5f, 0.5f, 0.5f};
+    bool keepBorder = false;       // a part of something larger: its simpler versions keep the edge, so no gaps open
 };
 
 MeshData buildMesh(int kind);
+/** Names of the textures that the engine makes itself, usable everywhere an image is. */
+const std::vector<std::string>& surfaceNames();
+bool makeSurface(const std::string& name, bool normals, TextureData& out);
+uint32_t packColor(Color c);
 
 /** PBR material: colour, roughness, metalness, textures (colour, normals, metal/roughness, emission, AO),
  *  transparency and procedural patterns (computed in the shader, no textures). */
@@ -47,6 +53,9 @@ struct Material {
     int alpha = 0;                 // 0 opaque, 1 cut out (cutoff), 2 blended
     float cutoff = 0.5f;
     bool doubleSided = true, unlit = false;
+    int kind = 0;                  // 1 terrain: the five textures are the layers' weights and the layers; 2 water: see extra
+    float extra[4] = {};           // terrain: repeats per metre of each layer; water: height, length, direction of the waves, foam
+    int texFar = -1;               // terrain: one picture of all of it, for rays
 };
 
 struct Item3D {
@@ -59,6 +68,9 @@ struct Item3D {
 
 /** Point light or spot light (cone). */
 struct Light { V3 pos, dir{0, -1, 0}; Color color{1, 1, 1, 1}; float intensity = 1, range = 10, inner = 0, outer = -1; int type = 0; bool shadow = true; };
+
+/** Ground with grass on it: textures of its heights and layers (see Terrain), its place, size in metres. */
+struct Ground { int heights = -1, paint = -1, points = 0; V3 at; float size = 0, low = 0, range = 0, grass = 0, grassHeight = 0; Color color; };
 
 /** 2D batch: triangles from start to start+count with one texture (-1 = font/shape atlas). */
 struct Batch2D { int tex; uint32_t start, count; };
@@ -90,6 +102,7 @@ struct FrameData {
     std::vector<Batch2D> batches2d;         // textures of the consecutive parts of tris2d
     std::vector<float> bones;               // bone matrices (16 numbers per bone) of all skinned objects
     std::vector<Light> lights;
+    std::vector<Ground> grounds;
     float bloom = 0.25f, bloomThreshold = 1.0f;
     float vignette = 0.0f;
     float ssao = 0.6f;                      // ambient occlusion (strength 0–1)
@@ -156,6 +169,12 @@ public:
     bool readAsset(const std::string& name, std::vector<uint8_t>& out);
     int modelIndex(const std::string& name);
     int textureIndex(const std::string& name, bool srgb = true);
+    /** The terrain with this name (a file or one made by a script); null: there is none. */
+    Terrain* terrain(const std::string& name);
+    /** After a change of its heights or its paint inside `a`; `settings`: the layers or the grass changed too. */
+    void terrainChanged(const std::string& name, const Terrain::Area& a, bool heights, bool paint, bool settings = false);
+    /** Height of the waves of a sheet of water at a place in the world, and whether there is water at all. */
+    bool waterAt(float x, float z, float& y) const;
     const ModelAsset* model(int i) const { return i >= 0 && i < (int)models.size() ? &models[i] : nullptr; }
     audio::Mixer& mixer() { return mix; }
     /** Scene view in the editor: grid, light icons, collider outlines. */
@@ -209,6 +228,13 @@ private:
     struct Positional { int id; Entity* e; float vol, range; };
     std::vector<Positional> positional;     // sounds attached to objects (volume and panning from the position)
     void updatePositional();
+    struct Land { Terrain t; int firstMesh = 0, material = -1, paintTex = -1, heightTex = -1, farTex = -1; float low = 0, range = 0; };
+    std::unordered_map<int, std::unique_ptr<Land>> lands;       // by the number of their model
+    int addTerrain(const std::string& name, Terrain&& t);
+    int modelIndexOf(const Entity& e);
+    void dressTerrain(Land& l);
+    void farPicture(Land& l);
+    void water(float step);
     int musicId = 0;
     Json project;                           // the loaded project (scenes, prefabs) – for load_scene / spawn_prefab
     std::string sceneName, pendingScene;
@@ -254,6 +280,7 @@ private:
     Input input;
 
     void bind();
+    void bindWorld();
     void sync();
     void physics(float dt);
     void build3D();
@@ -318,6 +345,10 @@ struct Entity {
     V3 force, impulse, impulsePos, twist;   // pushes since the last step
     bool impulseAt = false;
     uint32_t order = 0;          // when it was made
+    // water
+    float waves = 0.25f, waveLength = 9, waveDir = 0.6f, foam = 0.8f, clearness = 3;
+    bool wet = false;
+    float floats = 1;            // how strongly water carries it, 0: it sinks
     float grav = 1, bounce = 0, friction = 0.6f;
     bool onGround = false;
     bool dead = false;

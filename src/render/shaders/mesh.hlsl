@@ -11,7 +11,7 @@ struct Instance {
     float4 pattern2;                    // kind, scale, texture scale
     uint4 flags;                        // bits (see below), first bone, -, -
 };
-static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096;
+static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192;
 
 struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six), wants shadows
 
@@ -38,8 +38,21 @@ Texture2D NormalTex : MATERIAL(17);
 Texture2D MetalRoughTex : MATERIAL(18);
 Texture2D EmissiveTex : MATERIAL(19);
 Texture2D OcclusionTex : MATERIAL(20);
+Texture2D SceneColor : MATERIAL(21);    // water: what lies under it
+Texture2D<float> SceneDepth : MATERIAL(22);
 
+#ifdef GRASS
+cbuffer GrassData : register(b1) {
+    float4 GrassArea;               // first blade of this tile x, z (whole numbers); blades along a side; distance between blades
+    float4 GrassLook;               // height, width, where it begins to thin out, where it ends
+    float4 GrassPlace;              // terrain: x, y, z in the world, size
+    float4 GrassHeights;            // lowest, range, points along a side, how dense
+    float4 GrassColor;              // linear; w: segments
+    float4 GrassInner;              // where these blades begin (the nearer ones end)
+};
+#else
 cbuffer PassData : register(b1) { float4x4 ShadowViewProj; };
+#endif
 cbuffer DrawData : register(b2) { uint First; };
 
 struct VsIn {
@@ -70,6 +83,7 @@ void skin(inout float3 p, inout float3 n, VsIn v, uint first) {
 
 struct ShadowOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; nointerpolation uint id : TEXCOORD1; };
 
+#ifndef GRASS
 ShadowOut shadowVs(VsIn v, uint inst : SV_InstanceID) {
     ShadowOut o;
     const Instance I = Instances[First + inst];
@@ -84,6 +98,7 @@ void shadowCutPs(ShadowOut i) {
     const Instance I = Instances[i.id];
     if ((I.flags.x & HAS_COLOR) != 0 && AlbedoTex.SampleBias(Repeat, i.uv, Ambient.w).a * I.color.a < I.emissive.w) discard;
 }
+#endif
 
 struct VsOut {
     precise float4 pos : SV_Position;            // the same in the depth pass and in the light pass, to the last bit
@@ -149,7 +164,58 @@ float3 perturb(float3 N, float3 p, float2 uv, float3 tn) {
     return normalize(T * s * tn.x - B * s * tn.y + N * tn.z);      // green points up in the picture, v points down
 }
 
-Surface surfaceAt(VsOut i, bool front) {
+/** One layer of the ground: the picture twice, turned and in another size, so that the eye finds no pattern. a: height. */
+float4 layerAt(Texture2D t, float2 p, float2 dx, float2 dy, float part) {
+    const float4 a = t.SampleGrad(Repeat, p, dx, dy);
+    const float2x2 turn = float2x2(0.61, 0.46, -0.46, 0.61);
+    return lerp(a, t.SampleGrad(Repeat, mul(turn, p) + 0.37, mul(turn, dx), mul(turn, dy)), part);
+}
+/** The four layers of a terrain, mixed by their heights: stones stand out of the grass before the grass ends. */
+Surface groundAt(VsOut i, Instance I) {
+    Surface s;
+    float4 w = AlbedoTex.Sample(Clamp, i.uv);
+    const float3 p = i.local, dx = ddx(p), dy = ddy(p), n = normalize(i.normal);
+    const float part = smoothstep(0.35, 0.65, noise3(float3(p.xz * 0.11, 0.0))) * 0.85;
+    const float4 rep = I.pattern;                   // repeats per metre
+    float4 c[4];
+    c[0] = w.x > 0.004 ? layerAt(NormalTex, p.xz * rep.x, dx.xz * rep.x, dy.xz * rep.x, part) : 0.0;
+    c[1] = 0.0;
+    [branch] if (w.y > 0.004) {                     // cliffs: the picture from the side
+        float3 b = pow(abs(n), 4.0);
+        b /= b.x + b.y + b.z;
+        if (b.x > 0.05) c[1] += b.x * layerAt(MetalRoughTex, p.zy * rep.y, dx.zy * rep.y, dy.zy * rep.y, part);
+        if (b.y > 0.05) c[1] += b.y * layerAt(MetalRoughTex, p.xz * rep.y, dx.xz * rep.y, dy.xz * rep.y, part);
+        if (b.z > 0.05) c[1] += b.z * layerAt(MetalRoughTex, p.xy * rep.y, dx.xy * rep.y, dy.xy * rep.y, part);
+    }
+    c[2] = w.z > 0.004 ? layerAt(EmissiveTex, p.xz * rep.z, dx.xz * rep.z, dy.xz * rep.z, part) : 0.0;
+    c[3] = w.w > 0.004 ? layerAt(OcclusionTex, p.xz * rep.w, dx.xz * rep.w, dy.xz * rep.w, part) : 0.0;
+    float4 h = w * (0.25 + float4(c[0].a, c[1].a, c[2].a, c[3].a));
+    const float top = max(max(h.x, h.y), max(h.z, h.w));
+    h = max(h - top * 0.7, 0.0);
+    h /= max(h.x + h.y + h.z + h.w, 1e-5);
+    const float4 col = c[0] * h.x + c[1] * h.y + c[2] * h.z + c[3] * h.w;
+    // large soft patches of light and dark
+    s.base = col.rgb * I.color.rgb * (0.82 + 0.36 * noise3(float3(p.xz * 0.035, 7.0)));
+    s.alpha = 1.0;
+    s.face = n;
+    // bumps from the heights in the pictures; far away they are too small to be seen
+    const float dist = distance(CamPos.xyz, i.world), bump = saturate(1.4 - dist / 60.0);
+    s.n = n;
+    if (bump > 0.0) {
+        const float H = col.a * 0.11;
+        const float3 wx = ddx(i.world), wy = ddy(i.world), r1 = cross(wy, n), r2 = cross(n, wx);
+        const float det = dot(wx, r1);
+        const float3 g = (det < 0.0 ? -1.0 : 1.0) * (ddx(H) * r1 + ddy(H) * r2) * bump;
+        s.n = normalize(abs(det) * n - g);
+    }
+    s.rough = clamp(dot(h, float4(0.92, 0.78, 0.95, 0.88)) - col.a * 0.08, 0.3, 1.0);
+    s.metal = 0.0;
+    s.occ = lerp(1.0, 0.55 + 0.45 * smoothstep(0.0, 0.5, col.a), bump);
+    s.emissive = 0.0;
+    return s;
+}
+
+Surface objectAt(VsOut i, bool front) {
     const Instance I = Instances[i.id];
     Surface s;
     float4 c = I.color;
@@ -179,6 +245,12 @@ Surface surfaceAt(VsOut i, bool front) {
     const float3 dx = ddx(n), dy = ddy(n);
     const float wide = min(dot(dx, dx) + dot(dy, dy), 0.18);
     s.rough = clamp(sqrt(sqrt(saturate(pow(s.rough, 4.0) + wide * 0.35))), 0.045, 1.0);
+    return s;
+}
+
+Surface surfaceAt(VsOut i, bool front) {
+    Surface s = (Surface)0;
+    [branch] if ((Instances[i.id].flags.x & TERRAIN) != 0) s = groundAt(i, Instances[i.id]); else s = objectAt(i, front);
     return s;
 }
 
@@ -272,31 +344,30 @@ float3 envBrdf(float3 F0, float rough, float NdV) {
     return F0 * ab.x + ab.y;
 }
 
-float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
-    const Instance I = Instances[i.id];
-    const Surface s = surfaceAt(i, front);
-    const float3 toCam = CamPos.xyz - i.world;
+/** All light on a surface, and the fog in front of it. depth: distance along the view; through: how much sun comes through from behind. */
+float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, float through) {
+    const float3 toCam = CamPos.xyz - world;
     const float dist = length(toCam);
     const float3 V = toCam / max(dist, 1e-5);
     float3 col = s.emissive;
-    if (I.flags.x & UNLIT) col += s.base;
+    if (flags & UNLIT) col += s.base;
     else {
-        const float2 px = i.pos.xy, uv = px * Screen.zw;
+        const float2 uv = px * Screen.zw;
         const float3 F0 = lerp(0.04, s.base, s.metal);
         const float3 sun = -SunDir.xyz;
         const float facing = dot(s.face, sun);
-        if (dot(SunColor.rgb, 1.0) > 0.0 && facing > -0.05) {
-            const float sh = cascadeShadow(i.world, s.face, dist, px);
+        if (dot(SunColor.rgb, 1.0) > 0.0 && (facing > -0.05 || through > 0.0)) {
+            const float sh = cascadeShadow(world, s.face, dist, px);
+            if (through > 0.0) col += s.base * SunColor.rgb * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
             if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.42, 0.00002);
         }
         // lamps: only those that reach this part of the view
-        const float depth = i.now.w;
         const uint3 cell = uint3(min(uint2(px * ClusterScale.xy), uint2(15, 8)), clamp((int)(log(max(depth, 0.1)) * ClusterScale.z + ClusterScale.w), 0, 23));
         const uint entry = Clusters[cell.x + cell.y * 16 + cell.z * 144];
         const uint first = entry >> 8, count = entry & 255;
         [loop] for (uint k = 0; k < count; k++) {
             const Light l = Lights[LightList[first + k]];
-            const float3 d = l.pos.xyz - i.world;
+            const float3 d = l.pos.xyz - world;
             const float r = length(d);
             const float3 L = d / max(r, 1e-4);
             const float x = r / l.pos.w;
@@ -307,7 +378,7 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
             if (l.cone.z >= 0.0) {
                 int map = (int)l.cone.z;
                 if (l.dir.w < 0.5) { const float3 m = abs(d); map += m.x > m.y && m.x > m.z ? (d.x < 0.0 ? 0 : 1) : m.y > m.z ? (d.y < 0.0 ? 2 : 3) : (d.z < 0.0 ? 4 : 5); }
-                att *= spotShadow(map, i.world, s.face, px);
+                att *= spotShadow(map, world, s.face, px);
             }
 #ifdef RAYS
             else if (l.cone.w > 0.0 && dot(s.n, L) > 0.0) {         // no map for this lamp: a ray to a point in it
@@ -315,14 +386,14 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
                 const float c = u.x * 2.0 - 1.0, q = sqrt(1.0 - c * c), a = u.y * 6.2831853;
                 const float3 to = d + float3(q * cos(a), q * sin(a), c) * 0.06 - s.face * 0.015;
                 const float rr = length(to);
-                if (blocked(i.world + s.face * 0.015, to / rr, rr - 0.13)) continue;
+                if (blocked(world + s.face * 0.015, to / rr, rr - 0.13)) continue;
             }
 #endif
             col += shade(s, V, L, F0, l.color.rgb * att * 4.0, 0.00002);
         }
         // light from the surroundings
         const float NdV = saturate(dot(s.n, V));
-        const float ao = min(s.occ, (I.flags.x & BLENDED) != 0 ? 1.0 : Occlusion.SampleLevel(Clamp, uv, 0));
+        const float ao = min(s.occ, (flags & BLENDED) != 0 ? 1.0 : Occlusion.SampleLevel(Clamp, uv, 0));
         const float3 R = reflect(-V, s.n);
         float3 irr = EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb;
         irr = lerp(luma(irr).xxx, irr, 0.7) * 0.7;                   // light bounces between things and loses its colour
@@ -334,23 +405,227 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
         spec *= specOcc;
         float3 around = irr * Ambient.rgb * SkyBottom.w * bounce;
 #ifdef RAYS
-        if ((I.flags.x & BLENDED) == 0) {
+        if ((flags & BLENDED) == 0) {
             const float4 b = Bounce.SampleLevel(Clamp, uv, 0);
             const float open = saturate(luma(b.rgb) / max(luma(EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb) * SkyBottom.w, 1e-4));      // indoors no sky is mirrored
             spec *= lerp(0.06, 1.0, open);
             around = b.rgb * lerp(1.0, bounce, 0.55);
         }
 #endif
-        if (Look.z > 0.0 && (I.flags.x & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); spec = lerp(spec, ssr.rgb, ssr.a * Look.z); }
+        if (Look.z > 0.0 && (flags & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); spec = lerp(spec, ssr.rgb, ssr.a * Look.z); }
         col += s.base * (1.0 - s.metal) * (1.0 - E) * around + spec * E;
     }
     // fog of the scene
     const float f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
     col = lerp(col, Fog.rgb, f * f * (3.0 - 2.0 * f));
     float alpha = s.alpha;
-    if ((I.flags.x & BLENDED) == 0) alpha = 1.0;
+    if ((flags & BLENDED) == 0) alpha = 1.0;
     return float4(col, alpha);
+}
+
+float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
+    const Surface s = surfaceAt(i, front);
+    return light(s, i.world, i.now.w, i.pos.xy, Instances[i.id].flags.x, 0.0);
 }
 
 /** White where a selected object is. */
 float4 maskPs(VsOut i) : SV_Target { return 1.0; }
+
+#ifdef GRASS
+// ---- grass: blades around the camera, made here out of nothing but their number. AlbedoTex: heights of the terrain, NormalTex: its layers.
+
+struct Blade { precise float4 pos : SV_Position; float3 world : TEXCOORD0; float3 normal : TEXCOORD1; float4 now : TEXCOORD2; float4 before : TEXCOORD3; float up : TEXCOORD4; nointerpolation float3 tint : TEXCOORD5; };
+
+float2 hash22(float2 p) { float3 q = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return frac((q.xx + q.yz) * q.zy); }
+
+Blade grassVs(uint v : SV_VertexID, uint id : SV_InstanceID) {
+    Blade o;
+    o.pos = float4(0.0, 0.0, -1.0, 0.0); o.world = 0.0; o.normal = float3(0, 1, 0); o.now = o.before = 1.0; o.up = 0.0; o.tint = 0.0;
+    const uint side = (uint)GrassArea.z;
+    const float2 cell = GrassArea.xy + float2(id % side, id / side);
+    const float2 r = hash22(cell + 0.5), r2 = hash22(cell + 71.3);
+    const float2 at = (cell + r) * GrassArea.w;                     // in the world
+    const float size = GrassPlace.w;
+    const float2 q = (at - GrassPlace.xz) / size + 0.5;
+    if (any(q <= 0.002) || any(q >= 0.998)) return o;
+    const float dist = distance(at, CamPos.xz);
+    const float keep = 1.0 - smoothstep(GrassLook.z, GrassLook.w, dist);
+    if (dist < GrassInner.x - r2.y * GrassInner.x * 0.25 || r2.x > keep) return o;
+    const float points = GrassHeights.z;
+    const float2 g = q * (points - 1.0);
+    const int2 c = min((int2)g, (int)points - 2);
+    const float2 f = g - c;
+    const float4 a = AlbedoTex.Load(int3(c, 0)), b = AlbedoTex.Load(int3(c + int2(1, 0), 0)), d = AlbedoTex.Load(int3(c + int2(0, 1), 0)), e = AlbedoTex.Load(int3(c + int2(1, 1), 0));
+    const float4 k = float4(a.r, b.r, d.r, e.r) * (65280.0 / 65535.0) + float4(a.g, b.g, d.g, e.g) * (255.0 / 65535.0);
+    const float up = f.x + f.y <= 1.0 ? k.x + (k.y - k.x) * f.x + (k.z - k.x) * f.y : k.w + (k.z - k.w) * (1.0 - f.x) + (k.y - k.w) * (1.0 - f.y);
+    const float2 nn = lerp(lerp(a.ba, b.ba, f.x), lerp(d.ba, e.ba, f.x), f.y).yx * 2.0 - 1.0;
+    const float3 n = normalize(float3(nn.x, sqrt(saturate(1.0 - dot(nn, nn))), nn.y));
+    const float grows = NormalTex.SampleLevel(Clamp, (g + 0.5) / points, 0).r * GrassHeights.w;
+    const float patchy = noise3(float3(at * 0.35, 0.0));
+    if (grows * (0.55 + 0.9 * patchy) < r.y * 0.9 + 0.12 || n.y < 0.72) return o;
+    const float3 root = float3(at.x, GrassPlace.y + GrassHeights.x + up * GrassHeights.y, at.y);
+    // the blade: a strip that gets narrower and bends
+    const float segs = GrassColor.w, tall = GrassLook.x * (0.55 + 0.75 * r2.y) * (0.6 + 0.8 * patchy) * saturate(grows * 1.5);
+    const uint tri = v / 3, corner = v % 3;
+    float t, across;
+    if (tri == (uint)segs * 2 - 2) { t = corner == 2 ? 1.0 : (segs - 1.0) / segs; across = corner == 0 ? -1.0 : corner == 1 ? 1.0 : 0.0; }
+    else { const uint s = tri / 2; const bool second = (tri & 1) != 0; const uint row = second ? (corner == 0 ? 0 : 1) : (corner == 2 ? 1 : 0); across = second ? (corner == 1 ? 1.0 : corner == 0 ? 1.0 : -1.0) : (corner == 0 ? -1.0 : corner == 1 ? 1.0 : -1.0); t = (s + row) / segs; }
+    const float turn = r.x * 6.2831853;
+    const float2 dir = float2(cos(turn), sin(turn));
+    const float gust = noise3(float3(at * 0.09 - SunDir.w * float2(0.9, 0.55), SunDir.w * 0.12)), flutter = sin(SunDir.w * (2.5 + r2.x * 2.0) + turn * 3.0 + at.x) * 0.06;
+    const float2 bend = dir * (0.22 + 0.3 * r2.x) + float2(0.85, 0.5) * (gust * gust * 0.9 + flutter);
+    const float width = GrassLook.y * (0.7 + 0.6 * r.y) * (1.0 - t * t * 0.85) * (1.0 + dist * 0.035);
+    const float3 sideways = float3(-dir.y, 0.0, dir.x);
+    o.world = root + float3(0, 1, 0) * tall * t * (1.0 - 0.28 * dot(bend, bend) * t) + float3(bend.x, 0.0, bend.y) * tall * t * t + sideways * across * width - n * 0.03;
+    // mostly the light of the ground under it: a meadow is one soft surface, not a million mirrors
+    o.normal = normalize(n + sideways * across * 0.45 + float3(bend.x, 0.0, bend.y) * -0.25 * t);
+    o.up = t;
+    o.tint = lerp(GrassColor.rgb, GrassColor.rgb * float3(1.55, 1.22, 0.75), saturate(patchy * 1.3 - 0.35)) * (0.75 + 0.5 * r2.x);
+    o.pos = mul(ViewProj, float4(o.world, 1.0));
+    o.now = mul(ViewProjStill, float4(o.world, 1.0));
+    o.before = mul(PrevViewProj, float4(o.world, 1.0));
+    return o;
+}
+
+PreOut grassPrePs(Blade i) {
+    PreOut o;
+    o.normal = float4(normalize(i.normal), 0.8);
+    o.motion = (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5);
+    return o;
+}
+float4 grassPs(Blade i) : SV_Target {
+    Surface s;
+    s.base = i.tint * lerp(0.35, 1.15, i.up);
+    s.alpha = 1.0;
+    s.n = s.face = normalize(i.normal);
+    s.rough = 0.72; s.metal = 0.0;
+    s.occ = lerp(0.45, 1.0, i.up);                                  // it is dark between the roots
+    s.emissive = 0.0;
+    return light(s, i.world, i.now.w, i.pos.xy, 0, 0.55 * i.up);
+}
+#endif
+
+// ---- water: waves, what lies under it seen through them, the world mirrored in them. Instance: color (alpha: how clear), surface.x roughness, emissive.xyz foam colour,
+// pattern: height, length, direction of the waves, foam
+
+/** The same waves as Engine::waterHeight. xyz: how far a point moves; the normal in n. */
+float3 waves(float2 p, float high, float len, float dir, float t, out float3 n) {
+    float3 o = 0.0;
+    float2 slope = 0.0;
+    float a = high * 0.45, l = len, d = dir;
+    [unroll] for (int i = 0; i < 5; i++) {
+        const float k = 6.2831853 / l, w = sqrt(9.81 * k), x = (p.x * cos(d) + p.y * sin(d)) * k - t * w;
+        o.y += a * sin(x);
+        slope += float2(cos(d), sin(d)) * (a * k * cos(x));
+        a *= 0.56; l *= 0.61; d += 1.3 + (float)i * 0.7;
+    }
+    n = normalize(float3(-slope.x, 1.0, -slope.y));
+    return o;
+}
+
+VsOut waterVs(VsIn v, uint inst : SV_InstanceID) {
+    VsOut o;
+    const Instance I = Instances[First + inst];
+    o.world = apply(I.row0, I.row1, I.row2, float4(v.pos, 1.0));
+    float3 n;
+    o.world += waves(o.world.xz, I.pattern.x, I.pattern.y, I.pattern.z, SunDir.w, n);
+    o.normal = n;
+    o.local = o.world; o.localNormal = n; o.uv = v.uv;
+    o.pos = mul(ViewProj, float4(o.world, 1.0));
+    o.now = mul(ViewProjStill, float4(o.world, 1.0));
+    o.before = o.now;
+    o.id = First + inst;
+    return o;
+}
+
+float2 ripple(float2 p, float t) {          // the slope of small waves
+    float2 g = 0.0;
+    float a = 0.5, f = 0.9;
+    [unroll] for (int i = 0; i < 4; i++) {
+        const float2 q = p * f + float2(t * 0.55, -t * 0.4) * (1.0 + i * 0.35) * (i % 2 ? 1.0 : -1.0);
+        const float e = 0.12, c = noise3(float3(q, t * 0.35 + i * 7.0));
+        g += float2(noise3(float3(q + float2(e, 0), t * 0.35 + i * 7.0)) - c, noise3(float3(q + float2(0, e), t * 0.35 + i * 7.0)) - c) / e * a;
+        a *= 0.6; f *= 2.1;
+    }
+    return g;
+}
+
+float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
+    const Instance I = Instances[i.id];
+    const float2 px = i.pos.xy, uv = px * Screen.zw;
+    const float3 toCam = CamPos.xyz - i.world;
+    const float dist = length(toCam);
+    const float3 V = toCam / dist;
+    float3 big;
+    waves(i.world.xz, I.pattern.x, I.pattern.y, I.pattern.z, SunDir.w, big);
+    const float2 r = ripple(i.world.xz * 0.8, SunDir.w) * (0.16 + 0.10 * saturate(I.pattern.x)) / (1.0 + dist * 0.02);
+    // far away many waves lie in one pixel: together they are flat and rough. A slow noise hides that they repeat
+    const float calm = saturate(dist / (I.pattern.y * 28.0)), uneven = 0.35 + 1.1 * noise3(float3(i.world.xz / (I.pattern.y * 3.7), SunDir.w * 0.05));
+    big = normalize(float3(big.x * uneven * (1.0 - calm * 0.85), big.y, big.z * uneven * (1.0 - calm * 0.85)));
+    float3 n = normalize(big + float3(-r.x, 0.0, -r.y));
+    if (!front) n = -n;
+    const float NdV = saturate(dot(n, V));
+    // ---- what lies under it, bent by the waves
+    const float here = i.now.w;
+    float2 at = uv + n.xz * float2(1.0, -1.0) * 0.06 * saturate(1.0 - here / 80.0);
+    float under = distanceOf(SceneDepth.SampleLevel(Point, at, 0));
+    if (under < here || any(at < 0.0) || any(at > 1.0)) { at = uv; under = distanceOf(SceneDepth.SampleLevel(Point, uv, 0)); }
+    const float slant = dist / max(here, 1e-3), way = max(under - here, 0.0) * slant;
+    const float3 bed = worldAt(uv, SceneDepth.SampleLevel(Point, uv, 0)), color = I.color.rgb;
+    const float deep = max(i.world.y - bed.y, 0.0), clear = max(I.color.a, 0.05);
+    const float3 swallow = (1.0 - saturate(color * 1.6 + 0.05)) * 2.3 / clear;
+    const float3 left = exp(-swallow * way);
+    float sh = 1.0;
+    const float3 sun = -SunDir.xyz;
+    if (dot(SunColor.rgb, 1.0) > 0.0) sh = cascadeShadow(i.world, float3(0, 1, 0), dist, px);
+    const float3 sky = EnvDiffuse.SampleLevel(Clamp, float3(0, 1, 0), 0).rgb * SkyBottom.w;
+    const float3 glow = color * (sky * 0.55 + SunColor.rgb * sh * saturate(sun.y) * 0.16) + color * SunColor.rgb * sh * pow(saturate(dot(V, -sun) * 0.5 + 0.5), 4.0) * saturate(I.pattern.x) * 0.35 * saturate(i.world.y - I.row1.w + 0.2);
+    float3 col = SceneColor.SampleLevel(Clamp, at, 0).rgb * left + glow * (1.0 - left);
+    // ---- the world in the mirror: first what is on the screen, then the sky
+    float3 R = reflect(-V, n);
+    R.y = abs(R.y) + 0.01;
+    R = normalize(R);
+    float3 mirror = EnvSpecular.SampleLevel(Clamp, R, 0.6).rgb * SkyBottom.w;
+    if (Counts.w >= 1.0) {
+        const int steps = Counts.w >= 2.0 ? 28 : 16;
+        const float reach = min(90.0, 8.0 + dist * 1.2);
+        float t = ign(px, Look.w) * reach / steps, last = 0.0;
+        [loop] for (int k = 0; k < steps; k++) {
+            const float3 p = i.world + R * t;
+            const float4 q = mul(ViewProjStill, float4(p, 1.0));
+            const float2 s = toUv(q.xy / q.w);
+            if (q.w <= 0.0 || any(s < 0.0) || any(s > 1.0)) break;
+            const float there = distanceOf(SceneDepth.SampleLevel(Point, s, 0)), over = q.w - there;
+            if (over > 0.0 && over < max(1.0, (t - last) * 2.5)) {
+                float lo = last, hi = t;
+                [unroll] for (int j = 0; j < 4; j++) { const float m = (lo + hi) * 0.5; const float4 z = mul(ViewProjStill, float4(i.world + R * m, 1.0)); if (z.w > distanceOf(SceneDepth.SampleLevel(Point, toUv(z.xy / z.w), 0))) hi = m; else lo = m; }
+                const float4 z = mul(ViewProjStill, float4(i.world + R * hi, 1.0));
+                const float2 e = toUv(z.xy / z.w), edge = saturate(min(e, 1.0 - e) * 10.0);
+                const float3 hit = worldAt(e, SceneDepth.SampleLevel(Point, e, 0));
+                if (hit.y > i.world.y - 0.3) mirror = lerp(mirror, SceneColor.SampleLevel(Clamp, e, 0).rgb, edge.x * edge.y);
+                break;
+            }
+            last = t;
+            t += reach / steps * (0.5 + (float)k / steps);
+        }
+    }
+    const float F = front ? 0.02 + 0.98 * pow(1.0 - NdV, 5.0) : 0.1;
+    col = lerp(col, mirror, F * 0.94);
+    // the sun on the waves
+    if (sh > 0.0 && front) {
+        const float3 H = normalize(V + sun);
+        const float a2 = 0.0009 + dist * 0.00002 + calm * calm * 0.02, NdH = saturate(dot(n, H)), d = NdH * NdH * (a2 - 1.0) + 1.0;
+        col += SunColor.rgb * sh * min(a2 / (PI * d * d), 60.0) * (0.02 + 0.98 * pow(1.0 - saturate(dot(V, H)), 5.0)) * 0.6 * saturate(dot(n, sun));
+    }
+    // ---- foam at the shore and on high waves
+    if (I.pattern.w > 0.0 && front) {
+        const float f = fbm(float3(i.world.xz * 1.7 + SunDir.w * 0.15, SunDir.w * 0.25));
+        const float shore = saturate(1.0 - deep / (0.35 + 0.35 * f)) * (0.6 + 0.4 * sin(deep * 14.0 - SunDir.w * 2.2)), crest = smoothstep(0.55, 0.95, (i.world.y - I.row1.w) / max(I.pattern.x, 0.05)) * 0.7;
+        const float foam = saturate(smoothstep(0.42, 0.62, f + shore * 0.35) * shore * 1.3 + smoothstep(0.5, 0.75, f) * crest) * I.pattern.w * saturate(1.5 - dist / 120.0);
+        col = lerp(col, I.emissive.rgb * (sky * 0.9 + SunColor.rgb * sh * 0.3), foam);
+    }
+    const float g = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
+    col = lerp(col, Fog.rgb, g * g * (3.0 - 2.0 * g));
+    // the very edge is soft
+    return float4(col, saturate(way * 9.0 / slant + 0.02));
+}

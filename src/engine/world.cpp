@@ -1,0 +1,272 @@
+// Terrain and water in the engine: a terrain is a model made of patches, water is a sheet that carries what floats on it.
+#include <algorithm>
+#include <cmath>
+
+#include "bind.h"
+
+namespace vxe {
+
+// ---------------------------------------------------------------------------------------------- terrain
+
+int Engine::addTerrain(const std::string& name, Terrain&& t) {
+    auto land = std::make_unique<Land>();
+    Land& l = *land;
+    l.t = std::move(t);
+    const int k = l.t.patches();
+    l.firstMesh = (int)meshList.size();
+    ModelAsset m;
+    m.name = name;
+    ModelNode n;
+    n.name = "ground";
+    n.group = 0;
+    m.nodes.push_back(n);
+    m.groups.emplace_back();
+    matList.push_back(Material());
+    l.material = (int)matList.size() - 1;
+    for (int z = 0; z < k; z++) for (int x = 0; x < k; x++) {
+        MeshData d;
+        l.t.patch(x, z, d);
+        meshList.push_back(std::move(d));
+        m.groups[0].push_back({(int)meshList.size() - 1, l.material});
+    }
+    for (int* i : {&l.paintTex, &l.heightTex, &l.farTex}) { texList.emplace_back(); *i = (int)texList.size() - 1; }
+    l.t.paintPicture(texList[(size_t)l.paintTex]);
+    l.t.heightPicture(texList[(size_t)l.heightTex]);
+    l.low = l.t.lowest(); l.range = std::max(1e-3f, l.t.highest() - l.low);
+    dressTerrain(l);
+    m.bmin = V3(-l.t.size / 2, l.low, -l.t.size / 2);
+    m.bmax = V3(l.t.size / 2, l.low + l.range, l.t.size / 2);
+    models.push_back(std::move(m));
+    const int index = (int)models.size() - 1;
+    lands[index] = std::move(land);
+    modelByName[name] = index;
+    return index;
+}
+
+void Engine::dressTerrain(Land& l) {
+    int tex[4];
+    for (int i = 0; i < 4; i++) tex[i] = textureIndex(l.t.layers[i].empty() ? "dirt" : l.t.layers[i], true);     // may add pictures: the list moves
+    Material& m = matList[(size_t)l.material];
+    m.kind = 1;
+    m.doubleSided = false;
+    m.rough = 0.9f;
+    m.texAlbedo = l.paintTex;
+    m.texNormal = tex[0]; m.texMR = tex[1]; m.texEmissive = tex[2]; m.texOcc = tex[3];
+    m.texFar = l.farTex;
+    for (int i = 0; i < 4; i++) m.extra[i] = 1 / std::max(0.1f, l.t.repeat[i]);
+    farPicture(l);
+}
+
+/** The ground as a map: every point with the mean colours of its layers. */
+void Engine::farPicture(Land& l) {
+    const Material& m = matList[(size_t)l.material];
+    float mean[4][3];
+    int i = 0;
+    for (int t : {m.texNormal, m.texMR, m.texEmissive, m.texOcc}) {
+        double s[3] = {}, n = 0;
+        if (t >= 0) { const TextureData& d = texList[(size_t)t]; for (size_t k = 0; k + 3 < d.rgba.size(); k += 4 * 37, n++) for (int c = 0; c < 3; c++) s[c] += d.rgba[k + (size_t)c]; }
+        for (int c = 0; c < 3; c++) mean[i][c] = n > 0 ? (float)(s[c] / n) : 128;
+        i++;
+    }
+    TextureData& f = texList[(size_t)l.farTex];
+    f.w = f.h = l.t.n;
+    f.srgb = true;
+    f.name = "map of a terrain";
+    f.version = nextVersion();
+    f.rgba.resize(l.t.paint.size());
+    for (size_t p = 0; p < l.t.paint.size(); p += 4) {
+        for (size_t c = 0; c < 3; c++) { float v = 0; for (size_t k = 0; k < 4; k++) v += mean[k][c] * (float)l.t.paint[p + k]; f.rgba[p + c] = (uint8_t)(v / 255); }
+        f.rgba[p + 3] = 255;
+    }
+}
+
+Terrain* Engine::terrain(const std::string& name) {
+    const auto it = lands.find(modelIndex(name));
+    return it == lands.end() ? nullptr : &it->second->t;
+}
+
+void Engine::terrainChanged(const std::string& name, const Terrain::Area& a, bool heights, bool paint, bool settings) {
+    const int index = modelIndex(name);
+    const auto it = lands.find(index);
+    if (it == lands.end()) return;
+    Land& l = *it->second;
+    if (heights && !a.empty()) {
+        const int k = l.t.patches(), P = Terrain::PATCH;
+        // the normals of the neighbours change too
+        for (int z = std::max(0, (a.z0 - 1) / P); z <= std::min(k - 1, (a.z1 + 1) / P); z++) for (int x = std::max(0, (a.x0 - 1) / P); x <= std::min(k - 1, (a.x1 + 1) / P); x++) l.t.patch(x, z, meshList[(size_t)(l.firstMesh + z * k + x)]);
+        l.low = l.t.lowest(); l.range = std::max(1e-3f, l.t.highest() - l.low);
+        l.t.heightPicture(texList[(size_t)l.heightTex]);
+        models[(size_t)index].bmin.y = l.low;
+        models[(size_t)index].bmax.y = l.low + l.range;
+        phys.reshape(index);
+    }
+    if (paint) { l.t.paintPicture(texList[(size_t)l.paintTex]); if (!settings) farPicture(l); }
+    if (settings) dressTerrain(l);
+}
+
+// ---------------------------------------------------------------------------------------------- water
+
+/** The same waves as `waves` in shaders/mesh.hlsl. */
+static float waveHeight(const Entity& e, float x, float z, double time) {
+    float y = 0, a = e.waves * 0.45f, l = e.waveLength, d = e.waveDir;
+    for (int i = 0; i < 5; i++) {
+        const float k = 6.2831853f / l, w = std::sqrt(9.81f * k);
+        y += a * std::sin((x * std::cos(d) + z * std::sin(d)) * k - (float)time * w);
+        a *= 0.56f; l *= 0.61f; d += 1.3f + (float)i * 0.7f;
+    }
+    return y;
+}
+
+bool Engine::waterAt(float x, float z, float& y) const {
+    bool any = false;
+    for (const auto& e : ents) {
+        if (e->dead || !e->visible || e->mesh != MESH_WATER || e->model >= 0) continue;
+        if (std::fabs(x - e->pos.x) > e->scale.x / 2 || std::fabs(z - e->pos.z) > e->scale.z / 2) continue;
+        const float h = e->pos.y + waveHeight(*e, x, z, time);
+        if (!any || h > y) y = h;
+        any = true;
+    }
+    return any;
+}
+
+/** Pushes up what is under water, and slows it down there. */
+void Engine::water(float step) {
+    const bool any = std::any_of(ents.begin(), ents.end(), [](const auto& e) { return !e->dead && e->mesh == MESH_WATER && e->model < 0; });
+    VM& vm = *vmp;
+    ObjStr* key = vm.str("in_water");
+    for (auto& up : ents) {
+        Entity* e = up.get();
+        if (e->dead || (e->body != 1 && e->body != 4) || e->trigger) continue;
+        if (!any) { if (e->wet) { e->wet = false; e->inst->fields[key] = vx::Value::num(0); } continue; }
+        const V3 lo = e->aabbMin(), hi = e->aabbMax();
+        const float tall = std::max(0.02f, hi.y - lo.y), wide = std::min((hi.x - lo.x) * 0.35f, 4.0f), deep = std::min((hi.z - lo.z) * 0.35f, 4.0f);
+        float under = 0;
+        int points = 0;
+        V3 lean;
+        // four corners: a raft tilts with the waves
+        for (int i = 0; i < 4; i++) {
+            const V3 p(e->pos.x + (i & 1 ? wide : -wide), 0, e->pos.z + (i & 2 ? deep : -deep));
+            float y;
+            if (!waterAt(p.x, p.z, y)) continue;
+            const float part = std::clamp((y - lo.y) / tall, 0.0f, 1.0f);
+            under += part;
+            lean += (p - V3(e->pos.x, 0, e->pos.z)) * part;
+            points++;
+        }
+        under = points ? under / 4 : 0;
+        const bool wet = under > 0.02f;
+        if (wet || e->wet) e->inst->fields[key] = vx::Value::num(under);
+        e->wet = wet;
+        if (!wet) continue;
+        if (e->body == 1) {
+            const float g = gravity * e->grav;
+            // a thing with floats = 1 lies in the water up to its half
+            e->force += V3(0, e->mass * g * 2 * e->floats * under, 0) - e->vel * (e->mass * 1.8f * under);
+            e->twist += (V3(lean.z, 0, -lean.x) * (e->mass * g * e->floats * 0.35f) - e->spin * (0.0174533f * e->mass * under * 0.6f * (wide * wide + deep * deep + 0.05f))) * step;
+        } else if (under > 0.45f) {
+            // people swim: they sink slowly and rise when nothing pulls them down
+            e->vel.y += (gravity * e->grav * (0.75f + under * 0.35f * e->floats) - e->vel.y * 2.5f) * step;
+            e->inst->fields[vm.str("vy")] = vx::Value::num(e->vel.y);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- functions for scripts
+
+void Engine::bindWorld() {
+    VM& vm = *vmp;
+    auto def = [&](const char* n, vx::NativeFn f) { vm.defineNative(n, std::move(f)); };
+    auto method = [&](const char* n, vx::NativeFn f) { entityClass->methods[vm.str(n)] = Value::obj(vm.alloc<vx::ObjNative>(n, std::move(f))); };
+    /** The terrain of an entity, and a place in it. */
+    auto land = [this](VM& vm, Value v, const char* f) -> std::pair<Land*, Entity*> {
+        Entity* e = ent(vm, v);
+        sync();
+        const auto it = lands.find(e->model);
+        if (it == lands.end()) vm.error(std::string(f) + "(): this object is not a terrain");
+        return {it->second.get(), e};
+    };
+    def("terrain", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        Terrain t;
+        const float size = (float)std::clamp(num(vm, argc, a, 0, k, "size", 200), 4.0, 8000.0), top = (float)std::clamp(num(vm, argc, a, 1, k, "height", 25), 0.0, 2000.0);
+        const double detail = num(vm, 0, a, 9, k, "detail", 129), sea = num(vm, 0, a, 9, k, "sea", -1e6);
+        t.reset((int)std::clamp(detail, 33.0, 513.0), size);
+        const Value isle = kw(k, "island");
+        const bool island = !isle.isNil() && vm.truthy(isle);
+        if (top > 0) t.generate((uint32_t)(int64_t)num(vm, argc, a, 2, k, "seed", 1), top, (float)num(vm, 0, a, 9, k, "rough", 0.4), island, island && sea < -1e5 ? 0.0f : (float)std::clamp(sea, -5000.0, 5000.0));
+        t.grass = (float)std::clamp(num(vm, 0, a, 9, k, "grass", 1), 0.0, 2.0);
+        t.grassHeight = (float)std::clamp(num(vm, 0, a, 9, k, "grass_height", 0.45), 0.02, 5.0);
+        t.grassColor = parseColor(vm, kw(k, "grass_color"), t.grassColor);
+        const Value l = kw(k, "layers");
+        if (l.isObj() && l.o()->type == vx::OT::List) { auto& v = ((ObjList*)l.o())->v; for (size_t i = 0; i < 4 && i < v.size(); i++) t.layers[i] = vm.toStr(v[i]); }
+        if (lands.size() >= 16) vm.error("terrain(): at most 16 in a game");
+        const std::string name = "made " + std::to_string(lands.size() + 1) + ".terrain";
+        addTerrain(name, std::move(t));
+        std::vector<std::pair<std::string, Value>> kv;
+        for (const char* n : {"x", "y", "z", "name", "tag", "friction"}) if (Value v = kw(k, n); !v.isNil()) kv.push_back({n, v});
+        return callNative("spawn", {vm.strv(name)}, kv);
+    });
+    def("ground_height", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const float x = (float)num(vm, argc, a, 0, k, "x", 0), z = (float)num(vm, argc, a, 1, k, "z", 0);
+        bool any = false;
+        float best = 0;
+        for (auto& e : ents) {
+            const auto it = e->dead ? lands.end() : lands.find(modelIndexOf(*e));
+            if (it == lands.end()) continue;
+            const Terrain& t = it->second->t;
+            const float sx = (float)fieldNum(vm, e->inst, "sx", 1), sy = (float)fieldNum(vm, e->inst, "sy", 1), sz = (float)fieldNum(vm, e->inst, "sz", 1);
+            const float lx = (x - (float)fieldNum(vm, e->inst, "x", 0)) / sx, lz = (z - (float)fieldNum(vm, e->inst, "z", 0)) / sz;
+            if (std::fabs(lx) > t.size / 2 || std::fabs(lz) > t.size / 2) continue;
+            const float y = (float)fieldNum(vm, e->inst, "y", 0) + t.height(lx, lz) * sy;
+            if (!any || y > best) best = y;
+            any = true;
+        }
+        return Value::num(any ? best : num(vm, argc, a, 2, k, "default", 0));
+    });
+    def("water_height", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        sync();
+        float y;
+        return waterAt((float)num(vm, argc, a, 0, k, "x", 0), (float)num(vm, argc, a, 1, k, "z", 0), y) ? Value::num(y) : Value::nil();
+    });
+    method("height_at", [land](VM& vm, int argc, Value* a, const KwArgs* k) {
+        auto [l, e] = land(vm, a[0], "height_at");
+        return Value::num(e->pos.y + e->scale.y * l->t.height(((float)num(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, ((float)num(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z));
+    });
+    method("normal_at", [land](VM& vm, int argc, Value* a, const KwArgs* k) {
+        auto [l, e] = land(vm, a[0], "normal_at");
+        const V3 n = l->t.normal(((float)num(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, ((float)num(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z);
+        return tuple(vm, {n.x, n.y, n.z});
+    });
+    auto brush = [this, land](const char* f, Terrain::Tool tool) {
+        return [this, land, f, tool](VM& vm, int argc, Value* a, const KwArgs* k) {
+            auto [l, e] = land(vm, a[0], f);
+            const float x = ((float)num(vm, argc, a, 1, k, "x", 0) - e->pos.x) / e->scale.x, z = ((float)num(vm, argc, a, 2, k, "z", 0) - e->pos.z) / e->scale.z, r = (float)std::clamp(num(vm, argc, a, 3, k, "radius", 4), 0.01, 2000.0) / e->scale.x;
+            Terrain::Tool t = tool;
+            float strength = 1, value = 0;
+            int layer = 0;
+            if (tool == Terrain::Tool::Raise) { strength = (float)std::clamp(num(vm, argc, a, 4, k, "metres", 1), -1000.0, 1000.0) / e->scale.y; if (strength < 0) { t = Terrain::Tool::Lower; strength = -strength; } }
+            else if (tool == Terrain::Tool::Flatten) { value = ((float)num(vm, argc, a, 4, k, "height", e->pos.y + l->t.height(x, z) * e->scale.y) - e->pos.y) / e->scale.y; strength = 4; }
+            else if (tool == Terrain::Tool::Paint) {
+                const Value v = argOrKw(argc, a, 4, k, "layer");
+                if (v.isNum()) layer = (int)v.n();
+                else { const std::string n = v.isNil() ? l->t.layers[2] : vm.toStr(v); layer = -1; for (int i = 0; i < 4; i++) if (l->t.layers[i] == n) layer = i; if (layer < 0) vm.error(std::string(f) + "(): this terrain has no layer '" + n + "'"); }
+                strength = (float)num(vm, argc, a, 5, k, "strength", 3);
+            }
+            const Terrain::Area area = l->t.brush(t, x, z, r, strength, value, layer);
+            if (!area.empty()) terrainChanged(e->modelName, area, tool != Terrain::Tool::Paint, tool == Terrain::Tool::Paint);
+            return Value::nil();
+        };
+    };
+    method("raise_ground", brush("raise_ground", Terrain::Tool::Raise));
+    method("flatten_ground", brush("flatten_ground", Terrain::Tool::Flatten));
+    method("smooth_ground", brush("smooth_ground", Terrain::Tool::Smooth));
+    method("paint_ground", brush("paint_ground", Terrain::Tool::Paint));
+}
+
+/** The model an object has or is about to get: scripts ask before the first frame. */
+int Engine::modelIndexOf(const Entity& e) {
+    const auto it = e.inst->fields.find(vmp->str("model"));
+    if (it == e.inst->fields.end() || !it->second.isObj() || it->second.o()->type != vx::OT::Str) return -1;
+    return modelIndex(((ObjStr*)it->second.o())->s);
+}
+
+}  // namespace vxe

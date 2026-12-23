@@ -159,7 +159,7 @@ bool component(const char* title, const char* icon, bool* remove = nullptr) {
     return open;
 }
 
-const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule"};
+const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
 const char* BODY_NAMES[] = {"None", "Static (wall, floor)", "Dynamic", "Kinematic (moved by a script)", "Character"};

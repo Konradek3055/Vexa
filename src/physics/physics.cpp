@@ -502,6 +502,12 @@ void Physics::remove(Entity* e) {
     if (it != p->bodies.end()) { p->drop(it->second); p->bodies.erase(it); }
 }
 void Physics::clear() { p->close(); }
+void Physics::reshape(int model) {
+    const size_t k = (size_t)model * 2 + 1;
+    for (auto& [e, b] : p->bodies) if (p->shapeKey(*e) == k) b.key.clear(); else if (auto* d = b.actor ? b.actor->is<PxRigidDynamic>() : nullptr; d && !b.walker && d->getScene() && !(d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC)) d->wakeUp();
+    if (const auto m = p->meshOf.find(k); m != p->meshOf.end()) { if (m->second) m->second->release(); p->meshOf.erase(m); }
+    if (const auto m = p->hullOf.find(k); m != p->hullOf.end()) { if (m->second) m->second->release(); p->hullOf.erase(m); }
+}
 
 void Physics::joint(const JointSpec& s) { p->ropes.push_back({s, nullptr}); }
 void Physics::unjoint(const Entity* a, const Entity* b) {

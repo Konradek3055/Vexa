@@ -126,6 +126,14 @@ MeshData buildMesh(int kind) {
             b.m.bmin = {-0.5f, -0.15f, -0.5f}; b.m.bmax = {0.5f, 0.15f, 0.5f};
             break;
         }
+        case MESH_WATER: {
+            // finer in the middle would not help: the sheet lies still, the camera moves
+            const int k = 160;
+            for (int z = 0; z <= k; z++) for (int x = 0; x <= k; x++) b.v({(float)x / k - 0.5f, 0, (float)z / k - 0.5f}, {0, 1, 0}, (float)x / k, (float)z / k);
+            for (int z = 0; z < k; z++) for (int x = 0; x < k; x++) { const auto a = (uint32_t)(z * (k + 1) + x), c = a + k + 1; b.t(a, c, a + 1); b.t(a + 1, c, c + 1); }
+            b.m.bmin = {-0.5f, 0, -0.5f}; b.m.bmax = {0.5f, 0, 0.5f};
+            break;
+        }
         default: break;
     }
     // every triangle turns the way its normals say

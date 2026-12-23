@@ -47,6 +47,8 @@ public:
     /** The object goes away, or a scene is cleared. */
     void remove(Entity* e);
     void clear();
+    /** The triangles of a model changed. */
+    void reshape(int model);
 
     void joint(const JointSpec& s);
     void unjoint(const Entity* a, const Entity* b);

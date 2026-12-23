@@ -1,5 +1,6 @@
 // Engine: scene, physics, camera, input, 2D drawing and the bindings to the VX language.
 #include "engine.h"
+#include "bind.h"
 
 #include <algorithm>
 #include <cmath>
@@ -83,13 +84,6 @@ def _engine_tick():
                 tw[7]()
 )VX";
 
-using vx::KwArgs;
-using vx::ObjInst;
-using vx::ObjList;
-using vx::ObjStr;
-using vx::Value;
-using vx::VM;
-
 uint32_t packColor(Color c) {
     auto ch = [](float v) { return (uint32_t)std::lround(std::max(0.0f, std::min(1.0f, v)) * 255); };
     return ch(c.r) | (ch(c.g) << 8) | (ch(c.b) << 16) | (ch(c.a) << 24);
@@ -154,7 +148,7 @@ static const std::unordered_map<std::string, uint32_t> NAMED = {
     {"sky", 0x87ceeb}, {"grass", 0x5d9e3a}, {"sand", 0xe6c98a}, {"water", 0x2b7bb9}, {"dark", 0x1b1f27}, {"light", 0xeceff1},
 };
 
-static Color parseColor(VM& vm, Value v, Color def = {}) {
+Color parseColor(VM& vm, Value v, Color def) {
     if (v.isNil()) return def;
     if (v.isObj() && v.o()->type == vx::OT::Str) {
         std::string s = ((ObjStr*)v.o())->s;
@@ -295,51 +289,6 @@ float Engine::text(const std::string& s, float x, float y, float size, uint32_t 
 
 // ====================================================================== VX bindings
 
-namespace {
-
-ObjStr* K(VM& vm, const char* s) { return vm.str(s); }
-
-double fieldNum(VM& vm, ObjInst* in, const char* k, double def) {
-    auto it = in->fields.find(K(vm, k));
-    if (it == in->fields.end()) return def;
-    if (it->second.isNum()) return it->second.n();
-    if (it->second.isBool()) return it->second.b() ? 1 : 0;
-    return def;
-}
-
-Value kw(const KwArgs* kw, const char* n) {
-    if (kw) for (auto& [k, v] : *kw) if (k->s == n) return v;
-    return Value::nil();
-}
-
-double num(VM& vm, int argc, Value* a, int i, const KwArgs* k, const char* name, double def) {
-    if (i < argc && !a[i].isNil()) return vm.numArg(a[i], name);
-    Value v = kw(k, name);
-    return v.isNil() ? def : vm.numArg(v, name);
-}
-
-Value argOrKw(int argc, Value* a, int i, const KwArgs* k, const char* name) {
-    if (i < argc) return a[i];
-    return kw(k, name);
-}
-
-Entity* ent(VM& vm, Value v) {
-    if (!v.isObj() || v.o()->type != vx::OT::Inst || !((ObjInst*)v.o())->host) vm.error("Expected a scene object (Entity)");
-    auto* e = (Entity*)((ObjInst*)v.o())->host;
-    if (e->dead) vm.error("This object has been removed already (destroy)");
-    return e;
-}
-
-Value tuple(VM& vm, std::initializer_list<double> xs) {
-    ObjList* l = vm.list();
-    l->tuple = true;
-    for (double x : xs) l->v.push_back(Value::num(x));
-    return Value::obj(l);
-}
-
-const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule"};
-
-}  // namespace
 
 void Engine::bind() {
     VM& vm = *vmp;
@@ -541,6 +490,7 @@ void Engine::bind() {
         return Value::num(id);
     });
 
+    bindWorld();
     // ---- making objects
     def("spawn", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string shape = "cube";
@@ -550,9 +500,10 @@ void Engine::bind() {
         for (int i = 0; i < MESH_BUILTIN_COUNT; i++) if (shape == SHAPES[i]) mesh = i;
         // spawn("fox.glb") or spawn(model="fox.glb") – a 3D model instead of a shape
         std::string ex = assets::ext(shape);
-        if (mesh < 0 && (ex == "glb" || ex == "gltf" || ex == "obj")) mesh = MESH_CUBE;
+        const bool isModel = ex == "glb" || ex == "gltf" || ex == "obj" || ex == "terrain";
+        if (mesh < 0 && isModel) mesh = MESH_CUBE;
         if (mesh < 0 && shape == "light") mesh = MESH_SPHERE;
-        if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule)");
+        if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule, water)");
         if (ents.size() >= 20000) vm.error("Too many objects in the scene (limit 20000)");
         auto e = std::make_unique<Entity>();
         e->order = ++made;
@@ -561,8 +512,8 @@ void Engine::bind() {
         in->host = e.get();
         e->inst = in;
         auto& f = in->fields;
-        f[vm.str("shape")] = vm.strv(shape == "light" || ex == "glb" || ex == "gltf" || ex == "obj" ? "cube" : shape);
-        if (ex == "glb" || ex == "gltf" || ex == "obj") f[vm.str("model")] = vm.strv(shape);
+        f[vm.str("shape")] = vm.strv(shape == "light" || isModel ? "cube" : shape);
+        if (isModel) f[vm.str("model")] = vm.strv(shape);
         if (shape == "light") { f[vm.str("light")] = vm.strv("point"); f[vm.str("visible")] = Value::boolean(false); }
         f[vm.str("x")] = Value::num(num(vm, argc, a, 1, k, "x", 0));
         f[vm.str("y")] = Value::num(num(vm, argc, a, 2, k, "y", 0));
@@ -577,15 +528,16 @@ void Engine::bind() {
             sx = vm.numArg(l[0], "size"); sy = vm.numArg(l[1], "size"); sz = vm.numArg(l[2], "size");
         }
         if (mesh == MESH_PLANE && !size.isObj() && !size.isNum()) { sx = sz = 10; }
+        if (mesh == MESH_WATER) { if (!size.isObj() && !size.isNum()) sx = sz = 200; sy = 1; }
         f[vm.str("sx")] = Value::num(sx); f[vm.str("sy")] = Value::num(sy); f[vm.str("sz")] = Value::num(sz);
-        f[vm.str("color")] = kw(k, "color").isNil() ? vm.strv("white") : kw(k, "color");
+        f[vm.str("color")] = kw(k, "color").isNil() ? vm.strv(mesh == MESH_WATER ? "#1c6a78" : "white") : kw(k, "color");
         if (shape != "light") f[vm.str("visible")] = Value::boolean(true);
         f[vm.str("name")] = vm.strv("");
         f[vm.str("tag")] = vm.strv("");
         f[vm.str("_id")] = Value::num(nextRuntimeId++);
         f[vm.str("on_ground")] = Value::boolean(false);
         Value body = kw(k, "body");
-        f[vm.str("body")] = body.isNil() ? (mesh == MESH_PLANE ? vm.strv("static") : vm.strv("none")) : body;
+        f[vm.str("body")] = body.isNil() ? (mesh == MESH_PLANE || ex == "terrain" ? vm.strv("static") : vm.strv("none")) : body;
         // the other named arguments → fields (name, tag, gravity, bounce, emissive...)
         if (k) for (auto& [kk, v] : *k) {
             const std::string& n = kk->s;
@@ -1062,7 +1014,8 @@ int Engine::textureIndex(const std::string& name, bool srgb) {
     TextureData td;
     std::string e;
     int idx = -1;
-    if (readAsset(name, b) && assets::decodeImage(b, td, e)) {
+    if (makeSurface(name, !srgb, td)) { texList.push_back(std::move(td)); idx = (int)texList.size() - 1; }           // "rock", "grass", …
+    else if (readAsset(name, b) && assets::decodeImage(b, td, e)) {
         td.name = name;
         td.srgb = srgb;
         texList.push_back(std::move(td));
@@ -1079,6 +1032,12 @@ int Engine::modelIndex(const std::string& name) {
     modelByName[name] = -1;
     std::vector<uint8_t> b;
     if (!readAsset(name, b)) { logLines.push_back("There is no model '" + name + "'"); return -1; }
+    if (assets::ext(name) == "terrain") {
+        Terrain t;
+        std::string why;
+        if (!t.load(b.data(), b.size(), why)) { logLines.push_back("Terrain '" + name + "': " + why); return -1; }
+        return addTerrain(name, std::move(t));
+    }
     assets::Sink sink;
     sink.addMesh = [this](MeshData&& m) { meshList.push_back(std::move(m)); return (int)meshList.size() - 1; };
     sink.addMaterial = [this](const Material& m) { matList.push_back(m); return (int)matList.size() - 1; };
@@ -1407,7 +1366,8 @@ void Engine::applyEntityJson(int id, const Json& j) {
                           "light", "light_color", "collider", "parent_bone", "sound"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
     for (const char* k : {"roughness", "metal", "emissive", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
-                          "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping"})
+                          "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
+                          "waves", "wave_length", "wave_dir", "foam", "clear", "floats"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
     for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
@@ -1516,8 +1476,17 @@ int Engine::pick(float px, float py) {
             t0 = std::max(t0, ta); t1 = std::min(t1, tb);
             if (t0 > t1) hit = false;
         }
+        if (hit && lands.count(e->model)) {
+            // the box of a terrain is mostly air: walk along the ray until it is under the ground
+            const Terrain& t = lands[e->model]->t;
+            const float step = std::max(0.2f, t.size * e->scale.x / (float)t.n * 0.5f);
+            float s = t0;
+            for (; s < t1; s += step) { const V3 p = camPos + d * s - e->pos; if (p.y < t.height(p.x / e->scale.x, p.z / e->scale.z) * e->scale.y) break; }
+            hit = s < t1;
+            t0 = s;
+        }
         // planes are "behind" objects – they are picked only when nothing else was hit
-        if (hit && e->mesh == MESH_PLANE) t0 += 1000;
+        if (hit && e->model < 0 && (e->mesh == MESH_PLANE || e->mesh == MESH_WATER)) t0 += 1000;
         if (hit && t0 < bt) { bt = t0; best = e.get(); }
     }
     return best ? (int)fieldNum(*vmp, best->inst, "_id", 0) : 0;
@@ -1547,12 +1516,13 @@ void Engine::sync() {
         e->spin = V3((float)fieldNum(vm, in, "spin_x", 0), (float)fieldNum(vm, in, "spin_y", 0), (float)fieldNum(vm, in, "spin_z", 0));
         e->damping = (float)fieldNum(vm, in, "damping", 0);
         e->spinDamping = (float)fieldNum(vm, in, "spin_damping", 0.05);
+        e->floats = (float)std::clamp(fieldNum(vm, in, "floats", 1), 0.0, 10.0);
         e->fast = fieldNum(vm, in, "fast", 0) != 0;
         e->upright = (int)fieldNum(vm, in, "upright", -1);
         { auto sc = in->fields.find(vm.str("_scripts")); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
         e->emissive = (float)fieldNum(vm, in, "emissive", 0);
         e->visible = fieldNum(vm, in, "visible", 1) != 0;
-        e->shadow = fieldNum(vm, in, "shadow", e->mesh == MESH_PLANE || e->mesh == MESH_DISC ? 0 : 1) != 0;
+        e->shadow = fieldNum(vm, in, "shadow", e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER ? 0 : 1) != 0;
         e->lit = fieldNum(vm, in, "lit", 1) != 0;
         e->mat.rough = (float)fieldNum(vm, in, "roughness", 0.6);
         e->mat.metal = (float)fieldNum(vm, in, "metal", 0);
@@ -1592,7 +1562,15 @@ void Engine::sync() {
             }
         }
         if (const ModelAsset* m = model(e->model)) { e->lmin = m->bmin; e->lmax = m->bmax; }
-        else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
+        else if (e->mesh == MESH_WATER) {
+            e->lmin = {-0.5f, -0.02f, -0.5f}; e->lmax = {0.5f, 0.02f, 0.5f};
+            e->waves = std::clamp((float)fieldNum(vm, in, "waves", 0.25), 0.0f, 20.0f);
+            e->waveLength = std::clamp((float)fieldNum(vm, in, "wave_length", 9), 0.5f, 500.0f);
+            e->waveDir = (float)fieldNum(vm, in, "wave_dir", 35) * 0.0174533f;
+            e->foam = std::clamp((float)fieldNum(vm, in, "foam", 0.8), 0.0f, 2.0f);
+            e->clearness = std::clamp((float)fieldNum(vm, in, "clear", 4), 0.05f, 100.0f);
+            e->body = 0;
+        } else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
         else { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; }
         // textures on shapes and models
         const std::string* tn = strField(in, "texture");
@@ -1631,6 +1609,7 @@ void Engine::physics(float step) {
     std::vector<Entity*> bodies;
     bodies.reserve(ents.size());
     for (auto& e : ents) bodies.push_back(e.get());
+    water(step);
     phys.step(bodies, gravity, step);
     auto set = [&](Entity* e, const char* x, const char* y, const char* z, V3 v) { auto& f = e->inst->fields; f[vm.str(x)] = Value::num(v.x); f[vm.str(y)] = Value::num(v.y); f[vm.str(z)] = Value::num(v.z); };
     for (Entity* e : bodies) {
@@ -1791,6 +1770,7 @@ void Engine::build3D() {
     fd.shadows.clear();
     fd.bones.clear();
     fd.lights.clear();
+    fd.grounds.clear();
     fd.lines.clear();
     fd.lineColors.clear();
     fd.grid = overlay;
@@ -1864,6 +1844,10 @@ void Engine::build3D() {
         }
         if (!e->visible) continue;
         const ModelAsset* m = model(e->model);
+        if (const auto land = lands.find(e->model); m && land != lands.end()) {
+            const Land& l = *land->second;
+            fd.grounds.push_back({l.heightTex, l.paintTex, l.t.n, V3(e->world.m[12], e->world.m[13], e->world.m[14]), l.t.size * e->scale.x, l.low * e->scale.y, l.range * e->scale.y, l.t.grass, l.t.grassHeight, l.t.grassColor});
+        }
         if (m) {
             for (size_t ni = 0; ni < m->nodes.size(); ni++) {
                 const ModelNode& node = m->nodes[ni];
@@ -1906,6 +1890,16 @@ void Engine::build3D() {
             it.mat.uvScale[0] = it.mat.uvScale[1] = e->uvScale;
             it.castShadow = e->shadow;
             it.selected = sel && editMode;
+            if (e->mesh == MESH_WATER) {
+                it.mat = Material();
+                it.mat.kind = 2;
+                it.mat.extra[0] = e->waves; it.mat.extra[1] = e->waveLength; it.mat.extra[2] = e->waveDir; it.mat.extra[3] = e->foam;
+                it.color.a = e->clearness;
+                it.castShadow = false;
+                it.model = M4::translate(V3(e->world.m[12], e->world.m[13], e->world.m[14])) * M4::scale(V3(e->scale.x, 1, e->scale.z));
+                fd.items.push_back(it);
+                continue;
+            }
             if (it.color.a < 0.999f) it.depth = (V3(e->world.m[12], e->world.m[13], e->world.m[14]) - camPos).len();
             fd.items.push_back(it);
         }

@@ -5,6 +5,7 @@
 // → tone curve, outline → lines of the editor → 2D.
 #pragma once
 
+#include <future>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +24,8 @@ struct Quality {
     float scale = 1;                    // the scene is drawn that much smaller than the picture, frames together make up for it
     int raysPart = 2, rayLamps = 1000, calm = 3;        // one bounced ray for a square of that many pixels, lamps without a shadow map that get rays, smoothing passes
     bool smallMirror = false;           // reflections in half size
+    float grassNear = 38, grassFar = 120, grassGap = 0.17f;       // metres that blades of grass reach, every one and in tufts; distance between them
+    float lodPixels = 1;                // a simpler mesh may be that many pixels away from the real one
     /** For a phone: the same effects, with less of everything. */
     Quality forPhone() const;
     static Quality low();
@@ -37,7 +40,7 @@ class ViewState {
 public:
     int w = 0, h = 0, now = 0;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
-    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr;
+    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
@@ -48,7 +51,10 @@ public:
 /** The meshes and textures of one Engine on the GPU; two engines (the editor's scene and the running game) must not share them. */
 class SceneAssets {
 public:
-    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; };
+    /** Fewer triangles for a mesh that is far away: a part of its index buffer and how far (in its own units) it is from the real shape. */
+    struct Lod { int first = 0, count = 0; float error = 0; };
+    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; Lod lods[4]; int lodCount = 1; bool simple = false; };
+    struct Simpler { int mesh = -1, version = 0; std::future<std::pair<std::vector<uint32_t>, std::vector<Lod>>> work; } simpler;       // one mesh at a time, beside the game
     struct Tex { gpu::Texture* t = nullptr; int version = 0; };
     std::vector<Mesh> meshes;
     std::vector<Tex> textures;
@@ -86,7 +92,7 @@ private:
     using Mesh = SceneAssets::Mesh;
     using Tex = SceneAssets::Tex;
     struct Batch { int mesh; int tex[5]; int first, count; bool skinned, cut, back, casts, blended; };
-    struct Sphere { V3 c; float r; bool casts, selected, always; };
+    struct Sphere { V3 c; float r; bool casts, selected, always; uint8_t lod = 0, shadowLod = 0; };
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
     gpu::Device& dev;
@@ -108,11 +114,13 @@ private:
     void makeTargets(ViewState& v, int w, int h, int outW, int outH);
     void fill(Grow& g, gpu::BufUse use, const void* data, size_t size, uint32_t stride);
     Mesh& mesh(size_t i, MeshData& md);
+    void simplify(std::vector<MeshData>& meshes);
     void drawBatches(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, int kind, gpu::Format color, gpu::Format depth);
     void full(const char* ps, const std::vector<gpu::View>& in, const void* constants, size_t size, gpu::Target out, gpu::Format f, gpu::Blend blend = gpu::Blend::Off, const char* name = "", std::vector<gpu::Texture*> reads = {});
     void rayLight(ViewState& v, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures);
     int rayLayer(int tex, std::vector<TextureData>& textures);
     void updateSky(const FrameData& fd);
+    void drawGrass(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, bool lit);
     void draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& b, gpu::Format f);
 };
 

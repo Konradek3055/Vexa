@@ -1,18 +1,20 @@
 #include "scene.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
 
+#include "../../third_party/meshoptimizer/meshoptimizer.h"
 #include "font_atlas.h"
 
 namespace vxe {
 
 using namespace gpu;
 
-Quality Quality::low() { Quality q; q.level = 0; q.shadowSize = 1024; q.cascades = 2; q.lampSize = 512; q.lampMaps = 4; q.occlusion = q.reflections = q.haze = false; return q; }
-Quality Quality::medium() { Quality q; q.level = 1; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; return q; }
+Quality Quality::low() { Quality q; q.level = 0; q.shadowSize = 1024; q.cascades = 2; q.lampSize = 512; q.lampMaps = 4; q.lodPixels = 2; q.grassNear = 22; q.grassFar = 55; q.grassGap = 0.3f; q.occlusion = q.reflections = q.haze = false; return q; }
+Quality Quality::medium() { Quality q; q.level = 1; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; q.lodPixels = 1.4f; q.grassNear = 28; q.grassFar = 80; q.grassGap = 0.23f; return q; }
 
 Quality Quality::forPhone() const {
     Quality q = *this;
@@ -23,6 +25,8 @@ Quality Quality::forPhone() const {
     q.cascades = std::min(q.cascades, level < 2 ? 2 : 3);
     q.raysPart = 3; q.rayLamps = 2; q.calm = 2;
     q.smallMirror = true;
+    q.lodPixels = level < 2 ? 2.5f : 1.8f;
+    q.grassNear = level == 0 ? 11.0f : level == 1 ? 15.0f : 20.0f; q.grassFar = level == 0 ? 0.0f : level == 1 ? 36.0f : 50.0f; q.grassGap = level == 0 ? 0.42f : 0.32f;
     return q;
 }
 
@@ -41,7 +45,7 @@ struct FrameBlock {                     // the same as Frame in shaders/common.h
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
 static_assert(sizeof(InstanceData) == 192 && sizeof(LightData) == 64);
-enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096 };
+enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192 };
 
 float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
@@ -154,6 +158,7 @@ SceneRenderer::~SceneRenderer() {
 }
 
 void SceneRenderer::drop(SceneAssets& a) {
+    a.simpler = {};
     for (Mesh& m : a.meshes) for (Buffer* b : {m.verts, m.index, m.skin}) if (b) dev.destroy(b);
     for (Mesh& m : a.meshes) dev.destroy(m.shape);
     for (Tex& t : a.textures) if (t.t) dev.destroy(t.t);
@@ -165,7 +170,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -255,6 +260,7 @@ SceneRenderer::Mesh& SceneRenderer::mesh(size_t i, MeshData& md) {
     g.index = dev.buffer(BufUse::Index, md.idx.size() * 4, 4, md.idx.data());
     if (!md.skin.empty() && md.skin.size() / 8 == md.verts.size() / 8) g.skin = dev.buffer(BufUse::Vertex, md.skin.size() * 4, 32, md.skin.data());
     g.count = (int)md.idx.size();
+    g.lods[0] = {0, g.count, 0};
     V3 lo(FLT_MAX, FLT_MAX, FLT_MAX), hi(-FLT_MAX, -FLT_MAX, -FLT_MAX);
     for (size_t k = 0; k + 7 < md.verts.size(); k += 8) {
         const float* p = &md.verts[k];
@@ -264,6 +270,49 @@ SceneRenderer::Mesh& SceneRenderer::mesh(size_t i, MeshData& md) {
     g.center = (lo + hi) * 0.5f;
     for (size_t k = 0; k + 7 < md.verts.size(); k += 8) g.radius = std::max(g.radius, (V3(md.verts[k], md.verts[k + 1], md.verts[k + 2]) - g.center).len());
     return g;
+}
+
+/** Makes simpler versions of the meshes, one after another, on a thread of their own. */
+void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
+    auto& job = own->simpler;
+    if (job.work.valid()) {
+        if (job.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        auto [idx, lods] = job.work.get();
+        Mesh& g = own->meshes[(size_t)job.mesh];
+        if (g.version != job.version || lods.empty()) return;
+        dev.destroy(g.index);
+        g.index = dev.buffer(BufUse::Index, idx.size() * 4, 4, idx.data());
+        for (size_t i = 0; i < lods.size(); i++) g.lods[i + 1] = lods[i];
+        g.lodCount = (int)lods.size() + 1;
+        return;
+    }
+    for (size_t i = 0; i < own->meshes.size() && i < meshes.size(); i++) {
+        Mesh& g = own->meshes[i];
+        if (!g.verts || g.simple || g.version != meshes[i].version) continue;
+        g.simple = true;
+        if (g.count < 600) continue;
+        job.mesh = (int)i;
+        job.version = g.version;
+        job.work = std::async(std::launch::async, [verts = meshes[i].verts, idx = meshes[i].idx, lock = meshes[i].keepBorder]() mutable {
+            std::vector<SceneAssets::Lod> lods;
+            const size_t n = verts.size() / 8, all = idx.size();
+            const float scale = meshopt_simplifyScale(verts.data(), n, 32), weights[5] = {0.4f, 0.4f, 0.4f, 0.2f, 0.2f};
+            std::vector<uint32_t> out(all), from = idx;
+            float before = 0;
+            for (int k = 0; k < 3; k++) {
+                float error = 0;
+                const size_t want = from.size() / 9 * 3;                                      // a third of the last one
+                const size_t m = meshopt_simplifyWithAttributes(out.data(), from.data(), from.size(), verts.data(), n, 32, &verts[3], 32, weights, 5, nullptr, want, k == 0 ? 0.01f : k == 1 ? 0.03f : 0.08f, lock ? meshopt_SimplifyLockBorder : 0, &error);
+                if (m < 36 || m > from.size() * 3 / 4) break;
+                before = std::max(before, error * scale);
+                lods.push_back({(int)idx.size(), (int)m, before});
+                from.assign(out.begin(), out.begin() + (std::ptrdiff_t)m);
+                idx.insert(idx.end(), from.begin(), from.end());
+            }
+            return std::make_pair(std::move(idx), std::move(lods));
+        });
+        return;
+    }
 }
 
 Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
@@ -337,7 +386,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         own->rayTrisOnCard = SIZE_MAX;
     }
     for (const Item3D& it : fd.items) {
-        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.color.a < 0.999f || it.mat.alpha == 2 || it.boneOffset >= 0) continue;
+        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind == 2 || it.color.a < 0.999f || it.mat.alpha == 2 || it.boneOffset >= 0) continue;
         const bool unlit = !it.lit || it.mat.unlit;
         if (unlit && !it.castShadow) continue;                                                // a painted sky
         Mesh& g = own->meshes[(size_t)it.mesh];
@@ -371,7 +420,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
             const float k = pc.w * (m.pattern == 2 || m.pattern == 5 ? 0.12f : 0.5f);
             t.color.x += (pc.x - t.color.x) * k; t.color.y += (pc.y - t.color.y) * k; t.color.z += (pc.z - t.color.z) * k;
         }
-        const int color = rayLayer(m.texAlbedo, textures), glow = rayLayer(m.texEmissive, textures);
+        const int color = rayLayer(m.kind == 1 ? m.texFar : m.texAlbedo, textures), glow = m.kind == 1 ? -1 : rayLayer(m.texEmissive, textures);
         t.emissive = {m.emissive.r * 2 + t.color.x * it.emissive * 2, m.emissive.g * 2 + t.color.y * it.emissive * 2, m.emissive.b * 2 + t.color.z * it.emissive * 2, m.alpha == 1 ? m.cutoff : -1};
         if (unlit) { t.emissive.x += t.color.x; t.emissive.y += t.color.y; t.emissive.z += t.color.z; t.color.x = t.color.y = t.color.z = 0; }
         t.uv = {m.uvScale[0], m.uvScale[1], m.texMR >= 0 ? 0 : m.metal, 0};
@@ -434,7 +483,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
             else if (kind == 3) { d.cmp = Cmp::GreaterEqual; d.blend = Blend::Alpha; }
         }
         bool first = true;
-        auto run = [&](int from, int to) {
+        auto run = [&](int from, int to, int lod) {
             if (first) {
                 first = false;
                 Pipeline* p = dev.pipeline(d);
@@ -449,21 +498,64 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
             }
             const uint32_t c[4] = {(uint32_t)from};
             dev.constants(2, c, sizeof c);
-            dev.drawIndexed(m.count, 0, 0, to - from);
+            const SceneAssets::Lod& l = m.lods[std::min(lod, m.lodCount - 1)];
+            dev.drawIndexed(l.count, l.first, 0, to - from);
             stats.draws++;
             stats.instances += to - from;
-            stats.triangles += m.count / 3 * (to - from);
+            stats.triangles += l.count / 3 * (to - from);
         };
         // neighbours that are seen are drawn together, small gaps are drawn too
-        int from = -1, last = -1;
+        int from = -1, last = -1, lod = 0;
         for (int i = b.first; i < b.first + b.count; i++) {
             const Sphere& s = spheres[(size_t)i];
             const bool seen = (s.always || sees(planes, s.c, s.r)) && (kind != 0 || s.casts) && (kind != 4 || s.selected);
-            if (!seen) { stats.culled++; if (from >= 0 && (i - last > 3 || kind == 4)) { run(from, last + 1); from = -1; } continue; }
+            if (!seen) { stats.culled++; if (from >= 0 && (i - last > 3 || kind == 4)) { run(from, last + 1, lod); from = -1; } continue; }
+            const int mine = kind == 0 ? s.shadowLod : s.lod;
+            if (from >= 0 && mine != lod) { run(from, last + 1, lod); from = -1; }
             if (from < 0) from = i;
+            lod = mine;
             last = i;
         }
-        if (from >= 0) run(from, last + 1);
+        if (from >= 0) run(from, last + 1, lod);
+    }
+}
+
+/** Grass on every terrain near the camera: tiles of blades that the vertex shader makes out of the heights and the paint of the ground. */
+void SceneRenderer::drawGrass(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, bool lit) {
+    constexpr int SIDE = 32;
+    for (const Ground& g : fd.grounds) {
+        if (g.grass <= 0 || g.size <= 0) continue;
+        Texture *heights = texture(g.heights, textures), *paint = texture(g.paint, textures);
+        if (!heights || !paint) continue;
+        PipeDesc d;
+        d.vs = "grassVs"; d.ps = !lit ? "grassPrePs" : quality.rays ? "grassRayPs" : "grassPs"; d.depth = Format::D32F;
+        if (lit) { d.color = {COLOR}; d.cmp = Cmp::Equal; } else { d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
+        dev.bind(dev.pipeline(d));
+        dev.bind(dev.set(1, std::vector<View>{heights, paint, {}, {}, {}, {}, {}, {}}));
+        const float scale = std::clamp(g.grassHeight / 0.45f, 0.4f, 4.0f);
+        for (int ring = 0; ring < 2; ring++) {
+            const float reach = ring ? quality.grassFar : quality.grassNear, gap = quality.grassGap * (ring ? 3.0f : 1.0f) * std::sqrt(scale), tile = gap * SIDE;
+            if (reach <= 0) continue;
+            const F4 color = lin(g.color, ring ? 2.0f : quality.level > 1 ? 4.0f : 3.0f);
+            const int cx = (int)std::floor(fd.camPos.x / tile), cz = (int)std::floor(fd.camPos.z / tile), n = (int)std::ceil(reach / tile);
+            for (int z = cz - n; z <= cz + n; z++) for (int x = cx - n; x <= cx + n; x++) {
+                const float mx = ((float)x + 0.5f) * tile, mz = ((float)z + 0.5f) * tile, dist = std::hypot(mx - fd.camPos.x, mz - fd.camPos.z);
+                if (dist > reach + tile * 0.71f || (ring && dist < quality.grassNear * 0.7f - tile * 0.71f)) continue;
+                if (std::fabs(mx - g.at.x) > g.size / 2 + tile / 2 || std::fabs(mz - g.at.z) > g.size / 2 + tile / 2) continue;
+                // the height of the ground under the middle of the tile
+                const TextureData& t = textures[(size_t)g.heights];
+                const int px = std::clamp((int)(((mx - g.at.x) / g.size + 0.5f) * (float)(t.w - 1)), 0, t.w - 1), pz = std::clamp((int)(((mz - g.at.z) / g.size + 0.5f) * (float)(t.h - 1)), 0, t.h - 1);
+                const uint8_t* q = &t.rgba[((size_t)pz * (size_t)t.w + (size_t)px) * 4];
+                const float y = g.at.y + g.low + (float)(q[0] << 8 | q[1]) / 65535 * g.range;
+                if (!sees(planes, V3(mx, y, mz), tile * 1.1f + g.grassHeight * 1.5f)) continue;
+                const float w = 0.011f * std::sqrt(scale) * (ring ? 3.2f : std::sqrt(quality.grassGap / 0.17f)), k[24] = {(float)x * SIDE, (float)z * SIDE, (float)SIDE, gap, g.grassHeight, w, reach * (ring ? 0.55f : 0.72f), reach, g.at.x, g.at.y, g.at.z, g.size, g.low, g.range, (float)g.points, g.grass, color.x, color.y, color.z, color.w, ring ? quality.grassNear * 0.9f : 0.0f};
+                dev.constants(1, k, sizeof k);
+                const int verts = ((int)color.w * 2 - 1) * 3;
+                dev.draw(verts, 0, SIDE * SIDE);
+                stats.draws++;
+                stats.triangles += verts / 3 * SIDE * SIDE;
+            }
+        }
     }
 }
 
@@ -534,13 +626,16 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.prevViewProj = v.hasLast ? v.lastViewProj : fb.viewProjStill;
     const V3 right(fd.view.m[0], fd.view.m[4], fd.view.m[8]), up(fd.view.m[1], fd.view.m[5], fd.view.m[9]), ahead(-fd.view.m[2], -fd.view.m[6], -fd.view.m[10]);
 
+    simplify(meshes);
     // ---- objects → instances, sorted so that equal ones are drawn together
     struct Order { uint64_t key; int item; float depth; };
     std::vector<Order> order;
+    std::vector<int> waters;
     order.reserve(fd.items.size());
     for (size_t i = 0; i < fd.items.size(); i++) {
         const Item3D& it = fd.items[i];
         if (it.mesh < 0 || (size_t)it.mesh >= meshes.size() || it.color.a <= 0.002f || !mesh((size_t)it.mesh, meshes[(size_t)it.mesh]).verts) continue;
+        if (it.mat.kind == 2) { waters.push_back((int)i); continue; }
         const bool blended = it.mat.alpha == 2 || it.color.a < 0.999f;
         uint64_t k = ((uint64_t)it.mesh + 1) << 32;
         for (int t : {it.mat.texAlbedo, it.mat.texNormal, it.mat.texMR, it.mat.texEmissive, it.mat.texOcc}) k = (k ^ (uint64_t)(t + 2)) * 0x9E3779B97F4A7C15ull, k ^= k >> 31;
@@ -593,6 +688,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (!it.lit || m.unlit) f |= UNLIT;
         if (m.alpha == 1) f |= CUT;
         if (skinned) f |= SKINNED;
+        if (m.kind == 1) { f |= TERRAIN; o.pattern = {m.extra[0], m.extra[1], m.extra[2], m.extra[3]}; o.pattern2 = {0, 1, 1, 1}; }
         if (it.selected) { f |= SELECTED; selection = true; }
         if (blended) f |= BLENDED;
         if (mirrored) f |= MIRRORED;
@@ -600,8 +696,26 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.flags[1] = (uint32_t)std::max(0, it.boneOffset);
         const float s = std::sqrt(std::max({it.model.dir(V3(1, 0, 0)).dot(it.model.dir(V3(1, 0, 0))), it.model.dir(V3(0, 1, 0)).dot(it.model.dir(V3(0, 1, 0))), it.model.dir(V3(0, 0, 1)).dot(it.model.dir(V3(0, 0, 1)))}));
         spheres[n] = {it.model.point(g.center), g.radius * s, it.castShadow, it.selected, skinned};
+        if (g.lodCount > 1) {
+            // the error in pixels at the nearest point of the object
+            const float dist = std::max(NEAR, (spheres[n].c - fd.camPos).len() - spheres[n].r), px1 = py * (float)H * 0.5f * s / dist;
+            for (int k = 1; k < g.lodCount; k++) {
+                if (g.lods[k].error * px1 < quality.lodPixels) spheres[n].lod = (uint8_t)k;
+                if (g.lods[k].error * px1 < quality.lodPixels * 2) spheres[n].shadowLod = (uint8_t)k;
+            }
+        }
     }
     v.lastModel.swap(models);
+    for (int i : waters) {
+        const Item3D& it = fd.items[(size_t)i];
+        InstanceData o{};
+        rows(it.model, o.now);
+        rows(it.model, o.before);
+        o.color = lin(it.color, it.color.a);
+        o.emissive = {0.9f, 0.95f, 1, 0};
+        o.pattern = {it.mat.extra[0], it.mat.extra[1], it.mat.extra[2], it.mat.extra[3]};
+        inst.push_back(o);
+    }
     fill(instances, BufUse::Storage, inst.data(), inst.size() * sizeof(InstanceData), sizeof(InstanceData));
     {
         std::vector<float> b(fd.bones.size() / 16 * 12);
@@ -757,6 +871,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.pass(p);
         dev.bind(dev.set(0, none));
         drawBatches(fd, textures, camPlanes, 1, Format::None, Format::D32F);
+        drawGrass(fd, textures, camPlanes, false);
         dev.endPass();
     }
     if (quality.rays) {
@@ -822,6 +937,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.pass(p);
         dev.bind(dev.set(0, lit));
         drawBatches(fd, textures, camPlanes, 2, COLOR, Format::D32F);
+        drawGrass(fd, textures, camPlanes, true);
         PipeDesc d;
         d.vs = "fullVs"; d.ps = "skyPs"; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual;
         dev.bind(dev.pipeline(d));
@@ -833,6 +949,37 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         full("hazePs", {v.depth, {}, {}, {}, sunMap}, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze");
         const float b[16] = {1 / (float)v.haze->d.w, 1 / (float)v.haze->d.h};
         full("hazeOverPs", {v.depth, v.haze}, b, sizeof b, {v.color, 0, 0, Load::Keep}, COLOR, Blend::Premultiplied, "haze");
+    }
+    if (!waters.empty()) {
+        if (!v.under) v.under = dev.texture({v.w, v.h, COLOR, 1, 1, SAMPLED | TARGET, false, "under water"});
+        full("copyPs", {v.color}, nullptr, 0, {v.under}, COLOR, Blend::Off, "water");
+        // seen from below the sheet is drawn too; its own waves do not hide each other much, so it needs no depth of its own
+        PassDesc p;
+        p.color = {{v.color, 0, 0, Load::Keep}};
+        p.depth = {v.depth, 0, 0, Load::Keep};
+        p.depthReadOnly = true;
+        p.reads = litReads;
+        p.reads.push_back(v.depth);
+        p.reads.push_back(v.under);
+        p.name = "water";
+        dev.pass(p);
+        dev.bind(dev.set(0, lit));
+        PipeDesc d;
+        d.vs = "waterVs"; d.ps = "waterPs"; d.layout = Layout::Mesh; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual; d.blend = Blend::Alpha;
+        dev.bind(dev.pipeline(d));
+        std::vector<View> s(8);
+        s[5] = v.under; s[6] = v.depth;
+        dev.bind(dev.set(1, s));
+        for (size_t i = 0; i < waters.size(); i++) {
+            const Mesh& g = own->meshes[(size_t)fd.items[(size_t)waters[i]].mesh];
+            dev.vertices(g.verts);
+            dev.indices(g.index);
+            const uint32_t c[4] = {(uint32_t)(order.size() + i)};
+            dev.constants(2, c, sizeof c);
+            dev.drawIndexed(g.lods[0].count, 0);
+            stats.draws++;
+        }
+        dev.endPass();
     }
     const bool blended = !batches.empty() && batches.back().blended;
     if (blended || !fd.particles.empty()) {
