@@ -162,7 +162,12 @@ public:
     /** Sets the fields of an object from its JSON description (editor: Inspector). */
     void applyEntityJson(int id, const Json& e);
     void addEntityJson(const Json& e);
-    void removeEntity(int id);
+    void removeEntity(int id) { removeEntities({id}); }
+    void removeEntities(const std::vector<int>& ids);
+    /** Makes one object the child of another; for the editor, after addEntityJson(). */
+    void linkParent(int id, int parent);
+    /** The first thing on a ray, bodies and things that are only seen; the objects in `without` do not count. */
+    bool surface(V3 from, V3 dir, const std::set<int>& without, V3& at, V3& normal, float reach = 2000);
     /** Ray from a screen pixel → object id (0 = nothing). */
     int pick(float px, float py);
     void setEditorCamera(V3 pos, V3 target, float fovDeg, V3 up = V3(0, 1, 0)) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; camUp = up; }
@@ -178,7 +183,9 @@ public:
     void showFilm(bool on) { filmShown = on; }
     /** For what follows from the time alone: clouds, water. */
     void setTime(double t) { time = t; }
-    void setSelected(int id) { selectedId = id; }
+    void setSelected(int id, std::set<int> more = {}) { selectedId = id; selectedMore = std::move(more); }
+    /** Objects that pick() does not see. */
+    void setLocked(std::set<int> ids) { locked = std::move(ids); }
     bool isEditMode() const { return editMode; }
     /** Touch screen: the virtual pad of use_pad() is drawn and handled (PC: keyboard/hardware gamepad). */
     void setTouchUi(bool on) { touchUi = on; }
@@ -283,6 +290,12 @@ private:
     bool editMode = false;
     bool touchUi = true;
     int selectedId = 0;
+    std::set<int> selectedMore, locked;
+    std::vector<vx::ObjStr*> fieldNames;
+    void nameFields();
+    long long placedIn = -1;                               // the frame in which bodies were put in place for surface()
+    std::unordered_map<int, Entity*> byId;                 // a guess that findById() checks
+    bool rayAll(V3 o, V3 d, float max, float radius, const Entity* skip, RayHit& best);
     void applyEnvironment(const Json& env);
     vx::Value callNative(const char* name, std::vector<vx::Value> args, std::vector<std::pair<std::string, vx::Value>> kw = {});
     vx::Value jsonToValue(const Json& j);
@@ -399,6 +412,9 @@ struct Entity {
     V3 force, impulse, impulsePos, twist;   // pushes since the last step
     bool impulseAt = false;
     uint32_t order = 0;          // when it was made
+    float placedAs[9] = {-1e30f};      // place, turn and size that `placed` was made of
+    M4 placed = M4::identity();
+    uint64_t seen = 0;           // what its fields were when they were read (Engine::sync)
     // water
     float waves = 0.25f, waveLength = 9, waveDir = 0.6f, foam = 0.8f, clearness = 3;
     bool wet = false;

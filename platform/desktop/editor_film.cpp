@@ -1414,6 +1414,11 @@ void Editor::filmDialogs() {
                 rayRows(r.rays, r.rayParts, -1, labelWidth, labelWidth + 300);
                 if (r.rays == RaysPath && r.film.samples < 64) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Path tracing wants 64 pictures for a frame or more, otherwise there is grain"); ImGui::PopTextWrapPos(); }
             }
+            label("Ready early");
+            bool early = !settings()["film_careful"].boolean(false);
+            if (ImGui::Checkbox("##early", &early)) remember("film_careful", !early);
+            ImGui::SameLine();
+            ImGui::TextDisabled("when more pictures change nothing one can see: two to three times faster");
             if (kinds[(size_t)r.kind].quality) { label("Quality of the file"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
             label("Only a part");
             ImGui::Checkbox("##part", &r.part);
@@ -1437,6 +1442,7 @@ void Editor::filmDialogs() {
                     r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file + kinds[(size_t)r.kind].end));
                     if (kinds[(size_t)r.kind].codec == std::string("png")) r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file) / fs::u8path(file + ".png"));
                     r.order.quality = r.quality; r.order.codec = kinds[(size_t)r.kind].codec; r.order.level = r.level; r.order.rays = r.rays; r.order.rayParts = r.rayParts;
+                    r.order.careful = settings()["film_careful"].boolean(false);
                     if (r.part) { r.order.from = r.recordFrom; r.order.to = r.recordTo; }
                     r.says.clear(); r.made.clear();
                     filmRun(false);
@@ -1457,7 +1463,7 @@ void Editor::filmWork() {
     FilmRoom& r = *room;
     if (r.start) { r.start = false; r.stopped = false; r.maker = std::make_unique<FilmMaker>(dev, proj, project::folderReader(path), r.order); }
     if (!r.maker) return;
-    if (r.maker->work(0.08)) return;
+    if (r.maker->work(0.22)) return;
     const std::string e = r.maker->error();
     char t[96];
     snprintf(t, sizeof t, T("%d frames in %.0f s"), r.maker->frames(), r.maker->seconds());

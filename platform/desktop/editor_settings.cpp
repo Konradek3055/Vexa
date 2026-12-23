@@ -15,6 +15,7 @@
 #include "settings.h"
 
 #include "lang.h"
+#include "shortcuts.h"
 
 namespace vxe {
 
@@ -167,9 +168,10 @@ void general(Rows& r, Shell& shell, bool inEditor) {
         ImGui::EndCombo();
     }
     r.label("Colour");
+    const bool narrow = r.w < 260;
     for (int i = 0; i < IM_ARRAYSIZE(ACCENTS); i++) {
         const Accent& a = ACCENTS[i];
-        if (i) ImGui::SameLine(0, 6);
+        if (i && (i % 4 || ImGui::GetContentRegionAvail().x > 0) && !(narrow && i % 4 == 0)) ImGui::SameLine(0, 6); else if (i) ImGui::SetCursorPosX(r.at);
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##accent", ImVec2(26, 26))) { r.keep("accent", std::string(a.name)); applyTheme(shell.phone); }
@@ -307,8 +309,46 @@ void keys(Rows& r) {
         ImGui::EndTable();
     };
     list("Scene", {{"Right button + mouse", "looking around"}, {"Right button + W S A D, Q E", "flying (Shift: faster, wheel: speed)"}, {"Alt + left button", "around a point"}, {"Middle button", "moving the view"}, {"Wheel", "nearer and farther"},
-                   {"F", "to the selected object"}, {"Q  W  E  R  T", "hand, move, rotate, scale, all at once"}, {"Ctrl while dragging", "steps on or off"}});
-    list("Editor", {{"Ctrl+S", "save"}, {"Ctrl+O", "open"}, {"Ctrl+N", "new project"}, {"Ctrl+Z", "undo"}, {"Ctrl+Y", "redo"}, {"Ctrl+D", "duplicate"}, {"Delete", "delete"}, {"F2", "rename"}, {"Ctrl+P, F5", "start and stop the game"}, {"F12", "picture of the scene"}, {"Ctrl+,", "settings"}, {"Ctrl+K", "find anything"}});
+                   {"Ctrl while dragging", "steps on or off"}, {"Shift + the middle of the arrows", "over what is under the mouse"}, {"Drag in the empty scene", "a frame: selects what is in it"},
+                   {"Shift or Ctrl + click", "one more object"}, {"Ctrl+1 … 9", "remember the view"}, {"1 … 9", "go to the view"}});
+    ImGui::SeparatorText(T("Your keys"));
+    ImGui::TextDisabled("Click a key, then press the one you want. Esc leaves it as it is.");
+    static std::string waits;
+    if (!waits.empty() && !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) waits.clear();
+    if (ImGui::BeginTable("own keys", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("##w", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("##k", ImGuiTableColumnFlags_WidthFixed, 150);
+        ImGui::TableSetupColumn("##r", ImGuiTableColumnFlags_WidthFixed, 70);
+        for (Shortcut& s : shortcuts()) {
+            ImGui::PushID(s.id);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(T(s.name));
+            const Shortcut* same = nullptr;
+            for (const Shortcut& o : shortcuts()) if (&o != &s && o.now == s.now) same = &o;
+            if (same) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.62f, 0.35f, 1), T("the same as: %s"), T(same->name)); }
+            ImGui::TableNextColumn();
+            if (waits == s.id) {
+                ImGui::PushStyleColor(ImGuiCol_Button, accentVec(0.5f));
+                ImGui::Button(L("Press a key…"), ImVec2(-1, 0));
+                ImGui::PopStyleColor();
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) waits.clear();
+                else for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; k++) {
+                    if (k == ImGuiKey_Escape || (k >= ImGuiKey_LeftCtrl && k <= ImGuiKey_RightSuper) || (k >= ImGuiKey_GamepadStart && k < ImGuiKey_NamedKey_END) || !ImGui::IsKeyPressed((ImGuiKey)k, false)) continue;
+                    keepShortcut(s, k | (ImGui::GetIO().KeyMods & ~ImGuiMod_Super));
+                    waits.clear();
+                    break;
+                }
+            } else if (ImGui::Button(chordName(s.now).c_str(), ImVec2(-1, 0))) waits = s.id;
+            ImGui::TableNextColumn();
+            if (s.now != s.usual && ImGui::Button("As it was", ImVec2(-1, 0))) keepShortcut(s, s.usual);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (choosingKey && waits.empty()) choosingKey = false;             // one frame later, so that the new key does not act at once
+    else choosingKey = !waits.empty();
     list("Mouse and files", {{"A file onto the window", "import of a model, texture, sound or script"}, {"A file of the project onto an object", "texture, model or behaviour of the object"}});
 }
 

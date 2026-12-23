@@ -12,6 +12,7 @@
 #include "settings.h"
 
 #include "lang.h"
+#include "shortcuts.h"
 
 namespace vxe {
 
@@ -95,7 +96,7 @@ bool Editor::lightPanel() {
     }
     labelWidth = before;
     if (ch && !play) { rebuild(); dirty = true; setTitle(); }
-    if (!ImGui::IsAnyItemActive()) snapshot();
+    keepWhenIdle(ch);
     return ch;
 }
 
@@ -113,23 +114,31 @@ void Editor::finder() {
     std::vector<Found> all;
     const auto act = [&](const char* icon, const char* n, std::function<void()> go, const char* key = "") { all.push_back({T(n), *key ? key : T("Action"), icon, std::move(go)}); };
     const auto page = [&](const char* n, int which) { act("sliders", n, [this, which] { settingsPage->open(which); showSettings = true; }, T("Settings")); };
-    act("play", play ? "Stop the game" : "Run the game", [this] { if (play) stopPlay(); else startPlay(); }, "Ctrl+P");
-    act("save", "Save", [this] { if (!path.empty()) saveProject(path); }, "Ctrl+S");
-    act("undo", "Undo", [this] { doUndo(); }, "Ctrl+Z");
-    act("redo", "Redo", [this] { doRedo(); }, "Ctrl+Y");
+    act("play", play ? "Stop the game" : "Run the game", [this] { if (play) stopPlay(); else startPlay(); }, keysOf("play"));
+    act("save", "Save", [this] { if (!path.empty()) saveProject(path); }, keysOf("save"));
+    act("undo", "Undo", [this] { doUndo(); }, keysOf("undo"));
+    act("redo", "Redo", [this] { doRedo(); }, keysOf("redo"));
     act("play", "Export the game", [this] { showBuild = true; });
     act("scene", "All projects", [this] { leave(); });
     if (!shell.phone) {
         act("scene", filmOn() ? "The game section" : "The film section", [this] { showFilm(!filmOn()); });
         act("cube", "Lesson: the first game", [this] { startLesson(0); });
         act("cube", "Lesson: the first film", [this] { startLesson(1); });
-        act("image", T("Picture of the scene"), [this] { wantShot = true; }, "F12");
+        act("image", T("Picture of the scene"), [this] { wantShot = true; }, keysOf("picture"));
         act("scene", "Restore the window layout", [this] { resetLayout(); });
         if (filmOn()) act("scene", "Make a video", [this] { room->showRender = true; });
     }
     act("grid", showGrid ? "Hide the grid" : "Show the grid", [this] { showGrid = !showGrid; });
     act("cube", showColliders ? "Hide colliders and lights" : "Show colliders and lights", [this] { showColliders = !showColliders; });
     if (!play) {
+        act("grid", "Arrange", [this] { showArrange = true; }, keysOf("arrange"));
+        if (selected) {
+            act("cube", "Put on the ground", [this] { toGround(chosenTop()); }, keysOf("ground"));
+            act("folder", "Group", [this] { groupChosen(); }, keysOf("group"));
+            act("cube", "Copy", [this] { copyChosen(); }, keysOf("copy"));
+            act("lock", "Lock or unlock", [this] { lockChosen(); }, keysOf("lock"));
+        }
+        act("cube", "Paste", [this] { pasteObjects(); }, keysOf("paste"));
         static const char* const shapes[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "capsule", "torus"};
         static const char* const called[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Capsule", "Torus"};
         for (int i = 0; i < 8; i++) all.push_back({T(called[i]), T("New object"), "plus", [this, i] { Json e = project::newEntity(proj, shapes[i]); e.set("name", std::string(called[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }});

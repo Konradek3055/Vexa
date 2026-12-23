@@ -723,6 +723,22 @@ float4 gatherFramePs(Full i) : SV_Target {
     const float3 c = T0.Load(int3(i.pos.xy, 0)).rgb;
     return float4(lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c)) * A.x, A.x);
 }
+/** What is still uncertain in a square of 16 pixels: T0 all pictures, T1 every second one. As the eye sees it, after the curve of the screen. */
+float4 doubtPs(Full i) : SV_Target {
+    const int2 at = int2(i.pos.xy) * 16;
+    float sum = 0.0, m1 = 0.0, m2 = 0.0;
+    [loop] for (int k = 0; k < 64; k++) {
+        const int2 p = min(at + int2(k % 8 * 2 + (k / 8) % 2, k / 8 * 2), int2(A.xy) - 1);
+        const float4 a = T0.Load(int3(p, 0)), b = T1.Load(int3(p, 0));
+        const float3 x = pow(saturate(a.rgb / max(a.a, 1e-6)), 1.0 / 2.2), y = pow(saturate(b.rgb / max(b.a, 1e-6)), 1.0 / 2.2), d = x - y;
+        sum += dot(d * d, float3(0.3, 0.55, 0.15));
+        const float g = dot(x, float3(0.3, 0.55, 0.15));
+        m1 += g; m2 += g * g;
+    }
+    // between many edges the eye forgives more than on a plain wall
+    const float busy = sqrt(max(m2 / 64.0 - m1 * m1 / 4096.0, 0.0)) * 255.0;
+    return float4(saturate(sqrt(sum / 64.0) * 32.0 / (1.0 + 0.07 * busy)), 0.0, 0.0, 1.0);
+}
 float4 developPs(Full i) : SV_Target {
     const float4 s = T0.Load(int3(i.pos.xy, 0));                    // a: how many were gathered
     const float3 l = saturate(s.rgb / max(s.a, 1e-6));

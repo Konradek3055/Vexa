@@ -970,6 +970,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         begin = end;
     }
 
+    if (holdShadows && held.cascades == cascades) for (int c = 0; c < cascades; c++) { fb.cascade[c] = held.cascade[c]; fb.cascadeEnd[c] = held.end[c]; fb.cascadeTexel[c] = held.texel[c]; }
+    else { held.cascades = cascades; for (int c = 0; c < cascades; c++) { held.cascade[c] = fb.cascade[c]; held.end[c] = fb.cascadeEnd[c]; held.texel[c] = fb.cascadeTexel[c]; } }
+
     // ---- lamps: those that can be seen, the most important ones with shadows
     struct Lamp { const Light* l; float score; int map; };
     std::vector<Lamp> lamps;
@@ -1519,6 +1522,12 @@ void SceneRenderer::gather(Texture* sum, Texture* from, float weight, bool first
     if (!ready) init();
     const float k[16] = {weight};
     full("gatherFramePs", {from}, k, sizeof k, {sum, 0, 0, first ? Load::Clear : Load::Keep}, sum->d.format, Blend::Add, "film: gather");
+}
+
+void SceneRenderer::compare(Texture* sum, Texture* half, Texture* to) {
+    if (!ready) init();
+    const float k[16] = {(float)sum->d.w, (float)sum->d.h};
+    full("doubtPs", {sum, half}, k, sizeof k, {to}, to->d.format, Blend::Off, "film: how sure");
 }
 
 void SceneRenderer::develop(Texture* sum, Texture* to, float grain, int frame) {

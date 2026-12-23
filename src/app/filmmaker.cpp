@@ -1,6 +1,7 @@
 #include "filmmaker.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -31,6 +32,21 @@ FilmSample filmSample(int i, int n) {
     const double a = j * 2.399963229728653, d = std::sqrt((j + 0.5) / n);
     s.lensX = (float)(std::cos(a) * d);
     s.lensY = (float)(std::sin(a) * d);
+    return s;
+}
+
+/** The same for any number of pictures: the more there are, the better they are spread, whenever one stops (Roberts' sequence). */
+FilmSample filmSampleOn(int i) {
+    static const double G = 1.1347241384015194;                     // the root of x^6 = x + 1: five values that never fall into step
+    double u[5], k = 1;
+    for (double& x : u) { k /= G; x = 0.5 + k * (i + 1); x -= std::floor(x); }
+    const auto tent = [](double x) { return (float)(x < 0.5 ? std::sqrt(2 * x) - 1 : 1 - std::sqrt(2 - 2 * x)); };
+    FilmSample s;
+    s.time = u[0] - 0.5;
+    s.x = tent(u[1]) * 0.85f;
+    s.y = tent(u[2]) * 0.85f;
+    s.lensX = (float)(std::cos(u[3] * 6.283185307179586) * std::sqrt(u[4]));
+    s.lensY = (float)(std::sin(u[3] * 6.283185307179586) * std::sqrt(u[4]));
     return s;
 }
 
@@ -67,7 +83,7 @@ bool filmRayPart(RayParts& parts, const std::string& n) {
 Quality filmQuality(int level, const gpu::Caps&) {
     Quality q = Quality::of(std::clamp(level, 0, 3));
     q.scale = 1;
-    q.lodPixels = 0;
+    q.lodPixels = 0.35f;                    // a third of a pixel: nobody sees it, and what is far away costs a part
     if (level >= 2) { q.shadowSize = 4096; q.lampSize = std::max(q.lampSize, 1024); q.lampMaps = std::max(q.lampMaps, 16); q.grassNear = 70; q.grassFar = 260; q.grassGap = 0.13f; }
     return q;
 }
@@ -209,6 +225,8 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     using namespace gpu;
     one = dev.texture({order.width, order.height, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "film: one of many"});
     sum = dev.texture({order.width, order.height, r.phone ? Format::RGBA16F : Format::RGBA32F, 1, 1, SAMPLED | TARGET, false, "film: gathered"});
+    half = dev.texture({order.width, order.height, r.phone ? Format::RGBA16F : Format::RGBA32F, 1, 1, SAMPLED | TARGET, false, "film: every second one"});
+    doubt = dev.texture({(order.width + 15) / 16, (order.height + 15) / 16, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "film: how sure"});
     shown = dev.texture({order.width, order.height, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "film: frame"});
     began = clockNow();
 }
@@ -219,7 +237,7 @@ void FilmMaker::drop() {
     dev.wait();
     r.drop(view);
     r.drop(assets);
-    for (gpu::Texture** t : {&one, &sum, &shown}) if (*t) { dev.destroy(*t); *t = nullptr; }
+    for (gpu::Texture** t : {&one, &sum, &shown, &half, &doubt}) if (*t) { dev.destroy(*t); *t = nullptr; }
 }
 
 void FilmMaker::cancel() {
@@ -254,6 +272,17 @@ void FilmMaker::draw(double t, const FilmSample& s) {
     r.draw(view, assets, fd, eng->meshes(), eng->textures(), one);
 }
 
+/** Would more pictures still change the frame? All of them are compared with every second one: that difference is as large as what is still wrong. */
+bool FilmMaker::settled() {
+    if (!dev.read(doubt, px) || px.empty()) return false;
+    int count[256] = {};
+    const size_t blocks = px.size() / 4;
+    for (size_t i = 0; i < blocks; i++) count[px[i * 4]]++;
+    const auto above = [&](int v) { size_t n = 0; for (int i = v; i < 256; i++) n += (size_t)count[i]; return n; };
+    // 32 = one of the 256 steps of a screen. One block in a hundred may be off by more than 1.7 of them, one in a thousand by more than 3.5
+    return above(55) <= blocks / 100 + 1 && above(112) <= blocks / 1000 + 1;
+}
+
 bool FilmMaker::work(double budget) {
     const double until = clockNow() + budget;
     while (!done) {
@@ -261,14 +290,27 @@ bool FilmMaker::work(double budget) {
         const double t = order.from + now / order.fps;
         if (now == 0 && sample == 0) for (int i = 0; i < 3; i++) draw(t, {});                  // sky, light and reflections from the first picture on
         if (sample == 0) moves = false;
-        draw(t, filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
+        r.holdShadows = sample > 0;
+        const bool measured = !order.careful && order.samples > 8;
+        if (sample == 0) look = std::max(8, needed * 3 / 4) & ~1;
+        draw(t, measured ? filmSampleOn(sample) : filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
         r.gather(sum, one, 1, sample == 0);
         const int enough = order.careful || moves || order.rays == RaysPath ? order.samples : std::min(order.samples, r.quality.rays ? 40 : 24);        // only edges have to become smooth
-        const bool whole = ++sample >= enough;
+        if (measured && std::popcount((unsigned)sample) % 2 == 0) r.gather(half, one, 1, sample == 0);
+        bool whole = ++sample >= enough;
+        const bool asks = measured && !whole && sample >= look && sample % 2 == 0;
+        if (asks) r.compare(sum, half, doubt);
         if (whole) r.develop(sum, shown, grain, now);
         dev.end();
+        if (asks) {
+            whole = settled();
+            look = sample + std::max(2, sample / 4) + (sample + std::max(2, sample / 4)) % 2;
+            if (whole && dev.begin(false)) { r.develop(sum, shown, grain, now); dev.end(); }
+        }
         if (!eng->error().empty()) { err = eng->error(); cancel(); break; }
         if (whole) {
+            made += sample;
+            needed = sample;
             sample = 0;
             if (!dev.read(shown, px)) { err = "The picture cannot be read from the graphics card"; cancel(); break; }
             if (!video->frame(px.data())) { err = video->error; cancel(); break; }
@@ -286,7 +328,7 @@ bool FilmMaker::work(double budget) {
 
 double FilmMaker::seconds() const { return clockNow() - began; }
 double FilmMaker::left() const {
-    const double part = ((double)now + (double)sample / std::max(1, order.samples)) / std::max(1, total);
+    const double part = ((double)now + (double)sample / std::max(1, std::max(needed, sample + 1))) / std::max(1, total);
     return part > 0.001 ? seconds() / part * (1 - part) : 0;
 }
 

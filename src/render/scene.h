@@ -103,6 +103,8 @@ public:
     /** One of many pictures that become one frame of a film: adds `from` to `sum` (RGBA32F), as light and not as numbers of a screen. `first`: clears it before. */
     void gather(gpu::Texture* sum, gpu::Texture* from, float weight, bool first);
     /** The frame that was gathered, for a screen or a file. */
+    /** How far `sum` is from `half` (every second picture of it), for squares of 16 pixels: red, 32 = one step of a screen. */
+    void compare(gpu::Texture* sum, gpu::Texture* half, gpu::Texture* to);
     void develop(gpu::Texture* sum, gpu::Texture* to, float grain = 0, int frame = 0);
     void drop(ViewState& v);
     void drop(SceneAssets& a);
@@ -120,6 +122,7 @@ public:
     int rayWish = -1;
     RayParts rayParts;
     bool exact = false;                      // films: nothing is spread over several frames
+    bool holdShadows = false;                // films: the maps of the shadows keep their place for all pictures of a frame, although the camera moves a little
     bool phone = false;                      // follow() takes the smaller settings for phones
 
     /** Who makes the picture smooth and large. One that is missing here, or stops working, is the engine's own again. */
@@ -143,6 +146,7 @@ private:
     gpu::Device& dev;
     int askedFor = -1, askedRays = -1;
     signed char askedParts[RAY_PARTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
+    struct Held { int cascades = 0; M4 cascade[4]; float end[4] = {}, texel[4] = {}; std::vector<std::pair<V3, V3>> lampAt; std::vector<M4> lamp; } held;
     std::vector<uint64_t> drawnShadows;     // what each layer of the shadow maps shows: one where nothing moved is not drawn again
     bool ready = false, pacing = false;
     float paced = 1, paceSum = 0, paceBefore = 0;

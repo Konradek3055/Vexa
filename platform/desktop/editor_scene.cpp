@@ -10,10 +10,9 @@
 #include <cmath>
 
 #include "lang.h"
+#include "shortcuts.h"
 
 namespace vxe {
-
-namespace {
 
 // rotation matrix (Y·X·Z as in the engine) → Euler angles in degrees
 V3 eulerFrom(const M4& m) {
@@ -26,6 +25,8 @@ V3 eulerFrom(const M4& m) {
     const float k = 57.2957795f;
     return {x * k, y * k, z * k};
 }
+
+namespace {
 
 M4 axisAngle(V3 a, float deg) {
     a = a.norm();
@@ -331,11 +332,12 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
         }
         if (kind == TURN && hover < 4) { ringAngle(hover, gizmoStartAngle); gizmoLastAngle = gizmoStartAngle; for (int i = 0; i < 3; i++) gizmoAxes[i] = ringAxis(hover); }
         // Alt + drag = copy (as in Unreal)
-        if (io.KeyAlt) { int keep = selected; duplicateEntity(keep); gizmoStartVal = *selEntity(); }
+        if (io.KeyAlt) { duplicateChosen(V3()); gizmoStartVal = *selEntity(); }
+        matesBegin();
         return true;
     }
     if (gizmoAxis < 0) return hover >= 0;
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { gizmoAxis = -1; snapshot(); return true; }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { gizmoAxis = -1; mates.clear(); snapshot(); return true; }
     Json& ent = *selEntity();
     const Json& st = gizmoStartVal;
     if (kind == MOVE) {
@@ -352,8 +354,14 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
         if (snapNow) { np.x = std::round(np.x / snapMove) * snapMove; np.y = std::round(np.y / snapMove) * snapMove; np.z = std::round(np.z / snapMove) * snapMove;
             // only the axes being moved
             if (gizmoAxis < 3 && !local) { if (gizmoAxis != 0) np.x = p0.x; if (gizmoAxis != 1) np.y = p0.y; if (gizmoAxis != 2) np.z = p0.z; } }
+        if (gizmoAxis == 6 && io.KeyShift) {
+            // Shift and the middle: over whatever is under the mouse, standing on it
+            V3 hit, n, lo, hi;
+            if (edit->surface(ro, rd, withChildren(chosen()), hit, n) && boundsOf(selected, lo, hi)) np = p0 + toParent(hit + V3(0, c.y - lo.y, 0) - gizmoStartPos);
+        }
         ent.set("pos", v3j(np));
         applySelected();
+        matesFollow();
     } else if (kind == TURN) {
         const M4 before = parentRot * M4::rotate(jv3(st["rot"], 0));
         M4 now;
@@ -375,6 +383,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
         }
         ent.set("rot", v3j(eulerFrom(inverse(parentRot) * now)));
         applySelected();
+        matesFollow();
     } else if (kind == SCALE) {
         V3 s0 = jv3(st["scale"], 1);
         V3 ns = s0;
@@ -392,6 +401,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
         if (snapNow) { ns.x = std::max(snapScale, std::round(ns.x / snapScale) * snapScale); ns.y = std::max(snapScale, std::round(ns.y / snapScale) * snapScale); ns.z = std::max(snapScale, std::round(ns.z / snapScale) * snapScale); }
         ent.set("scale", v3j(ns));
         applySelected();
+        matesFollow();
     }
     return true;
 }
@@ -450,7 +460,10 @@ void Editor::sceneView(float dt) {
     bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h && (shell.phone || std::hypot(mx - ((float)w - 48), my - 48) > 42);        // the ball in the corner takes its own clicks
     if (filmOn() && ImGui::IsMouseHoveringRect(room->insetA, room->insetB)) hovered = false;
     bool focused = ImGui::IsWindowFocused();
-    static bool flying = false, orbiting = false, panning = false;
+    static bool flying = false, orbiting = false, panning = false, framing = false;
+    static ImVec2 frameFrom;
+    static std::vector<int> frameBase, frameNow;
+    bool frameDrawn = false;
     // ---- camera
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { flying = true; ImGui::SetWindowFocus(); }
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyAlt) orbiting = true;
@@ -464,7 +477,7 @@ void Editor::sceneView(float dt) {
         const bool two = shell.fingers >= 2;
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { turning = true; moved = 0; }
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (turning && moved < 12 && hovered && gizmoAxis < 0 && !terrainOn()) { edit->setEditorCamera(camEye, pivot(), viewFov, viewUp); select(edit->pick(mx, my)); }         // a tap
+            if (turning && moved < 12 && hovered && gizmoAxis < 0 && !terrainOn()) { edit->setEditorCamera(camEye, pivot(), viewFov, viewUp); edit->setLocked(lockedOnes()); if (const int id = edit->pick(mx, my); id || !manyTaps) select(id, manyTaps); }         // a tap
             turning = false;
         }
         if (two) {
@@ -509,13 +522,7 @@ void Editor::sceneView(float dt) {
         pivotDist = nd;
     }
     if (focused && !flying && !io.WantTextInput && !play) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Q)) gizmoMode = 0;
-        if (ImGui::IsKeyPressed(ImGuiKey_W)) gizmoMode = 1;
-        if (ImGui::IsKeyPressed(ImGuiKey_E)) gizmoMode = 2;
-        if (ImGui::IsKeyPressed(ImGuiKey_R)) gizmoMode = 3;
-        if (ImGui::IsKeyPressed(ImGuiKey_T)) gizmoMode = 4;
-        if (ImGui::IsKeyPressed(ImGuiKey_F) && selected) focusSelected();
-        if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selected) deleteEntity(selected);
+        objectKeys(true);
     }
     // ---- handles and picking
     bool gizmoHot = false;
@@ -524,8 +531,37 @@ void Editor::sceneView(float dt) {
     else if (!play && selected && !terrainOn() && !flying && !orbiting) gizmoHot = gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, false);
     if (!shell.phone && !play && hovered && !flying && !orbiting && gizmoMode != 0 && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !gizmoHot) {
         edit->setEditorCamera(camEye, pivot(), viewFov, viewUp);
-        int id = edit->pick(mx, my);
-        select(id);
+        edit->setLocked(lockedOnes());
+        const int id = edit->pick(mx, my);
+        const bool more = io.KeyShift || io.KeyCtrl;
+        frameBase = more ? chosen() : std::vector<int>();
+        if (id || !more) select(id, more);
+        framing = true;
+        frameFrom = ImVec2(mx, my);
+    }
+    // a frame that is drawn with the mouse takes everything whose middle is in it
+    if (framing) {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || gizmoAxis >= 0 || play) framing = false;
+        else if (std::hypot(mx - frameFrom.x, my - frameFrom.y) > 7) {
+            const float x0 = std::min(mx, frameFrom.x), x1 = std::max(mx, frameFrom.x), y0 = std::min(my, frameFrom.y), y1 = std::max(my, frameFrom.y);
+            std::vector<int> in = frameBase;
+            for (const Json& o : sceneJson()["entities"].items()) {
+                const int oid = (int)o["id"].num();
+                const std::string shape = o["shape"].str();
+                V3 at;
+                float x, y;
+                if (o["locked"].boolean(false) || (o["model"].str().empty() && (shape == "plane" || shape == "water")) || !edit->entityMiddle(oid, at) || !toScreen(at, x, y, (float)w, (float)h)) continue;
+                if (x > x0 && x < x1 && y > y0 && y < y1 && std::find(in.begin(), in.end(), oid) == in.end()) in.push_back(oid);
+            }
+            if (in != frameNow) { selectThese(in); frameNow = in; }
+            frameDrawn = true;
+        }
+        if (!framing) frameNow.clear();
+    }
+    if (filmOn() && room->maker && sceneRT.view.hasLast) {          // a video is being made: the card belongs to it, the scene stays as it was seen last
+        ImGui::Image((ImTextureID)(intptr_t)sceneRT.color, ImVec2((float)w, (float)h));
+        ImGui::End();
+        return;
     }
     // ---- render
     Engine* eng = play ? play.get() : edit.get();
@@ -533,7 +569,7 @@ void Editor::sceneView(float dt) {
     if (!play) {
         edit->setEditorCamera(camEye, pivot(), viewFov, viewUp);
         edit->setEditorOverlay(true);
-        edit->frame(dt, w, h, none);
+        { Spent t{spentNow, "objects"}; edit->frame(dt, w, h, none); }
     }
     FrameData fd = eng->frameData();
     fd.width = w; fd.height = h;
@@ -547,6 +583,7 @@ void Editor::sceneView(float dt) {
     fd.tris2d.clear();
     fd.batches2d.clear();
     if (play) { V3 f = camFwd(); fd.shadowCenter = pivot() + V3(f.x, 0, f.z) * (fd.shadowSize * 0.3f); }
+    Spent drawing{spentNow, "picture"};
     renderer.draw(sceneRT.view, play ? playAssets : editAssets, fd, eng->meshes(), eng->textures(), sceneRT.color);
     ImGui::Image((ImTextureID)(intptr_t)sceneRT.color, ImVec2((float)w, (float)h));
     // dropping assets from the Project
@@ -558,7 +595,10 @@ void Editor::sceneView(float dt) {
             int target = edit->pick(mx, my);
             Json* te = project::entity(proj, target, sceneName);
             if (te && (*te)["shape"].str() == "plane" && s.substr(0, bar) != "image") target = 0;   // on the floor = a new object
-            dropAssetOnScene(s.substr(bar + 1), s.substr(0, bar), groundAt(mx, my, (float)w, (float)h), target);
+            V3 at = groundAt(mx, my, (float)w, (float)h), o, d, hit, n;
+            mouseRay(mx, my, (float)w, (float)h, o, d);
+            if (edit->surface(o, d, {}, hit, n)) at = hit;                                           // on what is there: a table, a hill, a roof
+            dropAssetOnScene(s.substr(bar + 1), s.substr(0, bar), at, target);
         }
         ImGui::EndDragDropTarget();
     }
@@ -582,6 +622,24 @@ void Editor::sceneView(float dt) {
         ImGui::PopStyleColor();
     }
     if (!play && selected && !terrainOn() && !(filmOn() && room->playing)) gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, true);
+    if (frameDrawn) {
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        const ImVec2 a(origin.x + std::min(mx, frameFrom.x), origin.y + std::min(my, frameFrom.y)), b(origin.x + std::max(mx, frameFrom.x), origin.y + std::max(my, frameFrom.y));
+        d->AddRectFilled(a, b, accent32(32), 2);
+        d->AddRect(a, b, accent32(210), 2, 0, 1.4f);
+    }
+    if (!play && selected && !filmOn()) {
+        // how many, how large, how far from each other
+        V3 lo, hi, p, q;
+        bool any = false;
+        const std::vector<int> ids = also.size() < 200 ? chosen() : std::vector<int>{selected};
+        for (int id : ids) { V3 a, b; if (!edit->entityMiddle(id, a)) continue; a = edit->entityBoundsMin(id); b = edit->entityBoundsMax(id); if (!any) { lo = a; hi = b; any = true; } else { lo = V3(std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)); hi = V3(std::max(hi.x, b.x), std::max(hi.y, b.y), std::max(hi.z, b.z)); } }
+        char t[200];
+        int n = snprintf(t, sizeof t, "%.2f × %.2f × %.2f m", (double)(hi.x - lo.x), (double)(hi.y - lo.y), (double)(hi.z - lo.z));
+        if (also.size() == 1 && ids.size() == 2 && edit->entityMiddle(ids[0], p) && edit->entityMiddle(ids[1], q)) n += snprintf(t + n, sizeof t - (size_t)n, T("     distance %.2f m"), (double)(p - q).len());
+        else if (!also.empty()) n += snprintf(t + n, sizeof t - (size_t)n, T("     %d objects"), (int)also.size() + 1);
+        if (any) ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 12, origin.y + (float)h - 24), IM_COL32(220, 224, 232, 190), t);
+    }
     if (shell.phone) { ImGui::End(); return; }
     axisWidget(origin.x, origin.y, (float)w);
     if (filmOn()) { filmOverlay(origin, (float)w, (float)h); ImGui::End(); return; }

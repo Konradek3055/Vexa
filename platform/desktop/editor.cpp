@@ -33,6 +33,7 @@
 #endif
 
 #include "lang.h"
+#include "shortcuts.h"
 
 namespace fs = std::filesystem;
 
@@ -193,6 +194,7 @@ void draw(const char* k, float x, float y, float s, unsigned col) {
     else if (n == "keyback" || n == "keynext") { const float m = n == "keynext" ? 1.0f : -1.0f; d->AddQuadFilled(ImVec2(cx + m * r * 0.55f, cy - r * 0.5f), ImVec2(cx + m * r * 0.55f + r * 0.5f, cy), ImVec2(cx + m * r * 0.55f, cy + r * 0.5f), ImVec2(cx + m * r * 0.55f - r * 0.5f, cy), c); d->AddTriangleFilled(ImVec2(cx - m * r * 0.9f, cy - r * 0.65f), ImVec2(cx - m * r * 0.9f, cy + r * 0.65f), ImVec2(cx - m * r * 0.05f, cy), c); }
     else if (n == "loop") { d->PathArcTo(ImVec2(cx, cy), r * 0.8f, -0.4f, 4.9f, 20); d->PathStroke(c, 0, s * 0.08f); const ImVec2 e(cx + std::cos(-0.4f) * r * 0.8f, cy + std::sin(-0.4f) * r * 0.8f); d->AddTriangleFilled(ImVec2(e.x - s * 0.14f, e.y + s * 0.02f), ImVec2(e.x + s * 0.12f, e.y + s * 0.02f), ImVec2(e.x + s * 0.01f, e.y - s * 0.18f), c); }
     else if (n == "curve") { d->AddBezierCubic(ImVec2(x + s * 0.12f, y + s * 0.8f), ImVec2(x + s * 0.55f, y + s * 0.8f), ImVec2(x + s * 0.45f, y + s * 0.2f), ImVec2(x + s * 0.88f, y + s * 0.2f), c, s * 0.08f); d->AddCircleFilled(ImVec2(x + s * 0.12f, y + s * 0.8f), s * 0.09f, c); d->AddCircleFilled(ImVec2(x + s * 0.88f, y + s * 0.2f), s * 0.09f, c); }
+    else if (n == "lock") { d->AddRectFilled(ImVec2(x + s * 0.22f, y + s * 0.46f), ImVec2(x + s * 0.78f, y + s * 0.86f), c, 2); d->PathArcTo(ImVec2(cx, y + s * 0.44f), s * 0.18f, -3.1415927f, 0, 10); d->PathStroke(c, 0, s * 0.09f); }
     else if (n == "empty") d->AddCircle(ImVec2(cx, cy), r * 0.5f, c, 12, 1.4f);
     else d->AddCircleFilled(ImVec2(cx, cy), r * 0.4f, c);
 }
@@ -412,14 +414,6 @@ Json& Editor::sceneJson() { return project::scene(proj, sceneName); }
 
 Json* Editor::selEntity() { return project::entity(proj, selected, sceneName); }
 
-void Editor::select(int id) {
-    selected = id;
-    if (room) room->camera.clear();
-    if (edit) edit->setSelected(id);
-    if (play) play->setSelected(id);
-    animClip.clear();
-}
-
 /** The view begins where the camera of the game is. */
 void Editor::viewFromGame() {
     const Json& c = sceneJson()["environment"]["camera"];
@@ -442,7 +436,7 @@ void Editor::rebuild() {
     std::string e = edit->loadProject(proj, true, sceneName);
     if (!e.empty()) log("Scene: " + e);
     for (auto& l : edit->log()) log(l);
-    edit->setSelected(selected);
+    edit->setSelected(selected, also);
 }
 
 void Editor::snapshot() {
@@ -457,37 +451,44 @@ void Editor::keepStep() {
     std::string now = proj.dump();
     if (now == undoBase) return;
     changes++;
-    undo.push_back(undoBase);
+    undo.push_back(stepTo(now, undoBase));
     while (undo.size() > undoSteps) undo.erase(undo.begin());
     redo.clear();
-    undoBase = now;
+    undoBase = std::move(now);
     dirty = true;
     setTitle();
 }
 
-void Editor::doUndo() {
-    if (undo.empty() || play) return;
-    redo.push_back(proj.dump());
-    proj = Json::parse(undo.back());
-    undo.pop_back();
-    if (room) filmChanged();
-    undoBase = proj.dump();
-    if (!proj["scenes"].has(sceneName)) sceneName = proj["settings"]["start_scene"].str("main");
-    rebuild();
-    openScript(codeFile);
-    status(T("Undone"));
+void Editor::keepWhenIdle(bool changed) {
+    touched |= changed;
+    if (ImGui::IsAnyItemActive() || (!touched && ImGui::GetTime() - lookedAt < 1)) return;
+    touched = false;
+    lookedAt = ImGui::GetTime();
+    snapshot();
 }
 
-void Editor::doRedo() {
-    if (redo.empty() || play) return;
-    undo.push_back(proj.dump());
-    proj = Json::parse(redo.back());
-    redo.pop_back();
+void Editor::doUndo() { stepBack(undo, redo, T("Undone")); }
+void Editor::doRedo() { stepBack(redo, undo, T("Redone")); }
+
+void Editor::stepBack(std::vector<Change>& from, std::vector<Change>& to, const char* say) {
+    if (from.empty() || play) return;
+    if (&from == &undo) snapshot();                               // what was not a step yet becomes one
+    if (from.empty()) return;
+    const std::string then = taken(undoBase, from.back());
+    from.pop_back();
+    to.push_back(stepTo(then, undoBase));
+    const Json was = std::move(proj);
+    proj = Json::parse(then);
     if (room) filmChanged();
-    undoBase = proj.dump();
-    rebuild();
-    openScript(codeFile);
-    status(T("Redone"));
+    undoBase = then;
+    dirty = true;
+    const bool sceneGone = !proj["scenes"].has(sceneName);
+    if (sceneGone) sceneName = proj["settings"]["start_scene"].str("main");
+    if (sceneGone || filmOn()) rebuild(); else refresh(was);
+    if (selected && !selEntity()) select(0);
+    if (was["scripts"].dump() != proj["scripts"].dump() || !proj["scripts"].has(codeFile)) openScript(codeFile);
+    setTitle();
+    status(say);
 }
 
 void Editor::saveProject(const std::string& p) {
@@ -686,41 +687,6 @@ void Editor::addEntity(Json e, bool atPivot) {
     snapshot();
 }
 
-void Editor::deleteEntity(int id) {
-    if (play || !id) return;
-    auto& list = sceneJson().ref("entities").items();
-    // together with the children
-    std::vector<int> ids{id};
-    for (size_t k = 0; k < ids.size(); k++) for (auto& e : list) if ((int)e["parent"].num(0) == ids[k]) ids.push_back((int)e["id"].num());
-    list.erase(std::remove_if(list.begin(), list.end(), [&](const Json& e) { return std::find(ids.begin(), ids.end(), (int)e["id"].num()) != ids.end(); }), list.end());
-    for (int i : ids) edit->removeEntity(i);
-    if (std::find(ids.begin(), ids.end(), selected) != ids.end()) select(0);
-    snapshot();
-}
-
-void Editor::duplicateEntity(int id) {
-    if (play) return;
-    Json pf = project::makePrefab(proj, id, sceneName);
-    if (!pf.isObj()) return;
-    Json* src = project::entity(proj, id, sceneName);
-    proj.ref("prefabs").set("__kopia", pf);
-    const Json& p = (*src)["pos"];
-    Json added = project::instancePrefab(proj, "__kopia", V3((float)p[0].num() + 1, (float)p[1].num(), (float)p[2].num()), sceneName);
-    proj.ref("prefabs").remove("__kopia");
-    if (proj["prefabs"].size() == 0) proj.remove("prefabs");
-    if (added.size()) {
-        int nid = (int)added[0].num();
-        if (Json* ne = project::entity(proj, nid, sceneName)) {
-            ne->remove("prefab");
-            ne->set("name", (*src)["name"].str() + " (copy)");
-            if (src->has("parent")) ne->set("parent", (*src)["parent"]);
-        }
-        rebuild();
-        select(nid);
-        snapshot();
-    }
-}
-
 void Editor::makePrefab(int id) {
     Json pf = project::makePrefab(proj, id, sceneName);
     if (!pf.isObj()) return;
@@ -748,7 +714,7 @@ void Editor::applySelected() {
         if (play) return;
         edit->applyEntityJson(selected, *e);
         changes++;
-        dirty = true;
+        dirty = touched = true;
     }
 }
 
@@ -853,6 +819,18 @@ void Editor::frame(float dt) {
             else if (w == "play") startPlay();
             else if (w == "stop") stopPlay();
             else if (w == "find") wantFinder = true;
+            else if (w == "arrange") showArrange = true;
+            else if (w.rfind("sheet=", 0) == 0) sheet = w.substr(6);
+            else if (w == "menu") drawer = true;
+            else if (w == "all") { std::vector<int> ids; for (const Json& o : sceneJson()["entities"].items()) ids.push_back((int)o["id"].num()); selectThese(ids); }
+            else if (w == "group") groupChosen();
+            else if (w == "copy") copyChosen();
+            else if (w == "paste") pasteObjects();
+            else if (w == "undo") doUndo();
+            else if (w == "redo") doRedo();
+            else if (w == "ground") toGround(chosenTop());
+            else if (w.rfind("more=", 0) == 0) select(std::atoi(w.c_str() + 5), true);
+            else if (w.rfind("scatter=", 0) == 0) scatterCopies(std::atoi(w.c_str() + 8), 12, true, 0.7f, 1.3f, true);
             else if (w == "light") wantLight = true;
             else if (w == "build") showBuild = true;
             else if (w.rfind("lesson=", 0) == 0) startLesson(std::atoi(w.c_str() + 7));
@@ -904,15 +882,15 @@ void Editor::frame(float dt) {
     }
     // global shortcuts
     if (!io.WantTextInput) {
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) { if (path.empty()) { std::string p = openFileDialog("VX project|*.vxp", true, "project.vxp"); if (!p.empty()) saveProject(p); } else saveProject(path); }
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) doUndo();
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) doRedo();
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D) && selected) duplicateEntity(selected);
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) { std::string p = openFileDialog("VX project|*.vxp|VX script|*.vx", false); if (!p.empty()) ask([this, p] { openProject(p); }); }
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) ask([this] { newProject(); });
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Comma)) showSettings = true;
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_K)) wantFinder = true;
-        if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) wantShot = true;
+        if (pressed("save")) { if (path.empty()) { std::string p = openFileDialog("VX project|*.vxp", true, "project.vxp"); if (!p.empty()) saveProject(p); } else saveProject(path); }
+        if (pressed("undo")) doUndo();
+        if (pressed("redo") || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) doRedo();
+        if (pressed("duplicate") && selected) duplicateChosen();
+        if (pressed("open")) { std::string p = openFileDialog("VX project|*.vxp|VX script|*.vx", false); if (!p.empty()) ask([this, p] { openProject(p); }); }
+        if (pressed("new")) ask([this] { newProject(); });
+        if (pressed("settings")) showSettings = true;
+        if (pressed("find")) wantFinder = true;
+        if (pressed("picture")) wantShot = true;
     }
     if (filmOn()) {
         filmBegin(dt);
@@ -928,27 +906,32 @@ void Editor::frame(float dt) {
         dialogs();
         filmDialogs();
         finder();
+        arrangeWindow();
         guideFrame(dt);
         if (focusScene > 0 && --focusScene == 0) for (const char* n : {"Film", "Timeline", "Scene"}) filmShow(n);
         return;
     }
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P) || ImGui::IsKeyPressed(ImGuiKey_F5, false)) { if (play) stopPlay(); else startPlay(); }
+    if (pressed("play") || ImGui::IsKeyPressed(ImGuiKey_F5, false)) { if (play) stopPlay(); else startPlay(); }
     if (play && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) stopPlay();
-    hierarchy();
-    inspector();
-    worldSettings();
-    projectPanel();
-    consolePanel();
+    { Spent t{spentNow, "Hierarchy"}; hierarchy(); }
+    { Spent t{spentNow, "Inspector"}; inspector(); }
+    { Spent t{spentNow, "World"}; worldSettings(); }
+    { Spent t{spentNow, "Project"}; projectPanel(); }
+    { Spent t{spentNow, "Console"}; consolePanel(); }
     animationPanel();
     profilerPanel();
     gameTicked = false;
-    sceneView(dt);
-    gameView(dt);
-    scriptPanel();
-    graphPanel();
+    { Spent t{spentNow, "Scene"}; sceneView(dt); }
+    { Spent t{spentNow, "Game"}; gameView(dt); }
+    { Spent t{spentNow, "Scripts"}; scriptPanel(); }
+    { Spent t{spentNow, "Graphs"}; graphPanel(); }
     dialogs();
     finder();
+    arrangeWindow();
     guideFrame(dt);
+    for (auto& [n, t] : spentNow) { float& x = spentAverage[n]; x += (t - x) * 0.08f; t = 0; }
+    static const bool told = getenv("VXE_TIMES") != nullptr;
+    if (static int every = 0; told && ++every % 20 == 0) { std::string l; for (auto& [n, t] : spentAverage) { char b[64]; snprintf(b, sizeof b, "%s %.2f  ", n.c_str(), (double)t); l += b; } fprintf(stderr, "%s\n", l.c_str()); }
     if (focusScene > 0 && --focusScene == 0) { ImGui::SetWindowFocus("Scene"); ImGui::SetWindowFocus("Project"); ImGui::SetWindowFocus("Inspector"); ImGui::SetWindowFocus("Scene"); }
 }
 
@@ -988,16 +971,26 @@ void Editor::menuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
-        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !undo.empty() && !play)) doUndo();
-        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !redo.empty() && !play)) doRedo();
+        if (ImGui::MenuItem("Undo", keysOf("undo"), false, !undo.empty() && !play)) doUndo();
+        if (ImGui::MenuItem("Redo", keysOf("redo"), false, !redo.empty() && !play)) doRedo();
         ImGui::Separator();
-        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, selected && !play)) duplicateEntity(selected);
-        if (ImGui::MenuItem("Delete", "Delete", false, selected && !play)) deleteEntity(selected);
+        if (ImGui::MenuItem("Copy", keysOf("copy"), false, selected && !play)) copyChosen();
+        if (ImGui::MenuItem("Cut", keysOf("cut"), false, selected && !play)) { copyChosen(); deleteThese(chosen()); }
+        if (ImGui::MenuItem("Paste", keysOf("paste"), false, !play)) pasteObjects();
+        if (ImGui::MenuItem("Duplicate", keysOf("duplicate"), false, selected && !play)) duplicateChosen();
+        if (ImGui::MenuItem("Delete", keysOf("delete"), false, selected && !play)) deleteThese(chosen());
+        ImGui::Separator();
+        if (ImGui::MenuItem("Group", keysOf("group"), false, selected && !play)) groupChosen();
+        if (ImGui::MenuItem("Take the group apart", keysOf("ungroup"), false, selected && !play)) ungroupChosen();
+        if (ImGui::MenuItem("Put on the ground", keysOf("ground"), false, selected && !play)) toGround(chosenTop());
+        if (ImGui::MenuItem("Hide or show", keysOf("hide"), false, selected && !play)) hideChosen();
+        if (ImGui::MenuItem("Lock or unlock", keysOf("lock"), false, selected && !play)) lockChosen();
+        if (ImGui::MenuItem("Arrange…", keysOf("arrange"), showArrange)) showArrange = !showArrange;
         if (ImGui::MenuItem("Make a prefab of the selected", nullptr, false, selected && !play)) makePrefab(selected);
         ImGui::Separator();
         ImGui::MenuItem("Snap to grid", nullptr, &snap);
         ImGui::Separator();
-        if (ImGui::MenuItem("Settings…", "Ctrl+,")) showSettings = true;
+        if (ImGui::MenuItem("Settings…", keysOf("settings"))) showSettings = true;
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Object")) {
@@ -1047,6 +1040,22 @@ void Editor::menuBar() {
             if (ImGui::MenuItem(label.c_str(), nullptr, cur, !play)) switchScene(n);
         }
         ImGui::Separator();
+        if (ImGui::BeginMenu("Views")) {
+            if (ImGui::MenuItem("From the front", keysOf("front"))) lookFrom(3.1415927f, 0);
+            if (ImGui::MenuItem("From the side", keysOf("side"))) lookFrom(-1.5707963f, 0);
+            if (ImGui::MenuItem("From above", keysOf("top"))) lookFrom(3.1415927f, -1.55f);
+            ImGui::Separator();
+            for (int i = 1; i <= 9; i++) {
+                const bool have = sceneJson()["views"].has(std::to_string(i));
+                if (i > 3 && !have) continue;
+                char keep[96], go[96];
+                snprintf(keep, sizeof keep, T("Remember this view as %d"), i);
+                snprintf(go, sizeof go, T("Go to view %d"), i);
+                if (have && ImGui::MenuItem(go, std::to_string(i).c_str())) goToView(i);
+                if (ImGui::MenuItem(keep, ("Ctrl+" + std::to_string(i)).c_str())) keepView(i);
+            }
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("New scene…", nullptr, false, !play)) showNewScene = true;
         if (ImGui::MenuItem("Make it the start scene", nullptr, false, !play)) { proj.ref("settings").set("start_scene", sceneName); snapshot(); }
         if (ImGui::MenuItem("Delete the current scene", nullptr, false, !play && proj["scenes"].size() > 1)) {
@@ -1080,7 +1089,7 @@ void Editor::menuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
-        if (ImGui::MenuItem("Find anything", "Ctrl+K")) wantFinder = true;
+        if (ImGui::MenuItem("Find anything", keysOf("find"))) wantFinder = true;
         ImGui::Separator();
         if (ImGui::MenuItem("Lesson: the first game")) startLesson(0);
         if (ImGui::MenuItem("Lesson: the first film")) startLesson(1);
@@ -1409,7 +1418,7 @@ void Editor::hierarchy() {
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ENT")) {
             int id = *(const int*)pl->Data;
-            if (Json* e = project::entity(proj, id, sceneName)) { e->remove("parent"); e->remove("parent_bone"); rebuild(); snapshot(); }
+            hangOn(isChosen(id) ? chosenTop() : std::vector<int>{id}, 0);
         }
         ImGui::EndDragDropTarget();
     }
@@ -1417,94 +1426,155 @@ void Editor::hierarchy() {
     ImGui::BeginChild("drzewo");
     auto& list = sceneJson().ref("entities").items();
     int dropOn = -1, dragged = -1;
-    std::function<void(int, int)> node = [&](int parent, int depth) {
-        for (size_t i = 0; i < list.size(); i++) {
-            Json& e = list[i];
-            if ((int)e["parent"].num(0) != parent) continue;
-            int id = (int)e["id"].num();
-            std::string name = e["name"].str("object");
-            bool match = hierarchyFilter.empty();
-            if (!match) { std::string a = name, b = hierarchyFilter; for (auto& c : a) c = (char)std::tolower((unsigned char)c); for (auto& c : b) c = (char)std::tolower((unsigned char)c); match = a.find(b) != std::string::npos; }
-            bool hasChildren = false;
-            for (auto& c : list) if ((int)c["parent"].num(0) == id) hasChildren = true;
-            if (!match && !hasChildren) continue;
-            ImGui::PushID(id);
-            ImGuiTreeNodeFlags fl = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_FramePadding;
-            if (!hasChildren) fl |= ImGuiTreeNodeFlags_Leaf;
-            if (id == selected) fl |= ImGuiTreeNodeFlags_Selected;
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 2));
-            bool open;
-            if (renameId == id) {
-                open = ImGui::TreeNodeEx("##n", fl, "%s", "");
-                ImGui::SameLine();
-                ImGui::SetKeyboardFocusHere();
-                ImGui::SetNextItemWidth(-30);
-                if (ImGui::InputText("##ren", &renameBuf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
-                    e.set("name", renameBuf); renameId = 0; applySelected(); snapshot();
-                }
-                if (ImGui::IsItemDeactivated() && renameId == id) renameId = 0;
-            } else {
-                ImVec2 rowPos = ImGui::GetCursorScreenPos();
-                const bool chosen = id == selected;
-                if (chosen) {
-                    const ImVec4 on = accentVec(0.2f);
-                    for (ImGuiCol k : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive}) ImGui::PushStyleColor(k, on);
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-                }
-                open = ImGui::TreeNodeEx("##n", fl, "      %s", name.c_str());
-                if (chosen) { ImGui::PopStyleColor(4); const ImVec2 q = ImGui::GetItemRectMax(); ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(ImGui::GetWindowPos().x + 3, rowPos.y), ImVec2(ImGui::GetWindowPos().x + 6, q.y), accent32(255), 1.5f); }
-                // icon of the kind
-                bool vis = e["visible"].boolean(true);
-                const char* kind = !e["light"].str().empty() ? "light" : !e["animation"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"
-                                   : e["shape"].str() == "sphere" ? "sphere" : e["shape"].str() == "plane" ? "plane" : (vis ? "cube" : "empty");
-                ImU32 col = chosen ? IM_COL32(255, 176, 120, 255) : !e["prefab"].str().empty() ? IM_COL32(120, 195, 235, 255) : !e["light"].str().empty() ? IM_COL32(255, 210, 90, 255) : IM_COL32(170, 178, 190, 255);
-                float ix = rowPos.x + ImGui::GetTreeNodeToLabelSpacing() + depth * 0.0f;
-                icons::draw(kind, ix - 2, rowPos.y + 1, 18, col);
-                if (!e["script"].str().empty()) ImGui::GetWindowDrawList()->AddText(ImVec2(ix + 24 + ImGui::CalcTextSize(name.c_str()).x + 10, rowPos.y + 1), chosen ? IM_COL32(255, 176, 120, 255) : IM_COL32(120, 128, 140, 255), e["script"].str().c_str());   // drawn, not an item: the row stays one thing to click
-            }
-            ImGui::PopStyleVar();
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) select(id);
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { select(id); focusSelected(); }
-            if (ImGui::BeginDragDropSource()) {
-                ImGui::SetDragDropPayload("VX_ENT", &id, sizeof id);
-                ImGui::Text("%s", name.c_str());
-                ImGui::EndDragDropSource();
-            }
-            if (ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ENT")) { dragged = *(const int*)pl->Data; dropOn = id; }
-                if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ASSET")) {
-                    std::string s((const char*)pl->Data, pl->DataSize);
-                    size_t bar = s.find('|');
-                    dropAssetOnScene(s.substr(bar + 1), s.substr(0, bar), V3(), id);
-                }
-                ImGui::EndDragDropTarget();
-            }
-            if (ImGui::BeginPopupContextItem("ctx")) {
-                select(id);
-                if (ImGui::MenuItem("Rename", "F2")) { renameId = id; renameBuf = name; }
-                if (ImGui::MenuItem("Duplicate", "Ctrl+D")) duplicateEntity(id);
-                if (ImGui::MenuItem("Delete", "Delete")) { ImGui::EndPopup(); ImGui::PopID(); deleteEntity(id); return; }
-                ImGui::Separator();
-                if (ImGui::MenuItem("Make a prefab")) makePrefab(id);
-                if (ImGui::MenuItem("Detach from the parent", nullptr, false, e["parent"].num(0) != 0)) { e.remove("parent"); rebuild(); snapshot(); }
-                if (ImGui::MenuItem("Show in the scene", "F")) focusSelected();
-                ImGui::EndPopup();
-            }
-            // visibility switch (eye) on the right
-            {
-                bool vis = e["visible"].boolean(true);
-                float x = ImGui::GetWindowContentRegionMax().x + ImGui::GetWindowPos().x - 22;
-                ImVec2 save = ImGui::GetCursorScreenPos();
-                ImGui::SameLine();
-                ImGui::SetCursorScreenPos(ImVec2(x, ImGui::GetItemRectMin().y));
-                if (icons::button("oko", vis ? "eye" : "eye_off", false, vis ? "Hide" : "Show", 18)) { e.set("visible", !vis); select(id); applySelected(); snapshot(); }
-                ImGui::SetCursorScreenPos(save);
-            }
-            if (open) { node(id, depth + 1); ImGui::TreePop(); }
-            ImGui::PopID();
+    std::function<void()> afterwards;                          // what changes the list waits until it has been drawn
+    // ---- which rows there are: only those that can be seen are drawn
+    struct Row { Json* e; int depth; bool kids; };
+    std::vector<Row> rows;
+    std::unordered_map<int, std::vector<Json*>> kids;
+    {
+        std::set<int> have;
+        for (const Json& e : list) have.insert((int)e["id"].num());
+        for (Json& e : list) { const int p = (int)e["parent"].num(0); kids[have.count(p) ? p : 0].push_back(&e); }
+        const auto low = [](std::string t) { for (char& c : t) c = (char)std::tolower((unsigned char)c); return t; };
+        const std::string want = low(hierarchyFilter);
+        std::unordered_map<const Json*, bool> shown;
+        std::function<bool(Json*, int)> matches = [&](Json* e, int depth) {
+            bool m = low((*e)["name"].str()).find(want) != std::string::npos || low((*e)["tag"].str()) == want;
+            if (const auto k = kids.find((int)(*e)["id"].num()); k != kids.end() && depth < 64) for (Json* c : k->second) m |= matches(c, depth + 1);
+            return shown[e] = m;
+        };
+        if (!want.empty()) for (Json* e : kids[0]) matches(e, 0);
+        ImGuiStorage* open = ImGui::GetStateStorage();
+        const auto key = [](int id) { ImGui::PushID(id); const ImGuiID k = ImGui::GetID("##n"); ImGui::PopID(); return k; };
+        if (reveal) {                                          // chosen somewhere else: what it hangs on opens
+            const auto at = objects();
+            for (int id = reveal, depth = 0; id && depth < 64 && at.count(id); depth++) { id = (int)(*at.at(id))["parent"].num(0); if (id) open->SetInt(key(id), 1); }
         }
-    };
-    node(0, 0);
+        std::function<void(int, int)> walk = [&](int parent, int depth) {
+            const auto k = kids.find(parent);
+            if (k == kids.end() || depth > 64) return;
+            for (Json* e : k->second) {
+                if (!want.empty() && !shown[e]) continue;
+                const int id = (int)(*e)["id"].num();
+                const bool has = kids.count(id) > 0;
+                rows.push_back({e, depth, has});
+                if (has && (!want.empty() || open->GetInt(key(id), 1))) walk(id, depth + 1);
+            }
+        };
+        walk(0, 0);
+    }
+    const float step = ImGui::GetFontSize() + 4 + ImGui::GetStyle().ItemSpacing.y;
+    if (reveal) {
+        for (size_t i = 0; i < rows.size(); i++) if ((int)(*rows[i].e)["id"].num() == reveal) {
+            const float y = (float)i * step, seen = ImGui::GetWindowHeight();
+            if (y < ImGui::GetScrollY() || y + step > ImGui::GetScrollY() + seen) ImGui::SetScrollY(std::max(0.0f, y - seen * 0.4f));
+        }
+        reveal = 0;
+    }
+    ImGuiListClipper clip;
+    clip.Begin((int)rows.size(), step);
+    while (clip.Step()) for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
+        Json& e = *rows[(size_t)r].e;
+        const bool hasChildren = rows[(size_t)r].kids;
+        const float in = (float)rows[(size_t)r].depth * 16;
+        int id = (int)e["id"].num();
+        std::string name = e["name"].str("object");
+        ImGui::PushID(id);
+        if (in > 0) ImGui::Indent(in);
+        ImGuiTreeNodeFlags fl = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+        if (!hasChildren) fl |= ImGuiTreeNodeFlags_Leaf;
+        const bool chosen = isChosen(id);
+        if (chosen) fl |= ImGuiTreeNodeFlags_Selected;
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 2));
+        if (renameId == id) {
+            ImGui::TreeNodeEx("##n", fl, "%s", "");
+            ImGui::SameLine();
+            ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(-30);
+            if (ImGui::InputText("##ren", &renameBuf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
+                renameId = 0;
+                afterwards = [this, id] { if (Json* o = project::entity(proj, id, sceneName)) { o->set("name", renameBuf); edit->applyEntityJson(id, *o); snapshot(); } };
+            }
+            if (ImGui::IsItemDeactivated() && renameId == id) renameId = 0;
+        } else {
+            ImVec2 rowPos = ImGui::GetCursorScreenPos();
+            if (chosen) {
+                const ImVec4 on = accentVec(id == selected ? 0.24f : 0.14f);
+                for (ImGuiCol k : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive}) ImGui::PushStyleColor(k, on);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+            }
+            ImGui::TreeNodeEx("##n", fl, "      %s", name.c_str());
+            if (chosen) { ImGui::PopStyleColor(4); const ImVec2 q = ImGui::GetItemRectMax(); ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(ImGui::GetWindowPos().x + 3, rowPos.y), ImVec2(ImGui::GetWindowPos().x + 6, q.y), accent32(255), 1.5f); }
+            // icon of the kind
+            bool vis = e["visible"].boolean(true);
+            const char* kind = !e["light"].str().empty() ? "light" : e["group"].boolean(false) ? "folder" : !e["animation"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"
+                               : e["shape"].str() == "sphere" ? "sphere" : e["shape"].str() == "plane" ? "plane" : (vis ? "cube" : "empty");
+            ImU32 col = chosen ? accent32(255, 0.35f) : !e["prefab"].str().empty() ? IM_COL32(120, 195, 235, 255) : !e["light"].str().empty() ? IM_COL32(255, 210, 90, 255) : IM_COL32(170, 178, 190, 255);
+            float ix = rowPos.x + ImGui::GetTreeNodeToLabelSpacing();
+            icons::draw(kind, ix - 2, rowPos.y + 1, 18, col);
+            if (!e["script"].str().empty()) ImGui::GetWindowDrawList()->AddText(ImVec2(ix + 24 + ImGui::CalcTextSize(name.c_str()).x + 10, rowPos.y + 1), chosen ? accent32(255, 0.35f) : IM_COL32(120, 128, 140, 255), e["script"].str().c_str());   // drawn, not an item: the row stays one thing to click
+        }
+        ImGui::PopStyleVar();
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
+            const ImGuiIO& io = ImGui::GetIO();
+            if (io.KeyShift && selected) {                     // everything between the last one and this one
+                int from = -1;
+                for (size_t k = 0; k < rows.size(); k++) if ((int)(*rows[k].e)["id"].num() == selected) from = (int)k;
+                std::vector<int> ids;
+                if (from >= 0) for (int k = from;; k += r > from ? 1 : -1) { ids.push_back((int)(*rows[(size_t)k].e)["id"].num()); if (k == r) break; }
+                if (!ids.empty()) selectThese(ids);
+            } else if (io.KeyCtrl || manyTaps) select(id, true);
+            else if (!isChosen(id) || also.empty()) select(id);
+        }
+        // a click on one of several leaves only that one, but not when it was the beginning of a drag
+        if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 20 && !also.empty() && isChosen(id) && !manyTaps && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift) select(id);
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { select(id); focusSelected(); }
+        if (ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload("VX_ENT", &id, sizeof id);
+            if (isChosen(id) && !also.empty()) ImGui::Text(T("%d objects"), (int)also.size() + 1); else ImGui::TextUnformatted(name.c_str());
+            ImGui::EndDragDropSource();
+        }
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ENT")) { dragged = *(const int*)pl->Data; dropOn = id; }
+            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ASSET")) {
+                std::string a((const char*)pl->Data, pl->DataSize);
+                size_t bar = a.find('|');
+                afterwards = [this, id, name = a.substr(bar + 1), kind = a.substr(0, bar)] { dropAssetOnScene(name, kind, V3(), id); };
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (ImGui::BeginPopupContextItem("ctx")) {
+            if (!isChosen(id)) select(id);
+            if (ImGui::MenuItem("Rename", keysOf("rename"))) { renameId = id; renameBuf = name; }
+            if (ImGui::MenuItem("Copy", keysOf("copy"))) copyChosen();
+            if (ImGui::MenuItem("Paste", keysOf("paste"))) afterwards = [this] { pasteObjects(); };
+            if (ImGui::MenuItem("Duplicate", keysOf("duplicate"))) afterwards = [this] { duplicateChosen(); };
+            if (ImGui::MenuItem("Delete", keysOf("delete"))) afterwards = [this] { deleteThese(this->chosen()); };
+            ImGui::Separator();
+            if (ImGui::MenuItem("Group", keysOf("group"))) afterwards = [this] { groupChosen(); };
+            if (hasChildren && ImGui::MenuItem("Take the group apart", keysOf("ungroup"))) afterwards = [this] { ungroupChosen(); };
+            if (ImGui::MenuItem("Detach from the parent", nullptr, false, e["parent"].num(0) != 0)) afterwards = [this] { hangOn(chosenTop(), 0); };
+            if (ImGui::MenuItem(e["locked"].boolean(false) ? L("Unlock") : L("Lock"), keysOf("lock"))) afterwards = [this] { lockChosen(); };
+            ImGui::Separator();
+            if (ImGui::MenuItem("Make a prefab")) afterwards = [this, id] { makePrefab(id); };
+            if (ImGui::MenuItem("Arrange…", keysOf("arrange"))) showArrange = true;
+            if (ImGui::MenuItem("Show in the scene", keysOf("focus"))) focusSelected();
+            ImGui::EndPopup();
+        }
+        // visibility switch (eye) on the right, and the lock when there is one
+        {
+            bool vis = e["visible"].boolean(true);
+            float x = ImGui::GetWindowContentRegionMax().x + ImGui::GetWindowPos().x - 22;
+            const ImVec2 save = ImGui::GetCursorScreenPos(), row = ImGui::GetItemRectMin();
+            ImGui::SameLine();
+            ImGui::SetCursorScreenPos(ImVec2(x, row.y));
+            if (icons::button("oko", vis ? "eye" : "eye_off", false, vis ? "Hide" : "Show", 18)) afterwards = [this, id, vis] { changeChosen(isChosen(id) ? this->chosen() : std::vector<int>{id}, [vis](Json& o, int) { o.set("visible", !vis); }); };
+            if (e["locked"].boolean(false)) icons::draw("lock", x - 20, row.y + 1, 16, IM_COL32(170, 178, 190, 220));
+            ImGui::SetCursorScreenPos(save);
+        }
+        if (in > 0) ImGui::Unindent(in);
+        ImGui::PopID();
+    }
     // empty spot: clear the selection
     ImGui::InvisibleButton("##puste", ImVec2(-1, std::max(40.0f, ImGui::GetContentRegionAvail().y)));
     if (ImGui::IsItemClicked()) select(0);
@@ -1518,25 +1588,10 @@ void Editor::hierarchy() {
         ImGui::EndDragDropTarget();
     }
     ImGui::EndChild();
-    if (dragged > 0 && dropOn >= 0 && dragged != dropOn) {
-        // dropped on an object = becomes its child (no loops)
-        bool loop = false;
-        for (int p = dropOn; p && !loop;) {
-            if (p == dragged) loop = true;
-            Json* pe = project::entity(proj, p, sceneName);
-            p = pe ? (int)(*pe)["parent"].num(0) : 0;
-        }
-        if (!loop) if (Json* e = project::entity(proj, dragged, sceneName)) {
-            if (dropOn) e->set("parent", dropOn); else e->remove("parent");
-            rebuild();
-            snapshot();
-        }
-    }
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selected) deleteEntity(selected);
-        if (ImGui::IsKeyPressed(ImGuiKey_F2) && selected) if (Json* e = selEntity()) { renameId = selected; renameBuf = (*e)["name"].str(); }
-        if (ImGui::IsKeyPressed(ImGuiKey_F) && selected) focusSelected();
-    }
+    if (dragged > 0 && dropOn >= 0 && dragged != dropOn) hangOn(isChosen(dragged) ? chosenTop() : std::vector<int>{dragged}, dropOn);      // becomes its child and stays where it is
+    if (afterwards) afterwards();
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !filmOn()) objectKeys(false);
+    else if (filmOn() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && pressed("delete")) deleteThese(chosen());
     ImGui::End();
 }
 

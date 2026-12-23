@@ -24,7 +24,7 @@ struct FilmOrder {
     RayParts rayParts;                      // single parts of it on or off, and the extras
     int quality = 85;                       // of the file
     std::string codec;                      // see videoKinds(); empty: by the ending
-    bool careful = false;                   // every picture is made, also where nothing moves and fewer give the same
+    bool careful = false;                   // every picture is made, also where fewer give the same: otherwise a frame is ready when more pictures change nothing one could see
     bool sound = true;
 };
 
@@ -59,6 +59,8 @@ public:
     const std::string& log() const { return says; }
     int frame() const { return now; }
     int frames() const { return total; }
+    /** Pictures made for a frame, on average. */
+    double pictures() const { return now ? (double)made / now : 0; }
     double seconds() const;                 // since the beginning
     double left() const;                    // to the end, as far as one can tell
     /** The last finished frame. */
@@ -75,10 +77,12 @@ private:
     SceneRenderer r;
     SceneAssets assets;
     ViewState view;
-    gpu::Texture *one = nullptr, *sum = nullptr, *shown = nullptr;
+    gpu::Texture *one = nullptr, *sum = nullptr, *shown = nullptr, *half = nullptr, *doubt = nullptr;
     std::unique_ptr<Video> video;
     std::string err, says;
-    int now = 0, total = 0, sample = 0;
+    int now = 0, total = 0, sample = 0, look = 0, needed = 0;      // look: with how many pictures it is measured again; needed: what the last frame took
+    long long made = 0;
+    bool settled();
     bool done = false;
     float grain = 0;
     double began = 0;

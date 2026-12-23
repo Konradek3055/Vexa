@@ -9,11 +9,13 @@
 #include <functional>
 #include <future>
 #include <array>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "../../src/app/exporter.h"
@@ -66,6 +68,9 @@ struct Shell {
     std::vector<Touch> touches;                       // all of them, in units of the interface
     bool wantsText = false;                           // the keyboard of the phone should be there
 };
+
+/** Turn of a matrix in degrees, as the engine takes it. */
+V3 eulerFrom(const M4& m);
 
 /** Opens the folder of a file, with the file marked. */
 void showInFolder(const std::string& file);
@@ -160,7 +165,8 @@ private:
     float statusTime = 0;
     float fps = 60, frameTime = 1.0f / 60;
     // history of changes
-    std::vector<std::string> undo, redo;
+    struct Change { size_t head = 0, tail = 0; std::string middle; };
+    std::vector<Change> undo, redo;                     // from what is now to what was, and to what comes again
     std::string undoBase;
     std::vector<std::string> console;
     // scene view: flying camera (as in Unity: RMB + WSAD, Alt+LMB orbit, middle button – pan)
@@ -203,6 +209,8 @@ private:
     std::string renameBuf;
     std::vector<AssetItem> assetList;
     double assetScanAt = -10;
+    std::future<std::vector<std::pair<std::string, std::string>>> scanning;
+    std::vector<std::pair<std::string, std::string>> filesFound;
     std::map<std::string, Thumb> thumbs;
     // scripts
     std::unique_ptr<TextEditor> code;
@@ -237,6 +245,7 @@ private:
     void snapshot();
     void keepStep();
     void doUndo();
+    void stepBack(std::vector<Change>& from, std::vector<Change>& to, const char* say);
     void doRedo();
     void startPlay();
     void stopPlay();
@@ -248,10 +257,57 @@ private:
     AssetReader reader() const;
     Json& sceneJson();
     Json* selEntity();
-    void select(int id);
+    void select(int id, bool more = false);
+    // ---- several objects (editor_many.cpp)
+    std::set<int> also;                               // chosen together with `selected`
+    int reveal = 0;                                   // the hierarchy scrolls to it
+    bool showArrange = false, manyTaps = false, touched = false;
+    double lookedAt = 0;
+    void selectThese(const std::vector<int>& ids);
+    std::vector<int> chosen();
+    std::vector<int> chosenTop();
+    bool isChosen(int id) const { return id && (id == selected || also.count(id)); }
+    std::unordered_map<int, Json*> objects();
+    static M4 frameInWorld(const std::unordered_map<int, Json*>& at, int id);
+    Json takeObjects(const std::vector<int>& top, bool keepParent);
+    std::vector<int> putObjects(const Json& list, const std::function<void(Json&, bool)>& change);
+    void copyChosen();
+    void pasteObjects();
+    void duplicateChosen(V3 by = V3(1, 0, 0));
+    void deleteThese(std::vector<int> ids);
+    void hangOn(const std::vector<int>& ids, int parent);
+    void groupChosen();
+    void ungroupChosen();
+    void changeChosen(const std::vector<int>& ids, const std::function<void(Json&, int)>& f);
+    static void shiftWorld(Json& e, const M4& parentFrame, V3 by);
+    bool boundsOf(int id, V3& lo, V3& hi);
+    std::set<int> withChildren(const std::vector<int>& ids);
+    void toGround(const std::vector<int>& ids, bool step = true);
+    void lineUp(int axis, int where);
+    void evenGaps(int axis);
+    void rowOfCopies(int count, V3 step, V3 turn);
+    void scatterCopies(int count, float radius, bool turn, float least, float most, bool lean);
+    void arrangeWindow();
+    struct Mate { int id; Json start; M4 place, parent; };
+    std::vector<Mate> mates;                          // the others, while one is dragged
+    Json mateStart;
+    M4 mateParent;
+    void matesBegin();
+    void matesFollow();
+    void sameForOthers(const Json& before, const Json& now);
+    void hideChosen();
+    void lockChosen();
+    std::set<int> lockedOnes();
+    void lookFrom(float yaw, float pitch);
+    void keepView(int n);
+    void goToView(int n);
+    void objectKeys(bool scene);
+    /** A step for undo when nothing is held: at once after a change, otherwise now and then. */
+    void keepWhenIdle(bool changed);
+    static Change stepTo(const std::string& from, const std::string& to);
+    static std::string taken(const std::string& from, const Change& s);
+    void refresh(const Json& was);
     void addEntity(Json e, bool atPivot = true);
-    void deleteEntity(int id);
-    void duplicateEntity(int id);
     void makePrefab(int id);
     void focusSelected();
     void applySelected();
@@ -400,6 +456,9 @@ private:
     std::string exportFile, exported, exportSays;
     std::future<std::string> exporting;
     std::map<std::string, float> passAverage;
+    /** What the editor itself takes of a frame, by part: for the profiler. */
+    struct Spent { std::map<std::string, float>& into; const char* name; std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now(); ~Spent() { into[name] += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count(); } };
+    std::map<std::string, float> spentNow, spentAverage;
     std::vector<float> history;
     bool showBuild = false;
     int testFrame = 0;

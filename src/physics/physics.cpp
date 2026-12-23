@@ -653,7 +653,7 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
         if (!e->dead && (e->body != 0 || e->trigger) && e->collider != 3 && !p->figures.count(e)) live.push_back(e);
         else if (p->bodies.count(e)) { p->forget(e); p->drop(p->bodies[e]); p->bodies.erase(e); }
     }
-    if ((live.empty() && p->figures.empty()) || dt <= 0 || !p->open(gravity)) return;
+    if ((live.empty() && p->figures.empty()) || dt == 0 || !p->open(gravity)) return;
     const auto t0 = std::chrono::steady_clock::now();
     if (p->scene->getGravity().y != -gravity) { p->scene->setGravity(PxVec3(0, -gravity, 0)); for (auto& b : p->bodies) if (b.second.actor && !b.second.walker) if (auto* d = b.second.actor->is<PxRigidDynamic>(); d && !(d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC)) d->wakeUp(); }
 
@@ -683,6 +683,11 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
             d->setLinearDamping(std::max(0.0f, e->damping));
             d->setAngularDamping(std::max(0.0f, e->spinDamping));
         }
+    }
+    if (dt < 0) {                                        // the editor: everything has its place, nothing moves
+        for (Entity* e : live) if (auto it = p->bodies.find(e); it != p->bodies.end()) { it->second.pos = e->pos; it->second.rot = e->rot; it->second.vel = e->vel; it->second.spin = e->spin; }
+        p->scene->flushQueryUpdates();
+        return;
     }
     std::vector<std::pair<const Entity*, std::pair<const Pair, V3>>> before;
     for (auto& [q, f] : p->figures) {

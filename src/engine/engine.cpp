@@ -706,29 +706,7 @@ void Engine::bind() {
         const Entity* skip = ignore.isObj() && ignore.o()->type == vx::OT::Inst ? (Entity*)((ObjInst*)ignore.o())->host : nullptr;
         sync();
         RayHit best;
-        best.distance = maxd;
-        RayHit h;
-        if (phys.ray(o, d, maxd, radius, skip, h)) best = h;
-        // things that are only seen: their boxes
-        for (auto& e : ents) {
-            if (e->dead || !e->visible || e.get() == skip || e->light || e->mesh == MESH_DECAL || ((e->body != 0 || e->trigger) && e->collider != 3)) continue;
-            const Shape s = shapeOf(*e);
-            const V3 rel = s.c - o;
-            const float half[3] = {s.h.x + radius, s.h.y + radius, s.h.z + radius};
-            float t0 = 0, t1 = best.distance;
-            V3 n;
-            bool hit = true;
-            for (int i = 0; i < 3 && hit; i++) {
-                const float p = s.ax[i].dot(rel), q = s.ax[i].dot(d);
-                if (std::fabs(q) < 1e-8f) { hit = std::fabs(p) <= half[i]; continue; }
-                float ta = (p - half[i]) / q, tb = (p + half[i]) / q;
-                if (ta > tb) std::swap(ta, tb);
-                if (ta > t0) { t0 = ta; n = s.ax[i] * (q > 0 ? -1.0f : 1.0f); }
-                t1 = std::min(t1, tb);
-                hit = t0 <= t1;
-            }
-            if (hit && t0 < best.distance) { best.entity = e.get(); best.distance = t0; best.at = o + d * t0; best.normal = n; }
-        }
+        rayAll(o, d, maxd, radius, skip, best);
         return best.entity ? hitDict(vm, best) : Value::nil();
     });
     def("bodies_in", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -1075,6 +1053,7 @@ Engine::Engine() : vmp(std::make_unique<VM>()) {
     phys.meshes = &meshList;
     phys.model = [this](int i) { return model(i); };
     phys.water = [this](float x, float z, float& y) { return waterAt(x, z, y); };
+    nameFields();
     bind();
 }
 
@@ -1236,7 +1215,8 @@ Value Engine::instantiate(const Json& prefab, V3 at) {
 
 Entity* Engine::findById(int id) {
     VM& vm = *vmp;
-    for (auto& e : ents) if (!e->dead && (int)fieldNum(vm, e->inst, "_id", 0) == id) return e.get();
+    if (const auto it = byId.find(id); it != byId.end() && !it->second->dead && (int)fieldNum(vm, it->second->inst, "_id", 0) == id) return it->second;
+    for (auto& e : ents) if (!e->dead && (int)fieldNum(vm, e->inst, "_id", 0) == id) { byId[id] = e.get(); return e.get(); }
     return nullptr;
 }
 
@@ -1352,6 +1332,61 @@ void Engine::animPreview(int id, const std::string& clip, float t, float speed) 
     if (!m) return;
     for (size_t i = 0; i < m->clips.size(); i++)
         if (m->clips[i].name == clip) { e->anim.clip = (int)i; e->anim.time = t; e->anim.speed = speed; e->anim.loop = true; e->fadeLen = 0; }
+}
+
+bool Engine::rayAll(V3 o, V3 d, float maxd, float radius, const Entity* skip, RayHit& best) {
+    best = RayHit();
+    best.distance = maxd;
+    RayHit h;
+    if (phys.ray(o, d, maxd, radius, skip, h)) best = h;
+    // things that are only seen: their boxes
+    for (auto& e : ents) {
+        if (e->dead || !e->visible || e.get() == skip || e->light || e->mesh == MESH_DECAL || ((e->body != 0 || e->trigger) && e->collider != 3)) continue;
+        const Shape s = shapeOf(*e);
+        const V3 rel = s.c - o;
+        const float half[3] = {s.h.x + radius, s.h.y + radius, s.h.z + radius};
+        float t0 = 0, t1 = best.distance;
+        V3 n;
+        bool hit = true;
+        for (int i = 0; i < 3 && hit; i++) {
+            const float p = s.ax[i].dot(rel), q = s.ax[i].dot(d);
+            if (std::fabs(q) < 1e-8f) { hit = std::fabs(p) <= half[i]; continue; }
+            float ta = (p - half[i]) / q, tb = (p + half[i]) / q;
+            if (ta > tb) std::swap(ta, tb);
+            if (ta > t0) { t0 = ta; n = s.ax[i] * (q > 0 ? -1.0f : 1.0f); }
+            t1 = std::min(t1, tb);
+            hit = t0 <= t1;
+        }
+        if (hit && t0 < best.distance) { best.entity = e.get(); best.distance = t0; best.at = o + d * t0; best.normal = n; }
+    }
+    return best.entity != nullptr;
+}
+
+bool Engine::surface(V3 from, V3 dir, const std::set<int>& without, V3& at, V3& normal, float reach) {
+    if (!editMode || placedIn != frameNo) sync();
+    if (editMode && placedIn != frameNo) {                  // in the editor physics stands still; for a ray the bodies have to be there
+        placedIn = frameNo;
+        std::vector<Entity*> bodies;
+        for (auto& e : ents) bodies.push_back(e.get());
+        phys.step(bodies, gravity, -1);
+    }
+    dir = dir.norm();
+    for (int tries = 0; tries < 24; tries++) {
+        RayHit h;
+        if (!rayAll(from, dir, reach, 0, nullptr, h)) return false;
+        if (h.normal.len() > 0.5f && !without.count((int)fieldNum(*vmp, h.entity->inst, "_id", 0))) { at = h.at; normal = h.normal; return true; }
+        // through it, and on from the other side
+        const V3 a = h.entity->aabbMin(), b = h.entity->aabbMax();
+        float out = 0.002f;
+        const float o3[3] = {h.at.x, h.at.y, h.at.z}, d3[3] = {dir.x, dir.y, dir.z}, lo[3] = {a.x, a.y, a.z}, hi[3] = {b.x, b.y, b.z};
+        float leave = 1e9f;
+        for (int k = 0; k < 3; k++) if (std::fabs(d3[k]) > 1e-6f) leave = std::min(leave, ((d3[k] > 0 ? hi[k] : lo[k]) - o3[k]) / d3[k]);
+        if (leave < 1e8f && leave > 0) out += leave;
+        from = h.at + dir * out;
+        reach -= h.distance + out;
+        if (reach <= 0) return false;
+    }
+    return false;
 }
 
 bool Engine::entityWorld(int id, M4& out) {
@@ -1501,13 +1536,19 @@ void Engine::addEntityJson(const Json& j) {
     auto* in = (ObjInst*)inst.o();
     int id = (int)j["id"].num(0);
     in->fields[vm.str("_id")] = Value::num(id);
+    byId[id] = (Entity*)in->host;
     applyEntityJson(id, j);
     // Parent (by id) – set in loadProject after all objects have been made
 }
 
-void Engine::removeEntity(int id) {
-    if (Entity* e = findById(id)) e->dead = true;
+void Engine::removeEntities(const std::vector<int>& ids) {
+    for (int id : ids) if (Entity* e = findById(id)) e->dead = true;
     destroyMarked();
+}
+
+void Engine::linkParent(int id, int parent) {
+    Entity *me = findById(id), *par = parent ? findById(parent) : nullptr;
+    if (me) me->inst->fields[vmp->str("parent")] = par ? Value::obj(par->inst) : Value::nil();
 }
 
 std::string Engine::loadProject(const Json& proj, bool edit, const std::string& sceneName) {
@@ -1581,7 +1622,7 @@ int Engine::pick(float px, float py) {
     Entity* best = nullptr;
     float bt = 1e9f;
     for (auto& e : ents) {
-        if (e->dead || !e->visible) continue;
+        if (e->dead || !e->visible || (!locked.empty() && locked.count((int)fieldNum(*vmp, e->inst, "_id", 0)))) continue;
         V3 mn = e->aabbMin(), mx = e->aabbMax();
         float t0 = 0, t1 = bt;
         bool hit = true;
@@ -1605,61 +1646,78 @@ int Engine::pick(float px, float py) {
 
 std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swap(audio); return a; }
 
+/** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
+void Engine::nameFields() {
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone"};
+    for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
+}
+
 void Engine::sync() {
     VM& vm = *vmp;
     static const char* bodies[] = {"none", "dynamic", "static", "kinematic", "character"};
-    auto strField = [&](ObjInst* in, const char* k) -> const std::string* {
-        auto it = in->fields.find(vm.str(k));
-        if (it == in->fields.end() || !it->second.isObj() || it->second.o()->type != vx::OT::Str) return nullptr;
-        return &((ObjStr*)it->second.o())->s;
-    };
+    vx::ObjStr* const* S = fieldNames.data();
     for (auto& up : ents) {
         Entity* e = up.get();
         if (e->dead) continue;
         ObjInst* in = e->inst;
-        e->pos = V3((float)fieldNum(vm, in, "x", 0), (float)fieldNum(vm, in, "y", 0), (float)fieldNum(vm, in, "z", 0));
-        e->rot = V3((float)fieldNum(vm, in, "rx", 0), (float)fieldNum(vm, in, "ry", 0), (float)fieldNum(vm, in, "rz", 0));
-        e->scale = V3((float)fieldNum(vm, in, "sx", 1), (float)fieldNum(vm, in, "sy", 1), (float)fieldNum(vm, in, "sz", 1));
-        e->vel = V3((float)fieldNum(vm, in, "vx", 0), (float)fieldNum(vm, in, "vy", 0), (float)fieldNum(vm, in, "vz", 0));
-        e->grav = (float)fieldNum(vm, in, "gravity", 1);
-        e->bounce = (float)fieldNum(vm, in, "bounce", 0);
-        e->friction = (float)fieldNum(vm, in, "friction", 0.6);
-        e->spin = V3((float)fieldNum(vm, in, "spin_x", 0), (float)fieldNum(vm, in, "spin_y", 0), (float)fieldNum(vm, in, "spin_z", 0));
-        e->damping = (float)fieldNum(vm, in, "damping", 0);
-        e->spinDamping = (float)fieldNum(vm, in, "spin_damping", 0.05);
-        e->floats = (float)std::clamp(finite(fieldNum(vm, in, "floats", 1)), 0.0, 10.0);
-        e->fast = fieldNum(vm, in, "fast", 0) != 0;
-        e->upright = (int)fieldNum(vm, in, "upright", -1);
-        { auto sc = in->fields.find(vm.str("_scripts")); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
-        e->emissive = (float)fieldNum(vm, in, "emissive", 0);
-        e->visible = fieldNum(vm, in, "visible", 1) != 0;
-        e->shadow = fieldNum(vm, in, "shadow", e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
-        e->lit = fieldNum(vm, in, "lit", 1) != 0;
-        e->mat.rough = (float)fieldNum(vm, in, "roughness", 0.6);
-        e->mat.metal = (float)fieldNum(vm, in, "metal", 0);
-        e->mat.patScale = (float)fieldNum(vm, in, "pattern_scale", 1);
-        e->mat.coat = (float)fieldNum(vm, in, "coat", -1); e->mat.thin = (float)fieldNum(vm, in, "light_through", -1); e->mat.velvet = (float)fieldNum(vm, in, "velvet", -1);      // below 0: as the model has it
+        const auto F = [&](int k, double def) { const size_t at = in->fields.index(S[k]); if (at == in->fields.size()) return def; const Value& v = in->fields.read(at); return v.isNum() ? v.n() : v.isBool() ? (v.b() ? 1.0 : 0.0) : def; };
+        const auto text = [&](int k) -> const std::string* { const size_t at = in->fields.index(S[k]); if (at == in->fields.size()) return nullptr; const Value& v = in->fields.read(at); return v.isObj() && v.o()->type == vx::OT::Str ? &((ObjStr*)v.o())->s : nullptr; };
+        // all the rest only when a field is another one than before; a list (a colour) may change inside, so that it is always read
+        uint64_t h = 1469598103934665603ull ^ in->fields.size();
+        bool plain = !(e->modelName.size() == 1 && e->modelName[0] == 1) && !lands.count(e->model);
+        for (size_t n = in->fields.size(), q = 0; q < n && plain; q++) {
+            const Value& v = in->fields.read(q);
+            h = (h ^ v.w) * 1099511628211ull; h ^= h >> 31;
+            if (v.isObj()) if (const auto type = v.o()->type; type != vx::OT::Str && type != vx::OT::Inst && !(type == vx::OT::List && in->fields.index(S[44]) == q)) plain = false;
+        }
+        if (editMode && plain && h == e->seen) continue;          // nothing but the fields moves things here
+        e->pos = V3((float)F(0, 0), (float)F(1, 0), (float)F(2, 0));
+        e->rot = V3((float)F(3, 0), (float)F(4, 0), (float)F(5, 0));
+        e->scale = V3((float)F(6, 1), (float)F(7, 1), (float)F(8, 1));
+        e->vel = V3((float)F(9, 0), (float)F(10, 0), (float)F(11, 0));
+        e->spin = V3((float)F(15, 0), (float)F(16, 0), (float)F(17, 0));
+        {
+            if (plain && h == e->seen) continue;
+            e->seen = plain ? h : 0;
+        }
+        e->grav = (float)F(12, 1);
+        e->bounce = (float)F(13, 0);
+        e->friction = (float)F(14, 0.6);
+        e->damping = (float)F(18, 0);
+        e->spinDamping = (float)F(19, 0.05);
+        e->floats = (float)std::clamp(finite(F(20, 1)), 0.0, 10.0);
+        e->fast = F(21, 0) != 0;
+        e->upright = (int)F(22, -1);
+        { auto sc = in->fields.find(S[44]); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
+        e->emissive = (float)F(23, 0);
+        e->visible = F(24, 1) != 0;
+        e->shadow = F(25, e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
+        e->lit = F(26, 1) != 0;
+        e->mat.rough = (float)F(27, 0.6);
+        e->mat.metal = (float)F(28, 0);
+        e->mat.patScale = (float)F(29, 1);
+        e->mat.coat = (float)F(30, -1); e->mat.thin = (float)F(31, -1); e->mat.velvet = (float)F(32, -1);      // below 0: as the model has it
         e->mat.pattern = 0;
-        e->uvScale = (float)fieldNum(vm, in, "uv_scale", 1);
-        e->mass = (float)std::max(0.01, fieldNum(vm, in, "mass", 1));
-        e->trigger = fieldNum(vm, in, "trigger", 0) != 0;
-        if (const std::string* pat = strField(in, "pattern")) {
+        e->uvScale = (float)F(33, 1);
+        e->mass = (float)std::max(0.01, F(34, 1));
+        e->trigger = F(35, 0) != 0;
+        if (const std::string* pat = text(49)) {
             static const char* names[] = {"", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles", "stone", "concrete", "metal"};
             for (int i = 1; i < 11; i++) if (*pat == names[i]) e->mat.pattern = i;
         }
-        auto pc = in->fields.find(vm.str("pattern_color"));
+        auto pc = in->fields.find(S[45]);
         if (pc != in->fields.end()) { try { e->mat.patColor = parseColor(vm, pc->second); } catch (vx::VxError& er) { scriptError(er.what()); } }
         else e->mat.patColor = Color{0, 0, 0, 0.25f};
-        auto it = in->fields.find(vm.str("color"));
+        auto it = in->fields.find(S[46]);
         try { e->color = it == in->fields.end() ? Color{} : parseColor(vm, it->second); } catch (vx::VxError& er) { scriptError(er.what()); }
         e->body = 0;
-        if (const std::string* b = strField(in, "body")) for (int i = 0; i < 5; i++) if (*b == bodies[i]) e->body = i;
-        auto pt = in->fields.find(vm.str("parent"));
+        if (const std::string* b = text(50)) for (int i = 0; i < 5; i++) if (*b == bodies[i]) e->body = i;
+        auto pt = in->fields.find(S[47]);
         e->parent = (pt != in->fields.end() && pt->second.isObj() && pt->second.o()->type == vx::OT::Inst && ((ObjInst*)pt->second.o())->host)
                         ? (Entity*)((ObjInst*)pt->second.o())->host : nullptr;
         if (e->parent && e->parent->dead) e->parent = nullptr;
         // model 3D
-        const std::string* mn = strField(in, "model");
+        const std::string* mn = text(51);
         std::string want = mn ? *mn : "";
         if (want != e->modelName) {
             e->modelName = want;
@@ -1669,48 +1727,48 @@ void Engine::sync() {
             e->animDirty = true;
             if (const ModelAsset* m = model(e->model)) {
                 // automatic animation from the field "animation" (editor / project)
-                if (const std::string* an = strField(in, "animation"))
+                if (const std::string* an = text(52))
                     for (size_t i = 0; i < m->clips.size(); i++) if (m->clips[i].name == *an) e->anim = Entity::Track{(int)i, 0, 1, true, 1};
             }
         }
         if (const ModelAsset* m = model(e->model)) { e->lmin = m->bmin; e->lmax = m->bmax; }
         else if (e->mesh == MESH_WATER) {
             e->lmin = {-0.5f, -0.02f, -0.5f}; e->lmax = {0.5f, 0.02f, 0.5f};
-            e->waves = std::clamp((float)finite(fieldNum(vm, in, "waves", 0.25)), 0.0f, 20.0f);
-            e->waveLength = std::clamp((float)finite(fieldNum(vm, in, "wave_length", 9)), 0.5f, 500.0f);
-            e->waveDir = (float)finite(fieldNum(vm, in, "wave_dir", 35)) * 0.0174533f;
-            e->foam = std::clamp((float)finite(fieldNum(vm, in, "foam", 0.8)), 0.0f, 2.0f);
-            e->clearness = std::clamp((float)finite(fieldNum(vm, in, "clear", 4)), 0.05f, 100.0f);
+            e->waves = std::clamp((float)finite(F(36, 0.25)), 0.0f, 20.0f);
+            e->waveLength = std::clamp((float)finite(F(37, 9)), 0.5f, 500.0f);
+            e->waveDir = (float)finite(F(38, 35)) * 0.0174533f;
+            e->foam = std::clamp((float)finite(F(39, 0.8)), 0.0f, 2.0f);
+            e->clearness = std::clamp((float)finite(F(40, 4)), 0.05f, 100.0f);
             e->body = 0;
         } else if (e->mesh == MESH_DECAL) { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; e->body = 0; }
         else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
         else { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; }
         // textures on shapes and models
-        const std::string* tn = strField(in, "texture");
+        const std::string* tn = text(53);
         std::string tw = tn ? *tn : "";
         if (tw != e->texName) { e->texName = tw; e->tex = textureIndex(tw, true); }
-        const std::string* nn = strField(in, "normal_map");
+        const std::string* nn = text(54);
         std::string nw = nn ? *nn : "";
         if (nw != e->normalName) { e->normalName = nw; e->normalTex = textureIndex(nw, false); }
         // light
         e->light = 0;
-        if (const std::string* l = strField(in, "light")) e->light = *l == "point" ? 1 : *l == "spot" ? 2 : 0;
+        if (const std::string* l = text(55)) e->light = *l == "point" ? 1 : *l == "spot" ? 2 : 0;
         if (e->light) {
-            auto lc = in->fields.find(vm.str("light_color"));
+            auto lc = in->fields.find(S[48]);
             try { e->lightColor = lc == in->fields.end() ? e->color : parseColor(vm, lc->second); } catch (vx::VxError& er) { scriptError(er.what()); }
-            e->intensity = (float)fieldNum(vm, in, "intensity", 1);
-            e->range = (float)std::max(0.1, fieldNum(vm, in, "range", 10));
-            e->spotAngle = (float)std::max(1.0, std::min(170.0, fieldNum(vm, in, "spot_angle", 35)));
+            e->intensity = (float)F(41, 1);
+            e->range = (float)std::max(0.1, F(42, 10));
+            e->spotAngle = (float)std::max(1.0, std::min(170.0, F(43, 35)));
         }
         // collider
         e->collider = 0;
-        if (const std::string* c = strField(in, "collider")) e->collider = *c == "sphere" ? 1 : *c == "capsule" ? 2 : *c == "none" ? 3 : *c == "mesh" ? 4 : *c == "hull" ? 5 : 0;
+        if (const std::string* c = text(56)) e->collider = *c == "sphere" ? 1 : *c == "capsule" ? 2 : *c == "none" ? 3 : *c == "mesh" ? 4 : *c == "hull" ? 5 : 0;
         else if (e->model < 0 && e->mesh == MESH_SPHERE) e->collider = 1;
         else if ((e->model < 0 && e->mesh == MESH_CAPSULE) || e->body == 4) e->collider = 2;
         else if (e->model >= 0 && e->body) { const ModelAsset* m = model(e->model); e->collider = m && !m->skins.empty() ? 0 : e->body == 1 ? 5 : 4; }
         else if (e->model < 0 && (e->mesh == MESH_CONE || e->mesh == MESH_PYRAMID || e->mesh == MESH_CYLINDER)) e->collider = 5;
         else if (e->model < 0 && e->mesh == MESH_TORUS) e->collider = e->body == 1 ? 5 : 4;
-        const std::string* bn = strField(in, "parent_bone");
+        const std::string* bn = text(57);
         e->boneName = bn ? *bn : "";
     }
 }
@@ -1771,6 +1829,7 @@ void Engine::destroyMarked() {
     std::unordered_set<Entity*> dead;
     for (auto& e : ents) if (e->dead) dead.insert(e.get());
     if (dead.empty()) return;
+    for (auto it = byId.begin(); it != byId.end();) it = dead.count(it->second) ? byId.erase(it) : std::next(it);
     if (follow && dead.count(follow)) follow = nullptr;
     if (playing && playing->follow && dead.count(playing->follow)) playing->follow = nullptr;
     // The script object lives on in the VM (other scripts may hold it) but loses its connection to the engine.
@@ -1912,7 +1971,11 @@ void Engine::build3D() {
     if (!fd.has3D) return;
     for (auto& e : ents) if (e->model >= 0) animate(e.get(), e->filmed || (editMode && !overlay) ? 0 : dt);
     // World matrices with the hierarchy parent → child (attachment to a bone of the parent's model included)
-    for (auto& e : ents) e->world = M4::translate(e->pos) * M4::rotate(e->rot) * M4::scale(e->scale);
+    for (auto& e : ents) {
+        const float now[9] = {e->pos.x, e->pos.y, e->pos.z, e->rot.x, e->rot.y, e->rot.z, e->scale.x, e->scale.y, e->scale.z};
+        if (std::memcmp(now, e->placedAs, sizeof now) != 0) { std::memcpy(e->placedAs, now, sizeof now); e->placed = M4::translate(e->pos) * M4::rotate(e->rot) * M4::scale(e->scale); }
+        e->world = e->placed;
+    }
     std::function<M4(Entity*, int)> parentChain = [&](Entity* e, int depth) -> M4 {
         Entity* p = e->parent;
         if (!p || depth > 32) return M4::identity();
@@ -1953,7 +2016,8 @@ void Engine::build3D() {
     }
     VM& vm = *vmp;
     for (auto& e : ents) {
-        bool sel = selectedId && (int)fieldNum(vm, e->inst, "_id", 0) == selectedId;
+        const int own = selectedId || !selectedMore.empty() ? (int)fieldNum(vm, e->inst, "_id", 0) : 0;
+        const bool sel = own && (own == selectedId || selectedMore.count(own));
         if (e->light) {
             Light L;
             L.pos = V3(e->world.m[12], e->world.m[13], e->world.m[14]);

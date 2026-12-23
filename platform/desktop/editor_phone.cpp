@@ -165,6 +165,8 @@ void Editor::phoneMenu() {
     if (two) ImGui::TableNextColumn(); else ImGui::Separator();
     if (item("tree", "Hierarchy")) sheet = "Hierarchy";
     if (item("light", "Light and weather")) wantLight = true;
+    if (item("cube", manyTaps ? "Select one at a time" : "Select several")) manyTaps = !manyTaps;
+    if (item("grid", "Arrange")) showArrange = true;
     if (item("light", "Sky, light, picture")) sheet = "World";
     if (item("image", "Files of the project")) sheet = "Project";
     if (item("script", "Scripts")) sheet = "Scripts";
@@ -194,6 +196,7 @@ void Editor::phoneFrame(float dt) {
         ImGui::PopStyleVar();
     } else { sheetAt = at; sheetSize = size; sceneView(dt); }
     // the scene lies under the hole of the camera, what is pressed and read does not
+    const ImVec2 all0 = at, all1(at.x + size.x, at.y + size.y);
     at.x += shell.edge[0]; at.y += shell.edge[1];
     size.x -= shell.edge[0] + shell.edge[2]; size.y -= shell.edge[1] + shell.edge[3];
 
@@ -251,7 +254,7 @@ void Editor::phoneFrame(float dt) {
             bar("##sel", ImVec2(x, at.y + M), ImVec2(B, B * 2 + G));
             if (phoneButton("props", "sliders", x, at.y + M, B, false, "Inspector")) sheet = "Inspector";
             guideMark("props");
-            if (phoneButton("bin", "bin", x, at.y + M + B + G, B, false, "Delete")) deleteEntity(selected);
+            if (phoneButton("bin", "bin", x, at.y + M + B + G, B, false, "Delete")) deleteThese(chosen());
             ImGui::End();
         }
         if (statusTime > 0) {
@@ -264,7 +267,22 @@ void Editor::phoneFrame(float dt) {
     }
 
     // ---- sheets
-    auto closeAt = [&](float x, float y) { bar("##close", ImVec2(x, y), ImVec2(40, 40)); const bool c = phoneButton("close", "close", x, y, 38, false, "Close"); ImGui::End(); return c; };
+    auto backAt = [&](float x, float y) { bar("##close", ImVec2(x, y), ImVec2(40, 40)); const bool c = phoneButton("close", "back", x, y, 38, false, "Back"); ImGui::End(); return c; };
+    // a panel goes to the edge of the glass: no strip of the scene is left beside it, under the hole of the camera
+    auto fill = [&](const char* name, ImVec2 a, ImVec2 b) {
+        if (b.x - a.x < 1 || b.y - a.y < 1) return;
+        ImGui::SetNextWindowPos(a); ImGui::SetNextWindowSize(ImVec2(b.x - a.x, b.y - a.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1)); ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+        ImGui::Begin(name, nullptr, bare | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs); ImGui::End();
+        ImGui::PopStyleVar(2);
+    };
+    auto fillAround = [&](float x0, float y0, float x1, float y1) {      // the panel itself; around it to the edges it touches
+        const bool l = x0 <= at.x + 1, t = y0 <= at.y + 1, r = x1 >= at.x + size.x - 1, b = y1 >= at.y + size.y - 1;
+        if (l) fill("##el", ImVec2(all0.x, t ? all0.y : y0), ImVec2(at.x, b ? all1.y : y1));
+        if (r) fill("##er", ImVec2(at.x + size.x, t ? all0.y : y0), ImVec2(all1.x, b ? all1.y : y1));
+        if (t) fill("##et", ImVec2(x0, all0.y), ImVec2(x1, at.y));
+        if (b) fill("##eb", ImVec2(x0, at.y + size.y), ImVec2(x1, all1.y));
+    };
     if (drawer) {
         const float wide = tall ? side : std::min(size.x - 60, 540.0f);           // held sideways the menu has two columns: all of it is seen
         ImGui::SetNextWindowPos(at);
@@ -272,26 +290,32 @@ void Editor::phoneFrame(float dt) {
         ImGui::Begin("##menu", nullptr, bare & ~ImGuiWindowFlags_NoScrollbar);
         phoneMenu();
         ImGui::End();
-        if (closeAt(at.x + wide - 48, at.y + 10)) drawer = false;
+        fillAround(at.x, at.y, at.x + wide, at.y + size.y);
+        if (backAt(at.x + wide - 48, at.y + 10)) drawer = false;
         if (ImGui::IsMouseClicked(0) && io.MousePos.x > at.x + wide) drawer = false;
     }
-    if (sheet == "Hierarchy") { sheetAt = ImVec2(at.x, at.y + (tall ? size.y * 0.55f : 0)); sheetSize = ImVec2(side, tall ? size.y * 0.45f : size.y); hierarchy(); if (closeAt(at.x + side - 48, sheetAt.y + 10)) sheet.clear(); }
+    if (sheet == "Hierarchy") { sheetAt = ImVec2(at.x, at.y + (tall ? size.y * 0.55f : 0)); sheetSize = ImVec2(side, tall ? size.y * 0.45f : size.y); hierarchy(); fillAround(sheetAt.x, sheetAt.y, sheetAt.x + sheetSize.x, sheetAt.y + sheetSize.y); if (backAt(at.x + side - 48, sheetAt.y + 10)) sheet.clear(); }
     else if (sheet == "Inspector" || sheet == "World") {
         if (sheet == "Inspector" && !selected) sheet.clear();
         else {
             sheetAt = ImVec2(at.x + size.x - side, at.y + (tall ? size.y * 0.55f : 0)); sheetSize = ImVec2(side, tall ? size.y * 0.45f : size.y);
             if (sheet == "World") worldSettings(); else inspector();
-            if (closeAt(at.x + size.x - 48, sheetAt.y + 10)) sheet.clear();
+            fillAround(sheetAt.x, sheetAt.y, sheetAt.x + sheetSize.x, sheetAt.y + sheetSize.y);
+            if (backAt(at.x + size.x - 48, sheetAt.y + 10)) sheet.clear();
         }
     } else if (full) {
-        const float top = 50;
+        // held sideways every line counts: only the button stands beside the panel. Upright its name is beside it
+        const float top = tall ? 50.0f : 0.0f, beside = tall ? 0.0f : 54.0f;
         ImGui::SetNextWindowPos(at);
-        ImGui::SetNextWindowSize(ImVec2(size.x, top));
+        ImGui::SetNextWindowSize(tall ? ImVec2(size.x, top) : ImVec2(beside, size.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
         ImGui::Begin("##title", nullptr, bare);
+        ImGui::PopStyleVar();
         if (phoneButton("back", "back", at.x + 8, at.y + 6, 38, false, "Back")) sheet.clear();
-        ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + 60, at.y + 16), IM_COL32_WHITE, T(sheet.c_str()));
+        if (tall) ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + 60, at.y + 16), IM_COL32_WHITE, T(sheet.c_str()));
         ImGui::End();
-        sheetAt = ImVec2(at.x, at.y + top); sheetSize = ImVec2(size.x, size.y - top);
+        fillAround(at.x, at.y, at.x + size.x, at.y + size.y);
+        sheetAt = ImVec2(at.x + beside, at.y + top); sheetSize = ImVec2(size.x - beside, size.y - top);
         if (sheet == "Scripts") scriptPanel();
         else if (sheet == "Graphs") graphPanel();
         else if (sheet == "Project") projectPanel();
@@ -308,8 +332,13 @@ void Editor::phoneFrame(float dt) {
     if (ImGui::BeginPopup("light and weather")) { lightPanel(); ImGui::EndPopup(); }
     dialogs();
     finder();
+    arrangeWindow();
     guideFrame(dt);
-    if (statusTime > 0 && full) ImGui::GetForegroundDrawList()->AddText(ImVec2(at.x + 200, at.y + 16), IM_COL32(255, 200, 160, 255), statusMsg.c_str());
+    if (statusTime > 0 && full) {
+        const ImVec2 t = ImGui::CalcTextSize(statusMsg.c_str(), nullptr, false, size.x * 0.6f), p(at.x + (size.x - t.x) * 0.5f, at.y + size.y - t.y - 22);
+        ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(p.x - 12, p.y - 7), ImVec2(p.x + t.x + 12, p.y + t.y + 7), IM_COL32(25, 28, 33, 240), 9);
+        ImGui::GetForegroundDrawList()->AddText(nullptr, 0, p, IM_COL32(236, 238, 242, 255), statusMsg.c_str(), nullptr, size.x * 0.6f);
+    }
     shell.wantsText = io.WantTextInput;
 }
 

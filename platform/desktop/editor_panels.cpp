@@ -121,13 +121,23 @@ void Editor::inspector() {
     }
     Json& e = *ep;
     bool ch = false, rebuildNeeded = false;
+    const Json asItWas = also.empty() ? Json() : e;
+    if (!also.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, accentVec(1, 0.2f));
+        ImGui::TextWrapped(T("%d objects. What you change here changes on all of them."), (int)also.size() + 1);
+        ImGui::PopStyleColor();
+        if (ImGui::SmallButton("Arrange…")) showArrange = true;
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Group")) { groupChosen(); ImGui::End(); return; }
+        ImGui::Spacing();
+    }
     // ---- header: visibility, name, tag, prefab
     bool vis = e["visible"].boolean(true);
     if (ImGui::Checkbox("##vis", &vis)) { e.set("visible", vis); ch = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Visible");
     ImGui::SameLine();
     std::string name = e["name"].str();
-    ImGui::SetNextItemWidth(-1);
+    ImGui::SetNextItemWidth(shell.phone ? -46.0f : -1.0f);
     if (ImGui::InputText("##name", &name)) { e.set("name", name); ch = true; }
     std::string tag = e["tag"].str();
     ImGui::AlignTextToFramePadding();
@@ -437,11 +447,12 @@ void Editor::inspector() {
         ImGui::EndPopup();
     }
     if (ch) {
+        if (!also.empty()) sameForOthers(asItWas, e);
         if (rebuildNeeded) rebuild(); else applySelected();
         dirty = true;
         setTitle();
     }
-    if (!ImGui::IsAnyItemActive()) snapshot();
+    keepWhenIdle(ch);
     ImGui::End();
 }
 
@@ -572,16 +583,38 @@ void Editor::worldSettings() {
         }
     }
     if (ch && !play) { rebuild(); dirty = true; setTitle(); }
-    if (!ImGui::IsAnyItemActive()) snapshot();
+    keepWhenIdle(ch);
     ImGui::End();
 }
 
 // ====================================================================== assets
 
+/** What lies in the folder of the project; a large folder takes a while. */
+static std::vector<std::pair<std::string, std::string>> filesIn(const fs::path& root) {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::error_code ec;
+    int count = 0;
+    for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); it != fs::recursive_directory_iterator() && count < 3000; it.increment(ec)) {
+        if (ec) break;
+        const std::string leaf = utf8(it->path().filename());
+        if (it.depth() > 5 || (!leaf.empty() && leaf[0] == '.')) { it.disable_recursion_pending(); continue; }
+        if (!it->is_regular_file(ec)) continue;
+        count++;
+        const std::string rel = utf8(it->path().lexically_relative(root).generic_u8string()), kind = project::assetKind(rel);
+        if (kind == "model" || kind == "image" || kind == "sound") out.push_back({rel, kind});
+    }
+    return out;
+}
+
 void Editor::scanAssets() {
-    double now = ImGui::GetTime();
-    if (now - assetScanAt < 2.0) return;
-    assetScanAt = now;
+    const double now = ImGui::GetTime();
+    const bool ready = scanning.valid() && scanning.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    if (!ready && now - assetScanAt < 2.0) return;
+    const bool atOnce = assetScanAt < 0;                       // something was added: it is wanted now
+    const fs::path root = path.empty() ? fs::path() : fs::path(path).parent_path();
+    if (atOnce) { if (scanning.valid()) scanning.get(); filesFound = root.empty() ? std::vector<std::pair<std::string, std::string>>() : filesIn(root); assetScanAt = now; }
+    else if (ready) { filesFound = scanning.get(); assetScanAt = now; }
+    else { if (!scanning.valid() && !root.empty()) scanning = std::async(std::launch::async, filesIn, root); if (scanning.valid()) return; assetScanAt = now; }
     assetList.clear();
     std::set<std::string> seen;
     auto add = [&](const std::string& n, const std::string& kind, const std::string& folder, bool emb) {
@@ -590,21 +623,7 @@ void Editor::scanAssets() {
         assetList.push_back({n, kind, folder, emb});
     };
     for (auto& [n, a] : proj["assets"].fields()) add(n, a["type"].str(project::assetKind(n)), assets::dirOf(n), a["data"].isStr());
-    if (!path.empty()) {
-        std::error_code ec;
-        fs::path root = fs::path(path).parent_path();
-        int count = 0;
-        for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); it != fs::recursive_directory_iterator() && count < 3000; it.increment(ec)) {
-            if (ec) break;
-            const std::string leaf = utf8(it->path().filename());
-            if (it.depth() > 5 || (!leaf.empty() && leaf[0] == '.')) { it.disable_recursion_pending(); continue; }
-            if (!it->is_regular_file(ec)) continue;
-            count++;
-            std::string rel = fs::relative(it->path(), root, ec).generic_string();
-            std::string kind = project::assetKind(rel);
-            if (kind == "model" || kind == "image" || kind == "sound") add(rel, kind, assets::dirOf(rel), false);
-        }
-    }
+    for (auto& [n, kind] : filesFound) add(n, kind, assets::dirOf(n), false);
     for (auto& [n, c] : proj["scripts"].fields()) add(n, "script", "#Scripts", false);
     for (auto& [n, p] : proj["prefabs"].fields()) add(n, "prefab", "#Prefabs", false);
     for (auto& [n, s] : proj["scenes"].fields()) add(n, "scene", "#Scenes", false);
