@@ -8,6 +8,8 @@
 #include "editor.h"
 #include "editor_rows.h"
 
+#include "lang.h"
+
 namespace vxe {
 
 namespace {
@@ -73,7 +75,7 @@ void Editor::newTerrain() {
     select(id);
     snapshot();
     terrainTool = 1;
-    status("A flat terrain: make hills in the Inspector or shape it with the brush");
+    status(T("A flat terrain: make hills in the Inspector or shape it with the brush"));
 }
 
 void Editor::newWater() {
@@ -116,9 +118,9 @@ void Editor::inspectorTerrain(const std::string& name) {
             if (i % inRow) ImGui::SameLine(0, 4);
             const bool on = terrainTool == i;
             if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1)); }
-            if (ImGui::Button(TOOLS[i], ImVec2(bw, 0))) terrainTool = i;
+            if (ImGui::Button(L(TOOLS[i]), ImVec2(bw, 0))) terrainTool = i;
             if (on) ImGui::PopStyleColor(2);
-            if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("%s", TIPS[i]);
+            if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("%s", T(TIPS[i]));
         }
         label("Size (m)");
         ImGui::SliderFloat("##radius", &brushRadius, 0.5f, std::max(10.0f, t->size / 3), "%.1f", ImGuiSliderFlags_Logarithmic);
@@ -178,8 +180,8 @@ void Editor::inspectorTerrain(const std::string& name) {
         for (int i = 0; i < 4; i++) {
             ImGui::PushID(i);
             char n[20];
-            snprintf(n, sizeof n, "Layer %d", i + 1);
-            label(n);
+            snprintf(n, sizeof n, T("Layer %d"), i + 1);
+            labelOf(n);
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.62f);
             if (ImGui::BeginCombo("##layer", t->layers[i].c_str())) {
                 for (const std::string& s : surfaceNames()) if (ImGui::Selectable(s.c_str(), s == t->layers[i])) { t->layers[i] = s; ch = done = true; }

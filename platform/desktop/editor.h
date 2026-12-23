@@ -45,10 +45,12 @@ struct Shell {
     std::function<exporter::Players()> players;          // phones: where the app itself lies
     float edge[4] = {};                               // left, top, right, bottom: the camera hole and the keyboard, in units
     std::function<void(int)> turn;                    // phones: 0 the screen turns with the phone, 1 always lying, 2 always standing
+    std::function<void(const std::string&, float, float)> place;     // tests: where an entry of the menu lies, in pixels
     std::function<void()> pick;                       // phones: the file chooser of the system; the file comes back through dropFiles()
     bool phone = false;                               // big buttons, sheets instead of docked panels
     float scale = 1;                                  // pixels in a unit of the interface
-    std::string projects;                             // phones: the folder with the projects
+    std::string projects;                             // the folder with the projects
+    bool busy = false;                                // a game runs or something is being made: no rest in the background
     float pinch = 1, panX = 0, panY = 0;              // two fingers in this frame
     int fingers = 0;
     std::vector<Touch> touches;                       // all of them, in units of the interface
@@ -69,6 +71,8 @@ public:
     /** One frame of the interface (call between ImGui::NewFrame and ImGui::Render). */
     void frame(float dt);
     bool wantsQuit() const { return quit; }
+    /** The window is to be closed: at once, or after a question when something is not saved. */
+    void close() { ask([this] { quit = true; }); }
     /** Another graphics API was chosen: the program opens the window again with it. */
     std::string wantsApi() const { return otherApi; }
     const std::string& file() const { return path; }
@@ -94,7 +98,7 @@ public:
     /** A second finger came: what the first one began is dropped. */
     void letGo();
     /** Back to the projects: at once, or after a question when something is not saved. */
-    void leave() { askLeave = true; }
+    void leave();
     bool wantsHub() const { return toHub; }
     /** The game starts with the first frame. */
     void playAtOnce() { startSoon = 3; }
@@ -108,6 +112,17 @@ private:
     std::string sceneName;            // the edited scene
     bool dirty = false;
     bool quit = false, askLeave = false, toHub = false;
+    std::function<void()> afterAsk;   // what waits for the question "save?"
+    void ask(std::function<void()> then);
+    // copies of what is not saved
+    std::future<void> copying;
+    double copiedAt = 0;
+    std::string copied;               // what the last copy holds
+    bool askCopy = false;
+    std::string copyFile() const;
+    void keepCopy();
+    void dropCopy();
+    void findCopy();
     int startSoon = 0;
     bool layoutPending = false;
     int focusScene = 0;
@@ -137,6 +152,9 @@ private:
     bool localSpace = false;
     bool snap = false;
     float snapMove = 0.5f, snapRot = 15, snapScale = 0.1f;
+    float mouseSpeed = 1, mouseUp = 1, wheelSpeed = 1, handleSize = 1;     // from the settings
+    float codeSize = 15;
+    size_t undoSteps = 200;
     int gizmoAxis = -1;               // 0..2 axis, 3..5 plane (YZ, XZ, XY), 6 everything
     float gizmoAccum[3] = {0, 0, 0};
     Json gizmoStartVal;
@@ -152,7 +170,8 @@ private:
     float gizmoStartMouse[2] = {0, 0};
     void tickPlay(float dt, const Input& in);
     // panels
-    bool showApi = false, showAbout = false, showImport = false, showNewScene = false;
+    bool showApi = false, showSettings = false, showImport = false, showNewScene = false;
+    std::unique_ptr<class SettingsPage> settingsPage;
     std::string importPath;
     bool importEmbed = false;
     std::string newSceneName = "level2";
@@ -260,6 +279,7 @@ private:
     void copyNodes(const Json& g);
     bool pasteNodes(Json& g, double x, double y);
     void dialogs();
+    void settingsPanel();
     void statusBar();
     void profilerPanel();
     void setQuality(int level);

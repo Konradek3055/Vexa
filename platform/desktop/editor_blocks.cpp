@@ -9,6 +9,8 @@
 #include <cmath>
 #include <functional>
 
+#include "lang.h"
+
 namespace vxe {
 
 using visual::NodeDef;
@@ -286,7 +288,7 @@ bool Editor::blockCanvas(Json& g) {
     }
     unstyle();
     ImGui::PopClipRect();
-    if (!stacks.size() && !holding) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), "Drag blocks here from the left. Begin with a red one: an event.");
+    if (!stacks.size() && !holding) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), T("Drag blocks here from the left. Begin with a red one: an event."));
 
     // ---- the palette
     dl->AddRectFilled(all, ImVec2(all.x + PAL, all.y + full.y), IM_COL32(33, 36, 41, 255));

@@ -117,6 +117,16 @@ Project / Console / Animation (bottom). Toolbar: tools Q/W/E/R/T (T: all handles
   sound → 3D sound of the object, script → behaviour, prefab → copy.
 * Play mode: Hierarchy and Inspector show the live objects of the game (changes are gone after Stop, as in Unity).
 
+### Settings and languages
+
+Edit → Settings (`Ctrl+,`), the same page on the first screen and in the menu of the phone: language, size of the interface, automatic copies, quality, upscaler, limits of
+frames, the mouse and the steps in the scene, the script editor, all keys. They lie in `vxengine_settings.json` beside the program. While something is not saved, a copy of the
+project goes to `.vx/<project>.autosave.vxp` every few minutes; if the program ends badly, the editor offers it at the next start.
+
+The interface is written in English; other languages are files in `assets/vx/lang` (`pl.json`: Polish). A new one needs no code: `python3 tools/strings.py --todo de` prints
+the texts to translate, the file goes beside the others and appears in the list. In the code, texts between quotes in calls of ImGui are translated by themselves
+(`platform/desktop/lang.h`), others with `T()` or, for labels, `L()`; names of the user never are. `tools/strings.py --check` (in CI) finds what is missing.
+
 ## Assets and graphics
 
 * Models glTF 2.0 / GLB (meshes, PBR materials, textures, skeletons, animations) and OBJ + MTL.

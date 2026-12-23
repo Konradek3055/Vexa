@@ -21,11 +21,14 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <fstream>
+#include <thread>
 #include <vector>
 
 #include "../../src/app/exporter.h"
 #include "../../src/app/project.h"
 #include "hub.h"
+#include "editor_settings.h"
 #include "settings.h"
 #include "screen.h"
 
@@ -33,6 +36,8 @@
 #define NOMINMAX
 #include <windows.h>
 #endif
+
+#include "lang.h"
 
 namespace fs = std::filesystem;
 using namespace vxe;
@@ -59,6 +64,49 @@ static int sorry(const std::string& text) {
     return 1;
 }
 
+/** The licence of DLSS asks for it: a program that carries it says so when it starts, with the marks of NVIDIA. It stays for three seconds. */
+static void marks(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r) {
+    const fs::path dir = fs::u8path(exporter::selfPath()).parent_path() / "upscalers";
+    std::error_code ec;
+    if (!fs::exists(dir / "nvngx_dlss.dll", ec) || !dev.can(gpu::Upscaler::DLSS)) return;
+    Engine e;
+    e.setAssetReader([dir](const std::string& n, std::vector<uint8_t>& out) {
+        std::ifstream f(dir / fs::u8path(n), std::ios::binary);
+        out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        return !out.empty();
+    });
+    const bool logo = fs::exists(dir / "nvidia-logo.png", ec);
+    e.load(std::string("LOGO = ") + (logo ? "True" : "False") + R"(
+def start():
+    background("#000000")
+def draw():
+    screen(900)
+    y = height() / 2
+    if LOGO:
+        w, h = image_size("nvidia-logo.png")
+        k = min(300 / w, 200 / h)
+        sprite("nvidia-logo.png", 450, y - 60, w * k, h * k)
+        y += 70
+    text("This game uses NVIDIA DLSS", 450, y, 24, "white", align="center")
+    text("NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.", 450, height() - 40, 10, "#9a9a9a", align="center")
+)");
+    ViewState v;
+    SceneAssets a;
+    const auto from = std::chrono::steady_clock::now();
+    while (!glfwWindowShouldClose(win) && std::chrono::steady_clock::now() - from < std::chrono::seconds(3)) {
+        glfwPollEvents();
+        int w, h;
+        glfwGetFramebufferSize(win, &w, &h);
+        if (w <= 0 || h <= 0) { glfwWaitEventsTimeout(0.1); continue; }
+        e.frame(1.0f / 60, w, h, Input());
+        dev.resize(w, h);
+        if (dev.begin()) { r.draw(v, a, e.frameData(), e.meshes(), e.textures(), dev.backbuffer()); dev.end(true); }
+    }
+    dev.wait();
+    r.drop(v);
+    r.drop(a);
+}
+
 static int runPlay(const std::string& path, gpu::Api want, const exporter::Carried* game = nullptr) {
     Json proj;
     std::string err;
@@ -83,6 +131,16 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         if (action == GLFW_PRESS) g_pressed.push_back(key);
         if (action == GLFW_RELEASE) g_pressed.erase(std::remove(g_pressed.begin(), g_pressed.end(), key), g_pressed.end());
     });
+    {
+        // who makes the picture large: as the project says, as far as this PC has it
+        const std::string by = proj["settings"]["upscaler"].str("vexa");
+        using gpu::Upscaler;
+        const std::pair<const char*, Upscaler> all[] = {{"dlss", Upscaler::DLSS}, {"xess", Upscaler::XeSS}, {"fsr", Upscaler::FSR}};
+        for (auto& [n, u] : all) if ((by == n || by == "auto") && r.upscaler == Upscaler::Own && dev->can(u)) r.upscaler = u;
+        r.size = std::clamp((float)proj["settings"]["scene_size"].num(0), 0.0f, 1.0f);
+        if (r.size > 0) r.size = std::max(r.size, 0.33f);
+        marks(win, *dev, r);
+    }
     auto last = std::chrono::steady_clock::now();
     bool full = false, wantFull = look.fullscreen;
     int wx = 100, wy = 100, ww = 1280, wh = 720;
@@ -189,8 +247,10 @@ static int runEditor(std::string path, std::string api, bool phone) {
         if (!getenv("VXE_GPU_DEBUG")) ImGui::GetIO().ConfigErrorRecoveryEnableTooltip = false;      // mistakes of ours are for the log
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = "vxengine_layout4.ini";                // other windows than in older versions: their files are left alone
+    io.IniFilename = "vxengine_layout5.ini";                // other windows than in older versions: their files are left alone
     bool firstRun = !fs::exists(io.IniFilename);
+    applyLanguage();
+    if (path.empty() && !phone && settings()["open_last"].boolean(false)) if (const std::string last = settings()["projects"][(size_t)0]["path"].str(); fs::exists(fs::u8path(last))) path = last;
     // System font with accented letters (since ImGui 1.92 glyphs are loaded on demand)
     for (const char* f : {"C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"})
         if (fs::exists(f)) { io.Fonts->AddFontFromFileTTF(f, 16.0f); break; }
@@ -237,8 +297,10 @@ static int runEditor(std::string path, std::string api, bool phone) {
             auto last = std::chrono::steady_clock::now();
             const char* shot = getenv("VXE_SHOT");          // tests: a picture of the window after some frames
             int frames = 0;
-            while (!glfwWindowShouldClose(win) && !ed.wantsQuit() && ed.wantsApi().empty()) {
-                glfwPollEvents();
+            while (!ed.wantsQuit() && ed.wantsApi().empty()) {
+                const bool resting = !shot && !shell.phone && !getenv("VXE_WINDOW") && !shell.busy && !glfwGetWindowAttrib(win, GLFW_FOCUSED) && !glfwGetWindowAttrib(win, GLFW_HOVERED) && settings()["rest"].boolean(true);
+                if (resting) glfwWaitEventsTimeout(0.1); else glfwPollEvents();
+                if (glfwWindowShouldClose(win)) { glfwSetWindowShouldClose(win, GLFW_FALSE); ed.close(); }
                 int w, h;
                 glfwGetFramebufferSize(win, &w, &h);
                 if (w < 1 || h < 1) { glfwWaitEventsTimeout(0.1); continue; }
@@ -256,7 +318,14 @@ static int runEditor(std::string path, std::string api, bool phone) {
                 ed.frame(dt);
                 ImGui::Render();
                 ui.draw(ImGui::GetDrawData(), dev->backbuffer());
-                dev->end(true);
+                const double limit = settings()["frame_limit"].num(0);
+                dev->end(limit == 0);
+                if (limit > 0) {
+                    // sleep most of the time that is left, then wait exactly
+                    const auto until = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1 / limit));
+                    std::this_thread::sleep_until(until - std::chrono::milliseconds(2));
+                    while (std::chrono::steady_clock::now() < until) std::this_thread::yield();
+                }
                 ed.between();
                 if (shot && ++frames == 30) { ed.shootWindow(shot, w, h, ui); break; }
             }

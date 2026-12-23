@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 
+#include "dlss_d3d12.h"
 #include "upscale_d3d12.h"
 
 #include <cmath>
@@ -23,14 +24,17 @@ namespace {
 constexpr uint64_t BACKEND_DX12 = 2;
 struct BackendDX12 { ffxCreateContextDescHeader header; ID3D12Device* device; };
 
-/** `upscalers\name` beside the program, by its full path: nothing is looked for in other folders. */
-HMODULE load(const wchar_t* name) {
+/** The folder `upscalers` beside the program; nothing is looked for elsewhere. */
+std::wstring folder() {
     wchar_t path[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH * 2 - 80);
-    if (!n || n >= MAX_PATH * 2 - 80) return nullptr;
-    std::wstring s(path, n);
-    s = s.substr(0, s.find_last_of(L"\\/") + 1) + L"upscalers\\" + name;
-    return LoadLibraryExW(s.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!n || n >= MAX_PATH * 2 - 80) return L"";
+    const std::wstring s(path, n);
+    return s.substr(0, s.find_last_of(L"\\/") + 1) + L"upscalers";
+}
+HMODULE load(const wchar_t* name) {
+    const std::wstring f = folder();
+    return f.empty() ? nullptr : LoadLibraryExW((f + L"\\" + name).c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
 }
 template <class F> bool get(HMODULE m, F& f, const char* name) { f = (F)(void*)GetProcAddress(m, name); return f != nullptr; }
 
@@ -43,10 +47,24 @@ void xessSays(const char* text, xess_logging_level_t) { if (teller) (*teller)(st
 struct Upscalers12::Impl {
     ID3D12Device* dev;
     std::function<void(std::string)> say;
-    struct Memory { ffxContext fsr = nullptr; xess_context_handle_t xess = nullptr; int w = 0, h = 0, maxW = 0, maxH = 0; };
+    struct Memory { ffxContext fsr = nullptr; xess_context_handle_t xess = nullptr; void* dlss = nullptr; int w = 0, h = 0, sceneW = 0, sceneH = 0; bool any() const { return fsr || xess || dlss; } };
     std::map<std::pair<uint32_t, int>, Memory> memory;       // of a picture and an upscaler
 
-    int fsrState = 0, xessState = 0;                          // 0 not tried, 1 works, -1 does not
+    int fsrState = 0, xessState = 0, dlssState = 0;           // 0 not tried, 1 works, -1 does not
+#ifdef VXE_DLSS
+    std::unique_ptr<Dlss12> dlss;
+    bool openDlss() {
+        if (dlssState) return dlssState > 0;
+        dlssState = -1;
+        const std::wstring f = folder();
+        if (f.empty() || GetFileAttributesW((f + L"\\nvngx_dlss.dll").c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+        dlss = Dlss12::open(dev, f, say);
+        if (dlss) dlssState = 1;
+        return dlssState > 0;
+    }
+#else
+    bool openDlss() { return false; }
+#endif
     PfnFfxCreateContext fsrMake = nullptr;
     PfnFfxDestroyContext fsrDrop = nullptr;
     PfnFfxDispatch fsrRun = nullptr;
@@ -124,6 +142,9 @@ struct Upscalers12::Impl {
     void drop(Memory& m) {
         if (m.fsr) fsrDrop(&m.fsr, nullptr);
         if (m.xess) xeDrop(m.xess);
+#ifdef VXE_DLSS
+        if (m.dlss && dlss) dlss->drop(m.dlss);
+#endif
         m = {};
     }
     static FfxApiResource picture(ID3D12Resource* r, const Texture* t, uint32_t format, uint32_t usage, uint32_t state) {
@@ -142,20 +163,24 @@ struct Upscalers12::Impl {
 Upscalers12::Upscalers12(ID3D12Device* d, std::function<void(std::string)> say) : p(std::make_unique<Impl>()) { p->dev = d; p->say = std::move(say); }
 Upscalers12::~Upscalers12() { teller = &p->say; for (auto& m : p->memory) p->drop(m.second); teller = nullptr; }
 
-bool Upscalers12::can(Upscaler u) { teller = &p->say; return u == Upscaler::FSR ? p->openFsr() : u == Upscaler::XeSS ? p->openXess() : false; }
-std::string Upscalers12::name(Upscaler u) { return !can(u) ? "" : u == Upscaler::FSR ? p->fsrName : p->xeName; }
+bool Upscalers12::can(Upscaler u) { teller = &p->say; return u == Upscaler::FSR ? p->openFsr() : u == Upscaler::XeSS ? p->openXess() : u == Upscaler::DLSS ? p->openDlss() : false; }
+std::string Upscalers12::name(Upscaler u) { return !can(u) ? "" : u == Upscaler::FSR ? p->fsrName : u == Upscaler::XeSS ? p->xeName : "NVIDIA DLSS"; }
 
 bool Upscalers12::run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12GraphicsCommandList* list, const std::function<void(std::function<void()>)>& later) {
     if (!can(u)) return false;
     Impl::Memory& m = p->memory[{d.out->id, (int)u}];
     const int w = d.out->d.w, h = d.out->d.h;
     bool fresh = false;
-    if ((!m.fsr && !m.xess) || m.w != w || m.h != h) {
-        if (m.fsr || m.xess) later([q = p.get(), old = m]() mutable { q->drop(old); });
+    if (!m.any() || m.w != w || m.h != h || (m.dlss && (m.sceneW != d.w || m.sceneH != d.h))) {
+        if (m.any()) later([q = p.get(), old = m]() mutable { q->drop(old); });
         m = {};
-        if (u == Upscaler::FSR) m.fsr = p->makeFsr(w, h, w, h); else m.xess = p->makeXess(w, h);
-        if (!m.fsr && !m.xess) { (u == Upscaler::FSR ? p->fsrState : p->xessState) = -1; return false; }
-        m.w = w; m.h = h;
+        if (u == Upscaler::FSR) m.fsr = p->makeFsr(w, h, w, h);
+        else if (u == Upscaler::XeSS) m.xess = p->makeXess(w, h);
+#ifdef VXE_DLSS
+        else m.dlss = p->dlss->make(list, d.w, d.h, w, h);
+#endif
+        if (!m.any()) { (u == Upscaler::FSR ? p->fsrState : u == Upscaler::XeSS ? p->xessState : p->dlssState) = -1; return false; }
+        m.w = w; m.h = h; m.sceneW = d.w; m.sceneH = d.h;
         fresh = true;
     }
     if (u == Upscaler::FSR) {
@@ -184,6 +209,13 @@ bool Upscalers12::run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12Gr
         if (e != FFX_API_RETURN_OK) { p->say("FSR stopped (" + std::to_string(e) + ")"); p->fsrState = -1; return false; }
         return true;
     }
+#ifdef VXE_DLSS
+    if (u == Upscaler::DLSS) {
+        if (p->dlss->run(m.dlss, d, r, list, d.reset || fresh)) return true;
+        p->dlssState = -1;
+        return false;
+    }
+#endif
     xess_d3d12_execute_params_t x = {};
     x.pColorTexture = r.color;
     x.pVelocityTexture = r.motion;

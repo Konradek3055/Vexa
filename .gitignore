@@ -12,3 +12,4 @@ vx_packages/
 *.keystore
 *.pfx
 *.p12
+external/

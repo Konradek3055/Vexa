@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "lang.h"
+
 namespace vxe {
 
 namespace {
@@ -119,7 +121,7 @@ bool Editor::gizmo(float ox, float oy, float mx, float my, float vw, float vh, b
     const bool local = localSpace;
     if (local) for (int i = 0; i < 3; i++) ax[i] = own[i];
     const V3 toCam = (camEye - c).norm();
-    const float L = (c - camEye).len() * (gizmoMode == ALL ? 0.165f : gizmoMode == TURN ? 0.21f : 0.17f), ringR = L, outer = L * 1.17f;
+    const float L = (c - camEye).len() * handleSize * (gizmoMode == ALL ? 0.165f : gizmoMode == TURN ? 0.21f : 0.17f), ringR = L, outer = L * 1.17f;
     const float moveL = gizmoMode == ALL ? L * 1.45f : L, scaleL = gizmoMode == ALL ? L * 0.62f : L;
     const bool all = gizmoMode == ALL, moves = all || gizmoMode == MOVE, turns = all || gizmoMode == TURN, scales = all || gizmoMode == SCALE;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -475,14 +477,14 @@ void Editor::sceneView(float dt) {
             moved += std::fabs(io.MouseDelta.x) + std::fabs(io.MouseDelta.y);
             if (moved >= 12) {
                 const V3 pv = pivot();
-                yaw -= io.MouseDelta.x * 0.008f;
-                pitch = std::clamp(pitch - io.MouseDelta.y * 0.008f, -1.55f, 1.55f);
+                yaw -= io.MouseDelta.x * 0.008f * mouseSpeed;
+                pitch = std::clamp(pitch - io.MouseDelta.y * 0.008f * mouseSpeed * mouseUp, -1.55f, 1.55f);
                 camEye = pv - camFwd() * pivotDist;
             }
         }
     } else if (flying) {
-        yaw -= io.MouseDelta.x * 0.0045f;
-        pitch = std::max(-1.55f, std::min(1.55f, pitch - io.MouseDelta.y * 0.0045f));
+        yaw -= io.MouseDelta.x * 0.0045f * mouseSpeed;
+        pitch = std::max(-1.55f, std::min(1.55f, pitch - io.MouseDelta.y * 0.0045f * mouseSpeed * mouseUp));
         V3 f = camFwd(), r = f.cross(V3(0, 1, 0)).norm();
         float sp = flySpeed * (io.KeyShift ? 3.0f : 1.0f) * dt;
         if (ImGui::IsKeyDown(ImGuiKey_W)) camEye += f * sp;
@@ -494,15 +496,15 @@ void Editor::sceneView(float dt) {
         if (io.MouseWheel != 0) flySpeed = std::max(0.5f, std::min(200.0f, flySpeed * std::pow(1.2f, io.MouseWheel)));
     } else if (orbiting) {
         V3 pv = pivot();
-        yaw -= io.MouseDelta.x * 0.006f;
-        pitch = std::max(-1.55f, std::min(1.55f, pitch - io.MouseDelta.y * 0.006f));
+        yaw -= io.MouseDelta.x * 0.006f * mouseSpeed;
+        pitch = std::max(-1.55f, std::min(1.55f, pitch - io.MouseDelta.y * 0.006f * mouseSpeed * mouseUp));
         camEye = pv - camFwd() * pivotDist;
     } else if (panning) {
         V3 f = camFwd(), r = f.cross(V3(0, 1, 0)).norm(), u = r.cross(f);
         camEye += (r * -io.MouseDelta.x + u * io.MouseDelta.y) * (pivotDist * 0.0016f);
     } else if (hovered && io.MouseWheel != 0) {
         V3 pv = pivot();
-        float nd = std::max(0.5f, std::min(600.0f, pivotDist * std::pow(0.86f, io.MouseWheel)));
+        float nd = std::max(0.5f, std::min(600.0f, pivotDist * std::pow(0.86f, io.MouseWheel * wheelSpeed)));
         camEye = pv - camFwd() * nd;
         pivotDist = nd;
     }
@@ -593,7 +595,7 @@ void Editor::sceneView(float dt) {
     ImGui::Checkbox("Statistics", &showStats);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90);
-    ImGui::SliderFloat("##lot", &flySpeed, 0.5f, 100, "flight %.0f", ImGuiSliderFlags_Logarithmic);
+    ImGui::SliderFloat("##lot", &flySpeed, 0.5f, 100, T("flight %.0f"), ImGuiSliderFlags_Logarithmic);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Speed of the flying camera (RMB + WSAD; the wheel changes it during the flight)");
     if (showStats) {
         ImGui::Text("Draws: %d   Triangles: %d   Objects: %zu   %.0f FPS", renderer.stats.draws, renderer.stats.triangles, eng->entityCount(), fps);
@@ -604,7 +606,7 @@ void Editor::sceneView(float dt) {
     ImGui::PopStyleColor();
     if (play) {
         ImGui::GetWindowDrawList()->AddRect(origin, ImVec2(origin.x + w, origin.y + h), IM_COL32(255, 138, 61, 200), 0.0f, 0, 2.0f);
-        ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 10, origin.y + h - 24), IM_COL32(255, 190, 140, 255), "The game is running – scene view from the editor camera");
+        ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 10, origin.y + h - 24), IM_COL32(255, 190, 140, 255), T("The game is running – scene view from the editor camera"));
     }
     ImGui::End();
 }
@@ -628,7 +630,7 @@ void Editor::gameView(float dt) {
     ImGui::Combo("##prop", &gameAspect, aspects, 4);
     ImGui::SameLine();
     if (!play) ImGui::TextDisabled("Preview from the start camera – press Play");
-    else ImGui::TextColored(paused ? ImVec4(1, 0.8f, 0.3f, 1) : ImVec4(0.45f, 0.85f, 0.45f, 1), paused ? "PAUSED" : "The game is running – keyboard and mouse go to the game");
+    else ImGui::TextColored(paused ? ImVec4(1, 0.8f, 0.3f, 1) : ImVec4(0.45f, 0.85f, 0.45f, 1), paused ? T("PAUSED") : T("The game is running – keyboard and mouse go to the game"));
     }
     ImVec2 avail = ImGui::GetContentRegionAvail();
     float aw = avail.x, ah = avail.y - (shell.phone ? 0 : 2);
@@ -699,7 +701,7 @@ void Editor::gameView(float dt) {
 // ---------------------------------------------------------------------------- assets onto the scene
 
 void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, V3 at, int targetId) {
-    if (play) { status("Stop the game to change the scene"); return; }
+    if (play) { status(T("Stop the game to change the scene")); return; }
     Json* target = targetId ? project::entity(proj, targetId, sceneName) : nullptr;
     auto place = [&](Json& e) {
         Json p = Json::array();
@@ -732,9 +734,9 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
         e.set("scale", sc);
         place(e);
         addEntity(e, false);
-        status("Added model " + name);
+        status(T("Added model ") + name);
     } else if (kind == "image") {
-        if (target) { target->set("texture", name); if ((*target)["color"].str() == "#e0e0e0") target->set("color", "#ffffff"); select(targetId); applySelected(); snapshot(); status("Texture → " + (*target)["name"].str()); }
+        if (target) { target->set("texture", name); if ((*target)["color"].str() == "#e0e0e0") target->set("color", "#ffffff"); select(targetId); applySelected(); snapshot(); status(T("Texture → ") + (*target)["name"].str()); }
         else {
             Json e = project::newEntity(proj, "cube");
             e.set("name", "Image");
@@ -746,7 +748,7 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
             addEntity(e, false);
         }
     } else if (kind == "sound") {
-        if (target) { target->set("sound", name); select(targetId); applySelected(); snapshot(); status("Sound → " + (*target)["name"].str() + " (plays in a loop, heard nearby)"); }
+        if (target) { target->set("sound", name); select(targetId); applySelected(); snapshot(); status(T("Sound → ") + (*target)["name"].str() + T(" (plays in a loop, heard nearby)")); }
         else {
             Json e = project::newEntity(proj, "sphere");
             e.set("name", "Sound");
@@ -761,11 +763,11 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
         std::string src = proj["scripts"][name].str(), cls;
         size_t i = src.find("class ");
         if (i != std::string::npos) { size_t j = i + 6; while (j < src.size() && (std::isalnum((unsigned char)src[j]) || src[j] == '_')) cls += src[j++]; }
-        if (target && !cls.empty()) { target->set("script", cls); select(targetId); applySelected(); snapshot(); status("Behaviour " + cls + " → " + (*target)["name"].str()); }
-        else status(cls.empty() ? "This file has no behaviour class (class Name(Behaviour))" : "Drop the script on an object in the scene or in the Hierarchy");
+        if (target && !cls.empty()) { target->set("script", cls); select(targetId); applySelected(); snapshot(); status(T("Behaviour ") + cls + " → " + (*target)["name"].str()); }
+        else status(cls.empty() ? T("This file has no behaviour class (class Name(Behaviour))") : T("Drop the script on an object in the scene or in the Hierarchy"));
     } else if (kind == "prefab") {
         Json added = project::instancePrefab(proj, name, at, sceneName);
-        if (added.size()) { rebuild(); select((int)added[0].num()); snapshot(); status("Placed the prefab " + name); }
+        if (added.size()) { rebuild(); select((int)added[0].num()); snapshot(); status(T("Placed the prefab ") + name); }
     } else if (kind == "scene") switchScene(name);
     else if (kind == "graph") {
         if (target) { target->set("script", "Graph_" + name.substr(0, name.find('.'))); select(targetId); applySelected(); snapshot(); }

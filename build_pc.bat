@@ -46,6 +46,14 @@ xcopy /e /i /y build-pc\%CONFIG%\examples out\VXEngine\examples >nul
 copy /y third_party\LICENCES.txt out\VXEngine\ >nul
 if exist docs\VXENGINE.md copy /y docs\VXENGINE.md out\VXEngine\ >nul
 if exist ..\docs\VXENGINE.md copy /y ..\docs\VXENGINE.md out\VXEngine\ >nul
+rem NVIDIA DLSS, when you have added its SDK (docs\DLSS.md)
+if not exist external\dlss\include\nvsdk_ngx.h goto withoutdlss
+mkdir out\VXEngine\upscalers
+copy /y external\dlss\lib\Windows_x86_64\rel\nvngx_dlss.dll out\VXEngine\upscalers\ >nul
+copy /y external\dlss\LICENSE.txt out\VXEngine\upscalers\NVIDIA-DLSS-LICENSE.txt >nul
+if exist external\dlss\nvidia-logo.png copy /y external\dlss\nvidia-logo.png out\VXEngine\upscalers\ >nul
+if not exist external\dlss\nvidia-logo.png echo   external\dlss\nvidia-logo.png is missing: exported games go without DLSS (docs\DLSS.md).
+:withoutdlss
 rem FSR and XeSS for games (about 140 MB, fetched once); without internet the engine uses its own upscaling
 if exist tools\upscalers.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File tools\upscalers.ps1 out\VXEngine\upscalers
 if errorlevel 1 echo   FSR and XeSS could not be fetched: the upscaling of the engine itself is there.

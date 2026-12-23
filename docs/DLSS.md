@@ -1,0 +1,23 @@
+# NVIDIA DLSS in Vexa
+
+Vexa is open source (MIT). The SDK of DLSS is not: it belongs to NVIDIA and has its own licence, so it is not in this repository and not in the packages that are
+downloaded. Whoever wants DLSS adds it to their own build. Everything else works without it: the upscaling of the engine, FSR and XeSS.
+
+## Adding it
+
+1. Read the licence: <https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt>. Only an adult can accept it, or somebody whose parent or guardian agrees.
+2. `tools\get_dlss.bat` asks whether you accept it and fetches the SDK (version 310.9.16) into `external\dlss`. Git ignores that folder; do not commit it.
+3. Put NVIDIA's logo, from <https://www.nvidia.com/en-us/about-nvidia/legal-info/logo-brand-usage/>, into `external\dlss` as `nvidia-logo.png`. Do not draw or change it.
+4. `build.bat`. It says "With NVIDIA DLSS", and the list of qualities in the editor has the entry NVIDIA DLSS on a GeForce RTX card with Direct3D 12.
+
+## What the licence asks for, and what the engine does about it
+
+| The licence | Vexa |
+|---|---|
+| Say that DLSS is used, with the marks of NVIDIA, on the splash screen, in the about box and in the credits | The launcher and Help → About the program show it. A game that carries DLSS shows it by itself when it starts; this cannot be turned off |
+| No marks, no DLSS | Export leaves DLSS out when `nvidia-logo.png` is missing, and says so |
+| Tell NVIDIA before a commercial release: <https://developer.nvidia.com/sw-notification> | Yours to do: name, publisher, SDK (DLSS Super Resolution), platform, date, a link. Free games and the open source engine are not a commercial release; when in doubt, ask nvidia-rtx-license-questions@nvidia.com |
+| Pass the library on only inside a program, unchanged, under terms that protect NVIDIA as much as its own | The licence text goes along as `NVIDIA-DLSS-LICENSE.txt` |
+| Not for the SDK itself to be put under an open source licence | It stays outside of the repository |
+
+This is a summary by the authors of Vexa, not legal advice; the text of NVIDIA counts.

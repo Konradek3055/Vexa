@@ -12,6 +12,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
+
+#include "lang.h"
 
 namespace fs = std::filesystem;
 
@@ -61,7 +64,7 @@ void Editor::longPress() {
     static bool done = false;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { done = false; return; }
     ImGuiWindow* w = ImGui::GetCurrentContext()->HoveredWindow;
-    if (done || play || !w || !strncmp(w->Name, "Scene", 5) || w->Name[0] == '#') return;
+    if (done || play || !w || strstr(w->Name, "Scene") || w->Name[0] == '#') return;
     if (io.MouseDownDuration[0] < 0.5f || io.MouseDragMaxDistanceSqr[0] > 60) return;
     done = true;
     ImGui::ClearActiveID();
@@ -101,7 +104,7 @@ void Editor::receive(const std::string& file) {
 
 /** One file with everything in it, to be given to somebody. */
 void Editor::shareProject() {
-    if (path.empty()) { status("Save the project first"); return; }
+    if (path.empty()) { status(T("Save the project first")); return; }
     Json all = Json::parse(proj.dump());
     const fs::path from = fs::u8path(path).parent_path();
     scanAssets();
@@ -120,25 +123,26 @@ void Editor::shareProject() {
     const std::string to = utf8(fs::current_path() / "share" / fs::u8path(path).filename());
     std::string err;
     if (!project::save(to, all, err)) { status(err); return; }
-    if (shell.exportFile) shell.exportFile(to); else status("Written: " + to);
+    if (shell.exportFile) shell.exportFile(to); else status(T("Written: ") + to);
 }
 
 void Editor::phoneMenu() {
     auto item = [&](const char* icon, const char* text) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        const bool hit = ImGui::Selectable((std::string("          ") + text).c_str(), false, 0, ImVec2(0, 26));
+        const bool hit = ImGui::Selectable((std::string("          ") + T(text) + "###" + text).c_str(), false, 0, ImVec2(0, 26));
         icons::draw(icon, p.x + 4, p.y + 3, 20, IM_COL32(200, 206, 216, 255));
         if (hit) drawer = false;
+        if (static std::set<std::string> told; shell.place && told.insert(text).second) shell.place(text, (p.x + 60) * shell.scale, (p.y + 13) * shell.scale);
         return hit;
     };
     ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0, 0.5f));
     ImGui::TextColored(ImVec4(1, 0.541f, 0.239f, 1), "%s", proj["name"].str("Project").c_str());
-    ImGui::TextDisabled("%s", dirty ? "unsaved changes" : "saved");
+    ImGui::TextDisabled("%s", dirty ? T("unsaved changes") : T("saved"));
     ImGui::Separator();
     if (item("save", "Save")) { if (path.empty()) path = shell.projects + "/" + (proj["name"].str("project")) + ".vxp"; saveProject(path); }
     if (item("scene", "All projects")) leave();
     if (item("rotate", "Turn the screen")) { const int t = (int)settings()["turn"].num(0), n = ImGui::GetMainViewport()->Size.x > ImGui::GetMainViewport()->Size.y ? 2 : 1; const int next = t ? (t == n ? 0 : n) : n; remember("turn", next); if (shell.turn) shell.turn(next); }
-    if (item("import", "Import a file")) { if (shell.pick) shell.pick(); else status("The file chooser is on the phone only"); }
+    if (item("import", "Import a file")) { if (shell.pick) shell.pick(); else status(T("The file chooser is on the phone only")); }
     if (item("save", "Give a copy away")) shareProject();
     if (item("play", "Export the game")) showBuild = true;
     ImGui::Separator();
@@ -150,11 +154,12 @@ void Editor::phoneMenu() {
     if (item("model", "Animations")) sheet = "Animation";
     if (item("console", "Console")) sheet = "Console";
     if (item("grid", "Profiler")) sheet = "Profiler";
+    if (item("sliders", "Settings")) sheet = "Settings";
     ImGui::Separator();
     ImGui::TextDisabled("Quality");
     const char* levels[] = {"Low", "Medium", "High", "Ultra: ray tracing"};
     int q = renderer.quality.level;
-    for (int i = 0; i < (dev.caps().rayQuery ? 4 : 3); i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(levels[i], q == i)) setQuality(i); }
+    for (int i = 0; i < (dev.caps().rayQuery ? 4 : 3); i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(levels[i]), q == i)) setQuality(i); }
     if (ImGui::TreeNode("Upscaling")) { upscalingMenu(); ImGui::TreePop(); }
     ImGui::Checkbox("Grid", &showGrid);
     ImGui::SameLine();
@@ -267,7 +272,7 @@ void Editor::phoneFrame(float dt) {
         ImGui::SetNextWindowSize(ImVec2(size.x, top));
         ImGui::Begin("##title", nullptr, bare);
         if (phoneButton("back", "back", at.x + 8, at.y + 6, 38, false, "Back")) sheet.clear();
-        ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + 60, at.y + 16), IM_COL32_WHITE, sheet.c_str());
+        ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + 60, at.y + 16), IM_COL32_WHITE, T(sheet.c_str()));
         ImGui::End();
         sheetAt = ImVec2(at.x, at.y + top); sheetSize = ImVec2(size.x, size.y - top);
         if (sheet == "Scripts") scriptPanel();
@@ -276,6 +281,10 @@ void Editor::phoneFrame(float dt) {
         else if (sheet == "Console") consolePanel();
         else if (sheet == "Animation") animationPanel();
         else if (sheet == "Profiler") profilerPanel();
+        else if (sheet == "Settings") {
+            if (panel("Settings")) { fingerScroll(); settingsPanel(); }
+            ImGui::End();
+        }
     }
     dialogs();
     if (statusTime > 0 && full) ImGui::GetForegroundDrawList()->AddText(ImVec2(at.x + 200, at.y + 16), IM_COL32(255, 200, 160, 255), statusMsg.c_str());

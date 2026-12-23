@@ -9,7 +9,10 @@ namespace vxe {
 
 bool parseHex(const std::string& s, float c[4]);
 std::string toHex(const float c[4], bool alpha);
+/** A text of the program: it is shown in the chosen language. */
 void label(const char* t);
+/** A name of the user, as it is. */
+void labelOf(const std::string& name);
 bool vec3Row(const char* name, Json& obj, const char* key, float speed, float def, bool* lock = nullptr);
 bool colorRow(const char* name, Json& obj, const char* key, const char* def, bool alpha = false);
 bool floatRow(const char* name, Json& obj, const char* key, float def, float speed, float lo, float hi, const char* fmt = "%.3g");

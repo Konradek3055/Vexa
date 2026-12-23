@@ -77,6 +77,8 @@ bool load(const std::string& path, Json& out, std::string& err) {
         }
         out = Json::parse(src);
         if (out["format"].str() != "vx-project") { err = "This is not a VX project"; return false; }
+        // a panel that looks for one of these must not make the project look changed
+        for (const char* k : {"scripts", "assets", "prefabs", "materials", "graphs", "settings"}) if (!out.has(k)) out.set(k, Json::object());
         return true;
     } catch (std::exception& e) {
         err = e.what();

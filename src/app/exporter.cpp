@@ -544,8 +544,19 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
     if (!err.empty()) fs::remove(part, ec);
     if (const fs::path from = fs::u8path(p.self).parent_path() / "upscalers"; err.empty() && t == Target::Windows && o.upscalers && fs::exists(from, ec)) {
         ec.clear();
-        fs::copy(from, out.parent_path() / "upscalers", fs::copy_options::recursive | fs::copy_options::update_existing, ec);
-        if (ec) err = "The game is ready, but FSR and XeSS could not be put beside it: " + ec.message();
+        const fs::path to = out.parent_path() / "upscalers";
+        fs::create_directories(to, ec);
+        // NVIDIA allows DLSS only together with its marks, which the game shows when it starts
+        const bool marks = fs::exists(from / "nvidia-logo.png", ec), dlss = fs::exists(from / "nvngx_dlss.dll", ec);
+        ec.clear();
+        for (const auto& f : fs::directory_iterator(from, ec)) {
+            if (ec) break;
+            if (dlss && !marks && f.path().filename() == "nvngx_dlss.dll") continue;
+            fs::copy_file(f.path(), to / f.path().filename(), fs::copy_options::update_existing, ec);
+        }
+        if (dlss && !marks) { std::error_code e; fs::remove(to / "nvngx_dlss.dll", e); }
+        if (ec) err = "The game is ready, but the upscalers could not be put beside it: " + ec.message();
+        else if (dlss && !marks) err = "The game is ready, without DLSS: the logo of NVIDIA is missing (upscalers/nvidia-logo.png, see docs/DLSS.md)";
     }
     return err;
 }

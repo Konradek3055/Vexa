@@ -16,6 +16,8 @@
 
 #include "TextEditor.h"
 
+#include "lang.h"
+
 namespace fs = std::filesystem;
 
 namespace vxe {
@@ -29,8 +31,8 @@ const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
 const char* BODY_NAMES[] = {"None", "Static (wall, floor)", "Dynamic", "Kinematic (moved by a script)", "Character"};
 const char* COLLIDERS[] = {"", "box", "sphere", "capsule", "hull", "mesh", "none"};
 const char* COLLIDER_NAMES[] = {"Automatic", "Box", "Sphere", "Capsule", "Hull (convex)", "Every triangle", "No collision"};
-const char* PATTERNS[] = {"", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles"};
-const char* PATTERN_NAMES[] = {"(none)", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles"};
+const char* PATTERNS[] = {"", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles"};
+const char* PATTERN_NAMES[] = {"(none)", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles"};
 const char* TONES[] = {"agx", "aces"};
 const char* TONE_NAMES[] = {"AgX (natural)", "ACES (film)"};
 const char* LIGHTS[] = {"point", "spot"};
@@ -51,7 +53,7 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
         Thumb& t = thumb(a);
         if (t.tex) { ImGui::Image((ImTextureID)(intptr_t)t.tex, ImVec2(h, h)); ImGui::SameLine(0, 4); }
     }
-    std::string shown = cur.empty() ? "(none)" : cur;
+    std::string shown = cur.empty() ? T("(none)") : cur;
     if (ImGui::Button((shown + "##b").c_str(), ImVec2(ImGui::GetContentRegionAvail().x - (cur.empty() ? 0 : h + 4), 0))) ImGui::OpenPopup("wybor");
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("VX_ASSET")) {
@@ -110,8 +112,10 @@ void Editor::inspector() {
     Json* ep = selEntity();
     if (!ep) {
         ImGui::Spacing();
+        ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("Select an object in the Hierarchy or click it in the Scene.");
         ImGui::TextDisabled("The settings of the sky, the sun and the effects are in the tab World.");
+        ImGui::PopTextWrapPos();
         ImGui::End();
         return;
     }
@@ -144,7 +148,7 @@ void Editor::inspector() {
             Json np = project::makePrefab(proj, selected, sceneName);
             proj.ref("prefabs").set(pf, np);
             snapshot();
-            status("Prefab \"" + pf + "\" updated");
+            status(T("Prefab \"") + pf + T("\" updated"));
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Detach")) { e.remove("prefab"); ch = true; }
@@ -156,7 +160,7 @@ void Editor::inspector() {
         ch |= vec3Row("Rotation", e, "rot", 0.5f, 0);
         ch |= vec3Row("Scale", e, "scale", 0.01f, 1, &scaleLock);
         int parent = (int)e["parent"].num(0);
-        std::string pname = "(none)";
+        std::string pname = T("(none)");
         auto& list = sceneJson().ref("entities").items();
         for (auto& o : list) if ((int)o["id"].num() == parent) pname = o["name"].str();
         label("Parent");
@@ -175,7 +179,7 @@ void Editor::inspector() {
                 // attachment to a bone of the parent's model (e.g. a sword in the hand)
                 std::string bone = e["parent_bone"].str();
                 label("Parent bone");
-                if (ImGui::BeginCombo("##kosc", bone.empty() ? "(the whole object)" : bone.c_str())) {
+                if (ImGui::BeginCombo("##kosc", bone.empty() ? T("(the whole object)") : bone.c_str())) {
                     if (ImGui::Selectable("(the whole object)", bone.empty())) { e.remove("parent_bone"); ch = rebuildNeeded = true; }
                     if (const ModelAsset* m = edit->model(edit->modelIndex((*pe)["model"].str())))
                         for (auto& n : m->nodes) if (ImGui::Selectable(n.name.c_str(), n.name == bone)) { e.set("parent_bone", n.name); ch = rebuildNeeded = true; }
@@ -209,7 +213,7 @@ void Editor::inspector() {
             if (m && !m->clips.empty()) {
                 std::string an = e["animation"].str();
                 label("Start animation");
-                if (ImGui::BeginCombo("##anim", an.empty() ? "(none)" : an.c_str())) {
+                if (ImGui::BeginCombo("##anim", an.empty() ? T("(none)") : an.c_str())) {
                     if (ImGui::Selectable("(none)", an.empty())) { e.remove("animation"); ch = true; }
                     for (auto& c : m->clips) if (ImGui::Selectable(c.name.c_str(), c.name == an)) { e.set("animation", c.name); ch = true; }
                     ImGui::EndCombo();
@@ -225,7 +229,7 @@ void Editor::inspector() {
     if ((!isLight || vis) && !isWater) if (component("Material", "sphere")) {
         std::string shared = e["material"].str();
         label("Shared as");
-        if (ImGui::BeginCombo("##material", shared.empty() ? "(only this object)" : shared.c_str())) {
+        if (ImGui::BeginCombo("##material", shared.empty() ? T("(only this object)") : shared.c_str())) {
             if (ImGui::Selectable("(only this object)", shared.empty()) && !shared.empty()) {
                 for (auto& [k, v] : proj["materials"][shared].fields()) e.set(k, v);         // it keeps its look
                 e.remove("material");
@@ -332,7 +336,7 @@ void Editor::inspector() {
             std::string cls = e["script"].str();
             label("Class");
             auto classes = behaviourClasses();
-            if (ImGui::BeginCombo("##klasa", cls.empty() ? "(none)" : cls.c_str())) {
+            if (ImGui::BeginCombo("##klasa", cls.empty() ? T("(none)") : cls.c_str())) {
                 if (ImGui::Selectable("(none)", cls.empty())) { e.remove("script"); ch = true; }
                 for (auto& c : classes) if (ImGui::Selectable(c.c_str(), c == cls)) { e.set("script", c); ch = true; }
                 ImGui::EndCombo();
@@ -349,7 +353,7 @@ void Editor::inspector() {
             std::string toRemove;
             for (auto& [k, v] : props.fields()) {
                 ImGui::PushID(k.c_str());
-                label(k.c_str());
+                labelOf(k);
                 float bw = ImGui::GetFrameHeight();
                 ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - 4);
                 if (v.isNum()) { float x = (float)v.num(); if (ImGui::DragFloat("##v", &x, 0.05f)) { v = Json((double)x); ch = true; } }
@@ -395,7 +399,7 @@ void Editor::inspector() {
         if (ImGui::MenuItem("Sound", nullptr, false, e["sound"].str().empty())) {
             scanAssets();
             for (auto& a : assetList) if (a.kind == "sound") { e.set("sound", a.name); break; }
-            if (e["sound"].str().empty()) status("Import a sound first (.wav .mp3 .ogg) – drag a file onto the window");
+            if (e["sound"].str().empty()) status(T("Import a sound first (.wav .mp3 .ogg) – drag a file onto the window"));
             ch = true;
         }
         if (ImGui::BeginMenu("Behaviour (script)")) {
@@ -438,7 +442,7 @@ void Editor::inspectorPlay() {
     if (!selected) { ImGui::TextDisabled("Select an object in the Hierarchy."); return; }
     Json j = play->entityJson(selected);
     if (j.size() == 0) { ImGui::TextDisabled("The object was removed."); return; }
-    ImGui::Text("%s", j["name"].str().empty() ? "(no name)" : j["name"].str().c_str());
+    ImGui::Text("%s", j["name"].str().empty() ? T("(no name)") : j["name"].str().c_str());
     bool ch = false;
     Json upd = Json::object();
     if (component("Transform", "move")) {
@@ -446,14 +450,14 @@ void Editor::inspectorPlay() {
         if (vec3Row("Rotation", j, "rot", 0.5f, 0)) { upd.set("rot", j["rot"]); ch = true; }
         if (vec3Row("Scale", j, "scale", 0.01f, 1)) { upd.set("scale", j["scale"]); ch = true; }
         Json vel = j["vel"];
-        ImGui::TextDisabled("Velocity: %.2f  %.2f  %.2f   on the ground: %s", vel[0].num(), vel[1].num(), vel[2].num(), j["on_ground"].boolean() ? "yes" : "no");
+        ImGui::TextDisabled("Velocity: %.2f  %.2f  %.2f   on the ground: %s", vel[0].num(), vel[1].num(), vel[2].num(), j["on_ground"].boolean() ? T("yes") : T("no"));
     }
-    if (j["_clips"].size()) ImGui::TextDisabled("Animation: %s", j["_anim"].str("(none)").c_str());
+    if (j["_clips"].size()) ImGui::TextDisabled("Animation: %s", j["_anim"].str(T("(none)")).c_str());
     if (component("Fields of the object", "script")) {
         for (auto& [k, v] : j.fields()) {
             if (k == "pos" || k == "rot" || k == "scale" || k == "vel" || k == "id" || k[0] == '_' || k == "on_ground") continue;
             ImGui::PushID(k.c_str());
-            label(k.c_str());
+            labelOf(k);
             if (v.isNum()) { float x = (float)v.num(); if (ImGui::DragFloat("##v", &x, 0.05f)) { upd.set("props", Json::object()); upd.ref("props").set(k, (double)x); ch = true; } }
             else if (v.isBool()) { bool b = v.boolean(); if (ImGui::Checkbox("##v", &b)) { upd.set("props", Json::object()); upd.ref("props").set(k, b); ch = true; } }
             else ImGui::TextUnformatted(v.str().c_str());
@@ -670,13 +674,13 @@ void Editor::importFile(const std::string& file, bool embed) {
     if (file.empty()) return;
     std::string err;
     std::string name = project::importAsset(proj, path, file, embed, err);
-    if (name.empty()) { status("Import: " + err); return; }
+    if (name.empty()) { status(T("Import: ") + err); return; }
     snapshot();
     assetScanAt = -10;
     thumbs.erase("model:" + name);
     thumbs.erase("image:" + name);
     rebuild();
-    status("Imported " + name + (embed ? " (embedded in the project)" : "") + " – drag it from the Project onto the scene");
+    status(T("Imported ") + name + (embed ? T(" (embedded in the project)") : "") + T(" – drag it from the Project onto the scene"));
 }
 
 void Editor::projectPanel() {
@@ -738,13 +742,13 @@ void Editor::projectPanel() {
         if (ImGui::Selectable(("      " + label + "##f" + id).c_str(), assetFolder == id)) assetFolder = id;
         icons::draw(icon, p.x, p.y, 18, IM_COL32(220, 190, 110, 255));
     };
-    folderRow("", "Everything", "folder");
+    folderRow("", T("Everything"), "folder");
     for (auto& f : folders) if (!f.empty() && f[0] != '#') folderRow(f, f.substr(0, f.size() - 1), "folder");
     ImGui::Separator();
-    folderRow("#Scripts", "Scripts", "script");
-    folderRow("#Graphs", "Graphs", "graph");
-    folderRow("#Prefabs", "Prefabs", "prefab");
-    folderRow("#Scenes", "Scenes", "scene");
+    folderRow("#Scripts", T("Scripts"), "script");
+    folderRow("#Graphs", T("Graphs"), "graph");
+    folderRow("#Prefabs", T("Prefabs"), "prefab");
+    folderRow("#Scenes", T("Scenes"), "scene");
     ImGui::EndChild();
     ImGui::SameLine();
     // tiles
@@ -787,15 +791,15 @@ void Editor::projectPanel() {
         ImU32 kc = a.kind == "model" ? IM_COL32(90, 160, 240, 255) : a.kind == "image" ? IM_COL32(220, 120, 200, 255) : a.kind == "sound" ? IM_COL32(230, 160, 90, 255)
                  : a.kind == "script" ? IM_COL32(110, 200, 130, 255) : a.kind == "prefab" ? IM_COL32(110, 170, 255, 255) : IM_COL32(150, 150, 160, 255);
         dl->AddRectFilled(ImVec2(p.x, p.y + tileSize - 3), ImVec2(p.x + tileSize, p.y + tileSize), kc);
-        if (a.embedded) dl->AddText(ImVec2(p.x + 4, p.y + 2), IM_COL32(255, 255, 255, 160), "in the file");
+        if (a.embedded) dl->AddText(ImVec2(p.x + 4, p.y + 2), IM_COL32(255, 255, 255, 160), T("in the file"));
         std::string fn = a.name.substr(a.name.find_last_of('/') + 1);
         ImVec2 ts = ImGui::CalcTextSize(fn.c_str());
         if (ts.x > tileSize) { while (fn.size() > 3 && ImGui::CalcTextSize((fn + "…").c_str()).x > tileSize) fn.pop_back(); fn += "…"; ts = ImGui::CalcTextSize(fn.c_str()); }
         dl->AddText(ImVec2(p.x + (tileSize - ts.x) * 0.5f, p.y + tileSize + 4), IM_COL32(220, 222, 228, 255), fn.c_str());
-        if (hov) ImGui::SetTooltip("%s\n%s%s", a.name.c_str(), a.kind == "model" ? "Drag onto the scene" : a.kind == "image" ? "Drag onto an object (texture)"
-                                                                         : a.kind == "sound" ? "Drag onto an object (3D sound)" : a.kind == "script" ? "Double click – edit, drag onto an object – behaviour"
-                                                                         : a.kind == "prefab" ? "Drag onto the scene – a copy of the prefab" : a.kind == "scene" ? "Double click – open the scene" : "Double click – open",
-                                    a.embedded ? "\n(embedded in the project file)" : "");
+        if (hov) ImGui::SetTooltip("%s\n%s%s", a.name.c_str(), a.kind == "model" ? T("Drag onto the scene") : a.kind == "image" ? T("Drag onto an object (texture)")
+                                                                         : a.kind == "sound" ? T("Drag onto an object (3D sound)") : a.kind == "script" ? T("Double click – edit, drag onto an object – behaviour")
+                                                                         : a.kind == "prefab" ? T("Drag onto the scene – a copy of the prefab") : a.kind == "scene" ? T("Double click – open the scene") : T("Double click – open"),
+                                    a.embedded ? T("\n(embedded in the project file)") : "");
         if (ImGui::BeginDragDropSource()) {
             std::string payload = a.kind + "|" + a.name;
             ImGui::SetDragDropPayload("VX_ASSET", payload.data(), payload.size());
@@ -929,14 +933,14 @@ void Editor::scriptPanel() {
         if (codeErrorLine > 0) { ImGui::SameLine(); if (ImGui::SmallButton("Show")) { code->SetCursor(TextEditor::DocPos((size_t)codeErrorLine - 1, 0)); code->ScrollToLine((size_t)codeErrorLine - 1); } }
     }
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 220 + ImGui::GetCursorPosX());
-    ImGui::TextDisabled("%s", fingers ? "" : "Ctrl+Space – suggestions, Ctrl+F – search");
+    ImGui::TextDisabled("%s", fingers ? "" : T("Ctrl+Space – suggestions, Ctrl+F – search"));
     // editor
     size_t before = code->GetUndoIndex();
     ImGuiIO& cio = ImGui::GetIO();
     ImFont* mono = cio.Fonts->Fonts.Size > 1 ? cio.Fonts->Fonts[1] : nullptr;
-    if (mono) ImGui::PushFont(mono, 15.0f);
+    ImGui::PushFont(mono, codeSize);
     code->Render("kod");
-    if (mono) ImGui::PopFont();
+    ImGui::PopFont();
     if (code->GetUndoIndex() != before) {
         std::string t = code->GetText();
         scr.set(codeFile, t);

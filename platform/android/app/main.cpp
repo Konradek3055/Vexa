@@ -19,6 +19,7 @@
 #include "../../desktop/hub.h"
 #include "../../desktop/screen.h"
 #include "../../desktop/settings.h"
+#include "../../desktop/lang.h"
 
 namespace fs = std::filesystem;
 using namespace vxe;
@@ -342,9 +343,14 @@ void run(App& app) {
     app.shell.exportFile = [](const std::string& p) { m->call("export", p); };
     app.shell.install = [](const std::string& p) { m->call("install", p); };
     app.shell.players = [] { exporter::Players p; p.self = p.apk = m->ask("self"); return p; };
+    app.shell.place = [](const std::string& name, float x, float y) { say("Place: " + name + " " + std::to_string((int)x) + " " + std::to_string((int)y)); };
     app.shell.turn = [](int how) { m->call("turn", how); };
     app.shell.turn((int)settings()["turn"].num(0));
     unpack(a->activity->assetManager, home / "examples");
+    char speaks[2] = {'e', 'n'};
+    AConfiguration_getLanguage(a->config, speaks);
+    systemLanguage(std::string(speaks, 2));
+    applyLanguage();
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();

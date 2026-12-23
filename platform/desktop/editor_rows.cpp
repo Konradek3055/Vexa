@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "lang.h"
+
 namespace vxe {
 
 bool parseHex(const std::string& s, float c[4]) {
@@ -29,7 +31,9 @@ std::string toHex(const float c[4], bool alpha) {
 }
 
 // A property row: label on the left, the control over the rest of the width (as in Unity)
-void label(const char* t) {
+void label(const char* t) { labelOf(T(t)); }
+void labelOf(const std::string& name) {
+    const char* t = name.c_str();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(t);
     ImGui::SameLine(std::max(labelWidth, ImGui::CalcTextSize(t).x + 16));
@@ -42,7 +46,7 @@ bool vec3Row(const char* name, Json& obj, const char* key, float speed, float de
     for (int i = 0; i < 3 && a.isArr(); i++) v[i] = (float)a[(size_t)i].num(def);
     ImGui::PushID(key);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(name);
+    ImGui::TextUnformatted(T(name));
     ImGui::SameLine(labelWidth);
     float full = ImGui::GetContentRegionAvail().x - (lock ? 26 : 0);
     float w = (full - 3 * 16 - 8) / 3;
@@ -133,7 +137,7 @@ bool component(const char* title, const char* icon, bool* remove) {
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.165f, 0.177f, 0.2f, 1));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 5));
     ImVec2 p = ImGui::GetCursorScreenPos();
-    bool open = ImGui::CollapsingHeader((std::string("      ") + title + "###" + title).c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+    bool open = ImGui::CollapsingHeader((std::string("      ") + T(title) + "###" + title).c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     icons::draw(icon, p.x + 22, p.y + 3, 20, IM_COL32(190, 200, 215, 255));

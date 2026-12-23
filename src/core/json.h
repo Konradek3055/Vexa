@@ -72,6 +72,7 @@ public:
         o_.emplace_back(k, Json());
         return o_.back().second;
     }
+    void erase(const char* k) { remove(k); }
     void remove(const std::string& k) {
         for (size_t i = 0; i < o_.size(); i++) if (o_[i].first == k) { o_.erase(o_.begin() + i); return; }
     }

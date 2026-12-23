@@ -16,6 +16,8 @@
 #include <shellapi.h>
 #endif
 
+#include "lang.h"
+
 namespace fs = std::filesystem;
 
 namespace vxe {
@@ -48,7 +50,7 @@ static void showInFolder(const std::string& file) {
 }
 
 void Editor::buildGame() {
-    if (path.empty()) { status("Save the project first"); return; }
+    if (path.empty()) { status(T("Save the project first")); return; }
     if (dirty) saveProject(path);
     exportOptions = std::make_unique<exporter::Options>(exporter::Options::of(proj));
     if (exportPlayers.self.empty()) exportPlayers = shell.players ? shell.players() : exporter::players(utf8(fs::current_path()));
@@ -103,14 +105,14 @@ void Editor::exportDialog() {
     ImGui::Dummy(ImVec2(0, 2));
     // ---- the settings
     const float at = std::min(130.0f, w * 0.36f);
-    auto row = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(t); ImGui::SameLine(at); ImGui::SetNextItemWidth(-1); };
+    auto row = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(T(t)); ImGui::SameLine(at); ImGui::SetNextItemWidth(-1); };
     const std::string packageBefore = exporter::packageFor(o.title);
     row("Name");
     if (ImGui::InputText("##title", &o.title) && o.package == packageBefore) o.package = exporter::packageFor(o.title);
     row("Version");
     ImGui::InputText("##version", &o.version);
     row("Icon");
-    if (ImGui::BeginCombo("##icon", o.icon.empty() ? "The picture of the project" : o.icon.c_str())) {
+    if (ImGui::BeginCombo("##icon", o.icon.empty() ? T("The picture of the project") : o.icon.c_str())) {
         if (ImGui::Selectable("The picture of the project", o.icon.empty())) o.icon.clear();
         for (const AssetItem& a : assetList) if (a.kind == "image" && ImGui::Selectable(a.name.c_str(), o.icon == a.name)) o.icon = a.name;
         ImGui::EndCombo();
@@ -128,7 +130,14 @@ void Editor::exportDialog() {
         ImGui::Combo("##turn", &o.turn, turns, 3);
     } else { row("Window"); ImGui::Checkbox("Starts in full screen", &o.fullscreen);
         std::error_code ec;
-        if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling"); ImGui::Checkbox("FSR and XeSS beside the game (+140 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("A folder that has to stay beside the .exe. Without it the game uses the upscaling of the engine."); }
+        if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling");
+            const char* by[] = {"What fits the card", "Vexa", "FSR", "XeSS", "NVIDIA DLSS"};
+            const char* names[] = {"auto", "vexa", "fsr", "xess", "dlss"};
+            int u = 1;
+            for (int i = 0; i < 5; i++) if (proj["settings"]["upscaler"].str("vexa") == names[i]) u = i;
+            if (ImGui::Combo("##upscaler", &u, by, 5)) { Json s = proj["settings"]; s.set("upscaler", std::string(names[u])); proj.set("settings", s); }
+            row("");
+            ImGui::Checkbox("The upscalers beside the game (+140 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("A folder that has to stay beside the .exe. Without it the game uses the upscaling of the engine."); }
     }
     ImGui::EndDisabled();
     ImGui::Dummy(ImVec2(0, 2));

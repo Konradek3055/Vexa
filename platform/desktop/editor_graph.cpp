@@ -12,6 +12,8 @@
 
 #include "../../src/app/visual.h"
 
+#include "lang.h"
+
 namespace vxe {
 
 using visual::NodeDef;
@@ -208,7 +210,7 @@ bool Editor::graphSide(Json& g, bool blocks) {
             ch = true;
         }
         for (const char* side : {"inputs", "outputs"}) {
-            ImGui::TextDisabled("%s", side[0] == 'i' ? "Takes" : "Gives");
+            ImGui::TextDisabled("%s", side[0] == 'i' ? T("Takes") : T("Gives"));
             Json& pins = f.ref(side);
             if (!pins.isArr()) pins = Json::array();
             int out = -1;
@@ -252,8 +254,8 @@ void Editor::graphPanel() {
     if (assetList.empty()) scanAssets();
     // ---- toolbar
     ImGui::SetNextItemWidth(170);
-    if (ImGui::BeginCombo("##graph", graphFile.empty() ? "(none yet)" : graphFile.c_str())) {
-        for (auto& [n, g] : graphs.fields()) if (ImGui::Selectable((n + (g["kind"].str() == "blocks" ? "   blocks" : "   blueprint")).c_str(), n == graphFile)) graphFile = n;
+    if (ImGui::BeginCombo("##graph", graphFile.empty() ? T("(none yet)") : graphFile.c_str())) {
+        for (auto& [n, g] : graphs.fields()) if (ImGui::Selectable((n + (g["kind"].str() == "blocks" ? T("   blocks") : T("   blueprint"))).c_str(), n == graphFile)) graphFile = n;
         ImGui::EndCombo();
     }
     ImGui::SameLine();
@@ -271,7 +273,7 @@ void Editor::graphPanel() {
     const std::string cls = visual::className(graphFile);
     ImGui::SameLine();
     ImGui::BeginDisabled(!selected || play);
-    if (ImGui::Button("Attach to the selected object")) if (Json* e = selEntity()) { e->set("script", cls); applySelected(); snapshot(); status(cls + " runs on " + (*e)["name"].str()); }
+    if (ImGui::Button("Attach to the selected object")) if (Json* e = selEntity()) { e->set("script", cls); applySelected(); snapshot(); status(cls + T(" runs on ") + (*e)["name"].str()); }
     ImGui::EndDisabled();
     if (blocks) {
         ImGui::SameLine(0, 4);
@@ -537,7 +539,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
     auto typeOf = [&](int id, const std::string& pin, bool out) { const PinAt* p = pinAt(id, pin, out); return p ? p->type : PinType::Any; };
     auto connect = [&](int f, const std::string& o, int t, const std::string& i) {
         const PinType a = typeOf(f, o, true), b = typeOf(t, i, false);
-        if (f == t || !visual::fits(a, b)) { status("These two do not fit together"); return; }
+        if (f == t || !visual::fits(a, b)) { status(T("These two do not fit together")); return; }
         // an input has one source, an exit leads to one place
         if (a == PinType::Exec) cut(links, [&](const Json& l) { return (int)l["from"].num() == f && l["out"].str() == o; });
         else cut(links, [&](const Json& l) { return (int)l["to"].num() == t && l["in"].str() == i; });
@@ -675,7 +677,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
         ImGui::EndChild();
         ImGui::EndPopup();
     }
-    if (nodes.size() == 0) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), "Right click: a new node. Drag from pin to pin: a wire. Alt + click on a pin: cut it.");
+    if (nodes.size() == 0) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), T("Right click: a new node. Drag from pin to pin: a wire. Alt + click on a pin: cut it."));
     const std::string where = (gview.fn.empty() ? "Events" : "Function " + gview.fn) + (play ? "   ·   running" : "");
     dl->AddText(nullptr, 22, ImVec2(c0.x + size.x - 16 - ImGui::GetFont()->CalcTextSizeA(22, FLT_MAX, 0, where.c_str()).x, c0.y + size.y - 34), IM_COL32(255, 255, 255, 46), where.c_str());
     return changed && !play;

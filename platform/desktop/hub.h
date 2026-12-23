@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "editor.h"
+#include "editor_settings.h"
 
 namespace vxe {
 
@@ -21,6 +22,7 @@ public:
     std::string take(bool& play);
     std::string wantsApi() const { return otherApi; }
     bool wantsQuit() const { return quit; }
+    void close() { quit = true; }
     void receive(const std::string& file);
     void tell(const std::string& text) { message = text; messageTime = 4; }
     bool back();
@@ -34,6 +36,7 @@ private:
     struct Picture { gpu::Texture* tex = nullptr; long long stamp = 0; bool tried = false; };
     Shell& shell;
     gpu::Device& dev;
+    SettingsPage prefs;
     int page = 0;                       // 0 projects, 1 new, 2 learn, 3 settings
     std::vector<Project> projects;
     std::vector<Template> templates;
@@ -71,6 +74,8 @@ public:
     void shootWindow(const std::string& file, int w, int h, UiRenderer& ui) { shoot(dev, file, w, h, ui); }
     void resetLayout() { if (editor) editor->resetLayout(); else firstLayout = true; }
     void dropFiles(const std::vector<std::string>& files);
+    /** The window is to be closed. */
+    void close() { if (editor) editor->close(); else hub->close(); }
     void receive(const std::string& file) { if (editor) editor->receive(file); else hub->receive(file); }
     void tell(const std::string& t) { if (editor) editor->tell(t); else hub->tell(t); }
     bool back();
