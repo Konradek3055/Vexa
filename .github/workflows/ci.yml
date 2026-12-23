@@ -74,6 +74,7 @@ jobs:
         run: |
           ./build/shot tests/engine/physics.vx - 300 0 0 0 none
           ./build/shot tests/engine/flat.vx - 400 0 0 0 none | tee flat.txt; ! grep -q FAIL flat.txt && grep -q 'flat: done' flat.txt
+          ./build/shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz | grep -q 'calls:'
       - name: Visual scripts
         run: python3 tests/engine/graphs.py ./build/vxengine
       - name: Examples and templates

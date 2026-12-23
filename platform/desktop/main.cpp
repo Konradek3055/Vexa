@@ -190,6 +190,7 @@ static int runEditor(std::string path, std::string api, bool phone) {
         float cs = 1, csy = 1;
         glfwGetWindowContentScale(win, &cs, &csy);
         shell.scale = phone ? 1.5f : std::clamp(std::round(cs * 4) / 4, 1.0f, 4.0f);
+        if (const char* k = getenv("VXE_SCALE")) shell.scale = std::clamp((float)atof(k), 1.0f, 4.0f);        // tests
         if (phone) shell.projects = utf8(fs::current_path() / "projects");
         ImGui_ImplGlfw_InitForOther(win, true);
         glfwSetCursorPosCallback(win, [](GLFWwindow* w, double x, double y) { ImGui_ImplGlfw_CursorPosCallback(w, x / (double)shell.scale, y / (double)shell.scale); });

@@ -106,7 +106,7 @@ tests compared with CPython, clean sanitizers and a benchmark before and after. 
 - [x] Engine, editor, Android layer, build tools, `docs/VXENGINE.md`, demo games, comments of the studio templates
 - [ ] File names of the studio templates and assets (`assets/vx/szablony`, `modele`, `tekstury`, `dzwieki`): VirtualExchange loads them by name, so
   both repositories have to change together. The game texts there are a table of translations whose key is the Polish text
-- [ ] The class of a visual script is still called `Graf_<name>`: saved projects use it
+- [x] The rebuild: Vulkan, Direct3D 12 and 11, ray tracing, PhysX 5, Box2D v3, blueprints and blocks, the app for Android; what is open stands in `ENGINE_PLAN.md`
 
 ## 2. What exists today (December 2026)
 

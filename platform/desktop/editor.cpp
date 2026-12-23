@@ -195,7 +195,7 @@ bool button(const char* id, const char* kind, bool active, const char* tip, floa
 namespace {
 
 void applyTheme(bool phone) {
-    labelWidth = phone ? 92.0f : 136.0f;
+    fingers = phone;
     // Graphite panels with one warm accent, close to the layout people know from Unity
     ImGuiStyle& st = ImGui::GetStyle();
     st.WindowPadding = ImVec2(10, 8);

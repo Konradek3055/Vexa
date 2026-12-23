@@ -223,6 +223,7 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
 
 void Editor::inspector() {
     if (!panel("Inspector")) { ImGui::End(); return; }
+    labelWidth = std::clamp(ImGui::GetContentRegionAvail().x * 0.34f, 84.0f, 136.0f);        // a narrow panel keeps room for the values
     if (play) { inspectorPlay(); ImGui::End(); return; }
     Json* ep = selEntity();
     if (!ep) {
@@ -534,6 +535,7 @@ void Editor::inspectorPlay() {
 
 void Editor::worldSettings() {
     if (!panel("World")) { ImGui::End(); return; }
+    labelWidth = std::clamp(ImGui::GetContentRegionAvail().x * 0.34f, 84.0f, 136.0f);        // a narrow panel keeps room for the values
     Json& env = sceneJson().ref("environment");
     bool ch = false;
     if (component("Sky and sun", "light")) {

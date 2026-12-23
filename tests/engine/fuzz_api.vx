@@ -1,0 +1,84 @@
+# Calls the functions of the engine with nonsense: every answer is fine but a crash. Run it in a build with -fsanitize=address,undefined:
+#   shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz
+from random import seed, choice, randint, uniform
+import math
+
+NAMES = ["spawn", "body2d", "joint2d", "ground2d", "raycast2d", "gravity2d", "raycast", "joint", "unjoint", "explode", "bodies_in", "haze", "clouds", "sky", "sun", "fog", "film", "quality",
+         "sky_light", "reflections", "smoothing", "bloom", "vignette", "ambient_occlusion", "shadows", "camera", "camera_follow", "emit", "text", "rect", "circle", "line", "sprite", "label", "broadcast",
+         "tween", "pick", "gravity", "exposure", "ambient", "use_pad", "screen", "clear2d", "physics_stats", "triangle", "ring", "polygon", "find", "find_tag", "background"]
+KEYS = ["x", "y", "z", "size", "w", "h", "kind", "shape", "body", "angle", "color", "name", "radius", "length", "anchor", "axis", "limits", "motor", "force", "stiffness", "texture", "model", "collider",
+        "mass", "density", "bounce", "friction", "sensor", "fast", "upright", "parent", "roughness", "metal", "pattern", "pattern_scale", "count", "speed", "life", "light", "range", "breaks", "damping"]
+things = [None]
+calls = 0
+frame_no = 0
+
+def nonsense():
+    k = randint(0, 15)
+    if k == 0: return float("nan")
+    if k == 1: return float("inf") * choice([1, -1])
+    if k == 2: return choice([1e30, -1e30, 1e-30, 2 ** 80, -2 ** 63])
+    if k == 3: return ""
+    if k == 4: return choice(["static", "dynamic", "kinematic", "character", "hinge", "ball", "slider", "distance", "weld", "fixed", "spring", "box", "circle", "capsule", "cube", "sphere", "mesh", "hull", "point", "spot", "#ff8800", "red", "ultra", "low", "x" * 3000])
+    if k == 5: return (uniform(-5, 5), uniform(-5, 5), uniform(-5, 5))
+    if k == 6: return (float("nan"), 1e30, -1)
+    if k == 7: return [(uniform(-500, 500), uniform(-500, 500)) for i in range(randint(0, 6))]
+    if k == 8: return choice([True, False, None])
+    if k in (9, 10): return choice(things)
+    if k == 11: return {"a": 1}
+    if k == 12: return randint(-3, 300)
+    return uniform(-20, 20)
+
+def named(k):
+    # a wrong colour of an object stops the game with a message, that is right: not looked for here
+    if k in ("color", "light", "pattern_color", "light_color"):
+        return choice(["#ff8800", "red", (1, 0.5, 0)]) if k != "light" else choice(["point", "spot"])
+    return nonsense()
+
+def nonsense_args():
+    d = {}
+    for i in range(randint(0, 4)):
+        k = choice(KEYS)
+        d[k] = named(k)
+    return d
+
+def start():
+    seed(7)
+    for i in range(6):
+        things.append(spawn("cube", i, 3, 0, body="dynamic"))
+        things.append(body2d(i * 40, 100, 30))
+
+def update(dt):
+    global calls, frame_no
+    frame_no += 1
+    if frame_no == 600:
+        print("calls:", calls)
+    for i in range(60):
+        f = globals().get(choice(NAMES))
+        if f is None:
+            continue
+        calls += 1
+        try:
+            r = f(*[nonsense() for k in range(randint(0, 6))], **nonsense_args())
+            if r is not None and len(things) < 60 and not isinstance(r, (int, float, str, list, dict, tuple)):
+                things.append(r)
+        except Exception:
+            pass
+    for t in things:
+        if t is None or randint(0, 5):
+            continue
+        try:
+            k = choice(KEYS + ["vx", "vy", "vz", "rx", "ry", "rz", "spin", "spin_x", "visible", "model", "tag"])
+            setattr(t, k, named(k))
+            m = getattr(t, choice(["impulse", "force", "twist", "car", "drive", "touching", "on_ground", "play", "look_at", "distance", "add", "move"]))
+            m(*[nonsense() for k in range(randint(0, 3))])
+        except Exception:
+            pass
+        if randint(0, 60) == 0:
+            try:
+                t.destroy()
+            except Exception:
+                pass
+    if frame_no % 200 == 199:
+        clear_scene()
+    if len(things) > 40:
+        del things[1:20]

@@ -1,8 +1,29 @@
 # VX Engine – plan of the rebuild
 
-Written December 22, 2026, after an audit of the code; changed December 23 after the owner's remarks (DirectX 11 and 12, PhysX, closer to Unity). Work starts after the owner's go-ahead. The aim: a 2D/3D engine whose games look modern on a PC, run
+Written December 22, 2026, after an audit of the code; changed December 23 after the owner's remarks (DirectX 11 and 12, PhysX, closer to Unity). The owner gave the go-ahead on December 23; what is done stands below. The aim: a 2D/3D engine whose games look modern on a PC, run
 well on a phone, and whose editor is a pleasure to use. Unity is the measure for how one works with it and what it can do, Unreal for how a scene should look. One engine, one project
 format, several targets: no separate "mobile engine".
+
+## Where it stands (December 23, 2026)
+
+| # | Stage | State |
+|---|---|---|
+| 0 | Safety net | reference pictures in CI on three APIs, profiler in the editor; **no** benchmark scene with 10,000 objects |
+| 1 | New core | physics and 2D physics are modules of their own; **`engine.cpp` is still one large file**, fields are still copied to VX |
+| 2 | Renderer | **done**: Vulkan, Direct3D 12, Direct3D 11; IBL, cascades, clustered lamps, culling, instancing, TAA, HDR |
+| 3 | Physics | **done**: PhysX 5 on Windows, Linux and Android (the build for Android worked, 4.1 is not needed), Box2D v3; **no** ragdolls |
+| 4 | Assets | **open**: compressed textures, LOD, streaming, an import cache |
+| 5 | Editor | new look, profiler, build of a game folder for the PC; **open**: material editor, animation state machine, terrain |
+| 6 | Runtime and Android | the app with Vulkan and the quality Low; **open**: export of a game as its own APK, thermal control, dynamic resolution |
+| 7 | The look | haze, clouds, reflections; with ray queries bounced light, reflections and shadows (quality Ultra); **open**: bounced light without ray queries (probes), decals, water, GPU particles |
+| 8 | Mobile editor | **done**: the editor's own layout for fingers |
+| 9 | AI and network | **open** |
+
+Added to the plan: blueprints as in Unreal and blocks as in Scratch (done). Nothing of this has run on the owner's RTX 4070 or on a real phone yet: CI has software cards only
+(lavapipe, WARP, an emulator), so speed, the look on real drivers and Direct3D's checks on NVIDIA are still to be seen.
+
+What differs from the decisions below: OpenGL ES 3 did not get a version of the new renderer; phones without Vulkan 1.1 keep the old one, inside VirtualExchange only. For Direct3D 11 the
+shaders are compiled by FXC, not through SPIRV-Cross. Compatibility with old projects was given up for the time of the rebuild, by the owner's word; from now on it counts again.
 
 ## What the audit found
 

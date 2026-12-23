@@ -12,8 +12,8 @@ It summarises everything decided and built so far. Source of truth for the langu
   x64/ARM64 and Android ARM64. The name *Vexa* is the project name; the command and the extension are still `vx` / `.vx`.
   A rename of commands, extensions and messages is planned once the owner settles the details.
 - **VX Engine** (`src/core`, `src/engine`, `src/render`, `src/audio`, `src/app`, `platform/*`): a 2D/3D engine with
-  - a PBR renderer (OpenGL 3.3 on PC, OpenGL ES 3 on Android) with shadow maps, sky and procedural materials;
-  - physics, particles, glTF/OBJ models with animation, and audio;
+  - one renderer on Vulkan, Direct3D 12 and Direct3D 11 (`src/gpu`, `src/render/scene.cpp`), with ray tracing where the card has it;
+  - physics (PhysX 5, Box2D v3), particles, glTF/OBJ models with animation, and audio;
   - visual scripting (graphs on PC, blocks on the phone);
   - a desktop editor (Dear ImGui) and an Android JNI layer;
   - a JSON API for AI tools (`vxengine --api`).
@@ -150,27 +150,25 @@ Next: the checklist in `docs/ROADMAP.md`, section 1b (features first, then speed
   itself, `Value::whole()` does not check. Objects are at addresses of 48 bits; on Android they come from `mmap`, because `malloc` marks the top byte.
 - Compiled modules on disk (`bytecode.cpp`), one-file programs (`bundle.cpp`, `lib/vxbuild.vx`), modules in C and C++ (`native_api.cpp`,
   `include/`). Test: `tests/build.py`. User manual: `PROJECTS.md`.
-- The whole engine and editor are in English. Not renamed: files that VirtualExchange loads by name, and `Graf_<name>`.
+- The whole engine, the editor, the scenes and the studio templates are in English. Not renamed: files that VirtualExchange loads by name.
 - `tests/cpython/run.py` runs the test suite of CPython in VX. Decision of the owner: allowed in a cloud machine, `trusted`. Work on the failures by
   common causes, then `--save`.
 
 ## 4. Engine state and next steps
 
-- **Works:**
-  - renderer, scene, physics, particles, models and animation, audio;
-  - editor (PC): hierarchy, inspector, scripts, graphs, play mode, import;
-  - Android editor and player (JNI);
-  - JSON API for AI (`--api`).
+- **State:** the engine was rebuilt on December 23, 2026: renderer on three graphics APIs with ray tracing, PhysX 5 and Box2D v3, blueprints and blocks, a new editor and its
+  layout for phones, an app for Android. What is done and what is open stands at the top of `ENGINE_PLAN.md`; how everything is used in `VXENGINE.md`.
+- **Rules of the graphics layer** (`src/gpu/gpu.h`): render targets of earlier passes that a pass reads must be in `PassDesc.reads`; sets are bound again in every pass; depth is reversed.
+- **Shaders:** edit `src/render/shaders/*.hlsl`, then `tools/build_shaders.py` (CI checks that it was done). Ray tracing shaders have no Direct3D 11 version.
+- **The old OpenGL renderer** (`src/render/renderer.cpp`, `tools/headless.cpp`) is only for `vxe_jni.cpp` on phones without Vulkan 1.1. Nothing new goes into it.
 - **Font atlas** (`tools/gen_font.py` → `src/render/font_atlas.h`): ASCII + Latin-1 + Latin Extended-A, 512×512.
 - **Studio templates:**
   - Game templates: platformer (3D side view), shooter (2D), racing (3D track with rivals), puzzle (match-3),
     tower defense, dungeon (roguelike), rhythm.
   - Film template: 3D cast, shots, camera moves, subtitles.
   - UI texts in 5 languages via `tr()` in `wspolne.vx`; `CONFIG["ui"]` is set by the app to the viewer's language.
-  - CI runs each template 600 frames under a simulated player (`tools/headless.cpp ... fuzz`).
-- **Next for the engine:** finish and audit the engine (renderer, physics, assets, editor, API, tests, Windows and
-  Android builds), then deeper AI integration. Code mode: a larger model writes VX code checked with `vxengine --api`
-  `check`/`run` and repaired in a loop.
+  - CI runs each template 600 frames under a simulated player (`tools/shot.cpp … fuzz`).
+- **Next for the engine:** the open points of `ENGINE_PLAN.md`; first what the owner's RTX 4070 and phone show.
 
 - **Security tests of the language** (`tests/security.py`, `tests/fuzz/`): `mutation.vx` changes containers while the VM works on them, `natives.vx`
   calls every C++ function with arguments of every type, `fields.vx` replaces the inner fields of library objects. A native function takes its arguments with
@@ -186,10 +184,9 @@ Linux: `./build_pc.sh`.
 g++ -std=c++20 -O2 -Wall src/vx/*.cpp tests/vx_tests.cpp -o vx_tests && ./vx_tests          # language tests
 g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined src/vx/*.cpp tests/vx_tests.cpp -o vx_asan && ./vx_asan
 g++ -std=c++20 -O2 src/vx/*.cpp tools/vx_cli.cpp -o vx                                       # the vx program
-# headless engine (Linux, Mesa):
-g++ -std=c++20 -O2 -DVXE_GLES -DVXE_NO_AUDIO_DEVICE src/vx/*.cpp src/core/json.cpp src/engine/*.cpp src/app/visual.cpp \
-    src/audio/audio.cpp src/render/renderer.cpp tools/headless.cpp -lEGL -lGLESv2 -lpthread -ldl -o vx_headless
-EGL_PLATFORM=surfaceless ./vx_headless game.vx shots/game 600 720 1280 300 fuzz
+# pictures and tests of games (Linux; Mesa's lavapipe is enough):
+cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DVXE_DESKTOP=ON && cmake --build build --target shot vxengine
+VXE_GPU_DEBUG=1 ./build/shot game.vx shots/game 60 1280 720 60 vulkan 3
 ```
 
 Owner's PC: Windows 11, i7-13700F, RTX 4070 12 GB, 64 GB RAM; local AI through Ollama (qwen2.5 / qwen2.5-coder).

@@ -1,7 +1,7 @@
 # VX Engine
 
-A 2D/3D game engine: a core in C++ (VM of the VX language, scene, physics, OpenGL renderer), one project format
-and one application for PC (editor + game + tests + API). On Android the same core runs in VirtualExchange Studio.
+A 2D/3D game engine in C++ with games written in VX: one project format, one editor for PC and phone, and the same renderer on Vulkan,
+Direct3D 12 and Direct3D 11. Physics by PhysX 5 (3D) and Box2D v3 (2D).
 
 ## Modules (C++)
 
@@ -9,17 +9,37 @@ and one application for PC (editor + game + tests + API). On Android the same co
 |---|---|---|
 | vx | `src/vx` | the VX language: lexer, parser, compiler to bytecode, VM with GC and sandbox |
 | core | `src/core` | 3D maths, JSON, PNG |
-| engine | `src/engine` | scene (objects, behaviours), physics, camera, particles, 2D, input, VX bindings |
+| engine | `src/engine` | scene (objects, behaviours), camera, particles, 2D, input, animation, VX bindings |
+| physics | `src/physics` | `physics.cpp`: PhysX behind the objects of the scene; `flat.cpp`: Box2D behind `body2d()` |
 | audio | `src/audio` | mixer: synthesised effects, music, files, 3D sound |
-| render | `src/render` | renderer: OpenGL ES 3 (Android) / OpenGL 3.3 (PC) – PBR, shadow map, sky, patterns |
-| app | `src/app` | project format `.vxp`, visual scripts, and the JSON command API (shared by the editor, tests, AI and Android) |
-| platform | `platform` | `desktop` (Dear ImGui editor + modes) and `android` (JNI) |
+| gpu | `src/gpu` | one small interface over Vulkan, Direct3D 12 and Direct3D 11 (`gpu.h` explains the rules) |
+| render | `src/render` | `scene.cpp`: the renderer; `shaders/*.hlsl`: written once, compiled for all by `tools/build_shaders.py`; `renderer.cpp`: the old OpenGL ES 3 renderer, only for Android phones without Vulkan 1.1 |
+| app | `src/app` | project format `.vxp`, blueprints and blocks (`visual.cpp`), the JSON command API (editor, tests, AI, Android) |
+| platform | `platform` | `desktop` (the editor, also its phone layout), `android/app` (the app), `android/vxe_jni.cpp` (VirtualExchange) |
+
+## The picture
+
+Sun with soft cascaded shadows, lamps by the hundred (clustered) with shadows, physically based materials lit by the sky, ambient occlusion
+(GTAO), reflections of the screen, haze with shafts of light, clouds, temporal anti-aliasing, glow, AgX or ACES tones. What is not in view is not
+drawn; equal objects are drawn together.
+
+| Quality | For | What it adds |
+|---|---|---|
+| Low | phones | sun with 2 cascades, 4 shadow maps for lamps |
+| Medium | tablets, older PCs | occlusion, reflections, haze |
+| High | PCs (the default there) | larger shadow maps, more samples |
+| Ultra | cards with ray queries: Vulkan `VK_KHR_ray_query`, Direct3D 12 with DXR 1.1 | light that bounces from surface to surface, reflections of things that are off the screen, shadows of every lamp |
+
+Ultra leaves two things out: figures with a skeleton and transparent things are not seen by the rays (their shadows and reflections come from the
+usual effects). A sky, a fog and their colours look on the screen as they were given.
 
 ## The application on PC
 
 ```
 vxengine.exe [project.vxp]                          editor
 vxengine.exe --play project.vxp                     game in a window
+vxengine.exe --d3d12 | --d3d11 | --vulkan           a certain graphics API (by itself: D3D12, Vulkan, D3D11 on Windows, Vulkan elsewhere)
+vxengine.exe --phone                                the editor as on a phone, to try it out
 vxengine.exe --test project.vxp --frames 300 --shot test.png --keys right,space
 vxengine.exe --api [project.vxp]                    JSON commands (one per line) → JSON answer
 ```
@@ -34,7 +54,7 @@ vxengine.exe --api [project.vxp]                    JSON commands (one per line)
     "main": {
       "environment": {"sky_top": "#4a90d9", "sky_bottom": "#cfe6f5", "sun": [-0.5, -1, -0.35], "sun_color": "#fff4e0",
                       "sun_power": 1, "ambient": "#8fa6c4", "fog": ["#cfe6f5", 40, 150], "shadows": true, "shadow_size": 25,
-                      "exposure": 1, "gravity": 20, "camera": {"pos": [0, 6, 12], "target": [0, 0, 0], "fov": 60}},
+                      "exposure": 1, "clouds": 0.4, "haze": 0.003, "gravity": 20, "camera": {"pos": [0, 6, 12], "target": [0, 0, 0], "fov": 60}},
       "entities": [
         {"id": 2, "name": "Player", "shape": "capsule", "pos": [0, 1.5, 0], "rot": [0, 0, 0], "scale": [1, 2, 1],
          "color": "#42a5f5", "roughness": 0.3, "metal": 0, "emissive": 0, "pattern": "", "pattern_color": "#00000040",
@@ -49,7 +69,7 @@ vxengine.exe --api [project.vxp]                    JSON commands (one per line)
 ```
 
 - `shape`: cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule
-- `body`: none, static, dynamic, kinematic
+- `body`: none, static, dynamic, kinematic, character
 - `pattern`: checker, grid, noise, stripes, bricks, wood, tiles
 - `script`: name of a behaviour class (from any `.vx` file); `props` become fields of the object (`self.entity.speed`)
 - When the game starts: first every script file except `main.vx`, then the objects of the scene and their behaviours, then `main.vx`.
@@ -80,7 +100,7 @@ Every answer is one line of JSON with `ok` (and `error` when something went wron
 Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbox`: no files, network or system; limits for the instructions per
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
-raycast, find, with_tag, entities, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
+haze, clouds, film, quality, sky_light, reflections, smoothing, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)
@@ -103,14 +123,47 @@ Project / Console / Animation (bottom). Toolbar: tools Q/W/E/R, world/object axe
   attachment to a bone: the field `parent_bone`.
 * Materials: `texture`, `normal_map`, `uv_scale`, `roughness`, `metal`, `emissive`, procedural patterns.
 * Lights: `spawn("light", x, y, z, color=..., intensity=2, range=10)`, spot light: `light="spot", spot_angle=40`.
-* Effects: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)` (or in the settings of the world).
+* Effects: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)`, `clouds(0.5)`, `reflections(1)`,
+  `smoothing(True)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
+* `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
 * 2D: `sprite("hero.png", x, y, w, h, cols=4, frame=k, flip=True)`, `image_size()`, `pixel_art()`.
 
-## Physics and sound
+## Physics
 
-* Colliders: `collider="box" | "sphere" | "capsule" | "none"` (boxes may be rotated), `mass`, `bounce`, `friction`.
-* Triggers: `trigger=True` → methods `on_trigger_enter(other)`, `on_trigger_exit(other)`, `on_trigger_stay(other)`.
-* Joints: `joint(a, b, length=None, stiffness=1)`, `unjoint(a)`.
+* Bodies: `body="dynamic"`, `"static"`, `"kinematic"` (moved by the script, pushes others) or `"character"` (walks, climbs steps, never tips over).
+* Colliders: `collider="box" | "sphere" | "capsule" | "hull" | "mesh" | "none"`, `mass`, `bounce`, `friction`, `damping`, `spin_damping`,
+  `upright=True` (does not tip over), `fast=True` (does not fly through thin walls).
+* Pushing: `e.impulse(x, y, z)`, `e.force(…)`, `e.twist(…)`, the fields `vx vy vz` and `spin_x spin_y spin_z`, `explode(x, y, z, radius, speed)`.
+* Looking: `raycast(x, y, z, dx, dy, dz, max=100, radius=0)`, `bodies_in(x, y, z, radius)`.
+* Joints: `joint(a, b, kind="distance" | "fixed" | "hinge" | "ball" | "slider" | "spring", anchor=…, axis=…, limits=(low, high), motor=…, force=…, breaks=…)`, `unjoint(a, b)`.
+* Cars: `e.car(wheels, …)`, then `e.drive(gas, steer, brake)`, `e.speed()`.
+* Events of behaviours: `on_collision_enter(other)`, `on_collision(other)`, `on_collision_exit(other)`; with `trigger=True` `on_trigger_enter`, `on_trigger_stay`, `on_trigger_exit`.
+
+### Flat games
+
+`body2d()` makes a body in the units of the 2D screen (y goes down); the game draws it as it likes.
+
+```python
+def start():
+    global box
+    ground2d([(0, 600), (200, 600), (300, 560), (400, 600)])       # a hill
+    box = body2d(100, 300, 40, 40, bounce=0.2, tag="crate")        # x, y, width, height
+
+def draw():
+    rect(box.x - 20, box.y - 20, 40, 40, "orange")
+
+def on_touch2d(a, b):                                              # None is the ground
+    if b is None:
+        sfx("hit")
+```
+
+* `body2d(x, y, w, h, kind="dynamic", shape="box" | "circle" | "capsule" | "triangle", angle, bounce, friction, density, sensor, upright, fast, damping, tag)`;
+  fields `x y angle vx vy spin tag alive`, methods `impulse(x, y)`, `force(x, y)`, `on_ground()`, `touching()`, `destroy()`.
+* `joint2d(a, b=None, kind="hinge" | "distance" | "weld" | "slider", x, y, length, stiffness, motor, force, limits)`; without `b` it is joined to the background.
+* `raycast2d(x, y, x2, y2)`, `gravity2d(x, y)`, `clear2d()`.
+
+## Sound
+
 * Sound from files: `play_sound("boom.ogg", volume=1, loop=False, pitch=1)`, `e.play_sound(...)` (3D), `play_music("music.mp3")`,
   `stop_sound(id)`, `volume(0.8)`; in the editor the component Sound.
 
@@ -118,19 +171,36 @@ Project / Console / Animation (bottom). Toolbar: tools Q/W/E/R, world/object axe
 
 * `load_scene("level2")`, `scene_name()`; a prefab of an object and its children: Edit → Make a prefab, in a script `spawn_prefab("Enemy", x, y, z)`.
 
-## Visual scripts (graph / blocks)
+## Blueprints and blocks
 
-The node graph on PC and the blocks on the phone (like Scratch) are one format: `project.graphs[name]`. A graph compiles to the
-class `Graf_<Name>`, which is attached to an object like any other behaviour. Events: start, every frame, key, touch, collision, zone,
-every few seconds. Actions: move, rotate, jump, variables, properties, animation, sound, prefab, destroy, particles, scene, camera, wait,
-if, repeat. Data: numbers, comparisons, random numbers, keys.
+Two ways to make a game without writing code, both in the tab Graphs. *Blueprints* are nodes joined by wires, as in Unreal; *blocks* snap together, as in
+Scratch. 122 nodes: events, movement, physics, sound, looks, 2D, variables, lists, maths, functions of your own, and waiting in the middle of a chain. While the
+game runs, the wires that are used light up. Either compiles to an ordinary behaviour, the class `Graph_<Name>`, whose VX code can be read in the
+editor; blocks can be turned into a blueprint. The format is `project.graphs[name]`, described in `src/app/visual.h`.
 
 ## Android
 
-The same C++ core (`libvxengine.so`). Project editor on the phone: 3D scene (one finger – rotate, two – zoom), objects, properties, adding
-shapes and models, blocks, VX code, world settings, running the game. The game studio of the application keeps the whole `.vxp` file.
+`platform/android/build_apk.sh` makes the app: the editor in a layout for fingers (the scene fills the screen; menu, hierarchy, inspector, scripts, blueprints
+and blocks slide in), with the example projects, the renderer on Vulkan and PhysX. One finger turns the view, two move it and zoom, a long press is the right
+button. Files come in and out through the chooser of the system; the app asks for no permissions. It needs Android 8 and Vulkan 1.1. CI builds it
+(artifact `vxengine-android`) and runs it in an emulator (`tests/engine/android.sh`).
+
+VirtualExchange uses the library `libvxengine.so` through `platform/android/vxe_jni.cpp`: `vkAttach`, `vkFrame`, `vkDetach` draw with the new renderer on a
+Surface; `surfaceCreated` and `frame` with the old one, for phones without Vulkan 1.1.
 
 ## Building it yourself
 
 Windows: `build.bat` (Visual Studio 2022 or 2026 with C++; internet at the first build). The program is `out\VXEngine\vxengine.exe`.
 Linux: `./build_pc.sh`. The same program is in the artifact `VXEngine-Windows` of GitHub Actions.
+
+A change of a shader needs `python3 tools/build_shaders.py` (DXC, and FXC for Direct3D 11; the result is in the repository, so nobody else needs them).
+
+## Tests
+
+| What | How |
+|---|---|
+| Pictures of a game on any API | `shot game.vx out 60 1280 720 60 vulkan 3` (API `vulkan`, `d3d12`, `d3d11` or `none`; quality 0…3); `VXE_GPU_DEBUG=1` turns on the checks of the driver |
+| Physics, flat physics | `shot tests/engine/physics.vx - 300 0 0 0 none`, `shot tests/engine/flat.vx - 400 0 0 0 none` |
+| Functions of the engine called with nonsense | `shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz`, best in a build with ASan and UBSan |
+| Every node of blueprints and blocks | `python3 tests/engine/graphs.py path/to/vxengine` |
+| The app | `tests/engine/android.sh app.apk` with an emulator or a phone on `adb` |

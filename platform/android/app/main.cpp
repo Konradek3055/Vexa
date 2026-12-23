@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -293,7 +294,9 @@ void run(App& app) {
             java.typed.clear();
             for (const std::string& f : java.files) { if (f[0] == '!') app.editor->tell(f.substr(1)); else app.editor->receive(f); }
             java.files.clear();
-            for (int i = 0; i < 4; i++) app.shell.edge[i] = (float)java.edge[i] / app.shell.scale;
+            float edge[4];
+            for (int i = 0; i < 4; i++) edge[i] = (float)java.edge[i] / app.shell.scale;
+            if (memcmp(edge, app.shell.edge, sizeof edge)) { memcpy(app.shell.edge, edge, sizeof edge); char t[80]; snprintf(t, sizeof t, "Edges: %.0f %.0f %.0f %.0f", (double)edge[0], (double)edge[1], (double)edge[2], (double)edge[3]); say(t); }
         }
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::chrono::duration<float>(now - last).count();

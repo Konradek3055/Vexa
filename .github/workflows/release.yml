@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xorg-dev libgl1-mesa-dev
           LDFLAGS="-static-libstdc++ -static-libgcc" ./build_pc.sh
-          mkdir pack/engine && cp -r out/VXEngine/vxengine out/VXEngine/examples pack/engine/
+          mkdir pack/engine && cp -r out/VXEngine/vxengine out/VXEngine/examples out/VXEngine/LICENCES.txt pack/engine/
           strip --strip-unneeded pack/engine/vxengine
       - name: Archive
         run: |
@@ -62,6 +62,21 @@ jobs:
           tar -czf vexa-android-arm64.tar.gz -C pack .
       - uses: actions/upload-artifact@v6
         with: { name: vexa-android-arm64, path: vexa-android-arm64.tar.gz }
+      # the editor as an app
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - name: APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
+          KEY_PASS_SECRET: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build
+          export ANDROID_NDK=$ANDROID_NDK_LATEST_HOME BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1) PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-3[5-9] | sort -V | head -1)
+          # with a key of the owner updates can be installed over each other; without one every build has a new key
+          if [ -n "$KEYSTORE_BASE64" ]; then echo "$KEYSTORE_BASE64" | base64 -d > $RUNNER_TEMP/k.jks; export KEYSTORE=$RUNNER_TEMP/k.jks KEY_ALIAS=vexa KEY_PASS="$KEY_PASS_SECRET"; fi
+          VERSION_CODE=$GITHUB_RUN_NUMBER WORK=$RUNNER_TEMP/apk platform/android/build_apk.sh VXEngine-android-arm64.apk
+      - uses: actions/upload-artifact@v6
+        with: { name: vxengine-apk, path: VXEngine-android-arm64.apk }
 
   windows:
     runs-on: windows-latest
@@ -129,6 +144,7 @@ jobs:
           Built from the branch `beta` after every change; may have rough edges.
 
           **Windows:** download and start `VexaSetup-x64.exe`.
+          **VX Engine on an Android phone:** `VXEngine-android-arm64.apk` (Android 8, Vulkan 1.1). If an older build refuses to be replaced, remove it first (its projects go with it: "Give a copy away" saves them).
           **Linux x64 / ARM64, Termux (Android ARM64):**
           ```
           curl -fsSL https://raw.githubusercontent.com/Konradek3055/Vexa/beta/install.sh | sh

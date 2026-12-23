@@ -8,7 +8,7 @@ Vexa is the home of the **VX language** and **VX Engine**:
   Runs independently as `vx` / `vx.exe` on Windows, Linux (x64/ARM64) and Android ARM64.
 - **VXScript** – the game scripting layer built on the same VM core and engine APIs. It does not replace or limit
   the general-purpose VX language.
-- **VX Engine** – a separate 2D/3D game engine using VXScript: PBR renderer, physics, particles, glTF models,
+- **VX Engine** – a separate 2D/3D game engine using VXScript: Vulkan, Direct3D 12 and 11, ray tracing, PhysX and Box2D, glTF models,
   audio, visual scripting, PC/Android editor and JSON API for AI tools.
 
 The engine powers the game studio in [VirtualExchange](https://github.com/Konradek3055/VirtualExchange)
@@ -110,7 +110,7 @@ Linux: `./build_pc.sh`.
 |---|---|
 | `src/vx` | VX language: lexer, parser, compiler, VM, GC, standard library |
 | `include` | headers for modules in C (`vx_api.h`) and C++ (`vx.hpp`) |
-| `src/core`, `src/engine`, `src/render`, `src/audio`, `src/app` | engine: math/JSON/PNG, scene and physics, renderer, sound, project format and API |
+| `src/core`, `src/engine`, `src/render`, `src/audio`, `src/app` | engine: math/JSON/PNG, scene, physics, renderer, sound, project format and API |
 | `platform/desktop`, `platform/android` | PC editor (Dear ImGui) and Android (JNI) |
 | `tools` | `vx` CLI, headless renderer for tests, font generator |
 | `tests` | language tests (output compared with CPython) |

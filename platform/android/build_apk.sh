@@ -29,6 +29,8 @@ for f in "$ROOT"/assets/vx/templates/*.vxp; do
 done
 (cd "$WORK/apk/assets/projects" && find . -type f | sed 's|^\./||' | sort) > "$WORK/apk/assets/projects.txt"
 
+cp "$ROOT/third_party/LICENCES.txt" "$WORK/apk/assets/"
+
 "$BUILD_TOOLS/aapt2" compile --dir "$APP/res" -o "$WORK/res/res.zip"
 "$BUILD_TOOLS/aapt2" link -I "$PLATFORM/android.jar" --manifest "$APP/AndroidManifest.xml" --java "$WORK/gen" -A "$WORK/apk/assets" \
     ${VERSION_CODE:+--version-code "$VERSION_CODE" --replace-version} ${VERSION_NAME:+--version-name "$VERSION_NAME"} -0 vxp -0 glb -o "$WORK/base.apk" "$WORK/res/res.zip"

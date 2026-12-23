@@ -8,4 +8,5 @@ cmake --build build-pc --target vxengine vx vxpm --parallel
 mkdir -p out/VXEngine
 cp build-pc/vxengine build-pc/vx build-pc/vxpm out/VXEngine/
 cp -r build-pc/examples out/VXEngine/
+cp third_party/LICENCES.txt out/VXEngine/
 echo "Gotowe: $(pwd)/out/VXEngine/vxengine"

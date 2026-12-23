@@ -8,11 +8,14 @@ Read this first, then open only the files you need. Project language: **English*
 |---|---|---|
 | `src/vx/` | The VX language: lexer, parser, compiler, bytecode VM, native modules (C++20, no dependencies) | anything about the language |
 | `src/vx/lib/*.vx` | Standard library written in VX; file name = module name (`os.path.vx`) | a library function: **start here** |
-| `src/engine/`, `src/render/`, `src/audio/`, `src/app/` | VX Engine: scene and script API, renderer (OpenGL / GLES), sound, project files and visual scripts | games, 2D/3D, assets |
+| `src/engine/`, `src/audio/`, `src/app/` | VX Engine: scene and script API, sound, project files, blueprints and blocks | games, 2D/3D, assets |
+| `src/gpu/`, `src/render/scene.cpp`, `src/render/shaders/` | One interface over Vulkan, Direct3D 12 and 11; the renderer; shaders in HLSL (after a change: `tools/build_shaders.py`) | the picture, ray tracing |
+| `src/physics/` | `physics.cpp` PhysX 5 for the scene, `flat.cpp` Box2D for `body2d()` | bodies, joints, cars |
 | `src/core/` | JSON, PNG, math shared by the engine | |
-| `platform/` | Windowed programs per platform (PC editor) | windows, input, editor UI |
+| `platform/desktop/` | The editor: `main.cpp` window, `editor*.cpp` panels, `editor_phone.cpp` its layout for fingers | windows, input, editor UI |
+| `platform/android/` | `app/` the app (Java and C++), `build_apk.sh`, `vxe_jni.cpp` for VirtualExchange | Android |
 | `tools/vx_cli.cpp` | The `vx` command: profiles and switches, `-c`, `-m`, `--check`, `pm` | command line |
-| `tools/headless.cpp` | Runs a game without a window (CI screenshots) | |
+| `tools/shot.cpp` | Runs a game without a window: pictures on any graphics API, tests | |
 | `tools/embed_lib.py` | Packs `src/vx/lib` into `src/vx/lib_embedded.cpp` | |
 | `tests/vx_tests.cpp` | Unit tests: `expect(name, source, output)`, `expectError(…)` | behaviour of VX itself, limits, sandbox |
 | `tests/compat/*.vx` | Programs that must print the same in VX and CPython (`tests/compat.py`) | Python compatibility |
@@ -22,6 +25,7 @@ Read this first, then open only the files you need. Project language: **English*
 | `tests/build.py`, `tests/native/` | `vx new/run/build`, program files, modules in C and C++, the cache of compiled modules | `bundle.cpp`, `native_api.cpp`, `bytecode.cpp`, `lib/vxbuild.vx`, `include/`, the CLI |
 | `include/` | Headers for extension modules: `vx_api.h` (C, a stable table: only add at its end), `vx.hpp` (C++). Embedded by `tools/embed_lib.py` | |
 | `tests/cpython/` | Runs CPython's own `Lib/test` (not in this repository) in VX; `expected.json` = what passes | broad changes of the language or library |
+| `tests/engine/` | Physics, 2D physics, visual scripts, nonsense calls, the app in an emulator | every change of the engine |
 | `tests/security.py` | Attempts to break out of the sandbox or crash the VM | security |
 | `assets/vx/` | Example games; `language/` = CLI examples; `szablony/` = studio templates (VirtualExchange loads them **by name**, do not rename) | |
 | `docs/ROADMAP.md` | What is done and what is next · `VX_AND_PYTHON.md` differences from Python · `VXENGINE.md` engine manual · `ENGINE_PLAN.md` its rebuild · `HANDOFF.md` history and decisions | |
