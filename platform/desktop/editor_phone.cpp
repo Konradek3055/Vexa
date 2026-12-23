@@ -157,9 +157,10 @@ void Editor::phoneMenu() {
     if (item("sliders", "Settings")) sheet = "Settings";
     ImGui::Separator();
     ImGui::TextDisabled("Quality");
-    const char* levels[] = {"Low", "Medium", "High", "Ultra: ray tracing"};
+    const char* levels[] = {"Low", "Medium", "High", "Ultra"};
     int q = renderer.quality.level;
-    for (int i = 0; i < (dev.caps().rayQuery ? 4 : 3); i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(levels[i]), q == i)) setQuality(i); }
+    for (int i = 0; i < 4; i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(levels[i]), q == i)) setQuality(i); }
+    if (dev.caps().rayQuery && ImGui::TreeNode("Ray tracing")) { raysMenu(); ImGui::TreePop(); }
     if (ImGui::TreeNode("Upscaling")) { upscalingMenu(); ImGui::TreePop(); }
     ImGui::Checkbox("Grid", &showGrid);
     ImGui::SameLine();

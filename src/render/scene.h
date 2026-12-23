@@ -17,12 +17,17 @@ namespace vxe {
 
 /** How much work the renderer puts into the picture. */
 struct Quality {
-    int level = 2;                      // 0 phones, 1 medium, 2 high, 3 ultra: rays, where the card has them
+    int level = 2;                      // 0 phones, 1 medium, 2 high, 3 ultra
     int shadowSize = 2048, cascades = 4, lampSize = 1024, lampMaps = 12;
-    bool occlusion = true, reflections = true, haze = true, rays = false, bounce = true;       // bounce: light that surfaces throw at each other, without rays from what is on the screen
+    bool occlusion = true, reflections = true, haze = true, bounce = true;       // bounce: light that surfaces throw at each other, without rays from what is on the screen
     float shadowDistance = 0;           // 0: from the scene
     float scale = 1;                    // the scene is drawn that much smaller than the picture, frames together make up for it
-    int raysPart = 2, rayLamps = 1000, calm = 3;        // one bounced ray for a square of that many pixels, lamps without a shadow map that get rays, smoothing passes
+    // Ray tracing, on cards that can. rayLevel: 0 off, 1 minimum: shadows of the sun; 2 medium: and reflections, some lamps; 3 high: and bounced light, all lamps; 4 ultra: more rays of each
+    int rayLevel = 0;
+    bool rays = false, raySun = false, rayMirror = false, rayBounce = false;
+    int sunRays = 1;
+    float roughMirror = 0;              // how much rougher surfaces may be that still mirror by rays
+    int raysPart = 2, rayLamps = 0, calm = 3;        // one bounced ray for a square of that many pixels, lamps without a shadow map that get rays, smoothing passes
     bool smallMirror = false;           // reflections in half size
     float grassNear = 38, grassFar = 120, grassGap = 0.17f;       // metres that blades of grass reach, every one and in tufts; distance between them
     float lodPixels = 1;                // a simpler mesh may be that many pixels away from the real one
@@ -31,7 +36,9 @@ struct Quality {
     static Quality low();
     static Quality medium();
     static Quality high() { return {}; }
-    static Quality ultra() { Quality q; q.level = 3; q.rays = true; return q; }
+    static Quality ultra() { Quality q; q.level = 3; q.shadowSize = 4096; q.lampMaps = 18; q.grassNear = 46; q.grassFar = 150; q.lodPixels = 0.7f; return q; }
+    /** The same with another amount of ray tracing. */
+    Quality withRays(int level, bool phone = false) const;
     static Quality of(int level) { return level <= 0 ? low() : level == 1 ? medium() : level == 2 ? high() : ultra(); }
 };
 
@@ -42,6 +49,7 @@ public:
     int outW = 0, outH = 0;                 // size of the picture
     gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
+    gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *post[2] = {};          // how much of the sun arrives, by rays; and how far away the thing is that takes it
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
     gpu::Texture* last = nullptr;           // the smooth picture of the last frame: one of history, or grown (made by a foreign upscaler, see `upscaler`)
@@ -90,8 +98,11 @@ public:
     void follow(const FrameData& fd, ViewState& v) {
         if (fd.upscaler != askedFor) { askedFor = fd.upscaler; if (askedFor >= 0) upscaler = (gpu::Upscaler)askedFor; }
         if (fd.sceneSize > 0) size = fd.sceneSize;
+        if (fd.rayTracing != askedRays) { askedRays = fd.rayTracing; if (askedRays >= 0) { rayWish = askedRays; drop(v); setQuality(quality); } }
         if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); }
     }
+    /** Ray tracing as somebody chose it: 0 off … 4 ultra; -1: by the quality ("Ultra" has high). Takes effect with setQuality(). */
+    int rayWish = -1;
     bool exact = false;                      // films: nothing is spread over several frames
     bool phone = false;                      // follow() takes the smaller settings for phones
 
@@ -114,7 +125,7 @@ private:
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
     gpu::Device& dev;
-    int askedFor = -1;
+    int askedFor = -1, askedRays = -1;
     bool ready = false, pacing = false;
     float paced = 1, paceSum = 0, paceBefore = 0;
     int paceFrames = 0, paceQuiet = 0, paceUseless = 0;

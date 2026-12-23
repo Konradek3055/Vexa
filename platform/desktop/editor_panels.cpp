@@ -520,6 +520,9 @@ void Editor::worldSettings() {
         ch |= floatRow("Film grain", env, "grain", 0, 0.001f, 0, 0.2f, "%.3f");
         ch |= boolRow("Smooth edges (TAA)", env, "smoothing", true);
         if (env["smoothing"].boolean(true)) ch |= floatRow("Sharpness", env, "sharpness", 0.6f, 0.01f, 0, 1);
+        ch |= floatRow("Motion blur", env, "motion_blur", 0, 0.01f, 0, 1);
+        ch |= floatRow("Lens blur", env, "focus_blur", 0, 0.01f, 0, 1);
+        if (env["focus_blur"].num(0) > 0) ch |= floatRow("Sharp at (m)", env, "focus", 5, 0.05f, 0.1f, 1000);
     }
     if (component("World physics", "magnet")) ch |= floatRow("Gravity", env, "gravity", 20, 0.1f, 0, 100);
     if (component("Start camera of the game", "scene")) {

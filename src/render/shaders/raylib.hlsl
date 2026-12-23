@@ -45,6 +45,17 @@ bool blocked(float3 from, float3 dir, float len) {
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
 
+/** How far the first thing is that throws a shadow; < 0: none. */
+float reaches(float3 from, float3 dir, float len) {
+    RayQuery<RAY_FLAG_NONE> q;
+    RayDesc r;
+    r.Origin = from; r.Direction = dir; r.TMin = 0.0; r.TMax = len;
+    q.TraceRayInline(Rays, 0, 2, r);
+    while (q.Proceed())
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !rayGoesThrough(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) q.CommitNonOpaqueTriangleHit();
+    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : -1.0;
+}
+
 /** The nearest surface; t < 0: none. */
 RayHit trace(float3 from, float3 dir, float len) {
     RayQuery<RAY_FLAG_NONE> q;

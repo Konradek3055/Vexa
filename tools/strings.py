@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LANG = ROOT / "assets/vx/lang"
-COMPLETE = ["pl"]
+COMPLETE = ["pl", "de", "es"]
 SOURCES = sorted((ROOT / "platform/desktop").glob("*.cpp"))
 # not of the interface: files of other parts
 SKIP_FILES = {"lang.cpp", "mcp.cpp", "screen.cpp", "vx_lang.cpp"}
@@ -25,7 +25,7 @@ NOT_SHOWN = re.compile(r'(getenv|_wgetenv|fopen|openFileDialog|find|rfind|strcmp
 
 
 # the same in every language
-SAME = {"True", "False", "Documents", "VX Projects", "VX Engine", "VX Engine %s", "VX Engine – ", "Vexa", "XeSS", "NVIDIA DLSS", "Direct3D 11", "Direct3D 12", "Vulkan", "id %d", "Del",
+SAME = {"CONOUT$", "CONIN$", "True", "False", "Documents", "VX Projects", "VX Engine", "VX Engine %s", "VX Engine – ", "Vexa", "XeSS", "NVIDIA DLSS", "Direct3D 11", "Direct3D 12", "Vulkan", "id %d", "Del",
         "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "what it looks at",
         "NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries."}
 

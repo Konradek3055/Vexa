@@ -115,6 +115,8 @@ struct FrameData {
     float skyLight = 1;                     // strength of the light from the surroundings
     int tone = 1;                           // tone curve: 0 ACES, 1 AgX
     float contrast = 1.3f, saturation = 1.25f, grain = 0, sharpness = 0.6f;
+    float focus = 0, focusBlur = 0, motionBlur = 0;      // a lens and a shutter for games: the distance that is sharp, how much the rest blurs (0 … 1); frames that the shutter is open
+    int rayTracing = -1;                // the same for rays: 0 off … 4 ultra
     int quality = -1;                   // what the game asked for: 0 low … 3 ultra, -1 the program around it decides
     int upscaler = -1;                      // who makes a large picture out of a small one (gpu::Upscaler), -1 the program around the game decides
     float sceneSize = 0;                    // how much of the size of the picture the scene is drawn in, 0 the same
@@ -314,6 +316,7 @@ private:
     std::vector<std::pair<float, float>> touchesNow;
     std::vector<int> prevTouchIds;
     Input input;
+    std::vector<std::string> keysBefore;    // of the last frame, for pressed() and released()
 
     void bind();
     void bindWorld();

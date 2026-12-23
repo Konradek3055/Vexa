@@ -123,6 +123,7 @@ else()
         if(MSVC)
             target_sources(vxengine PRIVATE ${CMAKE_CURRENT_LIST_DIR}/tools/vx.manifest)      # paths and arguments in UTF-8
             target_compile_options(vxengine PRIVATE /utf-8 /O2 /EHsc /MP)
+            target_link_options(vxengine PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)      # a program with windows, no console beside it; see console() in main.cpp
             target_compile_options(shot PRIVATE /utf-8 /O2 /EHsc /MP)
             target_link_options(shot PRIVATE /STACK:8388608)
             target_compile_definitions(shot PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)

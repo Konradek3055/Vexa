@@ -23,7 +23,7 @@ Programs with a settings file: `{"mcpServers": {"vexa": {"command": "C:\\…\\vx
 | `objects_get` `objects_add` `objects_change` `objects_remove` `world_set` `scene_add` | Scenes |
 | `script_read` `script_write` `language_help` `blueprint_nodes` `blueprint_write` | Behaviour; a mistake is told at once |
 | `game_run` | Plays the game without a window, with keys held or on a timeline: log, errors, where everything is, a picture |
-| `picture` | A scene from any side |
+| `picture` | A scene from any side. `save` also writes a .png into the project (`game_run` and `film_picture` too) |
 | `film_get` `film_edit` `film_physics` `film_picture` `film_video` `film_video_status` | Films |
 | `asset_import` `game_export` | Files in, finished games out |
 

@@ -18,6 +18,7 @@
 #include "../../src/app/filmmaker.h"
 #include "../../src/app/project.h"
 #include "../../src/app/visual.h"
+#include "../../src/core/png.h"
 #include "editor.h"
 #include "screen.h"
 #include "vx_lang.h"
@@ -46,7 +47,7 @@ const Tool TOOLS[] = {
     {"objects_get", "Read objects", "All fields of objects. Without ids: all objects of the scene, and its environment (sky, sun, fog, picture).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}}}})", true},
     {"objects_add", "Add objects", "Adds objects to a scene and returns their ids. Fields: name, shape (cube sphere plane cylinder cone pyramid disc torus capsule water) or model (an asset), pos, rot, scale [x,y,z], color \"#rrggbb\", "
-     "texture, normal_map, roughness, metal, emissive, pattern (checker grid noise stripes bricks wood tiles), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle, "
+     "texture, normal_map, roughness, metal, emissive, pattern (checker grid noise stripes bricks wood tiles), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
      "parent (id), script (name of a class), tag, visible, shadow, animation (a clip of the model), sound.",
      R"({"type":"object","properties":{"scene":{"type":"string"},"objects":{"type":"array","items":{"type":"object"}}},"required":["objects"]})", false},
     {"objects_change", "Change objects", "Changes fields of objects; what is not given stays. null removes a field. The fields are those of objects_add.",
@@ -64,9 +65,9 @@ const Tool TOOLS[] = {
     {"blueprint_write", "Write a blueprint", "Writes a visual script {nodes:[{id,type,x,y,in:{},params:{}}], links:[{from,out,to,in}]} and returns the code it becomes. Objects get it with script: Graph_<name>.",
      R"({"type":"object","properties":{"name":{"type":"string"},"graph":{"type":"object"}},"required":["name","graph"]})", false},
     {"game_run", "Run the game", "Plays the game without a window and returns its log, errors, the objects at the end and a picture. keys: held down the whole time (left right up down space w a s d …); timeline: [{from, to (seconds), keys}].",
-     R"({"type":"object","properties":{"scene":{"type":"string"},"seconds":{"type":"number"},"keys":{"type":"array","items":{"type":"string"}},"timeline":{"type":"array","items":{"type":"object"}},"picture":{"type":"boolean"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
-    {"picture", "Picture of a scene", "A picture of a scene as it is in the editor, from the start camera or from `from` towards `to`.",
-     R"({"type":"object","properties":{"scene":{"type":"string"},"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},"fov":{"type":"number"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
+     R"({"type":"object","properties":{"scene":{"type":"string"},"seconds":{"type":"number"},"keys":{"type":"array","items":{"type":"string"}},"timeline":{"type":"array","items":{"type":"object"}},"picture":{"type":"boolean"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
+    {"picture", "Picture of a scene", "A picture of a scene as it is in the editor, from the start camera or from `from` towards `to`. save: also as this .png file in the project (so have game_run and film_picture).",
+     R"({"type":"object","properties":{"scene":{"type":"string"},"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},"fov":{"type":"number"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
     {"asset_import", "Import a file", "Copies a model (.glb .gltf .obj), picture or sound into the project and returns its name.", R"({"type":"object","properties":{"file":{"type":"string"}},"required":["file"]})", false},
     {"film_get", "Read a film", "The films of the project, or everything in one of them.", R"({"type":"object","properties":{"name":{"type":"string"}}})", true},
     {"film_edit", "Make or change a film", "Makes a film when it is missing. settings: length (s), fps, size [w,h], samples (pictures for a frame: 16 good, 64 for lens blur), shutter (degrees), scene. "
@@ -77,7 +78,7 @@ const Tool TOOLS[] = {
     {"film_physics", "Record physics into a film", "Lets objects fall and collide from `from` to `to` seconds and writes the movement as keys. Without objects: all with a dynamic body.",
      R"({"type":"object","properties":{"name":{"type":"string"},"objects":{"type":"array","items":{"type":"integer"}},"from":{"type":"number"},"to":{"type":"number"}},"required":["name"]})", false},
     {"film_picture", "Frames of a film", "How the film looks at some moments (at most 6), through its cameras.",
-     R"({"type":"object","properties":{"name":{"type":"string"},"times":{"type":"array","items":{"type":"number"}},"width":{"type":"integer"}},"required":["name","times"]})", true},
+     R"({"type":"object","properties":{"name":{"type":"string"},"times":{"type":"array","items":{"type":"number"}},"save":{"type":"string"},"width":{"type":"integer"}},"required":["name","times"]})", true},
     {"film_video", "Make a video", "Begins to make the video of a film (file: .mp4, .avi or .png inside of the project) and returns at once. Ask film_video_status until it is ready.",
      R"({"type":"object","properties":{"name":{"type":"string"},"file":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"},"samples":{"type":"integer"}},"required":["name"]})", false},
     {"film_video_status", "Is the video ready?", "Waits up to 20 seconds for the video and says how far it is. stop: gives it up.", R"({"type":"object","properties":{"stop":{"type":"boolean"}}})", true},
@@ -173,7 +174,18 @@ private:
 
     static Json versions() { Json v = Json::array(); for (const char* x : VERSIONS) v.push(x); return v; }
     void text(const std::string& t) { Json x = Json::object(); x.set("type", "text"); x.set("text", t); content.push(x); }
+    std::string keepAs;                     // the pictures of this call go into this file too, as .png
+    int kept = 0;
     void image(const std::vector<uint8_t>& px, int w, int h) {
+        if (!keepAs.empty()) {
+            fs::path p = inside(keepAs, file.parent_path());
+            std::error_code ec;
+            if (kept++) p.replace_filename(fs::u8path(utf8(p.stem()) + "_" + std::to_string(kept)));
+            p.replace_extension(".png");
+            fs::create_directories(p.parent_path(), ec);
+            if (!writePng(utf8(p), w, h, px.data(), false)) throw Fail{"This picture cannot be written: " + utf8(p)};
+            text("Saved: " + utf8(p));
+        }
         const std::string j = jpeg(px.data(), w, h, 82);
         Json x = Json::object();
         x.set("type", "image"); x.set("data", assets::base64Encode((const uint8_t*)j.data(), j.size())); x.set("mimeType", "image/jpeg");
@@ -313,6 +325,8 @@ private:
     // ---- the tools
     Json call(const std::string& n, const Json& a) {
         Json r = done();
+        keepAs = a["save"].str();
+        kept = 0;
         if (n == "project_list") {
             Json all = Json::array(), examples = Json::array();
             std::error_code ec;
@@ -377,6 +391,7 @@ private:
             for (const Json& o : a["objects"].items()) {
                 Json e = project::newEntity(proj, o["shape"].str("cube"));
                 if (o["shape"].str() == "plane" && !o.has("scale")) e.set("scale", Json::parse("[20,1,20]"));
+                if (!o["light"].str().empty() && !o.has("shape") && !o.has("model")) { e.set("visible", false); e.set("shadow", false); }      // a lamp, not a cube that shines
                 for (auto& [k, v] : o.fields()) if (k != "id") e.set(k, v);
                 ids.push(e["id"]);
                 project::scene(proj, s).ref("entities").push(e);

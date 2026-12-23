@@ -133,6 +133,29 @@ float4 edgeBlurPs(Full i) : SV_Target {
     return sum / max(weight, 1e-4);
 }
 
+/** Is there something small between this point and the sun? T0 depth, T1 normals; A.x how far to look (m), A.y steps. */
+float contactPs(Full i) : SV_Target {
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0) return 1.0;
+    const float3 w = worldAt(i.uv, d0), n = T1.SampleLevel(Point, i.uv, 0).xyz, sun = -SunDir.xyz;
+    if (dot(n, sun) <= 0.0) return 1.0;
+    const float z0 = distanceOf(d0), reach = A.x * clamp(z0 * 0.12, 0.4, 3.0);
+    const float3 from = w + n * (0.004 + z0 * 0.0012);
+    const int steps = (int)A.y;
+    const float r = ign(i.pos.xy + 23.0, Look.w);
+    float shade = 0.0;
+    [loop] for (int k = 0; k < steps; k++) {
+        const float f = (k + r) / steps, go = f * f * reach + 0.002 * z0;
+        const float4 c = mul(ViewProj, float4(from + sun * go, 1.0));
+        const float2 uv = toUv(c.xy / c.w);
+        if (c.w < CamPos.w * 1.5 || any(uv < 0.0) || any(uv > 1.0)) break;
+        const float gap = c.w - distanceOf(T0.SampleLevel(Point, uv, 0).r);
+        // in front of the ray, but not so far that it is another thing in the foreground
+        if (gap > 0.0015 * z0 + go * 0.02 && gap < 0.05 + 0.6 * go) { shade = 1.0 - f * f; break; }
+    }
+    return 1.0 - shade * smoothstep(60.0, 40.0, z0) * saturate(dot(n, sun) * 6.0);
+}
+
 // ---- reflections of what is on the screen: T0 depth, T1 normals and roughness, T2 the last picture
 /** A rough surface: a slightly different mirror in every pixel and frame, averaged over time. */
 float3 mirrorNormal(float4 nr, float2 px) {
@@ -147,7 +170,7 @@ float3 mirrorNormal(float4 nr, float2 px) {
 float4 reflectPs(Full i) : SV_Target {
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     const float4 nr = T1.SampleLevel(Point, i.uv, 0);
-    const float fadeRough = 1.0 - smoothstep(0.35, 0.65, nr.w);
+    const float fadeRough = 1.0 - smoothstep(0.35 + More.w, 0.65 + More.w, nr.w);
     if (d0 <= 0.0 || fadeRough <= 0.0) return 0.0;
     const float3 w = worldAt(i.uv, d0), V = normalize(CamPos.xyz - w);
     const float r1 = ign(i.pos.xy, Look.w);
@@ -201,6 +224,29 @@ float4 reflectPs(Full i) : SV_Target {
         before = t;
     }
     return 0.0;
+}
+
+/** Smooths the reflections of rough surfaces, the more the rougher. T0 depth, T1 normals and roughness, T2 the reflections; A.xy one pixel, A.z how far. */
+float4 mirrorCalmPs(Full i) : SV_Target {
+    const float4 here = T2.SampleLevel(Point, i.uv, 0), nr = T1.SampleLevel(Point, i.uv, 0);
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0 || nr.w <= 0.08 || here.a <= 0.0) return here;
+    const float z = distanceOf(d0), step = A.z * smoothstep(0.08, 0.4, nr.w);
+    const float3 n = nr.xyz, p = worldAt(i.uv, d0);
+    float4 sum = 0.0;
+    float weight = 0.0;
+    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) {
+        const float2 uv = i.uv + float2(x, y) * A.xy * step;
+        const float d = T0.SampleLevel(Point, uv, 0).r;
+        if (d <= 0.0) continue;
+        const float4 q = T1.SampleLevel(Point, uv, 0), c = T2.SampleLevel(Point, uv, 0);
+        const float plane = abs(dot(worldAt(uv, d) - p, n)) / (0.004 * z + 0.01);
+        // a single bright ray does not count for all
+        const float w = exp(-0.22 * (x * x + y * y) - plane - 12.0 * abs(q.w - nr.w)) * pow(saturate(dot(q.xyz, n)), 32.0) / (1.0 + luma(c.rgb));
+        sum += c * w;
+        weight += w;
+    }
+    return weight > 1e-5 ? sum / weight : here;
 }
 
 // ---- haze lit by the sun, with shafts of light: T0 depth, SunShadow; A.x steps, A.y reach
@@ -270,7 +316,7 @@ float3 history(float2 uv) {
     r += float4(T1.SampleLevel(Clamp, float2(t12.x, t3.y), 0).rgb, 1.0) * (w12.x * w3.y);
     return max(r.rgb / r.a, 0.0);
 }
-struct Smooth { float4 color : SV_Target0; float4 seen : SV_Target1; };           // seen: distance, how fast it moved on the screen, how long a thin line is still believed in
+struct Smooth { float4 color : SV_Target0; float4 seen : SV_Target1; };           // seen: distance, how fast it moved on the screen, how long a thin line is still believed in, how bright it is around
 static const float SURE = 32.0;             // frames that a pixel can remember
 static const float SKY = 50000.0;
 // A.x there is a last picture; A.y pixels of the result for one of the scene, along a side; A.zw how far the scene was moved in this frame, in its pixels; B size of the result
@@ -310,24 +356,32 @@ Smooth taaPs(Full i) {
     if (dot(motion * B.xy, motion * B.xy) < 0.0009) motion = 0.0;               // what rounding makes of standing still
     const float2 uv = i.uv - motion;
     const float moved = length(motion * B.xy);
-    o.seen = float4(best > 0.0 ? min(distanceOf(best), SKY) : SKY, moved, 0.0, 0.0);
+    o.seen = float4(best > 0.0 ? min(distanceOf(best), SKY) : SKY, moved, 0.0, m1.x / 9.0);
     // a pixel of the scene that lies far from this one says little: early on it still has to do
     const float weight = max(near, 0.02);
     if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) { o.color = float4(unsqueeze(max(rgb(now), 0.0)), weight / SURE); return o; }
     // did it lie behind something? then the picture so far shows that thing and is worth nothing here
     const float expected = best > 0.0 ? min(was.w, SKY) : SKY;
-    float differs = 1e9, speed = moved, wire = 0.0;
+    float differs = 1e9, speed = moved, wire = 0.0, dark = 1e9, bright = -1e9;
     [unroll] for (int k = 0; k < 5; k++) {
         const float2 beside = float2(k == 1 ? 1 : k == 2 ? -1 : 0, k == 3 ? 1 : k == 4 ? -1 : 0) * Screen.zw;
         const float4 d = T7.SampleLevel(Point, uv + beside, 0);
         differs = min(differs, abs(d.x - expected) / max(min(d.x, expected), 0.05));
         speed = max(speed, d.y);                                    // something that moved away counts as well
+        dark = min(dark, d.w); bright = max(bright, d.w);
         if (k == 0) wire = d.z;
     }
     // thin things are hit in one frame and missed in the next: while nothing moves that means nothing
-    float sure = T1.SampleLevel(Clamp, uv, 0).a * SURE * (1.0 - smoothstep(0.08, 0.25, differs) * saturate(speed * 2.0 - 0.1));
+    const float hidden = smoothstep(0.08, 0.25, differs) * saturate(speed * 2.0 - 0.1);
+    float sure = T1.SampleLevel(Clamp, uv, 0).a * SURE * (1.0 - hidden);
+    wire *= 1.0 - hidden;
     // colours that cannot be here are pulled to those around
     m1 /= 9.0; m2 /= 9.0;
+    // a shadow or a light went over this place: all around it is brighter or darker than in the last frame, what was gathered is over
+    const float other = max(max(m1.x - bright, dark - m1.x), 0.0) / max(max(m1.x, bright), 0.08);
+    const float changed = smoothstep(0.05, 0.16, other) * (1.0 - glass);
+    sure *= 1.0 - 0.92 * changed;
+    wire *= 1.0 - changed;
     const float still = 1.0 - saturate(speed * 0.5), room = lerp(lerp(1.0, A.y > 1.01 ? 2.6 : 1.7, still), 0.7, glass);
     const float3 dev = sqrt(max(m2 - m1 * m1, 0.0)) * room, a = lerp(max(lo, m1 - dev), m1 - dev, still), b = lerp(min(hi, m1 + dev), m1 + dev, still), mid = (a + b) * 0.5, wide = max((b - a) * 0.5, 1e-4);
     const float3 old = yco(squeeze(history(uv))), off = old - mid, unit = abs(off / wide);
@@ -338,7 +392,7 @@ Smooth taaPs(Full i) {
         const float p = light[j] - light[4], q = light[8 - j] - light[4];           // both sides of the middle, in four directions
         if (p * q > 0.0) ridge = max(ridge, min(abs(p), abs(q)) - abs(p - q) * 0.5);
     }
-    wire = max(wire - 1.0 / 40.0, smoothstep(0.02, 0.06, ridge)) * still * (1.0 - glass);
+    wire = max(wire - 1.0 / 40.0, smoothstep(0.02, 0.06, ridge) * (1.0 - max(changed, hidden))) * still * (1.0 - glass);
     o.seen.z = wire;
     const float trust = saturate(wire * 6.0) * 0.98;
     const float3 kept = far > 1.0 ? lerp(mid + off / far, old, trust) : old;
@@ -350,6 +404,59 @@ Smooth taaPs(Full i) {
     const float part = weight / (sure + weight) * lerp(1.0 - 0.6 * change * (1.0 - trust), 1.0, saturate(speed + glass));
     o.color = float4(unsqueeze(max(rgb(lerp(kept, now, part)), 0.0)), min(sure + weight, SURE) / SURE);
     return o;
+}
+
+// ---- lens and shutter of a game. T0 picture, T1 depth of the scene, T2 motion; B size of the picture
+/** Smears a pixel along its way. A.x: how long the shutter is open, in frames. */
+float4 motionBlurPs(Full i) : SV_Target {
+    const float4 here = T0.SampleLevel(Point, i.uv, 0);
+    const float z = distanceOf(T1.SampleLevel(Point, i.uv, 0).r);
+    // the fastest of the surroundings: things smear over what stands still beside them
+    float2 way = T2.SampleLevel(Point, i.uv, 0).xy;
+    const float r = ign(i.pos.xy, Look.w);
+    [unroll] for (int k = 0; k < 8; k++) {
+        const float a = (k + r) * 0.7853982, q = (k & 1) ? 26.0 : 11.0;
+        const float2 uv = i.uv + float2(cos(a), sin(a)) * q * B.zw, m = T2.SampleLevel(Point, uv, 0).xy;
+        if (dot(m * B.xy, m * B.xy) > dot(way * B.xy, way * B.xy) * 1.2 && distanceOf(T1.SampleLevel(Point, uv, 0).r) < z + 0.1) way = m;
+    }
+    way *= A.x;
+    const float len = length(way * B.xy);
+    if (len < 0.7) return here;
+    way *= min(1.0, 48.0 / len);
+    float3 sum = here.rgb;
+    float weight = 1.0;
+    [unroll] for (int j = 0; j < 12; j++) {
+        const float t = (j + r) / 12.0 - 0.5;
+        const float2 uv = i.uv + way * t;
+        if (any(uv < 0.0) || any(uv > 1.0)) continue;
+        const float zz = distanceOf(T1.SampleLevel(Point, uv, 0).r);
+        const float2 m = T2.SampleLevel(Point, uv, 0).xy * A.x;
+        // what is nearer covers, if it moves this far itself; what is behind shows where this pixel moves away
+        const float reaches = saturate(length(m * B.xy) - abs(t) * min(len, 48.0) + 1.0), mine = saturate(length(T2.SampleLevel(Point, i.uv, 0).xy * A.x * B.xy) - abs(t) * min(len, 48.0) + 1.0);
+        const float w = zz < z - 0.02 * z ? reaches : max(reaches * saturate(1.0 - abs(zz - z) / (0.05 * z)), mine);
+        sum += T0.SampleLevel(Clamp, uv, 0).rgb * w;
+        weight += w;
+    }
+    return float4(sum / weight, here.a);
+}
+/** How wide a point at a distance becomes in pixels. A.x the distance that is sharp, A.y the widest. */
+float wideAt(float2 uv) { const float z = min(distanceOf(T1.SampleLevel(Point, uv, 0).r), 1000.0); return clamp((z - A.x) / z * A.y * 2.0, -A.y, A.y); }
+float4 lensPs(Full i) : SV_Target {
+    const float4 here = T0.SampleLevel(Point, i.uv, 0);
+    const float mine = wideAt(i.uv), turn = ign(i.pos.xy, Look.w) * 6.2831853;
+    float3 sum = here.rgb;
+    float weight = 1.0;
+    [loop] for (int k = 0; k < 40; k++) {
+        const float a = turn + k * 2.39996, r = sqrt((k + 0.5) / 40.0) * A.y;
+        const float2 uv = i.uv + float2(cos(a), sin(a)) * r * B.zw;
+        float c = wideAt(uv);
+        if (c > mine) c = min(c, max(abs(mine), 0.0) + 0.5);           // the blurred background does not run over what is sharp before it
+        const float w = saturate(abs(c) - r + 1.0) / max(c * c * 0.05, 1.0);
+        const float3 p = min(T0.SampleLevel(Clamp, uv, 0).rgb, 40.0);
+        sum += p * w;
+        weight += w;
+    }
+    return float4(sum / weight, here.a);
 }
 
 // ---- glow: smaller and smaller copies, added up again; A.xy texel of the source, A.z first step, A.w threshold

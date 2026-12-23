@@ -247,7 +247,7 @@ jobs:
           $env:VXE_ASSETS = "assets/vx"; $fall = & $shot tests\engine\ragdoll.vx - 420 0 0 0 none; $fall; if (($fall -match "FAIL") -or -not ($fall -match "ragdoll: done")) { throw "ragdolls" }
           $film = & $shot tests\engine\film.vxp - 345 0 0 0 none; $film; if (($film -match "FAIL") -or -not ($film -match "film: done")) { throw "films" }
           # a video by the encoder of Windows, and one of our own
-          foreach ($end in "mp4", "avi") { & build-pc\Release\vxengine.exe --film assets\vx\first_film.vxp "Film 1" shots\film.$end --size 640x360 --samples 4 --fps 12 --to 3 --d3d12; if ($LASTEXITCODE) { if ($end -eq "mp4") { "::warning::no .mp4 on this Windows" } else { throw "film .$end" } } }
+          foreach ($end in "mp4", "avi") { & build-pc\Release\vxengine.exe --film assets\vx\first_film.vxp "Film 1" shots\film.$end --size 640x360 --samples 4 --fps 12 --to 3 --d3d12 | Out-Host; if ($LASTEXITCODE) { if ($end -eq "mp4") { "::warning::no .mp4 on this Windows" } else { throw "film .$end" } } }
           foreach ($api in "d3d11", "d3d12") {
             & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_$api 24 960 540 24 $api 2; if ($LASTEXITCODE) { throw "$api courtyard" }
             & $shot assets\vx\swiat3d.vx shots\world_$api 24 960 540 24 $api 1; if ($LASTEXITCODE) { throw "$api world" }

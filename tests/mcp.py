@@ -94,6 +94,16 @@ try:
     objects = tool("objects_get", ids=ids)[0]["objects"]
     check("changes", objects[0]["color"] == "#ff0000" and "script" not in objects[0])
     check("a change of nothing that exists", "no object" in str(tool("objects_change", changes=[{"id": 999, "x": 1}])[0]))
+    lamp = tool("objects_add", objects=[{"light": "point", "pos": [0, 3, 0]}])[0]["ids"][0]
+    check("a light is no cube", tool("objects_get", ids=[lamp])[0]["objects"][0]["visible"] is False)
+    tool("script_write", file="main.vx", code="n = 0\ndef update(dt):\n    global n\n    if pressed('space'):\n        n += 1\n        print('pressed', n)\n    if released('space'):\n        print('released')\n")
+    r, _ = tool("game_run", seconds=1, timeline=[{"from": 0.2, "to": 0.5, "keys": ["space"]}], picture=False)
+    check("pressed() once, released() once", [l for l in r["log"] if "pressed" in l or "released" in l] == ["pressed 1", "released"], r["log"])
+    if pictures:
+        tool("picture", save="shots/a.png", width=320, height=180)
+        with open(os.path.join(os.path.dirname(project), "shots", "a.png"), "rb") as f:
+            check("a picture as a file", f.read(8) == b"\x89PNG\r\n\x1a\n")
+        check("not outside", "outside" in str(tool("picture", save="../../../a.png", width=320, height=180)[0]))
     check("help", any("spawn(" in f for f in tool("language_help", search="spawn")[0]["functions"]))
     check("nodes", len(tool("blueprint_nodes", search="ragdoll")[0]["nodes"]) >= 1)
 

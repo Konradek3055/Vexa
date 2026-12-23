@@ -371,7 +371,24 @@ static int runEditor(std::string path, std::string api, bool phone) {
     return rc;
 }
 
+/** The program has no console of its own. Started with arguments from one it writes there; pipes and files that it was given stay. */
+static void console(bool asked) {
+#ifdef _WIN32
+    if (!asked) return;
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN) return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    FILE* f;
+    freopen_s(&f, "CONOUT$", "w", stdout);
+    freopen_s(&f, "CONOUT$", "w", stderr);
+    freopen_s(&f, "CONIN$", "r", stdin);
+#else
+    (void)asked;
+#endif
+}
+
 int main(int argc, char** argv) {
+    console(argc > 1);
     std::error_code ec;
     const fs::path exeDir = fs::u8path(exporter::selfPath()).parent_path();
     std::vector<std::string> args(argv + 1, argv + argc);

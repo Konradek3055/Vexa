@@ -71,7 +71,7 @@ Gathered gatherPs(Full i) {
         weight += w;
     }
     if (weight < 0.01) return o;
-    const float c = min(count / weight + 1.0, 40.0);
+    const float c = min(count / weight + 1.0, 26.0);
     o.light = lerp(sum / weight, now, 1.0 / c);
     o.meta.w = c;
     return o;
@@ -121,4 +121,55 @@ float4 widenPs(Full i) : SV_Target {
         weight += w;
     }
     return weight > 1e-6 ? sum / weight : T2.SampleLevel(Clamp, i.uv, 0);
+}
+
+// ---- sunlight by rays: x how much arrives, y how far away what takes it is, z frames that were gathered
+
+/** Adds up the frames, but only what the surroundings of a pixel allow now: a shadow that moves leaves nothing behind. T0 depth, T1 normals, T2 new, T3 motion, Bounced = so far, T7 distances of the last frame. A.y: there is one. */
+float4 sunGatherPs(Full i) : SV_Target {
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0) return float4(1, 0, 1, 0);
+    float2 now = 0.0;
+    float m1 = 0.0, m2 = 0.0, n = 0.0, gap = 0.0, hits = 0.0;
+    const float z = distanceOf(d0);
+    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) {
+        const float2 uv = i.uv + float2(x, y) * B.xy;
+        if (abs(distanceOf(T0.SampleLevel(Point, uv, 0).r) - z) > 0.03 * z + 0.02) continue;
+        const float2 s = T2.SampleLevel(Point, uv, 0).xy;
+        m1 += s.x; m2 += s.x * s.x; n += 1.0;
+        if (s.y > 0.0) { gap += s.y; hits += 1.0; }
+        if (x == 0 && y == 0) now = s;
+    }
+    m1 /= max(n, 1.0); m2 /= max(n, 1.0);
+    now.y = hits > 0.0 ? gap / hits : 0.0;
+    const float2 back = i.uv - T3.SampleLevel(Point, i.uv, 0).xy;
+    if (A.y < 0.5 || any(back < 0.0) || any(back > 1.0)) return float4(now, 1, 0);
+    const float4 q = mul(PrevViewProj, float4(worldAt(i.uv, d0), 1.0));
+    if (abs(T7.SampleLevel(Point, back, 0).x - q.w) > 0.06 * q.w + 0.03) return float4(now, 1, 0);
+    const float4 old = Bounced.SampleLevel(Clamp, back, 0);
+    const float wide = sqrt(max(m2 - m1 * m1, 0.0)) * 0.75;
+    const float c = min(old.z + 1.0, 16.0);
+    return float4(lerp(clamp(old.x, m1 - wide, m1 + wide), now.x, 1.0 / c), lerp(old.y, now.y, max(1.0 / c, 0.2)), c, 0);
+}
+
+/** Smooths half shadows: as wide as the half shadow itself is here, not at all where the shadow is sharp. T0 depth, T1 normals, T2 the light; A.xy one pixel, A.z step. */
+float4 sunCalmPs(Full i) : SV_Target {
+    const float4 here = T2.SampleLevel(Point, i.uv, 0);
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0 || here.y <= 0.0) return here;
+    const float z = distanceOf(d0), step = clamp(here.y * 0.0095 / z * Proj.y * Screen.y * 0.5 * 0.5, 0.0, 3.0) * A.z;
+    if (step < 0.4) return here;
+    const float3 n = T1.SampleLevel(Point, i.uv, 0).xyz, p = worldAt(i.uv, d0);
+    float sum = 0.0, weight = 0.0;
+    static const float g[3] = {1.0, 0.66, 0.17};
+    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) {
+        const float2 uv = i.uv + float2(x, y) * A.xy * step;
+        const float d = T0.SampleLevel(Point, uv, 0).r;
+        if (d <= 0.0) continue;
+        const float plane = abs(dot(worldAt(uv, d) - p, n)) / (0.004 * z + 0.01);
+        const float w = g[abs(x)] * g[abs(y)] * exp(-plane) * pow(saturate(dot(T1.SampleLevel(Point, uv, 0).xyz, n)), 8.0);
+        sum += T2.SampleLevel(Point, uv, 0).x * w;
+        weight += w;
+    }
+    return float4(weight > 1e-4 ? sum / weight : here.x, here.yzw);
 }

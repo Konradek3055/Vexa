@@ -1,4 +1,4 @@
-// Ray tracing (quality "Ultra", cards with ray queries): light that surfaces throw at each other and reflections of things that are not
+// Ray tracing (cards with ray queries): light that surfaces throw at each other and reflections of things that are not
 // on the screen. Not for Direct3D 11. The rays see a simpler copy of the scene: no bump maps, one small picture per texture.
 #include "screen.hlsl"
 #include "raylib.hlsl"
@@ -42,6 +42,27 @@ float3 lightFrom(RayHit h, float3 p, float seed, bool deep) {
     return h.emissive + h.base * (l + around);
 }
 
+/** Does the sun arrive? Rays to points of its disc: x how much of it, y how far away the thing is that takes it. A.x: rays for a pixel. */
+float4 sunRayPs(Full i) : SV_Target {
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0) return float4(1, 0, 0, 0);
+    const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz), sun = -SunDir.xyz;
+    if (dot(n, sun) < -0.35) return float4(0, 0, 0, 0);
+    float3 t, b;
+    frameOf(sun, t, b);
+    const float dist = distanceOf(d0);
+    const float3 from = w + n * (0.004 + dist * 0.0009) + sun * (0.004 + dist * 0.0004);
+    const int count = max((int)A.x, 1);
+    float seen = 0.0, gap = 0.0, hits = 0.0;
+    [loop] for (int k = 0; k < count; k++) {
+        const float2 u = spread(i.pos.xy + k * 31.0, Look.w);
+        const float r = sqrt(u.x) * 0.0095, a = u.y * 6.2831853;
+        const float far = reaches(from, normalize(sun + t * (cos(a) * r) + b * (sin(a) * r)), 500.0);
+        if (far < 0.0) seen += 1.0; else { gap += far; hits += 1.0; }
+    }
+    return float4(seen / count, hits > 0.0 ? gap / hits : 0.0, 0, 0);
+}
+
 /** One ray from every second pixel, into the half space over it. A.x: 1 when there is a last frame. */
 float4 bouncePs(Full i) : SV_Target {
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
@@ -68,7 +89,7 @@ float4 reflectRayPs(Full i) : SV_Target {
     const float4 seen = reflectPs(i);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     const float4 nr = T1.SampleLevel(Point, i.uv, 0);
-    const float fade = 1.0 - smoothstep(0.35, 0.65, nr.w);
+    const float fade = 1.0 - smoothstep(0.35 + More.w, 0.65 + More.w, nr.w);
     if (d0 <= 0.0 || fade <= 0.0 || seen.a > 0.98 * fade) return seen;
     const float3 w = worldAt(i.uv, d0), V = normalize(CamPos.xyz - w), n = mirrorNormal(nr, i.pos.xy);
     float3 dir = reflect(-V, n);
@@ -79,7 +100,7 @@ float4 reflectRayPs(Full i) : SV_Target {
     if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w;
     else {
         const float3 p = from + dir * h.t;
-        l = lightFrom(h, p, ign(i.pos.xy + 13.0, Look.w), true);
+        l = lightFrom(h, p, ign(i.pos.xy + 13.0, Look.w), A.y > 0.5);
         const float dist = length(p - CamPos.xyz), f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
         l = lerp(l, Fog.rgb, f * f * (3.0 - 2.0 * f));
     }

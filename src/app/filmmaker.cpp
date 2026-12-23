@@ -51,8 +51,8 @@ void throughLens(FrameData& fd, const film::Shot& shot, const FilmSample& s, int
     }
 }
 
-Quality filmQuality(int level, const gpu::Caps& caps) {
-    Quality q = Quality::of(std::clamp(level, 0, caps.rayQuery ? 3 : 2));
+Quality filmQuality(int level, const gpu::Caps&) {
+    Quality q = Quality::of(std::clamp(level, 0, 3));
     q.scale = 1;
     q.lodPixels = 0;
     if (level >= 2) { q.shadowSize = 4096; q.lampSize = std::max(q.lampSize, 1024); q.lampMaps = std::max(q.lampMaps, 16); q.grassNear = 70; q.grassFar = 260; q.grassGap = 0.13f; }
@@ -179,6 +179,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     err = eng->loadProject(project, true, film.scene);
     if (!err.empty()) { done = true; return; }
     eng->showFilm(true);
+    r.rayWish = order.level >= 3 ? 4 : 0;
     r.setQuality(filmQuality(order.level, dev.caps()));
     r.exact = true;
     VideoOptions v;

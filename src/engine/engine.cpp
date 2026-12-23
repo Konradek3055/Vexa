@@ -770,11 +770,21 @@ void Engine::bind() {
         for (auto& [x, y] : touchesNow) l->v.push_back(tuple(vm, {x, y}));
         return Value::obj(l);
     });
-    def("key", [this](VM& vm, int, Value* a, const KwArgs*) {
+    def("key", [this](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (!argc) vm.fail("TypeError", "key: the name of a key, like \"space\"");
         std::string n = vm.toStr(a[0]);
         for (auto& k : input.keysDown) if (k == n) return Value::boolean(true);
         return Value::boolean(false);
     });
+
+    // pressed("space"), released("space"): only in the frame in which it happens
+    auto edge = [this](VM& vm, Value* a, bool down) {
+        const std::string n = vm.toStr(a[0]);
+        const auto in = [&](const std::vector<std::string>& l) { return std::find(l.begin(), l.end(), n) != l.end(); };
+        return Value::boolean(in(input.keysDown) == down && in(keysBefore) != down);
+    };
+    def("pressed", [edge](VM& vm, int argc, Value* a, const KwArgs*) { if (!argc) vm.fail("TypeError", "pressed: the name of a key, like \"space\""); return edge(vm, a, true); });
+    def("released", [edge](VM& vm, int argc, Value* a, const KwArgs*) { if (!argc) vm.fail("TypeError", "released: the name of a key, like \"space\""); return edge(vm, a, false); });
 
     // ---- sound (played by the platform)
     def("sfx", [this](VM& vm, int, Value* a, const KwArgs*) { emitAudio("sfx:" + vm.toStr(a[0])); return Value::nil(); });
@@ -861,7 +871,7 @@ void Engine::bind() {
     def("clouds", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.clouds = (float)std::clamp(num(vm, argc, a, 0, k, "amount", 0.5), 0.0, 1.0); return Value::nil(); });
     def("sky_light", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.skyLight = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 10.0); return Value::nil(); });
     def("reflections", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.reflections = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 1.0); return Value::nil(); });
-    // quality("low" | "medium" | "high" | "ultra"): how much the graphics card has to do; "ultra" traces rays where the card can
+    // quality("low" | "medium" | "high" | "ultra"): how much the graphics card has to do
     def("quality", [this](VM& vm, int argc, Value* a, const KwArgs*) {
         static const char* names[] = {"low", "medium", "high", "ultra"};
         if (argc) {
@@ -872,6 +882,18 @@ void Engine::bind() {
             fd.quality = found;
         }
         return Value::obj(vm.str(names[fd.quality < 0 ? 2 : fd.quality]));
+    });
+    // ray_tracing("off" | "minimum" | "medium" | "high" | "ultra"): sunlight, then reflections, then light that surfaces throw at each other; on cards that can
+    def("ray_tracing", [this](VM& vm, int argc, Value* a, const KwArgs*) {
+        static const char* names[] = {"off", "minimum", "medium", "high", "ultra"};
+        if (argc) {
+            const std::string q = vm.toStr(a[0]);
+            int found = -1;
+            for (int i = 0; i < 5; i++) if (q == names[i]) found = i;
+            if (found < 0) vm.fail("ValueError", "ray_tracing: off, minimum, medium, high or ultra");
+            fd.rayTracing = found;
+        }
+        return Value::obj(vm.str(names[fd.rayTracing >= 0 ? fd.rayTracing : fd.quality == 3 ? 3 : 0]));
     });
     // upscaling("vexa" | "fsr" | "xess" | "dlss", size): the scene is drawn smaller than the picture, size 0.33 … 1 of its width and height; what a PC does not have is done by the engine
     def("upscaling", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -889,6 +911,18 @@ void Engine::bind() {
         return Value::obj(vm.str(names[fd.upscaler < 0 ? 0 : fd.upscaler]));
     });
     def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.smooth = argc < 1 || vm.truthy(a[0]); fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0); return Value::nil(); });
+    // depth_of_field(distance, blur): what is that far away is sharp, the rest blurs; motion_blur(strength): 0 none, 0.5 as in films
+    def("depth_of_field", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const double f = num(vm, argc, a, 0, k, "distance", 5), b = num(vm, argc, a, 1, k, "blur", 0.5);
+        if (!std::isfinite(f) || !std::isfinite(b)) vm.fail("ValueError", "depth_of_field: distance in metres, blur 0 … 1");
+        fd.focus = (float)std::clamp(f, 0.0, 1e5); fd.focusBlur = (float)std::clamp(b, 0.0, 1.0);
+        return Value::nil();
+    });
+    def("motion_blur", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const double b = num(vm, argc, a, 0, k, "strength", 0.5);
+        fd.motionBlur = std::isfinite(b) ? (float)std::clamp(b, 0.0, 1.0) : 0;
+        return Value::nil();
+    });
     // film("agx" | "aces", contrast, saturation, grain): how light becomes the colours of the screen
     def("film", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const Value curve = argOrKw(argc, a, 0, k, "curve");
@@ -1360,6 +1394,7 @@ void Engine::applyEnvironment(const Json& env) {
     fd.grain = (float)env["grain"].num(base.grain);
     fd.smooth = env["smoothing"].boolean(true);
     fd.sharpness = (float)env["sharpness"].num(base.sharpness);
+    fd.focus = (float)std::clamp(env["focus"].num(5), 0.0, 1e5); fd.focusBlur = (float)std::clamp(env["focus_blur"].num(0), 0.0, 1.0); fd.motionBlur = (float)std::clamp(env["motion_blur"].num(0), 0.0, 1.0);
     fd.sunDisc = env["sun_disc"].boolean(true);
 }
 
@@ -2004,6 +2039,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     dt = std::max(0.0f, std::min(step, 0.1f));
     time += dt;
     frameNo++;
+    keysBefore = std::move(input.keysDown);
     input = in;
     fd.time = (float)time;
     fd.width = std::max(1, width);

@@ -1149,10 +1149,12 @@ void Editor::toolbar() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Graphics API\n%s", dev.caps().device.c_str());
         ImGui::SameLine(0, 4);
         ImGui::SetNextItemWidth(104);
-        const char* levels[] = {"Low", "Medium", "High", "Ultra (rays)"};
+        const char* levels[] = {"Low", "Medium", "High", "Ultra"};
         const int q = renderer.quality.level;
         if (ImGui::BeginCombo("##quality", T(levels[std::clamp(q, 0, 3)]), ImGuiComboFlags_HeightLargest)) {
-            for (int i = 0; i < (dev.caps().rayQuery ? 4 : 3); i++) if (ImGui::Selectable(L(levels[i]), q == i)) setQuality(i);
+            for (int i = 0; i < 4; i++) if (ImGui::Selectable(L(levels[i]), q == i)) setQuality(i);
+            ImGui::Separator();
+            raysMenu();
             ImGui::Separator();
             upscalingMenu();
             ImGui::EndCombo();
@@ -1167,10 +1169,20 @@ void Editor::toolbar() {
 }
 
 void Editor::applyQuality(int level) {
-    Quality q = Quality::of(std::clamp(level, 0, dev.caps().rayQuery ? 3 : 2));
+    Quality q = Quality::of(std::clamp(level, 0, 3));
     if (shell.phone) q = q.forPhone();
     if (dev.caps().software && shell.phone) q.scale = 0.35f;
     renderer.setQuality(q);
+}
+
+/** Ray tracing, apart from the quality. */
+void Editor::raysMenu() {
+    ImGui::TextDisabled("Ray tracing");
+    const char* names[] = {"By the quality", "Off", "Minimum: shadows", "Medium: and reflections", "High: and bounced light", "Ultra: everything, more rays"};
+    ImGui::BeginDisabled(!dev.caps().rayQuery);
+    for (int i = 0; i < 6; i++) if (ImGui::Selectable(L(names[i]), renderer.rayWish == i - 1, ImGuiSelectableFlags_NoAutoClosePopups)) { renderer.rayWish = i - 1; setQuality(renderer.quality.level); }
+    ImGui::EndDisabled();
+    if (!dev.caps().rayQuery) ImGui::TextDisabled("This card, or this graphics API, has none");
 }
 
 /** Who makes the picture smooth and large, and how large the scene itself is drawn. */
@@ -1208,6 +1220,7 @@ float Editor::goal() const {
 void Editor::saveSettings() const {
     Json& j = settings();
     j.set("quality", renderer.quality.level);
+    j.set("rays", renderer.rayWish);
     j.set("upscaler", (int)renderer.upscaler);
     j.set("scene_size", (double)renderer.size);
     j.set("fly_speed", flySpeed);
@@ -1222,6 +1235,7 @@ void Editor::saveSettings() const {
 
 void Editor::loadSettings() {
     const Json& j = settings();
+    renderer.rayWish = std::clamp((int)j["rays"].num(-1), -1, 4);
     applyQuality((int)j["quality"].num(shell.phone ? 0 : 2));
     renderer.upscaler = (gpu::Upscaler)std::clamp((int)j["upscaler"].num(0), 0, 3);
     renderer.size = std::clamp((float)j["scene_size"].num(0), 0.0f, 1.0f);

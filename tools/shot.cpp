@@ -63,6 +63,7 @@ static int run(int argc, char** argv) {
         vxe::SceneRenderer r(*dev);
         r.quality = vxe::Quality::of(q);
         if (getenv("VXE_PHONE")) r.quality = r.quality.forPhone();
+        if (const char* k = getenv("VXE_RAYS")) r.rayWish = atoi(k);
         if (const char* k = getenv("VXE_SCALE")) r.quality.scale = (float)atof(k);
         if (const char* k = getenv("VXE_UPSCALER")) { r.upscaler = std::string(k) == "fsr" ? vxe::gpu::Upscaler::FSR : std::string(k) == "xess" ? vxe::gpu::Upscaler::XeSS : vxe::gpu::Upscaler::Own; if (!dev->can(r.upscaler)) { for (auto& m : dev->messages) fprintf(stderr, "! %s\n", m.c_str()); fprintf(stderr, "%s does not work here\n", k); return 3; } fprintf(stderr, "%s\n", dev->name(r.upscaler).c_str()); }
         vxe::ViewState view;

@@ -33,6 +33,21 @@ drawn; equal objects are drawn together.
 Ultra leaves two things out: figures with a skeleton and transparent things are not seen by the rays (their shadows and reflections come from the
 usual effects). A sky, a fog and their colours look on the screen as they were given.
 
+### Ray tracing
+
+It is an option of its own beside the quality (toolbar and *Settings → Graphics*, in scripts `ray_tracing("off" | "minimum" | "medium" | "high" | "ultra")`), for cards with ray queries on Vulkan and Direct3D 12:
+
+| Level | Rays |
+|---|---|
+| Minimum | shadows of the sun: sharp where things touch, softer with the distance |
+| Medium | and reflections of what is not on the screen, shadows of the 4 most important lamps without a map |
+| High | and light that surfaces throw at each other (one ray for 2 × 2 pixels), all lamps, 2 rays to the sun |
+| Ultra | a bounced ray for every pixel, 4 rays to the sun, reflections of rougher surfaces too |
+
+*By the quality* means: High with the quality Ultra, else off. Figures that are bent by bones are not in the scene of the rays yet; their shadows come from the shadow maps.
+
+A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `motion_blur(strength)`, or in the settings of the world.
+
 ## The application on PC
 
 ```
@@ -102,7 +117,7 @@ Every answer is one line of JSON with `ok` (and `error` when something went wron
 Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbox`: no files, network or system; limits for the instructions per
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
-haze, clouds, film, quality, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
+haze, clouds, film, quality, ray_tracing, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)

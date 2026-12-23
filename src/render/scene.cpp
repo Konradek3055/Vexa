@@ -16,6 +16,22 @@ using namespace gpu;
 Quality Quality::low() { Quality q; q.level = 0; q.shadowSize = 1024; q.cascades = 2; q.lampSize = 512; q.lampMaps = 4; q.lodPixels = 2; q.grassNear = 22; q.grassFar = 55; q.grassGap = 0.3f; q.occlusion = q.reflections = q.haze = q.bounce = false; return q; }
 Quality Quality::medium() { Quality q; q.level = 1; q.bounce = false; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; q.lodPixels = 1.4f; q.grassNear = 28; q.grassFar = 80; q.grassGap = 0.23f; return q; }
 
+Quality Quality::withRays(int n, bool phone) const {
+    Quality q = *this;
+    n = std::clamp(n, 0, 4);
+    q.rayLevel = n;
+    q.rays = q.raySun = n >= 1;
+    q.rayMirror = n >= 2;
+    q.rayBounce = n >= 3;
+    if (q.rayMirror) q.reflections = true;
+    q.rayLamps = n < 2 ? 0 : n == 2 ? 4 : 1000;
+    q.sunRays = n >= 4 ? 4 : n == 3 ? 2 : 1;
+    q.raysPart = n >= 4 ? 1 : 2;
+    q.roughMirror = n >= 4 ? 0.2f : n == 3 ? 0.1f : 0;
+    if (phone) { q.sunRays = 1; q.raysPart = n >= 4 ? 2 : 3; q.rayLamps = std::min(q.rayLamps, 2); q.calm = 2; q.roughMirror = 0; }
+    return q;
+}
+
 Quality Quality::forPhone() const {
     Quality q = *this;
     q.scale = level == 0 ? 0.6f : level == 1 ? 0.66f : level == 2 ? 0.75f : 0.6f;
@@ -23,7 +39,7 @@ Quality Quality::forPhone() const {
     q.lampSize = 512;
     q.lampMaps = std::min(q.lampMaps, 8);
     q.cascades = std::min(q.cascades, level < 2 ? 2 : 3);
-    q.raysPart = 3; q.rayLamps = 2; q.calm = 2;
+    q.raysPart = 3; q.calm = 2;
     q.smallMirror = true;
     q.bounce = false;
     q.lodPixels = level < 2 ? 2.5f : 1.8f;
@@ -131,7 +147,7 @@ std::vector<uint8_t> withMips(const TextureData& t, int& mips) {
 
 void SceneRenderer::init() {
     ready = true;
-    if (!dev.caps().rayQuery) quality.rays = false;
+    if (quality.rayLevel == 0 || !dev.caps().rayQuery) quality = quality.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : quality.level >= 3 ? 3 : 0, phone);
     std::vector<uint8_t> px(font::atlas, font::atlas + font::ATLAS_W * font::ATLAS_H);
     for (int y = font::ATLAS_H - 3; y < font::ATLAS_H; y++) for (int x = font::ATLAS_W - 3; x < font::ATLAS_W; x++) px[(size_t)(y * font::ATLAS_W + x)] = 255;      // white, for shapes
     atlas = dev.texture({font::ATLAS_W, font::ATLAS_H, Format::R8, 1, 1, SAMPLED, false, "font"}, px.data());
@@ -149,8 +165,7 @@ void SceneRenderer::setQuality(const Quality& q) {
     for (Texture** t : {&atlas, &flatNormal, &black, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse}) if (*t) { dev.destroy(*t); *t = nullptr; }
     skyKey.clear();
     ready = false;
-    quality = q;
-    if (!dev.caps().rayQuery) quality.rays = false;
+    quality = q.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : q.level >= 3 ? 3 : 0, phone);
 }
 
 SceneRenderer::~SceneRenderer() {
@@ -171,7 +186,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.post[0], v.post[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -226,7 +241,12 @@ void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH) 
     if (quality.occlusion) { v.aoRaw = make(Format::R8, hw, hh, "occlusion raw"); v.ao = make(Format::R8, w, h, "occlusion"); }
     if (quality.reflections) v.reflect = quality.smallMirror ? make(COLOR, hw, hh, "reflections") : make(COLOR, w, h, "reflections");
     if (quality.haze) v.haze = make(COLOR, hw, hh, "haze");
-    if (quality.rays || quality.bounce) {
+    if (quality.raySun) {
+        for (int i = 0; i < 2; i++) v.shade[i] = make(Format::RGBA16F, w, h, "sunlight");
+        v.shadeNew = make(Format::RGBA16F, w, h, "sunlight: new");
+        v.shadeCalm = make(Format::RGBA16F, w, h, "sunlight: smooth");
+    }
+    if (quality.rayBounce || quality.bounce) {
         const int hw = (w + quality.raysPart - 1) / quality.raysPart, hh = (h + quality.raysPart - 1) / quality.raysPart;
         for (int i = 0; i < 2; i++) { v.bounce[i] = make(COLOR, hw, hh, "bounced light"); v.bounceMeta[i] = make(Format::RGBA16F, hw, hh, "bounced light: where"); }
         v.bounceNew = make(COLOR, hw, hh, "bounced light: new");
@@ -713,7 +733,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             // the error in pixels at the nearest point of the object
             const float dist = std::max(NEAR, (spheres[n].c - fd.camPos).len() - spheres[n].r), px1 = py * (float)H * 0.5f * s / dist;
             for (int k = 1; k < g.lodCount; k++) {
-                if (g.lods[k].error * px1 < quality.lodPixels) spheres[n].lod = (uint8_t)k;
+                // rays meet the real shape: a simpler one that lies inside of it would be in its own shadow
+                if (g.lods[k].error * px1 < quality.lodPixels && (!quality.rays || g.lods[k].error * s < 0.5f * (0.004f + dist * 0.0009f))) spheres[n].lod = (uint8_t)k;
                 if (g.lods[k].error * px1 < quality.lodPixels * 2) spheres[n].shadowLod = (uint8_t)k;
             }
         }
@@ -859,8 +880,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
-    const bool bounced = quality.rays || quality.bounce;
-    fb.more = {bounced ? 1.0f : 0.0f, v.hasLast ? v.lastTime : fd.time};
+    const bool bounced = quality.rayBounce || quality.bounce, sunRays = quality.raySun && sunny && fd.shadowMap;
+    fb.more = {bounced ? 1.0f : 0.0f, v.hasLast ? v.lastTime : fd.time, sunRays ? 1.0f : 0.0f, quality.roughMirror};
     fb.clusterScale = {(float)TILES_X / (float)W, (float)TILES_Y / (float)H, zk, -std::log(zNear) * zk};
     dev.constants(0, &fb, sizeof fb);
     updateSky(fd);
@@ -894,14 +915,35 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         drawGrass(fd, textures, camPlanes, false);
         dev.endPass();
     }
+    if (sunRays) {
+        Texture *before = v.shade[(v.now + 1) & 1], *now = v.shade[v.now & 1], *far = v.far[(v.now + 1) & 1];
+        const float k[16] = {(float)quality.sunRays, v.hasLast && !v.fresh ? 1.0f : 0.0f, 0, 0, 1 / (float)W, 1 / (float)H};
+        std::vector<View> in(16);
+        in[0] = v.depth; in[1] = v.normal; in[7] = own->rayColors;
+        full("sunRayPs", in, k, sizeof k, {v.shadeNew}, Format::RGBA16F, Blend::Off, "sunlight by rays");
+        std::vector<View> g(16);
+        g[0] = v.depth; g[1] = v.normal; g[2] = v.shadeNew; g[3] = v.motion; g[6] = before; g[7] = far;
+        full("sunGatherPs", g, k, sizeof k, {now}, Format::RGBA16F, Blend::Off, "sunlight by rays: gather");
+        for (int i = 0; i < 2; i++) {
+            const float c[16] = {1 / (float)W, 1 / (float)H, i ? 2.0f : 1.0f};
+            full("sunCalmPs", {v.depth, v.normal, i ? v.shadeCalm : now}, c, sizeof c, {i ? v.shadeNew : v.shadeCalm}, Format::RGBA16F, Blend::Off, "sunlight by rays: smooth");
+        }
+    }
+    // where a thing touches the ground the maps are too coarse: a short way along what is on the screen
+    const bool contact = !sunRays && sunny && fd.shadowMap && quality.level >= 2;
+    if (contact) {
+        if (!v.contact) v.contact = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "contact shadows"});
+        const float k[16] = {0.35f, 12};
+        full("contactPs", {v.depth, v.normal}, k, sizeof k, {v.contact}, Format::R8, Blend::Off, "contact shadows");
+    }
     if (bounced) {
         Texture *before = v.bounce[(v.now + 1) & 1], *beforeMeta = v.bounceMeta[(v.now + 1) & 1], *now = v.bounce[v.now & 1], *meta = v.bounceMeta[v.now & 1];
         const float bw = (float)now->d.w, bh = (float)now->d.h;
         float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, 0, 0, 0, bw, bh};
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[5] = skyBlur; in[6] = before; in[8] = skyDiffuse;
-        if (quality.rays) { in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.last;
-        full(quality.rays ? "bouncePs" : "bounceScreenPs", in, k, sizeof k, {v.bounceNew}, COLOR, Blend::Off, "bounced light");
+        if (quality.rayBounce) { in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.last;
+        full(quality.rayBounce ? "bouncePs" : "bounceScreenPs", in, k, sizeof k, {v.bounceNew}, COLOR, Blend::Off, "bounced light");
         {
             PassDesc p;
             p.color = {{now}, {meta}};
@@ -934,20 +976,27 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         full("edgeBlurPs", {v.depth, v.aoRaw}, b, sizeof b, {v.ao}, Format::R8, Blend::Off, "ambient occlusion");
     }
     if (mirror) {
-        const float k[16] = {quality.level > 1 ? 40.0f : 24.0f};
-        if (quality.rays) {
+        const float k[16] = {quality.level > 1 ? 40.0f : 24.0f, bounced ? 1.0f : 0.0f};
+        if (quality.rayMirror) {
             std::vector<View> in(16);
-            in[0] = v.depth; in[1] = v.normal; in[2] = v.last; in[5] = skyBlur; in[6] = v.bounce[(v.now + 1) & 1]; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
+            in[0] = v.depth; in[1] = v.normal; in[2] = v.last; in[5] = skyBlur; in[6] = bounced ? v.bounce[(v.now + 1) & 1] : black; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
             full("reflectRayPs", in, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
         } else full("reflectPs", {v.depth, v.normal, v.last}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
+        // rough surfaces have one ray for a pixel: neighbours help
+        const auto& m = v.reflect->d;
+        if (!v.mirrorCalm) v.mirrorCalm = dev.texture({m.w, m.h, COLOR, 1, 1, SAMPLED | TARGET, false, "reflections: smooth"});
+        const float c[16] = {1 / (float)m.w, 1 / (float)m.h, exact ? 2.2f : 1.6f};
+        full("mirrorCalmPs", {v.depth, v.normal, v.reflect}, c, sizeof c, {v.mirrorCalm}, COLOR, Blend::Off, "reflections: smooth");
     }
 
     // ---- light
-    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.reflect : black, bounced ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(), {}, {}, instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
+    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.mirrorCalm : black, bounced ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(), sunRays ? View(v.shadeNew) : View(), contact ? v.contact : dev.white(), instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
     std::vector<Texture*> litReads = {sunMap, lampMap, skyBlur, skyDiffuse};
     if (ao) litReads.push_back(v.ao);
-    if (mirror) litReads.push_back(v.reflect);
+    if (mirror) litReads.push_back(v.mirrorCalm);
     if (bounced) litReads.push_back(v.bounceFull);
+    if (sunRays) litReads.push_back(v.shadeNew);
+    if (contact) litReads.push_back(v.contact);
     {
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Clear}};
@@ -1096,10 +1145,21 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.draw(3);
         dev.endPass();
     }
+    // ---- the lens and the shutter of a game; films gather many pictures instead
+    Texture* shown = result;
+    int posts = 0;
+    auto post = [&](const char* ps, const float (&k)[16], const char* name) {
+        Texture*& t = v.post[posts++];
+        if (!t) t = dev.texture({outW, outH, COLOR, 1, 1, SAMPLED | TARGET, false, "lens"});
+        full(ps, {shown, v.depth, v.motion}, k, sizeof k, {t}, COLOR, Blend::Off, name);
+        shown = t;
+    };
+    if (!exact && fd.motionBlur > 0 && v.hasLast) { const float k[16] = {fd.motionBlur, 0, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH}; post("motionBlurPs", k, "motion blur"); }
+    if (!exact && fd.focusBlur > 0 && fd.focus > 0) { const float k[16] = {fd.focus, fd.focusBlur * 0.022f * (float)outH, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH}; post("lensPs", k, "depth of field"); }
     const bool glow = fd.bloom > 0 && !v.glow.empty();
     if (glow) {
         for (size_t i = 0; i < v.glow.size(); i++) {
-            Texture* src = i ? v.glow[i - 1] : result;
+            Texture* src = i ? v.glow[i - 1] : shown;
             const float k[16] = {1 / (float)src->d.w, 1 / (float)src->d.h, i ? 0.0f : 1.0f, fd.bloomThreshold};
             full("bloomDownPs", {src}, k, sizeof k, {v.glow[i]}, GLOW, Blend::Off, "glow");
         }
@@ -1119,7 +1179,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     {
         const float k[16] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, 0, 1 / (float)outW, 1 / (float)outH};
-        full("finalPs", {result, glow ? v.glow[0] : black, selection ? v.mask : black}, k, sizeof k, {target}, out, Blend::Off, "final picture");
+        full("finalPs", {shown, glow ? v.glow[0] : black, selection ? v.mask : black}, k, sizeof k, {target}, out, Blend::Off, "final picture");
     }
 
     // ---- lines of the editor and 2D

@@ -22,6 +22,7 @@ TextureCube EnvSpecular : PASS(3);
 TextureCube EnvDiffuse : PASS(4);
 Texture2D Reflections : PASS(5);
 Texture2D Bounce : PASS(6);            // light from other surfaces, by rays; a: how far they went
+Texture2D<float> Contact : PASS(9);       // shadows of small things, from the screen
 StructuredBuffer<Instance> Instances : PASS(10);
 StructuredBuffer<Light> Lights : PASS(11);
 StructuredBuffer<uint> Clusters : PASS(12);
@@ -29,6 +30,7 @@ StructuredBuffer<uint> LightList : PASS(13);
 StructuredBuffer<float4> Bones : PASS(14);
 StructuredBuffer<float4x4> SpotMatrix : PASS(15);
 #ifdef RAYS
+Texture2D SunRays : PASS(8);
 #define HAS_LIGHTS
 #include "raylib.hlsl"
 #endif
@@ -358,7 +360,12 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         const float3 sun = -SunDir.xyz;
         const float facing = dot(s.face, sun);
         if (dot(SunColor.rgb, 1.0) > 0.0 && (facing > -0.05 || through > 0.0)) {
-            const float sh = cascadeShadow(world, s.face, dist, px);
+            float sh = cascadeShadow(world, s.face, dist, px);
+#ifdef RAYS
+            // the rays know every small thing; the maps those that rays do not see: figures that are bent by bones
+            if (More.z > 0.0 && (flags & BLENDED) == 0) sh = min(sh, SunRays.SampleLevel(Point, uv, 0).x);
+#endif
+            if ((flags & BLENDED) == 0) sh *= Contact.SampleLevel(Point, uv, 0);
             if (through > 0.0) col += s.base * SunColor.rgb * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
             if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.42, 0.00002);
         }

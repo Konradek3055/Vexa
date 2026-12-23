@@ -110,8 +110,14 @@ void general(Rows& r, Shell& shell, bool inEditor) {
 
 void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const double levels[] = {0, 1, 2, 3};
-    const char* const names[] = {"Low", "Medium", "High", "Ultra (ray tracing)"};
-    const int q = (int)r.choose("Quality", "quality", shell.phone ? 0 : 2, levels, names, dev.caps().rayQuery ? 4 : 3);
+    const char* const names[] = {"Low", "Medium", "High", "Ultra"};
+    const int q = (int)r.choose("Quality", "quality", shell.phone ? 0 : 2, levels, names);
+    if (dev.caps().rayQuery) {
+        const double much[] = {-1, 0, 1, 2, 3, 4};
+        const char* const rays[] = {"By the quality", "Off", "Minimum: shadows", "Medium: and reflections", "High: and bounced light", "Ultra: everything, more rays"};
+        r.choose("Ray tracing", "rays", -1, much, rays);
+        r.help("Sharp and soft shadows as they are, reflections of what is not on the screen, light that surfaces throw at each other. With the quality Ultra it is on High.");
+    } else { r.label("Ray tracing"); ImGui::TextDisabled("This card, or this graphics API, has none"); }
 #ifdef _WIN32
     if (!shell.phone) {
         const std::pair<const char*, const char*> apis[] = {{"auto", "By itself"}, {"d3d12", "Direct3D 12"}, {"vulkan", "Vulkan"}, {"d3d11", "Direct3D 11"}};
@@ -293,7 +299,7 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     if (page <= Scripts) {
         ImGui::Dummy(ImVec2(0, 14));
         if (ImGui::Button("This page as it was at first")) {
-            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play"}, {"quality", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
+            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play"}, {"quality", "rays", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
                 {"fly_speed", "mouse", "mouse_reversed", "wheel", "grid", "snap", "snap_move", "snap_rot", "snap_scale", "show_colliders", "handles"},
                 {"code_size", "code_lines", "code_tab", "code_complete", "code_pairs", "code_numbers", "code_wrap", "code_spaces", "code_fold", "code_map"}};
             for (const char* k : of[page]) r.s.erase(k);
