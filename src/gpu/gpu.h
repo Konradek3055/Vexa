@@ -28,7 +28,7 @@ enum class Format : uint8_t { None, R8, RG8, RGBA8, SRGBA8, BGRA8, RGB10A2, RG11
 struct FormatInfo { uint8_t bytes; uint8_t block; };      // bytes of a pixel or of a block of block × block pixels
 FormatInfo formatInfo(Format f);
 
-enum TexUse : uint8_t { SAMPLED = 1, TARGET = 2, DEPTH = 4 };
+enum TexUse : uint8_t { SAMPLED = 1, TARGET = 2, DEPTH = 4, WRITTEN = 8 };       // WRITTEN: by compute shaders of an upscaler
 struct TexDesc { int w = 1, h = 1; Format format = Format::RGBA8; int mips = 1, layers = 1; uint8_t use = SAMPLED; bool cube = false; const char* name = ""; };
 
 struct Texture { TexDesc d; uint32_t id = 0; virtual ~Texture() = default; };
@@ -85,6 +85,17 @@ struct Pipeline { virtual ~Pipeline() = default; };
 struct Set { int slot = 0; std::vector<View> views; uint64_t frame = 0; virtual ~Set() = default; };
 constexpr int PASS_TEX = 10, PASS_BUF = 6, PASS_VIEWS = PASS_TEX + PASS_BUF, MAT_VIEWS = 8;
 
+/** What makes a large picture out of a small one and of the frames before: the engine itself, or a library of AMD, Intel, NVIDIA. */
+enum class Upscaler : uint8_t { Own, FSR, XeSS, DLSS };
+struct Upscale {
+    Texture *color = nullptr, *depth = nullptr, *motion = nullptr, *mask = nullptr;     // the scene; mask (R8): how much of a pixel is see-through
+    Texture* out = nullptr;                 // the picture, made with WRITTEN
+    int w = 0, h = 0;                       // size of the scene
+    float jitterX = 0, jitterY = 0;         // how far it was moved in this frame, in its pixels
+    float seconds = 0, nearPlane = 0.1f, fov = 1;
+    bool reset = false;                     // nothing of the frames before fits
+};
+
 struct Caps { std::string device; bool rayQuery = false, bc = false, astc = false, software = false, depthClamp = true; int maxTexture = 8192; float maxAnisotropy = 1; };
 
 /** The shape of a mesh, as rays see it (Caps::rayQuery). */
@@ -125,6 +136,12 @@ public:
     virtual void destroy(RayShape* s) { (void)s; }
     /** The scene of the rays for the passes that follow, made anew in every frame, outside of a pass. Shaders see it in space3: t0 the scene, t1 and t2 the two buffers. */
     virtual void rayScene(const std::vector<RayThing>& things, Buffer* t1, Buffer* t2) { (void)things; (void)t1; (void)t2; }
+
+    /** Is there such a library, and does it work on this card? The first question loads it. */
+    virtual bool can(Upscaler u) { return u == Upscaler::Own; }
+    virtual std::string name(Upscaler) { return ""; }
+    /** Outside of a pass; false: it did not work, `out` holds nothing. */
+    virtual bool upscale(Upscaler, const Upscale&) { return false; }
 
     /** false: the window has no size or was lost, skip the frame. */
     virtual bool begin() = 0;

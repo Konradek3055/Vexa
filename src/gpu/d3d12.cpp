@@ -18,6 +18,7 @@
 #include <stdexcept>
 
 #include "gpu.h"
+#include "upscale_d3d12.h"
 
 namespace vxe::gpu {
 
@@ -120,6 +121,9 @@ class D3D12Device : public Device {
     Buf* stream[2] = {};
     size_t streamAt[2] = {};
     bool streamsDirty = false;
+    D3D12_GPU_VIRTUAL_ADDRESS constantsAt[3] = {};
+    std::unique_ptr<Upscalers12> scalers;
+    Upscalers12& upscalers() { if (!scalers) scalers = std::make_unique<Upscalers12>(dev.Get(), [this](std::string s) { if (messages.size() < 200) messages.push_back(std::move(s)); }); return *scalers; }
 
 public:
     Api api() const override { return Api::D3D12; }
@@ -316,6 +320,7 @@ public:
         r.Format = d.format == Format::D32F ? DXGI_FORMAT_R32_TYPELESS : dxgi(d.format);
         if (r.Format == DXGI_FORMAT_UNKNOWN) throw std::runtime_error("this texture format does not exist in Direct3D");
         if (d.use & TARGET) r.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        if (d.use & WRITTEN) r.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         if (d.use & DEPTH) r.Flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
         D3D12_CLEAR_VALUE cv = {};
         cv.Format = dxgi(d.format);
@@ -457,6 +462,7 @@ public:
         if (!tt) return;
         auto* t = (Tex*)tt;
         forget(t, nullptr);
+        if (scalers && (t->d.use & WRITTEN)) scalers->forget(t->id, [this](std::function<void()> fn) { later(std::move(fn)); });
         textures.erase(std::remove(textures.begin(), textures.end(), t), textures.end());
         later([this, t] { freeTargets(t); delete t; });
     }
@@ -597,6 +603,28 @@ public:
     }
 
     // ---- the frame
+    bool can(Upscaler u) override { return u == Upscaler::Own || upscalers().can(u); }
+    std::string name(Upscaler u) override { return u == Upscaler::Own ? "" : upscalers().name(u); }
+    bool upscale(Upscaler u, const Upscale& d) override {
+        Frame& f = frames[cur];
+        ID3D12GraphicsCommandList* c = f.cmd.Get();
+        for (Texture* t : {d.color, d.depth, d.motion, d.mask}) if (t) barrier(c, (Tex*)t, 0, 1, 0, 1, t->d.format == Format::D32F ? DEPTH_READ : READ);
+        barrier(c, (Tex*)d.out, 0, 1, 0, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        const bool timed = queries && queryCount + 2 <= QUERIES;
+        if (timed) { f.names.push_back("upscaling"); c->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(cur * QUERIES + queryCount)); }
+        auto res = [](Texture* t) { return t ? ((Tex*)t)->res.Get() : nullptr; };
+        const bool ok = upscalers().run(u, d, {res(d.color), res(d.depth), res(d.motion), res(d.mask), res(d.out)}, c, [this](std::function<void()> fn) { later(std::move(fn)); });
+        if (timed) { c->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(cur * QUERIES + queryCount + 1)); queryCount += 2; }
+        // it left its own things bound
+        ID3D12DescriptorHeap* h = heap.Get();
+        c->SetDescriptorHeaps(1, &h);
+        c->SetGraphicsRootSignature(root.Get());
+        for (int i = 0; i < 3; i++) if (constantsAt[i]) c->SetGraphicsRootConstantBufferView((UINT)i, constantsAt[i]);
+        bound = nullptr;
+        streamsDirty = true;
+        built(c, res(d.out));
+        return ok;
+    }
     bool begin() override {
         if (window.native) { if (swapStale || !swap) makeSwapchain(); if (!swap || !back[0]) return false; }
         Frame& f = frames[cur];
@@ -604,6 +632,7 @@ public:
         ID3D12DescriptorHeap* h = heap.Get();
         f.cmd->SetDescriptorHeaps(1, &h);
         f.cmd->SetGraphicsRootSignature(root.Get());
+        for (auto& a : constantsAt) a = 0;
         recording = true;
         queryCount = 0;
         f.names.clear();
@@ -656,6 +685,7 @@ public:
         uint64_t at;
         Chunk& c = room(std::max<size_t>(size, 256), 256, at);
         memcpy(c.ptr + at, data, size);
+        constantsAt[slot] = c.at + at;
         frames[cur].cmd->SetGraphicsRootConstantBufferView((UINT)slot, c.at + at);
     }
     void vertices(Buffer* b, int s, size_t offset) override { stream[s] = (Buf*)b; streamAt[s] = offset; streamsDirty = true; }
@@ -803,6 +833,7 @@ public:
         if (!queue || !fence) return;
         try { waitAll(); } catch (...) {}
         for (Frame& f : frames) { for (auto& fn : f.trash) fn(); f.trash.clear(); }
+        scalers.reset();
         for (auto& s : sets) delete (SetX*)s.second;
         for (Tex* t : back) delete t;
         for (Tex* t : textures) delete t;

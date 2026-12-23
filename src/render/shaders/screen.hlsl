@@ -270,7 +270,7 @@ float3 history(float2 uv) {
     r += float4(T1.SampleLevel(Clamp, float2(t12.x, t3.y), 0).rgb, 1.0) * (w12.x * w3.y);
     return max(r.rgb / r.a, 0.0);
 }
-struct Smooth { float4 color : SV_Target0; float2 seen : SV_Target1; };           // seen: distance, how fast it moved on the screen
+struct Smooth { float4 color : SV_Target0; float4 seen : SV_Target1; };           // seen: distance, how fast it moved on the screen, how long a thin line is still believed in
 static const float SURE = 32.0;             // frames that a pixel can remember
 static const float SKY = 50000.0;
 // A.x there is a last picture; A.y pixels of the result for one of the scene, along a side; A.zw how far the scene was moved in this frame, in its pixels; B size of the result
@@ -278,8 +278,10 @@ Smooth taaPs(Full i) {
     Smooth o;
     const float2 spot = i.uv * Screen.xy + A.zw;                    // where this point lies in the picture of this frame
     const int2 px = int2(floor(spot));
-    float3 m1 = 0.0, m2 = 0.0, now = 0.0, lo = 1e9, hi = -1e9;
-    float total = 0.0, near = 0.0, glass = 0.0, best = -1.0;
+    float3 m1 = 0.0, m2 = 0.0, now = 0.0, fine = 0.0, lo = 1e9, hi = -1e9;
+    float light[9];
+    const float narrow = 2.9 * lerp(1.0, A.y * A.y, 0.75);          // the larger the picture, the smaller the spot that a point of the scene speaks for
+    float total = 0.0, exact = 0.0, near = 0.0, glass = 0.0, best = -1.0;
     int2 at = px;
     [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) {
         const int2 q = clamp(px + int2(x, y), 0, int2(Screen.xy) - 1);
@@ -287,7 +289,10 @@ Smooth taaPs(Full i) {
         const float3 c = yco(squeeze(max(s.rgb, 0.0)));
         const float2 d = float2(px + int2(x, y)) + 0.5 - spot;
         const float w = exp(-2.9 * dot(d, d));                      // what lies nearer to this point says more about it
-        now += c * w; total += w; near = max(near, w);
+        const float e = exp(-narrow * dot(d, d));
+        now += c * w; total += w; near = max(near, e);
+        fine += c * e; exact += e;
+        light[(y + 1) * 3 + x + 1] = c.x;
         glass += s.a * w;
         m1 += c; m2 += c * c;
         lo = min(lo, c); hi = max(hi, c);
@@ -295,25 +300,29 @@ Smooth taaPs(Full i) {
         if (z > best) { best = z; at = q; }                         // the nearest neighbour decides how the pixel moves: smooth edges
     }
     now /= total;
+    fine /= max(exact, 1e-5);
     glass = saturate(glass / total);
     // how the point moved, and how far from the camera it was
     const float2 atUv = (float2(at) + 0.5) * Screen.zw;
-    const float4 was = mul(PrevViewProj, float4(worldAt(best > 0.0 ? atUv : i.uv, max(best, 1e-6)), 1.0));
-    const float2 motion = best > 0.0 ? T2.Load(int3(at, 0)).xy : i.uv - toUv(was.xy / was.w);
+    // the sky only turns: a direction, no place
+    const float4 was = mul(PrevViewProj, best > 0.0 ? float4(worldAt(atUv, best), 1.0) : float4(worldAt(spot * Screen.zw, 0.5) - CamPos.xyz, 0.0));
+    float2 motion = best > 0.0 ? T2.Load(int3(at, 0)).xy : i.uv - toUv(was.xy / was.w);
+    if (dot(motion * B.xy, motion * B.xy) < 0.0009) motion = 0.0;               // what rounding makes of standing still
     const float2 uv = i.uv - motion;
     const float moved = length(motion * B.xy);
-    o.seen = float2(best > 0.0 ? min(distanceOf(best), SKY) : SKY, moved);
+    o.seen = float4(best > 0.0 ? min(distanceOf(best), SKY) : SKY, moved, 0.0, 0.0);
     // a pixel of the scene that lies far from this one says little: early on it still has to do
     const float weight = max(near, 0.02);
     if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) { o.color = float4(unsqueeze(max(rgb(now), 0.0)), weight / SURE); return o; }
     // did it lie behind something? then the picture so far shows that thing and is worth nothing here
     const float expected = best > 0.0 ? min(was.w, SKY) : SKY;
-    float differs = 1e9, speed = moved;
+    float differs = 1e9, speed = moved, wire = 0.0;
     [unroll] for (int k = 0; k < 5; k++) {
         const float2 beside = float2(k == 1 ? 1 : k == 2 ? -1 : 0, k == 3 ? 1 : k == 4 ? -1 : 0) * Screen.zw;
-        const float2 d = T7.SampleLevel(Point, uv + beside, 0).rg;
+        const float4 d = T7.SampleLevel(Point, uv + beside, 0);
         differs = min(differs, abs(d.x - expected) / max(min(d.x, expected), 0.05));
         speed = max(speed, d.y);                                    // something that moved away counts as well
+        if (k == 0) wire = d.z;
     }
     // thin things are hit in one frame and missed in the next: while nothing moves that means nothing
     float sure = T1.SampleLevel(Clamp, uv, 0).a * SURE * (1.0 - smoothstep(0.08, 0.25, differs) * saturate(speed * 2.0 - 0.1));
@@ -323,14 +332,22 @@ Smooth taaPs(Full i) {
     const float3 dev = sqrt(max(m2 - m1 * m1, 0.0)) * room, a = lerp(max(lo, m1 - dev), m1 - dev, still), b = lerp(min(hi, m1 + dev), m1 + dev, still), mid = (a + b) * 0.5, wide = max((b - a) * 0.5, 1e-4);
     const float3 old = yco(squeeze(history(uv))), off = old - mid, unit = abs(off / wide);
     const float far = max(unit.x, max(unit.y, unit.z));
-    // one miss of a thin wire is not a change of the picture: a pixel that is sure gives way slowly at first, and quickly when it goes on
-    const float trust = still * saturate(sure / SURE * 1.6 - 0.35) * 0.9;
+    // a line thinner than a pixel of the scene is hit in one frame and missed in the next. One that was seen is believed in until every place was looked at again
+    float ridge = 0.0;
+    [unroll] for (int j = 0; j < 4; j++) {
+        const float p = light[j] - light[4], q = light[8 - j] - light[4];           // both sides of the middle, in four directions
+        if (p * q > 0.0) ridge = max(ridge, min(abs(p), abs(q)) - abs(p - q) * 0.5);
+    }
+    wire = max(wire - 1.0 / 40.0, smoothstep(0.02, 0.06, ridge)) * still * (1.0 - glass);
+    o.seen.z = wire;
+    const float trust = saturate(wire * 6.0) * 0.98;
     const float3 kept = far > 1.0 ? lerp(mid + off / far, old, trust) : old;
-    sure /= 1.0 + min(max(far - 1.0, 0.0), 4.0) * lerp(0.35, 0.05, still);          // the more it was pulled, the less it knows
+    sure /= 1.0 + min(max(far - 1.0, 0.0), 4.0) * 0.35 * (1.0 - trust);             // the more it was pulled, the less it knows
     sure = min(sure, lerp(SURE, 9.0, saturate(moved * 0.06)) * (1.0 - glass * 0.85));
     // single points that light up and go out again count less while nothing moves
+    now = lerp(now, fine, saturate(sure * 0.25));                                   // while little is known the wide spot, later the exact one
     const float change = abs(now.x - kept.x) / max(max(now.x, kept.x), 0.15);
-    const float part = weight / (sure + weight) * lerp(1.0 - 0.6 * change, 1.0, saturate(speed + glass));
+    const float part = weight / (sure + weight) * lerp(1.0 - 0.6 * change * (1.0 - trust), 1.0, saturate(speed + glass));
     o.color = float4(unsqueeze(max(rgb(lerp(kept, now, part)), 0.0)), min(sure + weight, SURE) / SURE);
     return o;
 }
@@ -396,4 +413,6 @@ float4 finalPs(Full i) : SV_Target {
     }
     return float4(c, 1.0);
 }
+/** Alpha of the scene alone: what a foreign upscaler wants to know of things that are see-through. */
+float maskOfPs(Full i) : SV_Target { return min(T0.Load(int3(i.pos.xy, 0)).a, 0.9); }
 float4 copyPs(Full i) : SV_Target { return T0.SampleLevel(Clamp, i.uv, 0); }

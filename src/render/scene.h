@@ -40,10 +40,11 @@ class ViewState {
 public:
     int w = 0, h = 0, now = 0;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
-    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
+    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
+    gpu::Texture* last = nullptr;           // the smooth picture of the last frame: one of history, or grown (made by a foreign upscaler, see `upscaler`)
     V3 lastAt, lastAhead;
     float lastTime = 0;
     std::vector<float> lastBones;           // rows of the bones of the last frame, and where those of an object begin
@@ -84,6 +85,9 @@ public:
     /** The quality a game asked for, if it is another one than now. */
     void follow(const FrameData& fd, ViewState& v) { if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); } }
     bool phone = false;                      // follow() takes the smaller settings for phones
+
+    /** Who makes the picture smooth and large. One that is missing here, or stops working, is the engine's own again. */
+    gpu::Upscaler upscaler = gpu::Upscaler::Own;
 
     /** Keeps the time of a frame: makes the scene smaller or larger inside the picture, by steps. Call it after every frame; want = 0 turns it off. */
     void pace(float seconds, float want);

@@ -1,0 +1,213 @@
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include "upscale_d3d12.h"
+
+#include <cmath>
+#include <map>
+
+#include "../../third_party/fsr/upscalers/include/ffx_upscale.h"
+#include "../../third_party/xess/xess/xess_d3d12.h"
+
+namespace vxe::gpu {
+
+namespace {
+
+// from ffx_api_dx12.h of AMD's SDK (MIT), the only part of it that is needed here
+constexpr uint64_t BACKEND_DX12 = 2;
+struct BackendDX12 { ffxCreateContextDescHeader header; ID3D12Device* device; };
+
+/** `upscalers\name` beside the program, by its full path: nothing is looked for in other folders. */
+HMODULE load(const wchar_t* name) {
+    wchar_t path[MAX_PATH * 2];
+    const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH * 2 - 80);
+    if (!n || n >= MAX_PATH * 2 - 80) return nullptr;
+    std::wstring s(path, n);
+    s = s.substr(0, s.find_last_of(L"\\/") + 1) + L"upscalers\\" + name;
+    return LoadLibraryExW(s.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+template <class F> bool get(HMODULE m, F& f, const char* name) { f = (F)(void*)GetProcAddress(m, name); return f != nullptr; }
+
+std::function<void(std::string)>* teller = nullptr;           // the libraries call plain functions
+void fsrSays(uint32_t, const wchar_t* text) { std::string s; for (; text && *text; text++) s += *text < 128 ? (char)*text : '?'; if (teller) (*teller)("FSR: " + s); }
+void xessSays(const char* text, xess_logging_level_t) { if (teller) (*teller)(std::string("XeSS: ") + text); }
+
+}  // namespace
+
+struct Upscalers12::Impl {
+    ID3D12Device* dev;
+    std::function<void(std::string)> say;
+    struct Memory { ffxContext fsr = nullptr; xess_context_handle_t xess = nullptr; int w = 0, h = 0, maxW = 0, maxH = 0; };
+    std::map<std::pair<uint32_t, int>, Memory> memory;       // of a picture and an upscaler
+
+    int fsrState = 0, xessState = 0;                          // 0 not tried, 1 works, -1 does not
+    PfnFfxCreateContext fsrMake = nullptr;
+    PfnFfxDestroyContext fsrDrop = nullptr;
+    PfnFfxDispatch fsrRun = nullptr;
+    PfnFfxQuery fsrAsk = nullptr;
+    std::string fsrName = "FSR";
+
+    decltype(&xessD3D12CreateContext) xeMake = nullptr;
+    decltype(&xessD3D12Init) xeInit = nullptr;
+    decltype(&xessD3D12Execute) xeRun = nullptr;
+    decltype(&xessDestroyContext) xeDrop = nullptr;
+    decltype(&xessSetVelocityScale) xeSpeed = nullptr;
+    decltype(&xessSetLoggingCallback) xeLog = nullptr;
+    decltype(&xessGetVersion) xeVersion = nullptr;
+    std::string xeName = "XeSS";
+
+    ffxContext makeFsr(int w, int h, int maxW, int maxH) {
+        BackendDX12 back = {};
+        back.header.type = BACKEND_DX12;
+        back.device = dev;
+        ffxCreateContextDescUpscale d = {};
+        d.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+        d.header.pNext = &back.header;
+        d.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_DEPTH_INVERTED | FFX_UPSCALE_ENABLE_DEPTH_INFINITE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE | FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION;
+        d.maxRenderSize = {(uint32_t)maxW, (uint32_t)maxH};
+        d.maxUpscaleSize = {(uint32_t)w, (uint32_t)h};
+        d.fpMessage = fsrSays;
+        ffxContext c = nullptr;
+        const ffxReturnCode_t r = fsrMake(&c, &d.header, nullptr);
+        if (r != FFX_API_RETURN_OK) { say("FSR does not start on this card (" + std::to_string(r) + ")"); return nullptr; }
+        return c;
+    }
+    bool openFsr() {
+        if (fsrState) return fsrState > 0;
+        fsrState = -1;
+        if (!load(L"amd_fidelityfx_upscaler_dx12.dll")) return false;               // first, so that the loader finds it by its name
+        const HMODULE m = load(L"amd_fidelityfx_loader_dx12.dll");
+        if (!m || !get(m, fsrMake, "ffxCreateContext") || !get(m, fsrDrop, "ffxDestroyContext") || !get(m, fsrRun, "ffxDispatch") || !get(m, fsrAsk, "ffxQuery")) return false;
+        ffxContext c = makeFsr(64, 64, 64, 64);
+        if (!c) return false;
+        ffxQueryGetProviderVersion v = {};
+        v.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+        if (fsrAsk(&c, &v.header) == FFX_API_RETURN_OK && v.versionName) fsrName = std::string("FSR ") + v.versionName;
+        fsrDrop(&c, nullptr);
+        fsrState = 1;
+        return true;
+    }
+    xess_context_handle_t makeXess(int w, int h) {
+        xess_context_handle_t c = nullptr;
+        xess_result_t r = xeMake(dev, &c);
+        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { say("XeSS does not start on this card (" + std::to_string((int)r) + ")"); return nullptr; }
+        if (xeLog) xeLog(c, XESS_LOGGING_LEVEL_WARNING, xessSays);
+        xess_d3d12_init_params_t i = {};
+        i.outputResolution = {(uint32_t)w, (uint32_t)h};
+        i.qualitySetting = XESS_QUALITY_SETTING_AA;                                 // the largest size of the scene; smaller ones are said in every frame
+        i.initFlags = XESS_INIT_FLAG_INVERTED_DEPTH | XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK | XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE;
+        r = xeInit(c, &i);
+        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { say("XeSS does not start with this size (" + std::to_string((int)r) + ")"); xeDrop(c); return nullptr; }
+        return c;
+    }
+    bool openXess() {
+        if (xessState) return xessState > 0;
+        xessState = -1;
+        const HMODULE m = load(L"libxess.dll");
+        if (!m || !get(m, xeMake, "xessD3D12CreateContext") || !get(m, xeInit, "xessD3D12Init") || !get(m, xeRun, "xessD3D12Execute") || !get(m, xeDrop, "xessDestroyContext") || !get(m, xeSpeed, "xessSetVelocityScale")) return false;
+        get(m, xeLog, "xessSetLoggingCallback");
+        xess_version_t v = {};
+        if (get(m, xeVersion, "xessGetVersion") && xeVersion(&v) == XESS_RESULT_SUCCESS) xeName = "XeSS " + std::to_string(v.major) + "." + std::to_string(v.minor);
+        xess_context_handle_t c = nullptr;
+        const xess_result_t r = xeMake(dev, &c);
+        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) return false;
+        xeDrop(c);
+        xessState = 1;
+        return true;
+    }
+    void drop(Memory& m) {
+        if (m.fsr) fsrDrop(&m.fsr, nullptr);
+        if (m.xess) xeDrop(m.xess);
+        m = {};
+    }
+    static FfxApiResource picture(ID3D12Resource* r, const Texture* t, uint32_t format, uint32_t usage, uint32_t state) {
+        FfxApiResource o = {};
+        if (!r) return o;
+        o.resource = r;
+        o.description.type = FFX_API_RESOURCE_TYPE_TEXTURE2D;
+        o.description.format = format;
+        o.description.width = (uint32_t)t->d.w; o.description.height = (uint32_t)t->d.h; o.description.depth = 1; o.description.mipCount = (uint32_t)t->d.mips;
+        o.description.usage = usage;
+        o.state = state;
+        return o;
+    }
+};
+
+Upscalers12::Upscalers12(ID3D12Device* d, std::function<void(std::string)> say) : p(std::make_unique<Impl>()) { p->dev = d; p->say = std::move(say); }
+Upscalers12::~Upscalers12() { teller = &p->say; for (auto& m : p->memory) p->drop(m.second); teller = nullptr; }
+
+bool Upscalers12::can(Upscaler u) { teller = &p->say; return u == Upscaler::FSR ? p->openFsr() : u == Upscaler::XeSS ? p->openXess() : false; }
+std::string Upscalers12::name(Upscaler u) { return !can(u) ? "" : u == Upscaler::FSR ? p->fsrName : p->xeName; }
+
+bool Upscalers12::run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12GraphicsCommandList* list, const std::function<void(std::function<void()>)>& later) {
+    if (!can(u)) return false;
+    Impl::Memory& m = p->memory[{d.out->id, (int)u}];
+    const int w = d.out->d.w, h = d.out->d.h;
+    bool fresh = false;
+    if ((!m.fsr && !m.xess) || m.w != w || m.h != h) {
+        if (m.fsr || m.xess) later([q = p.get(), old = m]() mutable { q->drop(old); });
+        m = {};
+        if (u == Upscaler::FSR) m.fsr = p->makeFsr(w, h, w, h); else m.xess = p->makeXess(w, h);
+        if (!m.fsr && !m.xess) { (u == Upscaler::FSR ? p->fsrState : p->xessState) = -1; return false; }
+        m.w = w; m.h = h;
+        fresh = true;
+    }
+    if (u == Upscaler::FSR) {
+        ffxDispatchDescUpscale x = {};
+        x.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+        x.commandList = list;
+        const uint32_t in = FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ;
+        x.color = Impl::picture(r.color, d.color, FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT, FFX_API_RESOURCE_USAGE_RENDERTARGET, in);
+        x.depth = Impl::picture(r.depth, d.depth, FFX_API_SURFACE_FORMAT_R32_FLOAT, FFX_API_RESOURCE_USAGE_DEPTHTARGET, in);
+        x.motionVectors = Impl::picture(r.motion, d.motion, FFX_API_SURFACE_FORMAT_R16G16_FLOAT, FFX_API_RESOURCE_USAGE_RENDERTARGET, in);
+        x.reactive = Impl::picture(r.mask, d.mask, FFX_API_SURFACE_FORMAT_R8_UNORM, FFX_API_RESOURCE_USAGE_RENDERTARGET, in);
+        x.output = Impl::picture(r.out, d.out, FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT, FFX_API_RESOURCE_USAGE_UAV, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+        x.jitterOffset = {d.jitterX, d.jitterY};
+        x.motionVectorScale = {-(float)d.w, -(float)d.h};                           // ours point from the last frame to this one
+        x.renderSize = {(uint32_t)d.w, (uint32_t)d.h};
+        x.upscaleSize = {(uint32_t)w, (uint32_t)h};
+        x.enableSharpening = false;                                                 // the engine sharpens at the end
+        x.frameTimeDelta = std::fmin(std::fmax(d.seconds * 1000, 1.0f), 200.0f);
+        x.preExposure = 1;
+        x.reset = d.reset || fresh;
+        x.cameraNear = d.nearPlane;
+        x.cameraFar = 3.4e38f;
+        x.cameraFovAngleVertical = d.fov;
+        x.viewSpaceToMetersFactor = 1;
+        const ffxReturnCode_t e = p->fsrRun(&m.fsr, &x.header);
+        if (e != FFX_API_RETURN_OK) { p->say("FSR stopped (" + std::to_string(e) + ")"); p->fsrState = -1; return false; }
+        return true;
+    }
+    xess_d3d12_execute_params_t x = {};
+    x.pColorTexture = r.color;
+    x.pVelocityTexture = r.motion;
+    x.pDepthTexture = r.depth;
+    x.pResponsivePixelMaskTexture = r.mask;
+    x.pOutputTexture = r.out;
+    x.jitterOffsetX = d.jitterX;
+    x.jitterOffsetY = d.jitterY;
+    x.exposureScale = 1;
+    x.resetHistory = d.reset || fresh;
+    x.inputWidth = (uint32_t)d.w;
+    x.inputHeight = (uint32_t)d.h;
+    p->xeSpeed(m.xess, -(float)d.w, -(float)d.h);
+    const xess_result_t e = p->xeRun(m.xess, list, &x);
+    if (e != XESS_RESULT_SUCCESS && e != XESS_RESULT_WARNING_OLD_DRIVER) { p->say("XeSS stopped (" + std::to_string((int)e) + ")"); p->xessState = -1; return false; }
+    return true;
+}
+
+void Upscalers12::forget(uint32_t picture, const std::function<void(std::function<void()>)>& later) {
+    for (int u = 0; u < 4; u++) if (const auto it = p->memory.find({picture, u}); it != p->memory.end()) {
+        later([q = p.get(), old = it->second]() mutable { q->drop(old); });
+        p->memory.erase(it);
+    }
+}
+
+}  // namespace vxe::gpu
+#endif

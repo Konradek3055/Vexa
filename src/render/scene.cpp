@@ -171,7 +171,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -205,13 +205,13 @@ void SceneRenderer::pace(float s, float want) {
 void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH) {
     if (v.w == w && v.h == h && v.outW == outW && v.outH == outH) return;
     // only the scene changed its size: the picture so far stays
-    Texture *keep[2] = {}, *far[2] = {};
+    Texture *keep[2] = {}, *far[2] = {}, *grown = nullptr;
     const bool same = v.outW == outW && v.outH == outH;
     std::vector<Texture*> glow;
     const ViewState before = v;
-    if (same) { std::swap(keep[0], v.history[0]); std::swap(keep[1], v.history[1]); std::swap(far[0], v.far[0]); std::swap(far[1], v.far[1]); glow.swap(v.glow); }
+    if (same) { std::swap(keep[0], v.history[0]); std::swap(keep[1], v.history[1]); std::swap(far[0], v.far[0]); std::swap(far[1], v.far[1]); std::swap(grown, v.grown); glow.swap(v.glow); }
     drop(v);
-    if (same) { v.now = before.now; v.lastViewProj = before.lastViewProj; v.hasLast = before.hasLast; v.lastModel = before.lastModel; v.lastAt = before.lastAt; v.lastAhead = before.lastAhead; v.lastTime = before.lastTime; v.lastBones = before.lastBones; v.lastBoneAt = before.lastBoneAt; v.glow = glow; v.fresh = true; }
+    if (same) { v.now = before.now; v.lastViewProj = before.lastViewProj; v.hasLast = before.hasLast; v.lastModel = before.lastModel; v.last = before.last; v.grown = grown; v.lastAt = before.lastAt; v.lastAhead = before.lastAhead; v.lastTime = before.lastTime; v.lastBones = before.lastBones; v.lastBoneAt = before.lastBoneAt; v.glow = glow; v.fresh = true; }
     v.w = w; v.h = h; v.outW = outW; v.outH = outH;
     auto make = [&](Format f, int tw, int th, const char* name, uint8_t use = SAMPLED | TARGET) { return dev.texture({std::max(1, tw), std::max(1, th), f, 1, 1, use, false, name}); };
     const int hw = (w + 1) / 2, hh = (h + 1) / 2;
@@ -221,7 +221,7 @@ void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH) 
     v.color = make(COLOR, w, h, "light");
     v.history[0] = keep[0] ? keep[0] : make(COLOR, outW, outH, "history 0");
     v.history[1] = keep[1] ? keep[1] : make(COLOR, outW, outH, "history 1");
-    for (int i = 0; i < 2; i++) v.far[i] = far[i] ? far[i] : make(Format::RG16F, outW, outH, "distances");
+    for (int i = 0; i < 2; i++) v.far[i] = far[i] ? far[i] : make(COLOR, outW, outH, "distances");
     v.mask = make(Format::R8, w, h, "selection");
     if (quality.occlusion) { v.aoRaw = make(Format::R8, hw, hh, "occlusion raw"); v.ao = make(Format::R8, w, h, "occlusion"); }
     if (quality.reflections) v.reflect = quality.smallMirror ? make(COLOR, hw, hh, "reflections") : make(COLOR, w, h, "reflections");
@@ -607,6 +607,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     makeTargets(v, W, H, outW, outH);
     const bool smooth = fd.smooth;
     v.now++;
+    if (!v.last) v.last = v.history[(v.now + 1) & 1];
     {
         // a cut: the camera is somewhere else at once, nothing of the last picture fits
         const V3 a(-fd.view.m[2], -fd.view.m[6], -fd.view.m[10]);
@@ -899,7 +900,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, 0, 0, 0, bw, bh};
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[5] = skyBlur; in[6] = before; in[8] = skyDiffuse;
-        if (quality.rays) { in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.history[(v.now + 1) & 1];
+        if (quality.rays) { in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.last;
         full(quality.rays ? "bouncePs" : "bounceScreenPs", in, k, sizeof k, {v.bounceNew}, COLOR, Blend::Off, "bounced light");
         {
             PassDesc p;
@@ -936,9 +937,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const float k[16] = {quality.level > 1 ? 40.0f : 24.0f};
         if (quality.rays) {
             std::vector<View> in(16);
-            in[0] = v.depth; in[1] = v.normal; in[2] = v.history[(v.now + 1) & 1]; in[5] = skyBlur; in[6] = v.bounce[(v.now + 1) & 1]; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
+            in[0] = v.depth; in[1] = v.normal; in[2] = v.last; in[5] = skyBlur; in[6] = v.bounce[(v.now + 1) & 1]; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
             full("reflectRayPs", in, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
-        } else full("reflectPs", {v.depth, v.normal, v.history[(v.now + 1) & 1]}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
+        } else full("reflectPs", {v.depth, v.normal, v.last}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
     }
 
     // ---- light
@@ -1060,9 +1061,25 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
 
     // ---- the picture becomes smooth, glows, gets its tones
     Texture* result = v.history[v.now & 1];
-    if (!smooth && !grow) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");          // every pixel as it was drawn
+    bool grown = false;
+    if (smooth && upscaler != Upscaler::Own && !dev.can(upscaler)) upscaler = Upscaler::Own;
+    if (smooth && upscaler != Upscaler::Own) {
+        if (!v.grown) v.grown = dev.texture({outW, outH, COLOR, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "upscaled"});
+        if (!v.glass) v.glass = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "see-through"});
+        full("maskOfPs", {v.color}, nullptr, 0, {v.glass}, Format::R8, Blend::Off, "upscaling");
+        Upscale u;
+        u.color = v.color; u.depth = v.depth; u.motion = v.motion; u.mask = v.glass; u.out = v.grown;
+        u.w = W; u.h = H;
+        u.jitterX = jx * 0.5f * (float)W; u.jitterY = -jy * 0.5f * (float)H;
+        u.seconds = fd.time - v.lastTime; u.nearPlane = NEAR; u.fov = 2 * std::atan(1 / py);
+        u.reset = !v.hasLast || v.last != v.grown;
+        grown = dev.upscale(upscaler, u);
+        if (grown) result = v.grown; else upscaler = Upscaler::Own;
+    }
+    if (grown) {}
+    else if (!smooth && !grow) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");          // every pixel as it was drawn
     else {
-        const float k[16] = {smooth && v.hasLast ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
+        const float k[16] = {smooth && v.hasLast && v.last != v.grown ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
         Texture *before = v.history[(v.now + 1) & 1], *beforeFar = v.far[(v.now + 1) & 1];
         PassDesc p;
         p.color = {{result}, {v.far[v.now & 1]}};
@@ -1070,7 +1087,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         p.name = "anti-aliasing";
         dev.pass(p);
         PipeDesc d;
-        d.vs = "fullVs"; d.ps = "taaPs"; d.color = {COLOR, Format::RG16F};
+        d.vs = "fullVs"; d.ps = "taaPs"; d.color = {COLOR, COLOR};
         dev.bind(dev.pipeline(d));
         dev.constants(1, k, sizeof k);
         std::vector<View> in(16);
@@ -1150,6 +1167,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         draw2d(fd, textures, fd.tris2d, fd.batches2d, out);
         dev.endPass();
     }
+    v.last = result;
     v.lastViewProj = fb.viewProjStill;
     v.lastAt = fd.camPos;
     v.lastAhead = ahead;
