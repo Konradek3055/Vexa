@@ -314,6 +314,7 @@ void run(App& app) {
         app.dev->end(true);
         if (static bool first = true; first) { first = false; say("First picture"); }
         app.editor->between();
+        if (static int n = 0; ++n == 20 || n == 200) { char t[80]; snprintf(t, sizeof t, "A frame takes %.0f ms", (double)(1000 / std::max(app.editor->framesPerSecond(), 0.01f))); say(t); }
         for (const std::string& s : app.dev->messages) say(s);
         app.dev->messages.clear();
         // the keyboard goes away only when nothing wanted it for a few frames: moving to the next field must not close it

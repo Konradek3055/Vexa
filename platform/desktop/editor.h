@@ -78,6 +78,7 @@ public:
     bool back();
     /** Phones: the app goes to the background and may never return. */
     void sleep();
+    float framesPerSecond() const { return fps; }
     /** A second finger came: what the first one began is dropped. */
     void letGo();
 
@@ -203,7 +204,7 @@ private:
     void phoneFrame(float dt);
     bool phoneButton(const char* id, const char* icon, float x, float y, float size, bool on, const char* tip, float width = 0);
     /** Size of a picture for that many units; a phone has more pixels than its GPU can fill. */
-    int pixels(int units) const { const float k = shell.phone ? (renderer.quality.level == 0 ? 0.6f : renderer.quality.level == 1 ? 0.75f : 1.0f) : 1.0f; return std::max(16, (int)((float)units * std::max(1.0f, shell.scale * k))); }
+    int pixels(int units) const { const float k = dev.caps().software && shell.phone ? 0.3f : shell.phone ? (renderer.quality.level == 0 ? 0.6f : renderer.quality.level == 1 ? 0.75f : 1.0f) : 1.0f; return std::max(16, (int)((float)units * std::max(1.0f, shell.scale * k))); }
     void phoneMenu();
     void longPress();
     void shareProject();
