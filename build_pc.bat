@@ -46,6 +46,9 @@ xcopy /e /i /y build-pc\%CONFIG%\examples out\VXEngine\examples >nul
 copy /y third_party\LICENCES.txt out\VXEngine\ >nul
 if exist docs\VXENGINE.md copy /y docs\VXENGINE.md out\VXEngine\ >nul
 if exist ..\docs\VXENGINE.md copy /y ..\docs\VXENGINE.md out\VXEngine\ >nul
+rem FSR and XeSS for games (about 140 MB, fetched once); without internet the engine uses its own upscaling
+if exist tools\upscalers.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File tools\upscalers.ps1 out\VXEngine\upscalers
+if errorlevel 1 echo   FSR and XeSS could not be fetched: the upscaling of the engine itself is there.
 
 echo.
 echo Done: %CD%\out\VXEngine\vxengine.exe

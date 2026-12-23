@@ -8,6 +8,11 @@
 | `cgltf.h` | reader of glTF, Johannes Kuhlmann | MIT |
 | `miniaudio.h` | sound, David Reid | public domain or MIT-0 |
 | `stb_image.h`, `stb_vorbis.c` | pictures and OGG, Sean Barrett | public domain or MIT |
+| `fsr` | headers of AMD FSR (FidelityFX SDK 2.4), unchanged | MIT (end of `LICENSE.md`) |
+| `xess` | headers of Intel XeSS 3, unchanged | MIT; the library itself: `LICENSE.txt` |
 | `vulkan` | headers of Vulkan, Khronos Group | Apache-2.0 or MIT |
 
 Downloaded when the editor is built: Dear ImGui (MIT), GLFW (zlib), ImGuiColorTextEdit (MIT).
+
+Not in this repository, but in the packages for Windows (folder `upscalers`): the signed libraries of FSR and XeSS, fetched by `tools/upscalers.ps1` from the repositories of AMD and
+Intel and passed on unchanged with their licences.

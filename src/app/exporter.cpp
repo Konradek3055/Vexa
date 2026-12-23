@@ -469,11 +469,12 @@ Options Options::of(const Json& project) {
     o.code = std::clamp((int)e["code"].num(1), 1, 2000000000);
     o.turn = std::clamp((int)e["turn"].num(0), 0, 2);
     o.fullscreen = e["fullscreen"].boolean();
+    o.upscalers = e["upscalers"].boolean();
     return o;
 }
 Json Options::json() const {
     Json e = Json::object();
-    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen);
+    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers);
     return e;
 }
 
@@ -541,6 +542,11 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
     }
     if (err.empty()) { fs::rename(part, out, ec); if (ec) err = "Cannot replace " + outPath + ": is the game still running?"; }
     if (!err.empty()) fs::remove(part, ec);
+    if (const fs::path from = fs::u8path(p.self).parent_path() / "upscalers"; err.empty() && t == Target::Windows && o.upscalers && fs::exists(from, ec)) {
+        ec.clear();
+        fs::copy(from, out.parent_path() / "upscalers", fs::copy_options::recursive | fs::copy_options::update_existing, ec);
+        if (ec) err = "The game is ready, but FSR and XeSS could not be put beside it: " + ec.message();
+    }
     return err;
 }
 

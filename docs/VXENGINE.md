@@ -100,7 +100,7 @@ Every answer is one line of JSON with `ok` (and `error` when something went wron
 Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbox`: no files, network or system; limits for the instructions per
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
-haze, clouds, film, quality, sky_light, reflections, smoothing, terrain, ground_height, water_height, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
+haze, clouds, film, quality, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)
@@ -127,6 +127,8 @@ Project / Console / Animation (bottom). Toolbar: tools Q/W/E/R/T (T: all handles
 * Effects: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)`, `clouds(0.5)`, `reflections(1)`,
   `smoothing(True)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
+* `upscaling("vexa" | "fsr" | "xess" | "dlss", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames. Vexa's own works
+  everywhere, FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
 * 2D: `sprite("hero.png", x, y, w, h, cols=4, frame=k, flip=True)`, `image_size()`, `pixel_art()`.
 
 * Ready surfaces that the engine paints itself, for `texture` and `normal_map`, without files: grass, rock, dirt, sand, snow, gravel, moss, bricks, planks,

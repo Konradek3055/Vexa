@@ -408,3 +408,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
+
+
+======== Upscalers (Windows, folder upscalers) ========
+
+AMD FSR: Copyright (C) Advanced Micro Devices, Inc. Its terms are in FSR-LICENSE.md in that folder.
+Intel XeSS: Copyright (C) Intel Corporation. Its terms are in XeSS-LICENSE.txt in that folder.

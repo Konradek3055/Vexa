@@ -33,7 +33,7 @@ inline const std::vector<Item>& globals() {
         {"bloom", "bloom(strength, threshold)"}, {"vignette", "vignette(strength)"}, {"ambient_occlusion", "ambient_occlusion(strength)"},
         {"emit", "emit(x, y, z, count=, color=, speed=, life=)"}, {"gravity", "gravity(20)"}, {"raycast", "raycast(x,y,z, dx,dy,dz, max) → hit"},
         {"terrain", "terrain(size=200, height=25, seed=1, island=False, grass=1) → object"}, {"ground_height", "ground_height(x, z) → metres"},
-        {"water_height", "water_height(x, z) → metres or None"}, {"quality", "quality(\"high\")"}, {"haze", "haze(density, falloff, level)"},
+        {"water_height", "water_height(x, z) → metres or None"}, {"quality", "quality(\"high\")"}, {"upscaling", "upscaling(\"vexa\" / \"fsr\" / \"xess\", size=0.67)"}, {"haze", "haze(density, falloff, level)"},
         {"clouds", "clouds(0.5)"}, {"explode", "explode(x, y, z, radius, speed)"}, {"bodies_in", "bodies_in(x, y, z, radius) → list"},
         {"joint", "joint(a, b, length=, stiffness=)"}, {"unjoint", "unjoint(a)"}, {"load_scene", "load_scene(name)"}, {"scene_name", "scene_name()"},
         {"screen", "screen(width)"}, {"width", "width()"}, {"height", "height()"}, {"rect", "rect(x, y, w, h, color)"},

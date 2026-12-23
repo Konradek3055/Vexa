@@ -126,7 +126,10 @@ void Editor::exportDialog() {
         const char* turns[] = {"Turns with the phone", "Always lying (landscape)", "Always standing (portrait)"};
         row("Screen");
         ImGui::Combo("##turn", &o.turn, turns, 3);
-    } else { row("Window"); ImGui::Checkbox("Starts in full screen", &o.fullscreen); }
+    } else { row("Window"); ImGui::Checkbox("Starts in full screen", &o.fullscreen);
+        std::error_code ec;
+        if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling"); ImGui::Checkbox("FSR and XeSS beside the game (+140 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("A folder that has to stay beside the .exe. Without it the game uses the upscaling of the engine."); }
+    }
     ImGui::EndDisabled();
     ImGui::Dummy(ImVec2(0, 2));
     // ---- what happened

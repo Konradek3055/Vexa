@@ -940,8 +940,13 @@ void Editor::toolbar() {
         ImGui::SameLine(0, 4);
         ImGui::SetNextItemWidth(104);
         const char* levels[] = {"Low", "Medium", "High", "Ultra (rays)"};
-        int q = renderer.quality.level;
-        if (ImGui::Combo("##quality", &q, levels, dev.caps().rayQuery ? 4 : 3)) setQuality(q);
+        const int q = renderer.quality.level;
+        if (ImGui::BeginCombo("##quality", levels[std::clamp(q, 0, 3)], ImGuiComboFlags_HeightLargest)) {
+            for (int i = 0; i < (dev.caps().rayQuery ? 4 : 3); i++) if (ImGui::Selectable(levels[i], q == i)) setQuality(i);
+            ImGui::Separator();
+            upscalingMenu();
+            ImGui::EndCombo();
+        }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quality of the picture here in the editor");
         ImGui::SameLine(0, 4);
         if (ImGui::Button("Export", ImVec2(96, 28))) showBuild = true;
@@ -956,6 +961,26 @@ void Editor::applyQuality(int level) {
     if (shell.phone) q = q.forPhone();
     if (dev.caps().software && shell.phone) q.scale = 0.35f;
     renderer.setQuality(q);
+}
+
+/** Who makes the picture smooth and large, and how large the scene itself is drawn. */
+void Editor::upscalingMenu() {
+    using gpu::Upscaler;
+    ImGui::TextDisabled("Smoothing and upscaling");
+    const std::pair<Upscaler, const char*> by[] = {{Upscaler::Own, "Vexa"}, {Upscaler::FSR, "FSR"}, {Upscaler::XeSS, "XeSS"}, {Upscaler::DLSS, "DLSS"}};
+    for (auto& [u, n] : by) {
+        const bool can = dev.can(u);
+        if (!can && (shell.phone || u == Upscaler::DLSS)) continue;
+        const std::string full = dev.name(u);
+        ImGui::BeginDisabled(!can);
+        if (ImGui::Selectable(full.empty() ? n : full.c_str(), renderer.upscaler == u, ImGuiSelectableFlags_NoAutoClosePopups)) { renderer.upscaler = u; saveSettings(); }
+        ImGui::EndDisabled();
+        if (!can && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Needs Direct3D 12 and the folder \"upscalers\" beside the program");
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("Size of the scene");
+    const std::pair<float, const char*> sizes[] = {{0, "By the quality"}, {1, "100% - Native"}, {0.77f, "77% - Ultra quality"}, {0.667f, "67% - Quality"}, {0.588f, "59% - Balanced"}, {0.5f, "50% - Performance"}, {0.334f, "33% - Ultra performance"}};
+    for (auto& [s, n] : sizes) if (ImGui::Selectable(n, std::fabs(renderer.size - s) < 0.01f, ImGuiSelectableFlags_NoAutoClosePopups)) { renderer.size = s; saveSettings(); }
 }
 
 void Editor::setQuality(int level) {
@@ -973,6 +998,8 @@ float Editor::goal() const {
 void Editor::saveSettings() const {
     Json& j = settings();
     j.set("quality", renderer.quality.level);
+    j.set("upscaler", (int)renderer.upscaler);
+    j.set("scene_size", (double)renderer.size);
     j.set("fly_speed", flySpeed);
     j.set("grid", showGrid);
     j.set("snap", snap);
@@ -983,6 +1010,8 @@ void Editor::saveSettings() const {
 void Editor::loadSettings() {
     const Json& j = settings();
     applyQuality((int)j["quality"].num(shell.phone ? 0 : 2));
+    renderer.upscaler = (gpu::Upscaler)std::clamp((int)j["upscaler"].num(0), 0, 3);
+    renderer.size = std::clamp((float)j["scene_size"].num(0), 0.0f, 1.0f);
     flySpeed = std::clamp((float)j["fly_speed"].num(8), 0.5f, 200.0f);
     showGrid = j["grid"].boolean(true);
     snap = j["snap"].boolean(false);

@@ -229,6 +229,7 @@ private:
     void longPress();
     void shareProject();
     void applyQuality(int level);
+    void upscalingMenu();
     void makePicture(const Target& from);
     /** Nothing in the scene: a script makes the whole game when it starts. */
     bool scriptOnly();

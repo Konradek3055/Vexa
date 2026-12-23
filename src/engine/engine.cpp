@@ -871,6 +871,21 @@ void Engine::bind() {
         }
         return Value::obj(vm.str(names[fd.quality < 0 ? 2 : fd.quality]));
     });
+    // upscaling("vexa" | "fsr" | "xess" | "dlss", size): the scene is drawn smaller than the picture, size 0.33 … 1 of its width and height; what a PC does not have is done by the engine
+    def("upscaling", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        static const char* names[] = {"vexa", "fsr", "xess", "dlss"};
+        if (const Value by = argOrKw(argc, a, 0, k, "by"); !by.isNil()) {
+            const std::string n = vm.toStr(by);
+            int found = -1;
+            for (int i = 0; i < 4; i++) if (n == names[i]) found = i;
+            if (found < 0) vm.fail("ValueError", "upscaling: vexa, fsr, xess or dlss");
+            fd.upscaler = found;
+        }
+        const double size = num(vm, argc, a, 1, k, "size", fd.sceneSize);
+        if (!std::isfinite(size)) vm.fail("ValueError", "upscaling: size is 0.33 … 1");
+        fd.sceneSize = size <= 0 ? 0 : (float)std::clamp(size, 0.33, 1.0);
+        return Value::obj(vm.str(names[fd.upscaler < 0 ? 0 : fd.upscaler]));
+    });
     def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.smooth = argc < 1 || vm.truthy(a[0]); fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0); return Value::nil(); });
     // film("agx" | "aces", contrast, saturation, grain): how light becomes the colours of the screen
     def("film", [this](VM& vm, int argc, Value* a, const KwArgs* k) {

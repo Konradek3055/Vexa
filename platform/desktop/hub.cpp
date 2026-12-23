@@ -175,6 +175,7 @@ bool Hub::card(const char* id, const std::string& pic, const std::string& name, 
         const float a = (float)t->d.w / (float)t->d.h, u = a > 16.0f / 9 ? 0.5f - 8.0f / 9 / a : 0, v = a < 16.0f / 9 ? 0.5f - a * 9 / 32 : 0;
         d->AddImageRounded((ImTextureID)(intptr_t)t, p, ImVec2(p.x + size.x, p.y + ph), ImVec2(u, v), ImVec2(1 - u, 1 - v), IM_COL32_WHITE, r, ImDrawFlags_RoundCornersTop);
     } else {
+        d->AddRectFilled(p, ImVec2(p.x + size.x, p.y + r), IM_COL32(58, 74, 98, 255), r, ImDrawFlags_RoundCornersTop);
         d->AddRectFilledMultiColor(ImVec2(p.x, p.y + r), ImVec2(p.x + size.x, p.y + ph), IM_COL32(58, 74, 98, 255), IM_COL32(46, 58, 80, 255), IM_COL32(33, 36, 43, 255), IM_COL32(33, 36, 43, 255));
         icons::draw("cube", p.x + size.x * 0.5f - 24, p.y + ph * 0.5f - 24, 48, IM_COL32(255, 255, 255, 60));
     }
@@ -184,7 +185,6 @@ bool Hub::card(const char* id, const std::string& pic, const std::string& name, 
     textIn(d, ImVec2(p.x + 12, p.y + ph + 31), size.x - 24 - side, GREY, sub, 13.5f);
     if (menu) {
         // ⋯ and ▶
-        const ImVec2 back = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(ImVec2(p.x + size.x - 40, p.y + ph + 8));
         if (ImGui::InvisibleButton("more", ImVec2(36, 38))) wantsMenu = true;
         const ImU32 c = ImGui::IsItemHovered() ? WHITE : GREY;
@@ -197,7 +197,9 @@ bool Hub::card(const char* id, const std::string& pic, const std::string& name, 
             d->AddCircleFilled(m, 17, ImGui::IsItemHovered() || ImGui::IsItemActive() ? ACCENT : IM_COL32(20, 22, 26, 205), 32);
             icons::draw("play", m.x - 9, m.y - 9, 18, WHITE);
         }
-        ImGui::SetCursorScreenPos(back);
+        // the card is the last thing again: what comes beside it stands beside the card, not beside its small buttons
+        ImGui::SetCursorScreenPos(p);
+        ImGui::Dummy(size);
     }
     ImGui::PopID();
     return hit && !wantsMenu && !wantsPlay;

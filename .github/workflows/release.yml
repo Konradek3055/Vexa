@@ -37,6 +37,7 @@ jobs:
           if (!$ssl) { throw "no OpenSSL found" }
           $from = $ssl[0].DirectoryName
           Copy-Item "$from\libssl-3-x64.dll", "$from\libcrypto-3-x64.dll" out\VXEngine\
+          foreach ($f in "amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll", "libxess.dll", "FSR-LICENSE.md", "XeSS-LICENSE.txt") { if (!(Test-Path out\VXEngine\upscalers\$f)) { throw "no $f" } }
           Set-Content out\VXEngine\THIRD_PARTY.txt "libssl-3-x64.dll and libcrypto-3-x64.dll are OpenSSL 3, https://www.openssl.org, under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0"
       - uses: actions/upload-artifact@v6
         with: { name: build-windows, path: out/VXEngine }

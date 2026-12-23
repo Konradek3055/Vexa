@@ -155,6 +155,7 @@ void Editor::phoneMenu() {
     const char* levels[] = {"Low", "Medium", "High", "Ultra: ray tracing"};
     int q = renderer.quality.level;
     for (int i = 0; i < (dev.caps().rayQuery ? 4 : 3); i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(levels[i], q == i)) setQuality(i); }
+    if (ImGui::TreeNode("Upscaling")) { upscalingMenu(); ImGui::TreePop(); }
     ImGui::Checkbox("Grid", &showGrid);
     ImGui::SameLine();
     ImGui::Checkbox("Outlines", &showColliders);

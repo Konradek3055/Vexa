@@ -83,16 +83,21 @@ public:
     /** Views made before have to be dropped first. */
     void setQuality(const Quality& q);
     /** The quality a game asked for, if it is another one than now. */
-    void follow(const FrameData& fd, ViewState& v) { if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); } }
+    void follow(const FrameData& fd, ViewState& v) {
+        if (fd.upscaler != askedFor) { askedFor = fd.upscaler; if (askedFor >= 0) upscaler = (gpu::Upscaler)askedFor; }
+        if (fd.sceneSize > 0) size = fd.sceneSize;
+        if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); }
+    }
     bool phone = false;                      // follow() takes the smaller settings for phones
 
     /** Who makes the picture smooth and large. One that is missing here, or stops working, is the engine's own again. */
     gpu::Upscaler upscaler = gpu::Upscaler::Own;
+    float size = 0;                         // of the scene inside the picture as somebody chose it, 0: that of the quality
 
     /** Keeps the time of a frame: makes the scene smaller or larger inside the picture, by steps. Call it after every frame; want = 0 turns it off. */
     void pace(float seconds, float want);
     /** How much of the size of the picture the scene has now. */
-    float scale() const { return pacing ? paced : quality.scale; }
+    float scale() const { return pacing ? paced : size > 0 ? size : quality.scale; }
 
     struct Stats { int draws = 0, instances = 0, triangles = 0, culled = 0, lights = 0; } stats;
 
@@ -104,6 +109,7 @@ private:
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
     gpu::Device& dev;
+    int askedFor = -1;
     bool ready = false, pacing = false;
     float paced = 1, paceSum = 0, paceBefore = 0;
     int paceFrames = 0, paceQuiet = 0, paceUseless = 0;
