@@ -38,7 +38,7 @@ public:
 private:
     struct Project { std::string path, name, when; long long time = 0; int objects = 0; bool ours = false; };
     struct Template { std::string id, name, about, kind, file, picture; std::vector<std::string> with, parts; Json config; bool film = false; };
-    struct Picture { gpu::Texture* tex = nullptr; long long stamp = 0; bool tried = false; };
+    struct Picture { gpu::Texture *tex = nullptr, *soft = nullptr; long long stamp = 0; bool tried = false; };
     Shell& shell;
     gpu::Device& dev;
     SettingsPage prefs;

@@ -8,6 +8,11 @@ Texture2D T3 : PASS(3);
 Texture2DArray<float> SunShadow : PASS(4);
 TextureCube Cube : PASS(5);
 Texture2D T7 : PASS(7);
+Texture2D Around2 : PASS(6);            // how bright it is around, see localPs
+Texture2DArray<float> SpotShadow2 : PASS(1);
+struct HazeLight { float4 pos; float4 color; float4 dir; float4 cone; };        // as in mesh.hlsl
+StructuredBuffer<HazeLight> HazeLights : PASS(11);
+StructuredBuffer<float4x4> HazeMatrix : PASS(15);
 cbuffer PassData : register(b1) { float4 A; float4 B; float4 C; float4 D; };
 
 Full fullVs(uint id : SV_VertexID) {
@@ -344,14 +349,46 @@ float4 hazePs(Full i) : SV_Target {
     const float c = dot(dir, -SunDir.xyz), g = 0.62;
     const float phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-3), 1.5)) + 0.03;
     const float3 around = lerp(SkyBottom.rgb, SkyTop.rgb, 0.35) * 0.32 * Ambient.rgb * SkyBottom.w;
+    const uint lamps = min((uint)Counts.x, (uint)A.z);
     float3 light = 0.0;
-    float through = 1.0;
+    float through = 1.0, seed = ign(i.pos.yx + 91.0, Look.w);
     [loop] for (int k = 0; k < steps; k++) {
         const float s = (k + jitter) * dt;
         const float3 w = CamPos.xyz + dir * s;
         const float dens = Fog2.y * exp(-max(w.y - Fog2.w, 0.0) * Fog2.z);
         const float keep = exp(-dens * dt);
-        light += (SunColor.rgb * sunAt(w, s) * phase + around) * through * (1.0 - keep);
+        float3 l = SunColor.rgb * sunAt(w, s) * phase + around;
+        // lamps: one for a step, chosen by how much it gives here; its shadow map says whether it arrives
+        float sum = 0.0;
+        int found = -1;
+        float3 give = 0.0;
+        [loop] for (uint j = 0; j < lamps; j++) {
+            const HazeLight a = HazeLights[j];
+            const float3 v = a.pos.xyz - w;
+            const float r = length(v), x = r / a.pos.w;
+            if (x >= 1.0) continue;
+            float g2 = 1.0 - x * x * x * x;
+            g2 = g2 * g2 / (r * r * 0.25 + 0.6) / PI;
+            if (a.dir.w > 0.5) g2 *= smoothstep(a.cone.y, a.cone.x, dot(-v / max(r, 1e-4), a.dir.xyz));
+            const float y = luma(a.color.rgb) * g2;
+            if (y <= 1e-6) continue;
+            sum += y;
+            seed = frac(seed * 7.31 + 0.6180340);
+            if (seed * sum <= y) { found = (int)j; give = a.color.rgb * g2 / y; }
+        }
+        if (found >= 0) {
+            const HazeLight a = HazeLights[found];
+            float arrives = 1.0;
+            if (a.cone.z >= 0.0) {
+                int map = (int)a.cone.z;
+                const float3 d = a.pos.xyz - w, m = abs(d);
+                if (a.dir.w < 0.5) map += m.x > m.y && m.x > m.z ? (d.x < 0.0 ? 0 : 1) : m.y > m.z ? (d.y < 0.0 ? 2 : 3) : (d.z < 0.0 ? 4 : 5);
+                const float4 p = mul(HazeMatrix[map], float4(w, 1.0));
+                if (p.w > 0.0) arrives = SpotShadow2.SampleCmpLevelZero(Shadow, float3(toUv(p.xy / p.w), map), p.z / p.w + 0.001);
+            }
+            l += give * sum * arrives;
+        }
+        light += l * through * (1.0 - keep);
         through *= keep;
     }
     return float4(light, through);
@@ -422,6 +459,13 @@ Smooth taaPs(Full i) {
     }
     now /= total;
     fine /= max(exact, 1e-5);
+    // how bright it is around, wide enough that a single glint does not count for much
+    float round_ = m1.x / 9.0 * 0.36;
+    [unroll] for (int r = 0; r < 8; r++) {
+        const float2 to = float2(r == 0 || r == 3 || r == 5 ? -1.0 : r == 1 || r == 6 ? 0.0 : 1.0, r < 3 ? -1.0 : r < 5 ? 0.0 : 1.0) * 3.0;
+        const float y = luma(max(T0.SampleLevel(Clamp, (float2(px) + 0.5 + to + sign(to) * 0.5) * Screen.zw, 0).rgb, 0.0));
+        round_ += y / (1.0 + y) * 0.08;
+    }
     glass = saturate(glass / total);
     // how the point moved, and how far from the camera it was
     const float2 atUv = (float2(at) + 0.5) * Screen.zw;
@@ -431,7 +475,7 @@ Smooth taaPs(Full i) {
     if (dot(motion * B.xy, motion * B.xy) < 0.0009) motion = 0.0;               // what rounding makes of standing still
     const float2 uv = i.uv - motion;
     const float moved = length(motion * B.xy);
-    o.seen = float4(best > 0.0 ? min(distanceOf(best), SKY) : SKY, moved, 0.0, m1.x / 9.0);
+    o.seen = float4(best > 0.0 ? min(distanceOf(best), SKY) : SKY, moved, 0.0, round_);
     // a pixel of the scene that lies far from this one says little: early on it still has to do
     const float weight = max(near, 0.02);
     if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) { o.color = float4(unsqueeze(max(rgb(now), 0.0)), weight / SURE); return o; }
@@ -453,11 +497,11 @@ Smooth taaPs(Full i) {
     // colours that cannot be here are pulled to those around
     m1 /= 9.0; m2 /= 9.0;
     // a shadow or a light went over this place: all around it is brighter or darker than in the last frame, what was gathered is over
-    const float other = max(max(m1.x - bright, dark - m1.x), 0.0) / max(max(m1.x, bright), 0.08);
-    const float changed = smoothstep(0.05, 0.16, other) * (1.0 - glass);
+    const float other = max(max(round_ - bright, dark - round_), 0.0) / max(max(round_, bright), 0.08);
+    const float changed = smoothstep(0.07, 0.20, other) * (1.0 - glass);
     sure *= 1.0 - 0.92 * changed;
     wire *= 1.0 - changed;
-    const float still = 1.0 - saturate(speed * 0.5), room = lerp(lerp(1.0, A.y > 1.01 ? 2.6 : 1.7, still), 0.7, glass);
+    const float still = 1.0 - saturate(speed * 0.5), slow = 1.0 - saturate(speed / 12.0), room = lerp(lerp(1.0 + 0.3 * slow, A.y > 1.01 ? 2.6 : 1.7, still), 0.7, glass);
     const float3 dev = sqrt(max(m2 - m1 * m1, 0.0)) * room, a = lerp(max(lo, m1 - dev), m1 - dev, still), b = lerp(min(hi, m1 + dev), m1 + dev, still), mid = (a + b) * 0.5, wide = max((b - a) * 0.5, 1e-4);
     const float3 old = yco(squeeze(history(uv))), off = old - mid, unit = abs(off / wide);
     const float far = max(unit.x, max(unit.y, unit.z));
@@ -469,7 +513,9 @@ Smooth taaPs(Full i) {
     }
     wire = max(wire - 1.0 / 40.0, smoothstep(0.02, 0.06, ridge) * (1.0 - max(changed, hidden))) * still * (1.0 - glass);
     o.seen.z = wire;
-    const float trust = saturate(wire * 6.0) * 0.98;
+    // a glint on an edge, a step, a wet stone: gone in this frame, back in the next, while all around it stays as bright as it was. That is no change of the light
+    const float calm = still * (1.0 - glass) * (1.0 - smoothstep(0.05, 0.15, other)) * smoothstep(3.0, 8.0, sure);
+    const float trust = max(saturate(wire * 6.0), calm) * 0.98;
     const float3 kept = far > 1.0 ? lerp(mid + off / far, old, trust) : old;
     sure /= 1.0 + min(max(far - 1.0, 0.0), 4.0) * 0.35 * (1.0 - trust);             // the more it was pulled, the less it knows
     sure = min(sure, lerp(SURE, 9.0, saturate(moved * 0.06)) * (1.0 - glass * 0.85));
@@ -575,6 +621,59 @@ float4 adaptPs(Full i) : SV_Target {
     return A.y > 0.5 ? exp2(lerp(log2(max(old, 1e-3)), log2(want), A.x)) : want;
 }
 
+/** A picture with more points than are shown: each takes those under it, the middle ones most, bright ones not more than their share. A.xy a pixel of the result, A.zw of the large one, B.x how much larger. */
+float4 shrinkPs(Full i) : SV_Target {
+    float3 s = 0.0;
+    float w = 0.0;
+    [unroll] for (int y = 0; y < 4; y++) [unroll] for (int x = 0; x < 4; x++) {
+        const float2 o = (float2(x, y) - 1.5) / 2.0;                 // -0.75 … 0.75 of a pixel
+        const float3 c = max(T0.SampleLevel(Clamp, i.uv + o * A.xy, 0).rgb, 0.0);
+        const float k = exp(-2.2 * dot(o, o)) / (1.0 + luma(c));
+        s += c * k; w += k;
+    }
+    return float4(s / w, 1.0);
+}
+
+/** Rain between the camera and the scene: four curtains, each farther away, thinner and slower to the eye. T0 depth; A.x how much. */
+float4 rainPs(Full i) : SV_Target {
+    const float far = distanceOf(T0.SampleLevel(Point, i.uv, 0).r);
+    const float3 dir = normalize(worldAt(i.uv, 0.01) - CamPos.xyz);
+    const float turn = atan2(dir.x, dir.z), lift = dir.y / max(length(dir.xz), 0.12);
+    float sum = 0.0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        const float dist = 1.6 * pow(2.1, k), wide = 26.0 * pow(1.9, k);
+        if (far * 1.02 < dist) continue;
+        float2 p = float2(turn * wide / 6.2831853 * 6.0 + CamPos.x * 0.0, (lift * dist + CamPos.y + SunDir.w * 9.5) * 0.55);
+        p.x += p.y * 0.05;
+        const float column = floor(p.x), r = hash13(float3(column, k * 7.0, 1.0));
+        p.y += r * 31.0;
+        const float cell = floor(p.y), q = hash13(float3(column, cell, 3.0 + k));
+        if (q > A.x * 0.55) continue;
+        const float x = abs(frac(p.x) - 0.3 - 0.4 * r), y = frac(p.y);
+        sum += smoothstep(0.10, 0.0, x) * smoothstep(0.0, 0.12, y) * smoothstep(0.42, 0.2, y) * (0.5 - 0.09 * k);
+    }
+    const float3 light = lerp(SkyBottom.rgb, SkyTop.rgb, 0.4) * SkyBottom.w * 0.85 + SunColor.rgb * 0.05;
+    const float a = saturate(sum * 0.42) * saturate(1.5 - abs(dir.y) * 1.3);
+    return float4(light * a, a);
+}
+
+// ---- parts of the picture are lit for themselves, as an eye does it that looks around: how bright it is around every point, without halos (guided filter, He et al.)
+float2 localPs(Full i) : SV_Target {
+    float2 s = 0.0;
+    [unroll] for (int y = 0; y < 4; y++) [unroll] for (int x = 0; x < 4; x++) {
+        const float l = log2(max(luma(T0.SampleLevel(Clamp, i.uv + (float2(x, y) - 1.5) * A.xy, 0).rgb), 1e-4));
+        s += float2(l, l * l);
+    }
+    return s / 16.0;
+}
+/** A.xy direction. */
+float2 localBlurPs(Full i) : SV_Target {
+    float2 s = 0.0;
+    float w = 0.0;
+    [unroll] for (int k = -6; k <= 6; k++) { const float g = exp(-k * k * 0.055); s += T0.SampleLevel(Clamp, i.uv + A.xy * k, 0).xy * g; w += g; }
+    return s / w;
+}
+
 // ---- the final image: T0 picture, T1 glow, T2 mask of the selection; A: glow, vignette, tone curve, sharpness; B.rgb colour of the outline; C: contrast, saturation, grain; D.xy one pixel
 float3 aces(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }
 /** AgX (Troy Sobotka), with the polynomial of Benjamin Wrensch. */
@@ -598,6 +697,12 @@ float4 finalPs(Full i) : SV_Target {
     }
     c += T1.SampleLevel(Clamp, i.uv, 0).rgb * A.x;
     c *= Look.x * T3.SampleLevel(Point, float2(0.5, 0.5), 0).r;                // T3: how much the eye got used to
+    if (C.w > 0.0) {
+        const float2 m = Around2.SampleLevel(Clamp, i.uv, 0).xy;
+        const float vary = max(m.y - m.x * m.x, 0.0), a = vary / (vary + 1.4), l = log2(max(luma(c), 1e-4)), seen = log2(max(Look.x * T3.SampleLevel(Point, float2(0.5, 0.5), 0).r, 1e-4));
+        const float base = a * l + (1.0 - a) * (m.x + seen) - log2(0.24);       // against a middle grey
+        c *= exp2(clamp(-base * (base > 0.0 ? 0.55 : 0.75) * C.w, -1.6, 1.6));
+    }
     if (A.y > 0.0) { const float2 q = i.uv - 0.5; c *= 1.0 - A.y * smoothstep(0.25, 0.75, dot(q, q) * 2.0); }
     c = A.z > 0.5 ? agx(c) : pow(aces(c), 1.0 / 2.2);
     c += (ign(i.pos.xy, Look.w) - 0.5) * (1.0 / 255.0 + C.z);       // no bands in smooth gradients

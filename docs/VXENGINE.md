@@ -37,7 +37,9 @@ usual effects). A sky, a fog and their colours look on the screen as they were g
 
 `real_sky(clouds, dust)` (new projects have it; *World → Real sky*) works out the sky from the air of the earth and the place of the sun: blue at noon, orange in the evening, stars at night; far things take the colour of the sky behind them. Clouds have a body, let light through and throw shadows on the ground. `hour(18.5)` puts the sun where it stands at that time. `auto_exposure(0.6)` lets the picture adapt to the light as the eye does.
 
-The patterns bricks, wood, tiles, stone, concrete and metal are surfaces with depth: joints, grain, unevenness, places that shine more and less. The scene can be drawn with more points than the picture has (*Size of the scene*: 125, 150, 200%).
+`rain(0.6, wet=0.8)` and `wet(0.8)` (*World → Air*): what soaks up water gets darker, everything shines more, puddles stand on flat ground and mirror; drops and rings while it rains. It is everywhere under the sky and under a roof alike: it does not know what is covered. Lamps light the haze too, with their shadows, without ray tracing. *Light in dark corners* (`local_light`) lifts shadows and holds back bright places for themselves, as an eye does; *Life of surfaces* (`surface_life`) makes surfaces without pictures a little uneven in gloss and shape.
+
+The patterns bricks, wood, tiles, stone, concrete and metal are surfaces with depth: joints, grain, unevenness, places that shine more and less. The scene can be drawn with more points than the picture has (*Size of the scene*: 125, 150, 200%); FSR, XeSS and DLSS then smooth the large scene before it is made small.
 
 ### Ray tracing
 

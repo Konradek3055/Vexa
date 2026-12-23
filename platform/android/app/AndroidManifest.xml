@@ -3,9 +3,8 @@
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <!-- Files come in through the chooser of the system, games have no network. This one asks the system to install an exported game;
-         the exporter leaves it out of the games. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- No permissions at all: files come in and go out through the chooser of the system, games have no network. An app that writes other apps and installs
+         them itself looks like malware to Google Play Protect, so an exported game is saved, and the user opens it in the file manager. -->
     <application android:label="@string/app_name" android:icon="@mipmap/icon" android:theme="@style/Full" android:hasCode="true"
         android:allowBackup="true" android:extractNativeLibs="false" android:isGame="false" android:appCategory="productivity">
         <meta-data android:name="vexa.game_icon" android:resource="@mipmap/game" />

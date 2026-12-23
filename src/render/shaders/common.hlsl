@@ -35,6 +35,7 @@ cbuffer Frame : register(b0) {
     float4 More;                    // 1: light that bounces was worked out (Bounce); the time of the last frame; sunlight by rays; how much rougher surfaces mirror by rays
     float4 Air;                     // x: 1 the sky is that of the earth, worked out from its air; y dust in it; z steps through clouds; w stars
     float4 AirSun;                  // the sun above the air; w: 1 glass and water mirror by rays
+    float4 World;                   // how wet it is, how much life surfaces have, rain, -
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic

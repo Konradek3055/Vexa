@@ -82,7 +82,7 @@ struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 struct FrameBlock {                     // the same as Frame in shaders/common.hlsl
     M4 view, viewProj, invViewProj, viewProjStill, prevViewProj, cascade[4];
     float cascadeEnd[4], cascadeTexel[4];
-    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun;
+    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world;
 };
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
@@ -290,7 +290,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.post[0], v.post[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -1053,6 +1053,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         fb.air = {1, fd.dust, exact ? 28.0f : quality.level == 0 ? 10.0f : quality.level == 1 ? 18.0f : quality.level == 2 ? 32.0f : 52.0f, dark * 0.8f};
         fb.airSun = airSun;
     }
+    fb.world = {fd.wet, fd.life, fd.rain, 0};
     fb.airSun.w = quality.rayGlass ? 1.0f : 0.0f;
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
@@ -1219,12 +1220,12 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
     if (air) {
-        const float k[16] = {quality.level > 1 ? 24.0f : 12.0f, std::min(120.0f, reach)};
+        const float k[16] = {quality.level > 1 ? 24.0f : 12.0f, std::min(120.0f, reach), quality.level > 1 ? 24.0f : quality.level ? 8.0f : 0.0f};
         if (quality.rayHaze) {
             std::vector<View> in(16);
             in[0] = v.depth; in[7] = own->rayColors; in[11] = lights.b;
             full("hazeRayPs", in, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze by rays");
-        } else full("hazePs", {v.depth, {}, {}, {}, sunMap}, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze");
+        } else { std::vector<View> in(16); in[0] = v.depth; in[1] = lampMap; in[4] = sunMap; in[11] = lights.b; in[15] = lampMatrix.b; full("hazePs", in, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze"); }
         const float b[16] = {1 / (float)v.haze->d.w, 1 / (float)v.haze->d.h};
         full("hazeOverPs", {v.depth, v.haze}, b, sizeof b, {v.color, 0, 0, Load::Keep}, COLOR, Blend::KeepPremultiplied, "haze");
     }
@@ -1295,6 +1296,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
 
+    if (fd.rain > 0) { const float k[16] = {fd.rain}; full("rainPs", {v.depth}, k, sizeof k, {v.color, 0, 0, Load::Keep}, COLOR, Blend::Premultiplied, "rain"); }
+
     if (!waters.empty() && smooth) {
         PassDesc p;
         p.color = {{v.motion, 0, 0, Load::Keep}};
@@ -1319,9 +1322,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- the picture becomes smooth, glows, gets its tones
     Texture* result = v.history[v.now & 1];
     bool grown = false;
-    if (smooth && upscaler != Upscaler::Own && (!dev.can(upscaler) || W > outW)) upscaler = Upscaler::Own;
+    if (smooth && upscaler != Upscaler::Own && !dev.can(upscaler)) upscaler = Upscaler::Own;
     if (smooth && upscaler != Upscaler::Own) {
-        if (!v.grown) v.grown = dev.texture({outW, outH, COLOR, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "upscaled"});
+        if (!v.grown) v.grown = dev.texture({std::max(W, outW), std::max(H, outH), COLOR, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "upscaled"});
         if (!v.glass) v.glass = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "see-through"});
         full("maskOfPs", {v.color}, nullptr, 0, {v.glass}, Format::R8, Blend::Off, "upscaling");
         Upscale u;
@@ -1329,9 +1332,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         u.w = W; u.h = H;
         u.jitterX = jx * 0.5f * (float)W; u.jitterY = -jy * 0.5f * (float)H;
         u.seconds = fd.time - v.lastTime; u.nearPlane = NEAR; u.fov = 2 * std::atan(1 / py);
-        u.reset = !v.hasLast || v.last != v.grown;
+        u.reset = !v.hasLast || v.grownLast != (int)upscaler;
         grown = dev.upscale(upscaler, u);
-        if (grown) result = v.grown; else upscaler = Upscaler::Own;
+        if (grown) {
+            v.grownLast = (int)upscaler;
+            if (W > outW) { const float k[16] = {1 / (float)outW, 1 / (float)outH, 1 / (float)W, 1 / (float)H, (float)W / (float)outW}; full("shrinkPs", {v.grown}, k, sizeof k, {result}, COLOR, Blend::Off, "many points for a pixel"); }
+            else result = v.grown;
+        } else { upscaler = Upscaler::Own; v.grownLast = -1; }
     }
     if (grown) {}
     else if (!smooth && !grow) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");          // every pixel as it was drawn
@@ -1374,6 +1381,14 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const float dt = std::clamp(fd.time - v.lastTime, 0.0f, 0.2f), k[16] = {exact ? 0.12f : std::max(1 - std::exp(-dt * 2.2f), 0.02f), known && v.hasLast ? 1.0f : 0.0f, fd.eye};
         full("adaptPs", {shown, was}, k, sizeof k, {eye}, Format::RGBA16F, Blend::Off, "exposure");
     }
+    const bool local = fd.localLight > 0 && quality.level > 0;
+    if (local) {
+        const int lw = std::max(8, outW / 14), lh = std::max(8, outH / 14);
+        for (Texture*& t : v.local) if (!t) t = dev.texture({lw, lh, Format::RG16F, 1, 1, SAMPLED | TARGET, false, "light around"});
+        const float k[16] = {0.25f / (float)lw, 0.25f / (float)lh};
+        full("localPs", {shown}, k, sizeof k, {v.local[0]}, Format::RG16F, Blend::Off, "light around");
+        for (int i = 0; i < 2; i++) { const float b[16] = {i ? 0.0f : 1 / (float)lw, i ? 1 / (float)lh : 0.0f}; full("localBlurPs", {v.local[i]}, b, sizeof b, {v.local[1 - i]}, Format::RG16F, Blend::Off, "light around"); }
+    }
     const bool glow = fd.bloom > 0 && !v.glow.empty();
     if (glow) {
         for (size_t i = 0; i < v.glow.size(); i++) {
@@ -1396,8 +1411,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
     {
-        const float k[16] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, 0, 1 / (float)outW, 1 / (float)outH};
-        full("finalPs", {shown, glow ? v.glow[0] : black, selection ? v.mask : black, eye ? eye : dev.white()}, k, sizeof k, {target}, out, Blend::Off, "final picture");
+        const float k[16] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, local ? fd.localLight : 0, 1 / (float)outW, 1 / (float)outH};
+        full("finalPs", {shown, glow ? v.glow[0] : black, selection ? v.mask : black, eye ? eye : dev.white(), {}, {}, local ? v.local[0] : black}, k, sizeof k, {target}, out, Blend::Off, "final picture");
     }
 
     // ---- lines of the editor and 2D

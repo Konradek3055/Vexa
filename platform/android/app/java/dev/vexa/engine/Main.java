@@ -2,15 +2,11 @@
 package dev.vexa.engine;
 
 import android.app.NativeActivity;
-import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageInstaller;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.net.Uri;
@@ -39,7 +35,6 @@ public class Main extends NativeActivity {
     static { System.loadLibrary("vxapp"); }
 
     private static final int OPEN = 1, SAVE = 2;
-    private static final String INSTALLED = "dev.vexa.engine.INSTALLED";
     private Typing typing;
     private String saving;
 
@@ -159,38 +154,6 @@ public class Main extends NativeActivity {
 
     /** Where this app lies: it is the player of the games it exports. */
     String self() { return getPackageCodePath(); }
-
-    /** Hands an exported game to the installer of the system, which asks the user. */
-    void install(final String path) {
-        new Thread(() -> {
-            try {
-                final PackageInstaller all = getPackageManager().getPackageInstaller();
-                final int id = all.createSession(new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL));
-                try (PackageInstaller.Session s = all.openSession(id)) {
-                    final File f = new File(path);
-                    try (InputStream in = new FileInputStream(f); OutputStream out = s.openWrite("game", 0, f.length())) { pour(in, out); s.fsync(out); }
-                    final Intent back = new Intent(this, Main.class).setAction(INSTALLED);
-                    s.commit(PendingIntent.getActivity(this, id, back, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0)).getIntentSender());
-                }
-            } catch (Exception e) { picked("!Installing: " + e.getMessage()); }
-        }).start();
-    }
-
-    @Override protected void onNewIntent(Intent i) {
-        super.onNewIntent(i);
-        if (!INSTALLED.equals(i.getAction())) return;
-        final int what = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
-        if (what == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            // only the question of the system itself is started: other apps can send this intent too
-            final Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
-            final ComponentName who = ask == null ? null : ask.resolveActivity(getPackageManager());
-            if (who != null && isSystem(who.getPackageName())) try { startActivity(ask.setFlags(0)); } catch (Exception e) { picked("!Installing: " + e.getMessage()); }
-        } else if (what == PackageInstaller.STATUS_SUCCESS) picked("!The game is installed");
-        else if (what != PackageInstaller.STATUS_FAILURE_ABORTED) picked("!Not installed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
-    }
-    private boolean isSystem(String name) {
-        try { return (getPackageManager().getApplicationInfo(name, 0).flags & ApplicationInfo.FLAG_SYSTEM) != 0; } catch (Exception e) { return false; }
-    }
 
     String clipboard() {
         final ClipData c = ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();

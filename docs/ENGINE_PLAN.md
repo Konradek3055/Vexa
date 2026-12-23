@@ -90,3 +90,9 @@ Four graphics APIs cost time: every effect has to be right on each of them. That
 
 Nanite, Lumen, MetaHuman and the tools around them are the work of hundreds of people over many years. The aim is a clean, fast engine with modern lighting, whose structure
 leaves room for more. Real phones and graphics cards are needed for testing: CI only has a software renderer, so speed and ray tracing are checked on the owner's PC (RTX 4070) and phone.
+
+## Asked for by the owner, not begun (December 23, 2026)
+
+- [ ] Upscaling on phones as a choice of its own: FSR (its shaders are open and there is a version for Vulkan) and what the makers of phone chips give
+  (Snapdragon, Exynos, MediaTek): first find out which of them are open, run on Vulkan and may be passed on
+- [ ] The film section and the lessons on phones

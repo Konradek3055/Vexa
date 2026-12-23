@@ -333,13 +333,73 @@ Surface objectAt(VsOut i, bool front) {
     // a bumpy surface seen from far away is a rough one
     const float3 dx = ddx(n), dy = ddy(n);
     const float wide = min(dot(dx, dx) + dot(dy, dy), 0.18);
-    s.rough = clamp(sqrt(sqrt(saturate(pow(s.rough, 4.0) + wide * 0.35))), 0.045, 1.0);
+    s.rough = clamp(sqrt(sqrt(saturate(pow(s.rough, 4.0) + wide * 0.45))), 0.045, 1.0);
     return s;
+}
+
+/** Nothing real is the same all over: traces of hands and weather in the gloss, a fine grain in the shape. For surfaces that have no pictures of their own. */
+void giveLife(inout Surface s, VsOut i, Instance I) {
+    const float3 size = float3(length(float3(I.row0.x, I.row1.x, I.row2.x)), length(float3(I.row0.y, I.row1.y, I.row2.y)), length(float3(I.row0.z, I.row1.z, I.row2.z)));
+    const float3 p = i.local * size;                                // metres, and it stays on the thing when that moves
+    const float3 wx = ddx(p), wy = ddy(p);
+    const float pixel = max(length(wx), length(wy)), k = World.y;
+    const float soft = 0.55 * noise3(p * 1.3 + 3.1) + 0.3 * noise3(p * 4.7 + 11.0) + 0.15 * noise3(p * 13.0) - 0.5;
+    const float smear = smoothstep(0.5, 0.8, noise3(p * float3(2.1, 5.3, 2.1) + 23.0)) * noise3(p * 9.0);
+    s.rough = saturate(s.rough + k * (soft * 0.34 + smear * 0.12) * min(s.rough * 3.0 + 0.12, 1.0));
+    s.base *= 1.0 + k * soft * lerp(0.20, 0.06, s.metal);
+    // the grain is gone before it is smaller than a pixel
+    const float fine = saturate(1.6 - pixel * 260.0) * (1.0 - s.metal) * smoothstep(0.25, 0.6, s.rough);
+    if (fine > 0.0) {
+        const float3 q = p * 190.0;
+        const float h0 = noise3(q), hx = noise3(q + wx * 190.0) - h0, hy = noise3(q + wy * 190.0) - h0;
+        const float3 dx = ddx(i.world), dy = ddy(i.world), r1 = cross(dy, s.n), r2 = cross(s.n, dx);
+        const float det = dot(dx, r1);
+        s.n = normalize(abs(det) * s.n - (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2) * 0.0011 * k * fine);
+        s.base *= 1.0 + (h0 - 0.5) * 0.10 * k * fine;
+    }
+}
+
+/** Rings where drops fall: two layers of cells, each with a drop at a time of its own. */
+float2 rings(float2 p, float time) {
+    float2 sum = 0.0;
+    [unroll] for (int j = 0; j < 2; j++) {
+        const float2 q = p * (j ? 3.1 : 2.3) + j * 17.3, cell = floor(q);
+        const float3 r = float3(hash13(float3(cell, 1.0 + j)), hash13(float3(cell, 5.0 + j)), hash13(float3(cell, 9.0 + j)));
+        const float t = frac(time * 1.1 + r.z), far = t * 0.42;
+        const float2 d = q - cell - 0.5 - (r.xy - 0.5) * 0.3;
+        const float l = length(d), w = (l - far) * 34.0;
+        sum += d / max(l, 1e-3) * sin(w) * exp(-w * w * 0.10) * (1.0 - t) * (1.0 - t) * smoothstep(0.5, 0.42, l);
+    }
+    return sum;
+}
+/** Rain has been here: what soaks it up gets darker, what does not gets a film of it, and it stands where the ground is flat. */
+void makeWet(inout Surface s, VsOut i, bool blended) {
+    const float wet = World.x, up = s.face.y;
+    const float open = smoothstep(-0.3, 0.5, up), soak = (1.0 - s.metal) * smoothstep(0.25, 0.75, s.rough);
+    s.base *= lerp(1.0, 0.52, wet * soak * (0.35 + 0.65 * open));
+    s.rough = lerp(s.rough, max(s.rough * 0.42, 0.10), wet * (0.35 + 0.65 * open));
+    if (blended || up < 0.9) return;
+    const float2 p = i.world.xz;
+    const float low = 0.62 * noise3(float3(p * 0.33, 4.0)) + 0.28 * noise3(float3(p * 1.1, 9.0)) + 0.10 * noise3(float3(p * 3.7, 2.0)) + (s.n.y - 1.0) * 1.5 + (s.occ - 1.0) * -0.25;
+    const float level = lerp(0.80, 0.40, saturate(wet * 1.1 - 0.1)), deep = smoothstep(level, level + 0.07, low) * smoothstep(0.93, 0.985, up) * saturate(wet * 5.0);
+    if (deep <= 0.0) return;
+    float3 n = normalize(lerp(s.n, s.face, deep));
+    const float near = saturate(1.3 - length(CamPos.xyz - i.world) / 26.0);
+    if (World.z > 0.0 && near > 0.0) { const float2 r = rings(p, SunDir.w) * 0.24 * World.z * near * deep; n = normalize(n + float3(r.x, 0.0, r.y)); }
+    s.n = n;
+    s.rough = lerp(s.rough, 0.035, deep);
+    s.base *= lerp(1.0, 0.62, deep);
+    s.metal *= 1.0 - deep;
+    s.occ = lerp(s.occ, 1.0, deep);
 }
 
 Surface surfaceAt(VsOut i, bool front) {
     Surface s = (Surface)0;
-    [branch] if ((Instances[i.id].flags.x & TERRAIN) != 0) s = groundAt(i, Instances[i.id]); else s = objectAt(i, front);
+    const Instance I = Instances[i.id];
+    const uint flags = I.flags.x;
+    [branch] if ((flags & TERRAIN) != 0) s = groundAt(i, I); else s = objectAt(i, front);
+    [branch] if (World.y > 0.0 && (flags & (HAS_COLOR | HAS_NORMAL | HAS_MR | UNLIT | TERRAIN | BLENDED | SKINNED)) == 0) giveLife(s, i, I);
+    [branch] if (World.x > 0.0 && (flags & UNLIT) == 0) makeWet(s, i, (flags & BLENDED) != 0);
     return s;
 }
 
@@ -412,7 +472,7 @@ float spotShadow(int map, float3 w, float3 n, float2 px) {
 }
 
 /** Light from one direction: Lambert and GGX with Smith's shadowing. */
-float3 shade(Surface s, float3 V, float3 L, float3 F0, float3 radiance, float size) {
+float3 shade(Surface s, float3 V, float3 L, float3 F0, float3 radiance, float size, float3 again) {
     const float NdL = dot(s.n, L);
     if (NdL <= 0.0) return 0.0;
     const float3 H = normalize(L + V);
@@ -422,7 +482,9 @@ float3 shade(Surface s, float3 V, float3 L, float3 F0, float3 radiance, float si
     const float D = a2 / (PI * d * d);
     const float vis = 0.5 / max(NdL * sqrt(NdV * NdV * (1.0 - a2) + a2) + NdV * sqrt(NdL * NdL * (1.0 - a2) + a2), 1e-5);
     const float3 F = F0 + (1.0 - F0) * pow(1.0 - VdH, 5.0);
-    return ((1.0 - F) * (1.0 - s.metal) * s.base / PI + D * vis * F) * radiance * NdL;
+    const float f90 = 0.5 + 2.0 * s.rough * VdH * VdH;                          // rough things are brighter against the light (Burley)
+    const float soft = (1.0 + (f90 - 1.0) * pow(1.0 - NdL, 5.0)) * (1.0 + (f90 - 1.0) * pow(1.0 - NdV, 5.0));
+    return ((1.0 - F) * (1.0 - s.metal) * s.base / PI * soft + D * vis * F * again) * radiance * NdL;
 }
 
 /** How much of the light from all around is reflected (Karis' approximation of the integral). */
@@ -456,6 +518,9 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
     else {
         const float2 uv = px * Screen.zw;
         const float3 F0 = lerp(0.04, s.base, s.metal);
+        // what a rough metal loses at the first bounce comes out after the second (Fdez-Agüera, Turquin)
+        const float NoV = saturate(dot(s.n, V));
+        const float3 whole = envBrdf(1.0, s.rough, NoV), again = 1.0 + F0 * (1.0 / max(whole.x, 0.05) - 1.0);
         const float3 sun = -SunDir.xyz;
         const float facing = dot(s.face, sun);
         if (dot(SunColor.rgb, 1.0) > 0.0 && (facing > -0.05 || through > 0.0)) {
@@ -466,7 +531,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
 #endif
             if ((flags & BLENDED) == 0) sh *= Contact.SampleLevel(Point, uv, 0);
             if (through > 0.0) col += s.base * SunColor.rgb * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
-            if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.42, 0.00002);
+            if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.42, 0.00002, again);
         }
         // lamps: only those that reach this part of the view
         const uint3 cell = uint3(min(uint2(px * ClusterScale.xy), uint2(15, 8)), clamp((int)(log(max(depth, 0.1)) * ClusterScale.z + ClusterScale.w), 0, 23));
@@ -496,7 +561,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
                 if (blocked(world + s.face * 0.015, to / rr, rr - l.cone.w - 0.07)) continue;
             }
 #endif
-            col += shade(s, V, L, F0, l.color.rgb * att * 4.0, 0.00002);
+            col += shade(s, V, L, F0, l.color.rgb * att * 4.0, 0.00002, again);
         }
         // light from the surroundings
         const float NdV = saturate(dot(s.n, V));
@@ -505,7 +570,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         float3 irr = EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb;
         irr = lerp(luma(irr).xxx, irr, 0.7) * 0.7;                   // light bounces between things and loses its colour
         float3 spec = EnvSpecular.SampleLevel(Clamp, lerp(R, s.n, s.rough * s.rough * 0.5), s.rough * 5.0).rgb * SkyBottom.w * lerp(1.0, Ambient.rgb, 0.5);
-        const float3 E = envBrdf(F0, s.rough, NdV);
+        const float3 E = min(envBrdf(F0, s.rough, NdV) * again, 1.0);
         const float specOcc = saturate(pow(NdV + ao, exp2(-16.0 * s.rough - 1.0)) - 1.0 + ao);
         // light that surfaces throw at each other: near white ones corners stay brighter
         const float3 bounce = max(ao.xxx, ((2.0404 * s.base - 0.3324) * ao - 4.7951 * s.base + 0.6417) * ao * ao + (2.7552 * s.base + 0.6903) * ao);

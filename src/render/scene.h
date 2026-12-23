@@ -55,11 +55,12 @@ struct Quality {
 /** What has to be kept between the frames of one picture: a game view and a scene view have one each. */
 class ViewState {
 public:
+    int grownLast = -1;                     // which upscaler made the last picture
     int w = 0, h = 0, now = 0;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
     gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
-    gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *eye[2] = {}, *post[2] = {};          // how much of the sun arrives, by rays; and how far away the thing is that takes it
+    gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {};          // how much of the sun arrives, by rays; and how far away the thing is that takes it
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
     gpu::Texture* last = nullptr;           // the smooth picture of the last frame: one of history, or grown (made by a foreign upscaler, see `upscaler`)

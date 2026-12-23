@@ -65,7 +65,7 @@ jobs:
         with: { name: build-linux, path: built }
       - uses: actions/download-artifact@v7
         if: matrix.kind == 'linux-x64'
-        with: { name: package-vxengine-apk, path: apk }
+        with: { name: players-apk, path: apk }
       - name: VX Engine
         if: matrix.kind == 'linux-x64'
         run: |
@@ -117,7 +117,11 @@ jobs:
           { echo "ANDROID_NDK=$ANDROID_NDK_LATEST_HOME"; echo "BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)"
             echo "PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-3[5-9] | sort -V | head -1)"; echo "WORK=$RUNNER_TEMP/apk"; } >> "$GITHUB_ENV"
           export $(tail -4 "$GITHUB_ENV")
-          VERSION_CODE=$GITHUB_RUN_NUMBER platform/android/build_apk.sh VXEngine-android-arm64.apk     # a throwaway key
+          mkdir -p for-pcs
+          VERSION_CODE=$GITHUB_RUN_NUMBER platform/android/build_apk.sh for-pcs/vxengine.apk           # with the players of the PCs, a throwaway key: only the packages for PCs carry it
+          # the app itself goes without them: a program for Windows inside an APK makes Google Play Protect call it harmful
+          PLAYERS= VERSION_CODE=$GITHUB_RUN_NUMBER platform/android/build_apk.sh VXEngine-android-arm64.apk
+          ! unzip -l VXEngine-android-arm64.apk | grep -q players/
       - name: Sign with the release key
         id: key
         env:
@@ -138,6 +142,8 @@ jobs:
           packaging/signing/android.sh VXEngine-android-arm64.apk "$RUNNER_TEMP/before.apk"
       - uses: actions/upload-artifact@v6
         with: { name: package-vxengine-apk, path: VXEngine-android-arm64.apk }
+      - uses: actions/upload-artifact@v6
+        with: { name: players-apk, path: for-pcs/vxengine.apk }
 
   windows:
     needs: [engine-windows, android]
@@ -148,7 +154,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: build-windows, path: out/VXEngine }
       - uses: actions/download-artifact@v7
-        with: { name: package-vxengine-apk, path: out/apk }
+        with: { name: players-apk, path: out/apk }
       - shell: pwsh
         run: New-Item -ItemType Directory out\VXEngine\players | Out-Null; Copy-Item out\apk\*.apk out\VXEngine\players\vxengine.apk
       - name: Sign the programs

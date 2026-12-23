@@ -52,7 +52,6 @@ struct AssetItem {
 struct Shell {
     std::function<void(const std::string&)> title = [](const std::string&) {};
     std::function<void(const std::string&)> exportFile;  // phones: the user chooses where a copy of this file goes
-    std::function<void(const std::string&)> install;     // phones: the system asks whether this app may be installed
     std::function<exporter::Players()> players;          // phones: where the app itself lies
     float edge[4] = {};                               // left, top, right, bottom: the camera hole and the keyboard, in units
     std::function<void(int)> turn;                    // phones: 0 the screen turns with the phone, 1 always lying, 2 always standing

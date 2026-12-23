@@ -97,7 +97,7 @@ void Editor::exportDialog() {
         if (ImGui::Button(exporter::nameOf((For)i), ImVec2(third, 40)) && !on) { exportTo = i; exported.clear(); exportSays.clear(); remember("export_to", i); }
         if (on) ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
-        if (!exportCan[i] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("The player for %s is not in this installation", exporter::nameOf((For)i));
+        if (!exportCan[i] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const char* why = shell.phone && i != 2 ? T("%s: games for computers are exported on a computer") : T("The player for %s is not in this installation"); ImGui::SetTooltip(why, exporter::nameOf((For)i)); }
     }
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", about[exportTo]);
@@ -152,7 +152,7 @@ void Editor::exportDialog() {
     ImGui::PopTextWrapPos();
     if (!exported.empty() && !busy) {
         if (shell.phone) {
-            if (exportTo == 2 && shell.install) { if (ImGui::Button("Install", ImVec2(third, 38))) shell.install(exported); ImGui::SameLine(0, 8); }
+            if (exportTo == 2) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Save it, then open it in the file manager of the phone: it asks whether the game may be installed."); ImGui::PopTextWrapPos(); }
             if (shell.exportFile) { if (ImGui::Button("Save…", ImVec2(third, 38))) shell.exportFile(exported); }
             if (exportTo == 2 && shell.exportFile) { ImGui::SameLine(0, 8); if (ImGui::Button("Save the key", ImVec2(third, 38))) shell.exportFile(signingKeyFile()); }
         }

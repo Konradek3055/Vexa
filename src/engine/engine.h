@@ -110,6 +110,9 @@ struct FrameData {
     float ssao = 0.6f;                      // ambient occlusion (strength 0–1)
     float time = 0;                         // seconds since the start
     float reflections = 1;                  // of what is on the screen (0–1)
+    float wet = 0, rain = 0;                              // how wet everything is, how hard it rains
+    float life = 0.5f;                                    // unevenness of surfaces without pictures
+    float localLight = 0.3f;                              // parts of the picture are lit for themselves
     float haze = 0, hazeFalloff = 0.15f, hazeLevel = 0;   // density of the air per metre, how fast it thins with height, ground level
     float clouds = 0;                       // 0–1
     float skyLight = 1;                     // strength of the light from the surroundings

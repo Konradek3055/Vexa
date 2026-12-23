@@ -341,7 +341,6 @@ void run(App& app) {
     app.shell.scale = std::clamp((float)AConfiguration_getDensity(a->config) / 160.0f * (float)settings()["zoom"].num(1), 0.8f, 5.0f);
     app.shell.pick = [] { m->call("choose"); };
     app.shell.exportFile = [](const std::string& p) { m->call("export", p); };
-    app.shell.install = [](const std::string& p) { m->call("install", p); };
     app.shell.players = [] { exporter::Players p; p.self = p.apk = m->ask("self"); return p; };
     app.shell.place = [](const std::string& name, float x, float y) { say("Place: " + name + " " + std::to_string((int)x) + " " + std::to_string((int)y)); };
     app.shell.turn = [](int how) { m->call("turn", how); };

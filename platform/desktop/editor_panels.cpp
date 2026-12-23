@@ -506,12 +506,16 @@ void Editor::worldSettings() {
             ch |= floatRow("Thins with height", env, "haze_falloff", 0.15f, 0.005f, 0, 3);
             ch |= floatRow("Ground level", env, "haze_level", 0, 0.1f, -1000, 1000);
         }
+        ch |= floatRow("Rain", env, "rain", 0, 0.01f, 0, 1);
+        ch |= floatRow("Wet ground", env, "wet", 0, 0.01f, 0, 1);
         ch |= floatRow("Clouds", env, "clouds", 0, 0.01f, 0, 1);
         ch |= floatRow("Light of the sky", env, "sky_light", 1, 0.01f, 0, 5);
     }
     if (component("Picture", "image")) {
         ch |= floatRow("Exposure", env, "exposure", 1, 0.01f, 0.1f, 8);
         ch |= floatRow("Adapts by itself", env, "auto_exposure", 0, 0.01f, 0, 1);
+        ch |= floatRow("Light in dark corners", env, "local_light", 0.3f, 0.01f, 0, 1);
+        ch |= floatRow("Life of surfaces", env, "surface_life", 0.5f, 0.01f, 0, 1);
         ch |= comboRow("Tone curve", env, "tone", TONES, TONE_NAMES, 2, "agx");
         if (env["tone"].str("agx") == "agx") {
             ch |= floatRow("Contrast", env, "contrast", 1.3f, 0.01f, 0.5f, 2);

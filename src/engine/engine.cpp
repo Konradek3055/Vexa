@@ -619,6 +619,9 @@ void Engine::bind() {
         if (fd.eye <= 0) fd.eye = 0.6f;
         return Value::nil();
     });
+    // rain(strength, wet): drops, rings in puddles; wet(amount): the ground after it
+    def("rain", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.rain = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 0.6), 0.0, 1.0); fd.wet = (float)std::clamp(num(vm, argc, a, 1, k, "wet", fd.rain > 0 ? 0.8 : fd.wet), 0.0, 1.0); return Value::nil(); });
+    def("wet", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.wet = (float)std::clamp(num(vm, argc, a, 0, k, "amount", 0.8), 0.0, 1.0); return Value::nil(); });
     // auto_exposure(strength): 0 off, 1 dark and bright places look the same
     def("auto_exposure", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.eye = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 0.6), 0.0, 1.0); return Value::nil(); });
     // hour(18.5): puts the sun where it stands at that time (6 rises, 12 highest, 18 sets)
@@ -1413,6 +1416,8 @@ void Engine::applyEnvironment(const Json& env) {
     fd.haze = (float)env["haze"].num(base.haze);
     fd.hazeFalloff = (float)env["haze_falloff"].num(base.hazeFalloff);
     fd.hazeLevel = (float)env["haze_level"].num(base.hazeLevel);
+    fd.wet = (float)std::clamp(env["wet"].num(0), 0.0, 1.0); fd.rain = (float)std::clamp(env["rain"].num(0), 0.0, 1.0);
+    fd.life = (float)std::clamp(env["surface_life"].num(base.life), 0.0, 1.0); fd.localLight = (float)std::clamp(env["local_light"].num(base.localLight), 0.0, 1.0);
     fd.clouds = (float)env["clouds"].num(base.clouds);
     fd.realSky = env["real_sky"].boolean(false);
     fd.dust = (float)std::clamp(env["dust"].num(1), 0.0, 20.0);

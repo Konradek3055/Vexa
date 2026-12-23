@@ -89,7 +89,7 @@ Hub::Hub(Shell& s, gpu::Device& d) : shell(s), dev(d) {
 
 Hub::~Hub() {
     dev.wait();
-    for (auto& [k, p] : pictures) if (p.tex) dev.destroy(p.tex);
+    for (auto& [k, p] : pictures) { if (p.tex) dev.destroy(p.tex); if (p.soft) dev.destroy(p.soft); }
     for (gpu::Texture* t : old) dev.destroy(t);
 }
 
@@ -162,7 +162,41 @@ gpu::Texture* Hub::picture(const std::string& file) {
     TextureData t;
     std::string err;
     if (!assets::decodeImage(std::vector<uint8_t>(s.begin(), s.end()), t, err)) return nullptr;
-    return p.tex = dev.texture({t.w, t.h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED, false, "picture of a project"}, t.rgba.data());
+    // its smaller versions too: a card is a fourth of it
+    std::vector<uint8_t> all = t.rgba, now = t.rgba;
+    int w = t.w, h = t.h, mips = 1;
+    const auto half = [&] {
+        const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
+        std::vector<uint8_t> out((size_t)(nw * nh) * 4);
+        for (int y = 0; y < nh; y++) for (int x = 0; x < nw; x++) for (int c = 0; c < 4; c++) {
+            const int x1 = std::min(x * 2 + 1, w - 1), y1 = std::min(y * 2 + 1, h - 1);
+            const auto at = [&](int u, int v) { return (int)now[(size_t)(v * w + u) * 4 + (size_t)c]; };
+            out[(size_t)(y * nw + x) * 4 + (size_t)c] = (uint8_t)((at(x * 2, y * 2) + at(x1, y * 2) + at(x * 2, y1) + at(x1, y1) + 2) / 4);
+        }
+        now.swap(out); w = nw; h = nh;
+    };
+    std::vector<uint8_t> small;
+    int sw = 0, sh = 0;
+    while (w > 1 || h > 1) {
+        half();
+        all.insert(all.end(), now.begin(), now.end());
+        mips++;
+        if (!sw && w <= 130) { small = now; sw = w; sh = h; }
+    }
+    if (sw > 1 && sh > 1) {
+        // and one that is out of focus, for the ground behind the large one
+        std::vector<uint8_t> to(small.size());
+        for (int turn = 0; turn < 6; turn++) {
+            for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) for (int c = 0; c < 4; c++) {
+                int sum = 0, n = 0;
+                for (int k = -5; k <= 5; k++, n++) { const int u = turn % 2 ? x : std::clamp(x + k, 0, sw - 1), v = turn % 2 ? std::clamp(y + k, 0, sh - 1) : y; sum += small[(size_t)(v * sw + u) * 4 + (size_t)c]; }
+                to[(size_t)(y * sw + x) * 4 + (size_t)c] = (uint8_t)(sum / n);
+            }
+            small.swap(to);
+        }
+        p.soft = dev.texture({sw, sh, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED, false, "picture of a project, soft"}, small.data());
+    }
+    return p.tex = dev.texture({t.w, t.h, gpu::Format::RGBA8, mips, 1, gpu::SAMPLED, false, "picture of a project"}, all.data());
 }
 
 bool Hub::card(const char* id, const std::string& pic, const std::string& name, const std::string& sub, ImVec2 size, bool menu, bool& wantsMenu, bool& wantsPlay) {
@@ -252,15 +286,24 @@ void Hub::projectsPage(float w) {
         ImDrawList* d = ImGui::GetWindowDrawList();
         const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + 250);
         d->AddRectFilled(a, b, CARD, 12);
-        if (gpu::Texture* t = picture(utf8(pictureOf(fs::u8path(p.path))))) {
-            // the middle of the picture, as wide as the room
+        const std::string shot = utf8(pictureOf(fs::u8path(p.path)));
+        gpu::Texture* sharp = picture(shot);
+        if (gpu::Texture* t = pictures[shot].soft) {
             const float have = (float)t->d.w / (float)t->d.h, want = w / 250, v = have < want ? (1 - have / want) * 0.5f : 0;
-            d->AddImageRounded((ImTextureID)(intptr_t)t, a, b, ImVec2(0, v), ImVec2(1, 1 - v), IM_COL32_WHITE, 12);
+            d->AddImageRounded((ImTextureID)(intptr_t)t, a, b, ImVec2(0, v), ImVec2(1, 1 - v), IM_COL32(150, 150, 150, 255), 12);
         }
-        const ImU32 dark = IM_COL32(14, 15, 18, 238), none = IM_COL32(14, 15, 18, 0);
-        const float mid = a.x + w * 0.62f;
+        const ImU32 dark = IM_COL32(14, 15, 18, 215), none = IM_COL32(14, 15, 18, 40);
         d->AddRectFilled(a, ImVec2(a.x + 12, b.y), dark, 12, ImDrawFlags_RoundCornersLeft);
-        d->AddRectFilledMultiColor(ImVec2(a.x + 12, a.y), ImVec2(mid, b.y), dark, none, none, dark);
+        d->AddRectFilledMultiColor(ImVec2(a.x + 12, a.y), ImVec2(b.x - 12, b.y), dark, none, none, dark);
+        d->AddRectFilled(ImVec2(b.x - 12, a.y), b, none, 12, ImDrawFlags_RoundCornersRight);
+        if (sharp && w > 760) {
+            // the picture itself, whole and sharp
+            const float ph = 206, pw = ph * (float)sharp->d.w / (float)sharp->d.h;
+            const ImVec2 q(b.x - 22 - pw, a.y + 22), r(b.x - 22, a.y + 22 + ph);
+            for (int i = 1; i < 7; i++) d->AddRectFilled(ImVec2(q.x - (float)i * 2, q.y - (float)i * 2 + 4), ImVec2(r.x + (float)i * 2, r.y + (float)i * 2 + 4), IM_COL32(0, 0, 0, 16), 10 + (float)i * 2);
+            d->AddImageRounded((ImTextureID)(intptr_t)sharp, q, r, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 9);
+            d->AddRect(q, r, IM_COL32(255, 255, 255, 46), 9);
+        }
         d->AddRect(a, b, IM_COL32(255, 255, 255, 22), 12);
         const float x = a.x + 30;
         textIn(d, ImVec2(x, a.y + 34), w * 0.5f, ACCENT, T("Go on with"), 15);
