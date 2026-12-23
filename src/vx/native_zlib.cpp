@@ -350,6 +350,10 @@ uint32_t adler32(const std::string& d, uint32_t x) {
 
 }  // namespace
 
+/** For the engine: exported games are ZIP files (src/core/zip.cpp). */
+std::string deflateRaw(const std::string& d, int level) { return deflate(d, level); }
+uint32_t crcOf(const std::string& d, uint32_t before) { return crc32(d, before); }
+
 /** Unpacks a deflate stream that has `size` bytes when it is unpacked. */
 bool inflateRaw(const char* data, size_t n, size_t size, std::string& out) {
     Inflater f;

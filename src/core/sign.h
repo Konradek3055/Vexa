@@ -1,0 +1,30 @@
+// Signatures for exported Android apps: a key of the user (ECDSA P-256), its certificate, the APK Signature Scheme v2.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace vxe::sign {
+
+/** `secret`: 32 bytes that nobody else may see. An app can be replaced by a new version only when both have the same key. */
+struct Key { std::string secret, certificate; };
+
+/** A new key with a certificate for 30 years. `name`: letters, digits, spaces; everybody who has the app can read it. */
+Key make(const std::string& name);
+/** The public half as X.509 "SubjectPublicKeyInfo". */
+std::string publicKey(const Key& k);
+/** ECDSA over SHA-256, DER. */
+std::string sign(const Key& k, const std::string& message);
+bool verify(const std::string& publicKey, const std::string& message, const std::string& signature);
+
+/** Text form for a file, and back. false: not a key. */
+std::string toText(const Key& k);
+bool fromText(const std::string& text, Key& out);
+
+/** The block that stands between the files and the directory of an APK. `file` holds only the files, `files` = its length. */
+bool apkBlock(const Key& k, const std::string& file, uint64_t files, const std::string& directory, const std::string& end, std::string& out);
+
+std::string sha256(const std::string& s);
+std::string random(size_t n);
+
+}  // namespace vxe::sign

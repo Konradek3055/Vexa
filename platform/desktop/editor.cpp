@@ -503,7 +503,8 @@ bool Editor::scriptOnly() { return project::scene(proj, sceneName)["entities"].s
 
 void Editor::startPlay() {
     if (play) return;
-    for (auto& [name, err] : project::check(proj).fields())
+    const Json checked = project::check(proj);
+    for (auto& [name, err] : checked.fields())
         if (!err.str().empty()) { status("Error in " + name + ": " + err.str()); openScript(name); return; }
     renderer.drop(playAssets);
     play = std::make_unique<Engine>();
@@ -692,7 +693,7 @@ void Editor::frame(float dt) {
             if (w.rfind("select=", 0) == 0) { select(std::atoi(w.c_str() + 7)); focusSelected(); }
             else if (w == "play") startPlay();
             else if (w == "stop") stopPlay();
-            else if (w == "build") buildGame();
+            else if (w == "build") showBuild = true;
             else if (w.rfind("tab=", 0) == 0) ImGui::SetWindowFocus(w.c_str() + 4);
             else if (w.rfind("graph=", 0) == 0) { graphFile = w.substr(6); ImGui::SetWindowFocus("Graphs"); }
         }
@@ -731,7 +732,6 @@ void Editor::frame(float dt) {
     consolePanel();
     animationPanel();
     profilerPanel();
-    if (showBuild) { showBuild = false; buildGame(); }
     gameTicked = false;
     sceneView(dt);
     gameView(dt);
@@ -754,14 +754,6 @@ void Editor::menuBar() {
             if (!p.empty()) openProject(p);
             else { importPath = path; showImport = false; ImGui::OpenPopup("open_text"); }
         }
-        if (ImGui::BeginMenu("Examples")) {
-            std::error_code ec;
-            for (auto& f : fs::directory_iterator("examples", ec)) {
-                std::string ex = assets::ext(f.path().string());
-                if ((ex == "vxp" || ex == "vx") && ImGui::MenuItem(f.path().filename().string().c_str())) openProject(fs::absolute(f.path(), ec).string());
-            }
-            ImGui::EndMenu();
-        }
         ImGui::Separator();
         if (ImGui::MenuItem("Save", "Ctrl+S")) {
             if (path.empty()) { std::string p = openFileDialog("VX project|*.vxp", true, "project.vxp"); if (!p.empty()) saveProject(p); else saveProject((fs::current_path() / "project.vxp").string()); }
@@ -779,6 +771,7 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Screenshot of the scene (PNG)", "F12")) {
             wantShot = true;
         }
+        if (ImGui::MenuItem("Export the game…")) showBuild = true;
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4")) quit = true;
         ImGui::EndMenu();
@@ -941,8 +934,8 @@ void Editor::toolbar() {
         if (ImGui::Combo("##quality", &q, levels, dev.caps().rayQuery ? 4 : 3)) setQuality(q);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quality of the picture here in the editor");
         ImGui::SameLine(0, 4);
-        if (ImGui::Button("Build", ImVec2(96, 28))) showBuild = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The finished game in its own folder");
+        if (ImGui::Button("Export", ImVec2(96, 28))) showBuild = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The finished game for Windows, Linux or Android");
         ImGui::End();
     } else ImGui::PopStyleColor();
     ImGui::PopStyleVar();
@@ -987,39 +980,6 @@ void Editor::loadSettings() {
 }
 
 /** The game as a folder that can be given to somebody: this program under the name of the game, the project and its files. */
-void Editor::buildGame() {
-    std::string name;
-    for (char c : proj["name"].str("Game")) if (std::isalnum((unsigned char)c) || c == ' ' || c == '-' || c == '_') name += c;
-    if (name.empty()) name = "Game";
-    if (path.empty()) { status("Save the project first"); return; }
-    std::error_code ec;
-    const fs::path from = fs::u8path(path).parent_path(), to = from / "build" / name;
-    fs::remove_all(to, ec);
-    fs::create_directories(to, ec);
-#ifdef _WIN32
-    wchar_t self[MAX_PATH];
-    GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const fs::path exe = self, out = to / fs::u8path(name + ".exe");
-#else
-    const fs::path exe = fs::read_symlink("/proc/self/exe", ec), out = to / name;
-#endif
-    fs::copy_file(exe, out, fs::copy_options::overwrite_existing, ec);
-    if (ec) { status("Build: " + ec.message()); return; }
-    int files = 0;
-    scanAssets();
-    for (const AssetItem& a : assetList) {
-        if (a.embedded || a.kind == "script" || a.kind == "prefab" || a.kind == "scene" || a.kind == "graph") continue;
-        if (!assets::safeName(a.name) || a.name.rfind("build/", 0) == 0) continue;
-        const fs::path t = to / "data" / fs::u8path(a.name);
-        fs::create_directories(t.parent_path(), ec);
-        if (fs::copy_file(from / fs::u8path(a.name), t, fs::copy_options::overwrite_existing, ec)) files++;
-    }
-    std::string err;
-    fs::create_directories(to / "data", ec);
-    if (!project::save(utf8(to / "data" / "game.vxp"), proj, err)) { status("Build: " + err); return; }
-    status("Built: " + utf8(to) + " (" + std::to_string(files) + " files)");
-}
-
 void Editor::statusBar() {
     ImGuiWindowFlags fl = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 4));
@@ -1256,6 +1216,7 @@ void Editor::hierarchy() {
 // ====================================================================== dialogs
 
 void Editor::dialogs() {
+    exportDialog();
     if (askLeave) {
         askLeave = false;
         stopPlay();

@@ -62,7 +62,7 @@ Json newEntity(Json& proj, const std::string& shape) {
 }
 
 bool load(const std::string& path, Json& out, std::string& err) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
     if (!f) { err = "Cannot open " + path; return false; }
     std::stringstream ss;
     ss << f.rdbuf();
@@ -85,9 +85,17 @@ bool load(const std::string& path, Json& out, std::string& err) {
 }
 
 bool save(const std::string& path, const Json& proj, std::string& err) {
-    std::ofstream f(path, std::ios::binary);
-    if (!f) { err = "Cannot save " + path; return false; }
-    f << proj.dump(2) << "\n";
+    // first beside the old file, then in its place: a full disk or a crash must not cost the project
+    const std::filesystem::path to = std::filesystem::u8path(path), part = std::filesystem::u8path(path + ".part");
+    std::error_code ec;
+    {
+        std::ofstream f(part, std::ios::binary | std::ios::trunc);
+        if (f) f << proj.dump(2) << "\n";
+        f.close();
+        if (!f) { err = "Cannot save " + path; std::filesystem::remove(part, ec); return false; }
+    }
+    std::filesystem::rename(part, to, ec);
+    if (ec) { err = "Cannot save " + path + ": " + ec.message(); std::error_code e2; std::filesystem::remove(part, e2); return false; }
     return true;
 }
 
@@ -144,7 +152,7 @@ Json instancePrefab(Json& proj, const std::string& name, V3 at, const std::strin
 AssetReader folderReader(const std::string& projectPath) {
     std::string dir = assets::dirOf(projectPath);
     return [dir](const std::string& n, std::vector<uint8_t>& out) {
-        std::ifstream in(dir + n, std::ios::binary);
+        std::ifstream in(std::filesystem::u8path(dir + n), std::ios::binary);
         if (!in) return false;
         out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         return true;
@@ -164,7 +172,7 @@ std::string importAsset(Json& proj, const std::string& projectPath, const std::s
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::path src(file);
-    std::ifstream in(file, std::ios::binary);
+    std::ifstream in(std::filesystem::u8path(file), std::ios::binary);
     if (!in) { err = "Cannot open " + file; return ""; }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     std::string kind = assetKind(file);

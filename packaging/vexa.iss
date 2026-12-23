@@ -67,6 +67,8 @@ Source: "{#Source}\*.dll"; DestDir: "{app}"; Components: language; Flags: ignore
 Source: "{#Source}\*.txt"; DestDir: "{app}"; Components: language; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Source}\vxengine.exe"; DestDir: "{app}"; Components: engine; Flags: ignoreversion
 Source: "{#Source}\VXENGINE.md"; DestDir: "{app}"; Components: engine; Flags: ignoreversion skipifsourcedoesntexist
+; the players for exported games: the APK, and the programs for the other systems in it
+Source: "{#Source}\players\*"; DestDir: "{app}\players"; Components: engine; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Source}\examples\*"; DestDir: "{app}\examples"; Components: engine; Flags: ignoreversion recursesubdirs
 
 [Icons]

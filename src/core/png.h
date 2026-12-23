@@ -2,7 +2,8 @@
 #pragma once
 #include <cstdint>
 #include <algorithm>
-#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -16,14 +17,14 @@ inline uint32_t pngCrc(const uint8_t* d, size_t n, uint32_t c = 0xffffffffu) {
     return c;
 }
 
-/** rgba: rows from the top; flipY – data from glReadPixels (from the bottom). */
-inline bool writePng(const std::string& path, int w, int h, const uint8_t* rgba, bool flipY) {
+/** A PNG in memory, with its transparency when `alpha`. rgba: rows from the top. */
+inline std::string pngBytes(int w, int h, const uint8_t* rgba, bool flipY = false, bool alpha = false) {
     std::vector<uint8_t> raw;
     raw.reserve((size_t)(w * 3 + 1) * h);
     for (int y = 0; y < h; y++) {
         int sy = flipY ? h - 1 - y : y;
         raw.push_back(0);
-        for (int x = 0; x < w; x++) { const uint8_t* p = rgba + ((size_t)sy * w + x) * 4; raw.push_back(p[0]); raw.push_back(p[1]); raw.push_back(p[2]); }
+        for (int x = 0; x < w; x++) { const uint8_t* p = rgba + ((size_t)sy * w + x) * 4; raw.push_back(p[0]); raw.push_back(p[1]); raw.push_back(p[2]); if (alpha) raw.push_back(p[3]); }
     }
     std::vector<uint8_t> z = {0x78, 0x01};
     uint32_t a = 1, b = 0;
@@ -36,24 +37,27 @@ inline bool writePng(const std::string& path, int w, int h, const uint8_t* rgba,
     }
     uint32_t adler = (b << 16) | a;
     for (int k = 3; k >= 0; k--) z.push_back((adler >> (k * 8)) & 255);
-    FILE* f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    auto u32 = [&](uint32_t v) { uint8_t d[4] = {uint8_t(v >> 24), uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)}; fwrite(d, 1, 4, f); };
+    std::string out("\x89PNG\r\n\x1a\n", 8);
+    auto u32 = [&](uint32_t v) { for (int k = 3; k >= 0; k--) out += (char)(v >> (k * 8)); };
     auto chunk = [&](const char* type, const std::vector<uint8_t>& d) {
         u32((uint32_t)d.size());
         std::vector<uint8_t> td(type, type + 4);
         td.insert(td.end(), d.begin(), d.end());
-        fwrite(td.data(), 1, td.size(), f);
+        out.append((const char*)td.data(), td.size());
         u32(pngCrc(td.data(), td.size()) ^ 0xffffffffu);
     };
-    const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    fwrite(sig, 1, 8, f);
-    std::vector<uint8_t> ihdr = {uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8), uint8_t(w), uint8_t(h >> 24), uint8_t(h >> 16), uint8_t(h >> 8), uint8_t(h), 8, 2, 0, 0, 0};
+    std::vector<uint8_t> ihdr = {uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8), uint8_t(w), uint8_t(h >> 24), uint8_t(h >> 16), uint8_t(h >> 8), uint8_t(h), 8, uint8_t(alpha ? 6 : 2), 0, 0, 0};
     chunk("IHDR", ihdr);
     chunk("IDAT", z);
     chunk("IEND", {});
-    fclose(f);
-    return true;
+    return out;
+}
+
+inline bool writePng(const std::string& path, int w, int h, const uint8_t* rgba, bool flipY) {
+    std::ofstream f(std::filesystem::u8path(path), std::ios::binary);
+    const std::string s = pngBytes(w, h, rgba, flipY);
+    f.write(s.data(), (std::streamsize)s.size());
+    return (bool)f;
 }
 
 }  // namespace vxe

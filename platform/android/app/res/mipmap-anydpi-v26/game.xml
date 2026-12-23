@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon of an exported game: the exporter puts its own game_icon.png into the app. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/back" />
+    <foreground android:drawable="@drawable/game_icon" />
+</adaptive-icon>

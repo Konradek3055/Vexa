@@ -72,7 +72,8 @@ public:
     /** Views made before have to be dropped first. */
     void setQuality(const Quality& q);
     /** The quality a game asked for, if it is another one than now. */
-    void follow(const FrameData& fd, ViewState& v) { if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(Quality::of(fd.quality)); } }
+    void follow(const FrameData& fd, ViewState& v) { if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); } }
+    bool phone = false;                      // follow() takes the smaller settings for phones
 
     /** Keeps the time of a frame: makes the scene smaller or larger inside the picture, by steps. Call it after every frame; want = 0 turns it off. */
     void pace(float seconds, float want);

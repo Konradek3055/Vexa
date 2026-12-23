@@ -140,6 +140,7 @@ void Editor::phoneMenu() {
     if (item("rotate", "Turn the screen")) { const int t = (int)settings()["turn"].num(0), n = ImGui::GetMainViewport()->Size.x > ImGui::GetMainViewport()->Size.y ? 2 : 1; const int next = t ? (t == n ? 0 : n) : n; remember("turn", next); if (shell.turn) shell.turn(next); }
     if (item("import", "Import a file")) { if (shell.pick) shell.pick(); else status("The file chooser is on the phone only"); }
     if (item("save", "Give a copy away")) shareProject();
+    if (item("play", "Export the game")) showBuild = true;
     ImGui::Separator();
     if (item("tree", "Hierarchy")) sheet = "Hierarchy";
     if (item("light", "Sky, light, picture")) sheet = "World";

@@ -3,6 +3,7 @@
 //   vxengine --play project.vxp|game.vx    the game alone in a window (F11 full screen, Esc quits)
 //   vxengine --test project.vxp [--frames 300] [--shot test.png] [--keys right,space]
 //                                          runs without showing a window, prints JSON (errors, log, screenshot)
+//   vxengine --export windows|linux|android project.vxp [file]   a finished game in one file
 //   vxengine --api [project.vxp]           JSON commands on the input (one per line) – for AI and tools
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -20,10 +21,16 @@
 #include <string>
 #include <vector>
 
+#include "../../src/app/exporter.h"
 #include "../../src/app/project.h"
 #include "hub.h"
 #include "settings.h"
 #include "screen.h"
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace vxe;
@@ -41,20 +48,31 @@ static std::string keyName(int k) {
 
 static std::vector<int> g_pressed;
 
-static int runPlay(const std::string& path, gpu::Api want) {
+/** What an exported game cannot do without: there is no console to read. */
+static int sorry(const std::string& text) {
+    fprintf(stderr, "%s\n", text.c_str());
+#ifdef _WIN32
+    MessageBoxW(nullptr, fs::u8path(text).wstring().c_str(), L"The game cannot start", MB_OK | MB_ICONERROR);
+#endif
+    return 1;
+}
+
+static int runPlay(const std::string& path, gpu::Api want, const exporter::Carried* game = nullptr) {
     Json proj;
     std::string err;
-    if (!project::load(path, proj, err)) { fprintf(stderr, "%s\n", err.c_str()); return 1; }
-    GLFWwindow* win = makeWindow(1280, 720, ("VX Engine – " + proj["name"].str("game")).c_str());
-    if (!win) { fprintf(stderr, "No window\n"); return 1; }
+    if (game) proj = Json::parse(game->project.dump());
+    else if (!project::load(path, proj, err)) return sorry(err);
+    const exporter::Options look = exporter::Options::of(proj);
+    GLFWwindow* win = makeWindow(1280, 720, look.title.c_str());
+    if (!win) return sorry("No window can be opened.");
     auto dev = makeDevice(win, want, err);
-    if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); return 1; }
+    if (!dev) return sorry("The graphics card cannot run this game: " + err);
     SceneRenderer r(*dev);
     ViewState view;
     SceneAssets own;
     Engine eng;
     eng.setTouchUi(false);
-    eng.setAssetReader(project::folderReader(path));
+    eng.setAssetReader(game ? game->read : project::folderReader(path));
     audio::Device snd;
     snd.open(&eng.mixer());
     std::string e = eng.loadProject(proj, false);
@@ -64,7 +82,7 @@ static int runPlay(const std::string& path, gpu::Api want) {
         if (action == GLFW_RELEASE) g_pressed.erase(std::remove(g_pressed.begin(), g_pressed.end(), key), g_pressed.end());
     });
     auto last = std::chrono::steady_clock::now();
-    bool full = false;
+    bool full = false, wantFull = look.fullscreen;
     int wx = 100, wy = 100, ww = 1280, wh = 720;
     std::vector<int> prev;
     size_t shown = 0;
@@ -76,7 +94,8 @@ static int runPlay(const std::string& path, gpu::Api want) {
         last = now;
         auto just = [&](int k) { return std::count(g_pressed.begin(), g_pressed.end(), k) && !std::count(prev.begin(), prev.end(), k); };
         if (just(GLFW_KEY_ESCAPE)) break;
-        if (just(GLFW_KEY_F11)) {
+        if (just(GLFW_KEY_F11) || wantFull) {
+            wantFull = false;
             full = !full;
             if (full) {
                 glfwGetWindowPos(win, &wx, &wy); glfwGetWindowSize(win, &ww, &wh);
@@ -251,8 +270,31 @@ static int runEditor(std::string path, std::string api, bool phone) {
 
 int main(int argc, char** argv) {
     std::error_code ec;
-    fs::path exeDir = fs::absolute(argv[0], ec).parent_path();
+    const fs::path exeDir = fs::u8path(exporter::selfPath()).parent_path();
     std::vector<std::string> args(argv + 1, argv + argc);
+    // a finished game: the project lies in this very file
+    if (const auto game = exporter::carried()) {
+        if (!glfwInit()) return sorry("There is no screen.");
+        const int rc = runPlay("", args.empty() ? gpu::Api::Auto : apiFrom(args[0].size() > 2 ? args[0].substr(2) : ""), game.get());
+        glfwTerminate();
+        return rc;
+    }
+    if (!args.empty() && args[0] == "--export") {
+        // --export windows|linux|android project.vxp [file]
+        const std::string to = args.size() > 1 ? args[1] : "";
+        const exporter::Target t = to == "windows" ? exporter::Target::Windows : to == "linux" ? exporter::Target::Linux : exporter::Target::Android;
+        Json proj;
+        std::string err;
+        if (args.size() < 3 || (to != "windows" && to != "linux" && to != "android")) err = "Usage: vxengine --export windows|linux|android project.vxp [file]";
+        else if (project::load(args[2], proj, err)) {
+            const exporter::Options o = exporter::Options::of(proj);
+            const std::string out = args.size() > 3 ? args[3] : utf8(fs::absolute(fs::u8path(args[2]), ec).parent_path() / "build" / fs::u8path(exporter::fileName(t, o)));
+            err = exporter::run(t, o, proj, args[2], exporter::players(utf8(fs::u8path(exporter::selfPath()).parent_path())), signingKeyFile(), out);
+            if (err.empty()) { printf("%s\n", out.c_str()); return 0; }
+        }
+        fprintf(stderr, "%s\n", err.c_str());
+        return 1;
+    }
     std::string mode = "edit", path, api = "auto";
     bool phone = false;
     std::vector<std::string> extra;
@@ -262,7 +304,7 @@ int main(int argc, char** argv) {
         else if (a == "--phone") phone = true;
         else if (a == "--vulkan" || a == "--d3d12" || a == "--d3d11") api = a.substr(2);
         else if (a == "--frames" || a == "--shot" || a == "--keys") { if (i + 1 < args.size()) { extra.push_back(a); extra.push_back(args[++i]); } }
-        else if (path.empty()) path = fs::absolute(a, ec).string();
+        else if (path.empty()) path = utf8(fs::absolute(fs::u8path(a), ec));
     }
     // A finished game: the program under another name with its project in data/
     if (path.empty() && mode == "edit") if (const fs::path g = exeDir / "data" / "game.vxp"; fs::exists(g, ec)) { path = utf8(g); mode = "play"; }

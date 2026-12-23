@@ -96,6 +96,10 @@ jobs:
             ./build/shot tpl_$t.vx "shots/tpl_$t" 120 360 640 120 vulkan 1 fuzz | tail -3
           done
         shell: bash -eo pipefail {0}
+      - name: Exported games
+        run: tests/engine/export.sh build/vxengine
+      - uses: actions/upload-artifact@v6
+        with: { name: engine-linux, path: build/vxengine }
       - name: The editor
         run: |
           cd build && VXE_WINDOW=1 VXE_DO="select=6" VXE_SHOT=$PWD/../shots/editor.png timeout 600 xvfb-run -s "-screen 0 1600x900x24" ./vxengine ../assets/vx/courtyard/courtyard.vxp
@@ -174,7 +178,8 @@ jobs:
           python3 tests/build.py ./vx
 
   android:
-    # VX Engine as an app: the APK, and a run of it in an emulator
+    # VX Engine as an app: the APK, and a run of it in an emulator; there also a game that the PC version exported
+    needs: engine
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -190,6 +195,13 @@ jobs:
           ABIS=arm64-v8a WORK=$PWD/build-apk platform/android/build_apk.sh vxengine-arm64.apk
       - uses: actions/upload-artifact@v6
         with: { name: vxengine-android, path: vxengine-arm64.apk }
+      - uses: actions/download-artifact@v7
+        with: { name: engine-linux, path: pc }
+      - name: Export a game
+        run: |
+          chmod +x pc/vxengine
+          export BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          tests/engine/export.sh pc/vxengine emulator.apk exported && cp exported/game.apk game.apk
       - name: Emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -203,7 +215,7 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: tests/engine/android.sh emulator.apk
+          script: tests/engine/android.sh emulator.apk game.apk
       - uses: actions/upload-artifact@v6
         if: always()
         with: { name: android-shots, path: shots }

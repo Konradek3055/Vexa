@@ -3,10 +3,13 @@
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <!-- No permissions: files come in through the chooser of the system, games have no network. -->
+    <!-- Files come in through the chooser of the system, games have no network. This one asks the system to install an exported game;
+         the exporter leaves it out of the games. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application android:label="@string/app_name" android:icon="@mipmap/icon" android:theme="@style/Full" android:hasCode="true"
         android:allowBackup="true" android:extractNativeLibs="false" android:isGame="false" android:appCategory="productivity">
-        <activity android:name=".Main" android:exported="true" android:launchMode="singleTask" android:screenOrientation="fullSensor"
+        <meta-data android:name="vexa.game_icon" android:resource="@mipmap/game" />
+        <activity android:name="dev.vexa.engine.Main" android:exported="true" android:launchMode="singleTask" android:screenOrientation="fullSensor"
             android:windowSoftInputMode="stateHidden|adjustNothing"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
             <meta-data android:name="android.app.lib_name" android:value="vxapp" />

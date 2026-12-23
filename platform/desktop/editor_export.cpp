@@ -1,0 +1,176 @@
+// The window "Export": a finished game for Windows, Linux or Android out of the open project.
+#include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+
+#include "../../src/app/exporter.h"
+#include "editor.h"
+#include "settings.h"
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace vxe {
+
+using For = exporter::Target;             // Editor has a Target of its own
+
+std::string signingKeyFile() {
+    std::error_code ec;
+    fs::path p;
+#ifdef __ANDROID__
+    p = fs::current_path(ec);
+#elif defined(_WIN32)
+    if (const wchar_t* a = _wgetenv(L"APPDATA")) p = fs::path(a) / "VX Engine";
+#else
+    if (const char* c = getenv("XDG_CONFIG_HOME"); c && *c) p = fs::path(c) / "vxengine";
+    else if (const char* h = getenv("HOME")) p = fs::path(h) / ".config" / "vxengine";
+#endif
+    if (p.empty()) p = fs::current_path(ec);
+    fs::create_directories(p, ec);
+    return utf8(p / "signing_key.json");
+}
+
+static void showInFolder(const std::string& file) {
+#ifdef _WIN32
+    const std::wstring a = L"/select,\"" + fs::u8path(file).wstring() + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", a.c_str(), nullptr, SW_SHOWNORMAL);
+#else
+    (void)file;
+#endif
+}
+
+void Editor::buildGame() {
+    if (path.empty()) { status("Save the project first"); return; }
+    if (dirty) saveProject(path);
+    exportOptions = std::make_unique<exporter::Options>(exporter::Options::of(proj));
+    if (exportPlayers.self.empty()) exportPlayers = shell.players ? shell.players() : exporter::players(utf8(fs::current_path()));
+    for (int i = 0; i < 3; i++) exportCan[i] = exporter::possible((For)i, exportPlayers);
+    exportTo = std::clamp((int)settings()["export_to"].num(shell.phone ? 2 : 0), 0, 2);
+    if (!exportCan[exportTo]) for (int i = 2; i >= 0; i--) if (exportCan[i]) exportTo = i;
+    exported.clear();
+    exportSays.clear();
+    ImGui::OpenPopup("Export");
+}
+
+void Editor::exportDialog() {
+    if (showBuild) { showBuild = false; buildGame(); }
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float w = std::min(500.0f, vp->Size.x - 24), room = vp->Size.y - shell.edge[1] - shell.edge[3] - 24;
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + shell.edge[1] + 12 + room * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0), ImVec2(w, std::max(200.0f, room)));
+    if (!ImGui::BeginPopupModal("Export", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove)) return;
+    if (!exportOptions) { ImGui::CloseCurrentPopup(); ImGui::EndPopup(); return; }
+    exporter::Options& o = *exportOptions;
+    const bool busy = exporting.valid();
+    if (busy && exporting.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        exportSays = exporting.get();
+        if (exportSays.empty()) {
+            std::error_code ec;
+            char size[60];
+            snprintf(size, sizeof size, "%.1f MB", (double)fs::file_size(fs::u8path(exportFile), ec) / 1048576);
+            exported = exportFile;
+            exportSays = "Ready: " + utf8(fs::u8path(exportFile).filename()) + ", " + size;
+            log("Exported: " + exportFile);
+        } else log("Export: " + exportSays);
+    }
+    ImGui::PushFont(nullptr, 21); ImGui::TextUnformatted("Export the game"); ImGui::PopFont();
+    ImGui::Dummy(ImVec2(0, 2));
+    ImGui::BeginDisabled(busy);
+    // ---- for what
+    const float third = (ImGui::GetContentRegionAvail().x - 16) / 3;
+    const char* about[] = {"One .exe file. Nothing has to be installed.", "One program for 64-bit Linux with Vulkan.", "An app (.apk) for Android 8 and newer, 64-bit ARM."};
+    for (int i = 0; i < 3; i++) {
+        if (i) ImGui::SameLine(0, 8);
+        ImGui::BeginDisabled(!exportCan[i]);
+        const bool on = exportTo == i;
+        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0.6f, 0.32f, 1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1)); }
+        if (ImGui::Button(exporter::nameOf((For)i), ImVec2(third, 40)) && !on) { exportTo = i; exported.clear(); exportSays.clear(); remember("export_to", i); }
+        if (on) ImGui::PopStyleColor(3);
+        ImGui::EndDisabled();
+        if (!exportCan[i] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("The player for %s is not in this installation", exporter::nameOf((For)i));
+    }
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("%s", about[exportTo]);
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 2));
+    // ---- the settings
+    const float at = std::min(130.0f, w * 0.36f);
+    auto row = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(t); ImGui::SameLine(at); ImGui::SetNextItemWidth(-1); };
+    const std::string packageBefore = exporter::packageFor(o.title);
+    row("Name");
+    if (ImGui::InputText("##title", &o.title) && o.package == packageBefore) o.package = exporter::packageFor(o.title);
+    row("Version");
+    ImGui::InputText("##version", &o.version);
+    row("Icon");
+    if (ImGui::BeginCombo("##icon", o.icon.empty() ? "The picture of the project" : o.icon.c_str())) {
+        if (ImGui::Selectable("The picture of the project", o.icon.empty())) o.icon.clear();
+        for (const AssetItem& a : assetList) if (a.kind == "image" && ImGui::Selectable(a.name.c_str(), o.icon == a.name)) o.icon = a.name;
+        ImGui::EndCombo();
+    }
+    std::string wrong;
+    if (exportTo == 2) {
+        row("Package");
+        ImGui::InputText("##package", &o.package);
+        if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("The name that Android knows the app by. The same name and key = an update of the same game.");
+        wrong = exporter::checkPackage(o.package);
+        row("Build number");
+        if (ImGui::InputInt("##code", &o.code)) o.code = std::clamp(o.code, 1, 2000000000);
+        const char* turns[] = {"Turns with the phone", "Always lying (landscape)", "Always standing (portrait)"};
+        row("Screen");
+        ImGui::Combo("##turn", &o.turn, turns, 3);
+    } else { row("Window"); ImGui::Checkbox("Starts in full screen", &o.fullscreen); }
+    ImGui::EndDisabled();
+    ImGui::Dummy(ImVec2(0, 2));
+    // ---- what happened
+    ImGui::PushTextWrapPos(0);
+    if (!wrong.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "Package: %s", wrong.c_str());
+    else if (busy) ImGui::TextDisabled("Working%.*s", 1 + (int)(ImGui::GetTime() * 3) % 3, "...");
+    else if (!exportSays.empty()) ImGui::TextColored(exported.empty() ? ImVec4(1, 0.5f, 0.42f, 1) : ImVec4(0.5f, 0.87f, 0.5f, 1), "%s", exportSays.c_str());
+    if (!exported.empty() && !busy && !shell.phone) ImGui::TextDisabled("%s", exported.c_str());
+    if (!exported.empty() && !busy && exportTo == 2) ImGui::TextDisabled("Signed with your own key. Keep a copy of it: only with it can the game be updated.%s", shell.phone ? "" : ("\n" + signingKeyFile()).c_str());
+    ImGui::PopTextWrapPos();
+    if (!exported.empty() && !busy) {
+        if (shell.phone) {
+            if (exportTo == 2 && shell.install) { if (ImGui::Button("Install", ImVec2(third, 38))) shell.install(exported); ImGui::SameLine(0, 8); }
+            if (shell.exportFile) { if (ImGui::Button("Save…", ImVec2(third, 38))) shell.exportFile(exported); }
+            if (exportTo == 2 && shell.exportFile) { ImGui::SameLine(0, 8); if (ImGui::Button("Save the key", ImVec2(third, 38))) shell.exportFile(signingKeyFile()); }
+        }
+#ifdef _WIN32
+        else if (ImGui::Button("Show in the folder", ImVec2(170, 34))) showInFolder(exported);
+#else
+        (void)showInFolder;
+#endif
+        ImGui::Dummy(ImVec2(0, 2));
+    }
+    const float half = (ImGui::GetContentRegionAvail().x - 8) / 2;
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button("Close", ImVec2(half, 40))) { proj.set("export", o.json()); if (!path.empty()) saveProject(path); ImGui::CloseCurrentPopup(); }
+    ImGui::SameLine(0, 8);
+    ImGui::BeginDisabled(!wrong.empty() || !exportCan[exportTo] || o.title.empty());
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0.6f, 0.32f, 1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
+    if (ImGui::Button("Export", ImVec2(half, 40))) {
+        proj.set("export", o.json());
+        saveProject(path);
+        exported.clear(); exportSays.clear();
+        const For t = (For)exportTo;
+        exportFile = utf8(fs::u8path(path).parent_path() / "build" / fs::u8path(exporter::fileName(t, o)));
+        exporting = std::async(std::launch::async, [t, o, p = Json::parse(proj.dump()), at = path, pl = exportPlayers, key = signingKeyFile(), out = exportFile] {
+            try { return exporter::run(t, o, p, at, pl, key, out); } catch (std::exception& e) { return std::string(e.what()); }
+        });
+    }
+    ImGui::PopStyleColor(3);
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    fingerScroll();
+    ImGui::EndPopup();
+}
+
+}  // namespace vxe

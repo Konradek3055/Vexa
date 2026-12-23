@@ -8,8 +8,41 @@ on:
 concurrency: { group: installers, cancel-in-progress: true }
 permissions: { contents: read }
 
+# engine-* build the programs, android puts the players of the PCs into the APK, linux and windows put that APK into their packages:
+# so every installation can export games for all three.
 jobs:
+  engine-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xorg-dev libgl1-mesa-dev
+          LDFLAGS="-static-libstdc++ -static-libgcc" ./build_pc.sh
+          strip --strip-unneeded out/VXEngine/vxengine
+      - uses: actions/upload-artifact@v6
+        with: { name: build-linux, path: out/VXEngine }
+
+  engine-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build
+        shell: cmd
+        run: call build.bat Release nostart
+      - name: OpenSSL for https (vxpm)
+        shell: pwsh
+        run: |
+          $ssl = Get-ChildItem "C:\Program Files\OpenSSL*", "C:\Program Files\Git" -Recurse -Filter libssl-3-x64.dll -ErrorAction SilentlyContinue | Where-Object { Test-Path "$($_.DirectoryName)\libcrypto-3-x64.dll" }
+          $ssl | ForEach-Object { Write-Host $_.FullName $_.VersionInfo.FileVersion }
+          if (!$ssl) { throw "no OpenSSL found" }
+          $from = $ssl[0].DirectoryName
+          Copy-Item "$from\libssl-3-x64.dll", "$from\libcrypto-3-x64.dll" out\VXEngine\
+          Set-Content out\VXEngine\THIRD_PARTY.txt "libssl-3-x64.dll and libcrypto-3-x64.dll are OpenSSL 3, https://www.openssl.org, under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0"
+      - uses: actions/upload-artifact@v6
+        with: { name: build-windows, path: out/VXEngine }
+
   linux:
+    needs: [engine-linux, android]
     strategy:
       fail-fast: false
       matrix:
@@ -26,13 +59,17 @@ jobs:
           g++ -std=c++20 -O2 $extra -DNDEBUG -static-libstdc++ -static-libgcc -w src/vx/*.cpp tools/vx_cli.cpp -o pack/vx -lpthread -ldl
           g++ -std=c++20 -O2 -static-libstdc++ -static-libgcc tools/vxpm_cli.cpp -o pack/vxpm
           strip --strip-unneeded pack/vx pack/vxpm
+      - uses: actions/download-artifact@v7
+        if: matrix.kind == 'linux-x64'
+        with: { name: build-linux, path: built }
+      - uses: actions/download-artifact@v7
+        if: matrix.kind == 'linux-x64'
+        with: { name: package-vxengine-apk, path: apk }
       - name: VX Engine
         if: matrix.kind == 'linux-x64'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq xorg-dev libgl1-mesa-dev
-          LDFLAGS="-static-libstdc++ -static-libgcc" ./build_pc.sh
-          mkdir pack/engine && cp -r out/VXEngine/vxengine out/VXEngine/examples out/VXEngine/LICENCES.txt pack/engine/
-          strip --strip-unneeded pack/engine/vxengine
+          mkdir -p pack/engine/players && cp -r built/vxengine built/examples built/LICENCES.txt pack/engine/
+          chmod +x pack/engine/vxengine && cp apk/*.apk pack/engine/players/vxengine.apk
       - name: Archive
         run: |
           cp install.sh README.md pack/ && echo ${{ matrix.kind }} > pack/vexa.package
@@ -45,9 +82,10 @@ jobs:
           python3 tests/install.py ~/.vx/bin/vx
           sh t/install.sh --uninstall && test ! -e ~/.vx/bin/vx && ! grep -qs Vexa ~/.profile ~/.bash_profile ~/.bashrc
       - uses: actions/upload-artifact@v6
-        with: { name: "vexa-${{ matrix.kind }}", path: "vexa-*.tar.gz" }
+        with: { name: "package-${{ matrix.kind }}", path: "vexa-*.tar.gz" }
 
   android:
+    needs: [engine-linux, engine-windows]
     runs-on: ubuntu-latest
     outputs: { signed: "${{ steps.key.outputs.signed }}" }
     steps:
@@ -62,12 +100,18 @@ jobs:
           cp install.sh README.md pack/ && echo android-arm64 > pack/vexa.package
           tar -czf vexa-android-arm64.tar.gz -C pack .
       - uses: actions/upload-artifact@v6
-        with: { name: vexa-android-arm64, path: vexa-android-arm64.tar.gz }
+        with: { name: package-android-arm64, path: vexa-android-arm64.tar.gz }
       # the editor as an app
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21" }
+      - uses: actions/download-artifact@v7
+        with: { name: build-linux, path: built/linux }
+      - uses: actions/download-artifact@v7
+        with: { name: build-windows, path: built/windows }
       - name: APK
         run: |
+          mkdir players && cp built/linux/vxengine players/linux-x64 && cp built/windows/vxengine.exe players/windows-x64.exe
+          export PLAYERS=$PWD/players
           sudo apt-get update -q && sudo apt-get install -yq ninja-build
           { echo "ANDROID_NDK=$ANDROID_NDK_LATEST_HOME"; echo "BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)"
             echo "PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-3[5-9] | sort -V | head -1)"; echo "WORK=$RUNNER_TEMP/apk"; } >> "$GITHUB_ENV"
@@ -92,25 +136,20 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/before.apk" "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly/VXEngine-android-arm64.apk" || true
           packaging/signing/android.sh VXEngine-android-arm64.apk "$RUNNER_TEMP/before.apk"
       - uses: actions/upload-artifact@v6
-        with: { name: vxengine-apk, path: VXEngine-android-arm64.apk }
+        with: { name: package-vxengine-apk, path: VXEngine-android-arm64.apk }
 
   windows:
+    needs: [engine-windows, android]
     runs-on: windows-latest
     outputs: { signed: "${{ steps.key.outputs.signed }}" }
     steps:
       - uses: actions/checkout@v6
-      - name: Build
-        shell: cmd
-        run: call build.bat Release nostart
-      - name: OpenSSL for https (vxpm)
-        shell: pwsh
-        run: |
-          $ssl = Get-ChildItem "C:\Program Files\OpenSSL*", "C:\Program Files\Git" -Recurse -Filter libssl-3-x64.dll -ErrorAction SilentlyContinue | Where-Object { Test-Path "$($_.DirectoryName)\libcrypto-3-x64.dll" }
-          $ssl | ForEach-Object { Write-Host $_.FullName $_.VersionInfo.FileVersion }
-          if (!$ssl) { throw "no OpenSSL found" }
-          $from = $ssl[0].DirectoryName
-          Copy-Item "$from\libssl-3-x64.dll", "$from\libcrypto-3-x64.dll" out\VXEngine\
-          Set-Content out\VXEngine\THIRD_PARTY.txt "libssl-3-x64.dll and libcrypto-3-x64.dll are OpenSSL 3, https://www.openssl.org, under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0"
+      - uses: actions/download-artifact@v7
+        with: { name: build-windows, path: out/VXEngine }
+      - uses: actions/download-artifact@v7
+        with: { name: package-vxengine-apk, path: out/apk }
+      - shell: pwsh
+        run: New-Item -ItemType Directory out\VXEngine\players | Out-Null; Copy-Item out\apk\*.apk out\VXEngine\players\vxengine.apk
       - name: Sign the programs
         id: key
         shell: pwsh
@@ -156,6 +195,18 @@ jobs:
             & $env:GITHUB_WORKSPACE\packaging\signing\windows.ps1 verify $env:GITHUB_WORKSPACE\out\VexaSetup-x64.exe $app\vx.exe $app\vxpm.exe $app\vxengine.exe $app\unins000.exe
             if ($LASTEXITCODE) { throw "signatures" }
           }
+          # a game for every system, out of the installed engine; ours starts
+          Copy-Item -Recurse "$app\examples\courtyard" C:\Users\Public\game
+          foreach ($to in "windows", "linux", "android") {
+            $p = Start-Process -Wait -PassThru -NoNewWindow "$app\vxengine.exe" "--export $to C:\Users\Public\game\courtyard.vxp"
+            if ($p.ExitCode) { throw "export for $to" }
+          }
+          Get-ChildItem C:\Users\Public\game\build
+          $env:VXE_GPU_SOFTWARE = "1"
+          $game = Start-Process -PassThru "C:\Users\Public\game\build\Courtyard.exe"
+          Start-Sleep 40
+          if ($game.HasExited) { throw "the exported game ended: $($game.ExitCode)" }
+          Stop-Process -InputObject $game
           Start-Process -Wait "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
           Start-Sleep 3
           if (Test-Path $app\vx.exe) { throw "still there" }
@@ -165,7 +216,7 @@ jobs:
         shell: pwsh
         run: packaging\signing\windows.ps1 finish
       - uses: actions/upload-artifact@v6
-        with: { name: vexa-windows, path: out/VexaSetup-x64.exe }
+        with: { name: package-windows, path: out/VexaSetup-x64.exe }
 
   publish:
     needs: [linux, android, windows]
@@ -178,7 +229,7 @@ jobs:
       - uses: actions/checkout@v6
         with: { path: source, sparse-checkout: packaging/signing }
       - uses: actions/download-artifact@v7
-        with: { path: files, merge-multiple: true }
+        with: { path: files, pattern: package-*, merge-multiple: true }
       - run: source/packaging/signing/android.sh files/VXEngine-android-arm64.apk
       - run: |
           cd files && sha256sum * > SHA256SUMS && cat SHA256SUMS

@@ -13,6 +13,7 @@ endif()
 file(GLOB VX_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/vx/*.cpp)
 file(GLOB ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/engine/*.cpp)
 list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/app/visual.cpp)
+file(GLOB CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/core/*.cpp)
 file(GLOB GPU_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/gpu/*.cpp)
 list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/physics/physics.cpp ${CMAKE_CURRENT_LIST_DIR}/src/physics/flat.cpp)
 set(RENDER_SOURCES ${GPU_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/scene.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/shaders_embedded.cpp)
@@ -34,7 +35,7 @@ if(ANDROID)
         FetchContent_MakeAvailable(imgui textedit)
         set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
         file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp)
-        add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp
+        add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp
                     ${EDITOR_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/android/app/main.cpp ${GLUE}/android_native_app_glue.c
                     ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
                     ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp ${textedit_SOURCE_DIR}/TextEditor.cpp)
@@ -96,10 +97,10 @@ else()
         target_compile_definitions(imgui PUBLIC GLFW_INCLUDE_NONE)     # nothing here uses OpenGL
         file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp)
         add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES}
-                       ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp
+                       ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp
                        ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${EDITOR_SOURCES})
         # pictures and tests without a window: tools/shot.cpp
-        add_executable(shot ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/tools/shot.cpp)
+        add_executable(shot ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/tools/shot.cpp)
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third_party/physx physx)
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third_party/box2d box2d)
         target_link_libraries(vxengine imgui glfw physx box2d)
@@ -109,6 +110,7 @@ else()
             target_link_libraries(shot pthread dl m)
         endif()
         if(MSVC)
+            target_sources(vxengine PRIVATE ${CMAKE_CURRENT_LIST_DIR}/tools/vx.manifest)      # paths and arguments in UTF-8
             target_compile_options(vxengine PRIVATE /utf-8 /O2 /EHsc /MP)
             target_compile_options(shot PRIVATE /utf-8 /O2 /EHsc /MP)
             target_link_options(shot PRIVATE /STACK:8388608)

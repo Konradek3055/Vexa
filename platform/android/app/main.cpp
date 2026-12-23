@@ -136,9 +136,20 @@ ImGuiKey keyOf(int c) {
     }
 }
 
+/** In an exported game: only the fingers; "back" leaves it. */
+int32_t gameInput(App& app, AInputEvent* e) {
+    if (AInputEvent_getType(e) != AINPUT_EVENT_TYPE_MOTION) return 0;
+    const int32_t raw = AMotionEvent_getAction(e), act = raw & AMOTION_EVENT_ACTION_MASK;
+    const auto which = (size_t)((raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+    app.fingers.clear();
+    if (act != AMOTION_EVENT_ACTION_UP && act != AMOTION_EVENT_ACTION_CANCEL)
+        for (size_t i = 0; i < AMotionEvent_getPointerCount(e); i++) if (act != AMOTION_EVENT_ACTION_POINTER_UP || i != which) app.fingers.push_back({AMotionEvent_getPointerId(e, i), AMotionEvent_getX(e, i), AMotionEvent_getY(e, i)});
+    return 1;
+}
+
 int32_t input(android_app* a, AInputEvent* e) {
     App& app = *(App*)a->userData;
-    if (!app.studio) return 0;
+    if (!app.studio) return gameInput(app, e);
     ImGuiIO& io = ImGui::GetIO();
     if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY) {
         const int code = AKeyEvent_getKeyCode(e), act = AKeyEvent_getAction(e);
@@ -236,8 +247,87 @@ void unpack(AAssetManager* am, const fs::path& to) {
     std::ofstream(stamp) << now;
 }
 
+/** A file out of the APK. */
+bool asset(AAssetManager* am, const std::string& name, std::string& out) {
+    AAsset* a = AAssetManager_open(am, name.c_str(), AASSET_MODE_BUFFER);
+    if (!a) return false;
+    const void* b = AAsset_getBuffer(a);
+    if (b) out.assign((const char*)b, (size_t)AAsset_getLength64(a));
+    AAsset_close(a);
+    return b != nullptr;
+}
+
+/** An exported game: no editor, only the game on the whole screen. */
+void game(App& app, const std::string& source) {
+    android_app* a = app.android;
+    Java main(a->activity);
+    const Json proj = Json::parse(source);
+    Engine engine;
+    engine.setTouchUi(true);
+    engine.setAssetReader([am = a->activity->assetManager](const std::string& n, std::vector<uint8_t>& out) {
+        std::string s;
+        if (!assets::safeName(n) || !asset(am, "game/" + n, s)) return false;
+        out.assign(s.begin(), s.end());
+        return true;
+    });
+    audio::Device sound;
+    if (const std::string e = engine.loadProject(proj, false); !e.empty()) say("Error: " + e);
+    sound.open(&engine.mixer());
+    std::unique_ptr<SceneRenderer> renderer;
+    ViewState view;
+    SceneAssets own;
+    const float want = 1 / (float)std::clamp(proj["settings"]["keep_fps"].num(60), 20.0, 240.0);
+    auto last = std::chrono::steady_clock::now();
+    bool heard = true;
+    size_t told = 0;
+    app.shell.scale = 1;
+    while (!a->destroyRequested) {
+        const bool draws = app.window && app.active && !app.failed;
+        if (draws != heard) { heard = draws; if (draws) sound.open(&engine.mixer()); else sound.close(); }
+        android_poll_source* src = nullptr;
+        while (ALooper_pollOnce(draws ? 0 : 200, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; if (!draws) break; }
+        if (a->destroyRequested) break;
+        if (!(app.window && app.active) || app.failed) { last = std::chrono::steady_clock::now(); continue; }
+        const int w = ANativeWindow_getWidth(a->window), h = ANativeWindow_getHeight(a->window);
+        if (w < 1 || h < 1) continue;
+        if (!app.dev) {
+            gpu::Options o;
+            o.api = gpu::Api::Vulkan;
+            o.window.native = a->window; o.window.w = w; o.window.h = h;
+            std::string err;
+            app.dev = gpu::create(o, err);
+            if (!app.dev) { say("No graphics: " + err); app.failed = true; main.call("sorry", "This phone has no graphics driver that the game can use (Vulkan 1.1).\n\n" + err); continue; }
+            renderer = std::make_unique<SceneRenderer>(*app.dev);
+            renderer->phone = true;
+            renderer->setQuality(Quality::of(1).forPhone());
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::chrono::duration<float>(now - last).count();
+        last = now;
+        Input in;
+        for (const App::Finger& f : app.fingers) in.touches.push_back({f.id, f.x, f.y, true});
+        engine.frame(std::min(dt, 0.25f), w, h, in);
+        app.dev->resize(w, h);
+        renderer->follow(engine.frameData(), view);
+        renderer->pace(dt, want);
+        if (!app.dev->begin()) { usleep(5000); continue; }
+        renderer->draw(view, own, engine.frameData(), engine.meshes(), engine.textures(), app.dev->backbuffer());
+        app.dev->end(true);
+        engine.takeAudio();                                 // names for hosts with a sound of their own; here the mixer plays
+        if (static bool first = true; first) { first = false; say("Shows: the game " + proj["export"]["title"].str()); }
+        for (; told < engine.log().size() && told < 2000; told++) say(engine.log()[told]);
+        app.dev->messages.clear();
+    }
+    sound.close();
+    if (app.dev) app.dev->wait();
+    if (renderer) { renderer->drop(view); renderer->drop(own); }
+    renderer.reset();
+    app.dev.reset();
+}
+
 void run(App& app) {
     android_app* a = app.android;
+    if (std::string source; asset(a->activity->assetManager, "game/game.vxp", source)) { game(app, source); return; }
     Java main(a->activity);
     static Java* m;
     m = &main;
@@ -250,6 +340,8 @@ void run(App& app) {
     app.shell.scale = std::clamp((float)AConfiguration_getDensity(a->config) / 160.0f * (float)settings()["zoom"].num(1), 0.8f, 5.0f);
     app.shell.pick = [] { m->call("choose"); };
     app.shell.exportFile = [](const std::string& p) { m->call("export", p); };
+    app.shell.install = [](const std::string& p) { m->call("install", p); };
+    app.shell.players = [] { exporter::Players p; p.self = p.apk = m->ask("self"); return p; };
     app.shell.turn = [](int how) { m->call("turn", how); };
     app.shell.turn((int)settings()["turn"].num(0));
     unpack(a->activity->assetManager, home / "examples");

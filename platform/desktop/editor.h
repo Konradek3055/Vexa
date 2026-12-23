@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <set>
@@ -13,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "../../src/app/exporter.h"
 #include "../../src/app/project.h"
 #include <imgui.h>
 
@@ -39,6 +41,8 @@ struct AssetItem {
 struct Shell {
     std::function<void(const std::string&)> title = [](const std::string&) {};
     std::function<void(const std::string&)> exportFile;  // phones: the user chooses where a copy of this file goes
+    std::function<void(const std::string&)> install;     // phones: the system asks whether this app may be installed
+    std::function<exporter::Players()> players;          // phones: where the app itself lies
     float edge[4] = {};                               // left, top, right, bottom: the camera hole and the keyboard, in units
     std::function<void(int)> turn;                    // phones: 0 the screen turns with the phone, 1 always lying, 2 always standing
     std::function<void()> pick;                       // phones: the file chooser of the system; the file comes back through dropFiles()
@@ -51,6 +55,8 @@ struct Shell {
     bool wantsText = false;                           // the keyboard of the phone should be there
 };
 
+/** The key of the user for Android games, in the folder of the user. */
+std::string signingKeyFile();
 void applyTheme(bool phone);
 std::string openFileDialog(const char* filter, bool save, const std::string& def = "");
 /** A finger that moves up or down over a list scrolls it, whatever it began on. */
@@ -257,6 +263,13 @@ private:
     void saveSettings() const;
     void loadSettings();
     void buildGame();
+    void exportDialog();
+    std::unique_ptr<exporter::Options> exportOptions;
+    exporter::Players exportPlayers;
+    bool exportCan[3] = {};
+    int exportTo = 0;
+    std::string exportFile, exported, exportSays;
+    std::future<std::string> exporting;
     std::map<std::string, float> passAverage;
     std::vector<float> history;
     bool showBuild = false;

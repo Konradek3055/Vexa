@@ -1,0 +1,42 @@
+#!/bin/bash
+# Exports games and starts them: tests/engine/export.sh path/to/vxengine [player.apk] [out-folder]
+# With an APK: also the app (checked by apksigner and aapt2 when BUILD_TOOLS is set), and Windows when the APK carries its player.
+set -euo pipefail
+ENGINE=$(realpath "$1"); APK=${2:-}; OUT=$(realpath -m "${3:-export-test}")
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+export XDG_CONFIG_HOME=$OUT/config; mkdir -p "$OUT"
+P="$OUT/Żółty kot"; rm -rf "$P"; mkdir -p "$P/.vx" "$P/build"; cp "$ROOT/assets/vx/courtyard/"* "$P/"; echo old > "$P/build/old.png"        # the old build must not go into the new one
+"$ENGINE" --export linux "$P/courtyard.vxp" "$OUT/game"
+python3 - "$OUT/game" <<'P'
+import sys, zipfile, json
+z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None
+n = z.namelist(); assert "game.vxp" in n and "yard.glb" in n and not any("build" in x or ".vx/" in x for x in n), n
+assert json.loads(z.read("game.vxp"))["export"]["package"] == "my.games.courtyard"
+P
+if command -v xvfb-run > /dev/null; then
+    mkdir -p "$OUT/alone"; cp "$OUT/game" "$OUT/alone/"           # from an empty folder: everything must be in the file
+    cd "$OUT/alone"; rc=0; timeout 30 xvfb-run -a -s "-screen 0 1280x720x24" ./game > "$OUT/log.txt" 2>&1 || rc=$?; cd - > /dev/null
+    [ $rc = 124 ] || { echo "the game ended by itself: $rc"; tail -20 "$OUT/log.txt"; exit 1; }
+    ! grep -iE "cannot|error in|Graphics:" "$OUT/log.txt"
+fi
+if [ -n "$APK" ]; then
+    mkdir -p "$(dirname "$ENGINE")/players"; cp "$APK" "$(dirname "$ENGINE")/players/vxengine.apk"
+    "$ENGINE" --export android "$P/courtyard.vxp" "$OUT/game.apk"
+    cp "$OUT/game.apk" "$OUT/first.apk"
+    "$ENGINE" --export android "$P/courtyard.vxp" "$OUT/game.apk"
+    if [ -n "${BUILD_TOOLS:-}" ]; then
+        cert() { "$BUILD_TOOLS/apksigner" verify --print-certs "$1" | grep "SHA-256 digest" | head -1; }
+        "$BUILD_TOOLS/apksigner" verify "$OUT/game.apk"
+        [ "$(cert "$OUT/game.apk")" = "$(cert "$OUT/first.apk")" ]
+        "$BUILD_TOOLS/zipalign" -c -P 16 4 "$OUT/game.apk"
+        "$BUILD_TOOLS/aapt2" dump badging "$OUT/game.apk" > "$OUT/badging.txt"
+        grep -q "package: name='my.games.courtyard' versionCode='1' versionName='1.0'" "$OUT/badging.txt"
+        grep -q "application-label:'Courtyard'" "$OUT/badging.txt"
+        ! grep -q uses-permission "$OUT/badging.txt"
+    fi
+    if unzip -l "$APK" | grep -q assets/players/windows-x64.exe; then
+        "$ENGINE" --export windows "$P/courtyard.vxp" "$OUT/game.exe"
+        python3 -c "import sys, zipfile; assert zipfile.ZipFile(sys.argv[1]).testzip() is None" "$OUT/game.exe"
+    fi
+fi
+echo "export: all right"

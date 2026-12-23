@@ -1,5 +1,5 @@
 #!/bin/bash
-# The app in an emulator: starts with the projects, makes one from a template, opens the menu, plays, survives the home button. Pictures in shots/. Usage: tests/engine/android.sh app.apk
+# The app in an emulator: starts with the projects, makes one from a template, opens the menu, plays, survives the home button. Pictures in shots/. Usage: tests/engine/android.sh app.apk [exported-game.apk]
 set -u
 APK=$1; mkdir -p shots
 # waits until the app says it, at most a minute
@@ -34,3 +34,14 @@ adb shell input keyevent 3; sleep 4; adb shell am start -n dev.vexa.engine/.Main
 note 30
 adb logcat -d | grep -E "FATAL|SIGSEGV|SIGABRT" && exit 1
 echo "the app: all right"
+if [ -n "${2:-}" ]; then
+    adb shell am force-stop dev.vexa.engine; adb logcat -c
+    adb install -r "$2" || exit 1
+    adb shell am start -W -n my.games.courtyard/dev.vexa.engine.Main
+    for i in $(seq 60); do adb logcat -d -s vxengine | grep -q "Shows: the game Courtyard" && break; sleep 2; done
+    sleep 10; shot 6-exported
+    adb logcat -d -s vxengine | grep -q "Shows: the game Courtyard" || { echo "The exported game does not start"; note; exit 1; }
+    adb shell pidof my.games.courtyard > /dev/null || { echo "The exported game died"; note; exit 1; }
+    adb logcat -d | grep -E "FATAL|SIGSEGV|SIGABRT" && exit 1
+    echo "the exported game: all right"
+fi

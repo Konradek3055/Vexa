@@ -1,0 +1,557 @@
+#include "exporter.h"
+
+#include <algorithm>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+
+#include "../core/png.h"
+#include "../core/sign.h"
+#include "../core/zip.h"
+#include "project.h"
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace vxe::exporter {
+
+namespace {
+
+std::string u8(const fs::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
+bool slurp(const fs::path& p, std::string& out) {
+    std::ifstream f(p, std::ios::binary | std::ios::ate);
+    if (!f) return false;
+    out.resize((size_t)f.tellg());
+    f.seekg(0);
+    return out.empty() || (bool)f.read(out.data(), (std::streamsize)out.size());
+}
+uint32_t g16(const std::string& s, size_t i) { return (uint32_t)(uint8_t)s[i] | (uint32_t)(uint8_t)s[i + 1] << 8; }
+uint32_t g32(const std::string& s, size_t i) { return g16(s, i) | g16(s, i + 2) << 16; }
+void p16(std::string& s, uint32_t v) { s += (char)v; s += (char)(v >> 8); }
+void p32(std::string& s, uint32_t v) { p16(s, v & 0xFFFF); p16(s, v >> 16); }
+void s16(std::string& s, size_t i, uint32_t v) { s[i] = (char)v; s[i + 1] = (char)(v >> 8); }
+void s32(std::string& s, size_t i, uint32_t v) { s16(s, i, v & 0xFFFF); s16(s, i + 2, v >> 16); }
+std::u16string wide(const std::string& s) {
+    std::u16string o;
+    for (size_t i = 0; i < s.size();) {
+        const auto c = (unsigned char)s[i];
+        const size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        uint32_t u = n == 1 ? c : c & (0xFFu >> (n + 1));
+        for (size_t k = 1; k < n && i + k < s.size(); k++) u = u << 6 | ((unsigned char)s[i + k] & 63u);
+        i += n;
+        if (u >= 0x10000) { o += (char16_t)(0xD800 + ((u - 0x10000) >> 10 & 0x3FF)); o += (char16_t)(0xDC00 + (u & 0x3FF)); } else o += (char16_t)u;
+    }
+    return o;
+}
+/** Pictures and sounds are packed already. */
+bool packs(const std::string& name) {
+    static const char* done[] = {"png", "jpg", "jpeg", "ogg", "mp3", "flac", "so", "arsc"};
+    const std::string e = assets::ext(name);
+    return std::none_of(std::begin(done), std::end(done), [&](const char* d) { return e == d; });
+}
+
+// ---------------------------------------------------------------------------------------------- the icon
+
+/** The middle of a picture as a square of n pixels; `border`: a part around it that some phones cut away. */
+std::vector<uint8_t> square(const TextureData& t, int n, float border = 0) {
+    std::vector<uint8_t> o((size_t)n * (size_t)n * 4);
+    const int side = std::min(t.w, t.h);
+    const float ox = (float)(t.w - side) / 2, oy = (float)(t.h - side) / 2, step = (float)side / ((float)n * (1 - 2 * border));
+    const int sub = std::clamp((int)std::ceil(step), 1, 8);
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+        float sum[4] = {};
+        for (int j = 0; j < sub; j++) for (int i = 0; i < sub; i++) {
+            const float u = ox + ((float)x - (float)n * border + ((float)i + 0.5f) / (float)sub) * step - 0.5f, v = oy + ((float)y - (float)n * border + ((float)j + 0.5f) / (float)sub) * step - 0.5f;
+            const int x0 = (int)std::floor(u), y0 = (int)std::floor(v);
+            const float fx = u - (float)x0, fy = v - (float)y0;
+            for (int k = 0; k < 4; k++) {
+                const uint8_t* p = &t.rgba[((size_t)std::clamp(y0 + (k >> 1), 0, t.h - 1) * (size_t)t.w + (size_t)std::clamp(x0 + (k & 1), 0, t.w - 1)) * 4];
+                const float w = (k & 1 ? fx : 1 - fx) * (k >> 1 ? fy : 1 - fy) * (float)p[3];
+                for (int c = 0; c < 3; c++) sum[c] += (float)p[c] * w;
+                sum[3] += w;
+            }
+        }
+        uint8_t* p = &o[((size_t)y * (size_t)n + (size_t)x) * 4];
+        for (int c = 0; c < 3; c++) p[c] = (uint8_t)std::clamp(sum[3] > 0 ? sum[c] / sum[3] + 0.5f : 0.0f, 0.0f, 255.0f);
+        p[3] = (uint8_t)std::clamp(sum[3] / (float)(sub * sub) + 0.5f, 0.0f, 255.0f);
+    }
+    return o;
+}
+
+TextureData iconOf(const Options& o, const Json& project, const fs::path& path) {
+    TextureData t;
+    std::string err;
+    std::vector<uint8_t> b;
+    const AssetReader read = project::folderReader(u8(path));
+    if (!o.icon.empty() && assets::safeName(o.icon)) {
+        const Json& own = project["assets"][o.icon]["data"];
+        if (own.isStr()) { const std::string s = assets::base64Decode(own.str()); b.assign(s.begin(), s.end()); } else read(o.icon, b);
+    }
+    std::string s;
+    if (b.empty() && slurp(path.parent_path() / ".vx" / fs::u8path(u8(path.stem()) + ".png"), s)) b.assign(s.begin(), s.end());
+    if (!b.empty() && assets::decodeImage(b, t, err) && t.w > 0 && t.h > 0) return t;
+    // nothing to show yet: an orange tile on grey
+    t.w = t.h = 64;
+    t.rgba.assign(64 * 64 * 4, 255);
+    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
+        const bool in = x > 16 && x < 47 && y > 16 && y < 47;
+        const uint8_t c[3] = {uint8_t(in ? 255 : 32), uint8_t(in ? 138 : 36), uint8_t(in ? 61 : 43)};
+        std::copy(c, c + 3, &t.rgba[(size_t)(y * 64 + x) * 4]);
+    }
+    return t;
+}
+
+// ---------------------------------------------------------------------------------------------- Windows programs
+
+struct Resource { std::u16string type, name; uint32_t typeId = 0, nameId = 0, lang = 0; std::string data; };
+
+/** The program without a signature of others, as a window program, with the icon and the name of the game. */
+std::string windowsProgram(std::string exe, const TextureData& icon, const Options& o, std::string& err) {
+    if (exe.size() < 1024 || exe.compare(0, 2, "MZ") != 0) { err = "The player for Windows is damaged"; return ""; }
+    const size_t pe = g32(exe, 0x3C);
+    if (pe + 264 > exe.size() || exe.compare(pe, 4, std::string("PE\0\0", 4)) != 0 || g16(exe, pe + 24) != 0x20B) { err = "The player for Windows is damaged"; return ""; }
+    const size_t opt = pe + 24, dirs = opt + 112, sections = opt + g16(exe, pe + 20);
+    uint32_t n = g16(exe, pe + 6);
+    s16(exe, opt + 68, 2);                                  // no console window
+    s32(exe, opt + 64, 0);
+    // the signature is of the engine, not of this game, and would be broken now
+    if (const uint32_t at = g32(exe, dirs + 32), size = g32(exe, dirs + 36); at) { if ((size_t)at + size + 8 >= exe.size() && at < exe.size()) exe.resize(at); s32(exe, dirs + 32, 0); s32(exe, dirs + 36, 0); }
+    if (sections + (size_t)(n + 1) * 40 > g32(exe, opt + 60) || sections + (size_t)(n + 1) * 40 > exe.size()) return exe;       // no room for one more section: it stays without an icon
+
+    // ---- what is there already
+    std::vector<Resource> list;
+    auto at = [&](uint32_t rva) -> size_t {
+        for (uint32_t i = 0; i < n; i++) { const size_t s = sections + i * 40; const uint32_t va = g32(exe, s + 12), size = g32(exe, s + 16); if (rva >= va && rva < va + size) return g32(exe, s + 20) + (rva - va); }
+        return 0;
+    };
+    if (const size_t root = g32(exe, dirs + 16) ? at(g32(exe, dirs + 16)) : 0) {
+        std::function<void(size_t, int, Resource)> walk = [&](size_t dir, int level, Resource r) {
+            if (level > 2 || dir + 16 > exe.size()) return;
+            const uint32_t count = g16(exe, dir + 12) + g16(exe, dir + 14);
+            for (uint32_t i = 0; i < count && dir + 24 + i * 8 <= exe.size(); i++) {
+                const uint32_t id = g32(exe, dir + 16 + i * 8), to = g32(exe, dir + 20 + i * 8);
+                std::u16string s;
+                if (id >> 31) { const size_t p = root + (id & 0x7FFFFFFF); if (p + 2 > exe.size()) return; for (uint32_t k = 0; k < g16(exe, p) && p + 4 + k * 2 <= exe.size(); k++) s += (char16_t)g16(exe, p + 2 + k * 2); }
+                Resource x = r;
+                if (level == 0) { x.type = s; x.typeId = s.empty() ? id : 0; } else if (level == 1) { x.name = s; x.nameId = s.empty() ? id : 0; } else x.lang = id;
+                if (to >> 31) walk(root + (to & 0x7FFFFFFF), level + 1, x);
+                else if (root + to + 16 <= exe.size()) { const size_t d = at(g32(exe, root + to)); const uint32_t size = g32(exe, root + to + 4); if (d && d + size <= exe.size()) { x.data = exe.substr(d, size); list.push_back(x); } }
+            }
+        };
+        walk(root, 0, {});
+    }
+    constexpr uint32_t ICON = 3, GROUP = 14, VERSION = 16;
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Resource& r) { return r.type.empty() && (r.typeId == ICON || r.typeId == GROUP || r.typeId == VERSION); }), list.end());
+    // ---- the icon in its sizes
+    std::string group;
+    p16(group, 0); p16(group, 1); p16(group, 6);
+    uint32_t id = 0;
+    for (const int s : {256, 64, 48, 32, 24, 16}) {
+        const std::vector<uint8_t> px = square(icon, s);
+        std::string d;
+        if (s == 256) d = pngBytes(s, s, px.data(), false, true);
+        else {
+            p32(d, 40); p32(d, (uint32_t)s); p32(d, (uint32_t)s * 2); p16(d, 1); p16(d, 32);
+            for (int k = 0; k < 6; k++) p32(d, 0);
+            for (int y = s - 1; y >= 0; y--) for (int x = 0; x < s; x++) { const uint8_t* p = &px[(size_t)(y * s + x) * 4]; d += (char)p[2]; d += (char)p[1]; d += (char)p[0]; d += (char)p[3]; }
+            d.append((size_t)((s + 31) / 32 * 4 * s), 0);
+        }
+        Resource r; r.typeId = ICON; r.nameId = ++id; r.lang = 1033; r.data = d;
+        list.push_back(r);
+        group += (char)(s & 255); group += (char)(s & 255); group += '\0'; group += '\0'; p16(group, 1); p16(group, 32); p32(group, (uint32_t)d.size()); p16(group, id);
+    }
+    { Resource r; r.typeId = GROUP; r.nameId = 1; r.lang = 1033; r.data = group; list.push_back(r); }
+    // ---- name and version, for the explorer and the task manager
+    {
+        auto node = [](const std::string& key, uint32_t type, const std::string& value, uint32_t valueLen, const std::vector<std::string>& in) {
+            std::string b;
+            p16(b, 0); p16(b, valueLen); p16(b, type);
+            for (char c : key) p16(b, (uint32_t)(uint8_t)c);
+            p16(b, 0);
+            while (b.size() % 4) b += '\0';
+            b += value;
+            for (const std::string& c : in) { while (b.size() % 4) b += '\0'; b += c; }
+            s16(b, 0, (uint32_t)b.size());
+            return b;
+        };
+        auto text = [&](const char* key, const std::string& v) { std::string d; const std::u16string w = wide(v); for (char16_t c : w) p16(d, c); p16(d, 0); return node(key, 1, d, (uint32_t)w.size() + 1, {}); };
+        uint32_t v[4] = {};
+        size_t k = 0;
+        for (char c : o.version) { if (c == '.') { if (++k > 3) break; } else if (c >= '0' && c <= '9' && v[k] < 6500) v[k] = v[k] * 10 + (uint32_t)(c - '0'); }
+        std::string fixed;
+        for (uint32_t x : {0xFEEF04BDu, 0x10000u, v[0] << 16 | v[1], v[2] << 16 | v[3], v[0] << 16 | v[1], v[2] << 16 | v[3], 0x3Fu, 0u, 0x40004u, 1u, 0u, 0u, 0u}) p32(fixed, x);
+        std::string tr; p16(tr, 1033); p16(tr, 1200);
+        Resource r; r.typeId = VERSION; r.nameId = 1; r.lang = 1033;
+        r.data = node("VS_VERSION_INFO", 0, fixed, (uint32_t)fixed.size(), {
+            node("StringFileInfo", 1, "", 0, {node("040904B0", 1, "", 0, {text("FileDescription", o.title), text("FileVersion", o.version), text("ProductName", o.title), text("ProductVersion", o.version), text("Comments", "Made with VX Engine")})}),
+            node("VarFileInfo", 1, "", 0, {node("Translation", 0, tr, 4, {})})});
+        list.push_back(r);
+    }
+    // ---- a new section with all of it; the tree is sorted: names first, then numbers
+    std::map<std::pair<bool, std::pair<std::u16string, uint32_t>>, std::map<std::pair<bool, std::pair<std::u16string, uint32_t>>, std::map<uint32_t, const Resource*>>> tree;
+    for (const Resource& r : list) tree[{r.type.empty(), {r.type, r.typeId}}][{r.name.empty(), {r.name, r.nameId}}][r.lang] = &r;
+    size_t dirBytes = 16 + tree.size() * 8, leaves = 0;
+    for (auto& [t, names] : tree) { dirBytes += 16 + names.size() * 8; for (auto& [m, langs] : names) { dirBytes += 16 + langs.size() * 8; leaves += langs.size(); } }
+    const uint32_t align = g32(exe, opt + 32), fileAlign = g32(exe, opt + 36);
+    uint32_t va = 0;
+    for (uint32_t i = 0; i < n; i++) { const size_t s = sections + i * 40; va = std::max(va, g32(exe, s + 12) + std::max(g32(exe, s + 8), g32(exe, s + 16))); }
+    va = (va + align - 1) / align * align;
+    std::string dir(dirBytes, 0), entries, strings, data;
+    const size_t entryAt = dirBytes, stringAt = entryAt + leaves * 16;
+    for (const Resource& r : list) (void)r;
+    size_t stringBytes = 0;
+    for (auto& [t, names] : tree) { if (!t.first) stringBytes += 2 + t.second.first.size() * 2; for (auto& [m, l] : names) if (!m.first) stringBytes += 2 + m.second.first.size() * 2; }
+    const size_t dataAt = (stringAt + stringBytes + 15) / 16 * 16;
+    size_t next = 0;
+    auto open = [&](size_t named, size_t ids) { const size_t p = next; next += 16 + (named + ids) * 8; s16(dir, p + 12, (uint32_t)named); s16(dir, p + 14, (uint32_t)ids); return p + 16; };
+    auto idOf = [&](const std::pair<bool, std::pair<std::u16string, uint32_t>>& k) -> uint32_t {
+        if (k.first) return k.second.second;
+        const uint32_t p = (uint32_t)(stringAt + strings.size());
+        p16(strings, (uint32_t)k.second.first.size());
+        for (char16_t c : k.second.first) p16(strings, c);
+        return p | 1u << 31;
+    };
+    auto named = [](const auto& m) { return (size_t)std::count_if(m.begin(), m.end(), [](const auto& x) { return !x.first.first; }); };
+    size_t p0 = open(named(tree), tree.size() - named(tree));
+    for (auto& [t, names] : tree) {
+        s32(dir, p0, idOf(t)); s32(dir, p0 + 4, (uint32_t)next | 1u << 31); p0 += 8;
+        size_t p1 = open(named(names), names.size() - named(names));
+        for (auto& [m, langs] : names) {
+            s32(dir, p1, idOf(m)); s32(dir, p1 + 4, (uint32_t)next | 1u << 31); p1 += 8;
+            size_t p2 = open(0, langs.size());
+            for (auto& [lang, r] : langs) {
+                s32(dir, p2, lang); s32(dir, p2 + 4, (uint32_t)(entryAt + entries.size())); p2 += 8;
+                p32(entries, va + (uint32_t)(dataAt + data.size())); p32(entries, (uint32_t)r->data.size()); p32(entries, 0); p32(entries, 0);
+                data += r->data;
+                while (data.size() % 16) data += '\0';
+            }
+        }
+    }
+    std::string sec = dir + entries + strings;
+    sec.resize(dataAt, 0);
+    sec += data;
+    const auto size = (uint32_t)sec.size();
+    while (exe.size() % fileAlign) exe += '\0';
+    const auto raw = (uint32_t)exe.size();
+    sec.resize((sec.size() + fileAlign - 1) / fileAlign * fileAlign, 0);
+    const size_t h = sections + (size_t)n * 40;
+    std::string head(".vxgame", 7);
+    head += '\0';
+    p32(head, size); p32(head, va); p32(head, (uint32_t)sec.size()); p32(head, raw);
+    p32(head, 0); p32(head, 0); p32(head, 0); p32(head, 0x40000040);
+    std::copy(head.begin(), head.end(), exe.begin() + (std::ptrdiff_t)h);
+    s16(exe, pe + 6, n + 1);
+    s32(exe, opt + 56, (va + size + align - 1) / align * align);
+    s32(exe, dirs + 16, va); s32(exe, dirs + 20, size);
+    exe += sec;
+    return exe;
+}
+
+// ---------------------------------------------------------------------------------------------- Android apps
+
+/** The manifest of an app in the binary form of Android, with the values of the game. */
+std::string androidManifest(const std::string& in, const Options& o, std::string& err) {
+    auto bad = [&] { err = "The player for Android is damaged"; return std::string(); };
+    if (in.size() < 36 || g16(in, 0) != 3 || g16(in, 8) != 1) return bad();
+    const size_t pool = 8, poolSize = g32(in, pool + 4);
+    if (pool + poolSize > in.size()) return bad();
+    const uint32_t count = g32(in, pool + 8);
+    const bool utf8 = g32(in, pool + 16) & 0x100;
+    const size_t text = pool + g32(in, pool + 20), index = pool + g16(in, pool + 2);
+    std::vector<std::u16string> strings;
+    for (uint32_t i = 0; i < count; i++) {
+        if (index + i * 4 + 4 > in.size()) return bad();
+        size_t p = text + g32(in, index + i * 4);
+        if (p + 4 > in.size()) return bad();
+        if (utf8) {
+            p += (uint8_t)in[p] & 0x80 ? 2 : 1;
+            size_t n = (uint8_t)in[p++];
+            if (n & 0x80) n = (n & 0x7F) << 8 | (uint8_t)in[p++];
+            if (p + n > in.size()) return bad();
+            strings.push_back(wide(in.substr(p, n)));
+        } else {
+            size_t n = g16(in, p); p += 2;
+            if (n & 0x8000) { n = (n & 0x7FFF) << 16 | g16(in, p); p += 2; }
+            if (p + n * 2 > in.size()) return bad();
+            std::u16string s;
+            for (size_t k = 0; k < n; k++) s += (char16_t)g16(in, p + k * 2);
+            strings.push_back(s);
+        }
+    }
+    auto add = [&](const std::string& s) { strings.push_back(wide(s)); return (uint32_t)strings.size() - 1; };
+    auto is = [&](uint32_t i, const char16_t* s) { return i < strings.size() && strings[i] == s; };
+    constexpr uint32_t NONE = 0xFFFFFFFF, REFERENCE = 1, TEXT = 3;
+    std::string body;
+    uint32_t icon = 0;
+    size_t iconAt = 0, dropped = 0;
+    bool named = false, shown = false;
+    std::vector<bool> drop;
+    for (size_t p = pool + poolSize; p + 8 <= in.size();) {
+        const uint32_t type = g16(in, p), size = g32(in, p + 4);
+        if (size < 8 || p + size > in.size()) return bad();
+        std::string c = in.substr(p, size);
+        p += size;
+        if (type == 0x0102 && size >= 36) {
+            const uint32_t element = g32(c, 20), attrs = g16(c, 28);
+            const size_t first = 16 + g16(c, 24);
+            if (first + attrs * 20 > c.size()) return bad();
+            auto attr = [&](const char16_t* name) -> size_t { for (uint32_t i = 0; i < attrs; i++) if (is(g32(c, first + i * 20 + 4), name)) return first + i * 20; return 0; };
+            auto put = [&](size_t a, uint32_t t, uint32_t v) { s32(c, a + 8, t == TEXT ? v : NONE); s32(c, a + 12, 8 | t << 24); s32(c, a + 16, v); };
+            bool away = false;
+            if (is(element, u"manifest")) {
+                if (const size_t a = attr(u"package")) { put(a, TEXT, add(o.package)); named = true; }
+                if (const size_t a = attr(u"versionName")) put(a, TEXT, add(o.version));
+                if (const size_t a = attr(u"versionCode")) put(a, 0x10, (uint32_t)o.code);
+            } else if (is(element, u"uses-permission")) away = true;                    // a game has no rights
+            else if (is(element, u"meta-data")) {
+                const size_t a = attr(u"name"), r = attr(u"resource");
+                if (a && r && is(g32(c, a + 8), u"vexa.game_icon")) { icon = g32(c, r + 16); away = true; }
+            } else if (is(element, u"application")) {
+                if (const size_t a = attr(u"label")) { put(a, TEXT, add(o.title)); shown = true; }
+                if (const size_t a = attr(u"icon")) iconAt = body.size() + a;
+                if (const size_t a = attr(u"isGame")) put(a, 0x12, NONE);
+                if (const size_t a = attr(u"appCategory")) put(a, 0x10, 0);
+            } else if (is(element, u"activity")) {
+                if (const size_t a = attr(u"screenOrientation")) put(a, 0x10, o.turn == 1 ? 6u : o.turn == 2 ? 7u : 10u);
+            }
+            drop.push_back(away);
+            if (away) { dropped++; continue; }
+        } else if (type == 0x0103) {
+            if (drop.empty()) return bad();
+            const bool away = drop.back();
+            drop.pop_back();
+            if (away) continue;
+        }
+        body += c;
+    }
+    if (!named || !shown) return bad();
+    if (icon && iconAt) { s32(body, iconAt + 8, NONE); s32(body, iconAt + 12, 8 | REFERENCE << 24); s32(body, iconAt + 16, icon); }
+    std::string offsets, chars;
+    for (const std::u16string& s : strings) {
+        p32(offsets, (uint32_t)chars.size());
+        if (s.size() > 0x7FFF) return bad();
+        p16(chars, (uint32_t)s.size());
+        for (char16_t c : s) p16(chars, c);
+        p16(chars, 0);
+    }
+    while (chars.size() % 4) chars += '\0';
+    std::string out;
+    p16(out, 3); p16(out, 8); p32(out, (uint32_t)(8 + 28 + offsets.size() + chars.size() + body.size()));
+    p16(out, 1); p16(out, 28); p32(out, (uint32_t)(28 + offsets.size() + chars.size())); p32(out, (uint32_t)strings.size()); p32(out, 0); p32(out, 0); p32(out, (uint32_t)(28 + offsets.size())); p32(out, 0);
+    return out + offsets + chars + body;
+}
+
+// ---------------------------------------------------------------------------------------------- the files of the game
+
+/** Calls `f` with every file of the game. */
+std::string files(const Json& project, const fs::path& path, const Options& o, const std::function<std::string(const std::string&, const std::string&)>& f) {
+    Json p = project;
+    p.set("export", o.json());
+    if (std::string e = f("game.vxp", p.dump()); !e.empty()) return e;
+    std::error_code ec;
+    const fs::path root = path.parent_path();
+    std::vector<std::string> names;
+    for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        const std::string leaf = u8(it->path().filename());
+        if (it->is_directory(ec)) { if (it.depth() > 6 || leaf[0] == '.' || (it.depth() == 0 && leaf == "build")) it.disable_recursion_pending(); continue; }
+        const std::string rel = u8(fs::relative(it->path(), root, ec)), kind = project::assetKind(rel), e = assets::ext(rel);
+        std::string name = rel;
+        std::replace(name.begin(), name.end(), '\\', '/');
+        if (leaf[0] == '.' || !assets::safeName(name) || (kind != "model" && kind != "image" && kind != "sound" && e != "bin" && e != "mtl")) continue;
+        names.push_back(name);
+    }
+    std::sort(names.begin(), names.end());
+    for (const std::string& n : names) {
+        std::string d;
+        if (!slurp(root / fs::u8path(n), d)) return "Cannot read " + n;
+        if (std::string e = f(n, d); !e.empty()) return e;
+    }
+    return "";
+}
+
+std::string withGame(const std::string& program, const Options& o, const Json& project, const fs::path& path, const fs::path& out) {
+    std::ofstream f(out, std::ios::binary | std::ios::trunc);
+    if (!f) return "Cannot write " + u8(out);
+    f.write(program.data(), (std::streamsize)program.size());
+    ZipWriter z(f);
+    if (std::string e = files(project, path, o, [&](const std::string& n, const std::string& d) { z.add(n, d, packs(n)); return z.error; }); !e.empty()) return e;
+    z.finish();
+    f.close();
+    return !z.error.empty() ? z.error : f ? "" : "Writing failed: is the disk full?";
+}
+
+std::string androidApp(const Options& o, const Json& project, const fs::path& path, const std::string& apk, const std::string& keyFile, const fs::path& out) {
+    ZipReader in;
+    if (!in.open(apk)) return "The player for Android is missing";
+    std::string err, d;
+    if (!in.read("AndroidManifest.xml", d)) return "The player for Android is damaged";
+    const std::string manifest = androidManifest(d, o, err);
+    if (!err.empty()) return err;
+    sign::Key key;
+    if (std::string s; slurp(fs::u8path(keyFile), s)) { if (!sign::fromText(s, key)) return "The key in " + keyFile + " is damaged. Put a copy of it back: with a new key nobody can update your games."; }
+    else {
+        key = sign::make("VX Engine user");                 // no name of a person: everybody who has the game can read it
+        std::ofstream k(fs::u8path(keyFile), std::ios::binary);
+        k << sign::toText(key);
+        k.close();
+        if (!k) return "Cannot write the key " + keyFile;
+        std::error_code ec;
+        fs::permissions(fs::u8path(keyFile), fs::perms::owner_read | fs::perms::owner_write, ec);
+    }
+    std::ofstream f(out, std::ios::binary | std::ios::trunc);
+    if (!f) return "Cannot write " + u8(out);
+    ZipWriter z(f);
+    for (const ZipReader::Entry& e : in.entries()) {
+        const std::string& n = e.name;
+        auto under = [&](const char* s) { return n.rfind(s, 0) == 0; };
+        if (under("META-INF/") || under("assets/examples") || under("assets/players/") || under("assets/game/")) continue;
+        if (n == "AndroidManifest.xml") z.add(n, manifest, true);
+        else if (under("res/") && n.find("game_icon") != std::string::npos && assets::ext(n) == "png") { const std::vector<uint8_t> px = square(iconOf(o, project, path), 432, 1 / 6.0f); z.add(n, pngBytes(432, 432, px.data()), true); }
+        else {
+            if (!in.raw(e, d)) return "The player for Android is damaged: " + n;
+            z.copy(e, d, assets::ext(n) == "so" ? 16384 : 4);
+        }
+        if (!z.error.empty()) return z.error;
+    }
+    if (std::string e = files(project, path, o, [&](const std::string& n, const std::string& s) { z.add("assets/game/" + n, s, packs(n)); return z.error; }); !e.empty()) return e;
+    f.flush();
+    if (!f) return "Writing failed: is the disk full?";
+    std::string block;
+    if (!sign::apkBlock(key, u8(out), z.size(), z.directory(), z.end(z.size()), block)) return "The app could not be read back";
+    const std::string end = z.end(z.size() + block.size()), dir = z.directory();
+    f.write(block.data(), (std::streamsize)block.size());
+    f.write(dir.data(), (std::streamsize)dir.size());
+    f.write(end.data(), (std::streamsize)end.size());
+    f.close();
+    return f ? "" : "Writing failed: is the disk full?";
+}
+
+}  // namespace
+
+const char* nameOf(Target t) { return t == Target::Windows ? "Windows" : t == Target::Linux ? "Linux" : "Android"; }
+
+std::string packageFor(const std::string& title) {
+    std::string s;
+    for (char c : title) if (std::isalnum((unsigned char)c) && (unsigned char)c < 128) s += (char)std::tolower((unsigned char)c);
+    if (s.empty() || std::isdigit((unsigned char)s[0])) s = "game" + s;
+    return "my.games." + s;
+}
+
+std::string checkPackage(const std::string& p) {
+    int parts = 1;
+    bool first = true;
+    if (p.size() > 100) return "too long";
+    for (char c : p) {
+        if (c == '.') { if (first) return "a dot too many"; parts++; first = true; continue; }
+        if (first && !(c >= 'a' && c <= 'z')) return "every part begins with a small letter";
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return "only a-z, 0-9 and _ between the dots";
+        first = false;
+    }
+    if (first || parts < 2) return "it looks like my.games.name";
+    if (p == "dev.vexa.engine") return "this is the name of VX Engine itself";
+    return "";
+}
+
+Options Options::of(const Json& project) {
+    Options o;
+    const Json& e = project["export"];
+    o.title = e["title"].str().empty() ? project["name"].str("Game") : e["title"].str();
+    if (o.title.empty()) o.title = "Game";
+    o.package = e["package"].str().empty() ? packageFor(o.title) : e["package"].str();
+    o.version = e["version"].str().empty() ? "1.0" : e["version"].str();
+    o.icon = e["icon"].str();
+    o.code = std::clamp((int)e["code"].num(1), 1, 2000000000);
+    o.turn = std::clamp((int)e["turn"].num(0), 0, 2);
+    o.fullscreen = e["fullscreen"].boolean();
+    return o;
+}
+Json Options::json() const {
+    Json e = Json::object();
+    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen);
+    return e;
+}
+
+std::string selfPath() {
+#ifdef _WIN32
+    wchar_t s[4096];
+    const DWORD n = GetModuleFileNameW(nullptr, s, 4096);
+    return u8(fs::path(std::wstring(s, n)));
+#else
+    std::error_code ec;
+    return u8(fs::read_symlink("/proc/self/exe", ec));
+#endif
+}
+
+Players players(const std::string& folder) {
+    Players p;
+    p.self = selfPath();
+    std::error_code ec;
+    for (const char* n : {"players/vxengine.apk", "VXEngine-android-arm64.apk"}) if (const fs::path f = fs::u8path(folder) / n; fs::exists(f, ec)) { p.apk = u8(f); break; }
+    return p;
+}
+
+static const char* inside(Target t) { return t == Target::Windows ? "assets/players/windows-x64.exe" : "assets/players/linux-x64"; }
+static bool own(Target t) {
+#if defined(_WIN32)
+    return t == Target::Windows;
+#elif defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+    return t == Target::Linux;
+#else
+    (void)t;
+    return false;
+#endif
+}
+
+bool possible(Target t, const Players& p) {
+    if (own(t)) return true;
+    ZipReader z;
+    return !p.apk.empty() && z.open(p.apk) && z.find(t == Target::Android ? "AndroidManifest.xml" : inside(t));
+}
+
+std::string fileName(Target t, const Options& o) {
+    std::string s;
+    for (char c : o.title) if ((unsigned char)c >= 32 && !strchr("<>:\"/\\|?*", c)) s += c;
+    while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
+    if (s.empty() || s[0] == '.') s = "Game" + s;
+    return s + (t == Target::Windows ? ".exe" : t == Target::Linux ? "-linux-x64" : ".apk");
+}
+
+std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& outPath) {
+    const fs::path path = fs::u8path(projectPath), out = fs::u8path(outPath), part = fs::u8path(outPath + ".part");
+    const Json checked = project::check(project);
+    for (auto& [file, e] : checked.fields()) if (!e.str().empty()) return file + ": " + e.str();
+    if (t == Target::Android) if (const std::string e = checkPackage(o.package); !e.empty()) return "Package name: " + e;
+    std::error_code ec;
+    if (!out.parent_path().empty()) fs::create_directories(out.parent_path(), ec);
+    std::string err;
+    if (t == Target::Android) err = androidApp(o, project, path, p.apk, keyFile, part);
+    else {
+        std::string exe;
+        if (own(t)) { if (!slurp(fs::u8path(p.self), exe)) return "Cannot read " + p.self; }
+        else { ZipReader z; if (p.apk.empty() || !z.open(p.apk) || !z.read(inside(t), exe)) return std::string("The player for ") + nameOf(t) + " is not in this installation"; }
+        if (t == Target::Windows) exe = windowsProgram(std::move(exe), iconOf(o, project, path), o, err);
+        if (err.empty()) err = withGame(exe, o, project, path, part);
+        if (err.empty() && t == Target::Linux) fs::permissions(part, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec, ec);
+    }
+    if (err.empty()) { fs::rename(part, out, ec); if (ec) err = "Cannot replace " + outPath + ": is the game still running?"; }
+    if (!err.empty()) fs::remove(part, ec);
+    return err;
+}
+
+std::unique_ptr<Carried> carried() {
+    auto z = std::make_shared<ZipReader>();
+    std::string s;
+    if (!z->open(selfPath()) || !z->read("game.vxp", s)) return nullptr;
+    auto c = std::make_unique<Carried>();
+    try { c->project = Json::parse(s); } catch (std::exception&) { return nullptr; }
+    c->read = [z](const std::string& n, std::vector<uint8_t>& out) { std::string d; if (!z->read(n, d)) return false; out.assign(d.begin(), d.end()); return true; };
+    return c;
+}
+
+}  // namespace vxe::exporter

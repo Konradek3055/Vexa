@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the editor as an app for Android phones (ARM64): platform/android/build_apk.sh [out.apk]
 # Needs: ANDROID_NDK, BUILD_TOOLS (folder with aapt2, d8, zipalign, apksigner), PLATFORM (folder with android.jar), JDK 17+, cmake, ninja.
+# PLAYERS: a folder with windows-x64.exe and linux-x64, so that games for PCs can be exported too.
 # KEYSTORE, KEYSTORE_PASS, KEY_ALIAS and KEY_PASS sign it for a release; without them a throwaway key is made, good for trying it out.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -25,6 +26,9 @@ for abi in $ABIS; do mkdir -p "$WORK/apk/lib/$abi"; "$ANDROID_NDK"/toolchains/ll
 # the examples and templates; the first line of the list changes with their contents
 cp -r "$ROOT/assets/vx/." "$WORK/apk/assets/examples"; rm -rf "$WORK/apk/assets/examples/language"
 (cd "$WORK/apk/assets/examples" && files=$(find . -type f | sed 's|^\./||' | LC_ALL=C sort) && echo "$files" | tr '\n' '\0' | xargs -0 cat | sha256sum | cut -c1-32 && echo "$files") > "$WORK/apk/assets/examples.txt"
+
+# the players of the PCs, for games exported on a phone; the packages for PCs carry this APK and find them in it
+if [ -n "${PLAYERS:-}" ]; then mkdir -p "$WORK/apk/assets/players"; for f in windows-x64.exe linux-x64; do [ ! -f "$PLAYERS/$f" ] || cp "$PLAYERS/$f" "$WORK/apk/assets/players/"; done; fi
 
 cp "$ROOT/third_party/LICENCES.txt" "$WORK/apk/assets/"
 
