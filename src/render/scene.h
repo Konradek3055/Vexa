@@ -40,10 +40,14 @@ class ViewState {
 public:
     int w = 0, h = 0, now = 0;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
-    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
+    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
+    V3 lastAt, lastAhead;
+    float lastTime = 0;
+    std::vector<float> lastBones;           // rows of the bones of the last frame, and where those of an object begin
+    std::unordered_map<uint64_t, int> lastBoneAt;
     bool hasLast = false, fresh = false;    // fresh: the targets of the scene are new, the last picture is not
     std::unordered_map<uint64_t, M4> lastModel;
 };

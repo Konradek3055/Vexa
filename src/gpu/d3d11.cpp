@@ -269,10 +269,11 @@ public:
         D3D11_BLEND_DESC b = {};
         auto& t = b.RenderTarget[0];
         t.BlendEnable = d.blend != Blend::Off;
-        t.SrcBlend = d.blend == Blend::Alpha ? D3D11_BLEND_SRC_ALPHA : D3D11_BLEND_ONE;
+        const bool keep = d.blend == Blend::KeepAlpha || d.blend == Blend::KeepPremultiplied;
+        t.SrcBlend = d.blend == Blend::Alpha || d.blend == Blend::KeepAlpha ? D3D11_BLEND_SRC_ALPHA : D3D11_BLEND_ONE;
         t.DestBlend = d.blend == Blend::Add ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
-        t.SrcBlendAlpha = D3D11_BLEND_ONE;
-        t.DestBlendAlpha = t.DestBlend;
+        t.SrcBlendAlpha = keep ? D3D11_BLEND_ZERO : D3D11_BLEND_ONE;
+        t.DestBlendAlpha = keep ? D3D11_BLEND_ONE : t.DestBlend;
         t.BlendOp = t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
         t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         check(dev->CreateBlendState(&b, p->blend.GetAddressOf()), "CreateBlendState");

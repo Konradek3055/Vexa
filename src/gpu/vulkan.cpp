@@ -853,10 +853,11 @@ public:
         ba.colorWriteMask = 15;
         if (d.blend != Blend::Off) {
             ba.blendEnable = VK_TRUE;
-            ba.srcColorBlendFactor = d.blend == Blend::Alpha ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+            const bool keep = d.blend == Blend::KeepAlpha || d.blend == Blend::KeepPremultiplied;
+            ba.srcColorBlendFactor = d.blend == Blend::Alpha || d.blend == Blend::KeepAlpha ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
             ba.dstColorBlendFactor = d.blend == Blend::Add ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            ba.dstAlphaBlendFactor = d.blend == Blend::Add ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            ba.srcAlphaBlendFactor = keep ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
+            ba.dstAlphaBlendFactor = keep || d.blend == Blend::Add ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         }
         std::vector<VkPipelineColorBlendAttachmentState> bas(d.color.size(), ba);
         VkPipelineColorBlendStateCreateInfo bl{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, nullptr, 0, VK_FALSE, VK_LOGIC_OP_COPY, (uint32_t)bas.size(), bas.data(), {0, 0, 0, 0}};

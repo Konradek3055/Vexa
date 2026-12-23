@@ -32,7 +32,7 @@ cbuffer Frame : register(b0) {
     float4 Look;                    // exposure, ambient occlusion, reflections, frame number
     float4 Counts;                  // lights, shadowed spot lights, cascades, quality (0 low … 2 high)
     float4 ClusterScale;            // tiles per pixel x, y; slice = log(distance) * z + w
-    float4 More;                    // 1: light that bounces was worked out (Bounce); -, -, -
+    float4 More;                    // 1: light that bounces was worked out (Bounce); the time of the last frame; -, -
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic

@@ -115,8 +115,9 @@ struct VsOut {
 VsOut meshVs(VsIn v, uint inst : SV_InstanceID) {
     VsOut o;
     const Instance I = Instances[First + inst];
-    float3 p = v.pos, n = v.normal;
+    float3 p = v.pos, n = v.normal, was = v.pos, wasN = v.normal;
     skin(p, n, v, I.flags.y);
+    skin(was, wasN, v, I.flags.w);                     // the bones of the last frame: arms that swing do not smear
     o.world = apply(I.row0, I.row1, I.row2, float4(p, 1.0));
     // the inverse transpose of the matrix, up to its length: right normals with any scale
     const float3 c0 = cross(I.row1.xyz, I.row2.xyz), c1 = cross(I.row2.xyz, I.row0.xyz), c2 = cross(I.row0.xyz, I.row1.xyz);
@@ -128,7 +129,7 @@ VsOut meshVs(VsIn v, uint inst : SV_InstanceID) {
     o.uv = v.uv * I.pattern2.zw;
     o.pos = mul(ViewProj, float4(o.world, 1.0));
     o.now = mul(ViewProjStill, float4(o.world, 1.0));
-    o.before = mul(PrevViewProj, float4(apply(I.prev0, I.prev1, I.prev2, float4(p, 1.0)), 1.0));
+    o.before = mul(PrevViewProj, float4(apply(I.prev0, I.prev1, I.prev2, float4(was, 1.0)), 1.0));
     o.id = First + inst;
     return o;
 }
@@ -417,7 +418,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
     const float f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
     col = lerp(col, Fog.rgb, f * f * (3.0 - 2.0 * f));
     float alpha = s.alpha;
-    if ((flags & BLENDED) == 0) alpha = 1.0;
+    if ((flags & BLENDED) == 0) alpha = 0.0;            // alpha of the picture: how much of it is see-through, for the anti-aliasing
     return float4(col, alpha);
 }
 
@@ -436,6 +437,12 @@ struct Blade { precise float4 pos : SV_Position; float3 world : TEXCOORD0; float
 
 float2 hash22(float2 p) { float3 q = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return frac((q.xx + q.yz) * q.zy); }
 
+/** How far the wind bends a blade at a time. */
+float2 sway(float2 at, float2 dir, float turn, float r, float time) {
+    const float gust = noise3(float3(at * 0.09 - time * float2(0.9, 0.55), time * 0.12)), flutter = sin(time * (2.5 + r * 2.0) + turn * 3.0 + at.x) * 0.06;
+    return dir * (0.22 + 0.3 * r) + float2(0.85, 0.5) * (gust * gust * 0.9 + flutter);
+}
+float3 blade(float2 bend, float tall, float t) { return float3(0, 1, 0) * tall * t * (1.0 - 0.28 * dot(bend, bend) * t) + float3(bend.x, 0.0, bend.y) * tall * t * t; }
 Blade grassVs(uint v : SV_VertexID, uint id : SV_InstanceID) {
     Blade o;
     o.pos = float4(0.0, 0.0, -1.0, 0.0); o.world = 0.0; o.normal = float3(0, 1, 0); o.now = o.before = 1.0; o.up = 0.0; o.tint = 0.0;
@@ -470,18 +477,18 @@ Blade grassVs(uint v : SV_VertexID, uint id : SV_InstanceID) {
     else { const uint s = tri / 2; const bool second = (tri & 1) != 0; const uint row = second ? (corner == 0 ? 0 : 1) : (corner == 2 ? 1 : 0); across = second ? (corner == 1 ? 1.0f : corner == 0 ? 1.0f : -1.0f) : (corner == 0 ? -1.0f : corner == 1 ? 1.0f : -1.0f); t = (s + row) / segs; }
     const float turn = r.x * 6.2831853;
     const float2 dir = float2(cos(turn), sin(turn));
-    const float gust = noise3(float3(at * 0.09 - SunDir.w * float2(0.9, 0.55), SunDir.w * 0.12)), flutter = sin(SunDir.w * (2.5 + r2.x * 2.0) + turn * 3.0 + at.x) * 0.06;
-    const float2 bend = dir * (0.22 + 0.3 * r2.x) + float2(0.85, 0.5) * (gust * gust * 0.9 + flutter);
+    const float2 bend = sway(at, dir, turn, r2.x, SunDir.w), was = sway(at, dir, turn, r2.x, More.y);
     const float width = GrassLook.y * (0.7 + 0.6 * r.y) * (1.0 - t * t * 0.85) * (1.0 + dist * 0.035);
     const float3 sideways = float3(-dir.y, 0.0, dir.x);
-    o.world = root + float3(0, 1, 0) * tall * t * (1.0 - 0.28 * dot(bend, bend) * t) + float3(bend.x, 0.0, bend.y) * tall * t * t + sideways * across * width - n * 0.03;
+    const float3 edge = sideways * across * width - n * 0.03;
+    o.world = root + blade(bend, tall, t) + edge;
     // mostly the light of the ground under it: a meadow is one soft surface, not a million mirrors
     o.normal = normalize(n + sideways * across * 0.45 + float3(bend.x, 0.0, bend.y) * -0.25 * t);
     o.up = t;
     o.tint = lerp(GrassColor.rgb, GrassColor.rgb * float3(1.55, 1.22, 0.75), saturate(patchy * 1.3 - 0.35)) * (0.75 + 0.5 * r2.x);
     o.pos = mul(ViewProj, float4(o.world, 1.0));
     o.now = mul(ViewProjStill, float4(o.world, 1.0));
-    o.before = mul(PrevViewProj, float4(o.world, 1.0));
+    o.before = mul(PrevViewProj, float4(root + blade(was, tall, t) + edge, 1.0));
     return o;
 }
 
@@ -525,13 +532,14 @@ VsOut waterVs(VsIn v, uint inst : SV_InstanceID) {
     VsOut o;
     const Instance I = Instances[First + inst];
     o.world = apply(I.row0, I.row1, I.row2, float4(v.pos, 1.0));
-    float3 n;
+    float3 n, m;
+    const float3 was = o.world + waves(o.world.xz, I.pattern.x, I.pattern.y, I.pattern.z, More.y, m);
     o.world += waves(o.world.xz, I.pattern.x, I.pattern.y, I.pattern.z, SunDir.w, n);
     o.normal = n;
     o.local = o.world; o.localNormal = n; o.uv = v.uv;
     o.pos = mul(ViewProj, float4(o.world, 1.0));
     o.now = mul(ViewProjStill, float4(o.world, 1.0));
-    o.before = o.now;
+    o.before = mul(PrevViewProj, float4(was, 1.0));
     o.id = First + inst;
     return o;
 }
@@ -547,6 +555,9 @@ float2 ripple(float2 p, float t) {          // the slope of small waves
     }
     return g;
 }
+
+/** Afterwards, into motion and depth: for the anti-aliasing the surface of the water is what one sees there, not the ground under it. */
+float2 waterMotionPs(VsOut i) : SV_Target { return (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5); }
 
 float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     const Instance I = Instances[i.id];

@@ -59,7 +59,8 @@ struct PassDesc {
 
 enum class Cull : uint8_t { None, Back, Front };
 enum class Cmp : uint8_t { Always, Greater, GreaterEqual, Equal, Less, LessEqual };
-enum class Blend : uint8_t { Off, Alpha, Premultiplied, Add };
+/** Keep…: the same, but alpha of the target stays (in the picture of the scene it says how much of a pixel is see-through). */
+enum class Blend : uint8_t { Off, Alpha, Premultiplied, Add, KeepAlpha, KeepPremultiplied };
 enum class Topology : uint8_t { Triangles, Lines };
 /** Vertex layouts. Mesh: position 3, normal 3, uv 2 (floats). Skin: + bones 4, weights 4 in a second stream. Flat: position 2, uv 2, colour RGBA8. Line: position 3, colour 4. */
 enum class Layout : uint8_t { None, Mesh, MeshSkin, Flat, Line };

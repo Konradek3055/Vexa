@@ -7,6 +7,7 @@ Texture2D T2 : PASS(2);
 Texture2D T3 : PASS(3);
 Texture2DArray<float> SunShadow : PASS(4);
 TextureCube Cube : PASS(5);
+Texture2D T7 : PASS(7);
 cbuffer PassData : register(b1) { float4 A; float4 B; float4 C; float4 D; };
 
 Full fullVs(uint id : SV_VertexID) {
@@ -19,7 +20,7 @@ Full fullVs(uint id : SV_VertexID) {
 
 float4 skyPs(Full i) : SV_Target {
     const float3 dir = normalize(worldAt(i.uv, 0.5) - CamPos.xyz);
-    return float4(skyColor(dir, true), 1.0);
+    return float4(skyColor(dir, true), 0.0);
 }
 
 // ---- light from the surroundings: the sky as a cube, blurred for rough surfaces; A.x face, A.y roughness, A.z size of the source
@@ -251,7 +252,8 @@ float4 hazeOverPs(Full i) : SV_Target {
     return float4(sum.rgb, 1.0 - sum.a);                            // drawn over the picture: light + picture × what gets through
 }
 
-// ---- temporal anti-aliasing: T0 this frame, T1 the result so far, T2 motion, T3 depth
+// ---- temporal anti-aliasing and upscaling: every frame shows other points of the scene, together they are a finer picture.
+// T0 this frame (alpha: how much of it is see-through), T1 the picture so far (alpha: how sure it is), T2 motion, T3 depth, T7 what was seen in the last frame
 float3 yco(float3 c) { return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0.0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25))); }
 float3 rgb(float3 c) { return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 float3 squeeze(float3 c) { return c / (1.0 + luma(c)); }
@@ -268,38 +270,69 @@ float3 history(float2 uv) {
     r += float4(T1.SampleLevel(Clamp, float2(t12.x, t3.y), 0).rgb, 1.0) * (w12.x * w3.y);
     return max(r.rgb / r.a, 0.0);
 }
-// A.x there is a last picture; A.y the scene is drawn smaller than the result: every frame brings other points of it, together they are the full picture;
-// A.zw how far the scene was moved in this frame, in its pixels; B size of the result
-float4 taaPs(Full i) : SV_Target {
-    const bool grow = A.y > 0.5;
+struct Smooth { float4 color : SV_Target0; float2 seen : SV_Target1; };           // seen: distance, how fast it moved on the screen
+static const float SURE = 32.0;             // frames that a pixel can remember
+static const float SKY = 50000.0;
+// A.x there is a last picture; A.y pixels of the result for one of the scene, along a side; A.zw how far the scene was moved in this frame, in its pixels; B size of the result
+Smooth taaPs(Full i) {
+    Smooth o;
     const float2 spot = i.uv * Screen.xy + A.zw;                    // where this point lies in the picture of this frame
-    const int2 px = grow ? int2(floor(spot)) : int2(i.pos.xy);
-    float sharp = 0.0, total = 0.0;
-    float3 around = 0.0;
-    float3 m1 = 0.0, m2 = 0.0, now = 0.0;
-    float best = -1.0;
+    const int2 px = int2(floor(spot));
+    float3 m1 = 0.0, m2 = 0.0, now = 0.0, lo = 1e9, hi = -1e9;
+    float total = 0.0, near = 0.0, glass = 0.0, best = -1.0;
     int2 at = px;
     [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) {
         const int2 q = clamp(px + int2(x, y), 0, int2(Screen.xy) - 1);
-        const float3 c = yco(squeeze(T0.Load(int3(q, 0)).rgb));
-        if (x == 0 && y == 0) now = c;
-        if (grow) { const float2 d = float2(px + int2(x, y)) + 0.5 - spot; const float w = exp(-2.9 * dot(d, d)); around += c * w; total += w; sharp = max(sharp, w); }
+        const float4 s = T0.Load(int3(q, 0));
+        const float3 c = yco(squeeze(max(s.rgb, 0.0)));
+        const float2 d = float2(px + int2(x, y)) + 0.5 - spot;
+        const float w = exp(-2.9 * dot(d, d));                      // what lies nearer to this point says more about it
+        now += c * w; total += w; near = max(near, w);
+        glass += s.a * w;
         m1 += c; m2 += c * c;
-        const float d = T3.Load(int3(q, 0)).r;
-        if (d > best) { best = d; at = q; }                         // the nearest neighbour decides how the pixel moves: smooth edges
+        lo = min(lo, c); hi = max(hi, c);
+        const float z = T3.Load(int3(q, 0)).r;
+        if (z > best) { best = z; at = q; }                         // the nearest neighbour decides how the pixel moves: smooth edges
     }
-    if (grow) now = around / total;
-    const float2 motion = best <= 0.0 ? i.uv - toUv(mul(PrevViewProj, float4(worldAt(i.uv, 1e-6), 1.0)).xy / mul(PrevViewProj, float4(worldAt(i.uv, 1e-6), 1.0)).w) : T2.Load(int3(at, 0)).xy;
+    now /= total;
+    glass = saturate(glass / total);
+    // how the point moved, and how far from the camera it was
+    const float2 atUv = (float2(at) + 0.5) * Screen.zw;
+    const float4 was = mul(PrevViewProj, float4(worldAt(best > 0.0 ? atUv : i.uv, max(best, 1e-6)), 1.0));
+    const float2 motion = best > 0.0 ? T2.Load(int3(at, 0)).xy : i.uv - toUv(was.xy / was.w);
     const float2 uv = i.uv - motion;
-    if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) return float4(unsqueeze(rgb(now)), 1.0);
+    const float moved = length(motion * B.xy);
+    o.seen = float2(best > 0.0 ? min(distanceOf(best), SKY) : SKY, moved);
+    // a pixel of the scene that lies far from this one says little: early on it still has to do
+    const float weight = max(near, 0.02);
+    if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) { o.color = float4(unsqueeze(max(rgb(now), 0.0)), weight / SURE); return o; }
+    // did it lie behind something? then the picture so far shows that thing and is worth nothing here
+    const float expected = best > 0.0 ? min(was.w, SKY) : SKY;
+    float differs = 1e9, speed = moved;
+    [unroll] for (int k = 0; k < 5; k++) {
+        const float2 beside = float2(k == 1 ? 1 : k == 2 ? -1 : 0, k == 3 ? 1 : k == 4 ? -1 : 0) * Screen.zw;
+        const float2 d = T7.SampleLevel(Point, uv + beside, 0).rg;
+        differs = min(differs, abs(d.x - expected) / max(min(d.x, expected), 0.05));
+        speed = max(speed, d.y);                                    // something that moved away counts as well
+    }
+    // thin things are hit in one frame and missed in the next: while nothing moves that means nothing
+    float sure = T1.SampleLevel(Clamp, uv, 0).a * SURE * (1.0 - smoothstep(0.08, 0.25, differs) * saturate(speed * 2.0 - 0.1));
+    // colours that cannot be here are pulled to those around
     m1 /= 9.0; m2 /= 9.0;
-    const float3 dev = sqrt(max(m2 - m1 * m1, 0.0)) * 1.25, old = yco(squeeze(history(uv)));
-    const float3 off = old - m1, unit = abs(off / max(dev, 1e-4));
+    const float still = 1.0 - saturate(speed * 0.5), room = lerp(lerp(1.0, A.y > 1.01 ? 2.6 : 1.7, still), 0.7, glass);
+    const float3 dev = sqrt(max(m2 - m1 * m1, 0.0)) * room, a = lerp(max(lo, m1 - dev), m1 - dev, still), b = lerp(min(hi, m1 + dev), m1 + dev, still), mid = (a + b) * 0.5, wide = max((b - a) * 0.5, 1e-4);
+    const float3 old = yco(squeeze(history(uv))), off = old - mid, unit = abs(off / wide);
     const float far = max(unit.x, max(unit.y, unit.z));
-    const float3 kept = far > 1.0 ? m1 + off / far : old;           // what cannot belong here is pulled to the colours around
-    const float speed = saturate(length(motion * B.xy) * 0.05);
-    if (grow) return float4(unsqueeze(max(rgb(lerp(kept, now, lerp(0.09, 0.25, speed) * (0.25 + 0.75 * sharp))), 0.0)), 1.0);       // a point far from the middle of this pixel says little about it
-    return float4(unsqueeze(max(rgb(lerp(kept, now, lerp(0.07, 0.2, speed))), 0.0)), 1.0);
+    // one miss of a thin wire is not a change of the picture: a pixel that is sure gives way slowly at first, and quickly when it goes on
+    const float trust = still * saturate(sure / SURE * 1.6 - 0.35) * 0.9;
+    const float3 kept = far > 1.0 ? lerp(mid + off / far, old, trust) : old;
+    sure /= 1.0 + min(max(far - 1.0, 0.0), 4.0) * lerp(0.35, 0.05, still);          // the more it was pulled, the less it knows
+    sure = min(sure, lerp(SURE, 9.0, saturate(moved * 0.06)) * (1.0 - glass * 0.85));
+    // single points that light up and go out again count less while nothing moves
+    const float change = abs(now.x - kept.x) / max(max(now.x, kept.x), 0.15);
+    const float part = weight / (sure + weight) * lerp(1.0 - 0.6 * change, 1.0, saturate(speed + glass));
+    o.color = float4(unsqueeze(max(rgb(lerp(kept, now, part)), 0.0)), min(sure + weight, SURE) / SURE);
+    return o;
 }
 
 // ---- glow: smaller and smaller copies, added up again; A.xy texel of the source, A.z first step, A.w threshold

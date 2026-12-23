@@ -171,7 +171,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -205,13 +205,13 @@ void SceneRenderer::pace(float s, float want) {
 void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH) {
     if (v.w == w && v.h == h && v.outW == outW && v.outH == outH) return;
     // only the scene changed its size: the picture so far stays
-    Texture* keep[2] = {};
+    Texture *keep[2] = {}, *far[2] = {};
     const bool same = v.outW == outW && v.outH == outH;
     std::vector<Texture*> glow;
     const ViewState before = v;
-    if (same) { std::swap(keep[0], v.history[0]); std::swap(keep[1], v.history[1]); glow.swap(v.glow); }
+    if (same) { std::swap(keep[0], v.history[0]); std::swap(keep[1], v.history[1]); std::swap(far[0], v.far[0]); std::swap(far[1], v.far[1]); glow.swap(v.glow); }
     drop(v);
-    if (same) { v.now = before.now; v.lastViewProj = before.lastViewProj; v.hasLast = before.hasLast; v.lastModel = before.lastModel; v.glow = glow; v.fresh = true; }
+    if (same) { v.now = before.now; v.lastViewProj = before.lastViewProj; v.hasLast = before.hasLast; v.lastModel = before.lastModel; v.lastAt = before.lastAt; v.lastAhead = before.lastAhead; v.lastTime = before.lastTime; v.lastBones = before.lastBones; v.lastBoneAt = before.lastBoneAt; v.glow = glow; v.fresh = true; }
     v.w = w; v.h = h; v.outW = outW; v.outH = outH;
     auto make = [&](Format f, int tw, int th, const char* name, uint8_t use = SAMPLED | TARGET) { return dev.texture({std::max(1, tw), std::max(1, th), f, 1, 1, use, false, name}); };
     const int hw = (w + 1) / 2, hh = (h + 1) / 2;
@@ -221,6 +221,7 @@ void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH) 
     v.color = make(COLOR, w, h, "light");
     v.history[0] = keep[0] ? keep[0] : make(COLOR, outW, outH, "history 0");
     v.history[1] = keep[1] ? keep[1] : make(COLOR, outW, outH, "history 1");
+    for (int i = 0; i < 2; i++) v.far[i] = far[i] ? far[i] : make(Format::RG16F, outW, outH, "distances");
     v.mask = make(Format::R8, w, h, "selection");
     if (quality.occlusion) { v.aoRaw = make(Format::R8, hw, hh, "occlusion raw"); v.ao = make(Format::R8, w, h, "occlusion"); }
     if (quality.reflections) v.reflect = quality.smallMirror ? make(COLOR, hw, hh, "reflections") : make(COLOR, w, h, "reflections");
@@ -606,6 +607,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     makeTargets(v, W, H, outW, outH);
     const bool smooth = fd.smooth;
     v.now++;
+    {
+        // a cut: the camera is somewhere else at once, nothing of the last picture fits
+        const V3 a(-fd.view.m[2], -fd.view.m[6], -fd.view.m[10]);
+        if (v.hasLast && ((fd.camPos - v.lastAt).len() > 6 || a.dot(v.lastAhead) < 0.8f)) v.hasLast = false;
+    }
 
     // ---- camera
     const float NEAR = 0.08f;
@@ -652,6 +658,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     batches.clear();
     spheres.assign(order.size(), {});
     std::unordered_map<uint64_t, M4> models;
+    std::unordered_map<uint64_t, int> boneAt;
     models.reserve(order.size());
     uint64_t lastKey = 0;
     bool selection = false;
@@ -694,7 +701,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (blended) f |= BLENDED;
         if (mirrored) f |= MIRRORED;
         o.flags[0] = f;
-        o.flags[1] = (uint32_t)std::max(0, it.boneOffset);
+        o.flags[1] = o.flags[3] = (uint32_t)std::max(0, it.boneOffset);
+        if (skinned && it.id) {
+            if (const auto was = v.lastBoneAt.find(it.id); was != v.lastBoneAt.end() && v.hasLast && (size_t)(was->second + it.boneCount) * 12 <= v.lastBones.size()) o.flags[3] = (uint32_t)(fd.bones.size() / 16) + (uint32_t)was->second;
+            boneAt.emplace(it.id, it.boneOffset);
+        }
         const float s = std::sqrt(std::max({it.model.dir(V3(1, 0, 0)).dot(it.model.dir(V3(1, 0, 0))), it.model.dir(V3(0, 1, 0)).dot(it.model.dir(V3(0, 1, 0))), it.model.dir(V3(0, 0, 1)).dot(it.model.dir(V3(0, 0, 1)))}));
         spheres[n] = {it.model.point(g.center), g.radius * s, it.castShadow, it.selected, skinned};
         if (g.lodCount > 1) {
@@ -721,7 +732,12 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     {
         std::vector<float> b(fd.bones.size() / 16 * 12);
         for (size_t i = 0; i < fd.bones.size() / 16; i++) { M4 m; std::memcpy(m.m, &fd.bones[i * 16], 64); rows(m, &b[i * 12]); }
+        const size_t own = b.size();
+        if (v.hasLast) b.insert(b.end(), v.lastBones.begin(), v.lastBones.end());                                       // behind them those of the last frame
         fill(bones, BufUse::Storage, b.data(), b.size() * 4, 16);
+        b.resize(own);
+        v.lastBones.swap(b);
+        v.lastBoneAt.swap(boneAt);
     }
 
     // ---- sun: each cascade covers a part of the view, farther ones more and more
@@ -843,7 +859,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
     const bool bounced = quality.rays || quality.bounce;
-    fb.more = {bounced ? 1.0f : 0.0f};
+    fb.more = {bounced ? 1.0f : 0.0f, v.hasLast ? v.lastTime : fd.time};
     fb.clusterScale = {(float)TILES_X / (float)W, (float)TILES_Y / (float)H, zk, -std::log(zNear) * zk};
     dev.constants(0, &fb, sizeof fb);
     updateSky(fd);
@@ -952,7 +968,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const float k[16] = {quality.level > 1 ? 24.0f : 12.0f, std::min(120.0f, reach)};
         full("hazePs", {v.depth, {}, {}, {}, sunMap}, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze");
         const float b[16] = {1 / (float)v.haze->d.w, 1 / (float)v.haze->d.h};
-        full("hazeOverPs", {v.depth, v.haze}, b, sizeof b, {v.color, 0, 0, Load::Keep}, COLOR, Blend::Premultiplied, "haze");
+        full("hazeOverPs", {v.depth, v.haze}, b, sizeof b, {v.color, 0, 0, Load::Keep}, COLOR, Blend::KeepPremultiplied, "haze");
     }
     if (!waters.empty()) {
         if (!v.under) v.under = dev.texture({v.w, v.h, COLOR, 1, 1, SAMPLED | TARGET, false, "under water"});
@@ -969,7 +985,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.pass(p);
         dev.bind(dev.set(0, lit));
         PipeDesc d;
-        d.vs = "waterVs"; d.ps = "waterPs"; d.layout = Layout::Mesh; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual; d.blend = Blend::Alpha;
+        d.vs = "waterVs"; d.ps = "waterPs"; d.layout = Layout::Mesh; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual; d.blend = Blend::KeepAlpha;
         dev.bind(dev.pipeline(d));
         std::vector<View> s(8);
         s[5] = v.under; s[6] = v.depth;
@@ -1021,11 +1037,47 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
 
+    if (!waters.empty() && smooth) {
+        PassDesc p;
+        p.color = {{v.motion, 0, 0, Load::Keep}};
+        p.depth = {v.depth, 0, 0, Load::Keep};
+        p.name = "water";
+        dev.pass(p);
+        dev.bind(dev.set(0, none));
+        PipeDesc d;
+        d.vs = "waterVs"; d.ps = "waterMotionPs"; d.layout = Layout::Mesh; d.color = {Format::RG16F}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual; d.depthWrite = true;
+        dev.bind(dev.pipeline(d));
+        for (size_t i = 0; i < waters.size(); i++) {
+            const Mesh& g = own->meshes[(size_t)fd.items[(size_t)waters[i]].mesh];
+            dev.vertices(g.verts);
+            dev.indices(g.index);
+            const uint32_t c[4] = {(uint32_t)(order.size() + i)};
+            dev.constants(2, c, sizeof c);
+            dev.drawIndexed(g.lods[0].count, 0);
+        }
+        dev.endPass();
+    }
+
     // ---- the picture becomes smooth, glows, gets its tones
     Texture* result = v.history[v.now & 1];
-    {
-        const float k[16] = {smooth && v.hasLast ? 1.0f : 0.0f, grow ? 1.0f : 0.0f, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
-        full("taaPs", {v.color, v.history[(v.now + 1) & 1], v.motion, v.depth}, k, sizeof k, {result}, COLOR, Blend::Off, "anti-aliasing");
+    if (!smooth && !grow) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");          // every pixel as it was drawn
+    else {
+        const float k[16] = {smooth && v.hasLast ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
+        Texture *before = v.history[(v.now + 1) & 1], *beforeFar = v.far[(v.now + 1) & 1];
+        PassDesc p;
+        p.color = {{result}, {v.far[v.now & 1]}};
+        p.reads = {v.color, before, v.motion, v.depth, beforeFar};
+        p.name = "anti-aliasing";
+        dev.pass(p);
+        PipeDesc d;
+        d.vs = "fullVs"; d.ps = "taaPs"; d.color = {COLOR, Format::RG16F};
+        dev.bind(dev.pipeline(d));
+        dev.constants(1, k, sizeof k);
+        std::vector<View> in(16);
+        in[0] = v.color; in[1] = before; in[2] = v.motion; in[3] = v.depth; in[7] = beforeFar;
+        dev.bind(dev.set(0, in));
+        dev.draw(3);
+        dev.endPass();
     }
     const bool glow = fd.bloom > 0 && !v.glow.empty();
     if (glow) {
@@ -1099,6 +1151,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
     v.lastViewProj = fb.viewProjStill;
+    v.lastAt = fd.camPos;
+    v.lastAhead = ahead;
+    v.lastTime = fd.time;
     v.hasLast = true;
     v.fresh = false;
     (void)right; (void)up;

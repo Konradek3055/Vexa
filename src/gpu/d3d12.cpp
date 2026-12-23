@@ -553,10 +553,11 @@ public:
             auto& b = c.BlendState.RenderTarget[i];
             b.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
             b.BlendEnable = d.blend != Blend::Off;
-            b.SrcBlend = d.blend == Blend::Alpha ? D3D12_BLEND_SRC_ALPHA : D3D12_BLEND_ONE;
+            const bool keep = d.blend == Blend::KeepAlpha || d.blend == Blend::KeepPremultiplied;
+            b.SrcBlend = d.blend == Blend::Alpha || d.blend == Blend::KeepAlpha ? D3D12_BLEND_SRC_ALPHA : D3D12_BLEND_ONE;
             b.DestBlend = d.blend == Blend::Add ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
-            b.SrcBlendAlpha = D3D12_BLEND_ONE;
-            b.DestBlendAlpha = b.DestBlend;
+            b.SrcBlendAlpha = keep ? D3D12_BLEND_ZERO : D3D12_BLEND_ONE;
+            b.DestBlendAlpha = keep ? D3D12_BLEND_ONE : b.DestBlend;
             b.BlendOp = b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
             b.LogicOp = D3D12_LOGIC_OP_NOOP;
         }
