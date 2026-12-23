@@ -78,6 +78,7 @@ jobs:
           ./build/shot tests/engine/world.vx - 440 0 0 0 none | tee world.txt; ! grep -q FAIL world.txt && grep -q 'world: done' world.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/ragdoll.vx - 420 0 0 0 none | tee ragdoll.txt; ! grep -q FAIL ragdoll.txt && grep -q 'ragdoll: done' ragdoll.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/film.vxp - 345 0 0 0 none | tee film.txt; ! grep -q FAIL film.txt && grep -q 'film: done' film.txt
+          python3 tests/import/check.py build/shot
           VXE_ASSETS=assets/vx ./build/shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz | grep -q 'calls:'
       - name: Visual scripts
         run: python3 tests/engine/graphs.py ./build/vxengine

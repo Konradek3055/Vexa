@@ -419,16 +419,29 @@ void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
         if (g.count < 600) continue;
         job.mesh = (int)i;
         job.version = g.version;
-        job.work = std::async(std::launch::async, [verts = meshes[i].verts, idx = meshes[i].idx, lock = meshes[i].keepBorder]() mutable {
+        job.work = std::async(std::launch::async, [verts = meshes[i].verts, skin = meshes[i].skin, idx = meshes[i].idx, lock = meshes[i].keepBorder]() mutable {
             std::vector<SceneAssets::Lod> lods;
             const size_t n = verts.size() / 8, all = idx.size();
-            const float scale = meshopt_simplifyScale(verts.data(), n, 32), weights[5] = {0.4f, 0.4f, 0.4f, 0.2f, 0.2f};
+            const float scale = meshopt_simplifyScale(verts.data(), n, 32);
+            // A model with bones is straight at rest and bends later: what hangs on different bones must not become one. Every bone gets a direction
+            // of its own, a vertex the mix of them, and corners that differ in it are kept apart like those that differ in their normal.
+            const bool bends = skin.size() == n * 8;
+            const size_t wide = bends ? 11 : 5;
+            std::vector<float> with(n * wide);
+            for (size_t v = 0; v < n; v++) {
+                std::copy_n(&verts[v * 8 + 3], 5, &with[v * wide]);
+                if (bends) for (int j = 0; j < 4; j++) {
+                    uint32_t h = (uint32_t)skin[v * 8 + (size_t)j] * 2654435761u + 12345u;
+                    for (size_t a = 5; a < wide; a++) { h ^= h << 13; h ^= h >> 17; h ^= h << 5; with[v * wide + a] += skin[v * 8 + 4 + (size_t)j] * ((float)(h >> 8) / 8388608.0f - 1); }
+                }
+            }
+            const float weights[11] = {0.4f, 0.4f, 0.4f, 0.2f, 0.2f, 1, 1, 1, 1, 1, 1};
             std::vector<uint32_t> out(all), from = idx;
             float before = 0;
             for (int k = 0; k < 3; k++) {
                 float error = 0;
                 const size_t want = from.size() / 9 * 3;                                      // a third of the last one
-                const size_t m = meshopt_simplifyWithAttributes(out.data(), from.data(), from.size(), verts.data(), n, 32, &verts[3], 32, weights, 5, nullptr, want, k == 0 ? 0.01f : k == 1 ? 0.03f : 0.08f, lock ? meshopt_SimplifyLockBorder : 0, &error);
+                const size_t m = meshopt_simplifyWithAttributes(out.data(), from.data(), from.size(), verts.data(), n, 32, with.data(), wide * 4, weights, wide, nullptr, want, k == 0 ? 0.01f : k == 1 ? 0.03f : 0.08f, lock ? meshopt_SimplifyLockBorder : 0, &error);
                 if (m < 36 || m > from.size() * 3 / 4) break;
                 before = std::max(before, error * scale);
                 lods.push_back({(int)idx.size(), (int)m, before});

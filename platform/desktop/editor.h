@@ -479,9 +479,20 @@ private:
     Thumb& thumb(const AssetItem& a);
     void makeThumb(const std::string& name, const std::string& kind, Thumb& t);
     void importFile(const std::string& file, bool embed);
+    /** Files of other programs are read on a thread of their own. `asset`: this model is made anew; `own`: the file is a copy that may go afterwards. */
+    void bring(const std::string& file, bool embed, const std::string& asset = "", bool own = false);
+    void bringing();
+    struct Bringing;
+    std::deque<std::shared_ptr<Bringing>> brought;
+    std::set<std::string> refused;                              // files that could not be read, with their time: not again and again
+    std::map<std::string, double> watched;
+    double sourcesAt = 0;
     bool assetField(const char* label, Json& obj, const char* key, const char* kind);
     void dropAssetOnScene(const std::string& name, const std::string& kind, V3 at, int targetId);
 };
+
+/** What can be imported, for the dialog. */
+inline constexpr const char* IMPORT_FILES = "Assets|*.glb;*.gltf;*.obj;*.blend;*.fbx;*.stl;*.ply;*.usd;*.usda;*.usdc;*.usdz;*.abc;*.dae;*.unitypackage;*.unity;*.prefab;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|All files|*.*";
 
 /** File dialog of the system (Windows); elsewhere an empty text = use the text field. */
 

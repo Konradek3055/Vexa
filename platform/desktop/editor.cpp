@@ -848,6 +848,7 @@ void Editor::frame(float dt) {
     fps = 1 / std::max(frameTime, 1e-4f);
     if (statusTime > 0) statusTime -= dt;
     renderer.pace(dt, goal());
+    bringing();
     if (!play) keepCopy();
     lookAtFile();
     shell.busy = play || exporting.valid() || (filmOn() && (room->playing || room->maker));
@@ -959,7 +960,7 @@ void Editor::menuBar() {
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Import asset…")) {
-            std::string p = openFileDialog("Assets|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|All files|*.*", false);
+            std::string p = openFileDialog(IMPORT_FILES, false);
             if (!p.empty()) dropFiles({p}); else showImport = true;
         }
         if (ImGui::MenuItem("Screenshot of the scene (PNG)", "F12")) {
@@ -1020,7 +1021,7 @@ void Editor::menuBar() {
             scanAssets();
             bool any = false;
             for (auto& a : assetList) if (a.kind == "model") { any = true; if (ImGui::MenuItem(a.name.c_str())) dropAssetOnScene(a.name, "model", pivot(), 0); }
-            if (!any) ImGui::TextDisabled("No models – import .glb/.gltf/.obj (drag a file onto the window)");
+            if (!any) ImGui::TextDisabled("No models – drag a file onto the window: .blend, .fbx, .glb, .obj…");
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Prefab")) {
@@ -1634,7 +1635,7 @@ void Editor::dialogs() {
     }
     if (showImport) { ImGui::OpenPopup("Import asset"); showImport = false; }
     if (ImGui::BeginPopupModal("Import asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("File of a model (.glb .gltf .obj), an image (.png .jpg) or a sound (.wav .mp3 .ogg):");
+        ImGui::TextUnformatted("A model (.glb .gltf .obj .fbx .blend .stl .ply .usdz), a package of Unity, a picture or a sound:");
         ImGui::TextDisabled("The easy way: drag files from the Explorer onto the editor window.");
         ImGui::SetNextItemWidth(520);
         ImGui::InputText("##p", &importPath);

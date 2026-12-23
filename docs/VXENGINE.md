@@ -172,6 +172,20 @@ the texts to translate, the file goes beside the others and appears in the list.
 ## Assets and graphics
 
 * Models glTF 2.0 / GLB (meshes, PBR materials, textures, skeletons, animations) and OBJ + MTL.
+* Files of other programs are imported like any other file (Import…, dragged onto the window, `asset_import` of MCP) and become `.glb` in the project:
+
+  | File | What comes along |
+  | --- | --- |
+  | `.blend` | With Blender installed everything that Blender exports: modifiers, bones, animations. Without it (also on phones): meshes, materials with pictures, places, collections (tried with files of Blender 3.6, 4.2 and 5.3) |
+  | `.fbx` | Meshes, materials, pictures (inside or beside it), bones, all animations; not blend shapes |
+  | `.stl`, `.ply` | The mesh (3D printing, scans); Z up becomes Y up |
+  | `.usd`, `.usda`, `.usdc`, `.usdz`, `.abc`, `.dae` | Only through an installed Blender; Collada (`.dae`) only up to Blender 4 |
+  | `.unitypackage`, `.unity`, `.prefab` | Prefabs as models with their materials (Built-in, URP, HDRP), scenes with models, lights, camera and simple bodies, sounds, pictures. Scripts, shaders, particles, terrains and animators stay in Unity. A `.unity` or `.prefab` has to lie in its project (the folder with `Assets`) |
+  | Unreal | `.uasset` is a closed format that only Unreal reads. In Unreal: right click on the asset, *Asset Actions → Export*, choose `.fbx` or `.glb`; that file is imported here |
+
+  Blender is not a part of Vexa: when it is installed, it is started in the background (*Settings → General → Blender*), and programs hidden in `.blend` files do not run.
+  A model remembers the file it came from. Save it again in the other program and the model in the project follows by itself; a `.blend` or `.fbx` that is put into the
+  folder of the project is imported without asking. Pictures that Blender computes (procedural colours) have to be baked first; the Console says what did not come along.
 * Animations: `e.play("Run", fade=0.25, speed=1, loop=True)`, `e.stop_anim()`, `e.animations()`, `e.bone("Head")`,
   attachment to a bone: the field `parent_bone`.
 * Boxes have round, slightly worn edges and pictures without a normal map get a little relief; how much is `surface_life` of the world (0: none).

@@ -8,6 +8,8 @@
 #include <sstream>
 
 #include "../src/engine/engine.h"
+#include "../src/app/convert/convert.h"
+#include "../src/app/project.h"
 #include "../src/render/scene.h"
 
 /** A player that never sits still: walks about, jumps, touches different places of the screen. */
@@ -20,7 +22,32 @@ static vxe::Input player(int i, int w, int h) {
     return in;
 }
 
+/** shot --convert model.fbx model.glb: what the editor does with files of other programs. VXE_BLENDER: which Blender; "no" = without one. */
+static int convertFile(const std::string& from, const std::string& to) {
+    if (const char* b = getenv("VXE_BLENDER")) vxe::convert::setBlender(b);
+    const vxe::convert::Converted r = vxe::convert::toGlb(from);
+    for (const std::string& n : r.notes) printf("note: %s\n", n.c_str());
+    if (!r.error.empty()) { fprintf(stderr, "%s\n", r.error.c_str()); return 1; }
+    std::ofstream f(to, std::ios::binary);
+    f.write((const char*)r.glb.data(), (std::streamsize)r.glb.size());
+    printf("%zu bytes%s\n", r.glb.size(), r.byBlender ? " by Blender" : "");
+    return f ? 0 : 1;
+}
+
 static int run(int argc, char** argv) {
+    if (argc == 4 && std::string(argv[1]) == "--convert") return convertFile(argv[2], argv[3]);
+    if (argc == 4 && std::string(argv[1]) == "--unity") {        // a package of Unity into a new project
+        vxe::Json p = vxe::project::create("Unity");
+        const auto b = vxe::project::importUnity(p, argv[3], argv[2]);
+        for (const std::string& n : b.notes) printf("note: %s\n", n.c_str());
+        for (const std::string& n : b.models) printf("model %s\n", n.c_str());
+        for (const std::string& n : b.scenes) printf("scene %s\n", n.c_str());
+        std::string e = b.error;
+        if (!b.scenes.empty()) p.ref("settings").set("start_scene", b.scenes[0]);
+        if (e.empty()) vxe::project::save(argv[3], p, e);
+        if (!e.empty()) fprintf(stderr, "%s\n", e.c_str());
+        return !e.empty();
+    }
     if (argc < 3) { puts("shot game.vx|project.vxp prefix [frames] [width] [height] [every] [vulkan|d3d12|d3d11|auto|none] [quality] [edit|fuzz]"); return 2; }
     auto num = [&](int i, int d) { return argc > i ? atoi(argv[i]) : d; };
     const int frames = num(3, 60), W = num(4, 1280), H = num(5, 720), every = std::max(1, num(6, 60)), q = num(8, 2);

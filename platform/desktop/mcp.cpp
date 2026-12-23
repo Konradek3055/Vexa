@@ -68,7 +68,7 @@ const Tool TOOLS[] = {
      R"({"type":"object","properties":{"scene":{"type":"string"},"seconds":{"type":"number"},"keys":{"type":"array","items":{"type":"string"}},"timeline":{"type":"array","items":{"type":"object"}},"picture":{"type":"boolean"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
     {"picture", "Picture of a scene", "A picture of a scene as it is in the editor, from the start camera or from `from` towards `to`. save: also as this .png file in the project (so have game_run and film_picture).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},"fov":{"type":"number"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
-    {"asset_import", "Import a file", "Copies a model (.glb .gltf .obj), picture or sound into the project and returns its name.", R"({"type":"object","properties":{"file":{"type":"string"}},"required":["file"]})", false},
+    {"asset_import", "Import a file", "Copies a model (.glb .gltf .obj), picture or sound into the project and returns its name. .blend .fbx .stl .ply (with Blender installed also .usd .abc) become .glb; a .unitypackage, or a .prefab or .unity file in its project of Unity, brings its models and scenes.", R"({"type":"object","properties":{"file":{"type":"string"}},"required":["file"]})", false},
     {"film_get", "Read a film", "The films of the project, or everything in one of them.", R"({"type":"object","properties":{"name":{"type":"string"}}})", true},
     {"film_edit", "Make or change a film", "Makes a film when it is missing. settings: length (s), fps, size [w,h], samples (pictures for a frame: 16 good, 64 for lens blur), shutter (degrees), scene. "
      "keys: [{object: id | camera: name | world: true, property, time, value, ease}]; ease of the way to the next key: smooth linear hold in out inout back bounce elastic. Properties of objects: pos rot scale color visible emissive roughness metal intensity …; "
@@ -474,7 +474,7 @@ private:
         if (n == "asset_import") {
             // a file of the user from anywhere, but only what an engine can use
             const std::string f = a["file"].str(), kind = project::assetKind(f);
-            if (kind != "model" && kind != "image" && kind != "sound") throw Fail{"Only models, pictures and sounds can be imported"};
+            if (kind != "model" && kind != "source" && kind != "unity" && kind != "image" && kind != "sound") throw Fail{"Only models, pictures and sounds can be imported"};
             std::string err;
             const std::string name = project::importAsset(proj, utf8(file), f, false, err);
             if (name.empty()) throw Fail{err};

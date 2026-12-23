@@ -353,6 +353,10 @@ std::string androidManifest(const std::string& in, const Options& o, std::string
 std::string files(const Json& project, const fs::path& path, const Options& o, const std::function<std::string(const std::string&, const std::string&)>& f) {
     Json p = project;
     p.set("export", o.json());
+    // where a model came from is nobody's business but that of its maker
+    std::vector<std::string> made;
+    for (auto& [n, a] : p["assets"].fields()) if (a.has("source")) made.push_back(n);
+    for (const std::string& n : made) { p.ref("assets").ref(n).remove("source"); p.ref("assets").ref(n).remove("source_time"); }
     if (std::string e = f("game.vxp", p.dump()); !e.empty()) return e;
     std::error_code ec;
     const fs::path root = path.parent_path();

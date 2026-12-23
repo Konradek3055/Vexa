@@ -88,6 +88,7 @@ void Editor::sleep() {
 }
 
 void Editor::receive(const std::string& file) {
+    if (const std::string kind = project::assetKind(file); kind == "source" || kind == "unity") { bring(file, path.empty(), "", true); return; }
     if (assets::ext(file) != "vxp") { dropFiles({file}); std::error_code ec; fs::remove(fs::u8path(file), ec); return; }
     std::error_code ec;
     const std::string stem = utf8(fs::u8path(file).stem());
@@ -109,7 +110,7 @@ void Editor::shareProject() {
     const fs::path from = fs::u8path(path).parent_path();
     scanAssets();
     for (const AssetItem& a : assetList) {
-        if (a.embedded || a.kind == "script" || a.kind == "prefab" || a.kind == "scene" || a.kind == "graph" || !assets::safeName(a.name)) continue;
+        if (a.embedded || a.kind == "source" || a.kind == "script" || a.kind == "prefab" || a.kind == "scene" || a.kind == "graph" || !assets::safeName(a.name)) continue;
         std::ifstream in(from / fs::u8path(a.name), std::ios::binary);
         if (!in) continue;
         const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

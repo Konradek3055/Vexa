@@ -84,7 +84,7 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
         }
         ImGui::Separator();
         if (ImGui::Selectable("Import from disk…")) {
-            std::string p = openFileDialog("Assets|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac", false);
+            std::string p = openFileDialog(IMPORT_FILES, false);
             if (!p.empty()) { importFile(p, path.empty()); scanAssets(); for (auto& a : assetList) if (a.name.find(fs::path(p).filename().string()) != std::string::npos) { obj.set(key, a.name); ch = true; } }
         }
         ImGui::EndPopup();
@@ -601,7 +601,7 @@ static std::vector<std::pair<std::string, std::string>> filesIn(const fs::path& 
         if (!it->is_regular_file(ec)) continue;
         count++;
         const std::string rel = utf8(it->path().lexically_relative(root).generic_u8string()), kind = project::assetKind(rel);
-        if (kind == "model" || kind == "image" || kind == "sound") out.push_back({rel, kind});
+        if (kind == "model" || kind == "image" || kind == "sound" || kind == "source") out.push_back({rel, kind});
     }
     return out;
 }
@@ -712,6 +712,7 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
 
 void Editor::importFile(const std::string& file, bool embed) {
     if (file.empty()) return;
+    if (const std::string kind = project::assetKind(file); kind == "source" || kind == "unity") { bring(file, embed); return; }
     std::string err;
     std::string name = project::importAsset(proj, path, file, embed, err);
     if (name.empty()) { status(T("Import: ") + err); return; }
@@ -728,7 +729,7 @@ void Editor::projectPanel() {
     scanAssets();
     // bar: import, search, tile size
     if (ImGui::Button("Import…")) {
-        std::string p = openFileDialog("Assets|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|Wszystkie|*.*", false);
+        std::string p = openFileDialog(IMPORT_FILES, false);
         if (!p.empty()) dropFiles({p}); else showImport = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Or drag files from the Explorer onto the editor window");
@@ -822,7 +823,7 @@ void Editor::projectPanel() {
             dl->AddImage((ImTextureID)(intptr_t)t.tex, a0, ImVec2(a0.x + w, a0.y + h), ImVec2(0, 0), ImVec2(1, 1));
         } else {
             const char* ic = a.kind == "script" ? "script" : a.kind == "sound" ? "sound" : a.kind == "scene" ? "scene" : a.kind == "graph" ? "graph"
-                           : a.kind == "prefab" ? "prefab" : a.kind == "model" ? "model" : a.kind == "image" ? "image" : "folder";
+                           : a.kind == "prefab" ? "prefab" : a.kind == "model" || a.kind == "source" ? "model" : a.kind == "image" ? "image" : "folder";
             ImU32 c = a.kind == "script" ? IM_COL32(120, 200, 140, 255) : a.kind == "sound" ? IM_COL32(230, 160, 90, 255) : a.kind == "prefab" ? IM_COL32(110, 170, 255, 255)
                     : a.kind == "graph" ? IM_COL32(200, 140, 255, 255) : IM_COL32(190, 196, 206, 255);
             icons::draw(ic, p.x + tileSize * 0.22f, p.y + tileSize * 0.22f, tileSize * 0.56f, c);
@@ -851,6 +852,7 @@ void Editor::projectPanel() {
             if (a.kind == "script") { openScript(a.name); ImGui::SetWindowFocus("Scripts"); }
             else if (a.kind == "scene") switchScene(a.name);
             else if (a.kind == "graph") { graphFile = a.name; ImGui::SetWindowFocus("Graphs"); }
+            else if (a.kind == "source") bring(project::sourcePath(path, a.name), false);
             else if (a.kind == "model" || a.kind == "prefab") dropAssetOnScene(a.name, a.kind, pivot(), 0);
             else if (a.kind == "image" && selected) dropAssetOnScene(a.name, "image", V3(), selected);
             else if (a.kind == "sound" && play) {}
@@ -870,6 +872,8 @@ void Editor::projectPanel() {
                 if (ImGui::MenuItem("Open")) { graphFile = a.name; ImGui::SetWindowFocus("Graphs"); }
                 if (ImGui::MenuItem("Delete graph")) { proj.ref("graphs").remove(a.name); snapshot(); assetScanAt = -10; }
             } else {
+                if (a.kind == "source" && ImGui::MenuItem("Make a model of it")) bring(project::sourcePath(path, a.name), false);
+                if (const std::string from = proj["assets"][a.name]["source"].str(); !from.empty() && ImGui::MenuItem("Read the original again")) bring(project::sourcePath(path, from), a.embedded, a.name);
                 if (a.kind == "model" && ImGui::MenuItem("Add to the scene")) dropAssetOnScene(a.name, "model", pivot(), 0);
                 if (a.kind == "image" && ImGui::MenuItem("Use as the texture of the selected", nullptr, false, selected != 0)) dropAssetOnScene(a.name, "image", V3(), selected);
                 if (a.kind == "sound" && ImGui::MenuItem("Listen")) {
@@ -908,7 +912,7 @@ void Editor::projectPanel() {
     }
     if (!shown) {
         ImGui::TextDisabled("No assets in this folder.");
-        ImGui::TextDisabled("Drag .glb .gltf .obj .png .jpg .wav .mp3 .ogg files from the Explorer onto the editor window.");
+        ImGui::TextDisabled("Drag models (.blend .fbx .glb .obj .stl…), pictures, sounds or a .unitypackage from the Explorer onto the editor window.");
         if (path.empty()) ImGui::TextDisabled("The project is not saved – assets will be embedded in the project file.");
     }
     ImGui::EndChild();

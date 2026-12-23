@@ -1,6 +1,8 @@
 #include "project.h"
 #include "visual.h"
 
+#include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -8,6 +10,8 @@
 #include <unordered_map>
 
 #include "../core/png.h"
+#include "convert/convert.h"
+#include "convert/unity.h"
 
 namespace vxe {
 
@@ -164,17 +168,110 @@ AssetReader folderReader(const std::string& projectPath) {
 std::string assetKind(const std::string& name) {
     std::string e = assets::ext(name);
     if (e == "glb" || e == "gltf" || e == "obj" || e == "terrain") return "model";
+    if (convert::foreign(e)) return "source";
     if (e == "png" || e == "jpg" || e == "jpeg" || e == "tga" || e == "bmp" || e == "gif") return "image";
     if (e == "wav" || e == "mp3" || e == "ogg" || e == "flac") return "sound";
     if (e == "vx") return "script";
+    if (e == "unitypackage" || e == "unity" || e == "prefab") return "unity";
     return "other";
+}
+
+double changedAt(const std::string& file) {
+    std::error_code ec;
+    const auto t = std::filesystem::last_write_time(std::filesystem::u8path(file), ec);
+    return ec ? 0 : (double)std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count();
+}
+
+std::string sourcePath(const std::string& projectPath, const std::string& written) {
+    const auto p = std::filesystem::u8path(written);
+    return p.is_absolute() || projectPath.empty() ? written : assets::dirOf(projectPath) + written;
+}
+
+std::string sourceName(const std::string& projectPath, const std::string& file) {
+    namespace fs = std::filesystem;
+    if (projectPath.empty()) return file;
+    std::error_code ec;
+    const fs::path rel = fs::absolute(fs::u8path(file), ec).lexically_normal().lexically_relative(fs::absolute(fs::u8path(projectPath), ec).lexically_normal().parent_path());
+    if (rel.empty() || *rel.begin() == "..") return file;
+    const auto s = rel.generic_u8string();
+    return std::string(s.begin(), s.end());
+}
+
+static bool tooLarge(size_t bytes, std::string& err) {
+    if (bytes <= 24 * 1024 * 1024) return false;
+    err = "The file is too large to embed (more than 24 MB) – save the project and add it as a file";
+    return true;
+}
+
+std::string addFile(Json& proj, const std::string& projectPath, const std::string& name, const std::vector<uint8_t>& bytes, bool embed, const std::string& source, std::string& err) {
+    namespace fs = std::filesystem;
+    Json a = Json::object();
+    a.set("type", assetKind(name));
+    if (embed || projectPath.empty()) {
+        if (tooLarge(bytes.size(), err)) return "";
+        a.set("data", assets::base64Encode(bytes.data(), bytes.size()));
+    } else {
+        std::error_code ec;
+        const fs::path to = fs::u8path(assets::dirOf(projectPath)) / fs::u8path(name), part = fs::u8path(assets::dirOf(projectPath) + name + ".part");
+        fs::create_directories(to.parent_path(), ec);
+        std::ofstream f(part, std::ios::binary | std::ios::trunc);
+        f.write((const char*)bytes.data(), (std::streamsize)bytes.size());
+        f.close();
+        if (!f) { fs::remove(part, ec); err = "Cannot save " + name; return ""; }
+        fs::rename(part, to, ec);
+        if (ec) { err = "Cannot save " + name + ": " + ec.message(); fs::remove(part, ec); return ""; }
+    }
+    if (!source.empty()) { a.set("source", sourceName(projectPath, source)); a.set("source_time", changedAt(source)); }
+    proj.ref("assets").set(name, a);
+    return name;
+}
+
+Brought importUnity(Json& proj, const std::string& projectPath, const std::string& file) {
+    Brought b;
+    if (projectPath.empty()) { b.error = "Save the project first: this brings many files"; return b; }
+    return importUnity(proj, projectPath, file, convert::readUnity(file));
+}
+
+Brought importUnity(Json& proj, const std::string& projectPath, const std::string& file, const convert::UnityResult& r) {
+    Brought b;
+    if (projectPath.empty()) { b.error = "Save the project first: this brings many files"; return b; }
+    b.notes = r.notes;
+    if (!r.error.empty()) { b.error = r.error; return b; }
+    std::string stem = file.substr(file.find_last_of("/\\") + 1), folder;
+    stem = stem.substr(0, stem.rfind('.'));
+    for (char c : stem) folder += (unsigned char)c < 32 || strchr("<>:\"|?*@", c) ? '_' : c;
+    folder = "models/" + folder + "/";
+    for (const convert::UnityFile& f : r.files) {
+        if (addFile(proj, projectPath, folder + f.name, f.data, false, "", b.error).empty()) return b;
+        if (assetKind(f.name) == "model") b.models.push_back(folder + f.name);
+    }
+    for (auto& [name, s] : r.scenes) {
+        std::string n = name;
+        for (int i = 2; proj["scenes"].has(n); i++) n = name + " " + std::to_string(i);
+        Json made = s;
+        for (Json& e : made.ref("entities").items()) if (const std::string m = e["model"].str(); !m.empty() && m[0] == '@') e.set("model", folder + m.substr(1));
+        proj.ref("scenes").set(n, made);
+        b.scenes.push_back(n);
+    }
+    return b;
 }
 
 std::string importAsset(Json& proj, const std::string& projectPath, const std::string& file, bool embed, std::string& err) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path src(file);
-    std::ifstream in(std::filesystem::u8path(file), std::ios::binary);
+    if (assetKind(file) == "unity") {
+        const Brought b = importUnity(proj, projectPath, file);
+        err = b.error;
+        return !err.empty() ? "" : !b.models.empty() ? b.models[0] : !b.scenes.empty() ? b.scenes[0] : "models";
+    }
+    if (convert::foreign(assets::ext(file))) {                   // a model of another program becomes .glb
+        const convert::Converted c = convert::toGlb(file);
+        if (!c.error.empty()) { err = c.error; return ""; }
+        const auto stem = fs::u8path(file).stem().u8string();
+        return addFile(proj, projectPath, "models/" + std::string(stem.begin(), stem.end()) + ".glb", c.glb, embed, file, err);
+    }
+    fs::path src = fs::u8path(file);
+    std::ifstream in(src, std::ios::binary);
     if (!in) { err = "Cannot open " + file; return ""; }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     std::string kind = assetKind(file);
@@ -183,7 +280,7 @@ std::string importAsset(Json& proj, const std::string& projectPath, const std::s
     Json a = Json::object();
     a.set("type", kind);
     if (embed || projectPath.empty()) {
-        if (bytes.size() > 24 * 1024 * 1024) { err = "The file is too large to embed (more than 24 MB) – save the project and add it as a file"; return ""; }
+        if (tooLarge(bytes.size(), err)) return "";
         a.set("data", assets::base64Encode(bytes.data(), bytes.size()));
     } else {
         fs::path dst = fs::path(assets::dirOf(projectPath)) / name;

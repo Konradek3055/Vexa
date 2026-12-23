@@ -1,5 +1,6 @@
 // The settings of the program. Every row says what it does in one line below it when that is not plain.
 #include "editor_settings.h"
+#include "../../src/app/convert/convert.h"
 #ifndef __ANDROID__
 #include "mcp.h"
 #endif
@@ -196,6 +197,12 @@ void general(Rows& r, Shell& shell, bool inEditor) {
         if (ImGui::InputText("##folder", &f, ImGuiInputTextFlags_EnterReturnsTrue) || (ImGui::IsItemDeactivatedAfterEdit() && !f.empty())) { shell.projects = f; r.keep("projects_folder", f); }
         r.check("Open the last project", "open_last", false);
         r.help("When the program starts, instead of the list of projects.");
+        r.label("Blender");
+        std::string b = r.s["blender"].str();
+        static std::string found = convert::blender();
+        if (ImGui::InputText("##blender", &b)) { r.keep("blender", b); convert::setBlender(b); found = convert::blender(); }
+        if (!found.empty()) r.help(found.c_str());
+        r.help(found.empty() ? "The path of blender.exe, if it is installed. .blend files are read without it too, but then without modifiers, bones and animations." : "It reads .blend files in the background, with modifiers, bones and animations.");
     }
     const double minutes[] = {0, 1, 3, 5, 10, 20};
     const char* const every[] = {"Never", "Every minute", "Every 3 minutes", "Every 5 minutes", "Every 10 minutes", "Every 20 minutes"};
@@ -385,7 +392,7 @@ void about(gpu::Device& dev, float w) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(640.0f, w));
     ImGui::TextUnformatted("The engine and the language VX are open source (MIT). Games made with them are yours, also when you sell them.");
     ImGui::Dummy(ImVec2(0, 4));
-    ImGui::TextDisabled("Parts of others: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf. The licences of all parts are in LICENCES.txt.");
+    ImGui::TextDisabled("Parts of others: PhysX 5 (NVIDIA, BSD-3), Box2D (MIT), Dear ImGui (MIT), GLFW (zlib), stb, miniaudio, cgltf, ufbx, zstd. The licences of all parts are in LICENCES.txt.");
     for (const gpu::Upscaler u : {gpu::Upscaler::FSR, gpu::Upscaler::XeSS, gpu::Upscaler::DLSS}) if (dev.can(u)) ImGui::BulletText("%s", dev.name(u).c_str());
     if (dev.can(gpu::Upscaler::DLSS)) {
         ImGui::Dummy(ImVec2(0, 4));

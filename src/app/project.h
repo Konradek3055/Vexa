@@ -9,6 +9,7 @@
 #include "../engine/engine.h"
 
 namespace vxe {
+namespace convert { struct UnityResult; }
 
 namespace project {
 Json create(const std::string& name);
@@ -28,7 +29,19 @@ Json instancePrefab(Json& proj, const std::string& name, V3 at, const std::strin
 AssetReader folderReader(const std::string& projectPath);
 /** Adds a file to the project: copies it to the project folder (assets/...) or embeds it in the JSON (embed=true). Returns the asset name. */
 std::string importAsset(Json& proj, const std::string& projectPath, const std::string& file, bool embed, std::string& err);
-/** Kind of an asset by its extension: model, image, sound, script, other. */
+/** Writes a file that was made here (a converted model) into the project, as "models/name.glb". `source`: the file it comes from, watched for changes. */
+std::string addFile(Json& proj, const std::string& projectPath, const std::string& name, const std::vector<uint8_t>& bytes, bool embed, const std::string& source, std::string& err);
+/** Everything out of a package, prefab or scene of Unity: models with materials, sounds, scenes. */
+struct Brought { std::string error; std::vector<std::string> models, scenes, notes; };
+Brought importUnity(Json& proj, const std::string& projectPath, const std::string& file);
+/** The same with what was read already, on another thread. */
+Brought importUnity(Json& proj, const std::string& projectPath, const std::string& file, const convert::UnityResult& read);
+/** Where the source of a converted model lies now, and how it is written down: relative when it is inside of the project. */
+std::string sourcePath(const std::string& projectPath, const std::string& written);
+std::string sourceName(const std::string& projectPath, const std::string& file);
+/** When a file was changed last, as a number to compare; 0 = it is not there. */
+double changedAt(const std::string& file);
+/** Kind of an asset by its extension: model (what the engine reads itself), source (a model that is converted on the way in), unity, image, sound, script, other. */
 std::string assetKind(const std::string& name);
 }  // namespace project
 
