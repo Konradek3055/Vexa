@@ -9,25 +9,7 @@ Texture2D Meta : PASS(9);
 
 /** Light that leaves a point that a ray has hit, towards the ray. */
 float3 lightFrom(RayHit h, float3 p, float seed, bool deep) {
-    float3 l = SunColor.rgb * 0.42 * saturate(dot(h.n, -SunDir.xyz));
-    if (dot(l, 1.0) > 1e-4 && blocked(p + h.n * 0.01, -SunDir.xyz, 200.0)) l = 0.0;
-    // one of the lamps, chosen by how much it gives here
-    float sum = 0.0;
-    float3 best = 0.0, to = 0.0;
-    const uint n = min((uint)Counts.x, 96);
-    [loop] for (uint i = 0; i < n; i++) {
-        const Light a = Lights[i];
-        const float3 d = a.pos.xyz - p;
-        const float r = length(d);
-        if (r > a.pos.w) continue;
-        const float3 give = a.color.rgb * lampAt(a, d, r) * saturate(dot(h.n, d / max(r, 1e-4))) * 4.0 / PI;
-        const float w = luma(give);
-        if (w <= 0.0) continue;
-        sum += w;
-        seed = frac(seed * 7.31 + 0.6180340);
-        if (seed * sum <= w) { best = give / w; to = d; }
-    }
-    if (sum > 1e-4) { const float r = length(to); if (!blocked(p + h.n * 0.01, to / r, r - 0.12)) l += best * sum; }
+    const float3 l = straightLight(h, p, seed);
     // the light all around it: what this frame's picture knows, else a guess
     float3 around = Around.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.25;
     if (deep) {
@@ -120,15 +102,92 @@ float4 reflectRayPs(Full i) : SV_Target {
     if (dot(dir, nr.xyz) <= 0.0) dir = reflect(-V, nr.xyz);
     const float3 from = w + nr.xyz * (0.012 + distanceOf(d0) * 0.0015);
     const RayHit h = trace(from, dir, 150.0);
-    float3 l;
+    float3 l = 0.0;
     if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w;
     else {
-        const float3 p = from + dir * h.t;
-        l = lightFrom(h, p, ign(i.pos.xy + 13.0, Look.w), A.y > 0.5);
-        const float dist = length(p - CamPos.xyz), f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
+        // A.z: how often a mirror that is seen in a mirror mirrors again
+        const int more = (int)A.z;
+        float3 keep = 1.0, p = from + dir * h.t, on = dir;
+        const float3 first = p;
+        RayHit now = h;
+        [loop] for (int k = 0; k <= more; k++) {
+            const float again = k < more ? now.metal * (1.0 - smoothstep(0.3, 0.55, now.rough)) : 0.0;
+            l += keep * lightFrom(now, p, ign(i.pos.xy + 13.0 + k * 29.0, Look.w), A.y > 0.5) * (1.0 - again);
+            if (again < 0.02) break;
+            keep *= now.base / (1.0 - 0.6 * now.metal) * again;
+            on = reflect(on, now.n);
+            p += now.n * 0.012;
+            now = trace(p, on, 150.0);
+            if (now.t < 0.0) { l += keep * Cube.SampleLevel(Clamp, on, 0.0).rgb * SkyBottom.w; break; }
+            p += on * now.t;
+        }
+        const float dist = length(first - CamPos.xyz), f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
         l = lerp(l, Fog.rgb, f * f * (3.0 - 2.0 * f));
     }
     l = min(l, 24.0);
     const float k = fade > 0.0 ? seen.a / fade : 0.0;
     return float4(lerp(l, seen.rgb, k), fade);
+}
+
+/** Corners in the dark, by rays: also behind what the camera sees. T0 depth, T1 normals; A.x how far (m), A.y how dark, A.z rays. */
+float aoRayPs(Full i) : SV_Target {
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0) return 1.0;
+    const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
+    float3 t, b;
+    frameOf(n, t, b);
+    const float3 from = w + n * (0.006 + distanceOf(d0) * 0.0012);
+    const int count = max((int)A.z, 1);
+    float open = 0.0;
+    [loop] for (int k = 0; k < count; k++) {
+        const float2 u = spread(i.pos.xy + k * 23.0, Look.w);
+        const float q = (k + u.y) / count, s = sqrt(q), phi = u.x * 2.0 * PI;
+        const float far = reaches(from, normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(max(1.0 - q, 0.0))), A.x);
+        open += far < 0.0 ? 1.0 : smoothstep(0.0, 1.0, far / A.x);
+    }
+    return pow(open / count, A.y);
+}
+
+/** Haze lit by the sun and by lamps, a ray to them from every step: shafts of light also from what is not on a shadow map. A.x steps, A.y reach. */
+float4 hazeRayPs(Full i) : SV_Target {
+    const float d = T0.SampleLevel(Point, i.uv, 0).r;
+    const float3 end = worldAt(i.uv, max(d, 1e-5)), ray = end - CamPos.xyz;
+    const float full = length(ray), len = min(full, A.y);
+    const float3 dir = ray / max(full, 1e-4), sun = -SunDir.xyz;
+    const int steps = (int)A.x;
+    const float jitter = ign(i.pos.xy, Look.w);
+    const float c = dot(dir, sun), g = 0.62;
+    const float phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-3), 1.5)) + 0.03;
+    const float3 around = lerp(SkyBottom.rgb, SkyTop.rgb, 0.35) * 0.32 * Ambient.rgb * SkyBottom.w;
+    const uint lamps = min((uint)Counts.x, 64);
+    const bool sunny = dot(SunColor.rgb, 1.0) > 0.0;
+    float3 light = 0.0;
+    float through = 1.0, before = 0.0, seed = ign(i.pos.yx + 91.0, Look.w);
+    [loop] for (int k = 0; k < steps; k++) {
+        const float f = (k + 1.0) / steps, at = pow(f, 1.4) * len, dt = at - before, s = before + jitter * dt;      // shorter steps near the eye
+        before = at;
+        const float3 w = CamPos.xyz + dir * s;
+        const float dens = Fog2.y * exp(-max(w.y - Fog2.w, 0.0) * Fog2.z), keep = exp(-dens * dt);
+        if (dens * dt < 1e-6) continue;
+        float3 l = around;
+        if (sunny && !blocked(w, sun, 300.0)) l += SunColor.rgb * phase * cloudShade(w);
+        float sum = 0.0;
+        float3 best = 0.0, to = 0.0;
+        [loop] for (uint j = 0; j < lamps; j++) {
+            const Light a = Lights[j];
+            const float3 v = a.pos.xyz - w;
+            const float r = length(v);
+            if (r > a.pos.w) continue;
+            const float3 give = a.color.rgb * lampAt(a, v, r) / PI;
+            const float y = luma(give);
+            if (y <= 0.0) continue;
+            sum += y;
+            seed = frac(seed * 7.31 + 0.6180340);
+            if (seed * sum <= y) { best = give / y; to = v; }
+        }
+        if (sum > 1e-5) { const float r = length(to); if (!blocked(w, to / r, r - 0.12)) l += best * sum; }
+        light += l * through * (1.0 - keep);
+        through *= keep;
+    }
+    return float4(light, through);
 }

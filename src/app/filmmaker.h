@@ -20,6 +20,8 @@ struct FilmOrder {
     double fps = 0, shutter = -1;
     double from = 0, to = 0;                // seconds; to = 0: to the end
     int level = 2;                          // quality of the scene (Quality::of)
+    int rays = -1;                          // ray tracing, a RayLevel up to path tracing; -1: ultra at level 3, otherwise none
+    RayParts rayParts;                      // single parts of it on or off, and the extras
     int quality = 85;                       // of the file
     std::string codec;                      // see videoKinds(); empty: by the ending
     bool careful = false;                   // every picture is made, also where nothing moves and fewer give the same
@@ -33,6 +35,10 @@ FilmSample filmSample(int i, int n);
 void throughLens(FrameData& fd, const film::Shot& shot, const FilmSample& s, int w, int h);
 /** Better than any game: nothing is left out because it is far away. */
 Quality filmQuality(int level, const gpu::Caps& caps);
+/** "off", "minimum", "medium", "high", "ultra", "path" or 0-5 as a RayLevel, -1 for anything else. */
+int filmRays(const std::string& name);
+/** "haze" turns a part on, "-sun" off. False: there is none of that name. */
+bool filmRayPart(RayParts& parts, const std::string& name);
 
 /** The sounds of a film from `from` to `to`, mixed: left, right, … */
 std::vector<int16_t> filmSound(const film::Film& f, const std::function<std::shared_ptr<const std::vector<uint8_t>>(const std::string&)>& file, double from, double to);

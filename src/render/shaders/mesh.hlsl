@@ -433,12 +433,25 @@ float3 envBrdf(float3 F0, float rough, float NdV) {
     return F0 * ab.x + ab.y;
 }
 
+#ifdef RAYS
+/** What is seen in a direction, by one ray. */
+float3 seenFrom(float3 from, float3 dir, float2 px) {
+    const RayHit h = trace(from, dir, 150.0);
+    if (h.t < 0.0) return EnvSpecular.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w;
+    const float3 p = from + dir * h.t;
+    const float3 l = h.emissive + h.base * (straightLight(h, p, ign(px + 13.0, Look.w)) + EnvDiffuse.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.3);
+    const float dist = length(p - CamPos.xyz), f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
+    return min(lerp(l, Fog.rgb, f * f * (3.0 - 2.0 * f)), 24.0);
+}
+#endif
+
 /** All light on a surface, and the fog in front of it. depth: distance along the view; through: how much sun comes through from behind. */
 float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, float through) {
     const float3 toCam = CamPos.xyz - world;
     const float dist = length(toCam);
     const float3 V = toCam / max(dist, 1e-5);
     float3 col = s.emissive;
+    float alpha = s.alpha;
     if (flags & UNLIT) col += s.base;
     else {
         const float2 uv = px * Screen.zw;
@@ -478,9 +491,9 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             else if (l.cone.w > 0.0 && dot(s.n, L) > 0.0) {         // no map for this lamp: a ray to a point in it
                 const float2 u = spread(px + k * 17.0, Look.w);
                 const float c = u.x * 2.0 - 1.0, q = sqrt(1.0 - c * c), a = u.y * 6.2831853;
-                const float3 to = d + float3(q * cos(a), q * sin(a), c) * 0.06 - s.face * 0.015;
+                const float3 to = d + float3(q * cos(a), q * sin(a), c) * l.cone.w - s.face * 0.015;
                 const float rr = length(to);
-                if (blocked(world + s.face * 0.015, to / rr, rr - 0.13)) continue;
+                if (blocked(world + s.face * 0.015, to / rr, rr - l.cone.w - 0.07)) continue;
             }
 #endif
             col += shade(s, V, L, F0, l.color.rgb * att * 4.0, 0.00002);
@@ -505,14 +518,23 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             around = b.rgb * lerp(1.0, bounce, 0.55);
         }
         if (Look.z > 0.0 && (flags & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); spec = lerp(spec, ssr.rgb, ssr.a * Look.z); }
-        col += s.base * (1.0 - s.metal) * (1.0 - E) * around + spec * E;
+        const float3 inside = s.base * (1.0 - s.metal) * (1.0 - E) * around;
+#ifdef RAYS
+        if (AirSun.w > 0.5 && (flags & BLENDED) != 0 && s.rough < 0.5) {
+            // glass: what it mirrors is as strong as it is, however clear the glass itself may be
+            const float3 seen = lerp(seenFrom(world + s.face * 0.012, dot(R, s.face) > 0.0 ? R : reflect(-V, s.face), px), spec, smoothstep(0.2, 0.5, s.rough));
+            const float full = 1.0 - (1.0 - alpha) * (1.0 - saturate(luma(E)));
+            col = ((col + inside) * alpha + seen * E) / max(full, 1e-3);
+            alpha = full;
+        } else
+#endif
+        col += inside + spec * E;
     }
     // fog of the scene
     const float f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
     float3 fog = Fog.rgb;
     if (Air.x > 0.5) fog = EnvSpecular.SampleLevel(Clamp, normalize(float3(-V.x, max(-V.y, 0.03), -V.z)), 1.5).rgb;       // far things take the colour of the sky behind them
     col = lerp(col, fog, f * f * (3.0 - 2.0 * f));
-    float alpha = s.alpha;
     if ((flags & BLENDED) == 0) alpha = 0.0;            // alpha of the picture: how much of it is see-through, for the anti-aliasing
     return float4(col, alpha);
 }
@@ -690,6 +712,7 @@ float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     R.y = abs(R.y) + 0.01;
     R = normalize(R);
     float3 mirror = EnvSpecular.SampleLevel(Clamp, R, 0.6).rgb * SkyBottom.w;
+    bool found = false;
     if (Counts.w >= 1.0) {
         const int steps = Counts.w >= 2.0 ? 28 : 16;
         const float reach = min(90.0, 8.0 + dist * 1.2);
@@ -706,13 +729,22 @@ float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
                 const float4 z = mul(ViewProjStill, float4(i.world + R * hi, 1.0));
                 const float2 e = toUv(z.xy / z.w), edge = saturate(min(e, 1.0 - e) * 10.0);
                 const float3 hit = worldAt(e, SceneDepth.SampleLevel(Point, e, 0));
-                if (hit.y > i.world.y - 0.3) mirror = lerp(mirror, SceneColor.SampleLevel(Clamp, e, 0).rgb, edge.x * edge.y);
+                if (hit.y > i.world.y - 0.3) {
+#ifdef RAYS
+                    if (AirSun.w > 0.5 && edge.x * edge.y < 0.99) mirror = seenFrom(i.world + float3(0, 0.02, 0), R, px);
+#endif
+                    mirror = lerp(mirror, SceneColor.SampleLevel(Clamp, e, 0).rgb, edge.x * edge.y);
+                    found = true;
+                }
                 break;
             }
             last = t;
             t += reach / steps * (0.5 + (float)k / steps);
         }
     }
+#ifdef RAYS
+    if (AirSun.w > 0.5 && !found && front) mirror = seenFrom(i.world + float3(0, 0.02, 0), R, px);
+#endif
     const float F = front ? 0.02 + 0.98 * pow(1.0 - NdV, 5.0) : 0.1;
     col = lerp(col, mirror, F * 0.94);
     // the sun on the waves

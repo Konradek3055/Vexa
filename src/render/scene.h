@@ -5,6 +5,7 @@
 // → tone curve, outline → lines of the editor → 2D.
 #pragma once
 
+#include <cstring>
 #include <future>
 #include <string>
 #include <unordered_map>
@@ -15,15 +16,13 @@
 
 namespace vxe {
 
-/** Ray tracing as somebody sets it part by part. */
-struct RayOptions {
-    int sun = 2;                        // rays to the sun for a pixel, 0: shadow maps
-    float mirror = 0.1f;                // reflections: how much rougher surfaces than smooth ones may be, up to 1; below 0: only what is on the screen
-    int bounce = 2;                     // light between surfaces: a ray for a square of that many pixels, 0: only from what is on the screen
-    int bounces = 1;                    // how often it goes on
-    int lamps = 1000;                   // lamps without a shadow map that get rays
-};
-enum RayLevel { RaysOff, RaysMinimum, RaysMedium, RaysHigh, RaysUltra, RaysPath, RaysOwn };       // Path: the light finds its way over four surfaces in every pixel; Own: RayOptions
+/** The parts of ray tracing. The first four belong to the levels: each -1 as the level has it, 0 off, 1 on, also without a level. The others are extras that no
+ *  level and not even path tracing has: they are on only where somebody turned them on. */
+enum RayPart { PartSun, PartLamps, PartReflections, PartLight, PartHaze, PartMirrors, PartGlass, PartCorners, PartSoftLamps, RAY_PARTS };
+struct RayParts { signed char on[RAY_PARTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1}; };
+/** "sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps" → RayPart, or -1. */
+int rayPart(const std::string& name);
+enum RayLevel { RaysOff, RaysMinimum, RaysMedium, RaysHigh, RaysUltra, RaysPath };       // Path: the light finds its way over four surfaces in every pixel
 
 /** How much work the renderer puts into the picture. */
 struct Quality {
@@ -32,9 +31,10 @@ struct Quality {
     bool occlusion = true, reflections = true, haze = true, bounce = true;       // bounce: light that surfaces throw at each other, without rays from what is on the screen
     float shadowDistance = 0;           // 0: from the scene
     float scale = 1;                    // the scene is drawn that much smaller than the picture, frames together make up for it
-    // Ray tracing, on cards that can. rayLevel: 0 off, 1 minimum: shadows of the sun; 2 medium: and reflections, some lamps; 3 high: and bounced light, all lamps; 4 ultra: more rays of each; 5 path tracing, 6 as set by hand
+    // Ray tracing, on cards that can. rayLevel: 0 off, 1 minimum: shadows of the sun; 2 medium: and reflections, some lamps; 3 high: and bounced light, all lamps; 4 ultra: more rays of each; 5 path tracing. RayParts turns single ones on and off
     int rayLevel = 0;
     bool rays = false, raySun = false, rayMirror = false, rayBounce = false;
+    bool rayHaze = false, rayMirrors = false, rayGlass = false, rayCorners = false, raySoftLamps = false;      // the extras, see RayPart
     int sunRays = 1, bounces = 1;
     float roughMirror = 0;              // how much rougher surfaces may be that still mirror by rays
     int raysPart = 2, rayLamps = 0, calm = 3;        // one bounced ray for a square of that many pixels, lamps without a shadow map that get rays, smoothing passes
@@ -48,7 +48,7 @@ struct Quality {
     static Quality high() { return {}; }
     static Quality ultra() { Quality q; q.level = 3; q.shadowSize = 4096; q.lampMaps = 18; q.grassNear = 46; q.grassFar = 150; q.lodPixels = 0.7f; return q; }
     /** The same with another amount of ray tracing. */
-    Quality withRays(int level, bool phone = false, const RayOptions& own = {}) const;
+    Quality withRays(int level, bool phone = false, const RayParts& parts = {}) const;
     static Quality of(int level) { return level <= 0 ? low() : level == 1 ? medium() : level == 2 ? high() : ultra(); }
 };
 
@@ -111,12 +111,13 @@ public:
     void follow(const FrameData& fd, ViewState& v) {
         if (fd.upscaler != askedFor) { askedFor = fd.upscaler; if (askedFor >= 0) upscaler = (gpu::Upscaler)askedFor; }
         if (fd.sceneSize > 0) size = fd.sceneSize;
+        if (std::memcmp(fd.rayParts, askedParts, sizeof askedParts)) { std::memcpy(askedParts, fd.rayParts, sizeof askedParts); for (int i = 0; i < RAY_PARTS; i++) if (askedParts[i] >= 0) rayParts.on[i] = askedParts[i]; drop(v); setQuality(quality); }
         if (fd.rayTracing != askedRays) { askedRays = fd.rayTracing; if (askedRays >= 0) { rayWish = askedRays; drop(v); setQuality(quality); } }
         if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); }
     }
     /** Ray tracing as somebody chose it: 0 off … 4 ultra, see RayLevel; -1: by the quality ("Ultra" has high). Takes effect with setQuality(). */
     int rayWish = -1;
-    RayOptions rayOwn;
+    RayParts rayParts;
     bool exact = false;                      // films: nothing is spread over several frames
     bool phone = false;                      // follow() takes the smaller settings for phones
 
@@ -140,6 +141,7 @@ private:
 
     gpu::Device& dev;
     int askedFor = -1, askedRays = -1;
+    signed char askedParts[RAY_PARTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
     std::vector<uint64_t> drawnShadows;     // what each layer of the shadow maps shows: one where nothing moved is not drawn again
     bool ready = false, pacing = false;
     float paced = 1, paceSum = 0, paceBefore = 0;

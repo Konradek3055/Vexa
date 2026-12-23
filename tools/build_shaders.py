@@ -21,7 +21,7 @@ LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "skyPs", 
 LIST |= {n: ("bounce.hlsl", n, "ps", []) for n in ("bounceScreenPs", "gatherPs", "calmPs", "widenPs", "sunGatherPs", "sunCalmPs")}
 
 # ray tracing: shader model 6.5, not for Direct3D 11
-RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
+RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs", "aoRayPs", "hazeRayPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "waterRayPs": ("mesh.hlsl", "waterPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
 LIST |= RAYS
 
 def digest():

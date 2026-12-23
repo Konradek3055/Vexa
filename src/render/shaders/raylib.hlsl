@@ -4,7 +4,7 @@ RaytracingAccelerationStructure Rays : register(t0, space3);
 struct RayThing {
     float4 color;                       // linear, alpha
     float4 emissive;                    // ready light; w: alpha below which there is nothing
-    float4 uv;                          // texture scale; how much metal; -
+    float4 uv;                          // texture scale; how much metal; how rough
     uint4 at;                           // first triangle, picture of the colour, picture of the light (~0 = none), -
 };
 struct RayTri { uint n[3]; uint t[3]; };        // normals (two bytes each, folded to a square), texture coordinates (two half floats)
@@ -16,7 +16,7 @@ struct Light { float4 pos; float4 color; float4 dir; float4 cone; };
 StructuredBuffer<Light> Lights : PASS(11);
 #endif
 
-struct RayHit { float t; float3 n; float3 base; float3 emissive; };
+struct RayHit { float t; float3 n; float3 base; float3 emissive; float metal, rough; };
 
 float3 rayNormal(uint v) {
     const float2 e = float2((int)(v << 16) >> 16, (int)v >> 16) / 32767.0;
@@ -65,7 +65,7 @@ RayHit trace(float3 from, float3 dir, float len) {
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !rayGoesThrough(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) q.CommitNonOpaqueTriangleHit();
     RayHit h;
-    h.t = -1.0; h.n = float3(0, 1, 0); h.base = 0.0; h.emissive = 0.0;
+    h.t = -1.0; h.n = float3(0, 1, 0); h.base = 0.0; h.emissive = 0.0; h.metal = 0.0; h.rough = 1.0;
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return h;
     const RayThing g = RayThings[q.CommittedInstanceID()];
     const RayTri t = RayTris[g.at.x + q.CommittedPrimitiveIndex()];
@@ -79,6 +79,7 @@ RayHit trace(float3 from, float3 dir, float len) {
     if (g.at.y != ~0u) c *= RayColors.SampleLevel(Repeat, float3(uv, g.at.y), 0).rgb;
     h.emissive = g.emissive.rgb;
     if (g.at.z != ~0u) h.emissive *= RayColors.SampleLevel(Repeat, float3(uv, g.at.z), 0).rgb;
+    h.metal = g.uv.z; h.rough = g.uv.w;
     h.base = c * (1.0 - 0.6 * g.uv.z);                              // metal has no light of its own colour, but it mirrors its surroundings
     return h;
 }
@@ -95,4 +96,27 @@ float lampAt(Light l, float3 d, float r) {
 float2 spread(float2 px, float frame) {
     const float f = fmod(frame, 256.0);
     return frac(float2(ign(px, 0.0), ign(px.yx + 47.0, 0.0)) + f * float2(0.7548776662, 0.5698402910));
+}
+
+/** Sunlight and the light of one lamp, chosen by how much it gives here, on a point that a ray has hit. */
+float3 straightLight(RayHit h, float3 p, float seed) {
+    float3 l = SunColor.rgb * 0.42 * saturate(dot(h.n, -SunDir.xyz));
+    if (dot(l, 1.0) > 1e-4 && blocked(p + h.n * 0.01, -SunDir.xyz, 200.0)) l = 0.0;
+    float sum = 0.0;
+    float3 best = 0.0, to = 0.0;
+    const uint n = min((uint)Counts.x, 96);
+    [loop] for (uint i = 0; i < n; i++) {
+        const Light a = Lights[i];
+        const float3 d = a.pos.xyz - p;
+        const float r = length(d);
+        if (r > a.pos.w) continue;
+        const float3 give = a.color.rgb * lampAt(a, d, r) * saturate(dot(h.n, d / max(r, 1e-4))) * 4.0 / PI;
+        const float w = luma(give);
+        if (w <= 0.0) continue;
+        sum += w;
+        seed = frac(seed * 7.31 + 0.6180340);
+        if (seed * sum <= w) { best = give / w; to = d; }
+    }
+    if (sum > 1e-4) { const float r = length(to); if (!blocked(p + h.n * 0.01, to / r, r - 0.12)) l += best * sum; }
+    return l;
 }

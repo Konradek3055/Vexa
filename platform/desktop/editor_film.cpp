@@ -1403,8 +1403,14 @@ void Editor::filmDialogs() {
             c |= floatRow("Shutter", g, "shutter", 180, 1, 0, 360, "%.0f°");
             if (c) { r.unsaved = true; filmChanged(); }
             label("Scene drawn as");
-            const char* levels[] = {"Low", "Medium", "High", "Ultra (ray tracing)"};
-            ImGui::Combo("##lv", &r.level, levels, dev.caps().rayQuery ? 4 : 3);
+            const char* levels[] = {"Low", "Medium", "High", "Ultra"};
+            ImGui::Combo("##lv", &r.level, levels, 4);
+            if (!dev.caps().rayQuery) { r.rays = 0; label("Ray tracing"); ImGui::TextDisabled("This card, or this graphics API, has none"); }
+            else {
+                if (r.rays < 0) { r.rays = renderer.quality.rayLevel; r.rayParts = renderer.rayParts; }        // as the film looks here
+                rayRows(r.rays, r.rayParts, -1, labelWidth, labelWidth + 300);
+                if (r.rays == RaysPath && r.film.samples < 64) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Path tracing wants 64 pictures for a frame or more, otherwise there is grain"); ImGui::PopTextWrapPos(); }
+            }
             if (kinds[(size_t)r.kind].quality) { label("Quality of the file"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
             label("Only a part");
             ImGui::Checkbox("##part", &r.part);
@@ -1427,7 +1433,7 @@ void Editor::filmDialogs() {
                     r.order.name = r.name;
                     r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file + kinds[(size_t)r.kind].end));
                     if (kinds[(size_t)r.kind].codec == std::string("png")) r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file) / fs::u8path(file + ".png"));
-                    r.order.quality = r.quality; r.order.codec = kinds[(size_t)r.kind].codec; r.order.level = r.level;
+                    r.order.quality = r.quality; r.order.codec = kinds[(size_t)r.kind].codec; r.order.level = r.level; r.order.rays = r.rays; r.order.rayParts = r.rayParts;
                     if (r.part) { r.order.from = r.recordFrom; r.order.to = r.recordTo; }
                     r.says.clear(); r.made.clear();
                     filmRun(false);

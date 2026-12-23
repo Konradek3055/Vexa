@@ -51,6 +51,19 @@ void throughLens(FrameData& fd, const film::Shot& shot, const FilmSample& s, int
     }
 }
 
+int filmRays(const std::string& n) {
+    static const char* const names[] = {"off", "minimum", "medium", "high", "ultra", "path"};
+    for (int i = 0; i < 6; i++) if (n == names[i] || n == std::to_string(i)) return i;
+    return -1;
+}
+
+bool filmRayPart(RayParts& parts, const std::string& n) {
+    const bool off = !n.empty() && n[0] == '-';
+    const int i = rayPart(off ? n.substr(1) : n);
+    if (i >= 0) parts.on[i] = off ? 0 : 1;
+    return i >= 0;
+}
+
 Quality filmQuality(int level, const gpu::Caps&) {
     Quality q = Quality::of(std::clamp(level, 0, 3));
     q.scale = 1;
@@ -179,10 +192,13 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     err = eng->loadProject(project, true, film.scene);
     if (!err.empty()) { done = true; return; }
     eng->showFilm(true);
-    r.rayWish = order.level >= 3 ? 4 : 0;
+    if (order.rays < 0) order.rays = order.level >= 3 ? RaysUltra : RaysOff;
+    if (!dev.caps().rayQuery) order.rays = RaysOff;
+    r.rayWish = std::min(order.rays, (int)RaysPath);
+    r.rayParts = order.rayParts;
     r.setQuality(filmQuality(order.level, dev.caps()));
     if (order.samples >= 16) {              // many pictures come together: one ray in each is as good as many in one, and nothing has to be smoothed
-        r.quality.sunRays = 1; r.quality.calm = 1; r.quality.raysPart = std::max(r.quality.raysPart, 2);
+        r.quality.sunRays = 1; r.quality.calm = 1; if (order.rays < RaysPath) r.quality.raysPart = std::max(r.quality.raysPart, 2);
     }
     r.exact = true;
     VideoOptions v;
@@ -247,7 +263,7 @@ bool FilmMaker::work(double budget) {
         if (sample == 0) moves = false;
         draw(t, filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
         r.gather(sum, one, 1, sample == 0);
-        const int enough = order.careful || moves ? order.samples : std::min(order.samples, order.level >= 3 ? 40 : 24);        // only edges have to become smooth
+        const int enough = order.careful || moves || order.rays == RaysPath ? order.samples : std::min(order.samples, r.quality.rays ? 40 : 24);        // only edges have to become smooth
         const bool whole = ++sample >= enough;
         if (whole) r.develop(sum, shown, grain, now);
         dev.end();

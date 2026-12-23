@@ -119,6 +119,7 @@ struct FrameData {
     float dust = 1;                         // in its air: 0.3 clear mountains, 1 a normal day, 5 hazy
     float eye = 0;                          // how much the picture adapts to the light by itself (0 … 1)
     float focus = 0, focusBlur = 0, motionBlur = 0;      // a lens and a shutter for games: the distance that is sharp, how much the rest blurs (0 … 1); frames that the shutter is open
+    signed char rayParts[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};     // ray_option(): RayPart in scene.h
     int rayTracing = -1;                // the same for rays: 0 off … 4 ultra
     int quality = -1;                   // what the game asked for: 0 low … 3 ultra, -1 the program around it decides
     int upscaler = -1;                      // who makes a large picture out of a small one (gpu::Upscaler), -1 the program around the game decides

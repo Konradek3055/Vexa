@@ -20,6 +20,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <fstream>
 #include <thread>
@@ -227,9 +228,9 @@ static int runApi(const std::string& path, const std::vector<std::string>& args,
 }
 
 
-/** --film project.vxp name out.mp4 [--size 1920x1080] [--samples 16] [--fps 30] [--shutter 180] [--quality 85] [--level 2] [--from 0] [--to 5] [--d3d12 …]: a film of a project as a video, without a window. */
+/** --film project.vxp name out.mp4 [--size 1920x1080] [--samples 16] [--fps 30] [--shutter 180] [--quality 85] [--level 2] [--rays path] [--from 0] [--to 5] [--d3d12 …]: a film of a project as a video, without a window. */
 static int makeFilm(const std::vector<std::string>& args) {
-    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png [--size 1920x1080] [--samples 16] [--fps 30] [--shutter 180] [--quality 85] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png] [--level 0-3] [--from 0] [--to 5]\n"); return 2; }
+    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png [--size 1920x1080] [--samples 16] [--fps 30] [--shutter 180] [--quality 85] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
     FilmOrder o;
     o.name = args[1];
     o.out = args[2];
@@ -246,6 +247,11 @@ static int makeFilm(const std::vector<std::string>& args) {
         else if (a == "--quality") o.quality = atoi(v.c_str());
         else if (a == "--codec") o.codec = v;
         else if (a == "--level") o.level = atoi(v.c_str());
+        else if (a == "--rays") { if ((o.rays = filmRays(v)) < 0) { fprintf(stderr, "--rays: off, minimum, medium, high, ultra or path\n"); return 2; } }
+        else if (a == "--ray-options") {
+            std::stringstream list(v);
+            for (std::string n; std::getline(list, n, ',');) if (!filmRayPart(o.rayParts, n)) { fprintf(stderr, "--ray-options: there is no %s\n", n.c_str()); return 2; }
+        }
         else if (a == "--from") o.from = atof(v.c_str());
         else if (a == "--to") o.to = atof(v.c_str());
     }

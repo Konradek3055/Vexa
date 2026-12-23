@@ -30,6 +30,12 @@ inline bool fingers = false;               // made for fingers: higher rows
 class SceneRenderer;
 /** What the settings say about ray tracing. */
 void loadRays(SceneRenderer& r);
+/** Path tracing, the level (a RayLevel, -1: by the quality) and a switch for every part. quality -1: there is none to go by. True: something was changed. */
+bool rayRows(int& level, RayParts& parts, int quality, float at, float width);
+/** The same for the settings: path tracing, the level and a switch for every part. True: something was changed. */
+bool raySettings(gpu::Device& dev, int quality, float at, float width);
+/** Like a checkbox, but looks like what it is: on or off. */
+bool toggle(const char* id, bool* on);
 inline float labelWidth = 136;             // where the values of the Inspector begin
 
 struct Thumb { gpu::Texture* tex = nullptr; int w = 0, h = 0; bool tried = false; };

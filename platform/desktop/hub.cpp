@@ -245,6 +245,53 @@ void Hub::projectsPage(float w) {
     }
     int columns, n = 0;
     const ImVec2 size = grid(w, shell.phone, columns);
+    if (!shell.phone && search.empty() && w > 640) {
+        // the last one, large: to go on where it ended
+        const Project& p = projects.front();
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + 250);
+        d->AddRectFilled(a, b, CARD, 12);
+        if (gpu::Texture* t = picture(utf8(pictureOf(fs::u8path(p.path))))) {
+            // the middle of the picture, as wide as the room
+            const float have = (float)t->d.w / (float)t->d.h, want = w / 250, v = have < want ? (1 - have / want) * 0.5f : 0;
+            d->AddImageRounded((ImTextureID)(intptr_t)t, a, b, ImVec2(0, v), ImVec2(1, 1 - v), IM_COL32_WHITE, 12);
+        }
+        const ImU32 dark = IM_COL32(14, 15, 18, 238), none = IM_COL32(14, 15, 18, 0);
+        const float mid = a.x + w * 0.62f;
+        d->AddRectFilled(a, ImVec2(a.x + 12, b.y), dark, 12, ImDrawFlags_RoundCornersLeft);
+        d->AddRectFilledMultiColor(ImVec2(a.x + 12, a.y), ImVec2(mid, b.y), dark, none, none, dark);
+        d->AddRect(a, b, IM_COL32(255, 255, 255, 22), 12);
+        const float x = a.x + 30;
+        textIn(d, ImVec2(x, a.y + 34), w * 0.5f, ACCENT, T("Go on with"), 15);
+        textIn(d, ImVec2(x, a.y + 58), w * 0.55f, WHITE, p.name, 36);
+        textIn(d, ImVec2(x, a.y + 106), w * 0.5f, IM_COL32(186, 192, 202, 255), p.when, 15);
+        textIn(d, ImVec2(x, a.y + 128), w * 0.45f, GREY, p.path, 13);
+        ImGui::SetCursorScreenPos(ImVec2(x, b.y - 72));
+        if (orange("Open", ImVec2(150, 42))) chosen = p.path;
+        ImGui::SameLine(0, 10);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 1, 1, 0.12f)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.22f));
+        if (ImGui::Button("Play", ImVec2(110, 42))) { chosen = p.path; playIt = true; }
+        ImGui::PopStyleColor(2);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::Dummy(ImVec2(w, 250));
+        ImGui::Dummy(ImVec2(0, 8));
+        if (projects.size() < 4) {
+            // room for something new
+            const auto head = [](const char* t) { ImGui::PushFont(nullptr, 18); ImGui::TextUnformatted(t); ImGui::PopFont(); ImGui::Dummy(ImVec2(0, 2)); };
+            head(T("Begin something new"));
+            int k = 0;
+            for (const char* id : {"empty3d", "island", "first_film", "racing", "courtyard"}) for (size_t i = 0; i < templates.size(); i++) if (templates[i].id == id && k < columns) {
+                const Template& t = templates[i];
+                if (k++) ImGui::SameLine(0, 14);
+                bool x1 = false, x2 = false;
+                ImGui::PushID("new");
+                if (card(t.id.c_str(), "examples/" + t.picture, T(t.name.c_str()), T(t.about.c_str()), size, false, x1, x2)) { page = 1; group = t.kind; pick = (int)i; newName = T(t.id == "empty3d" ? "My game" : t.name.c_str()); newOpened = true; }
+                ImGui::PopID();
+            }
+            ImGui::Dummy(ImVec2(0, 8));
+            head(T("All projects"));
+        }
+    }
     for (const Project& p : projects) {
         if (!search.empty() && !contains(p.name, search) && !contains(p.path, search)) continue;
         if (n++ % columns) ImGui::SameLine(0, 14);

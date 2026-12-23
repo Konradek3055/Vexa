@@ -12,9 +12,9 @@ for t in json.load(open(ROOT / "templates.json")):
     with tempfile.TemporaryDirectory() as d:
         f = ROOT / t["file"] if "file" in t else pathlib.Path(d) / "game.vx"
         if "parts" in t: f.write_text('import json\nCONFIG = json.loads("""' + json.dumps(t["config"]) + '""")\n' + "\n".join((ROOT / p).read_text() for p in t["parts"]))
-        elif "file" not in t: f.write_text('def start():\n    sky("#4a90d9", "#cfe6f5")\n    clouds(0.4)\n    spawn("plane", 0, 0, 0, size=30, color="#7fa86a", pattern="noise", pattern_color="#2e4d2266")\n    spawn("cube", 0, 0.75, 0, size=1.5, color="#ff8a3d", roughness=0.4, ry=30)\n    camera(4, 3, 5, 0, 0.8, 0, fov=45)\n')
+        elif "file" not in t: f.write_text('def start():\n    hour(15.5)\n    real_sky(0.45)\n    fog("#ffffff", 200, 3000)\n    spawn("plane", 0, 0, 0, size=900, color="#7fa86a", pattern="noise", pattern_color="#2e4d2266", pattern_scale=0.5)\n    spawn("cube", 0, 0.75, 0, size=1.5, color="#ff8a3d", roughness=0.4, ry=30)\n    camera(4, 1.5, 5, 0, 1.1, 0, fov=45)\n')
         n = FRAMES.get(t["id"], 120)
-        subprocess.run([shot, str(f), d + "/p", str(n), "960", "540", str(n), "vulkan", "3"] + (["fuzz"] if "parts" in t else []), check=True, capture_output=True)
+        subprocess.run([shot, str(f), d + "/p", str(n), "960", "540", str(n), "vulkan", "3"] + (["fuzz"] if "parts" in t else []), check=True, capture_output=True, env={**__import__("os").environ, "VXE_TOUCH": "0"})
         p = next(pathlib.Path(d).glob("p_*.ppm"))
         Image.open(p).resize((480, 270), Image.LANCZOS).save(ROOT / t["picture"], quality=86)
         print(t["id"])

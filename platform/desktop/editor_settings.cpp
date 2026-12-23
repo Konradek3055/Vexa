@@ -18,6 +18,90 @@
 
 namespace vxe {
 
+bool toggle(const char* id, bool* on) {
+    const float h = std::round(ImGui::GetFrameHeight() * 0.72f), w = std::round(h * 1.85f), full = ImGui::GetFrameHeight();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool hit = ImGui::InvisibleButton(id, ImVec2(w, full), ImGuiButtonFlags_EnableNav);
+    if (hit) *on = !*on;
+    float& at = *ImGui::GetStateStorage()->GetFloatRef(ImGui::GetItemID(), *on ? 1.0f : 0.0f);
+    at += std::clamp((*on ? 1.0f : 0.0f) - at, -ImGui::GetIO().DeltaTime * 8, ImGui::GetIO().DeltaTime * 8);
+    const float y = p.y + (full - h) / 2;
+    const auto mix = [&](float a, float b) { return a + (b - a) * at; };
+    ImVec4 c(mix(0.24f, 1.0f), mix(0.26f, 0.541f), mix(0.30f, 0.239f), 1);
+    if (ImGui::IsItemHovered()) { c.x = std::min(1.0f, c.x + 0.05f); c.y += 0.05f; c.z += 0.05f; }
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + w, y + h), ImGui::GetColorU32(c), h / 2);
+    d->AddCircleFilled(ImVec2(p.x + h / 2 + at * (w - h), y + h / 2), h / 2 - 2.5f, ImGui::GetColorU32(ImVec4(1, 1, 1, 1)));
+    return hit;
+}
+
+static const char* const RAY_KEYS[RAY_PARTS] = {"ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps"};
+
+void loadRays(SceneRenderer& r) {
+    const Json& j = settings();
+    const int level = (int)j["rays"].num(-1);
+    r.rayWish = level > RaysPath ? (int)RaysHigh : std::max(level, -1);
+    for (int i = 0; i < RAY_PARTS; i++) r.rayParts.on[i] = (signed char)std::clamp((int)j[RAY_KEYS[i]].num(-1), -1, 1);
+}
+
+bool rayRows(int& level, RayParts& parts, int quality, float at, float width) {
+    bool ch = false;
+    const auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(T(t)); ImGui::SameLine(at); };
+    const auto tip = [](const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", T(t)); };
+    static int before = RaysHigh;                                               // the level that path tracing was turned on over
+    bool path = level == RaysPath;
+    label("Path tracing");
+    if (toggle("##path", &path)) { if (path) before = level; level = path ? (int)RaysPath : before; ch = true; }
+    tip("All of the light is followed by rays, over four surfaces: shadows, reflections and bounced light at once. The most real picture and the slowest one");
+    ImGui::BeginDisabled(path);
+    label("Ray tracing");
+    ImGui::SetNextItemWidth(std::min(300.0f, width - at));
+    static const char* const names[] = {"By the quality", "Off", "Minimum", "Medium", "High", "Ultra"};
+    const int skip = quality < 0 ? 1 : 0;                                       // a film says how much it wants
+    int now = std::clamp(path ? 5 : level + 1, skip, 5) - skip;
+    if (ImGui::Combo("##rays", &now, names + skip, 6 - skip)) {
+        level = now + skip - 1;
+        for (int i = 0; i <= PartLight; i++) parts.on[i] = -1;                  // a level begins with its own parts
+        ch = true;
+    }
+    tip(quality < 0 ? "How many rays there are" : "How many rays there are. By the quality: High when the quality is Ultra, otherwise none");
+    const Quality all = Quality().withRays(level < 0 ? quality >= 3 ? 3 : 0 : level, false, parts);
+    const bool has[RAY_PARTS] = {all.raySun, all.rayLamps > 0, all.rayMirror, all.rayBounce, all.rayHaze, all.rayMirrors, all.rayGlass, all.rayCorners, all.raySoftLamps};
+    static const struct { const char *name, *help; } rows[RAY_PARTS] = {
+        {"Shadows of the sun", "Sharp where they begin, softer farther away. Off: shadow maps"},
+        {"Shadows of lamps", "Lamps that have no shadow map cast shadows too"},
+        {"Reflections", "Mirrors show what is not on the screen too"},
+        {"Bounced light", "Surfaces throw light and colour at each other"},
+        {"Light in the haze", "Shafts of light from the sun and from lamps, with the shadows of everything in them. The scene needs haze"},
+        {"Mirrors in mirrors", "What is seen in a mirror mirrors too, up to five times. Turns the reflections on"},
+        {"Glass and water", "Clear glass and water mirror what is around them, also what is not on the screen"},
+        {"Dark corners", "Ambient occlusion by rays: also from what the camera does not see"},
+        {"Soft shadows of all lamps", "Every lamp has rays instead of a shadow map: soft far from the thing, sharp near it"}};
+    for (int i = 0; i < RAY_PARTS; i++) {
+        if (i == PartHaze) { ImGui::EndDisabled(); ImGui::Dummy(ImVec2(0, 2)); ImGui::TextDisabled("Extras that no level has, not even path tracing"); }
+        bool on = has[i];
+        ImGui::PushID(i);
+        label(rows[i].name);
+        if (toggle("##v", &on)) { parts.on[i] = on ? 1 : 0; if (i == PartReflections && !on) parts.on[PartMirrors] = 0; if (i == PartLamps && !on) parts.on[PartSoftLamps] = 0; ch = true; }
+        tip(rows[i].help);
+        ImGui::PopID();
+    }
+    return ch;
+}
+
+bool raySettings(gpu::Device& dev, int quality, float at, float width) {
+    if (!dev.caps().rayQuery) { ImGui::TextUnformatted("Ray tracing"); ImGui::SameLine(at); ImGui::TextDisabled("This card, or this graphics API, has none"); return false; }
+    Json& j = settings();
+    int level = (int)j["rays"].num(-1);
+    if (level > RaysPath) level = RaysHigh;                                     // "by hand", as it was before there were switches
+    RayParts parts;
+    for (int i = 0; i < RAY_PARTS; i++) parts.on[i] = (signed char)std::clamp((int)j[RAY_KEYS[i]].num(-1), -1, 1);
+    if (!rayRows(level, parts, quality, at, width)) return false;
+    j.set("rays", level);
+    for (int i = 0; i < RAY_PARTS; i++) j.set(RAY_KEYS[i], (int)parts.on[i]);
+    return true;
+}
+
 void applyLanguage() { setLanguage(settings()["language"].str()); }
 
 namespace {
@@ -46,7 +130,7 @@ struct Rows {
         label(name);
         bool b = s[key].boolean(def);
         ImGui::PushID(key);
-        if (ImGui::Checkbox("##v", &b)) keep(key, b);
+        if (toggle("##v", &b)) keep(key, b);
         ImGui::PopID();
         return b;
     }
@@ -112,24 +196,7 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const double levels[] = {0, 1, 2, 3};
     const char* const names[] = {"Low", "Medium", "High", "Ultra"};
     const int q = (int)r.choose("Quality", "quality", shell.phone ? 0 : 2, levels, names);
-    if (dev.caps().rayQuery) {
-        const double much[] = {-1, 0, 1, 2, 3, 4, 5, 6};
-        const char* const rays[] = {"By the quality", "Off", "Minimum: shadows", "Medium: and reflections", "High: and bounced light", "Ultra: everything, more rays", "Path tracing: the light finds its own way", "By hand"};
-        const int now = (int)r.choose("Ray tracing", "rays", -1, much, rays);
-        r.help("Sharp and soft shadows as they are, reflections of what is not on the screen, light that surfaces throw at each other. With the quality Ultra it is on High.");
-        if (now == 6) {
-            r.slide("Shadows: rays to the sun", "ray_sun", 2, 0, 16, "%.0f");
-            r.help("More rays: softer and calmer half shadows. Off: shadow maps");
-            r.slide("Reflections", "ray_mirror", 0.1, -0.1f, 1, "%.2f");
-            r.help("0: only smooth surfaces mirror by rays; 1: rough ones too. Off: only what is on the screen is mirrored");
-            r.slide("Bounced light", "ray_bounce", 3, 0, 4, "%.0f");
-            r.help("How fine it is: 4 is a ray for every pixel, 3 for 2 × 2, 2 for 3 × 3, 1 for 4 × 4");
-            r.slide("How often it bounces", "ray_bounces", 1, 1, 8, "%.0f");
-            r.help("1 is fast. From 2 on it is path tracing: rooms are lit as in reality");
-            r.slide("Lamps with rays", "ray_lamps", 64, 0, 64, "%.0f");
-            r.help("Lamps that have no shadow map. Every one costs a ray in every pixel it reaches");
-        }
-    } else { r.label("Ray tracing"); ImGui::TextDisabled("This card, or this graphics API, has none"); }
+    if (raySettings(dev, q, r.at, r.w)) r.changed = true;
 #ifdef _WIN32
     if (!shell.phone) {
         const std::pair<const char*, const char*> apis[] = {{"auto", "By itself"}, {"d3d12", "Direct3D 12"}, {"vulkan", "Vulkan"}, {"d3d11", "Direct3D 11"}};
@@ -311,7 +378,7 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     if (page <= Scripts) {
         ImGui::Dummy(ImVec2(0, 14));
         if (ImGui::Button("This page as it was at first")) {
-            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play"}, {"quality", "rays", "ray_sun", "ray_mirror", "ray_bounce", "ray_bounces", "ray_lamps", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
+            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play"}, {"quality", "rays", "ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
                 {"fly_speed", "mouse", "mouse_reversed", "wheel", "grid", "snap", "snap_move", "snap_rot", "snap_scale", "show_colliders", "handles"},
                 {"code_size", "code_lines", "code_tab", "code_complete", "code_pairs", "code_numbers", "code_wrap", "code_spaces", "code_fold", "code_map"}};
             for (const char* k : of[page]) r.s.erase(k);

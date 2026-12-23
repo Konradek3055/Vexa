@@ -80,7 +80,7 @@ const Tool TOOLS[] = {
     {"film_picture", "Frames of a film", "How the film looks at some moments (at most 6), through its cameras.",
      R"({"type":"object","properties":{"name":{"type":"string"},"times":{"type":"array","items":{"type":"number"}},"save":{"type":"string"},"width":{"type":"integer"}},"required":["name","times"]})", true},
     {"film_video", "Make a video", "Begins to make the video of a film (file inside of the project: .mp4 .mov .webm .mkv .gif .avi or .png) and returns at once. codec for .mp4: h264, h265 or av1. Ask film_video_status until it is ready.",
-     R"({"type":"object","properties":{"name":{"type":"string"},"file":{"type":"string"},"codec":{"type":"string"},"level":{"type":"integer","description":"0 low … 2 high, 3 with ray tracing"},"quality":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},"samples":{"type":"integer"}},"required":["name"]})", false},
+     R"({"type":"object","properties":{"name":{"type":"string"},"file":{"type":"string"},"codec":{"type":"string"},"level":{"type":"integer","description":"0 low … 2 high, 3 ultra"},"rays":{"type":"string","enum":["off","minimum","medium","high","ultra","path"],"description":"ray tracing of the film; path is path tracing, the most real and the slowest. Without it: ultra at level 3, otherwise off"},"ray_options":{"type":"array","items":{"type":"string"},"description":"sun, lamps, reflections, light and the extras haze, mirrors, glass, corners, soft_lamps; -name turns one off"},"quality":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},"samples":{"type":"integer"}},"required":["name"]})", false},
     {"film_video_status", "Is the video ready?", "Waits up to 20 seconds for the video and says how far it is. stop: gives it up.", R"({"type":"object","properties":{"stop":{"type":"boolean"}}})", true},
     {"game_export", "Export the game", "The finished game as one file for windows, linux or android, in the folder build of the project.", R"({"type":"object","properties":{"target":{"type":"string","enum":["windows","linux","android"]}},"required":["target"]})", false},
 };
@@ -649,7 +649,10 @@ private:
         if (!proj["films"].has(o.name)) throw Fail{"There is no film " + o.name};
         std::string to = a["file"].str("films/" + o.name + (canMp4() ? ".mp4" : ".avi"));
         o.out = utf8(inside(to, file.parent_path()));
-        o.codec = a["codec"].str(); o.level = (int)std::clamp(a["level"].num(2), 0.0, 3.0); o.quality = (int)std::clamp(a["quality"].num(85), 1.0, 100.0);
+        o.codec = a["codec"].str(); o.level = (int)std::clamp(a["level"].num(2), 0.0, 3.0);
+        if (a.has("rays") && (o.rays = filmRays(a["rays"].str())) < 0) throw Fail{"rays: off, minimum, medium, high, ultra or path"};
+        for (const Json& n : a["ray_options"].items()) if (!filmRayPart(o.rayParts, n.str())) throw Fail{"ray_options: there is no " + n.str()};
+        o.quality = (int)std::clamp(a["quality"].num(85), 1.0, 100.0);
         if (const std::string e = "." + assets::ext(o.out); std::none_of(videoKinds().begin(), videoKinds().end(), [&](const VideoKind& k) { return e == k.end; })) throw Fail{"file: .mp4, .mov, .webm, .mkv, .gif, .avi or .png"};
         o.width = (int)a["width"].num(0); o.height = (int)a["height"].num(0); o.samples = (int)a["samples"].num(0);
         video = std::make_unique<Work>();

@@ -17,18 +17,37 @@ using namespace gpu;
 Quality Quality::low() { Quality q; q.level = 0; q.shadowSize = 1024; q.cascades = 2; q.lampSize = 512; q.lampMaps = 4; q.lodPixels = 2; q.grassNear = 22; q.grassFar = 55; q.grassGap = 0.3f; q.occlusion = q.reflections = q.haze = q.bounce = false; return q; }
 Quality Quality::medium() { Quality q; q.level = 1; q.bounce = false; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; q.lodPixels = 1.4f; q.grassNear = 28; q.grassFar = 80; q.grassGap = 0.23f; return q; }
 
-Quality Quality::withRays(int n, bool phone, const RayOptions& own) const {
+int rayPart(const std::string& name) {
+    static const char* const names[RAY_PARTS] = {"sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps"};
+    for (int i = 0; i < RAY_PARTS; i++) if (name == names[i]) return i;
+    return -1;
+}
+
+Quality Quality::withRays(int n, bool phone, const RayParts& parts) const {
     Quality q = *this;
-    n = std::clamp(n, 0, 6);
-    static const RayOptions PRESETS[6] = {{0, -1, 0, 1, 0}, {1, -1, 0, 1, 0}, {1, 0, 0, 1, 4}, {2, 0.1f, 2, 1, 1000}, {4, 0.2f, 1, 1, 1000}, {4, 1, 1, 4, 1000}};
-    RayOptions o = n == RaysOwn ? own : PRESETS[n];
+    n = std::clamp(n, 0, 5);
+    // rays to the sun, how rough a mirror may be, a bounced ray for a square of that many pixels, how often it goes on, lamps; then what the level has on by itself
+    struct Level { int sun; float mirror; int bounce, bounces, lamps; bool on[4]; };
+    static const Level LEVELS[6] = {{1, 0, 4, 1, 0, {}}, {1, 0, 4, 1, 2, {true, false, false, false}}, {1, 0, 3, 1, 4, {true, true, true, false}}, {2, 0.1f, 2, 1, 1000, {true, true, true, true}},
+                                    {4, 0.2f, 1, 1, 1000, {true, true, true, true}}, {4, 1, 1, 4, 1000, {true, true, true, true}}};
+    Level o = LEVELS[n];
+    if (n < RaysPath) for (int i = 0; i < 4; i++) if (parts.on[i] >= 0) o.on[i] = parts.on[i] > 0;
+    if (n == RaysOff && o.on[PartLamps]) o.lamps = 4;
+    q.rayHaze = parts.on[PartHaze] > 0; q.rayMirrors = parts.on[PartMirrors] > 0; q.rayGlass = parts.on[PartGlass] > 0; q.rayCorners = parts.on[PartCorners] > 0; q.raySoftLamps = parts.on[PartSoftLamps] > 0;
+    if (q.rayMirrors) o.on[PartReflections] = true;             // nothing can be mirrored again that is not mirrored once
+    if (q.raySoftLamps) { o.on[PartLamps] = true; o.lamps = 1000; }
+    if (!o.on[0]) o.sun = 0;
+    if (!o.on[1]) o.lamps = 0;
+    if (!o.on[2]) o.mirror = -1;
+    if (!o.on[3]) o.bounce = 0;
     if (phone) { o.sun = std::min(o.sun, 1); if (o.bounce) o.bounce = n >= RaysUltra ? 2 : 3; o.lamps = std::min(o.lamps, 2); o.mirror = std::min(o.mirror, 0.0f); o.bounces = 1; q.calm = 2; }
     q.rayLevel = n;
     q.raySun = o.sun > 0;
     q.rayMirror = o.mirror >= 0;
     q.rayBounce = o.bounce > 0;
-    q.rays = n > 0 && (q.raySun || q.rayMirror || q.rayBounce || o.lamps > 0);
-    if (!q.rays) q.raySun = q.rayMirror = q.rayBounce = false;
+    q.rays = q.raySun || q.rayMirror || q.rayBounce || o.lamps > 0 || q.rayHaze || q.rayGlass || q.rayCorners;
+    if (q.rayHaze) q.haze = true;
+    if (q.rayCorners) q.occlusion = true;
     if (q.rayMirror) q.reflections = true;
     q.rayLamps = q.rays ? o.lamps : 0;
     q.sunRays = std::clamp(o.sun, 1, 16);
@@ -228,7 +247,7 @@ std::vector<uint8_t> withMips(const TextureData& t, int& mips) {
 
 void SceneRenderer::init() {
     ready = true;
-    if (quality.rayLevel == 0 || !dev.caps().rayQuery) quality = quality.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : quality.level >= 3 ? 3 : 0, phone, rayOwn);
+    if (quality.rayLevel == 0 || !dev.caps().rayQuery) quality = quality.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : quality.level >= 3 ? 3 : 0, phone, dev.caps().rayQuery ? rayParts : RayParts());
     std::vector<uint8_t> px(font::atlas, font::atlas + font::ATLAS_W * font::ATLAS_H);
     for (int y = font::ATLAS_H - 3; y < font::ATLAS_H; y++) for (int x = font::ATLAS_W - 3; x < font::ATLAS_W; x++) px[(size_t)(y * font::ATLAS_W + x)] = 255;      // white, for shapes
     atlas = dev.texture({font::ATLAS_W, font::ATLAS_H, Format::R8, 1, 1, SAMPLED, false, "font"}, px.data());
@@ -248,7 +267,7 @@ void SceneRenderer::setQuality(const Quality& q) {
     skyKey.clear();
     drawnShadows.clear();
     ready = false;
-    quality = q.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : q.level >= 3 ? 3 : 0, phone, rayOwn);
+    quality = q.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : q.level >= 3 ? 3 : 0, phone, dev.caps().rayQuery ? rayParts : RayParts());
 }
 
 SceneRenderer::~SceneRenderer() {
@@ -562,7 +581,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         const int color = rayLayer(m.kind == 1 ? m.texFar : m.texAlbedo, textures), glow = m.kind == 1 ? -1 : rayLayer(m.texEmissive, textures);
         t.emissive = {m.emissive.r * 2 + t.color.x * it.emissive * 2, m.emissive.g * 2 + t.color.y * it.emissive * 2, m.emissive.b * 2 + t.color.z * it.emissive * 2, m.alpha == 1 ? m.cutoff : -1};
         if (unlit) { t.emissive.x += t.color.x; t.emissive.y += t.color.y; t.emissive.z += t.color.z; t.color.x = t.color.y = t.color.z = 0; }
-        t.uv = {m.uvScale[0], m.uvScale[1], m.texMR >= 0 ? 0 : m.metal, 0};
+        t.uv = {m.uvScale[0], m.uvScale[1], m.texMR >= 0 ? 0 : m.metal, m.texMR >= 0 ? 1 : m.rough};
         t.at[0] = (int32_t)g.rayTri; t.at[1] = color; t.at[2] = glow; t.at[3] = 0;
         RayThing r;
         r.shape = bends ? bentNow : g.shape;
@@ -952,7 +971,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     for (Lamp& l : lamps) {
         const Light& L = *l.l;
         const int need = L.type == 1 ? 1 : 6;
-        if (fd.shadowMap && L.shadow && (int)lampVP.size() + need <= quality.lampMaps) {
+        if (fd.shadowMap && L.shadow && !quality.raySoftLamps && (int)lampVP.size() + need <= quality.lampMaps) {
             l.map = (int)lampVP.size();
             const V3 dirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
             const float n = 0.15f, half = need == 1 ? std::acos(std::clamp(L.outer, 0.05f, 0.9999f)) * 1.04f : 0.7853982f * 1.012f, t = 1 / std::tan(half);
@@ -967,7 +986,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.color = {lin(L.color.r) * L.intensity, lin(L.color.g) * L.intensity, lin(L.color.b) * L.intensity, 0};
         const V3 d = L.dir.norm();
         o.dir = {d.x, d.y, d.z, (float)L.type};
-        o.cone = {L.inner, L.outer, (float)l.map, L.shadow && l.map < 0 && rayLamps-- > 0 ? 1.0f : 0.0f};
+        o.cone = {L.inner, L.outer, (float)l.map, L.shadow && l.map < 0 && rayLamps-- > 0 ? quality.raySoftLamps ? 0.14f : 0.06f : 0.0f};
         ld.push_back(o);
     }
     stats.lights = (int)lamps.size();
@@ -1034,6 +1053,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         fb.air = {1, fd.dust, exact ? 28.0f : quality.level == 0 ? 10.0f : quality.level == 1 ? 18.0f : quality.level == 2 ? 32.0f : 52.0f, dark * 0.8f};
         fb.airSun = airSun;
     }
+    fb.airSun.w = quality.rayGlass ? 1.0f : 0.0f;
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
@@ -1147,12 +1167,17 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     if (ao) {
         const float radius = 1.1f, k[16] = {radius, 1.0f + fd.ssao * 0.8f, quality.level > 1 ? 3.0f : 2.0f, quality.level > 1 ? 5.0f : 4.0f};
-        full("aoPs", {v.depth, v.normal}, k, sizeof k, {v.aoRaw}, Format::R8, Blend::Off, "ambient occlusion");
+        if (quality.rayCorners) {
+            const float r[16] = {1.6f, 1.0f + fd.ssao * 0.5f, exact ? 1.0f : quality.level > 1 ? 4.0f : 2.0f};
+            std::vector<View> in(16);
+            in[0] = v.depth; in[1] = v.normal; in[7] = own->rayColors;
+            full("aoRayPs", in, r, sizeof r, {v.aoRaw}, Format::R8, Blend::Off, "ambient occlusion by rays");
+        } else full("aoPs", {v.depth, v.normal}, k, sizeof k, {v.aoRaw}, Format::R8, Blend::Off, "ambient occlusion");
         const float b[16] = {1 / (float)v.aoRaw->d.w, 1 / (float)v.aoRaw->d.h, 0.02f};
         full("edgeBlurPs", {v.depth, v.aoRaw}, b, sizeof b, {v.ao}, Format::R8, Blend::Off, "ambient occlusion");
     }
     if (mirror) {
-        const float k[16] = {quality.level > 1 ? 40.0f : 24.0f, bounced ? 1.0f : 0.0f};
+        const float k[16] = {quality.level > 1 ? 40.0f : 24.0f, bounced ? 1.0f : 0.0f, quality.rayMirrors ? 4.0f : 0.0f};
         if (quality.rayMirror) {
             std::vector<View> in(16);
             in[0] = v.depth; in[1] = v.normal; in[2] = v.last; in[5] = skyBlur; in[6] = bounced ? v.bounce[(v.now + 1) & 1] : black; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
@@ -1195,7 +1220,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     if (air) {
         const float k[16] = {quality.level > 1 ? 24.0f : 12.0f, std::min(120.0f, reach)};
-        full("hazePs", {v.depth, {}, {}, {}, sunMap}, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze");
+        if (quality.rayHaze) {
+            std::vector<View> in(16);
+            in[0] = v.depth; in[7] = own->rayColors; in[11] = lights.b;
+            full("hazeRayPs", in, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze by rays");
+        } else full("hazePs", {v.depth, {}, {}, {}, sunMap}, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze");
         const float b[16] = {1 / (float)v.haze->d.w, 1 / (float)v.haze->d.h};
         full("hazeOverPs", {v.depth, v.haze}, b, sizeof b, {v.color, 0, 0, Load::Keep}, COLOR, Blend::KeepPremultiplied, "haze");
     }
@@ -1214,7 +1243,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.pass(p);
         dev.bind(dev.set(0, lit));
         PipeDesc d;
-        d.vs = "waterVs"; d.ps = "waterPs"; d.layout = Layout::Mesh; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual; d.blend = Blend::KeepAlpha;
+        d.vs = "waterVs"; d.ps = quality.rayGlass ? "waterRayPs" : "waterPs"; d.layout = Layout::Mesh; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual; d.blend = Blend::KeepAlpha;
         dev.bind(dev.pipeline(d));
         std::vector<View> s(8);
         s[5] = v.under; s[6] = v.depth;

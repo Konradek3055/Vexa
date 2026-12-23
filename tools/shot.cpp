@@ -31,6 +31,7 @@ static int run(int argc, char** argv) {
     ss << f.rdbuf();
     const std::string src = ss.str(), path = argv[1], dir = path.substr(0, path.find_last_of("/\\") + 1);
     vxe::Engine eng;
+    if (const char* k = getenv("VXE_TOUCH")) eng.setTouchUi(atoi(k) != 0);
     eng.setAssetReader([dir](const std::string& n, std::vector<uint8_t>& out) {
         std::ifstream in(dir + n, std::ios::binary);
         if (const char* more = getenv("VXE_ASSETS"); !in && more) in.open(std::string(more) + "/" + n, std::ios::binary);        // tests use the models of the examples
@@ -73,6 +74,7 @@ static int run(int argc, char** argv) {
         for (int i = 1; i <= frames; i++) {
             eng.frame(1.0f / 60, W, H, fuzz ? player(i, W, H) : vxe::Input());
             if (!dev->begin()) continue;
+            r.follow(eng.frameData(), view);             // what the game itself asked for
             r.draw(view, assets, eng.frameData(), eng.meshes(), eng.textures(), target);
             dev->end();
             if (i % every == 0 || i == frames) {

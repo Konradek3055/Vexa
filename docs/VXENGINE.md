@@ -48,9 +48,15 @@ It is an option of its own beside the quality (toolbar and *Settings → Graphic
 | Minimum | shadows of the sun: sharp where things touch, softer with the distance |
 | Medium | and reflections of what is not on the screen, shadows of the 4 most important lamps without a map |
 | High | and light that surfaces throw at each other (one ray for 2 × 2 pixels), all lamps, 2 rays to the sun |
-| Path tracing | the light is followed over four surfaces from every pixel, every rough surface mirrors by rays: rooms are lit as in reality. For strong cards and films |
-| By hand | every part has its own slider: rays to the sun, reflections, how fine the bounced light is and how often it goes on, lamps |
 | Ultra | a bounced ray for every pixel, 4 rays to the sun, reflections of rougher surfaces too |
+| Path tracing | a switch of its own over the levels, with everything in it: the light is followed over four surfaces from every pixel, every rough surface mirrors by rays. For strong cards and films |
+
+Every part has its own switch, whatever the level is (also when it is *Off*): shadows of the sun, shadows of lamps, reflections, bounced light. The level says how fine they are.
+Below them are extras that no level has, not even path tracing: *Light in the haze* (shafts of light from the sun and lamps; the scene needs haze), *Mirrors in mirrors*, *Glass and water*
+(they mirror what is not on the screen), *Dark corners* (ambient occlusion by rays) and *Soft shadows of all lamps*. In scripts:
+`ray_option("haze", True)` with sun, lamps, reflections, light, haze, mirrors, glass, corners or soft_lamps.
+
+Films have the same rows in the dialog of the video, `vxengine --film … --rays path --ray-options haze,mirrors` and `rays`, `ray_options` of the MCP tool `film_video`. Path tracing wants 64 pictures for a frame or more.
 
 *By the quality* means: High with the quality Ultra, else off. Figures that are bent by bones are in the scene of the rays too (up to 250 000 points within 60 m).
 
@@ -125,7 +131,7 @@ Every answer is one line of JSON with `ok` (and `error` when something went wron
 Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbox`: no files, network or system; limits for the instructions per
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
-haze, clouds, film, quality, ray_tracing, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
+haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)
