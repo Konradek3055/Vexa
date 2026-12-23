@@ -472,8 +472,8 @@ void Editor::sceneView(float dt) {
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     if (play) {
-        ImGui::GetWindowDrawList()->AddRect(origin, ImVec2(origin.x + w, origin.y + h), IM_COL32(0, 112, 224, 200), 0.0f, 0, 2.0f);
-        ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 10, origin.y + h - 24), IM_COL32(140, 190, 255, 255), "The game is running – scene view from the editor camera");
+        ImGui::GetWindowDrawList()->AddRect(origin, ImVec2(origin.x + w, origin.y + h), IM_COL32(255, 138, 61, 200), 0.0f, 0, 2.0f);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 10, origin.y + h - 24), IM_COL32(255, 190, 140, 255), "The game is running – scene view from the editor camera");
     }
     ImGui::End();
 }

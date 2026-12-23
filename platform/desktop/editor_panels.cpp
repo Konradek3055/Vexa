@@ -143,7 +143,7 @@ bool comboRow(const char* name, Json& obj, const char* key, const char* const* v
 // Header of a component with an icon and a remove button
 bool component(const char* title, const char* icon, bool* remove = nullptr) {
     ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.17f, 0.17f, 0.18f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.165f, 0.177f, 0.2f, 1));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 5));
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool open = ImGui::CollapsingHeader((std::string("      ") + title + "###" + title).c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
@@ -162,14 +162,16 @@ bool component(const char* title, const char* icon, bool* remove = nullptr) {
 
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule"};
-const char* BODIES[] = {"none", "static", "dynamic", "kinematic"};
-const char* BODY_NAMES[] = {"none", "statyczne", "dynamiczne", "kinematyczne"};
-const char* COLLIDERS[] = {"", "box", "sphere", "capsule", "none"};
-const char* COLLIDER_NAMES[] = {"automatyczny", "box", "sphere", "capsule", "no collision"};
+const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
+const char* BODY_NAMES[] = {"None", "Static (wall, floor)", "Dynamic", "Kinematic (moved by a script)", "Character"};
+const char* COLLIDERS[] = {"", "box", "sphere", "capsule", "hull", "mesh", "none"};
+const char* COLLIDER_NAMES[] = {"Automatic", "Box", "Sphere", "Capsule", "Hull (convex)", "Every triangle", "No collision"};
 const char* PATTERNS[] = {"", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles"};
 const char* PATTERN_NAMES[] = {"(none)", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles"};
+const char* TONES[] = {"agx", "aces"};
+const char* TONE_NAMES[] = {"AgX (natural)", "ACES (film)"};
 const char* LIGHTS[] = {"point", "spot"};
-const char* LIGHT_NAMES[] = {"punktowe", "reflektor"};
+const char* LIGHT_NAMES[] = {"Point", "Spot"};
 
 }  // namespace
 
@@ -209,7 +211,7 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
         }
         ImGui::Separator();
         if (ImGui::Selectable("Import from disk…")) {
-            std::string p = openFileDialog("Zasoby|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac", false);
+            std::string p = openFileDialog("Assets|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac", false);
             if (!p.empty()) { importFile(p, path.empty()); scanAssets(); for (auto& a : assetList) if (a.name.find(fs::path(p).filename().string()) != std::string::npos) { obj.set(key, a.name); ch = true; } }
         }
         ImGui::EndPopup();
@@ -361,16 +363,22 @@ void Editor::inspector() {
     if (hasPhys) {
         bool rem = false;
         if (component("Physics", "magnet", &rem)) {
-            ch |= comboRow("Body", e, "body", BODIES, BODY_NAMES, 4, "none");
-            ch |= comboRow("Collider", e, "collider", COLLIDERS, COLLIDER_NAMES, 5, "");
+            ch |= comboRow("Body", e, "body", BODIES, BODY_NAMES, 5, "none");
+            ch |= comboRow("Collider", e, "collider", COLLIDERS, COLLIDER_NAMES, 7, "");
             ch |= boolRow("Trigger", e, "trigger", false);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("No collisions – only the events on_trigger_enter / on_trigger_exit");
             if (e["body"].str() == "dynamic") {
                 ch |= floatRow("Mass", e, "mass", 1, 0.05f, 0.01f, 1000);
                 ch |= floatRow("Gravity ×", e, "gravity", 1, 0.01f, -5, 5);
                 ch |= floatRow("Bounce", e, "bounce", 0, 0.01f, 0, 1);
-                ch |= floatRow("Friction", e, "friction", 0.85f, 0.01f, 0, 2);
+                ch |= floatRow("Friction", e, "friction", 0.6f, 0.01f, 0, 2);
+                ch |= floatRow("Air drag", e, "damping", 0, 0.01f, 0, 20);
+                ch |= floatRow("Spin drag", e, "spin_damping", 0.05f, 0.01f, 0, 20);
+                ch |= boolRow("Stays upright", e, "upright", e["collider"].str() == "capsule" || e["shape"].str() == "capsule");
+                ch |= boolRow("Very fast", e, "fast", false);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Checks the whole way between two steps, so that it does not fly through thin walls");
             }
+            if (e["body"].str() == "character") ch |= floatRow("Gravity ×", e, "gravity", 1, 0.01f, -5, 5);
         }
         if (rem) { e.set("body", "none"); e.remove("trigger"); e.remove("collider"); ch = true; }
     }
@@ -426,7 +434,7 @@ void Editor::inspector() {
             ImGui::InputTextWithHint("##nk", "field name", &newKey);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(90);
-            const char* types[] = {"number", "napis", "yes/no"};
+            const char* types[] = {"number", "text", "yes/no"};
             ImGui::Combo("##nt", &newType, types, 3);
             ImGui::SameLine();
             if (ImGui::Button("Add field") && !newKey.empty()) {
@@ -448,6 +456,7 @@ void Editor::inspector() {
     if (ImGui::BeginPopup("komponent")) {
         if (ImGui::MenuItem("Physics (dynamic body)", nullptr, false, !hasPhys)) { e.set("body", "dynamic"); ch = true; }
         if (ImGui::MenuItem("Physics (static – wall, floor)", nullptr, false, !hasPhys)) { e.set("body", "static"); ch = true; }
+        if (ImGui::MenuItem("Character (walks, climbs steps)", nullptr, false, !hasPhys)) { e.set("body", "character"); ch = true; }
         if (ImGui::MenuItem("Trigger (event zone)", nullptr, false, !hasPhys)) { e.set("trigger", true); ch = true; }
         if (ImGui::MenuItem("Point light", nullptr, false, !isLight)) { e.set("light", "point"); e.set("light_color", "#fff1d6"); e.set("intensity", 2.0); e.set("range", 10.0); ch = rebuildNeeded = true; }
         if (ImGui::MenuItem("Spot light", nullptr, false, !isLight)) { e.set("light", "spot"); e.set("light_color", "#ffffff"); e.set("intensity", 3.0); e.set("range", 15.0); e.set("spot_angle", 40.0); ch = rebuildNeeded = true; }
@@ -493,7 +502,7 @@ void Editor::inspector() {
 
 void Editor::inspectorPlay() {
     // Play mode: watching and changing the live state of an object (after Stop everything returns – as in Unity)
-    ImGui::TextColored(ImVec4(0.45f, 0.75f, 1, 1), "The game is running – changes are gone after Stop");
+    ImGui::TextColored(ImVec4(1, 0.68f, 0.42f, 1), "The game is running – changes are gone after Stop");
     if (!selected) { ImGui::TextDisabled("Select an object in the Hierarchy."); return; }
     Json j = play->entityJson(selected);
     if (j.size() == 0) { ImGui::TextDisabled("The object was removed."); return; }
@@ -550,12 +559,30 @@ void Editor::worldSettings() {
         label("Fog from–to");
         if (ImGui::DragFloat2("##mglaod", fr, 0.5f, 0, 2000)) { fog.at(1) = Json((double)fr[0]); fog.at(2) = Json((double)fr[1]); env.set("fog", fog); ch = true; }
     }
-    if (component("Image effects", "image")) {
-        ch |= floatRow("Exposure", env, "exposure", 1, 0.01f, 0.2f, 3);
-        ch |= floatRow("Bloom", env, "bloom", 0, 0.01f, 0, 2);
-        if (env["bloom"].num(0) > 0) ch |= floatRow("Bloom threshold", env, "bloom_threshold", 0.85f, 0.01f, 0.1f, 1.5f);
-        ch |= floatRow("Ambient occlusion (SSAO)", env, "ssao", 0, 0.01f, 0, 1);
+    if (component("Air", "scene")) {
+        ch |= floatRow("Haze", env, "haze", 0, 0.0005f, 0, 0.5f, "%.4f");
+        if (env["haze"].num(0) > 0) {
+            ch |= floatRow("Thins with height", env, "haze_falloff", 0.15f, 0.005f, 0, 3);
+            ch |= floatRow("Ground level", env, "haze_level", 0, 0.1f, -1000, 1000);
+        }
+        ch |= floatRow("Clouds", env, "clouds", 0, 0.01f, 0, 1);
+        ch |= floatRow("Light of the sky", env, "sky_light", 1, 0.01f, 0, 5);
+    }
+    if (component("Picture", "image")) {
+        ch |= floatRow("Exposure", env, "exposure", 1, 0.01f, 0.1f, 8);
+        ch |= comboRow("Tone curve", env, "tone", TONES, TONE_NAMES, 2, "agx");
+        if (env["tone"].str("agx") == "agx") {
+            ch |= floatRow("Contrast", env, "contrast", 1.3f, 0.01f, 0.5f, 2);
+            ch |= floatRow("Saturation", env, "saturation", 1.25f, 0.01f, 0, 3);
+        }
+        ch |= floatRow("Bloom", env, "bloom", 0.25f, 0.01f, 0, 2);
+        if (env["bloom"].num(0.25) > 0) ch |= floatRow("Bloom threshold", env, "bloom_threshold", 1.0f, 0.01f, 0, 4);
+        ch |= floatRow("Ambient occlusion", env, "ssao", 0.6f, 0.01f, 0, 1);
+        ch |= floatRow("Reflections", env, "reflections", 1, 0.01f, 0, 1);
         ch |= floatRow("Vignette", env, "vignette", 0, 0.01f, 0, 1);
+        ch |= floatRow("Film grain", env, "grain", 0, 0.001f, 0, 0.2f, "%.3f");
+        ch |= boolRow("Smooth edges (TAA)", env, "smoothing", true);
+        if (env["smoothing"].boolean(true)) ch |= floatRow("Sharpness", env, "sharpness", 0.6f, 0.01f, 0, 1);
     }
     if (component("World physics", "magnet")) ch |= floatRow("Gravity", env, "gravity", 20, 0.1f, 0, 100);
     if (component("Start camera of the game", "scene")) {
@@ -721,7 +748,7 @@ void Editor::projectPanel() {
     scanAssets();
     // bar: import, search, tile size
     if (ImGui::Button("Import…")) {
-        std::string p = openFileDialog("Zasoby|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|Wszystkie|*.*", false);
+        std::string p = openFileDialog("Assets|*.glb;*.gltf;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.wav;*.mp3;*.ogg;*.flac;*.vx|Wszystkie|*.*", false);
         if (!p.empty()) dropFiles({p}); else showImport = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Or drag files from the Explorer onto the editor window");

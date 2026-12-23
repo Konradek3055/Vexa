@@ -1364,9 +1364,9 @@ void Engine::applyEntityJson(int id, const Json& j) {
                           "light", "light_color", "collider", "parent_bone", "sound"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
     for (const char* k : {"roughness", "metal", "emissive", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
-                          "spot_angle", "mass", "sound_volume", "sound_range"})
+                          "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
-    for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop"})
+    for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
     // the animation changed in the editor → the new clip shows at once
     if (j.has("animation")) e->modelName = "\x01";

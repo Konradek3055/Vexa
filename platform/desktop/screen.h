@@ -1,6 +1,7 @@
 // What the programs on a PC share: the window, the graphics device behind it, the interface drawn through it.
 #pragma once
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,6 +13,9 @@ struct GLFWwindow;
 struct ImDrawData;
 
 namespace vxe {
+
+/** The name of a file in UTF-8, on every system. */
+inline std::string utf8(const std::filesystem::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
 
 GLFWwindow* makeWindow(int w, int h, const char* title);
 /** nullptr and the reason in `error` when no graphics API works. `win` may be nullptr: pictures only. */

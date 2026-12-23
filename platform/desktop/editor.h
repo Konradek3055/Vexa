@@ -71,7 +71,7 @@ private:
     int selected = 0;
     std::string statusMsg;
     float statusTime = 0;
-    float fps = 60;
+    float fps = 60, frameTime = 1.0f / 60;
     // history of changes
     std::vector<std::string> undo, redo;
     std::string undoBase;
@@ -168,6 +168,15 @@ private:
     void graphPanel();
     void dialogs();
     void statusBar();
+    void profilerPanel();
+    void setQuality(int level);
+    void saveSettings() const;
+    void loadSettings();
+    void buildGame();
+    std::map<std::string, float> passAverage;
+    std::vector<float> history;
+    bool showBuild = false;
+    int testFrame = 0;
 
     // ---- scene view
     V3 camFwd() const;

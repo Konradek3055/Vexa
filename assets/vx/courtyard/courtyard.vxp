@@ -1,0 +1,603 @@
+{
+ "format": "vx-project",
+ "version": 1,
+ "name": "Courtyard",
+ "settings": {
+  "start_scene": "main",
+  "screen_width": 360
+ },
+ "scenes": {
+  "main": {
+   "environment": {
+    "sky_top": "#3c5488",
+    "sky_bottom": "#c49a7c",
+    "sun": [
+     0.62,
+     -0.5,
+     1.0
+    ],
+    "sun_color": "#ffd6ab",
+    "sun_power": 2.1,
+    "ambient": "#8a8f99",
+    "sky_light": 0.6,
+    "clouds": 0.3,
+    "haze": 0.0025,
+    "haze_falloff": 0.03,
+    "fog": [
+     "#c99a78",
+     60,
+     400
+    ],
+    "shadows": true,
+    "shadow_size": 14,
+    "ssao": 0.8,
+    "bloom": 0.45,
+    "bloom_threshold": 1.3,
+    "vignette": 0.25,
+    "exposure": 0.95,
+    "contrast": 1.3,
+    "saturation": 1.2,
+    "gravity": 9.81,
+    "camera": {
+     "pos": [
+      0.55,
+      2.35,
+      7.4
+     ],
+     "target": [
+      0.25,
+      2.75,
+      -6
+     ],
+     "fov": 41
+    }
+   },
+   "entities": [
+    {
+     "id": 1,
+     "name": "Courtyard",
+     "shape": "cube",
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "color": "#ffffff",
+     "model": "yard.glb",
+     "body": "static",
+     "collider": "mesh"
+    },
+    {
+     "id": 2,
+     "name": "Crate 1",
+     "shape": "cube",
+     "pos": [
+      3.1,
+      0.63,
+      -3.2
+     ],
+     "rot": [
+      0,
+      10,
+      0
+     ],
+     "scale": [
+      1.25,
+      1.25,
+      1.25
+     ],
+     "color": "#ffffff",
+     "model": "crate.glb",
+     "body": "dynamic",
+     "collider": "box",
+     "mass": 24
+    },
+    {
+     "id": 3,
+     "name": "Crate 2",
+     "shape": "cube",
+     "pos": [
+      4.55,
+      0.63,
+      -3.6
+     ],
+     "rot": [
+      0,
+      -7,
+      0
+     ],
+     "scale": [
+      1.25,
+      1.25,
+      1.25
+     ],
+     "color": "#ffffff",
+     "model": "crate.glb",
+     "body": "dynamic",
+     "collider": "box",
+     "mass": 24
+    },
+    {
+     "id": 4,
+     "name": "Crate 3",
+     "shape": "cube",
+     "pos": [
+      3.75,
+      1.9,
+      -3.45
+     ],
+     "rot": [
+      0,
+      20,
+      0
+     ],
+     "scale": [
+      1.25,
+      1.25,
+      1.25
+     ],
+     "color": "#ffffff",
+     "model": "crate.glb",
+     "body": "dynamic",
+     "collider": "box",
+     "mass": 24
+    },
+    {
+     "id": 5,
+     "name": "Crate 4",
+     "shape": "cube",
+     "pos": [
+      5.4,
+      0.46,
+      -1.5
+     ],
+     "rot": [
+      0,
+      34,
+      0
+     ],
+     "scale": [
+      0.9,
+      0.9,
+      0.9
+     ],
+     "color": "#ffffff",
+     "model": "crate.glb",
+     "body": "dynamic",
+     "collider": "box",
+     "mass": 24
+    },
+    {
+     "id": 6,
+     "name": "Floating crate",
+     "shape": "cube",
+     "pos": [
+      3.35,
+      3.35,
+      -1.85
+     ],
+     "rot": [
+      24,
+      28,
+      0
+     ],
+     "scale": [
+      1.1,
+      1.1,
+      1.1
+     ],
+     "color": "#ffffff",
+     "model": "crate.glb",
+     "body": "kinematic",
+     "collider": "box",
+     "script": "Floating"
+    },
+    {
+     "id": 7,
+     "name": "Barrel 1",
+     "shape": "cube",
+     "pos": [
+      -4.9,
+      0.61,
+      -3.3
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "color": "#ffffff",
+     "model": "barrel.glb",
+     "body": "dynamic",
+     "mass": 18
+    },
+    {
+     "id": 8,
+     "name": "Barrel 2",
+     "shape": "cube",
+     "pos": [
+      -5.9,
+      0.61,
+      -3.9
+     ],
+     "rot": [
+      0,
+      40,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "color": "#ffffff",
+     "model": "barrel.glb",
+     "body": "dynamic",
+     "mass": 18
+    },
+    {
+     "id": 9,
+     "name": "Barrel 3",
+     "shape": "cube",
+     "pos": [
+      6.6,
+      0.61,
+      -4.6
+     ],
+     "rot": [
+      0,
+      100,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "color": "#ffffff",
+     "model": "barrel.glb",
+     "body": "dynamic",
+     "mass": 18
+    },
+    {
+     "id": 10,
+     "name": "Barrel 4",
+     "shape": "cube",
+     "pos": [
+      -5.3,
+      0.43,
+      -2.2
+     ],
+     "rot": [
+      90,
+      40,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "color": "#ffffff",
+     "model": "barrel.glb",
+     "body": "dynamic",
+     "mass": 18
+    },
+    {
+     "id": 11,
+     "name": "Drone",
+     "shape": "cube",
+     "pos": [
+      -0.75,
+      1.85,
+      1.6
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      1,
+      1,
+      1
+     ],
+     "color": "#ffffff",
+     "model": "drone.glb",
+     "script": "Drone"
+    },
+    {
+     "id": 12,
+     "name": "Drone light",
+     "shape": "sphere",
+     "pos": [
+      0.35,
+      -0.2,
+      0.8
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#6fdcff",
+     "intensity": 1.2,
+     "range": 5,
+     "shadow": false,
+     "visible": false,
+     "parent": 11
+    },
+    {
+     "id": 13,
+     "name": "Lantern 1",
+     "shape": "sphere",
+     "pos": [
+      -8.35,
+      2.75,
+      1.6
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#ffbc7a",
+     "intensity": 3.2,
+     "range": 9,
+     "visible": false,
+     "script": "Flicker"
+    },
+    {
+     "id": 14,
+     "name": "Lantern 2",
+     "shape": "sphere",
+     "pos": [
+      -8.35,
+      2.75,
+      -2.5
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#ffbc7a",
+     "intensity": 3.2,
+     "range": 9,
+     "visible": false,
+     "script": "Flicker"
+    },
+    {
+     "id": 15,
+     "name": "Lantern 3",
+     "shape": "sphere",
+     "pos": [
+      -8.35,
+      2.75,
+      -6.6
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#ffbc7a",
+     "intensity": 3.2,
+     "range": 9,
+     "visible": false,
+     "script": "Flicker"
+    },
+    {
+     "id": 16,
+     "name": "Lantern 4",
+     "shape": "sphere",
+     "pos": [
+      8.35,
+      2.75,
+      1.6
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#ffbc7a",
+     "intensity": 3.2,
+     "range": 9,
+     "visible": false,
+     "script": "Flicker"
+    },
+    {
+     "id": 17,
+     "name": "Lantern 5",
+     "shape": "sphere",
+     "pos": [
+      8.35,
+      2.75,
+      -2.5
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#ffbc7a",
+     "intensity": 3.2,
+     "range": 9,
+     "visible": false,
+     "script": "Flicker"
+    },
+    {
+     "id": 18,
+     "name": "Lantern 6",
+     "shape": "sphere",
+     "pos": [
+      8.35,
+      2.75,
+      -6.6
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#ffbc7a",
+     "intensity": 3.2,
+     "range": 9,
+     "visible": false,
+     "script": "Flicker"
+    },
+    {
+     "id": 19,
+     "name": "Lantern 7",
+     "shape": "sphere",
+     "pos": [
+      -2.05,
+      2.75,
+      -12.0
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#ffbc7a",
+     "intensity": 3.2,
+     "range": 9,
+     "visible": false,
+     "script": "Flicker"
+    },
+    {
+     "id": 20,
+     "name": "Lantern 8",
+     "shape": "sphere",
+     "pos": [
+      2.05,
+      2.75,
+      -12.0
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#ffbc7a",
+     "intensity": 3.2,
+     "range": 9,
+     "visible": false,
+     "script": "Flicker"
+    },
+    {
+     "id": 21,
+     "name": "Crystal light",
+     "shape": "sphere",
+     "pos": [
+      0,
+      2.3,
+      -11.9
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "scale": [
+      0.2,
+      0.2,
+      0.2
+     ],
+     "color": "#ffffff",
+     "light": "point",
+     "light_color": "#59d9ff",
+     "intensity": 5,
+     "range": 9,
+     "visible": false
+    }
+   ]
+  }
+ },
+ "scripts": {
+  "main.vx": "# Courtyard: the show scene of VX Engine. WASD or arrows: walk, mouse button: throw a ball, space: jump.\nimport math\n\nme = None\nyaw = 180.0\nballs = []\n\ndef start():\n    global me\n    me = spawn(\"capsule\", 0.5, 1.1, 5.5, size=(0.7, 1.8, 0.7), body=\"character\", visible=False, name=\"player\")\n\ndef update(dt):\n    global yaw\n    turn = (1 if key(\"left\") or key(\"a\") else 0) - (1 if key(\"right\") or key(\"d\") else 0)\n    walk = (1 if key(\"up\") or key(\"w\") else 0) - (1 if key(\"down\") or key(\"s\") else 0)\n    yaw += turn * 110 * dt\n    fx, fz = math.sin(math.radians(yaw)), math.cos(math.radians(yaw))\n    me.vx = fx * walk * 4\n    me.vz = fz * walk * 4\n    if key(\"space\") and me.on_ground:\n        me.vy = 4.5\n    eye = me.y + 0.75\n    if taps():\n        b = spawn(\"sphere\", me.x + fx * 0.8, eye, me.z + fz * 0.8, size=0.35, color=\"#ff8a3d\", roughness=0.25, body=\"dynamic\", mass=6, bounce=0.4, fast=True)\n        b.vx = fx * 14; b.vz = fz * 14; b.vy = 3\n        balls.append(b)\n        if len(balls) > 30:\n            balls.pop(0).destroy()\n    camera(me.x, eye, me.z, me.x + fx * 10, eye + 0.3, me.z + fz * 10, fov=52)\n",
+  "things.vx": "import math\n\nclass Floating(Behaviour):\n    def start(self):\n        self.t = 0\n        self.height = self.entity.y\n\n    def update(self, dt):\n        self.t += dt\n        e = self.entity\n        e.rx = 24 + math.sin(self.t * 0.7) * 6\n        e.ry += 12 * dt\n        e.y = self.height + math.sin(self.t * 1.1) * 0.12\n\nclass Drone(Behaviour):\n    def start(self):\n        self.t = 0\n        self.height = self.entity.y\n\n    def update(self, dt):\n        self.t += dt\n        self.entity.y = self.height + math.sin(self.t * 1.7) * 0.06\n        self.entity.rz = math.sin(self.t * 1.3) * 2\n\nclass Flicker(Behaviour):\n    def start(self):\n        self.t = self.entity.x * 3 + self.entity.z\n        self.power = self.entity.intensity\n\n    def update(self, dt):\n        self.t += dt * 9\n        self.entity.intensity = self.power * (1 + 0.06 * math.sin(self.t) + 0.05 * math.sin(self.t * 2.7))\n"
+ },
+ "assets": {},
+ "prefabs": {}
+}

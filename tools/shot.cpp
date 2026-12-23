@@ -10,12 +10,22 @@
 #include "../src/engine/engine.h"
 #include "../src/render/scene.h"
 
+/** A player that never sits still: walks about, jumps, touches different places of the screen. */
+static vxe::Input player(int i, int w, int h) {
+    vxe::Input in;
+    static const char* dirs[] = {"right", "right", "left", "up", "down", "right"};
+    in.keysDown.push_back(dirs[(i / 90) % 6]);
+    if (i % 40 < 6) in.keysDown.push_back("space");
+    if (i % 23 == 0) in.touches.push_back({1, (float)w * (0.1f + 0.8f * (float)((i * 37) % 100) / 100), (float)h * (0.15f + 0.8f * (float)((i * 61) % 100) / 100), true});
+    return in;
+}
+
 int main(int argc, char** argv) {
-    if (argc < 3) { puts("shot game.vx|project.vxp prefix [frames] [width] [height] [every] [vulkan|d3d12|d3d11|auto|none] [quality] [edit]"); return 2; }
+    if (argc < 3) { puts("shot game.vx|project.vxp prefix [frames] [width] [height] [every] [vulkan|d3d12|d3d11|auto|none] [quality] [edit|fuzz]"); return 2; }
     auto num = [&](int i, int d) { return argc > i ? atoi(argv[i]) : d; };
     const int frames = num(3, 60), W = num(4, 1280), H = num(5, 720), every = std::max(1, num(6, 60)), q = num(8, 2);
     const std::string api = argc > 7 ? argv[7] : "auto";
-    const bool edit = argc > 9 && std::string(argv[9]) == "edit";
+    const bool edit = argc > 9 && std::string(argv[9]) == "edit", fuzz = argc > 9 && std::string(argv[9]) == "fuzz";
     std::ifstream f(argv[1], std::ios::binary);
     std::stringstream ss;
     ss << f.rdbuf();
@@ -34,7 +44,7 @@ int main(int argc, char** argv) {
     } else err = eng.load(src);
     if (!err.empty()) fprintf(stderr, "Error: %s\n", err.c_str());
     if (api == "none") {                                     // only the game: tests
-        for (int i = 0; i < frames && eng.error().empty(); i++) eng.frame(1.0f / 60, std::max(1, W), std::max(1, H), vxe::Input());
+        for (int i = 0; i < frames && eng.error().empty(); i++) eng.frame(1.0f / 60, std::max(1, W), std::max(1, H), fuzz ? player(i + 1, W, H) : vxe::Input());
         bool fail = !eng.error().empty();
         for (auto& l : eng.log()) { puts(l.c_str()); fail |= l.rfind("FAIL", 0) == 0; }
         if (!eng.error().empty()) fprintf(stderr, "Script: %s\n", eng.error().c_str());
@@ -56,8 +66,7 @@ int main(int argc, char** argv) {
         vxe::gpu::Texture* target = dev->texture({W, H, vxe::gpu::Format::RGBA8, 1, 1, vxe::gpu::SAMPLED | vxe::gpu::TARGET, false, "picture"});
         const auto t0 = std::chrono::steady_clock::now();
         for (int i = 1; i <= frames; i++) {
-            vxe::Input in;
-            eng.frame(1.0f / 60, W, H, in);
+            eng.frame(1.0f / 60, W, H, fuzz ? player(i, W, H) : vxe::Input());
             if (!dev->begin()) continue;
             r.draw(view, assets, eng.frameData(), eng.meshes(), eng.textures(), target);
             dev->end();

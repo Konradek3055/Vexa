@@ -170,6 +170,7 @@ public:
     V3 entityBoundsMax(int id);
     /** Material by index (model import). */
     std::vector<Material>& materials() { return matList; }
+    Physics::Stats physicsStats() const { return phys.stats(); }
     size_t entityCount() const { return ents.size(); }
     vx::VM& vm() { return *vmp; }
 

@@ -168,9 +168,9 @@ bool button(const char* id, const char* kind, bool active, const char* tip, floa
     bool pressed = ImGui::InvisibleButton(id, ImVec2(size, size));
     bool hov = ImGui::IsItemHovered();
     ImDrawList* d = ImGui::GetWindowDrawList();
-    if (active) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(0, 112, 224, 255), 4);
+    if (active) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(255, 138, 61, 255), 4);
     else if (hov) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(255, 255, 255, 28), 4);
-    draw(kind, p.x + size * 0.12f, p.y + size * 0.12f, size * 0.76f, active ? IM_COL32(255, 255, 255, 255) : IM_COL32(210, 214, 220, 255));
+    draw(kind, p.x + size * 0.12f, p.y + size * 0.12f, size * 0.76f, active ? IM_COL32(24, 20, 16, 255) : IM_COL32(210, 214, 220, 255));
     if (hov && tip && *tip) ImGui::SetTooltip("%s", tip);
     return pressed;
 }
@@ -182,37 +182,38 @@ bool button(const char* id, const char* kind, bool active, const char* tip, floa
 namespace {
 
 void applyTheme() {
-    // Dark theme in the spirit of Unreal Engine 5 / Unity: graphite panels, blue accent, round corners
+    // Graphite panels with one warm accent, close to the layout people know from Unity
     ImGuiStyle& st = ImGui::GetStyle();
-    st.WindowPadding = ImVec2(8, 7);
-    st.FramePadding = ImVec2(7, 4);
-    st.ItemSpacing = ImVec2(7, 5);
-    st.ItemInnerSpacing = ImVec2(5, 4);
+    st.WindowPadding = ImVec2(10, 8);
+    st.FramePadding = ImVec2(8, 5);
+    st.ItemSpacing = ImVec2(8, 6);
+    st.ItemInnerSpacing = ImVec2(6, 4);
     st.IndentSpacing = 16;
-    st.ScrollbarSize = 13;
+    st.ScrollbarSize = 11;
     st.GrabMinSize = 9;
-    st.WindowRounding = 4; st.ChildRounding = 4; st.FrameRounding = 3; st.PopupRounding = 4;
-    st.ScrollbarRounding = 6; st.GrabRounding = 3; st.TabRounding = 4;
-    st.WindowBorderSize = 1; st.FrameBorderSize = 0; st.TabBorderSize = 0;
+    st.WindowRounding = 0; st.ChildRounding = 4; st.FrameRounding = 4; st.PopupRounding = 6;
+    st.ScrollbarRounding = 6; st.GrabRounding = 4; st.TabRounding = 0;
+    st.WindowBorderSize = 0; st.FrameBorderSize = 0; st.TabBorderSize = 0; st.PopupBorderSize = 1;
+    st.TabBarOverlineSize = 2;
     st.WindowMenuButtonPosition = ImGuiDir_None;
-    st.DockingSeparatorSize = 3;
+    st.DockingSeparatorSize = 2;
     ImVec4* c = st.Colors;
-    auto g = [](float v, float a = 1) { return ImVec4(v, v, v * 1.04f, a); };
-    ImVec4 accent(0.0f, 0.44f, 0.88f, 1), accentHi(0.12f, 0.55f, 0.98f, 1);
+    auto g = [](float v, float a = 1) { return ImVec4(v * 0.93f, v, v * 1.13f, a); };
+    ImVec4 accent(1.0f, 0.541f, 0.239f, 1), accentHi(1.0f, 0.64f, 0.38f, 1);
     c[ImGuiCol_Text] = ImVec4(0.88f, 0.89f, 0.91f, 1);
     c[ImGuiCol_TextDisabled] = ImVec4(0.50f, 0.52f, 0.55f, 1);
-    c[ImGuiCol_WindowBg] = g(0.118f);
-    c[ImGuiCol_ChildBg] = g(0.118f, 0);
-    c[ImGuiCol_PopupBg] = g(0.095f, 0.98f);
-    c[ImGuiCol_Border] = g(0.06f);
+    c[ImGuiCol_WindowBg] = g(0.142f);
+    c[ImGuiCol_ChildBg] = g(0.142f, 0);
+    c[ImGuiCol_PopupBg] = g(0.115f, 0.99f);
+    c[ImGuiCol_Border] = g(0.2f);
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg] = g(0.065f);
-    c[ImGuiCol_FrameBgHovered] = g(0.15f);
-    c[ImGuiCol_FrameBgActive] = g(0.19f);
-    c[ImGuiCol_TitleBg] = g(0.075f);
-    c[ImGuiCol_TitleBgActive] = g(0.085f);
-    c[ImGuiCol_TitleBgCollapsed] = g(0.075f);
-    c[ImGuiCol_MenuBarBg] = g(0.085f);
+    c[ImGuiCol_FrameBg] = g(0.085f);
+    c[ImGuiCol_FrameBgHovered] = g(0.115f);
+    c[ImGuiCol_FrameBgActive] = g(0.14f);
+    c[ImGuiCol_TitleBg] = g(0.095f);
+    c[ImGuiCol_TitleBgActive] = g(0.095f);
+    c[ImGuiCol_TitleBgCollapsed] = g(0.095f);
+    c[ImGuiCol_MenuBarBg] = g(0.095f);
     c[ImGuiCol_ScrollbarBg] = g(0.09f, 0.6f);
     c[ImGuiCol_ScrollbarGrab] = g(0.26f);
     c[ImGuiCol_ScrollbarGrabHovered] = g(0.33f);
@@ -220,30 +221,30 @@ void applyTheme() {
     c[ImGuiCol_CheckMark] = accentHi;
     c[ImGuiCol_SliderGrab] = accent;
     c[ImGuiCol_SliderGrabActive] = accentHi;
-    c[ImGuiCol_Button] = g(0.2f);
-    c[ImGuiCol_ButtonHovered] = g(0.27f);
-    c[ImGuiCol_ButtonActive] = accent;
-    c[ImGuiCol_Header] = g(0.19f);
-    c[ImGuiCol_HeaderHovered] = g(0.24f);
-    c[ImGuiCol_HeaderActive] = accent;
-    c[ImGuiCol_Separator] = g(0.06f);
+    c[ImGuiCol_Button] = g(0.185f);
+    c[ImGuiCol_ButtonHovered] = g(0.24f);
+    c[ImGuiCol_ButtonActive] = ImVec4(accent.x, accent.y, accent.z, 0.75f);
+    c[ImGuiCol_Header] = g(0.2f);
+    c[ImGuiCol_HeaderHovered] = g(0.2f);
+    c[ImGuiCol_HeaderActive] = g(0.26f);
+    c[ImGuiCol_Separator] = g(0.095f);
     c[ImGuiCol_SeparatorHovered] = accent;
     c[ImGuiCol_SeparatorActive] = accentHi;
     c[ImGuiCol_ResizeGrip] = g(0.2f, 0.4f);
     c[ImGuiCol_ResizeGripHovered] = accent;
     c[ImGuiCol_ResizeGripActive] = accentHi;
-    c[ImGuiCol_Tab] = g(0.085f);
-    c[ImGuiCol_TabHovered] = g(0.2f);
-    c[ImGuiCol_TabSelected] = g(0.118f);
+    c[ImGuiCol_Tab] = g(0.095f);
+    c[ImGuiCol_TabHovered] = g(0.18f);
+    c[ImGuiCol_TabSelected] = g(0.142f);
     c[ImGuiCol_TabSelectedOverline] = accent;
-    c[ImGuiCol_TabDimmed] = g(0.075f);
-    c[ImGuiCol_TabDimmedSelected] = g(0.105f);
-    c[ImGuiCol_TabDimmedSelectedOverline] = g(0.3f);
+    c[ImGuiCol_TabDimmed] = g(0.095f);
+    c[ImGuiCol_TabDimmedSelected] = g(0.142f);
+    c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(accent.x, accent.y, accent.z, 0.45f);
     c[ImGuiCol_DockingPreview] = ImVec4(accent.x, accent.y, accent.z, 0.6f);
-    c[ImGuiCol_DockingEmptyBg] = g(0.06f);
-    c[ImGuiCol_TableHeaderBg] = g(0.15f);
-    c[ImGuiCol_TableBorderStrong] = g(0.06f);
-    c[ImGuiCol_TableBorderLight] = g(0.09f);
+    c[ImGuiCol_DockingEmptyBg] = g(0.08f);
+    c[ImGuiCol_TableHeaderBg] = g(0.17f);
+    c[ImGuiCol_TableBorderStrong] = g(0.095f);
+    c[ImGuiCol_TableBorderLight] = g(0.12f);
     c[ImGuiCol_TableRowBgAlt] = g(1, 0.025f);
     c[ImGuiCol_TextSelectedBg] = ImVec4(accent.x, accent.y, accent.z, 0.45f);
     c[ImGuiCol_DragDropTarget] = ImVec4(1, 0.7f, 0.1f, 1);
@@ -258,6 +259,7 @@ const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyr
 
 Editor::Editor(GLFWwindow* w, gpu::Device& d, std::string p) : win(w), dev(d), path(std::move(p)), renderer(d) {
     applyTheme();
+    loadSettings();
     std::string err;
     if (!path.empty() && !project::load(path, proj, err)) { log("Error: " + err); path.clear(); }
     if (path.empty() && proj.isNull()) proj = project::create("New project");
@@ -291,6 +293,7 @@ Editor::Editor(GLFWwindow* w, gpu::Device& d, std::string p) : win(w), dev(d), p
 }
 
 Editor::~Editor() {
+    saveSettings();
     dev.wait();
     dropThumbs();
     for (Target* t : {&sceneRT, &gameRT}) { renderer.drop(t->view); if (t->color) dev.destroy(t->color); }
@@ -619,6 +622,7 @@ static void defaultDock(ImGuiID dock) {
     ImGui::DockBuilderDockWindow("Project", bottom);
     ImGui::DockBuilderDockWindow("Console", bottom);
     ImGui::DockBuilderDockWindow("Animation", bottom);
+    ImGui::DockBuilderDockWindow("Profiler", bottom);
     ImGui::DockBuilderDockWindow("Scene", center);
     ImGui::DockBuilderDockWindow("Game", center);
     ImGui::DockBuilderDockWindow("Scripts", center);
@@ -627,7 +631,19 @@ static void defaultDock(ImGuiID dock) {
 }
 
 void Editor::frame(float dt) {
-    fps = fps * 0.95f + (dt > 0 ? 1.0f / dt : 60) * 0.05f;
+    if (const char* todo = testFrame++ == 5 ? getenv("VXE_DO") : nullptr) {              // tests: select=ID, play, tab=NAME, separated by ;
+        std::stringstream ss(todo);
+        for (std::string w; std::getline(ss, w, ';');) {
+            if (w.rfind("select=", 0) == 0) { select(std::atoi(w.c_str() + 7)); focusSelected(); }
+            else if (w == "play") startPlay();
+            else if (w == "stop") stopPlay();
+            else if (w == "build") buildGame();
+            else if (w.rfind("tab=", 0) == 0) ImGui::SetWindowFocus(w.c_str() + 4);
+            else if (w.rfind("graph=", 0) == 0) { graphFile = w.substr(6); ImGui::SetWindowFocus("Graphs"); }
+        }
+    }
+    frameTime += (dt - frameTime) * 0.05f;
+    fps = 1 / std::max(frameTime, 1e-4f);
     if (statusTime > 0) statusTime -= dt;
     ImGuiIO& io = ImGui::GetIO();
     menuBar();
@@ -656,6 +672,8 @@ void Editor::frame(float dt) {
     projectPanel();
     consolePanel();
     animationPanel();
+    profilerPanel();
+    if (showBuild) { showBuild = false; buildGame(); }
     gameTicked = false;
     sceneView(dt);
     gameView(dt);
@@ -787,7 +805,7 @@ void Editor::menuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
-        for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs"})
+        for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"})
             if (ImGui::MenuItem(w)) ImGui::SetWindowFocus(w);
         ImGui::Separator();
         if (ImGui::MenuItem("Restore the window layout")) resetLayout();
@@ -804,58 +822,192 @@ void Editor::menuBar() {
 void Editor::toolbar() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGuiWindowFlags fl = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 5));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, play ? ImVec4(0.10f, 0.15f, 0.22f, 1) : ImVec4(0.085f, 0.085f, 0.09f, 1));
-    if (ImGui::BeginViewportSideBar("##narzedzia", vp, ImGuiDir_Up, 38, fl)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 6));
+    // while the game runs the whole bar is warm: nobody edits by mistake what will be gone after Stop
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, play ? ImVec4(0.20f, 0.135f, 0.095f, 1) : ImVec4(0.11f, 0.118f, 0.133f, 1));
+    if (ImGui::BeginViewportSideBar("##tools", vp, ImGuiDir_Up, 42, fl)) {
         ImGui::PopStyleColor();
+        const float right = ImGui::GetWindowWidth();
         const char* kinds[] = {"hand", "move", "rotate", "scale"};
-        const char* tips[] = {"Hand – moving the view (Q)", "Move (W)", "Rotate (E)", "Scale (R)"};
+        const char* tips[] = {"Hand: moves the view (Q)", "Move (W)", "Rotate (E)", "Scale (R)"};
         for (int i = 0; i < 4; i++) {
-            if (i) ImGui::SameLine(0, 2);
-            if (icons::button(kinds[i], kinds[i], gizmoMode == i, tips[i])) gizmoMode = i;
+            if (i) ImGui::SameLine(0, 3);
+            if (icons::button(kinds[i], kinds[i], gizmoMode == i, tips[i], 28)) gizmoMode = i;
         }
-        ImGui::SameLine(0, 12);
-        if (icons::button("space", localSpace ? "local" : "globe", false, localSpace ? "Object axes (local) – click: world" : "World axes – click: local")) localSpace = !localSpace;
-        ImGui::SameLine(0, 2);
-        if (icons::button("snap", "magnet", snap, "Snapping (Ctrl while dragging snaps too)")) snap = !snap;
-        ImGui::SameLine(0, 2);
-        if (icons::button("gridbtn", "grid", showGrid, "Floor grid")) showGrid = !showGrid;
+        ImGui::SameLine(0, 14);
+        if (ImGui::Button(localSpace ? "Local##space" : "Global##space", ImVec2(64, 28))) localSpace = !localSpace;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Axes of the handles: of the object or of the world");
+        ImGui::SameLine(0, 3);
+        char t[48];
+        if (snap) snprintf(t, sizeof t, "Snap %.4g##snap", (double)snapMove); else snprintf(t, sizeof t, "Snap off##snap");
+        if (ImGui::Button(t, ImVec2(84, 28))) snap = !snap;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Steps while moving, rotating and scaling (Ctrl switches it for a moment). Right click: the size of the steps");
+        if (ImGui::BeginPopupContextItem("snapsize")) {
+            ImGui::SetNextItemWidth(120); ImGui::DragFloat("Move", &snapMove, 0.05f, 0.01f, 100, "%.2f");
+            ImGui::SetNextItemWidth(120); ImGui::DragFloat("Rotate", &snapRot, 1, 0.1f, 180, "%.0f°");
+            ImGui::SetNextItemWidth(120); ImGui::DragFloat("Scale", &snapScale, 0.01f, 0.01f, 10, "%.2f");
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine(0, 3);
+        if (icons::button("gridbtn", "grid", showGrid, "Floor grid", 28)) showGrid = !showGrid;
         // Play / Pause / Step in the middle
-        float cx = ImGui::GetWindowWidth() * 0.5f - 46;
-        ImGui::SameLine(cx);
+        ImGui::SameLine(right * 0.5f - 46);
         if (icons::button("play", play ? "stop" : "play", play != nullptr, play ? "Stop (Ctrl+P)" : "Run the game (Ctrl+P)", 28)) { if (play) stopPlay(); else startPlay(); }
         ImGui::SameLine(0, 4);
         if (icons::button("pause", "pause", paused, "Pause", 28) && play) paused = !paused;
         ImGui::SameLine(0, 4);
         if (icons::button("step", "step", false, "One frame", 28) && play) { paused = true; stepOnce = true; }
-        // on the right: scene and project
-        std::string info = proj["name"].str("project") + "  ·  scene: " + sceneName;
-        float tw = ImGui::CalcTextSize(info.c_str()).x;
-        ImGui::SameLine(ImGui::GetWindowWidth() - tw - 16);
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 5);
-        ImGui::TextDisabled("%s", info.c_str());
+        // on the right: how the picture is made, and the finished game
+        ImGui::SameLine(right - 366);
+        ImGui::SetNextItemWidth(130);
+        if (ImGui::BeginCombo("##api", gpu::apiName(dev.api()))) {
+            const std::pair<gpu::Api, const char*> apis[] = {{gpu::Api::Vulkan, "vulkan"}, {gpu::Api::D3D12, "d3d12"}, {gpu::Api::D3D11, "d3d11"}};
+            for (auto& [a, n] : apis) {
+#ifndef _WIN32
+                if (a != gpu::Api::Vulkan) continue;
+#endif
+                if (ImGui::Selectable(gpu::apiName(a), dev.api() == a) && dev.api() != a) {
+                    if (dirty) status("Save the project first: another graphics API opens the window again");
+                    else otherApi = n;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Graphics API\n%s", dev.caps().device.c_str());
+        ImGui::SameLine(0, 4);
+        ImGui::SetNextItemWidth(104);
+        const char* levels[] = {"Low", "Medium", "High"};
+        int q = renderer.quality.level;
+        if (ImGui::Combo("##quality", &q, levels, 3)) setQuality(q);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quality of the picture here in the editor");
+        ImGui::SameLine(0, 4);
+        if (ImGui::Button("Build", ImVec2(96, 28))) showBuild = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The finished game in its own folder");
         ImGui::End();
     } else ImGui::PopStyleColor();
     ImGui::PopStyleVar();
 }
 
+void Editor::setQuality(int level) {
+    ViewState* views[] = {&sceneRT.view, &gameRT.view};
+    for (ViewState* v : views) renderer.drop(*v);
+    renderer.setQuality(level == 0 ? Quality::low() : level == 1 ? Quality::medium() : Quality::high());
+    saveSettings();
+}
+
+void Editor::saveSettings() const {
+    Json j = Json::object();
+    j.set("quality", renderer.quality.level);
+    j.set("fly_speed", flySpeed);
+    j.set("grid", showGrid);
+    j.set("snap", snap);
+    j.set("snap_move", snapMove);
+    std::ofstream f("vxengine_settings.json");
+    if (f) f << j.dump(2);
+}
+
+void Editor::loadSettings() {
+    std::ifstream f("vxengine_settings.json");
+    if (!f) return;
+    std::stringstream ss;
+    ss << f.rdbuf();
+    try {
+        const Json j = Json::parse(ss.str());
+        const int q = std::clamp((int)j["quality"].num(2), 0, 2);
+        renderer.quality = q == 0 ? Quality::low() : q == 1 ? Quality::medium() : Quality::high();
+        flySpeed = std::clamp((float)j["fly_speed"].num(8), 0.5f, 200.0f);
+        showGrid = j["grid"].boolean(true);
+        snap = j["snap"].boolean(false);
+        snapMove = std::clamp((float)j["snap_move"].num(0.5), 0.01f, 100.0f);
+    } catch (std::exception&) {}
+}
+
+/** The game as a folder that can be given to somebody: this program under the name of the game, the project and its files. */
+void Editor::buildGame() {
+    std::string name;
+    for (char c : proj["name"].str("Game")) if (std::isalnum((unsigned char)c) || c == ' ' || c == '-' || c == '_') name += c;
+    if (name.empty()) name = "Game";
+    if (path.empty()) { status("Save the project first"); return; }
+    std::error_code ec;
+    const fs::path from = fs::u8path(path).parent_path(), to = from / "build" / name;
+    fs::remove_all(to, ec);
+    fs::create_directories(to, ec);
+#ifdef _WIN32
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const fs::path exe = self, out = to / fs::u8path(name + ".exe");
+#else
+    const fs::path exe = fs::read_symlink("/proc/self/exe", ec), out = to / name;
+#endif
+    fs::copy_file(exe, out, fs::copy_options::overwrite_existing, ec);
+    if (ec) { status("Build: " + ec.message()); return; }
+    int files = 0;
+    scanAssets();
+    for (const AssetItem& a : assetList) {
+        if (a.embedded || a.kind == "script" || a.kind == "prefab" || a.kind == "scene" || a.kind == "graph") continue;
+        if (!assets::safeName(a.name) || a.name.rfind("build/", 0) == 0) continue;
+        const fs::path t = to / "data" / fs::u8path(a.name);
+        fs::create_directories(t.parent_path(), ec);
+        if (fs::copy_file(from / fs::u8path(a.name), t, fs::copy_options::overwrite_existing, ec)) files++;
+    }
+    std::string err;
+    fs::create_directories(to / "data", ec);
+    if (!project::save(utf8(to / "data" / "game.vxp"), proj, err)) { status("Build: " + err); return; }
+    status("Built: " + utf8(to) + " (" + std::to_string(files) + " files)");
+}
+
 void Editor::statusBar() {
     ImGuiWindowFlags fl = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 3));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.07f, 0.07f, 0.075f, 1));
-    if (ImGui::BeginViewportSideBar("##stan", ImGui::GetMainViewport(), ImGuiDir_Down, 24, fl)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 4));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.088f, 0.095f, 0.107f, 1));
+    if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down, 26, fl)) {
         ImGui::PopStyleColor();
         if (statusTime > 0) ImGui::TextUnformatted(statusMsg.c_str());
-        else ImGui::TextDisabled("%s", dirty ? "Unsaved changes (Ctrl+S)" : "Done");
+        else ImGui::TextDisabled("%s", dirty ? "Unsaved changes (Ctrl+S)" : "Saved");
         Engine* e = play ? play.get() : edit.get();
-        char buf[160];
-        snprintf(buf, sizeof buf, "%s  |  objects: %zu  |  draws: %d  |  triangles: %dk  |  %.0f FPS", play ? (paused ? "PAUSED" : "GAME") : "EDIT",
-                 e ? e->entityCount() : 0, renderer.stats.draws, renderer.stats.triangles / 1000, fps);
+        char buf[200];
+        snprintf(buf, sizeof buf, "%s     %zu objects     %d draws     %dk triangles     %s     PhysX     %.0f FPS", play ? (paused ? "Paused" : "Playing") : "Editing",
+                 e ? e->entityCount() : 0, renderer.stats.draws, renderer.stats.triangles / 1000, gpu::apiName(dev.api()), (double)fps);
         ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(buf).x - 14);
         ImGui::TextDisabled("%s", buf);
         ImGui::End();
     } else ImGui::PopStyleColor();
     ImGui::PopStyleVar();
+}
+
+/** Where the time of a frame goes: on the graphics card by pass, physics, the game's scripts. */
+void Editor::profilerPanel() {
+    if (!ImGui::Begin("Profiler")) { ImGui::End(); return; }
+    float gpuMs = 0;
+    std::vector<std::pair<std::string, float>> sum;
+    for (auto& [n, t] : dev.times()) {
+        gpuMs += t;
+        auto it = std::find_if(sum.begin(), sum.end(), [&](auto& x) { return x.first == n; });
+        if (it == sum.end()) sum.push_back({n, t}); else it->second += t;
+    }
+    for (auto& [n, t] : sum) { float& a = passAverage[n]; a += (t - a) * 0.08f; t = a; }
+    history.push_back(1000 / std::max(1.0f, fps));
+    if (history.size() > 240) history.erase(history.begin());
+    ImGui::Text("Frame %.2f ms", (double)(1000 / std::max(1.0f, fps)));
+    ImGui::SameLine(0, 24); ImGui::Text("Graphics card %.2f ms", (double)gpuMs);
+    if (play) { ImGui::SameLine(0, 24); ImGui::Text("Physics %.2f ms, %d bodies, %d awake", (double)play->physicsStats().ms, play->physicsStats().bodies, play->physicsStats().awake); }
+    ImGui::PlotLines("##frames", history.data(), (int)history.size(), 0, nullptr, 0, 40, ImVec2(-1, 60));
+    if (ImGui::BeginTable("passes", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
+        ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthFixed, 190);
+        ImGui::TableSetupColumn("Time");
+        for (auto& [n, t] : sum) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(n.c_str());
+            ImGui::TableNextColumn();
+            char b[32];
+            snprintf(b, sizeof b, "%.2f ms", (double)t);
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(1.0f, 0.541f, 0.239f, 0.75f));
+            ImGui::ProgressBar(gpuMs > 0 ? std::min(1.0f, t / gpuMs) : 0, ImVec2(-1, 0), b);
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::End();
 }
 
 // ====================================================================== hierarchy
@@ -864,7 +1016,7 @@ void Editor::hierarchy() {
     if (!ImGui::Begin("Hierarchy")) { ImGui::End(); return; }
     if (play) {
         // live objects of the game (those made by spawn() too)
-        ImGui::TextColored(ImVec4(0.45f, 0.75f, 1, 1), "The game is running – live objects");
+        ImGui::TextColored(ImVec4(1, 0.68f, 0.42f, 1), "The game is running – live objects");
         Json list = play->listEntities();
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##szukaj", "Search…", &hierarchyFilter);
@@ -942,15 +1094,22 @@ void Editor::hierarchy() {
                 if (ImGui::IsItemDeactivated() && renameId == id) renameId = 0;
             } else {
                 ImVec2 rowPos = ImGui::GetCursorScreenPos();
+                const bool chosen = id == selected;
+                if (chosen) {
+                    const ImVec4 on(1.0f, 0.541f, 0.239f, 1);
+                    for (ImGuiCol k : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive}) ImGui::PushStyleColor(k, on);
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.08f, 0.06f, 1));
+                }
                 open = ImGui::TreeNodeEx("##n", fl, "      %s", name.c_str());
+                if (chosen) ImGui::PopStyleColor(4);
                 // icon of the kind
                 bool vis = e["visible"].boolean(true);
-                const char* kind = !e["light"].str().empty() ? "light" : !e["model"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"
+                const char* kind = !e["light"].str().empty() ? "light" : !e["animation"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"
                                    : e["shape"].str() == "sphere" ? "sphere" : e["shape"].str() == "plane" ? "plane" : (vis ? "cube" : "empty");
-                ImU32 col = !e["prefab"].str().empty() ? IM_COL32(110, 170, 255, 255) : !e["light"].str().empty() ? IM_COL32(255, 210, 90, 255) : IM_COL32(170, 178, 190, 255);
+                ImU32 col = chosen ? IM_COL32(26, 20, 15, 255) : !e["prefab"].str().empty() ? IM_COL32(120, 195, 235, 255) : !e["light"].str().empty() ? IM_COL32(255, 210, 90, 255) : IM_COL32(170, 178, 190, 255);
                 float ix = rowPos.x + ImGui::GetTreeNodeToLabelSpacing() + depth * 0.0f;
                 icons::draw(kind, ix - 2, rowPos.y + 1, 18, col);
-                if (!e["script"].str().empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", e["script"].str().c_str()); }
+                if (!e["script"].str().empty()) ImGui::GetWindowDrawList()->AddText(ImVec2(ix + 24 + ImGui::CalcTextSize(name.c_str()).x + 10, rowPos.y + 1), chosen ? IM_COL32(60, 35, 15, 255) : IM_COL32(120, 128, 140, 255), e["script"].str().c_str());   // drawn, not an item: the row stays one thing to click
             }
             ImGui::PopStyleVar();
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) select(id);

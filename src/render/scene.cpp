@@ -99,6 +99,13 @@ void SceneRenderer::init() {
     skyDiffuse = dev.texture({16, 16, COLOR, 1, 6, SAMPLED | TARGET, true, "sky light"});
 }
 
+void SceneRenderer::setQuality(const Quality& q) {
+    for (Texture** t : {&atlas, &flatNormal, &black, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse}) if (*t) { dev.destroy(*t); *t = nullptr; }
+    skyKey.clear();
+    ready = false;
+    quality = q;
+}
+
 SceneRenderer::~SceneRenderer() {
     for (Texture* t : {atlas, flatNormal, black, sunMap, lampMap, sky, skyBlur, skyDiffuse}) if (t) dev.destroy(t);
     for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &flat, &lines}) if (g->b) dev.destroy(g->b);

@@ -54,6 +54,8 @@ public:
     void draw(ViewState& v, SceneAssets& a, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, gpu::Texture* target);
     void drop(ViewState& v);
     void drop(SceneAssets& a);
+    /** Views made before have to be dropped first. */
+    void setQuality(const Quality& q);
 
     struct Stats { int draws = 0, instances = 0, triangles = 0, culled = 0, lights = 0; } stats;
 

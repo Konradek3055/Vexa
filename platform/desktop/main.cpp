@@ -240,6 +240,8 @@ int main(int argc, char** argv) {
         else if (a == "--frames" || a == "--shot" || a == "--keys") { if (i + 1 < args.size()) { extra.push_back(a); extra.push_back(args[++i]); } }
         else if (path.empty()) path = fs::absolute(a, ec).string();
     }
+    // A finished game: the program under another name with its project in data/
+    if (path.empty() && mode == "edit") if (const fs::path g = exeDir / "data" / "game.vxp"; fs::exists(g, ec)) { path = utf8(g); mode = "play"; }
     // Started from the Explorer: working directory = folder of the program (examples/, window layout)
     if (mode == "edit" || mode == "play") if (!exeDir.empty()) fs::current_path(exeDir, ec);
     if (!glfwInit() && mode != "api" && mode != "test") { fprintf(stderr, "There is no screen\n"); return 1; }
@@ -248,7 +250,7 @@ int main(int argc, char** argv) {
     else if (mode == "api") rc = runApi(path, {}, apiFrom(api));
     else if (mode == "test") { if (extra.empty()) extra = {"--frames", "120"}; rc = runApi(path, extra, apiFrom(api)); }
     else {
-        if (path.empty() && fs::exists("examples/demo_projekt.vxp")) path = fs::absolute("examples/demo_projekt.vxp", ec).string();
+        if (path.empty() && fs::exists("examples/courtyard/courtyard.vxp")) path = fs::absolute("examples/courtyard/courtyard.vxp", ec).string();
         rc = runEditor(path, api);
     }
     glfwTerminate();

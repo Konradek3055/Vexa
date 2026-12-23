@@ -56,32 +56,48 @@ jobs:
         run: python tests/bridge.py ./vx
 
   engine:
-    # Engine without a window (Mesa llvmpipe): examples and every studio template must run without errors
+    # The engine and the editor on a graphics card made of software (Mesa lavapipe): every example and template must run without an
+    # error of a script or a complaint of the Vulkan validation layer
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Install Mesa (GLES/EGL without a GPU)
-        run: sudo apt-get update -q && sudo apt-get install -y -q libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
-      - name: Render examples and templates headless
+      - name: Vulkan without a graphics card, a screen without a monitor
         run: |
-          g++ -std=c++20 -O2 -DVXE_GLES -DVXE_NO_AUDIO_DEVICE -Wno-unused-parameter src/vx/*.cpp src/core/json.cpp src/engine/*.cpp src/app/visual.cpp src/audio/audio.cpp src/render/renderer.cpp tools/headless.cpp -lEGL -lGLESv2 -lpthread -ldl -o vx_headless
+          sudo apt-get update -q
+          sudo apt-get install -y -q ninja-build mesa-vulkan-drivers vulkan-validationlayers libvulkan1 xvfb libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev
           pip install -q pillow
+      - name: Shaders are up to date
+        run: python3 tools/build_shaders.py --check
+      - name: Build
+        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DVXE_DESKTOP=ON && cmake --build build --target vxengine shot
+      - name: Physics
+        run: ./build/shot tests/engine/physics.vx - 300 0 0 0 none
+      - name: Examples and templates
+        env: { VXE_GPU_DEBUG: "1" }
+        run: |
           mkdir -p shots
-          for f in assets/vx/*.vx assets/vx/*.vxp; do
+          for f in assets/vx/*.vx assets/vx/*.vxp assets/vx/courtyard/*.vxp; do
             n=$(basename "$f"); n=${n%.*}
-            EGL_PLATFORM=surfaceless ./vx_headless "$f" "shots/$n" 240 720 1280 120
+            echo "== $n"; ./build/shot "$f" "shots/$n" 24 960 540 24 vulkan 2 | tail -3
           done
           # studio templates with an empty CONFIG (defaults) under a simulated player
           for t in platformer shooter racing puzzle tower dungeon rhythm film; do
             { printf 'import json\nCONFIG = json.loads("{}")\n'; cat assets/vx/szablony/wspolne.vx; echo; cat assets/vx/szablony/$t.vx; } > tpl_$t.vx
-            EGL_PLATFORM=surfaceless ./vx_headless tpl_$t.vx "shots/tpl_$t" 600 720 1280 300 fuzz || { echo "template $t failed"; exit 1; }
+            echo "== template $t"
+            ./build/shot tpl_$t.vx - 1800 720 1280 0 none 0 fuzz
+            ./build/shot tpl_$t.vx "shots/tpl_$t" 120 360 640 120 vulkan 1 fuzz | tail -3
           done
+        shell: bash -eo pipefail {0}
+      - name: The editor
+        run: |
+          cd build && VXE_WINDOW=1 VXE_DO="select=6" VXE_SHOT=$PWD/../shots/editor.png timeout 600 xvfb-run -s "-screen 0 1600x900x24" ./vxengine ../assets/vx/courtyard/courtyard.vxp
+          test -s ../shots/editor.png
+      - run: |
           python3 -c "
           import glob
           from PIL import Image
-          for f in glob.glob('shots/*.ppm'):
-              Image.open(f).save(f[:-4] + '.png')
-          " || true
+          for f in glob.glob('shots/*.ppm'): Image.open(f).save(f[:-4] + '.png')
+          "
           rm -f shots/*.ppm
       - uses: actions/upload-artifact@v6
         with:
@@ -157,6 +173,23 @@ jobs:
       - name: Build (the same script as on your PC)
         shell: cmd
         run: call build.bat Release nostart
+      - name: Direct3D 11 and 12 (Windows' own software card)
+        shell: pwsh
+        env: { VXE_GPU_SOFTWARE: "1" }
+        run: |
+          cmake --build build-pc --config Release --target shot --parallel
+          New-Item -ItemType Directory shots | Out-Null
+          $shot = "build-pc\Release\shot.exe"
+          & $shot tests\engine\physics.vx - 300 0 0 0 none; if ($LASTEXITCODE) { throw "physics" }
+          foreach ($api in "d3d11", "d3d12") {
+            & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_$api 24 960 540 24 $api 2; if ($LASTEXITCODE) { throw "$api courtyard" }
+            & $shot assets\vx\swiat3d.vx shots\world_$api 24 960 540 24 $api 1; if ($LASTEXITCODE) { throw "$api world" }
+          }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: screens-windows
+          path: shots/
       - uses: actions/setup-python@v6
         with: { python-version: "3.13" }
       - name: Projects, one-file programs, modules in C and C++
