@@ -29,7 +29,7 @@ float4 bounceScreenPs(Full i) : SV_Target {
             if (gap < 0.25 + go * 0.35) {
                 const float3 hn = T1.SampleLevel(Point, uv, 0).xyz;
                 const float4 old = mul(PrevViewProj, float4(worldAt(uv, ds), 1.0));
-                float3 l = T2.SampleLevel(Clamp, toUv(old.xy / old.w), 2.0).rgb;
+                float3 l = clean(T2.SampleLevel(Clamp, toUv(old.xy / old.w), 2.0).rgb);
                 const float limit = 5.0 / max(Look.x, 0.05), y = luma(l);
                 if (y > limit) l *= limit / y;
                 // the back of a thing shows nothing on the screen: about the light around it

@@ -47,6 +47,8 @@ SamplerState PointRepeat : register(s5);        // nearest, repeats
 
 float3 toLinear(float3 c) { return pow(max(c, 0.0), 2.2); }
 float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+/** One pixel that is no number would grow over the whole picture, because light and blur take from their neighbours. */
+float3 clean(float3 c) { return luma(abs(c)) < 60000.0 ? c : 0.0; }
 float2 toUv(float2 ndc) { return ndc * float2(0.5, -0.5) + 0.5; }
 float2 toNdc(float2 uv) { return uv * float2(2.0, -2.0) + float2(-1.0, 1.0); }
 float distanceOf(float depth) { return CamPos.w / max(depth, 1e-7); }       // along the view direction

@@ -275,7 +275,7 @@ Surface groundAt(VsOut i, Instance I) {
         const float3 wx = ddx(i.world), wy = ddy(i.world), r1 = cross(wy, n), r2 = cross(n, wx);
         const float det = dot(wx, r1);
         const float3 g = (det < 0.0 ? -1.0 : 1.0) * (ddx(H) * r1 + ddy(H) * r2) * bump;
-        s.n = normalize(abs(det) * n - g);
+        s.n = normalize((abs(det) + 1e-12) * n - g);
     }
     s.rough = clamp(dot(h, float4(0.92, 0.78, 0.95, 0.88)) - col.a * 0.08, 0.3, 1.0);
     s.metal = 0.0;
@@ -315,7 +315,7 @@ Surface objectAt(VsOut i, bool front) {
                 const float hx = patternRelief(kind, I.pattern2.y, i.local + ddx(i.local), ln).x - h0.x, hy = patternRelief(kind, I.pattern2.y, i.local + ddy(i.local), ln).x - h0.x;
                 const float3 r1 = cross(wy, n), r2 = cross(n, wx);
                 const float det = dot(wx, r1), deep = kind == 3 ? min(0.035 / I.pattern2.y, 0.05) : 0.06 / I.pattern2.y;
-                s.n = n = normalize(abs(det) * n - (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2) * deep * near);
+                s.n = n = normalize((abs(det) + 1e-12) * n - (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2) * deep * near);
             }
             s.base *= lerp(1.0, h0.y, 0.4 + 0.6 * near);
             worn = h0.z * near;
@@ -329,7 +329,7 @@ Surface objectAt(VsOut i, bool front) {
         const float h0 = luma(c.rgb / max(I.color.rgb, 0.02)), hx = luma(AlbedoTex.SampleGrad(Repeat, i.uv + ux, ux, uy).rgb), hy = luma(AlbedoTex.SampleGrad(Repeat, i.uv + uy, ux, uy).rgb);
         const float3 wx = ddx(i.world), wy = ddy(i.world), r1 = cross(wy, n), r2 = cross(n, wx);
         const float det = dot(wx, r1), pixel = max(length(wx), length(wy)), deep = min(0.012, pixel * 1.6) * World.y * 2.0;
-        s.n = n = normalize(abs(det) * n - (det < 0.0 ? -1.0 : 1.0) * ((sqrt(hx) - sqrt(h0)) * r1 + (sqrt(hy) - sqrt(h0)) * r2) * deep);
+        s.n = n = normalize((abs(det) + 1e-12) * n - (det < 0.0 ? -1.0 : 1.0) * ((sqrt(hx) - sqrt(h0)) * r1 + (sqrt(hy) - sqrt(h0)) * r2) * deep);
         s.rough = saturate(s.rough + (0.32 - sqrt(h0)) * 0.3 * World.y * 2.0 * min(s.rough * 2.0, 1.0));
     }
     s.metal = I.surface.y;
@@ -384,7 +384,7 @@ void giveLife(inout Surface s, VsOut i, Instance I) {
         const float h0 = noise3(q), hx = noise3(q + wx * 190.0) - h0, hy = noise3(q + wy * 190.0) - h0;
         const float3 dx = ddx(i.world), dy = ddy(i.world), r1 = cross(dy, s.n), r2 = cross(s.n, dx);
         const float det = dot(dx, r1);
-        s.n = normalize(abs(det) * s.n - (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2) * 0.0011 * k * fine);
+        s.n = normalize((abs(det) + 1e-12) * s.n - (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2) * 0.0011 * k * fine);
         s.base *= 1.0 + (h0 - 0.5) * 0.10 * k * fine;
     }
 }
@@ -686,6 +686,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
     float3 fog = Fog.rgb;
     if (Air.x > 0.5) fog = EnvSpecular.SampleLevel(Clamp, normalize(float3(-V.x, max(-V.y, 0.03), -V.z)), 1.5).rgb;       // far things take the colour of the sky behind them
     col = lerp(col, fog, f * f * (3.0 - 2.0 * f));
+    col = clean(col);
     if ((flags & BLENDED) == 0) alpha = 0.0;            // alpha of the picture: how much of it is see-through, for the anti-aliasing
     return float4(col, alpha);
 }

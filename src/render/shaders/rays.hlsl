@@ -97,7 +97,7 @@ float4 bouncePs(Full i) : SV_Target {
     }
     const float limit = (A.w > 0.5 ? 24.0 : 6.0) / max(Look.x, 0.05), y = luma(l);      // a film takes the average of many pictures: it may be brighter there
     if (y > limit) l *= limit / y;                                  // a rare very bright ray would leave a spot for many frames
-    return float4(l, h.t < 0.0 ? 40.0 : min(h.t, 40.0));
+    return float4(clean(l), h.t < 0.0 ? 40.0 : min(h.t, 40.0));
 }
 
 /** Reflections: what the screen shows, and a ray for the rest. T0 depth, T1 normals and roughness, T2 the last picture. */
@@ -135,7 +135,7 @@ float4 reflectRayPs(Full i) : SV_Target {
         const float dist = length(first - CamPos.xyz), f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
         l = lerp(l, Fog.rgb, f * f * (3.0 - 2.0 * f));
     }
-    l = min(l, 24.0);
+    l = clean(min(l, 24.0));
     const float k = fade > 0.0 ? seen.a / fade : 0.0;
     return float4(lerp(l, seen.rgb, k), fade);
 }
