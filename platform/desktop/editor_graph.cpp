@@ -444,7 +444,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
         const ImVec2 c1(a.x + dx, a.y), c2(b.x - dx, b.y);
         dl->AddBezierCubic(a, c1, c2, b, col, th);
         if (hot > 0) {
-            dl->AddBezierCubic(a, c1, c2, b, IM_COL32(255, 138, 61, (int)(255 * hot)), th + 1.5f * z);
+            dl->AddBezierCubic(a, c1, c2, b, accent32((int)(255 * hot)), th + 1.5f * z);
             for (int i = 0; i < 3; i++) { const float t = (float)std::fmod(ImGui::GetTime() * 1.4 + i / 3.0, 1.0); dl->AddCircleFilled(ImBezierCubicCalc(a, c1, c2, b, t), 3.5f * z, IM_COL32(255, 200, 150, (int)(255 * hot))); }
         }
     };
@@ -470,7 +470,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
         const ImU32 gc = groupColor(l.d.group);
         dl->AddRectFilled(p, ImVec2(q.x, p.y + HEAD), value ? (gc & 0x00ffffff) | 0x90000000 : gc, R, ImDrawFlags_RoundCornersTop);
         dl->AddText(ImVec2(p.x + 10 * z, p.y + 5 * z), IM_COL32(255, 255, 255, 255), l.d.title.c_str());
-        dl->AddRect(p, q, sel ? IM_COL32(255, 138, 61, 255) : hot > 0 ? IM_COL32(255, 138, 61, (int)(200 * hot)) : IM_COL32(12, 13, 15, 255), R, 0, (sel ? 2.4f : hot > 0 ? 2.0f : 1.0f) * z);
+        dl->AddRect(p, q, sel ? accent32(255) : hot > 0 ? accent32((int)(200 * hot)) : IM_COL32(12, 13, 15, 255), R, 0, (sel ? 2.4f : hot > 0 ? 2.0f : 1.0f) * z);
         ImGui::PushID(l.id);
         ImGui::SetCursorScreenPos(p);
         ImGui::InvisibleButton("head", ImVec2(l.size.x, HEAD));
@@ -582,8 +582,8 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) gview.framing = false;
     } else if (gview.framing) {
         const ImVec2 a(std::min(gview.frameX, io.MousePos.x), std::min(gview.frameY, io.MousePos.y)), b(std::max(gview.frameX, io.MousePos.x), std::max(gview.frameY, io.MousePos.y));
-        dl->AddRectFilled(a, b, IM_COL32(255, 138, 61, 24));
-        dl->AddRect(a, b, IM_COL32(255, 138, 61, 160));
+        dl->AddRectFilled(a, b, accent32(24));
+        dl->AddRect(a, b, accent32(160));
         for (const Laid& l : laid) if (l.at.x < b.x && l.at.x + l.size.x > a.x && l.at.y < b.y && l.at.y + l.size.y > a.y) gview.sel.insert(l.id);
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) gview.framing = false;
     }

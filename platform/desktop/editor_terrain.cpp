@@ -117,7 +117,7 @@ void Editor::inspectorTerrain(const std::string& name) {
         for (int i = 0; i < 7; i++) {
             if (i % inRow) ImGui::SameLine(0, 4);
             const bool on = terrainTool == i;
-            if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1)); }
+            if (on) { ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1)); }
             if (ImGui::Button(L(TOOLS[i]), ImVec2(bw, 0))) terrainTool = i;
             if (on) ImGui::PopStyleColor(2);
             if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("%s", T(TIPS[i]));
@@ -138,7 +138,7 @@ void Editor::inspectorTerrain(const std::string& name) {
                 if (ImGui::InvisibleButton("layer", ImVec2(s, s))) brushLayer = i;
                 if (th.tex) ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)th.tex, p, ImVec2(p.x + s, p.y + s), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 5);
                 else ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + s, p.y + s), IM_COL32(90, 90, 90, 255), 5);
-                if (brushLayer == i) ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + s, p.y + s), IM_COL32(255, 138, 61, 255), 5.0f, 0, 3.0f);
+                if (brushLayer == i) ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + s, p.y + s), accent32(255), 5.0f, 0, 3.0f);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t->layers[i].c_str());
                 ImGui::PopID();
             }

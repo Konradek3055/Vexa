@@ -93,14 +93,14 @@ void Editor::exportDialog() {
         if (i) ImGui::SameLine(0, 8);
         ImGui::BeginDisabled(!exportCan[i]);
         const bool on = exportTo == i;
-        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0.6f, 0.32f, 1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1)); }
+        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accentVec(1, 0.15f)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1)); }
         if (ImGui::Button(exporter::nameOf((For)i), ImVec2(third, 40)) && !on) { exportTo = i; exported.clear(); exportSays.clear(); remember("export_to", i); }
         if (on) ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
         if (!exportCan[i] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const char* why = shell.phone && i != 2 ? T("%s: games for computers are exported on a computer") : T("The player for %s is not in this installation"); ImGui::SetTooltip(why, exporter::nameOf((For)i)); }
     }
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%s", about[exportTo]);
+    ImGui::TextDisabled("%s", T(about[exportTo]));
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 2));
     // ---- the settings
@@ -168,7 +168,7 @@ void Editor::exportDialog() {
     if (ImGui::Button("Close", ImVec2(half, 40))) { proj.set("export", o.json()); if (!path.empty()) saveProject(path); ImGui::CloseCurrentPopup(); }
     ImGui::SameLine(0, 8);
     ImGui::BeginDisabled(!wrong.empty() || !exportCan[exportTo] || o.title.empty());
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0.6f, 0.32f, 1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accentVec(1, 0.15f)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
     if (ImGui::Button("Export", ImVec2(half, 40))) {
         proj.set("export", o.json());
         saveProject(path);

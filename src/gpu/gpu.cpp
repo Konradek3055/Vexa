@@ -66,7 +66,7 @@ std::unique_ptr<Device> create(const Options& o, std::string& error) {
     for (Api a : order) {
         std::string e;
         std::unique_ptr<Device> d = a == Api::Vulkan ? createVulkan(o, e) : a == Api::D3D12 ? createD3D12(o, e) : createD3D11(o, e);
-        if (d) return d;
+        if (d) { d->instead = all; return d; }
         all += (all.empty() ? "" : "; ") + std::string(apiName(a)) + ": " + e;
     }
     error = all;

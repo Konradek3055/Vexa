@@ -140,6 +140,8 @@ public:
     /** Is there such a library, and does it work on this card? The first question loads it. */
     virtual bool can(Upscaler u) { return u == Upscaler::Own; }
     virtual std::string name(Upscaler) { return ""; }
+    virtual std::string why(Upscaler) { return ""; }              // what is missing, when it cannot
+    std::string instead;                                          // why it is not the API that would have come first
     /** Outside of a pass; false: it did not work, `out` holds nothing. */
     virtual bool upscale(Upscaler, const Upscale&) { return false; }
 

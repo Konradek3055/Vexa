@@ -305,6 +305,12 @@ private:
     void settingsPanel();
     void statusBar();
     void profilerPanel();
+    // ---- short ways (editor_quick.cpp)
+    bool lightPanel();
+    void finder();
+    bool wantFinder = false, wantLight = false;
+    std::string findText;
+    int findAt = 0;
     // ---- lessons (editor_guide.cpp)
     struct Guide {
         int lesson = -1, step = 0, cube = 0, objects = 0, keys = 0;

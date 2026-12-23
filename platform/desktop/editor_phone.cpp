@@ -26,7 +26,7 @@ bool Editor::phoneButton(const char* id, const char* icon, float x, float y, flo
     const bool pressed = ImGui::InvisibleButton(id, ImVec2(w, size));
     ImDrawList* d = ImGui::GetWindowDrawList();
     const bool down = ImGui::IsItemActive();
-    d->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + size), on ? IM_COL32(255, 138, 61, 255) : down ? IM_COL32(70, 76, 88, 245) : IM_COL32(35, 38, 45, 228), 11);
+    d->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + size), on ? accent32(255) : down ? IM_COL32(70, 76, 88, 245) : IM_COL32(35, 38, 45, 228), 11);
     const float s = size * 0.52f;
     icons::draw(icon, x + (w - s) * 0.5f, y + (size - s) * 0.5f, s, on ? IM_COL32(30, 20, 12, 255) : IM_COL32(236, 238, 242, 255));
     (void)tip;
@@ -136,9 +136,10 @@ void Editor::phoneMenu() {
         return hit;
     };
     ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0, 0.5f));
-    ImGui::TextColored(ImVec4(1, 0.541f, 0.239f, 1), "%s", proj["name"].str("Project").c_str());
+    ImGui::TextColored(accentVec(1), "%s", proj["name"].str("Project").c_str());
     ImGui::TextDisabled("%s", dirty ? T("unsaved changes") : T("saved"));
     ImGui::Separator();
+    if (item("scene", "Find anything")) wantFinder = true;
     if (item("save", "Save")) { if (path.empty()) path = shell.projects + "/" + (proj["name"].str("project")) + ".vxp"; saveProject(path); }
     if (item("scene", "All projects")) leave();
     if (item("rotate", "Turn the screen")) { const int t = (int)settings()["turn"].num(0), n = ImGui::GetMainViewport()->Size.x > ImGui::GetMainViewport()->Size.y ? 2 : 1; const int next = t ? (t == n ? 0 : n) : n; remember("turn", next); if (shell.turn) shell.turn(next); }
@@ -147,6 +148,7 @@ void Editor::phoneMenu() {
     if (item("play", "Export the game")) showBuild = true;
     ImGui::Separator();
     if (item("tree", "Hierarchy")) sheet = "Hierarchy";
+    if (item("light", "Light and weather")) wantLight = true;
     if (item("light", "Sky, light, picture")) sheet = "World";
     if (item("image", "Files of the project")) sheet = "Project";
     if (item("script", "Scripts")) sheet = "Scripts";
@@ -155,6 +157,7 @@ void Editor::phoneMenu() {
     if (item("console", "Console")) sheet = "Console";
     if (item("grid", "Profiler")) sheet = "Profiler";
     if (item("sliders", "Settings")) sheet = "Settings";
+    if (item("cube", "Lesson: the first game")) { sheet.clear(); startLesson(0); }
     ImGui::Separator();
     ImGui::TextDisabled("Quality");
     const char* levels[] = {"Low", "Medium", "High", "Ultra"};
@@ -196,8 +199,9 @@ void Editor::phoneFrame(float dt) {
     if (play) {
         bar("##playing", ImVec2(at.x + size.x * 0.5f - B - G / 2, at.y + M), ImVec2(B * 2 + G, B));
         if (phoneButton("stop", "stop", at.x + size.x * 0.5f - B - G / 2, at.y + M, B, true, "Stop")) stopPlay();
-        else if (phoneButton("pause", "pause", at.x + size.x * 0.5f + G / 2, at.y + M, B, paused, "Pause")) paused = !paused;
+        else if (guideMark("stop"), phoneButton("pause", "pause", at.x + size.x * 0.5f + G / 2, at.y + M, B, paused, "Pause")) paused = !paused;
         ImGui::End();
+        guideFrame(dt);
         return;
     }
     const bool full = !sheet.empty() && sheet != "Hierarchy" && sheet != "World" && sheet != "Inspector";
@@ -205,6 +209,7 @@ void Editor::phoneFrame(float dt) {
     if (!full) {
         bar("##top", ImVec2(at.x + M, at.y + M), ImVec2(B * 4 + G * 3, B));
         if (phoneButton("menu", "menu", at.x + M, at.y + M, B, drawer, "Menu")) { drawer = !drawer; if (sheet == "Inspector" || sheet == "World") sheet.clear(); }
+        guideMark("menu");
         if (phoneButton("tree", "tree", at.x + M + B + G, at.y + M, B, sheet == "Hierarchy", "Hierarchy")) sheet = sheet == "Hierarchy" ? "" : "Hierarchy";
         if (phoneButton("undo", "undo", at.x + M + (B + G) * 2, at.y + M, B, false, "Undo")) doUndo();
         if (phoneButton("redo", "redo", at.x + M + (B + G) * 3, at.y + M, B, false, "Redo")) doRedo();
@@ -217,10 +222,12 @@ void Editor::phoneFrame(float dt) {
             const char* kinds[] = {"move", "rotate", "scale"};
             for (int i = 0; i < 3; i++) if (phoneButton(kinds[i], kinds[i], x + (float)i * (B + G), y, B, gizmoMode == i + 1, "")) gizmoMode = i + 1;
             if (phoneButton("add", "plus", x + 3 * (B + G) + G, y, B, false, "Add")) ImGui::OpenPopup("add");
+            guideMark("add");
             ImGui::SetNextWindowPos(ImVec2(x, y - 8), ImGuiCond_Always, ImVec2(0, 1));
             if (ImGui::BeginPopup("add")) {
                 const char* shapes[] = {"cube", "sphere", "plane", "cylinder", "cone", "capsule", "torus", "pyramid"};
-                for (int i = 0; i < 8; i++) { if (i % 4) ImGui::SameLine(); if (ImGui::Button(shapes[i], ImVec2(78, 0))) { addEntity(project::newEntity(proj, shapes[i])); ImGui::CloseCurrentPopup(); } }
+                const char* named[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Capsule", "Torus", "Pyramid"};
+                for (int i = 0; i < 8; i++) { if (i % 4) ImGui::SameLine(); if (ImGui::Button(L(named[i]), ImVec2(88, 0))) { addEntity(project::newEntity(proj, shapes[i])); ImGui::CloseCurrentPopup(); } }
                 if (ImGui::Button("Lamp", ImVec2(160, 0))) { Json e = project::newEntity(proj, "light"); addEntity(e); ImGui::CloseCurrentPopup(); }
                 ImGui::SameLine();
                 if (ImGui::Button("From the files", ImVec2(160, 0))) { sheet = "Project"; ImGui::CloseCurrentPopup(); }
@@ -230,12 +237,14 @@ void Editor::phoneFrame(float dt) {
             const float px = at.x + size.x - (sheet == "Inspector" || sheet == "World" ? side : 0) - M - 66;
             bar("##play", ImVec2(px, y), ImVec2(66, B));
             if (phoneButton("play", "play", px, y, B, true, "Play", 66)) { sheet.clear(); drawer = false; startPlay(); }
+            guideMark("play");
             ImGui::End();
         }
         if (selected && sheet != "Inspector" && sheet != "World") {
             const float x = at.x + size.x - M - B;
             bar("##sel", ImVec2(x, at.y + M), ImVec2(B, B * 2 + G));
             if (phoneButton("props", "sliders", x, at.y + M, B, false, "Inspector")) sheet = "Inspector";
+            guideMark("props");
             if (phoneButton("bin", "bin", x, at.y + M + B + G, B, false, "Delete")) deleteEntity(selected);
             ImGui::End();
         }
@@ -287,7 +296,12 @@ void Editor::phoneFrame(float dt) {
             ImGui::End();
         }
     }
+    if (wantLight && !play) { wantLight = false; ImGui::OpenPopup("light and weather"); }
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, at.y + size.y - 10), ImGuiCond_Always, ImVec2(0.5f, 1));
+    if (ImGui::BeginPopup("light and weather")) { lightPanel(); ImGui::EndPopup(); }
     dialogs();
+    finder();
+    guideFrame(dt);
     if (statusTime > 0 && full) ImGui::GetForegroundDrawList()->AddText(ImVec2(at.x + 200, at.y + 16), IM_COL32(255, 200, 160, 255), statusMsg.c_str());
     shell.wantsText = io.WantTextInput;
 }

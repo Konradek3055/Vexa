@@ -47,23 +47,32 @@ void xessSays(const char* text, xess_logging_level_t) { if (teller) (*teller)(st
 struct Upscalers12::Impl {
     ID3D12Device* dev;
     std::function<void(std::string)> say;
-    struct Memory { ffxContext fsr = nullptr; xess_context_handle_t xess = nullptr; void* dlss = nullptr; int w = 0, h = 0, sceneW = 0, sceneH = 0; bool any() const { return fsr || xess || dlss; } };
+    struct Memory { ffxContext fsr = nullptr; xess_context_handle_t xess = nullptr; void* dlss = nullptr; int w = 0, h = 0, sceneW = 0, sceneH = 0; bool refused = false; bool any() const { return fsr || xess || dlss; } };
     std::map<std::pair<uint32_t, int>, Memory> memory;       // of a picture and an upscaler
 
     int fsrState = 0, xessState = 0, dlssState = 0;           // 0 not tried, 1 works, -1 does not
+    int stops[4] = {};                                        // frames in a row that failed
+    std::string reason[4];
+    void tell(Upscaler u, const std::string& s) { if (reason[(int)u] != s) { reason[(int)u] = s; say(s); } }
+    /** One bad frame is no reason to take an upscaler away; many in a row are. */
+    bool stopped(Upscaler u, const std::string& s) {
+        tell(u, s);
+        if (++stops[(int)u] > 30) (u == Upscaler::FSR ? fsrState : u == Upscaler::XeSS ? xessState : dlssState) = -1;
+        return false;
+    }
 #ifdef VXE_DLSS
     std::unique_ptr<Dlss12> dlss;
     bool openDlss() {
         if (dlssState) return dlssState > 0;
         dlssState = -1;
         const std::wstring f = folder();
-        if (f.empty() || GetFileAttributesW((f + L"\\nvngx_dlss.dll").c_str()) == INVALID_FILE_ATTRIBUTES) return false;
-        dlss = Dlss12::open(dev, f, say);
+        if (f.empty() || GetFileAttributesW((f + L"\\nvngx_dlss.dll").c_str()) == INVALID_FILE_ATTRIBUTES) { tell(Upscaler::DLSS, "nvngx_dlss.dll is not in the folder \"upscalers\" beside the program"); return false; }
+        dlss = Dlss12::open(dev, f, [this](std::string s) { tell(Upscaler::DLSS, s); });
         if (dlss) dlssState = 1;
         return dlssState > 0;
     }
 #else
-    bool openDlss() { return false; }
+    bool openDlss() { reason[(int)Upscaler::DLSS] = "This build is without DLSS. Run tools\\get_dlss.bat, then build.bat"; return false; }
 #endif
     PfnFfxCreateContext fsrMake = nullptr;
     PfnFfxDestroyContext fsrDrop = nullptr;
@@ -93,12 +102,13 @@ struct Upscalers12::Impl {
         d.fpMessage = fsrSays;
         ffxContext c = nullptr;
         const ffxReturnCode_t r = fsrMake(&c, &d.header, nullptr);
-        if (r != FFX_API_RETURN_OK) { say("FSR does not start on this card (" + std::to_string(r) + ")"); return nullptr; }
+        if (r != FFX_API_RETURN_OK) { tell(Upscaler::FSR, "FSR does not start on this card (" + std::to_string(r) + ")"); return nullptr; }
         return c;
     }
     bool openFsr() {
         if (fsrState) return fsrState > 0;
         fsrState = -1;
+        reason[(int)Upscaler::FSR] = "The files of FSR are not in the folder \"upscalers\" beside the program";
         if (!load(L"amd_fidelityfx_upscaler_dx12.dll")) return false;               // first, so that the loader finds it by its name
         const HMODULE m = load(L"amd_fidelityfx_loader_dx12.dll");
         if (!m || !get(m, fsrMake, "ffxCreateContext") || !get(m, fsrDrop, "ffxDestroyContext") || !get(m, fsrRun, "ffxDispatch") || !get(m, fsrAsk, "ffxQuery")) return false;
@@ -114,19 +124,20 @@ struct Upscalers12::Impl {
     xess_context_handle_t makeXess(int w, int h) {
         xess_context_handle_t c = nullptr;
         xess_result_t r = xeMake(dev, &c);
-        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { say("XeSS does not start on this card (" + std::to_string((int)r) + ")"); return nullptr; }
+        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { tell(Upscaler::XeSS, "XeSS does not start on this card (" + std::to_string((int)r) + ")"); return nullptr; }
         if (xeLog) xeLog(c, XESS_LOGGING_LEVEL_WARNING, xessSays);
         xess_d3d12_init_params_t i = {};
         i.outputResolution = {(uint32_t)w, (uint32_t)h};
         i.qualitySetting = XESS_QUALITY_SETTING_AA;                                 // the largest size of the scene; smaller ones are said in every frame
         i.initFlags = XESS_INIT_FLAG_INVERTED_DEPTH | XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK | XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE;
         r = xeInit(c, &i);
-        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { say("XeSS does not start with this size (" + std::to_string((int)r) + ")"); xeDrop(c); return nullptr; }
+        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { tell(Upscaler::XeSS, "XeSS does not start with this size (" + std::to_string((int)r) + ")"); xeDrop(c); return nullptr; }
         return c;
     }
     bool openXess() {
         if (xessState) return xessState > 0;
         xessState = -1;
+        reason[(int)Upscaler::XeSS] = "libxess.dll is not in the folder \"upscalers\" beside the program";
         const HMODULE m = load(L"libxess.dll");
         if (!m || !get(m, xeMake, "xessD3D12CreateContext") || !get(m, xeInit, "xessD3D12Init") || !get(m, xeRun, "xessD3D12Execute") || !get(m, xeDrop, "xessDestroyContext") || !get(m, xeSpeed, "xessSetVelocityScale")) return false;
         get(m, xeLog, "xessSetLoggingCallback");
@@ -134,7 +145,7 @@ struct Upscalers12::Impl {
         if (get(m, xeVersion, "xessGetVersion") && xeVersion(&v) == XESS_RESULT_SUCCESS) xeName = "XeSS " + std::to_string(v.major) + "." + std::to_string(v.minor);
         xess_context_handle_t c = nullptr;
         const xess_result_t r = xeMake(dev, &c);
-        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) return false;
+        if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { tell(Upscaler::XeSS, r == XESS_RESULT_ERROR_UNSUPPORTED_DRIVER ? "XeSS needs a newer driver of the graphics card" : "XeSS does not start on this card (" + std::to_string((int)r) + ")"); return false; }
         xeDrop(c);
         xessState = 1;
         return true;
@@ -164,14 +175,17 @@ Upscalers12::Upscalers12(ID3D12Device* d, std::function<void(std::string)> say) 
 Upscalers12::~Upscalers12() { teller = &p->say; for (auto& m : p->memory) p->drop(m.second); teller = nullptr; }
 
 bool Upscalers12::can(Upscaler u) { teller = &p->say; return u == Upscaler::FSR ? p->openFsr() : u == Upscaler::XeSS ? p->openXess() : u == Upscaler::DLSS ? p->openDlss() : false; }
+std::string Upscalers12::why(Upscaler u) { return can(u) ? "" : p->reason[(int)u]; }
 std::string Upscalers12::name(Upscaler u) { return !can(u) ? "" : u == Upscaler::FSR ? p->fsrName : u == Upscaler::XeSS ? p->xeName : "NVIDIA DLSS"; }
 
 bool Upscalers12::run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12GraphicsCommandList* list, const std::function<void(std::function<void()>)>& later) {
-    if (!can(u)) return false;
+    if (!can(u) || d.out->d.w < 64 || d.out->d.h < 64 || d.w < 32 || d.h < 32) return false;       // a window that is only opening
     Impl::Memory& m = p->memory[{d.out->id, (int)u}];
     const int w = d.out->d.w, h = d.out->d.h;
     bool fresh = false;
-    if (!m.any() || m.w != w || m.h != h || (m.dlss && (m.sceneW != d.w || m.sceneH != d.h))) {
+    const bool other = m.w != w || m.h != h || ((m.dlss || m.refused) && (m.sceneW != d.w || m.sceneH != d.h));
+    if (m.refused && !other) return false;                                          // this size does not go, the next one may
+    if (!m.any() || other) {
         if (m.any()) later([q = p.get(), old = m]() mutable { q->drop(old); });
         m = {};
         if (u == Upscaler::FSR) m.fsr = p->makeFsr(w, h, w, h);
@@ -179,8 +193,8 @@ bool Upscalers12::run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12Gr
 #ifdef VXE_DLSS
         else m.dlss = p->dlss->make(list, d.w, d.h, w, h);
 #endif
-        if (!m.any()) { (u == Upscaler::FSR ? p->fsrState : u == Upscaler::XeSS ? p->xessState : p->dlssState) = -1; return false; }
         m.w = w; m.h = h; m.sceneW = d.w; m.sceneH = d.h;
+        if (!m.any()) { m.refused = true; return false; }
         fresh = true;
     }
     if (u == Upscaler::FSR) {
@@ -206,14 +220,15 @@ bool Upscalers12::run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12Gr
         x.cameraFovAngleVertical = d.fov;
         x.viewSpaceToMetersFactor = 1;
         const ffxReturnCode_t e = p->fsrRun(&m.fsr, &x.header);
-        if (e != FFX_API_RETURN_OK) { p->say("FSR stopped (" + std::to_string(e) + ")"); p->fsrState = -1; return false; }
+        if (e != FFX_API_RETURN_OK) return p->stopped(u, "FSR stopped (" + std::to_string(e) + ")");
+        p->stops[(int)u] = 0;
         return true;
     }
 #ifdef VXE_DLSS
     if (u == Upscaler::DLSS) {
-        if (p->dlss->run(m.dlss, d, r, list, d.reset || fresh)) return true;
-        p->dlssState = -1;
-        return false;
+        if (!p->dlss->run(m.dlss, d, r, list, d.reset || fresh)) return p->stopped(u, p->reason[(int)u]);
+        p->stops[(int)u] = 0;
+        return true;
     }
 #endif
     xess_d3d12_execute_params_t x = {};
@@ -230,7 +245,8 @@ bool Upscalers12::run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12Gr
     x.inputHeight = (uint32_t)d.h;
     p->xeSpeed(m.xess, -(float)d.w, -(float)d.h);
     const xess_result_t e = p->xeRun(m.xess, list, &x);
-    if (e != XESS_RESULT_SUCCESS && e != XESS_RESULT_WARNING_OLD_DRIVER) { p->say("XeSS stopped (" + std::to_string((int)e) + ")"); p->xessState = -1; return false; }
+    if (e != XESS_RESULT_SUCCESS && e != XESS_RESULT_WARNING_OLD_DRIVER) return p->stopped(u, "XeSS stopped (" + std::to_string((int)e) + ")");
+    p->stops[(int)u] = 0;
     return true;
 }
 

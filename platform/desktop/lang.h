@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <imgui.h>
+
+#include "accent.h"
 #include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
 
@@ -47,7 +49,7 @@ inline void filled(float a, float b, float v, ImGuiSliderFlags g) {
     k = std::clamp(k, 0.0f, 1.0f);
     const ImVec2 p = ImGui::GetItemRectMin(), q(p.x + ImGui::CalcItemWidth(), ImGui::GetItemRectMax().y);
     const float x = p.x + (std::min(q.x, ImGui::GetItemRectMax().x) - p.x) * k;
-    if (x > p.x + 2) ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(x, q.y), IM_COL32(255, 138, 61, 52), ImGui::GetStyle().FrameRounding, k < 0.98f ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersAll);
+    if (x > p.x + 2) ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(x, q.y), vxe::accent32(52), ImGui::GetStyle().FrameRounding, k < 0.98f ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersAll);
 }
 
 // ---- labels

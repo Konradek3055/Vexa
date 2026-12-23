@@ -21,6 +21,7 @@ public:
     ~Upscalers12();
     bool can(Upscaler u);
     std::string name(Upscaler u);
+    std::string why(Upscaler u);                              // what is missing, when it cannot
     /** Records the work into the list, which afterwards has other descriptor heaps and shaders bound. `later` keeps things until the card is done. */
     bool run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12GraphicsCommandList* list, const std::function<void(std::function<void()>)>& later);
     /** The picture goes away, and what was remembered for it. */

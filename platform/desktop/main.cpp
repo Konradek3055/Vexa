@@ -318,7 +318,7 @@ static int runEditor(std::string path, std::string api, bool phone) {
         }
         std::string err;
         auto dev = makeDevice(win, apiFrom(api), err);
-        if (!dev && apiFrom(api) != gpu::Api::Auto) { fprintf(stderr, "%s: %s\n", api.c_str(), err.c_str()); api = "auto"; dev = makeDevice(win, gpu::Api::Auto, err); }
+        if (!dev && apiFrom(api) != gpu::Api::Auto) { fprintf(stderr, "%s: %s\n", api.c_str(), err.c_str()); const std::string first = api + ": " + err; api = "auto"; dev = makeDevice(win, gpu::Api::Auto, err); if (dev) dev->instead = first; }
         if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); glfwDestroyWindow(win); rc = 1; break; }
         if (!getenv("VXE_WINDOW") && !phone) glfwMaximizeWindow(win);
         // the interface works in units of its own: on a dense screen a unit has more pixels

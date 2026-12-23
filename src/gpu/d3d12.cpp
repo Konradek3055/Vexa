@@ -605,6 +605,7 @@ public:
     // ---- the frame
     bool can(Upscaler u) override { return u == Upscaler::Own || upscalers().can(u); }
     std::string name(Upscaler u) override { return u == Upscaler::Own ? "" : upscalers().name(u); }
+    std::string why(Upscaler u) override { return u == Upscaler::Own ? "" : upscalers().why(u); }
     bool upscale(Upscaler u, const Upscale& d) override {
         Frame& f = frames[cur];
         ID3D12GraphicsCommandList* c = f.cmd.Get();

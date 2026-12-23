@@ -1322,8 +1322,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- the picture becomes smooth, glows, gets its tones
     Texture* result = v.history[v.now & 1];
     bool grown = false;
-    if (smooth && upscaler != Upscaler::Own && !dev.can(upscaler)) upscaler = Upscaler::Own;
-    if (smooth && upscaler != Upscaler::Own) {
+    if (smooth && upscaler != Upscaler::Own && dev.can(upscaler)) {                    // what this API cannot do stays chosen for one that can
         if (!v.grown) v.grown = dev.texture({std::max(W, outW), std::max(H, outH), COLOR, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "upscaled"});
         if (!v.glass) v.glass = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "see-through"});
         full("maskOfPs", {v.color}, nullptr, 0, {v.glass}, Format::R8, Blend::Off, "upscaling");
@@ -1338,7 +1337,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             v.grownLast = (int)upscaler;
             if (W > outW) { const float k[16] = {1 / (float)outW, 1 / (float)outH, 1 / (float)W, 1 / (float)H, (float)W / (float)outW}; full("shrinkPs", {v.grown}, k, sizeof k, {result}, COLOR, Blend::Off, "many points for a pixel"); }
             else result = v.grown;
-        } else { upscaler = Upscaler::Own; v.grownLast = -1; }
+        } else v.grownLast = -1;
     }
     if (grown) {}
     else if (!smooth && !grow) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");          // every pixel as it was drawn

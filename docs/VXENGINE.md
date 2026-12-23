@@ -66,6 +66,8 @@ A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `moti
 
 ## The application on PC
 
+`Ctrl+K` finds everything by its name: actions, objects, files, settings, weather. The small sun over the scene has the time of the day and the weather, with eight ready ones. The colour of the interface is in *Settings → General*.
+
 The page *Learn* of the launcher (and the menu *Help*) has two lessons, a first game and a first film: a card over the editor says what to do next, marks the place and sees when it is done (`platform/desktop/editor_guide.cpp`).
 
 ```

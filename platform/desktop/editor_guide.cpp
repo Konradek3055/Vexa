@@ -29,6 +29,18 @@ const Step GAME[] = {
     {"Save", "Press Ctrl+S. A star in the title says that something is not saved yet.", ""},
     {"That is a game", "Export, at the top right, makes a program for Windows, Linux or Android out of it. More ready games to take apart are in the templates, every function is on the page Learn.", "export"},
 };
+const Step PHONE[] = {
+    {"Look around", "One finger over the scene turns the view, two fingers move it and bring it nearer.", ""},
+    {"Put a cube into the scene", "Tap the plus at the bottom and choose the cube.", "add"},
+    {"Lift it up", "Drag the green arrow of the cube up, about three metres.", ""},
+    {"Give it weight", "Tap the sliders at the top right, then Add component, and choose Physics (dynamic body). Close the sheet when it is done.", "props"},
+    {"Let the game run", "Tap Play at the bottom right. The cube falls down.", "play"},
+    {"Stop the game", "Tap Stop at the top. The scene is again as it was before: what happens while a game runs is never kept.", "stop"},
+    {"Give it a behaviour", "A script tells an object what to do. The button below writes one that makes the cube jump, and puts it on the cube. You find it in the menu under Scripts and can change it.", ""},
+    {"Try it", "Tap Play, then the button A. Stop the game when you have seen it.", "play"},
+    {"Save", "Open the menu at the top left and tap Save.", "menu"},
+    {"That is a game", "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films are made on a computer.", ""},
+};
 const Step FILM[] = {
     {"Go to the film section", "Click Film at the top in the middle. The first film is there at once, with one camera, which stands where you looked from.", "film"},
     {"Choose a time", "In the line of time, drag the marker to about 3 seconds.", "Timeline"},
@@ -107,7 +119,7 @@ void Editor::guideScript() {
     cube->set("script", "Jumper");
     select(guide.cube);
     openScript("jumper.vx");
-    ImGui::SetWindowFocus("Scripts");
+    if (!shell.phone) ImGui::SetWindowFocus("Scripts");
     assetScanAt = -10;
     rebuild();
     snapshot();
@@ -116,8 +128,8 @@ void Editor::guideScript() {
 void Editor::guideFrame(float dt) {
     Guide& g = guide;
     if (g.lesson < 0) return;
-    const Step* steps = g.lesson ? FILM : GAME;
-    const int count = g.lesson ? IM_ARRAYSIZE(FILM) : IM_ARRAYSIZE(GAME);
+    const Step* steps = g.lesson ? FILM : shell.phone ? PHONE : GAME;
+    const int count = g.lesson ? IM_ARRAYSIZE(FILM) : shell.phone ? IM_ARRAYSIZE(PHONE) : IM_ARRAYSIZE(GAME);
     g.step = std::clamp(g.step, 0, count - 1);
     const Step& s = steps[g.step];
     const bool last = g.step == count - 1;
@@ -134,20 +146,24 @@ void Editor::guideFrame(float dt) {
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     if (r[2] > r[0] && g.done == 0 && !popup) {
         const float p = 0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 4);
-        for (int i = 0; i < 3; i++) d->AddRect(ImVec2(r[0] - (float)i * 2, r[1] - (float)i * 2), ImVec2(r[2] + (float)i * 2, r[3] + (float)i * 2), IM_COL32(255, 138, 61, (int)((70 + 150 * p) / (float)(1 + i * 2))), 6.0f, 0, 2.0f);
+        for (int i = 0; i < 3; i++) d->AddRect(ImVec2(r[0] - (float)i * 2, r[1] - (float)i * 2), ImVec2(r[2] + (float)i * 2, r[3] + (float)i * 2), accent32((int)((70 + 150 * p) / (float)(1 + i * 2))), 6.0f, 0, 2.0f);
     }
 
     // ---- the card
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float width = 372;
-    if (!g.placed) ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * (g.lesson ? 0.32f : 0.5f), vp->WorkPos.y + vp->WorkSize.y * 0.60f), ImGuiCond_Always, ImVec2(0.5f, 1));
+    const float width = std::min(372.0f, vp->Size.x - shell.edge[0] - shell.edge[2] - 24);
+    // on a phone it stays over the sheets, at the top in the middle; while something else is done there it goes away
+    if (shell.phone && (drawer || (!sheet.empty() && g.step != 3)) && g.done == 0) return;
+    if (shell.phone && vp->Size.x > vp->Size.y) ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x - shell.edge[2] - 70, vp->Pos.y + shell.edge[1] + 14), ImGuiCond_Always, ImVec2(1, 0));
+    else if (shell.phone) ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + shell.edge[1] + 68), ImGuiCond_Always, ImVec2(0.5f, 0));
+    else if (!g.placed) ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * (g.lesson ? 0.32f : 0.5f), vp->WorkPos.y + vp->WorkSize.y * 0.60f), ImGuiCond_Always, ImVec2(0.5f, 1));
     g.placed = true;
     ImGui::SetNextWindowSize(ImVec2(width, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18, 15));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.105f, 0.114f, 0.13f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 0.541f, 0.239f, 0.55f));
-    if (ImGui::Begin("##guide", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
+    ImGui::PushStyleColor(ImGuiCol_Border, accentVec(0.55f));
+    if (ImGui::Begin("##guide", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | (shell.phone ? ImGuiWindowFlags_NoMove : 0))) {
         if (!popup) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         ImDrawList* c = ImGui::GetWindowDrawList();
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -159,7 +175,7 @@ void Editor::guideFrame(float dt) {
         // how far it is
         for (int i = 0; i < count; i++) {
             const float w = (width - 36 - 4 * (float)(count - 1)) / (float)count, x = at.x + (float)i * (w + 4), y = at.y + 32;
-            c->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + 3), i < g.step || (i == g.step && g.done > 0) ? IM_COL32(255, 138, 61, 255) : i == g.step ? IM_COL32(255, 138, 61, 130) : IM_COL32(255, 255, 255, 34), 1.5f);
+            c->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + 3), i < g.step || (i == g.step && g.done > 0) ? accent32(255) : i == g.step ? accent32(130) : IM_COL32(255, 255, 255, 34), 1.5f);
         }
         ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + 46));
         ImGui::PushTextWrapPos(0);
@@ -177,7 +193,7 @@ void Editor::guideFrame(float dt) {
         ImGui::EndDisabled();
         ImGui::SameLine(0, 8);
         if (!last) { if (ImGui::Button("Skip", ImVec2(84, 28))) { if (g.lesson == 0 && g.step == 1) g.cube = 0; g.step++; g.age = 0; guideBegin(); } }
-        else if (g.lesson == 0) { if (ImGui::Button("Films", ImVec2(84, 28))) startLesson(1); }
+        else if (g.lesson == 0 && !shell.phone) { if (ImGui::Button("Films", ImVec2(84, 28))) startLesson(1); }
         else ImGui::Dummy(ImVec2(84, 28));
     }
     ImGui::End();

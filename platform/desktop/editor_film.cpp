@@ -38,7 +38,8 @@ const Prop WORLD[] = {{"fade", "Curtain", "0"}, {"exposure", "Exposure", "1"}, {
                       {"clouds", "Clouds", "0"}, {"contrast", "Contrast", "1.3"}, {"saturation", "Saturation", "1.25"}, {"bloom", "Bloom", "0.25"}, {"vignette", "Vignette", "0"}, {"grain", "Film grain", "0"}};
 const char* const EASE_NAMES[] = {"Smooth", "Even", "Jump", "Begins slowly", "Ends slowly", "Slow at both ends", "Swings past", "Bounces", "Like rubber"};
 const ImU32 PART[4] = {IM_COL32(232, 84, 84, 255), IM_COL32(120, 200, 80, 255), IM_COL32(84, 144, 255, 255), IM_COL32(210, 210, 210, 255)};
-constexpr ImU32 KEY = IM_COL32(222, 226, 234, 255), HOT = IM_COL32(255, 138, 61, 255), DIM = IM_COL32(140, 147, 160, 255), TEXT = IM_COL32(214, 218, 226, 255);
+#define HOT accent32()
+constexpr ImU32 KEY = IM_COL32(222, 226, 234, 255), DIM = IM_COL32(140, 147, 160, 255), TEXT = IM_COL32(214, 218, 226, 255);
 constexpr float ROW = 24, RULER = 26;
 
 const Prop* propOf(const Json& track, const std::string& key) {
@@ -425,7 +426,7 @@ void Editor::filmOverlay(ImVec2 origin, float w, float h) {
     r.insetA = a; r.insetB = b;
     d->AddRectFilled(a, b, IM_COL32(20, 21, 24, 240), 6);
     if (shown && filmRT.color) d->AddImage((ImTextureID)(intptr_t)filmRT.color, ImVec2(b.x - wide * 0.5f - W * 0.5f, b.y - H), ImVec2(b.x - wide * 0.5f + W * 0.5f, b.y));
-    d->AddRect(a, b, IM_COL32(255, 138, 61, 200), 6, 0, 1.5f);
+    d->AddRect(a, b, accent32(200), 6, 0, 1.5f);
     const std::string name = r.shot.any ? r.film.cameraAt(r.t) : std::string(T("The film has no camera"));
     d->PushClipRect(a, ImVec2(b.x - 126, b.y), true);
     d->AddText(ImVec2(a.x + 10, a.y + 6), IM_COL32(230, 232, 236, 255), name.c_str());
@@ -438,7 +439,7 @@ void Editor::filmOverlay(ImVec2 origin, float w, float h) {
         const bool hit = ImGui::InvisibleButton(id, ImVec2(size - 3, bar - 6));
         const bool hot = ImGui::IsItemHovered();
         if (hot) ImGui::SetTooltip("%s", T(tip));
-        d->AddRectFilled(ImVec2(x, a.y + 3), ImVec2(x + size - 3, a.y + bar - 3), hot ? IM_COL32(74, 79, 90, 255) : on ? IM_COL32(255, 138, 61, 70) : IM_COL32(44, 47, 54, 255), 4);
+        d->AddRectFilled(ImVec2(x, a.y + 3), ImVec2(x + size - 3, a.y + bar - 3), hot ? IM_COL32(74, 79, 90, 255) : on ? accent32(70) : IM_COL32(44, 47, 54, 255), 4);
         const ImVec2 t = ImGui::CalcTextSize(text);
         d->AddText(ImVec2(x + (size - 3 - t.x) * 0.5f, a.y + bar * 0.5f - t.y * 0.5f), IM_COL32(230, 232, 236, 255), text);
         return hit;
@@ -681,8 +682,8 @@ void Editor::timelinePanel() {
     ImGui::SameLine(0, 16);
     if (icons::button("curves", "curve", r.curves, "Curves instead of rows of keys", 28)) r.curves = !r.curves;
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8, r.width - 118));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0.62f, 0.36f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accentVec(1, 0.15f));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
     if (ImGui::Button("Make a video", ImVec2(124, 28))) r.showRender = true;
     guideMark("video");
@@ -771,7 +772,7 @@ void Editor::timelinePanel() {
         const std::string title = trackTitle(t);
         const bool chosen = t.has("object") ? r.camera.empty() && selected == (int)t["object"].num() : t.has("camera") && r.camera == t["camera"].str();
         if (head) d->AddRectFilled(ImVec2(at.x, y), ImVec2(x1, y + ROW - 1), IM_COL32(255, 255, 255, 9));
-        if (chosen) d->AddRectFilled(ImVec2(at.x, y), ImVec2(x0, y + ROW - 1), head ? IM_COL32(255, 138, 61, 46) : IM_COL32(255, 138, 61, 18));
+        if (chosen) d->AddRectFilled(ImVec2(at.x, y), ImVec2(x0, y + ROW - 1), head ? accent32(46) : accent32(18));
         else if (here && !right) d->AddRectFilled(ImVec2(at.x, y), ImVec2(x0, y + ROW - 1), IM_COL32(255, 255, 255, 12));
         const bool mute = t["mute"].boolean(false);
         // left: names and buttons
@@ -906,7 +907,7 @@ void Editor::timelinePanel() {
     if (!r.curves && click && right && !hit && m.y > y0) { r.drag = FilmRoom::Box; r.boxAt = m; if (!io.KeyShift) r.keys.clear(); r.bar = r.barTrack = -1; }
     if (r.drag == FilmRoom::Box) {
         const ImVec2 a(std::min(r.boxAt.x, m.x), std::min(r.boxAt.y, m.y)), b(std::max(r.boxAt.x, m.x), std::max(r.boxAt.y, m.y));
-        d->AddRectFilled(a, b, IM_COL32(255, 138, 61, 26)); d->AddRect(a, b, HOT);
+        d->AddRectFilled(a, b, accent32(26)); d->AddRect(a, b, HOT);
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) for (int n = 0; n < (int)rows.size(); n++) {
             const float y = y0 + (float)n * ROW - r.scroll + ROW * 0.5f;
             const Row& row = rows[(size_t)n];

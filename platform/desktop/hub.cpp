@@ -23,7 +23,8 @@ namespace vxe {
 
 namespace {
 
-constexpr ImU32 ACCENT = IM_COL32(255, 138, 61, 255), CARD = IM_COL32(40, 43, 50, 255), CARD_HOT = IM_COL32(50, 54, 63, 255), DARK = IM_COL32(23, 25, 29, 255), WHITE = IM_COL32(236, 238, 242, 255), GREY = IM_COL32(140, 146, 156, 255);
+#define ACCENT accent32()
+constexpr ImU32 CARD = IM_COL32(40, 43, 50, 255), CARD_HOT = IM_COL32(50, 54, 63, 255), DARK = IM_COL32(23, 25, 29, 255), WHITE = IM_COL32(236, 238, 242, 255), GREY = IM_COL32(140, 146, 156, 255);
 
 std::string read(const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); }
 long long modified(const fs::path& p) {
@@ -50,8 +51,8 @@ void textIn(ImDrawList* d, ImVec2 at, float w, ImU32 c, const std::string& s, fl
     d->AddText(f, size, at, c, t.c_str());
 }
 bool orange(const char* t, ImVec2 size) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1, 0.541f, 0.239f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 0.62f, 0.36f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accentVec(1, 0.15f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.9f, 0.46f, 0.18f, 1));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
     const bool b = ImGui::Button(L(t), size);
@@ -536,15 +537,15 @@ void Hub::beginLesson(int n) {
 
 void Hub::learnPage(float w) {
     title("Learn");
-    if (!shell.phone) {
+    {
         grey("The program shows what to do, step by step, and sees when it is done.");
         ImGui::Dummy(ImVec2(0, 4));
         int columns = 0;
-        const ImVec2 size = grid(w, false, columns);
+        const ImVec2 size = grid(w, shell.phone, columns);
         bool no = false;
         if (card("lesson0", "examples/pictures/empty3d.jpg", T("Your first game"), T("10 steps: a cube, physics, a script"), size, false, no, no)) beginLesson(0);
-        ImGui::SameLine(0, 14);
-        if (card("lesson1", "examples/pictures/courtyard.jpg", T("Your first film"), T("7 steps: a camera, keys, a video"), size, false, no, no)) beginLesson(1);
+        if (!shell.phone) ImGui::SameLine(0, 14);
+        if (!shell.phone && card("lesson1", "examples/pictures/courtyard.jpg", T("Your first film"), T("7 steps: a camera, keys, a video"), size, false, no, no)) beginLesson(1);
         ImGui::Dummy(ImVec2(0, 14));
     }
     grey("Everything a script can call. The same list is in the code editor (Ctrl+Space).");
@@ -559,7 +560,7 @@ void Hub::learnPage(float w) {
         if (!ImGui::CollapsingHeader(L(name), ImGuiTreeNodeFlags_DefaultOpen)) return;
         for (const auto& i : items) {
             if (!*i.sig || (!find.empty() && !contains(i.name, find) && !contains(i.sig, find))) continue;
-            ImGui::TextColored(ImVec4(1, 0.62f, 0.36f, 1), "%s", i.name);
+            ImGui::TextColored(accentVec(1, 0.15f), "%s", i.name);
             ImGui::SameLine(w > 520 ? 190.0f : 130.0f);
             ImGui::PushTextWrapPos(0);
             ImGui::TextUnformatted(i.sig);
@@ -686,7 +687,7 @@ void Hub::frame(float dt) {
             ImGui::SetCursorScreenPos(p);
             if (ImGui::InvisibleButton(names[i], ImVec2(rail - 20, 41))) page = i;
             const bool hot = ImGui::IsItemHovered();
-            if (page == i || hot) d->AddRectFilled(p, ImVec2(p.x + rail - 20, p.y + 41), page == i ? IM_COL32(255, 138, 61, 34) : IM_COL32(255, 255, 255, 14), 7);
+            if (page == i || hot) d->AddRectFilled(p, ImVec2(p.x + rail - 20, p.y + 41), page == i ? accent32(34) : IM_COL32(255, 255, 255, 14), 7);
             icons::draw(marks[i], p.x + 12, p.y + 11, 19, page == i ? ACCENT : GREY);
             d->AddText(ImVec2(p.x + 42, p.y + 12), page == i ? WHITE : IM_COL32(190, 196, 206, 255), T(names[i]));
         }

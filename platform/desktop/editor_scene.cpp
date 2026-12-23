@@ -599,6 +599,11 @@ void Editor::sceneView(float dt) {
     ImGui::SetNextItemWidth(90);
     ImGui::SliderFloat("##lot", &flySpeed, 0.5f, 100, T("flight %.0f"), ImGuiSliderFlags_Logarithmic);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Speed of the flying camera (RMB + WSAD; the wheel changes it during the flight)");
+    if (!play) {
+        ImGui::SameLine(0, 8);
+        if (icons::button("light", "light", false, "Light and weather", 26) || wantLight) { wantLight = false; ImGui::OpenPopup("light and weather"); }
+        if (ImGui::BeginPopup("light and weather")) { lightPanel(); ImGui::EndPopup(); }
+    }
     if (showStats) {
         ImGui::Text("Draws: %d   Triangles: %d   Objects: %zu   %.0f FPS", renderer.stats.draws, renderer.stats.triangles, eng->entityCount(), fps);
         ImGui::Text("Lights: %zu   Bones: %zu", fd.lights.size(), fd.bones.size() / 16);
@@ -607,7 +612,7 @@ void Editor::sceneView(float dt) {
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     if (play) {
-        ImGui::GetWindowDrawList()->AddRect(origin, ImVec2(origin.x + w, origin.y + h), IM_COL32(255, 138, 61, 200), 0.0f, 0, 2.0f);
+        ImGui::GetWindowDrawList()->AddRect(origin, ImVec2(origin.x + w, origin.y + h), accent32(200), 0.0f, 0, 2.0f);
         ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 10, origin.y + h - 24), IM_COL32(255, 190, 140, 255), T("The game is running – scene view from the editor camera"));
     }
     ImGui::End();

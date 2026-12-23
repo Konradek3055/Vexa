@@ -202,9 +202,9 @@ bool button(const char* id, const char* kind, bool active, const char* tip, floa
     bool pressed = ImGui::InvisibleButton(id, ImVec2(size, size));
     bool hov = ImGui::IsItemHovered();
     ImDrawList* d = ImGui::GetWindowDrawList();
-    if (active) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(255, 138, 61, hov ? 70 : 50), 5);
+    if (active) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), accent32(hov ? 70 : 50), 5);
     else if (hov) d->AddRectFilled(p, ImVec2(p.x + size, p.y + size), IM_COL32(255, 255, 255, 28), 4);
-    draw(kind, p.x + size * 0.12f, p.y + size * 0.12f, size * 0.76f, active ? IM_COL32(255, 156, 88, 255) : IM_COL32(210, 214, 220, 255));
+    draw(kind, p.x + size * 0.12f, p.y + size * 0.12f, size * 0.76f, active ? accent32(255, 0.2f) : IM_COL32(210, 214, 220, 255));
     if (hov && tip && *tip) ImGui::SetTooltip("%s", T(tip));
     return pressed;
 }
@@ -233,7 +233,8 @@ void applyTheme(bool phone) {
     if (phone) { st.WindowPadding = ImVec2(12, 10); st.FramePadding = ImVec2(9, 8); st.ItemSpacing = ImVec2(8, 8); st.ScrollbarSize = 5; st.GrabMinSize = 16; st.FrameRounding = 7; st.ChildRounding = 8; st.TouchExtraPadding = ImVec2(3, 3); }
     ImVec4* c = st.Colors;
     auto g = [](float v, float a = 1) { return ImVec4(v * 0.93f, v, v * 1.13f, a); };
-    ImVec4 accent(1.0f, 0.541f, 0.239f, 1), accentHi(1.0f, 0.64f, 0.38f, 1);
+    for (const Accent& a : ACCENTS) if (settings()["accent"].str("Orange") == a.name) accentNow = a;
+    const ImVec4 accent = accentVec(), accentHi = accentVec(1, 0.18f);
     c[ImGuiCol_Text] = ImVec4(0.88f, 0.89f, 0.91f, 1);
     c[ImGuiCol_TextDisabled] = ImVec4(0.50f, 0.52f, 0.55f, 1);
     c[ImGuiCol_WindowBg] = g(0.128f);
@@ -361,6 +362,7 @@ void Editor::between() {
         if (dev.read(sceneRT.color, px) && writePng(n, sceneRT.w, sceneRT.h, px.data(), false)) status(T("Saved ") + n);
     }
     wantShot = false;
+    if (!dev.instead.empty()) { log("Graphics: " + std::string(gpu::apiName(dev.api())) + " (" + dev.instead + ")"); dev.instead.clear(); }
     for (auto& m : dev.messages) log("Graphics: " + m);
     dev.messages.clear();
 }
@@ -850,6 +852,8 @@ void Editor::frame(float dt) {
             if (w.rfind("select=", 0) == 0) { select(std::atoi(w.c_str() + 7)); focusSelected(); }
             else if (w == "play") startPlay();
             else if (w == "stop") stopPlay();
+            else if (w == "find") wantFinder = true;
+            else if (w == "light") wantLight = true;
             else if (w == "build") showBuild = true;
             else if (w.rfind("lesson=", 0) == 0) startLesson(std::atoi(w.c_str() + 7));
             else if (w.rfind("step=", 0) == 0) { guide.step = std::atoi(w.c_str() + 5); guideBegin(); }
@@ -907,6 +911,7 @@ void Editor::frame(float dt) {
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) { std::string p = openFileDialog("VX project|*.vxp|VX script|*.vx", false); if (!p.empty()) ask([this, p] { openProject(p); }); }
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) ask([this] { newProject(); });
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Comma)) showSettings = true;
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_K)) wantFinder = true;
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) wantShot = true;
     }
     if (filmOn()) {
@@ -922,6 +927,7 @@ void Editor::frame(float dt) {
         filmEnd();
         dialogs();
         filmDialogs();
+        finder();
         guideFrame(dt);
         if (focusScene > 0 && --focusScene == 0) for (const char* n : {"Film", "Timeline", "Scene"}) filmShow(n);
         return;
@@ -941,6 +947,7 @@ void Editor::frame(float dt) {
     scriptPanel();
     graphPanel();
     dialogs();
+    finder();
     guideFrame(dt);
     if (focusScene > 0 && --focusScene == 0) { ImGui::SetWindowFocus("Scene"); ImGui::SetWindowFocus("Project"); ImGui::SetWindowFocus("Inspector"); ImGui::SetWindowFocus("Scene"); }
 }
@@ -1072,6 +1079,8 @@ void Editor::menuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
+        if (ImGui::MenuItem("Find anything", "Ctrl+K")) wantFinder = true;
+        ImGui::Separator();
         if (ImGui::MenuItem("Lesson: the first game")) startLesson(0);
         if (ImGui::MenuItem("Lesson: the first film")) startLesson(1);
         ImGui::Separator();
@@ -1092,8 +1101,8 @@ void Editor::menuBar() {
             const bool on = filmOn() == (i == 1), hot = ImGui::IsItemHovered();
             if (hot) ImGui::SetTooltip("%s", i ? T("Films and animations: cameras, keys on a line of time, a video at the end") : T("The game: scenes, scripts, physics, export"));
             ImDrawList* d = ImGui::GetWindowDrawList();
-            if (on || hot) d->AddRectFilled(ImVec2(p.x, p.y + 1), ImVec2(p.x + w, p.y + h), on ? IM_COL32(255, 138, 61, 40) : IM_COL32(255, 255, 255, 16), 5);
-            d->AddText(ImVec2(p.x + 17, p.y + ImGui::GetStyle().FramePadding.y), on ? IM_COL32(255, 160, 96, 255) : IM_COL32(170, 176, 188, 255), names[i]);
+            if (on || hot) d->AddRectFilled(ImVec2(p.x, p.y + 1), ImVec2(p.x + w, p.y + h), on ? accent32(40) : IM_COL32(255, 255, 255, 16), 5);
+            d->AddText(ImVec2(p.x + 17, p.y + ImGui::GetStyle().FramePadding.y), on ? accent32(255, 0.2f) : IM_COL32(170, 176, 188, 255), names[i]);
             ImGui::SameLine(0, 2);
         }
     }
@@ -1210,12 +1219,22 @@ void Editor::upscalingMenu() {
     const std::pair<Upscaler, const char*> by[] = {{Upscaler::Own, "Vexa"}, {Upscaler::FSR, "FSR"}, {Upscaler::XeSS, "XeSS"}, {Upscaler::DLSS, "DLSS"}};
     for (auto& [u, n] : by) {
         const bool can = dev.can(u);
-        if (!can && (shell.phone || u == Upscaler::DLSS)) continue;
+        if (!can && shell.phone) continue;
         const std::string full = dev.name(u);
+#ifdef _WIN32
+        // the other APIs do not have it: choosing it goes over to Direct3D 12
+        if (!can && dev.api() != gpu::Api::D3D12) {
+            if (ImGui::Selectable((std::string(n) + "  (" + gpu::apiName(gpu::Api::D3D12) + ")").c_str(), renderer.upscaler == u)) { renderer.upscaler = u; saveSettings(); remember("api", std::string("d3d12")); ask([this] { otherApi = "d3d12"; }); }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Needs Direct3D 12. A click opens the editor again with it.");
+            continue;
+        }
+#else
+        if (!can && u == Upscaler::DLSS) continue;
+#endif
         ImGui::BeginDisabled(!can);
         if (ImGui::Selectable(full.empty() ? n : full.c_str(), renderer.upscaler == u, ImGuiSelectableFlags_NoAutoClosePopups)) { renderer.upscaler = u; saveSettings(); }
         ImGui::EndDisabled();
-        if (!can && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Needs Direct3D 12 and the folder \"upscalers\" beside the program");
+        if (!can && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const std::string why = dev.why(u); ImGui::SetTooltip("%s", why.empty() ? T("Only on Windows, with Direct3D 12") : why.c_str()); }
     }
     ImGui::Separator();
     ImGui::TextDisabled("Size of the scene");
@@ -1328,7 +1347,7 @@ void Editor::profilerPanel() {
             ImGui::TableNextColumn();
             char b[32];
             snprintf(b, sizeof b, "%.2f ms", (double)t);
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(1.0f, 0.541f, 0.239f, 0.75f));
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, accentVec(0.75f));
             ImGui::ProgressBar(gpuMs > 0 ? std::min(1.0f, t / gpuMs) : 0, ImVec2(-1, 0), b);
             ImGui::PopStyleColor();
         }
@@ -1426,12 +1445,12 @@ void Editor::hierarchy() {
                 ImVec2 rowPos = ImGui::GetCursorScreenPos();
                 const bool chosen = id == selected;
                 if (chosen) {
-                    const ImVec4 on(1.0f, 0.541f, 0.239f, 0.2f);
+                    const ImVec4 on = accentVec(0.2f);
                     for (ImGuiCol k : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive}) ImGui::PushStyleColor(k, on);
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
                 }
                 open = ImGui::TreeNodeEx("##n", fl, "      %s", name.c_str());
-                if (chosen) { ImGui::PopStyleColor(4); const ImVec2 q = ImGui::GetItemRectMax(); ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(ImGui::GetWindowPos().x + 3, rowPos.y), ImVec2(ImGui::GetWindowPos().x + 6, q.y), IM_COL32(255, 138, 61, 255), 1.5f); }
+                if (chosen) { ImGui::PopStyleColor(4); const ImVec2 q = ImGui::GetItemRectMax(); ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(ImGui::GetWindowPos().x + 3, rowPos.y), ImVec2(ImGui::GetWindowPos().x + 6, q.y), accent32(255), 1.5f); }
                 // icon of the kind
                 bool vis = e["visible"].boolean(true);
                 const char* kind = !e["light"].str().empty() ? "light" : !e["animation"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"

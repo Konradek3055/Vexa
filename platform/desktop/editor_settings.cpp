@@ -27,7 +27,7 @@ bool toggle(const char* id, bool* on) {
     at += std::clamp((*on ? 1.0f : 0.0f) - at, -ImGui::GetIO().DeltaTime * 8, ImGui::GetIO().DeltaTime * 8);
     const float y = p.y + (full - h) / 2;
     const auto mix = [&](float a, float b) { return a + (b - a) * at; };
-    ImVec4 c(mix(0.24f, 1.0f), mix(0.26f, 0.541f), mix(0.30f, 0.239f), 1);
+    ImVec4 c(mix(0.24f, accentNow.r), mix(0.26f, accentNow.g), mix(0.30f, accentNow.b), 1);
     if (ImGui::IsItemHovered()) { c.x = std::min(1.0f, c.x + 0.05f); c.y += 0.05f; c.z += 0.05f; }
     ImDrawList* d = ImGui::GetWindowDrawList();
     d->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + w, y + h), ImGui::GetColorU32(c), h / 2);
@@ -166,6 +166,19 @@ void general(Rows& r, Shell& shell, bool inEditor) {
         for (const Language& l : languages()) if (ImGui::Selectable(l.name.c_str(), l.code == now)) { r.keep("language", l.code); applyLanguage(); }
         ImGui::EndCombo();
     }
+    r.label("Colour");
+    for (int i = 0; i < IM_ARRAYSIZE(ACCENTS); i++) {
+        const Accent& a = ACCENTS[i];
+        if (i) ImGui::SameLine(0, 6);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##accent", ImVec2(26, 26))) { r.keep("accent", std::string(a.name)); applyTheme(shell.phone); }
+        ImGui::PopID();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T(a.name));
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        d->AddCircleFilled(ImVec2(p.x + 13, p.y + 13), 10, ImGui::GetColorU32(ImVec4(a.r, a.g, a.b, 1)), 32);
+        if (accentNow.name == a.name) d->AddCircle(ImVec2(p.x + 13, p.y + 13), 12.5f, IM_COL32(236, 238, 242, 255), 32, 1.6f);
+    }
     const double zoom[] = {0.75, 0.85, 1, 1.2, 1.4, 1.7};
     const char* const sizes[] = {"Very small", "Small", "Normal", "Large", "Very large", "Huge"};
     const double before = r.s["zoom"].num(1), z = r.choose("Size of the interface", "zoom", 1, zoom, sizes);
@@ -206,7 +219,7 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
         for (auto& [a, n] : apis) if (now == a) shown = n;
         r.label("Graphics API");
         if (ImGui::BeginCombo("##api", T(shown))) { for (auto& [a, n] : apis) if (ImGui::Selectable(L(n), now == a) && now != a) { r.keep("api", std::string(a)); api = a; } ImGui::EndCombo(); }
-        r.help("FSR, XeSS and DLSS need Direct3D 12.");
+        r.help("XeSS and DLSS need Direct3D 12. FSR runs there too; on Vulkan it is the version of Arm.");
     }
 #else
     (void)api;
@@ -219,9 +232,17 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     if (ImGui::BeginCombo("##upscaler", called(dev.can(now) ? now : Upscaler::Own).c_str())) {
         for (Upscaler u : all) {
             if (shell.phone && !dev.can(u)) continue;
+#ifdef _WIN32
+            if (!dev.can(u) && dev.api() != gpu::Api::D3D12) {
+                if (ImGui::Selectable((called(u) + "  (" + gpu::apiName(gpu::Api::D3D12) + ")").c_str(), u == now)) { r.keep("upscaler", (int)u); r.keep("api", std::string("d3d12")); api = "d3d12"; }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Needs Direct3D 12. A click opens the editor again with it.");
+                continue;
+            }
+#endif
             ImGui::BeginDisabled(!dev.can(u));
             if (ImGui::Selectable(called(u).c_str(), u == now)) r.keep("upscaler", (int)u);
             ImGui::EndDisabled();
+            if (!dev.can(u) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const std::string why = dev.why(u); ImGui::SetTooltip("%s", why.empty() ? T("Only on Windows, with Direct3D 12") : why.c_str()); }
         }
         ImGui::EndCombo();
     }
@@ -287,7 +308,7 @@ void keys(Rows& r) {
     };
     list("Scene", {{"Right button + mouse", "looking around"}, {"Right button + W S A D, Q E", "flying (Shift: faster, wheel: speed)"}, {"Alt + left button", "around a point"}, {"Middle button", "moving the view"}, {"Wheel", "nearer and farther"},
                    {"F", "to the selected object"}, {"Q  W  E  R  T", "hand, move, rotate, scale, all at once"}, {"Ctrl while dragging", "steps on or off"}});
-    list("Editor", {{"Ctrl+S", "save"}, {"Ctrl+O", "open"}, {"Ctrl+N", "new project"}, {"Ctrl+Z", "undo"}, {"Ctrl+Y", "redo"}, {"Ctrl+D", "duplicate"}, {"Delete", "delete"}, {"F2", "rename"}, {"Ctrl+P, F5", "start and stop the game"}, {"F12", "picture of the scene"}, {"Ctrl+,", "settings"}});
+    list("Editor", {{"Ctrl+S", "save"}, {"Ctrl+O", "open"}, {"Ctrl+N", "new project"}, {"Ctrl+Z", "undo"}, {"Ctrl+Y", "redo"}, {"Ctrl+D", "duplicate"}, {"Delete", "delete"}, {"F2", "rename"}, {"Ctrl+P, F5", "start and stop the game"}, {"F12", "picture of the scene"}, {"Ctrl+,", "settings"}, {"Ctrl+K", "find anything"}});
     list("Mouse and files", {{"A file onto the window", "import of a model, texture, sound or script"}, {"A file of the project onto an object", "texture, model or behaviour of the object"}});
 }
 
@@ -356,8 +377,8 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
         ImGui::PopID();
         const bool hot = ImGui::IsItemHovered();
         ImDrawList* d = ImGui::GetWindowDrawList();
-        if (page == i || hot) d->AddRectFilled(p, ImVec2(p.x + each, p.y + (wide ? 34.0f : 38.0f)), page == i ? IM_COL32(255, 138, 61, 34) : IM_COL32(255, 255, 255, 14), 6);
-        const ImU32 c = page == i ? IM_COL32(255, 138, 61, 255) : IM_COL32(150, 156, 168, 255);
+        if (page == i || hot) d->AddRectFilled(p, ImVec2(p.x + each, p.y + (wide ? 34.0f : 38.0f)), page == i ? accent32(34) : IM_COL32(255, 255, 255, 14), 6);
+        const ImU32 c = page == i ? accent32(255) : IM_COL32(150, 156, 168, 255);
         icons::draw(marks[i], p.x + 8, p.y + (wide ? 8.0f : 10.0f), 18, c);
         d->AddText(ImVec2(p.x + 34, p.y + (wide ? 8.0f : 10.0f)), page == i ? IM_COL32(236, 238, 242, 255) : IM_COL32(190, 196, 206, 255), T(names[i]));
     }
@@ -365,7 +386,7 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     else ImGui::Dummy(ImVec2(0, 6));
     const float room = wide ? w - side - 24 : w;
     // the names get as much room as the longest of them needs in this language
-    Rows r{room, std::min(room * 0.46f, 230.0f)};
+    Rows r{room, std::min(room * 0.46f, 272.0f)};
     ImGui::BeginGroup();
     ImGui::PushFont(nullptr, 20); ImGui::TextUnformatted(T(names[page])); ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, 4));
@@ -379,11 +400,12 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     if (page <= Scripts) {
         ImGui::Dummy(ImVec2(0, 14));
         if (ImGui::Button("This page as it was at first")) {
-            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play", "opening"}, {"quality", "rays", "ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
+            static const std::vector<const char*> of[] = {{"language", "accent", "autosave", "undo_steps", "open_last", "save_before_play", "opening"}, {"quality", "rays", "ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
                 {"fly_speed", "mouse", "mouse_reversed", "wheel", "grid", "snap", "snap_move", "snap_rot", "snap_scale", "show_colliders", "handles"},
                 {"code_size", "code_lines", "code_tab", "code_complete", "code_pairs", "code_numbers", "code_wrap", "code_spaces", "code_fold", "code_map"}};
             for (const char* k : of[page]) r.s.erase(k);
             applyLanguage();
+            applyTheme(shell.phone);
             r.changed = true;
         }
         if (page == General && inEditor && !shell.phone) { ImGui::SameLine(0, 8); if (ImGui::Button("Restore the window layout")) restoreLayout = true; }
