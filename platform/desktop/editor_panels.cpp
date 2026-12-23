@@ -951,7 +951,7 @@ void Editor::openScript(const std::string& file, int line) {
         if (codeErrorLine > 0) code->AddMarker((size_t)codeErrorLine - 1, IM_COL32(200, 40, 40, 255), IM_COL32(160, 30, 30, 90), codeError, codeError);
     }
     if (line > 0) { code->SetCursor(TextEditor::DocPos((size_t)line - 1, 0)); code->ScrollToLine((size_t)line - 1); }
-    codeFocus = true;
+    codeFocus = 3;
 }
 
 void Editor::scriptPanel() {
@@ -959,7 +959,7 @@ void Editor::scriptPanel() {
     Json& scr = proj.ref("scripts");
     if (!scr.isObj()) scr = Json::object();
     // files as tabs
-    if (ImGui::BeginTabBar("files", ImGuiTabBarFlags_FittingPolicyScroll)) {
+    if (ImGui::BeginTabBar("files", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_DrawSelectedOverline)) {
         for (auto& [name, c] : scr.fields()) {
             ImGuiTabItemFlags fl = 0;
             if (codeFocus && name == codeFile) fl |= ImGuiTabItemFlags_SetSelected;
@@ -971,7 +971,7 @@ void Editor::scriptPanel() {
         if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) ImGui::OpenPopup("nowy_plik");
         ImGui::EndTabBar();
     }
-    codeFocus = false;
+    codeFocus = std::max(0, codeFocus - 1);
     if (ImGui::BeginPopup("nowy_plik")) {
         static std::string nn = "zachowanie.vx";
         ImGui::InputText("File", &nn);
@@ -994,7 +994,7 @@ void Editor::scriptPanel() {
         if (codeErrorLine > 0) { ImGui::SameLine(); if (ImGui::SmallButton("Show")) { code->SetCursor(TextEditor::DocPos((size_t)codeErrorLine - 1, 0)); code->ScrollToLine((size_t)codeErrorLine - 1); } }
     }
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 220 + ImGui::GetCursorPosX());
-    ImGui::TextDisabled("Ctrl+Space – suggestions, Ctrl+F – search");
+    ImGui::TextDisabled("%s", fingers ? "" : "Ctrl+Space – suggestions, Ctrl+F – search");
     // editor
     size_t before = code->GetUndoIndex();
     ImGuiIO& cio = ImGui::GetIO();

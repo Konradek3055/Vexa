@@ -151,7 +151,7 @@ private:
     std::string codeFile = "main.vx";
     std::string codeError;
     int codeErrorLine = -1;
-    bool codeFocus = false;
+    int codeFocus = 0;
     // animation (preview in the editor)
     std::string animClip;
     float animT = 0;
