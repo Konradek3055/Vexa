@@ -115,6 +115,9 @@ struct FrameData {
     float skyLight = 1;                     // strength of the light from the surroundings
     int tone = 1;                           // tone curve: 0 ACES, 1 AgX
     float contrast = 1.3f, saturation = 1.25f, grain = 0, sharpness = 0.6f;
+    bool realSky = false;                   // the sky of the earth, worked out from where the sun stands; clouds have a body
+    float dust = 1;                         // in its air: 0.3 clear mountains, 1 a normal day, 5 hazy
+    float eye = 0;                          // how much the picture adapts to the light by itself (0 … 1)
     float focus = 0, focusBlur = 0, motionBlur = 0;      // a lens and a shutter for games: the distance that is sharp, how much the rest blurs (0 … 1); frames that the shutter is open
     int rayTracing = -1;                // the same for rays: 0 off … 4 ultra
     int quality = -1;                   // what the game asked for: 0 low … 3 ultra, -1 the program around it decides

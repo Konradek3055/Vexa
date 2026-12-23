@@ -113,10 +113,22 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const char* const names[] = {"Low", "Medium", "High", "Ultra"};
     const int q = (int)r.choose("Quality", "quality", shell.phone ? 0 : 2, levels, names);
     if (dev.caps().rayQuery) {
-        const double much[] = {-1, 0, 1, 2, 3, 4};
-        const char* const rays[] = {"By the quality", "Off", "Minimum: shadows", "Medium: and reflections", "High: and bounced light", "Ultra: everything, more rays"};
-        r.choose("Ray tracing", "rays", -1, much, rays);
+        const double much[] = {-1, 0, 1, 2, 3, 4, 5, 6};
+        const char* const rays[] = {"By the quality", "Off", "Minimum: shadows", "Medium: and reflections", "High: and bounced light", "Ultra: everything, more rays", "Path tracing: the light finds its own way", "By hand"};
+        const int now = (int)r.choose("Ray tracing", "rays", -1, much, rays);
         r.help("Sharp and soft shadows as they are, reflections of what is not on the screen, light that surfaces throw at each other. With the quality Ultra it is on High.");
+        if (now == 6) {
+            r.slide("Shadows: rays to the sun", "ray_sun", 2, 0, 16, "%.0f");
+            r.help("More rays: softer and calmer half shadows. Off: shadow maps");
+            r.slide("Reflections", "ray_mirror", 0.1, -0.1f, 1, "%.2f");
+            r.help("0: only smooth surfaces mirror by rays; 1: rough ones too. Off: only what is on the screen is mirrored");
+            r.slide("Bounced light", "ray_bounce", 3, 0, 4, "%.0f");
+            r.help("How fine it is: 4 is a ray for every pixel, 3 for 2 × 2, 2 for 3 × 3, 1 for 4 × 4");
+            r.slide("How often it bounces", "ray_bounces", 1, 1, 8, "%.0f");
+            r.help("1 is fast. From 2 on it is path tracing: rooms are lit as in reality");
+            r.slide("Lamps with rays", "ray_lamps", 64, 0, 64, "%.0f");
+            r.help("Lamps that have no shadow map. Every one costs a ray in every pixel it reaches");
+        }
     } else { r.label("Ray tracing"); ImGui::TextDisabled("This card, or this graphics API, has none"); }
 #ifdef _WIN32
     if (!shell.phone) {
@@ -145,8 +157,8 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
         }
         ImGui::EndCombo();
     }
-    const double part[] = {0, 1, 0.77, 0.667, 0.588, 0.5, 0.334};
-    const char* const size[] = {"By the quality", "100% - Native", "77% - Ultra quality", "67% - Quality", "59% - Balanced", "50% - Performance", "33% - Ultra performance"};
+    const double part[] = {0, 2, 1.5, 1.25, 1, 0.77, 0.667, 0.588, 0.5, 0.334};
+    const char* const size[] = {"By the quality", "200% - Four points for a pixel", "150% - Very sharp", "125% - Sharper", "100% - Native", "77% - Ultra quality", "67% - Quality", "59% - Balanced", "50% - Performance", "33% - Ultra performance"};
     r.choose("Size of the scene", "scene_size", 0, part, size);
     r.help("The scene is drawn smaller and put together to a full picture from several frames.");
     const double rates[] = {0, 30, 60, 120};
@@ -299,7 +311,7 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     if (page <= Scripts) {
         ImGui::Dummy(ImVec2(0, 14));
         if (ImGui::Button("This page as it was at first")) {
-            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play"}, {"quality", "rays", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
+            static const std::vector<const char*> of[] = {{"language", "autosave", "undo_steps", "open_last", "save_before_play"}, {"quality", "rays", "ray_sun", "ray_mirror", "ray_bounce", "ray_bounces", "ray_lamps", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
                 {"fly_speed", "mouse", "mouse_reversed", "wheel", "grid", "snap", "snap_move", "snap_rot", "snap_scale", "show_colliders", "handles"},
                 {"code_size", "code_lines", "code_tab", "code_complete", "code_pairs", "code_numbers", "code_wrap", "code_spaces", "code_fold", "code_map"}};
             for (const char* k : of[page]) r.s.erase(k);

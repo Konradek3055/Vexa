@@ -15,9 +15,9 @@ namespace project {
 
 Json create(const std::string& name) {
     Json p = Json::parse(R"({"format":"vx-project","version":1,"name":"","settings":{"start_scene":"main","screen_width":360},
-      "scenes":{"main":{"environment":{"sky_top":"#4a90d9","sky_bottom":"#cfe6f5","sun":[-0.5,-1,-0.35],"sun_color":"#fff4e0","sun_power":1,
-      "ambient":"#8fa6c4","fog":["#cfe6f5",40,150],"shadows":true,"shadow_size":25,"camera":{"pos":[0,6,12],"target":[0,0,0],"fov":60}},
-      "entities":[{"id":1,"name":"Floor","shape":"plane","pos":[0,0,0],"rot":[0,0,0],"scale":[30,1,30],"color":"#7fa86a","pattern":"noise",
+      "scenes":{"main":{"environment":{"real_sky":true,"clouds":0.4,"auto_exposure":0.5,"sky_top":"#4a90d9","sky_bottom":"#cfe6f5","sun":[-0.5,-1,-0.35],"sun_color":"#fff4e0","sun_power":1,
+      "ambient":"#8fa6c4","fog":["#cfe6f5",80,600],"shadows":true,"shadow_size":25,"camera":{"pos":[0,6,12],"target":[0,0,0],"fov":60}},
+      "entities":[{"id":1,"name":"Floor","shape":"plane","pos":[0,0,0],"rot":[0,0,0],"scale":[400,1,400],"color":"#7fa86a","pattern":"noise",
       "pattern_color":"#2e4d2266","pattern_scale":0.5,"body":"static"}]}},
       "scripts":{"main.vx":"def start():\n    pass\n\ndef update(dt):\n    pass\n\ndef draw():\n    pass\n"},"assets":{}})");
     p.set("name", name);

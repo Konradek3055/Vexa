@@ -27,6 +27,9 @@ class TextEditor;
 namespace vxe {
 
 inline bool fingers = false;               // made for fingers: higher rows
+class SceneRenderer;
+/** What the settings say about ray tracing. */
+void loadRays(SceneRenderer& r);
 inline float labelWidth = 136;             // where the values of the Inspector begin
 
 struct Thumb { gpu::Texture* tex = nullptr; int w = 0, h = 0; bool tried = false; };

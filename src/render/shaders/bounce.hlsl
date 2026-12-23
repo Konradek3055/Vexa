@@ -71,7 +71,7 @@ Gathered gatherPs(Full i) {
         weight += w;
     }
     if (weight < 0.01) return o;
-    const float c = min(count / weight + 1.0, 26.0);
+    const float c = min(count / weight + 1.0, max(A.z, 8.0));
     o.light = lerp(sum / weight, now, 1.0 / c);
     o.meta.w = c;
     return o;

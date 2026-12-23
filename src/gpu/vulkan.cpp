@@ -331,7 +331,7 @@ public:
             s.addressModeU = s.addressModeV = s.addressModeW = i == 4 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER : clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
             s.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
             s.maxLod = VK_LOD_CLAMP_NONE;
-            if (i == 0 && cap.maxAnisotropy > 1) { s.anisotropyEnable = VK_TRUE; s.maxAnisotropy = std::min(8.0f, cap.maxAnisotropy); }
+            if (i == 0 && cap.maxAnisotropy > 1) { s.anisotropyEnable = VK_TRUE; s.maxAnisotropy = std::min(16.0f, cap.maxAnisotropy); }
             if (i == 3) { s.compareEnable = VK_TRUE; s.compareOp = VK_COMPARE_OP_GREATER_OR_EQUAL; }
             if (i == 5) { s.addressModeU = s.addressModeV = s.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT; s.magFilter = s.minFilter = VK_FILTER_NEAREST; }
             check(f.vkCreateSampler(dev, &s, nullptr, &samplers[i]), "vkCreateSampler");

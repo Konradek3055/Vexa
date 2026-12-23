@@ -1,6 +1,7 @@
 // Editor of VX Engine – core: main window, menu, toolbar, hierarchy, dialogs, status bar,
 // undo/redo, Play/Pause/Step, scenes, prefabs, vector icons.
 #include "editor.h"
+#include "editor_rows.h"
 #include "editor_film.h"
 #include "editor_settings.h"
 #include "settings.h"
@@ -1132,7 +1133,7 @@ void Editor::toolbar() {
             if (icons::button("step", "step", false, "One frame", 28) && play) { paused = true; stepOnce = true; }
         }
         // on the right: how the picture is made, and the finished game
-        ImGui::SameLine(right - 366);
+        ImGui::SameLine(right - 498);
         ImGui::SetNextItemWidth(130);
         if (ImGui::BeginCombo("##api", gpu::apiName(dev.api()))) {
             const std::pair<gpu::Api, const char*> apis[] = {{gpu::Api::Vulkan, "vulkan"}, {gpu::Api::D3D12, "d3d12"}, {gpu::Api::D3D11, "d3d11"}};
@@ -1154,12 +1155,18 @@ void Editor::toolbar() {
         if (ImGui::BeginCombo("##quality", T(levels[std::clamp(q, 0, 3)]), ImGuiComboFlags_HeightLargest)) {
             for (int i = 0; i < 4; i++) if (ImGui::Selectable(L(levels[i]), q == i)) setQuality(i);
             ImGui::Separator();
-            raysMenu();
-            ImGui::Separator();
             upscalingMenu();
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quality of the picture here in the editor");
+        ImGui::SameLine(0, 4);
+        {
+            static const char* const SHORT[] = {"RT: off", "RT: minimum", "RT: medium", "RT: high", "RT: ultra", "Path tracing", "RT: by hand"};
+            const int have = dev.caps().rayQuery ? renderer.quality.rays ? renderer.quality.rayLevel : 0 : 0;
+            ImGui::SetNextItemWidth(128);
+            if (ImGui::BeginCombo("##rays", T(SHORT[std::clamp(have, 0, 6)]), ImGuiComboFlags_HeightLargest)) { raysMenu(); ImGui::EndCombo(); }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ray tracing: from minimum to path tracing, and every part by hand");
+        }
         ImGui::SameLine(0, 4);
         if (ImGui::Button("Export", ImVec2(96, 28))) showBuild = true;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The finished game for Windows, Linux or Android");
@@ -1175,14 +1182,66 @@ void Editor::applyQuality(int level) {
     renderer.setQuality(q);
 }
 
-/** Ray tracing, apart from the quality. */
+/** Ray tracing, apart from the quality: how much of it, and every part by hand. The settings are what counts, here and on their page. */
 void Editor::raysMenu() {
-    ImGui::TextDisabled("Ray tracing");
-    const char* names[] = {"By the quality", "Off", "Minimum: shadows", "Medium: and reflections", "High: and bounced light", "Ultra: everything, more rays"};
-    ImGui::BeginDisabled(!dev.caps().rayQuery);
-    for (int i = 0; i < 6; i++) if (ImGui::Selectable(L(names[i]), renderer.rayWish == i - 1, ImGuiSelectableFlags_NoAutoClosePopups)) { renderer.rayWish = i - 1; setQuality(renderer.quality.level); }
+    Json& j = settings();
+    bool ch = false;
+    const bool can = dev.caps().rayQuery;
+    if (!can) { ImGui::TextDisabled("This card, or this graphics API, has none"); ImGui::Separator(); }
+    ImGui::BeginDisabled(!can);
+    static const char* const names[] = {"By the quality", "Off", "Minimum: shadows", "Medium: and reflections", "High: and bounced light", "Ultra: everything, more rays", "Path tracing: the light finds its own way", "By hand"};
+    const int now = std::clamp((int)j["rays"].num(-1), -1, 6);
+    for (int i = 0; i < 8; i++) if (ImGui::Selectable(L(names[i]), now == i - 1, ImGuiSelectableFlags_NoAutoClosePopups)) {
+        if (i == 7 && now != 6) {               // begins with what is on now
+            const Quality& q = renderer.quality;
+            j.set("ray_sun", q.raySun ? q.sunRays : 0); j.set("ray_mirror", q.rayMirror ? std::round((double)q.roughMirror * 100) / 100 : -0.1); j.set("ray_bounce", q.rayBounce ? 5 - q.raysPart : 0); j.set("ray_bounces", q.bounces); j.set("ray_lamps", std::min(q.rayLamps, 64));
+        }
+        j.set("rays", i - 1);
+        ch = true;
+    }
+    if (now == 6) {
+        ImGui::Separator();
+        const float before = labelWidth;
+        labelWidth = 190;
+        ImGui::Dummy(ImVec2(470, 0));
+        const auto row = [&](const char* name, const char* key, int def, int lo, int hi, const char* help) {
+            int v = (int)j[key].num(def);
+            label(name);
+            ImGui::PushID(key);
+            if (ImGui::SliderInt("##v", &v, lo, hi, v == 0 ? T("off") : "%d")) { j.set(key, v); ch = true; }
+            if (ImGui::IsItemHovered() && !ImGui::IsItemActive()) ImGui::SetTooltip("%s", T(help));
+            ImGui::PopID();
+        };
+        row("Shadows: rays to the sun", "ray_sun", 2, 0, 16, "More rays: softer and calmer half shadows. Off: shadow maps");
+        float m = (float)j["ray_mirror"].num(0.1);
+        label("Reflections");
+        if (ImGui::SliderFloat("##mirror", &m, -0.1f, 1, m < 0 ? T("off") : "%.2f")) { j.set("ray_mirror", std::round((double)m * 100) / 100); ch = true; }
+        if (ImGui::IsItemHovered() && !ImGui::IsItemActive()) ImGui::SetTooltip("0: only smooth surfaces mirror by rays; 1: rough ones too. Off: only what is on the screen is mirrored");
+        row("Bounced light", "ray_bounce", 3, 0, 4, "How fine it is: 4 is a ray for every pixel, 3 for 2 × 2, 2 for 3 × 3, 1 for 4 × 4");
+        row("How often it bounces", "ray_bounces", 1, 1, 8, "1 is fast. From 2 on it is path tracing: rooms are lit as in reality");
+        row("Lamps with rays", "ray_lamps", 64, 0, 64, "Lamps that have no shadow map. Every one costs a ray in every pixel it reaches");
+        labelWidth = before;
+    }
     ImGui::EndDisabled();
-    if (!dev.caps().rayQuery) ImGui::TextDisabled("This card, or this graphics API, has none");
+    if (ch) {
+        ViewState* views[] = {&sceneRT.view, &gameRT.view, &filmRT.view};
+        for (ViewState* v : views) renderer.drop(*v);
+        loadRays(renderer);
+        applyQuality(renderer.quality.level);
+        saveSettingsFile();
+    }
+}
+
+void loadRays(SceneRenderer& r) {
+    const Json& j = settings();
+    r.rayWish = std::clamp((int)j["rays"].num(-1), -1, 6);
+    r.rayOwn.sun = std::clamp((int)j["ray_sun"].num(2), 0, 16);
+    r.rayOwn.mirror = std::clamp((float)j["ray_mirror"].num(0.1), -0.1f, 1.0f);
+    const int fine = std::clamp((int)j["ray_bounce"].num(3), 0, 4);
+    r.rayOwn.bounce = fine ? 5 - fine : 0;
+    r.rayOwn.bounces = std::clamp((int)j["ray_bounces"].num(1), 1, 8);
+    const int lamps = (int)j["ray_lamps"].num(64);
+    r.rayOwn.lamps = lamps >= 64 ? 1000 : std::max(lamps, 0);
 }
 
 /** Who makes the picture smooth and large, and how large the scene itself is drawn. */
@@ -1201,7 +1260,7 @@ void Editor::upscalingMenu() {
     }
     ImGui::Separator();
     ImGui::TextDisabled("Size of the scene");
-    const std::pair<float, const char*> sizes[] = {{0, "By the quality"}, {1, "100% - Native"}, {0.77f, "77% - Ultra quality"}, {0.667f, "67% - Quality"}, {0.588f, "59% - Balanced"}, {0.5f, "50% - Performance"}, {0.334f, "33% - Ultra performance"}};
+    const std::pair<float, const char*> sizes[] = {{0, "By the quality"}, {2, "200% - Four points for a pixel"}, {1.5f, "150% - Very sharp"}, {1.25f, "125% - Sharper"}, {1, "100% - Native"}, {0.77f, "77% - Ultra quality"}, {0.667f, "67% - Quality"}, {0.588f, "59% - Balanced"}, {0.5f, "50% - Performance"}, {0.334f, "33% - Ultra performance"}};
     for (auto& [s, n] : sizes) if (ImGui::Selectable(L(n), std::fabs(renderer.size - s) < 0.01f, ImGuiSelectableFlags_NoAutoClosePopups)) { renderer.size = s; saveSettings(); }
 }
 
@@ -1220,7 +1279,6 @@ float Editor::goal() const {
 void Editor::saveSettings() const {
     Json& j = settings();
     j.set("quality", renderer.quality.level);
-    j.set("rays", renderer.rayWish);
     j.set("upscaler", (int)renderer.upscaler);
     j.set("scene_size", (double)renderer.size);
     j.set("fly_speed", flySpeed);
@@ -1235,10 +1293,10 @@ void Editor::saveSettings() const {
 
 void Editor::loadSettings() {
     const Json& j = settings();
-    renderer.rayWish = std::clamp((int)j["rays"].num(-1), -1, 4);
+    loadRays(renderer);
     applyQuality((int)j["quality"].num(shell.phone ? 0 : 2));
     renderer.upscaler = (gpu::Upscaler)std::clamp((int)j["upscaler"].num(0), 0, 3);
-    renderer.size = std::clamp((float)j["scene_size"].num(0), 0.0f, 1.0f);
+    renderer.size = std::clamp((float)j["scene_size"].num(0), 0.0f, 2.0f);
     flySpeed = std::clamp((float)j["fly_speed"].num(8), 0.5f, 200.0f);
     showGrid = j["grid"].boolean(true);
     snap = j["snap"].boolean(false);

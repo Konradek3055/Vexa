@@ -31,8 +31,8 @@ const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
 const char* BODY_NAMES[] = {"None", "Static (wall, floor)", "Dynamic", "Kinematic (moved by a script)", "Character"};
 const char* COLLIDERS[] = {"", "box", "sphere", "capsule", "hull", "mesh", "none"};
 const char* COLLIDER_NAMES[] = {"Automatic", "Box", "Sphere", "Capsule", "Hull (convex)", "Every triangle", "No collision"};
-const char* PATTERNS[] = {"", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles"};
-const char* PATTERN_NAMES[] = {"(none)", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles"};
+const char* PATTERNS[] = {"", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles", "Stone", "Concrete", "Metal"};
+const char* PATTERN_NAMES[] = {"(none)", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles", "Stone", "Concrete", "Metal plates"};
 const char* TONES[] = {"agx", "aces"};
 const char* TONE_NAMES[] = {"AgX (natural)", "ACES (film)"};
 const char* LIGHTS[] = {"point", "spot"};
@@ -273,7 +273,7 @@ void Editor::inspector() {
         ch |= floatRow("Roughness", e, "roughness", 0.6f, 0.01f, 0.02f, 1);
         ch |= floatRow("Metalness", e, "metal", 0, 0.01f, 0, 1);
         ch |= floatRow("Glow", e, "emissive", 0, 0.01f, 0, 5);
-        ch |= comboRow("Pattern", e, "pattern", PATTERNS, PATTERN_NAMES, 8, "");
+        ch |= comboRow("Pattern", e, "pattern", PATTERNS, PATTERN_NAMES, 11, "");
         if (!e["pattern"].str().empty()) {
             ch |= colorRow("Pattern color", e, "pattern_color", "#00000040", true);
             ch |= floatRow("Pattern scale", e, "pattern_scale", 1, 0.01f, 0.05f, 20);
@@ -475,8 +475,12 @@ void Editor::worldSettings() {
     Json& env = sceneJson().ref("environment");
     bool ch = false;
     if (component("Sky and sun", "light")) {
-        ch |= colorRow("Sky – top", env, "sky_top", "#4a90d9");
-        ch |= colorRow("Sky – horizon", env, "sky_bottom", "#cfe6f5");
+        ch |= boolRow("Real sky", env, "real_sky", false);
+        if (env["real_sky"].boolean(false)) ch |= floatRow("Dust in the air", env, "dust", 1, 0.02f, 0, 20);
+        else {
+            ch |= colorRow("Sky – top", env, "sky_top", "#4a90d9");
+            ch |= colorRow("Sky – horizon", env, "sky_bottom", "#cfe6f5");
+        }
         ch |= vec3Row("Sun direction", env, "sun", 0.01f, -0.5f);
         ch |= colorRow("Sun color", env, "sun_color", "#fff4e0");
         ch |= floatRow("Sun power", env, "sun_power", 1, 0.01f, 0, 4);
@@ -507,6 +511,7 @@ void Editor::worldSettings() {
     }
     if (component("Picture", "image")) {
         ch |= floatRow("Exposure", env, "exposure", 1, 0.01f, 0.1f, 8);
+        ch |= floatRow("Adapts by itself", env, "auto_exposure", 0, 0.01f, 0, 1);
         ch |= comboRow("Tone curve", env, "tone", TONES, TONE_NAMES, 2, "agx");
         if (env["tone"].str("agx") == "agx") {
             ch |= floatRow("Contrast", env, "contrast", 1.3f, 0.01f, 0.5f, 2);
@@ -632,7 +637,7 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
     tp.set("assets", proj["assets"]);
     tp.set("prefabs", proj["prefabs"]);
     Json& env = tp.ref("scenes").ref("main").ref("environment");
-    env.set("sky_top", "#3a3f48"); env.set("sky_bottom", "#5a606b"); env.set("ambient", "#9aa6b8"); env.set("sun_disc", false);
+    env.set("sky_top", "#3a3f48"); env.set("sky_bottom", "#5a606b"); env.set("ambient", "#9aa6b8"); env.set("sun_disc", false); env.set("real_sky", false); env.set("auto_exposure", 0); env.set("clouds", 0);
     Json fog = Json::array(); fog.push("#5a606b"); fog.push(400.0); fog.push(500.0); env.set("fog", fog);
     Json ents = Json::array();
     if (kind == "material") { tp.set("materials", proj["materials"]); Json e = Json::object(); e.set("id", 1); e.set("shape", "sphere"); e.set("material", name); ents.push(e); }

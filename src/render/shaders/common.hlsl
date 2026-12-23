@@ -32,7 +32,9 @@ cbuffer Frame : register(b0) {
     float4 Look;                    // exposure, ambient occlusion, reflections, frame number
     float4 Counts;                  // lights, shadowed spot lights, cascades, quality (0 low … 2 high)
     float4 ClusterScale;            // tiles per pixel x, y; slice = log(distance) * z + w
-    float4 More;                    // 1: light that bounces was worked out (Bounce); the time of the last frame; -, -
+    float4 More;                    // 1: light that bounces was worked out (Bounce); the time of the last frame; sunlight by rays; how much rougher surfaces mirror by rays
+    float4 Air;                     // x: 1 the sky is that of the earth, worked out from its air; y dust in it; z steps through clouds; w stars
+    float4 AirSun;                  // the sun above the air
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic
@@ -60,8 +62,72 @@ float fbm(float3 p) { float s = 0.0, a = 0.5; [unroll] for (int i = 0; i < 4; i+
 /** Interleaved gradient noise: another value in every pixel and frame, spread evenly. */
 float ign(float2 px, float frame) { px += 5.588238 * fmod(frame, 64.0); return frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715)))); }
 
+// ---- the air of the earth: light that molecules (blue) and dust (white, around the sun) scatter on the way to the eye. The same in scene.cpp (airLight).
+static const float EARTH = 6360.0, AIR_M = 8.0, AIR_D = 1.2;                    // kilometres: radius, heights in which the air and its dust thin to a third
+static const float3 BLUE = float3(5.802e-3, 13.558e-3, 33.1e-3), OZONE = float3(0.65e-3, 1.881e-3, 0.085e-3);     // per kilometre
+/** How much air lies on the way out from a height, against that straight up (Chapman's function, approximation by Schüler). */
+float airMass(float height, float scale, float c) {
+    const float X = (EARTH + height) / scale, k = sqrt(X);
+    if (c >= 0.0) return k / (k * c + 1.0);
+    const float x0 = sqrt(max(1.0 - c * c, 0.0)) * X;
+    return 2.0 * sqrt(x0) * exp(min(X - x0, 60.0)) - k / (1.0 - k * c);
+}
+float3 airLost(float height, float c) {
+    const float m = AIR_M * exp(-height / AIR_M) * airMass(height, AIR_M, c), d = AIR_D * exp(-height / AIR_D) * airMass(height, AIR_D, c);
+    return (BLUE + OZONE) * m + 4.4e-3 * Air.y * d;
+}
+float3 airLight(float3 dir) {
+    const float3 sun = -SunDir.xyz;
+    const float from = clamp(CamPos.y * 0.001, 0.0, 30.0) + 0.15, R = EARTH + from;
+    // to the ground or out of the air (at 90 km)
+    const float b = R * dir.y, toTop = -b + sqrt(max(b * b - R * R + (EARTH + 90.0) * (EARTH + 90.0), 0.0)), g = b * b - R * R + EARTH * EARTH;
+    const bool ground = dir.y < 0.0 && g > 0.0;
+    const float len = ground ? -b - sqrt(g) : toTop;
+    const float c = dot(dir, sun), mie = 0.8, phaseM = 0.0596831 * (1.0 + c * c);
+    const float phaseD = 0.1193662 * (1.0 - mie * mie) / (2.0 + mie * mie) * (1.0 + c * c) / pow(max(1.0 + mie * mie - 2.0 * mie * c, 1e-3), 1.5);
+    float3 light = 0.0, lost = 0.0;
+    const int steps = 14;
+    float before = 0.0;
+    [loop] for (int i = 0; i < steps; i++) {
+        const float f = (i + 1.0) / steps, t = f * f * len, dt = t - before, mid = (t + before) * 0.5;
+        before = t;
+        const float3 p = float3(0.0, R, 0.0) + dir * mid;
+        const float r = length(p), h = max(r - EARTH, 0.0), dm = exp(-h / AIR_M), dd = exp(-h / AIR_D) * Air.y;
+        const float3 step = ((BLUE + OZONE) * dm + 4.4e-3 * dd) * dt;
+        const float3 through = exp(-lost - step * 0.5);
+        const float up = dot(p / r, sun);
+        const float3 arrives = exp(-airLost(h, up));
+        // light that was scattered more than once comes from everywhere
+        const float3 again = exp(-airLost(h, max(up, 0.12)) * 0.6) * 0.085 * smoothstep(-0.16, 0.25, up);
+        light += through * dt * (BLUE * dm * (arrives * phaseM + again) + 3.996e-3 * dd * (arrives * phaseD + again));
+        lost += step;
+    }
+    if (ground) light += exp(-lost) * exp(-airLost(0.0, max(sun.y, 0.0))) * saturate(sun.y + 0.02) * float3(0.24, 0.245, 0.25) / PI;
+    return light * AirSun.rgb + float3(0.005, 0.0072, 0.0125) * (1.0 - 0.4 * saturate(dir.y));                  // what is left at night
+}
+/** Where clouds are, seen from above: 0 none … 1 thick. x, z in metres. */
+float cloudCover(float2 p) {
+    p = p * 0.00042 + SunDir.w * float2(0.0022, 0.0009);
+    const float n = noise3(float3(p, 0.7)) * 0.55 + noise3(float3(p * 2.3 + 7.1, 2.9)) * 0.3 + noise3(float3(p * 5.1 + 3.3, 5.1)) * 0.15;
+    return smoothstep(0.78 - SkyTop.w * 0.62, 1.02 - SkyTop.w * 0.62, n + 0.06);
+}
+/** How much of the sun comes through the clouds to a place on the ground. */
+float cloudShade(float3 w) {
+    if (Air.x < 0.5 || SkyTop.w <= 0.0) return 1.0;
+    const float3 sun = -SunDir.xyz;
+    const float2 at = w.xz + sun.xz / max(sun.y, 0.08) * 1500.0;
+    return 1.0 - 0.82 * smoothstep(0.05, 0.6, cloudCover(at));
+}
+
 /** Colour of the sky in a direction (linear, before exposure). */
 float3 skyColor(float3 dir, bool sunToo) {
+    if (Air.x > 0.5) {
+        float3 l = airLight(dir);
+        if (dir.y < 0.0) l = lerp(l, airLight(normalize(float3(dir.x, 0.012, dir.z))) * 0.92, exp(dir.y * 12.0));          // no edge where the world ends
+        const float a = dot(dir, -SunDir.xyz);
+        if (sunToo && SunColor.w > 0.0 && dir.y > -0.01) l += AirSun.rgb * exp(-airLost(0.15, max(dir.y, 0.0))) * smoothstep(0.99994, 0.999965, a) * 60.0;
+        return l;
+    }
     const float h = dir.y;
     float3 col = lerp(SkyBottom.rgb, SkyTop.rgb, pow(saturate(h), 0.55));
     col = lerp(col, SkyBottom.rgb * 0.55, saturate(-h * 3.0));

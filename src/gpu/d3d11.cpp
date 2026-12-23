@@ -146,7 +146,7 @@ public:
             D3D11_SAMPLER_DESC s = {};
             s.Filter = i == 0 ? D3D11_FILTER_ANISOTROPIC : i == 2 || i == 5 ? D3D11_FILTER_MIN_MAG_MIP_POINT : i == 3 ? D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
             s.AddressU = s.AddressV = s.AddressW = i == 0 || i == 5 ? D3D11_TEXTURE_ADDRESS_WRAP : i == 4 ? D3D11_TEXTURE_ADDRESS_BORDER : D3D11_TEXTURE_ADDRESS_CLAMP;
-            s.MaxAnisotropy = i == 0 ? 8 : 1;
+            s.MaxAnisotropy = i == 0 ? 16 : 1;
             s.ComparisonFunc = i == 3 ? D3D11_COMPARISON_GREATER_EQUAL : D3D11_COMPARISON_NEVER;
             s.MaxLOD = D3D11_FLOAT32_MAX;
             check(dev->CreateSamplerState(&s, samplers[i].GetAddressOf()), "a sampler");

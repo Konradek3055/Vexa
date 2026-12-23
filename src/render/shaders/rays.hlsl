@@ -78,7 +78,31 @@ float4 bouncePs(Full i) : SV_Target {
     const RayHit h = trace(from, dir, 120.0);
     float3 l;
     if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 1.5).rgb * Ambient.rgb * SkyBottom.w;
-    else l = lightFrom(h, from + dir * h.t, frac(u.x + u.y * 13.0), A.x > 0.5);
+    else if (A.y < 1.5) l = lightFrom(h, from + dir * h.t, frac(u.x + u.y * 13.0), A.x > 0.5);
+    else {
+        // path tracing: the light is followed from surface to surface
+        float3 keep = 1.0, at = from + dir * h.t;
+        RayHit now = h;
+        l = 0.0;
+        const int most = (int)A.y;
+        [loop] for (int k = 0; k < most; k++) {
+            const float2 v = frac(u + float2(0.7548776662, 0.5698402910) * (k + 1.0) * 5.0);
+            // light that arrives here on the straight way; at the last surface what is around it is guessed
+            const float3 all = lightFrom(now, at, frac(v.x + v.y * 13.0), k == most - 1 && A.x > 0.5), guess = k == most - 1 ? 0.0 : now.base * Around.SampleLevel(Clamp, now.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.25;
+            l += keep * max(all - guess, 0.0);
+            if (k == most - 1) break;
+            keep *= now.base;
+            if (max(keep.x, max(keep.y, keep.z)) < 0.02) break;
+            float3 t2, b2;
+            frameOf(now.n, t2, b2);
+            const float s2 = sqrt(v.y), p2 = v.x * 2.0 * PI;
+            const float3 on = normalize(t2 * (cos(p2) * s2) + b2 * (sin(p2) * s2) + now.n * sqrt(max(1.0 - v.y, 0.0)));
+            const RayHit next = trace(at + now.n * 0.012, on, 120.0);
+            if (next.t < 0.0) { l += keep * Cube.SampleLevel(Clamp, on, 1.5).rgb * Ambient.rgb * SkyBottom.w; break; }
+            at = at + now.n * 0.012 + on * next.t;
+            now = next;
+        }
+    }
     const float limit = 6.0 / max(Look.x, 0.05), y = luma(l);
     if (y > limit) l *= limit / y;                                  // a rare very bright ray would leave a spot for many frames
     return float4(l, h.t < 0.0 ? 40.0 : min(h.t, 40.0));

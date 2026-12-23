@@ -17,19 +17,24 @@ using namespace gpu;
 Quality Quality::low() { Quality q; q.level = 0; q.shadowSize = 1024; q.cascades = 2; q.lampSize = 512; q.lampMaps = 4; q.lodPixels = 2; q.grassNear = 22; q.grassFar = 55; q.grassGap = 0.3f; q.occlusion = q.reflections = q.haze = q.bounce = false; return q; }
 Quality Quality::medium() { Quality q; q.level = 1; q.bounce = false; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; q.lodPixels = 1.4f; q.grassNear = 28; q.grassFar = 80; q.grassGap = 0.23f; return q; }
 
-Quality Quality::withRays(int n, bool phone) const {
+Quality Quality::withRays(int n, bool phone, const RayOptions& own) const {
     Quality q = *this;
-    n = std::clamp(n, 0, 4);
+    n = std::clamp(n, 0, 6);
+    static const RayOptions PRESETS[6] = {{0, -1, 0, 1, 0}, {1, -1, 0, 1, 0}, {1, 0, 0, 1, 4}, {2, 0.1f, 2, 1, 1000}, {4, 0.2f, 1, 1, 1000}, {4, 1, 1, 4, 1000}};
+    RayOptions o = n == RaysOwn ? own : PRESETS[n];
+    if (phone) { o.sun = std::min(o.sun, 1); if (o.bounce) o.bounce = n >= RaysUltra ? 2 : 3; o.lamps = std::min(o.lamps, 2); o.mirror = std::min(o.mirror, 0.0f); o.bounces = 1; q.calm = 2; }
     q.rayLevel = n;
-    q.rays = q.raySun = n >= 1;
-    q.rayMirror = n >= 2;
-    q.rayBounce = n >= 3;
+    q.raySun = o.sun > 0;
+    q.rayMirror = o.mirror >= 0;
+    q.rayBounce = o.bounce > 0;
+    q.rays = n > 0 && (q.raySun || q.rayMirror || q.rayBounce || o.lamps > 0);
+    if (!q.rays) q.raySun = q.rayMirror = q.rayBounce = false;
     if (q.rayMirror) q.reflections = true;
-    q.rayLamps = n < 2 ? 0 : n == 2 ? 4 : 1000;
-    q.sunRays = n >= 4 ? 4 : n == 3 ? 2 : 1;
-    q.raysPart = n >= 4 ? 1 : 2;
-    q.roughMirror = n >= 4 ? 0.2f : n == 3 ? 0.1f : 0;
-    if (phone) { q.sunRays = 1; q.raysPart = n >= 4 ? 2 : 3; q.rayLamps = std::min(q.rayLamps, 2); q.calm = 2; q.roughMirror = 0; }
+    q.rayLamps = q.rays ? o.lamps : 0;
+    q.sunRays = std::clamp(o.sun, 1, 16);
+    q.raysPart = q.rayBounce ? std::clamp(o.bounce, 1, 4) : phone ? 3 : 2;
+    q.bounces = std::clamp(o.bounces, 1, 8);
+    q.roughMirror = std::clamp(o.mirror, 0.0f, 1.0f);
     return q;
 }
 
@@ -58,7 +63,7 @@ struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 struct FrameBlock {                     // the same as Frame in shaders/common.hlsl
     M4 view, viewProj, invViewProj, viewProjStill, prevViewProj, cascade[4];
     float cascadeEnd[4], cascadeTexel[4];
-    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more;
+    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun;
 };
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
@@ -97,6 +102,39 @@ F4 seenAs(const FrameData& fd, Color c, float w) {
     return {x[0] * k, x[1] * k, x[2] * k, w};
 }
 
+// ---- the air of the earth, the same as airLight() in shaders/common.hlsl: for the colour of the sun, of the fog and of light that comes from everywhere
+struct Air {
+    static constexpr double EARTH = 6360, AIR_M = 8, AIR_D = 1.2;
+    double dust = 1;
+    static double mass(double height, double scale, double c) {
+        const double X = (EARTH + height) / scale, k = std::sqrt(X);
+        if (c >= 0) return k / (k * c + 1);
+        const double x0 = std::sqrt(std::max(1 - c * c, 0.0)) * X;
+        return 2 * std::sqrt(x0) * std::exp(std::min(X - x0, 60.0)) - k / (1 - k * c);
+    }
+    static constexpr double BLUE[3] = {5.802e-3, 13.558e-3, 33.1e-3}, OZONE[3] = {0.65e-3, 1.881e-3, 0.085e-3};
+    double lost(int i, double h, double c) const { return (BLUE[i] + OZONE[i]) * AIR_M * std::exp(-h / AIR_M) * mass(h, AIR_M, c) + 4.4e-3 * dust * AIR_D * std::exp(-h / AIR_D) * mass(h, AIR_D, c); }
+    /** Light from a direction above the horizon, for a sun of strength 1. */
+    void light(V3 dir, V3 sun, double out[3]) const {
+        const double R = EARTH + 0.15, b = R * dir.y, len = -b + std::sqrt(b * b - R * R + (EARTH + 90) * (EARTH + 90)), c = dir.dot(sun), mie = 0.8, phaseM = 0.0596831 * (1 + c * c);
+        const double phaseD = 0.1193662 * (1 - mie * mie) / (2 + mie * mie) * (1 + c * c) / std::pow(std::max(1 + mie * mie - 2 * mie * c, 1e-3), 1.5);
+        for (int i = 0; i < 3; i++) out[i] = 0;
+        double gone[3] = {}, before = 0;
+        for (int k = 0; k < 14; k++) {
+            const double f = (k + 1.0) / 14, t = f * f * len, dt = t - before, mid = (t + before) * 0.5;
+            before = t;
+            const double x = dir.x * mid, y = R + dir.y * mid, z = dir.z * mid, r = std::sqrt(x * x + y * y + z * z), h = std::max(r - EARTH, 0.0), dm = std::exp(-h / AIR_M), dd = std::exp(-h / AIR_D) * dust, up = (x * sun.x + y * sun.y + z * sun.z) / r;
+            const double s = std::clamp((up + 0.16) / 0.41, 0.0, 1.0), day = s * s * (3 - 2 * s);
+            for (int i = 0; i < 3; i++) {
+                const double step = ((BLUE[i] + OZONE[i]) * dm + 4.4e-3 * dd) * dt, again = std::exp(-lost(i, h, std::max(up, 0.12)) * 0.6) * 0.085 * day, arrives = std::exp(-lost(i, h, up));
+                out[i] += std::exp(-gone[i] - step * 0.5) * dt * (BLUE[i] * dm * (arrives * phaseM + again) + 3.996e-3 * dd * (arrives * phaseD + again));
+                gone[i] += step;
+            }
+        }
+    }
+};
+constexpr double Air::BLUE[3], Air::OZONE[3];
+
 /** The planes that bound what a matrix shows (without the far one): a point is inside where all are ≥ 0. */
 std::vector<float> planesOf(const M4& m, bool nearToo) {
     std::vector<float> p;
@@ -116,6 +154,48 @@ bool sees(const std::vector<float>& p, V3 c, float r) {
 }
 
 float halton(int i, int b) { float f = 1, r = 0; while (i > 0) { f /= (float)b; r += f * (float)(i % b); i /= b; } return r; }
+
+/** Noise that repeats, in 64 slices: x billows with holes, y and z cells, finer and finer. For clouds. */
+const std::vector<uint8_t>& billows() {
+    static const std::vector<uint8_t> made = [] {
+        constexpr int N = 64;
+        std::vector<uint8_t> px((size_t)N * N * N * 4, 255);
+        const auto hash = [](int x, int y, int z, uint32_t s) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)z * 2147483647u + s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16; h *= 2654435761u; return h ^ (h >> 15); };
+        const auto unit = [](uint32_t h) { return (float)(h & 0xFFFFFF) / 16777215.0f; };
+        const auto smooth = [&](float x, float y, float z, int n, uint32_t s) {
+            const int ix = (int)std::floor(x * (float)n), iy = (int)std::floor(y * (float)n), iz = (int)std::floor(z * (float)n);
+            float f[3] = {x * (float)n - (float)ix, y * (float)n - (float)iy, z * (float)n - (float)iz}, v = 0;
+            for (float& q : f) q = q * q * q * (q * (q * 6 - 15) + 10);
+            for (int k = 0; k < 8; k++) v += unit(hash((ix + (k & 1)) % n, (iy + (k >> 1 & 1)) % n, (iz + (k >> 2)) % n, s)) * (k & 1 ? f[0] : 1 - f[0]) * (k >> 1 & 1 ? f[1] : 1 - f[1]) * (k >> 2 ? f[2] : 1 - f[2]);
+            return v;
+        };
+        const auto cells = [&](float x, float y, float z, int n, uint32_t s) {
+            x *= (float)n; y *= (float)n; z *= (float)n;
+            const int ix = (int)x, iy = (int)y, iz = (int)z;
+            float best = 9;
+            for (int c = -1; c <= 1; c++) for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
+                const uint32_t h = hash((ix + a + n) % n, (iy + b + n) % n, (iz + c + n) % n, s);
+                const float dx = (float)(ix + a) + unit(h) - x, dy = (float)(iy + b) + unit(h * 747796405u) - y, dz = (float)(iz + c) + unit(h * 2891336453u) - z;
+                best = std::min(best, dx * dx + dy * dy + dz * dz);
+            }
+            return 1 - std::min(std::sqrt(best), 1.0f);
+        };
+        parallelFor(N, [&](size_t k) {
+            const float z = ((float)k + 0.5f) / N;
+            uint8_t* o = &px[k * N * N * 4];
+            for (int j = 0; j < N; j++) for (int i = 0; i < N; i++, o += 4) {
+                const float x = ((float)i + 0.5f) / N, y = ((float)j + 0.5f) / N;
+                const float p = smooth(x, y, z, 4, 1) * 0.53f + smooth(x, y, z, 8, 2) * 0.27f + smooth(x, y, z, 16, 3) * 0.13f + smooth(x, y, z, 32, 4) * 0.07f;
+                const float a = cells(x, y, z, 4, 5), b = cells(x, y, z, 8, 6), c = cells(x, y, z, 16, 7);
+                const float w = a * 0.62f + b * 0.26f + c * 0.12f;
+                o[0] = (uint8_t)std::clamp((w + (p - 0.5f) * 0.75f * (1 - w) + 0.08f) * 255, 0.0f, 255.0f);
+                o[1] = (uint8_t)std::clamp(b * 255, 0.0f, 255.0f); o[2] = (uint8_t)std::clamp(c * 255, 0.0f, 255.0f);
+            }
+        });
+        return px;
+    }();
+    return made;
+}
 
 /** All smaller versions of a picture; colours are averaged as light, not as numbers. */
 std::vector<uint8_t> withMips(const TextureData& t, int& mips) {
@@ -148,7 +228,7 @@ std::vector<uint8_t> withMips(const TextureData& t, int& mips) {
 
 void SceneRenderer::init() {
     ready = true;
-    if (quality.rayLevel == 0 || !dev.caps().rayQuery) quality = quality.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : quality.level >= 3 ? 3 : 0, phone);
+    if (quality.rayLevel == 0 || !dev.caps().rayQuery) quality = quality.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : quality.level >= 3 ? 3 : 0, phone, rayOwn);
     std::vector<uint8_t> px(font::atlas, font::atlas + font::ATLAS_W * font::ATLAS_H);
     for (int y = font::ATLAS_H - 3; y < font::ATLAS_H; y++) for (int x = font::ATLAS_W - 3; x < font::ATLAS_W; x++) px[(size_t)(y * font::ATLAS_W + x)] = 255;      // white, for shapes
     atlas = dev.texture({font::ATLAS_W, font::ATLAS_H, Format::R8, 1, 1, SAMPLED, false, "font"}, px.data());
@@ -157,21 +237,22 @@ void SceneRenderer::init() {
     black = dev.texture({1, 1, Format::RGBA8, 1, 1, SAMPLED, false, "black"}, &none);
     sunMap = dev.texture({quality.shadowSize, quality.shadowSize, Format::D32F, 1, 4, SAMPLED | DEPTH, false, "sun shadow"});
     lampMap = dev.texture({quality.lampSize, quality.lampSize, Format::D32F, 1, std::max(2, quality.lampMaps), SAMPLED | DEPTH, false, "lamp shadow"});
+    { const uint32_t two[2] = {}; noClouds = dev.texture({1, 1, Format::RGBA8, 1, 2, SAMPLED, false, "no clouds"}, two); }
     sky = dev.texture({128, 128, COLOR, 6, 6, SAMPLED | TARGET, true, "sky"});
     skyBlur = dev.texture({128, 128, COLOR, 6, 6, SAMPLED | TARGET, true, "sky blurred"});
     skyDiffuse = dev.texture({16, 16, COLOR, 1, 6, SAMPLED | TARGET, true, "sky light"});
 }
 
 void SceneRenderer::setQuality(const Quality& q) {
-    for (Texture** t : {&atlas, &flatNormal, &black, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse}) if (*t) { dev.destroy(*t); *t = nullptr; }
+    for (Texture** t : {&atlas, &flatNormal, &black, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds}) if (*t) { dev.destroy(*t); *t = nullptr; }
     skyKey.clear();
     drawnShadows.clear();
     ready = false;
-    quality = q.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : q.level >= 3 ? 3 : 0, phone);
+    quality = q.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : q.level >= 3 ? 3 : 0, phone, rayOwn);
 }
 
 SceneRenderer::~SceneRenderer() {
-    for (Texture* t : {atlas, flatNormal, black, sunMap, lampMap, sky, skyBlur, skyDiffuse}) if (t) dev.destroy(t);
+    for (Texture* t : {atlas, flatNormal, black, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds}) if (t) dev.destroy(t);
     for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
 }
 
@@ -179,6 +260,8 @@ void SceneRenderer::drop(SceneAssets& a) {
     a.simpler = {};
     for (Mesh& m : a.meshes) for (Buffer* b : {m.verts, m.index, m.skin}) if (b) dev.destroy(b);
     for (Mesh& m : a.meshes) dev.destroy(m.shape);
+    for (auto& [b, x] : a.bent) { dev.destroy(x); if (b) dev.destroy(b); }
+    a.bent.clear();
     for (Tex& t : a.textures) if (t.t) dev.destroy(t.t);
     if (a.rayTriBuf) dev.destroy(a.rayTriBuf);
     if (a.rayColors) dev.destroy(a.rayColors);
@@ -188,7 +271,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.post[0], v.post[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.post[0], v.post[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -376,13 +459,19 @@ void SceneRenderer::full(const char* ps, const std::vector<View>& in, const void
 }
 
 void SceneRenderer::updateSky(const FrameData& fd) {
-    std::vector<float> key = {fd.skyTop.r, fd.skyTop.g, fd.skyTop.b, fd.skyBottom.r, fd.skyBottom.g, fd.skyBottom.b, fd.sunDir.x, fd.sunDir.y, fd.sunDir.z, fd.sunColor.r, fd.sunColor.g, fd.sunColor.b, fd.clouds};
+    std::vector<float> key = {fd.realSky ? 1.0f : 0.0f, fd.dust, fd.skyTop.r, fd.skyTop.g, fd.skyTop.b, fd.skyBottom.r, fd.skyBottom.g, fd.skyBottom.b, fd.sunDir.x, fd.sunDir.y, fd.sunDir.z, fd.sunColor.r, fd.sunColor.g, fd.sunColor.b, fd.clouds};
     skyAge++;
     // a sky that changes all the time (the hour of the day, clouds) is not worth a new light in every frame
     if (skyKey.size() && (key == skyKey ? fd.clouds <= 0 || skyAge < 120 : skyAge < 8 && !exact)) return;
     skyKey = key;
     skyAge = 0;
-    for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("envSkyPs", {}, a, sizeof a, {sky, 0, face}, COLOR, Blend::Off, "sky light"); }
+    std::vector<View> noise(8);
+    noise[7] = noClouds;
+    if (fd.realSky) {
+        if (!cloudNoise) { const std::vector<uint8_t>& px = billows(); cloudNoise = dev.texture({64, 64, Format::RGBA8, 1, 64, SAMPLED, false, "clouds"}, px.data()); }
+        noise[7] = cloudNoise;
+    }
+    for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("envSkyPs", noise, a, sizeof a, {sky, 0, face}, COLOR, Blend::Off, "sky light"); }
     for (int m = 1; m < 6; m++) for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("cubeDownPs", {{}, {}, {}, {}, {}, View(sky, m - 1)}, a, sizeof a, {sky, m, face}, COLOR, Blend::Off, "sky light"); }
     for (int m = 0; m < 6; m++) for (int face = 0; face < 6; face++) { const float a[16] = {(float)face, (float)m / 5, 128}; full("envSpecularPs", {{}, {}, {}, {}, {}, sky}, a, sizeof a, {skyBlur, m, face}, COLOR, Blend::Off, "sky light"); }
     for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("envDiffusePs", {{}, {}, {}, {}, {}, sky}, a, sizeof a, {skyDiffuse, 0, face}, COLOR, Blend::Off, "sky light"); }
@@ -405,22 +494,46 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
     struct Thing { F4 color, emissive, uv; int32_t at[4]; };
     std::vector<Thing> things;
     std::vector<RayThing> scene;
+    for (auto& [b, x] : own->bent) { dev.destroy(x); if (b) dev.destroy(b); }
+    own->bent.clear();
+    size_t bentPoints = 0;
     const size_t layersBefore = own->rayLayers.size();
     if (own->rayTris.size() > (48u << 20)) {                  // full of shapes that no longer exist: begin again
-        for (Mesh& m : own->meshes) { dev.destroy(m.shape); m.shape = nullptr; }
+        for (Mesh& m : own->meshes) { dev.destroy(m.shape); m.shape = nullptr; m.hasTris = false; }
         own->rayTris.clear();
         own->rayTrisOnCard = SIZE_MAX;
     }
     for (const Item3D& it : fd.items) {
-        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind == 2 || it.color.a < 0.999f || it.mat.alpha == 2 || it.boneOffset >= 0) continue;
+        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind == 2 || it.color.a < 0.999f || it.mat.alpha == 2) continue;
+        const bool bends = it.boneOffset >= 0;
         const bool unlit = !it.lit || it.mat.unlit;
         if (unlit && !it.castShadow) continue;                                                // a painted sky
         Mesh& g = own->meshes[(size_t)it.mesh];
         const MeshData& md = meshes[(size_t)it.mesh];
         if (!g.verts) continue;
-        if (!g.shape) {
-            g.shape = dev.rayShape(g.verts, (int)(md.verts.size() / 8), g.index, g.count);
-            if (!g.shape) continue;
+        RayShape* bentNow = nullptr;
+        if (bends) {
+            // a figure: its points are moved by the bones here, and make a new shape
+            const size_t n = md.verts.size() / 8;
+            if (md.skin.size() < n * 8 || (bentPoints += n) > 250000 || (it.model.point(g.center) - fd.camPos).len() > 60 || (size_t)(it.boneOffset + it.boneCount) * 16 > fd.bones.size()) continue;
+            std::vector<float> now(n * 8);
+            const auto bend = [&](size_t from, size_t to) {
+                for (size_t i = from; i < to; i++) {
+                    const float *v = &md.verts[i * 8], *w = &md.skin[i * 8];
+                    float o[3] = {};
+                    for (int k = 0; k < 4; k++) if (w[4 + k] > 0) { const int b = std::clamp((int)w[k], 0, it.boneCount - 1); const float* m = &fd.bones[(size_t)(it.boneOffset + b) * 16]; for (int a = 0; a < 3; a++) o[a] += (m[a] * v[0] + m[4 + a] * v[1] + m[8 + a] * v[2] + m[12 + a]) * w[4 + k]; }
+                    for (int a = 0; a < 3; a++) now[i * 8 + (size_t)a] = o[a];
+                }
+            };
+            if (n > 8000) parallelFor(8, [&](size_t k) { bend(n * k / 8, n * (k + 1) / 8); }); else bend(0, n);
+            Buffer* b = dev.buffer(BufUse::Vertex, now.size() * 4, 32, now.data());
+            bentNow = dev.rayShape(b, (int)n, g.index, g.count);
+            own->bent.push_back({b, bentNow});
+            if (!bentNow) continue;
+        }
+        if (bends ? !g.hasTris : !g.shape) {
+            if (!bends) { g.shape = dev.rayShape(g.verts, (int)(md.verts.size() / 8), g.index, g.count); if (!g.shape) continue; }
+            g.hasTris = true;
             g.rayTri = (uint32_t)(own->rayTris.size() / 6);
             auto normal = [](const float* n) {
                 const float k = std::fabs(n[0]) + std::fabs(n[1]) + std::fabs(n[2]), inv = k > 1e-9f ? 1 / k : 0;
@@ -452,7 +565,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         t.uv = {m.uvScale[0], m.uvScale[1], m.texMR >= 0 ? 0 : m.metal, 0};
         t.at[0] = (int32_t)g.rayTri; t.at[1] = color; t.at[2] = glow; t.at[3] = 0;
         RayThing r;
-        r.shape = g.shape;
+        r.shape = bends ? bentNow : g.shape;
         rows(it.model, r.row);
         r.id = (uint32_t)things.size();
         r.mask = it.castShadow ? 3 : 1;                                                       // 1: seen, 2: throws shadows
@@ -611,7 +724,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     own = &a_;
     stats = Stats();
     const int outW = target->d.w, outH = target->d.h;
-    const float part = fd.smooth ? std::clamp(scale(), 0.25f, 1.0f) : 1;              // without smoothing there is nothing that fills the gaps
+    const float part = fd.smooth ? std::clamp(scale(), 0.25f, 2.0f) : 1;              // without smoothing there is nothing that fills the gaps
     const int W = std::max(8, (int)std::lround((float)outW * part)), H = std::max(8, (int)std::lround((float)outH * part));
     const bool grow = W < outW || H < outH;
     const Format out = target->d.format;
@@ -641,7 +754,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- camera
     const float NEAR = 0.08f;
     const float px = fd.proj.m[0], py = fd.proj.m[5];
-    const float jx = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 2) - 0.5f) * 2 / (float)W : fd.shiftX, jy = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 3) - 0.5f) * 2 / (float)H : fd.shiftY;
+    const float jx = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 2) - 0.5f) * 2 / (float)std::min(W, outW) : fd.shiftX, jy = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 3) - 0.5f) * 2 / (float)std::min(H, outH) : fd.shiftY;
     auto project = [&](float ox, float oy) { M4 p{}; p.m[0] = px; p.m[5] = py; p.m[8] = -ox; p.m[9] = -oy; p.m[11] = -1; p.m[14] = NEAR; return p; };
     FrameBlock fb{};
     fb.view = fd.view;
@@ -779,7 +892,25 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
 
     // ---- sun: each cascade covers a part of the view, farther ones more and more
     const V3 sun = fd.sunDir.len() > 1e-4f ? fd.sunDir.norm() : V3(0, -1, 0);
-    const bool sunny = fd.sunColor.r + fd.sunColor.g + fd.sunColor.b > 0.001f;
+    // the light of the sun: with a real sky the air takes its part, little at noon, nearly all in the evening
+    F4 sunNow = {lin(fd.sunColor.r) * 3, lin(fd.sunColor.g) * 3, lin(fd.sunColor.b) * 3, fd.sunDisc ? 1.0f : 0.0f}, airSun = {}, zenith = {}, horizon = {};
+    if (fd.realSky) {
+        Air a;
+        a.dust = fd.dust;
+        const V3 to = fd.sunDir.norm() * -1;
+        float *now = &sunNow.x, *top = &airSun.x;
+        double up[3], low[3] = {};
+        a.light(V3(0, 1, 0), to, up);
+        for (int k = 0; k < 6; k++) { double l[3]; a.light(V3(std::cos((float)k * 1.0472f) * 0.985f, 0.17f, std::sin((float)k * 1.0472f) * 0.985f).norm(), to, l); for (int i = 0; i < 3; i++) low[i] += l[i] / 6; }
+        Air clear;
+        for (int i = 0; i < 3; i++) {
+            const double full = std::exp(-clear.lost(i, 0.15, 0.866)), arrives = std::exp(-a.lost(i, 0.15, to.y));             // as strong as it was asked for when it stands at 60°
+            top[i] = (float)(now[i] * 0.42 * 3.14159265 / full);
+            now[i] *= (float)std::min(arrives / full, 1.2);
+            (&zenith.x)[i] = (float)(up[i] * top[i]); (&horizon.x)[i] = (float)(low[i] * top[i]);
+        }
+    }
+    const bool sunny = sunNow.x + sunNow.y + sunNow.z > 0.001f;
     const int cascades = fd.shadowMap && sunny ? std::min(4, quality.cascades) : 0;
     const float reach = quality.shadowDistance > 0 ? quality.shadowDistance : std::clamp(fd.shadowSize * 3.0f, 30.0f, 400.0f);
     const float corner = std::sqrt(1 + 1 / (px * px) + 1 / (py * py));
@@ -878,7 +1009,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.screen = {(float)W, (float)H, 1 / (float)W, 1 / (float)H};
     fb.proj = {px, py, jx, jy};
     fb.sunDir = {sun.x, sun.y, sun.z, fd.time};
-    fb.sunColor = {lin(fd.sunColor.r) * 3, lin(fd.sunColor.g) * 3, lin(fd.sunColor.b) * 3, fd.sunDisc ? 1.0f : 0.0f};
+    fb.sunColor = sunNow;
     fb.skyTop = seenAs(fd, fd.skyTop, fd.clouds);
     fb.skyBottom = seenAs(fd, fd.skyBottom, 0);
     {   // the light that the sky gives stays what its colours say
@@ -892,6 +1023,17 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     for (float* c : {&fb.ambient.x, &fb.ambient.y, &fb.ambient.z}) *c *= std::min(a / 0.45f, 2.0f);
     fb.ambient.w = grow ? std::log2((float)W / (float)outW) - 0.3f : 0;
     fb.fog = seenAs(fd, fd.fogColor, fd.fogNear);
+    if (fd.realSky) {
+        // a little light is left at night: moon and stars
+        for (int i = 0; i < 3; i++) { (&zenith.x)[i] += (i == 2 ? 0.0125f : i ? 0.0072f : 0.005f); (&horizon.x)[i] += (i == 2 ? 0.0125f : i ? 0.0072f : 0.005f); }
+        fb.skyTop = {zenith.x, zenith.y, zenith.z, fd.clouds};
+        fb.skyBottom = {horizon.x, horizon.y, horizon.z, fd.skyLight};
+        fb.ambient = {1, 1, 1, fb.ambient.w};
+        fb.fog = {horizon.x, horizon.y, horizon.z, fd.fogNear};
+        const float dark = std::clamp(1 - (zenith.x + zenith.y + zenith.z) * 12, 0.0f, 1.0f);
+        fb.air = {1, fd.dust, exact ? 28.0f : quality.level == 0 ? 10.0f : quality.level == 1 ? 18.0f : quality.level == 2 ? 32.0f : 52.0f, dark * 0.8f};
+        fb.airSun = airSun;
+    }
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
@@ -973,7 +1115,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (bounced) {
         Texture *before = v.bounce[(v.now + 1) & 1], *beforeMeta = v.bounceMeta[(v.now + 1) & 1], *now = v.bounce[v.now & 1], *meta = v.bounceMeta[v.now & 1];
         const float bw = (float)now->d.w, bh = (float)now->d.h;
-        float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, 0, 0, 0, bw, bh};
+        float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, (float)quality.bounces, quality.rayLevel == RaysPath ? 72.0f : 26.0f, 0, bw, bh};
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[5] = skyBlur; in[6] = before; in[8] = skyDiffuse;
         if (quality.rayBounce) { in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.last;
@@ -1045,6 +1187,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         PipeDesc d;
         d.vs = "fullVs"; d.ps = "skyPs"; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual;
         dev.bind(dev.pipeline(d));
+        std::vector<View> behind(16);
+        behind[7] = fd.realSky && cloudNoise ? cloudNoise : noClouds;
+        dev.bind(dev.set(0, behind));
         dev.draw(3);
         dev.endPass();
     }
@@ -1145,7 +1290,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- the picture becomes smooth, glows, gets its tones
     Texture* result = v.history[v.now & 1];
     bool grown = false;
-    if (smooth && upscaler != Upscaler::Own && !dev.can(upscaler)) upscaler = Upscaler::Own;
+    if (smooth && upscaler != Upscaler::Own && (!dev.can(upscaler) || W > outW)) upscaler = Upscaler::Own;
     if (smooth && upscaler != Upscaler::Own) {
         if (!v.grown) v.grown = dev.texture({outW, outH, COLOR, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "upscaled"});
         if (!v.glass) v.glass = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "see-through"});
@@ -1190,6 +1335,16 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     };
     if (!exact && fd.motionBlur > 0 && v.hasLast) { const float k[16] = {fd.motionBlur, 0, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH}; post("motionBlurPs", k, "motion blur"); }
     if (!exact && fd.focusBlur > 0 && fd.focus > 0) { const float k[16] = {fd.focus, fd.focusBlur * 0.022f * (float)outH, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH}; post("lensPs", k, "depth of field"); }
+    // ---- the eye gets used to the light
+    Texture* eye = nullptr;
+    if (fd.eye > 0) {
+        const bool known = v.eye[0] != nullptr;
+        if (!known) for (Texture*& t : v.eye) t = dev.texture({1, 1, Format::RGBA16F, 1, 1, SAMPLED | TARGET, false, "eye"});
+        Texture *was = v.eye[(v.now + 1) & 1];
+        eye = v.eye[v.now & 1];
+        const float dt = std::clamp(fd.time - v.lastTime, 0.0f, 0.2f), k[16] = {exact ? 0.12f : std::max(1 - std::exp(-dt * 2.2f), 0.02f), known && v.hasLast ? 1.0f : 0.0f, fd.eye};
+        full("adaptPs", {shown, was}, k, sizeof k, {eye}, Format::RGBA16F, Blend::Off, "exposure");
+    }
     const bool glow = fd.bloom > 0 && !v.glow.empty();
     if (glow) {
         for (size_t i = 0; i < v.glow.size(); i++) {
@@ -1213,7 +1368,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     {
         const float k[16] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, 0, 1 / (float)outW, 1 / (float)outH};
-        full("finalPs", {shown, glow ? v.glow[0] : black, selection ? v.mask : black}, k, sizeof k, {target}, out, Blend::Off, "final picture");
+        full("finalPs", {shown, glow ? v.glow[0] : black, selection ? v.mask : black, eye ? eye : dev.white()}, k, sizeof k, {target}, out, Blend::Off, "final picture");
     }
 
     // ---- lines of the editor and 2D

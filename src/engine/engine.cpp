@@ -608,6 +608,25 @@ void Engine::bind() {
         fd.skyTop = parseColor(vm, argOrKw(argc, a, 0, k, "top"));
         fd.skyBottom = parseColor(vm, argOrKw(argc, a, 1, k, "bottom"), fd.skyTop);
         fd.fogColor = fd.skyBottom;
+        fd.realSky = false;
+        return Value::nil();
+    });
+    // real_sky(clouds, dust): the sky of the earth for the place of the sun (see sun() and hour()), clouds with a body; the picture adapts to the light
+    def("real_sky", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        fd.realSky = true;
+        fd.clouds = (float)std::clamp(num(vm, argc, a, 0, k, "clouds", 0.35), 0.0, 1.0);
+        fd.dust = (float)std::clamp(num(vm, argc, a, 1, k, "dust", 1), 0.0, 20.0);
+        if (fd.eye <= 0) fd.eye = 0.6f;
+        return Value::nil();
+    });
+    // auto_exposure(strength): 0 off, 1 dark and bright places look the same
+    def("auto_exposure", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.eye = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 0.6), 0.0, 1.0); return Value::nil(); });
+    // hour(18.5): puts the sun where it stands at that time (6 rises, 12 highest, 18 sets)
+    def("hour", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const double h = num(vm, argc, a, 0, k, "time", 12), top = num(vm, argc, a, 1, k, "highest", 60) * 0.017453292519943295;
+        if (!std::isfinite(h) || !std::isfinite(top)) vm.fail("ValueError", "hour: 0 … 24");
+        const double w = (h - 6) / 12 * 3.141592653589793;
+        fd.sunDir = V3((float)-std::cos(w), (float)(-std::sin(w) * std::sin(top)), (float)(-std::sin(w) * std::cos(top))).norm();
         return Value::nil();
     });
     def("background", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.skyTop = fd.skyBottom = parseColor(vm, argOrKw(argc, a, 0, k, "color")); return Value::nil(); });
@@ -885,12 +904,12 @@ void Engine::bind() {
     });
     // ray_tracing("off" | "minimum" | "medium" | "high" | "ultra"): sunlight, then reflections, then light that surfaces throw at each other; on cards that can
     def("ray_tracing", [this](VM& vm, int argc, Value* a, const KwArgs*) {
-        static const char* names[] = {"off", "minimum", "medium", "high", "ultra"};
+        static const char* names[] = {"off", "minimum", "medium", "high", "ultra", "path"};
         if (argc) {
             const std::string q = vm.toStr(a[0]);
             int found = -1;
-            for (int i = 0; i < 5; i++) if (q == names[i]) found = i;
-            if (found < 0) vm.fail("ValueError", "ray_tracing: off, minimum, medium, high or ultra");
+            for (int i = 0; i < 6; i++) if (q == names[i]) found = i;
+            if (found < 0) vm.fail("ValueError", "ray_tracing: off, minimum, medium, high, ultra or path");
             fd.rayTracing = found;
         }
         return Value::obj(vm.str(names[fd.rayTracing >= 0 ? fd.rayTracing : fd.quality == 3 ? 3 : 0]));
@@ -906,8 +925,8 @@ void Engine::bind() {
             fd.upscaler = found;
         }
         const double size = num(vm, argc, a, 1, k, "size", fd.sceneSize);
-        if (!std::isfinite(size)) vm.fail("ValueError", "upscaling: size is 0.33 … 1");
-        fd.sceneSize = size <= 0 ? 0 : (float)std::clamp(size, 0.33, 1.0);
+        if (!std::isfinite(size)) vm.fail("ValueError", "upscaling: size is 0.33 … 2");
+        fd.sceneSize = size <= 0 ? 0 : (float)std::clamp(size, 0.33, 2.0);
         return Value::obj(vm.str(names[fd.upscaler < 0 ? 0 : fd.upscaler]));
     });
     def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.smooth = argc < 1 || vm.truthy(a[0]); fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0); return Value::nil(); });
@@ -1386,6 +1405,9 @@ void Engine::applyEnvironment(const Json& env) {
     fd.hazeFalloff = (float)env["haze_falloff"].num(base.hazeFalloff);
     fd.hazeLevel = (float)env["haze_level"].num(base.hazeLevel);
     fd.clouds = (float)env["clouds"].num(base.clouds);
+    fd.realSky = env["real_sky"].boolean(false);
+    fd.dust = (float)std::clamp(env["dust"].num(1), 0.0, 20.0);
+    fd.eye = (float)std::clamp(env["auto_exposure"].num(0), 0.0, 1.0);
     fd.skyLight = (float)env["sky_light"].num(base.skyLight);
     fd.reflections = (float)env["reflections"].num(base.reflections);
     fd.tone = env["tone"].str("agx") == "aces" ? 0 : 1;
@@ -1583,8 +1605,8 @@ void Engine::sync() {
         e->mass = (float)std::max(0.01, fieldNum(vm, in, "mass", 1));
         e->trigger = fieldNum(vm, in, "trigger", 0) != 0;
         if (const std::string* pat = strField(in, "pattern")) {
-            static const char* names[] = {"", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles"};
-            for (int i = 1; i < 8; i++) if (*pat == names[i]) e->mat.pattern = i;
+            static const char* names[] = {"", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles", "stone", "concrete", "metal"};
+            for (int i = 1; i < 11; i++) if (*pat == names[i]) e->mat.pattern = i;
         }
         auto pc = in->fields.find(vm.str("pattern_color"));
         if (pc != in->fields.end()) { try { e->mat.patColor = parseColor(vm, pc->second); } catch (vx::VxError& er) { scriptError(er.what()); } }

@@ -18,9 +18,79 @@ Full fullVs(uint id : SV_VertexID) {
     return o;
 }
 
+// ---- clouds with a body: a layer from 1.2 to 2.7 km, light goes through them towards the sun. T7: noise in 64 slices, x billows, y and z finer and finer cells
+Texture2DArray CloudNoise : PASS(7);
+float3 cloudNoise(float3 p) {
+    const float z = frac(p.z) * 64.0, a = floor(z);
+    return lerp(CloudNoise.SampleLevel(Repeat, float3(p.xy, a), 0).xyz, CloudNoise.SampleLevel(Repeat, float3(p.xy, fmod(a + 1.0, 64.0)), 0).xyz, z - a);
+}
+static const float LOW = 1200.0, HIGH = 2700.0;
+float cloudAt(float3 p, float h, bool fine) {
+    if (h <= 0.0 || h >= 1.0) return 0.0;
+    const float cover = cloudCover(p.xz);
+    if (cover <= 0.0) return 0.0;
+    const float3 wind = float3(SunDir.w * 6.0, 0.0, SunDir.w * 2.5);
+    const float3 big = cloudNoise((p + wind).xzy / 4200.0);
+    const float tall = 0.35 + 0.65 * cover;                                      // small clouds are flat
+    float d = saturate((big.x - (1.0 - cover * 0.78)) / max(cover * 0.78, 0.05)) * smoothstep(0.0, 0.1, h) * smoothstep(tall, tall * 0.45, h);
+    if (d <= 0.0) return 0.0;
+    if (fine) { const float3 s = cloudNoise((p + wind * 1.4).xzy / 760.0); d = saturate(d - (1.0 - (s.y * 0.65 + s.z * 0.35)) * 0.36 * (1.0 - d * 0.6)); }
+    return d;
+}
+float reachOf(float high, float y) { const float a = (1.0 - y * y) / 12720000.0, h = high - CamPos.y; return 2.0 * h / max(y + sqrt(max(y * y + 4.0 * a * h, 0.0)), 1e-4); }
+/** rgb: their light; a: how much of what is behind them comes through. */
+float4 clouds3d(float3 dir, float jitter, int steps) {
+    if (SkyTop.w <= 0.0 || dir.y < -0.005 || CamPos.y > LOW) return float4(0, 0, 0, 1);
+    const float3 sun = -SunDir.xyz;
+    const float t0 = reachOf(LOW, dir.y), t1 = min(reachOf(HIGH, dir.y), t0 + 9000.0);
+    if (t0 > 60000.0) return float4(0, 0, 0, 1);
+    const float dt = (t1 - t0) / steps, c = dot(dir, sun);
+    #define HG(g) ((1.0 - (g) * (g)) / (4.0 * PI * pow(max(1.0 + (g) * (g) - 2.0 * (g) * c, 1e-3), 1.5)))
+    const float phase = lerp(HG(-0.25), HG(0.72), 0.6), wide = 0.0796;
+    const float3 lamp = SunColor.rgb * 0.42 * PI, above = SkyTop.rgb, below = SkyBottom.rgb * 0.55;
+    float3 light = 0.0;
+    float through = 1.0, far = 0.0, weight = 0.0;
+    [loop] for (int k = 0; k < steps; k++) {
+        const float t = t0 + (k + jitter) * dt;
+        const float3 p = float3(CamPos.x, 0.0, CamPos.z) + dir * t;
+        const float high = CamPos.y + dir.y * t + (1.0 - dir.y * dir.y) * t * t / 12720000.0, h = (high - LOW) / (HIGH - LOW);
+        const float d = cloudAt(float3(p.x, high, p.z), h, true);
+        if (d <= 0.002) continue;
+        // towards the sun: how much cloud lies in between
+        float depth = 0.0, go = 60.0, at = 0.0;
+        [unroll] for (int j = 0; j < 5; j++) {
+            at += go;
+            const float3 q = float3(p.x, high, p.z) + sun * at;
+            depth += cloudAt(q, (q.y - LOW) / (HIGH - LOW), false) * go;
+            go *= 1.75;
+        }
+        depth *= 0.024;
+        const float powder = 1.0 - 0.65 * exp(-d * 9.0);
+        const float3 s = lamp * (exp(-depth) * phase + exp(-depth * 0.32) * 0.45 * lerp(wide, phase, 0.3) + exp(-depth * 0.1) * 0.16 * wide) * powder * 2.6 + lerp(below, above, 0.25 + 0.75 * h) * (0.55 + 0.45 * h);
+        const float keep = exp(-d * 0.034 * dt);
+        light += s * through * (1.0 - keep);
+        far += t * through * (1.0 - keep); weight += through * (1.0 - keep);
+        through *= keep;
+        if (through < 0.02) { through = 0.0; break; }
+    }
+    // the air in front of them
+    const float dist = weight > 1e-4 ? far / weight : 0.0, seen = exp(-dist / 30000.0);
+    const float gone = 1.0 - (1.0 - through) * seen;
+    return float4(light * seen, gone);
+}
 float4 skyPs(Full i) : SV_Target {
     const float3 dir = normalize(worldAt(i.uv, 0.5) - CamPos.xyz);
-    return float4(skyColor(dir, true), 0.0);
+    float3 l = skyColor(dir, true);
+    if (Air.x > 0.5) {
+        if (Air.w > 0.0 && dir.y > 0.0) {                                       // stars, one in some cells of a grid around the earth
+            const float3 g = dir * 190.0, q = floor(g);
+            const float r = hash13(q);
+            if (r > 0.986) { const float3 at = q + 0.5 + (float3(hash13(q + 3.1), hash13(q + 5.7), hash13(q + 9.2)) - 0.5) * 0.5; l += Air.w * saturate(1.0 - length(g - at) * 3.2) * (r - 0.986) * 70.0 * lerp(float3(1.0, 0.8, 0.62), float3(0.72, 0.84, 1.0), hash13(q + 1.3)); }
+        }
+        const float4 c = clouds3d(dir, ign(i.pos.xy, Look.w), (int)Air.z);
+        l = l * c.a + c.rgb;
+    }
+    return float4(l, 0.0);
 }
 
 // ---- light from the surroundings: the sky as a cube, blurred for rough surfaces; A.x face, A.y roughness, A.z size of the source
@@ -36,7 +106,12 @@ float3 faceDir(float2 uv, int face) {
 float2 hammersley(uint i, uint n) { return float2((float)i / n, reversebits(i) * 2.3283064365386963e-10); }
 void frameOf(float3 n, out float3 t, out float3 b) { t = normalize(cross(abs(n.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), n)); b = cross(n, t); }
 
-float4 envSkyPs(Full i) : SV_Target { return float4(min(skyColor(faceDir(i.uv, (int)A.x), false), 60.0), 1.0); }
+float4 envSkyPs(Full i) : SV_Target {
+    const float3 dir = faceDir(i.uv, (int)A.x);
+    float3 l = skyColor(dir, false);
+    if (Air.x > 0.5) { const float4 c = clouds3d(dir, 0.5, 14); l = l * c.a + c.rgb; }
+    return float4(min(l, 60.0), 1.0);
+}
 float4 envSpecularPs(Full i) : SV_Target {
     const float3 n = faceDir(i.uv, (int)A.x);
     if (A.y <= 0.0) return Cube.SampleLevel(Clamp, n, 0);
@@ -485,6 +560,21 @@ float4 bloomUpPs(Full i) : SV_Target {
     return float4(s / 16.0 * A.z, 1.0);
 }
 
+/** The eye gets used to the light: how bright the middle of the picture is, slowly followed. T0 picture, T1 what it was; A.x how much of the new, A.y 1 when there is an old one, A.z strength. */
+float4 adaptPs(Full i) : SV_Target {
+    float sum = 0.0, weight = 0.0;
+    [loop] for (int k = 0; k < 256; k++) {
+        const float2 u = frac(float2((k & 15) + 0.5, (k >> 4) + 0.5) / 16.0 + float2(0.7548776662, 0.5698402910) * Look.w * 0.0625);
+        const float2 m = u - 0.5;
+        const float w = exp(-3.0 * dot(m, m));
+        sum += log2(max(luma(T0.SampleLevel(Clamp, u, 0).rgb), 1e-4)) * w;
+        weight += w;
+    }
+    const float bright = exp2(sum / weight), want = clamp(pow(0.31 / max(bright, 1e-4), A.z), 0.25, 16.0);
+    const float old = T1.SampleLevel(Point, float2(0.5, 0.5), 0).r;
+    return A.y > 0.5 ? exp2(lerp(log2(max(old, 1e-3)), log2(want), A.x)) : want;
+}
+
 // ---- the final image: T0 picture, T1 glow, T2 mask of the selection; A: glow, vignette, tone curve, sharpness; B.rgb colour of the outline; C: contrast, saturation, grain; D.xy one pixel
 float3 aces(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }
 /** AgX (Troy Sobotka), with the polynomial of Benjamin Wrensch. */
@@ -507,7 +597,7 @@ float4 finalPs(Full i) : SV_Target {
         c = clamp((c + (a + b + d + e) * k) / (1.0 + 4.0 * k), lo, hi);
     }
     c += T1.SampleLevel(Clamp, i.uv, 0).rgb * A.x;
-    c *= Look.x;
+    c *= Look.x * T3.SampleLevel(Point, float2(0.5, 0.5), 0).r;                // T3: how much the eye got used to
     if (A.y > 0.0) { const float2 q = i.uv - 0.5; c *= 1.0 - A.y * smoothstep(0.25, 0.75, dot(q, q) * 2.0); }
     c = A.z > 0.5 ? agx(c) : pow(aces(c), 1.0 / 2.2);
     c += (ign(i.pos.xy, Look.w) - 0.5) * (1.0 / 255.0 + C.z);       // no bands in smooth gradients

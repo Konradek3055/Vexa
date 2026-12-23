@@ -33,18 +33,26 @@ drawn; equal objects are drawn together.
 Ultra leaves two things out: figures with a skeleton and transparent things are not seen by the rays (their shadows and reflections come from the
 usual effects). A sky, a fog and their colours look on the screen as they were given.
 
+### The sky and the light
+
+`real_sky(clouds, dust)` (new projects have it; *World → Real sky*) works out the sky from the air of the earth and the place of the sun: blue at noon, orange in the evening, stars at night; far things take the colour of the sky behind them. Clouds have a body, let light through and throw shadows on the ground. `hour(18.5)` puts the sun where it stands at that time. `auto_exposure(0.6)` lets the picture adapt to the light as the eye does.
+
+The patterns bricks, wood, tiles, stone, concrete and metal are surfaces with depth: joints, grain, unevenness, places that shine more and less. The scene can be drawn with more points than the picture has (*Size of the scene*: 125, 150, 200%).
+
 ### Ray tracing
 
-It is an option of its own beside the quality (toolbar and *Settings → Graphics*, in scripts `ray_tracing("off" | "minimum" | "medium" | "high" | "ultra")`), for cards with ray queries on Vulkan and Direct3D 12:
+It is an option of its own beside the quality (toolbar and *Settings → Graphics*, in scripts `ray_tracing("off" | "minimum" | "medium" | "high" | "ultra" | "path")`), for cards with ray queries on Vulkan and Direct3D 12:
 
 | Level | Rays |
 |---|---|
 | Minimum | shadows of the sun: sharp where things touch, softer with the distance |
 | Medium | and reflections of what is not on the screen, shadows of the 4 most important lamps without a map |
 | High | and light that surfaces throw at each other (one ray for 2 × 2 pixels), all lamps, 2 rays to the sun |
+| Path tracing | the light is followed over four surfaces from every pixel, every rough surface mirrors by rays: rooms are lit as in reality. For strong cards and films |
+| By hand | every part has its own slider: rays to the sun, reflections, how fine the bounced light is and how often it goes on, lamps |
 | Ultra | a bounced ray for every pixel, 4 rays to the sun, reflections of rougher surfaces too |
 
-*By the quality* means: High with the quality Ultra, else off. Figures that are bent by bones are not in the scene of the rays yet; their shadows come from the shadow maps.
+*By the quality* means: High with the quality Ultra, else off. Figures that are bent by bones are in the scene of the rays too (up to 250 000 points within 60 m).
 
 A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `motion_blur(strength)`, or in the settings of the world.
 

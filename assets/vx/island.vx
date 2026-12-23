@@ -28,10 +28,9 @@ def rock(x, z, s):
 def start():
     global fox, heading, view
     seed(NUMBER)
-    sky("#4a86c8", "#d9e8f1")
     sun(-0.55, -0.55, 0.42, "#ffeccc", 1.15)
-    clouds(0.5)
-    fog("#d2e2ec", 180, 900)
+    real_sky(0.45)
+    fog("#d2e2ec", 300, 3000)
     shadows(True, 45)
     bloom(0.3, 1.1)
     use_pad(True, 2)

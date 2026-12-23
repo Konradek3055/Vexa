@@ -233,7 +233,7 @@ public:
             s[i].MaxAnisotropy = 1;
         }
         s[0].Filter = D3D12_FILTER_ANISOTROPIC;
-        s[0].MaxAnisotropy = 8;
+        s[0].MaxAnisotropy = 16;
         s[2].Filter = s[5].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
         s[3].Filter = D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
         s[3].ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;

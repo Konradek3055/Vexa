@@ -47,13 +47,13 @@ const Tool TOOLS[] = {
     {"objects_get", "Read objects", "All fields of objects. Without ids: all objects of the scene, and its environment (sky, sun, fog, picture).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}}}})", true},
     {"objects_add", "Add objects", "Adds objects to a scene and returns their ids. Fields: name, shape (cube sphere plane cylinder cone pyramid disc torus capsule water) or model (an asset), pos, rot, scale [x,y,z], color \"#rrggbb\", "
-     "texture, normal_map, roughness, metal, emissive, pattern (checker grid noise stripes bricks wood tiles), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
+     "texture, normal_map, roughness, metal, emissive, pattern (checker grid noise stripes bricks wood tiles stone concrete metal), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
      "parent (id), script (name of a class), tag, visible, shadow, animation (a clip of the model), sound.",
      R"({"type":"object","properties":{"scene":{"type":"string"},"objects":{"type":"array","items":{"type":"object"}}},"required":["objects"]})", false},
     {"objects_change", "Change objects", "Changes fields of objects; what is not given stays. null removes a field. The fields are those of objects_add.",
      R"({"type":"object","properties":{"scene":{"type":"string"},"changes":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}}},"required":["changes"]})", false},
     {"objects_remove", "Remove objects", "Removes objects from a scene.", R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}}},"required":["ids"]})", false},
-    {"world_set", "Sky, light, picture", "Changes the environment of a scene: sky_top, sky_bottom, sun [x,y,z] (where the light goes), sun_color, sun_power, ambient, fog [color, from, to], haze, clouds, exposure, contrast, saturation, bloom, vignette, grain, "
+    {"world_set", "Sky, light, picture", "Changes the environment of a scene: real_sky (true: the sky of the earth for the place of the sun, with dust and clouds 0-1), auto_exposure (0-1), sky_top, sky_bottom, sun [x,y,z] (where the light goes), sun_color, sun_power, ambient, fog [color, from, to], haze, clouds, exposure, contrast, saturation, bloom, vignette, grain, "
      "gravity, shadows, camera {pos, target, fov} (where a game begins).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"environment":{"type":"object"}},"required":["environment"]})", false},
     {"scene_add", "New scene", "Adds an empty scene. start: the game begins with it.", R"({"type":"object","properties":{"name":{"type":"string"},"start":{"type":"boolean"}},"required":["name"]})", false},
