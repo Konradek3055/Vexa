@@ -803,7 +803,7 @@ static void defaultFilmDock(ImGuiID dock) {
 }
 
 bool Editor::panel(const char* name) {
-    if (filmOn()) return ImGui::Begin((std::string(T(name)) + "###" + name + "Film").c_str());
+    if (filmOn() && !shell.phone) return ImGui::Begin((std::string(T(name)) + "###" + name + "Film").c_str());
     if (!shell.phone) return ImGui::Begin(name);
     ImGui::SetNextWindowPos(sheetAt);
     ImGui::SetNextWindowSize(sheetSize);
@@ -1227,7 +1227,7 @@ void Editor::raysMenu() {
 void Editor::upscalingMenu() {
     using gpu::Upscaler;
     ImGui::TextDisabled("Smoothing and upscaling");
-    const std::pair<Upscaler, const char*> by[] = {{Upscaler::Own, "Vexa"}, {Upscaler::FSR, "FSR"}, {Upscaler::XeSS, "XeSS"}, {Upscaler::DLSS, "DLSS"}};
+    const std::pair<Upscaler, const char*> by[] = {{Upscaler::Own, "Vexa"}, {Upscaler::FSR, "FSR"}, {Upscaler::XeSS, "XeSS"}, {Upscaler::DLSS, "DLSS"}, {Upscaler::GSR, "Snapdragon GSR 2"}};
     for (auto& [u, n] : by) {
         const bool can = dev.can(u);
         if (!can && shell.phone) continue;
@@ -1284,7 +1284,7 @@ void Editor::loadSettings() {
     const Json& j = settings();
     loadRays(renderer);
     applyQuality((int)j["quality"].num(shell.phone ? 0 : 2));
-    renderer.upscaler = (gpu::Upscaler)std::clamp((int)j["upscaler"].num(0), 0, 3);
+    renderer.upscaler = (gpu::Upscaler)std::clamp((int)j["upscaler"].num(0), 0, 4);
     renderer.size = std::clamp((float)j["scene_size"].num(0), 0.0f, 2.0f);
     flySpeed = std::clamp((float)j["fly_speed"].num(8), 0.5f, 200.0f);
     showGrid = j["grid"].boolean(true);

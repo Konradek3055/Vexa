@@ -10,6 +10,14 @@
 #include <mfreadwrite.h>
 #include <codecapi.h>
 #endif
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaFormat.h>
+#include <media/NdkMediaMuxer.h>
+#include <unistd.h>
+#endif
 #include "video.h"
 
 #include <algorithm>
@@ -261,6 +269,217 @@ public:
 
 // ---------------------------------------------------------------- MP4
 
+/** BT.709, 16…235; the colours of two by two pixels together. `w` and `h` are even, a row of the picture has `wide` pixels. */
+[[maybe_unused]] void toNv12(const uint8_t* rgba, int wide, int w, int h, std::vector<uint8_t>& nv12) {
+    nv12.resize((size_t)w * (size_t)h * 3 / 2);
+    for (int y = 0; y < h; y++) {
+        const uint8_t* p = rgba + (size_t)y * (size_t)wide * 4;
+        uint8_t* q = nv12.data() + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++, p += 4) q[x] = (uint8_t)((11966 * p[0] + 40254 * p[1] + 4064 * p[2] + (16 << 16) + 32768) >> 16);
+    }
+    for (int y = 0; y < h; y += 2) {
+        const uint8_t *p = rgba + (size_t)y * (size_t)wide * 4, *q = p + (size_t)wide * 4;
+        uint8_t* c = nv12.data() + (size_t)w * (size_t)h + (size_t)(y / 2) * (size_t)w;
+        for (int x = 0; x < w; x += 2, p += 8, q += 8) {
+            const int r = p[0] + p[4] + q[0] + q[4], g = p[1] + p[5] + q[1] + q[5], b = p[2] + p[6] + q[2] + q[6];
+            c[x] = (uint8_t)std::clamp((-6596 * r - 22189 * g + 28784 * b + (128 << 18) + (1 << 17)) >> 18, 0, 255);
+            c[x + 1] = (uint8_t)std::clamp((28784 * r - 26145 * g - 2640 * b + (128 << 18) + (1 << 17)) >> 18, 0, 255);
+        }
+    }
+}
+
+#ifdef __ANDROID__
+/** The encoders of the phone: H.264 or H.265 and AAC, put together by Android itself. */
+class PhoneMp4 : public Video {
+    struct Piece { std::vector<uint8_t> data; AMediaCodecBufferInfo info; };
+    VideoOptions o;
+    int w, h, stride, rows;
+    bool planes = false, begun = false;
+    int fd = -1;
+    AMediaCodec* code = nullptr;
+    AMediaMuxer* out = nullptr;
+    AMediaFormat* soundFormat = nullptr;
+    std::deque<Piece> sound;                // finished before the first frame
+    size_t videoTrack = 0, soundTrack = 0;
+    int64_t n = 0;
+    std::vector<uint8_t> nv12;
+
+    bool fail(const std::string& t) { if (error.empty()) error = t; return false; }
+    static const char* mime(const std::string& codec) { return codec == "h265" ? "video/hevc" : "video/avc"; }
+
+    bool begin(int color) {
+        code = AMediaCodec_createEncoderByType(mime(o.codec));
+        if (!code) return fail("This phone has no encoder for " + by);
+        const double bits = 0.04 + 0.36 * std::pow(std::clamp(o.quality, 1, 100) / 100.0, 2);
+        AMediaFormat* f = AMediaFormat_new();
+        AMediaFormat_setString(f, AMEDIAFORMAT_KEY_MIME, mime(o.codec));
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_WIDTH, w);
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_HEIGHT, h);
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_COLOR_FORMAT, color);
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_BIT_RATE, (int32_t)std::clamp(bits * (o.codec == "h265" ? 0.6 : 1.0) * w * h * o.fps, 1e6, 100e6));
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_FRAME_RATE, std::max(1, (int)std::lround(o.fps)));
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, 1);
+        AMediaFormat_setInt32(f, "color-standard", 1);              // BT.709, 16…235
+        AMediaFormat_setInt32(f, "color-range", 2);
+        AMediaFormat_setInt32(f, "color-transfer", 3);
+        const bool ok = AMediaCodec_configure(code, f, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE) == AMEDIA_OK && AMediaCodec_start(code) == AMEDIA_OK;
+        AMediaFormat_delete(f);
+        if (!ok) { AMediaCodec_delete(code); code = nullptr; return false; }
+        planes = color == 19;
+        // how the encoder wants its rows; the function is there since Android 9
+        stride = w; rows = h;
+        static const auto ask = reinterpret_cast<AMediaFormat* (*)(AMediaCodec*)>(dlsym(RTLD_DEFAULT, "AMediaCodec_getInputFormat"));
+        if (AMediaFormat* in = ask ? ask(code) : nullptr) {
+            int32_t v = 0;
+            if (AMediaFormat_getInt32(in, "stride", &v) && v >= w) stride = v;
+            if (AMediaFormat_getInt32(in, "slice-height", &v) && v >= h) rows = v;
+            AMediaFormat_delete(in);
+        }
+        return true;
+    }
+    /** The whole sound at once: it is short beside the pictures. */
+    bool encodeSound() {
+        AMediaCodec* c = AMediaCodec_createEncoderByType("audio/mp4a-latm");
+        if (!c) return fail("This phone has no encoder for AAC");
+        AMediaFormat* f = AMediaFormat_new();
+        AMediaFormat_setString(f, AMEDIAFORMAT_KEY_MIME, "audio/mp4a-latm");
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_SAMPLE_RATE, o.rate);
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_CHANNEL_COUNT, 2);
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_BIT_RATE, 192000);
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_AAC_PROFILE, 2);
+        bool ok = AMediaCodec_configure(c, f, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE) == AMEDIA_OK && AMediaCodec_start(c) == AMEDIA_OK;
+        AMediaFormat_delete(f);
+        const size_t all = o.sound.size() / 2;
+        size_t at = 0;
+        bool given = false, over = false;
+        for (int idle = 0; ok && !over && idle < 1000;) {
+            idle++;
+            if (!given) if (const ssize_t i = AMediaCodec_dequeueInputBuffer(c, 2000); i >= 0) {
+                size_t room = 0;
+                uint8_t* p = AMediaCodec_getInputBuffer(c, (size_t)i, &room);
+                const size_t many = p ? std::min(all - at, room / 4) : 0;
+                if (many) memcpy(p, o.sound.data() + at * 2, many * 4);
+                const uint64_t t = (uint64_t)((double)at * 1e6 / o.rate);
+                at += many;
+                given = at >= all || !p;
+                ok = AMediaCodec_queueInputBuffer(c, (size_t)i, 0, many * 4, t, given ? AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM : 0) == AMEDIA_OK;
+                idle = 0;
+            }
+            AMediaCodecBufferInfo info{};
+            const ssize_t i = AMediaCodec_dequeueOutputBuffer(c, &info, 2000);
+            if (i == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) { if (soundFormat) AMediaFormat_delete(soundFormat); soundFormat = AMediaCodec_getOutputFormat(c); idle = 0; }
+            else if (i >= 0) {
+                idle = 0;
+                size_t room = 0;
+                const uint8_t* p = AMediaCodec_getOutputBuffer(c, (size_t)i, &room);
+                if (p && info.size > 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) { Piece x; x.data.assign(p + info.offset, p + info.offset + info.size); x.info = info; x.info.offset = 0; x.info.flags = 0; sound.push_back(std::move(x)); }
+                over = info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM;
+                AMediaCodec_releaseOutputBuffer(c, (size_t)i, false);
+            }
+        }
+        AMediaCodec_stop(c);
+        AMediaCodec_delete(c);
+        return (ok && over && soundFormat) || fail("The encoder for AAC of this phone failed");
+    }
+    bool soundTo(int64_t until) {
+        for (; !sound.empty() && sound.front().info.presentationTimeUs <= until; sound.pop_front())
+            if (AMediaMuxer_writeSampleData(out, soundTrack, sound.front().data.data(), &sound.front().info) != AMEDIA_OK) return fail("Writing the video failed: is the memory of the phone full?");
+        return true;
+    }
+    /** Takes what is finished. `end`: until nothing comes any more. */
+    bool take(bool end) {
+        for (int idle = 0; idle < 2500;) {
+            AMediaCodecBufferInfo info{};
+            const ssize_t i = AMediaCodec_dequeueOutputBuffer(code, &info, end ? 4000 : 0);
+            if (i == AMEDIACODEC_INFO_TRY_AGAIN_LATER) { if (!end) return true; idle++; continue; }
+            idle = 0;
+            if (i == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+                if (begun) continue;
+                AMediaFormat* f = AMediaCodec_getOutputFormat(code);
+                const ssize_t v = AMediaMuxer_addTrack(out, f), a = soundFormat ? AMediaMuxer_addTrack(out, soundFormat) : 0;
+                AMediaFormat_delete(f);
+                if (v < 0 || a < 0 || AMediaMuxer_start(out) != AMEDIA_OK) return fail("Android cannot begin this .mp4");
+                videoTrack = (size_t)v; soundTrack = (size_t)a;
+                begun = true;
+            } else if (i >= 0) {
+                size_t room = 0;
+                const uint8_t* p = AMediaCodec_getOutputBuffer(code, (size_t)i, &room);
+                bool ok = true;
+                if (p && info.size > 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
+                    ok = begun ? soundTo(info.presentationTimeUs) && (AMediaMuxer_writeSampleData(out, videoTrack, p, &info) == AMEDIA_OK || fail("Writing the video failed: is the memory of the phone full?")) : fail("The encoder of this phone failed");
+                }
+                const bool over = info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM;
+                AMediaCodec_releaseOutputBuffer(code, (size_t)i, false);
+                if (!ok) return false;
+                if (over) return true;
+            } else if (i != AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) return fail("The encoder of this phone failed (" + std::to_string(i) + ")");
+        }
+        return fail("The encoder of this phone does not answer");
+    }
+    /** A place for the next frame; what is finished is taken meanwhile. */
+    ssize_t place() {
+        for (int k = 0; k < 2500; k++) {
+            if (!take(false)) return -1;
+            if (const ssize_t i = AMediaCodec_dequeueInputBuffer(code, 4000); i >= 0) return i;
+        }
+        fail("The encoder of this phone does not answer");
+        return -1;
+    }
+    uint64_t at(int64_t frame) const { return (uint64_t)std::llround((double)frame * 1e6 / o.fps); }
+
+public:
+    static bool can(const std::string& codec) {
+        AMediaCodec* c = AMediaCodec_createEncoderByType(mime(codec));
+        if (c) AMediaCodec_delete(c);
+        return c != nullptr;
+    }
+    PhoneMp4(const std::string& path, VideoOptions opt) : o(std::move(opt)), w(o.width & ~1), h(o.height & ~1), stride(w), rows(h) {
+        by = o.codec == "h265" ? "H.265" : "H.264";
+        fd = ::open(path.c_str(), O_CREAT | O_TRUNC | O_RDWR, 0644);
+        if (fd < 0) { fail("The file cannot be written: " + path); return; }
+        out = AMediaMuxer_new(fd, AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4);
+        if (!out) { fail("Android cannot begin this .mp4"); return; }
+        // the two orders of the colours that phones take
+        if (!begin(21) && !begin(19)) { fail("The encoder of this phone does not take " + std::to_string(w) + " x " + std::to_string(h) + ": choose a smaller size, or .avi"); return; }
+        if (!o.sound.empty()) encodeSound();
+    }
+    bool frame(const uint8_t* rgba) override {
+        if (!error.empty()) return false;
+        toNv12(rgba, o.width, w, h, nv12);
+        const ssize_t i = place();
+        if (i < 0) return false;
+        size_t room = 0;
+        uint8_t* p = AMediaCodec_getInputBuffer(code, (size_t)i, &room);
+        const size_t need = planes ? (size_t)stride * (size_t)rows + (size_t)(stride / 2) * (size_t)(rows / 2) * 2 : (size_t)stride * (size_t)rows + (size_t)stride * (size_t)(h / 2 - 1) + (size_t)w;
+        if (!p || room < need) return fail("The encoder of this phone does not take this size");
+        const uint8_t *y = nv12.data(), *c = y + (size_t)w * (size_t)h;
+        for (int k = 0; k < h; k++) memcpy(p + (size_t)k * (size_t)stride, y + (size_t)k * (size_t)w, (size_t)w);
+        uint8_t* q = p + (size_t)stride * (size_t)rows;
+        if (!planes) for (int k = 0; k < h / 2; k++) memcpy(q + (size_t)k * (size_t)stride, c + (size_t)k * (size_t)w, (size_t)w);
+        else {
+            const size_t half = (size_t)stride / 2;
+            uint8_t* v = q + half * (size_t)(rows / 2);
+            for (int k = 0; k < h / 2; k++) for (int x = 0; x < w / 2; x++) { q[(size_t)k * half + (size_t)x] = c[(size_t)k * (size_t)w + (size_t)x * 2]; v[(size_t)k * half + (size_t)x] = c[(size_t)k * (size_t)w + (size_t)x * 2 + 1]; }
+        }
+        if (AMediaCodec_queueInputBuffer(code, (size_t)i, 0, std::min(need, room), at(n), 0) != AMEDIA_OK) return fail("The encoder of this phone failed");
+        n++;
+        return true;
+    }
+    std::string close() override {
+        if (code && error.empty()) {
+            const ssize_t i = place();
+            if (i >= 0 && AMediaCodec_queueInputBuffer(code, (size_t)i, 0, 0, at(n), AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) == AMEDIA_OK) { if (take(true) && begun) soundTo((int64_t)at(n)); } else fail("The encoder of this phone failed");
+        }
+        if (code) { AMediaCodec_stop(code); AMediaCodec_delete(code); code = nullptr; }
+        if (out) { if (begun && AMediaMuxer_stop(out) != AMEDIA_OK) fail("Finishing the video failed"); AMediaMuxer_delete(out); out = nullptr; }
+        if (soundFormat) { AMediaFormat_delete(soundFormat); soundFormat = nullptr; }
+        if (fd >= 0) { ::close(fd); fd = -1; }
+        return error;
+    }
+    ~PhoneMp4() override { close(); }
+};
+#endif
+
 #ifdef _WIN32
 template <class T> struct Com { T* p = nullptr; ~Com() { if (p) p->Release(); } T* operator->() const { return p; } T** operator&() { if (p) { p->Release(); p = nullptr; } return &p; } operator T*() const { return p; } };
 
@@ -385,22 +604,7 @@ public:
     }
     bool frame(const uint8_t* rgba) override {
         if (!error.empty() || !out.p) return false;
-        // BT.709, 16…235; the colours of two by two pixels together
-        nv12.resize((size_t)w * (size_t)h * 3 / 2);
-        for (int y = 0; y < h; y++) {
-            const uint8_t* p = rgba + (size_t)y * (size_t)o.width * 4;
-            uint8_t* q = nv12.data() + (size_t)y * (size_t)w;
-            for (int x = 0; x < w; x++, p += 4) q[x] = (uint8_t)((11966 * p[0] + 40254 * p[1] + 4064 * p[2] + (16 << 16) + 32768) >> 16);
-        }
-        for (int y = 0; y < h; y += 2) {
-            const uint8_t *p = rgba + (size_t)y * (size_t)o.width * 4, *q = p + (size_t)o.width * 4;
-            uint8_t* c = nv12.data() + (size_t)w * (size_t)h + (size_t)(y / 2) * (size_t)w;
-            for (int x = 0; x < w; x += 2, p += 8, q += 8) {
-                const int r = p[0] + p[4] + q[0] + q[4], g = p[1] + p[5] + q[1] + q[5], b = p[2] + p[6] + q[2] + q[6];
-                c[x] = (uint8_t)std::clamp((-6596 * r - 22189 * g + 28784 * b + (128 << 18) + (1 << 17)) >> 18, 0, 255);
-                c[x + 1] = (uint8_t)std::clamp((28784 * r - 26145 * g - 2640 * b + (128 << 18) + (1 << 17)) >> 18, 0, 255);
-            }
-        }
+        toNv12(rgba, o.width, w, h, nv12);
         if (!write(video, nv12.data(), nv12.size(), at(n), at(n + 1) - at(n))) return false;
         n++;
         if (!o.sound.empty()) {
@@ -719,7 +923,8 @@ const std::vector<VideoKind>& videoKinds() {
 bool canVideo(const std::string& c) {
     if (c == "gif" || c == "avi" || c == "png") return true;
 #ifdef __ANDROID__
-    return false;
+    static const bool h264 = PhoneMp4::can("h264"), h265 = PhoneMp4::can("h265");
+    return c == "h264" ? h264 : c == "h265" && h265;
 #else
 #ifdef _WIN32
     if (c == "h264" && mf().ok) return true;
@@ -759,6 +964,8 @@ std::unique_ptr<Video> openVideo(const std::string& path, VideoOptions o, std::s
     }
 #endif
     else v = std::make_unique<Ffmpeg>(path, std::move(o));
+#else
+    else v = std::make_unique<PhoneMp4>(path, std::move(o));
 #endif
     if (!v->error.empty()) { err = v->error; return nullptr; }
     return std::make_unique<Beside>(std::move(v), bytes);

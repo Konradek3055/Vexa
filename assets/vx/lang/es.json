@@ -470,7 +470,6 @@
   "A script tells an object what to do. The button below writes one that makes the cube jump, and puts it on the cube. You find it in the menu under Scripts and can change it.": "Un script dice a un objeto qué hacer. El botón de abajo escribe uno que hace saltar el cubo y lo pone en él. Lo encuentras en el menú, en Scripts, y puedes cambiarlo.",
   "Tap Play, then the button A. Stop the game when you have seen it.": "Toca Jugar y luego el botón A. Detén el juego cuando lo hayas visto.",
   "Open the menu at the top left and tap Save.": "Abre el menú de arriba a la izquierda y toca Guardar.",
-  "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films are made on a computer.": "En el menú, exportar el juego lo convierte en una aplicación. Hay más juegos listos para desmontar en las plantillas. Las películas se hacen en un ordenador.",
   "Go to the film section": "Ve a la sección de películas",
   "Click Film at the top in the middle. The first film is there at once, with one camera, which stands where you looked from.": "Haz clic en Película, arriba en el centro. La primera película ya está ahí, con una cámara situada donde mirabas.",
   "Choose a time": "Elige un momento",
@@ -1100,6 +1099,16 @@
   "Height map": "Mapa de alturas",
   "Depth of the relief": "Profundidad del relieve",
   "Light of rooms": "Luz de las habitaciones",
-  "Points in the air remember the light around them: it goes on from wall to wall, also where the camera does not look": "Puntos en el aire recuerdan la luz que los rodea: sigue de pared en pared, también donde la cámara no mira"
+  "Points in the air remember the light around them: it goes on from wall to wall, also where the camera does not look": "Puntos en el aire recuerdan la luz que los rodea: sigue de pared en pared, también donde la cámara no mira",
+  "Camera, clip, key": "Cámara, clip, clave",
+  "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films have a lesson of their own.": "En el menú, «Exportar el juego» hace de él una aplicación. Hay más juegos listos para desmontar en las plantillas. Las películas tienen su propia lección.",
+  "Open the menu at the top left and tap The film section. The first film is there at once, with one camera.": "Abre el menú de arriba a la izquierda y toca la sección de cine. La primera película ya está ahí, con una cámara.",
+  "Drag the marker in the numbers of the line of time to about 3 seconds.": "Arrastra el marcador por los números de la línea de tiempo hasta unos 3 segundos.",
+  "Turn and move the view with one and two fingers. The small picture shows what the camera films.": "Gira y mueve la vista con uno y dos dedos. La imagen pequeña muestra lo que filma la cámara.",
+  "Tap the plus over the small picture. The film remembers this place at this time, as a key.": "Toca el más sobre la imagen pequeña. La película recuerda este lugar en este momento, como una clave.",
+  "Tap the triangle over the line of time. The camera goes from the first key to the second.": "Toca el triángulo sobre la línea de tiempo. La cámara va de la primera clave a la segunda.",
+  "Tap Make a video. A small size is ready much sooner; the phone gets warm.": "Toca «Hacer un vídeo». Un tamaño pequeño está listo mucho antes; el teléfono se calienta.",
+  "Objects get keys in the same way: select one, choose a time and move it. More cameras, cuts, titles and sounds are behind Add.": "Los objetos reciben claves igual: selecciona uno, elige un momento y muévelo. Más cámaras, cortes, títulos y sonidos están en «Añadir».",
+  "Snapdragon GSR 2": "Snapdragon GSR 2"
  }
 }

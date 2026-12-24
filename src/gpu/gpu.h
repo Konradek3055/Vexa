@@ -86,7 +86,7 @@ struct Set { int slot = 0; std::vector<View> views; uint64_t frame = 0; virtual 
 constexpr int PASS_TEX = 10, PASS_BUF = 6, PASS_VIEWS = PASS_TEX + PASS_BUF, MAT_VIEWS = 8;
 
 /** What makes a large picture out of a small one and of the frames before: the engine itself, or a library of AMD, Intel, NVIDIA. */
-enum class Upscaler : uint8_t { Own, FSR, XeSS, DLSS };
+enum class Upscaler : uint8_t { Own, FSR, XeSS, DLSS, GSR };           // Own and GSR (Snapdragon) are shaders of the engine: every device has them
 struct Upscale {
     Texture *color = nullptr, *depth = nullptr, *motion = nullptr, *mask = nullptr;     // the scene; mask (R8): how much of a pixel is see-through
     Texture* out = nullptr;                 // the picture, made with WRITTEN
@@ -138,7 +138,7 @@ public:
     virtual void rayScene(const std::vector<RayThing>& things, Buffer* t1, Buffer* t2) { (void)things; (void)t1; (void)t2; }
 
     /** Is there such a library, and does it work on this card? The first question loads it. */
-    virtual bool can(Upscaler u) { return u == Upscaler::Own; }
+    virtual bool can(Upscaler u) { return u == Upscaler::Own || u == Upscaler::GSR; }
     virtual std::string name(Upscaler) { return ""; }
     virtual std::string why(Upscaler) { return ""; }              // what is missing, when it cannot
     std::string instead;                                          // why it is not the API that would have come first

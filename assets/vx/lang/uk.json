@@ -470,7 +470,6 @@
   "A script tells an object what to do. The button below writes one that makes the cube jump, and puts it on the cube. You find it in the menu under Scripts and can change it.": "Скрипт каже об'єкту, що робити. Кнопка нижче напише такий, що куб стрибає, і поставить його на куб. Він є в меню, у Скриптах, його можна змінювати.",
   "Tap Play, then the button A. Stop the game when you have seen it.": "Торкнися Грати, а потім кнопки A. Зупини гру, коли побачиш, що працює.",
   "Open the menu at the top left and tap Save.": "Відкрий меню вгорі ліворуч і торкнися Зберегти.",
-  "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films are made on a computer.": "У меню експорт гри зробить із неї застосунок. Більше готових ігор, які можна розібрати, є в шаблонах. Фільми роблять на комп'ютері.",
   "Go to the film section": "Перейди до розділу фільмів",
   "Click Film at the top in the middle. The first film is there at once, with one camera, which stands where you looked from.": "Натисни Фільм угорі посередині. Перший фільм уже там, з однією камерою, яка стоїть там, звідки ти дивився.",
   "Choose a time": "Вибери час",
@@ -1100,6 +1099,16 @@
   "Height map": "Карта висот",
   "Depth of the relief": "Глибина рельєфу",
   "Light of rooms": "Світло приміщень",
-  "Points in the air remember the light around them: it goes on from wall to wall, also where the camera does not look": "Точки в повітрі пам'ятають світло навколо: воно йде від стіни до стіни, навіть там, куди камера не дивиться"
+  "Points in the air remember the light around them: it goes on from wall to wall, also where the camera does not look": "Точки в повітрі пам'ятають світло навколо: воно йде від стіни до стіни, навіть там, куди камера не дивиться",
+  "Camera, clip, key": "Камера, кліп, ключ",
+  "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films have a lesson of their own.": "У меню «Експорт гри» робить із цього застосунок. Більше готових ігор, які можна розібрати, є в шаблонах. Фільми мають окремий урок.",
+  "Open the menu at the top left and tap The film section. The first film is there at once, with one camera.": "Відкрий меню вгорі ліворуч і торкнися розділу фільмів. Перший фільм уже там, з однією камерою.",
+  "Drag the marker in the numbers of the line of time to about 3 seconds.": "Перетягни позначку на числах лінії часу приблизно до 3 секунд.",
+  "Turn and move the view with one and two fingers. The small picture shows what the camera films.": "Обертай і рухай вид одним і двома пальцями. Мала картинка показує, що знімає камера.",
+  "Tap the plus over the small picture. The film remembers this place at this time, as a key.": "Торкнися плюса над малою картинкою. Фільм запам'ятає це місце в цей час як ключ.",
+  "Tap the triangle over the line of time. The camera goes from the first key to the second.": "Торкнися трикутника над лінією часу. Камера перейде від першого ключа до другого.",
+  "Tap Make a video. A small size is ready much sooner; the phone gets warm.": "Торкнися «Зробити відео». Малий розмір готовий значно швидше; телефон нагріється.",
+  "Objects get keys in the same way: select one, choose a time and move it. More cameras, cuts, titles and sounds are behind Add.": "Об'єкти отримують ключі так само: вибери один, вибери час і перемісти його. Більше камер, склейок, титрів і звуків — під «Додати».",
+  "Snapdragon GSR 2": "Snapdragon GSR 2"
  }
 }

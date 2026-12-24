@@ -39,7 +39,16 @@ const Step PHONE[] = {
     {"Give it a behaviour", "A script tells an object what to do. The button below writes one that makes the cube jump, and puts it on the cube. You find it in the menu under Scripts and can change it.", ""},
     {"Try it", "Tap Play, then the button A. Stop the game when you have seen it.", "play"},
     {"Save", "Open the menu at the top left and tap Save.", "menu"},
-    {"That is a game", "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films are made on a computer.", ""},
+    {"That is a game", "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films have a lesson of their own.", ""},
+};
+const Step PHONE_FILM[] = {
+    {"Go to the film section", "Open the menu at the top left and tap The film section. The first film is there at once, with one camera.", "menu"},
+    {"Choose a time", "Drag the marker in the numbers of the line of time to about 3 seconds.", "Timeline"},
+    {"Move the camera", "Turn and move the view with one and two fingers. The small picture shows what the camera films.", ""},
+    {"Put the camera here", "Tap the plus over the small picture. The film remembers this place at this time, as a key.", "here"},
+    {"Look at it", "Tap the triangle over the line of time. The camera goes from the first key to the second.", "run"},
+    {"Make a video", "Tap Make a video. A small size is ready much sooner; the phone gets warm.", "video"},
+    {"That is a film", "Objects get keys in the same way: select one, choose a time and move it. More cameras, cuts, titles and sounds are behind Add.", ""},
 };
 const Step FILM[] = {
     {"Go to the film section", "Click Film at the top in the middle. The first film is there at once, with one camera, which stands where you looked from.", "film"},
@@ -128,8 +137,8 @@ void Editor::guideScript() {
 void Editor::guideFrame(float dt) {
     Guide& g = guide;
     if (g.lesson < 0) return;
-    const Step* steps = g.lesson ? FILM : shell.phone ? PHONE : GAME;
-    const int count = g.lesson ? IM_ARRAYSIZE(FILM) : shell.phone ? IM_ARRAYSIZE(PHONE) : IM_ARRAYSIZE(GAME);
+    const Step* steps = g.lesson ? shell.phone ? PHONE_FILM : FILM : shell.phone ? PHONE : GAME;
+    const int count = g.lesson ? shell.phone ? IM_ARRAYSIZE(PHONE_FILM) : IM_ARRAYSIZE(FILM) : shell.phone ? IM_ARRAYSIZE(PHONE) : IM_ARRAYSIZE(GAME);
     g.step = std::clamp(g.step, 0, count - 1);
     const Step& s = steps[g.step];
     const bool last = g.step == count - 1;
@@ -142,7 +151,7 @@ void Editor::guideFrame(float dt) {
     float r[4] = {};
     if (auto it = g.marks.find(s.where); it != g.marks.end() && it->second[4] >= (float)ImGui::GetFrameCount() - 1) { for (int i = 0; i < 4; i++) r[i] = it->second[(size_t)i]; r[0] -= 4; r[1] -= 4; r[2] += 4; r[3] += 4; }
     else if (*s.where && s.where[0] >= 'A' && s.where[0] <= 'Z')
-        if (const ImGuiWindow* w = ImGui::FindWindowByName(filmOn() ? (std::string("###") + s.where + "Film").c_str() : W(s.where)); w && w->WasActive && !w->Hidden) { r[0] = w->Pos.x + 2; r[1] = w->Pos.y + 2; r[2] = w->Pos.x + w->Size.x - 2; r[3] = w->Pos.y + w->Size.y - 2; }
+        if (const ImGuiWindow* w = ImGui::FindWindowByName(filmOn() && !shell.phone ? (std::string("###") + s.where + "Film").c_str() : W(s.where)); w && w->WasActive && !w->Hidden) { r[0] = w->Pos.x + 2; r[1] = w->Pos.y + 2; r[2] = w->Pos.x + w->Size.x - 2; r[3] = w->Pos.y + w->Size.y - 2; }
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     if (r[2] > r[0] && g.done == 0 && !popup) {
         const float p = 0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 4);
@@ -151,10 +160,12 @@ void Editor::guideFrame(float dt) {
 
     // ---- the card
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float width = std::min(372.0f, vp->Size.x - shell.edge[0] - shell.edge[2] - 24);
+    const bool lying = shell.phone && vp->Size.x > vp->Size.y, over = lying && g.lesson && filmOn();      // beside the small picture of the camera
+    const float width = std::min(over ? 310.0f : 372.0f, vp->Size.x - shell.edge[0] - shell.edge[2] - 24);
     // on a phone it stays over the sheets, at the top in the middle; while something else is done there it goes away
-    if (shell.phone && (drawer || (!sheet.empty() && g.step != 3)) && g.done == 0) return;
-    if (shell.phone && vp->Size.x > vp->Size.y) ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x - shell.edge[2] - 70, vp->Pos.y + shell.edge[1] + 14), ImGuiCond_Always, ImVec2(1, 0));
+    if (shell.phone && (drawer || (!sheet.empty() && (g.step != 3 || g.lesson)) || (g.lesson && room && room->showRender)) && g.done == 0) return;
+    if (over) ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + shell.edge[0] + 232, vp->Pos.y + shell.edge[1] + 8), ImGuiCond_Always);
+    else if (lying) ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x - shell.edge[2] - 70, vp->Pos.y + shell.edge[1] + 14), ImGuiCond_Always, ImVec2(1, 0));
     else if (shell.phone) ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + shell.edge[1] + 68), ImGuiCond_Always, ImVec2(0.5f, 0));
     else if (!g.placed) ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * (g.lesson ? 0.32f : 0.5f), vp->WorkPos.y + vp->WorkSize.y * 0.60f), ImGuiCond_Always, ImVec2(0.5f, 1));
     g.placed = true;
@@ -186,14 +197,14 @@ void Editor::guideFrame(float dt) {
         ImGui::Dummy(ImVec2(0, 6));
         if (g.lesson == 0 && g.step == 6 && g.done == 0) { if (ImGui::Button("Write it for me", ImVec2(-1, 32))) guideScript(); ImGui::Dummy(ImVec2(0, 2)); }
         if (g.done > 0) { const ImVec2 p = ImGui::GetCursorScreenPos(); c->AddLine(ImVec2(p.x + 2, p.y + 14), ImVec2(p.x + 8, p.y + 20), IM_COL32(120, 220, 130, 255), 3); c->AddLine(ImVec2(p.x + 8, p.y + 20), ImVec2(p.x + 19, p.y + 7), IM_COL32(120, 220, 130, 255), 3); }
-        else if (ImGui::Button(last ? L("Close") : L("End the lesson"), ImVec2(130, 28))) g.lesson = -1;
+        else if (ImGui::Button(last || over ? L("Close") : L("End the lesson"), ImVec2(over ? 82.0f : 130.0f, 28))) g.lesson = -1;
         ImGui::SameLine(width - 18 - 176);
         ImGui::BeginDisabled(g.step == 0);
         if (ImGui::Button("Back", ImVec2(84, 28))) { g.step--; g.age = 0; guideBegin(); }
         ImGui::EndDisabled();
         ImGui::SameLine(0, 8);
         if (!last) { if (ImGui::Button("Skip", ImVec2(84, 28))) { if (g.lesson == 0 && g.step == 1) g.cube = 0; g.step++; g.age = 0; guideBegin(); } }
-        else if (g.lesson == 0 && !shell.phone) { if (ImGui::Button("Films", ImVec2(84, 28))) startLesson(1); }
+        else if (g.lesson == 0) { if (ImGui::Button("Films", ImVec2(84, 28))) startLesson(1); }
         else ImGui::Dummy(ImVec2(84, 28));
     }
     ImGui::End();

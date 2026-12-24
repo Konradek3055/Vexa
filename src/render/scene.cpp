@@ -293,7 +293,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -1507,7 +1507,15 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- the picture becomes smooth, glows, gets its tones
     Texture* result = v.history[v.now & 1];
     bool grown = false;
-    if (smooth && upscaler != Upscaler::Own && dev.can(upscaler)) {                    // what this API cannot do stays chosen for one that can
+    if (smooth && upscaler == Upscaler::GSR && W <= outW) {
+        if (!v.moved) v.moved = dev.texture({W, H, Format::RGBA16F, 1, 1, SAMPLED | TARGET, false, "movement"});
+        const float m[16] = {2 * std::atan((float)W / (float)H / py)};
+        full("gsrMovePs", {v.depth, v.motion}, m, sizeof m, {v.moved}, Format::RGBA16F, Blend::Off, "upscaling");
+        const float k[16] = {v.hasLast && v.last != v.grown && v.grownLast == (int)upscaler ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 0.3f};
+        full("gsrPs", {v.color, v.history[(v.now + 1) & 1], v.moved}, k, sizeof k, {result}, COLOR, Blend::Off, "upscaling");
+        v.grownLast = (int)upscaler;
+        grown = true;
+    } else if (smooth && upscaler != Upscaler::Own && upscaler != Upscaler::GSR && dev.can(upscaler)) {                    // what this API cannot do stays chosen for one that can
         if (!v.grown) v.grown = dev.texture({std::max(W, outW), std::max(H, outH), COLOR, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "upscaled"});
         if (!v.glass) v.glass = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "see-through"});
         full("maskOfPs", {v.color}, nullptr, 0, {v.glass}, Format::R8, Blend::Off, "upscaling");
@@ -1524,6 +1532,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             else result = v.grown;
         } else v.grownLast = -1;
     }
+    if (!grown) v.grownLast = -1;
     if (grown) {}
     else if (!smooth && !grow) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");          // every pixel as it was drawn
     else {

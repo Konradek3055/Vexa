@@ -31,6 +31,7 @@ struct FilmRoom {
     double from = -0.25;                // time at the left edge
     float zoom = 90, side = 236, scroll = 0, width = 0;       // pixels for a second, width of the names
     bool curves = false;
+    bool pinching = false;              // phones: two fingers lie on the line of time, not on the scene
     std::set<std::string> folded;
     struct Pick { int track; std::string prop; double t; bool operator<(const Pick& o) const { return track != o.track ? track < o.track : prop != o.prop ? prop < o.prop : t < o.t - 1e-5; } };
     std::set<Pick> keys;                // that are selected

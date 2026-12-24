@@ -1,6 +1,7 @@
 // Editor of VX Engine on a phone: the scene fills the screen, round buttons lie on it, the panels of the big editor slide in as
 // sheets. Works with a finger; the same code runs on a PC with --phone, to try it out.
 #include "editor.h"
+#include "editor_film.h"
 #include "settings.h"
 
 #include <imgui.h>
@@ -141,7 +142,7 @@ void Editor::phoneMenu() {
         ImGui::TextDisabled("Quality");
         const char* levels[] = {"Low", "Medium", "High", "Ultra"};
         int q = renderer.quality.level;
-        for (int i = 0; i < 4; i++) { if (i % 3) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(levels[i]), q == i)) setQuality(i); }
+        for (int i = 0; i < 4; i++) { if (i % 2) ImGui::SameLine(120); if (ImGui::RadioButton(L(levels[i]), q == i)) setQuality(i); }
         if (dev.caps().rayQuery && ImGui::TreeNode("Ray tracing")) { raysMenu(); ImGui::TreePop(); }
         if (ImGui::TreeNode("Upscaling")) { upscalingMenu(); ImGui::TreePop(); }
         ImGui::Checkbox("Grid", &showGrid);
@@ -164,6 +165,13 @@ void Editor::phoneMenu() {
     if (item("play", "Export the game")) showBuild = true;
     if (two) quality();
     if (two) ImGui::TableNextColumn(); else ImGui::Separator();
+    if (item("film", filmOn() ? "The game section" : "The film section")) showFilm(!filmOn());
+    if (filmOn()) {
+        if (item("camera", "Camera, clip, key")) sheet = "Film";
+        if (item("save", "Make a video")) room->showRender = true;
+        if (item("cube", "Record physics")) room->askPhysics = true;
+        ImGui::Separator();
+    }
     if (item("tree", "Hierarchy")) sheet = "Hierarchy";
     if (item("light", "Light and weather")) wantLight = true;
     if (item("cube", manyTaps ? "Select one at a time" : "Select several")) manyTaps = !manyTaps;
@@ -177,6 +185,7 @@ void Editor::phoneMenu() {
     if (item("grid", "Profiler")) sheet = "Profiler";
     if (item("sliders", "Settings")) sheet = "Settings";
     if (item("cube", "Lesson: the first game")) { sheet.clear(); startLesson(0); }
+    if (item("film", "Lesson: the first film")) { sheet.clear(); startLesson(1); }
     if (two) ImGui::EndTable(); else quality();
     ImGui::PopStyleVar();
 }
@@ -188,6 +197,15 @@ void Editor::phoneFrame(float dt) {
     fingerScroll();
     longPress();
     gameTicked = false;
+    // the film has its line of time under the scene; upright a sheet takes its place
+    const bool films = filmOn() && !play, lies = size.x > size.y;
+    const float safe = size.y - shell.edge[1] - shell.edge[3];
+    const bool line = films && (lies || sheet.empty());
+    const float lineH = !line ? 0 : lies ? std::clamp(safe * 0.46f, 150.0f, 320.0f) : std::clamp(safe * 0.42f, 190.0f, 460.0f);
+    if (films) {
+        room->pinching = shell.fingers >= 2 && shell.touches.size() >= 2 && line && (shell.touches[0].y + shell.touches[1].y) * 0.5f > at.y + size.y - shell.edge[3] - lineH;
+        filmBegin(dt);
+    }
     // ---- the game fills the screen
     if (play) {
         sheetAt = at; sheetSize = size;
@@ -195,7 +213,7 @@ void Editor::phoneFrame(float dt) {
         play->setTouchUi(true);
         gameView(dt);
         ImGui::PopStyleVar();
-    } else { sheetAt = at; sheetSize = size; sceneView(dt); }
+    } else { sheetAt = at; sheetSize = ImVec2(size.x, size.y - (line ? lineH + shell.edge[3] : 0)); sceneView(dt); }
     // the scene lies under the hole of the camera, what is pressed and read does not
     const ImVec2 all0 = at, all1(at.x + size.x, at.y + size.y);
     at.x += shell.edge[0]; at.y += shell.edge[1];
@@ -205,6 +223,7 @@ void Editor::phoneFrame(float dt) {
     const float B = 46, M = 14, G = 8;
     const bool tall = size.y > size.x;
     // ---- what lies on the scene
+    const float low = at.y + size.y - lineH;                 // where the scene ends
     auto bar = [&](const char* name, ImVec2 p, ImVec2 s) { ImGui::SetNextWindowPos(p); ImGui::SetNextWindowSize(s); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0)); ImGui::Begin(name, nullptr, bare | ImGuiWindowFlags_NoBackground); ImGui::PopStyleVar(); };
     if (play) {
         bar("##playing", ImVec2(at.x + size.x * 0.5f - B - G / 2, at.y + M), ImVec2(B * 2 + G, B));
@@ -214,7 +233,7 @@ void Editor::phoneFrame(float dt) {
         guideFrame(dt);
         return;
     }
-    const bool full = !sheet.empty() && sheet != "Hierarchy" && sheet != "World" && sheet != "Inspector";
+    const bool full = !sheet.empty() && sheet != "Hierarchy" && sheet != "World" && sheet != "Inspector" && sheet != "Film";
     const float side = tall ? size.x : std::min(330.0f, size.x * 0.42f);
     if (!full) {
         bar("##top", ImVec2(at.x + M, at.y + M), ImVec2(B * 4 + G * 3, B));
@@ -224,7 +243,7 @@ void Editor::phoneFrame(float dt) {
         if (phoneButton("undo", "undo", at.x + M + (B + G) * 2, at.y + M, B, false, "Undo")) doUndo();
         if (phoneButton("redo", "redo", at.x + M + (B + G) * 3, at.y + M, B, false, "Redo")) doRedo();
         ImGui::End();
-        const float y = at.y + size.y - M - B;
+        const float y = low - M - B;
         const bool leftOpen = drawer || sheet == "Hierarchy";
         if (!(tall && (!sheet.empty() || drawer))) {
             const float x = at.x + M + (leftOpen ? side : 0);
@@ -244,13 +263,23 @@ void Editor::phoneFrame(float dt) {
                 ImGui::EndPopup();
             }
             ImGui::End();
+            if (!films) {
             const float px = at.x + size.x - (sheet == "Inspector" || sheet == "World" ? side : 0) - M - 66;
             bar("##play", ImVec2(px, y), ImVec2(66, B));
             if (phoneButton("play", "play", px, y, B, true, "Play", 66)) { sheet.clear(); drawer = false; startPlay(); }
             guideMark("play");
             ImGui::End();
+            }
         }
-        if (selected && sheet != "Inspector" && sheet != "World") {
+        if (films && sheet != "Inspector" && sheet != "World" && sheet != "Film") {
+            const float x = at.x + size.x - M - B;
+            const int n = selected ? 3 : 1;
+            bar("##sel", ImVec2(x - (float)(n - 1) * (B + G), at.y + M), ImVec2(B * (float)n + G * (float)(n - 1), B));
+            if (phoneButton("film", "camera", x, at.y + M, B, false, "Film")) sheet = "Film";
+            if (selected && phoneButton("props", "sliders", x - B - G, at.y + M, B, false, "Inspector")) sheet = "Inspector";
+            if (selected && phoneButton("bin", "bin", x - (B + G) * 2, at.y + M, B, false, "Delete")) deleteThese(chosen());
+            ImGui::End();
+        } else if (selected && !films && sheet != "Inspector" && sheet != "World") {
             const float x = at.x + size.x - M - B;
             bar("##sel", ImVec2(x, at.y + M), ImVec2(B, B * 2 + G));
             if (phoneButton("props", "sliders", x, at.y + M, B, false, "Inspector")) sheet = "Inspector";
@@ -261,10 +290,17 @@ void Editor::phoneFrame(float dt) {
         if (statusTime > 0) {
             const ImVec2 t = ImGui::CalcTextSize(statusMsg.c_str(), nullptr, false, size.x * 0.6f);
             ImDrawList* d = ImGui::GetForegroundDrawList();
-            const ImVec2 p(at.x + (size.x - t.x) * 0.5f, at.y + size.y - M - B - t.y - 24);
+            const ImVec2 p(at.x + (size.x - t.x) * 0.5f, low - M - B - t.y - 24);
             d->AddRectFilled(ImVec2(p.x - 12, p.y - 7), ImVec2(p.x + t.x + 12, p.y + t.y + 7), IM_COL32(25, 28, 33, 235), 9);
             d->AddText(nullptr, 0, p, IM_COL32(236, 238, 242, 255), statusMsg.c_str(), nullptr, size.x * 0.6f);
         }
+    }
+
+    // ---- the line of time
+    if (line && !full) {
+        const float l = lies && (sheet == "Hierarchy" || drawer) ? std::min(side, size.x * 0.42f) : 0, r = lies && (sheet == "Inspector" || sheet == "World" || sheet == "Film") ? side : 0;
+        sheetAt = ImVec2(at.x + l, low); sheetSize = ImVec2(size.x - l - r, lineH);
+        timelinePanel();
     }
 
     // ---- sheets
@@ -296,11 +332,11 @@ void Editor::phoneFrame(float dt) {
         if (ImGui::IsMouseClicked(0) && io.MousePos.x > at.x + wide) drawer = false;
     }
     if (sheet == "Hierarchy") { sheetAt = ImVec2(at.x, at.y + (tall ? size.y * 0.55f : 0)); sheetSize = ImVec2(side, tall ? size.y * 0.45f : size.y); hierarchy(); fillAround(sheetAt.x, sheetAt.y, sheetAt.x + sheetSize.x, sheetAt.y + sheetSize.y); if (backAt(at.x + side - 48, sheetAt.y + 10)) sheet.clear(); }
-    else if (sheet == "Inspector" || sheet == "World") {
+    else if (sheet == "Inspector" || sheet == "World" || sheet == "Film") {
         if (sheet == "Inspector" && !selected) sheet.clear();
         else {
             sheetAt = ImVec2(at.x + size.x - side, at.y + (tall ? size.y * 0.55f : 0)); sheetSize = ImVec2(side, tall ? size.y * 0.45f : size.y);
-            if (sheet == "World") worldSettings(); else inspector();
+            if (sheet == "World") worldSettings(); else if (sheet == "Film") filmPanel(); else inspector();
             fillAround(sheetAt.x, sheetAt.y, sheetAt.x + sheetSize.x, sheetAt.y + sheetSize.y);
             if (backAt(at.x + size.x - 48, sheetAt.y + 10)) sheet.clear();
         }
@@ -331,7 +367,10 @@ void Editor::phoneFrame(float dt) {
     if (wantLight && !play) { wantLight = false; ImGui::OpenPopup("light and weather"); }
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, at.y + size.y - 10), ImGuiCond_Always, ImVec2(0.5f, 1));
     if (ImGui::BeginPopup("light and weather")) { lightPanel(); ImGui::EndPopup(); }
+    if (line && !full && !drawer && sheet.empty()) fillAround(at.x, low, at.x + size.x, at.y + size.y);
+    if (films) filmEnd();
     dialogs();
+    if (films && filmOn()) filmDialogs();
     finder();
     arrangeWindow();
     guideFrame(dt);

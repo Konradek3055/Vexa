@@ -95,7 +95,7 @@ static int run(int argc, char** argv) {
         if (const char* k = getenv("VXE_RAYS")) r.rayWish = atoi(k);
         if (const char* k = getenv("VXE_RAY_PART")) { const std::string s = k; const bool off = s[0] == '-'; if (const int p = vxe::rayPart(s.substr(off)); p >= 0) r.rayParts.on[p] = !off; }
         if (const char* k = getenv("VXE_SCALE")) r.quality.scale = (float)atof(k);
-        if (const char* k = getenv("VXE_UPSCALER")) { r.upscaler = std::string(k) == "fsr" ? vxe::gpu::Upscaler::FSR : std::string(k) == "xess" ? vxe::gpu::Upscaler::XeSS : vxe::gpu::Upscaler::Own; if (!dev->can(r.upscaler)) { for (auto& m : dev->messages) fprintf(stderr, "! %s\n", m.c_str()); fprintf(stderr, "%s does not work here\n", k); return 3; } fprintf(stderr, "%s\n", dev->name(r.upscaler).c_str()); }
+        if (const char* k = getenv("VXE_UPSCALER")) { r.upscaler = std::string(k) == "fsr" ? vxe::gpu::Upscaler::FSR : std::string(k) == "gsr" ? vxe::gpu::Upscaler::GSR : std::string(k) == "xess" ? vxe::gpu::Upscaler::XeSS : vxe::gpu::Upscaler::Own; if (!dev->can(r.upscaler)) { for (auto& m : dev->messages) fprintf(stderr, "! %s\n", m.c_str()); fprintf(stderr, "%s does not work here\n", k); return 3; } fprintf(stderr, "%s\n", dev->name(r.upscaler).c_str()); }
         vxe::ViewState view;
         vxe::SceneAssets assets;
         vxe::gpu::Texture* target = dev->texture({W, H, vxe::gpu::Format::RGBA8, 1, 1, vxe::gpu::SAMPLED | vxe::gpu::TARGET, false, "picture"});

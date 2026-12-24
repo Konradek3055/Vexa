@@ -927,14 +927,14 @@ void Engine::bind() {
         vm.fail("ValueError", "ray_option: sun, lamps, reflections, light, haze, mirrors, glass, corners, soft_lamps or rooms");
         return Value::nil();
     });
-    // upscaling("vexa" | "fsr" | "xess" | "dlss", size): the scene is drawn smaller than the picture, size 0.33 … 1 of its width and height; what a PC does not have is done by the engine
+    // upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size): the scene is drawn smaller than the picture, size 0.33 … 1 of its width and height; what a PC does not have is done by the engine
     def("upscaling", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
-        static const char* names[] = {"vexa", "fsr", "xess", "dlss"};
+        static const char* names[] = {"vexa", "fsr", "xess", "dlss", "gsr"};
         if (const Value by = argOrKw(argc, a, 0, k, "by"); !by.isNil()) {
             const std::string n = vm.toStr(by);
             int found = -1;
-            for (int i = 0; i < 4; i++) if (n == names[i]) found = i;
-            if (found < 0) vm.fail("ValueError", "upscaling: vexa, fsr, xess or dlss");
+            for (int i = 0; i < 5; i++) if (n == names[i]) found = i;
+            if (found < 0) vm.fail("ValueError", "upscaling: vexa, fsr, xess, dlss or gsr");
             fd.upscaler = found;
         }
         const double size = num(vm, argc, a, 1, k, "size", fd.sceneSize);

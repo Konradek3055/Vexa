@@ -237,10 +237,10 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     (void)api;
 #endif
     using gpu::Upscaler;
-    const Upscaler all[] = {Upscaler::Own, Upscaler::FSR, Upscaler::XeSS, Upscaler::DLSS};
-    const Upscaler now = (Upscaler)std::clamp((int)r.s["upscaler"].num(0), 0, 3);
+    const Upscaler all[] = {Upscaler::Own, Upscaler::FSR, Upscaler::XeSS, Upscaler::DLSS, Upscaler::GSR};
+    const Upscaler now = (Upscaler)std::clamp((int)r.s["upscaler"].num(0), 0, 4);
     r.label("Upscaling");
-    const auto called = [&](Upscaler u) { const std::string n = dev.name(u); return !n.empty() ? n : std::string(u == Upscaler::FSR ? "AMD FSR" : u == Upscaler::XeSS ? "Intel XeSS" : u == Upscaler::DLSS ? "NVIDIA DLSS" : "Vexa"); };
+    const auto called = [&](Upscaler u) { const std::string n = dev.name(u); return !n.empty() ? n : std::string(u == Upscaler::FSR ? "AMD FSR" : u == Upscaler::XeSS ? "Intel XeSS" : u == Upscaler::DLSS ? "NVIDIA DLSS" : u == Upscaler::GSR ? "Snapdragon GSR 2" : "Vexa"); };
     if (ImGui::BeginCombo("##upscaler", called(dev.can(now) ? now : Upscaler::Own).c_str())) {
         for (Upscaler u : all) {
             if (shell.phone && !dev.can(u)) continue;
@@ -450,7 +450,7 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     if (page <= Scripts) {
         ImGui::Dummy(ImVec2(0, 14));
         if (ImGui::Button("This page as it was at first")) {
-            static const std::vector<const char*> of[] = {{"language", "accent", "autosave", "undo_steps", "open_last", "save_before_play", "opening"}, {"quality", "rays", "ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
+            static const std::vector<const char*> of[] = {{"language", "accent", "autosave", "undo_steps", "open_last", "save_before_play", "opening"}, {"quality", "rays", "ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps", "ray_on_rooms", "upscaler", "scene_size", "fps", "frame_limit", "rest"},
                 {"fly_speed", "mouse", "mouse_reversed", "wheel", "grid", "snap", "snap_move", "snap_rot", "snap_scale", "show_colliders", "handles"},
                 {"code_size", "code_lines", "code_tab", "code_complete", "code_pairs", "code_numbers", "code_wrap", "code_spaces", "code_fold", "code_map"}};
             for (const char* k : of[page]) r.s.erase(k);

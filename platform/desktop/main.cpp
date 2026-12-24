@@ -129,8 +129,8 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         // who makes the picture large: as the project says, as far as this PC has it
         const std::string by = proj["settings"]["upscaler"].str("vexa");
         using gpu::Upscaler;
-        const std::pair<const char*, Upscaler> all[] = {{"dlss", Upscaler::DLSS}, {"xess", Upscaler::XeSS}, {"fsr", Upscaler::FSR}};
-        for (auto& [n, u] : all) if ((by == n || by == "auto") && r.upscaler == Upscaler::Own && dev->can(u)) r.upscaler = u;
+        const std::pair<const char*, Upscaler> all[] = {{"dlss", Upscaler::DLSS}, {"xess", Upscaler::XeSS}, {"fsr", Upscaler::FSR}, {"gsr", Upscaler::GSR}};
+        for (auto& [n, u] : all) if ((by == n || (by == "auto" && u != Upscaler::GSR)) && r.upscaler == Upscaler::Own && dev->can(u)) r.upscaler = u;
         r.size = std::clamp((float)proj["settings"]["scene_size"].num(0), 0.0f, 1.0f);
         if (r.size > 0) r.size = std::max(r.size, 0.33f);
         if ((game && look.intro) || getenv("VXE_INTRO")) show(win, *dev, r, INTRO, INTRO_SECONDS, true);

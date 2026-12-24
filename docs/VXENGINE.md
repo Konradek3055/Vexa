@@ -200,8 +200,8 @@ the texts to translate, the file goes beside the others and appears in the list.
   of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the
   red light that film gets around bright things. In the editor: *World → Film look*, with *Like a film* for all of it at once; films can change them over time.
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
-* `upscaling("vexa" | "fsr" | "xess" | "dlss", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames. Vexa's own works
-  everywhere, FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
+* `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames. Vexa's own and
+  Snapdragon GSR 2 (Qualcomm, the cheapest one, meant for phones; it works on every card) work everywhere, FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
 * 2D: `sprite("hero.png", x, y, w, h, cols=4, frame=k, flip=True)`, `image_size()`, `pixel_art()`.
 
 * Ready surfaces that the engine paints itself, for `texture` and `normal_map`, without files: grass, rock, dirt, sand, snow, gravel, moss, bricks, planks,

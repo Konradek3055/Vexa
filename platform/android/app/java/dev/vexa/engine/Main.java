@@ -147,7 +147,7 @@ public class Main extends NativeActivity {
     void export(final String path) {
         runOnUiThread(() -> {
             saving = path;
-            final Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, new File(path).getName());
+            final Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(path.endsWith(".mp4") ? "video/mp4" : path.endsWith(".gif") ? "image/gif" : "application/octet-stream").putExtra(Intent.EXTRA_TITLE, new File(path).getName());
             try { startActivityForResult(i, SAVE); } catch (Exception e) { picked("!This phone has no file chooser"); }
         });
     }

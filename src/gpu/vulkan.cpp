@@ -343,7 +343,7 @@ public:
         if (!scaler) scaler = std::make_unique<ArmUpscaler>(f.gipa, inst, phys, dev, [this](std::string t) { messages.push_back(std::move(t)); }, phone);
         return scaler->works() ? scaler.get() : nullptr;
     }
-    bool can(Upscaler u) override { return u == Upscaler::Own || (u == Upscaler::FSR && arm()); }
+    bool can(Upscaler u) override { return u == Upscaler::Own || u == Upscaler::GSR || (u == Upscaler::FSR && arm()); }
     std::string name(Upscaler u) override { return u == Upscaler::FSR && arm() ? "Arm ASR (FSR 2)" : ""; }
     bool upscale(Upscaler u, const Upscale& d) override {
         if (u != Upscaler::FSR || !arm()) return false;

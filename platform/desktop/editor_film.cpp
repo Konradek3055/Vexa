@@ -41,7 +41,7 @@ const char* const EASE_NAMES[] = {"Smooth", "Even", "Jump", "Begins slowly", "En
 const ImU32 PART[4] = {IM_COL32(232, 84, 84, 255), IM_COL32(120, 200, 80, 255), IM_COL32(84, 144, 255, 255), IM_COL32(210, 210, 210, 255)};
 #define HOT accent32()
 constexpr ImU32 KEY = IM_COL32(222, 226, 234, 255), DIM = IM_COL32(140, 147, 160, 255), TEXT = IM_COL32(214, 218, 226, 255);
-constexpr float ROW = 24, RULER = 26;
+float ROW = 24, RULER = 26;                 // larger for fingers
 
 const Prop* propOf(const Json& track, const std::string& key) {
     const auto in = [&](const Prop* p, size_t n) -> const Prop* { for (size_t i = 0; i < n; i++) if (key == p[i].key) return p + i; return nullptr; };
@@ -75,9 +75,10 @@ void Editor::filmChanged() { room->stale = true; room->version++; }
 
 /** Between the two sections. */
 void Editor::showFilm(bool on) {
-    if (shell.phone || filmOn() == on) return;
+    if (filmOn() == on) return;
+    if (shell.phone) { sheet.clear(); drawer = false; }
     if (play) stopPlay();
-    if (!room) room = std::make_unique<FilmRoom>();
+    if (!room) { room = std::make_unique<FilmRoom>(); if (shell.phone) { room->side = 168; room->level = 1; ROW = 34; RULER = 34; } }
     FilmRoom& r = *room;
     r.on = on;
     r.playing = false;
@@ -413,7 +414,7 @@ void Editor::filmLines(FrameData& fd) {
 void Editor::filmOverlay(ImVec2 origin, float w, float h) {
     FilmRoom& r = *room;
     ImDrawList* d = ImGui::GetWindowDrawList();
-    const float k = (float)r.film.width / (float)r.film.height, share = r.preview == 2 ? 0.6f : 0.32f, bar = 28, pad = 10;
+    const float k = (float)r.film.width / (float)r.film.height, share = r.preview == 2 ? 0.6f : 0.32f, bar = shell.phone ? 38 : 28, pad = 10, big = shell.phone ? 1.4f : 1;
     const bool shown = r.preview > 0 && r.shot.any;
     float W = 250, H = 0;
     if (shown) {
@@ -422,18 +423,19 @@ void Editor::filmOverlay(ImVec2 origin, float w, float h) {
         W = std::floor(std::max(W, 120.0f)); H = std::floor(W / k);
         filmPicture((int)W, (int)H);
     }
-    const float wide = std::max(W, 250.0f);
+    const float wide = std::max(W, shell.phone ? 262.0f : 250.0f);
     const ImVec2 b(origin.x + w - pad, origin.y + h - pad), a(b.x - wide, b.y - H - bar);
     r.insetA = a; r.insetB = b;
     d->AddRectFilled(a, b, IM_COL32(20, 21, 24, 240), 6);
     if (shown && filmRT.color) d->AddImage((ImTextureID)(intptr_t)filmRT.color, ImVec2(b.x - wide * 0.5f - W * 0.5f, b.y - H), ImVec2(b.x - wide * 0.5f + W * 0.5f, b.y));
     d->AddRect(a, b, accent32(200), 6, 0, 1.5f);
     const std::string name = r.shot.any ? r.film.cameraAt(r.t) : std::string(T("The film has no camera"));
-    d->PushClipRect(a, ImVec2(b.x - 126, b.y), true);
-    d->AddText(ImVec2(a.x + 10, a.y + 6), IM_COL32(230, 232, 236, 255), name.c_str());
+    d->PushClipRect(a, ImVec2(b.x - 126 * big, b.y), true);
+    d->AddText(ImVec2(a.x + 10, a.y + (bar - ImGui::GetFontSize()) * 0.5f), IM_COL32(230, 232, 236, 255), name.c_str());
     d->PopClipRect();
     float x = b.x - 4;
     const auto button = [&](const char* id, const char* text, const char* tip, float size, bool on) {
+        size *= big;
         x -= size;
         ImGui::SetCursorScreenPos(ImVec2(x, a.y + 3));
         ImGui::SetNextItemAllowOverlap();
@@ -649,7 +651,19 @@ void Editor::timelinePanel() {
     ImGuiIO& io = ImGui::GetIO();
     r.width = ImGui::GetContentRegionAvail().x;
     // ---- which film, and how it runs
-    ImGui::SetNextItemWidth(150);
+    // a narrow phone has two lines of buttons
+    const auto beside = [&](float gap, float size) { ImGui::SameLine(0, gap); if (shell.phone && ImGui::GetCursorPosX() + size > ImGui::GetWindowWidth() - 6) ImGui::NewLine(); };
+    const float B = shell.phone ? 38 : 28;
+    const auto video = [&] {
+        ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accentVec(1, 0.15f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
+        if (ImGui::Button("Make a video", ImVec2(124, B))) r.showRender = true;
+        guideMark("video");
+        ImGui::PopStyleColor(3);
+    };
+    const bool narrow = shell.phone && ImGui::GetWindowWidth() < 640;        // the ruler says the time as well
+    ImGui::SetNextItemWidth(shell.phone ? 118 : 150);
     if (ImGui::BeginCombo("##film", r.name.c_str())) {
         std::string to;
         for (auto& [n, f] : proj["films"].fields()) if (ImGui::Selectable((n + "##f").c_str(), n == r.name)) to = n;
@@ -663,32 +677,30 @@ void Editor::timelinePanel() {
     ImGui::SameLine(0, 6);
     if (ImGui::Button("+  Add")) ImGui::OpenPopup("add to the film");
     if (ImGui::BeginPopup("add to the film")) { filmUnpose(); filmAddMenu(); filmPose(); ImGui::EndPopup(); }
-    ImGui::SameLine(0, 14);
-    if (icons::button("first", "first", false, "To the beginning (Home)", 28)) { filmRun(false); r.t = 0; }
-    ImGui::SameLine(0, 2);
-    if (icons::button("before", "keyback", false, "Key before (Ctrl+Left)", 28)) filmJump(-1);
-    ImGui::SameLine(0, 2);
-    if (icons::button("run", r.playing ? "pause" : "play", r.playing, "Play and pause (Space)", 28)) filmRun(!r.playing);
-    ImGui::SameLine(0, 2);
-    if (icons::button("after", "keynext", false, "Key after (Ctrl+Right)", 28)) filmJump(1);
-    ImGui::SameLine(0, 2);
-    if (icons::button("loop", "loop", r.loop, "Again and again", 28)) r.loop = !r.loop;
-    ImGui::SameLine(0, 10);
-    if (icons::button("record", "record", r.record, "Recording: whatever you move or change gets a key at the line", 28)) r.record = !r.record;
-    ImGui::SameLine(0, 2);
-    if (icons::button("keyhere", "key", false, "A key for the selected object or camera (K)", 28)) filmKeyHere();
-    ImGui::SameLine(0, 12);
+    if (narrow) { ImGui::SameLine(0, 6); video(); } else beside(14, B);
+    if (icons::button("first", "first", false, "To the beginning (Home)", B)) { filmRun(false); r.t = 0; }
+    beside(2, B);
+    if (icons::button("before", "keyback", false, "Key before (Ctrl+Left)", B)) filmJump(-1);
+    beside(2, B);
+    if (icons::button("run", r.playing ? "pause" : "play", r.playing, "Play and pause (Space)", B)) filmRun(!r.playing);
+    guideMark("run");
+    beside(2, B);
+    if (icons::button("after", "keynext", false, "Key after (Ctrl+Right)", B)) filmJump(1);
+    beside(2, B);
+    if (icons::button("loop", "loop", r.loop, "Again and again", B)) r.loop = !r.loop;
+    beside(10, B);
+    if (icons::button("record", "record", r.record, "Recording: whatever you move or change gets a key at the line", B)) r.record = !r.record;
+    beside(2, B);
+    if (icons::button("keyhere", "key", false, "A key for the selected object or camera (K)", B)) filmKeyHere();
+    if (!narrow) {
+    beside(12, 130);
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s  /  %s", clockText(r.t, r.film.fps).c_str(), clockText(r.film.length, r.film.fps).c_str());
-    ImGui::SameLine(0, 16);
-    if (icons::button("curves", "curve", r.curves, "Curves instead of rows of keys", 28)) r.curves = !r.curves;
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8, r.width - 118));
-    ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accentVec(1, 0.15f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
-    if (ImGui::Button("Make a video", ImVec2(124, 28))) r.showRender = true;
-    guideMark("video");
-    ImGui::PopStyleColor(3);
+    }
+    beside(narrow ? 2 : 16, B);
+    if (icons::button("curves", "curve", r.curves, "Curves instead of rows of keys", B)) r.curves = !r.curves;
+    if (narrow) {} else if (shell.phone) beside(12, 124); else ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8, r.width - 118));
+    if (!narrow) video();
 
     // ---- rows
     struct Row { int track; std::string prop; bool bars; };
@@ -731,7 +743,14 @@ void Editor::timelinePanel() {
     }
     if (over && io.MouseWheelH != 0) r.from -= io.MouseWheelH * 60 / r.zoom;
     if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) r.drag = FilmRoom::Pan;
-    if (r.drag == FilmRoom::Pan) { r.from -= io.MouseDelta.x / r.zoom; r.scroll -= io.MouseDelta.y; if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) r.drag = FilmRoom::None; }
+    if (r.drag == FilmRoom::Pan) { r.from -= io.MouseDelta.x / r.zoom; r.scroll -= io.MouseDelta.y; if (!ImGui::IsMouseDown(shell.phone ? ImGuiMouseButton_Left : ImGuiMouseButton_Middle)) r.drag = FilmRoom::None; }
+    if (r.pinching) {                                       // two fingers: closer, further, along
+        const float mx = (shell.touches[0].x + shell.touches[1].x) * 0.5f;
+        const double t = TT(mx - shell.panX);
+        r.zoom = std::clamp(r.zoom * shell.pinch, 2.0f, 2000.0f);
+        r.from = t - (mx - x0) / r.zoom;
+        r.scroll -= shell.panY;
+    }
     r.from = std::clamp(r.from, -20.0 / r.zoom - 0.2, r.film.length);
     r.scroll = std::clamp(r.scroll, 0.0f, std::max(0.0f, full - (y1 - y0)));
     d->AddRectFilled(at, ImVec2(x1, y1), IM_COL32(24, 26, 30, 255), 4);
@@ -763,6 +782,7 @@ void Editor::timelinePanel() {
     if (r.curves) filmCurves(ImVec2(x0, y0), ImVec2(x1, y1), over && right && m.y > y0, hit);
     // ---- the rows
     d->PushClipRect(ImVec2(at.x, y0), ImVec2(x1, y1), true);
+    const float mid = (ROW - 24) * 0.5f;
     static int menuTrack = -1; static std::string menuProp; static double menuT = 0;
     for (int n = 0; n < (int)rows.size(); n++) {
         const Row& row = rows[(size_t)n];
@@ -780,7 +800,7 @@ void Editor::timelinePanel() {
         d->PushClipRect(ImVec2(at.x, y0), ImVec2(x0 - 1, y1), true);
         const auto small = [&](const char* icon, float x, bool on, const char* tip) {
             const bool h = here && m.x >= x && m.x < x + 20;
-            icons::draw(icon, x + 1, y + 3, 17, h ? IM_COL32(255, 255, 255, 255) : on ? HOT : DIM);
+            icons::draw(icon, x + 1, y + 3 + mid, 17, h ? IM_COL32(255, 255, 255, 255) : on ? HOT : DIM);
             if (h) { ImGui::SetTooltip("%s", T(tip)); if (click) { hit = true; return true; } }
             return false;
         };
@@ -791,8 +811,8 @@ void Editor::timelinePanel() {
                 if (closed) d->AddTriangleFilled({c.x - 3, c.y - 4}, {c.x - 3, c.y + 4}, {c.x + 4, c.y}, DIM); else d->AddTriangleFilled({c.x - 4, c.y - 3}, {c.x + 4, c.y - 3}, {c.x, c.y + 4}, DIM);
                 if (here && click && m.x < at.x + 20) { hit = true; if (closed) r.folded.erase(title); else r.folded.insert(title); }
             }
-            icons::draw(t.has("camera") ? "camera" : t.has("cuts") ? "film" : t.has("sounds") ? "sound" : t.has("texts") ? "script" : t.has("world") ? "light" : "cube", at.x + 21, y + 3, 17, mute ? IM_COL32(110, 115, 125, 255) : IM_COL32(190, 200, 215, 255));
-            d->AddText(ImVec2(at.x + 43, y + 4), mute ? IM_COL32(120, 125, 135, 255) : TEXT, title.c_str());
+            icons::draw(t.has("camera") ? "camera" : t.has("cuts") ? "film" : t.has("sounds") ? "sound" : t.has("texts") ? "script" : t.has("world") ? "light" : "cube", at.x + 21, y + 3 + mid, 17, mute ? IM_COL32(110, 115, 125, 255) : IM_COL32(190, 200, 215, 255));
+            d->AddText(ImVec2(at.x + 43, y + 4 + mid), mute ? IM_COL32(120, 125, 135, 255) : TEXT, title.c_str());
             if (small(mute ? "eye_off" : "eye", x0 - 24, false, mute ? "Off: the film goes on without it" : "On")) { if (mute) t.remove("mute"); else t.set("mute", true); ch = true; }
             if (more && small("plus", x0 - 46, false, "Something else that changes over time")) { menuTrack = row.track; ImGui::OpenPopup("more of a track"); }
             if (here && !right && click && !hit) {
@@ -807,7 +827,7 @@ void Editor::timelinePanel() {
             const Prop* p = row.bars ? nullptr : propOf(t, row.prop);
             const char* label = row.bars ? T("Animations") : p ? T(p->name) : row.prop.c_str();
             const bool curve = r.curves && r.curveTrack == row.track && (r.curveProp == row.prop || (r.curveProp.empty() && row.prop == "pos"));
-            d->AddText(ImVec2(at.x + 43, y + 4), curve ? HOT : IM_COL32(170, 176, 188, 255), label);
+            d->AddText(ImVec2(at.x + 43, y + 4 + mid), curve ? HOT : IM_COL32(170, 176, 188, 255), label);
             if (!row.bars) {
                 const Json& keys = t["curves"][row.prop];
                 bool there = false;
@@ -842,11 +862,11 @@ void Editor::timelinePanel() {
                 if (on) d->AddRect(ImVec2(a, y + 2), ImVec2(e - 1, y + ROW - 3), HOT, 4.0f, 0, 2.0f);
                 else if (h) d->AddRect(ImVec2(a, y + 2), ImVec2(e - 1, y + ROW - 3), IM_COL32(255, 255, 255, 120), 4);
                 d->PushClipRect(ImVec2(std::max(a, x0), y0), ImVec2(std::max(a, e - 4), y1), true);
-                d->AddText(ImVec2(std::max(a, x0) + 7, y + 4), IM_COL32(240, 243, 248, 255), barTitle(t, b).c_str());
+                d->AddText(ImVec2(std::max(a, x0) + 7, y + 4 + mid), IM_COL32(240, 243, 248, 255), barTitle(t, b).c_str());
                 if (t.has("cuts") && b["blend"].num() > 0) d->AddTriangleFilled(ImVec2(a, y + ROW - 3), ImVec2(X(from + b["blend"].num()), y + ROW - 3), ImVec2(a, y + 2), IM_COL32(255, 255, 255, 40));
                 d->PopClipRect();
                 const bool sizes = !t.has("cuts");
-                const bool left = h && sizes && m.x < a + 5, end = h && sizes && !left && m.x > e - 6;
+                const bool left = h && sizes && m.x < a + (shell.phone ? 12 : 5), end = h && sizes && !left && m.x > e - (shell.phone ? 14 : 6);
                 if (left || end) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
                 if (h && (click || menu)) {
                     hit = true;
@@ -878,7 +898,7 @@ void Editor::timelinePanel() {
                 bool on = false;
                 const std::vector<FilmRoom::Pick> mine = head || close ? std::vector<FilmRoom::Pick>() : picks(time);
                 if (head) { for (const FilmRoom::Pick& p : r.keys) on |= p.track == row.track && std::fabs(p.t - time) < 1e-4; } else on = r.keys.count({row.track, row.prop, time}) > 0;
-                const bool h = here && right && !hit && std::fabs(m.x - c.x) < 6;
+                const bool h = here && right && !hit && std::fabs(m.x - c.x) < (shell.phone ? 15.0f : 6.0f);
                 if (!close || on || h) diamond(d, c, head ? 4.5f : 5.5f, on ? HOT : h ? IM_COL32(255, 255, 255, 255) : head ? IM_COL32(150, 157, 172, 255) : KEY);
                 if (h && (click || menu)) {
                     hit = true;
@@ -905,7 +925,8 @@ void Editor::timelinePanel() {
     d->AddLine(ImVec2(x0, at.y), ImVec2(x0, y1), IM_COL32(0, 0, 0, 160));
 
     // ---- dragging
-    if (!r.curves && click && right && !hit && m.y > y0) { r.drag = FilmRoom::Box; r.boxAt = m; if (!io.KeyShift) r.keys.clear(); r.bar = r.barTrack = -1; }
+    if (shell.phone && click && !hit && m.y > y0 && r.drag == FilmRoom::None) { r.drag = FilmRoom::Pan; r.keys.clear(); r.bar = r.barTrack = -1; }
+    else if (!r.curves && click && right && !hit && m.y > y0) { r.drag = FilmRoom::Box; r.boxAt = m; if (!io.KeyShift) r.keys.clear(); r.bar = r.barTrack = -1; }
     if (r.drag == FilmRoom::Box) {
         const ImVec2 a(std::min(r.boxAt.x, m.x), std::min(r.boxAt.y, m.y)), b(std::max(r.boxAt.x, m.x), std::max(r.boxAt.y, m.y));
         d->AddRectFilled(a, b, accent32(26)); d->AddRect(a, b, HOT);
@@ -1094,7 +1115,7 @@ void Editor::filmCurves(ImVec2 a, ImVec2 b, bool over, bool& hit) {
             if ((after ? key.ease : i ? c->keys[i - 1].ease : film::Ease::Linear) != film::Ease::Smooth || (after && i + 1 == c->keys.size())) continue;
             const ImVec2 e = arm(after);
             d->AddLine(at, e, IM_COL32(255, 255, 255, 90)); d->AddCircleFilled(e, 4, IM_COL32(255, 255, 255, 220));
-            if (click && !hit && std::hypot(io.MousePos.x - e.x, io.MousePos.y - e.y) < 8) { hit = true; r.drag = after ? FilmRoom::Out : FilmRoom::In; r.dragKey = key.t; r.dragPart = p; r.moved = false; }
+            if (click && !hit && std::hypot(io.MousePos.x - e.x, io.MousePos.y - e.y) < (shell.phone ? 18 : 8)) { hit = true; r.drag = after ? FilmRoom::Out : FilmRoom::In; r.dragKey = key.t; r.dragPart = p; r.moved = false; }
         }
         const bool h = over && std::hypot(io.MousePos.x - at.x, io.MousePos.y - at.y) < 8;
         d->AddCircleFilled(at, h ? 6.0f : 4.5f, on ? HOT : PART[std::min<size_t>(p, 3)]);
@@ -1341,10 +1362,10 @@ void Editor::filmDialogs() {
         labelWidth = 150;
         int moving = 0;
         for (const Json& e : sceneJson()["entities"].items()) moving += e["body"].str() == "dynamic";
-        ImGui::PushTextWrapPos(460);
+        ImGui::PushTextWrapPos(shell.phone ? 330.0f : 460.0f);
         ImGui::TextUnformatted("Physics runs once and becomes keys: things fall, roll and break apart as in the game, and then you can change every key.");
         ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(420, 6));
+        ImGui::Dummy(ImVec2(shell.phone ? 300.0f : 420.0f, 6));
         ImGui::RadioButton(L("The selected object"), &r.recordAll, 0);
         ImGui::RadioButton(L("Everything with a dynamic body"), &r.recordAll, 1);
         ImGui::SameLine();
@@ -1368,20 +1389,23 @@ void Editor::filmDialogs() {
         ImGui::EndPopup();
     }
     if (!r.showRender) return;
-    ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_Always);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float wide = std::min(560.0f, vp->Size.x - shell.edge[0] - shell.edge[2] - 16);
+    ImGui::SetNextWindowSize(ImVec2(wide, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(wide, 0), ImVec2(wide, vp->Size.y - shell.edge[1] - shell.edge[3] - 12));
+    ImGui::SetNextWindowPos(vp->GetCenter(), shell.phone ? ImGuiCond_Always : ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     bool open = true;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18, 14));
     if (ImGui::Begin("Make a video", &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
-        labelWidth = 170;
+        labelWidth = shell.phone ? 140.0f : 170.0f;
         const std::vector<VideoKind>& kinds = videoKinds();
         r.kind = std::clamp(r.kind, 0, (int)kinds.size() - 1);
         if (r.maker) {
             const FilmMaker& m = *r.maker;
             const float part = (float)m.frame() / (float)std::max(1, m.frames());
             if (const gpu::Texture* t = m.picture(); t && m.frame() > 0) {
-                const float k = std::min(524.0f / (float)t->d.w, 300.0f / (float)t->d.h);
-                ImGui::SetCursorPosX((560 - (float)t->d.w * k) * 0.5f);
+                const float k = std::min((wide - 36) / (float)t->d.w, std::min(300.0f, vp->Size.y * 0.5f) / (float)t->d.h);
+                ImGui::SetCursorPosX((wide - (float)t->d.w * k) * 0.5f);
                 ImGui::Image((ImTextureID)(intptr_t)t, ImVec2((float)t->d.w * k, (float)t->d.h * k));
             }
             ImGui::ProgressBar(part, ImVec2(-1, 24));
@@ -1412,7 +1436,7 @@ void Editor::filmDialogs() {
             if (!dev.caps().rayQuery) { r.rays = 0; label("Ray tracing"); ImGui::TextDisabled("This card, or this graphics API, has none"); }
             else {
                 if (r.rays < 0) { r.rays = renderer.quality.rayLevel; r.rayParts = renderer.rayParts; }        // as the film looks here
-                rayRows(r.rays, r.rayParts, -1, labelWidth, labelWidth + 300);
+                rayRows(r.rays, r.rayParts, -1, labelWidth, std::min(labelWidth + 300, wide - 36));
                 if (r.rays == RaysPath && r.film.samples < 64) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Path tracing wants 64 pictures for a frame or more, otherwise there is grain"); ImGui::PopTextWrapPos(); }
             }
             label("Ready early");
@@ -1433,7 +1457,7 @@ void Editor::filmDialogs() {
             if (!r.says.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(r.says.c_str()); ImGui::PopTextWrapPos(); }
             ImGui::Dummy(ImVec2(0, 4));
             const bool done = !r.made.empty();
-            if (ImGui::Button("Make the video", ImVec2(done ? 256.0f : -1, 38))) {
+            if (ImGui::Button("Make the video", ImVec2(done ? (wide - 44) * 0.5f : -1, 38))) {
                 if (path.empty()) r.says = T("Save the project first");
                 else {
                     std::string file = r.name;
@@ -1450,7 +1474,7 @@ void Editor::filmDialogs() {
                     r.start = true;
                 }
             }
-            if (done) { ImGui::SameLine(0, 8); if (ImGui::Button("Show in the folder", ImVec2(-1, 38))) showInFolder(r.made); }
+            if (done) { ImGui::SameLine(0, 8); if (shell.exportFile) { if (ImGui::Button("Save…", ImVec2(-1, 38))) shell.exportFile(r.made); } else if (ImGui::Button("Show in the folder", ImVec2(-1, 38))) showInFolder(r.made); }
         }
     }
     ImGui::End();

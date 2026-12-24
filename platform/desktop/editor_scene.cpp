@@ -474,7 +474,7 @@ void Editor::sceneView(float dt) {
     if (shell.phone && !play) {                             // one finger turns the view, two move it and come nearer
         static bool turning = false;
         static float moved = 0;
-        const bool two = shell.fingers >= 2;
+        const bool two = shell.fingers >= 2 && !(filmOn() && room->pinching);
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { turning = true; moved = 0; }
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             if (turning && moved < 12 && hovered && gizmoAxis < 0 && !terrainOn()) { edit->setEditorCamera(camEye, pivot(), viewFov, viewUp); edit->setLocked(lockedOnes()); if (const int id = edit->pick(mx, my); id || !manyTaps) select(id, manyTaps); }         // a tap
@@ -640,7 +640,8 @@ void Editor::sceneView(float dt) {
         else if (!also.empty()) n += snprintf(t + n, sizeof t - (size_t)n, T("     %d objects"), (int)also.size() + 1);
         if (any) ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 12, origin.y + (float)h - 24), IM_COL32(220, 224, 232, 190), t);
     }
-    if (shell.phone) { ImGui::End(); return; }
+    // on a phone the scene lies under the edges and, upright, under the buttons at the bottom
+    if (shell.phone) { if (filmOn()) filmOverlay(origin, (float)w - shell.edge[2], (float)h - (w < h ? 58.0f : 0.0f)); ImGui::End(); return; }
     axisWidget(origin.x, origin.y, (float)w);
     if (filmOn()) { filmOverlay(origin, (float)w, (float)h); ImGui::End(); return; }
     // overlay bar (upper left corner)

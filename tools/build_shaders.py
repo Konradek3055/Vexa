@@ -19,6 +19,7 @@ LIST |= {"shadowSkinVs": ("mesh.hlsl", "shadowVs", "vs", ["SKIN"]), "meshSkinVs"
 LIST |= {n: ("flat.hlsl", n, n[-2:].lower(), []) for n in ("flatVs", "flatPs", "lineVs", "linePs", "particleVs", "particlePs")}
 LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "skyPs", "envSkyPs", "envSpecularPs", "aroundPackPs", "envDiffusePs", "cubeDownPs", "aoPs", "edgeBlurPs", "reflectPs", "hazePs", "hazeOverPs", "taaPs", "bloomDownPs", "bloomUpPs", "finalPs", "copyPs", "maskOfPs", "gatherFramePs", "doubtPs", "developPs", "contactPs", "motionBlurPs", "lensPs", "mirrorCalmPs", "adaptPs", "rainPs", "shrinkPs", "localPs", "localBlurPs", "lensBrightPs", "streakPs", "lensGlassPs")}
 LIST |= {n: ("bounce.hlsl", n, "ps", []) for n in ("bounceScreenPs", "gatherPs", "calmPs", "widenPs", "sunGatherPs", "sunCalmPs")}
+LIST |= {n: ("gsr.hlsl", n, "ps", []) for n in ("gsrMovePs", "gsrPs")}
 
 # ray tracing: shader model 6.5, not for Direct3D 11
 RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs", "aoRayPs", "hazeRayPs", "probeRaysPs", "probeLightPs", "probeFarPs", "probeAtPs", "probeSeenPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "waterRayPs": ("mesh.hlsl", "waterPs", "ps", ["RAYS"]), "decalRayPs": ("mesh.hlsl", "decalPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
