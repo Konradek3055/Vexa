@@ -20,10 +20,12 @@ Programs with a settings file: `{"mcpServers": {"vexa": {"command": "C:\\…\\vx
 | Tools | |
 |---|---|
 | `project_new` `project_open` `project_list` `project_info` | Projects |
-| `objects_get` `objects_add` `objects_change` `objects_remove` `world_set` `scene_add` | Scenes |
-| `script_read` `script_write` `language_help` `blueprint_nodes` `blueprint_write` | Behaviour; a mistake is told at once |
-| `game_run` | Plays the game without a window, with keys held or on a timeline: log, errors, where everything is, a picture |
-| `picture` | A scene from any side. `save` also writes a .png into the project (`game_run` and `film_picture` too) |
+| `objects_get` `objects_add` `objects_change` `objects_remove` `world_set` `scene_add` | Scenes; fields that nothing reads are named in the answer |
+| `objects_arrange` | Rows, grids, circles, copies scattered on the ground, objects put down on what is below them |
+| `undo` `remove` | Takes back what was done here (never what the user did); removes scenes, scripts, blueprints, films, prefabs |
+| `script_read` `script_write` `script_edit` `language_help` `blueprint_nodes` `blueprint_write` | Behaviour; a mistake is told at once |
+| `game_run` | Plays the game without a window, with keys held or on a timeline: log, errors, where everything is, where objects were four times a second (`watch`), a picture |
+| `picture` | A scene from any side, or some objects from up to four sides (`ids`, `sides`). `save` also writes a .png into the project (`game_run` and `film_picture` too) |
 | `film_get` `film_edit` `film_physics` `film_picture` `film_video` `film_video_status` | Films |
 | `asset_import` `game_export` | Files in, finished games out |
 

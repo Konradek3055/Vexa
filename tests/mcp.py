@@ -107,6 +107,35 @@ try:
     check("help", any("spawn(" in f for f in tool("language_help", search="spawn")[0]["functions"]))
     check("nodes", len(tool("blueprint_nodes", search="ragdoll")[0]["nodes"]) >= 1)
 
+    # ---- arranging, taking back
+    count = lambda: len(tool("objects_get", fields=["name"])[0]["objects"])
+    n = count()
+    r, _ = tool("objects_add", objects=[{"shape": "plane", "name": "Floor", "pos": [100, 0, 0]}, {"shape": "cube", "name": "Tree", "pos": [100, 7, 0], "colour": "#00ff00"}])
+    tree = r["ids"][1]
+    check("a misspelled field is told", "color" in r["unknown_fields"]["colour"], r)
+    tool("objects_add", objects=[{"shape": "sphere", "name": "Bird", "parent": tree, "pos": [0, 1, 0]}])
+    tool("objects_arrange", ids=[tree], how="ground")
+    check("on the ground", abs(tool("objects_get", ids=[tree])[0]["objects"][0]["pos"][1] - 0.5) < 0.01)
+    r, _ = tool("objects_arrange", ids=[tree], how="scatter", count=20, radius=8, size=[0.5, 2])
+    trees = tool("objects_get", search="Tree")[0]["objects"]
+    birds = tool("objects_get", search="Bird")[0]["objects"]
+    check("scattered on the ground, with children", len(r["ids"]) == 20 and len(trees) == 21 and all(abs(t["pos"][1] - t["scale"][1] / 2) < 0.02 for t in trees) and {b["parent"] for b in birds} == {t["id"] for t in trees}, trees)
+    check("every id once", len({o["id"] for o in tool("objects_get", fields=["name"])[0]["objects"]}) == count())
+    check("a grid", len(tool("objects_arrange", ids=[tree], how="grid", count=[4, 3], step=[2, 0, 2])[0]["ids"]) == 11)
+    check("a circle", len(tool("objects_arrange", ids=[tree], how="circle", count=8, radius=5)[0]["ids"]) == 7)
+    check("too many are refused", "Too many" in str(tool("objects_arrange", ids=[tree], how="row", count=10000)[0]))
+    if pictures:
+        check("objects from two sides", len(tool("picture", ids=[tree], sides=["front", "top"], width=160, height=90)[1]) == 2)
+    r = tool("undo", steps=6)[0]
+    check("six steps back", r["taken_back"] == 6 and count() == n, r)
+    check("a part of a script", tool("script_edit", file="mover.vx", old="hello from", new="hi from")[0]["replaced"] == 1 and "hi from" in tool("script_read", file="mover.vx")[0]["code"])
+    check("a part that is not there", "not in" in str(tool("script_edit", file="mover.vx", old="nonsense", new="")[0]))
+    tool("scene_add", name="Second")
+    check("a scene removed", tool("remove", kind="scene", name="Second")[0]["ok"] and "Second" not in tool("project_info")[0]["scenes"])
+    check("the last scene stays", "at least one" in str(tool("remove", kind="scene", name="main")[0]))
+    w = tool("game_run", seconds=1, watch=["Ball"], picture=False)[0]["watched"]["Ball"]
+    check("watched", len(w) == 4 and w[0][2] > w[-1][2], w)
+
     # ---- a file that the editor changes in the meantime
     with open(project) as f:
         p = json.load(f)
@@ -114,6 +143,7 @@ try:
     time.sleep(0.05)
     with open(project, "w") as f:
         json.dump(p, f)
+    check("the steps of others are not taken back", "nothing" in str((tool("objects_get"), tool("undo"))[1][0]))
     check("changes of others are seen", tool("objects_get")[0]["objects"][0]["name"] == "Renamed")
 
     # ---- a film

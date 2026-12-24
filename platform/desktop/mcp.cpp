@@ -1,6 +1,8 @@
 #include "mcp.h"
 
 #include <algorithm>
+#include <set>
+#include <map>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -44,8 +46,8 @@ const Tool TOOLS[] = {
     {"project_open", "Open a project", "Opens a .vxp file. The path is relative to the folder of projects, or absolute inside of it.", R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})", false},
     {"project_list", "Projects", "The projects in the folder, and the examples that can be templates.", R"({"type":"object","properties":{}})", true},
     {"project_info", "What is in the project", "Scenes with their objects (id, name, kind, position), scripts, assets, films, prefabs and mistakes in scripts.", R"({"type":"object","properties":{}})", true},
-    {"objects_get", "Read objects", "All fields of objects. Without ids: all objects of the scene, and its environment (sky, sun, fog, picture).",
-     R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}}}})", true},
+    {"objects_get", "Read objects", "All fields of objects. Without ids: all objects of the scene, and its environment (sky, sun, fog, picture). search: only those with this text in the name, tag, model or script; fields: only these fields (a large scene stays short).",
+     R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}},"search":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}}}})", true},
     {"objects_add", "Add objects", "Adds objects to a scene and returns their ids. Fields: name, shape (cube sphere plane cylinder cone pyramid disc torus capsule water decal) or model (an asset), pos, rot, scale [x,y,z], color \"#rrggbb\", "
      "texture, normal_map, height_map (white is high) with relief (depth 0-1), roughness, metal, emissive, coat (varnish 0-1), light_through (leaves, skin, wax 0-1), velvet (cloth 0-1), pattern (checker grid noise stripes bricks wood tiles stone concrete metal), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
      "parent (id), script (name of a class), tag, visible, shadow, animation (a clip of the model), sound.",
@@ -53,6 +55,11 @@ const Tool TOOLS[] = {
     {"objects_change", "Change objects", "Changes fields of objects; what is not given stays. null removes a field. The fields are those of objects_add.",
      R"({"type":"object","properties":{"scene":{"type":"string"},"changes":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}}},"required":["changes"]})", false},
     {"objects_remove", "Remove objects", "Removes objects from a scene.", R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}}},"required":["ids"]})", false},
+    {"objects_arrange", "Copy and arrange objects", "how: ground (puts objects on what is below them), row (count copies, each `step` further and turned by `turn` degrees), grid (count [x,z] places with step [x,_,z]), circle (count places around the first place, radius), scatter (count copies by chance within radius, on the ground, turned; size [least, most], seed). "
+     "The objects themselves stay as the first ones; children come along. Returns the ids of the copies.",
+     R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}},"how":{"type":"string","enum":["ground","row","grid","circle","scatter"]},"count":{},"step":{"type":"array","items":{"type":"number"}},"turn":{"type":"number"},"radius":{"type":"number"},"size":{"type":"array","items":{"type":"number"}},"seed":{"type":"integer"}},"required":["ids","how"]})", false},
+    {"undo", "Take back", "Takes back the last changes that were made through this server, steps of them (1). Changes that the user made in the editor in the meantime are never taken back.", R"({"type":"object","properties":{"steps":{"type":"integer"}}})", false},
+    {"remove", "Remove a scene, script …", "Takes a scene, script, blueprint, film or prefab out of the project.", R"({"type":"object","properties":{"kind":{"type":"string","enum":["scene","script","blueprint","film","prefab"]},"name":{"type":"string"}},"required":["kind","name"]})", false},
     {"world_set", "Sky, light, picture", "Changes the environment of a scene: real_sky (true: the sky of the earth for the place of the sun, with dust and clouds 0-1), auto_exposure (0-1), sky_top, sky_bottom, sun [x,y,z] (where the light goes), sun_color, sun_power, ambient, fog [color, from, to], haze, rain and wet (0-1), clouds, exposure, local_light and surface_life (0-1), contrast, saturation, bloom, vignette, grain, look (cinema blockbuster golden nordic faded bleach noir night vivid, or a .cube file) with look_power, halation, flare, streaks and fringe (0-1), "
      "gravity, shadows, camera {pos, target, fov} (where a game begins).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"environment":{"type":"object"}},"required":["environment"]})", false},
@@ -60,14 +67,16 @@ const Tool TOOLS[] = {
     {"script_read", "Read a script", "The code of a script of the project.", R"({"type":"object","properties":{"file":{"type":"string"}},"required":["file"]})", true},
     {"script_write", "Write a script", "Writes a script and checks it. main.vx has start(), update(dt), draw(); other files have classes: class Name(Behaviour) with start(self), update(self, dt), on_collision(self, other), and self.entity.",
      R"({"type":"object","properties":{"file":{"type":"string"},"code":{"type":"string"}},"required":["file","code"]})", false},
+    {"script_edit", "Change a part of a script", "Puts `new` in the place of `old`, which must be in the script exactly once (or all: true), and checks it. Shorter than writing all of it again.",
+     R"({"type":"object","properties":{"file":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"all":{"type":"boolean"}},"required":["file","old","new"]})", false},
     {"language_help", "Functions of VX", "The functions and fields that scripts have, those with `search` in them, or all.", R"({"type":"object","properties":{"search":{"type":"string"}}})", true},
     {"blueprint_nodes", "Nodes of blueprints", "The nodes for blueprints with their pins, those with `search` in them.", R"({"type":"object","properties":{"search":{"type":"string"}},"required":["search"]})", true},
     {"blueprint_write", "Write a blueprint", "Writes a visual script {nodes:[{id,type,x,y,in:{},params:{}}], links:[{from,out,to,in}]} and returns the code it becomes. Objects get it with script: Graph_<name>.",
      R"({"type":"object","properties":{"name":{"type":"string"},"graph":{"type":"object"}},"required":["name","graph"]})", false},
-    {"game_run", "Run the game", "Plays the game without a window and returns its log, errors, the objects at the end and a picture. keys: held down the whole time (left right up down space w a s d …); timeline: [{from, to (seconds), keys}].",
-     R"({"type":"object","properties":{"scene":{"type":"string"},"seconds":{"type":"number"},"keys":{"type":"array","items":{"type":"string"}},"timeline":{"type":"array","items":{"type":"object"}},"picture":{"type":"boolean"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
-    {"picture", "Picture of a scene", "A picture of a scene as it is in the editor, from the start camera or from `from` towards `to`. save: also as this .png file in the project (so have game_run and film_picture).",
-     R"({"type":"object","properties":{"scene":{"type":"string"},"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},"fov":{"type":"number"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
+    {"game_run", "Run the game", "Plays the game without a window and returns its log, errors, the objects at the end and a picture. keys: held down the whole time (left right up down space w a s d …); timeline: [{from, to (seconds), keys}]. watch: names of objects whose place is written down four times a second.",
+     R"({"type":"object","properties":{"scene":{"type":"string"},"seconds":{"type":"number"},"keys":{"type":"array","items":{"type":"string"}},"timeline":{"type":"array","items":{"type":"object"}},"watch":{"type":"array","items":{"type":"string"}},"picture":{"type":"boolean"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
+    {"picture", "Picture of a scene", "A picture of a scene as it is in the editor, from the start camera, from `from` towards `to`, or of some objects: ids, seen from `sides` (corner front back left right top; a picture for each, at most 4). save: also as this .png file in the project (so have game_run and film_picture).",
+     R"({"type":"object","properties":{"scene":{"type":"string"},"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},"ids":{"type":"array","items":{"type":"integer"}},"sides":{"type":"array","items":{"type":"string"}},"fov":{"type":"number"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
     {"asset_import", "Import a file", "Copies a model (.glb .gltf .obj), picture or sound into the project and returns its name. .blend .fbx .stl .ply (with Blender installed also .usd .abc) become .glb; a .unitypackage, or a .prefab or .unity file in its project of Unity, brings its models and scenes.", R"({"type":"object","properties":{"file":{"type":"string"}},"required":["file"]})", false},
     {"film_get", "Read a film", "The films of the project, or everything in one of them.", R"({"type":"object","properties":{"name":{"type":"string"}}})", true},
     {"film_edit", "Make or change a film", "Makes a film when it is missing. settings: length (s), fps, size [w,h], samples (pictures for a frame: 16 good, 64 for lens blur), shutter (degrees), scene. "
@@ -141,7 +150,7 @@ public:
             for (const Tool& t : TOOLS) {
                 Json x = Json::object(), hints = Json::object();
                 x.set("name", t.name); x.set("title", t.title); x.set("description", t.about); x.set("inputSchema", Json::parse(t.schema));
-                hints.set("title", t.title); hints.set("readOnlyHint", t.reads); hints.set("destructiveHint", std::string(t.name) == "objects_remove"); hints.set("openWorldHint", false);
+                hints.set("title", t.title); hints.set("readOnlyHint", t.reads); hints.set("destructiveHint", std::string(t.name) == "objects_remove" || std::string(t.name) == "remove"); hints.set("openWorldHint", false);
                 x.set("annotations", hints);
                 all.push(x);
             }
@@ -152,8 +161,8 @@ public:
             const std::string name = params["name"].str();
             if (std::none_of(std::begin(TOOLS), std::end(TOOLS), [&](const Tool& t) { return name == t.name; })) { error(-32602, "There is no tool " + name); return r; }
             try { text(call(name, params["arguments"]).dump()); }
-            catch (Fail& f) { content = Json::array(); text(f.why); out.set("isError", true); }
-            catch (std::exception& e) { content = Json::array(); text(std::string("Something went wrong: ") + e.what()); out.set("isError", true); }
+            catch (Fail& f) { back(); content = Json::array(); text(f.why); out.set("isError", true); }
+            catch (std::exception& e) { back(); content = Json::array(); text(std::string("Something went wrong: ") + e.what()); out.set("isError", true); }
             out.set("content", content);
         } else { error(-32601, "There is no method " + method); return r; }
         r.set("result", out);
@@ -165,6 +174,8 @@ private:
     fs::path root, file;                    // `file`: the open project
     fs::file_time_type seen{};
     Json proj;
+    std::string last;                       // the project as it was saved
+    std::vector<std::string> before;        // … and earlier, for undo
     Json content;
     std::unique_ptr<gpu::Device> dev;
     std::unique_ptr<SceneRenderer> renderer;
@@ -211,7 +222,11 @@ private:
         file = p;
         std::error_code ec;
         seen = fs::last_write_time(file, ec);
+        last = proj.dump();
+        before.clear();                                                      // somebody else changed it: those steps are not ours to take back
     }
+    /** A tool that failed leaves nothing half done. */
+    void back() { if (!file.empty() && !last.empty()) proj = Json::parse(last); }
     /** Before every tool: the editor may have saved in the meantime. */
     void fresh() {
         if (file.empty()) throw Fail{"No project is open: project_open or project_new first"};
@@ -219,9 +234,12 @@ private:
         const auto t = fs::last_write_time(file, ec);
         if (!ec && t != seen) open(file);
     }
-    void keep() {
+    void keep(bool step = true) {
         std::string err;
         if (!project::save(utf8(file), proj, err)) throw Fail{err};
+        std::string now = proj.dump();
+        if (step && !last.empty() && now != last) { before.push_back(std::move(last)); size_t all = 0; for (const std::string& s : before) all += s.size(); while (before.size() > 50 || (all > (64u << 20) && before.size() > 1)) { all -= before.front().size(); before.erase(before.begin()); } }
+        last = std::move(now);
         std::error_code ec;
         seen = fs::last_write_time(file, ec);
     }
@@ -355,6 +373,7 @@ private:
             if (from != "empty3d") for (const char* d : {"modele", "dzwieki", "tekstury", "courtyard"}) if (p.dump().find(std::string(d) + "/") != std::string::npos) fs::copy(fs::path("examples") / d, dir / d, fs::copy_options::recursive, ec);
             proj = p;
             file = to;
+            last.clear(); before.clear();
             keep();
             r.set("path", utf8(file));
             return r;
@@ -379,10 +398,16 @@ private:
             for (const Json& e : scene["entities"].items()) {
                 bool wanted = !a["ids"].isArr();
                 for (const Json& i : a["ids"].items()) wanted |= (int)i.num() == (int)e["id"].num();
-                if (wanted) list.push(e);
+                if (const std::string t = lower(a["search"].str()); wanted && !t.empty()) { wanted = false; for (const char* k : {"name", "tag", "model", "script"}) wanted |= lower(e[k].str()).find(t) != std::string::npos; }
+                if (!wanted) continue;
+                if (!a["fields"].isArr()) { list.push(e); continue; }
+                Json x = Json::object();
+                x.set("id", e["id"]);
+                for (const Json& k : a["fields"].items()) if (e.has(k.str())) x.set(k.str(), e[k.str()]);
+                list.push(x);
             }
             r.set("objects", list);
-            if (!a["ids"].isArr()) r.set("environment", scene["environment"]);
+            if (!a["ids"].isArr() && a["search"].str().empty() && !a["fields"].isArr()) r.set("environment", scene["environment"]);
             return r;
         }
         if (n == "objects_add") {
@@ -398,6 +423,26 @@ private:
             }
             keep();
             r.set("ids", ids);
+            strange(a["objects"], r);
+            return r;
+        }
+        if (n == "objects_arrange") return arrange(a);
+        if (n == "undo") {
+            int steps = (int)std::clamp(a["steps"].num(1), 1.0, 50.0), done_ = 0;
+            if (before.empty()) throw Fail{"There is nothing to take back"};
+            for (; steps > 0 && !before.empty(); steps--, done_++) { proj = Json::parse(before.back()); before.pop_back(); }
+            keep(false);
+            r.set("taken_back", done_); r.set("left", before.size());
+            return r;
+        }
+        if (n == "remove") {
+            const std::string kind = a["kind"].str(), name = a["name"].str(), where = kind == "blueprint" ? "graphs" : kind + "s";
+            if (kind != "scene" && kind != "script" && kind != "blueprint" && kind != "film" && kind != "prefab") throw Fail{"kind: scene, script, blueprint, film or prefab"};
+            if (!proj[where].has(name)) throw Fail{"There is no " + kind + " " + name};
+            if (kind == "scene" && proj["scenes"].size() < 2) throw Fail{"A project keeps at least one scene"};
+            proj.ref(where).remove(name);
+            if (kind == "scene" && proj["settings"]["start_scene"].str("main") == name) proj.ref("settings").set("start_scene", proj["scenes"].fields()[0].first);
+            keep();
             return r;
         }
         if (n == "objects_change") {
@@ -405,6 +450,7 @@ private:
             for (const Json& c : a["changes"].items()) if (!project::entity(proj, (int)c["id"].num(), s)) throw Fail{"There is no object " + c["id"].dump() + " in " + s};
             for (const Json& c : a["changes"].items()) { Json* e = project::entity(proj, (int)c["id"].num(), s); for (auto& [k, v] : c.fields()) if (k != "id") { if (v.isNull()) e->remove(k); else e->set(k, v); } }
             keep();
+            strange(a["changes"], r);
             return r;
         }
         if (n == "objects_remove") {
@@ -447,6 +493,22 @@ private:
             if (!err.empty()) r.set("syntax_error", err);
             return r;
         }
+        if (n == "script_edit") {
+            const std::string f = a["file"].str(), old = a["old"].str(), put = a["new"].str();
+            if (!proj["scripts"].has(f)) throw Fail{"There is no script " + f};
+            std::string code = proj["scripts"][f].str();
+            if (old.empty()) throw Fail{"old is empty"};
+            int times = 0;
+            for (size_t i = code.find(old); i != std::string::npos; i = code.find(old, i + old.size())) times++;
+            if (!times) throw Fail{"This text is not in " + f + ": read it again with script_read"};
+            if (times > 1 && !a["all"].boolean(false)) throw Fail{"This text is in " + f + " " + std::to_string(times) + " times: give more of what stands around it, or all: true"};
+            for (size_t i = code.find(old); i != std::string::npos; i = code.find(old, i + put.size())) code.replace(i, old.size(), put);
+            proj.ref("scripts").set(f, code);
+            keep();
+            r.set("replaced", times);
+            if (const std::string err = vx::VM::check(code); !err.empty()) r.set("syntax_error", err);
+            return r;
+        }
         if (n == "blueprint_write") {
             std::string err;
             const std::string name = a["name"].str(), code = visual::compile(name, a["graph"], err);
@@ -466,6 +528,34 @@ private:
             if (a["from"].size() == 3) {
                 const auto v = [](const Json& j, V3 d) { return j.size() == 3 ? V3((float)j[0].num(), (float)j[1].num(), (float)j[2].num()) : d; };
                 eng.setEditorCamera(v(a["from"], {}), v(a["to"], {}), (float)std::clamp(a["fov"].num(55), 5.0, 140.0));
+            }
+            if (a["ids"].size()) {
+                eng.frame(1.0f / 60, w, h, Input());
+                V3 lo, hi;
+                bool any = false;
+                for (const Json& i : a["ids"].items()) {
+                    V3 mid;
+                    if (!eng.entityMiddle((int)i.num(), mid)) throw Fail{"There is no object " + i.dump() + " in " + s};
+                    const V3 p = eng.entityBoundsMin((int)i.num()), q = eng.entityBoundsMax((int)i.num());
+                    lo = any ? V3(std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)) : p;
+                    hi = any ? V3(std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)) : q;
+                    any = true;
+                }
+                const float fov = (float)std::clamp(a["fov"].num(45), 5.0, 140.0), far = std::max(0.3f, (hi - lo).len() * 0.55f) / std::sin(fov * 0.0087266463f);
+                const V3 mid = (lo + hi) * 0.5f;
+                Json sides = a["sides"];
+                if (!sides.size()) { sides = Json::array(); sides.push("corner"); }
+                int made = 0;
+                for (const Json& side : sides.items()) {
+                    if (made++ >= 4) break;
+                    const std::string k = side.str();
+                    const V3 to = k == "corner" ? V3(0.62f, 0.45f, 0.64f) : k == "front" ? V3(0, 0.12f, 1) : k == "back" ? V3(0, 0.12f, -1) : k == "left" ? V3(-1, 0.12f, 0) : k == "right" ? V3(1, 0.12f, 0) : k == "top" ? V3(0, 1, 0.01f) : V3();
+                    if (to.len() < 0.5f) throw Fail{"sides: corner, front, back, left, right or top"};
+                    eng.setEditorCamera(mid + to.norm() * far, mid, fov);
+                    eng.frame(1.0f / 60, w, h, Input());
+                    shoot(eng, w, h);
+                }
+                return r;
             }
             eng.frame(1.0f / 60, w, h, Input());
             shoot(eng, w, h);
@@ -514,6 +604,121 @@ private:
             return r;
         }
         throw Fail{"There is no tool " + n};
+    }
+
+    /** Fields that nothing reads are most often misspelled. */
+    void strange(const Json& objects, Json& r) {
+        static const std::vector<std::string> known = {"id", "name", "shape", "model", "pos", "rot", "scale", "color", "texture", "normal_map", "height_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern", "pattern_color",
+            "pattern_scale", "uv_scale", "material", "body", "mass", "bounce", "friction", "gravity", "damping", "spin_damping", "collider", "trigger", "upright", "fast", "light", "light_color", "intensity", "range", "spot_angle", "parent", "parent_bone", "script", "props",
+            "tag", "visible", "shadow", "lit", "animation", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "locked", "group", "prefab", "terrain", "grass", "layers"};
+        Json odd = Json::object();
+        for (const Json& o : objects.items()) for (auto& [k, v] : o.fields()) {
+            if (std::find(known.begin(), known.end(), k) != known.end() || v.isNull() || odd.has(k)) continue;
+            std::string best;
+            size_t least = 4;
+            for (const std::string& x : known) {
+                // how many letters have to be changed
+                std::vector<size_t> row(x.size() + 1);
+                for (size_t i = 0; i < row.size(); i++) row[i] = i;
+                for (size_t i = 1; i <= k.size(); i++) { size_t corner = row[0]; row[0] = i; for (size_t j = 1; j <= x.size(); j++) { const size_t up = row[j]; row[j] = std::min({up + 1, row[j - 1] + 1, corner + (k[i - 1] != x[j - 1])}); corner = up; } }
+                if (row.back() < least) { least = row.back(); best = x; }
+            }
+            odd.set(k, best.empty() ? "nothing reads this field (values for a script go into props)" : "nothing reads this field; did you mean " + best + "?");
+        }
+        if (odd.size()) r.set("unknown_fields", odd);
+    }
+
+    Json arrange(const Json& a) {
+        const std::string s = sceneOf(a), how = a["how"].str();
+        const auto vec = [](const Json& j, V3 d) { return j.size() == 3 ? V3((float)j[0].num(), (float)j[1].num(), (float)j[2].num()) : d; };
+        const auto arr = [](V3 v) { Json l = Json::array(); for (float x : {v.x, v.y, v.z}) l.push(std::round((double)x * 10000) / 10000); return l; };
+        const std::set<std::string> ways = {"ground", "row", "grid", "circle", "scatter"};
+        if (!ways.count(how)) throw Fail{"how: ground, row, grid, circle or scatter"};
+        std::vector<Json> tops;
+        for (const Json& i : a["ids"].items()) {
+            const Json* e = project::entity(proj, (int)i.num(), s);
+            if (!e) throw Fail{"There is no object " + i.dump() + " in " + s};
+            if ((*e)["parent"].num(0) != 0) throw Fail{"The object " + i.dump() + " hangs on another one: arrange that one"};
+            tops.push_back(*e);
+        }
+        if (tops.empty()) throw Fail{"ids: which objects?"};
+        const auto family = [&](int id) {
+            std::vector<int> all{id};
+            for (size_t k = 0; k < all.size(); k++) for (const Json& e : proj["scenes"][s]["entities"].items()) if ((int)e["parent"].num(0) == all[k] && std::find(all.begin(), all.end(), (int)e["id"].num()) == all.end()) all.push_back((int)e["id"].num());
+            return all;
+        };
+        std::unique_ptr<Engine> eng;
+        std::set<int> own;
+        for (const Json& e : tops) for (int id : family((int)e["id"].num())) own.insert(id);
+        if (how == "ground" || how == "scatter") {
+            eng = std::make_unique<Engine>();
+            eng->setAssetReader(reader());
+            if (const std::string err = eng->loadProject(proj, true, s); !err.empty()) throw Fail{err};
+            eng->frame(1.0f / 60, 320, 180, Input());
+        }
+        Json r = done(), ids = Json::array();
+        if (how == "ground") {
+            int found = 0;
+            for (const Json& e : tops) {
+                const int id = (int)e["id"].num();
+                const V3 lo = eng->entityBoundsMin(id), hi = eng->entityBoundsMax(id);
+                V3 hit, normal;
+                if (!eng->surface(V3((lo.x + hi.x) / 2, hi.y + 0.01f, (lo.z + hi.z) / 2), V3(0, -1, 0), own, hit, normal)) continue;
+                V3 p = vec(e["pos"], V3());
+                p.y += hit.y - lo.y;
+                project::entity(proj, id, s)->set("pos", arr(p));
+                found++;
+            }
+            keep();
+            r.set("moved", found);
+            if (found < (int)tops.size()) r.set("hint", "Some have nothing below them");
+            return r;
+        }
+        const V3 step = vec(a["step"], V3(2, 0, 2));
+        const float radius = (float)std::clamp(a["radius"].num(10), 0.01, 10000.0), turn = (float)a["turn"].num(0), least = (float)std::clamp(a["size"][0].num(1), 0.001, 1000.0), most = (float)std::clamp(a["size"][1].num(least), 0.001, 1000.0);
+        const int cols = a["count"].isArr() ? (int)std::clamp(a["count"][0].num(3), 1.0, 1000.0) : 0, rows = cols ? (int)std::clamp(a["count"][1].num(1), 1.0, 1000.0) : 0;
+        if (how == "grid" && !cols) throw Fail{"A grid needs count: [along x, along z]"};
+        const int count = how == "grid" ? cols * rows - 1 : (int)std::clamp(a["count"].num(5), 1.0, 10000.0) - (how == "circle" ? 1 : 0);
+        if ((size_t)std::max(count, 0) * own.size() + proj["scenes"][s]["entities"].size() > 20000) throw Fail{"Too many objects in one scene"};
+        uint64_t luck = (uint64_t)a["seed"].num(1) * 0x9E3779B97F4A7C15ull + 1;
+        const auto any = [&] { luck ^= luck << 13; luck ^= luck >> 7; luck ^= luck << 17; return (float)(luck >> 40) / (float)(1 << 24); };
+        int next = (int)project::newEntity(proj, "cube")["id"].num();
+        for (const Json& top : tops) {
+            const int id = (int)top["id"].num();
+            std::vector<Json> all;
+            for (int i : family(id)) all.push_back(*project::entity(proj, i, s));
+            const V3 at = vec(top["pos"], V3()), rot = vec(top["rot"], V3()), size = vec(top["scale"], V3(1, 1, 1));
+            const V3 lo = eng ? eng->entityBoundsMin(id) : V3(), hi = eng ? eng->entityBoundsMax(id) : V3();
+            for (int i = 1; i <= count; i++) {
+                V3 p = at, q = rot;
+                float k = 1;
+                if (how == "row") { p = at + step * (float)i; q.y += turn * (float)i; }
+                else if (how == "grid") p = at + V3(step.x * (float)(i % cols), step.y * (float)i, step.z * (float)(i / cols));
+                else if (how == "circle") { const float w = 6.2831853f * (float)i / (float)(count + 1); p = at + V3(radius * std::sin(w), 0, radius * std::cos(w) - radius); q.y += w * 57.29578f; }
+                else {
+                    const float w = any() * 6.2831853f, far = radius * std::sqrt(any());
+                    k = least + (most - least) * any();
+                    p = at + V3(std::cos(w) * far, 0, std::sin(w) * far);
+                    q.y += any() * 360;
+                    V3 hit(p.x, lo.y, p.z), normal;
+                    if (!eng->surface(V3(p.x, hi.y + 200, p.z), V3(0, -1, 0), own, hit, normal, 1000)) hit.y = lo.y;
+                    p.y = hit.y + (at.y - lo.y) * k;
+                }
+                std::map<int, int> now;
+                for (Json e : all) {
+                    const int was = (int)e["id"].num();
+                    now[was] = next;
+                    e.set("id", next);
+                    if (was == id) { ids.push(next); e.set("pos", arr(p)); e.set("rot", arr(q)); if (k != 1) e.set("scale", arr(size * k)); e.remove("prefab"); }
+                    else e.set("parent", now[(int)e["parent"].num(0)]);
+                    next++;
+                    project::scene(proj, s).ref("entities").push(e);
+                }
+            }
+        }
+        keep();
+        r.set("ids", ids);
+        return r;
     }
 
     static std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -568,12 +773,26 @@ private:
         const double seconds = std::clamp(a["seconds"].num(3), 0.1, 120.0);
         const auto began = std::chrono::steady_clock::now();
         double t = 0;
+        Json watched = Json::object();
+        int tick = 0;
         for (; t < seconds && err.empty(); t += 1.0 / 60) {
             Input in;
             for (const Json& k : a["keys"].items()) in.keysDown.push_back(k.str());
             for (const Json& p : a["timeline"].items()) if (t >= p["from"].num(0) && t < p["to"].num(1e9)) for (const Json& k : p["keys"].items()) in.keysDown.push_back(k.str());
             eng.frame(1.0f / 60, w, h, in);
             err = eng.error();
+            if (a["watch"].size() && tick++ % 15 == 0) {
+                const Json live = eng.listEntities();
+                for (const Json& w : a["watch"].items()) for (const Json& e : live.items()) if (e["name"].str() == w.str()) {
+                    Json x = Json::array();
+                    x.push(std::round(t * 100) / 100);
+                    const Json now = eng.entityJson((int)e["id"].num());
+                    for (const Json& c : now["pos"].items()) x.push(std::round(c.num() * 1000) / 1000);
+                    if (!watched[w.str()].isArr()) watched.set(w.str(), Json::array());
+                    watched.ref(w.str()).push(x);
+                    break;
+                }
+            }
             if (std::chrono::steady_clock::now() - began > std::chrono::seconds(45)) break;                     // clients do not wait for ever
         }
         Json r = done(), log = Json::array(), objects = Json::array();
@@ -582,6 +801,7 @@ private:
         if (!err.empty()) { r.set("ok", false); r.set("error", err); }
         r.set("seconds", std::round(t * 100) / 100);
         r.set("log", log);
+        if (a["watch"].size()) r.set("watched", watched);                    // [seconds, x, y, z]
         const Json live = eng.listEntities();
         for (const Json& e : live.items()) { if (objects.size() >= 60) break; Json x = eng.entityJson((int)e["id"].num()), o = Json::object(); for (const char* k : {"id", "name", "pos", "rot", "vel"}) if (!x[k].isNull()) o.set(k, x[k]); objects.push(o); }
         r.set("objects", objects); r.set("count", live.size());
