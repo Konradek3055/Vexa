@@ -28,6 +28,22 @@ pause
 exit /b 1
 
 :mamcmake
+rem The compiled shaders are in the repository. They are made again here only when a shader was changed and Python is there.
+rem (No parentheses round the lines with errorlevel: it would be read too early.)
+set "PY="
+py -3 -c "import sys" >nul 2>nul
+if not errorlevel 1 set "PY=py -3"
+if defined PY goto shaders
+python -c "import sys" >nul 2>nul
+if errorlevel 1 goto shadersdone
+set "PY=python"
+:shaders
+%PY% tools\build_shaders.py --check >nul 2>nul
+if not errorlevel 1 goto shadersdone
+echo [0/3] A shader was changed: compiling the shaders...
+%PY% tools\build_shaders.py
+if errorlevel 1 echo   The shaders could not be compiled: the engine is built with the ones it has.
+:shadersdone
 echo [1/3] Configure (%CONFIG%)...
 cmake -S . -B build-pc -DVXE_DESKTOP=ON -A x64
 if errorlevel 1 goto blad

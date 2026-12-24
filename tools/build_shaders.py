@@ -2,7 +2,7 @@
 """Compiles src/render/shaders/*.hlsl for every graphics API and writes src/render/shaders_embedded.cpp.
 
 Only needed after a change of a shader: the result is in the repository, so building the engine needs no shader compiler.
-    DXC=/path/to/dxc  WINE=wine  FXC=/path/to/fxc.exe  python3 tools/build_shaders.py [--check]
+    DXC=/path/to/dxc  WINE=wine  FXC=/path/to/fxc.exe  python3 tools/build_shaders.py [--check | --all]
 dxc makes SPIR-V (Vulkan) and DXIL (Direct3D 12). Direct3D 11 needs the old compiler d3dcompiler_47.dll: Windows has it and this script
 calls it itself; elsewhere tools/fxc.cpp, a small program around it, runs in Wine. (The fxc.exe of the Windows SDK is another program with
 other arguments, so it is never taken.) On Windows dxc is looked for in DXC, the Vulkan SDK and PATH; the one of the Windows SDK cannot
@@ -133,6 +133,9 @@ def main():
         ok = OUT.exists() and OUT.open(encoding="utf-8").readline().strip() == head
         print("shaders: up to date" if ok else "shaders: run tools/build_shaders.py")
         return 0 if ok else 1
+    if OUT.exists() and OUT.open(encoding="utf-8").readline().strip() == head and "--all" not in sys.argv:
+        print("shaders: up to date, nothing to do (--all compiles them anyway). They fit every graphics card: its driver finishes them when the engine starts.")
+        return 0
     global DXC
     sys.stdout.reconfigure(errors="replace")            # the console of Windows does not know every letter
     DXC = findDxc()
