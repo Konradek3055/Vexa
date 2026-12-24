@@ -556,9 +556,26 @@ static std::vector<uint8_t> blocksOf(const std::vector<uint8_t>& px, int w, int 
     return out;
 }
 
+/** The picture of a canvas: a target of its own size with all its smaller copies. */
+Texture* SceneRenderer::canvas(int i, std::vector<TextureData>& t) {
+    TextureData& td = t[(size_t)i];
+    if ((int)own->textures.size() <= i) own->textures.resize((size_t)i + 1);
+    Tex& g = own->textures[(size_t)i];
+    if (g.t && g.version == td.version) return g.t;
+    letGo(g);
+    int mips = 1;
+    while (mips < 6 && (std::min(td.w, td.h) >> mips) >= 8) mips++;
+    g.t = dev.texture({td.w, td.h, Format::SRGBA8, mips, 1, SAMPLED | TARGET, false, td.name.c_str()});
+    g.version = td.version;
+    onCard[g.version] = {g.t, 1, 0};
+    for (int m = 0; m < mips; m++) { PassDesc p; p.color = {{g.t, m, 0, Load::Clear, {0, 0, 0, 1}}}; p.name = "canvas"; dev.pass(p); dev.endPass(); }
+    return g.t;
+}
+
 Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if (i < 0 || i >= (int)t.size()) return nullptr;
     TextureData& td = t[(size_t)i];
+    if (td.drawn) return canvas(i, t);
     if (td.w < 1 || td.h < 1 || td.rgba.size() < (size_t)td.w * (size_t)td.h * 4) return nullptr;
     if ((int)own->textures.size() <= i) own->textures.resize((size_t)i + 1);
     Tex& g = own->textures[(size_t)i];
@@ -1169,7 +1186,7 @@ void SceneRenderer::drawGrass(const FrameData& fd, std::vector<TextureData>& tex
     }
 }
 
-void SceneRenderer::draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& list, Format f) {
+void SceneRenderer::draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& list, Format f, const Canvas* on) {
     if (v.empty()) return;
     struct Wait { bool& p; const bool was; explicit Wait(bool& x) : p(x), was(std::exchange(x, true)) {} ~Wait() { p = was; } } wait(patient);          // pictures of the interface are small, and no one leaves them out
     static_assert(sizeof(V2) == 20);
@@ -1181,7 +1198,7 @@ void SceneRenderer::draw2d(const FrameData& fd, std::vector<TextureData>& textur
     auto run = [&](int tex, size_t start, size_t end) {
         if (end <= start) return;
         Texture* t = texture(tex, textures);
-        const float c[8] = {2 / fd.virtW, -2 / fd.virtH, -1, 1, t ? 1.0f : 0.0f, t && textures[(size_t)tex].nearest ? 1.0f : 0.0f, t && t->d.format == Format::SRGBA8 ? 1.0f : 0.0f, 0};
+        const float c[8] = {2 / (on ? on->w : fd.virtW), -2 / (on ? on->h : fd.virtH), -1, 1, t ? 1.0f : 0.0f, (t && textures[(size_t)tex].nearest ? 1.0f : 0.0f) + (on ? 2.0f : 0.0f), t && t->d.format == Format::SRGBA8 ? 1.0f : 0.0f, 0};
         dev.constants(1, c, sizeof c);
         dev.bind(dev.set(1, {t ? t : atlas}));
         dev.draw((int)(end - start), (int)start);
@@ -1203,6 +1220,20 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     const bool grow = W < outW || H < outH;
     const Format out = target->d.format;
     const float u1 = (font::ATLAS_W - 1.5f) / font::ATLAS_W, v1 = (font::ATLAS_H - 1.5f) / font::ATLAS_H;
+    for (const Canvas& c : fd.canvases) {
+        if (!c.now || c.tex < 0 || c.tex >= (int)textures.size()) continue;
+        Texture* t = canvas(c.tex, textures);
+        PassDesc p;
+        p.color = {{t, 0, 0, Load::Clear, {0, 0, 0, 1}}};
+        p.name = "canvas";
+        for (const Batch2D& b : c.batches) if (b.tex >= 0 && b.tex != c.tex && b.tex < (int)textures.size() && textures[(size_t)b.tex].drawn) p.reads.push_back(canvas(b.tex, textures));
+        dev.pass(p);
+        std::vector<Batch2D> parts = c.batches;
+        for (Batch2D& b : parts) if (b.tex == c.tex) b.tex = -1;                    // it cannot show itself
+        draw2d(fd, textures, c.tris, parts, Format::SRGBA8, &c);
+        dev.endPass();
+        for (int m = 1; m < t->d.mips; m++) full("copyPs", {View(t, m - 1)}, nullptr, 0, {t, m, 0}, Format::SRGBA8, Blend::Off, "canvas");
+    }
     if (!fd.has3D) {
         const uint32_t t = packColor(fd.skyTop), b = packColor(fd.skyBottom);
         PassDesc p;
@@ -1343,7 +1374,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (it.mesh == MESH_CUBE && !blended && m.kind != 4) f |= BOX;
         if (it.selected) { f |= SELECTED; selection = true; }
         if (blended) f |= BLENDED;
-        if (m.ground > 0 && !b.glass && !blended && !m.kind) { f |= GROUND; o.extra.y = m.ground; }
+        if (m.ground > 0 && !b.glass && !blended && !m.kind) { f |= GROUND; o.extra.y = m.ground; o.extra.z = 0; if (tex[2] >= 0 && tex[2] == fd.groundTex) { o.extra.z = (f & HAS_MR) ? fd.groundSize : 0; f &= ~HAS_MR; } }
         if (mirrored) f |= MIRRORED;
         o.flags[0] = f;
         o.flags[1] = o.flags[3] = (uint32_t)std::max(0, it.boneOffset);

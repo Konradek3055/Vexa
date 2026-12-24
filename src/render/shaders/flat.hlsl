@@ -3,7 +3,7 @@
 
 Texture2D Picture : MATERIAL(16);
 Texture2D<float> Depth : PASS(0);
-cbuffer PassData : register(b1) { float4 Scale; float4 Mode; };         // flat: scale and offset to clip space; mode.x 0 = letters (coverage in red), 1 = picture; y 1 = no smoothing; z 1 = the picture is linear light; w 1 = the edges do not repeat. Lines and particles: x = distance where they fade
+cbuffer PassData : register(b1) { float4 Scale; float4 Mode; };         // flat: scale and offset to clip space; mode.x 0 = letters (coverage in red), 1 = picture; y 1 = no smoothing, + 2 on a canvas; z 1 = the picture is linear light; w 1 = the edges do not repeat. Lines and particles: x = distance where they fade
 
 float3 encode(float3 c) { return lerp(1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055, c * 12.92, step(c, 0.0031308)); }
 
@@ -11,9 +11,11 @@ struct FlatIn { float2 pos : POSITION; float2 uv : TEXCOORD0; float4 color : COL
 struct FlatOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; float4 color : COLOR; };
 FlatOut flatVs(FlatIn v) { FlatOut o; o.pos = float4(v.pos * Scale.xy + Scale.zw, 0.0, 1.0); o.uv = v.uv; o.color = v.color; return o; }
 float4 flatPs(FlatOut i) : SV_Target {
-    float4 t = Mode.y > 0.5 ? Picture.Sample(PointRepeat, i.uv) : Mode.w > 0.5 ? Picture.Sample(Clamp, i.uv) : Picture.Sample(Repeat, i.uv);
+    float4 t = (Mode.y > 0.5 && Mode.y < 1.5) || Mode.y > 2.5 ? Picture.Sample(PointRepeat, i.uv) : Mode.w > 0.5 ? Picture.Sample(Clamp, i.uv) : Picture.Sample(Repeat, i.uv);
     if (Mode.z > 0.5) t.rgb = encode(t.rgb);
-    return Mode.x > 0.5 ? t * i.color : float4(i.color.rgb, i.color.a * t.r);
+    float4 o = Mode.x > 0.5 ? t * i.color : float4(i.color.rgb, i.color.a * t.r);
+    if (Mode.y > 1.5) o.rgb = lerp(o.rgb / 12.92, pow((max(o.rgb, 0.0) + 0.055) / 1.055, 2.4), step(0.04045, o.rgb));       // on a canvas: the target makes the numbers of the screen itself
+    return o;
 }
 
 struct LineIn { float3 pos : POSITION; float4 color : COLOR; };

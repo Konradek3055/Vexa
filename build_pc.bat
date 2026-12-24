@@ -39,10 +39,15 @@ if errorlevel 1 goto shadersdone
 set "PY=python"
 :shaders
 %PY% tools\build_shaders.py --check >nul 2>nul
-if not errorlevel 1 goto shadersdone
+if not errorlevel 1 goto shadersfresh
 echo [0/3] A shader was changed: compiling the shaders...
-%PY% tools\build_shaders.py
+if not exist build-pc mkdir build-pc
+rem They go into the build folder and not into the sources, so that "git pull" finds nothing changed.
+%PY% tools\build_shaders.py --out build-pc\shaders_embedded.cpp
 if errorlevel 1 echo   The shaders could not be compiled: the engine is built with the ones it has.
+goto shadersdone
+:shadersfresh
+if exist build-pc\shaders_embedded.cpp del /q build-pc\shaders_embedded.cpp
 :shadersdone
 echo [1/3] Configure (%CONFIG%)...
 cmake -S . -B build-pc -DVXE_DESKTOP=ON -A x64

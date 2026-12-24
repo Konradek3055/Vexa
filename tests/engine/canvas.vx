@@ -1,0 +1,36 @@
+# 2D on surfaces of the scene: canvas(name, width, height)
+n = 0
+
+def start():
+    camera(0, 1, 3.2, 0, 1, 0, fov=50)
+    sun(-0.3, -1, -0.5)
+    a = spawn("cube", -0.8, 1, 0, size=[1.4, 1.4, 0.1], texture="canvas:dial", emissive=1.0)
+    b = spawn("cube", 0.8, 1, 0, size=[1.4, 1.4, 0.1], texture="canvas:other")
+
+def draw():
+    global n
+    n += 1
+    if n % 2:                       # drawn in every second frame: it stays as it was in the others
+        name = canvas("dial", 512, 256)
+        assert name == "canvas:dial" and width() == 512 and height() == 256
+        rect(0, 0, 512, 256, "#103050")
+        circle(120, 128, 90, "#ff8800")
+        text("VX", 260, 60, 100, "#ffffff")
+    canvas("other", 256, 256)
+    assert width() == 256
+    rect(20, 20, 216, 216, "#30a040")
+    canvas()
+    assert height() != 256 or width() != 256
+    text("screen", 10, 10, 20)
+    for bad in ("", "x" * 200):
+        try:
+            canvas(bad)
+            assert False
+        except AssertionError:
+            raise
+        except Exception:
+            pass
+    canvas("small", 1, 1)           # at least 16 pixels
+    assert width() == 16            # and left without going back: the next frame begins on the screen
+    if n == 20:
+        print("canvas ok")

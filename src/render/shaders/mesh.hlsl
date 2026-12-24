@@ -228,7 +228,8 @@ float4 pick(Texture2D t, float2 plain, float2 uv, float2 gx, float2 gy, float de
 }
 /** Ground from an aerial photograph, seen from nearer than it was taken: what lies between its pixels. `size`: metres of one of its pixels. Edges get ragged, fields their parcels, then come tufts, clods and blades,
     each as long as it is larger than a pixel of the screen. Returns the height of the small things (m). */
-float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float size, float2 wx, float2 wy, float2 ux, float2 uy) {
+/** scan: metres of a tile of the photographed ground (ground_look), 0 = there is none. */
+float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float size, float scan, float2 wx, float2 wy, float2 ux, float2 uy) {
     const float det = wx.x * wy.y - wx.y * wy.x, longest = max(length(wx), length(wy));
     const float px = max(sqrt(abs(det)) * 1.15, longest / 7.0), seen = saturate(2.2 - px * 1.6 / size);        // a flat look over the ground: pixels are long, but not as wide
     if (seen <= 0.0) return 0.0;
@@ -261,6 +262,22 @@ float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float
         const float f = saturate(2.0 - px * 2.6 / z);
         if (f > 0.0) { const float n = noise3(float3((z > 1.5 ? w : here) / z, z * 3.7 + k)) - 0.5; h += n * f * 0.62; body += n * f * min(z * 0.10, 0.10); }
         z *= 0.38;
+    }
+    // the real ground, photographed from a step away: its colours and heights lie on those of the photograph from the air. Two turned copies, so that no tile is seen again
+    float real_ = 0.0;
+    [branch] if (scan > 0.0) {
+        real_ = saturate(1.7 - px * 9.0 / scan) * (1.0 - wood * 0.6);
+        if (real_ > 0.0) {
+            const float2 a = here / scan, b = float2(here.x * 0.8 - here.y * 0.6, here.x * 0.6 + here.y * 0.8) / (scan * 1.31) + 0.37;
+            const float2 ax = wx / scan, ay = wy / scan;
+            const float mixed = smoothstep(0.35, 0.65, noise3(float3(here / (scan * 0.9), 6.1)));
+            const float3 mean = max(MetalRoughTex.SampleLevel(Repeat, a, 16.0).rgb, 0.01), at = lerp(MetalRoughTex.SampleGrad(Repeat, a, ax, ay).rgb, MetalRoughTex.SampleGrad(Repeat, b, ax, ay).rgb, mixed);
+            const float3 wide = lerp(1.0, MetalRoughTex.SampleGrad(Repeat, here / (scan * 7.3), ax / 7.3, ay / 7.3).rgb / mean, 0.45);
+            const float3 part = at / mean * wide;
+            base *= lerp(1.0, part, real_ * lerp(0.75, 1.0, alive));
+            body = lerp(body, (luma(part) - 1.0) * 0.035, real_);
+            h *= 1.0 - 0.75 * real_;
+        }
     }
     const float amount = lerp(0.35, lerp(0.95, 1.7, wood), alive);
     base *= exp(h * amount * 1.5);
@@ -314,7 +331,7 @@ Surface objectAt(VsOut i, bool front) {
     float4 c = I.color;
     if (I.flags.x & HAS_COLOR) { const float4 t = (I.flags.x & NEAREST) != 0 ? AlbedoTex.Sample(PointRepeat, i.uv) : pick(AlbedoTex, i.uv, uv, gx, gy, deep); c = float4(c.rgb * t.rgb, c.a * t.a); }       // the texture is in an sRGB format
     float lump = 0.0;
-    [branch] if ((I.flags.x & (GROUND | HAS_COLOR | HAS_NORMAL)) == (GROUND | HAS_COLOR) && n.y > 0.9) { float3 b = c.rgb; lump = groundDetail(b, I.color.rgb, i.uv, i.world.xz, I.extra.y, ddx(i.world.xz), ddy(i.world.xz), ddx(i.uv), ddy(i.uv)); c.rgb = b; }
+    [branch] if ((I.flags.x & (GROUND | HAS_COLOR | HAS_NORMAL)) == (GROUND | HAS_COLOR) && n.y > 0.9) { float3 b = c.rgb; lump = groundDetail(b, I.color.rgb, i.uv, i.world.xz, I.extra.y, I.extra.z, ddx(i.world.xz), ddy(i.world.xz), ddx(i.uv), ddy(i.uv)); c.rgb = b; }
     c.rgb *= i.tint;
     if ((I.flags.x & CUT) != 0 && c.a < I.emissive.w) discard;
     s.base = c.rgb;

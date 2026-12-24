@@ -807,7 +807,29 @@ void Engine::bind() {
     });
 
     // ---- 2D
+    def("ground_look", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value n = argOrKw(argc, a, 0, k, "texture");
+        fd.groundTex = n.isNil() ? -1 : textureIndex(vm.toStr(n), true);
+        fd.groundSize = (float)std::clamp(finite(num(vm, argc, a, 1, k, "size", 3)), 0.2, 100.0);
+        return Value::nil();
+    });
     def("screen", [this](VM& vm, int argc, Value* a, const KwArgs* k) { virtW = (float)std::max(50.0, std::min(4000.0, num(vm, argc, a, 0, k, "width", 360))); return Value::nil(); });
+    def("canvas", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value n = argOrKw(argc, a, 0, k, "name");
+        drawOn(-1);
+        if (n.isNil()) return Value::nil();
+        const std::string name = vm.toStr(n);
+        if (name.empty() || name.size() > 100) vm.error("canvas(name, width=512, height=512): a name of 1 to 100 letters");
+        if (fd.canvases.size() >= 64) { bool known = texByName.count("canvas:" + name) > 0; if (!known) vm.error("There are 64 canvases already"); }
+        const int i = canvasOf(name);
+        Canvas& c = fd.canvases[(size_t)i];
+        const int w = (int)std::clamp(num(vm, argc, a, 1, k, "width", 512), 16.0, 2048.0), h = (int)std::clamp(num(vm, argc, a, 2, k, "height", 512), 16.0, 2048.0);
+        if (!c.now) { c.tris.clear(); c.batches.clear(); c.now = true; }
+        c.w = (float)w; c.h = (float)h;
+        if (TextureData& t = texList[(size_t)c.tex]; t.w != w || t.h != h) { t.w = w; t.h = h; t.version = nextVersion(); }
+        drawOn(i);
+        return vm.strv("canvas:" + name);
+    });
     def("width", [this](VM&, int, Value*, const KwArgs*) { return Value::num(fd.virtW); });
     def("height", [this](VM&, int, Value*, const KwArgs*) { return Value::num(fd.virtH); });
     def("rect", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -1251,8 +1273,32 @@ static bool surfaceOnce(const std::string& name, bool normals, TextureData& out)
     return true;
 }
 
+/** The 2D functions draw there from now on. What waits for the other place is put aside. */
+void Engine::drawOn(int c) {
+    if (c == onCanvas) return;
+    auto change = [&](int i) { Canvas& k = fd.canvases[(size_t)i]; std::swap(fd.tris2d, k.tris); std::swap(fd.batches2d, k.batches); std::swap(fd.virtW, k.w); std::swap(fd.virtH, k.h); };
+    if (onCanvas >= 0) change(onCanvas);
+    if (c >= 0) change(c);
+    onCanvas = c;
+}
+
+int Engine::canvasOf(const std::string& name) {
+    const int t = textureIndex("canvas:" + name, true);
+    for (size_t i = 0; i < fd.canvases.size(); i++) if (fd.canvases[i].tex == t) return (int)i;
+    fd.canvases.emplace_back();
+    fd.canvases.back().tex = t;
+    return (int)fd.canvases.size() - 1;
+}
+
 int Engine::textureIndex(const std::string& name, bool srgb) {
     if (name.empty()) return -1;
+    if (!name.compare(0, 7, "canvas:")) {
+        if (const auto it = texByName.find(name); it != texByName.end()) return it->second;
+        TextureData td;
+        td.name = name; td.w = td.h = 512; td.drawn = true;
+        texList.push_back(std::move(td));
+        return texByName[name] = (int)texList.size() - 1;
+    }
     std::string key = name + (srgb ? "" : "#L");
     auto it = texByName.find(key);
     if (it != texByName.end()) return it->second;
@@ -2317,8 +2363,10 @@ void Engine::build3D() {
                     Item3D it{p.mesh, mm, e->color, e->emissive, e->lit};
                     it.mat = p.mat >= 0 && p.mat < (int)matList.size() ? matList[p.mat] : Material();
                     if (e->tex >= 0) it.mat.texAlbedo = e->tex;
+                    if (e->tex >= 0 && e->emissive > 0 && texList[(size_t)e->tex].drawn) it.mat.texEmissive = e->tex;           // a screen shines with what it shows
                     if (e->normalTex >= 0) { it.mat.texNormal = e->normalTex; it.mat.relief = e->mat.relief; }
                     it.mat.ground = e->ground;
+                    if (e->ground > 0 && it.mat.texMR < 0) it.mat.texMR = fd.groundTex;
                     it.mat.emissive.r *= e->glow; it.mat.emissive.g *= e->glow; it.mat.emissive.b *= e->glow;
                     it.color = Color{e->color.r * it.mat.base.r, e->color.g * it.mat.base.g, e->color.b * it.mat.base.b, e->color.a * it.mat.base.a};
                     if (e->mat.coat >= 0) it.mat.coat = e->mat.coat;
@@ -2342,6 +2390,7 @@ void Engine::build3D() {
             it.id = (uint64_t)(uintptr_t)e.get() * 1024;
             it.mat = e->mat;
             it.mat.texAlbedo = e->tex;
+            if (e->tex >= 0 && e->emissive > 0 && texList[(size_t)e->tex].drawn) it.mat.texEmissive = e->tex;
             it.mat.texNormal = e->normalTex;
             it.mat.uvScale[0] = it.mat.uvScale[1] = e->uvScale;
             it.castShadow = e->shadow;
@@ -2451,6 +2500,8 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     // 2D units: the shorter side of the screen = screen() (360 by default) – text and HUD have the same size in portrait and landscape
     if (fd.width >= fd.height) { fd.virtH = virtW; fd.virtW = virtW * fd.width / fd.height; }
     else { fd.virtW = virtW; fd.virtH = virtW * fd.height / fd.width; }
+    drawOn(-1);
+    for (Canvas& c : fd.canvases) c.now = false;
     fd.tris2d.clear();
     fd.batches2d.clear();
     VM& vm = *vmp;
@@ -2507,6 +2558,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     if (!positional.empty()) updatePositional();
     if (!editMode) for (auto& [n, l] : labels) text(l.text, l.x, l.y, l.size, l.color, 0);
     if (err.empty() && !editMode) callHook("draw", {});
+    drawOn(-1);
     if (!editMode || filmShown) drawFilm();
     if (!editMode) drawPad();
     if (!err.empty()) {

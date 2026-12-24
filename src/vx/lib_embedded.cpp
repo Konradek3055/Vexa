@@ -16616,7 +16616,171 @@ class mmap:
     def madvise(self, *a): pass
     def resize(self, n): raise SystemError("mmap: resizing not available")
 )VX", nullptr};
-const char* const M149[] = {R"VX(# profile: standard
+const char* const M149[] = {R"VX("""Movement and control: values that follow others without jumps, controllers, curves.
+
+    from motion import PID, Smooth, Spring, Curve
+    height = Smooth(0, time=0.4)            # in update(dt):  camera_y = height.to(player.y, dt)
+    speed = PID(0.8, 0.2, 0.05, low=0, high=1)   #             throttle = speed.step(wanted - now, dt)
+"""
+from math import exp, sqrt
+
+__all__ = ["PID", "Smooth", "Spring", "Curve", "clamp", "mix", "remap", "smoothstep", "towards", "angle", "towards_angle"]
+
+
+def clamp(x, low=0.0, high=1.0):
+    return low if x < low else high if x > high else x
+
+
+def mix(a, b, k):
+    """a when k is 0, b when it is 1"""
+    return a + (b - a) * k
+
+
+def remap(x, a, b, c, d, limit=True):
+    """x between a and b becomes the same part of the way from c to d"""
+    if a == b:
+        return d if x >= b else c
+    k = (x - a) / (b - a)
+    return c + (d - c) * (clamp(k) if limit else k)
+
+
+def smoothstep(a, b, x):
+    """0 before a, 1 after b, a soft S between them"""
+    k = remap(x, a, b, 0.0, 1.0)
+    return k * k * (3 - 2 * k)
+
+
+def towards(x, goal, step):
+    """One step of at most `step` to the goal, never past it"""
+    step = abs(step)
+    return min(goal, x + step) if x < goal else max(goal, x - step)
+
+
+def angle(a, b):
+    """How far it is to turn from a to b, in degrees: -180 … 180, the short way"""
+    return (b - a + 180) % 360 - 180
+
+
+def towards_angle(a, goal, step):
+    return a + towards(0.0, angle(a, goal), step)
+
+
+class PID:
+    """A controller: what to do so that an error goes away. The integral waits while the output is at its limit."""
+
+    def __init__(self, p, i=0.0, d=0.0, low=-1.0, high=1.0, soft=0.0):
+        if low > high:
+            raise ValueError("low must not be greater than high")
+        self.p, self.i, self.d = p, i, d
+        self.low, self.high = low, high
+        self.soft = soft                    # seconds over which the change of the error is smoothed
+        self.reset()
+
+    def reset(self, output=0.0):
+        """Forgets the past; the next output begins about there"""
+        self.sum = clamp(output, self.low, self.high)
+        self.last = None
+        self.rate = 0.0
+        self.output = self.sum
+
+    def step(self, error, dt, rate=None, feed=0.0):
+        """rate: how fast the error changes, when it is known; feed: what is needed anyway"""
+        if dt <= 0:
+            return self.output
+        if rate is None:
+            rate = 0.0 if self.last is None else (error - self.last) / dt
+        self.last = error
+        self.rate += (rate - self.rate) * (1 - exp(-dt / self.soft) if self.soft > 0 else 1.0)
+        out = feed + self.p * error + self.sum + self.d * self.rate
+        more = self.i * error * dt
+        if not (out > self.high and more > 0 or out < self.low and more < 0):
+            self.sum = clamp(self.sum + more, self.low, self.high)
+            out += more
+        self.output = clamp(out, self.low, self.high)
+        return self.output
+
+
+class Smooth:
+    """Follows a goal softly and never swings over it; `time`: about how many seconds it lags behind"""
+
+    def __init__(self, value=0.0, time=0.3):
+        self.value = value
+        self.speed = 0.0
+        self.time = time
+
+    def to(self, goal, dt):
+        if dt <= 0:
+            return self.value
+        w = 2 / max(self.time, 1e-4)
+        x = self.value - goal
+        t = (self.speed + w * x) * dt
+        e = exp(-w * dt)
+        self.speed = (self.speed - w * t) * e
+        self.value = goal + (x + t) * e
+        return self.value
+
+    def set(self, value):
+        self.value, self.speed = value, 0.0
+
+
+class Spring:
+    """Swings to a goal; stiffness: how hard it pulls, damping: 0 swings forever, 1 does not swing. Any length of a step is safe."""
+
+    def __init__(self, value=0.0, stiffness=60.0, damping=0.3):
+        self.value = value
+        self.speed = 0.0
+        self.stiffness, self.damping = stiffness, damping
+
+    def to(self, goal, dt):
+        w = sqrt(max(self.stiffness, 0.0))
+        n = max(1, min(64, int(dt * w * 8) + 1))
+        h = dt / n
+        for _ in range(n):
+            k = 1 + 2 * h * self.damping * w + h * h * w * w
+            self.speed = (self.speed + h * w * w * (goal - self.value)) / k
+            self.value += h * self.speed
+        return self.value
+
+
+class Curve:
+    """A line through points (x, y): Curve([(0, 1), (10, 4), (20, 0)])(5) == 2.5. soft=True: round, and never beyond its points"""
+
+    def __init__(self, points, soft=False):
+        p = sorted((float(x), float(y)) for x, y in points)
+        if not p:
+            raise ValueError("a curve needs a point")
+        self.x = [q[0] for q in p]
+        self.y = [q[1] for q in p]
+        if len(set(self.x)) != len(self.x):
+            raise ValueError("two points with the same x")
+        n = len(p)
+        self.m = None
+        if soft and n > 2:
+            d = [(self.y[i + 1] - self.y[i]) / (self.x[i + 1] - self.x[i]) for i in range(n - 1)]
+            m = [d[0]] + [0.0 if d[i - 1] * d[i] <= 0 else 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]) for i in range(1, n - 1)] + [d[-1]]
+            self.m = m
+
+    def __call__(self, x):
+        X, Y = self.x, self.y
+        if x <= X[0]:
+            return Y[0]
+        if x >= X[-1]:
+            return Y[-1]
+        a, b = 0, len(X) - 1
+        while b - a > 1:
+            c = (a + b) // 2
+            if X[c] <= x:
+                a = c
+            else:
+                b = c
+        h = X[b] - X[a]
+        k = (x - X[a]) / h
+        if self.m is None:
+            return Y[a] + (Y[b] - Y[a]) * k
+        q = 1 - k
+        return Y[a] * (1 + 2 * k) * q * q + self.m[a] * h * k * q * q + Y[b] * k * k * (3 - 2 * k) - self.m[b] * h * k * k * q
+)VX", nullptr};
+const char* const M150[] = {R"VX(# profile: standard
 """Names of the module for the Windows console. Reading single keys and locking files are not there yet."""
 import sys as _sys
 if _sys.platform != "win32": raise ModuleNotFoundError("No module named 'msvcrt'", name="msvcrt")
@@ -16632,7 +16796,7 @@ def _not_yet(name):
 getch, getche, getwch, getwche, ungetch, ungetwch, putch, putwch, locking = [_not_yet(n) for n in "getch getche getwch getwche ungetch ungetwch putch putwch locking".split()]
 def heapmin(): pass
 )VX", nullptr};
-const char* const M150[] = {R"VX(# profile: standard
+const char* const M151[] = {R"VX(# profile: standard
 # VX cannot start copies of itself: one process only. The shared objects work between threads.
 import os, threading as _t
 from threading import Lock, RLock, Condition, Semaphore, BoundedSemaphore, Event, Barrier
@@ -16674,7 +16838,7 @@ class _Context:
     def __getattr__(self, n): return globals()[n]
 def get_context(method=None): return _Context()
 )VX", nullptr};
-const char* const M151[] = {R"VX(# profile: standard
+const char* const M152[] = {R"VX(# profile: standard
 # Names and passwords from ~/.netrc.
 import os, shlex
 __all__ = ["netrc", "NetrcParseError"]
@@ -16719,7 +16883,7 @@ class netrc:
     def authenticators(self, host): return self.hosts.get(host) or self.hosts.get("default")
     def __repr__(self): return "".join([f"machine {h}\n\tlogin {l}\n" + (f"\taccount {a}\n" if a else "") + f"\tpassword {p}\n" for h, (l, a, p) in self.hosts.items()] + [f"macdef {m}\n{''.join(b)}\n" for m, b in self.macros.items()])
 )VX", nullptr};
-const char* const M152[] = {R"VX(from abc import ABCMeta
+const char* const M153[] = {R"VX(from abc import ABCMeta
 class _Num(ABCMeta):
     def __subclasscheck__(cls, c): return super().__subclasscheck__(c) or any(b.__name__ in cls._natural for b in c.__mro__)
 class Number(metaclass=_Num): _natural = ("int", "float", "complex", "bool", "Decimal", "Fraction")
@@ -16728,7 +16892,7 @@ class Real(Complex): _natural = ("int", "float", "bool", "Fraction")
 class Rational(Real): _natural = ("int", "bool", "Fraction")
 class Integral(Rational): _natural = ("int", "bool")
 )VX", nullptr};
-const char* const M153[] = {R"VX(def lt(a, b): return a < b
+const char* const M154[] = {R"VX(def lt(a, b): return a < b
 def le(a, b): return a <= b
 def eq(a, b): return a == b
 def ne(a, b): return a != b
@@ -16871,7 +17035,7 @@ __all__ = [n for n in list(globals()) if not n.startswith("_")]
 for _n in __all__:                              # operator.__add__ and so on
     if _n not in ("attrgetter", "itemgetter", "methodcaller", "countOf", "indexOf", "length_hint", "is_", "is_not", "truth"): globals()[f"__{_n.strip('_')}__"] = globals()[_n]
 )VX", nullptr};
-const char* const M154[] = {R"VX(# Command-line options, the older module (argparse is the newer one).
+const char* const M155[] = {R"VX(# Command-line options, the older module (argparse is the newer one).
 import sys, os, textwrap
 from gettext import gettext as _, ngettext
 __all__ = ["Option", "make_option", "SUPPRESS_HELP", "SUPPRESS_USAGE", "Values", "OptionContainer", "OptionGroup", "OptionParser", "HelpFormatter", "IndentedHelpFormatter", "TitledHelpFormatter", "OptParseError", "OptionError", "OptionConflictError", "OptionValueError", "BadOptionError", "check_choice"]
@@ -17218,7 +17382,7 @@ def _match_abbrev(s, wordmap):
     if len(hits) == 1: return hits[0]
     raise AmbiguousOptionError(s, hits) if hits else BadOptionError(s)
 )VX", nullptr};
-const char* const M155[] = {R"VX(# Paths as text (str or bytes). The functions that look at the disk need the standard profile.
+const char* const M156[] = {R"VX(# Paths as text (str or bytes). The functions that look at the disk need the standard profile.
 import sys
 _nt = __name__ == "ntpath" or __name__ != "posixpath" and sys.platform == "win32"
 _real_nt = _nt and sys.platform == "win32"
@@ -17574,7 +17738,7 @@ def relpath(path, start=None):
     out = sep.join([".."] * (len(a) - i) + b[i:]) or "."
     return _raw(out) if raw else out
 )VX", nullptr};
-const char* const M156[] = {R"VX(# profile: standard
+const char* const M157[] = {R"VX(# profile: standard
 # Operating system: files and folders, environment, the process. `args`, `env`, `cwd`, `platform` and `arch` are VX additions.
 import _os, sys
 import os.path as path
@@ -17833,7 +17997,7 @@ supports_follow_symlinks = {stat}
 supports_dir_fd = set()
 supports_fd = set()
 )VX", nullptr};
-const char* const M157[] = {R"VX(# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
+const char* const M158[] = {R"VX(# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
 import os.path as _p, sys as _sys
 
 class PurePath:
@@ -18076,7 +18240,7 @@ class WindowsPath(Path, PureWindowsPath):
     _nt = True
 UnsupportedOperation = NotImplementedError
 )VX", nullptr};
-const char* const M158[] = {R"VX(# See bdb: a debugger is not available in VX.
+const char* const M159[] = {R"VX(# See bdb: a debugger is not available in VX.
 import bdb
 class Restart(Exception): pass
 class Pdb(bdb.Bdb):
@@ -18085,7 +18249,7 @@ def set_trace(*, header=None): raise NotImplementedError("VX has no debugger hoo
 def post_mortem(t=None): import traceback; traceback.print_exc()
 pm = run = runcall = runeval = set_trace
 )VX", nullptr};
-const char* const M159[] = {R"VX(# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
+const char* const M160[] = {R"VX(# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
 import struct as _s, sys as _sys
 from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _extension_registry, _inverted_registry, _restore
 HIGHEST_PROTOCOL, DEFAULT_PROTOCOL, format_version = 5, 4, "4.0"
@@ -18543,7 +18707,7 @@ bytes_types = (bytes, bytearray)
 INT, BININT, BININT1, BININT2, LONG, LONG1, LONG4, STRING, BINSTRING, SHORT_BINSTRING, BINBYTES, SHORT_BINBYTES, BINBYTES8, BYTEARRAY8, NEXT_BUFFER, READONLY_BUFFER, NONE, NEWTRUE, NEWFALSE, UNICODE, SHORT_BINUNICODE, BINUNICODE, BINUNICODE8, FLOAT, BINFLOAT, EMPTY_LIST, APPEND, APPENDS, LIST, EMPTY_TUPLE, TUPLE, TUPLE1, TUPLE2, TUPLE3, EMPTY_DICT, DICT, SETITEM, SETITEMS, EMPTY_SET, ADDITEMS, FROZENSET, POP, DUP, MARK, POP_MARK, GET, BINGET, LONG_BINGET, PUT, BINPUT, LONG_BINPUT, MEMOIZE, EXT1, EXT2, EXT4, GLOBAL, STACK_GLOBAL, REDUCE, BUILD, INST, OBJ, NEWOBJ, NEWOBJ_EX, PROTO, STOP, FRAME, PERSID, BINPERSID = b"I", b"J", b"K", b"M", b"L", b"\x8a", b"\x8b", b"S", b"T", b"U", b"B", b"C", b"\x8e", b"\x96", b"\x97", b"\x98", b"N", b"\x88", b"\x89", b"V", b"\x8c", b"X", b"\x8d", b"F", b"G", b"]", b"a", b"e", b"l", b")", b"t", b"\x85", b"\x86", b"\x87", b"}", b"d", b"s", b"u", b"\x8f", b"\x90", b"\x91", b"0", b"2", b"(", b"1", b"g", b"h", b"j", b"p", b"q", b"r", b"\x94", b"\x82", b"\x83", b"\x84", b"c", b"\x93", b"R", b"b", b"i", b"o", b"\x81", b"\x92", b"\x80", b".", b"\x95", b"P", b"Q"
 TRUE, FALSE = b"I01\n", b"I00\n"
 )VX", nullptr};
-const char* const M160[] = {R"VX("""Tools for pickles: the table of opcodes, a disassembler, and an optimizer that drops memo writes nobody reads."""
+const char* const M161[] = {R"VX("""Tools for pickles: the table of opcodes, a disassembler, and an optimizer that drops memo writes nobody reads."""
 import codecs, io, re, struct, sys
 __all__ = ["dis", "genops", "optimize"]
 bytes_types = (bytes, bytearray)
@@ -18830,7 +18994,7 @@ def dis(pickle, out=None, memo=None, indentlevel=4, annotate=0):
     if stack: raise ValueError(f"stack not empty after STOP: {stack!r}")
 
 )VX", nullptr};
-const char* const M161[] = {R"VX(# Finding modules inside packages.
+const char* const M162[] = {R"VX(# Finding modules inside packages.
 import os, sys
 from collections import namedtuple as _nt
 __all__ = ["get_importer", "iter_importers", "walk_packages", "iter_modules", "get_data", "resolve_name", "extend_path", "ModuleInfo"]
@@ -18899,7 +19063,7 @@ def extend_path(path, name):
         if os.path.isdir(p) and p not in path: path.append(p)
     return path
 )VX", nullptr};
-const char* const M162[] = {R"VX(# What the program runs on.
+const char* const M163[] = {R"VX(# What the program runs on.
 import os, sys
 from collections import namedtuple as _nt
 _U = _nt("uname_result", "system node release version machine processor")
@@ -18943,7 +19107,7 @@ def freedesktop_os_release():
         except OSError: pass
     raise OSError("Unable to read files /etc/os-release, /usr/lib/os-release")
 )VX", nullptr};
-const char* const M163[] = {R"VX(# Property lists (Apple): XML and binary.
+const char* const M164[] = {R"VX(# Property lists (Apple): XML and binary.
 import datetime, re, struct, binascii, io
 from xml.sax.saxutils import escape as _escape
 __all__ = ["InvalidFileException", "FMT_XML", "FMT_BINARY", "load", "dump", "loads", "dumps", "UID"]
@@ -19148,7 +19312,7 @@ def dumps(value, *, fmt=FMT_XML, skipkeys=False, sort_keys=True, aware_datetime=
     return _HEAD + ("\n".join(out) + "\n</plist>\n").encode()
 def dump(value, fp, *, fmt=FMT_XML, sort_keys=True, skipkeys=False, aware_datetime=False): fp.write(dumps(value, fmt=fmt, sort_keys=sort_keys, skipkeys=skipkeys, aware_datetime=aware_datetime))
 )VX", nullptr};
-const char* const M164[] = {R"VX(import io as _io
+const char* const M165[] = {R"VX(import io as _io
 def pprint(object, stream=None, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): PrettyPrinter(indent, width, depth, stream, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pprint(object)
 def pp(object, *args, sort_dicts=False, **kw): pprint(object, *args, sort_dicts=sort_dicts, **kw)
 def pformat(object, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): return PrettyPrinter(indent, width, depth, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pformat(object)
@@ -19324,7 +19488,7 @@ class PrettyPrinter:
         if cur: chunks.append(repr(cur))
         out.write(("(" if p else "") + ("\n" + " " * at).join(chunks) + (")" if p else ""))
 )VX", nullptr};
-const char* const M165[] = {R"VX(# profile: standard
+const char* const M166[] = {R"VX(# profile: standard
 # Users of the system.
 from collections import namedtuple as _nt
 struct_passwd = _nt("struct_passwd", "pw_name pw_passwd pw_uid pw_gid pw_gecos pw_dir pw_shell", module="pwd")
@@ -19344,7 +19508,7 @@ def getpwnam(name):
         if p.pw_name == name: return p
     raise KeyError(f"getpwnam(): name not found: {name!r}")
 )VX", nullptr};
-const char* const M166[] = {R"VX(# profile: standard
+const char* const M167[] = {R"VX(# profile: standard
 """Checks Python and VX files and writes them in compiled form (the format is that of marshal in VX, CPython cannot read it)."""
 import builtins, enum, marshal, os, sys, traceback
 __all__ = ["compile", "main", "PyCompileError", "PycInvalidationMode"]
@@ -19385,7 +19549,7 @@ def main():
     return failed
 if __name__ == "__main__": sys.exit(main())
 )VX", nullptr};
-const char* const M167[] = {R"VX(# profile: standard
+const char* const M168[] = {R"VX(# profile: standard
 import threading, heapq as _h
 from collections import deque as _deque
 from time import monotonic as _now
@@ -19452,7 +19616,7 @@ class LifoQueue(Queue):
     def _get(self): return self.queue.pop()
 SimpleQueue = Queue
 )VX", nullptr};
-const char* const M168[] = {R"VX(import re
+const char* const M169[] = {R"VX(import re
 def decodestring(s, header=False):
     s = s.encode() if isinstance(s, str) else s
     if header: s = s.replace(b"_", b" ")
@@ -19479,7 +19643,7 @@ def encodestring(s, quotetabs=False, header=False, _width=76):
         out.append(cur + "\n")
     return "".join(out)[:-1].encode()
 )VX", nullptr};
-const char* const M169[] = {R"VX(import enum as _enum
+const char* const M170[] = {R"VX(import enum as _enum
 class RegexFlag(_enum.IntFlag):
     NOFLAG, IGNORECASE, LOCALE, MULTILINE, DOTALL, UNICODE, VERBOSE, DEBUG, ASCII = 0, 2, 4, 8, 16, 32, 64, 128, 256
     I, L, M, S, U, X, A = 2, 4, 8, 16, 32, 64, 256
@@ -19704,7 +19868,7 @@ def purge(): _cache.clear()
 _SPECIAL = {ord(c): "\\" + c for c in "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"}
 def escape(s): return s.translate(_SPECIAL) if isinstance(s, str) else s.decode("latin-1").translate(_SPECIAL).encode("latin-1")
 )VX", nullptr};
-const char* const M170[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
+const char* const M171[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
 from itertools import islice
 __all__ = ["Repr", "repr", "recursive_repr"]
 _repr = repr
@@ -19788,7 +19952,7 @@ class Repr:
 aRepr = Repr()
 repr = aRepr.repr
 )VX", nullptr};
-const char* const M171[] = {R"VX(# Running modules as programs (vx -m name).
+const char* const M172[] = {R"VX(# Running modules as programs (vx -m name).
 import sys
 def _source(name):
     for d in sys.path:
@@ -19827,7 +19991,7 @@ def _main(name):
         raise SystemExit(f"vx: module {name!r} cannot be run as a program")
     raise SystemExit(m._cli(sys.argv[1:]))
 )VX", nullptr};
-const char* const M172[] = {R"VX(# Events at given times.
+const char* const M173[] = {R"VX(# Events at given times.
 import time, heapq, threading
 from collections import namedtuple as _nt
 from itertools import count as _count
@@ -19868,7 +20032,7 @@ class scheduler:
     @property
     def queue(self): return sorted(self._queue)
 )VX", nullptr};
-const char* const M173[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
+const char* const M174[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
 from hmac import compare_digest
 from random import SystemRandom
 DEFAULT_ENTROPY = 32
@@ -19886,7 +20050,7 @@ def token_urlsafe(n=None):
     import base64
     return base64.urlsafe_b64encode(token_bytes(n)).rstrip(b"=").decode()
 )VX", nullptr};
-const char* const M174[] = {R"VX(# profile: standard
+const char* const M175[] = {R"VX(# profile: standard
 import _socket as _s
 error = OSError
 def _fd(x): return x if isinstance(x, int) else x.fileno()
@@ -19897,7 +20061,7 @@ def select(rlist, wlist, xlist, timeout=None):
     got = dict(_s.poll(list(want.items()), timeout))
     return [x for x in rlist if got.get(_fd(x), 0) & 1], [x for x in wlist if got.get(_fd(x), 0) & 2], []
 )VX", nullptr};
-const char* const M175[] = {R"VX(# profile: standard
+const char* const M176[] = {R"VX(# profile: standard
 import _socket as _s
 from collections import namedtuple
 EVENT_READ, EVENT_WRITE = 1, 2
@@ -19927,7 +20091,7 @@ class BaseSelector:
 class DefaultSelector(BaseSelector): pass
 SelectSelector = PollSelector = DefaultSelector
 )VX", nullptr};
-const char* const M176[] = {R"VX(# profile: standard
+const char* const M177[] = {R"VX(# profile: standard
 # A dict on disk: texts are keys, any object that can be pickled is a value.
 import collections.abc, pickle, io
 __all__ = ["Shelf", "BsdDbShelf", "DbfilenameShelf", "open"]
@@ -19980,7 +20144,7 @@ class DbfilenameShelf(Shelf):
         self.dict.clear()
 def open(filename, flag="c", protocol=None, writeback=False): return DbfilenameShelf(filename, flag, protocol, writeback)
 )VX", nullptr};
-const char* const M177[] = {R"VX(import re as _re
+const char* const M178[] = {R"VX(import re as _re
 def quote(s):
     if not s: return "''"
     return s if s.isascii() and _re.fullmatch(r"[\w@%+=:,./-]+", s) else "'" + s.replace("'", "'\"'\"'") + "'"
@@ -20067,7 +20231,7 @@ def split(s, comments=False, posix=True):
     if not comments: l.commenters = ""
     return list(l)
 )VX", nullptr};
-const char* const M178[] = {R"VX(# profile: standard
+const char* const M179[] = {R"VX(# profile: standard
 """Copying, moving, removing and archiving files and whole folders."""
 import os, sys, stat, errno, fnmatch, collections
 __all__ = ["copyfileobj", "copyfile", "copymode", "copystat", "copy", "copy2", "copytree", "move", "rmtree", "Error", "SpecialFileError", "ExecError", "make_archive", "get_archive_formats", "register_archive_format", "unregister_archive_format",
@@ -20477,7 +20641,7 @@ def which(cmd, mode=os.F_OK | os.X_OK, path=None):
             if _access_check(p, mode): return p
     return None
 )VX", nullptr};
-const char* const M179[] = {R"VX(# Signals: handlers set here run when this program raises the signal itself; the operating system's Ctrl+C ends a program with KeyboardInterrupt.
+const char* const M180[] = {R"VX(# Signals: handlers set here run when this program raises the signal itself; the operating system's Ctrl+C ends a program with KeyboardInterrupt.
 import enum as _e, os, sys
 class Signals(_e.IntEnum):
     SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV, SIGUSR2, SIGPIPE, SIGALRM, SIGTERM = range(1, 16)
@@ -20520,7 +20684,7 @@ def alarm(seconds, /): raise NotImplementedError("signal.alarm() is not supporte
 def setitimer(which, seconds, interval=0.0, /): raise NotImplementedError("signal.setitimer() is not supported; use threading.Timer")
 def pause(): raise NotImplementedError("signal.pause() is not supported")
 )VX", nullptr};
-const char* const M180[] = {R"VX(# profile: standard
+const char* const M181[] = {R"VX(# profile: standard
 # Sending mail (RFC 5321).
 import socket, ssl, base64, hmac, re, io, copy, email.utils, email.generator, email.message
 __all__ = ["SMTPException", "SMTPNotSupportedError", "SMTPServerDisconnected", "SMTPResponseException", "SMTPSenderRefused", "SMTPRecipientsRefused", "SMTPDataError", "SMTPConnectError", "SMTPHeloError", "SMTPAuthenticationError", "quoteaddr", "quotedata", "SMTP", "SMTP_SSL"]
@@ -20737,7 +20901,7 @@ class SMTP_SSL(SMTP):
         SMTP.__init__(self, host, port, local_hostname, timeout, source_address)
     def _get_socket(self, host, port, timeout): return self.context.wrap_socket(super()._get_socket(host, port, timeout), server_hostname=self._host)
 )VX", nullptr};
-const char* const M181[] = {R"VX(# profile: standard
+const char* const M182[] = {R"VX(# profile: standard
 # Sockets like in Python, plus the short VX functions connect / listen / accept / send / recv / close.
 import _socket as _s, enum as _enum, io as _io, sys as _sys
 _win = _sys.platform == "win32"
@@ -20925,7 +21089,7 @@ def recv(fd, size=65536): return _s.recv(fd, size).decode("utf-8", "replace")
 def recv_bytes(fd, size=65536): return _s.recv(fd, size)
 def close(fd): _s.close(fd)
 )VX", nullptr};
-const char* const M182[] = {R"VX(# profile: standard
+const char* const M183[] = {R"VX(# profile: standard
 import socket, sys, threading, selectors
 class BaseServer:
     timeout = None
@@ -21042,10 +21206,10 @@ class DatagramRequestHandler(BaseRequestHandler):
         self.rfile, self.wfile = io.BytesIO(self.packet), io.BytesIO()
     def finish(self): self.socket.sendto(self.wfile.getvalue(), self.client_address)
 )VX", nullptr};
-const char* const M183[] = {R"VX(# profile: standard
+const char* const M184[] = {R"VX(# profile: standard
 from sqlite3 import *
 )VX", nullptr};
-const char* const M184[] = {R"VX(# profile: standard
+const char* const M185[] = {R"VX(# profile: standard
 import _sqlite3 as _s, _collections_abc as _abc
 class Warning(Exception): pass
 class Error(Exception): sqlite_errorcode = sqlite_errorname = None
@@ -21244,7 +21408,7 @@ class Connection:
     def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()
 def connect(database, timeout=5.0, *a, factory=Connection, **kw): return (factory or Connection)(database, timeout, *a, **kw)
 )VX", nullptr};
-const char* const M185[] = {R"VX(# profile: standard
+const char* const M186[] = {R"VX(# profile: standard
 # TLS for clients, by the OpenSSL of the system.
 import _socket as _s, socket as _so, enum as _enum
 class SSLError(OSError): pass
@@ -21304,7 +21468,7 @@ def _create_unverified_context(*a, **kw):
 _create_default_https_context = create_default_context
 def wrap_socket(sock, **kw): return create_default_context().wrap_socket(sock, **kw)
 )VX", nullptr};
-const char* const M186[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
+const char* const M187[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
 S_ISUID, S_ISGID, S_ISVTX = 0o4000, 0o2000, 0o1000
 S_IRWXU, S_IRUSR, S_IWUSR, S_IXUSR = 0o700, 0o400, 0o200, 0o100
 S_IRWXG, S_IRGRP, S_IWGRP, S_IXGRP = 0o70, 0o40, 0o20, 0o10
@@ -21331,7 +21495,7 @@ def filemode(m):
             out[pos] = ch if out[pos] == "x" else ch.upper()
     return kind + "".join(out)
 )VX", nullptr};
-const char* const M187[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
+const char* const M188[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
 import math
 import random as _random
 from bisect import bisect_left, bisect_right
@@ -21754,7 +21918,7 @@ def _integer_sqrt_of_frac_rto(n, m): return _odd_root(n, m)
 def _decimal_sqrt_of_frac(n, m): return (Decimal(n) / m).sqrt()
 _sqrtprod = lambda x, y: math.sqrt(x * y)
 )VX", nullptr};
-const char* const M188[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
+const char* const M189[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
 ascii_lowercase = "abcdefghijklmnopqrstuvwxyz"
 ascii_uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ascii_letters = ascii_lowercase + ascii_uppercase
@@ -21919,7 +22083,7 @@ def _split_field(name):
         else: raise ValueError("Only '.' or '[' may follow ']' in format field specifier")
     return int(first) if first.isdecimal() else first, rest
 )VX", nullptr};
-const char* const M189[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
+const char* const M190[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
 class error(Exception): pass
 def calcsize(fmt): return __struct_size(fmt)
 def pack(fmt, *values): return __struct_pack(fmt, values)
@@ -21945,7 +22109,7 @@ class Struct:
     def iter_unpack(self, buffer): return iter_unpack(self.format, buffer)
     def __repr__(self): return f"_struct.Struct({self.format!r})"
 )VX", nullptr};
-const char* const M190[] = {R"VX(# profile: standard
+const char* const M191[] = {R"VX(# profile: standard
 # Running other programs. The module can be imported in the standard profile, but starting a program needs the trusted one.
 import _process, os, sys, io, time as _time
 PIPE, STDOUT, DEVNULL = -1, -2, -3
@@ -22102,7 +22266,7 @@ def getoutput(cmd, **kw): return getstatusoutput(cmd)[1]
 _active = []        # processes whose Popen object is gone while they still run: VX waits for them itself
 def _cleanup(): pass
 )VX", nullptr};
-const char* const M191[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
+const char* const M192[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
 maxsize = 9223372036854775807
 maxunicode = 0x10FFFF
 byteorder = "little"
@@ -22293,7 +22457,7 @@ if platform == "win32":
         def __repr__(self): return "sys.getwindowsversion(major=%d, minor=%d, build=%d, platform=%d, service_pack=%r)" % tuple(self)
     def getwindowsversion(): return _WindowsVersion((10, 0, 19045, 2, ""))       # as programs without a manifest entry see it: Windows 10 or newer
 )VX", nullptr};
-const char* const M192[] = {R"VX(# profile: standard
+const char* const M193[] = {R"VX(# profile: standard
 # Where VX keeps its files.
 import os, sys
 def get_python_version(): return f"{sys.version_info[0]}.{sys.version_info[1]}"
@@ -22312,7 +22476,7 @@ def get_paths(scheme="vx", vars=None, expand=True): return {n: _packages if n in
 def get_path(name, scheme="vx", vars=None, expand=True): return get_paths()[name]
 def is_python_build(check_home=None): return False
 )VX", nullptr};
-const char* const M193[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
+const char* const M194[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
 import io, struct, time as _time
 class TarError(Exception): pass
 class ReadError(TarError): pass
@@ -22592,7 +22756,7 @@ def is_tarfile(name):
         with TarFile.open(name if not hasattr(name, "read") else None, "r", name if hasattr(name, "read") else None): return True
     except (TarError, OSError): return False
 )VX", nullptr};
-const char* const M194[] = {R"VX(# profile: standard
+const char* const M195[] = {R"VX(# profile: standard
 # Temporary files and folders. A name is made of random letters, and the file is always created with O_EXCL and mode 0600.
 import os as _os, io as _io, errno as _errno, shutil as _shutil, sys as _sys, types as _types, warnings as _warnings, weakref as _weakref
 __all__ = ["NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile", "TemporaryDirectory", "mkstemp", "mkdtemp", "mktemp", "TMP_MAX", "gettempprefix", "tempdir", "gettempdir", "gettempprefixb", "gettempdirb"]
@@ -22902,7 +23066,7 @@ def _open_up(path):
     except (AttributeError, OSError): pass
     _os.chmod(path, 0o700)
 )VX", nullptr};
-const char* const M195[] = {R"VX(import re
+const char* const M196[] = {R"VX(import re
 __all__ = ["TextWrapper", "wrap", "fill", "dedent", "indent", "shorten"]
 
 def dedent(text):
@@ -22999,7 +23163,7 @@ def wrap(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).wr
 def fill(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).fill(text)
 def shorten(text, width, **kwargs): return TextWrapper(width=width, max_lines=1, **kwargs).fill(" ".join(text.strip().split()))
 )VX", nullptr};
-const char* const M196[] = {R"VX(# profile: standard
+const char* const M197[] = {R"VX(# profile: standard
 # Threads and locks on top of _threads: a lock is a list [taken] that only acquire/release change.
 import _threads, time as _time
 from collections import deque as _deque
@@ -23233,7 +23397,7 @@ def _at_end():              # the program waits for its ordinary threads
     for t in list(_active.values()):
         if t is not _active[0] and not t.daemon: t.join()
 )VX", nullptr};
-const char* const M197[] = {R"VX(# Time of small pieces of code.
+const char* const M198[] = {R"VX(# Time of small pieces of code.
 import time, itertools
 __all__ = ["Timer", "timeit", "repeat", "default_timer"]
 default_timer, default_number, default_repeat = time.perf_counter, 1000000, 5
@@ -23320,7 +23484,7 @@ def main(args=None, *, _wrap_timer=None):
         warnings.warn_explicit(f"The test results are likely unreliable. The worst time ({show(worst)}) was more than four times slower than the best time ({show(best)}).", UserWarning, "", 0)
 _cli = main
 )VX", nullptr};
-const char* const M198[] = {R"VX(# Numbers of the kinds of tokens.
+const char* const M199[] = {R"VX(# Numbers of the kinds of tokens.
 _kinds = "ENDMARKER NAME NUMBER STRING NEWLINE INDENT DEDENT LPAR RPAR LSQB RSQB COLON COMMA SEMI PLUS MINUS STAR SLASH VBAR AMPER LESS GREATER EQUAL DOT PERCENT LBRACE RBRACE EQEQUAL NOTEQUAL LESSEQUAL GREATEREQUAL TILDE CIRCUMFLEX LEFTSHIFT RIGHTSHIFT DOUBLESTAR PLUSEQUAL MINEQUAL STAREQUAL SLASHEQUAL PERCENTEQUAL AMPEREQUAL VBAREQUAL CIRCUMFLEXEQUAL LEFTSHIFTEQUAL RIGHTSHIFTEQUAL DOUBLESTAREQUAL DOUBLESLASH DOUBLESLASHEQUAL AT ATEQUAL RARROW ELLIPSIS COLONEQUAL EXCLAMATION OP TYPE_IGNORE TYPE_COMMENT SOFT_KEYWORD FSTRING_START FSTRING_MIDDLE FSTRING_END COMMENT NL ERRORTOKEN ENCODING".split()
 _signs = "( ) [ ] : , ; + - * / | & < > = . % { } == != <= >= ~ ^ << >> ** += -= *= /= %= &= |= ^= <<= >>= **= // //= @ @= -> ... := !".split()
 globals().update({n: i for i, n in enumerate(_kinds)})
@@ -23332,7 +23496,7 @@ def ISTERMINAL(x): return x < NT_OFFSET
 def ISNONTERMINAL(x): return x >= NT_OFFSET
 def ISEOF(x): return x == ENDMARKER
 )VX", nullptr};
-const char* const M199[] = {R"VX(# Source text as tokens (Python and VX have the same ones).
+const char* const M200[] = {R"VX(# Source text as tokens (Python and VX have the same ones).
 import io, re, token
 from collections import namedtuple as _nt
 from token import *
@@ -23527,7 +23691,7 @@ def untokenize(iterable):
     text = "".join(out)
     return text.encode(enc) if enc else text
 )VX", nullptr};
-const char* const M200[] = {R"VX(# TOML 1.0 reader.
+const char* const M201[] = {R"VX(# TOML 1.0 reader.
 import re as _re
 class TOMLDecodeError(ValueError):
     def __init__(self, msg="", doc=None, pos=None):
@@ -23756,7 +23920,7 @@ class _Parser:
         for v in d.values():
             if isinstance(v, dict): self.freeze(v)
 )VX", nullptr};
-const char* const M201[] = {R"VX(# Text of errors and stacks.
+const char* const M202[] = {R"VX(# Text of errors and stacks.
 import sys
 __all__ = ["extract_stack", "extract_tb", "format_exception", "format_exception_only", "format_list", "format_stack", "format_tb", "print_exc", "format_exc", "print_exception", "print_last", "print_stack", "print_tb", "clear_frames", "FrameSummary", "StackSummary", "TracebackException", "walk_stack", "walk_tb", "print_list"]
 class FrameSummary:
@@ -23929,7 +24093,7 @@ def print_last(limit=None, file=None, chain=True):
 )VX", R"VX(    print_exception(sys.last_exc, limit=limit, file=file, chain=chain)
 def clear_frames(tb): pass
 )VX", nullptr};
-const char* const M202[] = {R"VX(class SimpleNamespace:
+const char* const M203[] = {R"VX(class SimpleNamespace:
     def __init__(self, mapping=None, /, **kw):
         for k, v in {**(mapping or {}), **kw}.items():
             setattr(self, k, v)
@@ -24042,7 +24206,7 @@ def new_class(name, bases=(), kwds=None, exec_body=None):
     if resolved != tuple(bases): ns["__orig_bases__"] = tuple(bases)
     return meta(name, resolved, ns, **kwds)
 )VX", nullptr};
-const char* const M203[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
+const char* const M204[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
 from _types import GenericAlias, UnionType, _union_type, _type_name, _parameters, _substitute
 from types import MappingProxyType, NoneType
 import _collections_abc as _abc, collections as _col, re as _re, contextlib as _ctx, sys as _sys
@@ -24542,7 +24706,7 @@ EXCLUDED_ATTRIBUTES = frozenset({"_abc_impl", "_is_protocol", "_is_runtime_proto
 T, KT, VT, T_co, V_co, VT_co, T_contra, CT_co = TypeVar("T"), TypeVar("KT"), TypeVar("VT"), TypeVar("T_co", covariant=True), TypeVar("V_co", covariant=True), TypeVar("VT_co", covariant=True), TypeVar("T_contra", contravariant=True), TypeVar("CT_co", covariant=True, bound=type)
 _cleanups = []
 )VX", nullptr};
-const char* const M204[] = {R"VX(# Properties and names of characters.
+const char* const M205[] = {R"VX(# Properties and names of characters.
 unidata_version = __uni(10, "a")
 _none = object()
 def _or(v, default, what):
@@ -24573,7 +24737,7 @@ def lookup(name):
     if s is None: raise KeyError(f"undefined character name '{name}'")
     return s
 )VX", nullptr};
-const char* const M205[] = {R"VX(import asyncio, inspect
+const char* const M206[] = {R"VX(import asyncio, inspect
 from unittest.case import TestCase
 class IsolatedAsyncioTestCase(TestCase):
     loop_factory = None
@@ -24596,7 +24760,7 @@ class IsolatedAsyncioTestCase(TestCase):
         try: super().debug()
         finally: self._runner.close()
 )VX", nullptr};
-const char* const M206[] = {R"VX(# Test cases.
+const char* const M207[] = {R"VX(# Test cases.
 import sys, functools, difflib, pprint, re, warnings, collections, contextlib, traceback
 from unittest.util import safe_repr, _common_shorten_repr, _count_diff_all_purpose
 class SkipTest(Exception): pass
@@ -24933,7 +25097,7 @@ class _SubTest(TestCase):
     def shortDescription(self): return self.test_case.shortDescription()
     def __str__(self): return f"{self.test_case} {self._description()}"
 )VX", nullptr};
-const char* const M207[] = {R"VX(import sys, os, functools, types
+const char* const M208[] = {R"VX(import sys, os, functools, types
 from fnmatch import fnmatchcase
 from unittest import case, suite
 VALID_MODULE_NAME = __import__("re").compile(r"[_a-z]\w*\.(?:py|vx)$", 2)
@@ -25022,7 +25186,7 @@ def _skipped(name, reason):
     return type("ModuleSkipped", (case.TestCase,), {name: f})(name)
 defaultTestLoader = TestLoader()
 )VX", nullptr};
-const char* const M208[] = {R"VX(# Objects that stand in for others in tests and remember how they were used.
+const char* const M209[] = {R"VX(# Objects that stand in for others in tests and remember how they were used.
 import asyncio, builtins, contextlib, functools, inspect, sys
 from types import MethodType, ModuleType
 __all__ = ["Mock", "MagicMock", "patch", "sentinel", "DEFAULT", "ANY", "call", "create_autospec", "AsyncMock", "ThreadingMock", "FILTER_DIR", "NonCallableMock", "NonCallableMagicMock", "mock_open", "PropertyMock", "seal"]
@@ -25780,7 +25944,7 @@ def mock_open(mock=None, read_data=""):
     mock.side_effect, mock.return_value = reset, h
     return mock
 )VX", nullptr};
-const char* const M209[] = {R"VX(import io, sys, traceback
+const char* const M210[] = {R"VX(import io, sys, traceback
 class TestResult:
     _previousTestClass = None
     _moduleSetUpFailed = False
@@ -25821,7 +25985,7 @@ class TestResult:
     def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} run={self.testsRun} errors={len(self.errors)} failures={len(self.failures)}>"
 def failfast(method): return method
 )VX", nullptr};
-const char* const M210[] = {R"VX(import sys, time, warnings
+const char* const M211[] = {R"VX(import sys, time, warnings
 from unittest import result
 class _Out:
     def __init__(self, stream): self.stream = stream
@@ -25893,7 +26057,7 @@ class TextTestRunner:
         self.stream.flush()
         return r
 )VX", nullptr};
-const char* const M211[] = {R"VX(import sys
+const char* const M212[] = {R"VX(import sys
 from unittest.case import SkipTest, TestCase, doModuleCleanups
 class BaseTestSuite:
     _cleanup = True
@@ -25978,7 +26142,7 @@ class TestSuite(BaseTestSuite):
             self._error(result, f"setUpClass ({name(cls)})", e)
             cls.doClassCleanups()
 )VX", nullptr};
-const char* const M212[] = {R"VX(from collections import namedtuple as _nt
+const char* const M213[] = {R"VX(from collections import namedtuple as _nt
 _MAX_LENGTH = 80
 _Mismatch = _nt("Mismatch", "actual expected value")
 def safe_repr(obj, short=False):
@@ -26019,7 +26183,7 @@ def _count_diff_all_purpose(actual, expected):
         out.append(_Mismatch(0, n, x))
     return out
 )VX", nullptr};
-const char* const M213[] = {R"VX(# Tests. The parts are in unittest.case, .suite, .loader, .result, .runner and .mock.
+const char* const M214[] = {R"VX(# Tests. The parts are in unittest.case, .suite, .loader, .result, .runner and .mock.
 import sys
 __all__ = ["TestResult", "TestCase", "IsolatedAsyncioTestCase", "TestSuite", "TextTestRunner", "TestLoader", "FunctionTestCase", "main", "defaultTestLoader", "SkipTest", "skip", "skipIf", "skipUnless", "expectedFailure", "TextTestResult", "installHandler", "registerResult", "removeResult", "removeHandler", "addModuleCleanup", "doModuleCleanups", "enterModuleContext"]
 from unittest.result import TestResult
@@ -26062,7 +26226,7 @@ def __getattr__(name):
     if name in ("mock", "util", "case", "suite", "loader", "runner", "result", "async_case"): __import__("unittest." + name); return sys.modules["unittest." + name]
     raise AttributeError(f"module 'unittest' has no attribute {name!r}")
 )VX", nullptr};
-const char* const M214[] = {R"VX(class URLError(OSError):
+const char* const M215[] = {R"VX(class URLError(OSError):
     def __init__(self, reason, filename=None):
         super().__init__(reason)
         self.reason = reason
@@ -26085,7 +26249,7 @@ class ContentTooShortError(URLError):
         super().__init__(message)
         self.content = content
 )VX", nullptr};
-const char* const M215[] = {R"VX(import re, collections as _c
+const char* const M216[] = {R"VX(import re, collections as _c
 _SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
 _HIER = {"", "ftp", "http", "https", "ws", "wss", "file", "sftp", "nfs", "imap", "gopher", "wais", "mms", "shttp", "prospero", "rtsp", "rtsps", "rtspu", "svn", "svn+ssh"}
 uses_relative, uses_netloc, uses_params = sorted(_HIER), sorted(_HIER | {"git", "git+ssh", "telnet", "snews", "rsync", "nntp"}), ["", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"]
@@ -26259,7 +26423,7 @@ def _old(name, f):
     return g
 for _n in ("splitport", "splitnport", "splituser", "splitpasswd", "splitquery", "splittag", "splitattr", "splitvalue", "splittype", "splithost"): globals()[_n] = _old(_n, globals()["_" + _n])
 )VX", nullptr};
-const char* const M216[] = {R"VX(# profile: standard
+const char* const M217[] = {R"VX(# profile: standard
 import http.client, base64 as _b64, hashlib as _hashlib, io as _io, os as _os, re as _re
 from urllib.parse import urlsplit, urljoin, unquote, unquote_to_bytes, quote, urlparse, _splitport
 from urllib.error import URLError, HTTPError, ContentTooShortError
@@ -26664,7 +26828,7 @@ def parse_keqv_list(l):
         out[k] = v[1:-1] if v[:1] == '"' == v[-1:] else v
     return out
 )VX", nullptr};
-const char* const M217[] = {R"VX(# What urllib.request returns for addresses that are not on the web: a file with headers.
+const char* const M218[] = {R"VX(# What urllib.request returns for addresses that are not on the web: a file with headers.
 class addbase:
     """A file object together with everything needed to use it as one."""
     def __init__(self, fp): self.fp, self.file, self.delete, self.name = fp, fp, False, "<urllib response>"
@@ -26701,7 +26865,7 @@ class addinfourl(addinfo):
     def getcode(self): return self.code
     def geturl(self): return self.url
 )VX", nullptr};
-const char* const M218[] = {R"VX(# robots.txt: which pages a crawler may fetch.
+const char* const M219[] = {R"VX(# robots.txt: which pages a crawler may fetch.
 import collections, urllib.parse, time
 __all__ = ["RobotFileParser"]
 RequestRate = collections.namedtuple("RequestRate", "requests seconds")
@@ -26788,8 +26952,8 @@ class RobotFileParser:
     def site_maps(self): return self.sitemaps or None
     def __str__(self): return "\n\n".join([str(e) for e in ([self.default_entry] if self.default_entry is not None else []) + self.entries])
 )VX", nullptr};
-const char* const M219[] = {R"VX()VX", nullptr};
-const char* const M220[] = {R"VX(import hashlib as _h
+const char* const M220[] = {R"VX()VX", nullptr};
+const char* const M221[] = {R"VX(import hashlib as _h
 RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
 class SafeUUID:
     safe, unsafe, unknown = 0, -1, None
@@ -26874,7 +27038,7 @@ NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 def _load_system_functions(): pass
 _uuid_generate_time = _generate_time_safe = _UuidCreate = None            # VX has no such functions of the system; other packages look here
 )VX", nullptr};
-const char* const M221[] = {R"VX(# profile: trusted
+const char* const M222[] = {R"VX(# profile: trusted
 """Projects of VX: vx new, vx run and vx build.
 
 A project is a folder with vx.toml (the same file `vx pm` uses):
@@ -27299,7 +27463,7 @@ def main(args):
         say(f"vx {command}: {e}")
         return 1
 )VX", nullptr};
-const char* const M222[] = {R"VX(# profile: standard
+const char* const M223[] = {R"VX(# profile: standard
 """VXPM, the package manager of VX: vxpm <command>.
 
 vx.toml   what a project needs (written by hand or by `vxpm add`)
@@ -28100,7 +28264,7 @@ def main(argv=None):
         return 1
 def _cli(argv=None): raise SystemExit(main(argv))
 )VX", nullptr};
-const char* const M223[] = {R"VX(import sys
+const char* const M224[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -28210,7 +28374,7 @@ def _setoption(arg):
     import re
     filterwarnings(_getaction(action), re.escape(message) if message else "", _getcategory(category), re.escape(module) + r"\Z" if module else "", int(lineno or 0))
 )VX", nullptr};
-const char* const M224[] = {R"VX(# profile: standard
+const char* const M225[] = {R"VX(# profile: standard
 # WAV files with PCM sound.
 import struct, builtins
 from collections import namedtuple
@@ -28373,7 +28537,7 @@ def open(f, mode=None):
     if mode in ("w", "wb"): return Wave_write(f)
     raise Error("mode must be 'r', 'rb', 'w', or 'wb'")
 )VX", nullptr};
-const char* const M225[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M226[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -28554,7 +28718,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M226[] = {R"VX(# profile: standard
+const char* const M227[] = {R"VX(# profile: standard
 # Opens a page in the browser of the system. Starting programs needs the right to run them.
 import os, sys
 class Error(Exception): pass
@@ -28582,7 +28746,7 @@ def open(url, new=0, autoraise=True): return get().open(url, new, autoraise)
 def open_new(url): return open(url, 1)
 def open_new_tab(url): return open(url, 2)
 )VX", nullptr};
-const char* const M227[] = {R"VX(# profile: standard
+const char* const M228[] = {R"VX(# profile: standard
 # Runs WSGI applications.
 import sys, time
 from wsgiref.util import FileWrapper, guess_scheme, is_hop_by_hop
@@ -28672,7 +28836,7 @@ class CGIHandler(BaseCGIHandler):
         import os
         BaseCGIHandler.__init__(self, sys.stdin.buffer, sys.stdout.buffer, sys.stderr, dict(os.environ), multithread=False, multiprocess=True)
 )VX", nullptr};
-const char* const M228[] = {R"VX(# Response headers.
+const char* const M229[] = {R"VX(# Response headers.
 class Headers:
     def __init__(self, headers=None):
         self._headers = [] if headers is None else headers
@@ -28696,7 +28860,7 @@ class Headers:
         return r
     def add_header(self, _name, _value, **_params): self._headers.append((_name, "; ".join(([_value] if _value is not None else []) + [k.replace("_", "-") if v is None else f'{k.replace("_", "-")}="{v}"' for k, v in _params.items()])))
 )VX", nullptr};
-const char* const M229[] = {R"VX(# profile: standard
+const char* const M230[] = {R"VX(# profile: standard
 # A small web server for WSGI applications.
 import sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -28741,7 +28905,7 @@ def demo_app(environ, start_response):
     return ["\n".join(out).encode("utf-8")]
 def make_server(host, port, app, server_class=WSGIServer, handler_class=WSGIRequestHandler): s = server_class((host, port), handler_class); s.set_app(app); return s
 )VX", nullptr};
-const char* const M230[] = {R"VX(# Helpers for WSGI programs.
+const char* const M231[] = {R"VX(# Helpers for WSGI programs.
 import posixpath
 from urllib.parse import quote
 class FileWrapper:
@@ -28785,12 +28949,12 @@ def setup_testing_defaults(environ):
 _hop = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 def is_hop_by_hop(header_name): return header_name.lower() in _hop
 )VX", nullptr};
-const char* const M231[] = {R"VX(# Checks of the interface.
+const char* const M232[] = {R"VX(# Checks of the interface.
 def validator(application): return application
 )VX", nullptr};
-const char* const M232[] = {R"VX(# The interface between web servers and applications (PEP 3333).
+const char* const M233[] = {R"VX(# The interface between web servers and applications (PEP 3333).
 )VX", nullptr};
-const char* const M233[] = {R"VX(# XML as a tree of elements.
+const char* const M234[] = {R"VX(# XML as a tree of elements.
 import io, re
 __all__ = ["Comment", "dump", "Element", "ElementTree", "canonicalize", "fromstring", "fromstringlist", "indent", "iselement", "iterparse", "parse", "ParseError", "PI", "ProcessingInstruction", "QName", "SubElement", "tostring", "tostringlist", "TreeBuilder", "VERSION", "XML", "XMLID", "XMLParser", "XMLPullParser", "register_namespace"]
 VERSION = "1.3.0"
@@ -29295,18 +29459,18 @@ def canonicalize(xml_data=None, *, out=None, from_file=None, with_comments=False
     if out is None: return text
     out.write(text)
 )VX", nullptr};
-const char* const M234[] = {R"VX(# Trees of elements.
+const char* const M235[] = {R"VX(# Trees of elements.
 )VX", nullptr};
-const char* const M235[] = {R"VX(# Texts and numbers of the errors.
+const char* const M236[] = {R"VX(# Texts and numbers of the errors.
 messages = {1: "out of memory", 2: "syntax error", 3: "no element found", 4: "not well-formed (invalid token)", 5: "unclosed token", 6: "partial character", 7: "mismatched tag", 8: "duplicate attribute", 9: "junk after document element", 10: "illegal parameter entity reference", 11: "undefined entity", 12: "recursive entity reference", 13: "asynchronous entity", 14: "reference to invalid character number", 15: "reference to binary entity", 16: "reference to external entity in attribute", 17: "XML or text declaration not at start of entity", 18: "unknown encoding", 19: "encoding specified in XML declaration is incorrect", 20: "unclosed CDATA section", 27: "unbound prefix", 28: "must not undeclare prefix", 30: "XML declaration not well-formed", 36: "parsing finished", 43: "limit on input amplification factor (from DTD and entities) breached"}
 codes = {v: k for k, v in messages.items()}
 XML_ERROR_SYNTAX, XML_ERROR_NO_ELEMENTS, XML_ERROR_INVALID_TOKEN, XML_ERROR_UNCLOSED_TOKEN, XML_ERROR_TAG_MISMATCH, XML_ERROR_DUPLICATE_ATTRIBUTE, XML_ERROR_JUNK_AFTER_DOC_ELEMENT, XML_ERROR_UNDEFINED_ENTITY, XML_ERROR_UNKNOWN_ENCODING, XML_ERROR_FINISHED = [messages[n] for n in (2, 3, 4, 5, 7, 8, 9, 11, 18, 36)]
 )VX", nullptr};
-const char* const M236[] = {R"VX(# Numbers of element models.
+const char* const M237[] = {R"VX(# Numbers of element models.
 XML_CTYPE_EMPTY, XML_CTYPE_ANY, XML_CTYPE_MIXED, XML_CTYPE_NAME, XML_CTYPE_CHOICE, XML_CTYPE_SEQ = 1, 2, 3, 4, 5, 6
 XML_CQUANT_NONE, XML_CQUANT_OPT, XML_CQUANT_REP, XML_CQUANT_PLUS = 0, 1, 2, 3
 )VX", nullptr};
-const char* const M237[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
+const char* const M238[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
 import re
 from xml.parsers.expat import errors, model
 version_info, EXPAT_VERSION, native_encoding = (2, 6, 0), "expat_2.6.0", "UTF-8"
@@ -29635,9 +29799,9 @@ def ParserCreate(encoding=None, namespace_separator=None, intern=None):
     if namespace_separator is not None and len(namespace_separator) > 1: raise ValueError("namespace_separator must be at most one character, omitted, or None")
     return XMLParserType(encoding, namespace_separator, intern)
 )VX", nullptr};
-const char* const M238[] = {R"VX(# XML parsers.
+const char* const M239[] = {R"VX(# XML parsers.
 )VX", nullptr};
-const char* const M239[] = {R"VX(# What a SAX program overrides.
+const char* const M240[] = {R"VX(# What a SAX program overrides.
 version = "2.0beta"
 class ErrorHandler:
     def error(self, exception): raise exception
@@ -29666,7 +29830,7 @@ class EntityResolver:
 feature_namespaces, feature_external_ges, feature_external_pes, feature_validation = [f"http://xml.org/sax/features/{n}" for n in ("namespaces", "external-general-entities", "external-parameter-entities", "validation")]
 property_lexical_handler = "http://xml.org/sax/properties/lexical-handler"
 )VX", nullptr};
-const char* const M240[] = {R"VX(# Escaping of text for XML.
+const char* const M241[] = {R"VX(# Escaping of text for XML.
 def escape(data, entities={}):
     data = data.replace("&", "&amp;").replace(">", "&gt;").replace("<", "&lt;")
     for k, v in entities.items(): data = data.replace(k, v)
@@ -29703,7 +29867,7 @@ class XMLGenerator(ContentHandler):
     def ignorableWhitespace(self, content): self._close(); self._w(content)
     def processingInstruction(self, target, data): self._close(); self._w(f"<?{target} {data}?>")
 )VX", nullptr};
-const char* const M241[] = {R"VX(# XML as a series of calls.
+const char* const M242[] = {R"VX(# XML as a series of calls.
 from xml.sax import handler, xmlreader
 from xml.sax.handler import ContentHandler, ErrorHandler
 from xml.sax.xmlreader import InputSource, AttributesImpl
@@ -29779,7 +29943,7 @@ def parseString(string, handler, errorHandler=None):
     import io
     parse(io.StringIO(string) if isinstance(string, str) else io.BytesIO(string), handler, errorHandler)
 )VX", nullptr};
-const char* const M242[] = {R"VX(# Attributes and sources of SAX.
+const char* const M243[] = {R"VX(# Attributes and sources of SAX.
 class AttributesImpl:
     def __init__(self, attrs): self._attrs = attrs
     def getLength(self): return len(self._attrs)
@@ -29806,9 +29970,9 @@ class InputSource:
     def setEncoding(self, e): self._encoding = e
     def getEncoding(self): return self._encoding
 )VX", nullptr};
-const char* const M243[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
+const char* const M244[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
 )VX", nullptr};
-const char* const M244[] = {R"VX(# profile: standard
+const char* const M245[] = {R"VX(# profile: standard
 import base64, datetime, time, decimal, urllib.parse, http.client, gzip, io
 from xml.sax.saxutils import escape as _esc
 from xml.etree import ElementTree as _ET
@@ -30017,7 +30181,7 @@ class ServerProxy:
     def __exit__(self, *a): self.__close()
 Server = ServerProxy
 )VX", nullptr};
-const char* const M245[] = {R"VX(# profile: standard
+const char* const M246[] = {R"VX(# profile: standard
 from xmlrpc.client import Fault, dumps, loads, gzip_encode, gzip_decode
 from http.server import BaseHTTPRequestHandler
 from functools import partial
@@ -30114,9 +30278,9 @@ class CGIXMLRPCRequestHandler(SimpleXMLRPCDispatcher):
         r = self._marshaled_dispatch(request_text)
         sys.stdout.write(f"Content-Type: text/xml\nContent-Length: {len(r)}\n\n{r.decode(self.encoding)}")
 )VX", nullptr};
-const char* const M246[] = {R"VX(# XML-RPC: xmlrpc.client and xmlrpc.server
+const char* const M247[] = {R"VX(# XML-RPC: xmlrpc.client and xmlrpc.server
 )VX", nullptr};
-const char* const M247[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M248[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -30420,7 +30584,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M248[] = {R"VX(# profile: standard
+const char* const M249[] = {R"VX(# profile: standard
 # Modules inside a zip file.
 _zip_directory_cache = {}
 class ZipImportError(ImportError): pass
@@ -30482,7 +30646,7 @@ def _again(self):
     zipimporter.__init__(self, self.archive + "/" + self.prefix if self.prefix else self.archive)
 zipimporter.invalidate_caches = _again
 )VX", nullptr};
-const char* const M249[] = {R"VX(import _deflate as _d
+const char* const M250[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -30585,7 +30749,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M250[] = {R"VX(# profile: standard
+const char* const M251[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -30771,7 +30935,7 @@ def available_timezones():
                     if h.read(4) == b"TZif": out.add(_os.path.relpath(p, root).replace(_os.sep, "/"))
     return out - {"posixrules", "localtime", "Factory"}
 )VX", nullptr};
-const char* const M251[] = {R"VX(// VX extension modules in C++17: ordinary functions, converted by their types. Header only; the C interface below it is vx_api.h.
+const char* const M252[] = {R"VX(// VX extension modules in C++17: ordinary functions, converted by their types. Header only; the C interface below it is vx_api.h.
 //
 //     #include "vx.hpp"
 //     double mean(const std::vector<double>& xs) { if (xs.empty()) throw vx::Error("ValueError", "no numbers"); …}
@@ -31052,7 +31216,7 @@ public:
     }                                                                                                               \
     static void vx_fill(vx::Module& m)
 )VX", nullptr};
-const char* const M252[] = {R"VX(/* VX extension modules in C (or anything that can export C functions).
+const char* const M253[] = {R"VX(/* VX extension modules in C (or anything that can export C functions).
  *
  *   #include "vx_api.h"
  *   static VxValue add(VxCtx* c, void* data, int argc, const VxValue* argv) {
@@ -31326,112 +31490,113 @@ const LibModule LIB_MODULES[] = {
     {"marshal", 0, M146},
     {"mimetypes", 0, M147},
     {"mmap", 1, M148},
-    {"msvcrt", 1, M149},
-    {"multiprocessing", 1, M150},
-    {"netrc", 1, M151},
-    {"numbers", 0, M152},
-    {"operator", 0, M153},
-    {"optparse", 0, M154},
-    {"os.path", 0, M155},
-    {"posixpath", 0, M155},
-    {"ntpath", 0, M155},
-    {"os", 1, M156},
-    {"pathlib", 0, M157},
-    {"pdb", 0, M158},
-    {"pickle", 0, M159},
-    {"pickletools", 0, M160},
-    {"pkgutil", 0, M161},
-    {"platform", 0, M162},
-    {"plistlib", 0, M163},
-    {"pprint", 0, M164},
-    {"pwd", 1, M165},
-    {"py_compile", 1, M166},
-    {"queue", 1, M167},
-    {"quopri", 0, M168},
-    {"re", 0, M169},
-    {"reprlib", 0, M170},
-    {"runpy", 0, M171},
-    {"sched", 0, M172},
-    {"secrets", 0, M173},
-    {"select", 1, M174},
-    {"selectors", 1, M175},
-    {"shelve", 1, M176},
-    {"shlex", 0, M177},
-    {"shutil", 1, M178},
-    {"signal", 0, M179},
-    {"smtplib", 1, M180},
-    {"socket", 1, M181},
-    {"socketserver", 1, M182},
-    {"sqlite3.dbapi2", 1, M183},
-    {"sqlite3", 1, M184},
-    {"ssl", 1, M185},
-    {"stat", 0, M186},
-    {"statistics", 0, M187},
-    {"string", 0, M188},
-    {"struct", 0, M189},
-    {"subprocess", 1, M190},
-    {"sys", 0, M191},
-    {"sysconfig", 1, M192},
-    {"tarfile", 0, M193},
-    {"tempfile", 1, M194},
-    {"textwrap", 0, M195},
-    {"threading", 1, M196},
-    {"timeit", 0, M197},
-    {"token", 0, M198},
-    {"tokenize", 0, M199},
-    {"tomllib", 0, M200},
-    {"traceback", 0, M201},
-    {"types", 0, M202},
-    {"typing", 0, M203},
-    {"unicodedata", 0, M204},
-    {"unittest.async_case", 0, M205},
-    {"unittest.case", 0, M206},
-    {"unittest.loader", 0, M207},
-    {"unittest.mock", 0, M208},
-    {"unittest.result", 0, M209},
-    {"unittest.runner", 0, M210},
-    {"unittest.suite", 0, M211},
-    {"unittest.util", 0, M212},
-    {"unittest", 0, M213},
-    {"urllib.error", 0, M214},
-    {"urllib.parse", 0, M215},
-    {"urllib.request", 1, M216},
-    {"urllib.response", 0, M217},
-    {"urllib.robotparser", 0, M218},
-    {"urllib", 0, M219},
-    {"uuid", 0, M220},
-    {"vxbuild", 2, M221},
-    {"vxpm", 1, M222},
-    {"warnings", 0, M223},
-    {"wave", 1, M224},
-    {"weakref", 0, M225},
-    {"webbrowser", 1, M226},
-    {"wsgiref.handlers", 1, M227},
-    {"wsgiref.headers", 0, M228},
-    {"wsgiref.simple_server", 1, M229},
-    {"wsgiref.util", 0, M230},
-    {"wsgiref.validate", 0, M231},
-    {"wsgiref", 0, M232},
-    {"xml.etree.ElementTree", 0, M233},
-    {"xml.etree", 0, M234},
-    {"xml.parsers.expat.errors", 0, M235},
-    {"xml.parsers.expat.model", 0, M236},
-    {"xml.parsers.expat", 0, M237},
-    {"xml.parsers", 0, M238},
-    {"xml.sax.handler", 0, M239},
-    {"xml.sax.saxutils", 0, M240},
-    {"xml.sax", 0, M241},
-    {"xml.sax.xmlreader", 0, M242},
-    {"xml", 0, M243},
-    {"xmlrpc.client", 1, M244},
-    {"xmlrpc.server", 1, M245},
-    {"xmlrpc", 0, M246},
-    {"zipfile", 0, M247},
-    {"zipimport", 1, M248},
-    {"zlib", 0, M249},
-    {"zoneinfo", 1, M250},
-    {"_include/vx.hpp", 0, M251},
-    {"_include/vx_api.h", 0, M252},
+    {"motion", 0, M149},
+    {"msvcrt", 1, M150},
+    {"multiprocessing", 1, M151},
+    {"netrc", 1, M152},
+    {"numbers", 0, M153},
+    {"operator", 0, M154},
+    {"optparse", 0, M155},
+    {"os.path", 0, M156},
+    {"posixpath", 0, M156},
+    {"ntpath", 0, M156},
+    {"os", 1, M157},
+    {"pathlib", 0, M158},
+    {"pdb", 0, M159},
+    {"pickle", 0, M160},
+    {"pickletools", 0, M161},
+    {"pkgutil", 0, M162},
+    {"platform", 0, M163},
+    {"plistlib", 0, M164},
+    {"pprint", 0, M165},
+    {"pwd", 1, M166},
+    {"py_compile", 1, M167},
+    {"queue", 1, M168},
+    {"quopri", 0, M169},
+    {"re", 0, M170},
+    {"reprlib", 0, M171},
+    {"runpy", 0, M172},
+    {"sched", 0, M173},
+    {"secrets", 0, M174},
+    {"select", 1, M175},
+    {"selectors", 1, M176},
+    {"shelve", 1, M177},
+    {"shlex", 0, M178},
+    {"shutil", 1, M179},
+    {"signal", 0, M180},
+    {"smtplib", 1, M181},
+    {"socket", 1, M182},
+    {"socketserver", 1, M183},
+    {"sqlite3.dbapi2", 1, M184},
+    {"sqlite3", 1, M185},
+    {"ssl", 1, M186},
+    {"stat", 0, M187},
+    {"statistics", 0, M188},
+    {"string", 0, M189},
+    {"struct", 0, M190},
+    {"subprocess", 1, M191},
+    {"sys", 0, M192},
+    {"sysconfig", 1, M193},
+    {"tarfile", 0, M194},
+    {"tempfile", 1, M195},
+    {"textwrap", 0, M196},
+    {"threading", 1, M197},
+    {"timeit", 0, M198},
+    {"token", 0, M199},
+    {"tokenize", 0, M200},
+    {"tomllib", 0, M201},
+    {"traceback", 0, M202},
+    {"types", 0, M203},
+    {"typing", 0, M204},
+    {"unicodedata", 0, M205},
+    {"unittest.async_case", 0, M206},
+    {"unittest.case", 0, M207},
+    {"unittest.loader", 0, M208},
+    {"unittest.mock", 0, M209},
+    {"unittest.result", 0, M210},
+    {"unittest.runner", 0, M211},
+    {"unittest.suite", 0, M212},
+    {"unittest.util", 0, M213},
+    {"unittest", 0, M214},
+    {"urllib.error", 0, M215},
+    {"urllib.parse", 0, M216},
+    {"urllib.request", 1, M217},
+    {"urllib.response", 0, M218},
+    {"urllib.robotparser", 0, M219},
+    {"urllib", 0, M220},
+    {"uuid", 0, M221},
+    {"vxbuild", 2, M222},
+    {"vxpm", 1, M223},
+    {"warnings", 0, M224},
+    {"wave", 1, M225},
+    {"weakref", 0, M226},
+    {"webbrowser", 1, M227},
+    {"wsgiref.handlers", 1, M228},
+    {"wsgiref.headers", 0, M229},
+    {"wsgiref.simple_server", 1, M230},
+    {"wsgiref.util", 0, M231},
+    {"wsgiref.validate", 0, M232},
+    {"wsgiref", 0, M233},
+    {"xml.etree.ElementTree", 0, M234},
+    {"xml.etree", 0, M235},
+    {"xml.parsers.expat.errors", 0, M236},
+    {"xml.parsers.expat.model", 0, M237},
+    {"xml.parsers.expat", 0, M238},
+    {"xml.parsers", 0, M239},
+    {"xml.sax.handler", 0, M240},
+    {"xml.sax.saxutils", 0, M241},
+    {"xml.sax", 0, M242},
+    {"xml.sax.xmlreader", 0, M243},
+    {"xml", 0, M244},
+    {"xmlrpc.client", 1, M245},
+    {"xmlrpc.server", 1, M246},
+    {"xmlrpc", 0, M247},
+    {"zipfile", 0, M248},
+    {"zipimport", 1, M249},
+    {"zlib", 0, M250},
+    {"zoneinfo", 1, M251},
+    {"_include/vx.hpp", 0, M252},
+    {"_include/vx_api.h", 0, M253},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

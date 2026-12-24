@@ -541,6 +541,7 @@ int main(int argc, char** argv) {
     // a finished game: the project lies in this very file
     if (const auto game = exporter::carried()) {
         windowed = true;
+        if (!game->missing.empty()) return sorry("A file of the game is missing: " + game->missing + ". It has to lie beside the program, as it was when the game was unpacked.");
         if (!glfwInit()) return sorry("There is no screen.");
         const int rc = runPlay("", args.empty() ? gpu::Api::Auto : apiFrom(args[0].size() > 2 ? args[0].substr(2) : ""), game.get());
         glfwTerminate();
@@ -556,8 +557,9 @@ int main(int argc, char** argv) {
         else if (project::load(args[2], proj, err)) {
             const exporter::Options o = exporter::Options::of(proj);
             const std::string out = args.size() > 3 ? args[3] : utf8(fs::absolute(fs::u8path(args[2]), ec).parent_path() / "build" / fs::u8path(exporter::fileName(t, o)));
-            err = exporter::run(t, o, proj, args[2], exporter::players(utf8(fs::u8path(exporter::selfPath()).parent_path())), signingKeyFile(), out);
-            if (err.empty()) { printf("%s\n", out.c_str()); return 0; }
+            std::pair<std::string, uint64_t> made;
+            err = exporter::run(t, o, proj, args[2], exporter::players(utf8(fs::u8path(exporter::selfPath()).parent_path())), signingKeyFile(), out, &made);
+            if (err.empty()) { printf("%s\n", made.first.c_str()); return 0; }
         }
         fprintf(stderr, "%s\n", err.c_str());
         return 1;

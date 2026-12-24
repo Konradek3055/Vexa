@@ -1,5 +1,7 @@
 // A finished game out of a project: one file for Windows, for Linux, or an app for Android, made on any of them.
 // Nothing is compiled: the engine itself is the player, the game travels in a ZIP at its end (PC) or in its assets (Android).
+// A large game for a PC becomes a folder: the program, and beside it "data" with files of at most 1 GB. What is the same in several
+// files (a texture that ten models carry) lies there once.
 #pragma once
 
 #include <memory>
@@ -20,6 +22,7 @@ struct Options {
     int turn = 0;                                                     // phones: 0 turns, 1 lying, 2 standing
     bool fullscreen = false;
     bool intro = true;                                                // the sign of Vexa before the game (Windows, Linux)
+    int parts = 0;                                                    // Windows, Linux: 0 by the size (a folder from 500 MB), 1 one file, 2 a folder
     bool upscalers = false;                                           // Windows: FSR, XeSS and DLSS in a folder beside the game
     static Options of(const Json& project);
     Json json() const;
@@ -35,11 +38,11 @@ bool possible(Target t, const Players& p);
 /** The file name of the finished game. */
 std::string fileName(Target t, const Options& o);
 
-/** Writes the game to `out`. `keyFile`: the user's key for Android, made when it is missing. Returns an error or "". */
-std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& out);
+/** Writes the game to `out`; a game with a folder goes into a new one there, `made` says where the program is and how much there is in all. `keyFile`: the user's key for Android, made when it is missing. Returns an error or "". */
+std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& out, std::pair<std::string, uint64_t>* made = nullptr);
 
 /** The game that this program carries, or null. */
-struct Carried { Json project; AssetReader read; };
+struct Carried { Json project; AssetReader read; std::string missing; };       // missing: a file that has to lie beside the program and does not
 std::unique_ptr<Carried> carried();
 
 /** This program's own file. */

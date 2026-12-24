@@ -1199,6 +1199,11 @@
   "The graphics card stopped answering. That happens when it has too much to do, runs out of memory or its driver is being changed.": "Karta graficzna przestała odpowiadać. Dzieje się tak, gdy ma za dużo pracy, brakuje jej pamięci albo zmieniany jest sterownik.",
   "Something went wrong that VX Engine cannot repair.": "Stało się coś, czego VX Engine nie umie naprawić.",
   "\n\nWhat helps: close other programs (browsers, games, other engines), take smaller textures, fewer different models, or a lower quality in the settings.": "\n\nCo pomaga: zamknij inne programy (przeglądarki, gry, inne silniki), użyj mniejszych tekstur, mniej różnych modeli albo niższej jakości w ustawieniach.",
-  "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.": "\n\nTo, co zapisano, jest bezpieczne. Ostatnia automatyczna kopia projektu leży obok niego, w folderze .vx."
+  "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.": "\n\nTo, co zapisano, jest bezpieczne. Ostatnia automatyczna kopia projektu leży obok niego, w folderze .vx.",
+  "Files": "Pliki",
+  "By the size of the game": "Według wielkości gry",
+  "One file": "Jeden plik",
+  "A folder with data": "Folder z danymi",
+  "A folder is made from 500 MB on: the program and beside it files of at most 1 GB. Textures that several models have in common are kept once.": "Folder powstaje od 500 MB: program, a obok pliki po najwyżej 1 GB. Tekstury wspólne dla kilku modeli są zapisane raz."
  }
 }

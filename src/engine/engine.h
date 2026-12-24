@@ -95,6 +95,15 @@ struct Batch2D { int tex; uint32_t start, count; };
 
 struct V2 { float x, y, u, v; uint32_t rgba; };
 
+/** A picture that the game draws itself, for surfaces of the scene: screens, dials, boards. */
+struct Canvas {
+    int tex = -1;                           // its place among the textures
+    float w = 512, h = 512;
+    bool now = false;                       // it was drawn anew in this frame; otherwise it stays as it is
+    std::vector<V2> tris;
+    std::vector<Batch2D> batches;
+};
+
 /** Everything the renderer needs to draw a frame. */
 struct FrameData {
     int width = 1, height = 1;              // piksele
@@ -120,6 +129,7 @@ struct FrameData {
     int sheets[4] = {-1, -1, -1, -1};       // their moving pictures, among the textures: smoke a and b, fire a and b
     std::vector<V2> tris2d;                 // 2D triangles (virtual coordinates, y down)
     std::vector<Batch2D> batches2d;         // textures of the consecutive parts of tris2d
+    std::vector<Canvas> canvases;
     std::vector<float> bones;               // bone matrices (16 numbers per bone) of all skinned objects
     std::vector<Light> lights;
     std::vector<Ground> grounds;
@@ -132,6 +142,8 @@ struct FrameData {
     float life = 0.5f;                                    // unevenness of surfaces without pictures
     float localLight = 0.3f;                              // parts of the picture are lit for themselves
     float origin[2] = {0, 0};                            // where the zero of the scene lies in a bigger world (world_origin)
+    int groundTex = -1;                                    // the scan of what the ground of aerial photographs is made of, see ground_look()
+    float groundSize = 3;
     float haze = 0, hazeFalloff = 0.15f, hazeLevel = 0;   // density of the air per metre, how fast it thins with height, ground level
     float clouds = 0;                       // 0–1
     float skyLight = 1;                     // strength of the light from the surroundings
@@ -382,6 +394,9 @@ private:
 
     // 2D
     float virtW = 360;
+    int onCanvas = -1;                      // where the 2D functions draw: -1 the screen
+    void drawOn(int canvas);
+    int canvasOf(const std::string& name);
     bool padOn = false;
     int padButtons = 2;
     struct PadState { bool left, right, up, down, a, b; float sx, sy; } pad{};

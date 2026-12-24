@@ -142,7 +142,7 @@ Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbo
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
 haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
-use_pad, key, mouse, stick, change_sound, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
+use_pad, key, mouse, stick, canvas, ground_look, change_sound, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)
 
@@ -289,6 +289,14 @@ def on_touch2d(a, b):                                              # None is the
 
 * `id = play_sound("engine.ogg", loop=True)`, then `change_sound(id, volume=0.6, pitch=1.2, pan=0)` while it plays.
 
+## Screens, dials and boards in the scene
+
+`canvas("radar", 512, 512)` sends the 2D functions (`rect`, `circle`, `line`, `poly`, `text`, …) that follow onto a picture instead of the screen; `canvas()` goes back.
+`width()` and `height()` are then those of the picture. Anything in the scene shows it: `e.texture = "canvas:radar"`; with `e.emissive = 1` it shines like a real screen.
+What is not drawn in a frame stays as it was, so several displays can take turns. At most 64 canvases of up to 2048 × 2048.
+
+`ground_look("grass.jpg", size=3)`: a photograph (or scan) of the ground from a step away, `size` metres wide. It lies on all models with the field `ground` when one comes near.
+
 ## Mouse, gamepad, flight stick
 
 * `mouse()`: `x y` in the units of the screen, `dx dy` since the last frame, `wheel`, `left right middle`.
@@ -327,6 +335,9 @@ Keys: Space plays, arrows go by a frame (Shift: ten), Ctrl+arrows from key to ke
 File → Export makes one file for Windows (`.exe`), Linux or Android (`.apk`), from any of these systems, with the name, icon and version of the game and without the editor.
 The same from the command line: `vxengine --export windows|linux|android project.vxp [file]`. The key that signs the apps is made on the computer at the first export and stays
 in the settings folder; keep a copy of it, because Android takes an update only with the same key.
+
+A small game for a PC is one file. From 500 MB on (or when "A folder with data" is chosen) it is a folder: the program, and beside it `data` with files of at most 1 GB.
+What several files have in common, such as a texture that ten models carry, lies there once, and what can be packed is packed. The folder is copied as a whole.
 
 ## Portable version
 

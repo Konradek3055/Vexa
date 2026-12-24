@@ -19,6 +19,26 @@ if [ -z "${NO_RUN:-}" ] && command -v xvfb-run > /dev/null; then            # NO
     [ $rc = 124 ] || { echo "the game ended by itself: $rc"; tail -20 "$OUT/log.txt"; exit 1; }
     ! grep -iE "cannot|error in|Graphics:" "$OUT/log.txt"
 fi
+# a large game: a folder, its files in pieces, what is the same only once
+cp "$P/yard.glb" "$P/yard_again.glb"; python3 - "$P" <<'P'
+import json, sys
+p = json.load(open(sys.argv[1] + "/courtyard.vxp")); p.setdefault("export", {})["parts"] = 2; json.dump(p, open(sys.argv[1] + "/large.vxp", "w"))
+P
+rm -rf "$OUT/big"; WHERE=$("$ENGINE" --export linux "$P/large.vxp" "$OUT/big/game"); "$ENGINE" --export linux "$P/large.vxp" "$OUT/big/game" > /dev/null       # twice: the second takes the place of the first
+python3 - "$WHERE" "$P" <<'P'
+import sys, zipfile, json, os
+exe = sys.argv[1]; data = os.path.join(os.path.dirname(exe), "data"); Z = {}
+z = zipfile.ZipFile(exe); files = json.loads(z.read("files.json")); assert sorted(os.listdir(os.path.dirname(exe))) == ["data", os.path.basename(exe)]
+def get(w): p, n = w.split("/"); p = int(p); Z.setdefault(p, zipfile.ZipFile(f"{data}/{p:03d}.vxd")); return Z[p].read(n)
+for n, w in files.items(): assert b"".join(map(get, w)) == open(os.path.join(sys.argv[2], n), "rb").read(), n
+assert files["yard.glb"] == files["yard_again.glb"]
+P
+if [ -z "${NO_RUN:-}" ] && command -v xvfb-run > /dev/null; then
+    cd /; rc=0; timeout 30 xvfb-run -a -s "-screen 0 1280x720x24" "$WHERE" > "$OUT/log2.txt" 2>&1 || rc=$?; cd - > /dev/null
+    [ $rc = 124 ] || { echo "the large game ended by itself: $rc"; tail -20 "$OUT/log2.txt"; exit 1; }
+    ! grep -iE "cannot|error in|Graphics:|There is no" "$OUT/log2.txt"
+fi
+rm "$P/yard_again.glb" "$P/large.vxp"
 if [ -n "$APK" ]; then
     mkdir -p "$(dirname "$ENGINE")/players"; cp "$APK" "$(dirname "$ENGINE")/players/vxengine.apk"
     "$ENGINE" --export android "$P/courtyard.vxp" "$OUT/game.apk"

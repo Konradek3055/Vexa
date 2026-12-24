@@ -61,9 +61,9 @@ void Editor::exportDialog() {
     if (busy && exporting.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         exportSays = exporting.get();
         if (exportSays.empty()) {
-            std::error_code ec;
+            exportFile = exportMade->first;
             char size[60];
-            snprintf(size, sizeof size, "%.1f MB", (double)fs::file_size(fs::u8path(exportFile), ec) / 1048576);
+            snprintf(size, sizeof size, "%.1f MB", (double)exportMade->second / 1048576);
             exported = exportFile;
             exportSays = "Ready: " + utf8(fs::u8path(exportFile).filename()) + ", " + size;
             log("Exported: " + exportFile);
@@ -115,6 +115,9 @@ void Editor::exportDialog() {
         row("Screen");
         ImGui::Combo("##turn", &o.turn, turns, 3);
     } else { row("Window"); ImGui::Checkbox("Starts in full screen", &o.fullscreen);
+        row("Files");
+        const char* ways[] = {"By the size of the game", "One file", "A folder with data"};
+        ImGui::Combo("##parts", &o.parts, ways, 3); if (ImGui::IsItemHovered()) ImGui::SetTooltip("A folder is made from 500 MB on: the program and beside it files of at most 1 GB. Textures that several models have in common are kept once.");
         row("At the start"); ImGui::Checkbox("The sign \"Made with Vexa\"", &o.intro);
         std::error_code ec;
         if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling");
@@ -164,8 +167,9 @@ void Editor::exportDialog() {
         exported.clear(); exportSays.clear();
         const For t = (For)exportTo;
         exportFile = utf8(fs::u8path(path).parent_path() / "build" / fs::u8path(exporter::fileName(t, o)));
-        exporting = std::async(std::launch::async, [t, o, p = Json::parse(proj.dump()), at = path, pl = exportPlayers, key = signingKeyFile(), out = exportFile] {
-            try { return exporter::run(t, o, p, at, pl, key, out); } catch (std::exception& e) { return std::string(e.what()); }
+        exportMade = std::make_shared<std::pair<std::string, uint64_t>>();
+        exporting = std::async(std::launch::async, [made = exportMade, t, o, p = Json::parse(proj.dump()), at = path, pl = exportPlayers, key = signingKeyFile(), out = exportFile] {
+            try { return exporter::run(t, o, p, at, pl, key, out, made.get()); } catch (std::exception& e) { return std::string(e.what()); }
         });
     }
     ImGui::PopStyleColor(3);

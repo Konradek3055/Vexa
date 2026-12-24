@@ -38,7 +38,7 @@ inline const std::vector<Item>& globals() {
         {"joint", "joint(a, b, length=, stiffness=)"}, {"unjoint", "unjoint(a)"}, {"load_scene", "load_scene(name)"}, {"scene_name", "scene_name()"},
         {"screen", "screen(width)"}, {"width", "width()"}, {"height", "height()"}, {"rect", "rect(x, y, w, h, color)"},
         {"circle", "circle(x, y, r, color)"}, {"line", "line(x1, y1, x2, y2, color, width)"}, {"tri", "tri(x1,y1,x2,y2,x3,y3,color)"},
-        {"poly", "poly(points, color)"}, {"text", "text(text, x, y, size, color)"}, {"text_width", "text_width(text, size)"},
+        {"poly", "poly(points, color)"}, {"text", "text(text, x, y, size, color)"}, {"text_width", "text_width(text, size)"}, {"ground_look", "ground_look(texture, size=3)"}, {"canvas", "canvas(name, width, height) → texture; canvas() = back to the screen"},
         {"sprite", "sprite(image, x, y, w, h, cols=, frame=, flip=)"}, {"image_size", "image_size(image) → (w, h)"}, {"pixel_art", "pixel_art(image)"},
         {"use_pad", "use_pad(True)"}, {"pad", "pad() → (x, y)"}, {"taps", "taps() → list"}, {"touches", "touches() → list"},
         {"key", "key(\"left\") → True/False"}, {"pressed", "pressed(\"space\") → True in the frame it goes down"}, {"released", "released(\"space\") → True in the frame it goes up"}, {"sfx", "sfx(\"jump\")"}, {"tone", "tone(hz, seconds)"}, {"music", "music(seed, quality)"},

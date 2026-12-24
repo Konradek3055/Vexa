@@ -1,0 +1,163 @@
+"""Movement and control: values that follow others without jumps, controllers, curves.
+
+    from motion import PID, Smooth, Spring, Curve
+    height = Smooth(0, time=0.4)            # in update(dt):  camera_y = height.to(player.y, dt)
+    speed = PID(0.8, 0.2, 0.05, low=0, high=1)   #             throttle = speed.step(wanted - now, dt)
+"""
+from math import exp, sqrt
+
+__all__ = ["PID", "Smooth", "Spring", "Curve", "clamp", "mix", "remap", "smoothstep", "towards", "angle", "towards_angle"]
+
+
+def clamp(x, low=0.0, high=1.0):
+    return low if x < low else high if x > high else x
+
+
+def mix(a, b, k):
+    """a when k is 0, b when it is 1"""
+    return a + (b - a) * k
+
+
+def remap(x, a, b, c, d, limit=True):
+    """x between a and b becomes the same part of the way from c to d"""
+    if a == b:
+        return d if x >= b else c
+    k = (x - a) / (b - a)
+    return c + (d - c) * (clamp(k) if limit else k)
+
+
+def smoothstep(a, b, x):
+    """0 before a, 1 after b, a soft S between them"""
+    k = remap(x, a, b, 0.0, 1.0)
+    return k * k * (3 - 2 * k)
+
+
+def towards(x, goal, step):
+    """One step of at most `step` to the goal, never past it"""
+    step = abs(step)
+    return min(goal, x + step) if x < goal else max(goal, x - step)
+
+
+def angle(a, b):
+    """How far it is to turn from a to b, in degrees: -180 … 180, the short way"""
+    return (b - a + 180) % 360 - 180
+
+
+def towards_angle(a, goal, step):
+    return a + towards(0.0, angle(a, goal), step)
+
+
+class PID:
+    """A controller: what to do so that an error goes away. The integral waits while the output is at its limit."""
+
+    def __init__(self, p, i=0.0, d=0.0, low=-1.0, high=1.0, soft=0.0):
+        if low > high:
+            raise ValueError("low must not be greater than high")
+        self.p, self.i, self.d = p, i, d
+        self.low, self.high = low, high
+        self.soft = soft                    # seconds over which the change of the error is smoothed
+        self.reset()
+
+    def reset(self, output=0.0):
+        """Forgets the past; the next output begins about there"""
+        self.sum = clamp(output, self.low, self.high)
+        self.last = None
+        self.rate = 0.0
+        self.output = self.sum
+
+    def step(self, error, dt, rate=None, feed=0.0):
+        """rate: how fast the error changes, when it is known; feed: what is needed anyway"""
+        if dt <= 0:
+            return self.output
+        if rate is None:
+            rate = 0.0 if self.last is None else (error - self.last) / dt
+        self.last = error
+        self.rate += (rate - self.rate) * (1 - exp(-dt / self.soft) if self.soft > 0 else 1.0)
+        out = feed + self.p * error + self.sum + self.d * self.rate
+        more = self.i * error * dt
+        if not (out > self.high and more > 0 or out < self.low and more < 0):
+            self.sum = clamp(self.sum + more, self.low, self.high)
+            out += more
+        self.output = clamp(out, self.low, self.high)
+        return self.output
+
+
+class Smooth:
+    """Follows a goal softly and never swings over it; `time`: about how many seconds it lags behind"""
+
+    def __init__(self, value=0.0, time=0.3):
+        self.value = value
+        self.speed = 0.0
+        self.time = time
+
+    def to(self, goal, dt):
+        if dt <= 0:
+            return self.value
+        w = 2 / max(self.time, 1e-4)
+        x = self.value - goal
+        t = (self.speed + w * x) * dt
+        e = exp(-w * dt)
+        self.speed = (self.speed - w * t) * e
+        self.value = goal + (x + t) * e
+        return self.value
+
+    def set(self, value):
+        self.value, self.speed = value, 0.0
+
+
+class Spring:
+    """Swings to a goal; stiffness: how hard it pulls, damping: 0 swings forever, 1 does not swing. Any length of a step is safe."""
+
+    def __init__(self, value=0.0, stiffness=60.0, damping=0.3):
+        self.value = value
+        self.speed = 0.0
+        self.stiffness, self.damping = stiffness, damping
+
+    def to(self, goal, dt):
+        w = sqrt(max(self.stiffness, 0.0))
+        n = max(1, min(64, int(dt * w * 8) + 1))
+        h = dt / n
+        for _ in range(n):
+            k = 1 + 2 * h * self.damping * w + h * h * w * w
+            self.speed = (self.speed + h * w * w * (goal - self.value)) / k
+            self.value += h * self.speed
+        return self.value
+
+
+class Curve:
+    """A line through points (x, y): Curve([(0, 1), (10, 4), (20, 0)])(5) == 2.5. soft=True: round, and never beyond its points"""
+
+    def __init__(self, points, soft=False):
+        p = sorted((float(x), float(y)) for x, y in points)
+        if not p:
+            raise ValueError("a curve needs a point")
+        self.x = [q[0] for q in p]
+        self.y = [q[1] for q in p]
+        if len(set(self.x)) != len(self.x):
+            raise ValueError("two points with the same x")
+        n = len(p)
+        self.m = None
+        if soft and n > 2:
+            d = [(self.y[i + 1] - self.y[i]) / (self.x[i + 1] - self.x[i]) for i in range(n - 1)]
+            m = [d[0]] + [0.0 if d[i - 1] * d[i] <= 0 else 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]) for i in range(1, n - 1)] + [d[-1]]
+            self.m = m
+
+    def __call__(self, x):
+        X, Y = self.x, self.y
+        if x <= X[0]:
+            return Y[0]
+        if x >= X[-1]:
+            return Y[-1]
+        a, b = 0, len(X) - 1
+        while b - a > 1:
+            c = (a + b) // 2
+            if X[c] <= x:
+                a = c
+            else:
+                b = c
+        h = X[b] - X[a]
+        k = (x - X[a]) / h
+        if self.m is None:
+            return Y[a] + (Y[b] - Y[a]) * k
+        q = 1 - k
+        return Y[a] * (1 + 2 * k) * q * q + self.m[a] * h * k * q * q + Y[b] * k * k * (3 - 2 * k) - self.m[b] * h * k * k * q

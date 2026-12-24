@@ -1,0 +1,44 @@
+# the module motion: what follows softly, controllers, curves
+from motion import *
+
+def near(a, b, e=1e-3):
+    assert abs(a - b) <= e, (a, b)
+
+p = PID(0.8, 0.5, 0.05, 0, 1)
+v = 0
+for i in range(3000):
+    v += (p.step(10 - v, 0.02) * 6 - v * 0.3) * 0.02
+near(v, 10, 0.01)
+p.reset()
+for i in range(500):
+    p.step(100, 0.02)
+assert p.output == 1 and p.sum <= 1               # it does not gather more than it can give
+assert p.step(-100, 0.02) == 0
+for dt in (0.001, 0.02, 0.5, 5):                   # any step: no swinging over, no growing
+    s = Smooth(0, 0.4)
+    top = 0
+    for i in range(int(8 / dt) + 3):
+        top = max(top, s.to(1, dt))
+    assert top <= 1 + 1e-9
+    near(s.value, 1)
+    q = Spring(0, 80, 0.2)
+    for i in range(int(20 / dt) + 40):
+        q.to(1, dt)
+        assert abs(q.value) < 3
+    near(q.value, 1, 0.02)
+c = Curve([(20, 0), (0, 1), (10, 4)])
+assert c(5) == 2.5 and c(-9) == 1 and c(99) == 0
+r = Curve([(0, 0), (1, 1), (2, 1), (3, 0)], soft=True)
+assert max(r(i / 50) for i in range(151)) <= 1 and r(1) == 1
+near(angle(350, 10), 20); near(angle(10, 350), -20); near(towards_angle(350, 10, 5), 355)
+assert remap(5, 0, 10, 100, 200) == 150 and remap(50, 0, 10, 0, 1) == 1 and smoothstep(0, 1, 0.5) == 0.5 and towards(0, -3, 1) == -1
+for bad in (lambda: Curve([]), lambda: Curve([(1, 1), (1, 2)]), lambda: PID(1, low=2, high=1)):
+    try:
+        bad()
+        assert False, "nothing was said"
+    except ValueError:
+        pass
+print("motion ok")
+
+def update(dt):
+    pass

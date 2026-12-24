@@ -1199,6 +1199,11 @@
   "The graphics card stopped answering. That happens when it has too much to do, runs out of memory or its driver is being changed.": "Відеокарта перестала відповідати. Так буває, коли в неї забагато роботи, бракує пам'яті або змінюється драйвер.",
   "Something went wrong that VX Engine cannot repair.": "Сталося щось, чого VX Engine не може виправити.",
   "\n\nWhat helps: close other programs (browsers, games, other engines), take smaller textures, fewer different models, or a lower quality in the settings.": "\n\nЩо допоможе: закрити інші програми (браузери, ігри, інші рушії), узяти менші текстури, менше різних моделей або нижчу якість у налаштуваннях.",
-  "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.": "\n\nЗбережене в безпеці. Остання автоматична копія проєкту лежить поруч, у теці .vx."
+  "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.": "\n\nЗбережене в безпеці. Остання автоматична копія проєкту лежить поруч, у теці .vx.",
+  "Files": "Файли",
+  "By the size of the game": "За розміром гри",
+  "One file": "Один файл",
+  "A folder with data": "Тека з даними",
+  "A folder is made from 500 MB on: the program and beside it files of at most 1 GB. Textures that several models have in common are kept once.": "Від 500 МБ створюється тека: програма, а поруч файли щонайбільше по 1 ГБ. Текстури, спільні для кількох моделей, зберігаються один раз."
  }
 }

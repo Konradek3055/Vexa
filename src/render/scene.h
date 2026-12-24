@@ -238,7 +238,8 @@ private:
     gpu::Texture* aroundDepth = nullptr;
     V3 aroundAt;
     void drawGrass(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, bool lit);
-    void draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& b, gpu::Format f);
+    void draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& b, gpu::Format f, const Canvas* on = nullptr);
+    gpu::Texture* canvas(int i, std::vector<TextureData>& textures);
 };
 
 }  // namespace vxe

@@ -2,6 +2,7 @@
 
 #include <mutex>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -380,6 +381,108 @@ std::string files(const Json& project, const fs::path& path, const Options& o, c
     return "";
 }
 
+/** Where a file can be cut so that what several files have in common becomes a piece of its own: the pictures and numbers of a GLB. */
+std::vector<size_t> cuts(const std::string& name, const std::string& d) {
+    std::vector<size_t> c;
+    if (assets::ext(name) == "glb" && d.size() > 28 && !d.compare(0, 4, "glTF")) {
+        const uint64_t text = g32(d, 12), bin = 28 + text;
+        if (bin < d.size()) try {
+            const Json head = Json::parse(d.substr(20, (size_t)text));
+            for (const Json& v : head["bufferViews"].items()) {
+                const double at = v["byteOffset"].num(0), n = v["byteLength"].num(0);
+                if (n < 16384 || at < 0 || (double)bin + at + n > (double)d.size()) continue;            // small ones stay together
+                c.push_back((size_t)bin + (size_t)at); c.push_back((size_t)bin + (size_t)(at + n));
+            }
+        } catch (std::exception&) { c.clear(); }                 // not what it says: it stays whole
+    }
+    std::sort(c.begin(), c.end());
+    std::vector<size_t> out{0};
+    for (size_t x : c) if (x > out.back() && x < d.size()) out.push_back(x);
+    out.push_back(d.size());
+    return out;
+}
+/** Is it worth packing? A bit of its middle is tried: pictures and sounds are packed already, numbers of a mesh are not. */
+bool shrinks(const std::string& d) {
+    const std::string some = d.size() <= 65536 ? d : d.substr(d.size() / 2, 65536);
+    int n[256] = {};
+    for (char c : some) n[(uint8_t)c]++;
+    double bits = 0;
+    for (int k : n) if (k) bits -= k * std::log2((double)k / (double)some.size());
+    return bits < 7.5 * (double)some.size();
+}
+
+const char* const DATA = "data";
+
+/** The program beside a folder with the files of the game. */
+std::string withFolder(const std::string& program, const Options& o, const Json& project, const fs::path& path, const fs::path& out, uint64_t& total) {
+    constexpr uint64_t MOST = 1000ull << 20;
+    std::error_code ec;
+    const fs::path folder = out.parent_path() / DATA, fresh = out.parent_path() / "data.part";
+    fs::remove_all(fresh, ec);
+    fs::create_directories(fresh, ec);
+    if (ec) return "Cannot write " + u8(fresh);
+    std::ofstream f;
+    std::unique_ptr<ZipWriter> z;
+    int part = -1;
+    std::string err, game;
+    std::map<std::string, std::string> known;                      // what is in a piece → where it lies
+    Json index = Json::object();
+    auto close = [&] { if (z) { z->finish(); f.close(); err = !z->error.empty() ? z->error : f ? "" : "Writing failed: is the disk full?"; total += z->size(); z.reset(); } };
+    err = files(project, path, o, [&](const std::string& n, const std::string& d) -> std::string {
+        if (n == "game.vxp") { game = d; return ""; }
+        const std::vector<size_t> at = cuts(n, d);
+        Json pieces = Json::array();
+        for (size_t i = 0; i + 1 < at.size() || (i == 0 && d.empty()); i++) {
+            const std::string s = d.empty() ? "" : d.substr(at[i], at[i + 1] - at[i]);
+            std::string& where = known[sign::sha256(s)];
+            if (where.empty()) {
+                if (!z || z->size() + s.size() > MOST) {
+                    close();
+                    if (!err.empty()) return err;
+                    char name[24];
+                    snprintf(name, sizeof name, "%03d.vxd", ++part);
+                    f.open(fresh / name, std::ios::binary | std::ios::trunc);
+                    if (!f) return "Cannot write " + u8(fresh / name);
+                    z = std::make_unique<ZipWriter>(f);
+                }
+                where = std::to_string(part) + "/" + std::to_string(known.size());
+                z->add(std::to_string(known.size()), s, shrinks(s));
+                if (!z->error.empty()) return z->error;
+                if (!f) return "Writing failed: is the disk full?";
+            }
+            pieces.push(where);
+            if (d.empty()) break;
+        }
+        index.set(n, pieces);
+        return "";
+    });
+    const std::string before = err;
+    close();
+    if (!before.empty()) err = before;
+    if (err.empty()) {
+        std::ofstream e(out, std::ios::binary | std::ios::trunc);
+        if (!e) err = "Cannot write " + u8(out);
+        else {
+            e.write(program.data(), (std::streamsize)program.size());
+            ZipWriter x(e);
+            x.add("game.vxp", game, true);
+            x.add("files.json", index.dump(), true);
+            x.finish();
+            e.close();
+            err = !x.error.empty() ? x.error : e ? "" : "Writing failed: is the disk full?";
+            total += fs::file_size(out, ec);
+        }
+    }
+    if (err.empty()) {
+        // the old files go only now, and only those that this made
+        if (fs::exists(folder, ec)) for (const auto& q : fs::directory_iterator(folder, ec)) if (q.path().extension() == ".vxd") fs::remove(q.path(), ec);
+        fs::create_directories(folder, ec);
+        for (int i = 0; i <= part && err.empty(); i++) { char name[24]; snprintf(name, sizeof name, "%03d.vxd", i); fs::rename(fresh / name, folder / name, ec); if (ec) err = "Cannot replace " + u8(folder / name) + ": is the game still running?"; }
+    }
+    fs::remove_all(fresh, ec);
+    return err;
+}
+
 std::string withGame(const std::string& program, const Options& o, const Json& project, const fs::path& path, const fs::path& out) {
     std::ofstream f(out, std::ios::binary | std::ios::trunc);
     if (!f) return "Cannot write " + u8(out);
@@ -475,12 +578,13 @@ Options Options::of(const Json& project) {
     o.turn = std::clamp((int)e["turn"].num(0), 0, 2);
     o.fullscreen = e["fullscreen"].boolean();
     o.upscalers = e["upscalers"].boolean();
+    o.parts = std::clamp((int)e["parts"].num(0), 0, 2);
     o.intro = e["intro"].boolean(true);
     return o;
 }
 Json Options::json() const {
     Json e = Json::object();
-    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); e.set("intro", intro);
+    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); if (parts) e.set("parts", parts); e.set("intro", intro);
     return e;
 }
 
@@ -529,8 +633,23 @@ std::string fileName(Target t, const Options& o) {
     return s + (t == Target::Windows ? ".exe" : t == Target::Linux ? "-linux-x64" : ".apk");
 }
 
-std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& outPath) {
-    const fs::path path = fs::u8path(projectPath), out = fs::u8path(outPath), part = fs::u8path(outPath + ".part");
+std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& outPath, std::pair<std::string, uint64_t>* made) {
+    const fs::path path = fs::u8path(projectPath);
+    fs::path out = fs::u8path(outPath);
+    bool folder = o.parts == 2;
+    if (o.parts == 0 && t != Target::Android) {
+        std::error_code no;
+        uint64_t all = 0;
+        for (auto it = fs::recursive_directory_iterator(path.parent_path(), fs::directory_options::skip_permission_denied, no); !no && it != fs::recursive_directory_iterator(); it.increment(no)) {
+            if (it->is_directory(no)) { if (const std::string leaf = u8(it->path().filename()); it.depth() > 6 || leaf[0] == '.' || (it.depth() == 0 && leaf == "build")) it.disable_recursion_pending(); }
+            else if (project::assetKind(u8(it->path().filename())) != "") all += it->file_size(no);
+        }
+        folder = all > 500ull << 20;
+    }
+    if (t == Target::Android) folder = false;
+    if (folder) out = out.parent_path() / (out.extension() == ".exe" ? out.stem() : fs::path(u8(out.filename()) + "-game")) / out.filename();
+    const fs::path part = fs::path(out).concat(".part");
+    uint64_t total = 0;
     const Json checked = project::check(project);
     for (auto& [file, e] : checked.fields()) if (!e.str().empty()) return file + ": " + e.str();
     if (t == Target::Android) if (const std::string e = checkPackage(o.package); !e.empty()) return "Package name: " + e;
@@ -543,11 +662,12 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
         if (own(t)) { if (!slurp(fs::u8path(p.self), exe)) return "Cannot read " + p.self; }
         else { ZipReader z; if (p.apk.empty() || !z.open(p.apk) || !z.read(inside(t), exe)) return std::string("The player for ") + nameOf(t) + " is not in this installation"; }
         if (t == Target::Windows) exe = windowsProgram(std::move(exe), iconOf(o, project, path), o, err);
-        if (err.empty()) err = withGame(exe, o, project, path, part);
+        if (err.empty()) err = folder ? withFolder(exe, o, project, path, part, total) : withGame(exe, o, project, path, part);
         if (err.empty() && t == Target::Linux) fs::permissions(part, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec, ec);
     }
-    if (err.empty()) { fs::rename(part, out, ec); if (ec) err = "Cannot replace " + outPath + ": is the game still running?"; }
+    if (err.empty()) { fs::rename(part, out, ec); if (ec) err = "Cannot replace " + u8(out) + ": is the game still running?"; }
     if (!err.empty()) fs::remove(part, ec);
+    if (made) *made = {u8(out), total ? total : err.empty() ? (uint64_t)fs::file_size(out, ec) : 0};
     if (const fs::path from = fs::u8path(p.self).parent_path() / "upscalers"; err.empty() && t == Target::Windows && o.upscalers && fs::exists(from, ec)) {
         ec.clear();
         const fs::path to = out.parent_path() / "upscalers";
@@ -567,6 +687,38 @@ std::unique_ptr<Carried> carried() {
     if (!z->open(selfPath()) || !z->read("game.vxp", s)) return nullptr;
     auto c = std::make_unique<Carried>();
     try { c->project = Json::parse(s); } catch (std::exception&) { return nullptr; }
+    if (std::string list; z->read("files.json", list)) {
+        // a large game: its files are made of pieces that lie beside the program
+        struct Parts { std::map<std::string, std::vector<std::pair<int, std::string>>> of; std::vector<std::unique_ptr<ZipReader>> z; std::vector<std::unique_ptr<std::mutex>> one; };
+        auto p = std::make_shared<Parts>();
+        try {
+            const Json all = Json::parse(list);
+            for (auto& [n, l] : all.fields()) for (const Json& w : l.items()) { const std::string& s = w.str(); const size_t cut = s.find('/'); p->of[n].push_back({std::stoi(s.substr(0, cut)), s.substr(cut + 1)}); }
+        } catch (std::exception&) { return nullptr; }
+        int most = -1;
+        for (auto& [n, l] : p->of) for (auto& [i, e] : l) most = std::max(most, i);
+        if (most > 9999) return nullptr;
+        const fs::path folder = fs::u8path(selfPath()).parent_path() / DATA;
+        for (int i = 0; i <= most; i++) {
+            char name[24];
+            snprintf(name, sizeof name, "%03d.vxd", i);
+            p->z.push_back(std::make_unique<ZipReader>());
+            p->one.push_back(std::make_unique<std::mutex>());
+            if (!p->z.back()->open(u8(folder / name))) c->missing = std::string(DATA) + "/" + name;
+        }
+        c->read = [p](const std::string& n, std::vector<uint8_t>& out) {
+            const auto it = p->of.find(n);
+            if (it == p->of.end()) return false;
+            out.clear();
+            std::string d;
+            for (auto& [i, e] : it->second) {
+                { const std::lock_guard<std::mutex> l(*p->one[(size_t)i]); if (!p->z[(size_t)i]->read(e, d)) return false; }
+                out.insert(out.end(), d.begin(), d.end());
+            }
+            return true;
+        };
+        return c;
+    }
     c->read = [z, one = std::make_shared<std::mutex>()](const std::string& n, std::vector<uint8_t>& out) { const std::lock_guard<std::mutex> l(*one); std::string d; if (!z->read(n, d)) return false; out.assign(d.begin(), d.end()); return true; };
     return c;
 }
