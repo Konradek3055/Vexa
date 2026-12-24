@@ -1,0 +1,25 @@
+# mouse(), stick(), change_sound(), a camera that leans: without a screen, a mouse and a gamepad they must answer all the same
+n = 0
+
+def update(dt):
+    global n
+    n += 1
+    m = mouse()
+    for k in ("x", "y", "dx", "dy", "wheel"):
+        assert m[k] == m[k] and abs(m[k]) < 1e6, k
+    for k in ("left", "right", "middle"):
+        assert m[k] is False, k
+    s = stick()
+    assert s is None or "x" in s
+    change_sound(12345, volume=0.5, pitch=1.2, pan=-3)              # a sound that does not exist (any more)
+    camera(0, 2, 5, 0, 0, 0, fov=50, up=(0.3, 1, 0))
+    world_origin(5e5, -3e5)
+    camera(0, 2, 5, 0, 0, 0, up=(0, 0, 0))                          # no direction: stays upright
+    try:
+        camera(0, 0, 0, 0, 0, 1, up=("a", 1, 0))
+        assert False
+    except TypeError:
+        pass
+    assert not key("pad_a") and not pressed("stick_1")
+    if n == 30:
+        print("input ok")

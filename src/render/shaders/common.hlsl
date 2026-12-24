@@ -39,6 +39,7 @@ cbuffer Frame : register(b0) {
     float4 NearAt;                  // from where the surroundings were seen (Near in mesh.hlsl); w: 1 they were
     float4 Probes[2];               // light of rooms (probes.hlsl): the lowest point of both boxes, counted in points; w: metres between them, 0 there are none
     float4 Puffs2;                  // smoke for rays: how many clouds of it, and where they begin in Lights
+    float4 Origin;                  // x, z: where the zero of the scene lies in a world that is too big for it (world_origin)
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic
@@ -129,7 +130,7 @@ float3 airLight(float3 dir) {
 }
 /** Where clouds are, seen from above: 0 none … 1 thick. x, z in metres. */
 float cloudCover(float2 p) {
-    p = p * 0.00042 + SunDir.w * float2(0.0022, 0.0009);
+    p = (p + Origin.xz) * 0.00042 + SunDir.w * float2(0.0022, 0.0009);
     const float n = noise3(float3(p, 0.7)) * 0.55 + noise3(float3(p * 2.3 + 7.1, 2.9)) * 0.3 + noise3(float3(p * 5.1 + 3.3, 5.1)) * 0.15;
     return smoothstep(0.78 - SkyTop.w * 0.62, 1.02 - SkyTop.w * 0.62, n + 0.06);
 }

@@ -130,6 +130,7 @@ struct FrameData {
     float wet = 0, rain = 0;                              // how wet everything is, how hard it rains
     float life = 0.5f;                                    // unevenness of surfaces without pictures
     float localLight = 0.3f;                              // parts of the picture are lit for themselves
+    float origin[2] = {0, 0};                            // where the zero of the scene lies in a bigger world (world_origin)
     float haze = 0, hazeFalloff = 0.15f, hazeLevel = 0;   // density of the air per metre, how fast it thins with height, ground level
     float clouds = 0;                       // 0–1
     float skyLight = 1;                     // strength of the light from the surroundings
@@ -163,6 +164,12 @@ struct Input {
     std::vector<std::string> keysDown;      // keyboard (PC): "left", "space", "w"...
     float stickX = 0, stickY = 0;           // hardware gamepad
     bool a = false, b = false;
+    // everything a gamepad or a flight stick has: left stick, right stick, triggers (0 … 1); its buttons are keys, "pad_x"; `raw`: the axes as the driver counts them
+    bool padThere = false;
+    float axes[6] = {};
+    std::vector<float> raw;
+    float mouseX = 0, mouseY = 0, wheel = 0;  // pixels
+    bool mouse[3] = {};                     // left, right, middle
 };
 
 struct Entity;
@@ -331,6 +338,8 @@ private:
     // camera and world
     V3 camPos{0, 4, 10}, camTarget{0, 0, 0};
     V3 camUp{0, 1, 0};
+    float mouseMoved[2] = {};
+    bool mouseKnown = false;
     float fov = 60;
     Entity* follow = nullptr;
     // films
@@ -444,7 +453,7 @@ struct Entity {
     std::vector<Entity*> triggerNow, triggerPrev;
     V3 pos, rot, scale{1, 1, 1}, vel;
     Color color;
-    float emissive = 0;
+    float emissive = 0, glow = 1;                        // glow: how strongly what shines in a model shines, windows and lamps in the day and at night
     bool visible = true, shadow = true, lit = true, catcher = false;      // catcher: only shadows are seen on it, over the sky behind
     Material mat;
     int body = 0;                // 0 none, 1 dynamic, 2 static, 3 kinematic, 4 character

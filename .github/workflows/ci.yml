@@ -76,6 +76,7 @@ jobs:
           ./build/shot tests/engine/physics.vx - 300 0 0 0 none
           ./build/shot tests/engine/flat.vx - 400 0 0 0 none | tee flat.txt; ! grep -q FAIL flat.txt && grep -q 'flat: done' flat.txt
           ./build/shot tests/engine/world.vx - 440 0 0 0 none | tee world.txt; ! grep -q FAIL world.txt && grep -q 'world: done' world.txt
+          ./build/shot tests/engine/input.vx - 40 0 0 0 none | tee input.txt; grep -q 'input ok' input.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/ragdoll.vx - 420 0 0 0 none | tee ragdoll.txt; ! grep -q FAIL ragdoll.txt && grep -q 'ragdoll: done' ragdoll.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/film.vxp - 345 0 0 0 none | tee film.txt; ! grep -q FAIL film.txt && grep -q 'film: done' film.txt
           python3 tests/import/check.py build/shot

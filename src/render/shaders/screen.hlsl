@@ -42,12 +42,12 @@ float cloudAt(float3 p, float h, float fine) {
     const float cover = cloudCover(p.xz);
     if (cover <= 0.0) return 0.0;
     const float3 wind = float3(SunDir.w * 6.0, 0.0, SunDir.w * 2.5);
-    const float3 big = cloudNoise((p + wind).xzy / 4200.0);
+    const float3 big = cloudNoise((p + wind + float3(Origin.x, 0.0, Origin.z)).xzy / 4200.0);
     const float tall = 0.35 + 0.65 * cover;                                      // small clouds are flat
     float d = saturate((big.x - (1.0 - cover * 0.78)) / max(cover * 0.78, 0.05)) * smoothstep(0.0, 0.1, h) * smoothstep(tall, tall * 0.45, h);
     if (d <= 0.0 || fine < 0.0) return d;
     float small_ = 0.5;
-    if (fine > 0.0) { const float3 s = cloudNoise((p + wind * 1.4).xzy / 760.0); small_ = lerp(0.5, s.y * 0.65 + s.z * 0.35, fine); }
+    if (fine > 0.0) { const float3 s = cloudNoise((p + wind * 1.4 + float3(Origin.x, 0.0, Origin.z)).xzy / 760.0); small_ = lerp(0.5, s.y * 0.65 + s.z * 0.35, fine); }
     return saturate(d - (1.0 - small_) * 0.36 * (1.0 - d * 0.6));
 }
 /** The part of the way along `dir` that lies between the heights of the clouds, from below, from inside or from above; the earth is round. false: there is none. */
@@ -77,19 +77,31 @@ float4 clouds3d(float3 dir, float jitter, int steps, float until) {
     if (SkyTop.w <= 0.0 || !cloudSpan(dir, t0, t1) || t0 >= until) return float4(0, 0, 0, 1);
     t1 = min(t1, until);
     const float3 sun = -SunDir.xyz;
-    const bool inside = t0 <= 0.0;                                               // then what is near needs the short steps
     const float reach = t1 - t0, c = dot(dir, sun);
     #define HG(g) ((1.0 - (g) * (g)) / (4.0 * PI * pow(max(1.0 + (g) * (g) - 2.0 * (g) * c, 1e-3), 1.5)))
     const float phase = lerp(HG(-0.25), HG(0.72), 0.6), wide = 0.0796;
     const float3 lamp = SunColor.rgb * 0.42 * PI, above = SkyTop.rgb, below = SkyBottom.rgb * 0.55;
     float3 light = 0.0;
     float through = 1.0, far = 0.0, weight = 0.0;
-    [loop] for (int k = 0; k < steps; k++) {
-        const float x = (k + jitter) / steps, t = t0 + reach * (inside ? x * x : x), dt = reach / steps * (inside ? max(2.0 * x, 1.0 / steps) : 1.0);
+    // long steps through clear air, short ones in a cloud; both grow with the distance, as what is far is small in the picture
+    const float finer = 32.0 / steps, most = 0.055 * finer;
+    float t = t0;
+    bool cloudy = false;
+    int empty_ = 0;
+    { const float first = clamp(t0 * most, 70.0 * finer, 1100.0 * finer); t += first * jitter; }
+    [loop] for (int k = 0; k < steps * 3 && t < t1; k++) {
+        const float big_ = clamp(t * most, 70.0 * finer, 1100.0 * finer), dt = max(big_ * 0.27, min(reach / (steps * 2.0), 60.0));
         const float3 p = float3(CamPos.x, 0.0, CamPos.z) + dir * t;
         const float high = CamPos.y + dir.y * t + (1.0 - dir.y * dir.y) * t * t / 12720000.0, h = (high - LOW) / (HIGH - LOW);
+        if (!cloudy) {
+            if (cloudAt(float3(p.x, high, p.z), h, -1.0) <= 0.0) { t += big_; continue; }
+            cloudy = true; empty_ = 0;
+            t = max(t0, t - big_ * (1.0 - 0.27 * jitter));                       // its edge lies behind: back to the last place that was clear
+            continue;
+        }
         const float d = cloudAt(float3(p.x, high, p.z), h, saturate(1.7 - dt / 190.0) * saturate(1.6 - t / 45000.0));
-        if (d <= 0.002) continue;
+        if (d <= 0.002) { if (++empty_ > 5) cloudy = false; t += dt; continue; }
+        empty_ = 0;
         // towards the sun: how much cloud lies in between
         float depth = 0.0, go = 60.0, at = 0.0;
         [unroll] for (int j = 0; j < 5; j++) {
@@ -106,9 +118,10 @@ float4 clouds3d(float3 dir, float jitter, int steps, float until) {
         far += t * through * (1.0 - keep); weight += through * (1.0 - keep);
         through *= keep;
         if (through < 0.02) { through = 0.0; break; }
+        t += dt;
     }
-    // the air in front of them
-    const float dist = weight > 1e-4 ? far / weight : 0.0, seen = exp(-dist / 30000.0);
+    // the air in front of them; the higher one is, the less there is of it
+    const float dist = weight > 1e-4 ? far / weight : 0.0, seen = exp(-dist / (30000.0 + max(CamPos.y, 0.0) * 8.0));
     const float gone = 1.0 - (1.0 - through) * seen;
     return float4(light * seen, gone);
 }

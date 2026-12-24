@@ -718,11 +718,17 @@ void Editor::gameView(float dt) {
         if (hovered || ImGui::IsWindowFocused()) {
             struct K { ImGuiKey k; const char* n; } keys[] = {
                 {ImGuiKey_LeftArrow, "left"}, {ImGuiKey_RightArrow, "right"}, {ImGuiKey_UpArrow, "up"}, {ImGuiKey_DownArrow, "down"},
-                {ImGuiKey_Space, "space"}, {ImGuiKey_Enter, "enter"}, {ImGuiKey_LeftShift, "shift"}, {ImGuiKey_LeftCtrl, "ctrl"}, {ImGuiKey_Tab, "tab"}};
+                {ImGuiKey_Space, "space"}, {ImGuiKey_Enter, "enter"}, {ImGuiKey_LeftShift, "shift"}, {ImGuiKey_LeftCtrl, "ctrl"}, {ImGuiKey_Tab, "tab"},
+                {ImGuiKey_LeftAlt, "alt"}, {ImGuiKey_PageUp, "pageup"}, {ImGuiKey_PageDown, "pagedown"}, {ImGuiKey_Home, "home"}, {ImGuiKey_End, "end"}, {ImGuiKey_Insert, "insert"}, {ImGuiKey_Delete, "delete"},
+                {ImGuiKey_Backspace, "backspace"}, {ImGuiKey_Comma, "comma"}, {ImGuiKey_Period, "period"}, {ImGuiKey_Slash, "slash"}, {ImGuiKey_Semicolon, "semicolon"}, {ImGuiKey_Minus, "minus"}, {ImGuiKey_Equal, "equal"},
+                {ImGuiKey_LeftBracket, "["}, {ImGuiKey_RightBracket, "]"}};
             for (auto& k : keys) if (ImGui::IsKeyDown(k.k)) in.keysDown.push_back(k.n);
             for (int c = 0; c < 26; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_A + c))) in.keysDown.push_back(std::string(1, (char)('a' + c)));
             for (int c = 0; c < 10; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_0 + c))) in.keysDown.push_back(std::string(1, (char)('0' + c)));
         }
+        if (shell.controls) shell.controls(in);
+        in.mouseX = mx; in.mouseY = my;
+        if (hovered) { in.wheel = io.MouseWheel; for (int b = 0; b < 3; b++) in.mouse[b] = ImGui::IsMouseDown(b); }
         if (shell.phone) { for (const Touch& t : shell.touches) in.touches.push_back({t.id, t.x - origin.x, t.y - origin.y, t.down}); }
         else if (hovered && ImGui::IsMouseDown(ImGuiMouseButton_Left)) in.touches.push_back({0, mx, my, true});
         tickPlay(dt, in);

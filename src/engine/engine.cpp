@@ -611,6 +611,10 @@ void Engine::bind() {
         camTarget = V3((float)num(vm, argc, a, 3, k, "tx", camTarget.x), (float)num(vm, argc, a, 4, k, "ty", camTarget.y), (float)num(vm, argc, a, 5, k, "tz", camTarget.z));
         fov = (float)num(vm, argc, a, 6, k, "fov", fov);
         camUp = V3(0, 1, 0);
+        if (const Value u = kw(k, "up"); !u.isNil()) if (const auto& p = arg<ObjList>(u)->v; p.size() == 3) {             // a camera that leans, in an aircraft
+            const V3 v((float)vm.numArg(p[0], "camera"), (float)vm.numArg(p[1], "camera"), (float)vm.numArg(p[2], "camera"));
+            if (v.len() > 1e-4f) camUp = v.norm();
+        }
         follow = nullptr;
         return Value::nil();
     });
@@ -813,6 +817,27 @@ void Engine::bind() {
         d->set(vm.strv("x"), Value::num(pad.sx)); d->set(vm.strv("y"), Value::num(pad.sy));
         return Value::obj(d);
     });
+    // mouse(): x, y in the units of the screen, dx, dy since the last frame, wheel, left, right, middle
+    def("mouse", [this](VM& vm, int, Value*, const KwArgs*) {
+        vx::ObjDict* d = vm.dict();
+        const double s = fd.width > 0 ? fd.virtW / fd.width : 1;
+        const auto put = [&](const char* n, double v) { d->set(vm.strv(n), Value::num(v)); };
+        put("x", input.mouseX * s); put("y", input.mouseY * s); put("dx", mouseMoved[0] * s); put("dy", mouseMoved[1] * s); put("wheel", input.wheel);
+        const char* const names[] = {"left", "right", "middle"};
+        for (int i = 0; i < 3; i++) d->set(vm.strv(names[i]), Value::boolean(input.mouse[i]));
+        return Value::obj(d);
+    });
+    // stick(): a gamepad or a flight stick: x, y (left), rx, ry (right), lt, rt (0 … 1), raw (all axes as they come); None when there is none. Its buttons are keys: pressed("pad_a")
+    def("stick", [this](VM& vm, int, Value*, const KwArgs*) {
+        if (!input.padThere) return Value::nil();
+        vx::ObjDict* d = vm.dict();
+        const char* const names[] = {"x", "y", "rx", "ry", "lt", "rt"};
+        for (int i = 0; i < 6; i++) d->set(vm.strv(names[i]), Value::num(input.axes[i]));
+        ObjList* l = vm.list();
+        d->set(vm.strv("raw"), Value::obj(l));
+        for (float v : input.raw) l->v.push_back(Value::num(v));
+        return Value::obj(d);
+    });
     def("taps", [this](VM& vm, int, Value*, const KwArgs*) {
         ObjList* l = vm.list();
         for (auto& [x, y] : tapsNow) l->v.push_back(tuple(vm, {x, y}));
@@ -921,6 +946,13 @@ void Engine::bind() {
         fd.hazeLevel = (float)num(vm, argc, a, 2, k, "level", 0);
         return Value::nil();
     });
+    // world_origin(x, z): a world of many kilometres is moved back to zero now and then, because places far from it are not exact; clouds stay where they are when they are told
+    def("world_origin", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const double x = num(vm, argc, a, 0, k, "x", 0), z = num(vm, argc, a, 1, k, "z", 0);
+        if (!std::isfinite(x) || !std::isfinite(z)) vm.fail("ValueError", "world_origin: x and z in metres");
+        fd.origin[0] = (float)std::clamp(x, -1e7, 1e7); fd.origin[1] = (float)std::clamp(z, -1e7, 1e7);
+        return Value::nil();
+    });
     def("clouds", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.clouds = (float)std::clamp(num(vm, argc, a, 0, k, "amount", 0.5), 0.0, 1.0); return Value::nil(); });
     def("sky_light", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.skyLight = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 10.0); return Value::nil(); });
     def("reflections", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.reflections = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 1.0); return Value::nil(); });
@@ -1024,6 +1056,12 @@ void Engine::bind() {
         return Value::num(musicId);
     });
     def("stop_sound", [this](VM& vm, int argc, Value* a, const KwArgs*) { if (argc > 0) mix.stop((int)vm.numArg(a[0], "stop_sound")); return Value::nil(); });
+    // change_sound(id, volume=1, pitch=1, pan=0): of one that is playing, an engine for example
+    def("change_sound", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        if (argc < 1) vm.error("change_sound(id, volume=1, pitch=1, pan=0)");
+        mix.set((int)vm.numArg(a[0], "change_sound"), (float)std::clamp(num(vm, argc, a, 1, k, "volume", 1), 0.0, 8.0), (float)std::clamp(num(vm, 0, a, 9, k, "pan", 0), -1.0, 1.0), (float)num(vm, argc, a, 2, k, "pitch", 1));
+        return Value::nil();
+    });
     def("sound_playing", [this](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && mix.playing((int)vm.numArg(a[0], "sound_playing"))); });
     def("volume", [this](VM& vm, int argc, Value* a, const KwArgs* k) { mix.setMaster((float)std::max(0.0, std::min(1.0, num(vm, argc, a, 0, k, "value", 0.9)))); return Value::nil(); });
     // joint(a, b=None, length=None, stiffness=1, kind="distance", anchor=(x, y, z), axis=(0, 1, 0), limits=(low, high), motor=0, force=0, breaks=0)
@@ -1622,7 +1660,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
     for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "height_map", "animation",
                           "light", "light_color", "collider", "parent_bone", "sound", "effect", "effect_color"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
-    for (const char* k : {"roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
+    for (const char* k : {"roughness", "metal", "emissive", "glow", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
                           "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect_amount", "effect_size", "effect_speed", "effect_start"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
@@ -1757,7 +1795,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -1799,6 +1837,7 @@ void Engine::sync() {
         e->upright = (int)F(22, -1);
         { auto sc = in->fields.find(S[44]); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
         e->emissive = (float)F(23, 0);
+        e->glow = (float)std::clamp(finite(F(69, 1)), 0.0, 100.0);
         e->visible = F(24, 1) != 0;
         e->shadow = F(25, e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
         e->lit = F(26, 1) != 0;
@@ -2192,6 +2231,7 @@ void Engine::build3D() {
                     it.mat = p.mat >= 0 && p.mat < (int)matList.size() ? matList[p.mat] : Material();
                     if (e->tex >= 0) it.mat.texAlbedo = e->tex;
                     if (e->normalTex >= 0) { it.mat.texNormal = e->normalTex; it.mat.relief = e->mat.relief; }
+                    it.mat.emissive.r *= e->glow; it.mat.emissive.g *= e->glow; it.mat.emissive.b *= e->glow;
                     it.color = Color{e->color.r * it.mat.base.r, e->color.g * it.mat.base.g, e->color.b * it.mat.base.b, e->color.a * it.mat.base.a};
                     if (e->mat.coat >= 0) it.mat.coat = e->mat.coat;
                     if (e->mat.thin >= 0) it.mat.thin = e->mat.thin;
@@ -2314,6 +2354,8 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     time += dt;
     frameNo++;
     keysBefore = std::move(input.keysDown);
+    if (mouseKnown) { mouseMoved[0] = in.mouseX - input.mouseX; mouseMoved[1] = in.mouseY - input.mouseY; }
+    mouseKnown = true;
     input = in;
     fd.time = (float)time;
     fd.width = std::max(1, width);

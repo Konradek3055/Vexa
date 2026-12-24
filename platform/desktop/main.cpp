@@ -51,6 +51,10 @@ static std::string keyName(int k) {
     switch (k) {
         case GLFW_KEY_LEFT: return "left"; case GLFW_KEY_RIGHT: return "right"; case GLFW_KEY_UP: return "up"; case GLFW_KEY_DOWN: return "down";
         case GLFW_KEY_SPACE: return "space"; case GLFW_KEY_ENTER: return "enter"; case GLFW_KEY_LEFT_SHIFT: return "shift";
+        case GLFW_KEY_LEFT_CONTROL: return "ctrl"; case GLFW_KEY_LEFT_ALT: return "alt"; case GLFW_KEY_TAB: return "tab"; case GLFW_KEY_BACKSPACE: return "backspace";
+        case GLFW_KEY_PAGE_UP: return "pageup"; case GLFW_KEY_PAGE_DOWN: return "pagedown"; case GLFW_KEY_HOME: return "home"; case GLFW_KEY_END: return "end"; case GLFW_KEY_INSERT: return "insert"; case GLFW_KEY_DELETE: return "delete";
+        case GLFW_KEY_COMMA: return "comma"; case GLFW_KEY_PERIOD: return "period"; case GLFW_KEY_SLASH: return "slash"; case GLFW_KEY_SEMICOLON: return "semicolon"; case GLFW_KEY_MINUS: return "minus"; case GLFW_KEY_EQUAL: return "equal";
+        case GLFW_KEY_LEFT_BRACKET: return "["; case GLFW_KEY_RIGHT_BRACKET: return "]";
         default:
             if (k >= GLFW_KEY_A && k <= GLFW_KEY_Z) return std::string(1, (char)('a' + (k - GLFW_KEY_A)));
             if (k >= GLFW_KEY_0 && k <= GLFW_KEY_9) return std::string(1, (char)('0' + (k - GLFW_KEY_0)));
@@ -59,6 +63,35 @@ static std::string keyName(int k) {
 }
 
 static std::vector<int> g_pressed;
+static float g_wheel = 0;
+
+/** The first gamepad or flight stick that is plugged in. */
+static void readSticks(Input& in) {
+    for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; id++) {
+        if (!glfwJoystickPresent(id)) continue;
+        int n = 0;
+        const float* raw = glfwGetJoystickAxes(id, &n);
+        if (!raw || n < 2) continue;
+        in.padThere = true;
+        in.raw.assign(raw, raw + n);
+        const auto calm = [](float v) { return std::fabs(v) < 0.06f ? 0.0f : (v - (v > 0 ? 0.06f : -0.06f)) / 0.94f; };
+        if (GLFWgamepadstate gp; glfwGetGamepadState(id, &gp)) {
+            for (int a = 0; a < 4; a++) in.axes[a] = calm(gp.axes[a]);
+            in.axes[4] = (gp.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1) / 2; in.axes[5] = (gp.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1) / 2;
+            in.stickX = std::fabs(gp.axes[0]) > 0.15f ? gp.axes[0] : 0;
+            in.stickY = std::fabs(gp.axes[1]) > 0.15f ? gp.axes[1] : 0;
+            in.a = gp.buttons[GLFW_GAMEPAD_BUTTON_A]; in.b = gp.buttons[GLFW_GAMEPAD_BUTTON_B];
+            const char* const names[] = {"pad_a", "pad_b", "pad_x", "pad_y", "pad_lb", "pad_rb", "pad_back", "pad_start", "pad_guide", "pad_ls", "pad_rs", "pad_up", "pad_right", "pad_down", "pad_left"};
+            for (int b = 0; b < 15; b++) if (gp.buttons[b]) in.keysDown.push_back(names[b]);
+        } else {
+            in.axes[0] = calm(raw[0]); in.axes[1] = calm(raw[1]);
+            int count = 0;
+            const unsigned char* buttons = glfwGetJoystickButtons(id, &count);
+            for (int b = 0; b < count && b < 32; b++) if (buttons[b]) in.keysDown.push_back("stick_" + std::to_string(b + 1));
+        }
+        return;
+    }
+}
 
 /** What an exported game cannot do without: there is no console to read. */
 static int sorry(const std::string& text) {
@@ -121,6 +154,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     snd.open(&eng.mixer());
     std::string e = eng.loadProject(proj, false);
     if (!e.empty()) fprintf(stderr, "%s\n", e.c_str());
+    glfwSetScrollCallback(win, [](GLFWwindow*, double, double y) { g_wheel += (float)y; });
     glfwSetKeyCallback(win, [](GLFWwindow*, int key, int, int action, int) {
         if (action == GLFW_PRESS) g_pressed.push_back(key);
         if (action == GLFW_RELEASE) g_pressed.erase(std::remove(g_pressed.begin(), g_pressed.end(), key), g_pressed.end());
@@ -169,13 +203,14 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
             glfwGetCursorPos(win, &mx, &my);
             in.touches.push_back({0, (float)(mx * fbw / std::max(1, winw)), (float)(my * fbh / std::max(1, winh)), true});
         }
-        GLFWgamepadstate gp;
-        if (glfwGetGamepadState(GLFW_JOYSTICK_1, &gp)) {
-            in.stickX = std::fabs(gp.axes[GLFW_GAMEPAD_AXIS_LEFT_X]) > 0.15f ? gp.axes[GLFW_GAMEPAD_AXIS_LEFT_X] : 0;
-            in.stickY = std::fabs(gp.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]) > 0.15f ? gp.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] : 0;
-            in.a = gp.buttons[GLFW_GAMEPAD_BUTTON_A];
-            in.b = gp.buttons[GLFW_GAMEPAD_BUTTON_B];
+        {
+            double mx, my;
+            glfwGetCursorPos(win, &mx, &my);
+            in.mouseX = (float)(mx * fbw / std::max(1, winw)); in.mouseY = (float)(my * fbh / std::max(1, winh));
+            for (int b = 0; b < 3; b++) in.mouse[b] = glfwGetMouseButton(win, b) == GLFW_PRESS;
+            in.wheel = std::exchange(g_wheel, 0.0f);
         }
+        readSticks(in);
         if (fbw > 0 && fbh > 0) {
             eng.frame(dt, fbw, fbh, in);
             dev->resize(fbw, fbh);
@@ -329,6 +364,7 @@ static int runEditor(std::string path, std::string api, bool phone) {
         shell = Shell();
         shell.phone = phone;
         if (const char* e = phone ? getenv("VXE_EDGES") : nullptr) sscanf(e, "%f,%f,%f,%f", &shell.edge[0], &shell.edge[1], &shell.edge[2], &shell.edge[3]);       // tests: a phone with a hole in its glass
+        shell.controls = readSticks;
         shell.title = [win](const std::string& t) { glfwSetWindowTitle(win, t.c_str()); };
         float cs = 1, csy = 1;
         glfwGetWindowContentScale(win, &cs, &csy);

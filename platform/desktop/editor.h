@@ -62,6 +62,7 @@ struct Shell {
     std::function<void(int)> turn;                    // phones: 0 the screen turns with the phone, 1 always lying, 2 always standing
     std::function<void(const std::string&, float, float)> place;     // tests: where an entry of the menu lies, in pixels
     std::function<void()> pick;                       // phones: the file chooser of the system; the file comes back through dropFiles()
+    std::function<void(Input&)> controls;             // a gamepad or a flight stick, for the game that runs
     bool phone = false;                               // big buttons, sheets instead of docked panels
     float scale = 1;                                  // pixels in a unit of the interface
     std::string projects;                             // the folder with the projects

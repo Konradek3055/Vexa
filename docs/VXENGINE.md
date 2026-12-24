@@ -142,7 +142,7 @@ Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbo
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
 haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
-use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
+use_pad, key, mouse, stick, change_sound, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)
 
@@ -194,6 +194,7 @@ the texts to translate, the file goes beside the others and appears in the list.
 * Glass: `glass` 0 to 1 is how much light goes straight through a body, `bend` how much it is bent: 1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond. The colour of the thing tints what is seen through it,
   `roughness` frosts it. With ray tracing light goes in and out of the body as in a real one and panes throw tinted shadows, lenses bright spots; without it the picture behind is bent. A lower `alpha` in a colour is still the cheap way.
   Models bring it along (glTF transmission, ior, volume; the Transmission and IOR of Blender; transparency of `.fbx`).
+* `glow` (1): how strongly what shines in a model of its own shines: 0 in the day, 1 at night for windows, lamps and towns.
 * Things that glow (`emissive`) light what is around them: with ray tracing from *High* on with soft shadows, from the quality *High* on also without it. A long thing is a line of light, a tube of neon for example.
 * Relief: a `normal_map` with a `height_map` (white is high) gets a real depth, `relief` 0 to 1 says how much: the line of sight goes into the picture, stones hide the joints behind them and
   throw shadows on each other. The surfaces of the engine (`texture="rock"`, `"bricks"`, `"planks"`, `"tiles"`…) have it by themselves.
@@ -284,6 +285,15 @@ def on_touch2d(a, b):                                              # None is the
 
 * Sound from files: `play_sound("boom.ogg", volume=1, loop=False, pitch=1)`, `e.play_sound(...)` (3D), `play_music("music.mp3")`,
   `stop_sound(id)`, `volume(0.8)`; in the editor the component Sound.
+
+* `id = play_sound("engine.ogg", loop=True)`, then `change_sound(id, volume=0.6, pitch=1.2, pan=0)` while it plays.
+
+## Mouse, gamepad, flight stick
+
+* `mouse()`: `x y` in the units of the screen, `dx dy` since the last frame, `wheel`, `left right middle`.
+* `stick()`: `x y` (left stick), `rx ry`, `lt rt` (0 to 1), `raw` (every axis as the driver counts it, for flight sticks with a throttle); `None` when nothing is plugged in. Buttons are keys: `pressed("pad_a")`, of a flight stick `pressed("stick_1")`.
+* `camera(x, y, z, tx, ty, tz, fov=60, up=(0, 1, 0))`: `up` leans the camera.
+* `world_origin(x, z)`: for worlds of hundreds of kilometres. Places far from zero are not exact on a graphics card, so such a game keeps its camera near zero and moves everything else; this tells the clouds where zero lies now.
 
 ## Scenes and prefabs
 
