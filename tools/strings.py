@@ -87,7 +87,7 @@ def unwrapped():
             continue
         for i, line in enumerate(strip_comments(f.read_text(encoding='utf-8')).split('\n')):
             for m in re.finditer(r'ImGui::(?:Button|SmallButton|Selectable|MenuItem|Text\w*|SetTooltip|BeginCombo|Checkbox)\([^;]*?[?:] ("(?:[^"\\]|\\.)*[A-Za-z]{2}(?:[^"\\]|\\.)*")', line):
-                if not m.group(1).startswith('"['):
+                if not m.group(1).startswith('"[') and m.group(1)[1:-1] not in SAME:
                     out.append(f"{f.name}:{i + 1}: {m.group(1)}")
     return out
 
