@@ -1069,6 +1069,19 @@ float2 ripple(float2 p, float t) {          // the slope of small waves
 /** Afterwards, into motion and depth: for the anti-aliasing the surface of the water is what one sees there, not the ground under it. */
 float2 waterMotionPs(VsOut i) : SV_Target { return (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5); }
 
+/** The net of light on the ground of shallow water: every small wave is a lens. How dense the sunlight arrives at a point `deep` metres under the surface follows from how
+    the light that goes in around one place is spread there (the determinant of that map), a little differently for every colour. */
+float3 netOfLight(float2 ground, float deep, float height) {
+    const float3 in3 = refract(SunDir.xyz, float3(0, 1, 0), 1.0 / 1.33);
+    const float2 x = ground - in3.xz / max(-in3.y, 0.2) * deep;             // where that light came in
+    const float e = 0.05 + deep * 0.012, much = (0.16 + 0.10 * saturate(height)) * 1.5 * sqrt(deep);          // more than real waves of this height would bend it: they are finer than these
+    const float2 a = ripple((x + float2(e, 0)) * 0.8, SunDir.w), b = ripple((x - float2(e, 0)) * 0.8, SunDir.w), c = ripple((x + float2(0, e)) * 0.8, SunDir.w), d = ripple((x - float2(0, e)) * 0.8, SunDir.w);
+    const float2 dx = (a - b) / (2.0 * e) * much, dy = (c - d) / (2.0 * e) * much;
+    const float3 k = float3(0.94, 1.0, 1.07);                               // blue is bent more
+    const float3 det = (1.0 - dx.x * k) * (1.0 - dy.y * k) - dx.y * dy.x * k * k;
+    const float soft = 0.16 + 0.07 * deep;                                  // the sun is a disc: the deeper, the softer
+    return min(1.0 / sqrt(det * det + soft * soft), 5.0) * sqrt(1.0 + soft * soft);
+}
 float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     const Instance I = Instances[i.id];
     const float2 px = i.pos.xy, uv = px * Screen.zw;
@@ -1099,7 +1112,16 @@ float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     if (dot(SunColor.rgb, 1.0) > 0.0) sh = cascadeShadow(i.world, float3(0, 1, 0), dist, px);
     const float3 sky = EnvDiffuse.SampleLevel(Clamp, float3(0, 1, 0), 0).rgb * SkyBottom.w;
     const float3 glow = color * (sky * 0.55 + SunColor.rgb * sh * saturate(sun.y) * 0.16) + color * SunColor.rgb * sh * pow(saturate(dot(V, -sun) * 0.5 + 0.5), 4.0) * saturate(I.pattern.x) * 0.35 * saturate(i.world.y - I.row1.w + 0.2);
-    float3 col = SceneColor.SampleLevel(Clamp, at, 0).rgb * left + glow * (1.0 - left);
+    float3 below = SceneColor.SampleLevel(Clamp, at, 0).rgb;
+    if (dot(SunColor.rgb, 1.0) > 0.0 && sun.y > 0.05 && Counts.w >= 1.0) {
+        const float3 b = worldAt(at, SceneDepth.SampleLevel(Point, at, 0));
+        const float d = i.world.y - b.y;
+        if (d > 0.02 && d < 12.0 && dist < 90.0) {
+            const float lit = cascadeShadow(b, float3(0, 1, 0), length(CamPos.xyz - b), px) * smoothstep(0.02, 0.35, d) * exp(-d * 0.22) * saturate(1.5 - dist / 60.0) * saturate(sun.y * 3.0);
+            if (lit > 0.01) below *= lerp(1.0, netOfLight(b.xz, d, I.pattern.x), lit * 0.75);
+        }
+    }
+    float3 col = below * left + glow * (1.0 - left);
     // ---- the world in the mirror: first what is on the screen, then the sky
     float3 R = reflect(-V, n);
     R.y = abs(R.y) + 0.01;

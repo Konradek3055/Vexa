@@ -1146,6 +1146,22 @@
   "Flakes": "Flocken",
   "Light goes straight through its body: glass, crystal, ice. With ray tracing it is bent as in a real one": "Licht geht gerade durch den Körper: Glas, Kristall, Eis. Mit Raytracing wird es gebrochen wie in einem echten",
   "1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond": "1 eine dünne Scheibe, 1.31 Eis, 1.33 Wasser, 1.5 Glas, 2.4 Diamant",
-  "Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it": "Winzige Spiegel im Lack, wie bei Autos. Am besten mit Klarlack darüber"
+  "Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it": "Winzige Spiegel im Lack, wie bei Autos. Am besten mit Klarlack darüber",
+  "Effect": "Effekt",
+  "Amount": "Menge",
+  "Size of the effect": "Größe des Effekts",
+  "Speed of the effect": "Tempo des Effekts",
+  "In a film: 0 is off. An explosion happens at the moment when this leaves 0": "Im Film: 0 ist aus. Eine Explosion geschieht in dem Moment, in dem der Wert 0 verlässt",
+  "Begins after (s)": "Beginnt nach (s)",
+  "Its own color": "Eigene Farbe",
+  "Smoke": "Rauch",
+  "Steam": "Dampf",
+  "Fire": "Feuer",
+  "Dust": "Staub",
+  "Smoke of tyres": "Reifenrauch",
+  "Sparks": "Funken",
+  "Embers": "Glut",
+  "Explosion": "Explosion",
+  "Dust of an impact": "Staub eines Aufpralls"
  }
 }

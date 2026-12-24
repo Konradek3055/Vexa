@@ -92,6 +92,7 @@ std::vector<NodeDef> build() {
     act("set_glow", "Set glow", "", {obj(), num("power", "Strength", "2")}, "{target}.emissive = {power}");
     act("set_texture", "Set texture", "", {obj(), text("file", "Picture", "", "asset:image")}, "{target}.texture = {file}");
     act("play_anim", "Play animation", "Of a 3D model", {obj(), text("clip", "Animation", "Walk"), num("fade", "Blend (s)", "0.25")}, "if getattr({target}, \"model\", None):\n    {target}.play({clip}, fade={fade})");
+    act("burst", "Smoke, fire, explosion", "An effect at a point, once", {vec("at", "At"), text("kind", "Effect", "explosion"), num("size", "Size", "1")}, "_v = {at}\nburst({kind}, _v[0], _v[1], _v[2], size={size})");
     act("emit", "Particles", "A burst at a point", {vec("at", "At"), num("count", "Count", "30"), text("color", "Color", "#ffcc33", "color"), num("speed", "Speed", "3")}, "_v = {at}\nemit(_v[0], _v[1], _v[2], count=int({count}), color={color}, speed={speed})");
     act("label", "Screen text", "Text on the screen that stays until it is changed; an empty one goes away", {text("name", "Which", "score"), any("text", "Text", "Hello!"), num("x", "X", "14"), num("y", "Y", "14"), num("size", "Size", "20"), text("color", "Color", "#ffffff", "color")}, "label({name}, str({text}), {x}, {y}, {size}, {color})");
     act("camera_follow", "Camera follows", "", {obj(), num("distance", "Distance", "8"), num("height", "Height", "4")}, "camera_follow({target}, distance={distance}, height={height})");

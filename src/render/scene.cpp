@@ -266,7 +266,7 @@ void SceneRenderer::init() {
 }
 
 void SceneRenderer::setQuality(const Quality& q) {
-    for (Texture** t : {&atlas, &flatNormal, &black, &aroundDepth, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds}) if (*t) { dev.destroy(*t); *t = nullptr; }
+    for (Texture** t : {&atlas, &flatNormal, &black, &aroundDepth, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds, &puffSheets, &puffSun}) if (*t) { dev.destroy(*t); *t = nullptr; }
     skyKey.clear();
     drawnShadows.clear();
     ready = false;
@@ -274,8 +274,8 @@ void SceneRenderer::setQuality(const Quality& q) {
 }
 
 SceneRenderer::~SceneRenderer() {
-    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds}) if (t) dev.destroy(t);
-    for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
+    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds, puffSheets, puffSun}) if (t) dev.destroy(t);
+    for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &particles2, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
 }
 
 void SceneRenderer::drop(SceneAssets& a) {
@@ -508,6 +508,86 @@ void SceneRenderer::full(const char* ps, const std::vector<View>& in, const void
     dev.constants(1, constants, size);
     dev.draw(3);
     dev.endPass();
+}
+
+/** Puts the puffs of smoke into the order in which they are drawn, and their pictures on the card. false: there are none. */
+bool SceneRenderer::readyPuffs(const FrameData& fd, const std::vector<TextureData>& textures, V3 ahead) {
+    puffCount = 0;
+    std::memset(puffBox, 0, sizeof puffBox);
+    if (fd.puffs.empty()) return false;
+    for (int i : fd.sheets) if (i < 0 || i >= (int)textures.size() || textures[(size_t)i].w != textures[(size_t)fd.sheets[0]].w || textures[(size_t)i].h != textures[(size_t)i].w || textures[(size_t)i].w % 64) return false;
+    const TextureData& first = textures[(size_t)fd.sheets[0]];
+    const int half = quality.level < 1 ? 1 : 0, size = first.w >> half;
+    if (puffSheets && puffSheets->d.w != size) { dev.destroy(puffSheets); puffSheets = nullptr; }
+    if (!puffSheets) {
+        std::vector<uint8_t> all;
+        for (int i : fd.sheets) {
+            std::vector<uint8_t> now = textures[(size_t)i].rgba, next;
+            for (int m = 0, w = first.w; m < 4 + half; m++, w /= 2) {
+                if (m >= half) all.insert(all.end(), now.begin(), now.end());
+                next.resize((size_t)(w / 2) * (size_t)(w / 2) * 4);
+                for (int y = 0; y < w / 2; y++) for (int x = 0; x < w / 2; x++) for (int c = 0; c < 4; c++) {
+                    const size_t a = ((size_t)(y * 2) * (size_t)w + (size_t)(x * 2)) * 4 + (size_t)c, b = a + (size_t)w * 4;
+                    next[((size_t)y * (size_t)(w / 2) + (size_t)x) * 4 + (size_t)c] = (uint8_t)((now[a] + now[a + 4] + now[b] + now[b + 4] + 2) / 4);
+                }
+                now.swap(next);
+            }
+        }
+        puffSheets = dev.texture({size, size, Format::RGBA8, 4, 4, SAMPLED, false, "smoke and fire"}, all.data());
+    }
+    std::vector<std::pair<float, const Puff*>> order;
+    order.reserve(fd.puffs.size());
+    for (const Puff& p : fd.puffs) {
+        const V3 d = p.at - fd.camPos;
+        const float far = d.dot(ahead), wide = std::fabs(p.size);
+        if (far < -wide || !(wide > 0) || !std::isfinite(d.x + d.y + d.z)) continue;
+        order.push_back({far, &p});
+    }
+    if (order.empty()) return false;
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<F4> buf;
+    buf.reserve(order.size() * 4);
+    for (const auto& [far, q] : order) {
+        buf.push_back({q->at.x, q->at.y, q->at.z, q->size * 0.5f});
+        buf.push_back({q->color.r, q->color.g, q->color.b, std::clamp(q->color.a, 0.0f, 1.0f)});
+        buf.push_back({q->turn, std::clamp(q->age, 0.0f, 1.0f) * 63, (float)q->sheet, q->heat});
+        buf.push_back({q->along.x, q->along.y, q->along.z, q->tall});
+    }
+    fill(particles2, BufUse::Storage, buf.data(), buf.size() * 16, 64);
+    puffCount = (int)order.size();
+    puffBox[13] = (float)(size / 8);
+    return true;
+}
+
+/** How much sunlight the smoke takes, seen from the sun: into a picture that the shader of the smoke and the ground under it read. */
+bool SceneRenderer::shadeOfPuffs(const FrameData& fd) {
+    const V3 z = fd.sunDir.norm(), x = (std::fabs(z.y) < 0.99f ? z.cross(V3(0, 1, 0)) : V3(1, 0, 0)).norm(), y = x.cross(z);
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    const V3 axis[3] = {x, y, z};
+    for (const Puff& p : fd.puffs) {
+        if (p.sheet == Puff::Spark || p.color.a < 0.01f || (p.at - fd.camPos).len() > 150) continue;
+        for (int k = 0; k < 3; k++) { const float m = axis[k].dot(p.at), h = std::fabs(p.size) * (k < 2 ? 0.75f : 0.4f); lo[k] = std::min(lo[k], m - h); hi[k] = std::max(hi[k], m + h); }
+    }
+    if (lo[0] > hi[0]) return false;
+    // a little larger and in steps, so that the shadow does not swim while the smoke moves
+    for (int k = 0; k < 3; k++) { const float step = std::max(0.25f, (hi[k] - lo[k]) / 16); lo[k] = std::floor(lo[k] / step) * step; hi[k] = std::ceil(hi[k] / step) * step; }
+    for (int k = 0; k < 3; k++) { const float s = 1 / std::max(0.01f, hi[k] - lo[k]); puffBox[k * 4] = axis[k].x * s; puffBox[k * 4 + 1] = axis[k].y * s; puffBox[k * 4 + 2] = axis[k].z * s; puffBox[k * 4 + 3] = -lo[k] * s; }
+    puffBox[12] = 1;
+    if (!puffSun) puffSun = dev.texture({512, 512, Format::RGBA16F, 1, 2, SAMPLED | TARGET, false, "shadow of smoke"});
+    PassDesc p;
+    p.color = {{puffSun, 0, 0, Load::Clear}, {puffSun, 0, 1, Load::Clear}};
+    p.name = "shadow of smoke";
+    dev.pass(p);
+    PipeDesc d;
+    d.vs = "puffShadeVs"; d.ps = "puffShadePs"; d.color = {Format::RGBA16F, Format::RGBA16F}; d.blend = Blend::Add;
+    dev.bind(dev.pipeline(d));
+    std::vector<View> in(16);
+    in[6] = puffSheets; in[10] = particles2.b;
+    dev.bind(dev.set(0, in));
+    dev.constants(1, puffBox, sizeof puffBox);
+    dev.draw(puffCount * 6);
+    dev.endPass();
+    return true;
 }
 
 void SceneRenderer::updateSky(const FrameData& fd) {
@@ -1403,6 +1483,16 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const float k[16] = {0.35f, 12};
         full("contactPs", {v.depth, v.normal}, k, sizeof k, {v.contact}, Format::R8, Blend::Off, "contact shadows");
     }
+    const bool puffs = readyPuffs(fd, textures, ahead), puffShade = puffs && sunny && fd.shadowMap && quality.level >= 1 && shadeOfPuffs(fd);
+    if (puffShade) {
+        if (!v.contact) v.contact = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "contact shadows"});
+        Target t{v.contact, 0, 0, contact ? Load::Keep : Load::Clear};
+        t.clear[0] = 1;
+        std::vector<View> in(16);
+        in[2] = v.depth; in[8] = puffSun;
+        full("puffOverPs", in, puffBox, sizeof puffBox, t, Format::R8, Blend::Premultiplied, "shadow of smoke");
+    }
+    const bool touches = contact || puffShade;
     if (rooms && !quality.rayBounce) {
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[8] = skyDiffuse;
@@ -1467,13 +1557,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
 
     // ---- light
-    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.mirrorCalm : black, bounced ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(near ? v.aroundBlur[v.aroundShown] : skyBlur), quality.rays ? sunRays ? View(v.shadeNew) : View() : View(near ? v.around[v.aroundShown] : skyBlur), contact ? v.contact : dev.white(), instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
+    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.mirrorCalm : black, bounced ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(near ? v.aroundBlur[v.aroundShown] : skyBlur), quality.rays ? sunRays ? View(v.shadeNew) : View() : View(near ? v.around[v.aroundShown] : skyBlur), touches ? v.contact : dev.white(), instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
     std::vector<Texture*> litReads = {sunMap, lampMap, skyBlur, skyDiffuse};
     if (ao) litReads.push_back(v.ao);
     if (mirror) litReads.push_back(v.mirrorCalm);
     if (bounced) litReads.push_back(v.bounceFull);
     if (sunRays) litReads.push_back(v.shadeNew);
-    if (contact) litReads.push_back(v.contact);
+    if (touches) litReads.push_back(v.contact);
     if (near) { litReads.push_back(v.aroundBlur[v.aroundShown]); litReads.push_back(v.around[v.aroundShown]); }
     {
         PassDesc p;
@@ -1626,6 +1716,29 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             dev.draw((int)ps.size() * 6);
             stats.draws++;
         }
+        dev.endPass();
+    }
+
+    if (puffs) {
+        PassDesc p;
+        p.color = {{v.color, 0, 0, Load::Keep}};
+        p.depth = {v.depth, 0, 0, Load::Keep};
+        p.depthReadOnly = true;
+        p.reads = {v.depth, sunMap, lampMap, skyDiffuse};
+        if (puffShade) p.reads.push_back(puffSun);
+        if (quality.rays) for (Texture* t : {roomFar, roomLight, roomAt}) if (t != black) p.reads.push_back(t);
+        p.name = "smoke";
+        dev.pass(p);
+        PipeDesc d;
+        d.vs = quality.rays ? "puffRayVs" : "puffVs"; d.ps = quality.rays ? "puffRayPs" : "puffPs"; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::Always; d.blend = Blend::Premultiplied;
+        dev.bind(dev.pipeline(d));
+        std::vector<View> in(16);
+        in[0] = sunMap; in[1] = lampMap; in[2] = v.depth; in[5] = skyDiffuse; in[6] = puffSheets; in[8] = puffShade ? View(puffSun) : View(); in[10] = particles2.b; in[11] = lights.b; in[15] = lampMatrix.b;
+        if (quality.rays) { in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[7] = own->rayColors; }
+        dev.bind(dev.set(0, in));
+        dev.constants(1, puffBox, sizeof puffBox);
+        dev.draw(puffCount * 54);
+        stats.draws++;
         dev.endPass();
     }
 

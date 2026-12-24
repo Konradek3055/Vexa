@@ -1,6 +1,7 @@
 // Editor of VX Engine on a phone: the scene fills the screen, round buttons lie on it, the panels of the big editor slide in as
 // sheets. Works with a finger; the same code runs on a PC with --phone, to try it out.
 #include "editor.h"
+#include "editor_rows.h"
 #include "editor_film.h"
 #include "settings.h"
 
@@ -258,6 +259,9 @@ void Editor::phoneFrame(float dt) {
                 const char* shapes[] = {"cube", "sphere", "plane", "cylinder", "cone", "capsule", "torus", "pyramid"};
                 const char* named[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Capsule", "Torus", "Pyramid"};
                 for (int i = 0; i < 8; i++) { if (i % 4) ImGui::SameLine(); if (ImGui::Button(L(named[i]), ImVec2(88, 0))) { addEntity(project::newEntity(proj, shapes[i])); ImGui::CloseCurrentPopup(); } }
+                ImGui::SeparatorText("Effect");
+                for (int i = 0; i < 9; i++) { if (i % 3) ImGui::SameLine(); if (ImGui::Button(L(EFFECT_NAMES[i]), ImVec2(120, 0))) { addEntity(project::newEffect(proj, EFFECTS[i])); ImGui::CloseCurrentPopup(); } }
+                ImGui::Separator();
                 if (ImGui::Button("Lamp", ImVec2(160, 0))) { Json e = project::newEntity(proj, "light"); addEntity(e); ImGui::CloseCurrentPopup(); }
                 ImGui::SameLine();
                 if (ImGui::Button("From the files", ImVec2(160, 0))) { sheet = "Project"; ImGui::CloseCurrentPopup(); }

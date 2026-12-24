@@ -65,6 +65,16 @@ Json newEntity(Json& proj, const std::string& shape) {
     return e;
 }
 
+Json newEffect(Json& proj, const std::string& effect) {
+    Json e = newEntity(proj, effect);
+    e.set("shape", "sphere");
+    e.set("effect", effect);
+    e.set("visible", false);
+    Json pos = Json::array(); for (int i = 0; i < 3; i++) pos.push(0.0);
+    e.set("pos", pos);
+    return e;
+}
+
 bool load(const std::string& path, Json& out, std::string& err) {
     std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
     if (!f) { err = "Cannot open " + path; return false; }

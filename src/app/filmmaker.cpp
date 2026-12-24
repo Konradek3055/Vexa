@@ -263,7 +263,7 @@ void FilmMaker::draw(double t, const FilmSample& s) {
         for (const Item3D& it : fd.items) { add(it.model.m, sizeof it.model.m); add(&it.color, sizeof it.color); add(&it.emissive, sizeof it.emissive); if (it.mat.kind == 2) moves = true; }
         if (!fd.bones.empty()) add(fd.bones.data(), fd.bones.size() * sizeof fd.bones[0]);
         for (const Light& l : fd.lights) { add(&l.pos, sizeof l.pos); add(&l.color, sizeof l.color); add(&l.intensity, sizeof l.intensity); }
-        if (!fd.particles.empty() || eng->filmShot().blur > 0) moves = true;
+        if (!fd.particles.empty() || !fd.puffs.empty() || eng->filmShot().blur > 0) moves = true;
         if (sample == 0) looks = h; else if (h != looks) moves = true;
     }
     throughLens(fd, eng->filmShot(), s, order.width, order.height);

@@ -1146,6 +1146,22 @@
   "Flakes": "Блискітки",
   "Light goes straight through its body: glass, crystal, ice. With ray tracing it is bent as in a real one": "Світло проходить крізь тіло: скло, кристал, лід. З трасуванням променів воно заломлюється, як у справжньому",
   "1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond": "1 тонка шибка, 1.31 лід, 1.33 вода, 1.5 скло, 2.4 діамант",
-  "Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it": "Крихітні дзеркальця у фарбі, як в автомобілів. Найкраще виглядає під лаком"
+  "Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it": "Крихітні дзеркальця у фарбі, як в автомобілів. Найкраще виглядає під лаком",
+  "Effect": "Ефект",
+  "Amount": "Кількість",
+  "Size of the effect": "Розмір ефекту",
+  "Speed of the effect": "Швидкість ефекту",
+  "In a film: 0 is off. An explosion happens at the moment when this leaves 0": "У фільмі: 0 – вимкнено. Вибух стається, коли значення перестає бути нулем",
+  "Begins after (s)": "Починається через (с)",
+  "Its own color": "Власний колір",
+  "Smoke": "Дим",
+  "Steam": "Пара",
+  "Fire": "Вогонь",
+  "Dust": "Пил",
+  "Smoke of tyres": "Дим від шин",
+  "Sparks": "Іскри",
+  "Embers": "Жарини",
+  "Explosion": "Вибух",
+  "Dust of an impact": "Пил від удару"
  }
 }

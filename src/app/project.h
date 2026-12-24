@@ -17,6 +17,8 @@ Json& scene(Json& proj, const std::string& name = "");
 Json* entity(Json& proj, int id, const std::string& sceneName = "");
 int nextId(const Json& proj);
 Json newEntity(Json& proj, const std::string& shape);
+/** An object that is not seen itself and gives off smoke, fire, sparks (src/engine/effects.h). */
+Json newEffect(Json& proj, const std::string& effect);
 bool load(const std::string& path, Json& out, std::string& err);
 bool save(const std::string& path, const Json& proj, std::string& err);
 /** Checks the syntax of all scripts: {file: error} (empty = OK). */

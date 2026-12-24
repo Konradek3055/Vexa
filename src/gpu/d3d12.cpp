@@ -221,7 +221,7 @@ public:
         D3D12_ROOT_PARAMETER p[8] = {};
         for (int i = 0; i < 3; i++) { p[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[i].Descriptor.ShaderRegister = (UINT)i; }
         for (int i = 0; i < 2; i++) { p[3 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; p[3 + i].DescriptorTable = {1, &r[i]}; }
-        for (int i = 0; i < 3; i++) { p[5 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; p[5 + i].Descriptor.ShaderRegister = (UINT)i; p[5 + i].Descriptor.RegisterSpace = 3; p[5 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; }
+        for (int i = 0; i < 3; i++) { p[5 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; p[5 + i].Descriptor.ShaderRegister = (UINT)i; p[5 + i].Descriptor.RegisterSpace = 3; p[5 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL; }
         D3D12_STATIC_SAMPLER_DESC s[6] = {};
         for (int i = 0; i < 6; i++) {
             s[i].ShaderRegister = (UINT)i;

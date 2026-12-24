@@ -5,7 +5,7 @@ Only needed after a change of a shader: the result is in the repository, so buil
     DXC=/path/to/dxc  WINE=wine  FXC=/path/to/fxc.exe  python3 tools/build_shaders.py [--check]
 dxc makes SPIR-V (Vulkan) and DXIL (Direct3D 12). Direct3D 11 needs the old compiler d3dcompiler_47.dll: tools/fxc.cpp is a small
 program around it; it runs on Windows, or in Wine."""
-import hashlib, os, pathlib, re, subprocess, sys, tempfile
+import hashlib, os, pathlib, pickle, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -19,10 +19,11 @@ LIST |= {"shadowSkinVs": ("mesh.hlsl", "shadowVs", "vs", ["SKIN"]), "meshSkinVs"
 LIST |= {n: ("flat.hlsl", n, n[-2:].lower(), []) for n in ("flatVs", "flatPs", "lineVs", "linePs", "particleVs", "particlePs")}
 LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "skyPs", "envSkyPs", "envSpecularPs", "aroundPackPs", "envDiffusePs", "cubeDownPs", "aoPs", "edgeBlurPs", "reflectPs", "hazePs", "hazeOverPs", "taaPs", "bloomDownPs", "bloomUpPs", "finalPs", "copyPs", "copyDepthPs", "maskOfPs", "gatherFramePs", "doubtPs", "developPs", "contactPs", "motionBlurPs", "lensPs", "mirrorCalmPs", "adaptPs", "rainPs", "shrinkPs", "localPs", "localBlurPs", "lensBrightPs", "streakPs", "lensGlassPs")}
 LIST |= {n: ("bounce.hlsl", n, "ps", []) for n in ("bounceScreenPs", "gatherPs", "calmPs", "widenPs", "sunGatherPs", "sunCalmPs")}
+LIST |= {n: ("puffs.hlsl", n, n[-2:].lower(), []) for n in ("puffVs", "puffPs", "puffShadeVs", "puffShadePs", "puffOverPs")}
 LIST |= {n: ("gsr.hlsl", n, "ps", []) for n in ("gsrMovePs", "gsrPs")}
 
 # ray tracing: shader model 6.5, not for Direct3D 11
-RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs", "aoRayPs", "hazeRayPs", "probeRaysPs", "probeLightPs", "probeFarPs", "probeAtPs", "probeSeenPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "waterRayPs": ("mesh.hlsl", "waterPs", "ps", ["RAYS"]), "decalRayPs": ("mesh.hlsl", "decalPs", "ps", ["RAYS"]), "glassRayPs": ("mesh.hlsl", "glassPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
+RAYS = {"puffRayVs": ("puffs.hlsl", "puffVs", "vs", ["RAYS"]), "puffRayPs": ("puffs.hlsl", "puffPs", "ps", ["RAYS"])} | {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs", "aoRayPs", "hazeRayPs", "probeRaysPs", "probeLightPs", "probeFarPs", "probeAtPs", "probeSeenPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "waterRayPs": ("mesh.hlsl", "waterPs", "ps", ["RAYS"]), "decalRayPs": ("mesh.hlsl", "decalPs", "ps", ["RAYS"]), "glassRayPs": ("mesh.hlsl", "glassPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
 LIST |= RAYS
 
 def digest():
@@ -31,11 +32,33 @@ def digest():
     h.update(repr(sorted(LIST.items())).encode())
     return h.hexdigest()[:16]
 
+CACHE = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache") / "vexa-shaders"
+
+def whole(file, seen=None):
+    """A source with all that it includes, for the name in the cache: only what changed is compiled again."""
+    seen = set() if seen is None else seen
+    if file in seen: return ""
+    seen.add(file)
+    text = (SRC / file).read_text(encoding="utf-8")
+    return text + "".join(whole(f, seen) for f in re.findall(r'^\s*#include\s+"([^"]+)"', text, re.M))
+
+def build(name, tmp):
+    file, entry, stage, defs = LIST[name]
+    key = hashlib.sha256(repr((whole(file), entry, stage, defs, name in RAYS, DXC, pathlib.Path(__file__).read_text(encoding="utf-8").split("def main")[0])).encode()).hexdigest()
+    kept = CACHE / key
+    if kept.exists() and "--all" not in sys.argv: return name, pickle.loads(kept.read_bytes()), []
+    name, res, errors = compiled(name, tmp)
+    if not errors:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        part = CACHE / f"{key}.{os.getpid()}.{name}"
+        part.write_bytes(pickle.dumps(res)); part.replace(kept)
+    return name, res, errors
+
 def run(args, env=None):
     r = subprocess.run(args, cwd=SRC, capture_output=True, text=True, env=env, errors="replace")
     return r.returncode, r.stdout + r.stderr
 
-def build(name, tmp):
+def compiled(name, tmp):
     file, entry, stage, defs = LIST[name]
     res, errors = {}, []
     d = [x for k in defs for x in ("-D", k)]

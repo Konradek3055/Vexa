@@ -50,6 +50,7 @@ const Tool TOOLS[] = {
      R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}},"search":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}}}})", true},
     {"objects_add", "Add objects", "Adds objects to a scene and returns their ids. Fields: name, shape (cube sphere plane cylinder cone pyramid disc torus capsule water decal) or model (an asset), pos, rot, scale [x,y,z], color \"#rrggbb\", "
      "texture, normal_map, height_map (white is high) with relief (depth 0-1), roughness, metal, emissive, coat (varnish 0-1), light_through (leaves, skin, wax 0-1), velvet (cloth 0-1), glass (0-1) with bend (1 thin pane, 1.5 glass, 2.4 diamond), flakes (car paint 0-1), pattern (checker grid noise stripes bricks wood tiles stone concrete metal), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
+     "effect (smoke steam fire dust burnout sparks embers, once: explosion impact; without a shape only the effect is seen) with effect_amount (0-4, 0 is off; a film can animate it, an explosion happens when it leaves 0), effect_size, effect_speed, effect_start (seconds), effect_color, "
      "parent (id), script (name of a class), tag, visible, shadow, animation (a clip of the model), sound.",
      R"({"type":"object","properties":{"scene":{"type":"string"},"objects":{"type":"array","items":{"type":"object"}}},"required":["objects"]})", false},
     {"objects_change", "Change objects", "Changes fields of objects; what is not given stays. null removes a field. The fields are those of objects_add.",
@@ -416,6 +417,7 @@ private:
             for (const Json& o : a["objects"].items()) {
                 Json e = project::newEntity(proj, o["shape"].str("cube"));
                 if (o["shape"].str() == "plane" && !o.has("scale")) e.set("scale", Json::parse("[20,1,20]"));
+                if (!o["effect"].str().empty() && !o.has("shape") && !o.has("model")) { e = project::newEffect(proj, o["effect"].str()); }
                 if (!o["light"].str().empty() && !o.has("shape") && !o.has("model")) { e.set("visible", false); e.set("shadow", false); }      // a lamp, not a cube that shines
                 for (auto& [k, v] : o.fields()) if (k != "id") e.set(k, v);
                 ids.push(e["id"]);
@@ -610,7 +612,7 @@ private:
     void strange(const Json& objects, Json& r) {
         static const std::vector<std::string> known = {"id", "name", "shape", "model", "pos", "rot", "scale", "color", "texture", "normal_map", "height_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color",
             "pattern_scale", "uv_scale", "material", "body", "mass", "bounce", "friction", "gravity", "damping", "spin_damping", "collider", "trigger", "upright", "fast", "light", "light_color", "intensity", "range", "spot_angle", "parent", "parent_bone", "script", "props",
-            "tag", "visible", "shadow", "lit", "animation", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "locked", "group", "prefab", "terrain", "grass", "layers"};
+            "tag", "visible", "shadow", "lit", "animation", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color", "locked", "group", "prefab", "terrain", "grass", "layers"};
         Json odd = Json::object();
         for (const Json& o : objects.items()) for (auto& [k, v] : o.fields()) {
             if (std::find(known.begin(), known.end(), k) != known.end() || v.isNull() || odd.has(k)) continue;

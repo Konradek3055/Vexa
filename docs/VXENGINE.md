@@ -197,7 +197,13 @@ the texts to translate, the file goes beside the others and appears in the list.
   throw shadows on each other. The surfaces of the engine (`texture="rock"`, `"bricks"`, `"planks"`, `"tiles"`…) have it by themselves.
 * Mirrors without ray tracing: what is not on the screen is taken from a cube that shows the surroundings of the camera, one side of it is drawn in every frame (from the quality *Medium* on).
 * Lights: `spawn("light", x, y, z, color=..., intensity=2, range=10)`, spot light: `light="spot", spot_angle=40`.
-* Effects: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)`, `clouds(0.5)`, `reflections(1)`,
+* Smoke, fire, dust, sparks: `spawn("fire", x, y, z, effect_size=2)`, or the field `effect` of any object: `smoke`, `steam`, `fire`, `dust`, `burnout` (tyres), `sparks`, `embers`, and what happens once:
+  `explosion`, `impact` (something heavy hits the ground). `effect_amount` 0 to 4 (0: off; what happens once does so when it leaves 0), `effect_size`, `effect_speed`, `effect_start` (seconds), `effect_color`.
+  In the editor: *Add → Effect*, in films the amount and the size can be animated. At once from a script: `burst("explosion", x, y, z, size=1.5)`. The pictures come from a simulation of a gas; sun, lamps and
+  the sky shine on the smoke, it throws a shadow on the ground and on itself, and fire lights what is around it. Mirrors made by rays do not see smoke.
+* `"fog": null` in the environment of a scene, or `fog(None)`: no fog.
+* Shallow water draws a net of sunlight on the ground under it (from the quality *Medium* on).
+* Effects of the picture: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)`, `clouds(0.5)`, `reflections(1)`,
   `smoothing(True)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
 * The look of a film: `look("cinema" | "blockbuster" | "golden" | "nordic" | "faded" | "bleach" | "noir" | "night" | "vivid", strength)` colours the finished picture, also with a table
   of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the

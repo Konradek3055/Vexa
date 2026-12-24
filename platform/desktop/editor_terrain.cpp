@@ -42,6 +42,7 @@ void Editor::keepTerrain(const std::string& name) {
 void Editor::seeFar(float metres) {
     Json& env = sceneJson().ref("environment");
     const Json& f = env["fog"];
+    if (env.has("fog") && !f.isArr()) return;                 // there is none
     const std::string color = f[0].str("#cfe6f5");
     if (f.isArr() && f[2].num(160) >= metres) return;
     Json n = Json::array();

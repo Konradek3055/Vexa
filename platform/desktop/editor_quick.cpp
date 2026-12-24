@@ -1,5 +1,6 @@
 // Two short ways: the light of the scene in one small window, and a box that finds everything (Ctrl+K).
 #include "editor.h"
+#include "editor_rows.h"
 
 #include <algorithm>
 #include <cmath>
@@ -71,7 +72,7 @@ bool Editor::lightPanel() {
         env.set("sun", sunAt(w.hour));
         env.set("clouds", w.clouds); env.set("dust", w.dust); env.set("haze", w.haze); env.set("rain", w.rain); env.set("wet", w.wet); env.set("sun_power", w.power);
         if (env["auto_exposure"].num(0) < 0.4) env.set("auto_exposure", 0.5);
-        if (env["fog"][2].num(150) < 500) { Json f = Json::array(); f.push(env["fog"][0].str("#cfe6f5")); f.push(80.0); f.push(600.0); env.set("fog", f); }       // the haze does what fog did
+        if ((!env.has("fog") || env["fog"].isArr()) && env["fog"][2].num(150) < 500) { Json f = Json::array(); f.push(env["fog"][0].str("#cfe6f5")); f.push(80.0); f.push(600.0); env.set("fog", f); }       // the haze does what fog did
         ch = true;
     }
     ImGui::Dummy(ImVec2(0, 4));
@@ -144,6 +145,7 @@ void Editor::finder() {
         static const char* const shapes[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "capsule", "torus"};
         static const char* const called[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Capsule", "Torus"};
         for (int i = 0; i < 8; i++) all.push_back({T(called[i]), T("New object"), "plus", [this, i] { Json e = project::newEntity(proj, shapes[i]); e.set("name", std::string(called[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }});
+        for (int i = 0; i < 9; i++) all.push_back({T(EFFECT_NAMES[i]), T("Effect"), "effect", [this, i] { addEntity(project::newEffect(proj, EFFECTS[i])); }});
         act("model", "Terrain", [this] { newTerrain(); }, T("New object"));
         act("model", "Water", [this] { newWater(); }, T("New object"));
         act("model", "Decal", [this] { newDecal(); }, T("New object"));

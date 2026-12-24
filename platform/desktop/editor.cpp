@@ -123,6 +123,10 @@ void draw(const char* k, float x, float y, float s, unsigned col) {
     else if (n == "light" || n == "spot") {
         d->AddCircleFilled(ImVec2(cx, cy - s * 0.05f), r * 0.55f, c);
         for (int i = 0; i < 8; i++) { float a = i * 0.785f; d->AddLine(ImVec2(cx + std::cos(a) * r * 0.8f, cy - s * 0.05f + std::sin(a) * r * 0.8f), ImVec2(cx + std::cos(a) * r * 1.15f, cy - s * 0.05f + std::sin(a) * r * 1.15f), c, 1.4f); }
+    } else if (n == "effect") {                                 // a flame
+        const ImVec2 p[] = {{cx, cy - r}, {cx + r * 0.35f, cy - r * 0.35f}, {cx + r * 0.62f, cy - r * 0.05f}, {cx + r * 0.68f, cy + r * 0.4f}, {cx + r * 0.4f, cy + r * 0.85f}, {cx, cy + r}, {cx - r * 0.4f, cy + r * 0.85f}, {cx - r * 0.68f, cy + r * 0.4f}, {cx - r * 0.5f, cy}, {cx - r * 0.15f, cy - r * 0.3f}};
+        d->AddPolyline(p, 10, c, ImDrawFlags_Closed, 1.6f);
+        d->AddCircleFilled(ImVec2(cx, cy + r * 0.45f), r * 0.25f, c);
     } else if (n == "model") {
         d->AddCircleFilled(ImVec2(cx, y + s * 0.26f), s * 0.11f, c);
         d->AddLine(ImVec2(cx, y + s * 0.36f), ImVec2(cx, y + s * 0.62f), c, 2);
@@ -1009,6 +1013,10 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Terrain")) newTerrain();
         if (ImGui::MenuItem("Water")) newWater();
         if (ImGui::MenuItem("Decal")) newDecal();
+        if (ImGui::BeginMenu("Effect")) {
+            for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(EFFECT_NAMES[i]))) addEntity(project::newEffect(proj, EFFECTS[i]));
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Light")) {
             for (int k = 0; k < 2; k++) if (ImGui::MenuItem(k ? L("Spot light") : L("Point light"))) {
                 Json e = project::newEntity(proj, "sphere");
@@ -1410,6 +1418,10 @@ void Editor::hierarchy() {
         if (ImGui::MenuItem("Terrain")) newTerrain();
         if (ImGui::MenuItem("Water")) newWater();
         if (ImGui::MenuItem("Decal")) newDecal();
+        if (ImGui::BeginMenu("Effect")) {
+            for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(EFFECT_NAMES[i]))) addEntity(project::newEffect(proj, EFFECTS[i]));
+            ImGui::EndMenu();
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Point light")) {
             Json e = project::newEntity(proj, "sphere"); e.set("name", "Light " + std::to_string((int)e["id"].num()));
@@ -1514,9 +1526,9 @@ void Editor::hierarchy() {
             if (chosen) { ImGui::PopStyleColor(4); const ImVec2 q = ImGui::GetItemRectMax(); ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(ImGui::GetWindowPos().x + 3, rowPos.y), ImVec2(ImGui::GetWindowPos().x + 6, q.y), accent32(255), 1.5f); }
             // icon of the kind
             bool vis = e["visible"].boolean(true);
-            const char* kind = !e["light"].str().empty() ? "light" : e["group"].boolean(false) ? "folder" : !e["animation"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"
+            const char* kind = !e["light"].str().empty() ? "light" : !e["effect"].str().empty() ? "effect" : e["group"].boolean(false) ? "folder" : !e["animation"].str().empty() ? "model" : !e["prefab"].str().empty() ? "prefab"
                                : e["shape"].str() == "sphere" ? "sphere" : e["shape"].str() == "plane" ? "plane" : (vis ? "cube" : "empty");
-            ImU32 col = chosen ? accent32(255, 0.35f) : !e["prefab"].str().empty() ? IM_COL32(120, 195, 235, 255) : !e["light"].str().empty() ? IM_COL32(255, 210, 90, 255) : IM_COL32(170, 178, 190, 255);
+            ImU32 col = chosen ? accent32(255, 0.35f) : !e["prefab"].str().empty() ? IM_COL32(120, 195, 235, 255) : !e["light"].str().empty() ? IM_COL32(255, 210, 90, 255) : !e["effect"].str().empty() ? IM_COL32(255, 150, 80, 255) : IM_COL32(170, 178, 190, 255);
             float ix = rowPos.x + ImGui::GetTreeNodeToLabelSpacing();
             icons::draw(kind, ix - 2, rowPos.y + 1, 18, col);
             if (!e["script"].str().empty()) ImGui::GetWindowDrawList()->AddText(ImVec2(ix + 24 + ImGui::CalcTextSize(name.c_str()).x + 10, rowPos.y + 1), chosen ? accent32(255, 0.35f) : IM_COL32(120, 128, 140, 255), e["script"].str().c_str());   // drawn, not an item: the row stays one thing to click

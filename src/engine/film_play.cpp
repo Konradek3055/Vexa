@@ -82,6 +82,7 @@ void Engine::holdFilm(const film::Film& f, double t, bool camera) {
         e->fadeLen = 0;
         e->filmed = true;
     }
+    if (editMode) filmEffects(f, t);
     filmed = f.shot(t, [this](int id, V3& at) { return entityMiddle(id, at); });
     if (camera && filmed.any) lookThrough(filmed);
     // titles

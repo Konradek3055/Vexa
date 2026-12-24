@@ -15,6 +15,9 @@ void label(const char* t);
 void labelOf(const std::string& name);
 bool vec3Row(const char* name, Json& obj, const char* key, float speed, float def, bool* lock = nullptr);
 bool colorRow(const char* name, Json& obj, const char* key, const char* def, bool alpha = false);
+/** Smoke, fire and the like: what they are called in a project and for people. */
+extern const char* const EFFECTS[9];
+extern const char* const EFFECT_NAMES[9];
 bool floatRow(const char* name, Json& obj, const char* key, float def, float speed, float lo, float hi, const char* fmt = "%.3g");
 bool boolRow(const char* name, Json& obj, const char* key, bool def);
 bool comboRow(const char* name, Json& obj, const char* key, const char* const* values, const char* const* names, int n, const char* def);

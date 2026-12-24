@@ -16,10 +16,13 @@ inline void put(uint64_t (&b)[2], int& at, uint64_t v, int n) {
     at += n;
 }
 
-inline void quantise(const float (&e)[2][4], Ends& q) {
+/** only: 0 or 1 for the last bit that all four numbers of an end share, −1: the better one. What cannot be seen at all, and what cannot be seen through, must stay so:
+    a last bit of the wrong kind would make 1 or 254 of it, and a picture that glows shows its square. */
+inline void quantise(const float (&e)[2][4], Ends& q, int only = -1) {
     for (int k = 0; k < 2; k++) {
         float best = 1e30f;
         for (int p = 0; p < 2; p++) {
+            if (only >= 0 && p != only) continue;
             int c[4];
             float err = 0;
             for (int i = 0; i < 4; i++) { c[i] = std::clamp((int)std::lround((e[k][i] - (float)p) * 0.5f), 0, 127); const float d = e[k][i] - (float)(c[i] * 2 + p); err += d * d; }
@@ -70,7 +73,10 @@ inline void block(const uint8_t* px, uint8_t* out) {
     for (int i = 0; i < 4; i++) { e[0][i] = std::clamp(mean[i] + axis[i] * lo, 0.0f, 255.0f); e[1][i] = std::clamp(mean[i] + axis[i] * hi, 0.0f, 255.0f); }
     Ends q;
     uint8_t index[16];
-    quantise(e, q);
+    int unseen = 0, full = 0;
+    for (int n = 0; n < 16; n++) { unseen += px[n * 4 + 3] == 0; full += px[n * 4 + 3] == 255; }
+    const int only = unseen == 16 ? 0 : full == 16 ? 1 : -1;
+    quantise(e, q, only);
     int err = choose(px, q, index);
     if (err > 16) {                                             // better ends for these steps (least squares)
         float aa = 0, ab = 0, bb = 0, ax[4] = {}, bx[4] = {};
@@ -80,9 +86,16 @@ inline void block(const uint8_t* px, uint8_t* out) {
             for (int i = 0; i < 4; i++) { e[0][i] = std::clamp((ax[i] * bb - bx[i] * ab) / det, 0.0f, 255.0f); e[1][i] = std::clamp((bx[i] * aa - ax[i] * ab) / det, 0.0f, 255.0f); }
             Ends r;
             uint8_t other[16];
-            quantise(e, r);
+            quantise(e, r, only);
             if (choose(px, r, other) < err) { q = r; std::memcpy(index, other, 16); }
         }
+    }
+    if (unseen && unseen < 16) {                                // points that are not there at all beside others: one end is nothing, and they take it
+        const int k = q.c[0][3] * 2 + q.p[0] <= q.c[1][3] * 2 + q.p[1] ? 0 : 1;
+        for (int i = 0; i < 4; i++) q.c[k][i] = i == 3 ? 0 : std::min(127, (q.c[k][i] * 2 + q.p[k] + 1) / 2);
+        q.p[k] = 0;
+        choose(px, q, index);
+        for (int n = 0; n < 16; n++) if (px[n * 4 + 3] == 0) index[n] = (uint8_t)(k ? 15 : 0);
     }
     if (index[0] & 8) { std::swap(q.p[0], q.p[1]); for (int i = 0; i < 4; i++) std::swap(q.c[0][i], q.c[1][i]); for (uint8_t& i : index) i = (uint8_t)(15 - i); }      // the first step has only three bits
     uint64_t b[2] = {};

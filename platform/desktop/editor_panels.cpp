@@ -321,6 +321,27 @@ void Editor::inspector() {
         }
         if (rem) { e.remove("light"); e.remove("light_color"); e.remove("intensity"); e.remove("range"); e.remove("spot_angle"); ch = rebuildNeeded = true; }
     }
+    // ---- Smoke, fire, sparks
+    const bool gives = !e["effect"].str().empty();
+    if (gives) {
+        bool rem = false;
+        if (component("Effect", "effect", &rem)) {
+            ch |= comboRow("Kind", e, "effect", EFFECTS, EFFECT_NAMES, 9, "smoke");
+            ch |= floatRow("Amount", e, "effect_amount", 1, 0.01f, 0, 4);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("In a film: 0 is off. An explosion happens at the moment when this leaves 0");
+            ch |= floatRow("Size", e, "effect_size", 1, 0.01f, 0.05f, 30);
+            ch |= floatRow("Speed", e, "effect_speed", 1, 0.01f, 0.1f, 8);
+            ch |= floatRow("Begins after (s)", e, "effect_start", 0, 0.05f, 0, 3600);
+            const std::string k = e["effect"].str();
+            if (k != "sparks" && k != "embers") {
+                bool own = !e["effect_color"].str().empty();
+                label("Its own color");
+                if (ImGui::Checkbox("##effown", &own)) { if (own) e.set("effect_color", "#b0b0b0"); else e.set("effect_color", ""); ch = true; }
+                if (own) ch |= colorRow("Color", e, "effect_color", "#b0b0b0");
+            }
+        }
+        if (rem) { for (const char* k : {"effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color"}) e.remove(k); ch = rebuildNeeded = true; }
+    }
     // ---- Physics
     bool hasPhys = e["body"].str("none") != "none" || e["trigger"].boolean(false);
     if (hasPhys) {
@@ -423,6 +444,10 @@ void Editor::inspector() {
         if (ImGui::MenuItem("Trigger (event zone)", nullptr, false, !hasPhys)) { e.set("trigger", true); ch = true; }
         if (ImGui::MenuItem("Point light", nullptr, false, !isLight)) { e.set("light", "point"); e.set("light_color", "#fff1d6"); e.set("intensity", 2.0); e.set("range", 10.0); ch = rebuildNeeded = true; }
         if (ImGui::MenuItem("Spot light", nullptr, false, !isLight)) { e.set("light", "spot"); e.set("light_color", "#ffffff"); e.set("intensity", 3.0); e.set("range", 15.0); e.set("spot_angle", 40.0); ch = rebuildNeeded = true; }
+        if (ImGui::BeginMenu("Effect", !gives)) {
+            for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(EFFECT_NAMES[i]))) { e.set("effect", EFFECTS[i]); ch = rebuildNeeded = true; }
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Sound", nullptr, false, e["sound"].str().empty())) {
             scanAssets();
             for (auto& a : assetList) if (a.kind == "sound") { e.set("sound", a.name); break; }
@@ -518,6 +543,10 @@ void Editor::worldSettings() {
     if (component("Shadows and fog", "scene")) {
         ch |= boolRow("Shadows", env, "shadows", true);
         ch |= floatRow("Shadow range", env, "shadow_size", 25, 0.2f, 5, 200);
+        bool foggy = !env.has("fog") || env["fog"].isArr();
+        label("Fog");
+        if (ImGui::Checkbox("##fogon", &foggy)) { if (foggy) env.remove("fog"); else env.set("fog", Json()); ch = true; }
+        if (foggy) {
         Json fog = env["fog"];
         if (!fog.isArr() || fog.size() != 3) { fog = Json::array(); fog.push(env["sky_bottom"].str("#cfe6f5")); fog.push(40.0); fog.push(150.0); }
         float c[4];
@@ -527,6 +556,7 @@ void Editor::worldSettings() {
         float fr[2] = {(float)fog[(size_t)1].num(40), (float)fog[(size_t)2].num(150)};
         label("Fog from–to");
         if (ImGui::DragFloat2("##mglaod", fr, 0.5f, 0, 2000)) { fog.at(1) = Json((double)fr[0]); fog.at(2) = Json((double)fr[1]); env.set("fog", fog); ch = true; }
+        }
     }
     if (component("Air", "scene")) {
         ch |= floatRow("Haze", env, "haze", 0, 0.0005f, 0, 0.5f, "%.4f");

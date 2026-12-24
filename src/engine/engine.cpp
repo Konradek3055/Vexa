@@ -493,6 +493,7 @@ void Engine::bind() {
 
     bindWorld();
     bindFilm();
+    bindEffects();
     // ---- making objects
     const vx::NativeFn spawn = [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string shape = "cube";
@@ -504,8 +505,10 @@ void Engine::bind() {
         std::string ex = assets::ext(shape);
         const bool isModel = ex == "glb" || ex == "gltf" || ex == "obj" || ex == "terrain";
         if (mesh < 0 && isModel) mesh = MESH_CUBE;
-        if (mesh < 0 && shape == "light") mesh = MESH_SPHERE;
-        if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule, water, decal)");
+        // spawn("smoke", x, y, z): something that is not seen itself and gives off smoke, fire, sparks (effects.h)
+        const bool gives = effects::find(shape) >= 0, unseen = shape == "light" || shape == "effect" || gives;
+        if (mesh < 0 && unseen) mesh = MESH_SPHERE;
+        if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule, water, decal, light, or an effect: smoke, steam, fire, dust, burnout, sparks, embers, explosion, impact)");
         if (ents.size() >= 20000) vm.error("Too many objects in the scene (limit 20000)");
         auto e = std::make_unique<Entity>();
         e->order = ++made;
@@ -514,8 +517,9 @@ void Engine::bind() {
         in->host = e.get();
         e->inst = in;
         auto& f = in->fields;
-        f[vm.str("shape")] = vm.strv(shape == "light" || isModel ? "cube" : shape);
+        f[vm.str("shape")] = vm.strv(unseen || isModel ? "cube" : shape);
         if (isModel) f[vm.str("model")] = vm.strv(shape);
+        if (shape == "effect" || gives) { f[vm.str("effect")] = vm.strv(gives ? shape : "smoke"); f[vm.str("visible")] = Value::boolean(false); }
         if (shape == "light") { f[vm.str("light")] = vm.strv("point"); f[vm.str("visible")] = Value::boolean(false); }
         f[vm.str("x")] = Value::num(num(vm, argc, a, 1, k, "x", 0));
         f[vm.str("y")] = Value::num(num(vm, argc, a, 2, k, "y", 0));
@@ -534,7 +538,7 @@ void Engine::bind() {
         if (mesh == MESH_WATER) { if (!size.isObj() && !size.isNum()) sx = sz = 200; sy = 1; }
         f[vm.str("sx")] = Value::num(sx); f[vm.str("sy")] = Value::num(sy); f[vm.str("sz")] = Value::num(sz);
         f[vm.str("color")] = kw(k, "color").isNil() ? vm.strv(mesh == MESH_WATER ? "#1c6a78" : "white") : kw(k, "color");
-        if (shape != "light") f[vm.str("visible")] = Value::boolean(true);
+        if (!unseen) f[vm.str("visible")] = Value::boolean(true);
         f[vm.str("name")] = vm.strv("");
         f[vm.str("tag")] = vm.strv("");
         f[vm.str("_id")] = Value::num(nextRuntimeId++);
@@ -657,6 +661,7 @@ void Engine::bind() {
     });
     def("background", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.skyTop = fd.skyBottom = parseColor(vm, argOrKw(argc, a, 0, k, "color")); return Value::nil(); });
     def("fog", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        if ((argc > 0 && (a[0].isNil() || (a[0].isBool() && !a[0].b()))) && !k) { fd.fogNear = 1e8f; fd.fogFar = 2e8f; return Value::nil(); }          // fog(None): none
         fd.fogColor = parseColor(vm, argOrKw(argc, a, 0, k, "color"), fd.skyBottom);
         fd.fogNear = (float)num(vm, argc, a, 1, k, "near", 30);
         fd.fogFar = (float)num(vm, argc, a, 2, k, "far", 120);
@@ -1296,6 +1301,8 @@ void Engine::loadSceneNow(const std::string& name) {
     flat.clear();
     labels.clear();
     parts.clear();
+    bursts.clear();
+    sceneSince = time;
     for (auto& p : positional) mix.stop(p.id);
     positional.clear();
     destroyMarked();
@@ -1511,7 +1518,8 @@ void Engine::applyEnvironment(const Json& env) {
     callNative("sun", {Value::num(sd.x), Value::num(sd.y), Value::num(sd.z), col("sun_color", "#fff4e0"), Value::num(env["sun_power"].num(1))});
     callNative("ambient", {col("ambient", "#8fa6c4")});
     const Json& fogj = env["fog"];
-    callNative("fog", {vm.strv(fogj[0].str(env["sky_bottom"].str("#cfe6f5"))), Value::num(fogj[1].num(40)), Value::num(fogj[2].num(150))});
+    if (env.has("fog") && (fogj.isNull() || (fogj.isBool() && !fogj.boolean()))) callNative("fog", {Value::nil()});          // "fog": null – there is none
+    else callNative("fog", {vm.strv(fogj[0].str(env["sky_bottom"].str("#cfe6f5"))), Value::num(fogj[1].num(40)), Value::num(fogj[2].num(150))});
     callNative("shadows", {Value::boolean(env["shadows"].boolean(true)), Value::num(env["shadow_size"].num(25))});
     callNative("exposure", {Value::num(env["exposure"].num(1))});
     callNative("gravity", {Value::num(env["gravity"].num(20))});
@@ -1570,11 +1578,11 @@ void Engine::applyEntityJson(int id, const Json& j) {
         setv("shape", vm.strv(sh));
     }
     for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "height_map", "animation",
-                          "light", "light_color", "collider", "parent_bone", "sound"})
+                          "light", "light_color", "collider", "parent_bone", "sound", "effect", "effect_color"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
     for (const char* k : {"roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
-                          "waves", "wave_length", "wave_dir", "foam", "clear", "floats"})
+                          "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect_amount", "effect_size", "effect_speed", "effect_start"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
     for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
@@ -1681,7 +1689,7 @@ int Engine::pick(float px, float py) {
     Entity* best = nullptr;
     float bt = 1e9f;
     for (auto& e : ents) {
-        if (e->dead || !e->visible || (!locked.empty() && locked.count((int)fieldNum(*vmp, e->inst, "_id", 0)))) continue;
+        if (e->dead || (!e->visible && e->effect < 0) || (!locked.empty() && locked.count((int)fieldNum(*vmp, e->inst, "_id", 0)))) continue;
         V3 mn = e->aabbMin(), mx = e->aabbMax();
         float t0 = 0, t1 = bt;
         bool hit = true;
@@ -1707,7 +1715,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -1823,6 +1831,14 @@ void Engine::sync() {
             e->intensity = (float)F(41, 1);
             e->range = (float)std::max(0.1, F(42, 10));
             e->spotAngle = (float)std::max(1.0, std::min(170.0, F(43, 35)));
+        }
+        // smoke, fire, sparks
+        { const std::string* what = text(63); const int kind = what ? effects::find(*what) : -1; if (kind != e->effect) { e->effect = kind; e->been.clear(); } }
+        if (e->effect >= 0) {
+            e->effectAmount = (float)std::clamp(finite(F(64, 1)), 0.0, 10.0); e->effectSize = (float)std::clamp(finite(F(65, 1)), 0.01, 100.0); e->effectSpeed = (float)std::clamp(finite(F(66, 1)), 0.05, 20.0);
+            const auto c = in->fields.find(S[67]);
+            e->effectTinted = c != in->fields.end() && !c->second.isNil();
+            if (e->effectTinted) try { e->effectColor = parseColor(vm, c->second); } catch (vx::VxError& er) { scriptError(er.what()); }
         }
         // collider
         e->collider = 0;
@@ -2024,6 +2040,7 @@ void Engine::animate(Entity* e, float step) {
 
 void Engine::build3D() {
     fd.items.clear();
+    fd.puffs.clear();
     fd.shadows.clear();
     fd.bones.clear();
     fd.lights.clear();
@@ -2240,6 +2257,7 @@ void Engine::build3D() {
         if (ta != tb) return !ta;
         return ta && a.depth > b.depth;
     });
+    buildEffects();
 }
 
 void Engine::frame(float step, int width, int height, const Input& in) {

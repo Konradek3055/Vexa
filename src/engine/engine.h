@@ -20,6 +20,7 @@
 #include "../physics/physics.h"
 #include "../vx/vx.h"
 #include "assets.h"
+#include "effects.h"
 #include "terrain.h"
 
 namespace vxe {
@@ -109,6 +110,8 @@ struct FrameData {
     bool sunDisc = true;
     float exposure = 1.0f;
     std::vector<float> particles;           // x y z size r g b a (squares facing the camera)
+    std::vector<Puff> puffs;                // smoke, fire, sparks (effects.h)
+    int sheets[4] = {-1, -1, -1, -1};       // their moving pictures, among the textures: smoke a and b, fire a and b
     std::vector<V2> tris2d;                 // 2D triangles (virtual coordinates, y down)
     std::vector<Batch2D> batches2d;         // textures of the consecutive parts of tris2d
     std::vector<float> bones;               // bone matrices (16 numbers per bone) of all skinned objects
@@ -340,6 +343,16 @@ private:
 
     struct Particle { V3 pos, vel; float life, maxLife, size0, size1, grav, drag; Color c0, c1; };
     std::vector<Particle> parts;
+    // smoke, fire, sparks: effects_play.cpp
+    struct Burst { int kind = 0, seed = 0; double from = 0, length = 0.3; effects::Sample at; bool tinted = false; Color tint; };
+    std::vector<Burst> bursts;
+    std::vector<V3> burstGrounds;
+    int burstSeed = 0;
+    double sceneSince = 0;
+    void bindEffects();
+    void buildEffects();
+    void filmEffects(const film::Film& f, double t);
+    float effectGround(Entity* e, V3 at);
     bool shadowsOn = true;
     float shadowSize = 25;
 
@@ -407,6 +420,14 @@ struct Entity {
     int light = 0;                    // 0 none, 1 point, 2 spot
     Color lightColor;
     float intensity = 1, range = 10, spotAngle = 35;
+    // smoke, fire, dust: which one (effects::names()), −1 none; where the object was in the last seconds
+    int effect = -1;
+    float effectAmount = 1, effectSize = 1, effectSpeed = 1;
+    bool effectTinted = false, effectFilmed = false;
+    Color effectColor;
+    double effectSince = 0;
+    std::vector<effects::Sample> been;
+    std::vector<V3> grounds;
     // physics
     int collider = 0;                 // 0 box (rotated), 1 sphere, 2 capsule, 3 none, 4 mesh (every triangle), 5 hull
     bool trigger = false;

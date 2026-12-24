@@ -1146,6 +1146,22 @@
   "Flakes": "Drobinki",
   "Light goes straight through its body: glass, crystal, ice. With ray tracing it is bent as in a real one": "Światło przechodzi prosto przez bryłę: szkło, kryształ, lód. Z ray tracingiem załamuje się jak w prawdziwej",
   "1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond": "1 cienka szyba, 1.31 lód, 1.33 woda, 1.5 szkło, 2.4 diament",
-  "Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it": "Maleńkie lusterka w lakierze, jak w samochodach. Najlepiej wygląda pod bezbarwnym lakierem"
+  "Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it": "Maleńkie lusterka w lakierze, jak w samochodach. Najlepiej wygląda pod bezbarwnym lakierem",
+  "Effect": "Efekt",
+  "Amount": "Ilość",
+  "Size of the effect": "Wielkość efektu",
+  "Speed of the effect": "Szybkość efektu",
+  "In a film: 0 is off. An explosion happens at the moment when this leaves 0": "W filmie: 0 to wyłączone. Wybuch następuje w chwili, gdy wartość przestaje być zerem",
+  "Begins after (s)": "Zaczyna się po (s)",
+  "Its own color": "Własny kolor",
+  "Smoke": "Dym",
+  "Steam": "Para",
+  "Fire": "Ogień",
+  "Dust": "Kurz",
+  "Smoke of tyres": "Dym spod opon",
+  "Sparks": "Iskry",
+  "Embers": "Żar",
+  "Explosion": "Wybuch",
+  "Dust of an impact": "Kurz po uderzeniu"
  }
 }
