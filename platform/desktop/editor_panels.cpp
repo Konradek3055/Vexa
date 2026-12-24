@@ -205,6 +205,27 @@ void Editor::inspector() {
         ImGui::End();
         return;
     }
+    // ---- Smoke, fire, sparks
+    const bool gives = !e["effect"].str().empty();
+    if (gives) {
+        bool rem = false;
+        if (component("Effect", "effect", &rem)) {
+            ch |= comboRow("Kind", e, "effect", EFFECTS, EFFECT_NAMES, 9, "smoke");
+            ch |= floatRow("Amount", e, "effect_amount", 1, 0.01f, 0, 4);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("In a film: 0 is off. An explosion happens at the moment when this leaves 0");
+            ch |= floatRow("Size", e, "effect_size", 1, 0.01f, 0.05f, 30);
+            ch |= floatRow("Speed", e, "effect_speed", 1, 0.01f, 0.1f, 8);
+            ch |= floatRow("Begins after (s)", e, "effect_start", 0, 0.05f, 0, 3600);
+            const std::string k = e["effect"].str();
+            if (k != "sparks" && k != "embers") {
+                bool own = !e["effect_color"].str().empty();
+                label("Its own color");
+                if (ImGui::Checkbox("##effown", &own)) { if (own) e.set("effect_color", "#b0b0b0"); else e.set("effect_color", ""); ch = true; }
+                if (own) ch |= colorRow("Color", e, "effect_color", "#b0b0b0");
+            }
+        }
+        if (rem) { for (const char* k : {"effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color"}) e.remove(k); ch = rebuildNeeded = true; }
+    }
     // ---- Look: shape or model
     bool isLight = !e["light"].str().empty();
     const bool isWater = e["model"].str().empty() && e["shape"].str() == "water";
@@ -320,27 +341,6 @@ void Editor::inspector() {
             if (e["light"].str() == "spot") ch |= floatRow("Cone angle", e, "spot_angle", 35, 0.5f, 1, 170, "%.0f°");
         }
         if (rem) { e.remove("light"); e.remove("light_color"); e.remove("intensity"); e.remove("range"); e.remove("spot_angle"); ch = rebuildNeeded = true; }
-    }
-    // ---- Smoke, fire, sparks
-    const bool gives = !e["effect"].str().empty();
-    if (gives) {
-        bool rem = false;
-        if (component("Effect", "effect", &rem)) {
-            ch |= comboRow("Kind", e, "effect", EFFECTS, EFFECT_NAMES, 9, "smoke");
-            ch |= floatRow("Amount", e, "effect_amount", 1, 0.01f, 0, 4);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("In a film: 0 is off. An explosion happens at the moment when this leaves 0");
-            ch |= floatRow("Size", e, "effect_size", 1, 0.01f, 0.05f, 30);
-            ch |= floatRow("Speed", e, "effect_speed", 1, 0.01f, 0.1f, 8);
-            ch |= floatRow("Begins after (s)", e, "effect_start", 0, 0.05f, 0, 3600);
-            const std::string k = e["effect"].str();
-            if (k != "sparks" && k != "embers") {
-                bool own = !e["effect_color"].str().empty();
-                label("Its own color");
-                if (ImGui::Checkbox("##effown", &own)) { if (own) e.set("effect_color", "#b0b0b0"); else e.set("effect_color", ""); ch = true; }
-                if (own) ch |= colorRow("Color", e, "effect_color", "#b0b0b0");
-            }
-        }
-        if (rem) { for (const char* k : {"effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color"}) e.remove(k); ch = rebuildNeeded = true; }
     }
     // ---- Physics
     bool hasPhys = e["body"].str("none") != "none" || e["trigger"].boolean(false);

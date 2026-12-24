@@ -266,7 +266,7 @@ void SceneRenderer::init() {
 }
 
 void SceneRenderer::setQuality(const Quality& q) {
-    for (Texture** t : {&atlas, &flatNormal, &black, &aroundDepth, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds, &puffSheets, &puffSun}) if (*t) { dev.destroy(*t); *t = nullptr; }
+    for (Texture** t : {&atlas, &flatNormal, &black, &aroundDepth, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds, &puffSheets, &puffSun, &puffNone}) if (*t) { dev.destroy(*t); *t = nullptr; }
     skyKey.clear();
     drawnShadows.clear();
     ready = false;
@@ -274,7 +274,7 @@ void SceneRenderer::setQuality(const Quality& q) {
 }
 
 SceneRenderer::~SceneRenderer() {
-    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds, puffSheets, puffSun}) if (t) dev.destroy(t);
+    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds, puffSheets, puffSun, puffNone}) if (t) dev.destroy(t);
     for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &particles2, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
 }
 
@@ -519,6 +519,7 @@ bool SceneRenderer::readyPuffs(const FrameData& fd, const std::vector<TextureDat
     const TextureData& first = textures[(size_t)fd.sheets[0]];
     const int half = quality.level < 1 ? 1 : 0, size = first.w >> half;
     if (puffSheets && puffSheets->d.w != size) { dev.destroy(puffSheets); puffSheets = nullptr; }
+    if (!puffNone) { const uint8_t none[8] = {}; puffNone = dev.texture({1, 1, Format::RGBA8, 1, 2, SAMPLED, false, "no shadow of smoke"}, none); }
     if (!puffSheets) {
         std::vector<uint8_t> all;
         for (int i : fd.sheets) {
@@ -1733,7 +1734,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         d.vs = quality.rays ? "puffRayVs" : "puffVs"; d.ps = quality.rays ? "puffRayPs" : "puffPs"; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::Always; d.blend = Blend::Premultiplied;
         dev.bind(dev.pipeline(d));
         std::vector<View> in(16);
-        in[0] = sunMap; in[1] = lampMap; in[2] = v.depth; in[5] = skyDiffuse; in[6] = puffSheets; in[8] = puffShade ? View(puffSun) : View(); in[10] = particles2.b; in[11] = lights.b; in[15] = lampMatrix.b;
+        in[0] = sunMap; in[1] = lampMap; in[2] = v.depth; in[5] = skyDiffuse; in[6] = puffSheets; in[8] = puffShade ? puffSun : puffNone; in[10] = particles2.b; in[11] = lights.b; in[15] = lampMatrix.b;
         if (quality.rays) { in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[7] = own->rayColors; }
         dev.bind(dev.set(0, in));
         dev.constants(1, puffBox, sizeof puffBox);

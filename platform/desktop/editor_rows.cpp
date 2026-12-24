@@ -107,7 +107,7 @@ bool colorRow(const char* name, Json& obj, const char* key, const char* def, boo
 }
 
 const char* const EFFECTS[9] = {"smoke", "steam", "fire", "dust", "burnout", "sparks", "embers", "explosion", "impact"};
-const char* const EFFECT_NAMES[9] = {"Smoke", "Steam", "Fire", "Dust", "Smoke of tyres", "Sparks", "Embers", "Explosion", "Dust of an impact"};
+const char* const EFFECT_NAMES[9] = {"Smoke", "Steam", "Fire", "Dust", "Smoke of tyres", "Sparks", "Embers", "Explosion", "Impact"};
 
 bool floatRow(const char* name, Json& obj, const char* key, float def, float speed, float lo, float hi, const char* fmt) {
     float v = (float)obj[key].num(def);

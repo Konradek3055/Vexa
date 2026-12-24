@@ -166,7 +166,7 @@ private:
     SceneAssets* own = nullptr;             // of the picture that is being drawn
     gpu::Texture *atlas = nullptr, *flatNormal = nullptr, *black = nullptr, *sunMap = nullptr, *lampMap = nullptr, *sky = nullptr, *skyBlur = nullptr, *skyDiffuse = nullptr, *cloudNoise = nullptr, *noClouds = nullptr;
     Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, particles2, flat, lines, rayThings;
-    gpu::Texture *puffSheets = nullptr, *puffSun = nullptr;           // smoke and fire: their moving pictures; how much sunlight they take
+    gpu::Texture *puffSheets = nullptr, *puffSun = nullptr, *puffNone = nullptr;           // smoke and fire: their moving pictures; how much sunlight they take
     int puffCount = 0;
     float puffBox[16] = {};
     bool readyPuffs(const FrameData& fd, const std::vector<TextureData>& textures, V3 ahead);
