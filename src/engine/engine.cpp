@@ -36,6 +36,10 @@ class Behaviour:
 
 _timers = []
 _tweens = []
+_drawers = []            # libraries that draw, before draw() of the game
+
+def _engine_draw():
+    for f in _drawers: f()
 
 def after(seconds, fn):
     t = [time() + seconds, 0, fn, True]
@@ -319,6 +323,50 @@ void Engine::sprite(int t, float x, float y, float w, float h, float rot, uint32
     };
     V2 a = P(x, y, u0, v0), b = P(x + w, y, u1, v0), d = P(x + w, y + h, u1, v1), e = P(x, y + h, u0, v1);
     fd.tris2d.insert(fd.tris2d.end(), {a, b, d, a, d, e});
+}
+
+/** Any polygon: hollows, and stars whose edges cross (what lies inside twice is outside). Turning always the same way, once round, it is a fan; otherwise it is cut into bands
+    between the heights of its corners, and every band into quadrangles. */
+void Engine::fillPoly(const std::vector<std::pair<float, float>>& v, uint32_t c) {
+    const size_t n = v.size();
+    double turns = 0;
+    int left = 0, right = 0;
+    for (size_t i = 0; i < n; i++) {
+        const auto &p = v[i], &q = v[(i + 1) % n], &r = v[(i + 2) % n];
+        const double ax = (double)q.first - p.first, ay = (double)q.second - p.second, bx = (double)r.first - q.first, by = (double)r.second - q.second, z = ax * by - ay * bx;
+        turns += std::atan2(z, ax * bx + ay * by);
+        left += z > 1e-9; right += z < -1e-9;
+    }
+    if ((!left || !right) && std::fabs(turns) < 7) { for (size_t i = 1; i + 1 < n; i++) tri(v[0].first, v[0].second, v[i].first, v[i].second, v[i + 1].first, v[i + 1].second, c); return; }
+    std::vector<double> ys;
+    for (const auto& p : v) ys.push_back(p.second);
+    if (n <= 200) for (size_t i = 0; i < n; i++) for (size_t j = i + 2; j < n; j++) {
+        const auto &p = v[i], &q = v[(i + 1) % n], &r = v[j], &s = v[(j + 1) % n];
+        const double ax = (double)q.first - p.first, ay = (double)q.second - p.second, bx = (double)s.first - r.first, by = (double)s.second - r.second, d = ax * by - ay * bx;
+        if (std::fabs(d) < 1e-12) continue;
+        const double t = ((r.first - p.first) * by - (r.second - p.second) * bx) / d, u = ((r.first - p.first) * ay - (r.second - p.second) * ax) / d;
+        if (t > 0 && t < 1 && u > 0 && u < 1) ys.push_back(p.second + ay * t);
+    }
+    std::sort(ys.begin(), ys.end());
+    struct Cut { double mid, a, b; };
+    std::vector<Cut> cuts;
+    for (size_t k = 0; k + 1 < ys.size(); k++) {
+        const double y0 = ys[k], y1 = ys[k + 1], m = (y0 + y1) / 2;
+        if (y1 - y0 < 1e-6) continue;
+        cuts.clear();
+        for (size_t i = 0; i < n; i++) {
+            const auto &p = v[i], &q = v[(i + 1) % n];
+            if ((p.second > m) == (q.second > m)) continue;
+            const auto at = [&](double y) { return p.first + ((double)q.first - p.first) * (y - p.second) / ((double)q.second - p.second); };
+            cuts.push_back({at(m), at(y0), at(y1)});
+        }
+        std::sort(cuts.begin(), cuts.end(), [](const Cut& a, const Cut& b) { return a.mid < b.mid; });
+        for (size_t i = 0; i + 1 < cuts.size(); i += 2) {
+            const float a0 = (float)cuts[i].a, a1 = (float)cuts[i].b, b0 = (float)cuts[i + 1].a, b1 = (float)cuts[i + 1].b;
+            tri(a0, (float)y0, b0, (float)y0, b1, (float)y1, c);
+            tri(a0, (float)y0, b1, (float)y1, a1, (float)y1, c);
+        }
+    }
 }
 
 void Engine::tri(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t c) {
@@ -970,8 +1018,9 @@ void Engine::bind() {
         uint32_t c = argColor(vm, argOrKw(argc, a, 1, k, "color"));
         auto P = [&](size_t i, float& x, float& y) { auto& p = ((ObjList*)pts[i].o())->v; x = (float)vm.numArg(p[0], "poly"); y = (float)vm.numArg(p[1], "poly"); };
         if (pts.size() < 3) return Value::nil();
-        float x0, y0; P(0, x0, y0);
-        for (size_t i = 1; i + 1 < pts.size(); i++) { float x1, y1, x2, y2; P(i, x1, y1); P(i + 1, x2, y2); tri(x0, y0, x1, y1, x2, y2, c); }
+        std::vector<std::pair<float, float>> v(pts.size());
+        for (size_t i = 0; i < v.size(); i++) { P(i, v[i].first, v[i].second); if (!std::isfinite(v[i].first) || !std::isfinite(v[i].second)) return Value::nil(); }
+        fillPoly(v, c);
         return Value::nil();
     });
     def("text", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -1314,7 +1363,7 @@ void Engine::bind() {
     vm.setGlobal("Entity", Value::obj(entityClass));
     // Base class of behaviours, as in Unity: class Player(Behaviour)
     vm.run(PRELUDE, "engine");
-    for (const char* n : {"Behaviour", "Vec3", "after", "every", "tween", "cancel", "save_game", "load_game", "delete_game", "scene_state", "restore_scene"}) mod->set(vm.strv(n), vm.global(n));
+    for (const char* n : {"Behaviour", "Vec3", "after", "every", "tween", "cancel", "save_game", "load_game", "delete_game", "scene_state", "restore_scene", "_drawers"}) mod->set(vm.strv(n), vm.global(n));
     vm.markHost = [this](VM& v) { for (auto& e : ents) v.markObj(e->inst); flat.mark(v); };
 }
 
@@ -2675,7 +2724,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     build3D();
     if (!positional.empty()) updatePositional();
     if (!editMode) for (auto& [n, l] : labels) text(l.text, l.x, l.y, l.size, l.color, 0);
-    if (err.empty() && !editMode) callHook("draw", {});
+    if (err.empty() && !editMode) { callHook("_engine_draw", {}); callHook("draw", {}); }
     drawOn(-1);
     if (!editMode || filmShown) drawFilm();
     if (!editMode) drawPad();

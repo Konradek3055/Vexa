@@ -768,6 +768,7 @@ void VM::markRoots() {
     for (auto& k : modules->keys()) mark(k);
     for (auto& v : modules->vals()) mark(v);
     for (auto& v : roots) mark(v);
+    for (auto& v : profRoots) mark(v);
     for (auto& v : bootModules) mark(v);
     for (auto* p : pinned) for (auto& v : *p) mark(v);
     mark(curExc);
@@ -3042,6 +3043,7 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
         for (size_t i = (size_t)argc; i < (size_t)f->nlocals; i++) stack[base + i] = Value::unset();
         sp = base + f->nlocals;
         frames.push_back({cl, f->code.data(), (uint32_t)base, (uint32_t)ret, init});
+        if (prof) [[unlikely]] profEnter();
         return;
     }
     if (cl->kwDict) [[unlikely]] {          // f.__kwdefaults__["x"] = 1
@@ -3100,7 +3102,9 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
         frames.pop_back();
         sp = ret;
         push(Value::obj(g));
+        return;
     }
+    if (prof) [[unlikely]] profEnter();
 }
 
 bool VM::isDictMethod(ObjStr* name) {
@@ -3405,6 +3409,7 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
     bool first = g->ip == 0;
     frames.push_back({g->cl, ip, (uint32_t)base, (uint32_t)ret, false, 0, g});
     size_t me = frames.size() - 1;
+    if (prof) [[unlikely]] profEnter();
     // the error handled around the caller does not leak into the generator, nor the other way round
     struct ExcScope {
         VM& vm; ObjGen* g; Value outer;
@@ -4147,6 +4152,7 @@ void VM::execute(size_t stopDepth, bool single) {
                         if (jitOn && f->cl->fn->calls >= jitHeat && !f->cl->fn->entry && !f->cl->fn->callOff) jit::function(*this, *f, r);
                         size_t me = frames.size() - 1;
                         while (!handlers.empty() && handlers.back().frame >= me) handlers.pop_back();
+                        if (prof) [[unlikely]] profLeave();
                         frames.pop_back();
                         sp = ret;
                         push(r);
@@ -4231,6 +4237,7 @@ void VM::execute(size_t stopDepth, bool single) {
                         for (ObjUpval* u = openUpvals; u && u->loc >= &stack[f->base]; u = u->nextOpen) g->ups.push_back({(uint32_t)(u->loc - &stack[f->base]), u});
                         closeUpvals(f->base);
                         size_t ret = f->ret;
+                        if (prof) [[unlikely]] profLeave();
                         frames.pop_back();
                         sp = ret;
                         push(v);

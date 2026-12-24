@@ -1,0 +1,33 @@
+# turtle: where the turtle is, what is drawn. In a game (shot tests/engine/turtle.vx - 30 0 0 0 none) and alone (vx tests/engine/turtle.vx)
+import turtle as T
+
+def near(a, b): return abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
+
+def check():
+    T.speed(0)
+    T.forward(100); T.left(90); T.fd(50)
+    assert near(T.pos(), (100, 50)) and T.heading() == 90
+    T.circle(30)
+    assert near(T.pos(), (100, 50)) and abs(T.heading() - 90) < 1e-6
+    T.circle(-30, 180)
+    assert near(T.pos(), (160, 50)) and abs(T.heading() - 270) < 1e-6, (T.pos(), T.heading())
+    T.home()
+    assert T.pos() == (0, 0) and T.heading() == 0
+    assert T.towards(0, 10) == 90 and T.distance(3, 4) == 5
+    T.begin_fill()
+    for i in range(4): T.forward(20); T.left(90)
+    T.end_fill()
+    T.color("red", "#00f")
+    assert T.color() == ("#ff0000", "#0000ff") and T.pencolor() == "#ff0000"
+    T.dot(10, "blue"); T.write("a<b"); T.stamp()
+    for bad in ("nocolor", (2, 0, 0)):
+        try: T.color(bad); assert False
+        except T.TurtleGraphicsError: pass
+    a = T.Turtle(); a.radians(); a.left(3.14159265358979 / 2); a.penup(); a.forward(10)
+    assert near(a.position(), (0, 10)) and len(T.Screen().turtles()) == 2
+    s = T.Screen().svg()
+    assert s.count("<line") == 33 and s.count("<polygon") == 4 and "a&lt;b" in s and s.count("<circle") == 1, (s.count("<line"), s.count("<polygon"))
+    T.clear()
+    assert T.Screen().svg().count("<line") == 0
+    print("turtle ok")
+check()

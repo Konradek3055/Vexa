@@ -1,0 +1,109 @@
+# Which functions take the time: every call of a function written in VX is counted and timed. Built-in functions count to those who call them.
+import _prof
+
+__all__ = ["run", "runctx", "Profile"]
+
+class Profile:
+    def __init__(self, timer=None, timeunit=0.0, subcalls=True, builtins=True):
+        self._rows, self._on, self.stats = [], False, {}
+
+    def enable(self, subcalls=True, builtins=True):
+        if self._on: return
+        _prof.start()
+        self._on = True
+
+    def disable(self):
+        if not self._on: return
+        self._on = False
+        self._rows += _prof.stop()
+
+    def clear(self):
+        if self._on: _prof.stop(); self._on = False
+        self._rows = []
+
+    def create_stats(self):
+        self.disable()
+        self.snapshot_stats()
+
+    def snapshot_stats(self):
+        from pstats import add_func_stats
+        self.stats = {}
+        def named(k): return (k[0], 1, "<module>") if k[1] == 0 and k[2] == k[0] else k
+        for key, cc, nc, tt, ct, callers in self._rows:
+            if key[0] == "<cProfile>": continue
+            key, c = named(key), {}
+            for k, n, w, t, a in callers:
+                if k[0] == "<cProfile>": continue
+                k = named(k)
+                old = c.get(k, (0, 0, 0.0, 0.0))
+                c[k] = (old[0] + n, old[1] + w, old[2] + t, old[3] + a)
+            s = (cc, nc, tt, ct, c)
+            self.stats[key] = add_func_stats(self.stats[key], s) if key in self.stats else s
+
+    def getstats(self):
+        self.create_stats()
+        return list(self.stats.items())
+
+    def print_stats(self, sort=-1):
+        import pstats
+        if not isinstance(sort, tuple): sort = (sort,)
+        pstats.Stats(self).strip_dirs().sort_stats(*sort).print_stats()
+
+    def dump_stats(self, file):
+        import marshal
+        self.create_stats()
+        with open(file, "wb") as f: marshal.dump(self.stats, f)
+
+    def run(self, cmd):
+        import __main__
+        return self.runctx(cmd, __main__.__dict__, __main__.__dict__)
+
+    def runctx(self, cmd, globals, locals):
+        self.enable()
+        try: exec(cmd, globals, locals)
+        finally: self.disable()
+        return self
+
+    def runcall(self, func, /, *args, **kw):
+        self.enable()
+        try: return func(*args, **kw)
+        finally: self.disable()
+
+    def __enter__(self):
+        self.enable()
+        return self
+    def __exit__(self, *info): self.disable()
+
+def _finish(p, filename, sort):
+    if filename is not None: p.dump_stats(filename)
+    else: p.print_stats(sort)
+
+def run(statement, filename=None, sort=-1):
+    p = Profile()
+    try: p.run(statement)
+    except SystemExit: pass
+    finally: _finish(p, filename, sort)
+
+def runctx(statement, globals, locals, filename=None, sort=-1):
+    p = Profile()
+    try: p.runctx(statement, globals, locals)
+    except SystemExit: pass
+    finally: _finish(p, filename, sort)
+
+def main(args=None):
+    import sys, runpy, argparse
+    a = argparse.ArgumentParser(prog="cProfile", usage="cProfile [-o output_file_path] [-s sort] [-m module | scriptfile] [arg] ...")
+    a.add_argument("-o", "--outfile", dest="outfile", default=None, help="Save stats to <outfile>")
+    a.add_argument("-s", "--sort", dest="sort", default="stdname", help="Sort order when printing to stdout, based on pstats.Stats class")
+    a.add_argument("-m", dest="module", action="store_true", help="Profile a library module")
+    a.add_argument("rest", nargs=argparse.REMAINDER)
+    o = a.parse_args(args)
+    if not o.rest: return a.print_usage()
+    sys.argv[:] = o.rest
+    p = Profile()
+    try:
+        if o.module: p.runcall(runpy.run_module, o.rest[0], None, "__main__")
+        else: p.runcall(runpy.run_path, o.rest[0], None, "__main__")
+    except SystemExit: pass
+    finally: _finish(p, o.outfile, o.sort)
+_cli = main

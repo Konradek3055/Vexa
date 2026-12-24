@@ -1,0 +1,353 @@
+# Turtle graphics. In a game of VX Engine the turtles draw on the screen, step by step; a program that runs with `vx` has no window: there the finished
+# drawing is written to turtle.svg when done() is called or the program ends (`Screen().save(file)` for another name).
+import math
+
+__all__ = ["Turtle", "RawTurtle", "Pen", "Screen", "Vec2D", "TurtleGraphicsError", "Terminator"]
+
+try:
+    import engine as _engine
+    if not hasattr(_engine, "_drawers"): _engine = None
+except ImportError: _engine = None
+
+class TurtleGraphicsError(Exception): pass
+class Terminator(Exception): pass
+
+class Vec2D(tuple):
+    def __new__(cls, x, y): return tuple.__new__(cls, (x, y))
+    def __add__(self, o): return Vec2D(self[0] + o[0], self[1] + o[1])
+    def __sub__(self, o): return Vec2D(self[0] - o[0], self[1] - o[1])
+    def __mul__(self, o): return self[0] * o[0] + self[1] * o[1] if isinstance(o, Vec2D) else Vec2D(self[0] * o, self[1] * o)
+    def __rmul__(self, o): return Vec2D(self[0] * o, self[1] * o)
+    def __neg__(self): return Vec2D(-self[0], -self[1])
+    def __abs__(self): return math.hypot(self[0], self[1])
+    def rotate(self, angle):
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        return Vec2D(self[0] * c - self[1] * s, self[0] * s + self[1] * c)
+    def __repr__(self): return "(%.2f,%.2f)" % self
+    def __getnewargs__(self): return self[0], self[1]
+
+_NAMES = {"black": "#000000", "white": "#ffffff", "red": "#ff0000", "green": "#008000", "blue": "#0000ff", "yellow": "#ffff00", "orange": "#ffa500", "purple": "#800080",
+          "pink": "#ffc0cb", "brown": "#a52a2a", "gray": "#808080", "grey": "#808080", "cyan": "#00ffff", "magenta": "#ff00ff", "lime": "#00ff00", "gold": "#ffd700", "navy": "#000080",
+          "maroon": "#800000", "olive": "#808000", "teal": "#008080", "silver": "#c0c0c0", "violet": "#ee82ee", "indigo": "#4b0082", "turquoise": "#40e0d0", "salmon": "#fa8072",
+          "tomato": "#ff6347", "coral": "#ff7f50", "khaki": "#f0e68c", "crimson": "#dc143c", "chocolate": "#d2691e", "beige": "#f5f5dc", "skyblue": "#87ceeb", "light blue": "#add8e6",
+          "lightblue": "#add8e6", "light green": "#90ee90", "lightgreen": "#90ee90", "dark green": "#006400", "darkgreen": "#006400", "dark blue": "#00008b", "darkblue": "#00008b",
+          "dark red": "#8b0000", "darkred": "#8b0000", "forest green": "#228b22", "forestgreen": "#228b22", "light gray": "#d3d3d3", "lightgray": "#d3d3d3", "dark orange": "#ff8c00", "darkorange": "#ff8c00",
+          "hot pink": "#ff69b4", "hotpink": "#ff69b4", "sea green": "#2e8b57", "seagreen": "#2e8b57", "royal blue": "#4169e1", "royalblue": "#4169e1", "deep pink": "#ff1493", "deeppink": "#ff1493"}
+
+def _hex(c):
+    if isinstance(c, str):
+        n = c.lower()
+        if n in _NAMES: return _NAMES[n]
+        if n.startswith("#") and len(n) in (4, 7) and all(x in "0123456789abcdef" for x in n[1:]): return n if len(n) == 7 else "#" + "".join(x * 2 for x in n[1:])
+        raise TurtleGraphicsError("bad color string: " + c)
+    if len(c) != 3 or not all(0 <= x <= _screen._mode for x in c): raise TurtleGraphicsError("bad color sequence: " + str(c))
+    return "#%02x%02x%02x" % tuple(round(x * 255 / _screen._mode) for x in c)
+
+_SHAPES = {"arrow": ((-10, 0), (10, 0), (0, 10)), "classic": ((0, 0), (-5, -9), (0, -7), (5, -9)), "triangle": ((10, -5.77), (0, 11.55), (-10, -5.77)),
+           "square": ((10, -10), (10, 10), (-10, 10), (-10, -10)), "circle": tuple((10 * math.cos(k * 0.314), 10 * math.sin(k * 0.314)) for k in range(20)),
+           "turtle": ((0, 16), (-2, 14), (-1, 10), (-4, 7), (-7, 9), (-9, 8), (-6, 5), (-7, 1), (-5, -3), (-8, -6), (-6, -8), (-4, -5), (0, -7), (4, -5), (6, -8), (8, -6), (5, -3), (7, 1), (6, 5), (9, 8), (7, 9), (4, 7), (1, 10), (2, 14))}
+
+class _Screen:
+    def __init__(self):
+        self._ops, self._turtles, self._bg, self._mode, self._size, self._title = [], [], "#ffffff", 1.0, (800, 700), "Turtle Graphics"
+        self._end, self._now, self._traced, self._saved, self._keys, self._clicks, self._timers, self._shown = 0.0, 0.0, 1, True, {}, [], [], False
+    # ---- what programs use
+    def setup(self, width=800, height=700, startx=None, starty=None):
+        self._size = (width * 1000 if 0 < width <= 1 else width, height * 800 if 0 < height <= 1 else height)
+    def screensize(self, canvwidth=None, canvheight=None, bg=None):
+        if canvwidth is None and bg is None: return self._size
+        if canvwidth is not None: self._size = (canvwidth, canvheight or canvwidth)
+        if bg is not None: self.bgcolor(bg)
+    def title(self, t): self._title = str(t)
+    def bgcolor(self, *c):
+        if not c: return self._bg
+        self._bg, self._saved = _hex(c[0] if len(c) == 1 else c), False
+    def colormode(self, m=None):
+        if m is None: return self._mode
+        if m not in (1, 1.0, 255): return
+        self._mode = 1.0 if m == 1 else 255
+    def tracer(self, n=None, delay=None):
+        if n is None: return self._traced
+        self._traced = n
+    def delay(self, n=None): return 10
+    def update(self): self._end = self._now
+    def turtles(self): return list(self._turtles)
+    def window_width(self): return self._size[0]
+    def window_height(self): return self._size[1]
+    def getshapes(self): return sorted(_SHAPES)
+    def register_shape(self, name, shape=None):
+        if shape is None: raise TurtleGraphicsError("Only polygons can be shapes here")
+        _SHAPES[name] = tuple(shape)
+    addshape = register_shape
+    def clear(self):
+        self._ops, self._turtles, self._end, self._saved = [], [], self._now, True
+        self._keys, self._clicks, self._timers = {}, [], []
+    clearscreen = clear
+    def reset(self):
+        for t in self._turtles: t.reset()
+    resetscreen = reset
+    def listen(self, *a): pass
+    def onkeypress(self, fun, key=None): self._keys[(_KEYS.get(key, str(key).lower()), True)] = fun
+    def onkey(self, fun, key): self._keys[(_KEYS.get(key, str(key).lower()), False)] = fun
+    onkeyrelease = onkey
+    def onclick(self, fun, btn=1, add=None): self._clicks = (self._clicks if add else []) + ([fun] if fun else [])
+    onscreenclick = onclick
+    def ontimer(self, fun, t=0):
+        if _engine: _engine.after(t / 1000, fun)
+        else: self._timers.append(fun)
+    def mainloop(self):
+        if not _engine: self.save()
+    done = exitonclick = mainloop
+    def bye(self): pass
+    def save(self, file="turtle.svg"):
+        """The drawing as a picture (SVG)."""
+        text = self.svg()
+        with open(file, "w", encoding="utf-8") as f: f.write(text)
+        self._saved = True
+        return file
+    def svg(self):
+        from html import escape
+        w, h = self._size
+        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}" height="{h:g}" viewBox="{-w / 2:g} {-h / 2:g} {w:g} {h:g}">', f"<title>{escape(self._title)}</title>",
+               f'<rect x="{-w / 2:g}" y="{-h / 2:g}" width="{w:g}" height="{h:g}" fill="{self._bg}"/>']
+        r = lambda v: f"{round(v, 2) + 0:g}"
+        for o in self._ops:
+            if o is None or not o[0]: continue
+            if o[0] == "line": out.append(f'<line x1="{r(o[3])}" y1="{r(-o[4])}" x2="{r(o[5])}" y2="{r(-o[6])}" stroke="{o[7]}" stroke-width="{r(o[8])}" stroke-linecap="round"/>')
+            elif o[0] == "poly": out.append(f'<polygon points="{" ".join(r(x) + "," + r(-y) for x, y in o[3])}" fill="{o[4]}" fill-rule="evenodd"/>')
+            elif o[0] == "dot": out.append(f'<circle cx="{r(o[3])}" cy="{r(-o[4])}" r="{r(o[5] / 2)}" fill="{o[6]}"/>')
+            elif o[0] == "text": out.append(f'<text x="{r(o[3])}" y="{r(-o[4])}" fill="{o[6]}" font-family="{escape(o[8])}" font-size="{r(o[7] * 1.33)}" text-anchor="{({"left": "start", "center": "middle", "right": "end"})[o[9]]}">{escape(o[5])}</text>')
+        for t in self._turtles:
+            if t._visible: out.append(f'<polygon points="{" ".join(r(x) + "," + r(-y) for x, y in t._outline(t._pos, t._heading))}" fill="{t._fill}" stroke="{t._pen}"/>')
+        return "\n".join(out + ["</svg>"]) + "\n"
+    # ---- time and drawing
+    def _add(self, op, length=0.0):
+        """op: kind, begin, end, …; one after another, as the program ran"""
+        begin = max(self._end, self._now)
+        if not self._traced: length = 0
+        op[1], op[2] = begin, begin + length
+        self._end = begin + length
+        self._saved = False
+        self._ops.append(op)
+        return op
+    def _place(self, x, y): return self._mid[0] + x * self._scale, self._mid[1] - y * self._scale
+    def _draw(self):
+        e = _engine
+        W, H = e.width(), e.height()
+        self._scale, self._mid = min(W / self._size[0], H / self._size[1]), (W / 2, H / 2)
+        if not self._shown: self._shown, self._from = True, e.time()
+        now = self._now = e.time() - self._from
+        for (key, down), fun in list(self._keys.items()):
+            if fun and (e.pressed(key) if down else e.released(key)): fun()
+        m = e.mouse()
+        if m["left"] and not getattr(self, "_was", False):
+            for f in self._clicks: f((m["x"] - W / 2) / self._scale, (H / 2 - m["y"]) / self._scale)
+        self._was = m["left"]
+        e.rect(0, 0, W, H, self._bg)
+        k = self._scale
+        for o in self._ops:
+            if not o[0] or o[1] > now: continue
+            if o[0] == "line":
+                part = 1 if now >= o[2] else (now - o[1]) / (o[2] - o[1])
+                a, b = self._place(o[3], o[4]), self._place(o[3] + (o[5] - o[3]) * part, o[4] + (o[6] - o[4]) * part)
+                e.line(a[0], a[1], b[0], b[1], o[7], max(0.6, o[8] * k))
+            elif o[0] == "poly":
+                if len(o[3]) > 2: e.poly([self._place(x, y) for x, y in o[3]], o[4])
+            elif o[0] == "dot":
+                a = self._place(o[3], o[4])
+                e.circle(a[0], a[1], o[5] / 2 * k, o[6])
+            elif o[0] == "text":
+                size = o[7] * 1.33 * k
+                a = self._place(o[3], o[4])
+                w = e.text_width(o[5], size) if o[9] != "left" else 0
+                e.text(o[5], a[0] - w * (0.5 if o[9] == "center" else 1), a[1] - size, size, o[6])
+        for t in self._turtles: t._show(now)
+
+_KEYS = {"Up": "up", "Down": "down", "Left": "left", "Right": "right", "space": "space", "Return": "enter", "Escape": "escape", "Tab": "tab", "BackSpace": "backspace"}
+_screen = _Screen()
+def Screen(): return _screen
+
+class Turtle:
+    def __init__(self, shape="classic", undobuffersize=1000, visible=True):
+        if shape not in _SHAPES: raise TurtleGraphicsError(f"There is no shape named {shape}")
+        self._shape, self._full, self._stretch = shape, 360.0, (1, 1)
+        self._start(visible)
+        _screen._turtles.append(self)
+    def _start(self, visible=True):
+        self._pos, self._heading, self._down, self._size, self._pen, self._fill, self._speed, self._visible, self._path, self._mine, self._walk = Vec2D(0.0, 0.0), 0.0, True, 1, "#000000", "#000000", 3, visible, None, [], []
+    # ---- moving
+    def _go(self, to):
+        a = self._pos
+        far = math.hypot(to[0] - a[0], to[1] - a[1])
+        t = 0 if self._speed == 0 else far / (60 * 1.45 ** self._speed)
+        op = _screen._add(["line" if self._down and far else "", 0, 0, a[0], a[1], to[0], to[1], self._pen, self._size], t)
+        self._mine.append(op)
+        self._walk.append((op[1], op[2], a, to, self._heading, self._heading))
+        self._pos = Vec2D(to[0], to[1])
+        if self._path is not None: self._path.append(self._pos)
+    def forward(self, distance): self._go(self._pos + Vec2D(distance, 0).rotate(self._heading))
+    fd = forward
+    def back(self, distance): self.forward(-distance)
+    backward = bk = back
+    def _turn(self, angle):
+        old = self._heading
+        t = 0 if self._speed == 0 else abs(angle) / (180 * 1.45 ** self._speed)
+        op = _screen._add(["", 0, 0], t)
+        self._heading = (old + angle) % 360
+        self._walk.append((op[1], op[2], self._pos, self._pos, old, old + angle))
+    def left(self, angle): self._turn(angle * 360 / self._full)
+    lt = left
+    def right(self, angle): self._turn(-angle * 360 / self._full)
+    rt = right
+    def goto(self, x, y=None): self._go(Vec2D(*x) if y is None else Vec2D(x, y))
+    setpos = setposition = goto
+    def teleport(self, x=None, y=None, *, fill_gap=False):
+        down, self._down = self._down, False
+        self._go(Vec2D(self._pos[0] if x is None else x, self._pos[1] if y is None else y))
+        self._down = down
+    def setx(self, x): self.goto(x, self._pos[1])
+    def sety(self, y): self.goto(self._pos[0], y)
+    def setheading(self, to): self._turn((to * 360 / self._full - self._heading + 180) % 360 - 180)
+    seth = setheading
+    def home(self):
+        self.goto(0, 0)
+        self.setheading(0)
+    def circle(self, radius, extent=None, steps=None):
+        extent = 360.0 if extent is None else extent * 360 / self._full
+        if steps is None: steps = 1 + int(min(11 + abs(radius) / 6.0, 59.0) * abs(extent) / 360)
+        w = extent / steps
+        side = 2 * radius * math.sin(math.radians(w / 2))
+        if radius < 0: side, w = -side, -w
+        self._heading = (self._heading + w / 2) % 360
+        for i in range(steps):
+            self.forward(side)
+            self._heading = (self._heading + w) % 360
+        self._heading = (self._heading - w / 2) % 360
+    # ---- where it is
+    def position(self): return self._pos
+    pos = position
+    def xcor(self): return self._pos[0]
+    def ycor(self): return self._pos[1]
+    def heading(self): return self._heading * self._full / 360
+    def _point(self, x, y): return x._pos if isinstance(x, Turtle) else Vec2D(*x) if y is None else Vec2D(x, y)
+    def distance(self, x, y=None): return abs(self._point(x, y) - self._pos)
+    def towards(self, x, y=None):
+        d = self._point(x, y) - self._pos
+        return round(math.degrees(math.atan2(d[1], d[0])), 10) % 360 * self._full / 360
+    def degrees(self, fullcircle=360.0): self._full = float(fullcircle)
+    def radians(self): self._full = 2 * math.pi
+    # ---- the pen
+    def pendown(self): self._down = True
+    pd = down = pendown
+    def penup(self): self._down = False
+    pu = up = penup
+    def isdown(self): return self._down
+    def pensize(self, width=None):
+        if width is None: return self._size
+        self._size = width
+    width = pensize
+    def _color(self, c): return _hex(c[0] if len(c) == 1 else c)
+    def pencolor(self, *c):
+        if not c: return self._pen
+        self._pen = self._color(c)
+    def fillcolor(self, *c):
+        if not c: return self._fill
+        self._fill = self._color(c)
+    def color(self, *c):
+        if not c: return self._pen, self._fill
+        if len(c) == 2: self._pen, self._fill = _hex(c[0]), _hex(c[1])
+        else: self._pen = self._fill = self._color(c)
+    def filling(self): return self._path is not None
+    def begin_fill(self):
+        # its place is under the lines that follow
+        self._path, self._area = [self._pos], _screen._add(["", 0, 0, [], self._fill])
+        self._mine.append(self._area)
+    def end_fill(self):
+        if self._path is None: return
+        o = _screen._add(["", 0, 0])
+        self._area[0], self._area[1], self._area[2], self._area[3], self._area[4] = "poly", o[1], o[2], self._path, self._fill
+        self._path = None
+    def dot(self, size=None, *color):
+        if isinstance(size, (str, tuple)): size, color = None, (size,) + color
+        self._mine.append(_screen._add(["dot", 0, 0, self._pos[0], self._pos[1], size if size is not None else max(self._size + 4, self._size * 2), self._color(color) if color else self._pen]))
+    def write(self, arg, move=False, align="left", font=("Arial", 8, "normal")):
+        self._mine.append(_screen._add(["text", 0, 0, self._pos[0], self._pos[1], str(arg), self._pen, font[1], font[0], align.lower()]))
+    def stamp(self):
+        o = _screen._add(["poly", 0, 0, self._outline(self._pos, self._heading), self._fill])
+        self._mine.append(o)
+        return id(o)
+    def clearstamp(self, stampid):
+        for o in self._mine:
+            if id(o) == stampid: o[0] = ""
+    def clear(self):
+        for o in self._mine: o[0] = ""
+        self._mine = []
+    def reset(self):
+        self.clear()
+        self._start()
+    # ---- how it looks
+    def hideturtle(self): self._visible = False
+    ht = hideturtle
+    def showturtle(self): self._visible = True
+    st = showturtle
+    def isvisible(self): return self._visible
+    def speed(self, s=None):
+        if s is None: return self._speed
+        s = {"fastest": 0, "fast": 10, "normal": 6, "slow": 3, "slowest": 1}.get(s, s)
+        self._speed = int(round(s)) if 0.5 < s < 10.5 else 0
+    def shape(self, name=None):
+        if name is None: return self._shape
+        if name not in _SHAPES: raise TurtleGraphicsError(f"There is no shape named {name}")
+        self._shape = name
+    def shapesize(self, stretch_wid=None, stretch_len=None, outline=None):
+        if stretch_wid is None and stretch_len is None: return self._stretch + (1,)
+        self._stretch = (stretch_wid or stretch_len, stretch_len or stretch_wid)
+    turtlesize = shapesize
+    def getscreen(self): return _screen
+    def getturtle(self): return self
+    getpen = getturtle
+    def clone(self):
+        import copy
+        t = copy.copy(self)
+        t._mine, t._walk, t._path = [], [], None
+        _screen._turtles.append(t)
+        return t
+    def onclick(self, fun, btn=1, add=None): _screen.onclick(lambda x, y: self.distance(x, y) < 15 and fun(x, y), btn, True)
+    def _outline(self, at, heading):
+        a = math.radians(heading - 90)
+        c, s, (w, l) = math.cos(a), math.sin(a), self._stretch
+        return [(at[0] + x * w * c - y * l * s, at[1] + x * w * s + y * l * c) for x, y in _SHAPES[self._shape]]
+    def _show(self, now):
+        while len(self._walk) > 1 and self._walk[0][1] <= now: self._walk.pop(0)
+        at, h = self._pos, self._heading
+        if self._walk and now < self._walk[-1][1]:
+            b, e, p, q, h0, h1 = self._walk[0]
+            k = 0 if now < b else 1 if now >= e else (now - b) / (e - b)
+            at, h = p + (q - p) * k, h0 + (h1 - h0) * k
+        if self._visible: _engine.poly([_screen._place(x, y) for x, y in self._outline(at, h)], self._fill)
+
+Pen = RawTurtle = RawPen = Turtle
+_pen = None
+def _first():
+    global _pen
+    if _pen is None or _pen not in _screen._turtles: _pen = Turtle()
+    return _pen
+
+def _function(of, name):
+    def f(*a, **k): return getattr(of(), name)(*a, **k)
+    f.__name__ = name
+    return f
+for _n in [n for n in dir(Turtle) if not n.startswith("_")]:
+    globals()[_n] = _function(_first, _n)
+    __all__.append(_n)
+for _n in [n for n in dir(_Screen) if not n.startswith("_") and n not in __all__]:
+    globals()[_n] = _function(Screen, _n)
+    if not (_engine and _n == "update"): __all__.append(_n)              # update() of a game is another thing: there it is Screen().update()
+
+if _engine: _engine._drawers.append(_screen._draw)
+else:
+    import atexit
+    def _leave():
+        for f in _screen._timers[:20]: f()
+        if not _screen._saved and _screen._ops: _screen.save()
+    atexit.register(_leave)

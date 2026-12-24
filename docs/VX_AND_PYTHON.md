@@ -60,10 +60,10 @@ Tried so far: numpy 2.4 and 2.5, pandas 3.1, on Linux with CPython 3.11, 3.12, 3
 | `sys.setrecursionlimit` | may lower the limit, not raise it above the limit of the host |
 | `repr` of objects | `<m.C object>`, without the address |
 | Frames of a traceback | code, line and globals, no local variables |
-| `sys.settrace`, `sys.setprofile`, `sys.monitoring` | accepted, but nothing is reported; so no `pdb` stepping, `coverage` or `cProfile` |
+| `sys.settrace`, `sys.setprofile`, `sys.monitoring` | accepted, but nothing is reported; so no `pdb` stepping, `coverage` or `trace`. `cProfile` works (`vx -m cProfile -s time program.vx`): it counts the functions written in VX, built-in ones belong to their callers |
 | `multiprocessing` | one process only |
 | `marshal`, `dis` | the bytecode of VX is its own; `marshal` stores it in its own format, `dis` does not exist |
-| Not there | `ctypes` (on Windows only its names, so that `click` and `colorama` load), `tkinter`, `curses`, `readline`, `termios`, `xml.dom`, `ftplib`, `imaplib`, `poplib`, `mailbox` |
+| Not there | `ctypes` (on Windows only its names, so that `click` and `colorama` load), `tkinter` (but `turtle` is there: in a game of VX Engine it draws on the screen, with `vx` alone it writes `turtle.svg`), `curses`, `readline`, `termios`, `xml.dom`, `ftplib`, `imaplib`, `poplib`, `mailbox` |
 
 ## The tests of CPython itself
 

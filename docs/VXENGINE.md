@@ -162,6 +162,12 @@ restore_scene(data["scene"])
 * The files are in `%APPDATA%\VX Games\<package name>` (Linux: `~/.local/share/vxgames`, Android: the folder of the app, portable version: `saves` beside the
   program). A script gives a name, never a path. The editor and the finished game use the same saves.
 
+### Drawing in 2D
+
+`rect`, `circle`, `line`, `tri`, `poly`, `text` and `sprite` draw over the scene, in `draw()`. `poly(points, color)` fills any polygon, also hollow ones and stars.
+`from turtle import *` brings the turtles of Python: they draw step by step on the screen, and `Screen().update()` stands for their `update()`, which here is
+the function of the game.
+
 ## Editor (PC)
 
 The layout is that of Unity/Unreal: Hierarchy (left), Scene / Game / Scripts / Graphs (middle), Inspector / World (right),

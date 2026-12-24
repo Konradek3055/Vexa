@@ -20,6 +20,7 @@ void installSqlite(VM& vm);
 void installZlib(VM& vm);
 void installPython(VM& vm);
 void installPack(VM& vm);
+void installProf(VM& vm);
 
 namespace {
 
@@ -404,6 +405,7 @@ bool installNative(VM& vm, const std::string& name) {
     else if (name == "_sqlite3") installSqlite(vm);
     else if (name == "_deflate") installZlib(vm);
     else if (name == "_pack") installPack(vm);
+    else if (name == "_prof") installProf(vm);
     else if (name == "_cpython") installPython(vm);
     else return false;
     return true;

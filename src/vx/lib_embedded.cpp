@@ -5416,7 +5416,117 @@ def open(filename, mode="rb", compresslevel=9, encoding=None, errors=None, newli
     elif (encoding, errors, newline) != (None, None, None): raise ValueError("Argument 'encoding' not supported in binary mode")
     return _text(BZ2File(filename, mode.replace("t", ""), compresslevel=compresslevel), mode, encoding, errors, newline)
 )VX", nullptr};
-const char* const M45[] = {R"VX(# Calendars.
+const char* const M45[] = {R"VX(# Which functions take the time: every call of a function written in VX is counted and timed. Built-in functions count to those who call them.
+import _prof
+
+__all__ = ["run", "runctx", "Profile"]
+
+class Profile:
+    def __init__(self, timer=None, timeunit=0.0, subcalls=True, builtins=True):
+        self._rows, self._on, self.stats = [], False, {}
+
+    def enable(self, subcalls=True, builtins=True):
+        if self._on: return
+        _prof.start()
+        self._on = True
+
+    def disable(self):
+        if not self._on: return
+        self._on = False
+        self._rows += _prof.stop()
+
+    def clear(self):
+        if self._on: _prof.stop(); self._on = False
+        self._rows = []
+
+    def create_stats(self):
+        self.disable()
+        self.snapshot_stats()
+
+    def snapshot_stats(self):
+        from pstats import add_func_stats
+        self.stats = {}
+        def named(k): return (k[0], 1, "<module>") if k[1] == 0 and k[2] == k[0] else k
+        for key, cc, nc, tt, ct, callers in self._rows:
+            if key[0] == "<cProfile>": continue
+            key, c = named(key), {}
+            for k, n, w, t, a in callers:
+                if k[0] == "<cProfile>": continue
+                k = named(k)
+                old = c.get(k, (0, 0, 0.0, 0.0))
+                c[k] = (old[0] + n, old[1] + w, old[2] + t, old[3] + a)
+            s = (cc, nc, tt, ct, c)
+            self.stats[key] = add_func_stats(self.stats[key], s) if key in self.stats else s
+
+    def getstats(self):
+        self.create_stats()
+        return list(self.stats.items())
+
+    def print_stats(self, sort=-1):
+        import pstats
+        if not isinstance(sort, tuple): sort = (sort,)
+        pstats.Stats(self).strip_dirs().sort_stats(*sort).print_stats()
+
+    def dump_stats(self, file):
+        import marshal
+        self.create_stats()
+        with open(file, "wb") as f: marshal.dump(self.stats, f)
+
+    def run(self, cmd):
+        import __main__
+        return self.runctx(cmd, __main__.__dict__, __main__.__dict__)
+
+    def runctx(self, cmd, globals, locals):
+        self.enable()
+        try: exec(cmd, globals, locals)
+        finally: self.disable()
+        return self
+
+    def runcall(self, func, /, *args, **kw):
+        self.enable()
+        try: return func(*args, **kw)
+        finally: self.disable()
+
+    def __enter__(self):
+        self.enable()
+        return self
+    def __exit__(self, *info): self.disable()
+
+def _finish(p, filename, sort):
+    if filename is not None: p.dump_stats(filename)
+    else: p.print_stats(sort)
+
+def run(statement, filename=None, sort=-1):
+    p = Profile()
+    try: p.run(statement)
+    except SystemExit: pass
+    finally: _finish(p, filename, sort)
+
+def runctx(statement, globals, locals, filename=None, sort=-1):
+    p = Profile()
+    try: p.runctx(statement, globals, locals)
+    except SystemExit: pass
+    finally: _finish(p, filename, sort)
+
+def main(args=None):
+    import sys, runpy, argparse
+    a = argparse.ArgumentParser(prog="cProfile", usage="cProfile [-o output_file_path] [-s sort] [-m module | scriptfile] [arg] ...")
+    a.add_argument("-o", "--outfile", dest="outfile", default=None, help="Save stats to <outfile>")
+    a.add_argument("-s", "--sort", dest="sort", default="stdname", help="Sort order when printing to stdout, based on pstats.Stats class")
+    a.add_argument("-m", dest="module", action="store_true", help="Profile a library module")
+    a.add_argument("rest", nargs=argparse.REMAINDER)
+    o = a.parse_args(args)
+    if not o.rest: return a.print_usage()
+    sys.argv[:] = o.rest
+    p = Profile()
+    try:
+        if o.module: p.runcall(runpy.run_module, o.rest[0], None, "__main__")
+        else: p.runcall(runpy.run_path, o.rest[0], None, "__main__")
+    except SystemExit: pass
+    finally: _finish(p, o.outfile, o.sort)
+_cli = main
+)VX", nullptr};
+const char* const M46[] = {R"VX(# Calendars.
 import datetime, sys
 from enum import IntEnum as _IE, global_enum as _ge
 from itertools import repeat as _repeat
@@ -5583,7 +5693,7 @@ def main(args=None):
     else: sys.stdout.write(r)
 _cli = main
 )VX", nullptr};
-const char* const M46[] = {R"VX(import math as _m
+const char* const M47[] = {R"VX(import math as _m
 pi, e, tau, inf, nan, infj, nanj = _m.pi, _m.e, _m.tau, _m.inf, _m.nan, complex(0, _m.inf), complex(0, _m.nan)
 def _c(z): return z if isinstance(z, complex) else complex(z)
 def phase(z): return _m.atan2(_c(z).imag, _c(z).real)
@@ -5633,7 +5743,7 @@ def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0):
 
 isclose = staticmethod(isclose)       # as a class attribute it does not become a method
 )VX", nullptr};
-const char* const M47[] = {R"VX(# Command interpreters: a class with do_<command> methods.
+const char* const M48[] = {R"VX(# Command interpreters: a class with do_<command> methods.
 import sys, string
 __all__ = ["Cmd"]
 class Cmd:
@@ -5731,7 +5841,7 @@ class Cmd:
             if sum(widths) + 2 * (len(cols) - 1) <= displaywidth or rows == len(list): break
         for r in range(rows): self.stdout.write("  ".join([c[r].ljust(w) if r < len(c) else " " * w for c, w in zip(cols, widths) if r < len(c)]).rstrip() + "\n")
 )VX", nullptr};
-const char* const M48[] = {R"VX(# An interactive interpreter inside a program.
+const char* const M49[] = {R"VX(# An interactive interpreter inside a program.
 import sys, traceback
 from codeop import CommandCompiler, compile_command
 __all__ = ["InteractiveInterpreter", "InteractiveConsole", "interact", "compile_command"]
@@ -5778,7 +5888,7 @@ def interact(banner=None, readfunc=None, local=None, exitmsg=None, local_exit=Fa
     if readfunc is not None: c.raw_input = readfunc
     c.interact(banner, exitmsg)
 )VX", nullptr};
-const char* const M49[] = {R"VX(# Text and byte encodings. The usual ones are native (codecs.cpp); here are the registry, streams, and the rarer encodings.
+const char* const M50[] = {R"VX(# Text and byte encodings. The usual ones are native (codecs.cpp); here are the registry, streams, and the rarer encodings.
 import sys as _sys
 __all__ = ["register", "lookup", "open", "EncodedFile", "BOM", "BOM_BE", "BOM_LE", "BOM32_BE", "BOM32_LE", "BOM64_BE", "BOM64_LE", "BOM_UTF8", "BOM_UTF16", "BOM_UTF16_LE", "BOM_UTF16_BE", "BOM_UTF32", "BOM_UTF32_LE", "BOM_UTF32_BE",
            "CodecInfo", "Codec", "IncrementalEncoder", "IncrementalDecoder", "StreamReader", "StreamWriter", "StreamReaderWriter", "StreamRecoder", "getencoder", "getdecoder", "getincrementalencoder", "getincrementaldecoder", "getreader", "getwriter",
@@ -6301,7 +6411,7 @@ def charmap_encode(s, errors="strict", mapping=None):
         out += bytes([b]) if isinstance(b, int) else b
     return bytes(out), len(s)
 )VX", nullptr};
-const char* const M50[] = {R"VX(# Is the text a whole statement, or the start of one?
+const char* const M51[] = {R"VX(# Is the text a whole statement, or the start of one?
 __all__ = ["compile_command", "Compile", "CommandCompiler"]
 def _open(source):
     """Does the text stop in the middle of something?"""
@@ -6328,10 +6438,10 @@ class CommandCompiler:
     def __init__(self): self.compiler = Compile()
     def __call__(self, source, filename="<input>", symbol="single"): return compile_command(source, filename, symbol)
 )VX", nullptr};
-const char* const M51[] = {R"VX(from _collections_abc import *
+const char* const M52[] = {R"VX(from _collections_abc import *
 from _collections_abc import __all__
 )VX", nullptr};
-const char* const M52[] = {R"VX(from _collections_abc import *
+const char* const M53[] = {R"VX(from _collections_abc import *
 
 _active = set()             # deques whose text is being made
 class deque:
@@ -6700,7 +6810,7 @@ def _count_elements(mapping, iterable):
     get = mapping.get
     for x in iterable: mapping[x] = get(x, 0) + 1
 )VX", nullptr};
-const char* const M53[] = {R"VX(# Conversions between RGB and other colour systems; every number is between 0 and 1.
+const char* const M54[] = {R"VX(# Conversions between RGB and other colour systems; every number is between 0 and 1.
 __all__ = ["rgb_to_yiq", "yiq_to_rgb", "rgb_to_hls", "hls_to_rgb", "rgb_to_hsv", "hsv_to_rgb"]
 ONE_THIRD, ONE_SIXTH, TWO_THIRD = 1.0 / 3.0, 1.0 / 6.0, 2.0 / 3.0
 def _clip(x): return 0.0 if x < 0.0 else 1.0 if x > 1.0 else x
@@ -6739,7 +6849,7 @@ def hsv_to_rgb(h, s, v):
     p, q, t = v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f))
     return [(v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q)][i % 6]
 )VX", nullptr};
-const char* const M54[] = {R"VX(# profile: standard
+const char* const M55[] = {R"VX(# profile: standard
 import threading, queue as _q, time as _time
 FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED = "FIRST_COMPLETED", "FIRST_EXCEPTION", "ALL_COMPLETED"
 class Error(Exception): pass
@@ -6872,9 +6982,9 @@ def as_completed(fs, timeout=None):
         try: yield q.get(timeout=None if end is None else max(0, end - _time.monotonic()))
         except _q.Empty: raise TimeoutError(f"{len(fs)} futures unfinished") from None
 )VX", nullptr};
-const char* const M55[] = {R"VX(# package
+const char* const M56[] = {R"VX(# package
 )VX", nullptr};
-const char* const M56[] = {R"VX(import re as _re, collections as _c
+const char* const M57[] = {R"VX(import re as _re, collections as _c
 DEFAULTSECT, MAX_INTERPOLATION_DEPTH = "DEFAULT", 10
 class Error(Exception):
     def __init__(self, msg=""):
@@ -7171,7 +7281,7 @@ class SectionProxy(_c.abc.MutableMapping):
     def __repr__(self): return f"<Section: {self._name}>"
 _default_dict = dict
 )VX", nullptr};
-const char* const M57[] = {R"VX(from functools import wraps
+const char* const M58[] = {R"VX(from functools import wraps
 
 class AbstractContextManager:
     def __enter__(self): return self
@@ -7364,7 +7474,7 @@ class AsyncExitStack(ExitStack):
         if value is not None and value is not original: raise value
         return original is not None and value is None
 )VX", nullptr};
-const char* const M58[] = {R"VX(_current = [{}]
+const char* const M59[] = {R"VX(_current = [{}]
 _missing = object()
 class Token:
     MISSING = _missing
@@ -7417,7 +7527,7 @@ def copy_context():
     c._d = _current[0]
     return c
 )VX", nullptr};
-const char* const M59[] = {R"VX(# Shallow and deep copies.
+const char* const M60[] = {R"VX(# Shallow and deep copies.
 from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _restore, __newobj__
 __all__ = ["Error", "copy", "deepcopy", "replace"]
 class Error(Exception): pass
@@ -7491,7 +7601,7 @@ def replace(obj, /, **changes):
     if f is None: raise TypeError(f"replace() does not support {type(obj).__name__} objects")
     return f(obj, **changes)
 )VX", nullptr};
-const char* const M60[] = {R"VX(# How objects are taken apart and put together again: used by copy and pickle.
+const char* const M61[] = {R"VX(# How objects are taken apart and put together again: used by copy and pickle.
 __all__ = ["pickle", "constructor", "add_extension", "remove_extension", "clear_extension_cache"]
 dispatch_table = {}
 
@@ -7606,7 +7716,7 @@ def _restore(obj, state):
     for d in (state, slots):
         for k, v in (d or {}).items(): object.__setattr__(obj, k, v)
 )VX", nullptr};
-const char* const M61[] = {R"VX(# profile: trusted
+const char* const M62[] = {R"VX(# profile: trusted
 """A real CPython inside VX, for packages with compiled extensions such as numpy.
 
     import cpython
@@ -7992,7 +8102,7 @@ def __getattr__(name):
         return globals()[name]
     raise AttributeError(f"module 'cpython' has no attribute '{name}'")
 )VX", nullptr};
-const char* const M62[] = {R"VX(# Reading and writing tables of text separated by commas or other characters.
+const char* const M63[] = {R"VX(# Reading and writing tables of text separated by commas or other characters.
 from io import StringIO as _StringIO
 __version__ = "1.0"
 __all__ = ["QUOTE_MINIMAL", "QUOTE_ALL", "QUOTE_NONNUMERIC", "QUOTE_NONE", "QUOTE_STRINGS", "QUOTE_NOTNULL", "Error", "Dialect", "excel", "excel_tab", "field_size_limit", "reader", "writer", "register_dialect", "get_dialect", "list_dialects", "Sniffer", "unregister_dialect", "DictReader", "DictWriter", "unix_dialect"]
@@ -8280,7 +8390,7 @@ class Sniffer:
                 except (ValueError, TypeError): votes += 1
         return votes > 0
 )VX", nullptr};
-const char* const M63[] = {R"VX(# profile: standard
+const char* const M64[] = {R"VX(# profile: standard
 """The part of ctypes that packages need to load on Windows: the types, and libraries whose functions cannot be called.
 
 VX does not call functions of foreign libraries this way (include/vx.hpp is the way to use C and C++). On other systems the module does not
@@ -8353,7 +8463,7 @@ def GetLastError(): return 0
 def FormatError(code=0): return f"Windows error {code}"
 def WinError(code=None, descr=None): return OSError(None, descr or FormatError(code or 0), None, code or 0)
 )VX", nullptr};
-const char* const M64[] = {R"VX(# profile: standard
+const char* const M65[] = {R"VX(# profile: standard
 from ctypes import c_byte as BYTE, c_ushort as WORD, c_ulong as DWORD, c_wchar as WCHAR, c_uint as UINT, c_int as INT, c_long as LONG, c_long as BOOL, c_short as SHORT, c_ushort as USHORT, c_ulong as ULONG, \
     c_void_p as HANDLE, c_wchar_p as LPWSTR, c_wchar_p as LPCWSTR, c_char_p as LPSTR, c_char_p as LPCSTR, c_void_p as LPVOID, c_void_p as LPCVOID, c_size_t as WPARAM, c_ssize_t as LPARAM, POINTER, Structure
 HWND = HMODULE = HINSTANCE = HKEY = HANDLE
@@ -8364,7 +8474,7 @@ class SMALL_RECT(Structure): _fields_ = [("Left", SHORT), ("Top", SHORT), ("Righ
 class POINT(Structure): _fields_ = [("x", LONG), ("y", LONG)]
 class RECT(Structure): _fields_ = [("left", LONG), ("top", LONG), ("right", LONG), ("bottom", LONG)]
 )VX", nullptr};
-const char* const M65[] = {R"VX(# Classes that mostly hold data. The methods are generated as source and compiled once, so they run as fast as hand-written ones.
+const char* const M66[] = {R"VX(# Classes that mostly hold data. The methods are generated as source and compiled once, so they run as fast as hand-written ones.
 class _Missing:
     def __repr__(self): return "<dataclasses._MISSING_TYPE object>"
 MISSING = _Missing()
@@ -8602,7 +8712,7 @@ def make_dataclass(cls_name, fields, *, bases=(), namespace=None, init=True, rep
     ns["__annotations__"] = ann
     return dataclass(type(cls_name, bases, ns), init=init, repr=repr, eq=eq, order=order, unsafe_hash=unsafe_hash, frozen=frozen, match_args=match_args, kw_only=kw_only, slots=slots, weakref_slot=weakref_slot)
 )VX", nullptr};
-const char* const M66[] = {R"VX(MINYEAR = 1
+const char* const M67[] = {R"VX(MINYEAR = 1
 MAXYEAR = 9999
 
 _DIM = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -9285,7 +9395,7 @@ def _now():
     import time as _t
     return _t.time()
 )VX", nullptr};
-const char* const M67[] = {R"VX(# profile: standard
+const char* const M68[] = {R"VX(# profile: standard
 import sqlite3, os
 from collections.abc import MutableMapping
 class error(OSError): pass
@@ -9325,7 +9435,7 @@ class _Database(MutableMapping):
     def __exit__(self, *a): self.close()
 def open(filename, /, flag="r", mode=0o666): return _Database(filename, flag=flag, mode=mode)
 )VX", nullptr};
-const char* const M68[] = {R"VX(# profile: standard
+const char* const M69[] = {R"VX(# profile: standard
 # Bytes stored under bytes in a file. The format is the SQLite one of dbm.sqlite3.
 import os
 __all__ = ["open", "whichdb", "error"]
@@ -9351,7 +9461,7 @@ def open(file, flag="r", mode=0o666):
     import importlib
     return importlib.import_module(kind).open(file, flag, mode)
 )VX", nullptr};
-const char* const M69[] = {R"VX(# Decimal arithmetic: exact coefficient (int of any size) and exponent, rounded to the precision of the context.
+const char* const M70[] = {R"VX(# Decimal arithmetic: exact coefficient (int of any size) and exponent, rounded to the precision of the context.
 import math as _m, contextvars as _cv
 ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP, ROUND_05UP = "ROUND_CEILING", "ROUND_DOWN", "ROUND_FLOOR", "ROUND_HALF_DOWN", "ROUND_HALF_EVEN", "ROUND_HALF_UP", "ROUND_UP", "ROUND_05UP"
 MAX_PREC = MAX_EMAX = 999999999999999999
@@ -9976,7 +10086,7 @@ BasicContext = Context(9, ROUND_HALF_UP, traps=[DivisionByZero, Overflow, Invali
 ExtendedContext = Context(9, ROUND_HALF_EVEN, traps=[], flags=[])
 NaN = Decimal._new(0, 0, 0, "n")
 )VX", nullptr};
-const char* const M70[] = {R"VX(import re as _re
+const char* const M71[] = {R"VX(import re as _re
 from heapq import nlargest as _nlargest
 from collections import namedtuple as _nt
 Match = _nt("Match", "a b size")
@@ -10194,7 +10304,7 @@ def restore(delta, which):
     for l in delta:
         if l[:2] in ("  ", {1: "- ", 2: "+ "}[int(which)]): yield l[2:]
 )VX", nullptr};
-const char* const M71[] = {R"VX(# Examples in docstrings that are checked by running them.
+const char* const M72[] = {R"VX(# Examples in docstrings that are checked by running them.
 import re, sys, io, traceback, inspect, unittest, difflib, os, builtins
 from collections import namedtuple
 OPTIONFLAGS_BY_NAME = {}
@@ -10485,7 +10595,7 @@ def script_from_examples(s):
     while out and out[0] == "#": out.pop(0)
     return "\n".join(out) + "\n"
 )VX", nullptr};
-const char* const M72[] = {R"VX(# Character sets of e-mail.
+const char* const M73[] = {R"VX(# Character sets of e-mail.
 QP, BASE64, SHORTEST, RFC2047_CHROME_LEN, DEFAULT_CHARSET, UNKNOWN8BIT = 1, 2, 3, 7, "us-ascii", "unknown-8bit"
 ALIASES = {"latin_1": "iso-8859-1", "latin-1": "iso-8859-1", "ascii": "us-ascii", "utf8": "utf-8"}
 CHARSETS = {"utf-8": (SHORTEST, BASE64, "utf-8"), "us-ascii": (None, None, None), "iso-8859-1": (QP, QP, None)}
@@ -10505,7 +10615,7 @@ class Charset:
     def get_output_charset(self): return self.output_charset
     def get_body_encoding(self): return {QP: "quoted-printable", BASE64: "base64"}.get(self.body_encoding, "7bit")
 )VX", nullptr};
-const char* const M73[] = {R"VX(# How values become the content of a message part, and back.
+const char* const M74[] = {R"VX(# How values become the content of a message part, and back.
 import binascii, quopri, email.message
 class ContentManager:
     def __init__(self): self.get_handlers, self.set_handlers = {}, {}
@@ -10595,7 +10705,7 @@ raw_data_manager.add_set_handler(str, set_text_content)
 raw_data_manager.add_set_handler(email.message.Message, set_message_content)
 for _k in (bytes, bytearray, memoryview): raw_data_manager.add_set_handler(_k, set_bytes_content)
 )VX", nullptr};
-const char* const M74[] = {R"VX(# Transfer encodings of message bodies.
+const char* const M75[] = {R"VX(# Transfer encodings of message bodies.
 import base64, quopri
 def _bytes(msg): p = msg.get_payload(decode=True); return p if isinstance(p, bytes) else (p or "").encode()
 def encode_base64(msg): msg.set_payload(base64.encodebytes(_bytes(msg)).decode("ascii")); msg["Content-Transfer-Encoding"] = "base64"
@@ -10603,7 +10713,7 @@ def encode_quopri(msg): msg.set_payload(quopri.encodestring(_bytes(msg), quoteta
 def encode_7or8bit(msg): msg["Content-Transfer-Encoding"] = "7bit" if _bytes(msg).isascii() else "8bit"
 def encode_noop(msg): pass
 )VX", nullptr};
-const char* const M75[] = {R"VX(# Errors and defects of e-mail messages.
+const char* const M76[] = {R"VX(# Errors and defects of e-mail messages.
 class MessageError(Exception): pass
 class MessageParseError(MessageError): pass
 class HeaderParseError(MessageParseError): pass
@@ -10639,12 +10749,12 @@ class ObsoleteHeaderDefect(HeaderDefect): pass
 class NonASCIILocalPartDefect(HeaderDefect): pass
 class InvalidDateDefect(HeaderDefect): pass
 )VX", nullptr};
-const char* const M76[] = {R"VX(# Messages given in pieces.
+const char* const M77[] = {R"VX(# Messages given in pieces.
 from email.parser import FeedParser
 class BytesFeedParser(FeedParser):
     def feed(self, data): FeedParser.feed(self, data.decode("ascii", "surrogateescape"))
 )VX", nullptr};
-const char* const M77[] = {R"VX(# Messages written to files.
+const char* const M78[] = {R"VX(# Messages written to files.
 class Generator:
     def __init__(self, outfp, mangle_from_=None, maxheaderlen=None, *, policy=None): self._fp, self.policy = outfp, policy
     def write(self, s): self._fp.write(s)
@@ -10654,7 +10764,7 @@ class BytesGenerator(Generator):
     def flatten(self, msg, unixfrom=False, linesep=None): b = msg.as_bytes(); self._fp.write(b if linesep in (None, "\n") else b.replace(b"\n", linesep.encode()))
 DecodedGenerator = Generator
 )VX", nullptr};
-const char* const M78[] = {R"VX(# Header values with other character sets: =?utf-8?b?...?=
+const char* const M79[] = {R"VX(# Header values with other character sets: =?utf-8?b?...?=
 import re
 from email.errors import HeaderParseError
 _word = re.compile(r"=\?([^?]*?)\?([qQbB])\?(.*?)\?=")
@@ -10722,7 +10832,7 @@ class Header:
             text = text[at:].lstrip(" ")
         return (linesep + self._ws).join(lines + [text])
 )VX", nullptr};
-const char* const M79[] = {R"VX(# Messages with headers: e-mail, HTTP, package metadata.
+const char* const M80[] = {R"VX(# Messages with headers: e-mail, HTTP, package metadata.
 import re
 class Message:
     _policy = None                    # None: the plain old rules, without asking a policy object
@@ -10973,7 +11083,7 @@ class EmailMessage(MIMEPart):
         super().set_content(*args, **kw)
         if "MIME-Version" not in self: self["MIME-Version"] = "1.0"
 )VX", nullptr};
-const char* const M80[] = {R"VX(from email import encoders
+const char* const M81[] = {R"VX(from email import encoders
 from email.mime.nonmultipart import MIMENonMultipart
 class MIMEApplication(MIMENonMultipart):
     def __init__(self, _data, _subtype="octet-stream", _encoder=encoders.encode_base64, *, policy=None, **params):
@@ -10982,7 +11092,7 @@ class MIMEApplication(MIMENonMultipart):
         self.set_payload(_data)
         _encoder(self)
 )VX", nullptr};
-const char* const M81[] = {R"VX(from email import encoders
+const char* const M82[] = {R"VX(from email import encoders
 from email.mime.nonmultipart import MIMENonMultipart
 class MIMEAudio(MIMENonMultipart):
     def __init__(self, _data, _subtype=None, _encoder=encoders.encode_base64, *, policy=None, **params):
@@ -10991,14 +11101,14 @@ class MIMEAudio(MIMENonMultipart):
         self.set_payload(_data)
         _encoder(self)
 )VX", nullptr};
-const char* const M82[] = {R"VX(from email.message import Message
+const char* const M83[] = {R"VX(from email.message import Message
 class MIMEBase(Message):
     def __init__(self, _maintype, _subtype, **params):
         super().__init__()
         self.add_header("Content-Type", f"{_maintype}/{_subtype}", **params)
         self["MIME-Version"] = "1.0"
 )VX", nullptr};
-const char* const M83[] = {R"VX(from email import encoders
+const char* const M84[] = {R"VX(from email import encoders
 from email.mime.nonmultipart import MIMENonMultipart
 class MIMEImage(MIMENonMultipart):
     def __init__(self, _data, _subtype=None, _encoder=encoders.encode_base64, *, policy=None, **params):
@@ -11007,25 +11117,25 @@ class MIMEImage(MIMENonMultipart):
         self.set_payload(_data)
         _encoder(self)
 )VX", nullptr};
-const char* const M84[] = {R"VX(from email.mime.base import MIMEBase
+const char* const M85[] = {R"VX(from email.mime.base import MIMEBase
 class MIMEMultipart(MIMEBase):
     def __init__(self, _subtype="mixed", boundary=None, _subparts=None, **params):
         super().__init__("multipart", _subtype, **({"boundary": boundary} if boundary else {}), **params)
         self._payload = list(_subparts or [])
 )VX", nullptr};
-const char* const M85[] = {R"VX(from email import errors
+const char* const M86[] = {R"VX(from email import errors
 from email.mime.base import MIMEBase
 class MIMENonMultipart(MIMEBase):
     def attach(self, payload): raise errors.MultipartConversionError("Cannot attach additional subparts to non-multipart/*")
 )VX", nullptr};
-const char* const M86[] = {R"VX(from email.mime.base import MIMEBase
+const char* const M87[] = {R"VX(from email.mime.base import MIMEBase
 class MIMEText(MIMEBase):
     def __init__(self, _text, _subtype="plain", _charset=None):
         super().__init__("text", _subtype, charset=_charset or ("us-ascii" if _text.isascii() else "utf-8"))
         self.set_payload(_text)
 )VX", nullptr};
-const char* const M87[] = {R"VX()VX", nullptr};
-const char* const M88[] = {R"VX(import re
+const char* const M88[] = {R"VX()VX", nullptr};
+const char* const M89[] = {R"VX(import re
 from email.message import Message, EmailMessage
 class Parser:
     def __init__(self, _class=None, *, policy=None):
@@ -11069,7 +11179,7 @@ class FeedParser:
     def feed(self, s): self._t.append(s)
     def close(self): return Parser(self._c, policy=self._p).parsestr("".join(self._t))
 )VX", nullptr};
-const char* const M89[] = {R"VX(# How messages are read and written.
+const char* const M90[] = {R"VX(# How messages are read and written.
 from email.charset import DEFAULT_CHARSET
 __all__ = ["Compat32", "compat32", "Policy", "EmailPolicy", "default", "strict", "SMTP", "HTTP"]
 class Policy:
@@ -11113,7 +11223,7 @@ class EmailPolicy(Policy):
 compat32, default = Compat32(), EmailPolicy()
 strict, SMTP, HTTP, SMTPUTF8 = default.clone(raise_on_defect=True), default.clone(linesep="\r\n"), default.clone(linesep="\r\n", max_line_length=None), default.clone(linesep="\r\n", utf8=True)
 )VX", nullptr};
-const char* const M90[] = {R"VX(import re
+const char* const M91[] = {R"VX(import re
 from datetime import datetime, timezone, timedelta
 _D, _M = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 def format_datetime(dt, usegmt=False):
@@ -11152,7 +11262,7 @@ def make_msgid(idstring=None, domain="localhost"):
 def quote(s): return s.replace("\\", "\\\\").replace('"', '\\"')
 def unquote(s): return s[1:-1].replace('\\"', '"').replace("\\\\", "\\") if len(s) > 1 and s[0] == s[-1] == '"' else s
 )VX", nullptr};
-const char* const M91[] = {R"VX(from email.message import Message, EmailMessage
+const char* const M92[] = {R"VX(from email.message import Message, EmailMessage
 def message_from_string(s, *args, **kws):
     from email.parser import Parser
     return Parser(*args, **kws).parsestr(s)
@@ -11162,7 +11272,7 @@ def message_from_bytes(s, *args, **kws):
 def message_from_file(fp, *args, **kws): return message_from_string(fp.read(), *args, **kws)
 def message_from_binary_file(fp, *args, **kws): return message_from_bytes(fp.read(), *args, **kws)
 )VX", nullptr};
-const char* const M92[] = {R"VX(# Other names of the encodings.
+const char* const M93[] = {R"VX(# Other names of the encodings.
 aliases = {"646": "ascii", "ansi_x3.4_1968": "ascii", "ascii": "ascii", "us_ascii": "ascii", "us": "ascii", "cp367": "ascii", "iso646_us": "ascii",
     "utf": "utf_8", "utf8": "utf_8", "u8": "utf_8", "utf_8": "utf_8", "utf8_ucs2": "utf_8", "utf8_ucs4": "utf_8", "cp65001": "utf_8", "u16": "utf_16", "utf16": "utf_16", "utf_16be": "utf_16_be", "utf_16le": "utf_16_le", "u32": "utf_32", "utf32": "utf_32", "utf_32be": "utf_32_be", "utf_32le": "utf_32_le", "u7": "utf_7", "utf7": "utf_7",
     "8859": "latin_1", "cp819": "latin_1", "iso8859": "latin_1", "iso8859_1": "latin_1", "iso_8859_1": "latin_1", "l1": "latin_1", "latin": "latin_1", "latin1": "latin_1", "latin_1": "latin_1",
@@ -11171,7 +11281,7 @@ aliases = {"646": "ascii", "ansi_x3.4_1968": "ascii", "ascii": "ascii", "us_asci
     "rot13": "rot_13", "base64": "base64_codec", "base_64": "base64_codec", "hex": "hex_codec", "zlib": "zlib_codec", "zip": "zlib_codec", "quopri": "quopri_codec", "qp": "quopri_codec", "macintosh": "mac_roman", "macroman": "mac_roman"}
 for _n in (437, 737, 775, 850, 852, 855, 857, 858, 860, 861, 862, 863, 864, 865, 866, 869, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258): aliases[str(_n)] = f"cp{_n}"; aliases[f"windows_{_n}" if _n > 999 else f"ibm{_n}"] = f"cp{_n}"
 )VX", nullptr};
-const char* const M93[] = {R"VX(# International domain names (RFC 3490).
+const char* const M94[] = {R"VX(# International domain names (RFC 3490).
 import codecs, unicodedata
 ace_prefix = b"xn--"
 def _punycode(text): return codecs.encode(text, 'punycode')
@@ -11198,7 +11308,7 @@ def decode(data, errors="strict"):
     data = bytes(data)
     return ".".join([ToUnicode(p) if p else "" for p in data.split(b".")]), len(data)
 )VX", nullptr};
-const char* const M94[] = {R"VX(# The codecs by the names of their modules.
+const char* const M95[] = {R"VX(# The codecs by the names of their modules.
 import codecs
 class CodecRegistryError(LookupError, SystemError): pass
 def normalize_encoding(encoding):
@@ -11216,7 +11326,7 @@ def search_function(encoding):
     except LookupError: return None
 from encodings import aliases
 )VX", nullptr};
-const char* const M95[] = {R"VX(# Enumerations. The body of an enum class is collected by EnumDict, EnumType turns the values into members.
+const char* const M96[] = {R"VX(# Enumerations. The body of an enum class is collected by EnumDict, EnumType turns the values into members.
 import types as _t
 __all__ = ["EnumType", "EnumMeta", "EnumDict", "Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum", "auto", "unique", "property", "verify", "member", "nonmember", "FlagBoundary", "STRICT", "CONFORM", "EJECT", "KEEP",
            "global_flag_repr", "global_enum_repr", "global_str", "global_enum", "EnumCheck", "CONTINUOUS", "NAMED_FLAGS", "UNIQUE", "pickle_by_global_name", "pickle_by_enum_name"]
@@ -11775,7 +11885,7 @@ def _test_simple_enum(checked_enum, simple_enum):
     if bad: raise TypeError("enum mismatch:\n   " + "\n   ".join(bad))
 _iter_bits_lsb = _bits_of
 )VX", nullptr};
-const char* const M96[] = {R"VX(EPERM, ENOENT, ESRCH, EINTR, EIO, ENXIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN, ENOMEM, EACCES, EFAULT = range(1, 15)
+const char* const M97[] = {R"VX(EPERM, ENOENT, ESRCH, EINTR, EIO, ENXIO, E2BIG, ENOEXEC, EBADF, ECHILD, EAGAIN, ENOMEM, EACCES, EFAULT = range(1, 15)
 EBUSY, EEXIST, EXDEV, ENODEV, ENOTDIR, EISDIR, EINVAL, ENFILE, EMFILE, ENOTTY = range(16, 26)
 EFBIG, ENOSPC, ESPIPE, EROFS, EMLINK, EPIPE, EDOM, ERANGE = range(27, 35)
 import sys as _s
@@ -11805,7 +11915,7 @@ del _more, _k
 ENOTSUP = EOPNOTSUPP
 errorcode = {v: k for k, v in list(globals().items()) if k[:1] == "E" and isinstance(v, int) and k not in ("EWOULDBLOCK", "ENOTSUP")}
 )VX", nullptr};
-const char* const M97[] = {R"VX(# VX has no crashes of its own code to report: errors are exceptions. The functions exist so that programs can call them.
+const char* const M98[] = {R"VX(# VX has no crashes of its own code to report: errors are exceptions. The functions exist so that programs can call them.
 _on = False
 def enable(file=None, all_threads=True): global _on; _on = True
 def disable(): global _on; r, _on = _on, False; return r
@@ -11818,7 +11928,7 @@ def cancel_dump_traceback_later(): pass
 def register(signum, file=None, all_threads=True, chain=False): pass
 def unregister(signum): return False
 )VX", nullptr};
-const char* const M98[] = {R"VX(# profile: standard
+const char* const M99[] = {R"VX(# profile: standard
 # Comparing files and directories.
 import os, stat, itertools
 __all__ = ["clear_cache", "cmp", "dircmp", "cmpfiles", "DEFAULT_IGNORES"]
@@ -11890,7 +12000,7 @@ class dircmp:
             print()
             d.report_full_closure()
 )VX", nullptr};
-const char* const M99[] = {R"VX(# profile: standard
+const char* const M100[] = {R"VX(# profile: standard
 # Lines of several files, one after another.
 import os, sys
 __all__ = ["input", "close", "nextfile", "filename", "lineno", "filelineno", "fileno", "isfirstline", "isstdin", "FileInput", "hook_compressed", "hook_encoded"]
@@ -11989,7 +12099,7 @@ def hook_compressed(filename, mode, *, encoding=None, errors=None):
     return f if "b" in mode else io.TextIOWrapper(f, encoding=encoding or "locale", errors=errors)
 def hook_encoded(encoding, errors=None): return lambda filename, mode: open(filename, mode, encoding=encoding, errors=errors)
 )VX", nullptr};
-const char* const M100[] = {R"VX(import re
+const char* const M101[] = {R"VX(import re
 _cache = {}
 def _plain(c): return "\\" + c if c in "\\[&~|" else c
 def translate(pat):
@@ -12047,7 +12157,7 @@ def filterfalse(names, pat):
     keep = set(filter(names, pat))
     return [n for n in names if n not in keep]
 )VX", nullptr};
-const char* const M101[] = {R"VX(import math, re
+const char* const M102[] = {R"VX(import math, re
 _FORMAT = re.compile(r"\s*([-+]?)(?=\d|\.\d)(\d*(?:_\d+)*)(?:(?:/(\d+(?:_\d+)*))?|(?:\.(\d*(?:_\d+)*))?(?:[eE]([-+]?\d+))?)\s*\Z")
 def _pair(x):
     """(numerator, denominator) of an exact number, or None."""
@@ -12201,7 +12311,7 @@ class Fraction:
     def __copy__(self): return self
     def __deepcopy__(self, memo): return self
 )VX", nullptr};
-const char* const M102[] = {R"VX(from reprlib import recursive_repr
+const char* const M103[] = {R"VX(from reprlib import recursive_repr
 WRAPPER_ASSIGNMENTS = ("__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__")
 WRAPPER_UPDATES = ("__dict__",)
 
@@ -12460,7 +12570,7 @@ class singledispatchmethod:
         method.register = self.register
         return update_wrapper(method, self.func) if hasattr(self.func, "__name__") else method
 )VX", nullptr};
-const char* const M103[] = {R"VX(DEBUG_LEAK, DEBUG_STATS = 38, 1
+const char* const M104[] = {R"VX(DEBUG_LEAK, DEBUG_STATS = 38, 1
 callbacks, garbage = [], []
 _on = True
 def collect(generation=2): return __gc_collect()
@@ -12481,14 +12591,14 @@ def get_referrers(*a): return []
 def get_referents(*a): return []
 def is_tracked(x): return not isinstance(x, (int, float, str, bytes))
 )VX", nullptr};
-const char* const M104[] = {R"VX(from os.path import *
+const char* const M105[] = {R"VX(from os.path import *
 from os.path import _check as _check_arg_types_
 import os.path as _p
 def _check_arg_types(funcname, *args): _check_arg_types_(funcname, args)
 def __getattr__(n): return getattr(_p, n)
 __all__ = ["commonprefix", "exists", "getatime", "getctime", "getmtime", "getsize", "isdevdrive", "isdir", "isfile", "isjunction", "islink", "lexists", "samefile", "sameopenfile", "samestat", "ALLOW_MISSING"]
 )VX", nullptr};
-const char* const M105[] = {R"VX(# Command-line options in the style of the C function getopt().
+const char* const M106[] = {R"VX(# Command-line options in the style of the C function getopt().
 __all__ = ["GetoptError", "error", "getopt", "gnu_getopt"]
 class GetoptError(Exception):
     def __init__(self, msg, opt=""): self.msg, self.opt = msg, opt; Exception.__init__(self, msg, opt)
@@ -12543,7 +12653,7 @@ def gnu_getopt(args, shortopts, longopts=[]):
         else: rest.append(a); args = args[1:]
     return opts, rest
 )VX", nullptr};
-const char* const M106[] = {R"VX(import os, sys
+const char* const M107[] = {R"VX(import os, sys
 __all__ = ["getpass", "getuser", "GetPassWarning"]
 class GetPassWarning(UserWarning): pass
 def getuser():
@@ -12561,7 +12671,7 @@ def getpass(prompt="Password: ", stream=None):
     finally:
         if hidden: subprocess.run(["stty", "echo"]); print()
 )VX", nullptr};
-const char* const M107[] = {R"VX(# profile: standard
+const char* const M108[] = {R"VX(# profile: standard
 # Translated messages (.mo files).
 import os, re, struct, locale
 _default_dir, _domain, _localedirs, _translations = "/usr/share/locale", "messages", {}, {}
@@ -12726,7 +12836,7 @@ def pgettext(context, message): return dpgettext(_domain, context, message)
 def npgettext(context, msgid1, msgid2, n): return dnpgettext(_domain, context, msgid1, msgid2, n)
 Catalog = translation
 )VX", nullptr};
-const char* const M108[] = {R"VX(# profile: standard
+const char* const M109[] = {R"VX(# profile: standard
 import os, re, fnmatch as _f
 def has_magic(s): return any(c in s for c in "*?[")
 def escape(p): return re.sub(r"([*?[])", r"[\1]", p)
@@ -12780,7 +12890,7 @@ def iglob(pathname, *, root_dir=None, dir_fd=None, recursive=False, include_hidd
         yield r + "/" if dirs else r
 def glob(pathname, **kw): return list(iglob(pathname, **kw))
 )VX", nullptr};
-const char* const M109[] = {R"VX(class CycleError(ValueError): pass
+const char* const M110[] = {R"VX(class CycleError(ValueError): pass
 class TopologicalSorter:
     def __init__(self, graph=None):
         self._pre, self._ready, self._out, self._done, self._started = {}, [], set(), set(), False
@@ -12849,7 +12959,7 @@ class TopologicalSorter:
             for n in r: yield n
             self.done(*r)
 )VX", nullptr};
-const char* const M110[] = {R"VX(# profile: standard
+const char* const M111[] = {R"VX(# profile: standard
 # Groups of the system.
 from collections import namedtuple as _nt
 struct_group = _nt("struct_group", "gr_name gr_passwd gr_gid gr_mem", module="grp")
@@ -12869,7 +12979,7 @@ def getgrnam(name):
         if g.gr_name == name: return g
     raise KeyError(f"getgrnam(): name not found: {name!r}")
 )VX", nullptr};
-const char* const M111[] = {R"VX(import zlib, io, time as _time
+const char* const M112[] = {R"VX(import zlib, io, time as _time
 class BadGzipFile(OSError): pass
 READ, WRITE = "rb", "wb"
 def compress(data, compresslevel=9, *, mtime=None):
@@ -12913,7 +13023,7 @@ def open(filename, mode="rb", compresslevel=9, encoding=None, errors=None, newli
     return io.TextIOWrapper(f, encoding, errors, newline) if "t" in mode else f
 
 )VX", nullptr};
-const char* const M112[] = {R"VX(# Hash objects over the native functions of hashing.cpp.
+const char* const M113[] = {R"VX(# Hash objects over the native functions of hashing.cpp.
 _SIZES = {"md5": (16, 64), "sha1": (20, 64), "sha224": (28, 64), "sha256": (32, 64), "sha384": (48, 128), "sha512": (64, 128),
           "sha3_224": (28, 144), "sha3_256": (32, 136), "sha3_384": (48, 104), "sha3_512": (64, 72), "shake_128": (0, 168), "shake_256": (0, 136), "blake2b": (64, 128), "blake2s": (32, 64)}
 algorithms_guaranteed = set(_SIZES)
@@ -13000,7 +13110,7 @@ def scrypt(password, *, salt, n, r, p, maxmem=0, dklen=64):
     mixed = __hash_more("scrypt", __pbkdf2("sha256", _bytes(password), _bytes(salt), 1, p * 128 * r), n, str(r).encode(), False)
     return __pbkdf2("sha256", _bytes(password), mixed, 1, dklen)
 )VX", nullptr};
-const char* const M113[] = {R"VX(def _up(heap, pos, stop=0):
+const char* const M114[] = {R"VX(def _up(heap, pos, stop=0):
     item = heap[pos]
     while pos > stop:
         parent = (pos - 1) >> 1
@@ -13082,7 +13192,7 @@ def merge(*iterables, key=None, reverse=False):
         else:
             heads.pop(best)
 )VX", nullptr};
-const char* const M114[] = {R"VX(import hashlib as _h
+const char* const M115[] = {R"VX(import hashlib as _h
 trans_5C, trans_36 = bytes([x ^ 0x5C for x in range(256)]), bytes([x ^ 0x36 for x in range(256)])
 class HMAC:
     blocksize = 64
@@ -13119,7 +13229,7 @@ def compare_digest(a, b):
     for x, y in zip(a, b if len(a) == len(b) else a): r |= x ^ y
     return r == 0
 )VX", nullptr};
-const char* const M115[] = {R"VX(# Names of HTML entities: HTML 4 and the common ones of HTML 5.
+const char* const M116[] = {R"VX(# Names of HTML entities: HTML 4 and the common ones of HTML 5.
 name2codepoint = {}
 for _p in """AElig 198, Aacute 193, Acirc 194, Agrave 192, Alpha 913, Aring 197, Atilde 195, Auml 196, Beta 914, Ccedil 199, Chi 935, Dagger 8225, Delta 916, ETH 208,
 Eacute 201, Ecirc 202, Egrave 200, Epsilon 917, Eta 919, Euml 203, Gamma 915, Iacute 205, Icirc 206, Igrave 204, Iota 921, Iuml 207, Kappa 922,
@@ -13148,7 +13258,7 @@ html5 = {k + ";": chr(v) for k, v in name2codepoint.items()}
 for _k in """AElig Aacute Acirc Agrave Aring Atilde Auml Ccedil ETH Eacute Ecirc Egrave Euml Iacute Icirc Igrave Iuml Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml THORN Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml""".split(): html5[_k] = chr(name2codepoint[_k])
 html5.update({"AMP;": '&', "apos;": "'", "ast;": '*', "bsol;": '\\', "check;": '\u2713', "colon;": ':', "comma;": ',', "commat;": '@', "COPY;": '\xa9', "cross;": '\u2717', "dash;": '\u2010', "dollar;": '$', "equals;": '=', "excl;": '!', "female;": '\u2640', "grave;": '`', "GT;": '>', "half;": '\xbd', "Hat;": '^', "hyphen;": '\u2010', "lbrace;": '{', "lbrack;": '[', "lcub;": '{', "lowbar;": '_', "lpar;": '(', "lsqb;": '[', "LT;": '<', "male;": '\u2642', "nbsp;": '\xa0', "NewLine;": '\n', "num;": '#', "percnt;": '%', "period;": '.', "phone;": '\u260e', "plus;": '+', "quest;": '?', "QUOT;": '"', "rbrace;": '}', "rbrack;": ']', "rcub;": '}', "REG;": '\xae', "rpar;": ')', "rsqb;": ']', "semi;": ';', "sol;": '/', "star;": '\u2606', "Tab;": '\t', "TRADE;": '\u2122', "verbar;": '|', "vert;": '|'})
 )VX", nullptr};
-const char* const M116[] = {R"VX(import re, html as _html
+const char* const M117[] = {R"VX(import re, html as _html
 _ATTR = re.compile(r"""\s*([^\s/>=][^\s/>=]*)(?:\s*=\s*('[^']*'|"[^"]*"|[^\s>"']*))?""")
 class HTMLParser:
     CDATA_CONTENT_ELEMENTS = ("script", "style")
@@ -13273,7 +13383,7 @@ class HTMLParser:
     def handle_entityref(self, name): pass
     def unknown_decl(self, data): pass
 )VX", nullptr};
-const char* const M117[] = {R"VX(import html.entities as _e, re as _re
+const char* const M118[] = {R"VX(import html.entities as _e, re as _re
 def escape(s, quote=True):
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return s.replace('"', "&quot;").replace("'", "&#x27;") if quote else s
@@ -13290,7 +13400,7 @@ def _one(m):
     return "&" + t
 def unescape(s): return _re.sub(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)", _one, s) if "&" in s else s
 )VX", nullptr};
-const char* const M118[] = {R"VX(# profile: standard
+const char* const M119[] = {R"VX(# profile: standard
 import io, socket, sys as _sys
 from email.message import Message
 from http import HTTPStatus, _phrase as responses
@@ -13534,7 +13644,7 @@ class HTTPSConnection(HTTPConnection):
         name = self._tunnel_host or self.host
         self.sock = (self._context or ssl._create_default_https_context()).wrap_socket(self.sock, server_hostname=name)
 )VX", nullptr};
-const char* const M119[] = {R"VX(# Cookies of HTTP clients (RFC 6265, with the interface of the old RFC 2965 names).
+const char* const M120[] = {R"VX(# Cookies of HTTP clients (RFC 6265, with the interface of the old RFC 2965 names).
 import re, time, copy
 from calendar import timegm
 from urllib.parse import urlparse, quote, unquote
@@ -13775,7 +13885,7 @@ class LWPCookieJar(FileCookieJar):
             c = Cookie(a.get("version"), name, value, a.get("port"), "port_spec" in a, a["domain"], a["domain"].startswith("."), "domain_dot" in a, a["path"], "path_spec" in a, "secure" in a, e, "discard" in a or e is None, a.get("comment"), a.get("commenturl"), rest)
             if (ignore_discard or not c.discard) and (ignore_expires or not c.is_expired()): self.set_cookie(c)
 )VX", nullptr};
-const char* const M120[] = {R"VX(import re
+const char* const M121[] = {R"VX(import re
 class CookieError(Exception): pass
 class Morsel(dict):
     _names = {"expires": "expires", "path": "Path", "comment": "Comment", "domain": "Domain", "max-age": "Max-Age", "secure": "Secure", "httponly": "HttpOnly", "version": "Version", "samesite": "SameSite", "partitioned": "Partitioned"}
@@ -13830,7 +13940,7 @@ class SimpleCookie(BaseCookie):
     def value_decode(self, v): return _unquote(v), v
     def value_encode(self, v): return str(v), _quote(str(v))
 )VX", nullptr};
-const char* const M121[] = {R"VX(# profile: standard
+const char* const M122[] = {R"VX(# profile: standard
 import html, io, os, sys, time, socket, socketserver, email.utils, http.client
 from http import HTTPStatus, _phrase
 from urllib.parse import unquote, quote
@@ -13962,7 +14072,7 @@ def _cli(args):
         try: s.serve_forever()
         except KeyboardInterrupt: print("\nKeyboard interrupt received, exiting.")
 )VX", nullptr};
-const char* const M122[] = {R"VX(# profile: standard
+const char* const M123[] = {R"VX(# profile: standard
 # Short requests: http.get(url) → {"status", "headers", "body"}, and HTTPStatus / HTTPMethod like in Python.
 import enum as _enum
 _CODES = """100 Continue|101 Switching Protocols|102 Processing|103 Early Hints|200 OK|201 Created|202 Accepted|203 Non-Authoritative Information|204 No Content|205 Reset Content|206 Partial Content|207 Multi-Status|208 Already Reported|226 IM Used|300 Multiple Choices|301 Moved Permanently|302 Found|303 See Other|304 Not Modified|305 Use Proxy|307 Temporary Redirect|308 Permanent Redirect|400 Bad Request|401 Unauthorized|402 Payment Required|403 Forbidden|404 Not Found|405 Method Not Allowed|406 Not Acceptable|407 Proxy Authentication Required|408 Request Timeout|409 Conflict|410 Gone|411 Length Required|412 Precondition Failed|413 Content Too Large|414 URI Too Long|415 Unsupported Media Type|416 Range Not Satisfiable|417 Expectation Failed|418 I'm a Teapot|421 Misdirected Request|422 Unprocessable Content|423 Locked|424 Failed Dependency|425 Too Early|426 Upgrade Required|428 Precondition Required|429 Too Many Requests|431 Request Header Fields Too Large|451 Unavailable For Legal Reasons|500 Internal Server Error|501 Not Implemented|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|505 HTTP Version Not Supported|506 Variant Also Negotiates|507 Insufficient Storage|508 Loop Detected|510 Not Extended|511 Network Authentication Required"""
@@ -13984,7 +14094,7 @@ def request(method, url, body="", headers=None, timeout=30):
 def get(url, headers=None): return request("GET", url, "", headers)
 def post(url, body, headers=None): return request("POST", url, body, headers)
 )VX", nullptr};
-const char* const M123[] = {R"VX(from abc import ABCMeta, abstractmethod
+const char* const M124[] = {R"VX(from abc import ABCMeta, abstractmethod
 from importlib.machinery import *
 class Loader(metaclass=ABCMeta):
     def create_module(self, spec): return None
@@ -14012,7 +14122,7 @@ class SourceLoader(ResourceLoader, ExecutionLoader):
     def get_source(self, fullname): return self.get_data(self.get_filename(fullname)).decode("utf-8")
 from importlib.resources.abc import Traversable, ResourceReader, TraversableResources
 )VX", nullptr};
-const char* const M124[] = {R"VX(# Descriptions of modules and how they are found.
+const char* const M125[] = {R"VX(# Descriptions of modules and how they are found.
 import sys
 SOURCE_SUFFIXES, BYTECODE_SUFFIXES, EXTENSION_SUFFIXES = [".vx", ".py"], [], []
 DEBUG_BYTECODE_SUFFIXES = OPTIMIZED_BYTECODE_SUFFIXES = []
@@ -14117,7 +14227,7 @@ class PathFinder:
         return distributions()
 WindowsRegistryFinder = FrozenImporter
 )VX", nullptr};
-const char* const M125[] = {R"VX(# Data about installed packages: name-version.dist-info folders on sys.path.
+const char* const M126[] = {R"VX(# Data about installed packages: name-version.dist-info folders on sys.path.
 import os, re, sys
 from pathlib import Path as _Path
 __all__ = ["Distribution", "DistributionFinder", "PackageMetadata", "PackageNotFoundError", "distribution", "distributions", "entry_points", "files", "metadata", "packages_distributions", "requires", "version"]
@@ -14233,7 +14343,7 @@ def packages_distributions():
         for t in tops: out.setdefault(t, []).append(d.metadata["Name"])
     return out
 )VX", nullptr};
-const char* const M126[] = {R"VX(# Where resources come from.
+const char* const M127[] = {R"VX(# Where resources come from.
 import pathlib
 from importlib.resources.abc import TraversableResources
 class FileReader(TraversableResources):
@@ -14258,7 +14368,7 @@ class MultiplexedPath:
     def is_file(self): return False
     name = property(lambda s: s._paths[0].name)
 )VX", nullptr};
-const char* const M127[] = {R"VX(from abc import ABCMeta, abstractmethod
+const char* const M128[] = {R"VX(from abc import ABCMeta, abstractmethod
 from typing import Protocol, runtime_checkable
 class ResourceReader(metaclass=ABCMeta): pass
 @runtime_checkable
@@ -14276,7 +14386,7 @@ class TraversableResources(ResourceReader):
     @abstractmethod
     def files(self): ...
 )VX", nullptr};
-const char* const M128[] = {R"VX(# Where resources come from.
+const char* const M129[] = {R"VX(# Where resources come from.
 import pathlib
 from importlib.resources.abc import TraversableResources
 class FileReader(TraversableResources):
@@ -14301,7 +14411,7 @@ class MultiplexedPath:
     def is_file(self): return False
     name = property(lambda s: s._paths[0].name)
 )VX", nullptr};
-const char* const M129[] = {R"VX(# Data files inside packages.
+const char* const M130[] = {R"VX(# Data files inside packages.
 from contextlib import contextmanager as _cm
 from pathlib import Path as _Path
 __all__ = ["Package", "Anchor", "as_file", "files", "contents", "is_resource", "open_binary", "open_text", "path", "read_binary", "read_text"]
@@ -14332,7 +14442,7 @@ def path(anchor, *path_names): return as_file(_at(anchor, path_names))
 def is_resource(anchor, *path_names): return _at(anchor, path_names).is_file()
 def contents(anchor, *path_names): return (p.name for p in _at(anchor, path_names).iterdir())
 )VX", nullptr};
-const char* const M130[] = {R"VX(# Helpers for code that loads modules itself.
+const char* const M131[] = {R"VX(# Helpers for code that loads modules itself.
 import sys
 from importlib.machinery import ModuleSpec, SourceFileLoader, PathFinder, BuiltinImporter
 def resolve_name(name, package):
@@ -14449,7 +14559,7 @@ def _spec_of(m):
     if f is None: return ModuleSpec(m.__name__, BuiltinImporter, origin="built-in")
     return spec_from_file_location(m.__name__, f)
 )VX", nullptr};
-const char* const M131[] = {R"VX(# Importing by name.
+const char* const M132[] = {R"VX(# Importing by name.
 import sys
 _import = __import__
 from importlib.machinery import ModuleSpec as _Spec
@@ -14481,7 +14591,7 @@ def reload(module):
     return sys.modules[name]
 from builtins import __import__
 )VX", nullptr};
-const char* const M132[] = {R"VX(import types, enum, functools as _ft, sys, collections as _col
+const char* const M133[] = {R"VX(import types, enum, functools as _ft, sys, collections as _col
 CO_OPTIMIZED, CO_NEWLOCALS, CO_VARARGS, CO_VARKEYWORDS, CO_NESTED, CO_GENERATOR, CO_COROUTINE, CO_ITERABLE_COROUTINE, CO_ASYNC_GENERATOR = 1, 2, 4, 8, 16, 32, 128, 256, 512
 def ismodule(o): return isinstance(o, types.ModuleType)
 def isclass(o): return isinstance(o, type)
@@ -14930,7 +15040,7 @@ def _signature_strip_non_python_syntax(s):
         out.append(part); count += 1
     return ",".join([p.strip() if i else p.strip() for i, p in enumerate(out)]).replace(",", ", "), first
 )VX", nullptr};
-const char* const M133[] = {R"VX(SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
+const char* const M134[] = {R"VX(SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
 class UnsupportedOperation(OSError): pass
 
 class _Memory:
@@ -15186,7 +15296,7 @@ def __getattr__(name):
     raise AttributeError(f"module 'io' has no attribute '{name}'")
 def text_encoding(e, stacklevel=2): return e or "utf-8"
 )VX", nullptr};
-const char* const M134[] = {R"VX(import functools as _f
+const char* const M135[] = {R"VX(import functools as _f
 class AddressValueError(ValueError): pass
 class NetmaskValueError(ValueError): pass
 def _v4(s):
@@ -15398,7 +15508,7 @@ def summarize_address_range(first, last):
         yield (IPv4Network if first.version == 4 else IPv6Network)((a, m - k))
         a += 1 << k
 )VX", nullptr};
-const char* const M135[] = {R"VX(_END = object()
+const char* const M136[] = {R"VX(_END = object()
 
 def count(start=0, step=1):
     for x in (start, step):
@@ -15677,9 +15787,9 @@ def tee(iterable, n=2):
     first = _tee(iterable)
     return (first, *[_tee(first) for _ in range(n - 1)])
 )VX", nullptr};
-const char* const M136[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
-)VX", nullptr};
 const char* const M137[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
+)VX", nullptr};
+const char* const M138[] = {R"VX(from _json import JSONDecoder, JSONDecodeError, JSONEncoder
 def py_encode_basestring(s):
     import json
     return json.dumps(s, ensure_ascii=False)
@@ -15688,7 +15798,7 @@ def py_encode_basestring_ascii(s):
     return json.dumps(s)
 encode_basestring, encode_basestring_ascii = py_encode_basestring, py_encode_basestring_ascii
 )VX", nullptr};
-const char* const M138[] = {R"VX(# Reading one JSON value out of a text at a position.
+const char* const M139[] = {R"VX(# Reading one JSON value out of a text at a position.
 from json.decoder import JSONDecoder as _D, JSONDecodeError as _E
 __all__ = ["make_scanner"]
 def make_scanner(context):
@@ -15702,12 +15812,12 @@ def make_scanner(context):
     return scan_once
 c_make_scanner = py_make_scanner = make_scanner
 )VX", nullptr};
-const char* const M139[] = {R"VX(kwlist = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]
+const char* const M140[] = {R"VX(kwlist = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]
 softkwlist = ["_", "case", "match", "type"]
 def iskeyword(s): return s in kwlist
 def issoftkeyword(s): return s in softkwlist
 )VX", nullptr};
-const char* const M140[] = {R"VX(# Lines of source files, kept in memory.
+const char* const M141[] = {R"VX(# Lines of source files, kept in memory.
 try: import os
 except ImportError: os = None           # the sandbox has no files: only what is loaded already
 __all__ = ["getline", "clearcache", "checkcache", "lazycache"]
@@ -15738,7 +15848,7 @@ def updatecache(filename, module_globals=None):
     return lines
 def lazycache(filename, module_globals): return False
 )VX", nullptr};
-const char* const M141[] = {R"VX(# Number and money formats; VX always runs in the "C" locale with UTF-8 text.
+const char* const M142[] = {R"VX(# Number and money formats; VX always runs in the "C" locale with UTF-8 text.
 import re
 LC_CTYPE, LC_NUMERIC, LC_TIME, LC_COLLATE, LC_MONETARY, LC_MESSAGES, LC_ALL, CHAR_MAX = 0, 1, 2, 3, 4, 5, 6, 127
 class Error(Exception): pass
@@ -15805,7 +15915,7 @@ def atof(s, func=float): return func(delocalize(s))
 def atoi(s): return int(delocalize(s))
 def nl_langinfo(key): return ""
 )VX", nullptr};
-const char* const M142[] = {R"VX(# profile: standard
+const char* const M143[] = {R"VX(# profile: standard
 import logging, logging.handlers, importlib
 def _name(path):
     if not isinstance(path, str): return path
@@ -15892,7 +16002,7 @@ def fileConfig(fname, defaults=None, disable_existing_loggers=True, encoding=Non
         for h in s.get("handlers", "").split(","):
             if h.strip(): o.addHandler(handlers[h.strip()])
 )VX", nullptr};
-const char* const M143[] = {R"VX(# profile: standard
+const char* const M144[] = {R"VX(# profile: standard
 import logging, os, time, re
 DEFAULT_TCP_LOGGING_PORT, SYSLOG_UDP_PORT = 9020, 514
 class BaseRotatingHandler(logging.FileHandler):
@@ -16015,7 +16125,7 @@ class QueueListener:
         self._thread.join()
         self._thread = None
 )VX", nullptr};
-const char* const M144[] = {R"VX(import sys, time, io, traceback as _tb
+const char* const M145[] = {R"VX(import sys, time, io, traceback as _tb
 CRITICAL = FATAL = 50
 ERROR, WARNING, INFO, DEBUG, NOTSET = 40, 30, 20, 10, 0
 WARN = WARNING
@@ -16384,7 +16494,7 @@ def shutdown(handlers=None):
 import atexit
 atexit.register(shutdown)
 )VX", nullptr};
-const char* const M145[] = {R"VX(# The .xz and .lzma formats.
+const char* const M146[] = {R"VX(# The .xz and .lzma formats.
 import io, _pack
 from bz2 import _bytes, _Decompressor, _PackedFile, _text, _all
 FORMAT_AUTO, FORMAT_XZ, FORMAT_ALONE, FORMAT_RAW = 0, 1, 2, 3
@@ -16450,7 +16560,7 @@ def open(filename, mode="rb", *, format=None, check=-1, preset=None, filters=Non
     elif (encoding, errors, newline) != (None, None, None): raise ValueError("Argument 'encoding' not supported in binary mode")
     return _text(LZMAFile(filename, mode.replace("t", ""), format=format, check=check, preset=preset, filters=filters), mode, encoding, errors, newline)
 )VX", nullptr};
-const char* const M146[] = {R"VX(# Plain values as bytes. The format is VX's own (the one of Python changes with every version, too).
+const char* const M147[] = {R"VX(# Plain values as bytes. The format is VX's own (the one of Python changes with every version, too).
 version = 5
 def _write(w, v, depth):
     if depth > 1000: raise ValueError("object too deeply nested to marshal")
@@ -16503,7 +16613,7 @@ def load(file, /, *, allow_code=True):
     if r.p < len(data) and hasattr(file, "seek"): file.seek(r.p - len(data), 1)
     return v
 )VX", nullptr};
-const char* const M147[] = {R"VX(import re
+const char* const M148[] = {R"VX(import re
 _T = """application/javascript js mjs|application/json json|application/manifest+json webmanifest|application/msword doc|application/octet-stream bin exe dll so o obj a|application/pdf pdf|application/postscript ps ai eps|application/rtf rtf|application/vnd.ms-excel xls|application/vnd.ms-powerpoint ppt|application/vnd.openxmlformats-officedocument.wordprocessingml.document docx|application/vnd.openxmlformats-officedocument.spreadsheetml.sheet xlsx|application/vnd.openxmlformats-officedocument.presentationml.presentation pptx|application/wasm wasm|application/x-tar tar|application/x-sh sh|application/xml xsl rdf wsdl|application/zip zip|application/x-7z-compressed 7z|application/vnd.android.package-archive apk|audio/aac aac|audio/mp4 m4a|audio/mpeg mp3 mp2|audio/ogg ogg oga opus|audio/x-wav wav|audio/flac flac|image/avif avif|image/bmp bmp|image/gif gif|image/jpeg jpg jpeg jpe|image/png png|image/svg+xml svg|image/tiff tiff tif|image/vnd.microsoft.icon ico|image/webp webp|text/css css|text/csv csv|text/html html htm|text/markdown md markdown|text/plain txt bat c h ksh pl srt|text/x-python py|text/x-vx vx|text/xml xml|text/calendar ics|text/tab-separated-values tsv|video/mp4 mp4|video/mpeg mpeg mpg|video/quicktime mov qt|video/webm webm|video/x-msvideo avi|video/x-matroska mkv|font/ttf ttf|font/otf otf|font/woff woff|font/woff2 woff2"""
 types_map = {}
 for _l in _T.split("|"):
@@ -16533,7 +16643,7 @@ def guess_all_extensions(t, strict=True): return [e for e, x in types_map.items(
 def guess_extension(t, strict=True): return next(iter(guess_all_extensions(t)), None)
 def add_type(t, ext, strict=True): types_map[ext] = t
 )VX", nullptr};
-const char* const M148[] = {R"VX(# profile: standard
+const char* const M149[] = {R"VX(# profile: standard
 # Files as memory. VX reads the file when the map is made and writes changes back on flush() and close().
 import os
 ACCESS_DEFAULT, ACCESS_READ, ACCESS_WRITE, ACCESS_COPY = 0, 1, 2, 3
@@ -16616,7 +16726,7 @@ class mmap:
     def madvise(self, *a): pass
     def resize(self, n): raise SystemError("mmap: resizing not available")
 )VX", nullptr};
-const char* const M149[] = {R"VX("""Movement and control: values that follow others without jumps, controllers, curves.
+const char* const M150[] = {R"VX("""Movement and control: values that follow others without jumps, controllers, curves.
 
     from motion import PID, Smooth, Spring, Curve
     height = Smooth(0, time=0.4)            # in update(dt):  camera_y = height.to(player.y, dt)
@@ -16780,7 +16890,7 @@ class Curve:
         q = 1 - k
         return Y[a] * (1 + 2 * k) * q * q + self.m[a] * h * k * q * q + Y[b] * k * k * (3 - 2 * k) - self.m[b] * h * k * k * q
 )VX", nullptr};
-const char* const M150[] = {R"VX(# profile: standard
+const char* const M151[] = {R"VX(# profile: standard
 """Names of the module for the Windows console. Reading single keys and locking files are not there yet."""
 import sys as _sys
 if _sys.platform != "win32": raise ModuleNotFoundError("No module named 'msvcrt'", name="msvcrt")
@@ -16796,7 +16906,7 @@ def _not_yet(name):
 getch, getche, getwch, getwche, ungetch, ungetwch, putch, putwch, locking = [_not_yet(n) for n in "getch getche getwch getwche ungetch ungetwch putch putwch locking".split()]
 def heapmin(): pass
 )VX", nullptr};
-const char* const M151[] = {R"VX(# profile: standard
+const char* const M152[] = {R"VX(# profile: standard
 # VX cannot start copies of itself: one process only. The shared objects work between threads.
 import os, threading as _t
 from threading import Lock, RLock, Condition, Semaphore, BoundedSemaphore, Event, Barrier
@@ -16838,7 +16948,7 @@ class _Context:
     def __getattr__(self, n): return globals()[n]
 def get_context(method=None): return _Context()
 )VX", nullptr};
-const char* const M152[] = {R"VX(# profile: standard
+const char* const M153[] = {R"VX(# profile: standard
 # Names and passwords from ~/.netrc.
 import os, shlex
 __all__ = ["netrc", "NetrcParseError"]
@@ -16883,7 +16993,7 @@ class netrc:
     def authenticators(self, host): return self.hosts.get(host) or self.hosts.get("default")
     def __repr__(self): return "".join([f"machine {h}\n\tlogin {l}\n" + (f"\taccount {a}\n" if a else "") + f"\tpassword {p}\n" for h, (l, a, p) in self.hosts.items()] + [f"macdef {m}\n{''.join(b)}\n" for m, b in self.macros.items()])
 )VX", nullptr};
-const char* const M153[] = {R"VX(from abc import ABCMeta
+const char* const M154[] = {R"VX(from abc import ABCMeta
 class _Num(ABCMeta):
     def __subclasscheck__(cls, c): return super().__subclasscheck__(c) or any(b.__name__ in cls._natural for b in c.__mro__)
 class Number(metaclass=_Num): _natural = ("int", "float", "complex", "bool", "Decimal", "Fraction")
@@ -16892,7 +17002,7 @@ class Real(Complex): _natural = ("int", "float", "bool", "Fraction")
 class Rational(Real): _natural = ("int", "bool", "Fraction")
 class Integral(Rational): _natural = ("int", "bool")
 )VX", nullptr};
-const char* const M154[] = {R"VX(def lt(a, b): return a < b
+const char* const M155[] = {R"VX(def lt(a, b): return a < b
 def le(a, b): return a <= b
 def eq(a, b): return a == b
 def ne(a, b): return a != b
@@ -17035,7 +17145,7 @@ __all__ = [n for n in list(globals()) if not n.startswith("_")]
 for _n in __all__:                              # operator.__add__ and so on
     if _n not in ("attrgetter", "itemgetter", "methodcaller", "countOf", "indexOf", "length_hint", "is_", "is_not", "truth"): globals()[f"__{_n.strip('_')}__"] = globals()[_n]
 )VX", nullptr};
-const char* const M155[] = {R"VX(# Command-line options, the older module (argparse is the newer one).
+const char* const M156[] = {R"VX(# Command-line options, the older module (argparse is the newer one).
 import sys, os, textwrap
 from gettext import gettext as _, ngettext
 __all__ = ["Option", "make_option", "SUPPRESS_HELP", "SUPPRESS_USAGE", "Values", "OptionContainer", "OptionGroup", "OptionParser", "HelpFormatter", "IndentedHelpFormatter", "TitledHelpFormatter", "OptParseError", "OptionError", "OptionConflictError", "OptionValueError", "BadOptionError", "check_choice"]
@@ -17382,7 +17492,7 @@ def _match_abbrev(s, wordmap):
     if len(hits) == 1: return hits[0]
     raise AmbiguousOptionError(s, hits) if hits else BadOptionError(s)
 )VX", nullptr};
-const char* const M156[] = {R"VX(# Paths as text (str or bytes). The functions that look at the disk need the standard profile.
+const char* const M157[] = {R"VX(# Paths as text (str or bytes). The functions that look at the disk need the standard profile.
 import sys
 _nt = __name__ == "ntpath" or __name__ != "posixpath" and sys.platform == "win32"
 _real_nt = _nt and sys.platform == "win32"
@@ -17738,7 +17848,7 @@ def relpath(path, start=None):
     out = sep.join([".."] * (len(a) - i) + b[i:]) or "."
     return _raw(out) if raw else out
 )VX", nullptr};
-const char* const M157[] = {R"VX(# profile: standard
+const char* const M158[] = {R"VX(# profile: standard
 # Operating system: files and folders, environment, the process. `args`, `env`, `cwd`, `platform` and `arch` are VX additions.
 import _os, sys
 import os.path as path
@@ -17997,7 +18107,7 @@ supports_follow_symlinks = {stat}
 supports_dir_fd = set()
 supports_fd = set()
 )VX", nullptr};
-const char* const M158[] = {R"VX(# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
+const char* const M159[] = {R"VX(# Paths as objects. PurePath works everywhere; the methods of Path that look at the disk need the standard profile.
 import os.path as _p, sys as _sys
 
 class PurePath:
@@ -18240,7 +18350,7 @@ class WindowsPath(Path, PureWindowsPath):
     _nt = True
 UnsupportedOperation = NotImplementedError
 )VX", nullptr};
-const char* const M159[] = {R"VX(# See bdb: a debugger is not available in VX.
+const char* const M160[] = {R"VX(# See bdb: a debugger is not available in VX.
 import bdb
 class Restart(Exception): pass
 class Pdb(bdb.Bdb):
@@ -18249,7 +18359,7 @@ def set_trace(*, header=None): raise NotImplementedError("VX has no debugger hoo
 def post_mortem(t=None): import traceback; traceback.print_exc()
 pm = run = runcall = runeval = set_trace
 )VX", nullptr};
-const char* const M160[] = {R"VX(# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
+const char* const M161[] = {R"VX(# Python's pickle format, protocols 0 to 5. As in Python: loading data from a stranger can run any code this program may run.
 import struct as _s, sys as _sys
 from copyreg import _object__reduce_ex__ as _reduce_any, dispatch_table, _extension_registry, _inverted_registry, _restore
 HIGHEST_PROTOCOL, DEFAULT_PROTOCOL, format_version = 5, 4, "4.0"
@@ -18707,7 +18817,7 @@ bytes_types = (bytes, bytearray)
 INT, BININT, BININT1, BININT2, LONG, LONG1, LONG4, STRING, BINSTRING, SHORT_BINSTRING, BINBYTES, SHORT_BINBYTES, BINBYTES8, BYTEARRAY8, NEXT_BUFFER, READONLY_BUFFER, NONE, NEWTRUE, NEWFALSE, UNICODE, SHORT_BINUNICODE, BINUNICODE, BINUNICODE8, FLOAT, BINFLOAT, EMPTY_LIST, APPEND, APPENDS, LIST, EMPTY_TUPLE, TUPLE, TUPLE1, TUPLE2, TUPLE3, EMPTY_DICT, DICT, SETITEM, SETITEMS, EMPTY_SET, ADDITEMS, FROZENSET, POP, DUP, MARK, POP_MARK, GET, BINGET, LONG_BINGET, PUT, BINPUT, LONG_BINPUT, MEMOIZE, EXT1, EXT2, EXT4, GLOBAL, STACK_GLOBAL, REDUCE, BUILD, INST, OBJ, NEWOBJ, NEWOBJ_EX, PROTO, STOP, FRAME, PERSID, BINPERSID = b"I", b"J", b"K", b"M", b"L", b"\x8a", b"\x8b", b"S", b"T", b"U", b"B", b"C", b"\x8e", b"\x96", b"\x97", b"\x98", b"N", b"\x88", b"\x89", b"V", b"\x8c", b"X", b"\x8d", b"F", b"G", b"]", b"a", b"e", b"l", b")", b"t", b"\x85", b"\x86", b"\x87", b"}", b"d", b"s", b"u", b"\x8f", b"\x90", b"\x91", b"0", b"2", b"(", b"1", b"g", b"h", b"j", b"p", b"q", b"r", b"\x94", b"\x82", b"\x83", b"\x84", b"c", b"\x93", b"R", b"b", b"i", b"o", b"\x81", b"\x92", b"\x80", b".", b"\x95", b"P", b"Q"
 TRUE, FALSE = b"I01\n", b"I00\n"
 )VX", nullptr};
-const char* const M161[] = {R"VX("""Tools for pickles: the table of opcodes, a disassembler, and an optimizer that drops memo writes nobody reads."""
+const char* const M162[] = {R"VX("""Tools for pickles: the table of opcodes, a disassembler, and an optimizer that drops memo writes nobody reads."""
 import codecs, io, re, struct, sys
 __all__ = ["dis", "genops", "optimize"]
 bytes_types = (bytes, bytearray)
@@ -18994,7 +19104,7 @@ def dis(pickle, out=None, memo=None, indentlevel=4, annotate=0):
     if stack: raise ValueError(f"stack not empty after STOP: {stack!r}")
 
 )VX", nullptr};
-const char* const M162[] = {R"VX(# Finding modules inside packages.
+const char* const M163[] = {R"VX(# Finding modules inside packages.
 import os, sys
 from collections import namedtuple as _nt
 __all__ = ["get_importer", "iter_importers", "walk_packages", "iter_modules", "get_data", "resolve_name", "extend_path", "ModuleInfo"]
@@ -19063,7 +19173,7 @@ def extend_path(path, name):
         if os.path.isdir(p) and p not in path: path.append(p)
     return path
 )VX", nullptr};
-const char* const M163[] = {R"VX(# What the program runs on.
+const char* const M164[] = {R"VX(# What the program runs on.
 import os, sys
 from collections import namedtuple as _nt
 _U = _nt("uname_result", "system node release version machine processor")
@@ -19107,7 +19217,7 @@ def freedesktop_os_release():
         except OSError: pass
     raise OSError("Unable to read files /etc/os-release, /usr/lib/os-release")
 )VX", nullptr};
-const char* const M164[] = {R"VX(# Property lists (Apple): XML and binary.
+const char* const M165[] = {R"VX(# Property lists (Apple): XML and binary.
 import datetime, re, struct, binascii, io
 from xml.sax.saxutils import escape as _escape
 __all__ = ["InvalidFileException", "FMT_XML", "FMT_BINARY", "load", "dump", "loads", "dumps", "UID"]
@@ -19312,7 +19422,7 @@ def dumps(value, *, fmt=FMT_XML, skipkeys=False, sort_keys=True, aware_datetime=
     return _HEAD + ("\n".join(out) + "\n</plist>\n").encode()
 def dump(value, fp, *, fmt=FMT_XML, sort_keys=True, skipkeys=False, aware_datetime=False): fp.write(dumps(value, fmt=fmt, sort_keys=sort_keys, skipkeys=skipkeys, aware_datetime=aware_datetime))
 )VX", nullptr};
-const char* const M165[] = {R"VX(import io as _io
+const char* const M166[] = {R"VX(import io as _io
 def pprint(object, stream=None, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): PrettyPrinter(indent, width, depth, stream, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pprint(object)
 def pp(object, *args, sort_dicts=False, **kw): pprint(object, *args, sort_dicts=sort_dicts, **kw)
 def pformat(object, indent=1, width=80, depth=None, *, compact=False, sort_dicts=True, underscore_numbers=False): return PrettyPrinter(indent, width, depth, compact=compact, sort_dicts=sort_dicts, underscore_numbers=underscore_numbers).pformat(object)
@@ -19488,7 +19598,222 @@ class PrettyPrinter:
         if cur: chunks.append(repr(cur))
         out.write(("(" if p else "") + ("\n" + " " * at).join(chunks) + (")" if p else ""))
 )VX", nullptr};
-const char* const M166[] = {R"VX(# profile: standard
+const char* const M167[] = {R"VX(# The same as cProfile: VX has one profiler.
+from cProfile import Profile, run, runctx, main, _cli
+__all__ = ["run", "runctx", "Profile"]
+)VX", nullptr};
+const char* const M168[] = {R"VX(# Reads and prints what cProfile measured.
+import sys, time, marshal
+from functools import cmp_to_key
+
+__all__ = ["Stats", "SortKey", "FunctionProfile", "StatsProfile"]
+
+class SortKey(str):
+    pass
+for _n, _v in (("CALLS", "calls"), ("CUMULATIVE", "cumulative"), ("FILENAME", "filename"), ("LINE", "line"), ("NAME", "name"), ("NFL", "nfl"), ("PCALLS", "pcalls"), ("STDNAME", "stdname"), ("TIME", "time")):
+    setattr(SortKey, _n, SortKey(_v))
+
+class FunctionProfile:
+    def __init__(self, ncalls, tottime, percall_tottime, cumtime, percall_cumtime, file_name, line_number):
+        self.ncalls, self.tottime, self.percall_tottime, self.cumtime, self.percall_cumtime, self.file_name, self.line_number = ncalls, tottime, percall_tottime, cumtime, percall_cumtime, file_name, line_number
+
+class StatsProfile:
+    def __init__(self, total_tt, func_profiles): self.total_tt, self.func_profiles = total_tt, func_profiles
+
+class Stats:
+    # name → what is compared, whether the largest is first, what is printed
+    sort_arg_dict_default = {
+        "calls": (((1, -1),), "call count"), "ncalls": (((1, -1),), "call count"),
+        "cumtime": (((3, -1),), "cumulative time"), "cumulative": (((3, -1),), "cumulative time"),
+        "filename": (((4, 1),), "file name"), "line": (((5, 1),), "line number"), "module": (((4, 1),), "file name"),
+        "name": (((6, 1),), "function name"), "nfl": (((6, 1), (4, 1), (5, 1)), "name/file/line"),
+        "pcalls": (((0, -1),), "primitive call count"), "stdname": (((7, 1),), "standard name"),
+        "time": (((2, -1),), "internal time"), "tottime": (((2, -1),), "internal time"),
+    }
+
+    def __init__(self, *args, stream=None):
+        self.stream = stream or sys.stdout
+        self.files, self.fcn_list, self.all_callees = [], None, None
+        self.total_tt = self.total_calls = self.prim_calls = self.max_name_len = 0
+        self.top_level, self.stats, self.sort_type = set(), {}, None
+        if args:
+            self.load_stats(args[0])
+            self.get_top_level_stats()
+            self.add(*args[1:])
+
+    def load_stats(self, arg):
+        if isinstance(arg, str):
+            with open(arg, "rb") as f: self.stats = marshal.load(f)
+            self.files = [arg]
+        elif hasattr(arg, "create_stats"):
+            arg.create_stats()
+            self.stats = arg.stats
+        elif isinstance(arg, Stats): self.stats = dict(arg.stats)
+        else: raise TypeError(f"Cannot create or construct a {self.__class__!r} object from {arg!r}")
+
+    def get_top_level_stats(self):
+        self.total_calls = self.prim_calls = self.total_tt = 0
+        self.top_level = set()
+        for func, (cc, nc, tt, ct, callers) in self.stats.items():
+            self.total_calls += nc
+            self.prim_calls += cc
+            self.total_tt += tt
+            if not callers: self.top_level.add(func)
+            self.max_name_len = max(self.max_name_len, len(func_std_string(func)))
+
+    def add(self, *others):
+        for o in others:
+            if not isinstance(o, Stats): o = Stats(o)
+            self.files += o.files
+            for func, s in o.stats.items(): self.stats[func] = add_func_stats(self.stats[func], s) if func in self.stats else s
+        if others:
+            self.fcn_list = None
+            self.get_top_level_stats()
+        return self
+
+    def dump_stats(self, filename):
+        with open(filename, "wb") as f: marshal.dump(self.stats, f)
+
+    def sort_stats(self, *field):
+        if not field:
+            self.fcn_list = None
+            return self
+        if len(field) == 1 and isinstance(field[0], int):
+            field = [{-1: "stdname", 0: "calls", 1: "time", 2: "cumulative"}[field[0]]]
+        parts, names = [], []
+        for f in field:
+            hits = [k for k in self.sort_arg_dict_default if k == f] or [k for k in self.sort_arg_dict_default if k.startswith(f)]
+            if not hits or len({self.sort_arg_dict_default[k][1] for k in hits}) > 1: raise KeyError(f)
+            how, name = self.sort_arg_dict_default[hits[0]]
+            parts += how
+            names.append(name)
+        self.sort_type = ", ".join(names)
+        rows = [(cc, nc, tt, ct) + func + (func_std_string(func), func) for func, (cc, nc, tt, ct, callers) in self.stats.items()]
+        def compare(a, b):
+            for i, way in parts:
+                if a[i] < b[i]: return -way
+                if a[i] > b[i]: return way
+            return 0
+        rows.sort(key=cmp_to_key(compare))
+        self.fcn_list = [r[-1] for r in rows]
+        return self
+
+    def reverse_order(self):
+        if self.fcn_list: self.fcn_list.reverse()
+        return self
+
+    def strip_dirs(self):
+        new = {}
+        self.max_name_len = 0
+        for func, (cc, nc, tt, ct, callers) in self.stats.items():
+            f = func_strip_path(func)
+            c = {}
+            for k, v in callers.items():
+                k = func_strip_path(k)
+                c[k] = tuple(a + b for a, b in zip(c[k], v)) if k in c else v
+            s = (cc, nc, tt, ct, c)
+            new[f] = add_func_stats(new[f], s) if f in new else s
+            self.max_name_len = max(self.max_name_len, len(func_std_string(f)))
+        self.top_level = {func_strip_path(f) for f in self.top_level}
+        self.stats, self.fcn_list, self.all_callees = new, None, None
+        return self
+
+    def calc_callees(self):
+        if self.all_callees: return
+        self.all_callees = {f: {} for f in self.stats}
+        for func, s in self.stats.items():
+            for caller, v in s[4].items(): self.all_callees.setdefault(caller, {})[func] = v
+
+    def _some(self, args):
+        import re
+        rows, said = (self.fcn_list[:], f"   Ordered by: {self.sort_type}\n") if self.fcn_list else (list(self.stats), "   Random listing order was used\n")
+        for a in args:
+            before = len(rows)
+            if isinstance(a, str): rows = [f for f in rows if re.search(a, func_std_string(f))]
+            elif isinstance(a, float) and 0 <= a < 1: rows = rows[:int(before * a + 0.5)]
+            elif isinstance(a, int): rows = rows[:a]
+            if len(rows) != before: said += f"   List reduced from {before!r} to {len(rows)!r} due to restriction <{a!r}>\n"
+        width = max([len(func_std_string(f)) for f in rows] or [0]) + 2 if rows and len(rows) < len(self.stats) else self.max_name_len
+        if rows: print(said, file=self.stream)
+        return width, rows
+
+    def print_stats(self, *amount):
+        for f in self.files: print(f, file=self.stream)
+        if self.files: print(file=self.stream)
+        for f in sorted(self.top_level): print(" " * 8, func_get_function_name(f), file=self.stream)
+        print(" " * 8, self.total_calls, "function calls", end=" ", file=self.stream)
+        if self.total_calls != self.prim_calls: print("(%d primitive calls)" % self.prim_calls, end=" ", file=self.stream)
+        print("in %.3f seconds" % self.total_tt, file=self.stream)
+        print(file=self.stream)
+        _, rows = self._some(amount)
+        if rows:
+            print("   ncalls  tottime  percall  cumtime  percall", end=" ", file=self.stream)
+            print("filename:lineno(function)", file=self.stream)
+            for f in rows: self.print_line(f)
+            print(file=self.stream)
+            print(file=self.stream)
+        return self
+
+    def print_line(self, func):
+        cc, nc, tt, ct, callers = self.stats[func]
+        c = str(nc) if nc == cc else f"{nc}/{cc}"
+        print(c.rjust(9), f8(tt), f8(tt / nc) if nc else " " * 8, f8(ct), f8(ct / cc) if cc else " " * 8, func_std_string(func), file=self.stream)
+
+    def print_callees(self, *amount):
+        width, rows = self._some(amount)
+        if rows:
+            self.calc_callees()
+            self._heading(width, "called...")
+            for f in rows: self._calls(width, f, self.all_callees.get(f, {}), "->")
+            print(file=self.stream)
+            print(file=self.stream)
+        return self
+
+    def print_callers(self, *amount):
+        width, rows = self._some(amount)
+        if rows:
+            self._heading(width, "was called by...")
+            for f in rows: self._calls(width, f, self.stats[f][4], "<-")
+            print(file=self.stream)
+            print(file=self.stream)
+        return self
+
+    def _heading(self, width, title):
+        print("Function ".ljust(width) + title, file=self.stream)
+        print(" " * width + "    ncalls  tottime  cumtime", file=self.stream)
+
+    def _calls(self, width, source, calls, arrow):
+        print(func_std_string(source).ljust(width) + arrow, end=" ", file=self.stream)
+        if not calls:
+            print(file=self.stream)
+            return
+        indent = ""
+        for f in sorted(calls):
+            nc, cc, tt, ct = calls[f]
+            n = str(nc) if nc == cc else f"{nc}/{cc}"
+            print(indent * (width + 1) + "%s %s %s  %s" % (n.rjust(7 + 2 * len(indent)), f8(tt), f8(ct), func_std_string(f)), file=self.stream)
+            indent = " "
+
+    def get_stats_profile(self):
+        r = {}
+        for func in self.fcn_list or list(self.stats):
+            cc, nc, tt, ct, callers = self.stats[func]
+            r[func[2]] = FunctionProfile(str(nc) if nc == cc else f"{nc}/{cc}", float(f8(tt)), float(f8(tt / nc)) if nc else 0, float(f8(ct)), float(f8(ct / cc)) if cc else 0, func[0], func[1])
+        return StatsProfile(float(f8(self.total_tt)), r)
+
+def add_func_stats(a, b):
+    callers = dict(a[4])
+    for k, v in b[4].items(): callers[k] = tuple(x + y for x, y in zip(callers[k], v)) if k in callers else v
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], callers)
+
+def func_strip_path(f): return f[0].replace("\\", "/").rsplit("/", 1)[-1], f[1], f[2]
+def func_get_function_name(f): return f[2]
+def func_std_string(f):
+    if f[:2] == ("~", 0): return "{%s}" % f[2][1:-1] if f[2].startswith("<") and f[2].endswith(">") else f[2]
+    return "%s:%d(%s)" % f
+def f8(x): return "%8.3f" % x
+)VX", nullptr};
+const char* const M169[] = {R"VX(# profile: standard
 # Users of the system.
 from collections import namedtuple as _nt
 struct_passwd = _nt("struct_passwd", "pw_name pw_passwd pw_uid pw_gid pw_gecos pw_dir pw_shell", module="pwd")
@@ -19508,7 +19833,7 @@ def getpwnam(name):
         if p.pw_name == name: return p
     raise KeyError(f"getpwnam(): name not found: {name!r}")
 )VX", nullptr};
-const char* const M167[] = {R"VX(# profile: standard
+const char* const M170[] = {R"VX(# profile: standard
 """Checks Python and VX files and writes them in compiled form (the format is that of marshal in VX, CPython cannot read it)."""
 import builtins, enum, marshal, os, sys, traceback
 __all__ = ["compile", "main", "PyCompileError", "PycInvalidationMode"]
@@ -19549,7 +19874,7 @@ def main():
     return failed
 if __name__ == "__main__": sys.exit(main())
 )VX", nullptr};
-const char* const M168[] = {R"VX(# profile: standard
+const char* const M171[] = {R"VX(# profile: standard
 import threading, heapq as _h
 from collections import deque as _deque
 from time import monotonic as _now
@@ -19616,7 +19941,7 @@ class LifoQueue(Queue):
     def _get(self): return self.queue.pop()
 SimpleQueue = Queue
 )VX", nullptr};
-const char* const M169[] = {R"VX(import re
+const char* const M172[] = {R"VX(import re
 def decodestring(s, header=False):
     s = s.encode() if isinstance(s, str) else s
     if header: s = s.replace(b"_", b" ")
@@ -19643,7 +19968,7 @@ def encodestring(s, quotetabs=False, header=False, _width=76):
         out.append(cur + "\n")
     return "".join(out)[:-1].encode()
 )VX", nullptr};
-const char* const M170[] = {R"VX(import enum as _enum
+const char* const M173[] = {R"VX(import enum as _enum
 class RegexFlag(_enum.IntFlag):
     NOFLAG, IGNORECASE, LOCALE, MULTILINE, DOTALL, UNICODE, VERBOSE, DEBUG, ASCII = 0, 2, 4, 8, 16, 32, 64, 128, 256
     I, L, M, S, U, X, A = 2, 4, 8, 16, 32, 64, 256
@@ -19868,7 +20193,7 @@ def purge(): _cache.clear()
 _SPECIAL = {ord(c): "\\" + c for c in "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"}
 def escape(s): return s.translate(_SPECIAL) if isinstance(s, str) else s.decode("latin-1").translate(_SPECIAL).encode("latin-1")
 )VX", nullptr};
-const char* const M171[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
+const char* const M174[] = {R"VX(# Short representations of large objects, and a guard against endless recursion in __repr__.
 from itertools import islice
 __all__ = ["Repr", "repr", "recursive_repr"]
 _repr = repr
@@ -19952,7 +20277,7 @@ class Repr:
 aRepr = Repr()
 repr = aRepr.repr
 )VX", nullptr};
-const char* const M172[] = {R"VX(# Running modules as programs (vx -m name).
+const char* const M175[] = {R"VX(# Running modules as programs (vx -m name).
 import sys
 def _source(name):
     for d in sys.path:
@@ -19991,7 +20316,7 @@ def _main(name):
         raise SystemExit(f"vx: module {name!r} cannot be run as a program")
     raise SystemExit(m._cli(sys.argv[1:]))
 )VX", nullptr};
-const char* const M173[] = {R"VX(# Events at given times.
+const char* const M176[] = {R"VX(# Events at given times.
 import time, heapq, threading
 from collections import namedtuple as _nt
 from itertools import count as _count
@@ -20032,7 +20357,7 @@ class scheduler:
     @property
     def queue(self): return sorted(self._queue)
 )VX", nullptr};
-const char* const M174[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
+const char* const M177[] = {R"VX(# Random numbers for passwords and tokens, from the operating system.
 from hmac import compare_digest
 from random import SystemRandom
 DEFAULT_ENTROPY = 32
@@ -20050,7 +20375,7 @@ def token_urlsafe(n=None):
     import base64
     return base64.urlsafe_b64encode(token_bytes(n)).rstrip(b"=").decode()
 )VX", nullptr};
-const char* const M175[] = {R"VX(# profile: standard
+const char* const M178[] = {R"VX(# profile: standard
 import _socket as _s
 error = OSError
 def _fd(x): return x if isinstance(x, int) else x.fileno()
@@ -20061,7 +20386,7 @@ def select(rlist, wlist, xlist, timeout=None):
     got = dict(_s.poll(list(want.items()), timeout))
     return [x for x in rlist if got.get(_fd(x), 0) & 1], [x for x in wlist if got.get(_fd(x), 0) & 2], []
 )VX", nullptr};
-const char* const M176[] = {R"VX(# profile: standard
+const char* const M179[] = {R"VX(# profile: standard
 import _socket as _s
 from collections import namedtuple
 EVENT_READ, EVENT_WRITE = 1, 2
@@ -20091,7 +20416,7 @@ class BaseSelector:
 class DefaultSelector(BaseSelector): pass
 SelectSelector = PollSelector = DefaultSelector
 )VX", nullptr};
-const char* const M177[] = {R"VX(# profile: standard
+const char* const M180[] = {R"VX(# profile: standard
 # A dict on disk: texts are keys, any object that can be pickled is a value.
 import collections.abc, pickle, io
 __all__ = ["Shelf", "BsdDbShelf", "DbfilenameShelf", "open"]
@@ -20144,7 +20469,7 @@ class DbfilenameShelf(Shelf):
         self.dict.clear()
 def open(filename, flag="c", protocol=None, writeback=False): return DbfilenameShelf(filename, flag, protocol, writeback)
 )VX", nullptr};
-const char* const M178[] = {R"VX(import re as _re
+const char* const M181[] = {R"VX(import re as _re
 def quote(s):
     if not s: return "''"
     return s if s.isascii() and _re.fullmatch(r"[\w@%+=:,./-]+", s) else "'" + s.replace("'", "'\"'\"'") + "'"
@@ -20231,7 +20556,7 @@ def split(s, comments=False, posix=True):
     if not comments: l.commenters = ""
     return list(l)
 )VX", nullptr};
-const char* const M179[] = {R"VX(# profile: standard
+const char* const M182[] = {R"VX(# profile: standard
 """Copying, moving, removing and archiving files and whole folders."""
 import os, sys, stat, errno, fnmatch, collections
 __all__ = ["copyfileobj", "copyfile", "copymode", "copystat", "copy", "copy2", "copytree", "move", "rmtree", "Error", "SpecialFileError", "ExecError", "make_archive", "get_archive_formats", "register_archive_format", "unregister_archive_format",
@@ -20641,7 +20966,7 @@ def which(cmd, mode=os.F_OK | os.X_OK, path=None):
             if _access_check(p, mode): return p
     return None
 )VX", nullptr};
-const char* const M180[] = {R"VX(# Signals: handlers set here run when this program raises the signal itself; the operating system's Ctrl+C ends a program with KeyboardInterrupt.
+const char* const M183[] = {R"VX(# Signals: handlers set here run when this program raises the signal itself; the operating system's Ctrl+C ends a program with KeyboardInterrupt.
 import enum as _e, os, sys
 class Signals(_e.IntEnum):
     SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV, SIGUSR2, SIGPIPE, SIGALRM, SIGTERM = range(1, 16)
@@ -20684,7 +21009,7 @@ def alarm(seconds, /): raise NotImplementedError("signal.alarm() is not supporte
 def setitimer(which, seconds, interval=0.0, /): raise NotImplementedError("signal.setitimer() is not supported; use threading.Timer")
 def pause(): raise NotImplementedError("signal.pause() is not supported")
 )VX", nullptr};
-const char* const M181[] = {R"VX(# profile: standard
+const char* const M184[] = {R"VX(# profile: standard
 # Sending mail (RFC 5321).
 import socket, ssl, base64, hmac, re, io, copy, email.utils, email.generator, email.message
 __all__ = ["SMTPException", "SMTPNotSupportedError", "SMTPServerDisconnected", "SMTPResponseException", "SMTPSenderRefused", "SMTPRecipientsRefused", "SMTPDataError", "SMTPConnectError", "SMTPHeloError", "SMTPAuthenticationError", "quoteaddr", "quotedata", "SMTP", "SMTP_SSL"]
@@ -20901,7 +21226,7 @@ class SMTP_SSL(SMTP):
         SMTP.__init__(self, host, port, local_hostname, timeout, source_address)
     def _get_socket(self, host, port, timeout): return self.context.wrap_socket(super()._get_socket(host, port, timeout), server_hostname=self._host)
 )VX", nullptr};
-const char* const M182[] = {R"VX(# profile: standard
+const char* const M185[] = {R"VX(# profile: standard
 # Sockets like in Python, plus the short VX functions connect / listen / accept / send / recv / close.
 import _socket as _s, enum as _enum, io as _io, sys as _sys
 _win = _sys.platform == "win32"
@@ -21089,7 +21414,7 @@ def recv(fd, size=65536): return _s.recv(fd, size).decode("utf-8", "replace")
 def recv_bytes(fd, size=65536): return _s.recv(fd, size)
 def close(fd): _s.close(fd)
 )VX", nullptr};
-const char* const M183[] = {R"VX(# profile: standard
+const char* const M186[] = {R"VX(# profile: standard
 import socket, sys, threading, selectors
 class BaseServer:
     timeout = None
@@ -21206,10 +21531,10 @@ class DatagramRequestHandler(BaseRequestHandler):
         self.rfile, self.wfile = io.BytesIO(self.packet), io.BytesIO()
     def finish(self): self.socket.sendto(self.wfile.getvalue(), self.client_address)
 )VX", nullptr};
-const char* const M184[] = {R"VX(# profile: standard
+const char* const M187[] = {R"VX(# profile: standard
 from sqlite3 import *
 )VX", nullptr};
-const char* const M185[] = {R"VX(# profile: standard
+const char* const M188[] = {R"VX(# profile: standard
 import _sqlite3 as _s, _collections_abc as _abc
 class Warning(Exception): pass
 class Error(Exception): sqlite_errorcode = sqlite_errorname = None
@@ -21408,7 +21733,7 @@ class Connection:
     def __exit__(self, t, v, tb): self.commit() if t is None else self.rollback()
 def connect(database, timeout=5.0, *a, factory=Connection, **kw): return (factory or Connection)(database, timeout, *a, **kw)
 )VX", nullptr};
-const char* const M186[] = {R"VX(# profile: standard
+const char* const M189[] = {R"VX(# profile: standard
 # TLS for clients, by the OpenSSL of the system.
 import _socket as _s, socket as _so, enum as _enum
 class SSLError(OSError): pass
@@ -21468,7 +21793,7 @@ def _create_unverified_context(*a, **kw):
 _create_default_https_context = create_default_context
 def wrap_socket(sock, **kw): return create_default_context().wrap_socket(sock, **kw)
 )VX", nullptr};
-const char* const M187[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
+const char* const M190[] = {R"VX(S_IFDIR, S_IFCHR, S_IFBLK, S_IFREG, S_IFIFO, S_IFLNK, S_IFSOCK = 0o040000, 0o020000, 0o060000, 0o100000, 0o010000, 0o120000, 0o140000
 S_ISUID, S_ISGID, S_ISVTX = 0o4000, 0o2000, 0o1000
 S_IRWXU, S_IRUSR, S_IWUSR, S_IXUSR = 0o700, 0o400, 0o200, 0o100
 S_IRWXG, S_IRGRP, S_IWGRP, S_IXGRP = 0o70, 0o40, 0o20, 0o10
@@ -21495,7 +21820,7 @@ def filemode(m):
             out[pos] = ch if out[pos] == "x" else ch.upper()
     return kind + "".join(out)
 )VX", nullptr};
-const char* const M188[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
+const char* const M191[] = {R"VX(# Statistics with exact sums: floats are added as fractions, so the order of the data does not change a result.
 import math
 import random as _random
 from bisect import bisect_left, bisect_right
@@ -21918,7 +22243,7 @@ def _integer_sqrt_of_frac_rto(n, m): return _odd_root(n, m)
 def _decimal_sqrt_of_frac(n, m): return (Decimal(n) / m).sqrt()
 _sqrtprod = lambda x, y: math.sqrt(x * y)
 )VX", nullptr};
-const char* const M189[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
+const char* const M192[] = {R"VX(whitespace = " \t\n\r\x0b\x0c"
 ascii_lowercase = "abcdefghijklmnopqrstuvwxyz"
 ascii_uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ascii_letters = ascii_lowercase + ascii_uppercase
@@ -22083,7 +22408,7 @@ def _split_field(name):
         else: raise ValueError("Only '.' or '[' may follow ']' in format field specifier")
     return int(first) if first.isdecimal() else first, rest
 )VX", nullptr};
-const char* const M190[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
+const char* const M193[] = {R"VX(# Binary records: struct.pack("<IH", 1, 2)
 class error(Exception): pass
 def calcsize(fmt): return __struct_size(fmt)
 def pack(fmt, *values): return __struct_pack(fmt, values)
@@ -22109,7 +22434,7 @@ class Struct:
     def iter_unpack(self, buffer): return iter_unpack(self.format, buffer)
     def __repr__(self): return f"_struct.Struct({self.format!r})"
 )VX", nullptr};
-const char* const M191[] = {R"VX(# profile: standard
+const char* const M194[] = {R"VX(# profile: standard
 # Running other programs. The module can be imported in the standard profile, but starting a program needs the trusted one.
 import _process, os, sys, io, time as _time
 PIPE, STDOUT, DEVNULL = -1, -2, -3
@@ -22266,7 +22591,7 @@ def getoutput(cmd, **kw): return getstatusoutput(cmd)[1]
 _active = []        # processes whose Popen object is gone while they still run: VX waits for them itself
 def _cleanup(): pass
 )VX", nullptr};
-const char* const M192[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
+const char* const M195[] = {R"VX(# Interpreter information. version_info is the version of Python whose language and library VX follows; the version of VX is vx_version.
 maxsize = 9223372036854775807
 maxunicode = 0x10FFFF
 byteorder = "little"
@@ -22457,7 +22782,7 @@ if platform == "win32":
         def __repr__(self): return "sys.getwindowsversion(major=%d, minor=%d, build=%d, platform=%d, service_pack=%r)" % tuple(self)
     def getwindowsversion(): return _WindowsVersion((10, 0, 19045, 2, ""))       # as programs without a manifest entry see it: Windows 10 or newer
 )VX", nullptr};
-const char* const M193[] = {R"VX(# profile: standard
+const char* const M196[] = {R"VX(# profile: standard
 # Where VX keeps its files.
 import os, sys
 def get_python_version(): return f"{sys.version_info[0]}.{sys.version_info[1]}"
@@ -22476,7 +22801,7 @@ def get_paths(scheme="vx", vars=None, expand=True): return {n: _packages if n in
 def get_path(name, scheme="vx", vars=None, expand=True): return get_paths()[name]
 def is_python_build(check_home=None): return False
 )VX", nullptr};
-const char* const M194[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
+const char* const M197[] = {R"VX(# TAR archives (ustar, GNU long names, PAX), plain or gzip. Extracting refuses members that would leave the target folder.
 import io, struct, time as _time
 class TarError(Exception): pass
 class ReadError(TarError): pass
@@ -22756,7 +23081,7 @@ def is_tarfile(name):
         with TarFile.open(name if not hasattr(name, "read") else None, "r", name if hasattr(name, "read") else None): return True
     except (TarError, OSError): return False
 )VX", nullptr};
-const char* const M195[] = {R"VX(# profile: standard
+const char* const M198[] = {R"VX(# profile: standard
 # Temporary files and folders. A name is made of random letters, and the file is always created with O_EXCL and mode 0600.
 import os as _os, io as _io, errno as _errno, shutil as _shutil, sys as _sys, types as _types, warnings as _warnings, weakref as _weakref
 __all__ = ["NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile", "TemporaryDirectory", "mkstemp", "mkdtemp", "mktemp", "TMP_MAX", "gettempprefix", "tempdir", "gettempdir", "gettempprefixb", "gettempdirb"]
@@ -23066,7 +23391,7 @@ def _open_up(path):
     except (AttributeError, OSError): pass
     _os.chmod(path, 0o700)
 )VX", nullptr};
-const char* const M196[] = {R"VX(import re
+const char* const M199[] = {R"VX(import re
 __all__ = ["TextWrapper", "wrap", "fill", "dedent", "indent", "shorten"]
 
 def dedent(text):
@@ -23163,7 +23488,7 @@ def wrap(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).wr
 def fill(text, width=70, **kwargs): return TextWrapper(width=width, **kwargs).fill(text)
 def shorten(text, width, **kwargs): return TextWrapper(width=width, max_lines=1, **kwargs).fill(" ".join(text.strip().split()))
 )VX", nullptr};
-const char* const M197[] = {R"VX(# profile: standard
+const char* const M200[] = {R"VX(# profile: standard
 # Threads and locks on top of _threads: a lock is a list [taken] that only acquire/release change.
 import _threads, time as _time
 from collections import deque as _deque
@@ -23397,7 +23722,7 @@ def _at_end():              # the program waits for its ordinary threads
     for t in list(_active.values()):
         if t is not _active[0] and not t.daemon: t.join()
 )VX", nullptr};
-const char* const M198[] = {R"VX(# Time of small pieces of code.
+const char* const M201[] = {R"VX(# Time of small pieces of code.
 import time, itertools
 __all__ = ["Timer", "timeit", "repeat", "default_timer"]
 default_timer, default_number, default_repeat = time.perf_counter, 1000000, 5
@@ -23484,7 +23809,7 @@ def main(args=None, *, _wrap_timer=None):
         warnings.warn_explicit(f"The test results are likely unreliable. The worst time ({show(worst)}) was more than four times slower than the best time ({show(best)}).", UserWarning, "", 0)
 _cli = main
 )VX", nullptr};
-const char* const M199[] = {R"VX(# Numbers of the kinds of tokens.
+const char* const M202[] = {R"VX(# Numbers of the kinds of tokens.
 _kinds = "ENDMARKER NAME NUMBER STRING NEWLINE INDENT DEDENT LPAR RPAR LSQB RSQB COLON COMMA SEMI PLUS MINUS STAR SLASH VBAR AMPER LESS GREATER EQUAL DOT PERCENT LBRACE RBRACE EQEQUAL NOTEQUAL LESSEQUAL GREATEREQUAL TILDE CIRCUMFLEX LEFTSHIFT RIGHTSHIFT DOUBLESTAR PLUSEQUAL MINEQUAL STAREQUAL SLASHEQUAL PERCENTEQUAL AMPEREQUAL VBAREQUAL CIRCUMFLEXEQUAL LEFTSHIFTEQUAL RIGHTSHIFTEQUAL DOUBLESTAREQUAL DOUBLESLASH DOUBLESLASHEQUAL AT ATEQUAL RARROW ELLIPSIS COLONEQUAL EXCLAMATION OP TYPE_IGNORE TYPE_COMMENT SOFT_KEYWORD FSTRING_START FSTRING_MIDDLE FSTRING_END COMMENT NL ERRORTOKEN ENCODING".split()
 _signs = "( ) [ ] : , ; + - * / | & < > = . % { } == != <= >= ~ ^ << >> ** += -= *= /= %= &= |= ^= <<= >>= **= // //= @ @= -> ... := !".split()
 globals().update({n: i for i, n in enumerate(_kinds)})
@@ -23496,7 +23821,7 @@ def ISTERMINAL(x): return x < NT_OFFSET
 def ISNONTERMINAL(x): return x >= NT_OFFSET
 def ISEOF(x): return x == ENDMARKER
 )VX", nullptr};
-const char* const M200[] = {R"VX(# Source text as tokens (Python and VX have the same ones).
+const char* const M203[] = {R"VX(# Source text as tokens (Python and VX have the same ones).
 import io, re, token
 from collections import namedtuple as _nt
 from token import *
@@ -23691,7 +24016,7 @@ def untokenize(iterable):
     text = "".join(out)
     return text.encode(enc) if enc else text
 )VX", nullptr};
-const char* const M201[] = {R"VX(# TOML 1.0 reader.
+const char* const M204[] = {R"VX(# TOML 1.0 reader.
 import re as _re
 class TOMLDecodeError(ValueError):
     def __init__(self, msg="", doc=None, pos=None):
@@ -23920,7 +24245,7 @@ class _Parser:
         for v in d.values():
             if isinstance(v, dict): self.freeze(v)
 )VX", nullptr};
-const char* const M202[] = {R"VX(# Text of errors and stacks.
+const char* const M205[] = {R"VX(# Text of errors and stacks.
 import sys
 __all__ = ["extract_stack", "extract_tb", "format_exception", "format_exception_only", "format_list", "format_stack", "format_tb", "print_exc", "format_exc", "print_exception", "print_last", "print_stack", "print_tb", "clear_frames", "FrameSummary", "StackSummary", "TracebackException", "walk_stack", "walk_tb", "print_list"]
 class FrameSummary:
@@ -24093,7 +24418,361 @@ def print_last(limit=None, file=None, chain=True):
 )VX", R"VX(    print_exception(sys.last_exc, limit=limit, file=file, chain=chain)
 def clear_frames(tb): pass
 )VX", nullptr};
-const char* const M203[] = {R"VX(class SimpleNamespace:
+const char* const M206[] = {R"VX(# Turtle graphics. In a game of VX Engine the turtles draw on the screen, step by step; a program that runs with `vx` has no window: there the finished
+# drawing is written to turtle.svg when done() is called or the program ends (`Screen().save(file)` for another name).
+import math
+
+__all__ = ["Turtle", "RawTurtle", "Pen", "Screen", "Vec2D", "TurtleGraphicsError", "Terminator"]
+
+try:
+    import engine as _engine
+    if not hasattr(_engine, "_drawers"): _engine = None
+except ImportError: _engine = None
+
+class TurtleGraphicsError(Exception): pass
+class Terminator(Exception): pass
+
+class Vec2D(tuple):
+    def __new__(cls, x, y): return tuple.__new__(cls, (x, y))
+    def __add__(self, o): return Vec2D(self[0] + o[0], self[1] + o[1])
+    def __sub__(self, o): return Vec2D(self[0] - o[0], self[1] - o[1])
+    def __mul__(self, o): return self[0] * o[0] + self[1] * o[1] if isinstance(o, Vec2D) else Vec2D(self[0] * o, self[1] * o)
+    def __rmul__(self, o): return Vec2D(self[0] * o, self[1] * o)
+    def __neg__(self): return Vec2D(-self[0], -self[1])
+    def __abs__(self): return math.hypot(self[0], self[1])
+    def rotate(self, angle):
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        return Vec2D(self[0] * c - self[1] * s, self[0] * s + self[1] * c)
+    def __repr__(self): return "(%.2f,%.2f)" % self
+    def __getnewargs__(self): return self[0], self[1]
+
+_NAMES = {"black": "#000000", "white": "#ffffff", "red": "#ff0000", "green": "#008000", "blue": "#0000ff", "yellow": "#ffff00", "orange": "#ffa500", "purple": "#800080",
+          "pink": "#ffc0cb", "brown": "#a52a2a", "gray": "#808080", "grey": "#808080", "cyan": "#00ffff", "magenta": "#ff00ff", "lime": "#00ff00", "gold": "#ffd700", "navy": "#000080",
+          "maroon": "#800000", "olive": "#808000", "teal": "#008080", "silver": "#c0c0c0", "violet": "#ee82ee", "indigo": "#4b0082", "turquoise": "#40e0d0", "salmon": "#fa8072",
+          "tomato": "#ff6347", "coral": "#ff7f50", "khaki": "#f0e68c", "crimson": "#dc143c", "chocolate": "#d2691e", "beige": "#f5f5dc", "skyblue": "#87ceeb", "light blue": "#add8e6",
+          "lightblue": "#add8e6", "light green": "#90ee90", "lightgreen": "#90ee90", "dark green": "#006400", "darkgreen": "#006400", "dark blue": "#00008b", "darkblue": "#00008b",
+          "dark red": "#8b0000", "darkred": "#8b0000", "forest green": "#228b22", "forestgreen": "#228b22", "light gray": "#d3d3d3", "lightgray": "#d3d3d3", "dark orange": "#ff8c00", "darkorange": "#ff8c00",
+          "hot pink": "#ff69b4", "hotpink": "#ff69b4", "sea green": "#2e8b57", "seagreen": "#2e8b57", "royal blue": "#4169e1", "royalblue": "#4169e1", "deep pink": "#ff1493", "deeppink": "#ff1493"}
+
+def _hex(c):
+    if isinstance(c, str):
+        n = c.lower()
+        if n in _NAMES: return _NAMES[n]
+        if n.startswith("#") and len(n) in (4, 7) and all(x in "0123456789abcdef" for x in n[1:]): return n if len(n) == 7 else "#" + "".join(x * 2 for x in n[1:])
+        raise TurtleGraphicsError("bad color string: " + c)
+    if len(c) != 3 or not all(0 <= x <= _screen._mode for x in c): raise TurtleGraphicsError("bad color sequence: " + str(c))
+    return "#%02x%02x%02x" % tuple(round(x * 255 / _screen._mode) for x in c)
+
+_SHAPES = {"arrow": ((-10, 0), (10, 0), (0, 10)), "classic": ((0, 0), (-5, -9), (0, -7), (5, -9)), "triangle": ((10, -5.77), (0, 11.55), (-10, -5.77)),
+           "square": ((10, -10), (10, 10), (-10, 10), (-10, -10)), "circle": tuple((10 * math.cos(k * 0.314), 10 * math.sin(k * 0.314)) for k in range(20)),
+           "turtle": ((0, 16), (-2, 14), (-1, 10), (-4, 7), (-7, 9), (-9, 8), (-6, 5), (-7, 1), (-5, -3), (-8, -6), (-6, -8), (-4, -5), (0, -7), (4, -5), (6, -8), (8, -6), (5, -3), (7, 1), (6, 5), (9, 8), (7, 9), (4, 7), (1, 10), (2, 14))}
+
+class _Screen:
+    def __init__(self):
+        self._ops, self._turtles, self._bg, self._mode, self._size, self._title = [], [], "#ffffff", 1.0, (800, 700), "Turtle Graphics"
+        self._end, self._now, self._traced, self._saved, self._keys, self._clicks, self._timers, self._shown = 0.0, 0.0, 1, True, {}, [], [], False
+    # ---- what programs use
+    def setup(self, width=800, height=700, startx=None, starty=None):
+        self._size = (width * 1000 if 0 < width <= 1 else width, height * 800 if 0 < height <= 1 else height)
+    def screensize(self, canvwidth=None, canvheight=None, bg=None):
+        if canvwidth is None and bg is None: return self._size
+        if canvwidth is not None: self._size = (canvwidth, canvheight or canvwidth)
+        if bg is not None: self.bgcolor(bg)
+    def title(self, t): self._title = str(t)
+    def bgcolor(self, *c):
+        if not c: return self._bg
+        self._bg, self._saved = _hex(c[0] if len(c) == 1 else c), False
+    def colormode(self, m=None):
+        if m is None: return self._mode
+        if m not in (1, 1.0, 255): return
+        self._mode = 1.0 if m == 1 else 255
+    def tracer(self, n=None, delay=None):
+        if n is None: return self._traced
+        self._traced = n
+    def delay(self, n=None): return 10
+    def update(self): self._end = self._now
+    def turtles(self): return list(self._turtles)
+    def window_width(self): return self._size[0]
+    def window_height(self): return self._size[1]
+    def getshapes(self): return sorted(_SHAPES)
+    def register_shape(self, name, shape=None):
+        if shape is None: raise TurtleGraphicsError("Only polygons can be shapes here")
+        _SHAPES[name] = tuple(shape)
+    addshape = register_shape
+    def clear(self):
+        self._ops, self._turtles, self._end, self._saved = [], [], self._now, True
+        self._keys, self._clicks, self._timers = {}, [], []
+    clearscreen = clear
+    def reset(self):
+        for t in self._turtles: t.reset()
+    resetscreen = reset
+    def listen(self, *a): pass
+    def onkeypress(self, fun, key=None): self._keys[(_KEYS.get(key, str(key).lower()), True)] = fun
+    def onkey(self, fun, key): self._keys[(_KEYS.get(key, str(key).lower()), False)] = fun
+    onkeyrelease = onkey
+    def onclick(self, fun, btn=1, add=None): self._clicks = (self._clicks if add else []) + ([fun] if fun else [])
+    onscreenclick = onclick
+    def ontimer(self, fun, t=0):
+        if _engine: _engine.after(t / 1000, fun)
+        else: self._timers.append(fun)
+    def mainloop(self):
+        if not _engine: self.save()
+    done = exitonclick = mainloop
+    def bye(self): pass
+    def save(self, file="turtle.svg"):
+        """The drawing as a picture (SVG)."""
+        text = self.svg()
+        with open(file, "w", encoding="utf-8") as f: f.write(text)
+        self._saved = True
+        return file
+    def svg(self):
+        from html import escape
+        w, h = self._size
+        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}" height="{h:g}" viewBox="{-w / 2:g} {-h / 2:g} {w:g} {h:g}">', f"<title>{escape(self._title)}</title>",
+               f'<rect x="{-w / 2:g}" y="{-h / 2:g}" width="{w:g}" height="{h:g}" fill="{self._bg}"/>']
+        r = lambda v: f"{round(v, 2) + 0:g}"
+        for o in self._ops:
+            if o is None or not o[0]: continue
+            if o[0] == "line": out.append(f'<line x1="{r(o[3])}" y1="{r(-o[4])}" x2="{r(o[5])}" y2="{r(-o[6])}" stroke="{o[7]}" stroke-width="{r(o[8])}" stroke-linecap="round"/>')
+            elif o[0] == "poly": out.append(f'<polygon points="{" ".join(r(x) + "," + r(-y) for x, y in o[3])}" fill="{o[4]}" fill-rule="evenodd"/>')
+            elif o[0] == "dot": out.append(f'<circle cx="{r(o[3])}" cy="{r(-o[4])}" r="{r(o[5] / 2)}" fill="{o[6]}"/>')
+            elif o[0] == "text": out.append(f'<text x="{r(o[3])}" y="{r(-o[4])}" fill="{o[6]}" font-family="{escape(o[8])}" font-size="{r(o[7] * 1.33)}" text-anchor="{({"left": "start", "center": "middle", "right": "end"})[o[9]]}">{escape(o[5])}</text>')
+        for t in self._turtles:
+            if t._visible: out.append(f'<polygon points="{" ".join(r(x) + "," + r(-y) for x, y in t._outline(t._pos, t._heading))}" fill="{t._fill}" stroke="{t._pen}"/>')
+        return "\n".join(out + ["</svg>"]) + "\n"
+    # ---- time and drawing
+    def _add(self, op, length=0.0):
+        """op: kind, begin, end, …; one after another, as the program ran"""
+        begin = max(self._end, self._now)
+        if not self._traced: length = 0
+        op[1], op[2] = begin, begin + length
+        self._end = begin + length
+        self._saved = False
+        self._ops.append(op)
+        return op
+    def _place(self, x, y): return self._mid[0] + x * self._scale, self._mid[1] - y * self._scale
+    def _draw(self):
+        e = _engine
+        W, H = e.width(), e.height()
+        self._scale, self._mid = min(W / self._size[0], H / self._size[1]), (W / 2, H / 2)
+        if not self._shown: self._shown, self._from = True, e.time()
+        now = self._now = e.time() - self._from
+        for (key, down), fun in list(self._keys.items()):
+            if fun and (e.pressed(key) if down else e.released(key)): fun()
+        m = e.mouse()
+        if m["left"] and not getattr(self, "_was", False):
+            for f in self._clicks: f((m["x"] - W / 2) / self._scale, (H / 2 - m["y"]) / self._scale)
+        self._was = m["left"]
+        e.rect(0, 0, W, H, self._bg)
+        k = self._scale
+        for o in self._ops:
+            if not o[0] or o[1] > now: continue
+            if o[0] == "line":
+                part = 1 if now >= o[2] else (now - o[1]) / (o[2] - o[1])
+                a, b = self._place(o[3], o[4]), self._place(o[3] + (o[5] - o[3]) * part, o[4] + (o[6] - o[4]) * part)
+                e.line(a[0], a[1], b[0], b[1], o[7], max(0.6, o[8] * k))
+            elif o[0] == "poly":
+                if len(o[3]) > 2: e.poly([self._place(x, y) for x, y in o[3]], o[4])
+            elif o[0] == "dot":
+                a = self._place(o[3], o[4])
+                e.circle(a[0], a[1], o[5] / 2 * k, o[6])
+            elif o[0] == "text":
+                size = o[7] * 1.33 * k
+                a = self._place(o[3], o[4])
+                w = e.text_width(o[5], size) if o[9] != "left" else 0
+                e.text(o[5], a[0] - w * (0.5 if o[9] == "center" else 1), a[1] - size, size, o[6])
+        for t in self._turtles: t._show(now)
+
+_KEYS = {"Up": "up", "Down": "down", "Left": "left", "Right": "right", "space": "space", "Return": "enter", "Escape": "escape", "Tab": "tab", "BackSpace": "backspace"}
+_screen = _Screen()
+def Screen(): return _screen
+
+class Turtle:
+    def __init__(self, shape="classic", undobuffersize=1000, visible=True):
+        if shape not in _SHAPES: raise TurtleGraphicsError(f"There is no shape named {shape}")
+        self._shape, self._full, self._stretch = shape, 360.0, (1, 1)
+        self._start(visible)
+        _screen._turtles.append(self)
+    def _start(self, visible=True):
+        self._pos, self._heading, self._down, self._size, self._pen, self._fill, self._speed, self._visible, self._path, self._mine, self._walk = Vec2D(0.0, 0.0), 0.0, True, 1, "#000000", "#000000", 3, visible, None, [], []
+    # ---- moving
+    def _go(self, to):
+        a = self._pos
+        far = math.hypot(to[0] - a[0], to[1] - a[1])
+        t = 0 if self._speed == 0 else far / (60 * 1.45 ** self._speed)
+        op = _screen._add(["line" if self._down and far else "", 0, 0, a[0], a[1], to[0], to[1], self._pen, self._size], t)
+        self._mine.append(op)
+        self._walk.append((op[1], op[2], a, to, self._heading, self._heading))
+        self._pos = Vec2D(to[0], to[1])
+        if self._path is not None: self._path.append(self._pos)
+    def forward(self, distance): self._go(self._pos + Vec2D(distance, 0).rotate(self._heading))
+    fd = forward
+    def back(self, distance): self.forward(-distance)
+    backward = bk = back
+    def _turn(self, angle):
+        old = self._heading
+        t = 0 if self._speed == 0 else abs(angle) / (180 * 1.45 ** self._speed)
+        op = _screen._add(["", 0, 0], t)
+        self._heading = (old + angle) % 360
+)VX", R"VX(        self._walk.append((op[1], op[2], self._pos, self._pos, old, old + angle))
+    def left(self, angle): self._turn(angle * 360 / self._full)
+    lt = left
+    def right(self, angle): self._turn(-angle * 360 / self._full)
+    rt = right
+    def goto(self, x, y=None): self._go(Vec2D(*x) if y is None else Vec2D(x, y))
+    setpos = setposition = goto
+    def teleport(self, x=None, y=None, *, fill_gap=False):
+        down, self._down = self._down, False
+        self._go(Vec2D(self._pos[0] if x is None else x, self._pos[1] if y is None else y))
+        self._down = down
+    def setx(self, x): self.goto(x, self._pos[1])
+    def sety(self, y): self.goto(self._pos[0], y)
+    def setheading(self, to): self._turn((to * 360 / self._full - self._heading + 180) % 360 - 180)
+    seth = setheading
+    def home(self):
+        self.goto(0, 0)
+        self.setheading(0)
+    def circle(self, radius, extent=None, steps=None):
+        extent = 360.0 if extent is None else extent * 360 / self._full
+        if steps is None: steps = 1 + int(min(11 + abs(radius) / 6.0, 59.0) * abs(extent) / 360)
+        w = extent / steps
+        side = 2 * radius * math.sin(math.radians(w / 2))
+        if radius < 0: side, w = -side, -w
+        self._heading = (self._heading + w / 2) % 360
+        for i in range(steps):
+            self.forward(side)
+            self._heading = (self._heading + w) % 360
+        self._heading = (self._heading - w / 2) % 360
+    # ---- where it is
+    def position(self): return self._pos
+    pos = position
+    def xcor(self): return self._pos[0]
+    def ycor(self): return self._pos[1]
+    def heading(self): return self._heading * self._full / 360
+    def _point(self, x, y): return x._pos if isinstance(x, Turtle) else Vec2D(*x) if y is None else Vec2D(x, y)
+    def distance(self, x, y=None): return abs(self._point(x, y) - self._pos)
+    def towards(self, x, y=None):
+        d = self._point(x, y) - self._pos
+        return round(math.degrees(math.atan2(d[1], d[0])), 10) % 360 * self._full / 360
+    def degrees(self, fullcircle=360.0): self._full = float(fullcircle)
+    def radians(self): self._full = 2 * math.pi
+    # ---- the pen
+    def pendown(self): self._down = True
+    pd = down = pendown
+    def penup(self): self._down = False
+    pu = up = penup
+    def isdown(self): return self._down
+    def pensize(self, width=None):
+        if width is None: return self._size
+        self._size = width
+    width = pensize
+    def _color(self, c): return _hex(c[0] if len(c) == 1 else c)
+    def pencolor(self, *c):
+        if not c: return self._pen
+        self._pen = self._color(c)
+    def fillcolor(self, *c):
+        if not c: return self._fill
+        self._fill = self._color(c)
+    def color(self, *c):
+        if not c: return self._pen, self._fill
+        if len(c) == 2: self._pen, self._fill = _hex(c[0]), _hex(c[1])
+        else: self._pen = self._fill = self._color(c)
+    def filling(self): return self._path is not None
+    def begin_fill(self):
+        # its place is under the lines that follow
+        self._path, self._area = [self._pos], _screen._add(["", 0, 0, [], self._fill])
+        self._mine.append(self._area)
+    def end_fill(self):
+        if self._path is None: return
+        o = _screen._add(["", 0, 0])
+        self._area[0], self._area[1], self._area[2], self._area[3], self._area[4] = "poly", o[1], o[2], self._path, self._fill
+        self._path = None
+    def dot(self, size=None, *color):
+        if isinstance(size, (str, tuple)): size, color = None, (size,) + color
+        self._mine.append(_screen._add(["dot", 0, 0, self._pos[0], self._pos[1], size if size is not None else max(self._size + 4, self._size * 2), self._color(color) if color else self._pen]))
+    def write(self, arg, move=False, align="left", font=("Arial", 8, "normal")):
+        self._mine.append(_screen._add(["text", 0, 0, self._pos[0], self._pos[1], str(arg), self._pen, font[1], font[0], align.lower()]))
+    def stamp(self):
+        o = _screen._add(["poly", 0, 0, self._outline(self._pos, self._heading), self._fill])
+        self._mine.append(o)
+        return id(o)
+    def clearstamp(self, stampid):
+        for o in self._mine:
+            if id(o) == stampid: o[0] = ""
+    def clear(self):
+        for o in self._mine: o[0] = ""
+        self._mine = []
+    def reset(self):
+        self.clear()
+        self._start()
+    # ---- how it looks
+    def hideturtle(self): self._visible = False
+    ht = hideturtle
+    def showturtle(self): self._visible = True
+    st = showturtle
+    def isvisible(self): return self._visible
+    def speed(self, s=None):
+        if s is None: return self._speed
+        s = {"fastest": 0, "fast": 10, "normal": 6, "slow": 3, "slowest": 1}.get(s, s)
+        self._speed = int(round(s)) if 0.5 < s < 10.5 else 0
+    def shape(self, name=None):
+        if name is None: return self._shape
+        if name not in _SHAPES: raise TurtleGraphicsError(f"There is no shape named {name}")
+        self._shape = name
+    def shapesize(self, stretch_wid=None, stretch_len=None, outline=None):
+        if stretch_wid is None and stretch_len is None: return self._stretch + (1,)
+        self._stretch = (stretch_wid or stretch_len, stretch_len or stretch_wid)
+    turtlesize = shapesize
+    def getscreen(self): return _screen
+    def getturtle(self): return self
+    getpen = getturtle
+    def clone(self):
+        import copy
+        t = copy.copy(self)
+        t._mine, t._walk, t._path = [], [], None
+        _screen._turtles.append(t)
+        return t
+    def onclick(self, fun, btn=1, add=None): _screen.onclick(lambda x, y: self.distance(x, y) < 15 and fun(x, y), btn, True)
+    def _outline(self, at, heading):
+        a = math.radians(heading - 90)
+        c, s, (w, l) = math.cos(a), math.sin(a), self._stretch
+        return [(at[0] + x * w * c - y * l * s, at[1] + x * w * s + y * l * c) for x, y in _SHAPES[self._shape]]
+    def _show(self, now):
+        while len(self._walk) > 1 and self._walk[0][1] <= now: self._walk.pop(0)
+        at, h = self._pos, self._heading
+        if self._walk and now < self._walk[-1][1]:
+            b, e, p, q, h0, h1 = self._walk[0]
+            k = 0 if now < b else 1 if now >= e else (now - b) / (e - b)
+            at, h = p + (q - p) * k, h0 + (h1 - h0) * k
+        if self._visible: _engine.poly([_screen._place(x, y) for x, y in self._outline(at, h)], self._fill)
+
+Pen = RawTurtle = RawPen = Turtle
+_pen = None
+def _first():
+    global _pen
+    if _pen is None or _pen not in _screen._turtles: _pen = Turtle()
+    return _pen
+
+def _function(of, name):
+    def f(*a, **k): return getattr(of(), name)(*a, **k)
+    f.__name__ = name
+    return f
+for _n in [n for n in dir(Turtle) if not n.startswith("_")]:
+    globals()[_n] = _function(_first, _n)
+    __all__.append(_n)
+for _n in [n for n in dir(_Screen) if not n.startswith("_") and n not in __all__]:
+    globals()[_n] = _function(Screen, _n)
+    if not (_engine and _n == "update"): __all__.append(_n)              # update() of a game is another thing: there it is Screen().update()
+
+if _engine: _engine._drawers.append(_screen._draw)
+else:
+    import atexit
+    def _leave():
+        for f in _screen._timers[:20]: f()
+        if not _screen._saved and _screen._ops: _screen.save()
+    atexit.register(_leave)
+)VX", nullptr};
+const char* const M207[] = {R"VX(class SimpleNamespace:
     def __init__(self, mapping=None, /, **kw):
         for k, v in {**(mapping or {}), **kw}.items():
             setattr(self, k, v)
@@ -24206,7 +24885,7 @@ def new_class(name, bases=(), kwds=None, exec_body=None):
     if resolved != tuple(bases): ns["__orig_bases__"] = tuple(bases)
     return meta(name, resolved, ns, **kwds)
 )VX", nullptr};
-const char* const M204[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
+const char* const M208[] = {R"VX(# Types for annotations: described and compared at run time, never checked, like in Python.
 from _types import GenericAlias, UnionType, _union_type, _type_name, _parameters, _substitute
 from types import MappingProxyType, NoneType
 import _collections_abc as _abc, collections as _col, re as _re, contextlib as _ctx, sys as _sys
@@ -24706,7 +25385,7 @@ EXCLUDED_ATTRIBUTES = frozenset({"_abc_impl", "_is_protocol", "_is_runtime_proto
 T, KT, VT, T_co, V_co, VT_co, T_contra, CT_co = TypeVar("T"), TypeVar("KT"), TypeVar("VT"), TypeVar("T_co", covariant=True), TypeVar("V_co", covariant=True), TypeVar("VT_co", covariant=True), TypeVar("T_contra", contravariant=True), TypeVar("CT_co", covariant=True, bound=type)
 _cleanups = []
 )VX", nullptr};
-const char* const M205[] = {R"VX(# Properties and names of characters.
+const char* const M209[] = {R"VX(# Properties and names of characters.
 unidata_version = __uni(10, "a")
 _none = object()
 def _or(v, default, what):
@@ -24737,7 +25416,7 @@ def lookup(name):
     if s is None: raise KeyError(f"undefined character name '{name}'")
     return s
 )VX", nullptr};
-const char* const M206[] = {R"VX(import asyncio, inspect
+const char* const M210[] = {R"VX(import asyncio, inspect
 from unittest.case import TestCase
 class IsolatedAsyncioTestCase(TestCase):
     loop_factory = None
@@ -24760,7 +25439,7 @@ class IsolatedAsyncioTestCase(TestCase):
         try: super().debug()
         finally: self._runner.close()
 )VX", nullptr};
-const char* const M207[] = {R"VX(# Test cases.
+const char* const M211[] = {R"VX(# Test cases.
 import sys, functools, difflib, pprint, re, warnings, collections, contextlib, traceback
 from unittest.util import safe_repr, _common_shorten_repr, _count_diff_all_purpose
 class SkipTest(Exception): pass
@@ -25097,7 +25776,7 @@ class _SubTest(TestCase):
     def shortDescription(self): return self.test_case.shortDescription()
     def __str__(self): return f"{self.test_case} {self._description()}"
 )VX", nullptr};
-const char* const M208[] = {R"VX(import sys, os, functools, types
+const char* const M212[] = {R"VX(import sys, os, functools, types
 from fnmatch import fnmatchcase
 from unittest import case, suite
 VALID_MODULE_NAME = __import__("re").compile(r"[_a-z]\w*\.(?:py|vx)$", 2)
@@ -25186,7 +25865,7 @@ def _skipped(name, reason):
     return type("ModuleSkipped", (case.TestCase,), {name: f})(name)
 defaultTestLoader = TestLoader()
 )VX", nullptr};
-const char* const M209[] = {R"VX(# Objects that stand in for others in tests and remember how they were used.
+const char* const M213[] = {R"VX(# Objects that stand in for others in tests and remember how they were used.
 import asyncio, builtins, contextlib, functools, inspect, sys
 from types import MethodType, ModuleType
 __all__ = ["Mock", "MagicMock", "patch", "sentinel", "DEFAULT", "ANY", "call", "create_autospec", "AsyncMock", "ThreadingMock", "FILTER_DIR", "NonCallableMock", "NonCallableMagicMock", "mock_open", "PropertyMock", "seal"]
@@ -25944,7 +26623,7 @@ def mock_open(mock=None, read_data=""):
     mock.side_effect, mock.return_value = reset, h
     return mock
 )VX", nullptr};
-const char* const M210[] = {R"VX(import io, sys, traceback
+const char* const M214[] = {R"VX(import io, sys, traceback
 class TestResult:
     _previousTestClass = None
     _moduleSetUpFailed = False
@@ -25985,7 +26664,7 @@ class TestResult:
     def __repr__(self): return f"<{type(self).__module__}.{type(self).__qualname__} run={self.testsRun} errors={len(self.errors)} failures={len(self.failures)}>"
 def failfast(method): return method
 )VX", nullptr};
-const char* const M211[] = {R"VX(import sys, time, warnings
+const char* const M215[] = {R"VX(import sys, time, warnings
 from unittest import result
 class _Out:
     def __init__(self, stream): self.stream = stream
@@ -26057,7 +26736,7 @@ class TextTestRunner:
         self.stream.flush()
         return r
 )VX", nullptr};
-const char* const M212[] = {R"VX(import sys
+const char* const M216[] = {R"VX(import sys
 from unittest.case import SkipTest, TestCase, doModuleCleanups
 class BaseTestSuite:
     _cleanup = True
@@ -26142,7 +26821,7 @@ class TestSuite(BaseTestSuite):
             self._error(result, f"setUpClass ({name(cls)})", e)
             cls.doClassCleanups()
 )VX", nullptr};
-const char* const M213[] = {R"VX(from collections import namedtuple as _nt
+const char* const M217[] = {R"VX(from collections import namedtuple as _nt
 _MAX_LENGTH = 80
 _Mismatch = _nt("Mismatch", "actual expected value")
 def safe_repr(obj, short=False):
@@ -26183,7 +26862,7 @@ def _count_diff_all_purpose(actual, expected):
         out.append(_Mismatch(0, n, x))
     return out
 )VX", nullptr};
-const char* const M214[] = {R"VX(# Tests. The parts are in unittest.case, .suite, .loader, .result, .runner and .mock.
+const char* const M218[] = {R"VX(# Tests. The parts are in unittest.case, .suite, .loader, .result, .runner and .mock.
 import sys
 __all__ = ["TestResult", "TestCase", "IsolatedAsyncioTestCase", "TestSuite", "TextTestRunner", "TestLoader", "FunctionTestCase", "main", "defaultTestLoader", "SkipTest", "skip", "skipIf", "skipUnless", "expectedFailure", "TextTestResult", "installHandler", "registerResult", "removeResult", "removeHandler", "addModuleCleanup", "doModuleCleanups", "enterModuleContext"]
 from unittest.result import TestResult
@@ -26226,7 +26905,7 @@ def __getattr__(name):
     if name in ("mock", "util", "case", "suite", "loader", "runner", "result", "async_case"): __import__("unittest." + name); return sys.modules["unittest." + name]
     raise AttributeError(f"module 'unittest' has no attribute {name!r}")
 )VX", nullptr};
-const char* const M215[] = {R"VX(class URLError(OSError):
+const char* const M219[] = {R"VX(class URLError(OSError):
     def __init__(self, reason, filename=None):
         super().__init__(reason)
         self.reason = reason
@@ -26249,7 +26928,7 @@ class ContentTooShortError(URLError):
         super().__init__(message)
         self.content = content
 )VX", nullptr};
-const char* const M216[] = {R"VX(import re, collections as _c
+const char* const M220[] = {R"VX(import re, collections as _c
 _SAFE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
 _HIER = {"", "ftp", "http", "https", "ws", "wss", "file", "sftp", "nfs", "imap", "gopher", "wais", "mms", "shttp", "prospero", "rtsp", "rtsps", "rtspu", "svn", "svn+ssh"}
 uses_relative, uses_netloc, uses_params = sorted(_HIER), sorted(_HIER | {"git", "git+ssh", "telnet", "snews", "rsync", "nntp"}), ["", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"]
@@ -26423,7 +27102,7 @@ def _old(name, f):
     return g
 for _n in ("splitport", "splitnport", "splituser", "splitpasswd", "splitquery", "splittag", "splitattr", "splitvalue", "splittype", "splithost"): globals()[_n] = _old(_n, globals()["_" + _n])
 )VX", nullptr};
-const char* const M217[] = {R"VX(# profile: standard
+const char* const M221[] = {R"VX(# profile: standard
 import http.client, base64 as _b64, hashlib as _hashlib, io as _io, os as _os, re as _re
 from urllib.parse import urlsplit, urljoin, unquote, unquote_to_bytes, quote, urlparse, _splitport
 from urllib.error import URLError, HTTPError, ContentTooShortError
@@ -26828,7 +27507,7 @@ def parse_keqv_list(l):
         out[k] = v[1:-1] if v[:1] == '"' == v[-1:] else v
     return out
 )VX", nullptr};
-const char* const M218[] = {R"VX(# What urllib.request returns for addresses that are not on the web: a file with headers.
+const char* const M222[] = {R"VX(# What urllib.request returns for addresses that are not on the web: a file with headers.
 class addbase:
     """A file object together with everything needed to use it as one."""
     def __init__(self, fp): self.fp, self.file, self.delete, self.name = fp, fp, False, "<urllib response>"
@@ -26865,7 +27544,7 @@ class addinfourl(addinfo):
     def getcode(self): return self.code
     def geturl(self): return self.url
 )VX", nullptr};
-const char* const M219[] = {R"VX(# robots.txt: which pages a crawler may fetch.
+const char* const M223[] = {R"VX(# robots.txt: which pages a crawler may fetch.
 import collections, urllib.parse, time
 __all__ = ["RobotFileParser"]
 RequestRate = collections.namedtuple("RequestRate", "requests seconds")
@@ -26952,8 +27631,8 @@ class RobotFileParser:
     def site_maps(self): return self.sitemaps or None
     def __str__(self): return "\n\n".join([str(e) for e in ([self.default_entry] if self.default_entry is not None else []) + self.entries])
 )VX", nullptr};
-const char* const M220[] = {R"VX()VX", nullptr};
-const char* const M221[] = {R"VX(import hashlib as _h
+const char* const M224[] = {R"VX()VX", nullptr};
+const char* const M225[] = {R"VX(import hashlib as _h
 RESERVED_NCS, RFC_4122, RESERVED_MICROSOFT, RESERVED_FUTURE = "reserved for NCS compatibility", "specified in RFC 4122", "reserved for Microsoft compatibility", "reserved for future definition"
 class SafeUUID:
     safe, unsafe, unknown = 0, -1, None
@@ -27038,7 +27717,7 @@ NIL, MAX = UUID(int=0), UUID(int=(1 << 128) - 1)
 def _load_system_functions(): pass
 _uuid_generate_time = _generate_time_safe = _UuidCreate = None            # VX has no such functions of the system; other packages look here
 )VX", nullptr};
-const char* const M222[] = {R"VX(# profile: trusted
+const char* const M226[] = {R"VX(# profile: trusted
 """Projects of VX: vx new, vx run and vx build.
 
 A project is a folder with vx.toml (the same file `vx pm` uses):
@@ -27463,7 +28142,7 @@ def main(args):
         say(f"vx {command}: {e}")
         return 1
 )VX", nullptr};
-const char* const M223[] = {R"VX(# profile: standard
+const char* const M227[] = {R"VX(# profile: standard
 """VXPM, the package manager of VX: vxpm <command>.
 
 vx.toml   what a project needs (written by hand or by `vxpm add`)
@@ -28264,7 +28943,7 @@ def main(argv=None):
         return 1
 def _cli(argv=None): raise SystemExit(main(argv))
 )VX", nullptr};
-const char* const M224[] = {R"VX(import sys
+const char* const M228[] = {R"VX(import sys
 filters, _once, onceregistry = [], set(), {}
 _default = [("ignore", DeprecationWarning), ("ignore", PendingDeprecationWarning), ("ignore", ImportWarning), ("ignore", ResourceWarning)]
 class WarningMessage:
@@ -28374,7 +29053,7 @@ def _setoption(arg):
     import re
     filterwarnings(_getaction(action), re.escape(message) if message else "", _getcategory(category), re.escape(module) + r"\Z" if module else "", int(lineno or 0))
 )VX", nullptr};
-const char* const M225[] = {R"VX(# profile: standard
+const char* const M229[] = {R"VX(# profile: standard
 # WAV files with PCM sound.
 import struct, builtins
 from collections import namedtuple
@@ -28537,7 +29216,7 @@ def open(f, mode=None):
     if mode in ("w", "wb"): return Wave_write(f)
     raise Error("mode must be 'r', 'rb', 'w', or 'wb'")
 )VX", nullptr};
-const char* const M226[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
+const char* const M230[] = {R"VX(# Weak references: the collector clears them, so an object lives until the next collection (gc.collect()), not until its last name goes away.
 class ReferenceType:
     __slots__ = ("_r", "__callback__", "_h", "__weakref__")
     def __init__(self, obj, callback=None): self._r, self.__callback__, self._h = __weak(obj, self if callback else None), callback, None
@@ -28718,7 +29397,7 @@ def _run_finalizers():
         _, f, a, kw = _finalizers.pop(k)
         f(*a, **kw)
 )VX", nullptr};
-const char* const M227[] = {R"VX(# profile: standard
+const char* const M231[] = {R"VX(# profile: standard
 # Opens a page in the browser of the system. Starting programs needs the right to run them.
 import os, sys
 class Error(Exception): pass
@@ -28746,7 +29425,7 @@ def open(url, new=0, autoraise=True): return get().open(url, new, autoraise)
 def open_new(url): return open(url, 1)
 def open_new_tab(url): return open(url, 2)
 )VX", nullptr};
-const char* const M228[] = {R"VX(# profile: standard
+const char* const M232[] = {R"VX(# profile: standard
 # Runs WSGI applications.
 import sys, time
 from wsgiref.util import FileWrapper, guess_scheme, is_hop_by_hop
@@ -28836,7 +29515,7 @@ class CGIHandler(BaseCGIHandler):
         import os
         BaseCGIHandler.__init__(self, sys.stdin.buffer, sys.stdout.buffer, sys.stderr, dict(os.environ), multithread=False, multiprocess=True)
 )VX", nullptr};
-const char* const M229[] = {R"VX(# Response headers.
+const char* const M233[] = {R"VX(# Response headers.
 class Headers:
     def __init__(self, headers=None):
         self._headers = [] if headers is None else headers
@@ -28860,7 +29539,7 @@ class Headers:
         return r
     def add_header(self, _name, _value, **_params): self._headers.append((_name, "; ".join(([_value] if _value is not None else []) + [k.replace("_", "-") if v is None else f'{k.replace("_", "-")}="{v}"' for k, v in _params.items()])))
 )VX", nullptr};
-const char* const M230[] = {R"VX(# profile: standard
+const char* const M234[] = {R"VX(# profile: standard
 # A small web server for WSGI applications.
 import sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -28905,7 +29584,7 @@ def demo_app(environ, start_response):
     return ["\n".join(out).encode("utf-8")]
 def make_server(host, port, app, server_class=WSGIServer, handler_class=WSGIRequestHandler): s = server_class((host, port), handler_class); s.set_app(app); return s
 )VX", nullptr};
-const char* const M231[] = {R"VX(# Helpers for WSGI programs.
+const char* const M235[] = {R"VX(# Helpers for WSGI programs.
 import posixpath
 from urllib.parse import quote
 class FileWrapper:
@@ -28949,12 +29628,12 @@ def setup_testing_defaults(environ):
 _hop = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 def is_hop_by_hop(header_name): return header_name.lower() in _hop
 )VX", nullptr};
-const char* const M232[] = {R"VX(# Checks of the interface.
+const char* const M236[] = {R"VX(# Checks of the interface.
 def validator(application): return application
 )VX", nullptr};
-const char* const M233[] = {R"VX(# The interface between web servers and applications (PEP 3333).
+const char* const M237[] = {R"VX(# The interface between web servers and applications (PEP 3333).
 )VX", nullptr};
-const char* const M234[] = {R"VX(# XML as a tree of elements.
+const char* const M238[] = {R"VX(# XML as a tree of elements.
 import io, re
 __all__ = ["Comment", "dump", "Element", "ElementTree", "canonicalize", "fromstring", "fromstringlist", "indent", "iselement", "iterparse", "parse", "ParseError", "PI", "ProcessingInstruction", "QName", "SubElement", "tostring", "tostringlist", "TreeBuilder", "VERSION", "XML", "XMLID", "XMLParser", "XMLPullParser", "register_namespace"]
 VERSION = "1.3.0"
@@ -29459,18 +30138,18 @@ def canonicalize(xml_data=None, *, out=None, from_file=None, with_comments=False
     if out is None: return text
     out.write(text)
 )VX", nullptr};
-const char* const M235[] = {R"VX(# Trees of elements.
+const char* const M239[] = {R"VX(# Trees of elements.
 )VX", nullptr};
-const char* const M236[] = {R"VX(# Texts and numbers of the errors.
+const char* const M240[] = {R"VX(# Texts and numbers of the errors.
 messages = {1: "out of memory", 2: "syntax error", 3: "no element found", 4: "not well-formed (invalid token)", 5: "unclosed token", 6: "partial character", 7: "mismatched tag", 8: "duplicate attribute", 9: "junk after document element", 10: "illegal parameter entity reference", 11: "undefined entity", 12: "recursive entity reference", 13: "asynchronous entity", 14: "reference to invalid character number", 15: "reference to binary entity", 16: "reference to external entity in attribute", 17: "XML or text declaration not at start of entity", 18: "unknown encoding", 19: "encoding specified in XML declaration is incorrect", 20: "unclosed CDATA section", 27: "unbound prefix", 28: "must not undeclare prefix", 30: "XML declaration not well-formed", 36: "parsing finished", 43: "limit on input amplification factor (from DTD and entities) breached"}
 codes = {v: k for k, v in messages.items()}
 XML_ERROR_SYNTAX, XML_ERROR_NO_ELEMENTS, XML_ERROR_INVALID_TOKEN, XML_ERROR_UNCLOSED_TOKEN, XML_ERROR_TAG_MISMATCH, XML_ERROR_DUPLICATE_ATTRIBUTE, XML_ERROR_JUNK_AFTER_DOC_ELEMENT, XML_ERROR_UNDEFINED_ENTITY, XML_ERROR_UNKNOWN_ENCODING, XML_ERROR_FINISHED = [messages[n] for n in (2, 3, 4, 5, 7, 8, 9, 11, 18, 36)]
 )VX", nullptr};
-const char* const M237[] = {R"VX(# Numbers of element models.
+const char* const M241[] = {R"VX(# Numbers of element models.
 XML_CTYPE_EMPTY, XML_CTYPE_ANY, XML_CTYPE_MIXED, XML_CTYPE_NAME, XML_CTYPE_CHOICE, XML_CTYPE_SEQ = 1, 2, 3, 4, 5, 6
 XML_CQUANT_NONE, XML_CQUANT_OPT, XML_CQUANT_REP, XML_CQUANT_PLUS = 0, 1, 2, 3
 )VX", nullptr};
-const char* const M238[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
+const char* const M242[] = {R"VX(# An XML 1.0 parser that calls functions for what it finds. It reads no files and no external entities.
 import re
 from xml.parsers.expat import errors, model
 version_info, EXPAT_VERSION, native_encoding = (2, 6, 0), "expat_2.6.0", "UTF-8"
@@ -29799,9 +30478,9 @@ def ParserCreate(encoding=None, namespace_separator=None, intern=None):
     if namespace_separator is not None and len(namespace_separator) > 1: raise ValueError("namespace_separator must be at most one character, omitted, or None")
     return XMLParserType(encoding, namespace_separator, intern)
 )VX", nullptr};
-const char* const M239[] = {R"VX(# XML parsers.
+const char* const M243[] = {R"VX(# XML parsers.
 )VX", nullptr};
-const char* const M240[] = {R"VX(# What a SAX program overrides.
+const char* const M244[] = {R"VX(# What a SAX program overrides.
 version = "2.0beta"
 class ErrorHandler:
     def error(self, exception): raise exception
@@ -29830,7 +30509,7 @@ class EntityResolver:
 feature_namespaces, feature_external_ges, feature_external_pes, feature_validation = [f"http://xml.org/sax/features/{n}" for n in ("namespaces", "external-general-entities", "external-parameter-entities", "validation")]
 property_lexical_handler = "http://xml.org/sax/properties/lexical-handler"
 )VX", nullptr};
-const char* const M241[] = {R"VX(# Escaping of text for XML.
+const char* const M245[] = {R"VX(# Escaping of text for XML.
 def escape(data, entities={}):
     data = data.replace("&", "&amp;").replace(">", "&gt;").replace("<", "&lt;")
     for k, v in entities.items(): data = data.replace(k, v)
@@ -29867,7 +30546,7 @@ class XMLGenerator(ContentHandler):
     def ignorableWhitespace(self, content): self._close(); self._w(content)
     def processingInstruction(self, target, data): self._close(); self._w(f"<?{target} {data}?>")
 )VX", nullptr};
-const char* const M242[] = {R"VX(# XML as a series of calls.
+const char* const M246[] = {R"VX(# XML as a series of calls.
 from xml.sax import handler, xmlreader
 from xml.sax.handler import ContentHandler, ErrorHandler
 from xml.sax.xmlreader import InputSource, AttributesImpl
@@ -29943,7 +30622,7 @@ def parseString(string, handler, errorHandler=None):
     import io
     parse(io.StringIO(string) if isinstance(string, str) else io.BytesIO(string), handler, errorHandler)
 )VX", nullptr};
-const char* const M243[] = {R"VX(# Attributes and sources of SAX.
+const char* const M247[] = {R"VX(# Attributes and sources of SAX.
 class AttributesImpl:
     def __init__(self, attrs): self._attrs = attrs
     def getLength(self): return len(self._attrs)
@@ -29970,9 +30649,9 @@ class InputSource:
     def setEncoding(self, e): self._encoding = e
     def getEncoding(self): return self._encoding
 )VX", nullptr};
-const char* const M244[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
+const char* const M248[] = {R"VX(# XML. External entities and files are never read, and entities cannot grow without limit.
 )VX", nullptr};
-const char* const M245[] = {R"VX(# profile: standard
+const char* const M249[] = {R"VX(# profile: standard
 import base64, datetime, time, decimal, urllib.parse, http.client, gzip, io
 from xml.sax.saxutils import escape as _esc
 from xml.etree import ElementTree as _ET
@@ -30181,7 +30860,7 @@ class ServerProxy:
     def __exit__(self, *a): self.__close()
 Server = ServerProxy
 )VX", nullptr};
-const char* const M246[] = {R"VX(# profile: standard
+const char* const M250[] = {R"VX(# profile: standard
 from xmlrpc.client import Fault, dumps, loads, gzip_encode, gzip_decode
 from http.server import BaseHTTPRequestHandler
 from functools import partial
@@ -30278,9 +30957,9 @@ class CGIXMLRPCRequestHandler(SimpleXMLRPCDispatcher):
         r = self._marshaled_dispatch(request_text)
         sys.stdout.write(f"Content-Type: text/xml\nContent-Length: {len(r)}\n\n{r.decode(self.encoding)}")
 )VX", nullptr};
-const char* const M247[] = {R"VX(# XML-RPC: xmlrpc.client and xmlrpc.server
+const char* const M251[] = {R"VX(# XML-RPC: xmlrpc.client and xmlrpc.server
 )VX", nullptr};
-const char* const M248[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
+const char* const M252[] = {R"VX(# ZIP archives: stored and deflated members, ZIP64. Reading checks sizes and CRC; extracting never leaves the target folder.
 import io, struct, zlib, time as _time
 class BadZipFile(Exception): pass
 class LargeZipFile(Exception): pass
@@ -30584,7 +31263,7 @@ class Path:
     def __repr__(self): return f"Path({self.root.filename!r}, {self.at!r})"
 def main(args=None): raise SystemExit("use vx pm or the module zipfile from a program")
 )VX", nullptr};
-const char* const M249[] = {R"VX(# profile: standard
+const char* const M253[] = {R"VX(# profile: standard
 # Modules inside a zip file.
 _zip_directory_cache = {}
 class ZipImportError(ImportError): pass
@@ -30646,7 +31325,7 @@ def _again(self):
     zipimporter.__init__(self, self.archive + "/" + self.prefix if self.prefix else self.archive)
 zipimporter.invalidate_caches = _again
 )VX", nullptr};
-const char* const M250[] = {R"VX(import _deflate as _d
+const char* const M254[] = {R"VX(import _deflate as _d
 class error(Exception): pass
 Z_NO_COMPRESSION, Z_BEST_SPEED, Z_BEST_COMPRESSION, Z_DEFAULT_COMPRESSION = 0, 1, 9, -1
 Z_DEFAULT_STRATEGY, Z_FILTERED, Z_HUFFMAN_ONLY, Z_RLE, Z_FIXED = 0, 1, 2, 3, 4
@@ -30749,7 +31428,7 @@ class _Decompress:
         return d
 def decompressobj(wbits=15, zdict=b""): return _Decompress(wbits)
 )VX", nullptr};
-const char* const M251[] = {R"VX(# profile: standard
+const char* const M255[] = {R"VX(# profile: standard
 # Time zones of the IANA database, read from the operating system or from the package `tzdata`.
 import datetime as _dt, os as _os
 class ZoneInfoNotFoundError(KeyError): pass
@@ -30935,7 +31614,7 @@ def available_timezones():
                     if h.read(4) == b"TZif": out.add(_os.path.relpath(p, root).replace(_os.sep, "/"))
     return out - {"posixrules", "localtime", "Factory"}
 )VX", nullptr};
-const char* const M252[] = {R"VX(// VX extension modules in C++17: ordinary functions, converted by their types. Header only; the C interface below it is vx_api.h.
+const char* const M256[] = {R"VX(// VX extension modules in C++17: ordinary functions, converted by their types. Header only; the C interface below it is vx_api.h.
 //
 //     #include "vx.hpp"
 //     double mean(const std::vector<double>& xs) { if (xs.empty()) throw vx::Error("ValueError", "no numbers"); …}
@@ -31216,7 +31895,7 @@ public:
     }                                                                                                               \
     static void vx_fill(vx::Module& m)
 )VX", nullptr};
-const char* const M253[] = {R"VX(/* VX extension modules in C (or anything that can export C functions).
+const char* const M257[] = {R"VX(/* VX extension modules in C (or anything that can export C functions).
  *
  *   #include "vx_api.h"
  *   static VxValue add(VxCtx* c, void* data, int argc, const VxValue* argv) {
@@ -31386,217 +32065,221 @@ const LibModule LIB_MODULES[] = {
     {"binascii", 0, M42},
     {"bisect", 0, M43},
     {"bz2", 0, M44},
-    {"calendar", 0, M45},
-    {"cmath", 0, M46},
-    {"cmd", 0, M47},
-    {"code", 0, M48},
-    {"codecs", 0, M49},
-    {"codeop", 0, M50},
-    {"collections.abc", 0, M51},
-    {"collections", 0, M52},
-    {"colorsys", 0, M53},
-    {"concurrent.futures", 1, M54},
-    {"concurrent", 0, M55},
-    {"configparser", 0, M56},
-    {"contextlib", 0, M57},
-    {"contextvars", 0, M58},
-    {"copy", 0, M59},
-    {"copyreg", 0, M60},
-    {"cpython", 2, M61},
-    {"csv", 0, M62},
-    {"ctypes", 1, M63},
-    {"ctypes.wintypes", 1, M64},
-    {"dataclasses", 0, M65},
-    {"datetime", 0, M66},
-    {"dbm.sqlite3", 1, M67},
-    {"dbm", 1, M68},
-    {"decimal", 0, M69},
-    {"difflib", 0, M70},
-    {"doctest", 0, M71},
-    {"email.charset", 0, M72},
-    {"email.contentmanager", 0, M73},
-    {"email.encoders", 0, M74},
-    {"email.errors", 0, M75},
-    {"email.feedparser", 0, M76},
-    {"email.generator", 0, M77},
-    {"email.header", 0, M78},
-    {"email.message", 0, M79},
-    {"email.mime.application", 0, M80},
-    {"email.mime.audio", 0, M81},
-    {"email.mime.base", 0, M82},
-    {"email.mime.image", 0, M83},
-    {"email.mime.multipart", 0, M84},
-    {"email.mime.nonmultipart", 0, M85},
-    {"email.mime.text", 0, M86},
-    {"email.mime", 0, M87},
-    {"email.parser", 0, M88},
-    {"email.policy", 0, M89},
-    {"email.utils", 0, M90},
-    {"email", 0, M91},
-    {"encodings.aliases", 0, M92},
-    {"encodings.idna", 0, M93},
-    {"encodings", 0, M94},
-    {"enum", 0, M95},
-    {"errno", 0, M96},
-    {"faulthandler", 0, M97},
-    {"filecmp", 1, M98},
-    {"fileinput", 1, M99},
-    {"fnmatch", 0, M100},
-    {"fractions", 0, M101},
-    {"functools", 0, M102},
-    {"gc", 0, M103},
-    {"genericpath", 0, M104},
-    {"getopt", 0, M105},
-    {"getpass", 0, M106},
-    {"gettext", 1, M107},
-    {"glob", 1, M108},
-    {"graphlib", 0, M109},
-    {"grp", 1, M110},
-    {"gzip", 0, M111},
-    {"hashlib", 0, M112},
-    {"heapq", 0, M113},
-    {"hmac", 0, M114},
-    {"html.entities", 0, M115},
-    {"html.parser", 0, M116},
-    {"html", 0, M117},
-    {"http.client", 1, M118},
-    {"http.cookiejar", 0, M119},
-    {"http.cookies", 0, M120},
-    {"http.server", 1, M121},
-    {"http", 1, M122},
-    {"importlib.abc", 0, M123},
-    {"importlib.machinery", 0, M124},
-    {"importlib.metadata", 0, M125},
-    {"importlib.readers", 0, M126},
-    {"importlib.resources.abc", 0, M127},
-    {"importlib.resources.readers", 0, M128},
-    {"importlib.resources", 0, M129},
-    {"importlib.util", 0, M130},
-    {"importlib", 0, M131},
-    {"inspect", 0, M132},
-    {"io", 0, M133},
-    {"ipaddress", 0, M134},
-    {"itertools", 0, M135},
-    {"json.decoder", 0, M136},
-    {"json.encoder", 0, M137},
-    {"json.scanner", 0, M138},
-    {"keyword", 0, M139},
-    {"linecache", 0, M140},
-    {"locale", 0, M141},
-    {"logging.config", 1, M142},
-    {"logging.handlers", 1, M143},
-    {"logging", 0, M144},
-    {"lzma", 0, M145},
-    {"marshal", 0, M146},
-    {"mimetypes", 0, M147},
-    {"mmap", 1, M148},
-    {"motion", 0, M149},
-    {"msvcrt", 1, M150},
-    {"multiprocessing", 1, M151},
-    {"netrc", 1, M152},
-    {"numbers", 0, M153},
-    {"operator", 0, M154},
-    {"optparse", 0, M155},
-    {"os.path", 0, M156},
-    {"posixpath", 0, M156},
-    {"ntpath", 0, M156},
-    {"os", 1, M157},
-    {"pathlib", 0, M158},
-    {"pdb", 0, M159},
-    {"pickle", 0, M160},
-    {"pickletools", 0, M161},
-    {"pkgutil", 0, M162},
-    {"platform", 0, M163},
-    {"plistlib", 0, M164},
-    {"pprint", 0, M165},
-    {"pwd", 1, M166},
-    {"py_compile", 1, M167},
-    {"queue", 1, M168},
-    {"quopri", 0, M169},
-    {"re", 0, M170},
-    {"reprlib", 0, M171},
-    {"runpy", 0, M172},
-    {"sched", 0, M173},
-    {"secrets", 0, M174},
-    {"select", 1, M175},
-    {"selectors", 1, M176},
-    {"shelve", 1, M177},
-    {"shlex", 0, M178},
-    {"shutil", 1, M179},
-    {"signal", 0, M180},
-    {"smtplib", 1, M181},
-    {"socket", 1, M182},
-    {"socketserver", 1, M183},
-    {"sqlite3.dbapi2", 1, M184},
-    {"sqlite3", 1, M185},
-    {"ssl", 1, M186},
-    {"stat", 0, M187},
-    {"statistics", 0, M188},
-    {"string", 0, M189},
-    {"struct", 0, M190},
-    {"subprocess", 1, M191},
-    {"sys", 0, M192},
-    {"sysconfig", 1, M193},
-    {"tarfile", 0, M194},
-    {"tempfile", 1, M195},
-    {"textwrap", 0, M196},
-    {"threading", 1, M197},
-    {"timeit", 0, M198},
-    {"token", 0, M199},
-    {"tokenize", 0, M200},
-    {"tomllib", 0, M201},
-    {"traceback", 0, M202},
-    {"types", 0, M203},
-    {"typing", 0, M204},
-    {"unicodedata", 0, M205},
-    {"unittest.async_case", 0, M206},
-    {"unittest.case", 0, M207},
-    {"unittest.loader", 0, M208},
-    {"unittest.mock", 0, M209},
-    {"unittest.result", 0, M210},
-    {"unittest.runner", 0, M211},
-    {"unittest.suite", 0, M212},
-    {"unittest.util", 0, M213},
-    {"unittest", 0, M214},
-    {"urllib.error", 0, M215},
-    {"urllib.parse", 0, M216},
-    {"urllib.request", 1, M217},
-    {"urllib.response", 0, M218},
-    {"urllib.robotparser", 0, M219},
-    {"urllib", 0, M220},
-    {"uuid", 0, M221},
-    {"vxbuild", 2, M222},
-    {"vxpm", 1, M223},
-    {"warnings", 0, M224},
-    {"wave", 1, M225},
-    {"weakref", 0, M226},
-    {"webbrowser", 1, M227},
-    {"wsgiref.handlers", 1, M228},
-    {"wsgiref.headers", 0, M229},
-    {"wsgiref.simple_server", 1, M230},
-    {"wsgiref.util", 0, M231},
-    {"wsgiref.validate", 0, M232},
-    {"wsgiref", 0, M233},
-    {"xml.etree.ElementTree", 0, M234},
-    {"xml.etree", 0, M235},
-    {"xml.parsers.expat.errors", 0, M236},
-    {"xml.parsers.expat.model", 0, M237},
-    {"xml.parsers.expat", 0, M238},
-    {"xml.parsers", 0, M239},
-    {"xml.sax.handler", 0, M240},
-    {"xml.sax.saxutils", 0, M241},
-    {"xml.sax", 0, M242},
-    {"xml.sax.xmlreader", 0, M243},
-    {"xml", 0, M244},
-    {"xmlrpc.client", 1, M245},
-    {"xmlrpc.server", 1, M246},
-    {"xmlrpc", 0, M247},
-    {"zipfile", 0, M248},
-    {"zipimport", 1, M249},
-    {"zlib", 0, M250},
-    {"zoneinfo", 1, M251},
-    {"_include/vx.hpp", 0, M252},
-    {"_include/vx_api.h", 0, M253},
+    {"cProfile", 0, M45},
+    {"calendar", 0, M46},
+    {"cmath", 0, M47},
+    {"cmd", 0, M48},
+    {"code", 0, M49},
+    {"codecs", 0, M50},
+    {"codeop", 0, M51},
+    {"collections.abc", 0, M52},
+    {"collections", 0, M53},
+    {"colorsys", 0, M54},
+    {"concurrent.futures", 1, M55},
+    {"concurrent", 0, M56},
+    {"configparser", 0, M57},
+    {"contextlib", 0, M58},
+    {"contextvars", 0, M59},
+    {"copy", 0, M60},
+    {"copyreg", 0, M61},
+    {"cpython", 2, M62},
+    {"csv", 0, M63},
+    {"ctypes", 1, M64},
+    {"ctypes.wintypes", 1, M65},
+    {"dataclasses", 0, M66},
+    {"datetime", 0, M67},
+    {"dbm.sqlite3", 1, M68},
+    {"dbm", 1, M69},
+    {"decimal", 0, M70},
+    {"difflib", 0, M71},
+    {"doctest", 0, M72},
+    {"email.charset", 0, M73},
+    {"email.contentmanager", 0, M74},
+    {"email.encoders", 0, M75},
+    {"email.errors", 0, M76},
+    {"email.feedparser", 0, M77},
+    {"email.generator", 0, M78},
+    {"email.header", 0, M79},
+    {"email.message", 0, M80},
+    {"email.mime.application", 0, M81},
+    {"email.mime.audio", 0, M82},
+    {"email.mime.base", 0, M83},
+    {"email.mime.image", 0, M84},
+    {"email.mime.multipart", 0, M85},
+    {"email.mime.nonmultipart", 0, M86},
+    {"email.mime.text", 0, M87},
+    {"email.mime", 0, M88},
+    {"email.parser", 0, M89},
+    {"email.policy", 0, M90},
+    {"email.utils", 0, M91},
+    {"email", 0, M92},
+    {"encodings.aliases", 0, M93},
+    {"encodings.idna", 0, M94},
+    {"encodings", 0, M95},
+    {"enum", 0, M96},
+    {"errno", 0, M97},
+    {"faulthandler", 0, M98},
+    {"filecmp", 1, M99},
+    {"fileinput", 1, M100},
+    {"fnmatch", 0, M101},
+    {"fractions", 0, M102},
+    {"functools", 0, M103},
+    {"gc", 0, M104},
+    {"genericpath", 0, M105},
+    {"getopt", 0, M106},
+    {"getpass", 0, M107},
+    {"gettext", 1, M108},
+    {"glob", 1, M109},
+    {"graphlib", 0, M110},
+    {"grp", 1, M111},
+    {"gzip", 0, M112},
+    {"hashlib", 0, M113},
+    {"heapq", 0, M114},
+    {"hmac", 0, M115},
+    {"html.entities", 0, M116},
+    {"html.parser", 0, M117},
+    {"html", 0, M118},
+    {"http.client", 1, M119},
+    {"http.cookiejar", 0, M120},
+    {"http.cookies", 0, M121},
+    {"http.server", 1, M122},
+    {"http", 1, M123},
+    {"importlib.abc", 0, M124},
+    {"importlib.machinery", 0, M125},
+    {"importlib.metadata", 0, M126},
+    {"importlib.readers", 0, M127},
+    {"importlib.resources.abc", 0, M128},
+    {"importlib.resources.readers", 0, M129},
+    {"importlib.resources", 0, M130},
+    {"importlib.util", 0, M131},
+    {"importlib", 0, M132},
+    {"inspect", 0, M133},
+    {"io", 0, M134},
+    {"ipaddress", 0, M135},
+    {"itertools", 0, M136},
+    {"json.decoder", 0, M137},
+    {"json.encoder", 0, M138},
+    {"json.scanner", 0, M139},
+    {"keyword", 0, M140},
+    {"linecache", 0, M141},
+    {"locale", 0, M142},
+    {"logging.config", 1, M143},
+    {"logging.handlers", 1, M144},
+    {"logging", 0, M145},
+    {"lzma", 0, M146},
+    {"marshal", 0, M147},
+    {"mimetypes", 0, M148},
+    {"mmap", 1, M149},
+    {"motion", 0, M150},
+    {"msvcrt", 1, M151},
+    {"multiprocessing", 1, M152},
+    {"netrc", 1, M153},
+    {"numbers", 0, M154},
+    {"operator", 0, M155},
+    {"optparse", 0, M156},
+    {"os.path", 0, M157},
+    {"posixpath", 0, M157},
+    {"ntpath", 0, M157},
+    {"os", 1, M158},
+    {"pathlib", 0, M159},
+    {"pdb", 0, M160},
+    {"pickle", 0, M161},
+    {"pickletools", 0, M162},
+    {"pkgutil", 0, M163},
+    {"platform", 0, M164},
+    {"plistlib", 0, M165},
+    {"pprint", 0, M166},
+    {"profile", 0, M167},
+    {"pstats", 0, M168},
+    {"pwd", 1, M169},
+    {"py_compile", 1, M170},
+    {"queue", 1, M171},
+    {"quopri", 0, M172},
+    {"re", 0, M173},
+    {"reprlib", 0, M174},
+    {"runpy", 0, M175},
+    {"sched", 0, M176},
+    {"secrets", 0, M177},
+    {"select", 1, M178},
+    {"selectors", 1, M179},
+    {"shelve", 1, M180},
+    {"shlex", 0, M181},
+    {"shutil", 1, M182},
+    {"signal", 0, M183},
+    {"smtplib", 1, M184},
+    {"socket", 1, M185},
+    {"socketserver", 1, M186},
+    {"sqlite3.dbapi2", 1, M187},
+    {"sqlite3", 1, M188},
+    {"ssl", 1, M189},
+    {"stat", 0, M190},
+    {"statistics", 0, M191},
+    {"string", 0, M192},
+    {"struct", 0, M193},
+    {"subprocess", 1, M194},
+    {"sys", 0, M195},
+    {"sysconfig", 1, M196},
+    {"tarfile", 0, M197},
+    {"tempfile", 1, M198},
+    {"textwrap", 0, M199},
+    {"threading", 1, M200},
+    {"timeit", 0, M201},
+    {"token", 0, M202},
+    {"tokenize", 0, M203},
+    {"tomllib", 0, M204},
+    {"traceback", 0, M205},
+    {"turtle", 0, M206},
+    {"types", 0, M207},
+    {"typing", 0, M208},
+    {"unicodedata", 0, M209},
+    {"unittest.async_case", 0, M210},
+    {"unittest.case", 0, M211},
+    {"unittest.loader", 0, M212},
+    {"unittest.mock", 0, M213},
+    {"unittest.result", 0, M214},
+    {"unittest.runner", 0, M215},
+    {"unittest.suite", 0, M216},
+    {"unittest.util", 0, M217},
+    {"unittest", 0, M218},
+    {"urllib.error", 0, M219},
+    {"urllib.parse", 0, M220},
+    {"urllib.request", 1, M221},
+    {"urllib.response", 0, M222},
+    {"urllib.robotparser", 0, M223},
+    {"urllib", 0, M224},
+    {"uuid", 0, M225},
+    {"vxbuild", 2, M226},
+    {"vxpm", 1, M227},
+    {"warnings", 0, M228},
+    {"wave", 1, M229},
+    {"weakref", 0, M230},
+    {"webbrowser", 1, M231},
+    {"wsgiref.handlers", 1, M232},
+    {"wsgiref.headers", 0, M233},
+    {"wsgiref.simple_server", 1, M234},
+    {"wsgiref.util", 0, M235},
+    {"wsgiref.validate", 0, M236},
+    {"wsgiref", 0, M237},
+    {"xml.etree.ElementTree", 0, M238},
+    {"xml.etree", 0, M239},
+    {"xml.parsers.expat.errors", 0, M240},
+    {"xml.parsers.expat.model", 0, M241},
+    {"xml.parsers.expat", 0, M242},
+    {"xml.parsers", 0, M243},
+    {"xml.sax.handler", 0, M244},
+    {"xml.sax.saxutils", 0, M245},
+    {"xml.sax", 0, M246},
+    {"xml.sax.xmlreader", 0, M247},
+    {"xml", 0, M248},
+    {"xmlrpc.client", 1, M249},
+    {"xmlrpc.server", 1, M250},
+    {"xmlrpc", 0, M251},
+    {"zipfile", 0, M252},
+    {"zipimport", 1, M253},
+    {"zlib", 0, M254},
+    {"zoneinfo", 1, M255},
+    {"_include/vx.hpp", 0, M256},
+    {"_include/vx_api.h", 0, M257},
     {nullptr, 0, nullptr}};
 
 }  // namespace vx

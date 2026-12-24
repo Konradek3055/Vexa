@@ -445,6 +445,7 @@ private:
 public:
     // ---- 2D drawing (used by the bindings)
     void rect(float x, float y, float w, float h, uint32_t c);
+    void fillPoly(const std::vector<std::pair<float, float>>& v, uint32_t c);
     void tri(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t c);
     void circle(float x, float y, float r, uint32_t c, int seg = 32);
     void line(float x1, float y1, float x2, float y2, float w, uint32_t c);

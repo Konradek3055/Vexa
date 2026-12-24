@@ -1308,6 +1308,11 @@ struct VM {
     [[noreturn]] void outOfBudget();
     [[noreturn]] void outOfMemory();
     std::vector<Handler> handlers;
+    std::vector<Value> profRoots;
+    std::shared_ptr<struct Profile> profKeep;
+    struct Profile* prof = nullptr;                 // cProfile: counts and times the calls (native_prof.cpp)
+    void profEnter();
+    void profLeave();
     Value prevExc;                                  // error handled before the one just caught (saved by OP_EXC_SAVE)
     ObjDict* globals;
     ObjDict* modules;

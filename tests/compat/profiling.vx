@@ -1,0 +1,46 @@
+# cProfile and pstats: the same calls are counted; how long they took is another matter
+import cProfile, pstats, io, os
+
+def fib(n): return n if n < 2 else fib(n - 1) + fib(n - 2)
+def gen(n):
+    for i in range(n): yield fib(5)
+def inner(): raise ValueError("x")
+def fails():
+    try: inner()
+    except ValueError: return fib(3)
+class Box:
+    def __add__(self, o): return o
+    def go(self): return self + fails()
+def main():
+    fib(12); list(gen(4)); Box().go()
+    return [f(2) for f in [lambda x: x * 2] * 3]
+
+p = cProfile.Profile()
+print(p.runcall(main))
+p.create_stats()
+mine = {"fib", "gen", "inner", "fails", "__add__", "go", "main", "<lambda>"}
+def show(stats):
+    for k, (cc, nc, tt, ct, callers) in sorted(stats.items(), key=lambda q: q[0][1:]):
+        if k[2] in mine: print(k[1], k[2], cc, nc, 0 <= tt <= ct + 1e-9, sorted((c[2], v[0], v[1]) for c, v in callers.items() if c[2] in mine))
+show(p.stats)
+with cProfile.Profile() as q: fib(6)
+q.create_stats()
+show(q.stats)
+s = pstats.Stats(p, stream=io.StringIO())
+s.add(q)
+show(s.stats)
+s.dump_stats("p.prof")
+show(pstats.Stats("p.prof").stats)
+s.strip_dirs().sort_stats("name")
+print([f[2] for f in s.fcn_list if f[2] in mine], s.reverse_order() is s)
+out = io.StringIO()
+s = pstats.Stats(p, stream=out).strip_dirs().sort_stats("ncalls", "name")
+s.print_stats("fib").print_callees("go")
+text = out.getvalue()
+print("Ordered by: call count, function name" in text, "ncalls  tottime  percall  cumtime  percall filename:lineno(function)" in text, "called..." in text)
+for bad in ("nothing", "c"):
+    try: s.sort_stats(bad)
+    except KeyError as e: print("KeyError", e)
+print(pstats.SortKey.CUMULATIVE == "cumulative", s.get_stats_profile().func_profiles["go"].ncalls)
+a = cProfile.Profile(); a.enable()
+a.disable()

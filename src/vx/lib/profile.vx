@@ -1,0 +1,3 @@
+# The same as cProfile: VX has one profiler.
+from cProfile import Profile, run, runctx, main, _cli
+__all__ = ["run", "runctx", "Profile"]

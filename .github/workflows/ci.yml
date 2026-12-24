@@ -81,6 +81,7 @@ jobs:
           ./build/shot tests/engine/motion.vx - 3 0 0 0 none | tee motion.txt; grep -q 'motion ok' motion.txt
           ./build/shot tests/engine/walk.vx - 800 0 0 0 none | tee walk.txt; grep -q 'walk ok' walk.txt
           ./build/shot tests/engine/shatter.vx - 300 0 0 0 none | tee shatter.txt; grep -q 'shatter ok' shatter.txt
+          ./build/shot tests/engine/turtle.vx - 30 0 0 0 none | tee turtle.txt; grep -q 'turtle ok' turtle.txt
           VXE_SAVES=saves_test ./build/shot tests/engine/saves.vx - 20 0 0 0 none | tee saves.txt; grep -q 'saves ok' saves.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/ragdoll.vx - 420 0 0 0 none | tee ragdoll.txt; ! grep -q FAIL ragdoll.txt && grep -q 'ragdoll: done' ragdoll.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/film.vxp - 345 0 0 0 none | tee film.txt; ! grep -q FAIL film.txt && grep -q 'film: done' film.txt

@@ -1,0 +1,210 @@
+# Reads and prints what cProfile measured.
+import sys, time, marshal
+from functools import cmp_to_key
+
+__all__ = ["Stats", "SortKey", "FunctionProfile", "StatsProfile"]
+
+class SortKey(str):
+    pass
+for _n, _v in (("CALLS", "calls"), ("CUMULATIVE", "cumulative"), ("FILENAME", "filename"), ("LINE", "line"), ("NAME", "name"), ("NFL", "nfl"), ("PCALLS", "pcalls"), ("STDNAME", "stdname"), ("TIME", "time")):
+    setattr(SortKey, _n, SortKey(_v))
+
+class FunctionProfile:
+    def __init__(self, ncalls, tottime, percall_tottime, cumtime, percall_cumtime, file_name, line_number):
+        self.ncalls, self.tottime, self.percall_tottime, self.cumtime, self.percall_cumtime, self.file_name, self.line_number = ncalls, tottime, percall_tottime, cumtime, percall_cumtime, file_name, line_number
+
+class StatsProfile:
+    def __init__(self, total_tt, func_profiles): self.total_tt, self.func_profiles = total_tt, func_profiles
+
+class Stats:
+    # name → what is compared, whether the largest is first, what is printed
+    sort_arg_dict_default = {
+        "calls": (((1, -1),), "call count"), "ncalls": (((1, -1),), "call count"),
+        "cumtime": (((3, -1),), "cumulative time"), "cumulative": (((3, -1),), "cumulative time"),
+        "filename": (((4, 1),), "file name"), "line": (((5, 1),), "line number"), "module": (((4, 1),), "file name"),
+        "name": (((6, 1),), "function name"), "nfl": (((6, 1), (4, 1), (5, 1)), "name/file/line"),
+        "pcalls": (((0, -1),), "primitive call count"), "stdname": (((7, 1),), "standard name"),
+        "time": (((2, -1),), "internal time"), "tottime": (((2, -1),), "internal time"),
+    }
+
+    def __init__(self, *args, stream=None):
+        self.stream = stream or sys.stdout
+        self.files, self.fcn_list, self.all_callees = [], None, None
+        self.total_tt = self.total_calls = self.prim_calls = self.max_name_len = 0
+        self.top_level, self.stats, self.sort_type = set(), {}, None
+        if args:
+            self.load_stats(args[0])
+            self.get_top_level_stats()
+            self.add(*args[1:])
+
+    def load_stats(self, arg):
+        if isinstance(arg, str):
+            with open(arg, "rb") as f: self.stats = marshal.load(f)
+            self.files = [arg]
+        elif hasattr(arg, "create_stats"):
+            arg.create_stats()
+            self.stats = arg.stats
+        elif isinstance(arg, Stats): self.stats = dict(arg.stats)
+        else: raise TypeError(f"Cannot create or construct a {self.__class__!r} object from {arg!r}")
+
+    def get_top_level_stats(self):
+        self.total_calls = self.prim_calls = self.total_tt = 0
+        self.top_level = set()
+        for func, (cc, nc, tt, ct, callers) in self.stats.items():
+            self.total_calls += nc
+            self.prim_calls += cc
+            self.total_tt += tt
+            if not callers: self.top_level.add(func)
+            self.max_name_len = max(self.max_name_len, len(func_std_string(func)))
+
+    def add(self, *others):
+        for o in others:
+            if not isinstance(o, Stats): o = Stats(o)
+            self.files += o.files
+            for func, s in o.stats.items(): self.stats[func] = add_func_stats(self.stats[func], s) if func in self.stats else s
+        if others:
+            self.fcn_list = None
+            self.get_top_level_stats()
+        return self
+
+    def dump_stats(self, filename):
+        with open(filename, "wb") as f: marshal.dump(self.stats, f)
+
+    def sort_stats(self, *field):
+        if not field:
+            self.fcn_list = None
+            return self
+        if len(field) == 1 and isinstance(field[0], int):
+            field = [{-1: "stdname", 0: "calls", 1: "time", 2: "cumulative"}[field[0]]]
+        parts, names = [], []
+        for f in field:
+            hits = [k for k in self.sort_arg_dict_default if k == f] or [k for k in self.sort_arg_dict_default if k.startswith(f)]
+            if not hits or len({self.sort_arg_dict_default[k][1] for k in hits}) > 1: raise KeyError(f)
+            how, name = self.sort_arg_dict_default[hits[0]]
+            parts += how
+            names.append(name)
+        self.sort_type = ", ".join(names)
+        rows = [(cc, nc, tt, ct) + func + (func_std_string(func), func) for func, (cc, nc, tt, ct, callers) in self.stats.items()]
+        def compare(a, b):
+            for i, way in parts:
+                if a[i] < b[i]: return -way
+                if a[i] > b[i]: return way
+            return 0
+        rows.sort(key=cmp_to_key(compare))
+        self.fcn_list = [r[-1] for r in rows]
+        return self
+
+    def reverse_order(self):
+        if self.fcn_list: self.fcn_list.reverse()
+        return self
+
+    def strip_dirs(self):
+        new = {}
+        self.max_name_len = 0
+        for func, (cc, nc, tt, ct, callers) in self.stats.items():
+            f = func_strip_path(func)
+            c = {}
+            for k, v in callers.items():
+                k = func_strip_path(k)
+                c[k] = tuple(a + b for a, b in zip(c[k], v)) if k in c else v
+            s = (cc, nc, tt, ct, c)
+            new[f] = add_func_stats(new[f], s) if f in new else s
+            self.max_name_len = max(self.max_name_len, len(func_std_string(f)))
+        self.top_level = {func_strip_path(f) for f in self.top_level}
+        self.stats, self.fcn_list, self.all_callees = new, None, None
+        return self
+
+    def calc_callees(self):
+        if self.all_callees: return
+        self.all_callees = {f: {} for f in self.stats}
+        for func, s in self.stats.items():
+            for caller, v in s[4].items(): self.all_callees.setdefault(caller, {})[func] = v
+
+    def _some(self, args):
+        import re
+        rows, said = (self.fcn_list[:], f"   Ordered by: {self.sort_type}\n") if self.fcn_list else (list(self.stats), "   Random listing order was used\n")
+        for a in args:
+            before = len(rows)
+            if isinstance(a, str): rows = [f for f in rows if re.search(a, func_std_string(f))]
+            elif isinstance(a, float) and 0 <= a < 1: rows = rows[:int(before * a + 0.5)]
+            elif isinstance(a, int): rows = rows[:a]
+            if len(rows) != before: said += f"   List reduced from {before!r} to {len(rows)!r} due to restriction <{a!r}>\n"
+        width = max([len(func_std_string(f)) for f in rows] or [0]) + 2 if rows and len(rows) < len(self.stats) else self.max_name_len
+        if rows: print(said, file=self.stream)
+        return width, rows
+
+    def print_stats(self, *amount):
+        for f in self.files: print(f, file=self.stream)
+        if self.files: print(file=self.stream)
+        for f in sorted(self.top_level): print(" " * 8, func_get_function_name(f), file=self.stream)
+        print(" " * 8, self.total_calls, "function calls", end=" ", file=self.stream)
+        if self.total_calls != self.prim_calls: print("(%d primitive calls)" % self.prim_calls, end=" ", file=self.stream)
+        print("in %.3f seconds" % self.total_tt, file=self.stream)
+        print(file=self.stream)
+        _, rows = self._some(amount)
+        if rows:
+            print("   ncalls  tottime  percall  cumtime  percall", end=" ", file=self.stream)
+            print("filename:lineno(function)", file=self.stream)
+            for f in rows: self.print_line(f)
+            print(file=self.stream)
+            print(file=self.stream)
+        return self
+
+    def print_line(self, func):
+        cc, nc, tt, ct, callers = self.stats[func]
+        c = str(nc) if nc == cc else f"{nc}/{cc}"
+        print(c.rjust(9), f8(tt), f8(tt / nc) if nc else " " * 8, f8(ct), f8(ct / cc) if cc else " " * 8, func_std_string(func), file=self.stream)
+
+    def print_callees(self, *amount):
+        width, rows = self._some(amount)
+        if rows:
+            self.calc_callees()
+            self._heading(width, "called...")
+            for f in rows: self._calls(width, f, self.all_callees.get(f, {}), "->")
+            print(file=self.stream)
+            print(file=self.stream)
+        return self
+
+    def print_callers(self, *amount):
+        width, rows = self._some(amount)
+        if rows:
+            self._heading(width, "was called by...")
+            for f in rows: self._calls(width, f, self.stats[f][4], "<-")
+            print(file=self.stream)
+            print(file=self.stream)
+        return self
+
+    def _heading(self, width, title):
+        print("Function ".ljust(width) + title, file=self.stream)
+        print(" " * width + "    ncalls  tottime  cumtime", file=self.stream)
+
+    def _calls(self, width, source, calls, arrow):
+        print(func_std_string(source).ljust(width) + arrow, end=" ", file=self.stream)
+        if not calls:
+            print(file=self.stream)
+            return
+        indent = ""
+        for f in sorted(calls):
+            nc, cc, tt, ct = calls[f]
+            n = str(nc) if nc == cc else f"{nc}/{cc}"
+            print(indent * (width + 1) + "%s %s %s  %s" % (n.rjust(7 + 2 * len(indent)), f8(tt), f8(ct), func_std_string(f)), file=self.stream)
+            indent = " "
+
+    def get_stats_profile(self):
+        r = {}
+        for func in self.fcn_list or list(self.stats):
+            cc, nc, tt, ct, callers = self.stats[func]
+            r[func[2]] = FunctionProfile(str(nc) if nc == cc else f"{nc}/{cc}", float(f8(tt)), float(f8(tt / nc)) if nc else 0, float(f8(ct)), float(f8(ct / cc)) if cc else 0, func[0], func[1])
+        return StatsProfile(float(f8(self.total_tt)), r)
+
+def add_func_stats(a, b):
+    callers = dict(a[4])
+    for k, v in b[4].items(): callers[k] = tuple(x + y for x, y in zip(callers[k], v)) if k in callers else v
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], callers)
+
+def func_strip_path(f): return f[0].replace("\\", "/").rsplit("/", 1)[-1], f[1], f[2]
+def func_get_function_name(f): return f[2]
+def func_std_string(f):
+    if f[:2] == ("~", 0): return "{%s}" % f[2][1:-1] if f[2].startswith("<") and f[2].endswith(">") else f[2]
+    return "%s:%d(%s)" % f
+def f8(x): return "%8.3f" % x
