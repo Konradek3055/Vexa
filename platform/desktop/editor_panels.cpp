@@ -32,9 +32,9 @@ const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "height_map", "
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water", "decal"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water", "Decal"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
-const char* BODY_NAMES[] = {"None", "Static (wall, floor)", "Dynamic", "Kinematic (moved by a script)", "Character"};
+const char* BODY_NAMES[] = {"None", "Static (wall, floor)", "Dynamic", "Kinematic (script-controlled)", "Character"};
 const char* COLLIDERS[] = {"", "box", "sphere", "capsule", "hull", "mesh", "none"};
-const char* COLLIDER_NAMES[] = {"Automatic", "Box", "Sphere", "Capsule", "Hull (convex)", "Every triangle", "No collision"};
+const char* COLLIDER_NAMES[] = {"Automatic", "Box", "Sphere", "Capsule", "Convex hull", "Triangle mesh", "No collision"};
 const char* PATTERNS[] = {"", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles", "Stone", "Concrete", "Metal"};
 const char* PATTERN_NAMES[] = {"(none)", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles", "Stone", "Concrete", "Metal plates"};
 const char* TONES[] = {"agx", "aces"};
@@ -74,7 +74,7 @@ bool Editor::assetField(const char* name, Json& obj, const char* key, const char
     if (ImGui::BeginPopup("wybor")) {
         scanAssets();
         if (ImGui::Selectable("(none)")) { obj.remove(key); ch = true; }
-        if (std::string(kind) == "image" && ImGui::BeginMenu("Made by the engine")) {
+        if (std::string(kind) == "image" && ImGui::BeginMenu("Built-in")) {
             for (const std::string& n : surfaceNames()) {
                 AssetItem a{n, "image", "", false};
                 if (Thumb& t = thumb(a); t.tex) { ImGui::Image((ImTextureID)(intptr_t)t.tex, ImVec2(22, 22)); ImGui::SameLine(0, 6); }
@@ -111,14 +111,14 @@ void Editor::renameMaterial(const std::string& from, const std::string& to) {
 
 void Editor::inspector() {
     if (!panel("Inspector")) { ImGui::End(); return; }
-    labelWidth = std::clamp(ImGui::GetContentRegionAvail().x * 0.4f, 92.0f, 200.0f);        // a narrow panel keeps room for the values
+    labelWidth = std::clamp(ImGui::GetContentRegionAvail().x * 0.46f, 92.0f, 210.0f);        // a narrow panel keeps room for the values
     if (play) { inspectorPlay(); ImGui::End(); return; }
     Json* ep = selEntity();
     if (!ep) {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Select an object in the Hierarchy or click it in the Scene.");
-        ImGui::TextDisabled("The settings of the sky, the sun and the effects are in the tab World.");
+        ImGui::TextDisabled("Select an object in the Hierarchy or in the scene.");
+        ImGui::TextDisabled("Sky, sun and effect settings are in the World tab.");
         ImGui::PopTextWrapPos();
         ImGui::End();
         return;
@@ -128,9 +128,9 @@ void Editor::inspector() {
     const Json asItWas = also.empty() ? Json() : e;
     if (!also.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, accentVec(1, 0.2f));
-        ImGui::TextWrapped(T("%d objects. What you change here changes on all of them."), (int)also.size() + 1);
+        ImGui::TextWrapped(T("%d objects selected. Changes apply to all of them."), (int)also.size() + 1);
         ImGui::PopStyleColor();
-        if (ImGui::SmallButton("Arrange…")) showArrange = true;
+        if (ImGui::SmallButton("Arrange objects…")) showArrange = true;
         ImGui::SameLine();
         if (ImGui::SmallButton("Group")) { groupChosen(); ImGui::End(); return; }
         ImGui::Spacing();
@@ -158,7 +158,7 @@ void Editor::inspector() {
         ImGui::Text("Prefab: %s", pf.c_str());
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        if (ImGui::SmallButton("Apply the changes to the prefab")) {
+        if (ImGui::SmallButton("Apply changes to prefab")) {
             Json np = project::makePrefab(proj, selected, sceneName);
             proj.ref("prefabs").set(pf, np);
             snapshot();
@@ -216,14 +216,14 @@ void Editor::inspector() {
         if (component("Effect", "effect", &rem)) {
             ch |= comboRow("Kind", e, "effect", EFFECTS, EFFECT_NAMES, 9, "smoke");
             ch |= floatRow("Amount", e, "effect_amount", 1, 0.01f, 0, 4);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("In a film: 0 is off. An explosion happens at the moment when this leaves 0");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("In films, 0 disables the effect. An explosion is triggered when the value rises above 0");
             ch |= floatRow("Size", e, "effect_size", 1, 0.01f, 0.05f, 30);
             ch |= floatRow("Speed", e, "effect_speed", 1, 0.01f, 0.1f, 8);
-            ch |= floatRow("Begins after (s)", e, "effect_start", 0, 0.05f, 0, 3600);
+            ch |= floatRow("Start delay (s)", e, "effect_start", 0, 0.05f, 0, 3600);
             const std::string k = e["effect"].str();
             if (k != "sparks" && k != "embers") {
                 bool own = !e["effect_color"].str().empty();
-                label("Its own color");
+                label("Custom color");
                 if (ImGui::Checkbox("##effown", &own)) { if (own) e.set("effect_color", "#b0b0b0"); else e.set("effect_color", ""); ch = true; }
                 if (own) ch |= colorRow("Color", e, "effect_color", "#b0b0b0");
             }
@@ -234,7 +234,7 @@ void Editor::inspector() {
     bool isLight = !e["light"].str().empty();
     const bool isWater = e["model"].str().empty() && e["shape"].str() == "water";
     if (isWater) ch |= inspectorWater(e);
-    if (component("Look", e["model"].str().empty() ? "cube" : "model")) {
+    if (component("Appearance", e["model"].str().empty() ? "cube" : "model")) {
         if (e["model"].str().empty()) {
             std::string sh = e["shape"].str("cube");
             int idx = 0;
@@ -247,7 +247,7 @@ void Editor::inspector() {
             const ModelAsset* m = edit->model(edit->modelIndex(e["model"].str()));
             if (m && !m->clips.empty()) {
                 std::string an = e["animation"].str();
-                label("Start animation");
+                label("Initial animation");
                 if (ImGui::BeginCombo("##anim", an.empty() ? T("(none)") : an.c_str())) {
                     if (ImGui::Selectable("(none)", an.empty())) { e.remove("animation"); ch = true; }
                     for (auto& c : m->clips) if (ImGui::Selectable(c.name.c_str(), c.name == an)) { e.set("animation", c.name); ch = true; }
@@ -257,17 +257,17 @@ void Editor::inspector() {
             if (m) ImGui::TextDisabled("%zu nodes · %zu animations · %zu skeletons", m->nodes.size(), m->clips.size(), m->skins.size());
         }
         bool sh = e["shadow"].boolean(true);
-        label("Casts a shadow");
+        label("Cast shadows");
         if (ImGui::Checkbox("##cien", &sh)) { e.set("shadow", sh); ch = true; }
         if (e["shadow_catcher"].boolean(false) || !sceneJson()["environment"]["sky_picture"].str().empty()) {
-            ch |= boolRow("Only shadows on it", e, "shadow_catcher", false);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("The photograph of the sky goes on where it stands, with the shadows of the scene in it");
+            ch |= boolRow("Shadow catcher", e, "shadow_catcher", false);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("The object displays the panorama behind it and receives shadows from the scene");
         }
     }
     // ---- Material
     if ((!isLight || vis) && !isWater) if (component("Material", "sphere")) {
         std::string shared = e["material"].str();
-        label("Shared as");
+        label("Shared material");
         if (ImGui::BeginCombo("##material", shared.empty() ? T("(only this object)") : shared.c_str())) {
             if (ImGui::Selectable("(only this object)", shared.empty()) && !shared.empty()) {
                 for (auto& [k, v] : proj["materials"][shared].fields()) e.set(k, v);         // it keeps its look
@@ -281,7 +281,7 @@ void Editor::inspector() {
                 if (ImGui::Selectable(n.c_str(), n == shared)) { e.set("material", n); ch = true; }
             }
             ImGui::Separator();
-            if (ImGui::Selectable("New material out of this one…")) {
+            if (ImGui::Selectable("Create shared material…")) {
                 std::string n;
                 for (int i = 1; i < 1000; i++) { n = "Material " + std::to_string(i); if (!proj["materials"].has(n)) break; }
                 Json m = Json::object();
@@ -309,32 +309,32 @@ void Editor::inspector() {
         ch |= assetField("Texture", e, "texture", "image");
         ch |= assetField("Normal map", e, "normal_map", "image");
         ch |= assetField("Height map", e, "height_map", "image");
-        if (!e["height_map"].str().empty() || std::find(surfaceNames().begin(), surfaceNames().end(), e["normal_map"].str(e["texture"].str())) != surfaceNames().end()) ch |= floatRow("Depth of the relief", e, "relief", 0.5f, 0.01f, 0, 1);
-        if (!e["texture"].str().empty() || !e["normal_map"].str().empty()) ch |= floatRow("UV repeats", e, "uv_scale", 1, 0.05f, 0.01f, 200);
+        if (!e["height_map"].str().empty() || std::find(surfaceNames().begin(), surfaceNames().end(), e["normal_map"].str(e["texture"].str())) != surfaceNames().end()) ch |= floatRow("Parallax depth", e, "relief", 0.5f, 0.01f, 0, 1);
+        if (!e["texture"].str().empty() || !e["normal_map"].str().empty()) ch |= floatRow("UV tiling", e, "uv_scale", 1, 0.05f, 0.01f, 200);
         ch |= floatRow("Roughness", e, "roughness", 0.6f, 0.01f, 0.02f, 1);
-        ch |= floatRow("Metalness", e, "metal", 0, 0.01f, 0, 1);
-        ch |= floatRow("Glow", e, "emissive", 0, 0.01f, 0, 5);
+        ch |= floatRow("Metallic", e, "metal", 0, 0.01f, 0, 1);
+        ch |= floatRow("Emission", e, "emissive", 0, 0.01f, 0, 5);
         const bool model = !e["model"].str().empty();
         const auto more = [&](const char* name, const char* key, const char* tip) {
-            if (model && !e.has(key)) { label(name); if (ImGui::Button((std::string(T("As the model has it")) + "##" + key).c_str(), ImVec2(-1, 0))) { e.set(key, 0.0); ch = true; } }
+            if (model && !e.has(key)) { label(name); if (ImGui::Button((std::string(T("From model")) + "##" + key).c_str(), ImVec2(-1, 0))) { e.set(key, 0.0); ch = true; } }
             else ch |= floatRow(name, e, key, 0, 0.01f, 0, 1);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", tip);
         };
-        more("Clear coat", "coat", T("A layer of varnish: paint of cars, lacquered wood, glazed clay"));
-        more("Light through it", "light_through", T("Leaves, skin, wax, paper and thin cloth: they glow when the light is behind them"));
-        more("Velvet", "velvet", T("Fibres that stand up: cloth, moss, dust. Bright at the edges"));
-        more("Glass", "glass", T("Light goes straight through its body: glass, crystal, ice. With ray tracing it is bent as in a real one"));
+        more("Clearcoat", "coat", T("Transparent coating, e.g. car paint, lacquered wood, glazed ceramic"));
+        more("Translucency", "light_through", T("Light transmitted through thin or soft materials, e.g. leaves, skin, wax, paper, thin fabric"));
+        more("Sheen", "velvet", T("Reflection of fine fibres at grazing angles, e.g. fabric, moss, dust"));
+        more("Glass", "glass", T("Light transmission through the object, e.g. glass, crystal, ice. Physically correct refraction requires ray tracing"));
         if (e["glass"].num(0) > 0) {
-            ch |= floatRow("Bends the light", e, "bend", 1.5f, 0.005f, 1, 2.6f);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond");
+            ch |= floatRow("Index of refraction", e, "bend", 1.5f, 0.005f, 1, 2.6f);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("1 thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond");
         }
-        more("Flakes", "flakes", T("Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it"));
+        more("Metallic flakes", "flakes", T("Reflective particles as in metallic car paint. Recommended in combination with clearcoat"));
         ch |= comboRow("Pattern", e, "pattern", PATTERNS, PATTERN_NAMES, 11, "");
         if (!e["pattern"].str().empty()) {
             ch |= colorRow("Pattern color", e, "pattern_color", "#00000040", true);
             ch |= floatRow("Pattern scale", e, "pattern_scale", 1, 0.01f, 0.05f, 20);
         }
-        ch |= boolRow("Lit", e, "lit", true);
+        ch |= boolRow("Affected by lighting", e, "lit", true);
         if (&e != &own && ch) { if (auto t = thumbs.find("material:" + shared); t != thumbs.end()) { if (t->second.tex) old.push_back(t->second.tex); thumbs.erase(t); } edit->setMaterial(shared, e); dirty = true; }
         ch |= before;
     }
@@ -358,19 +358,19 @@ void Editor::inspector() {
             ch |= comboRow("Body", e, "body", BODIES, BODY_NAMES, 5, "none");
             ch |= comboRow("Collider", e, "collider", COLLIDERS, COLLIDER_NAMES, 7, "");
             ch |= boolRow("Trigger", e, "trigger", false);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("No collisions – only the events on_trigger_enter / on_trigger_exit");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Generates on_trigger_enter and on_trigger_exit events without physical collisions");
             if (e["body"].str() == "dynamic") {
                 ch |= floatRow("Mass", e, "mass", 1, 0.05f, 0.01f, 1000);
-                ch |= floatRow("Gravity ×", e, "gravity", 1, 0.01f, -5, 5);
-                ch |= floatRow("Bounce", e, "bounce", 0, 0.01f, 0, 1);
+                ch |= floatRow("Gravity scale", e, "gravity", 1, 0.01f, -5, 5);
+                ch |= floatRow("Restitution", e, "bounce", 0, 0.01f, 0, 1);
                 ch |= floatRow("Friction", e, "friction", 0.6f, 0.01f, 0, 2);
-                ch |= floatRow("Air drag", e, "damping", 0, 0.01f, 0, 20);
-                ch |= floatRow("Spin drag", e, "spin_damping", 0.05f, 0.01f, 0, 20);
-                ch |= boolRow("Stays upright", e, "upright", e["collider"].str() == "capsule" || e["shape"].str() == "capsule");
-                ch |= boolRow("Very fast", e, "fast", false);
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Checks the whole way between two steps, so that it does not fly through thin walls");
+                ch |= floatRow("Linear damping", e, "damping", 0, 0.01f, 0, 20);
+                ch |= floatRow("Angular damping", e, "spin_damping", 0.05f, 0.01f, 0, 20);
+                ch |= boolRow("Lock upright", e, "upright", e["collider"].str() == "capsule" || e["shape"].str() == "capsule");
+                ch |= boolRow("Continuous collision detection", e, "fast", false);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Checks the entire path between two physics steps, which prevents fast objects from passing through thin walls");
             }
-            if (e["body"].str() == "character") ch |= floatRow("Gravity ×", e, "gravity", 1, 0.01f, -5, 5);
+            if (e["body"].str() == "character") ch |= floatRow("Gravity scale", e, "gravity", 1, 0.01f, -5, 5);
         }
         if (rem) { e.set("body", "none"); e.remove("trigger"); e.remove("collider"); ch = true; }
     }
@@ -380,7 +380,7 @@ void Editor::inspector() {
         if (component("Sound", "sound", &rem)) {
             ch |= assetField("File", e, "sound", "sound");
             ch |= floatRow("Volume", e, "sound_volume", 1, 0.01f, 0, 2);
-            ch |= floatRow("Hearing range", e, "sound_range", 25, 0.2f, 1, 300);
+            ch |= floatRow("Audible range", e, "sound_range", 25, 0.2f, 1, 300);
             ch |= boolRow("Loop", e, "sound_loop", true);
         }
         if (rem) { e.remove("sound"); e.remove("sound_volume"); e.remove("sound_range"); e.remove("sound_loop"); ch = true; }
@@ -398,12 +398,12 @@ void Editor::inspector() {
                 ImGui::EndCombo();
             }
             if (!cls.empty()) {
-                if (std::find(classes.begin(), classes.end(), cls) == classes.end()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "There is no class %s in the scripts", cls.c_str());
+                if (std::find(classes.begin(), classes.end(), cls) == classes.end()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Class %s was not found in the scripts", cls.c_str());
                 else if (ImGui::SmallButton("Open the script")) {
                     for (auto& [f, c] : proj["scripts"].fields()) if (c.str().find("class " + cls) != std::string::npos) { openScript(f); ImGui::SetWindowFocus("Scripts"); }
                 }
             }
-            ImGui::SeparatorText("Fields (in a script: self.entity.name)");
+            ImGui::SeparatorText("Custom fields (in scripts: self.entity.name)");
             static Json emptyProps = Json::object();
             Json& props = e["props"].isObj() ? e.ref("props") : emptyProps;
             std::string toRemove;
@@ -448,7 +448,7 @@ void Editor::inspector() {
     if (ImGui::BeginPopup("komponent")) {
         if (ImGui::MenuItem("Physics (dynamic body)", nullptr, false, !hasPhys)) { e.set("body", "dynamic"); ch = true; }
         if (ImGui::MenuItem("Physics (static – wall, floor)", nullptr, false, !hasPhys)) { e.set("body", "static"); ch = true; }
-        if (ImGui::MenuItem("Character (walks, climbs steps)", nullptr, false, !hasPhys)) { e.set("body", "character"); ch = true; }
+        if (ImGui::MenuItem("Character controller", nullptr, false, !hasPhys)) { e.set("body", "character"); ch = true; }
         if (ImGui::MenuItem("Trigger (event zone)", nullptr, false, !hasPhys)) { e.set("trigger", true); ch = true; }
         if (ImGui::MenuItem("Point light", nullptr, false, !isLight)) { e.set("light", "point"); e.set("light_color", "#fff1d6"); e.set("intensity", 2.0); e.set("range", 10.0); ch = rebuildNeeded = true; }
         if (ImGui::MenuItem("Spot light", nullptr, false, !isLight)) { e.set("light", "spot"); e.set("light_color", "#ffffff"); e.set("intensity", 3.0); e.set("range", 15.0); e.set("spot_angle", 40.0); ch = rebuildNeeded = true; }
@@ -459,7 +459,7 @@ void Editor::inspector() {
         if (ImGui::MenuItem("Sound", nullptr, false, e["sound"].str().empty())) {
             scanAssets();
             for (auto& a : assetList) if (a.kind == "sound") { e.set("sound", a.name); break; }
-            if (e["sound"].str().empty()) status(T("Import a sound first (.wav .mp3 .ogg) – drag a file onto the window"));
+            if (e["sound"].str().empty()) status(T("Import an audio file first (.wav .mp3 .ogg) by dragging it onto the window"));
             ch = true;
         }
         if (ImGui::BeginMenu("Behaviour (script)")) {
@@ -484,7 +484,7 @@ void Editor::inspector() {
             }
             ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("Data field")) { e.ref("props"); if (!e["props"].isObj()) e.set("props", Json::object()); e.ref("props").set("value", 0.0); ch = true; }
+        if (ImGui::MenuItem("Custom field")) { e.ref("props"); if (!e["props"].isObj()) e.set("props", Json::object()); e.ref("props").set("value", 0.0); ch = true; }
         ImGui::EndPopup();
     }
     if (ch) {
@@ -499,10 +499,10 @@ void Editor::inspector() {
 
 void Editor::inspectorPlay() {
     // Play mode: watching and changing the live state of an object (after Stop everything returns – as in Unity)
-    ImGui::TextColored(ImVec4(1, 0.68f, 0.42f, 1), "The game is running – changes are gone after Stop");
+    ImGui::TextColored(ImVec4(1, 0.68f, 0.42f, 1), "The game is running – changes will be discarded when it stops");
     if (!selected) { ImGui::TextDisabled("Select an object in the Hierarchy."); return; }
     Json j = play->entityJson(selected);
-    if (j.size() == 0) { ImGui::TextDisabled("The object was removed."); return; }
+    if (j.size() == 0) { ImGui::TextDisabled("The object no longer exists."); return; }
     ImGui::Text("%s", j["name"].str().empty() ? T("(no name)") : j["name"].str().c_str());
     bool ch = false;
     Json upd = Json::object();
@@ -511,7 +511,7 @@ void Editor::inspectorPlay() {
         if (vec3Row("Rotation", j, "rot", 0.5f, 0)) { upd.set("rot", j["rot"]); ch = true; }
         if (vec3Row("Scale", j, "scale", 0.01f, 1)) { upd.set("scale", j["scale"]); ch = true; }
         Json vel = j["vel"];
-        ImGui::TextDisabled("Velocity: %.2f  %.2f  %.2f   on the ground: %s", vel[0].num(), vel[1].num(), vel[2].num(), j["on_ground"].boolean() ? T("yes") : T("no"));
+        ImGui::TextDisabled("Velocity: %.2f  %.2f  %.2f   grounded: %s", vel[0].num(), vel[1].num(), vel[2].num(), j["on_ground"].boolean() ? T("yes") : T("no"));
     }
     if (j["_clips"].size()) ImGui::TextDisabled("Animation: %s", j["_anim"].str(T("(none)")).c_str());
     if (component("Fields of the object", "script")) {
@@ -532,31 +532,31 @@ void Editor::inspectorPlay() {
 
 void Editor::worldSettings() {
     if (!panel("World")) { ImGui::End(); return; }
-    labelWidth = std::clamp(ImGui::GetContentRegionAvail().x * 0.4f, 92.0f, 200.0f);        // a narrow panel keeps room for the values
+    labelWidth = std::clamp(ImGui::GetContentRegionAvail().x * 0.46f, 92.0f, 210.0f);        // a narrow panel keeps room for the values
     Json& env = sceneJson().ref("environment");
     bool ch = false;
     if (component("Sky and sun", "light")) {
         // a photograph of all around: it is the sky, the light and what mirrors in things
         const std::string photo = env["sky_picture"].str();
-        label("Photograph (HDRI)");
+        label("Panorama (HDRI)");
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##skypic", photo.empty() ? T("None") : photo.c_str())) {
             scanAssets();
             if (ImGui::Selectable("None", photo.empty())) { env.remove("sky_picture"); ch = true; }
             bool any = false;
             for (const AssetItem& a : assetList) if (a.kind == "sky") { any = true; if (ImGui::Selectable(a.name.c_str(), a.name == photo)) { env.set("sky_picture", a.name); ch = true; } }
-            if (!any) ImGui::TextDisabled("Import a .hdr file first: drag it onto the window");
+            if (!any) ImGui::TextDisabled("Import a .hdr file first by dragging it onto the window");
             ImGui::EndCombo();
         }
         if (!photo.empty()) {
-            ch |= floatRow("Turned by", env, "sky_turn", 0, 0.5f, -180, 180, "%.0f°");
+            ch |= floatRow("Panorama rotation", env, "sky_turn", 0, 0.5f, -180, 180, "%.0f°");
             ch |= floatRow("Brightness", env, "sky_power", 1, 0.01f, 0, 10);
-            ch |= boolRow("Its sun is the sun", env, "sky_sun", true);
-            ch |= floatRow("Taken at a height of (m)", env, "sky_ground", 0, 0.02f, 0, 100);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Most are taken at 1.6 m. Then things stand on the ground of the photograph; at 0 all of it is far away");
+            ch |= boolRow("Match sun to panorama", env, "sky_sun", true);
+            ch |= floatRow("Capture height (m)", env, "sky_ground", 0, 0.02f, 0, 100);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Typical value: 1.6 m. The ground of the panorama is projected onto the scene floor. 0 disables the projection");
             if (env["sky_ground"].num(0) > 0) {
-                ch |= floatRow("Its ground goes to (m)", env, "sky_ground_size", 40, 0.5f, 5, 1000);
-                if (!play && ImGui::Button("Add a ground for shadows", ImVec2(-1, 0))) {
+                ch |= floatRow("Ground projection radius (m)", env, "sky_ground_size", 40, 0.5f, 5, 1000);
+                if (!play && ImGui::Button("Add shadow catcher", ImVec2(-1, 0))) {
                     Json e = project::newEntity(proj, "plane");
                     e.set("name", "Shadows " + std::to_string((int)e["id"].num()));
                     const double size = env["sky_ground_size"].num(40);
@@ -567,8 +567,8 @@ void Editor::worldSettings() {
             }
         }
         if (photo.empty()) {
-        ch |= boolRow("Real sky", env, "real_sky", false);
-        if (env["real_sky"].boolean(false)) ch |= floatRow("Dust in the air", env, "dust", 1, 0.02f, 0, 20);
+        ch |= boolRow("Physical sky", env, "real_sky", false);
+        if (env["real_sky"].boolean(false)) ch |= floatRow("Aerosol density", env, "dust", 1, 0.02f, 0, 20);
         else {
             ch |= colorRow("Sky – top", env, "sky_top", "#4a90d9");
             ch |= colorRow("Sky – horizon", env, "sky_bottom", "#cfe6f5");
@@ -576,7 +576,7 @@ void Editor::worldSettings() {
         }
         ch |= vec3Row("Sun direction", env, "sun", 0.01f, -0.5f);
         ch |= colorRow("Sun color", env, "sun_color", "#fff4e0");
-        ch |= floatRow("Sun power", env, "sun_power", 1, 0.01f, 0, 4);
+        ch |= floatRow("Sun intensity", env, "sun_power", 1, 0.01f, 0, 4);
         ch |= boolRow("Sun disc", env, "sun_disc", true);
         ch |= colorRow("Ambient light", env, "ambient", "#8fa6c4");
     }
@@ -594,27 +594,27 @@ void Editor::worldSettings() {
         label("Fog color");
         if (ImGui::ColorEdit3("##mgla", c)) { fog.at(0) = Json(toHex(c, false)); env.set("fog", fog); ch = true; }
         float fr[2] = {(float)fog[(size_t)1].num(40), (float)fog[(size_t)2].num(150)};
-        label("Fog from–to");
+        label("Fog range");
         if (ImGui::DragFloat2("##mglaod", fr, 0.5f, 0, 2000)) { fog.at(1) = Json((double)fr[0]); fog.at(2) = Json((double)fr[1]); env.set("fog", fog); ch = true; }
         }
     }
-    if (component("Air", "scene")) {
+    if (component("Atmosphere", "scene")) {
         ch |= floatRow("Haze", env, "haze", 0, 0.0005f, 0, 0.5f, "%.4f");
         if (env["haze"].num(0) > 0) {
-            ch |= floatRow("Thins with height", env, "haze_falloff", 0.15f, 0.005f, 0, 3);
+            ch |= floatRow("Height falloff", env, "haze_falloff", 0.15f, 0.005f, 0, 3);
             ch |= floatRow("Ground level", env, "haze_level", 0, 0.1f, -1000, 1000);
         }
         ch |= floatRow("Rain", env, "rain", 0, 0.01f, 0, 1);
-        ch |= floatRow("Wet ground", env, "wet", 0, 0.01f, 0, 1);
+        ch |= floatRow("Surface wetness", env, "wet", 0, 0.01f, 0, 1);
         ch |= floatRow("Clouds", env, "clouds", 0, 0.01f, 0, 1);
-        ch |= floatRow("Light of the sky", env, "sky_light", 1, 0.01f, 0, 5);
+        ch |= floatRow("Sky light intensity", env, "sky_light", 1, 0.01f, 0, 5);
     }
-    if (component("Picture", "image")) {
+    if (component("Image", "image")) {
         ch |= floatRow("Exposure", env, "exposure", 1, 0.01f, 0.1f, 8);
-        ch |= floatRow("Adapts by itself", env, "auto_exposure", 0, 0.01f, 0, 1);
-        ch |= floatRow("Light in dark corners", env, "local_light", 0.3f, 0.01f, 0, 1);
-        ch |= floatRow("Life of surfaces", env, "surface_life", 0.5f, 0.01f, 0, 1);
-        ch |= comboRow("Tone curve", env, "tone", TONES, TONE_NAMES, 2, "agx");
+        ch |= floatRow("Auto exposure", env, "auto_exposure", 0, 0.01f, 0, 1);
+        ch |= floatRow("Local exposure", env, "local_light", 0.3f, 0.01f, 0, 1);
+        ch |= floatRow("Surface variation", env, "surface_life", 0.5f, 0.01f, 0, 1);
+        ch |= comboRow("Tone mapping", env, "tone", TONES, TONE_NAMES, 2, "agx");
         if (env["tone"].str("agx") == "agx") {
             ch |= floatRow("Contrast", env, "contrast", 1.3f, 0.01f, 0.5f, 2);
             ch |= floatRow("Saturation", env, "saturation", 1.25f, 0.01f, 0, 3);
@@ -625,22 +625,22 @@ void Editor::worldSettings() {
         ch |= floatRow("Reflections", env, "reflections", 1, 0.01f, 0, 1);
         ch |= floatRow("Vignette", env, "vignette", 0, 0.01f, 0, 1);
         ch |= floatRow("Film grain", env, "grain", 0, 0.001f, 0, 0.2f, "%.3f");
-        ch |= boolRow("Smooth edges (TAA)", env, "smoothing", true);
+        ch |= boolRow("Temporal anti-aliasing (TAA)", env, "smoothing", true);
         if (env["smoothing"].boolean(true)) ch |= floatRow("Sharpness", env, "sharpness", 0.6f, 0.01f, 0, 1);
         ch |= floatRow("Motion blur", env, "motion_blur", 0, 0.01f, 0, 1);
-        ch |= floatRow("Lens blur", env, "focus_blur", 0, 0.01f, 0, 1);
-        if (env["focus_blur"].num(0) > 0) ch |= floatRow("Sharp at (m)", env, "focus", 5, 0.05f, 0.1f, 1000);
+        ch |= floatRow("Aperture", env, "focus_blur", 0, 0.01f, 0, 1);
+        if (env["focus_blur"].num(0) > 0) ch |= floatRow("Focus distance (m)", env, "focus", 5, 0.05f, 0.1f, 1000);
     }
-    if (component("Film look", "film")) {
+    if (component("Cinematic effects", "film")) {
         // everything of a camera and a film at once; each can be changed or taken away afterwards
-        if (ImGui::Button("Like a film")) {
+        if (ImGui::Button("Apply cinematic preset")) {
             for (const auto& [k, x] : {std::pair{"look_power", 0.7}, {"halation", 0.3}, {"flare", 0.15}, {"streaks", 0.15}, {"fringe", 0.2}, {"grain", 0.02}, {"vignette", 0.2}, {"bloom", 0.3}}) env.set(k, x);
             env.set("look", "cinema");
             ch = true;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Without")) { for (const char* k : {"look", "look_power", "halation", "flare", "streaks", "fringe", "grain", "vignette"}) env.remove(k); ch = true; }
-        label("Look");
+        if (ImGui::Button("Clear effects")) { for (const char* k : {"look", "look_power", "halation", "flare", "streaks", "fringe", "grain", "vignette"}) env.remove(k); ch = true; }
+        label("Color grading");
         const std::string now = env["look"].str();
         if (ImGui::BeginCombo("##look", now.empty() ? T("None") : now.c_str())) {
             if (ImGui::Selectable("None", now.empty())) { env.remove("look"); ch = true; }
@@ -649,20 +649,20 @@ void Editor::worldSettings() {
             ImGui::EndCombo();
         }
         if (!now.empty()) ch |= floatRow("Strength", env, "look_power", 1, 0.01f, 0, 1);
-        else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Tables of other programs too: import a .cube file."); ImGui::PopTextWrapPos(); }
-        ch |= floatRow("Red light around lamps", env, "halation", 0, 0.01f, 0, 1);
-        ch |= floatRow("Reflections in the lens", env, "flare", 0, 0.01f, 0, 1);
-        ch |= floatRow("Long lines of light", env, "streaks", 0, 0.01f, 0, 1);
-        ch |= floatRow("Coloured edges", env, "fringe", 0, 0.01f, 0, 1);
+        else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Custom LUTs are supported: import a .cube file."); ImGui::PopTextWrapPos(); }
+        ch |= floatRow("Halation", env, "halation", 0, 0.01f, 0, 1);
+        ch |= floatRow("Lens flare", env, "flare", 0, 0.01f, 0, 1);
+        ch |= floatRow("Anamorphic streaks", env, "streaks", 0, 0.01f, 0, 1);
+        ch |= floatRow("Chromatic aberration", env, "fringe", 0, 0.01f, 0, 1);
     }
-    if (component("World physics", "magnet")) ch |= floatRow("Gravity", env, "gravity", 20, 0.1f, 0, 100);
-    if (component("Start camera of the game", "scene")) {
+    if (component("Physics settings", "magnet")) ch |= floatRow("Gravity", env, "gravity", 20, 0.1f, 0, 100);
+    if (component("Initial game camera", "scene")) {
         if (!env["camera"].isObj()) { Json cj = Json::object(); Json a = Json::array(); a.push(0.0); a.push(6.0); a.push(12.0); Json b = Json::array(); b.push(0.0); b.push(0.0); b.push(0.0); cj.set("pos", a); cj.set("target", b); cj.set("fov", 60.0); env.set("camera", cj); }
         Json& cam = env.ref("camera");
         ch |= vec3Row("Position", cam, "pos", 0.05f, 0);
         ch |= vec3Row("Target", cam, "target", 0.05f, 0);
         ch |= floatRow("Field of view", cam, "fov", 60, 0.2f, 20, 120, "%.0f°");
-        if (ImGui::Button("Take the editor view", ImVec2(-1, 0))) {
+        if (ImGui::Button("Use editor view", ImVec2(-1, 0))) {
             V3 p = camEye, t = pivot();
             Json a = Json::array(); a.push(std::round(p.x * 100) / 100); a.push(std::round(p.y * 100) / 100); a.push(std::round(p.z * 100) / 100);
             Json b = Json::array(); b.push(std::round(t.x * 100) / 100); b.push(std::round(t.y * 100) / 100); b.push(std::round(t.z * 100) / 100);
@@ -880,7 +880,7 @@ void Editor::importFile(const std::string& file, bool embed) {
     thumbs.erase("model:" + name);
     thumbs.erase("image:" + name);
     rebuild();
-    status(T("Imported ") + name + (embed ? T(" (embedded in the project)") : "") + T(" – drag it from the Project onto the scene"));
+    status(T("Imported ") + name + (embed ? T(" (embedded in the project)") : "") + T(". Drag it from the Project panel into the scene"));
 }
 
 void Editor::projectPanel() {
@@ -891,7 +891,7 @@ void Editor::projectPanel() {
         std::string p = openFileDialog(IMPORT_FILES, false);
         if (!p.empty()) dropFiles({p}); else showImport = true;
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Or drag files from the Explorer onto the editor window");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Files can also be dragged from Explorer onto the editor window");
     ImGui::SameLine();
     if (ImGui::Button("+ Script")) ImGui::OpenPopup("nowy_skrypt");
     ImGui::SameLine();
@@ -942,7 +942,7 @@ void Editor::projectPanel() {
         if (ImGui::Selectable(("      " + label + "##f" + id).c_str(), assetFolder == id)) assetFolder = id;
         icons::draw(icon, p.x, p.y, 18, IM_COL32(220, 190, 110, 255));
     };
-    folderRow("", T("Everything"), "folder");
+    folderRow("", T("All assets"), "folder");
     for (auto& f : folders) if (!f.empty() && f[0] != '#') folderRow(f, f.substr(0, f.size() - 1), "folder");
     ImGui::Separator();
     folderRow("#Scripts", T("Scripts"), "script");
@@ -991,14 +991,14 @@ void Editor::projectPanel() {
         ImU32 kc = a.kind == "model" ? IM_COL32(90, 160, 240, 255) : a.kind == "image" ? IM_COL32(220, 120, 200, 255) : a.kind == "sound" ? IM_COL32(230, 160, 90, 255)
                  : a.kind == "script" ? IM_COL32(110, 200, 130, 255) : a.kind == "prefab" ? IM_COL32(110, 170, 255, 255) : IM_COL32(150, 150, 160, 255);
         dl->AddRectFilled(ImVec2(p.x, p.y + tileSize - 3), ImVec2(p.x + tileSize, p.y + tileSize), kc);
-        if (a.embedded) dl->AddText(ImVec2(p.x + 4, p.y + 2), IM_COL32(255, 255, 255, 160), T("in the file"));
+        if (a.embedded) dl->AddText(ImVec2(p.x + 4, p.y + 2), IM_COL32(255, 255, 255, 160), T("embedded"));
         std::string fn = a.name.substr(a.name.find_last_of('/') + 1);
         ImVec2 ts = ImGui::CalcTextSize(fn.c_str());
         if (ts.x > tileSize) { while (fn.size() > 3 && ImGui::CalcTextSize((fn + "…").c_str()).x > tileSize) fn.pop_back(); fn += "…"; ts = ImGui::CalcTextSize(fn.c_str()); }
         dl->AddText(ImVec2(p.x + (tileSize - ts.x) * 0.5f, p.y + tileSize + 4), IM_COL32(220, 222, 228, 255), fn.c_str());
-        if (hov) ImGui::SetTooltip("%s\n%s%s", a.name.c_str(), a.kind == "model" ? T("Drag onto the scene") : a.kind == "image" ? T("Drag onto an object (texture)")
-                                                                         : a.kind == "sound" ? T("Drag onto an object (3D sound)") : a.kind == "script" ? T("Double click – edit, drag onto an object – behaviour")
-                                                                         : a.kind == "prefab" ? T("Drag onto the scene – a copy of the prefab") : a.kind == "scene" ? T("Double click – open the scene") : T("Double click – open"),
+        if (hov) ImGui::SetTooltip("%s\n%s%s", a.name.c_str(), a.kind == "model" ? T("Drag into the scene") : a.kind == "image" ? T("Drag onto an object to apply as a texture")
+                                                                         : a.kind == "sound" ? T("Drag onto an object to add 3D audio") : a.kind == "script" ? T("Double-click to edit. Drag onto an object to assign the behaviour")
+                                                                         : a.kind == "prefab" ? T("Drag into the scene to create an instance") : a.kind == "scene" ? T("Double-click to open the scene") : T("Double-click to open"),
                                     a.embedded ? T("\n(embedded in the project file)") : "");
         if (ImGui::BeginDragDropSource()) {
             std::string payload = a.kind + "|" + a.name;
@@ -1022,20 +1022,20 @@ void Editor::projectPanel() {
                 if (ImGui::MenuItem("Edit")) { openScript(a.name); ImGui::SetWindowFocus("Scripts"); }
                 if (ImGui::MenuItem("Delete script", nullptr, false, a.name != "main.vx")) { proj.ref("scripts").remove(a.name); snapshot(); assetScanAt = -10; if (codeFile == a.name) openScript("main.vx"); }
             } else if (a.kind == "prefab") {
-                if (ImGui::MenuItem("Place in the scene")) dropAssetOnScene(a.name, "prefab", pivot(), 0);
+                if (ImGui::MenuItem("Add instance to scene")) dropAssetOnScene(a.name, "prefab", pivot(), 0);
                 if (ImGui::MenuItem("Delete prefab")) { proj.ref("prefabs").remove(a.name); snapshot(); assetScanAt = -10; }
             } else if (a.kind == "scene") {
                 if (ImGui::MenuItem("Open")) switchScene(a.name);
-                if (ImGui::MenuItem("Make it the start scene")) { proj.ref("settings").set("start_scene", a.name); snapshot(); }
+                if (ImGui::MenuItem("Set as start scene")) { proj.ref("settings").set("start_scene", a.name); snapshot(); }
             } else if (a.kind == "graph") {
                 if (ImGui::MenuItem("Open")) { graphFile = a.name; ImGui::SetWindowFocus("Graphs"); }
                 if (ImGui::MenuItem("Delete graph")) { proj.ref("graphs").remove(a.name); snapshot(); assetScanAt = -10; }
             } else {
-                if (a.kind == "source" && ImGui::MenuItem("Make a model of it")) bring(project::sourcePath(path, a.name), false);
-                if (const std::string from = proj["assets"][a.name]["source"].str(); !from.empty() && ImGui::MenuItem("Read the original again")) bring(project::sourcePath(path, from), a.embedded, a.name);
+                if (a.kind == "source" && ImGui::MenuItem("Import as model")) bring(project::sourcePath(path, a.name), false);
+                if (const std::string from = proj["assets"][a.name]["source"].str(); !from.empty() && ImGui::MenuItem("Reimport from source")) bring(project::sourcePath(path, from), a.embedded, a.name);
                 if (a.kind == "model" && ImGui::MenuItem("Add to the scene")) dropAssetOnScene(a.name, "model", pivot(), 0);
-                if (a.kind == "image" && ImGui::MenuItem("Use as the texture of the selected", nullptr, false, selected != 0)) dropAssetOnScene(a.name, "image", V3(), selected);
-                if (a.kind == "sound" && ImGui::MenuItem("Listen")) {
+                if (a.kind == "image" && ImGui::MenuItem("Apply as texture to selection", nullptr, false, selected != 0)) dropAssetOnScene(a.name, "image", V3(), selected);
+                if (a.kind == "sound" && ImGui::MenuItem("Preview sound")) {
                     std::vector<uint8_t> b;
                     const Json& aj = proj["assets"][a.name];
                     bool ok = false;
@@ -1061,7 +1061,7 @@ void Editor::projectPanel() {
                         assetScanAt = -10;
                     }
                 }
-                if (proj["assets"].has(a.name) && ImGui::MenuItem("Remove from the assets of the project")) { proj.ref("assets").remove(a.name); snapshot(); assetScanAt = -10; }
+                if (proj["assets"].has(a.name) && ImGui::MenuItem("Remove from project assets")) { proj.ref("assets").remove(a.name); snapshot(); assetScanAt = -10; }
             }
             ImGui::EndPopup();
         }
@@ -1070,9 +1070,9 @@ void Editor::projectPanel() {
         if (++col >= cols) col = 0;
     }
     if (!shown) {
-        ImGui::TextDisabled("No assets in this folder.");
-        ImGui::TextDisabled("Drag models (.blend .fbx .glb .obj .stl…), pictures, sounds or a .unitypackage from the Explorer onto the editor window.");
-        if (path.empty()) ImGui::TextDisabled("The project is not saved – assets will be embedded in the project file.");
+        ImGui::TextDisabled("This folder contains no assets.");
+        ImGui::TextDisabled("Drag models (.blend .fbx .glb .obj .stl…), images, sounds or a .unitypackage from Explorer onto the editor window.");
+        if (path.empty()) ImGui::TextDisabled("The project has not been saved. Assets will be embedded in the project file.");
     }
     ImGui::EndChild();
     ImGui::End();
@@ -1130,13 +1130,13 @@ void Editor::scriptPanel() {
         ImGui::EndPopup();
     }
     // status bar of the code
-    if (codeError.empty()) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1), "Syntax OK");
+    if (codeError.empty()) ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1), "No syntax errors");
     else {
         ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", codeError.c_str());
         if (codeErrorLine > 0) { ImGui::SameLine(); if (ImGui::SmallButton("Show")) { code->SetCursor(TextEditor::DocPos((size_t)codeErrorLine - 1, 0)); code->ScrollToLine((size_t)codeErrorLine - 1); } }
     }
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 220 + ImGui::GetCursorPosX());
-    ImGui::TextDisabled("%s", fingers ? "" : T("Ctrl+Space – suggestions, Ctrl+F – search"));
+    ImGui::TextDisabled("%s", fingers ? "" : T("Ctrl+Space: suggestions, Ctrl+F: search"));
     // editor
     size_t before = code->GetUndoIndex();
     ImGuiIO& cio = ImGui::GetIO();
@@ -1206,7 +1206,7 @@ void Editor::animationPanel() {
     Json* e = selEntity();
     const ModelAsset* m = e && !(*e)["model"].str().empty() ? edit->model(edit->modelIndex((*e)["model"].str())) : nullptr;
     if (!m || m->clips.empty()) {
-        ImGui::TextDisabled("Select an object with a 3D model that has animations (e.g. models/fox.glb).");
+        ImGui::TextDisabled("Select an object with an animated 3D model (e.g. models/fox.glb).");
         ImGui::TextDisabled("In a script: e.play(\"Run\", fade=0.3), e.stop_anim(), e.animations(), e.bone(\"Head\").");
         ImGui::End();
         return;
@@ -1258,9 +1258,9 @@ void Editor::animationPanel() {
         animPlaying = false;
         edit->animPreview(selected, animClip, animT, 0);
     }
-    ImGui::TextDisabled("%zu tracks · %zu keys", clip->ch.size(), keys.size());
+    ImGui::TextDisabled("%zu tracks · %zu keyframes", clip->ch.size(), keys.size());
     bool isStart = (*e)["animation"].str() == animClip;
-    if (ImGui::Checkbox("Play this clip when the game starts", &isStart)) {
+    if (ImGui::Checkbox("Play this clip on start", &isStart)) {
         if (isStart) e->set("animation", animClip); else e->remove("animation");
         snapshot();
     }

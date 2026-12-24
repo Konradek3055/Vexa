@@ -32,7 +32,7 @@ void Editor::copiesAt(int count, const std::function<void(int, V3&, V3&)>& place
     const auto top = chosenTop();
     if (top.empty() || play || count < 1) return;
     const Json from = takeObjects(top, true);
-    if ((size_t)count * from.size() > 19000) { status(T("Too many objects in one scene")); return; }
+    if ((size_t)count * from.size() > 19000) { status(T("The scene has reached the maximum number of objects")); return; }
     std::vector<int> all = top;
     for (int i = 0; i < count; i++) for (int id : putObjects(from, [&](Json& e, bool first) {
         if (!first) return;
@@ -128,34 +128,34 @@ void Editor::checkScene() {
     for (const Json& e : all) {
         const int id = (int)e["id"].num();
         const std::string name = e["name"].str("?");
-        for (const char* k : {"model", "texture", "normal_map", "height_map", "sound"}) if (const std::string f = e[k].str(); !f.empty() && f.find('.') != std::string::npos && !there(f)) say(id, T("this file is missing: ") + f, name);
-        if (const std::string s = e["script"].str(); !s.empty() && s.rfind("Graph_", 0) != 0 && code.find("class " + s) == std::string::npos) say(id, T("there is no script class ") + s, name);
-        if (const int p = (int)e["parent"].num(0); p && !ids.count(p)) say(id, T("hangs on an object that is gone"), name, 1);
+        for (const char* k : {"model", "texture", "normal_map", "height_map", "sound"}) if (const std::string f = e[k].str(); !f.empty() && f.find('.') != std::string::npos && !there(f)) say(id, T("missing file: ") + f, name);
+        if (const std::string s = e["script"].str(); !s.empty() && s.rfind("Graph_", 0) != 0 && code.find("class " + s) == std::string::npos) say(id, T("missing script class: ") + s, name);
+        if (const int p = (int)e["parent"].num(0); p && !ids.count(p)) say(id, T("its parent object no longer exists"), name, 1);
         const V3 pos = v3(e["pos"]), size = v3(e["scale"], 1);
-        if (std::fabs(size.x * size.y * size.z) < 1e-9f) say(id, T("has no size in one direction"), name);
-        if (pos.len() > 5000) say(id, T("is very far away: more than 5 km from the middle"), name);
+        if (std::fabs(size.x * size.y * size.z) < 1e-9f) say(id, T("its size is zero along at least one axis"), name);
+        if (pos.len() > 5000) say(id, T("located more than 5 km from the scene origin"), name);
         const std::string light = e["light"].str();
         lamps += !light.empty();
         if (light.empty() && !e["group"].boolean(false) && !e["parent"].num(0)) {
             const std::string key = e["shape"].str() + "|" + e["model"].str() + "|" + arr(pos).dump() + arr(v3(e["rot"])).dump() + arr(size).dump();
-            if (const auto [it, first] = places.emplace(key, id); !first) say(id, T("lies exactly in another object of the same kind"), name, 2);
+            if (const auto [it, first] = places.emplace(key, id); !first) say(id, T("exact duplicate of another object at the same position"), name, 2);
         }
         if (e["body"].str() == "dynamic") {
             V3 lo, hi, hit, n;
-            if (boundsOf(id, lo, hi) && !edit->surface(V3((lo.x + hi.x) / 2, lo.y + 0.05f, (lo.z + hi.z) / 2), V3(0, -1, 0), withChildren({id}), hit, n)) say(id, T("has nothing below it and will fall for ever"), name);
+            if (boundsOf(id, lo, hi) && !edit->surface(V3((lo.x + hi.x) / 2, lo.y + 0.05f, (lo.z + hi.z) / 2), V3(0, -1, 0), withChildren({id}), hit, n)) say(id, T("no ground below: the object will fall indefinitely"), name);
         }
     }
     const Json& env = sceneJson()["environment"];
-    if (!lamps && env.has("sun_power") && env["sun_power"].num(1) <= 0.001 && !env["real_sky"].boolean(false)) say(0, T("There is no light: no lamp, and the sun has no power"));
-    if (lamps > 64) say(0, std::to_string(lamps) + T(" lamps: only the nearest ones have shadows, and all of them cost time"));
+    if (!lamps && env.has("sun_power") && env["sun_power"].num(1) <= 0.001 && !env["real_sky"].boolean(false)) say(0, T("The scene has no light: there are no light sources and the sun intensity is zero"));
+    if (lamps > 64) say(0, std::to_string(lamps) + T(" light sources: only the nearest ones cast shadows, and performance may be reduced"));
     const Json wrong = project::check(proj);
     for (auto& [n, err] : wrong.fields()) if (!err.str().empty()) say(0, err.str(), n);
     for (auto& [n, f] : proj["films"].fields()) if (f["scene"].str() == sceneName) {
         std::set<std::string> cameras;
         for (const Json& t : f["tracks"].items()) if (t.has("camera")) cameras.insert(t["camera"].str());
         for (const Json& t : f["tracks"].items()) {
-            if (t.has("object") && !ids.count((int)t["object"].num())) say(0, T("moves an object that is gone"), T("Film ") + n);
-            for (const Json& c : t["cuts"].items()) if (!cameras.count(c["camera"].str())) say(0, T("there is no camera ") + c["camera"].str(), T("Film ") + n);
+            if (t.has("object") && !ids.count((int)t["object"].num())) say(0, T("animates an object that no longer exists"), T("Film ") + n);
+            for (const Json& c : t["cuts"].items()) if (!cameras.count(c["camera"].str())) say(0, T("missing camera: ") + c["camera"].str(), T("Film ") + n);
         }
     }
 }
@@ -168,12 +168,12 @@ void Editor::checkWindow() {
     ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(320.0f, wide), 160), ImVec2(shell.phone ? wide : vp->Size.x, vp->Size.y * 0.9f));
     ImGui::SetNextWindowSize(ImVec2(wide, std::min(380.0f, vp->Size.y * 0.8f)), shell.phone ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(vp->GetCenter(), shell.phone ? ImGuiCond_Always : ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    if (ImGui::Begin("Check the scene", &showCheck, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
-        if (ImGui::Button("Look again")) checkScene();
+    if (ImGui::Begin("Validate scene", &showCheck, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
+        if (ImGui::Button("Check again")) checkScene();
         ImGui::SameLine(0, 12);
         ImGui::AlignTextToFramePadding();
-        if (checked.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.55f, 1), "%s", T("Nothing is wrong here"));
-        else ImGui::Text("Found: %d", (int)checked.size());
+        if (checked.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.55f, 1), "%s", T("No problems found"));
+        else ImGui::Text("Problems found: %d", (int)checked.size());
         if (checkedAt != changes) { ImGui::SameLine(0, 12); ImGui::TextDisabled("(the scene has changed)"); }
         ImGui::Separator();
         int fix = -1;
@@ -181,7 +181,7 @@ void Editor::checkWindow() {
             const Wrong& w = checked[(size_t)i];
             ImGui::PushID(i);
             if (w.id) { if (ImGui::Button("Show")) { select(w.id); focusSelected(); if (shell.phone) showCheck = false; } ImGui::SameLine(0, 6); }
-            if (w.fix) { if (ImGui::Button(w.fix == 2 ? L("Delete") : L("Let it go"))) fix = i; ImGui::SameLine(0, 6); }
+            if (w.fix) { if (ImGui::Button(w.fix == 2 ? L("Delete") : L("Detach object"))) fix = i; ImGui::SameLine(0, 6); }
             ImGui::AlignTextToFramePadding();
             ImGui::TextWrapped("%s", w.text.c_str());
             ImGui::PopID();

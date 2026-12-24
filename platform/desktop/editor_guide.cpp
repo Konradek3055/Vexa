@@ -18,44 +18,44 @@ namespace {
 struct Step { const char *title, *text, *where; };          // where: a window, or a button that was marked with Editor::guideMark
 
 const Step GAME[] = {
-    {"Look around", "Hold the right mouse button over the scene and move the mouse. While you hold it, W A S D fly and Q, E go down and up.", "Scene"},
-    {"Put a cube into the scene", "Click the plus at the top of the Hierarchy and choose Cube. Everything in a game is an object in this list.", "Hierarchy"},
-    {"Lift it up", "Drag the green arrow of the cube up, about three metres. Or type 3 into the middle field of the position in the Inspector.", "Scene"},
-    {"Give it weight", "In the Inspector, click Add component and choose Physics (dynamic body). Now gravity pulls it.", "Inspector"},
-    {"Let the game run", "Press Play, or Ctrl+P. The cube falls down.", "play"},
-    {"Stop the game", "Press Stop, or Esc. The scene is again as it was before: what happens while a game runs is never kept.", "play"},
-    {"Give it a behaviour", "A script tells an object what to do. The button below writes one that makes the cube jump when you press the space bar, and puts it on the cube. You find it under Scripts and can change it.", "Scripts"},
-    {"Try it", "Press Play, click into the game and press the space bar. Then stop the game.", "play"},
-    {"Save", "Press Ctrl+S. A star in the title says that something is not saved yet.", ""},
-    {"That is a game", "Export, at the top right, makes a program for Windows, Linux or Android out of it. More ready games to take apart are in the templates, every function is on the page Learn.", "export"},
+    {"Navigate the scene", "Hold the right mouse button over the scene and move the mouse to look around. While holding it, use W A S D to fly and Q, E to move down and up.", "Scene"},
+    {"Add a cube to the scene", "Click the plus button at the top of the Hierarchy and choose Cube. The Hierarchy lists every object in the scene.", "Hierarchy"},
+    {"Raise the cube", "Drag the green arrow upwards by about three metres, or enter 3 in the middle Position field in the Inspector.", "Scene"},
+    {"Add physics", "In the Inspector, click Add component and choose Physics (dynamic body). The cube is now affected by gravity.", "Inspector"},
+    {"Let the game run", "Click Play or press Ctrl+P. The cube falls.", "play"},
+    {"Stop the game", "Click Stop or press Esc. The scene returns to its previous state: changes made while the game is running are not saved.", "play"},
+    {"Add a behaviour", "Scripts control objects. The button below creates a script that makes the cube jump when the space bar is pressed and assigns it to the cube. The script can be edited in the Scripts tab.", "Scripts"},
+    {"Test the game", "Run the game, click inside the game view and press the space bar. Then stop the game.", "play"},
+    {"Save", "Press Ctrl+S. An asterisk in the title bar indicates unsaved changes.", ""},
+    {"The game is complete", "Use Export at the top right to build a program for Windows, Linux or Android. The templates contain complete example games, and the Learn page documents all functions.", "export"},
 };
 const Step PHONE[] = {
-    {"Look around", "One finger over the scene turns the view, two fingers move it and bring it nearer.", ""},
-    {"Put a cube into the scene", "Tap the plus at the bottom and choose the cube.", "add"},
-    {"Lift it up", "Drag the green arrow of the cube up, about three metres.", ""},
-    {"Give it weight", "Tap the sliders at the top right, then Add component, and choose Physics (dynamic body). Close the sheet when it is done.", "props"},
-    {"Let the game run", "Tap Play at the bottom right. The cube falls down.", "play"},
-    {"Stop the game", "Tap Stop at the top. The scene is again as it was before: what happens while a game runs is never kept.", "stop"},
-    {"Give it a behaviour", "A script tells an object what to do. The button below writes one that makes the cube jump, and puts it on the cube. You find it in the menu under Scripts and can change it.", ""},
-    {"Try it", "Tap Play, then the button A. Stop the game when you have seen it.", "play"},
+    {"Navigate the scene", "Drag with one finger to rotate the view. Use two fingers to pan and zoom.", ""},
+    {"Add a cube to the scene", "Tap the plus button at the bottom and choose Cube.", "add"},
+    {"Raise the cube", "Drag the green arrow upwards by about three metres.", ""},
+    {"Add physics", "Tap the sliders icon at the top right, then Add component, and choose Physics (dynamic body). Close the panel when finished.", "props"},
+    {"Let the game run", "Tap Play at the bottom right. The cube falls.", "play"},
+    {"Stop the game", "Tap Stop at the top. The scene returns to its previous state: changes made while the game is running are not saved.", "stop"},
+    {"Add a behaviour", "Scripts control objects. The button below creates a script that makes the cube jump and assigns it to the cube. The script can be edited in the menu under Scripts.", ""},
+    {"Test the game", "Run the game and tap the A button. Then stop the game.", "play"},
     {"Save", "Open the menu at the top left and tap Save.", "menu"},
-    {"That is a game", "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films have a lesson of their own.", ""},
+    {"The game is complete", "Use Export the game in the menu to build an application. The templates contain complete example games. A separate tutorial covers films.", ""},
 };
 const Step PHONE_FILM[] = {
-    {"Choose a time", "The project is a film with one camera. Drag the marker in the numbers of the line of time to about 3 seconds.", "Timeline"},
-    {"Move the camera", "Turn and move the view with one and two fingers. The small picture shows what the camera films.", ""},
-    {"Put the camera here", "Tap the plus over the small picture. The film remembers this place at this time, as a key.", "here"},
-    {"Look at it", "Tap the triangle over the line of time. The camera goes from the first key to the second.", "run"},
-    {"Make a video", "Tap Make a video. A small size is ready much sooner; the phone gets warm.", "video"},
-    {"That is a film", "Objects get keys in the same way: select one, choose a time and move it. More cameras, cuts, titles and sounds are behind Add.", ""},
+    {"Set the time", "The film project contains one camera. Drag the playhead on the timeline ruler to about 3 seconds.", "Timeline"},
+    {"Move the camera", "Rotate the view with one finger and move it with two. The preview shows the camera image.", ""},
+    {"Set the camera position", "Tap the plus button above the camera preview. The position is saved as a keyframe at the current time.", "here"},
+    {"Preview the film", "Tap the play button above the timeline. The camera moves from the first keyframe to the second.", "run"},
+    {"Render video", "Tap Render video. Lower resolutions render considerably faster. The device may become warm.", "video"},
+    {"The film is complete", "Objects are animated in the same way: select an object, set the time and move it. Add contains cameras, cuts, titles and sounds.", ""},
 };
 const Step FILM[] = {
-    {"Choose a time", "The project is a film: it has a line of time and one camera, which stands where you looked from. In the line of time, drag the marker to about 3 seconds.", "Timeline"},
-    {"Move the camera", "Fly in the scene to another place: the right mouse button and W A S D. The small picture in the corner shows what the camera films.", "Scene"},
-    {"Put the camera here", "Click the plus beside the small picture of the camera. The film remembers this place at this time, as a key. Between two keys the camera moves by itself.", "here"},
-    {"Look at it", "Press the space bar, or the triangle over the line of time. The camera goes from the first key to the second.", "Timeline"},
-    {"Make a video", "Click Make a video. There you choose the size, the file and how it is drawn: path tracing gives the most real picture and takes the longest.", "video"},
-    {"That is a film", "Objects get keys in the same way: select one, choose a time and move it. More cameras, cuts, titles and sounds are behind the plus of the line of time.", ""},
+    {"Set the time", "The film project contains a timeline and one camera, positioned at the current view. Drag the playhead on the timeline to about 3 seconds.", "Timeline"},
+    {"Move the camera", "Fly to another position in the scene using the right mouse button and W A S D. The preview in the corner shows the camera image.", "Scene"},
+    {"Set the camera position", "Click the plus button next to the camera preview. The position is saved as a keyframe at the current time. The camera moves automatically between keyframes.", "here"},
+    {"Preview the film", "Press the space bar or the play button above the timeline. The camera moves from the first keyframe to the second.", "Timeline"},
+    {"Render video", "Click Render video to choose the resolution, file format and rendering method. Path tracing provides the highest quality and the longest rendering time.", "video"},
+    {"The film is complete", "Objects are animated in the same way: select an object, set the time and move it. The plus button of the timeline adds cameras, cuts, titles and sounds.", ""},
 };
 
 }  // namespace
@@ -192,15 +192,15 @@ void Editor::guideFrame(float dt) {
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 6));
-        if (g.lesson == 0 && g.step == 6 && g.done == 0) { if (ImGui::Button("Write it for me", ImVec2(-1, 32))) guideScript(); ImGui::Dummy(ImVec2(0, 2)); }
+        if (g.lesson == 0 && g.step == 6 && g.done == 0) { if (ImGui::Button("Create script", ImVec2(-1, 32))) guideScript(); ImGui::Dummy(ImVec2(0, 2)); }
         if (g.done > 0) { const ImVec2 p = ImGui::GetCursorScreenPos(); c->AddLine(ImVec2(p.x + 2, p.y + 14), ImVec2(p.x + 8, p.y + 20), IM_COL32(120, 220, 130, 255), 3); c->AddLine(ImVec2(p.x + 8, p.y + 20), ImVec2(p.x + 19, p.y + 7), IM_COL32(120, 220, 130, 255), 3); }
-        else if (ImGui::Button(last || over ? L("Close") : L("End the lesson"), ImVec2(over ? 82.0f : 130.0f, 28))) g.lesson = -1;
-        ImGui::SameLine(width - 18 - 176);
+        else if (ImGui::Button(last || over ? L("Close") : L("End tutorial"), ImVec2(over ? 82.0f : 130.0f, 28))) g.lesson = -1;
+        ImGui::SameLine(width - 18 - 196);
         ImGui::BeginDisabled(g.step == 0);
         if (ImGui::Button("Back", ImVec2(84, 28))) { g.step--; g.age = 0; guideBegin(); }
         ImGui::EndDisabled();
         ImGui::SameLine(0, 8);
-        if (!last) { if (ImGui::Button("Skip", ImVec2(84, 28))) { if (g.lesson == 0 && g.step == 1) g.cube = 0; g.step++; g.age = 0; guideBegin(); } }
+        if (!last) { if (ImGui::Button("Skip", ImVec2(104, 28))) { if (g.lesson == 0 && g.step == 1) g.cube = 0; g.step++; g.age = 0; guideBegin(); } }
         else if (g.lesson == 0) { if (ImGui::Button("Films", ImVec2(84, 28))) startLesson(1); }
         else ImGui::Dummy(ImVec2(84, 28));
     }

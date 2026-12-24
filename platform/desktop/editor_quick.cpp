@@ -37,7 +37,7 @@ const Weather WEATHER[] = {
     {"Fog", 8.6, 0.55, 3, 0.045, 0, 0.25, 0.9, IM_COL32(140, 150, 160, 255), IM_COL32(196, 202, 206, 255)},
     {"Rain", 14.0, 0.85, 2, 0.010, 0.55, 0.8, 0.75, IM_COL32(76, 86, 100, 255), IM_COL32(134, 146, 158, 255)},
     {"Storm", 16.8, 1.0, 3, 0.020, 1.0, 1.0, 0.5, IM_COL32(32, 38, 50, 255), IM_COL32(84, 94, 108, 255)},
-    {"After the rain", 17.2, 0.45, 1.4, 0.004, 0, 0.85, 1, IM_COL32(70, 96, 146, 255), IM_COL32(248, 176, 116, 255)},
+    {"After rain", 17.2, 0.45, 1.4, 0.004, 0, 0.85, 1, IM_COL32(70, 96, 146, 255), IM_COL32(248, 176, 116, 255)},
 };
 
 std::string low(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
@@ -84,9 +84,9 @@ bool Editor::lightPanel() {
     char text[16];
     snprintf(text, sizeof text, "%02d:%02d", (int)hour % 24, (int)((hour - std::floor(hour)) * 60));
     const auto name = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(T(t)); ImGui::SameLine(labelWidth); ImGui::SetNextItemWidth(each * 4 + 18 - labelWidth); };
-    name("Time of the day");
+    name("Time of day");
     if (ImGui::SliderFloat("##hour", &hour, 0, 24, text)) { env.set("sun", sunAt(hour)); ch = true; }
-    static const char* const names[] = {"Clouds", "Rain", "Wet ground", "Haze"};
+    static const char* const names[] = {"Clouds", "Rain", "Surface wetness", "Haze"};
     static const char* const fields[] = {"clouds", "rain", "wet", "haze"};
     for (int i = 0; i < 4; i++) {
         float v = (float)env[fields[i]].num(0);
@@ -125,25 +125,25 @@ void Editor::finder() {
     act("redo", "Redo", [this] { doRedo(); }, keysOf("redo"));
     if (!filmOn()) act("play", "Export the game", [this] { showBuild = true; });
     act("scene", "All projects", [this] { leave(); });
-    act("scene", filmOn() ? "Make it a game" : "Make it a film", [this] { askOtherKind = true; });
-    if (!filmOn()) act("cube", "Lesson: the first game", [this] { startLesson(0); });
-    else act("cube", "Lesson: the first film", [this] { startLesson(1); });
-    if (filmOn()) act("scene", "Make a video", [this] { room->showRender = true; });
+    act("scene", filmOn() ? "Convert to game" : "Convert to film", [this] { askOtherKind = true; });
+    if (!filmOn()) act("cube", "Tutorial: first game", [this] { startLesson(0); });
+    else act("cube", "Tutorial: first film", [this] { startLesson(1); });
+    if (filmOn()) act("scene", "Render video", [this] { room->showRender = true; });
     if (!shell.phone) {
-        act("image", T("Picture of the scene"), [this] { wantShot = true; }, keysOf("picture"));
-        act("scene", "Restore the window layout", [this] { resetLayout(); });
+        act("image", T("Save scene image"), [this] { wantShot = true; }, keysOf("picture"));
+        act("scene", "Reset window layout", [this] { resetLayout(); });
     }
     act("grid", showGrid ? "Hide the grid" : "Show the grid", [this] { showGrid = !showGrid; });
     act("cube", showColliders ? "Hide colliders and lights" : "Show colliders and lights", [this] { showColliders = !showColliders; });
     if (!play) {
         act("grid", "Arrange", [this] { showArrange = true; }, keysOf("arrange"));
-        act("console", "Check the scene", [this] { showCheck = true; checkedAt = -1; });
+        act("console", "Validate scene", [this] { showCheck = true; checkedAt = -1; });
         if (selected) {
-            act("cube", "Select all like it", [this] { selectAlike(); });
-            act("cube", "Put on the ground", [this] { toGround(chosenTop()); }, keysOf("ground"));
+            act("cube", "Select similar", [this] { selectAlike(); });
+            act("cube", "Snap to ground", [this] { toGround(chosenTop()); }, keysOf("ground"));
             act("folder", "Group", [this] { groupChosen(); }, keysOf("group"));
             act("cube", "Copy", [this] { copyChosen(); }, keysOf("copy"));
-            act("lock", "Lock or unlock", [this] { lockChosen(); }, keysOf("lock"));
+            act("lock", "Toggle lock", [this] { lockChosen(); }, keysOf("lock"));
         }
         act("cube", "Paste", [this] { pasteObjects(); }, keysOf("paste"));
         static const char* const shapes[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "capsule", "torus"};
@@ -153,7 +153,7 @@ void Editor::finder() {
         act("model", "Terrain", [this] { newTerrain(); }, T("New object"));
         act("model", "Water", [this] { newWater(); }, T("New object"));
         act("model", "Decal", [this] { newDecal(); }, T("New object"));
-        for (int i = 0; i < IM_ARRAYSIZE(WEATHER); i++) all.push_back({T(WEATHER[i].name), T("Light and weather"), "light", [this, i] {
+        for (int i = 0; i < IM_ARRAYSIZE(WEATHER); i++) all.push_back({T(WEATHER[i].name), T("Lighting and weather"), "light", [this, i] {
             const Weather& w = WEATHER[i];
             Json& env = sceneJson().ref("environment");
             env.set("real_sky", true); env.remove("sky_picture"); env.set("sun", sunAt(w.hour));
@@ -162,7 +162,7 @@ void Editor::finder() {
             rebuild(); snapshot();
         }});
     }
-    page("General", SettingsPage::General); page("Graphics", SettingsPage::Graphics); page("Scene", SettingsPage::Scene); page("Scripts", SettingsPage::Scripts); page("Keys and mouse", SettingsPage::Keys);
+    page("General", SettingsPage::General); page("Graphics", SettingsPage::Graphics); page("Scene", SettingsPage::Scene); page("Scripts", SettingsPage::Scripts); page("Keyboard and mouse", SettingsPage::Keys);
     for (const char* w : {"Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"}) if (!filmOn() || (strcmp(w, "Scripts") && strcmp(w, "Animation") && strcmp(w, "Graphs") && strcmp(w, "Profiler")))
         act("scene", w, [this, w] { if (shell.phone) sheet = w; else ImGui::SetWindowFocus(W(w)); }, T("Window"));
     // objects by their name, and by what they are made of: shape, model, tag, body, pictures, scripts
@@ -184,7 +184,7 @@ void Editor::finder() {
     if (!filmOn()) for (auto& [n, sc] : proj["graphs"].fields()) all.push_back({n, T("Graph"), "graph", [this, n = n] { graphFile = n; if (shell.phone) sheet = "Graphs"; else ImGui::SetWindowFocus(W("Graphs")); }});
     if (assetList.empty()) scanAssets();
     for (const AssetItem& a : assetList) if (a.folder.empty() || a.folder[0] != '#')
-        all.push_back({a.name, a.kind == "model" ? T("Model") : a.kind == "image" ? T("Picture") : a.kind == "sound" ? T("Sound") : T("File"), a.kind == "model" ? "model" : a.kind == "sound" ? "sound" : "image", [this, n = a.name] { assetFolder.clear(); assetFilter = n; if (shell.phone) sheet = "Project"; else ImGui::SetWindowFocus(W("Project")); }});
+        all.push_back({a.name, a.kind == "model" ? T("Model") : a.kind == "image" ? T("Image") : a.kind == "sound" ? T("Sound") : T("File"), a.kind == "model" ? "model" : a.kind == "sound" ? "sound" : "image", [this, n = a.name] { assetFolder.clear(); assetFilter = n; if (shell.phone) sheet = "Project"; else ImGui::SetWindowFocus(W("Project")); }});
     }
     // what stands in the scripts: first classes and functions, then every line that has the text
     if (findText != textOf) {
@@ -239,7 +239,7 @@ void Editor::finder() {
     std::function<void()> go;
     if (count && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) go = hits[(size_t)findAt].second->go;
     ImGui::BeginChild("##hits", ImVec2(0, std::min(vp->Size.y * 0.5f, 30.0f * (float)std::clamp(count, 1, 12) + 6)), 0, ImGuiWindowFlags_NoNav);
-    if (!count) ImGui::TextDisabled("Nothing has that name");
+    if (!count) ImGui::TextDisabled("No results");
     ImDrawList* d = ImGui::GetWindowDrawList();
     for (int i = 0; i < count && i < 200; i++) {
         const Found& f = *hits[(size_t)i].second;

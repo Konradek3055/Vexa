@@ -43,7 +43,7 @@ bool Editor::loadingFrame() {
         const double took = ImGui::GetTime() - l.began;
         focusScene = 3;                                                     // the scene lies on top, not the panel that was made last
         loading.reset();
-        if (took > 1) { char s[32]; snprintf(s, sizeof s, "%.1f s", took); status(std::string(T("The project is there after ")) + s); }
+        if (took > 1) { char s[32]; snprintf(s, sizeof s, "%.1f s", took); status(std::string(T("Project loaded in ")) + s); }
         return false;
     }
     if (l.stage < 2) l.warmSince = ImGui::GetTime();
@@ -92,12 +92,12 @@ bool Editor::loadingFrame() {
             y += ns.y + 7;
         };
         row(T("Models and textures"), l.p.done, l.p.total, l.stage > 0, false);
-        row(T("To the graphics card"), l.onCard, l.forCard, l.stage > 1, l.stage < 1);
+        row(T("Uploading to the graphics card"), l.onCard, l.forCard, l.stage > 1, l.stage < 1);
         row(T("Shaders"), sd, st, shaders, false);
         const std::string now = l.stage == 0 ? l.p.what() : "";
         y += 4;
         if (!now.empty()) d->AddText(ImVec2(x + 18, y), IM_COL32(110, 117, 129, 255), now.c_str());
-        else if (l.stage == 2 && !shaders) d->AddText(ImVec2(x + 18, y), IM_COL32(110, 117, 129, 255), T("The driver translates the shaders. It keeps them: the next start is quicker"));
+        else if (l.stage == 2 && !shaders) d->AddText(ImVec2(x + 18, y), IM_COL32(110, 117, 129, 255), T("The driver is compiling shaders. The result is cached, so the next start will be faster"));
     }
     ImGui::End();
     ImGui::PopStyleColor();

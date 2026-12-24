@@ -336,7 +336,7 @@ Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), pa
     sound = std::make_unique<audio::Device>();
     renderer.patient = false;
     load([this] { enter(); });
-    log(T("VX Engine is ready. All keys are in Help → Keys and mouse."));
+    log(T("VX Engine is ready. All shortcuts are listed in Help → Keyboard and mouse."));
 }
 
 Editor::~Editor() {
@@ -569,41 +569,41 @@ void Editor::becomes(const std::string& kind) {
         filmRT.color = nullptr;
         filmRT.w = filmRT.h = 0;
     }
-    status(kind == "film" ? T("The project is a film now") : T("The project is a game now"));
+    status(kind == "film" ? T("Project type changed to film") : T("Project type changed to game"));
 }
 
 void Editor::kindDialog() {
-    if (askKind) { askKind = false; if (project::kind(proj).empty()) ImGui::OpenPopup("What is this project?"); }
+    if (askKind) { askKind = false; if (project::kind(proj).empty()) ImGui::OpenPopup("Select project type"); }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("What is this project?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("Select project type", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const float w = std::min(460.0f, ImGui::GetMainViewport()->Size.x - 60);
         const bool film = project::likelyKind(proj) == "film";
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
-        ImGui::TextUnformatted("A project is a game or a film now, not both at once: only the half that is needed is loaded. Where does this one belong?");
+        ImGui::TextUnformatted("Each project is either a game or a film, and only the required components are loaded. Select the type of this project.");
         ImGui::Dummy(ImVec2(0, 6));
         for (int i = 0; i < 2; i++) {
             const bool f = (i == 0) == film;                                 // what it looks like comes first
             if (i == 0) ImGui::PushStyleColor(ImGuiCol_Button, accentVec(0.55f));
-            if (ImGui::Button(f ? L("A film or animation") : L("A game"), ImVec2(w, shell.phone ? 46 : 36))) { becomes(f ? "film" : "game"); ImGui::CloseCurrentPopup(); }
+            if (ImGui::Button(f ? L("Film or animation project") : L("Game project"), ImVec2(w, shell.phone ? 46 : 36))) { becomes(f ? "film" : "game"); ImGui::CloseCurrentPopup(); }
             if (i == 0) ImGui::PopStyleColor();
-            ImGui::TextDisabled("%s", f ? T("Cameras, a line of time, a video at the end") : T("Scripts, Play, physics, export of a finished game"));
+            ImGui::TextDisabled("%s", f ? T("Cameras, timeline and video rendering") : T("Scripts, physics and export of the finished game"));
             ImGui::Dummy(ImVec2(0, 4));
         }
-        ImGui::TextDisabled("%s", T("Nothing is lost. It can be changed later in the menu File."));
+        ImGui::TextDisabled("%s", T("No data is lost. The type can be changed later in the File menu."));
         ImGui::PopTextWrapPos();
         ImGui::EndPopup();
     }
-    if (askOtherKind) { askOtherKind = false; ImGui::OpenPopup("Change the kind of the project"); }
+    if (askOtherKind) { askOtherKind = false; ImGui::OpenPopup("Change project type"); }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("Change the kind of the project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("Change project type", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const float w = std::min(460.0f, ImGui::GetMainViewport()->Size.x - 60);
         const bool toFilm = !filmOn();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
-        ImGui::TextUnformatted(toFilm ? T("As a film the project has cameras and a line of time. Scripts and blueprints stay in the file, but they are not shown and do not run.")
-                                      : T("As a game the project has scripts, Play and export. Its films stay in the file, and scripts can play them with play_film()."));
+        ImGui::TextUnformatted(toFilm ? T("A film project provides cameras and a timeline. Scripts and blueprints remain in the file, but are hidden and do not run.")
+                                      : T("A game project provides scripts, game execution and export. Films remain in the file and can be played with play_film()."));
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 6));
-        if (ImGui::Button(toFilm ? L("Make it a film") : L("Make it a game"), ImVec2(170, 0))) { becomes(toFilm ? "film" : "game"); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button(toFilm ? L("Convert to film") : L("Convert to game"), ImVec2(200, 0))) { becomes(toFilm ? "film" : "game"); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -641,7 +641,7 @@ void Editor::lookAtFile() {
     select(project::entity(proj, keep, sceneName) ? keep : 0);
     openScript(proj["scripts"].has(codeFile) ? codeFile : "main.vx");
     setTitle();
-    status(T("Another program changed the project: this is how it is now"));
+    status(T("The project was changed by another program and has been reloaded"));
 }
 
 /** Does it now, or after the question whether to save. */
@@ -720,7 +720,7 @@ bool Editor::scriptOnly() { return project::scene(proj, sceneName)["entities"].s
 
 void Editor::startPlay() {
     if (play) return;
-    if (filmOn()) { status(T("This project is a film. In the menu File it can become a game")); return; }
+    if (filmOn()) { status(T("This project is a film. It can be converted to a game in the File menu")); return; }
     if (dirty && !path.empty() && settings()["save_before_play"].boolean(false)) saveProject(path);
     const Json checked = project::check(proj);
     for (auto& [name, err] : checked.fields())
@@ -745,7 +745,7 @@ void Editor::stopPlay() {
     sound->close();
     play.reset();
     paused = false;
-    status(T("■ Stopped – the scene is back as it was in the editor"));
+    status(T("■ Stopped – the scene has been restored to its editor state"));
     ImGui::SetWindowFocus("Scene");
 }
 
@@ -773,7 +773,7 @@ void Editor::makePrefab(int id) {
     if (Json* e = project::entity(proj, id, sceneName)) e->set("prefab", n);
     snapshot();
     assetScanAt = -10;
-    status(T("Made the prefab \"") + n + T("\" (Project → Prefabs, in a script: spawn_prefab(\"") + n + "\", x, y, z))");
+    status(T("Created prefab \"") + n + T("\" (Project → Prefabs, in a script: spawn_prefab(\"") + n + "\", x, y, z))");
 }
 
 void Editor::focusSelected() {
@@ -1049,12 +1049,12 @@ void Editor::menuBar() {
             std::string p = openFileDialog(IMPORT_FILES, false);
             if (!p.empty()) dropFiles({p}); else showImport = true;
         }
-        if (ImGui::MenuItem("Screenshot of the scene (PNG)", "F12")) {
+        if (ImGui::MenuItem("Save scene image (PNG)", "F12")) {
             wantShot = true;
         }
         if (!filmOn() && ImGui::MenuItem("Export the game…")) showBuild = true;
-        if (filmOn() && ImGui::MenuItem("Make a video…")) room->showRender = true;
-        if (ImGui::MenuItem(filmOn() ? L("Make it a game…") : L("Make it a film…"), nullptr, false, !play && !(room && room->maker))) askOtherKind = true;
+        if (filmOn() && ImGui::MenuItem("Render video…")) room->showRender = true;
+        if (ImGui::MenuItem(filmOn() ? L("Convert to game…") : L("Convert to film…"), nullptr, false, !play && !(room && room->maker))) askOtherKind = true;
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4")) close();
         ImGui::EndMenu();
@@ -1070,14 +1070,14 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Delete", keysOf("delete"), false, selected && !play)) deleteThese(chosen());
         ImGui::Separator();
         if (ImGui::MenuItem("Group", keysOf("group"), false, selected && !play)) groupChosen();
-        if (ImGui::MenuItem("Take the group apart", keysOf("ungroup"), false, selected && !play)) ungroupChosen();
-        if (ImGui::MenuItem("Put on the ground", keysOf("ground"), false, selected && !play)) toGround(chosenTop());
-        if (ImGui::MenuItem("Hide or show", keysOf("hide"), false, selected && !play)) hideChosen();
-        if (ImGui::MenuItem("Lock or unlock", keysOf("lock"), false, selected && !play)) lockChosen();
-        if (ImGui::MenuItem("Arrange…", keysOf("arrange"), showArrange)) showArrange = !showArrange;
-        if (ImGui::MenuItem("Select all like it", nullptr, false, selected && !play)) selectAlike();
-        if (ImGui::MenuItem("Check the scene", nullptr, showCheck, !play)) { showCheck = !showCheck; checkedAt = -1; }
-        if (ImGui::MenuItem("Make a prefab of the selected", nullptr, false, selected && !play)) makePrefab(selected);
+        if (ImGui::MenuItem("Ungroup objects", keysOf("ungroup"), false, selected && !play)) ungroupChosen();
+        if (ImGui::MenuItem("Snap to ground", keysOf("ground"), false, selected && !play)) toGround(chosenTop());
+        if (ImGui::MenuItem("Toggle visibility", keysOf("hide"), false, selected && !play)) hideChosen();
+        if (ImGui::MenuItem("Toggle lock", keysOf("lock"), false, selected && !play)) lockChosen();
+        if (ImGui::MenuItem("Arrange objects…", keysOf("arrange"), showArrange)) showArrange = !showArrange;
+        if (ImGui::MenuItem("Select similar", nullptr, false, selected && !play)) selectAlike();
+        if (ImGui::MenuItem("Validate scene", nullptr, showCheck, !play)) { showCheck = !showCheck; checkedAt = -1; }
+        if (ImGui::MenuItem("Create prefab from selection", nullptr, false, selected && !play)) makePrefab(selected);
         ImGui::Separator();
         ImGui::MenuItem("Snap to grid", nullptr, &snap);
         ImGui::Separator();
@@ -1111,21 +1111,21 @@ void Editor::menuBar() {
             }
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu("Model of the project")) {
+        if (ImGui::BeginMenu("Project model")) {
             scanAssets();
             bool any = false;
             for (auto& a : assetList) if (a.kind == "model") { any = true; if (ImGui::MenuItem(a.name.c_str())) dropAssetOnScene(a.name, "model", pivot(), 0); }
-            if (!any) ImGui::TextDisabled("No models – drag a file onto the window: .blend, .fbx, .glb, .obj…");
+            if (!any) ImGui::TextDisabled("No models. Drag a file onto the window: .blend, .fbx, .glb, .obj…");
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Prefab")) {
             bool any = false;
             for (auto& [n, p] : proj["prefabs"].fields()) { any = true; if (ImGui::MenuItem(n.c_str())) dropAssetOnScene(n, "prefab", pivot(), 0); }
-            if (!any) ImGui::TextDisabled("No prefabs (Edit → Make a prefab)");
+            if (!any) ImGui::TextDisabled("No prefabs (Edit → Create prefab from selection)");
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Show the selected", "F", false, selected != 0)) focusSelected();
+        if (ImGui::MenuItem("Focus on selection", "F", false, selected != 0)) focusSelected();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Scene")) {
@@ -1136,15 +1136,15 @@ void Editor::menuBar() {
         }
         ImGui::Separator();
         if (ImGui::BeginMenu("Views")) {
-            if (ImGui::MenuItem("From the front", keysOf("front"))) lookFrom(3.1415927f, 0);
-            if (ImGui::MenuItem("From the side", keysOf("side"))) lookFrom(-1.5707963f, 0);
-            if (ImGui::MenuItem("From above", keysOf("top"))) lookFrom(3.1415927f, -1.55f);
+            if (ImGui::MenuItem("Front view", keysOf("front"))) lookFrom(3.1415927f, 0);
+            if (ImGui::MenuItem("Side view", keysOf("side"))) lookFrom(-1.5707963f, 0);
+            if (ImGui::MenuItem("Top view", keysOf("top"))) lookFrom(3.1415927f, -1.55f);
             ImGui::Separator();
             for (int i = 1; i <= 9; i++) {
                 const bool have = sceneJson()["views"].has(std::to_string(i));
                 if (i > 3 && !have) continue;
                 char keep[96], go[96];
-                snprintf(keep, sizeof keep, T("Remember this view as %d"), i);
+                snprintf(keep, sizeof keep, T("Save view as %d"), i);
                 snprintf(go, sizeof go, T("Go to view %d"), i);
                 if (have && ImGui::MenuItem(go, std::to_string(i).c_str())) goToView(i);
                 if (ImGui::MenuItem(keep, ("Ctrl+" + std::to_string(i)).c_str())) keepView(i);
@@ -1152,7 +1152,7 @@ void Editor::menuBar() {
             ImGui::EndMenu();
         }
         if (ImGui::MenuItem("New scene…", nullptr, false, !play)) showNewScene = true;
-        if (ImGui::MenuItem("Make it the start scene", nullptr, false, !play)) { proj.ref("settings").set("start_scene", sceneName); snapshot(); }
+        if (ImGui::MenuItem("Set as start scene", nullptr, false, !play)) { proj.ref("settings").set("start_scene", sceneName); snapshot(); }
         if (ImGui::MenuItem("Delete the current scene", nullptr, false, !play && proj["scenes"].size() > 1)) {
             proj.ref("scenes").remove(sceneName);
             if (proj["settings"]["start_scene"].str() == sceneName) proj.ref("settings").set("start_scene", proj["scenes"].fields()[0].first);
@@ -1166,11 +1166,11 @@ void Editor::menuBar() {
         if (play && ImGui::MenuItem("Stop", "Ctrl+P / Esc")) stopPlay();
         if (play && ImGui::MenuItem(paused ? L("Resume") : L("Pause"))) paused = !paused;
         ImGui::Separator();
-        if (ImGui::MenuItem("Check the scripts")) {
+        if (ImGui::MenuItem("Validate scripts")) {
             int errs = 0;
             const Json checked = project::check(proj);
             for (auto& [n, e] : checked.fields()) if (!e.str().empty()) { errs++; log(n + ": " + e.str()); }
-            status(errs ? std::to_string(errs) + T(" file(s) with errors – details in the Console") : T("No syntax errors in the scripts"));
+            status(errs ? std::to_string(errs) + T(" file(s) contain errors. See the Console for details.") : T("No syntax errors in the scripts"));
         }
         ImGui::MenuItem("API commands (for AI)", nullptr, &showApi);
         ImGui::EndMenu();
@@ -1180,18 +1180,18 @@ void Editor::menuBar() {
         else for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"})
             if (ImGui::MenuItem(L(w))) ImGui::SetWindowFocus(w);
         ImGui::Separator();
-        if (ImGui::MenuItem("Restore the window layout")) resetLayout();
+        if (ImGui::MenuItem("Reset window layout")) resetLayout();
         ImGui::MenuItem("Rendering statistics", nullptr, &showStats);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
-        if (ImGui::MenuItem("Find anything", keysOf("find"))) wantFinder = true;
+        if (ImGui::MenuItem("Search everywhere", keysOf("find"))) wantFinder = true;
         ImGui::Separator();
-        if (!filmOn() && ImGui::MenuItem("Lesson: the first game")) startLesson(0);
-        if (filmOn() && ImGui::MenuItem("Lesson: the first film")) startLesson(1);
+        if (!filmOn() && ImGui::MenuItem("Tutorial: first game")) startLesson(0);
+        if (filmOn() && ImGui::MenuItem("Tutorial: first film")) startLesson(1);
         ImGui::Separator();
-        if (ImGui::MenuItem("Keys and mouse")) { settingsPage->open(SettingsPage::Keys); showSettings = true; }
-        if (ImGui::MenuItem("About the program")) { settingsPage->open(SettingsPage::About); showSettings = true; }
+        if (ImGui::MenuItem("Keyboard and mouse")) { settingsPage->open(SettingsPage::Keys); showSettings = true; }
+        if (ImGui::MenuItem("About VX Engine")) { settingsPage->open(SettingsPage::About); showSettings = true; }
         ImGui::EndMenu();
     }
     // what the project is
@@ -1201,8 +1201,8 @@ void Editor::menuBar() {
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 20, ImGui::GetWindowWidth() * 0.5f - w * 0.5f));
         const ImVec2 p = ImGui::GetCursorScreenPos();
         if (ImGui::InvisibleButton("##kind", ImVec2(w, h)) && !play && !(room && room->maker)) askOtherKind = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", filmOn() ? T("This project is a film: cameras, keys on a line of time, a video at the end. Click to make it a game")
-                                                                    : T("This project is a game: scenes, scripts, physics, export. Click to make it a film"));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", filmOn() ? T("Film project: cameras, keyframes, timeline, video rendering. Click to convert to a game")
+                                                                    : T("Game project: scenes, scripts, physics, export. Click to convert to a film"));
         ImDrawList* d = ImGui::GetWindowDrawList();
         d->AddRectFilled(ImVec2(p.x, p.y + 1), ImVec2(p.x + w, p.y + h), accent32(ImGui::IsItemHovered() ? 70 : 40), 5);
         d->AddText(ImVec2(p.x + 17, p.y + ImGui::GetStyle().FramePadding.y), accent32(255, 0.2f), name);
@@ -1220,19 +1220,19 @@ void Editor::toolbar() {
         ImGui::PopStyleColor();
         const float right = ImGui::GetWindowWidth();
         const char* kinds[] = {"hand", "move", "rotate", "scale", "all"};
-        const char* tips[] = {"Hand: moves the view (Q)", "Move (W)", "Rotate (E): pull a ring, or the ball inside for any direction", "Scale (R)", "Move, rotate and scale at once (T)"};
+        const char* tips[] = {"Pan view (Q)", "Move (W)", "Rotate (E): drag a ring for a single axis, or the inner sphere for free rotation", "Scale (R)", "Combined transform: move, rotate and scale (T)"};
         for (int i = 0; i < 5; i++) {
             if (i) ImGui::SameLine(0, 3);
             if (icons::button(kinds[i], kinds[i], gizmoMode == i, tips[i], 28)) gizmoMode = i;
         }
         ImGui::SameLine(0, 14);
-        if (ImGui::Button(localSpace ? L("Local##space") : L("Global##space"), ImVec2(64, 28))) localSpace = !localSpace;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Axes of the handles: of the object or of the world");
+        if (ImGui::Button(localSpace ? L("Local##space") : L("Global##space"), ImVec2(std::max(64.0f, std::max(ImGui::CalcTextSize(T("Local")).x, ImGui::CalcTextSize(T("Global")).x) + 18), 28))) localSpace = !localSpace;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Transform orientation: local or global axes");
         ImGui::SameLine(0, 3);
-        char t[48];
-        if (snap) snprintf(t, sizeof t, "%s %.4g##snap", T("Snap"), (double)snapMove); else snprintf(t, sizeof t, "%s##snap", T("Snap off"));
-        if (ImGui::Button(t, ImVec2(84, 28))) snap = !snap;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Steps while moving, rotating and scaling (Ctrl switches it for a moment). Right click: the size of the steps");
+        char t[160];
+        if (snap) snprintf(t, sizeof t, "%s %.4g##snap", T("Snap"), (double)snapMove); else snprintf(t, sizeof t, "%s##snap", T("Snapping off"));
+        if (ImGui::Button(t, ImVec2(std::max(84.0f, ImGui::CalcTextSize(t, nullptr, true).x + 20), 28))) snap = !snap;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Snapping for move, rotate and scale (hold Ctrl to toggle temporarily). Right-click to set the increments");
         if (ImGui::BeginPopupContextItem("snapsize")) {
             ImGui::SetNextItemWidth(120); ImGui::DragFloat("Move", &snapMove, 0.05f, 0.01f, 100, "%.2f");
             ImGui::SetNextItemWidth(120); ImGui::DragFloat("Rotate", &snapRot, 1, 0.1f, 180, "%.0f°");
@@ -1249,7 +1249,7 @@ void Editor::toolbar() {
             ImGui::SameLine(0, 4);
             if (icons::button("pause", "pause", paused, "Pause", 28) && play) paused = !paused;
             ImGui::SameLine(0, 4);
-            if (icons::button("step", "step", false, "One frame", 28) && play) { paused = true; stepOnce = true; }
+            if (icons::button("step", "step", false, "Advance one frame", 28) && play) { paused = true; stepOnce = true; }
         }
         // on the right: how the picture is made, and the finished game
         ImGui::SameLine(right - 498);
@@ -1277,7 +1277,7 @@ void Editor::toolbar() {
             upscalingMenu();
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quality of the picture here in the editor");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rendering quality in the editor");
         ImGui::SameLine(0, 4);
         {
             static const char* const SHORT[] = {"RT: off", "RT: minimum", "RT: medium", "RT: high", "RT: ultra", "Path tracing"};
@@ -1289,7 +1289,7 @@ void Editor::toolbar() {
         ImGui::SameLine(0, 4);
         if (ImGui::Button("Export", ImVec2(96, 28))) showBuild = true;
         guideMark("export");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The finished game for Windows, Linux or Android");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Build the game for Windows, Linux or Android");
         ImGui::End();
     } else ImGui::PopStyleColor();
     ImGui::PopStyleVar();
@@ -1316,7 +1316,7 @@ void Editor::raysMenu() {
 /** Who makes the picture smooth and large, and how large the scene itself is drawn. */
 void Editor::upscalingMenu() {
     using gpu::Upscaler;
-    ImGui::TextDisabled("Smoothing and upscaling");
+    ImGui::TextDisabled("Anti-aliasing and upscaling");
     const std::pair<Upscaler, const char*> by[] = {{Upscaler::Own, "Vexa"}, {Upscaler::FSR, "FSR"}, {Upscaler::XeSS, "XeSS"}, {Upscaler::DLSS, "DLSS"}, {Upscaler::GSR, "Snapdragon GSR 2"}};
     for (auto& [u, n] : by) {
         const bool can = dev.can(u);
@@ -1326,7 +1326,7 @@ void Editor::upscalingMenu() {
         // the other APIs do not have it: choosing it goes over to Direct3D 12
         if (!can && dev.api() != gpu::Api::D3D12) {
             if (ImGui::Selectable((std::string(n) + "  (" + gpu::apiName(gpu::Api::D3D12) + ")").c_str(), renderer.upscaler == u)) { renderer.upscaler = u; saveSettings(); remember("api", std::string("d3d12")); ask([this] { otherApi = "d3d12"; }); }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Needs Direct3D 12. A click opens the editor again with it.");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Requires Direct3D 12. Click to restart the editor with it.");
             continue;
         }
 #else
@@ -1335,11 +1335,11 @@ void Editor::upscalingMenu() {
         ImGui::BeginDisabled(!can);
         if (ImGui::Selectable(full.empty() ? n : full.c_str(), renderer.upscaler == u, ImGuiSelectableFlags_NoAutoClosePopups)) { renderer.upscaler = u; saveSettings(); }
         ImGui::EndDisabled();
-        if (!can && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const std::string why = dev.why(u); ImGui::SetTooltip("%s", why.empty() ? T("Only on Windows, with Direct3D 12") : why.c_str()); }
+        if (!can && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const std::string why = dev.why(u); ImGui::SetTooltip("%s", why.empty() ? T("Available only on Windows with Direct3D 12") : why.c_str()); }
     }
     ImGui::Separator();
-    ImGui::TextDisabled("Size of the scene");
-    const std::pair<float, const char*> sizes[] = {{0.0f, "By the quality"}, {2.0f, "200% - Four points for a pixel"}, {1.5f, "150% - Very sharp"}, {1.25f, "125% - Sharper"}, {1.0f, "100% - Native"}, {0.77f, "77% - Ultra quality"}, {0.667f, "67% - Quality"}, {0.588f, "59% - Balanced"}, {0.5f, "50% - Performance"}, {0.334f, "33% - Ultra performance"}};
+    ImGui::TextDisabled("Render scale");
+    const std::pair<float, const char*> sizes[] = {{0.0f, "From quality preset"}, {2.0f, "200% - Supersampling (4 samples per pixel)"}, {1.5f, "150% - Supersampling"}, {1.25f, "125% - Light supersampling"}, {1.0f, "100% - Native resolution"}, {0.77f, "77% - Ultra quality"}, {0.667f, "67% - Quality"}, {0.588f, "59% - Balanced"}, {0.5f, "50% - Performance"}, {0.334f, "33% - Ultra performance"}};
     for (auto& [s, n] : sizes) if (ImGui::Selectable(L(n), std::fabs(renderer.size - s) < 0.01f, ImGuiSelectableFlags_NoAutoClosePopups)) { renderer.size = s; saveSettings(); }
 }
 
@@ -1463,7 +1463,7 @@ void Editor::hierarchy() {
     if (!panel("Hierarchy")) { ImGui::End(); return; }
     if (play) {
         // live objects of the game (those made by spawn() too)
-        ImGui::TextColored(ImVec4(1, 0.68f, 0.42f, 1), "The game is running – live objects");
+        ImGui::TextColored(ImVec4(1, 0.68f, 0.42f, 1), "The game is running – live scene objects");
         Json list = play->listEntities();
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##szukaj", "Search…", &hierarchyFilter);
@@ -1647,13 +1647,13 @@ void Editor::hierarchy() {
             if (ImGui::MenuItem("Delete", keysOf("delete"))) afterwards = [this] { deleteThese(this->chosen()); };
             ImGui::Separator();
             if (ImGui::MenuItem("Group", keysOf("group"))) afterwards = [this] { groupChosen(); };
-            if (hasChildren && ImGui::MenuItem("Take the group apart", keysOf("ungroup"))) afterwards = [this] { ungroupChosen(); };
-            if (ImGui::MenuItem("Detach from the parent", nullptr, false, e["parent"].num(0) != 0)) afterwards = [this] { hangOn(chosenTop(), 0); };
+            if (hasChildren && ImGui::MenuItem("Ungroup objects", keysOf("ungroup"))) afterwards = [this] { ungroupChosen(); };
+            if (ImGui::MenuItem("Unparent", nullptr, false, e["parent"].num(0) != 0)) afterwards = [this] { hangOn(chosenTop(), 0); };
             if (ImGui::MenuItem(e["locked"].boolean(false) ? L("Unlock") : L("Lock"), keysOf("lock"))) afterwards = [this] { lockChosen(); };
             ImGui::Separator();
-            if (ImGui::MenuItem("Make a prefab")) afterwards = [this, id] { makePrefab(id); };
-            if (ImGui::MenuItem("Arrange…", keysOf("arrange"))) showArrange = true;
-            if (ImGui::MenuItem("Show in the scene", keysOf("focus"))) focusSelected();
+            if (ImGui::MenuItem("Create prefab")) afterwards = [this, id] { makePrefab(id); };
+            if (ImGui::MenuItem("Arrange objects…", keysOf("arrange"))) showArrange = true;
+            if (ImGui::MenuItem("Focus in scene", keysOf("focus"))) focusSelected();
             ImGui::EndPopup();
         }
         // visibility switch (eye) on the right, and the lock when there is one
@@ -1701,10 +1701,10 @@ void Editor::settingsPanel() {
 
 void Editor::dialogs() {
     exportDialog();
-    if (askLeave) { askLeave = false; ImGui::OpenPopup("Not saved"); }
+    if (askLeave) { askLeave = false; ImGui::OpenPopup("Unsaved changes"); }
     const auto go = [&] { std::function<void()> then; then.swap(afterAsk); if (then) then(); };
-    if (ImGui::BeginPopupModal("Not saved", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("The project has changes that are not saved.");
+    if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The project has unsaved changes.");
         ImGui::Dummy(ImVec2(0, 4));
         if (ImGui::Button("Save", ImVec2(110, 0))) {
             std::string p = path;
@@ -1713,13 +1713,13 @@ void Editor::dialogs() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Do not save", ImVec2(110, 0))) { dirty = false; dropCopy(); go(); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("Don't save", ImVec2(150, 0))) { dirty = false; dropCopy(); go(); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(110, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopupModal("open_text", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Path of a project (.vxp) or a script (.vx):");
+        ImGui::TextUnformatted("Path to a project (.vxp) or script (.vx):");
         ImGui::SetNextItemWidth(520);
         ImGui::InputText("##p", &importPath);
         if (ImGui::Button("Open", ImVec2(120, 0))) { ask([this, p = importPath] { openProject(p); }); ImGui::CloseCurrentPopup(); }
@@ -1729,11 +1729,11 @@ void Editor::dialogs() {
     }
     if (showImport) { ImGui::OpenPopup("Import asset"); showImport = false; }
     if (ImGui::BeginPopupModal("Import asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("A model (.glb .gltf .obj .fbx .blend .stl .ply .usdz), a package of Unity, a picture or a sound:");
-        ImGui::TextDisabled("The easy way: drag files from the Explorer onto the editor window.");
+        ImGui::TextUnformatted("Model (.glb .gltf .obj .fbx .blend .stl .ply .usdz), Unity package, image or audio file:");
+        ImGui::TextDisabled("You can also drag files from Explorer onto the editor window.");
         ImGui::SetNextItemWidth(520);
         ImGui::InputText("##p", &importPath);
-        ImGui::Checkbox("Embed in the project file (a single .vxp file – handy for the phone and for sending)", &importEmbed);
+        ImGui::Checkbox("Embed in the project file (a single .vxp file, suitable for mobile use and sharing)", &importEmbed);
         if (ImGui::Button("Import", ImVec2(120, 0))) { importFile(importPath, importEmbed); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
@@ -1760,8 +1760,8 @@ void Editor::dialogs() {
     if (showApi) {
         ImGui::SetNextWindowSize(ImVec2(640, 460), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("API commands (for AI)", &showApi)) {
-            ImGui::TextWrapped("The same engine started as  vxengine --api project.vxp  reads JSON commands (one per line) and answers in JSON. "
-                               "That way an AI model can make, change, test and run games without a window.");
+            ImGui::TextWrapped("Run  vxengine --api project.vxp  to control the engine with JSON commands (one per line, JSON responses). "
+                               "This allows AI models and tools to create, modify, test and run games without a window.");
             ImGui::Separator();
             const char* ex[] = {
                 R"({"cmd":"list"})", R"({"cmd":"add","entity":{"shape":"sphere","pos":[0,2,0],"color":"#ff8800","body":"dynamic"}})",
@@ -1785,28 +1785,28 @@ void Editor::dialogs() {
         ImGui::End();
     }
     kindDialog();
-    if (askOther) { askOther = false; ImGui::OpenPopup("Changed by another program"); }
-    if (ImGui::BeginPopupModal("Changed by another program", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Another program saved this project, and here are changes that are not saved. Which one stays?");
+    if (askOther) { askOther = false; ImGui::OpenPopup("Modified by another program"); }
+    if (ImGui::BeginPopupModal("Modified by another program", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The project file was modified by another program, but this session contains unsaved changes. Which version should be kept?");
         ImGui::Dummy(ImVec2(0, 4));
-        if (ImGui::Button("What is here", ImVec2(170, 0))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Current session", ImVec2(170, 0))) ImGui::CloseCurrentPopup();
         ImGui::SameLine();
-        if (ImGui::Button("What is in the file", ImVec2(170, 0))) { dirty = false; const std::string p = path; openProject(p); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("File on disk", ImVec2(210, 0))) { dirty = false; const std::string p = path; openProject(p); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
-    if (askCopy) { askCopy = false; ImGui::OpenPopup("Not saved last time"); }
-    if (ImGui::BeginPopupModal("Not saved last time", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("The program ended without saving this project. There is an automatic copy that is newer than the file.");
+    if (askCopy) { askCopy = false; ImGui::OpenPopup("Recover unsaved work"); }
+    if (ImGui::BeginPopupModal("Recover unsaved work", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The previous session ended without saving this project. An automatic backup newer than the file is available.");
         ImGui::Dummy(ImVec2(0, 4));
-        if (ImGui::Button("Take the copy", ImVec2(150, 0))) {
+        if (ImGui::Button("Restore backup", ImVec2(212, 0))) {
             Json j;
             std::string err;
-            if (project::load(copyFile(), j, err)) { proj = j; if (!proj["scenes"].has(sceneName)) sceneName = proj["settings"]["start_scene"].str("main"); selected = 0; rebuild(); openScript(codeFile); snapshot(); status(T("This is the copy. Save the project to keep it")); }
+            if (project::load(copyFile(), j, err)) { proj = j; if (!proj["scenes"].has(sceneName)) sceneName = proj["settings"]["start_scene"].str("main"); selected = 0; rebuild(); openScript(codeFile); snapshot(); status(T("Backup restored. Save the project to keep it")); }
             else status(T("Error: ") + err);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Leave it", ImVec2(150, 0))) { dropCopy(); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("Discard", ImVec2(150, 0))) { dropCopy(); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 }

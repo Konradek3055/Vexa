@@ -203,7 +203,7 @@ bool Editor::blockCanvas(Json& g) {
             v.set("type", "event_value"); v.set("out", o.id); v.set("title", o.name);
             const ImVec2 q(x, at.y + (h - 22 * P.z) * 0.5f);
             const float w = value(v, q, 22 * P.z, false, nullptr, "").x;
-            if (ImGui::IsMouseHoveringRect(q, ImVec2(q.x + w, q.y + 22 * P.z))) { ImGui::SetTooltip("Drag it into a field"); if (edit && ImGui::IsMouseClicked(0)) { takeAt = q; take = [this, v] { gview.held = Json::array(); gview.held.push(v); }; } }
+            if (ImGui::IsMouseHoveringRect(q, ImVec2(q.x + w, q.y + 22 * P.z))) { ImGui::SetTooltip("Drag into a field"); if (edit && ImGui::IsMouseClicked(0)) { takeAt = q; take = [this, v] { gview.held = Json::array(); gview.held.push(v); }; } }
             x += w + 7 * P.z;
         }
         return x - at.x - 7 * P.z;
@@ -288,7 +288,7 @@ bool Editor::blockCanvas(Json& g) {
     }
     unstyle();
     ImGui::PopClipRect();
-    if (!stacks.size() && !holding) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), T("Drag blocks here from the left. Begin with a red one: an event."));
+    if (!stacks.size() && !holding) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), T("Drag blocks here from the left panel. Start with an event block (red)."));
 
     // ---- the palette
     dl->AddRectFilled(all, ImVec2(all.x + PAL, all.y + full.y), IM_COL32(33, 36, 41, 255));

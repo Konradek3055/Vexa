@@ -109,7 +109,7 @@ void Hub::remember(const std::string& path) {
 }
 
 void Hub::loadTemplates() {
-    templates.push_back({"empty3d", "Empty 3D", "A floor, the sun and a camera", "Start", "", "", {}, {}, Json()});
+    templates.push_back({"empty3d", "Empty 3D project", "Floor, sun and camera", "Start", "", "", {}, {}, Json()});
     try {
         const Json t = Json::parse(read("examples/templates.json"));
         for (const Json& j : t.items()) {
@@ -263,7 +263,7 @@ void Hub::projectsPage(float w) {
     if (orange("+  New project", ImVec2(bw, 34))) page = 1;
     if (w > 520) {
         ImGui::SetCursorScreenPos(ImVec2(right - bw - 118, y - 2));
-        if (ImGui::Button(shell.phone ? L("Import…") : L("Open…"), ImVec2(108, 34))) {
+        if (ImGui::Button(shell.phone ? L("Import…") : L("Open…"), ImVec2(122, 34))) {
             if (shell.pick) shell.pick();
             else if (const std::string f = openFileDialog("VX project|*.vxp|VX script|*.vx", false, ""); !f.empty()) chosen = f;
         }
@@ -275,10 +275,10 @@ void Hub::projectsPage(float w) {
     ImGui::Dummy(ImVec2(0, 4));
     if (projects.empty()) {
         ImGui::Dummy(ImVec2(0, 30));
-        ImGui::TextUnformatted("No projects yet.");
-        grey("Begin with a template: a finished little game that you can take apart.");
+        ImGui::TextUnformatted("No projects");
+        grey("Start with a template: a complete sample game that can be modified.");
         ImGui::Dummy(ImVec2(0, 6));
-        if (orange("Choose a template", ImVec2(180, 36))) page = 1;
+        if (orange("Browse templates", ImVec2(180, 36))) page = 1;
         return;
     }
     int columns, n = 0;
@@ -309,7 +309,7 @@ void Hub::projectsPage(float w) {
         }
         d->AddRect(a, b, IM_COL32(255, 255, 255, 22), 12);
         const float x = a.x + 30;
-        textIn(d, ImVec2(x, a.y + 34), w * 0.5f, ACCENT, T("Go on with"), 15);
+        textIn(d, ImVec2(x, a.y + 34), w * 0.5f, ACCENT, T("Recent projects"), 15);
         textIn(d, ImVec2(x, a.y + 58), w * 0.55f, WHITE, p.name, 36);
         textIn(d, ImVec2(x, a.y + 106), w * 0.5f, IM_COL32(186, 192, 202, 255), p.when, 15);
         textIn(d, ImVec2(x, a.y + 128), w * 0.45f, GREY, p.path, 13);
@@ -325,7 +325,7 @@ void Hub::projectsPage(float w) {
         if (projects.size() < 4) {
             // room for something new
             const auto head = [](const char* t) { ImGui::PushFont(nullptr, 18); ImGui::TextUnformatted(t); ImGui::PopFont(); ImGui::Dummy(ImVec2(0, 2)); };
-            head(T("Begin something new"));
+            head(T("Create a project"));
             int k = 0;
             for (const char* id : {"empty3d", "island", "first_film", "racing", "courtyard"}) for (size_t i = 0; i < templates.size(); i++) if (templates[i].id == id && k < columns) {
                 const Template& t = templates[i];
@@ -359,7 +359,7 @@ void Hub::projectsPage(float w) {
             if (ImGui::MenuItem("Open")) chosen = p.path;
             if (ImGui::MenuItem("Play")) { chosen = p.path; playIt = true; }
             if (ImGui::MenuItem("Rename…")) { renamed = p.name; askRename = true; }
-            if (ImGui::MenuItem("Make a copy")) {
+            if (ImGui::MenuItem("Duplicate project")) {
                 std::error_code ec;
                 const fs::path from = fs::u8path(p.path).parent_path();
                 fs::path to;
@@ -368,7 +368,7 @@ void Hub::projectsPage(float w) {
                 else { to = fs::u8path(shell.projects) / fs::u8path(p.name + " copy"); fs::create_directories(to, ec); fs::copy_file(fs::u8path(p.path), to / fs::u8path(p.path).filename(), ec); }
                 const fs::path f = to / fs::u8path(p.path).filename();
                 Json j; std::string err;
-                if (project::load(utf8(f), j, err)) { j.set("name", p.name + " (copy)"); project::save(utf8(f), j, err); tell(T("Copied")); } else tell(ec ? ec.message() : err);
+                if (project::load(utf8(f), j, err)) { j.set("name", p.name + " (copy)"); project::save(utf8(f), j, err); tell(T("Project duplicated")); } else tell(ec ? ec.message() : err);
                 scanned = -100;
             }
             if (ImGui::MenuItem("Remove from the list", nullptr, false, !p.ours)) {
@@ -382,7 +382,7 @@ void Hub::projectsPage(float w) {
             ImGui::PopStyleColor();
             ImGui::Separator();
             ImGui::PushTextWrapPos(320);
-            ImGui::TextDisabled("%s", shell.phone ? (T("Changed ") + p.when).c_str() : p.path.c_str());
+            ImGui::TextDisabled("%s", shell.phone ? (T("Modified ") + p.when).c_str() : p.path.c_str());
             ImGui::PopTextWrapPos();
         }
         ImGui::EndPopup();
@@ -396,7 +396,7 @@ void Hub::newPage(float w) {
     const auto pictureOf = [](const Template& t) { return t.picture.empty() ? std::string() : "examples/" + t.picture; };
     int columns, n = 0;
     if (shell.phone) {
-        grey("Choose what to begin with. Every template is a whole game: open its scripts and change them.");
+        grey("Select a template. Each template is a complete game with editable scripts.");
         ImGui::Dummy(ImVec2(0, 4));
         const ImVec2 size = grid(w, true, columns);
         std::string last;
@@ -412,11 +412,11 @@ void Hub::newPage(float w) {
     }
     struct Group { const char *kind, *name, *about, *show; };
     const Group groups[] = {
-        {"Start", T("Empty game"), T("Begin with nothing"), "empty3d"},
-        {"Games", T("3D games"), T("Cars, figures, shooting"), "racing"},
+        {"Start", T("Blank project"), T("Start without a template"), "empty3d"},
+        {"Games", T("3D games"), T("Vehicles, characters, shooters"), "racing"},
         {"2D games", T("2D games"), T("Platforms, puzzles, rhythm"), "platformer"},
         {"Worlds", T("Worlds"), T("Islands, water, light"), "courtyard"},
-        {"Films", T("Film or animation"), T("Cameras, timeline, video"), "first_film"},
+        {"Films", T("Film or animation"), T("Cameras, timeline, video export"), "first_film"},
     };
     const auto choose = [&](int i) { pick = i; newName = nameOf(templates[(size_t)i]); };
     const auto firstOf = [&](const std::string& kind) { for (size_t i = 0; i < templates.size(); i++) if (templates[i].kind == kind) return (int)i; return 0; };
@@ -473,12 +473,12 @@ void Hub::newPage(float w) {
     ImGui::PushFont(nullptr, 20); ImGui::TextUnformatted(T(t.name.c_str())); ImGui::PopFont();
     ImGui::TextUnformatted(T(t.about.c_str()));
     ImGui::Dummy(ImVec2(0, 2));
-    ImGui::TextDisabled("%s", t.film ? T("Opens in the section Film. You can go between Game and Film at the top of the editor at any time.") : T("Everything in it can be opened and changed: scenes, scripts, models."));
+    ImGui::TextDisabled("%s", t.film ? T("Opens in the Film section. The project type can be changed at any time at the top of the editor.") : T("All scenes, scripts and models can be edited."));
     ImGui::Dummy(ImVec2(0, 8));
-    ImGui::TextUnformatted("Name of the project");
+    ImGui::TextUnformatted("Project name");
     ImGui::SetNextItemWidth(right);
     const bool enter = ImGui::InputText("##newname", &newName, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-    ImGui::TextDisabled("in %s", shell.projects.c_str());
+    ImGui::TextDisabled("Location: %s", shell.projects.c_str());
     if (messageTime > 0) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "%s", message.c_str());
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 6));
@@ -488,11 +488,11 @@ void Hub::newPage(float w) {
 
 void Hub::create(const Template& t, const std::string& name) {
     std::error_code ec;
-    if (!assets::safeName(name) || name.find_first_of("<>:\"/\\|?*") != std::string::npos) { tell(T("This name has a character that a folder cannot have")); return; }
+    if (!assets::safeName(name) || name.find_first_of("<>:\"/\\|?*") != std::string::npos) { tell(T("The name contains a character that is not allowed in folder names")); return; }
     const fs::path dir = fs::u8path(shell.projects) / fs::u8path(name), file = dir / fs::u8path(name + ".vxp");
-    if (fs::exists(dir, ec)) { tell(T("There is a project with this name already")); return; }
+    if (fs::exists(dir, ec)) { tell(T("A project with this name already exists")); return; }
     fs::create_directories(dir, ec);
-    if (ec) { tell(T("The folder cannot be made: ") + ec.message()); return; }
+    if (ec) { tell(T("The folder could not be created: ") + ec.message()); return; }
     Json p;
     std::string err;
     if (!t.parts.empty()) {
@@ -540,20 +540,20 @@ void Hub::beginLesson(int n) {
 void Hub::learnPage(float w) {
     title("Learn");
     {
-        grey("The program shows what to do, step by step, and sees when it is done.");
+        grey("Interactive tutorials guide you through each step and detect when it is completed.");
         ImGui::Dummy(ImVec2(0, 4));
         int columns = 0;
         const ImVec2 size = grid(w, shell.phone, columns);
         bool no = false;
-        if (card("lesson0", "examples/pictures/empty3d.jpg", T("Your first game"), T("10 steps: a cube, physics, a script"), size, false, no, no)) beginLesson(0);
+        if (card("lesson0", "examples/pictures/empty3d.jpg", T("Your first game"), T("10 steps: cube, physics, script"), size, false, no, no)) beginLesson(0);
         if (!shell.phone) ImGui::SameLine(0, 14);
-        if (!shell.phone && card("lesson1", "examples/pictures/courtyard.jpg", T("Your first film"), T("6 steps: a camera, keys, a video"), size, false, no, no)) beginLesson(1);
+        if (!shell.phone && card("lesson1", "examples/pictures/courtyard.jpg", T("Your first film"), T("6 steps: camera, keyframes, video"), size, false, no, no)) beginLesson(1);
         ImGui::Dummy(ImVec2(0, 14));
     }
-    grey("Everything a script can call. The same list is in the code editor (Ctrl+Space).");
+    grey("All functions available to scripts. The same list is available in the code editor (Ctrl+Space).");
     ImGui::Dummy(ImVec2(0, 4));
     ImGui::SetNextItemWidth(std::min(w, 340.0f));
-    ImGui::InputTextWithHint("##find", "Search a function…", &find);
+    ImGui::InputTextWithHint("##find", "Search functions…", &find);
     ImGui::Dummy(ImVec2(0, 4));
     auto list = [&](const char* name, const std::vector<vxlang::Item>& items) {
         bool any = false;
@@ -569,7 +569,7 @@ void Hub::learnPage(float w) {
             ImGui::PopTextWrapPos();
         }
     };
-    list("The game", vxlang::globals());
+    list("Game flow", vxlang::globals());
     list("Objects and behaviours", vxlang::members());
     list("math", vxlang::mathItems());
     list("random", vxlang::randomItems());
@@ -597,11 +597,11 @@ void Hub::popups() {
         ImGui::PushFont(nullptr, 20); ImGui::TextUnformatted(T(t.name.c_str())); ImGui::PopFont();
         ImGui::TextDisabled("%s", T(t.about.c_str()));
         ImGui::Dummy(ImVec2(0, 4));
-        ImGui::TextUnformatted("Name of the project");
+        ImGui::TextUnformatted("Project name");
         ImGui::SetNextItemWidth(-1);
         if (ImGui::IsWindowAppearing() && !shell.phone) ImGui::SetKeyboardFocusHere();
         const bool enter = ImGui::InputText("##name", &newName, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-        if (!shell.phone) ImGui::TextDisabled("in %s", shell.projects.c_str());
+        if (!shell.phone) ImGui::TextDisabled("Location: %s", shell.projects.c_str());
         if (messageTime > 0) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "%s", message.c_str());
         ImGui::Dummy(ImVec2(0, 4));
         if (ImGui::Button("Cancel", ImVec2(half, 38))) ImGui::CloseCurrentPopup();
@@ -630,10 +630,10 @@ void Hub::popups() {
         const bool alone = !fs::equivalent(dir, fs::u8path(shell.projects), ec);
         ImGui::PushTextWrapPos(0);
         ImGui::Text("Delete \"%s\"?", utf8(fs::u8path(menuFor).stem()).c_str());
-        ImGui::TextDisabled(alone ? T("The folder of the project goes with everything in it. This cannot be undone.") : T("The file of the project goes. This cannot be undone."));
+        ImGui::TextDisabled(alone ? T("The project folder and all its contents will be permanently deleted.") : T("The project file will be permanently deleted."));
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 4));
-        if (ImGui::Button("Keep it", ImVec2(half, 38))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Keep project", ImVec2(half, 38))) ImGui::CloseCurrentPopup();
         ImGui::SameLine(0, 8);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.2f, 0.17f, 1));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.27f, 0.22f, 1));
@@ -752,7 +752,7 @@ bool Hub::back() {
 
 void Hub::receive(const std::string& file) {
     std::error_code ec;
-    if (assets::ext(file) != "vxp") { tell(T("This is not a project (.vxp). Open a project first, then import files into it.")); return; }
+    if (assets::ext(file) != "vxp") { tell(T("This is not a project file (.vxp). Open a project before importing files.")); return; }
     const std::string stem = utf8(fs::u8path(file).stem());
     fs::path dir = fs::u8path(shell.projects) / fs::u8path(stem);
     for (int i = 2; fs::exists(dir, ec); i++) dir = fs::u8path(shell.projects) / fs::u8path(stem + " " + std::to_string(i));
@@ -844,7 +844,7 @@ void Studio::dropFiles(const std::vector<std::string>& files) {
     if (editor) { editor->dropFiles(files); return; }
     // a project from another folder is opened where it lies
     for (const std::string& f : files) if (const std::string e = assets::ext(f); e == "vxp" || e == "vx") { hub.reset(); editor = std::make_unique<Editor>(shell, dev, f); Hub::remember(f); return; }
-    hub->tell(T("Drop a project (.vxp) here"));
+    hub->tell(T("Drop a project file (.vxp) here"));
 }
 
 void Studio::shoot(gpu::Device& dev, const std::string& file, int w, int h, UiRenderer& ui) {

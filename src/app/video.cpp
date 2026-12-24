@@ -1024,15 +1024,15 @@ public:
 
 const std::vector<VideoKind>& videoKinds() {
     static const std::vector<VideoKind> all = {
-        {"h264", ".mp4", "MP4 (H.264): small, for everywhere", true},
-        {"h265", ".mp4", "MP4 (H.265, HEVC): half the size, for 4K", true},
-        {"av1", ".mp4", "MP4 (AV1): the smallest, for new devices", true},
-        {"vp9", ".webm", "WebM (VP9): for web pages", true},
-        {"prores", ".mov", "MOV (ProRes 422 HQ): for cutting programs", false},
-        {"ffv1", ".mkv", "MKV (FFV1): without any loss", false},
+        {"h264", ".mp4", "MP4 (H.264): small file, widest compatibility", true},
+        {"h265", ".mp4", "MP4 (H.265, HEVC): about half the size, recommended for 4K", true},
+        {"av1", ".mp4", "MP4 (AV1): smallest file, requires recent devices", true},
+        {"vp9", ".webm", "WebM (VP9): for websites", true},
+        {"prores", ".mov", "MOV (ProRes 422 HQ): for video editing", false},
+        {"ffv1", ".mkv", "MKV (FFV1): lossless", false},
         {"gif", ".gif", "GIF: short loops without sound", false},
-        {"avi", ".avi", "AVI (Motion JPEG): large, always works", true},
-        {"png", ".png", "Pictures (PNG) and WAV: for other programs", false},
+        {"avi", ".avi", "AVI (Motion JPEG): large file, no additional software required", true},
+        {"png", ".png", "Image sequence (PNG) and WAV: for post-production", false},
         {"jpg", ".jpg", "Image sequence (JPEG) and WAV: smaller files, resumable", true},
         {"wav", ".wav", "WAV: audio only", false},
     };

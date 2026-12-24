@@ -37,9 +37,9 @@ A sky, a fog and their colours look on the screen as they were given.
 
 `real_sky(clouds, dust)` (new projects have it; *World → Real sky*) works out the sky from the air of the earth and the place of the sun: blue at noon, orange in the evening, stars at night; far things take the colour of the sky behind them. Clouds have a body, let light through and throw shadows on the ground; they lie between 1200 and 2700 metres, and one can fly through and above them. `hour(18.5)` puts the sun where it stands at that time. `auto_exposure(0.6)` lets the picture adapt to the light as the eye does.
 
-`rain(0.6, wet=0.8)` and `wet(0.8)` (*World → Air*): what soaks up water gets darker, everything shines more, puddles stand on flat ground and mirror; drops and rings while it rains. It is everywhere under the sky and under a roof alike: it does not know what is covered. Lamps light the haze too, with their shadows, without ray tracing. *Light in dark corners* (`local_light`) lifts shadows and holds back bright places for themselves, as an eye does; *Life of surfaces* (`surface_life`) makes surfaces without pictures a little uneven in gloss and shape.
+`rain(0.6, wet=0.8)` and `wet(0.8)` (*World → Air*): what soaks up water gets darker, everything shines more, puddles stand on flat ground and mirror; drops and rings while it rains. It is everywhere under the sky and under a roof alike: it does not know what is covered. Lamps light the haze too, with their shadows, without ray tracing. *Local exposure* (`local_light`) lifts shadows and holds back bright places for themselves, as an eye does; *Surface variation* (`surface_life`) makes surfaces without pictures a little uneven in gloss and shape.
 
-The patterns bricks, wood, tiles, stone, concrete and metal are surfaces with depth: joints, grain, unevenness, places that shine more and less. The scene can be drawn with more points than the picture has (*Size of the scene*: 125, 150, 200%); FSR, XeSS and DLSS then smooth the large scene before it is made small.
+The patterns bricks, wood, tiles, stone, concrete and metal are surfaces with depth: joints, grain, unevenness, places that shine more and less. The scene can be drawn with more points than the picture has (*Render scale*: 125, 150, 200%); FSR, XeSS and DLSS then smooth the large scene before it is made small.
 
 ### Ray tracing
 
@@ -54,13 +54,13 @@ It is an option of its own beside the quality (toolbar and *Settings → Graphic
 | Path tracing | a switch of its own over the levels, with everything in it: the light is followed over four surfaces from every pixel, every rough surface mirrors by rays. For strong cards and films |
 
 Every part has its own switch, whatever the level is (also when it is *Off*): shadows of the sun, shadows of lamps, reflections, bounced light, light of rooms. The level says how fine they are.
-Below them are extras that no level has, not even path tracing: *Light in the haze* (shafts of light from the sun and lamps; the scene needs haze), *Mirrors in mirrors*, *Glass and water*
-(they mirror what is not on the screen), *Dark corners* (ambient occlusion by rays) and *Soft shadows of all lamps*. In scripts:
+Below them are extras that no level has, not even path tracing: *Volumetric lighting* (shafts of light from the sun and lamps; the scene needs haze), *Recursive reflections*, *Glass and water*
+(they mirror what is not on the screen), *Ray-traced ambient occlusion* (ambient occlusion by rays) and *Soft shadows for all lights*. In scripts:
 `ray_option("haze", True)` with sun, lamps, reflections, light, haze, mirrors, glass, corners, soft_lamps or rooms.
 
 Films have the same rows in the dialog of the video, `vxengine --film … --rays path --ray-options haze,mirrors` and `rays`, `ray_options` of the MCP tool `film_video`. Path tracing wants 64 pictures for a frame or more.
 
-*By the quality* means: High with the quality Ultra, else off. Figures that are bent by bones are in the scene of the rays too (up to 250 000 points within 60 m).
+*From quality preset* means: High with the quality Ultra, else off. Figures that are bent by bones are in the scene of the rays too (up to 250 000 points within 60 m).
 
 A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `motion_blur(strength)`, or in the settings of the world.
 
@@ -70,8 +70,8 @@ A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `moti
 
 **Several objects.** Shift or Ctrl and a click, or a frame drawn in the empty scene; `Ctrl+A` takes all. They move, turn and scale together, and what is changed in the Inspector changes on all of them.
 `Ctrl+C / X / V` also between scenes and projects (materials come along). `Ctrl+G` makes a group, `Ctrl+Shift+G` takes it apart, `End` puts things on the ground, `L` locks (clicks go through), `H` hides.
-*Edit → Arrange* (`Alt+A`): lining up, equal gaps, copies in a row, a grid, a circle or mirrored, copies scattered on the ground, everything like the chosen object, the look of one for all, names for many. *Edit → Check the scene* finds missing files, scripts and parents, objects that lie in each other or will fall for ever, and films that move what is gone. In the move mode the middle of the arrows with Shift slides an object over whatever is under the mouse.
-`Ctrl+1 … 9` remembers a view, `1 … 9` goes there. Every key can be another one: *Settings → Keys and mouse*.
+*Edit → Arrange* (`Alt+A`): lining up, equal gaps, copies in a row, a grid, a circle or mirrored, copies scattered on the ground, everything like the chosen object, the look of one for all, names for many. *Edit → Validate scene* finds missing files, scripts and parents, objects that lie in each other or will fall for ever, and films that move what is gone. In the move mode the middle of the arrows with Shift slides an object over whatever is under the mouse.
+`Ctrl+1 … 9` remembers a view, `1 … 9` goes there. Every key can be another one: *Settings → Keyboard and mouse*.
 
 The page *Learn* of the launcher (and the menu *Help*) has two lessons, a first game and a first film: a card over the editor says what to do next, marks the place and sees when it is done (`platform/desktop/editor_guide.cpp`).
 
@@ -185,6 +185,7 @@ project goes to `.vx/<project>.autosave.vxp` every few minutes; if the program e
 The interface is written in English; other languages are files in `assets/vx/lang` (`pl.json`: Polish). A new one needs no code: `python3 tools/strings.py --todo de` prints
 the texts to translate, the file goes beside the others and appears in the list. In the code, texts between quotes in calls of ImGui are translated by themselves
 (`platform/desktop/lang.h`), others with `T()` or, for labels, `L()`; names of the user never are. `tools/strings.py --check` (in CI) finds what is missing.
+A variant of a language has `"base": "pl"` and only the texts that differ (`pl-dawny.json`: Polish with the wording used before December 2026).
 
 ## Assets and graphics
 
@@ -223,7 +224,7 @@ the texts to translate, the file goes beside the others and appears in the list.
   `explosion`, `impact` (something heavy hits the ground). `effect_amount` 0 to 4 (0: off; what happens once does so when it leaves 0), `effect_size`, `effect_speed`, `effect_start` (seconds), `effect_color`.
   In the editor: *Add → Effect*, in films the amount and the size can be animated. At once from a script: `burst("explosion", x, y, z, size=1.5)`. The pictures come from a simulation of a gas; sun, lamps and
   the sky shine on the smoke, it throws a shadow on the ground and on itself, and fire lights what is around it. Mirrors made by rays see it as soft clouds, without its small shapes.
-* A photograph as the sky (HDRI): `sky_picture("place.hdr", turn=0, power=1, ground=0, size=40, sun=True)`, or *World → Photograph (HDRI)*; in a project `sky_picture`, `sky_turn`, `sky_power`, `sky_sun`,
+* A photograph as the sky (HDRI): `sky_picture("place.hdr", turn=0, power=1, ground=0, size=40, sun=True)`, or *World → Panorama (HDRI)*; in a project `sky_picture`, `sky_turn`, `sky_power`, `sky_sun`,
   `sky_ground`, `sky_ground_size`. Files `.hdr` (Radiance, as Poly Haven gives them away) up to 8192 pixels wide, or ordinary pictures twice as wide as high. It is the sky, the light on everything and what
   mirrors in paint and glass; its sun is found and throws sharp shadows. `ground` is the height at which it was taken (most: 1.6): then what lies below is a real ground, and an object with
   `shadow_catcher = True` shows nothing but the shadows of the scene on it.
@@ -233,7 +234,7 @@ the texts to translate, the file goes beside the others and appears in the list.
   `smoothing(True)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
 * The look of a film: `look("cinema" | "blockbuster" | "golden" | "nordic" | "faded" | "bleach" | "noir" | "night" | "vivid", strength)` colours the finished picture, also with a table
   of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the
-  red light that film gets around bright things. In the editor: *World → Film look*, with *Like a film* for all of it at once; films can change them over time.
+  red light that film gets around bright things. In the editor: *World → Cinematic effects*, with *Apply cinematic preset* for all of it at once; films can change them over time.
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
 * `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames. Vexa's own and
   Snapdragon GSR 2 (Qualcomm, the cheapest one, meant for phones; it works on every card) work everywhere, FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
@@ -357,7 +358,7 @@ What is not drawn in a frame stays as it was, so several displays can take turns
 
 ## Scenes and prefabs
 
-* `load_scene("level2")`, `scene_name()`; a prefab of an object and its children: Edit → Make a prefab, in a script `spawn_prefab("Enemy", x, y, z)`.
+* `load_scene("level2")`, `scene_name()`; a prefab of an object and its children: Edit → Create prefab from selection, in a script `spawn_prefab("Enemy", x, y, z)`.
 
 ## Blueprints and blocks
 
@@ -368,12 +369,12 @@ editor; blocks can be turned into a blueprint. The format is `project.graphs[nam
 
 ## Films
 
-A project is a *game* or a *film* (`"kind": "game"` or `"film"` in the file), and only that half of the editor is loaded. A project from before is asked for it when it is opened; *File → Make it a film / Make it a game* changes it, and nothing is taken out of the file. A film has a timeline of its own:
+A project is a *game* or a *film* (`"kind": "game"` or `"film"` in the file), and only that half of the editor is loaded. A project from before is asked for it when it is opened; *File → Convert to film / Convert to game* changes it, and nothing is taken out of the file. A film has a timeline of its own:
 
 - **Cameras** with position, turn, field of view, focus and blur of the lens; one can look at an object. The view of the stage stays free; what the camera sees is a small picture in its corner, and + there puts the camera where the view is. **Cuts** choose the camera, hard or as a travel from one to the next.
 - **Keys** for objects (position, colour, light, …), cameras and the world. With the red dot on, whatever you move gets a key. The way to the next key: even, slow, jumping, bouncing …, or a curve you pull.
 - **Clips** (animations of a model that blend into each other), **sounds**, **titles**, a **curtain** for fades. *Record physics* turns falling and rolling things into keys.
-- **Make a video**: MP4 with H.264, H.265 or AV1 (by the encoder of the card on Windows; else through ffmpeg), GIF, AVI, PNG pictures with a WAV; with ffmpeg on the PC or `ffmpeg.exe` beside the program also ProRes (.mov), VP9 (.webm) and FFV1 (.mkv). Frames in which nothing moves are made of fewer pictures. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
+- **Render video**: MP4 with H.264, H.265 or AV1 (by the encoder of the card on Windows; else through ffmpeg), GIF, AVI, PNG pictures with a WAV; with ffmpeg on the PC or `ffmpeg.exe` beside the program also ProRes (.mov), VP9 (.webm) and FFV1 (.mkv). Frames in which nothing moves are made of fewer pictures. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
 - H.264, H.265 and AV1 are made by the graphics card (NVIDIA, AMD or Intel) when it has an encoder for them, otherwise by the processor. The line at the end of the export says which it was.
 - Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--codec h265] [--from s] [--to s]`.
 - A frame is ready when more pictures change nothing one can see (measured on the card), so that `samples` is the most it takes. `--effort draft|fast|good|all` says how sure that has to be; `all` makes every picture.
@@ -390,7 +391,7 @@ File → Export makes one file for Windows (`.exe`), Linux or Android (`.apk`), 
 The same from the command line: `vxengine --export windows|linux|android project.vxp [file]`. The key that signs the apps is made on the computer at the first export and stays
 in the settings folder; keep a copy of it, because Android takes an update only with the same key.
 
-A small game for a PC is one file. From 500 MB on (or when "A folder with data" is chosen) it is a folder: the program, and beside it `data` with files of at most 1 GB.
+A small game for a PC is one file. From 500 MB on (or when "Folder with data files" is chosen) it is a folder: the program, and beside it `data` with files of at most 1 GB.
 What several files have in common, such as a texture that ten models carry, lies there once, and what can be packed is packed. The folder is copied as a whole.
 
 "Maximum texture size" makes larger pictures smaller in the finished game, also those inside of `.glb` files; the project is not changed. On Android it is 2048 unless another size is chosen.

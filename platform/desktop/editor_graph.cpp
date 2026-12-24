@@ -21,8 +21,8 @@ using visual::Pin;
 using visual::PinType;
 
 ImU32 groupColor(const std::string& g) {
-    static const std::map<std::string, ImU32> c = {{"Events", IM_COL32(196, 66, 52, 255)}, {"Movement", IM_COL32(66, 118, 214, 255)}, {"Physics", IM_COL32(38, 140, 150, 255)}, {"Look", IM_COL32(150, 86, 205, 255)}, {"Sound", IM_COL32(190, 74, 150, 255)},
-        {"World", IM_COL32(70, 140, 78, 255)}, {"Flow", IM_COL32(205, 132, 30, 255)}, {"Variables", IM_COL32(214, 104, 34, 255)}, {"Lists", IM_COL32(180, 84, 50, 255)}, {"Numbers", IM_COL32(64, 146, 70, 255)}, {"Logic", IM_COL32(88, 130, 60, 255)},
+    static const std::map<std::string, ImU32> c = {{"Events", IM_COL32(196, 66, 52, 255)}, {"Movement", IM_COL32(66, 118, 214, 255)}, {"Physics", IM_COL32(38, 140, 150, 255)}, {"Appearance", IM_COL32(150, 86, 205, 255)}, {"Sound", IM_COL32(190, 74, 150, 255)},
+        {"World", IM_COL32(70, 140, 78, 255)}, {"Flow control", IM_COL32(205, 132, 30, 255)}, {"Variables", IM_COL32(214, 104, 34, 255)}, {"Lists", IM_COL32(180, 84, 50, 255)}, {"Numbers", IM_COL32(64, 146, 70, 255)}, {"Logic", IM_COL32(88, 130, 60, 255)},
         {"Vectors", IM_COL32(176, 146, 30, 255)}, {"Text", IM_COL32(186, 70, 130, 255)}, {"Objects", IM_COL32(40, 122, 176, 255)}, {"Input", IM_COL32(48, 134, 158, 255)}, {"Code", IM_COL32(92, 98, 112, 255)}, {"Functions", IM_COL32(104, 82, 190, 255)}};
     auto it = c.find(g);
     return it == c.end() ? IM_COL32(100, 104, 114, 255) : it->second;
@@ -47,7 +47,7 @@ struct PinAt { int node; std::string pin; bool out; PinType type; ImVec2 pos; };
 struct Laid { NodeDef d; Json* n; int id; ImVec2 at, size; float leftW, rightW, params; int rows; };
 
 const char* TYPES[] = {"number", "bool", "text", "vector", "object", "list", "any"};
-const char* TYPE_NAMES[] = {"Number", "Yes / no", "Text", "Vector", "Object", "List", "Anything"};
+const char* TYPE_NAMES[] = {"Number", "Boolean", "Text", "Vector", "Object", "List", "Any type"};
 
 bool typeCombo(const char* id, Json& v, float w) {
     int cur = 0;
@@ -167,11 +167,11 @@ bool Editor::graphSide(Json& g, bool blocks) {
         if (ImGui::Button("×", ImVec2(h, 0))) gone = (int)i;
         const PinType t = visual::typeFrom(v["type"].str("number"));
         if (t != PinType::Object && t != PinType::List) ch |= valueField(v, "value", t, "", t == PinType::Vector ? "0, 0, 0" : t == PinType::Bool ? "false" : t == PinType::Number ? "0" : "", W * 0.62f, g);
-        else ImGui::TextDisabled("starts empty");
+        else ImGui::TextDisabled("initially empty");
         ImGui::SameLine();
         bool pub = v["public"].boolean(false);
         if (ImGui::Checkbox("Public", &pub)) { v.set("public", pub); ch = true; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every object can have its own value: add a field with this name in the Inspector");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Allows a separate value for each object: add a field with this name in the Inspector");
         ImGui::Spacing();
         ImGui::PopID();
     }
@@ -197,7 +197,7 @@ bool Editor::graphSide(Json& g, bool blocks) {
     for (size_t i = 0; i < fns.size(); i++) {
         Json& f = fns.at(i);
         if (f["name"].str() != gview.fn) continue;
-        ImGui::SeparatorText("This function");
+        ImGui::SeparatorText("Function");
         std::string n = gview.fn;
         ImGui::SetNextItemWidth(W);
         if (ImGui::InputText("##fname", &n) && !n.empty()) {
@@ -210,7 +210,7 @@ bool Editor::graphSide(Json& g, bool blocks) {
             ch = true;
         }
         for (const char* side : {"inputs", "outputs"}) {
-            ImGui::TextDisabled("%s", side[0] == 'i' ? T("Takes") : T("Gives"));
+            ImGui::TextDisabled("%s", side[0] == 'i' ? T("Parameters") : T("Return values"));
             Json& pins = f.ref(side);
             if (!pins.isArr()) pins = Json::array();
             int out = -1;
@@ -227,11 +227,11 @@ bool Editor::graphSide(Json& g, bool blocks) {
                 ImGui::PopID();
             }
             if (out >= 0) { pins.erase((size_t)out); ch = true; }
-            if (ImGui::SmallButton("+ add")) { Json q = Json::object(); q.set("name", unique(pins, side[0] == 'i' ? "x" : "result")); q.set("type", "number"); pins.push(q); ch = true; }
+            if (ImGui::SmallButton("+ Add")) { Json q = Json::object(); q.set("name", unique(pins, side[0] == 'i' ? "x" : "result")); q.set("type", "number"); pins.push(q); ch = true; }
             ImGui::PopID();
         }
         ImGui::Spacing();
-        if (ImGui::Button("Delete the function", ImVec2(-1, 0))) { fns.erase(i); gview.fn.clear(); gview.sel.clear(); ch = true; }
+        if (ImGui::Button("Delete function", ImVec2(-1, 0))) { fns.erase(i); gview.fn.clear(); gview.sel.clear(); ch = true; }
         break;
     }
     return ch;
@@ -254,7 +254,7 @@ void Editor::graphPanel() {
     if (assetList.empty()) scanAssets();
     // ---- toolbar
     ImGui::SetNextItemWidth(170);
-    if (ImGui::BeginCombo("##graph", graphFile.empty() ? T("(none yet)") : graphFile.c_str())) {
+    if (ImGui::BeginCombo("##graph", graphFile.empty() ? T("(none)") : graphFile.c_str())) {
         for (auto& [n, g] : graphs.fields()) if (ImGui::Selectable((n + (g["kind"].str() == "blocks" ? T("   blocks") : T("   blueprint"))).c_str(), n == graphFile)) graphFile = n;
         ImGui::EndCombo();
     }
@@ -264,7 +264,7 @@ void Editor::graphPanel() {
     if (ImGui::Button("+ Blocks")) create("blocks", visual::newBlocks());
     if (graphFile.empty() || !graphs.has(graphFile)) {
         ImGui::Spacing();
-        ImGui::TextWrapped("Games without writing code. A blueprint joins nodes with wires, as in Unreal: events, actions, values, functions. Blocks click together, as in Scratch. Both become an ordinary behaviour in VX that you attach to an object.");
+        ImGui::TextWrapped("Create game logic without writing code. Blueprints connect nodes with wires: events, actions, values and functions. Blocks snap together vertically. Both compile to a standard VX behaviour that can be attached to an object.");
         ImGui::End();
         return;
     }
@@ -273,11 +273,11 @@ void Editor::graphPanel() {
     const std::string cls = visual::className(graphFile);
     ImGui::SameLine();
     ImGui::BeginDisabled(!selected || play);
-    if (ImGui::Button("Attach to the selected object")) if (Json* e = selEntity()) { e->set("script", cls); applySelected(); snapshot(); status(cls + T(" runs on ") + (*e)["name"].str()); }
+    if (ImGui::Button("Assign to selected object")) if (Json* e = selEntity()) { e->set("script", cls); applySelected(); snapshot(); status(cls + T(" is assigned to ") + (*e)["name"].str()); }
     ImGui::EndDisabled();
     if (blocks) {
         ImGui::SameLine(0, 4);
-        if (ImGui::Button("Copy as a blueprint")) { create("blueprint", visual::blueprintFrom(g)); ImGui::End(); return; }
+        if (ImGui::Button("Convert to blueprint")) { create("blueprint", visual::blueprintFrom(g)); ImGui::End(); return; }
     }
     ImGui::SameLine();
     ImGui::Checkbox("VX code", &gview.code);
@@ -289,7 +289,7 @@ void Editor::graphPanel() {
         if (gview.error.empty()) gview.error = vx::VM::check(gview.source);
     }
     ImGui::SameLine();
-    if (gview.error.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.5f, 1), "%s is ready", cls.c_str());
+    if (gview.error.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.5f, 1), "%s has been created", cls.c_str());
     else ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", gview.error.c_str());
 
     bool changed = false;
@@ -388,7 +388,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
         dl->AddRectFilled(a, ImVec2(b.x, a.y + HEAD), IM_COL32(255, 160, 90, 34), 6 * z, ImDrawFlags_RoundCornersTop);
         dl->AddRect(a, b, IM_COL32(255, 160, 90, 70), 6 * z);
         ImGui::PushID(1000000 + (int)i);
-        std::string t = n["text"].str("Note");
+        std::string t = n["text"].str("Comment");
         dl->AddText(ImVec2(a.x + 10 * z, a.y + 5 * z), IM_COL32(255, 214, 184, 255), t.c_str());
         ImGui::SetCursorScreenPos(a);
         ImGui::InvisibleButton("head", ImVec2(std::max(1.0f, b.x - a.x), HEAD));
@@ -402,7 +402,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
         if (ImGui::BeginPopupContextItem("note")) {
             ImGui::SetNextItemWidth(220);
             if (ImGui::InputText("Text", &t)) { n.set("text", t); changed = true; }
-            if (ImGui::MenuItem("Delete the note")) noteGone = (int)i;
+            if (ImGui::MenuItem("Delete comment")) noteGone = (int)i;
             ImGui::EndPopup();
         }
         ImGui::SetCursorScreenPos(ImVec2(b.x - 14 * z, b.y - 14 * z));
@@ -485,8 +485,8 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
             const bool fixed = l.d.type == "fn_entry";
             if (ImGui::MenuItem("Delete", "Del", false, !fixed)) gone.assign(gview.sel.begin(), gview.sel.end());
             if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, !fixed)) duplicate = true;
-            if (ImGui::MenuItem("Cut all wires")) { cut(links, [&](const Json& x) { return (int)x["from"].num() == l.id || (int)x["to"].num() == l.id; }); changed = true; }
-            if (l.d.type == "call" && ImGui::MenuItem("Open the function")) { gview.fn = n["params"]["name"].str(); gview.sel.clear(); }
+            if (ImGui::MenuItem("Disconnect all wires")) { cut(links, [&](const Json& x) { return (int)x["from"].num() == l.id || (int)x["to"].num() == l.id; }); changed = true; }
+            if (l.d.type == "call" && ImGui::MenuItem("Open function")) { gview.fn = n["params"]["name"].str(); gview.sel.clear(); }
             ImGui::EndPopup();
         }
         // the inputs with their values, the names of the outputs
@@ -539,7 +539,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
     auto typeOf = [&](int id, const std::string& pin, bool out) { const PinAt* p = pinAt(id, pin, out); return p ? p->type : PinType::Any; };
     auto connect = [&](int f, const std::string& o, int t, const std::string& i) {
         const PinType a = typeOf(f, o, true), b = typeOf(t, i, false);
-        if (f == t || !visual::fits(a, b)) { status(T("These two do not fit together")); return; }
+        if (f == t || !visual::fits(a, b)) { status(T("Incompatible pin types")); return; }
         // an input has one source, an exit leads to one place
         if (a == PinType::Exec) cut(links, [&](const Json& l) { return (int)l["from"].num() == f && l["out"].str() == o; });
         else cut(links, [&](const Json& l) { return (int)l["to"].num() == t && l["in"].str() == i; });
@@ -667,7 +667,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
             }
             if (f.empty()) ImGui::TreePop();
         }
-        if (gview.menuNode < 0 && (f.empty() || lower("note comment").find(f) != std::string::npos)) if (ImGui::Selectable("Note")) {
+        if (gview.menuNode < 0 && (f.empty() || lower("note comment").find(f) != std::string::npos)) if (ImGui::Selectable("Comment")) {
             Json n = Json::object();
             n.set("x", gview.addX); n.set("y", gview.addY); n.set("w", 320); n.set("h", 180); n.set("text", "Note (right click to change)");
             notes.push(n);
@@ -677,7 +677,7 @@ bool Editor::blueprintCanvas(Json& whole, Json& g) {
         ImGui::EndChild();
         ImGui::EndPopup();
     }
-    if (nodes.size() == 0) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), T("Right click: a new node. Drag from pin to pin: a wire. Alt + click on a pin: cut it."));
+    if (nodes.size() == 0) dl->AddText(ImVec2(c0.x + 24, c0.y + 20), IM_COL32(150, 156, 168, 255), T("Right-click: add a node. Drag between pins: connect. Alt + click a pin: disconnect."));
     const std::string where = (gview.fn.empty() ? "Events" : "Function " + gview.fn) + (play ? "   ·   running" : "");
     dl->AddText(nullptr, 22, ImVec2(c0.x + size.x - 16 - ImGui::GetFont()->CalcTextSizeA(22, FLT_MAX, 0, where.c_str()).x, c0.y + size.y - 34), IM_COL32(255, 255, 255, 46), where.c_str());
     return changed && !play;

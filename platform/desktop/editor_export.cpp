@@ -65,7 +65,7 @@ void Editor::exportDialog() {
             char size[60];
             snprintf(size, sizeof size, "%.1f MB", (double)exportMade->second / 1048576);
             exported = exportFile;
-            exportSays = "Ready: " + utf8(fs::u8path(exportFile).filename()) + ", " + size;
+            exportSays = "Export completed: " + utf8(fs::u8path(exportFile).filename()) + ", " + size;
             log("Exported: " + exportFile);
         } else log("Export: " + exportSays);
     }
@@ -74,7 +74,7 @@ void Editor::exportDialog() {
     ImGui::BeginDisabled(busy);
     // ---- for what
     const float third = (ImGui::GetContentRegionAvail().x - 16) / 3;
-    const char* about[] = {"One .exe file. Nothing has to be installed.", "One program for 64-bit Linux with Vulkan.", "An app (.apk) for Android 8 and newer, 64-bit ARM."};
+    const char* about[] = {"A single .exe file. No installation required.", "A single executable for 64-bit Linux with Vulkan.", "An application (.apk) for Android 8 or later, 64-bit ARM."};
     for (int i = 0; i < 3; i++) {
         if (i) ImGui::SameLine(0, 8);
         ImGui::BeginDisabled(!exportCan[i]);
@@ -83,7 +83,7 @@ void Editor::exportDialog() {
         if (ImGui::Button(exporter::nameOf((For)i), ImVec2(third, 40)) && !on) { exportTo = i; exported.clear(); exportSays.clear(); remember("export_to", i); }
         if (on) ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
-        if (!exportCan[i] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const char* why = shell.phone && i != 2 ? T("%s: games for computers are exported on a computer") : T("The player for %s is not in this installation"); ImGui::SetTooltip(why, exporter::nameOf((For)i)); }
+        if (!exportCan[i] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const char* why = shell.phone && i != 2 ? T("%s: desktop games can only be exported from the desktop version") : T("This installation does not include the player for %s"); ImGui::SetTooltip(why, exporter::nameOf((For)i)); }
     }
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", T(about[exportTo]));
@@ -98,8 +98,8 @@ void Editor::exportDialog() {
     row("Version");
     ImGui::InputText("##version", &o.version);
     row("Icon");
-    if (ImGui::BeginCombo("##icon", o.icon.empty() ? T("The picture of the project") : o.icon.c_str())) {
-        if (ImGui::Selectable("The picture of the project", o.icon.empty())) o.icon.clear();
+    if (ImGui::BeginCombo("##icon", o.icon.empty() ? T("Use project image") : o.icon.c_str())) {
+        if (ImGui::Selectable("Use project image", o.icon.empty())) o.icon.clear();
         for (const AssetItem& a : assetList) if (a.kind == "image" && ImGui::Selectable(a.name.c_str(), o.icon == a.name)) o.icon = a.name;
         ImGui::EndCombo();
     }
@@ -117,29 +117,29 @@ void Editor::exportDialog() {
     }
     std::string wrong;
     if (exportTo == 2) {
-        row("Package");
+        row("Package name");
         ImGui::InputText("##package", &o.package);
-        if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("The name that Android knows the app by. The same name and key = an update of the same game.");
+        if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("The unique identifier of the app on Android. A build with the same name and key is installed as an update.");
         wrong = exporter::checkPackage(o.package);
         row("Build number");
         if (ImGui::InputInt("##code", &o.code)) o.code = std::clamp(o.code, 1, 2000000000);
-        const char* turns[] = {"Turns with the phone", "Always lying (landscape)", "Always standing (portrait)"};
-        row("Screen");
+        const char* turns[] = {"Auto-rotate", "Landscape", "Portrait"};
+        row("Display");
         ImGui::Combo("##turn", &o.turn, turns, 3);
-    } else { row("Window"); ImGui::Checkbox("Starts in full screen", &o.fullscreen);
+    } else { row("Window"); ImGui::Checkbox("Start in full screen", &o.fullscreen);
         row("Files");
-        const char* ways[] = {"By the size of the game", "One file", "A folder with data"};
-        ImGui::Combo("##parts", &o.parts, ways, 3); if (ImGui::IsItemHovered()) ImGui::SetTooltip("A folder is made from 500 MB on: the program and beside it files of at most 1 GB. Textures that several models have in common are kept once.");
-        row("At the start"); ImGui::Checkbox("The sign \"Made with Vexa\"", &o.intro);
+        const char* ways[] = {"Automatic (based on game size)", "Single file", "Folder with data files"};
+        ImGui::Combo("##parts", &o.parts, ways, 3); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Games larger than 500 MB are exported as a folder containing the program and data files of up to 1 GB each. Textures shared by several models are stored once.");
+        row("Startup"); ImGui::Checkbox("Show the \"Made with Vexa\" logo", &o.intro);
         std::error_code ec;
         if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling");
-            const char* by[] = {"What fits the card", "Vexa", "FSR", "XeSS", "NVIDIA DLSS"};
+            const char* by[] = {"Automatic for the graphics card", "Vexa", "FSR", "XeSS", "NVIDIA DLSS"};
             const char* names[] = {"auto", "vexa", "fsr", "xess", "dlss"};
             int u = 1;
             for (int i = 0; i < 5; i++) if (proj["settings"]["upscaler"].str("vexa") == names[i]) u = i;
             if (ImGui::Combo("##upscaler", &u, by, 5)) { Json s = proj["settings"]; s.set("upscaler", std::string(names[u])); proj.set("settings", s); dirty = true; }
             row("");
-            ImGui::Checkbox("The upscalers beside the game (+140 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("A folder that has to stay beside the .exe. Without it the game uses the upscaling of the engine."); }
+            ImGui::Checkbox("Include upscaler libraries (+140 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("The folder must stay next to the .exe file. Without it, the game uses the built-in upscaler."); }
     }
     ImGui::EndDisabled();
     // what was chosen stays with the project, however this window is closed
@@ -149,19 +149,19 @@ void Editor::exportDialog() {
     // ---- what happened
     ImGui::PushTextWrapPos(0);
     if (!wrong.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "Package: %s", wrong.c_str());
-    else if (busy) ImGui::TextDisabled("Working%.*s", 1 + (int)(ImGui::GetTime() * 3) % 3, "...");
+    else if (busy) ImGui::TextDisabled("Exporting%.*s", 1 + (int)(ImGui::GetTime() * 3) % 3, "...");
     else if (!exportSays.empty()) ImGui::TextColored(exported.empty() ? ImVec4(1, 0.5f, 0.42f, 1) : ImVec4(0.5f, 0.87f, 0.5f, 1), "%s", exportSays.c_str());
     if (!exported.empty() && !busy && !shell.phone) ImGui::TextDisabled("%s", exported.c_str());
-    if (!exported.empty() && !busy && exportTo == 2) ImGui::TextDisabled("Signed with your own key. Keep a copy of it: only with it can the game be updated.%s", shell.phone ? "" : ("\n" + signingKeyFile()).c_str());
+    if (!exported.empty() && !busy && exportTo == 2) ImGui::TextDisabled("Signed with your key. Keep a backup of the key: it is required to update the game.%s", shell.phone ? "" : ("\n" + signingKeyFile()).c_str());
     ImGui::PopTextWrapPos();
     if (!exported.empty() && !busy) {
         if (shell.phone) {
-            if (exportTo == 2) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Save it, then open it in the file manager of the phone: it asks whether the game may be installed."); ImGui::PopTextWrapPos(); }
+            if (exportTo == 2) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Save the file, then open it in the file manager on the phone to install the game."); ImGui::PopTextWrapPos(); }
             if (shell.exportFile) { if (ImGui::Button("Save…", ImVec2(third, 38))) shell.exportFile(exported); }
-            if (exportTo == 2 && shell.exportFile) { ImGui::SameLine(0, 8); if (ImGui::Button("Save the key", ImVec2(third, 38))) shell.exportFile(signingKeyFile()); }
+            if (exportTo == 2 && shell.exportFile) { ImGui::SameLine(0, 8); if (ImGui::Button("Save key", ImVec2(third, 38))) shell.exportFile(signingKeyFile()); }
         }
 #ifdef _WIN32
-        else if (ImGui::Button("Show in the folder", ImVec2(170, 34))) showInFolder(exported);
+        else if (ImGui::Button("Show in folder", ImVec2(190, 34))) showInFolder(exported);
 #else
         (void)showInFolder;
 #endif

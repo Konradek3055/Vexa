@@ -127,11 +127,11 @@ static std::unique_ptr<char[]> spare;                        // given back first
         memory = has("0x8007000e") || has("failed (-2)") || has("failed (-1)");
         card = has("0x887a0005") || has("0x887a0006") || has("0x887a0007") || has("0x887a0020") || has("failed (-4)");
     } catch (...) {}
-    std::string text = memory ? (why.empty() ? "The computer has no memory left." : "The graphics card has no memory left.")
-                     : card   ? "The graphics card stopped answering. That happens when it has too much to do, runs out of memory or its driver is being changed."
-                              : "Something went wrong that VX Engine cannot repair.";
-    if (memory) text += "\n\nWhat helps: close other programs (browsers, games, other engines), take smaller textures, fewer different models, or a lower quality in the settings.";
-    text += "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.";
+    std::string text = memory ? (why.empty() ? "The system has run out of memory (RAM)." : "The graphics card has run out of memory (VRAM).")
+                     : card   ? "The graphics card stopped responding. Possible causes: excessive load, insufficient memory or a driver update in progress."
+                              : "An unrecoverable error occurred in VX Engine.";
+    if (memory) text += "\n\nRecommended actions: close other programs (browsers, games, other engines), use smaller textures, reduce the number of different models, or lower the quality in the settings.";
+    text += "\n\nSaved data is not affected. The latest automatic backup is located next to the project in the .vx folder.";
     if (!why.empty()) text += "\n\n(" + why + ")";
     fprintf(stderr, "%s\n", text.c_str());
 #ifdef _WIN32

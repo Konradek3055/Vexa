@@ -26,7 +26,7 @@ void Editor::bring(const std::string& file, bool embed, const std::string& asset
     auto b = std::make_shared<Bringing>();
     b->file = file; b->asset = asset; b->project = path; b->embed = embed; b->own = own;
     b->unity = project::assetKind(file) == "unity";
-    if (b->unity && path.empty()) { status(T("Save the project first: this brings many files")); return; }
+    if (b->unity && path.empty()) { status(T("Save the project before importing a Unity package")); return; }
     brought.push_back(b);
 }
 
@@ -66,7 +66,7 @@ void Editor::bringing() {
         });
     }
     if (b.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready || play) {
-        statusMsg = T("Reading ") + leaf(b.file) + std::string((size_t)(ImGui::GetTime() * 2) % 4, '.');
+        statusMsg = T("Importing ") + leaf(b.file) + std::string((size_t)(ImGui::GetTime() * 2) % 4, '.');
         statusTime = std::max(statusTime, 0.5f);
         return;
     }
@@ -93,9 +93,9 @@ void Editor::bringing() {
     thumbs.erase("model:" + name);
     rebuild();
     std::string say;
-    if (done->unity) say = T("From Unity: ") + std::to_string(models) + T(" models, ") + std::to_string(scenes) + T(" scenes");
-    else say = (done->asset.empty() ? T("Imported ") : T("Read again: ")) + name;
-    if (!notes.empty()) say += T(" – the Console says what is missing");
+    if (done->unity) say = T("Imported from Unity: ") + std::to_string(models) + T(" models, ") + std::to_string(scenes) + T(" scenes");
+    else say = (done->asset.empty() ? T("Imported ") : T("Reimported: ")) + name;
+    if (!notes.empty()) say += T(". See the Console for unsupported elements");
     status(say);
 }
 

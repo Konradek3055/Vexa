@@ -83,6 +83,8 @@ void setLanguage(const std::string& code) {
     texts.clear(); labels.clear(); windows.clear();
     if (want == "en") return;
     const Json j = file(want);
+    // a variant of another language has only what is different
+    if (const std::string base = j["base"].str(); !base.empty()) { const Json b = file(base); for (auto& [en, t] : b["texts"].fields()) if (conversions(en) == conversions(t.str()) && t.str().find("##") == std::string::npos) texts[en] = t.str(); }
     for (auto& [en, t] : j["texts"].fields()) if (!t.str().empty() && conversions(en) == conversions(t.str()) && t.str().find("##") == std::string::npos) texts[en] = t.str();
 }
 const std::string& language() { if (chosen.empty()) chosen = "en"; return chosen; }

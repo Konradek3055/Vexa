@@ -13,8 +13,8 @@
 namespace vxe {
 
 namespace {
-const char* TOOLS[] = {"Off", "Raise", "Lower", "Smooth", "Flatten", "Roughen", "Paint"};
-const char* TIPS[] = {"The mouse selects and moves objects", "Pull hills up (Ctrl: down, Shift: smooth)", "Press the ground down (Ctrl: up, Shift: smooth)", "Make bumps flat", "Everything gets the height where the stroke begins", "Add small bumps", "Paint one of the layers"};
+const char* TOOLS[] = {"Off", "Raise", "Lower", "Smooth", "Flatten", "Noise brush", "Paint"};
+const char* TIPS[] = {"Select and move objects with the mouse", "Raise the terrain (Ctrl: lower, Shift: smooth)", "Lower the terrain (Ctrl: raise, Shift: smooth)", "Smooth the terrain", "Level the terrain to the height at the start of the stroke", "Add small height variations", "Paint a terrain layer"};
 }
 
 Terrain* Editor::selectedTerrain(std::string* name) {
@@ -76,7 +76,7 @@ void Editor::newTerrain() {
     select(id);
     snapshot();
     terrainTool = 1;
-    status(T("A flat terrain: make hills in the Inspector or shape it with the brush"));
+    status(T("Flat terrain created. Generate hills in the Inspector or shape it with the brush"));
 }
 
 void Editor::newWater() {
@@ -107,21 +107,21 @@ bool Editor::inspectorWater(Json& e) {
     bool ch = false;
     if (!component("Water", "sphere")) return false;
     ch |= colorRow("Color", e, "color", "#1c6a78");
-    ch |= floatRow("Clear to (m)", e, "clear", 4, 0.05f, 0.05f, 100);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How deep one can see");
+    ch |= floatRow("Visibility depth (m)", e, "clear", 4, 0.05f, 0.05f, 100);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Maximum depth visible through the water");
     ch |= floatRow("Waves (m)", e, "waves", 0.25f, 0.01f, 0, 20);
-    ch |= floatRow("Wave length", e, "wave_length", 9, 0.1f, 0.5f, 500);
+    ch |= floatRow("Wavelength", e, "wave_length", 9, 0.1f, 0.5f, 500);
     ch |= floatRow("Direction", e, "wave_dir", 35, 1, -360, 360, "%.0f°");
     ch |= floatRow("Foam", e, "foam", 0.8f, 0.01f, 0, 2);
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Dynamic objects float on it. Their field floats says how well (0: they sink).");
+    ImGui::TextDisabled("Dynamic objects float on the surface. The floats field controls their buoyancy (0: sinks).");
     ImGui::PopTextWrapPos();
     return ch;
 }
 
 void Editor::inspectorTerrain(const std::string& name) {
     Terrain* t = edit->terrain(name);
-    if (!t) { ImGui::TextDisabled("The terrain %s cannot be read", name.c_str()); return; }
+    if (!t) { ImGui::TextDisabled("Terrain %s could not be read", name.c_str()); return; }
     const float w = ImGui::GetContentRegionAvail().x;
     if (component("Brush", "move")) {
         const int inRow = w > 330 ? 4 : 3;
@@ -155,7 +155,7 @@ void Editor::inspectorTerrain(const std::string& name) {
                 ImGui::PopID();
             }
         }
-        if (!shell.phone) ImGui::TextDisabled("[ and ]: size of the brush");
+        if (!shell.phone) ImGui::TextDisabled("[ and ]: adjust brush size");
     }
     if (component("Hills", "model")) {
         label("Size (m)"); ImGui::DragFloat("##size", &hills.size, 1, 8, 4000, "%.0f");
@@ -163,16 +163,16 @@ void Editor::inspectorTerrain(const std::string& name) {
         const int points[] = {65, 129, 257, 513};
         int d = 1;
         for (int i = 0; i < 4; i++) if (hills.points == points[i]) d = i;
-        label("Points"); if (ImGui::Combo("##points", &d, details, 4)) hills.points = points[d];
+        label("Resolution"); if (ImGui::Combo("##points", &d, details, 4)) hills.points = points[d];
         label("Height (m)"); ImGui::DragFloat("##height", &hills.height, 0.2f, 0, 1000, "%.1f");
         label("Roughness"); ImGui::SliderFloat("##rough", &hills.rough, 0, 1, "%.2f");
-        label("Number"); ImGui::InputInt("##seed", &hills.seed); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Another number, other hills");
+        label("Number"); ImGui::InputInt("##seed", &hills.seed); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Random seed");
         label("Island"); ImGui::Checkbox("##island", &hills.island);
         const float half = (w - 6) / 2;
-        const bool dice = ImGui::Button("Others", ImVec2(half, 0));
+        const bool dice = ImGui::Button("Randomize", ImVec2(half, 0));
         if (dice) hills.seed = hills.seed * 1103 % 99991 + 7;
         ImGui::SameLine(0, 6);
-        if (ImGui::Button("Make the hills", ImVec2(half, 0)) || dice) {
+        if (ImGui::Button("Generate terrain", ImVec2(half, 0)) || dice) {
             const Terrain before = *t;
             Terrain n;
             n.reset(hills.points, hills.size);
@@ -185,7 +185,7 @@ void Editor::inspectorTerrain(const std::string& name) {
             rebuild();
             return;
         }
-        if (ImGui::Button("Paint by slope and height", ImVec2(-1, 0))) { t->paintBySlope(hills.island ? 0.0f : -1e6f); edit->terrainChanged(name, {}, false, true); keepTerrain(name); }
+        if (ImGui::Button("Auto-paint by slope and height", ImVec2(-1, 0))) { t->paintBySlope(hills.island ? 0.0f : -1e6f); edit->terrainChanged(name, {}, false, true); keepTerrain(name); }
     }
     if (component("Layers and grass", "image")) {
         bool ch = false, done = false;
@@ -208,13 +208,13 @@ void Editor::inspectorTerrain(const std::string& name) {
             ImGui::PopID();
         }
         label("Grass"); ch |= ImGui::SliderFloat("##grass", &t->grass, 0, 2, "%.2f"); done |= ImGui::IsItemDeactivatedAfterEdit();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Grows where the first layer is painted");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Grows on areas painted with the first layer");
         label("Grass height"); ch |= ImGui::SliderFloat("##gh", &t->grassHeight, 0.1f, 2, "%.2f m"); done |= ImGui::IsItemDeactivatedAfterEdit();
         label("Grass color"); ch |= ImGui::ColorEdit3("##gc", &t->grassColor.r, ImGuiColorEditFlags_NoInputs); done |= ImGui::IsItemDeactivatedAfterEdit();
         if (ch) edit->terrainChanged(name, {}, false, false, true);
         if (done) keepTerrain(name);
     }
-    ImGui::TextDisabled("%d × %d points, %.0f m, %.1f to %.1f m high", t->n, t->n, (double)t->size, (double)t->lowest(), (double)t->highest());
+    ImGui::TextDisabled("%d × %d points, %.0f m, height %.1f to %.1f m", t->n, t->n, (double)t->size, (double)t->lowest(), (double)t->highest());
 }
 
 /** The brush in the scene view. true: the mouse belongs to it. */

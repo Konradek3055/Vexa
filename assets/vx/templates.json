@@ -1,13 +1,13 @@
 [
  {
   "id": "empty3d",
-  "name": "Empty 3D",
+  "name": "Empty 3D project",
   "picture": "pictures/empty3d.jpg"
  },
  {
   "id": "empty2d",
-  "name": "Empty 2D",
-  "about": "A script that draws, and a player",
+  "name": "Empty 2D project",
+  "about": "Drawing script and a player object",
   "kind": "Start",
   "file": "empty2d.vx",
   "picture": "pictures/empty2d.jpg"
@@ -15,7 +15,7 @@
  {
   "id": "courtyard",
   "name": "Courtyard",
-  "about": "The show scene: light, reflections, falling crates",
+  "about": "Showcase scene: lighting, reflections, physics",
   "kind": "Worlds",
   "file": "courtyard/courtyard.vxp",
   "with": [
@@ -29,7 +29,7 @@
  {
   "id": "islands",
   "name": "Floating islands",
-  "about": "Jump and collect coins, seen from behind",
+  "about": "Third-person platformer with collectible coins",
   "kind": "Worlds",
   "file": "demo3d.vx",
   "picture": "pictures/islands.jpg"
@@ -37,7 +37,7 @@
  {
   "id": "island",
   "name": "Island in the sea",
-  "about": "Hills, grass and waves from one number; find the lights",
+  "about": "Procedural terrain with grass and waves; find the lights",
   "kind": "Worlds",
   "file": "island.vx",
   "with": [
@@ -48,15 +48,15 @@
  {
   "id": "studio",
   "name": "Materials and physics",
-  "about": "Every kind of surface; throw balls at a tower",
+  "about": "Surface types and a physics test scene",
   "kind": "Worlds",
   "file": "scena3d.vx",
   "picture": "pictures/studio.jpg"
  },
  {
   "id": "fox",
-  "name": "Evening with a fox",
-  "about": "Models with animations, lanterns, sound",
+  "name": "Evening scene with a fox",
+  "about": "Animated models, light sources, sound",
   "kind": "Worlds",
   "file": "swiat3d.vx",
   "with": [
@@ -70,7 +70,7 @@
  {
   "id": "racing",
   "name": "Racing",
-  "about": "Three laps against rivals",
+  "about": "Three-lap race against opponents",
   "kind": "Games",
   "parts": [
    "szablony/wspolne.vx",
@@ -92,7 +92,7 @@
  {
   "id": "platformer",
   "name": "Platformer",
-  "about": "Seen from the side: coins, enemies, a flag",
+  "about": "Side view: coins, enemies, finish flag",
   "kind": "Games",
   "parts": [
    "szablony/wspolne.vx",
@@ -113,8 +113,8 @@
  },
  {
   "id": "tumble",
-  "name": "Knock it down",
-  "about": "2D physics: a sling, towers of boxes",
+  "name": "Demolition",
+  "about": "2D physics: slingshot and box towers",
   "kind": "2D games",
   "file": "tumble.vx",
   "picture": "pictures/tumble.jpg"
@@ -122,7 +122,7 @@
  {
   "id": "shooter",
   "name": "Space shooter",
-  "about": "Waves of enemies, shields, power",
+  "about": "Enemy waves, shields, power-ups",
   "kind": "2D games",
   "parts": [
    "szablony/wspolne.vx",
@@ -144,7 +144,7 @@
  {
   "id": "puzzle",
   "name": "Match three",
-  "about": "Gems in a grid, combos",
+  "about": "Gem grid with combos",
   "kind": "2D games",
   "parts": [
    "szablony/wspolne.vx",
@@ -166,7 +166,7 @@
  {
   "id": "tower",
   "name": "Tower defence",
-  "about": "Build and upgrade along the road",
+  "about": "Build and upgrade towers along the path",
   "kind": "2D games",
   "parts": [
    "szablony/wspolne.vx",
@@ -188,7 +188,7 @@
  {
   "id": "dungeon",
   "name": "Dungeon",
-  "about": "Floors, keys, monsters, turn by turn",
+  "about": "Turn-based: floors, keys, monsters",
   "kind": "2D games",
   "parts": [
    "szablony/wspolne.vx",
@@ -210,7 +210,7 @@
  {
   "id": "rhythm",
   "name": "Rhythm",
-  "about": "Tap when the note reaches the line",
+  "about": "Tap when a note reaches the line",
   "kind": "2D games",
   "parts": [
    "szablony/wspolne.vx",
@@ -231,8 +231,8 @@
  },
  {
   "id": "empty_film",
-  "name": "Empty film",
-  "about": "A floor, the sun and one camera",
+  "name": "Empty film project",
+  "about": "Floor, sun and one camera",
   "kind": "Films",
   "film": true,
   "picture": "pictures/empty3d.jpg"
@@ -240,7 +240,7 @@
  {
   "id": "first_film",
   "name": "First film",
-  "about": "Two cameras, cuts, moving objects, titles and a fade: everything to take apart",
+  "about": "Two cameras, cuts, animated objects, titles and a fade",
   "kind": "Films",
   "film": true,
   "file": "first_film.vxp",
@@ -252,7 +252,7 @@
  {
   "id": "courtyard_film",
   "name": "Film in the courtyard",
-  "about": "A finished stage with light and reflections: put your cameras into it",
+  "about": "Finished environment with lighting and reflections, ready for cameras",
   "kind": "Films",
   "film": true,
   "file": "courtyard/courtyard.vxp",

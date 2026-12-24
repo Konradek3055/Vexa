@@ -17,12 +17,12 @@ std::vector<Shortcut>& shortcuts() {
     constexpr int C = ImGuiMod_Ctrl, S = ImGuiMod_Shift, A = ImGuiMod_Alt;
     static std::vector<Shortcut> all = {
         {"save", "Save", C | ImGuiKey_S}, {"open", "Open", C | ImGuiKey_O}, {"new", "New project", C | ImGuiKey_N}, {"undo", "Undo", C | ImGuiKey_Z}, {"redo", "Redo", C | ImGuiKey_Y},
-        {"find", "Find anything", C | ImGuiKey_K}, {"settings", "Settings", C | ImGuiKey_Comma}, {"play", "Run the game", C | ImGuiKey_P}, {"picture", "Picture of the scene", ImGuiKey_F12},
+        {"find", "Search everywhere", C | ImGuiKey_K}, {"settings", "Settings", C | ImGuiKey_Comma}, {"play", "Run the game", C | ImGuiKey_P}, {"picture", "Save scene image", ImGuiKey_F12},
         {"duplicate", "Duplicate", C | ImGuiKey_D}, {"copy", "Copy", C | ImGuiKey_C}, {"cut", "Cut", C | ImGuiKey_X}, {"paste", "Paste", C | ImGuiKey_V}, {"delete", "Delete", ImGuiKey_Delete},
-        {"rename", "Rename", ImGuiKey_F2}, {"all", "Select everything", C | ImGuiKey_A}, {"group", "Group", C | ImGuiKey_G}, {"ungroup", "Take the group apart", C | S | ImGuiKey_G},
-        {"hide", "Hide or show", ImGuiKey_H}, {"lock", "Lock or unlock", ImGuiKey_L}, {"ground", "Put on the ground", ImGuiKey_End}, {"arrange", "Arrange", A | ImGuiKey_A}, {"focus", "Go to the selected", ImGuiKey_F},
-        {"hand", "Hand", ImGuiKey_Q}, {"move", "Move", ImGuiKey_W}, {"rotate", "Rotate", ImGuiKey_E}, {"scale", "Scale", ImGuiKey_R}, {"handles", "All handles", ImGuiKey_T},
-        {"front", "View from the front", ImGuiKey_Keypad1}, {"side", "View from the side", ImGuiKey_Keypad3}, {"top", "View from above", ImGuiKey_Keypad7}};
+        {"rename", "Rename", ImGuiKey_F2}, {"all", "Select all", C | ImGuiKey_A}, {"group", "Group", C | ImGuiKey_G}, {"ungroup", "Ungroup objects", C | S | ImGuiKey_G},
+        {"hide", "Toggle visibility", ImGuiKey_H}, {"lock", "Toggle lock", ImGuiKey_L}, {"ground", "Snap to ground", ImGuiKey_End}, {"arrange", "Arrange", A | ImGuiKey_A}, {"focus", "Focus selection", ImGuiKey_F},
+        {"hand", "Pan", ImGuiKey_Q}, {"move", "Move", ImGuiKey_W}, {"rotate", "Rotate", ImGuiKey_E}, {"scale", "Scale", ImGuiKey_R}, {"handles", "Combined transform", ImGuiKey_T},
+        {"front", "Front view", ImGuiKey_Keypad1}, {"side", "Side view", ImGuiKey_Keypad3}, {"top", "Top view", ImGuiKey_Keypad7}};
     return all;
 }
 

@@ -86,7 +86,7 @@ std::vector<NodeDef> build() {
     act("drive", "Drive", "A car made with car() in a script", {obj(), num("throttle", "Gas", "1"), num("steer", "Steer", "0"), num("brake", "Brake", "0")}, "{target}.drive({throttle}, {steer}, {brake})");
     act("set_gravity", "World gravity", "", {num("g", "Metres per second²", "9.81")}, "gravity({g})");
 
-    group = "Look";
+    group = "Appearance";
     act("set_color", "Set color", "", {obj(), text("color", "Color", "#ff8a3d", "color")}, "{target}.color = {color}");
     act("set_visible", "Show or hide", "", {obj(), yes("on", "Visible", "true")}, "{target}.visible = {on}");
     act("set_glow", "Set glow", "", {obj(), num("power", "Strength", "2")}, "{target}.emissive = {power}");
@@ -112,7 +112,7 @@ std::vector<NodeDef> build() {
     act("load_scene", "Load scene", "", {text("scene", "Scene", "", "asset:scene")}, "load_scene({scene})");
     act("print", "Print", "In the console", {any("value", "Value", "Hello!")}, "print({value})");
 
-    group = "Flow";
+    group = "Flow control";
     act("if", "If", "One of two ways", {yes("cond", "Condition", "true")}, "if {cond}:\n    {>yes}\nelse:\n    {>no}", {}, {}, {exit("yes", "Yes"), exit("no", "No")});
     act("wait", "Wait", "The next steps come later", {num("sec", "Seconds", "1")}, "yield max(0, {sec})", {}, {}, {}, true);
     act("wait_until", "Wait until", "", {yes("cond", "Condition", "true")}, "while not ({cond}):\n    yield 0", {}, {}, {}, true);
@@ -160,7 +160,7 @@ std::vector<NodeDef> build() {
     val("compare", "Compare", "", {any("a", "A", "0"), any("b", "B", "0")}, {out("yes", "", P::Bool, "({a} {@@op} {b})")}, {{"op", "", "choice:==|!=|<|>|<=|>=", ">"}});
     val("logic", "And / or", "", {yes("a", "A", "true"), yes("b", "B", "true")}, {out("yes", "", P::Bool, "({a} {@@op} {b})")}, {{"op", "", "choice:and|or", "and"}});
     val("not", "Not", "", {yes("a", "", "false")}, {out("yes", "", P::Bool, "(not {a})")});
-    val("bool", "Yes / no", "", {}, {out("v", "", P::Bool, "{=v}")}, {{"v", "", "bool", "true"}});
+    val("bool", "Boolean", "", {}, {out("v", "", P::Bool, "{=v}")}, {{"v", "", "bool", "true"}});
     val("choose", "Choose", "A when the condition is true, otherwise B", {yes("cond", "Condition", "true"), any("a", "A", "1"), any("b", "B", "0")}, {out("v", "", P::Any, "({a} if {cond} else {b})")});
 
     group = "Vectors";

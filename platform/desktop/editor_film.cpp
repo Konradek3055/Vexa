@@ -38,15 +38,15 @@ namespace {
 
 /** What can change over time, with the name for it and the value where the project says nothing. */
 struct Prop { const char *key, *name, *def; };
-const Prop OBJECT[] = {{"pos", "Position", "[0,0,0]"}, {"rot", "Rotation", "[0,0,0]"}, {"scale", "Scale", "[1,1,1]"}, {"visible", "Visible", "true"}, {"color", "Color", "\"#e0e0e0\""}, {"emissive", "Glow", "0"},
-                       {"roughness", "Roughness", "0.6"}, {"metal", "Metalness", "0"}, {"coat", "Clear coat", "0"}, {"light_through", "Light through it", "0"}, {"velvet", "Velvet", "0"}, {"glass", "Glass", "0"}, {"bend", "Bends the light", "1.5"}, {"flakes", "Flakes", "0"}, {"relief", "Depth of the relief", "0.5"}, {"uv_scale", "UV repeats", "1"}, {"pattern_scale", "Pattern scale", "1"}, {"pattern_color", "Pattern color", "\"#999999\""},
-                       {"light_color", "Light color", "\"#ffffff\""}, {"intensity", "Intensity", "1"}, {"range", "Range", "10"}, {"spot_angle", "Cone angle", "35"}, {"effect_amount", "Amount", "1"}, {"effect_size", "Size of the effect", "1"}, {"effect_speed", "Speed of the effect", "1"}, {"waves", "Waves (m)", "0.25"}, {"wave_dir", "Direction", "0.6"}};
-const Prop CAMERA[] = {{"pos", "Position", "[0,2,8]"}, {"rot", "Rotation", "[0,180,0]"}, {"fov", "Field of view", "50"}, {"focus", "Sharp at (m)", "8"}, {"blur", "Lens blur", "0"}};
-const Prop WORLD[] = {{"fade", "Curtain", "0"}, {"exposure", "Exposure", "1"}, {"sun", "Sun direction", "[-0.5,-1,-0.35]"}, {"sun_power", "Sun power", "1"}, {"sun_color", "Sun color", "\"#fff4e0\""}, {"sky_top", "Sky – top", "\"#4a90d9\""},
-                      {"sky_bottom", "Sky – horizon", "\"#cfe6f5\""}, {"ambient", "Ambient light", "\"#8fa6c4\""}, {"fog.0", "Fog color", "\"#cfe6f5\""}, {"fog.1", "Fog begins", "40"}, {"fog.2", "Fog is full", "150"}, {"haze", "Haze", "0"},
+const Prop OBJECT[] = {{"pos", "Position", "[0,0,0]"}, {"rot", "Rotation", "[0,0,0]"}, {"scale", "Scale", "[1,1,1]"}, {"visible", "Visible", "true"}, {"color", "Color", "\"#e0e0e0\""}, {"emissive", "Emission", "0"},
+                       {"roughness", "Roughness", "0.6"}, {"metal", "Metallic", "0"}, {"coat", "Clearcoat", "0"}, {"light_through", "Translucency", "0"}, {"velvet", "Sheen", "0"}, {"glass", "Glass", "0"}, {"bend", "Index of refraction", "1.5"}, {"flakes", "Metallic flakes", "0"}, {"relief", "Parallax depth", "0.5"}, {"uv_scale", "UV tiling", "1"}, {"pattern_scale", "Pattern scale", "1"}, {"pattern_color", "Pattern color", "\"#999999\""},
+                       {"light_color", "Light color", "\"#ffffff\""}, {"intensity", "Intensity", "1"}, {"range", "Range", "10"}, {"spot_angle", "Cone angle", "35"}, {"effect_amount", "Amount", "1"}, {"effect_size", "Effect size", "1"}, {"effect_speed", "Effect speed", "1"}, {"waves", "Waves (m)", "0.25"}, {"wave_dir", "Direction", "0.6"}};
+const Prop CAMERA[] = {{"pos", "Position", "[0,2,8]"}, {"rot", "Rotation", "[0,180,0]"}, {"fov", "Field of view", "50"}, {"focus", "Focus distance (m)", "8"}, {"blur", "Aperture", "0"}};
+const Prop WORLD[] = {{"fade", "Fade", "0"}, {"exposure", "Exposure", "1"}, {"sun", "Sun direction", "[-0.5,-1,-0.35]"}, {"sun_power", "Sun intensity", "1"}, {"sun_color", "Sun color", "\"#fff4e0\""}, {"sky_top", "Sky – top", "\"#4a90d9\""},
+                      {"sky_bottom", "Sky – horizon", "\"#cfe6f5\""}, {"ambient", "Ambient light", "\"#8fa6c4\""}, {"fog.0", "Fog color", "\"#cfe6f5\""}, {"fog.1", "Fog start", "40"}, {"fog.2", "Fog end", "150"}, {"haze", "Haze", "0"},
                       {"clouds", "Clouds", "0"}, {"contrast", "Contrast", "1.3"}, {"saturation", "Saturation", "1.25"}, {"bloom", "Bloom", "0.25"}, {"vignette", "Vignette", "0"}, {"grain", "Film grain", "0"},
-                      {"sky_turn", "Photograph turned by", "0"}, {"sky_power", "Brightness of the photograph", "1"}, {"look_power", "Strength of the look", "1"}, {"halation", "Red light around lamps", "0"}, {"flare", "Reflections in the lens", "0"}, {"streaks", "Long lines of light", "0"}, {"fringe", "Coloured edges", "0"}};
-const char* const EASE_NAMES[] = {"Smooth", "Even", "Jump", "Begins slowly", "Ends slowly", "Slow at both ends", "Swings past", "Bounces", "Like rubber"};
+                      {"sky_turn", "Panorama rotation angle", "0"}, {"sky_power", "Panorama brightness", "1"}, {"look_power", "Color grading intensity", "1"}, {"halation", "Halation", "0"}, {"flare", "Lens flare", "0"}, {"streaks", "Anamorphic streaks", "0"}, {"fringe", "Chromatic aberration", "0"}};
+const char* const EASE_NAMES[] = {"Smooth", "Linear", "Constant", "Ease in", "Ease out", "Ease in and out", "Overshoot", "Rebound", "Elastic"};
 const ImU32 PART[4] = {IM_COL32(232, 84, 84, 255), IM_COL32(120, 200, 80, 255), IM_COL32(84, 144, 255, 255), IM_COL32(210, 210, 210, 255)};
 #define HOT accent32()
 constexpr ImU32 KEY = IM_COL32(222, 226, 234, 255), DIM = IM_COL32(140, 147, 160, 255), TEXT = IM_COL32(214, 218, 226, 255);
@@ -229,7 +229,7 @@ void Editor::filmEnd() {
     if (!filmOn()) return;
     FilmRoom& r = *room;
     filmUnpose();
-    if (r.lost && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { r.lost = false; status(T("Recording is off (the red dot): the change was not kept")); }
+    if (r.lost && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { r.lost = false; status(T("Recording is off: the change was not saved as a keyframe")); }
     if (r.unsaved && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && !ImGui::IsAnyItemActive()) { r.unsaved = false; snapshot(); }
 }
 
@@ -456,10 +456,10 @@ void Editor::filmOverlay(ImVec2 origin, float w, float h) {
         d->AddText(ImVec2(x + (size - 3 - t.x) * 0.5f, a.y + bar * 0.5f - t.y * 0.5f), IM_COL32(230, 232, 236, 255), text);
         return hit;
     };
-    if (button("##off", "-", "Hide the picture of the camera", 26, r.preview == 0)) r.preview = 0;
-    if (button("##small", "S", "Small picture", 26, r.preview == 1)) r.preview = 1;
-    if (button("##large", "L", "Large picture", 26, r.preview == 2)) r.preview = 2;
-    if (r.shot.any && button("##here", "+", "Put the camera where the view is now, with a key at the line", 34, false)) filmCameraHere();
+    if (button("##off", "-", "Hide camera preview", 26, r.preview == 0)) r.preview = 0;
+    if (button("##small", "S", "Small preview", 26, r.preview == 1)) r.preview = 1;
+    if (button("##large", "L", "Large preview", 26, r.preview == 2)) r.preview = 2;
+    if (r.shot.any && button("##here", "+", "Align the camera with the current view and add a keyframe at the playhead", 34, false)) filmCameraHere();
     if (r.shot.any) guideMark("here");
 }
 
@@ -564,7 +564,7 @@ void Editor::filmAddMenu() {
     Json& f = filmJson();
     bool ch = false;
     const auto freeName = [&] { std::string n; for (int i = 1; i < 1000; i++) if (n = T("Camera") + std::string(" ") + std::to_string(i); !r.film.camera(n)) break; return n; };
-    if (ImGui::MenuItem("Camera here")) {
+    if (ImGui::MenuItem("Camera at current view")) {
         // where the free view is, or beside the one that is on
         const std::string n = freeName();
         Json& c = film::cameraTrack(f, n);
@@ -577,7 +577,7 @@ void Editor::filmAddMenu() {
         r.camera = n;
         ch = true;
     }
-    if (ImGui::MenuItem("Camera around the selected", nullptr, false, selected != 0)) {
+    if (ImGui::MenuItem("Orbit camera around selection", nullptr, false, selected != 0)) {
         V3 at;
         if (edit->entityMiddle(selected, at)) {
             const std::string n = freeName();
@@ -630,11 +630,11 @@ void Editor::filmAddMenu() {
         bool any = false;
         scanAssets();
         for (const AssetItem& a : assetList) if (a.kind == "sound") { any = true; if (ImGui::MenuItem((a.name + "##s").c_str())) { filmAddSound(a.name, r.t); ch = true; } }
-        if (!any) ImGui::TextDisabled("Import a sound first (.wav .mp3 .ogg) – drag a file onto the window");
+        if (!any) ImGui::TextDisabled("Import an audio file first (.wav .mp3 .ogg) by dragging it onto the window");
         ImGui::EndMenu();
     }
-    if (ImGui::MenuItem("Light and air of the world")) { film::worldTrack(f); ch = true; }
-    if (ImGui::MenuItem("Curtain: fade in and out")) {
+    if (ImGui::MenuItem("World lighting and atmosphere")) { film::worldTrack(f); ch = true; }
+    if (ImGui::MenuItem("Fade in and out")) {
         Json& w = film::worldTrack(f);
         const double L = r.film.length, d = std::min(0.7, L / 4);
         w.ref("curves").remove("fade");
@@ -667,7 +667,7 @@ void Editor::timelinePanel() {
         ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accentVec(1, 0.15f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));
-        if (ImGui::Button("Make a video", ImVec2(124, B))) r.showRender = true;
+        if (ImGui::Button("Render video", ImVec2(146, B))) r.showRender = true;
         guideMark("video");
         ImGui::PopStyleColor(3);
     };
@@ -678,8 +678,8 @@ void Editor::timelinePanel() {
         for (auto& [n, f] : proj["films"].fields()) if (ImGui::Selectable((n + "##f").c_str(), n == r.name)) to = n;
         ImGui::Separator();
         if (ImGui::Selectable("New film")) { filmUnpose(); newFilm(); filmPose(); }
-        if (ImGui::Selectable("Make a copy")) { std::string n = r.name + T(" (copy)"); while (proj["films"].has(n)) n += "+"; proj.ref("films").set(n, Json(filmJson())); to = n; }
-        if (ImGui::Selectable("Delete the film", false, proj["films"].size() < 2 ? ImGuiSelectableFlags_Disabled : 0)) { proj.ref("films").remove(r.name); to = proj["films"].fields()[0].first; }
+        if (ImGui::Selectable("Duplicate film")) { std::string n = r.name + T(" (copy)"); while (proj["films"].has(n)) n += "+"; proj.ref("films").set(n, Json(filmJson())); to = n; }
+        if (ImGui::Selectable("Delete film", false, proj["films"].size() < 2 ? ImGuiSelectableFlags_Disabled : 0)) { proj.ref("films").remove(r.name); to = proj["films"].fields()[0].first; }
         ImGui::EndCombo();
         if (!to.empty()) { filmUnpose(); openFilm(to); snapshot(); filmPose(); }
     }
@@ -687,27 +687,27 @@ void Editor::timelinePanel() {
     if (ImGui::Button("+  Add")) ImGui::OpenPopup("add to the film");
     if (ImGui::BeginPopup("add to the film")) { filmUnpose(); filmAddMenu(); filmPose(); ImGui::EndPopup(); }
     if (narrow) { ImGui::SameLine(0, 6); video(); } else beside(14, B);
-    if (icons::button("first", "first", false, "To the beginning (Home)", B)) { filmRun(false); r.t = 0; }
+    if (icons::button("first", "first", false, "Go to start (Home)", B)) { filmRun(false); r.t = 0; }
     beside(2, B);
-    if (icons::button("before", "keyback", false, "Key before (Ctrl+Left)", B)) filmJump(-1);
+    if (icons::button("before", "keyback", false, "Previous keyframe (Ctrl+Left)", B)) filmJump(-1);
     beside(2, B);
-    if (icons::button("run", r.playing ? "pause" : "play", r.playing, "Play and pause (Space)", B)) filmRun(!r.playing);
+    if (icons::button("run", r.playing ? "pause" : "play", r.playing, "Play or pause (Space)", B)) filmRun(!r.playing);
     guideMark("run");
     beside(2, B);
-    if (icons::button("after", "keynext", false, "Key after (Ctrl+Right)", B)) filmJump(1);
+    if (icons::button("after", "keynext", false, "Next keyframe (Ctrl+Right)", B)) filmJump(1);
     beside(2, B);
-    if (icons::button("loop", "loop", r.loop, "Again and again", B)) r.loop = !r.loop;
+    if (icons::button("loop", "loop", r.loop, "Loop playback", B)) r.loop = !r.loop;
     beside(10, B);
-    if (icons::button("record", "record", r.record, "Recording: whatever you move or change gets a key at the line", B)) r.record = !r.record;
+    if (icons::button("record", "record", r.record, "Recording: every change adds a keyframe at the playhead", B)) r.record = !r.record;
     beside(2, B);
-    if (icons::button("keyhere", "key", false, "A key for the selected object or camera (K)", B)) filmKeyHere();
+    if (icons::button("keyhere", "key", false, "Add a keyframe for the selected object or camera (K)", B)) filmKeyHere();
     if (!narrow) {
     beside(12, 130);
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s  /  %s", clockText(r.t, r.film.fps).c_str(), clockText(r.film.length, r.film.fps).c_str());
     }
     beside(narrow ? 2 : 16, B);
-    if (icons::button("curves", "curve", r.curves, "Curves instead of rows of keys", B)) r.curves = !r.curves;
+    if (icons::button("curves", "curve", r.curves, "Curve editor", B)) r.curves = !r.curves;
     if (narrow) {} else if (shell.phone) beside(12, 124); else ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8, r.width - 118));
     if (!narrow) video();
 
@@ -822,8 +822,8 @@ void Editor::timelinePanel() {
             }
             icons::draw(t.has("camera") ? "camera" : t.has("cuts") ? "film" : t.has("sounds") ? "sound" : t.has("texts") ? "script" : t.has("world") ? "light" : "cube", at.x + 21, y + 3 + mid, 17, mute ? IM_COL32(110, 115, 125, 255) : IM_COL32(190, 200, 215, 255));
             d->AddText(ImVec2(at.x + 43, y + 4 + mid), mute ? IM_COL32(120, 125, 135, 255) : TEXT, title.c_str());
-            if (small(mute ? "eye_off" : "eye", x0 - 24, false, mute ? "Off: the film goes on without it" : "On")) { if (mute) t.remove("mute"); else t.set("mute", true); ch = true; }
-            if (more && small("plus", x0 - 46, false, "Something else that changes over time")) { menuTrack = row.track; ImGui::OpenPopup("more of a track"); }
+            if (small(mute ? "eye_off" : "eye", x0 - 24, false, mute ? "Disabled: the track is ignored in the film" : "On")) { if (mute) t.remove("mute"); else t.set("mute", true); ch = true; }
+            if (more && small("plus", x0 - 46, false, "Animate another property")) { menuTrack = row.track; ImGui::OpenPopup("more of a track"); }
             if (here && !right && click && !hit) {
                 hit = true;
                 r.bar = r.barTrack = -1; r.keys.clear();
@@ -841,13 +841,13 @@ void Editor::timelinePanel() {
                 const Json& keys = t["curves"][row.prop];
                 bool there = false;
                 for (const Json& k : keys.items()) there |= std::fabs(k["t"].num() - r.t) < 1e-3;
-                if (small("key", x0 - 24, there, there ? "Takes this key away" : "A key at the line")) {
+                if (small("key", x0 - 24, there, there ? "Remove keyframe" : "Add keyframe at the playhead")) {
                     if (there) film::removeKey(t, row.prop, r.t); else film::setKey(t, row.prop, r.t, filmValue(t, row.prop));
                     ch = true;
                 }
                 if (here && !right && click && !hit) { hit = true; r.curveTrack = row.track; r.curveProp = row.prop; r.keys.clear(); r.bar = r.barTrack = -1; for (const Json& k : keys.items()) r.keys.insert({row.track, row.prop, k["t"].num()}); }
                 if (here && !right && menu) { menuTrack = row.track; menuProp = row.prop; ImGui::OpenPopup("row menu"); hit = true; }
-            } else if (small("plus", x0 - 24, false, "An animation at the line")) { menuTrack = row.track; menuT = r.t; ImGui::OpenPopup("new clip"); }
+            } else if (small("plus", x0 - 24, false, "Add animation at the playhead")) { menuTrack = row.track; menuT = r.t; ImGui::OpenPopup("new clip"); }
         }
         d->PopClipRect();
         d->AddLine(ImVec2(at.x, y + ROW - 1), ImVec2(x1, y + ROW - 1), IM_COL32(0, 0, 0, 60));
@@ -987,7 +987,7 @@ void Editor::timelinePanel() {
             const std::string s((const char*)pl->Data, (size_t)pl->DataSize);
             const size_t bar = s.find('|');
             if (s.substr(0, bar) == "sound") { filmAddSound(s.substr(bar + 1), std::max(0.0, right ? TT(m.x) : r.t)); ch = true; }
-            else status(T("Sounds can be dropped here; objects go into the scene"));
+            else status(T("Drop audio files here. Drop objects into the scene"));
         }
         ImGui::EndDragDropTarget();
     }
@@ -1004,34 +1004,34 @@ void Editor::timelinePanel() {
     if (ImGui::BeginPopup("track menu")) {
         if (menuTrack >= 0 && menuTrack < (int)tracks.size()) {
             const auto swap = [&](int to) { std::swap(tracks.at((size_t)menuTrack), tracks.at((size_t)to)); r.keys.clear(); r.bar = r.barTrack = -1; ch = true; };
-            if (ImGui::MenuItem("Up", nullptr, false, menuTrack > 0)) swap(menuTrack - 1);
-            if (ImGui::MenuItem("Down", nullptr, false, menuTrack + 1 < (int)tracks.size())) swap(menuTrack + 1);
+            if (ImGui::MenuItem("Move up", nullptr, false, menuTrack > 0)) swap(menuTrack - 1);
+            if (ImGui::MenuItem("Move down", nullptr, false, menuTrack + 1 < (int)tracks.size())) swap(menuTrack + 1);
             ImGui::Separator();
-            if (ImGui::MenuItem("Take it out of the film")) { tracks.erase((size_t)menuTrack); r.keys.clear(); r.bar = r.barTrack = -1; r.camera.clear(); ch = true; }
+            if (ImGui::MenuItem("Remove from film")) { tracks.erase((size_t)menuTrack); r.keys.clear(); r.bar = r.barTrack = -1; r.camera.clear(); ch = true; }
         }
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("row menu")) {
         if (menuTrack >= 0 && menuTrack < (int)tracks.size()) {
-            if (ImGui::MenuItem("Fewer keys, the same movement", nullptr, false, tracks[(size_t)menuTrack]["curves"][menuProp].size() > 2)) { film::thin(tracks.at((size_t)menuTrack).ref("curves").ref(menuProp), menuProp == "rot" ? 0.5 : 0.01); r.keys.clear(); ch = true; }
-            if (ImGui::MenuItem("Delete all these keys")) { tracks.at((size_t)menuTrack).ref("curves").remove(menuProp); r.keys.clear(); ch = true; }
+            if (ImGui::MenuItem("Simplify keyframes", nullptr, false, tracks[(size_t)menuTrack]["curves"][menuProp].size() > 2)) { film::thin(tracks.at((size_t)menuTrack).ref("curves").ref(menuProp), menuProp == "rot" ? 0.5 : 0.01); r.keys.clear(); ch = true; }
+            if (ImGui::MenuItem("Delete all keyframes")) { tracks.at((size_t)menuTrack).ref("curves").remove(menuProp); r.keys.clear(); ch = true; }
         }
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("key menu")) {
-        ImGui::TextDisabled("The way to the next key");
+        ImGui::TextDisabled("Interpolation to the next keyframe");
         for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(EASE_NAMES[i]))) {
             for (const FilmRoom::Pick& p : r.keys) for (Json& k : tracks.at((size_t)p.track).ref("curves").ref(p.prop).items()) if (std::fabs(k["t"].num() - p.t) < 1e-4) { if (i) k.set("ease", film::EASES[i]); else k.remove("ease"); k.remove("in"); k.remove("out"); }
             ch = true;
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Copy", "Ctrl+C")) filmCopy();
-        if (ImGui::MenuItem("Paste at the line", "Ctrl+V", false, !r.copied.empty())) filmPaste();
+        if (ImGui::MenuItem("Paste at the playhead", "Ctrl+V", false, !r.copied.empty())) filmPaste();
         if (ImGui::MenuItem("Delete", "Delete")) filmDeleteSelected();
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("bar menu")) {
-        if (ImGui::MenuItem("Split at the line", nullptr, false, r.barTrack >= 0)) {
+        if (ImGui::MenuItem("Split at the playhead", nullptr, false, r.barTrack >= 0)) {
             Json& t = tracks.at((size_t)r.barTrack);
             if (!t.has("cuts") && !t.has("sounds")) {
                 Json& bars = t.ref(barsOf(t));
@@ -1044,7 +1044,7 @@ void Editor::timelinePanel() {
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopup("new cut")) {
-        ImGui::TextDisabled("From here on through");
+        ImGui::TextDisabled("From this point, use camera");
         for (const Track& k : r.film.tracks) if (k.kind == Track::Camera && ImGui::MenuItem((k.name + "##c").c_str())) { Json b = Json::object(); b.set("t", menuT); b.set("camera", k.name); tracks.at((size_t)menuTrack).ref("cuts").push(b); ch = true; }
         ImGui::EndPopup();
     }
@@ -1088,7 +1088,7 @@ void Editor::filmCurves(ImVec2 a, ImVec2 b, bool over, bool& hit) {
     const film::Curve* c = nullptr;
     std::string prop = r.curveProp;
     if (k) { if (prop.empty() && k->curves.count("pos")) prop = "pos"; if (const auto i = k->curves.find(prop); i != k->curves.end()) c = &i->second; }
-    if (!c || c->keys.empty() || c->kind == film::Curve::Text) { d->AddText(ImVec2(a.x + 24, a.y + 20), DIM, T("Choose a row on the left: its curves are here")); return; }
+    if (!c || c->keys.empty() || c->kind == film::Curve::Text) { d->AddText(ImVec2(a.x + 24, a.y + 20), DIM, T("Select a track on the left to display its curves")); return; }
     // the range of values, a little wider than the curve; it stands still while something is dragged
     if (r.drag < FilmRoom::Point) {
         double lo = 1e300, hi = -1e300;
@@ -1211,25 +1211,25 @@ void Editor::filmPanel() {
         if (vec3Row("Position", v, "pos", 0.05f, 0)) put("pos");
         if (c->lookAt) {
             float roll = s.rot.z;
-            label("Tilt");
+            label("Roll");
             if (ImGui::DragFloat("##tilt", &roll, 0.5f, -180, 180, "%.1f°")) { V3 q = s.rot; q.z = roll; v.set("rot", vec(q)); put("rot"); }
         } else if (vec3Row("Rotation", v, "rot", 0.5f, 0)) put("rot");
-        label("Looks at");
+        label("Look at");
         const Json* to = c->lookAt ? project::entity(proj, c->lookAt, sceneName) : nullptr;
-        if (ImGui::BeginCombo("##look", to ? (*to)["name"].str().c_str() : T("(nothing: it turns by itself)"))) {
-            if (ImGui::Selectable("(nothing: it turns by itself)", !c->lookAt)) { t.remove("look_at"); if (c->lookAt) film::setKey(t, "rot", r.t, vec(s.rot)); ch = true; }
+        if (ImGui::BeginCombo("##look", to ? (*to)["name"].str().c_str() : T("(none: manual rotation)"))) {
+            if (ImGui::Selectable("(none: manual rotation)", !c->lookAt)) { t.remove("look_at"); if (c->lookAt) film::setKey(t, "rot", r.t, vec(s.rot)); ch = true; }
             for (const Json& e : sceneJson()["entities"].items()) { ImGui::PushID((int)e["id"].num()); if (ImGui::Selectable((e["name"].str() + "##e").c_str(), c->lookAt == (int)e["id"].num())) { t.set("look_at", (int)e["id"].num()); ch = true; } ImGui::PopID(); }
             ImGui::EndCombo();
         }
         if (floatRow("Field of view", v, "fov", 50, 0.2f, 5, 140, "%.0f°")) put("fov");
-        if (floatRow("Lens blur", v, "blur", 0, 0.05f, 0, 40, "%.1f")) put("blur");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The opening of the lens in centimetres. 0: everything is sharp. Strong blur needs many pictures for a frame (64 and more)");
+        if (floatRow("Aperture", v, "blur", 0, 0.05f, 0, 40, "%.1f")) put("blur");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lens aperture in centimetres. 0 disables depth of field. Strong blur requires 64 or more samples per frame");
         if (s.blur > 0) {
-            if (c->lookAt && !c->curves.count("focus")) { label("Sharp at (m)"); ImGui::TextDisabled("%.1f m, %s", (double)s.focus, T("what it looks at")); }
-            else if (floatRow("Sharp at (m)", v, "focus", 8, 0.05f, 0.05f, 500, "%.2f")) put("focus");
-            if (selected && ImGui::Button("Sharp at the selected object", ImVec2(-1, 0))) { V3 at; if (edit->entityMiddle(selected, at)) { v.set("focus", std::round((double)(at - s.pos).len() * 100) / 100); put("focus"); } }
+            if (c->lookAt && !c->curves.count("focus")) { label("Focus distance (m)"); ImGui::TextDisabled("%.1f m, %s", (double)s.focus, T("what it looks at")); }
+            else if (floatRow("Focus distance (m)", v, "focus", 8, 0.05f, 0.05f, 500, "%.2f")) put("focus");
+            if (selected && ImGui::Button("Focus on selected object", ImVec2(-1, 0))) { V3 at; if (edit->entityMiddle(selected, at)) { v.set("focus", std::round((double)(at - s.pos).len() * 100) / 100); put("focus"); } }
         }
-        if (ImGui::Button("Put it where the view is", ImVec2(-1, 0))) { v.set("pos", vec(camEye)); put("pos"); v.set("rot", vec(film::lookRotation(camFwd()))); put("rot"); }
+        if (ImGui::Button("Align with current view", ImVec2(-1, 0))) { v.set("pos", vec(camEye)); put("pos"); v.set("rot", vec(film::lookRotation(camFwd()))); put("rot"); }
     }
     // ---- a clip, a cut, a sound, a title
     if (r.barTrack >= 0 && r.barTrack < (int)tracks.size()) {
@@ -1244,31 +1244,31 @@ void Editor::filmPanel() {
                 if (cut) {
                     label("Camera");
                     if (ImGui::BeginCombo("##cc", b["camera"].str().c_str())) { for (const Track& k : r.film.tracks) if (k.kind == Track::Camera && ImGui::Selectable((k.name + "##k").c_str(), k.name == b["camera"].str())) { b.set("camera", k.name); c = true; } ImGui::EndCombo(); }
-                    c |= floatRow("Travels there (s)", b, "blend", 0, 0.02f, 0, 10, "%.2f");
+                    c |= floatRow("Transition time (s)", b, "blend", 0, 0.02f, 0, 10, "%.2f");
                 }
-                c |= floatRow("Begins (s)", b, "t", 0, 0.02f, 0, 36000, "%.3f");
-                if (text || (!cut && !sound)) c |= floatRow("Lasts (s)", b, "len", 1, 0.02f, 0.01f, 36000, "%.3f");
+                c |= floatRow("Start (s)", b, "t", 0, 0.02f, 0, 36000, "%.3f");
+                if (text || (!cut && !sound)) c |= floatRow("Duration (s)", b, "len", 1, 0.02f, 0.01f, 36000, "%.3f");
                 if (sound) {
                     bool all = !b.has("len");
-                    label("To its end");
+                    label("Full length");
                     if (ImGui::Checkbox("##end", &all)) { if (all) b.remove("len"); else b.set("len", std::max(0.1, std::min(filmSoundLength(b["file"].str()), r.film.length - b["t"].num()))); c = true; }
-                    if (!all) c |= floatRow("Lasts (s)", b, "len", 1, 0.02f, 0.01f, 36000, "%.3f");
+                    if (!all) c |= floatRow("Duration (s)", b, "len", 1, 0.02f, 0.01f, 36000, "%.3f");
                     c |= floatRow("Volume", b, "volume", 1, 0.01f, 0, 2, "%.2f");
                     c |= boolRow("Loop", b, "loop", false);
                 }
                 if (text) {
                     c |= floatRow("Size", b, "size", 6, 0.1f, 0.5f, 100, "%.1f %%");
-                    c |= floatRow("From the left", b, "x", 0.5f, 0.005f, 0, 1, "%.2f");
-                    c |= floatRow("From the top", b, "y", 0.85f, 0.005f, 0, 1, "%.2f");
+                    c |= floatRow("Horizontal position", b, "x", 0.5f, 0.005f, 0, 1, "%.2f");
+                    c |= floatRow("Vertical position", b, "y", 0.85f, 0.005f, 0, 1, "%.2f");
                     c |= colorRow("Color", b, "color", "#ffffff", true);
                     const char *values[] = {"center", "left", "right"}, *names[] = {"Middle", "Left", "Right"};
                     c |= comboRow("Alignment", b, "align", values, names, 3, "center");
-                    c |= floatRow("Fades (s)", b, "fade", 0.3f, 0.01f, 0, 5, "%.2f");
+                    c |= floatRow("Fade duration (s)", b, "fade", 0.3f, 0.01f, 0, 5, "%.2f");
                 }
                 if (!cut && !sound && !text) {
                     c |= floatRow("Speed", b, "speed", 1, 0.01f, -10, 10, "%.2f");
-                    c |= floatRow("Into the clip (s)", b, "from", 0, 0.01f, 0, 600, "%.2f");
-                    c |= floatRow("Blends in (s)", b, "fade", 0.2f, 0.01f, 0, 5, "%.2f");
+                    c |= floatRow("Clip offset (s)", b, "from", 0, 0.01f, 0, 600, "%.2f");
+                    c |= floatRow("Blend duration (s)", b, "fade", 0.2f, 0.01f, 0, 5, "%.2f");
                     c |= boolRow("Loop", b, "loop", true);
                 }
                 if (c) { r.unsaved = true; filmChanged(); }
@@ -1280,7 +1280,7 @@ void Editor::filmPanel() {
         const FilmRoom::Pick p = *r.keys.begin();
         Json* key = nullptr;
         if (p.track < (int)tracks.size()) for (Json& k : tracks.at((size_t)p.track).ref("curves").ref(p.prop).items()) if (std::fabs(k["t"].num() - p.t) < 1e-4) key = &k;
-        if (key && component("Key", "key")) {
+        if (key && component("Keyframe", "key")) {
             const Prop* q = propOf(tracks[(size_t)p.track], p.prop);
             const char* name = q ? q->name : p.prop.c_str();
             bool c = false;
@@ -1290,13 +1290,13 @@ void Editor::filmPanel() {
             else if (v.isNum()) c |= floatRow(name, *key, "v", 0, 0.01f, 0, 0, "%.4g");
             else if (v.isBool()) c |= boolRow(name, *key, "v", true);
             else if (v.isStr()) c |= colorRow(name, *key, "v", "#ffffff", true);
-            c |= comboRow("To the next", *key, "ease", film::EASES, EASE_NAMES, 9, "smooth");
-            if ((*key).has("in") || (*key).has("out")) if (ImGui::Button("Slopes by themselves again", ImVec2(-1, 0))) { key->remove("in"); key->remove("out"); c = true; }
+            c |= comboRow("Interpolation", *key, "ease", film::EASES, EASE_NAMES, 9, "smooth");
+            if ((*key).has("in") || (*key).has("out")) if (ImGui::Button("Reset to automatic tangents", ImVec2(-1, 0))) { key->remove("in"); key->remove("out"); c = true; }
             if (c) { r.unsaved = true; filmChanged(); }
         }
     }
     // ---- the film
-    if (component("The film", "film")) {
+    if (component("Film settings", "film")) {
         static std::string name, of;
         if (of != r.name) of = name = r.name;
         label("Name");
@@ -1305,7 +1305,7 @@ void Editor::filmPanel() {
         }
         Json& g = filmJson();
         bool c = floatRow("Length (s)", g, "length", 8, 0.05f, 0.1f, 36000, "%.2f");
-        label("Frames a second");
+        label("Frames per second");
         const double rates[] = {24, 25, 30, 50, 60};
         const char* const rateNames[] = {"24 (cinema)", "25", "30", "50", "60"};
         int i = 2;
@@ -1313,14 +1313,14 @@ void Editor::filmPanel() {
         if (ImGui::Combo("##fps", &i, rateNames, 5)) { g.set("fps", rates[i]); c = true; }
         c |= filmSizeRow(g);
         c |= filmSamplesRow(g);
-        c |= floatRow("Shutter", g, "shutter", 180, 1, 0, 360, "%.0f°");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How long the shutter is open: 180° is half of a frame, as in the cinema. 0: no motion blur");
+        c |= floatRow("Shutter angle", g, "shutter", 180, 1, 0, 360, "%.0f°");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shutter opening. 180° equals half a frame, the cinema standard. 0 disables motion blur");
         label("Scene");
         if (ImGui::BeginCombo("##fs", g["scene"].str().c_str())) { for (auto& [n, x] : proj["scenes"].fields()) if (ImGui::Selectable((n + "##s").c_str(), n == g["scene"].str())) { g.set("scene", n); c = true; } ImGui::EndCombo(); }
         if (c) { r.unsaved = true; filmChanged(); }
         ImGui::Dummy(ImVec2(0, 4));
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("In a game: play_film(\"%s\"), and on_film_end(name) when it is over.", r.name.c_str());
+        ImGui::TextDisabled("In a game, call play_film(\"%s\"); on_film_end(name) is called when it finishes.", r.name.c_str());
         ImGui::PopTextWrapPos();
     }
     ImGui::End();
@@ -1328,8 +1328,8 @@ void Editor::filmPanel() {
 }
 
 bool Editor::filmSizeRow(Json& f) {
-    static const struct { const char* name; int w, h; } SIZES[] = {{"1920 × 1080 (Full HD)", 1920, 1080}, {"3840 × 2160 (4K)", 3840, 2160}, {"2560 × 1440", 2560, 1440}, {"1280 × 720", 1280, 720}, {"1080 × 1920 (phone, TikTok)", 1080, 1920},
-                                                                     {"2160 × 3840 (phone, 4K)", 2160, 3840}, {"1080 × 1080 (square)", 1080, 1080}, {"2560 × 1080 (cinema)", 2560, 1080}, {"640 × 360 (trial)", 640, 360}};
+    static const struct { const char* name; int w, h; } SIZES[] = {{"1920 × 1080 (Full HD)", 1920, 1080}, {"3840 × 2160 (4K)", 3840, 2160}, {"2560 × 1440", 2560, 1440}, {"1280 × 720", 1280, 720}, {"1080 × 1920 (vertical)", 1080, 1920},
+                                                                     {"2160 × 3840 (vertical 4K)", 2160, 3840}, {"1080 × 1080 (square)", 1080, 1080}, {"2560 × 1080 (21:9)", 2560, 1080}, {"640 × 360 (preview)", 640, 360}};
     const int w = (int)f["size"][0].num(1920), h = (int)f["size"][1].num(1080);
     char own[48];
     snprintf(own, sizeof own, "%d × %d", w, h);
@@ -1337,7 +1337,7 @@ bool Editor::filmSizeRow(Json& f) {
     for (const auto& s : SIZES) if (s.w == w && s.h == h) shown = T(s.name);
     bool c = false;
     const auto set = [&](int a, int b) { Json l = Json::array(); l.push(std::clamp(a, 16, 16384)); l.push(std::clamp(b, 16, 16384)); f.set("size", l); c = true; };
-    label("Size of the picture");
+    label("Render resolution");
     if (ImGui::BeginCombo("##size", shown)) {
         for (const auto& s : SIZES) if (ImGui::Selectable(L(s.name), s.w == w && s.h == h)) set(s.w, s.h);
         ImGui::Separator();
@@ -1351,14 +1351,14 @@ bool Editor::filmSizeRow(Json& f) {
 
 bool Editor::filmSamplesRow(Json& f) {
     static const int COUNTS[] = {1, 4, 8, 16, 32, 64, 128, 256};
-    static const char* const NAMES[] = {"1 (hard edges)", "4", "8", "16 (good)", "32 (very good)", "64 (blur of the lens)", "128", "256"};
+    static const char* const NAMES[] = {"1 (no anti-aliasing)", "4", "8", "16 (standard)", "32 (high)", "64 (depth of field)", "128", "256"};
     int i = 3;
     const double now = f["samples"].num(16);
     for (int k = 0; k < 8; k++) if (std::fabs(COUNTS[k] - now) < std::fabs(COUNTS[i] - now)) i = k;
-    label("Pictures for a frame");
+    label("Samples per frame");
     const bool c = ImGui::Combo("##samples", &i, NAMES, 8);
     if (c) f.set("samples", COUNTS[i]);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every frame is put together from so many pictures: smooth edges, real motion blur, blur of the lens. There is no smoothing over time that smears");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame is accumulated from this number of samples, which provides anti-aliasing, motion blur and depth of field without temporal smearing");
     return c;
 }
 
@@ -1372,11 +1372,11 @@ void Editor::filmDialogs() {
         int moving = 0;
         for (const Json& e : sceneJson()["entities"].items()) moving += e["body"].str() == "dynamic";
         ImGui::PushTextWrapPos(shell.phone ? 330.0f : 460.0f);
-        ImGui::TextUnformatted("Physics runs once and becomes keys: things fall, roll and break apart as in the game, and then you can change every key.");
+        ImGui::TextUnformatted("Simulates physics once and converts the result to keyframes that can be edited individually.");
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(shell.phone ? 300.0f : 420.0f, 6));
-        ImGui::RadioButton(L("The selected object"), &r.recordAll, 0);
-        ImGui::RadioButton(L("Everything with a dynamic body"), &r.recordAll, 1);
+        ImGui::RadioButton(L("Selected object"), &r.recordAll, 0);
+        ImGui::RadioButton(L("All dynamic bodies"), &r.recordAll, 1);
         ImGui::SameLine();
         ImGui::TextDisabled("(%d)", moving);
         float a = (float)r.recordFrom, b = (float)r.recordTo;
@@ -1389,7 +1389,7 @@ void Editor::filmDialogs() {
             if (r.recordAll) { for (const Json& e : sceneJson()["entities"].items()) if (e["body"].str() == "dynamic") ids.push_back((int)e["id"].num()); } else ids.push_back(selected);
             const std::string e = recordPhysics(proj, r.name, reader(), ids, r.recordFrom, r.recordTo);
             filmChanged();
-            if (e.empty()) { snapshot(); status(T("Recorded: the movement is in the film")); } else status(T("Error: ") + e);
+            if (e.empty()) { snapshot(); status(T("Physics recorded to the film")); } else status(T("Error: ") + e);
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndDisabled();
@@ -1405,7 +1405,7 @@ void Editor::filmDialogs() {
     ImGui::SetNextWindowPos(vp->GetCenter(), shell.phone ? ImGuiCond_Always : ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     bool open = true;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18, 14));
-    if (ImGui::Begin("Make a video", &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
+    if (ImGui::Begin("Render video", &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
         labelWidth = shell.phone ? 140.0f : 170.0f;
         const std::vector<VideoKind>& kinds = videoKinds();
         r.kind = std::clamp(r.kind, 0, (int)kinds.size() - 1);
@@ -1455,14 +1455,14 @@ void Editor::filmDialogs() {
             label("File");
             if (ImGui::BeginCombo("##kind", T(kinds[(size_t)r.kind].name), ImGuiComboFlags_HeightLargest)) {
                 for (int i = 0; i < (int)kinds.size(); i++) { ImGui::BeginDisabled(!able[(size_t)i]); if (ImGui::Selectable(L(kinds[(size_t)i].name), r.kind == i)) r.kind = i; ImGui::EndDisabled(); }
-                if (!canVideo("prores")) { ImGui::Separator(); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340); ImGui::TextDisabled("The grey ones need ffmpeg: put ffmpeg.exe beside vxengine.exe, or install it"); ImGui::PopTextWrapPos(); }
+                if (!canVideo("prores")) { ImGui::Separator(); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340); ImGui::TextDisabled("Greyed-out formats require ffmpeg. Place ffmpeg.exe next to vxengine.exe or install it"); ImGui::PopTextWrapPos(); }
                 ImGui::EndCombo();
             }
             const std::string codec = kinds[(size_t)r.kind].codec;
             const bool mp4 = codec == "h264" || codec == "h265" || codec == "av1", onlySound = codec == "wav";
             // ---- how the file differs from the film
             struct Size { const char* name; int side; double part; };
-            static const Size sizes[] = {{"As the film", 0, 1}, {"Half", 0, 0.5}, {"Double", 0, 2}, {"8K (4320)", 4320, 0}, {"4K (2160)", 2160, 0}, {"1440", 1440, 0}, {"1080", 1080, 0}, {"720", 720, 0}, {"480", 480, 0}};
+            static const Size sizes[] = {{"Same as film", 0, 1}, {"Half", 0, 0.5}, {"Double", 0, 2}, {"8K (4320)", 4320, 0}, {"4K (2160)", 2160, 0}, {"1440", 1440, 0}, {"1080", 1080, 0}, {"720", 720, 0}, {"480", 480, 0}};
             r.size = std::clamp(r.size, 0, (int)std::size(sizes) - 1);
             const Size& z = sizes[r.size];
             const double k = z.side ? (double)z.side / std::max(1, std::min(r.film.width, r.film.height)) : z.part;
@@ -1479,8 +1479,8 @@ void Editor::filmDialogs() {
                 static const double rates[] = {0, 12, 24, 25, 30, 48, 50, 60, 120};
                 char now[24];
                 snprintf(now, sizeof now, "%g", r.fps);
-                if (ImGui::BeginCombo("##fps", r.fps > 0 ? now : T("As the film"))) {
-                    for (double x : rates) { snprintf(now, sizeof now, "%g", x); if (ImGui::Selectable(x > 0 ? now : L("As the film"), r.fps == x)) r.fps = x; }
+                if (ImGui::BeginCombo("##fps", r.fps > 0 ? now : T("Same as film"))) {
+                    for (double x : rates) { snprintf(now, sizeof now, "%g", x); if (ImGui::Selectable(x > 0 ? now : L("Same as film"), r.fps == x)) r.fps = x; }
                     ImGui::EndCombo();
                 }
                 label("Speed");
@@ -1501,27 +1501,27 @@ void Editor::filmDialogs() {
                 }
             }
             if (!onlySound) { label("Sound"); ImGui::Checkbox("##sound", &r.sound); }
-            if (kinds[(size_t)r.kind].quality && !(mp4 && r.limit)) { label("Quality of the file"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
+            if (kinds[(size_t)r.kind].quality && !(mp4 && r.limit)) { label("Encoding quality"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
                     ImGui::EndTabItem();
                 }
-                if (!onlySound && ImGui::BeginTabItem(L("Picture and rays"))) {
+                if (!onlySound && ImGui::BeginTabItem(L("Image and ray tracing"))) {
             c |= filmSizeRow(g);
             c |= filmSamplesRow(g);
-            c |= floatRow("Shutter", g, "shutter", 180, 1, 0, 360, "%.0f°");
+            c |= floatRow("Shutter angle", g, "shutter", 180, 1, 0, 360, "%.0f°");
             if (c) { r.unsaved = true; filmChanged(); }
-            label("Scene drawn as");
+            label("Rendering method");
             const char* levels[] = {"Low", "Medium", "High", "Ultra"};
             ImGui::Combo("##lv", &r.level, levels, 4);
-            if (!dev.caps().rayQuery) { r.rays = 0; label("Ray tracing"); ImGui::TextDisabled("This card, or this graphics API, has none"); }
+            if (!dev.caps().rayQuery) { r.rays = 0; label("Ray tracing"); ImGui::TextDisabled("Not supported by this graphics card or graphics API"); }
             else {
                 rayRows(r.rays, r.rayParts, -1, labelWidth, std::min(labelWidth + 300, wide - 36));
-                if (r.rays == RaysPath && r.film.samples < 64) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Path tracing wants 64 pictures for a frame or more, otherwise there is grain"); ImGui::PopTextWrapPos(); }
+                if (r.rays == RaysPath && r.film.samples < 64) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Path tracing requires at least 64 samples per frame to avoid visible noise"); ImGui::PopTextWrapPos(); }
             }
                     ImGui::EndTabItem();
                 }
                 ImGui::EndTabBar();
             }
-            label("Only a part");
+            label("Render a range");
             ImGui::Checkbox("##part", &r.part);
             if (r.part) {
                 float a = (float)r.recordFrom, b = (float)(r.recordTo > 0 ? r.recordTo : r.film.length);
@@ -1539,7 +1539,7 @@ void Editor::filmDialogs() {
             }
             const double long_ = r.part ? std::max(0.0, (r.recordTo > 0 ? r.recordTo : r.film.length) - r.recordFrom) : r.film.length;
             const double rate = r.fps > 0 ? r.fps : r.film.fps;
-            if (!onlySound) ImGui::TextDisabled("%d frames, %d pictures", (int)std::lround(long_ * rate), (int)std::lround(long_ * rate) * r.film.samples);
+            if (!onlySound) ImGui::TextDisabled("%d frames, %d samples", (int)std::lround(long_ * rate), (int)std::lround(long_ * rate) * r.film.samples);
             if (!r.says.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(r.says.c_str()); ImGui::PopTextWrapPos(); }
             ImGui::Dummy(ImVec2(0, 4));
             const bool done = !r.made.empty();
@@ -1583,7 +1583,7 @@ void Editor::filmDialogs() {
             ImGui::BeginDisabled(r.next.empty());
             if (ImGui::Button("Render queue", ImVec2(-1, 34))) { r.order = r.next.front(); r.next.erase(r.next.begin()); r.says.clear(); r.made.clear(); r.report.clear(); filmRun(false); r.start = true; }
             ImGui::EndDisabled();
-            if (ImGui::Button("Make the video", ImVec2(done ? (wide - 44) * 0.5f : -1, 38))) {
+            if (ImGui::Button("Start rendering", ImVec2(done ? (wide - 44) * 0.5f : -1, 38))) {
                 if (path.empty()) r.says = T("Save the project first");
                 else {
                     r.order = ordered();
@@ -1592,7 +1592,7 @@ void Editor::filmDialogs() {
                     r.start = true;
                 }
             }
-            if (done) { ImGui::SameLine(0, 8); if (shell.exportFile) { if (ImGui::Button("Save…", ImVec2(-1, 38))) shell.exportFile(r.made); } else if (ImGui::Button("Show in the folder", ImVec2(-1, 38))) showInFolder(r.made); }
+            if (done) { ImGui::SameLine(0, 8); if (shell.exportFile) { if (ImGui::Button("Save…", ImVec2(-1, 38))) shell.exportFile(r.made); } else if (ImGui::Button("Show in folder", ImVec2(-1, 38))) showInFolder(r.made); }
         }
     }
     ImGui::End();
@@ -1638,7 +1638,7 @@ void Editor::filmWork() {
     char t[96];
     snprintf(t, sizeof t, T("%d frames in %.0f s"), r.maker->frames(), r.maker->seconds());
     const bool stopped = r.stopped, good = e.empty();
-    r.says = r.stopped ? T("Stopped") : !e.empty() ? T("Error: ") + e : T("Ready: ") + r.order.out + "\n" + t + (r.maker->log().empty() ? "" : ", " + r.maker->log());
+    r.says = r.stopped ? T("Stopped") : !e.empty() ? T("Error: ") + e : T("Export completed: ") + r.order.out + "\n" + t + (r.maker->log().empty() ? "" : ", " + r.maker->log());
     if (good && r.maker->repeated()) { char more[160]; snprintf(more, sizeof more, T("Identical frames reused: %d"), r.maker->repeated()); r.says += std::string("\n") + more; }
     if (e.empty()) { r.made = r.order.out; if (r.order.codec == "png") r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.png"; else if (r.order.codec == "jpg") r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.jpg"; }
     log(r.says);

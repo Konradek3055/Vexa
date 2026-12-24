@@ -146,7 +146,7 @@ std::vector<int> Editor::putObjects(const Json& list, const std::function<void(J
     for (const Json& e : list.items()) now[(int)e["id"].num()] = next++;
     const auto at = objects();
     auto& scene = sceneJson().ref("entities");
-    if (scene.size() + list.size() > 19500) { status(T("Too many objects in one scene")); return top; }
+    if (scene.size() + list.size() > 19500) { status(T("The scene has reached the maximum number of objects")); return top; }
     for (const Json& old : list.items()) {
         if (!old.isObj()) continue;
         Json e = old;
@@ -360,7 +360,7 @@ void Editor::toGround(const std::vector<int>& ids, bool step) {
         edit->applyEntityJson(id, e);
         found++;
     }
-    if (!found) status(T("There is no ground below"));
+    if (!found) status(T("No ground was found below the object"));
     changes++;
     if (step) snapshot();
 }
@@ -384,7 +384,7 @@ void Editor::evenGaps(int axis) {
     struct One { int id; float lo, hi; };
     std::vector<One> all;
     for (int id : chosenTop()) { V3 lo, hi; if (boundsOf(id, lo, hi)) all.push_back({id, part(lo, axis), part(hi, axis)}); }
-    if (all.size() < 3) { status(T("Equal gaps need at least three objects")); return; }
+    if (all.size() < 3) { status(T("Even spacing requires at least three objects")); return; }
     std::sort(all.begin(), all.end(), [](const One& a, const One& b) { return a.lo + a.hi < b.lo + b.hi; });
     float full = 0;
     for (const One& o : all) full += o.hi - o.lo;
@@ -402,7 +402,7 @@ void Editor::rowOfCopies(int count, V3 step, V3 turn) {
     const auto top = chosenTop();
     if (top.empty() || play) return;
     const Json from = takeObjects(top, true);
-    if ((size_t)count * from.size() > 19000) { status(T("Too many objects in one scene")); return; }
+    if ((size_t)count * from.size() > 19000) { status(T("The scene has reached the maximum number of objects")); return; }
     std::vector<int> all = top;
     for (int i = 1; i <= count; i++) for (int id : putObjects(from, [&](Json& e, bool first) {
         if (!first) return;
@@ -417,7 +417,7 @@ void Editor::rowOfCopies(int count, V3 step, V3 turn) {
 void Editor::scatterCopies(int count, float radius, bool turn, float least, float most, bool lean) {
     if (play || !selected) return;
     const Json from = takeObjects({selected}, false);
-    if (!from.size() || (size_t)count * from.size() > 19000) { status(T("Too many objects in one scene")); return; }
+    if (!from.size() || (size_t)count * from.size() > 19000) { status(T("The scene has reached the maximum number of objects")); return; }
     V3 lo, hi;
     if (!boundsOf(selected, lo, hi)) return;
     const V3 mid = v3(from[0]["pos"]);
@@ -470,58 +470,58 @@ void Editor::arrangeWindow() {
     if (!n) ImGui::TextDisabled("Select an object first");
     else ImGui::TextDisabled("Selected objects: %d", n);
     ImGui::BeginDisabled(!n || play);
-    if (ImGui::Button("Put on the ground", ImVec2((w - 8) / 2, 0))) toGround(chosenTop());
+    if (ImGui::Button("Snap to ground", ImVec2((w - 8) / 2, 0))) toGround(chosenTop());
     ImGui::SameLine(0, 8);
-    if (ImGui::Button("Group", ImVec2(70, 0))) groupChosen();
+    if (ImGui::Button("Group", ImVec2(94, 0))) groupChosen();
     ImGui::SameLine(0, 8);
     if (ImGui::Button("Ungroup", ImVec2((w - 8) / 2 - 78, 0))) ungroupChosen();
-    ImGui::SeparatorText(T("Line up with the last one selected"));
+    ImGui::SeparatorText(T("Align to the last selected object"));
     ImGui::BeginDisabled(n < 2);
     static const char* const axes[] = {"X", "Y", "Z"};
     for (int a = 0; a < 3; a++) {
         ImGui::PushID(a);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(axes[a]);
-        const char* const to[] = {"Lowest", "Middle", "Highest"};
+        const char* const to[] = {"Minimum edge", "Middle", "Maximum edge"};
         for (int k = 0; k < 3; k++) { ImGui::SameLine(k ? 0 : 26, 4); if (ImGui::Button(L(to[k]), ImVec2(70, 0))) lineUp(a, k - 1); }
         ImGui::SameLine(0, 4);
-        if (ImGui::Button("Equal gaps", ImVec2(82, 0))) evenGaps(a);
+        if (ImGui::Button("Distribute", ImVec2(82, 0))) evenGaps(a);
         ImGui::PopID();
     }
     ImGui::EndDisabled();
-    ImGui::SeparatorText(T("Many at once"));
-    if (ImGui::Button("Select all like it", ImVec2((w - 8) / 2, 0))) selectAlike();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Everything with the same model, or the same shape and material");
+    ImGui::SeparatorText(T("Batch operations"));
+    if (ImGui::Button("Select similar", ImVec2((w - 8) / 2, 0))) selectAlike();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Selects all objects with the same model, or with the same shape and material");
     ImGui::SameLine(0, 8);
     ImGui::BeginDisabled(also.empty());
-    if (ImGui::Button("The look of the last one", ImVec2((w - 8) / 2, 0))) giveLook();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("All selected objects take the shape, model and material of the one selected last; place and size stay");
+    if (ImGui::Button("Copy appearance", ImVec2((w - 8) / 2, 0))) giveLook();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Applies the shape, model and material of the last selected object to the whole selection. Position and size are not changed");
     ImGui::EndDisabled();
     static std::string called;
     ImGui::SetNextItemWidth(w - 118);
     const bool enter = ImGui::InputTextWithHint("##called", "Name", &called, ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine(0, 8);
-    if (ImGui::Button("Name them", ImVec2(110, 0)) || enter) nameMany(called);
+    if (ImGui::Button("Rename all", ImVec2(110, 0)) || enter) nameMany(called);
     ImGui::SeparatorText(T("Copies"));
     static int kind = 0;
     static float step[3] = {2, 0, 0}, gap[3] = {2, 2, 2}, turn[3] = {0, 0, 0}, around = 5;
     static int count = 5, sides[3] = {5, 1, 5};
     static bool facing = true;
-    const char* const kinds[] = {"Row", "Grid", "Circle", "Mirror"};
+    const char* const kinds[] = {"Row", "Grid", "Circle", "Mirror copy"};
     for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(kinds[i]), kind == i)) kind = i; }
     if (kind == 0 || kind == 2) { ImGui::SetNextItemWidth(w - 110); ImGui::SliderInt("Copies##row", &count, 1, 100); }
-    if (kind == 1) { ImGui::SetNextItemWidth(w - 110); if (ImGui::DragInt3(L("Places"), sides, 0.1f, 1, 100)) for (int& k : sides) k = std::clamp(k, 1, 100); }
+    if (kind == 1) { ImGui::SetNextItemWidth(w - 110); if (ImGui::DragInt3(L("Positions"), sides, 0.1f, 1, 100)) for (int& k : sides) k = std::clamp(k, 1, 100); }
     if (kind < 2) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat3(L("Step"), kind ? gap : step, 0.05f, 0, 0, "%.2f"); }
-    if (kind == 0) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat3(L("Turn"), turn, 0.5f, 0, 0, "%.0f°"); }
-    if (kind == 2) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat("Radius##circle", &around, 0.05f, 0.1f, 1000, "%.2f m"); ImGui::Checkbox("Turned with the circle", &facing); }
+    if (kind == 0) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat3(L("Rotation per copy"), turn, 0.5f, 0, 0, "%.0f°"); }
+    if (kind == 2) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat("Radius##circle", &around, 0.05f, 0.1f, 1000, "%.2f m"); ImGui::Checkbox("Rotate along the circle", &facing); }
     if (kind == 3) {
-        if (ImGui::Button("Left and right (X)", ImVec2((w - 8) / 2, 0))) mirrorCopies(0);
+        if (ImGui::Button("Left–right (X)", ImVec2((w - 8) / 2, 0))) mirrorCopies(0);
         ImGui::SameLine(0, 8);
-        if (ImGui::Button("Front and back (Z)", ImVec2((w - 8) / 2, 0))) mirrorCopies(2);
+        if (ImGui::Button("Front–back (Z)", ImVec2((w - 8) / 2, 0))) mirrorCopies(2);
         ImGui::PushTextWrapPos(w);
-        ImGui::TextDisabled("Copies on the other side of the middle of the scene");
+        ImGui::TextDisabled("Creates copies mirrored across the centre of the scene");
         ImGui::PopTextWrapPos();
-    } else if (ImGui::Button("Make the copies", ImVec2(w, 0))) {
+    } else if (ImGui::Button("Create copies", ImVec2(w, 0))) {
         if (kind == 0) rowOfCopies(count, V3(step[0], step[1], step[2]), V3(turn[0], turn[1], turn[2]));
         else if (kind == 1) gridOfCopies(sides[0], sides[1], sides[2], V3(gap[0], gap[1], gap[2]));
         else circleOfCopies(count + 1, around, facing);
@@ -533,14 +533,14 @@ void Editor::arrangeWindow() {
     ImGui::SetNextItemWidth(w - 110); ImGui::SliderInt("Copies##scatter", &many, 1, 500, "%d", ImGuiSliderFlags_Logarithmic);
     ImGui::SetNextItemWidth(w - 110); ImGui::SliderFloat("Radius", &radius, 0.5f, 200, "%.1f m", ImGuiSliderFlags_Logarithmic);
     ImGui::SetNextItemWidth(w - 110); ImGui::DragFloatRange2(L("Size"), &size[0], &size[1], 0.01f, 0.05f, 10, "%.2f", "%.2f");
-    ImGui::Checkbox("Turned by chance", &spin);
+    ImGui::Checkbox("Random rotation", &spin);
     ImGui::SameLine();
-    ImGui::Checkbox("Lean with the ground", &lean);
+    ImGui::Checkbox("Align to surface", &lean);
     if (ImGui::Button("Scatter", ImVec2(w, 0))) scatterCopies(many, radius, spin, size[0], size[1], lean);
-    ImGui::SeparatorText(T("By chance"));
+    ImGui::SeparatorText(T("Random"));
     static std::mt19937 rng(7);
     std::uniform_real_distribution<float> any(0, 1);
-    if (ImGui::Button("Turn", ImVec2(third, 0))) changeChosen(chosenTop(), [&](Json& e, int) { V3 r = v3(e["rot"]); r.y = any(rng) * 360; e.set("rot", arr(r)); });
+    if (ImGui::Button("Rotation", ImVec2(third, 0))) changeChosen(chosenTop(), [&](Json& e, int) { V3 r = v3(e["rot"]); r.y = any(rng) * 360; e.set("rot", arr(r)); });
     ImGui::SameLine(0, 8);
     if (ImGui::Button("Size##chance", ImVec2(third, 0))) changeChosen(chosenTop(), [&](Json& e, int) { e.set("scale", arr(v3(e["scale"], 1) * (0.8f + 0.45f * any(rng)))); });
     ImGui::SameLine(0, 8);
@@ -638,7 +638,7 @@ void Editor::lockChosen() {
     bool open = false;
     for (int id : chosen()) open |= at.count(id) && !(*at[id])["locked"].boolean(false);
     changeChosen(chosen(), [&](Json& e, int) { if (open) e.set("locked", true); else e.remove("locked"); });
-    status(open ? T("Locked: a click in the scene goes through") : T("Unlocked"));
+    status(open ? T("Locked: the object cannot be selected in the scene") : T("Unlocked"));
 }
 
 std::set<int> Editor::lockedOnes() {
@@ -654,7 +654,7 @@ void Editor::keepView(int n) {
     for (float x : {camEye.x, camEye.y, camEye.z, yaw, pitch, pivotDist}) v.push((double)x);
     sceneJson().ref("views").set(std::to_string(n), v);
     snapshot();
-    status(T("This view is remembered. To come back: ") + std::to_string(n));
+    status(T("View saved. Shortcut: ") + std::to_string(n));
 }
 
 void Editor::goToView(int n) {

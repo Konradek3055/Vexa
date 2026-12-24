@@ -126,7 +126,7 @@ void Editor::shareProject() {
     const std::string to = utf8(fs::current_path() / "share" / fs::u8path(path).filename());
     std::string err;
     if (!project::save(to, all, err)) { status(err); return; }
-    if (shell.exportFile) shell.exportFile(to); else status(T("Written: ") + to);
+    if (shell.exportFile) shell.exportFile(to); else status(T("File saved: ") + to);
 }
 
 void Editor::phoneMenu() {
@@ -157,37 +157,37 @@ void Editor::phoneMenu() {
     ImGui::Separator();
     const bool two = ImGui::GetWindowWidth() > 420 && ImGui::BeginTable("##two", 2, ImGuiTableFlags_BordersInnerV);
     if (two) ImGui::TableNextColumn();
-    if (item("scene", "Find anything")) wantFinder = true;
+    if (item("scene", "Search everywhere")) wantFinder = true;
     if (item("save", "Save")) { if (path.empty()) path = shell.projects + "/" + (proj["name"].str("project")) + ".vxp"; saveProject(path); }
     if (item("scene", "All projects")) leave();
-    if (item("rotate", "Turn the screen")) { const int t = (int)settings()["turn"].num(0), n = ImGui::GetMainViewport()->Size.x > ImGui::GetMainViewport()->Size.y ? 2 : 1; const int next = t ? (t == n ? 0 : n) : n; remember("turn", next); if (shell.turn) shell.turn(next); }
-    if (item("import", "Import a file")) { if (shell.pick) shell.pick(); else status(T("The file chooser is on the phone only")); }
-    if (item("save", "Give a copy away")) shareProject();
+    if (item("rotate", "Rotate screen")) { const int t = (int)settings()["turn"].num(0), n = ImGui::GetMainViewport()->Size.x > ImGui::GetMainViewport()->Size.y ? 2 : 1; const int next = t ? (t == n ? 0 : n) : n; remember("turn", next); if (shell.turn) shell.turn(next); }
+    if (item("import", "Import file")) { if (shell.pick) shell.pick(); else status(T("The file picker is only available on the phone")); }
+    if (item("save", "Share copy")) shareProject();
     if (!filmOn() && item("play", "Export the game")) showBuild = true;
     if (two) quality();
     if (two) ImGui::TableNextColumn(); else ImGui::Separator();
-    if (item("film", filmOn() ? "Make it a game…" : "Make it a film…")) askOtherKind = true;
+    if (item("film", filmOn() ? "Convert to game…" : "Convert to film…")) askOtherKind = true;
     if (filmOn()) {
-        if (item("camera", "Camera, clip, key")) sheet = "Film";
-        if (item("save", "Make a video")) room->showRender = true;
+        if (item("camera", "Camera, clip, keyframe")) sheet = "Film";
+        if (item("save", "Render video")) room->showRender = true;
         if (item("cube", "Record physics")) room->askPhysics = true;
         ImGui::Separator();
     }
     if (item("tree", "Hierarchy")) sheet = "Hierarchy";
-    if (item("light", "Light and weather")) wantLight = true;
-    if (item("cube", manyTaps ? "Select one at a time" : "Select several")) manyTaps = !manyTaps;
+    if (item("light", "Lighting and weather")) wantLight = true;
+    if (item("cube", manyTaps ? "Single selection" : "Multiple selection")) manyTaps = !manyTaps;
     if (item("grid", "Arrange")) showArrange = true;
-    if (item("console", "Check the scene")) { showCheck = true; checkedAt = -1; }
-    if (item("light", "Sky, light, picture")) sheet = "World";
-    if (item("image", "Files of the project")) sheet = "Project";
+    if (item("console", "Validate scene")) { showCheck = true; checkedAt = -1; }
+    if (item("light", "Sky, lighting, image")) sheet = "World";
+    if (item("image", "Project files")) sheet = "Project";
     if (!filmOn() && item("script", "Scripts")) sheet = "Scripts";
     if (!filmOn() && item("graph", "Blueprints and blocks")) sheet = "Graphs";
     if (!filmOn() && item("model", "Animations")) sheet = "Animation";
     if (item("console", "Console")) sheet = "Console";
     if (!filmOn() && item("grid", "Profiler")) sheet = "Profiler";
     if (item("sliders", "Settings")) sheet = "Settings";
-    if (!filmOn() && item("cube", "Lesson: the first game")) { sheet.clear(); startLesson(0); }
-    if (filmOn() && item("film", "Lesson: the first film")) { sheet.clear(); startLesson(1); }
+    if (!filmOn() && item("cube", "Tutorial: first game")) { sheet.clear(); startLesson(0); }
+    if (filmOn() && item("film", "Tutorial: first film")) { sheet.clear(); startLesson(1); }
     if (two) ImGui::EndTable(); else quality();
     ImGui::PopStyleVar();
 }
@@ -262,9 +262,9 @@ void Editor::phoneFrame(float dt) {
                 ImGui::SeparatorText("Effect");
                 for (int i = 0; i < 9; i++) { if (i % 3) ImGui::SameLine(); if (ImGui::Button(L(EFFECT_NAMES[i]), ImVec2(120, 0))) { addEntity(project::newEffect(proj, EFFECTS[i])); ImGui::CloseCurrentPopup(); } }
                 ImGui::Separator();
-                if (ImGui::Button("Lamp", ImVec2(160, 0))) { Json e = project::newEntity(proj, "light"); addEntity(e); ImGui::CloseCurrentPopup(); }
+                if (ImGui::Button("Light source", ImVec2(160, 0))) { Json e = project::newEntity(proj, "light"); addEntity(e); ImGui::CloseCurrentPopup(); }
                 ImGui::SameLine();
-                if (ImGui::Button("From the files", ImVec2(160, 0))) { sheet = "Project"; ImGui::CloseCurrentPopup(); }
+                if (ImGui::Button("From files", ImVec2(160, 0))) { sheet = "Project"; ImGui::CloseCurrentPopup(); }
                 ImGui::EndPopup();
             }
             ImGui::End();

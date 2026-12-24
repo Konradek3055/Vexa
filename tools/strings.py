@@ -113,6 +113,7 @@ def main():
         lacks = [t for t in have if not j["texts"].get(t)]
         extra = [t for t in j["texts"] if t not in have]
         wrong = [t for t, v in j["texts"].items() if v and conversions(t) != conversions(v) or "##" in v]
+        if j.get("base"): lacks = []                             # a variant: the rest is in the language it belongs to
         print(f"{p.stem} ({j['name']}): {len(have) - len(lacks)} of {len(have)} texts")
         for title, group, counts in (("lacks", lacks, p.stem in COMPLETE), ("not in the program any more", extra, True), ("other % than the original", wrong, True)):
             for t in group:

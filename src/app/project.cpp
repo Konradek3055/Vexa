@@ -273,13 +273,13 @@ std::string addFile(Json& proj, const std::string& projectPath, const std::strin
 
 Brought importUnity(Json& proj, const std::string& projectPath, const std::string& file) {
     Brought b;
-    if (projectPath.empty()) { b.error = "Save the project first: this brings many files"; return b; }
+    if (projectPath.empty()) { b.error = "Save the project before importing a Unity package"; return b; }
     return importUnity(proj, projectPath, file, convert::readUnity(file));
 }
 
 Brought importUnity(Json& proj, const std::string& projectPath, const std::string& file, const convert::UnityResult& r) {
     Brought b;
-    if (projectPath.empty()) { b.error = "Save the project first: this brings many files"; return b; }
+    if (projectPath.empty()) { b.error = "Save the project before importing a Unity package"; return b; }
     b.notes = r.notes;
     if (!r.error.empty()) { b.error = r.error; return b; }
     std::string stem = file.substr(file.find_last_of("/\\") + 1), folder;
