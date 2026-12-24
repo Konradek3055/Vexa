@@ -135,6 +135,7 @@ float seeps(float3 from, float3 dir, float len) {
         if (g.color.a < 0.999 || g.more.w < 1.001) { keep *= g.color.a < 0.999 ? 1.0 - c.a : 0.92 * g.more.z * luma(c.rgb); continue; }
         // a body, met twice: it gathers the light behind its middle and leaves its rim dark
         const RayTri t = RayTris[g.at.x + q.CandidatePrimitiveIndex()];
+        if (all(t.n[0] == t.n[1]) && all(t.n[0] == t.n[2])) { keep *= 0.96 * sqrt(saturate(g.more.z * luma(c.rgb))); continue; }      // a flat side gathers nothing: a block or a thick pane lets the light straight through
         const float2 b = q.CandidateTriangleBarycentrics();
         const float3 n = normalize(mul(rayNormal(t.n[0]) * (1.0 - b.x - b.y) + rayNormal(t.n[1]) * b.x + rayNormal(t.n[2]) * b.y, (float3x3)q.CandidateWorldToObject3x4()));
         const float k = saturate((g.more.w - 1.0) * 2.0), f = abs(dot(n, dir));
