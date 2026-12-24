@@ -573,7 +573,7 @@ void Editor::worldSettings() {
             ImGui::EndCombo();
         }
         if (!now.empty()) ch |= floatRow("Strength", env, "look_power", 1, 0.01f, 0, 1);
-        else ImGui::TextDisabled("Tables of other programs too: import a .cube file.");
+        else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Tables of other programs too: import a .cube file."); ImGui::PopTextWrapPos(); }
         ch |= floatRow("Red light around lamps", env, "halation", 0, 0.01f, 0, 1);
         ch |= floatRow("Reflections in the lens", env, "flare", 0, 0.01f, 0, 1);
         ch |= floatRow("Long lines of light", env, "streaks", 0, 0.01f, 0, 1);

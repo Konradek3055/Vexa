@@ -1166,7 +1166,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const bool first = v.aroundShown < 0;
         const float moved = first ? 1e9f : (fd.camPos - v.aroundFrom[v.aroundShown]).len();
         // a picture of its own for every sample of a film would be too much: only when the camera or the time went on
-        const bool all = first || moved > 8 || exact, need = !exact || first || moved > 0.2f || std::fabs(fd.time - v.aroundTime) > 0.15f;
+        const bool all = first || moved > 8 || exact, need = !exact || first || moved > 1 || std::fabs(fd.time - v.aroundTime) > 0.03f;
         const int make = v.aroundShown == 0 ? 1 : 0;
         for (int n = 0; need && n < (all ? 6 : 1); n++) {
             if (all && !n) v.aroundFace = 0;
