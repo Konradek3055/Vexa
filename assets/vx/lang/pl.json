@@ -745,7 +745,7 @@
   "Clear glass and water mirror what is around them, also what is not on the screen": "Przezroczyste szkło i woda odbijają otoczenie, także to, czego nie ma na ekranie",
   "Dark corners": "Ciemne kąty",
   "Ambient occlusion by rays: also from what the camera does not see": "Okluzja otoczenia promieniami: także od tego, czego kamera nie widzi",
-  "Soft shadows of all lamps": "Miękkie cienie wszystkich lamp",
+  "Soft shadows of all lamps": "Miękkie cienie lamp",
   "Every lamp has rays instead of a shadow map: soft far from the thing, sharp near it": "Każda lampa ma promienie zamiast mapy cieni: daleko od rzeczy miękko, blisko ostro",
   "Extras that no level has, not even path tracing": "Dodatki, których nie ma żaden poziom, nawet path tracing",
   "As it was at first": "Jak na początku",

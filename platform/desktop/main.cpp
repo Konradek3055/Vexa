@@ -293,8 +293,10 @@ static int runEditor(std::string path, std::string api, bool phone) {
         if (!getenv("VXE_GPU_DEBUG")) ImGui::GetIO().ConfigErrorRecoveryEnableTooltip = false;      // mistakes of ours are for the log
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = "vxengine_layout5.ini";                // other windows than in older versions: their files are left alone
-    bool firstRun = !fs::exists(io.IniFilename);
+    static const std::string layoutFile = utf8(userFolder() / "vxengine_layout5.ini");        // other windows than in older versions: their files are left alone
+    if (std::error_code none; !fs::exists(fs::u8path(layoutFile), none) && fs::exists("vxengine_layout5.ini", none)) fs::copy_file("vxengine_layout5.ini", fs::u8path(layoutFile), none);
+    io.IniFilename = layoutFile.c_str();
+    bool firstRun = !fs::exists(fs::u8path(layoutFile));
     applyLanguage();
     if (path.empty() && !phone && settings()["open_last"].boolean(false)) if (const std::string last = settings()["projects"][(size_t)0]["path"].str(); fs::exists(fs::u8path(last))) path = last;
     // System font with accented letters (since ImGui 1.92 glyphs are loaded on demand)

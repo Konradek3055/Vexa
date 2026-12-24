@@ -24,21 +24,7 @@ namespace vxe {
 
 using For = exporter::Target;             // Editor has a Target of its own
 
-std::string signingKeyFile() {
-    std::error_code ec;
-    fs::path p;
-#ifdef __ANDROID__
-    p = fs::current_path(ec);
-#elif defined(_WIN32)
-    if (const wchar_t* a = _wgetenv(L"APPDATA")) p = fs::path(a) / "VX Engine";
-#else
-    if (const char* c = getenv("XDG_CONFIG_HOME"); c && *c) p = fs::path(c) / "vxengine";
-    else if (const char* h = getenv("HOME")) p = fs::path(h) / ".config" / "vxengine";
-#endif
-    if (p.empty() || portable()) p = fs::current_path(ec);
-    fs::create_directories(p, ec);
-    return utf8(p / "signing_key.json");
-}
+std::string signingKeyFile() { return utf8(userFolder() / "signing_key.json"); }
 
 void showInFolder(const std::string& file) {
 #ifdef _WIN32
@@ -136,11 +122,14 @@ void Editor::exportDialog() {
             const char* names[] = {"auto", "vexa", "fsr", "xess", "dlss"};
             int u = 1;
             for (int i = 0; i < 5; i++) if (proj["settings"]["upscaler"].str("vexa") == names[i]) u = i;
-            if (ImGui::Combo("##upscaler", &u, by, 5)) { Json s = proj["settings"]; s.set("upscaler", std::string(names[u])); proj.set("settings", s); }
+            if (ImGui::Combo("##upscaler", &u, by, 5)) { Json s = proj["settings"]; s.set("upscaler", std::string(names[u])); proj.set("settings", s); dirty = true; }
             row("");
             ImGui::Checkbox("The upscalers beside the game (+140 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("A folder that has to stay beside the .exe. Without it the game uses the upscaling of the engine."); }
     }
     ImGui::EndDisabled();
+    // what was chosen stays with the project, however this window is closed
+    if (const Json now = o.json(); now.dump() != proj["export"].dump()) { proj.set("export", now); dirty = true; setTitle(); }
+    if (dirty && !busy && !ImGui::IsAnyItemActive() && !path.empty()) saveProject(path);
     ImGui::Dummy(ImVec2(0, 2));
     // ---- what happened
     ImGui::PushTextWrapPos(0);
@@ -165,7 +154,7 @@ void Editor::exportDialog() {
     }
     const float half = (ImGui::GetContentRegionAvail().x - 8) / 2;
     ImGui::BeginDisabled(busy);
-    if (ImGui::Button("Close", ImVec2(half, 40))) { proj.set("export", o.json()); if (!path.empty()) saveProject(path); ImGui::CloseCurrentPopup(); }
+    if (ImGui::Button("Close", ImVec2(half, 40))) { if (dirty && !path.empty()) saveProject(path); ImGui::CloseCurrentPopup(); }
     ImGui::SameLine(0, 8);
     ImGui::BeginDisabled(!wrong.empty() || !exportCan[exportTo] || o.title.empty());
     ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accentVec(1, 0.15f)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1));

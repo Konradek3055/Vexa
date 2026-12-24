@@ -851,6 +851,7 @@ void Editor::frame(float dt) {
     renderer.pace(dt, goal());
     bringing();
     if (!play) keepCopy();
+    if ((settingsAge += dt) > 3) { settingsAge = 0; saveSettings(); }             // not only at the end: the program may end badly
     lookAtFile();
     shell.busy = play || exporting.valid() || (filmOn() && (room->playing || room->maker));
     if (startSoon > 0 && --startSoon == 0) startPlay();

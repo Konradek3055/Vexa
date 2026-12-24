@@ -162,7 +162,7 @@ Project / Console / Animation (bottom). Toolbar: tools Q/W/E/R/T (T: all handles
 ### Settings and languages
 
 Edit → Settings (`Ctrl+,`), the same page on the first screen and in the menu of the phone: language, size of the interface, automatic copies, quality, upscaler, limits of
-frames, the mouse and the steps in the scene, the script editor, all keys. They lie in `vxengine_settings.json` beside the program. While something is not saved, a copy of the
+frames, the mouse and the steps in the scene, the script editor, all keys. They lie in `vxengine_settings.json` in the folder of the user (Windows: `%APPDATA%\VX Engine`), so a new version or a build of your own keeps them; a portable copy has them beside the program. While something is not saved, a copy of the
 project goes to `.vx/<project>.autosave.vxp` every few minutes; if the program ends badly, the editor offers it at the next start.
 
 The interface is written in English; other languages are files in `assets/vx/lang` (`pl.json`: Polish). A new one needs no code: `python3 tools/strings.py --todo de` prints

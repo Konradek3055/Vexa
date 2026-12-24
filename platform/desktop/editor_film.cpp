@@ -1418,6 +1418,16 @@ void Editor::filmDialogs() {
         } else {
             Json& g = filmJson();
             bool c = false;
+            // what was chosen for this film before, or for the last one
+            if (r.videoOf != r.name) {
+                r.videoOf = r.name;
+                const Json& v = g["video"].isObj() ? g["video"] : settings()["film_video"];
+                for (int i = 0; i < (int)kinds.size(); i++) if (v["codec"].str() == kinds[(size_t)i].codec) r.kind = i;
+                r.level = std::clamp((int)v["level"].num(r.level), 0, 3);
+                r.quality = std::clamp((int)v["quality"].num(r.quality), 10, 100);
+                r.rays = v["rays"].isNum() ? std::clamp((int)v["rays"].num(), 0, (int)RaysPath) : -1;
+                if (r.rays >= 0) for (int i = 0; i < RAY_PARTS; i++) r.rayParts.on[i] = (signed char)std::clamp((int)v["ray_parts"][(size_t)i].num(-1), -1, 1);
+            }
             static const std::vector<bool> able = [&] { std::vector<bool> v; for (const VideoKind& k : kinds) v.push_back(canVideo(k.codec)); return v; }();
             for (int i = 0; i < (int)kinds.size() && !able[(size_t)r.kind]; i++) if (able[(size_t)i]) r.kind = i;
             label("File");
@@ -1443,7 +1453,9 @@ void Editor::filmDialogs() {
             bool early = !settings()["film_careful"].boolean(false);
             if (ImGui::Checkbox("##early", &early)) remember("film_careful", !early);
             ImGui::SameLine();
+            ImGui::PushTextWrapPos(0);
             ImGui::TextDisabled("when more pictures change nothing one can see: two to three times faster");
+            ImGui::PopTextWrapPos();
             if (kinds[(size_t)r.kind].quality) { label("Quality of the file"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
             label("Only a part");
             ImGui::Checkbox("##part", &r.part);
@@ -1451,6 +1463,14 @@ void Editor::filmDialogs() {
                 float a = (float)r.recordFrom, b = (float)(r.recordTo > 0 ? r.recordTo : r.film.length);
                 ImGui::SameLine(); ImGui::SetNextItemWidth(110); if (ImGui::DragFloat("##pa", &a, 0.02f, 0, (float)r.film.length, "%.2f s")) r.recordFrom = a;
                 ImGui::SameLine(); ImGui::SetNextItemWidth(110); if (ImGui::DragFloat("##pb", &b, 0.02f, 0, (float)r.film.length, "%.2f s")) r.recordTo = b;
+            }
+            {
+                Json v = Json::object(), parts = Json::array();
+                for (int i = 0; i < RAY_PARTS; i++) parts.push((int)r.rayParts.on[i]);
+                v.set("codec", std::string(kinds[(size_t)r.kind].codec)); v.set("level", r.level); v.set("quality", r.quality);
+                if (dev.caps().rayQuery) { v.set("rays", r.rays); v.set("ray_parts", parts); }
+                else if (g["video"].has("rays")) { v.set("rays", g["video"]["rays"]); v.set("ray_parts", g["video"]["ray_parts"]); }       // chosen on another card
+                if (v.dump() != g["video"].dump() && !ImGui::IsAnyItemActive()) { g.set("video", v); remember("film_video", v); r.unsaved = true; }
             }
             const double long_ = r.part ? std::max(0.0, (r.recordTo > 0 ? r.recordTo : r.film.length) - r.recordFrom) : r.film.length;
             ImGui::TextDisabled("%d frames, %d pictures", (int)std::lround(long_ * r.film.fps), (int)std::lround(long_ * r.film.fps) * r.film.samples);

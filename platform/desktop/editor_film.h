@@ -73,6 +73,7 @@ struct FilmRoom {
     bool askPhysics = false, showRender = false, part = false, start = false, stopped = false;
     int recordAll = 0, kind = 0, level = 2, rays = -1, quality = 85;
     RayParts rayParts;
+    std::string videoOf;                // the film whose choices for the video these are
     double recordFrom = 0, recordTo = 0;
     std::unique_ptr<FilmMaker> maker;
     FilmOrder order;

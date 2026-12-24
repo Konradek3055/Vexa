@@ -25,8 +25,11 @@ float2 probeUv(int2 tile, float3 dir, int size) { return (tile * size + 1.0 + (f
 float4 probeBox(int box, float3 p, float3 n, float3 face, float3 v, float room) {
     const float gap = Probes[box].w;
     const float3 at = (p + face * (0.015 * gap) + v * min(0.3 * gap, room * 0.8)) / gap - 0.5, low = floor(at), f = at - low;
+    const float3 from = p + (dot(face, face) > 0.0 ? face * (0.006 + room * 0.001) : 0.0) + v * min(0.12 * gap, room * 0.5);        // a little on the way to the eye, where nothing stands
     float3 sum = 0.0;
-    float weight = 0.0;
+    float weight = 0.0, most = 0.0;
+    // where every point is doubted, as along the line where two walls meet, a ray to each of them tells which ones really see this place
+    [loop] for (int look = 0; look < 2; look++) {
     [loop] for (int k = 0; k < 8; k++) {
         const int3 o = int3(k & 1, k >> 1 & 1, k >> 2);
         const int3 cell = (int3)low + o;
@@ -43,7 +46,9 @@ float4 probeBox(int box, float3 p, float3 n, float3 face, float3 v, float room) 
         float w = side * side + 0.05;
         // along a wall the average is a little short: that much more is no wall in between
         const float over = r - m.x * 1.04 - 0.05 * gap;
-        if (over > 0.0) { const float vary = min(abs(m.x * m.x - m.y), 0.03 * gap * gap) + 0.0015 * gap * gap, c = vary / (vary + over * over); w *= max(c * c * c, 1e-8); }
+        most += w * t * (look == 0 ? 1.0 : 0.0);
+        if (look == 1) { const float3 way = here - from; const float len = length(way); if (blocked(from, way / max(len, 1e-4), len - 0.01)) w *= 1e-8; }
+        else if (over > 0.0) { const float vary = min(abs(m.x * m.x - m.y), 0.03 * gap * gap) + 0.0015 * gap * gap, c = vary / (vary + over * over); w *= max(c * c * c, 1e-8); }
         if (w < 0.2) w *= w * w * 25.0;                                          // hardly seen: not at all, or light would leak through walls
         const float behind = saturate(side * 2.0), b2 = behind * behind, b4 = b2 * b2;
         w = max(w, 1e-28) * t * max(b4 * b4, 1e-4);                              // points on the other side of the surface itself come last, also when every point is doubted
@@ -51,6 +56,9 @@ float4 probeBox(int box, float3 p, float3 n, float3 face, float3 v, float room) 
         if (l.a <= 0.0) continue;
         sum += sqrt(max(l.rgb, 0.0)) * w;                                        // dark and bright points mix as the eye sees them
         weight += w;
+    }
+    if (look == 1 || weight > 0.3 * most) break;
+    sum = 0.0; weight = 0.0;
     }
     if (weight < 1e-36) return 0.0;
     sum /= weight;

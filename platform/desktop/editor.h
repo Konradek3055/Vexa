@@ -442,6 +442,7 @@ private:
     void filmDrop();
     void setQuality(int level);
     void saveSettings() const;
+    float settingsAge = 0;
     void loadSettings();
     void renameMaterial(const std::string& from, const std::string& to);
     // ---- terrain and water
