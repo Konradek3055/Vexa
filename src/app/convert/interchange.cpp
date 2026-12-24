@@ -145,7 +145,7 @@ Bytes writeGlb(const Model& m) {
         t.set("source", (double)i);
         textures.push(t);
     }
-    bool strength = false, coat = false, sheen = false, through = false;
+    bool strength = false, coat = false, sheen = false, through = false, glass = false;
     for (const Material& a : m.materials) {
         Json o = Json::object(), p = Json::object(), ex = Json::object();
         const auto tex = [&](Json& to, const char* key, int t, float scale = 1) { if (t < 0) return; Json x = Json::object(); x.set("index", t); if (scale != 1) x.set("scale", (double)scale); to.set(key, x); };
@@ -163,9 +163,16 @@ Bytes writeGlb(const Model& m) {
         if (a.coat > 0) { more("KHR_materials_clearcoat", "clearcoatFactor", (double)a.coat); coat = true; }
         if (a.sheen > 0) { const float s[3] = {a.sheen, a.sheen, a.sheen}; more("KHR_materials_sheen", "sheenColorFactor", floats(s, 3)); sheen = true; }
         if (a.through > 0) { more("KHR_materials_diffuse_transmission", "diffuseTransmissionFactor", (double)a.through); through = true; }
+        if (a.glass > 0) {
+            more("KHR_materials_transmission", "transmissionFactor", (double)a.glass);
+            more("KHR_materials_ior", "ior", (double)a.bend);
+            if (a.bend > 1.001f) more("KHR_materials_volume", "thicknessFactor", 1.0);
+            glass = true;
+        }
         if (ex.size()) o.set("extensions", ex);
         materials.push(o);
     }
+    if (glass) for (const char* n : {"KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_volume"}) used.push(n);
     if (strength) used.push("KHR_materials_emissive_strength");
     if (coat) used.push("KHR_materials_clearcoat");
     if (sheen) used.push("KHR_materials_sheen");

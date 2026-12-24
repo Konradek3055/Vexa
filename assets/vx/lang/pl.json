@@ -1140,6 +1140,12 @@
   "Nothing is wrong here": "Wszystko w porządku",
   "Found: %d": "Znaleziono: %d",
   "(the scene has changed)": "(scena się zmieniła)",
-  "Let it go": "Odepnij"
+  "Let it go": "Odepnij",
+  "Glass": "Szkło",
+  "Bends the light": "Załamuje światło",
+  "Flakes": "Drobinki",
+  "Light goes straight through its body: glass, crystal, ice. With ray tracing it is bent as in a real one": "Światło przechodzi prosto przez bryłę: szkło, kryształ, lód. Z ray tracingiem załamuje się jak w prawdziwej",
+  "1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond": "1 cienka szyba, 1.31 lód, 1.33 woda, 1.5 szkło, 2.4 diament",
+  "Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it": "Maleńkie lusterka w lakierze, jak w samochodach. Najlepiej wygląda pod bezbarwnym lakierem"
  }
 }

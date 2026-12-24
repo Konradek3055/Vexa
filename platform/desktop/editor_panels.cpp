@@ -24,7 +24,7 @@ namespace vxe {
 
 namespace {
 
-const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "height_map", "relief", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern", "pattern_color", "pattern_scale", "lit"};
+const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "height_map", "relief", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color", "pattern_scale", "lit"};
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water", "decal"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water", "Decal"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
@@ -294,6 +294,12 @@ void Editor::inspector() {
         more("Clear coat", "coat", T("A layer of varnish: paint of cars, lacquered wood, glazed clay"));
         more("Light through it", "light_through", T("Leaves, skin, wax, paper and thin cloth: they glow when the light is behind them"));
         more("Velvet", "velvet", T("Fibres that stand up: cloth, moss, dust. Bright at the edges"));
+        more("Glass", "glass", T("Light goes straight through its body: glass, crystal, ice. With ray tracing it is bent as in a real one"));
+        if (e["glass"].num(0) > 0) {
+            ch |= floatRow("Bends the light", e, "bend", 1.5f, 0.005f, 1, 2.6f);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond");
+        }
+        more("Flakes", "flakes", T("Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it"));
         ch |= comboRow("Pattern", e, "pattern", PATTERNS, PATTERN_NAMES, 11, "");
         if (!e["pattern"].str().empty()) {
             ch |= colorRow("Pattern color", e, "pattern_color", "#00000040", true);

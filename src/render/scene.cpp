@@ -87,9 +87,9 @@ struct FrameBlock {                     // the same as Frame in shaders/common.h
     float cascadeEnd[4], cascadeTexel[4];
     F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world, around, probes[2];
 };
-struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2; uint32_t flags[4]; };
+struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2, extra; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
-static_assert(sizeof(InstanceData) == 192 && sizeof(LightData) == 64);
+static_assert(sizeof(InstanceData) == 208 && sizeof(LightData) == 64);
 enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384 };
 
 float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
@@ -293,7 +293,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -531,6 +531,92 @@ void SceneRenderer::updateSky(const FrameData& fd) {
 
 // ---------------------------------------------------------------------------------------------- rays
 
+/** Things that glow, as lamps: a ball of light, a line of it for a long one. What has its glow in a picture counts when most of the picture glows. Large areas are left to the rays of the bounced light. */
+std::vector<Light> SceneRenderer::glowLamps(const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures) {
+    std::vector<Light> out;
+    for (size_t i = 0; i < fd.items.size() && out.size() < 256; i++) {
+        const Item3D& it = fd.items[i];
+        const Material& m = it.mat;
+        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.boneOffset >= 0 || m.kind || !it.lit || m.unlit || it.color.a < 0.5f || (it.emissive <= 0 && m.emissive.r + m.emissive.g + m.emissive.b <= 0)) continue;
+        const F4 base = lin(it.color, 1);
+        float part[3] = {1, 1, 1}, share = 1;
+        if (m.texEmissive >= 0 && (size_t)m.texEmissive < textures.size()) {
+            const TextureData& t = textures[(size_t)m.texEmissive];
+            auto& known = own->glowOf[m.texEmissive];
+            if (known.version != t.version) {
+                known = {t.version, {0, 0, 0}, 0};
+                const size_t n = (size_t)t.w * (size_t)t.h, step = std::max<size_t>(1, n / 4096);
+                size_t count = 0;
+                if (t.rgba.size() >= n * 4) for (size_t k = 0; k < n; k += step, count++) { float most = 0; for (size_t c = 0; c < 3; c++) { const float x = lin((float)t.rgba[k * 4 + c] / 255); known.rgb[c] += x; most = std::max(most, x); } known.share += most > 0.05f; }
+                if (count) { for (float& c : known.rgb) c /= (float)count; known.share /= (float)count; }
+            }
+            for (int c = 0; c < 3; c++) part[c] = known.rgb[c];
+            share = known.share;
+        }
+        if (share < 0.3f) continue;                                     // the lights of a car that is one mesh: where they are is not known
+        const float L[3] = {(m.emissive.r * part[0] + base.x * it.emissive) * 2, (m.emissive.g * part[1] + base.y * it.emissive) * 2, (m.emissive.b * part[2] + base.z * it.emissive) * 2};
+        const float bright = std::max({L[0], L[1], L[2]});
+        if (bright < 0.02f) continue;
+        Mesh& g = own->meshes[(size_t)it.mesh];
+        boundsOf(g, meshes[(size_t)it.mesh]);
+        V3 side[3] = {it.model.dir(V3(g.size.x, 0, 0)), it.model.dir(V3(0, g.size.y, 0)), it.model.dir(V3(0, 0, g.size.z))};
+        std::sort(side, side + 3, [](const V3& a, const V3& b) { return a.len() > b.len(); });
+        const float a = side[0].len(), b = std::max(side[1].len(), 0.002f), c = side[2].len();
+        if (b > 2.5f || a > 40) continue;
+        const bool tube = a > b * 1.8f;
+        const float area = (a * b + b * c + c * a) * 0.5f * (g.count > 72 ? 0.8f : 1.0f), power = bright * area / 16;       // what is seen of it from the side, on the average
+        if (power < 2e-5f) continue;
+        own->glowed[i] = 1;
+        const V3 middle = it.model.point(g.mid);
+        Light l;
+        l.pos = middle;
+        for (float* q : {&l.color.r, &l.color.g, &l.color.b}) *q = std::pow(std::max(L[q - &l.color.r], 0.0f) / bright, 1 / 2.2f);
+        l.intensity = power;
+        l.range = std::clamp(std::sqrt(power * 16 / 0.004f), 0.6f, 30.0f) + (tube ? a * 0.5f : 0);
+        l.inner = area * 0.008f / (tube ? a / b : 1) + 0.0002f;
+        l.outer = std::clamp(b * 0.5f, 0.004f, 1.2f);
+        if (tube) { l.dir = side[0] * (1 / a); l.color.a = a - b * 0.5f; } else { l.dir = V3(0, 1, 0); l.color.a = 0; }        // a: how long the line of light is
+        l.type = 2;
+        out.push_back(l);
+    }
+    return out;
+}
+
+/** The box around a mesh. */
+void SceneRenderer::boundsOf(SceneAssets::Mesh& g, const MeshData& md) {
+    if (g.measured) return;
+    g.measured = true;
+    V3 lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
+    for (size_t i = 0; i + 7 < md.verts.size(); i += 8) { const V3 p(md.verts[i], md.verts[i + 1], md.verts[i + 2]); lo = V3(std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)); hi = V3(std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)); }
+    if (md.verts.size() >= 8) { g.size = hi - lo; g.mid = (hi + lo) * 0.5f; }
+}
+
+/** Is this mesh a body without holes? Only in one does light that went in come out again. */
+bool SceneRenderer::solid(SceneAssets::Mesh& g, const MeshData& md) {
+    if (g.closed >= 0) return g.closed > 0;
+    std::unordered_map<uint64_t, uint32_t> at;
+    std::vector<uint32_t> same(md.verts.size() / 8);
+    boundsOf(g, md);
+    const V3 lo = g.mid - g.size * 0.5f;
+    const float k = 20000 / std::max(1e-9f, std::max({g.size.x, g.size.y, g.size.z}));
+    for (size_t i = 0; i < same.size(); i++) {
+        uint64_t key = 0;
+        for (int c = 0; c < 3; c++) key = key << 21 | (uint64_t)(uint32_t)std::lround((md.verts[i * 8 + (size_t)c] - (c == 0 ? lo.x : c == 1 ? lo.y : lo.z)) * k);
+        same[i] = at.emplace(key, (uint32_t)i).first->second;
+    }
+    // every edge belongs to as many triangles in one direction as in the other
+    std::unordered_map<uint64_t, int> edges;
+    for (size_t t = 0; t + 2 < md.idx.size(); t += 3) {
+        const uint32_t p[3] = {same[(size_t)md.idx[t]], same[(size_t)md.idx[t + 1]], same[(size_t)md.idx[t + 2]]};
+        if (p[0] == p[1] || p[1] == p[2] || p[2] == p[0]) continue;
+        for (int e = 0; e < 3; e++) { const uint32_t a = p[e], b = p[(e + 1) % 3]; edges[(uint64_t)std::min(a, b) << 32 | std::max(a, b)] += a < b ? 1 : -1; }
+    }
+    size_t open = 0;
+    for (auto& [e, n] : edges) open += n != 0;
+    g.closed = !edges.empty() && open * 100 <= edges.size();                    // a small mistake in the model is none
+    return g.closed > 0;
+}
+
 /** The small copy of a texture for the rays: its layer, -1 = none. */
 int SceneRenderer::rayLayer(int tex, std::vector<TextureData>& t) {
     if (tex < 0 || tex >= (int)t.size() || t[(size_t)tex].w < 1 || t[(size_t)tex].rgba.empty()) return -1;
@@ -542,8 +628,13 @@ int SceneRenderer::rayLayer(int tex, std::vector<TextureData>& t) {
     return (int)l.size() - 1;
 }
 
+static float bendOf(const Material& m) { return m.bend > 0 ? std::clamp(m.bend, 1.0f, 4.0f) : 1.5f; }
+
 void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures) {
-    struct Thing { F4 color, emissive, uv; int32_t at[4]; };
+    // numbers in pictures (bumps, roughness) lie among the colours, which the card reads as light
+    static const std::vector<uint8_t> asLight = [] { std::vector<uint8_t> t(256); for (int i = 0; i < 256; i++) { const double x = i / 255.0; t[(size_t)i] = (uint8_t)std::lround(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1 / 2.4) - 0.055)); } return t; }();
+    seeThrough = false;
+    struct Thing { F4 color, emissive, uv, more, pattern; int32_t at[4], maps[4]; };       // as RayThing in raylib.hlsl
     std::vector<Thing> things;
     std::vector<RayThing> scene;
     for (auto& [b, x] : own->bent) { dev.destroy(x); if (b) dev.destroy(b); }
@@ -556,7 +647,9 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         own->rayTrisOnCard = SIZE_MAX;
     }
     for (const Item3D& it : fd.items) {
-        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind >= 2 || it.color.a < 0.999f || it.mat.alpha == 2) continue;
+        const size_t nth = (size_t)(&it - fd.items.data());
+        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind >= 2 || it.color.a <= 0.002f) continue;
+        const bool clear = it.color.a < 0.999f || it.mat.alpha == 2 || it.mat.glass > 0.01f;                   // seen by rays that look into mirrors and through glass, and it takes a part of the sun
         const bool bends = it.boneOffset >= 0;
         const bool unlit = !it.lit || it.mat.unlit;
         if (unlit && !it.castShadow) continue;                                                // a painted sky
@@ -586,7 +679,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         if (bends ? !g.hasTris : !g.shape) {
             if (!bends) { g.shape = dev.rayShape(g.verts, (int)(md.verts.size() / 8), g.index, g.count); if (!g.shape) continue; }
             g.hasTris = true;
-            g.rayTri = (uint32_t)(own->rayTris.size() / 6);
+            g.rayTri = (uint32_t)(own->rayTris.size() / 7);
             auto normal = [](const float* n) {
                 const float k = std::fabs(n[0]) + std::fabs(n[1]) + std::fabs(n[2]), inv = k > 1e-9f ? 1 / k : 0;
                 float x = n[0] * inv, z = n[2] * inv;
@@ -601,50 +694,59 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
             for (size_t k = 0; k + 2 < md.idx.size(); k += 3) {
                 for (size_t j = 0; j < 3; j++) own->rayTris.push_back(normal(&md.verts[(size_t)md.idx[k + j] * 8 + 3]));
                 for (size_t j = 0; j < 3; j++) { const float* q = &md.verts[(size_t)md.idx[k + j] * 8 + 6]; own->rayTris.push_back(half(q[0]) | half(q[1]) << 16); }
+                // where the picture's u goes on this triangle; the lowest bit: v goes the other way round
+                const float *a = &md.verts[(size_t)md.idx[k] * 8], *b = &md.verts[(size_t)md.idx[k + 1] * 8], *c = &md.verts[(size_t)md.idx[k + 2] * 8];
+                const V3 e1(b[0] - a[0], b[1] - a[1], b[2] - a[2]), e2(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+                const float u1 = b[6] - a[6], v1 = b[7] - a[7], u2 = c[6] - a[6], v2 = c[7] - a[7], det = u1 * v2 - u2 * v1;
+                const V3 tu = e1 * v2 - e2 * v1;
+                const float dir[3] = {det < 0 ? -tu.x : tu.x, det < 0 ? -tu.y : tu.y, det < 0 ? -tu.z : tu.z};
+                own->rayTris.push_back((normal(dir) & ~1u) | (det < 0 ? 1u : 0u));
             }
         }
         const Material& m = it.mat;
         Thing t;
         t.color = lin(it.color, it.color.a);
-        if (m.pattern > 0) {
-            const F4 pc = lin(m.patColor, m.patColor.a);
-            const float k = pc.w * (m.pattern == 2 || m.pattern == 5 ? 0.12f : 0.5f);
-            t.color.x += (pc.x - t.color.x) * k; t.color.y += (pc.y - t.color.y) * k; t.color.z += (pc.z - t.color.z) * k;
-        }
+        if (m.pattern > 0) t.pattern = lin(m.patColor, m.patColor.a);
         const int color = rayLayer(m.kind == 1 ? m.texFar : m.texAlbedo, textures), glow = m.kind == 1 ? -1 : rayLayer(m.texEmissive, textures);
         t.emissive = {m.emissive.r * 2 + t.color.x * it.emissive * 2, m.emissive.g * 2 + t.color.y * it.emissive * 2, m.emissive.b * 2 + t.color.z * it.emissive * 2, m.alpha == 1 ? m.cutoff : -1};
         if (unlit) { t.emissive.x += t.color.x; t.emissive.y += t.color.y; t.emissive.z += t.color.z; t.color.x = t.color.y = t.color.z = 0; }
-        t.uv = {m.uvScale[0], m.uvScale[1], m.texMR >= 0 ? 0 : m.metal, m.texMR >= 0 ? 1 : m.rough};
-        t.at[0] = (int32_t)g.rayTri; t.at[1] = color; t.at[2] = glow; t.at[3] = 0;
+        const int shine = m.kind == 1 ? -1 : rayLayer(m.texMR, textures), bumps = m.kind == 1 ? -1 : rayLayer(m.texNormal, textures);
+        t.uv = {m.uvScale[0], m.uvScale[1], m.texMR >= 0 && shine < 0 ? 0 : m.metal, m.texMR >= 0 && shine < 0 ? 1 : m.rough};
+        t.more = {m.normalScale, std::clamp(m.coat, 0.0f, 1.0f), m.glass > 0.01f ? std::clamp(m.glass, 0.0f, 1.0f) : clear ? 1 - it.color.a : 0, m.glass > 0.01f && solid(g, md) ? bendOf(m) : 1};
+        t.at[0] = (int32_t)g.rayTri; t.at[1] = color; t.at[2] = glow; t.at[3] = bumps;
+        t.maps[0] = shine; t.maps[1] = m.pattern; std::memcpy(&t.maps[2], &m.patScale, 4); t.maps[3] = (clear ? 1 : 0) | (nth < own->glowed.size() && own->glowed[nth] ? 2 : 0);
         RayThing r;
         r.shape = bends ? bentNow : g.shape;
         rows(it.model, r.row);
         r.id = (uint32_t)things.size();
-        r.mask = it.castShadow ? 3 : 1;                                                       // 1: seen, 2: throws shadows
-        r.opaque = m.alpha != 1;
+        r.mask = clear ? it.castShadow && !unlit ? 12 : 4 : it.castShadow ? (t.maps[3] & 2 ? 3 : 19) : 1;            // 1: seen, 2: throws shadows, 16: and does not glow; what is see-through: 4 seen in mirrors, 8 takes a part of the light
+        r.opaque = m.alpha != 1 && !clear;
+        seeThrough |= (r.mask & 8) != 0;
         scene.push_back(r);
         things.push_back(t);
     }
     if (own->rayTriBuf && own->rayTrisOnCard != own->rayTris.size()) { dev.destroy(own->rayTriBuf); own->rayTriBuf = nullptr; }
     if (!own->rayTriBuf) {
-        static const uint32_t none[6] = {};
-        own->rayTriBuf = own->rayTris.empty() ? dev.buffer(BufUse::Storage, 24, 24, none) : dev.buffer(BufUse::Storage, own->rayTris.size() * 4, 24, own->rayTris.data());
+        static const uint32_t none[7] = {};
+        own->rayTriBuf = own->rayTris.empty() ? dev.buffer(BufUse::Storage, 28, 28, none) : dev.buffer(BufUse::Storage, own->rayTris.size() * 4, 28, own->rayTris.data());
         own->rayTrisOnCard = own->rayTris.size();
     }
-    const int size = quality.rayLevel >= RaysUltra ? 512 : 256;                 // what rays see of a texture
+    // what rays see of a texture: as fine as there is room for all of them
+    const size_t many = own->rayLayers.size();
+    const int size = quality.rayLevel >= RaysUltra ? many <= 40 ? 1024 : many <= 128 ? 512 : 256 : quality.rayLevel >= RaysHigh && many <= 64 ? 512 : 256;
     if (!own->rayColors || own->rayColors->d.w != size || own->rayLayers.size() > layersBefore) {
         const int layers = std::max(2, (int)(own->rayLayers.size() + 7) / 8 * 8);
         if (own->rayColors) dev.destroy(own->rayColors);
         std::vector<uint8_t> px((size_t)size * size * 4 * (size_t)layers, 255);
         for (size_t l = 0; l < own->rayLayers.size(); l++) {
             const TextureData& t = textures[(size_t)own->rayLayers[l].first];
-            uint8_t* o = &px[l * size * size * 4];
+            uint8_t* o = &px[l * (size_t)size * (size_t)size * 4];
             for (int y = 0; y < size; y++) for (int x = 0; x < size; x++, o += 4) {
                 // the average of up to 4 × 4 pixels under this one
                 const int x0 = x * t.w / size, x1 = std::max(x0 + 1, (x + 1) * t.w / size), y0 = y * t.h / size, y1 = std::max(y0 + 1, (y + 1) * t.h / size), sx = std::max(1, (x1 - x0) / 4), sy = std::max(1, (y1 - y0) / 4);
                 int sum[4] = {}, n = 0;
                 for (int b = y0; b < y1; b += sy) for (int a = x0; a < x1; a += sx, n++) for (int c = 0; c < 4; c++) sum[c] += t.rgba[((size_t)b * (size_t)t.w + (size_t)a) * 4 + (size_t)c];
-                for (int c = 0; c < 4; c++) o[c] = (uint8_t)(sum[c] / n);
+                for (int c = 0; c < 4; c++) o[c] = t.srgb || c == 3 ? (uint8_t)(sum[c] / n) : asLight[sum[c] / n];
             }
         }
         own->rayColors = dev.texture({size, size, Format::SRGBA8, 1, layers, SAMPLED, false, "textures for rays"}, px.data());
@@ -659,7 +761,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
     const Set* mat = nullptr;
     int lastMesh = -1;
     for (const Batch& b : batches) {
-        if (kind == 0 ? !b.casts || b.blended : kind == 3 ? !b.blended : kind == 4 ? false : b.blended) continue;
+        if (kind == 0 ? !b.casts || b.blended : kind == 3 ? !b.blended || b.glass : kind == 4 ? false : kind >= 6 ? !b.glass : b.blended) continue;
         const Mesh& m = own->meshes[(size_t)b.mesh];
         PipeDesc d;
         d.layout = b.skinned ? Layout::MeshSkin : Layout::Mesh;
@@ -673,6 +775,8 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
             if (kind == 1) { d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
             else if (kind == 2) d.cmp = Cmp::Equal;
             else if (kind == 3) { d.cmp = Cmp::GreaterEqual; d.blend = Blend::Alpha; }
+            else if (kind == 7) { d.ps = quality.rays ? "glassRayPs" : "glassPs"; d.cmp = Cmp::Equal; }
+            else if (kind == 6) { d.ps = "glassMotionPs"; d.color = {Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
             else if (kind == 5) { d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; }
         }
         bool first = true;
@@ -682,7 +786,8 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
                 Pipeline* p = dev.pipeline(d);
                 if (p != bound) { dev.bind(p); bound = p; }
                 if (kind != 4 && (kind != 0 || b.cut)) {
-                    std::vector<View> v(5);
+                    std::vector<View> v(kind == 7 ? 7 : 5);
+                    if (kind == 7) { v[5] = behindGlass; v[6] = depthBehind; }
                     for (int k = 0; k < 5; k++) { Texture* t = texture(b.tex[k], textures); v[(size_t)k] = t ? t : k == 1 ? flatNormal : dev.white(); }
                     Set* s = dev.set(1, v);
                     if (s != mat) { dev.bind(s); mat = s; }
@@ -701,7 +806,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         int from = -1, last = -1, lod = 0;
         for (int i = b.first; i < b.first + b.count; i++) {
             const Sphere& s = spheres[(size_t)i];
-            const bool seen = (s.always || sees(planes, s.c, s.r)) && (kind != 0 || s.casts) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
+            const bool seen = (s.always || sees(planes, s.c, s.r)) && (kind != 0 || (s.casts && !(lampShadow && s.glows))) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
             if (!seen) { stats.culled++; if (from >= 0 && (i - last > 3 || kind == 4)) { run(from, last + 1, lod); from = -1; } continue; }
             const int mine = kind == 0 || kind == 5 ? s.shadowLod : s.lod;
             if (from >= 0 && mine != lod) { run(from, last + 1, lod); from = -1; }
@@ -836,10 +941,10 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (it.mesh < 0 || (size_t)it.mesh >= meshes.size() || it.color.a <= 0.002f || !mesh((size_t)it.mesh, meshes[(size_t)it.mesh]).verts) continue;
         if (it.mat.kind == 2) { waters.push_back((int)i); continue; }
         if (it.mat.kind == 3) { decals.push_back((int)i); continue; }
-        const bool blended = it.mat.alpha == 2 || it.color.a < 0.999f;
+        const bool glass = it.mat.glass > 0.01f && it.mat.kind == 0, blended = it.mat.alpha == 2 || it.color.a < 0.999f || glass;
         uint64_t k = ((uint64_t)it.mesh + 1) << 32;
         for (int t : {it.mat.texAlbedo, it.mat.texNormal, it.mat.texMR, it.mat.texEmissive, it.mat.texOcc}) k = (k ^ (uint64_t)(t + 2)) * 0x9E3779B97F4A7C15ull, k ^= k >> 31;
-        k = k << 4 | (uint64_t)(it.boneOffset >= 0) << 2 | (uint64_t)(it.mat.alpha == 1) << 1 | (uint64_t)!it.mat.doubleSided;
+        k = k << 4 | (uint64_t)glass << 3 | (uint64_t)(it.boneOffset >= 0) << 2 | (uint64_t)(it.mat.alpha == 1) << 1 | (uint64_t)!it.mat.doubleSided;
         order.push_back({(k & ~(1ull << 63)) | (uint64_t)blended << 63, (int)i, it.depth});
     }
     std::sort(order.begin(), order.end(), [](const Order& a, const Order& b) {
@@ -858,6 +963,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             for (size_t k = 0; k < fresh.size(); k++) if (made[k].version >= 0) own->prepared[fresh[k]] = std::move(made[k]);
         }
     }
+    // what glows lights what is around it: with rays every such thing is a lamp as large as it is. Rays that are thrown by chance would seldom find a small one
+    std::vector<Light> glowing;
+    own->glowed.assign(fd.items.size(), 0);
+    const bool glowRays = quality.rays && quality.rayLamps > 4;
+    if (glowRays || (quality.level >= 2 && fd.shadowMap)) glowing = glowLamps(fd, meshes, textures);
     std::vector<InstanceData> inst(order.size());
     const auto byte = [](float x) { return (uint32_t)(std::clamp(x, 0.0f, 1.0f) * 255 + 0.5f); };
     batches.clear();
@@ -876,7 +986,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const bool blended = order[n].key >> 63, skinned = it.boneOffset >= 0 && g.skin;
         const int tex[5] = {m.texAlbedo, m.texNormal, m.texMR, m.texEmissive, m.texOcc};
         if (n == 0 || order[n].key != lastKey) {
-            batches.push_back({it.mesh, {tex[0], tex[1], tex[2], tex[3], tex[4]}, (int)n, 0, skinned, m.alpha == 1, !m.doubleSided, false, blended});
+            batches.push_back({it.mesh, {tex[0], tex[1], tex[2], tex[3], tex[4]}, (int)n, 0, skinned, m.alpha == 1, !m.doubleSided, false, blended, (order[n].key >> 3 & 1) != 0});
             lastKey = order[n].key;
         }
         Batch& b = batches.back();
@@ -894,6 +1004,15 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.emissive.x = m.emissive.r; o.emissive.y = m.emissive.g; o.emissive.z = m.emissive.b;                                  // already light
         o.pattern = lin(m.patColor, m.patColor.a);
         o.pattern2 = {(float)m.pattern, m.patScale, m.uvScale[0], m.uvScale[1]};
+        o.extra.w = std::clamp(m.flakes, 0.0f, 1.0f);
+        if (b.glass) {
+            Mesh& own_ = own->meshes[(size_t)it.mesh];
+            const bool whole = solid(own_, meshes[(size_t)it.mesh]);
+            const V3 x = it.model.dir(V3(own_.size.x, 0, 0)), y = it.model.dir(V3(0, own_.size.y, 0)), z = it.model.dir(V3(0, 0, own_.size.z));
+            o.extra.x = std::clamp(m.glass, 0.0f, 1.0f);
+            o.extra.y = whole ? bendOf(m) : 1;
+            o.extra.z = std::max(1e-4f, std::min({x.len(), y.len(), z.len()}));
+        }
         uint32_t f = 0;
         const uint32_t bits[5] = {HAS_COLOR, HAS_NORMAL, HAS_MR, HAS_EMISSIVE, HAS_OCC};
         for (int k = 0; k < 5; k++) if (texture(tex[k], textures)) f |= bits[k];
@@ -915,6 +1034,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         }
         const float s = std::sqrt(std::max({it.model.dir(V3(1, 0, 0)).dot(it.model.dir(V3(1, 0, 0))), it.model.dir(V3(0, 1, 0)).dot(it.model.dir(V3(0, 1, 0))), it.model.dir(V3(0, 0, 1)).dot(it.model.dir(V3(0, 0, 1)))}));
         spheres[n] = {it.model.point(g.center), g.radius * s, it.castShadow, it.selected, skinned};
+        spheres[n].glows = own->glowed[(size_t)order[n].item] != 0;
         if (g.lodCount > 1) {
             // the error in pixels at the nearest point of the object
             const float dist = std::max(NEAR, (spheres[n].c - fd.camPos).len() - spheres[n].r), px1 = py * (float)H * 0.5f * s / dist;
@@ -1013,7 +1133,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     struct Lamp { const Light* l; float score; int map; };
     std::vector<Lamp> lamps;
     const std::vector<float> camPlanes = planesOf(fb.viewProjStill, false);
-    for (const Light& l : fd.lights) {
+    for (const std::vector<Light>* list : {&fd.lights, (const std::vector<Light>*)&glowing}) for (const Light& l : *list) {
         if (l.range <= 0 || l.intensity <= 0 || (!sees(camPlanes, l.pos, l.range) && !(quality.rays && (l.pos - fd.camPos).len() < l.range + 25))) continue;
         const float d = std::max(1.0f, (l.pos - fd.camPos).len());
         lamps.push_back({&l, l.intensity * l.range / d * (l.type == 1 ? 1.5f : 1.0f), -1});
@@ -1026,7 +1146,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     for (Lamp& l : lamps) {
         const Light& L = *l.l;
         const int need = L.type == 1 ? 1 : 6;
-        if (fd.shadowMap && L.shadow && !quality.raySoftLamps && (int)lampVP.size() + need <= quality.lampMaps) {
+        if (fd.shadowMap && L.shadow && (L.type != 2 || !glowRays) && !quality.raySoftLamps && (int)lampVP.size() + need <= quality.lampMaps) {
             l.map = (int)lampVP.size();
             const V3 dirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
             const float n = 0.15f, half = need == 1 ? std::acos(std::clamp(L.outer, 0.05f, 0.9999f)) * 1.04f : 0.7853982f * 1.012f, t = 1 / std::tan(half);
@@ -1042,6 +1162,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const V3 d = L.dir.norm();
         o.dir = {d.x, d.y, d.z, (float)L.type};
         o.cone = {L.inner, L.outer, (float)l.map, L.shadow && l.map < 0 && rayLamps-- > 0 ? quality.raySoftLamps ? 0.14f : 0.06f : 0.0f};
+        if (L.type == 2) { o.dir.w = -1; o.color.w = L.color.a; o.cone.x = L.inner; if (o.cone.w > 0) o.cone.w = L.outer; else if (l.map < 0) o.color = {}; }          // a thing that glows; without a ray its light would go through walls
         ld.push_back(o);
     }
     stats.lights = (int)lamps.size();
@@ -1263,7 +1384,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     if (sunRays) {
         Texture *before = v.shade[(v.now + 1) & 1], *now = v.shade[v.now & 1], *far = v.far[(v.now + 1) & 1];
-        const float k[16] = {(float)quality.sunRays, v.hasLast && !v.fresh ? 1.0f : 0.0f, 0, 0, 1 / (float)W, 1 / (float)H};
+        const float k[16] = {(float)quality.sunRays, v.hasLast && !v.fresh ? 1.0f : 0.0f, seeThrough ? 1.0f : 0.0f, 0, 1 / (float)W, 1 / (float)H};
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[7] = own->rayColors;
         full("sunRayPs", in, k, sizeof k, {v.shadeNew}, Format::RGBA16F, Blend::Off, "sunlight by rays");
@@ -1290,7 +1411,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     } else if (bounced) {
         Texture *before = v.bounce[(v.now + 1) & 1], *beforeMeta = v.bounceMeta[(v.now + 1) & 1], *now = v.bounce[v.now & 1], *meta = v.bounceMeta[v.now & 1];
         const float bw = (float)now->d.w, bh = (float)now->d.h;
-        float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, (float)quality.bounces, quality.rayLevel == RaysPath ? 72.0f : 26.0f, exact ? 1.0f : 0.0f, bw, bh};
+        float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, (float)quality.bounces, quality.rayLevel == RaysPath ? 72.0f : 26.0f, exact ? 1.0f : 0.0f, bw, bh, glowing.empty() ? 5.0f : 1.0f};
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[5] = skyBlur; in[6] = before; in[8] = skyDiffuse;
         if (quality.rayBounce) { in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.last;
@@ -1445,18 +1566,45 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         }
         dev.endPass();
     }
-    const bool blended = !batches.empty() && batches.back().blended;
-    if (blended || !fd.particles.empty()) {
+    const bool blended = std::any_of(batches.begin(), batches.end(), [](const Batch& b) { return b.blended && !b.glass; }), glasses = std::any_of(batches.begin(), batches.end(), [](const Batch& b) { return b.glass; });
+    const auto clearPass = [&](const char* name, bool under) {
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Keep}};
         p.depth = {v.depth, 0, 0, Load::Keep};
         p.depthReadOnly = true;
         p.reads = litReads;
         p.reads.push_back(v.depth);
-        p.name = "transparent";
+        if (under) { p.reads.push_back(v.under); p.reads.push_back(v.underDepth); }
+        p.name = name;
         dev.pass(p);
         dev.bind(dev.set(0, lit));
+    };
+    if (blended) {
+        clearPass("transparent", false);
         drawBatches(fd, textures, camPlanes, 3, COLOR, Format::D32F);
+        dev.endPass();
+    }
+    if (glasses) {
+        // bodies of glass: the picture so far is what is seen through them. First how near they are, so that of two sides of a bottle the nearer one is drawn
+        if (!v.under) v.under = dev.texture({v.w, v.h, COLOR, 1, 1, SAMPLED | TARGET, false, "under water"});
+        if (!v.underDepth) v.underDepth = dev.texture({v.w, v.h, Format::R32F, 1, 1, SAMPLED | TARGET, false, "behind glass"});
+        full("copyPs", {v.color}, nullptr, 0, {v.under}, COLOR, Blend::Off, "glass");
+        full("copyDepthPs", {v.depth}, nullptr, 0, {v.underDepth}, Format::R32F, Blend::Off, "glass");
+        PassDesc p;
+        p.color = {{v.motion, 0, 0, Load::Keep}};
+        p.depth = {v.depth, 0, 0, Load::Keep};
+        p.name = "glass";
+        dev.pass(p);
+        dev.bind(dev.set(0, lit));
+        drawBatches(fd, textures, camPlanes, 6, Format::RG16F, Format::D32F);
+        dev.endPass();
+        behindGlass = v.under; depthBehind = v.underDepth;
+        clearPass("glass", true);
+        drawBatches(fd, textures, camPlanes, 7, COLOR, Format::D32F);
+        dev.endPass();
+    }
+    if (!fd.particles.empty()) {
+        clearPass("particles", false);
         if (!fd.particles.empty()) {
             struct P { V3 at; float size; F4 c; float far; };
             std::vector<P> ps;

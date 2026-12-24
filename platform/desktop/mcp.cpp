@@ -49,7 +49,7 @@ const Tool TOOLS[] = {
     {"objects_get", "Read objects", "All fields of objects. Without ids: all objects of the scene, and its environment (sky, sun, fog, picture). search: only those with this text in the name, tag, model or script; fields: only these fields (a large scene stays short).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}},"search":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}}}})", true},
     {"objects_add", "Add objects", "Adds objects to a scene and returns their ids. Fields: name, shape (cube sphere plane cylinder cone pyramid disc torus capsule water decal) or model (an asset), pos, rot, scale [x,y,z], color \"#rrggbb\", "
-     "texture, normal_map, height_map (white is high) with relief (depth 0-1), roughness, metal, emissive, coat (varnish 0-1), light_through (leaves, skin, wax 0-1), velvet (cloth 0-1), pattern (checker grid noise stripes bricks wood tiles stone concrete metal), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
+     "texture, normal_map, height_map (white is high) with relief (depth 0-1), roughness, metal, emissive, coat (varnish 0-1), light_through (leaves, skin, wax 0-1), velvet (cloth 0-1), glass (0-1) with bend (1 thin pane, 1.5 glass, 2.4 diamond), flakes (car paint 0-1), pattern (checker grid noise stripes bricks wood tiles stone concrete metal), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
      "parent (id), script (name of a class), tag, visible, shadow, animation (a clip of the model), sound.",
      R"({"type":"object","properties":{"scene":{"type":"string"},"objects":{"type":"array","items":{"type":"object"}}},"required":["objects"]})", false},
     {"objects_change", "Change objects", "Changes fields of objects; what is not given stays. null removes a field. The fields are those of objects_add.",
@@ -608,7 +608,7 @@ private:
 
     /** Fields that nothing reads are most often misspelled. */
     void strange(const Json& objects, Json& r) {
-        static const std::vector<std::string> known = {"id", "name", "shape", "model", "pos", "rot", "scale", "color", "texture", "normal_map", "height_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "pattern", "pattern_color",
+        static const std::vector<std::string> known = {"id", "name", "shape", "model", "pos", "rot", "scale", "color", "texture", "normal_map", "height_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color",
             "pattern_scale", "uv_scale", "material", "body", "mass", "bounce", "friction", "gravity", "damping", "spin_damping", "collider", "trigger", "upright", "fast", "light", "light_color", "intensity", "range", "spot_angle", "parent", "parent_bone", "script", "props",
             "tag", "visible", "shadow", "lit", "animation", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "locked", "group", "prefab", "terrain", "grass", "layers"};
         Json odd = Json::object();

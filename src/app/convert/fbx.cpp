@@ -78,6 +78,7 @@ std::string readFbx(const Bytes& file, const std::string& name, const Finder& fi
         if (seen < 0.999) a.alpha = 2;
         else if (p.opacity.texture && p.opacity.texture_enabled) a.alpha = 1;
         a.twoSided = m->features.double_sided.enabled || a.alpha == 1;
+        if (real && p.transmission_factor.has_value && p.transmission_factor.value_real > 0.01) { a.glass = (float)std::min(p.transmission_factor.value_real, (ufbx_real)1); a.bend = p.specular_ior.has_value ? (float)std::clamp(p.specular_ior.value_real, (ufbx_real)1, (ufbx_real)4) : 1.5f; }
         a.coat = p.coat_factor.has_value ? (float)std::clamp(p.coat_factor.value_real, (ufbx_real)0, (ufbx_real)1) : 0;
         materials[m] = (int)out.materials.size();
         out.materials.push_back(a);

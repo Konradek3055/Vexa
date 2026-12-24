@@ -1,5 +1,8 @@
 // Objects of the scene: depth and normals first, then light. One draw covers all instances of a mesh with the same textures.
 #include "common.hlsl"
+#ifndef RAYS
+#include "patterns.hlsl"
+#endif
 
 struct Instance {
     float4 row0, row1, row2;            // model → world
@@ -9,6 +12,7 @@ struct Instance {
     float4 emissive;                    // linear; w: alpha below which the pixel is left out
     float4 pattern;                     // linear colour, strength
     float4 pattern2;                    // kind, scale, texture scale
+    float4 extra;                       // glass: how much goes through, how strongly it is bent, how thick (m); flakes in the paint
     uint4 flags;                        // bits (see below), first bone, clear coat + light through it * 256 + velvet * 65536 (each 0 to 255), first bone in the last frame
 };
 static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384;
@@ -36,6 +40,7 @@ StructuredBuffer<float4x4> SpotMatrix : PASS(15);
 #ifdef RAYS
 Texture2D SunRays : PASS(8);
 #define HAS_LIGHTS
+#define SKY(dir, blur) (EnvSpecular.SampleLevel(Clamp, dir, blur).rgb * SkyBottom.w)
 #include "raylib.hlsl"
 #endif
 
@@ -140,90 +145,7 @@ VsOut meshVs(VsIn v, uint inst : SV_InstanceID) {
     return o;
 }
 
-float patternMask(int kind, float scale, float3 p, float3 n) {
-    const float3 an = abs(n);
-    float2 uv = an.y > an.x && an.y > an.z ? p.xz : (an.x > an.z ? p.zy : p.xy);
-    uv *= scale;
-    const float2 w = max(fwidth(uv), 1e-4);                 // far away the pattern melts into its average instead of flickering
-    const float far = saturate(max(w.x, w.y) * 1.5 - 0.2);
-    float m = 0.0, mean = 0.5;
-    if (kind == 1) { const float2 c = floor(uv); m = fmod(abs(c.x + c.y), 2.0); }
-    else if (kind == 2) { const float2 g = abs(frac(uv) - 0.5); m = smoothstep(0.46 - max(w.x, w.y) * 0.5, 0.48 + max(w.x, w.y) * 0.5, max(g.x, g.y)); mean = 0.08; }
-    else if (kind == 3) { m = fbm(p * scale * 2.0); }
-    else if (kind == 4) { m = step(0.5, frac(uv.x)); }
-    else if (kind == 5) { float2 b = uv * float2(1.0, 2.0); b.x += step(1.0, fmod(abs(floor(b.y)), 2.0)) * 0.5; const float2 g = frac(b); m = step(0.92, max(g.x, g.y)); mean = 0.15; }
-    else if (kind == 6) { const float r = length(p.xz * scale * 3.0) + fbm(p * 4.0) * 2.0; m = smoothstep(0.3, 0.7, frac(r)) * 0.8 + fbm(p * float3(1.0, 12.0, 1.0)) * 0.2; }
-    else if (kind == 8) { m = smoothstep(0.35, 0.75, fbm(p * scale * 1.7)); mean = 0.4; }
-    else if (kind == 9) { m = smoothstep(0.4, 0.8, fbm(p * scale * 0.9)); mean = 0.35; }
-    else if (kind == 10) { m = smoothstep(0.55, 0.85, fbm(p * scale * 2.4)); mean = 0.25; }
-    else if (kind == 7) { const float2 g = abs(frac(uv) - 0.5); m = smoothstep(0.40, 0.46, max(g.x, g.y)) * 0.8 + hash13(floor(float3(uv, 0.0))) * 0.2; mean = 0.35; }
-    return lerp(m, mean, kind == 3 ? 0.0 : far);
-}
-
-/** The body of a pattern: x height 0 … 1, y brightness, z how much rougher, w darkness in the gaps. */
-float4 patternRelief(int kind, float scale, float3 p, float3 n) {
-    const float3 an = abs(n);
-    float2 uv = an.y > an.x && an.y > an.z ? p.xz : (an.x > an.z ? p.zy : p.xy);
-    const float side = an.y > an.x && an.y > an.z ? 1.0 : an.x > an.z ? 2.0 : 3.0;
-    uv *= scale;
-    if (kind == 5) {
-        float2 b = uv * float2(1.0, 2.0);
-        b.x += step(1.0, fmod(abs(floor(b.y)), 2.0)) * 0.5;
-        const float2 cell = floor(b), g = frac(b);
-        const float edge = min(min(g.x, 0.92 - g.x) * 1.0, min(g.y, 0.92 - g.y) * 0.5);
-        const float r = hash13(float3(cell, side)), grain = noise3(float3(uv * 26.0, side)) * 0.5 + noise3(float3(uv * 61.0, side)) * 0.3;
-        const float body = smoothstep(0.0, 0.045, edge - 0.012 * noise3(float3(uv * 14.0, side)));
-        return float4(body * (0.72 + 0.2 * r) + grain * 0.2, lerp(1.0, 0.72 + 0.46 * r, body) * (0.86 + 0.28 * grain), (1.0 - body) * 0.2 + grain * 0.12, (1.0 - body) * 0.55);
-    }
-    if (kind == 6) {
-        // planks along x, the grain of the wood in them
-        const float row = floor(uv.y * 1.6), across = frac(uv.y * 1.6), r = hash13(float3(row, side, 3.0));
-        const float along = uv.x * 0.45 + r * 7.0, joint = abs(frac(along) - 0.5) * 2.0;
-        const float edge = min(min(across, 1.0 - across) * 0.6, (1.0 - joint) * 1.1);
-        const float body = smoothstep(0.0, 0.02, edge), r2 = hash13(float3(row, floor(along), side));
-        const float fibre = noise3(float3(uv.x * 3.0 + r2 * 40.0, uv.y * 46.0, side)) * 0.6 + noise3(float3(uv.x * 9.0, uv.y * 130.0, side)) * 0.4;
-        return float4(body * 0.8 + fibre * 0.14, lerp(0.35, (0.74 + 0.4 * r2) * (0.8 + 0.38 * fibre), body), (fibre - 0.5) * 0.25 + (1.0 - body) * 0.3, (1.0 - body) * 0.7);
-    }
-    if (kind == 7) {
-        const float2 cell = floor(uv), g = abs(frac(uv) - 0.5);
-        const float edge = 0.5 - max(g.x, g.y), r = hash13(float3(cell, side)), body = smoothstep(0.035, 0.075, edge);
-        const float cloud = fbm(float3(uv * 2.6 + r * 19.0, side));
-        return float4(body * (0.9 + 0.06 * r), lerp(0.75, (0.84 + 0.24 * r) * (0.86 + 0.28 * cloud), body), lerp(0.35, (cloud - 0.55) * 0.3 - 0.08, body), (1.0 - body) * 0.5);
-    }
-    if (kind == 8) {
-        // natural stone: cells of a crooked grid
-        const float2 q = uv + 0.22 * float2(noise3(float3(uv * 1.7, 1.0)), noise3(float3(uv * 1.7, 5.0)));
-        const float2 id = floor(q), f = frac(q);
-        float a = 9.0, b = 9.0, r = 0.0;
-        [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) {
-            const float2 o = float2(x, y), c = id + o;
-            const float2 at = o + 0.5 + 0.36 * (float2(hash13(float3(c, 1.7)), hash13(float3(c, 6.1))) * 2.0 - 1.0);
-            const float d = length(at - f);
-            if (d < a) { b = a; a = d; r = hash13(float3(c, 9.4)); } else b = min(b, d);
-        }
-        const float body = smoothstep(0.03, 0.16, b - a), grain = fbm(float3(uv * 7.0, side + r * 9.0));
-        return float4(body * (0.62 + 0.3 * r) + grain * 0.3, lerp(0.42, (0.7 + 0.5 * r) * (0.7 + 0.6 * grain), body), 0.1 * grain, (1.0 - body) * 0.7);
-    }
-    if (kind == 9) {
-        // concrete: clouds, pores, seams of the boards
-        const float cloud = fbm(float3(uv * 1.3, side)), fine = noise3(float3(uv * 38.0, side)), pore = smoothstep(0.8, 0.9, noise3(float3(uv * 21.0, side + 4.0)));
-        const float2 g = abs(frac(uv * 0.5) - 0.5);
-        const float seam = smoothstep(0.492, 0.498, max(g.x, g.y));
-        return float4(0.8 - pore * 0.35 - seam * 0.5 + fine * 0.05, (0.78 + 0.42 * cloud) * (1.0 - 0.25 * pore) * (1.0 - 0.35 * seam), fine * 0.06, pore * 0.4 + seam * 0.4);
-    }
-    if (kind == 10) {
-        // brushed metal plates with rivets
-        const float2 cell = floor(uv), f = frac(uv), g = abs(f - 0.5);
-        const float edge = 0.5 - max(g.x, g.y), r = hash13(float3(cell, side)), body = smoothstep(0.006, 0.022, edge);
-        const float rivet = smoothstep(0.034, 0.02, length(g - 0.43)), brushed = noise3(float3(r > 0.5 ? uv.x * 4.0 : uv.x * 190.0, r > 0.5 ? uv.y * 190.0 : uv.y * 4.0, side));
-        const float dirt = fbm(float3(uv * 3.1, side));
-        return float4(body * 0.7 + rivet * 0.3 + brushed * 0.02, lerp(0.35, (0.9 + 0.12 * r) * (0.75 + 0.45 * dirt), body), (brushed - 0.5) * 0.16 + (1.0 - dirt) * 0.18, (1.0 - body) * 0.6);
-    }
-    const float a = fbm(p * scale * 5.0), b = noise3(p * scale * 34.0);           // noise: uneven ground
-    return float4(a * 0.7 + b * 0.18, 0.84 + 0.3 * a, (b - 0.5) * 0.1, saturate(0.45 - a) * 0.6);
-}
-
-struct Surface { float3 base; float alpha; float3 n; float3 face; float rough, metal, occ; float3 emissive; float coat, thin, velvet; float buried; };         // buried: how much of the sun its own relief takes away
+struct Surface { float3 base; float alpha; float3 n; float3 face; float rough, metal, occ; float3 emissive; float coat, thin, velvet; float buried; float glass, bend, thick; float3 behind; float flakes; float3 flake; };         // buried: how much of the sun its own relief takes away
 
 /** Normal map without tangents in the mesh: a frame from the derivatives on the screen. */
 float3 perturb(float3 N, float3 p, float2 uv, float3 tn) {
@@ -350,7 +272,7 @@ Surface objectAt(VsOut i, bool front) {
     float worn = 0.0;
     if (kind > 0) {
         const float3 ln = normalize(i.localNormal);
-        s.base = lerp(s.base, I.pattern.rgb, saturate(patternMask(kind, I.pattern2.y, i.local, ln)) * I.pattern.a);
+        s.base = lerp(s.base, I.pattern.rgb, saturate(patternMask(kind, I.pattern2.y, i.local, ln, max(fwidth(patternUv(i.local, ln) * I.pattern2.y), 1e-4))) * I.pattern.a);
         if (kind >= 5 || kind == 3) {
             // bricks, planks and tiles have a body: edges, unevenness, one a little different from the next
             float4 h0 = patternRelief(kind, I.pattern2.y, i.local, ln);
@@ -379,6 +301,14 @@ Surface objectAt(VsOut i, bool front) {
     }
     s.metal = I.surface.y;
     s.coat = (I.flags.z & 255) / 255.0; s.thin = (I.flags.z >> 8 & 255) / 255.0; s.velvet = (I.flags.z >> 16 & 255) / 255.0;
+    if (I.extra.w > 0.0) {
+        // tiny mirrors in the paint, each a little askew; far away only their sheen is left
+        const float3 q = i.local / 0.0013, cell = floor(q);
+        const float pixel = max(length(ddx(i.world)), length(ddy(i.world))), near = saturate(1.7 - pixel / 0.0013 * 0.8);
+        s.flakes = I.extra.w;
+        s.flake = near > 0.0 ? normalize(n + (float3(hash13(cell), hash13(cell + 17.0), hash13(cell + 41.0)) - 0.5) * 0.85) : 0.0;
+        s.flake *= near;
+    }
     if (I.flags.x & HAS_MR) { const float4 mr = pick(MetalRoughTex, i.uv, uv, gx, gy, deep); s.rough *= mr.g; s.metal *= mr.b; }
     if (kind < 5 && kind != 3) s.occ = 1.0;
     if (I.flags.x & HAS_OCC) s.occ = pick(OcclusionTex, i.uv, uv, gx, gy, deep).r;
@@ -606,6 +536,13 @@ float3 shade(Surface s, float3 V, float3 L, float3 F0, float3 radiance, float si
         const float e = 1.0 / 0.35, fuzz = (2.0 + e) * pow(max(1.0 - NdH * NdH, 1e-4), e * 0.5) / (2.0 * PI);
         o = o * (1.0 - 0.35 * s.velvet) + s.velvet * lerp(s.base, 1.0, 0.25) * fuzz * 0.6 / (4.0 * (NdL + NdV - NdL * NdV));
     }
+    if (s.flakes > 0.0) {
+        const float3 tint = lerp(s.base, 1.0, 0.3);
+        const float dm = NdH * NdH * (0.10 - 1.0) + 1.0;                        // all of them together: a soft metal
+        o = o * (1.0 - 0.45 * s.flakes) + tint * s.flakes * (0.10 / (PI * dm * dm) * 0.32 / max(NdL + NdV, 0.2));
+        const float many = dot(s.flake, s.flake);
+        if (many > 0.0) { const float h = saturate(dot(s.flake / sqrt(many), H)), df = h * h * (0.0009 - 1.0) + 1.0; o += tint * s.flakes * many * min(0.0009 / (PI * df * df), 40.0) * 0.10; }
+    }
     o *= NdL;
     if (s.coat > 0.0) {                                                        // varnish: smooth, over everything, of the shape alone
         const float cL = saturate(dot(s.face, L)), cV = max(dot(s.face, V), 1e-3), cH = saturate(dot(s.face, H)), c2 = max(0.000013, size);
@@ -635,14 +572,21 @@ float3 envBrdf(float3 F0, float rough, float NdV) {
 #ifdef RAYS
 /** What is seen in a direction, by one ray. */
 float3 seenFrom(float3 from, float3 dir, float2 px) {
-    const RayHit h = trace(from, dir, 150.0);
-    if (h.t < 0.0) return EnvSpecular.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w;
+    float3 keep = 1.0, gain = 0.0;
+    const RayHit h = look(from, dir, 150.0, ign(px + 13.0, Look.w), keep, gain);
+    if (h.t < 0.0) return gain + keep * EnvSpecular.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w;
     const float3 p = from + dir * h.t;
     const float3 l = h.emissive + h.base * (straightLight(h, p, ign(px + 13.0, Look.w)) + EnvDiffuse.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.3);
     const float dist = length(p - CamPos.xyz), f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
-    return min(lerp(l, Fog.rgb, f * f * (3.0 - 2.0 * f)), 24.0);
+    return gain + keep * min(lerp(l, Fog.rgb, f * f * (3.0 - 2.0 * f)), 24.0);
 }
 #endif
+
+/** How much of the light a smooth surface throws back (Fresnel, exact). slow: the index of refraction. */
+float mirrored(float c, float slow) {
+    const float g = sqrt(max(slow * slow - 1.0 + c * c, 0.0)), a = (g - c) / (g + c), b = (c * (g + c) - 1.0) / (c * (g - c) + 1.0);
+    return saturate(0.5 * a * a * (1.0 + b * b));
+}
 
 /** What is around, as a surface with this roughness mirrors it: the things near the camera where a cube of them was drawn, and the sky behind them. */
 float3 surroundings(float3 world, float3 dir, float rough, float3 sky, float open, float2 px) {
@@ -674,12 +618,13 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
     const float3 toCam = CamPos.xyz - world;
     const float dist = length(toCam);
     const float3 V = toCam / max(dist, 1e-5);
-    float3 col = s.emissive;
+    float3 col = s.emissive, behind = 0.0;
     float alpha = s.alpha;
     if (flags & UNLIT) col += s.base;
     else {
         const float2 uv = px * Screen.zw;
-        const float3 F0 = lerp(0.04, s.base, s.metal);
+        const float slow = s.bend > 1.001 ? s.bend : 1.5;
+        const float3 F0 = lerp(s.glass > 0.0 ? (slow - 1.0) * (slow - 1.0) / ((slow + 1.0) * (slow + 1.0)) : 0.04, s.base, s.metal);
         // what a rough metal loses at the first bounce comes out after the second (Fdez-Agüera, Turquin)
         const float NoV = saturate(dot(s.n, V));
         const float3 whole = envBrdf(1.0, s.rough, NoV), again = 1.0 + F0 * (1.0 / max(whole.x, 0.05) - 1.0);
@@ -693,7 +638,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             float sh = cascadeShadow(world, s.face, dist, px) * cloudShade(world);
 #ifdef RAYS
             // the rays know every small thing; the maps those that rays do not see: figures that are bent by bones
-            if (More.z > 0.0 && (flags & BLENDED) == 0) sh = min(sh, SunRays.SampleLevel(Point, uv, 0).x);
+            if (More.z > 0.0 && (flags & BLENDED) == 0) { const float r = SunRays.SampleLevel(Point, uv, 0).x; sh = min(sh, r) * max(r, 1.0); }          // more than all of it: a lens of glass
 #endif
             if ((flags & BLENDED) == 0) sh *= Contact.SampleLevel(Point, uv, 0);
             if (through > 0.0) col += s.base * SunColor.rgb * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
@@ -706,30 +651,36 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         const uint first = entry >> 8, count = entry & 255;
         [loop] for (uint k = 0; k < count; k++) {
             const Light l = Lights[LightList[first + k]];
-            const float3 d = l.pos.xyz - world;
+            const bool thing = l.dir.w < -0.5;                      // something that glows: near it, it is as bright as it is
+            const float3 mid = l.pos.xyz - world;
+            float much = 0.0;
+            const float3 d = thing && l.color.w > 0.0 ? alongTube(mid, l.dir.xyz, l.color.w, l.cone.x, much) : mid;
             const float r = length(d);
             const float3 L = d / max(r, 1e-4);
             const float x = r / l.pos.w;
             float att = saturate(1.0 - x * x * x * x);
-            att = att * att / (r * r * 0.25 + 0.6);
+            att *= att;
+            att = much > 0.0 ? att * much : att / (r * r * 0.25 + (thing ? l.cone.x : 0.6));
             if (l.dir.w > 0.5) att *= smoothstep(l.cone.y, l.cone.x, dot(-L, l.dir.xyz));
             if (att <= 0.0) continue;
             if (s.thin > 0.0) col += inside(s, V, L, l.color.rgb * att * 4.0) * (l.cone.z >= 0.0 && dot(s.face, L) <= 0.0 ? 0.6f : 1.0f);
             if (l.cone.z >= 0.0) {
                 int map = (int)l.cone.z;
-                if (l.dir.w < 0.5) { const float3 m = abs(d); map += m.x > m.y && m.x > m.z ? (d.x < 0.0 ? 0 : 1) : m.y > m.z ? (d.y < 0.0 ? 2 : 3) : (d.z < 0.0 ? 4 : 5); }
+                if (l.dir.w < 0.5) { const float3 m = abs(mid); map += m.x > m.y && m.x > m.z ? (mid.x < 0.0 ? 0 : 1) : m.y > m.z ? (mid.y < 0.0 ? 2 : 3) : (mid.z < 0.0 ? 4 : 5); }
                 att *= spotShadow(map, world, s.face, px);
             }
 #ifdef RAYS
             else if (l.cone.w > 0.0 && dot(s.n, L) > 0.0) {         // no map for this lamp: a ray to a point in it
                 const float2 u = spread(px + k * 17.0, Look.w);
                 const float c = u.x * 2.0 - 1.0, q = sqrt(1.0 - c * c), a = u.y * 6.2831853;
-                const float3 to = d + float3(q * cos(a), q * sin(a), c) * l.cone.w - s.face * 0.015;
+                const float3 to = (much > 0.0 ? mid + l.dir.xyz * ((frac(u.x * 7.13 + u.y) - 0.5) * l.color.w) : d) + float3(q * cos(a), q * sin(a), c) * l.cone.w - s.face * 0.015;
                 const float rr = length(to);
-                if (blocked(world + s.face * 0.015, to / rr, rr - l.cone.w - 0.07)) continue;
+                if (blocked(world + s.face * (thing ? 0.006 : 0.015), to / rr, rr - l.cone.w * (thing ? 1.8 : 1.0) - (thing ? 0.004 : 0.07), thing ? 16 : 2)) continue;
             }
 #endif
-            col += shade(s, V, L, F0, l.color.rgb * att * 4.0, min(0.0009 / (r * r + 0.01), 0.05) + 0.00002, again);       // as large as a bulb
+            // as large as a bulb; a thing that glows is seen itself in what is smooth
+            if (thing) { Surface dull = s; dull.coat = 0.0; col += shade(dull, V, L, F0, l.color.rgb * att * 4.0, saturate(l.cone.w * l.cone.w / (r * r + 0.0001)) * 0.3, again * smoothstep(0.25, 0.6, s.rough)); }
+            else col += shade(s, V, L, F0, l.color.rgb * att * 4.0, min(0.0009 / (r * r + 0.01), 0.05) + 0.00002, again);
         }
         // light from the surroundings
         const float NdV = saturate(dot(s.n, V));
@@ -761,7 +712,16 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         } else if (Look.z > 0.0 && (flags & BLENDED) == 0) { const float4 ssr = Reflections.SampleLevel(Clamp, uv, 0); spec = lerp(spec, ssr.rgb, ssr.a * Look.z); }
         if (s.thin > 0.0) around += EnvDiffuse.SampleLevel(Clamp, -s.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.35 * s.thin * ao;      // the sky behind it
         if (s.velvet > 0.0) around += irr * Ambient.rgb * SkyBottom.w * ao * s.velvet * pow(1.0 - NdV, 3.0) * 1.2;
+        if (s.flakes > 0.0) around = lerp(around, EnvSpecular.SampleLevel(Clamp, R, 3.2).rgb * SkyBottom.w * lerp(1.0, Ambient.rgb, 0.5) * open * ao, s.flakes * 0.5);
         const float3 deep = s.base * (1.0 - s.metal) * (1.0 - E) * around;
+        if (s.glass > 0.0) {
+            const float F = lerp(mirrored(NdV, slow), E.g, smoothstep(0.1, 0.6, s.rough));
+#ifdef RAYS
+            if (s.rough < 0.5) spec = lerp(seenFrom(world + s.face * 0.012, dot(R, s.face) > 0.0 ? R : reflect(-V, s.face), px), spec, smoothstep(0.2, 0.5, s.rough));
+#endif
+            col += deep + spec * F;
+            behind = s.behind * (1.0 - F);
+        } else
 #ifdef RAYS
         if (AirSun.w > 0.5 && (flags & BLENDED) != 0 && s.rough < 0.5) {
             // glass: what it mirrors is as strong as it is, however clear the glass itself may be
@@ -777,7 +737,8 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
     const float f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
     float3 fog = Fog.rgb;
     if (Air.x > 0.5) fog = EnvSpecular.SampleLevel(Clamp, normalize(float3(-V.x, max(-V.y, 0.03), -V.z)), 1.5).rgb;       // far things take the colour of the sky behind them
-    col = lerp(col, fog, f * f * (3.0 - 2.0 * f));
+    const float thick = f * f * (3.0 - 2.0 * f);
+    col = lerp(col, fog, thick) + behind * (1.0 - thick);           // what is behind has its fog already
     col = clean(col);
     if ((flags & BLENDED) == 0) alpha = 0.0;            // alpha of the picture: how much of it is see-through, for the anti-aliasing
     return float4(col, alpha);
@@ -787,6 +748,114 @@ float4 litPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     const Surface s = surfaceAt(i, front);
     return light(s, i.world, i.now.w, i.pos.xy, Instances[i.id].flags.x, 0.0);
 }
+
+#ifndef GRASS
+// ---- bodies of glass: light goes in, is bent, is swallowed a little by the colour, and comes out on the other side, bent again. SceneColor and SceneDepth: the picture without them
+
+/** The picture in the direction of a ray that left the glass: what the screen shows there, else what a ray finds. */
+float3 onScreen(float3 p, float need, out bool good) {
+    const float4 q = mul(ViewProjStill, float4(p, need < 0.0 ? 0.0 : 1.0));
+    const float2 uv = toUv(q.xy / max(q.w, 1e-5));
+    good = false;
+    if (q.w <= 1e-5 || any(uv < 0.001) || any(uv > 0.999)) return 0.0;
+    const float d = SceneDepth.SampleLevel(Point, uv, 0);
+    good = need < 0.0 ? d <= 0.0 : d > 0.0 && abs(distanceOf(d) - q.w) < need;
+    return SceneColor.SampleLevel(Clamp, uv, 0).rgb;
+}
+float3 behindGlass(Surface s, float3 tint, float3 world, float3 V, float3 middle, float2 px) {
+    float3 n = s.n;
+    if (s.rough > 0.06) {                                           // frosted: every ray meets another small face
+        const float3 u = chance(px, Look.w, 31);
+        const float a = s.rough * s.rough, c = sqrt((1.0 - u.x) / (1.0 + (a * a - 1.0) * u.x)), q = sqrt(max(1.0 - c * c, 0.0)), t = u.y * 6.2831853;
+        const float3 x = normalize(abs(n.y) < 0.9 ? cross(n, float3(0, 1, 0)) : cross(n, float3(1, 0, 0))), y = cross(n, x);
+        n = normalize(x * (q * cos(t)) + y * (q * sin(t)) + n * c);
+        if (dot(n, V) < 0.05) n = s.n;
+    }
+    const float dist = length(CamPos.xyz - world);
+    float3 dir = s.bend > 1.001 ? refract(-V, n, 1.0 / s.bend) : -V, at = world, keep = 1.0;
+    float inside = s.bend > 1.001 ? 0.0 : s.thick;
+#ifdef RAYS
+    if (s.bend > 1.001) {
+        at -= s.face * (0.0008 + dist * 0.0003);
+        [loop] for (int k = 0; k < 6; k++) {
+            const RayHit h = trace(at, dir, 60.0, 5, false);
+            if (h.t < 0.0) break;
+            inside += h.t;
+            at += dir * h.t;
+            if (h.clear < 0.01) {                                   // something stands in the glass
+                bool good;
+                const float3 c = onScreen(at, 0.02 * dist + 0.01, good);
+                const float3 l = good ? c : h.emissive + h.base * (straightLight(h, at, ign(px + 29.0, Look.w)) + EnvDiffuse.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.3);
+                return l * exp(log(max(tint, 0.004)) * inside / s.thick);
+            }
+            if (!h.back) { at += dir * 0.001; continue; }
+            const float3 out_ = refract(dir, h.face, s.bend);
+            if (dot(out_, out_) < 0.5) { dir = reflect(dir, h.face); at += h.face * 0.0006; continue; }        // it is thrown back into the glass
+            dir = normalize(out_);
+            at -= h.face * 0.002;
+            break;
+        }
+    } else at -= s.face * 0.004;
+    const float3 swallow = exp(log(max(tint, 0.004)) * min(inside / s.thick, 6.0));
+    float3 gain = 0.0;
+    const RayHit h = look(at, dir, 200.0, ign(px + 29.0, Look.w), keep, gain);
+    bool good;
+    if (h.t < 0.0) {
+        const float3 c = onScreen(dir, -1.0, good);
+        return swallow * (gain + keep * (good ? c : EnvSpecular.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w));
+    }
+    const float3 p = at + dir * h.t;
+    const float3 c = onScreen(p, 0.012 * length(p - CamPos.xyz) + 0.02, good);
+    if (good) return swallow * (gain + keep * c);
+    const float3 l = h.emissive + h.base * (straightLight(h, p, ign(px + 29.0, Look.w)) + EnvDiffuse.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.3);
+    return swallow * (gain + keep * min(l, 24.0));
+#else
+    if (s.bend > 1.001) {
+        // without rays every body is taken for a ball around its middle: that turns the picture over as a real one does
+        const float3 to = middle - world;
+        inside = clamp(2.0 * dot(dir, to), s.thick * 0.15, s.thick * 1.2);
+        at = world + dir * inside;
+        const float3 out_ = refract(dir, normalize(middle - at), s.bend);
+        dir = dot(out_, out_) > 0.5 ? normalize(out_) : dir;
+    }
+    // along the ray until it is behind what the picture shows
+    const float2 uv = px * Screen.zw;
+    float far = max(distanceOf(SceneDepth.SampleLevel(Point, uv, 0)) - mul(ViewProjStill, float4(at, 1.0)).w, 0.1);
+    float2 q = uv;
+    bool sky = false;
+    [unroll] for (int k = 0; k < 4; k++) {
+        const float4 c = mul(ViewProjStill, float4(at + dir * min(far, 400.0), 1.0));
+        if (c.w <= 1e-3) { sky = true; break; }
+        q = toUv(c.xy / c.w);
+        const float there = distanceOf(SceneDepth.SampleLevel(Point, saturate(q), 0));
+        far = lerp(far, max(far + there - c.w, 0.05), 0.8);
+    }
+    const float3 swallow = exp(log(max(tint, 0.004)) * min(inside / s.thick, 6.0));
+    const float2 e = saturate(min(q, 1.0 - q) * 16.0);
+    const float3 around = EnvSpecular.SampleLevel(Clamp, dir, s.rough * 4.0).rgb * SkyBottom.w;
+    if (sky || any(q < 0.0) || any(q > 1.0)) return swallow * around;
+    return swallow * lerp(around, SceneColor.SampleLevel(Clamp, q, 0).rgb, e.x * e.y);
+#endif
+}
+
+float4 glassPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
+    const Instance I = Instances[i.id];
+    Surface s = surfaceAt(i, front);
+    s.glass = I.extra.x; s.bend = I.extra.y; s.thick = I.extra.z;
+    const float3 V = normalize(CamPos.xyz - i.world);
+    if (dot(s.n, V) < 0.02) s.n = normalize(s.n + V * (0.02 - dot(s.n, V)));
+    s.behind = behindGlass(s, s.base, i.world, V, float3(I.row0.w, I.row1.w, I.row2.w), i.pos.xy) * s.glass;
+    s.base *= 1.0 - s.glass;
+    return float4(light(s, i.world, i.now.w, i.pos.xy, I.flags.x, 0.0).rgb, 0.0);
+}
+/** Glass is drawn over the finished picture; for the smoothing afterwards its surface is what one sees there. */
+float2 glassMotionPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
+    const Instance I = Instances[i.id];
+    if (I.extra.y > 1.001 && front == ((I.flags.x & MIRRORED) != 0)) discard;       // the far side of a body
+    if ((I.flags.x & CUT) != 0 && AlbedoTex.Sample(Repeat, i.uv).a * I.color.a < I.emissive.w) discard;
+    return (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5);
+}
+#endif
 
 #ifndef GRASS
 /** A picture on whatever lies in the box of the instance; it comes from above, along Y. SceneDepth: how far things are, SceneColor: normals and roughness. */

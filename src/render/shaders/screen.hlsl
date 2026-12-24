@@ -376,7 +376,7 @@ float4 hazePs(Full i) : SV_Target {
             const float r = length(v), x = r / a.pos.w;
             if (x >= 1.0) continue;
             float g2 = 1.0 - x * x * x * x;
-            g2 = g2 * g2 / (r * r * 0.25 + 0.6) / PI;
+            g2 = g2 * g2 / (r * r * 0.25 + (a.dir.w < -0.5 ? a.cone.x : 0.6)) / PI;
             if (a.dir.w > 0.5) g2 *= smoothstep(a.cone.y, a.cone.x, dot(-v / max(r, 1e-4), a.dir.xyz));
             const float y = luma(a.color.rgb) * g2;
             if (y <= 1e-6) continue;
@@ -796,6 +796,7 @@ float4 finalPs(Full i) : SV_Target {
 }
 /** Alpha of the scene alone: what a foreign upscaler wants to know of things that are see-through. */
 float maskOfPs(Full i) : SV_Target { return min(T0.Load(int3(i.pos.xy, 0)).a, 0.9); }
+float copyDepthPs(Full i) : SV_Target { return T0.Load(int3(i.pos.xy, 0)).r; }
 float4 copyPs(Full i) : SV_Target { return T0.SampleLevel(Clamp, i.uv, 0); }
 /** Films: many pictures become one. They are added as light, because half of a white and a black picture is not the grey with half the number. */
 float4 gatherFramePs(Full i) : SV_Target {

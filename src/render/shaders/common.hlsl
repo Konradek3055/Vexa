@@ -47,6 +47,14 @@ SamplerComparisonState Shadow : register(s3);   // ≥, smooth
 SamplerState Border : register(s4);             // smooth, zero outside
 SamplerState PointRepeat : register(s5);        // nearest, repeats
 
+/** A long thing that glows, as a line of light. d: from here to its middle. Gives the way to the place on it that lies nearest, and how much light comes from all of it, where a point gives 4 / r². */
+float3 alongTube(float3 d, float3 axis, float len, float soft, out float much) {
+    const float m = dot(-d, axis);
+    const float3 side = d + axis * m;
+    const float h = sqrt(dot(side, side) + soft * 4.0);
+    much = 4.0 * (atan((len * 0.5 - m) / h) - atan((-len * 0.5 - m) / h)) / (h * len);
+    return d + axis * clamp(m, -len * 0.5, len * 0.5);
+}
 float3 toLinear(float3 c) { return pow(max(c, 0.0), 2.2); }
 float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 /** One pixel that is no number would grow over the whole picture, because light and blur take from their neighbours. */

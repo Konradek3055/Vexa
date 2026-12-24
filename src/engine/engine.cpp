@@ -1572,7 +1572,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
     for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "height_map", "animation",
                           "light", "light_color", "collider", "parent_bone", "sound"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
-    for (const char* k : {"roughness", "metal", "emissive", "coat", "light_through", "velvet", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
+    for (const char* k : {"roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
                           "waves", "wave_length", "wave_dir", "foam", "clear", "floats"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
@@ -1707,7 +1707,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -1755,7 +1755,7 @@ void Engine::sync() {
         e->mat.rough = (float)F(27, 0.6);
         e->mat.metal = (float)F(28, 0);
         e->mat.patScale = (float)F(29, 1);
-        e->mat.coat = (float)F(30, -1); e->mat.thin = (float)F(31, -1); e->mat.velvet = (float)F(32, -1);      // below 0: as the model has it
+        e->mat.coat = (float)F(30, -1); e->mat.thin = (float)F(31, -1); e->mat.velvet = (float)F(32, -1); e->mat.glass = (float)F(60, -1); e->mat.bend = (float)F(61, -1); e->mat.flakes = (float)F(62, -1);      // below 0: as the model has it
         e->mat.pattern = 0;
         e->uvScale = (float)F(33, 1);
         e->mass = (float)std::max(0.01, F(34, 1));
@@ -2136,13 +2136,16 @@ void Engine::build3D() {
                     if (e->mat.coat >= 0) it.mat.coat = e->mat.coat;
                     if (e->mat.thin >= 0) it.mat.thin = e->mat.thin;
                     if (e->mat.velvet >= 0) it.mat.velvet = e->mat.velvet;
+                    if (e->mat.glass >= 0) it.mat.glass = e->mat.glass;
+                    if (e->mat.bend >= 0) it.mat.bend = e->mat.bend;
+                    if (e->mat.flakes >= 0) it.mat.flakes = e->mat.flakes;
                     if (e->mat.pattern) { it.mat.pattern = e->mat.pattern; it.mat.patColor = e->mat.patColor; it.mat.patScale = e->mat.patScale; }
                     it.castShadow = e->shadow;
                     it.id = (uint64_t)(uintptr_t)e.get() * 1024 + ni * 32 + (size_t)(&p - m->groups[node.group].data()) + 1;
                     it.boneOffset = boneOff;
                     it.boneCount = boneCnt;
                     it.selected = sel && editMode;
-                    if (it.mat.alpha == 2 || it.color.a < 0.999f) it.depth = (V3(mm.m[12], mm.m[13], mm.m[14]) - camPos).len();
+                    if (it.mat.alpha == 2 || it.color.a < 0.999f || it.mat.glass > 0) it.depth = (V3(mm.m[12], mm.m[13], mm.m[14]) - camPos).len();
                     fd.items.push_back(it);
                 }
             }
@@ -2176,7 +2179,7 @@ void Engine::build3D() {
                 fd.items.push_back(it);
                 continue;
             }
-            if (it.color.a < 0.999f) it.depth = (V3(e->world.m[12], e->world.m[13], e->world.m[14]) - camPos).len();
+            if (it.color.a < 0.999f || it.mat.glass > 0) it.depth = (V3(e->world.m[12], e->world.m[13], e->world.m[14]) - camPos).len();
             fd.items.push_back(it);
         }
         if (overlay && sel && (e->body != 0 || e->trigger) && e->collider != 3) {

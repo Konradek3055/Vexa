@@ -252,6 +252,12 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         mt.cutoff = m.alpha_cutoff;
         mt.doubleSided = m.double_sided;
         mt.unlit = m.unlit;
+        if (m.has_transmission && m.transmission.transmission_factor > 0) {
+            // a body with a thickness bends the light, a sheet without one does not
+            mt.glass = m.transmission.transmission_factor;
+            mt.bend = m.has_volume && m.volume.thickness_factor > 0 ? m.has_ior ? m.ior.ior : 1.5f : 1.0f;
+            if (mt.alpha == 2 && mt.base.a > 0.98f) mt.alpha = 0;
+        }
         if (m.has_clearcoat) mt.coat = m.clearcoat.clearcoat_factor;
         if (m.has_sheen) mt.velvet = std::max({m.sheen.sheen_color_factor[0], m.sheen.sheen_color_factor[1], m.sheen.sheen_color_factor[2]});
         if (m.has_diffuse_transmission) mt.thin = m.diffuse_transmission.diffuse_transmission_factor;

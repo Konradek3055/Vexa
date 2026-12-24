@@ -23,6 +23,7 @@ struct Material {
     int alpha = 0;                                              // 0 opaque, 1 cut out, 2 see-through
     bool twoSided = false;
     float coat = 0, sheen = 0, through = 0;
+    float glass = 0, bend = 1.5f;             // light goes straight through; the index of refraction
 };
 
 struct Part {                                                   // triangles of one material

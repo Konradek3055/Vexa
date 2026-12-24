@@ -1,6 +1,7 @@
 // Ray tracing (cards with ray queries): light that surfaces throw at each other and reflections of things that are not
 // on the screen. Not for Direct3D 11. The rays see a simpler copy of the scene: no bump maps, one small picture per texture.
 #include "screen.hlsl"
+#define SKY(dir, blur) (Cube.SampleLevel(Clamp, dir, blur).rgb * SkyBottom.w)
 #include "raylib.hlsl"
 #include "probes.hlsl"
 
@@ -65,7 +66,7 @@ float4 sunRayPs(Full i) : SV_Target {
         const float2 u = spread(i.pos.xy + k * 31.0, Look.w);
         const float r = sqrt(u.x) * 0.0095, a = u.y * 6.2831853;
         const float far = reaches(from, normalize(sun + t * (cos(a) * r) + b * (sin(a) * r)), 500.0);
-        if (far < 0.0) seen += 1.0; else { gap += far; hits += 1.0; }
+        if (far < 0.0) seen += A.z > 0.5 ? seeps(from, normalize(sun + t * (cos(a) * r) + b * (sin(a) * r)), 500.0) : 1.0; else { gap += far; hits += 1.0; }
     }
     return float4(seen / count, hits > 0.0 ? gap / hits : 0.0, 0, 0);
 }
@@ -82,7 +83,8 @@ float4 bouncePs(Full i) : SV_Target {
     const float s = sqrt(u.y), phi = u.x * 2.0 * PI, dist = distanceOf(d0);
     const float3 face = faceAt(i.uv, w, n), dir = outOf(normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(max(1.0 - u.y, 0.0))), face);
     const float3 from = w + face * (0.012 + dist * 0.0015);
-    const RayHit h = trace(from, dir, 120.0);
+    RayHit h = trace(from, dir, 120.0);
+    if (h.lamp) h.emissive = 0.0;
     float3 l;
     if (h.t >= 0.0 && h.back && h.t < 0.02 * dist + 0.06) return float4(0, 0, 0, h.t);     // it began inside of something that touches this surface
     if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 1.5).rgb * Ambient.rgb * SkyBottom.w;
@@ -105,7 +107,8 @@ float4 bouncePs(Full i) : SV_Target {
             frameOf(now.n, t2, b2);
             const float s2 = sqrt(v.y), p2 = v.x * 2.0 * PI;
             const float3 on = normalize(t2 * (cos(p2) * s2) + b2 * (sin(p2) * s2) + now.n * sqrt(max(1.0 - v.y, 0.0)));
-            const RayHit next = trace(at + now.n * 0.012, on, 120.0);
+            RayHit next = trace(at + now.n * 0.012, on, 120.0);
+            if (next.lamp) next.emissive = 0.0;
             if (next.t < 0.0) { l += keep * Cube.SampleLevel(Clamp, on, 1.5).rgb * Ambient.rgb * SkyBottom.w; break; }
             at = at + now.n * 0.012 + on * next.t;
             on1 = on;
@@ -128,8 +131,8 @@ float4 reflectRayPs(Full i) : SV_Target {
     float3 dir = reflect(-V, n);
     const float3 face = faceAt(i.uv, w, normalize(nr.xyz));
     dir = outOf(dir, face);                                         // it would go into the surface: thrown back up, not as from a clear mirror
-    const float3 from = w + face * (0.012 + distanceOf(d0) * 0.0015);
-    const RayHit h = trace(from, dir, 150.0);
+    float3 from = w + face * (0.012 + distanceOf(d0) * 0.0015), left = 1.0, gain = 0.0;
+    const RayHit h = look(from, dir, 150.0, chance(i.pos.xy, Look.w, 19).x, left, gain);
     float3 l = 0.0;
     if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w;
     else {
@@ -146,14 +149,14 @@ float4 reflectRayPs(Full i) : SV_Target {
             keep *= now.base / (1.0 - 0.6 * now.metal) * again;
             on = reflect(on, now.n);
             p += now.n * 0.012;
-            now = trace(p, on, 150.0);
+            now = trace(p, on, 150.0, 1, true);
             if (now.t < 0.0) { l += keep * Cube.SampleLevel(Clamp, on, 0.0).rgb * SkyBottom.w; break; }
             p += on * now.t;
         }
         const float dist = length(first - CamPos.xyz), f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
         l = lerp(l, Fog.rgb, f * f * (3.0 - 2.0 * f));
     }
-    l = clean(min(l, 24.0));
+    l = clean(min(gain + left * l, 24.0));
     const float k = fade > 0.0 ? seen.a / fade : 0.0;
     return float4(lerp(l, seen.rgb, k), fade);
 }
@@ -202,21 +205,22 @@ float4 hazeRayPs(Full i) : SV_Target {
         float3 l = around;
         if (known) l = probeLight(w, -dir, 0.0, -dir, s, around / 0.32) * 0.32;
         if (sunny && !blocked(w, sun, 300.0)) l += SunColor.rgb * phase * cloudShade(w);
-        float sum = 0.0;
+        float sum = 0.0, stop = 0.12;
+        uint mask = 2;
         float3 best = 0.0, to = 0.0;
         [loop] for (uint j = 0; j < lamps; j++) {
             const Light a = Lights[j];
-            const float3 v = a.pos.xyz - w;
-            const float r = length(v);
-            if (r > a.pos.w) continue;
+            float3 v = a.pos.xyz - w;
+            float r = length(v);
+            if (r > a.pos.w + a.color.w) continue;
             const float3 give = a.color.rgb * lampAt(a, v, r) / PI;
             const float y = luma(give);
             if (y <= 0.0) continue;
             sum += y;
             seed = frac(seed * 7.31 + 0.6180340);
-            if (seed * sum <= y) { best = give / y; to = v; }
+            if (seed * sum <= y) { best = give / y; to = v; const bool thing = a.dir.w < -0.5; stop = thing ? a.cone.w * 1.8 + 0.01 : 0.12; mask = thing ? 16 : 2; }
         }
-        if (sum > 1e-5) { const float r = length(to); if (!blocked(w, to / r, r - 0.12)) l += best * sum; }
+        if (sum > 1e-5) { const float r = length(to); if (!blocked(w, to / r, r - stop, mask)) l += best * sum; }
         light += l * through * (1.0 - keep);
         through *= keep;
     }
@@ -242,7 +246,8 @@ float4 probeRaysPs(Full i) : SV_Target {
     const int k = (int)i.pos.x, n = (int)i.pos.y, box = (int)A.x;
     const int3 cell = cellOf(int3(n % PROBES.x, n / PROBES.x % PROBES.y, n / (PROBES.x * PROBES.y)), box);
     const float3 from = (cell + 0.5 + (probeFresh(cell) ? 0.0 : ProbeAt.Load(int3(probeTile(cell, box), 0)).xyz)) * Probes[box].w, dir = probeDir(k);
-    const RayHit h = trace(from, dir, 150.0);
+    RayHit h = trace(from, dir, 150.0);
+    if (h.lamp) h.emissive = 0.0;
     if (h.t < 0.0) return float4(clean(Cube.SampleLevel(Clamp, dir, 2.0).rgb * Ambient.rgb * SkyBottom.w), 1000.0);
     if (h.back) return float4(0, 0, 0, -h.t);
     const float3 l = lightFrom(h, from + dir * h.t, dir, frac(k * 0.6180340 + n * 0.7548777 + A.z * 0.5698403), false);

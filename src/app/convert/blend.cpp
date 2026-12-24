@@ -385,13 +385,18 @@ public:
                 if (n.from(alpha) && n.picture(alpha, &alphaChannel, nullptr, nullptr, nullptr)) { a.alpha = (int)m.num("blend_method") == 5 ? 2 : 1; a.base[3] = 1; }
                 else if (a.base[3] < 0.999f) a.alpha = 2;
                 const double glass = Nodes::value(n.input(s, {"Transmission Weight", "Transmission"}), 0, 0);
-                if (glass > 0.01) { a.alpha = 2; a.base[3] *= (float)(1 - 0.85 * glass); }
+                if (glass > 0.01) { a.glass = (float)std::min(glass, 1.0); a.bend = (float)std::clamp(Nodes::value(n.input(s, {"IOR"}), 0, 1.45), 1.0, 4.0); }
                 const double power = Nodes::value(n.input(s, {"Emission Strength"}), 0, 1);
                 const Ref e = n.input(s, {"Emission Color", "Emission"});
                 float c[3] = {0, 0, 0};
                 if (power > 0) colour(e, c, a.emissiveTex, false);
                 const float most = std::max({c[0], c[1], c[2]});
                 if (most * power > 1e-4) { for (int i = 0; i < 3; i++) a.emissive[i] = c[i] * (float)std::min(1.0, power); a.emissivePower = (float)std::max(1.0, power); }
+            } else if ((s = n.shader(surface, "ShaderNodeBsdfGlass")) || (s = n.shader(surface, "ShaderNodeBsdfRefraction"))) {
+                colour(n.input(s, {"Color"}), a.base, a.baseTex, true);
+                a.rough = (float)Nodes::value(n.input(s, {"Roughness"}), 0, 0);
+                a.glass = 1;
+                a.bend = (float)std::clamp(Nodes::value(n.input(s, {"IOR"}), 0, 1.45), 1.0, 4.0);
             } else if ((s = n.shader(surface, "ShaderNodeEmission"))) {
                 float c[3] = {1, 1, 1};
                 colour(n.input(s, {"Color"}), c, a.emissiveTex, true);

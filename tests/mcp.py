@@ -128,6 +128,10 @@ try:
         check("objects from two sides", len(tool("picture", ids=[tree], sides=["front", "top"], width=160, height=90)[1]) == 2)
     r = tool("undo", steps=6)[0]
     check("six steps back", r["taken_back"] == 6 and count() == n, r)
+    r, _ = tool("objects_add", objects=[{"shape": "sphere", "name": "Lens", "pos": [100, 30, 0], "glass": 1, "bend": 1.5, "flakes": 0.2}])
+    lens = tool("objects_get", ids=r["ids"])[0]["objects"][0]
+    check("glass", "unknown_fields" not in r and lens["glass"] == 1 and lens["bend"] == 1.5, lens)
+    tool("objects_remove", ids=r["ids"])
     check("a part of a script", tool("script_edit", file="mover.vx", old="hello from", new="hi from")[0]["replaced"] == 1 and "hi from" in tool("script_read", file="mover.vx")[0]["code"])
     check("a part that is not there", "not in" in str(tool("script_edit", file="mover.vx", old="nonsense", new="")[0]))
     tool("scene_add", name="Second")

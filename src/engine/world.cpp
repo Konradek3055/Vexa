@@ -151,7 +151,7 @@ void Engine::wear(Entity* e, const Json& m) {
     }
     const std::pair<const char*, double> numbers[] = {{"uv_scale", 1}, {"roughness", 0.6}, {"metal", 0}, {"emissive", 0}, {"pattern_scale", 1}};
     for (auto& [k, d] : numbers) f[vm.str(k)] = Value::num(m[k].num(d));
-    for (const char* k : {"coat", "light_through", "velvet"}) f[vm.str(k)] = m.has(k) ? Value::num(m[k].num()) : Value::nil();
+    for (const char* k : {"coat", "light_through", "velvet", "glass", "bend", "flakes"}) f[vm.str(k)] = m.has(k) ? Value::num(m[k].num()) : Value::nil();
     f[vm.str("lit")] = Value::boolean(m["lit"].boolean(true));
 }
 

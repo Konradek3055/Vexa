@@ -60,7 +60,7 @@ public:
     int grownLast = -1;                     // which upscaler made the last picture
     int w = 0, h = 0, now = 0;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
-    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr;
+    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {}, *lens[4] = {}, *around[2] = {}, *aroundBlur[2] = {}, *aroundMips = nullptr;          // how much of the sun arrives, by rays; and how far away the thing is that takes it
     std::vector<gpu::Texture*> glow;
@@ -85,7 +85,7 @@ class SceneAssets {
 public:
     /** Fewer triangles for a mesh that is far away: a part of its index buffer and how far (in its own units) it is from the real shape. */
     struct Lod { int first = 0, count = 0; float error = 0; };
-    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; bool hasTris = false; Lod lods[4]; int lodCount = 1; bool simple = false; };
+    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; bool hasTris = false; Lod lods[4]; int lodCount = 1; bool simple = false; signed char closed = -1; bool measured = false; V3 size, mid; };       // closed: a body without holes, and how large it is; looked at when it is of glass
     struct Simpler { int mesh = -1, version = 0; std::future<std::pair<std::vector<uint32_t>, std::vector<Lod>>> work; } simpler;       // one mesh at a time, beside the game
     struct Tex { gpu::Texture* t = nullptr; int version = 0; };
     std::vector<Mesh> meshes;
@@ -98,6 +98,9 @@ public:
     std::vector<std::pair<gpu::Buffer*, gpu::RayShape*>> bent;             // figures as their bones bend them now, new in every frame
     size_t rayTrisOnCard = 0;
     gpu::Texture* rayColors = nullptr;
+    struct Glow { int version = -1; float rgb[3] = {}; float share = 0; };
+    std::unordered_map<int, Glow> glowOf;                   // pictures of light: how much of it, how much of the picture
+    std::vector<uint8_t> glowed;                             // for every item of the frame: it is a lamp
     std::vector<std::pair<int, int>> rayLayers;             // texture, its version
 };
 
@@ -147,13 +150,14 @@ public:
 private:
     using Mesh = SceneAssets::Mesh;
     using Tex = SceneAssets::Tex;
-    struct Batch { int mesh; int tex[5]; int first, count; bool skinned, cut, back, casts, blended; };
-    struct Sphere { V3 c; float r; bool casts, selected, always; uint8_t lod = 0, shadowLod = 0; };
+    struct Batch { int mesh; int tex[5]; int first, count; bool skinned, cut, back, casts, blended, glass; };
+    struct Sphere { V3 c; float r; bool casts, selected, always; uint8_t lod = 0, shadowLod = 0; bool glows = false; };
+    gpu::Texture *behindGlass = nullptr, *depthBehind = nullptr;
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
     gpu::Device& dev;
     int askedFor = -1, askedRays = -1;
-    signed char askedParts[RAY_PARTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
+    signed char askedParts[RAY_PARTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     struct Held { int cascades = 0; M4 cascade[4]; float end[4] = {}, texel[4] = {}; std::vector<std::pair<V3, V3>> lampAt; std::vector<M4> lamp; } held;
     std::vector<uint64_t> drawnShadows;     // what each layer of the shadow maps shows: one where nothing moved is not drawn again
     bool ready = false, pacing = false;
@@ -179,6 +183,10 @@ private:
     void full(const char* ps, const std::vector<gpu::View>& in, const void* constants, size_t size, gpu::Target out, gpu::Format f, gpu::Blend blend = gpu::Blend::Off, const char* name = "", std::vector<gpu::Texture*> reads = {});
     void rayLight(ViewState& v, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures);
     int rayLayer(int tex, std::vector<TextureData>& textures);
+    std::vector<Light> glowLamps(const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures);
+    static void boundsOf(SceneAssets::Mesh& g, const MeshData& md);
+    static bool solid(SceneAssets::Mesh& g, const MeshData& md);
+    bool seeThrough = false;                // something in the scene of the rays takes a part of the light
     void updateSky(const FrameData& fd);
     gpu::Texture* aroundDepth = nullptr;
     V3 aroundAt;

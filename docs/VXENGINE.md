@@ -30,8 +30,7 @@ drawn; equal objects are drawn together.
 | High | PCs (the default there) | larger shadow maps, more samples |
 | Ultra | cards with ray queries: Vulkan `VK_KHR_ray_query`, Direct3D 12 with DXR 1.1 | light that bounces from surface to surface, reflections of things that are off the screen, shadows of every lamp |
 
-Ultra leaves two things out: figures with a skeleton and transparent things are not seen by the rays (their shadows and reflections come from the
-usual effects). A sky, a fog and their colours look on the screen as they were given.
+A sky, a fog and their colours look on the screen as they were given.
 
 ### The sky and the light
 
@@ -189,7 +188,11 @@ the texts to translate, the file goes beside the others and appears in the list.
 * Animations: `e.play("Run", fade=0.25, speed=1, loop=True)`, `e.stop_anim()`, `e.animations()`, `e.bone("Head")`,
   attachment to a bone: the field `parent_bone`.
 * Boxes have round, slightly worn edges and pictures without a normal map get a little relief; how much is `surface_life` of the world (0: none).
-* Materials: `texture`, `normal_map`, `uv_scale`, `roughness`, `metal`, `emissive`, procedural patterns; `coat` (varnish: paint of cars, lacquer), `light_through` (leaves, skin, wax: they glow with the light behind them, and the edge of the shadow is soft) and `velvet` (cloth), each 0 to 1. Models bring them along (glTF clearcoat, sheen, diffuse transmission); leaves that are cut out and seen from both sides let 40% through by themselves.
+* Materials: `texture`, `normal_map`, `uv_scale`, `roughness`, `metal`, `emissive`, procedural patterns; `coat` (varnish: paint of cars, lacquer), `light_through` (leaves, skin, wax: they glow with the light behind them, and the edge of the shadow is soft) and `velvet` (cloth), each 0 to 1; `flakes` (tiny mirrors in the paint of cars, best under a `coat`). Models bring them along (glTF clearcoat, sheen, diffuse transmission); leaves that are cut out and seen from both sides let 40% through by themselves.
+* Glass: `glass` 0 to 1 is how much light goes straight through a body, `bend` how much it is bent: 1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond. The colour of the thing tints what is seen through it,
+  `roughness` frosts it. With ray tracing light goes in and out of the body as in a real one and panes throw tinted shadows, lenses bright spots; without it the picture behind is bent. A lower `alpha` in a colour is still the cheap way.
+  Models bring it along (glTF transmission, ior, volume; the Transmission and IOR of Blender; transparency of `.fbx`).
+* Things that glow (`emissive`) light what is around them: with ray tracing from *High* on with soft shadows, from the quality *High* on also without it. A long thing is a line of light, a tube of neon for example.
 * Relief: a `normal_map` with a `height_map` (white is high) gets a real depth, `relief` 0 to 1 says how much: the line of sight goes into the picture, stones hide the joints behind them and
   throw shadows on each other. The surfaces of the engine (`texture="rock"`, `"bricks"`, `"planks"`, `"tiles"`…) have it by themselves.
 * Mirrors without ray tracing: what is not on the screen is taken from a cube that shows the surroundings of the camera, one side of it is drawn in every frame (from the quality *Medium* on).

@@ -1140,6 +1140,12 @@
   "Nothing is wrong here": "Тут усе гаразд",
   "Found: %d": "Знайдено: %d",
   "(the scene has changed)": "(сцена змінилася)",
-  "Let it go": "Відчепити"
+  "Let it go": "Відчепити",
+  "Glass": "Скло",
+  "Bends the light": "Заломлює світло",
+  "Flakes": "Блискітки",
+  "Light goes straight through its body: glass, crystal, ice. With ray tracing it is bent as in a real one": "Світло проходить крізь тіло: скло, кристал, лід. З трасуванням променів воно заломлюється, як у справжньому",
+  "1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond": "1 тонка шибка, 1.31 лід, 1.33 вода, 1.5 скло, 2.4 діамант",
+  "Tiny mirrors in the paint, as in that of cars. Looks best with a clear coat over it": "Крихітні дзеркальця у фарбі, як в автомобілів. Найкраще виглядає під лаком"
  }
 }

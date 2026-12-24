@@ -14,15 +14,15 @@ OUT = ROOT / "src/render/shaders_embedded.cpp"
 DXC, FXC, WINE = os.environ.get("DXC", "dxc"), os.environ.get("FXC", "fxc.exe"), os.environ.get("WINE", "" if os.name == "nt" else "wine")
 # name: file, entry, stage, defines
 LIST = {n: ("mesh.hlsl", n, s, []) for n, s in [("shadowVs", "vs"), ("shadowCutPs", "ps"), ("meshVs", "vs"), ("prePs", "ps"), ("litPs", "ps"), ("maskPs", "ps"), ("aroundPs", "ps")]}
-LIST |= {n: ("mesh.hlsl", n, n[-2:].lower(), []) for n in ("waterVs", "waterPs", "waterMotionPs", "decalPs")} | {n: ("mesh.hlsl", n, n[-2:].lower(), ["GRASS"]) for n in ("grassVs", "grassPrePs", "grassPs")}
+LIST |= {n: ("mesh.hlsl", n, n[-2:].lower(), []) for n in ("waterVs", "waterPs", "waterMotionPs", "decalPs", "glassPs", "glassMotionPs")} | {n: ("mesh.hlsl", n, n[-2:].lower(), ["GRASS"]) for n in ("grassVs", "grassPrePs", "grassPs")}
 LIST |= {"shadowSkinVs": ("mesh.hlsl", "shadowVs", "vs", ["SKIN"]), "meshSkinVs": ("mesh.hlsl", "meshVs", "vs", ["SKIN"])}
 LIST |= {n: ("flat.hlsl", n, n[-2:].lower(), []) for n in ("flatVs", "flatPs", "lineVs", "linePs", "particleVs", "particlePs")}
-LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "skyPs", "envSkyPs", "envSpecularPs", "aroundPackPs", "envDiffusePs", "cubeDownPs", "aoPs", "edgeBlurPs", "reflectPs", "hazePs", "hazeOverPs", "taaPs", "bloomDownPs", "bloomUpPs", "finalPs", "copyPs", "maskOfPs", "gatherFramePs", "doubtPs", "developPs", "contactPs", "motionBlurPs", "lensPs", "mirrorCalmPs", "adaptPs", "rainPs", "shrinkPs", "localPs", "localBlurPs", "lensBrightPs", "streakPs", "lensGlassPs")}
+LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "skyPs", "envSkyPs", "envSpecularPs", "aroundPackPs", "envDiffusePs", "cubeDownPs", "aoPs", "edgeBlurPs", "reflectPs", "hazePs", "hazeOverPs", "taaPs", "bloomDownPs", "bloomUpPs", "finalPs", "copyPs", "copyDepthPs", "maskOfPs", "gatherFramePs", "doubtPs", "developPs", "contactPs", "motionBlurPs", "lensPs", "mirrorCalmPs", "adaptPs", "rainPs", "shrinkPs", "localPs", "localBlurPs", "lensBrightPs", "streakPs", "lensGlassPs")}
 LIST |= {n: ("bounce.hlsl", n, "ps", []) for n in ("bounceScreenPs", "gatherPs", "calmPs", "widenPs", "sunGatherPs", "sunCalmPs")}
 LIST |= {n: ("gsr.hlsl", n, "ps", []) for n in ("gsrMovePs", "gsrPs")}
 
 # ray tracing: shader model 6.5, not for Direct3D 11
-RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs", "aoRayPs", "hazeRayPs", "probeRaysPs", "probeLightPs", "probeFarPs", "probeAtPs", "probeSeenPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "waterRayPs": ("mesh.hlsl", "waterPs", "ps", ["RAYS"]), "decalRayPs": ("mesh.hlsl", "decalPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
+RAYS = {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs", "aoRayPs", "hazeRayPs", "probeRaysPs", "probeLightPs", "probeFarPs", "probeAtPs", "probeSeenPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "waterRayPs": ("mesh.hlsl", "waterPs", "ps", ["RAYS"]), "decalRayPs": ("mesh.hlsl", "decalPs", "ps", ["RAYS"]), "glassRayPs": ("mesh.hlsl", "glassPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
 LIST |= RAYS
 
 def digest():
