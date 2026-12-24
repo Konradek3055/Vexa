@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/block.h"
 #include "../core/vmath.h"
 
 namespace vxe {
@@ -21,7 +22,7 @@ inline int nextVersion() { static std::atomic<int> n{0}; return ++n; }
 struct TextureData {
     std::string name;
     int w = 0, h = 0;
-    std::vector<uint8_t> rgba;
+    Block<uint8_t> rgba;
     int version = nextVersion();   // another number for every content: what is on the GPU is found by it
     bool srgb = true;      // colour (sRGB) or data (normals, roughness)
     bool deep = false;     // a normal map with heights in the fourth channel
@@ -53,7 +54,12 @@ struct ModelAsset {
     V3 bmin{-0.5f, -0.5f, -0.5f}, bmax{0.5f, 0.5f, 0.5f};  // bounds in the rest pose
 };
 
-using AssetReader = std::function<bool(const std::string& name, std::vector<uint8_t>& out)>;
+struct AssetReader : std::function<bool(const std::string& name, std::vector<uint8_t>& out)> {
+    using std::function<bool(const std::string& name, std::vector<uint8_t>& out)>::function;
+    /** Which file it is and whether it changed: its place, size and time. "" when that is not known. Who asks has not to read a gigabyte to learn that it is the one he has. */
+    std::function<std::string(const std::string& name)> stamp;
+    std::string id(const std::string& name) const { return stamp ? stamp(name) : std::string(); }
+};
 
 namespace assets {
 
@@ -64,7 +70,9 @@ std::string ext(const std::string& name);
 std::string base64Decode(const std::string& s);
 std::string base64Encode(const uint8_t* d, size_t n);
 
-bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err);
+bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err, const std::string& id = {});
+/** The same out of a file; one that did not change since the last time is not even read. */
+bool readImage(const std::string& name, const AssetReader& read, TextureData& out, std::string& err);
 /** What an import could not take over as it was, for the console of the editor; every one is given once. */
 void note(const std::string& s);
 std::vector<std::string> takeNotes();

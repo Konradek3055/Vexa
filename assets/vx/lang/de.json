@@ -1192,6 +1192,13 @@
   "This project is a game: scenes, scripts, physics, export. Click to make it a film": "Dieses Projekt ist ein Spiel: Szenen, Skripte, Physik, Export. Klicken macht daraus einen Film",
   "6 steps: a camera, keys, a video": "6 Schritte: eine Kamera, Schlüssel, ein Video",
   "The project is a film: it has a line of time and one camera, which stands where you looked from. In the line of time, drag the marker to about 3 seconds.": "Das Projekt ist ein Film: Es hat eine Zeitleiste und eine Kamera, die dort steht, von wo du geschaut hast. Zieh die Marke in der Zeitleiste auf etwa 3 Sekunden.",
-  "The project is a film with one camera. Drag the marker in the numbers of the line of time to about 3 seconds.": "Das Projekt ist ein Film mit einer Kamera. Zieh die Marke in den Zahlen der Zeitleiste auf etwa 3 Sekunden."
+  "The project is a film with one camera. Drag the marker in the numbers of the line of time to about 3 seconds.": "Das Projekt ist ein Film mit einer Kamera. Zieh die Marke in den Zahlen der Zeitleiste auf etwa 3 Sekunden.",
+  "Thumbnails": "Vorschaubilder",
+  "The computer has no memory left.": "Der Computer hat keinen Speicher mehr.",
+  "The graphics card has no memory left.": "Die Grafikkarte hat keinen Speicher mehr.",
+  "The graphics card stopped answering. That happens when it has too much to do, runs out of memory or its driver is being changed.": "Die Grafikkarte antwortet nicht mehr. Das passiert, wenn sie zu viel zu tun hat, ihr der Speicher ausgeht oder der Treiber gewechselt wird.",
+  "Something went wrong that VX Engine cannot repair.": "Es ist etwas passiert, das VX Engine nicht beheben kann.",
+  "\n\nWhat helps: close other programs (browsers, games, other engines), take smaller textures, fewer different models, or a lower quality in the settings.": "\n\nWas hilft: andere Programme schließen (Browser, Spiele, andere Engines), kleinere Texturen, weniger verschiedene Modelle oder eine niedrigere Qualität in den Einstellungen.",
+  "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.": "\n\nWas gespeichert wurde, ist sicher. Die letzte automatische Kopie des Projekts liegt daneben im Ordner .vx."
  }
 }

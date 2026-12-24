@@ -294,6 +294,7 @@ def on_touch2d(a, b):                                              # None is the
 * `mouse()`: `x y` in the units of the screen, `dx dy` since the last frame, `wheel`, `left right middle`.
 * `stick()`: `x y` (left stick), `rx ry`, `lt rt` (0 to 1), `raw` (every axis as the driver counts it, for flight sticks with a throttle); `None` when nothing is plugged in. Buttons are keys: `pressed("pad_a")`, of a flight stick `pressed("stick_1")`.
 * `camera(x, y, z, tx, ty, tz, fov=60, up=(0, 1, 0))`: `up` leans the camera.
+* `preload("a.glb", "b.png")` (or a list) reads models and pictures beside the game; `done, total = loading()` says how far it is. After that `spawn("a.glb")` finds them ready and the game does not stop.
 * `world_origin(x, z)`: for worlds of hundreds of kilometres. Places far from zero are not exact on a graphics card, so such a game keeps its camera near zero and moves everything else; this tells the clouds where zero lies now.
 
 ## Scenes and prefabs
@@ -347,7 +348,7 @@ Surface; `surfaceCreated` and `frame` with the old one, for phones without Vulka
 Windows: `build.bat` (Visual Studio 2022 or 2026 with C++; internet at the first build). The program is `out\VXEngine\vxengine.exe`.
 Linux: `./build_pc.sh`. The same program is in the artifact `VXEngine-Windows` of GitHub Actions.
 
-A change of a shader needs `python3 tools/build_shaders.py` (DXC, and FXC for Direct3D 11; the result is in the repository, so nobody else needs them).
+A change of a shader needs `python3 tools/build_shaders.py` (dxc from the Vulkan SDK; on Windows Direct3D 11 needs nothing more, elsewhere fxc.cpp runs in Wine; the result is in the repository, so nobody else needs them).
 
 ## Tests
 

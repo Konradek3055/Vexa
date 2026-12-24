@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "../src/engine/engine.h"
+#include "../src/engine/preload.h"
 #include "../src/app/convert/convert.h"
 #include "../src/app/project.h"
 #include "../src/render/scene.h"
@@ -60,13 +61,16 @@ static int run(int argc, char** argv) {
     const std::string src = ss.str(), path = argv[1], dir = path.substr(0, path.find_last_of("/\\") + 1);
     vxe::Engine eng;
     if (const char* k = getenv("VXE_TOUCH")) eng.setTouchUi(atoi(k) != 0);
-    eng.setAssetReader([dir](const std::string& n, std::vector<uint8_t>& out) {
+    vxe::AssetReader files = [dir](const std::string& n, std::vector<uint8_t>& out) {
         std::ifstream in(dir + n, std::ios::binary);
         if (const char* more = getenv("VXE_ASSETS"); !in && more) in.open(std::string(more) + "/" + n, std::ios::binary);        // tests use the models of the examples
         if (!in) return false;
         out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         return true;
-    });
+    };
+    eng.setAssetReader(files);
+    vxe::Progress ahead;
+    if (getenv("VXE_AHEAD") && !src.empty() && src[0] == '{') vxe::preload(vxe::Json::parse(src), "main", files, ahead);           // as the editor does it
     std::string err;
     if (!src.empty() && src[0] == '{') {
         try { err = eng.loadProject(vxe::Json::parse(src), edit); } catch (std::exception& e) { err = e.what(); }
@@ -92,6 +96,7 @@ static int run(int argc, char** argv) {
         vxe::SceneRenderer r(*dev);
         r.quality = vxe::Quality::of(q);
         if (getenv("VXE_PHONE")) r.quality = r.quality.forPhone();
+        if (getenv("VXE_HURRY")) r.patient = false;
         if (const char* k = getenv("VXE_RAYS")) r.rayWish = atoi(k);
         if (const char* k = getenv("VXE_RAY_PART")) { const std::string s = k; const bool off = s[0] == '-'; if (const int p = vxe::rayPart(s.substr(off)); p >= 0) r.rayParts.on[p] = !off; }
         if (const char* k = getenv("VXE_SCALE")) r.quality.scale = (float)atof(k);

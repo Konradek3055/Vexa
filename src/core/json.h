@@ -81,6 +81,8 @@ public:
     const std::vector<std::pair<std::string, Json>>& fields() const& { return o_; }
     const std::vector<std::pair<std::string, Json>>& fields() const&& = delete;
 
+    /** The same content in the same order: what dump() would say, without writing it. */
+    bool same(const Json& o) const;
     std::string dump(int indent = -1) const;
     /** Parsing; throws std::runtime_error with the position on an error. */
     static Json parse(const std::string& text);

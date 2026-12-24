@@ -5,6 +5,12 @@
 // → tone curve, outline → lines of the editor → 2D.
 #pragma once
 
+#include <unordered_set>
+#include <thread>
+#include <mutex>
+#include <memory>
+#include <deque>
+#include <condition_variable>
 #include <cstring>
 #include <future>
 #include <string>
@@ -90,6 +96,8 @@ public:
     struct Tex { gpu::Texture* t = nullptr; int version = 0; };
     std::vector<Mesh> meshes;
     std::vector<Tex> textures;
+    std::unordered_map<int, Mesh> spare;                     // of the scene before this one, by their version: most of them come again
+    long long spareSince = 0;
     struct Small { int version = -1, mips = 1; std::vector<uint8_t> data; };
     std::unordered_map<int, Small> prepared;                // pictures with their smaller versions, on the way to the card
     // what rays need: every triangle in one buffer, a small copy of every picture in one texture
@@ -120,6 +128,10 @@ public:
     void develop(gpu::Texture* sum, gpu::Texture* to, float grain = 0, int frame = 0);
     void drop(ViewState& v);
     void drop(SceneAssets& a);
+    /** The scene is made anew and most of it is as it was: what comes again is taken over and not brought to the card once more. */
+    void renew(SceneAssets& a);
+    /** false: nobody waits for a picture that is not on the card yet; it is made ready beside the program, and what wears it is seen a moment later. For windows; films and tests are patient. */
+    bool patient = true;
     /** Views made before have to be dropped first. */
     void setQuality(const Quality& q);
     /** The quality a game asked for, if it is another one than now. */
@@ -173,6 +185,26 @@ private:
     std::unordered_map<int, Shared> onCard;          // pictures by their version
     long long drawn = 0;
     void letGo(SceneAssets::Tex& t);
+    void letGo(SceneAssets::Mesh& m);
+    // pictures on their way: smaller versions and blocks are made on threads of their own
+    struct Press {
+        std::mutex m;
+        std::condition_variable wake, room;
+        std::deque<TextureData> wanted;
+        std::unordered_set<int> asked;
+        std::unordered_map<int, SceneAssets::Small> made;
+        size_t bytes = 0;
+        bool stop = false, bc = false;
+        std::thread t;
+        ~Press() { { std::lock_guard l(m); stop = true; } wake.notify_all(); room.notify_all(); if (t.joinable()) t.join(); }
+    };
+    std::unique_ptr<Press> press;
+    void ask(const TextureData& t);
+    bool take(int version, SceneAssets::Small& out);
+    double spent = 0;                       // seconds of this frame that pictures took on their way to the card
+    struct Simple { std::vector<uint32_t> idx; std::vector<SceneAssets::Lod> lods; };
+    std::unordered_map<int, std::shared_ptr<const Simple>> simple;             // simpler versions of meshes, once they are known
+    size_t simpleSize = 0;
     void clearCard(int older);
     void ready_(const std::vector<int>& fresh, const std::vector<TextureData>& textures);
     gpu::Texture* photo = nullptr;           // the sky, when it is a photograph

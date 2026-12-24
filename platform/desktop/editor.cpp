@@ -330,10 +330,11 @@ Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), pa
     edit = std::make_unique<Engine>();
     stampFile();
     findCopy();
-    undoBase = proj.dump();
+    setUndoBase();
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     setTitle();
     sound = std::make_unique<audio::Device>();
+    renderer.patient = false;
     load([this] { enter(); });
     log(T("VX Engine is ready. All keys are in Help → Keys and mouse."));
 }
@@ -359,6 +360,7 @@ void Editor::between() {
     for (gpu::Texture* t : old) dev.destroy(t);
     old.clear();
     if (loading) return;
+    keepThumbs();
     filmWork();
     if (wantPicture && !play && !scriptOnly()) makePicture(sceneRT);
     wantPicture = false;
@@ -434,7 +436,8 @@ void Editor::viewFromGame() {
 
 void Editor::rebuild() {
     changes++;
-    renderer.drop(editAssets);
+    renderer.renew(editAssets);
+    const auto before = std::move(edit);                    // what it has read stays until the new one took it over
     edit = std::make_unique<Engine>();
     edit->setAssetReader(reader());
     edit->setEditorOverlay(true);
@@ -453,13 +456,14 @@ void Editor::snapshot() {
 }
 
 void Editor::keepStep() {
+    if (proj.same(undoTree)) return;
     std::string now = proj.dump();
-    if (now == undoBase) return;
     changes++;
-    undo.push_back(stepTo(now, undoBase));
+    undo.push_back(stepTo(now, undoBase()));
     while (undo.size() > undoSteps) undo.erase(undo.begin());
     redo.clear();
-    undoBase = std::move(now);
+    undoTree = proj;
+    undoText = std::move(now); undoWritten = true;
     dirty = true;
     setTitle();
 }
@@ -479,26 +483,27 @@ void Editor::stepBack(std::vector<Change>& from, std::vector<Change>& to, const 
     if (from.empty() || play) return;
     if (&from == &undo) snapshot();                               // what was not a step yet becomes one
     if (from.empty()) return;
-    const std::string then = taken(undoBase, from.back());
+    const std::string then = taken(undoBase(), from.back());
     from.pop_back();
-    to.push_back(stepTo(then, undoBase));
+    to.push_back(stepTo(then, undoBase()));
     const Json was = std::move(proj);
     proj = Json::parse(then);
     if (room) filmChanged();
-    undoBase = then;
+    undoTree = proj;
+    undoText = then; undoWritten = true;
     dirty = true;
     const bool sceneGone = !proj["scenes"].has(sceneName);
     if (sceneGone) sceneName = proj["settings"]["start_scene"].str("main");
     if (sceneGone || filmOn()) rebuild(); else refresh(was);
     if (selected && !selEntity()) select(0);
-    if (was["scripts"].dump() != proj["scripts"].dump() || !proj["scripts"].has(codeFile)) openScript(codeFile);
+    if (!was["scripts"].same(proj["scripts"]) || !proj["scripts"].has(codeFile)) openScript(codeFile);
     setTitle();
     status(say);
 }
 
 void Editor::saveProject(const std::string& p) {
     std::string err;
-    if (project::kind(proj).empty()) { const bool same = proj.dump() == undoBase; project::setKind(proj, filmOn() ? "film" : "game"); if (same) undoBase = proj.dump(); }          // an undo went back to before it was asked
+    if (project::kind(proj).empty()) { const bool same = proj.same(undoTree); project::setKind(proj, filmOn() ? "film" : "game"); if (same) setUndoBase(); }          // an undo went back to before it was asked
     if (project::save(p, proj, err)) {
         bool moved = p != path;
         dropCopy();
@@ -526,7 +531,7 @@ void Editor::openProject(const std::string& p) {
     sceneName = proj["settings"]["start_scene"].str("main");
     selected = 0;
     undo.clear(); redo.clear();
-    undoBase = proj.dump();
+    setUndoBase();
     dirty = false;
     dropThumbs();
     assetScanAt = -10;
@@ -623,7 +628,7 @@ void Editor::lookAtFile() {
     Json np;
     std::string err;
     if (!project::load(path, np, err)) return;                    // it is being written: the next time
-    if (np.dump() == undoBase) return;
+    if (np.same(undoTree)) return;
     // a step that can be undone
     const int keep = selected;
     proj = np;
@@ -658,11 +663,12 @@ std::string Editor::copyFile() const {
 /** From time to time what is not saved goes into a copy beside the project; the file of the user is never touched. */
 void Editor::keepCopy() {
     const double every = settings()["autosave"].num(3) * 60, now = ImGui::GetTime();
-    if (every <= 0 || !dirty || path.empty() || now - copiedAt < every || copied == undoBase) return;
+    if (every <= 0 || !dirty || path.empty() || now - copiedAt < every) return;
     if (copying.valid() && copying.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     copiedAt = now;
-    copied = undoBase;
-    copying = std::async(std::launch::async, [to = copyFile(), text = undoBase] {
+    if (copied == undoBase()) return;
+    copied = undoBase();
+    copying = std::async(std::launch::async, [to = copyFile(), text = undoBase()] {
         std::error_code ec;
         const fs::path p = fs::u8path(to), part = fs::u8path(to + ".part");
         fs::create_directories(p.parent_path(), ec);
@@ -702,7 +708,7 @@ void Editor::newProject() {
     askKind = true;
     selected = 0;
     undo.clear(); redo.clear();
-    undoBase = proj.dump();
+    setUndoBase();
     dirty = false;
     assetScanAt = -10;
     openScript("main.vx");
@@ -719,7 +725,7 @@ void Editor::startPlay() {
     const Json checked = project::check(proj);
     for (auto& [name, err] : checked.fields())
         if (!err.str().empty()) { status(T("Error in ") + name + ": " + err.str()); openScript(name); return; }
-    renderer.drop(playAssets);
+    renderer.renew(playAssets);
     play = std::make_unique<Engine>();
     play->setTouchUi(false);
     play->traceVisual(true);
@@ -999,6 +1005,7 @@ void Editor::frame(float dt) {
     animationPanel();
     profilerPanel();
     gameTicked = false;
+    { Spent t{spentNow, "Thumbnails"}; thumbFrame(); }
     { Spent t{spentNow, "Scene"}; sceneView(dt); }
     { Spent t{spentNow, "Game"}; gameView(dt); }
     { Spent t{spentNow, "Scripts"}; scriptPanel(); }

@@ -1,5 +1,6 @@
 #include "exporter.h"
 
+#include <mutex>
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -102,7 +103,7 @@ TextureData iconOf(const Options& o, const Json& project, const fs::path& path) 
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
         const bool in = x > 16 && x < 47 && y > 16 && y < 47;
         const uint8_t c[3] = {uint8_t(in ? 255 : 32), uint8_t(in ? 138 : 36), uint8_t(in ? 61 : 43)};
-        std::copy(c, c + 3, &t.rgba[(size_t)(y * 64 + x) * 4]);
+        std::copy(c, c + 3, &t.rgba.own()[(size_t)(y * 64 + x) * 4]);
     }
     return t;
 }
@@ -566,7 +567,7 @@ std::unique_ptr<Carried> carried() {
     if (!z->open(selfPath()) || !z->read("game.vxp", s)) return nullptr;
     auto c = std::make_unique<Carried>();
     try { c->project = Json::parse(s); } catch (std::exception&) { return nullptr; }
-    c->read = [z](const std::string& n, std::vector<uint8_t>& out) { std::string d; if (!z->read(n, d)) return false; out.assign(d.begin(), d.end()); return true; };
+    c->read = [z, one = std::make_shared<std::mutex>()](const std::string& n, std::vector<uint8_t>& out) { const std::lock_guard<std::mutex> l(*one); std::string d; if (!z->read(n, d)) return false; out.assign(d.begin(), d.end()); return true; };
     return c;
 }
 

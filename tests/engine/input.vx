@@ -14,6 +14,11 @@ def update(dt):
     change_sound(12345, volume=0.5, pitch=1.2, pan=-3)              # a sound that does not exist (any more)
     camera(0, 2, 5, 0, 0, 0, fov=50, up=(0.3, 1, 0))
     world_origin(5e5, -3e5)
+    if n == 1:
+        preload("not_there.glb", ["nor_this.png", "../secret.png"])
+    if n == 30:
+        done, total = loading()
+        assert total == 2 and done <= 2
     camera(0, 2, 5, 0, 0, 0, up=(0, 0, 0))                          # no direction: stays upright
     try:
         camera(0, 0, 0, 0, 0, 1, up=("a", 1, 0))

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -127,13 +128,24 @@ static bool decodeAnew(const std::vector<uint8_t>& bytes, TextureData& out, std:
     return true;
 }
 
-/** Pictures that were unpacked a moment ago are kept: the editor reads the same ones again whenever a game starts or a step is undone. */
-bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err) {
-    struct Kept { std::shared_ptr<const TextureData> t; uint64_t used; };
-    static std::mutex lock;
-    static std::map<std::pair<uint64_t, size_t>, Kept> kept;
-    static uint64_t clock = 0;
-    static size_t total = 0;
+/** Pictures that were unpacked a moment ago are kept, with their number, so that they are not brought to the card again: the editor reads the same ones again whenever a game starts or a step is undone. */
+namespace {
+struct KeptPictures {
+    struct Kept { TextureData t; uint64_t used; };
+    std::mutex lock;
+    std::map<std::pair<uint64_t, size_t>, Kept> kept;
+    std::unordered_map<std::string, std::pair<uint64_t, size_t>> files;            // which one lies in a file, by its stamp
+    uint64_t clock = 0;
+    bool find(const std::pair<uint64_t, size_t>& key, TextureData& out) {
+        const auto it = kept.find(key);
+        if (it == kept.end()) return false;
+        it->second.used = ++clock;
+        out.rgba = it->second.t.rgba; out.w = it->second.t.w; out.h = it->second.t.h; out.version = it->second.t.version;
+        return true;
+    }
+} pictures;
+}
+bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err, const std::string& id) {
 #ifdef __ANDROID__
     const size_t most = 96u << 20;
 #else
@@ -144,17 +156,27 @@ bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::strin
     for (; i + 8 <= bytes.size(); i += 8) { uint64_t v; std::memcpy(&v, &bytes[i], 8); h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
     for (; i < bytes.size(); i++) h = (h ^ bytes[i]) * 1099511628211ull;
     const auto key = std::make_pair(h, bytes.size());
-    std::shared_ptr<const TextureData> known;
-    { std::lock_guard l(lock); if (const auto it = kept.find(key); it != kept.end()) { it->second.used = ++clock; known = it->second.t; } }
-    if (known) { out.rgba = known->rgba; out.w = known->w; out.h = known->h; return true; }
+    { std::lock_guard l(pictures.lock); if (!id.empty()) pictures.files[id] = key; if (pictures.find(key, out)) return true; }
     if (!decodeAnew(bytes, out, err)) return false;
-    if (out.rgba.size() > most / 4) return true;
-    auto t = std::make_shared<TextureData>();
-    t->rgba = out.rgba; t->w = out.w; t->h = out.h;
-    std::lock_guard l(lock);
-    if (kept.emplace(key, Kept{t, ++clock}).second) total += t->rgba.size();
-    while (total > most) { auto old = kept.begin(); for (auto it = kept.begin(); it != kept.end(); ++it) if (it->second.used < old->second.used) old = it; total -= old->second.t->rgba.size(); kept.erase(old); }
+    TextureData t;
+    t.rgba = out.rgba; t.w = out.w; t.h = out.h; t.version = out.version;
+    std::lock_guard l(pictures.lock);
+    pictures.kept.emplace(key, KeptPictures::Kept{std::move(t), ++pictures.clock});
+    // only what nobody shows any more takes room of its own
+    for (;;) {
+        size_t total = 0;
+        auto old = pictures.kept.end();
+        for (auto it = pictures.kept.begin(); it != pictures.kept.end(); ++it) if (it->second.t.rgba.alone()) { total += it->second.t.rgba.size(); if (old == pictures.kept.end() || it->second.used < old->second.used) old = it; }
+        if (total <= most || old == pictures.kept.end()) break;
+        pictures.kept.erase(old);
+    }
     return true;
+}
+bool readImage(const std::string& name, const AssetReader& read, TextureData& out, std::string& err) {
+    const std::string id = read.id(name);
+    if (!id.empty()) { std::lock_guard l(pictures.lock); if (const auto f = pictures.files.find(id); f != pictures.files.end() && pictures.find(f->second, out)) return true; }
+    std::vector<uint8_t> b;
+    return read && read(name, b) && decodeImage(b, out, err, id);
 }
 
 // ====================================================================== glTF
@@ -333,17 +355,17 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
             for (size_t v = 0; v < n; v++) {
                 float f[4] = {0, 0, 0, 0};
                 cgltf_accessor_read_float(pos, v, f, 3);
-                md.verts[v * 8 + 0] = f[0]; md.verts[v * 8 + 1] = f[1]; md.verts[v * 8 + 2] = f[2];
+                md.verts.own()[v * 8 + 0] = f[0]; md.verts.own()[v * 8 + 1] = f[1]; md.verts.own()[v * 8 + 2] = f[2];
                 bmin = {std::min(bmin.x, f[0]), std::min(bmin.y, f[1]), std::min(bmin.z, f[2])};
                 bmax = {std::max(bmax.x, f[0]), std::max(bmax.y, f[1]), std::max(bmax.z, f[2])};
-                if (nrm) { cgltf_accessor_read_float(nrm, v, f, 3); md.verts[v * 8 + 3] = f[0]; md.verts[v * 8 + 4] = f[1]; md.verts[v * 8 + 5] = f[2]; }
-                if (uv) { cgltf_accessor_read_float(uv, v, f, 2); md.verts[v * 8 + 6] = f[0]; md.verts[v * 8 + 7] = f[1]; }
+                if (nrm) { cgltf_accessor_read_float(nrm, v, f, 3); md.verts.own()[v * 8 + 3] = f[0]; md.verts.own()[v * 8 + 4] = f[1]; md.verts.own()[v * 8 + 5] = f[2]; }
+                if (uv) { cgltf_accessor_read_float(uv, v, f, 2); md.verts.own()[v * 8 + 6] = f[0]; md.verts.own()[v * 8 + 7] = f[1]; }
             }
             if (lead && lead->has_transform) {
                 const cgltf_texture_transform& t = lead->transform;
                 const float c = std::cos(t.rotation), s = std::sin(t.rotation);
                 for (size_t v = 0; v < n; v++) {
-                    float* q = &md.verts[v * 8 + 6];
+                    float* q = &md.verts.own()[v * 8 + 6];
                     const float x = q[0] * t.scale[0], y = q[1] * t.scale[1];
                     q[0] = c * x + s * y + t.offset[0]; q[1] = -s * x + c * y + t.offset[1];
                 }
@@ -351,10 +373,10 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
             anyBounds = true;
             if (p.indices) {
                 md.idx.resize(p.indices->count);
-                for (size_t i = 0; i < p.indices->count; i++) md.idx[i] = (uint32_t)cgltf_accessor_read_index(p.indices, i);
+                for (size_t i = 0; i < p.indices->count; i++) md.idx.own()[i] = (uint32_t)cgltf_accessor_read_index(p.indices, i);
             } else {
                 md.idx.resize(n);
-                for (size_t i = 0; i < n; i++) md.idx[i] = (uint32_t)i;
+                for (size_t i = 0; i < n; i++) md.idx.own()[i] = (uint32_t)i;
             }
             if (!nrm) {
                 // normals from the triangles
@@ -364,21 +386,21 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
                     V3 A(md.verts[a * 8], md.verts[a * 8 + 1], md.verts[a * 8 + 2]), B(md.verts[b * 8], md.verts[b * 8 + 1], md.verts[b * 8 + 2]),
                         C(md.verts[c * 8], md.verts[c * 8 + 1], md.verts[c * 8 + 2]);
                     V3 fn = (B - A).cross(C - A);
-                    for (uint32_t k : {a, b, c}) { md.verts[k * 8 + 3] += fn.x; md.verts[k * 8 + 4] += fn.y; md.verts[k * 8 + 5] += fn.z; }
+                    for (uint32_t k : {a, b, c}) { md.verts.own()[k * 8 + 3] += fn.x; md.verts.own()[k * 8 + 4] += fn.y; md.verts.own()[k * 8 + 5] += fn.z; }
                 }
                 for (size_t v = 0; v < n; v++) {
                     V3 nn = V3(md.verts[v * 8 + 3], md.verts[v * 8 + 4], md.verts[v * 8 + 5]).norm();
-                    md.verts[v * 8 + 3] = nn.x; md.verts[v * 8 + 4] = nn.y; md.verts[v * 8 + 5] = nn.z;
+                    md.verts.own()[v * 8 + 3] = nn.x; md.verts.own()[v * 8 + 4] = nn.y; md.verts.own()[v * 8 + 5] = nn.z;
                 }
             }
-            for (uint32_t& i : md.idx) if (i >= n) i = 0;
+            for (uint32_t& i : md.idx.own()) if (i >= n) i = 0;
             if (color && color->count >= n) {
                 double sum[3] = {};
                 for (size_t v = 0; v < n; v++) {
                     float f[4] = {1, 1, 1, 1};
                     cgltf_accessor_read_float(color, v, f, cgltf_num_components(color->type));
                     for (int c = 0; c < 3; c++) sum[c] += std::isfinite(f[c]) ? std::clamp(f[c], 0.0f, 1.0f) : 1;
-                    cornerColor(&md.verts[v * 8 + 3], f[0], f[1], f[2]);
+                    cornerColor(&md.verts.own()[v * 8 + 3], f[0], f[1], f[2]);
                 }
                 if (n) md.tint = {(float)(sum[0] / (double)n), (float)(sum[1] / (double)n), (float)(sum[2] / (double)n), 1};
             }
@@ -391,7 +413,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
                     cgltf_accessor_read_float(weights, v, w, 4);
                     float s = w[0] + w[1] + w[2] + w[3];
                     if (s <= 1e-6f) { w[0] = 1; s = 1; }
-                    for (int k = 0; k < 4; k++) { md.skin[v * 8 + k] = (float)j[k]; md.skin[v * 8 + 4 + k] = w[k] / s; }
+                    for (int k = 0; k < 4; k++) { md.skin.own()[v * 8 + k] = (float)j[k]; md.skin.own()[v * 8 + 4 + k] = w[k] / s; }
                 }
             }
             md.bmin = bmin; md.bmax = bmax;
@@ -592,12 +614,12 @@ bool loadObj(const std::string& name, const std::vector<uint8_t>& bytes, const A
                     V3 n = key.n >= 0 && key.n < (int)N.size() ? N[key.n] : V3(0, 0, 0);
                     auto t = key.t >= 0 && key.t < (int)T.size() ? T[key.t] : std::make_pair(0.0f, 0.0f);
                     id = (uint32_t)(pt.md.verts.size() / 8);
-                    pt.md.verts.insert(pt.md.verts.end(), {p.x, p.y, p.z, n.x, n.y, n.z, t.first, 1 - t.second});
+                    pt.md.verts.own().insert(pt.md.verts.own().end(), {p.x, p.y, p.z, n.x, n.y, n.z, t.first, 1 - t.second});
                     pt.map[key] = id;
                 }
                 poly.push_back(id);
             }
-            for (size_t i = 1; i + 1 < poly.size(); i++) part().md.idx.insert(part().md.idx.end(), {poly[0], poly[i], poly[i + 1]});
+            for (size_t i = 1; i + 1 < poly.size(); i++) part().md.idx.own().insert(part().md.idx.own().end(), {poly[0], poly[i], poly[i + 1]});
             if (++faces > 3'000'000) { err = "OBJ model too large"; return false; }
         }
     }
@@ -617,11 +639,11 @@ bool loadObj(const std::string& name, const std::vector<uint8_t>& bytes, const A
                 V3 A(md.verts[a * 8], md.verts[a * 8 + 1], md.verts[a * 8 + 2]), B(md.verts[b * 8], md.verts[b * 8 + 1], md.verts[b * 8 + 2]),
                     C(md.verts[c * 8], md.verts[c * 8 + 1], md.verts[c * 8 + 2]);
                 V3 fn = (B - A).cross(C - A);
-                for (uint32_t kk : {a, b, c}) { md.verts[kk * 8 + 3] += fn.x; md.verts[kk * 8 + 4] += fn.y; md.verts[kk * 8 + 5] += fn.z; }
+                for (uint32_t kk : {a, b, c}) { md.verts.own()[kk * 8 + 3] += fn.x; md.verts.own()[kk * 8 + 4] += fn.y; md.verts.own()[kk * 8 + 5] += fn.z; }
             }
             for (size_t v = 0; v < n; v++) {
                 V3 nn = V3(md.verts[v * 8 + 3], md.verts[v * 8 + 4], md.verts[v * 8 + 5]).norm();
-                md.verts[v * 8 + 3] = nn.x; md.verts[v * 8 + 4] = nn.y; md.verts[v * 8 + 5] = nn.z;
+                md.verts.own()[v * 8 + 3] = nn.x; md.verts.own()[v * 8 + 4] = nn.y; md.verts.own()[v * 8 + 5] = nn.z;
             }
         }
         md.bmin = bmin; md.bmax = bmax;

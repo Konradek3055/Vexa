@@ -19,14 +19,14 @@ SOURCES = sorted((ROOT / "platform/desktop").glob("*.cpp"))
 SKIP_FILES = {"lang.cpp", "mcp.cpp", "screen.cpp", "vx_lang.cpp"}
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 # what stands in these calls is not for eyes: files, keys of data, code
-NOT_SHOWN = re.compile(r'(getenv|_wgetenv|fopen|openFileDialog|find|rfind|strcmp|strncmp|strstr|fprintf|printf|RegisterLanguage|LookupLanguage|AddFontFromFileTTF|exists|'
+NOT_SHOWN = re.compile(r'(has|getenv|_wgetenv|fopen|openFileDialog|find|rfind|strcmp|strncmp|strstr|fprintf|printf|RegisterLanguage|LookupLanguage|AddFontFromFileTTF|exists|'
                        r'makeWindow|texture|text|sorry|MessageBoxW|L|DragDropPayload|SetDragDropPayload|AcceptDragDropPayload|set|str|groupColor|project::create|'
                        r'BeginChild|BeginPopup|OpenPopup|PushID|InvisibleButton|BeginTable|std::string)$')
 
 
 # the same in every language
 SAME = {"CONOUT$", "CONIN$", "True", "False", "Documents", "VX Projects", "VX Engine", "VX Engine %s", "VX Engine – ", "Vexa", "XeSS", "NVIDIA DLSS", "Direct3D 11", "Direct3D 12", "Vulkan", "id %d", "Del",
-        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "what it looks at", "film",
+        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "what it looks at", "film", "failed (-1)", "failed (-2)", "failed (-4)",
         "NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries."}
 
 
@@ -50,6 +50,7 @@ def texts():
         s = strip_comments(f.read_text(encoding='utf-8'))
         s = re.sub(r'R"\((.*?)\)"', '""', s, flags=re.S)
         s = re.sub(r'#include[^\n]*', '', s)
+        s = re.sub(r'\bWAIT = "(?:[^"\\]|\\.)*"', '', s)       # a script, not a text
         s = re.sub(r'"\s*\n\s*"', '', s)                       # a text over several lines is one text
         for m in LITERAL.finditer(s):
             raw = m.group(1)

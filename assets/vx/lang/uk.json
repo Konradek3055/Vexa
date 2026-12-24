@@ -1192,6 +1192,13 @@
   "This project is a game: scenes, scripts, physics, export. Click to make it a film": "Цей проєкт — гра: сцени, скрипти, фізика, експорт. Клацніть, щоб зробити його фільмом",
   "6 steps: a camera, keys, a video": "6 кроків: камера, ключі, відео",
   "The project is a film: it has a line of time and one camera, which stands where you looked from. In the line of time, drag the marker to about 3 seconds.": "Проєкт — фільм: він має шкалу часу й одну камеру, що стоїть там, звідки ви дивилися. На шкалі часу перетягніть позначку приблизно на 3 секунди.",
-  "The project is a film with one camera. Drag the marker in the numbers of the line of time to about 3 seconds.": "Проєкт — фільм з однією камерою. Перетягніть позначку на числах шкали часу приблизно на 3 секунди."
+  "The project is a film with one camera. Drag the marker in the numbers of the line of time to about 3 seconds.": "Проєкт — фільм з однією камерою. Перетягніть позначку на числах шкали часу приблизно на 3 секунди.",
+  "Thumbnails": "Мініатюри",
+  "The computer has no memory left.": "У комп'ютері закінчилася пам'ять.",
+  "The graphics card has no memory left.": "На відеокарті закінчилася пам'ять.",
+  "The graphics card stopped answering. That happens when it has too much to do, runs out of memory or its driver is being changed.": "Відеокарта перестала відповідати. Так буває, коли в неї забагато роботи, бракує пам'яті або змінюється драйвер.",
+  "Something went wrong that VX Engine cannot repair.": "Сталося щось, чого VX Engine не може виправити.",
+  "\n\nWhat helps: close other programs (browsers, games, other engines), take smaller textures, fewer different models, or a lower quality in the settings.": "\n\nЩо допоможе: закрити інші програми (браузери, ігри, інші рушії), узяти менші текстури, менше різних моделей або нижчу якість у налаштуваннях.",
+  "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.": "\n\nЗбережене в безпеці. Остання автоматична копія проєкту лежить поруч, у теці .vx."
  }
 }

@@ -172,7 +172,11 @@ private:
     // history of changes
     struct Change { size_t head = 0, tail = 0; std::string middle; };
     std::vector<Change> undo, redo;                     // from what is now to what was, and to what comes again
-    std::string undoBase;
+    Json undoTree;                                    // the project as the last step has it: compared with it in no time
+    std::string undoText;                             // the same as a text, written when somebody needs it
+    bool undoWritten = false;
+    const std::string& undoBase() { if (!undoWritten) { undoText = undoTree.dump(); undoWritten = true; } return undoText; }
+    void setUndoBase() { undoTree = proj; undoText.clear(); undoWritten = false; }
     std::vector<std::string> console;
     // scene view: flying camera (as in Unity: RMB + WSAD, Alt+LMB orbit, middle button – pan)
     struct Target { gpu::Texture* color = nullptr; ViewState view; int w = 0, h = 0; };
@@ -217,6 +221,14 @@ private:
     std::future<std::vector<std::pair<std::string, std::string>>> scanning;
     std::vector<std::pair<std::string, std::string>> filesFound;
     std::map<std::string, Thumb> thumbs;
+    // small pictures of files: read beside the program, kept as files of their own for the next time
+    struct ThumbRead { std::string key, name, keep; int w = 0, h = 0; std::vector<uint8_t> px; std::shared_ptr<const ReadModel> model; };
+    std::future<ThumbRead> thumbRead;
+    std::vector<std::pair<std::string, std::string>> thumbKeep;             // to be written: which one, where
+    std::future<void> thumbWrite;
+    bool readThumb(const std::string& key, const std::string& name, const std::string& kind);
+    void thumbFrame();
+    void keepThumbs();
     // scripts
     std::unique_ptr<TextEditor> code;
     std::string codeFile = "main.vx";

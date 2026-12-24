@@ -3,6 +3,11 @@
 #include "preload.h"
 #include "bind.h"
 
+#include <thread>
+#include <set>
+#include <deque>
+#include <condition_variable>
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -291,6 +296,45 @@ float Engine::text(const std::string& s, float x, float y, float size, uint32_t 
 
 // ====================================================================== VX bindings
 
+
+/** Files that a game asked for, read one after another by some threads. */
+struct Engine::Ahead {
+    Progress p;
+    std::mutex m;
+    std::condition_variable wake;
+    std::deque<std::pair<std::string, AssetReader>> work;
+    std::set<std::string> asked;
+    std::vector<std::thread> t;
+    bool stop = false;
+    void more(std::vector<std::string> names, const AssetReader& read) {
+        {
+            const std::lock_guard<std::mutex> l(m);
+            for (std::string& n : names) if (asked.insert(n).second) { work.push_back({std::move(n), read}); p.total++; }
+        }
+        const size_t want = std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1;
+        while (t.size() < want) t.emplace_back([this] {
+            for (;;) {
+                std::pair<std::string, AssetReader> w;
+                {
+                    std::unique_lock<std::mutex> l(m);
+                    wake.wait(l, [&] { return stop || !work.empty(); });
+                    if (stop) return;
+                    w = std::move(work.front());
+                    work.pop_front();
+                }
+                std::string e;
+                const std::string x = assets::ext(w.first);
+                try {
+                    if (x == "glb" || x == "gltf" || x == "obj") p.keep(readModel(w.first, w.second, e));
+                    else if (x == "png" || x == "jpg" || x == "jpeg" || x == "tga" || x == "bmp") { TextureData d; if (assets::readImage(w.first, w.second, d, e)) p.keep(d.rgba); }
+                } catch (const std::exception&) {}                              // who needs it asks again and says what is wrong
+                p.done++;
+            }
+        });
+        wake.notify_all();
+    }
+    ~Ahead() { { const std::lock_guard<std::mutex> l(m); stop = true; } wake.notify_all(); for (std::thread& x : t) x.join(); }
+};
 
 void Engine::bind() {
     VM& vm = *vmp;
@@ -903,7 +947,7 @@ void Engine::bind() {
     });
     def("pixel_art", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         int t = textureIndex(vm.toStr(argOrKw(argc, a, 0, k, "image")), true);
-        if (t >= 0) { texList[t].nearest = argc < 2 || vm.truthy(a[1]); texList[t].version++; }
+        if (t >= 0) { texList[t].nearest = argc < 2 || vm.truthy(a[1]); texList[t].version = nextVersion(); }
         return Value::nil();
     });
     def("bloom", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -946,6 +990,20 @@ void Engine::bind() {
         fd.hazeLevel = (float)num(vm, argc, a, 2, k, "level", 0);
         return Value::nil();
     });
+    // preload("a.glb", "b.png", …): reads files beside the game, so that spawn() finds them ready and nothing stops; loading() → how many are done, how many there are
+    def("preload", [this](VM& vm, int argc, Value* a, const KwArgs*) {
+        std::vector<std::string> names;
+        const std::function<void(Value)> take = [&](Value v) {
+            if (v.isObj() && v.o()->type == vx::OT::List) { const auto all = ((ObjList*)v.o())->v; for (size_t i = 0; i < all.size(); i++) take(all[i]); return; }
+            const std::string n = vm.toStr(v);
+            if (assets::safeName(n) && names.size() < 20000) names.push_back(n);
+        };
+        for (int i = 0; i < argc; i++) take(a[i]);
+        if (!ahead) ahead = std::make_unique<Ahead>();
+        ahead->more(std::move(names), files());
+        return Value::nil();
+    });
+    def("loading", [this](VM& vm, int, Value*, const KwArgs*) { return tuple(vm, {ahead ? (double)ahead->p.done : 0.0, ahead ? (double)ahead->p.total : 0.0}); });
     // world_origin(x, z): a world of many kilometres is moved back to zero now and then, because places far from it are not exact; clouds stay where they are when they are told
     def("world_origin", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const double x = num(vm, argc, a, 0, k, "x", 0), z = num(vm, argc, a, 1, k, "z", 0);
@@ -1140,7 +1198,8 @@ Engine::Engine() : vmp(std::make_unique<VM>()) {
     bind();
 }
 
-Engine::~Engine() = default;
+Engine::~Engine() { ahead.reset(); }              // its threads still read with what lies in here
+
 
 std::string Engine::load(const std::string& src) {
     err.clear();
@@ -1174,19 +1233,37 @@ bool Engine::readAsset(const std::string& name, std::vector<uint8_t>& out) {
     return reader && reader(name, out);
 }
 
+AssetReader Engine::files() const {
+    AssetReader r = [this](const std::string& n, std::vector<uint8_t>& o) { return const_cast<Engine*>(this)->readAsset(n, o); };
+    if (reader.stamp) r.stamp = [this](const std::string& n) { return assets::safeName(n) && !embedded.count(n) ? reader.stamp(n) : std::string(); };
+    return r;
+}
+
+/** Surfaces that the engine makes itself look the same every time: made once. */
+static bool surfaceOnce(const std::string& name, bool normals, TextureData& out) {
+    static std::mutex lock;
+    static std::map<std::pair<std::string, bool>, TextureData> made;
+    const std::lock_guard<std::mutex> l(lock);
+    const auto key = std::make_pair(name, normals);
+    if (const auto it = made.find(key); it != made.end()) { out = it->second; return true; }
+    if (!makeSurface(name, normals, out)) return false;
+    made[key] = out;
+    return true;
+}
+
 int Engine::textureIndex(const std::string& name, bool srgb) {
     if (name.empty()) return -1;
     std::string key = name + (srgb ? "" : "#L");
     auto it = texByName.find(key);
     if (it != texByName.end()) return it->second;
-    std::vector<uint8_t> b;
     TextureData td;
     std::string e;
     int idx = -1;
-    if (makeSurface(name, !srgb, td)) { texList.push_back(std::move(td)); idx = (int)texList.size() - 1; }           // "rock", "grass", …
-    else if (readAsset(name, b) && assets::decodeImage(b, td, e)) {
+    if (surfaceOnce(name, !srgb, td)) { texList.push_back(std::move(td)); idx = (int)texList.size() - 1; }           // "rock", "grass", …
+    else if (assets::safeName(name) && assets::readImage(name, files(), td, e)) {
         td.name = name;
         td.srgb = srgb;
+        if (!srgb) td.version = -td.version - (1 << 30);          // the same pixels, but numbers and not colours: another picture for the card
         texList.push_back(std::move(td));
         idx = (int)texList.size() - 1;
     } else logLines.push_back("There is no image '" + name + "'" + (e.empty() ? "" : ": " + e));
@@ -1211,11 +1288,11 @@ int Engine::reliefIndex(const std::string& normals, const std::string& heights) 
         const float k = (float)hi.w / 512 * 3;
         for (int y = 0; y < hi.h; y++) for (int x = 0; x < hi.w; x++) {
             const V3 n = V3((h(x - 1, y) - h(x + 1, y)) * k, (h(x, y + 1) - h(x, y - 1)) * k, 1).norm();
-            uint8_t* o = &made.rgba[((size_t)y * (size_t)hi.w + (size_t)x) * 4];
+            uint8_t* o = &made.rgba.own()[((size_t)y * (size_t)hi.w + (size_t)x) * 4];
             o[0] = (uint8_t)((n.x * 0.5f + 0.5f) * 255 + 0.5f); o[1] = (uint8_t)((n.y * 0.5f + 0.5f) * 255 + 0.5f); o[2] = (uint8_t)((n.z * 0.5f + 0.5f) * 255 + 0.5f);
         }
     }
-    for (int y = 0; y < made.h; y++) for (int x = 0; x < made.w; x++) made.rgba[((size_t)y * (size_t)made.w + (size_t)x) * 4 + 3] = (uint8_t)(h((int)((float)x * (float)hi.w / (float)made.w), (int)((float)y * (float)hi.h / (float)made.h)) * 255 + 0.5f);
+    for (int y = 0; y < made.h; y++) for (int x = 0; x < made.w; x++) made.rgba.own()[((size_t)y * (size_t)made.w + (size_t)x) * 4 + 3] = (uint8_t)(h((int)((float)x * (float)hi.w / (float)made.w), (int)((float)y * (float)hi.h / (float)made.h)) * 255 + 0.5f);
     made.name = heights; made.srgb = false; made.deep = true; made.version = nextVersion();
     texList.push_back(std::move(made));
     return texByName[key] = (int)texList.size() - 1;
@@ -1249,26 +1326,33 @@ int Engine::modelIndex(const std::string& name) {
     auto it = modelByName.find(name);
     if (it != modelByName.end()) return it->second;
     modelByName[name] = -1;
-    std::vector<uint8_t> b;
-    if (!readAsset(name, b)) { logLines.push_back("There is no model '" + name + "'"); return -1; }
     if (assets::ext(name) == "terrain") {
+        std::vector<uint8_t> b;
         Terrain t;
         std::string why;
+        if (!readAsset(name, b)) { logLines.push_back("There is no model '" + name + "'"); return -1; }
         if (!t.load(b.data(), b.size(), why)) { logLines.push_back("Terrain '" + name + "': " + why); return -1; }
         return addTerrain(name, std::move(t));
     }
-    const AssetReader rd = [this](const std::string& n, std::vector<uint8_t>& o) { return readAsset(n, o); };
     std::string e;
-    const std::shared_ptr<const ReadModel> read = readModel(name, b, rd, e);
-    if (!read) { logLines.push_back("Model '" + name + "': " + e); return -1; }
+    const std::shared_ptr<const ReadModel> read = readModel(name, files(), e);
+    if (!read) { logLines.push_back(e == NO_FILE ? "There is no model '" + name + "'" : "Model '" + name + "': " + e); return -1; }
+    held.push_back(read);
     // its numbers count from 0, here they go on behind what is there
     const int mesh0 = (int)meshList.size(), mat0 = (int)matList.size();
     std::vector<int> tex;
     for (const ReadModel::Picture& p : read->pictures) {
         if (!p.inside) { tex.push_back(textureIndex(p.name, p.srgb)); continue; }
         if (const auto f = texByName.find(p.name); f != texByName.end()) { tex.push_back(f->second); continue; }
-        texList.push_back(p.data);
-        tex.push_back(texByName[p.name] = (int)texList.size() - 1);
+        // another model may have brought the same picture: once on the graphics card is enough
+        int same = -1;
+        const auto [a, z] = texByContent.equal_range(p.what);
+        for (auto i = a; i != z && same < 0; ++i) {
+            const TextureData& t = texList[(size_t)i->second];
+            if (t.w == p.data->w && t.h == p.data->h && t.srgb == p.data->srgb && t.deep == p.data->deep && t.nearest == p.data->nearest && t.rgba == p.data->rgba) same = i->second;
+        }
+        if (same < 0) { texList.push_back(*p.data); same = (int)texList.size() - 1; texByContent.emplace(p.what, same); }
+        tex.push_back(texByName[p.name] = same);
     }
     meshList.insert(meshList.end(), read->meshes.begin(), read->meshes.end());
     for (Material x : read->materials) {
@@ -1666,6 +1750,8 @@ void Engine::applyEntityJson(int id, const Json& j) {
         if (j.has(k)) setv(k, Value::num(j[k].num()));
     for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright", "shadow_catcher"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
+    // a lamp or smoke that says nothing of being seen is what spawn("light") makes: only its light, not the shape at its place. One that glows itself, or has a model, is a thing
+    if (!j.has("visible") && (!j["light"].str().empty() || !j["effect"].str().empty()) && j["model"].str().empty() && j["emissive"].num(0) <= 0) setv("visible", Value::boolean(false));
     if (j.has("material")) {
         const std::string n = j["material"].str();
         setv("material", n.empty() ? Value::nil() : vm.strv(n));

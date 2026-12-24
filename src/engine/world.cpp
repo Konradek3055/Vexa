@@ -75,8 +75,8 @@ void Engine::farPicture(Land& l) {
     f.version = nextVersion();
     f.rgba.resize(l.t.paint.size());
     for (size_t p = 0; p < l.t.paint.size(); p += 4) {
-        for (size_t c = 0; c < 3; c++) { float v = 0; for (size_t k = 0; k < 4; k++) v += mean[k][c] * (float)l.t.paint[p + k]; f.rgba[p + c] = (uint8_t)(v / 255); }
-        f.rgba[p + 3] = 255;
+        for (size_t c = 0; c < 3; c++) { float v = 0; for (size_t k = 0; k < 4; k++) v += mean[k][c] * (float)l.t.paint[p + k]; f.rgba.own()[p + c] = (uint8_t)(v / 255); }
+        f.rgba.own()[p + 3] = 255;
     }
 }
 

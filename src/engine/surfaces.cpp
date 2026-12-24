@@ -158,12 +158,12 @@ bool makeSurface(const std::string& name, bool normals, TextureData& out) {
             const size_t i = (size_t)y * N + (size_t)x;
             if (normals) { h[i] = p.h; continue; }
             const float c[4] = {p.r, p.g, p.b, p.h};
-            for (size_t j = 0; j < 4; j++) out.rgba[i * 4 + j] = (uint8_t)(std::clamp(c[j], 0.0f, 1.0f) * 255 + 0.5f);
+            for (size_t j = 0; j < 4; j++) out.rgba.own()[i * 4 + j] = (uint8_t)(std::clamp(c[j], 0.0f, 1.0f) * 255 + 0.5f);
         }
         if (normals) for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
             auto at = [&](int i, int j) { return h[(size_t)((y + j) & (N - 1)) * N + (size_t)((x + i) & (N - 1))]; };
             const V3 n = V3((at(-1, 0) - at(1, 0)) * 3, (at(0, 1) - at(0, -1)) * 3, 1).norm();
-            uint8_t* o = &out.rgba[((size_t)y * N + (size_t)x) * 4];
+            uint8_t* o = &out.rgba.own()[((size_t)y * N + (size_t)x) * 4];
             o[0] = (uint8_t)((n.x * 0.5f + 0.5f) * 255 + 0.5f); o[1] = (uint8_t)((n.y * 0.5f + 0.5f) * 255 + 0.5f); o[2] = (uint8_t)((n.z * 0.5f + 0.5f) * 255 + 0.5f); o[3] = (uint8_t)(h[(size_t)y * N + (size_t)x] * 255 + 0.5f);
         }
         out.srgb = !normals; out.deep = normals;

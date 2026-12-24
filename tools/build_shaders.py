@@ -3,15 +3,18 @@
 
 Only needed after a change of a shader: the result is in the repository, so building the engine needs no shader compiler.
     DXC=/path/to/dxc  WINE=wine  FXC=/path/to/fxc.exe  python3 tools/build_shaders.py [--check]
-dxc makes SPIR-V (Vulkan) and DXIL (Direct3D 12). Direct3D 11 needs the old compiler d3dcompiler_47.dll: tools/fxc.cpp is a small
-program around it; it runs on Windows, or in Wine."""
+dxc makes SPIR-V (Vulkan) and DXIL (Direct3D 12). Direct3D 11 needs the old compiler d3dcompiler_47.dll: Windows has it and this script
+calls it itself; elsewhere tools/fxc.cpp, a small program around it, runs in Wine. (The fxc.exe of the Windows SDK is another program with
+other arguments, so it is never taken.) On Windows dxc is looked for in DXC, the Vulkan SDK and PATH; the one of the Windows SDK cannot
+make SPIR-V and is passed over."""
+import ctypes, shutil
 import hashlib, os, pathlib, pickle, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "src/render/shaders"
 OUT = ROOT / "src/render/shaders_embedded.cpp"
-DXC, FXC, WINE = os.environ.get("DXC", "dxc"), os.environ.get("FXC", "fxc.exe"), os.environ.get("WINE", "" if os.name == "nt" else "wine")
+DXC, FXC, WINE = os.environ.get("DXC", "dxc"), os.environ.get("FXC", "fxc.exe"), os.environ.get("WINE", "wine")
 # name: file, entry, stage, defines
 LIST = {n: ("mesh.hlsl", n, s, []) for n, s in [("shadowVs", "vs"), ("shadowCutPs", "ps"), ("meshVs", "vs"), ("prePs", "ps"), ("litPs", "ps"), ("maskPs", "ps"), ("aroundPs", "ps")]}
 LIST |= {n: ("mesh.hlsl", n, n[-2:].lower(), []) for n in ("waterVs", "waterPs", "waterMotionPs", "decalPs", "glassPs", "glassMotionPs")} | {n: ("mesh.hlsl", n, n[-2:].lower(), ["GRASS"]) for n in ("grassVs", "grassPrePs", "grassPs")}
@@ -54,6 +57,44 @@ def build(name, tmp):
         part.write_bytes(pickle.dumps(res)); part.replace(kept)
     return name, res, errors
 
+def findDxc():
+    """The first dxc that can make SPIR-V, or nothing."""
+    exe = "dxc.exe" if os.name == "nt" else "dxc"
+    places = [os.environ.get("DXC"), *(str(pathlib.Path(os.environ[k]) / "Bin" / exe) for k in ("VULKAN_SDK", "VK_SDK_PATH") if os.environ.get(k))]
+    if os.name == "nt": places += sorted((str(x) for x in pathlib.Path("C:/VulkanSDK").glob("*/Bin/dxc.exe")), reverse=True)
+    places += [str(pathlib.Path(d) / exe) for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    with tempfile.TemporaryDirectory() as t:
+        probe = pathlib.Path(t) / "probe.hlsl"
+        probe.write_text("float4 main() : SV_Target { return 1; }")
+        for place in dict.fromkeys(filter(None, places)):
+            place = shutil.which(place)
+            if not place: continue
+            try: r = subprocess.run([place, "-T", "ps_6_0", "-E", "main", "-spirv", str(probe), "-Fo", str(probe) + ".spv"], capture_output=True)
+            except OSError: continue
+            if not r.returncode: return os.path.abspath(place)
+    return None
+
+def d3d11(file, entry, profile, defs):
+    """Compiles with the d3dcompiler_47.dll of Windows: (code, None) or (None, what is wrong)."""
+    class Macro(ctypes.Structure): _fields_ = [("name", ctypes.c_char_p), ("value", ctypes.c_char_p)]
+    def take(blob):                          # ID3DBlob: 2 Release, 3 GetBufferPointer, 4 GetBufferSize
+        if not blob: return b""
+        table = ctypes.cast(blob, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+        at = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p)(table[3])(blob)
+        size = ctypes.WINFUNCTYPE(ctypes.c_size_t, ctypes.c_void_p)(table[4])(blob)
+        data = ctypes.string_at(at, size)
+        ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])(blob)
+        return data
+    f = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompileFromFile
+    f.restype = ctypes.c_long
+    f.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+    macros = (Macro * (len(defs) + 1))(*[Macro(d.encode(), b"1") for d in defs])
+    code, text = ctypes.c_void_p(), ctypes.c_void_p()
+    # 1: files beside the source may be included; strictness and optimisation level 3 as in fxc.cpp
+    r = f(str(SRC / file), macros, 1, entry.encode(), profile.encode(), (1 << 11) | (1 << 15), 0, ctypes.byref(code), ctypes.byref(text))
+    said, made = take(text.value), take(code.value)
+    return (made, None) if r >= 0 else (None, said.decode(errors="replace").strip("\0\n") or f"failed 0x{r & 0xffffffff:08x}")
+
 def run(args, env=None):
     r = subprocess.run(args, cwd=SRC, capture_output=True, text=True, env=env, errors="replace")
     return r.returncode, r.stdout + r.stderr
@@ -72,6 +113,11 @@ def compiled(name, tmp):
             at = res[kind].find(b"SFI0") if kind == "dxil" else -1
             if at > 0 and res[kind][at + 8] & 1: errors.append(f"{name}: counts with doubles (a literal without f in a ? b : c), many cards cannot")
     if name in RAYS: return name, res, errors
+    if os.name == "nt":
+        made, wrong = d3d11(file, entry, f"{stage}_5_0", ["D3D11", *defs])
+        if wrong: errors.append(f"{name} (d3d11): {wrong[:3000]}")
+        else: res["dxbc"] = made
+        return name, res, errors
     out = tmp / f"{name}.dxbc"
     env = {k: os.environ[k] for k in ("HOME", "PATH", "SystemRoot", "TEMP", "WINEPREFIX") if k in os.environ} | {"WINEDEBUG": "-all"}
     for _ in range(4):                      # Wine sometimes loses its server while starting
@@ -87,6 +133,14 @@ def main():
         ok = OUT.exists() and OUT.open(encoding="utf-8").readline().strip() == head
         print("shaders: up to date" if ok else "shaders: run tools/build_shaders.py")
         return 0 if ok else 1
+    global DXC
+    sys.stdout.reconfigure(errors="replace")            # the console of Windows does not know every letter
+    DXC = findDxc()
+    if not DXC:
+        print("No dxc that makes SPIR-V was found. Install the Vulkan SDK (https://vulkan.lunarg.com), or take dxc from\n"
+              "https://github.com/microsoft/DirectXShaderCompiler/releases and set DXC to the path of its dxc" + (".exe" if os.name == "nt" else "") + ".\n"
+              "Building the engine does not need this: the compiled shaders are in the repository.")
+        return 1
     with tempfile.TemporaryDirectory() as t, ThreadPoolExecutor(2) as pool:
         done = list(pool.map(lambda n: build(n, pathlib.Path(t)), LIST))
     errors = [e for _, _, es in done for e in es]

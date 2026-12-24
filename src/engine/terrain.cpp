@@ -185,18 +185,18 @@ void Terrain::patch(int px, int pz, MeshData& m) const {
     m.version = nextVersion();
     m.keepBorder = true;
     const float cell = size / (float)(n - 1);
-    m.verts.reserve((PATCH + 1) * (PATCH + 1) * 8);
+    m.verts.own().reserve((PATCH + 1) * (PATCH + 1) * 8);
     m.bmin = V3(1e9f, 1e9f, 1e9f); m.bmax = V3(-1e9f, -1e9f, -1e9f);
     for (int z = 0; z <= PATCH; z++) for (int x = 0; x <= PATCH; x++) {
         const int gx = px * PATCH + x, gz = pz * PATCH + z;
         const V3 q = normalAt(gx, gz), p((float)gx * cell - size / 2, at(gx, gz), (float)gz * cell - size / 2);
-        m.verts.insert(m.verts.end(), {p.x, p.y, p.z, q.x, q.y, q.z, ((float)gx + 0.5f) / (float)n, ((float)gz + 0.5f) / (float)n});
+        m.verts.own().insert(m.verts.own().end(), {p.x, p.y, p.z, q.x, q.y, q.z, ((float)gx + 0.5f) / (float)n, ((float)gz + 0.5f) / (float)n});
         m.bmin = V3(std::min(m.bmin.x, p.x), std::min(m.bmin.y, p.y), std::min(m.bmin.z, p.z));
         m.bmax = V3(std::max(m.bmax.x, p.x), std::max(m.bmax.y, p.y), std::max(m.bmax.z, p.z));
     }
     for (int z = 0; z < PATCH; z++) for (int x = 0; x < PATCH; x++) {
         const auto a = (uint32_t)(z * (PATCH + 1) + x), b = a + 1, c = a + PATCH + 1, d = c + 1;
-        for (uint32_t i : {a, c, b, b, c, d}) m.idx.push_back(i);
+        for (uint32_t i : {a, c, b, b, c, d}) m.idx.own().push_back(i);
     }
 }
 
@@ -209,7 +209,7 @@ void Terrain::heightPicture(TextureData& t) const {
     for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
         const auto v = (uint32_t)std::clamp((at(x, z) - lo) * k + 0.5f, 0.0f, 65535.0f);
         const V3 q = normalAt(x, z);
-        uint8_t* o = &t.rgba[((size_t)z * (size_t)n + (size_t)x) * 4];
+        uint8_t* o = &t.rgba.own()[((size_t)z * (size_t)n + (size_t)x) * 4];
         o[0] = (uint8_t)(v >> 8); o[1] = (uint8_t)v; o[2] = (uint8_t)((q.x * 0.5f + 0.5f) * 255 + 0.5f); o[3] = (uint8_t)((q.z * 0.5f + 0.5f) * 255 + 0.5f);
     }
 }

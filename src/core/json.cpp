@@ -1,5 +1,6 @@
 #include "json.h"
 
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -9,7 +10,12 @@ namespace vxe {
 
 static void escape(std::string& out, const std::string& s) {
     out += '"';
-    for (unsigned char c : s) {
+    size_t from = 0;                              // most of a text goes over in one piece
+    for (size_t i = 0; i < s.size(); i++) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c >= 0x20 && c != '"' && c != '\\') continue;
+        out.append(s, from, i - from);
+        from = i + 1;
         switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;
@@ -17,10 +23,10 @@ static void escape(std::string& out, const std::string& s) {
             case '\r': out += "\\r"; break;
             case '\t': out += "\\t"; break;
             default:
-                if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); out += b; }
-                else out += (char)c;
+                { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); out += b; }
         }
     }
+    out.append(s, from, std::string::npos);
     out += '"';
 }
 
@@ -32,13 +38,17 @@ void Json::dumpTo(std::string& out, int indent, int depth) const {
         case Num: {
             if (!std::isfinite(n_)) { out += "0"; break; }
             char b[40];
-            if (n_ == std::floor(n_) && std::fabs(n_) < 1e15) snprintf(b, sizeof b, "%lld", (long long)n_);
-            else {
+            if (n_ == std::floor(n_) && std::fabs(n_) < 1e15) { const auto r = std::to_chars(b, b + sizeof b, (long long)n_); out.append(b, r.ptr); break; }
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+            { const auto r = std::to_chars(b, b + sizeof b, n_); out.append(b, r.ptr); break; }                // the shortest that gives the same number again
+#else
+            {
                 snprintf(b, sizeof b, "%.6g", n_);
                 if (std::strtod(b, nullptr) != n_) snprintf(b, sizeof b, "%.17g", n_);
             }
             out += b;
             break;
+#endif
         }
         case Str: escape(out, s_); break;
         case Arr: {
@@ -69,6 +79,25 @@ void Json::dumpTo(std::string& out, int indent, int depth) const {
             break;
         }
     }
+}
+
+bool Json::same(const Json& o) const {
+    if (t != o.t) return false;
+    switch (t) {
+        case Null: return true;
+        case Bool: return b_ == o.b_;
+        case Num: return n_ == o.n_ || (!std::isfinite(n_) && !std::isfinite(o.n_));
+        case Str: return s_ == o.s_;
+        case Arr:
+            if (a_.size() != o.a_.size()) return false;
+            for (size_t i = 0; i < a_.size(); i++) if (!a_[i].same(o.a_[i])) return false;
+            return true;
+        case Obj:
+            if (o_.size() != o.o_.size()) return false;
+            for (size_t i = 0; i < o_.size(); i++) if (o_[i].first != o.o_[i].first || !o_[i].second.same(o.o_[i].second)) return false;
+            return true;
+    }
+    return false;
 }
 
 std::string Json::dump(int indent) const {
@@ -131,8 +160,14 @@ struct P {
         else if (s.compare(i, 4, "null") == 0) { i += 4; }
         else if (c == '-' || (c >= '0' && c <= '9')) {
             const char* st = s.c_str() + i;
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+            double d = 0;
+            const auto [end, why] = std::from_chars(st, s.c_str() + s.size(), d);
+            if (why == std::errc::result_out_of_range) d = std::strtod(st, nullptr);
+#else
             char* end;
             double d = std::strtod(st, &end);
+#endif
             if (end == st) fail("bad number");
             i += end - st;
             r = Json(d);
@@ -144,6 +179,10 @@ struct P {
         i++;
         std::string out;
         while (true) {
+            size_t to = i;
+            while (to < s.size() && s[to] != '"' && s[to] != '\\') to++;
+            out.append(s, i, to - i);
+            i = to;
             if (i >= s.size()) fail("text without an end");
             char c = s[i++];
             if (c == '"') break;

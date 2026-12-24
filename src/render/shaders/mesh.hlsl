@@ -833,6 +833,27 @@ float3 onScreen(float3 p, float need, out bool good) {
     good = need < 0.0 ? d <= 0.0 : d > 0.0 && abs(distanceOf(d) - q.w) < need;
     return SceneColor.SampleLevel(Clamp, uv, 0).rgb;
 }
+/** The same for what is too far or too thin for rays, land at the horizon or leaves: along the ray until it is behind what the screen shows. `start`: how far to look first. */
+float3 alongScreen(float3 at, float3 dir, float start, out bool good) {
+    float far = max(start, 0.1);
+    float2 uv = 0.0;
+    float off = 1.0;
+    good = false;
+    [unroll] for (int k = 0; k < 6; k++) {
+        const float4 c = mul(ViewProjStill, float4(at + dir * far, 1.0));
+        if (c.w <= 1e-3) return 0.0;
+        uv = toUv(c.xy / c.w);
+        if (any(uv < 0.001) || any(uv > 0.999)) return 0.0;
+        const float d = SceneDepth.SampleLevel(Point, uv, 0);
+        if (d <= 0.0) { off = 0.0; break; }                         // the sky
+        const float there = distanceOf(d);
+        off = abs(there - c.w) / max(c.w, 0.1);
+        if (off < 0.004) break;
+        far = max(far * lerp(1.0, there / c.w, 0.9), 0.05);
+    }
+    good = off < 0.12;
+    return SceneColor.SampleLevel(Clamp, uv, 0).rgb;
+}
 float3 behindGlass(Surface s, float3 tint, float3 world, float3 V, float3 middle, float2 px) {
     float3 n = s.n;
     if (s.rough > 0.06) {                                           // frosted: every ray meets another small face
@@ -871,13 +892,18 @@ float3 behindGlass(Surface s, float3 tint, float3 world, float3 V, float3 middle
     float3 gain = 0.0;
     const RayHit h = look(at, dir, 200.0, ign(px + 29.0, Look.w), keep, gain);
     bool good;
+    // a flat, clear pane: behind it is what the picture has at this very place, however far or fine it is
+    if (s.bend <= 1.001 && s.rough <= 0.06) return swallow * (gain + keep * SceneColor.Load(int3(px, 0)).rgb);
     if (h.t < 0.0) {
-        const float3 c = onScreen(dir, -1.0, good);
+        float3 c = alongScreen(at, dir, max(distanceOf(SceneDepth.SampleLevel(Point, px * Screen.zw, 0)) - dist, 200.0), good);
+        if (good) return swallow * (gain + keep * c);
+        c = onScreen(dir, -1.0, good);
         return swallow * (gain + keep * (good ? c : EnvSpecular.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w));
     }
     const float3 p = at + dir * h.t;
-    const float3 c = onScreen(p, 0.012 * length(p - CamPos.xyz) + 0.02, good);
+    float3 c = onScreen(p, 0.012 * length(p - CamPos.xyz) + 0.02, good);
     if (good) return swallow * (gain + keep * c);
+    if (h.t > 3.0) { c = alongScreen(at, dir, h.t, good); if (good) return swallow * (gain + keep * c); }        // leaves: a ray goes past the one that the picture shows
     const float3 l = h.emissive + h.base * (straightLight(h, p, ign(px + 29.0, Look.w)) + EnvDiffuse.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.3);
     return swallow * (gain + keep * min(l, 24.0));
 #else

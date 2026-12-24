@@ -216,8 +216,8 @@ bool sheets(const std::vector<uint8_t> (&files)[3], TextureData& a, TextureData&
     a.srgb = b.srgb = false;
     a.rgba.resize(in[0].rgba.size()); b.rgba.resize(in[0].rgba.size());
     for (size_t i = 0; i < a.rgba.size(); i += 4) {
-        for (size_t k = 0; k < 3; k++) { a.rgba[i + k] = in[0].rgba[i + k]; b.rgba[i + k] = in[1].rgba[i + k]; }
-        a.rgba[i + 3] = in[2].rgba[i]; b.rgba[i + 3] = in[2].rgba[i + 1];
+        for (size_t k = 0; k < 3; k++) { a.rgba.own()[i + k] = in[0].rgba.own()[i + k]; b.rgba.own()[i + k] = in[1].rgba.own()[i + k]; }
+        a.rgba.own()[i + 3] = in[2].rgba.own()[i]; b.rgba.own()[i + 3] = in[2].rgba.own()[i + 1];
     }
     return true;
 }

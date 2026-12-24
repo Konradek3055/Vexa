@@ -24,11 +24,18 @@
 #include <string>
 #include <fstream>
 #include <thread>
+#include <atomic>
+#include <cctype>
+#include <cstdlib>
+#include <exception>
+#include <memory>
+#include <new>
 #include <vector>
 
 #include "../../src/app/exporter.h"
 #include "../../src/app/filmmaker.h"
 #include "../../src/app/project.h"
+#include "../../src/engine/preload.h"
 #include "hub.h"
 #include "mcp.h"
 #include "editor_settings.h"
@@ -102,6 +109,51 @@ static int sorry(const std::string& text) {
     return 1;
 }
 
+/** Why the program cannot go on, in words. The last thing that runs: with a window it says so in one, otherwise in the console. */
+static bool windowed = false;
+static std::unique_ptr<char[]> spare;                        // given back first, so that there is memory for the words
+[[noreturn]] static void farewell() {
+    spare.reset();
+    std::string why;
+    bool memory = false, card = false;
+    try { if (const auto e = std::current_exception()) std::rethrow_exception(e); }
+    catch (const std::bad_alloc&) { memory = true; }
+    catch (const std::exception& e) {
+        why = e.what();
+        std::string low = why;
+        for (char& c : low) c = (char)std::tolower((unsigned char)c);
+        const auto has = [&](const char* t) { return low.find(t) != std::string::npos; };
+        // E_OUTOFMEMORY, VK_ERROR_OUT_OF_DEVICE_MEMORY; then a card that was taken away: DXGI_ERROR_DEVICE_*, VK_ERROR_DEVICE_LOST
+        memory = has("0x8007000e") || has("failed (-2)") || has("failed (-1)");
+        card = has("0x887a0005") || has("0x887a0006") || has("0x887a0007") || has("0x887a0020") || has("failed (-4)");
+    } catch (...) {}
+    std::string text = memory ? (why.empty() ? "The computer has no memory left." : "The graphics card has no memory left.")
+                     : card   ? "The graphics card stopped answering. That happens when it has too much to do, runs out of memory or its driver is being changed."
+                              : "Something went wrong that VX Engine cannot repair.";
+    if (memory) text += "\n\nWhat helps: close other programs (browsers, games, other engines), take smaller textures, fewer different models, or a lower quality in the settings.";
+    text += "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.";
+    if (!why.empty()) text += "\n\n(" + why + ")";
+    fprintf(stderr, "%s\n", text.c_str());
+#ifdef _WIN32
+    if (windowed) MessageBoxW(nullptr, fs::u8path(text).wstring().c_str(), L"VX Engine has to close", MB_OK | MB_ICONERROR | MB_TASKMODAL);
+#endif
+    std::_Exit(1);
+}
+
+/** What the window of a game shows while its files are read. */
+static const char* const WAIT = R"(t = 0
+def update(dt):
+    global t
+    t += dt
+def draw():
+    background("#0b0d10")
+    x, y = width() / 2, height() / 2
+    for i in range(10):
+        a = i * 0.6283
+        k = (i / 10 - t * 1.1) % 1
+        circle(x + cos(a) * 22, y + sin(a) * 22, 3.2, "#ff8a3d" if k > 0.8 else "#4a505c" if k > 0.4 else "#262a32")
+)";
+
 /** A short show of its own before the game, see splash.h. */
 static void show(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r, const char* script, float seconds, bool skip) {
     Engine e;
@@ -152,7 +204,37 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     eng.setAssetReader(game ? game->read : project::folderReader(path));
     audio::Device snd;
     snd.open(&eng.mixer());
-    std::string e = eng.loadProject(proj, false);
+    std::string loadError;
+    r.patient = false;
+    {
+        // the files of the first scene are read beside the window, which goes on answering
+        Progress p;
+        std::atomic<bool> over{false};
+        const AssetReader read = game ? game->read : project::folderReader(path);
+        std::thread t([&] { try { preload(proj, proj["settings"]["start_scene"].str("main"), read, p); } catch (const std::exception&) {} over = true; });
+        Engine wait;
+        wait.load(WAIT);
+        ViewState v;
+        SceneAssets a;
+        const auto began = std::chrono::steady_clock::now();
+        auto last = began;
+        while (!over) {
+            glfwPollEvents();
+            if (glfwWindowShouldClose(win)) p.stop = true;
+            int w, h;
+            glfwGetFramebufferSize(win, &w, &h);
+            const auto now = std::chrono::steady_clock::now();
+            if (w < 1 || h < 1 || std::chrono::duration<float>(now - began).count() < 0.3f) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); last = now; continue; }
+            wait.frame(std::chrono::duration<float>(now - last).count(), w, h, {});
+            last = now;
+            dev->resize(w, h);
+            if (dev->begin()) { r.draw(v, a, wait.frameData(), wait.meshes(), wait.textures(), dev->backbuffer()); dev->end(true); }
+        }
+        t.join();
+        r.drop(v); r.drop(a);
+        eng.loadProject(proj, false).swap(loadError);
+    }
+    const std::string& e = loadError;
     if (!e.empty()) fprintf(stderr, "%s\n", e.c_str());
     glfwSetScrollCallback(win, [](GLFWwindow*, double, double y) { g_wheel += (float)y; });
     glfwSetKeyCallback(win, [](GLFWwindow*, int key, int, int action, int) {
@@ -449,11 +531,16 @@ static void console(bool asked) {
 
 int main(int argc, char** argv) {
     console(argc > 1);
+    spare = std::make_unique<char[]>(4 << 20);
+    windowed = argc < 2 || argv[1][0] != '-';                // --film, --api and the like have no one in front of them
+    std::set_terminate(farewell);
+    if (argc > 2 && !std::strcmp(argv[1], "--fail")) { if (argv[2][0] == 'm') throw std::bad_alloc(); throw std::runtime_error(argv[2]); }       // for the tests of these words
     std::error_code ec;
     const fs::path exeDir = fs::u8path(exporter::selfPath()).parent_path();
     std::vector<std::string> args(argv + 1, argv + argc);
     // a finished game: the project lies in this very file
     if (const auto game = exporter::carried()) {
+        windowed = true;
         if (!glfwInit()) return sorry("There is no screen.");
         const int rc = runPlay("", args.empty() ? gpu::Api::Auto : apiFrom(args[0].size() > 2 ? args[0].substr(2) : ""), game.get());
         glfwTerminate();

@@ -29,9 +29,9 @@ namespace vxe {
 enum Mesh : int { MESH_CUBE, MESH_SPHERE, MESH_PLANE, MESH_CYLINDER, MESH_CONE, MESH_PYRAMID, MESH_DISC, MESH_TORUS, MESH_CAPSULE, MESH_WATER, MESH_DECAL, MESH_BUILTIN_COUNT };
 
 struct MeshData {
-    std::vector<float> verts;       // x y z nx ny nz u v; a normal longer than 1 carries the colour of its corner, see cornerColor()
-    std::vector<float> skin;        // skinning: 4 bone indices + 4 weights per vertex (empty = none)
-    std::vector<uint32_t> idx;
+    Block<float> verts;       // x y z nx ny nz u v; a normal longer than 1 carries the colour of its corner, see cornerColor()
+    Block<float> skin;        // skinning: 4 bone indices + 4 weights per vertex (empty = none)
+    Block<uint32_t> idx;
     int version = nextVersion();   // another number for every content: what is on the GPU is found by it
     V3 bmin{-0.5f, -0.5f, -0.5f}, bmax{0.5f, 0.5f, 0.5f};
     Color tint{1, 1, 1, 1};        // the average of the colours of the corners
@@ -284,6 +284,11 @@ private:
     std::vector<Material> matList;
     std::vector<ModelAsset> models;
     std::unordered_map<std::string, int> modelByName, texByName;
+    std::unordered_multimap<uint64_t, int> texByContent;                    // pictures out of models, by their pixels: the same one is there once
+    struct Ahead;
+    std::unique_ptr<Ahead> ahead;                                           // what a game reads before it needs it: preload()
+    std::vector<std::shared_ptr<const struct ReadModel>> held;              // the files that its models came out of
+    AssetReader files() const;                                              // what lies in the project, then what lies beside it
     std::unordered_map<std::string, std::string> embedded;   // name → bytes (assets embedded in the project)
     std::unordered_map<std::string, std::shared_ptr<const std::vector<uint8_t>>> soundCache;
     AssetReader reader;

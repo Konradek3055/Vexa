@@ -1,8 +1,12 @@
 // Editor of VX Engine – Inspector (components as in Unity), World (environment, image effects, start camera),
 // Project (assets with thumbnails, folders, import), Scripts (colours, suggestions, errors), Console, Animation.
+#include "../../src/core/png.h"
 #include "editor.h"
 #include "editor_rows.h"
 
+#include <utility>
+#include <iterator>
+#include <future>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -731,15 +735,71 @@ void Editor::scanAssets() {
 
 Thumb& Editor::thumb(const AssetItem& a) {
     Thumb& t = thumbs[a.kind + ":" + a.name];
-    static int madeThisFrame = 0;
-    static int frameNo = -1;
-    if (ImGui::GetFrameCount() != frameNo) { frameNo = ImGui::GetFrameCount(); madeThisFrame = 0; }
-    if (!t.tried && madeThisFrame < 2 && (a.kind == "image" || a.kind == "model" || a.kind == "prefab" || a.kind == "material")) {
-        t.tried = true;
-        madeThisFrame++;
-        makeThumb(a.name, a.kind, t);
-    }
+    static int frameNo = -1;                                    // those that are made here and now: one in a frame
+    if (t.tried || loading) return t;
+    if (a.kind == "model" || a.kind == "image") { if (a.embedded || path.empty() ? frameNo != ImGui::GetFrameCount() : !thumbRead.valid()) { t.tried = true; if (!readThumb(a.kind + ":" + a.name, a.name, a.kind)) { frameNo = ImGui::GetFrameCount(); makeThumb(a.name, a.kind, t); } } }
+    else if ((a.kind == "prefab" || a.kind == "material") && frameNo != ImGui::GetFrameCount()) { frameNo = ImGui::GetFrameCount(); t.tried = true; makeThumb(a.name, a.kind, t); }
     return t;
+}
+
+static std::vector<uint8_t> smaller(const TextureData& td, int most, int& W, int& H) {
+    W = td.w; H = td.h;
+    while (W > most || H > most) { W = std::max(1, W / 2); H = std::max(1, H / 2); }
+    std::vector<uint8_t> px((size_t)W * H * 4);
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) std::memcpy(&px[((size_t)y * W + x) * 4], &td.rgba[((size_t)((int64_t)y * td.h / H) * td.w + (int64_t)x * td.w / W) * 4], 4);
+    return px;
+}
+
+/** Begins to read what a small picture is made of; false: that does not go beside the program. */
+bool Editor::readThumb(const std::string& key, const std::string& name, const std::string& kind) {
+    const AssetReader rd = reader();
+    const std::string id = rd.id(name);
+    if (id.empty() || proj["assets"][name]["data"].isStr() || thumbRead.valid()) return false;
+    uint64_t h = 1469598103934665603ull;
+    for (const char c : id) h = (h ^ (uint8_t)c) * 1099511628211ull;
+    char file[32];
+    snprintf(file, sizeof file, "%016llx.png", (unsigned long long)h);
+    const std::string keep = utf8(fs::u8path(path).parent_path() / ".vx" / "thumbs" / file);
+    thumbRead = std::async(std::launch::async, [key, name, kind, rd, keep] {
+        ThumbRead r;
+        r.key = key; r.name = name;
+        std::string err;
+        TextureData td;
+        try {
+            if (std::ifstream in(fs::u8path(keep), std::ios::binary); in) {
+                const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (assets::decodeImage(b, td, err)) { r.px = td.rgba.all(); r.w = td.w; r.h = td.h; return r; }
+            }
+            r.keep = keep;
+            if (kind == "image") { if (assets::readImage(name, rd, td, err)) r.px = smaller(td, 128, r.w, r.h); }
+            else if (assets::ext(name) != "terrain") r.model = readModel(name, rd, err);
+        } catch (const std::exception&) {}
+        return r;
+    });
+    return true;
+}
+
+/** What was read becomes a picture. */
+void Editor::thumbFrame() {
+    if (!thumbRead.valid() || thumbRead.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const ThumbRead r = thumbRead.get();
+    const auto it = thumbs.find(r.key);
+    if (it == thumbs.end()) return;
+    Thumb& t = it->second;
+    if (!r.px.empty()) { t.tex = dev.texture({r.w, r.h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED, false, "thumbnail"}, r.px.data()); t.w = r.w; t.h = r.h; if (!r.keep.empty()) { const auto px = r.px; const std::string to = r.keep; const int w = r.w, h = r.h; if (thumbWrite.valid()) thumbWrite.get(); thumbWrite = std::async(std::launch::async, [=] { std::error_code ec; fs::create_directories(fs::u8path(to).parent_path(), ec); writePng(to, w, h, px.data(), false); }); } return; }
+    makeThumb(r.name, "model", t);                          // the model lies ready
+    if (t.tex && !r.keep.empty() && r.model) thumbKeep.push_back({r.key, r.keep});
+}
+
+/** Between two pictures of the window: those of models are fetched from the card and written. */
+void Editor::keepThumbs() {
+    if (thumbKeep.empty() || (thumbWrite.valid() && thumbWrite.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return;
+    const auto [key, to] = thumbKeep.back();
+    thumbKeep.pop_back();
+    const auto it = thumbs.find(key);
+    std::vector<uint8_t> px;
+    if (it == thumbs.end() || !it->second.tex || !dev.read(it->second.tex, px) || px.size() < (size_t)it->second.w * (size_t)it->second.h * 4) return;
+    thumbWrite = std::async(std::launch::async, [to = to, px = std::move(px), w = it->second.w, h = it->second.h] { std::error_code ec; fs::create_directories(fs::u8path(to).parent_path(), ec); writePng(to, w, h, px.data(), false); });
 }
 
 void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& t) {
@@ -752,12 +812,9 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
         TextureData td;
         std::string err;
         if (!makeSurface(name, false, td) && (!ok || !assets::decodeImage(b, td, err))) return;
-        if (!ok) for (size_t i = 3; i < td.rgba.size(); i += 4) td.rgba[i] = 255;             // the alpha of the engine's own is a height
-        // scaled down to 128 px
-        int W = td.w, H = td.h;
-        while (W > 128 || H > 128) { W = std::max(1, W / 2); H = std::max(1, H / 2); }
-        std::vector<uint8_t> px((size_t)W * H * 4);
-        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) std::memcpy(&px[((size_t)y * W + x) * 4], &td.rgba[((size_t)(y * td.h / H) * td.w + x * td.w / W) * 4], 4);
+        if (!ok) for (size_t i = 3; i < td.rgba.size(); i += 4) td.rgba.own()[i] = 255;             // the alpha of the engine's own is a height
+        int W, H;
+        const std::vector<uint8_t> px = smaller(td, 128, W, H);
         t.tex = dev.texture({W, H, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED, false, "thumbnail"}, px.data());
         t.w = W; t.h = H;
         return;
@@ -802,7 +859,11 @@ void Editor::makeThumb(const std::string& name, const std::string& kind, Thumb& 
     t.tex = dev.texture({128, 128, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED | gpu::TARGET, false, "thumbnail"});
     ViewState view;
     SceneAssets own;
+    // a picture of 128 points needs no textures of 4096, and it is made at once
+    for (TextureData& x : te.textures()) if (x.w > 256 || x.h > 256) { TextureData s; s.name = x.name; s.srgb = x.srgb; s.nearest = x.nearest; s.rgba = smaller(x, 256, s.w, s.h); x = std::move(s); }
+    const bool was = std::exchange(renderer.patient, true);
     renderer.draw(view, own, fd, te.meshes(), te.textures(), t.tex);
+    renderer.patient = was;
     renderer.drop(view);
     renderer.drop(own);
     t.w = t.h = 128;
@@ -1098,7 +1159,8 @@ void Editor::scriptPanel() {
         setTitle();
         static double lastSnap = 0;
         if (ImGui::GetTime() - lastSnap > 1.5) { snapshot(); lastSnap = ImGui::GetTime(); }
-        undoBase = proj.dump();
+        undoTree.ref("scripts") = proj["scripts"];                  // every letter comes by here: only the scripts, never all of a large project
+        undoWritten = false;
     }
     ImGui::End();
 }

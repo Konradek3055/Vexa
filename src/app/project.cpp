@@ -187,12 +187,25 @@ Json instancePrefab(Json& proj, const std::string& name, V3 at, const std::strin
 
 AssetReader folderReader(const std::string& projectPath) {
     std::string dir = assets::dirOf(projectPath);
-    return [dir](const std::string& n, std::vector<uint8_t>& out) {
-        std::ifstream in(std::filesystem::u8path(dir + n), std::ios::binary);
+    AssetReader r = [dir](const std::string& n, std::vector<uint8_t>& out) {
+        std::ifstream in(std::filesystem::u8path(dir + n), std::ios::binary | std::ios::ate);
         if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return true;
+        const std::streamoff size = in.tellg();
+        if (size < 0) return false;                               // a folder
+        out.resize((size_t)size);
+        in.seekg(0);
+        return size == 0 || (bool)in.read((char*)out.data(), size);            // in one piece: letter by letter a gigabyte takes half a minute
     };
+    r.stamp = [dir](const std::string& n) -> std::string {
+        std::error_code e;
+        const std::filesystem::path p = std::filesystem::u8path(dir + n);
+        const auto size = std::filesystem::file_size(p, e);
+        if (e) return {};
+        const auto when = std::filesystem::last_write_time(p, e);
+        if (e) return {};
+        return p.u8string().empty() ? std::string() : dir + n + "|" + std::to_string(size) + "|" + std::to_string(when.time_since_epoch().count());
+    };
+    return r;
 }
 
 std::string assetKind(const std::string& name) {

@@ -55,7 +55,7 @@ static void write(TextureData& out, const std::string& name, const std::function
     out.rgba.assign((size_t)N * N * N * 4, 255);
     for (int b = 0; b < N; b++) for (int g = 0; g < N; g++) for (int r = 0; r < N; r++) {
         const V3 c = f({(float)r / (N - 1), (float)g / (N - 1), (float)b / (N - 1)});
-        uint8_t* p = &out.rgba[((size_t)g * N * N + (size_t)b * N + (size_t)r) * 4];
+        uint8_t* p = &out.rgba.own()[((size_t)g * N * N + (size_t)b * N + (size_t)r) * 4];
         const float v[3] = {c.x, c.y, c.z};
         for (int i = 0; i < 3; i++) p[i] = (uint8_t)(std::clamp(v[i], 0.0f, 1.0f) * 255 + 0.5f);
     }

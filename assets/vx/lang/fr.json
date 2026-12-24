@@ -1192,6 +1192,13 @@
   "This project is a game: scenes, scripts, physics, export. Click to make it a film": "Ce projet est un jeu : scènes, scripts, physique, export. Cliquez pour en faire un film",
   "6 steps: a camera, keys, a video": "6 étapes : une caméra, des clés, une vidéo",
   "The project is a film: it has a line of time and one camera, which stands where you looked from. In the line of time, drag the marker to about 3 seconds.": "Le projet est un film : il a une ligne de temps et une caméra, placée là d'où vous regardiez. Sur la ligne de temps, faites glisser le repère vers 3 secondes.",
-  "The project is a film with one camera. Drag the marker in the numbers of the line of time to about 3 seconds.": "Le projet est un film avec une caméra. Faites glisser le repère dans les chiffres de la ligne de temps vers 3 secondes."
+  "The project is a film with one camera. Drag the marker in the numbers of the line of time to about 3 seconds.": "Le projet est un film avec une caméra. Faites glisser le repère dans les chiffres de la ligne de temps vers 3 secondes.",
+  "Thumbnails": "Vignettes",
+  "The computer has no memory left.": "L'ordinateur n'a plus de mémoire.",
+  "The graphics card has no memory left.": "La carte graphique n'a plus de mémoire.",
+  "The graphics card stopped answering. That happens when it has too much to do, runs out of memory or its driver is being changed.": "La carte graphique ne répond plus. Cela arrive quand elle a trop de travail, manque de mémoire ou que son pilote est en train de changer.",
+  "Something went wrong that VX Engine cannot repair.": "Il s'est produit quelque chose que VX Engine ne peut pas réparer.",
+  "\n\nWhat helps: close other programs (browsers, games, other engines), take smaller textures, fewer different models, or a lower quality in the settings.": "\n\nCe qui aide : fermer d'autres programmes (navigateurs, jeux, autres moteurs), prendre des textures plus petites, moins de modèles différents ou une qualité plus basse dans les réglages.",
+  "\n\nWhat you saved is safe. The last automatic copy of the project lies beside it, in the folder .vx.": "\n\nCe qui a été enregistré est en sécurité. La dernière copie automatique du projet se trouve à côté, dans le dossier .vx."
  }
 }

@@ -34,6 +34,7 @@ bool Editor::loadingFrame() {
         l.worker.join();
         l.stage = 1;
         l.then();
+        if (edit) edit->frame(0, 64, 64, {});                             // the scene asks for its models here and not in the first picture
     } else if (l.stage == 1) {
         if (renderer.prepare(editAssets, edit->meshes(), edit->textures(), 0.04, l.onCard, l.forCard)) l.stage = 2;
     }

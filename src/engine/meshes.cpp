@@ -14,7 +14,7 @@ struct B {
     MeshData m;
     // texture coordinates: by default projected along the dominant axis of the normal (textures on built-in shapes)
     uint32_t v(V3 p, V3 n, float u, float w) {
-        m.verts.insert(m.verts.end(), {p.x, p.y, p.z, n.x, n.y, n.z, u, w});
+        m.verts.own().insert(m.verts.own().end(), {p.x, p.y, p.z, n.x, n.y, n.z, u, w});
         return (uint32_t)(m.verts.size() / 8 - 1);
     }
     uint32_t v(V3 p, V3 n) {
@@ -25,7 +25,7 @@ struct B {
         else { u = (n.z > 0 ? p.x : -p.x) + 0.5f; w = 0.5f - p.y; }
         return v(p, n, u, w);
     }
-    void t(uint32_t a, uint32_t b, uint32_t c) { m.idx.insert(m.idx.end(), {a, b, c}); }
+    void t(uint32_t a, uint32_t b, uint32_t c) { m.idx.own().insert(m.idx.own().end(), {a, b, c}); }
     void quad(V3 a, V3 b, V3 c, V3 d, V3 n) { uint32_t i = v(a, n, 0, 1), j = v(b, n, 1, 1), k = v(c, n, 1, 0), l = v(d, n, 0, 0); t(i, j, k); t(i, k, l); }
 };
 
@@ -150,7 +150,7 @@ MeshData buildMesh(int kind) {
     // every triangle turns the way its normals say
     for (size_t i = 0; i + 2 < b.m.idx.size(); i += 3) {
         auto at = [&](size_t k, int o) { const float* p = &b.m.verts[b.m.idx[i + k] * 8 + (size_t)o]; return V3(p[0], p[1], p[2]); };
-        if ((at(1, 0) - at(0, 0)).cross(at(2, 0) - at(0, 0)).dot(at(0, 3) + at(1, 3) + at(2, 3)) < 0) std::swap(b.m.idx[i + 1], b.m.idx[i + 2]);
+        if ((at(1, 0) - at(0, 0)).cross(at(2, 0) - at(0, 0)).dot(at(0, 3) + at(1, 3) + at(2, 3)) < 0) std::swap(b.m.idx.own()[i + 1], b.m.idx.own()[i + 2]);
     }
     return b.m;
 }
