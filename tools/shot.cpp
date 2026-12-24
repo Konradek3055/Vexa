@@ -60,6 +60,7 @@ static int run(int argc, char** argv) {
     ss << f.rdbuf();
     const std::string src = ss.str(), path = argv[1], dir = path.substr(0, path.find_last_of("/\\") + 1);
     vxe::Engine eng;
+    if (const char* k = getenv("VXE_SAVES")) eng.setSaves(k);
     if (const char* k = getenv("VXE_TOUCH")) eng.setTouchUi(atoi(k) != 0);
     vxe::AssetReader files = [dir](const std::string& n, std::vector<uint8_t>& out) {
         std::ifstream in(dir + n, std::ios::binary);

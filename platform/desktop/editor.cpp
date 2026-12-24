@@ -730,6 +730,7 @@ void Editor::startPlay() {
     play->setTouchUi(false);
     play->traceVisual(true);
     play->setAssetReader(reader());
+    play->setSaves(savesFolder(exporter::Options::of(proj).package));
     std::string e = play->loadProject(proj, false, sceneName);
     if (!e.empty()) log("Error: " + e);
     sound->open(&play->mixer());

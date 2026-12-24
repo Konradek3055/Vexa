@@ -142,8 +142,25 @@ Every answer is one line of JSON with `ok` (and `error` when something went wron
 Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbox`: no files, network or system; limits for the instructions per
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
-haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, navigation, navigation_changed, find_path, nearest_place, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
+haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, navigation, navigation_changed, find_path, nearest_place, save_game, load_game, saved_games, delete_game, scene_state, restore_scene, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, mouse, stick, canvas, ground_look, change_sound, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
+
+### Saved games
+
+```python
+save_game("slot 1", {"level": 3, "coins": 120, "scene": scene_state()})
+data = load_game("slot 1", {"level": 1, "coins": 0})
+restore_scene(data["scene"])
+```
+
+* `save_game(name, data)` keeps numbers, text, `True`/`False`/`None`, lists, dictionaries, sets, `Vec3` and objects of the scene (a tuple comes back as a list).
+  `load_game(name, default=None)`, `saved_games()` (names, the latest first), `delete_game(name)`. A save is written completely or not at all;
+  up to 200 saves of 16 MB each.
+* `scene_state()` describes all objects: their fields, those of your own too, and the fields of their behaviours. `restore_scene(state)` puts everything
+  back: it loads the scene if another one is open, makes the objects that are gone and removes those that were not there. Timers, tweens,
+  flat bodies (`body2d`) and global variables are not part of it.
+* The files are in `%APPDATA%\VX Games\<package name>` (Linux: `~/.local/share/vxgames`, Android: the folder of the app, portable version: `saves` beside the
+  program). A script gives a name, never a path. The editor and the finished game use the same saves.
 
 ## Editor (PC)
 
@@ -259,6 +276,14 @@ y = ground.height_at(10, 5)
   animations. `strength=0…1` gives it muscles that pull towards the animation, `push=(x, y, z), bone="Head"` hits it somewhere; `impulse`, `force`, `explode`, joints and water
   work on it, and `e.x e.y e.z` follow where it lies.
 * Events of behaviours: `on_collision_enter(other)`, `on_collision(other)`, `on_collision_exit(other)`; with `trigger=True` `on_trigger_enter`, `on_trigger_stay`, `on_trigger_exit`.
+
+### Breaking
+
+`e.shatter(pieces=12, at=None, force=3, life=0)` breaks an object into 2 to 64 solid pieces with closed faces, which fly apart and fall as bodies of their own;
+it returns them as a list and removes the object. `at=(x, y, z)`: where it was hit, the pieces are smaller there (glass). `force`: how fast they fly apart, in
+metres per second; `life`: after so many seconds they disappear, 0: they stay. The pieces keep colour, textures, material, speed and share of the mass. It works
+for the built-in shapes and for models of up to 60000 triangles; figures with bones break as they stand at rest. Equal objects share their pieces, so the
+hundredth crate costs nothing more. `scene_state()` leaves pieces out.
 
 ### Finding the way
 

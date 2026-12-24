@@ -36,6 +36,25 @@ inline std::filesystem::path userFolder() {
     return folder;
 }
 
+/** Where save_game() of a game writes; `game` is its package name, so that the editor and the finished game have the same saves. */
+inline std::string savesFolder(const std::string& game) {
+    namespace fs = std::filesystem;
+    fs::path p;
+#if !defined(__ANDROID__)
+    if (!portable()) {
+#ifdef _WIN32
+        if (const wchar_t* a = _wgetenv(L"APPDATA")) p = fs::path(a) / "VX Games";
+#else
+        if (const char* c = std::getenv("XDG_DATA_HOME"); c && *c) p = fs::path(c) / "vxgames";
+        else if (const char* h = std::getenv("HOME")) p = fs::path(h) / ".local" / "share" / "vxgames";
+#endif
+    }
+#endif
+    if (p.empty()) p = userFolder() / "saves";
+    const auto u = (p / fs::u8path(game)).u8string();
+    return std::string(u.begin(), u.end());
+}
+
 inline Json& settings() {
     static Json j = [] {
         Json r = Json::object();

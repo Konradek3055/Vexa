@@ -265,6 +265,7 @@ void game(App& app, const std::string& source) {
     const Json proj = Json::parse(source);
     Engine engine;
     engine.setTouchUi(true);
+    if (a->activity->internalDataPath) engine.setSaves(std::string(a->activity->internalDataPath) + "/saves");
     engine.setAssetReader([am = a->activity->assetManager](const std::string& n, std::vector<uint8_t>& out) {
         std::string s;
         if (!assets::safeName(n) || !asset(am, "game/" + n, s)) return false;

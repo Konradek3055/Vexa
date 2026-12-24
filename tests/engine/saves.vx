@@ -1,0 +1,61 @@
+# save_game(), load_game(), scene_state(), restore_scene()
+class Counter(Behaviour):
+    def start(self):
+        self.n = 0
+        self.friend = None
+    def update(self, dt):
+        self.n += 1
+
+def refuses(f, what):
+    try:
+        f()
+    except Exception as e:
+        return what in str(e)
+    return False
+
+def start():
+    global box, ball, step
+    step = 0
+    assert load_game("none") is None and load_game("none", 5) == 5
+    for n in saved_games(): delete_game(n)
+    data = {"score": 12, "big": 2 ** 80, "f": 0.1, "t": (1, 2), "v": Vec3(1, 2, 3), "s": {1, 2}, "d": {(1, 2): "x", 3: None}, "u": "żółw \n \"", "yes": True, "deep": [[[1]]]}
+    save_game("slot 1", data)
+    r = load_game("slot 1")
+    assert r["score"] == 12 and r["big"] == 2 ** 80 and r["f"] == 0.1 and r["t"] == [1, 2] and r["v"].y == 2 and r["s"] == {1, 2}, r
+    assert r["d"] == {(1, 2): "x", 3: None} and r["u"] == data["u"] and r["yes"] is True and r["deep"] == [[[1]]]
+    save_game("../../Ł:*? con", 1)
+    assert load_game("../../Ł:*? con") == 1 and sorted(saved_games()) == ["../../Ł:*? con", "slot 1"], saved_games()
+    delete_game("../../Ł:*? con")
+    delete_game("never was")
+    assert saved_games() == ["slot 1"]
+    loop = []
+    loop.append(loop)
+    assert refuses(lambda: save_game("x", loop), "nested") and refuses(lambda: save_game("x", start), "cannot be saved")
+    assert refuses(lambda: save_game("", 1), "letters") and refuses(lambda: save_game("n" * 65, 1), "letters") and refuses(lambda: save_game(5, 1), "text")
+    # the scene
+    box = spawn("cube", 1, 2, 3, name="box", color="red", body="dynamic", gravity=0)
+    ball = spawn("sphere", 4, 0, 0, name="ball", parent=box)
+    ball.health = 80
+    ball.add(Counter()).friend = box
+
+def update(dt):
+    global step
+    step += 1
+    if step == 5:
+        save_game("scene", {"level": 3, "state": scene_state()})
+        box.x = 50
+        box.color = "blue"
+        ball.health = 10
+        ball.destroy()
+        spawn("cone", 9, 9, 9, name="new")
+    if step == 8:
+        restore_scene(load_game("scene")["state"])
+        b = find("ball")
+        assert box.x == 1 and box.color == "red", (box.x, box.color)
+        assert b is not None and b is not ball and b.health == 80 and b.parent is box and b.shape == "sphere"
+        assert find("new") is None and len(entities()) == 2, [e.name for e in entities()]
+        s = b._scripts[0]
+        assert type(s) is Counter and s.friend is box and 4 <= s.n <= 5, s.n
+    if step == 12:
+        assert find("ball")._scripts[0].n > 6 and abs(box.x - 1) < 0.01
+        print("saves ok")

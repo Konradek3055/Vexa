@@ -211,6 +211,8 @@ public:
     /** Ray from a screen pixel → object id (0 = nothing). */
     int pick(float px, float py);
     void setEditorCamera(V3 pos, V3 target, float fovDeg, V3 up = V3(0, 1, 0)) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; camUp = up; }
+    /** Where save_game() puts what a game wants to keep. Without a folder it is kept in memory only. */
+    void setSaves(const std::string& folder) { saves = folder; }
     // ---- films (film.h)
     /** Puts everything that the film moves where it is at a time; `camera`: and looks through its camera. */
     void holdFilm(const film::Film& f, double t, bool camera);
@@ -369,6 +371,18 @@ private:
     float filmFade = 0;
     bool filmShown = false;
     void bindFilm();
+    // ---- breaking (shatter.cpp)
+    struct Piece { std::string name; V3 at; float share = 0; };       // its model, where its middle is in the whole, how much of the whole it is
+    void bindShatter();
+    void buryPieces();
+    const std::vector<Piece>& piecesOf(Entity& e, int n, int variant, const V3* hit);
+    std::unordered_map<std::string, std::vector<Piece>> broken;
+    std::vector<std::pair<long long, double>> mortal;                  // order of an object, when it goes
+    int shards = 0;
+    // ---- saved games (saves.cpp)
+    void bindSaves();
+    std::string saves;                                          // the folder; empty: only as long as the engine lives
+    std::map<std::string, std::string> kept;
     // ---- finding the way (walk.cpp)
     void bindWalk();
     void walk(float step);

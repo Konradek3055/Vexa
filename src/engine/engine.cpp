@@ -90,6 +90,113 @@ def _engine_tick():
             _tweens.remove(tw)
             if tw[7]:
                 tw[7]()
+    if _waiting and scene_name() == _waiting[0]["scene"]:
+        _put_back(_waiting.pop())
+)VX"
+R"VX(
+
+# ---- saved games
+def save_game(name, data):
+    import json
+    _save(name, json.dumps(_pack(data), separators=(",", ":")))
+
+def load_game(name, default=None):
+    import json
+    text = _saved(name)
+    if text is None: return default
+    try:
+        return _unpack(json.loads(text), {})
+    except ValueError:
+        print(f"load_game(): the save {name!r} is damaged")
+        return default
+
+def delete_game(name):
+    _save(name, None)
+
+class _No(Exception):
+    pass
+
+def _pack(v, inside=0):
+    if v is None or isinstance(v, (bool, int, float, str)): return v
+    if inside > 40: raise _No("it contains itself, or is nested too deeply")
+    if isinstance(v, (list, tuple)): return [_pack(x, inside + 1) for x in v]
+    if isinstance(v, (set, frozenset)): return {"_set": [_pack(x, inside + 1) for x in v]}
+    if isinstance(v, dict):
+        if all(isinstance(k, str) and not k.startswith("_") for k in v): return {k: _pack(x, inside + 1) for k, x in v.items()}
+        return {"_dict": [[_pack(k, inside + 1), _pack(x, inside + 1)] for k, x in v.items()]}
+    if isinstance(v, Vec3): return {"_vec": [v.x, v.y, v.z]}
+    if isinstance(v, Entity): return {"_object": v._id}
+    raise _No(f"{type(v).__name__} cannot be saved: use numbers, text, lists, dictionaries, Vec3 and objects of the scene")
+
+def _unpack(v, objects):
+    if isinstance(v, list): return [_unpack(x, objects) for x in v]
+    if not isinstance(v, dict): return v
+    if len(v) == 1:
+        if "_vec" in v: return Vec3(*v["_vec"])
+        if "_set" in v: return set(_hashable(_unpack(x, objects)) for x in v["_set"])
+        if "_dict" in v: return {_hashable(_unpack(k, objects)): _unpack(x, objects) for k, x in v["_dict"]}
+        if "_object" in v: return objects.get(v["_object"]) or _with_id(v["_object"])
+    return {k: _unpack(x, objects) for k, x in v.items()}
+
+def _hashable(v):
+    return tuple(_hashable(x) for x in v) if isinstance(v, list) else v
+
+_waiting = []
+_OF_THE_ENGINE = ("on_ground", "in_water", "entity")
+
+def _kept(o):
+    r = {}
+    for k, v in _fields(o).items():
+        if k.startswith("_") or k in _OF_THE_ENGINE: continue
+        try:
+            r[k] = _pack(v)
+        except _No:
+            pass
+    return r
+
+def scene_state():
+    objects = []
+    for e in entities():
+        f = _fields(e)
+        if str(f.get("model", "")).startswith("piece "): continue            # what shatter() left lying about
+        objects.append({"id": f["_id"], "fields": _kept(e), "scripts": [[type(s).__name__, _kept(s)] for s in f.get("_scripts") or []]})
+    return {"scene": scene_name(), "objects": objects}
+
+def restore_scene(state):
+    if state["scene"] == scene_name():
+        _put_back(state)
+    else:
+        _waiting[:] = [state]
+        load_scene(state["scene"])
+
+def _put_back(state):
+    here = {e._id: e for e in entities()}
+    objects = {}
+    for s in state["objects"]:
+        f = s["fields"]
+        e = here.get(s["id"])
+        if e is not None and all(getattr(e, k, None) == f.get(k) for k in ("shape", "model", "name")):
+            del here[s["id"]]
+        else:
+            e = spawn(f.get("model") or f.get("shape", "cube"), body=f.get("body", "none"))
+        objects[s["id"]] = e
+    for e in here.values():
+        e.destroy()
+    for s in state["objects"]:
+        e = objects[s["id"]]
+        for k, v in s["fields"].items():
+            setattr(e, k, _unpack(v, objects))
+        have = _fields(e).get("_scripts") or []
+        for i, (kind, f) in enumerate(s["scripts"]):
+            if i < len(have) and type(have[i]).__name__ == kind:
+                b = have[i]
+            else:
+                kind = _class(kind)
+                if kind is None: continue
+                b = kind.__new__(kind)
+                e.add(b)
+            for k, v in f.items():
+                setattr(b, k, _unpack(v, objects))
 )VX";
 
 uint32_t packColor(Color c) {
@@ -541,6 +648,8 @@ void Engine::bind() {
     bindWorld();
     bindFilm();
     bindWalk();
+    bindSaves();
+    bindShatter();
     bindEffects();
     // ---- making objects
     const vx::NativeFn spawn = [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -1205,7 +1314,7 @@ void Engine::bind() {
     vm.setGlobal("Entity", Value::obj(entityClass));
     // Base class of behaviours, as in Unity: class Player(Behaviour)
     vm.run(PRELUDE, "engine");
-    for (const char* n : {"Behaviour", "Vec3", "after", "every", "tween", "cancel"}) mod->set(vm.strv(n), vm.global(n));
+    for (const char* n : {"Behaviour", "Vec3", "after", "every", "tween", "cancel", "save_game", "load_game", "delete_game", "scene_state", "restore_scene"}) mod->set(vm.strv(n), vm.global(n));
     vm.markHost = [this](VM& v) { for (auto& e : ents) v.markObj(e->inst); flat.mark(v); };
 }
 
@@ -1508,6 +1617,7 @@ void Engine::loadSceneNow(const std::string& name) {
     for (auto& e : ents) e->dead = true;
     follow = nullptr;
     walks.clear();
+    mortal.clear();
     if (navigation) navigation->clear();
     phys.clear();
     flat.clear();
@@ -2547,6 +2657,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
         }
         tickFilm(dt);
         walk(dt);
+        buryPieces();
         sync();
         physics(dt);
         flat.step(*vmp, dt, [this](const std::string& m) { scriptError(m); });

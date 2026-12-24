@@ -73,6 +73,7 @@ JNIEXPORT jlong JNICALL Java_pl_virtualexchange_vxengine_VxNative_create(JNIEnv*
     if (assetMgr) { h->assetsRef = env->NewGlobalRef(assetMgr); h->assets = AAssetManager_fromJava(env, h->assetsRef); }
     h->base = str(env, base);
     h->filesDir = str(env, filesDir);
+    if (!h->filesDir.empty()) h->engine.setSaves(h->filesDir + "/saves");
     h->engine.setAssetReader([h](const std::string& name, std::vector<uint8_t>& out) {
         if (!h->filesDir.empty()) {
             if (FILE* f = std::fopen((h->filesDir + "/" + name).c_str(), "rb")) {

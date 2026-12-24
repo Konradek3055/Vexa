@@ -202,6 +202,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     Engine eng;
     eng.setTouchUi(false);
     eng.setAssetReader(game ? game->read : project::folderReader(path));
+    eng.setSaves(savesFolder(look.package));
     audio::Device snd;
     snd.open(&eng.mixer());
     std::string loadError;
