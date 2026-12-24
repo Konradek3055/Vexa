@@ -123,7 +123,7 @@ try:
     check("every id once", len({o["id"] for o in tool("objects_get", fields=["name"])[0]["objects"]}) == count())
     check("a grid", len(tool("objects_arrange", ids=[tree], how="grid", count=[4, 3], step=[2, 0, 2])[0]["ids"]) == 11)
     check("a circle", len(tool("objects_arrange", ids=[tree], how="circle", count=8, radius=5)[0]["ids"]) == 7)
-    check("too many are refused", "Too many" in str(tool("objects_arrange", ids=[tree], how="row", count=10000)[0]))
+    check("too many are refused", "maximum number of objects" in str(tool("objects_arrange", ids=[tree], how="row", count=10000)[0]))
     if pictures:
         check("objects from two sides", len(tool("picture", ids=[tree], sides=["front", "top"], width=160, height=90)[1]) == 2)
     r = tool("undo", steps=6)[0]

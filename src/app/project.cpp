@@ -203,7 +203,7 @@ AssetReader folderReader(const std::string& projectPath) {
         if (e) return {};
         const auto when = std::filesystem::last_write_time(p, e);
         if (e) return {};
-        return p.u8string().empty() ? std::string() : dir + n + "|" + std::to_string(size) + "|" + std::to_string(when.time_since_epoch().count());
+        return p.u8string().empty() ? std::string() : dir + n + "|" + std::to_string(size) + "|" + std::to_string((long long)when.time_since_epoch().count());
     };
     return r;
 }
