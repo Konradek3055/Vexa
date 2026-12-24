@@ -30,6 +30,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -541,8 +542,34 @@ public:
         if (!check(mf().writer(fs::u8path(path).wstring().c_str(), nullptr, a, &out), "Creating the file")) return;
         // the card's own encoder first; one that does not take this size is left out
         if (!types()) return;
+        whose();
         check(out->BeginWriting(), "Beginning the video");
     }
+    /** Which encoder Windows took: a card's own says whose it is. */
+    void whose() {
+        Com<IMFSinkWriterEx> x;
+        const GUID IID = {0x588d72ab, 0x5bc1, 0x496a, {0x87, 0x14, 0xb7, 0x06, 0x17, 0x14, 0x1b, 0x25}};                       // IMFSinkWriterEx
+        const GUID MAKER = {0x3aecb0cc, 0x035b, 0x4bcc, {0x81, 0x85, 0x2b, 0x8d, 0x55, 0x1e, 0xf3, 0xaf}};                     // MFT_ENUM_HARDWARE_VENDOR_ID_Attribute
+        const GUID URL = {0x2fb866ac, 0xb078, 0x4942, {0xab, 0x6c, 0x00, 0x3d, 0x05, 0xcd, 0xa6, 0x74}};                       // MFT_ENUM_HARDWARE_URL_Attribute
+        if (FAILED(out->QueryInterface(IID, reinterpret_cast<void**>(&x)))) return;
+        for (DWORD i = 0; i < 8; i++) {
+            GUID kind{};
+            Com<IMFTransform> t;
+            if (FAILED(x->GetTransformForStream(video, i, &kind, &t))) break;
+            if (!IsEqualGUID(kind, VIDEO_ENCODER)) continue;
+            Com<IMFAttributes> a;
+            wchar_t id[64] = L"";
+            UINT32 n = 0;
+            if (FAILED(t->GetAttributes(&a))) { onCard = 0; break; }
+            const bool maker = SUCCEEDED(a->GetString(MAKER, id, 64, &n)), url = SUCCEEDED(a->GetStringLength(URL, &n));
+            onCard = maker || url;
+            card = wcsstr(id, L"10DE") ? "NVIDIA" : wcsstr(id, L"1002") ? "AMD" : wcsstr(id, L"8086") ? "Intel" : "GPU";
+            break;
+        }
+        if (onCard >= 0) by += std::string(", ") + (onCard ? card : "CPU");
+    }
+    int onCard = -1;                        // -1: Windows does not say
+    const char* card = "GPU";
     bool types() {
         const UINT32 num = (UINT32)std::lround(o.fps * 1000), den = 1000;
         const auto common = [&](IMFMediaType* t) {
@@ -653,6 +680,62 @@ bool hasFfmpeg() {
 #endif
 }
 
+/** Runs ffmpeg with these arguments and waits: did it end well? */
+bool ffmpegWorks(const std::string& arguments) {
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE nothing = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = si.hStdOutput = si.hStdError = nothing;
+    PROCESS_INFORMATION pi{};
+    std::wstring line = L"\"" + ffmpegPath() + L"\" " + fs::u8path(arguments).wstring();
+    const bool ok = CreateProcessW(ffmpegPath().c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    if (nothing != INVALID_HANDLE_VALUE) CloseHandle(nothing);
+    if (!ok) return false;
+    CloseHandle(pi.hThread);
+    DWORD r = 1;
+    if (WaitForSingleObject(pi.hProcess, 15000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &r); else TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hProcess);
+    return r == 0;
+#else
+    return system(("ffmpeg " + arguments + " < /dev/null > /dev/null 2>&1").c_str()) == 0;
+#endif
+}
+
+/** An encoder of a graphics card in ffmpeg. */
+struct CardEncoder { std::string arguments, maker; bool surface = false; };
+/** The first that really makes a picture of this size here: an ffmpeg knows them all, but the card and its driver decide. */
+const CardEncoder* cardEncoder(const std::string& codec, int w, int h, int quality) {
+    if (codec != "h264" && codec != "h265" && codec != "av1") return nullptr;
+    static std::mutex lock;
+    static std::map<std::string, CardEncoder> known;
+    const std::lock_guard<std::mutex> l(lock);
+    const std::string key = codec + " " + std::to_string(w) + "x" + std::to_string(h) + " " + std::to_string(quality);
+    auto it = known.find(key);
+    if (it == known.end()) {
+        const std::string name = codec == "h265" ? "hevc" : codec, q = std::to_string((int)std::lround(codec == "av1" ? 58 - 0.40 * quality : 40 - 0.24 * quality)), tag = codec == "h265" ? " -tag:v hvc1" : "";
+        const std::string rate = std::to_string((int)std::clamp((0.04 + 0.36 * std::pow(quality / 100.0, 2)) * (codec == "h265" ? 0.6 : codec == "av1" ? 0.5 : 1.0) * w * h * 30 / 1000, 1000.0, 240000.0)) + "k";
+        const std::vector<CardEncoder> all = {
+            {" -c:v " + name + "_nvenc -preset p5 -tune hq -rc vbr -cq " + q + " -b:v 0" + tag, "NVIDIA"},
+#ifdef _WIN32
+            {" -c:v " + name + "_amf -quality quality" + (codec == "av1" ? " -rc vbr_peak -b:v " + rate : " -rc cqp -qp_i " + q + " -qp_p " + q) + tag, "AMD"},
+#else
+            {" -c:v " + name + "_vaapi" + (codec == "av1" ? " -b:v " + rate : " -qp " + q) + tag, "VAAPI", true},
+#endif
+            {" -c:v " + name + "_qsv -preset slow -global_quality " + q + tag, "Intel"},
+        };
+        CardEncoder found;
+        for (const CardEncoder& e : all) {
+            const std::string size = std::to_string(w & ~1) + "x" + std::to_string(h & ~1);
+            if (ffmpegWorks("-y -loglevel error" + std::string(e.surface ? " -vaapi_device /dev/dri/renderD128" : "") + " -f lavfi -i color=c=gray:s=" + size + ":r=30 -frames:v 3 -vf " + (e.surface ? "format=nv12,hwupload" : "format=nv12") + e.arguments + " -f null -")) { found = e; break; }
+        }
+        it = known.emplace(key, found).first;
+    }
+    return it->second.arguments.empty() ? nullptr : &it->second;
+}
+
 class Ffmpeg : public Video {
 public:
     VideoOptions o;
@@ -667,7 +750,8 @@ public:
     Ffmpeg(const std::string& path, VideoOptions opt) : o(std::move(opt)) {
         const std::string c = o.codec;
         const int q = std::clamp(o.quality, 1, 100);
-        std::string cmd = "ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgba -s " + std::to_string(o.width) + "x" + std::to_string(o.height) + " -r " + std::to_string(o.fps) + " -i -";
+        const CardEncoder* card = cardEncoder(c, o.width, o.height, q);
+        std::string cmd = std::string("ffmpeg -y -loglevel error") + (card && card->surface ? " -vaapi_device /dev/dri/renderD128" : "") + " -f rawvideo -pix_fmt rgba -s " + std::to_string(o.width) + "x" + std::to_string(o.height) + " -r " + std::to_string(o.fps) + " -i -";
         if (!o.sound.empty()) {
             sound = path + ".wav.part";
             std::ofstream f(fs::u8path(sound), std::ios::binary);
@@ -675,13 +759,14 @@ public:
             cmd += " -i " + quoted(sound) + (c == "prores" || c == "ffv1" ? " -c:a pcm_s16le" : c == "vp9" ? " -c:a libopus -b:a 160k" : " -c:a aac -b:a 192k");
         }
         std::string pix = "yuv420p";
-        if (c == "h265") { by = "H.265"; cmd += " -c:v libx265 -preset medium -tag:v hvc1 -x265-params log-level=error -crf " + std::to_string((int)std::lround(41 - 0.24 * q)); }
+        if (card) { by = c == "h265" ? "H.265" : c == "av1" ? "AV1" : "H.264"; pix = card->surface ? "nv12,hwupload" : "nv12"; cmd += card->arguments; }
+        else if (c == "h265") { by = "H.265"; cmd += " -c:v libx265 -preset medium -tag:v hvc1 -x265-params log-level=error -crf " + std::to_string((int)std::lround(41 - 0.24 * q)); }
         else if (c == "av1") { by = "AV1"; cmd += " -c:v libsvtav1 -preset 6 -crf " + std::to_string((int)std::lround(60 - 0.42 * q)); }
         else if (c == "vp9") { by = "VP9"; cmd += " -c:v libvpx-vp9 -row-mt 1 -deadline good -cpu-used 3 -b:v 0 -crf " + std::to_string((int)std::lround(56 - 0.4 * q)); }
         else if (c == "prores") { by = "ProRes 422 HQ"; pix = "yuv422p10le"; cmd += " -c:v prores_ks -profile:v 3 -vendor apl0"; }
         else if (c == "ffv1") { by = "FFV1"; pix = "bgr0"; cmd += " -c:v ffv1 -level 3 -slices 16"; }
         else { by = "H.264"; cmd += " -c:v libx264 -preset medium -crf " + std::to_string((int)std::lround(38 - 0.24 * q)); }
-        by += " (ffmpeg)";
+        by += card ? ", " + card->maker + " (ffmpeg)" : ", CPU (ffmpeg)";
         if (c == "ffv1") cmd += " -pix_fmt bgr0";
         else cmd += " -vf " + quoted("scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=" + pix) + " -colorspace bt709 -color_primaries bt709 -color_trc bt709";
         if (path.size() > 4 && path.substr(path.size() - 4) == ".mp4") cmd += " -movflags +faststart";
@@ -960,7 +1045,9 @@ std::unique_ptr<Video> openVideo(const std::string& path, VideoOptions o, std::s
 #ifdef _WIN32
     else if (mf().ok && (c == "h264" || ((c == "h265" || c == "av1") && mf().encodes(c == "av1" ? AV1 : MFVideoFormat_HEVC)))) {
         v = std::make_unique<Mp4>(path, o);
-        if (!v->error.empty() && hasFfmpeg()) v = std::make_unique<Ffmpeg>(path, std::move(o));       // a size that the encoder of the card does not take
+        // a size that Windows does not take, or its slow way on the processor although the card could do it
+        const bool slow = static_cast<Mp4&>(*v).onCard == 0 && v->error.empty();
+        if (hasFfmpeg() && (!v->error.empty() || (slow && cardEncoder(c, o.width, o.height, std::clamp(o.quality, 1, 100))))) { v.reset(); v = std::make_unique<Ffmpeg>(path, std::move(o)); }
     }
 #endif
     else v = std::make_unique<Ffmpeg>(path, std::move(o));

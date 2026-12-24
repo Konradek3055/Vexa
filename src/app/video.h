@@ -2,6 +2,7 @@
 //   .mp4   H.264 and AAC: by Windows itself (the encoder of the graphics card, when there is one); on Linux by ffmpeg, when it is installed;
 //          on Android by the encoders of the phone (H.264, H.265)
 //          codec: "h265" or "av1" instead, where Windows has an encoder for them (new cards do), or by ffmpeg
+//          The encoder of the card (NVIDIA, AMD, Intel) comes before the processor, in Windows and in ffmpeg; Video::by says which one it was
 //   .mov .webm .mkv   ProRes for cutting, VP9 for the web, FFV1 without any loss: by ffmpeg, when it is installed or lies beside the program
 //   .gif   short loops: made here
 //   .avi   every frame a JPEG, the sound as it is: made here, works everywhere, large files
