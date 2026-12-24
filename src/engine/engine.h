@@ -68,6 +68,7 @@ struct Material {
     bool doubleSided = true, unlit = false;
     float coat = 0, thin = 0, velvet = 0;     // varnish over it; light goes through it (leaves, skin, wax); fibres that stand up (cloth)
     float glass = 0, bend = 1.5f;  // how much light goes straight through its body, and how strongly it is bent there: 1 a thin pane, 1.33 water, 1.5 glass, 2.4 diamond
+    float ground = 0;              // it shows an aerial photograph: metres of one of its pixels; what is smaller is made up
     float flakes = 0;              // tiny mirrors in the paint of a car
     float relief = 0;              // how deep its normal map goes, when that has heights: 1 is a sixteenth of the picture
     int kind = 0;                  // 3 decal: a picture on whatever is in its box; 1 terrain: the five textures are the layers' weights and the layers; 2 water: see extra
@@ -453,6 +454,7 @@ struct Entity {
     std::vector<Entity*> triggerNow, triggerPrev;
     V3 pos, rot, scale{1, 1, 1}, vel;
     Color color;
+    float ground = 0;
     float emissive = 0, glow = 1;                        // glow: how strongly what shines in a model shines, windows and lamps in the day and at night
     bool visible = true, shadow = true, lit = true, catcher = false;      // catcher: only shadows are seen on it, over the sky behind
     Material mat;

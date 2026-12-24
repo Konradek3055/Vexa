@@ -141,7 +141,7 @@ std::vector<Cloud> cloudsOf(const FrameData& fd, const std::vector<LightData>& l
 
 static_assert(sizeof(InstanceData) == 208 && sizeof(LightData) == 64);
 constexpr int PHOTO = -2;                  // in the place of a texture: the photograph that is the sky
-enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768 };
+enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536 };
 
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
 void rows(const M4& m, float* o) { for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) o[r * 4 + c] = m.m[c * 4 + r]; }
@@ -1242,6 +1242,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (it.mesh == MESH_CUBE && !blended && m.kind != 4) f |= BOX;
         if (it.selected) { f |= SELECTED; selection = true; }
         if (blended) f |= BLENDED;
+        if (m.ground > 0 && !b.glass && !blended && !m.kind) { f |= GROUND; o.extra.y = m.ground; }
         if (mirrored) f |= MIRRORED;
         o.flags[0] = f;
         o.flags[1] = o.flags[3] = (uint32_t)std::max(0, it.boneOffset);

@@ -15,7 +15,7 @@ struct Instance {
     float4 extra;                       // glass: how much goes through, how strongly it is bent, how thick (m); flakes in the paint
     uint4 flags;                        // bits (see below), first bone, clear coat + light through it * 256 + velvet * 65536 (each 0 to 255), first bone in the last frame
 };
-static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768;
+static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536;
 
 struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six), wants shadows
 
@@ -226,6 +226,49 @@ float4 pick(Texture2D t, float2 plain, float2 uv, float2 gx, float2 gy, float de
     [branch] if (deep > 0.0) return t.SampleGrad(Repeat, uv, gx, gy);
     return t.SampleBias(Repeat, plain, Ambient.w);
 }
+/** Ground from an aerial photograph, seen from nearer than it was taken: what lies between its pixels. `size`: metres of one of its pixels. Edges get ragged, fields their parcels, then come tufts, clods and blades,
+    each as long as it is larger than a pixel of the screen. Returns the height of the small things (m). */
+float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float size, float2 wx, float2 wy, float2 ux, float2 uy) {
+    const float det = wx.x * wy.y - wx.y * wy.x, longest = max(length(wx), length(wy));
+    const float px = max(sqrt(abs(det)) * 1.15, longest / 7.0), seen = saturate(2.2 - px * 1.6 / size);        // a flat look over the ground: pixels are long, but not as wide
+    if (seen <= 0.0) return 0.0;
+    const float2 w = here + Origin.xz;                                           // where it lies in the big world: nothing jumps when its zero moves
+    // the photograph itself, its place shaken by less than two of its pixels: what was a soft blot has an edge
+    if (abs(det) > 1e-9) {
+        const float2 q = w / (size * 1.7);
+        const float2 shake = (float2(noise3(float3(q, 1.7)), noise3(float3(q + 31.7, 5.3))) - 0.5) * 1.9 + (float2(noise3(float3(q * 3.1, 9.1)), noise3(float3(q * 3.1 + 11.3, 3.9))) - 0.5) * 0.9;
+        const float2 m = shake * size * seen, at = float2(wy.y * m.x - wy.x * m.y, wx.x * m.y - wx.y * m.x) / det;
+        base = AlbedoTex.SampleGrad(Repeat, uv + ux * at.x + uy * at.y, ux, uy).rgb * tint;
+    }
+    const float most = max(base.r, max(base.g, base.b)), least = min(base.r, min(base.g, base.b)), colour = (most - least) / max(most, 1e-3);
+    const float alive = saturate(colour * 3.2 - 0.25), green = saturate((base.g / max(max(base.r, base.b), 1e-3) - 0.92) * 5.0), wood = saturate(1.6 - luma(base) * 32.0) * green;
+    // a photograph from space: parcels of fields
+    [branch] if (size > 8.0) {
+        [unroll] for (int j = 0; j < 2; j++) {                                   // small ones, and blocks of them that are still seen from high up
+            const float big_ = j == 0 ? 1.0 : 3.6;
+            const float2 c = w / (1500.0 * big_) + (noise3(float3(w / (800.0 * big_), 2.2 + j)) - 0.5) * 0.7, id = floor(c);
+            const float a = hash13(float3(id, 4.0 + j)) * 3.14159, sn = sin(a), cs = cos(a);
+            const float2 r = float2(w.x * cs + w.y * sn, w.y * cs - w.x * sn) / (big_ * float2(230.0 + 260.0 * hash13(float3(id, 9.0)), 56.0 + 80.0 * hash13(float3(id, 6.0))));
+            const float3 cell = float3(floor(r), id.x * 17.0 + id.y + j * 5.0);
+            const float v = hash13(cell), t = hash13(cell + 7.7), show = saturate(2.0 - px / (34.0 * big_)) * (1.0 - wood) * alive * (j == 0 ? 0.85 : 0.65);
+            base *= lerp(1.0, lerp(float3(0.62, 0.74, 0.66), float3(1.55, 1.30, 1.02), v) * lerp(1.0, float3(1.22, 0.95, 0.82), step(0.70, t)), show);
+            const float2 e = abs(frac(r) - 0.5);
+            base *= 1.0 - 0.25 * show * smoothstep(0.45, 0.49, max(e.x + 0.03, e.y));
+        }
+    }
+    float h = 0.0, body = 0.0, z = min(size * 2.4, 30.0);
+    [loop] for (int k = 0; k < 7 && z > 0.02; k++) {
+        const float f = saturate(2.0 - px * 2.6 / z);
+        if (f > 0.0) { const float n = noise3(float3((z > 1.5 ? w : here) / z, z * 3.7 + k)) - 0.5; h += n * f * 0.62; body += n * f * min(z * 0.10, 0.10); }
+        z *= 0.38;
+    }
+    const float amount = lerp(0.35, lerp(0.95, 1.7, wood), alive);
+    base *= exp(h * amount * 1.5);
+    // dry and fresh patches
+    const float dry = noise3(float3(w / 5.3, 8.8)) * saturate(2.0 - px / 1.8);
+    base *= lerp(1.0, float3(1.20, 1.03, 0.80), saturate(dry * 2.2 - 1.0) * green * (1.0 - wood) * 0.7);
+    return body * lerp(0.25, 1.0, alive) * (1.0 + wood * 2.0);
+}
 Surface objectAt(VsOut i, bool front) {
     const Instance I = Instances[i.id];
     Surface s = (Surface)0;
@@ -270,6 +313,8 @@ Surface objectAt(VsOut i, bool front) {
     }
     float4 c = I.color;
     if (I.flags.x & HAS_COLOR) { const float4 t = (I.flags.x & NEAREST) != 0 ? AlbedoTex.Sample(PointRepeat, i.uv) : pick(AlbedoTex, i.uv, uv, gx, gy, deep); c = float4(c.rgb * t.rgb, c.a * t.a); }       // the texture is in an sRGB format
+    float lump = 0.0;
+    [branch] if ((I.flags.x & (GROUND | HAS_COLOR | HAS_NORMAL)) == (GROUND | HAS_COLOR) && n.y > 0.9) { float3 b = c.rgb; lump = groundDetail(b, I.color.rgb, i.uv, i.world.xz, I.extra.y, ddx(i.world.xz), ddy(i.world.xz), ddx(i.uv), ddy(i.uv)); c.rgb = b; }
     c.rgb *= i.tint;
     if ((I.flags.x & CUT) != 0 && c.a < I.emissive.w) discard;
     s.base = c.rgb;
@@ -279,6 +324,11 @@ Surface objectAt(VsOut i, bool front) {
         float3 tn = pick(NormalTex, i.uv, uv, gx, gy, deep).xyz * 2.0 - 1.0;
         tn.xy *= I.surface.z;
         n = perturb(n, i.world, i.uv, normalize(tn));
+    }
+    [branch] if ((I.flags.x & GROUND) != 0 && lump != 0.0) {
+        const float3 wx = ddx(i.world), wy = ddy(i.world), r1 = cross(wy, n), r2 = cross(n, wx);
+        const float det = dot(wx, r1);
+        n = normalize((abs(det) + 1e-12) * n - (det < 0.0 ? -1.0 : 1.0) * (ddx(lump) * r1 + ddy(lump) * r2));
     }
     s.n = n;
     const int kind = (int)I.pattern2.x;

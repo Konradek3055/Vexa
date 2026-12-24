@@ -194,6 +194,7 @@ the texts to translate, the file goes beside the others and appears in the list.
 * Glass: `glass` 0 to 1 is how much light goes straight through a body, `bend` how much it is bent: 1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond. The colour of the thing tints what is seen through it,
   `roughness` frosts it. With ray tracing light goes in and out of the body as in a real one and panes throw tinted shadows, lenses bright spots; without it the picture behind is bent. A lower `alpha` in a colour is still the cheap way.
   Models bring it along (glTF transmission, ior, volume; the Transmission and IOR of Blender; transparency of `.fbx`).
+* `ground` (0): for models that lie under an aerial or satellite photograph: how many metres one pixel of it is. Seen from nearer, the engine makes up what lies between the pixels: ragged edges, parcels of fields, tufts, clods and blades of grass.
 * `glow` (1): how strongly what shines in a model of its own shines: 0 in the day, 1 at night for windows, lamps and towns.
 * Things that glow (`emissive`) light what is around them: with ray tracing from *High* on with soft shadows, from the quality *High* on also without it. A long thing is a line of light, a tube of neon for example.
 * Relief: a `normal_map` with a `height_map` (white is high) gets a real depth, `relief` 0 to 1 says how much: the line of sight goes into the picture, stones hide the joints behind them and
