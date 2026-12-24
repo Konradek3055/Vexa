@@ -44,7 +44,11 @@ void Editor::bringing() {
             // a moment of rest: the other program may still be writing
             if (t && t != a["source_time"].num() && !refused.count(f + std::to_string(t))) { if (watched[f] == t) bring(f, a["data"].isStr(), n); else watched[f] = t; }
         }
-        if (!path.empty()) for (const auto& [n, kind] : filesFound) if (kind == "source" && !known.count(n)) {
+        // a few are taken over at once; a folder full of them is a library, and nobody asked for all of it
+        const auto fresh = path.empty() ? 0 : std::count_if(filesFound.begin(), filesFound.end(), [&](const auto& f) { return f.second == "source" && !known.count(f.first); });
+        static std::string toldOf;
+        if (fresh > 12 && toldOf != path) { toldOf = path; log(T("The project folder contains many model files. They are not imported automatically: double-click a file in the Project panel to import it.")); }
+        if (fresh && fresh <= 12) for (const auto& [n, kind] : filesFound) if (kind == "source" && !known.count(n)) {
             const std::string f = project::sourcePath(path, n);
             const double t = project::changedAt(f);
             if (!t || refused.count(f + std::to_string(t))) continue;

@@ -17,6 +17,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "hidden.h"
 #include "../engine/engine.h"
 #include "../gpu/gpu.h"
 
@@ -147,6 +148,7 @@ public:
     RayParts rayParts;
     bool exact = false;                      // films: nothing is spread over several frames
     bool holdShadows = false;                // films: the maps of the shadows keep their place for all pictures of a frame, although the camera moves a little
+    bool hide = true;                        // what stands behind walls is not drawn; the picture is the same without
     bool phone = false;                      // follow() takes the smaller settings for phones
 
     /** Who makes the picture smooth and large. One that is missing here, or stops working, is the engine's own again. */
@@ -158,13 +160,13 @@ public:
     /** How much of the size of the picture the scene has now. */
     float scale() const { return pacing ? paced : size > 0 ? size : quality.scale; }
 
-    struct Stats { int draws = 0, shadows = 0, instances = 0, triangles = 0, culled = 0, lights = 0; } stats;
+    struct Stats { int draws = 0, shadows = 0, instances = 0, triangles = 0, culled = 0, lights = 0, hidden = 0; float hideMs = 0; } stats;
 
 private:
     using Mesh = SceneAssets::Mesh;
     using Tex = SceneAssets::Tex;
     struct Batch { int mesh; int tex[5]; int first, count; bool skinned, cut, back, casts, blended, glass; };
-    struct Sphere { V3 c; float r; bool casts, selected, always; uint8_t lod = 0, shadowLod = 0; bool glows = false; };
+    struct Sphere { V3 c; float r; bool casts, selected, always; uint8_t lod = 0, shadowLod = 0; bool glows = false, hidden = false; };
     gpu::Texture *behindGlass = nullptr, *depthBehind = nullptr;
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
@@ -219,6 +221,9 @@ private:
 
     std::vector<Batch> batches;
     std::vector<Sphere> spheres;
+    Hidden behind;
+    int hideRest = 0, hideFailed = 0;       // pictures without looking for hidden things, because there were none
+    void hideThings(const FrameData& fd, const M4& viewProj, std::vector<MeshData>& meshes, const std::vector<int>& items);
 
     void init();
     gpu::Texture* texture(int i, std::vector<TextureData>& t);

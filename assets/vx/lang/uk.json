@@ -688,7 +688,6 @@
   "Graphics": "Графіка",
   "Script": "Скрипт",
   "Graph": "Граф",
-  "Find anything: an action, an object, a file…": "Знайди будь-що: дію, об'єкт, файл…",
   "Nothing has that name": "Нічого так не називається",
   "Uniform scale (on)": "Рівномірний масштаб (так)",
   "Uniform scale (off)": "Рівномірний масштаб (ні)",
@@ -1233,6 +1232,9 @@
   "Original": "Оригінальний",
   "Image sequence (JPEG) and WAV: smaller files, resumable": "Послідовність зображень (JPEG) і WAV: менші файли, з відновленням",
   "WAV: audio only": "WAV: лише звук",
-  "Larger textures, including those embedded in models, are downscaled in the exported game. This reduces loading time and memory use. The project files are not changed.": "Більші текстури, зокрема вбудовані в моделі, в експортованій грі зменшуються. Це скорочує завантаження та використання пам'яті. Файли проєкту не змінюються."
+  "Larger textures, including those embedded in models, are downscaled in the exported game. This reduces loading time and memory use. The project files are not changed.": "Більші текстури, зокрема вбудовані в моделі, в експортованій грі зменшуються. Це скорочує завантаження та використання пам'яті. Файли проєкту не змінюються.",
+  "Search for actions, objects, files and code": "Пошук дій, об’єктів, файлів і коду",
+  "Model": "Модель",
+  "The project folder contains many model files. They are not imported automatically: double-click a file in the Project panel to import it.": "Папка проєкту містить багато файлів моделей. Вони не імпортуються автоматично: щоб імпортувати файл, двічі клацніть його на панелі «Проєкт»."
  }
 }

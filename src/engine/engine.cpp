@@ -1,5 +1,6 @@
 // Engine: scene, physics, camera, input, 2D drawing and the bindings to the VX language.
 #include "engine.h"
+#include "navigation.h"
 #include "preload.h"
 #include "bind.h"
 
@@ -539,6 +540,7 @@ void Engine::bind() {
 
     bindWorld();
     bindFilm();
+    bindWalk();
     bindEffects();
     // ---- making objects
     const vx::NativeFn spawn = [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -1210,6 +1212,7 @@ void Engine::bind() {
 // ====================================================================== life cycle
 
 Engine::Engine() : vmp(std::make_unique<VM>()) {
+    navigation = std::make_unique<Navigation>();
     for (int i = 0; i < MESH_BUILTIN_COUNT; i++) meshList.push_back(buildMesh(i));
     vmp->print = [this](const std::string& s) { logLines.push_back(s); if (logLines.size() > 200) logLines.erase(logLines.begin()); };
     vmp->limits.instructionsPerRun = 20'000'000;
@@ -1504,6 +1507,8 @@ void Engine::loadSceneNow(const std::string& name) {
     // new scene: the objects disappear, the scripts and the global state of the game stay (like SceneManager.LoadScene)
     for (auto& e : ents) e->dead = true;
     follow = nullptr;
+    walks.clear();
+    if (navigation) navigation->clear();
     phys.clear();
     flat.clear();
     labels.clear();
@@ -2131,7 +2136,8 @@ void Engine::destroyMarked() {
     for (Entity* e : dead) if (e->inst) e->inst->host = nullptr;
     for (auto& p : positional) if (p.e && dead.count(p.e)) { mix.stop(p.id); p.e = nullptr; }
     positional.erase(std::remove_if(positional.begin(), positional.end(), [](const Positional& p) { return !p.e; }), positional.end());
-    for (Entity* e : dead) phys.remove(e);
+    for (Entity* e : dead) { phys.remove(e); walks.erase(e); }
+    for (auto& [e, w] : walks) if (w.whom && dead.count(w.whom)) { w.whom = nullptr; }
     for (auto& e : ents) {
         if (e->dead) continue;
         if (e->parent && dead.count(e->parent)) e->parent = nullptr;
@@ -2540,6 +2546,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
             }
         }
         tickFilm(dt);
+        walk(dt);
         sync();
         physics(dt);
         flat.step(*vmp, dt, [this](const std::string& m) { scriptError(m); });

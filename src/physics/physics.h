@@ -70,7 +70,7 @@ public:
     std::function<bool(float x, float z, float& y)> water;
 
     /** Bodies only; objects without a body are left to the engine. `radius` > 0 throws a ball instead of a ray. */
-    bool ray(V3 from, V3 dir, float max, float radius, const Entity* ignore, RayHit& out);
+    bool ray(V3 from, V3 dir, float max, float radius, const Entity* ignore, RayHit& out, bool still = false);      // still: only what never moves
     std::vector<Entity*> inside(V3 center, float radius);
     void explode(V3 center, float radius, float speed);
 

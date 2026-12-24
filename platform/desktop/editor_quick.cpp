@@ -103,6 +103,7 @@ bool Editor::lightPanel() {
 
 /** Everything that can be done, opened or found, by its name. */
 void Editor::finder() {
+    const bool opened = wantFinder;
     if (wantFinder) { wantFinder = false; findText.clear(); findAt = 0; ImGui::OpenPopup("##finder"); }
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const float width = std::min(620.0f, vp->Size.x - 40);
@@ -111,8 +112,11 @@ void Editor::finder() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 12));
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 11);
     if (!ImGui::BeginPopup("##finder", ImGuiWindowFlags_NoMove)) { ImGui::PopStyleVar(2); return; }
-    struct Found { std::string name, kind, icon; std::function<void()> go; };
-    std::vector<Found> all;
+    struct Found { std::string name, kind, icon; std::function<void()> go; std::string more; };           // more: words that find it too, without being shown
+    static std::vector<Found> all, inText;                          // made when the box opens; what stands in the scripts, when the text changes
+    static std::string textOf;
+    if (opened) { all.clear(); inText.clear(); textOf.clear(); }
+    if (opened) {
     const auto act = [&](const char* icon, const char* n, std::function<void()> go, const char* key = "") { all.push_back({T(n), *key ? key : T("Action"), icon, std::move(go)}); };
     const auto page = [&](const char* n, int which) { act("sliders", n, [this, which] { settingsPage->open(which); showSettings = true; }, T("Settings")); };
     if (!filmOn()) act("play", play ? "Stop the game" : "Run the game", [this] { if (play) stopPlay(); else startPlay(); }, keysOf("play"));
@@ -161,10 +165,49 @@ void Editor::finder() {
     page("General", SettingsPage::General); page("Graphics", SettingsPage::Graphics); page("Scene", SettingsPage::Scene); page("Scripts", SettingsPage::Scripts); page("Keys and mouse", SettingsPage::Keys);
     for (const char* w : {"Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"}) if (!filmOn() || (strcmp(w, "Scripts") && strcmp(w, "Animation") && strcmp(w, "Graphs") && strcmp(w, "Profiler")))
         act("scene", w, [this, w] { if (shell.phone) sheet = w; else ImGui::SetWindowFocus(W(w)); }, T("Window"));
-    for (const Json& e : sceneJson()["entities"].items()) { const int id = (int)e["id"].num(); all.push_back({e["name"].str("?"), T("Object"), e["light"].str().empty() ? "cube" : "light", [this, id] { select(id); focusSelected(); }}); }
+    // objects by their name, and by what they are made of: shape, model, tag, body, pictures, scripts
+    const auto words = [](const Json& e) {
+        std::string w;
+        for (auto& [k, v] : e.fields()) if (k != "name") {
+            if (v.isStr() && v.str().size() < 200 && v.str()[0] != '#') w += low(v.str()) + " ";
+            else if (v.isArr()) for (const Json& x : v.items()) { const std::string t = x.isStr() ? x.str() : x["class"].str(); if (!t.empty() && t[0] != '#') w += low(t) + " "; }
+        }
+        return w;
+    };
+    for (const Json& e : sceneJson()["entities"].items()) { const int id = (int)e["id"].num(); all.push_back({e["name"].str("?"), T("Object"), e["light"].str().empty() ? "cube" : "light", [this, id] { select(id); focusSelected(); }, words(e)}); }
+    if (!play && !filmOn()) for (auto& [n, sc] : proj["scenes"].fields()) if (n != sceneName) for (const Json& e : sc["entities"].items()) {
+        const int id = (int)e["id"].num();
+        all.push_back({e["name"].str("?"), T("Object") + std::string(" · ") + n, "cube", [this, id, n = n] { switchScene(n); select(id); focusSelected(); }, words(e)});
+    }
     for (auto& [n, sc] : proj["scenes"].fields()) if (n != sceneName && !play) all.push_back({n, T("Scene"), "scene", [this, n = n] { switchScene(n); }});
     if (!filmOn()) for (auto& [n, sc] : proj["scripts"].fields()) all.push_back({n, T("Script"), "script", [this, n = n] { openScript(n); if (shell.phone) sheet = "Scripts"; else ImGui::SetWindowFocus(W("Scripts")); }});
     if (!filmOn()) for (auto& [n, sc] : proj["graphs"].fields()) all.push_back({n, T("Graph"), "graph", [this, n = n] { graphFile = n; if (shell.phone) sheet = "Graphs"; else ImGui::SetWindowFocus(W("Graphs")); }});
+    if (assetList.empty()) scanAssets();
+    for (const AssetItem& a : assetList) if (a.folder.empty() || a.folder[0] != '#')
+        all.push_back({a.name, a.kind == "model" ? T("Model") : a.kind == "image" ? T("Picture") : a.kind == "sound" ? T("Sound") : T("File"), a.kind == "model" ? "model" : a.kind == "sound" ? "sound" : "image", [this, n = a.name] { assetFolder.clear(); assetFilter = n; if (shell.phone) sheet = "Project"; else ImGui::SetWindowFocus(W("Project")); }});
+    }
+    // what stands in the scripts: first classes and functions, then every line that has the text
+    if (findText != textOf) {
+        textOf = findText;
+        inText.clear();
+        const std::string want = low(findText);
+        if (want.size() >= 2 && !filmOn()) for (int turn = 0; turn < 2; turn++) for (auto& [f, c] : proj["scripts"].fields()) {
+            const std::string src = c.str();
+            int n = 0;
+            for (size_t at = 0; at < src.size() && inText.size() < 100;) {
+                const size_t end = std::min(src.find('\n', at), src.size()), from = std::min(src.find_first_not_of(" \t", at), end);
+                std::string l = src.substr(from, end - from);
+                at = end + 1;
+                n++;
+                const bool made = !l.rfind("def ", 0) || !l.rfind("class ", 0);
+                if (made != (turn == 0)) continue;
+                if (made) l = l.substr(0, l.find(':', l.rfind(')') == std::string::npos ? 0 : l.rfind(')')));
+                if (low(l).find(want) == std::string::npos) continue;
+                if (l.size() > 90) l = l.substr(0, std::max<size_t>(1, l.find_last_of(' ', 90) == std::string::npos ? 90 : l.find_last_of(' ', 90))) + "…";
+                inText.push_back({l, f + ":" + std::to_string(n), "script", [this, f = f, n] { openScript(f, n); if (shell.phone) sheet = "Scripts"; else ImGui::SetWindowFocus(W("Scripts")); }});
+            }
+        }
+    }
 
     // ---- those that have every word in them; names that begin with it first
     std::vector<std::string> words;
@@ -176,16 +219,17 @@ void Editor::finder() {
         bool ok = true;
         for (const std::string& x : words) {
             const size_t p = n.find(x);
-            if (p == 0) score += 4; else if (p != std::string::npos) score += n[p - 1] == ' ' ? 3 : 1; else if (k.find(x) == std::string::npos) { ok = false; break; }
+            if (p == 0) score += 4; else if (p != std::string::npos) score += strchr(" /_-.", n[p - 1]) ? 3 : 1; else if (k.find(x) == std::string::npos && f.more.find(x) == std::string::npos) { ok = false; break; }
         }
         if (ok) hits.push_back({-score, &f});
     }
     std::stable_sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    for (const Found& f : inText) hits.push_back({0, &f});
 
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::PushFont(nullptr, 19);
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##q", "Find anything: an action, an object, a file…", &findText)) findAt = 0;
+    if (ImGui::InputTextWithHint("##q", "Search for actions, objects, files and code", &findText)) findAt = 0;
     ImGui::PopFont();
     const int count = (int)hits.size();
     bool moved = false;

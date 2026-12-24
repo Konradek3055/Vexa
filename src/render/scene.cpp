@@ -226,6 +226,7 @@ bool sees(const std::vector<float>& p, V3 c, float r) {
     return true;
 }
 
+constexpr float NEAR = 0.08f;
 float halton(int i, int b) { float f = 1, r = 0; while (i > 0) { f /= (float)b; r += f * (float)(i % b); i /= b; } return r; }
 
 /** Noise that repeats, in 64 slices: x billows with holes, y and z cells, finer and finer. For clouds. */
@@ -1135,7 +1136,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         int from = -1, last = -1, lod = 0;
         for (int i = b.first; i < b.first + b.count; i++) {
             const Sphere& s = spheres[(size_t)i];
-            const bool seen = (s.always || sees(planes, s.c, s.r)) && (kind != 0 || (s.casts && !(lampShadow && s.glows))) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
+            const bool seen = (s.always || sees(planes, s.c, s.r)) && !(s.hidden && kind != 0 && kind != 4 && kind != 5) && (kind != 0 || (s.casts && !(lampShadow && s.glows))) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
             if (!seen) { stats.culled++; if (from >= 0 && (i - last > 3 || kind == 4)) { run(from, last + 1, lod); from = -1; } continue; }
             const int mine = kind == 0 || kind == 5 ? s.shadowLod : s.lod;
             if (from >= 0 && mine != lod) { run(from, last + 1, lod); from = -1; }
@@ -1145,6 +1146,61 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         }
         if (from >= 0) run(from, last + 1, lod);
     }
+}
+
+/** Marks the things that nobody can see because something large stands before them. items: which item each sphere is. */
+void SceneRenderer::hideThings(const FrameData& fd, const M4& viewProj, std::vector<MeshData>& meshes, const std::vector<int>& items) {
+    if (hideRest > 0) { hideRest--; return; }
+    const auto began = std::chrono::steady_clock::now();
+    const std::vector<float> planes = planesOf(viewProj, false);
+    struct Wall { float size; int batch, n, tris; };
+    std::vector<Wall> walls;
+    std::vector<int> seen;
+    size_t work = 0;
+    for (size_t i = 0; i < batches.size(); i++) {
+        const Batch& b = batches[i];
+        const Mesh& g = own->meshes[(size_t)b.mesh];
+        for (int n = b.first; n < b.first + b.count; n++) {
+            const Sphere& s = spheres[(size_t)n];
+            if (!s.always && !sees(planes, s.c, s.r)) continue;
+            const int tris = g.lods[std::min((int)s.lod, g.lodCount - 1)].count / 3;
+            work += (size_t)tris + 200;
+            if (!s.always) seen.push_back(n);
+            const Material& m = fd.items[(size_t)items[(size_t)n]].mat;
+            const float size = s.r / std::max(0.1f, (s.c - fd.camPos).len());
+            if (!b.blended && !b.glass && !b.cut && !b.skinned && m.kind <= 1 && tris <= 6000 && size > 0.06f) walls.push_back({size, (int)i, n, tris});
+        }
+    }
+    if (work < 20000 || walls.empty()) return;                        // so little is drawn faster than it is looked at
+    std::sort(walls.begin(), walls.end(), [](const Wall& a, const Wall& b) { return a.size != b.size ? a.size > b.size : a.n < b.n; });
+    behind.begin(viewProj, NEAR);
+    int count = 0;
+    for (const Wall& w : walls) {
+        if (behind.triangles + (size_t)w.tris > 20000 || count >= 400) continue;
+        const Batch& b = batches[(size_t)w.batch];
+        const MeshData& md = meshes[(size_t)b.mesh];
+        const Mesh& g = own->meshes[(size_t)b.mesh];
+        const int lod = std::min((int)spheres[(size_t)w.n].lod, g.lodCount - 1);
+        const auto known = lod ? simple.find(g.version) : simple.end();
+        if (md.version != g.version || (lod && known == simple.end())) continue;
+        const uint32_t* idx = lod ? known->second->idx.data() : &md.idx[0];
+        behind.add(fd.items[(size_t)items[(size_t)w.n]].model, &md.verts[0], idx + g.lods[lod].first, (size_t)g.lods[lod].count, b.back);
+        count++;
+    }
+    size_t saved = 0;
+    for (int n : seen) {
+        const Item3D& it = fd.items[(size_t)items[(size_t)n]];
+        Mesh& g = own->meshes[(size_t)it.mesh];
+        boundsOf(g, meshes[(size_t)it.mesh]);
+        if (!behind.hides(it.model, g.mid - g.size * 0.5f, g.mid + g.size * 0.5f)) continue;
+        spheres[(size_t)n].hidden = true;
+        stats.hidden++;
+        saved += (size_t)g.lods[std::min((int)spheres[(size_t)n].lod, g.lodCount - 1)].count / 3 + 200;
+    }
+    // under an open sky there is nothing to find: then it is looked for less and less often
+    hideFailed = saved * 20 < work ? std::min(hideFailed + 1, 6) : 0;
+    hideRest = hideFailed > 1 ? 1 << hideFailed : 0;
+    stats.hideMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - began).count();
 }
 
 /** Grass on every terrain near the camera: tiles of blades that the vertex shader makes out of the heights and the paint of the ground. */
@@ -1258,7 +1314,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
 
     // ---- camera
-    const float NEAR = 0.08f;
+    
     const float px = fd.proj.m[0], py = fd.proj.m[5];
     const float jx = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 2) - 0.5f) * 2 / (float)std::min(W, outW) : fd.shiftX, jy = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 3) - 0.5f) * 2 / (float)std::min(H, outH) : fd.shiftY;
     auto project = [&](float ox, float oy) { M4 p{}; p.m[0] = px; p.m[5] = py; p.m[8] = -ox; p.m[9] = -oy; p.m[11] = -1; p.m[14] = NEAR; return p; };
@@ -1396,6 +1452,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             }
         }
     }
+    if (hide) { std::vector<int> items(order.size()); for (size_t n = 0; n < order.size(); n++) items[n] = order[n].item; hideThings(fd, fb.viewProjStill, meshes, items); }
     v.lastModel.swap(models);
     for (int i : waters) {
         const Item3D& it = fd.items[(size_t)i];

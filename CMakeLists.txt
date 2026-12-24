@@ -18,7 +18,7 @@ file(GLOB GPU_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/gpu/*.cpp)
 include(${CMAKE_CURRENT_LIST_DIR}/third_party/arm_asr/sources.cmake)
 list(APPEND GPU_SOURCES ${ASR_SOURCES})
 list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/physics/physics.cpp ${CMAKE_CURRENT_LIST_DIR}/src/physics/flat.cpp ${CMAKE_CURRENT_LIST_DIR}/src/physics/ragdoll.cpp)
-set(RENDER_SOURCES ${GPU_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/scene.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/shaders_embedded.cpp
+set(RENDER_SOURCES ${GPU_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/scene.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/hidden.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/shaders_embedded.cpp
     ${CMAKE_CURRENT_LIST_DIR}/third_party/meshoptimizer/simplifier.cpp ${CMAKE_CURRENT_LIST_DIR}/third_party/meshoptimizer/allocator.cpp)
 # NVIDIA DLSS: only when whoever builds this has put the SDK there and accepted its licence (docs/DLSS.md)
 set(VXE_DLSS_SDK "${CMAKE_CURRENT_LIST_DIR}/external/dlss" CACHE PATH "The SDK of NVIDIA DLSS")

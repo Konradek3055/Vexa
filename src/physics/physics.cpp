@@ -551,7 +551,7 @@ void Physics::drive(Entity* e, float throttle, float steer, float brake) {
 bool Physics::isCar(const Entity* e) const { return p->cars.count(e) > 0; }
 float Physics::carSpeed(const Entity* e) const { auto it = p->cars.find(e); return it == p->cars.end() ? 0 : it->second.speed; }
 
-bool Physics::ray(V3 from, V3 dir, float max, float radius, const Entity* ignore, RayHit& out) {
+bool Physics::ray(V3 from, V3 dir, float max, float radius, const Entity* ignore, RayHit& out, bool still) {
     if (!p->scene || !fine(from) || !fine(dir) || !(max > 0) || dir.len() < 1e-6f) return false;
     struct Skip : PxQueryFilterCallback {
         const Entity* e;
@@ -559,7 +559,7 @@ bool Physics::ray(V3 from, V3 dir, float max, float radius, const Entity* ignore
         PxQueryHitType::Enum postFilter(const PxFilterData&, const PxQueryHit&, const PxShape*, const PxRigidActor*) override { return PxQueryHitType::eBLOCK; }
     } skip;
     skip.e = ignore;
-    const PxQueryFilterData f(PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::ePREFILTER);
+    const PxQueryFilterData f(still ? PxQueryFlag::eSTATIC | PxQueryFlag::ePREFILTER : PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::ePREFILTER);
     const PxHitFlags want = PxHitFlag::ePOSITION | PxHitFlag::eNORMAL;
     const float far = std::min(max, 1e5f);
     PxRaycastBuffer r;

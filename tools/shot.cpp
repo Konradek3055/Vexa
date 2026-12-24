@@ -97,6 +97,7 @@ static int run(int argc, char** argv) {
         r.quality = vxe::Quality::of(q);
         if (getenv("VXE_PHONE")) r.quality = r.quality.forPhone();
         if (getenv("VXE_HURRY")) r.patient = false;
+        if (getenv("VXE_DRAW_ALL")) r.hide = false;                       // also what stands behind walls: the picture has to be the same
         if (const char* k = getenv("VXE_RAYS")) r.rayWish = atoi(k);
         if (const char* k = getenv("VXE_RAY_PART")) { const std::string s = k; const bool off = s[0] == '-'; if (const int p = vxe::rayPart(s.substr(off)); p >= 0) r.rayParts.on[p] = !off; }
         if (const char* k = getenv("VXE_SCALE")) r.quality.scale = (float)atof(k);
@@ -137,7 +138,7 @@ static int run(int argc, char** argv) {
             }
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / frames;
-        fprintf(stderr, "%d draws, %d instances, %d triangles, %d culled, %d lamps, %.1f ms/frame\n", r.stats.draws, r.stats.instances, r.stats.triangles, r.stats.culled, r.stats.lights, ms);
+        fprintf(stderr, "%d draws, %d instances, %d triangles, %d culled, %d hidden (%.2f ms), %d lamps, %.1f ms/frame\n", r.stats.draws, r.stats.instances, r.stats.triangles, r.stats.culled, r.stats.hidden, r.stats.hideMs, r.stats.lights, ms);
         for (auto& [n, t] : dev->times()) fprintf(stderr, "  %-22s %.2f ms\n", n.c_str(), t);
         if (const char* list = getenv("VXE_PIPES")) if (FILE* f = fopen(list, "ab")) { const std::string all = dev->pipelineList(); fwrite(all.data(), 1, all.size(), f); fclose(f); }
     dev->wait();

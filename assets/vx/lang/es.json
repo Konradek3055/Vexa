@@ -688,7 +688,6 @@
   "Graphics": "Gráficos",
   "Script": "Script",
   "Graph": "Grafo",
-  "Find anything: an action, an object, a file…": "Busca cualquier cosa: una acción, un objeto, un archivo…",
   "Nothing has that name": "Nada se llama así",
   "Uniform scale (on)": "Escala uniforme (sí)",
   "Uniform scale (off)": "Escala uniforme (no)",
@@ -1233,6 +1232,9 @@
   "Original": "Original",
   "Image sequence (JPEG) and WAV: smaller files, resumable": "Secuencia de imágenes (JPEG) y WAV: archivos más pequeños, reanudable",
   "WAV: audio only": "WAV: solo audio",
-  "Larger textures, including those embedded in models, are downscaled in the exported game. This reduces loading time and memory use. The project files are not changed.": "Las texturas más grandes, incluidas las incrustadas en modelos, se reducen en el juego exportado. Esto acorta la carga y reduce el uso de memoria. Los archivos del proyecto no cambian."
+  "Larger textures, including those embedded in models, are downscaled in the exported game. This reduces loading time and memory use. The project files are not changed.": "Las texturas más grandes, incluidas las incrustadas en modelos, se reducen en el juego exportado. Esto acorta la carga y reduce el uso de memoria. Los archivos del proyecto no cambian.",
+  "Search for actions, objects, files and code": "Buscar acciones, objetos, archivos y código",
+  "Model": "Modelo",
+  "The project folder contains many model files. They are not imported automatically: double-click a file in the Project panel to import it.": "La carpeta del proyecto contiene muchos archivos de modelos. No se importan automáticamente: haga doble clic en un archivo en el panel Proyecto para importarlo."
  }
 }

@@ -21,7 +21,8 @@ Direct3D 12 and Direct3D 11. Physics by PhysX 5 (3D) and Box2D v3 (2D).
 
 Sun with soft cascaded shadows, lamps by the hundred (clustered) with shadows, physically based materials lit by the sky, ambient occlusion
 (GTAO), reflections of the screen, haze with shafts of light, clouds, temporal anti-aliasing, glow, AgX or ACES tones. What is not in view is not
-drawn; equal objects are drawn together.
+drawn, nor is what stands completely behind walls, houses and other large solid objects (`src/render/hidden.cpp`: a small picture of depths made on
+the processor for the same frame, so nothing appears late); equal objects are drawn together.
 
 | Quality | For | What it adds |
 |---|---|---|
@@ -65,7 +66,7 @@ A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `moti
 
 ## The application on PC
 
-`Ctrl+K` finds everything by its name: actions, objects, files, settings, weather. The small sun over the scene has the time of the day and the weather, with eight ready ones. The colour of the interface is in *Settings → General*.
+`Ctrl+K` finds everything: actions, settings, weather, files, objects of all scenes (by their name, shape, model, tag, script or picture), and what stands in the scripts: functions, classes and lines. The small sun over the scene has the time of the day and the weather, with eight ready ones. The colour of the interface is in *Settings → General*.
 
 **Several objects.** Shift or Ctrl and a click, or a frame drawn in the empty scene; `Ctrl+A` takes all. They move, turn and scale together, and what is changed in the Inspector changes on all of them.
 `Ctrl+C / X / V` also between scenes and projects (materials come along). `Ctrl+G` makes a group, `Ctrl+Shift+G` takes it apart, `End` puts things on the ground, `L` locks (clicks go through), `H` hides.
@@ -141,7 +142,7 @@ Every answer is one line of JSON with `ok` (and `error` when something went wron
 Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbox`: no files, network or system; limits for the instructions per
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
-haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
+haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, navigation, navigation_changed, find_path, nearest_place, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, mouse, stick, canvas, ground_look, change_sound, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
 
 ## Editor (PC)
@@ -258,6 +259,30 @@ y = ground.height_at(10, 5)
   animations. `strength=0…1` gives it muscles that pull towards the animation, `push=(x, y, z), bone="Head"` hits it somewhere; `impulse`, `force`, `explode`, joints and water
   work on it, and `e.x e.y e.z` follow where it lies.
 * Events of behaviours: `on_collision_enter(other)`, `on_collision(other)`, `on_collision_exit(other)`; with `trigger=True` `on_trigger_enter`, `on_trigger_stay`, `on_trigger_exit`.
+
+### Finding the way
+
+`navigation(x, z, width, depth)` looks at the still objects (`body="static"`) and the ground of an area around `x, z` and remembers where one can
+stand and walk, also on several floors above each other, up stairs and slopes. Options: `cell=0.5` (how finely it looks), `radius=0.4`, `height=1.8`,
+`step=0.45` and `slope=45` of those who walk, `top=` and `bottom=` of the area. It returns the number of places; at most 1048576 cells.
+
+```python
+def start():
+    navigation(0, 0, 100, 100)
+    guard.walk_to(player, speed=4)            # follows an object; walk_to((x, y, z)) goes to a place
+
+class Guard(Behaviour):
+    def on_arrive(self):
+        self.entity.walk_to((10, 0, 5))
+```
+
+* `e.walk_to(goal, speed=3, stop=0.3, turn=True)` is `False` when there is no way. It works for `character` and `dynamic` bodies, which then
+  get a speed, and for objects without a body, which are moved. Those who walk go round each other, and look for a new way when they get stuck.
+  `e.stop_walking()`, `e.is_walking()`.
+* `find_path(start, goal, partly=False)` gives the corners of the way as `(x, y, z)`, `[]` when there is none; with `partly=True` the way to the
+  nearest place that can be reached. `nearest_place(at, reach=4)` gives the place to stand next to a point, or `None`.
+* A door has opened, a wall has gone: `navigation_changed(x, z, radius)` looks at that part again.
+* Moving bodies are not walls for it. After `load_scene()` it has to be called again.
 
 ### Flat games
 

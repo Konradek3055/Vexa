@@ -1,0 +1,91 @@
+# Finding the way: navigation(), find_path(), walk_to()
+t = 0.0
+arrived = []
+
+class Hears(Behaviour):
+    def on_arrive(self):
+        arrived.append(self.entity.name if hasattr(self, "entity") else "?")
+
+def length(way):
+    return sum(((a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5 for a, b in zip(way, way[1:]))
+
+def crosses(way, x, z0, z1):
+    """Does the way go through the wall at x?"""
+    for a, b in zip(way, way[1:]):
+        if (a[0] - x) * (b[0] - x) < 0:
+            z = a[2] + (b[2] - a[2]) * (x - a[0]) / (b[0] - a[0])
+            if z0 < z < z1:
+                return True
+    return False
+
+def start():
+    global door, bot, ghost, hunter, prey, crowd
+    said = ""
+    try:
+        find_path((0, 0, 0), (1, 0, 1))
+    except Exception as e:
+        said = str(e)
+    assert "navigation" in said
+    spawn("cube", 0, -0.5, 0, size=[40, 1, 40], body="static")
+    spawn("cube", 0, 1.5, -4, size=[0.1, 3, 30], body="static")            # a wall, thinner than a cell, open at z > 11
+    n = navigation(0, 0, 40, 40)
+    assert n > 5000, n
+    way = find_path((-5, 0, 0), (5, 0, 0))
+    assert way[0] == (-5, 0, 0) and abs(way[-1][0] - 5) < 0.01 and not crosses(way, 0, -19.5, 11), way
+    assert max(p[2] for p in way) < 13 and 2 < len(way) < 8, way           # close round the end, and straight
+    assert 24 < length(way) < 28, length(way)
+    # somewhere where nobody can get to: a room without a door
+    for x, z, w, d in ((10, -12, 4, 0.2), (10, -8, 4, 0.2), (8, -10, 0.2, 4), (12, -10, 0.2, 4)):
+        spawn("cube", x, 1, z, size=[w + 0.2, 2, d + 0.2], body="static")
+    door = spawn("cube", 0, 1.5, 0, size=[0.4, 3, 3], body="static")       # stands in the wall: nothing changes yet
+    navigation_changed(10, -10, 4)
+    assert find_path((5, 0, 0), (10, 0, -10)) == []
+    near = find_path((5, 0, 0), (10, 0, -10), partly=True)
+    assert near and 1.5 < ((near[-1][0] - 10) ** 2 + (near[-1][2] + 10) ** 2) ** 0.5 < 4, near
+    assert nearest_place((500, 0, 0)) is None and nearest_place((3, 1, 3))[1] == 0
+    # stairs up to a platform with room below it
+    for i in range(8):
+        spawn("cube", 14, 0.15 + i * 0.3, 2 + i * 0.6, size=[2, 0.3, 0.62], body="static")
+    spawn("cube", 14, 2.35, 9, size=[4, 0.3, 5], body="static")
+    navigation_changed(14, 6, 6)
+    up = find_path((14, 0, -2), (14, 2.5, 9))
+    assert up and abs(up[-1][1] - 2.5) < 0.06, up
+    under = find_path((10, 0, 9), (17.5, 0, 9))
+    assert under and all(p[1] < 0.2 for p in under), under
+    assert length(under) < 9, under                                         # below it, not round it
+    for bad in (dict(cell=0.05, width=4000), dict(width=float("nan"))):
+        said = ""
+        try:
+            navigation(0, 0, **bad)
+        except Exception as e:
+            said = str(e)
+        assert said
+    bot = spawn("capsule", -5, 1, 0, body="character", name="bot")
+    ghost = spawn("sphere", -6, 0.5, 2, name="ghost")
+    prey = spawn("sphere", -12, 0.5, -12)
+    hunter = spawn("capsule", -12, 1, 12, body="character", name="hunter")
+    for e in (bot, ghost, hunter):
+        e.add(Hears())
+    assert bot.walk_to((5, 0, 0), speed=6) and ghost.walk_to((5, 0.5, 2), 6) and hunter.walk_to(prey, speed=5)
+    assert not bot.walk_to((10, 0, -10)) and not bot.is_walking()
+    assert bot.walk_to((5, 0, 0), speed=6)
+    crowd = [spawn("capsule", -18 + i % 4, 1, 14 + i // 4, body="character") for i in range(8)]
+    for i, c in enumerate(crowd):
+        c.walk_to((-4 - i % 4, 0, 17 - i // 4), speed=3)
+
+def update(dt):
+    global t
+    t += dt
+    if t < 3:
+        prey.z += dt * 3
+        assert ghost.y == 0.5, ghost.y
+    for e in (bot, ghost):
+        assert not (abs(e.x) < 0.05 and e.z < 10.9), (e.name, e.x, e.z)     # through the wall
+    if t > 12:
+        assert abs(bot.x - 5) < 0.5 and abs(bot.z) < 0.5, (bot.x, bot.z)
+        assert abs(ghost.x - 5) < 0.5 and abs(ghost.z - 2) < 0.5
+        assert hunter.distance(prey) < 1.6 and not hunter.is_walking()
+        assert not any(c.is_walking() for c in crowd), [(c.x, c.z) for c in crowd]
+        assert len(arrived) == 3, arrived
+        print("walk ok")
+        t = -1e9

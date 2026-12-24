@@ -369,6 +369,13 @@ private:
     float filmFade = 0;
     bool filmShown = false;
     void bindFilm();
+    // ---- finding the way (walk.cpp)
+    void bindWalk();
+    void walk(float step);
+    void placeBodies();
+    struct Walk { std::vector<V3> way; size_t next = 1; V3 goal, last{1e9f, 0, 0}; Entity* whom = nullptr; float speed = 3, stop = 0.3f, lift = 0, again = 0, still = 0; bool turn = true; };
+    std::unordered_map<Entity*, Walk> walks;
+    std::unique_ptr<class Navigation> navigation;
     void tickFilm(float step);
     void endFilm(bool told);
     void drawFilm();

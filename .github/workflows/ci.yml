@@ -79,10 +79,12 @@ jobs:
           ./build/shot tests/engine/input.vx - 40 0 0 0 none | tee input.txt; grep -q 'input ok' input.txt
           ./build/shot tests/engine/canvas.vx - 40 640 360 0 none | tee canvas.txt; grep -q 'canvas ok' canvas.txt
           ./build/shot tests/engine/motion.vx - 3 0 0 0 none | tee motion.txt; grep -q 'motion ok' motion.txt
+          ./build/shot tests/engine/walk.vx - 800 0 0 0 none | tee walk.txt; grep -q 'walk ok' walk.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/ragdoll.vx - 420 0 0 0 none | tee ragdoll.txt; ! grep -q FAIL ragdoll.txt && grep -q 'ragdoll: done' ragdoll.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/film.vxp - 345 0 0 0 none | tee film.txt; ! grep -q FAIL film.txt && grep -q 'film: done' film.txt
           python3 tests/import/check.py build/shot
           g++ -std=c++20 -O2 tests/engine/bc7.cpp -o bc7test && ./bc7test
+          g++ -std=c++20 -O2 -Isrc tests/engine/hidden.cpp src/render/hidden.cpp -o hiddentest && ./hiddentest
           VXE_ASSETS=assets/vx ./build/shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz | grep -q 'calls:'
       - name: Visual scripts
         run: python3 tests/engine/graphs.py ./build/vxengine
