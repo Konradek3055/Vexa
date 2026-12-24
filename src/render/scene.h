@@ -168,6 +168,9 @@ private:
     Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, particles2, flat, lines, rayThings;
     gpu::Texture *puffSheets = nullptr, *puffSun = nullptr, *puffNone = nullptr;           // smoke and fire: their moving pictures; how much sunlight they take
     int puffCount = 0;
+    gpu::Texture* photo = nullptr;           // the sky, when it is a photograph
+    int photoIs = 0;
+    void readyPhoto(const FrameData& fd);
     float puffBox[16] = {};
     bool readyPuffs(const FrameData& fd, const std::vector<TextureData>& textures, V3 ahead);
     bool shadeOfPuffs(const FrameData& fd);

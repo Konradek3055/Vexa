@@ -68,7 +68,7 @@ bool Editor::lightPanel() {
         d->AddText(ImGui::GetFont(), 13, ImVec2(p.x + 8, q.y - 21), IM_COL32(0, 0, 0, 150), t);
         d->AddText(ImGui::GetFont(), 13, ImVec2(p.x + 7, q.y - 22), IM_COL32_WHITE, t);
         if (!hit) continue;
-        env.set("real_sky", true);
+        env.set("real_sky", true); env.remove("sky_picture");
         env.set("sun", sunAt(w.hour));
         env.set("clouds", w.clouds); env.set("dust", w.dust); env.set("haze", w.haze); env.set("rain", w.rain); env.set("wet", w.wet); env.set("sun_power", w.power);
         if (env["auto_exposure"].num(0) < 0.4) env.set("auto_exposure", 0.5);
@@ -152,7 +152,7 @@ void Editor::finder() {
         for (int i = 0; i < IM_ARRAYSIZE(WEATHER); i++) all.push_back({T(WEATHER[i].name), T("Light and weather"), "light", [this, i] {
             const Weather& w = WEATHER[i];
             Json& env = sceneJson().ref("environment");
-            env.set("real_sky", true); env.set("sun", sunAt(w.hour));
+            env.set("real_sky", true); env.remove("sky_picture"); env.set("sun", sunAt(w.hour));
             env.set("clouds", w.clouds); env.set("dust", w.dust); env.set("haze", w.haze); env.set("rain", w.rain); env.set("wet", w.wet); env.set("sun_power", w.power);
             if (env["auto_exposure"].num(0) < 0.4) env.set("auto_exposure", 0.5);
             rebuild(); snapshot();

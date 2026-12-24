@@ -1162,6 +1162,18 @@
   "Sparks": "Funken",
   "Embers": "Glut",
   "Explosion": "Explosion",
-  "Impact": "Aufprall"
+  "Impact": "Aufprall",
+  "Photograph (HDRI)": "Foto (HDRI)",
+  "Import a .hdr file first: drag it onto the window": "Zuerst eine .hdr-Datei importieren: aufs Fenster ziehen",
+  "Turned by": "Gedreht um",
+  "Its sun is the sun": "Seine Sonne ist die Sonne",
+  "Taken at a height of (m)": "Aufgenommen in Höhe (m)",
+  "Most are taken at 1.6 m. Then things stand on the ground of the photograph; at 0 all of it is far away": "Die meisten entstehen in 1,6 m Höhe. Dann stehen Dinge auf dem Boden des Fotos; bei 0 ist alles weit weg",
+  "Its ground goes to (m)": "Sein Boden reicht bis (m)",
+  "Add a ground for shadows": "Boden für Schatten hinzufügen",
+  "Photograph turned by": "Foto gedreht um",
+  "Brightness of the photograph": "Helligkeit des Fotos",
+  "Only shadows on it": "Nur Schatten darauf",
+  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "Das Foto des Himmels geht dort weiter, mit den Schatten der Szene darin"
  }
 }

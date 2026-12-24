@@ -367,7 +367,7 @@ std::string files(const Json& project, const fs::path& path, const Options& o, c
         const std::string rel = u8(fs::relative(it->path(), root, ec)), kind = project::assetKind(rel), e = assets::ext(rel);
         std::string name = rel;
         std::replace(name.begin(), name.end(), '\\', '/');
-        if (leaf[0] == '.' || !assets::safeName(name) || (kind != "model" && kind != "image" && kind != "sound" && kind != "look" && e != "bin" && e != "mtl")) continue;
+        if (leaf[0] == '.' || !assets::safeName(name) || (kind != "model" && kind != "image" && kind != "sound" && kind != "look" && kind != "sky" && e != "bin" && e != "mtl")) continue;
         names.push_back(name);
     }
     std::sort(names.begin(), names.end());

@@ -90,7 +90,8 @@ struct FrameBlock {                     // the same as Frame in shaders/common.h
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2, extra; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
 static_assert(sizeof(InstanceData) == 208 && sizeof(LightData) == 64);
-enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384 };
+constexpr int PHOTO = -2;                  // in the place of a texture: the photograph that is the sky
+enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768 };
 
 float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
@@ -266,7 +267,7 @@ void SceneRenderer::init() {
 }
 
 void SceneRenderer::setQuality(const Quality& q) {
-    for (Texture** t : {&atlas, &flatNormal, &black, &aroundDepth, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds, &puffSheets, &puffSun, &puffNone}) if (*t) { dev.destroy(*t); *t = nullptr; }
+    for (Texture** t : {&atlas, &flatNormal, &black, &aroundDepth, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds, &puffSheets, &puffSun, &puffNone, &photo}) if (*t) { dev.destroy(*t); *t = nullptr; }
     skyKey.clear();
     drawnShadows.clear();
     ready = false;
@@ -274,7 +275,7 @@ void SceneRenderer::setQuality(const Quality& q) {
 }
 
 SceneRenderer::~SceneRenderer() {
-    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds, puffSheets, puffSun, puffNone}) if (t) dev.destroy(t);
+    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds, puffSheets, puffSun, puffNone, photo}) if (t) dev.destroy(t);
     for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &particles2, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
 }
 
@@ -510,6 +511,22 @@ void SceneRenderer::full(const char* ps, const std::vector<View>& in, const void
     dev.endPass();
 }
 
+/** The photograph that is the sky, on the card. */
+void SceneRenderer::readyPhoto(const FrameData& fd) {
+    const Panorama* p = fd.panorama.get();
+    const int is = p ? p->version : 0;
+    const int most = quality.level >= 2 ? 8192 : quality.level == 1 ? 4096 : 2048;
+    int first = 0;
+    while (p && (p->w >> first) > std::min(most, dev.caps().maxTexture) && first + 1 < p->mips) first++;
+    if (is == photoIs && (!photo || !p || photo->d.w == p->w >> first)) return;
+    if (photo) { dev.destroy(photo); photo = nullptr; }
+    photoIs = is;
+    if (!p) return;
+    size_t at = 0;
+    for (int m = 0; m < first; m++) at += (size_t)(p->w >> m) * (size_t)(p->h >> m) * 4;
+    photo = dev.texture({p->w >> first, p->h >> first, Format::RGBA16F, p->mips - first, 1, SAMPLED, false, "photograph of the sky"}, &p->px[at]);
+}
+
 /** Puts the puffs of smoke into the order in which they are drawn, and their pictures on the card. false: there are none. */
 bool SceneRenderer::readyPuffs(const FrameData& fd, const std::vector<TextureData>& textures, V3 ahead) {
     puffCount = 0;
@@ -592,21 +609,26 @@ bool SceneRenderer::shadeOfPuffs(const FrameData& fd) {
 }
 
 void SceneRenderer::updateSky(const FrameData& fd) {
-    std::vector<float> key = {fd.realSky ? 1.0f : 0.0f, fd.dust, fd.skyTop.r, fd.skyTop.g, fd.skyTop.b, fd.skyBottom.r, fd.skyBottom.g, fd.skyBottom.b, fd.sunDir.x, fd.sunDir.y, fd.sunDir.z, fd.sunColor.r, fd.sunColor.g, fd.sunColor.b, fd.clouds};
+    std::vector<float> key = {photo ? (float)photoIs : 0, fd.skyTurn * (photo ? 1 : 0), fd.skyPower * (photo ? 1 : 0), fd.realSky ? 1.0f : 0.0f, fd.dust, fd.skyTop.r, fd.skyTop.g, fd.skyTop.b, fd.skyBottom.r, fd.skyBottom.g, fd.skyBottom.b, fd.sunDir.x, fd.sunDir.y, fd.sunDir.z, fd.sunColor.r, fd.sunColor.g, fd.sunColor.b, fd.clouds};
     skyAge++;
     // a sky that changes all the time (the hour of the day, clouds) is not worth a new light in every frame
     if (skyKey.size() && (key == skyKey ? fd.clouds <= 0 || skyAge < 120 : skyAge < 8 && !exact)) return;
     skyKey = key;
     skyAge = 0;
+    // what mirrors in the paint of a car has to be sharper than a sky without a picture
+    if (const int size = photo ? quality.level >= 2 ? 512 : 256 : 128; sky->d.w != size) {
+        for (Texture** t : {&sky, &skyBlur}) { dev.destroy(*t); *t = dev.texture({size, size, COLOR, 6, 6, SAMPLED | TARGET, true, t == &sky ? "sky" : "sky blurred"}); }
+    }
     std::vector<View> noise(8);
     noise[7] = noClouds;
+    noise[6] = photo ? photo : black;
     if (fd.realSky) {
         if (!cloudNoise) { const std::vector<uint8_t>& px = billows(); cloudNoise = dev.texture({64, 64, Format::RGBA8, 1, 64, SAMPLED, false, "clouds"}, px.data()); }
         noise[7] = cloudNoise;
     }
-    for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("envSkyPs", noise, a, sizeof a, {sky, 0, face}, COLOR, Blend::Off, "sky light"); }
+    for (int face = 0; face < 6; face++) { const float a[16] = {(float)face, photo ? fd.panorama->aroundSun : 0.0f, 0, photo ? std::max(0.0f, std::log2((float)photo->d.w / (4.0f * (float)sky->d.w))) : 0.0f}; full("envSkyPs", noise, a, sizeof a, {sky, 0, face}, COLOR, Blend::Off, "sky light"); }
     for (int m = 1; m < 6; m++) for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("cubeDownPs", {{}, {}, {}, {}, {}, View(sky, m - 1)}, a, sizeof a, {sky, m, face}, COLOR, Blend::Off, "sky light"); }
-    for (int m = 0; m < 6; m++) for (int face = 0; face < 6; face++) { const float a[16] = {(float)face, (float)m / 5, 128}; full("envSpecularPs", {{}, {}, {}, {}, {}, sky}, a, sizeof a, {skyBlur, m, face}, COLOR, Blend::Off, "sky light"); }
+    for (int m = 0; m < 6; m++) for (int face = 0; face < 6; face++) { const float a[16] = {(float)face, (float)m / 5, (float)sky->d.w}; full("envSpecularPs", {{}, {}, {}, {}, {}, sky}, a, sizeof a, {skyBlur, m, face}, COLOR, Blend::Off, "sky light"); }
     for (int face = 0; face < 6; face++) { const float a[16] = {(float)face}; full("envDiffusePs", {{}, {}, {}, {}, {}, sky}, a, sizeof a, {skyDiffuse, 0, face}, COLOR, Blend::Off, "sky light"); }
 }
 
@@ -729,7 +751,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
     }
     for (const Item3D& it : fd.items) {
         const size_t nth = (size_t)(&it - fd.items.data());
-        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind >= 2 || it.color.a <= 0.002f) continue;
+        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind == 2 || it.mat.kind == 3 || it.color.a <= 0.002f) continue;
         const bool clear = it.color.a < 0.999f || it.mat.alpha == 2 || it.mat.glass > 0.01f;                   // seen by rays that look into mirrors and through glass, and it takes a part of the sun
         const bool bends = it.boneOffset >= 0;
         const bool unlit = !it.lit || it.mat.unlit;
@@ -787,6 +809,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         const Material& m = it.mat;
         Thing t;
         t.color = lin(it.color, it.color.a);
+        if (m.kind == 4 && fd.panorama) t.color = {fd.panorama->ground[0], fd.panorama->ground[1], fd.panorama->ground[2], 1};
         if (m.pattern > 0) t.pattern = lin(m.patColor, m.patColor.a);
         const int color = rayLayer(m.kind == 1 ? m.texFar : m.texAlbedo, textures), glow = m.kind == 1 ? -1 : rayLayer(m.texEmissive, textures);
         t.emissive = {m.emissive.r * 2 + t.color.x * it.emissive * 2, m.emissive.g * 2 + t.color.y * it.emissive * 2, m.emissive.b * 2 + t.color.z * it.emissive * 2, m.alpha == 1 ? m.cutoff : -1};
@@ -869,7 +892,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
                 if (kind != 4 && (kind != 0 || b.cut)) {
                     std::vector<View> v(kind == 7 ? 7 : 5);
                     if (kind == 7) { v[5] = behindGlass; v[6] = depthBehind; }
-                    for (int k = 0; k < 5; k++) { Texture* t = texture(b.tex[k], textures); v[(size_t)k] = t ? t : k == 1 ? flatNormal : dev.white(); }
+                    for (int k = 0; k < 5; k++) { Texture* t = k == 0 && b.tex[0] == PHOTO ? photo : texture(b.tex[k], textures); v[(size_t)k] = t ? t : k == 1 ? flatNormal : dev.white(); }
                     Set* s = dev.set(1, v);
                     if (s != mat) { dev.bind(s); mat = s; }
                 }
@@ -982,6 +1005,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         return;
     }
     makeTargets(v, W, H, outW, outH);
+    readyPhoto(fd);
     const bool smooth = fd.smooth;
     v.now++;
     if (!v.last) v.last = v.history[(v.now + 1) & 1];
@@ -1102,7 +1126,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (m.alpha == 1) f |= CUT;
         if (skinned) f |= SKINNED;
         if (m.kind == 1) { f |= TERRAIN; o.pattern = {m.extra[0], m.extra[1], m.extra[2], m.extra[3]}; o.pattern2 = {0, 1, 1, 1}; }
-        if (it.mesh == MESH_CUBE && !blended) f |= BOX;
+        if (m.kind == 4) f = (f & SKINNED) | CATCHER;
+        if (it.mesh == MESH_CUBE && !blended && m.kind != 4) f |= BOX;
         if (it.selected) { f |= SELECTED; selection = true; }
         if (blended) f |= BLENDED;
         if (mirrored) f |= MIRRORED;
@@ -1309,6 +1334,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const float dark = std::clamp(1 - (zenith.x + zenith.y + zenith.z) * 12, 0.0f, 1.0f);
         fb.air = {1, fd.dust, exact ? 28.0f : quality.level == 0 ? 10.0f : quality.level == 1 ? 18.0f : quality.level == 2 ? 32.0f : 52.0f, dark * 0.8f};
         fb.airSun = airSun;
+    }
+    if (fd.panorama && photo) {
+        fb.skyTop.w = 0;
+        fb.skyBottom.w = fd.skyLight;
+        fb.ambient = {1, 1, 1, fb.ambient.w};
+        fb.air = {2, fd.skyTurn, fd.skyPower, fd.skyGround};
+        fb.airSun = {std::max(fd.skyGroundSize, fd.skyGround * 1.5f), 0, 0, 0};
     }
     fb.world = {fd.wet, fd.life, fd.rain, quality.level >= 1 && fd.life > 0 ? 1.0f : 0.0f};
     fb.airSun.w = quality.rayGlass ? 1.0f : 0.0f;
@@ -1582,6 +1614,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.bind(dev.pipeline(d));
         std::vector<View> behind(16);
         behind[7] = fd.realSky && cloudNoise ? cloudNoise : noClouds;
+        behind[6] = photo ? photo : black;
         dev.bind(dev.set(0, behind));
         dev.draw(3);
         dev.endPass();

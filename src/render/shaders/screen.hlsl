@@ -30,6 +30,7 @@ float2 pixelAt(float2 uv) { return (floor(uv * Screen.xy + 0.25) + 0.5) * Screen
 
 // ---- clouds with a body: a layer from 1.2 to 2.7 km, light goes through them towards the sun. T7: noise in 64 slices, x billows, y and z finer and finer cells
 Texture2DArray CloudNoise : PASS(7);
+Texture2D Photo : PASS(6);              // of all around, instead of a sky
 float3 cloudNoise(float3 p) {
     const float z = frac(p.z) * 64.0, a = floor(z);
     return lerp(CloudNoise.SampleLevel(Repeat, float3(p.xy, a), 0).xyz, CloudNoise.SampleLevel(Repeat, float3(p.xy, fmod(a + 1.0, 64.0)), 0).xyz, z - a);
@@ -90,6 +91,7 @@ float4 clouds3d(float3 dir, float jitter, int steps) {
 }
 float4 skyPs(Full i) : SV_Target {
     const float3 dir = normalize(worldAt(i.uv, 0.5) - CamPos.xyz);
+    if (Air.x > 1.5) return float4(Photo.SampleLevel(Repeat, skyUv(skyWay(CamPos.xyz, dir)), 0).rgb * Air.z, 0.0);
     float3 l = skyColor(dir, true);
     if (Air.x > 0.5) {
         if (Air.w > 0.0 && dir.y > 0.0) {                                       // stars, one in some cells of a grid around the earth
@@ -118,6 +120,13 @@ void frameOf(float3 n, out float3 t, out float3 b) { t = normalize(cross(abs(n.y
 
 float4 envSkyPs(Full i) : SV_Target {
     const float3 dir = faceDir(i.uv, (int)A.x);
+    if (Air.x > 1.5) {
+        float3 p = Photo.SampleLevel(Repeat, skyUv(dir), A.w).rgb * Air.z;
+        // the sun is a light of its own: here it must not shine once more
+        const float most = A.y * Air.z;
+        if (most > 0.0 && dot(dir, -SunDir.xyz) > 0.99) p *= min(1.0, most / max(luma(p), 1e-4));
+        return float4(min(p, 200.0), 1.0);
+    }
     float3 l = skyColor(dir, false);
     if (Air.x > 0.5) { const float4 c = clouds3d(dir, 0.5, 14); l = l * c.a + c.rgb; }
     return float4(min(l, 60.0), 1.0);

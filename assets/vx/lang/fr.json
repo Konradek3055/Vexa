@@ -1162,6 +1162,18 @@
   "Sparks": "Étincelles",
   "Embers": "Braises",
   "Explosion": "Explosion",
-  "Impact": "Impact"
+  "Impact": "Impact",
+  "Photograph (HDRI)": "Photo (HDRI)",
+  "Import a .hdr file first: drag it onto the window": "Importez d’abord un fichier .hdr : glissez-le sur la fenêtre",
+  "Turned by": "Tournée de",
+  "Its sun is the sun": "Son soleil est le soleil",
+  "Taken at a height of (m)": "Prise à une hauteur de (m)",
+  "Most are taken at 1.6 m. Then things stand on the ground of the photograph; at 0 all of it is far away": "La plupart sont prises à 1,6 m. Les choses se tiennent alors sur le sol de la photo ; à 0 tout est au loin",
+  "Its ground goes to (m)": "Son sol va jusqu’à (m)",
+  "Add a ground for shadows": "Ajouter un sol pour les ombres",
+  "Photograph turned by": "Photo tournée de",
+  "Brightness of the photograph": "Luminosité de la photo",
+  "Only shadows on it": "Seulement des ombres dessus",
+  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "La photo du ciel continue à cet endroit, avec les ombres de la scène"
  }
 }

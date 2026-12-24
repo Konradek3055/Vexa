@@ -201,6 +201,10 @@ the texts to translate, the file goes beside the others and appears in the list.
   `explosion`, `impact` (something heavy hits the ground). `effect_amount` 0 to 4 (0: off; what happens once does so when it leaves 0), `effect_size`, `effect_speed`, `effect_start` (seconds), `effect_color`.
   In the editor: *Add → Effect*, in films the amount and the size can be animated. At once from a script: `burst("explosion", x, y, z, size=1.5)`. The pictures come from a simulation of a gas; sun, lamps and
   the sky shine on the smoke, it throws a shadow on the ground and on itself, and fire lights what is around it. Mirrors made by rays do not see smoke.
+* A photograph as the sky (HDRI): `sky_picture("place.hdr", turn=0, power=1, ground=0, size=40, sun=True)`, or *World → Photograph (HDRI)*; in a project `sky_picture`, `sky_turn`, `sky_power`, `sky_sun`,
+  `sky_ground`, `sky_ground_size`. Files `.hdr` (Radiance, as Poly Haven gives them away) up to 8192 pixels wide, or ordinary pictures twice as wide as high. It is the sky, the light on everything and what
+  mirrors in paint and glass; its sun is found and throws sharp shadows. `ground` is the height at which it was taken (most: 1.6): then what lies below is a real ground, and an object with
+  `shadow_catcher = True` shows nothing but the shadows of the scene on it.
 * `"fog": null` in the environment of a scene, or `fog(None)`: no fog.
 * Shallow water draws a net of sunlight on the ground under it (from the quality *Medium* on).
 * Effects of the picture: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)`, `clouds(0.5)`, `reflections(1)`,

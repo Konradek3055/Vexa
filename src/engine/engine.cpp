@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <cstring>
 #include <functional>
 #include <unordered_set>
@@ -636,11 +637,34 @@ void Engine::bind() {
         fd.skyBottom = parseColor(vm, argOrKw(argc, a, 1, k, "bottom"), fd.skyTop);
         fd.fogColor = fd.skyBottom;
         fd.realSky = false;
+        fd.panorama = nullptr;
+        return Value::nil();
+    });
+    // sky_picture("studio.hdr", turn=0, power=1, ground=0, size=40, sun=True): a photograph of all around (HDRI) is the sky, the light and what mirrors in things. ground: metres above
+    // the ground at which it was taken; then what lies below is a real ground out to `size` metres
+    def("sky_picture", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value n = argOrKw(argc, a, 0, k, "file");
+        fd.panorama = n.isNil() ? nullptr : panoramaOf(vm.toStr(n));
+        if (!fd.panorama) return Value::nil();
+        fd.realSky = false;
+        fd.skyTurn = (float)(finite(num(vm, argc, a, 1, k, "turn", 0)) * 0.0174532925);
+        fd.skyPower = (float)std::clamp(finite(num(vm, argc, a, 2, k, "power", 1)), 0.0, 100.0);
+        fd.skyGround = (float)std::clamp(finite(num(vm, argc, a, 3, k, "ground", 0)), 0.0, 1000.0);
+        fd.skyGroundSize = (float)std::clamp(finite(num(vm, argc, a, 4, k, "size", 40)), 1.0, 10000.0);
+        const Value own = argOrKw(argc, a, 5, k, "sun");
+        if (own.isNil() || vm.truthy(own)) {
+            const Panorama& p = *fd.panorama;
+            const float s = std::sin(fd.skyTurn), c = std::cos(fd.skyTurn);
+            if (p.sun.len() > 0.5f) fd.sunDir = V3(p.sun.x * c - p.sun.z * s, p.sun.y, p.sun.x * s + p.sun.z * c) * -1;
+            const auto back = [&](int i) { return std::pow(std::max(0.0f, p.sunLight[i] * fd.skyPower / 3), 1 / 2.2f); };
+            fd.sunColor = {back(0), back(1), back(2), 1};
+        }
         return Value::nil();
     });
     // real_sky(clouds, dust): the sky of the earth for the place of the sun (see sun() and hour()), clouds with a body; the picture adapts to the light
     def("real_sky", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         fd.realSky = true;
+        fd.panorama = nullptr;
         fd.clouds = (float)std::clamp(num(vm, argc, a, 0, k, "clouds", 0.35), 0.0, 1.0);
         fd.dust = (float)std::clamp(num(vm, argc, a, 1, k, "dust", 1), 0.0, 20.0);
         if (fd.eye <= 0) fd.eye = 0.6f;
@@ -1158,6 +1182,31 @@ int Engine::reliefIndex(const std::string& normals, const std::string& heights) 
     return texByName[key] = (int)texList.size() - 1;
 }
 
+std::shared_ptr<const Panorama> Engine::panoramaOf(const std::string& name) {
+    if (const auto it = panoramas.find(name); it != panoramas.end()) return it->second;
+    // the editor makes a new engine for every game that it starts: the last pictures are kept for them
+    struct Kept { uint64_t what; size_t size; std::shared_ptr<const Panorama> p; };
+    static std::mutex lock;
+    static std::vector<Kept> kept;
+#ifdef __ANDROID__
+    const int most = 2048;
+#else
+    const int most = 8192;
+#endif
+    std::shared_ptr<const Panorama> p;
+    std::vector<uint8_t> b;
+    std::string e;
+    if (readAsset(name, b)) {
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; i + 8 <= b.size(); i += 8) { uint64_t v; std::memcpy(&v, &b[i], 8); h = (h ^ v) * 1099511628211ull; h ^= h >> 29; }
+        const std::lock_guard<std::mutex> hold(lock);
+        for (const Kept& k : kept) if (k.what == h && k.size == b.size()) p = k.p;
+        if (!p && (p = readPanorama(b, name, most, e))) { if (kept.size() >= 2) kept.erase(kept.begin()); kept.push_back({h, b.size(), p}); }
+    }
+    if (!p) logLines.push_back("There is no picture of a sky '" + name + "'" + (e.empty() ? "" : ": " + e));
+    return panoramas[name] = p;
+}
+
 int Engine::lookIndex(const std::string& name) {
     if (name.empty() || name == "none") return -1;
     const std::string key = "look:" + name;
@@ -1542,6 +1591,9 @@ void Engine::applyEnvironment(const Json& env) {
     fd.clouds = (float)env["clouds"].num(base.clouds);
     fd.realSky = env["real_sky"].boolean(false);
     fd.dust = (float)std::clamp(env["dust"].num(1), 0.0, 20.0);
+    if (const std::string pic = env["sky_picture"].str(); !pic.empty())
+        callNative("sky_picture", {vm.strv(pic), Value::num(env["sky_turn"].num(0)), Value::num(env["sky_power"].num(1)), Value::num(env["sky_ground"].num(0)), Value::num(env["sky_ground_size"].num(40)), Value::boolean(env["sky_sun"].boolean(true))});
+    else fd.panorama = nullptr;
     fd.eye = (float)std::clamp(env["auto_exposure"].num(0), 0.0, 1.0);
     fd.skyLight = (float)env["sky_light"].num(base.skyLight);
     fd.reflections = (float)env["reflections"].num(base.reflections);
@@ -1584,7 +1636,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
                           "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect_amount", "effect_size", "effect_speed", "effect_start"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
-    for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright"})
+    for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright", "shadow_catcher"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
     if (j.has("material")) {
         const std::string n = j["material"].str();
@@ -1715,7 +1767,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -1760,6 +1812,7 @@ void Engine::sync() {
         e->visible = F(24, 1) != 0;
         e->shadow = F(25, e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
         e->lit = F(26, 1) != 0;
+        e->catcher = F(68, 0) != 0;
         e->mat.rough = (float)F(27, 0.6);
         e->mat.metal = (float)F(28, 0);
         e->mat.patScale = (float)F(29, 1);
@@ -2175,6 +2228,12 @@ void Engine::build3D() {
             it.mat.uvScale[0] = it.mat.uvScale[1] = e->uvScale;
             it.castShadow = e->shadow;
             it.selected = sel && editMode;
+            if (e->catcher && fd.panorama && e->mesh != MESH_WATER && e->mesh != MESH_DECAL) {          // the photograph goes on where it stands, with the shadows of the scene in it
+                it.mat = Material();
+                it.mat.kind = 4; it.mat.rough = 1; it.mat.texAlbedo = -2;
+                it.color = {1, 1, 1, 1}; it.emissive = 0; it.lit = true;
+                it.castShadow = false;
+            }
             if (e->mesh == MESH_WATER) {
                 it.mat = Material();
                 it.mat.kind = 2;

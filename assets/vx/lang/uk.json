@@ -1162,6 +1162,18 @@
   "Sparks": "Іскри",
   "Embers": "Жарини",
   "Explosion": "Вибух",
-  "Impact": "Удар"
+  "Impact": "Удар",
+  "Photograph (HDRI)": "Фото (HDRI)",
+  "Import a .hdr file first: drag it onto the window": "Спершу імпортуйте файл .hdr: перетягніть його на вікно",
+  "Turned by": "Поворот",
+  "Its sun is the sun": "Сонце з фото",
+  "Taken at a height of (m)": "Знято з висоти (м)",
+  "Most are taken at 1.6 m. Then things stand on the ground of the photograph; at 0 all of it is far away": "Більшість знімають з 1,6 м. Тоді речі стоять на землі з фото; при 0 усе далеко",
+  "Its ground goes to (m)": "Земля сягає до (м)",
+  "Add a ground for shadows": "Додати землю для тіней",
+  "Photograph turned by": "Поворот фото",
+  "Brightness of the photograph": "Яскравість фото",
+  "Only shadows on it": "Лише тіні на ньому",
+  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "Фото неба продовжується там, з тінями сцени"
  }
 }

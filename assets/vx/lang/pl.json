@@ -1162,6 +1162,18 @@
   "Sparks": "Iskry",
   "Embers": "Żar",
   "Explosion": "Wybuch",
-  "Impact": "Uderzenie"
+  "Impact": "Uderzenie",
+  "Photograph (HDRI)": "Zdjęcie (HDRI)",
+  "Import a .hdr file first: drag it onto the window": "Najpierw zaimportuj plik .hdr: przeciągnij go na okno",
+  "Turned by": "Obrót",
+  "Its sun is the sun": "Słońce ze zdjęcia",
+  "Taken at a height of (m)": "Zrobione z wysokości (m)",
+  "Most are taken at 1.6 m. Then things stand on the ground of the photograph; at 0 all of it is far away": "Większość robi się z 1,6 m. Wtedy rzeczy stoją na ziemi ze zdjęcia; przy 0 całe zdjęcie jest daleko",
+  "Its ground goes to (m)": "Ziemia sięga do (m)",
+  "Add a ground for shadows": "Dodaj podłoże na cienie",
+  "Photograph turned by": "Obrót zdjęcia",
+  "Brightness of the photograph": "Jasność zdjęcia",
+  "Only shadows on it": "Tylko cienie na nim",
+  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "W tym miejscu widać dalej zdjęcie nieba, a na nim cienie sceny"
  }
 }

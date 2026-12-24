@@ -61,7 +61,7 @@ const Tool TOOLS[] = {
      R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}},"how":{"type":"string","enum":["ground","row","grid","circle","scatter"]},"count":{},"step":{"type":"array","items":{"type":"number"}},"turn":{"type":"number"},"radius":{"type":"number"},"size":{"type":"array","items":{"type":"number"}},"seed":{"type":"integer"}},"required":["ids","how"]})", false},
     {"undo", "Take back", "Takes back the last changes that were made through this server, steps of them (1). Changes that the user made in the editor in the meantime are never taken back.", R"({"type":"object","properties":{"steps":{"type":"integer"}}})", false},
     {"remove", "Remove a scene, script …", "Takes a scene, script, blueprint, film or prefab out of the project.", R"({"type":"object","properties":{"kind":{"type":"string","enum":["scene","script","blueprint","film","prefab"]},"name":{"type":"string"}},"required":["kind","name"]})", false},
-    {"world_set", "Sky, light, picture", "Changes the environment of a scene: real_sky (true: the sky of the earth for the place of the sun, with dust and clouds 0-1), auto_exposure (0-1), sky_top, sky_bottom, sun [x,y,z] (where the light goes), sun_color, sun_power, ambient, fog [color, from, to], haze, rain and wet (0-1), clouds, exposure, local_light and surface_life (0-1), contrast, saturation, bloom, vignette, grain, look (cinema blockbuster golden nordic faded bleach noir night vivid, or a .cube file) with look_power, halation, flare, streaks and fringe (0-1), "
+    {"world_set", "Sky, light, picture", "Changes the environment of a scene: real_sky (true: the sky of the earth for the place of the sun, with dust and clouds 0-1), sky_picture (a .hdr file of the project: the photograph is sky, light and reflections) with sky_turn (degrees), sky_power, sky_sun (true: its sun is the sun), sky_ground (metres above the ground at which it was taken; then its ground is a real one out to sky_ground_size metres; an object with shadow_catcher true shows only shadows on it), auto_exposure (0-1), sky_top, sky_bottom, sun [x,y,z] (where the light goes), sun_color, sun_power, ambient, fog [color, from, to], haze, rain and wet (0-1), clouds, exposure, local_light and surface_life (0-1), contrast, saturation, bloom, vignette, grain, look (cinema blockbuster golden nordic faded bleach noir night vivid, or a .cube file) with look_power, halation, flare, streaks and fringe (0-1), "
      "gravity, shadows, camera {pos, target, fov} (where a game begins).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"environment":{"type":"object"}},"required":["environment"]})", false},
     {"scene_add", "New scene", "Adds an empty scene. start: the game begins with it.", R"({"type":"object","properties":{"name":{"type":"string"},"start":{"type":"boolean"}},"required":["name"]})", false},
@@ -566,7 +566,7 @@ private:
         if (n == "asset_import") {
             // a file of the user from anywhere, but only what an engine can use
             const std::string f = a["file"].str(), kind = project::assetKind(f);
-            if (kind != "model" && kind != "source" && kind != "unity" && kind != "image" && kind != "sound" && kind != "look") throw Fail{"Only models, pictures and sounds can be imported"};
+            if (kind != "model" && kind != "source" && kind != "unity" && kind != "image" && kind != "sound" && kind != "look" && kind != "sky") throw Fail{"Only models, pictures and sounds can be imported"};
             std::string err;
             const std::string name = project::importAsset(proj, utf8(file), f, false, err);
             if (name.empty()) throw Fail{err};
@@ -612,7 +612,7 @@ private:
     void strange(const Json& objects, Json& r) {
         static const std::vector<std::string> known = {"id", "name", "shape", "model", "pos", "rot", "scale", "color", "texture", "normal_map", "height_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color",
             "pattern_scale", "uv_scale", "material", "body", "mass", "bounce", "friction", "gravity", "damping", "spin_damping", "collider", "trigger", "upright", "fast", "light", "light_color", "intensity", "range", "spot_angle", "parent", "parent_bone", "script", "props",
-            "tag", "visible", "shadow", "lit", "animation", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color", "locked", "group", "prefab", "terrain", "grass", "layers"};
+            "tag", "visible", "shadow", "shadow_catcher", "lit", "animation", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color", "locked", "group", "prefab", "terrain", "grass", "layers"};
         Json odd = Json::object();
         for (const Json& o : objects.items()) for (auto& [k, v] : o.fields()) {
             if (std::find(known.begin(), known.end(), k) != known.end() || v.isNull() || odd.has(k)) continue;

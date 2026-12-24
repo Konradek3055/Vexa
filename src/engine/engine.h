@@ -21,6 +21,7 @@
 #include "../vx/vx.h"
 #include "assets.h"
 #include "effects.h"
+#include "panorama.h"
 #include "terrain.h"
 
 namespace vxe {
@@ -134,6 +135,8 @@ struct FrameData {
     int tone = 1;                           // tone curve: 0 ACES, 1 AgX
     float contrast = 1.3f, saturation = 1.25f, grain = 0, sharpness = 0.6f;
     bool realSky = false;                   // the sky of the earth, worked out from where the sun stands; clouds have a body
+    std::shared_ptr<const Panorama> panorama;                    // a photograph of all around is the sky, instead of what was worked out
+    float skyTurn = 0, skyPower = 1, skyGround = 0, skyGroundSize = 40;       // turned by radians; how bright; how high the camera stood that took it (0: all of it is far away), how far its ground goes
     float dust = 1;                         // in its air: 0.3 clear mountains, 1 a normal day, 5 hazy
     float eye = 0;                          // how much the picture adapts to the light by itself (0 … 1)
     float focus = 0, focusBlur = 0, motionBlur = 0;      // a lens and a shutter for games: the distance that is sharp, how much the rest blurs (0 … 1); frames that the shutter is open
@@ -217,6 +220,8 @@ public:
     bool readAsset(const std::string& name, std::vector<uint8_t>& out);
     int modelIndex(const std::string& name);
     int lookIndex(const std::string& name);
+    std::shared_ptr<const Panorama> panoramaOf(const std::string& name);
+    std::map<std::string, std::shared_ptr<const Panorama>> panoramas;
     /** A normal map with heights in its fourth channel; without a normal map it is made from the heights. */
     int reliefIndex(const std::string& normals, const std::string& heights);
     int textureIndex(const std::string& name, bool srgb = true);
@@ -436,7 +441,7 @@ struct Entity {
     V3 pos, rot, scale{1, 1, 1}, vel;
     Color color;
     float emissive = 0;
-    bool visible = true, shadow = true, lit = true;
+    bool visible = true, shadow = true, lit = true, catcher = false;      // catcher: only shadows are seen on it, over the sky behind
     Material mat;
     int body = 0;                // 0 none, 1 dynamic, 2 static, 3 kinematic, 4 character
     int upright = -1;            // does not fall over: 1 yes, 0 no, -1 capsules only

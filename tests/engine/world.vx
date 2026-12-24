@@ -27,6 +27,9 @@ def start():
     burst("explosion", 900, 60, 9, size=2, color="#403020")
     check(fire.effect == "fire" and fire.effect_size == 2 and not fire.visible, "effects")
     fog(None)
+    sky_picture("there_is_none.hdr")
+    ground.shadow_catcher = True
+    ground.shadow_catcher = False
     n = ground.normal_at(0, 0)
     check(abs(n[0] ** 2 + n[1] ** 2 + n[2] ** 2 - 1) < 0.001 and n[1] > 0, "normal_at")
     before = ground.height_at(-10, 0)

@@ -134,12 +134,28 @@ float cloudCover(float2 p) {
 }
 /** How much of the sun comes through the clouds to a place on the ground. */
 float cloudShade(float3 w) {
-    if (Air.x < 0.5 || SkyTop.w <= 0.0) return 1.0;
+    if (Air.x < 0.5 || Air.x > 1.5 || SkyTop.w <= 0.0) return 1.0;
     const float3 sun = -SunDir.xyz;
     const float2 at = w.xz + sun.xz / max(sun.y, 0.08) * 1500.0;
     return 1.0 - 0.82 * smoothstep(0.05, 0.6, cloudCover(at));
 }
 
+/** A photograph is the sky (Air.x 2; y turned by, z how bright, w how high its camera stood; AirSun.x how far its ground goes). Where one looks in it from a place: what lies below is a real ground,
+    so that things stand on it, and beyond it a far wall. */
+float3 skyWay(float3 from, float3 dir) {
+    if (Air.w <= 0.0) return dir;
+    const float3 o = from - float3(0.0, Air.w, 0.0);
+    const float r = AirSun.x, b = dot(o, dir), c = dot(o, o) - r * r;
+    float t = -b + sqrt(max(b * b - c, 0.0));
+    if (dir.y < -1e-5 && from.y > 0.0) t = min(t, -from.y / dir.y);
+    return normalize(o + dir * t);
+}
+float2 skyUv(float3 d) {
+    float s, c;
+    sincos(-Air.y, s, c);
+    d = float3(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
+    return float2(atan2(d.x, -d.z) / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+}
 /** Colour of the sky in a direction (linear, before exposure). */
 float3 skyColor(float3 dir, bool sunToo) {
     if (Air.x > 0.5) {

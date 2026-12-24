@@ -15,7 +15,7 @@ struct Instance {
     float4 extra;                       // glass: how much goes through, how strongly it is bent, how thick (m); flakes in the paint
     uint4 flags;                        // bits (see below), first bone, clear coat + light through it * 256 + velvet * 65536 (each 0 to 255), first bone in the last frame
 };
-static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384;
+static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768;
 
 struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six), wants shadows
 
@@ -618,13 +618,13 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
     const float3 toCam = CamPos.xyz - world;
     const float dist = length(toCam);
     const float3 V = toCam / max(dist, 1e-5);
-    float3 col = s.emissive, behind = 0.0;
+    float3 col = s.emissive, behind = 0.0, unshaded = 0.0;
     float alpha = s.alpha;
     if (flags & UNLIT) col += s.base;
     else {
         const float2 uv = px * Screen.zw;
         const float slow = s.bend > 1.001 ? s.bend : 1.5;
-        const float3 F0 = lerp(s.glass > 0.0 ? (slow - 1.0) * (slow - 1.0) / ((slow + 1.0) * (slow + 1.0)) : 0.04, s.base, s.metal);
+        const float3 F0 = (flags & CATCHER) ? 0.0 : lerp(s.glass > 0.0 ? (slow - 1.0) * (slow - 1.0) / ((slow + 1.0) * (slow + 1.0)) : 0.04, s.base, s.metal);
         // what a rough metal loses at the first bounce comes out after the second (Fdez-Agüera, Turquin)
         const float NoV = saturate(dot(s.n, V));
         const float3 whole = envBrdf(1.0, s.rough, NoV), again = 1.0 + F0 * (1.0 / max(whole.x, 0.05) - 1.0);
@@ -643,6 +643,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             if ((flags & BLENDED) == 0) sh *= Contact.SampleLevel(Point, uv, 0);
             if (through > 0.0) col += s.base * SunColor.rgb * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
             sh *= 1.0 - s.buried;
+            unshaded += SunColor.rgb * (0.42 * saturate(facing));
             if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.42, 0.00002, again);
         }
         // lamps: only those that reach this part of the view
@@ -697,8 +698,15 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         float3 around = irr * Ambient.rgb * SkyBottom.w * bounce;
         if (More.x > 0.0 && (flags & BLENDED) == 0) {
             const float4 b = Bounce.SampleLevel(Clamp, uv, 0);
+            if (flags & CATCHER) unshaded += EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb * SkyBottom.w - irr * Ambient.rgb * SkyBottom.w;
             open = lerp(0.06, 1.0, saturate(luma(b.rgb) / max(luma(EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb) * SkyBottom.w, 1e-4)));      // indoors no sky is mirrored
             around = b.rgb * lerp(1.0, bounce, 0.55);
+        }
+        if (flags & CATCHER) {
+            // nothing but the photograph, as much darker or brighter here as the things of the scene make it
+            unshaded += irr * Ambient.rgb * SkyBottom.w;
+            const float3 seen = AlbedoTex.SampleLevel(Repeat, skyUv(skyWay(CamPos.xyz, -V)), 0).rgb * Air.z;
+            return float4(clean(seen * clamp((col + around) / max(unshaded, 1e-4), 0.0, 8.0)), 0.0);
         }
         spec = surroundings(world, normalize(lerp(R, s.n, s.rough * s.rough * 0.5)), s.rough, spec, open, px) * specOcc;
         float3 top = 0.0, under = 1.0;
@@ -908,6 +916,7 @@ float4 aroundPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     const float3 to = CamPos.xyz - i.world;
     const float dist = max(length(to), 1e-3);
     float3 col = s.emissive;
+    if (I.flags.x & CATCHER) return float4(AlbedoTex.SampleLevel(Repeat, skyUv(skyWay(CamPos.xyz, -to / dist)), 0).rgb * Air.z, dist);
     if (I.flags.x & UNLIT) col += s.base;
     else {
         const float3 V = to / dist, F0 = lerp(0.04, s.base, s.metal), body = s.base * (1.0 - s.metal) + F0 * 0.6;

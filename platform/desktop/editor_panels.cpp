@@ -255,6 +255,10 @@ void Editor::inspector() {
         bool sh = e["shadow"].boolean(true);
         label("Casts a shadow");
         if (ImGui::Checkbox("##cien", &sh)) { e.set("shadow", sh); ch = true; }
+        if (e["shadow_catcher"].boolean(false) || !sceneJson()["environment"]["sky_picture"].str().empty()) {
+            ch |= boolRow("Only shadows on it", e, "shadow_catcher", false);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("The photograph of the sky goes on where it stands, with the shadows of the scene in it");
+        }
     }
     // ---- Material
     if ((!isLight || vis) && !isWater) if (component("Material", "sphere")) {
@@ -528,11 +532,43 @@ void Editor::worldSettings() {
     Json& env = sceneJson().ref("environment");
     bool ch = false;
     if (component("Sky and sun", "light")) {
+        // a photograph of all around: it is the sky, the light and what mirrors in things
+        const std::string photo = env["sky_picture"].str();
+        label("Photograph (HDRI)");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##skypic", photo.empty() ? T("None") : photo.c_str())) {
+            scanAssets();
+            if (ImGui::Selectable("None", photo.empty())) { env.remove("sky_picture"); ch = true; }
+            bool any = false;
+            for (const AssetItem& a : assetList) if (a.kind == "sky") { any = true; if (ImGui::Selectable(a.name.c_str(), a.name == photo)) { env.set("sky_picture", a.name); ch = true; } }
+            if (!any) ImGui::TextDisabled("Import a .hdr file first: drag it onto the window");
+            ImGui::EndCombo();
+        }
+        if (!photo.empty()) {
+            ch |= floatRow("Turned by", env, "sky_turn", 0, 0.5f, -180, 180, "%.0f°");
+            ch |= floatRow("Brightness", env, "sky_power", 1, 0.01f, 0, 10);
+            ch |= boolRow("Its sun is the sun", env, "sky_sun", true);
+            ch |= floatRow("Taken at a height of (m)", env, "sky_ground", 0, 0.02f, 0, 100);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Most are taken at 1.6 m. Then things stand on the ground of the photograph; at 0 all of it is far away");
+            if (env["sky_ground"].num(0) > 0) {
+                ch |= floatRow("Its ground goes to (m)", env, "sky_ground_size", 40, 0.5f, 5, 1000);
+                if (!play && ImGui::Button("Add a ground for shadows", ImVec2(-1, 0))) {
+                    Json e = project::newEntity(proj, "plane");
+                    e.set("name", "Shadows " + std::to_string((int)e["id"].num()));
+                    const double size = env["sky_ground_size"].num(40);
+                    Json scale = Json::array(); scale.push(size); scale.push(1.0); scale.push(size);
+                    e.set("scale", scale); e.set("shadow_catcher", true);
+                    addEntity(e, false);
+                }
+            }
+        }
+        if (photo.empty()) {
         ch |= boolRow("Real sky", env, "real_sky", false);
         if (env["real_sky"].boolean(false)) ch |= floatRow("Dust in the air", env, "dust", 1, 0.02f, 0, 20);
         else {
             ch |= colorRow("Sky – top", env, "sky_top", "#4a90d9");
             ch |= colorRow("Sky – horizon", env, "sky_bottom", "#cfe6f5");
+        }
         }
         ch |= vec3Row("Sun direction", env, "sun", 0.01f, -0.5f);
         ch |= colorRow("Sun color", env, "sun_color", "#fff4e0");
@@ -663,7 +699,7 @@ static std::vector<std::pair<std::string, std::string>> filesIn(const fs::path& 
         if (!it->is_regular_file(ec)) continue;
         count++;
         const std::string rel = utf8(it->path().lexically_relative(root).generic_u8string()), kind = project::assetKind(rel);
-        if (kind == "model" || kind == "image" || kind == "sound" || kind == "source" || kind == "look") out.push_back({rel, kind});
+        if (kind == "model" || kind == "image" || kind == "sound" || kind == "source" || kind == "look" || kind == "sky") out.push_back({rel, kind});
     }
     return out;
 }
