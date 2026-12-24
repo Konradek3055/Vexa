@@ -505,7 +505,7 @@ void Hub::create(const Template& t, const std::string& name) {
     } else if (t.file.empty()) p = project::create(name);              // nothing but a floor
     else if (!project::load("examples/" + t.file, p, err)) { tell(err); return; }
     p.set("name", name);
-    if (t.film) p.set("workspace", "film"); else p.remove("workspace");
+    project::setKind(p, t.film ? "film" : "game");
     for (const std::string& w : t.with) {
         const fs::path from = fs::u8path("examples/" + w), to = dir / (fs::is_directory(from, ec) ? fs::u8path(w) : from.filename());
         fs::create_directories(to.parent_path(), ec);
@@ -547,7 +547,7 @@ void Hub::learnPage(float w) {
         bool no = false;
         if (card("lesson0", "examples/pictures/empty3d.jpg", T("Your first game"), T("10 steps: a cube, physics, a script"), size, false, no, no)) beginLesson(0);
         if (!shell.phone) ImGui::SameLine(0, 14);
-        if (!shell.phone && card("lesson1", "examples/pictures/courtyard.jpg", T("Your first film"), T("7 steps: a camera, keys, a video"), size, false, no, no)) beginLesson(1);
+        if (!shell.phone && card("lesson1", "examples/pictures/courtyard.jpg", T("Your first film"), T("6 steps: a camera, keys, a video"), size, false, no, no)) beginLesson(1);
         ImGui::Dummy(ImVec2(0, 14));
     }
     grey("Everything a script can call. The same list is in the code editor (Ctrl+Space).");

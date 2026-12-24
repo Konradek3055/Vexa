@@ -422,6 +422,11 @@ private:
     V3 viewUp{0, 1, 0};
     bool filmOn() const;
     void showFilm(bool on);
+    void enter();
+    void becomes(const std::string& kind);
+    void kindDialog();
+    double assetNotesAt = 0;
+    bool askKind = false, askOtherKind = false;
     Json& filmJson();
     double filmSnap(double t) const;
     void filmChanged();

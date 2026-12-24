@@ -163,10 +163,10 @@ void Editor::phoneMenu() {
     if (item("rotate", "Turn the screen")) { const int t = (int)settings()["turn"].num(0), n = ImGui::GetMainViewport()->Size.x > ImGui::GetMainViewport()->Size.y ? 2 : 1; const int next = t ? (t == n ? 0 : n) : n; remember("turn", next); if (shell.turn) shell.turn(next); }
     if (item("import", "Import a file")) { if (shell.pick) shell.pick(); else status(T("The file chooser is on the phone only")); }
     if (item("save", "Give a copy away")) shareProject();
-    if (item("play", "Export the game")) showBuild = true;
+    if (!filmOn() && item("play", "Export the game")) showBuild = true;
     if (two) quality();
     if (two) ImGui::TableNextColumn(); else ImGui::Separator();
-    if (item("film", filmOn() ? "The game section" : "The film section")) showFilm(!filmOn());
+    if (item("film", filmOn() ? "Make it a game…" : "Make it a film…")) askOtherKind = true;
     if (filmOn()) {
         if (item("camera", "Camera, clip, key")) sheet = "Film";
         if (item("save", "Make a video")) room->showRender = true;
@@ -180,14 +180,14 @@ void Editor::phoneMenu() {
     if (item("console", "Check the scene")) { showCheck = true; checkedAt = -1; }
     if (item("light", "Sky, light, picture")) sheet = "World";
     if (item("image", "Files of the project")) sheet = "Project";
-    if (item("script", "Scripts")) sheet = "Scripts";
-    if (item("graph", "Blueprints and blocks")) sheet = "Graphs";
-    if (item("model", "Animations")) sheet = "Animation";
+    if (!filmOn() && item("script", "Scripts")) sheet = "Scripts";
+    if (!filmOn() && item("graph", "Blueprints and blocks")) sheet = "Graphs";
+    if (!filmOn() && item("model", "Animations")) sheet = "Animation";
     if (item("console", "Console")) sheet = "Console";
-    if (item("grid", "Profiler")) sheet = "Profiler";
+    if (!filmOn() && item("grid", "Profiler")) sheet = "Profiler";
     if (item("sliders", "Settings")) sheet = "Settings";
-    if (item("cube", "Lesson: the first game")) { sheet.clear(); startLesson(0); }
-    if (item("film", "Lesson: the first film")) { sheet.clear(); startLesson(1); }
+    if (!filmOn() && item("cube", "Lesson: the first game")) { sheet.clear(); startLesson(0); }
+    if (filmOn() && item("film", "Lesson: the first film")) { sheet.clear(); startLesson(1); }
     if (two) ImGui::EndTable(); else quality();
     ImGui::PopStyleVar();
 }

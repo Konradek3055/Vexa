@@ -28,6 +28,26 @@ Json create(const std::string& name) {
     return p;
 }
 
+std::string kind(const Json& proj) {
+    const std::string k = proj["kind"].str();
+    return k == "film" || k == "game" ? k : "";
+}
+
+std::string likelyKind(const Json& proj) {
+    if (proj["workspace"].str() == "film") return "film";
+    if (proj["films"].size() == 0) return "game";
+    // films and code that does something: a game with films in between
+    if (proj["graphs"].size() > 0) return "game";
+    for (const auto& [n, s] : proj["scenes"].fields()) for (const Json& e : s["entities"].items()) if (!e["script"].str().empty()) return "game";
+    const std::string code = proj["scripts"]["main.vx"].str();
+    return proj["scripts"].size() > 1 || (!code.empty() && code != create("")["scripts"]["main.vx"].str()) ? "game" : "film";
+}
+
+void setKind(Json& proj, const std::string& k) {
+    proj.set("kind", k == "film" ? "film" : "game");
+    proj.remove("workspace");                    // how it was written down before
+}
+
 Json& scene(Json& proj, const std::string& name) {
     std::string sn = name.empty() ? proj["settings"]["start_scene"].str("main") : name;
     return proj.ref("scenes").ref(sn);

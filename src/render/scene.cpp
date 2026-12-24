@@ -484,6 +484,7 @@ void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
             std::vector<float> with(n * wide);
             for (size_t v = 0; v < n; v++) {
                 std::copy_n(&verts[v * 8 + 3], 5, &with[v * wide]);
+                if (const float l = std::sqrt(with[v * wide] * with[v * wide] + with[v * wide + 1] * with[v * wide + 1] + with[v * wide + 2] * with[v * wide + 2]); l > 1.5f) for (size_t a = 0; a < 3; a++) with[v * wide + a] /= l;      // the colour is not a part of the shape
                 if (bends) for (int j = 0; j < 4; j++) {
                     uint32_t h = (uint32_t)skin[v * 8 + (size_t)j] * 2654435761u + 12345u;
                     for (size_t a = 5; a < wide; a++) { h ^= h << 13; h ^= h >> 17; h ^= h << 5; with[v * wide + a] += skin[v * 8 + 4 + (size_t)j] * ((float)(h >> 8) / 8388608.0f - 1); }
@@ -922,6 +923,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         const Material& m = it.mat;
         Thing t;
         t.color = lin(it.color, it.color.a);
+        t.color.x *= md.tint.r; t.color.y *= md.tint.g; t.color.z *= md.tint.b;
         if (m.kind == 4 && fd.panorama) t.color = {fd.panorama->ground[0], fd.panorama->ground[1], fd.panorama->ground[2], 1};
         if (m.pattern > 0) t.pattern = lin(m.patColor, m.patColor.a);
         const int color = rayLayer(m.kind == 1 ? m.texFar : m.texAlbedo, textures), glow = m.kind == 1 ? -1 : rayLayer(m.texEmissive, textures);
@@ -1448,7 +1450,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         fb.ambient = {1, 1, 1, fb.ambient.w};
         fb.fog = {horizon.x, horizon.y, horizon.z, fd.fogNear};
         const float dark = std::clamp(1 - (zenith.x + zenith.y + zenith.z) * 12, 0.0f, 1.0f);
-        fb.air = {1, fd.dust, exact ? 28.0f : quality.level == 0 ? 10.0f : quality.level == 1 ? 18.0f : quality.level == 2 ? 32.0f : 52.0f, dark * 0.8f};
+        fb.air = {1, fd.dust, exact ? 40.0f : quality.level == 0 ? 10.0f : quality.level == 1 ? 18.0f : quality.level == 2 ? 32.0f : 52.0f, dark * 0.8f};
         fb.airSun = airSun;
     }
     if (fd.panorama && photo) {
@@ -1461,7 +1463,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.world = {fd.wet, fd.life, fd.rain, quality.level >= 1 && fd.life > 0 ? 1.0f : 0.0f};
     fb.airSun.w = quality.rayGlass ? 1.0f : 0.0f;
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
-    fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
+    fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, exact ? 4096.0f + (float)(v.now % 4096) : (float)(v.now % 64)};       // from 4096 on: a film
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
     const bool rooms = quality.probeRays && quality.rays, bounced = quality.rayBounce || quality.bounce || rooms, sunRays = quality.raySun && sunny && fd.shadowMap;
     fb.more = {bounced ? 1.0f : 0.0f, v.hasLast ? v.lastTime : fd.time, sunRays ? 1.0f : 0.0f, quality.roughMirror};
@@ -1775,6 +1777,16 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         } else { std::vector<View> in(16); in[0] = v.depth; in[1] = lampMap; in[4] = sunMap; in[11] = lights.b; in[15] = lampMatrix.b; full("hazePs", in, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze"); }
         const float b[16] = {1 / (float)v.haze->d.w, 1 / (float)v.haze->d.h};
         full("hazeOverPs", {v.depth, v.haze}, b, sizeof b, {v.color, 0, 0, Load::Keep}, COLOR, Blend::KeepPremultiplied, "haze");
+    }
+    if (fd.realSky && fd.clouds > 0 && cloudNoise && !photo) {
+        // a camera or a thing up where the clouds are: they hide what is behind them
+        bool high = fd.camPos.y > 900;
+        for (size_t i = 0; i < fd.items.size() && !high; i++) high = fd.items[i].model.m[13] > 1000;
+        if (high) {
+            std::vector<View> in(16);
+            in[0] = v.depth; in[7] = cloudNoise;
+            full("cloudsOverPs", in, nullptr, 0, {v.color, 0, 0, Load::Keep}, COLOR, Blend::KeepPremultiplied, "clouds");
+        }
     }
     if (!waters.empty()) {
         if (!v.under) v.under = dev.texture({v.w, v.h, COLOR, 1, 1, SAMPLED | TARGET, false, "under water"});

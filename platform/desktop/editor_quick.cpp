@@ -115,15 +115,15 @@ void Editor::finder() {
     std::vector<Found> all;
     const auto act = [&](const char* icon, const char* n, std::function<void()> go, const char* key = "") { all.push_back({T(n), *key ? key : T("Action"), icon, std::move(go)}); };
     const auto page = [&](const char* n, int which) { act("sliders", n, [this, which] { settingsPage->open(which); showSettings = true; }, T("Settings")); };
-    act("play", play ? "Stop the game" : "Run the game", [this] { if (play) stopPlay(); else startPlay(); }, keysOf("play"));
+    if (!filmOn()) act("play", play ? "Stop the game" : "Run the game", [this] { if (play) stopPlay(); else startPlay(); }, keysOf("play"));
     act("save", "Save", [this] { if (!path.empty()) saveProject(path); }, keysOf("save"));
     act("undo", "Undo", [this] { doUndo(); }, keysOf("undo"));
     act("redo", "Redo", [this] { doRedo(); }, keysOf("redo"));
-    act("play", "Export the game", [this] { showBuild = true; });
+    if (!filmOn()) act("play", "Export the game", [this] { showBuild = true; });
     act("scene", "All projects", [this] { leave(); });
-    act("scene", filmOn() ? "The game section" : "The film section", [this] { showFilm(!filmOn()); });
-    act("cube", "Lesson: the first game", [this] { startLesson(0); });
-    act("cube", "Lesson: the first film", [this] { startLesson(1); });
+    act("scene", filmOn() ? "Make it a game" : "Make it a film", [this] { askOtherKind = true; });
+    if (!filmOn()) act("cube", "Lesson: the first game", [this] { startLesson(0); });
+    else act("cube", "Lesson: the first film", [this] { startLesson(1); });
     if (filmOn()) act("scene", "Make a video", [this] { room->showRender = true; });
     if (!shell.phone) {
         act("image", T("Picture of the scene"), [this] { wantShot = true; }, keysOf("picture"));
@@ -159,12 +159,12 @@ void Editor::finder() {
         }});
     }
     page("General", SettingsPage::General); page("Graphics", SettingsPage::Graphics); page("Scene", SettingsPage::Scene); page("Scripts", SettingsPage::Scripts); page("Keys and mouse", SettingsPage::Keys);
-    for (const char* w : {"Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"})
+    for (const char* w : {"Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"}) if (!filmOn() || (strcmp(w, "Scripts") && strcmp(w, "Animation") && strcmp(w, "Graphs") && strcmp(w, "Profiler")))
         act("scene", w, [this, w] { if (shell.phone) sheet = w; else ImGui::SetWindowFocus(W(w)); }, T("Window"));
     for (const Json& e : sceneJson()["entities"].items()) { const int id = (int)e["id"].num(); all.push_back({e["name"].str("?"), T("Object"), e["light"].str().empty() ? "cube" : "light", [this, id] { select(id); focusSelected(); }}); }
     for (auto& [n, sc] : proj["scenes"].fields()) if (n != sceneName && !play) all.push_back({n, T("Scene"), "scene", [this, n = n] { switchScene(n); }});
-    for (auto& [n, sc] : proj["scripts"].fields()) all.push_back({n, T("Script"), "script", [this, n = n] { openScript(n); if (shell.phone) sheet = "Scripts"; else ImGui::SetWindowFocus(W("Scripts")); }});
-    for (auto& [n, sc] : proj["graphs"].fields()) all.push_back({n, T("Graph"), "graph", [this, n = n] { graphFile = n; if (shell.phone) sheet = "Graphs"; else ImGui::SetWindowFocus(W("Graphs")); }});
+    if (!filmOn()) for (auto& [n, sc] : proj["scripts"].fields()) all.push_back({n, T("Script"), "script", [this, n = n] { openScript(n); if (shell.phone) sheet = "Scripts"; else ImGui::SetWindowFocus(W("Scripts")); }});
+    if (!filmOn()) for (auto& [n, sc] : proj["graphs"].fields()) all.push_back({n, T("Graph"), "graph", [this, n = n] { graphFile = n; if (shell.phone) sheet = "Graphs"; else ImGui::SetWindowFocus(W("Graphs")); }});
 
     // ---- those that have every word in them; names that begin with it first
     std::vector<std::string> words;

@@ -65,6 +65,9 @@ std::string base64Decode(const std::string& s);
 std::string base64Encode(const uint8_t* d, size_t n);
 
 bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err);
+/** What an import could not take over as it was, for the console of the editor; every one is given once. */
+void note(const std::string& s);
+std::vector<std::string> takeNotes();
 
 /** Import result: meshes, materials and textures go to the engine's lists (the callbacks return indices). */
 struct Sink {

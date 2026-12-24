@@ -158,6 +158,8 @@ float lampAt(Light l, inout float3 d, inout float r) {
 
 /** Two numbers for a pixel and a frame, well spread over both (R2 sequence on a noise that has no clumps). */
 float2 spread(float2 px, float frame) {
+    // a film adds up many pictures and shows no other: the even pattern that calms a moving picture would be left on the walls as a hatching, so every pixel begins anywhere
+    if (frame >= 4096.0) return frac(float2(hash13(float3(px, 1.7)), hash13(float3(px.yx, 9.3))) + (frame - 4096.0) * float2(0.7548776662, 0.5698402910));
     const float f = fmod(frame, 256.0);
     return frac(float2(ign(px, 0.0), ign(px.yx + 47.0, 0.0)) + f * float2(0.7548776662, 0.5698402910));
 }

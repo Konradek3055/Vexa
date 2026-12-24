@@ -137,8 +137,8 @@ float cloudCover(float2 p) {
 float cloudShade(float3 w) {
     if (Air.x < 0.5 || Air.x > 1.5 || SkyTop.w <= 0.0) return 1.0;
     const float3 sun = -SunDir.xyz;
-    const float2 at = w.xz + sun.xz / max(sun.y, 0.08) * 1500.0;
-    return 1.0 - 0.82 * smoothstep(0.05, 0.6, cloudCover(at));
+    const float2 at = w.xz + sun.xz / max(sun.y, 0.08) * clamp(1500.0 - w.y, 0.0, 1500.0);
+    return 1.0 - 0.82 * smoothstep(0.05, 0.6, cloudCover(at)) * smoothstep(2500.0, 1300.0, w.y);           // nothing above them is in their shadow
 }
 
 /** A photograph is the sky (Air.x 2; y turned by, z how bright, w how high its camera stood; AirSun.x how far its ground goes). Where one looks in it from a place: what lies below is a real ground,

@@ -29,14 +29,18 @@ namespace vxe {
 enum Mesh : int { MESH_CUBE, MESH_SPHERE, MESH_PLANE, MESH_CYLINDER, MESH_CONE, MESH_PYRAMID, MESH_DISC, MESH_TORUS, MESH_CAPSULE, MESH_WATER, MESH_DECAL, MESH_BUILTIN_COUNT };
 
 struct MeshData {
-    std::vector<float> verts;       // x y z nx ny nz u v
+    std::vector<float> verts;       // x y z nx ny nz u v; a normal longer than 1 carries the colour of its corner, see cornerColor()
     std::vector<float> skin;        // skinning: 4 bone indices + 4 weights per vertex (empty = none)
     std::vector<uint32_t> idx;
     int version = nextVersion();   // another number for every content: what is on the GPU is found by it
     V3 bmin{-0.5f, -0.5f, -0.5f}, bmax{0.5f, 0.5f, 0.5f};
+    Color tint{1, 1, 1, 1};        // the average of the colours of the corners
     bool keepBorder = false;       // a part of something larger: its simpler versions keep the edge, so no gaps open
 };
 
+/** Colours of corners (COLOR_0 of glTF) need no room of their own: six bits of red, green and blue (as roots of the light) are the length of the normal minus 2. The shaders and the
+    makers of simpler meshes take them apart again. White is no colour. */
+void cornerColor(float* normal, float r, float g, float b);
 MeshData buildMesh(int kind);
 /** Names of the textures that the engine makes itself, usable everywhere an image is. */
 const std::vector<std::string>& surfaceNames();

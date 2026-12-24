@@ -34,7 +34,7 @@ A sky, a fog and their colours look on the screen as they were given.
 
 ### The sky and the light
 
-`real_sky(clouds, dust)` (new projects have it; *World → Real sky*) works out the sky from the air of the earth and the place of the sun: blue at noon, orange in the evening, stars at night; far things take the colour of the sky behind them. Clouds have a body, let light through and throw shadows on the ground. `hour(18.5)` puts the sun where it stands at that time. `auto_exposure(0.6)` lets the picture adapt to the light as the eye does.
+`real_sky(clouds, dust)` (new projects have it; *World → Real sky*) works out the sky from the air of the earth and the place of the sun: blue at noon, orange in the evening, stars at night; far things take the colour of the sky behind them. Clouds have a body, let light through and throw shadows on the ground; they lie between 1200 and 2700 metres, and one can fly through and above them. `hour(18.5)` puts the sun where it stands at that time. `auto_exposure(0.6)` lets the picture adapt to the light as the eye does.
 
 `rain(0.6, wet=0.8)` and `wet(0.8)` (*World → Air*): what soaks up water gets darker, everything shines more, puddles stand on flat ground and mirror; drops and rings while it rains. It is everywhere under the sky and under a roof alike: it does not know what is covered. Lamps light the haze too, with their shadows, without ray tracing. *Light in dark corners* (`local_light`) lifts shadows and holds back bright places for themselves, as an eye does; *Life of surfaces* (`surface_life`) makes surfaces without pictures a little uneven in gloss and shape.
 
@@ -185,6 +185,8 @@ the texts to translate, the file goes beside the others and appears in the list.
   Blender is not a part of Vexa: when it is installed, it is started in the background (*Settings → General → Blender*), and programs hidden in `.blend` files do not run.
   A model remembers the file it came from. Save it again in the other program and the model in the project follows by itself; a `.blend` or `.fbx` that is put into the
   folder of the project is imported without asking. Pictures that Blender computes (procedural colours) have to be baked first; the Console says what did not come along.
+* Colours of corners (`COLOR_0`), a second set of texture coordinates and moved, turned or scaled textures (`KHR_texture_transform`) come along. All maps of a material follow the first one; what lies differently is named in the Console.
+* Pictures may be up to 8192 points on a side (Android 4096); larger ones are made smaller and the Console says so.
 * Animations: `e.play("Run", fade=0.25, speed=1, loop=True)`, `e.stop_anim()`, `e.animations()`, `e.bone("Head")`,
   attachment to a bone: the field `parent_bone`.
 * Boxes have round, slightly worn edges and pictures without a normal map get a little relief; how much is `surface_life` of the world (0: none).
@@ -296,7 +298,7 @@ editor; blocks can be turned into a blueprint. The format is `project.graphs[nam
 
 ## Films
 
-A new project is a *Game* or a *Film or animation*; the tabs at the top of the editor go between the two at any time. The section *Film* has a timeline of its own:
+A project is a *game* or a *film* (`"kind": "game"` or `"film"` in the file), and only that half of the editor is loaded. A project from before is asked for it when it is opened; *File → Make it a film / Make it a game* changes it, and nothing is taken out of the file. A film has a timeline of its own:
 
 - **Cameras** with position, turn, field of view, focus and blur of the lens; one can look at an object. The view of the stage stays free; what the camera sees is a small picture in its corner, and + there puts the camera where the view is. **Cuts** choose the camera, hard or as a travel from one to the next.
 - **Keys** for objects (position, colour, light, …), cameras and the world. With the red dot on, whatever you move gets a key. The way to the next key: even, slow, jumping, bouncing …, or a curve you pull.

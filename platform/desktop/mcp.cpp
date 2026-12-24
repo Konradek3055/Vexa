@@ -41,8 +41,8 @@ struct Tool { const char *name, *title, *about, *schema; bool reads; };
 
 // A schema is short on purpose: every model reads all of it before every conversation.
 const Tool TOOLS[] = {
-    {"project_new", "New project", "Makes a project and opens it. template: empty3d or the file name of an example (see project_list).",
-     R"({"type":"object","properties":{"name":{"type":"string"},"template":{"type":"string"}},"required":["name"]})", false},
+    {"project_new", "New project", "Makes a project and opens it. template: empty3d or the file name of an example (see project_list). kind: game, or film (cameras, a line of time, a video); a project is one of them.",
+     R"({"type":"object","properties":{"name":{"type":"string"},"template":{"type":"string"},"kind":{"type":"string","enum":["game","film"]}},"required":["name"]})", false},
     {"project_open", "Open a project", "Opens a .vxp file. The path is relative to the folder of projects, or absolute inside of it.", R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})", false},
     {"project_list", "Projects", "The projects in the folder, and the examples that can be templates.", R"({"type":"object","properties":{}})", true},
     {"project_info", "What is in the project", "Scenes with their objects (id, name, kind, position), scripts, assets, films, prefabs and mistakes in scripts.", R"({"type":"object","properties":{}})", true},
@@ -370,6 +370,7 @@ private:
                 if (!assets::safeName(from) || !project::load("examples/" + from, p, err)) throw Fail{"There is no template " + from + ": see project_list"};
                 p.set("name", name);
             }
+            project::setKind(p, a["kind"].str(from == "empty3d" ? "game" : project::kind(p).empty() ? project::likelyKind(p) : project::kind(p)));
             fs::create_directories(dir, ec);
             if (from != "empty3d") for (const char* d : {"modele", "dzwieki", "tekstury", "courtyard"}) if (p.dump().find(std::string(d) + "/") != std::string::npos) fs::copy(fs::path("examples") / d, dir / d, fs::copy_options::recursive, ec);
             proj = p;
@@ -741,6 +742,7 @@ private:
             scenes.set(n, x);
         }
         r.set("scenes", scenes);
+        r.set("kind", project::kind(proj).empty() ? project::likelyKind(proj) : project::kind(proj));
         const auto names = [&](const char* k) { Json l = Json::array(); for (auto& [n, x] : proj[k].fields()) l.push(n); return l; };
         for (const char* k : {"scripts", "graphs", "assets", "prefabs", "films"}) r.set(k, names(k));
         Json bad = Json::object();

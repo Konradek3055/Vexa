@@ -13,6 +13,11 @@ namespace convert { struct UnityResult; }
 
 namespace project {
 Json create(const std::string& name);
+/** A project is a game or a film: "game", "film", or "" for one from before there was a difference. */
+std::string kind(const Json& proj);
+/** What a project without a kind looks like. */
+std::string likelyKind(const Json& proj);
+void setKind(Json& proj, const std::string& kind);
 Json& scene(Json& proj, const std::string& name = "");
 Json* entity(Json& proj, int id, const std::string& sceneName = "");
 int nextId(const Json& proj);

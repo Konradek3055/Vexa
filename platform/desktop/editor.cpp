@@ -334,7 +334,7 @@ Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), pa
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     setTitle();
     sound = std::make_unique<audio::Device>();
-    load([this] { rebuild(); viewFromGame(); if (proj["workspace"].str() == "film") showFilm(true); });
+    load([this] { enter(); });
     log(T("VX Engine is ready. All keys are in Help → Keys and mouse."));
 }
 
@@ -498,10 +498,7 @@ void Editor::stepBack(std::vector<Change>& from, std::vector<Change>& to, const 
 
 void Editor::saveProject(const std::string& p) {
     std::string err;
-    // the section it was made in is the one it opens in
-    const bool same = proj.dump() == undoBase;
-    if (filmOn()) proj.set("workspace", "film"); else proj.remove("workspace");
-    if (same) undoBase = proj.dump();
+    if (project::kind(proj).empty()) { const bool same = proj.dump() == undoBase; project::setKind(proj, filmOn() ? "film" : "game"); if (same) undoBase = proj.dump(); }          // an undo went back to before it was asked
     if (project::save(p, proj, err)) {
         bool moved = p != path;
         dropCopy();
@@ -537,7 +534,75 @@ void Editor::openProject(const std::string& p) {
     setTitle();
     findCopy();
     status(T("Opened ") + fs::path(p).filename().string());
-    load([this] { rebuild(); viewFromGame(); if (proj["workspace"].str() == "film") showFilm(true); });
+    load([this] { enter(); });
+}
+
+/** The scene is made for what the project is, a game or a film; the other half of the editor is not even there. One without a kind is asked for it. */
+void Editor::enter() {
+    viewFromGame();
+    const std::string k = project::kind(proj);
+    if (k == "film") showFilm(true); else rebuild();
+    askKind = k.empty();
+}
+
+/** From now on it is this. Nothing is taken out of the project. */
+void Editor::becomes(const std::string& kind) {
+    if (play) stopPlay();
+    project::setKind(proj, kind);
+    snapshot();
+    if (kind == "film") {
+        renderer.drop(gameRT.view);                                          // the memory of the game window
+        if (gameRT.color) dev.destroy(gameRT.color);
+        gameRT.color = nullptr;
+        gameRT.w = gameRT.h = 0;
+        showFilm(true);
+    } else {
+        if (filmOn()) showFilm(false);
+        filmDrop();
+        renderer.drop(filmRT.view);
+        if (filmRT.color) dev.destroy(filmRT.color);
+        filmRT.color = nullptr;
+        filmRT.w = filmRT.h = 0;
+    }
+    status(kind == "film" ? T("The project is a film now") : T("The project is a game now"));
+}
+
+void Editor::kindDialog() {
+    if (askKind) { askKind = false; if (project::kind(proj).empty()) ImGui::OpenPopup("What is this project?"); }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("What is this project?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const float w = std::min(460.0f, ImGui::GetMainViewport()->Size.x - 60);
+        const bool film = project::likelyKind(proj) == "film";
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+        ImGui::TextUnformatted("A project is a game or a film now, not both at once: only the half that is needed is loaded. Where does this one belong?");
+        ImGui::Dummy(ImVec2(0, 6));
+        for (int i = 0; i < 2; i++) {
+            const bool f = (i == 0) == film;                                 // what it looks like comes first
+            if (i == 0) ImGui::PushStyleColor(ImGuiCol_Button, accentVec(0.55f));
+            if (ImGui::Button(f ? L("A film or animation") : L("A game"), ImVec2(w, shell.phone ? 46 : 36))) { becomes(f ? "film" : "game"); ImGui::CloseCurrentPopup(); }
+            if (i == 0) ImGui::PopStyleColor();
+            ImGui::TextDisabled("%s", f ? T("Cameras, a line of time, a video at the end") : T("Scripts, Play, physics, export of a finished game"));
+            ImGui::Dummy(ImVec2(0, 4));
+        }
+        ImGui::TextDisabled("%s", T("Nothing is lost. It can be changed later in the menu File."));
+        ImGui::PopTextWrapPos();
+        ImGui::EndPopup();
+    }
+    if (askOtherKind) { askOtherKind = false; ImGui::OpenPopup("Change the kind of the project"); }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("Change the kind of the project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const float w = std::min(460.0f, ImGui::GetMainViewport()->Size.x - 60);
+        const bool toFilm = !filmOn();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+        ImGui::TextUnformatted(toFilm ? T("As a film the project has cameras and a line of time. Scripts and blueprints stay in the file, but they are not shown and do not run.")
+                                      : T("As a game the project has scripts, Play and export. Its films stay in the file, and scripts can play them with play_film()."));
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 6));
+        if (ImGui::Button(toFilm ? L("Make it a film") : L("Make it a game"), ImVec2(170, 0))) { becomes(toFilm ? "film" : "game"); ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 }
 
 void Editor::stampFile() {
@@ -629,9 +694,12 @@ void Editor::findCopy() {
 
 void Editor::newProject() {
     stopPlay();
+    if (filmOn()) showFilm(false);
+    filmDrop();
     proj = project::create("New project");
     path.clear();
     sceneName = "main";
+    askKind = true;
     selected = 0;
     undo.clear(); redo.clear();
     undoBase = proj.dump();
@@ -646,7 +714,7 @@ bool Editor::scriptOnly() { return project::scene(proj, sceneName)["entities"].s
 
 void Editor::startPlay() {
     if (play) return;
-    if (filmOn()) showFilm(false);
+    if (filmOn()) { status(T("This project is a film. In the menu File it can become a game")); return; }
     if (dirty && !path.empty() && settings()["save_before_play"].boolean(false)) saveProject(path);
     const Json checked = project::check(proj);
     for (auto& [name, err] : checked.fields())
@@ -822,6 +890,7 @@ void Editor::frame(float dt) {
             if (w.rfind("select=", 0) == 0) { select(std::atoi(w.c_str() + 7)); focusSelected(); }
             else if (w == "play") startPlay();
             else if (w == "stop") stopPlay();
+            else if (w == "game") becomes("game");
             else if (w == "find") wantFinder = true;
             else if (w == "arrange") showArrange = true;
             else if (w == "check") showCheck = true;
@@ -840,10 +909,10 @@ void Editor::frame(float dt) {
             else if (w == "build") showBuild = true;
             else if (w.rfind("lesson=", 0) == 0) startLesson(std::atoi(w.c_str() + 7));
             else if (w.rfind("step=", 0) == 0) { guide.step = std::atoi(w.c_str() + 5); guideBegin(); }
-            else if (w == "film") showFilm(true);
-            else if (w == "video") { showFilm(true); room->showRender = true; }
-            else if (w == "curves") { showFilm(true); room->curves = true; }
-            else if (w.rfind("time=", 0) == 0) { showFilm(true); room->t = std::atof(w.c_str() + 5); }
+            else if (w == "film") if (!filmOn()) becomes("film");
+            else if (w == "video") { if (!filmOn()) becomes("film"); room->showRender = true; }
+            else if (w == "curves") { if (!filmOn()) becomes("film"); room->curves = true; }
+            else if (w.rfind("time=", 0) == 0) { if (!filmOn()) becomes("film"); room->t = std::atof(w.c_str() + 5); }
             else if (w.rfind("settings=", 0) == 0) { settingsPage->open(std::atoi(w.c_str() + 9)); showSettings = true; }
             else if (w.rfind("tab=", 0) == 0) ImGui::SetWindowFocus(w.c_str() + 4);
             else if (w.rfind("graph=", 0) == 0) { graphFile = w.substr(6); ImGui::SetWindowFocus("Graphs"); }
@@ -857,6 +926,7 @@ void Editor::frame(float dt) {
     if (!play) keepCopy();
     if ((settingsAge += dt) > 3) { settingsAge = 0; saveSettings(); }             // not only at the end: the program may end badly
     lookAtFile();
+    if (assetNotesAt < ImGui::GetTime()) { assetNotesAt = ImGui::GetTime() + 1; for (const std::string& s : assets::takeNotes()) log(s); }
     shell.busy = play || exporting.valid() || (filmOn() && (room->playing || room->maker));
     if (startSoon > 0 && --startSoon == 0) startPlay();
     ImGuiIO& io = ImGui::GetIO();
@@ -974,7 +1044,9 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Screenshot of the scene (PNG)", "F12")) {
             wantShot = true;
         }
-        if (ImGui::MenuItem("Export the game…")) showBuild = true;
+        if (!filmOn() && ImGui::MenuItem("Export the game…")) showBuild = true;
+        if (filmOn() && ImGui::MenuItem("Make a video…")) room->showRender = true;
+        if (ImGui::MenuItem(filmOn() ? L("Make it a game…") : L("Make it a film…"), nullptr, false, !play && !(room && room->maker))) askOtherKind = true;
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4")) close();
         ImGui::EndMenu();
@@ -1081,7 +1153,7 @@ void Editor::menuBar() {
         }
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Game")) {
+    if (!filmOn() && ImGui::BeginMenu("Game")) {
         if (!play && ImGui::MenuItem("Run", "Ctrl+P / F5")) startPlay();
         if (play && ImGui::MenuItem("Stop", "Ctrl+P / Esc")) stopPlay();
         if (play && ImGui::MenuItem(paused ? L("Resume") : L("Pause"))) paused = !paused;
@@ -1096,7 +1168,8 @@ void Editor::menuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
-        for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"})
+        if (filmOn()) { for (const char* w : {"Scene", "Film", "Timeline", "Hierarchy", "Inspector", "World", "Project", "Console"}) if (ImGui::MenuItem(L(w))) filmShow(w); }
+        else for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"})
             if (ImGui::MenuItem(L(w))) ImGui::SetWindowFocus(w);
         ImGui::Separator();
         if (ImGui::MenuItem("Restore the window layout")) resetLayout();
@@ -1106,30 +1179,25 @@ void Editor::menuBar() {
     if (ImGui::BeginMenu("Help")) {
         if (ImGui::MenuItem("Find anything", keysOf("find"))) wantFinder = true;
         ImGui::Separator();
-        if (ImGui::MenuItem("Lesson: the first game")) startLesson(0);
-        if (ImGui::MenuItem("Lesson: the first film")) startLesson(1);
+        if (!filmOn() && ImGui::MenuItem("Lesson: the first game")) startLesson(0);
+        if (filmOn() && ImGui::MenuItem("Lesson: the first film")) startLesson(1);
         ImGui::Separator();
         if (ImGui::MenuItem("Keys and mouse")) { settingsPage->open(SettingsPage::Keys); showSettings = true; }
         if (ImGui::MenuItem("About the program")) { settingsPage->open(SettingsPage::About); showSettings = true; }
         ImGui::EndMenu();
     }
-    // the two sections
+    // what the project is
     {
-        const char* names[] = {T("Game"), T("Film")};
-        const float w0 = ImGui::CalcTextSize(names[0]).x + 34, w1 = ImGui::CalcTextSize(names[1]).x + 34;
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 20, ImGui::GetWindowWidth() * 0.5f - (w0 + w1) * 0.5f));
-        for (int i = 0; i < 2; i++) {
-            const ImVec2 p = ImGui::GetCursorScreenPos();
-            const float w = i ? w1 : w0, h = ImGui::GetFrameHeight();
-            if (ImGui::InvisibleButton(i ? "##film" : "##game", ImVec2(w, h))) showFilm(i == 1);
-            if (i) guideMark("film");
-            const bool on = filmOn() == (i == 1), hot = ImGui::IsItemHovered();
-            if (hot) ImGui::SetTooltip("%s", i ? T("Films and animations: cameras, keys on a line of time, a video at the end") : T("The game: scenes, scripts, physics, export"));
-            ImDrawList* d = ImGui::GetWindowDrawList();
-            if (on || hot) d->AddRectFilled(ImVec2(p.x, p.y + 1), ImVec2(p.x + w, p.y + h), on ? accent32(40) : IM_COL32(255, 255, 255, 16), 5);
-            d->AddText(ImVec2(p.x + 17, p.y + ImGui::GetStyle().FramePadding.y), on ? accent32(255, 0.2f) : IM_COL32(170, 176, 188, 255), names[i]);
-            ImGui::SameLine(0, 2);
-        }
+        const char* name = filmOn() ? T("Film") : T("Game");
+        const float w = ImGui::CalcTextSize(name).x + 34, h = ImGui::GetFrameHeight();
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 20, ImGui::GetWindowWidth() * 0.5f - w * 0.5f));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##kind", ImVec2(w, h)) && !play && !(room && room->maker)) askOtherKind = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", filmOn() ? T("This project is a film: cameras, keys on a line of time, a video at the end. Click to make it a game")
+                                                                    : T("This project is a game: scenes, scripts, physics, export. Click to make it a film"));
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        d->AddRectFilled(ImVec2(p.x, p.y + 1), ImVec2(p.x + w, p.y + h), accent32(ImGui::IsItemHovered() ? 70 : 40), 5);
+        d->AddText(ImVec2(p.x + 17, p.y + ImGui::GetStyle().FramePadding.y), accent32(255, 0.2f), name);
     }
     ImGui::EndMainMenuBar();
 }
@@ -1708,6 +1776,7 @@ void Editor::dialogs() {
         if (open) settingsPanel();
         ImGui::End();
     }
+    kindDialog();
     if (askOther) { askOther = false; ImGui::OpenPopup("Changed by another program"); }
     if (ImGui::BeginPopupModal("Changed by another program", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Another program saved this project, and here are changes that are not saved. Which one stays?");

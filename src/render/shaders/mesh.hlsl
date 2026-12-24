@@ -76,6 +76,15 @@ struct VsIn {
 #endif
 };
 
+/** The colour of a corner is in the length of its normal (cornerColor in engine.h): takes it out. */
+float3 tintOf(inout float3 n) {
+    const float l = length(n);
+    if (l < 1.5) return 1.0;
+    n /= l;
+    const uint c = (uint)max(l - 1.5, 0.0);
+    const float3 r = float3(c & 63, c >> 6 & 63, c >> 12 & 63) / 63.0;
+    return r * r;
+}
 float3 apply(float4 r0, float4 r1, float4 r2, float4 p) { return float3(dot(r0, p), dot(r1, p), dot(r2, p)); }
 
 void skin(inout float3 p, inout float3 n, VsIn v, uint first) {
@@ -121,12 +130,15 @@ struct VsOut {
     float4 now : TEXCOORD5;
     float4 before : TEXCOORD6;
     nointerpolation uint id : TEXCOORD7;
+    float3 tint : TEXCOORD8;            // the colour of the corners
 };
 
 VsOut meshVs(VsIn v, uint inst : SV_InstanceID) {
     VsOut o;
     const Instance I = Instances[First + inst];
-    float3 p = v.pos, n = v.normal, was = v.pos, wasN = v.normal;
+    float3 p = v.pos, n = v.normal, was = v.pos;
+    o.tint = tintOf(n);
+    float3 wasN = n;
     skin(p, n, v, I.flags.y);
     skin(was, wasN, v, I.flags.w);                     // the bones of the last frame: arms that swing do not smear
     o.world = apply(I.row0, I.row1, I.row2, float4(p, 1.0));
@@ -258,6 +270,7 @@ Surface objectAt(VsOut i, bool front) {
     }
     float4 c = I.color;
     if (I.flags.x & HAS_COLOR) { const float4 t = (I.flags.x & NEAREST) != 0 ? AlbedoTex.Sample(PointRepeat, i.uv) : pick(AlbedoTex, i.uv, uv, gx, gy, deep); c = float4(c.rgb * t.rgb, c.a * t.a); }       // the texture is in an sRGB format
+    c.rgb *= i.tint;
     if ((I.flags.x & CUT) != 0 && c.a < I.emissive.w) discard;
     s.base = c.rgb;
     s.alpha = c.a;
@@ -1055,7 +1068,7 @@ VsOut waterVs(VsIn v, uint inst : SV_InstanceID) {
     const float3 was = o.world + waves(o.world.xz, I.pattern.x, I.pattern.y, I.pattern.z, More.y, m);
     o.world += waves(o.world.xz, I.pattern.x, I.pattern.y, I.pattern.z, SunDir.w, n);
     o.normal = n;
-    o.local = o.world; o.localNormal = n; o.uv = v.uv;
+    o.local = o.world; o.localNormal = n; o.uv = v.uv; o.tint = 1.0;
     o.pos = mul(ViewProj, float4(o.world, 1.0));
     o.now = mul(ViewProjStill, float4(o.world, 1.0));
     o.before = mul(PrevViewProj, float4(was, 1.0));

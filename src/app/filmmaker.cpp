@@ -279,8 +279,9 @@ bool FilmMaker::settled() {
     const size_t blocks = px.size() / 4;
     for (size_t i = 0; i < blocks; i++) count[px[i * 4]]++;
     const auto above = [&](int v) { size_t n = 0; for (int i = v; i < 256; i++) n += (size_t)count[i]; return n; };
-    // 32 = one of the 256 steps of a screen. One block in a hundred may be off by more than 1.7 of them, one in a thousand by more than 3.5
-    return above(55) <= blocks / 100 + 1 && above(112) <= blocks / 1000 + 1;
+    // 32 = one of the 256 steps of a screen. One block in a hundred may be off by more than 1.7 of them, one in a thousand by more than 3.5; light by rays leaves grain on even walls, which is seen sooner
+    const int off = r.quality.rays ? 34 : 55;
+    return above(off) <= blocks / 100 + 1 && above(off * 2) <= blocks / 1000 + 1;
 }
 
 bool FilmMaker::work(double budget) {
@@ -292,10 +293,10 @@ bool FilmMaker::work(double budget) {
         if (sample == 0) moves = false;
         r.holdShadows = sample > 0;
         const bool measured = !order.careful && order.samples > 8;
-        if (sample == 0) look = std::max(8, needed * 3 / 4) & ~1;
+        if (sample == 0) look = std::max(r.quality.rays ? 16 : 8, needed * 3 / 4) & ~1;
         draw(t, measured ? filmSampleOn(sample) : filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
         r.gather(sum, one, 1, sample == 0);
-        const int enough = order.careful || moves || order.rays == RaysPath ? order.samples : std::min(order.samples, r.quality.rays ? 40 : 24);        // only edges have to become smooth
+        const int enough = order.careful || moves || r.quality.rays ? order.samples : std::min(order.samples, 24);        // only edges have to become smooth
         if (measured && std::popcount((unsigned)sample) % 2 == 0) r.gather(half, one, 1, sample == 0);
         bool whole = ++sample >= enough;
         const bool asks = measured && !whole && sample >= look && sample % 2 == 0;

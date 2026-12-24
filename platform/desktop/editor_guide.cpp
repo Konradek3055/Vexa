@@ -42,8 +42,7 @@ const Step PHONE[] = {
     {"That is a game", "In the menu, Export the game makes an app of it. More ready games to take apart are in the templates. Films have a lesson of their own.", ""},
 };
 const Step PHONE_FILM[] = {
-    {"Go to the film section", "Open the menu at the top left and tap The film section. The first film is there at once, with one camera.", "menu"},
-    {"Choose a time", "Drag the marker in the numbers of the line of time to about 3 seconds.", "Timeline"},
+    {"Choose a time", "The project is a film with one camera. Drag the marker in the numbers of the line of time to about 3 seconds.", "Timeline"},
     {"Move the camera", "Turn and move the view with one and two fingers. The small picture shows what the camera films.", ""},
     {"Put the camera here", "Tap the plus over the small picture. The film remembers this place at this time, as a key.", "here"},
     {"Look at it", "Tap the triangle over the line of time. The camera goes from the first key to the second.", "run"},
@@ -51,8 +50,7 @@ const Step PHONE_FILM[] = {
     {"That is a film", "Objects get keys in the same way: select one, choose a time and move it. More cameras, cuts, titles and sounds are behind Add.", ""},
 };
 const Step FILM[] = {
-    {"Go to the film section", "Click Film at the top in the middle. The first film is there at once, with one camera, which stands where you looked from.", "film"},
-    {"Choose a time", "In the line of time, drag the marker to about 3 seconds.", "Timeline"},
+    {"Choose a time", "The project is a film: it has a line of time and one camera, which stands where you looked from. In the line of time, drag the marker to about 3 seconds.", "Timeline"},
     {"Move the camera", "Fly in the scene to another place: the right mouse button and W A S D. The small picture in the corner shows what the camera films.", "Scene"},
     {"Put the camera here", "Click the plus beside the small picture of the camera. The film remembers this place at this time, as a key. Between two keys the camera moves by itself.", "here"},
     {"Look at it", "Press the space bar, or the triangle over the line of time. The camera goes from the first key to the second.", "Timeline"},
@@ -72,7 +70,7 @@ void Editor::startLesson(int n) {
     guide = Guide();
     guide.lesson = n;
     guide.objects = (int)sceneJson()["entities"].size();
-    if (n == 0 && filmOn()) showFilm(false);
+    if ((n == 1) != filmOn()) becomes(n ? "film" : "game");
     guideBegin();
 }
 
@@ -108,12 +106,11 @@ bool Editor::guideDone() {
     int keys = 0;
     if (room) for (const film::Track& t : room->film.tracks) for (auto& [p, c] : t.curves) keys += (int)c.keys.size();
     switch (g.step) {
-        case 0: return filmOn();
-        case 1: return room && room->t > 1 && !ImGui::IsMouseDown(0);
-        case 2: return moved && !ImGui::IsMouseDown(1);
-        case 3: return keys > g.keys;
-        case 4: return room && room->playing;
-        case 5: return room && room->showRender;
+        case 0: return room && room->t > 1 && !ImGui::IsMouseDown(0);
+        case 1: return moved && !ImGui::IsMouseDown(1);
+        case 2: return keys > g.keys;
+        case 3: return room && room->playing;
+        case 4: return room && room->showRender;
         default: return false;
     }
 }

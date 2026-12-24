@@ -1,4 +1,5 @@
 // Built-in meshes: cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule (size 1).
+#include <algorithm>
 #include <cmath>
 
 #include "engine.h"
@@ -29,6 +30,15 @@ struct B {
 };
 
 }  // namespace
+
+void cornerColor(float* n, float r, float g, float b) {
+    const auto six = [](float x) { return (uint32_t)std::lround(std::sqrt(std::clamp(std::isfinite(x) ? x : 1.0f, 0.0f, 1.0f)) * 63); };
+    const uint32_t code = six(r) | six(g) << 6 | six(b) << 12;
+    if (code == 0x3FFFF) return;
+    float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (!(len > 1e-6f)) { n[0] = n[2] = 0; n[1] = 1; len = 1; }
+    for (int i = 0; i < 3; i++) n[i] *= ((float)code + 2) / len;
+}
 
 MeshData buildMesh(int kind) {
     B b;

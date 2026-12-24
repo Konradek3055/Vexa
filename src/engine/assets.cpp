@@ -9,8 +9,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <map>
+#include <set>
 #include <sstream>
+#include <utility>
 
 #include "engine.h"
 
@@ -19,7 +20,7 @@
 #define STBI_NO_HDR
 #define STBI_NO_PIC
 #define STBI_NO_PNM
-#define STBI_MAX_DIMENSIONS 8192
+#define STBI_MAX_DIMENSIONS 16384
 #include "../../third_party/stb_image.h"
 
 #define CGLTF_IMPLEMENTATION
@@ -88,21 +89,36 @@ std::string base64Encode(const uint8_t* d, size_t n) {
     return out;
 }
 
+static std::mutex noteLock;
+static std::vector<std::string> noteList;
+static std::set<std::string> noted;
+void note(const std::string& s) { std::lock_guard l(noteLock); if (noted.size() < 500 && noted.insert(s).second) noteList.push_back(s); }
+std::vector<std::string> takeNotes() { std::lock_guard l(noteLock); return std::exchange(noteList, {}); }
+
 static bool decodeAnew(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err) {
     int w, h, n;
+    if (stbi_info_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &n) && (int64_t)w * h > 200'000'000) { err = "the image is too large: " + std::to_string(w) + " x " + std::to_string(h); return false; }
     unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &n, 4);
     if (!px) { err = std::string("the image cannot be read: ") + stbi_failure_reason(); return false; }
-    // Textures that are too large are scaled down (phones): longest side ≤ 4096
-    int maxSide = 4096;
+    // what is too large for the card is made smaller, and it is said
+#ifdef __ANDROID__
+    const int maxSide = 4096;
+#else
+    const int maxSide = 8192;
+#endif
     if (w > maxSide || h > maxSide) {
         int nw = w, nh = h;
         while (nw > maxSide || nh > maxSide) { nw /= 2; nh /= 2; }
         std::vector<uint8_t> small((size_t)nw * nh * 4);
-        for (int y = 0; y < nh; y++)
+        for (int y = 0; y < nh; y++)                             // the average of all the points that become one
             for (int x = 0; x < nw; x++) {
-                int sx = x * w / nw, sy = y * h / nh;
-                std::memcpy(&small[((size_t)y * nw + x) * 4], &px[((size_t)sy * w + sx) * 4], 4);
+                const int x0 = (int)((int64_t)x * w / nw), x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * w / nw)), y0 = (int)((int64_t)y * h / nh), y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * h / nh));
+                uint32_t s[4] = {};
+                for (int b = y0; b < y1; b++) for (int a = x0; a < x1; a++) for (int c = 0; c < 4; c++) s[c] += px[((size_t)b * w + a) * 4 + c];
+                const uint32_t count = (uint32_t)((x1 - x0) * (y1 - y0));
+                for (int c = 0; c < 4; c++) small[((size_t)y * nw + x) * 4 + c] = (uint8_t)((s[c] + count / 2) / count);
             }
+        note("A picture of " + std::to_string(w) + " x " + std::to_string(h) + " points is larger than " + std::to_string(maxSide) + ": it was made " + std::to_string(nw) + " x " + std::to_string(nh));
         out.rgba = std::move(small);
         w = nw; h = nh;
     } else out.rgba.assign(px, px + (size_t)w * h * 4);
@@ -144,6 +160,21 @@ bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::strin
 // ====================================================================== glTF
 
 namespace {
+
+/** Which set of texture coordinates a map uses. */
+int setOf(const cgltf_texture_view& v) { return v.has_transform && v.transform.has_texcoord ? v.transform.texcoord : v.texcoord; }
+/** The map that says how all of them lie on the model: the colour, or the first one there is. */
+const cgltf_texture_view* leadOf(const cgltf_material& m) {
+    const cgltf_texture_view* maps[] = {m.has_pbr_metallic_roughness ? &m.pbr_metallic_roughness.base_color_texture : m.has_pbr_specular_glossiness ? &m.pbr_specular_glossiness.diffuse_texture : nullptr, &m.normal_texture,
+                                        m.has_pbr_metallic_roughness ? &m.pbr_metallic_roughness.metallic_roughness_texture : nullptr, &m.emissive_texture, &m.occlusion_texture};
+    for (const cgltf_texture_view* v : maps) if (v && v->texture) return v;
+    return nullptr;
+}
+/** Is this map moved, turned and scaled as that one? */
+bool asLead(const cgltf_texture_view& a, const cgltf_texture_view& b) {
+    const cgltf_texture_transform none = {{0, 0}, 0, {1, 1}, 0, 0}, &x = a.has_transform ? a.transform : none, &y = b.has_transform ? b.transform : none;
+    return std::fabs(x.offset[0] - y.offset[0]) + std::fabs(x.offset[1] - y.offset[1]) + std::fabs(x.rotation - y.rotation) + std::fabs(x.scale[0] - y.scale[0]) + std::fabs(x.scale[1] - y.scale[1]) < 1e-4f;
+}
 
 struct ReadCtx { const AssetReader* read; std::string dir; std::vector<std::vector<uint8_t>> keep; };
 
@@ -227,13 +258,20 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
     for (size_t i = 0; i < data->materials_count; i++) {
         const cgltf_material& m = data->materials[i];
         Material mt;
+        // a map with other texture coordinates than the first one would lie anywhere: it stays away (mostly shadows baked for a second set)
+        const cgltf_texture_view* lead = leadOf(m);
+        const auto map = [&](const cgltf_texture_view& v, bool srgb) {
+            if (v.texture && lead && setOf(v) != setOf(*lead)) { note(name + ": a map of the material \"" + (m.name ? m.name : "?") + "\" uses a second set of texture coordinates; it was left out"); return -1; }
+            if (v.texture && lead && !asLead(v, *lead)) note(name + ": the maps of the material \"" + (m.name ? m.name : "?") + "\" are scaled or moved in different ways; all follow the first one");
+            return tex(v, srgb);
+        };
         if (m.has_pbr_metallic_roughness) {
             auto& pb = m.pbr_metallic_roughness;
             mt.base = {pb.base_color_factor[0], pb.base_color_factor[1], pb.base_color_factor[2], pb.base_color_factor[3]};
             mt.metal = pb.metallic_factor;
             mt.rough = pb.roughness_factor;
             mt.texAlbedo = tex(pb.base_color_texture, true);
-            mt.texMR = tex(pb.metallic_roughness_texture, false);
+            mt.texMR = map(pb.metallic_roughness_texture, false);
         } else if (m.has_pbr_specular_glossiness) {
             auto& sg = m.pbr_specular_glossiness;
             mt.base = {sg.diffuse_factor[0], sg.diffuse_factor[1], sg.diffuse_factor[2], sg.diffuse_factor[3]};
@@ -242,10 +280,10 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         }
         // glTF gives light, the engine keeps colours as on a screen
         for (float* c : {&mt.base.r, &mt.base.g, &mt.base.b}) *c = std::pow(std::max(*c, 0.0f), 1 / 2.2f);
-        mt.texNormal = tex(m.normal_texture, false);
+        mt.texNormal = map(m.normal_texture, false);
         mt.normalScale = m.normal_texture.texture ? m.normal_texture.scale : 1;
-        mt.texEmissive = tex(m.emissive_texture, true);
-        mt.texOcc = tex(m.occlusion_texture, false);
+        mt.texEmissive = map(m.emissive_texture, true);
+        mt.texOcc = map(m.occlusion_texture, false);
         mt.emissive = {m.emissive_factor[0], m.emissive_factor[1], m.emissive_factor[2], 1};
         if (m.has_emissive_strength) { mt.emissive.r *= m.emissive_strength.emissive_strength; mt.emissive.g *= m.emissive_strength.emissive_strength; mt.emissive.b *= m.emissive_strength.emissive_strength; }
         mt.alpha = m.alpha_mode == cgltf_alpha_mode_blend ? 2 : m.alpha_mode == cgltf_alpha_mode_mask ? 1 : 0;
@@ -274,12 +312,16 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         for (size_t pi = 0; pi < mesh.primitives_count; pi++) {
             const cgltf_primitive& p = mesh.primitives[pi];
             if (p.type != cgltf_primitive_type_triangles) continue;
-            const cgltf_accessor *pos = nullptr, *nrm = nullptr, *uv = nullptr, *joints = nullptr, *weights = nullptr;
+            const cgltf_accessor *pos = nullptr, *nrm = nullptr, *uv = nullptr, *joints = nullptr, *weights = nullptr, *color = nullptr;
+            // one set of texture coordinates goes along: that of the colour, or of the first map there is, already moved, turned and scaled as the material says
+            const cgltf_texture_view* lead = p.material ? leadOf(*p.material) : nullptr;
+            const int set = lead ? setOf(*lead) : 0;
             for (size_t a = 0; a < p.attributes_count; a++) {
                 auto& at = p.attributes[a];
                 if (at.type == cgltf_attribute_type_position) pos = at.data;
                 else if (at.type == cgltf_attribute_type_normal) nrm = at.data;
-                else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) uv = at.data;
+                else if (at.type == cgltf_attribute_type_texcoord && (at.index == set || (at.index == 0 && !uv))) uv = at.data;
+                else if (at.type == cgltf_attribute_type_color && at.index == 0) color = at.data;
                 else if (at.type == cgltf_attribute_type_joints && at.index == 0) joints = at.data;
                 else if (at.type == cgltf_attribute_type_weights && at.index == 0) weights = at.data;
             }
@@ -296,6 +338,15 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
                 bmax = {std::max(bmax.x, f[0]), std::max(bmax.y, f[1]), std::max(bmax.z, f[2])};
                 if (nrm) { cgltf_accessor_read_float(nrm, v, f, 3); md.verts[v * 8 + 3] = f[0]; md.verts[v * 8 + 4] = f[1]; md.verts[v * 8 + 5] = f[2]; }
                 if (uv) { cgltf_accessor_read_float(uv, v, f, 2); md.verts[v * 8 + 6] = f[0]; md.verts[v * 8 + 7] = f[1]; }
+            }
+            if (lead && lead->has_transform) {
+                const cgltf_texture_transform& t = lead->transform;
+                const float c = std::cos(t.rotation), s = std::sin(t.rotation);
+                for (size_t v = 0; v < n; v++) {
+                    float* q = &md.verts[v * 8 + 6];
+                    const float x = q[0] * t.scale[0], y = q[1] * t.scale[1];
+                    q[0] = c * x + s * y + t.offset[0]; q[1] = -s * x + c * y + t.offset[1];
+                }
             }
             anyBounds = true;
             if (p.indices) {
@@ -321,6 +372,16 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
                 }
             }
             for (uint32_t& i : md.idx) if (i >= n) i = 0;
+            if (color && color->count >= n) {
+                double sum[3] = {};
+                for (size_t v = 0; v < n; v++) {
+                    float f[4] = {1, 1, 1, 1};
+                    cgltf_accessor_read_float(color, v, f, cgltf_num_components(color->type));
+                    for (int c = 0; c < 3; c++) sum[c] += std::isfinite(f[c]) ? std::clamp(f[c], 0.0f, 1.0f) : 1;
+                    cornerColor(&md.verts[v * 8 + 3], f[0], f[1], f[2]);
+                }
+                if (n) md.tint = {(float)(sum[0] / (double)n), (float)(sum[1] / (double)n), (float)(sum[2] / (double)n), 1};
+            }
             if (joints && weights) {
                 md.skin.assign(n * 8, 0.0f);
                 for (size_t v = 0; v < n; v++) {

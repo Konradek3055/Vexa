@@ -36,7 +36,8 @@ float3 cloudNoise(float3 p) {
     return lerp(CloudNoise.SampleLevel(Repeat, float3(p.xy, a), 0).xyz, CloudNoise.SampleLevel(Repeat, float3(p.xy, fmod(a + 1.0, 64.0)), 0).xyz, z - a);
 }
 static const float LOW = 1200.0, HIGH = 2700.0;
-float cloudAt(float3 p, float h, bool fine) {
+/** `fine`: how much of the small shapes is seen, 0: only their average (steps longer than they are would turn them into stripes). */
+float cloudAt(float3 p, float h, float fine) {
     if (h <= 0.0 || h >= 1.0) return 0.0;
     const float cover = cloudCover(p.xz);
     if (cover <= 0.0) return 0.0;
@@ -44,40 +45,62 @@ float cloudAt(float3 p, float h, bool fine) {
     const float3 big = cloudNoise((p + wind).xzy / 4200.0);
     const float tall = 0.35 + 0.65 * cover;                                      // small clouds are flat
     float d = saturate((big.x - (1.0 - cover * 0.78)) / max(cover * 0.78, 0.05)) * smoothstep(0.0, 0.1, h) * smoothstep(tall, tall * 0.45, h);
-    if (d <= 0.0) return 0.0;
-    if (fine) { const float3 s = cloudNoise((p + wind * 1.4).xzy / 760.0); d = saturate(d - (1.0 - (s.y * 0.65 + s.z * 0.35)) * 0.36 * (1.0 - d * 0.6)); }
-    return d;
+    if (d <= 0.0 || fine < 0.0) return d;
+    float small_ = 0.5;
+    if (fine > 0.0) { const float3 s = cloudNoise((p + wind * 1.4).xzy / 760.0); small_ = lerp(0.5, s.y * 0.65 + s.z * 0.35, fine); }
+    return saturate(d - (1.0 - small_) * 0.36 * (1.0 - d * 0.6));
 }
-float reachOf(float high, float y) { const float a = (1.0 - y * y) / 12720000.0, h = high - CamPos.y; return 2.0 * h / max(y + sqrt(max(y * y + 4.0 * a * h, 0.0)), 1e-4); }
-/** rgb: their light; a: how much of what is behind them comes through. */
-float4 clouds3d(float3 dir, float jitter, int steps) {
-    if (SkyTop.w <= 0.0 || dir.y < -0.005 || CamPos.y > LOW) return float4(0, 0, 0, 1);
+/** The part of the way along `dir` that lies between the heights of the clouds, from below, from inside or from above; the earth is round. false: there is none. */
+bool cloudSpan(float3 dir, out float t0, out float t1) {
+    const float y = dir.y, a = max((1.0 - y * y) / 12720000.0, 1e-12), low = LOW - CamPos.y, high = HIGH - CamPos.y;
+    t0 = 0.0; t1 = 0.0;
+    const float up = 2.0 * high / max(y + sqrt(max(y * y + 4.0 * a * high, 0.0)), 1e-4);              // out at the top, for one who is under it
+    if (low > 0.0) {
+        if (y < -0.005) return false;
+        t0 = 2.0 * low / max(y + sqrt(y * y + 4.0 * a * low), 1e-4);
+        t1 = min(up, t0 + 9000.0 + t0 * 0.15);
+        return t0 < 60000.0;
+    }
+    const float lowRoot = y * y + 4.0 * a * low;
+    const bool through = y < 0.0 && lowRoot > 0.0;                                                     // it comes out at the bottom
+    const float down = through ? 2.0 * low / (y - sqrt(lowRoot)) : 0.0;
+    if (high > 0.0) { t1 = min(through ? down : up, 26000.0); return true; }
+    const float highRoot = y * y + 4.0 * a * high;
+    if (y >= 0.0 || highRoot <= 0.0) return false;
+    t0 = 2.0 * high / (y - sqrt(highRoot));
+    t1 = min(through ? down : (-y + sqrt(highRoot)) / (2.0 * a), t0 + 26000.0);
+    return t0 < 120000.0;
+}
+/** rgb: their light; a: how much of what is behind them comes through. `until`: what is there hides the rest. */
+float4 clouds3d(float3 dir, float jitter, int steps, float until) {
+    float t0, t1;
+    if (SkyTop.w <= 0.0 || !cloudSpan(dir, t0, t1) || t0 >= until) return float4(0, 0, 0, 1);
+    t1 = min(t1, until);
     const float3 sun = -SunDir.xyz;
-    const float t0 = reachOf(LOW, dir.y), t1 = min(reachOf(HIGH, dir.y), t0 + 9000.0);
-    if (t0 > 60000.0) return float4(0, 0, 0, 1);
-    const float dt = (t1 - t0) / steps, c = dot(dir, sun);
+    const bool inside = t0 <= 0.0;                                               // then what is near needs the short steps
+    const float reach = t1 - t0, c = dot(dir, sun);
     #define HG(g) ((1.0 - (g) * (g)) / (4.0 * PI * pow(max(1.0 + (g) * (g) - 2.0 * (g) * c, 1e-3), 1.5)))
     const float phase = lerp(HG(-0.25), HG(0.72), 0.6), wide = 0.0796;
     const float3 lamp = SunColor.rgb * 0.42 * PI, above = SkyTop.rgb, below = SkyBottom.rgb * 0.55;
     float3 light = 0.0;
     float through = 1.0, far = 0.0, weight = 0.0;
     [loop] for (int k = 0; k < steps; k++) {
-        const float t = t0 + (k + jitter) * dt;
+        const float x = (k + jitter) / steps, t = t0 + reach * (inside ? x * x : x), dt = reach / steps * (inside ? max(2.0 * x, 1.0 / steps) : 1.0);
         const float3 p = float3(CamPos.x, 0.0, CamPos.z) + dir * t;
         const float high = CamPos.y + dir.y * t + (1.0 - dir.y * dir.y) * t * t / 12720000.0, h = (high - LOW) / (HIGH - LOW);
-        const float d = cloudAt(float3(p.x, high, p.z), h, true);
+        const float d = cloudAt(float3(p.x, high, p.z), h, saturate(1.7 - dt / 190.0) * saturate(1.6 - t / 45000.0));
         if (d <= 0.002) continue;
         // towards the sun: how much cloud lies in between
         float depth = 0.0, go = 60.0, at = 0.0;
         [unroll] for (int j = 0; j < 5; j++) {
             at += go;
             const float3 q = float3(p.x, high, p.z) + sun * at;
-            depth += cloudAt(q, (q.y - LOW) / (HIGH - LOW), false) * go;
+            depth += cloudAt(q, (q.y - LOW) / (HIGH - LOW), -1.0) * go;
             go *= 1.75;
         }
         depth *= 0.024;
         const float powder = 1.0 - 0.65 * exp(-d * 9.0);
-        const float3 s = lamp * (exp(-depth) * phase + exp(-depth * 0.32) * 0.45 * lerp(wide, phase, 0.3) + exp(-depth * 0.1) * 0.16 * wide) * powder * 2.6 + lerp(below, above, 0.25 + 0.75 * h) * (0.55 + 0.45 * h);
+        const float3 s = lamp * (exp(-depth) * phase + exp(-depth * 0.32) * 0.60 * lerp(wide, phase, 0.3) + exp(-depth * 0.1) * 0.34 * wide) * powder * 2.6 + lerp(below, above, 0.25 + 0.75 * h) * (0.55 + 0.45 * h);
         const float keep = exp(-d * 0.034 * dt);
         light += s * through * (1.0 - keep);
         far += t * through * (1.0 - keep); weight += through * (1.0 - keep);
@@ -89,6 +112,15 @@ float4 clouds3d(float3 dir, float jitter, int steps) {
     const float gone = 1.0 - (1.0 - through) * seen;
     return float4(light * seen, gone);
 }
+/** The clouds in front of what stands behind or below them, for a camera among or above them and for things that are higher than they. T0 depth */
+float4 cloudsOverPs(Full i) : SV_Target {
+    const float d = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d <= 0.0) return 0.0;                                                    // the sky has them already
+    const float3 way = worldAt(i.uv, d) - CamPos.xyz;
+    const float r = length(way);
+    const float4 c = clouds3d(way / max(r, 1e-4), ign(i.pos.xy, Look.w), (int)Air.z, r);
+    return float4(c.rgb, 1.0 - c.a);
+}
 float4 skyPs(Full i) : SV_Target {
     const float3 dir = normalize(worldAt(i.uv, 0.5) - CamPos.xyz);
     if (Air.x > 1.5) return float4(Photo.SampleLevel(Repeat, skyUv(skyWay(CamPos.xyz, dir)), 0).rgb * Air.z, 0.0);
@@ -99,7 +131,7 @@ float4 skyPs(Full i) : SV_Target {
             const float r = hash13(q);
             if (r > 0.986) { const float3 at = q + 0.5 + (float3(hash13(q + 3.1), hash13(q + 5.7), hash13(q + 9.2)) - 0.5) * 0.5; l += Air.w * saturate(1.0 - length(g - at) * 3.2) * (r - 0.986) * 70.0 * lerp(float3(1.0, 0.8, 0.62), float3(0.72, 0.84, 1.0), hash13(q + 1.3)); }
         }
-        const float4 c = clouds3d(dir, ign(i.pos.xy, Look.w), (int)Air.z);
+        const float4 c = clouds3d(dir, ign(i.pos.xy, Look.w), (int)Air.z, 1e9);
         l = l * c.a + c.rgb;
     }
     return float4(l, 0.0);
@@ -128,7 +160,7 @@ float4 envSkyPs(Full i) : SV_Target {
         return float4(min(p, 200.0), 1.0);
     }
     float3 l = skyColor(dir, false);
-    if (Air.x > 0.5) { const float4 c = clouds3d(dir, 0.5, 14); l = l * c.a + c.rgb; }
+    if (Air.x > 0.5) { const float4 c = clouds3d(dir, 0.5, 14, 1e9); l = l * c.a + c.rgb; }
     return float4(min(l, 60.0), 1.0);
 }
 /** The surroundings of the camera before they are blurred: a says no longer how far, but whether anything is there. */
