@@ -25,6 +25,9 @@ Full fullVs(uint id : SV_VertexID) {
     return o;
 }
 
+/** Passes of half the size stand between four pixels: they take one of them whole, its place and its depth. Mixed, a point would lie in front of or behind the surface. */
+float2 pixelAt(float2 uv) { return (floor(uv * Screen.xy + 0.25) + 0.5) * Screen.zw; }
+
 // ---- clouds with a body: a layer from 1.2 to 2.7 km, light goes through them towards the sun. T7: noise in 64 slices, x billows, y and z finer and finer cells
 Texture2DArray CloudNoise : PASS(7);
 float3 cloudNoise(float3 p) {
@@ -165,6 +168,7 @@ float3 viewAt(float2 uv) {
     return float3((toNdc(uv) - Proj.zw) / Proj.xy * z, z);
 }
 float4 aoPs(Full i) : SV_Target {
+    i.uv = pixelAt(i.uv);
     const float d = T0.SampleLevel(Point, i.uv, 0).r;
     if (d <= 0.0) return 1.0;
     float3 p = viewAt(i.uv);

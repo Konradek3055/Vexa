@@ -7,6 +7,21 @@
 Texture2D Bounced : PASS(6);            // the light of the last frame, smoothed; a: how far the rays went
 TextureCube Around : PASS(8);
 
+/** The plain side of the surface at a pixel, without bumps, round edges and smooth shading: rays that begin on the wrong side of it would be in the wall beside. Of both neighbours the one counts that
+    lies nearer to the pixel. n: what it is shaded with, where the depth says nothing. */
+float3 faceAt(float2 uv, float3 w, float3 n) {
+    const float2 px = Screen.zw;
+    const float3 r = worldAt(uv + float2(px.x, 0), T0.SampleLevel(Point, uv + float2(px.x, 0), 0).r) - w, l = w - worldAt(uv - float2(px.x, 0), T0.SampleLevel(Point, uv - float2(px.x, 0), 0).r);
+    const float3 d = worldAt(uv + float2(0, px.y), T0.SampleLevel(Point, uv + float2(0, px.y), 0).r) - w, u = w - worldAt(uv - float2(0, px.y), T0.SampleLevel(Point, uv - float2(0, px.y), 0).r);
+    float3 face = cross(dot(r, r) < dot(l, l) ? r : l, dot(d, d) < dot(u, u) ? d : u);
+    const float len = length(face);
+    face = len > 1e-12 ? face / len : n;
+    if (dot(face, w - CamPos.xyz) > 0.0) face = -face;
+    return dot(face, n) > 0.2 ? face : n;                           // a thin thing, an edge: its neighbours are something else
+}
+/** A direction that would go into the surface is thrown back out of it. */
+float3 outOf(float3 dir, float3 face) { const float d = dot(dir, face); return d < 0.01 ? normalize(dir - face * (2.0 * min(d, 0.0) - 0.02)) : dir; }
+
 /** Light that leaves a point that a ray has hit, towards the ray. */
 float3 lightFrom(RayHit h, float3 p, float3 dir, float seed, bool deep) {
     const float3 l = straightLight(h, p, seed);
@@ -43,7 +58,7 @@ float4 sunRayPs(Full i) : SV_Target {
     float3 t, b;
     frameOf(sun, t, b);
     const float dist = distanceOf(d0);
-    const float3 from = w + n * (0.004 + dist * 0.0009) + sun * (0.004 + dist * 0.0004);
+    const float3 from = w + faceAt(i.uv, w, n) * (0.004 + dist * 0.0009) + sun * (0.004 + dist * 0.0004);
     const int count = max((int)A.x, 1);
     float seen = 0.0, gap = 0.0, hits = 0.0;
     [loop] for (int k = 0; k < count; k++) {
@@ -57,16 +72,16 @@ float4 sunRayPs(Full i) : SV_Target {
 
 /** One ray from every second pixel, into the half space over it. A.x: 1 when there is a last frame. */
 float4 bouncePs(Full i) : SV_Target {
+    i.uv = pixelAt(i.uv);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     if (d0 <= 0.0) return 0.0;
     const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
     const float2 u = spread(i.pos.xy, Look.w);
     float3 t, b;
     frameOf(n, t, b);
-    const float s = sqrt(u.y), phi = u.x * 2.0 * PI;
-    const float3 dir = normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(max(1.0 - u.y, 0.0)));
-    const float dist = distanceOf(d0);
-    const float3 from = w + n * (0.012 + dist * 0.0015);
+    const float s = sqrt(u.y), phi = u.x * 2.0 * PI, dist = distanceOf(d0);
+    const float3 face = faceAt(i.uv, w, n), dir = outOf(normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(max(1.0 - u.y, 0.0))), face);
+    const float3 from = w + face * (0.012 + dist * 0.0015);
     const RayHit h = trace(from, dir, 120.0);
     float3 l;
     if (h.t >= 0.0 && h.back && h.t < 0.02 * dist + 0.06) return float4(0, 0, 0, h.t);     // it began inside of something that touches this surface
@@ -111,8 +126,9 @@ float4 reflectRayPs(Full i) : SV_Target {
     if (d0 <= 0.0 || fade <= 0.0 || seen.a > 0.98 * fade) return seen;
     const float3 w = worldAt(i.uv, d0), V = normalize(CamPos.xyz - w), n = mirrorNormal(nr, i.pos.xy);
     float3 dir = reflect(-V, n);
-    if (dot(dir, nr.xyz) <= 0.0) dir = normalize(reflect(dir, nr.xyz) + nr.xyz * 0.02);      // it would go into the surface: thrown back up, not as from a clear mirror
-    const float3 from = w + nr.xyz * (0.012 + distanceOf(d0) * 0.0015);
+    const float3 face = faceAt(i.uv, w, normalize(nr.xyz));
+    dir = outOf(dir, face);                                         // it would go into the surface: thrown back up, not as from a clear mirror
+    const float3 from = w + face * (0.012 + distanceOf(d0) * 0.0015);
     const RayHit h = trace(from, dir, 150.0);
     float3 l = 0.0;
     if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 0.0).rgb * SkyBottom.w;
@@ -144,18 +160,19 @@ float4 reflectRayPs(Full i) : SV_Target {
 
 /** Corners in the dark, by rays: also behind what the camera sees. T0 depth, T1 normals; A.x how far (m), A.y how dark, A.z rays. */
 float aoRayPs(Full i) : SV_Target {
+    i.uv = pixelAt(i.uv);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     if (d0 <= 0.0) return 1.0;
     const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
     float3 t, b;
     frameOf(n, t, b);
-    const float3 from = w + n * (0.006 + distanceOf(d0) * 0.0012);
+    const float3 face = faceAt(i.uv, w, n), from = w + face * (0.006 + distanceOf(d0) * 0.0012);
     const int count = max((int)A.z, 1);
     float open = 0.0;
     [loop] for (int k = 0; k < count; k++) {
         const float2 u = spread(i.pos.xy + k * 23.0, Look.w);
         const float q = (k + u.y) / count, s = sqrt(q), phi = u.x * 2.0 * PI;
-        const float far = reaches(from, normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(max(1.0 - q, 0.0))), A.x);
+        const float far = reaches(from, outOf(normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(max(1.0 - q, 0.0))), face), A.x);
         open += far < 0.0 ? 1.0 : smoothstep(0.0, 1.0, far / A.x);
     }
     return pow(open / count, A.y);
@@ -310,13 +327,6 @@ float4 probeSeenPs(Full i) : SV_Target {
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     if (d0 <= 0.0) return 0.0;
     const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
-    // the plain side of the surface: of both neighbours the one that lies nearer to it
-    const float2 px = Screen.zw;
-    const float3 r = worldAt(i.uv + float2(px.x, 0), T0.SampleLevel(Point, i.uv + float2(px.x, 0), 0).r) - w, l = w - worldAt(i.uv - float2(px.x, 0), T0.SampleLevel(Point, i.uv - float2(px.x, 0), 0).r);
-    const float3 d = worldAt(i.uv + float2(0, px.y), T0.SampleLevel(Point, i.uv + float2(0, px.y), 0).r) - w, u = w - worldAt(i.uv - float2(0, px.y), T0.SampleLevel(Point, i.uv - float2(0, px.y), 0).r);
-    float3 face = cross(dot(r, r) < dot(l, l) ? r : l, dot(d, d) < dot(u, u) ? d : u);
-    const float len = length(face);
-    face = len > 1e-12 ? face / len : n;
-    if (dot(face, w - CamPos.xyz) > 0.0) face = -face;
+    const float3 face = faceAt(i.uv, w, n);
     return float4(probeLight(w, n, face, normalize(CamPos.xyz - w), distanceOf(d0), Around.SampleLevel(Clamp, n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.4), 40.0);
 }

@@ -27,8 +27,10 @@ float4 probeBox(int box, float3 p, float3 n, float3 face, float3 v, float room) 
     const float3 at = (p + face * (0.015 * gap) + v * min(0.3 * gap, room * 0.8)) / gap - 0.5, low = floor(at), f = at - low;
     const float3 from = p + (dot(face, face) > 0.0 ? face * (0.006 + room * 0.001) : 0.0) + v * min(0.12 * gap, room * 0.5);        // a little on the way to the eye, where nothing stands
     float3 sum = 0.0;
-    float weight = 0.0, most = 0.0;
-    // where every point is doubted, as along the line where two walls meet, a ray to each of them tells which ones really see this place
+    float weight = 0.0, most = 0.0, doubt = 0.0;
+    float3 least = 1e6;
+    // where every point is doubted, as along the line where two walls meet, or where much of the light comes from doubted ones (the sun on the other side of a wall is a
+    // hundred times brighter than the room), a ray to each of them tells which ones really see this place
     [loop] for (int look = 0; look < 2; look++) {
     [loop] for (int k = 0; k < 8; k++) {
         const int3 o = int3(k & 1, k >> 1 & 1, k >> 2);
@@ -56,12 +58,15 @@ float4 probeBox(int box, float3 p, float3 n, float3 face, float3 v, float room) 
         if (l.a <= 0.0) continue;
         sum += sqrt(max(l.rgb, 0.0)) * w;                                        // dark and bright points mix as the eye sees them
         weight += w;
+        if (side > 0.45 && luma(l.rgb) < luma(least)) least = l.rgb;
+        if (over > 0.0) doubt += luma(sqrt(max(l.rgb, 0.0))) * w;
     }
-    if (look == 1 || weight > 0.3 * most) break;
+    if (look == 1 || (weight > 0.3 * most && doubt < 0.1 * luma(sum))) break;
     sum = 0.0; weight = 0.0;
     }
     if (weight < 1e-36) return 0.0;
     sum /= weight;
+    if (weight < 1e-7 * most) sum = sqrt(min(least, sum * sum));                 // no point sees into this crack: as dark as the darkest of them, never the sun behind the wall
     // at the border softly over into the coarse box
     const float3 e = min(at - Probes[box].xyz, Probes[box].xyz + PROBES - 1.0 - at);
     return float4(sum * sum, saturate(min(e.x, min(e.y, e.z))));

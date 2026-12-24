@@ -8,6 +8,7 @@ Texture2D Meta : PASS(9);
 
 /** One ray from every second pixel along what is on the screen. T0 depth, T1 normals, T2 the last picture. A.x: 1 when there is one. */
 float4 bounceScreenPs(Full i) : SV_Target {
+    i.uv = pixelAt(i.uv);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     if (d0 <= 0.0) return 0.0;
     const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
@@ -48,6 +49,8 @@ struct Gathered { float4 light : SV_Target0; float4 meta : SV_Target1; };
 /** Adds this frame's rays to those of the frames before. T0 depth, T1 normals, T2 new light, T3 motion, Bounced = the sum so far, Meta = where and how many. */
 Gathered gatherPs(Full i) {
     Gathered o;
+    const float2 own = i.uv;
+    i.uv = pixelAt(i.uv);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r, z = distanceOf(d0);
     const float3 n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
     const float4 now = T2.SampleLevel(Point, i.uv, 0);
@@ -55,7 +58,7 @@ Gathered gatherPs(Full i) {
     o.meta = float4(pack(n), z, 1.0);
     if (d0 <= 0.0) { o.light = 0.0; o.meta = 0.0; return o; }
     if (A.x < 0.5) return o;
-    const float2 back = i.uv - T3.SampleLevel(Point, i.uv, 0).xy;
+    const float2 back = own - T3.SampleLevel(Point, i.uv, 0).xy;
     if (any(back < 0.0) || any(back > 1.0)) return o;
     const float4 q = mul(PrevViewProj, float4(worldAt(i.uv, d0), 1.0));
     const float2 size = B.xy, base = floor(back * size - 0.5), f = back * size - 0.5 - base;
