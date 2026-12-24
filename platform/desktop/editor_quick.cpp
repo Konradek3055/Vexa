@@ -120,19 +120,21 @@ void Editor::finder() {
     act("redo", "Redo", [this] { doRedo(); }, keysOf("redo"));
     act("play", "Export the game", [this] { showBuild = true; });
     act("scene", "All projects", [this] { leave(); });
+    act("scene", filmOn() ? "The game section" : "The film section", [this] { showFilm(!filmOn()); });
+    act("cube", "Lesson: the first game", [this] { startLesson(0); });
+    act("cube", "Lesson: the first film", [this] { startLesson(1); });
+    if (filmOn()) act("scene", "Make a video", [this] { room->showRender = true; });
     if (!shell.phone) {
-        act("scene", filmOn() ? "The game section" : "The film section", [this] { showFilm(!filmOn()); });
-        act("cube", "Lesson: the first game", [this] { startLesson(0); });
-        act("cube", "Lesson: the first film", [this] { startLesson(1); });
         act("image", T("Picture of the scene"), [this] { wantShot = true; }, keysOf("picture"));
         act("scene", "Restore the window layout", [this] { resetLayout(); });
-        if (filmOn()) act("scene", "Make a video", [this] { room->showRender = true; });
     }
     act("grid", showGrid ? "Hide the grid" : "Show the grid", [this] { showGrid = !showGrid; });
     act("cube", showColliders ? "Hide colliders and lights" : "Show colliders and lights", [this] { showColliders = !showColliders; });
     if (!play) {
         act("grid", "Arrange", [this] { showArrange = true; }, keysOf("arrange"));
+        act("console", "Check the scene", [this] { showCheck = true; checkedAt = -1; });
         if (selected) {
+            act("cube", "Select all like it", [this] { selectAlike(); });
             act("cube", "Put on the ground", [this] { toGround(chosenTop()); }, keysOf("ground"));
             act("folder", "Group", [this] { groupChosen(); }, keysOf("group"));
             act("cube", "Copy", [this] { copyChosen(); }, keysOf("copy"));

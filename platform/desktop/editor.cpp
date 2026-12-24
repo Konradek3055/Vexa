@@ -820,6 +820,7 @@ void Editor::frame(float dt) {
             else if (w == "stop") stopPlay();
             else if (w == "find") wantFinder = true;
             else if (w == "arrange") showArrange = true;
+            else if (w == "check") showCheck = true;
             else if (w.rfind("sheet=", 0) == 0) sheet = w.substr(6);
             else if (w == "menu") drawer = true;
             else if (w == "all") { std::vector<int> ids; for (const Json& o : sceneJson()["entities"].items()) ids.push_back((int)o["id"].num()); selectThese(ids); }
@@ -908,6 +909,7 @@ void Editor::frame(float dt) {
         filmDialogs();
         finder();
         arrangeWindow();
+        checkWindow();
         guideFrame(dt);
         if (focusScene > 0 && --focusScene == 0) for (const char* n : {"Film", "Timeline", "Scene"}) filmShow(n);
         return;
@@ -929,6 +931,7 @@ void Editor::frame(float dt) {
     dialogs();
     finder();
     arrangeWindow();
+    checkWindow();
     guideFrame(dt);
     for (auto& [n, t] : spentNow) { float& x = spentAverage[n]; x += (t - x) * 0.08f; t = 0; }
     static const bool told = getenv("VXE_TIMES") != nullptr;
@@ -987,6 +990,8 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Hide or show", keysOf("hide"), false, selected && !play)) hideChosen();
         if (ImGui::MenuItem("Lock or unlock", keysOf("lock"), false, selected && !play)) lockChosen();
         if (ImGui::MenuItem("Arrange…", keysOf("arrange"), showArrange)) showArrange = !showArrange;
+        if (ImGui::MenuItem("Select all like it", nullptr, false, selected && !play)) selectAlike();
+        if (ImGui::MenuItem("Check the scene", nullptr, showCheck, !play)) { showCheck = !showCheck; checkedAt = -1; }
         if (ImGui::MenuItem("Make a prefab of the selected", nullptr, false, selected && !play)) makePrefab(selected);
         ImGui::Separator();
         ImGui::MenuItem("Snap to grid", nullptr, &snap);

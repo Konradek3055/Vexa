@@ -176,6 +176,7 @@ void Editor::phoneMenu() {
     if (item("light", "Light and weather")) wantLight = true;
     if (item("cube", manyTaps ? "Select one at a time" : "Select several")) manyTaps = !manyTaps;
     if (item("grid", "Arrange")) showArrange = true;
+    if (item("console", "Check the scene")) { showCheck = true; checkedAt = -1; }
     if (item("light", "Sky, light, picture")) sheet = "World";
     if (item("image", "Files of the project")) sheet = "Project";
     if (item("script", "Scripts")) sheet = "Scripts";
@@ -373,6 +374,7 @@ void Editor::phoneFrame(float dt) {
     if (films && filmOn()) filmDialogs();
     finder();
     arrangeWindow();
+    checkWindow();
     guideFrame(dt);
     if (statusTime > 0 && full) {
         const ImVec2 t = ImGui::CalcTextSize(statusMsg.c_str(), nullptr, false, size.x * 0.6f), p(at.x + (size.x - t.x) * 0.5f, at.y + size.y - t.y - 22);

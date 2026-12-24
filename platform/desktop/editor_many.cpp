@@ -3,6 +3,7 @@
 #include "editor.h"
 
 #include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
 
 #include <algorithm>
 #include <cmath>
@@ -471,9 +472,9 @@ void Editor::arrangeWindow() {
     ImGui::BeginDisabled(!n || play);
     if (ImGui::Button("Put on the ground", ImVec2((w - 8) / 2, 0))) toGround(chosenTop());
     ImGui::SameLine(0, 8);
-    if (ImGui::Button("Group", ImVec2((w - 24) / 4, 0))) groupChosen();
+    if (ImGui::Button("Group", ImVec2(70, 0))) groupChosen();
     ImGui::SameLine(0, 8);
-    if (ImGui::Button("Ungroup", ImVec2((w - 24) / 4, 0))) ungroupChosen();
+    if (ImGui::Button("Ungroup", ImVec2((w - 8) / 2 - 78, 0))) ungroupChosen();
     ImGui::SeparatorText(T("Line up with the last one selected"));
     ImGui::BeginDisabled(n < 2);
     static const char* const axes[] = {"X", "Y", "Z"};
@@ -488,20 +489,50 @@ void Editor::arrangeWindow() {
         ImGui::PopID();
     }
     ImGui::EndDisabled();
-    ImGui::SeparatorText(T("A row of copies"));
-    static int count = 5;
-    static float step[3] = {2, 0, 0}, turn[3] = {0, 0, 0};
-    ImGui::SetNextItemWidth(w - 110); ImGui::SliderInt("Copies##row", &count, 1, 100);
-    ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat3("Step", step, 0.05f, 0, 0, "%.2f");
-    ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat3("Turn", turn, 0.5f, 0, 0, "%.0f°");
-    if (ImGui::Button("Make the row", ImVec2(w, 0))) rowOfCopies(count, V3(step[0], step[1], step[2]), V3(turn[0], turn[1], turn[2]));
+    ImGui::SeparatorText(T("Many at once"));
+    if (ImGui::Button("Select all like it", ImVec2((w - 8) / 2, 0))) selectAlike();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Everything with the same model, or the same shape and material");
+    ImGui::SameLine(0, 8);
+    ImGui::BeginDisabled(also.empty());
+    if (ImGui::Button("The look of the last one", ImVec2((w - 8) / 2, 0))) giveLook();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("All selected objects take the shape, model and material of the one selected last; place and size stay");
+    ImGui::EndDisabled();
+    static std::string called;
+    ImGui::SetNextItemWidth(w - 118);
+    const bool enter = ImGui::InputTextWithHint("##called", "Name", &called, ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine(0, 8);
+    if (ImGui::Button("Name them", ImVec2(110, 0)) || enter) nameMany(called);
+    ImGui::SeparatorText(T("Copies"));
+    static int kind = 0;
+    static float step[3] = {2, 0, 0}, gap[3] = {2, 2, 2}, turn[3] = {0, 0, 0}, around = 5;
+    static int count = 5, sides[3] = {5, 1, 5};
+    static bool facing = true;
+    const char* const kinds[] = {"Row", "Grid", "Circle", "Mirror"};
+    for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(kinds[i]), kind == i)) kind = i; }
+    if (kind == 0 || kind == 2) { ImGui::SetNextItemWidth(w - 110); ImGui::SliderInt("Copies##row", &count, 1, 100); }
+    if (kind == 1) { ImGui::SetNextItemWidth(w - 110); if (ImGui::DragInt3(L("Places"), sides, 0.1f, 1, 100)) for (int& k : sides) k = std::clamp(k, 1, 100); }
+    if (kind < 2) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat3(L("Step"), kind ? gap : step, 0.05f, 0, 0, "%.2f"); }
+    if (kind == 0) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat3(L("Turn"), turn, 0.5f, 0, 0, "%.0f°"); }
+    if (kind == 2) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat("Radius##circle", &around, 0.05f, 0.1f, 1000, "%.2f m"); ImGui::Checkbox("Turned with the circle", &facing); }
+    if (kind == 3) {
+        if (ImGui::Button("Left and right (X)", ImVec2((w - 8) / 2, 0))) mirrorCopies(0);
+        ImGui::SameLine(0, 8);
+        if (ImGui::Button("Front and back (Z)", ImVec2((w - 8) / 2, 0))) mirrorCopies(2);
+        ImGui::PushTextWrapPos(w);
+        ImGui::TextDisabled("Copies on the other side of the middle of the scene");
+        ImGui::PopTextWrapPos();
+    } else if (ImGui::Button("Make the copies", ImVec2(w, 0))) {
+        if (kind == 0) rowOfCopies(count, V3(step[0], step[1], step[2]), V3(turn[0], turn[1], turn[2]));
+        else if (kind == 1) gridOfCopies(sides[0], sides[1], sides[2], V3(gap[0], gap[1], gap[2]));
+        else circleOfCopies(count + 1, around, facing);
+    }
     ImGui::SeparatorText(T("Scatter copies on the ground"));
     static int many = 20;
     static float radius = 10, size[2] = {0.8f, 1.2f};
     static bool spin = true, lean = false;
     ImGui::SetNextItemWidth(w - 110); ImGui::SliderInt("Copies##scatter", &many, 1, 500, "%d", ImGuiSliderFlags_Logarithmic);
     ImGui::SetNextItemWidth(w - 110); ImGui::SliderFloat("Radius", &radius, 0.5f, 200, "%.1f m", ImGuiSliderFlags_Logarithmic);
-    ImGui::SetNextItemWidth(w - 110); ImGui::DragFloatRange2("Size", &size[0], &size[1], 0.01f, 0.05f, 10, "%.2f", "%.2f");
+    ImGui::SetNextItemWidth(w - 110); ImGui::DragFloatRange2(L("Size"), &size[0], &size[1], 0.01f, 0.05f, 10, "%.2f", "%.2f");
     ImGui::Checkbox("Turned by chance", &spin);
     ImGui::SameLine();
     ImGui::Checkbox("Lean with the ground", &lean);

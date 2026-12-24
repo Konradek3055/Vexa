@@ -286,6 +286,20 @@ private:
     void lineUp(int axis, int where);
     void evenGaps(int axis);
     void rowOfCopies(int count, V3 step, V3 turn);
+    // editor_tools.cpp
+    void copiesAt(int count, const std::function<void(int, V3&, V3&)>& place);
+    void gridOfCopies(int x, int y, int z, V3 step);
+    void circleOfCopies(int count, float radius, bool turn);
+    void mirrorCopies(int axis);
+    void selectAlike();
+    void giveLook();
+    void nameMany(const std::string& name);
+    struct Wrong { int id; std::string text; int fix; };      // fix: 0 nothing, 1 its parent is forgotten, 2 it is deleted
+    std::vector<Wrong> checked;
+    long long checkedAt = -1;                                 // `changes` when the scene was looked over
+    bool showCheck = false;
+    void checkScene();
+    void checkWindow();
     void scatterCopies(int count, float radius, bool turn, float least, float most, bool lean);
     void arrangeWindow();
     struct Mate { int id; Json start; M4 place, parent; };

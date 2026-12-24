@@ -70,7 +70,7 @@ A game also has a lens and a shutter: `depth_of_field(distance, blur)` and `moti
 
 **Several objects.** Shift or Ctrl and a click, or a frame drawn in the empty scene; `Ctrl+A` takes all. They move, turn and scale together, and what is changed in the Inspector changes on all of them.
 `Ctrl+C / X / V` also between scenes and projects (materials come along). `Ctrl+G` makes a group, `Ctrl+Shift+G` takes it apart, `End` puts things on the ground, `L` locks (clicks go through), `H` hides.
-*Edit → Arrange* (`Alt+A`): lining up, equal gaps, rows of copies, copies scattered on the ground. In the move mode the middle of the arrows with Shift slides an object over whatever is under the mouse.
+*Edit → Arrange* (`Alt+A`): lining up, equal gaps, copies in a row, a grid, a circle or mirrored, copies scattered on the ground, everything like the chosen object, the look of one for all, names for many. *Edit → Check the scene* finds missing files, scripts and parents, objects that lie in each other or will fall for ever, and films that move what is gone. In the move mode the middle of the arrows with Shift slides an object over whatever is under the mouse.
 `Ctrl+1 … 9` remembers a view, `1 … 9` goes there. Every key can be another one: *Settings → Keys and mouse*.
 
 The page *Learn* of the launcher (and the menu *Help*) has two lessons, a first game and a first film: a card over the editor says what to do next, marks the place and sees when it is done (`platform/desktop/editor_guide.cpp`).
@@ -79,7 +79,7 @@ The page *Learn* of the launcher (and the menu *Help*) has two lessons, a first 
 vxengine.exe [project.vxp]                          editor
 vxengine.exe --play project.vxp                     game in a window
 vxengine.exe --d3d12 | --d3d11 | --vulkan           a certain graphics API (by itself: D3D12, Vulkan, D3D11 on Windows, Vulkan elsewhere)
-vxengine.exe --phone                                the editor as on a phone, to try it out
+vxengine.exe --phone                                the editor as on a phone (with the film section; Android writes .mp4 with the encoders of the phone), to try it out
 vxengine.exe --test project.vxp --frames 300 --shot test.png --keys right,space
 vxengine.exe --api [project.vxp]                    JSON commands (one per line) → JSON answer
 ```
