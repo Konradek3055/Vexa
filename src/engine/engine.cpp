@@ -920,11 +920,11 @@ void Engine::bind() {
     });
     // ray_option("haze", True): one part of the rays, whatever the level is
     def("ray_option", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
-        static const char* names[] = {"sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps"};
+        static const char* names[] = {"sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps", "rooms"};
         const Value name = argOrKw(argc, a, 0, k, "name"), on = argOrKw(argc, a, 1, k, "on");
         const std::string n = name.isNil() ? std::string() : vm.toStr(name);
-        for (int i = 0; i < 9; i++) if (n == names[i]) { fd.rayParts[i] = on.isNil() || vm.truthy(on) ? 1 : 0; return Value::nil(); }
-        vm.fail("ValueError", "ray_option: sun, lamps, reflections, light, haze, mirrors, glass, corners or soft_lamps");
+        for (int i = 0; i < 10; i++) if (n == names[i]) { fd.rayParts[i] = on.isNil() || vm.truthy(on) ? 1 : 0; return Value::nil(); }
+        vm.fail("ValueError", "ray_option: sun, lamps, reflections, light, haze, mirrors, glass, corners, soft_lamps or rooms");
         return Value::nil();
     });
     // upscaling("vexa" | "fsr" | "xess" | "dlss", size): the scene is drawn smaller than the picture, size 0.33 … 1 of its width and height; what a PC does not have is done by the engine

@@ -16,7 +16,7 @@ struct Light { float4 pos; float4 color; float4 dir; float4 cone; };
 StructuredBuffer<Light> Lights : PASS(11);
 #endif
 
-struct RayHit { float t; float3 n; float3 base; float3 emissive; float metal, rough; };
+struct RayHit { float t; float3 n; float3 base; float3 emissive; float metal, rough; bool back; };         // back: it was hit from inside
 
 float3 rayNormal(uint v) {
     const float2 e = float2((int)(v << 16) >> 16, (int)v >> 16) / 32767.0;
@@ -65,7 +65,7 @@ RayHit trace(float3 from, float3 dir, float len) {
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && !rayGoesThrough(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) q.CommitNonOpaqueTriangleHit();
     RayHit h;
-    h.t = -1.0; h.n = float3(0, 1, 0); h.base = 0.0; h.emissive = 0.0; h.metal = 0.0; h.rough = 1.0;
+    h.t = -1.0; h.n = float3(0, 1, 0); h.base = 0.0; h.emissive = 0.0; h.metal = 0.0; h.rough = 1.0; h.back = false;
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return h;
     const RayThing g = RayThings[q.CommittedInstanceID()];
     const RayTri t = RayTris[g.at.x + q.CommittedPrimitiveIndex()];
@@ -73,7 +73,8 @@ RayHit trace(float3 from, float3 dir, float len) {
     const float3 n = rayNormal(t.n[0]) * (1.0 - b.x - b.y) + rayNormal(t.n[1]) * b.x + rayNormal(t.n[2]) * b.y;
     const float3x4 inv = q.CommittedWorldToObject3x4();
     h.n = normalize(mul(n, (float3x3)inv));                         // times the inverse transpose
-    if (dot(h.n, dir) > 0.0) h.n = -h.n;
+    h.back = dot(h.n, dir) > 0.0;
+    if (h.back) h.n = -h.n;
     h.t = q.CommittedRayT();
     float3 c = g.color.rgb;
     if (g.at.y != ~0u) c *= RayColors.SampleLevel(Repeat, float3(uv, g.at.y), 0).rgb;

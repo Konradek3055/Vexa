@@ -2,16 +2,16 @@
 // on the screen. Not for Direct3D 11. The rays see a simpler copy of the scene: no bump maps, one small picture per texture.
 #include "screen.hlsl"
 #include "raylib.hlsl"
+#include "probes.hlsl"
 
 Texture2D Bounced : PASS(6);            // the light of the last frame, smoothed; a: how far the rays went
 TextureCube Around : PASS(8);
-Texture2D Meta : PASS(9);
 
 /** Light that leaves a point that a ray has hit, towards the ray. */
-float3 lightFrom(RayHit h, float3 p, float seed, bool deep) {
+float3 lightFrom(RayHit h, float3 p, float3 dir, float seed, bool deep) {
     const float3 l = straightLight(h, p, seed);
-    // the light all around it: what this frame's picture knows, else a guess
-    float3 around = Around.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.25;
+    // the light all around it: what this frame's picture knows, else what the points in the air remember, else a guess
+    float3 around = probeLight(p, h.n, h.n, -dir, h.t, Around.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.25);
     if (deep) {
         const float4 c = mul(ViewProjStill, float4(p, 1.0));
         const float2 uv = toUv(c.xy / c.w);
@@ -69,19 +69,20 @@ float4 bouncePs(Full i) : SV_Target {
     const float3 from = w + n * (0.012 + dist * 0.0015);
     const RayHit h = trace(from, dir, 120.0);
     float3 l;
+    if (h.t >= 0.0 && h.back && h.t < 0.02 * dist + 0.06) return float4(0, 0, 0, h.t);     // it began inside of something that touches this surface
     if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 1.5).rgb * Ambient.rgb * SkyBottom.w;
-    else if (A.y < 1.5) l = lightFrom(h, from + dir * h.t, frac(u.x + u.y * 13.0), A.x > 0.5);
+    else if (A.y < 1.5) l = lightFrom(h, from + dir * h.t, dir, chance(i.pos.xy, Look.w, 0).z, A.x > 0.5);
     else {
         // path tracing: the light is followed from surface to surface
-        float3 keep = 1.0, at = from + dir * h.t;
+        float3 keep = 1.0, at = from + dir * h.t, on1 = dir;
         RayHit now = h;
         l = 0.0;
         const int most = (int)A.y;
         [loop] for (int k = 0; k < most; k++) {
-            const float2 v = frac(u + float2(0.7548776662, 0.5698402910) * (k + 1.0) * 5.0);
+            const float3 v = chance(i.pos.xy, Look.w, k + 1);            // nothing to do with the turns before: else light would only know a few ways
             // light that arrives here on the straight way; at the last surface what is around it is guessed
-            const float3 all = lightFrom(now, at, frac(v.x + v.y * 13.0), k == most - 1 && A.x > 0.5), guess = k == most - 1 ? 0.0 : now.base * Around.SampleLevel(Clamp, now.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.25;
-            l += keep * max(all - guess, 0.0);
+            const float seed = v.z;
+            l += keep * (k == most - 1 ? lightFrom(now, at, on1, seed, A.x > 0.5) : now.emissive + now.base * straightLight(now, at, seed));
             if (k == most - 1) break;
             keep *= now.base;
             if (max(keep.x, max(keep.y, keep.z)) < 0.02) break;
@@ -92,6 +93,7 @@ float4 bouncePs(Full i) : SV_Target {
             const RayHit next = trace(at + now.n * 0.012, on, 120.0);
             if (next.t < 0.0) { l += keep * Cube.SampleLevel(Clamp, on, 1.5).rgb * Ambient.rgb * SkyBottom.w; break; }
             at = at + now.n * 0.012 + on * next.t;
+            on1 = on;
             now = next;
         }
     }
@@ -109,7 +111,7 @@ float4 reflectRayPs(Full i) : SV_Target {
     if (d0 <= 0.0 || fade <= 0.0 || seen.a > 0.98 * fade) return seen;
     const float3 w = worldAt(i.uv, d0), V = normalize(CamPos.xyz - w), n = mirrorNormal(nr, i.pos.xy);
     float3 dir = reflect(-V, n);
-    if (dot(dir, nr.xyz) <= 0.0) dir = reflect(-V, nr.xyz);
+    if (dot(dir, nr.xyz) <= 0.0) dir = normalize(reflect(dir, nr.xyz) + nr.xyz * 0.02);      // it would go into the surface: thrown back up, not as from a clear mirror
     const float3 from = w + nr.xyz * (0.012 + distanceOf(d0) * 0.0015);
     const RayHit h = trace(from, dir, 150.0);
     float3 l = 0.0;
@@ -122,7 +124,7 @@ float4 reflectRayPs(Full i) : SV_Target {
         RayHit now = h;
         [loop] for (int k = 0; k <= more; k++) {
             const float again = k < more ? now.metal * (1.0 - smoothstep(0.3, 0.55, now.rough)) : 0.0;
-            l += keep * lightFrom(now, p, ign(i.pos.xy + 13.0 + k * 29.0, Look.w), A.y > 0.5) * (1.0 - again);
+            l += keep * lightFrom(now, p, on, chance(i.pos.xy, Look.w, k + 20).x, A.y > 0.5) * (1.0 - again);
             if (again < 0.5) l += keep * shineOf(now, on, p) * (1.0 - again);
             if (again < 0.02) break;
             keep *= now.base / (1.0 - 0.6 * now.metal) * again;
@@ -171,7 +173,7 @@ float4 hazeRayPs(Full i) : SV_Target {
     const float phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-3), 1.5)) + 0.03;
     const float3 around = lerp(SkyBottom.rgb, SkyTop.rgb, 0.35) * 0.32 * Ambient.rgb * SkyBottom.w;
     const uint lamps = min((uint)Counts.x, 64);
-    const bool sunny = dot(SunColor.rgb, 1.0) > 0.0;
+    const bool sunny = dot(SunColor.rgb, 1.0) > 0.0, known = Probes[0].w > 0.0;
     float3 light = 0.0;
     float through = 1.0, before = 0.0, seed = ign(i.pos.yx + 91.0, Look.w);
     [loop] for (int k = 0; k < steps; k++) {
@@ -181,6 +183,7 @@ float4 hazeRayPs(Full i) : SV_Target {
         const float dens = Fog2.y * exp(-max(w.y - Fog2.w, 0.0) * Fog2.z), keep = exp(-dens * dt);
         if (dens * dt < 1e-6) continue;
         float3 l = around;
+        if (known) l = probeLight(w, -dir, 0.0, -dir, s, around / 0.32) * 0.32;
         if (sunny && !blocked(w, sun, 300.0)) l += SunColor.rgb * phase * cloudShade(w);
         float sum = 0.0;
         float3 best = 0.0, to = 0.0;
@@ -201,4 +204,119 @@ float4 hazeRayPs(Full i) : SV_Target {
         through *= keep;
     }
     return float4(light, through);
+}
+
+// ---- the light of rooms, see probes.hlsl. A.x which box, A.y rays of a point, A.z a number for the frame, A.w: everything is new; B.xyz the lowest point the box had before
+
+/** The directions of the rays: evenly over a ball, turned differently in every frame. */
+float3 probeDir(int k) {
+    const float y = 1.0 - (2.0 * k + 1.0) / A.y, r = sqrt(max(1.0 - y * y, 0.0)), a = k * 2.39996323;
+    const float3 d = float3(cos(a) * r, y, sin(a) * r);
+    const float3 u = frac(A.z * float3(0.8191725134, 0.6710436067, 0.5497004779));
+    const float s = sqrt(1.0 - u.x), t = sqrt(u.x);
+    const float4 q = float4(s * sin(6.2831853 * u.y), s * cos(6.2831853 * u.y), t * sin(6.2831853 * u.z), t * cos(6.2831853 * u.z));
+    return d + 2.0 * cross(q.xyz, cross(q.xyz, d) + q.w * d);
+}
+bool probeFresh(int3 cell) { return A.w > 0.5 || any(cell < (int3)B.xyz) || any(cell >= (int3)B.xyz + PROBES); }
+int3 cellOf(int3 tile, int box) { const int3 low = (int3)Probes[box].xyz; return low + around3(tile - low); }
+
+/** A row for a point, a pixel for a ray: the light that comes from there, and how far it is (< 0: seen from inside). */
+float4 probeRaysPs(Full i) : SV_Target {
+    const int k = (int)i.pos.x, n = (int)i.pos.y, box = (int)A.x;
+    const int3 cell = cellOf(int3(n % PROBES.x, n / PROBES.x % PROBES.y, n / (PROBES.x * PROBES.y)), box);
+    const float3 from = (cell + 0.5 + (probeFresh(cell) ? 0.0 : ProbeAt.Load(int3(probeTile(cell, box), 0)).xyz)) * Probes[box].w, dir = probeDir(k);
+    const RayHit h = trace(from, dir, 150.0);
+    if (h.t < 0.0) return float4(clean(Cube.SampleLevel(Clamp, dir, 2.0).rgb * Ambient.rgb * SkyBottom.w), 1000.0);
+    if (h.back) return float4(0, 0, 0, -h.t);
+    const float3 l = lightFrom(h, from + dir * h.t, dir, frac(k * 0.6180340 + n * 0.7548777 + A.z * 0.5698403), false);
+    return float4(clean(min(l, 40.0)), h.t);
+}
+
+
+/** Adds the rays to what a point remembers. T2 the rays. */
+float4 probeLightPs(Full i) : SV_Target {
+    const int2 px = (int2)i.pos.xy, tile = px / LIGHT_SIZE;
+    const int box = tile.y / PROBES.z;
+    const float4 old = ProbeLight.Load(int3(px, 0));
+    if (box != (int)A.x) return old;
+    const int3 t = int3(tile.x % PROBES.x, tile.x / PROBES.x, tile.y % PROBES.z);
+    const float3 dir = unfoldDir((px - tile * LIGHT_SIZE - 0.5) / (LIGHT_SIZE - 2) * 2.0 - 1.0);
+    float3 sum = 0.0;
+    float weight = 0.0;
+    const int row = t.x + (t.y + t.z * PROBES.y) * PROBES.x;
+    [loop] for (int k = 0; k < (int)A.y; k++) {
+        const float w = dot(dir, probeDir(k));
+        if (w <= 0.0) continue;
+        const float4 l = T2.Load(int3(k, row, 0));
+        if (l.a < 0.0) continue;
+        sum += l.rgb * w; weight += w;
+    }
+    const float count = probeFresh(cellOf(t, box)) ? 0.0 : old.a;
+    if (weight < 1e-3) return float4(count > 0.0 ? old.rgb : 0.0, count + 1.0);
+    sum /= weight;
+    // a lamp that goes on or off must not take seconds: a big change counts for more
+    const float a = max(luma(old.rgb), 1e-4), b = max(luma(sum), 1e-4), jump = saturate(max(a / b, b / a) - 2.0);
+    const float keep = min(count / (count + 2.0), lerp(B.w, 0.75, jump * step(0.004, abs(a - b) * Look.x)));
+    return float4(lerp(sum, old.rgb, keep), min(count + 1.0, 200.0));
+}
+float4 probeFarPs(Full i) : SV_Target {
+    const int2 px = (int2)i.pos.xy, tile = px / FAR_SIZE;
+    const int box = tile.y / PROBES.z;
+    const float4 old = ProbeFar.Load(int3(px, 0));
+    if (box != (int)A.x) return old;
+    const int3 t = int3(tile.x % PROBES.x, tile.x / PROBES.x, tile.y % PROBES.z);
+    const float3 dir = unfoldDir((px - tile * FAR_SIZE - 0.5) / (FAR_SIZE - 2) * 2.0 - 1.0);
+    const float most = Probes[box].w * 1.8;
+    float2 sum = 0.0;
+    float weight = 0.0;
+    const int row = t.x + (t.y + t.z * PROBES.y) * PROBES.x;
+    [loop] for (int k = 0; k < (int)A.y; k++) {
+        const float far = T2.Load(int3(k, row, 0)).a;
+        const float w = pow(max(dot(dir, probeDir(k)), 0.0), 60.0);
+        const float r = min(far < 0.0 ? -far * 0.2 : far, most);
+        sum += float2(r, r * r) * w; weight += w;
+    }
+    const bool fresh = probeFresh(cellOf(t, box));
+    const float2 now = weight > 1e-4 ? sum / weight : fresh ? float2(most, most * most) : old.xy;
+    const float keep = fresh || weight <= 1e-4 ? 0.0 : min(old.w > 0.0 ? 0.93 : 0.0, B.w);
+    return float4(lerp(now, old.xy, keep), 0.0, 1.0);
+}
+/** Points beside a wall see it everywhere and those in it nothing: they step aside. T2 the rays. */
+float4 probeAtPs(Full i) : SV_Target {
+    const int2 tile = (int2)i.pos.xy;
+    const int box = tile.y / PROBES.z;
+    const float4 old = ProbeAt.Load(int3(tile, 0));
+    if (box != (int)A.x) return old;
+    const int3 t = int3(tile.x % PROBES.x, tile.x / PROBES.x, tile.y % PROBES.z);
+    const int row = t.x + (t.y + t.z * PROBES.y) * PROBES.x;
+    const bool fresh = probeFresh(cellOf(t, box));
+    const float gap = Probes[box].w;
+    float inside = 0.0, front = 1e6, back = 1e6;
+    float3 toFront = 0.0, toBack = 0.0;
+    [loop] for (int k = 0; k < (int)A.y; k++) {
+        const float far = T2.Load(int3(k, row, 0)).a;
+        if (far < 0.0) { inside += 1.0; if (-far < back) { back = -far; toBack = probeDir(k); } }
+        else if (far < front) { front = far; toFront = probeDir(k); }
+    }
+    inside /= A.y;
+    float3 at = fresh ? 0.0 : old.xyz;
+    if (inside > 0.25) { if (back < gap * 0.6) at += toBack * (back / gap + 0.12); }        // out through the nearest side
+    else if (front < gap * 0.22) at -= toFront * (0.22 - front / gap) * 0.7;
+    else if (front > gap * 0.4) at *= 0.985;                        // slowly back when there is room
+    return float4(clamp(at, -0.45, 0.45), inside > 0.25 ? 0.0 : 1.0);
+}
+/** The light of the points on what the camera sees, for a level of rays that has no bounced ones. */
+float4 probeSeenPs(Full i) : SV_Target {
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0) return 0.0;
+    const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
+    // the plain side of the surface: of both neighbours the one that lies nearer to it
+    const float2 px = Screen.zw;
+    const float3 r = worldAt(i.uv + float2(px.x, 0), T0.SampleLevel(Point, i.uv + float2(px.x, 0), 0).r) - w, l = w - worldAt(i.uv - float2(px.x, 0), T0.SampleLevel(Point, i.uv - float2(px.x, 0), 0).r);
+    const float3 d = worldAt(i.uv + float2(0, px.y), T0.SampleLevel(Point, i.uv + float2(0, px.y), 0).r) - w, u = w - worldAt(i.uv - float2(0, px.y), T0.SampleLevel(Point, i.uv - float2(0, px.y), 0).r);
+    float3 face = cross(dot(r, r) < dot(l, l) ? r : l, dot(d, d) < dot(u, u) ? d : u);
+    const float len = length(face);
+    face = len > 1e-12 ? face / len : n;
+    if (dot(face, w - CamPos.xyz) > 0.0) face = -face;
+    return float4(probeLight(w, n, face, normalize(CamPos.xyz - w), distanceOf(d0), Around.SampleLevel(Clamp, n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.4), 40.0);
 }

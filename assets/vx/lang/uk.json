@@ -1098,6 +1098,8 @@
   "Without": "Без",
   "Tables of other programs too: import a .cube file.": "Також таблиці інших програм: імпортуйте файл .cube.",
   "Height map": "Карта висот",
-  "Depth of the relief": "Глибина рельєфу"
+  "Depth of the relief": "Глибина рельєфу",
+  "Light of rooms": "Світло приміщень",
+  "Points in the air remember the light around them: it goes on from wall to wall, also where the camera does not look": "Точки в повітрі пам'ятають світло навколо: воно йде від стіни до стіни, навіть там, куди камера не дивиться"
  }
 }

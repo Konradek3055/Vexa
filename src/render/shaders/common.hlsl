@@ -37,6 +37,7 @@ cbuffer Frame : register(b0) {
     float4 AirSun;                  // the sun above the air; w: 1 glass and water mirror by rays
     float4 World;                   // how wet it is, how much life surfaces have, rain, round edges
     float4 NearAt;                  // from where the surroundings were seen (Near in mesh.hlsl); w: 1 they were
+    float4 Probes[2];               // light of rooms (probes.hlsl): the lowest point of both boxes, counted in points; w: metres between them, 0 there are none
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic
@@ -55,6 +56,14 @@ float2 toNdc(float2 uv) { return uv * float2(2.0, -2.0) + float2(-1.0, 1.0); }
 float distanceOf(float depth) { return CamPos.w / max(depth, 1e-7); }       // along the view direction
 float3 worldAt(float2 uv, float depth) { float4 p = mul(InvViewProj, float4(toNdc(uv), depth, 1.0)); return p.xyz / p.w; }
 
+/** Numbers that have nothing to do with each other, for this pixel, frame and purpose (PCG3D, Jarzynski and Olano 2020). */
+float3 chance(float2 px, float frame, uint what) {
+    uint3 v = uint3((uint2)px, (uint)frame + what * 7919u) * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return (v >> 8u) / 16777216.0;
+}
 float hash13(float3 p) { p = frac(p * 0.3183099 + 0.1); p *= 17.0; return frac(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise3(float3 x) {
     float3 i = floor(x), f = frac(x);

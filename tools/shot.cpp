@@ -1,6 +1,7 @@
 // Runs a VX game or a project without a window with the new renderer and saves pictures (PPM).
 // shot game.vx|project.vxp prefix [frames=60] [width=1280] [height=720] [every=60] [api=auto] [quality=2] [edit]
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -92,11 +93,16 @@ static int run(int argc, char** argv) {
         r.quality = vxe::Quality::of(q);
         if (getenv("VXE_PHONE")) r.quality = r.quality.forPhone();
         if (const char* k = getenv("VXE_RAYS")) r.rayWish = atoi(k);
+        if (const char* k = getenv("VXE_RAY_PART")) { const std::string s = k; const bool off = s[0] == '-'; if (const int p = vxe::rayPart(s.substr(off)); p >= 0) r.rayParts.on[p] = !off; }
         if (const char* k = getenv("VXE_SCALE")) r.quality.scale = (float)atof(k);
         if (const char* k = getenv("VXE_UPSCALER")) { r.upscaler = std::string(k) == "fsr" ? vxe::gpu::Upscaler::FSR : std::string(k) == "xess" ? vxe::gpu::Upscaler::XeSS : vxe::gpu::Upscaler::Own; if (!dev->can(r.upscaler)) { for (auto& m : dev->messages) fprintf(stderr, "! %s\n", m.c_str()); fprintf(stderr, "%s does not work here\n", k); return 3; } fprintf(stderr, "%s\n", dev->name(r.upscaler).c_str()); }
         vxe::ViewState view;
         vxe::SceneAssets assets;
         vxe::gpu::Texture* target = dev->texture({W, H, vxe::gpu::Format::RGBA8, 1, 1, vxe::gpu::SAMPLED | vxe::gpu::TARGET, false, "picture"});
+        // VXE_MEAN=64: the average of the last 64 pictures, each with samples of its own, as films are made: what all the quick ways are measured against
+        const int mean = getenv("VXE_MEAN") ? atoi(getenv("VXE_MEAN")) : 0;
+        std::vector<float> sum;
+        if (mean) r.exact = true;
         const auto t0 = std::chrono::steady_clock::now();
         for (int i = 1; i <= frames; i++) {
             eng.frame(1.0f / 60, W, H, fuzz ? player(i, W, H) : vxe::Input());
@@ -104,9 +110,16 @@ static int run(int argc, char** argv) {
             r.follow(eng.frameData(), view);             // what the game itself asked for
             r.draw(view, assets, eng.frameData(), eng.meshes(), eng.textures(), target);
             dev->end();
+            if (mean && i > frames - mean) {
+                std::vector<uint8_t> px;
+                if (!dev->read(target, px)) return 1;
+                sum.resize(px.size());
+                for (size_t k = 0; k < px.size(); k++) sum[k] += std::pow((float)px[k] / 255, 2.2f) / (float)mean;
+            }
             if (i % every == 0 || i == frames) {
                 std::vector<uint8_t> px;
                 if (!dev->read(target, px)) { fprintf(stderr, "read failed\n"); return 1; }
+                if (mean && i == frames) for (size_t k = 0; k < px.size(); k++) px[k] = (uint8_t)(std::pow(std::min(sum[k], 1.0f), 1 / 2.2f) * 255 + 0.5f);
                 char name[512];
                 snprintf(name, sizeof name, "%s_%04d.ppm", argv[2], i);
                 FILE* p = fopen(name, "wb");

@@ -1098,6 +1098,8 @@
   "Without": "Sans",
   "Tables of other programs too: import a .cube file.": "Aussi les tables d'autres programmes : importez un fichier .cube.",
   "Height map": "Carte de hauteurs",
-  "Depth of the relief": "Profondeur du relief"
+  "Depth of the relief": "Profondeur du relief",
+  "Light of rooms": "Lumière des pièces",
+  "Points in the air remember the light around them: it goes on from wall to wall, also where the camera does not look": "Des points dans l'air se souviennent de la lumière autour d'eux : elle passe de mur en mur, même là où la caméra ne regarde pas"
  }
 }

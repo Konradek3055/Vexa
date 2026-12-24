@@ -245,7 +245,7 @@ float contactPs(Full i) : SV_Target {
 float3 mirrorNormal(float4 nr, float2 px) {
     float3 n = normalize(nr.xyz);
     if (nr.w <= 0.08) return n;
-    const float r1 = ign(px, Look.w), r2 = ign(px + 71.0, Look.w);
+    const float r1 = ign(px, Look.w), r2 = chance(px, Look.w, 40).x;
     float3 t, b;
     frameOf(n, t, b);
     const float a = nr.w * nr.w, u = r2 * 0.75, c = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), s = sqrt(1.0 - c * c), phi = r1 * 2.0 * PI;

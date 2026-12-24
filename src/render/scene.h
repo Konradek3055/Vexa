@@ -18,9 +18,9 @@ namespace vxe {
 
 /** The parts of ray tracing. The first four belong to the levels: each -1 as the level has it, 0 off, 1 on, also without a level. The others are extras that no
  *  level and not even path tracing has: they are on only where somebody turned them on. */
-enum RayPart { PartSun, PartLamps, PartReflections, PartLight, PartHaze, PartMirrors, PartGlass, PartCorners, PartSoftLamps, RAY_PARTS };
-struct RayParts { signed char on[RAY_PARTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1}; };
-/** "sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps" → RayPart, or -1. */
+enum RayPart { PartSun, PartLamps, PartReflections, PartLight, PartHaze, PartMirrors, PartGlass, PartCorners, PartSoftLamps, PartRooms, RAY_PARTS };
+struct RayParts { signed char on[RAY_PARTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1}; };
+/** "sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps", "rooms" → RayPart, or -1. */
 int rayPart(const std::string& name);
 enum RayLevel { RaysOff, RaysMinimum, RaysMedium, RaysHigh, RaysUltra, RaysPath };       // Path: the light finds its way over four surfaces in every pixel
 
@@ -35,6 +35,7 @@ struct Quality {
     int rayLevel = 0;
     bool rays = false, raySun = false, rayMirror = false, rayBounce = false;
     bool rayHaze = false, rayMirrors = false, rayGlass = false, rayCorners = false, raySoftLamps = false;      // the extras, see RayPart
+    int probeRays = 0;                  // light of rooms: rays of a point in the air, 0 none; every level from medium on has it unless it is turned off
     int sunRays = 1, bounces = 1;
     int around = 256;                   // size of the cube that mirrors what stands around the camera, 0 none: for mirrors without rays
     float roughMirror = 0;              // how much rougher surfaces may be that still mirror by rays
@@ -70,6 +71,9 @@ public:
     V3 aroundFrom[2];                       // where the surroundings were seen from: the cube that is shown, the one that is being drawn
     int aroundShown = -1, aroundFace = 0;
     float aroundTime = -1e9f;
+    gpu::Texture *probeRays = nullptr, *probeLight[2] = {}, *probeFar[2] = {}, *probeAt[2] = {};         // light of rooms, see probes.hlsl
+    int probeNow = 0, probeTurn = 0, probeLow[2][3] = {};
+    bool probeKnown[2] = {};
     std::vector<float> lastBones;           // rows of the bones of the last frame, and where those of an object begin
     std::unordered_map<uint64_t, int> lastBoneAt;
     bool hasLast = false, fresh = false;    // fresh: the targets of the scene are new, the last picture is not

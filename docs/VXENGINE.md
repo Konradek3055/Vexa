@@ -48,15 +48,15 @@ It is an option of its own beside the quality (toolbar and *Settings → Graphic
 | Level | Rays |
 |---|---|
 | Minimum | shadows of the sun: sharp where things touch, softer with the distance |
-| Medium | and reflections of what is not on the screen, shadows of the 4 most important lamps without a map |
+| Medium | and reflections of what is not on the screen, shadows of the 4 most important lamps without a map, *light of rooms*: points in the air around the camera (two boxes of 16 × 8 × 16) measure what comes from every side, so light goes on from wall to wall, also where the camera does not look |
 | High | and light that surfaces throw at each other (one ray for 2 × 2 pixels), all lamps, 2 rays to the sun |
 | Ultra | a bounced ray for every pixel, 4 rays to the sun, reflections of rougher surfaces too |
 | Path tracing | a switch of its own over the levels, with everything in it: the light is followed over four surfaces from every pixel, every rough surface mirrors by rays. For strong cards and films |
 
-Every part has its own switch, whatever the level is (also when it is *Off*): shadows of the sun, shadows of lamps, reflections, bounced light. The level says how fine they are.
+Every part has its own switch, whatever the level is (also when it is *Off*): shadows of the sun, shadows of lamps, reflections, bounced light, light of rooms. The level says how fine they are.
 Below them are extras that no level has, not even path tracing: *Light in the haze* (shafts of light from the sun and lamps; the scene needs haze), *Mirrors in mirrors*, *Glass and water*
 (they mirror what is not on the screen), *Dark corners* (ambient occlusion by rays) and *Soft shadows of all lamps*. In scripts:
-`ray_option("haze", True)` with sun, lamps, reflections, light, haze, mirrors, glass, corners or soft_lamps.
+`ray_option("haze", True)` with sun, lamps, reflections, light, haze, mirrors, glass, corners, soft_lamps or rooms.
 
 Films have the same rows in the dialog of the video, `vxengine --film … --rays path --ray-options haze,mirrors` and `rays`, `ray_options` of the MCP tool `film_video`. Path tracing wants 64 pictures for a frame or more.
 

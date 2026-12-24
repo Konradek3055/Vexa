@@ -19,7 +19,7 @@ Quality Quality::low() { Quality q; q.level = 0; q.around = 0; q.shadowSize = 10
 Quality Quality::medium() { Quality q; q.level = 1; q.around = 128; q.bounce = false; q.shadowSize = 1536; q.cascades = 3; q.lampSize = 512; q.lampMaps = 8; q.lodPixels = 1.4f; q.grassNear = 28; q.grassFar = 80; q.grassGap = 0.23f; return q; }
 
 int rayPart(const std::string& name) {
-    static const char* const names[RAY_PARTS] = {"sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps"};
+    static const char* const names[RAY_PARTS] = {"sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps", "rooms"};
     for (int i = 0; i < RAY_PARTS; i++) if (name == names[i]) return i;
     return -1;
 }
@@ -46,7 +46,8 @@ Quality Quality::withRays(int n, bool phone, const RayParts& parts) const {
     q.raySun = o.sun > 0;
     q.rayMirror = o.mirror >= 0;
     q.rayBounce = o.bounce > 0;
-    q.rays = q.raySun || q.rayMirror || q.rayBounce || o.lamps > 0 || q.rayHaze || q.rayGlass || q.rayCorners;
+    q.rays = q.raySun || q.rayMirror || q.rayBounce || parts.on[PartRooms] > 0 || o.lamps > 0 || q.rayHaze || q.rayGlass || q.rayCorners;
+    q.probeRays = parts.on[PartRooms] == 0 || !q.rays || (n < RaysMedium && parts.on[PartRooms] < 1) ? 0 : phone ? 32 : n >= RaysUltra ? 128 : n >= RaysHigh ? 96 : 64;
     if (q.rayHaze) q.haze = true;
     if (q.rayCorners) q.occlusion = true;
     if (q.rayMirror) q.reflections = true;
@@ -84,7 +85,7 @@ struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 struct FrameBlock {                     // the same as Frame in shaders/common.hlsl
     M4 view, viewProj, invViewProj, viewProjStill, prevViewProj, cascade[4];
     float cascadeEnd[4], cascadeTexel[4];
-    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world, around;
+    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world, around, probes[2];
 };
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
@@ -292,7 +293,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -352,7 +353,7 @@ void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH) 
         v.shadeNew = make(Format::RGBA16F, w, h, "sunlight: new");
         v.shadeCalm = make(Format::RGBA16F, w, h, "sunlight: smooth");
     }
-    if (quality.rayBounce || quality.bounce) {
+    if (quality.rayBounce || quality.bounce || quality.probeRays) {
         const int hw = (w + quality.raysPart - 1) / quality.raysPart, hh = (h + quality.raysPart - 1) / quality.raysPart;
         for (int i = 0; i < 2; i++) { v.bounce[i] = make(COLOR, hw, hh, "bounced light"); v.bounceMeta[i] = make(Format::RGBA16F, hw, hh, "bounced light: where"); }
         v.bounceNew = make(COLOR, hw, hh, "bounced light: new");
@@ -1112,7 +1113,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, (float)(v.now % 64)};
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
-    const bool bounced = quality.rayBounce || quality.bounce, sunRays = quality.raySun && sunny && fd.shadowMap;
+    const bool rooms = quality.probeRays && quality.rays, bounced = quality.rayBounce || quality.bounce || rooms, sunRays = quality.raySun && sunny && fd.shadowMap;
     fb.more = {bounced ? 1.0f : 0.0f, v.hasLast ? v.lastTime : fd.time, sunRays ? 1.0f : 0.0f, quality.roughMirror};
     fb.clusterScale = {(float)TILES_X / (float)W, (float)TILES_Y / (float)H, zk, -std::log(zNear) * zk};
     dev.constants(0, &fb, sizeof fb);
@@ -1208,6 +1209,46 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     const bool near = fb.around.w > 0;
 
+    // ---- the light of rooms: points in the air measure what comes from every side
+    Texture *roomLight = black, *roomFar = black, *roomAt = black;
+    if (rooms) {
+        const int nx = 16, ny = 8, nz = 16, points = nx * ny * nz, rays = quality.probeRays;
+        static const float GAP[2] = {1.25f, 5};
+        if (v.probeRays && v.probeRays->d.w != rays) { dev.destroy(v.probeRays); v.probeRays = nullptr; }
+        if (!v.probeRays) v.probeRays = dev.texture({rays, points, COLOR, 1, 1, SAMPLED | TARGET, false, "light of rooms: rays"});
+        if (!v.probeLight[0]) {
+            for (int i = 0; i < 2; i++) { v.probeLight[i] = dev.texture({nx * ny * 8, nz * 2 * 8, COLOR, 1, 1, SAMPLED | TARGET, false, "light of rooms"}); v.probeFar[i] = dev.texture({nx * ny * 12, nz * 2 * 12, COLOR, 1, 1, SAMPLED | TARGET, false, "light of rooms: distances"}); v.probeAt[i] = dev.texture({nx * ny, nz * 2, COLOR, 1, 1, SAMPLED | TARGET, false, "light of rooms: places"}); }
+            v.probeKnown[0] = v.probeKnown[1] = false;
+        }
+        const bool begin = !v.probeKnown[0] || !v.probeKnown[1] || std::fabs(fd.camPos.x / GAP[0] - (float)(v.probeLow[0][0] + nx / 2)) > 6 || std::fabs(fd.camPos.y / GAP[0] - (float)(v.probeLow[0][1] + ny / 2)) > 4 || std::fabs(fd.camPos.z / GAP[0] - (float)(v.probeLow[0][2] + nz / 2)) > 6;
+        // new points know nothing: the first picture asks more often, a film has to be right at once
+        const int times = begin ? (exact ? 24 : 6) : 1;
+        for (int n = 0; n < times; n++) {
+            const int box = v.probeTurn++ & 1;
+            const int c[3] = {(int)std::floor(fd.camPos.x / GAP[box]) - nx / 2, (int)std::floor(fd.camPos.y / GAP[box]) - ny / 2, (int)std::floor(fd.camPos.z / GAP[box]) - nz / 2};
+            int old[3];
+            for (int i = 0; i < 3; i++) { old[i] = v.probeLow[box][i]; v.probeLow[box][i] = c[i]; }
+            const bool fresh = !v.probeKnown[box];
+            v.probeKnown[box] = true;
+            fb.probes[box] = {(float)c[0], (float)c[1], (float)c[2], GAP[box]};
+            fb.probes[!box] = {(float)v.probeLow[!box][0], (float)v.probeLow[!box][1], (float)v.probeLow[!box][2], v.probeKnown[!box] ? GAP[!box] : 0};
+            if (!v.probeKnown[0]) fb.probes[0].w = GAP[0];
+            dev.constants(0, &fb, sizeof fb);
+            Texture *light = v.probeLight[v.probeNow], *far = v.probeFar[v.probeNow], *stand = v.probeAt[v.probeNow];
+            const float k[16] = {(float)box, (float)rays, (float)(v.probeTurn % 4096), fresh ? 1.0f : 0.0f, (float)old[0], (float)old[1], (float)old[2], 0.965f};
+            std::vector<View> in(16);
+            in[3] = far; in[4] = light; in[5] = skyBlur; in[6] = black; in[7] = own->rayColors; in[8] = skyDiffuse; in[9] = stand; in[11] = lights.b;
+            full("probeRaysPs", in, k, sizeof k, {v.probeRays}, COLOR, Blend::Off, "light of rooms");
+            std::vector<View> g(16);
+            g[2] = v.probeRays; g[3] = far; g[4] = light; g[9] = stand;
+            v.probeNow ^= 1;
+            full("probeLightPs", g, k, sizeof k, {v.probeLight[v.probeNow]}, COLOR, Blend::Off, "light of rooms");
+            full("probeFarPs", g, k, sizeof k, {v.probeFar[v.probeNow]}, COLOR, Blend::Off, "light of rooms");
+            full("probeAtPs", g, k, sizeof k, {v.probeAt[v.probeNow]}, COLOR, Blend::Off, "light of rooms");
+        }
+        roomLight = v.probeLight[v.probeNow]; roomFar = v.probeFar[v.probeNow]; roomAt = v.probeAt[v.probeNow];
+    }
+
     // ---- depth, normals, motion
     {
         PassDesc p;
@@ -1241,13 +1282,18 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const float k[16] = {0.35f, 12};
         full("contactPs", {v.depth, v.normal}, k, sizeof k, {v.contact}, Format::R8, Blend::Off, "contact shadows");
     }
-    if (bounced) {
+    if (rooms && !quality.rayBounce) {
+        std::vector<View> in(16);
+        in[0] = v.depth; in[1] = v.normal; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[8] = skyDiffuse;
+        const float k[16] = {};
+        full("probeSeenPs", in, k, sizeof k, {v.bounceFull}, COLOR, Blend::Off, "light of rooms");
+    } else if (bounced) {
         Texture *before = v.bounce[(v.now + 1) & 1], *beforeMeta = v.bounceMeta[(v.now + 1) & 1], *now = v.bounce[v.now & 1], *meta = v.bounceMeta[v.now & 1];
         const float bw = (float)now->d.w, bh = (float)now->d.h;
         float k[16] = {v.hasLast && !v.fresh ? 1.0f : 0.0f, (float)quality.bounces, quality.rayLevel == RaysPath ? 72.0f : 26.0f, exact ? 1.0f : 0.0f, bw, bh};
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[5] = skyBlur; in[6] = before; in[8] = skyDiffuse;
-        if (quality.rayBounce) { in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.last;
+        if (quality.rayBounce) { in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[7] = own->rayColors; in[11] = lights.b; } else in[2] = v.last;
         full(quality.rayBounce ? "bouncePs" : "bounceScreenPs", in, k, sizeof k, {v.bounceNew}, COLOR, Blend::Off, "bounced light");
         {
             PassDesc p;
@@ -1286,10 +1332,10 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         full("edgeBlurPs", {v.depth, v.aoRaw}, b, sizeof b, {v.ao}, Format::R8, Blend::Off, "ambient occlusion");
     }
     if (mirror) {
-        const float k[16] = {quality.level > 1 ? 40.0f : 24.0f, bounced ? 1.0f : 0.0f, quality.rayMirrors ? 4.0f : 0.0f};
+        const float k[16] = {quality.level > 1 ? 40.0f : 24.0f, quality.rayBounce || (bounced && !rooms) ? 1.0f : 0.0f, quality.rayMirrors ? 4.0f : 0.0f};
         if (quality.rayMirror) {
             std::vector<View> in(16);
-            in[0] = v.depth; in[1] = v.normal; in[2] = v.last; in[5] = skyBlur; in[6] = bounced ? v.bounce[(v.now + 1) & 1] : black; in[7] = own->rayColors; in[8] = skyDiffuse; in[11] = lights.b;
+            in[0] = v.depth; in[1] = v.normal; in[2] = v.last; in[5] = skyBlur; in[6] = quality.rayBounce || (bounced && !rooms) ? v.bounce[(v.now + 1) & 1] : black; in[7] = own->rayColors; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[8] = skyDiffuse; in[11] = lights.b;
             full("reflectRayPs", in, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
         } else full("reflectPs", {v.depth, v.normal, v.last}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
         // rough surfaces have one ray for a pixel: neighbours help
@@ -1362,7 +1408,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const float k[16] = {quality.level > 1 ? 24.0f : 12.0f, std::min(120.0f, reach), quality.level > 1 ? 24.0f : quality.level ? 8.0f : 0.0f};
         if (quality.rayHaze) {
             std::vector<View> in(16);
-            in[0] = v.depth; in[7] = own->rayColors; in[11] = lights.b;
+            in[0] = v.depth; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[7] = own->rayColors; in[11] = lights.b;
             full("hazeRayPs", in, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze by rays");
         } else { std::vector<View> in(16); in[0] = v.depth; in[1] = lampMap; in[4] = sunMap; in[11] = lights.b; in[15] = lampMatrix.b; full("hazePs", in, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze"); }
         const float b[16] = {1 / (float)v.haze->d.w, 1 / (float)v.haze->d.h};

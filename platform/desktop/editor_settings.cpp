@@ -37,7 +37,7 @@ bool toggle(const char* id, bool* on) {
     return hit;
 }
 
-static const char* const RAY_KEYS[RAY_PARTS] = {"ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps"};
+static const char* const RAY_KEYS[RAY_PARTS] = {"ray_on_sun", "ray_on_lamps", "ray_on_mirror", "ray_on_light", "ray_on_haze", "ray_on_mirrors", "ray_on_glass", "ray_on_corners", "ray_on_soft_lamps", "ray_on_rooms"};
 
 void loadRays(SceneRenderer& r) {
     const Json& j = settings();
@@ -63,12 +63,13 @@ bool rayRows(int& level, RayParts& parts, int quality, float at, float width) {
     int now = std::clamp(path ? 5 : level + 1, skip, 5) - skip;
     if (ImGui::Combo("##rays", &now, names + skip, 6 - skip)) {
         level = now + skip - 1;
-        for (int i = 0; i <= PartLight; i++) parts.on[i] = -1;                  // a level begins with its own parts
+        for (int i = 0; i <= PartLight; i++) parts.on[i] = -1;
+        parts.on[PartRooms] = -1;                                               // a level begins with its own parts
         ch = true;
     }
     tip(quality < 0 ? "How many rays there are" : "How many rays there are. By the quality: High when the quality is Ultra, otherwise none");
     const Quality all = Quality().withRays(level < 0 ? quality >= 3 ? 3 : 0 : level, false, parts);
-    const bool has[RAY_PARTS] = {all.raySun, all.rayLamps > 0, all.rayMirror, all.rayBounce, all.rayHaze, all.rayMirrors, all.rayGlass, all.rayCorners, all.raySoftLamps};
+    const bool has[RAY_PARTS] = {all.raySun, all.rayLamps > 0, all.rayMirror, all.rayBounce, all.rayHaze, all.rayMirrors, all.rayGlass, all.rayCorners, all.raySoftLamps, all.probeRays > 0};
     static const struct { const char *name, *help; } rows[RAY_PARTS] = {
         {"Shadows of the sun", "Sharp where they begin, softer farther away. Off: shadow maps"},
         {"Shadows of lamps", "Lamps that have no shadow map cast shadows too"},
@@ -78,8 +79,10 @@ bool rayRows(int& level, RayParts& parts, int quality, float at, float width) {
         {"Mirrors in mirrors", "What is seen in a mirror mirrors too, up to five times. Turns the reflections on"},
         {"Glass and water", "Clear glass and water mirror what is around them, also what is not on the screen"},
         {"Dark corners", "Ambient occlusion by rays: also from what the camera does not see"},
-        {"Soft shadows of all lamps", "Every lamp has rays instead of a shadow map: soft far from the thing, sharp near it"}};
-    for (int i = 0; i < RAY_PARTS; i++) {
+        {"Soft shadows of all lamps", "Every lamp has rays instead of a shadow map: soft far from the thing, sharp near it"},
+        {"Light of rooms", "Points in the air remember the light around them: it goes on from wall to wall, also where the camera does not look"}};
+    static const int order[RAY_PARTS] = {PartSun, PartLamps, PartReflections, PartLight, PartRooms, PartHaze, PartMirrors, PartGlass, PartCorners, PartSoftLamps};
+    for (const int i : order) {
         if (i == PartHaze) { ImGui::EndDisabled(); ImGui::Dummy(ImVec2(0, 2)); ImGui::TextDisabled("Extras that no level has, not even path tracing"); }
         bool on = has[i];
         ImGui::PushID(i);

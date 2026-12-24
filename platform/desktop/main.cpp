@@ -237,7 +237,7 @@ static int runApi(const std::string& path, const std::vector<std::string>& args,
 
 /** --film project.vxp name out.mp4 [--size 1920x1080] [--samples 16] [--careful] [--fps 30] [--shutter 180] [--quality 85] [--level 2] [--rays path] [--from 0] [--to 5] [--d3d12 …]: a film of a project as a video, without a window. */
 static int makeFilm(const std::vector<std::string>& args) {
-    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png [--size 1920x1080] [--samples 16] [--careful] [--fps 30] [--shutter 180] [--quality 85] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
+    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png [--size 1920x1080] [--samples 16] [--careful] [--fps 30] [--shutter 180] [--quality 85] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,rooms,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
     FilmOrder o;
     o.name = args[1];
     o.out = args[2];
