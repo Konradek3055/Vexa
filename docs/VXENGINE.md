@@ -326,7 +326,10 @@ A project is a *game* or a *film* (`"kind": "game"` or `"film"` in the file), an
 - **Make a video**: MP4 with H.264, H.265 or AV1 (by the encoder of the card on Windows; else through ffmpeg), GIF, AVI, PNG pictures with a WAV; with ffmpeg on the PC or `ffmpeg.exe` beside the program also ProRes (.mov), VP9 (.webm) and FFV1 (.mkv). Frames in which nothing moves are made of fewer pictures. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
 - H.264, H.265 and AV1 are made by the graphics card (NVIDIA, AMD or Intel) when it has an encoder for them, otherwise by the processor. The line at the end of the export says which it was.
 - Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--codec h265] [--from s] [--to s]`.
-- A frame is ready when more pictures change nothing one can see (measured on the card), so that `samples` is the most it takes; `--careful` makes them all.
+- A frame is ready when more pictures change nothing one can see (measured on the card), so that `samples` is the most it takes. `--effort draft|fast|good|all` says how sure that has to be; `all` makes every picture.
+- A frame in which nothing at all is different from the one before is not made again. Clouds, rain, water, grass in the wind and moving things are differences.
+- `.png` and `.jpg` write a picture for every frame. When that is stopped, `--resume` (in the window: "Resume the interrupted render") goes on, as long as neither the project nor the choices have changed. `.wav` is only the sound.
+- `--megabytes 50` makes a file of about that size. Several videos can wait in a list, and the computer can turn itself off afterwards.
 - In games: `play_film(name, loop=False, start=0, camera=True)`, `stop_film()`, `film_time()`, `film_playing()`, and the hook `on_film_end(name)`.
 
 Keys: Space plays, arrows go by a frame (Shift: ten), Ctrl+arrows from key to key, Home and End, K makes a key.
@@ -339,6 +342,8 @@ in the settings folder; keep a copy of it, because Android takes an update only 
 
 A small game for a PC is one file. From 500 MB on (or when "A folder with data" is chosen) it is a folder: the program, and beside it `data` with files of at most 1 GB.
 What several files have in common, such as a texture that ten models carry, lies there once, and what can be packed is packed. The folder is copied as a whole.
+
+"Maximum texture size" makes larger pictures smaller in the finished game, also those inside of `.glb` files; the project is not changed. On Android it is 2048 unless another size is chosen.
 
 ## Portable version
 

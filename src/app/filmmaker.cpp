@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <tuple>
 
@@ -220,6 +221,28 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     VideoOptions v;
     v.width = order.width; v.height = order.height; v.fps = order.fps; v.quality = order.quality; v.codec = order.codec; v.rate = audio::RATE;
     if (order.sound) v.sound = filmSound(film, [&](const std::string& n) { std::vector<uint8_t> b; return eng->readAsset(n, b) ? std::make_shared<const std::vector<uint8_t>>(std::move(b)) : nullptr; }, order.from, order.to);
+    v.encoder = order.encoder; v.megabytes = order.megabytes; v.frames = total;
+    least = order.effort == FilmOrder::Draft ? 4 : order.effort == FilmOrder::Fast || !r.quality.rays ? 8 : 16;
+    const bool pictures = order.out.size() > 4 && (order.out.ends_with(".png") || order.out.ends_with(".jpg"));
+    if (pictures) {
+        // what the pictures were made from lies beside them until all are there: only the same film with the same choices goes on where it was left
+        job = order.out.substr(0, order.out.size() - 4) + ".unfinished";
+        Json p = project;
+        p.remove("editor");
+        char choices[320];
+        std::string parts;
+        for (signed char x : order.rayParts.on) parts += (char)('1' + x);
+        snprintf(choices, sizeof choices, "%d %d %d %.6f %.6f %.6f %.6f %d %d %d %d %s", order.width, order.height, order.samples, order.fps, order.shutter, order.from, order.to, order.level, order.rays, order.quality, order.effort, parts.c_str());
+        const std::string mine = std::string(choices) + "\n" + std::to_string(std::hash<std::string>{}(order.name + p.dump()));
+        std::string before;
+        if (std::ifstream f(fs::u8path(job), std::ios::binary); f) before.assign(std::istreambuf_iterator<char>(f), {});
+        std::error_code ec;
+        if (order.resume && before == mine) while (ready < total && fs::exists(fs::u8path(pictureName(order.out, ready + 1)), ec)) ready++;
+        if (ready) ready--;                                     // the last one may be only half written
+        fs::create_directories(fs::u8path(job).parent_path(), ec);
+        std::ofstream(fs::u8path(job), std::ios::binary) << mine;
+    }
+    if (order.out.ends_with(".wav")) ready = total;                // the sound is mixed already, nobody looks at pictures
     video = openVideo(order.out, std::move(v), err);
     if (!video) { done = true; return; }
     using namespace gpu;
@@ -246,7 +269,7 @@ void FilmMaker::cancel() {
     video->close();
     video.reset();
     std::error_code ec;
-    if (order.out.size() > 4 && order.out.substr(order.out.size() - 4) != ".png") fs::remove(fs::u8path(order.out), ec);
+    if (order.out.size() > 4 && job.empty()) fs::remove(fs::u8path(order.out), ec);
     if (err.empty()) err = "Stopped";
 }
 
@@ -272,6 +295,43 @@ void FilmMaker::draw(double t, const FilmSample& s) {
     r.draw(view, assets, fd, eng->meshes(), eng->textures(), one);
 }
 
+/** Everything that a picture at this moment is made of, as a number. */
+uint64_t FilmMaker::looksLike(double t) {
+    t = std::clamp(t, 0.0, film.length);
+    eng->holdFilm(film, t, true);
+    eng->setTime(t);
+    eng->frame(0, order.width, order.height, Input());
+    // The lists count by what is in them, all the rest by its bytes: a new field that nobody thought of here makes two frames different and never the same
+    const FrameData& fd = eng->frameData();
+    std::vector<uint8_t> rest((const uint8_t*)&fd, (const uint8_t*)(&fd + 1));           // not a copy of the thing: its gaps would hold whatever lay there
+    const auto leave = [&](const void* p, size_t n) { memset(rest.data() + ((const uint8_t*)p - (const uint8_t*)&fd), 0, n); };
+    uint64_t h = 1469598103934665603ull;
+    const auto add = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (; n >= 8; n -= 8, b += 8) { uint64_t v; memcpy(&v, b, 8); h = (h ^ v) * 1099511628211ull; h ^= h >> 29; } for (; n; n--, b++) h = (h ^ *b) * 1099511628211ull; };
+    const auto list = [&](const auto& v) { const uint64_t n = v.size(); add(&n, sizeof n); if (n) add(v.data(), n * sizeof v[0]); leave(&v, sizeof v); };
+    bool runs = fd.clouds > 0 || fd.rain > 0 || fd.wet > 0;             // what goes on with the time alone
+    for (const Item3D& it : fd.items) runs |= it.mat.kind == 2;
+    for (const Ground& g : fd.grounds) runs |= g.grass > 0;
+    for (const Canvas& c : fd.canvases) runs |= c.now;
+    if (runs) return 0;
+    leave(&fd.canvases, sizeof fd.canvases);
+    leave(&fd.time, sizeof fd.time);
+    list(fd.items); list(fd.shadows); list(fd.particles); list(fd.puffs); list(fd.tris2d); list(fd.batches2d); list(fd.bones); list(fd.lights); list(fd.grounds); list(fd.lines); list(fd.lineColors);
+    add(rest.data(), rest.size());
+    return h ? h : 1;
+}
+
+/** The same number for the whole time that the shutter is open, or 0. */
+uint64_t FilmMaker::stillness(double t) {
+    const double open = order.shutter / 360 / order.fps;
+    uint64_t h = 0;
+    for (double s : {-0.5, 0.5, 0.0, -0.25, 0.25}) {
+        const uint64_t x = looksLike(film.sameShot(t, t + s * open));
+        if (!x || (h && x != h)) return 0;
+        h = x;
+    }
+    return h;
+}
+
 /** Would more pictures still change the frame? All of them are compared with every second one: that difference is as large as what is still wrong. */
 bool FilmMaker::settled() {
     if (!dev.read(doubt, px) || px.empty()) return false;
@@ -280,23 +340,34 @@ bool FilmMaker::settled() {
     for (size_t i = 0; i < blocks; i++) count[px[i * 4]]++;
     const auto above = [&](int v) { size_t n = 0; for (int i = v; i < 256; i++) n += (size_t)count[i]; return n; };
     // 32 = one of the 256 steps of a screen. One block in a hundred may be off by more than 1.7 of them, one in a thousand by more than 3.5; light by rays leaves grain on even walls, which is seen sooner
-    const int off = r.quality.rays ? 34 : 55;
+    const int off = (int)((r.quality.rays ? 34 : 55) * (order.effort == FilmOrder::Draft ? 2.6 : order.effort == FilmOrder::Fast ? 1.6 : 1.0));
     return above(off) <= blocks / 100 + 1 && above(off * 2) <= blocks / 1000 + 1;
 }
 
 bool FilmMaker::work(double budget) {
     const double until = clockNow() + budget;
     while (!done) {
-        if (!dev.begin(false)) return true;
         const double t = order.from + now / order.fps;
-        if (now == 0 && sample == 0) for (int i = 0; i < 3; i++) draw(t, {});                  // sky, light and reflections from the first picture on
+        if (sample == 0 && now < ready) { now++; there++; video->skip(); if (now >= total) finish(); if (clockNow() >= until) break; continue; }
+        if (sample == 0) {
+            const uint64_t was = std::exchange(still, stillness(t));
+            if (still && still == was) {                                                        // nothing has changed: the frame before is this one, too
+                if (grain > 0) { if (!dev.begin(false)) { still = 0; return true; } r.develop(sum, shown, grain, now); dev.end(); }
+                same++;
+                keep();
+                if (clockNow() >= until) break;
+                continue;
+            }
+        }
+        if (!dev.begin(false)) { if (sample == 0) still = 0; return true; }
+        if (sample == 0 && !warm) for (int i = 0; i < 3; i++) draw(t, {}), warm = true;     // sky, light and reflections from the first picture on
         if (sample == 0) moves = false;
         r.holdShadows = sample > 0;
-        const bool measured = !order.careful && order.samples > 8;
-        if (sample == 0) look = std::max(r.quality.rays ? 16 : 8, needed * 3 / 4) & ~1;
+        const bool measured = order.effort < FilmOrder::All && order.samples > least;
+        if (sample == 0) look = std::max(least, needed * 3 / 4) & ~1;
         draw(t, measured ? filmSampleOn(sample) : filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
         r.gather(sum, one, 1, sample == 0);
-        const int enough = order.careful || moves || r.quality.rays ? order.samples : std::min(order.samples, 24);        // only edges have to become smooth
+        const int enough = order.effort == FilmOrder::All || moves || r.quality.rays ? order.samples : std::min(order.samples, 24);        // only edges have to become smooth
         if (measured && std::popcount((unsigned)sample) % 2 == 0) r.gather(half, one, 1, sample == 0);
         bool whole = ++sample >= enough;
         const bool asks = measured && !whole && sample >= look && sample % 2 == 0;
@@ -313,23 +384,31 @@ bool FilmMaker::work(double budget) {
             made += sample;
             needed = sample;
             sample = 0;
-            if (!dev.read(shown, px)) { err = "The picture cannot be read from the graphics card"; cancel(); break; }
-            if (!video->frame(px.data())) { err = video->error; cancel(); break; }
-            if (++now >= total) {
-                err = video->close();
-                says = video->by;
-                video.reset();
-                done = true;
-            }
+            keep();
         }
         if (clockNow() >= until) break;
     }
     return !done;
 }
 
+/** The finished frame goes into the file. */
+void FilmMaker::keep() {
+    if (!dev.read(shown, px)) { err = "The picture cannot be read from the graphics card"; cancel(); return; }
+    if (!video->frame(px.data())) { err = video->error; cancel(); return; }
+    if (++now >= total) finish();
+}
+
+void FilmMaker::finish() {
+    err = video->close();
+    says = video->by;
+    video.reset();
+    done = true;
+    if (!job.empty()) { std::error_code ec; fs::remove(fs::u8path(job), ec); }
+}
+
 double FilmMaker::seconds() const { return clockNow() - began; }
 double FilmMaker::left() const {
-    const double part = ((double)now + (double)sample / std::max(1, std::max(needed, sample + 1))) / std::max(1, total);
+    const double part = ((double)(now - there) + (double)sample / std::max(1, std::max(needed, sample + 1))) / std::max(1, total - there);
     return part > 0.001 ? seconds() / part * (1 - part) : 0;
 }
 

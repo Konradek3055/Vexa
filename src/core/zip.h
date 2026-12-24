@@ -38,6 +38,10 @@ public:
     explicit ZipWriter(std::ostream& o);
     /** align: where the bytes of a stored file begin (Android maps them from the file). */
     void add(const std::string& name, const std::string& data, bool pack, uint32_t align = 4);
+    /** The same in two steps: packing is the slow one and can be done for several files at once. */
+    struct Packed { std::string bytes; uint32_t size = 0, crc = 0; uint16_t method = 0; };
+    static Packed packed(const std::string& data, bool pack);
+    void add(const std::string& name, const Packed& p, uint32_t align = 4);
     /** An entry of another ZIP, still packed. */
     void copy(const ZipReader::Entry& e, const std::string& raw, uint32_t align = 4);
     /** The table of contents, not written yet: an Android signature stands before it. `after`: how many bytes will stand between. */

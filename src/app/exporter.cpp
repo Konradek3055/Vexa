@@ -8,11 +8,14 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <set>
 
+#include "../core/parallel.h"
 #include "../core/png.h"
 #include "../core/sign.h"
 #include "../core/zip.h"
 #include "project.h"
+#include "video.h"
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -20,6 +23,11 @@
 #endif
 
 namespace fs = std::filesystem;
+
+namespace vx {
+std::string deflateRaw(const std::string& d, int level);
+uint32_t crcOf(const std::string& d, uint32_t before);
+}
 
 namespace vxe::exporter {
 
@@ -351,15 +359,120 @@ std::string androidManifest(const std::string& in, const Options& o, std::string
 
 // ---------------------------------------------------------------------------------------------- the files of the game
 
-/** Calls `f` with every file of the game. */
-std::string files(const Json& project, const fs::path& path, const Options& o, const std::function<std::string(const std::string&, const std::string&)>& f) {
+/** A PNG that is really packed (the one in png.h is only for speed). */
+std::string pngOf(const std::vector<uint8_t>& rgba, int w, int h, bool alpha) {
+    const size_t c = alpha ? 4 : 3, row = (size_t)w * c;
+    std::string raw;
+    raw.reserve((row + 1) * (size_t)h);
+    std::vector<uint8_t> now(row), before(row, 0), tried(row), best(row);
+    for (int y = 0; y < h; y++) {
+        for (size_t x = 0; x < (size_t)w; x++) for (size_t k = 0; k < c; k++) now[x * c + k] = rgba[((size_t)y * (size_t)w + x) * 4 + k];
+        long long least = -1;
+        int kind = 0;
+        for (int f : {0, 1, 2, 4}) {                            // what is left after guessing from the neighbours: the smaller, the better it packs
+            long long sum = 0;
+            for (size_t i = 0; i < row; i++) {
+                const int a = i >= c ? now[i - c] : 0, b = before[i], d = i >= c ? before[i - c] : 0, p = a + b - d, pa = std::abs(p - a), pb = std::abs(p - b), pd = std::abs(p - d);
+                const int guess = f == 0 ? 0 : f == 1 ? a : f == 2 ? b : pa <= pb && pa <= pd ? a : pb <= pd ? b : d;
+                tried[i] = (uint8_t)(now[i] - guess);
+                sum += std::abs((int)(int8_t)tried[i]);
+            }
+            if (least < 0 || sum < least) { least = sum; kind = f; best = tried; }
+        }
+        raw += (char)kind;
+        raw.append((const char*)best.data(), row);
+        std::swap(now, before);
+    }
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < raw.size(); i++) { a = (a + (uint8_t)raw[i]) % 65521; b = (b + a) % 65521; }
+    std::string out("\x89PNG\r\n\x1a\n", 8);
+    const auto big = [](uint32_t v) { std::string t; for (int k = 24; k >= 0; k -= 8) t += (char)(v >> k); return t; };
+    const auto chunk = [&](const std::string& n, const std::string& d) { out += big((uint32_t)d.size()) + n + d + big(vx::crcOf(n + d, 0)); };
+    chunk("IHDR", big((uint32_t)w) + big((uint32_t)h) + (char)8 + (char)(alpha ? 6 : 2) + std::string(3, 0));
+    chunk("IDAT", std::string("\x78\x9c", 2) + vx::deflateRaw(raw, 6) + big(b << 16 | a));
+    chunk("IEND", "");
+    return out;
+}
+
+/** A picture whose longer side is at most `most`: every pixel is the mean of a square of them. Empty: it stays as it is. */
+std::string smaller(const std::string& name, const std::string& d, int most) {
+    const bool jpg = d.size() > 3 && !d.compare(0, 2, "\xFF\xD8"), png = d.size() > 8 && !d.compare(1, 3, "PNG");
+    if (!jpg && !png) return "";
+    TextureData t;
+    std::string err;
+    if (!assets::decodeImage(std::vector<uint8_t>(d.begin(), d.end()), t, err) || std::max(t.w, t.h) <= most) return "";
+    int k = 1;
+    while (std::max(t.w, t.h) / k > most) k *= 2;                       // halves, so that what repeats still fits
+    const int w = std::max(1, t.w / k), h = std::max(1, t.h / k);
+    const std::vector<uint8_t>& px = t.rgba.all();
+    std::vector<uint8_t> o((size_t)w * (size_t)h * 4);
+    bool alpha = false;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        uint64_t sum[3] = {}, part = 0;
+        for (int j = 0; j < k; j++) for (int i = 0; i < k; i++) {
+            const uint8_t* p = &px[((size_t)std::min(y * k + j, t.h - 1) * (size_t)t.w + (size_t)std::min(x * k + i, t.w - 1)) * 4];
+            const uint64_t weight = p[3] + 1ull;                        // what cannot be seen gives next to no colour
+            for (int c = 0; c < 3; c++) sum[c] += p[c] * weight;
+            part += weight;
+        }
+        uint8_t* q = &o[((size_t)y * (size_t)w + (size_t)x) * 4];
+        const uint64_t n = (uint64_t)k * (uint64_t)k;
+        for (int c = 0; c < 3; c++) q[c] = (uint8_t)((sum[c] + part / 2) / part);
+        q[3] = (uint8_t)((part - n + n / 2) / n);
+        alpha |= q[3] < 255;
+    }
+    const std::string out = jpg ? jpeg(o.data(), w, h, 92) : pngOf(o, w, h, alpha);
+    (void)name;
+    return out.size() < d.size() ? out : "";
+}
+
+/** The same for all pictures inside of a GLB. */
+std::string smallerGlb(const std::string& d, int most) {
+    if (d.size() < 28 || d.compare(0, 4, "glTF")) return "";
+    const uint64_t text = g32(d, 12), bin = 28 + text;
+    if (bin > d.size() || d.compare(16, 4, "JSON")) return "";
+    Json j;
+    try { j = Json::parse(d.substr(20, (size_t)text)); } catch (std::exception&) { return ""; }
+    std::map<size_t, std::string> fresh;
+    for (Json& i : j.ref("images").items()) {
+        if (!i["bufferView"].isNum()) continue;
+        const size_t v = (size_t)i["bufferView"].num();
+        if (v >= j["bufferViews"].size() || fresh.count(v)) continue;
+        const Json& q = j["bufferViews"][v];
+        const double at = q["byteOffset"].num(0), n = q["byteLength"].num(0);
+        if (q["buffer"].num(0) != 0 || at < 0 || n < 1 || (double)bin + at + n > (double)d.size()) return "";
+        if (std::string s = smaller("", d.substr((size_t)bin + (size_t)at, (size_t)n), most); !s.empty()) fresh[v] = std::move(s);
+    }
+    if (fresh.empty()) return "";
+    std::string b;
+    size_t v = 0;
+    for (Json& q : j.ref("bufferViews").items()) {
+        const double at = q["byteOffset"].num(0), n = q["byteLength"].num(0);
+        if (q["buffer"].num(0) != 0 || at < 0 || (double)bin + at + n > (double)d.size()) return "";       // something else than what is made here: hands off
+        while (b.size() % 8) b += (char)0;
+        const auto f = fresh.find(v++);
+        q.set("byteOffset", (double)b.size());
+        if (f != fresh.end()) { q.set("byteLength", (double)f->second.size()); b += f->second; } else b.append(d, (size_t)bin + (size_t)at, (size_t)n);
+    }
+    while (b.size() % 4) b += (char)0;
+    if (j["buffers"].size() != 1) return "";
+    j.ref("buffers").at(0).set("byteLength", (double)b.size());
+    std::string t = j.dump(), out = "glTF";
+    while (t.size() % 4) t += ' ';
+    p32(out, 2); p32(out, (uint32_t)(28 + t.size() + b.size())); p32(out, (uint32_t)t.size()); out += "JSON"; out += t; p32(out, (uint32_t)b.size()); out += std::string("BIN\0", 4); out += b;
+    return out;
+}
+
+using Files = std::vector<std::pair<std::string, std::string>>;
+/** Calls `f` with all files of the game, some at a time: they are read, made smaller and packed on all cores. */
+std::string files(const Json& project, const fs::path& path, const Options& o, int most, const std::function<std::string(Files&)>& f) {
     Json p = project;
     p.set("export", o.json());
     // where a model came from is nobody's business but that of its maker
     std::vector<std::string> made;
     for (auto& [n, a] : p["assets"].fields()) if (a.has("source")) made.push_back(n);
     for (const std::string& n : made) { p.ref("assets").ref(n).remove("source"); p.ref("assets").ref(n).remove("source_time"); }
-    if (std::string e = f("game.vxp", p.dump()); !e.empty()) return e;
+    { Files one{{"game.vxp", p.dump()}}; if (std::string e = f(one); !e.empty()) return e; }
     std::error_code ec;
     const fs::path root = path.parent_path();
     std::vector<std::string> names;
@@ -373,10 +486,21 @@ std::string files(const Json& project, const fs::path& path, const Options& o, c
         names.push_back(name);
     }
     std::sort(names.begin(), names.end());
-    for (const std::string& n : names) {
-        std::string d;
-        if (!slurp(root / fs::u8path(n), d)) return "Cannot read " + n;
-        if (std::string e = f(n, d); !e.empty()) return e;
+    for (size_t i = 0; i < names.size();) {
+        Files some;
+        uint64_t bytes = 0;
+        for (; i < names.size() && some.size() < 64 && (some.empty() || bytes < 160ull << 20); i++) { bytes += fs::file_size(root / fs::u8path(names[i]), ec); some.push_back({names[i], ""}); }
+        std::vector<char> bad(some.size(), 0);
+        parallelFor(some.size(), [&](size_t k) {
+            auto& [n, d] = some[k];
+            if (!slurp(root / fs::u8path(n), d)) { bad[k] = 1; return; }
+            if (most <= 0) return;
+            const std::string kind = project::assetKind(n), e = assets::ext(n);
+            std::string s = e == "glb" ? smallerGlb(d, most) : kind == "image" ? smaller(n, d, most) : "";
+            if (!s.empty()) d = std::move(s);
+        });
+        for (size_t k = 0; k < some.size(); k++) if (bad[k]) return "Cannot read " + some[k].first;
+        if (std::string e = f(some); !e.empty()) return e;
     }
     return "";
 }
@@ -413,14 +537,21 @@ bool shrinks(const std::string& d) {
 
 const char* const DATA = "data";
 
+std::string zipped(ZipWriter& z, const std::string& before, const Files& l) {
+    std::vector<ZipWriter::Packed> p(l.size());
+    parallelFor(l.size(), [&](size_t i) { p[i] = ZipWriter::packed(l[i].second, packs(l[i].first)); });
+    for (size_t i = 0; i < l.size() && z.error.empty(); i++) z.add(before + l[i].first, p[i]);
+    return z.error;
+}
+
 /** The program beside a folder with the files of the game. */
 std::string withFolder(const std::string& program, const Options& o, const Json& project, const fs::path& path, const fs::path& out, uint64_t& total) {
     constexpr uint64_t MOST = 1000ull << 20;
     std::error_code ec;
-    const fs::path folder = out.parent_path() / DATA, fresh = out.parent_path() / "data.part";
-    fs::remove_all(fresh, ec);
-    fs::create_directories(fresh, ec);
-    if (ec) return "Cannot write " + u8(fresh);
+    const fs::path folder = out.parent_path() / DATA, fresh_ = out.parent_path() / "data.part";
+    fs::remove_all(fresh_, ec);
+    fs::create_directories(fresh_, ec);
+    if (ec) return "Cannot write " + u8(fresh_);
     std::ofstream f;
     std::unique_ptr<ZipWriter> z;
     int part = -1;
@@ -428,32 +559,37 @@ std::string withFolder(const std::string& program, const Options& o, const Json&
     std::map<std::string, std::string> known;                      // what is in a piece → where it lies
     Json index = Json::object();
     auto close = [&] { if (z) { z->finish(); f.close(); err = !z->error.empty() ? z->error : f ? "" : "Writing failed: is the disk full?"; total += z->size(); z.reset(); } };
-    err = files(project, path, o, [&](const std::string& n, const std::string& d) -> std::string {
-        if (n == "game.vxp") { game = d; return ""; }
-        const std::vector<size_t> at = cuts(n, d);
-        Json pieces = Json::array();
-        for (size_t i = 0; i + 1 < at.size() || (i == 0 && d.empty()); i++) {
-            const std::string s = d.empty() ? "" : d.substr(at[i], at[i + 1] - at[i]);
-            std::string& where = known[sign::sha256(s)];
-            if (where.empty()) {
-                if (!z || z->size() + s.size() > MOST) {
-                    close();
-                    if (!err.empty()) return err;
-                    char name[24];
-                    snprintf(name, sizeof name, "%03d.vxd", ++part);
-                    f.open(fresh / name, std::ios::binary | std::ios::trunc);
-                    if (!f) return "Cannot write " + u8(fresh / name);
-                    z = std::make_unique<ZipWriter>(f);
-                }
-                where = std::to_string(part) + "/" + std::to_string(known.size());
-                z->add(std::to_string(known.size()), s, shrinks(s));
-                if (!z->error.empty()) return z->error;
-                if (!f) return "Writing failed: is the disk full?";
+    err = files(project, path, o, o.texture, [&](Files& l) -> std::string {
+        if (l.size() == 1 && l[0].first == "game.vxp") { game = l[0].second; return ""; }
+        struct Piece { size_t file; std::string s, key; ZipWriter::Packed packed; };
+        std::vector<std::vector<Piece>> of(l.size());
+        parallelFor(l.size(), [&](size_t i) {
+            const std::string& d = l[i].second;
+            const std::vector<size_t> at = cuts(l[i].first, d);
+            for (size_t k = 0; k + 1 < at.size(); k++) of[i].push_back({i, d.substr(at[k], at[k + 1] - at[k]), "", {}});
+            for (Piece& p : of[i]) p.key = sign::sha256(p.s);
+        });
+        std::vector<Piece*> fresh;
+        std::set<std::string> seen;
+        for (auto& pieces : of) for (Piece& p : pieces) if (!known.count(p.key) && seen.insert(p.key).second) fresh.push_back(&p);
+        parallelFor(fresh.size(), [&](size_t i) { fresh[i]->packed = ZipWriter::packed(fresh[i]->s, shrinks(fresh[i]->s)); });
+        for (Piece* p : fresh) {
+            if (!z || z->size() + p->packed.bytes.size() > MOST) {
+                close();
+                if (!err.empty()) return err;
+                char name[24];
+                snprintf(name, sizeof name, "%03d.vxd", ++part);
+                f.open(fresh_ / name, std::ios::binary | std::ios::trunc);
+                if (!f) return "Cannot write " + u8(fresh_ / name);
+                z = std::make_unique<ZipWriter>(f);
             }
-            pieces.push(where);
-            if (d.empty()) break;
+            const std::string id = std::to_string(known.size() + 1);
+            known[p->key] = std::to_string(part) + "/" + id;
+            z->add(id, p->packed);
+            if (!z->error.empty()) return z->error;
+            if (!f) return "Writing failed: is the disk full?";
         }
-        index.set(n, pieces);
+        for (size_t i = 0; i < l.size(); i++) { Json pieces = Json::array(); for (const Piece& p : of[i]) pieces.push(known[p.key]); index.set(l[i].first, pieces); }
         return "";
     });
     const std::string before = err;
@@ -477,9 +613,9 @@ std::string withFolder(const std::string& program, const Options& o, const Json&
         // the old files go only now, and only those that this made
         if (fs::exists(folder, ec)) for (const auto& q : fs::directory_iterator(folder, ec)) if (q.path().extension() == ".vxd") fs::remove(q.path(), ec);
         fs::create_directories(folder, ec);
-        for (int i = 0; i <= part && err.empty(); i++) { char name[24]; snprintf(name, sizeof name, "%03d.vxd", i); fs::rename(fresh / name, folder / name, ec); if (ec) err = "Cannot replace " + u8(folder / name) + ": is the game still running?"; }
+        for (int i = 0; i <= part && err.empty(); i++) { char name[24]; snprintf(name, sizeof name, "%03d.vxd", i); fs::rename(fresh_ / name, folder / name, ec); if (ec) err = "Cannot replace " + u8(folder / name) + ": is the game still running?"; }
     }
-    fs::remove_all(fresh, ec);
+    fs::remove_all(fresh_, ec);
     return err;
 }
 
@@ -488,7 +624,7 @@ std::string withGame(const std::string& program, const Options& o, const Json& p
     if (!f) return "Cannot write " + u8(out);
     f.write(program.data(), (std::streamsize)program.size());
     ZipWriter z(f);
-    if (std::string e = files(project, path, o, [&](const std::string& n, const std::string& d) { z.add(n, d, packs(n)); return z.error; }); !e.empty()) return e;
+    if (std::string e = files(project, path, o, o.texture, [&](Files& l) { return zipped(z, "", l); }); !e.empty()) return e;
     z.finish();
     f.close();
     return !z.error.empty() ? z.error : f ? "" : "Writing failed: is the disk full?";
@@ -527,7 +663,7 @@ std::string androidApp(const Options& o, const Json& project, const fs::path& pa
         }
         if (!z.error.empty()) return z.error;
     }
-    if (std::string e = files(project, path, o, [&](const std::string& n, const std::string& s) { z.add("assets/game/" + n, s, packs(n)); return z.error; }); !e.empty()) return e;
+    if (std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) { return zipped(z, "assets/game/", l); }); !e.empty()) return e;
     f.flush();
     if (!f) return "Writing failed: is the disk full?";
     std::string block;
@@ -579,12 +715,14 @@ Options Options::of(const Json& project) {
     o.fullscreen = e["fullscreen"].boolean();
     o.upscalers = e["upscalers"].boolean();
     o.parts = std::clamp((int)e["parts"].num(0), 0, 2);
+    o.texture = std::clamp((int)e["texture"].num(0), 0, 16384);
+    if (o.texture && o.texture < 64) o.texture = 64;
     o.intro = e["intro"].boolean(true);
     return o;
 }
 Json Options::json() const {
     Json e = Json::object();
-    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); if (parts) e.set("parts", parts); e.set("intro", intro);
+    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); if (parts) e.set("parts", parts); if (texture) e.set("texture", texture); e.set("intro", intro);
     return e;
 }
 

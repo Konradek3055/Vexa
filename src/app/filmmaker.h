@@ -24,7 +24,12 @@ struct FilmOrder {
     RayParts rayParts;                      // single parts of it on or off, and the extras
     int quality = 85;                       // of the file
     std::string codec;                      // see videoKinds(); empty: by the ending
-    bool careful = false;                   // every picture is made, also where fewer give the same: otherwise a frame is ready when more pictures change nothing one could see
+    /** How sure a frame has to be before the next one begins. All: every picture is made. Good: until more of them change nothing one could see. Fast: a trace of grain may stay. Draft: to look at the movement. */
+    enum Effort { Draft, Fast, Good, All };
+    int effort = Good;
+    int encoder = 0;                        // see VideoOptions
+    double megabytes = 0;                   // the file is to be about this large; 0: by its quality
+    bool resume = false;                    // pictures (.png, .jpg): those that an earlier try has made stay
     bool sound = true;
 };
 
@@ -60,7 +65,9 @@ public:
     int frame() const { return now; }
     int frames() const { return total; }
     /** Pictures made for a frame, on average. */
-    double pictures() const { return now ? (double)made / now : 0; }
+    double pictures() const { return now > same + there ? (double)made / (now - same - there) : 0; }
+    int repeated() const { return same; }   // frames in which nothing had changed: they were not made again
+    int found() const { return there; }     // frames that were there already
     double seconds() const;                 // since the beginning
     double left() const;                    // to the end, as far as one can tell
     /** The last finished frame. */
@@ -68,6 +75,15 @@ public:
     const FilmOrder& what() const { return order; }
 
 private:
+    int same = 0, there = 0;
+    uint64_t still = 0;                     // what the last frame showed, when nothing moved in it; 0: something did
+    uint64_t stillness(double t);
+    uint64_t looksLike(double t);
+    void keep();
+    void finish();
+    std::string job;                        // the note beside unfinished pictures
+    int ready = 0, least = 16;              // frames that are there already; with fewer pictures than this nobody asks whether they are enough
+    bool warm = false;
     bool moves = false;                     // something changes within this frame
     uint64_t looks = 0;
     gpu::Device& dev;

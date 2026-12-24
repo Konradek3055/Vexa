@@ -354,7 +354,7 @@ static int runApi(const std::string& path, const std::vector<std::string>& args,
 
 /** --film project.vxp name out.mp4 [--size 1920x1080] [--samples 16] [--careful] [--fps 30] [--shutter 180] [--quality 85] [--level 2] [--rays path] [--from 0] [--to 5] [--d3d12 …]: a film of a project as a video, without a window. */
 static int makeFilm(const std::vector<std::string>& args) {
-    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png [--size 1920x1080] [--samples 16] [--careful] [--fps 30] [--shutter 180] [--quality 85] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,rooms,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
+    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png|.jpg|.wav [--size 1920x1080] [--samples 16] [--effort draft|fast|good|all] [--fps 30] [--shutter 180] [--quality 85] [--megabytes 0] [--encoder auto|card|processor] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png|jpg|wav] [--resume] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,rooms,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
     FilmOrder o;
     o.name = args[1];
     o.out = args[2];
@@ -362,7 +362,8 @@ static int makeFilm(const std::vector<std::string>& args) {
     for (size_t i = 3; i < args.size(); i++) {
         const std::string& a = args[i];
         if (a == "--vulkan" || a == "--d3d12" || a == "--d3d11") { api = a.substr(2); continue; }
-        if (a == "--careful") { o.careful = true; continue; }
+        if (a == "--careful") { o.effort = FilmOrder::All; continue; }
+        if (a == "--resume") { o.resume = true; continue; }
         if (i + 1 >= args.size()) break;
         const std::string& v = args[++i];
         if (a == "--size") sscanf(v.c_str(), "%dx%d", &o.width, &o.height);
@@ -371,6 +372,9 @@ static int makeFilm(const std::vector<std::string>& args) {
         else if (a == "--shutter") o.shutter = atof(v.c_str());
         else if (a == "--quality") o.quality = atoi(v.c_str());
         else if (a == "--codec") o.codec = v;
+        else if (a == "--effort") o.effort = v == "draft" ? FilmOrder::Draft : v == "fast" ? FilmOrder::Fast : v == "all" ? FilmOrder::All : FilmOrder::Good;
+        else if (a == "--encoder") o.encoder = v == "card" ? 1 : v == "processor" ? 2 : 0;
+        else if (a == "--megabytes") o.megabytes = atof(v.c_str());
         else if (a == "--level") o.level = atoi(v.c_str());
         else if (a == "--rays") { if ((o.rays = filmRays(v)) < 0) { fprintf(stderr, "--rays: off, minimum, medium, high, ultra or path\n"); return 2; } }
         else if (a == "--ray-options") {
@@ -396,7 +400,7 @@ static int makeFilm(const std::vector<std::string>& args) {
         while (m.work(1)) if (m.frame() * 100 / std::max(1, m.frames()) != told) { told = m.frame() * 100 / std::max(1, m.frames()); fprintf(stderr, "\r%d of %d frames, %.0f s left   ", m.frame(), m.frames(), m.left()); }
         fprintf(stderr, "\n");
         if (!m.error().empty()) { fprintf(stderr, "%s\n", m.error().c_str()); rc = 1; }
-        else printf("%s: %d frames, %d x %d, %.1f pictures for a frame, %s, %.1f s\n", o.out.c_str(), m.frames(), m.what().width, m.what().height, m.pictures(), m.log().c_str(), m.seconds());
+        else printf("%s: %d frames, %d x %d, %.1f pictures for a frame, %d frames as the one before, %d were there, %s, %.1f s\n", o.out.c_str(), m.frames(), m.what().width, m.what().height, m.pictures(), m.repeated(), m.found(), m.log().c_str(), m.seconds());
     }
     for (auto& t : dev->messages) fprintf(stderr, "Graphics: %s\n", t.c_str());
     if (!dev->messages.empty()) rc = 1;

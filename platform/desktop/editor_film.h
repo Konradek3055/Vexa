@@ -71,12 +71,22 @@ struct FilmRoom {
     double begin = 0;
     // ---- physics and the video
     bool askPhysics = false, showRender = false, part = false, start = false, stopped = false;
-    int recordAll = 0, kind = 0, level = 2, rays = -1, quality = 85;
+    int recordAll = 0, kind = 0, level = 2, rays = -1, quality = 85, effort = 2, encoder = 0;
+    double megabytes = 0;
     RayParts rayParts;
     std::string videoOf;                // the film whose choices for the video these are
     double recordFrom = 0, recordTo = 0;
+    double fps = 0;                     // of the file; 0: as the film
+    int size = 0;                       // one of the sizes in the window for the video; 0: as the film
+    bool sound = true, resume = true;
+    bool limit = false;                 // the file is to be at most `megabytes` large
+    bool powerOff = false;              // when all is ready; never kept: it is meant for one evening
+    double offAt = 0;
+    double touched = 0;                 // when somebody last did something in the window
     std::unique_ptr<FilmMaker> maker;
     FilmOrder order;
+    std::vector<FilmOrder> next;        // videos that wait
+    std::string report;                 // what became of those that were made, one line for each
     std::string says, made;
 };
 

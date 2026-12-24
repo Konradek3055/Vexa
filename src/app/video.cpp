@@ -97,7 +97,7 @@ std::string jpeg(const uint8_t* rgba, int w, int h, int quality) {
     std::string o;
     o.reserve((size_t)w * (size_t)h / 2 + 1024);
     const auto be = [&](int v) { o += (char)(v >> 8); o += (char)v; };
-    o.append("\xFF\xD8\xFF\xE0\0\x10JFIF\0\1\1\0\0\1\0\1\0\0", 22);
+    o.append("\xFF\xD8\xFF\xE0\0\x10JFIF\0\1\1\0\0\1\0\1\0\0", 20);
     o.append("\xFF\xDB", 2); be(132);
     for (int t = 0; t < 2; t++) { o += (char)t; for (int i = 0; i < 64; i++) o += (char)table[t][ZIGZAG[i]]; }
     o.append("\xFF\xC0", 2); be(17); o += (char)8; be(h); be(w); o += (char)3;
@@ -252,21 +252,44 @@ public:
 class Pictures : public Video {
 public:
     VideoOptions o;
-    std::string base;
+    std::string path;
     int n = 0;
-    Pictures(const std::string& path, VideoOptions opt) : o(std::move(opt)), base(path.substr(0, path.size() - 4)) {
-        by = "PNG";
-        if (!o.sound.empty()) { std::ofstream f(fs::u8path(base + ".wav"), std::ios::binary); f << wav(o.sound, o.rate); if (!f) error = "Cannot write " + base + ".wav"; }
+    bool jpg;
+    Pictures(const std::string& file, VideoOptions opt) : o(std::move(opt)), path(file), jpg(file.ends_with(".jpg")) {
+        by = jpg ? "JPEG" : "PNG";
+        const std::string sound = path.substr(0, path.size() - 4) + ".wav";
+        if (!o.sound.empty()) { std::ofstream f(fs::u8path(sound), std::ios::binary); f << wav(o.sound, o.rate); if (!f) error = "Cannot write " + sound; }
     }
     bool frame(const uint8_t* rgba) override {
         if (!error.empty()) return false;
-        char t[16];
-        snprintf(t, sizeof t, "_%04d.png", ++n);
-        if (!writePng(base + t, o.width, o.height, rgba, false)) error = "Cannot write " + base + t;
+        const std::string to = pictureName(path, ++n);
+        if (jpg) { std::ofstream f(fs::u8path(to), std::ios::binary); f << jpeg(rgba, o.width, o.height, o.quality); if (!f) error = "Cannot write " + to; }
+        else if (!writePng(to, o.width, o.height, rgba, false)) error = "Cannot write " + to;
         return error.empty();
     }
+    void skip() override { n++; }
     std::string close() override { return error; }
 };
+
+/** The sound of the film and nothing else. */
+class OnlySound : public Video {
+public:
+    OnlySound(const std::string& path, const VideoOptions& o) {
+        by = "WAV";
+        if (o.sound.empty()) { error = "This film has no sound"; return; }
+        std::ofstream f(fs::u8path(path), std::ios::binary);
+        f << wav(o.sound, o.rate);
+        if (!f) error = "Cannot write " + path;
+    }
+    bool frame(const uint8_t*) override { return true; }
+    std::string close() override { return error; }
+};
+
+/** Bits in a second for the picture when the whole file may have so many megabytes. 0: no such wish. */
+[[maybe_unused]] double bitsFor(const VideoOptions& o) {
+    if (o.megabytes <= 0 || o.frames <= 0) return 0;
+    return std::max(100e3, o.megabytes * 8e6 * 0.96 / (o.frames / o.fps) - (o.sound.empty() ? 0 : 192e3));
+}
 
 // ---------------------------------------------------------------- MP4
 
@@ -537,7 +560,7 @@ public:
         if (!mf().ok) { error = "This Windows has no Media Foundation (the editions N need the Media Feature Pack): choose .avi"; return; }
         Com<IMFAttributes> a;
         if (!check(mf().attributes(&a, 2), "Media Foundation")) return;
-        a->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+        a->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, o.encoder != 2);
         a->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
         if (!check(mf().writer(fs::u8path(path).wstring().c_str(), nullptr, a, &out), "Creating the file")) return;
         // the card's own encoder first; one that does not take this size is left out
@@ -590,7 +613,8 @@ public:
         to->SetGUID(MF_MT_SUBTYPE, hevc ? MFVideoFormat_HEVC : av1 ? AV1 : MFVideoFormat_H264);
         // bits for a pixel: 0.05 looks like the web, 0.35 like the original
         const double bits = 0.04 + 0.36 * std::pow(std::clamp(o.quality, 1, 100) / 100.0, 2);
-        to->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)std::clamp(bits * (hevc ? 0.6 : av1 ? 0.5 : 1.0) * w * h * o.fps, 1e6, 240e6));
+        if (const double wish = bitsFor(o); wish > 0) to->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)std::min(wish, 400e6));
+        else to->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)std::clamp(bits * (hevc ? 0.6 : av1 ? 0.5 : 1.0) * w * h * o.fps, 1e6, 240e6));
         if (!hevc && !av1) to->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
         if (!check(out->AddStream(to, &video), ("The encoder for " + by).c_str())) return false;
         common(from);
@@ -750,7 +774,8 @@ public:
     Ffmpeg(const std::string& path, VideoOptions opt) : o(std::move(opt)) {
         const std::string c = o.codec;
         const int q = std::clamp(o.quality, 1, 100);
-        const CardEncoder* card = cardEncoder(c, o.width, o.height, q);
+        const CardEncoder* card = o.encoder == 2 ? nullptr : cardEncoder(c, o.width, o.height, q);
+        if (o.encoder == 1 && !card && (c == "h264" || c == "h265" || c == "av1")) { error = "The graphics card has no encoder for this: choose the processor"; return; }
         std::string cmd = std::string("ffmpeg -y -loglevel error") + (card && card->surface ? " -vaapi_device /dev/dri/renderD128" : "") + " -f rawvideo -pix_fmt rgba -s " + std::to_string(o.width) + "x" + std::to_string(o.height) + " -r " + std::to_string(o.fps) + " -i -";
         if (!o.sound.empty()) {
             sound = path + ".wav.part";
@@ -766,6 +791,12 @@ public:
         else if (c == "prores") { by = "ProRes 422 HQ"; pix = "yuv422p10le"; cmd += " -c:v prores_ks -profile:v 3 -vendor apl0"; }
         else if (c == "ffv1") { by = "FFV1"; pix = "bgr0"; cmd += " -c:v ffv1 -level 3 -slices 16"; }
         else { by = "H.264"; cmd += " -c:v libx264 -preset medium -crf " + std::to_string((int)std::lround(38 - 0.24 * q)); }
+        if (const double wish = bitsFor(o); wish > 0 && c != "prores" && c != "ffv1") {
+            // the size decides and not the quality
+            for (const char* k : {" -crf ", " -cq ", " -qp ", " -qp_i ", " -qp_p ", " -global_quality ", " -b:v ", " -rc ", " -tune "}) if (const size_t at = cmd.rfind(k); at != std::string::npos) cmd.erase(at, cmd.find(' ', at + strlen(k)) - at);
+            const std::string k = std::to_string((long long)(wish / 1000)) + "k", twice = std::to_string((long long)(wish / 500)) + "k";
+            cmd += " -b:v " + k + (c == "av1" && !card ? "" : " -maxrate " + twice + " -bufsize " + twice);
+        }
         by += card ? ", " + card->maker + " (ffmpeg)" : ", CPU (ffmpeg)";
         if (c == "ffv1") cmd += " -pix_fmt bgr0";
         else cmd += " -vf " + quoted("scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=" + pix) + " -colorspace bt709 -color_primaries bt709 -color_trc bt709";
@@ -981,6 +1012,7 @@ public:
         news.notify_all();
         return true;
     }
+    void skip() override { std::unique_lock l(lock); news.wait(l, [&] { return waiting.empty(); }); to->skip(); }        // only before the first frame
     std::string close() override {
         if (work.joinable()) { { std::lock_guard l(lock); over = true; } news.notify_all(); work.join(); const std::string e = to->close(); error = end.empty() ? e : end; }
         return error;
@@ -1001,12 +1033,14 @@ const std::vector<VideoKind>& videoKinds() {
         {"gif", ".gif", "GIF: short loops without sound", false},
         {"avi", ".avi", "AVI (Motion JPEG): large, always works", true},
         {"png", ".png", "Pictures (PNG) and WAV: for other programs", false},
+        {"jpg", ".jpg", "Image sequence (JPEG) and WAV: smaller files, resumable", true},
+        {"wav", ".wav", "WAV: audio only", false},
     };
     return all;
 }
 
 bool canVideo(const std::string& c) {
-    if (c == "gif" || c == "avi" || c == "png") return true;
+    if (c == "gif" || c == "avi" || c == "png" || c == "jpg" || c == "wav") return true;
 #ifdef __ANDROID__
     static const bool h264 = PhoneMp4::can("h264"), h265 = PhoneMp4::can("h265");
     return c == "h264" ? h264 : c == "h265" && h265;
@@ -1017,6 +1051,12 @@ bool canVideo(const std::string& c) {
 #endif
     return hasFfmpeg();
 #endif
+}
+
+std::string pictureName(const std::string& path, int n) {
+    char t[16];
+    snprintf(t, sizeof t, "_%04d", n);
+    return path.substr(0, path.size() - 4) + t + path.substr(path.size() - 4);
 }
 
 bool canMp4() { return canVideo("h264"); }
@@ -1033,20 +1073,22 @@ std::unique_ptr<Video> openVideo(const std::string& path, VideoOptions o, std::s
         o.codec.clear();
         for (const VideoKind& k : videoKinds()) if (o.codec.empty() && end == k.end) o.codec = k.codec;
     }
-    if (o.codec.empty()) { err = "A film is .mp4, .mov, .webm, .mkv, .gif, .avi or .png (a picture for every frame)"; return nullptr; }
+    if (o.codec.empty()) { err = "A film is .mp4, .mov, .webm, .mkv, .gif, .avi, .wav (its sound), or .png and .jpg (a picture for every frame)"; return nullptr; }
     const std::string c = o.codec;
     if (!canVideo(c)) { err = c == "h264" || c == "h265" || c == "av1" ? "This system has no encoder for this .mp4: put ffmpeg beside the program, or choose .avi" : "This kind of file needs ffmpeg: install it, or put it beside the program"; return nullptr; }
     const size_t bytes = (size_t)o.width * (size_t)o.height * 4;
     std::unique_ptr<Video> v;
     if (c == "avi") v = std::make_unique<Avi>(path, std::move(o));
-    else if (c == "png") v = std::make_unique<Pictures>(path, std::move(o));
+    else if (c == "wav") v = std::make_unique<OnlySound>(path, o);
+    else if (c == "png" || c == "jpg") v = std::make_unique<Pictures>(path, std::move(o));
     else if (c == "gif") v = std::make_unique<Gif>(path, std::move(o));
 #ifndef __ANDROID__
 #ifdef _WIN32
     else if (mf().ok && (c == "h264" || ((c == "h265" || c == "av1") && mf().encodes(c == "av1" ? AV1 : MFVideoFormat_HEVC)))) {
         v = std::make_unique<Mp4>(path, o);
         // a size that Windows does not take, or its slow way on the processor although the card could do it
-        const bool slow = static_cast<Mp4&>(*v).onCard == 0 && v->error.empty();
+        const bool slow = static_cast<Mp4&>(*v).onCard == 0 && v->error.empty() && o.encoder != 2;
+        if (slow && o.encoder == 1 && !(hasFfmpeg() && cardEncoder(c, o.width, o.height, std::clamp(o.quality, 1, 100)))) v->error = "The graphics card has no encoder for this: choose the processor";
         if (hasFfmpeg() && (!v->error.empty() || (slow && cardEncoder(c, o.width, o.height, std::clamp(o.quality, 1, 100))))) { v.reset(); v = std::make_unique<Ffmpeg>(path, std::move(o)); }
     }
 #endif

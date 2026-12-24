@@ -103,6 +103,18 @@ void Editor::exportDialog() {
         for (const AssetItem& a : assetList) if (a.kind == "image" && ImGui::Selectable(a.name.c_str(), o.icon == a.name)) o.icon = a.name;
         ImGui::EndCombo();
     }
+    row("Maximum texture size");
+    {
+        static const int sides[] = {0, 512, 1024, 2048, 4096, 8192};
+        char now[24];
+        snprintf(now, sizeof now, "%d", o.texture);
+        const char* whole = exportTo == 2 ? "2048 (recommended for mobile)" : "Original";
+        if (ImGui::BeginCombo("##texture", o.texture ? now : T(whole))) {
+            for (int x : sides) { snprintf(now, sizeof now, "%d", x); if (ImGui::Selectable(x ? now : L(whole), o.texture == x)) o.texture = x; }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("Larger textures, including those embedded in models, are downscaled in the exported game. This reduces loading time and memory use. The project files are not changed.");
+    }
     std::string wrong;
     if (exportTo == 2) {
         row("Package");

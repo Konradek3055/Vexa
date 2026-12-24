@@ -38,7 +38,30 @@ if [ -z "${NO_RUN:-}" ] && command -v xvfb-run > /dev/null; then
     [ $rc = 124 ] || { echo "the large game ended by itself: $rc"; tail -20 "$OUT/log2.txt"; exit 1; }
     ! grep -iE "cannot|error in|Graphics:|There is no" "$OUT/log2.txt"
 fi
-rm "$P/yard_again.glb" "$P/large.vxp"
+# smaller textures: in the game, not in the project
+SUM=$(cat "$P/yard.glb" | sha256sum)
+python3 - "$P" <<'P'
+import json, sys
+p = json.load(open(sys.argv[1] + "/courtyard.vxp")); p.setdefault("export", {})["texture"] = 64; json.dump(p, open(sys.argv[1] + "/small.vxp", "w"))
+P
+"$ENGINE" --export linux "$P/small.vxp" "$OUT/tiny" > /dev/null
+python3 - "$OUT/tiny" "$P" <<'P'
+import sys, zipfile, json, struct
+z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None
+def images(b):
+    n = struct.unpack("<I", b[12:16])[0]; j = json.loads(b[20:20 + n]); assert struct.unpack("<I", b[8:12])[0] == len(b)
+    for i in j.get("images", []):
+        v = j["bufferViews"][i["bufferView"]]; d = b[28 + n + v["byteOffset"]:][:v["byteLength"]]
+        if d[1:4] == b"PNG": yield struct.unpack(">II", d[16:24])
+        else:
+            k = 2
+            while not (0xC0 <= d[k + 1] <= 0xC2): k += 2 + struct.unpack(">H", d[k + 2:k + 4])[0]
+            yield struct.unpack(">HH", d[k + 5:k + 9])
+new, old = z.read("yard.glb"), open(sys.argv[2] + "/yard.glb", "rb").read()
+a, b = list(images(new)), list(images(old)); assert len(a) == len(b) and all(max(x) <= 64 for x in a), a
+P
+[ "$SUM" = "$(cat "$P/yard.glb" | sha256sum)" ]
+rm "$P/yard_again.glb" "$P/large.vxp" "$P/small.vxp"
 if [ -n "$APK" ]; then
     mkdir -p "$(dirname "$ENGINE")/players"; cp "$APK" "$(dirname "$ENGINE")/players/vxengine.apk"
     "$ENGINE" --export android "$P/courtyard.vxp" "$OUT/game.apk"

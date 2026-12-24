@@ -19,6 +19,15 @@
 
 #include "lang.h"
 
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#undef near
+#undef far
+#undef small
+#endif
+
 namespace fs = std::filesystem;
 
 namespace vxe {
@@ -1412,9 +1421,15 @@ void Editor::filmDialogs() {
             ImGui::Text("Frame %d of %d", m.frame(), m.frames());
             ImGui::SameLine();
             const int s = (int)m.left();
-            if (m.frame() > 0) ImGui::TextDisabled("about %d:%02d left", s / 60, s % 60);
+            if (m.frame() > 0) { if (s >= 3600) ImGui::TextDisabled("about %d:%02d:%02d left", s / 3600, s / 60 % 60, s % 60); else ImGui::TextDisabled("about %d:%02d left", s / 60, s % 60); }
+            if (m.repeated()) ImGui::TextDisabled("Identical frames reused: %d", m.repeated());
+            if (m.found()) ImGui::TextDisabled("Existing frames kept: %d", m.found());
+            if (!r.next.empty()) ImGui::TextDisabled("Queued: %d", (int)r.next.size());
+#ifndef __ANDROID__
+            ImGui::Checkbox("Shut down the computer when finished", &r.powerOff);
+#endif
             ImGui::Dummy(ImVec2(0, 4));
-            if (ImGui::Button("Stop", ImVec2(-1, 34))) { r.maker->cancel(); r.stopped = true; }
+            if (ImGui::Button("Stop", ImVec2(-1, 34))) { r.maker->cancel(); r.stopped = true; r.next.clear(); r.powerOff = false; }
         } else {
             Json& g = filmJson();
             bool c = false;
@@ -1425,6 +1440,13 @@ void Editor::filmDialogs() {
                 for (int i = 0; i < (int)kinds.size(); i++) if (v["codec"].str() == kinds[(size_t)i].codec) r.kind = i;
                 r.level = std::clamp((int)v["level"].num(r.level), 0, 3);
                 r.quality = std::clamp((int)v["quality"].num(r.quality), 10, 100);
+                r.effort = std::clamp((int)v["effort"].num(settings()["film_careful"].boolean(false) ? FilmOrder::All : FilmOrder::Good), 0, 3);
+                r.encoder = std::clamp((int)v["encoder"].num(0), 0, 2);
+                r.fps = std::clamp(v["fps"].num(0), 0.0, 240.0);
+                r.size = (int)v["size"].num(0);
+                r.sound = v["sound"].boolean(true);
+                r.limit = v["megabytes"].num(0) > 0;
+                r.megabytes = r.limit ? std::clamp(v["megabytes"].num(0), 1.0, 1e6) : 100;
                 r.rays = v["rays"].isNum() ? std::clamp((int)v["rays"].num(), 0, (int)RaysPath) : -1;
                 if (r.rays >= 0) for (int i = 0; i < RAY_PARTS; i++) r.rayParts.on[i] = (signed char)std::clamp((int)v["ray_parts"][(size_t)i].num(-1), -1, 1);
             }
@@ -1436,6 +1458,53 @@ void Editor::filmDialogs() {
                 if (!canVideo("prores")) { ImGui::Separator(); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340); ImGui::TextDisabled("The grey ones need ffmpeg: put ffmpeg.exe beside vxengine.exe, or install it"); ImGui::PopTextWrapPos(); }
                 ImGui::EndCombo();
             }
+            const std::string codec = kinds[(size_t)r.kind].codec;
+            const bool mp4 = codec == "h264" || codec == "h265" || codec == "av1", onlySound = codec == "wav";
+            // ---- how the file differs from the film
+            struct Size { const char* name; int side; double part; };
+            static const Size sizes[] = {{"As the film", 0, 1}, {"Half", 0, 0.5}, {"Double", 0, 2}, {"8K (4320)", 4320, 0}, {"4K (2160)", 2160, 0}, {"1440", 1440, 0}, {"1080", 1080, 0}, {"720", 720, 0}, {"480", 480, 0}};
+            r.size = std::clamp(r.size, 0, (int)std::size(sizes) - 1);
+            const Size& z = sizes[r.size];
+            const double k = z.side ? (double)z.side / std::max(1, std::min(r.film.width, r.film.height)) : z.part;
+            const int outW = std::clamp((int)std::lround(r.film.width * k / 2) * 2, 16, 16384), outH = std::clamp((int)std::lround(r.film.height * k / 2) * 2, 16, 16384);
+            if (!dev.caps().rayQuery) r.rays = 0; else if (r.rays < 0) { r.rays = renderer.quality.rayLevel; r.rayParts = renderer.rayParts; }        // as the film looks here
+            if (ImGui::BeginTabBar("##what")) {
+                if (ImGui::BeginTabItem(L("File"))) {
+            if (!onlySound) {
+                label("Output resolution");
+                ImGui::SetNextItemWidth(std::min(220.0f, wide - labelWidth - 150));
+                if (ImGui::BeginCombo("##fsize", T(z.name))) { for (int i = 0; i < (int)std::size(sizes); i++) if (ImGui::Selectable(L(sizes[i].name), r.size == i)) r.size = i; ImGui::EndCombo(); }
+                ImGui::SameLine(); ImGui::TextDisabled("%d x %d", outW, outH);
+                label("Frame rate");
+                static const double rates[] = {0, 12, 24, 25, 30, 48, 50, 60, 120};
+                char now[24];
+                snprintf(now, sizeof now, "%g", r.fps);
+                if (ImGui::BeginCombo("##fps", r.fps > 0 ? now : T("As the film"))) {
+                    for (double x : rates) { snprintf(now, sizeof now, "%g", x); if (ImGui::Selectable(x > 0 ? now : L("As the film"), r.fps == x)) r.fps = x; }
+                    ImGui::EndCombo();
+                }
+                label("Speed");
+                const char* efforts[] = {"Draft (motion preview)", "Fast (slight noise possible)", "Standard (stops when the image is stable)", "Maximum (all samples)"};
+                ImGui::Combo("##effort", &r.effort, efforts, 4);
+            }
+            if (mp4) {
+                label("Encoder");
+                const char* by[] = {"Automatic (GPU, then CPU)", "Graphics card (GPU)", "Processor (CPU), slower"};
+                ImGui::Combo("##by", &r.encoder, by, 3);
+                label("Maximum file size");
+                ImGui::Checkbox("##limit", &r.limit);
+                if (r.limit) {
+                    ImGui::SameLine();
+                    float mb = (float)r.megabytes;
+                    ImGui::SetNextItemWidth(130);
+                    if (ImGui::DragFloat("##mb", &mb, 1, 1, 1e6f, "%.0f MB")) r.megabytes = std::clamp((double)mb, 1.0, 1e6);
+                }
+            }
+            if (!onlySound) { label("Sound"); ImGui::Checkbox("##sound", &r.sound); }
+            if (kinds[(size_t)r.kind].quality && !(mp4 && r.limit)) { label("Quality of the file"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
+                    ImGui::EndTabItem();
+                }
+                if (!onlySound && ImGui::BeginTabItem(L("Picture and rays"))) {
             c |= filmSizeRow(g);
             c |= filmSamplesRow(g);
             c |= floatRow("Shutter", g, "shutter", 180, 1, 0, 360, "%.0f°");
@@ -1445,18 +1514,13 @@ void Editor::filmDialogs() {
             ImGui::Combo("##lv", &r.level, levels, 4);
             if (!dev.caps().rayQuery) { r.rays = 0; label("Ray tracing"); ImGui::TextDisabled("This card, or this graphics API, has none"); }
             else {
-                if (r.rays < 0) { r.rays = renderer.quality.rayLevel; r.rayParts = renderer.rayParts; }        // as the film looks here
                 rayRows(r.rays, r.rayParts, -1, labelWidth, std::min(labelWidth + 300, wide - 36));
                 if (r.rays == RaysPath && r.film.samples < 64) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Path tracing wants 64 pictures for a frame or more, otherwise there is grain"); ImGui::PopTextWrapPos(); }
             }
-            label("Ready early");
-            bool early = !settings()["film_careful"].boolean(false);
-            if (ImGui::Checkbox("##early", &early)) remember("film_careful", !early);
-            ImGui::SameLine();
-            ImGui::PushTextWrapPos(0);
-            ImGui::TextDisabled("when more pictures change nothing one can see: two to three times faster");
-            ImGui::PopTextWrapPos();
-            if (kinds[(size_t)r.kind].quality) { label("Quality of the file"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
+                    ImGui::EndTabItem();
+                }
+                ImGui::EndTabBar();
+            }
             label("Only a part");
             ImGui::Checkbox("##part", &r.part);
             if (r.part) {
@@ -1468,28 +1532,62 @@ void Editor::filmDialogs() {
                 Json v = Json::object(), parts = Json::array();
                 for (int i = 0; i < RAY_PARTS; i++) parts.push((int)r.rayParts.on[i]);
                 v.set("codec", std::string(kinds[(size_t)r.kind].codec)); v.set("level", r.level); v.set("quality", r.quality);
+                v.set("effort", r.effort); v.set("encoder", r.encoder); v.set("fps", r.fps); v.set("size", r.size); v.set("sound", r.sound); v.set("megabytes", r.limit ? r.megabytes : 0.0);
                 if (dev.caps().rayQuery) { v.set("rays", r.rays); v.set("ray_parts", parts); }
                 else if (g["video"].has("rays")) { v.set("rays", g["video"]["rays"]); v.set("ray_parts", g["video"]["ray_parts"]); }       // chosen on another card
                 if (v.dump() != g["video"].dump() && !ImGui::IsAnyItemActive()) { g.set("video", v); remember("film_video", v); r.unsaved = true; }
             }
             const double long_ = r.part ? std::max(0.0, (r.recordTo > 0 ? r.recordTo : r.film.length) - r.recordFrom) : r.film.length;
-            ImGui::TextDisabled("%d frames, %d pictures", (int)std::lround(long_ * r.film.fps), (int)std::lround(long_ * r.film.fps) * r.film.samples);
+            const double rate = r.fps > 0 ? r.fps : r.film.fps;
+            if (!onlySound) ImGui::TextDisabled("%d frames, %d pictures", (int)std::lround(long_ * rate), (int)std::lround(long_ * rate) * r.film.samples);
             if (!r.says.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(r.says.c_str()); ImGui::PopTextWrapPos(); }
             ImGui::Dummy(ImVec2(0, 4));
             const bool done = !r.made.empty();
+            const auto ordered = [&] {
+                std::string file = r.name;
+                for (char& x : file) if (strchr("<>:\"/\\|?*", x) || (unsigned char)x < 32) x = '_';
+                FilmOrder o;
+                const fs::path films = fs::absolute(fs::u8path(path)).parent_path() / "films";
+                const std::string end = kinds[(size_t)r.kind].end;
+                const auto taken = [&](const std::string& out) { return std::any_of(r.next.begin(), r.next.end(), [&](const FilmOrder& q) { return q.out == out; }); };
+                std::string name = file;
+                for (int n = 2;; n++) {                          // two in the list do not write over each other
+                    o.out = utf8(codec == "png" || codec == "jpg" ? films / fs::u8path(name) / fs::u8path(file + end) : films / fs::u8path(name + end));
+                    if (!taken(o.out)) break;
+                    name = file + " " + std::to_string(n);
+                }
+                o.name = r.name; o.quality = r.quality; o.codec = codec; o.level = r.level; o.rays = r.rays; o.rayParts = r.rayParts;
+                o.effort = r.effort; o.encoder = r.encoder; o.fps = r.fps; o.sound = r.sound || onlySound; o.megabytes = mp4 && r.limit ? r.megabytes : 0;
+                o.width = outW; o.height = outH;
+                o.resume = r.resume;
+                if (r.part) { o.from = r.recordFrom; o.to = r.recordTo; }
+                return o;
+            };
+            if ((codec == "png" || codec == "jpg") && !path.empty()) {
+                const std::string out = ordered().out;
+                std::error_code none;
+                if (fs::exists(fs::u8path(out.substr(0, out.size() - 4) + ".unfinished"), none)) ImGui::Checkbox("Resume the interrupted render", &r.resume);
+            }
+            for (size_t i = 0; i < r.next.size(); i++) {
+                ImGui::PushID((int)i);
+                if (ImGui::SmallButton("x")) { r.next.erase(r.next.begin() + (long)i); ImGui::PopID(); break; }
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s, %d x %d", utf8(fs::u8path(r.next[i].out).filename()).c_str(), r.next[i].width, r.next[i].height);
+                ImGui::PopID();
+            }
+#ifndef __ANDROID__
+            ImGui::Checkbox("Shut down the computer when finished", &r.powerOff);
+#endif
+            if (ImGui::Button("Add to queue", ImVec2((wide - 44) * 0.5f, 34))) { if (path.empty()) r.says = T("Save the project first"); else r.next.push_back(ordered()); }
+            ImGui::SameLine(0, 8);
+            ImGui::BeginDisabled(r.next.empty());
+            if (ImGui::Button("Render queue", ImVec2(-1, 34))) { r.order = r.next.front(); r.next.erase(r.next.begin()); r.says.clear(); r.made.clear(); r.report.clear(); filmRun(false); r.start = true; }
+            ImGui::EndDisabled();
             if (ImGui::Button("Make the video", ImVec2(done ? (wide - 44) * 0.5f : -1, 38))) {
                 if (path.empty()) r.says = T("Save the project first");
                 else {
-                    std::string file = r.name;
-                    for (char& x : file) if (strchr("<>:\"/\\|?*", x) || (unsigned char)x < 32) x = '_';
-                    r.order = FilmOrder();
-                    r.order.name = r.name;
-                    r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file + kinds[(size_t)r.kind].end));
-                    if (kinds[(size_t)r.kind].codec == std::string("png")) r.order.out = utf8(fs::absolute(fs::u8path(path)).parent_path() / "films" / fs::u8path(file) / fs::u8path(file + ".png"));
-                    r.order.quality = r.quality; r.order.codec = kinds[(size_t)r.kind].codec; r.order.level = r.level; r.order.rays = r.rays; r.order.rayParts = r.rayParts;
-                    r.order.careful = settings()["film_careful"].boolean(false);
-                    if (r.part) { r.order.from = r.recordFrom; r.order.to = r.recordTo; }
-                    r.says.clear(); r.made.clear();
+                    r.order = ordered();
+                    r.says.clear(); r.made.clear(); r.report.clear();
                     filmRun(false);
                     r.start = true;
                 }
@@ -1502,20 +1600,56 @@ void Editor::filmDialogs() {
     if (!open && !r.maker) r.showRender = false;
 }
 
+/** The computer is shut down in the way its system wants it. */
+static void turnOff() {
+#if defined(_WIN32)
+    ShellExecuteW(nullptr, nullptr, L"shutdown.exe", L"/s /t 5", nullptr, SW_HIDE);
+#elif !defined(__ANDROID__)
+    if (system("systemctl poweroff > /dev/null 2>&1") != 0 && system("shutdown -h now > /dev/null 2>&1") != 0) fprintf(stderr, "The computer cannot be turned off from here\n");
+#endif
+}
+
 /** Between two frames of the window. */
 void Editor::filmWork() {
     if (!room) return;
     FilmRoom& r = *room;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || io.MouseWheel != 0 || ImGui::IsAnyMouseDown() || io.InputQueueCharacters.Size) r.touched = ImGui::GetTime();
+    if (r.offAt > 0) {
+        // a minute in which somebody can say no
+        const double left = r.offAt - ImGui::GetTime();
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        if (ImGui::Begin("##off", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::Text("The computer will shut down in %d s", std::max(0, (int)left));
+            if (ImGui::Button("Cancel shutdown", ImVec2(300, 40))) r.offAt = 0;
+        }
+        ImGui::End();
+        if (left <= 0 && r.offAt > 0) {
+            r.offAt = 0;
+            if (dirty && !path.empty()) saveProject(path);
+            saveSettings();
+            turnOff();
+        }
+    }
     if (r.start) { r.start = false; r.stopped = false; r.maker = std::make_unique<FilmMaker>(dev, proj, project::folderReader(path), r.order); }
     if (!r.maker) return;
-    if (r.maker->work(0.22)) return;
+    if (r.maker->work(!shell.phone && ImGui::GetTime() - r.touched > 5 ? 1.0 : 0.22)) return;           // while nobody is there the window is drawn less often: the time goes to the film
     const std::string e = r.maker->error();
     char t[96];
     snprintf(t, sizeof t, T("%d frames in %.0f s"), r.maker->frames(), r.maker->seconds());
+    const bool stopped = r.stopped, good = e.empty();
     r.says = r.stopped ? T("Stopped") : !e.empty() ? T("Error: ") + e : T("Ready: ") + r.order.out + "\n" + t + (r.maker->log().empty() ? "" : ", " + r.maker->log());
-    if (e.empty()) { r.made = r.order.out; if (r.order.codec == "png") r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.png"; log(r.says); }
+    if (good && r.maker->repeated()) { char more[160]; snprintf(more, sizeof more, T("Identical frames reused: %d"), r.maker->repeated()); r.says += std::string("\n") + more; }
+    if (e.empty()) { r.made = r.order.out; if (r.order.codec == "png") r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.png"; else if (r.order.codec == "jpg") r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.jpg"; }
+    log(r.says);
     dev.wait();
     r.maker.reset();
+    r.report += (r.report.empty() ? "" : "\n") + r.says;
+    r.says = r.report;
+    if (stopped) { r.next.clear(); return; }
+    if (!r.next.empty()) { r.order = r.next.front(); r.next.erase(r.next.begin()); r.start = true; return; }                  // one that went wrong does not hold up the others
+    r.report.clear();
+    if (r.powerOff) { r.powerOff = false; if (good) r.offAt = ImGui::GetTime() + 60; }
 }
 
 void Editor::filmDrop() {

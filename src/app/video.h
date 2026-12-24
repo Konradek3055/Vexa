@@ -6,7 +6,8 @@
 //   .mov .webm .mkv   ProRes for cutting, VP9 for the web, FFV1 without any loss: by ffmpeg, when it is installed or lies beside the program
 //   .gif   short loops: made here
 //   .avi   every frame a JPEG, the sound as it is: made here, works everywhere, large files
-//   .png   a picture for every frame (name_0001.png …) and name.wav, for other video programs
+//   .png .jpg   a picture for every frame (name_0001.png …) and name.wav, for other video programs
+//   .wav   only the sound
 #pragma once
 
 #include <cstdint>
@@ -23,6 +24,9 @@ struct VideoOptions {
     std::string codec;                      // see VideoKind; empty: by the ending of the file
     std::vector<int16_t> sound;             // left, right, …; the whole film
     int rate = 48000;
+    int encoder = 0;                        // H.264, H.265, AV1: 0 the card, or else the processor; 1 only the card; 2 the processor
+    double megabytes = 0;                   // about how large the file may become; 0: `quality` decides
+    int frames = 0;                         // how many will come (needed for megabytes)
 };
 
 class Video {
@@ -30,6 +34,8 @@ public:
     virtual ~Video() = default;
     /** RGBA rows from top to bottom. false: see error(). */
     virtual bool frame(const uint8_t* rgba) = 0;
+    /** This frame is there already (only files with a picture for each). */
+    virtual void skip() {}
     /** Finishes the file; the text is what went wrong, or empty. */
     virtual std::string close() = 0;
     std::string error;
@@ -46,6 +52,8 @@ bool canVideo(const std::string& codec);
 std::unique_ptr<Video> openVideo(const std::string& path, VideoOptions o, std::string& err);
 /** Can this system write .mp4? */
 bool canMp4();
+/** The n-th file (from 1) of a film that is written as pictures. */
+std::string pictureName(const std::string& path, int n);
 /** A picture as JPEG. */
 std::string jpeg(const uint8_t* rgba, int w, int h, int quality);
 std::string wav(const std::vector<int16_t>& sound, int rate);

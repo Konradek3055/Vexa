@@ -112,11 +112,20 @@ void ZipWriter::put(const std::string& name, const std::string& bytes, uint32_t 
     if (count > 65000) error = "The game has too many files";
 }
 
+ZipWriter::Packed ZipWriter::packed(const std::string& data, bool pack) {
+    Packed p;
+    p.size = (uint32_t)data.size();
+    p.crc = vx::crcOf(data, 0);
+    if (pack && data.size() > 60) if (std::string z = vx::deflateRaw(data, 6); z.size() + z.size() / 32 < data.size()) { p.bytes = std::move(z); p.method = 8; return p; }
+    p.bytes = data;
+    return p;
+}
+
+void ZipWriter::add(const std::string& name, const Packed& p, uint32_t align) { put(name, p.bytes, p.size, p.crc, p.method, align); }
+
 void ZipWriter::add(const std::string& name, const std::string& data, bool pack, uint32_t align) {
     if (data.size() > 0xFFFFFFF0ull) { error = name + " is larger than 4 GB"; return; }
-    const uint32_t crc = vx::crcOf(data, 0);
-    if (pack && data.size() > 60) if (const std::string z = vx::deflateRaw(data, 6); z.size() + z.size() / 32 < data.size()) { put(name, z, (uint32_t)data.size(), crc, 8, align); return; }
-    put(name, data, (uint32_t)data.size(), crc, 0, align);
+    add(name, packed(data, pack), align);
 }
 
 void ZipWriter::copy(const ZipReader::Entry& e, const std::string& raw, uint32_t align) { put(e.name, raw, e.size, e.crc, e.method, align); }
