@@ -38,7 +38,7 @@ namespace {
     X(vkAllocateMemory) X(vkFreeMemory) X(vkMapMemory) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) \
     X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements) X(vkBindImageMemory) X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateSampler) X(vkDestroySampler) \
     X(vkCreateRenderPass) X(vkDestroyRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCreateShaderModule) X(vkDestroyShaderModule) X(vkCreateGraphicsPipelines) X(vkDestroyPipeline) \
-    X(vkCreatePipelineCache) X(vkDestroyPipelineCache) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateDescriptorSetLayout) X(vkDestroyDescriptorSetLayout) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) \
+    X(vkCreatePipelineCache) X(vkGetPipelineCacheData) X(vkDestroyPipelineCache) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateDescriptorSetLayout) X(vkDestroyDescriptorSetLayout) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) \
     X(vkAllocateDescriptorSets) X(vkFreeDescriptorSets) X(vkUpdateDescriptorSets) X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkGetQueryPoolResults) \
     X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) X(vkCmdDraw) X(vkCmdDrawIndexed) \
     X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdCopyBuffer) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp)
@@ -148,7 +148,6 @@ public:
     std::map<std::string, VkRenderPass> passes;
     struct Fb { VkFramebuffer fb; std::vector<Texture*> uses; };
     std::map<std::vector<uint64_t>, Fb> framebuffers;
-    std::unordered_map<std::string, std::unique_ptr<Pipe>> pipes;
     VkPipelineCache cache = VK_NULL_HANDLE;
     std::vector<Texture*> textures;
     std::vector<Buf*> buffers;
@@ -168,6 +167,7 @@ public:
 
     explicit VulkanDevice(const Options& o) {
         window = o.window;
+        kept = o.cache;
 #ifdef _WIN32
         lib = (void*)LoadLibraryA("vulkan-1.dll");
         if (lib) f.gipa = (PFN_vkGetInstanceProcAddr)(void*)GetProcAddress((HMODULE)lib, "vkGetInstanceProcAddr");
@@ -390,7 +390,16 @@ public:
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, cap.rayQuery ? 4u : 3u, layouts, 0, nullptr};
         check(f.vkCreatePipelineLayout(dev, &pl, nullptr, &layout), "vkCreatePipelineLayout");
         VkPipelineCacheCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        f.vkCreatePipelineCache(dev, &pc, nullptr, &cache);
+        // what the driver made the last time, when it is the same driver and card
+        struct Head { uint32_t size, version, vendor, device; uint8_t id[VK_UUID_SIZE]; } head;
+        VkPhysicalDeviceProperties own;
+        f.vkGetPhysicalDeviceProperties(phys, &own);
+        if (kept.size() > sizeof head) {
+            memcpy(&head, kept.data(), sizeof head);
+            if (head.size >= sizeof head && head.version == 1 && head.vendor == own.vendorID && head.device == own.deviceID && !memcmp(head.id, own.pipelineCacheUUID, VK_UUID_SIZE)) { pc.initialDataSize = kept.size(); pc.pInitialData = kept.data(); }
+        }
+        if (f.vkCreatePipelineCache(dev, &pc, nullptr, &cache) != VK_SUCCESS) { pc.initialDataSize = 0; pc.pInitialData = nullptr; f.vkCreatePipelineCache(dev, &pc, nullptr, &cache); }
+        kept.clear();
         for (Frame& fr : frames) {
             VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, family};
             check(f.vkCreateCommandPool(dev, &cp, nullptr, &fr.pool), "vkCreateCommandPool");
@@ -810,7 +819,18 @@ public:
     void dropSet(Set* s) override { auto* v = (VkSetX*)s; later([this, v] { f.vkFreeDescriptorSets(dev, v->pool, 1, &v->set); delete v; }); }
 
     // ---- pipelines
+    std::vector<uint8_t> kept;
+    std::vector<uint8_t> compiled() override {
+        size_t n = 0;
+        if (!cache || f.vkGetPipelineCacheData(dev, cache, &n, nullptr) != VK_SUCCESS || n > (256u << 20)) return {};
+        std::vector<uint8_t> b(n);
+        if (f.vkGetPipelineCacheData(dev, cache, &n, b.data()) != VK_SUCCESS) return {};
+        b.resize(n);
+        return b;
+    }
+    std::mutex passLock;
     VkRenderPass renderPass(const std::vector<Format>& color, Format depth, const PassDesc* d) {
+        const std::lock_guard<std::mutex> hold(passLock);
         std::string k;
         for (size_t i = 0; i < color.size(); i++) { k += (char)color[i]; k += (char)(d ? (int)d->color[i].load * 2 + d->color[i].store : 0); }
         k += '|'; k += (char)depth; k += (char)(d && depth != Format::None ? (int)d->depth.load * 4 + d->depth.store * 2 + d->depthReadOnly : 0);
@@ -851,12 +871,7 @@ public:
         return m;
     }
 
-    Pipeline* pipeline(const PipeDesc& d) override {
-        std::string k = std::string(d.vs) + "|" + d.ps + "|";
-        for (Format c : d.color) k += (char)('a' + (int)c);
-        k += "|" + std::to_string((int)d.layout) + "," + std::to_string((int)d.depth) + "," + std::to_string((int)d.cull) + "," + std::to_string((int)d.cmp) + "," + std::to_string(d.depthWrite) + "," + std::to_string((int)d.blend) + "," + std::to_string((int)d.topology) + "," + std::to_string(d.bias) + "," + std::to_string(d.slopeBias) + "," + std::to_string(d.clampDepth);
-        auto it = pipes.find(k);
-        if (it != pipes.end()) return it->second.get();
+    std::unique_ptr<Pipeline> build(const PipeDesc& d) override {
         VkPipelineShaderStageCreateInfo st[2];
         st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, module(d.vs), "main", nullptr};
         const bool ps = d.ps && *d.ps;
@@ -912,7 +927,7 @@ public:
         check(f.vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p->p), "vkCreateGraphicsPipelines");
         f.vkDestroyShaderModule(dev, st[0].module, nullptr);
         if (ps) f.vkDestroyShaderModule(dev, st[1].module, nullptr);
-        return (pipes[k] = std::move(p)).get();
+        return p;
     }
 
     // ---- the frame
@@ -1217,7 +1232,7 @@ public:
                 if (fr.acquired) f.vkDestroySemaphore(dev, fr.acquired, nullptr);
                 if (fr.pool) f.vkDestroyCommandPool(dev, fr.pool, nullptr);
             }
-            for (auto& p : pipes) f.vkDestroyPipeline(dev, p.second->p, nullptr);
+            for (auto& p : pipes) if (p.second) f.vkDestroyPipeline(dev, ((Pipe*)p.second.get())->p, nullptr);
             for (auto& p : passes) f.vkDestroyRenderPass(dev, p.second, nullptr);
             for (VkDescriptorPool p : pools) f.vkDestroyDescriptorPool(dev, p, nullptr);
             if (layout) f.vkDestroyPipelineLayout(dev, layout, nullptr);

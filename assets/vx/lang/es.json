@@ -1174,6 +1174,11 @@
   "Photograph turned by": "Giro de la fotografía",
   "Brightness of the photograph": "Brillo de la fotografía",
   "Only shadows on it": "Solo sombras en él",
-  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "La fotografía del cielo continúa ahí, con las sombras de la escena"
+  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "La fotografía del cielo continúa ahí, con las sombras de la escena",
+  "The project is there after ": "Proyecto cargado en ",
+  "Models and textures": "Modelos y texturas",
+  "To the graphics card": "A la tarjeta gráfica",
+  "Shaders": "Shaders",
+  "The driver translates the shaders. It keeps them: the next start is quicker": "El controlador compila los shaders y los guarda: el próximo inicio será más rápido"
  }
 }

@@ -194,8 +194,8 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
         const cgltf_image& img = data->images[i];
         std::string e;
         try {
-            if (img.buffer_view) { if (const uint8_t* p = cgltf_buffer_view_data(img.buffer_view)) unpacked[i].ok = decodeImage(std::vector<uint8_t>(p, p + img.buffer_view->size), unpacked[i].td, e); }
-            else if (img.uri && !strncmp(img.uri, "data:", 5)) { const char* c = strchr(img.uri, ','); const std::string raw = base64Decode(c ? c + 1 : ""); unpacked[i].ok = decodeImage(std::vector<uint8_t>(raw.begin(), raw.end()), unpacked[i].td, e); }
+            if (img.buffer_view) { if (const uint8_t* p = cgltf_buffer_view_data(img.buffer_view)) unpacked[i].ok = decodeAnew(std::vector<uint8_t>(p, p + img.buffer_view->size), unpacked[i].td, e); }
+            else if (img.uri && !strncmp(img.uri, "data:", 5)) { const char* c = strchr(img.uri, ','); const std::string raw = base64Decode(c ? c + 1 : ""); unpacked[i].ok = decodeAnew(std::vector<uint8_t>(raw.begin(), raw.end()), unpacked[i].td, e); }
         } catch (std::exception&) { unpacked[i].ok = false; }                 // a picture too large for the memory: the model comes without it
     });
     std::map<std::pair<const cgltf_image*, bool>, int> texCache;

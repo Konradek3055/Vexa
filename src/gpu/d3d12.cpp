@@ -114,7 +114,6 @@ class D3D12Device : public Device {
     Window window;
     bool swapStale = false;
     Tex* back[BACK] = {};
-    std::map<std::string, std::unique_ptr<Pipe>> pipes;
     std::vector<Tex*> textures;
     std::vector<Buf*> buffers;
     const Pipe* bound = nullptr;
@@ -543,12 +542,7 @@ public:
         later([this, s] { freeSets[s->slot].push_back(s->first); delete s; });
     }
 
-    Pipeline* pipeline(const PipeDesc& d) override {
-        std::string k = std::string(d.vs) + "|" + d.ps + "|" + std::to_string((int)d.layout) + "," + std::to_string((int)d.depth) + "," + std::to_string((int)d.cull) + "," + std::to_string((int)d.cmp) + "," + std::to_string(d.depthWrite) + "," +
-                        std::to_string((int)d.blend) + "," + std::to_string((int)d.topology) + "," + std::to_string(d.bias) + "," + std::to_string(d.slopeBias) + "," + std::to_string(d.clampDepth);
-        for (Format f : d.color) k += "," + std::to_string((int)f);
-        auto it = pipes.find(k);
-        if (it != pipes.end()) return it->second.get();
+    std::unique_ptr<Pipeline> build(const PipeDesc& d) override {
         const ShaderCode *vs = findShader(d.vs), *ps = *d.ps ? findShader(d.ps) : nullptr;
         if (!vs || (*d.ps && !ps)) throw std::runtime_error(std::string("no shader ") + (vs ? d.ps : d.vs));
         D3D12_GRAPHICS_PIPELINE_STATE_DESC c = {};
@@ -596,10 +590,10 @@ public:
         auto p = std::make_unique<Pipe>();
         const HRESULT r = dev->CreateGraphicsPipelineState(&c, IID_PPV_ARGS(p->p.GetAddressOf()));
         if (FAILED(r)) collect();
-        check(r, ("the pipeline " + k).c_str());
+        check(r, (std::string("the pipeline ") + d.vs + " " + d.ps).c_str());
         p->lines = d.topology == Topology::Lines;
         p->layout = d.layout;
-        return (pipes[k] = std::move(p)).get();
+        return p;
     }
 
     // ---- the frame

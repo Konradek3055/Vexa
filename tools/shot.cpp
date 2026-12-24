@@ -134,7 +134,8 @@ static int run(int argc, char** argv) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / frames;
         fprintf(stderr, "%d draws, %d instances, %d triangles, %d culled, %d lamps, %.1f ms/frame\n", r.stats.draws, r.stats.instances, r.stats.triangles, r.stats.culled, r.stats.lights, ms);
         for (auto& [n, t] : dev->times()) fprintf(stderr, "  %-22s %.2f ms\n", n.c_str(), t);
-        dev->wait();
+        if (const char* list = getenv("VXE_PIPES")) if (FILE* f = fopen(list, "ab")) { const std::string all = dev->pipelineList(); fwrite(all.data(), 1, all.size(), f); fclose(f); }
+    dev->wait();
         r.drop(view);
         r.drop(assets);
         dev->destroy(target);

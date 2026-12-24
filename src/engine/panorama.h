@@ -26,5 +26,7 @@ struct Panorama {
 
 /** nullptr: it cannot be read, the reason is in err. most: the widest it may be. */
 std::shared_ptr<const Panorama> readPanorama(const std::vector<uint8_t>& bytes, const std::string& name, int most, std::string& err);
+/** The same for an engine: as large as makes sense here, and the last ones are kept for the next engine. */
+std::shared_ptr<const Panorama> keptPanorama(const std::vector<uint8_t>& bytes, const std::string& name, std::string& err);
 
 }  // namespace vxe

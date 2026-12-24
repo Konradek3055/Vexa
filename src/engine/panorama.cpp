@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 #include "assets.h"
@@ -172,6 +173,24 @@ std::shared_ptr<const Panorama> readPanorama(const std::vector<uint8_t>& bytes, 
     static std::atomic<int> count{0};
     o->version = ++count;
     return o;
+}
+
+std::shared_ptr<const Panorama> keptPanorama(const std::vector<uint8_t>& b, const std::string& name, std::string& err) {
+    struct Kept { uint64_t what; size_t size; std::shared_ptr<const Panorama> p; };
+    static std::mutex lock;
+    static std::vector<Kept> kept;
+#ifdef __ANDROID__
+    const int most = 2048;
+#else
+    const int most = 8192;
+#endif
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i + 8 <= b.size(); i += 8) { uint64_t v; std::memcpy(&v, &b[i], 8); h = (h ^ v) * 1099511628211ull; h ^= h >> 29; }
+    const std::lock_guard<std::mutex> hold(lock);
+    for (const Kept& k : kept) if (k.what == h && k.size == b.size()) return k.p;
+    const std::shared_ptr<const Panorama> p = readPanorama(b, name, most, err);
+    if (p) { if (kept.size() >= 2) kept.erase(kept.begin()); kept.push_back({h, b.size(), p}); }
+    return p;
 }
 
 }  // namespace vxe

@@ -99,7 +99,9 @@ private:
     std::unique_ptr<Hub> hub;
     std::unique_ptr<Editor> editor;
     bool firstLayout = false;
-    float fps = 60;
+    float fps = 60, keptAge = 0;
+    std::string kept;                       // the pipelines that are in the file
+    void keepShaders();
 };
 
 }  // namespace vxe

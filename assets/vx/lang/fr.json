@@ -1174,6 +1174,11 @@
   "Photograph turned by": "Photo tournée de",
   "Brightness of the photograph": "Luminosité de la photo",
   "Only shadows on it": "Seulement des ombres dessus",
-  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "La photo du ciel continue à cet endroit, avec les ombres de la scène"
+  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "La photo du ciel continue à cet endroit, avec les ombres de la scène",
+  "The project is there after ": "Projet chargé en ",
+  "Models and textures": "Modèles et textures",
+  "To the graphics card": "Vers la carte graphique",
+  "Shaders": "Shaders",
+  "The driver translates the shaders. It keeps them: the next start is quicker": "Le pilote compile les shaders et les garde : le prochain démarrage sera plus rapide"
  }
 }

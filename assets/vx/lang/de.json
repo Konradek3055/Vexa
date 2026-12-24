@@ -1174,6 +1174,11 @@
   "Photograph turned by": "Foto gedreht um",
   "Brightness of the photograph": "Helligkeit des Fotos",
   "Only shadows on it": "Nur Schatten darauf",
-  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "Das Foto des Himmels geht dort weiter, mit den Schatten der Szene darin"
+  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "Das Foto des Himmels geht dort weiter, mit den Schatten der Szene darin",
+  "The project is there after ": "Projekt geladen in ",
+  "Models and textures": "Modelle und Texturen",
+  "To the graphics card": "Auf die Grafikkarte",
+  "Shaders": "Shader",
+  "The driver translates the shaders. It keeps them: the next start is quicker": "Der Treiber übersetzt die Shader. Er merkt sie sich: Der nächste Start geht schneller"
  }
 }

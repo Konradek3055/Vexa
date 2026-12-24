@@ -11,11 +11,15 @@
 // Work is recorded in one list, on one thread, in this order: begin() … pass() draws endPass() … end().
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -124,7 +128,12 @@ public:
     virtual void update(Buffer* b, const void* data, size_t size) = 0;
     /** Replaces a part of a mip of a texture. */
     virtual void update(Texture* t, int mip, int layer, int x, int y, int w, int h, const void* data) = 0;
-    virtual Pipeline* pipeline(const PipeDesc& d) = 0;      // lives as long as the device
+    /** Lives as long as the device. The first time the driver translates the shaders, which can take a while; may be asked from any thread. */
+    Pipeline* pipeline(const PipeDesc& d);
+    /** All that were made, one in a line, for warm() the next time. */
+    std::string pipelineList();
+    /** What the driver made of them, for Options::cache the next time (Vulkan; Direct3D keeps its own). */
+    virtual std::vector<uint8_t> compiled() { return {}; }
     virtual void destroy(Texture* t) = 0;                   // after the GPU is done with it
     virtual void destroy(Buffer* b) = 0;
 
@@ -182,6 +191,10 @@ protected:
     std::vector<std::pair<std::string, float>> passTimes;
     uint64_t frameNo = 1;
     uint32_t nextId = 1;
+    std::unordered_map<std::string, std::unique_ptr<Pipeline>> pipes;       // an empty one is being made
+    std::mutex pipeLock;
+    std::condition_variable pipeMade;
+    virtual std::unique_ptr<Pipeline> build(const PipeDesc& d) = 0;
     struct Key { int slot; std::vector<uint64_t> v; bool operator==(const Key& o) const { return slot == o.slot && v == o.v; } };
     struct KeyHash { size_t operator()(const Key& k) const { uint64_t h = (uint64_t)k.slot + 0x9E37; for (uint64_t x : k.v) { h ^= x; h *= 0x100000001B3ull; h ^= h >> 29; } return (size_t)h; } };
     std::unordered_map<Key, Set*, KeyHash> sets;
@@ -192,7 +205,7 @@ protected:
     void trimSets();
 };
 
-struct Options { Api api = Api::Auto; Window window; bool debug = false; bool software = false; };
+struct Options { Api api = Api::Auto; Window window; bool debug = false; bool software = false; std::vector<uint8_t> cache; };
 /** nullptr: this API does not work here; the reason is in `error`. Auto: Direct3D 12, Vulkan, Direct3D 11 on Windows, Vulkan elsewhere. */
 std::unique_ptr<Device> create(const Options& o, std::string& error);
 
@@ -200,6 +213,26 @@ std::unique_ptr<Device> create(const Options& o, std::string& error);
 std::unique_ptr<Device> createVulkan(const Options& o, std::string& error);
 std::unique_ptr<Device> createD3D12(const Options& o, std::string& error);
 std::unique_ptr<Device> createD3D11(const Options& o, std::string& error);
+
+/** Those that nearly every scene needs, for the very first start (first_pipelines.cpp). */
+extern const char* const FIRST_PIPELINES;
+
+/** Makes pipelines on threads of their own, so that nothing has to wait for them later. */
+class Warmer {
+public:
+    /** lines: what pipelineList() gave; those that this device cannot make are left out. rays: also those of ray tracing. */
+    Warmer(Device& d, const std::string& lines, bool rays);
+    ~Warmer();
+    int done() const { return ready; }
+    int total() const { return (int)list.size(); }
+    bool over() const { return ready >= (int)list.size(); }
+private:
+    std::vector<PipeDesc> list;
+    std::vector<std::thread> threads;
+    std::atomic<size_t> next{0};
+    std::atomic<int> ready{0};
+    std::atomic<bool> stop{false};
+};
 
 /** Compiled shaders, made by tools/build_shaders.py. */
 struct ShaderCode { const char* name; const unsigned char *spirv, *dxil, *dxbc; unsigned spirvSize, dxilSize, dxbcSize; };

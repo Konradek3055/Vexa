@@ -1174,6 +1174,11 @@
   "Photograph turned by": "Поворот фото",
   "Brightness of the photograph": "Яскравість фото",
   "Only shadows on it": "Лише тіні на ньому",
-  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "Фото неба продовжується там, з тінями сцени"
+  "The photograph of the sky goes on where it stands, with the shadows of the scene in it": "Фото неба продовжується там, з тінями сцени",
+  "The project is there after ": "Проєкт завантажено за ",
+  "Models and textures": "Моделі й текстури",
+  "To the graphics card": "На відеокарту",
+  "Shaders": "Шейдери",
+  "The driver translates the shaders. It keeps them: the next start is quicker": "Драйвер компілює шейдери й зберігає їх: наступний запуск буде швидшим"
  }
 }

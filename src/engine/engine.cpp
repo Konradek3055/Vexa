@@ -1,5 +1,6 @@
 // Engine: scene, physics, camera, input, 2D drawing and the bindings to the VX language.
 #include "engine.h"
+#include "preload.h"
 #include "bind.h"
 
 #include <algorithm>
@@ -1184,25 +1185,10 @@ int Engine::reliefIndex(const std::string& normals, const std::string& heights) 
 
 std::shared_ptr<const Panorama> Engine::panoramaOf(const std::string& name) {
     if (const auto it = panoramas.find(name); it != panoramas.end()) return it->second;
-    // the editor makes a new engine for every game that it starts: the last pictures are kept for them
-    struct Kept { uint64_t what; size_t size; std::shared_ptr<const Panorama> p; };
-    static std::mutex lock;
-    static std::vector<Kept> kept;
-#ifdef __ANDROID__
-    const int most = 2048;
-#else
-    const int most = 8192;
-#endif
     std::shared_ptr<const Panorama> p;
     std::vector<uint8_t> b;
     std::string e;
-    if (readAsset(name, b)) {
-        uint64_t h = 1469598103934665603ull;
-        for (size_t i = 0; i + 8 <= b.size(); i += 8) { uint64_t v; std::memcpy(&v, &b[i], 8); h = (h ^ v) * 1099511628211ull; h ^= h >> 29; }
-        const std::lock_guard<std::mutex> hold(lock);
-        for (const Kept& k : kept) if (k.what == h && k.size == b.size()) p = k.p;
-        if (!p && (p = readPanorama(b, name, most, e))) { if (kept.size() >= 2) kept.erase(kept.begin()); kept.push_back({h, b.size(), p}); }
-    }
+    if (readAsset(name, b)) p = keptPanorama(b, name, e);
     if (!p) logLines.push_back("There is no picture of a sky '" + name + "'" + (e.empty() ? "" : ": " + e));
     return panoramas[name] = p;
 }
@@ -1233,23 +1219,27 @@ int Engine::modelIndex(const std::string& name) {
         if (!t.load(b.data(), b.size(), why)) { logLines.push_back("Terrain '" + name + "': " + why); return -1; }
         return addTerrain(name, std::move(t));
     }
-    assets::Sink sink;
-    sink.addMesh = [this](MeshData&& m) { meshList.push_back(std::move(m)); return (int)meshList.size() - 1; };
-    sink.addMaterial = [this](const Material& m) { matList.push_back(m); return (int)matList.size() - 1; };
-    sink.texture = [this](const std::string& n, bool srgb) { return textureIndex(n, srgb); };
-    sink.addTexture = [this](const std::string& key, TextureData&& t) {
-        auto f = texByName.find(key);
-        if (f != texByName.end()) return f->second;
-        texList.push_back(std::move(t));
-        texByName[key] = (int)texList.size() - 1;
-        return (int)texList.size() - 1;
-    };
-    AssetReader rd = [this](const std::string& n, std::vector<uint8_t>& o) { return readAsset(n, o); };
-    ModelAsset m;
+    const AssetReader rd = [this](const std::string& n, std::vector<uint8_t>& o) { return readAsset(n, o); };
     std::string e;
-    std::string ex = assets::ext(name);
-    bool ok = ex == "obj" ? assets::loadObj(name, b, rd, sink, m, e) : assets::loadGltf(name, b, rd, sink, m, e);
-    if (!ok) { logLines.push_back("Model '" + name + "': " + e); return -1; }
+    const std::shared_ptr<const ReadModel> read = readModel(name, b, rd, e);
+    if (!read) { logLines.push_back("Model '" + name + "': " + e); return -1; }
+    // its numbers count from 0, here they go on behind what is there
+    const int mesh0 = (int)meshList.size(), mat0 = (int)matList.size();
+    std::vector<int> tex;
+    for (const ReadModel::Picture& p : read->pictures) {
+        if (!p.inside) { tex.push_back(textureIndex(p.name, p.srgb)); continue; }
+        if (const auto f = texByName.find(p.name); f != texByName.end()) { tex.push_back(f->second); continue; }
+        texList.push_back(p.data);
+        tex.push_back(texByName[p.name] = (int)texList.size() - 1);
+    }
+    meshList.insert(meshList.end(), read->meshes.begin(), read->meshes.end());
+    for (Material x : read->materials) {
+        for (int* t : {&x.texAlbedo, &x.texNormal, &x.texMR, &x.texEmissive, &x.texOcc, &x.texFar}) *t = *t >= 0 && *t < (int)tex.size() ? tex[(size_t)*t] : -1;
+        matList.push_back(x);
+    }
+    ModelAsset m = read->model;
+    for (auto& g : m.groups) for (ModelPrim& p : g) { if (p.mesh >= 0) p.mesh += mesh0; if (p.mat >= 0) p.mat += mat0; }
+    for (int& x : m.materials) if (x >= 0) x += mat0;
     models.push_back(std::move(m));
     modelByName[name] = (int)models.size() - 1;
     return (int)models.size() - 1;

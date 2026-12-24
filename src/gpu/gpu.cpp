@@ -1,5 +1,8 @@
 // What the APIs share: formats, the cache of sets, the choice of an API.
 #include "gpu.h"
+#include <sstream>
+#include <cstdlib>
+#include <algorithm>
 
 #include <cstring>
 
@@ -77,5 +80,70 @@ std::unique_ptr<Device> create(const Options& o, std::string& error) {
 std::unique_ptr<Device> createD3D12(const Options&, std::string& error) { error = "only on Windows"; return nullptr; }
 std::unique_ptr<Device> createD3D11(const Options&, std::string& error) { error = "only on Windows"; return nullptr; }
 #endif
+
+static std::string keyOf(const PipeDesc& d) {
+    std::string k = std::string(d.vs) + "|" + d.ps + "|" + std::to_string((int)d.layout) + "," + std::to_string((int)d.depth) + "," + std::to_string((int)d.cull) + "," + std::to_string((int)d.cmp) + "," + std::to_string(d.depthWrite) + "," +
+                    std::to_string((int)d.blend) + "," + std::to_string((int)d.topology) + "," + std::to_string(d.clampDepth) + "," + std::to_string((int)(d.bias * 100)) + "," + std::to_string((int)(d.slopeBias * 100));
+    for (Format f : d.color) k += "," + std::to_string((int)f);
+    return k;
+}
+
+Pipeline* Device::pipeline(const PipeDesc& d) {
+    const std::string k = keyOf(d);
+    {
+        std::unique_lock<std::mutex> l(pipeLock);
+        auto it = pipes.find(k);
+        while (it != pipes.end() && !it->second) { pipeMade.wait(l); it = pipes.find(k); }          // another thread is at it
+        if (it != pipes.end()) return it->second.get();
+        pipes[k] = nullptr;
+    }
+    std::unique_ptr<Pipeline> p;
+    try { p = build(d); }
+    catch (...) { { const std::lock_guard<std::mutex> l(pipeLock); pipes.erase(k); } pipeMade.notify_all(); throw; }
+    Pipeline* r = p.get();
+    { const std::lock_guard<std::mutex> l(pipeLock); pipes[k] = std::move(p); }
+    pipeMade.notify_all();
+    return r;
+}
+
+std::string Device::pipelineList() {
+    std::vector<std::string> all;
+    { const std::lock_guard<std::mutex> l(pipeLock); for (const auto& [k, p] : pipes) if (p) all.push_back(k); }
+    std::sort(all.begin(), all.end());
+    std::string o;
+    for (const std::string& k : all) o += k + "\n";
+    return o;
+}
+
+Warmer::Warmer(Device& d, const std::string& lines, bool rays) {
+    std::stringstream in(lines);
+    for (std::string l; std::getline(in, l) && list.size() < 1000;) {
+        const size_t a = l.find('|'), b = a == std::string::npos ? a : l.find('|', a + 1);
+        if (b == std::string::npos) continue;
+        PipeDesc p;
+        const std::string vs = l.substr(0, a), ps = l.substr(a + 1, b - a - 1);
+        const auto known = [&](const std::string& n) -> const char* {
+            const ShaderCode* s = findShader(n.c_str());
+            const unsigned size = !s ? 0 : d.api() == Api::Vulkan ? s->spirvSize : d.api() == Api::D3D12 ? s->dxilSize : s->dxbcSize;
+            return size && (n.find("Ray") == std::string::npos || (rays && d.caps().rayQuery)) ? s->name : nullptr;
+        };
+        if (!(p.vs = known(vs))) continue;
+        if (!ps.empty() && !(p.ps = known(ps))) continue;
+        std::vector<int> n;
+        std::stringstream num(l.substr(b + 1));
+        for (std::string x; std::getline(num, x, ',');) n.push_back(std::atoi(x.c_str()));
+        if (n.size() < 10 || n.size() > 18) continue;
+        const auto in_ = [&](size_t i, int most) { return n[i] >= 0 && n[i] <= most; };
+        bool good = in_(0, 4) && in_(1, (int)Format::Count - 1) && in_(2, 2) && in_(3, 5) && in_(5, 5) && in_(6, 1);
+        for (size_t i = 10; i < n.size(); i++) { good &= in_(i, (int)Format::Count - 1); if (good) p.color.push_back((Format)n[i]); }
+        if (!good) continue;
+        p.layout = (Layout)n[0]; p.depth = (Format)n[1]; p.cull = (Cull)n[2]; p.cmp = (Cmp)n[3]; p.depthWrite = n[4] != 0; p.blend = (Blend)n[5]; p.topology = (Topology)n[6]; p.clampDepth = n[7] != 0; p.bias = (float)n[8] / 100; p.slopeBias = (float)n[9] / 100;
+        list.push_back(p);
+    }
+    for (unsigned i = 0; i < std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1 && i < list.size(); i++) threads.emplace_back([this, &d] {
+        for (size_t k; !stop && (k = next++) < list.size();) { try { d.pipeline(list[k]); } catch (...) {} ready++; }             // what cannot be made is told when it is needed
+    });
+}
+Warmer::~Warmer() { stop = true; for (std::thread& t : threads) t.join(); }
 
 }  // namespace vxe::gpu

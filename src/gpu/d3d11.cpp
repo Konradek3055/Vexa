@@ -88,7 +88,6 @@ class D3D11Device : public Device {
     Tex* back = nullptr;
     Window window;
     bool swapStale = false, tearing = false;
-    std::map<std::string, std::unique_ptr<Pipe>> pipes;
     std::vector<Tex*> textures;
     std::vector<Buf*> buffers;
     const Pipe* bound = nullptr;
@@ -248,11 +247,7 @@ public:
     }
     void dropSet(Set* s) override { delete (SetX*)s; }
 
-    Pipeline* pipeline(const PipeDesc& d) override {
-        std::string k = std::string(d.vs) + "|" + d.ps + "|" + std::to_string((int)d.layout) + "," + std::to_string((int)d.depth) + "," + std::to_string((int)d.cull) + "," + std::to_string((int)d.cmp) + "," + std::to_string(d.depthWrite) + "," +
-                        std::to_string((int)d.blend) + "," + std::to_string((int)d.topology) + "," + std::to_string(d.bias) + "," + std::to_string(d.slopeBias) + "," + std::to_string(d.clampDepth);
-        auto it = pipes.find(k);
-        if (it != pipes.end()) return it->second.get();
+    std::unique_ptr<Pipeline> build(const PipeDesc& d) override {
         const ShaderCode *vs = findShader(d.vs), *ps = *d.ps ? findShader(d.ps) : nullptr;
         if (!vs || (*d.ps && !ps)) throw std::runtime_error(std::string("no shader ") + (vs ? d.ps : d.vs));
         auto p = std::make_unique<Pipe>();
@@ -295,7 +290,7 @@ public:
         check(dev->CreateRasterizerState(&r, p->raster.GetAddressOf()), "CreateRasterizerState");
         p->lines = d.topology == Topology::Lines;
         p->layout = d.layout;
-        return (pipes[k] = std::move(p)).get();
+        return p;
     }
 
     // ---- the frame

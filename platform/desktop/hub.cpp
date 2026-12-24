@@ -8,6 +8,8 @@
 #include <cmath>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <set>
 
 #include "../../src/core/png.h"
@@ -763,14 +765,49 @@ void Hub::receive(const std::string& file) {
 
 // ---------------------------------------------------------------------------------------------- the program around both
 
+namespace {
+std::filesystem::path known(const gpu::Device& d, const char* what) { return userFolder() / ("shaders_" + std::string(d.api() == gpu::Api::Vulkan ? "vulkan" : d.api() == gpu::Api::D3D12 ? "d3d12" : "d3d11") + what); }
+}
 Studio::Studio(Shell& s, gpu::Device& d, const std::string& path) : shell(s), dev(d) {
+    // the shaders that were needed the last time, or those that a first scene needs: the driver begins with them at once
+    std::stringstream list;
+    if (std::ifstream f(known(d, ".txt")); f) list << f.rdbuf(); else list << gpu::FIRST_PIPELINES;
+    shell.warm = std::make_shared<gpu::Warmer>(d, list.str(), true);
     if (path.empty()) hub = std::make_unique<Hub>(shell, dev);
     else { editor = std::make_unique<Editor>(shell, dev, path); Hub::remember(path); }
 }
-Studio::~Studio() = default;
+Studio::~Studio() {
+    shell.warm.reset();
+    keepShaders();
+}
+/** What the graphics card had to do is remembered, so that it is done before it is needed the next time. */
+void Studio::keepShaders() {
+    if (shell.warm && !shell.warm->over()) return;
+    const std::string now = dev.pipelineList();
+    if (now == kept) return;
+    kept = now;
+    std::set<std::string> lines;
+    const auto add = [&](std::istream& in) { for (std::string l; std::getline(in, l) && lines.size() < 600;) if (!l.empty()) lines.insert(l); };
+    std::stringstream a(now);
+    add(a);
+    { std::ifstream f(known(dev, ".txt")); if (f) add(f); }
+    const auto write = [](const std::filesystem::path& to, const char* d, size_t n) {
+        std::error_code ec;
+        std::filesystem::path part = to;
+        part += ".new";
+        { std::ofstream f(part, std::ios::binary); if (!f.write(d, (std::streamsize)n)) return; }
+        std::filesystem::rename(part, to, ec);
+    };
+    std::string all;
+    for (const std::string& l : lines) all += l + "\n";
+    write(known(dev, ".txt"), all.data(), all.size());
+    const std::vector<uint8_t> made = dev.compiled();
+    if (!made.empty()) write(known(dev, ".bin"), (const char*)made.data(), made.size());
+}
 
 void Studio::frame(float dt) {
     fps += (1 / std::max(dt, 1e-4f) - fps) * 0.05f;
+    if ((keptAge += dt) > 45) { keptAge = 0; keepShaders(); }
     if (editor) editor->frame(dt); else hub->frame(dt);
 }
 

@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <atomic>
 #include <functional>
 #include <future>
+#include <thread>
 #include <array>
 #include <chrono>
 #include <map>
@@ -23,6 +25,7 @@
 #include <imgui.h>
 
 #include "../../src/app/visual.h"
+#include "../../src/engine/preload.h"
 #include "screen.h"
 
 class TextEditor;
@@ -67,6 +70,7 @@ struct Shell {
     int fingers = 0;
     std::vector<Touch> touches;                       // all of them, in units of the interface
     bool wantsText = false;                           // the keyboard of the phone should be there
+    std::shared_ptr<gpu::Warmer> warm;                // shaders that are translated beside everything else
 };
 
 /** Turn of a matrix in degrees, as the engine takes it. */
@@ -255,6 +259,20 @@ private:
     void log(const std::string& s);
     void status(const std::string& s);
     AssetReader reader() const;
+    // the window while a project comes, editor_loading.cpp
+    struct Loading {
+        ~Loading();
+        std::function<void()> then;
+        std::thread worker;
+        std::atomic<bool> read{false};
+        Progress p;
+        int stage = 0, onCard = 0, forCard = 0;               // 0 files are read, 1 on the way to the card, 2 shaders are left
+        double began = 0, warmSince = 0;
+        float shown = 0;
+    };
+    std::unique_ptr<Loading> loading;
+    void load(std::function<void()> then);
+    bool loadingFrame();
     Json& sceneJson();
     Json* selEntity();
     void select(int id, bool more = false);

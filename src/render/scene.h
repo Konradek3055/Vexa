@@ -80,7 +80,7 @@ public:
     std::unordered_map<uint64_t, M4> lastModel;
 };
 
-/** The meshes and textures of one Engine on the GPU; two engines (the editor's scene and the running game) must not share them. */
+/** The meshes and textures of one Engine on the GPU; two engines (the editor's scene and the running game) know nothing of each other, but a picture that both show is there only once. */
 class SceneAssets {
 public:
     /** Fewer triangles for a mesh that is far away: a part of its index buffer and how far (in its own units) it is from the real shape. */
@@ -111,6 +111,7 @@ public:
     Quality quality;
     /** Records the picture into `target`; between begin() and end() of the device. */
     void draw(ViewState& v, SceneAssets& a, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, gpu::Texture* target);
+    bool prepare(SceneAssets& a, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, double seconds, int& done, int& total);
     /** One of many pictures that become one frame of a film: adds `from` to `sum` (RGBA32F), as light and not as numbers of a screen. `first`: clears it before. */
     void gather(gpu::Texture* sum, gpu::Texture* from, float weight, bool first);
     /** The frame that was gathered, for a screen or a file. */
@@ -168,6 +169,12 @@ private:
     Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, particles2, flat, lines, rayThings;
     gpu::Texture *puffSheets = nullptr, *puffSun = nullptr, *puffNone = nullptr;           // smoke and fire: their moving pictures; how much sunlight they take
     int puffCount = 0;
+    struct Shared { gpu::Texture* t = nullptr; int users = 0; long long since = 0; };
+    std::unordered_map<int, Shared> onCard;          // pictures by their version
+    long long drawn = 0;
+    void letGo(SceneAssets::Tex& t);
+    void clearCard(int older);
+    void ready_(const std::vector<int>& fresh, const std::vector<TextureData>& textures);
     gpu::Texture* photo = nullptr;           // the sky, when it is a photograph
     int photoIs = 0;
     void readyPhoto(const FrameData& fd);

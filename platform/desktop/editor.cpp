@@ -327,19 +327,19 @@ Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), pa
     ac.callback = [](TextEditor::AutoCompleteState& st) { vxlang::complete(st, (TextEditor*)st.userData); };
     code->SetAutoCompleteConfig(&ac);
     loadSettings();
-    rebuild();
+    edit = std::make_unique<Engine>();
     stampFile();
     findCopy();
-    viewFromGame();
     undoBase = proj.dump();
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
     setTitle();
     sound = std::make_unique<audio::Device>();
-    if (proj["workspace"].str() == "film") showFilm(true);
+    load([this] { rebuild(); viewFromGame(); if (proj["workspace"].str() == "film") showFilm(true); });
     log(T("VX Engine is ready. All keys are in Help → Keys and mouse."));
 }
 
 Editor::~Editor() {
+    loading.reset();
     saveSettings();
     dev.wait();
     filmDrop();
@@ -358,6 +358,7 @@ void Editor::dropThumbs() {
 void Editor::between() {
     for (gpu::Texture* t : old) dev.destroy(t);
     old.clear();
+    if (loading) return;
     filmWork();
     if (wantPicture && !play && !scriptOnly()) makePicture(sceneRT);
     wantPicture = false;
@@ -533,12 +534,10 @@ void Editor::openProject(const std::string& p) {
     dropThumbs();
     assetScanAt = -10;
     openScript(proj["scripts"].has("main.vx") ? "main.vx" : (proj["scripts"].size() ? proj["scripts"].fields()[0].first : "main.vx"));
-    rebuild();
-    viewFromGame();
     setTitle();
     findCopy();
-    if (proj["workspace"].str() == "film") showFilm(true);
     status(T("Opened ") + fs::path(p).filename().string());
+    load([this] { rebuild(); viewFromGame(); if (proj["workspace"].str() == "film") showFilm(true); });
 }
 
 void Editor::stampFile() {
@@ -816,6 +815,7 @@ bool Editor::panel(const char* name) {
 }
 
 void Editor::frame(float dt) {
+    if (loadingFrame()) return;
     if (const char* todo = testFrame++ == 5 ? getenv("VXE_DO") : nullptr) {              // tests: select=ID, play, tab=NAME, separated by ;
         std::stringstream ss(todo);
         for (std::string w; std::getline(ss, w, ';');) {

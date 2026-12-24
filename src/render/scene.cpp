@@ -324,6 +324,7 @@ void SceneRenderer::setQuality(const Quality& q) {
 }
 
 SceneRenderer::~SceneRenderer() {
+    clearCard(0);
     for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds, puffSheets, puffSun, puffNone, photo}) if (t) dev.destroy(t);
     for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &particles2, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
 }
@@ -334,7 +335,7 @@ void SceneRenderer::drop(SceneAssets& a) {
     for (Mesh& m : a.meshes) dev.destroy(m.shape);
     for (auto& [b, x] : a.bent) { dev.destroy(x); if (b) dev.destroy(b); }
     a.bent.clear();
-    for (Tex& t : a.textures) if (t.t) dev.destroy(t.t);
+    for (Tex& t : a.textures) letGo(t);
     if (a.rayTriBuf) dev.destroy(a.rayTriBuf);
     if (a.rayColors) dev.destroy(a.rayColors);
     a.rayTriBuf = nullptr; a.rayColors = nullptr; a.rayTris.clear(); a.rayLayers.clear(); a.rayTrisOnCard = 0;
@@ -530,16 +531,79 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if ((int)own->textures.size() <= i) own->textures.resize((size_t)i + 1);
     Tex& g = own->textures[(size_t)i];
     if (g.t && g.version == td.version) return g.t;
+    if (const auto it = onCard.find(td.version); it != onCard.end()) {
+        letGo(g);
+        it->second.users++;
+        g.t = it->second.t; g.version = td.version;
+        own->prepared.erase(i);
+        return g.t;
+    }
     const bool blocks = inBlocks(dev, td);
     const Format f = blocks ? Format::SBC7 : td.srgb ? Format::SRGBA8 : Format::RGBA8;
     int mips = 1;
     std::vector<uint8_t> data;
     if (const auto it = own->prepared.find(i); it != own->prepared.end()) { if (it->second.version == td.version) { data = std::move(it->second.data); mips = it->second.mips; } own->prepared.erase(it); }
     if (data.empty()) { data = withMips(td, mips); if (blocks) data = blocksOf(data, td.w, td.h, mips, true); }
-    if (g.t) dev.destroy(g.t);
+    letGo(g);
     g.t = dev.texture({td.w, td.h, f, mips, 1, SAMPLED, false, td.name.c_str()}, data.data());
     g.version = td.version;
+    onCard[g.version] = {g.t, 1, 0};
     return g.t;
+}
+
+/** Pictures on the card belong to everybody who shows the same one: the scene of the editor and the game that it starts. Nobody needs it now: it stays a while, for the next. */
+void SceneRenderer::letGo(Tex& t) {
+    if (!t.t) return;
+    if (const auto it = onCard.find(t.version); it != onCard.end() && it->second.t == t.t) { if (--it->second.users <= 0) it->second.since = drawn; } else dev.destroy(t.t);
+    t.t = nullptr;
+}
+void SceneRenderer::clearCard(int older) {
+    for (auto it = onCard.begin(); it != onCard.end();) if (it->second.users <= 0 && drawn - it->second.since >= older) { dev.destroy(it->second.t); it = onCard.erase(it); } else ++it;
+}
+
+/** Brings pictures and meshes to the card before they are seen, for about so many seconds; true: all are there. */
+bool SceneRenderer::prepare(SceneAssets& a, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, double seconds, int& done, int& total) {
+    if (!ready) init();
+    own = &a;
+    const auto began = std::chrono::steady_clock::now();
+    const auto over = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() > seconds; };
+    total = (int)(meshes.size() + textures.size());
+    done = 0;
+    bool late = false;
+    for (size_t i = 0; i < meshes.size(); i++) {
+        if (late) break;
+        mesh(i, meshes[i]);
+        done++;
+        late = over();
+    }
+    std::vector<int> fresh;
+    for (size_t i = 0; i < textures.size(); i++) {
+        const TextureData& t = textures[i];
+        if (t.w < 1 || t.h < 1 || t.rgba.size() < (size_t)t.w * (size_t)t.h * 4 || (i < own->textures.size() && own->textures[i].t && own->textures[i].version == t.version)) { done++; continue; }
+        fresh.push_back((int)i);
+    }
+    const size_t each = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    for (size_t from = 0; from < fresh.size() && !late; from += each) {
+        const size_t n = std::min(each, fresh.size() - from);
+        ready_(std::vector<int>(fresh.begin() + (long)from, fresh.begin() + (long)(from + n)), textures);
+        for (size_t k = 0; k < n; k++) texture(fresh[from + k], textures);
+        done += (int)n;
+        late = over();
+    }
+    return !late || done == total;
+}
+
+/** New pictures: their smaller versions are made by all cores together. */
+void SceneRenderer::ready_(const std::vector<int>& fresh, const std::vector<TextureData>& textures) {
+    std::vector<SceneAssets::Small> made(fresh.size());
+    parallelFor(fresh.size(), [&](size_t k) {
+        const TextureData& t = textures[(size_t)fresh[k]];
+        if (t.w < 1 || t.h < 1 || t.rgba.size() < (size_t)t.w * (size_t)t.h * 4 || onCard.count(t.version)) return;
+        made[k].version = t.version;
+        made[k].data = withMips(t, made[k].mips);
+        if (inBlocks(dev, t)) made[k].data = blocksOf(made[k].data, t.w, t.h, made[k].mips, fresh.size() < 3);
+    });
+    for (size_t k = 0; k < fresh.size(); k++) if (made[k].version >= 0) own->prepared[fresh[k]] = std::move(made[k]);
 }
 
 // ---------------------------------------------------------------------------------------------- passes
@@ -1034,6 +1098,7 @@ void SceneRenderer::draw2d(const FrameData& fd, std::vector<TextureData>& textur
 void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, Texture* target) {
     if (!ready) init();
     own = &a_;
+    if (++drawn % 64 == 0) clearCard(600);
     stats = Stats();
     const int outW = target->d.w, outH = target->d.h;
     const float part = fd.smooth ? std::clamp(scale(), 0.25f, 2.0f) : 1;              // without smoothing there is nothing that fills the gaps
@@ -1111,11 +1176,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         for (const Order& q : order) { const Material& m = fd.items[(size_t)q.item].mat; for (int t : {m.texAlbedo, m.texNormal, m.texMR, m.texEmissive, m.texOcc}) if (t >= 0 && (size_t)t < textures.size() && ((size_t)t >= own->textures.size() || !own->textures[(size_t)t].t || own->textures[(size_t)t].version != textures[(size_t)t].version)) fresh.push_back(t); }
         std::sort(fresh.begin(), fresh.end());
         fresh.erase(std::unique(fresh.begin(), fresh.end()), fresh.end());
-        if (fresh.size() > 1) {
-            std::vector<SceneAssets::Small> made(fresh.size());
-            parallelFor(fresh.size(), [&](size_t k) { const TextureData& t = textures[(size_t)fresh[k]]; if (t.w < 1 || t.h < 1 || t.rgba.size() < (size_t)t.w * (size_t)t.h * 4) return; made[k].version = t.version; made[k].data = withMips(t, made[k].mips); if (inBlocks(dev, t)) made[k].data = blocksOf(made[k].data, t.w, t.h, made[k].mips, false); });
-            for (size_t k = 0; k < fresh.size(); k++) if (made[k].version >= 0) own->prepared[fresh[k]] = std::move(made[k]);
-        }
+        if (fresh.size() > 1) ready_(fresh, textures);
     }
     // what glows lights what is around it: with rays every such thing is a lamp as large as it is. Rays that are thrown by chance would seldom find a small one
     std::vector<Light> glowing;

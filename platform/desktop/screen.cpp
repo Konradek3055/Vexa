@@ -1,4 +1,7 @@
 #include "screen.h"
+#include "settings.h"
+#include <fstream>
+#include <iterator>
 
 #ifndef __ANDROID__
 #ifndef GLFW_INCLUDE_NONE
@@ -38,6 +41,7 @@ std::unique_ptr<Device> makeDevice(GLFWwindow* win, Api api, std::string& error)
     o.api = api;
     o.debug = getenv("VXE_GPU_DEBUG") != nullptr;
     o.software = getenv("VXE_GPU_SOFTWARE") != nullptr;
+    if (std::ifstream f(userFolder() / "shaders_vulkan.bin", std::ios::binary); f && api != Api::D3D11 && api != Api::D3D12) o.cache.assign(std::istreambuf_iterator<char>(f), {});
     if (win) {
         glfwGetFramebufferSize(win, &o.window.w, &o.window.h);
 #ifdef _WIN32
