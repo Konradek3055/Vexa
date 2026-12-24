@@ -4,7 +4,7 @@ from random import seed, choice, randint, uniform
 import math
 
 NAMES = ["spawn", "body2d", "joint2d", "ground2d", "raycast2d", "gravity2d", "raycast", "joint", "unjoint", "explode", "bodies_in", "haze", "clouds", "sky", "sun", "fog", "film", "quality", "upscaling",
-         "sky_light", "reflections", "smoothing", "bloom", "vignette", "ambient_occlusion", "shadows", "camera", "camera_follow", "mark", "emit", "text", "rect", "circle", "line", "sprite", "label", "broadcast",
+         "sky_light", "reflections", "smoothing", "bloom", "vignette", "look", "lens", "ambient_occlusion", "shadows", "camera", "camera_follow", "mark", "emit", "text", "rect", "circle", "line", "sprite", "label", "broadcast",
          "tween", "pick", "gravity", "exposure", "ambient", "use_pad", "screen", "clear2d", "physics_stats", "triangle", "ring", "polygon", "find", "find_tag", "background", "terrain", "ground_height", "water_height"]
 KEYS = ["x", "y", "z", "size", "w", "h", "kind", "shape", "body", "angle", "color", "name", "radius", "length", "anchor", "axis", "limits", "motor", "force", "stiffness", "texture", "model", "collider",
         "mass", "density", "bounce", "friction", "sensor", "fast", "upright", "parent", "roughness", "metal", "coat", "light_through", "velvet", "pattern", "pattern_scale", "count", "speed", "life", "light", "range", "breaks", "damping", "height", "rough", "island", "sea", "detail", "layers", "grass", "waves", "wave_length", "clear", "floats", "foam"]

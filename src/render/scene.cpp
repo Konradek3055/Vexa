@@ -9,6 +9,7 @@
 #include "../core/parallel.h"
 #include "../../third_party/meshoptimizer/meshoptimizer.h"
 #include "font_atlas.h"
+#include "bc7.h"
 
 namespace vxe {
 
@@ -455,6 +456,22 @@ void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
     }
 }
 
+/** Large pictures in colour are kept in blocks on cards that read them: a quarter of the memory, and faster to look into. Normals and data stay exact. */
+static bool inBlocks(const gpu::Device& dev, const TextureData& t) { return dev.caps().bc && t.srgb && !t.nearest && t.w % 4 == 0 && t.h % 4 == 0 && (size_t)t.w * (size_t)t.h >= 512 * 512; }
+static std::vector<uint8_t> blocksOf(const std::vector<uint8_t>& px, int w, int h, int mips, bool alone) {
+    size_t size = 0;
+    for (int m = 0, a = w, b = h; m < mips; m++, a = std::max(1, a / 2), b = std::max(1, b / 2)) size += (size_t)((a + 3) / 4) * (size_t)((b + 3) / 4) * 16;
+    std::vector<uint8_t> out(size);
+    size_t from = 0, to = 0;
+    for (int m = 0; m < mips; m++, w = std::max(1, w / 2), h = std::max(1, h / 2)) {
+        const int rows = (h + 3) / 4;
+        if (alone && rows > 16) parallelFor((size_t)(rows + 7) / 8, [&](size_t k) { bc7::rows(&px[from], w, h, (int)k * 8, std::min(rows, (int)k * 8 + 8), &out[to]); });
+        else bc7::rows(&px[from], w, h, 0, rows, &out[to]);
+        from += (size_t)w * (size_t)h * 4; to += (size_t)((w + 3) / 4) * (size_t)rows * 16;
+    }
+    return out;
+}
+
 Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if (i < 0 || i >= (int)t.size()) return nullptr;
     TextureData& td = t[(size_t)i];
@@ -462,11 +479,12 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if ((int)own->textures.size() <= i) own->textures.resize((size_t)i + 1);
     Tex& g = own->textures[(size_t)i];
     if (g.t && g.version == td.version) return g.t;
-    const Format f = td.srgb ? Format::SRGBA8 : Format::RGBA8;
+    const bool blocks = inBlocks(dev, td);
+    const Format f = blocks ? Format::SBC7 : td.srgb ? Format::SRGBA8 : Format::RGBA8;
     int mips = 1;
     std::vector<uint8_t> data;
     if (const auto it = own->prepared.find(i); it != own->prepared.end()) { if (it->second.version == td.version) { data = std::move(it->second.data); mips = it->second.mips; } own->prepared.erase(it); }
-    if (data.empty()) data = withMips(td, mips);
+    if (data.empty()) { data = withMips(td, mips); if (blocks) data = blocksOf(data, td.w, td.h, mips, true); }
     if (g.t) dev.destroy(g.t);
     g.t = dev.texture({td.w, td.h, f, mips, 1, SAMPLED, false, td.name.c_str()}, data.data());
     g.version = td.version;
@@ -835,7 +853,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         fresh.erase(std::unique(fresh.begin(), fresh.end()), fresh.end());
         if (fresh.size() > 1) {
             std::vector<SceneAssets::Small> made(fresh.size());
-            parallelFor(fresh.size(), [&](size_t k) { const TextureData& t = textures[(size_t)fresh[k]]; if (t.w < 1 || t.h < 1 || t.rgba.size() < (size_t)t.w * (size_t)t.h * 4) return; made[k].version = t.version; made[k].data = withMips(t, made[k].mips); });
+            parallelFor(fresh.size(), [&](size_t k) { const TextureData& t = textures[(size_t)fresh[k]]; if (t.w < 1 || t.h < 1 || t.rgba.size() < (size_t)t.w * (size_t)t.h * 4) return; made[k].version = t.version; made[k].data = withMips(t, made[k].mips); if (inBlocks(dev, t)) made[k].data = blocksOf(made[k].data, t.w, t.h, made[k].mips, false); });
             for (size_t k = 0; k < fresh.size(); k++) if (made[k].version >= 0) own->prepared[fresh[k]] = std::move(made[k]);
         }
     }

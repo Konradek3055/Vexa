@@ -553,19 +553,39 @@ float sunThrough(float3 w, float dist, float2 px, float far) {
 }
 
 float spotShadow(int map, float3 w, float3 n, float2 px) {
-    const float4 p = mul(SpotMatrix[map], float4(w + n * 0.03, 1.0));
+    float4 p = mul(SpotMatrix[map], float4(w + n * 0.03, 1.0));
     if (p.w <= 0.0) return 1.0;
-    const float3 q = p.xyz / p.w;
-    const float2 uv = toUv(q.xy);
     float2 size; float layers;
     SpotShadow.GetDimensions(size.x, size.y, layers);
     const float angle = ign(px, Look.w) * 6.2831853;
-    float s = 0.0;
-    [unroll] for (int k = 0; k < 8; k++) {
-        const float a = angle + k * 2.39996, r = sqrt((k + 0.5) / 8.0) * 2.2;
-        s += SpotShadow.SampleCmpLevelZero(Shadow, float3(uv + float2(cos(a), sin(a)) * r / size, map), q.z + 0.0006);
+    float blur = 2.2 / size.x;
+    int taps = 8;
+    [branch] if (Counts.w >= 2.0) {
+        // a lamp is no point: the farther what casts the shadow is from where it falls, the softer it gets
+        const float lamp = 0.07, zoom = length(SpotMatrix[map][0].xyz) * 0.5;       // metres; picture of the map for one metre at a distance of one
+        const float wide = min(lamp * zoom / max(p.w * 0.35, 0.05), 0.06);
+        const float2 uv = toUv(p.xy / p.w);
+        float near = 0.0, hits = 0.0;
+        [unroll] for (int k = 0; k < 8; k++) {
+            const float a = angle + k * 2.39996, r = sqrt((k + 0.5) / 8.0) * wide;
+            const float z = SpotShadow.SampleLevel(Point, float3(uv + float2(cos(a), sin(a)) * r, map), 0);
+            if (z > p.z / p.w * 1.02 + 0.0006) { near += 0.15 / z; hits += 1.0; }      // back to metres
+        }
+        if (hits < 0.5) return 1.0;
+        near /= hits;
+        const float soft = lamp * max(p.w - near, 0.0) / max(near, 0.1);              // metres of half shadow
+        blur = clamp(soft * zoom / p.w, 1.4 / size.x, 0.05);
+        p = mul(SpotMatrix[map], float4(w + n * (0.025 + blur / zoom * p.w * 0.6), 1.0));
+        taps = 14;
     }
-    return s / 8.0;
+    const float3 q = p.xyz / p.w;
+    const float2 at = toUv(q.xy);
+    float s = 0.0;
+    [loop] for (int k = 0; k < taps; k++) {
+        const float a = angle + k * 2.39996, r = sqrt((k + 0.5) / taps) * blur;
+        s += SpotShadow.SampleCmpLevelZero(Shadow, float3(at + float2(cos(a), sin(a)) * r, map), q.z * 1.004 + 0.0004);
+    }
+    return s / taps;
 }
 
 /** Light from one direction: Lambert and GGX with Smith's shadowing. */
@@ -709,7 +729,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
                 if (blocked(world + s.face * 0.015, to / rr, rr - l.cone.w - 0.07)) continue;
             }
 #endif
-            col += shade(s, V, L, F0, l.color.rgb * att * 4.0, 0.00002, again);
+            col += shade(s, V, L, F0, l.color.rgb * att * 4.0, min(0.0009 / (r * r + 0.01), 0.05) + 0.00002, again);       // as large as a bulb
         }
         // light from the surroundings
         const float NdV = saturate(dot(s.n, V));
