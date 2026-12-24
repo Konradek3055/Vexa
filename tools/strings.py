@@ -26,7 +26,7 @@ NOT_SHOWN = re.compile(r'(getenv|_wgetenv|fopen|openFileDialog|find|rfind|strcmp
 
 # the same in every language
 SAME = {"CONOUT$", "CONIN$", "True", "False", "Documents", "VX Projects", "VX Engine", "VX Engine %s", "VX Engine – ", "Vexa", "XeSS", "NVIDIA DLSS", "Direct3D 11", "Direct3D 12", "Vulkan", "id %d", "Del",
-        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "what it looks at",
+        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "what it looks at", "film",
         "NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries."}
 
 
