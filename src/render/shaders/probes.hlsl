@@ -43,15 +43,16 @@ float4 probeBox(int box, float3 p, float3 n, float3 face, float3 v, float room) 
         float w = side * side + 0.05;
         // along a wall the average is a little short: that much more is no wall in between
         const float over = r - m.x * 1.04 - 0.05 * gap;
-        if (over > 0.0) { const float vary = min(abs(m.x * m.x - m.y), 0.03 * gap * gap) + 0.0015 * gap * gap, c = vary / (vary + over * over); w *= max(c * c * c, 1e-6); }
+        if (over > 0.0) { const float vary = min(abs(m.x * m.x - m.y), 0.03 * gap * gap) + 0.0015 * gap * gap, c = vary / (vary + over * over); w *= max(c * c * c, 1e-8); }
         if (w < 0.2) w *= w * w * 25.0;                                          // hardly seen: not at all, or light would leak through walls
-        w = max(w, 1e-24) * t;
+        const float behind = saturate(side * 2.0), b2 = behind * behind, b4 = b2 * b2;
+        w = max(w, 1e-28) * t * max(b4 * b4, 1e-4);                              // points on the other side of the surface itself come last, also when every point is doubted
         const float4 l = ProbeLight.SampleLevel(Clamp, probeUv(tile, n, LIGHT_SIZE), 0);
         if (l.a <= 0.0) continue;
         sum += sqrt(max(l.rgb, 0.0)) * w;                                        // dark and bright points mix as the eye sees them
         weight += w;
     }
-    if (weight < 1e-30) return 0.0;
+    if (weight < 1e-36) return 0.0;
     sum /= weight;
     // at the border softly over into the coarse box
     const float3 e = min(at - Probes[box].xyz, Probes[box].xyz + PROBES - 1.0 - at);
