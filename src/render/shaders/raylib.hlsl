@@ -188,6 +188,30 @@ float3 straightLight(RayHit h, float3 p, float seed) {
     return l;
 }
 
+/** Smoke and fire for rays: all puffs together as a few soft clouds behind the lamps in the same buffer (pos.w how wide, color what it scatters, color.w how thick, dir what it shines).
+    What a ray meets of them on its way. */
+float erfOf(float x) { return tanh(1.2 * x); }
+void throughSmoke(float3 from, float3 dir, float len, inout float3 keep, inout float3 gain) {
+    const uint n = (uint)Puffs2.x, first = (uint)Puffs2.y;
+    if (n == 0) return;
+    float thick = 0.0;
+    float3 light = 0.0, shine = 0.0;
+    [loop] for (uint i = 0; i < n; i++) {
+        const Light c = Lights[first + i];
+        const float3 o = c.pos.xyz - from;
+        const float along = dot(o, dir), d2 = max(dot(o, o) - along * along, 0.0), s = c.pos.w;
+        if (d2 > 9.0 * s * s || along < -2.0 * s) continue;
+        const float part = max(exp(-0.5 * d2 / (s * s)) - 0.0111, 0.0) * 0.5 * (erfOf((len - along) / (1.414 * s)) + erfOf(along / (1.414 * s)));
+        thick += c.color.w * part;
+        light += c.color.rgb * c.color.w * part;
+        shine += c.dir.rgb * part;
+    }
+    if (thick + shine.r <= 1e-4) return;
+    const float left = exp(-thick);
+    gain += keep * (light / max(thick, 1e-4) * (1.0 - left) + shine * (0.5 + 0.5 * left));
+    keep *= left;
+}
+
 #ifdef SKY
 /** The nearest solid surface for an eye that looks along a ray. It looks through panes and bodies of glass: keep is what is left of the light behind them, gain what they mirror and shine by themselves.
     from moves on to the last of them. */
@@ -195,6 +219,7 @@ RayHit look(inout float3 from, float3 dir, float len, float seed, inout float3 k
     RayHit h = (RayHit)0;
     [loop] for (int k = 0; k < 6; k++) {
         h = trace(from, dir, len, 5, true);
+        throughSmoke(from, dir, h.t < 0.0 ? 200.0 : h.t, keep, gain);
         if (h.t < 0.0 || h.clear <= 0.01 || k == 5) break;
         const float3 p = from + dir * h.t, r = reflect(dir, h.n);
         const float F = 0.04 + 0.96 * pow(1.0 - saturate(-dot(dir, h.n)), 5.0);

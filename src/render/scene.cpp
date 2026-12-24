@@ -85,15 +85,64 @@ struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 struct FrameBlock {                     // the same as Frame in shaders/common.hlsl
     M4 view, viewProj, invViewProj, viewProjStill, prevViewProj, cascade[4];
     float cascadeEnd[4], cascadeTexel[4];
-    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world, around, probes[2];
+    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world, around, probes[2], puffs;
 };
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2, extra; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
+float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
+/** Many puffs of smoke or fire as one soft ball. */
+struct Cloud { V3 at; float wide, thick; float color[3], shine[3]; };
+
+/** All smoke and fire as a few clouds, for rays: mirrors could not ask every single puff. */
+std::vector<Cloud> cloudsOf(const FrameData& fd, const std::vector<LightData>& lamps) {
+    struct Heap { double mass = 0, spread = 0, own = 0; V3 at; double color[3] = {}, shine[3] = {}; };
+    double wide = 0, n = 0;
+    for (const Puff& p : fd.puffs) if (p.sheet != Puff::Spark) { wide += std::fabs(p.size); n++; }
+    if (n == 0) return {};
+    std::vector<Cloud> out;
+    for (float cell = std::max(0.3f, (float)(wide / n) * 0.4f); ; cell *= 1.6f) {
+        std::unordered_map<uint64_t, Heap> heaps;
+        for (const Puff& p : fd.puffs) {
+            if (p.sheet == Puff::Spark || !std::isfinite(p.at.x + p.at.y + p.at.z + p.size)) continue;
+            const auto step = [&](float v) { return (uint64_t)(int64_t)std::floor(std::clamp(v / cell, -500000.0f, 500000.0f)) & 0xfffff; };
+            Heap& h = heaps[step(p.at.x) | step(p.at.y) << 20 | step(p.at.z) << 40 | (uint64_t)p.sheet << 60];
+            const double a = std::fabs(p.size), area = a * a * 0.4 * (p.sheet == Puff::Fire ? p.tall : 1), m = -std::log(1 - 0.75 * std::clamp((double)p.color.a, 0.0, 1.0)) * area;
+            const double glow = p.heat * std::pow(std::max(0.0, 1 - 1.3 * (double)p.age), 1.5) * 2.6 * area * std::min(1.0, (double)p.color.a * 1.6), w = m + glow + 1e-9;
+            h.mass += w; h.at += p.at * (float)w; h.spread += w * p.at.dot(p.at); h.own += w * a * a * (p.sheet == Puff::Fire ? 0.03 : 0.05);
+            for (int c = 0; c < 3; c++) { h.color[c] += m * lin(c == 0 ? p.color.r : c == 1 ? p.color.g : p.color.b); h.shine[c] += glow * (c == 0 ? 1 : c == 1 ? 0.42 : 0.12); }
+        }
+        if (heaps.size() > 40) continue;
+        const V3 sun = fd.sunDir.norm() * -1;
+        for (const auto& [k, h] : heaps) {
+            Cloud c;
+            c.at = h.at * (float)(1 / h.mass);
+            const double s2 = std::max(1e-4, (h.spread / h.mass - c.at.dot(c.at)) / 3 + h.own / h.mass), over = 1 / (6.2831853 * s2);
+            c.wide = (float)std::sqrt(s2);
+            float light[3];
+            const float up = std::max(0.0f, sun.y);
+            for (int i = 0; i < 3; i++) {
+                const Color &a = fd.skyTop, &b = fd.skyBottom, &d = fd.sunColor;
+                const float x = i == 0 ? a.r : i == 1 ? a.g : a.b, y = i == 0 ? b.r : i == 1 ? b.g : b.b, z = i == 0 ? d.r : i == 1 ? d.g : d.b;
+                light[i] = (fd.panorama ? 0.4f : (lin(x) + lin(y)) * 0.4f) * fd.skyLight + lin(z) * 3 * 0.42f * 0.5f * (0.3f + 0.7f * up);
+            }
+            for (size_t l = 0; l < std::min<size_t>(lamps.size(), 32); l++) {
+                const V3 to = V3(lamps[l].pos.x, lamps[l].pos.y, lamps[l].pos.z) - c.at;
+                const float q = to.len(), x = q / std::max(0.01f, lamps[l].pos.w), f = std::max(0.0f, 1 - x * x * x * x), att = f * f / (q * q * 0.25f + 0.6f) * 0.7f;
+                light[0] += lamps[l].color.x * att; light[1] += lamps[l].color.y * att; light[2] += lamps[l].color.z * att;
+            }
+            const double m = std::max(0.0, h.mass - h.shine[0]);                       // what hides, without what only shines
+            c.thick = (float)std::max(0.0, m * over);
+            for (int i = 0; i < 3; i++) { c.color[i] = m > 1e-9 ? (float)(h.color[i] / m) * light[i] : 0; c.shine[i] = (float)(h.shine[i] * over); }
+            out.push_back(c);
+        }
+        return out;
+    }
+}
+
 static_assert(sizeof(InstanceData) == 208 && sizeof(LightData) == 64);
 constexpr int PHOTO = -2;                  // in the place of a texture: the photograph that is the sky
 enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768 };
 
-float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
 void rows(const M4& m, float* o) { for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) o[r * 4 + c] = m.m[c * 4 + r]; }
 
@@ -1248,6 +1297,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (lamps.size() > 1024) lamps.resize(1024);
     std::vector<M4> lampVP;
     std::vector<LightData> ld;
+    int smokeForRays = 0;
     int rayLamps = quality.rayLamps;
     for (Lamp& l : lamps) {
         const Light& L = *l.l;
@@ -1269,6 +1319,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.dir = {d.x, d.y, d.z, (float)L.type};
         o.cone = {L.inner, L.outer, (float)l.map, L.shadow && l.map < 0 && rayLamps-- > 0 ? quality.raySoftLamps ? 0.14f : 0.06f : 0.0f};
         if (L.type == 2) { o.dir.w = -1; o.color.w = L.color.a; o.cone.x = L.inner; if (o.cone.w > 0) o.cone.w = L.outer; else if (l.map < 0) o.color = {}; }          // a thing that glows; without a ray its light would go through walls
+        else if (L.flame > 0 && quality.rays && quality.rayMirror && (l.map >= 0 || o.cone.w > 0)) { o.dir.w = -1; o.color.w = 0; o.cone.x = 0.6f; o.cone.w = o.cone.w > 0 ? L.flame : 0; }          // mirrors see the fire itself, not a point of light
         ld.push_back(o);
     }
     stats.lights = (int)lamps.size();
@@ -1299,7 +1350,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         for (auto& c : cell) { head.push_back((uint32_t)body.size() << 8 | (uint32_t)c.size()); body.insert(body.end(), c.begin(), c.end()); }
         fill(clusters, BufUse::Storage, head.data(), head.size() * 4, 4);
         fill(lightList, BufUse::Storage, body.data(), body.size() * 4, 4);
-        fill(lights, BufUse::Storage, ld.data(), ld.size() * sizeof(LightData), sizeof(LightData));
+        std::vector<LightData> withSmoke;
+        if (quality.rays && !fd.puffs.empty()) { withSmoke = ld; for (const Cloud& c : cloudsOf(fd, ld)) withSmoke.push_back({{c.at.x, c.at.y, c.at.z, c.wide}, {c.color[0], c.color[1], c.color[2], c.thick}, {c.shine[0], c.shine[1], c.shine[2], 0}, {}}); }
+        const std::vector<LightData>& all = withSmoke.size() > ld.size() ? withSmoke : ld;
+        smokeForRays = (int)(all.size() - ld.size());
+        fill(lights, BufUse::Storage, all.data(), all.size() * sizeof(LightData), sizeof(LightData));
         fill(lampMatrix, BufUse::Storage, lampVP.data(), lampVP.size() * 64, 64);
     }
 
@@ -1349,6 +1404,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
     const bool rooms = quality.probeRays && quality.rays, bounced = quality.rayBounce || quality.bounce || rooms, sunRays = quality.raySun && sunny && fd.shadowMap;
     fb.more = {bounced ? 1.0f : 0.0f, v.hasLast ? v.lastTime : fd.time, sunRays ? 1.0f : 0.0f, quality.roughMirror};
+    fb.puffs = {(float)smokeForRays, (float)ld.size(), 0, 0};
     fb.clusterScale = {(float)TILES_X / (float)W, (float)TILES_Y / (float)H, zk, -std::log(zNear) * zk};
     dev.constants(0, &fb, sizeof fb);
     updateSky(fd);

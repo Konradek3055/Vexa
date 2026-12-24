@@ -93,6 +93,7 @@ void Engine::buildEffects() {
         l.intensity = 2.4f * light;
         l.range = std::clamp(7 * std::sqrt(light) + size, 1.0f, 60.0f);
         l.shadow = shadow;
+        l.flame = 0.22f * size;
         fd.lights.push_back(l);
     };
     for (auto& up : ents) {

@@ -38,6 +38,7 @@ cbuffer Frame : register(b0) {
     float4 World;                   // how wet it is, how much life surfaces have, rain, round edges
     float4 NearAt;                  // from where the surroundings were seen (Near in mesh.hlsl); w: 1 they were
     float4 Probes[2];               // light of rooms (probes.hlsl): the lowest point of both boxes, counted in points; w: metres between them, 0 there are none
+    float4 Puffs2;                  // smoke for rays: how many clouds of it, and where they begin in Lights
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic

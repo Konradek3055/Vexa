@@ -150,6 +150,9 @@ void puffs(const Order& o, std::vector<Puff>& out, float& light, Color& lightCol
     const Kind& kind = kinds()[(size_t)o.kind];
     lightColor = kind.lightColor;
     float largest = 0.01f, slowest = 20;
+    float most = 0;
+    bool moves = false;
+    for (const Sample& s : o.been) { most = std::max(most, s.amount); moves |= (s.pos - o.been.front().pos).dot(s.pos - o.been.front().pos) > 1e-6f; }
     for (const Sample& s : o.been) { largest = std::max(largest, s.size); slowest = std::min(slowest, s.speed); }
     const double window = lasts(o.kind, largest, slowest);
     const size_t before = out.size();
@@ -186,6 +189,8 @@ void puffs(const Order& o, std::vector<Puff>& out, float& light, Color& lightCol
         const double from = o.now - l.life * 1.25 * std::sqrt(largest) / std::max(0.05f, slowest);
         for (long long i = (long long)std::ceil(from / every); (double)i * every <= o.now && out.size() - before < o.most; i++) {
             const uint32_t id = base + (uint32_t)(i & 0xffffff);
+            const float turn = (float)((id * 2654435769u) >> 8) / 16777216.0f;          // evenly spread, without clumps and gaps
+            if (turn >= most * (moves ? 26.0f : 1.0f) / (float)ROOM) continue;
             const double born = ((double)i + luck((uint32_t)o.seed, id, 70)) * every;
             if (born > o.now) continue;
             const Sample s = at(o, born);
@@ -193,8 +198,7 @@ void puffs(const Order& o, std::vector<Puff>& out, float& light, Color& lightCol
             const Sample b = at(o, born - 0.05);
             const float fast = l.sheet == Puff::Spark ? 0 : (s.pos - b.pos).len() / 0.05f / std::max(0.05f, l.small * s.size);
             const float share = s.amount * (1 + std::min(25.0f, fast * 2.2f / l.rate)) / (float)ROOM;
-            if ((float)((id * 2654435769u) >> 8) / 16777216.0f < share)          // evenly spread, without clumps and gaps
-                one(o, l, id, born, s, out);
+            if (turn < share) one(o, l, id, born, s, out);
         }
     }
     if (kind.light > 0) {

@@ -64,8 +64,10 @@ PuffOut puffVs(uint id : SV_VertexID) {
     const uint each = SIDE * SIDE * 6;
     const Puff p = Puffs[id / each];
     const uint cell = (id % each) / 6;
-    const float2 q = (float2(cell % SIDE, cell / SIDE) + corner[id % 6]) * (2.0 / SIDE) - 1.0;
-    PuffOut o;
+    const bool spark = p.how.z > 1.5;
+    PuffOut o = (PuffOut)0;
+    if (spark && cell > 0) return o;                        // one square is enough: the others have no size
+    const float2 q = spark ? corner[id % 6] * 2.0 - 1.0 : (float2(cell % SIDE, cell / SIDE) + corner[id % 6]) * (2.0 / SIDE) - 1.0;
     const float3 eye = normalize(CamPos.xyz - p.at.xyz);
     float3 right = normalize(cross(View[1].xyz, eye)), up = cross(eye, right);
     float3 world;
@@ -104,8 +106,8 @@ PuffOut puffVs(uint id : SV_VertexID) {
         [loop] for (uint i = 0; i < n; i++) {
             const Light l = Lights[i];
             const float3 d = l.pos.xyz - inside;
+            if (dot(d, d) > l.pos.w * l.pos.w) continue;
             const float r = length(d);
-            if (r > l.pos.w) continue;
             const float x = r / l.pos.w;
             float att = saturate(1.0 - x * x * x * x);
             att = att * att / (r * r * 0.25 + 0.6);

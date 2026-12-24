@@ -80,7 +80,7 @@ struct Item3D {
 };
 
 /** Point light or spot light (cone). */
-struct Light { V3 pos, dir{0, -1, 0}; Color color{1, 1, 1, 1}; float intensity = 1, range = 10, inner = 0, outer = -1; int type = 0; bool shadow = true; };
+struct Light { V3 pos, dir{0, -1, 0}; Color color{1, 1, 1, 1}; float intensity = 1, range = 10, inner = 0, outer = -1; int type = 0; bool shadow = true; float flame = 0; };          // flame: how large the fire is whose light this is
 
 /** Ground with grass on it: textures of its heights and layers (see Terrain), its place, size in metres. */
 struct Ground { int heights = -1, paint = -1, points = 0; V3 at; float size = 0, low = 0, range = 0, grass = 0, grassHeight = 0; Color color; };
