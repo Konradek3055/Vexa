@@ -1,0 +1,128 @@
+# A guard: it walks about, sees and hears its target, follows it, strikes, flees when badly hurt and goes home again.
+# The numbers in start() can be changed for every object: they are custom fields in the Inspector.
+import math
+import random
+
+class Bot(Behaviour):
+    def start(self):
+        e = self.entity
+        field = lambda name, value: getattr(e, name, value)
+        self.target_name = field("target", "Player")      # name or tag of what it hunts
+        self.walk_speed = field("walk_speed", 2)                    # metres per second while it walks about
+        self.run_speed = field("run_speed", 4.5)
+        self.sight = field("sight", 14)                   # how far it sees (m)
+        self.view_angle = field("view_angle", 120)        # degrees
+        self.hearing = field("hearing", 6)                # how far it hears somebody who runs (m)
+        self.reach_ = field("attack_range", 1.8)
+        self.damage = field("damage", 10)
+        self.pause = field("attack_pause", 1.0)
+        self.patrol = field("patrol", 8)                  # how far from home it walks (m), 0: it stands guard
+        self.flee_below = field("flee_below", 20)         # flees with less health than this
+        if not hasattr(e, "health"): e.health = 100
+        if not navigation_ready(): navigation()
+        self.home = (e.x, e.y, e.z)
+        self.facing = e.ry
+        self.state = ""
+        self.last_seen = self.home
+        self.until = self.next_hit = self.next_look = 0.0
+        self.was = None
+        self.noticed = False
+        self.change("guard")
+
+    def update(self, dt):
+        e = self.entity
+        self.dt = dt
+        if time() >= self.next_look:                      # looking around eight times a second is enough
+            self.next_look = time() + 0.125
+            target = self.target()
+            self.noticed = target is not None and self.notices(target)
+            if self.noticed: self.last_seen = (target.x, target.y, target.z)
+        target = self.was if self.was is not None and self.was.exists() else None
+        if self.state != "flee" and e.health < self.flee_below and target is not None and self.noticed: self.change("flee")
+        getattr(self, "do_" + self.state)(target)
+
+    # ---- what it does; every state has a function
+    def do_guard(self, target):
+        if self.noticed: return self.change("chase")
+        if self.entity.is_walking() or time() < self.until: return
+        if self.patrol > 0:
+            a, r = random.uniform(0, math.tau), self.patrol * math.sqrt(random.random())
+            spot = nearest_place((self.home[0] + math.cos(a) * r, self.home[1], self.home[2] + math.sin(a) * r), 3)
+            if spot: self.entity.walk_to(spot, self.walk_speed)
+        self.until = time() + random.uniform(1.5, 4)
+
+    def do_chase(self, target):
+        e = self.entity
+        if target is None: return self.change("return")
+        if not self.noticed: return self.change("search")
+        if e.distance(target) <= self.reach_:
+            if e.is_walking(): e.stop_walking()
+            self.turn_to(target)
+            if time() >= self.next_hit:
+                self.next_hit = time() + self.pause
+                self.attack(target)
+        elif not e.is_walking():
+            e.walk_to(target, self.run_speed, stop=self.reach_ * 0.8)
+
+    def do_search(self, target):
+        """Goes to where it saw the target last and looks around."""
+        if self.noticed: return self.change("chase")
+        if self.entity.is_walking(): self.until = time() + 3
+        elif time() < self.until: self.entity.ry += 90 * self.dt
+        else: self.change("return")
+
+    def do_flee(self, target):
+        if target is None or self.entity.distance(target) > self.sight * 1.5: return self.change("return")
+        if self.entity.is_walking(): return
+        e = self.entity
+        away = math.atan2(e.x - target.x, e.z - target.z) + random.uniform(-0.8, 0.8)
+        spot = nearest_place((e.x + math.sin(away) * 8, e.y, e.z + math.cos(away) * 8), 4)
+        if spot: e.walk_to(spot, self.run_speed)
+
+    def do_return(self, target):
+        if self.noticed and self.entity.health >= self.flee_below: return self.change("chase")
+        if not self.entity.is_walking(): self.change("guard")
+
+    def change(self, state):
+        e = self.entity
+        self.state = state
+        e.stop_walking()
+        self.until = time() + (3 if state == "search" else 0)
+        if state == "search": e.walk_to(self.last_seen, self.run_speed)
+        if state == "return" and e.distance(*self.home) > 1.5: e.walk_to(self.home, self.walk_speed)
+        e.state = state                                    # other scripts can read it
+        self.on_state(state)
+
+    # ---- what it notices
+    def target(self):
+        t = self.was
+        if t is not None and t.exists(): return t
+        self.was = find(self.target_name) or next((o for o in entities() if getattr(o, "tag", None) == self.target_name), None)
+        return self.was
+
+    def notices(self, t):
+        e = self.entity
+        far = e.distance(t)
+        if far < self.hearing and math.hypot(t.vx, t.vz) > 3: return True
+        if far > self.sight: return False
+        if self.state != "chase" and far > 1.5:            # who is being chased is not lost by a turn of the head
+            f = e.forward()
+            way = math.degrees(math.atan2(t.x - e.x, t.z - e.z) - math.atan2(f[0], f[2]))
+            if abs((way + 180) % 360 - 180) > self.view_angle / 2: return False
+        up = 0.5
+        d = (t.x - e.x, t.y - e.y, t.z - e.z)
+        hit = raycast(e.x, e.y + up, e.z, *d, far + 1, ignore=e)
+        return hit is None or hit["entity"] is t or hit["distance"] >= far
+
+    def turn_to(self, t):
+        self.entity.ry = math.degrees(math.atan2(t.x - self.entity.x, t.z - self.entity.z))
+
+    # ---- change these for your game
+    def attack(self, target):
+        """It strikes. Takes health from the target and tells everybody."""
+        if hasattr(target, "health"): target.health -= self.damage
+        broadcast("bot_attack", target)
+
+    def on_state(self, state):
+        """Here an animation or a sound may start: self.entity.play("Run")"""
+

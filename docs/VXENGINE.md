@@ -325,6 +325,11 @@ class Guard(Behaviour):
   `e.stop_walking()`, `e.is_walking()`.
 * `find_path(start, goal, partly=False)` gives the corners of the way as `(x, y, z)`, `[]` when there is none; with `partly=True` the way to the
   nearest place that can be reached. `nearest_place(at, reach=4)` gives the place to stand next to a point, or `None`.
+* `navigation()` without numbers takes the area of everything that stands still. `navigation_ready()` tells whether there is one.
+* In the editor the button *Walkable area* above the scene shows in blue where a figure of the usual size can walk.
+* *Add component → Bot (guard)* gives an object the script `bot.vx`: it walks about, sees and hears its target (a name or a tag), follows it round walls,
+  strikes, flees when badly hurt and goes home. Its numbers are custom fields; what it does is changed in the script. Without it no game has a bot.
+* Blueprints and blocks have the same under *Finding the way*, with the event *On arrival*.
 * A door has opened, a wall has gone: `navigation_changed(x, z, radius)` looks at that part again.
 * Moving bodies are not walls for it. After `load_scene()` it has to be called again.
 
@@ -395,7 +400,9 @@ A project is a *game* or a *film* (`"kind": "game"` or `"film"` in the file), an
 - **Render video**: MP4 with H.264, H.265 or AV1 (by the encoder of the card on Windows; else through ffmpeg), GIF, AVI, PNG pictures with a WAV; with ffmpeg on the PC or `ffmpeg.exe` beside the program also ProRes (.mov), VP9 (.webm) and FFV1 (.mkv). Frames in which nothing moves are made of fewer pictures. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
 - H.264, H.265 and AV1 are made by the graphics card (NVIDIA, AMD or Intel) when it has an encoder for them, otherwise by the processor. The line at the end of the export says which it was.
 - Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--codec h265] [--from s] [--to s]`.
-- A frame is ready when more pictures change nothing one can see (measured on the card), so that `samples` is the most it takes. `--effort draft|fast|good|all` says how sure that has to be; `all` makes every picture.
+- A frame is ready when more pictures change nothing one can see (measured on the card), so that `samples` is the most it takes. `--effort draft|fast|good|best|all` says how sure that has to be; `all` makes every picture.
+- Once a part of the frame is quiet it is left alone, and only the parts that still change are worked out further, in squares of 16 pixels. So `samples` may be high: sky and even walls do not pay for it.
+- `--gentle` (in the window: *Reduce load*) rests between the pictures: a quieter computer, about 60 % more time.
 - A frame in which nothing at all is different from the one before is not made again. Clouds, rain, water, grass in the wind and moving things are differences.
 - `.png` and `.jpg` write a picture for every frame. When that is stopped, `--resume` (in the window: "Resume the interrupted render") goes on, as long as neither the project nor the choices have changed. `.wav` is only the sound.
 - `--megabytes 50` makes a file of about that size. Several videos can wait in a list, and the computer can turn itself off afterwards.

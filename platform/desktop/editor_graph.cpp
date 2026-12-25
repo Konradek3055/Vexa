@@ -22,7 +22,7 @@ using visual::PinType;
 
 ImU32 groupColor(const std::string& g) {
     static const std::map<std::string, ImU32> c = {{"Events", IM_COL32(196, 66, 52, 255)}, {"Movement", IM_COL32(66, 118, 214, 255)}, {"Physics", IM_COL32(38, 140, 150, 255)}, {"Appearance", IM_COL32(150, 86, 205, 255)}, {"Sound", IM_COL32(190, 74, 150, 255)},
-        {"World", IM_COL32(70, 140, 78, 255)}, {"Flow control", IM_COL32(205, 132, 30, 255)}, {"Variables", IM_COL32(214, 104, 34, 255)}, {"Lists", IM_COL32(180, 84, 50, 255)}, {"Numbers", IM_COL32(64, 146, 70, 255)}, {"Logic", IM_COL32(88, 130, 60, 255)},
+        {"World", IM_COL32(70, 140, 78, 255)}, {"Finding the way", IM_COL32(30, 128, 196, 255)}, {"Saved games", IM_COL32(120, 104, 60, 255)}, {"Flow control", IM_COL32(205, 132, 30, 255)}, {"Variables", IM_COL32(214, 104, 34, 255)}, {"Lists", IM_COL32(180, 84, 50, 255)}, {"Numbers", IM_COL32(64, 146, 70, 255)}, {"Logic", IM_COL32(88, 130, 60, 255)},
         {"Vectors", IM_COL32(176, 146, 30, 255)}, {"Text", IM_COL32(186, 70, 130, 255)}, {"Objects", IM_COL32(40, 122, 176, 255)}, {"Input", IM_COL32(48, 134, 158, 255)}, {"Code", IM_COL32(92, 98, 112, 255)}, {"Functions", IM_COL32(104, 82, 190, 255)}};
     auto it = c.find(g);
     return it == c.end() ? IM_COL32(100, 104, 114, 255) : it->second;

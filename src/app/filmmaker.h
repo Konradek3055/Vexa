@@ -24,11 +24,12 @@ struct FilmOrder {
     RayParts rayParts;                      // single parts of it on or off, and the extras
     int quality = 85;                       // of the file
     std::string codec;                      // see videoKinds(); empty: by the ending
-    /** How sure a frame has to be before the next one begins. All: every picture is made. Good: until more of them change nothing one could see. Fast: a trace of grain may stay. Draft: to look at the movement. */
-    enum Effort { Draft, Fast, Good, All };
+    /** How sure a frame has to be before the next one begins. All: every picture is made. Best: until not even half a step of a screen would change. Good: until more of them change nothing one could see. Fast: a trace of grain may stay. Draft: to look at the movement. */
+    enum Effort { Draft, Fast, Good, Best, All };
     int effort = Good;
     int encoder = 0;                        // see VideoOptions
     double megabytes = 0;                   // the file is to be about this large; 0: by its quality
+    bool gentle = false;                    // rests between the pictures: the computer stays cooler and quieter, the film takes longer
     bool resume = false;                    // pictures (.png, .jpg): those that an earlier try has made stay
     bool sound = true;
 };
@@ -65,7 +66,7 @@ public:
     int frame() const { return now; }
     int frames() const { return total; }
     /** Pictures made for a frame, on average. */
-    double pictures() const { return now > same + there ? (double)made / (now - same - there) : 0; }
+    double pictures() const { return now > same + there ? made / (now - same - there) : 0; }
     int repeated() const { return same; }   // frames in which nothing had changed: they were not made again
     int found() const { return there; }     // frames that were there already
     double seconds() const;                 // since the beginning
@@ -97,7 +98,7 @@ private:
     std::unique_ptr<Video> video;
     std::string err, says;
     int now = 0, total = 0, sample = 0, look = 0, needed = 0;      // look: with how many pictures it is measured again; needed: what the last frame took
-    long long made = 0;
+    double made = 0, effort = 0, share = 1;                        // pictures: of all frames, of this one; how much of the picture is still worked out
     bool settled();
     bool done = false;
     float grain = 0;

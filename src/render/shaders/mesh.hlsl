@@ -982,7 +982,7 @@ float4 decalPs(VsOut i) : SV_Target {
     const float3 cx = float3(I.row0.x, I.row1.x, I.row2.x), cy = float3(I.row0.y, I.row1.y, I.row2.y), cz = float3(I.row0.z, I.row1.z, I.row2.z);
     const float3 d = w - float3(I.row0.w, I.row1.w, I.row2.w);
     const float3 p = float3(dot(cx, d) / max(dot(cx, cx), 1e-9), dot(cy, d) / max(dot(cy, cy), 1e-9), dot(cz, d) / max(dot(cz, cz), 1e-9));
-    if (z <= 0.0 || any(abs(p) > 0.5)) discard;
+    if (z <= 0.0 || z >= 1.0 || any(abs(p) > 0.5)) discard;
     const float4 under = SceneColor.Load(at);
     const float3 n = normalize(under.xyz), X = normalize(cx), Y = normalize(cy), Z = normalize(cz);
     float a = I.color.a * smoothstep(0.08, 0.4, dot(n, Y)) * smoothstep(0.5, 0.4, abs(p.y));       // not down the sides of things

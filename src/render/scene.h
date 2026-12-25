@@ -67,7 +67,7 @@ public:
     int grownLast = -1;                     // which upscaler made the last picture
     int w = 0, h = 0, now = 0;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
-    gpu::Texture *depth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
+    gpu::Texture *depth = nullptr, *partDepth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {}, *lens[4] = {}, *around[2] = {}, *aroundBlur[2] = {}, *aroundMips = nullptr;          // how much of the sun arrives, by rays; and how far away the thing is that takes it
     std::vector<gpu::Texture*> glow;
@@ -126,6 +126,8 @@ public:
     /** The frame that was gathered, for a screen or a file. */
     /** How far `sum` is from `half` (every second picture of it), for squares of 16 pixels: red, 32 = one step of a screen. */
     void compare(gpu::Texture* sum, gpu::Texture* half, gpu::Texture* to);
+    /** From now on only these squares of 16 pixels are worked out (0: leave it as it is), row by row; empty: the whole picture. Every step before is kept where nothing is drawn. */
+    void onlyParts(const std::vector<uint8_t>& wanted, int across);
     void develop(gpu::Texture* sum, gpu::Texture* to, float grain = 0, int frame = 0);
     void drop(ViewState& v);
     void drop(SceneAssets& a);
@@ -234,6 +236,10 @@ private:
     void drawBatches(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, int kind, gpu::Format color, gpu::Format depth);
     void full(const char* ps, const std::vector<gpu::View>& in, const void* constants, size_t size, gpu::Target out, gpu::Format f, gpu::Blend blend = gpu::Blend::Off, const char* name = "", std::vector<gpu::Texture*> reads = {});
     void rayLight(ViewState& v, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures);
+    std::vector<float> parts;               // two triangles for every run of squares, as Layout::Line
+    Grow partsBuf;
+    bool inParts = false;                   // passes over the whole screen draw those only
+    void cover(gpu::PipeDesc d, bool whole = false);
     int rayLayer(int tex, std::vector<TextureData>& textures);
     std::vector<Light> glowLamps(const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures);
     static void boundsOf(SceneAssets::Mesh& g, const MeshData& md);

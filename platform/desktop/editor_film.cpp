@@ -1440,7 +1440,8 @@ void Editor::filmDialogs() {
                 for (int i = 0; i < (int)kinds.size(); i++) if (v["codec"].str() == kinds[(size_t)i].codec) r.kind = i;
                 r.level = std::clamp((int)v["level"].num(r.level), 0, 3);
                 r.quality = std::clamp((int)v["quality"].num(r.quality), 10, 100);
-                r.effort = std::clamp((int)v["effort"].num(settings()["film_careful"].boolean(false) ? FilmOrder::All : FilmOrder::Good), 0, 3);
+                r.effort = std::clamp((int)v["effort"].num(settings()["film_careful"].boolean(false) ? FilmOrder::Best : FilmOrder::Good), 0, 4);
+                r.gentle = v["gentle"].boolean(false);
                 r.encoder = std::clamp((int)v["encoder"].num(0), 0, 2);
                 r.fps = std::clamp(v["fps"].num(0), 0.0, 240.0);
                 r.size = (int)v["size"].num(0);
@@ -1484,8 +1485,11 @@ void Editor::filmDialogs() {
                     ImGui::EndCombo();
                 }
                 label("Speed");
-                const char* efforts[] = {"Draft (motion preview)", "Fast (slight noise possible)", "Standard (stops when the image is stable)", "Maximum (all samples)"};
-                ImGui::Combo("##effort", &r.effort, efforts, 4);
+                const char* efforts[] = {"Draft (motion preview)", "Fast (slight noise possible)", "Standard (stops when the image is stable)", "Maximum (stops when no difference remains)", "All samples (slowest)"};
+                ImGui::Combo("##effort", &r.effort, efforts, 5);
+                label("Reduce load");
+                ImGui::Checkbox("##gentle", &r.gentle);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.");
             }
             if (mp4) {
                 label("Encoder");
@@ -1532,7 +1536,7 @@ void Editor::filmDialogs() {
                 Json v = Json::object(), parts = Json::array();
                 for (int i = 0; i < RAY_PARTS; i++) parts.push((int)r.rayParts.on[i]);
                 v.set("codec", std::string(kinds[(size_t)r.kind].codec)); v.set("level", r.level); v.set("quality", r.quality);
-                v.set("effort", r.effort); v.set("encoder", r.encoder); v.set("fps", r.fps); v.set("size", r.size); v.set("sound", r.sound); v.set("megabytes", r.limit ? r.megabytes : 0.0);
+                v.set("effort", r.effort); v.set("gentle", r.gentle); v.set("encoder", r.encoder); v.set("fps", r.fps); v.set("size", r.size); v.set("sound", r.sound); v.set("megabytes", r.limit ? r.megabytes : 0.0);
                 if (dev.caps().rayQuery) { v.set("rays", r.rays); v.set("ray_parts", parts); }
                 else if (g["video"].has("rays")) { v.set("rays", g["video"]["rays"]); v.set("ray_parts", g["video"]["ray_parts"]); }       // chosen on another card
                 if (v.dump() != g["video"].dump() && !ImGui::IsAnyItemActive()) { g.set("video", v); remember("film_video", v); r.unsaved = true; }
@@ -1557,7 +1561,7 @@ void Editor::filmDialogs() {
                     name = file + " " + std::to_string(n);
                 }
                 o.name = r.name; o.quality = r.quality; o.codec = codec; o.level = r.level; o.rays = r.rays; o.rayParts = r.rayParts;
-                o.effort = r.effort; o.encoder = r.encoder; o.fps = r.fps; o.sound = r.sound || onlySound; o.megabytes = mp4 && r.limit ? r.megabytes : 0;
+                o.effort = r.effort; o.gentle = r.gentle; o.encoder = r.encoder; o.fps = r.fps; o.sound = r.sound || onlySound; o.megabytes = mp4 && r.limit ? r.megabytes : 0;
                 o.width = outW; o.height = outH;
                 o.resume = r.resume;
                 if (r.part) { o.from = r.recordFrom; o.to = r.recordTo; }

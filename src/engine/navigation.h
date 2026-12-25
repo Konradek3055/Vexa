@@ -39,6 +39,8 @@ public:
     /** The place to stand nearest to a point, at most `reach` away. */
     bool nearest(V3 at, V3& out, float reach = 4) const;
     const Settings& settings() const { return s; }
+    /** Lines for the eye: the borders of what can be walked on, and thin marks on it, at most `reach` from a point. */
+    void outline(V3 around, float reach, std::vector<std::pair<V3, V3>>& border, std::vector<std::pair<V3, V3>>& ground, size_t most) const;
 
 private:
     struct Node { float y = 0; int cell = 0; int link[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; float room = 0; };      // room: how far the next edge is

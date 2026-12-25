@@ -364,7 +364,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.partDepth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -723,17 +723,40 @@ void SceneRenderer::ready_(const std::vector<int>& fresh, const std::vector<Text
 void SceneRenderer::full(const char* ps, const std::vector<View>& in, const void* constants, size_t size, Target out, Format f, Blend blend, const char* name, std::vector<Texture*> reads) {
     PassDesc p;
     p.color = {out};
+    const bool whole = !inParts || out.load == Load::Clear;
+    if (!whole) p.color[0].load = Load::Keep;
     p.name = name;
     for (const View& v : in) if (v.tex && (v.tex->d.use & (TARGET | DEPTH))) p.reads.push_back(v.tex);
     p.reads.insert(p.reads.end(), reads.begin(), reads.end());
     dev.pass(p);
     PipeDesc d;
-    d.vs = "fullVs"; d.ps = ps; d.color = {f}; d.blend = blend;
-    dev.bind(dev.pipeline(d));
+    d.ps = ps; d.color = {f}; d.blend = blend;
     dev.bind(dev.set(0, in));
     dev.constants(1, constants, size);
-    dev.draw(3);
+    cover(d, whole);
     dev.endPass();
+}
+
+/** The picture, or the parts of it that are wanted. */
+void SceneRenderer::cover(PipeDesc d, bool whole) {
+    const bool some = inParts && !whole;
+    d.vs = some ? "partVs" : "fullVs";
+    if (some) d.layout = Layout::Line;
+    dev.bind(dev.pipeline(d));
+    if (some) dev.vertices(partsBuf.b);
+    dev.draw(some ? (int)parts.size() / 7 : 3);
+}
+
+void SceneRenderer::onlyParts(const std::vector<uint8_t>& wanted, int across) {
+    parts.clear();
+    if (wanted.empty() || across <= 0) return;
+    const int down = (int)wanted.size() / across;
+    for (int y = 0; y < down; y++) for (int x = 0; x < across; x++) {
+        if (!wanted[(size_t)(y * across + x)]) continue;
+        const int from = x;
+        while (x + 1 < across && wanted[(size_t)(y * across + x + 1)]) x++;
+        for (const auto& [px, py] : {std::pair{from, y}, {x + 1, y}, {from, y + 1}, {from, y + 1}, {x + 1, y}, {x + 1, y + 1}}) parts.insert(parts.end(), {(float)px * 16, (float)py * 16, 0, 0, 0, 0, 0});
+    }
 }
 
 /** The photograph that is the sky, on the card. */
@@ -1766,7 +1789,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         }
         const bool begin = !v.probeKnown[0] || !v.probeKnown[1] || std::fabs(fd.camPos.x / GAP[0] - (float)(v.probeLow[0][0] + nx / 2)) > 6 || std::fabs(fd.camPos.y / GAP[0] - (float)(v.probeLow[0][1] + ny / 2)) > 4 || std::fabs(fd.camPos.z / GAP[0] - (float)(v.probeLow[0][2] + nz / 2)) > 6;
         // new points know nothing: the first picture asks more often, a film has to be right at once
-        const int times = begin ? (exact ? 24 : 6) : 1;
+        const int times = begin ? (exact ? 24 : 6) : exact && holdShadows && v.now % 4 ? 0 : 1;          // within one frame of a film they hardly change, and they cost as much as a whole picture
+        if (!times) for (int i = 0; i < 2; i++) fb.probes[i] = {(float)v.probeLow[i][0], (float)v.probeLow[i][1], (float)v.probeLow[i][2], v.probeKnown[i] ? GAP[i] : 0};
+        if (!times) dev.constants(0, &fb, sizeof fb);
         for (int n = 0; n < times; n++) {
             const int box = v.probeTurn++ & 1;
             const int c[3] = {(int)std::floor(fd.camPos.x / GAP[box]) - nx / 2, (int)std::floor(fd.camPos.y / GAP[box]) - ny / 2, (int)std::floor(fd.camPos.z / GAP[box]) - nz / 2};
@@ -1805,6 +1830,29 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         drawGrass(fd, textures, camPlanes, false);
         dev.endPass();
     }
+    inParts = !parts.empty() && exact;
+    if (inParts) {
+        std::vector<float> at = parts;
+        for (size_t i = 0; i < at.size(); i += 7) { at[i] = std::min(at[i] / (float)W, 1.0f); at[i + 1] = std::min(at[i + 1] / (float)H, 1.0f); }
+        fill(partsBuf, BufUse::Vertex, at.data(), at.size() * 4, 28);
+    }
+    // what the light is drawn against: outside of the parts nothing passes
+    Texture* against = v.depth;
+    const auto partDepth = [&] {
+        if (!inParts) return;
+        if (!v.partDepth) v.partDepth = dev.texture({W, H, Format::D32F, 1, 1, SAMPLED | DEPTH, false, "depth of the parts"});
+        PassDesc p;
+        p.depth = {v.partDepth, 0, 0, Load::Clear, {1}};
+        p.reads = {v.depth};
+        p.name = "depth of the parts";
+        dev.pass(p);
+        PipeDesc d;
+        d.ps = "partDepthPs"; d.depth = Format::D32F; d.cmp = Cmp::Always; d.depthWrite = true;
+        dev.bind(dev.set(0, {v.depth}));
+        cover(d);
+        dev.endPass();
+        against = v.partDepth;
+    };
     if (sunRays) {
         Texture *before = v.shade[(v.now + 1) & 1], *now = v.shade[v.now & 1], *far = v.far[(v.now + 1) & 1];
         const float k[16] = {(float)quality.sunRays, v.hasLast && !v.fresh ? 1.0f : 0.0f, seeThrough ? 1.0f : 0.0f, 0, 1 / (float)W, 1 / (float)H};
@@ -1826,7 +1874,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const float k[16] = {0.35f, 12};
         full("contactPs", {v.depth, v.normal}, k, sizeof k, {v.contact}, Format::R8, Blend::Off, "contact shadows");
     }
+    const bool some = std::exchange(inParts, false);
     const bool puffs = readyPuffs(fd, textures, ahead), puffShade = puffs && sunny && fd.shadowMap && quality.level >= 1 && shadeOfPuffs(fd);
+    inParts = some;
     if (puffShade) {
         if (!v.contact) v.contact = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "contact shadows"});
         Target t{v.contact, 0, 0, contact ? Load::Keep : Load::Clear};
@@ -1852,17 +1902,17 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         {
             PassDesc p;
             p.color = {{now}, {meta}};
+            if (inParts) for (Target& t : p.color) t.load = Load::Keep;
             p.reads = {v.depth, v.normal, v.motion, v.bounceNew, before, beforeMeta};
             p.name = "bounced light: gather";
             dev.pass(p);
             PipeDesc d;
-            d.vs = "fullVs"; d.ps = "gatherPs"; d.color = {COLOR, Format::RGBA16F};
-            dev.bind(dev.pipeline(d));
+            d.ps = "gatherPs"; d.color = {COLOR, Format::RGBA16F};
             std::vector<View> g(16);
             g[0] = v.depth; g[1] = v.normal; g[2] = v.bounceNew; g[3] = v.motion; g[6] = before; g[9] = beforeMeta;
             dev.bind(dev.set(0, g));
             dev.constants(1, k, sizeof k);
-            dev.draw(3);
+            cover(d);
             dev.endPass();
         }
         std::vector<View> c(16);
@@ -1908,10 +1958,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (sunRays) litReads.push_back(v.shadeNew);
     if (touches) litReads.push_back(v.contact);
     if (near) { litReads.push_back(v.aroundBlur[v.aroundShown]); litReads.push_back(v.around[v.aroundShown]); }
+    partDepth();
     {
         PassDesc p;
-        p.color = {{v.color, 0, 0, Load::Clear}};
-        p.depth = {v.depth, 0, 0, Load::Keep};
+        p.color = {{v.color, 0, 0, inParts ? Load::Keep : Load::Clear}};
+        p.depth = {against, 0, 0, Load::Keep};
         p.depthReadOnly = true;
         p.reads = litReads;
         p.name = "light";
@@ -1933,7 +1984,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Keep}};
         p.reads = litReads;
-        p.reads.push_back(v.depth);
+        p.reads.push_back(against);
         p.reads.push_back(v.normal);
         p.name = "decals";
         dev.pass(p);
@@ -1947,7 +1998,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             if (!sees(camPlanes, it.model.point(V3(0, 0, 0)), std::sqrt(x.dot(x) + y.dot(y) + z.dot(z)))) { stats.culled++; continue; }
             std::vector<View> s(8);
             Texture *t = texture(it.mat.texAlbedo, textures), *n = texture(it.mat.texNormal, textures);
-            s[0] = t ? t : dev.white(); s[1] = n ? n : flatNormal; s[5] = v.normal; s[6] = v.depth;
+            s[0] = t ? t : dev.white(); s[1] = n ? n : flatNormal; s[5] = v.normal; s[6] = against;
             dev.bind(dev.set(1, s));
             const Mesh& g = own->meshes[(size_t)it.mesh];
             dev.vertices(g.verts);
@@ -1985,7 +2036,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         // seen from below the sheet is drawn too; its own waves do not hide each other much, so it needs no depth of its own
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Keep}};
-        p.depth = {v.depth, 0, 0, Load::Keep};
+        p.depth = {against, 0, 0, Load::Keep};
         p.depthReadOnly = true;
         p.reads = litReads;
         p.reads.push_back(v.depth);
@@ -2014,7 +2065,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     const auto clearPass = [&](const char* name, bool under) {
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Keep}};
-        p.depth = {v.depth, 0, 0, Load::Keep};
+        p.depth = {against, 0, 0, Load::Keep};
         p.depthReadOnly = true;
         p.reads = litReads;
         p.reads.push_back(v.depth);
@@ -2042,6 +2093,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.bind(dev.set(0, lit));
         drawBatches(fd, textures, camPlanes, 6, Format::RG16F, Format::D32F);
         dev.endPass();
+        partDepth();
         behindGlass = v.under; depthBehind = v.underDepth;
         clearPass("glass", true);
         drawBatches(fd, textures, camPlanes, 7, COLOR, Format::D32F);
@@ -2076,9 +2128,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (puffs) {
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Keep}};
-        p.depth = {v.depth, 0, 0, Load::Keep};
+        p.depth = {against, 0, 0, Load::Keep};
         p.depthReadOnly = true;
-        p.reads = {v.depth, sunMap, lampMap, skyDiffuse};
+        p.reads = {against, sunMap, lampMap, skyDiffuse};
         if (puffShade) p.reads.push_back(puffSun);
         if (quality.rays) for (Texture* t : {roomFar, roomLight, roomAt}) if (t != black) p.reads.push_back(t);
         p.name = "smoke";
@@ -2087,7 +2139,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         d.vs = quality.rays ? "puffRayVs" : "puffVs"; d.ps = quality.rays ? "puffRayPs" : "puffPs"; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::Always; d.blend = Blend::Premultiplied;
         dev.bind(dev.pipeline(d));
         std::vector<View> in(16);
-        in[0] = sunMap; in[1] = lampMap; in[2] = v.depth; in[5] = skyDiffuse; in[6] = puffSheets; in[8] = puffShade ? puffSun : puffNone; in[10] = particles2.b; in[11] = lights.b; in[15] = lampMatrix.b;
+        in[0] = sunMap; in[1] = lampMap; in[2] = against; in[5] = skyDiffuse; in[6] = puffSheets; in[8] = puffShade ? puffSun : puffNone; in[10] = particles2.b; in[11] = lights.b; in[15] = lampMatrix.b;
         if (quality.rays) { in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[7] = own->rayColors; }
         dev.bind(dev.set(0, in));
         dev.constants(1, puffBox, sizeof puffBox);
@@ -2168,6 +2220,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.draw(3);
         dev.endPass();
     }
+    inParts = false;
     // ---- the lens and the shutter of a game; films gather many pictures instead
     Texture* shown = result;
     int posts = 0;
@@ -2299,7 +2352,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
 void SceneRenderer::gather(Texture* sum, Texture* from, float weight, bool first) {
     if (!ready) init();
     const float k[16] = {weight};
+    inParts = !first && !parts.empty();
     full("gatherFramePs", {from}, k, sizeof k, {sum, 0, 0, first ? Load::Clear : Load::Keep}, sum->d.format, Blend::Add, "film: gather");
+    inParts = false;
 }
 
 void SceneRenderer::compare(Texture* sum, Texture* half, Texture* to) {

@@ -579,6 +579,7 @@ void Editor::sceneView(float dt) {
     fd.grid = showGrid;
     if (!showColliders) { fd.lines.clear(); fd.lineColors.clear(); }
     if (filmOn()) { filmLines(fd); fd.smooth = true; }
+    if (walkable.on && !play) walkableLines(fd);
     for (const auto& l : brushRing) { fd.lines.push_back(l); fd.lineColors.push_back({1, 0.55f, 0.2f, 1}); }
     fd.tris2d.clear();
     fd.batches2d.clear();
@@ -652,6 +653,8 @@ void Editor::sceneView(float dt) {
     if (icons::button("grid", "grid", showGrid, "Grid", 26)) showGrid = !showGrid;
     ImGui::SameLine(0, 3);
     if (icons::button("colliders", "cube", showColliders, "Colliders and lights", 26)) showColliders = !showColliders;
+    ImGui::SameLine(0, 3);
+    if (icons::button("walkable", "plane", walkable.on, "Walkable area", 26)) { walkable.on = !walkable.on; walkable.seen = -1; }
     ImGui::SameLine(0, 3);
     if (icons::button("statistics", "curve", showStats, "Statistics", 26)) showStats = !showStats;
     ImGui::SameLine(0, 8);

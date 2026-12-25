@@ -25,4 +25,5 @@ if command -v ffprobe > /dev/null; then
     for c in h264 h265; do run "$OUT/$c.mp4" --codec $c --megabytes 0.05 > /dev/null; [ "$(stat -c %s "$OUT/$c.mp4")" -lt 60000 ]; ffprobe -v error "$OUT/$c.mp4"; done
 fi
 ! run "$OUT/c.wav"; grep -q "no sound" "$OUT/err"
+run "$OUT/best.png" --effort best --samples 64 --level 2 --to 0.1 | grep -q "3 frames" || { echo "only the parts that change: failed"; exit 1; }
 echo "films: all right"

@@ -2,6 +2,7 @@
 // (ground, lines, gaps, rows of copies, scattering), views that are remembered, and the steps of undo.
 #include "editor.h"
 
+#include <fstream>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 
@@ -457,6 +458,40 @@ void Editor::scatterCopies(int count, float radius, bool turn, float least, floa
     selectThese(all);
     snapshot();
     status(T("New objects: ") + std::to_string(all.size()));
+}
+
+void Editor::walkableLines(FrameData& fd) {
+    Walkable& a = walkable;
+    const double now = ImGui::GetTime();
+    // looked at anew when the scene has changed, but not while something is being dragged
+    const bool anew = a.seen != changes && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && now - a.at > 0.6;
+    if (anew || (pivot() - a.from).len() > 8) {
+        if (anew) { a.seen = changes; a.at = now; }
+        a.from = pivot();
+        a.border.clear(); a.ground.clear();
+        edit->showWalkable(anew, a.from, 45, a.border, a.ground);
+    }
+    for (const auto& l : a.ground) { fd.lines.push_back(l); fd.lineColors.push_back({0.25f, 0.65f, 1, 0.45f}); }
+    for (const auto& l : a.border) { fd.lines.push_back(l); fd.lineColors.push_back({0.35f, 0.8f, 1, 1}); }
+}
+
+/** The guard: its script becomes a file of the project, its numbers fields of the object. */
+void Editor::addBot(Json& e) {
+    if (!proj["scripts"].has("bot.vx")) {
+        std::ifstream f("examples/scripts/bot.vx", std::ios::binary);
+        const std::string code((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (code.empty()) { status(T("This installation is incomplete: a file is missing: ") + std::string("bot.vx")); return; }
+        proj.ref("scripts").set("bot.vx", code);
+        assetScanAt = -10;
+    }
+    e.set("script", "Bot");
+    if (e["body"].str("none") == "none" || e["body"].str().empty()) e.set("body", "character");
+    if (!e["props"].isObj()) e.set("props", Json::object());
+    Json& p = e.ref("props");
+    const std::pair<const char*, double> numbers[] = {{"health", 100}, {"speed", 2}, {"run_speed", 4.5}, {"sight", 14}, {"view_angle", 120}, {"hearing", 6}, {"attack_range", 1.8}, {"damage", 10}, {"patrol", 8}, {"flee_below", 20}};
+    if (!p.has("target")) p.set("target", "Player");
+    for (const auto& [n, v] : numbers) if (!p.has(n)) p.set(n, v);
+    status(T("Bot added. Its settings are under Custom fields, its script is bot.vx"));
 }
 
 void Editor::strewBegin() {

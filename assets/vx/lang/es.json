@@ -1200,7 +1200,6 @@
   "Draft (motion preview)": "Borrador (vista previa del movimiento)",
   "Fast (slight noise possible)": "Rápido (posible ruido leve)",
   "Standard (stops when the image is stable)": "Estándar (hasta estabilizar la imagen)",
-  "Maximum (all samples)": "Máximo (todas las muestras)",
   "Automatic (GPU, then CPU)": "Automático (GPU, después CPU)",
   "Graphics card (GPU)": "Tarjeta gráfica (GPU)",
   "Processor (CPU), slower": "Procesador (CPU), más lento",
@@ -1236,6 +1235,18 @@
   "Paint copies in the scene": "Pintar copias en la escena",
   "Spacing": "Separación",
   "Drag over the scene to place copies of the selected objects. Ctrl: erase, [ and ]: brush size, Esc: exit": "Arrastre sobre la escena para colocar copias de los objetos seleccionados. Ctrl: borrar, [ y ]: tamaño del pincel, Esc: salir",
-  "Maximum": "Máximo"
+  "Maximum": "Máximo",
+  "Bot (guard)": "Bot (guardia)",
+  "Walkable area": "Zona transitable",
+  "Show walkable area": "Mostrar la zona transitable",
+  "Hide walkable area": "Ocultar la zona transitable",
+  "This installation is incomplete: a file is missing: ": "La instalación está incompleta, falta el archivo: ",
+  "Bot added. Its settings are under Custom fields, its script is bot.vx": "Bot añadido. Sus ajustes están en Campos personalizados y su script es bot.vx",
+  "Finding the way": "Búsqueda de rutas",
+  "Saved games": "Partidas guardadas",
+  "Maximum (stops when no difference remains)": "Máxima (hasta que no haya diferencias)",
+  "All samples (slowest)": "Todas las muestras (lo más lento)",
+  "Reduce load": "Reducir la carga",
+  "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Pausas entre muestras. El equipo trabaja con menos ruido y calor; el renderizado tarda un 60 % más."
  }
 }

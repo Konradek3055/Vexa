@@ -136,6 +136,22 @@ void Navigation::join(const Ray& ray, int x0, int z0, int x1, int z1) {
     }
 }
 
+void Navigation::outline(V3 around, float reach, std::vector<std::pair<V3, V3>>& border, std::vector<std::pair<V3, V3>>& ground, size_t most) const {
+    const float h = s.cell / 2;
+    for (const Node& n : nodes) {
+        if (!stands(n)) continue;
+        V3 p = middle(n.cell);
+        p.y = n.y + 0.05f;
+        if ((p - around).len() > reach) continue;
+        for (int k = 0; k < 4; k++) if (n.link[k] < 0 || !stands(nodes[(size_t)n.link[k]])) {
+            const V3 to((float)DX[k] * h, 0, (float)DZ[k] * h), side((float)DZ[k] * h, 0, (float)DX[k] * h);
+            border.push_back({p + to - side, p + to + side});
+        }
+        if ((n.cell % w + n.cell / w) % 2 == 0) ground.push_back({p + V3(-h * 0.5f, 0, -h * 0.5f), p + V3(h * 0.5f, 0, h * 0.5f)});
+        if (border.size() + ground.size() >= most) return;
+    }
+}
+
 int Navigation::places() const { return (int)std::count_if(nodes.begin(), nodes.end(), [&](const Node& n) { return stands(n); }); }
 
 int Navigation::find(V3 at, float reach) const {

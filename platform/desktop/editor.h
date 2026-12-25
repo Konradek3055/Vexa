@@ -296,6 +296,10 @@ private:
     struct Strew { bool on = false, busy = false, changed = false, turn = true, lean = false; Json from; float below = 0, radius = 5, gap = 2, size[2] = {0.8f, 1.2f}; int group = 0; std::set<int> without; std::vector<std::pair<int, V3>> made; std::string scene; } strew;
     void strewBegin();
     bool strewBrush(float mx, float my, float vw, float vh, bool hovered);
+    /** Where one can walk, shown in the scene. */
+    struct Walkable { bool on = false; int seen = -1; double at = -10; V3 from{1e9f, 0, 0}; std::vector<std::pair<V3, V3>> border, ground; } walkable;
+    void walkableLines(FrameData& fd);
+    void addBot(Json& e);
     bool showArrange = false, manyTaps = false, touched = false;
     double lookedAt = 0;
     void selectThese(const std::vector<int>& ids);

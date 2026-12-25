@@ -1200,7 +1200,6 @@
   "Draft (motion preview)": "Чернетка (попередній перегляд руху)",
   "Fast (slight noise possible)": "Швидкий (можливий легкий шум)",
   "Standard (stops when the image is stable)": "Стандартний (до стабілізації зображення)",
-  "Maximum (all samples)": "Максимальний (усі вибірки)",
   "Automatic (GPU, then CPU)": "Автоматично (GPU, потім CPU)",
   "Graphics card (GPU)": "Відеокарта (GPU)",
   "Processor (CPU), slower": "Процесор (CPU), повільніше",
@@ -1236,6 +1235,18 @@
   "Paint copies in the scene": "Малювати копії у сцені",
   "Spacing": "Відстань",
   "Drag over the scene to place copies of the selected objects. Ctrl: erase, [ and ]: brush size, Esc: exit": "Проводьте по сцені, щоб розміщувати копії вибраних об’єктів. Ctrl: стирання, [ та ]: розмір пензля, Esc: вихід",
-  "Maximum": "Максимум"
+  "Maximum": "Максимум",
+  "Bot (guard)": "Бот (охоронець)",
+  "Walkable area": "Прохідна область",
+  "Show walkable area": "Показати прохідну область",
+  "Hide walkable area": "Приховати прохідну область",
+  "This installation is incomplete: a file is missing: ": "Інсталяція неповна, бракує файлу: ",
+  "Bot added. Its settings are under Custom fields, its script is bot.vx": "Бота додано. Його параметри містяться у власних полях, а скрипт – у файлі bot.vx",
+  "Finding the way": "Пошук шляху",
+  "Saved games": "Збережені ігри",
+  "Maximum (stops when no difference remains)": "Максимальна (до зникнення різниці)",
+  "All samples (slowest)": "Усі вибірки (найповільніше)",
+  "Reduce load": "Зменшити навантаження",
+  "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Паузи між вибірками. Комп’ютер працює тихіше й холодніше, рендеринг триває приблизно на 60 % довше."
  }
 }

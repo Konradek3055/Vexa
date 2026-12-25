@@ -53,6 +53,7 @@ std::vector<NodeDef> build() {
     ev("on_collision_exit", "On contact end", "When it stops touching another object", {out("other", "Other", P::Object)});
     ev("on_trigger_enter", "On zone enter", "When something comes into this trigger", {out("other", "Other", P::Object)});
     ev("on_trigger_exit", "On zone leave", "When something leaves this trigger", {out("other", "Other", P::Object)});
+    ev("on_arrive", "On arrival", "When it has walked to where it was sent (Walk to)");
     ev("on_timer", "Every few seconds", "Again and again", {}, {{"sec", "Seconds", "number", "1"}});
     ev("on_message", "On message", "When somebody sends this message (Send message)", {out("value", "Value", P::Any)}, {{"name", "Message", "text", "go"}});
 
@@ -78,6 +79,7 @@ std::vector<NodeDef> build() {
     act("set_velocity", "Set velocity", "", {obj(), vec("to", "To")}, "_v = {to}\n{target}.vx = _v[0]\n{target}.vy = _v[1]\n{target}.vz = _v[2]");
     act("walk", "Walk", "Speed over the ground, keeps falling and jumping (character)", {obj(), num("x", "X", "0"), num("z", "Z", "0")}, "{target}.vx = {x}\n{target}.vz = {z}");
     act("explode", "Explosion", "Throws everything around away from a point", {vec("at", "At"), num("radius", "Radius", "6"), num("speed", "Speed", "12")}, "_v = {at}\nexplode(_v[0], _v[1], _v[2], radius={radius}, speed={speed})");
+    act("shatter", "Break into pieces", "Its pieces fall as bodies of their own", {obj(), num("pieces", "Pieces", "12"), num("force", "Force", "3"), num("life", "Gone after (s), 0 never", "5")}, "_o = {target}\nif _o:\n    _o.shatter(int({pieces}), force={force}, life={life})");
     act("raycast", "Ray", "What is in this direction?", {vec("from", "From"), vec("dir", "Direction", "0, -1, 0"), num("max", "Length", "100")},
         "_v = {from}\n_w = {dir}\n_h = raycast(_v[0], _v[1], _v[2], _w[0], _w[1], _w[2], {max}, ignore=self.entity)\n{.hit} = _h is not None\n{.object} = _h[\"entity\"] if _h else None\n{.point} = (_h[\"x\"], _h[\"y\"], _h[\"z\"]) if _h else _v\n{.distance} = _h[\"distance\"] if _h else {max}",
         {}, {out("hit", "Hit", P::Bool), out("object", "Object", P::Object), out("point", "Point", P::Vector), out("distance", "Distance", P::Number)});
@@ -86,11 +88,27 @@ std::vector<NodeDef> build() {
     act("drive", "Drive", "A car made with car() in a script", {obj(), num("throttle", "Gas", "1"), num("steer", "Steer", "0"), num("brake", "Brake", "0")}, "{target}.drive({throttle}, {steer}, {brake})");
     act("set_gravity", "World gravity", "", {num("g", "Metres per second²", "9.81")}, "gravity({g})");
 
+    group = "Finding the way";
+    act("navigation", "Prepare paths", "Looks where one can walk in the whole scene; once at the start, again after walls have changed", {}, "navigation()");
+    act("walk_to", "Walk to point", "Finds the way around walls; On arrival comes when it is there", {obj(), vec("to", "To"), num("speed", "Speed", "3")}, "if not navigation_ready():\n    navigation()\n{.found} = {target}.walk_to({to}, {speed})", {}, {out("found", "There is a way", P::Bool)});
+    act("follow", "Walk to object", "Follows it around walls until it is there", {obj(), Pin{"at", "Object", P::Object, "", ""}, num("speed", "Speed", "3"), num("stop", "Distance", "1.2")},
+        "if not navigation_ready():\n    navigation()\n_o = {at}\n{.found} = False\nif _o and _o is not {target}:\n    {.found} = {target}.walk_to(_o, {speed}, stop={stop})", {}, {out("found", "There is a way", P::Bool)});
+    act("stop_walking", "Stop walking", "", {obj()}, "{target}.stop_walking()");
+    val("is_walking", "Is walking", "", {obj()}, {out("yes", "Yes", P::Bool, "{target}.is_walking()")});
+
+    group = "Saved games";
+    act("save_value", "Save value", "Kept until the next start of the game", {text("name", "Name", "best"), any("value", "Value", "0")}, "save_game({name}, {value})");
+    act("load_value", "Load value", "", {text("name", "Name", "best"), any("default", "If there is none", "0")}, "{.value} = load_game({name}, {default})", {}, {out("value", "Value", P::Any)});
+    act("save_scene", "Save scene state", "All objects as they are now", {text("name", "Name", "slot 1")}, "save_game({name}, scene_state())");
+    act("load_scene_state", "Restore scene state", "All objects as they were saved", {text("name", "Name", "slot 1")}, "_v = load_game({name})\nif _v:\n    restore_scene(_v)");
+
     group = "Appearance";
     act("set_color", "Set color", "", {obj(), text("color", "Color", "#ff8a3d", "color")}, "{target}.color = {color}");
     act("set_visible", "Show or hide", "", {obj(), yes("on", "Visible", "true")}, "{target}.visible = {on}");
     act("set_glow", "Set glow", "", {obj(), num("power", "Strength", "2")}, "{target}.emissive = {power}");
     act("set_texture", "Set texture", "", {obj(), text("file", "Picture", "", "asset:image")}, "{target}.texture = {file}");
+    act("reach", "Reach", "The hand of a figure goes to an object; without one it lets go", {obj(), text("bone", "Bone", ""), Pin{"at", "Object", P::Object, "", ""}, num("weight", "Weight 0–1", "1")}, "_o = {at}\nif {bone} in ({target}.bones() if getattr({target}, \"model\", None) else []) and _o is not {target}:\n    {target}.reach({bone}, _o, {weight})");
+    act("look_with", "Turn head", "The head of a figure looks at an object; without one it lets go", {obj(), text("bone", "Bone", ""), Pin{"at", "Object", P::Object, "", ""}}, "_o = {at}\nif {bone} in ({target}.bones() if getattr({target}, \"model\", None) else []) and _o is not {target}:\n    {target}.look_with({bone}, _o)");
     act("play_anim", "Play animation", "Of a 3D model", {obj(), text("clip", "Animation", "Walk"), num("fade", "Blend (s)", "0.25")}, "if getattr({target}, \"model\", None):\n    {target}.play({clip}, fade={fade})");
     act("burst", "Smoke, fire, explosion", "An effect at a point, once", {vec("at", "At"), text("kind", "Effect", "explosion"), num("size", "Size", "1")}, "_v = {at}\nburst({kind}, _v[0], _v[1], _v[2], size={size})");
     act("emit", "Particles", "A burst at a point", {vec("at", "At"), num("count", "Count", "30"), text("color", "Color", "#ffcc33", "color"), num("speed", "Speed", "3")}, "_v = {at}\nemit(_v[0], _v[1], _v[2], count=int({count}), color={color}, speed={speed})");
@@ -435,6 +453,7 @@ struct Program {
             h.push_back("            " + go);
             return;
         }
+        if (type == "on_arrive") { handlers["on_arrive(self)"].push_back("        " + go); return; }
         auto& h = handlers[type + "(self, other)"];
         h.push_back(keep("other", "other"));
         h.push_back("        " + go);

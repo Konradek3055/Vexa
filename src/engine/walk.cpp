@@ -28,19 +28,54 @@ void Engine::placeBodies() {
     phys.step(all, gravity, -1);
 }
 
-void Engine::bindWalk() {
-    VM& vm = *vmp;
-    auto def = [&](const char* n, vx::NativeFn f) { vm.defineNative(n, std::move(f)); };
-    auto method = [&](const char* n, vx::NativeFn f) { entityClass->methods[vm.str(n)] = Value::obj(vm.alloc<vx::ObjNative>(n, std::move(f))); };
-    const Navigation::Ray still = [this](V3 from, V3 dir, float max, float radius, V3& at, V3& normal, float& distance) {
+Navigation::Ray Engine::stillRay() {
+    return [this](V3 from, V3 dir, float max, float radius, V3& at, V3& normal, float& distance) {
         RayHit h;
         if (!phys.ray(from, dir, max, radius, nullptr, h, true)) return false;
         at = h.at; normal = h.normal; distance = h.distance;
         return true;
     };
+}
+
+/** The area of everything that stands still; false: there is nothing. */
+bool Engine::wholeArea(Navigation::Settings& s, double cells) {
+    placeBodies();
+    V3 lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
+    for (auto& e : ents) if (!e->dead && e->body == 2 && !e->trigger) {
+        const V3 a = e->aabbMin(), b = e->aabbMax();
+        lo = V3(std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)); hi = V3(std::max(hi.x, b.x), std::max(hi.y, b.y), std::max(hi.z, b.z));
+    }
+    if (!(lo.x < hi.x)) return false;
+    s.x = std::clamp((lo.x + hi.x) / 2, -1e6f, 1e6f); s.z = std::clamp((lo.z + hi.z) / 2, -1e6f, 1e6f);
+    s.width = std::clamp(hi.x - lo.x, 0.5f, 4000.0f); s.depth = std::clamp(hi.z - lo.z, 0.5f, 4000.0f);
+    s.top = std::clamp(hi.y + 1, -1e5f, 1e5f); s.bottom = std::clamp(lo.y - 1, -1e5f, 1e5f);
+    s.cell = std::max(s.cell, (float)std::sqrt((double)s.width * s.depth / cells));
+    return true;
+}
+
+/** For the editor: where a figure of the usual size can walk. */
+void Engine::showWalkable(bool anew, V3 around, float reach, std::vector<std::pair<V3, V3>>& border, std::vector<std::pair<V3, V3>>& ground) {
+    if (anew || navigation->empty()) {
+        Navigation::Settings s;
+        if (!wholeArea(s, 160000)) { navigation->clear(); return; }
+        navigation->build(s, stillRay());
+    }
+    navigation->outline(around, reach, border, ground, 40000);
+}
+
+void Engine::bindWalk() {
+    VM& vm = *vmp;
+    auto def = [&](const char* n, vx::NativeFn f) { vm.defineNative(n, std::move(f)); };
+    auto method = [&](const char* n, vx::NativeFn f) { entityClass->methods[vm.str(n)] = Value::obj(vm.alloc<vx::ObjNative>(n, std::move(f))); };
+    const Navigation::Ray still = stillRay();
     def("navigation", [this, still](VM& vm, int argc, Value* a, const KwArgs* k) {
         Navigation::Settings s;
         const auto n = [&](int i, const char* name, double was, double lo, double hi) { const double x = num(vm, argc, a, i, k, name, was); if (!std::isfinite(x)) vm.error(std::string("navigation(): ") + name + " is not a number"); return (float)std::clamp(x, lo, hi); };
+        if (!argc && (!k || k->empty())) {                                              // everything there is
+            if (!wholeArea(s, 400000)) vm.error("navigation(): nothing in the scene stands still (body=\"static\")");
+            navigation->build(s, still);
+            return Value::num(navigation->places());
+        }
         s.x = n(0, "x", 0, -1e6, 1e6); s.z = n(1, "z", 0, -1e6, 1e6);
         s.width = n(2, "width", 50, 0.5, 4000); s.depth = n(3, "depth", s.width, 0.5, 4000);
         s.cell = n(99, "cell", 0.5, 0.05, 10);
@@ -60,6 +95,8 @@ void Engine::bindWalk() {
         for (auto& [e, w] : walks) w.again = 0;
         return Value::nil();
     });
+    def("navigation_ready", [this](VM&, int, Value*, const KwArgs*) { return Value::boolean(!navigation->empty()); });
+    method("exists", [](VM& vm, int, Value* a, const KwArgs*) { const auto* e = a[0].isObj() && a[0].o()->type == vx::OT::Inst ? (Entity*)((ObjInst*)a[0].o())->host : nullptr; (void)vm; return Value::boolean(e && !e->dead); });
     def("find_path", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         if (navigation->empty()) vm.error("find_path(): call navigation(x, z, width, depth) first");
         ObjList* l = vm.list();

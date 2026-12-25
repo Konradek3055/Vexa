@@ -484,6 +484,7 @@ void Editor::inspector() {
             }
             ImGui::EndMenu();
         }
+        if (ImGui::MenuItem("Bot (guard)", nullptr, false, e["script"].str().empty())) { addBot(e); ch = rebuildNeeded = true; }
         if (ImGui::MenuItem("Custom field")) { e.ref("props"); if (!e["props"].isObj()) e.set("props", Json::object()); e.ref("props").set("value", 0.0); ch = true; }
         ImGui::EndPopup();
     }

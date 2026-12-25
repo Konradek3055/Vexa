@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <thread>
 #include <tuple>
 
 #include "../audio/audio.h"
@@ -340,12 +341,27 @@ bool FilmMaker::settled() {
     for (size_t i = 0; i < blocks; i++) count[px[i * 4]]++;
     const auto above = [&](int v) { size_t n = 0; for (int i = v; i < 256; i++) n += (size_t)count[i]; return n; };
     // 32 = one of the 256 steps of a screen. One block in a hundred may be off by more than 1.7 of them, one in a thousand by more than 3.5; light by rays leaves grain on even walls, which is seen sooner
-    const int off = (int)((r.quality.rays ? 34 : 55) * (order.effort == FilmOrder::Draft ? 2.6 : order.effort == FilmOrder::Fast ? 1.6 : 1.0));
-    return above(off) <= blocks / 100 + 1 && above(off * 2) <= blocks / 1000 + 1;
+    const int off = (int)((r.quality.rays ? 34 : 55) * (order.effort == FilmOrder::Draft ? 2.6 : order.effort == FilmOrder::Fast ? 1.6 : order.effort == FilmOrder::Best ? 0.4 : 1.0));
+    if (above(off) <= blocks / 100 + 1 && above(off * 2) <= blocks / 1000 + 1) return true;
+    // What is quiet already is not worked out any further. Its neighbours are: light and sharp edges do not end at a square
+    const int across = doubt->d.w, down = doubt->d.h, quiet = off * 6 / 10;
+    std::vector<uint8_t> wanted(blocks, 0);
+    size_t n = 0;
+    for (int y = 0; y < down; y++) for (int x = 0; x < across; x++) {
+        bool w = false;
+        for (int v = std::max(0, y - 1); v <= std::min(down - 1, y + 1) && !w; v++) for (int u = std::max(0, x - 1); u <= std::min(across - 1, x + 1) && !w; u++) w = px[(size_t)(v * across + u) * 4] > quiet;
+        wanted[(size_t)(y * across + x)] = w;
+        n += w;
+    }
+    share = (double)n / (double)blocks;
+    if (share > 0.9) { share = 1; wanted.clear(); }
+    r.onlyParts(wanted, across);
+    return false;
 }
 
 bool FilmMaker::work(double budget) {
     const double until = clockNow() + budget;
+    double rested = clockNow();
     while (!done) {
         const double t = order.from + now / order.fps;
         if (sample == 0 && now < ready) { now++; there++; video->skip(); if (now >= total) finish(); if (clockNow() >= until) break; continue; }
@@ -364,10 +380,11 @@ bool FilmMaker::work(double budget) {
         if (sample == 0) moves = false;
         r.holdShadows = sample > 0;
         const bool measured = order.effort < FilmOrder::All && order.samples > least;
-        if (sample == 0) look = std::max(least, needed * 3 / 4) & ~1;
+        if (sample == 0) { look = least; share = 1; r.onlyParts({}, 0); }
+        effort += share;
         draw(t, measured ? filmSampleOn(sample) : filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
         r.gather(sum, one, 1, sample == 0);
-        const int enough = order.effort == FilmOrder::All || moves || r.quality.rays ? order.samples : std::min(order.samples, 24);        // only edges have to become smooth
+        const int enough = order.effort >= FilmOrder::Best || moves || r.quality.rays ? order.samples : std::min(order.samples, 24);        // only edges have to become smooth
         if (measured && std::popcount((unsigned)sample) % 2 == 0) r.gather(half, one, 1, sample == 0);
         bool whole = ++sample >= enough;
         const bool asks = measured && !whole && sample >= look && sample % 2 == 0;
@@ -379,9 +396,11 @@ bool FilmMaker::work(double budget) {
             look = sample + std::max(2, sample / 4) + (sample + std::max(2, sample / 4)) % 2;
             if (whole && dev.begin(false)) { r.develop(sum, shown, grain, now); dev.end(); }
         }
+        if (order.gentle) { std::this_thread::sleep_for(std::chrono::duration<double>(std::min(0.5, (clockNow() - rested) * 0.6))); rested = clockNow(); }
         if (!eng->error().empty()) { err = eng->error(); cancel(); break; }
         if (whole) {
-            made += sample;
+            made += effort;
+            effort = 0;
             needed = sample;
             sample = 0;
             keep();

@@ -25,6 +25,18 @@ Full fullVs(uint id : SV_VertexID) {
     return o;
 }
 
+/** Only a part of the picture: squares, each two triangles; x and y as in a picture, 0 … 1 from the upper left corner. */
+struct PartIn { float3 pos : POSITION; float4 color : COLOR; };
+Full partVs(PartIn v) {
+    Full o;
+    const float2 p = float2(v.pos.x * 2.0 - 1.0, 1.0 - v.pos.y * 2.0);
+    o.uv = toUv(p);
+    o.pos = float4(p, 0.0, 1.0);
+    return o;
+}
+/** The depth of these squares; all around them is the near plane, so that nothing is drawn there. */
+float partDepthPs(Full i) : SV_Depth { return T0.Load(int3(i.pos.xy, 0)).r; }
+
 /** Passes of half the size stand between four pixels: they take one of them whole, its place and its depth. Mixed, a point would lie in front of or behind the surface. */
 float2 pixelAt(float2 uv) { return (floor(uv * Screen.xy + 0.25) + 0.5) * Screen.zw; }
 

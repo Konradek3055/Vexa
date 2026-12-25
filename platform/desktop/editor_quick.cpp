@@ -134,6 +134,7 @@ void Editor::finder() {
         act("scene", "Reset window layout", [this] { resetLayout(); });
     }
     act("grid", showGrid ? "Hide the grid" : "Show the grid", [this] { showGrid = !showGrid; });
+    act("plane", walkable.on ? "Hide walkable area" : "Show walkable area", [this] { walkable.on = !walkable.on; walkable.seen = -1; });
     act("cube", showColliders ? "Hide colliders and lights" : "Show colliders and lights", [this] { showColliders = !showColliders; });
     if (!play) {
         act("grid", "Arrange", [this] { showArrange = true; }, keysOf("arrange"));

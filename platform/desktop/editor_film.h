@@ -72,6 +72,7 @@ struct FilmRoom {
     // ---- physics and the video
     bool askPhysics = false, showRender = false, part = false, start = false, stopped = false;
     int recordAll = 0, kind = 0, level = 2, rays = -1, quality = 85, effort = 2, encoder = 0;
+    bool gentle = false;
     double megabytes = 0;
     RayParts rayParts;
     std::string videoOf;                // the film whose choices for the video these are

@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "navigation.h"
 #include "../audio/audio.h"
 #include "film.h"
 #include "../core/json.h"
@@ -211,6 +212,8 @@ public:
     /** Ray from a screen pixel → object id (0 = nothing). */
     int pick(float px, float py);
     void setEditorCamera(V3 pos, V3 target, float fovDeg, V3 up = V3(0, 1, 0)) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; camUp = up; }
+    /** For the editor: where one can walk, as lines. `anew`: look at the scene again. */
+    void showWalkable(bool anew, V3 around, float reach, std::vector<std::pair<V3, V3>>& border, std::vector<std::pair<V3, V3>>& ground);
     /** Where save_game() puts what a game wants to keep. Without a folder it is kept in memory only. */
     void setSaves(const std::string& folder) { saves = folder; }
     // ---- films (film.h)
@@ -389,11 +392,13 @@ private:
     std::map<std::string, std::string> kept;
     // ---- finding the way (walk.cpp)
     void bindWalk();
+    Navigation::Ray stillRay();
+    bool wholeArea(Navigation::Settings& s, double cells);
     void walk(float step);
     void placeBodies();
     struct Walk { std::vector<V3> way; size_t next = 1; V3 goal, last{1e9f, 0, 0}; Entity* whom = nullptr; float speed = 3, stop = 0.3f, lift = 0, again = 0, still = 0; bool turn = true; };
     std::unordered_map<Entity*, Walk> walks;
-    std::unique_ptr<class Navigation> navigation;
+    std::unique_ptr<Navigation> navigation;
     void tickFilm(float step);
     void endFilm(bool told);
     void drawFilm();
