@@ -77,7 +77,7 @@ inline const std::vector<Item>& members() {
         {"height_at", "height_at(x, z) → metres"}, {"normal_at", "normal_at(x, z) → (x, y, z)"}, {"raise_ground", "raise_ground(x, z, radius, metres)"},
         {"flatten_ground", "flatten_ground(x, z, radius, height)"}, {"smooth_ground", "smooth_ground(x, z, radius)"}, {"paint_ground", "paint_ground(x, z, radius, \"rock\")"}, {"look_at", "look_at(obj or x, y, z)"}, {"forward", "forward() → (x, y, z)"}, {"right", "right() → (x, y, z)"},
         {"distance", "distance(obj) → number"}, {"touching", "touching(obj) → True/False"}, {"push", "push(vx, vy, vz)"}, {"add", "add(MyBehaviour())"},
-        {"play", "play(\"Run\", fade=0.25, speed=1, loop=True)"}, {"stop_anim", "stop_anim()"}, {"animations", "animations() → list"},
+        {"play", "play(\"Run\", fade=0.25, speed=1, loop=True)"}, {"stop_anim", "stop_anim()"}, {"anim_state", "anim_state() → name"}, {"anim_set", "anim_set(\"jump\", True)"}, {"anim_get", "anim_get(\"speed\")"}, {"anim_go", "anim_go(\"Run\", fade=0.2)"}, {"animations", "animations() → list"},
         {"anim_time", "anim_time()"}, {"anim_done", "anim_done()"}, {"bone", "bone(\"Head\") → (x, y, z)"}, {"bones", "bones() → list"},
         {"size", "size() → (w, h, d)"}, {"play_sound", "play_sound(file, volume=, loop=, range=)"}};
     return v;

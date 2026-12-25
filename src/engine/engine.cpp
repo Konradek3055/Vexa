@@ -634,13 +634,44 @@ void Engine::bind() {
         if (e->anim.clip == clip && !vm.truthy(restart)) { e->anim.loop = loop; e->anim.speed = speed; return Value::nil(); }
         if (e->anim.clip >= 0 && fadeT > 0) { e->prevAnim = e->anim; e->fade = 0; e->fadeLen = fadeT; } else e->fadeLen = 0;
         e->anim = Entity::Track{clip, 0, speed, loop, 1};
+        if (e->mind) e->mind->off = true;
         e->inst->fields[vm.str("anim")] = vm.strv(m->clips[clip].name);
         return Value::nil();
     });
     method("stop_anim", [](VM& vm, int, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
         e->anim.clip = -1; e->fadeLen = 0;
+        if (e->mind) e->mind->off = false;                               // the animator goes on
         e->inst->fields[vm.str("anim")] = Value::nil();
+        return Value::nil();
+    });
+    const auto mind = [this](VM& vm, const Value& v, const char* f) -> AnimatorRun& {
+        Entity* e = ent(vm, v);
+        sync();
+        if (!e->mind) vm.error(std::string(f) + "(): the object has no animator (set e.animator = \"name\")");
+        return *e->mind;
+    };
+    method("anim_state", [mind](VM& vm, int, Value* a, const KwArgs*) { const AnimatorRun& m = mind(vm, a[0], "anim_state"); return vm.strv(m.a->states[(size_t)m.state].name); });
+    method("anim_set", [mind](VM& vm, int argc, Value* a, const KwArgs*) {
+        AnimatorRun& m = mind(vm, a[0], "anim_set");
+        if (argc < 2) vm.error("anim_set() needs a name, and a value when it is not True");
+        const std::string n = vm.toStr(a[1]);
+        if (m.values.size() > 1000 && !m.values.count(n)) vm.error("anim_set(): too many values");
+        const double x = argc < 3 ? 1 : a[2].isBool() ? (a[2].b() ? 1 : 0) : vm.numArg(a[2], "anim_set");
+        m.values[n] = std::isfinite(x) ? (float)std::clamp(x, -1e9, 1e9) : 0;
+        return Value::nil();
+    });
+    method("anim_get", [mind](VM& vm, int argc, Value* a, const KwArgs*) {
+        const AnimatorRun& m = mind(vm, a[0], "anim_get");
+        const auto v = m.values.find(argc > 1 ? vm.toStr(a[1]) : "");
+        return Value::num(v == m.values.end() ? 0 : v->second);
+    });
+    method("anim_go", [mind](VM& vm, int argc, Value* a, const KwArgs* k) {
+        AnimatorRun& m = mind(vm, a[0], "anim_go");
+        const std::string n = argc > 1 ? vm.toStr(a[1]) : "";
+        const int to = m.a->find(n);
+        if (to < 0) vm.error("anim_go(): the animator has no state \"" + n + "\"");
+        m.go(to, (float)std::clamp(num(vm, argc, a, 2, k, "fade", 0.2), 0.0, 30.0));
         return Value::nil();
     });
     method("animations", [this](VM& vm, int, Value* a, const KwArgs*) {
@@ -1766,7 +1797,7 @@ void Engine::animPreview(int id, const std::string& clip, float t, float speed) 
     const ModelAsset* m = model(e->model);
     if (!m) return;
     for (size_t i = 0; i < m->clips.size(); i++)
-        if (m->clips[i].name == clip) { e->anim.clip = (int)i; e->anim.time = t; e->anim.speed = speed; e->anim.loop = true; e->fadeLen = 0; }
+        if (m->clips[i].name == clip) { e->anim.clip = (int)i; e->anim.time = t; e->anim.speed = speed; e->anim.loop = true; e->fadeLen = 0; if (e->mind) e->mind->off = true; }
 }
 
 bool Engine::rayAll(V3 o, V3 d, float maxd, float radius, const Entity* skip, RayHit& best) {
@@ -1833,6 +1864,11 @@ bool Engine::entityWorld(int id, M4& out) {
 
 V3 Engine::entityBoundsMin(int id) { Entity* e = findById(id); return e ? e->aabbMin() : V3(); }
 V3 Engine::entityBoundsMax(int id) { Entity* e = findById(id); return e ? e->aabbMax() : V3(); }
+
+std::string Engine::animatorState(int id) {
+    const Entity* e = findById(id);
+    return e && e->mind && !e->mind->off ? e->mind->a->states[(size_t)e->mind->state].name : "";
+}
 
 float Engine::animTime(int id) {
     Entity* e = findById(id);
@@ -1954,7 +1990,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
         setv("shape", vm.strv(sh));
     }
     for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "height_map", "animation",
-                          "light", "light_color", "collider", "parent_bone", "sound", "effect", "effect_color"})
+                          "light", "light_color", "collider", "parent_bone", "sound", "effect", "effect_color", "animator"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
     for (const char* k : {"roughness", "metal", "emissive", "glow", "ground", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
@@ -2093,7 +2129,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -2179,6 +2215,7 @@ void Engine::sync() {
                     for (size_t i = 0; i < m->clips.size(); i++) if (m->clips[i].name == *an) e->anim = Entity::Track{(int)i, 0, 1, true, 1};
             }
         }
+        if (const std::string* an = text(71); (an ? *an : "") != e->animatorName) useAnimator(e, an ? *an : "");
         if (const ModelAsset* m = model(e->model)) { e->lmin = m->bmin; e->lmax = m->bmax; }
         else if (e->mesh == MESH_WATER) {
             e->lmin = {-0.5f, -0.02f, -0.5f}; e->lmax = {0.5f, 0.02f, 0.5f};
@@ -2356,6 +2393,21 @@ void Engine::drawPad() {
 
 // ====================================================================== skeletal animation
 
+/** The figure follows the animator of that name in the project. */
+void Engine::useAnimator(Entity* e, const std::string& name) {
+    e->animatorName = name;
+    e->mind.reset();
+    if (name.empty()) return;
+    auto& a = animators[name];
+    if (!a) {
+        try {
+            if (!project["animators"].has(name)) throw std::runtime_error("there is none of this name in the project");
+            a = Animator::parse(project["animators"][name]);
+        } catch (std::exception& x) { const std::string why = x.what(); animators.erase(name); scriptError("animator \"" + name + "\": " + why); return; }
+    }
+    e->mind = std::make_unique<AnimatorRun>(a);
+}
+
 void Engine::animate(Entity* e, float step) {
     const ModelAsset* m = model(e->model);
     if (!m) { e->nodeWorld.clear(); return; }
@@ -2371,9 +2423,13 @@ void Engine::animate(Entity* e, float step) {
         if (tr.loop) { tr.time = std::fmod(tr.time, dur); if (tr.time < 0) tr.time += dur; }
         else tr.time = std::max(0.0f, std::min(dur, tr.time));
     };
-    advance(e->anim);
-    if (e->anim.clip >= 0 && e->anim.clip < (int)m->clips.size()) assets::sampleClip(m->clips[e->anim.clip], e->anim.time, T, R, S);
-    if (e->fadeLen > 0 && e->prevAnim.clip >= 0 && e->prevAnim.clip < (int)m->clips.size()) {
+    const bool thinks = e->mind && !e->mind->off && !e->filmed;
+    if (thinks) {
+        e->mind->watch(e->pos, e->rot.y, e->onGround, step);
+        e->mind->pose(*m, step, T, R, S);
+    } else advance(e->anim);
+    if (!thinks && e->anim.clip >= 0 && e->anim.clip < (int)m->clips.size()) assets::sampleClip(m->clips[e->anim.clip], e->anim.time, T, R, S);
+    if (!thinks && e->fadeLen > 0 && e->prevAnim.clip >= 0 && e->prevAnim.clip < (int)m->clips.size()) {
         advance(e->prevAnim);
         e->fade += step;
         float w = std::min(1.0f, e->fade / e->fadeLen);

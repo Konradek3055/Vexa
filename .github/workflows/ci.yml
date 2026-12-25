@@ -86,6 +86,7 @@ jobs:
           VXE_SAVES=saves_test ./build/shot tests/engine/saves.vx - 20 0 0 0 none | tee saves.txt; grep -q 'saves ok' saves.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/ragdoll.vx - 420 0 0 0 none | tee ragdoll.txt; ! grep -q FAIL ragdoll.txt && grep -q 'ragdoll: done' ragdoll.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/film.vxp - 345 0 0 0 none | tee film.txt; ! grep -q FAIL film.txt && grep -q 'film: done' film.txt
+          VXE_ASSETS=assets/vx ./build/shot tests/engine/animator.vxp - 340 0 0 0 none | tee animator.txt; ! grep -q FAIL animator.txt && grep -q 'animator: done' animator.txt
           python3 tests/import/check.py build/shot
           g++ -std=c++20 -O2 tests/engine/bc7.cpp -o bc7test && ./bc7test
           g++ -std=c++20 -O2 -w -Isrc tests/engine/video_parts.cpp src/app/video.cpp src/app/mp4join.cpp -o partstest && ./partstest /tmp

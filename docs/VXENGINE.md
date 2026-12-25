@@ -287,6 +287,17 @@ y = ground.height_at(10, 5)
   work on it, and `e.x e.y e.z` follow where it lies.
 * Events of behaviours: `on_collision_enter(other)`, `on_collision(other)`, `on_collision_exit(other)`; with `trigger=True` `on_trigger_enter`, `on_trigger_stay`, `on_trigger_exit`.
 
+### The animator
+
+An animator chooses the animation of a figure by itself: *Animation → States*. A state is a clip, or several clips that blend by a number (walking at speed 1.5, running at 5; their
+steps stay together). Transitions lead from state to state, or from *any state*, when all their conditions are true, when a part of the clip has played, or both; the poses fade into
+each other, also when one change interrupts another. The same animator can be used by many figures; it lies in the project under `animators`, the object names it in `animator`.
+
+* Measured by themselves: `speed` (along the ground, m/s), `up` (m/s), `turn` (degrees per second), `ground` (1 on the ground).
+* `e.anim_set("tired", 0.7)` sets a value of your own; `e.anim_set("jump")` with the condition `once` makes a transition happen one time.
+* `e.anim_get("speed")`, `e.anim_state()` (the name of the state), `e.anim_go("Jump", fade=0.2)` without waiting for a condition, `e.animator = "Soldier"` takes another one.
+* `e.play("Wave")` takes over from the animator until `e.stop_anim()`.
+
 ### Hands, heads and feet
 
 The pose of an animation can be bent afterwards, for models with bones (`e.bones()` lists them):

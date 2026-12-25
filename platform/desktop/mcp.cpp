@@ -613,7 +613,7 @@ private:
     void strange(const Json& objects, Json& r) {
         static const std::vector<std::string> known = {"id", "name", "shape", "model", "pos", "rot", "scale", "color", "texture", "normal_map", "height_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color",
             "pattern_scale", "uv_scale", "material", "body", "mass", "bounce", "friction", "gravity", "damping", "spin_damping", "collider", "trigger", "upright", "fast", "light", "light_color", "intensity", "range", "spot_angle", "parent", "parent_bone", "script", "props",
-            "tag", "visible", "shadow", "shadow_catcher", "lit", "animation", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color", "locked", "group", "prefab", "terrain", "grass", "layers"};
+            "tag", "visible", "shadow", "shadow_catcher", "lit", "animation", "animator", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color", "locked", "group", "prefab", "terrain", "grass", "layers"};
         Json odd = Json::object();
         for (const Json& o : objects.items()) for (auto& [k, v] : o.fields()) {
             if (std::find(known.begin(), known.end(), k) != known.end() || v.isNull() || odd.has(k)) continue;

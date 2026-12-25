@@ -253,6 +253,15 @@ void Editor::inspector() {
                     for (auto& c : m->clips) if (ImGui::Selectable(c.name.c_str(), c.name == an)) { e.set("animation", c.name); ch = true; }
                     ImGui::EndCombo();
                 }
+                if (proj["animators"].size()) {
+                    const std::string has = e["animator"].str();
+                    label("Animator");
+                    if (ImGui::BeginCombo("##animator", has.empty() ? T("(none)") : has.c_str())) {
+                        if (ImGui::Selectable("(none)", has.empty())) { e.remove("animator"); ch = true; }
+                        for (auto& [n, a] : proj["animators"].fields()) if (ImGui::Selectable((n + "##a").c_str(), n == has)) { e.set("animator", n); ch = true; }
+                        ImGui::EndCombo();
+                    }
+                }
             }
             if (m) ImGui::TextDisabled("%zu nodes · %zu animations · %zu skeletons", m->nodes.size(), m->clips.size(), m->skins.size());
         }
@@ -1206,6 +1215,13 @@ void Editor::animationPanel() {
     if (!panel("Animation")) { ImGui::End(); return; }
     Json* e = selEntity();
     const ModelAsset* m = e && !(*e)["model"].str().empty() ? edit->model(edit->modelIndex((*e)["model"].str())) : nullptr;
+    if (ImGui::BeginTabBar("anim")) {
+        if (ImGui::BeginTabItem((std::string(T("Clips")) + "###clips").c_str())) ImGui::EndTabItem();
+        const bool states = ImGui::BeginTabItem((std::string(T("States")) + "###states").c_str());
+        if (states) ImGui::EndTabItem();
+        ImGui::EndTabBar();
+        if (states) { animatorPanel(m && !m->clips.empty() ? m : nullptr); ImGui::End(); return; }
+    }
     if (!m || m->clips.empty()) {
         ImGui::TextDisabled("Select an object with an animated 3D model (e.g. models/fox.glb).");
         ImGui::TextDisabled("In a script: e.play(\"Run\", fade=0.3), e.stop_anim(), e.animations(), e.bone(\"Head\").");

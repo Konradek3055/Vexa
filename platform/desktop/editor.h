@@ -401,6 +401,9 @@ private:
     void scriptPanel();
     void consolePanel();
     void animationPanel();
+    struct AnimatorView { std::string name, state, pull, typed, typedOf; int arrow = -1, of = -1; float pan[2] = {0, 0}; bool dragged = false; } animatorView;
+    void animatorPanel(const ModelAsset* m);
+    static void renameState(Json& animator, const std::string& was, const std::string& now);
     void graphPanel();
     bool graphSide(Json& g, bool blocks);
     bool blueprintCanvas(Json& whole, Json& part);

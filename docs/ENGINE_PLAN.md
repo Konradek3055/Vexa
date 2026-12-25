@@ -13,7 +13,7 @@ format, several targets: no separate "mobile engine".
 | 2 | Renderer | **done**: Vulkan, Direct3D 12, Direct3D 11; IBL, cascades, clustered lamps, culling, instancing, TAA, HDR |
 | 3 | Physics | **done**: PhysX 5 on Windows, Linux and Android (the build for Android worked, 4.1 is not needed), Box2D v3, ragdolls |
 | 4 | Assets | simpler meshes far away (LOD) are made at loading; **open**: compressed textures, streaming, an import cache |
-| 5 | Editor | launcher with templates, profiler, material editor, terrain brushes, export with one click, rings for turning, portable version; **open**: animation state machine |
+| 5 | Editor | launcher with templates, profiler, material editor, terrain brushes, export with one click, rings for turning, portable version, animator with states, blends and transitions |
 | 6 | Runtime and Android | one-file games for Windows, Linux and Android, resolution that follows the speed on phones; **open**: thermal control |
 | 7 | The look | haze, clouds, reflections, water, grass, bounced light on every card (screen) and with rays (Ultra); decals; **open**: GPU particles |
 | 8 | Mobile editor | **done**: the editor's own layout for fingers |

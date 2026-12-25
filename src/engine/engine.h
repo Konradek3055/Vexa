@@ -20,6 +20,7 @@
 #include "../physics/flat.h"
 #include "../physics/physics.h"
 #include "../vx/vx.h"
+#include "animator.h"
 #include "assets.h"
 #include "effects.h"
 #include "panorama.h"
@@ -275,6 +276,8 @@ public:
     /** Animation preview in the editor: clip, time (s), speed (0 = stands still). */
     void animPreview(int id, const std::string& clip, float time, float speed);
     float animTime(int id);
+    /** The state that the animator of an object is in, "" without one. */
+    std::string animatorState(int id);
     /** World matrix of an object (after the last frame) – editor handles for objects with a parent. */
     bool entityWorld(int id, M4& out);
     V3 entityBoundsMin(int id);
@@ -338,6 +341,8 @@ private:
     vx::Value instantiate(const Json& prefab, V3 at);
     int nextRuntimeId = 1000000;
     void animate(Entity* e, float dt);
+    std::map<std::string, std::shared_ptr<const Animator>> animators;      // read from the project when a figure asks for them
+    void useAnimator(Entity* e, const std::string& name);
     void emitAudio(const std::string& ev);
     std::vector<std::unique_ptr<Entity>> ents;
     vx::ObjClass* entityClass = nullptr;
@@ -477,6 +482,8 @@ struct Entity {
     struct Track { int clip = -1; float time = 0, speed = 1; bool loop = true; float weight = 1; };
     Track anim, prevAnim;             // current clip and the previous one (cross-fade)
     float fade = 0, fadeLen = 0;
+    std::unique_ptr<AnimatorRun> mind;      // chooses the animations by itself
+    std::string animatorName;
     std::vector<M4> nodeWorld;        // matrices of the model's nodes (model space)
     bool filmed = false;              // a film holds its animation
     bool limp = false;                // a ragdoll: physics moves the bones
