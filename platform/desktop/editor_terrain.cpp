@@ -129,9 +129,7 @@ void Editor::inspectorTerrain(const std::string& name) {
         for (int i = 0; i < 7; i++) {
             if (i % inRow) ImGui::SameLine(0, 4);
             const bool on = terrainTool == i;
-            if (on) { ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.1f, 0.07f, 0.04f, 1)); }
-            if (ImGui::Button(L(TOOLS[i]), ImVec2(bw, 0))) terrainTool = i;
-            if (on) ImGui::PopStyleColor(2);
+            if (chosenButton(L(TOOLS[i]), ImVec2(bw, 0), on)) terrainTool = i;
             if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("%s", T(TIPS[i]));
         }
         label("Size (m)");

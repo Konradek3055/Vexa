@@ -960,9 +960,11 @@ void Editor::frame(float dt) {
     if (shell.phone && (shell.fingers || !shell.touches.empty() || ImGui::IsAnyMouseDown() || ImGui::GetIO().WantTextInput)) touchedAt = ImGui::GetTime();
     const bool waited = rested;
     rested = rest() > 0;
-    if (!waited) { frameTime += (dt - frameTime) * 0.05f; fps = 1 / std::max(frameTime, 1e-4f); }
+    // nor does one without the scene, under a menu as large as the screen
+    const bool seen = !shell.phone || play || (!drawer && (sheet.empty() || sheet == "Hierarchy" || sheet == "World" || sheet == "Inspector" || sheet == "Film" || sheet == "Arrange"));
+    if (!waited && seen) { frameTime += (dt - frameTime) * 0.05f; fps = 1 / std::max(frameTime, 1e-4f); }
     if (statusTime > 0) statusTime -= dt;
-    if (!waited) renderer.pace(dt, goal());
+    if (!waited && seen) renderer.pace(dt, goal());
     bringing();
     if (!play) keepCopy();
     if ((settingsAge += dt) > 3) { settingsAge = 0; saveSettings(); }             // not only at the end: the program may end badly

@@ -322,7 +322,7 @@ void SceneRenderer::setQuality(const Quality& q) {
     for (Texture* t : still.map) if (t) dev.destroy(t);
     still = {};
     skyKey.clear();
-    drawnShadows.clear();
+    drawnShadows.clear(); kept = {};
     ready = false;
     quality = q.withRays(!dev.caps().rayQuery ? 0 : rayWish >= 0 ? rayWish : q.level >= 3 ? 3 : 0, phone, dev.caps().rayQuery ? rayParts : RayParts());
 }
@@ -1695,6 +1695,12 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     const float reach = quality.shadowDistance > 0 ? quality.shadowDistance : std::clamp(fd.shadowSize * 3.0f, 30.0f, 400.0f);
     const float corner = std::sqrt(1 + 1 / (px * px) + 1 / (py * py));
     float begin = 0.1f;
+    // the same scene, sun and lens as in the picture before? Then a map may stay where it is
+    const bool stays = !exact && kept.of == (const void*)own && kept.view == (const void*)&v && kept.cascades == cascades && kept.reach == reach && std::fabs(kept.corner - corner) < 1e-4f && (kept.sun - sun).len() < 1e-4f
+                       && kept.origin[0] == fd.origin[0] && kept.origin[1] == fd.origin[1];
+    if (!stays) for (int c = 0; c < 4; c++) kept.on[c] = false;
+    kept.of = own; kept.view = &v; kept.cascades = cascades; kept.reach = reach; kept.corner = corner; kept.origin[0] = fd.origin[0]; kept.origin[1] = fd.origin[1]; kept.turn++;
+    if (!stays) kept.sun = sun;
     for (int c = 0; c < cascades; c++) {
         const float t = (float)(c + 1) / (float)cascades, end = 0.75f * 1.5f * std::pow(reach / 1.5f, t) + 0.25f * reach * t;
         fb.cascadeEnd[c] = end;
@@ -1702,8 +1708,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         // the smallest sphere around this part of the view: its size does not change when the camera turns, so shadows do not swim
         const float k = corner * corner - 1;
         float at = std::min(d1, (d0 + d1) * 0.5f * (1 + k));
-        const float r = std::ceil(std::sqrt((d1 - at) * (d1 - at) + d1 * d1 * k) * 16) / 16;
+        const float needs = std::ceil(std::sqrt((d1 - at) * (d1 - at) + d1 * d1 * k) * 16) / 16;
+        const float r = exact || c == 0 ? needs : needs * 1.08f;                    // a little more than is seen, so that the camera can move in it
         const V3 center = fd.camPos + ahead * at;
+        kept.again[c] = c > 0 && kept.on[c] && (kept.center[c] - center).len() <= r - needs;
+        if (kept.again[c]) { fb.cascade[c] = kept.m[c]; fb.cascadeTexel[c] = 2 * r / (float)quality.shadowSize; begin = end; continue; }
         M4 view = M4::lookAt(V3(0, 0, 0), sun, V3(0, 1, 0));
         const V3 q = view.point(center);
         const float texel = 2 * r / (float)quality.shadowSize, cx = std::floor(q.x / texel) * texel, cy = std::floor(q.y / texel) * texel;
@@ -1712,6 +1721,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         p.m[0] = 1 / r; p.m[5] = 1 / r; p.m[10] = 1 / depth; p.m[12] = -cx / r; p.m[13] = -cy / r; p.m[14] = (r - q.z) / depth;      // nearer to the sun = greater
         fb.cascade[c] = p * view;
         fb.cascadeTexel[c] = texel;
+        kept.center[c] = center; kept.m[c] = fb.cascade[c]; kept.on[c] = !exact;
         begin = end;
     }
 
@@ -1883,6 +1893,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         }
         uint64_t& drawn = drawnShadows[(size_t)(lamp ? 4 + layer : layer)];
         if (drawn == h) return;
+        // far away what moves throws its shadow anew in every second picture
+        if (!lamp && layer >= 2 && drawn && kept.again[layer] && (kept.turn + (unsigned)layer) % 2) return;
         drawn = h;
         stats.shadows++;
         shadowTexel = lamp ? 0 : fb.cascadeTexel[layer];

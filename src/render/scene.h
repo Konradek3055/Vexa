@@ -183,6 +183,8 @@ private:
     struct Held { int cascades = 0; M4 cascade[4]; float end[4] = {}, texel[4] = {}; std::vector<std::pair<V3, V3>> lampAt; std::vector<M4> lamp; } held;
     // films: what stands still in the shadow of the sun is drawn once for all pictures of a frame, what moves is added to it
     struct Still { gpu::Texture* map[4] = {}; uint64_t shows[4] = {}; std::vector<uint64_t> look; std::vector<uint8_t> lod, moves, found; const void* of = nullptr; } still;
+    // what is far from the camera keeps the place of its shadow map until the view leaves it: while the camera moves most of these maps need no drawing
+    struct Kept { const void *of = nullptr, *view = nullptr; V3 sun; float origin[2] = {0, 0}, reach = 0, corner = 0; int cascades = 0; V3 center[4]; M4 m[4]; bool on[4] = {}, again[4] = {}; unsigned turn = 0; } kept;
     std::vector<uint64_t> drawnShadows;     // what each layer of the shadow maps shows: one where nothing moved is not drawn again
     bool ready = false, pacing = false;
     bool bare = false;                      // nothing in this picture needs the normals: the first pass writes only depth and motion

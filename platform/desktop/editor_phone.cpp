@@ -209,7 +209,7 @@ void Editor::phoneMenu() {
         ImVec2 t = font->CalcTextSizeA(size, FLT_MAX, room, name);
         float longest = 0;                                                                       // a word that is wider than the tile must not be cut
         for (const char *c = name, *e; *c; c = *e ? e + 1 : e) { for (e = c; *e && *e != ' '; e++) {} longest = std::max(longest, font->CalcTextSizeA(size, FLT_MAX, 0, c, e).x); }
-        if (longest > room) { size = std::max(9.0f, size * room / longest - 0.1f); t = font->CalcTextSizeA(size, FLT_MAX, room, name); }
+        if (longest > room) { size = std::max(7.5f, size * room / longest - 0.1f); t = font->CalcTextSizeA(size, FLT_MAX, room, name); }
         else if (t.y > size * 2.5f) { size = 10.5f; t = font->CalcTextSizeA(size, FLT_MAX, room, name); }            // three lines
         const float lines = t.y, top = p.y + (high - 20 - 3 - lines) * 0.5f;
         icons::draw(icon, p.x + (wide - 20) * 0.5f, top, 20, on ? accent32(255) : IM_COL32(206, 212, 222, 255));
@@ -288,9 +288,7 @@ void Editor::phoneMenu() {
     for (int i = 0; i < 4; i++) {
         if (i) ImGui::SameLine(0, gap);
         const bool on = renderer.quality.level == i;
-        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.12f, 0.08f, 0.05f, 1)); }
-        if (ImGui::Button(L(levels[i]), ImVec2(each, 32)) && !on) setQuality(i);
-        if (on) ImGui::PopStyleColor(2);
+        if (chosenButton(L(levels[i]), ImVec2(each, 32), on) && !on) setQuality(i);
     }
     // ---- who makes a sharp picture out of a small one
     ImGui::TextDisabled("Upscaling");
@@ -299,10 +297,9 @@ void Editor::phoneMenu() {
     for (int i = 0; i < 3; i++) {
         if (i) ImGui::SameLine(0, gap);
         const bool can = dev.can(by[i].first), on = can && renderer.upscaler == by[i].first;
-        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.12f, 0.08f, 0.05f, 1)); }
-        else if (!can) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        if (ImGui::Button(by[i].second, ImVec2((width - gap * 2) / 3, 32))) { if (can) { renderer.upscaler = by[i].first; saveSettings(); } else status(T("Not supported by this graphics card or graphics API")); }
-        if (on) ImGui::PopStyleColor(2); else if (!can) ImGui::PopStyleColor();
+        if (!can) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if (chosenButton(by[i].second, ImVec2((width - gap * 2) / 3, 32), on)) { if (can) { renderer.upscaler = by[i].first; saveSettings(); } else status(T("Not supported by this graphics card or graphics API")); }
+        if (!can) ImGui::PopStyleColor();
     }
     ImGui::PopFont();
     ImGui::EndChild();
@@ -320,8 +317,8 @@ void Editor::phoneFrame(float dt) {
     if (sheet == "Inspector" && !selected) sheet.clear();
     if (showArrange) { showArrange = false; sheet = "Arrange"; }
     const bool beside = sheet == "Hierarchy" || sheet == "World" || sheet == "Inspector" || sheet == "Film" || sheet == "Arrange";       // these share the screen with the scene
-    const bool covers = !sheet.empty() && !beside;
     const bool stands = size.y > size.x;
+    const bool covers = (!sheet.empty() && !beside) || (drawer && stands);                 // upright the menu takes all of the screen
     const float safe = size.y - shell.edge[1] - shell.edge[3];
     const bool line = films && (lies || sheet.empty());
     const float lineH = !line ? 0 : lies ? std::clamp(safe * 0.46f, 150.0f, 320.0f) : std::clamp(safe * 0.42f, 190.0f, 460.0f);
@@ -475,7 +472,7 @@ void Editor::phoneFrame(float dt) {
         // as high as what is in it: one tap beside it closes it
         const float wide = tall ? size.x : std::min(size.x, 860.0f);
         ImGui::SetNextWindowPos(at);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(wide, 0), ImVec2(wide, size.y));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(wide, tall ? size.y : 0), ImVec2(wide, size.y));
         ImGui::Begin("##menu", nullptr, (bare | ImGuiWindowFlags_AlwaysAutoResize) & ~ImGuiWindowFlags_NoScrollbar);
         phoneMenu();
         const ImVec2 took = ImGui::GetWindowSize();

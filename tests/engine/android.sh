@@ -25,7 +25,10 @@ adb shell input tap $(u $((290 + L))) $(u $((190 + T))); sleep 8; shot 1-name
 adb shell input tap $(u $((WW * 80 / 200 + 104))) $(u $((T + WH * 80 / 200 + 70))); says scene; shot 1-scene
 adb shell input tap $(u $((37 + L))) $(u $((37 + T))); says menu; shot 2-menu
 # the menu says where its entries lie; the numbers are pixels of the window
-read -r PX PY <<< "$(adb logcat -d -s vxengine | grep -o 'Place: Scripts .*' | tail -1 | cut -c16-)"
+for i in $(seq 30); do                                       # a slow emulator needs a while for the pictures in which the menu finds its height
+    read -r PX PY <<< "$(adb logcat -d -s vxengine | grep -o 'Place: Scripts .*' | tail -1 | cut -c16-)"
+    [ -n "${PY:-}" ] && break; sleep 2
+done
 [ -n "${PY:-}" ] || { echo "The menu does not say where its entries are"; note; exit 1; }
 adb shell input tap "$PX" $((PY + H - ${WH:-$H})); says Scripts; shot 3-scripts
 adb shell input keyevent 4; says scene
