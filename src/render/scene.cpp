@@ -1252,13 +1252,13 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
     dev.rayScene(scene, rayThings.b, own->rayTriBuf);
 }
 
-/** kind: 0 shadow, 1 depth and normals, 2 light, 3 light of transparent things, 4 mask of the selection */
+/** kind: 0 shadow, 1 depth and normals, 2 light, 3 light of transparent things, 4 mask of the selection, 8 only depth */
 void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& textures, const std::vector<float>& planes, int kind, Format color, Format depth) {
     const Pipeline* bound = nullptr;
     const Set* mat = nullptr;
     int lastMesh = -1;
     for (const Batch& b : batches) {
-        if (kind == 0 ? !b.casts || b.blended : kind == 3 ? !b.blended || b.glass : kind == 4 ? false : kind >= 6 ? !b.glass : b.blended) continue;
+        if (kind == 0 ? !b.casts || b.blended : kind == 8 ? b.blended || b.cut : kind == 3 ? !b.blended || b.glass : kind == 4 ? false : kind >= 6 ? !b.glass : b.blended) continue;
         const Mesh& m = own->meshes[(size_t)b.mesh];
         PipeDesc d;
         d.layout = b.skinned ? Layout::MeshSkin : Layout::Mesh;
@@ -1274,6 +1274,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
             else if (kind == 3) { d.cmp = Cmp::GreaterEqual; d.blend = Blend::Alpha; }
             else if (kind == 7) { d.ps = quality.rays ? "glassRayPs" : "glassPs"; d.cmp = Cmp::Equal; }
             else if (kind == 6) { d.ps = "glassMotionPs"; d.color = {Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
+            else if (kind == 8) { d.ps = ""; d.color = {}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
             else if (kind == 5) { d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; }
         }
         bool first = true;
@@ -2024,10 +2025,21 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
 
     // ---- depth, normals, motion
     bare = !exact && !ao && !mirror && !bounced && !sunRays && !quality.rays && quality.level < 2 && decals.empty();
+    // phones: first only how far away everything is. The material of what lies behind something else is then never worked out
+    const bool depthFirst = phone && !bare && !exact;
+    if (depthFirst) {
+        PassDesc p;
+        p.depth = {v.depth, 0, 0, Load::Clear, {0}};
+        p.name = "depth";
+        dev.pass(p);
+        dev.bind(dev.set(0, none));
+        drawBatches(fd, textures, camPlanes, 8, Format::None, Format::D32F);
+        dev.endPass();
+    }
     {
         PassDesc p;
         if (bare) p.color = {{v.motion, 0, 0, Load::Clear}}; else p.color = {{v.normal, 0, 0, Load::Clear}, {v.motion, 0, 0, Load::Clear}};
-        p.depth = {v.depth, 0, 0, Load::Clear, {0}};
+        p.depth = {v.depth, 0, 0, depthFirst ? Load::Keep : Load::Clear, {0}};
         p.name = "depth and normals";
         dev.pass(p);
         dev.bind(dev.set(0, none));

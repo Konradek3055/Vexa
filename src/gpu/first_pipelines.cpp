@@ -35,6 +35,7 @@ const char* const FIRST_PIPELINES =
     "grassVs|grassPs|0,13,0,3,0,0,0,0,0,0,10\n"
     "grassVs|grassMotionPs|0,13,0,2,1,0,0,0,0,0,9\n"
     "lineVs|linePs|4,0,0,0,0,1,1,0,0,0,3\n"
+    "meshVs||1,13,0,2,1,0,0,0,0,0\n"
     "meshSkinVs|aroundPs|2,13,0,2,1,0,0,0,0,0,10\n"
     "meshSkinVs|litPs|2,13,1,3,0,0,0,0,0,0,10\n"
     "meshSkinVs|motionPs|2,13,1,2,1,0,0,0,0,0,9\n"

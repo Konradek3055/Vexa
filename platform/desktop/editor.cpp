@@ -313,7 +313,7 @@ const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyr
 static TextEditor::AutoCompleteConfig* suggestions = nullptr;
 
 Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), path(std::move(p)), renderer(d) {
-    if (shell.phone) gizmoMode = 1;
+    if (shell.phone) { gizmoMode = 1; renderer.phone = true; }
     applyTheme(shell.phone);
     loadSettings();
     std::string err;

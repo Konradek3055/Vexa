@@ -96,7 +96,7 @@ static int run(int argc, char** argv) {
     {
         vxe::SceneRenderer r(*dev);
         r.quality = vxe::Quality::of(q);
-        if (getenv("VXE_PHONE")) r.quality = r.quality.forPhone();
+        if (getenv("VXE_PHONE")) { r.quality = r.quality.forPhone(); r.phone = true; }
         if (getenv("VXE_HURRY")) r.patient = false;
         if (const char* k = getenv("VXE_ROOM")) r.room = (size_t)atoi(k) << 20;           // megabytes for pictures of surfaces
         if (getenv("VXE_DRAW_ALL")) r.hide = false;                       // also what stands behind walls: the picture has to be the same
