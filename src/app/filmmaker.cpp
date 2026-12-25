@@ -223,7 +223,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     v.width = order.width; v.height = order.height; v.fps = order.fps; v.quality = order.quality; v.codec = order.codec; v.rate = audio::RATE;
     if (order.sound) v.sound = filmSound(film, [&](const std::string& n) { std::vector<uint8_t> b; return eng->readAsset(n, b) ? std::make_shared<const std::vector<uint8_t>>(std::move(b)) : nullptr; }, order.from, order.to);
     v.encoder = order.encoder; v.megabytes = order.megabytes; v.frames = total;
-    least = order.effort == FilmOrder::Draft ? 4 : order.effort == FilmOrder::Fast || !r.quality.rays ? 8 : 16;
+    least = order.effort == FilmOrder::Draft ? 4 : order.effort == FilmOrder::Fast || !r.quality.rays ? 8 : order.effort == FilmOrder::Good ? 10 : 16;
     const bool pictures = order.out.size() > 4 && (order.out.ends_with(".png") || order.out.ends_with(".jpg"));
     if (pictures) {
         // what the pictures were made from lies beside them until all are there: only the same film with the same choices goes on where it was left
