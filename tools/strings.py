@@ -26,7 +26,7 @@ NOT_SHOWN = re.compile(r'(has|getenv|_wgetenv|fopen|openFileDialog|find|rfind|st
 
 # the same in every language
 SAME = {"CONOUT$", "CONIN$", "True", "False", "Documents", "VX Projects", "VX Engine", "VX Engine %s", "VX Engine – ", "Vexa", "XeSS", "NVIDIA DLSS", "Direct3D 11", "Direct3D 12", "Vulkan", "id %d", "Del",
-        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "what it looks at", "film", "systemctl poweroff > /dev/null 2>&1", "shutdown -h now > /dev/null 2>&1", "%.0f MB", "failed (-1)", "failed (-2)", "failed (-4)",
+        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "Graph_", "Usage: vxengine --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file | remove project.vxp id", "what it looks at", "film", "systemctl poweroff > /dev/null 2>&1", "shutdown -h now > /dev/null 2>&1", "%.0f MB", "failed (-1)", "failed (-2)", "failed (-4)",
         "NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries."}
 
 
@@ -77,6 +77,14 @@ def texts():
         for m in re.finditer(r'(?:\berr(?:or)? = |return )"([A-Z][^"]*)";', (ROOT / "src/app" / f).read_text(encoding='utf-8')):
             if m.group(1) != "PNG":
                 out.setdefault(m.group(1), f)
+    for m in re.finditer(r'(?:error = |return |push_back\()"([A-Z][^"]*)"', (ROOT / "src/app/plugins.cpp").read_text(encoding='utf-8')):
+        if ": " in m.group(1) or " " not in m.group(1)[-9:]: out.setdefault(m.group(1), "plugins.cpp")
+    for p in sorted(ROOT.glob("assets/vx/plugins/*/plugin.json")) + sorted(ROOT.glob("plugins/*/plugin.json")):
+        j = json.loads(p.read_text(encoding='utf-8'))
+        for x in [j] + j.get("components", []):
+            for k in ("name", "about"):
+                if x.get(k):
+                    out.setdefault(x[k], p.parent.name + "/plugin.json")
     for t in json.loads((ROOT / "assets/vx/templates.json").read_text(encoding='utf-8')):
         for k in ("name", "about", "kind"):
             if t.get(k):

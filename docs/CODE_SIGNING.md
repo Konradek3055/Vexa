@@ -14,6 +14,6 @@ certificate by [SignPath Foundation](https://signpath.org)*.
 repository; they are used in the signing step alone and never printed. A build whose signatures cannot be verified is not published.
 
 **Privacy.** The programs do not send any information to other systems. The package manager `vxpm` connects to the servers of the packages (GitHub, PyPI)
-only when the user asks it to install, search or update something. A program written in VX can use the network only when the person who runs it allows that.
+only when the user asks it to install, search or update something. The window *Plugins* of VX Engine loads its catalogue and plugins from GitHub only when the user presses *Online catalogue* or *Download*. A program written in VX can use the network only when the person who runs it allows that.
 
 **Games made with VX Engine** are not signed by us: the exporter removes our signature from the player, and an Android game is signed with a key of its own author.

@@ -1,0 +1,34 @@
+{
+ "id": "dialogue",
+ "name": "Dialogue and quests",
+ "version": "1.0",
+ "category": "gameplay",
+ "requires": [
+  "ui"
+ ],
+ "about": "Conversations with answers and conditions, written as plain text, and quests with goals that count by themselves, a list of them on the screen and in saved games.",
+ "components": [
+  {
+   "name": "Talks",
+   "class": "Talks",
+   "about": "The player talks to it with E.",
+   "props": {
+    "dialogue": "hello",
+    "distance": 3
+   }
+  },
+  {
+   "name": "Quest list",
+   "class": "QuestList",
+   "about": "Shows the quests at the edge of the screen.",
+   "set": {
+    "visible": false
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "dialogue.vx"
+ ]
+}

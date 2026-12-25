@@ -743,6 +743,7 @@ void Editor::startPlay() {
 void Editor::stopPlay() {
     if (!play) return;
     sound->close();
+    if (float x, y; shell.hold) shell.hold(false, x, y);
     play.reset();
     paused = false;
     status(T("■ Stopped – the scene has been restored to its editor state"));
@@ -805,6 +806,24 @@ void Editor::switchScene(const std::string& name) {
     status(T("Scene: ") + name);
 }
 
+std::vector<std::string> Editor::behavioursOf(const Json& e) {
+    std::vector<std::string> out;
+    const std::string& s = e["script"].str();
+    for (size_t i = 0; i < s.size();) {
+        size_t end = std::min(s.find(',', i), s.size()), a = i, b = end;
+        while (a < b && s[a] == ' ') a++;
+        while (b > a && s[b - 1] == ' ') b--;
+        if (b > a) out.push_back(s.substr(a, b - a));
+        i = end + 1;
+    }
+    return out;
+}
+
+void Editor::addBehaviour(Json& e, const std::string& cls) {
+    const auto has = behavioursOf(e);
+    if (std::find(has.begin(), has.end(), cls) == has.end()) e.set("script", has.empty() ? cls : e["script"].str() + ", " + cls);
+}
+
 std::vector<std::string> Editor::behaviourClasses() {
     std::vector<std::string> out;
     for (auto& [file, codeJ] : proj["scripts"].fields()) {
@@ -826,6 +845,7 @@ void Editor::dropFiles(const std::vector<std::string>& files) {
     for (auto& f : files) {
         std::string ext = assets::ext(f);
         if (ext == "vxp") { openProject(f); return; }
+        if (ext == "vxplugin") { installPlugin(f); continue; }
         if (ext == "vx") {
             std::ifstream in(f, std::ios::binary);
             std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -997,7 +1017,8 @@ void Editor::frame(float dt) {
         return;
     }
     if (pressed("play") || ImGui::IsKeyPressed(ImGuiKey_F5, false)) { if (play) stopPlay(); else startPlay(); }
-    if (play && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) stopPlay();
+    if (play && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { if (play->mouseLocked()) play->freeMouse(); else if (play->escapeQuits()) stopPlay(); }
+    if (play && play->wantsQuit()) stopPlay();
     { Spent t{spentNow, "Hierarchy"}; hierarchy(); }
     { Spent t{spentNow, "Inspector"}; inspector(); }
     { Spent t{spentNow, "World"}; worldSettings(); }
@@ -1090,6 +1111,7 @@ void Editor::menuBar() {
             for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(SHAPE_NAMES[i]))) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
             ImGui::EndMenu();
         }
+        if (proj["plugins"].size() && ImGui::BeginMenu("From plugins")) { pluginMenu(nullptr); ImGui::EndMenu(); }
         if (ImGui::MenuItem("Terrain")) newTerrain();
         if (ImGui::MenuItem("Water")) newWater();
         if (ImGui::MenuItem("Decal")) newDecal();
@@ -1180,6 +1202,7 @@ void Editor::menuBar() {
         else for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"})
             if (ImGui::MenuItem(L(w))) ImGui::SetWindowFocus(w);
         ImGui::Separator();
+        if (!filmOn() && ImGui::MenuItem("Plugins")) showPlugins = true;
         if (ImGui::MenuItem("Reset window layout")) resetLayout();
         ImGui::MenuItem("Rendering statistics", nullptr, &showStats);
         ImGui::EndMenu();
@@ -1491,6 +1514,7 @@ void Editor::hierarchy() {
         if (ImGui::MenuItem("Empty object")) { Json e = project::newEntity(proj, "cube"); e.set("name", "Empty " + std::to_string((int)e["id"].num())); e.set("visible", false); addEntity(e); }
         for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(SHAPE_NAMES[i]))) { Json e = project::newEntity(proj, SHAPES[i]); e.set("name", std::string(SHAPE_NAMES[i]) + " " + std::to_string((int)e["id"].num())); addEntity(e); }
         ImGui::Separator();
+        if (proj["plugins"].size() && ImGui::BeginMenu("From plugins")) { pluginMenu(nullptr); ImGui::EndMenu(); }
         if (ImGui::MenuItem("Terrain")) newTerrain();
         if (ImGui::MenuItem("Water")) newWater();
         if (ImGui::MenuItem("Decal")) newDecal();
@@ -1774,6 +1798,7 @@ void Editor::dialogs() {
         }
         ImGui::End();
     }
+    pluginsWindow();
     if (showSettings) {
         const ImVec2 all = ImGui::GetMainViewport()->Size;
         ImGui::SetNextWindowSize(ImVec2(std::min(860.0f, all.x * 0.9f), std::min(620.0f, all.y * 0.88f)), ImGuiCond_FirstUseEver);

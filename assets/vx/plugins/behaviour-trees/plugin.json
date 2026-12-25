@@ -1,0 +1,27 @@
+{
+ "id": "behaviour-trees",
+ "name": "Behaviour trees",
+ "version": "1.0",
+ "category": "ai",
+ "about": "Decisions of characters as a tree, as in large games: sequences, choices, conditions, repeats and waiting, with ready steps for seeing, following, fleeing and patrolling.",
+ "components": [
+  {
+   "name": "Thinker",
+   "class": "Thinker",
+   "about": "Runs the tree with this name.",
+   "set": {
+    "body": "character"
+   },
+   "props": {
+    "tree": "guard",
+    "sight": 14,
+    "target": "Player"
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "behaviour_trees.vx"
+ ]
+}

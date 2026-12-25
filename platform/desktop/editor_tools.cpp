@@ -22,7 +22,7 @@ namespace vxe {
 namespace {
 V3 v3(const Json& a, float def = 0) { return a.isArr() && a.size() == 3 ? V3((float)a[0].num(def), (float)a[1].num(def), (float)a[2].num(def)) : V3(def, def, def); }
 Json arr(V3 v) { Json a = Json::array(); for (float x : {v.x, v.y, v.z}) a.push(std::round((double)x * 1000) / 1000.0); return a; }
-const char* const LOOK[] = {"shape", "model", "material", "color", "texture", "normal_map", "height_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color", "pattern_scale", "uv_scale", "lit"};
+const char* const LOOK[] = {"shape", "model", "material", "color", "texture", "normal_map", "height_map", "surface_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color", "pattern_scale", "uv_scale", "lit"};
 }  // namespace
 
 // ---------------------------------------------------------------------------- copies
@@ -128,8 +128,8 @@ void Editor::checkScene() {
     for (const Json& e : all) {
         const int id = (int)e["id"].num();
         const std::string name = e["name"].str("?");
-        for (const char* k : {"model", "texture", "normal_map", "height_map", "sound"}) if (const std::string f = e[k].str(); !f.empty() && f.find('.') != std::string::npos && !there(f)) say(id, T("missing file: ") + f, name);
-        if (const std::string s = e["script"].str(); !s.empty() && s.rfind("Graph_", 0) != 0 && code.find("class " + s) == std::string::npos) say(id, T("missing script class: ") + s, name);
+        for (const char* k : {"model", "texture", "normal_map", "height_map", "surface_map", "sound"}) if (const std::string f = e[k].str(); !f.empty() && f.find('.') != std::string::npos && !there(f)) say(id, T("missing file: ") + f, name);
+        for (const std::string& s : behavioursOf(e)) if (s.rfind("Graph_", 0) != 0 && code.find("class " + s) == std::string::npos) say(id, T("missing script class: ") + s, name);
         if (const int p = (int)e["parent"].num(0); p && !ids.count(p)) say(id, T("its parent object no longer exists"), name, 1);
         const V3 pos = v3(e["pos"]), size = v3(e["scale"], 1);
         if (std::fabs(size.x * size.y * size.z) < 1e-9f) say(id, T("its size is zero along at least one axis"), name);

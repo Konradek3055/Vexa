@@ -1,0 +1,155 @@
+# Doors, lifts and switches. Anything that has a method switched(on) can be worked by a Switch or a Plate, your own behaviours too.
+import math
+
+def switch_all(names, on_):
+    """Tells all objects of these names (with commas between them)"""
+    for n in names.split(","):
+        for e in entities():
+            if e.name != n.strip(): continue
+            for b in getattr(e, "_scripts", []):
+                if hasattr(b, "switched"): b.switched(on_)
+
+def _smooth(k): return k * k * (3 - 2 * k)
+
+class Door(Behaviour):
+    """opens: slide (sideways), up, or swing (about its left edge); near: metres, 0 = only by a switch; needs: an item of the inventory"""
+    def start(self):
+        e = self.entity
+        self.from_ = (e.x, e.y, e.z, e.ry)
+        self.k = 0.0
+        self.on = False
+        self.told = -10.0
+    def switched(self, on_): self.on = on_
+    def update(self, dt):
+        e = self.entity
+        near = getattr(e, "near", 3)
+        want = self.on
+        if near > 0:
+            x, y, z, ry = self.from_
+            for p in with_tag("Player") or [q for q in [find("Player")] if q]:
+                if math.dist((p.x, p.y, p.z), (x, y, z)) < near:
+                    need = getattr(e, "needs", "")
+                    bag = p.behaviour("Inventory") if need else None
+                    if not need or (bag and bag.count(need)): want = True
+                    else: self.told = time()
+        if time() - self.told < 0.2: label("door", f"Needs: {e.needs}", 14, 60, 14)
+        elif self.told > 0:
+            label("door", "")
+            self.told = -10.0
+        before = self.k
+        self.k = clamp(self.k + (dt if want else -dt) / max(0.05, getattr(e, "seconds", 0.8)), 0, 1)
+        if self.k == before: return
+        if before in (0, 1): sfx("click")
+        k = _smooth(self.k)
+        x, y, z, ry = self.from_
+        a = math.radians(ry)
+        how, way = getattr(e, "opens", "slide"), getattr(e, "way", 2.2)
+        if how == "up": e.y = y + way * k
+        elif how == "swing":
+            half = e.size()[0] / 2
+            hx, hz = x - math.cos(a) * half, z + math.sin(a) * half
+            b = a + math.radians(95) * k
+            e.x, e.z, e.ry = hx + math.cos(b) * half, hz - math.sin(b) * half, math.degrees(b)
+        else: e.x, e.z = x + math.cos(a) * way * k, z - math.sin(a) * way * k
+        if self.k in (0, 1) and navigation_ready(): navigation_changed(x, z, 3)
+
+class Platform(Behaviour):
+    def start(self):
+        e = self.entity
+        self.from_ = (e.x, e.y, e.z)
+        self.t = 0.0
+        self.on = not getattr(e, "by_switch", False)
+    def switched(self, on_): self.on = on_
+    def update(self, dt):
+        e = self.entity
+        travel, rest = max(0.1, getattr(e, "travel", 3)), getattr(e, "rest", 1)
+        if self.on: self.t = (self.t + dt) % (2 * (travel + rest))
+        t = self.t
+        k = t / travel if t < travel else 1 if t < travel + rest else 1 - (t - travel - rest) / travel if t < 2 * travel + rest else 0
+        k = _smooth(clamp(k, 0, 1))
+        new = [self.from_[0] + getattr(e, "move_x", 0) * k, self.from_[1] + getattr(e, "move_y", 3) * k, self.from_[2] + getattr(e, "move_z", 0) * k]
+        d = [new[0] - e.x, new[1] - e.y, new[2] - e.z]
+        if any(d):
+            w, h, l = e.size()
+            for o in entities():
+                if o is e or o.body not in ("character", "dynamic"): continue
+                foot = o.y - o.size()[1] / 2
+                if abs(o.x - e.x) < w / 2 + 0.2 and abs(o.z - e.z) < l / 2 + 0.2 and -0.15 < foot - (e.y + h / 2) < 0.3:
+                    o.x += d[0]
+                    o.z += d[2]
+                    if d[1] > 0: o.y += d[1]
+        e.x, e.y, e.z = new
+
+class Switch(Behaviour):
+    """stays: it is on until it is switched again, or else for 3 seconds"""
+    def start(self):
+        self.on = False
+        self.until = 0.0
+        every_draw(self.draw)
+    def set(self, on_):
+        self.on = on_
+        self.entity.emissive = 0.8 if on_ else 0
+        sfx("click")
+        switch_all(getattr(self.entity, "controls", ""), on_)
+    def draw(self):
+        e = self.entity
+        if self.until and time() > self.until:
+            self.until = 0.0
+            self.set(False)
+        p = find("Player") or next(iter(with_tag("Player")), None)
+        if not p or p.distance(e) > 2.2: return
+        text("E: switch", width() / 2, height() * 0.62, 15, "white", align="center")
+        if pressed("e") or pressed("pad_x"):
+            if getattr(e, "stays", True): self.set(not self.on)
+            elif not self.on:
+                self.set(True)
+                self.until = time() + 3
+
+class Plate(Behaviour):
+    def start(self): self.on = set()
+    def change(self, f):
+        was = bool(self.on)
+        f()
+        if was != bool(self.on):
+            sfx("click")
+            switch_all(getattr(self.entity, "controls", ""), bool(self.on))
+    def on_trigger_enter(self, other): self.change(lambda: self.on.add(other))
+    def on_trigger_exit(self, other): self.change(lambda: self.on.discard(other))
+
+class Turning(Behaviour):
+    def update(self, dt):
+        e = self.entity
+        e.rx += getattr(e, "turn_x", 0) * dt
+        e.ry += getattr(e, "turn_y", 45) * dt
+        e.rz += getattr(e, "turn_z", 0) * dt
+
+CHECKPOINT = {"at": None}
+
+def back_to_checkpoint(p):
+    if CHECKPOINT["at"]:
+        p.x, p.y, p.z = CHECKPOINT["at"]
+        p.vx = p.vy = p.vz = 0
+        if hasattr(p, "health"): p.health = getattr(p, "max_health", 100)
+        send("began_again", p)
+
+class Checkpoint(Behaviour):
+    def on_trigger_enter(self, other):
+        if other.name != "Player" and other.tag != "Player": return
+        e = self.entity
+        at = (e.x, other.y, e.z)
+        if CHECKPOINT["at"] == at: return
+        CHECKPOINT["at"] = at
+        sfx("power")
+        send("checkpoint", e)
+    def update(self, dt):
+        p = find("Player") or next(iter(with_tag("Player")), None)
+        if p and CHECKPOINT["at"] and p.y < getattr(self.entity, "below", -15): back_to_checkpoint(p)
+
+class Danger(Behaviour):
+    def start(self): self.next = 0.0
+    def on_trigger_stay(self, other):
+        if time() < self.next or not hasattr(other, "health") or other.health <= 0: return
+        self.next = time() + getattr(self.entity, "every", 0.5)
+        other.health = max(0, other.health - getattr(self.entity, "damage", 20))
+        if hasattr(other, "hurt_at"): other.hurt_at = time()
+        sfx("hit")

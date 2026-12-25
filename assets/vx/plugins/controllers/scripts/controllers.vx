@@ -1,0 +1,109 @@
+# Player controllers. W A S D or the arrows, Shift runs, Space jumps, C crouches; left stick, right stick and A of a gamepad; on a phone the
+# left half of the screen walks and the right half looks.
+import math
+
+class PlayerMoves(Behaviour):
+    """What both have in common: what the hands want, and the walking"""
+    def begin(self, defaults):
+        e = self.entity
+        for n, v in defaults.items():
+            if not hasattr(e, n): setattr(e, n, v)
+        self.yaw, self.pitch = e.ry - 180, 0.0            # a figure at 0 degrees looks along +z, a camera along -z
+        self.low = 0.0
+        self.air = 0.0
+        self.wish_jump = -1.0
+        self.speed = [0.0, 0.0]
+        self.fingers = {}
+        self.active = True
+        mouse_lock(True)
+    def look(self, dt):
+        e = self.entity
+        m = mouse()
+        if mouse_lock():
+            self.yaw -= m["dx"] * e.look_speed * 2
+            self.pitch -= m["dy"] * e.look_speed * 2
+        elif m["left"] and not touches() : mouse_lock(True)
+        s = stick()
+        if s:
+            self.yaw -= self.dead(s["rx"]) * 150 * dt
+            self.pitch -= self.dead(s["ry"]) * 100 * dt
+        self.pitch = clamp(self.pitch, -85, 85)
+    def dead(self, v):
+        return 0.0 if abs(v) < 0.15 else v * abs(v)
+    def wants(self):
+        """(right, forwards), at most 1 long"""
+        x = (key("d") or key("right")) - (key("a") or key("left"))
+        z = (key("w") or key("up")) - (key("s") or key("down"))
+        s = stick()
+        if s and not x and not z: x, z = self.dead(s["x"]), -self.dead(s["y"])
+        l = math.hypot(x, z)
+        return (x / l, z / l) if l > 1 else (x, z)
+    def walk(self, dt):
+        e = self.entity
+        if getattr(e, "health", 1) <= 0: self.active = False
+        x, z = self.wants() if self.active else (0, 0)
+        self.low = lerp(self.low, 1.0 if key("c") or key("ctrl") or key("pad_b") else 0.0, min(1, dt * 10))
+        top = e.run_speed if (key("shift") or key("pad_lb")) and z > 0 and self.low < 0.5 else e.walk_speed
+        top *= 1 - 0.5 * self.low
+        a = math.radians(self.yaw)
+        # forwards is -z at yaw 0
+        want = ((x * math.cos(a) - z * math.sin(a)) * top, (-x * math.sin(a) - z * math.cos(a)) * top)
+        grip = 12 if e.on_ground else 2.5                    # in the air one steers only a little
+        k = 1 - math.exp(-grip * dt)
+        self.speed[0] += (want[0] - self.speed[0]) * k
+        self.speed[1] += (want[1] - self.speed[1]) * k
+        e.vx, e.vz = self.speed
+        # a jump is forgiven a moment too late or too early
+        self.air = 0.0 if e.on_ground else self.air + dt
+        if self.active and (pressed("space") or pressed("pad_a")): self.wish_jump = time()
+        if time() - self.wish_jump < 0.12 and self.air < 0.1:
+            e.vy = e.jump_speed
+            self.wish_jump = -1.0
+            self.air = 1.0
+            send("jumped", e)
+        return want
+
+class FirstPerson(PlayerMoves):
+    def start(self):
+        self.begin({"walk_speed": 4, "run_speed": 7, "jump_speed": 7.5, "look_speed": 0.12, "eye_height": 0.7})
+        self.step = 0.0
+        self.y = None
+    def update(self, dt):
+        e = self.entity
+        self.look(dt)
+        self.walk(dt)
+        e.ry = self.yaw + 180
+        fast = math.hypot(self.speed[0], self.speed[1])
+        if e.on_ground: self.step += fast * dt * 1.9
+        # stairs do not shake the head
+        self.y = e.y if self.y is None or abs(self.y - e.y) > 1 or not e.on_ground else lerp(self.y, e.y, min(1, dt * 14))
+        bob = math.sin(self.step * 2) * 0.018 * min(1, fast / 4) * (1 if e.on_ground else 0)
+        y = self.y + e.eye_height - 0.55 * self.low + bob
+        a, b = math.radians(self.yaw), math.radians(self.pitch)
+        d = (-math.sin(a) * math.cos(b), math.sin(b), -math.cos(a) * math.cos(b))
+        camera(e.x, y, e.z, e.x + d[0], y + d[1], e.z + d[2], fov=72)
+
+class ThirdPerson(PlayerMoves):
+    def start(self):
+        self.begin({"walk_speed": 3, "run_speed": 6, "jump_speed": 7.5, "look_speed": 0.12, "camera_distance": 5, "camera_height": 1.4, "shoulder": 0.0})
+        self.pitch = -12.0
+        self.far = self.entity.camera_distance
+        self.at = None
+    def update(self, dt):
+        e = self.entity
+        self.look(dt)
+        self.pitch = clamp(self.pitch, -75, 55)
+        want = self.walk(dt)
+        if math.hypot(want[0], want[1]) > 0.2:               # the figure turns to where it goes
+            goal = math.degrees(math.atan2(want[0], want[1]))
+            e.ry += ((goal - e.ry + 540) % 360 - 180) * min(1, dt * 10)
+        a, b = math.radians(self.yaw), math.radians(self.pitch)
+        d = (-math.sin(a) * math.cos(b), math.sin(b), -math.cos(a) * math.cos(b))
+        t = (e.x + math.cos(a) * e.shoulder, e.y + e.camera_height, e.z - math.sin(a) * e.shoulder)
+        self.at = t if self.at is None else tuple(lerp(self.at[i], t[i], min(1, dt * (18 if i != 1 else 10))) for i in range(3))
+        x, y, z = self.at
+        far = e.camera_distance
+        hit = raycast(x, y, z, -d[0], -d[1], -d[2], far + 0.3, ignore=e, radius=0.2)
+        if hit: far = max(0.6, hit["distance"] - 0.1)
+        self.far = far if far < self.far else lerp(self.far, far, min(1, dt * 4))       # quickly nearer, slowly away again
+        camera(x - d[0] * self.far, y - d[1] * self.far, z - d[2] * self.far, x, y, z, fov=62)

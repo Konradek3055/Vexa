@@ -1,0 +1,68 @@
+# Spawner. Events: on("spawned", f(object, spawner)), on("wave", f(number, spawner)), on("waves_done", f(spawner))
+import math
+import random
+
+class Spawner(Behaviour):
+    """prefab: its name. waves > 0: a new wave comes only when the last one is gone. hidden: only where the player does not see it"""
+    def start(self):
+        self.alive = []
+        self.next = time() + 0.5
+        self.wave = 0
+        self.on = True
+        self.finished = False
+        self.wait = 0
+    def switched(self, on_): self.on = on_                    # the switches of the plugin "interact" work it
+    def place(self):
+        e = self.entity
+        for i in range(12):
+            a, r = random.uniform(0, 2 * math.pi), getattr(e, "radius", 6) * math.sqrt(random.random())
+            x, z = e.x + math.cos(a) * r, e.z + math.sin(a) * r
+            hit = raycast(x, e.y + 3, z, 0, -1, 0, 30, ignore=e)
+            if not hit: continue
+            y = hit["y"]
+            if bodies_near(x, y + 1, z, 0.6): continue
+            if getattr(e, "hidden", False) and self.seen(x, y + 1, z): continue
+            return x, y, z
+        return None
+    def seen(self, x, y, z):
+        c = camera_view()
+        d = (x - c["x"], y - c["y"], z - c["z"])
+        l = math.hypot(*d)
+        if l < 0.1 or sum(d[i] * c["dir"][i] for i in range(3)) / l < 0.5: return False
+        hit = raycast(c["x"], c["y"], c["z"], d[0], d[1], d[2], l - 0.8)
+        return hit is None
+    def make(self):
+        at = self.place()
+        if not at: return None
+        n = getattr(self.entity, "prefab", "")
+        if not n: raise ValueError(f"{self.entity.name}: the field prefab is empty")
+        o = spawn_prefab(n, *at)
+        o.y += o.size()[1] / 2 + 0.02 - (o.y - at[1])
+        self.alive.append(o)
+        send("spawned", o, self.entity)
+        return o
+    def update(self, dt):
+        e = self.entity
+        self.alive = [o for o in self.alive if o.exists() and getattr(o, "health", 1) > 0]
+        if not self.on or self.finished: return
+        waves, most = getattr(e, "waves", 0), getattr(e, "most", 6)
+        if time() < self.next: return
+        if waves:
+            if self.wait > 0 and len(self.alive) < most:      # the wave is still coming
+                if self.make(): self.wait -= 1
+                self.next = time() + 0.3
+            elif self.wait <= 0 and not self.alive:
+                if self.wave >= waves:
+                    self.finished = True
+                    send("waves_done", e)
+                    return
+                self.wave += 1
+                self.wait = int(getattr(e, "at_once", 1) + (self.wave - 1) * getattr(e, "more_each_wave", 2))
+                self.next = time() + (getattr(e, "every", 5) if self.wave > 1 else 0)
+                send("wave", self.wave, e)
+        else:
+            for i in range(int(getattr(e, "at_once", 1))):
+                if len(self.alive) < most: self.make()
+            self.next = time() + max(0.05, getattr(e, "every", 5))
+
+def bodies_near(x, y, z, r): return any(b.body != "static" for b in bodies_in(x, y, z, r))

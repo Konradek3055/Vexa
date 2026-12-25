@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <set>
 #include <unordered_map>
 
@@ -95,14 +96,30 @@ std::shared_ptr<const ReadModel> readModel(const std::string& name, const std::v
     return m;
 }
 
+std::set<std::string> usedMaterials(const Json& project) {
+    std::set<std::string> used, open;
+    for (const auto& [n, m] : project["materials"].fields()) open.insert(n);
+    if (open.empty()) return used;
+    const std::function<void(const Json&, bool)> go = [&](const Json& j, bool code) {
+        if (j.isStr()) {
+            if (code) { for (auto it = open.begin(); it != open.end();) if (j.str().find(*it) != std::string::npos) { used.insert(*it); it = open.erase(it); } else ++it; }
+            else if (open.count(j.str())) { used.insert(j.str()); open.erase(j.str()); }
+        } else if (j.isArr()) for (const Json& x : j.items()) go(x, code);
+        else if (j.isObj()) for (const auto& [k, x] : j.fields()) go(x, code);
+    };
+    for (const char* k : {"scenes", "prefabs", "animators", "film", "films"}) go(project[k], false);
+    for (const char* k : {"scripts", "graphs"}) go(project[k], true);
+    return used;
+}
+
 void preload(const Json& project, const std::string& scene, const AssetReader& read, Progress& p) {
     std::set<std::string> models, pictures;
     const auto take = [&](const Json& e) {
         if (const std::string m = e["model"].str(); !m.empty() && assets::ext(m) != "terrain") models.insert(m);
-        for (const char* k : {"texture", "normal_map", "height_map"}) if (const std::string t = e[k].str(); t.find('.') != std::string::npos) pictures.insert(t);
+        for (const char* k : {"texture", "normal_map", "height_map", "surface_map"}) if (const std::string t = e[k].str(); t.find('.') != std::string::npos) pictures.insert(t);
     };
     for (const Json& e : project["scenes"][scene]["entities"].items()) take(e);
-    for (const auto& [n, m] : project["materials"].fields()) take(m);
+    for (const std::string& n : usedMaterials(project)) take(project["materials"][n]);
     const Json& inside = project["assets"];
     std::vector<std::pair<std::string, int>> work;                                 // 0 a picture, 1 a model, 2 a sky; the slow ones first
     if (const std::string sky = project["scenes"][scene]["environment"]["sky_picture"].str(); !sky.empty() && !inside.has(sky)) work.push_back({sky, 2});

@@ -22,6 +22,7 @@
 #include "../../src/app/visual.h"
 #include "../../src/core/png.h"
 #include "editor.h"
+#include "plugin_shop.h"
 #include "screen.h"
 #include "vx_lang.h"
 
@@ -49,7 +50,7 @@ const Tool TOOLS[] = {
     {"objects_get", "Read objects", "All fields of objects. Without ids: all objects of the scene, and its environment (sky, sun, fog, picture). search: only those with this text in the name, tag, model or script; fields: only these fields (a large scene stays short).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}},"search":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}}}})", true},
     {"objects_add", "Add objects", "Adds objects to a scene and returns their ids. Fields: name, shape (cube sphere plane cylinder cone pyramid disc torus capsule water decal) or model (an asset), pos, rot, scale [x,y,z], color \"#rrggbb\", "
-     "texture, normal_map, height_map (white is high) with relief (depth 0-1), roughness, metal, emissive, coat (varnish 0-1), light_through (leaves, skin, wax 0-1), velvet (cloth 0-1), glass (0-1) with bend (1 thin pane, 1.5 glass, 2.4 diamond), flakes (car paint 0-1), pattern (checker grid noise stripes bricks wood tiles stone concrete metal), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
+     "texture, normal_map, height_map (white is high) with relief (depth 0-1), surface_map (occlusion red, roughness green, metal blue; roughness and metal then multiply it), roughness, metal, emissive, coat (varnish 0-1), light_through (leaves, skin, wax 0-1), velvet (cloth 0-1), glass (0-1) with bend (1 thin pane, 1.5 glass, 2.4 diamond), flakes (car paint 0-1), pattern (checker grid noise stripes bricks wood tiles stone concrete metal), pattern_color, pattern_scale, body (none static dynamic kinematic character), mass, bounce, friction, light (point spot) with light_color, intensity, range, spot_angle (without a shape only the light is seen), "
      "effect (smoke steam fire dust burnout sparks embers, once: explosion impact; without a shape only the effect is seen) with effect_amount (0-4, 0 is off; a film can animate it, an explosion happens when it leaves 0), effect_size, effect_speed, effect_start (seconds), effect_color, "
      "parent (id), script (name of a class), tag, visible, shadow, animation (a clip of the model), sound.",
      R"({"type":"object","properties":{"scene":{"type":"string"},"objects":{"type":"array","items":{"type":"object"}}},"required":["objects"]})", false},
@@ -79,6 +80,9 @@ const Tool TOOLS[] = {
     {"picture", "Picture of a scene", "A picture of a scene as it is in the editor, from the start camera, from `from` towards `to`, or of some objects: ids, seen from `sides` (corner front back left right top; a picture for each, at most 4). save: also as this .png file in the project (so have game_run and film_picture).",
      R"({"type":"object","properties":{"scene":{"type":"string"},"from":{"type":"array","items":{"type":"number"}},"to":{"type":"array","items":{"type":"number"}},"ids":{"type":"array","items":{"type":"integer"}},"sides":{"type":"array","items":{"type":"string"}},"fov":{"type":"number"},"save":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}}})", true},
     {"asset_import", "Import file", "Copies a model (.glb .gltf .obj), picture or sound into the project and returns its name. .blend .fbx .stl .ply (with Blender installed also .usd .abc) become .glb; a .unitypackage, or a .prefab or .unity file in its project of Unity, brings its models and scenes.", R"({"type":"object","properties":{"file":{"type":"string"}},"required":["file"]})", false},
+    {"plugins", "Plugins", "Ready parts for games: health and weapons, inventory, dialogue, menus, player controllers, cameras, behaviour trees, weather, doors … and libraries of materials. Without add and remove: the list with their components. add: an id, "
+     "into the project (what it requires comes along); read the first lines of its script then. online: also looks into the catalogue on GitHub.",
+     R"({"type":"object","properties":{"add":{"type":"string"},"remove":{"type":"string"},"online":{"type":"boolean"}}})", false},
     {"film_get", "Read a film", "The films of the project, or everything in one of them.", R"({"type":"object","properties":{"name":{"type":"string"}}})", true},
     {"film_edit", "Make or change a film", "Makes a film when it is missing. settings: length (s), fps, size [w,h], samples (pictures for a frame: 16 good, 64 for lens blur), shutter (degrees), scene. "
      "keys: [{object: id | camera: name | world: true, property, time, value, ease}]; ease of the way to the next key: smooth linear hold in out inout back bounce elastic. Properties of objects: pos rot scale color visible emissive roughness metal intensity …; "
@@ -575,6 +579,48 @@ private:
             r.set("name", name);
             return r;
         }
+        if (n == "plugins") {
+            auto all = shop::here();
+            if (a["online"].boolean(false)) if (const std::string e = shop::ask(all); !e.empty()) throw Fail{e};
+            Json notes = Json::array();
+            if (const std::string id = a["remove"].str(); !id.empty()) {
+                const auto d = plugins::remove(proj, utf8(file), id);
+                if (!d.error.empty()) throw Fail{d.error};
+                for (const std::string& s : d.notes) notes.push(s);
+                keep();
+            } else if (const std::string want = a["add"].str(); !want.empty()) {
+                std::vector<const shop::Offer*> need;
+                if (const std::string e = shop::withNeeds(all, proj, want, need); !e.empty()) throw Fail{e};
+                std::vector<std::string> ids;
+                for (const shop::Offer* o : need) { ids.push_back(o->info["id"].str()); if (o->folder.empty()) if (const std::string e = shop::download(*o); !e.empty()) throw Fail{e}; }
+                all = shop::here();
+                Json now = proj;                              // all of them or none
+                for (const std::string& i : ids) for (const shop::Offer& o : all) if (o.info["id"].str() == i) {
+                    plugins::Package p;
+                    if (const std::string e = plugins::read(o.folder, p); !e.empty()) throw Fail{e};
+                    const auto d = plugins::add(now, utf8(file), p);
+                    if (!d.error.empty()) throw Fail{d.error};
+                    for (const std::string& s : d.notes) notes.push(s);
+                }
+                proj = now;
+                keep();
+                r.set("added", proj["plugins"][want]);
+            } else {
+                Json l = Json::array();
+                for (const shop::Offer& o : all) {
+                    Json x = Json::object(), c = Json::array();
+                    for (const char* k : {"id", "name", "version", "about"}) x.set(k, o.info[k]);
+                    for (const Json& q : o.info["components"].items()) c.push(q["class"].str(q["name"].str()));
+                    if (c.size()) x.set("components", c);
+                    if (proj["plugins"].has(o.info["id"].str())) x.set("in_project", true);
+                    if (o.folder.empty()) x.set("online", true);
+                    l.push(x);
+                }
+                r.set("plugins", l);
+            }
+            if (notes.size()) r.set("notes", notes);
+            return r;
+        }
         if (n == "film_get") {
             if (a["name"].str().empty()) { Json l = Json::array(); for (auto& [k, f] : proj["films"].fields()) l.push(k); r.set("films", l); return r; }
             if (!proj["films"].has(a["name"].str())) throw Fail{"There is no film " + a["name"].str()};
@@ -611,7 +657,7 @@ private:
 
     /** Fields that nothing reads are most often misspelled. */
     void strange(const Json& objects, Json& r) {
-        static const std::vector<std::string> known = {"id", "name", "shape", "model", "pos", "rot", "scale", "color", "texture", "normal_map", "height_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color",
+        static const std::vector<std::string> known = {"id", "name", "shape", "model", "pos", "rot", "scale", "color", "texture", "normal_map", "height_map", "surface_map", "relief", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color",
             "pattern_scale", "uv_scale", "material", "body", "mass", "bounce", "friction", "gravity", "damping", "spin_damping", "collider", "trigger", "upright", "fast", "light", "light_color", "intensity", "range", "spot_angle", "parent", "parent_bone", "script", "props",
             "tag", "visible", "shadow", "shadow_catcher", "lit", "animation", "animator", "sound", "sound_volume", "sound_range", "sound_loop", "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color", "locked", "group", "prefab", "terrain", "grass", "layers"};
         Json odd = Json::object();

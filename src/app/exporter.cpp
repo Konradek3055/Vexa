@@ -14,6 +14,7 @@
 #include "../core/png.h"
 #include "../core/sign.h"
 #include "../core/zip.h"
+#include "../engine/preload.h"
 #include "project.h"
 #include "video.h"
 
@@ -476,6 +477,29 @@ std::string files(const Json& project, const fs::path& path, const Options& o, i
     std::error_code ec;
     const fs::path root = path.parent_path();
     std::vector<std::string> names;
+    // of a plugin only what the game uses: a library of materials has a hundred pictures, a game shows five of them
+    std::string spoken;
+    if (project["plugins"].size()) {
+        Json rest = project;
+        rest.remove("plugins"); rest.remove("materials");
+        spoken = rest.dump();
+        const auto used = usedMaterials(project);
+        for (auto& [n, m] : project["materials"].fields()) {
+            bool own = true;                                 // one that the user has made counts always
+            for (auto& [id, q] : project["plugins"].fields()) own = own && !q["shared"]["materials"].has(n);
+            if (own || used.count(n)) spoken += m.dump();
+        }
+    }
+    const auto needed = [&](const std::string& n) {
+        if (n.rfind("plugins/", 0) || spoken.empty() || project::assetKind(n) == "model" || spoken.find(n) != std::string::npos) return true;
+        const std::string e = assets::ext(n), dir = n.substr(0, n.rfind('/') + 1);
+        if (e == "bin" || e == "mtl") return true;
+        for (auto& [k, s] : project["scripts"].fields()) if (s.str().find(dir) != std::string::npos) return true;      // a script that puts names together
+        // pictures beside a model belong to it
+        std::error_code no;
+        for (const auto& x : fs::directory_iterator((root / fs::u8path(n)).parent_path(), no)) if (project::assetKind(u8(x.path().filename())) == "model") return true;
+        return false;
+    };
     for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const std::string leaf = u8(it->path().filename());
         if (it->is_directory(ec)) { if (it.depth() > 6 || leaf[0] == '.' || (it.depth() == 0 && leaf == "build")) it.disable_recursion_pending(); continue; }
@@ -483,6 +507,7 @@ std::string files(const Json& project, const fs::path& path, const Options& o, i
         std::string name = rel;
         std::replace(name.begin(), name.end(), '\\', '/');
         if (leaf[0] == '.' || !assets::safeName(name) || (kind != "model" && kind != "image" && kind != "sound" && kind != "look" && kind != "sky" && e != "bin" && e != "mtl")) continue;
+        if (!needed(name)) continue;
         names.push_back(name);
     }
     std::sort(names.begin(), names.end());
@@ -695,6 +720,13 @@ std::string besides(Target t, const Options& o, const fs::path& self, const fs::
         if (!ec) fs::copy_file(a, b, ec);
     };
     if (const fs::path papers = self / "LICENCES.txt"; folder && fs::exists(papers, ec)) { fs::create_directories(to / ENGINE, ec); copy(papers, to / ENGINE / "LICENCES.txt"); }
+    // and what plugins say of theirs
+    if (std::error_code no; folder && fs::is_directory(game / "plugins", no)) for (const auto& d : fs::directory_iterator(game / "plugins", no)) for (const auto& q : fs::directory_iterator(d.path(), no)) {
+        const std::string n = u8(q.path().stem()), e = assets::ext(u8(q.path().filename()));
+        if ((e != "txt" && e != "md") || (n.rfind("LICEN", 0) != 0 && n.rfind("CREDITS", 0) != 0)) continue;
+        fs::create_directories(to / ENGINE, ec);
+        copy(q.path(), to / ENGINE / fs::u8path(n + " " + u8(d.path().filename()) + ".txt"));
+    }
     if (folder) for (const auto& q : fs::directory_iterator(game, ec)) {
         // who made what: such files of a project belong to the game
         std::string n = u8(q.path().stem());

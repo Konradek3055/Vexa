@@ -718,20 +718,22 @@ void Editor::gameView(float dt) {
     bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h;
     if (play) {
         Input in;
-        if (hovered || ImGui::IsWindowFocused()) {
+        const bool held = shell.hold && shell.hold(play->mouseLocked(), in.moveX, in.moveY);        // the game has the pointer
+        in.relative = held;
+        if (held || hovered || ImGui::IsWindowFocused()) {
             struct K { ImGuiKey k; const char* n; } keys[] = {
                 {ImGuiKey_LeftArrow, "left"}, {ImGuiKey_RightArrow, "right"}, {ImGuiKey_UpArrow, "up"}, {ImGuiKey_DownArrow, "down"},
                 {ImGuiKey_Space, "space"}, {ImGuiKey_Enter, "enter"}, {ImGuiKey_LeftShift, "shift"}, {ImGuiKey_LeftCtrl, "ctrl"}, {ImGuiKey_Tab, "tab"},
                 {ImGuiKey_LeftAlt, "alt"}, {ImGuiKey_PageUp, "pageup"}, {ImGuiKey_PageDown, "pagedown"}, {ImGuiKey_Home, "home"}, {ImGuiKey_End, "end"}, {ImGuiKey_Insert, "insert"}, {ImGuiKey_Delete, "delete"},
                 {ImGuiKey_Backspace, "backspace"}, {ImGuiKey_Comma, "comma"}, {ImGuiKey_Period, "period"}, {ImGuiKey_Slash, "slash"}, {ImGuiKey_Semicolon, "semicolon"}, {ImGuiKey_Minus, "minus"}, {ImGuiKey_Equal, "equal"},
-                {ImGuiKey_LeftBracket, "["}, {ImGuiKey_RightBracket, "]"}};
+                {ImGuiKey_LeftBracket, "["}, {ImGuiKey_RightBracket, "]"}, {ImGuiKey_Escape, "escape"}};
             for (auto& k : keys) if (ImGui::IsKeyDown(k.k)) in.keysDown.push_back(k.n);
             for (int c = 0; c < 26; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_A + c))) in.keysDown.push_back(std::string(1, (char)('a' + c)));
             for (int c = 0; c < 10; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_0 + c))) in.keysDown.push_back(std::string(1, (char)('0' + c)));
         }
         if (shell.controls) shell.controls(in);
-        in.mouseX = mx; in.mouseY = my;
-        if (hovered) { in.wheel = io.MouseWheel; for (int b = 0; b < 3; b++) in.mouse[b] = ImGui::IsMouseDown(b); }
+        in.mouseX = held ? w * 0.5f : mx; in.mouseY = held ? h * 0.5f : my;
+        if (hovered || held) { in.wheel = io.MouseWheel; for (int b = 0; b < 3; b++) in.mouse[b] = ImGui::IsMouseDown(b); }
         if (shell.phone) { for (const Touch& t : shell.touches) in.touches.push_back({t.id, t.x - origin.x, t.y - origin.y, t.down}); }
         else if (hovered && ImGui::IsMouseDown(ImGuiMouseButton_Left)) in.touches.push_back({0, mx, my, true});
         tickPlay(dt, in);
@@ -838,14 +840,14 @@ void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, 
         std::string src = proj["scripts"][name].str(), cls;
         size_t i = src.find("class ");
         if (i != std::string::npos) { size_t j = i + 6; while (j < src.size() && (std::isalnum((unsigned char)src[j]) || src[j] == '_')) cls += src[j++]; }
-        if (target && !cls.empty()) { target->set("script", cls); select(targetId); applySelected(); snapshot(); status(T("Behaviour ") + cls + " → " + (*target)["name"].str()); }
+        if (target && !cls.empty()) { addBehaviour(*target, cls); select(targetId); applySelected(); snapshot(); status(T("Behaviour ") + cls + " → " + (*target)["name"].str()); }
         else status(cls.empty() ? T("This file contains no behaviour class (class Name(Behaviour))") : T("Drop the script on an object in the scene or in the Hierarchy"));
     } else if (kind == "prefab") {
         Json added = project::instancePrefab(proj, name, at, sceneName);
         if (added.size()) { rebuild(); select((int)added[0].num()); snapshot(); status(T("Added prefab instance: ") + name); }
     } else if (kind == "scene") switchScene(name);
     else if (kind == "graph") {
-        if (target) { target->set("script", "Graph_" + name.substr(0, name.find('.'))); select(targetId); applySelected(); snapshot(); }
+        if (target) { addBehaviour(*target, "Graph_" + name.substr(0, name.find('.'))); select(targetId); applySelected(); snapshot(); }
     }
 }
 

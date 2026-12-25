@@ -1,0 +1,90 @@
+# Day and weather.
+#     weather_now()                 "rain"
+#     weather_set("storm", 20)      in so many seconds
+#     day_hour()                    17.25;  day_hour(6) puts the clock
+# Events: on("weather", f(name)), on("evening", f()), on("morning", f())
+import random
+
+#          clouds dust  haze   rain  wet   snow lightning
+WEATHERS = {
+    "clear":  (0.15, 1.0, 0.000, 0.0, 0.0, 0.0, 0.0),
+    "clouds": (0.60, 1.4, 0.002, 0.0, 0.0, 0.0, 0.0),
+    "fog":    (0.55, 3.0, 0.045, 0.0, 0.25, 0.0, 0.0),
+    "rain":   (0.85, 2.0, 0.010, 0.55, 0.8, 0.0, 0.0),
+    "storm":  (1.00, 3.0, 0.020, 1.0, 1.0, 0.0, 0.12),
+    "snow":   (0.80, 2.2, 0.014, 0.0, 0.0, 1.0, 0.0)}
+FOLLOWS = {"clear": ["clouds", "clouds", "fog"], "clouds": ["clear", "clear", "rain", "snow"], "fog": ["clear", "clouds"], "rain": ["clouds", "storm"], "storm": ["rain"], "snow": ["clouds"]}
+DAY = {"hour": 10.0, "weather": "clear", "now": list(WEATHERS["clear"]), "from": None, "since": 0.0, "for": 1.0, "dark": False, "flash": 0.0, "there": False}
+
+def weather_now(): return DAY["weather"]
+def day_hour(h=None):
+    if h is not None: DAY["hour"] = h % 24
+    return DAY["hour"]
+def is_dark(): return DAY["hour"] < 6.2 or DAY["hour"] > 18.2
+
+def weather_set(name, seconds=15):
+    if name not in WEATHERS: raise ValueError(f"weather_set(): there is no weather {name!r}, only " + ", ".join(WEATHERS))
+    DAY["from"], DAY["since"], DAY["for"], DAY["weather"] = list(DAY["now"]), time(), max(0.01, seconds), name
+    send("weather", name)
+
+class DayAndWeather(Behaviour):
+    def start(self):
+        e = self.entity
+        DAY["hour"] = getattr(e, "hour", 10) % 24
+        n = getattr(e, "weather", "clear")
+        DAY["weather"] = n if n in WEATHERS else "clear"
+        DAY["now"], DAY["from"] = list(WEATHERS[DAY["weather"]]), None
+        DAY["dark"] = is_dark()
+        self.next = time() + random.uniform(90, 240)
+        self.sun_at = -1
+        self.flakes = []
+        self.apply()
+        every_draw(self.draw)
+    def update(self, dt):
+        e = self.entity
+        m = getattr(e, "day_minutes", 20)
+        if m > 0: DAY["hour"] = (DAY["hour"] + dt * 24 / (m * 60)) % 24
+        if getattr(e, "changes", True) and time() > self.next:
+            self.next = time() + random.uniform(90, 240)
+            weather_set(random.choice(FOLLOWS[DAY["weather"]]), 30)
+        if DAY["from"]:
+            k = min(1, (time() - DAY["since"]) / DAY["for"])
+            to = WEATHERS[DAY["weather"]]
+            DAY["now"] = [lerp(a, b, k) for a, b in zip(DAY["from"], to)]
+            if k >= 1: DAY["from"] = None
+            self.apply()
+        elif abs(DAY["hour"] - self.sun_at) > 0.01: self.apply()
+        if is_dark() != DAY["dark"]:
+            DAY["dark"] = is_dark()
+            send("evening" if DAY["dark"] else "morning")
+        if DAY["now"][6] > 0 and random.random() < DAY["now"][6] * dt:
+            DAY["flash"] = 1.0
+            after(random.uniform(0.5, 3), lambda: sfx("boom"))
+        DAY["flash"] = max(0, DAY["flash"] - dt * 5)
+        if DAY["now"][5] > 0.02: self.snow(dt)
+    def apply(self):
+        c, d, h, r, w, s, l = DAY["now"]
+        real_sky(c, d)
+        hour(DAY["hour"])
+        haze(h)
+        rain(r, w)
+        self.sun_at = DAY["hour"]
+    def snow(self, dt):
+        v = camera_view()
+        n = int(140 * DAY["now"][5] * dt + random.random())
+        for i in range(n):
+            emit(v["x"] + random.uniform(-14, 14), v["y"] + random.uniform(3, 8), v["z"] + random.uniform(-14, 14), count=1, color="#ffffff", speed=0.5, life=5, size=0.05, gravity=0.06)
+    def draw(self):
+        if DAY["flash"] > 0: rect(0, 0, width(), height(), f"#dfe8ff{int(110 * DAY['flash']):02x}")
+
+class EveningLamp(Behaviour):
+    def start(self):
+        self.bright, self.glow = getattr(self.entity, "intensity", 2), getattr(self.entity, "emissive", 0)
+        self.k = 1.0 if is_dark() else 0.0
+        self.set()
+    def set(self): self.entity.intensity, self.entity.emissive = self.bright * self.k, self.glow * self.k
+    def update(self, dt):
+        want = 1.0 if is_dark() or DAY["now"][0] > 0.95 else 0.0
+        if self.k != want:
+            self.k = clamp(self.k + (dt if want else -dt) * 0.7, 0, 1)
+            self.set()

@@ -1,0 +1,49 @@
+{
+ "id": "inventory",
+ "name": "Inventory",
+ "version": "1.0",
+ "category": "gameplay",
+ "requires": [
+  "ui"
+ ],
+ "about": "Things to pick up, a bag with stacks and weight, using and dropping, chests, and simple crafting. The bag opens with I and is kept in saved games.",
+ "components": [
+  {
+   "name": "Inventory",
+   "class": "Inventory",
+   "about": "The bag of the player.",
+   "props": {
+    "slots": 20,
+    "max_weight": 0
+   }
+  },
+  {
+   "name": "Item",
+   "class": "Item",
+   "about": "Lies in the scene and is taken by whoever has an inventory.",
+   "set": {
+    "trigger": true
+   },
+   "props": {
+    "item": "coin",
+    "count": 1
+   }
+  },
+  {
+   "name": "Chest",
+   "class": "Chest",
+   "about": "Gives its contents with E, once. Contents: \"coin 5, potion 1\".",
+   "set": {
+    "body": "static"
+   },
+   "props": {
+    "contents": "coin 5, potion 1"
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "inventory.vx"
+ ]
+}

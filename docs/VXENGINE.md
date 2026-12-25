@@ -146,7 +146,12 @@ Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbo
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
 haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, navigation, navigation_changed, find_path, nearest_place, save_game, load_game, saved_games, delete_game, scene_state, restore_scene, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
-use_pad, key, mouse, stick, canvas, ground_look, change_sound, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3.
+use_pad, key, mouse, mouse_lock, stick, canvas, ground_look, change_sound, sfx, tone, music, stop_music, time, after, every, every_frame, every_draw, not_every, frame_number, game_speed, escape_quits, quit_game, camera_view, tween, cancel, Behaviour, Vec3.
+
+* An object may have several behaviours: `script` is `"Health, Inventory"`; `e.behaviour("Health")` gives one of them (or `None`).
+* `every_frame(f)` and `every_draw(f)` call `f(dt)` and `f()` beside the `update` and `draw` of the game: for modules that need no line in `main.vx`. Methods of a behaviour end with its object.
+* `game_speed(0)` pauses: only drawing goes on. `escape_quits(False)` gives the key `escape` to the game, for a menu; `quit_game()` ends it.
+* `camera_view()`: where the camera is and looks (`x y z dir right up fov`).
 
 ### Saved games
 
@@ -227,6 +232,7 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
 * Things that glow (`emissive`) light what is around them: with ray tracing from *High* on with soft shadows, from the quality *High* on also without it. A long thing is a line of light, a tube of neon for example.
 * Relief: a `normal_map` with a `height_map` (white is high) gets a real depth, `relief` 0 to 1 says how much: the line of sight goes into the picture, stones hide the joints behind them and
   throw shadows on each other. The surfaces of the engine (`texture="rock"`, `"bricks"`, `"planks"`, `"tiles"`…) have it by themselves.
+* `surface_map`: one picture with ambient occlusion in red, roughness in green and metallic in blue (ORM, ARM; what Poly Haven and glTF use). `roughness` and `metal` then multiply it and are 1 when they are not given.
 * Mirrors without ray tracing: what is not on the screen is taken from a cube that shows the surroundings of the camera, one side of it is drawn in every frame (from the quality *Medium* on).
 * Lights: `spawn("light", x, y, z, color=..., intensity=2, range=10)`, spot light: `light="spot", spot_angle=40`.
 * Smoke, fire, dust, sparks: `spawn("fire", x, y, z, effect_size=2)`, or the field `effect` of any object: `smoke`, `steam`, `fire`, `dust`, `burnout` (tyres), `sparks`, `embers`, and what happens once:
@@ -390,6 +396,7 @@ What is not drawn in a frame stays as it was, so several displays can take turns
 ## Mouse, gamepad, flight stick
 
 * `mouse()`: `x y` in the units of the screen, `dx dy` since the last frame, `wheel`, `left right middle`.
+* `mouse_lock(True)`: the pointer is hidden and held, `mouse()` gives `dx dy` without an end. In the editor Esc lets it go.
 * `stick()`: `x y` (left stick), `rx ry`, `lt rt` (0 to 1), `raw` (every axis as the driver counts it, for flight sticks with a throttle); `None` when nothing is plugged in. Buttons are keys: `pressed("pad_a")`, of a flight stick `pressed("stick_1")`.
 * `camera(x, y, z, tx, ty, tz, fov=60, up=(0, 1, 0))`: `up` leans the camera.
 * `preload("a.glb", "b.png")` (or a list) reads models and pictures beside the game; `done, total = loading()` says how far it is. After that `spawn("a.glb")` finds them ready and the game does not stop.
@@ -398,6 +405,43 @@ What is not drawn in a frame stays as it was, so several displays can take turns
 ## Scenes and prefabs
 
 * `load_scene("level2")`, `scene_name()`; a prefab of an object and its children: Edit → Create prefab from selection, in a script `spawn_prefab("Enemy", x, y, z)`.
+
+## Plugins
+
+The engine itself has what every game needs. The rest are plugins, which every project adds for itself: *Window → Plugins*. A plugin is **copied into the project**, so its scripts can be changed, it goes
+along when the project moves, and the exported game needs nothing else. Its components are in *Add component* and in the menu *Object*.
+
+| With the engine | |
+|---|---|
+| `controllers`, `cameras` | first and third person; following, orbiting and fixed cameras that fade into each other, shaking |
+| `health`, `inventory`, `dialogue`, `spawner` | health and weapons, a bag with crafting, conversations and quests, waves of enemies |
+| `interact` | doors, lifts, switches, plates, checkpoints, danger |
+| `behaviour-trees` | decisions of characters |
+| `ui`, `localization` | buttons, sliders and menus for mouse, touch, keys and gamepad; games in several languages |
+| `weather` | time of day and weather |
+
+| Online catalogue | |
+|---|---|
+| `materials-building`, `materials-nature`, `materials-wood-metal` | 33 photographed materials (CC0, Poly Haven) with normal, surface and height maps |
+| `skies` | four photographed skies (HDR) |
+
+*Online catalogue* asks GitHub, and only when it is pressed; every file is compared with the SHA-256 in the catalogue. Of the materials of a plugin only those that the game uses are loaded and exported.
+Scripts of plugins run in the sandbox of all game scripts. A newer version replaces the old one; scripts that you have changed are kept in `plugins/<id>/changed`.
+
+**A plugin of your own** is a folder, or a ZIP of it called `.vxplugin`:
+
+```
+plugin.json     {"id": "lanterns", "name": "Lanterns", "version": "1.0", "author": "…", "license": "MIT", "category": "world", "about": "…",
+                 "requires": ["interact"], "scripts": ["lanterns.vx"],
+                 "components": [{"name": "Lantern", "class": "Lantern", "about": "…", "set": {"light": "point", "model": "@/models/lantern.glb"}, "props": {"near": 5}}]}
+scripts/        the files of "scripts"; not main.vx. All scripts of a game share their names, so use every_frame() and on() and few global names
+models/ textures/ sounds/ …     "@/models/lantern.glb" is a file of the plugin
+library.json    {"materials": {…}, "prefabs": {…}, "animators": {…}}, in the form of a project
+LICENSE.txt     goes along into the exported game
+```
+
+`vxengine --plugin check folder`, `--plugin pack folder lanterns.vxplugin`, `--plugin add game.vxp lanterns.vxplugin`, `--plugin remove game.vxp lanterns`, `--plugin list [--online]`.
+Categories: gameplay, player, camera, ai, level, world, interface, materials, tools. For the catalogue: put the folder into `plugins/`, run `python3 tools/plugins.py` and send a pull request.
 
 ## Blueprints and blocks
 

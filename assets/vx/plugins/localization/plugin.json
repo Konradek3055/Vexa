@@ -1,0 +1,13 @@
+{
+ "id": "localization",
+ "name": "Languages",
+ "version": "1.0",
+ "category": "tools",
+ "about": "A game in several languages: texts by key, with numbers and names in them, right plural forms, and a language that the player chooses and that is kept.",
+ "components": [],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "localization.vx"
+ ]
+}

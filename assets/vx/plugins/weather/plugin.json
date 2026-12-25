@@ -1,0 +1,33 @@
+{
+ "id": "weather",
+ "name": "Day and weather",
+ "version": "1.0",
+ "category": "world",
+ "about": "Time that passes, from sunrise to night, and weather that changes softly: clear, clouded, fog, rain, storm with lightning, snow. Lamps can go on by themselves in the evening.",
+ "components": [
+  {
+   "name": "Day and weather",
+   "class": "DayAndWeather",
+   "about": "One of them in a scene. day_minutes: how long a day lasts, 0: time stands still.",
+   "set": {
+    "visible": false
+   },
+   "props": {
+    "hour": 10,
+    "day_minutes": 20,
+    "weather": "clear",
+    "changes": true
+   }
+  },
+  {
+   "name": "Evening lamp",
+   "class": "EveningLamp",
+   "about": "This light shines only when it is dark."
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "weather.vx"
+ ]
+}

@@ -1,0 +1,1212 @@
+{
+ "format": "vexa-plugins",
+ "plugins": [
+  {
+   "info": {
+    "id": "behaviour-trees",
+    "name": "Behaviour trees",
+    "version": "1.0",
+    "category": "ai",
+    "about": "Decisions of characters as a tree, as in large games: sequences, choices, conditions, repeats and waiting, with ready steps for seeing, following, fleeing and patrolling.",
+    "components": [
+     {
+      "name": "Thinker",
+      "class": "Thinker",
+      "about": "Runs the tree with this name.",
+      "set": {
+       "body": "character"
+      },
+      "props": {
+       "tree": "guard",
+       "sight": 14,
+       "target": "Player"
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "behaviour_trees.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/behaviour-trees",
+   "files": {
+    "plugin.json": {
+     "size": 599,
+     "sha256": "6f61e5932c306f723adf32f9394ad34b21cb718e36b7a0fc1c84e09f9777f5f0"
+    },
+    "scripts/behaviour_trees.vx": {
+     "size": 8488,
+     "sha256": "66e597f2c221c6cd6b36a9f1ed19978b12881f107149b48c0e068bc5b96249ac"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "cameras",
+    "name": "Cameras",
+    "version": "1.0",
+    "category": "camera",
+    "about": "Cameras that take turns and fade into each other: following, circling, fixed ones that look at something, and rides along points; shaking for explosions, and zones that switch cameras.",
+    "components": [
+     {
+      "name": "Follow camera",
+      "class": "FollowCamera",
+      "about": "Keeps an object in view, softly, with a dead zone.",
+      "set": {
+       "visible": false
+      },
+      "props": {
+       "target": "Player",
+       "priority": 1,
+       "distance": 8,
+       "height": 4,
+       "softness": 0.35,
+       "fov": 55
+      }
+     },
+     {
+      "name": "Orbit camera",
+      "class": "OrbitCamera",
+      "about": "Turns about an object with the mouse.",
+      "set": {
+       "visible": false
+      },
+      "props": {
+       "target": "Player",
+       "priority": 1,
+       "distance": 6,
+       "fov": 55
+      }
+     },
+     {
+      "name": "Fixed camera",
+      "class": "FixedCamera",
+      "about": "Stands where the object stands; looks at the target, or straight ahead.",
+      "set": {
+       "visible": false
+      },
+      "props": {
+       "target": "",
+       "priority": 0,
+       "fov": 55
+      }
+     },
+     {
+      "name": "Camera zone",
+      "class": "CameraZone",
+      "about": "Whoever walks in here is seen by the camera with this name.",
+      "set": {
+       "trigger": true,
+       "visible": false
+      },
+      "props": {
+       "camera_name": "",
+       "who": "Player"
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "cameras.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/cameras",
+   "files": {
+    "plugin.json": {
+     "size": 1443,
+     "sha256": "7b01157245f064159a53d7482272174bc88e71e0efb4b6f1b768dce42be77d60"
+    },
+    "scripts/cameras.vx": {
+     "size": 5253,
+     "sha256": "cd5301245b256f8f9e420957ef06edcff0d95c5d196beba2999b52528379839c"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "controllers",
+    "name": "Player controllers",
+    "version": "1.0",
+    "category": "player",
+    "about": "First person and third person: walking, running, crouching and jumping, a camera that does not go through walls, held mouse, gamepad and touch.",
+    "components": [
+     {
+      "name": "First-person player",
+      "class": "FirstPerson",
+      "about": "The camera sits in the eyes of the figure.",
+      "set": {
+       "body": "character",
+       "tag": "Player",
+       "visible": false
+      },
+      "props": {
+       "walk_speed": 4,
+       "run_speed": 7,
+       "jump_speed": 7.5,
+       "look_speed": 0.12,
+       "eye_height": 0.7
+      }
+     },
+     {
+      "name": "Third-person player",
+      "class": "ThirdPerson",
+      "about": "The camera follows behind the figure and turns with the mouse.",
+      "set": {
+       "body": "character",
+       "tag": "Player"
+      },
+      "props": {
+       "walk_speed": 3,
+       "run_speed": 6,
+       "jump_speed": 7.5,
+       "look_speed": 0.12,
+       "camera_distance": 5,
+       "camera_height": 1.4,
+       "shoulder": 0.0
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "controllers.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/controllers",
+   "files": {
+    "plugin.json": {
+     "size": 1082,
+     "sha256": "16fc6493cf2cbb9a43359b76fb4a90503a3e6f929d1df89fd7083810943110ea"
+    },
+    "scripts/controllers.vx": {
+     "size": 5391,
+     "sha256": "bce6828a34058a0c888812ae6c0303cd77a36e4d82f0184a17ff6b0088a0cb01"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "dialogue",
+    "name": "Dialogue and quests",
+    "version": "1.0",
+    "category": "gameplay",
+    "requires": [
+     "ui"
+    ],
+    "about": "Conversations with answers and conditions, written as plain text, and quests with goals that count by themselves, a list of them on the screen and in saved games.",
+    "components": [
+     {
+      "name": "Talks",
+      "class": "Talks",
+      "about": "The player talks to it with E.",
+      "props": {
+       "dialogue": "hello",
+       "distance": 3
+      }
+     },
+     {
+      "name": "Quest list",
+      "class": "QuestList",
+      "about": "Shows the quests at the edge of the screen.",
+      "set": {
+       "visible": false
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "dialogue.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/dialogue",
+   "files": {
+    "plugin.json": {
+     "size": 706,
+     "sha256": "907ba2e02541c965d999e0b16a2eae2e5952a849f94a521c44e37f2846af868a"
+    },
+    "scripts/dialogue.vx": {
+     "size": 7742,
+     "sha256": "494d7abf7595bec5c36892801ceb661bfe6ea80f4801918527ec3bb868230f27"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "health",
+    "name": "Health and weapons",
+    "version": "1.0",
+    "category": "gameplay",
+    "about": "Health with armour, regeneration and teams; guns that hit at once, projectiles that fly and explode, ammunition and reloading, health packs, and the bars and the crosshair on the screen. Works with the ready-made bot.",
+    "components": [
+     {
+      "name": "Health",
+      "class": "Health",
+      "about": "Can be hurt, healed and die.",
+      "props": {
+       "health": 100,
+       "max_health": 100,
+       "armour": 0,
+       "regenerate": 0,
+       "team": "",
+       "show": false
+      }
+     },
+     {
+      "name": "Weapon",
+      "class": "Weapon",
+      "about": "For the player: shoots where the camera looks, with the left mouse button.",
+      "props": {
+       "weapon_damage": 25,
+       "shots_per_second": 6,
+       "magazine": 24,
+       "ammo": 96,
+       "reload_time": 1.6,
+       "weapon_range": 120,
+       "spread": 0.8,
+       "projectile": false
+      }
+     },
+     {
+      "name": "Health pack",
+      "class": "HealthPack",
+      "about": "Heals whoever walks into it, and comes back after a while.",
+      "set": {
+       "trigger": true
+      },
+      "props": {
+       "heals": 40,
+       "returns_after": 20
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "health.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/health",
+   "files": {
+    "plugin.json": {
+     "size": 1219,
+     "sha256": "e47823e9968938cdbf105141904def9c280809614225ad6aaaca99d864d5197b"
+    },
+    "scripts/health.vx": {
+     "size": 8028,
+     "sha256": "28eb3c408404a0d97652854629c12572789da4b80be66aa554d52b34f28b7c21"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "interact",
+    "name": "Doors, lifts and switches",
+    "version": "1.0",
+    "category": "level",
+    "about": "What levels are made of: doors that slide or swing, platforms that travel between points and carry who stands on them, switches and plates that open things, turning parts, coins, checkpoints and places that hurt.",
+    "components": [
+     {
+      "name": "Door",
+      "class": "Door",
+      "about": "Opens for whoever comes near, or when a switch says so.",
+      "set": {
+       "body": "kinematic"
+      },
+      "props": {
+       "opens": "slide",
+       "way": 2.2,
+       "seconds": 0.8,
+       "near": 3,
+       "needs": ""
+      }
+     },
+     {
+      "name": "Moving platform",
+      "class": "Platform",
+      "about": "Travels to and fro and takes along what stands on it.",
+      "set": {
+       "body": "kinematic"
+      },
+      "props": {
+       "move_x": 0,
+       "move_y": 3,
+       "move_z": 0,
+       "travel": 3,
+       "rest": 1,
+       "by_switch": false
+      }
+     },
+     {
+      "name": "Switch",
+      "class": "Switch",
+      "about": "E switches the object with the name in \"controls\".",
+      "props": {
+       "controls": "",
+       "stays": true
+      }
+     },
+     {
+      "name": "Pressure plate",
+      "class": "Plate",
+      "about": "On while something stands on it.",
+      "set": {
+       "trigger": true
+      },
+      "props": {
+       "controls": ""
+      }
+     },
+     {
+      "name": "Turning",
+      "class": "Turning",
+      "about": "Turns all the time.",
+      "props": {
+       "turn_x": 0,
+       "turn_y": 45,
+       "turn_z": 0
+      }
+     },
+     {
+      "name": "Checkpoint",
+      "class": "Checkpoint",
+      "about": "Here the player begins again after a fall or a death.",
+      "set": {
+       "trigger": true
+      },
+      "props": {
+       "below": -15
+      }
+     },
+     {
+      "name": "Danger",
+      "class": "Danger",
+      "about": "Takes health from who touches it.",
+      "set": {
+       "trigger": true
+      },
+      "props": {
+       "damage": 20,
+       "every": 0.5
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "interact.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/interact",
+   "files": {
+    "plugin.json": {
+     "size": 1902,
+     "sha256": "d3db06f98824191197ed48e70b121f078ade56af0a72594eb7d06f1c3c20d77d"
+    },
+    "scripts/interact.vx": {
+     "size": 6463,
+     "sha256": "799e6a0b7af3b395dc8642e3a2ee11605ed6853b0fd0e4d8edd66ced325dd07d"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "inventory",
+    "name": "Inventory",
+    "version": "1.0",
+    "category": "gameplay",
+    "requires": [
+     "ui"
+    ],
+    "about": "Things to pick up, a bag with stacks and weight, using and dropping, chests, and simple crafting. The bag opens with I and is kept in saved games.",
+    "components": [
+     {
+      "name": "Inventory",
+      "class": "Inventory",
+      "about": "The bag of the player.",
+      "props": {
+       "slots": 20,
+       "max_weight": 0
+      }
+     },
+     {
+      "name": "Item",
+      "class": "Item",
+      "about": "Lies in the scene and is taken by whoever has an inventory.",
+      "set": {
+       "trigger": true
+      },
+      "props": {
+       "item": "coin",
+       "count": 1
+      }
+     },
+     {
+      "name": "Chest",
+      "class": "Chest",
+      "about": "Gives its contents with E, once. Contents: \"coin 5, potion 1\".",
+      "set": {
+       "body": "static"
+      },
+      "props": {
+       "contents": "coin 5, potion 1"
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "inventory.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/inventory",
+   "files": {
+    "plugin.json": {
+     "size": 958,
+     "sha256": "a85436700b54b14c38ed7ab758417aedc1189054700251e0ee7099305b77977a"
+    },
+    "scripts/inventory.vx": {
+     "size": 8291,
+     "sha256": "8c5f537a03071ec665b290136bdd6fc262addead7c3964bf86e4596a8fac9209"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "localization",
+    "name": "Languages",
+    "version": "1.0",
+    "category": "tools",
+    "about": "A game in several languages: texts by key, with numbers and names in them, right plural forms, and a language that the player chooses and that is kept.",
+    "components": [],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "localization.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/localization",
+   "files": {
+    "plugin.json": {
+     "size": 349,
+     "sha256": "9ec6583e150481ae17cb7bc7bcc0e32d53f86734520d45b7c3ce5c6aca4a2de1"
+    },
+    "scripts/localization.vx": {
+     "size": 2194,
+     "sha256": "52acebaad169940149d1c7d2c89b2036e315c93b72908f1e738e72c3c5972724"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "spawner",
+    "name": "Spawner and waves",
+    "version": "1.0",
+    "category": "gameplay",
+    "about": "Brings enemies or things into the game: at intervals or in waves that grow, never too many at once and not before the eyes of the player.",
+    "components": [
+     {
+      "name": "Spawner",
+      "class": "Spawner",
+      "about": "Makes copies of a prefab around itself.",
+      "set": {
+       "visible": false
+      },
+      "props": {
+       "prefab": "",
+       "every": 5,
+       "at_once": 1,
+       "most": 6,
+       "radius": 6,
+       "waves": 0,
+       "more_each_wave": 2,
+       "hidden": false
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "spawner.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/spawner",
+   "files": {
+    "plugin.json": {
+     "size": 649,
+     "sha256": "7affeb67193a862de91d252282949992a4b52e6b27162db921836c02cdffad3f"
+    },
+    "scripts/spawner.vx": {
+     "size": 3082,
+     "sha256": "1aa32c658b35bb3cb6a8ab0dd14756c01bea6b9772390e766b99cbd6f8ac46c7"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "ui",
+    "name": "Interface kit",
+    "version": "1.0",
+    "category": "interface",
+    "about": "Buttons, sliders, switches, bars and panels that work with mouse, touch, keys and gamepad, and ready main and pause menus with settings for volume and picture quality.",
+    "components": [
+     {
+      "name": "Main menu",
+      "class": "MainMenu",
+      "about": "Title and Play, Settings, Quit when the game starts.",
+      "set": {
+       "visible": false
+      },
+      "props": {
+       "title": "My game",
+       "scene": ""
+      }
+     },
+     {
+      "name": "Pause menu",
+      "class": "PauseMenu",
+      "about": "Esc (or P) stops the game and shows a menu.",
+      "set": {
+       "visible": false
+      },
+      "props": {
+       "title": "Pause"
+      }
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "ui.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/ui",
+   "files": {
+    "plugin.json": {
+     "size": 774,
+     "sha256": "2caba78cee5eeae58548b6f8dfe210b8606e28c274f30596fba2026a7d6e7242"
+    },
+    "scripts/ui.vx": {
+     "size": 8246,
+     "sha256": "6e192f27bcd0de9340cc450e09e8acc09569923cb82d8358a8ddb59f8e6ebc2f"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "weather",
+    "name": "Day and weather",
+    "version": "1.0",
+    "category": "world",
+    "about": "Time that passes, from sunrise to night, and weather that changes softly: clear, clouded, fog, rain, storm with lightning, snow. Lamps can go on by themselves in the evening.",
+    "components": [
+     {
+      "name": "Day and weather",
+      "class": "DayAndWeather",
+      "about": "One of them in a scene. day_minutes: how long a day lasts, 0: time stands still.",
+      "set": {
+       "visible": false
+      },
+      "props": {
+       "hour": 10,
+       "day_minutes": 20,
+       "weather": "clear",
+       "changes": true
+      }
+     },
+     {
+      "name": "Evening lamp",
+      "class": "EveningLamp",
+      "about": "This light shines only when it is dark."
+     }
+    ],
+    "author": "Vexa",
+    "license": "MIT",
+    "scripts": [
+     "weather.vx"
+    ]
+   },
+   "from": "assets/vx/plugins/weather",
+   "files": {
+    "plugin.json": {
+     "size": 791,
+     "sha256": "3d206877f2af18a89cbf4fcf218f1779fa9bfc4d3eb093955ea230718231c9cc"
+    },
+    "scripts/weather.vx": {
+     "size": 4239,
+     "sha256": "c44e971eea194382eac7cafd6db3e312ce08af302e9cb1b38294326483a8bc14"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "materials-building",
+    "name": "Building materials",
+    "version": "1.0",
+    "author": "Poly Haven",
+    "license": "CC0-1.0",
+    "category": "materials",
+    "about": "Photographed surfaces for buildings and streets: bricks, plaster, concrete, roof tiles, limestone, asphalt, paving."
+   },
+   "from": "plugins/materials-building",
+   "files": {
+    "LICENSE.txt": {
+     "size": 1290,
+     "sha256": "3c8188e4074bcb8bc07194865046c7b11d1a9ca5d104bd84f0d6704580c164fe"
+    },
+    "library.json": {
+     "size": 3016,
+     "sha256": "182da085e6ff0279f1e5c223903c60269827634dc6d3b98561cddf9ad3341f40"
+    },
+    "plugin.json": {
+     "size": 284,
+     "sha256": "fb79883d0af698e3e7fdd93bb1bd5f2d2b2da1661c04c975ed77eb8ef340708b"
+    },
+    "textures/asphalt_arm.jpg": {
+     "size": 383340,
+     "sha256": "96155c5d7c20b2125d475aeb760e7965fb1450ea09475e4e5df080c00514dd96"
+    },
+    "textures/asphalt_diff.jpg": {
+     "size": 454679,
+     "sha256": "ac3f88041b5ab5fa841d7136242fbb1201df18d65c584cab61813aebb92f6b60"
+    },
+    "textures/asphalt_nor.jpg": {
+     "size": 671552,
+     "sha256": "d5a077c348cbdb830ce397db028a6fd0bd47db87fef349c01dd750b34cf48a6a"
+    },
+    "textures/castle_bricks_arm.jpg": {
+     "size": 321043,
+     "sha256": "e732b0d87d4750c5b5dbddebdd487f31826924729ba25d1c5ade702353a97d9d"
+    },
+    "textures/castle_bricks_diff.jpg": {
+     "size": 344984,
+     "sha256": "b6f0c79454baaf7f2a42e3db5b1f91be4dce3f8bc8b10ed9bb2f5c34dd9b429b"
+    },
+    "textures/castle_bricks_disp.jpg": {
+     "size": 113833,
+     "sha256": "794bad59a357e77446af503dcbea7bfc7c00087d471f3bd3cc8a4874e2987274"
+    },
+    "textures/castle_bricks_nor.jpg": {
+     "size": 645126,
+     "sha256": "de76338456f45094a8085302ef02d0efce063b6e10769e6801e5099cb8719298"
+    },
+    "textures/concrete_arm.jpg": {
+     "size": 247295,
+     "sha256": "2c5e53db085dfd25817a701bd194fe1006afc9ed5a28fe704022dc5a7e974b6a"
+    },
+    "textures/concrete_diff.jpg": {
+     "size": 273500,
+     "sha256": "b45d42353a11e9b2c232e12f1b348b08a6d757381bd6d4405a20066f40b46375"
+    },
+    "textures/concrete_nor.jpg": {
+     "size": 296686,
+     "sha256": "b3c75a1eaaac91e608f6875cba836b3bb75e6f813ecfc302863fe74369505fb8"
+    },
+    "textures/limestone_tiles_arm.jpg": {
+     "size": 72130,
+     "sha256": "f92cfe774bdd4e4132d07882c4793b15d6025c2a5b1e2a57b4e9b52e9aef8f89"
+    },
+    "textures/limestone_tiles_diff.jpg": {
+     "size": 149384,
+     "sha256": "e33161f7538cc7fd47c2120c627e57e6ab47031e0686ad9b75c214788de7eb08"
+    },
+    "textures/limestone_tiles_nor.jpg": {
+     "size": 66635,
+     "sha256": "1b58d39e38e81fc491934ede790c2530c30e38a24da6d3ec341141e46fc299f9"
+    },
+    "textures/paving_arm.jpg": {
+     "size": 221327,
+     "sha256": "9362433882fc99e9370cf946d34fc2cb12e3ea895c742efb7de8b7c455428f3f"
+    },
+    "textures/paving_diff.jpg": {
+     "size": 324910,
+     "sha256": "afefa161bd7a33c8e49de65d001546a73afdd95d31248390699a1cc12c83bcf6"
+    },
+    "textures/paving_disp.jpg": {
+     "size": 235614,
+     "sha256": "e41aa07ef2728047145553658ae80f05211b8838fc4307f09d6f74fc50db27f1"
+    },
+    "textures/paving_nor.jpg": {
+     "size": 530359,
+     "sha256": "7084616653ab1b5013942e5e70935eaf81fba6a5562930e39d7ef2a2ba1761c5"
+    },
+    "textures/plaster_arm.jpg": {
+     "size": 106228,
+     "sha256": "56f2b925ad6aae69e4d3c05b203841170aa4e8217fb22c7d5bebfe98b8074cc6"
+    },
+    "textures/plaster_diff.jpg": {
+     "size": 36519,
+     "sha256": "5764b6657b57d88e643dfdeb53943ec6ade6fc428414a0cd57e8cf787e2f2fdb"
+    },
+    "textures/plaster_nor.jpg": {
+     "size": 179796,
+     "sha256": "6ca16710e52831daf12095528cec5f86216398d59a513febfb70f5c03994a667"
+    },
+    "textures/red_bricks_arm.jpg": {
+     "size": 207835,
+     "sha256": "926290c3742d8bbb8e51566d7d65ee4147c9e20c17c8539f6bcea171db352879"
+    },
+    "textures/red_bricks_diff.jpg": {
+     "size": 353531,
+     "sha256": "990dd36ca6bade11890301073ded369461253b8200a674e263de9ba3d3e75fa1"
+    },
+    "textures/red_bricks_disp.jpg": {
+     "size": 99547,
+     "sha256": "4590e1dda53f01dc5211254dd9dc27644ea6dff8862c8a58428e4407a8017d71"
+    },
+    "textures/red_bricks_nor.jpg": {
+     "size": 456604,
+     "sha256": "d362da466c52cd1a8cbaa1af1c7e1127c74b7c39f06395122e8654fe1d7fb931"
+    },
+    "textures/roof_slates_arm.jpg": {
+     "size": 272923,
+     "sha256": "40f79f35a618edfd21f9d70c5c3f8232a6aa53ee1294aa5a9b11772ecc482502"
+    },
+    "textures/roof_slates_diff.jpg": {
+     "size": 220751,
+     "sha256": "45af5c1503871aafeeb69cea9b20a707460ade451a7b22cbcd7fb0109a5a067b"
+    },
+    "textures/roof_slates_disp.jpg": {
+     "size": 48428,
+     "sha256": "8b981ffa886d3f94d2c4289404d85785f0f9a805df73d969edfb8c4d25334688"
+    },
+    "textures/roof_slates_nor.jpg": {
+     "size": 298274,
+     "sha256": "1a924b375484c63f19a8519d5b934684890641757b2356c9ce1340729b5cf88a"
+    },
+    "textures/roof_tiles_arm.jpg": {
+     "size": 196921,
+     "sha256": "a9f010e332279efd96eeea8e9026faf165198e8c44df9934aa49e331d95cdcc8"
+    },
+    "textures/roof_tiles_diff.jpg": {
+     "size": 292809,
+     "sha256": "b67e5a4299077b00308e3f1f7516c81854dd0dd1b33dae70125343a9ceb1aedf"
+    },
+    "textures/roof_tiles_disp.jpg": {
+     "size": 117084,
+     "sha256": "c456c0371dfa3425ad5adbfdda15fb9338d59716b00f1733fca05b8bba4be11e"
+    },
+    "textures/roof_tiles_nor.jpg": {
+     "size": 445557,
+     "sha256": "0f54e5fe0a13b7140ce5521f8b643d8ea867ba9eba261cadb875c45069c49856"
+    },
+    "textures/rough_concrete_arm.jpg": {
+     "size": 179173,
+     "sha256": "7b961107a1c6820e1976fcc82c1f1235ca97744d2e2f15d93e96c0ad08384530"
+    },
+    "textures/rough_concrete_diff.jpg": {
+     "size": 467213,
+     "sha256": "0c418acfec57796d4c513edae19f9e84a9025a5c7da6116621f42ac729e883ec"
+    },
+    "textures/rough_concrete_nor.jpg": {
+     "size": 237729,
+     "sha256": "c836dffa412163aaffd3007246f983bda9e95795455c3c0346ecc2f9d776b509"
+    },
+    "textures/stone_tiles_arm.jpg": {
+     "size": 160879,
+     "sha256": "a649463ba28a93bf281a4fd16ff1db88f4ccc08493a52d74a5c447fe9e9f3c64"
+    },
+    "textures/stone_tiles_diff.jpg": {
+     "size": 284838,
+     "sha256": "94ec624885488c183c4005fac178606b49fb78c1095486c782250abfc6788112"
+    },
+    "textures/stone_tiles_disp.jpg": {
+     "size": 126067,
+     "sha256": "fe180c8e0ba0471eb9f8749033fe01279861b924a9c02d16cd7c84836a0c1ac9"
+    },
+    "textures/stone_tiles_nor.jpg": {
+     "size": 339909,
+     "sha256": "83334bf615161b502fdc8eb199bc8e236f94f9e7545a0b7f324f047f6e4f1db1"
+    },
+    "textures/weathered_plaster_arm.jpg": {
+     "size": 252072,
+     "sha256": "f3079ab89a901a277850a42e5b8bf1fe6cbe449fd4867d0d721f5daf2726b3f0"
+    },
+    "textures/weathered_plaster_diff.jpg": {
+     "size": 278169,
+     "sha256": "e1053ca7d00b1dab68a96293ae7fa3e419c0753d41424c27c6bf61b5b8fcfd14"
+    },
+    "textures/weathered_plaster_nor.jpg": {
+     "size": 304633,
+     "sha256": "27b77389a4d5fea80dd92126b5c5f639c62fdd6bb5976df418cccf9592f6e97f"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "materials-nature",
+    "name": "Nature materials",
+    "version": "1.0",
+    "author": "Poly Haven",
+    "license": "CC0-1.0",
+    "category": "materials",
+    "about": "Photographed ground for landscapes: forest floor, mud, rock, sand, snow, gravel, bark."
+   },
+   "from": "plugins/materials-nature",
+   "files": {
+    "LICENSE.txt": {
+     "size": 1033,
+     "sha256": "ebf995ec4bd8739a145efcd2258651109c8017860c01c95cc19986a4ae1df92b"
+    },
+    "library.json": {
+     "size": 2468,
+     "sha256": "fc1c7a81fd881f6bbbe29ea3d24ceac14acf8e72ae09585e4892739e241e40ff"
+    },
+    "plugin.json": {
+     "size": 251,
+     "sha256": "e4023530e4121c335ac22b534b3ecd3218b761713be52f755b801bf17e27083f"
+    },
+    "textures/bark_arm.jpg": {
+     "size": 322609,
+     "sha256": "e912ebb9f2e5487c2b3aef7c04968c42c29365c494cd56c59c946ea8369113ec"
+    },
+    "textures/bark_diff.jpg": {
+     "size": 351306,
+     "sha256": "aa1643554d7d41737fe02d740ac65956139a080f0007f6a2f281827072cbb26f"
+    },
+    "textures/bark_disp.jpg": {
+     "size": 94399,
+     "sha256": "ad5bc650d9a7cc49db5dac27c693e2f1344786069a7dbde22d4d4484322b08b1"
+    },
+    "textures/bark_nor.jpg": {
+     "size": 596469,
+     "sha256": "0ddd59998cf1f0de6359e32371e08e24c2ad760582e5fcc852f85cf5cd5f9489"
+    },
+    "textures/beach_arm.jpg": {
+     "size": 173275,
+     "sha256": "3cce68e1a2326eb813264d32ae251ffe99057a5a9cbb5192b9c79dc37c69cd43"
+    },
+    "textures/beach_diff.jpg": {
+     "size": 360922,
+     "sha256": "33297f82a13b502b43285b025e39337b275b2e74cafb97bcc39dc198d2088598"
+    },
+    "textures/beach_nor.jpg": {
+     "size": 519385,
+     "sha256": "0eb8239bda11df8eb5505c6e37bd0ab39702da7d427add1a431d6a6691d014d5"
+    },
+    "textures/forest_ground_arm.jpg": {
+     "size": 391949,
+     "sha256": "2f7a75bdd22334ad101d9570590f13b4ed03d33632491d505f75d062a4c01aef"
+    },
+    "textures/forest_ground_diff.jpg": {
+     "size": 375125,
+     "sha256": "3f52ecf41c7db276680ccd341ab9e0e852ec5124ca43676374386a487c241907"
+    },
+    "textures/forest_ground_disp.jpg": {
+     "size": 172733,
+     "sha256": "5748198b6e705d6468758759f8eba95740b6ab002921ffdae130d5cdfa469072"
+    },
+    "textures/forest_ground_nor.jpg": {
+     "size": 870133,
+     "sha256": "6da8f4344645f69cfe1627c25594e669b358ea1543f81a030712a115c0922a17"
+    },
+    "textures/gravel_arm.jpg": {
+     "size": 243629,
+     "sha256": "39f06d659da46864adf959e46e0b1f7369a8d3c2cf745fbb836a0ea425b36738"
+    },
+    "textures/gravel_diff.jpg": {
+     "size": 395429,
+     "sha256": "19e94fab70ad08f9cceef682d381c34332a6afdc78da212f0c428fc7dab9b0f4"
+    },
+    "textures/gravel_disp.jpg": {
+     "size": 96515,
+     "sha256": "03d88aea9da778572f88ba8276f6ed39992831d435751cf77fda807e15f0f05a"
+    },
+    "textures/gravel_nor.jpg": {
+     "size": 685226,
+     "sha256": "b351f8c10bcd8500bed09f0ecc2fe43e1bf74c3c1e9d0fd3a330875c8ad323b3"
+    },
+    "textures/meadow_arm.jpg": {
+     "size": 130097,
+     "sha256": "9dd9298dd9f53d4dbe917ef8ac2ebb6799f8e2f4c11183228853909f8fda995d"
+    },
+    "textures/meadow_diff.jpg": {
+     "size": 259729,
+     "sha256": "8c29ea4794b02917c0ea94d2adefca9a9d1c54847e240a7515c16a99a06188eb"
+    },
+    "textures/meadow_disp.jpg": {
+     "size": 59528,
+     "sha256": "1b001abf552b699ee3b062bffa1b5321b6d4e0c22052b24120b3bfa9fefd347a"
+    },
+    "textures/meadow_nor.jpg": {
+     "size": 416646,
+     "sha256": "ec659abab430dd22ef90bb7d30484a869dee49d9712780c36bf947bf0ac6deb8"
+    },
+    "textures/moss_and_rocks_arm.jpg": {
+     "size": 280735,
+     "sha256": "06089ee8143547c273d827a38d84545649e6cd4f10f8c8140c1e7e34f85adf89"
+    },
+    "textures/moss_and_rocks_diff.jpg": {
+     "size": 281699,
+     "sha256": "0682a86508f79edd1c2ae15f01f994f5fc64878cc36092763d8dae8fd6e3d018"
+    },
+    "textures/moss_and_rocks_nor.jpg": {
+     "size": 472986,
+     "sha256": "82bd273914c4e382544e61cb6b6767779dfb3b1dc4f5525fb0e8601c4973119e"
+    },
+    "textures/mud_with_leaves_arm.jpg": {
+     "size": 335610,
+     "sha256": "d985be6f816ae1159b6019cbee8d1e6c6f8c91f75907d31e7151cf3f22b4ecd8"
+    },
+    "textures/mud_with_leaves_diff.jpg": {
+     "size": 465205,
+     "sha256": "d72713572039106248411c97b06b61a96d5500b2316a00ea358c11ddb31cba3d"
+    },
+    "textures/mud_with_leaves_disp.jpg": {
+     "size": 184643,
+     "sha256": "c468e4cb229ccec3656afcc7c44b520d7e0391fb2d8e6be42c28e8edb9885960"
+    },
+    "textures/mud_with_leaves_nor.jpg": {
+     "size": 773167,
+     "sha256": "4d0b2f55c172158b4404a48ffbe140e8c896ed274c240c9970fcfd5f35e88702"
+    },
+    "textures/rock_face_arm.jpg": {
+     "size": 237289,
+     "sha256": "372632308967818f1b07c6c6439083e9950949a4379ea569c6002b714ff66ecc"
+    },
+    "textures/rock_face_diff.jpg": {
+     "size": 309956,
+     "sha256": "e5ec04fc3af944ea5a6a0071209882cc7d5cbd1c0673c4e092cf8cd385d93068"
+    },
+    "textures/rock_face_disp.jpg": {
+     "size": 70123,
+     "sha256": "dd5f02a32d6bedb23a7d9928d4d0417b07b8775c964276940f16e19a73262c0b"
+    },
+    "textures/rock_face_nor.jpg": {
+     "size": 528785,
+     "sha256": "f6f600c87fd720474e800576c7cbc342af13d964170d5fd938a578fe8e94e4ac"
+    },
+    "textures/sand_arm.jpg": {
+     "size": 169199,
+     "sha256": "89dfde6307bbbd7204806765b6aa89a74c05f802e67d1611e6493584be67957f"
+    },
+    "textures/sand_diff.jpg": {
+     "size": 240697,
+     "sha256": "95e206ca4aad700d02cf9ec25b49e91366dec578d0c5d7f2bb461714d3fa8dd9"
+    },
+    "textures/sand_nor.jpg": {
+     "size": 491458,
+     "sha256": "e0379a594928971b57dd081afcb5a4c2de8cc1979a6e9a3a5f65a707e373c96e"
+    },
+    "textures/snow_arm.jpg": {
+     "size": 110388,
+     "sha256": "17d98e3adfe3d4000ea13ddfdf40fb3b09ec73b310d06650f3c834529cf3d39a"
+    },
+    "textures/snow_diff.jpg": {
+     "size": 169245,
+     "sha256": "ff8c8d42b437d3b61668a2b2b3e4ca1203c3b7451a9c8170fbf280fdcfe372e7"
+    },
+    "textures/snow_nor.jpg": {
+     "size": 538230,
+     "sha256": "12d6b64ada3c0389f89806faefa00f7777762419299c0c07bc69c2cc059a4b6a"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "materials-wood-metal",
+    "name": "Wood, metal and leather",
+    "version": "1.0",
+    "author": "Poly Haven",
+    "license": "CC0-1.0",
+    "category": "materials",
+    "about": "Photographed surfaces for objects and interiors: wooden floors, planks, veneer, plates, rust, leather, denim."
+   },
+   "from": "plugins/materials-wood-metal",
+   "files": {
+    "LICENSE.txt": {
+     "size": 1185,
+     "sha256": "43af587d9a55db231b18751f36245786bcf7f87d18e2135fd325a195203937dd"
+    },
+    "library.json": {
+     "size": 2440,
+     "sha256": "ed2a12c4677dfdc1c6ff60c7d79a32d5b2fcc070f9d7dd72e92f7b58c81c11f3"
+    },
+    "plugin.json": {
+     "size": 285,
+     "sha256": "b62b2f2e0fcad0f8a92fad98b70102bada83036f0b57e61318828f2f1d376d46"
+    },
+    "textures/corrugated_iron_arm.jpg": {
+     "size": 129261,
+     "sha256": "ca68c287d3571459770dffc322c3eeb428dd951fbca6200b603dcef474fbf992"
+    },
+    "textures/corrugated_iron_diff.jpg": {
+     "size": 242300,
+     "sha256": "e835a9fc6865b95b4d192afbf167598bb691daea7cafec1a424f3bcf51d02bf5"
+    },
+    "textures/corrugated_iron_disp.jpg": {
+     "size": 86450,
+     "sha256": "f7c2a996173dc44b7b3ad22d7dbf58b869bd5c64c27f8c06c979d23c10a07d25"
+    },
+    "textures/corrugated_iron_nor.jpg": {
+     "size": 270365,
+     "sha256": "7dfc65f72c6f2c68148a65954734b58f024a269b617ee2ac47c7ded4437e5584"
+    },
+    "textures/dark_wood_arm.jpg": {
+     "size": 265869,
+     "sha256": "d41840f30890c120bb120ad858c66f0c3a3f40cd45b44e65ab9546878634e40f"
+    },
+    "textures/dark_wood_diff.jpg": {
+     "size": 224438,
+     "sha256": "828e45bd4c709d00a7b4880edc1e965aaf5707747856b704777aa429ffa69381"
+    },
+    "textures/dark_wood_nor.jpg": {
+     "size": 70508,
+     "sha256": "9aa72b6dc2f2110e33d83097fb240b9e9add83eb6ca971bde27b6d7502dc7f86"
+    },
+    "textures/denim_arm.jpg": {
+     "size": 461421,
+     "sha256": "5a6d6e8f357453add9c064848239168565bc961e7b634bfe8955131c4cfcda5f"
+    },
+    "textures/denim_diff.jpg": {
+     "size": 536113,
+     "sha256": "efffd4e16e4fa625b9d82d7d090695d905855622931dfcd00e3e0754f03eb2ad"
+    },
+    "textures/denim_nor.jpg": {
+     "size": 457867,
+     "sha256": "a840bd1823bbc658af286b782d3af0065a1415d302d97dc35a87fc3c828876c1"
+    },
+    "textures/leather_arm.jpg": {
+     "size": 553287,
+     "sha256": "8e955b3b28724fd7017528c9367b3ae4972ba3781cfe8e556e00b6392cb8b98b"
+    },
+    "textures/leather_diff.jpg": {
+     "size": 230294,
+     "sha256": "f72b6dc4b48ab0298a48ff74d06e7bc905252ceccda8a81f7b522462fb7c0e7c"
+    },
+    "textures/leather_nor.jpg": {
+     "size": 453332,
+     "sha256": "e002ac64f7ffabf47a5fba3c28b3534901963f9778654316a00a7864f73e0177"
+    },
+    "textures/metal_plate_arm.jpg": {
+     "size": 374823,
+     "sha256": "35099c7ed95b55e7794e0069ccd7e28ab330d16f345bfae50008475027e473ec"
+    },
+    "textures/metal_plate_diff.jpg": {
+     "size": 199526,
+     "sha256": "66e755b26bf498649f58772cf307377979d59449108b5e995543e6215c2bbf40"
+    },
+    "textures/metal_plate_nor.jpg": {
+     "size": 296046,
+     "sha256": "79df7611e35e9be643754fed74593e18cdec90ebe8526dd448f36dac19a3054e"
+    },
+    "textures/oak_arm.jpg": {
+     "size": 364578,
+     "sha256": "bdc35222d276a2fc39b7bdc2cbfff40e8826ec8209e5f06ecfd645c249f3db26"
+    },
+    "textures/oak_diff.jpg": {
+     "size": 206195,
+     "sha256": "0b54e622b84e3e59edec40c886a4de993c7b8f51f352a3baf996d15de689606e"
+    },
+    "textures/oak_nor.jpg": {
+     "size": 128706,
+     "sha256": "f05714e17d27d95011621f136ddca209ca059cdea5e05dd2c216be14906936ea"
+    },
+    "textures/old_planks_arm.jpg": {
+     "size": 248121,
+     "sha256": "e3d47097090e875d801b74dd0cb0c7e803d7f90d1f901149335755eda703590b"
+    },
+    "textures/old_planks_diff.jpg": {
+     "size": 238953,
+     "sha256": "1d60fbc5e5c0ce38253fa7c3bdb3ba13ca1b2ed64f13790b8233aa1ddbe56c75"
+    },
+    "textures/old_planks_disp.jpg": {
+     "size": 102743,
+     "sha256": "00f3ec6925f6f51c156315d76c6c847a7246cd9d9870b954f05812b203e24ecd"
+    },
+    "textures/old_planks_nor.jpg": {
+     "size": 285475,
+     "sha256": "edf0c27aee18e0257f2eba7ef6a4b63d62ee123fd335de038d20ef773a22ff5e"
+    },
+    "textures/painted_metal_arm.jpg": {
+     "size": 132647,
+     "sha256": "5f65ae2a9e58f33d3a136036f6c69c7ed42993efc4ac55ffd824930e414a4487"
+    },
+    "textures/painted_metal_diff.jpg": {
+     "size": 103903,
+     "sha256": "8521750701a4151ebf69b3d3bb488bd2e4829d5eee1dd6f18920bfc36da54bb4"
+    },
+    "textures/painted_metal_nor.jpg": {
+     "size": 71028,
+     "sha256": "987bd710c755d6ee9d29dcef8c1fb3d1797fe01402cc14578f87e944a7d324d3"
+    },
+    "textures/plywood_arm.jpg": {
+     "size": 287236,
+     "sha256": "12807c669f5a13c0ecf1bf717886fc495779882effd2dbf9620f3b319a3c4446"
+    },
+    "textures/plywood_diff.jpg": {
+     "size": 336627,
+     "sha256": "a1ddc226507a9abc3b620dc31b42a01c2ea5b928e7109c9b746f194564478048"
+    },
+    "textures/plywood_nor.jpg": {
+     "size": 203078,
+     "sha256": "0475b81c9428f159abf15fa739b13f8ef4d495c9ef21a87118170054ef6c4e37"
+    },
+    "textures/rust_arm.jpg": {
+     "size": 191207,
+     "sha256": "5b3c1e397fb21797e9fb4a256a8981ac1cb364e19561e98249494bb0be2eefaa"
+    },
+    "textures/rust_diff.jpg": {
+     "size": 249159,
+     "sha256": "184279ee0fb4016d7f51fc6a1507b0c9d338d8263788651c70e77ffe6abc69d1"
+    },
+    "textures/rust_nor.jpg": {
+     "size": 223454,
+     "sha256": "b74d01afdee2f38fa778e798a11c5d02d170457b0405cac09888a334f45f08e7"
+    },
+    "textures/wooden_floor_arm.jpg": {
+     "size": 106456,
+     "sha256": "8bce3c753ab7f1dbc25addf1b9db4d7d6ca5f2914fe96d54900f9e1b1d8c2134"
+    },
+    "textures/wooden_floor_diff.jpg": {
+     "size": 232376,
+     "sha256": "69921365633074dd02dd74ae57f861586498c28656eea6af380974689d012a57"
+    },
+    "textures/wooden_floor_nor.jpg": {
+     "size": 97649,
+     "sha256": "0e0ee3cf8fa395dd6f7efff962d8a7c51a7794e83f48e7189ab10688a6f9cd39"
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "skies",
+    "name": "Photographed skies",
+    "version": "1.0",
+    "author": "Poly Haven",
+    "license": "CC0-1.0",
+    "category": "materials",
+    "about": "Skies with their real light (HDR): a day with clouds, morning, sunset, overcast. Choose one in the World panel as the picture of the sky."
+   },
+   "from": "plugins/skies",
+   "files": {
+    "LICENSE.txt": {
+     "size": 662,
+     "sha256": "47eb1406cb13aff082e030545236aa9e9b78c91c9e0ff36a72cf6dfbe56d328c"
+    },
+    "plugin.json": {
+     "size": 293,
+     "sha256": "9bd8b0d527bac1d337ae24d8946ddcdc14dd101331d59e40c3dd32930a342c8a"
+    },
+    "skies/day_with_clouds.hdr": {
+     "size": 5451493,
+     "sha256": "5244534e9cf5b606f2ff513aa00ddb161b0a4826ffd88a0d3bd03ac29247d198"
+    },
+    "skies/morning.hdr": {
+     "size": 4434394,
+     "sha256": "99451201586489ef3288c97bfac2a2ac232a5491c51a1faf0ec8ea39f3ccd533"
+    },
+    "skies/overcast.hdr": {
+     "size": 4568000,
+     "sha256": "5414e1ac0c35e451d28595b2a2cba05e2ca301fdeb755b0a469408443093dafc"
+    },
+    "skies/sunset.hdr": {
+     "size": 4563204,
+     "sha256": "273003109ca1cfb798ce6b96e09ac8440f763d0ef0c376bbe77492613540b4a3"
+    }
+   }
+  }
+ ]
+}

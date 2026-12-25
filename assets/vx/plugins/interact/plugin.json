@@ -1,0 +1,98 @@
+{
+ "id": "interact",
+ "name": "Doors, lifts and switches",
+ "version": "1.0",
+ "category": "level",
+ "about": "What levels are made of: doors that slide or swing, platforms that travel between points and carry who stands on them, switches and plates that open things, turning parts, coins, checkpoints and places that hurt.",
+ "components": [
+  {
+   "name": "Door",
+   "class": "Door",
+   "about": "Opens for whoever comes near, or when a switch says so.",
+   "set": {
+    "body": "kinematic"
+   },
+   "props": {
+    "opens": "slide",
+    "way": 2.2,
+    "seconds": 0.8,
+    "near": 3,
+    "needs": ""
+   }
+  },
+  {
+   "name": "Moving platform",
+   "class": "Platform",
+   "about": "Travels to and fro and takes along what stands on it.",
+   "set": {
+    "body": "kinematic"
+   },
+   "props": {
+    "move_x": 0,
+    "move_y": 3,
+    "move_z": 0,
+    "travel": 3,
+    "rest": 1,
+    "by_switch": false
+   }
+  },
+  {
+   "name": "Switch",
+   "class": "Switch",
+   "about": "E switches the object with the name in \"controls\".",
+   "props": {
+    "controls": "",
+    "stays": true
+   }
+  },
+  {
+   "name": "Pressure plate",
+   "class": "Plate",
+   "about": "On while something stands on it.",
+   "set": {
+    "trigger": true
+   },
+   "props": {
+    "controls": ""
+   }
+  },
+  {
+   "name": "Turning",
+   "class": "Turning",
+   "about": "Turns all the time.",
+   "props": {
+    "turn_x": 0,
+    "turn_y": 45,
+    "turn_z": 0
+   }
+  },
+  {
+   "name": "Checkpoint",
+   "class": "Checkpoint",
+   "about": "Here the player begins again after a fall or a death.",
+   "set": {
+    "trigger": true
+   },
+   "props": {
+    "below": -15
+   }
+  },
+  {
+   "name": "Danger",
+   "class": "Danger",
+   "about": "Takes health from who touches it.",
+   "set": {
+    "trigger": true
+   },
+   "props": {
+    "damage": 20,
+    "every": 0.5
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "interact.vx"
+ ]
+}

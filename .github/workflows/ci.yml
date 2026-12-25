@@ -23,6 +23,7 @@ jobs:
           ./vx_tests
           python3 tools/embed_lib.py --check
           python3 tools/strings.py --check
+          python3 tools/plugins.py --check
       - name: ASan + UBSan
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter src/vx/*.cpp tests/vx_tests.cpp -o vx_asan
@@ -87,6 +88,7 @@ jobs:
           VXE_ASSETS=assets/vx ./build/shot tests/engine/ragdoll.vx - 420 0 0 0 none | tee ragdoll.txt; ! grep -q FAIL ragdoll.txt && grep -q 'ragdoll: done' ragdoll.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/film.vxp - 345 0 0 0 none | tee film.txt; ! grep -q FAIL film.txt && grep -q 'film: done' film.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/animator.vxp - 340 0 0 0 none | tee animator.txt; ! grep -q FAIL animator.txt && grep -q 'animator: done' animator.txt
+          ./build/shot tests/engine/modules.vx - 60 0 0 0 none | tee modules.txt; ! grep -q FAIL modules.txt && grep -q 'modules: done' modules.txt
           python3 tests/import/check.py build/shot
           g++ -std=c++20 -O2 tests/engine/bc7.cpp -o bc7test && ./bc7test
           g++ -std=c++20 -O2 -w -Isrc tests/engine/video_parts.cpp src/app/video.cpp src/app/mp4join.cpp -o partstest && ./partstest /tmp
@@ -98,6 +100,7 @@ jobs:
         run: |
           python3 tests/engine/graphs.py ./build/vxengine
           python3 tests/engine/bot.py ./build/vxengine
+          python3 tests/engine/plugins.py ./build/vxengine
       - name: Tools for AI programs (MCP)
         run: python3 tests/mcp.py ./build/vxengine
       - name: Examples and templates

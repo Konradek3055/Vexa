@@ -520,7 +520,11 @@ Json Api::handle(const Json& c) {
                 // control input: {"keys": ["right","space"]} for the whole test or {"timeline":[{"from":0,"to":30,"keys":[...]}]}
                 for (auto& k : c["keys"].items()) in.keysDown.push_back(k.str());
                 for (auto& t : c["timeline"].items())
-                    if (i >= t["from"].num() && i < t["to"].num(1e9)) for (auto& k : t["keys"].items()) in.keysDown.push_back(k.str());
+                    if (i >= t["from"].num() && i < t["to"].num(1e9)) {
+                        for (auto& k : t["keys"].items()) in.keysDown.push_back(k.str());
+                        if (t["mouse"].size() == 2) { in.mouseX = (float)t["mouse"][0].num(); in.mouseY = (float)t["mouse"][1].num(); }        // in pixels; "click": the left button is down
+                        in.mouse[0] |= t["click"].boolean(false);
+                    }
                 eng.frame(1.0f / 60, w, h, in);
                 if (!eng.error().empty()) err = eng.error();
             }

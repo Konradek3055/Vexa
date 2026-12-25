@@ -1,0 +1,168 @@
+# Health and weapons.
+#     hurt(thing, 25, by=me)      takes health from anything that has some; True when that killed it
+#     heal(thing, 20)
+# Events: on("hurt", f(thing, amount, by)), on("died", f(thing, by))
+
+def hurt(thing, amount, by=None):
+    if thing is None or not thing.exists() or not hasattr(thing, "health") or thing.health <= 0: return False
+    team = getattr(thing, "team", "")
+    if by is not None and by is not thing and team and getattr(by, "team", "") == team: return False      # no harm among friends
+    armour = getattr(thing, "armour", 0)
+    if armour > 0:
+        held = min(armour, amount * 0.66)
+        thing.armour = armour - held
+        amount -= held
+    thing.health = max(0, thing.health - amount)
+    thing.hurt_at = time()
+    send("hurt", thing, amount, by)
+    if thing.health > 0: return False
+    b = thing.behaviour("Health")
+    if b: b.die(by)
+    else: send("died", thing, by)
+    return True
+
+def heal(thing, amount):
+    if hasattr(thing, "health") and thing.health > 0: thing.health = min(getattr(thing, "max_health", 100), thing.health + amount)
+
+class Health(Behaviour):
+    """Fields: health, max_health, armour, regenerate (a second), team, show (a bar over it, or at the edge of the screen for the player)"""
+    def start(self):
+        e = self.entity
+        for n, v in (("max_health", 100), ("health", 100), ("armour", 0), ("regenerate", 0), ("team", ""), ("show", False), ("hurt_at", -100)):
+            if not hasattr(e, n): setattr(e, n, v)
+        self.dead = False
+        self.flash = 0.0
+        every_draw(self.draw)
+    def update(self, dt):
+        e = self.entity
+        if e.health <= 0 and not self.dead: self.die(None)                   # somebody took it without hurt()
+        if e.regenerate and e.health > 0 and time() - e.hurt_at > 4: heal(e, e.regenerate * dt)
+    def die(self, by):
+        if self.dead: return
+        self.dead = True
+        e = self.entity
+        send("died", e, by)
+        if e.tag == "Player" or e.name == "Player": return                   # what happens then is for the game to say
+        try: e.ragdoll()
+        except Exception: pass
+        after(6, lambda: e.exists() and self.dead and e.destroy())
+    def draw(self):
+        e = self.entity
+        if not e.show: return
+        part = e.health / max(1, e.max_health)
+        if e.name == "Player" or e.tag == "Player":
+            h = height()
+            rect(14, h - 34, 144, 18, "#00000090")
+            rect(16, h - 32, 140 * clamp(part, 0, 1), 14, "#ff6b57" if part < 0.3 else "#6fdc8c")
+            text(f"{max(0, round(e.health))}", 22, h - 32, 12, "white")
+            if e.armour > 0: rect(16, h - 40, 140 * clamp(e.armour / 100, 0, 1), 4, "#7ab8ff")
+            k = clamp(1 - (time() - e.hurt_at) * 2.5, 0, 1)
+            if k > 0: rect(0, 0, width(), h, f"#c81e1e{int(70 * k):02x}")
+
+class HealthPack(Behaviour):
+    def on_trigger_enter(self, other):
+        e = self.entity
+        if not e.visible or not hasattr(other, "health") or other.health <= 0 or other.health >= getattr(other, "max_health", 100): return
+        heal(other, getattr(e, "heals", 40))
+        sfx("power")
+        e.visible = False
+        def back():
+            if e.exists(): e.visible = True
+        after(max(0.1, getattr(e, "returns_after", 20)), back)
+    def update(self, dt): self.entity.ry += 70 * dt
+
+class Projectile(Behaviour):
+    """Something that flies, hits or explodes: shoot_projectile()"""
+    def __init__(self, dir, speed, damage, radius, by):
+        self.dir, self.speed, self.damage, self.radius, self.by, self.left = dir, speed, damage, radius, by, 6.0
+    def update(self, dt):
+        e = self.entity
+        self.left -= dt
+        d = self.dir
+        way = self.speed * dt
+        hit = raycast(e.x, e.y, e.z, d[0], d[1], d[2], way + 0.2, ignore=e)
+        if hit and hit["entity"] is not self.by:
+            if self.radius > 0:
+                burst("explosion", hit["x"], hit["y"], hit["z"], size=self.radius / 4)
+                explode(hit["x"], hit["y"], hit["z"], self.radius, 9)
+                for t in entities():
+                    if hasattr(t, "health"):
+                        far = ((t.x - hit["x"]) ** 2 + (t.y - hit["y"]) ** 2 + (t.z - hit["z"]) ** 2) ** 0.5
+                        if far < self.radius: hurt(t, self.damage * (1 - far / self.radius), self.by)
+            else:
+                hurt(hit["entity"], self.damage, self.by)
+                emit(hit["x"], hit["y"], hit["z"], count=10, color="#ffc070", speed=4, life=0.3)
+            e.destroy()
+        elif self.left < 0: e.destroy()
+        else:
+            e.x += d[0] * way
+            e.y += d[1] * way
+            e.z += d[2] * way
+
+def shoot_projectile(x, y, z, dir, speed=30, damage=40, radius=4, by=None, color="#ffb060", size=0.16):
+    p = spawn("sphere", x, y, z, size=size, color=color, emissive=2, shadow=False)
+    p.add(Projectile(dir, speed, damage, radius, by))
+    return p
+
+class Weapon(Behaviour):
+    """Shoots along the view. Fields: weapon_damage, shots_per_second, magazine, ammo, reload_time, weapon_range, spread (degrees), projectile"""
+    def start(self):
+        e = self.entity
+        for n, v in (("weapon_damage", 25), ("shots_per_second", 6), ("magazine", 24), ("ammo", 96), ("reload_time", 1.6), ("weapon_range", 120), ("spread", 0.8), ("projectile", False)):
+            if not hasattr(e, n): setattr(e, n, v)
+        self.loaded = e.magazine
+        self.next = 0.0
+        self.ready_at = 0.0
+        self.kick = 0.0
+        self.hit_at = -1.0
+        every_draw(self.draw)
+    def update(self, dt):
+        e = self.entity
+        self.kick = max(0, self.kick - dt * 5)
+        if self.ready_at and time() >= self.ready_at:
+            n = min(e.magazine - self.loaded, e.ammo)
+            self.loaded += n
+            e.ammo -= n
+            self.ready_at = 0.0
+        if getattr(e, "health", 1) <= 0: return
+        if pressed("r") or pressed("pad_x"): self.reload()
+        s = stick()
+        if (mouse()["left"] or (s and s["rt"] > 0.5)) and time() >= self.next and not self.ready_at: self.shoot()
+    def reload(self):
+        e = self.entity
+        if not self.ready_at and self.loaded < e.magazine and e.ammo > 0:
+            self.ready_at = time() + e.reload_time
+            sfx("select")
+    def shoot(self):
+        import random
+        e = self.entity
+        self.next = time() + 1 / max(0.1, e.shots_per_second)
+        if self.loaded <= 0:
+            sfx("click")
+            return self.reload()
+        self.loaded -= 1
+        self.kick = 1.0
+        c = camera_view()
+        k = e.spread * 0.01745 * (0.4 + 0.6 * self.kick)
+        d = [c["dir"][i] + random.uniform(-k, k) for i in range(3)]
+        sfx("pew")
+        if e.projectile: return shoot_projectile(c["x"] + d[0], c["y"] + d[1] - 0.15, c["z"] + d[2], d, damage=e.weapon_damage, by=e)
+        hit = raycast(c["x"], c["y"], c["z"], d[0], d[1], d[2], e.weapon_range + ((c["x"] - e.x) ** 2 + (c["y"] - e.y) ** 2 + (c["z"] - e.z) ** 2) ** 0.5, ignore=e)
+        send("shot", e, hit)
+        if not hit: return
+        t = hit["entity"]
+        if hasattr(t, "health"):
+            hurt(t, e.weapon_damage, e)
+            self.hit_at = time()
+            emit(hit["x"], hit["y"], hit["z"], count=6, color="#a01818", speed=2.5, life=0.4)
+        else:
+            mark(hit, size=0.12)
+            emit(hit["x"], hit["y"], hit["z"], count=6, color="#ffd090", speed=3, life=0.25)
+            if t.body == "dynamic": t.impulse(d[0] * 3, d[1] * 3, d[2] * 3)
+    def draw(self):
+        w, h = width(), height()
+        x, y, g = w / 2, h / 2, 5 + self.kick * 5
+        c = "#ff7060" if time() - self.hit_at < 0.12 else "#ffffffd0"
+        for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)): line(x + a * g, y + b * g, x + a * (g + 6), y + b * (g + 6), c, 1.5)
+        text("..." if self.ready_at else str(self.loaded), w - 60, h - 44, 26, "white", align="right")
+        text(str(self.entity.ammo), w - 16, h - 32, 14, "#b8c2d0", align="right")

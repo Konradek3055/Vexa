@@ -185,6 +185,8 @@ struct Input {
     std::vector<float> raw;
     float mouseX = 0, mouseY = 0, wheel = 0;  // pixels
     bool mouse[3] = {};                     // left, right, middle
+    bool relative = false;                  // the pointer is held: moveX, moveY say how far the hand has moved it
+    float moveX = 0, moveY = 0;
 };
 
 struct Entity;
@@ -242,6 +244,10 @@ public:
     const std::vector<std::string>& log() const { return logLines; }
     /** Sound events since the last read (e.g. "sfx:jump", "tone:440:0.2:square", "music:123:0.8"). */
     std::vector<std::string> takeAudio();
+    bool mouseLocked() const { return holdMouse; }          // a script wants the pointer held and hidden
+    void freeMouse() { holdMouse = false; }
+    bool escapeQuits() const { return escQuits; }
+    bool wantsQuit() const { return quit; }
     std::vector<MeshData>& meshes() { return meshList; }
     std::vector<TextureData>& textures() { return texList; }
     /** Function that reads the project's asset files (PC: project folder, Android: game files). */
@@ -367,6 +373,8 @@ private:
     V3 camPos{0, 4, 10}, camTarget{0, 0, 0};
     V3 camUp{0, 1, 0};
     float mouseMoved[2] = {};
+    bool holdMouse = false, escQuits = true, quit = false;
+    float pace = 1;                         // game_speed(): 0 stands still
     bool mouseKnown = false;
     float fov = 60;
     Entity* follow = nullptr;
@@ -476,8 +484,8 @@ struct Entity {
     int mesh = MESH_CUBE;
     // 3D model (glTF/OBJ) and skeletal animation
     int model = -1;
-    std::string modelName, texName, normalName;
-    int tex = -1, normalTex = -1;
+    std::string modelName, texName, normalName, surfaceName;
+    int tex = -1, normalTex = -1, surfaceTex = -1;
     float uvScale = 1;
     struct Track { int clip = -1; float time = 0, speed = 1; bool loop = true; float weight = 1; };
     Track anim, prevAnim;             // current clip and the previous one (cross-fade)

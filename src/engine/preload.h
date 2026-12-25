@@ -5,6 +5,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,8 @@ private:
     std::string text;
 };
 /** Reads the models, pictures and the sky of a scene. May run on any thread; `read` is called from several at once. */
+/** The materials that scenes, prefabs or scripts name: a library of a hundred others needs neither time nor memory. */
+std::set<std::string> usedMaterials(const Json& project);
 void preload(const Json& project, const std::string& scene, const AssetReader& read, Progress& p);
 
 }  // namespace vxe

@@ -1,0 +1,49 @@
+{
+ "id": "controllers",
+ "name": "Player controllers",
+ "version": "1.0",
+ "category": "player",
+ "about": "First person and third person: walking, running, crouching and jumping, a camera that does not go through walls, held mouse, gamepad and touch.",
+ "components": [
+  {
+   "name": "First-person player",
+   "class": "FirstPerson",
+   "about": "The camera sits in the eyes of the figure.",
+   "set": {
+    "body": "character",
+    "tag": "Player",
+    "visible": false
+   },
+   "props": {
+    "walk_speed": 4,
+    "run_speed": 7,
+    "jump_speed": 7.5,
+    "look_speed": 0.12,
+    "eye_height": 0.7
+   }
+  },
+  {
+   "name": "Third-person player",
+   "class": "ThirdPerson",
+   "about": "The camera follows behind the figure and turns with the mouse.",
+   "set": {
+    "body": "character",
+    "tag": "Player"
+   },
+   "props": {
+    "walk_speed": 3,
+    "run_speed": 6,
+    "jump_speed": 7.5,
+    "look_speed": 0.12,
+    "camera_distance": 5,
+    "camera_height": 1.4,
+    "shoulder": 0.0
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "controllers.vx"
+ ]
+}

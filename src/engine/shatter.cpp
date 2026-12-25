@@ -335,7 +335,7 @@ void Engine::bindShatter() {
         const V3 vel = e->vel;
         const double mass = fieldNum(vm, e->inst, "mass", 1);
         // what the object looks like and how it feels goes on to its pieces
-        static const char* const LIKE[] = {"color", "texture", "normal_map", "emissive", "bounce", "friction", "pattern", "pattern_color", "pattern_scale", "coat", "light_through", "velvet", "glass", "bend", "shadow", "tag", "gravity", "relief"};
+        static const char* const LIKE[] = {"color", "texture", "normal_map", "height_map", "surface_map", "emissive", "bounce", "friction", "pattern", "pattern_color", "pattern_scale", "coat", "light_through", "velvet", "glass", "bend", "shadow", "tag", "gravity", "relief"};
         for (const Piece& p : parts) {
             if (!spawn || ents.size() >= 20000) break;
             const V3 at = w.point(p.at);

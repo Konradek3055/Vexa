@@ -28,7 +28,7 @@ namespace vxe {
 
 namespace {
 
-const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "height_map", "relief", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color", "pattern_scale", "lit"};
+const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "height_map", "surface_map", "relief", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color", "pattern_scale", "lit"};
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water", "decal"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water", "Decal"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
@@ -320,8 +320,11 @@ void Editor::inspector() {
         ch |= assetField("Height map", e, "height_map", "image");
         if (!e["height_map"].str().empty() || std::find(surfaceNames().begin(), surfaceNames().end(), e["normal_map"].str(e["texture"].str())) != surfaceNames().end()) ch |= floatRow("Parallax depth", e, "relief", 0.5f, 0.01f, 0, 1);
         if (!e["texture"].str().empty() || !e["normal_map"].str().empty()) ch |= floatRow("UV tiling", e, "uv_scale", 1, 0.05f, 0.01f, 200);
-        ch |= floatRow("Roughness", e, "roughness", 0.6f, 0.01f, 0.02f, 1);
-        ch |= floatRow("Metallic", e, "metal", 0, 0.01f, 0, 1);
+        ch |= assetField("Surface map", e, "surface_map", "image");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Ambient occlusion in red, roughness in green, metallic in blue (ORM, ARM). The values below multiply it.");
+        const bool mapped = !e["surface_map"].str().empty();
+        ch |= floatRow("Roughness", e, "roughness", mapped ? 1 : 0.6f, 0.01f, 0.02f, 1);
+        ch |= floatRow("Metallic", e, "metal", mapped ? 1.0f : 0, 0.01f, 0, 1);
         ch |= floatRow("Emission", e, "emissive", 0, 0.01f, 0, 5);
         const bool model = !e["model"].str().empty();
         const auto more = [&](const char* name, const char* key, const char* tip) {
@@ -398,20 +401,30 @@ void Editor::inspector() {
     if (!e["script"].str().empty() || e["props"].size()) {
         bool rem = false;
         if (component("Behaviour", "script", &rem)) {
-            std::string cls = e["script"].str();
-            label("Class");
-            auto classes = behaviourClasses();
-            if (ImGui::BeginCombo("##klasa", cls.empty() ? T("(none)") : cls.c_str())) {
-                if (ImGui::Selectable("(none)", cls.empty())) { e.remove("script"); ch = true; }
-                for (auto& c : classes) if (ImGui::Selectable(c.c_str(), c == cls)) { e.set("script", c); ch = true; }
-                ImGui::EndCombo();
-            }
-            if (!cls.empty()) {
-                if (std::find(classes.begin(), classes.end(), cls) == classes.end()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Class %s was not found in the scripts", cls.c_str());
-                else if (ImGui::SmallButton("Open the script")) {
-                    for (auto& [f, c] : proj["scripts"].fields()) if (c.str().find("class " + cls) != std::string::npos) { openScript(f); ImGui::SetWindowFocus("Scripts"); }
+            const auto classes = behaviourClasses();
+            std::vector<std::string> mine = behavioursOf(e);
+            bool other = false;
+            for (size_t i = 0; i <= mine.size() && !other; i++) {                // the last row adds one
+                ImGui::PushID((int)i);
+                const std::string cls = i < mine.size() ? mine[i] : "";
+                if (!i) label("Class"); else if (i < mine.size()) label(" "); else label("Add behaviour");
+                const float bw = ImGui::GetFrameHeight();
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - (cls.empty() ? 0 : 2 * (bw + 4)));
+                if (ImGui::BeginCombo("##klasa", cls.empty() ? T("(none)") : cls.c_str())) {
+                    for (auto& c : classes) if (std::find(mine.begin(), mine.end(), c) == mine.end() || c == cls) if (ImGui::Selectable(c.c_str(), c == cls)) { if (cls.empty()) mine.push_back(c); else mine[i] = c; other = true; }
+                    ImGui::EndCombo();
                 }
+                if (!cls.empty()) {
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::Button(">", ImVec2(bw, 0))) for (auto& [f, c] : proj["scripts"].fields()) if (c.str().find("class " + cls) != std::string::npos) { openScript(f); ImGui::SetWindowFocus("Scripts"); }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open the script");
+                    ImGui::SameLine(0, 4);
+                    if (ImGui::Button("×", ImVec2(bw, 0))) { mine.erase(mine.begin() + (long)i); other = true; }
+                    if (!other && std::find(classes.begin(), classes.end(), cls) == classes.end()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Class %s was not found in the scripts", cls.c_str());
+                }
+                ImGui::PopID();
             }
+            if (other) { e.remove("script"); for (const std::string& c : mine) addBehaviour(e, c); ch = true; }
             ImGui::SeparatorText("Custom fields (in scripts: self.entity.name)");
             static Json emptyProps = Json::object();
             Json& props = e["props"].isObj() ? e.ref("props") : emptyProps;
@@ -472,7 +485,7 @@ void Editor::inspector() {
             ch = true;
         }
         if (ImGui::BeginMenu("Behaviour (script)")) {
-            for (auto& c : behaviourClasses()) if (ImGui::MenuItem(c.c_str())) { e.set("script", c); ch = true; }
+            for (auto& c : behaviourClasses()) if (ImGui::MenuItem(c.c_str())) { addBehaviour(e, c); ch = true; }
             ImGui::Separator();
             if (ImGui::MenuItem("New behaviour script…")) {
                 std::string base = e["name"].str("Object"), cls;
@@ -486,13 +499,15 @@ void Editor::inspector() {
                     proj.ref("scripts").set(file, "class " + cls + "(Behaviour):\n    def start(self):\n        self.speed = 5\n\n    def update(self, dt):\n"
                                                   "        e = self.entity\n        if key(\"left\"):\n            e.x -= self.speed * dt\n        if key(\"right\"):\n            e.x += self.speed * dt\n\n"
                                                   "    def on_collision(self, other):\n        pass\n");
-                e.set("script", cls);
+                addBehaviour(e, cls);
                 ch = true;
                 openScript(file);
                 ImGui::SetWindowFocus("Scripts");
             }
             ImGui::EndMenu();
         }
+        if (proj["plugins"].size() && ImGui::BeginMenu("From plugins")) { if (pluginMenu(&e)) ch = rebuildNeeded = true; ImGui::EndMenu(); }
+        if (ImGui::MenuItem("More components (plugins)...")) showPlugins = true;
         if (ImGui::MenuItem("Bot (guard)", nullptr, false, e["script"].str().empty())) { addBot(e); ch = rebuildNeeded = true; }
         if (ImGui::MenuItem("Custom field")) { e.ref("props"); if (!e["props"].isObj()) e.set("props", Json::object()); e.ref("props").set("value", 0.0); ch = true; }
         ImGui::EndPopup();

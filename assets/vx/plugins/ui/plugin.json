@@ -1,0 +1,37 @@
+{
+ "id": "ui",
+ "name": "Interface kit",
+ "version": "1.0",
+ "category": "interface",
+ "about": "Buttons, sliders, switches, bars and panels that work with mouse, touch, keys and gamepad, and ready main and pause menus with settings for volume and picture quality.",
+ "components": [
+  {
+   "name": "Main menu",
+   "class": "MainMenu",
+   "about": "Title and Play, Settings, Quit when the game starts.",
+   "set": {
+    "visible": false
+   },
+   "props": {
+    "title": "My game",
+    "scene": ""
+   }
+  },
+  {
+   "name": "Pause menu",
+   "class": "PauseMenu",
+   "about": "Esc (or P) stops the game and shows a menu.",
+   "set": {
+    "visible": false
+   },
+   "props": {
+    "title": "Pause"
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "ui.vx"
+ ]
+}

@@ -145,11 +145,12 @@ bool Engine::terrainRay(int id, V3 from, V3 dir, V3& at) {
 void Engine::wear(Entity* e, const Json& m) {
     VM& vm = *vmp;
     auto& f = e->inst->fields;
-    for (const char* k : {"color", "texture", "normal_map", "pattern", "pattern_color"}) {
+    for (const char* k : {"color", "texture", "normal_map", "height_map", "surface_map", "pattern", "pattern_color"}) {
         const Json& v = m[k];
         if (v.isStr() && !v.str().empty()) f[vm.str(k)] = vm.strv(v.str()); else if (std::string(k) == "color") f[vm.str(k)] = vm.strv("#e0e0e0"); else f[vm.str(k)] = Value::nil();
     }
-    const std::pair<const char*, double> numbers[] = {{"uv_scale", 1}, {"roughness", 0.6}, {"metal", 0}, {"emissive", 0}, {"pattern_scale", 1}};
+    const bool mapped = !m["surface_map"].str().empty();
+    const std::pair<const char*, double> numbers[] = {{"uv_scale", 1}, {"roughness", mapped ? 1 : 0.6}, {"metal", mapped ? 1 : 0}, {"relief", 0.5}, {"emissive", 0}, {"pattern_scale", 1}};
     for (auto& [k, d] : numbers) f[vm.str(k)] = Value::num(m[k].num(d));
     for (const char* k : {"coat", "light_through", "velvet", "glass", "bend", "flakes"}) f[vm.str(k)] = m.has(k) ? Value::num(m[k].num()) : Value::nil();
     f[vm.str("lit")] = Value::boolean(m["lit"].boolean(true));

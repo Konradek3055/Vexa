@@ -1,0 +1,208 @@
+# Behaviour trees. A step is a function f(me) that says DONE, FAILED or GOING; me is the Thinker: me.entity, me.dt, me.memory (a dictionary).
+#     tree("guard", choose(
+#         sequence(sees_target, go_to_target(speed=4, stop=1.6), do(lambda me: sfx("hit")), wait(1)),
+#         patrol([(0, 0, 0), (8, 0, 0)])))
+# sequence: one after another until one fails; what is done is not asked again, for that there is only_while(condition, step). choose: the first that does not fail; one further up takes over as soon as it can.
+DONE, FAILED, GOING = "done", "failed", "going"
+TREES = {}
+
+def tree(name, root): TREES[name] = root
+
+class Step:
+    def run(self, me): return DONE
+    def stop(self, me): pass                                  # somebody else has taken over
+
+class do(Step):
+    """A function. What says nothing is DONE; True and False are DONE and FAILED"""
+    def __init__(self, f): self.f = f
+    def run(self, me):
+        r = self.f(me)
+        return DONE if r is None or r is True else FAILED if r is False else r
+
+def _step(s): return s if isinstance(s, Step) else do(s)
+
+class _Many(Step):
+    def __init__(self, *steps): self.steps = [_step(s) for s in steps]
+    def at(self, me): return me.at.get(id(self), 0)
+    def stop(self, me):
+        i = me.at.pop(id(self), None)
+        if i is not None and i < len(self.steps): self.steps[i].stop(me)
+
+class sequence(_Many):
+    def run(self, me):
+        i = self.at(me)
+        while i < len(self.steps):
+            me.at[id(self)] = i
+            r = self.steps[i].run(me)
+            if r == GOING: return GOING
+            if r == FAILED:
+                me.at.pop(id(self), None)
+                return FAILED
+            i += 1
+        me.at.pop(id(self), None)
+        return DONE
+
+class choose(_Many):
+    def run(self, me):
+        was = me.at.get(id(self))
+        for i, s in enumerate(self.steps):
+            r = s.run(me)
+            if r == FAILED: continue
+            if was is not None and was != i: self.steps[was].stop(me)
+            if r == GOING: me.at[id(self)] = i
+            else: me.at.pop(id(self), None)
+            return r
+        me.at.pop(id(self), None)
+        return FAILED
+
+class together(_Many):
+    """All at once; fails when one fails, done when all are"""
+    def run(self, me):
+        r = [s.run(me) for s in self.steps]
+        return FAILED if FAILED in r else GOING if GOING in r else DONE
+    def stop(self, me):
+        for s in self.steps: s.stop(me)
+
+class invert(Step):
+    def __init__(self, s): self.s = _step(s)
+    def run(self, me):
+        r = self.s.run(me)
+        return DONE if r == FAILED else FAILED if r == DONE else GOING
+    def stop(self, me): self.s.stop(me)
+
+class repeat(Step):
+    """Again and again, or so many times"""
+    def __init__(self, s, times=0): self.s, self.times = _step(s), times
+    def run(self, me):
+        r = self.s.run(me)
+        if r == GOING: return GOING
+        n = me.at.get(id(self), 0) + 1
+        me.at[id(self)] = n
+        if self.times and n >= self.times:
+            me.at.pop(id(self), None)
+            return DONE
+        return GOING
+    def stop(self, me):
+        me.at.pop(id(self), None)
+        self.s.stop(me)
+
+class cooldown(Step):
+    """Not more often than every so many seconds"""
+    def __init__(self, seconds, s): self.seconds, self.s = seconds, _step(s)
+    def run(self, me):
+        k = (id(self), "next")
+        if id(self) not in me.at and time() < me.at.get(k, -1): return FAILED
+        me.at[id(self)] = 1
+        r = self.s.run(me)
+        if r != GOING:
+            me.at.pop(id(self), None)
+            me.at[k] = time() + self.seconds
+        return r
+    def stop(self, me):
+        me.at.pop(id(self), None)
+        self.s.stop(me)
+
+class only_while(Step):
+    """Goes on only as long as the condition holds; it is asked in every frame"""
+    def __init__(self, condition, s): self.c, self.s = _step(condition), _step(s)
+    def run(self, me):
+        if self.c.run(me) != DONE:
+            self.s.stop(me)
+            return FAILED
+        return self.s.run(me)
+    def stop(self, me): self.s.stop(me)
+
+class wait(Step):
+    def __init__(self, seconds): self.seconds = seconds
+    def run(self, me):
+        t = me.at.setdefault(id(self), time() + self.seconds)
+        if time() < t: return GOING
+        me.at.pop(id(self), None)
+        return DONE
+    def stop(self, me): me.at.pop(id(self), None)
+
+# ---- ready steps
+def sees_target(me):
+    """Within `sight` metres, in front (120 degrees) or very near, nothing between"""
+    e, t = me.entity, me.target()
+    if t is None or getattr(t, "health", 1) <= 0: return FAILED
+    dx, dy, dz = t.x - e.x, t.y - e.y, t.z - e.z
+    far = (dx * dx + dy * dy + dz * dz) ** 0.5
+    if far > getattr(e, "sight", 14): return FAILED
+    f = e.forward()
+    if far > 2.5 and (dx * f[0] + dz * f[2]) < 0.5 * far: return FAILED
+    hit = raycast(e.x, e.y + 0.4, e.z, dx, dy, dz, far, ignore=e)
+    if hit and hit["entity"] is not t: return FAILED
+    me.memory["last_seen"] = (t.x, t.y, t.z)
+    me.memory["seen_at"] = time()
+    return DONE
+
+def seen_lately(seconds=2):
+    """Sees the target, or has seen it a moment ago"""
+    return lambda me: sees_target(me) == DONE or time() - me.memory.get("seen_at", -1e9) < seconds
+
+class _Walk(Step):
+    def __init__(self, goal, speed, stop): self.goal, self.speed, self.near = goal, speed, stop
+    def run(self, me):
+        e = me.entity
+        to = self.goal(me)
+        if to is None: return FAILED
+        x, y, z = (to.x, to.y, to.z) if hasattr(to, "x") else to
+        if ((x - e.x) ** 2 + (z - e.z) ** 2) ** 0.5 <= self.near:
+            self.stop(me)
+            return DONE
+        now = me.at.get(id(self))
+        if now is None or (x - now[0]) ** 2 + (z - now[2]) ** 2 > 0.5 or not e.is_walking():
+            if now is not None and time() < now[3]: return GOING
+            me.at[id(self)] = (x, y, z, time() + 0.3)
+            if not navigation_ready(): navigation()
+            if not e.walk_to((x, y, z), speed=self.speed, stop=self.near * 0.9): return FAILED
+        return GOING
+    def stop(self, me):
+        if me.at.pop(id(self), None) is not None: me.entity.stop_walking()
+
+def go_to(place, speed=2, stop=0.5): return _Walk(lambda me: place(me) if callable(place) else place, speed, stop)
+def go_to_target(speed=4, stop=1.6): return _Walk(lambda me: me.target(), speed, stop)
+def go_to_last_seen(speed=3, stop=1.0): return _Walk(lambda me: me.memory.get("last_seen"), speed, stop)
+
+def flee(speed=5, far=12):
+    def away(me):
+        e, t = me.entity, me.target()
+        if t is None: return None
+        dx, dz = e.x - t.x, e.z - t.z
+        l = max(0.1, (dx * dx + dz * dz) ** 0.5)
+        if l > far: return (e.x, e.y, e.z)
+        return nearest_place((e.x + dx / l * 6, e.y, e.z + dz / l * 6), 6) or (e.x, e.y, e.z)
+    return _Walk(away, speed, 0.8)
+
+def patrol(places, speed=2, pause=1.5): return repeat(sequence(*[s for p in places for s in (go_to(p, speed), wait(pause))]))
+
+def wander(radius=8, speed=1.6, pause=2):
+    import random
+    def pick(me):
+        e = me.entity
+        h = me.memory.setdefault("home", (e.x, e.y, e.z))
+        me.memory["wander"] = nearest_place((h[0] + random.uniform(-radius, radius), h[1], h[2] + random.uniform(-radius, radius)), 4) or h
+    return repeat(sequence(pick, go_to(lambda me: me.memory["wander"], speed), wait(pause)))
+
+class Thinker(Behaviour):
+    def start(self):
+        e = self.entity
+        self.at, self.memory, self.dt = {}, {}, 0.0
+        self.root = None
+        n = getattr(e, "tree", "guard")
+        if n in TREES: self.root = _step(TREES[n])
+        self.wanted = n
+    def target(self):
+        n = getattr(self.entity, "target", "Player")
+        return find(n) or next(iter(with_tag(n)), None)
+    def update(self, dt):
+        if self.root is None:                                 # trees of main.vx are there only after the objects
+            if self.wanted not in TREES: raise ValueError(f"{self.entity.name}: there is no tree {self.wanted!r}")
+            self.root = _step(TREES[self.wanted])
+        if getattr(self.entity, "health", 1) <= 0: return
+        self.dt = dt
+        self.root.run(self)
+
+tree("guard", choose(sequence(sees_target, only_while(seen_lately(), go_to_target())), sequence(lambda me: "last_seen" in me.memory, go_to_last_seen(), wait(2), lambda me: me.memory.pop("last_seen") and None), wander()))
+tree("coward", choose(sequence(sees_target, flee()), wander()))

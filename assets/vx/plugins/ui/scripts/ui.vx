@@ -1,0 +1,195 @@
+# Interface kit. Everything is drawn by one call in draw() or every_draw(), in units of which the short side of the screen has 360:
+#     if ui_button("Play", 40, 100, 160): ...
+#     volume_ = ui_slider("Volume", 40, 150, 200, volume_, 0, 1)
+# A key or the gamepad works too: up and down choose, Enter or A presses, left and right move a slider.
+UI = {"panel": "#141a24e8", "item": "#263041", "over": "#34435c", "accent": "#ff9345", "text": "#f2f5fa", "soft": "#9aa7ba", "dark": "#141008"}
+_ui = {"list": [], "was": [], "at": 0, "frame": -1.0, "drag": None, "down": False, "click": False, "keys": False, "pos": (-1e9, -1e9), "n": 0}
+
+def _ui_begin():
+    """The state of pointer and keys, once in a frame"""
+    if _ui["frame"] == frame_number(): return
+    _ui["frame"] = frame_number()
+    _ui["was"], _ui["list"] = _ui["list"], []
+    m = mouse()
+    t = touches()
+    down = bool(t) or m["left"]
+    if t: m["x"], m["y"] = t[0][0], t[0][1]
+    if (m["x"], m["y"]) != _ui["pos"] or down: _ui["keys"] = False
+    _ui["pos"] = (m["x"], m["y"])
+    _ui["click"] = down and not _ui["down"]
+    _ui["down"] = down
+    if not down: _ui["drag"] = None
+    n = len(_ui["was"])
+    if n:
+        step = (pressed("down") or pressed("pad_down")) - (pressed("up") or pressed("pad_up"))
+        if step:
+            _ui["at"] = (_ui["at"] + step) % n if _ui["keys"] else _ui["at"] % n
+            _ui["keys"] = True
+
+def _ui_item(x, y, w, h):
+    """(the pointer or the choice of the keys is on it, it was pressed)"""
+    _ui_begin()
+    n = len(_ui["list"])
+    _ui["list"].append((x, y, w, h))
+    if _ui["keys"]:
+        on = n == _ui["at"]
+        return on, on and (pressed("enter") or pressed("pad_a"))
+    px, py = _ui["pos"]
+    on = x <= px <= x + w and y <= py <= y + h
+    if on: _ui["at"] = n
+    return on, on and _ui["click"]
+
+def ui_panel(x, y, w, h, title=""):
+    rect(x, y, w, h, UI["panel"])
+    rect(x, y, w, 2, UI["accent"])
+    if title: text(title, x + 14, y + 12, 17, UI["text"])
+
+def ui_button(label_, x, y, w, h=30, strong=False, enabled=True):
+    """True in the moment when it is pressed"""
+    if not enabled:
+        rect(x, y, w, h, "#1c222d")
+        text(label_, x + w / 2, y + h / 2 - 8, 14, "#5d6878", align="center")
+        return False
+    on, hit = _ui_item(x, y, w, h)
+    rect(x, y, w, h, UI["accent"] if strong else UI["over"] if on else UI["item"])
+    if on: rect(x, y, 3, h, UI["text"] if strong else UI["accent"])
+    text(label_, x + w / 2, y + h / 2 - 8, 14, UI["dark"] if strong else UI["text"], align="center")
+    if hit: sfx("click")
+    return hit
+
+def ui_slider(name, x, y, w, value, low=0.0, high=1.0, show=None):
+    """The new value"""
+    on, hit = _ui_item(x, y, w, 34)
+    n = len(_ui["list"]) - 1
+    if hit and not _ui["keys"]: _ui["drag"] = n
+    if _ui["drag"] == n: value = low + clamp((_ui["pos"][0] - x) / w, 0, 1) * (high - low)
+    elif on and _ui["keys"]:
+        step = (pressed("right") or pressed("pad_right")) - (pressed("left") or pressed("pad_left"))
+        value = clamp(value + step * (high - low) / 20, low, high)
+    text(name, x, y, 12, UI["text"] if on else UI["soft"])
+    text(show if show is not None else f"{(value - low) / (high - low) * 100:.0f} %", x + w, y, 12, UI["text"], align="right")
+    k = clamp((value - low) / (high - low), 0, 1)
+    rect(x, y + 22, w, 4, UI["item"])
+    rect(x, y + 22, w * k, 4, UI["accent"])
+    circle(x + w * k, y + 24, 7 if on else 6, UI["text"])
+    return value
+
+def ui_switch(name, x, y, w, on_):
+    """The new state, True or False"""
+    on, hit = _ui_item(x, y, w, 26)
+    if hit: on_ = not on_
+    text(name, x, y + 5, 13, UI["text"] if on else UI["soft"])
+    rect(x + w - 40, y + 5, 40, 16, UI["accent"] if on_ else UI["item"])
+    circle(x + w - (9 if on_ else 31), y + 13, 9, UI["text"])
+    return on_
+
+def ui_choice(name, x, y, w, options, now):
+    """One of several, the arrows at its sides change it. The new number"""
+    on, hit = _ui_item(x, y, w, 26)
+    step = 0
+    if on and _ui["keys"]: step = (pressed("right") or pressed("pad_right")) - (pressed("left") or pressed("pad_left")) + int(hit)
+    elif hit: step = -1 if _ui["pos"][0] < x + w * 0.62 else 1
+    now = (now + step) % len(options)
+    text(name, x, y + 5, 13, UI["text"] if on else UI["soft"])
+    text("<", x + w * 0.45, y + 4, 14, UI["accent"])
+    text(options[now], x + w * 0.725, y + 5, 13, UI["text"], align="center")
+    text(">", x + w, y + 4, 14, UI["accent"], align="right")
+    return now
+
+def ui_bar(x, y, w, h, part, color="", back="#00000090"):
+    rect(x, y, w, h, back)
+    rect(x + 1, y + 1, max(0, (w - 2) * clamp(part, 0, 1)), h - 2, color or UI["accent"])
+
+def ui_wrap(words, width_, size):
+    """Lines of a text that fit into a width"""
+    out = []
+    for part in str(words).split("\n"):
+        now = ""
+        for w in part.split(" "):
+            if now and text_width(now + " " + w, size) > width_:
+                out.append(now)
+                now = w
+            else: now = now + " " + w if now else w
+        out.append(now)
+    return out
+
+# ---- settings that every game has; they are kept between two games
+GAME_SETTINGS = load_game("_settings", {"volume": 0.8, "quality": -1})
+QUALITIES = ["low", "medium", "high", "ultra"]
+def settings_apply():
+    volume(GAME_SETTINGS["volume"])
+    if GAME_SETTINGS["quality"] >= 0: quality(QUALITIES[GAME_SETTINGS["quality"]])
+
+def settings_page(x, y, w):
+    """True: back"""
+    s = GAME_SETTINGS
+    before = dict(s)
+    s["volume"] = ui_slider("Volume", x, y, w, s["volume"])
+    s["quality"] = ui_choice("Picture quality", x, y + 48, w, ["Low", "Medium", "High", "Ultra"], s["quality"] if s["quality"] >= 0 else 2)
+    if before != s: settings_apply()
+    if ui_button("Back", x, y + 92, w):
+        save_game("_settings", s)
+        return True
+    return False
+
+class MainMenu(Behaviour):
+    """Fields of the object: title, scene (the one that begins; empty: this one goes on)"""
+    def start(self):
+        self.open = True
+        self.page = 0
+        settings_apply()
+        game_speed(0)
+        every_draw(self.draw)
+    def draw(self):
+        if not self.open: return
+        e = self.entity
+        w, h = width(), height()
+        rect(0, 0, w, h, "#0a0e15b0")
+        text(getattr(e, "title", "My game"), w / 2, h * 0.16, 40, UI["text"], align="center")
+        bw = min(200, w - 40)
+        x, y = w / 2 - bw / 2, h * 0.44
+        if self.page:
+            if settings_page(x, y, bw): self.page = 0
+            return
+        if ui_button("Play", x, y, bw, 34, strong=True):
+            self.open = False
+            game_speed(1)
+            send("game_started")
+            if getattr(e, "scene", ""): load_scene(e.scene)
+        if ui_button("Settings", x, y + 42, bw, 34): self.page = 1
+        if ui_button("Quit", x, y + 84, bw, 34): quit_game()
+
+class PauseMenu(Behaviour):
+    """Esc, P or Start on a gamepad"""
+    def start(self):
+        self.open = False
+        self.page = 0
+        self.locked = False
+        settings_apply()
+        escape_quits(False)
+        every_draw(self.draw)
+    def show(self, open_):
+        if open_: self.locked = mouse_lock()
+        self.open = open_
+        self.page = 0
+        game_speed(0 if open_ else 1)
+        mouse_lock(False if open_ else self.locked)
+        send("game_paused", open_)
+    def draw(self):
+        if (pressed("escape") or pressed("p") or pressed("pad_start")) and (self.open or game_speed() > 0): self.show(not self.open)
+        if not self.open: return
+        w, h = width(), height()
+        rect(0, 0, w, h, "#0a0e15a0")
+        bw = min(200, w - 40)
+        x, y = w / 2 - bw / 2, h * 0.3
+        ui_panel(x - 20, y - 50, bw + 40, 210)
+        text(getattr(self.entity, "title", "Pause"), w / 2, y - 38, 22, UI["text"], align="center")
+        if self.page:
+            if settings_page(x, y, bw): self.page = 0
+            return
+        if ui_button("Continue", x, y, bw, 32, strong=True): self.show(False)
+        elif ui_button("Start again", x, y + 38, bw, 32):
+            self.show(False)
+            load_scene(scene_name())
+        elif ui_button("Settings", x, y + 76, bw, 32): self.page = 1
+        elif ui_button("Quit", x, y + 114, bw, 32): quit_game()

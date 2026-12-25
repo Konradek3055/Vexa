@@ -1,0 +1,70 @@
+{
+ "id": "cameras",
+ "name": "Cameras",
+ "version": "1.0",
+ "category": "camera",
+ "about": "Cameras that take turns and fade into each other: following, circling, fixed ones that look at something, and rides along points; shaking for explosions, and zones that switch cameras.",
+ "components": [
+  {
+   "name": "Follow camera",
+   "class": "FollowCamera",
+   "about": "Keeps an object in view, softly, with a dead zone.",
+   "set": {
+    "visible": false
+   },
+   "props": {
+    "target": "Player",
+    "priority": 1,
+    "distance": 8,
+    "height": 4,
+    "softness": 0.35,
+    "fov": 55
+   }
+  },
+  {
+   "name": "Orbit camera",
+   "class": "OrbitCamera",
+   "about": "Turns about an object with the mouse.",
+   "set": {
+    "visible": false
+   },
+   "props": {
+    "target": "Player",
+    "priority": 1,
+    "distance": 6,
+    "fov": 55
+   }
+  },
+  {
+   "name": "Fixed camera",
+   "class": "FixedCamera",
+   "about": "Stands where the object stands; looks at the target, or straight ahead.",
+   "set": {
+    "visible": false
+   },
+   "props": {
+    "target": "",
+    "priority": 0,
+    "fov": 55
+   }
+  },
+  {
+   "name": "Camera zone",
+   "class": "CameraZone",
+   "about": "Whoever walks in here is seen by the camera with this name.",
+   "set": {
+    "trigger": true,
+    "visible": false
+   },
+   "props": {
+    "camera_name": "",
+    "who": "Player"
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "cameras.vx"
+ ]
+}

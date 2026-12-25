@@ -37,9 +37,36 @@ class Behaviour:
 _timers = []
 _tweens = []
 _drawers = []            # libraries that draw, before draw() of the game
+_frames = []
+
+def every_frame(fn):
+    """fn(dt) in every frame, before update(). A method of a behaviour goes with its object"""
+    _frames.append(fn)
+    return fn
+
+def every_draw(fn):
+    """fn() in every frame, before draw(). A method of a behaviour goes with its object"""
+    _drawers.append(fn)
+    return fn
+
+def not_every(fn):
+    """Ends every_frame() or every_draw()"""
+    for l in (_frames, _drawers):
+        if fn in l: l.remove(fn)
+
+def _gone(f):
+    e = getattr(getattr(f, "__self__", None), "entity", None)
+    return e is not None and not e.exists()
 
 def _engine_draw():
-    for f in _drawers: f()
+    for f in list(_drawers):
+        if _gone(f): _drawers.remove(f)
+        else: f()
+
+def _engine_frame(dt):
+    for f in list(_frames):
+        if _gone(f): _frames.remove(f)
+        else: f(dt)
 
 def after(seconds, fn):
     t = [time() + seconds, 0, fn, True]
@@ -586,6 +613,18 @@ void Engine::bind() {
         return Value::nil();
     });
     method("speed", [this](VM& vm, int, Value* a, const KwArgs*) { Entity* e = ent(vm, a[0]); return Value::num(phys.isCar(e) ? phys.carSpeed(e) : e->vel.len()); });
+    // e.behaviour("Health"): the behaviour of that class on this object, or None
+    method("behaviour", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        Entity* e = ent(vm, a[0]);
+        if (argc < 2) vm.error("behaviour(): needs the name of a class");
+        const Value want = a[1];
+        const std::string n = want.isObj() && want.o()->type == vx::OT::Str ? ((ObjStr*)want.o())->s : "";
+        auto it = e->inst->fields.find(vm.str("_scripts"));
+        if (it != e->inst->fields.end() && it->second.isObj() && it->second.o()->type == vx::OT::List)
+            for (Value s : ((ObjList*)it->second.o())->v) if (s.isObj() && s.o()->type == vx::OT::Inst)
+                for (const vx::ObjClass* c = ((ObjInst*)s.o())->cls; c; c = c->base) if (n.empty() ? want.isObj() && want.o() == c : c->name->s == n) return s;
+        return Value::nil();
+    });
     method("add", [](VM& vm, int, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
         Value b = a[1];
@@ -853,6 +892,17 @@ void Engine::bind() {
         follow = nullptr;
         return Value::nil();
     });
+    // camera_view(): where the camera is and looks: x, y, z, dir, right, up (lists of three), fov
+    def("camera_view", [this](VM& vm, int, Value*, const KwArgs*) {
+        const V3 f = (camTarget - camPos).norm(), r = f.cross(std::fabs(f.dot(camUp)) > 0.999f ? V3(0, 0, 1) : camUp).norm(), u = r.cross(f);
+        vx::ObjDict* d = vm.dict();
+        const auto list = [&](const V3& v) { ObjList* l = vm.list(); for (float x : {v.x, v.y, v.z}) l->v.push_back(Value::num(x)); return Value::obj(l); };
+        const std::pair<const char*, float> parts[] = {{"x", camPos.x}, {"y", camPos.y}, {"z", camPos.z}, {"fov", fov}};
+        for (auto& [n, v] : parts) d->set(vm.strv(n), Value::num(v));
+        d->set(vm.strv("dir"), list(f)); d->set(vm.strv("right"), list(r)); d->set(vm.strv("up"), list(u));
+        return Value::obj(d);
+    });
+    def("frame_number", [this](VM&, int, Value*, const KwArgs*) { return Value::num((double)frameNo); });
     def("camera_follow", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         scene3D = true;
         follow = a[0].isNil() ? nullptr : ent(vm, a[0]);
@@ -1076,6 +1126,13 @@ void Engine::bind() {
         return Value::obj(d);
     });
     // mouse(): x, y in the units of the screen, dx, dy since the last frame, wheel, left, right, middle
+    // game_speed(0.3): slow motion; 0: everything stands still, only draw() and every_draw() go on, for a pause
+    def("game_speed", [this](VM& vm, int argc, Value* a, const KwArgs* k) { if (argc) pace = (float)std::clamp(finite(num(vm, argc, a, 0, k, "speed", 1)), 0.0, 4.0); return Value::num(pace); });
+    // mouse_lock(True): the pointer is hidden and held, mouse() gives only dx and dy; Esc lets it go in the editor
+    def("mouse_lock", [this](VM& vm, int argc, Value* a, const KwArgs*) { if (argc) holdMouse = vm.truthy(a[0]); return Value::boolean(holdMouse); });
+    // escape_quits(False): the key "escape" belongs to the game, for its menu; quit_game() ends it
+    def("escape_quits", [this](VM& vm, int argc, Value* a, const KwArgs*) { escQuits = !argc || vm.truthy(a[0]); return Value::nil(); });
+    def("quit_game", [this](VM&, int, Value*, const KwArgs*) { quit = true; return Value::nil(); });
     def("mouse", [this](VM& vm, int, Value*, const KwArgs*) {
         vx::ObjDict* d = vm.dict();
         const double s = fd.width > 0 ? fd.virtW / fd.width : 1;
@@ -1684,6 +1741,17 @@ Entity* Engine::findById(int id) {
 void Engine::attachScript(Entity* me, const std::string& cls) {
     if (editMode || cls.empty()) return;
     VM& vm = *vmp;
+    if (cls.find(',') != std::string::npos) {                                // several behaviours, in their order
+        for (size_t i = 0; i <= cls.size();) {
+            const size_t end = std::min(cls.find(',', i), cls.size());
+            size_t a = i, b = end;
+            while (a < b && cls[a] == ' ') a++;
+            while (b > a && cls[b - 1] == ' ') b--;
+            attachScript(me, cls.substr(a, b - a));
+            i = end + 1;
+        }
+        return;
+    }
     Value c = vm.global(cls);
     if (c.isNil()) throw std::runtime_error("Object '" + vm.toStr(me->inst->fields[vm.str("name")]) + "': there is no behaviour class '" + cls + "'");
     Value b = vm.call(c, {});
@@ -1989,7 +2057,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
         for (int i = 0; i < MESH_BUILTIN_COUNT; i++) if (sh == SHAPES[i]) e->mesh = i;
         setv("shape", vm.strv(sh));
     }
-    for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "height_map", "animation",
+    for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "height_map", "surface_map", "animation",
                           "light", "light_color", "collider", "parent_bone", "sound", "effect", "effect_color", "animator"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
     for (const char* k : {"roughness", "metal", "emissive", "glow", "ground", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
@@ -2129,7 +2197,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator", "surface_map"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -2177,8 +2245,10 @@ void Engine::sync() {
         e->shadow = F(25, e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
         e->lit = F(26, 1) != 0;
         e->catcher = F(68, 0) != 0;
-        e->mat.rough = (float)F(27, 0.6);
-        e->mat.metal = (float)F(28, 0);
+        // a map of the surface has its own roughness and metal, the numbers then multiply them
+        { const std::string* sm = text(72); const std::string& now = sm ? *sm : std::string(); if (now != e->surfaceName) { e->surfaceName = now; e->surfaceTex = textureIndex(now, false); } }
+        e->mat.rough = (float)F(27, e->surfaceTex >= 0 ? 1 : 0.6);
+        e->mat.metal = (float)F(28, e->surfaceTex >= 0 ? 1 : 0);
         e->mat.patScale = (float)F(29, 1);
         e->mat.coat = (float)F(30, -1); e->mat.thin = (float)F(31, -1); e->mat.velvet = (float)F(32, -1); e->mat.glass = (float)F(60, -1); e->mat.bend = (float)F(61, -1); e->mat.flakes = (float)F(62, -1);      // below 0: as the model has it
         e->mat.pattern = 0;
@@ -2590,6 +2660,7 @@ void Engine::build3D() {
                     if (e->tex >= 0) it.mat.texAlbedo = e->tex;
                     if (e->tex >= 0 && e->emissive > 0 && texList[(size_t)e->tex].drawn) it.mat.texEmissive = e->tex;           // a screen shines with what it shows
                     if (e->normalTex >= 0) { it.mat.texNormal = e->normalTex; it.mat.relief = e->mat.relief; }
+                    if (e->surfaceTex >= 0) { it.mat.texMR = it.mat.texOcc = e->surfaceTex; it.mat.rough = e->mat.rough; it.mat.metal = e->mat.metal; }
                     it.mat.ground = e->ground;
                     if (e->ground > 0 && it.mat.texMR < 0) it.mat.texMR = fd.groundTex;
                     it.mat.emissive.r *= e->glow; it.mat.emissive.g *= e->glow; it.mat.emissive.b *= e->glow;
@@ -2617,6 +2688,7 @@ void Engine::build3D() {
             it.mat.texAlbedo = e->tex;
             if (e->tex >= 0 && e->emissive > 0 && texList[(size_t)e->tex].drawn) it.mat.texEmissive = e->tex;
             it.mat.texNormal = e->normalTex;
+            it.mat.texMR = it.mat.texOcc = e->surfaceTex;
             it.mat.uvScale[0] = it.mat.uvScale[1] = e->uvScale;
             it.castShadow = e->shadow;
             it.selected = sel && editMode;
@@ -2712,11 +2784,12 @@ void Engine::build3D() {
 }
 
 void Engine::frame(float step, int width, int height, const Input& in) {
-    dt = std::max(0.0f, std::min(step, 0.1f));
+    dt = std::max(0.0f, std::min(step, 0.1f)) * (editMode ? 1 : pace);
     time += dt;
     frameNo++;
     keysBefore = std::move(input.keysDown);
-    if (mouseKnown) { mouseMoved[0] = in.mouseX - input.mouseX; mouseMoved[1] = in.mouseY - input.mouseY; }
+    if (in.relative) { mouseMoved[0] = in.moveX; mouseMoved[1] = in.moveY; }
+    else if (mouseKnown) { mouseMoved[0] = in.mouseX - input.mouseX; mouseMoved[1] = in.mouseY - input.mouseY; }
     mouseKnown = true;
     input = in;
     fd.time = (float)time;
@@ -2748,7 +2821,10 @@ void Engine::frame(float step, int width, int height, const Input& in) {
 
     if (err.empty() && !editMode) {
         if (!started) { started = true; callHook("start", {}); }
+    }
+    if (err.empty() && !editMode && (pace > 0 || step <= 0)) {
         callHook("_engine_tick", {});
+        callHook("_engine_frame", {Value::num(dt)});
         callHook("update", {Value::num(dt)});
         // behaviours of objects (Behaviour.update)
         for (size_t i = 0; i < ents.size() && err.empty(); i++) {

@@ -1,0 +1,48 @@
+# Languages.
+#     language("en", {"hello": "Hello, {name}!", "coins": ["{n} coin", "{n} coins"]})
+#     language("pl", {"hello": "Cześć, {name}!", "coins": ["{n} moneta", "{n} monety", "{n} monet"]})
+#     T("hello", name="Ola");  T("coins", n=5);  language_use("pl");  languages()
+# A text that a language lacks is taken from the first one, and one that none has is shown as its key.
+_languages = {}
+_lang = {"now": load_game("_language", "")}
+
+def language(code, texts):
+    _languages.setdefault(code, {}).update(texts)
+    if not _lang["now"]: _lang["now"] = code
+
+def languages(): return list(_languages)
+def language_now(): return _lang["now"] if _lang["now"] in _languages else next(iter(_languages), "")
+
+def language_use(code):
+    if code not in _languages: raise ValueError(f"language_use(): there is no language {code!r}")
+    _lang["now"] = code
+    save_game("_language", code)
+    send("language", code)
+
+def plural_form(code, n):
+    """Which of the forms a number takes"""
+    n = abs(n)
+    c = code[:2]
+    if n != int(n): return 1
+    if c in ("ja", "zh", "ko", "vi", "th", "tr", "hu"): return 0
+    if c in ("fr", "pt"): return 0 if n < 2 else 1
+    if c == "pl": return 0 if n == 1 else 1 if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 2
+    if c in ("uk", "ru", "be", "sr", "hr", "bs"): return 0 if n % 10 == 1 and n % 100 != 11 else 1 if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 2
+    if c in ("cs", "sk"): return 0 if n == 1 else 1 if 2 <= n <= 4 else 2
+    return 0 if n == 1 else 1
+
+def T(key, **values):
+    now = language_now()
+    code = now
+    t = _languages.get(now, {}).get(key)
+    if t is None:
+        code = next(iter(_languages), "")
+        t = _languages.get(code, {}).get(key, key)
+    if isinstance(t, (list, tuple)): t = t[min(plural_form(code, values.get("n", 1)), len(t) - 1)]
+    for k, v in values.items(): t = t.replace("{" + k + "}", str(v))
+    return t
+
+def missing_texts():
+    """{language: [keys that only others have]}, for whoever translates"""
+    all_ = set().union(*(set(t) for t in _languages.values())) if _languages else set()
+    return {c: sorted(all_ - set(t)) for c, t in _languages.items() if all_ - set(t)}

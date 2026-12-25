@@ -1,0 +1,54 @@
+{
+ "id": "health",
+ "name": "Health and weapons",
+ "version": "1.0",
+ "category": "gameplay",
+ "about": "Health with armour, regeneration and teams; guns that hit at once, projectiles that fly and explode, ammunition and reloading, health packs, and the bars and the crosshair on the screen. Works with the ready-made bot.",
+ "components": [
+  {
+   "name": "Health",
+   "class": "Health",
+   "about": "Can be hurt, healed and die.",
+   "props": {
+    "health": 100,
+    "max_health": 100,
+    "armour": 0,
+    "regenerate": 0,
+    "team": "",
+    "show": false
+   }
+  },
+  {
+   "name": "Weapon",
+   "class": "Weapon",
+   "about": "For the player: shoots where the camera looks, with the left mouse button.",
+   "props": {
+    "weapon_damage": 25,
+    "shots_per_second": 6,
+    "magazine": 24,
+    "ammo": 96,
+    "reload_time": 1.6,
+    "weapon_range": 120,
+    "spread": 0.8,
+    "projectile": false
+   }
+  },
+  {
+   "name": "Health pack",
+   "class": "HealthPack",
+   "about": "Heals whoever walks into it, and comes back after a while.",
+   "set": {
+    "trigger": true
+   },
+   "props": {
+    "heals": 40,
+    "returns_after": 20
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "health.vx"
+ ]
+}

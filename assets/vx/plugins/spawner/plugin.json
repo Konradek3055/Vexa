@@ -1,0 +1,32 @@
+{
+ "id": "spawner",
+ "name": "Spawner and waves",
+ "version": "1.0",
+ "category": "gameplay",
+ "about": "Brings enemies or things into the game: at intervals or in waves that grow, never too many at once and not before the eyes of the player.",
+ "components": [
+  {
+   "name": "Spawner",
+   "class": "Spawner",
+   "about": "Makes copies of a prefab around itself.",
+   "set": {
+    "visible": false
+   },
+   "props": {
+    "prefab": "",
+    "every": 5,
+    "at_once": 1,
+    "most": 6,
+    "radius": 6,
+    "waves": 0,
+    "more_each_wave": 2,
+    "hidden": false
+   }
+  }
+ ],
+ "author": "Vexa",
+ "license": "MIT",
+ "scripts": [
+  "spawner.vx"
+ ]
+}

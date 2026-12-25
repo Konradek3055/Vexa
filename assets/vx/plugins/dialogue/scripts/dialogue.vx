@@ -1,0 +1,193 @@
+# Dialogue and quests.
+#     dialogue("hello", """
+#     Smith: Good day. Have you brought the ore?
+#     > Here it is. [has_ore] -> thanks
+#     > Not yet. -> end
+#     == thanks
+#     Smith: Splendid! Take this sword.
+#     ! give_sword
+#     """)
+# "Name: words" somebody speaks, "> answer -> place" the player chooses, [name] only when that is true, "! name" does something, "== place" begins a part,
+# "-> place" goes on there; "end" is the end. Names are set with dialogue_when("has_ore", f) and dialogue_do("give_sword", f); without one, [name] looks into FACTS.
+#     quest("ore", "Ore for the smith", {"ore": 5}, reward=f);  quest_step("ore", "ore");  quest_state("ore") -> None, "open", "done"
+FACTS = {}
+DIALOGUES = {}
+_when = {}
+_do = {}
+_talk = {"lines": None, "at": 0, "shown": 0.0, "who": None, "choices": None, "speaker": "", "words": "", "locked": False, "began": 0.0}
+
+def dialogue(name, script):
+    lines, places = [], {}
+    for raw in script.split("\n"):
+        l = raw.strip()
+        if not l or l.startswith("#"): continue
+        if l.startswith("=="): places[l[2:].strip()] = len(lines)
+        else: lines.append(l)
+    DIALOGUES[name] = (lines, places)
+    for l in lines:                                           # a way that leads nowhere is found at once, and not by a player
+        if "->" in l:
+            to = l.split("->")[-1].strip()
+            if to != "end" and to not in places: raise ValueError(f"dialogue {name!r}: there is no part {to!r}")
+
+def dialogue_when(name, f): _when[name] = f
+def dialogue_do(name, f): _do[name] = f
+def _true(name):
+    no = name.startswith("not ")
+    if no: name = name[4:].strip()
+    v = _when[name]() if name in _when else FACTS.get(name)
+    return not v if no else bool(v)
+
+def talking(): return _talk["lines"] is not None
+
+def talk(name, who=None):
+    """Begins a conversation"""
+    if name not in DIALOGUES: raise ValueError(f"there is no dialogue {name!r}")
+    t = _talk
+    t["lines"], t["places"] = DIALOGUES[name]
+    t["at"], t["who"], t["locked"], t["began"] = 0, who, mouse_lock(), time()
+    mouse_lock(False)
+    send("talk_began", name, who)
+    _next()
+
+def talk_end():
+    if not talking(): return
+    _talk["lines"] = None
+    mouse_lock(_talk["locked"])
+    send("talk_ended", _talk["who"])
+
+def _go(to):
+    if to == "end": return talk_end()
+    _talk["at"] = _talk["places"][to]
+    _next()
+
+def _answer(l):
+    """'> words [when] -> place' as (words, place), or None when it is not to be seen"""
+    words, _, to = l[1:].partition("->")
+    if "[" in words:
+        words, _, c = words.partition("[")
+        if not _true(c.split("]")[0].strip()): return None
+    return words.strip(), to.strip() or None
+
+def _next():
+    t = _talk
+    for step in range(1000):
+        if t["lines"] is None: return
+        if t["at"] >= len(t["lines"]): return talk_end()
+        l = t["lines"][t["at"]]
+        if l.startswith("!"):
+            t["at"] += 1
+            n = l[1:].strip()
+            if n in _do: _do[n]()
+            else: FACTS[n] = True
+        elif l.startswith("->"): return _go(l[2:].strip())
+        elif l.startswith(">"):                              # answers without a sentence before
+            t["choices"] = []
+            while t["at"] < len(t["lines"]) and t["lines"][t["at"]].startswith(">"):
+                a = _answer(t["lines"][t["at"]])
+                t["at"] += 1
+                if a: t["choices"].append(a)
+            if t["choices"]: return
+            t["choices"] = None
+        else:
+            who, colon, words = l.partition(":")
+            t["speaker"], t["words"] = (who.strip(), words.strip()) if colon and len(who) < 30 else ("", l)
+            t["shown"], t["choices"] = time(), None
+            t["at"] += 1
+            # the answers that follow belong to this sentence
+            if t["at"] < len(t["lines"]) and t["lines"][t["at"]].startswith(">"):
+                words_ = t["speaker"], t["words"]
+                _next()
+                t["speaker"], t["words"] = words_
+            return
+    raise ValueError("the dialogue goes round in a circle")
+
+def _talk_draw():
+    t = _talk
+    if t["lines"] is None: return
+    who = t["who"]
+    if who is not None and not who.exists(): return talk_end()
+    w, h = min(560, width() - 24), height()
+    x = width() / 2 - w / 2
+    lines = ui_wrap(t["words"], w - 32, 15)
+    n = len(t["choices"] or [])
+    box = 44 + len(lines) * 20 + n * 30 + (0 if n else 14)
+    y = h - box - 14
+    ui_panel(x, y, w, box)
+    text(t["speaker"], x + 16, y + 10, 14, UI["accent"])
+    seen = int((time() - t["shown"]) * 45)                    # letters appear one after another
+    for i, l in enumerate(lines):
+        text(l[:max(0, seen)], x + 16, y + 32 + i * 20, 15, UI["text"])
+        seen -= len(l)
+    fresh = time() - t["began"] < 0.15
+    if n:
+        for i, (words, to) in enumerate(t["choices"]):
+            if (ui_button(words, x + 16, y + 38 + len(lines) * 20 + i * 30, w - 32, 26) or pressed(str(i + 1))) and not fresh:
+                t["choices"] = None
+                if to: _go(to)
+                else: _next()
+                return
+    else:
+        text("Space", x + w - 14, y + box - 18, 11, UI["soft"], align="right")
+        if not fresh and (pressed("space") or pressed("enter") or pressed("e") or pressed("pad_a") or taps()):
+            if seen < 0: t["shown"] = -1e6                   # first the whole sentence, then the next
+            else: _next()
+
+every_draw(_talk_draw)
+
+class Talks(Behaviour):
+    def start(self): every_draw(self.draw)
+    def draw(self):
+        if talking() or game_speed() == 0: return
+        e = self.entity
+        p = find("Player") or next(iter(with_tag("Player")), None)
+        if not p or p.distance(e) > getattr(e, "distance", 3): return
+        text("E: talk", width() / 2, height() * 0.62, 15, "white", align="center")
+        if pressed("e") or pressed("pad_x"): talk(getattr(e, "dialogue", "hello"), e)
+
+# ---- quests
+QUESTS = {}
+_rewards = {}
+
+def quest(id, name, goals=None, reward=None):
+    """Begins one. goals: {what: how many}; without goals quest_done(id) ends it"""
+    if reward: _rewards[id] = reward
+    if id in QUESTS: return
+    QUESTS[id] = {"name": name, "goals": {k: [0, n] for k, n in (goals or {}).items()}, "state": "open"}
+    send("quest_began", id)
+
+def quest_state(id): return QUESTS[id]["state"] if id in QUESTS else None
+
+def quest_step(id, goal, n=1):
+    q = QUESTS.get(id)
+    if not q or q["state"] != "open" or goal not in q["goals"]: return
+    g = q["goals"][goal]
+    g[0] = min(g[1], g[0] + n)
+    if all(a >= b for a, b in q["goals"].values()): quest_done(id)
+
+def quest_done(id):
+    q = QUESTS.get(id)
+    if not q or q["state"] == "done": return
+    q["state"], q["when"] = "done", time()
+    if id in _rewards: _rewards[id]()
+    sfx("win")
+    send("quest_done", id)
+
+def _counts(who, item, n):
+    """What an inventory gets counts by itself: a goal with the name of the item"""
+    for id, q in list(QUESTS.items()):
+        if q["state"] == "open" and item in q["goals"]: quest_step(id, item, n)
+on("item_added", _counts)
+
+class QuestList(Behaviour):
+    def start(self): every_draw(self.draw)
+    def draw(self):
+        y = 16
+        for id, q in QUESTS.items():
+            if q["state"] == "done" and time() - q.get("when", -100) > 5: continue
+            done = q["state"] == "done"
+            text(q["name"], width() - 14, y, 14, "#8fe0a0" if done else "#f2f5fa", align="right")
+            y += 18
+            for g, (a, b) in q["goals"].items():
+                text(f"{g.replace('_', ' ').capitalize()}  {a}/{b}", width() - 14, y, 11, "#8fe0a0" if a >= b else "#a9b4c4", align="right")
+                y += 14
+            y += 8

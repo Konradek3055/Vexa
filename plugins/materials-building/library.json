@@ -1,0 +1,100 @@
+{
+ "materials": {
+  "Red bricks": {
+   "color": "#ffffff",
+   "texture": "@/textures/red_bricks_diff.jpg",
+   "normal_map": "@/textures/red_bricks_nor.jpg",
+   "surface_map": "@/textures/red_bricks_arm.jpg",
+   "height_map": "@/textures/red_bricks_disp.jpg",
+   "relief": 0.5,
+   "uv_scale": 1
+  },
+  "Castle bricks": {
+   "color": "#ffffff",
+   "texture": "@/textures/castle_bricks_diff.jpg",
+   "normal_map": "@/textures/castle_bricks_nor.jpg",
+   "surface_map": "@/textures/castle_bricks_arm.jpg",
+   "height_map": "@/textures/castle_bricks_disp.jpg",
+   "relief": 0.6,
+   "uv_scale": 1
+  },
+  "Weathered plaster": {
+   "color": "#ffffff",
+   "texture": "@/textures/weathered_plaster_diff.jpg",
+   "normal_map": "@/textures/weathered_plaster_nor.jpg",
+   "surface_map": "@/textures/weathered_plaster_arm.jpg",
+   "uv_scale": 1
+  },
+  "Rough concrete": {
+   "color": "#ffffff",
+   "texture": "@/textures/rough_concrete_diff.jpg",
+   "normal_map": "@/textures/rough_concrete_nor.jpg",
+   "surface_map": "@/textures/rough_concrete_arm.jpg",
+   "uv_scale": 1
+  },
+  "Plaster": {
+   "color": "#ffffff",
+   "texture": "@/textures/plaster_diff.jpg",
+   "normal_map": "@/textures/plaster_nor.jpg",
+   "surface_map": "@/textures/plaster_arm.jpg",
+   "uv_scale": 1
+  },
+  "Concrete": {
+   "color": "#ffffff",
+   "texture": "@/textures/concrete_diff.jpg",
+   "normal_map": "@/textures/concrete_nor.jpg",
+   "surface_map": "@/textures/concrete_arm.jpg",
+   "uv_scale": 1
+  },
+  "Roof tiles": {
+   "color": "#ffffff",
+   "texture": "@/textures/roof_tiles_diff.jpg",
+   "normal_map": "@/textures/roof_tiles_nor.jpg",
+   "surface_map": "@/textures/roof_tiles_arm.jpg",
+   "height_map": "@/textures/roof_tiles_disp.jpg",
+   "relief": 0.6,
+   "uv_scale": 1
+  },
+  "Roof slates": {
+   "color": "#ffffff",
+   "texture": "@/textures/roof_slates_diff.jpg",
+   "normal_map": "@/textures/roof_slates_nor.jpg",
+   "surface_map": "@/textures/roof_slates_arm.jpg",
+   "height_map": "@/textures/roof_slates_disp.jpg",
+   "relief": 0.4,
+   "uv_scale": 1
+  },
+  "Limestone tiles": {
+   "color": "#ffffff",
+   "texture": "@/textures/limestone_tiles_diff.jpg",
+   "normal_map": "@/textures/limestone_tiles_nor.jpg",
+   "surface_map": "@/textures/limestone_tiles_arm.jpg",
+   "uv_scale": 1
+  },
+  "Stone tiles": {
+   "color": "#ffffff",
+   "texture": "@/textures/stone_tiles_diff.jpg",
+   "normal_map": "@/textures/stone_tiles_nor.jpg",
+   "surface_map": "@/textures/stone_tiles_arm.jpg",
+   "height_map": "@/textures/stone_tiles_disp.jpg",
+   "relief": 0.4,
+   "uv_scale": 1
+  },
+  "Asphalt": {
+   "color": "#ffffff",
+   "texture": "@/textures/asphalt_diff.jpg",
+   "normal_map": "@/textures/asphalt_nor.jpg",
+   "surface_map": "@/textures/asphalt_arm.jpg",
+   "uv_scale": 1
+  },
+  "Paving": {
+   "color": "#ffffff",
+   "texture": "@/textures/paving_diff.jpg",
+   "normal_map": "@/textures/paving_nor.jpg",
+   "surface_map": "@/textures/paving_arm.jpg",
+   "height_map": "@/textures/paving_disp.jpg",
+   "relief": 0.4,
+   "uv_scale": 1
+  }
+ }
+}

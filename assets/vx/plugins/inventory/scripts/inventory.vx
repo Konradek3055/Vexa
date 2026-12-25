@@ -1,0 +1,182 @@
+# Inventory. What there is, is said once, in main.vx or here:
+#     item_type("potion", name="Potion", color="#d04a6a", stack=5, about="Heals 40", use=lambda who: heal(who, 40))
+#     recipe("torch", 1, {"wood": 1, "cloth": 1})
+#     bag = find("Player").behaviour("Inventory");  bag.add("coin", 3);  bag.count("coin");  bag.take("coin", 2)
+# Events: on("item_added", f(who, item, count)), on("item_used", f(who, item))
+ITEM_TYPES = {}
+RECIPES = []
+
+def item_type(id, name="", color="#c9b27a", stack=99, weight=0.0, about="", use=None, picture="", model=""):
+    ITEM_TYPES[id] = {"name": name or id.replace("_", " ").capitalize(), "color": color, "stack": max(1, stack), "weight": weight, "about": about, "use": use, "picture": picture, "model": model}
+
+def recipe(makes, count, needs): RECIPES.append({"makes": makes, "count": count, "needs": needs})
+
+def item_info(id):
+    if id not in ITEM_TYPES: item_type(id)
+    return ITEM_TYPES[id]
+
+item_type("coin", color="#e8c04a", stack=999)
+
+class Inventory(Behaviour):
+    def start(self):
+        e = self.entity
+        if not hasattr(e, "bag"): e.bag = []                 # [[item, count], …]: a field of the object, so that scene_state() keeps it
+        self.open = False
+        self.chosen = 0
+        self.told = []                                        # what was picked up a moment ago
+        self.locked = False
+        every_draw(self.draw)
+    # ---- for scripts
+    def count(self, id): return sum(n for i, n in self.entity.bag if i == id)
+    def weight(self): return sum(item_info(i)["weight"] * n for i, n in self.entity.bag)
+    def add(self, id, count=1):
+        """How many did not fit"""
+        e = self.entity
+        t = item_info(id)
+        most = getattr(e, "max_weight", 0)
+        left = count
+        if most and t["weight"]: left = min(left, max(0, int((most - self.weight()) / t["weight"] + 1e-6)))
+        over = count - left
+        for s in e.bag:
+            if s[0] == id and left:
+                n = min(left, t["stack"] - s[1])
+                s[1] += n
+                left -= n
+        while left and len(e.bag) < getattr(e, "slots", 20):
+            n = min(left, t["stack"])
+            e.bag.append([id, n])
+            left -= n
+        got = count - over - left
+        if got:
+            self.told.append([f"+{got} {t['name']}", time()])
+            send("item_added", e, id, got)
+        return over + left
+    def take(self, id, count=1):
+        """False when there are not so many; then nothing is taken"""
+        if self.count(id) < count: return False
+        bag = self.entity.bag
+        for s in reversed(list(bag)):
+            if s[0] == id and count:
+                n = min(count, s[1])
+                s[1] -= n
+                count -= n
+                if not s[1]: bag.remove(s)
+        return True
+    def use(self, n):
+        bag = self.entity.bag
+        if not 0 <= n < len(bag): return
+        id = bag[n][0]
+        f = item_info(id)["use"]
+        if not f: return
+        f(self.entity)
+        bag[n][1] -= 1
+        if bag[n][1] <= 0: bag.pop(n)
+        send("item_used", self.entity, id)
+    def drop(self, n):
+        e = self.entity
+        if not 0 <= n < len(e.bag): return
+        id, c = e.bag.pop(n)
+        d = e.forward()
+        drop_item(id, c, e.x + d[0] * 1.6, e.y + 0.3, e.z + d[2] * 1.6)
+    def can_make(self, r): return all(self.count(i) >= n for i, n in r["needs"].items())
+    def make(self, r):
+        if not self.can_make(r): return False
+        for i, n in r["needs"].items(): self.take(i, n)
+        self.add(r["makes"], r["count"])
+        return True
+    # ---- the window
+    def show(self, open_):
+        if open_: self.locked = mouse_lock()
+        self.open = open_
+        mouse_lock(False if open_ else self.locked)
+    def draw(self):
+        for i, (s, t) in enumerate(self.told[-4:]):
+            if time() - t < 2.5: text(s, width() - 14, height() * 0.4 + i * 18, 14, "#f2e6c8", align="right")
+        self.told = [q for q in self.told if time() - q[1] < 2.5]
+        if pressed("i") or pressed("pad_back"): self.show(not self.open)
+        if not self.open: return
+        bag = self.entity.bag
+        cols, s = 5, 46
+        slots = getattr(self.entity, "slots", 20)
+        rows = min(5, -(-slots // cols))
+        w, h = cols * s + 28, rows * s + 128
+        x, y = width() / 2 - w / 2 - (90 if RECIPES and width() > 520 else 0), height() / 2 - h / 2
+        most = getattr(self.entity, "max_weight", 0)
+        ui_panel(x, y, w, h, "Inventory")
+        if most: text(f"{self.weight():.1f} / {most:g} kg", x + w - 14, y + 14, 12, UI["soft"], align="right")
+        for i in range(rows * cols):
+            if i >= slots: break
+            a, b = x + 14 + i % cols * s, y + 42 + i // cols * s
+            on, hit = _ui_item(a, b, s - 4, s - 4)
+            if hit: self.chosen = i
+            rect(a, b, s - 4, s - 4, UI["over"] if i == self.chosen else UI["item"])
+            if i < len(bag):
+                t = item_info(bag[i][0])
+                if t["picture"]: sprite(t["picture"], a + 5, b + 3, s - 14, s - 14)
+                else: circle(a + (s - 4) / 2, b + (s - 4) / 2 - 3, 11, t["color"])
+                if bag[i][1] > 1: text(str(bag[i][1]), a + s - 8, b + s - 19, 11, UI["text"], align="right")
+        b = y + 48 + rows * s
+        if self.chosen < len(bag):
+            t = item_info(bag[self.chosen][0])
+            text(t["name"], x + 14, b, 14, UI["text"])
+            text(t["about"], x + 14, b + 17, 11, UI["soft"])
+            if ui_button("Use", x + 14, b + 36, 80, 26, enabled=t["use"] is not None): self.use(self.chosen)
+            elif ui_button("Drop", x + 100, b + 36, 80, 26): self.drop(self.chosen)
+        if RECIPES and width() > 520:
+            rx = x + w + 10
+            ui_panel(rx, y, 180, h, "Make")
+            for i, r in enumerate(RECIPES[:6]):
+                need = ", ".join(f"{n} {item_info(k)['name']}" for k, n in r["needs"].items())
+                if ui_button(item_info(r["makes"])["name"], rx + 10, y + 42 + i * 46, 160, 24, enabled=self.can_make(r)): self.make(r)
+                text(need, rx + 12, y + 68 + i * 46, 10, UI["soft"])
+
+def drop_item(id, count, x, y, z):
+    """Something to pick up in the scene"""
+    t = item_info(id)
+    e = spawn(t["model"] or "sphere", x, y, z, size=0.35, trigger=True) if t["model"] else spawn("sphere", x, y, z, size=0.35, color=t["color"], trigger=True)
+    e.item, e.count = id, count
+    e.add(Item())
+    return e
+
+class Item(Behaviour):
+    def start(self):
+        self.y = self.entity.y
+        self.made = time()
+    def update(self, dt):
+        self.entity.ry += 60 * dt
+    def on_trigger_enter(self, other): self.give(other)
+    def on_trigger_stay(self, other): self.give(other)
+    def give(self, other):
+        e = self.entity
+        if not e.exists() or not other.exists(): return
+        b = other.behaviour("Inventory")
+        if not b or time() - self.made < 0.8 and self.made > 1: return     # what was dropped is not taken back at once
+        left = b.add(getattr(e, "item", "coin"), int(getattr(e, "count", 1)))
+        if left == getattr(e, "count", 1): return
+        sfx("coin")
+        if left: e.count = left
+        else: e.destroy()
+
+class Chest(Behaviour):
+    """E opens it when the player stands near"""
+    def start(self):
+        self.empty = getattr(self.entity, "opened", False)
+        every_draw(self.draw)
+    def near(self):
+        for p in with_tag("Player") or [q for q in [find("Player")] if q]:
+            if p.distance(self.entity) < 2.4 and p.behaviour("Inventory"): return p
+    def draw(self):
+        if self.empty: return
+        p = self.near()
+        if not p: return
+        text("E: open", width() / 2, height() * 0.62, 15, "white", align="center")
+        if pressed("e") or pressed("pad_x"):
+            self.empty = self.entity.opened = True
+            for part in getattr(self.entity, "contents", "").split(","):
+                w = part.split()
+                if not w: continue
+                n = int(w[1]) if len(w) > 1 and w[1].isdigit() else 1
+                left = p.behaviour("Inventory").add(w[0], n)
+                if left: drop_item(w[0], left, p.x, p.y + 0.4, p.z)
+            sfx("power")
+            send("chest_opened", self.entity, p)

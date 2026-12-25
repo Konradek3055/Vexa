@@ -1,0 +1,85 @@
+{
+ "materials": {
+  "Wooden floor": {
+   "color": "#ffffff",
+   "texture": "@/textures/wooden_floor_diff.jpg",
+   "normal_map": "@/textures/wooden_floor_nor.jpg",
+   "surface_map": "@/textures/wooden_floor_arm.jpg",
+   "uv_scale": 1
+  },
+  "Old planks": {
+   "color": "#ffffff",
+   "texture": "@/textures/old_planks_diff.jpg",
+   "normal_map": "@/textures/old_planks_nor.jpg",
+   "surface_map": "@/textures/old_planks_arm.jpg",
+   "height_map": "@/textures/old_planks_disp.jpg",
+   "relief": 0.3,
+   "uv_scale": 1
+  },
+  "Oak": {
+   "color": "#ffffff",
+   "texture": "@/textures/oak_diff.jpg",
+   "normal_map": "@/textures/oak_nor.jpg",
+   "surface_map": "@/textures/oak_arm.jpg",
+   "uv_scale": 1
+  },
+  "Plywood": {
+   "color": "#ffffff",
+   "texture": "@/textures/plywood_diff.jpg",
+   "normal_map": "@/textures/plywood_nor.jpg",
+   "surface_map": "@/textures/plywood_arm.jpg",
+   "uv_scale": 1
+  },
+  "Dark wood": {
+   "color": "#ffffff",
+   "texture": "@/textures/dark_wood_diff.jpg",
+   "normal_map": "@/textures/dark_wood_nor.jpg",
+   "surface_map": "@/textures/dark_wood_arm.jpg",
+   "uv_scale": 1
+  },
+  "Metal plate": {
+   "color": "#ffffff",
+   "texture": "@/textures/metal_plate_diff.jpg",
+   "normal_map": "@/textures/metal_plate_nor.jpg",
+   "surface_map": "@/textures/metal_plate_arm.jpg",
+   "uv_scale": 1
+  },
+  "Painted metal": {
+   "color": "#ffffff",
+   "texture": "@/textures/painted_metal_diff.jpg",
+   "normal_map": "@/textures/painted_metal_nor.jpg",
+   "surface_map": "@/textures/painted_metal_arm.jpg",
+   "uv_scale": 1
+  },
+  "Rust": {
+   "color": "#ffffff",
+   "texture": "@/textures/rust_diff.jpg",
+   "normal_map": "@/textures/rust_nor.jpg",
+   "surface_map": "@/textures/rust_arm.jpg",
+   "uv_scale": 1
+  },
+  "Corrugated iron": {
+   "color": "#ffffff",
+   "texture": "@/textures/corrugated_iron_diff.jpg",
+   "normal_map": "@/textures/corrugated_iron_nor.jpg",
+   "surface_map": "@/textures/corrugated_iron_arm.jpg",
+   "height_map": "@/textures/corrugated_iron_disp.jpg",
+   "relief": 0.4,
+   "uv_scale": 1
+  },
+  "Leather": {
+   "color": "#ffffff",
+   "texture": "@/textures/leather_diff.jpg",
+   "normal_map": "@/textures/leather_nor.jpg",
+   "surface_map": "@/textures/leather_arm.jpg",
+   "uv_scale": 1
+  },
+  "Denim": {
+   "color": "#ffffff",
+   "texture": "@/textures/denim_diff.jpg",
+   "normal_map": "@/textures/denim_nor.jpg",
+   "surface_map": "@/textures/denim_arm.jpg",
+   "uv_scale": 1
+  }
+ }
+}

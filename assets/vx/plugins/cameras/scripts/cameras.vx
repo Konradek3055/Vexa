@@ -1,0 +1,115 @@
+# Cameras. The one with the highest priority is seen; when that changes, the picture travels in `CAMERAS["blend"]` seconds.
+#     camera_use("Tower")      that camera from now on, None: by priority again
+#     camera_shake(0.6)        an explosion: 0 to 1, it fades away by itself
+import math
+
+CAMERAS = {"all": [], "use": None, "now": None, "from": None, "since": 0.0, "blend": 0.8, "shake": 0.0, "shown": None, "frame": -1}
+
+def camera_use(name): CAMERAS["use"] = name
+
+def camera_shake(amount): CAMERAS["shake"] = clamp(CAMERAS["shake"] + amount, 0, 1)
+
+def _cameras(dt):
+    c = CAMERAS
+    c["all"] = [q for q in c["all"] if q.entity.exists()]
+    if not c["all"]: return
+    chosen = next((q for q in c["all"] if q.entity.name == c["use"]), None) or max(c["all"], key=lambda q: q.entity.priority)
+    if chosen is not c["now"]:
+        c["from"], c["since"], c["now"] = c["shown"], time(), chosen
+        chosen.fresh = True
+    at, to, fov = chosen.view(dt)
+    if c["from"]:
+        k = (time() - c["since"]) / max(0.001, c["blend"])
+        if k >= 1: c["from"] = None
+        else:
+            k = k * k * (3 - 2 * k)
+            a, b, f = c["from"]
+            at = tuple(lerp(a[i], at[i], k) for i in range(3))
+            to = tuple(lerp(b[i], to[i], k) for i in range(3))
+            fov = lerp(f, fov, k)
+    c["shown"] = (at, to, fov)
+    c["shake"] = max(0, c["shake"] - dt * 1.3)
+    s = c["shake"] ** 2
+    x, y, z = at
+    u, v, w = to
+    if s > 0:
+        t = time() * 31
+        x, y, z = x + math.sin(t) * 0.12 * s, y + math.sin(t * 1.31 + 1) * 0.12 * s, z + math.sin(t * 0.83 + 2) * 0.12 * s
+        far = math.dist(at, to)
+        u, v, w = u + math.sin(t * 1.13 + 4) * 0.035 * s * far, v + math.sin(t * 0.91) * 0.035 * s * far, w + math.sin(t * 1.21 + 3) * 0.035 * s * far
+    camera(x, y, z, u, v, w, fov=fov)
+
+every_frame(_cameras)
+
+class GameCamera(Behaviour):
+    """What all of them have: priority, fov, target (a name or a tag)"""
+    def start(self):
+        e = self.entity
+        for n, v in (("priority", 0), ("fov", 55), ("target", "")):
+            if not hasattr(e, n): setattr(e, n, v)
+        self.fresh = True
+        CAMERAS["all"].append(self)
+    def goal(self):
+        n = self.entity.target
+        if not n: return None
+        return find(n) or next(iter(with_tag(n)), None)
+    def clear(self, to, at):
+        """Nearer when a wall is between"""
+        d = [at[i] - to[i] for i in range(3)]
+        far = math.hypot(*d)
+        if far < 0.1: return at
+        hit = raycast(to[0], to[1], to[2], d[0], d[1], d[2], far, ignore=self.goal(), radius=0.2)
+        if not hit or hit["entity"].body not in ("static", "kinematic"): return at
+        k = max(0.4, hit["distance"] - 0.1) / far
+        return tuple(to[i] + d[i] * k for i in range(3))
+
+class FollowCamera(GameCamera):
+    def view(self, dt):
+        e, t = self.entity, self.goal()
+        if t is None: return (e.x, e.y, e.z), (e.x, e.y, e.z - 1), e.fov
+        far, high, soft = getattr(e, "distance", 8), getattr(e, "height", 4), max(0.01, getattr(e, "softness", 0.35))
+        if self.fresh:
+            self.fresh = False
+            self.to = [t.x, t.y, t.z]
+            self.turn = math.radians(e.ry)
+        k = 1 - math.exp(-dt / soft)
+        for i, v in enumerate((t.x + t.vx * 0.25, t.y, t.z + t.vz * 0.25)): self.to[i] += (v - self.to[i]) * k      # a little ahead of who runs
+        x, y, z = self.to
+        at = self.clear((x, y + 0.8, z), (x + math.sin(self.turn) * far, y + high, z + math.cos(self.turn) * far))
+        return at, (x, y + 0.8, z), e.fov
+
+class OrbitCamera(GameCamera):
+    def view(self, dt):
+        e, t = self.entity, self.goal()
+        if self.fresh:
+            self.fresh = False
+            if not hasattr(self, "yaw"): self.yaw, self.pitch, self.far = 0.0, 20.0, getattr(e, "distance", 6)
+        m = mouse()
+        if m["right"] or m["left"] or mouse_lock():
+            self.yaw -= m["dx"] * 0.3
+            self.pitch = clamp(self.pitch + m["dy"] * 0.25, -10, 85)
+        s = stick()
+        if s:
+            self.yaw -= s["rx"] * 120 * dt
+            self.pitch = clamp(self.pitch + s["ry"] * 80 * dt, -10, 85)
+        self.far = clamp(self.far * (1 - m["wheel"] * 0.1), 1.5, 60)
+        to = (t.x, t.y + 0.8, t.z) if t else (e.x, e.y, e.z)
+        a, b = math.radians(self.yaw), math.radians(self.pitch)
+        return self.clear(to, (to[0] + math.sin(a) * math.cos(b) * self.far, to[1] + math.sin(b) * self.far, to[2] + math.cos(a) * math.cos(b) * self.far)), to, e.fov
+
+class FixedCamera(GameCamera):
+    def view(self, dt):
+        e, t = self.entity, self.goal()
+        self.fresh = False
+        if t: return (e.x, e.y, e.z), (t.x, t.y + 0.5, t.z), e.fov
+        d = e.forward()
+        return (e.x, e.y, e.z), (e.x + d[0], e.y + d[1], e.z + d[2]), e.fov
+
+class CameraZone(Behaviour):
+    def mine(self, other):
+        w = getattr(self.entity, "who", "Player")
+        return other.name == w or other.tag == w
+    def on_trigger_enter(self, other):
+        if self.mine(other): camera_use(getattr(self.entity, "camera_name", "") or None)
+    def on_trigger_exit(self, other):
+        if self.mine(other) and CAMERAS["use"] == getattr(self.entity, "camera_name", ""): camera_use(None)

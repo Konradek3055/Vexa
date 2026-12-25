@@ -1,0 +1,6 @@
+All files were made by the authors named below and published on Poly Haven (polyhaven.com) under CC0 1.0: they may be used for any purpose, without naming the source.
+
+day_with_clouds: "Kloofendal 48d Partly Cloudy (Pure Sky)", Greg Zaal, Jarod Guest, https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+morning: "Kloppenheim 06 (Pure Sky)", Greg Zaal, Jarod Guest, https://polyhaven.com/a/kloppenheim_06_puresky
+sunset: "Belfast Sunset (Pure Sky)", Greg Zaal, Dimitrios Savva, Jarod Guest, https://polyhaven.com/a/belfast_sunset_puresky
+overcast: "Overcast Soil (Pure Sky)", Jarod Guest, Sergej Majboroda, https://polyhaven.com/a/overcast_soil_puresky

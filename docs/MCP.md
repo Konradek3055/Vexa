@@ -28,5 +28,6 @@ Programs with a settings file: `{"mcpServers": {"vexa": {"command": "C:\\…\\vx
 | `picture` | A scene from any side, or some objects from up to four sides (`ids`, `sides`). `save` also writes a .png into the project (`game_run` and `film_picture` too) |
 | `film_get` `film_edit` `film_physics` `film_picture` `film_video` `film_video_status` | Films |
 | `asset_import` `game_export` | Files in, finished games out |
+| `plugins` | Lists, adds and removes plugins; `online` also asks the catalogue on GitHub |
 
 Protocol versions 2024-11-05 to 2025-11-25 (with `initialize`) and 2026-07-28 (without a session, `server/discover`). Code: `platform/desktop/mcp.cpp`; test: `tests/mcp.py`.

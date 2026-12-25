@@ -1,0 +1,38 @@
+# What plugins stand on: several behaviours on one object, every_frame, every_draw, the held pointer
+seen = []
+def ok(c, what): print(("ok " if c else "FAIL ") + what)
+
+class Alive(Behaviour):
+    def start(self):
+        self.n = self.d = 0
+        every_frame(self.tick)
+        every_draw(self.paint)
+    def tick(self, dt): self.n += 1
+    def paint(self): self.d += 1
+
+class Child(Alive):
+    pass
+
+def free(dt): seen.append(dt)
+
+frame = 0
+def start():
+    global a, b
+    a = spawn("cube", 0, 0, 0)
+    a.add(Alive()); b = a.add(Child())
+    every_frame(free)
+
+def update(dt):
+    global frame, was
+    frame += 1
+    if frame == 5:
+        ok(a.behaviour("Alive").n == 5 and a.behaviour("Alive").d == 4, "frames and pictures " + str((a.behaviour("Alive").n, a.behaviour("Alive").d)))
+        ok(a.behaviour("Child") is b and a.behaviour(Child) is b and a.behaviour("Nothing") is None, "behaviour() finds them")
+        was = b.n
+        a.destroy()
+        not_every(free)
+        ok(mouse_lock(True) and mouse_lock() and not mouse_lock(False), "the pointer")
+    if frame == 9:
+        ok(b.n <= was + 1, "they go with their object")
+        ok(len(seen) == 5, "not_every")
+        print("modules: done")

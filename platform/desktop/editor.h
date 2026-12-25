@@ -62,6 +62,7 @@ struct Shell {
     std::function<void(int)> turn;                    // phones: 0 the screen turns with the phone, 1 always lying, 2 always standing
     std::function<void(const std::string&, float, float)> place;     // tests: where an entry of the menu lies, in pixels
     std::function<void()> pick;                       // phones: the file chooser of the system; the file comes back through dropFiles()
+    std::function<bool(bool, float&, float&)> hold;   // holds and hides the pointer for a game; how far the hand has moved since the last frame. false: it cannot
     std::function<void(Input&)> controls;             // a gamepad or a flight stick, for the game that runs
     bool phone = false;                               // big buttons, sheets instead of docked panels
     float scale = 1;                                  // pixels in a unit of the interface
@@ -400,6 +401,16 @@ private:
     void projectPanel();
     void scriptPanel();
     void consolePanel();
+    /** The behaviours of an object, "Health, Inventory" in the project. */
+    static std::vector<std::string> behavioursOf(const Json& e);
+    static void addBehaviour(Json& e, const std::string& cls);
+    // plugins (editor_plugins.cpp)
+    bool showPlugins = false;
+    std::shared_ptr<struct PluginWindow> plugWin;
+    void pluginsWindow();
+    void installPlugin(const std::string& file);
+    bool pluginMenu(Json* e);
+    static Json pluginComponent(const Json& component, Json e, bool fresh);
     void animationPanel();
     struct AnimatorView { std::string name, state, pull, typed, typedOf; int arrow = -1, of = -1; float pan[2] = {0, 0}; bool dragged = false; } animatorView;
     void animatorPanel(const ModelAsset* m);

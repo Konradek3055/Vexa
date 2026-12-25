@@ -39,6 +39,7 @@
 #include "hub.h"
 #include "mcp.h"
 #include "editor_settings.h"
+#include "plugin_shop.h"
 #include "settings.h"
 #include "screen.h"
 #include "logo.h"
@@ -57,7 +58,7 @@ using namespace vxe;
 static std::string keyName(int k) {
     switch (k) {
         case GLFW_KEY_LEFT: return "left"; case GLFW_KEY_RIGHT: return "right"; case GLFW_KEY_UP: return "up"; case GLFW_KEY_DOWN: return "down";
-        case GLFW_KEY_SPACE: return "space"; case GLFW_KEY_ENTER: return "enter"; case GLFW_KEY_LEFT_SHIFT: return "shift";
+        case GLFW_KEY_ESCAPE: return "escape"; case GLFW_KEY_SPACE: return "space"; case GLFW_KEY_ENTER: return "enter"; case GLFW_KEY_LEFT_SHIFT: return "shift";
         case GLFW_KEY_LEFT_CONTROL: return "ctrl"; case GLFW_KEY_LEFT_ALT: return "alt"; case GLFW_KEY_TAB: return "tab"; case GLFW_KEY_BACKSPACE: return "backspace";
         case GLFW_KEY_PAGE_UP: return "pageup"; case GLFW_KEY_PAGE_DOWN: return "pagedown"; case GLFW_KEY_HOME: return "home"; case GLFW_KEY_END: return "end"; case GLFW_KEY_INSERT: return "insert"; case GLFW_KEY_DELETE: return "delete";
         case GLFW_KEY_COMMA: return "comma"; case GLFW_KEY_PERIOD: return "period"; case GLFW_KEY_SLASH: return "slash"; case GLFW_KEY_SEMICOLON: return "semicolon"; case GLFW_KEY_MINUS: return "minus"; case GLFW_KEY_EQUAL: return "equal";
@@ -259,6 +260,8 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     int wx = 100, wy = 100, ww = 1280, wh = 720;
     std::vector<int> prev;
     size_t shown = 0;
+    bool held = false;
+    float heldAt[2] = {};
     const float keep = proj["settings"]["keep_fps"].num() > 0 ? 1 / (float)proj["settings"]["keep_fps"].num() : 0;
     while (!glfwWindowShouldClose(win)) {
         glfwPollEvents();
@@ -266,7 +269,8 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         float dt = std::chrono::duration<float>(now - last).count();
         last = now;
         auto just = [&](int k) { return std::count(g_pressed.begin(), g_pressed.end(), k) && !std::count(prev.begin(), prev.end(), k); };
-        if (just(GLFW_KEY_ESCAPE)) break;
+        if ((eng.escapeQuits() && just(GLFW_KEY_ESCAPE)) || eng.wantsQuit()) break;
+        if (const int how = eng.mouseLocked() && glfwGetWindowAttrib(win, GLFW_FOCUSED) ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL; glfwGetInputMode(win, GLFW_CURSOR) != how) { glfwSetInputMode(win, GLFW_CURSOR, how); held = false; }
         if (just(GLFW_KEY_F11) || wantFull) {
             wantFull = false;
             full = !full;
@@ -293,6 +297,13 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
             in.mouseX = (float)(mx * fbw / std::max(1, winw)); in.mouseY = (float)(my * fbh / std::max(1, winh));
             for (int b = 0; b < 3; b++) in.mouse[b] = glfwGetMouseButton(win, b) == GLFW_PRESS;
             in.wheel = std::exchange(g_wheel, 0.0f);
+            if (glfwGetInputMode(win, GLFW_CURSOR) == GLFW_CURSOR_DISABLED) {
+                in.relative = true;
+                if (held) { in.moveX = in.mouseX - heldAt[0]; in.moveY = in.mouseY - heldAt[1]; }
+                heldAt[0] = in.mouseX; heldAt[1] = in.mouseY;
+                held = true;
+                in.mouseX = (float)fbw / 2; in.mouseY = (float)fbh / 2;
+            }
         }
         readSticks(in);
         if (fbw > 0 && fbh > 0) {
@@ -454,6 +465,20 @@ static int runEditor(std::string path, std::string api, bool phone) {
         shell.phone = phone;
         if (const char* e = phone ? getenv("VXE_EDGES") : nullptr) sscanf(e, "%f,%f,%f,%f", &shell.edge[0], &shell.edge[1], &shell.edge[2], &shell.edge[3]);       // tests: a phone with a hole in its glass
         shell.controls = readSticks;
+        shell.hold = [win](bool on, float& dx, float& dy) {
+            static double at[2];
+            static bool was = false;
+            const bool now = on && glfwGetWindowAttrib(win, GLFW_FOCUSED);
+            if (now != was) { glfwSetInputMode(win, GLFW_CURSOR, now ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL); glfwGetCursorPos(win, &at[0], &at[1]); }
+            was = now;
+            dx = dy = 0;
+            if (!now) return false;
+            double x, y;
+            glfwGetCursorPos(win, &x, &y);
+            dx = (float)((x - at[0]) / (double)shell.scale); dy = (float)((y - at[1]) / (double)shell.scale);
+            at[0] = x; at[1] = y;
+            return true;
+        };
         shell.title = [win](const std::string& t) { glfwSetWindowTitle(win, t.c_str()); };
         float cs = 1, csy = 1;
         glfwGetWindowContentScale(win, &cs, &csy);
@@ -570,6 +595,35 @@ int main(int argc, char** argv) {
         }
         fprintf(stderr, "%s\n", err.c_str());
         return 1;
+    }
+    if (!args.empty() && args[0] == "--plugin") {
+        // --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file | remove project.vxp id
+        if (!exeDir.empty() && !fs::exists("examples/plugins", ec)) for (std::string& a : args) if (a[0] != '-' && fs::exists(fs::u8path(a), ec)) a = utf8(fs::absolute(fs::u8path(a), ec));
+        if (args.size() > 3 && args[1] == "pack") args[3] = utf8(fs::absolute(fs::u8path(args[3]), ec));
+        if (!exeDir.empty()) fs::current_path(exeDir, ec);
+        const std::string what = args.size() > 1 ? args[1] : "";
+        std::string err;
+        std::vector<shop::Offer> all = shop::here();
+        plugins::Package p;
+        if (what == "list") {
+            if (args.size() > 2 && args[2] == "--online") err = shop::ask(all);
+            for (const shop::Offer& o : all) printf("%-18s %-6s %-12s %s%s\n", o.info["id"].str().c_str(), o.info["version"].str().c_str(), o.info["category"].str().c_str(), o.info["name"].str().c_str(), o.folder.empty() ? "  (online)" : "");
+        } else if (what == "check" && args.size() > 2) { if ((err = plugins::read(args[2], p)).empty()) printf("%s %s: %d files, %.1f KB\n", p.info["id"].str().c_str(), p.info["version"].str().c_str(), (int)p.files.size(), (double)p.size() / 1024); }
+        else if (what == "pack" && args.size() > 3) { if ((err = plugins::read(args[2], p)).empty()) err = plugins::pack(p, args[3]); }
+        else if ((what == "add" || what == "remove") && args.size() > 3) {
+            Json proj;
+            if (project::load(args[2], proj, err)) {
+                std::vector<const shop::Offer*> need;
+                std::vector<plugins::Result> done;
+                if (what == "remove") done.push_back(plugins::remove(proj, args[2], args[3]));
+                else if (fs::exists(fs::u8path(args[3]), ec)) { if ((err = plugins::read(args[3], p)).empty()) done.push_back(plugins::add(proj, args[2], p)); }
+                else if ((err = shop::withNeeds(all, proj, args[3], need)).empty()) for (const shop::Offer* o : need) if (err.empty() && (err = plugins::read(o->folder, p)).empty()) done.push_back(plugins::add(proj, args[2], p));
+                for (const auto& r : done) { for (const std::string& n : r.notes) printf("%s\n", n.c_str()); if (err.empty()) err = r.error; }
+                if (err.empty()) project::save(args[2], proj, err);
+            }
+        } else err = "Usage: vxengine --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file | remove project.vxp id";
+        if (!err.empty()) fprintf(stderr, "%s\n", err.c_str());
+        return err.empty() ? 0 : 1;
     }
     if (!args.empty() && args[0] == "--film") return makeFilm({args.begin() + 1, args.end()});
     if (!args.empty() && args[0] == "--mcp") {
