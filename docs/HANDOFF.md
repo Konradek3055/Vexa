@@ -175,6 +175,12 @@ Next: the checklist in `docs/ROADMAP.md`, section 1b (features first, then speed
   `arg<ObjX>(value)`, never with a plain cast; it asks for the size of a container after everything that may run code of the program. For the GC:
   `-DVX_GC_VERIFY -DVX_GC_STRESS=100` with ASan.
 
+- **December 24–25, 2026:** finding the way (`navigation.cpp`, `walk.cpp`), nothing drawn behind walls (`src/render/hidden.cpp`; `VXE_DRAW_ALL=1 shot …` draws everything: the
+  picture has to be the same), breaking objects (`shatter.cpp`), saved games (`saves.cpp`, VX part in the prelude of `engine.cpp`), hands, heads and feet (`limbs.cpp`), a search over
+  files, code and all scenes and a brush for objects in the editor, `cProfile` (`native_prof.cpp`) and `turtle`. All texts of the interface are in a professional tone; the owner
+  wants new ones so too. The old Polish wording is the language `pl-dawny`.
+- **Ideas not begun:** textures loaded by distance, `trace` (needs line events in the VM), flat navigation for 2D games.
+
 ## 5. Build and test
 
 Windows: `build.bat` (Visual Studio 2022 or 2026 with C++) gives `out\VXEngine\vxengine.exe` and `vx.exe`.

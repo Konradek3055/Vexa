@@ -1017,8 +1017,6 @@
   "Selected objects: %d": "Objetos seleccionados: %d",
   "Ungroup": "Desagrupar",
   "Align to the last selected object": "Alinear con el último objeto seleccionado",
-  "Minimum edge": "Borde mínimo",
-  "Maximum edge": "Borde máximo",
   "Copies": "Copias",
   "Step": "Paso",
   "Rotation per copy": "Rotación por copia",
@@ -1233,6 +1231,11 @@
   "Color grading": "Corrección de color",
   "Distribute": "Distribuir",
   "Rename all": "Renombrar",
-  "Copied": "Copiado"
+  "Copied": "Copiado",
+  "Object brush": "Pincel de objetos",
+  "Paint copies in the scene": "Pintar copias en la escena",
+  "Spacing": "Separación",
+  "Drag over the scene to place copies of the selected objects. Ctrl: erase, [ and ]: brush size, Esc: exit": "Arrastre sobre la escena para colocar copias de los objetos seleccionados. Ctrl: borrar, [ y ]: tamaño del pincel, Esc: salir",
+  "Maximum": "Máximo"
  }
 }

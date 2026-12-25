@@ -1017,8 +1017,6 @@
   "Selected objects: %d": "Вибрані об'єкти: %d",
   "Ungroup": "Розгрупувати",
   "Align to the last selected object": "Вирівняти за останнім вибраним об’єктом",
-  "Minimum edge": "Мінімальний край",
-  "Maximum edge": "Максимальний край",
   "Copies": "Копії",
   "Step": "Крок",
   "Rotation per copy": "Обертання на копію",
@@ -1233,6 +1231,11 @@
   "Color grading": "Корекція кольору",
   "Distribute": "Рознести",
   "Rename all": "Перейменувати",
-  "Copied": "Скопійовано"
+  "Copied": "Скопійовано",
+  "Object brush": "Пензель об’єктів",
+  "Paint copies in the scene": "Малювати копії у сцені",
+  "Spacing": "Відстань",
+  "Drag over the scene to place copies of the selected objects. Ctrl: erase, [ and ]: brush size, Esc: exit": "Проводьте по сцені, щоб розміщувати копії вибраних об’єктів. Ctrl: стирання, [ та ]: розмір пензля, Esc: вихід",
+  "Maximum": "Максимум"
  }
 }

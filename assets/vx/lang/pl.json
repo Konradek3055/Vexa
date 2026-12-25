@@ -1017,9 +1017,7 @@
   "Selected objects: %d": "Zaznaczone obiekty: %d",
   "Ungroup": "Rozgrupuj",
   "Align to the last selected object": "Wyrównaj do ostatnio zaznaczonego obiektu",
-  "Minimum edge": "Krawędź minimalna",
-  "Maximum edge": "Krawędź maksymalna",
-  "Copies": "Liczba kopii",
+  "Copies": "Kopie",
   "Step": "Krok",
   "Rotation per copy": "Obrót na kopię",
   "Scatter copies on the ground": "Rozmieść kopie losowo na podłożu",
@@ -1233,6 +1231,11 @@
   "Color grading": "Korekcja barw",
   "Distribute": "Rozłóż",
   "Rename all": "Zmień nazwy",
-  "Copied": "Skopiowano"
+  "Copied": "Skopiowano",
+  "Object brush": "Pędzel obiektów",
+  "Paint copies in the scene": "Maluj kopie w scenie",
+  "Spacing": "Odstęp",
+  "Drag over the scene to place copies of the selected objects. Ctrl: erase, [ and ]: brush size, Esc: exit": "Przeciągaj po scenie, aby rozmieszczać kopie zaznaczonych obiektów. Ctrl: usuwanie, [ i ]: rozmiar pędzla, Esc: wyjście",
+  "Maximum": "Maksimum"
  }
 }

@@ -526,7 +526,7 @@ void Editor::sceneView(float dt) {
     }
     // ---- handles and picking
     bool gizmoHot = false;
-    const bool shaping = !flying && !orbiting && !panning && terrainBrush(mx, my, (float)w, (float)h, hovered, dt);
+    const bool shaping = !flying && !orbiting && !panning && (strew.on ? strewBrush(mx, my, (float)w, (float)h, hovered) : terrainBrush(mx, my, (float)w, (float)h, hovered, dt));
     if (shaping) gizmoHot = true;
     else if (!play && selected && !terrainOn() && !flying && !orbiting) gizmoHot = gizmo(origin.x, origin.y, mx, my, (float)w, (float)h, hovered, false);
     if (!shell.phone && !play && hovered && !flying && !orbiting && gizmoMode != 0 && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !gizmoHot) {

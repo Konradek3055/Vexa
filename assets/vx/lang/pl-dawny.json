@@ -501,8 +501,6 @@
   "The scene has reached the maximum number of objects": "Za dużo obiektów w jednej scenie",
   "No ground was found below the object": "Pod spodem nie ma ziemi",
   "Align to the last selected object": "Wyrównaj do ostatnio zaznaczonego",
-  "Minimum edge": "Od dołu",
-  "Maximum edge": "Od góry",
   "Copies": "Kopie",
   "Rotation per copy": "Obrót",
   "Scatter copies on the ground": "Rozsyp kopie po ziemi",
@@ -645,6 +643,7 @@
   "Image and ray tracing": "Obraz i promienie",
   "+ Blocks": "+ Klocki",
   "Distribute": "Odstępy",
-  "Rename all": "Nazwij je"
+  "Rename all": "Nazwij je",
+  "Maximum": "Od góry"
  }
 }

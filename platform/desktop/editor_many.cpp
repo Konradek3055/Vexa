@@ -459,6 +459,99 @@ void Editor::scatterCopies(int count, float radius, bool turn, float least, floa
     status(T("New objects: ") + std::to_string(all.size()));
 }
 
+void Editor::strewBegin() {
+    if (play || !selected) return;
+    const auto top = chosenTop();
+    V3 lo, hi;
+    if (top.empty() || !boundsOf(top[0], lo, hi)) return;
+    strew.from = Json::array();
+    for (int id : top) strew.from.push(takeObjects({id}, false));
+    strew.below = v3(strew.from[0][0]["pos"]).y - lo.y;
+    strew.gap = std::clamp(std::max(hi.x - lo.x, hi.z - lo.z) * 1.35f, 0.1f, 50.0f);
+    strew.without = withChildren(top);
+    strew.made.clear();
+    strew.group = 0;
+    strew.scene = sceneName;
+    strew.on = true;
+    terrainTool = 0;
+}
+
+/** The brush that paints copies, in the scene view. true: the mouse belongs to it. */
+bool Editor::strewBrush(float mx, float my, float vw, float vh, bool hovered) {
+    brushRing.clear();
+    if (play || strew.scene != sceneName) { strew.on = strew.busy = false; return false; }
+    const ImGuiIO& io = ImGui::GetIO();
+    if (hovered && !io.WantTextInput) {
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) strew.radius = std::max(0.2f, strew.radius / 1.15f);
+        if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) strew.radius = std::min(100.0f, strew.radius * 1.15f);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { strew.on = false; }
+    }
+    V3 o, d, hit, n(0, 1, 0);
+    mouseRay(mx, my, vw, vh, o, d);
+    const bool found = hovered && edit->surface(o, d, strew.without, hit, n);
+    const bool erase = io.KeyCtrl;
+    if (found) for (int i = 0; i < 48; i++) {
+        V3 p[2];
+        for (int k = 0; k < 2; k++) { const float a = 6.2831853f * (float)(i + k) / 48; p[k] = hit + V3(std::cos(a) * strew.radius, 0.06f, std::sin(a) * strew.radius); }
+        brushRing.push_back({p[0], p[1]});
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || shell.fingers >= 2) {
+        if (strew.busy && strew.changed) snapshot();
+        strew.busy = strew.changed = false;
+        return found && !io.KeyAlt;
+    }
+    if (!strew.busy) { if (!found || io.KeyAlt || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return found && !io.KeyAlt; strew.busy = true; }
+    if (!found) return true;
+    // somebody may have undone or deleted some of them
+    const auto at = objects();
+    std::erase_if(strew.made, [&](const auto& m) { return !at.count(m.first); });
+    if (strew.group && !at.count(strew.group)) strew.group = 0;
+    if (erase) {
+        std::vector<int> gone;
+        std::erase_if(strew.made, [&](const auto& m) { if (std::hypot(m.second.x - hit.x, m.second.z - hit.z) > strew.radius) return false; gone.push_back(m.first); return true; });
+        if (gone.empty()) return true;
+        std::set<int> all = withChildren(gone);
+        edit->removeEntities(std::vector<int>(all.begin(), all.end()));
+        auto& list = sceneJson().ref("entities").items();
+        std::erase_if(list, [&](const Json& e) { return all.count((int)e["id"].num()) > 0; });
+        changes++;
+        strew.changed = true;
+        return true;
+    }
+    static std::mt19937 rng(std::random_device{}());
+    std::uniform_real_distribution<float> any(0, 1);
+    for (int tries = 0; tries < 6; tries++) {
+        const float a = any(rng) * 6.2831853f, r = strew.radius * std::sqrt(any(rng));
+        V3 p(hit.x + std::cos(a) * r, 0, hit.z + std::sin(a) * r), ground, up(0, 1, 0);
+        if (std::any_of(strew.made.begin(), strew.made.end(), [&](const auto& m) { return std::hypot(m.second.x - p.x, m.second.z - p.z) < strew.gap; })) continue;
+        const float high = strew.radius * 2 + 2;
+        if (!edit->surface(V3(p.x, hit.y + high, p.z), V3(0, -1, 0), strew.without, ground, up, high * 2)) continue;
+        if (up.y < 0.35f) continue;                                          // a wall
+        if (!strew.group) {
+            Json g = project::newEntity(proj, "cube");
+            strew.group = (int)g["id"].num();
+            g.set("name", "Group " + std::to_string(strew.group));
+            g.set("visible", false); g.set("shadow", false); g.set("group", true); g.set("body", "none"); g.set("pos", arr(V3()));
+            sceneJson().ref("entities").push(g);
+            edit->addEntityJson(g);
+        }
+        const Json& from = strew.from[(int)(any(rng) * 0.9999f * (float)strew.from.size())];
+        const float k = strew.size[0] + (strew.size[1] - strew.size[0]) * any(rng);
+        for (int id : putObjects(from, [&](Json& e, bool first) {
+            if (!first) return;
+            V3 rot = v3(e["rot"]);
+            if (strew.turn) rot.y += any(rng) * 360;
+            if (strew.lean) { const float w = std::atan2(up.x, up.z) * 57.29578f; rot = eulerFrom(M4::rotate(V3(std::acos(std::clamp(up.y, -1.0f, 1.0f)) * 57.29578f, w, 0)) * M4::rotate(V3(0, -w, 0)) * M4::rotate(rot)); }
+            e.set("pos", arr(V3(ground.x, ground.y + strew.below * k, ground.z)));
+            e.set("rot", arr(rot));
+            e.set("scale", arr(v3(e["scale"], 1) * k));
+            e.set("parent", strew.group);
+            e.remove("prefab");
+        })) { strew.made.push_back({id, V3(p.x, 0, p.z)}); for (int c : withChildren({id})) strew.without.insert(c); strew.changed = true; }
+    }
+    return true;
+}
+
 void Editor::arrangeWindow() {
     if (!showArrange) return;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -482,10 +575,10 @@ void Editor::arrangeWindow() {
         ImGui::PushID(a);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(axes[a]);
-        const char* const to[] = {"Minimum edge", "Middle", "Maximum edge"};
-        for (int k = 0; k < 3; k++) { ImGui::SameLine(k ? 0 : 26, 4); if (ImGui::Button(L(to[k]), ImVec2(70, 0))) lineUp(a, k - 1); }
+        const char* const to[] = {"Minimum", "Middle", "Maximum"};
+        for (int k = 0; k < 3; k++) { ImGui::SameLine(k ? 0 : 26, 4); if (ImGui::Button(L(to[k]), ImVec2(80, 0))) lineUp(a, k - 1); }
         ImGui::SameLine(0, 4);
-        if (ImGui::Button("Distribute", ImVec2(82, 0))) evenGaps(a);
+        if (ImGui::Button("Distribute", ImVec2(90, 0))) evenGaps(a);
         ImGui::PopID();
     }
     ImGui::EndDisabled();
@@ -537,6 +630,19 @@ void Editor::arrangeWindow() {
     ImGui::SameLine();
     ImGui::Checkbox("Align to surface", &lean);
     if (ImGui::Button("Scatter", ImVec2(w, 0))) scatterCopies(many, radius, spin, size[0], size[1], lean);
+    ImGui::SeparatorText(T("Object brush"));
+    if (ImGui::Checkbox("Paint copies in the scene", &strew.on) && strew.on) { strew.on = false; strewBegin(); }
+    if (strew.on) {
+        ImGui::SetNextItemWidth(w - 110); ImGui::SliderFloat("Radius##strew", &strew.radius, 0.2f, 100, "%.1f m", ImGuiSliderFlags_Logarithmic);
+        ImGui::SetNextItemWidth(w - 110); ImGui::SliderFloat("Spacing", &strew.gap, 0.05f, 50, "%.2f m", ImGuiSliderFlags_Logarithmic);
+        ImGui::SetNextItemWidth(w - 110); ImGui::DragFloatRange2(L("Size##strew"), &strew.size[0], &strew.size[1], 0.01f, 0.05f, 10, "%.2f", "%.2f");
+        ImGui::Checkbox("Random rotation##strew", &strew.turn);
+        ImGui::SameLine();
+        ImGui::Checkbox("Align to surface##strew", &strew.lean);
+    }
+    ImGui::PushTextWrapPos(w);
+    ImGui::TextDisabled("Drag over the scene to place copies of the selected objects. Ctrl: erase, [ and ]: brush size, Esc: exit");
+    ImGui::PopTextWrapPos();
     ImGui::SeparatorText(T("Random"));
     static std::mt19937 rng(7);
     std::uniform_real_distribution<float> any(0, 1);

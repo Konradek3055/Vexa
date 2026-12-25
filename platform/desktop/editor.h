@@ -292,6 +292,10 @@ private:
     // ---- several objects (editor_many.cpp)
     std::set<int> also;                               // chosen together with `selected`
     int reveal = 0;                                   // the hierarchy scrolls to it
+    /** A brush that paints copies of what was selected when it was turned on: trees, stones, lamps. */
+    struct Strew { bool on = false, busy = false, changed = false, turn = true, lean = false; Json from; float below = 0, radius = 5, gap = 2, size[2] = {0.8f, 1.2f}; int group = 0; std::set<int> without; std::vector<std::pair<int, V3>> made; std::string scene; } strew;
+    void strewBegin();
+    bool strewBrush(float mx, float my, float vw, float vh, bool hovered);
     bool showArrange = false, manyTaps = false, touched = false;
     double lookedAt = 0;
     void selectThese(const std::vector<int>& ids);
