@@ -1,0 +1,1046 @@
+{
+ "format": "vx-project",
+ "version": 1,
+ "name": "Night watch",
+ "settings": {
+  "start_scene": "main"
+ },
+ "assets": {},
+ "graphs": {},
+ "scripts": {
+  "main.vx": "# Night watch: take the three crystals and get to the green place without being caught.\n# The guards are the ready-made bot (bot.vx); their numbers are custom fields in the Inspector.\nover = \"\"\nagain = 0\n\ndef start():\n    use_pad(True)\n    navigation()                                    # the guards find their way round the walls\n\ndef update(dt):\n    global again\n    p = find(\"Player\")\n    camera(p.x, 12.5, p.z + 8, p.x, 0.8, p.z - 0.6, fov=50)\n    if not over and p.health <= 0: finish(\"Caught\")\n    if over:\n        again += dt\n        if again > 1.2 and (pressed(\"space\") or taps()): load_scene(\"main\")\n\ndef finish(what):\n    global over\n    over = what\n    p = find(\"Player\")\n    p.vx = p.vz = 0\n    for g in with_tag(\"guard\"): g.stop_walking()\n    sfx(\"coin\" if what == \"Escaped\" else \"lose\")\n\ndef draw():\n    p = find(\"Player\")\n    left = len(with_tag(\"crystal\"))\n    text(f\"Crystals: {3 - left}/3\", 16, 14, 22, \"white\")\n    rect(16, 46, 160, 10, \"#00000080\")\n    rect(16, 46, 1.6 * max(p.health, 0), 10, \"#ff6b57\" if p.health < 40 else \"#7be08a\")\n    if left == 0 and not over: text(\"Now to the green place\", 16, 64, 16, \"#7dffb0\")\n    if any(getattr(g, \"state\", \"\") == \"chase\" for g in with_tag(\"guard\")) and not over: text(\"They have seen you!\", width() / 2, 40, 22, \"#ff8a70\", align=\"center\")\n    if over:\n        rect(0, 0, width(), height(), \"#000000a0\")\n        text(over, width() / 2, height() / 2 - 30, 44, \"white\", align=\"center\")\n        text(\"Space or a tap: again\", width() / 2, height() / 2 + 26, 18, \"#c8d0dc\", align=\"center\")\n",
+  "player.vx": "import math\n\nclass Player(Behaviour):\n    \"\"\"Walks quietly; with Shift (or B) it runs, and guards hear that.\"\"\"\n    def start(self):\n        self.entity.play(0)\n\n    def update(self, dt):\n        e = self.entity\n        if over: return\n        p = pad()\n        speed = 4.6 if p[\"b\"] or key(\"shift\") else 2.6\n        e.vx, e.vz = p[\"x\"] * speed, p[\"y\"] * speed\n        moves = math.hypot(e.vx, e.vz)\n        e.play(0, speed=moves / 1.6)\n        if moves > 0.2:\n            turn = (math.degrees(math.atan2(e.vx, e.vz)) - e.ry + 180) % 360 - 180\n            e.ry += turn * min(1, dt * 12)\n",
+  "things.vx": "import math\n\nclass Crystal(Behaviour):\n    def update(self, dt):\n        e = self.entity\n        e.ry += 90 * dt\n        e.y = 0.9 + math.sin(time() * 2 + e.x) * 0.12\n        if e.distance(find(\"Player\")) < 1.3:\n            emit(e.x, e.y, e.z, count=40, color=\"#6fe3ff\", speed=4)\n            sfx(\"coin\")\n            e.destroy()\n\nclass Exit(Behaviour):\n    def update(self, dt):\n        ready = not with_tag(\"crystal\")\n        self.entity.emissive = 2.5 + math.sin(time() * 4) if ready else 0.2\n        if ready and not over and self.entity.distance(find(\"Player\")) < 1.7: finish(\"Escaped\")\n\nclass Torch(Behaviour):\n    \"\"\"The light a guard carries shows where he looks: yellow, orange while he searches, red when he runs after you.\"\"\"\n    def update(self, dt):\n        e, g = self.entity, find(self.entity.guard)\n        f = g.forward()\n        e.x, e.y, e.z = g.x + f[0] * 0.4, 1.6, g.z + f[2] * 0.4\n        e.rx, e.ry = 22, g.ry\n        e.color = {\"chase\": \"#ff5a40\", \"search\": \"#ffb14d\"}.get(getattr(g, \"state\", \"\"), \"#fff0c8\")\n        g.play(0, speed=math.hypot(g.vx, g.vz) / 1.7)\n",
+  "bot.vx": "# A guard: it walks about, sees and hears its target, follows it, strikes, flees when badly hurt and goes home again.\n# The numbers in start() can be changed for every object: they are custom fields in the Inspector.\nimport math\nimport random\n\nclass Bot(Behaviour):\n    def start(self):\n        e = self.entity\n        field = lambda name, value: getattr(e, name, value)\n        self.target_name = field(\"target\", \"Player\")      # name or tag of what it hunts\n        self.walk_speed = field(\"walk_speed\", 2)                    # metres per second while it walks about\n        self.run_speed = field(\"run_speed\", 4.5)\n        self.sight = field(\"sight\", 14)                   # how far it sees (m)\n        self.view_angle = field(\"view_angle\", 120)        # degrees\n        self.hearing = field(\"hearing\", 6)                # how far it hears somebody who runs (m)\n        self.reach_ = field(\"attack_range\", 1.8)\n        self.damage = field(\"damage\", 10)\n        self.pause = field(\"attack_pause\", 1.0)\n        self.patrol = field(\"patrol\", 8)                  # how far from home it walks (m), 0: it stands guard\n        self.flee_below = field(\"flee_below\", 20)         # flees with less health than this\n        if not hasattr(e, \"health\"): e.health = 100\n        if not navigation_ready(): navigation()\n        self.home = (e.x, e.y, e.z)\n        self.facing = e.ry\n        self.state = \"\"\n        self.last_seen = self.home\n        self.until = self.next_hit = self.next_look = 0.0\n        self.was = None\n        self.noticed = False\n        self.change(\"guard\")\n\n    def update(self, dt):\n        e = self.entity\n        self.dt = dt\n        if time() >= self.next_look:                      # looking around eight times a second is enough\n            self.next_look = time() + 0.125\n            target = self.target()\n            self.noticed = target is not None and self.notices(target)\n            if self.noticed: self.last_seen = (target.x, target.y, target.z)\n        target = self.was if self.was is not None and self.was.exists() else None\n        if self.state != \"flee\" and e.health < self.flee_below and target is not None and self.noticed: self.change(\"flee\")\n        getattr(self, \"do_\" + self.state)(target)\n\n    # ---- what it does; every state has a function\n    def do_guard(self, target):\n        if self.noticed: return self.change(\"chase\")\n        if self.entity.is_walking() or time() < self.until: return\n        if self.patrol > 0:\n            a, r = random.uniform(0, math.tau), self.patrol * math.sqrt(random.random())\n            spot = nearest_place((self.home[0] + math.cos(a) * r, self.home[1], self.home[2] + math.sin(a) * r), 3)\n            if spot: self.entity.walk_to(spot, self.walk_speed)\n        self.until = time() + random.uniform(1.5, 4)\n\n    def do_chase(self, target):\n        e = self.entity\n        if target is None: return self.change(\"return\")\n        if not self.noticed: return self.change(\"search\")\n        if e.distance(target) <= self.reach_:\n            if e.is_walking(): e.stop_walking()\n            self.turn_to(target)\n            if time() >= self.next_hit:\n                self.next_hit = time() + self.pause\n                self.attack(target)\n        elif not e.is_walking():\n            e.walk_to(target, self.run_speed, stop=self.reach_ * 0.8)\n\n    def do_search(self, target):\n        \"\"\"Goes to where it saw the target last and looks around.\"\"\"\n        if self.noticed: return self.change(\"chase\")\n        if self.entity.is_walking(): self.until = time() + 3\n        elif time() < self.until: self.entity.ry += 90 * self.dt\n        else: self.change(\"return\")\n\n    def do_flee(self, target):\n        if target is None or self.entity.distance(target) > self.sight * 1.5: return self.change(\"return\")\n        if self.entity.is_walking(): return\n        e = self.entity\n        away = math.atan2(e.x - target.x, e.z - target.z) + random.uniform(-0.8, 0.8)\n        spot = nearest_place((e.x + math.sin(away) * 8, e.y, e.z + math.cos(away) * 8), 4)\n        if spot: e.walk_to(spot, self.run_speed)\n\n    def do_return(self, target):\n        if self.noticed and self.entity.health >= self.flee_below: return self.change(\"chase\")\n        if not self.entity.is_walking(): self.change(\"guard\")\n\n    def change(self, state):\n        e = self.entity\n        self.state = state\n        e.stop_walking()\n        self.until = time() + (3 if state == \"search\" else 0)\n        if state == \"search\": e.walk_to(self.last_seen, self.run_speed)\n        if state == \"return\" and e.distance(*self.home) > 1.5: e.walk_to(self.home, self.walk_speed)\n        e.state = state                                    # other scripts can read it\n        self.on_state(state)\n\n    # ---- what it notices\n    def target(self):\n        t = self.was\n        if t is not None and t.exists(): return t\n        self.was = find(self.target_name) or next((o for o in entities() if getattr(o, \"tag\", None) == self.target_name), None)\n        return self.was\n\n    def notices(self, t):\n        e = self.entity\n        far = e.distance(t)\n        if far < self.hearing and math.hypot(t.vx, t.vz) > 3: return True\n        if far > self.sight: return False\n        if self.state != \"chase\" and far > 1.5:            # who is being chased is not lost by a turn of the head\n            f = e.forward()\n            way = math.degrees(math.atan2(t.x - e.x, t.z - e.z) - math.atan2(f[0], f[2]))\n            if abs((way + 180) % 360 - 180) > self.view_angle / 2: return False\n        up = 0.5\n        d = (t.x - e.x, t.y - e.y, t.z - e.z)\n        hit = raycast(e.x, e.y + up, e.z, *d, far + 1, ignore=e)\n        return hit is None or hit[\"entity\"] is t or hit[\"distance\"] >= far\n\n    def turn_to(self, t):\n        self.entity.ry = math.degrees(math.atan2(t.x - self.entity.x, t.z - self.entity.z))\n\n    # ---- change these for your game\n    def attack(self, target):\n        \"\"\"It strikes. Takes health from the target and tells everybody.\"\"\"\n        if hasattr(target, \"health\"): target.health -= self.damage\n        broadcast(\"bot_attack\", target)\n\n    def on_state(self, state):\n        \"\"\"Here an animation or a sound may start: self.entity.play(\"Run\")\"\"\"\n\n"
+ },
+ "scenes": {
+  "main": {
+   "environment": {
+    "sky_top": "#101a30",
+    "sky_bottom": "#2a3a5c",
+    "sun": [
+     -0.4,
+     -0.8,
+     -0.3
+    ],
+    "sun_color": "#9db8ff",
+    "sun_power": 0.55,
+    "ambient": "#37435f",
+    "fog": [
+     "#131b2c",
+     30,
+     90
+    ],
+    "shadows": true,
+    "shadow_size": 40,
+    "bloom": 0.5,
+    "camera": {
+     "pos": [
+      -18,
+      14,
+      26
+     ],
+     "target": [
+      -10,
+      0,
+      8
+     ],
+     "fov": 50
+    }
+   },
+   "entities": [
+    {
+     "id": 1,
+     "name": "Ground",
+     "shape": "cube",
+     "pos": [
+      0,
+      -0.5,
+      0
+     ],
+     "scale": [
+      44,
+      1,
+      44
+     ],
+     "color": "#8a939c",
+     "pattern": "tiles",
+     "pattern_scale": 2.5,
+     "pattern_color": "#2b303a90",
+     "body": "static",
+     "roughness": 0.85
+    },
+    {
+     "id": 2,
+     "name": "Wall 1",
+     "shape": "cube",
+     "pos": [
+      0,
+      1.6,
+      -22
+     ],
+     "scale": [
+      44.6,
+      3.2,
+      0.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 3,
+     "name": "Wall 2",
+     "shape": "cube",
+     "pos": [
+      0,
+      1.6,
+      22
+     ],
+     "scale": [
+      44.6,
+      3.2,
+      0.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 4,
+     "name": "Wall 3",
+     "shape": "cube",
+     "pos": [
+      -22,
+      1.6,
+      0
+     ],
+     "scale": [
+      0.6,
+      3.2,
+      44.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 5,
+     "name": "Wall 4",
+     "shape": "cube",
+     "pos": [
+      22,
+      1.6,
+      0
+     ],
+     "scale": [
+      0.6,
+      3.2,
+      44.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 6,
+     "name": "Wall 5",
+     "shape": "cube",
+     "pos": [
+      -12,
+      1.6,
+      10
+     ],
+     "scale": [
+      0.6,
+      3.2,
+      14
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 7,
+     "name": "Wall 6",
+     "shape": "cube",
+     "pos": [
+      -6,
+      1.6,
+      3
+     ],
+     "scale": [
+      12.6,
+      3.2,
+      0.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 8,
+     "name": "Wall 7",
+     "shape": "cube",
+     "pos": [
+      3,
+      1.6,
+      12
+     ],
+     "scale": [
+      0.6,
+      3.2,
+      12
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 9,
+     "name": "Wall 8",
+     "shape": "cube",
+     "pos": [
+      10,
+      1.6,
+      6
+     ],
+     "scale": [
+      14.6,
+      3.2,
+      0.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 10,
+     "name": "Wall 9",
+     "shape": "cube",
+     "pos": [
+      12,
+      1.6,
+      -4
+     ],
+     "scale": [
+      0.6,
+      3.2,
+      12
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 11,
+     "name": "Wall 10",
+     "shape": "cube",
+     "pos": [
+      2,
+      1.6,
+      -10
+     ],
+     "scale": [
+      14.6,
+      3.2,
+      0.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 12,
+     "name": "Wall 11",
+     "shape": "cube",
+     "pos": [
+      -8,
+      1.6,
+      -8
+     ],
+     "scale": [
+      0.6,
+      3.2,
+      16
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 13,
+     "name": "Wall 12",
+     "shape": "cube",
+     "pos": [
+      -15,
+      1.6,
+      -3
+     ],
+     "scale": [
+      8,
+      3.2,
+      0.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 14,
+     "name": "Wall 13",
+     "shape": "cube",
+     "pos": [
+      16,
+      1.6,
+      14
+     ],
+     "scale": [
+      8,
+      3.2,
+      0.6
+     ],
+     "color": "#8d8478",
+     "pattern": "bricks",
+     "pattern_scale": 1,
+     "pattern_color": "#cfc4b270",
+     "body": "static",
+     "roughness": 0.9
+    },
+    {
+     "id": 15,
+     "name": "Crate 1",
+     "shape": "cube",
+     "pos": [
+      -17,
+      0.8,
+      16
+     ],
+     "scale": [
+      1.6,
+      1.6,
+      1.6
+     ],
+     "rot": [
+      0,
+      -25,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 16,
+     "name": "Crate 2",
+     "shape": "cube",
+     "pos": [
+      -15.3,
+      0.55,
+      16.4
+     ],
+     "scale": [
+      1.1,
+      1.1,
+      1.1
+     ],
+     "rot": [
+      0,
+      12,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 17,
+     "name": "Crate 3",
+     "shape": "cube",
+     "pos": [
+      7,
+      0.7,
+      16
+     ],
+     "scale": [
+      1.4,
+      1.4,
+      1.4
+     ],
+     "rot": [
+      0,
+      -1,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 18,
+     "name": "Crate 4",
+     "shape": "cube",
+     "pos": [
+      17,
+      0.75,
+      9
+     ],
+     "scale": [
+      1.5,
+      1.5,
+      1.5
+     ],
+     "rot": [
+      0,
+      -14,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 19,
+     "name": "Crate 5",
+     "shape": "cube",
+     "pos": [
+      -3,
+      0.7,
+      -4
+     ],
+     "scale": [
+      1.4,
+      1.4,
+      1.4
+     ],
+     "rot": [
+      0,
+      23,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 20,
+     "name": "Crate 6",
+     "shape": "cube",
+     "pos": [
+      5,
+      0.8,
+      -3
+     ],
+     "scale": [
+      1.6,
+      1.6,
+      1.6
+     ],
+     "rot": [
+      0,
+      10,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 21,
+     "name": "Crate 7",
+     "shape": "cube",
+     "pos": [
+      -17,
+      0.75,
+      -12
+     ],
+     "scale": [
+      1.5,
+      1.5,
+      1.5
+     ],
+     "rot": [
+      0,
+      -3,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 22,
+     "name": "Crate 8",
+     "shape": "cube",
+     "pos": [
+      9,
+      0.8,
+      -16
+     ],
+     "scale": [
+      1.6,
+      1.6,
+      1.6
+     ],
+     "rot": [
+      0,
+      -16,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 23,
+     "name": "Crate 9",
+     "shape": "cube",
+     "pos": [
+      17,
+      0.65,
+      -10
+     ],
+     "scale": [
+      1.3,
+      1.3,
+      1.3
+     ],
+     "rot": [
+      0,
+      21,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 24,
+     "name": "Crate 10",
+     "shape": "cube",
+     "pos": [
+      -2,
+      0.7,
+      18.5
+     ],
+     "scale": [
+      1.4,
+      1.4,
+      1.4
+     ],
+     "rot": [
+      0,
+      8,
+      0
+     ],
+     "color": "#a57c4d",
+     "pattern": "wood",
+     "pattern_scale": 1,
+     "body": "static",
+     "roughness": 0.8
+    },
+    {
+     "id": 25,
+     "name": "Lamp 1",
+     "shape": "cylinder",
+     "pos": [
+      -17,
+      3.6,
+      8
+     ],
+     "scale": [
+      0.35,
+      0.12,
+      0.35
+     ],
+     "color": "#ffc27a",
+     "emissive": 5
+    },
+    {
+     "id": 26,
+     "name": "Lamp light 1",
+     "light": "point",
+     "visible": false,
+     "pos": [
+      -17,
+      3.3,
+      8
+     ],
+     "color": "#ffc27a",
+     "intensity": 5,
+     "range": 14
+    },
+    {
+     "id": 27,
+     "name": "Lamp 2",
+     "shape": "cylinder",
+     "pos": [
+      8,
+      3.6,
+      17
+     ],
+     "scale": [
+      0.35,
+      0.12,
+      0.35
+     ],
+     "color": "#ffc27a",
+     "emissive": 5
+    },
+    {
+     "id": 28,
+     "name": "Lamp light 2",
+     "light": "point",
+     "visible": false,
+     "pos": [
+      8,
+      3.3,
+      17
+     ],
+     "color": "#ffc27a",
+     "intensity": 5,
+     "range": 14
+    },
+    {
+     "id": 29,
+     "name": "Lamp 3",
+     "shape": "cylinder",
+     "pos": [
+      17,
+      3.6,
+      0
+     ],
+     "scale": [
+      0.35,
+      0.12,
+      0.35
+     ],
+     "color": "#9cc4ff",
+     "emissive": 5
+    },
+    {
+     "id": 30,
+     "name": "Lamp light 3",
+     "light": "point",
+     "visible": false,
+     "pos": [
+      17,
+      3.3,
+      0
+     ],
+     "color": "#9cc4ff",
+     "intensity": 5,
+     "range": 14
+    },
+    {
+     "id": 31,
+     "name": "Lamp 4",
+     "shape": "cylinder",
+     "pos": [
+      -14,
+      3.6,
+      -17
+     ],
+     "scale": [
+      0.35,
+      0.12,
+      0.35
+     ],
+     "color": "#9cc4ff",
+     "emissive": 5
+    },
+    {
+     "id": 32,
+     "name": "Lamp light 4",
+     "light": "point",
+     "visible": false,
+     "pos": [
+      -14,
+      3.3,
+      -17
+     ],
+     "color": "#9cc4ff",
+     "intensity": 5,
+     "range": 14
+    },
+    {
+     "id": 33,
+     "name": "Lamp 5",
+     "shape": "cylinder",
+     "pos": [
+      3,
+      3.6,
+      -5
+     ],
+     "scale": [
+      0.35,
+      0.12,
+      0.35
+     ],
+     "color": "#ffc27a",
+     "emissive": 5
+    },
+    {
+     "id": 34,
+     "name": "Lamp light 5",
+     "light": "point",
+     "visible": false,
+     "pos": [
+      3,
+      3.3,
+      -5
+     ],
+     "color": "#ffc27a",
+     "intensity": 5,
+     "range": 14
+    },
+    {
+     "id": 35,
+     "name": "Lamp 6",
+     "shape": "cylinder",
+     "pos": [
+      14,
+      3.6,
+      -18
+     ],
+     "scale": [
+      0.35,
+      0.12,
+      0.35
+     ],
+     "color": "#7dffb0",
+     "emissive": 5
+    },
+    {
+     "id": 36,
+     "name": "Lamp light 6",
+     "light": "point",
+     "visible": false,
+     "pos": [
+      14,
+      3.3,
+      -18
+     ],
+     "color": "#7dffb0",
+     "intensity": 5,
+     "range": 14
+    },
+    {
+     "id": 37,
+     "name": "Player",
+     "model": "modele/ludzik.glb",
+     "pos": [
+      -18.5,
+      0,
+      19
+     ],
+     "size": [
+      1.7,
+      1.7,
+      1.7
+     ],
+     "color": "#e8f2ff",
+     "body": "character",
+     "script": "Player",
+     "props": {
+      "health": 100
+     }
+    },
+    {
+     "id": 38,
+     "name": "Exit",
+     "shape": "cylinder",
+     "pos": [
+      18.5,
+      0.04,
+      -18.5
+     ],
+     "scale": [
+      3,
+      0.08,
+      3
+     ],
+     "color": "#35e08a",
+     "emissive": 0.2,
+     "script": "Exit"
+    },
+    {
+     "id": 39,
+     "name": "Crystal 1",
+     "shape": "cone",
+     "pos": [
+      -15,
+      0.9,
+      2
+     ],
+     "scale": [
+      0.5,
+      0.9,
+      0.5
+     ],
+     "color": "#6fe3ff",
+     "emissive": 3,
+     "metallic": 0.2,
+     "roughness": 0.1,
+     "script": "Crystal",
+     "tag": "crystal"
+    },
+    {
+     "id": 40,
+     "name": "Crystal 2",
+     "shape": "cone",
+     "pos": [
+      18.5,
+      0.9,
+      18
+     ],
+     "scale": [
+      0.5,
+      0.9,
+      0.5
+     ],
+     "color": "#6fe3ff",
+     "emissive": 3,
+     "metallic": 0.2,
+     "roughness": 0.1,
+     "script": "Crystal",
+     "tag": "crystal"
+    },
+    {
+     "id": 41,
+     "name": "Crystal 3",
+     "shape": "cone",
+     "pos": [
+      7,
+      0.9,
+      -14
+     ],
+     "scale": [
+      0.5,
+      0.9,
+      0.5
+     ],
+     "color": "#6fe3ff",
+     "emissive": 3,
+     "metallic": 0.2,
+     "roughness": 0.1,
+     "script": "Crystal",
+     "tag": "crystal"
+    },
+    {
+     "id": 42,
+     "name": "Guard 1",
+     "model": "modele/ludzik.glb",
+     "pos": [
+      -2,
+      0,
+      8
+     ],
+     "rot": [
+      0,
+      180,
+      0
+     ],
+     "size": [
+      1.8,
+      1.8,
+      1.8
+     ],
+     "color": "#ff9a80",
+     "body": "character",
+     "script": "Bot",
+     "tag": "guard",
+     "props": {
+      "target": "Player",
+      "patrol": 9,
+      "sight": 11,
+      "view_angle": 75,
+      "hearing": 7,
+      "walk_speed": 1.7,
+      "run_speed": 3.9,
+      "damage": 25
+     }
+    },
+    {
+     "id": 43,
+     "name": "Torch 1",
+     "light": "spot",
+     "visible": false,
+     "pos": [
+      -2,
+      1.6,
+      8
+     ],
+     "color": "#fff0c8",
+     "intensity": 26,
+     "range": 15,
+     "spot_angle": 56,
+     "script": "Torch",
+     "props": {
+      "guard": "Guard 1"
+     }
+    },
+    {
+     "id": 44,
+     "name": "Guard 2",
+     "model": "modele/ludzik.glb",
+     "pos": [
+      8,
+      0,
+      1
+     ],
+     "rot": [
+      0,
+      90,
+      0
+     ],
+     "size": [
+      1.8,
+      1.8,
+      1.8
+     ],
+     "color": "#ff9a80",
+     "body": "character",
+     "script": "Bot",
+     "tag": "guard",
+     "props": {
+      "target": "Player",
+      "patrol": 9,
+      "sight": 11,
+      "view_angle": 75,
+      "hearing": 7,
+      "walk_speed": 1.7,
+      "run_speed": 3.9,
+      "damage": 25
+     }
+    },
+    {
+     "id": 45,
+     "name": "Torch 2",
+     "light": "spot",
+     "visible": false,
+     "pos": [
+      8,
+      1.6,
+      1
+     ],
+     "color": "#fff0c8",
+     "intensity": 26,
+     "range": 15,
+     "spot_angle": 56,
+     "script": "Torch",
+     "props": {
+      "guard": "Guard 2"
+     }
+    },
+    {
+     "id": 46,
+     "name": "Guard 3",
+     "model": "modele/ludzik.glb",
+     "pos": [
+      -3,
+      0,
+      -15
+     ],
+     "rot": [
+      0,
+      0,
+      0
+     ],
+     "size": [
+      1.8,
+      1.8,
+      1.8
+     ],
+     "color": "#ff9a80",
+     "body": "character",
+     "script": "Bot",
+     "tag": "guard",
+     "props": {
+      "target": "Player",
+      "patrol": 9,
+      "sight": 11,
+      "view_angle": 75,
+      "hearing": 7,
+      "walk_speed": 1.7,
+      "run_speed": 3.9,
+      "damage": 25
+     }
+    },
+    {
+     "id": 47,
+     "name": "Torch 3",
+     "light": "spot",
+     "visible": false,
+     "pos": [
+      -3,
+      1.6,
+      -15
+     ],
+     "color": "#fff0c8",
+     "intensity": 26,
+     "range": 15,
+     "spot_angle": 56,
+     "script": "Torch",
+     "props": {
+      "guard": "Guard 3"
+     }
+    }
+   ]
+  }
+ }
+}

@@ -3,7 +3,7 @@
 from random import seed, choice, randint, uniform
 import math
 
-NAMES = ["spawn", "body2d", "joint2d", "ground2d", "raycast2d", "gravity2d", "raycast", "joint", "unjoint", "explode", "bodies_in", "navigation", "find_path", "navigation_changed", "nearest_place", "save_game", "load_game", "saved_games", "delete_game", "scene_state", "haze", "clouds", "sky", "sun", "fog", "film", "quality", "upscaling",
+NAMES = ["spawn", "body2d", "joint2d", "ground2d", "raycast2d", "navigation2d", "find_path2d", "gravity2d", "raycast", "joint", "unjoint", "explode", "bodies_in", "navigation", "find_path", "navigation_changed", "nearest_place", "save_game", "load_game", "saved_games", "delete_game", "scene_state", "haze", "clouds", "sky", "sun", "fog", "film", "quality", "upscaling",
          "sky_light", "reflections", "smoothing", "bloom", "vignette", "look", "lens", "ambient_occlusion", "shadows", "camera", "camera_follow", "mark", "emit", "text", "rect", "circle", "line", "sprite", "label", "broadcast",
          "tween", "pick", "gravity", "exposure", "ambient", "use_pad", "screen", "clear2d", "physics_stats", "triangle", "ring", "polygon", "find", "find_tag", "background", "terrain", "ground_height", "water_height"]
 KEYS = ["x", "y", "z", "size", "w", "h", "kind", "shape", "body", "angle", "color", "name", "radius", "length", "anchor", "axis", "limits", "motor", "force", "stiffness", "texture", "model", "collider",

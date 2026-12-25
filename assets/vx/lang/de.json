@@ -1248,6 +1248,8 @@
   "All samples (slowest)": "Alle Abtastungen (am langsamsten)",
   "Reduce load": "Last verringern",
   "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Pausen zwischen den Abtastungen. Der Computer läuft leiser und kühler, das Rendern dauert etwa 60 % länger.",
-  "Stopped. The finished frames are kept: export to the same file to resume": "Angehalten. Die fertigen Bilder bleiben erhalten; zum Fortsetzen in dieselbe Datei exportieren"
+  "Stopped. The finished frames are kept: export to the same file to resume": "Angehalten. Die fertigen Bilder bleiben erhalten; zum Fortsetzen in dieselbe Datei exportieren",
+  "Night watch": "Nachtwache",
+  "Sneak past guards that see, hear and chase; uses the ready-made bot": "An Wachen vorbeischleichen, die sehen, hören und verfolgen; nutzt den fertigen Bot"
  }
 }

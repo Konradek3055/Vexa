@@ -328,7 +328,7 @@ class Guard(Behaviour):
 * `navigation()` without numbers takes the area of everything that stands still. `navigation_ready()` tells whether there is one.
 * In the editor the button *Walkable area* above the scene shows in blue where a figure of the usual size can walk.
 * *Add component → Bot (guard)* gives an object the script `bot.vx`: it walks about, sees and hears its target (a name or a tag), follows it round walls,
-  strikes, flees when badly hurt and goes home. Its numbers are custom fields; what it does is changed in the script. Without it no game has a bot.
+  strikes, flees when badly hurt and goes home. Its numbers are custom fields; what it does is changed in the script. Without it no game has a bot. The template *Night watch* is a small game made of it.
 * Blueprints and blocks have the same under *Finding the way*, with the event *On arrival*.
 * A door has opened, a wall has gone: `navigation_changed(x, z, radius)` looks at that part again.
 * Moving bodies are not walls for it. After `load_scene()` it has to be called again.
@@ -355,6 +355,8 @@ def on_touch2d(a, b):                                              # None is the
   fields `x y angle vx vy spin tag alive`, methods `impulse(x, y)`, `force(x, y)`, `on_ground()`, `touching()`, `destroy()`.
 * `joint2d(a, b=None, kind="hinge" | "distance" | "weld" | "slider", x, y, length, stiffness, motor, force, limits)`; without `b` it is joined to the background.
 * `raycast2d(x, y, x2, y2)`, `gravity2d(x, y)`, `clear2d()`.
+* Games seen from above: `navigation2d(x, y, width, height, cell=16, radius=12)` looks once where one can go (static bodies and lines of `ground2d` are in the way),
+  `find_path2d(x, y, x2, y2, partly=False)` gives the corners of the way round them as `[(x, y), …]`, or `[]`.
 
 ## Sound
 

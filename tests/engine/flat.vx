@@ -75,4 +75,17 @@ def update(dt):
     if frame == 398:
         clear2d()
         check("clear2d() empties the world", not bodies["box"].alive and raycast2d(100, 0, 100, 1000) is None)
+        # a wall with a gap at its lower end: the way goes round, not through; one that can be pushed is not in the way
+        body2d(400, 250, 20, 500, kind="static", tag="wall")
+        body2d(200, 100, 60, 60)
+        n = navigation2d(0, 0, 800, 600, cell=10, radius=12)
+        way = find_path2d(100, 100, 700, 100)
+        check(f"a way in 2D {n} {[(round(x), round(y)) for x, y in way]}", len(way) >= 3 and abs(way[-1][0] - 700) < 10 and abs(way[-1][1] - 100) < 10)
+        check("it keeps away from the wall", max(y for x, y in way) > 510 and all(raycast2d(*way[i], *way[i + 1]) is None or raycast2d(*way[i], *way[i + 1])["body"].tag != "wall" for i in range(len(way) - 1)))
+        body2d(400, 550, 20, 120, kind="static")
+        navigation2d(0, 0, 800, 600, cell=10, radius=12)
+        check("closed: no way", find_path2d(100, 100, 700, 100) == [])
+        part = find_path2d(100, 100, 700, 100, partly=True)
+        check("as near as one gets", part and part[-1][0] < 400)
+        clear2d()
         print("flat: done")

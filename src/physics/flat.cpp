@@ -1,5 +1,7 @@
 #include "flat.h"
 
+#include "../engine/navigation.h"
+
 #include <box2d/box2d.h>
 
 #include <algorithm>
@@ -26,6 +28,9 @@ bool yes(VM& vm, const KwArgs* k, const char* n) { const Value v = kw(k, n); ret
 }  // namespace
 
 struct Flat::World {
+    // ways seen from above: a cell of the game is half a metre there, so that the same distances fit
+    Navigation ways;
+    double cell = 16;
     struct Body {
         ObjInst* inst = nullptr;
         b2BodyId id{};
@@ -50,7 +55,7 @@ struct Flat::World {
         id = b2CreateWorld(&d);
         made = true;
     }
-    void clear() { if (made) b2DestroyWorld(id); made = false; bodies.clear(); grounds.clear(); joints = 0; }
+    void clear() { if (made) b2DestroyWorld(id); made = false; bodies.clear(); grounds.clear(); joints = 0; ways.clear(); }
     ~World() { clear(); }
 
     Body* of(VM& vm, Value v) {
@@ -308,6 +313,56 @@ void Flat::bind(VM& vm) {
         d->set(vm.strv("nx"), Value::num(r.normal.x)); d->set(vm.strv("ny"), Value::num(r.normal.y));
         d->set(vm.strv("distance"), Value::num(b2Distance(p, r.point) * UNIT));
         return Value::obj(d);
+    });
+    // navigation2d(x, y, width, height, cell=16, radius=12): the area from its upper left corner, for games seen from above; what stands still is in the way
+    def("navigation2d", [W](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const auto n = [&](int i, const char* name, double was, double lo, double hi) { const double x = num(vm, argc, a, i, k, name, was); if (!std::isfinite(x)) vm.error(std::string("navigation2d(): ") + name + " is not a number"); return std::clamp(x, lo, hi); };
+        const double x = n(0, "x", 0, -1e6, 1e6), y = n(1, "y", 0, -1e6, 1e6), w = n(2, "width", 1280, 1, 1e6), h = n(3, "height", 720, 1, 1e6), cell = n(4, "cell", 16, 0.1, 1e4), radius = n(5, "radius", 12, 0, 1e4);
+        if (std::ceil(w / cell) * std::ceil(h / cell) > 1048576.0) vm.error("navigation2d(): more than 1048576 cells: take a larger cell= or a smaller area");
+        const double m = 0.5 / cell;
+        Navigation::Settings s;
+        s.x = (float)((x + w / 2) * m); s.z = (float)((y + h / 2) * m); s.width = (float)(w * m); s.depth = (float)(h * m);
+        s.cell = 0.5f; s.radius = (float)(radius * m); s.top = 1; s.bottom = -1; s.height = 1; s.step = 0.1f;
+        W->cell = cell;
+        if (W->made) W->sync(vm);
+        W->ways.build(s, [&](V3 from, V3 dir, float max, float, V3& at, V3& normal, float& distance) {
+            const float u = (float)(1 / m / UNIT);
+            if (dir.y > 0.5f) return false;                                      // nothing hangs over a flat game
+            if (dir.y < -0.5f) {                                                 // the ground, where nothing stands on it
+                struct Look { b2Vec2 p; bool in; } look{{from.x * u, from.z * u}, false};
+                if (W->made) {
+                    const b2AABB box{{-0.001f, -0.001f}, {0.001f, 0.001f}};
+                    b2World_OverlapAABB(W->id, look.p, box, b2DefaultQueryFilter(), [](b2ShapeId s, void* c) { auto* l = (Look*)c; l->in = !b2Shape_IsSensor(s) && b2Body_GetType(b2Shape_GetBody(s)) == b2_staticBody && b2Shape_TestPoint(s, l->p); return !l->in; }, &look);
+                }
+                if (look.in || from.y <= 0.001f) return false;
+                at = V3(from.x, 0, from.z); normal = V3(0, 1, 0); distance = from.y;
+                return true;
+            }
+            if (!W->made) return false;
+            bool hit = false;
+            b2World_CastRay(W->id, {from.x * u, from.z * u}, {dir.x * max * u, dir.z * max * u}, b2DefaultQueryFilter(), [](b2ShapeId s, b2Pos, b2Vec2, float, void* c) {
+                if (b2Shape_IsSensor(s) || b2Body_GetType(b2Shape_GetBody(s)) != b2_staticBody) return -1.0f;
+                *(bool*)c = true;
+                return 0.0f;
+            }, &hit);
+            return hit;
+        });
+        return Value::num(W->ways.places());
+    });
+    // find_path2d(x, y, x2, y2, partly=False) → [(x, y), …] with the corners of the way, [] when there is none
+    def("find_path2d", [W](VM& vm, int argc, Value* a, const KwArgs* k) {
+        if (W->ways.empty()) vm.error("find_path2d(): call navigation2d(x, y, width, height) first");
+        const double m = 0.5 / W->cell;
+        const auto n = [&](int i, const char* name) { const double x = num(vm, argc, a, i, k, name, 0); if (!std::isfinite(x)) vm.error(std::string("find_path2d(): ") + name + " is not a number"); return (float)(std::clamp(x, -1e7, 1e7) * m); };
+        const Value part = kw(k, "partly");
+        vx::ObjList* l = vm.list();
+        for (const V3& p : W->ways.path(V3(n(0, "x"), 0, n(1, "y")), V3(n(2, "x2"), 0, n(3, "y2")), !part.isNil() && vm.truthy(part))) {
+            vx::ObjList* t = vm.list();
+            t->tuple = true;
+            t->v = {Value::num(p.x / m), Value::num(p.z / m)};
+            l->v.push_back(Value::obj(t));
+        }
+        return Value::obj(l);
     });
     def("clear2d", [W](VM& vm, int, Value*, const KwArgs*) {
         for (auto& [in, b] : W->bodies) World::put(vm, in, "alive", Value::boolean(false));

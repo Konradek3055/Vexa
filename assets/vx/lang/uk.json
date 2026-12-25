@@ -1248,6 +1248,8 @@
   "All samples (slowest)": "Усі вибірки (найповільніше)",
   "Reduce load": "Зменшити навантаження",
   "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Паузи між вибірками. Комп’ютер працює тихіше й холодніше, рендеринг триває приблизно на 60 % довше.",
-  "Stopped. The finished frames are kept: export to the same file to resume": "Зупинено. Готові кадри збережено; щоб продовжити, експортуйте в той самий файл"
+  "Stopped. The finished frames are kept: export to the same file to resume": "Зупинено. Готові кадри збережено; щоб продовжити, експортуйте в той самий файл",
+  "Night watch": "Нічна варта",
+  "Sneak past guards that see, hear and chase; uses the ready-made bot": "Прокрадіться повз охоронців, які бачать, чують і переслідують; використовує готового бота"
  }
 }

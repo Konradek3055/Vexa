@@ -68,6 +68,17 @@
   "picture": "pictures/fox.jpg"
  },
  {
+  "id": "night_watch",
+  "name": "Night watch",
+  "about": "Sneak past guards that see, hear and chase; uses the ready-made bot",
+  "kind": "Worlds",
+  "file": "night_watch.vxp",
+  "with": [
+   "modele"
+  ],
+  "picture": "pictures/night_watch.jpg"
+ },
+ {
   "id": "racing",
   "name": "Racing",
   "about": "Three-lap race against opponents",

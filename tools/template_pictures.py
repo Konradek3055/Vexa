@@ -6,7 +6,7 @@ from PIL import Image
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "assets/vx"
 shot, only = sys.argv[1], sys.argv[2:]
 (ROOT / "pictures").mkdir(exist_ok=True)
-FRAMES = {"tumble": 70, "fox": 160, "racing": 330, "platformer": 200, "courtyard": 40, "islands": 60, "studio": 90, "island": 60}
+FRAMES = {"night_watch": 180, "tumble": 70, "fox": 160, "racing": 330, "platformer": 200, "courtyard": 40, "islands": 60, "studio": 90, "island": 60}
 for t in json.load(open(ROOT / "templates.json")):
     if only and t["id"] not in only or t["id"] in ("empty_film", "courtyard_film"): continue
     with tempfile.TemporaryDirectory() as d:
