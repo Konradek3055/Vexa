@@ -261,6 +261,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     half = dev.texture({order.width, order.height, r.phone ? Format::RGBA16F : Format::RGBA32F, 1, 1, SAMPLED | TARGET, false, "film: every second one"});
     doubt = dev.texture({(order.width + 15) / 16, (order.height + 15) / 16, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "film: how sure"});
     shown = dev.texture({order.width, order.height, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "film: frame"});
+    if (!order.out.ends_with(".wav")) scouts = Forecast::places(total - ready);
     began = clockNow();
 }
 
@@ -368,10 +369,78 @@ bool FilmMaker::settled() {
     return false;
 }
 
+/** One more of the pictures that a frame is made of. whole: these are enough. */
+void FilmMaker::sampleFrame(double t, bool& whole, bool& failed) {
+    if (!dev.begin(false)) { failed = true; return; }
+    if (sample == 0 && !warm) for (int i = 0; i < 3; i++) draw(t, {}), warm = true;     // sky, light and reflections from the first picture on
+    if (sample == 0) moves = false;
+    r.holdShadows = sample > 0;
+    const bool measured = order.effort < FilmOrder::All && order.samples > least;
+    if (sample == 0) { look = least; share = 1; r.onlyParts({}, 0); }
+    effort += share;
+    draw(t, measured ? filmSampleOn(sample) : filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
+    r.gather(sum, one, 1, sample == 0);
+    const int enough = order.effort >= FilmOrder::Best || moves || r.quality.rays ? order.samples : std::min(order.samples, 24);        // only edges have to become smooth
+    if (measured && std::popcount((unsigned)sample) % 2 == 0) r.gather(half, one, 1, sample == 0);
+    whole = ++sample >= enough;
+    const bool asks = measured && !whole && sample >= look && sample % 2 == 0;
+    if (asks) r.compare(sum, half, doubt);
+    if (whole) r.develop(sum, shown, grain, now);
+    dev.end();
+    if (asks) {
+        whole = settled();
+        look = sample + std::max(2, sample / 4) + (sample + std::max(2, sample / 4)) % 2;
+        if (whole && dev.begin(false)) { r.develop(sum, shown, grain, now); dev.end(); }
+    }
+}
+
+/** A step of the look ahead: one more picture of a frame somewhere in the film. The frame itself is thrown away. */
+void FilmMaker::scout() {
+    const int at = Forecast::place(ahead, scouts, ready, total);
+    const double t = order.from + at / order.fps;
+    if (sample == 0) {
+        // what stays as it was before costs nothing in the film
+        const uint64_t was = stillness(t - 1 / order.fps);
+        if (was && was == stillness(t)) { guess.add(at, 0); ahead++; }
+        else {
+            if (!dev.begin(false)) return;
+            for (int i = 0; i < 2; i++) draw(t, {});           // light and shadows of another place in the film; the first time also what is only loaded once
+            dev.end();
+            dev.wait();
+            warm = true;
+            scoutAt = clockNow();
+        }
+    }
+    bool whole = false, failed = false;
+    if (ahead < scouts && Forecast::place(ahead, scouts, ready, total) == at) sampleFrame(t, whole, failed);
+    if (whole) {
+        dev.wait();
+        guess.add(at, clockNow() - scoutAt);
+        ahead++;
+        sample = 0;
+    }
+    if (ahead < scouts) return;
+    // the film begins as if nothing had been looked at
+    r.drop(view);
+    view = {};
+    sample = 0;
+    effort = 0;
+    warm = false;
+    still = 0;
+    spent = clockNow() - began;
+}
+
 bool FilmMaker::work(double budget) {
     const double until = clockNow() + budget;
     double rested = clockNow();
     while (!done) {
+        if (looking()) {
+            scout();
+            if (!eng->error().empty()) { err = eng->error(); cancel(); break; }
+            if (order.gentle) { std::this_thread::sleep_for(std::chrono::duration<double>(std::min(0.5, (clockNow() - rested) * 0.6))); rested = clockNow(); }
+            if (clockNow() >= until) break;
+            continue;
+        }
         const double t = order.from + now / order.fps;
         if (sample == 0 && now < ready) { now++; there++; video->skip(); if (now >= total) finish(); if (clockNow() >= until) break; continue; }
         if (sample == 0) {
@@ -384,27 +453,9 @@ bool FilmMaker::work(double budget) {
                 continue;
             }
         }
-        if (!dev.begin(false)) { if (sample == 0) still = 0; return true; }
-        if (sample == 0 && !warm) for (int i = 0; i < 3; i++) draw(t, {}), warm = true;     // sky, light and reflections from the first picture on
-        if (sample == 0) moves = false;
-        r.holdShadows = sample > 0;
-        const bool measured = order.effort < FilmOrder::All && order.samples > least;
-        if (sample == 0) { look = least; share = 1; r.onlyParts({}, 0); }
-        effort += share;
-        draw(t, measured ? filmSampleOn(sample) : filmSample((int)((long long)sample * 7919 % order.samples), order.samples));          // mixed, so that any number of them is spread well
-        r.gather(sum, one, 1, sample == 0);
-        const int enough = order.effort >= FilmOrder::Best || moves || r.quality.rays ? order.samples : std::min(order.samples, 24);        // only edges have to become smooth
-        if (measured && std::popcount((unsigned)sample) % 2 == 0) r.gather(half, one, 1, sample == 0);
-        bool whole = ++sample >= enough;
-        const bool asks = measured && !whole && sample >= look && sample % 2 == 0;
-        if (asks) r.compare(sum, half, doubt);
-        if (whole) r.develop(sum, shown, grain, now);
-        dev.end();
-        if (asks) {
-            whole = settled();
-            look = sample + std::max(2, sample / 4) + (sample + std::max(2, sample / 4)) % 2;
-            if (whole && dev.begin(false)) { r.develop(sum, shown, grain, now); dev.end(); }
-        }
+        bool whole = false, failed = false;
+        sampleFrame(t, whole, failed);
+        if (failed) { if (sample == 0) still = 0; return true; }
         if (order.gentle) { std::this_thread::sleep_for(std::chrono::duration<double>(std::min(0.5, (clockNow() - rested) * 0.6))); rested = clockNow(); }
         if (!eng->error().empty()) { err = eng->error(); cancel(); break; }
         if (whole) {
@@ -436,6 +487,8 @@ void FilmMaker::finish() {
 
 double FilmMaker::seconds() const { return clockNow() - began; }
 double FilmMaker::left() const {
+    if (looking()) return 0;
+    if (!guess.empty()) return guess.left(there, now, total, seconds() - spent);
     const double part = ((double)(now - there) + (double)sample / std::max(1, std::max(needed, sample + 1))) / std::max(1, total - there);
     return part > 0.001 ? seconds() / part * (1 - part) : 0;
 }

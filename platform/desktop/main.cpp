@@ -399,7 +399,7 @@ static int makeFilm(const std::vector<std::string>& args) {
     {
         FilmMaker m(*dev, proj, project::folderReader(args[0]), o);
         int told = -1;
-        while (m.work(1)) if (m.frame() * 100 / std::max(1, m.frames()) != told) { told = m.frame() * 100 / std::max(1, m.frames()); fprintf(stderr, "\r%d of %d frames, %.0f s left   ", m.frame(), m.frames(), m.left()); }
+        while (m.work(1)) if (!m.looking() && m.frame() * 100 / std::max(1, m.frames()) != told) { told = m.frame() * 100 / std::max(1, m.frames()); fprintf(stderr, "\r%d of %d frames, %.0f s left   ", m.frame(), m.frames(), m.left()); }
         fprintf(stderr, "\n");
         if (!m.error().empty()) { fprintf(stderr, "%s\n", m.error().c_str()); rc = 1; }
         else printf("%s: %d frames, %d x %d, %.1f pictures for a frame, %d frames as the one before, %d were there, %s, %.1f s\n", o.out.c_str(), m.frames(), m.what().width, m.what().height, m.pictures(), m.repeated(), m.found(), m.log().c_str(), m.seconds());

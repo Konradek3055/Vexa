@@ -73,6 +73,10 @@ def texts():
                 out.setdefault(t, f.name)
     for m in re.finditer(r'\{"\w+", "\.\w+", "([^"]+)"', (ROOT / "src/app/video.cpp").read_text(encoding='utf-8')):       # kinds of video
         out.setdefault(m.group(1), "video.cpp")
+    for f in ("filmmaker.cpp", "video.cpp", "mp4join.cpp"):                                                                 # what can go wrong with a film
+        for m in re.finditer(r'(?:\berr(?:or)? = |return )"([A-Z][^"]*)";', (ROOT / "src/app" / f).read_text(encoding='utf-8')):
+            if m.group(1) != "PNG":
+                out.setdefault(m.group(1), f)
     for t in json.loads((ROOT / "assets/vx/templates.json").read_text(encoding='utf-8')):
         for k in ("name", "about", "kind"):
             if t.get(k):

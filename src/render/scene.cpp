@@ -319,6 +319,8 @@ void SceneRenderer::init() {
 
 void SceneRenderer::setQuality(const Quality& q) {
     for (Texture** t : {&atlas, &flatNormal, &black, &aroundDepth, &sunMap, &lampMap, &sky, &skyBlur, &skyDiffuse, &cloudNoise, &noClouds, &puffSheets, &puffSun, &puffNone, &photo}) if (*t) { dev.destroy(*t); *t = nullptr; }
+    for (Texture* t : still.map) if (t) dev.destroy(t);
+    still = {};
     skyKey.clear();
     drawnShadows.clear();
     ready = false;
@@ -327,7 +329,7 @@ void SceneRenderer::setQuality(const Quality& q) {
 
 SceneRenderer::~SceneRenderer() {
     clearCard(0);
-    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds, puffSheets, puffSun, puffNone, photo}) if (t) dev.destroy(t);
+    for (Texture* t : {atlas, flatNormal, black, aroundDepth, sunMap, lampMap, sky, skyBlur, skyDiffuse, cloudNoise, noClouds, puffSheets, puffSun, puffNone, photo, still.map[0], still.map[1], still.map[2], still.map[3]}) if (t) dev.destroy(t);
     for (Grow* g : {&instances, &lights, &clusters, &lightList, &bones, &lampMatrix, &particles, &particles2, &flat, &lines, &rayThings}) if (g->b) dev.destroy(g->b);
 }
 
@@ -1301,9 +1303,11 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         int from = -1, last = -1, lod = 0;
         for (int i = b.first; i < b.first + b.count; i++) {
             const Sphere& s = spheres[(size_t)i];
-            const bool seen = (s.always || sees(planes, s.c, s.r)) && !(s.hidden && kind != 0 && kind != 4 && kind != 5) && (kind != 0 || (s.casts && !(lampShadow && s.glows))) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
-            if (!seen) { stats.culled++; if (from >= 0 && (i - last > 3 || kind == 4)) { run(from, last + 1, lod); from = -1; } continue; }
-            const int mine = kind == 0 || kind == 5 ? s.shadowLod : s.lod;
+            const bool seen = (s.always || sees(planes, s.c, s.r)) && !(s.hidden && kind != 0 && kind != 4 && kind != 5) && (kind != 0 || (s.casts && !(lampShadow && s.glows) && (!castPart || s.moving == (castPart == 2)))) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
+            if (!seen) { stats.culled++; if (from >= 0 && (i - last > 3 || kind == 4 || castPart)) { run(from, last + 1, lod); from = -1; } continue; }
+            int mine = kind == 0 || kind == 5 ? s.shadowLod : s.lod;
+            // the far maps are coarse: what is smaller than half of their squares is not seen in them
+            if (kind == 0 && shadowTexel > 0) while (mine + 1 < m.lodCount && m.lods[mine + 1].error * s.error < shadowTexel * 0.5f) mine++;
             if (from >= 0 && mine != lod) { run(from, last + 1, lod); from = -1; }
             if (from < 0) from = i;
             lod = mine;
@@ -1611,6 +1615,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         }
         const float s = std::sqrt(std::max({it.model.dir(V3(1, 0, 0)).dot(it.model.dir(V3(1, 0, 0))), it.model.dir(V3(0, 1, 0)).dot(it.model.dir(V3(0, 1, 0))), it.model.dir(V3(0, 0, 1)).dot(it.model.dir(V3(0, 0, 1)))}));
         spheres[n] = {it.model.point(g.center), g.radius * s, it.castShadow, it.selected, skinned};
+        spheres[n].error = s;
         spheres[n].glows = own->glowed[(size_t)order[n].item] != 0;
         if (g.lodCount > 1) {
             // the error in pixels at the nearest point of the object
@@ -1620,6 +1625,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
                 if (g.lods[k].error * px1 < quality.lodPixels && (!quality.rays || g.lods[k].error * s < 0.5f * (0.004f + dist * 0.0009f))) spheres[n].lod = (uint8_t)k;
                 if (g.lods[k].error * px1 < quality.lodPixels * 2) spheres[n].shadowLod = (uint8_t)k;
             }
+        }
+        if (exact) {        // the shape that throws the shadow stays the same within a frame
+            if (still.lod.size() != fd.items.size()) still.lod.assign(fd.items.size(), 0);
+            uint8_t& l = still.lod[(size_t)order[n].item];
+            if (holdShadows) spheres[n].shadowLod = l; else l = spheres[n].shadowLod;
         }
     }
     if (hide) { std::vector<int> items(order.size()); for (size_t n = 0; n < order.size(); n++) items[n] = order[n].item; hideThings(fd, fb.viewProjStill, meshes, items); }
@@ -1842,28 +1852,75 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (!spheres[n].casts) continue;
         const Item3D& it = fd.items[(size_t)order[n].item];
         uint64_t h = mix64(own->meshes[(size_t)it.mesh].index ? (uint64_t)(uintptr_t)own->meshes[(size_t)it.mesh].index : 1, inst[n].now, sizeof inst[n].now);
-        const uint32_t more[4] = {(uint32_t)it.mesh, inst[n].flags[0] & ~SELECTED, spheres[n].shadowLod, (uint32_t)own->meshes[(size_t)it.mesh].version};
+        const uint32_t more[4] = {(uint32_t)it.mesh, inst[n].flags[0] & ~SELECTED, 0, (uint32_t)own->meshes[(size_t)it.mesh].version};
         h = mix64(h, more, sizeof more);
         if ((inst[n].flags[0] & SKINNED) && it.boneOffset >= 0 && (size_t)(it.boneOffset + it.boneCount) * 16 <= fd.bones.size()) h = mix64(h, &fd.bones[(size_t)it.boneOffset * 16], (size_t)it.boneCount * 64);
         looks[n] = h | 1;
     }
     drawnShadows.resize((size_t)(4 + std::max(2, quality.lampMaps)), 0);
+    // films: the many pictures of a frame differ only in what moves while the shutter is open
+    const bool apart = exact && !phone && cascades > 0;
+    if (apart) {
+        if (still.of != &v || still.look.size() != fd.items.size()) { still.look.assign(fd.items.size(), 0); still.moves.assign(fd.items.size(), 0); still.found = still.moves; still.of = &v; }
+        if (!holdShadows) { still.moves = still.found; std::fill(still.found.begin(), still.found.end(), (uint8_t)0); }                  // what has stopped belongs to the rest again
+        for (size_t n = 0; n < order.size(); n++) {
+            const size_t i = (size_t)order[n].item;
+            if (still.look[i] && looks[n] && still.look[i] != looks[n]) still.found[i] = still.moves[i] = 1;
+            still.look[i] = looks[n];
+            spheres[n].moving = still.moves[i];
+        }
+    }
     auto shadow = [&](Texture* map, int layer, const M4& m, bool lamp, const char* name) {
         const std::vector<float> planes = planesOf(m, lamp);
         uint64_t h = mix64((uint64_t)(uintptr_t)own, m.m, sizeof m.m);
-        for (size_t n = 0; n < order.size(); n++) if (looks[n] && (spheres[n].always || sees(planes, spheres[n].c, spheres[n].r))) h = (h ^ looks[n]) * 0x9E3779B97F4A7C15ull, h ^= h >> 31;
+        uint64_t rest = h;                                  // of what stands still
+        bool moved = false;
+        for (size_t n = 0; n < order.size(); n++) if (looks[n] && (spheres[n].always || sees(planes, spheres[n].c, spheres[n].r))) {
+            const uint64_t l = looks[n] + spheres[n].shadowLod;
+            h = (h ^ l) * 0x9E3779B97F4A7C15ull, h ^= h >> 31;
+            if (spheres[n].moving) moved = true; else rest = (rest ^ l) * 0x9E3779B97F4A7C15ull, rest ^= rest >> 31;
+        }
         uint64_t& drawn = drawnShadows[(size_t)(lamp ? 4 + layer : layer)];
         if (drawn == h) return;
         drawn = h;
         stats.shadows++;
+        shadowTexel = lamp ? 0 : fb.cascadeTexel[layer];
+        const bool two = apart && !lamp && moved;
+        if (two && still.shows[layer] != rest) {
+            still.shows[layer] = rest;
+            Texture*& t = still.map[layer];
+            if (!t) t = dev.texture({map->d.w, map->d.h, Format::D32F, 1, 1, SAMPLED | DEPTH, false, "sun shadow: what stands still"});
+            PassDesc q;
+            q.depth = {t, 0, 0, Load::Clear, {0}};
+            q.name = "shadows of the sun: still";
+            dev.pass(q);
+            dev.bind(dev.set(0, none));
+            dev.constants(1, &m, 64);
+            lampShadow = false;
+            castPart = 1;
+            drawBatches(fd, textures, planes, 0, Format::None, Format::D32F);
+            castPart = 0;
+            dev.endPass();
+        }
         PassDesc p;
         p.depth = {map, 0, layer, Load::Clear, {0}};
+        if (two) p.reads = {still.map[layer]};
         p.name = name;
         dev.pass(p);
+        if (two) {
+            PipeDesc d;
+            d.vs = "fullVs"; d.ps = "partDepthPs"; d.depth = Format::D32F; d.cmp = Cmp::Always; d.depthWrite = true;
+            dev.bind(dev.pipeline(d));
+            dev.bind(dev.set(0, {still.map[layer]}));
+            dev.draw(3);
+        }
         dev.bind(dev.set(0, none));
         dev.constants(1, &m, 64);
         lampShadow = lamp;
+        castPart = two ? 2 : 0;
         drawBatches(fd, textures, planes, 0, Format::None, Format::D32F);
+        castPart = 0;
+        shadowTexel = 0;
         dev.endPass();
     };
     for (int c = 0; c < cascades; c++) shadow(sunMap, c, fb.cascade[c], false, "shadows of the sun");

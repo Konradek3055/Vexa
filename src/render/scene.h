@@ -173,7 +173,7 @@ private:
     using Mesh = SceneAssets::Mesh;
     using Tex = SceneAssets::Tex;
     struct Batch { int mesh; int tex[5]; int first, count; bool skinned, cut, back, casts, blended, glass; };
-    struct Sphere { V3 c; float r; bool casts, selected, always; uint8_t lod = 0, shadowLod = 0; bool glows = false, hidden = false; };
+    struct Sphere { V3 c; float r; bool casts, selected, always; uint8_t lod = 0, shadowLod = 0; bool glows = false, hidden = false, moving = false; float error = 0; };     // error: size of the model in the world, for the choice of a simpler shape
     gpu::Texture *behindGlass = nullptr, *depthBehind = nullptr;
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
@@ -181,6 +181,8 @@ private:
     int askedFor = -1, askedRays = -1;
     signed char askedParts[RAY_PARTS] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     struct Held { int cascades = 0; M4 cascade[4]; float end[4] = {}, texel[4] = {}; std::vector<std::pair<V3, V3>> lampAt; std::vector<M4> lamp; } held;
+    // films: what stands still in the shadow of the sun is drawn once for all pictures of a frame, what moves is added to it
+    struct Still { gpu::Texture* map[4] = {}; uint64_t shows[4] = {}; std::vector<uint64_t> look; std::vector<uint8_t> lod, moves, found; const void* of = nullptr; } still;
     std::vector<uint64_t> drawnShadows;     // what each layer of the shadow maps shows: one where nothing moved is not drawn again
     bool ready = false, pacing = false;
     float paced = 1, paceSum = 0, paceBefore = 0;
@@ -238,6 +240,8 @@ private:
     std::vector<float> skyKey;
     int skyAge = 0;
     bool lampShadow = false;
+    int castPart = 0;                       // shadows of: 0 everything, 1 what stands still, 2 what moves
+    float shadowTexel = 0;                  // how fine the map is that is drawn, in the world; 0: not known
 
     std::vector<Batch> batches;
     std::vector<Sphere> spheres;

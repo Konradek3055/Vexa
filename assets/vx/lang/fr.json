@@ -1250,6 +1250,24 @@
   "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Pauses entre les échantillons. L’ordinateur est plus silencieux et chauffe moins ; le rendu dure environ 60 % de plus.",
   "Stopped. The finished frames are kept: export to the same file to resume": "Arrêté. Les images terminées sont conservées ; pour reprendre, exportez vers le même fichier",
   "Night watch": "Garde de nuit",
-  "Sneak past guards that see, hear and chase; uses the ready-made bot": "Évitez des gardes qui voient, entendent et poursuivent ; utilise le bot fourni"
+  "Sneak past guards that see, hear and chase; uses the ready-made bot": "Évitez des gardes qui voient, entendent et poursuivent ; utilise le bot fourni",
+  "Estimating the render time...": "Estimation de la durée du rendu...",
+  "None of these objects is in the scene of the film": "Aucun de ces objets n'est dans la scène du film",
+  "The interrupted render was made from another state of the project or with other settings. Restore them, choose another file name, or turn off resuming to start again": "Le rendu interrompu provient d'un autre état du projet ou d'autres réglages. Rétablissez-les, choisissez un autre nom de fichier ou désactivez la reprise pour recommencer",
+  "The picture cannot be read from the graphics card": "Impossible de lire l'image depuis la carte graphique",
+  "An .avi cannot be larger than 4 GB: choose .mp4 or pictures": "Un fichier .avi ne peut pas dépasser 4 Go : choisissez .mp4 ou des images",
+  "The disk is full, or the file cannot be written": "Le disque est plein ou le fichier ne peut pas être écrit",
+  "The file could not be finished": "Le fichier n'a pas pu être finalisé",
+  "This film has no sound": "Ce film n'a pas de son",
+  "This Windows has no Media Foundation (the editions N need the Media Feature Pack): choose .avi": "Ce Windows ne dispose pas de Media Foundation (les éditions N nécessitent le Media Feature Pack) : choisissez .avi",
+  "The graphics card has no encoder for this: choose the processor": "La carte graphique n'a pas d'encodeur pour ce format : choisissez le processeur",
+  "This size cannot be written": "Cette taille ne peut pas être écrite",
+  "A film is .mp4, .mov, .webm, .mkv, .gif, .avi, .wav (its sound), or .png and .jpg (a picture for every frame)": "Un film peut être enregistré en .mp4, .mov, .webm, .mkv, .gif, .avi, .wav (le son seul) ou .png et .jpg (une image par trame)",
+  "A part of the film has no pictures": "Une partie du film ne contient pas d'images",
+  "The parts of the film do not belong together": "Les parties du film ne vont pas ensemble",
+  "A part of the film cannot be read": "Une partie du film ne peut pas être lue",
+  "The file cannot be written: is there enough space?": "Le fichier ne peut pas être écrit : y a-t-il assez d'espace ?",
+  "The file cannot be written: is it open in another program?": "Le fichier ne peut pas être écrit : est-il ouvert dans un autre programme ?",
+  "A part of the film is damaged": "Une partie du film est endommagée"
  }
 }

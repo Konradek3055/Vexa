@@ -1250,6 +1250,24 @@
   "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Паузи між вибірками. Комп’ютер працює тихіше й холодніше, рендеринг триває приблизно на 60 % довше.",
   "Stopped. The finished frames are kept: export to the same file to resume": "Зупинено. Готові кадри збережено; щоб продовжити, експортуйте в той самий файл",
   "Night watch": "Нічна варта",
-  "Sneak past guards that see, hear and chase; uses the ready-made bot": "Прокрадіться повз охоронців, які бачать, чують і переслідують; використовує готового бота"
+  "Sneak past guards that see, hear and chase; uses the ready-made bot": "Прокрадіться повз охоронців, які бачать, чують і переслідують; використовує готового бота",
+  "Estimating the render time...": "Оцінювання часу рендерингу...",
+  "None of these objects is in the scene of the film": "Жодного з цих об'єктів немає у сцені фільму",
+  "The interrupted render was made from another state of the project or with other settings. Restore them, choose another file name, or turn off resuming to start again": "Перерваний рендер створено з іншого стану проєкту або з іншими налаштуваннями. Відновіть їх, виберіть іншу назву файлу або вимкніть продовження, щоб почати спочатку",
+  "The picture cannot be read from the graphics card": "Не вдалося зчитати зображення з відеокарти",
+  "An .avi cannot be larger than 4 GB: choose .mp4 or pictures": "Файл .avi не може бути більшим за 4 ГБ: виберіть .mp4 або зображення",
+  "The disk is full, or the file cannot be written": "Диск заповнений або файл неможливо записати",
+  "The file could not be finished": "Не вдалося завершити файл",
+  "This film has no sound": "Цей фільм не має звуку",
+  "This Windows has no Media Foundation (the editions N need the Media Feature Pack): choose .avi": "У цій Windows немає Media Foundation (редакції N потребують Media Feature Pack): виберіть .avi",
+  "The graphics card has no encoder for this: choose the processor": "Відеокарта не має кодера для цього формату: виберіть процесор",
+  "This size cannot be written": "Неможливо записати фільм такого розміру",
+  "A film is .mp4, .mov, .webm, .mkv, .gif, .avi, .wav (its sound), or .png and .jpg (a picture for every frame)": "Фільм можна зберегти як .mp4, .mov, .webm, .mkv, .gif, .avi, .wav (лише звук) або .png і .jpg (зображення для кожного кадру)",
+  "A part of the film has no pictures": "Одна з частин фільму не містить зображення",
+  "The parts of the film do not belong together": "Частини фільму не відповідають одна одній",
+  "A part of the film cannot be read": "Неможливо прочитати одну з частин фільму",
+  "The file cannot be written: is there enough space?": "Неможливо записати файл: перевірте, чи достатньо місця на диску",
+  "The file cannot be written: is it open in another program?": "Неможливо записати файл: перевірте, чи він не відкритий в іншій програмі",
+  "A part of the film is damaged": "Одну з частин фільму пошкоджено"
  }
 }

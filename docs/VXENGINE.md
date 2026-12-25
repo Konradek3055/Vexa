@@ -409,6 +409,7 @@ A project is a *game* or a *film* (`"kind": "game"` or `"film"` in the file), an
 - Once a part of the frame is quiet it is left alone, and only the parts that still change are worked out further, in squares of 16 pixels. So `samples` may be high: sky and even walls do not pay for it.
 - `--gentle` (in the window: *Reduce load*) rests between the pictures: a quieter computer, about 60 % more time.
 - A frame in which nothing at all is different from the one before is not made again. Clouds, rain, water, grass in the wind and moving things are differences.
+- Before a long film (200 frames and more) a few frames from all over it are made and thrown away, only to measure them: the remaining time takes expensive scenes into account from the start.
 - `.png` and `.jpg` write a picture for every frame. A long `.mp4` (more than 120 frames) is written in short parts, in the folder `name.parts` beside it; at the end they are put together without encoding anything again. When either is stopped or the computer breaks off, `--resume` (in the window: "Resume the interrupted render") goes on, as long as neither the project nor the choices have changed. `.wav` is only the sound.
 - `--megabytes 50` makes a file of about that size. Several videos can wait in a list, and the computer can turn itself off afterwards.
 - In games: `play_film(name, loop=False, start=0, camera=True)`, `stop_film()`, `film_time()`, `film_playing()`, and the hook `on_film_end(name)`.

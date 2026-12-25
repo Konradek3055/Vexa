@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "forecast.h"
 #include "../engine/engine.h"
 #include "../render/scene.h"
 #include "video.h"
@@ -68,6 +69,7 @@ public:
     /** Pictures made for a frame, on average. */
     double pictures() const { return now > same + there ? made / (now - same - there) : 0; }
     int repeated() const { return same; }   // frames in which nothing had changed: they were not made again
+    bool looking() const { return ahead < scouts; }                // still finding out how long it will take
     int found() const { return there; }     // frames that were there already
     double seconds() const;                 // since the beginning
     double left() const;                    // to the end, as far as one can tell
@@ -103,6 +105,11 @@ private:
     bool done = false;
     float grain = 0;
     double began = 0;
+    Forecast guess;                         // frames from the whole film are made at the beginning, only to see what they cost
+    int scouts = 0, ahead = 0;
+    double scoutAt = 0, spent = 0;          // when the look began; how long all of them took
+    void sampleFrame(double t, bool& whole, bool& failed);
+    void scout();
     std::vector<uint8_t> px;
     void draw(double t, const FilmSample& s);
     void drop();

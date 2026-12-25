@@ -1250,6 +1250,24 @@
   "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Pausas entre muestras. El equipo trabaja con menos ruido y calor; el renderizado tarda un 60 % más.",
   "Stopped. The finished frames are kept: export to the same file to resume": "Detenido. Los fotogramas terminados se conservan; para continuar, exporte al mismo archivo",
   "Night watch": "Guardia nocturna",
-  "Sneak past guards that see, hear and chase; uses the ready-made bot": "Evite a guardias que ven, oyen y persiguen; usa el bot incluido"
+  "Sneak past guards that see, hear and chase; uses the ready-made bot": "Evite a guardias que ven, oyen y persiguen; usa el bot incluido",
+  "Estimating the render time...": "Calculando el tiempo de renderizado...",
+  "None of these objects is in the scene of the film": "Ninguno de estos objetos está en la escena de la película",
+  "The interrupted render was made from another state of the project or with other settings. Restore them, choose another file name, or turn off resuming to start again": "El renderizado interrumpido se hizo con otro estado del proyecto o con otros ajustes. Restáurelos, elija otro nombre de archivo o desactive la reanudación para empezar de nuevo",
+  "The picture cannot be read from the graphics card": "No se puede leer la imagen de la tarjeta gráfica",
+  "An .avi cannot be larger than 4 GB: choose .mp4 or pictures": "Un archivo .avi no puede superar los 4 GB: elija .mp4 o imágenes",
+  "The disk is full, or the file cannot be written": "El disco está lleno o no se puede escribir el archivo",
+  "The file could not be finished": "No se pudo finalizar el archivo",
+  "This film has no sound": "Esta película no tiene sonido",
+  "This Windows has no Media Foundation (the editions N need the Media Feature Pack): choose .avi": "Este Windows no tiene Media Foundation (las ediciones N necesitan el Media Feature Pack): elija .avi",
+  "The graphics card has no encoder for this: choose the processor": "La tarjeta gráfica no tiene un codificador para esto: elija el procesador",
+  "This size cannot be written": "No se puede escribir este tamaño",
+  "A film is .mp4, .mov, .webm, .mkv, .gif, .avi, .wav (its sound), or .png and .jpg (a picture for every frame)": "Una película puede guardarse como .mp4, .mov, .webm, .mkv, .gif, .avi, .wav (solo el sonido) o .png y .jpg (una imagen por fotograma)",
+  "A part of the film has no pictures": "Una parte de la película no tiene imágenes",
+  "The parts of the film do not belong together": "Las partes de la película no se corresponden entre sí",
+  "A part of the film cannot be read": "No se puede leer una parte de la película",
+  "The file cannot be written: is there enough space?": "No se puede escribir el archivo: ¿hay suficiente espacio?",
+  "The file cannot be written: is it open in another program?": "No se puede escribir el archivo: ¿está abierto en otro programa?",
+  "A part of the film is damaged": "Una parte de la película está dañada"
  }
 }

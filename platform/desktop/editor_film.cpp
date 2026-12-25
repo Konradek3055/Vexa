@@ -1421,7 +1421,8 @@ void Editor::filmDialogs() {
             ImGui::Text("Frame %d of %d", m.frame(), m.frames());
             ImGui::SameLine();
             const int s = (int)m.left();
-            if (m.frame() > 0) { if (s >= 3600) ImGui::TextDisabled("about %d:%02d:%02d left", s / 3600, s / 60 % 60, s % 60); else ImGui::TextDisabled("about %d:%02d left", s / 60, s % 60); }
+            if (m.looking()) ImGui::TextDisabled("Estimating the render time...");
+            else if (m.frame() > 0) { if (s >= 3600) ImGui::TextDisabled("about %d:%02d:%02d left", s / 3600, s / 60 % 60, s % 60); else ImGui::TextDisabled("about %d:%02d left", s / 60, s % 60); }
             if (m.repeated()) ImGui::TextDisabled("Identical frames reused: %d", m.repeated());
             if (m.found()) ImGui::TextDisabled("Existing frames kept: %d", m.found());
             if (!r.next.empty()) ImGui::TextDisabled("Queued: %d", (int)r.next.size());
