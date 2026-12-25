@@ -1,28 +1,32 @@
-// What a game shows from the double click to its first frame, as one piece: its own picture and name while it loads, "made with Vexa", and, when it carries NVIDIA DLSS, the
-// names that the licence of DLSS asks for (docs/DLSS.md). It asks for no picture, and the logo of NVIDIA may not be drawn again or get effects, so it is not here, and
-// its words stand still. Behind them the picture of the game goes from coarse squares to sharp, which is what an upscaler does.
+// What a game shows from the double click to its first frame: its picture over the whole window, its icon and name with the bar of loading, and ribbons that come out of the side
+// and go again: "made with Vexa", and, when the game carries NVIDIA DLSS, the names that the licence of DLSS asks for (docs/DLSS.md), while the picture goes from coarse squares
+// to sharp, which is what an upscaler does. It is the same for every game: one without a picture gets colours and letters made from its name. The words of NVIDIA stand still;
+// their logo is shown only from a file of theirs, unchanged.
 //
-// The program tells the script: progress (0 … 1, loading), step ("load", "made", "dlss", "leave"), since (seconds in this step), title. Pictures: soft, sharp, coarse, icon.
+// The program tells the script: progress (0 … 1, loading), step ("load", "made", "dlss", "leave"), last (the step before), since (seconds in this step), title, logo.
+// Pictures: sharp, coarse, icon, nvidia.
 #pragma once
 
 namespace vxe {
 
-constexpr float LAUNCH_LEAST = 1.7f, MADE_SECONDS = 3.1f, DLSS_SECONDS = 4.0f, LEAVE_SECONDS = 0.45f;
+constexpr float LAUNCH_LEAST = 1.7f, MADE_SECONDS = 3.1f, DLSS_SECONDS = 5.1f, LEAVE_SECONDS = 0.65f;
 
 inline const char* const LAUNCH = R"VX(
 import math, random
 
+last = "load"
 progress = 0
 step = "load"
+last = "load"
 since = 0
 title = ""
 aspect = 1.7778
 pictures = False
+logo = False
 clock = 0
 bar = 0
 sparks = []
 RED = "#ff8a3d"
-STRIPS = 64
 PARTS = [((-1, -1.09), "#ffa65c", [(6, 12), (31, 12), (50, 32.7), (50, 60)]), ((1, -1.09), "#f0651a", [(94, 12), (69, 12), (50, 32.7), (50, 60)]),
          ((-1, 1.09), "#e4e9f2", [(6, 88), (38.3, 52.75), (50, 65.5), (50, 67.3), (31, 88)]), ((1, 1.09), "#8d98ae", [(94, 88), (61.7, 52.75), (50, 65.5), (50, 67.3), (69, 88)])]
 
@@ -49,23 +53,61 @@ def update(dt):
     clock += dt
     bar += (progress - bar) * min(1, dt * 7)
 
-def cover(zoom):
-    w, h = width(), height()
-    bw = max(w, h * aspect) * zoom
-    return (w - bw) / 2, (h - bw / aspect) / 2, bw, bw / aspect
+def fitting(words, size, room):
+    """As large as it may be"""
+    return min(size, size * room / max(1, text_width(words, size)))
 
-def behind(a):
-    """The picture of the game, soft and dark; it comes nearer very slowly"""
+def hue(turn, light):
+    """A colour of the game's own, made from its name: for games without a picture"""
+    n = 0
+    for c in title: n = (n * 31 + ord(c)) % 3600
+    p = (n / 3600 + turn) % 1 * 6
+    return "#" + "".join([("0" + hex(int(255 * light * (0.35 + 0.65 * clamp(abs((p + q) % 6 - 3) - 1))))[2:])[-2:] for q in (0, 4, 2)])
+
+def crop(w, h):
+    """The middle of the picture, in the shape of w to h"""
+    r = w / max(1, h) / aspect
+    return (0.5 - r / 2, 0, 0.5 + r / 2, 1) if r < 1 else (0, 0.5 - 0.5 / r, 1, 0.5 + 0.5 / r)
+
+def behind():
+    """The picture of the game over the whole window. A game without one gets lights in its own colours"""
     w, h = width(), height()
-    if pictures and a > 0:
-        x, y, bw, bh = cover(1.16 - 0.10 * out(clock / 9))
-        sprite("soft", x + math.sin(clock * 0.21) * 8, y, bw, bh, color=tint("#ffffff", a))
-    # darker towards the edges, so that the words can be read
-    n = 40
+    a = soft(clock / 0.45)
+    if pictures:
+        z = 1.0 + 0.09 * (1 - out(clock / 7)) + (0.05 * soft(since / 0.6) if step == "leave" else 0)
+        x, y, bw, bh = (w - w * z) / 2, (h - h * z) / 2, w * z, h * z
+        l, t, r, b = crop(w, h)
+        sprite("sharp", x, y, bw, bh, area=(l, t, r, b), color=tint("#ffffff", a))
+        light = soft((since - 0.75) / 1.6)
+        if step == "dlss" and light < 1:                         # coarse squares, and a light that leaves the sharp picture behind it
+            at = w * light
+            q = (at - x) / bw
+            sprite("coarse", at, y, x + bw - at, bh, area=(l + (r - l) * q, t, r, b), color=tint("#ffffff", soft(since / 0.35)))
+            if light > 0:
+                for i in range(9):
+                    k = 2 + i * 9
+                    rect(at - k / 2, 0, k, h, tint("#ffd9b8", 0.07))
+                rect(at - 1, 0, 2, h, tint("#ffffff", 0.9))
+    else:
+        for n in range(3):
+            x, y = w * (0.2 + 0.3 * n) + math.sin(clock * 0.3 + n * 2) * 60, h * (0.75 - 0.25 * n) + math.cos(clock * 0.24 + n) * 40
+            for i in range(24):
+                circle(x, y, h * 0.7 * (1 - i / 24), tint(hue(0.09 * n, 0.9), 0.022 * a))
+    n = 60                                                       # darker below, where the name stands
     for i in range(n):
-        k = i / n
-        rect(0, h * (0.62 + 0.38 * k), w, h * 0.38 / n, tint("#050608", 0.75 * (k + 1 / n) * a))
-        rect(0, h * 0.24 * (1 - k - 1 / n), w, h * 0.24 / n, tint("#050608", 0.42 * (k + 1 / n) * a))
+        rect(0, h * (0.5 + 0.5 * i / n), w, h * 0.5 / n, tint("#050608", 0.88 * soft((i + 1) / n) * a))
+
+def tile(x, y, w, r, a):
+    """The icon of the game, or its letters"""
+    for i in range(8):                                           # its shadow
+        q = (8 - i) * 4
+        rect(x - q, y - q + 10, w + 2 * q, w + 2 * q, tint("#000000", 0.045 * a), round=r + q)
+    if pictures:
+        sprite("icon", x, y, w, w, color=tint("#ffffff", a), round=r)
+        return
+    rect(x, y, w, w, tint(hue(0, 0.62), a), round=r)
+    letters = "".join([p[0] for p in title.split()[:2]]).upper()
+    text(letters, x + w / 2, y + w * 0.29, w * 0.42, tint("#ffffff", a), align="center")
 
 def sign(cx, cy, size, t, a):
     """The four blades of Vexa fly in and meet after 0.6 seconds"""
@@ -86,7 +128,7 @@ def sign(cx, cy, size, t, a):
         rest = 1 - q * q
         shake = math.exp(-hit * 10) * math.sin(hit * 62) * 1.3 if hit > 0 else 0
         for ghost in (range(5, -1, -1) if rest > 0.01 else [0]):
-            far = rest * 120 * (1 + ghost * 0.06) - shake
+            far = rest * 26 * (1 + ghost * 0.09) - shake
             poly([(cx + (x - 50 + way[0] * far) * k, cy + (y - 50 + way[1] * far) * k) for x, y in points], tint(color, (0.10 if ghost else 1) * soft(q * 4) * a))
     if 0 < hit < 0.3:
         f = 1 - hit / 0.3
@@ -100,120 +142,103 @@ def sign(cx, cy, size, t, a):
         for i in range(4):
             line(cx + (x - 50) * k, cy + (top - 50) * k, cx + (x - 50) * k, cy + (low - 50) * k, tint("#ffffff", 0.16 * a), 2 + i * 4 * k)
 
-def fitting(words, size, room):
-    """As large as it may be"""
-    return min(size, size * room / max(1, text_width(words, size)))
+def slab(left, right, y, h, color, a):
+    """A slanted strip like the blades of Vexa, with soft edges"""
+    lean = h * 0.55
+    points = [(left + lean, y), (right + lean, y), (right, y + h), (left, y + h)]
+    poly(points, tint(color, a))
+    line(left + lean, y, left, y + h, tint(color, a * 0.4), 1.6)
+    line(right + lean, y, right, y + h, tint(color, a * 0.4), 1.6)
 
-def game(a, join):
-    """Icon and name of the game. join 0: in the middle, 1: on the left, beside the sign of Vexa"""
-    w, h = width(), height()
-    cx, cy = w / 2, h * 0.43
-    come = spring(clock - 0.12)
-    see = soft((clock - 0.05) / 0.35) * a
-    side = (250 - 70 * join) * (0.72 + 0.28 * come)
-    x, y = cx - 215 * join, cy - 26 + 26 * join - 6 * math.sin(clock * 1.3) * (1 - join)
-    if pictures:
-        big = side * 1.5                                          # the picture has room for its shadow
-        sprite("icon", x, y, big, big, center=True, color=tint("#ffffff", see))
-        s = (clock - 0.75) / 0.6
-        if 0 < s < 1:                                              # light passes over the icon once
-            q = x - side / 2 + side * s
-            for i in range(5):
-                k = 6 + i * 9
-                l, r = max(x - side / 2, q - k), min(x + side / 2, q + k)
-                if r > l: rect(l, y - side / 2, r - l, side, tint("#ffffff", 0.045 * see))
-    size = fitting(title, 58, w * 0.8)
-    name = soft((clock - 0.35) / 0.45) * a
-    if join < 1:
-        text(title, cx, (y + side / 2 + 44 if pictures else cy - size / 2) + 16 * (1 - out((clock - 0.35) / 0.6)), size, tint("#ffffff", name * (1 - join) ** 2), align="center")
-    if join > 0:
-        small = fitting(title, 26, 330)
-        text(title, x, y + side / 2 + 26 if pictures else cy - small / 2, small, tint("#ffffff", soft(join * 2 - 1) * a), align="center")
+def glide(t):
+    """0 … 1, fast at first; a little too far, then back"""
+    t = clamp(t)
+    return 1 - (1 - t) ** 3 * (1 - 1.9 * t) if t < 1 else 1
 
-def loading(a):
-    w, h = width(), height()
-    long = min(420, w * 0.6)
-    x, y = w / 2 - long / 2, h - 96
-    a *= soft((clock - 0.6) / 0.5)
-    rect(x, y, long, 3, tint("#ffffff", 0.16 * a))
-    rect(x, y, long * bar, 3, tint(RED, a))
-    q = x + long * bar
-    pulse = 0.5 + 0.5 * math.sin(clock * 5)
-    for i in range(5):
-        circle(q, y + 1.5, 3 + i * 3, tint("#ffb27a", (0.16 + 0.10 * pulse) * (1 - i / 5) * a))
+def ribbon(t, over, long, y, h, colors, k):
+    """Comes out of the side of the window: three blades first, the strip behind them. At `over` it goes back, the strip first. Gives its left edge when it is open, or None"""
+    w = width()
+    lean = h * 0.55
+    def edge(late, early): return glide((t - late) / 0.55) * (1 - soft((t - over - early) / 0.38) ** 1.5)
+    main = w + 30 - (long + 30) * edge(0.14, 0)
+    if t > 0.14:
+        for i in range(6):                                       # its shadow
+            slab(main - (6 - i) * 4 * k, w + 60, y + (12 - i) * k, h, "#000000", 0.06)
+        slab(main, w + 60, y, h, "#0b0d12", 0.94)
+        q = (t - 0.75) / 0.7                                     # light runs along it once
+        if 0 < q < 1:
+            for i in range(6):
+                b = (8 + i * 12) * k
+                c = main + (w - main) * q
+                poly([(c - b + lean, y), (c + b + lean, y), (c + b, y + h), (c - b, y + h)], tint("#ffffff", 0.012 * math.sin(q * math.pi)))
+    for i, c in enumerate(colors):
+        e = edge(0.05 * (2 - i), 0.05 + 0.05 * i)
+        x = w + 40 - (long + 40 + (i + 1) * 21 * k) * e
+        fast = max(0, 1 - (t - 0.05 * (2 - i)) / 0.4)
+        if e > 0:
+            slab(x, x + (13 + 60 * fast) * k, y, h, c, 1)
+    return main + lean if 0.6 < t < over else None
 
-def revealed():
-    """Coarse squares on the right of the light, the sharp picture on its left"""
-    w, h = width(), height()
-    x, y, bw, bh = cover(1.04)
-    at = -60 + (w + 120) * soft((since - 0.35) / 1.7)
-    if pictures:
-        k = bw / STRIPS
-        for i in range(STRIPS):
-            l = x + i * k
-            if l + k < 0 or l > w: continue
-            sprite("sharp" if l + k / 2 < at else "coarse", l, y, k + 0.6, bh, cols=STRIPS, frame=i)
-    if 0 < at < w:
-        for i in range(9):
-            k = 2 + i * 9
-            rect(at - k / 2, 0, k, h, tint("#ffd9b8", 0.075))
-        rect(at - 1, 0, 2, h, tint("#ffffff", 0.9))
-
-def named():
-    """The names, plain and still"""
-    w, h = width(), height()
-    n = 60
-    for i in range(n):
-        rect(0, h * 0.52 + h * 0.48 * i / n, w, h * 0.48 / n, tint("#050608", 0.94 * soft((i + 1) / n * 1.7)))
-    y = h * 0.76
-    rect(w / 2 - 150, y - 26, 300, 1, "#ffffff59")
-    text("This game uses NVIDIA DLSS", w / 2, y, 36, "#ffffff", align="center")
-    text("NVIDIA GeForce RTX", w / 2, y + 54, 19, "#c3c9d4", align="center")
-    text("TM", w / 2 + text_width("NVIDIA GeForce RTX", 19) / 2 + 2, y + 52, 9, "#c3c9d4")
-    text("NVIDIA, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.", w / 2, h - 40, fitting("NVIDIA, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.", 12, w * 0.94), "#8a909c", align="center")
+RIGHTS = "NVIDIA, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries."
+def named(x, y, room, h, k):
+    """The names, plain and still, and the logo of NVIDIA as they made it, if whoever built the game has put it there"""
+    if logo:
+        lw, lh = image_size("nvidia")
+        s = min(room * 0.42 / lw, h * 0.6 / lh)
+        sprite("nvidia", x, y + h / 2 - lh * s / 2, lw * s, lh * s)
+        x, room = x + lw * s + 40 * k, room - lw * s - 40 * k
+    text("This game uses", x, y + 30 * k, 19 * k, "#9aa3b2")
+    text("NVIDIA DLSS", x, y + 54 * k, fitting("NVIDIA DLSS", 48 * k, room), "#ffffff")
+    text("NVIDIA GeForce RTX", x, y + 116 * k, 19 * k, "#c3c9d4")
+    text("TM", x + text_width("NVIDIA GeForce RTX", 19 * k) + 2, y + 115 * k, 10 * k, "#c3c9d4")
+    text(RIGHTS, width() / 2, height() - 34, fitting(RIGHTS, 13, width() * 0.94), "#a4abb8", align="center")
 
 def draw():
+    """The picture of the game fills the window, its icon and name stand below with the bar of loading. From the side comes a ribbon that says what it was made with, and goes again;
+    then one with the names of DLSS, while the picture turns from coarse to sharp"""
     w, h = width(), height()
-    if step == "load":
-        behind(soft(clock / 0.5))
-        game(1, 0)
-        loading(1)
-    elif step == "made":
-        behind(1)
-        loading(1 - soft(since / 0.25))
-        game(1 - soft((since - 2.75) / 0.3), soft(since / 0.55))
-        a = 1 - soft((since - 2.75) / 0.3)
-        cx, cy = w / 2 + 215, h * 0.43
-        rect(w / 2 - 0.5, cy - 95 * out((since - 0.3) / 0.5), 1, 190 * out((since - 0.3) / 0.5), tint("#ffffff", 0.28 * a))
-        if since > 0.35:
-            sign(cx, cy, 175, since - 0.35, a)
-        text("made with", cx, cy + 96, 14, tint("#9aa3b2", soft((since - 1.1) / 0.35) * a), align="center")
-        gap = 30 - 7 * soft((since - 1.15) / 0.7)
-        for i, c in enumerate("VEXA"):
-            q = soft((since - 1.15 - i * 0.06) / 0.35)
-            text(c, cx + (i - 1.5) * gap, cy + 116 + 8 * (1 - q), 26, tint("#ffffff", q * a), align="center")
+    k = min(1, w / 1160)
+    behind()
+    quiet = 1 - soft(since / 0.35) if step == "leave" else 1
+    see = soft((clock - 0.3) / 0.35) * quiet
+    side = 132 * k
+    x, y = 72 * k, h - 72 * k - side + 40 * (1 - out((clock - 0.3) / 0.6))
+    if see > 0:
+        tile(x, y, side, 20 * k, see)
+        a = soft((clock - 0.45) / 0.35) * quiet
+        left, room = x + side + 34 * k, w - x * 2 - side - 34 * k
+        size = fitting(title, 58 * k, room)
+        full = 1 if step == "load" else 1 - soft(since / 0.4) if last == "load" else 0
+        text(title, left + 30 * k * (1 - out((clock - 0.45) / 0.6)), y + side / 2 - size * (0.5 + 0.22 * full), size, tint("#ffffff", a))
+        if full > 0:
+            long = min(460 * k, room)
+            by = y + side - 26 * k
+            rect(left, by, long, 4, tint("#ffffff", 0.22 * a * full), round=2)
+            if bar * long > 4: rect(left, by, long * bar, 4, tint(RED, a * full), round=2)
+            pulse = 0.5 + 0.5 * math.sin(clock * 5)
+            for i in range(5):
+                circle(left + long * bar, by + 2, 3 + i * 3, tint("#ffb27a", (0.14 + 0.10 * pulse) * (1 - i / 5) * a * full))
+    ry, rh = h * 0.13, 164 * k
+    if step == "made":
+        long = 500 * k
+        ribbon(since, 2.55, long, ry, rh, ["#ffa65c", "#f0651a", "#e4e9f2"], k)
+        t = since - 0.5
+        a = 1 - soft((since - 2.4) / 0.18)
+        if t > 0 and a > 0:
+            cx, cy = w - long + 176 * k, ry + rh / 2 - 2 * k
+            sign(cx, cy, 122 * k, t, a)
+            words = cx + 104 * k
+            q = soft((t - 0.5) / 0.3)
+            text("made with", words + 14 * k * (1 - q), cy - 40 * k, 17 * k, tint("#9aa3b2", q * a))
+            for i, c in enumerate("VEXA"):
+                q = soft((t - 0.56 - i * 0.05) / 0.3)
+                text(c, words + i * 41 * k + 14 * k * (1 - q), cy - 14 * k, 46 * k, tint("#ffffff", q * a))
     elif step == "dlss":
-        revealed()
-        named()
-        rect(0, 0, w, h, tint("#050608", 1 - soft(since / 0.3)))
-    else:
-        if last == "dlss":
-            revealed_still()
-        else:
-            behind(1)
-            if last == "load":
-                game(1, 0)
-                loading(1)
-        rect(0, 0, w, h, tint("#000000", soft(since / 0.4)))
-
-last = "load"
-def revealed_still():
-    global since
-    now = since
-    since = 9
-    revealed()
-    named()
-    since = now
+        long = (760 if logo else 560) * k
+        open_ = ribbon(since, 4.62, long, ry, rh, ["#ffffff", "#aab2c0", "#5d6675"], k)
+        if open_ is not None and since > 0.62: named(w - long + 128 * k, ry, long - 170 * k, rh, k)
+    elif step == "leave":
+        rect(0, 0, w, h, tint("#000000", soft((since - 0.2) / 0.4)))
 )VX";
 
 }  // namespace vxe

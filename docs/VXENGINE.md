@@ -253,7 +253,7 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
 * `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames. Vexa's own and
   Snapdragon GSR 2 (Qualcomm, the cheapest one, meant for phones; it works on every card) work everywhere, FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
-* 2D: `sprite("hero.png", x, y, w, h, cols=4, frame=k, flip=True)`, `image_size()`, `pixel_art()`.
+* 2D: `sprite("hero.png", x, y, w, h, cols=4, frame=k, flip=True)`, `area=(0.2, 0, 0.8, 1)` for a part of the picture (left, top, right, bottom), `round=16` for round corners (also of `rect`; or four numbers, from the left top corner clockwise), `image_size()`, `pixel_art()`.
 
 * Ready surfaces that the engine paints itself, for `texture` and `normal_map`, without files: grass, rock, dirt, sand, snow, gravel, moss, bricks, planks,
   concrete, metal, tiles, fabric, bark.

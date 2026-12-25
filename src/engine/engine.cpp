@@ -409,6 +409,36 @@ void Engine::rect(float x, float y, float w, float h, uint32_t c) {
     tri(x, y, x + w, y + h, x, y + h, c);
 }
 
+/** A rectangle with round corners (left top, right top, right bottom, left bottom), plain (tex -1) or with a picture; its edge is soft for one pixel of the screen. */
+void Engine::rounded(int tex, float x, float y, float w, float h, const float r[4], uint32_t c, float u0, float v0, float u1, float v1) {
+    if (!(w > 0) || !(h > 0) || !std::isfinite(x + y + w + h) || fd.tris2d.size() > 600000) return;
+    use2DTex(tex);
+    const float most = std::min(w, h) / 2, soft = std::min(most, fd.width > 0 ? 0.5f * (float)(fd.virtW / fd.width) : 0.5f);
+    constexpr int STEPS = 10;
+    V2 in[4 * (STEPS + 1)], out[4 * (STEPS + 1)];
+    const auto at = [&](float px, float py, uint32_t color) {
+        const float u = std::clamp((px - x) / w, 0.0f, 1.0f), v = std::clamp((py - y) / h, 0.0f, 1.0f);
+        return tex < 0 ? V2{px, py, SOLID_U, SOLID_V, color} : V2{px, py, u0 + (u1 - u0) * u, v0 + (v1 - v0) * v, color};
+    };
+    int n = 0;
+    for (int k = 0; k < 4; k++) {
+        const float q = std::clamp(std::isfinite(r[k]) ? r[k] : 0.0f, 0.0f, most);
+        const float mx = k == 1 || k == 2 ? x + w - q : x + q, my = k >= 2 ? y + h - q : y + q;
+        for (int i = 0; i <= STEPS; i++, n++) {
+            const float a = 3.14159265f * (1.0f + 0.5f * (float)k + 0.5f * (float)i / STEPS), cs = std::cos(a), sn = std::sin(a);
+            // a corner that is not round keeps its point: both edges move by the same bit
+            const float dx = q > 0 ? cs : (k == 1 || k == 2 ? 1.0f : -1.0f), dy = q > 0 ? sn : (k >= 2 ? 1.0f : -1.0f);
+            in[n] = at(mx + cs * q - dx * soft, my + sn * q - dy * soft, c);
+            out[n] = at(mx + cs * q + dx * soft, my + sn * q + dy * soft, c & 0x00ffffffu);
+        }
+    }
+    const V2 mid = at(x + w / 2, y + h / 2, c);
+    for (int i = 0; i < n; i++) {
+        const int j = (i + 1) % n;
+        fd.tris2d.insert(fd.tris2d.end(), {mid, in[i], in[j], in[i], out[i], out[j], in[i], out[j], in[j]});
+    }
+}
+
 void Engine::circle(float x, float y, float r, uint32_t c, int seg) {
     for (int i = 0; i < seg; i++) {
         float a0 = 6.2831853f * i / seg, a1 = 6.2831853f * (i + 1) / seg;
@@ -1073,7 +1103,23 @@ void Engine::bind() {
     });
     def("width", [this](VM&, int, Value*, const KwArgs*) { return Value::num(fd.virtW); });
     def("height", [this](VM&, int, Value*, const KwArgs*) { return Value::num(fd.virtH); });
+    // round=12, or round=(left top, right top, right bottom, left bottom)
+    static const auto corners = [](VM& vm, const KwArgs* k, float r[4]) {
+        const Value v = kw(k, "round");
+        if (v.isNil()) return false;
+        if (v.isObj() && v.o()->type == vx::OT::List) {
+            const auto& l = ((ObjList*)v.o())->v;
+            if (l.size() != 4) vm.error("round: one number, or four of them: left top, right top, right bottom, left bottom");
+            for (int i = 0; i < 4; i++) r[i] = (float)vm.numArg(l[(size_t)i], "round");
+        } else for (int i = 0; i < 4; i++) r[i] = (float)vm.numArg(v, "round");
+        return true;
+    };
     def("rect", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        if (float r[4]; corners(vm, k, r)) {
+            rounded(-1, (float)num(vm, argc, a, 0, k, "x", 0), (float)num(vm, argc, a, 1, k, "y", 0), (float)num(vm, argc, a, 2, k, "w", 10), (float)num(vm, argc, a, 3, k, "h", 10), r,
+                    argColor(vm, argOrKw(argc, a, 4, k, "color")));
+            return Value::nil();
+        }
         rect((float)num(vm, argc, a, 0, k, "x", 0), (float)num(vm, argc, a, 1, k, "y", 0), (float)num(vm, argc, a, 2, k, "w", 10), (float)num(vm, argc, a, 3, k, "h", 10),
              argColor(vm, argOrKw(argc, a, 4, k, "color")));
         return Value::nil();
@@ -1206,8 +1252,17 @@ void Engine::bind() {
         float x = (float)num(vm, argc, a, 1, k, "x", 0), y = (float)num(vm, argc, a, 2, k, "y", 0);
         if (vm.truthy(kw(k, "center"))) { x -= w / 2; y -= h / 2; }
         float u0 = (float)(frame % cols) / cols, v0 = (float)(frame / cols) / rows, u1 = u0 + 1.0f / cols, v1 = v0 + 1.0f / rows;
+        // area=(left, top, right, bottom), 0 to 1: only this part of the picture
+        if (const Value part = kw(k, "area"); !part.isNil()) {
+            if (!part.isObj() || part.o()->type != vx::OT::List || ((ObjList*)part.o())->v.size() != 4) vm.error("sprite(): area=(left, top, right, bottom), numbers from 0 to 1");
+            float q[4];
+            for (size_t i = 0; i < 4; i++) q[i] = std::clamp((float)finite(vm.numArg(((ObjList*)part.o())->v[i], "area")), 0.0f, 1.0f);
+            const float uw = u1 - u0, vh = v1 - v0;
+            u1 = u0 + uw * q[2]; u0 += uw * q[0]; v1 = v0 + vh * q[3]; v0 += vh * q[1];
+        }
         if (vm.truthy(kw(k, "flip"))) std::swap(u0, u1);
         if (vm.truthy(kw(k, "flip_y"))) std::swap(v0, v1);
+        if (float r[4]; corners(vm, k, r)) { rounded(t, x, y, w, h, r, argColor(vm, kw(k, "color")), u0, v0, u1, v1); return Value::nil(); }
         sprite(t, x, y, w, h, (float)num(vm, argc, a, 5, k, "rot", 0), argColor(vm, kw(k, "color")), u0, v0, u1, v1);
         return Value::nil();
     });

@@ -71,6 +71,7 @@ rem NVIDIA DLSS, when you have added its SDK (docs\DLSS.md)
 if not exist external\dlss\include\nvsdk_ngx.h goto withoutdlss
 mkdir out\VXEngine\upscalers
 copy /y external\dlss\lib\Windows_x86_64\rel\nvngx_dlss.dll out\VXEngine\upscalers\ >nul
+if exist external\dlss\nvidia_logo.png copy /y external\dlss\nvidia_logo.png out\VXEngine\upscalers\ >nul
 copy /y external\dlss\LICENSE.txt out\VXEngine\upscalers\NVIDIA-DLSS-LICENSE.txt >nul
 :withoutdlss
 rem FSR and XeSS for games (about 140 MB, fetched once); without internet the engine uses its own upscaling

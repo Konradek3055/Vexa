@@ -149,11 +149,24 @@ class Launch {
 public:
     Launch(GLFWwindow* window, gpu::Device& d, SceneRenderer& renderer, const std::string& title, const std::string& picture, const std::string& icon) : win(window), dev(d), r(renderer) {
         cook(picture, icon);
+        // the logo of NVIDIA, as they gave it to whoever built this: beside their library
+        {
+            const fs::path here = fs::u8path(exporter::selfPath()).parent_path();
+            for (const fs::path& p : {here / "upscalers", here / "Engine" / "Upscalers"}) {
+                std::ifstream in(p / "nvidia_logo.png", std::ios::binary);
+                TextureData t;
+                std::string err, b{std::istreambuf_iterator<char>(in), {}};
+                if (b.empty() || b.size() > (16u << 20) || !assets::decodeImage(std::vector<uint8_t>(b.begin(), b.end()), t, err)) continue;
+                images["nvidia"] = b;
+                break;
+            }
+        }
         e.setAssetReader([this](const std::string& n, std::vector<uint8_t>& out) { const auto i = images.find(n); if (i == images.end()) return false; out.assign(i->second.begin(), i->second.end()); return true; });
         e.load(LAUNCH);
         e.tell("title", title);
         e.tell("aspect", aspect);
-        e.tell("pictures", images.empty() ? 0 : 1);
+        e.tell("pictures", images.count("sharp") ? 1 : 0);
+        e.tell("logo", images.count("nvidia") ? 1 : 0);
         last = std::chrono::steady_clock::now();
     }
     ~Launch() { dev.wait(); r.drop(v); r.drop(a); }
@@ -207,52 +220,15 @@ private:
             return o;
         };
         images["sharp"] = picture;
-        // coarse: 72 squares in a row, every one of whole pixels
+        // coarse: 44 squares in a row, every one of whole pixels
         {
-            const int w = 72, h = std::max(1, (int)std::lround(w / aspect)), f = 14;
+            const int w = 44, h = std::max(1, (int)std::lround(w / aspect)), f = 24;
             const std::vector<float> s = means(w, h);
             std::vector<uint8_t> o((size_t)(w * f) * (size_t)(h * f) * 4, 255);
             for (int y = 0; y < h * f; y++) for (int x = 0; x < w * f; x++) for (int c = 0; c < 3; c++) o[((size_t)y * (size_t)(w * f) + (size_t)x) * 4 + (size_t)c] = (uint8_t)(s[(size_t)((y / f) * w + x / f) * 3 + (size_t)c] * (x % f == 0 || y % f == 0 ? 0.86f : 1.0f));
             images["coarse"] = pngBytes(w * f, h * f, o.data());
         }
-        // soft: blurred three times and darker
-        {
-            const int w = 160, h = std::max(1, (int)std::lround(w / aspect));
-            std::vector<float> s = means(w, h), t = s;
-            const int R = 5;
-            for (int pass = 0; pass < 6; pass++) {
-                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) {
-                    float sum = 0;
-                    for (int k = -R; k <= R; k++) sum += pass & 1 ? s[(size_t)(std::clamp(y + k, 0, h - 1) * w + x) * 3 + (size_t)c] : s[(size_t)(y * w + std::clamp(x + k, 0, w - 1)) * 3 + (size_t)c];
-                    t[(size_t)(y * w + x) * 3 + (size_t)c] = sum / (float)(2 * R + 1);
-                }
-                std::swap(s, t);
-            }
-            std::vector<uint8_t> o((size_t)(w * h) * 4, 255);
-            for (int k = 0; k < w * h; k++) for (int c = 0; c < 3; c++) o[(size_t)k * 4 + (size_t)c] = (uint8_t)(s[(size_t)k * 3 + (size_t)c] * 0.52f);
-            images["soft"] = pngBytes(w, h, o.data());
-        }
-        // the icon with round corners and its shadow under it: 384 points, the icon has 256 of them
-        {
-            constexpr int N = 384, E = 64;
-            const auto inside = [](float x, float y, float grow, float round) {              // distance to a square with round corners, below 0 inside
-                const float qx = std::fabs(x - N / 2.0f) - (128 + grow - round), qy = std::fabs(y - N / 2.0f) - (128 + grow - round);
-                return std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) - round;
-            };
-            std::vector<uint8_t> o((size_t)(N * N) * 4, 0);
-            for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
-                const float d = inside((float)x + 0.5f, (float)y + 0.5f, 0, 44), in = std::clamp(0.5f - d, 0.0f, 1.0f);
-                const float f = std::clamp(1 - (inside((float)x + 0.5f, (float)y - 13.5f, -14, 44) + 6) / 56, 0.0f, 1.0f), shade = 0.62f * f * f;
-                float c[3] = {}, own = 0;
-                if (x >= E && y >= E && x < E + 256 && y < E + 256) { const uint8_t* q = &i.rgba[(size_t)((y - E) * 256 + x - E) * 4]; own = in * (float)q[3] / 255; for (int k = 0; k < 3; k++) c[k] = q[k]; }
-                const float rim = std::clamp(1 - std::fabs(d + 1.2f), 0.0f, 1.0f) * 0.22f * own;                       // a thin bright edge
-                const float all = own + shade * (1 - own);
-                uint8_t* q = &o[(size_t)(y * N + x) * 4];
-                for (int k = 0; k < 3; k++) q[k] = (uint8_t)(all > 0 ? std::min(255.0f, (c[k] + (255 - c[k]) * rim) * own / all) : 0);
-                q[3] = (uint8_t)(all * 255);
-            }
-            images["icon"] = pngBytes(N, N, o.data(), false, true);
-        }
+        images["icon"] = icon;
     }
     GLFWwindow* win;
     gpu::Device& dev;
