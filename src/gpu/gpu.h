@@ -100,7 +100,7 @@ struct Upscale {
     bool reset = false;                     // nothing of the frames before fits
 };
 
-struct Caps { std::string device; bool rayQuery = false, bc = false, astc = false, software = false, depthClamp = true; int maxTexture = 8192; float maxAnisotropy = 1; };
+struct Caps { std::string device; bool rayQuery = false, bc = false, astc = false, software = false, depthClamp = true; int maxTexture = 8192; size_t memory = 0; float maxAnisotropy = 1; };
 
 /** The shape of a mesh, as rays see it (Caps::rayQuery). */
 struct RayShape { virtual ~RayShape() = default; };

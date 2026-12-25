@@ -92,14 +92,14 @@ class SceneAssets {
 public:
     /** Fewer triangles for a mesh that is far away: a part of its index buffer and how far (in its own units) it is from the real shape. */
     struct Lod { int first = 0, count = 0; float error = 0; };
-    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; bool hasTris = false; Lod lods[4]; int lodCount = 1; bool simple = false; signed char closed = -1; bool measured = false; V3 size, mid; };       // closed: a body without holes, and how large it is; looked at when it is of glass
+    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; bool hasTris = false; Lod lods[4]; int lodCount = 1; bool simple = false; signed char closed = -1; bool measured = false; V3 size, mid; float perUv = -1; };       // closed: a body without holes, and how large it is; looked at when it is of glass
     struct Simpler { int mesh = -1, version = 0; std::future<std::pair<std::vector<uint32_t>, std::vector<Lod>>> work; } simpler;       // one mesh at a time, beside the game
-    struct Tex { gpu::Texture* t = nullptr; int version = 0; };
+    struct Tex { gpu::Texture* t = nullptr; int version = 0, less = 0, turn = 0; };       // less: so many of its largest versions are not on the card
     std::vector<Mesh> meshes;
     std::vector<Tex> textures;
     std::unordered_map<int, Mesh> spare;                     // of the scene before this one, by their version: most of them come again
     long long spareSince = 0;
-    struct Small { int version = -1, mips = 1; std::vector<uint8_t> data; };
+    struct Small { int version = -1, mips = 1, less = 0; std::vector<uint8_t> data; };
     std::unordered_map<int, Small> prepared;                // pictures with their smaller versions, on the way to the card
     // what rays need: every triangle in one buffer, a small copy of every picture in one texture
     std::vector<uint32_t> rayTris;
@@ -162,6 +162,11 @@ public:
     /** How much of the size of the picture the scene has now. */
     float scale() const { return pacing ? paced : size > 0 ? size : quality.scale; }
 
+    /** Memory for pictures that come in steps, in bytes; 0: by the size of the card. */
+    size_t room = 0;
+    /** How much of it is used. */
+    size_t used() const { return steppedBytes; }
+
     struct Stats { int draws = 0, shadows = 0, instances = 0, triangles = 0, culled = 0, lights = 0, hidden = 0; float hideMs = 0; } stats;
 
 private:
@@ -185,26 +190,39 @@ private:
     Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, particles2, flat, lines, rayThings;
     gpu::Texture *puffSheets = nullptr, *puffSun = nullptr, *puffNone = nullptr;           // smoke and fire: their moving pictures; how much sunlight they take
     int puffCount = 0;
-    struct Shared { gpu::Texture* t = nullptr; int users = 0; long long since = 0; };
+    struct Shared { gpu::Texture* t = nullptr; int users = 0; long long since = 0; int less = 0, wish = 99, wished = 99; size_t full = 0; };       // less: see Tex; the least that was enough lately, now and in the time before; full: bytes of the whole picture
     std::unordered_map<int, Shared> onCard;          // pictures by their version
     long long drawn = 0;
+    // Large pictures of surfaces come in steps: a small version at once, a larger one when somebody is near enough to see it. On a card that is full those far away give back what they do not need
+    static constexpr int NONE = 99;
+    std::vector<uint8_t> enough;            // for the pictures of the scene that is drawn: how many of the largest versions nobody would see
+    int cardTurn = 0, squeeze = 0;          // cardTurn: another number whenever a picture on the card was replaced
+    bool whole = false;                     // pictures of the interface: nobody measures how large they are seen
+    size_t steppedBytes = 0;
+    void measure(const FrameData& fd, std::vector<MeshData>& meshes, const std::vector<TextureData>& textures, float pixels, float bias);
+    int lessFor(int i, const TextureData& t) const;
+    void refine(int i, const TextureData& td);
+    void keepRoom();
+    void step(int i, const TextureData& td);
+    void put(Shared& c, const TextureData& td, const SceneAssets::Small& s, int less);
+    bool crowded = false;
     void letGo(SceneAssets::Tex& t);
     void letGo(SceneAssets::Mesh& m);
     // pictures on their way: smaller versions and blocks are made on threads of their own
     struct Press {
         std::mutex m;
         std::condition_variable wake, room;
-        std::deque<TextureData> wanted;
-        std::unordered_set<int> asked;
-        std::unordered_map<int, SceneAssets::Small> made;
+        std::deque<std::pair<TextureData, int>> wanted;
+        std::unordered_set<long long> asked;
+        std::unordered_map<long long, SceneAssets::Small> made;
         size_t bytes = 0;
         bool stop = false, bc = false;
         std::thread t;
         ~Press() { { std::lock_guard l(m); stop = true; } wake.notify_all(); room.notify_all(); if (t.joinable()) t.join(); }
     };
     std::unique_ptr<Press> press;
-    void ask(const TextureData& t);
-    bool take(int version, SceneAssets::Small& out);
+    void ask(const TextureData& t, int less = 0);
+    bool take(int version, SceneAssets::Small& out, int less = 0);
     double spent = 0;                       // seconds of this frame that pictures took on their way to the card
     struct Simple { std::vector<uint32_t> idx; std::vector<SceneAssets::Lod> lods; };
     std::unordered_map<int, std::shared_ptr<const Simple>> simple;             // simpler versions of meshes, once they are known

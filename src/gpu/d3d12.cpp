@@ -165,6 +165,7 @@ public:
         cap.software = o.software || (ad.Flags & DXGI_ADAPTER_FLAG_SOFTWARE);
         cap.bc = true;
         cap.maxTexture = 16384;
+        cap.memory = ad.DedicatedVideoMemory ? ad.DedicatedVideoMemory : ad.SharedSystemMemory / 2;
         cap.maxAnisotropy = 16;
         D3D12_FEATURE_DATA_SHADER_MODEL sm = {D3D_SHADER_MODEL_6_0};
         if (FAILED(dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm)) || sm.HighestShaderModel < D3D_SHADER_MODEL_6_0) throw std::runtime_error("the driver has no shader model 6");

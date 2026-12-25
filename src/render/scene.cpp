@@ -557,6 +557,16 @@ static std::vector<uint8_t> blocksOf(const std::vector<uint8_t>& px, int w, int 
     return out;
 }
 
+/** A picture that may come in steps: how much of it can be left out, and how much is left out at first. The smallest version is 256 points long. */
+static int mostLess(const TextureData& t) {
+    if (!t.steps || t.nearest || t.drawn || std::max(t.w, t.h) < 1024) return 0;
+    int n = 0;
+    while (n < 6 && (std::max(t.w, t.h) >> (n + 1)) >= 256 && (t.w >> n) % 8 == 0 && (t.h >> n) % 8 == 0) n++;
+    return n;
+}
+static int firstLess(const TextureData& t) { int n = 0; while (n < mostLess(t) && (std::max(t.w, t.h) >> n) > 512) n++; return n; }
+static long long wantKey(int version, int less) { return (long long)version * 16 + less; }
+
 /** The picture of a canvas: a target of its own size with all its smaller copies. */
 Texture* SceneRenderer::canvas(int i, std::vector<TextureData>& t) {
     TextureData& td = t[(size_t)i];
@@ -580,19 +590,30 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if (td.w < 1 || td.h < 1 || td.rgba.size() < (size_t)td.w * (size_t)td.h * 4) return nullptr;
     if ((int)own->textures.size() <= i) own->textures.resize((size_t)i + 1);
     Tex& g = own->textures[(size_t)i];
-    if (g.t && g.version == td.version) return g.t;
+    if (g.t && g.version == td.version && g.turn == cardTurn && !(patient && (g.less || (whole && td.steps)))) return g.t;
     if (const auto it = onCard.find(td.version); it != onCard.end()) {
-        letGo(g);
-        it->second.users++;
-        g.t = it->second.t; g.version = td.version;
+        if (g.t && g.version == td.version) {}                                      // it was replaced since: the same user
+        else { letGo(g); it->second.users++; }
+        g.t = it->second.t; g.version = td.version; g.less = it->second.less; g.turn = cardTurn;
         own->prepared.erase(i);
+        if (whole && it->second.full) it->second.wish = 0;                          // seen as it is
+        if (g.less && patient) { refine(i, td); g.t = it->second.t; g.less = it->second.less; g.turn = cardTurn; }
         return g.t;
     }
+    int less = 0;
     if (!patient && (size_t)td.w * (size_t)td.h >= 256 * 256) {
-        ask(td);
+        less = std::max(lessFor(i, td), firstLess(td));
+        ask(td, less);
         if (spent > 0.008) return nullptr;                                          // enough for this frame
         SceneAssets::Small s;
-        if (!own->prepared.count(i)) { if (!take(td.version, s)) return nullptr; own->prepared[i] = std::move(s); }
+        if (const auto it = own->prepared.find(i); it == own->prepared.end() || it->second.version != td.version) {
+            // the camera may have come nearer since it was asked for: what is there is taken
+            bool got = take(td.version, s, less);
+            for (int k = mostLess(td); !got && k >= 0; k--) if (k != less && take(td.version, s, k)) got = true, less = k;
+            if (!got) return nullptr;
+            s.less = less;
+            own->prepared[i] = std::move(s);
+        } else less = it->second.less;
     }
     const auto began = std::chrono::steady_clock::now();
     const bool blocks = inBlocks(dev.caps().bc, td);
@@ -602,21 +623,138 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if (const auto it = own->prepared.find(i); it != own->prepared.end()) { if (it->second.version == td.version) { data = std::move(it->second.data); mips = it->second.mips; } own->prepared.erase(it); }
     if (data.empty()) { data = withMips(td, mips); if (blocks) data = blocksOf(data, td.w, td.h, mips, true); }
     letGo(g);
-    g.t = dev.texture({td.w, td.h, f, mips, 1, SAMPLED, false, td.name.c_str()}, data.data());
-    g.version = td.version;
-    onCard[g.version] = {g.t, 1, 0};
+    g.t = dev.texture({td.w >> less, td.h >> less, f, mips, 1, SAMPLED, false, td.name.c_str()}, data.data());
+    g.version = td.version; g.less = less; g.turn = cardTurn;
+    Shared& c = onCard[g.version] = {g.t, 1, 0};
+    c.less = less;
+    if (mostLess(td)) { c.full = (size_t)td.w * (size_t)td.h * (blocks ? 1 : 4) * 4 / 3; steppedBytes += c.full >> (less * 2); }
     spent += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     return g.t;
 }
 
+/** How many of the largest versions nobody would see now. */
+int SceneRenderer::lessFor(int i, const TextureData& t) const {
+    if (whole || (size_t)i >= enough.size()) return 0;
+    return std::min<int>(enough[(size_t)i] + squeeze, mostLess(t));
+}
+
+/** A picture that is on the card in a small version gets the one that is wanted: at once when somebody waits for it, else when it is ready. Before anything of the frame is bound. */
+void SceneRenderer::refine(int i, const TextureData& td) {
+    const auto it = onCard.find(td.version);
+    if (it == onCard.end() || !it->second.full) return;
+    Shared& c = it->second;
+    int want = lessFor(i, td);
+    SceneAssets::Small s;
+    const bool wait = patient && !whole;
+    if (wait) {
+        want = 0;
+        if (!c.less) return;
+        s.data = withMips(td, s.mips);
+        if (inBlocks(dev.caps().bc, td)) s.data = blocksOf(s.data, td.w, td.h, s.mips, true);
+    } else {
+        if (!c.less) return;
+        if (want < c.less) ask(td, want);
+        if (spent > 0.008 || whole) return;
+        bool got = false;
+        for (int k = 0; k < c.less && !got; k++) if (take(td.version, s, k)) got = true, want = k;
+        if (!got) return;
+    }
+    if (s.data.empty()) return;
+    const auto began = std::chrono::steady_clock::now();
+    put(c, td, s, want);
+    spent += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+}
+
+/** One picture of the scene, once a frame: nearer, it gets a larger version; on a crowded card one that is far away a smaller one. */
+void SceneRenderer::step(int i, const TextureData& td) {
+    const auto it = onCard.find(td.version);
+    if (it == onCard.end() || !it->second.full) return;
+    Shared& c = it->second;
+    refine(i, td);
+    const int least = std::min({std::min(c.wish, c.wished) + squeeze, mostLess(td), 6});
+    if (!crowded || least <= c.less) return;
+    ask(td, least);
+    SceneAssets::Small s;
+    if (spent < 0.008 && take(td.version, s, least) && !s.data.empty()) put(c, td, s, least);
+}
+
+/** Another version of a picture on the card, for all who show it. */
+void SceneRenderer::put(Shared& c, const TextureData& td, const SceneAssets::Small& s, int less) {
+    Texture* made = dev.texture({td.w >> less, td.h >> less, c.t->d.format, s.mips, 1, SAMPLED, false, td.name.c_str()}, s.data.data());
+    steppedBytes -= c.full >> (c.less * 2);
+    steppedBytes += c.full >> (less * 2);
+    dev.destroy(c.t);
+    c.t = made; c.less = less;
+    cardTurn++;
+}
+
+/** How large every picture of a surface is seen: `pixels` for a metre at a distance of one. */
+void SceneRenderer::measure(const FrameData& fd, std::vector<MeshData>& meshes, const std::vector<TextureData>& textures, float pixels, float bias) {
+    enough.assign(textures.size(), NONE);
+    for (const Item3D& it : fd.items) {
+        const Material& m = it.mat;
+        const int tex[5] = {m.texAlbedo, m.texNormal, m.texMR, m.texEmissive, m.texOcc};
+        bool any = false;
+        for (int t : tex) any |= t >= 0 && (size_t)t < textures.size() && textures[(size_t)t].steps && enough[(size_t)t];
+        if (!any || it.mesh < 0 || (size_t)it.mesh >= own->meshes.size()) continue;
+        Mesh& g = own->meshes[(size_t)it.mesh];
+        if (g.perUv < 0) {
+            // metres for one length of the picture: nearly all of the surface has less
+            const MeshData& md = meshes[(size_t)it.mesh];
+            const size_t tris = md.idx.size() / 3, step = std::max<size_t>(1, tris / 4000);
+            std::vector<std::pair<float, float>> all;
+            float sum = 0;
+            for (size_t k = 0; k < tris; k += step) {
+                const float *a = &md.verts[(size_t)md.idx[k * 3] * 8], *b = &md.verts[(size_t)md.idx[k * 3 + 1] * 8], *c = &md.verts[(size_t)md.idx[k * 3 + 2] * 8];
+                const float area = V3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).cross(V3(c[0] - a[0], c[1] - a[1], c[2] - a[2])).len(), uv = std::fabs((b[6] - a[6]) * (c[7] - a[7]) - (b[7] - a[7]) * (c[6] - a[6]));
+                if (!(area > 0) || !(uv > area * 1e-9f)) continue;
+                all.push_back({std::sqrt(area / uv), area});
+                sum += area;
+            }
+            std::sort(all.begin(), all.end());
+            g.perUv = 1e9f;                                                         // nothing is known: all of it
+            float so = 0;
+            for (const auto& [per, area] : all) { so += area; if (so >= sum * 0.95f) { g.perUv = per; break; } }
+        }
+        const float s = std::sqrt(std::max({it.model.dir(V3(1, 0, 0)).dot(it.model.dir(V3(1, 0, 0))), it.model.dir(V3(0, 1, 0)).dot(it.model.dir(V3(0, 1, 0))), it.model.dir(V3(0, 0, 1)).dot(it.model.dir(V3(0, 0, 1)))}));
+        const float dist = std::max(NEAR, (it.model.point(g.center) - fd.camPos).len() - g.radius * s), least = std::max(1e-6f, std::min(std::fabs(m.uvScale[0]), std::fabs(m.uvScale[1])));
+        const bool simple = m.kind == 0 && it.boneOffset < 0;
+        const float seen = simple ? pixels / dist * s * g.perUv / least * std::exp2(-bias) : 1e9f;          // points of the screen along the picture
+        for (int t : tex) if (t >= 0 && (size_t)t < textures.size()) {
+            const TextureData& td = textures[(size_t)t];
+            const float points = (float)std::max(td.w, td.h);
+            // one version more than is needed, for surfaces that are stretched and for the next steps of the camera
+            const int less = seen > 0 && points > seen * 2 ? std::clamp((int)std::floor(std::log2(points / seen)) - 1, 0, 12) : 0;
+            enough[(size_t)t] = (uint8_t)std::min<int>(enough[(size_t)t], less);
+        }
+    }
+    for (size_t t = 0; t < textures.size(); t++) {
+        if (enough[t] == NONE || !textures[t].steps) { enough[t] = 0; continue; }
+        if (const auto it = onCard.find(textures[t].version); it != onCard.end()) it->second.wish = std::min<int>(it->second.wish, enough[t]);
+    }
+}
+
+/** Keeps the pictures within the memory that is meant for them. Now and then, for it takes some time until all views have said what they need. */
+void SceneRenderer::keepRoom() {
+    if (drawn % 240) return;
+    const size_t most = room ? room : dev.caps().memory ? std::max<size_t>(dev.caps().memory / 5 * 2, (size_t)256 << 20) : (size_t)1536 << 20;
+    const auto need = [&](const Shared& c) { return std::min(c.users > 0 ? std::min(c.wish, c.wished) : NONE, 12); };
+    size_t least = 0;
+    int more = 0;
+    for (; more < 5; more++) { least = 0; for (auto& [v, c] : onCard) if (c.full) least += c.full >> (std::min(need(c) + more, 6) * 2); if (least <= most) break; }
+    squeeze = more;
+    crowded = steppedBytes > most;
+    for (auto& [v, c] : onCard) { c.wished = c.wish; c.wish = NONE; }
+}
+
 /** Wants a picture made ready beside the program. */
-void SceneRenderer::ask(const TextureData& t) {
+void SceneRenderer::ask(const TextureData& t, int less) {
     if (!press) {
         press = std::make_unique<Press>();
         press->bc = dev.caps().bc;
         press->t = std::thread([p = press.get()] {
             for (;;) {
-                std::vector<TextureData> now;
+                std::vector<std::pair<TextureData, int>> now;
                 {
                     std::unique_lock l(p->m);
                     p->wake.wait(l, [&] { return p->stop || !p->wanted.empty(); });
@@ -627,33 +765,37 @@ void SceneRenderer::ask(const TextureData& t) {
                 }
                 const bool few = now.size() < 3;
                 parallelFor(now.size(), [&](size_t k) {
-                    const TextureData& t = now[k];
+                    const auto& [t, less] = now[k];
                     SceneAssets::Small s;
                     try {
-                        s.version = t.version;
+                        s.version = t.version; s.less = less;
                         s.data = withMips(t, s.mips);
-                        if (inBlocks(p->bc, t)) s.data = blocksOf(s.data, t.w, t.h, s.mips, few);
+                        size_t skip = 0;
+                        for (int m = 0; m < less; m++) skip += (size_t)(t.w >> m) * (size_t)(t.h >> m) * 4;
+                        if (skip) { s.data.erase(s.data.begin(), s.data.begin() + (std::ptrdiff_t)skip); s.data.shrink_to_fit(); s.mips -= less; }
+                        if (inBlocks(p->bc, t)) s.data = blocksOf(s.data, t.w >> less, t.h >> less, s.mips, few);
                     } catch (const std::bad_alloc&) { s.data.clear(); }                         // then it is made when it is drawn, and that says what is wrong
                     std::lock_guard l(p->m);
                     p->bytes += s.data.size();
-                    p->made[t.version] = std::move(s);
+                    p->made[wantKey(t.version, less)] = std::move(s);
                 });
             }
         });
     }
     std::lock_guard l(press->m);
-    if (!press->asked.insert(t.version).second) return;
-    press->wanted.push_back(t);
+    if (!press->asked.insert(wantKey(t.version, less)).second) return;
+    if (less >= firstLess(t) && less) press->wanted.push_front({t, less}); else press->wanted.push_back({t, less});            // first something of everything
     press->wake.notify_one();
 }
-bool SceneRenderer::take(int version, SceneAssets::Small& out) {
+bool SceneRenderer::take(int version, SceneAssets::Small& out, int less) {
+    if (!press) return false;
     std::lock_guard l(press->m);
-    const auto it = press->made.find(version);
+    const auto it = press->made.find(wantKey(version, less));
     if (it == press->made.end()) return false;
     out = std::move(it->second);
     press->bytes -= std::min(press->bytes, out.data.size());
     press->made.erase(it);
-    press->asked.erase(version);
+    press->asked.erase(wantKey(version, less));
     press->room.notify_one();
     return true;
 }
@@ -661,11 +803,11 @@ bool SceneRenderer::take(int version, SceneAssets::Small& out) {
 /** Pictures on the card belong to everybody who shows the same one: the scene of the editor and the game that it starts. Nobody needs it now: it stays a while, for the next. */
 void SceneRenderer::letGo(Tex& t) {
     if (!t.t) return;
-    if (const auto it = onCard.find(t.version); it != onCard.end() && it->second.t == t.t) { if (--it->second.users <= 0) it->second.since = drawn; } else dev.destroy(t.t);
+    if (const auto it = onCard.find(t.version); it != onCard.end() && (it->second.t == t.t || it->second.full)) { if (--it->second.users <= 0) it->second.since = drawn; } else dev.destroy(t.t);
     t.t = nullptr;
 }
 void SceneRenderer::clearCard(int older) {
-    for (auto it = onCard.begin(); it != onCard.end();) if (it->second.users <= 0 && drawn - it->second.since >= older) { dev.destroy(it->second.t); it = onCard.erase(it); } else ++it;
+    for (auto it = onCard.begin(); it != onCard.end();) if (it->second.users <= 0 && drawn - it->second.since >= older) { if (it->second.full) steppedBytes -= it->second.full >> (it->second.less * 2); dev.destroy(it->second.t); it = onCard.erase(it); } else ++it;
 }
 
 /** Brings pictures and meshes to the card before they are seen, for about so many seconds; true: all are there. */
@@ -690,7 +832,7 @@ bool SceneRenderer::prepare(SceneAssets& a, std::vector<MeshData>& meshes, std::
         fresh.push_back((int)i);
     }
     if (!patient) {
-        for (int i : fresh) ask(textures[(size_t)i]);
+        for (int i : fresh) ask(textures[(size_t)i], firstLess(textures[(size_t)i]));
         for (int i : fresh) { if (late) break; spent = 0; if (texture(i, textures)) done++; late = over(); }
         return done == total;
     }
@@ -1267,7 +1409,7 @@ void SceneRenderer::drawGrass(const FrameData& fd, std::vector<TextureData>& tex
 
 void SceneRenderer::draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& list, Format f, const Canvas* on) {
     if (v.empty()) return;
-    struct Wait { bool& p; const bool was; explicit Wait(bool& x) : p(x), was(std::exchange(x, true)) {} ~Wait() { p = was; } } wait(patient);          // pictures of the interface are small, and no one leaves them out
+    struct Wait { bool &p, &w; const bool was, had; Wait(bool& x, bool& y) : p(x), w(y), was(std::exchange(x, true)), had(std::exchange(y, !was)) {} ~Wait() { p = was; w = had; } } wait(patient, whole);          // pictures of the interface are small, and no one leaves them out
     static_assert(sizeof(V2) == 20);
     fill(flat, BufUse::Vertex, v.data(), v.size() * sizeof(V2), sizeof(V2));
     PipeDesc d;
@@ -1277,7 +1419,7 @@ void SceneRenderer::draw2d(const FrameData& fd, std::vector<TextureData>& textur
     auto run = [&](int tex, size_t start, size_t end) {
         if (end <= start) return;
         Texture* t = texture(tex, textures);
-        const float c[8] = {2 / (on ? on->w : fd.virtW), -2 / (on ? on->h : fd.virtH), -1, 1, t ? 1.0f : 0.0f, (t && textures[(size_t)tex].nearest ? 1.0f : 0.0f) + (on ? 2.0f : 0.0f), t && t->d.format == Format::SRGBA8 ? 1.0f : 0.0f, 0};
+        const float c[8] = {2 / (on ? on->w : fd.virtW), -2 / (on ? on->h : fd.virtH), -1, 1, t ? 1.0f : 0.0f, (t && textures[(size_t)tex].nearest ? 1.0f : 0.0f) + (on ? 2.0f : 0.0f), t && (t->d.format == Format::SRGBA8 || t->d.format == Format::SBC7) ? 1.0f : 0.0f, 0};
         dev.constants(1, c, sizeof c);
         dev.bind(dev.set(1, {t ? t : atlas}));
         dev.draw((int)(end - start), (int)start);
@@ -1384,6 +1526,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         std::sort(fresh.begin(), fresh.end());
         fresh.erase(std::unique(fresh.begin(), fresh.end()), fresh.end());
         spent = 0;
+        if (!patient) {
+            measure(fd, meshes, textures, py * (float)H * 0.5f, grow ? std::log2((float)W / (float)outW) - 0.3f : 0);
+            keepRoom();
+            for (size_t t = 0; t < textures.size() && t < own->textures.size(); t++) if (own->textures[t].t && textures[t].steps && own->textures[t].version == textures[t].version) step((int)t, textures[t]);
+        } else enough.clear();
         if (patient) { if (fresh.size() > 1) ready_(fresh, textures); }
         else if (!fresh.empty()) {
             // nothing is shown bare: what wears a picture that is still on its way is left out

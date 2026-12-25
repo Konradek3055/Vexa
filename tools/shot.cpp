@@ -98,6 +98,7 @@ static int run(int argc, char** argv) {
         r.quality = vxe::Quality::of(q);
         if (getenv("VXE_PHONE")) r.quality = r.quality.forPhone();
         if (getenv("VXE_HURRY")) r.patient = false;
+        if (const char* k = getenv("VXE_ROOM")) r.room = (size_t)atoi(k) << 20;           // megabytes for pictures of surfaces
         if (getenv("VXE_DRAW_ALL")) r.hide = false;                       // also what stands behind walls: the picture has to be the same
         if (const char* k = getenv("VXE_RAYS")) r.rayWish = atoi(k);
         if (const char* k = getenv("VXE_RAY_PART")) { const std::string s = k; const bool off = s[0] == '-'; if (const int p = vxe::rayPart(s.substr(off)); p >= 0) r.rayParts.on[p] = !off; }
@@ -111,7 +112,15 @@ static int run(int argc, char** argv) {
         std::vector<float> sum;
         if (mean) r.exact = true;
         const auto t0 = std::chrono::steady_clock::now();
+        if (getenv("VXE_ROOM")) eng.frame(1.0f / 60, W, H, vxe::Input());
+        if (!r.patient) {
+            if (!getenv("VXE_ROOM")) eng.frame(1.0f / 60, W, H, vxe::Input());
+            int done = 0, all = 0;
+            for (bool there = false; !there;) { if (!dev->begin()) continue; there = r.prepare(assets, eng.meshes(), eng.textures(), 0.04, done, all); dev->end(); }
+            fprintf(stderr, "loaded %d things in %.2f s, pictures %zu MB\n", all, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), r.used() >> 20);
+        }
         for (int i = 1; i <= frames; i++) {
+            if (!r.patient && i % 60 == 0) fprintf(stderr, "frame %d: pictures %zu MB\n", i, r.used() >> 20);
             eng.frame(1.0f / 60, W, H, fuzz ? player(i, W, H) : vxe::Input());
             if (!dev->begin()) continue;
             r.follow(eng.frameData(), view);             // what the game itself asked for

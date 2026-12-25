@@ -263,6 +263,7 @@ bool loadGltf(const std::string& name, const std::vector<uint8_t>& bytes, const 
             if (const Unpacked& u = unpacked[(size_t)(img - data->images)]; u.ok) {
                 TextureData td = u.td;
                 td.srgb = srgb;
+                td.steps = true;
                 td.name = name + "#" + std::to_string(img - data->images) + (srgb ? "" : "L");
                 idx = sink.addTexture(td.name, std::move(td));
             }

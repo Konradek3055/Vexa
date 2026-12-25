@@ -126,6 +126,7 @@ public:
         cap.software = o.software;
         cap.bc = true;
         cap.maxTexture = 16384;
+        cap.memory = desc.DedicatedVideoMemory ? desc.DedicatedVideoMemory : desc.SharedSystemMemory / 2;
         cap.maxAnisotropy = 16;
         if (o.debug) {
             dev.As(&info);

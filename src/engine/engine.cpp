@@ -1471,6 +1471,7 @@ int Engine::textureIndex(const std::string& name, bool srgb) {
     else if (assets::safeName(name) && assets::readImage(name, files(), td, e)) {
         td.name = name;
         td.srgb = srgb;
+        td.steps = true;
         if (!srgb) td.version = -td.version - (1 << 30);          // the same pixels, but numbers and not colours: another picture for the card
         texList.push_back(std::move(td));
         idx = (int)texList.size() - 1;
@@ -1501,7 +1502,7 @@ int Engine::reliefIndex(const std::string& normals, const std::string& heights) 
         }
     }
     for (int y = 0; y < made.h; y++) for (int x = 0; x < made.w; x++) made.rgba.own()[((size_t)y * (size_t)made.w + (size_t)x) * 4 + 3] = (uint8_t)(h((int)((float)x * (float)hi.w / (float)made.w), (int)((float)y * (float)hi.h / (float)made.h)) * 255 + 0.5f);
-    made.name = heights; made.srgb = false; made.deep = true; made.version = nextVersion();
+    made.name = heights; made.steps = true; made.srgb = false; made.deep = true; made.version = nextVersion();
     texList.push_back(std::move(made));
     return texByName[key] = (int)texList.size() - 1;
 }

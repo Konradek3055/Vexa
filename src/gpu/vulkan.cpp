@@ -285,6 +285,7 @@ public:
         cap.bc = have.textureCompressionBC;
         cap.astc = have.textureCompressionASTC_LDR;
         cap.depthClamp = have.depthClamp;
+        for (uint32_t i = 0; i < memProps.memoryHeapCount; i++) if (memProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) cap.memory = std::max(cap.memory, (size_t)memProps.memoryHeaps[i].size);
         cap.maxTexture = (int)props.limits.maxImageDimension2D;
         cap.maxAnisotropy = have.samplerAnisotropy ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1;
         const float prio = 1;

@@ -31,6 +31,9 @@ the processor for the same frame, so nothing appears late); equal objects are dr
 | High | PCs (the default there) | larger shadow maps, more samples |
 | Ultra | cards with ray queries: Vulkan `VK_KHR_ray_query`, Direct3D 12 with DXR 1.1 | light that bounces from surface to surface, reflections of things that are off the screen, shadows of every lamp |
 
+Large pictures of surfaces (from 1024 points on) come in steps: a small version is there at once, larger ones when somebody is near enough to see them. When they take more
+than 40% of the memory of the card, those that are far away give it back. The picture is the same; films always have all of it.
+
 A sky, a fog and their colours look on the screen as they were given.
 
 ### The sky and the light

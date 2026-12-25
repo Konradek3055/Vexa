@@ -27,6 +27,7 @@ struct TextureData {
     bool srgb = true;      // colour (sRGB) or data (normals, roughness)
     bool deep = false;     // a normal map with heights in the fourth channel
     bool nearest = false;  // pixel art: no smoothing
+    bool steps = false;    // the picture of a surface: a small version may be shown until the large one is needed and ready
     bool drawn = false;    // a canvas: no pixels here, the card draws it (FrameData::canvases)
 };
 
