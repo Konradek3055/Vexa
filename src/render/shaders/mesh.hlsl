@@ -523,6 +523,13 @@ PreOut prePs(VsOut i, bool front : SV_IsFrontFace) {
     return o;
 }
 
+/** The same when nobody asks for the normals (low quality): what covers a pixel, and how it moved. Phones have the material worked out once and not twice. */
+float2 motionPs(VsOut i) : SV_Target { return (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5); }
+float2 motionCutPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
+    surfaceAt(i, front);                    // of all of it only the holes are left
+    return (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5);
+}
+
 // ---- light
 
 float cascadeShadow(float3 w, float3 n, float dist, float2 px) {
@@ -1146,6 +1153,7 @@ PreOut grassPrePs(Blade i) {
     o.motion = (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5);
     return o;
 }
+float2 grassMotionPs(Blade i) : SV_Target { return (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5); }
 float4 grassPs(Blade i) : SV_Target {
     Surface s = (Surface)0;
     s.base = i.tint * lerp(0.35, 1.15, i.up);

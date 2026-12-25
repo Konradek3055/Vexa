@@ -97,7 +97,7 @@ bool Editor::loadingFrame() {
         const std::string now = l.stage == 0 ? l.p.what() : "";
         y += 4;
         if (!now.empty()) d->AddText(ImVec2(x + 18, y), IM_COL32(110, 117, 129, 255), now.c_str());
-        else if (l.stage == 2 && !shaders) d->AddText(ImVec2(x + 18, y), IM_COL32(110, 117, 129, 255), T("The driver is compiling shaders. The result is cached, so the next start will be faster"));
+        else if (l.stage == 2 && !shaders) d->AddText(nullptr, 0, ImVec2(x + 18, y), IM_COL32(110, 117, 129, 255), T("The driver is compiling shaders. The result is cached, so the next start will be faster"), nullptr, w - 18);
     }
     ImGui::End();
     ImGui::PopStyleColor();

@@ -141,7 +141,7 @@ void Editor::inspector() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Visible");
     ImGui::SameLine();
     std::string name = e["name"].str();
-    ImGui::SetNextItemWidth(shell.phone ? -46.0f : -1.0f);
+    ImGui::SetNextItemWidth(-1);
     if (ImGui::InputText("##name", &name)) { e.set("name", name); ch = true; }
     std::string tag = e["tag"].str();
     ImGui::AlignTextToFramePadding();
@@ -420,7 +420,7 @@ void Editor::inspector() {
                 }
                 if (!cls.empty()) {
                     ImGui::SameLine(0, 4);
-                    if (ImGui::Button(">", ImVec2(bw, 0))) for (auto& [f, c] : proj["scripts"].fields()) if (c.str().find("class " + cls) != std::string::npos) { openScript(f); ImGui::SetWindowFocus("Scripts"); }
+                    if (ImGui::Button(">", ImVec2(bw, 0))) for (auto& [f, c] : proj["scripts"].fields()) if (c.str().find("class " + cls) != std::string::npos) { openScript(f); openPanel("Scripts"); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open the script");
                     ImGui::SameLine(0, 4);
                     if (ImGui::Button("×", ImVec2(bw, 0))) { mine.erase(mine.begin() + (long)i); other = true; }
@@ -506,7 +506,7 @@ void Editor::inspector() {
                 addBehaviour(e, cls);
                 ch = true;
                 openScript(file);
-                ImGui::SetWindowFocus("Scripts");
+                openPanel("Scripts");
             }
             ImGui::EndMenu();
         }
@@ -912,13 +912,19 @@ void Editor::importFile(const std::string& file, bool embed) {
     status(T("Imported ") + name + (embed ? T(" (embedded in the project)") : "") + T(". Drag it from the Project panel into the scene"));
 }
 
+/** Tiles on a phone: as many as fit beside each other, and together as wide as the room. */
+float tileFor(float room) { const float n = std::max(3.0f, std::floor((room + 12) / 98)); return std::floor((room + 12) / n) - 12; }
+
 void Editor::projectPanel() {
     if (!panel("Project")) { ImGui::End(); return; }
     scanAssets();
     // bar: import, search, tile size
+    const bool narrow = shell.phone && ImGui::GetContentRegionAvail().x < 560;       // a phone upright: two lines, the folders in a list that opens
+    if (narrow) ImGui::PushFont(nullptr, 14);
     if (ImGui::Button("Import…")) {
-        std::string p = openFileDialog(IMPORT_FILES, false);
-        if (!p.empty()) dropFiles({p}); else showImport = true;
+        std::string p = shell.phone ? "" : openFileDialog(IMPORT_FILES, false);
+        if (shell.phone && shell.pick) shell.pick();
+        else if (!p.empty()) dropFiles({p}); else showImport = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Files can also be dragged from Explorer onto the editor window");
     ImGui::SameLine();
@@ -931,17 +937,15 @@ void Editor::projectPanel() {
         graphFile = n;
         snapshot();
         assetScanAt = -10;
-        ImGui::SetWindowFocus("Graphs");
+        openPanel("Graphs");
     };
     if (ImGui::Button("+ Blueprint")) newGraph("blueprint", visual::newBlueprint());
     ImGui::SameLine();
     if (ImGui::Button("+ Blocks")) newGraph("blocks", visual::newBlocks());
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 140));
+    if (narrow) ImGui::PopFont(); else ImGui::SameLine();
+    ImGui::SetNextItemWidth(narrow ? ImGui::GetContentRegionAvail().x * 0.5f : shell.phone ? -1.0f : std::max(80.0f, ImGui::GetContentRegionAvail().x - 140));
     ImGui::InputTextWithHint("##szukaj", "Search assets…", &assetFilter);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1);
-    ImGui::SliderFloat("##rozmiar", &tileSize, 56, 140, "");
+    if (!shell.phone) { ImGui::SameLine(); ImGui::SetNextItemWidth(-1); ImGui::SliderFloat("##rozmiar", &tileSize, 56, 140, ""); }
     if (ImGui::BeginPopup("nowy_skrypt")) {
         static std::string nn = "player.vx";
         ImGui::InputText("File", &nn);
@@ -953,7 +957,7 @@ void Editor::projectPanel() {
             openScript(nn);
             snapshot();
             assetScanAt = -10;
-            ImGui::SetWindowFocus("Scripts");
+            openPanel("Scripts");
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -965,12 +969,19 @@ void Editor::projectPanel() {
         if (!f.empty() && f[0] != '#') { std::string acc; size_t i = 0; while ((i = f.find('/', i)) != std::string::npos) { folders.insert(f.substr(0, i + 1)); i++; } }
         else folders.insert(f);
     }
-    ImGui::BeginChild("foldery", ImVec2(170, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
+    bool listed = true;
+    if (narrow) {
+        const char* now = assetFolder.empty() ? T("All assets") : assetFolder[0] == '#' ? T(assetFolder.c_str() + 1) : assetFolder.c_str();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1);
+        listed = ImGui::BeginCombo("##folder", now, ImGuiComboFlags_HeightLargest);
+    } else ImGui::BeginChild("foldery", ImVec2(shell.phone ? 150.0f : 170.0f, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
     auto folderRow = [&](const std::string& id, const std::string& label, const char* icon) {
         ImVec2 p = ImGui::GetCursorScreenPos();
         if (ImGui::Selectable(("      " + label + "##f" + id).c_str(), assetFolder == id)) assetFolder = id;
         icons::draw(icon, p.x, p.y, 18, IM_COL32(220, 190, 110, 255));
     };
+    if (listed) {
     folderRow("", T("All assets"), "folder");
     for (auto& f : folders) if (!f.empty() && f[0] != '#') folderRow(f, f.substr(0, f.size() - 1), "folder");
     ImGui::Separator();
@@ -978,12 +989,13 @@ void Editor::projectPanel() {
     folderRow("#Graphs", T("Graphs"), "graph");
     folderRow("#Prefabs", T("Prefabs"), "prefab");
     folderRow("#Scenes", T("Scenes"), "scene");
-    ImGui::EndChild();
-    ImGui::SameLine();
+    }
+    if (!narrow) { ImGui::EndChild(); ImGui::SameLine(); } else if (listed) ImGui::EndCombo();
     // tiles
     ImGui::BeginChild("tiles", ImVec2(0, 0), ImGuiChildFlags_None);
     float avail = ImGui::GetContentRegionAvail().x;
-    int cols = std::max(1, (int)(avail / (tileSize + 12)));
+    if (shell.phone) tileSize = tileFor(avail);
+    int cols = std::max(1, (int)((avail + 12) / (tileSize + 12)));
     int col = 0;
     std::string lowFilter = assetFilter;
     for (auto& c : lowFilter) c = (char)std::tolower((unsigned char)c);
@@ -1036,19 +1048,20 @@ void Editor::projectPanel() {
             ImGui::TextUnformatted(a.name.c_str());
             ImGui::EndDragDropSource();
         }
-        if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            if (a.kind == "script") { openScript(a.name); ImGui::SetWindowFocus("Scripts"); }
+        if (hov && !shell.phone && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (a.kind == "script") { openScript(a.name); openPanel("Scripts"); }
             else if (a.kind == "scene") switchScene(a.name);
-            else if (a.kind == "graph") { graphFile = a.name; ImGui::SetWindowFocus("Graphs"); }
+            else if (a.kind == "graph") { graphFile = a.name; openPanel("Graphs"); }
             else if (a.kind == "source") bring(project::sourcePath(path, a.name), false);
             else if (a.kind == "model" || a.kind == "prefab") dropAssetOnScene(a.name, a.kind, pivot(), 0);
             else if (a.kind == "image" && selected) dropAssetOnScene(a.name, "image", V3(), selected);
             else if (a.kind == "sound" && play) {}
         }
-        (void)click;
+        // a tap: what is read opens, for anything else the menu with what can be done with it
+        if (shell.phone && click) { if (a.kind == "script") { openScript(a.name); openPanel("Scripts"); } else if (a.kind == "graph") { graphFile = a.name; openPanel("Graphs"); } else ImGui::OpenPopup("ctx"); }
         if (ImGui::BeginPopupContextItem("ctx")) {
             if (a.kind == "script") {
-                if (ImGui::MenuItem("Edit")) { openScript(a.name); ImGui::SetWindowFocus("Scripts"); }
+                if (ImGui::MenuItem("Edit")) { openScript(a.name); openPanel("Scripts"); }
                 if (ImGui::MenuItem("Delete script", nullptr, false, a.name != "main.vx")) { proj.ref("scripts").remove(a.name); snapshot(); assetScanAt = -10; if (codeFile == a.name) openScript("main.vx"); }
             } else if (a.kind == "prefab") {
                 if (ImGui::MenuItem("Add instance to scene")) dropAssetOnScene(a.name, "prefab", pivot(), 0);
@@ -1057,7 +1070,7 @@ void Editor::projectPanel() {
                 if (ImGui::MenuItem("Open")) switchScene(a.name);
                 if (ImGui::MenuItem("Set as start scene")) { proj.ref("settings").set("start_scene", a.name); snapshot(); }
             } else if (a.kind == "graph") {
-                if (ImGui::MenuItem("Open")) { graphFile = a.name; ImGui::SetWindowFocus("Graphs"); }
+                if (ImGui::MenuItem("Open")) { graphFile = a.name; openPanel("Graphs"); }
                 if (ImGui::MenuItem("Delete graph")) { proj.ref("graphs").remove(a.name); snapshot(); assetScanAt = -10; }
             } else {
                 if (a.kind == "source" && ImGui::MenuItem("Import as model")) bring(project::sourcePath(path, a.name), false);
@@ -1199,7 +1212,7 @@ void Editor::scriptPanel() {
 void Editor::consolePanel() {
     if (!panel("Console")) { ImGui::End(); return; }
     static bool onlyErrors = false;
-    if (ImGui::SmallButton("Clear")) console.clear();
+    if (shell.phone ? ImGui::Button("Clear") : ImGui::SmallButton("Clear")) console.clear();
     ImGui::SameLine();
     ImGui::Checkbox("Errors only", &onlyErrors);
     ImGui::Separator();
@@ -1214,8 +1227,8 @@ void Editor::consolePanel() {
         if (err && ImGui::IsItemClicked()) {
             size_t p = l.find("Line ");
             int ln = p != std::string::npos ? std::atoi(l.c_str() + p + 5) : -1;
-            for (auto& [f, c] : proj["scripts"].fields()) if (l.find(f) != std::string::npos) { openScript(f, ln); ImGui::SetWindowFocus("Scripts"); return; }
-            if (ln > 0) { openScript(codeFile, ln); ImGui::SetWindowFocus("Scripts"); }
+            for (auto& [f, c] : proj["scripts"].fields()) if (l.find(f) != std::string::npos) { openScript(f, ln); openPanel("Scripts"); return; }
+            if (ln > 0) { openScript(codeFile, ln); openPanel("Scripts"); }
         }
     };
     for (auto& l : console) line(l, false);

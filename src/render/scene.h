@@ -185,6 +185,7 @@ private:
     struct Still { gpu::Texture* map[4] = {}; uint64_t shows[4] = {}; std::vector<uint64_t> look; std::vector<uint8_t> lod, moves, found; const void* of = nullptr; } still;
     std::vector<uint64_t> drawnShadows;     // what each layer of the shadow maps shows: one where nothing moved is not drawn again
     bool ready = false, pacing = false;
+    bool bare = false;                      // nothing in this picture needs the normals: the first pass writes only depth and motion
     float paced = 1, paceSum = 0, paceBefore = 0;
     int paceFrames = 0, paceQuiet = 0, paceUseless = 0;
     SceneAssets* own = nullptr;             // of the picture that is being drawn

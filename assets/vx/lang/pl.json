@@ -1,6 +1,7 @@
 {
  "name": "Polski",
  "texts": {
+  "Assets": "Zasoby",
   "Cube": "Sześcian",
   "Sphere": "Kula",
   "Plane": "Płaszczyzna",
@@ -661,7 +662,6 @@
   "Blueprints and blocks": "Blueprinty i bloki",
   "Quality": "Jakość",
   "Outlines": "Obrysy",
-  "%s, %.0f FPS": "%s, %.0f FPS",
   "Menu": "Menu",
   "Add": "Dodaj",
   "Light source": "Źródło światła",
@@ -1030,7 +1030,6 @@
   "Unlocked": "Odblokowane",
   "View saved. Shortcut: ": "Zapisano widok. Skrót: ",
   "%d objects selected. Changes apply to all of them.": "Zaznaczone obiekty: %d. Zmiany dotyczą wszystkich.",
-  "Single selection": "Zaznaczanie pojedyncze",
   "Multiple selection": "Zaznaczanie wielokrotne",
   "     distance %.2f m": "     odległość %.2f m",
   "     %d objects": "     obiekty: %d",

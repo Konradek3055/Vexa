@@ -107,7 +107,9 @@ void Editor::libraryPanel() {
         ImGui::SameLine();
     };
     tab("material", T("Materials")); tab("model", T("Models")); tab("sky", T("Skies"));
-    ImGui::SetNextItemWidth(190);
+    const bool narrow = shell.phone && ImGui::GetWindowWidth() < 560;
+    if (narrow) ImGui::NewLine();
+    ImGui::SetNextItemWidth(narrow ? ImGui::GetContentRegionAvail().x * 0.5f : shell.phone ? 160.0f : 190.0f);
     if (ImGui::BeginCombo("##category", l.category.empty() ? T("All categories") : libraryCategory(l.category))) {
         if (ImGui::Selectable("All categories", l.category.empty())) l.category.clear();
         std::string last;
@@ -115,9 +117,9 @@ void Editor::libraryPanel() {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 290));
+    ImGui::SetNextItemWidth(narrow ? -1.0f : std::max(80.0f, ImGui::GetContentRegionAvail().x - (shell.phone ? 150.0f : 290.0f)));
     ImGui::InputTextWithHint("##find", "Search...", &l.search);
-    ImGui::SameLine();
+    if (!narrow) ImGui::SameLine();
     if (l.loadingAll.valid()) {
         char b[48];
         snprintf(b, sizeof b, "%.0f / %.0f MB", (double)l.all.got / 1e6, (double)l.all.of / 1e6);
@@ -135,13 +137,13 @@ void Editor::libraryPanel() {
             ImGui::SameLine();
         }
     }
-    ImGui::SetNextItemWidth(-1);
-    ImGui::SliderFloat("##size", &tileSize, 56, 140, "");
+    if (shell.phone) { if (!narrow || l.loadingAll.valid() || l.here[l.kind] > 0) ImGui::NewLine(); } else { ImGui::SetNextItemWidth(-1); ImGui::SliderFloat("##size", &tileSize, 56, 140, ""); }
     ImGui::BeginChild("items");
     std::string want = l.search;
     for (char& c : want) if (c >= 'A' && c <= 'Z') c += 32;
     const float room = ImGui::GetContentRegionAvail().x;
-    const int cols = std::max(1, (int)(room / (tileSize + 12)));
+    if (shell.phone) tileSize = tileFor(room);
+    const int cols = std::max(1, (int)((room + 12) / (tileSize + 12)));
     int col = 0;
     for (size_t k = 0; k < all.size(); k++) {
         const shelf::Item& i = all[k];
@@ -177,7 +179,7 @@ void Editor::libraryPanel() {
             ImGui::SetDragDropPayload("VX_ASSET", what.data(), what.size());
             ImGui::TextUnformatted(i.name.c_str());
             ImGui::EndDragDropSource();
-        } else if (hit) fromLibrary(i.id, false, V3(), 0);
+        } else if (hit) { fromLibrary(i.id, false, V3(), 0); if (shell.phone && !l.loading.valid()) sheet.clear(); }        // back to the scene, where it is now
         col = (col + 1) % cols;
         ImGui::PopID();
     }

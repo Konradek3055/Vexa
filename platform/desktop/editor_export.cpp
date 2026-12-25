@@ -90,7 +90,7 @@ void Editor::exportDialog() {
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 2));
     // ---- the settings
-    const float at = std::min(130.0f, w * 0.36f);
+    const float at = std::clamp(ImGui::CalcTextSize(T("Maximum texture size")).x + 20, std::min(130.0f, w * 0.36f), w * 0.48f);
     auto row = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(T(t)); ImGui::SameLine(at); ImGui::SetNextItemWidth(-1); };
     const std::string packageBefore = exporter::packageFor(o.title);
     row("Name");

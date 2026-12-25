@@ -608,7 +608,7 @@ static int runEditor(std::string path, std::string api, bool phone) {
             int frames = 0;
             while (!ed.wantsQuit() && ed.wantsApi().empty()) {
                 const bool resting = !shot && !shell.phone && !getenv("VXE_WINDOW") && !shell.busy && !glfwGetWindowAttrib(win, GLFW_FOCUSED) && !glfwGetWindowAttrib(win, GLFW_HOVERED) && settings()["rest"].boolean(true);
-                if (resting) glfwWaitEventsTimeout(0.1); else { dev->ready(); glfwPollEvents(); }
+                if (resting) glfwWaitEventsTimeout(0.1); else if (const float r = shot ? 0 : ed.rest(); r > 0) { dev->ready(); glfwWaitEventsTimeout((double)r); } else { dev->ready(); glfwPollEvents(); }
                 if (glfwWindowShouldClose(win)) { glfwSetWindowShouldClose(win, GLFW_FALSE); ed.close(); }
                 int w, h;
                 glfwGetFramebufferSize(win, &w, &h);
@@ -640,7 +640,7 @@ static int runEditor(std::string path, std::string api, bool phone) {
                     while (std::chrono::steady_clock::now() < until) std::this_thread::yield();
                 }
                 ed.between();
-                if (shot && ++frames == 30) { ed.shootWindow(shot, w, h, ui); break; }
+                if (shot && !ed.loads() && ++frames == 30) { ed.shootWindow(shot, w, h, ui); break; }
             }
             if (!ed.wantsApi().empty()) { again = true; api = ed.wantsApi(); path = ed.file(); }
             dev->wait();

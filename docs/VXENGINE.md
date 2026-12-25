@@ -87,6 +87,9 @@ vxengine.exe --test project.vxp --frames 300 --shot test.png --keys right,space
 vxengine.exe --api [project.vxp]                    JSON commands (one per line) → JSON answer
 ```
 
+On a phone the menu is a sheet of tiles; Hierarchy, Inspector, World and Arrange share one sheet with the scene: tabs change between them, and held upright its head is pulled higher or lower.
+A scene that does not change is not drawn again: the phone stays cool until a finger comes. The screen is asked for as many pictures a second as the setting *Target frame rate* says.
+
 ## Project format `.vxp`
 
 ```json

@@ -14,6 +14,8 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <thread>
+#include <dlfcn.h>
 #include <unistd.h>
 
 #include "../../desktop/hub.h"
@@ -115,6 +117,22 @@ std::string load(const std::string& url, const std::string& file, uint64_t most)
     } else env->ExceptionClear();
     if (ours) vm->DetachCurrentThread();
     return err;
+}
+
+/** Tells the screen how many pictures a second come: at 120 Hz most of them would be the same, and a warm phone slows down. Android 11 and newer. */
+void screenRate(ANativeWindow* w, float rate) {
+    using F = int32_t (*)(ANativeWindow*, float, int8_t);
+    static const F f = (F)dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+    static ANativeWindow* of = nullptr;
+    static float was = -1;
+    if (!f || !w || (w == of && rate == was)) return;
+    of = w; was = rate;
+    f(w, rate, 0);
+}
+
+/** Older phones, and screens that keep their own speed: not more pictures than wanted. A little less than the whole time, the screen itself does the rest. */
+void keepRate(std::chrono::steady_clock::time_point last, float rate) {
+    if (rate > 0) std::this_thread::sleep_until(last + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(0.88 / (double)rate)));
 }
 
 struct App {
@@ -308,6 +326,7 @@ void game(App& app, const std::string& source) {
     while (!a->destroyRequested) {
         const bool draws = app.window && app.active && !app.failed;
         if (draws != heard) { heard = draws; if (draws) sound.open(&engine.mixer()); else sound.close(); }
+        if (draws) { screenRate(a->window, 1 / want); keepRate(last, 1 / want); }
         if (draws && app.dev) app.dev->ready();              // then the fingers: what they do is shown at once
         android_poll_source* src = nullptr;
         while (ALooper_pollOnce(draws ? 0 : 200, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; if (!draws) break; }
@@ -399,9 +418,12 @@ void run(App& app) {
     int quiet = 0;
     while (!a->destroyRequested) {
         const bool draws = app.window && app.active && !app.failed;
+        const float rest = draws && app.studio ? app.studio->rest() : 0, rate = app.studio ? app.studio->rate() : 60;
+        if (draws) { screenRate(a->window, rate); if (rest <= 0) keepRate(last, rate); }
         if (draws && app.dev) app.dev->ready();              // then the fingers: what they do is shown at once
         android_poll_source* src = nullptr;
-        while (ALooper_pollOnce(draws ? 0 : 200, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; if (!draws) break; }
+        int wait = draws ? (int)(rest * 1000) : 200;         // nothing moves: the phone stays cool until a finger comes
+        while (ALooper_pollOnce(wait, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; if (!draws) break; wait = 0; }
         if (a->destroyRequested) break;
         if (!(app.window && app.active) || app.failed) { last = std::chrono::steady_clock::now(); continue; }
         const int w = ANativeWindow_getWidth(a->window), h = ANativeWindow_getHeight(a->window);

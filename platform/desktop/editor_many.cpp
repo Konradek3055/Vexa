@@ -588,32 +588,38 @@ bool Editor::strewBrush(float mx, float my, float vw, float vh, bool hovered) {
 }
 
 void Editor::arrangeWindow() {
-    if (!showArrange) return;
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * (shell.phone ? 0.5f : 0.6f), vp->Pos.y + vp->Size.y * (shell.phone ? 0.04f : 0.14f)), shell.phone ? ImGuiCond_Always : ImGuiCond_FirstUseEver, ImVec2(0.5f, 0));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(330, 0), ImVec2(430, vp->Size.y * 0.9f));
-    if (!ImGui::Begin("Arrange", &showArrange, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
+    if (!showArrange && !shell.phone) return;
+    if (shell.phone) { if (!panel("Arrange")) { ImGui::End(); return; } }              // a sheet beside the scene
+    else {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.6f, vp->Pos.y + vp->Size.y * 0.14f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(330, 0), ImVec2(430, vp->Size.y * 0.9f));
+        if (!ImGui::Begin("Arrange", &showArrange, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
+    }
     const int n = (int)chosenTop().size();
-    const float w = 330, third = (w - 16) / 3;
+    const float w = shell.phone ? ImGui::GetContentRegionAvail().x : 330, third = (w - 16) / 3;
+    const bool small = w < 330;
+    if (small) ImGui::PushFont(nullptr, 13);
     if (!n) ImGui::TextDisabled("Select an object first");
     else ImGui::TextDisabled("Selected objects: %d", n);
     ImGui::BeginDisabled(!n || play);
-    if (ImGui::Button("Snap to ground", ImVec2((w - 8) / 2, 0))) toGround(chosenTop());
+    if (ImGui::Button("Snap to ground", ImVec2(shell.phone ? w * 0.4f : (w - 8) / 2, 0))) toGround(chosenTop());
     ImGui::SameLine(0, 8);
-    if (ImGui::Button("Group", ImVec2(94, 0))) groupChosen();
+    if (ImGui::Button("Group", ImVec2(shell.phone ? w * 0.27f : 94, 0))) groupChosen();
     ImGui::SameLine(0, 8);
-    if (ImGui::Button("Ungroup", ImVec2((w - 8) / 2 - 78, 0))) ungroupChosen();
+    if (ImGui::Button("Ungroup", ImVec2(shell.phone ? w * 0.33f - 16 : (w - 8) / 2 - 78, 0))) ungroupChosen();
     ImGui::SeparatorText(T("Align to the last selected object"));
     ImGui::BeginDisabled(n < 2);
     static const char* const axes[] = {"X", "Y", "Z"};
+    const float each = (w - 26 - 12) / 4;
     for (int a = 0; a < 3; a++) {
         ImGui::PushID(a);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(axes[a]);
         const char* const to[] = {"Minimum", "Middle", "Maximum"};
-        for (int k = 0; k < 3; k++) { ImGui::SameLine(k ? 0 : 26, 4); if (ImGui::Button(L(to[k]), ImVec2(80, 0))) lineUp(a, k - 1); }
+        for (int k = 0; k < 3; k++) { ImGui::SameLine(k ? 0 : 26, 4); if (ImGui::Button(L(to[k]), ImVec2(shell.phone ? each : 80, 0))) lineUp(a, k - 1); }
         ImGui::SameLine(0, 4);
-        if (ImGui::Button("Distribute", ImVec2(90, 0))) evenGaps(a);
+        if (ImGui::Button("Distribute", ImVec2(shell.phone ? each : 90, 0))) evenGaps(a);
         ImGui::PopID();
     }
     ImGui::EndDisabled();
@@ -636,7 +642,7 @@ void Editor::arrangeWindow() {
     static int count = 5, sides[3] = {5, 1, 5};
     static bool facing = true;
     const char* const kinds[] = {"Row", "Grid", "Circle", "Mirror copy"};
-    for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(0, 4); if (ImGui::RadioButton(L(kinds[i]), kind == i)) kind = i; }
+    for (int i = 0; i < 4; i++) { if (i && !(shell.phone && i == 2)) ImGui::SameLine(0, 10); if (ImGui::RadioButton(L(kinds[i]), kind == i)) kind = i; }
     if (kind == 0 || kind == 2) { ImGui::SetNextItemWidth(w - 110); ImGui::SliderInt("Copies##row", &count, 1, 100); }
     if (kind == 1) { ImGui::SetNextItemWidth(w - 110); if (ImGui::DragInt3(L("Positions"), sides, 0.1f, 1, 100)) for (int& k : sides) k = std::clamp(k, 1, 100); }
     if (kind < 2) { ImGui::SetNextItemWidth(w - 110); ImGui::DragFloat3(L("Step"), kind ? gap : step, 0.05f, 0, 0, "%.2f"); }
@@ -662,7 +668,7 @@ void Editor::arrangeWindow() {
     ImGui::SetNextItemWidth(w - 110); ImGui::SliderFloat("Radius", &radius, 0.5f, 200, "%.1f m", ImGuiSliderFlags_Logarithmic);
     ImGui::SetNextItemWidth(w - 110); ImGui::DragFloatRange2(L("Size"), &size[0], &size[1], 0.01f, 0.05f, 10, "%.2f", "%.2f");
     ImGui::Checkbox("Random rotation", &spin);
-    ImGui::SameLine();
+    if (!shell.phone) ImGui::SameLine();
     ImGui::Checkbox("Align to surface", &lean);
     if (ImGui::Button("Scatter", ImVec2(w, 0))) scatterCopies(many, radius, spin, size[0], size[1], lean);
     ImGui::SeparatorText(T("Object brush"));
@@ -672,7 +678,7 @@ void Editor::arrangeWindow() {
         ImGui::SetNextItemWidth(w - 110); ImGui::SliderFloat("Spacing", &strew.gap, 0.05f, 50, "%.2f m", ImGuiSliderFlags_Logarithmic);
         ImGui::SetNextItemWidth(w - 110); ImGui::DragFloatRange2(L("Size##strew"), &strew.size[0], &strew.size[1], 0.01f, 0.05f, 10, "%.2f", "%.2f");
         ImGui::Checkbox("Random rotation##strew", &strew.turn);
-        ImGui::SameLine();
+        if (!shell.phone) ImGui::SameLine();
         ImGui::Checkbox("Align to surface##strew", &strew.lean);
     }
     ImGui::PushTextWrapPos(w);
@@ -695,6 +701,7 @@ void Editor::arrangeWindow() {
         e.set("color", b + (s.size() > 7 ? s.substr(7) : ""));
     });
     ImGui::EndDisabled();
+    if (small) ImGui::PopFont();
     ImGui::End();
 }
 

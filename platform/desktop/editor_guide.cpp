@@ -194,13 +194,13 @@ void Editor::guideFrame(float dt) {
         ImGui::Dummy(ImVec2(0, 6));
         if (g.lesson == 0 && g.step == 6 && g.done == 0) { if (ImGui::Button("Create script", ImVec2(-1, 32))) guideScript(); ImGui::Dummy(ImVec2(0, 2)); }
         if (g.done > 0) { const ImVec2 p = ImGui::GetCursorScreenPos(); c->AddLine(ImVec2(p.x + 2, p.y + 14), ImVec2(p.x + 8, p.y + 20), IM_COL32(120, 220, 130, 255), 3); c->AddLine(ImVec2(p.x + 8, p.y + 20), ImVec2(p.x + 19, p.y + 7), IM_COL32(120, 220, 130, 255), 3); }
-        else if (ImGui::Button(last || over ? L("Close") : L("End tutorial"), ImVec2(over ? 82.0f : 130.0f, 28))) g.lesson = -1;
+        else if (ImGui::Button(last || over ? L("Close") : L("End tutorial"), ImVec2(over ? 82.0f : ImGui::CalcTextSize(last ? T("Close") : T("End tutorial")).x + 20, 28))) g.lesson = -1;
         ImGui::SameLine(width - 18 - 196);
         ImGui::BeginDisabled(g.step == 0);
-        if (ImGui::Button("Back", ImVec2(84, 28))) { g.step--; g.age = 0; guideBegin(); }
+        if (ImGui::Button("Back", ImVec2(shell.phone ? 72.0f : 84.0f, 28))) { g.step--; g.age = 0; guideBegin(); }
         ImGui::EndDisabled();
         ImGui::SameLine(0, 8);
-        if (!last) { if (ImGui::Button("Skip", ImVec2(104, 28))) { if (g.lesson == 0 && g.step == 1) g.cube = 0; g.step++; g.age = 0; guideBegin(); } }
+        if (!last) { if (ImGui::Button("Skip", ImVec2(shell.phone ? 84.0f : 104.0f, 28))) { if (g.lesson == 0 && g.step == 1) g.cube = 0; g.step++; g.age = 0; guideBegin(); } }
         else if (g.lesson == 0) { if (ImGui::Button("Films", ImVec2(84, 28))) startLesson(1); }
         else ImGui::Dummy(ImVec2(84, 28));
     }

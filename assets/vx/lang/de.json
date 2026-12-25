@@ -1,6 +1,7 @@
 {
  "name": "Deutsch",
  "texts": {
+  "Assets": "Assets",
   "Cube": "Würfel",
   "Sphere": "Kugel",
   "Plane": "Ebene",
@@ -660,7 +661,6 @@
   "Blueprints and blocks": "Blueprints und Blöcke",
   "Quality": "Qualität",
   "Outlines": "Umrisse",
-  "%s, %.0f FPS": "%s, %.0f FPS",
   "Menu": "Menü",
   "Add": "Hinzufügen",
   "Light source": "Lichtquelle",
@@ -1030,7 +1030,6 @@
   "Unlocked": "Entsperrt",
   "View saved. Shortcut: ": "Ansicht gespeichert. Tastenkürzel: ",
   "%d objects selected. Changes apply to all of them.": "%d Objekte ausgewählt. Änderungen gelten für alle.",
-  "Single selection": "Einzelauswahl",
   "Multiple selection": "Mehrfachauswahl",
   "     distance %.2f m": "     Abstand %.2f m",
   "     %d objects": "     %d Objekte",

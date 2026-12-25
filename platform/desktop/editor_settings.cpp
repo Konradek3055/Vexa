@@ -176,9 +176,12 @@ void general(Rows& r, Shell& shell, bool inEditor) {
     }
     r.label("Accent color");
     const bool narrow = r.w < 260;
+    float left = 0;
     for (int i = 0; i < IM_ARRAYSIZE(ACCENTS); i++) {
         const Accent& a = ACCENTS[i];
-        if (i && (i % 4 || ImGui::GetContentRegionAvail().x > 0) && !(narrow && i % 4 == 0)) ImGui::SameLine(0, 6); else if (i) ImGui::SetCursorPosX(r.at);
+        const bool full = i && ImGui::GetItemRectMax().x + 6 + 26 > ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
+        if (i && !full && !(narrow && i % 4 == 0)) ImGui::SameLine(0, 6); else if (i) ImGui::SetCursorPosX(left);
+        if (!i) left = ImGui::GetCursorPosX();
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##accent", ImVec2(26, 26))) { r.keep("accent", std::string(a.name)); applyTheme(shell.phone); }

@@ -227,7 +227,7 @@ void Editor::pluginsWindow() {
         }
         if (i["scripts"].size()) {
             ImGui::SeparatorText("Scripts");
-            if (i["scripts"].isArr()) for (const Json& s : i["scripts"].items()) { ImGui::BulletText("%s", s.str().c_str()); if (mine.isObj() && proj["scripts"].has(s.str())) { ImGui::SameLine(); if (ImGui::SmallButton((std::string(T("Open")) + "##" + s.str()).c_str())) { openScript(s.str()); ImGui::SetWindowFocus("Scripts"); } } }
+            if (i["scripts"].isArr()) for (const Json& s : i["scripts"].items()) { ImGui::BulletText("%s", s.str().c_str()); if (mine.isObj() && proj["scripts"].has(s.str())) { ImGui::SameLine(); if (ImGui::SmallButton((std::string(T("Open")) + "##" + s.str()).c_str())) { openScript(s.str()); openPanel("Scripts"); } } }
             ImGui::TextDisabled("%s", T("The first lines of each script describe how to use it."));
         }
         ImGui::PopTextWrapPos();

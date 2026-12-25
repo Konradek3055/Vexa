@@ -77,7 +77,7 @@ bool Editor::lightPanel() {
     }
     ImGui::Dummy(ImVec2(0, 4));
     const float before = labelWidth;
-    labelWidth = 118;
+    labelWidth = std::clamp(ImGui::CalcTextSize(T("Surface wetness")).x + 20, 118.0f, 180.0f);
     const Json sun = env["sun"];
     const V3 dir = sun.isArr() && sun.size() == 3 ? V3((float)sun[0].num(), (float)sun[1].num(), (float)sun[2].num()).norm() : V3(-0.5f, -1, -0.35f).norm();
     float hour = (float)hourOf(dir);
@@ -228,7 +228,7 @@ void Editor::finder() {
     for (const Found& f : inText) hits.push_back({0, &f});
 
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    ImGui::PushFont(nullptr, 19);
+    ImGui::PushFont(nullptr, shell.phone ? 17.0f : 19.0f);
     ImGui::SetNextItemWidth(-1);
     if (ImGui::InputTextWithHint("##q", "Search for actions, objects, files and code", &findText)) findAt = 0;
     ImGui::PopFont();
@@ -254,9 +254,11 @@ void Editor::finder() {
         if (ImGui::IsItemHovered() && (ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0)) findAt = i;
         if (i == findAt) { d->AddRectFilled(p, ImVec2(p.x + w, p.y + 30), accent32(44), 6); if (moved) ImGui::SetScrollHereY(0.5f); }
         icons::draw(f.icon.c_str(), p.x + 8, p.y + 7, 16, i == findAt ? accent32() : IM_COL32(150, 156, 168, 255));
+        const float kw = shell.phone ? 0 : ImGui::CalcTextSize(f.kind.c_str()).x;                // a phone has no shortcuts and no room for them
+        ImGui::PushClipRect(p, ImVec2(p.x + w - kw - 14, p.y + 30), true);
         d->AddText(ImVec2(p.x + 34, p.y + 7), IM_COL32(230, 232, 236, 255), f.name.c_str());
-        const float kw = ImGui::CalcTextSize(f.kind.c_str()).x;
-        d->AddText(ImVec2(p.x + w - kw - 10, p.y + 7), IM_COL32(120, 126, 138, 255), f.kind.c_str());
+        ImGui::PopClipRect();
+        if (kw > 0) d->AddText(ImVec2(p.x + w - kw - 10, p.y + 7), IM_COL32(120, 126, 138, 255), f.kind.c_str());
     }
     ImGui::EndChild();
     if (go) { ImGui::CloseCurrentPopup(); }

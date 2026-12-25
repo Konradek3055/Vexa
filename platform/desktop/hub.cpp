@@ -256,14 +256,14 @@ static ImVec2 grid(float w, bool phone, int& columns) {
 }
 
 void Hub::projectsPage(float w) {
-    if (ImGui::GetTime() - scanned > 4) scan();
+    if (ImGui::GetTime() - scanned > (shell.phone ? 30 : 4)) scan();             // nobody else puts projects into the folder of a phone app
     title("Projects");
-    const float bw = 128, y = ImGui::GetItemRectMin().y;
+    const float bw = std::max(128.0f, ImGui::CalcTextSize(T("+  New project")).x + 24), y = ImGui::GetItemRectMin().y;
     const float right = ImGui::GetCursorScreenPos().x + w;
     ImGui::SetCursorScreenPos(ImVec2(right - bw, y - 2));
     if (orange("+  New project", ImVec2(bw, 34))) page = 1;
     if (w > 520) {
-        ImGui::SetCursorScreenPos(ImVec2(right - bw - 118, y - 2));
+        ImGui::SetCursorScreenPos(ImVec2(right - bw - 130, y - 2));
         if (ImGui::Button(shell.phone ? L("Import…") : L("Open…"), ImVec2(122, 34))) {
             if (shell.pick) shell.pick();
             else if (const std::string f = openFileDialog("VX project|*.vxp|VX script|*.vx", false, ""); !f.empty()) chosen = f;
@@ -807,12 +807,19 @@ void Studio::keepShaders() {
 }
 
 void Studio::frame(float dt) {
-    fps += (1 / std::max(dt, 1e-4f) - fps) * 0.05f;
+    if (!rested) fps += (1 / std::max(dt, 1e-4f) - fps) * 0.05f;
+    if (shell.fingers || ImGui::IsAnyMouseDown() || ImGui::GetIO().WantTextInput) touchedAt = ImGui::GetTime();
     if ((keptAge += dt) > 45) { keptAge = 0; keepShaders(); }
     if (editor) editor->frame(dt); else hub->frame(dt);
     Updater& up = Updater::get();
     up.frame();
     if (up.wantsQuit && !leaving) { leaving = true; close(); }           // asks about what is not saved
+    rested = rest() > 0;
+}
+
+float Studio::rest() const {
+    if (editor) return editor->rest();
+    return shell.phone && !shell.fingers && ImGui::GetTime() - touchedAt > 1.5 ? 1 / 20.0f : 0;
 }
 
 void Studio::between() {

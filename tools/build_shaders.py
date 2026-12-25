@@ -16,8 +16,8 @@ SRC = ROOT / "src/render/shaders"
 OUT = ROOT / "src/render/shaders_embedded.cpp"
 DXC, FXC, WINE = os.environ.get("DXC", "dxc"), os.environ.get("FXC", "fxc.exe"), os.environ.get("WINE", "wine")
 # name: file, entry, stage, defines
-LIST = {n: ("mesh.hlsl", n, s, []) for n, s in [("shadowVs", "vs"), ("shadowCutPs", "ps"), ("meshVs", "vs"), ("prePs", "ps"), ("litPs", "ps"), ("maskPs", "ps"), ("aroundPs", "ps")]}
-LIST |= {n: ("mesh.hlsl", n, n[-2:].lower(), []) for n in ("waterVs", "waterPs", "waterMotionPs", "decalPs", "glassPs", "glassMotionPs")} | {n: ("mesh.hlsl", n, n[-2:].lower(), ["GRASS"]) for n in ("grassVs", "grassPrePs", "grassPs")}
+LIST = {n: ("mesh.hlsl", n, s, []) for n, s in [("shadowVs", "vs"), ("shadowCutPs", "ps"), ("meshVs", "vs"), ("prePs", "ps"), ("motionPs", "ps"), ("motionCutPs", "ps"), ("litPs", "ps"), ("maskPs", "ps"), ("aroundPs", "ps")]}
+LIST |= {n: ("mesh.hlsl", n, n[-2:].lower(), []) for n in ("waterVs", "waterPs", "waterMotionPs", "decalPs", "glassPs", "glassMotionPs")} | {n: ("mesh.hlsl", n, n[-2:].lower(), ["GRASS"]) for n in ("grassVs", "grassPrePs", "grassMotionPs", "grassPs")}
 LIST |= {"shadowSkinVs": ("mesh.hlsl", "shadowVs", "vs", ["SKIN"]), "meshSkinVs": ("mesh.hlsl", "meshVs", "vs", ["SKIN"])}
 LIST |= {n: ("flat.hlsl", n, n[-2:].lower(), []) for n in ("flatVs", "flatPs", "lineVs", "linePs", "particleVs", "particlePs")}
 LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "partVs", "partDepthPs", "skyPs", "cloudsOverPs", "envSkyPs", "envSpecularPs", "aroundPackPs", "envDiffusePs", "cubeDownPs", "aoPs", "edgeBlurPs", "reflectPs", "hazePs", "hazeOverPs", "taaPs", "bloomDownPs", "bloomUpPs", "finalPs", "copyPs", "copyDepthPs", "maskOfPs", "gatherFramePs", "doubtPs", "developPs", "contactPs", "motionBlurPs", "lensPs", "mirrorCalmPs", "adaptPs", "rainPs", "shrinkPs", "localPs", "localBlurPs", "lensBrightPs", "streakPs", "lensGlassPs")}

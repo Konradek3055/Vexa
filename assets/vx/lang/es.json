@@ -1,6 +1,7 @@
 {
  "name": "Español",
  "texts": {
+  "Assets": "Recursos",
   "Cube": "Cubo",
   "Sphere": "Esfera",
   "Plane": "Plano",
@@ -660,7 +661,6 @@
   "Blueprints and blocks": "Blueprints y bloques",
   "Quality": "Calidad",
   "Outlines": "Contornos",
-  "%s, %.0f FPS": "%s, %.0f FPS",
   "Menu": "Menú",
   "Add": "Añadir",
   "Light source": "Fuente de luz",
@@ -1030,7 +1030,6 @@
   "Unlocked": "Desbloqueado",
   "View saved. Shortcut: ": "Vista guardada. Atajo: ",
   "%d objects selected. Changes apply to all of them.": "%d objetos seleccionados. Los cambios se aplican a todos.",
-  "Single selection": "Selección única",
   "Multiple selection": "Selección múltiple",
   "     distance %.2f m": "     distancia %.2f m",
   "     %d objects": "     %d objetos",

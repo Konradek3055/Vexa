@@ -1267,9 +1267,9 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         if (kind == 0) { d.vs = b.skinned ? "shadowSkinVs" : "shadowVs"; d.ps = b.cut ? "shadowCutPs" : ""; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; d.slopeBias = -1.5f; d.bias = -1; d.clampDepth = !lampShadow; }
         else {
             d.vs = b.skinned ? "meshSkinVs" : "meshVs";
-            d.ps = kind == 1 ? "prePs" : kind == 5 ? "aroundPs" : kind == 4 ? "maskPs" : quality.rays ? "litRayPs" : "litPs";
+            d.ps = kind == 1 ? bare ? b.cut ? "motionCutPs" : "motionPs" : "prePs" : kind == 5 ? "aroundPs" : kind == 4 ? "maskPs" : quality.rays ? "litRayPs" : "litPs";
             d.color = {color};
-            if (kind == 1) { d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
+            if (kind == 1) { if (bare) d.color = {Format::RG16F}; else d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
             else if (kind == 2) d.cmp = Cmp::Equal;
             else if (kind == 3) { d.cmp = Cmp::GreaterEqual; d.blend = Blend::Alpha; }
             else if (kind == 7) { d.ps = quality.rays ? "glassRayPs" : "glassPs"; d.cmp = Cmp::Equal; }
@@ -1380,8 +1380,8 @@ void SceneRenderer::drawGrass(const FrameData& fd, std::vector<TextureData>& tex
         Texture *heights = texture(g.heights, textures), *paint = texture(g.paint, textures);
         if (!heights || !paint) continue;
         PipeDesc d;
-        d.vs = "grassVs"; d.ps = !lit ? "grassPrePs" : quality.rays ? "grassRayPs" : "grassPs"; d.depth = Format::D32F;
-        if (lit) { d.color = {COLOR}; d.cmp = Cmp::Equal; } else { d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
+        d.vs = "grassVs"; d.ps = !lit ? bare ? "grassMotionPs" : "grassPrePs" : quality.rays ? "grassRayPs" : "grassPs"; d.depth = Format::D32F;
+        if (lit) { d.color = {COLOR}; d.cmp = Cmp::Equal; } else { if (bare) d.color = {Format::RG16F}; else d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
         dev.bind(dev.pipeline(d));
         dev.bind(dev.set(1, std::vector<View>{heights, paint, {}, {}, {}, {}, {}, {}}));
         const float scale = std::clamp(g.grassHeight / 0.45f, 0.4f, 4.0f);
@@ -2023,9 +2023,10 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
 
     // ---- depth, normals, motion
+    bare = !exact && !ao && !mirror && !bounced && !sunRays && !quality.rays && quality.level < 2 && decals.empty();
     {
         PassDesc p;
-        p.color = {{v.normal, 0, 0, Load::Clear}, {v.motion, 0, 0, Load::Clear}};
+        if (bare) p.color = {{v.motion, 0, 0, Load::Clear}}; else p.color = {{v.normal, 0, 0, Load::Clear}, {v.motion, 0, 0, Load::Clear}};
         p.depth = {v.depth, 0, 0, Load::Clear, {0}};
         p.name = "depth and normals";
         dev.pass(p);

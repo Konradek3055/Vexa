@@ -2,6 +2,7 @@
  "name": "Polski (dawne nazwy)",
  "base": "pl",
  "texts": {
+  "Assets": "Zasoby",
   "VX Engine is ready. All shortcuts are listed in Help → Keyboard and mouse.": "VX Engine jest gotowy. Wszystkie klawisze są w Pomoc → Klawisze i mysz.",
   "The project was changed by another program and has been reloaded": "Inny program zmienił projekt: teraz wygląda tak",
   "■ Stopped – the scene has been restored to its editor state": "■ Zatrzymano – scena jest taka, jaka była w edytorze",
@@ -508,7 +509,6 @@
   "Locked: the object cannot be selected in the scene": "Zablokowane: kliknięcie w scenie przechodzi na wylot",
   "View saved. Shortcut: ": "Widok zapamiętany. Powrót: ",
   "%d objects selected. Changes apply to all of them.": "Obiekty: %d. Zmiany tutaj dotyczą wszystkich.",
-  "Single selection": "Zaznaczaj po jednym",
   "Multiple selection": "Zaznaczaj kilka",
   "Shift + center of the move gizmo": "Shift + środek strzałek",
   "move along the surface under the cursor": "po tym, co jest pod myszą",

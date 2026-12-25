@@ -91,6 +91,11 @@ public:
     void letGo() { if (editor) editor->letGo(); }
     std::string shows() const { return editor ? editor->shows() : hub->shows(); }
     float framesPerSecond() const { return fps; }
+    /** Phones: how long the next picture may wait when nothing happens, in seconds. */
+    float rest() const;
+    /** Phones: pictures a second that are wanted, 0 as many as the screen shows. */
+    float rate() const { return editor ? editor->rate() : 60; }
+    bool loads() const { return editor && editor->loads(); }
 
 private:
     static void shoot(gpu::Device& dev, const std::string& file, int w, int h, UiRenderer& ui);
@@ -100,6 +105,8 @@ private:
     std::unique_ptr<Editor> editor;
     bool firstLayout = false, leaving = false;
     float fps = 60, keptAge = 0;
+    double touchedAt = 0;
+    bool rested = false;
     std::string kept;                       // the pipelines that are in the file
     void keepShaders();
 };

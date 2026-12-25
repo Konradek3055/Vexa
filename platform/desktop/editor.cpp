@@ -185,6 +185,16 @@ void draw(const char* k, float x, float y, float s, unsigned col) {
     }
     else if (n == "sliders") { const float k[3] = {0.65f, 0.35f, 0.6f}; for (int i = 0; i < 3; i++) { const float t = y + s * (0.22f + 0.28f * i); d->AddLine(ImVec2(x + s * 0.1f, t), ImVec2(x + s * 0.9f, t), c, s * 0.07f); d->AddCircleFilled(ImVec2(x + s * k[i], t), s * 0.11f, c); } }
     else if (n == "bin") { d->AddLine(ImVec2(x + s * 0.15f, y + s * 0.26f), ImVec2(x + s * 0.85f, y + s * 0.26f), c, s * 0.08f); d->AddLine(ImVec2(x + s * 0.4f, y + s * 0.14f), ImVec2(x + s * 0.6f, y + s * 0.14f), c, s * 0.08f); d->AddRect(ImVec2(x + s * 0.25f, y + s * 0.3f), ImVec2(x + s * 0.75f, y + s * 0.88f), c, 2, 0, s * 0.08f); }
+    else if (n == "search") { d->AddCircle(ImVec2(cx - s * 0.08f, cy - s * 0.08f), s * 0.25f, c, 20, s * 0.09f); d->AddLine(ImVec2(cx + s * 0.11f, cy + s * 0.11f), ImVec2(cx + s * 0.34f, cy + s * 0.34f), c, s * 0.11f); }
+    else if (n == "copy") { d->AddRect(ImVec2(x + s * 0.32f, y + s * 0.32f), ImVec2(x + s * 0.86f, y + s * 0.86f), c, 2.0f, 0, s * 0.085f); d->AddLine(ImVec2(x + s * 0.15f, y + s * 0.68f), ImVec2(x + s * 0.15f, y + s * 0.15f), c, s * 0.085f); d->AddLine(ImVec2(x + s * 0.11f, y + s * 0.15f), ImVec2(x + s * 0.68f, y + s * 0.15f), c, s * 0.085f); }
+    else if (n == "focus") {
+        for (int i = 0; i < 4; i++) { const float h = i % 2 ? 1.0f : -1.0f, v = i / 2 ? 1.0f : -1.0f, o = s * 0.36f, l = s * 0.2f; const ImVec2 p[] = {{cx + h * o, cy + v * (o - l)}, {cx + h * o, cy + v * o}, {cx + h * (o - l), cy + v * o}}; d->AddPolyline(p, 3, c, 0, s * 0.09f); }
+        d->AddCircleFilled(ImVec2(cx, cy), s * 0.11f, c);
+    }
+    else if (n == "gear") {
+        d->AddCircle(ImVec2(cx, cy), s * 0.22f, c, 20, s * 0.12f);
+        for (int i = 0; i < 8; i++) { const float a = 0.785398f * (float)i, u = std::cos(a), v = std::sin(a); d->AddLine(ImVec2(cx + u * s * 0.27f, cy + v * s * 0.27f), ImVec2(cx + u * s * 0.4f, cy + v * s * 0.4f), c, s * 0.12f); }
+    }
     else if (n == "close") { d->AddLine(ImVec2(x + s * 0.22f, y + s * 0.22f), ImVec2(x + s * 0.78f, y + s * 0.78f), c, s * 0.1f); d->AddLine(ImVec2(x + s * 0.78f, y + s * 0.22f), ImVec2(x + s * 0.22f, y + s * 0.78f), c, s * 0.1f); }
     else if (n == "back") { d->AddLine(ImVec2(x + s * 0.65f, y + s * 0.18f), ImVec2(x + s * 0.32f, y + s * 0.5f), c, s * 0.1f); d->AddLine(ImVec2(x + s * 0.32f, y + s * 0.5f), ImVec2(x + s * 0.65f, y + s * 0.82f), c, s * 0.1f); }
     else if (n == "save") { d->AddRect(ImVec2(x + s * 0.15f, y + s * 0.15f), ImVec2(x + s * 0.85f, y + s * 0.85f), c, 2, 0, s * 0.08f); d->AddRectFilled(ImVec2(x + s * 0.32f, y + s * 0.15f), ImVec2(x + s * 0.68f, y + s * 0.38f), c); d->AddRectFilled(ImVec2(x + s * 0.3f, y + s * 0.55f), ImVec2(x + s * 0.7f, y + s * 0.85f), c); }
@@ -336,7 +346,7 @@ Editor::Editor(Shell& sh, gpu::Device& d, std::string p) : shell(sh), dev(d), pa
     sound = std::make_unique<audio::Device>();
     renderer.patient = false;
     load([this] { enter(); });
-    log(T("VX Engine is ready. All shortcuts are listed in Help → Keyboard and mouse."));
+    if (!shell.phone) log(T("VX Engine is ready. All shortcuts are listed in Help → Keyboard and mouse."));
 }
 
 Editor::~Editor() {
@@ -946,10 +956,13 @@ void Editor::frame(float dt) {
             else if (w.rfind("graph=", 0) == 0) { graphFile = w.substr(6); ImGui::SetWindowFocus("Graphs"); }
         }
     }
-    frameTime += (dt - frameTime) * 0.05f;
-    fps = 1 / std::max(frameTime, 1e-4f);
+    // a picture that was allowed to wait says nothing about how fast the phone is
+    if (shell.phone && (shell.fingers || !shell.touches.empty() || ImGui::IsAnyMouseDown() || ImGui::GetIO().WantTextInput)) touchedAt = ImGui::GetTime();
+    const bool waited = rested;
+    rested = rest() > 0;
+    if (!waited) { frameTime += (dt - frameTime) * 0.05f; fps = 1 / std::max(frameTime, 1e-4f); }
     if (statusTime > 0) statusTime -= dt;
-    renderer.pace(dt, goal());
+    if (!waited) renderer.pace(dt, goal());
     bringing();
     if (!play) keepCopy();
     if ((settingsAge += dt) > 3) { settingsAge = 0; saveSettings(); }             // not only at the end: the program may end badly

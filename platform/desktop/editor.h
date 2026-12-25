@@ -87,6 +87,8 @@ void applyTheme(bool phone);
 std::string openFileDialog(const char* filter, bool save, const std::string& def = "");
 /** A finger that moves up or down over a list scrolls it, whatever it began on. */
 void fingerScroll();
+/** The size of tiles that fill the width of a phone. */
+float tileFor(float room);
 
 class Editor {
 public:
@@ -119,6 +121,10 @@ public:
     /** Phones: what is on the screen, for the log and the tests. */
     std::string shows() const { return play ? "game" : !sheet.empty() ? sheet : drawer ? "menu" : "scene"; }
     float framesPerSecond() const { return fps; }
+    /** Phones: nothing moves and nobody touches it. How long the next picture may wait, in seconds; 0: not at all. A finger ends it at once. */
+    float rest() const;
+    float rate() const { const float g = goal(); return g > 0 ? 1 / g : 0; }
+    bool loads() const { return loading != nullptr; }
     /** A second finger came: what the first one began is dropped. */
     void letGo();
     /** Back to the projects: at once, or after a question when something is not saved. */
@@ -161,6 +167,12 @@ private:
     std::unique_ptr<Engine> edit;     // the scene in the editor (without scripts)
     std::unique_ptr<Engine> play;     // the running game
     bool paused = false, stepOnce = false;
+    // phones: the scene that is looked at and does not change is not drawn again and again
+    uint64_t sceneLook = 0;
+    double sceneStill = 0, sceneDrawn = 0, touchedAt = 0;
+    int sceneSame = 0;
+    bool sceneMoves = false, rested = false;
+    bool sceneRests(const FrameData& fd);
     std::unique_ptr<audio::Device> sound;
     SceneRenderer renderer;
     SceneAssets editAssets, playAssets;
@@ -364,6 +376,7 @@ private:
     void addEntity(Json e, bool atPivot = true);
     void makePrefab(int id);
     void focusSelected();
+    void openPanel(const char* name);     // comes to the front; on a phone it slides in
     void applySelected();
     void switchScene(const std::string& name);
     void openScript(const std::string& file, int line = -1);
