@@ -1,15 +1,24 @@
-# Gets the files of the library that assets/vx/library/files.txt names, checks every one by its SHA-256 and puts them where the editor looks for them.
+# Gets the files of the library that assets/vx/library/files.txt names, checks every one by its SHA-256 and puts them into the folder "library" of the engine.
 # What is there already is not loaded again, so an interrupted download goes on where it was. Works with the PowerShell and curl of Windows 10 and 11.
 param([Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$What, [string]$To = "")
 $ErrorActionPreference = "Stop"
 $list = Join-Path (Split-Path $PSScriptRoot) "assets\vx\library\files.txt"
-$home_ = Join-Path $env:LOCALAPPDATA "Vexa\library"
+$home_ = Join-Path (Split-Path $PSScriptRoot) "library"
 $where = Join-Path $home_ "where.txt"
 if ($To) {
     $To = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($To)
     New-Item -ItemType Directory -Force $home_, $To | Out-Null
     [IO.File]::WriteAllText($where, $To)
 } elseif (Test-Path $where) { $To = ([IO.File]::ReadAllText($where)).Trim() } else { $To = $home_ }
+
+# earlier versions have put it on the disk of the system
+$old = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Vexa\library" }
+if ($old -and (Test-Path $old) -and $old -ne $To) {
+    Write-Host "Moving what is in $old to $To"
+    New-Item -ItemType Directory -Force $To | Out-Null
+    Get-ChildItem $old -Directory | ForEach-Object { if (!(Test-Path (Join-Path $To $_.Name))) { Copy-Item -Recurse $_.FullName $To } }
+    Remove-Item -Recurse -Force $old
+}
 
 $all = foreach ($l in [IO.File]::ReadAllLines($list)) { if ($l -and $l[0] -ne '#') { $p = $l.Split(' '); [pscustomobject]@{ Sum = $p[0]; Size = [long]$p[1]; Kind = $p[2]; Path = $p[3]; Url = $p[4] } } }
 $kinds = [ordered]@{ materials = "material"; models = "model"; skies = "sky" }

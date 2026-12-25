@@ -87,6 +87,9 @@ Root: HKCU; Subkey: "Software\Classes\.vxp"; ValueType: string; ValueData: "Vexa
 Root: HKCU; Subkey: "Software\Classes\Vexa.Project"; ValueType: string; ValueData: "VX Engine project"; Tasks: types; Components: engine; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Vexa.Project\shell\open\command"; ValueType: string; ValueData: """{app}\vxengine.exe"" ""%1"""; Tasks: types; Components: engine
 
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\library"
+
 [Run]
 ; the editor has updated itself: it comes back
 Filename: "{app}\vxengine.exe"; Components: engine; Flags: nowait; Check: Relaunch

@@ -1,6 +1,6 @@
 # Fetches the upscalers of AMD and Intel from their own repositories into a folder: tools\upscalers.ps1 out\VXEngine\upscalers
 # Fixed versions, checked by their SHA-256. The licences of both allow passing the files on unchanged, together with the licence texts.
-param([Parameter(Mandatory)][string]$To, [string]$Cache = "$env:LOCALAPPDATA\Vexa\upscalers")
+param([Parameter(Mandatory)][string]$To, [string]$Cache = "$PSScriptRoot\..\library\upscalers")
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -11,6 +11,9 @@ $files = @(
     @("$amd/amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace"),
     @("$intel/libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7"))
 New-Item -ItemType Directory -Force $To, $Cache | Out-Null
+# earlier versions kept them on the disk of the system
+$old = "$env:LOCALAPPDATA\Vexa\upscalers"
+if ($env:LOCALAPPDATA -and (Test-Path $old)) { Get-ChildItem $old -File | Copy-Item -Force -Destination $Cache; Remove-Item -Recurse -Force $old }
 foreach ($f in $files) {
     $name = Split-Path $f[0] -Leaf
     $here = Join-Path $Cache $name

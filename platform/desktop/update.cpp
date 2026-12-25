@@ -15,6 +15,9 @@
 #include "settings.h"
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <shellapi.h>
 #include <softpub.h>
@@ -167,7 +170,7 @@ void Updater::take() {
         for (unsigned char c : sign::sha256(s)) { hex += "0123456789abcdef"[c >> 4]; hex += "0123456789abcdef"[c & 15]; }
         if (hex != sum) return std::string("!") + "The downloaded file is not the announced one. A newer version may be being published right now: try again in a few minutes.";
         std::error_code ec;
-        const fs::path dir = userFolder() / "update", f = dir / fs::u8path(n);
+        const fs::path dir = engineFolder() / "update", f = dir / fs::u8path(n);
         fs::create_directories(dir, ec);
         std::ofstream o(f, std::ios::binary | std::ios::trunc);
         o.write(s.data(), (std::streamsize)s.size());

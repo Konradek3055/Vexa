@@ -39,26 +39,16 @@ const std::vector<Item>& items() {
 }
 
 const Item* find(const std::string& id) { for (const Item& i : items()) if (i.id == id) return &i; return nullptr; }
-/** Large and the same for all copies of the program, so not with the settings: get_assets.bat and get_assets.sh put it there too. where.txt: the user wants it in another folder. */
-std::string userLibrary() {
+std::string userLibrary() { return u8(engineFolder()); }
+/** Where versions of 25 December 2026 have put it: only read, get_assets moves it. */
+static const fs::path& before() {
     static const fs::path p = [] {
-        fs::path l = userFolder() / "library";
-#if !defined(__ANDROID__)
-        if (!portable()) {
 #ifdef _WIN32
-            if (const wchar_t* a = _wgetenv(L"LOCALAPPDATA")) l = fs::path(a) / "Vexa" / "library";
-#else
-            if (const char* c = std::getenv("XDG_DATA_HOME"); c && *c) l = fs::path(c) / "vexa" / "library";
-            else if (const char* h = std::getenv("HOME")) l = fs::path(h) / ".local" / "share" / "vexa" / "library";
+        if (const wchar_t* a = _wgetenv(L"LOCALAPPDATA")) return fs::path(a) / "Vexa" / "library";
 #endif
-        }
-#endif
-        std::ifstream f(l / "where.txt", std::ios::binary);
-        std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        while (!s.empty() && (unsigned char)s.back() <= ' ') s.pop_back();
-        return s.empty() ? l : fs::u8path(s);
+        return fs::path();
     }();
-    return u8(p);
+    return p;
 }
 
 static bool whole(const Item& i, const fs::path& d) {
@@ -68,7 +58,7 @@ static bool whole(const Item& i, const fs::path& d) {
 }
 
 std::string folderOf(const Item& i) {
-    for (const fs::path& r : {fs::path("examples/library"), fs::u8path(userLibrary())}) if (whole(i, r / fs::u8path(i.id))) return u8(r / fs::u8path(i.id));
+    for (const fs::path& r : {fs::u8path(userLibrary()), fs::path("examples/library"), before()}) if (!r.empty() && whole(i, r / fs::u8path(i.id))) return u8(r / fs::u8path(i.id));
     return "";
 }
 

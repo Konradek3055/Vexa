@@ -17,7 +17,7 @@ namespace vxe::shop {
 static std::string u8(const fs::path& p) { const auto s = p.generic_u8string(); return std::string(s.begin(), s.end()); }
 static std::string root() { const char* o = getenv("VXE_CATALOGUE"); return o ? o : "https://raw.githubusercontent.com/Konradek3055/Vexa/beta/"; }
 
-std::string userPlugins() { return u8(userFolder() / "plugins"); }
+std::string userPlugins() { return u8(engineFolder() / "plugins"); }
 
 static void put(std::vector<Offer>& all, Offer&& o) {
     for (Offer& x : all) if (x.info["id"].str() == o.info["id"].str()) { if (plugins::compare(o.info["version"].str(), x.info["version"].str()) > 0) x = std::move(o); return; }
@@ -26,7 +26,7 @@ static void put(std::vector<Offer>& all, Offer&& o) {
 
 std::vector<Offer> here() {
     std::vector<Offer> all;
-    for (const fs::path& f : {fs::path("examples/plugins"), userFolder() / "plugins"}) {
+    for (const fs::path& f : {fs::path("examples/plugins"), engineFolder() / "plugins", userFolder() / "plugins"}) {
         std::error_code ec;
         for (const auto& d : fs::directory_iterator(f, ec)) {
             Offer o;
@@ -64,7 +64,7 @@ std::string ask(std::vector<Offer>& all) {
 std::string download(const Offer& o) {
     if (o.online.empty() || !o.files.size()) return "This plugin is not in the catalogue";
     plugins::Package p;
-    const fs::path part = userFolder() / "plugins" / (o.info["id"].str() + ".new");
+    const fs::path part = engineFolder() / "plugins" / (o.info["id"].str() + ".new");
     std::string err;
     std::error_code ec;
     fs::remove_all(part, ec);

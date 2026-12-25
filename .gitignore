@@ -13,3 +13,4 @@ vx_packages/
 *.pfx
 *.p12
 external/
+/library/

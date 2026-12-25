@@ -36,6 +36,33 @@ inline std::filesystem::path userFolder() {
     return folder;
 }
 
+/** Where everything goes that the engine downloads: the folder "library" of the engine itself, on its disk, and not one of the system. A copy that was built from the sources is made anew
+    with every build, so there it is the one beside the sources (get_assets.bat uses the same). where.txt in it names another folder. */
+inline const std::filesystem::path& engineFolder() {
+    static const std::filesystem::path folder = [] {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path p;
+#ifdef __ANDROID__
+        p = fs::current_path(ec) / "library";
+#else
+        p = fs::exists("../../get_assets.bat", ec) ? fs::weakly_canonical("../../library", ec) : fs::absolute("library", ec);
+        std::ifstream f(p / "where.txt", std::ios::binary);
+        std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        while (!s.empty() && (unsigned char)s.back() <= ' ') s.pop_back();
+        if (!s.empty()) p = fs::u8path(s);
+        // a folder that may not be written to (installed for all users): the one of the user
+        fs::create_directories(p, ec);
+        const fs::path test = p / ".test";
+        const bool can = (bool)(std::ofstream(test) << 1);
+        fs::remove(test, ec);
+        if (!can) p = userFolder() / "library";
+#endif
+        return p;
+    }();
+    return folder;
+}
+
 /** Where save_game() of a game writes; `game` is its package name, so that the editor and the finished game have the same saves. */
 inline std::string savesFolder(const std::string& game) {
     namespace fs = std::filesystem;

@@ -1,9 +1,9 @@
 #!/bin/sh
 # The library of the engine (photographed materials, models, skies) is not in this repository: this gets it, about 1.1 GB, each file once and checked by its SHA-256.
-#   ./get_assets.sh all | materials | models | skies [--to folder]          the folder is remembered
+#   ./get_assets.sh all | materials | models | skies [--to folder]   without --to: the folder "library" beside this file
 set -e
 list=$(cd "$(dirname "$0")" && pwd)/assets/vx/library/files.txt
-base=${XDG_DATA_HOME:-$HOME/.local/share}/vexa/library
+base=$(cd "$(dirname "$0")" && pwd)/library
 to=; want=
 while [ $# -gt 0 ]; do
   case $1 in
