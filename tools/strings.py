@@ -26,7 +26,7 @@ NOT_SHOWN = re.compile(r'(has|getenv|_wgetenv|fopen|openFileDialog|find|rfind|st
 
 # the same in every language
 SAME = {"CONOUT$", "CONIN$", "True", "False", "Documents", "VX Projects", "VX Engine", "VX Engine %s", "VX Engine – ", "Vexa", "XeSS", "NVIDIA DLSS", "Direct3D 11", "Direct3D 12", "Vulkan", "id %d", "Del",
-        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "Graph_", "Usage: vxengine --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file | remove project.vxp id", "what it looks at", "film", "systemctl poweroff > /dev/null 2>&1", "shutdown -h now > /dev/null 2>&1", "%.0f MB", "failed (-1)", "failed (-2)", "failed (-4)",
+        "Usage: vxengine --export windows|linux|android project.vxp [file]", "note comment", "Graph_", "Usage: vxengine --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file [--online] | remove project.vxp id", "what it looks at", "film", "systemctl poweroff > /dev/null 2>&1", "shutdown -h now > /dev/null 2>&1", "%.0f MB", "failed (-1)", "failed (-2)", "failed (-4)",
         "NVIDIA, the NVIDIA logo, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries."}
 
 

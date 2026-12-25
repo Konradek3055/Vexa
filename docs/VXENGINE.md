@@ -440,7 +440,7 @@ library.json    {"materials": {…}, "prefabs": {…}, "animators": {…}}, in t
 LICENSE.txt     goes along into the exported game
 ```
 
-`vxengine --plugin check folder`, `--plugin pack folder lanterns.vxplugin`, `--plugin add game.vxp lanterns.vxplugin`, `--plugin remove game.vxp lanterns`, `--plugin list [--online]`.
+`vxengine --plugin check folder`, `--plugin pack folder lanterns.vxplugin`, `--plugin add game.vxp lanterns.vxplugin` (or an id; with `--online` at the end also from the catalogue), `--plugin remove game.vxp lanterns`, `--plugin list [--online]`.
 Categories: gameplay, player, camera, ai, level, world, interface, materials, tools. For the catalogue: put the folder into `plugins/`, run `python3 tools/plugins.py` and send a pull request.
 
 ## Blueprints and blocks

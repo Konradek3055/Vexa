@@ -94,7 +94,7 @@ std::string withNeeds(const std::vector<Offer>& all, const Json& proj, const std
         for (const Offer* o : out) if (o->info["id"].str() == n) return;
         if (depth && proj["plugins"].has(n)) return;
         const auto o = std::find_if(all.begin(), all.end(), [&](const Offer& x) { return x.info["id"].str() == n; });
-        if (o == all.end()) { err = "This plugin needs another one: " + n; return; }
+        if (o == all.end()) { err = depth ? "This plugin needs another one: " : "There is no such plugin: "; err += n; return; }
         for (const Json& r : o->info["requires"].items()) go(r.str(), depth + 1);
         out.push_back(&*o);
     };

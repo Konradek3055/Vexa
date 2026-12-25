@@ -597,7 +597,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!args.empty() && args[0] == "--plugin") {
-        // --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file | remove project.vxp id
+        // --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file [--online] | remove project.vxp id
         if (!exeDir.empty() && !fs::exists("examples/plugins", ec)) for (std::string& a : args) if (a[0] != '-' && fs::exists(fs::u8path(a), ec)) a = utf8(fs::absolute(fs::u8path(a), ec));
         if (args.size() > 3 && args[1] == "pack") args[3] = utf8(fs::absolute(fs::u8path(args[3]), ec));
         if (!exeDir.empty()) fs::current_path(exeDir, ec);
@@ -612,16 +612,20 @@ int main(int argc, char** argv) {
         else if (what == "pack" && args.size() > 3) { if ((err = plugins::read(args[2], p)).empty()) err = plugins::pack(p, args[3]); }
         else if ((what == "add" || what == "remove") && args.size() > 3) {
             Json proj;
-            if (project::load(args[2], proj, err)) {
+            if (args.back() == "--online" && what == "add") err = shop::ask(all);
+            if (err.empty() && project::load(args[2], proj, err)) {
                 std::vector<const shop::Offer*> need;
                 std::vector<plugins::Result> done;
                 if (what == "remove") done.push_back(plugins::remove(proj, args[2], args[3]));
                 else if (fs::exists(fs::u8path(args[3]), ec)) { if ((err = plugins::read(args[3], p)).empty()) done.push_back(plugins::add(proj, args[2], p)); }
-                else if ((err = shop::withNeeds(all, proj, args[3], need)).empty()) for (const shop::Offer* o : need) if (err.empty() && (err = plugins::read(o->folder, p)).empty()) done.push_back(plugins::add(proj, args[2], p));
+                else if ((err = shop::withNeeds(all, proj, args[3], need)).empty()) for (const shop::Offer* o : need) {
+                    if (err.empty() && o->folder.empty()) err = shop::download(*o);
+                    if (err.empty() && (err = plugins::read(o->folder.empty() ? shop::userPlugins() + "/" + o->info["id"].str() : o->folder, p)).empty()) done.push_back(plugins::add(proj, args[2], p));
+                }
                 for (const auto& r : done) { for (const std::string& n : r.notes) printf("%s\n", n.c_str()); if (err.empty()) err = r.error; }
                 if (err.empty()) project::save(args[2], proj, err);
             }
-        } else err = "Usage: vxengine --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file | remove project.vxp id";
+        } else err = "Usage: vxengine --plugin list [--online] | check folder | pack folder file.vxplugin | add project.vxp id|folder|file [--online] | remove project.vxp id";
         if (!err.empty()) fprintf(stderr, "%s\n", err.c_str());
         return err.empty() ? 0 : 1;
     }
