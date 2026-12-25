@@ -15,7 +15,11 @@ foreach ($f in $files) {
     $name = Split-Path $f[0] -Leaf
     $here = Join-Path $Cache $name
     if (!(Test-Path $here) -or (Get-FileHash $here -Algorithm SHA256).Hash -ne $f[1]) {
-        Invoke-WebRequest -UseBasicParsing $f[0] -OutFile "$here.part"
+        # a server that is busy for a moment is no reason to go without
+        for ($try = 1; ; $try++) {
+            try { Invoke-WebRequest -UseBasicParsing $f[0] -OutFile "$here.part"; break }
+            catch { if ($try -ge 5) { throw }; Start-Sleep -Seconds (3 * $try) }
+        }
         if ((Get-FileHash "$here.part" -Algorithm SHA256).Hash -ne $f[1]) { Remove-Item "$here.part"; throw "$name is not the file it should be" }
         Move-Item -Force "$here.part" $here
     }
