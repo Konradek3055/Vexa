@@ -56,7 +56,7 @@ if(ANDROID)
         FetchContent_MakeAvailable(imgui textedit)
         set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
         file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/lang.cpp)
-        add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
+        add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
                     ${EDITOR_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/android/app/main.cpp ${GLUE}/android_native_app_glue.c
                     ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
                     ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp ${textedit_SOURCE_DIR}/TextEditor.cpp)
@@ -118,10 +118,10 @@ else()
         target_compile_definitions(imgui PUBLIC GLFW_INCLUDE_NONE)     # nothing here uses OpenGL
         file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/lang.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/mcp.cpp)
         add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES}
-                       ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
+                       ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
                        ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${EDITOR_SOURCES})
         # pictures and tests without a window: tools/shot.cpp
-        add_executable(shot ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp ${CMAKE_CURRENT_LIST_DIR}/tools/shot.cpp)
+        add_executable(shot ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp ${CMAKE_CURRENT_LIST_DIR}/tools/shot.cpp)
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third_party/physx physx)
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third_party/box2d box2d)
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/src/app/convert vxconvert)

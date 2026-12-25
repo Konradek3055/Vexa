@@ -225,21 +225,30 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     v.encoder = order.encoder; v.megabytes = order.megabytes; v.frames = total;
     least = order.effort == FilmOrder::Draft ? 4 : order.effort == FilmOrder::Fast || !r.quality.rays ? 8 : order.effort == FilmOrder::Good ? 10 : 16;
     const bool pictures = order.out.size() > 4 && (order.out.ends_with(".png") || order.out.ends_with(".jpg"));
-    if (pictures) {
+    const bool parts = !pictures && inParts(order.out, total);
+    if (pictures || parts) {
         // what the pictures were made from lies beside them until all are there: only the same film with the same choices goes on where it was left
         job = order.out.substr(0, order.out.size() - 4) + ".unfinished";
         Json p = project;
         p.remove("editor");
         char choices[320];
-        std::string parts;
-        for (signed char x : order.rayParts.on) parts += (char)('1' + x);
-        snprintf(choices, sizeof choices, "%d %d %d %.6f %.6f %.6f %.6f %d %d %d %d %s", order.width, order.height, order.samples, order.fps, order.shutter, order.from, order.to, order.level, order.rays, order.quality, order.effort, parts.c_str());
+        // parts of a video fit together only when the same encoder has made them
+        const std::string encoding = pictures ? "" : " " + order.codec + " " + std::to_string(order.encoder) + " " + std::to_string(order.megabytes);
+        std::string rayParts;
+        for (signed char x : order.rayParts.on) rayParts += (char)('1' + x);
+        snprintf(choices, sizeof choices, "%d %d %d %.6f %.6f %.6f %.6f %d %d %d %d %s%s", order.width, order.height, order.samples, order.fps, order.shutter, order.from, order.to, order.level, order.rays, order.quality, order.effort, rayParts.c_str(), encoding.c_str());
         const std::string mine = std::string(choices) + "\n" + std::to_string(std::hash<std::string>{}(order.name + p.dump()));
         std::string before;
         if (std::ifstream f(fs::u8path(job), std::ios::binary); f) before.assign(std::istreambuf_iterator<char>(f), {});
         std::error_code ec;
-        if (order.resume && before == mine) while (ready < total && fs::exists(fs::u8path(pictureName(order.out, ready + 1)), ec)) ready++;
+        if (pictures && order.resume && before == mine) while (ready < total && fs::exists(fs::u8path(pictureName(order.out, ready + 1)), ec)) ready++;
         if (ready) ready--;                                     // the last one may be only half written
+        if (parts) {
+            ready = order.resume ? partsThere(order.out, total) : 0;
+            // hours of work are not thrown away because a choice is another one now
+            if (ready && before != mine) { ready = 0; err = "The interrupted render was made from another state of the project or with other settings. Restore them, choose another file name, or turn off resuming to start again"; done = true; return; }
+            if (!ready) forgetParts(order.out);
+        }
         fs::create_directories(fs::u8path(job).parent_path(), ec);
         std::ofstream(fs::u8path(job), std::ios::binary) << mine;
     }
@@ -422,7 +431,7 @@ void FilmMaker::finish() {
     says = video->by;
     video.reset();
     done = true;
-    if (!job.empty()) { std::error_code ec; fs::remove(fs::u8path(job), ec); }
+    if (!job.empty() && err.empty()) { std::error_code ec; fs::remove(fs::u8path(job), ec); }
 }
 
 double FilmMaker::seconds() const { return clockNow() - began; }

@@ -1247,6 +1247,7 @@
   "Maximum (stops when no difference remains)": "Maksymalna (do zaniku różnic)",
   "All samples (slowest)": "Wszystkie próbki (najwolniej)",
   "Reduce load": "Ogranicz obciążenie",
-  "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Przerwy między próbkami. Komputer pracuje ciszej i chłodniej, renderowanie trwa około 60 % dłużej."
+  "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Przerwy między próbkami. Komputer pracuje ciszej i chłodniej, renderowanie trwa około 60 % dłużej.",
+  "Stopped. The finished frames are kept: export to the same file to resume": "Zatrzymano. Gotowe klatki zostały zachowane; aby wznowić, wyeksportuj do tego samego pliku"
  }
 }

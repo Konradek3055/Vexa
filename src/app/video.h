@@ -34,7 +34,7 @@ public:
     virtual ~Video() = default;
     /** RGBA rows from top to bottom. false: see error(). */
     virtual bool frame(const uint8_t* rgba) = 0;
-    /** This frame is there already (only files with a picture for each). */
+    /** This frame is there already (files with a picture for each, and long .mp4). */
     virtual void skip() {}
     /** Finishes the file; the text is what went wrong, or empty. */
     virtual std::string close() = 0;
@@ -52,6 +52,12 @@ bool canVideo(const std::string& codec);
 std::unique_ptr<Video> openVideo(const std::string& path, VideoOptions o, std::string& err);
 /** Can this system write .mp4? */
 bool canMp4();
+/** A long .mp4 is written in parts, in a folder "name.parts" beside it, until it is finished. */
+bool inParts(const std::string& path, int frames);
+/** How many frames an interrupted try has left there. */
+int partsThere(const std::string& path, int frames);
+/** Removes them. */
+void forgetParts(const std::string& path);
 /** The n-th file (from 1) of a film that is written as pictures. */
 std::string pictureName(const std::string& path, int n);
 /** A picture as JPEG. */

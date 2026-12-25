@@ -24,6 +24,14 @@ fi
 if command -v ffprobe > /dev/null; then
     for c in h264 h265; do run "$OUT/$c.mp4" --codec $c --megabytes 0.05 > /dev/null; [ "$(stat -c %s "$OUT/$c.mp4")" -lt 60000 ]; ffprobe -v error "$OUT/$c.mp4"; done
 fi
+# a long .mp4 is written in parts: killed in the middle it goes on behind the last one, and with other choices nothing is lost
+if command -v ffprobe > /dev/null; then
+    for t in 6 12 24; do (timeout -s KILL $t "$ENGINE" --film "$OUT/a.vxp" F "$OUT/long.mp4" --size 160x90 --level 0 --fps 200 > /dev/null 2>&1) || true; ls "$OUT/long.parts/0000001.mp4" > /dev/null 2>&1 && break; done
+    [ -e "$OUT/long.mp4" ] || {
+        ! run "$OUT/long.mp4" --fps 200 --resume --samples 3; grep -q "other settings" "$OUT/err"
+        [ "$(run "$OUT/long.mp4" --fps 200 --resume | number "were there")" -ge 120 ]; }
+    [ "$(ffprobe -v error -count_frames -select_streams v -show_entries stream=nb_read_frames -of csv=p=0 "$OUT/long.mp4")" = 400 ]; [ ! -e "$OUT/long.parts" ]; [ ! -e "$OUT/long.unfinished" ]
+fi
 ! run "$OUT/c.wav"; grep -q "no sound" "$OUT/err"
 run "$OUT/best.png" --effort best --samples 64 --level 2 --to 0.1 | grep -q "3 frames" || { echo "only the parts that change: failed"; exit 1; }
 echo "films: all right"

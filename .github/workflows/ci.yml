@@ -65,7 +65,7 @@ jobs:
       - name: Vulkan without a graphics card, a screen without a monitor
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q ninja-build mesa-vulkan-drivers vulkan-validationlayers libvulkan1 xvfb libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev
+          sudo apt-get install -y -q ninja-build mesa-vulkan-drivers vulkan-validationlayers libvulkan1 xvfb ffmpeg libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev
           pip install -q pillow
       - name: Shaders are up to date
         run: python3 tools/build_shaders.py --check
@@ -88,6 +88,7 @@ jobs:
           VXE_ASSETS=assets/vx ./build/shot tests/engine/film.vxp - 345 0 0 0 none | tee film.txt; ! grep -q FAIL film.txt && grep -q 'film: done' film.txt
           python3 tests/import/check.py build/shot
           g++ -std=c++20 -O2 tests/engine/bc7.cpp -o bc7test && ./bc7test
+          g++ -std=c++20 -O2 -w -Isrc tests/engine/video_parts.cpp src/app/video.cpp src/app/mp4join.cpp -o partstest && ./partstest /tmp
           g++ -std=c++20 -O2 -Isrc tests/engine/hidden.cpp src/render/hidden.cpp -o hiddentest && ./hiddentest
           VXE_ASSETS=assets/vx ./build/shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz | grep -q 'calls:'
       - name: Visual scripts
@@ -261,6 +262,8 @@ jobs:
           $film = & $shot tests\engine\film.vxp - 345 0 0 0 none; $film; if (($film -match "FAIL") -or -not ($film -match "film: done")) { throw "films" }
           # a video by the encoder of Windows, and one of our own
           foreach ($end in "mp4", "avi", "gif") { & build-pc\Release\vxengine.exe --film assets\vx\first_film.vxp "Film 1" shots\film.$end --size 640x360 --samples 4 --fps 12 --to 3 --d3d12 | Out-Host; if ($LASTEXITCODE) { if ($end -eq "mp4") { "::warning::no .mp4 on this Windows" } else { throw "film .$end" } } }
+          # a long one, made in parts by the encoder of Windows and put together
+          & build-pc\Release\vxengine.exe --film assets\vx\first_film.vxp "Film 1" shots\long.mp4 --size 320x180 --samples 1 --level 0 --fps 100 --to 3 --d3d12 | Out-Host; if ($LASTEXITCODE) { "::warning::no long .mp4 on this Windows" } elseif (Test-Path shots\long.parts) { throw "parts of the film are left" } else { if (Get-Command ffprobe -ErrorAction SilentlyContinue) { ffprobe -v error -count_frames -show_entries stream=codec_name,nb_read_frames,duration -of csv=p=0 shots\long.mp4 } }
           foreach ($api in "d3d11", "d3d12") {
             & $shot assets\vx\courtyard\courtyard.vxp shots\courtyard_$api 24 960 540 24 $api 2; if ($LASTEXITCODE) { throw "$api courtyard" }
             & $shot assets\vx\swiat3d.vx shots\world_$api 24 960 540 24 $api 1; if ($LASTEXITCODE) { throw "$api world" }

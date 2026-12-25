@@ -1247,6 +1247,7 @@
   "Maximum (stops when no difference remains)": "Máxima (hasta que no haya diferencias)",
   "All samples (slowest)": "Todas las muestras (lo más lento)",
   "Reduce load": "Reducir la carga",
-  "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Pausas entre muestras. El equipo trabaja con menos ruido y calor; el renderizado tarda un 60 % más."
+  "Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.": "Pausas entre muestras. El equipo trabaja con menos ruido y calor; el renderizado tarda un 60 % más.",
+  "Stopped. The finished frames are kept: export to the same file to resume": "Detenido. Los fotogramas terminados se conservan; para continuar, exporte al mismo archivo"
  }
 }

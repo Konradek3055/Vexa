@@ -1567,7 +1567,7 @@ void Editor::filmDialogs() {
                 if (r.part) { o.from = r.recordFrom; o.to = r.recordTo; }
                 return o;
             };
-            if ((codec == "png" || codec == "jpg") && !path.empty()) {
+            if ((codec == "png" || codec == "jpg" || mp4) && !path.empty()) {
                 const std::string out = ordered().out;
                 std::error_code none;
                 if (fs::exists(fs::u8path(out.substr(0, out.size() - 4) + ".unfinished"), none)) ImGui::Checkbox("Resume the interrupted render", &r.resume);
@@ -1642,7 +1642,9 @@ void Editor::filmWork() {
     char t[96];
     snprintf(t, sizeof t, T("%d frames in %.0f s"), r.maker->frames(), r.maker->seconds());
     const bool stopped = r.stopped, good = e.empty();
-    r.says = r.stopped ? T("Stopped") : !e.empty() ? T("Error: ") + e : T("Export completed: ") + r.order.out + "\n" + t + (r.maker->log().empty() ? "" : ", " + r.maker->log());
+    std::error_code none;
+    const bool kept = r.stopped && r.order.out.size() > 4 && fs::exists(fs::u8path(r.order.out.substr(0, r.order.out.size() - 4) + ".unfinished"), none);
+    r.says = kept ? T("Stopped. The finished frames are kept: export to the same file to resume") : r.stopped ? T("Stopped") : !e.empty() ? std::string(T("Error: ")) + T(e.c_str()) : T("Export completed: ") + r.order.out + "\n" + t + (r.maker->log().empty() ? "" : ", " + r.maker->log());
     if (good && r.maker->repeated()) { char more[160]; snprintf(more, sizeof more, T("Identical frames reused: %d"), r.maker->repeated()); r.says += std::string("\n") + more; }
     if (e.empty()) { r.made = r.order.out; if (r.order.codec == "png") r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.png"; else if (r.order.codec == "jpg") r.made = r.order.out.substr(0, r.order.out.size() - 4) + "_0001.jpg"; }
     log(r.says);
