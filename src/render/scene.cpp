@@ -719,7 +719,7 @@ void SceneRenderer::measure(const FrameData& fd, std::vector<MeshData>& meshes, 
             for (const auto& [per, area] : all) { so += area; if (so >= sum * 0.95f) { g.perUv = per; break; } }
         }
         const float s = std::sqrt(std::max({it.model.dir(V3(1, 0, 0)).dot(it.model.dir(V3(1, 0, 0))), it.model.dir(V3(0, 1, 0)).dot(it.model.dir(V3(0, 1, 0))), it.model.dir(V3(0, 0, 1)).dot(it.model.dir(V3(0, 0, 1)))}));
-        const float dist = std::max(NEAR, (it.model.point(g.center) - fd.camPos).len() - g.radius * s), least = std::max(1e-6f, std::min(std::fabs(m.uvScale[0]), std::fabs(m.uvScale[1])));
+        const float dist = std::max(NEAR, (it.model.point(g.center) - fd.camPos).len() - g.radius * s), least = std::max(1e-6f, m.uvScale[1] == 0 ? std::fabs(m.uvScale[0]) * std::min(s, 1.0f) : std::min(std::fabs(m.uvScale[0]), std::fabs(m.uvScale[1])));
         const bool simple = m.kind == 0 && it.boneOffset < 0;
         const float seen = simple ? pixels / dist * s * g.perUv / least * std::exp2(-bias) : 1e9f;          // points of the screen along the picture
         for (int t : tex) if (t >= 0 && (size_t)t < textures.size()) {

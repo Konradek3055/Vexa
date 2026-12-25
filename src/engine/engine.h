@@ -486,7 +486,16 @@ struct Entity {
     int model = -1;
     std::string modelName, texName, normalName, surfaceName;
     int tex = -1, normalTex = -1, surfaceTex = -1;
-    float uvScale = 1;
+    float uvScale = 1, uvSize = 0;                         // uvSize: how many metres one picture covers; 0: uvScale says how often it is there
+    void uvOf(Material& m) const {
+        m.uvScale[0] = m.uvScale[1] = uvScale;
+        if (uvSize <= 0) return;
+        if (mesh == MESH_CUBE || mesh == MESH_PLANE) { m.uvScale[0] = 1 / uvSize; m.uvScale[1] = 0; return; }        // side by side, in the shader
+        const float w = std::max(std::fabs(scale.x), std::fabs(scale.z)), h = std::fabs(scale.y);
+        const bool round = mesh == MESH_SPHERE || mesh == MESH_CAPSULE || mesh == MESH_CYLINDER || mesh == MESH_CONE;
+        m.uvScale[0] = std::max(1.0f, std::round((round ? 3.14159f * w : w) / uvSize));                              // whole, so that no seam is seen
+        m.uvScale[1] = std::max(0.01f, (mesh == MESH_SPHERE ? 1.5708f * h : h) / uvSize);
+    }
     struct Track { int clip = -1; float time = 0, speed = 1; bool loop = true; float weight = 1; };
     Track anim, prevAnim;             // current clip and the previous one (cross-fade)
     float fade = 0, fadeLen = 0;

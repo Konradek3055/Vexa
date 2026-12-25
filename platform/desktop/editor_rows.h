@@ -23,4 +23,7 @@ bool boolRow(const char* name, Json& obj, const char* key, bool def);
 bool comboRow(const char* name, Json& obj, const char* key, const char* const* values, const char* const* names, int n, const char* def);
 bool component(const char* title, const char* icon, bool* remove = nullptr);
 
+/** Small letters, for searching. */
+inline std::string lowered(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
+
 }  // namespace vxe

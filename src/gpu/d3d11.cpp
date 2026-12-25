@@ -6,6 +6,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <chrono>
 #include <windows.h>
 #include <d3d11.h>
 #include <d3d11sdklayers.h>
@@ -308,7 +309,7 @@ public:
     bool aside = false;                 // this frame is not for the window
     bool begin(bool forWindow) override {
         aside = !forWindow;
-        if (window.native && !aside) { if (swapStale || !swap) makeSwapchain(); if (!back) return false; }
+        if (window.native && !aside) { if (swapStale || !swap) makeSwapchain(); if (!back) return false; ready(); }
         for (int i = 0; i < 3; i++) { ID3D11Buffer* b = consts[i].Get(); ctx->VSSetConstantBuffers((UINT)i, 1, &b); ctx->PSSetConstantBuffers((UINT)i, 1, &b); }
         ID3D11SamplerState* s[6];
         for (int i = 0; i < 6; i++) s[i] = samplers[i].Get();
@@ -436,13 +437,46 @@ public:
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         if (times_[turn].whole) ctx->End(times_[turn].whole.Get());
         turn = (turn + 1) % 4;
+        if (swap && !aside) shown();
         if (swap && !aside) check(swap->Present(vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
         else ctx->Flush();
         check(dev->GetDeviceRemovedReason(), "the graphics device");
+        if (!aside) taken = false;
         frameNo++;
         trimSets();
         collect();
     }
+
+    // ---- the queue in front of the screen
+    HANDLE queueFree = nullptr;
+    bool taken = false;                     // there is room for this picture, it was waited for
+    int allowed = 0;
+    std::chrono::steady_clock::time_point readyAt{};
+    void ready() override {
+        if (taken || !queueFree || !swap) return;
+        const auto now = std::chrono::steady_clock::now();
+        const double was = std::chrono::duration<double, std::milli>(now - readyAt).count();
+        ComPtr<IDXGISwapChain2> s;
+        const int want = queueLength(was);
+        if (want != allowed && SUCCEEDED(swap.As(&s))) {
+            // a shorter queue: the room that is gone has to be waited for once
+            if (want < allowed) WaitForSingleObjectEx(queueFree, 100, FALSE);
+            s->SetMaximumFrameLatency((UINT)want);
+            allowed = want;
+        }
+        WaitForSingleObjectEx(queueFree, 200, FALSE);
+        readyAt = std::chrono::steady_clock::now();
+        taken = true;
+    }
+    void openQueue() {
+        ComPtr<IDXGISwapChain2> s;
+        if (queueFree || !queueFlag || FAILED(swap.As(&s))) return;
+        s->SetMaximumFrameLatency(2);
+        allowed = 2;
+        queueFree = s->GetFrameLatencyWaitableObject();
+    }
+    void shown() { workMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - readyAt).count(); }
+    bool queueFlag = true;
 
     // ---- window
     void makeSwapchain() {
@@ -454,16 +488,18 @@ public:
         ComPtr<IDXGIFactory5> f5;
         BOOL can = FALSE;
         if (SUCCEEDED(factory.As(&f5)) && SUCCEEDED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &can, sizeof can))) tearing = can;
-        const UINT flags = tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+        const UINT flags = (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0) | (queueFlag ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0);
         if (swap) check(swap->ResizeBuffers(2, (UINT)window.w, (UINT)window.h, DXGI_FORMAT_R8G8B8A8_UNORM, flags), "ResizeBuffers");
         else {
             DXGI_SWAP_CHAIN_DESC1 d = {};
             d.Width = (UINT)window.w; d.Height = (UINT)window.h; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1;
             d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; d.BufferCount = 2; d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD; d.Flags = flags;
             HRESULT r = factory->CreateSwapChainForHwnd(dev.Get(), (HWND)window.native, &d, nullptr, nullptr, swap.GetAddressOf());
-            if (FAILED(r)) { d.SwapEffect = DXGI_SWAP_EFFECT_DISCARD; d.Flags = 0; tearing = false; r = factory->CreateSwapChainForHwnd(dev.Get(), (HWND)window.native, &d, nullptr, nullptr, swap.GetAddressOf()); }     // Windows 7 and 8
+            if (FAILED(r)) { d.SwapEffect = DXGI_SWAP_EFFECT_DISCARD; d.Flags = 0; tearing = queueFlag = false; r = factory->CreateSwapChainForHwnd(dev.Get(), (HWND)window.native, &d, nullptr, nullptr, swap.GetAddressOf()); }     // Windows 7 and 8
             check(r, "CreateSwapChainForHwnd");
             factory->MakeWindowAssociation((HWND)window.native, DXGI_MWA_NO_ALT_ENTER);
+            openQueue();
+            if (ComPtr<IDXGIDevice1> one; !queueFlag && SUCCEEDED(dev.As(&one))) one->SetMaximumFrameLatency(1);
         }
         back = new Tex;
         check(swap->GetBuffer(0, IID_PPV_ARGS(back->res.GetAddressOf())), "GetBuffer");

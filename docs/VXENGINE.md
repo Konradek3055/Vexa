@@ -223,7 +223,7 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
 * Animations: `e.play("Run", fade=0.25, speed=1, loop=True)`, `e.stop_anim()`, `e.animations()`, `e.bone("Head")`,
   attachment to a bone: the field `parent_bone`.
 * Boxes have round, slightly worn edges and pictures without a normal map get a little relief; how much is `surface_life` of the world (0: none).
-* Materials: `texture`, `normal_map`, `uv_scale`, `roughness`, `metal`, `emissive`, procedural patterns; `coat` (varnish: paint of cars, lacquer), `light_through` (leaves, skin, wax: they glow with the light behind them, and the edge of the shadow is soft) and `velvet` (cloth), each 0 to 1; `flakes` (tiny mirrors in the paint of cars, best under a `coat`). Models bring them along (glTF clearcoat, sheen, diffuse transmission); leaves that are cut out and seen from both sides let 40% through by themselves.
+* Materials: `texture`, `normal_map`, `uv_scale` (repeats) or `uv_size` (metres that one repeat covers: a wall of any size shows bricks of the same size), `roughness`, `metal`, `emissive`, procedural patterns; `coat` (varnish: paint of cars, lacquer), `light_through` (leaves, skin, wax: they glow with the light behind them, and the edge of the shadow is soft) and `velvet` (cloth), each 0 to 1; `flakes` (tiny mirrors in the paint of cars, best under a `coat`). Models bring them along (glTF clearcoat, sheen, diffuse transmission); leaves that are cut out and seen from both sides let 40% through by themselves.
 * Glass: `glass` 0 to 1 is how much light goes straight through a body, `bend` how much it is bent: 1 a thin pane, 1.31 ice, 1.33 water, 1.5 glass, 2.4 diamond. The colour of the thing tints what is seen through it,
   `roughness` frosts it. With ray tracing light goes in and out of the body as in a real one and panes throw tinted shadows, lenses bright spots; without it the picture behind is bent. A lower `alpha` in a colour is still the cheap way.
   Models bring it along (glTF transmission, ior, volume; the Transmission and IOR of Blender; transparency of `.fbx`).
@@ -406,6 +406,12 @@ What is not drawn in a frame stays as it was, so several displays can take turns
 
 * `load_scene("level2")`, `scene_name()`; a prefab of an object and its children: Edit → Create prefab from selection, in a script `spawn_prefab("Enemy", x, y, z)`.
 
+## Library
+
+*Window → Library*: photographed materials, models and skies (CC0, polyhaven.com). A click applies a material to the selection, puts a model into the scene or takes a sky for the world; items can be dragged into
+the scene too. What is used is copied into the project (`library/<id>`). The files are not in the repository and not in the installers: `get_assets.bat` / `get_assets.sh` or the button in the panel fetches all of
+them, otherwise each one comes when it is used. A new item: `python3 tools/library.py add material wood some_id`.
+
 ## Plugins
 
 The engine itself has what every game needs. The rest are plugins, which every project adds for itself: *Window → Plugins*. A plugin is **copied into the project**, so its scripts can be changed, it goes
@@ -419,11 +425,6 @@ along when the project moves, and the exported game needs nothing else. Its comp
 | `behaviour-trees` | decisions of characters |
 | `ui`, `localization` | buttons, sliders and menus for mouse, touch, keys and gamepad; games in several languages |
 | `weather` | time of day and weather |
-
-| Online catalogue | |
-|---|---|
-| `materials-building`, `materials-nature`, `materials-wood-metal` | 33 photographed materials (CC0, Poly Haven) with normal, surface and height maps |
-| `skies` | four photographed skies (HDR) |
 
 *Online catalogue* asks GitHub, and only when it is pressed; every file is compared with the SHA-256 in the catalogue. Of the materials of a plugin only those that the game uses are loaded and exported.
 Scripts of plugins run in the sandbox of all game scripts. A newer version replaces the old one; scripts that you have changed are kept in `plugins/<id>/changed`.

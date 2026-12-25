@@ -2060,7 +2060,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
     for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "height_map", "surface_map", "animation",
                           "light", "light_color", "collider", "parent_bone", "sound", "effect", "effect_color", "animator"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
-    for (const char* k : {"roughness", "metal", "emissive", "glow", "ground", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
+    for (const char* k : {"roughness", "metal", "emissive", "glow", "ground", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "uv_size", "intensity", "range",
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
                           "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect_amount", "effect_size", "effect_speed", "effect_start"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
@@ -2197,7 +2197,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator", "surface_map"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator", "surface_map", "uv_size"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -2253,6 +2253,7 @@ void Engine::sync() {
         e->mat.coat = (float)F(30, -1); e->mat.thin = (float)F(31, -1); e->mat.velvet = (float)F(32, -1); e->mat.glass = (float)F(60, -1); e->mat.bend = (float)F(61, -1); e->mat.flakes = (float)F(62, -1);      // below 0: as the model has it
         e->mat.pattern = 0;
         e->uvScale = (float)F(33, 1);
+        e->uvSize = (float)std::clamp(finite(F(73, 0)), 0.0, 10000.0);
         e->mass = (float)std::max(0.01, F(34, 1));
         e->trigger = F(35, 0) != 0;
         if (const std::string* pat = text(49)) {
@@ -2689,7 +2690,7 @@ void Engine::build3D() {
             if (e->tex >= 0 && e->emissive > 0 && texList[(size_t)e->tex].drawn) it.mat.texEmissive = e->tex;
             it.mat.texNormal = e->normalTex;
             it.mat.texMR = it.mat.texOcc = e->surfaceTex;
-            it.mat.uvScale[0] = it.mat.uvScale[1] = e->uvScale;
+            e->uvOf(it.mat);
             it.castShadow = e->shadow;
             it.selected = sel && editMode;
             if (e->catcher && fd.panorama && e->mesh != MESH_WATER && e->mesh != MESH_DECAL) {          // the photograph goes on where it stands, with the shadows of the scene in it

@@ -24,6 +24,7 @@ jobs:
           python3 tools/embed_lib.py --check
           python3 tools/strings.py --check
           python3 tools/plugins.py --check
+          python3 tools/library.py --check
       - name: ASan + UBSan
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter src/vx/*.cpp tests/vx_tests.cpp -o vx_asan

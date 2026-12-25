@@ -263,7 +263,8 @@ const std::vector<Engine::Piece>& Engine::piecesOf(Entity& e, int n, int variant
         }
     } else {
         Material m = e.mat;
-        m.uvScale[0] = m.uvScale[1] = e.uvScale;
+        e.uvOf(m);
+        if (m.uvScale[1] == 0) { const float k = m.uvScale[0]; m.uvScale[0] = std::max(0.01f, k * std::max(e.scale.x, e.scale.z)); m.uvScale[1] = std::max(0.01f, k * e.scale.y); }        // pieces have no sides to measure
         m.base = Color{1, 1, 1, 1};
         matList.push_back(m);
         add(meshList[(size_t)e.mesh], M4::identity(), (int)matList.size() - 1);
@@ -335,7 +336,7 @@ void Engine::bindShatter() {
         const V3 vel = e->vel;
         const double mass = fieldNum(vm, e->inst, "mass", 1);
         // what the object looks like and how it feels goes on to its pieces
-        static const char* const LIKE[] = {"color", "texture", "normal_map", "height_map", "surface_map", "emissive", "bounce", "friction", "pattern", "pattern_color", "pattern_scale", "coat", "light_through", "velvet", "glass", "bend", "shadow", "tag", "gravity", "relief"};
+        static const char* const LIKE[] = {"color", "texture", "normal_map", "height_map", "surface_map", "uv_size", "emissive", "bounce", "friction", "pattern", "pattern_color", "pattern_scale", "coat", "light_through", "velvet", "glass", "bend", "shadow", "tag", "gravity", "relief"};
         for (const Piece& p : parts) {
             if (!spawn || ents.size() >= 20000) break;
             const V3 at = w.point(p.at);

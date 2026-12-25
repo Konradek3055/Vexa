@@ -1,4 +1,5 @@
 #include "hub.h"
+#include "update.h"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -809,6 +810,9 @@ void Studio::frame(float dt) {
     fps += (1 / std::max(dt, 1e-4f) - fps) * 0.05f;
     if ((keptAge += dt) > 45) { keptAge = 0; keepShaders(); }
     if (editor) editor->frame(dt); else hub->frame(dt);
+    Updater& up = Updater::get();
+    up.frame();
+    if (up.wantsQuit && !leaving) { leaving = true; close(); }           // asks about what is not saved
 }
 
 void Studio::between() {

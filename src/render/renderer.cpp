@@ -870,7 +870,8 @@ void Renderer::draw(const FrameData& fd, std::vector<MeshData>& meshes, std::vec
             glUniform1i(u3[U_PAT], it.mat.pattern);
             glUniform4f(u3[U_PATCOL], it.mat.patColor.r, it.mat.patColor.g, it.mat.patColor.b, it.mat.patColor.a);
             glUniform1f(u3[U_PATSCALE], it.mat.patScale);
-            glUniform2f(u3[U_UVSCALE], it.mat.uvScale[0], it.mat.uvScale[1]);
+            { const bool metres = it.mat.uvScale[1] == 0; const auto len = [&](int c) { return V3(it.model.m[c * 4], it.model.m[c * 4 + 1], it.model.m[c * 4 + 2]).len(); };
+              glUniform2f(u3[U_UVSCALE], it.mat.uvScale[0] * (metres ? std::max(len(0), len(2)) : 1), metres ? it.mat.uvScale[0] * (it.mesh == MESH_PLANE ? len(2) : len(1)) : it.mat.uvScale[1]); }
             glUniform3f(u3[U_EMISCOL], it.mat.emissive.r, it.mat.emissive.g, it.mat.emissive.b);
             glUniform1f(u3[U_NSCALE], it.mat.normalScale);
             glUniform1i(u3[U_ALPHAMODE], it.mat.alpha);

@@ -28,7 +28,7 @@ namespace vxe {
 
 namespace {
 
-const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "height_map", "surface_map", "relief", "uv_scale", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color", "pattern_scale", "lit"};
+const char* MATERIAL_KEYS[] = {"color", "texture", "normal_map", "height_map", "surface_map", "relief", "uv_scale", "uv_size", "roughness", "metal", "emissive", "coat", "light_through", "velvet", "glass", "bend", "flakes", "pattern", "pattern_color", "pattern_scale", "lit"};
 const char* SHAPES[] = {"cube", "sphere", "plane", "cylinder", "cone", "pyramid", "disc", "torus", "capsule", "water", "decal"};
 const char* SHAPE_NAMES[] = {"Cube", "Sphere", "Plane", "Cylinder", "Cone", "Pyramid", "Disc", "Torus", "Capsule", "Water", "Decal"};
 const char* BODIES[] = {"none", "static", "dynamic", "kinematic", "character"};
@@ -319,7 +319,11 @@ void Editor::inspector() {
         ch |= assetField("Normal map", e, "normal_map", "image");
         ch |= assetField("Height map", e, "height_map", "image");
         if (!e["height_map"].str().empty() || std::find(surfaceNames().begin(), surfaceNames().end(), e["normal_map"].str(e["texture"].str())) != surfaceNames().end()) ch |= floatRow("Parallax depth", e, "relief", 0.5f, 0.01f, 0, 1);
-        if (!e["texture"].str().empty() || !e["normal_map"].str().empty()) ch |= floatRow("UV tiling", e, "uv_scale", 1, 0.05f, 0.01f, 200);
+        if (!e["texture"].str().empty() || !e["normal_map"].str().empty()) {
+            ch |= floatRow("Texture size (m)", e, "uv_size", 0, 0.05f, 0, 1000);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("How many metres one repeat covers, whatever the size of the object. 0: UV tiling is used instead.");
+            if (e["uv_size"].num(0) <= 0) ch |= floatRow("UV tiling", e, "uv_scale", 1, 0.05f, 0.01f, 200);
+        }
         ch |= assetField("Surface map", e, "surface_map", "image");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Ambient occlusion in red, roughness in green, metallic in blue (ORM, ARM). The values below multiply it.");
         const bool mapped = !e["surface_map"].str().empty();

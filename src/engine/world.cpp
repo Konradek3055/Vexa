@@ -150,7 +150,7 @@ void Engine::wear(Entity* e, const Json& m) {
         if (v.isStr() && !v.str().empty()) f[vm.str(k)] = vm.strv(v.str()); else if (std::string(k) == "color") f[vm.str(k)] = vm.strv("#e0e0e0"); else f[vm.str(k)] = Value::nil();
     }
     const bool mapped = !m["surface_map"].str().empty();
-    const std::pair<const char*, double> numbers[] = {{"uv_scale", 1}, {"roughness", mapped ? 1 : 0.6}, {"metal", mapped ? 1 : 0}, {"relief", 0.5}, {"emissive", 0}, {"pattern_scale", 1}};
+    const std::pair<const char*, double> numbers[] = {{"uv_scale", 1}, {"uv_size", 0}, {"roughness", mapped ? 1 : 0.6}, {"metal", mapped ? 1 : 0}, {"relief", 0.5}, {"emissive", 0}, {"pattern_scale", 1}};
     for (auto& [k, d] : numbers) f[vm.str(k)] = Value::num(m[k].num(d));
     for (const char* k : {"coat", "light_through", "velvet", "glass", "bend", "flakes"}) f[vm.str(k)] = m.has(k) ? Value::num(m[k].num()) : Value::nil();
     f[vm.str("lit")] = Value::boolean(m["lit"].boolean(true));

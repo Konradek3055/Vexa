@@ -110,7 +110,7 @@ ShadowOut shadowVs(VsIn v, uint inst : SV_InstanceID) {
     float3 p = v.pos, n = v.normal;
     skin(p, n, v, I.flags.y);
     o.pos = mul(ShadowViewProj, float4(apply(I.row0, I.row1, I.row2, float4(p, 1.0)), 1.0));
-    o.uv = v.uv * I.pattern2.zw;
+    o.uv = uvBy(v.uv, I.pattern2.zw, v.normal, float3(length(float3(I.row0.x, I.row1.x, I.row2.x)), length(float3(I.row0.y, I.row1.y, I.row2.y)), length(float3(I.row0.z, I.row1.z, I.row2.z))));
     o.id = First + inst;
     return o;
 }
@@ -149,7 +149,7 @@ VsOut meshVs(VsIn v, uint inst : SV_InstanceID) {
     const float3 scale = float3(length(float3(I.row0.x, I.row1.x, I.row2.x)), length(float3(I.row0.y, I.row1.y, I.row2.y)), length(float3(I.row0.z, I.row1.z, I.row2.z)));
     o.local = p * scale;
     o.localNormal = n;
-    o.uv = v.uv * I.pattern2.zw;
+    o.uv = uvBy(v.uv, I.pattern2.zw, v.normal, scale);
     o.pos = mul(ViewProj, float4(o.world, 1.0));
     o.now = mul(ViewProjStill, float4(o.world, 1.0));
     o.before = mul(PrevViewProj, float4(apply(I.prev0, I.prev1, I.prev2, float4(was, 1.0)), 1.0));

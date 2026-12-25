@@ -470,6 +470,9 @@ void Editor::sceneView(float dt) {
     if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (gizmoMode == 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt))) panning = true;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) flying = false;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) orbiting = false;
+    // while one flies the pointer is held, so that the view does not stop turning at the edge of the screen
+    float turnX = io.MouseDelta.x, turnY = io.MouseDelta.y;
+    if (!play && !shell.phone && shell.hold) if (float x, y; shell.hold(flying, x, y)) { turnX = x; turnY = y; }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle) && !(gizmoMode == 0 && ImGui::IsMouseDown(ImGuiMouseButton_Left))) panning = false;
     if (shell.phone && !play) {                             // one finger turns the view, two move it and come nearer
         static bool turning = false;
@@ -496,8 +499,8 @@ void Editor::sceneView(float dt) {
             }
         }
     } else if (flying) {
-        yaw -= io.MouseDelta.x * 0.0045f * mouseSpeed;
-        pitch = std::max(-1.55f, std::min(1.55f, pitch - io.MouseDelta.y * 0.0045f * mouseSpeed * mouseUp));
+        yaw -= turnX * 0.0045f * mouseSpeed;
+        pitch = std::max(-1.55f, std::min(1.55f, pitch - turnY * 0.0045f * mouseSpeed * mouseUp));
         V3 f = camFwd(), r = f.cross(V3(0, 1, 0)).norm();
         float sp = flySpeed * (io.KeyShift ? 3.0f : 1.0f) * dt;
         if (ImGui::IsKeyDown(ImGuiKey_W)) camEye += f * sp;
@@ -778,6 +781,7 @@ void Editor::gameView(float dt) {
 // ---------------------------------------------------------------------------- assets onto the scene
 
 void Editor::dropAssetOnScene(const std::string& name, const std::string& kind, V3 at, int targetId) {
+    if (kind == "library") { fromLibrary(name, true, at, targetId); return; }
     if (play) { status(T("Stop the game before editing the scene")); return; }
     Json* target = targetId ? project::entity(proj, targetId, sceneName) : nullptr;
     auto place = [&](Json& e) {

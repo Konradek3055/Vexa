@@ -2,11 +2,13 @@
 package dev.vexa.engine;
 
 import android.app.NativeActivity;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInstaller;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.net.Uri;
@@ -30,11 +32,14 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 public class Main extends NativeActivity {
     static { System.loadLibrary("vxapp"); }
 
     private static final int OPEN = 1, SAVE = 2;
+    private static final String INSTALLED = "dev.vexa.engine.INSTALLED";
     private Typing typing;
     private String saving;
 
@@ -150,6 +155,62 @@ public class Main extends NativeActivity {
             final Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(path.endsWith(".mp4") ? "video/mp4" : path.endsWith(".gif") ? "image/gif" : "application/octet-stream").putExtra(Intent.EXTRA_TITLE, new File(path).getName());
             try { startActivityForResult(i, SAVE); } catch (Exception e) { picked("!This phone has no file chooser"); }
         });
+    }
+
+    /** The update of this app: the system shows what it is and asks. */
+    void install(final String path) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            picked("!Allow VX Engine to install updates, then press Update again");
+            runOnUiThread(() -> { try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); } catch (Exception e) { picked("!" + e.getMessage()); } });
+            return;
+        }
+        new Thread(() -> {
+            try {
+                final PackageInstaller all = getPackageManager().getPackageInstaller();
+                final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                p.setAppPackageName(getPackageName());
+                final int id = all.createSession(p);
+                try (PackageInstaller.Session s = all.openSession(id)) {
+                    try (InputStream in = new FileInputStream(path); OutputStream out = s.openWrite("update", 0, new File(path).length())) { pour(in, out); s.fsync(out); }
+                    final Intent back = new Intent(this, Main.class).setAction(INSTALLED);
+                    s.commit(PendingIntent.getActivity(this, id, back, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0)).getIntentSender());
+                }
+            } catch (Exception e) { picked("!" + e.getMessage()); }
+        }).start();
+    }
+
+    /** What the system says about the update: first it wants to ask the user. */
+    @SuppressWarnings("deprecation")
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (!INSTALLED.equals(i.getAction())) return;
+        final int how = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (how == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            final Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (ask != null) try { startActivity(ask); } catch (Exception e) { picked("!" + e.getMessage()); }
+        } else if (how != PackageInstaller.STATUS_SUCCESS && how != PackageInstaller.STATUS_FAILURE_ABORTED) picked("!" + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+    }
+
+    /** Loads an address into a file: "" or what went wrong. Called from any thread of the engine. */
+    static String load(String address, String file, long most) {
+        HttpURLConnection c = null;
+        try {
+            final URL u = new URL(address);
+            if (!"https".equals(u.getProtocol())) return "This address cannot be loaded";
+            c = (HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(12000); c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "Vexa");
+            final int code = c.getResponseCode();                        // follows redirects, but never from https to http
+            if (code != 200) return "The server answered with error " + code;
+            long all = 0;
+            try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(file)) {
+                final byte[] b = new byte[1 << 16];
+                for (int n; (n = in.read(b)) > 0; ) { all += n; if (all > most) return "The file is too large"; out.write(b, 0, n); }
+            }
+            return "";
+        } catch (java.net.UnknownHostException | java.net.ConnectException e) { return "No connection to the internet";
+        } catch (Exception e) { return "The connection was interrupted";
+        } finally { if (c != null) c.disconnect(); }
     }
 
     /** Where this app lies: it is the player of the games it exports. */

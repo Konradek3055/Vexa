@@ -36,7 +36,6 @@ static std::string told(const std::string& s) {
     for (size_t at = s.size(); at && (at = s.rfind(": ", at - 1)) != std::string::npos;) { const std::string head = s.substr(0, at + 2); if (const char* t = T(head.c_str()); head != t) return t + s.substr(at + 2); if (!at) break; }
     return s;
 }
-static std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
 
 Json Editor::pluginComponent(const Json& c, Json e, bool fresh) {
     for (auto& [k, v] : c["set"].fields()) if (fresh || (k != "visible" && k != "shape" && k != "model")) e.set(k, v);
@@ -131,7 +130,7 @@ void Editor::pluginsWindow() {
     ImGui::SameLine();
     ImGui::Checkbox("In this project", &w.used);
     ImGui::SameLine();
-    ImGui::BeginDisabled(busy || shell.phone);
+    ImGui::BeginDisabled(busy);
     if (ImGui::Button(w.asking.valid() ? T("Loading...") : T("Online catalogue"))) w.asking = std::async(std::launch::async, [all = w.all]() mutable { PluginWindow::Asked a; a.all = std::move(all); a.error = shop::ask(a.all); return a; });
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Connects to GitHub to look for more plugins and newer versions. No information about you or your project is sent.");
     ImGui::EndDisabled();
@@ -145,13 +144,13 @@ void Editor::pluginsWindow() {
     ImGui::Separator();
     const float low = w.says.empty() ? 0 : ImGui::CalcTextSize(w.says.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y + 2 * ImGui::GetStyle().ItemSpacing.y + 6;
     ImGui::BeginChild("list", ImVec2(std::min(300.0f, ImGui::GetContentRegionAvail().x * 0.42f), -low), ImGuiChildFlags_Borders);
-    const std::string want = lower(w.search);
+    const std::string want = lowered(w.search);
     const shop::Offer* now = nullptr;
     for (const shop::Offer& o : w.all) {
         const std::string id = o.info["id"].str(), name = T(o.info["name"].str().c_str());
         const Json& mine = proj["plugins"][id];
         if (w.chosen == id) now = &o;
-        if ((w.used && !mine.isObj()) || (!w.category.empty() && o.info["category"].str() != w.category) || (!want.empty() && lower(name + " " + id + " " + T(o.info["about"].str().c_str())).find(want) == std::string::npos)) continue;
+        if ((w.used && !mine.isObj()) || (!w.category.empty() && o.info["category"].str() != w.category) || (!want.empty() && lowered(name + " " + id + " " + T(o.info["about"].str().c_str())).find(want) == std::string::npos)) continue;
         ImGui::PushID(id.c_str());
         const ImVec2 p = ImGui::GetCursorScreenPos();
         if (ImGui::Selectable("##o", w.chosen == id, 0, ImVec2(0, 38))) { w.chosen = id; w.warn.clear(); now = &o; }

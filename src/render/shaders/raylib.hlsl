@@ -35,7 +35,7 @@ float2 rayUv(RayTri t, float2 b) {
 bool rayGoesThrough(uint thing, uint tri, float2 b) {
     const RayThing g = RayThings[thing];
     if (g.at.y == ~0u) return false;
-    return RayColors.SampleLevel(Repeat, float3(rayUv(RayTris[g.at.x + tri], b) * g.uv.xy, g.at.y), 0).a * g.color.a < g.emissive.w;
+    return RayColors.SampleLevel(Repeat, float3(rayUv(RayTris[g.at.x + tri], b) * (g.uv.y != 0.0 ? g.uv.xy : g.uv.xx), g.at.y), 0).a * g.color.a < g.emissive.w;
 }
 
 /** Is there anything on the way? mask 16: what glows does not stand in its own light. */
@@ -73,9 +73,10 @@ RayHit trace(float3 from, float3 dir, float len, uint mask, bool fine) {
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return h;
     const RayThing g = RayThings[q.CommittedInstanceID()];
     const RayTri t = RayTris[g.at.x + q.CommittedPrimitiveIndex()];
-    const float2 b = q.CommittedTriangleBarycentrics(), uv = rayUv(t, b) * g.uv.xy;
+    const float2 b = q.CommittedTriangleBarycentrics(), uv0 = rayUv(t, b);
     const float3 n = rayNormal(t.n[0]) * (1.0 - b.x - b.y) + rayNormal(t.n[1]) * b.x + rayNormal(t.n[2]) * b.y;
     const float3x4 inv = q.CommittedWorldToObject3x4(), to = q.CommittedObjectToWorld3x4();
+    const float2 uv = uvBy(uv0, g.uv.xy, n, float3(length(float3(to[0].x, to[1].x, to[2].x)), length(float3(to[0].y, to[1].y, to[2].y)), length(float3(to[0].z, to[1].z, to[2].z))));
     h.n = normalize(mul(n, (float3x3)inv));                         // times the inverse transpose
     h.back = dot(h.n, dir) > 0.0;
     if (h.back) h.n = -h.n;

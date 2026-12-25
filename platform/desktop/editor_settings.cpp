@@ -17,6 +17,7 @@
 
 #include "lang.h"
 #include "shortcuts.h"
+#include "update.h"
 
 namespace vxe {
 
@@ -218,6 +219,12 @@ void general(Rows& r, Shell& shell, bool inEditor) {
     r.choose("Undo history", "undo_steps", 200, steps, undo);
     if (inEditor && !shell.phone) r.check("Save before running the game", "save_before_play", false);
     r.check("Show startup logo", "opening", true);
+    r.label("Updates");
+    ImGui::BeginGroup();
+    Updater::get().settingsRows(r.w - r.at);
+    ImGui::EndGroup();
+    r.check("Check for updates on startup", "update_check", true);
+    r.help("Asks GitHub at most every six hours. Nothing is installed without your consent; the list of changes is shown first.");
 }
 
 void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {

@@ -1,0 +1,150 @@
+#include "shelf.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <thread>
+
+#include "../../src/core/sign.h"
+#include "../../src/engine/assets.h"
+#include "net.h"
+#include "settings.h"
+
+namespace fs = std::filesystem;
+
+namespace vxe::shelf {
+
+static std::string u8(const fs::path& p) { const auto s = p.generic_u8string(); return std::string(s.begin(), s.end()); }
+
+const std::vector<Item>& items() {
+    static const std::vector<Item> all = [] {
+        std::vector<Item> l;
+        std::ifstream f("examples/library/index.json", std::ios::binary);
+        const std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        try {
+            const Json j = Json::parse(s);
+            for (const Json& e : j["items"].items()) {
+                Item i{e["id"].str(), e["kind"].str(), e["category"].str(), e["name"].str(), e["author"].str(), "", e["files"], e["relief"].num(0), e["size"].num(1), e["triangles"].num(0)};
+                i.words = i.name + " " + e["tags"].str() + " " + i.category;
+                for (char& c : i.words) if (c >= 'A' && c <= 'Z') c += 32;
+                bool good = !i.id.empty() && assets::safeName(i.id) && i.id.find('/') == std::string::npos;
+                for (auto& [n, q] : i.files.fields()) { good = good && assets::safeName(n); i.bytes += q["size"].num(); }
+                if (good) l.push_back(std::move(i));
+            }
+        } catch (std::exception&) { l.clear(); }
+        return l;
+    }();
+    return all;
+}
+
+const Item* find(const std::string& id) { for (const Item& i : items()) if (i.id == id) return &i; return nullptr; }
+/** Large and the same for all copies of the program, so not with the settings: get_assets.bat and get_assets.sh put it there too. where.txt: the user wants it in another folder. */
+std::string userLibrary() {
+    static const fs::path p = [] {
+        fs::path l = userFolder() / "library";
+#if !defined(__ANDROID__)
+        if (!portable()) {
+#ifdef _WIN32
+            if (const wchar_t* a = _wgetenv(L"LOCALAPPDATA")) l = fs::path(a) / "Vexa" / "library";
+#else
+            if (const char* c = std::getenv("XDG_DATA_HOME"); c && *c) l = fs::path(c) / "vexa" / "library";
+            else if (const char* h = std::getenv("HOME")) l = fs::path(h) / ".local" / "share" / "vexa" / "library";
+#endif
+        }
+#endif
+        std::ifstream f(l / "where.txt", std::ios::binary);
+        std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        while (!s.empty() && (unsigned char)s.back() <= ' ') s.pop_back();
+        return s.empty() ? l : fs::u8path(s);
+    }();
+    return u8(p);
+}
+
+static bool whole(const Item& i, const fs::path& d) {
+    std::error_code ec;
+    for (auto& [n, q] : i.files.fields()) if (fs::file_size(d / fs::u8path(n), ec) != (uint64_t)q["size"].num() || ec) return false;
+    return true;
+}
+
+std::string folderOf(const Item& i) {
+    for (const fs::path& r : {fs::path("examples/library"), fs::u8path(userLibrary())}) if (whole(i, r / fs::u8path(i.id))) return u8(r / fs::u8path(i.id));
+    return "";
+}
+
+std::string download(const Item& i, const std::string& to, std::atomic<uint64_t>* got) {
+    const fs::path end = fs::u8path(to) / fs::u8path(i.id), part = fs::u8path(to) / fs::u8path(i.id + ".new");
+    std::error_code ec;
+    if (whole(i, end)) { if (got) *got += (uint64_t)i.bytes; return ""; }
+    fs::remove_all(part, ec);
+    std::string err;
+    for (auto& [n, q] : i.files.fields()) {
+        std::string s, hex;
+        for (int tries = 0; tries < 3 && (!tries || !err.empty()); tries++) {
+            if (tries) std::this_thread::sleep_for(std::chrono::seconds(tries * 2));
+            err = fetch(q["url"].str(), s, 256ull << 20);
+        }
+        if (!err.empty()) break;
+        for (unsigned char c : sign::sha256(s)) { hex += "0123456789abcdef"[c >> 4]; hex += "0123456789abcdef"[c & 15]; }
+        if (hex != q["sha256"].str()) { err = "A downloaded file is not the one of the catalogue: " + n; break; }
+        const fs::path f = part / fs::u8path(n);
+        fs::create_directories(f.parent_path(), ec);
+        std::ofstream w(f, std::ios::binary);
+        w.write(s.data(), (std::streamsize)s.size());
+        w.close();
+        if (!w) { err = "Cannot write " + u8(f); break; }
+        if (got) *got += s.size();
+    }
+    if (err.empty()) { fs::remove_all(end, ec); fs::rename(part, end, ec); if (ec) err = "Cannot write " + u8(end); }
+    fs::remove_all(part, ec);
+    return err;
+}
+
+std::string fetchAll(const std::string& to, const std::string& kind, Fetching& p) {
+    std::vector<const Item*> all;
+    for (const Item& i : items()) if (kind.empty() || i.kind == kind) { all.push_back(&i); p.of += (uint64_t)i.bytes; }
+    if (all.empty()) return "The list of the library is missing in this installation.";
+    std::atomic<size_t> next{0};
+    std::mutex m;
+    std::string err;
+    std::vector<std::thread> t;
+    for (int k = 0; k < 8; k++) t.emplace_back([&] {
+        for (size_t i; !p.stop && (i = next++) < all.size();) {
+            const std::string e = folderOf(*all[i]).empty() ? download(*all[i], to, &p.got) : (p.got += (uint64_t)all[i]->bytes, "");
+            const std::lock_guard<std::mutex> l(m);
+            if (!e.empty()) { err = e; p.stop = true; }
+        }
+    });
+    for (auto& x : t) x.join();
+    return err;
+}
+
+std::string place(const Item& i, Json& proj, const std::string& projectPath, std::string& name) {
+    if (projectPath.empty()) return "Save the project first: the files are placed beside it";
+    const std::string from = folderOf(i), dir = "library/" + i.id + "/";
+    if (from.empty()) return "This item has not been downloaded yet";
+    const fs::path to = fs::u8path(projectPath).parent_path() / fs::u8path(dir);
+    std::error_code ec;
+    if (!whole(i, to)) for (auto& [n, q] : i.files.fields()) {
+        fs::create_directories((to / fs::u8path(n)).parent_path(), ec);
+        if (!fs::copy_file(fs::u8path(from) / fs::u8path(n), to / fs::u8path(n), fs::copy_options::none, ec) && !fs::exists(to / fs::u8path(n))) return "Cannot write " + u8(to / fs::u8path(n));
+    }
+    if (i.kind != "material") {
+        for (auto& [n, q] : i.files.fields()) if (n.find('/') == std::string::npos && !n.ends_with(".bin")) name = dir + n;
+        return "";
+    }
+    // the same material is not made twice; one that the user has under this name stays his
+    for (auto& [n, m] : proj["materials"].fields()) if (m["texture"].str() == dir + "color.jpg") { name = n; return ""; }
+    name = i.name;
+    for (int k = 2; proj["materials"].has(name); k++) name = i.name + " " + std::to_string(k);
+    Json m = Json::object();
+    m.set("color", "#ffffff");
+    for (const auto& [f, k] : {std::pair<const char*, const char*>{"color.jpg", "texture"}, {"normal.jpg", "normal_map"}, {"surface.jpg", "surface_map"}, {"height.jpg", "height_map"}}) if (i.files.has(f)) m.set(k, dir + f);
+    if (i.relief > 0) m.set("relief", i.relief);
+    m.set("uv_size", i.size);
+    if (!proj["materials"].isObj()) proj.set("materials", Json::object());
+    proj.ref("materials").set(name, m);
+    return "";
+}
+
+}  // namespace vxe::shelf

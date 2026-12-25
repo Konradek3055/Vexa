@@ -40,6 +40,7 @@
 #include "mcp.h"
 #include "editor_settings.h"
 #include "plugin_shop.h"
+#include "update.h"
 #include "settings.h"
 #include "screen.h"
 #include "logo.h"
@@ -264,6 +265,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     float heldAt[2] = {};
     const float keep = proj["settings"]["keep_fps"].num() > 0 ? 1 / (float)proj["settings"]["keep_fps"].num() : 0;
     while (!glfwWindowShouldClose(win)) {
+        dev->ready();
         glfwPollEvents();
         auto now = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(now - last).count();
@@ -486,7 +488,7 @@ static int runEditor(std::string path, std::string api, bool phone) {
         if (const char* k = getenv("VXE_SCALE")) shell.scale = std::clamp((float)atof(k), 1.0f, 4.0f);        // tests
         if (phone) shell.projects = utf8(fs::current_path() / "projects");
         ImGui_ImplGlfw_InitForOther(win, true);
-        glfwSetCursorPosCallback(win, [](GLFWwindow* w, double x, double y) { ImGui_ImplGlfw_CursorPosCallback(w, x / (double)shell.scale, y / (double)shell.scale); });
+        glfwSetCursorPosCallback(win, [](GLFWwindow* w, double x, double y) { if (glfwGetInputMode(w, GLFW_CURSOR) != GLFW_CURSOR_DISABLED) ImGui_ImplGlfw_CursorPosCallback(w, x / (double)shell.scale, y / (double)shell.scale); });        // a pointer that is held has no place
         {
             UiRenderer ui(*dev);
             Studio ed(shell, *dev, path);
@@ -504,7 +506,7 @@ static int runEditor(std::string path, std::string api, bool phone) {
             int frames = 0;
             while (!ed.wantsQuit() && ed.wantsApi().empty()) {
                 const bool resting = !shot && !shell.phone && !getenv("VXE_WINDOW") && !shell.busy && !glfwGetWindowAttrib(win, GLFW_FOCUSED) && !glfwGetWindowAttrib(win, GLFW_HOVERED) && settings()["rest"].boolean(true);
-                if (resting) glfwWaitEventsTimeout(0.1); else glfwPollEvents();
+                if (resting) glfwWaitEventsTimeout(0.1); else { dev->ready(); glfwPollEvents(); }
                 if (glfwWindowShouldClose(win)) { glfwSetWindowShouldClose(win, GLFW_FALSE); ed.close(); }
                 int w, h;
                 glfwGetFramebufferSize(win, &w, &h);
@@ -514,7 +516,11 @@ static int runEditor(std::string path, std::string api, bool phone) {
                 last = now;
                 dev->resize(w, h);
                 if (!dev->begin()) continue;
+                const ImVec2 stood = io.MousePos;
                 ImGui_ImplGlfw_NewFrame();
+                // where the pointer is now: ImGui's own way counts in pixels and not in our units while the pointer is outside of the window, and it would jump
+                if (glfwGetInputMode(win, GLFW_CURSOR) == GLFW_CURSOR_DISABLED) io.AddMousePosEvent(stood.x, stood.y);
+                else if (glfwGetWindowAttrib(win, GLFW_FOCUSED) || glfwGetWindowAttrib(win, GLFW_HOVERED)) { double x, y; glfwGetCursorPos(win, &x, &y); io.AddMousePosEvent((float)(x / shell.scale), (float)(y / shell.scale)); }
                 io.DisplaySize = ImVec2((float)w / shell.scale, (float)h / shell.scale);
                 io.DisplayFramebufferScale = ImVec2(shell.scale, shell.scale);
                 shell.touches.clear();
@@ -542,6 +548,7 @@ static int runEditor(std::string path, std::string api, bool phone) {
         glfwDestroyWindow(win);
     }
     ImGui::DestroyContext();
+    Updater::get().afterQuit();
     return rc;
 }
 

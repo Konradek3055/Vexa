@@ -6,6 +6,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <chrono>
 #include <windows.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
@@ -624,7 +625,7 @@ public:
     bool aside = false;                 // this frame is not for the window
     bool begin(bool forWindow) override {
         aside = !forWindow;
-        if (window.native && !aside) { if (swapStale || !swap) makeSwapchain(); if (!swap || !back[0]) return false; }
+        if (window.native && !aside) { if (swapStale || !swap) makeSwapchain(); if (!swap || !back[0]) return false; ready(); }
         Frame& f = frames[cur];
         check(f.cmd->Reset(f.alloc.Get(), nullptr), "Reset");
         ID3D12DescriptorHeap* h = heap.Get();
@@ -762,11 +763,44 @@ public:
         if (queries && queryCount) f.cmd->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(cur * QUERIES), (UINT)queryCount, queryData.Get(), (UINT64)(cur * QUERIES) * 8);
         recording = false;
         submit(true);
+        if (swap && !aside) shown();
         if (swap && !aside) check(swap->Present(vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
+        if (!aside) taken = false;
         frameNo++;
         trimSets();
         advance();
     }
+
+    // ---- the queue in front of the screen
+    HANDLE queueFree = nullptr;
+    bool taken = false;                     // there is room for this picture, it was waited for
+    int allowed = 0;
+    std::chrono::steady_clock::time_point readyAt{};
+    void ready() override {
+        if (taken || !queueFree || !swap) return;
+        const auto now = std::chrono::steady_clock::now();
+        const double was = std::chrono::duration<double, std::milli>(now - readyAt).count();
+        ComPtr<IDXGISwapChain2> s;
+        const int want = queueLength(was);
+        if (want != allowed && SUCCEEDED(swap.As(&s))) {
+            // a shorter queue: the room that is gone has to be waited for once
+            if (want < allowed) WaitForSingleObjectEx(queueFree, 100, FALSE);
+            s->SetMaximumFrameLatency((UINT)want);
+            allowed = want;
+        }
+        WaitForSingleObjectEx(queueFree, 200, FALSE);
+        readyAt = std::chrono::steady_clock::now();
+        taken = true;
+    }
+    void openQueue() {
+        ComPtr<IDXGISwapChain2> s;
+        if (queueFree || !queueFlag || FAILED(swap.As(&s))) return;
+        s->SetMaximumFrameLatency(2);
+        allowed = 2;
+        queueFree = s->GetFrameLatencyWaitableObject();
+    }
+    void shown() { workMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - readyAt).count(); }
+    bool queueFlag = true;
 
     // ---- window
     void makeSwapchain() {
@@ -778,7 +812,7 @@ public:
         ComPtr<IDXGIFactory5> f5;
         BOOL can = FALSE;
         if (SUCCEEDED(factory.As(&f5)) && SUCCEEDED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &can, sizeof can))) tearing = can;
-        const UINT flags = tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+        const UINT flags = (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0) | (queueFlag ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0);
         if (swap) check(swap->ResizeBuffers(BACK, (UINT)window.w, (UINT)window.h, DXGI_FORMAT_R8G8B8A8_UNORM, flags), "ResizeBuffers");
         else {
             DXGI_SWAP_CHAIN_DESC1 d = {};
@@ -788,6 +822,7 @@ public:
             check(factory->CreateSwapChainForHwnd(queue.Get(), (HWND)window.native, &d, nullptr, nullptr, s.GetAddressOf()), "CreateSwapChainForHwnd");
             factory->MakeWindowAssociation((HWND)window.native, DXGI_MWA_NO_ALT_ENTER);
             check(s.As(&swap), "IDXGISwapChain3");
+            openQueue();
         }
         for (int i = 0; i < BACK; i++) {
             auto* t = back[i] = new Tex;

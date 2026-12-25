@@ -404,6 +404,10 @@ private:
     /** The behaviours of an object, "Health, Inventory" in the project. */
     static std::vector<std::string> behavioursOf(const Json& e);
     static void addBehaviour(Json& e, const std::string& cls);
+    // library (editor_library.cpp)
+    std::shared_ptr<struct LibraryPanel> lib;
+    void libraryPanel();
+    void fromLibrary(const std::string& id, bool drop, V3 at, int target);
     // plugins (editor_plugins.cpp)
     bool showPlugins = false;
     std::shared_ptr<struct PluginWindow> plugWin;

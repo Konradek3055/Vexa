@@ -3,6 +3,15 @@ cmake_minimum_required(VERSION 3.18)
 project(vxengine C CXX)
 set(VXE_VERSION "0.3")
 add_compile_definitions(VXE_VERSION="${VXE_VERSION}")
+# which commit this is, for the search for updates; only the file that needs it is compiled again after every commit
+if(DEFINED ENV{GITHUB_SHA})
+    set(VEXA_BUILD "$ENV{GITHUB_SHA}")
+    set(VEXA_SOURCE "")
+else()
+    execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR} OUTPUT_VARIABLE VEXA_BUILD OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    set(VEXA_SOURCE "${CMAKE_CURRENT_LIST_DIR}")
+endif()
+set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/platform/desktop/update.cpp PROPERTIES COMPILE_DEFINITIONS "VEXA_BUILD=\"${VEXA_BUILD}\";VEXA_SOURCE=\"${VEXA_SOURCE}\"")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -55,7 +64,7 @@ if(ANDROID)
         FetchContent_Declare(textedit GIT_REPOSITORY https://github.com/goossens/ImGuiColorTextEdit.git GIT_TAG 22dd074d789c425fa9538b639a91e3577e1cdc01)
         FetchContent_MakeAvailable(imgui textedit)
         set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
-        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/net.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/plugin_shop.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/lang.cpp)
+        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/net.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/plugin_shop.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/shelf.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/update.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/lang.cpp)
         add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/plugins.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
                     ${EDITOR_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/android/app/main.cpp ${GLUE}/android_native_app_glue.c
                     ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
@@ -116,7 +125,7 @@ else()
         target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${textedit_SOURCE_DIR})
         target_link_libraries(imgui PUBLIC glfw)
         target_compile_definitions(imgui PUBLIC GLFW_INCLUDE_NONE)     # nothing here uses OpenGL
-        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/net.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/plugin_shop.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/lang.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/mcp.cpp)
+        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/net.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/plugin_shop.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/shelf.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/update.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/lang.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/mcp.cpp)
         add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES}
                        ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/plugins.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
                        ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${EDITOR_SOURCES})

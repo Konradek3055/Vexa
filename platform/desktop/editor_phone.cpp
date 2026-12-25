@@ -180,6 +180,8 @@ void Editor::phoneMenu() {
     if (item("console", "Validate scene")) { showCheck = true; checkedAt = -1; }
     if (item("light", "Sky, lighting, image")) sheet = "World";
     if (item("image", "Project files")) sheet = "Project";
+    if (item("model", "Library")) sheet = "Library";
+    if (!filmOn() && item("cube", "Plugins")) { sheet.clear(); showPlugins = true; }
     if (!filmOn() && item("script", "Scripts")) sheet = "Scripts";
     if (!filmOn() && item("graph", "Blueprints and blocks")) sheet = "Graphs";
     if (!filmOn() && item("model", "Animations")) sheet = "Animation";
@@ -361,6 +363,7 @@ void Editor::phoneFrame(float dt) {
         if (sheet == "Scripts") scriptPanel();
         else if (sheet == "Graphs") graphPanel();
         else if (sheet == "Project") projectPanel();
+        else if (sheet == "Library") libraryPanel();
         else if (sheet == "Console") consolePanel();
         else if (sheet == "Animation") animationPanel();
         else if (sheet == "Profiler") profilerPanel();

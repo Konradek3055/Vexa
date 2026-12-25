@@ -933,15 +933,22 @@ public:
 
     // ---- the frame
     bool aside = false;                 // this frame is not for the window
+    bool ahead = false;                 // the picture of the window is there already
+    bool acquire() {
+        const VkResult r = f.vkAcquireNextImageKHR(dev, swap, UINT64_MAX, frames[cur].acquired, VK_NULL_HANDLE, &swapIndex);
+        if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) { swapStale = true; return false; }
+        if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) check(r, "vkAcquireNextImageKHR");
+        return true;
+    }
+    void ready() override { if (!windowless && surface && swap && !swapStale && !ahead) ahead = acquire(); }
     bool begin(bool forWindow) override {
         if (windowless) return false;
         aside = !forWindow;
         if (surface && !aside) {
             if (swapStale || !swap) makeSwapchain();
             if (!swap) return false;
-            const VkResult r = f.vkAcquireNextImageKHR(dev, swap, UINT64_MAX, frames[cur].acquired, VK_NULL_HANDLE, &swapIndex);
-            if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) { swapStale = true; return false; }
-            if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) check(r, "vkAcquireNextImageKHR");
+            if (!ahead && !acquire()) return false;
+            ahead = false;
             for (Use& u : swapTex[swapIndex]->state) u = Use::None;
         }
         Frame& fr = frames[cur];
@@ -1133,6 +1140,12 @@ public:
     void makeSwapchain() {
         f.vkDeviceWaitIdle(dev);
         swapStale = false;
+        if (ahead) {                                             // a picture that will never be drawn: its semaphore would stay set
+            ahead = false;
+            VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            f.vkDestroySemaphore(dev, frames[cur].acquired, nullptr);
+            check(f.vkCreateSemaphore(dev, &si, nullptr, &frames[cur].acquired), "vkCreateSemaphore");
+        }
         VkSurfaceCapabilitiesKHR sc;
         const VkResult cr = f.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, surface, &sc);
         if (cr == VK_ERROR_SURFACE_LOST_KHR) { dropSwapchain(); swapStale = true; return; }      // a new window will come

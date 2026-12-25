@@ -20,6 +20,8 @@
 #include "../../desktop/screen.h"
 #include "../../desktop/settings.h"
 #include "../../desktop/lang.h"
+#include "../../desktop/net.h"
+#include "../../desktop/update.h"
 
 namespace fs = std::filesystem;
 using namespace vxe;
@@ -58,6 +60,7 @@ std::string text(JNIEnv* env, jstring s) {                  // UTF-16 → UTF-8;
 class Java {
 public:
     explicit Java(ANativeActivity* a) : activity(a) { a->vm->AttachCurrentThread(&env, nullptr); cls = (jclass)env->NewGlobalRef(env->GetObjectClass(a->clazz)); }
+    jclass type() const { return cls; }
     ~Java() { env->DeleteGlobalRef(cls); activity->vm->DetachCurrentThread(); }
     void call(const char* name) { env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "()V")); clear(); }
     void call(const char* name, bool v) { env->CallVoidMethod(activity->clazz, env->GetMethodID(cls, name, "(Z)V"), (jboolean)v); clear(); }
@@ -94,6 +97,25 @@ private:
         return env->NewString((const jchar*)o.data(), (jsize)o.size());
     }
 };
+
+/** The downloads of the editor: a method of Java, from whichever thread wants something. */
+JavaVM* vm = nullptr;
+jclass mainClass = nullptr;
+std::string load(const std::string& url, const std::string& file, uint64_t most) {
+    JNIEnv* env = nullptr;
+    const bool ours = vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK;
+    if (ours && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return "Downloading is not available on this device";
+    std::string err = "The connection was interrupted";
+    if (const jmethodID m = env->GetStaticMethodID(mainClass, "load", "(Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;")) {
+        jstring u = env->NewStringUTF(url.c_str()), f = env->NewStringUTF(file.c_str());       // plain letters only: checked before
+        auto r = (jstring)env->CallStaticObjectMethod(mainClass, m, u, f, (jlong)most);
+        if (!env->ExceptionCheck()) { err = text(env, r); env->DeleteLocalRef(r); }
+        else env->ExceptionClear();
+        env->DeleteLocalRef(u); env->DeleteLocalRef(f);
+    } else env->ExceptionClear();
+    if (ours) vm->DetachCurrentThread();
+    return err;
+}
 
 struct App {
     android_app* android = nullptr;
@@ -286,6 +308,7 @@ void game(App& app, const std::string& source) {
     while (!a->destroyRequested) {
         const bool draws = app.window && app.active && !app.failed;
         if (draws != heard) { heard = draws; if (draws) sound.open(&engine.mixer()); else sound.close(); }
+        if (draws && app.dev) app.dev->ready();              // then the fingers: what they do is shown at once
         android_poll_source* src = nullptr;
         while (ALooper_pollOnce(draws ? 0 : 200, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; if (!draws) break; }
         if (a->destroyRequested) break;
@@ -344,6 +367,8 @@ void run(App& app) {
     app.shell.exportFile = [](const std::string& p) { m->call("export", p); };
     app.shell.players = [] { exporter::Players p; p.self = p.apk = m->ask("self"); return p; };
     app.shell.place = [](const std::string& name, float x, float y) { say("Place: " + name + " " + std::to_string((int)x) + " " + std::to_string((int)y)); };
+    Updater::get().installPackage = [](const std::string& f) { m->call("install", f); };
+    vm = a->activity->vm; mainClass = main.type(); fetchByApp = load;
     app.shell.turn = [](int how) { m->call("turn", how); };
     app.shell.turn((int)settings()["turn"].num(0));
     unpack(a->activity->assetManager, home / "examples");
@@ -374,6 +399,7 @@ void run(App& app) {
     int quiet = 0;
     while (!a->destroyRequested) {
         const bool draws = app.window && app.active && !app.failed;
+        if (draws && app.dev) app.dev->ready();              // then the fingers: what they do is shown at once
         android_poll_source* src = nullptr;
         while (ALooper_pollOnce(draws ? 0 : 200, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; if (!draws) break; }
         if (a->destroyRequested) break;

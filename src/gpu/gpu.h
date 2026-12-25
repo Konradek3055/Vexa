@@ -154,6 +154,18 @@ public:
     /** Outside of a pass; false: it did not work, `out` holds nothing. */
     virtual bool upscale(Upscaler, const Upscale&) { return false; }
 
+    /** Waits until the window takes another picture. Ask the mouse and the keys after it and not before: what they said while a frame was waiting would be shown late. */
+    virtual void ready() {}
+    /** How many finished pictures may wait for the screen: 1 when card and processor together are fast enough for it, 2 when they have to work side by side. */
+    int queueLength(double frameMs) {
+        double gpu = 0;
+        for (const auto& [n, t] : passTimes) gpu += t;
+        const double part = frameMs > 0 ? (gpu + workMs) / frameMs : 1;
+        busy += (part - busy) * 0.1;
+        return queued = busy > 0.92 ? 2 : busy < 0.75 ? 1 : queued;
+    }
+    double workMs = 0, busy = 1;            // what the processor needed for the last frame, without waiting
+    int queued = 2;
     /** false: the window has no size or was lost, skip the frame. */
     /** `window` = false: pictures that are not for the window; it goes on showing what it shows, and nothing waits for the screen. */
     virtual bool begin(bool window = true) = 0;

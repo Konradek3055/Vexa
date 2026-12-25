@@ -874,6 +874,7 @@ static void defaultDock(ImGuiID dock) {
     ImGui::DockBuilderDockWindow("Inspector", right);
     ImGui::DockBuilderDockWindow("World", right);
     ImGui::DockBuilderDockWindow("Project", bottom);
+    ImGui::DockBuilderDockWindow("Library", bottom);
     ImGui::DockBuilderDockWindow("Console", bottom);
     ImGui::DockBuilderDockWindow("Animation", bottom);
     ImGui::DockBuilderDockWindow("Profiler", bottom);
@@ -895,7 +896,7 @@ static void defaultFilmDock(ImGuiID dock) {
     const auto put = [](const char* n, ImGuiID d) { ImGui::DockBuilderDockWindow((std::string("###") + n + "Film").c_str(), d); };
     put("Hierarchy", left);
     put("Film", right); put("Inspector", right); put("World", right);
-    put("Timeline", bottom); put("Project", bottom); put("Console", bottom);
+    put("Timeline", bottom); put("Project", bottom); put("Library", bottom); put("Console", bottom);
     put("Scene", center);
     ImGui::DockBuilderFinish(dock);
 }
@@ -1002,6 +1003,7 @@ void Editor::frame(float dt) {
         inspector();
         worldSettings();
         projectPanel();
+        libraryPanel();
         consolePanel();
         filmPanel();
         sceneView(dt);
@@ -1023,6 +1025,7 @@ void Editor::frame(float dt) {
     { Spent t{spentNow, "Inspector"}; inspector(); }
     { Spent t{spentNow, "World"}; worldSettings(); }
     { Spent t{spentNow, "Project"}; projectPanel(); }
+    libraryPanel();
     { Spent t{spentNow, "Console"}; consolePanel(); }
     animationPanel();
     profilerPanel();
@@ -1198,8 +1201,8 @@ void Editor::menuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
-        if (filmOn()) { for (const char* w : {"Scene", "Film", "Timeline", "Hierarchy", "Inspector", "World", "Project", "Console"}) if (ImGui::MenuItem(L(w))) filmShow(w); }
-        else for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"})
+        if (filmOn()) { for (const char* w : {"Scene", "Film", "Timeline", "Hierarchy", "Inspector", "World", "Project", "Library", "Console"}) if (ImGui::MenuItem(L(w))) filmShow(w); }
+        else for (const char* w : {"Scene", "Game", "Hierarchy", "Inspector", "World", "Project", "Library", "Console", "Scripts", "Animation", "Graphs", "Profiler"})
             if (ImGui::MenuItem(L(w))) ImGui::SetWindowFocus(w);
         ImGui::Separator();
         if (!filmOn() && ImGui::MenuItem("Plugins")) showPlugins = true;

@@ -187,3 +187,10 @@ float3 skyColor(float3 dir, bool sunToo) {
 }
 
 struct Full { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+
+/** Texture coordinates of a box: `by` is how often the picture repeats, or, with y = 0, how often in one metre: then every side is measured, and nothing is stretched. */
+float2 uvBy(float2 uv, float2 by, float3 n, float3 size) {
+    if (by.y != 0.0) return uv * by;
+    const float3 a = abs(n);
+    return uv * by.x * (a.x > a.y && a.x > a.z ? size.zy : a.y > a.z ? size.xz : size.xy);
+}

@@ -1,7 +1,10 @@
 #include "net.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -15,12 +18,16 @@
 
 namespace vxe {
 
+#ifdef __ANDROID__
+std::string (*fetchByApp)(const std::string&, const std::string&, uint64_t) = nullptr;
+#endif
+
 static bool plainUrl(const std::string& u) {
     if (u.rfind("https://", 0) != 0 || u.size() > 2000) return false;
     return std::all_of(u.begin(), u.end(), [](unsigned char c) { return std::isalnum(c) || strchr("-._~:/%+?&=", c); });
 }
 
-std::string fetch(const std::string& url, std::string& out, uint64_t most) {
+std::string fetch(const std::string& url, std::string& out, uint64_t most, std::atomic<uint64_t>* so) {
     out.clear();
     if (!plainUrl(url)) return "This address cannot be loaded";
 #ifdef _WIN32
@@ -47,6 +54,7 @@ std::string fetch(const std::string& url, std::string& out, uint64_t most) {
             if (!pWinHttpReadData(r, part.data(), (DWORD)part.size(), &got)) { err = "The connection was interrupted"; break; }
             if (!got) break;
             out.append(part.data(), got);
+            if (so) *so += got;
             if (out.size() > most) err = "The file is too large";
         }
     }
@@ -54,8 +62,16 @@ std::string fetch(const std::string& url, std::string& out, uint64_t most) {
     if (!err.empty()) out.clear();
     return err;
 #elif defined(__ANDROID__)
-    (void)most;
-    return "Downloading is not available on this device";
+    if (!fetchByApp) return "Downloading is not available on this device";
+    static std::atomic<int> turn{0};
+    std::error_code ec;
+    const std::filesystem::path f = std::filesystem::current_path(ec) / ("load" + std::to_string(++turn) + ".part");
+    std::string err = fetchByApp(url, f.string(), most);
+    if (std::ifstream in(f, std::ios::binary); err.empty() && in) out.assign(std::istreambuf_iterator<char>(in), {});
+    else if (err.empty()) err = "The connection was interrupted";
+    if (so) *so += out.size();
+    std::filesystem::remove(f, ec);
+    return err;
 #else
     // curl of the system, without a shell
     int p[2];
@@ -73,7 +89,7 @@ std::string fetch(const std::string& url, std::string& out, uint64_t most) {
     close(p[1]);
     char b[65536];
     bool big = false;
-    for (ssize_t n; (n = ::read(p[0], b, sizeof b)) > 0;) { out.append(b, (size_t)n); if (out.size() > most) { big = true; kill(child, SIGTERM); break; } }
+    for (ssize_t n; (n = ::read(p[0], b, sizeof b)) > 0;) { out.append(b, (size_t)n); if (so) *so += (uint64_t)n; if (out.size() > most) { big = true; kill(child, SIGTERM); break; } }
     close(p[0]);
     int how = 0;
     waitpid(child, &how, 0);

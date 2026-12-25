@@ -267,3 +267,10 @@ jobs:
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
           gh release edit nightly --prerelease --title "Vexa (newest build)" --notes-file ../notes.md
           gh release upload nightly * --clobber
+          # last, when all files are there: what the program asks when it looks for updates
+          python3 - <<'P' > build.json
+          import hashlib, json, os
+          files = {n: {"size": os.path.getsize(n), "sha256": hashlib.sha256(open(n, "rb").read()).hexdigest()} for n in sorted(os.listdir(".")) if n != "build.json"}
+          print(json.dumps({"format": "vexa-build", "commit": os.environ["GITHUB_SHA"], "files": files}, indent=1))
+          P
+          gh release upload nightly build.json --clobber

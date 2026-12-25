@@ -108,6 +108,12 @@ Double-click **`build.bat`** (or run `build.bat Debug`). Result in `out\VXEngine
 
 Linux: `./build_pc.sh`.
 
+**Materials, models and skies.** The repository and the installers hold only the list of the library; the files (285 items, about 1.1 GB, CC0 from Poly Haven) are fetched apart:
+`get_assets.bat` (Windows) or `./get_assets.sh all`, for all or only `materials`, `models`, `skies`, and with `-To folder` / `--to folder` onto another disk. Every file is checked by its SHA-256
+and loaded once for all copies of the engine. Without it the editor gets each item when it is used; on phones the panel *Library* has a button for all.
+
+**Updates.** `update.bat` gets the newest sources and builds them; the editor offers it itself, with the list of changes (*Settings → Updates*). Installed copies and the Android app update themselves the same way.
+
 ## Layout
 
 | Folder | Contents |

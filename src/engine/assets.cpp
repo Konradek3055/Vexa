@@ -202,7 +202,7 @@ struct ReadCtx { const AssetReader* read; std::string dir; std::vector<std::vect
 
 cgltf_result fileRead(const cgltf_memory_options*, const cgltf_file_options* fo, const char* path, cgltf_size* size, void** data) {
     auto* c = (ReadCtx*)fo->user_data;
-    std::string name = c->dir + path;
+    std::string name = path;                             // cgltf has put the folder of the model before it
     if (!safeName(name)) return cgltf_result_file_not_found;
     std::vector<uint8_t> b;
     if (!(*c->read)(name, b)) return cgltf_result_file_not_found;
