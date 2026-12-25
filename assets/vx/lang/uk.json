@@ -209,7 +209,6 @@
   "Upscaling": "Масштабування",
   "Automatic for the graphics card": "Автоматично для відеокарти",
   "Include upscaler libraries (+140 MB)": "Додати бібліотеки масштабування (+140 МБ)",
-  "The folder must stay next to the .exe file. Without it, the game uses the built-in upscaler.": "Папка має залишатися поруч із файлом .exe. Без неї гра використовує вбудоване масштабування.",
   "Package: %s": "Пакет: %s",
   "Exporting%.*s": "Експортування%.*s",
   "Signed with your key. Keep a backup of the key: it is required to update the game.%s": "Підписано вашим ключем. Збережіть резервну копію ключа: він потрібен для оновлення гри.%s",
@@ -1190,8 +1189,6 @@
   "Files": "Файли",
   "Automatic (based on game size)": "Автоматично (за розміром гри)",
   "Single file": "Один файл",
-  "Folder with data files": "Папка з файлами даних",
-  "Games larger than 500 MB are exported as a folder containing the program and data files of up to 1 GB each. Textures shared by several models are stored once.": "Ігри понад 500 МБ експортуються як папка з програмою та файлами даних до 1 ГБ кожен. Спільні для кількох моделей текстури зберігаються один раз.",
   "about %d:%02d:%02d left": "залишилося близько %d:%02d:%02d",
   "Same as film": "Як у фільмі",
   "Half": "Половина",
@@ -1268,6 +1265,9 @@
   "A part of the film cannot be read": "Неможливо прочитати одну з частин фільму",
   "The file cannot be written: is there enough space?": "Неможливо записати файл: перевірте, чи достатньо місця на диску",
   "The file cannot be written: is it open in another program?": "Неможливо записати файл: перевірте, чи він не відкритий в іншій програмі",
-  "A part of the film is damaged": "Одну з частин фільму пошкоджено"
+  "A part of the film is damaged": "Одну з частин фільму пошкоджено",
+  "Game folder (Content, Engine)": "Тека гри (Content, Engine)",
+  "Games larger than 100 MB are exported as a folder: the program, the Content folder with separate packs for models, textures, sounds and scenes, and the Engine folder with libraries and licenses. Textures shared by several models are stored once, and packs that have not changed are not written again.": "Ігри, більші за 100 МБ, експортуються як тека: програма, тека Content з окремими пакетами моделей, текстур, звуків і сцен та тека Engine з бібліотеками й ліцензіями. Спільні для кількох моделей текстури зберігаються один раз, а незмінені пакети не записуються повторно.",
+  "The libraries are placed in Engine/Upscalers. Without them, the game uses the built-in upscaler.": "Бібліотеки розміщуються в Engine/Upscalers. Без них гра використовує вбудоване масштабування."
  }
 }

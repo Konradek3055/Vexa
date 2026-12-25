@@ -183,7 +183,8 @@ static void show(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r, const char
 /** The licence of DLSS asks for it: a program that carries it says so when it starts. No project and no setting can turn it off. */
 static void marks(GLFWwindow* win, gpu::Device& dev, SceneRenderer& r) {
     std::error_code ec;
-    if (fs::exists(fs::u8path(exporter::selfPath()).parent_path() / "upscalers" / "nvngx_dlss.dll", ec) && dev.can(gpu::Upscaler::DLSS)) show(win, dev, r, SPLASH, SPLASH_SECONDS, false);
+    const fs::path here = fs::u8path(exporter::selfPath()).parent_path();
+    if ((fs::exists(here / "upscalers" / "nvngx_dlss.dll", ec) || fs::exists(here / "Engine" / "Upscalers" / "nvngx_dlss.dll", ec)) && dev.can(gpu::Upscaler::DLSS)) show(win, dev, r, SPLASH, SPLASH_SECONDS, false);
 }
 
 static int runPlay(const std::string& path, gpu::Api want, const exporter::Carried* game = nullptr) {
@@ -547,7 +548,7 @@ int main(int argc, char** argv) {
     // a finished game: the project lies in this very file
     if (const auto game = exporter::carried()) {
         windowed = true;
-        if (!game->missing.empty()) return sorry("A file of the game is missing: " + game->missing + ". It has to lie beside the program, as it was when the game was unpacked.");
+        if (!game->missing.empty()) return sorry("A file of the game is missing or damaged: " + game->missing + ". Copy the whole folder of the game again.");
         if (!glfwInit()) return sorry("There is no screen.");
         const int rc = runPlay("", args.empty() ? gpu::Api::Auto : apiFrom(args[0].size() > 2 ? args[0].substr(2) : ""), game.get());
         glfwTerminate();

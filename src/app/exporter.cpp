@@ -535,7 +535,23 @@ bool shrinks(const std::string& d) {
     return bits < 7.5 * (double)some.size();
 }
 
-const char* const DATA = "data";
+const char* const CONTENT = "Content";
+const char* const ENGINE = "Engine";
+const char* const PACK = ".vxpak";
+
+std::string hex(const std::string& s) { std::string o; for (unsigned char c : s) { o += "0123456789abcdef"[c >> 4]; o += "0123456789abcdef"[c & 15]; } return o; }
+/** In which pack a piece lies. */
+const char* packKind(const std::string& file, const std::string& piece) {
+    const auto begins = [&](const char* m, size_t n) { return piece.size() > n && !piece.compare(0, n, m, n); };
+    if (begins("\x89PNG", 4) || begins("\xff\xd8\xff", 3) || begins("\xabKTX", 4)) return "textures";
+    const std::string kind = project::assetKind(file);
+    return kind == "image" || kind == "sky" ? "textures" : kind == "sound" ? "sounds" : "models";
+}
+Json manifestOf(const fs::path& folder) {
+    std::string s;
+    if (slurp(folder / "manifest.json", s)) try { Json j = Json::parse(s); if (j["format"].str() == "vexa-game") return j; } catch (std::exception&) {}
+    return Json::object();
+}
 
 std::string zipped(ZipWriter& z, const std::string& before, const Files& l) {
     std::vector<ZipWriter::Packed> p(l.size());
@@ -544,79 +560,158 @@ std::string zipped(ZipWriter& z, const std::string& before, const Files& l) {
     return z.error;
 }
 
-/** The program beside a folder with the files of the game. */
+/** The folder of a finished game:
+ *    Game.exe                  the player with the icon; it stays the same when only the game changes
+ *    Content/manifest.json     what belongs to the game: every pack, how large it is and what is in it
+ *    Content/game.vxpak        scenes, scripts, settings, and which file is made of which pieces
+ *    Content/models_000.vxpak, textures_000.vxpak, sounds_000.vxpak, …
+ *    Engine/                   libraries and licences of the engine
+ *  Texture data is taken out of the models and lies with the textures, once, however many models carry it.
+ *  A pack in which nothing has changed is not written again: an update of a game is only what is new. */
 std::string withFolder(const std::string& program, const Options& o, const Json& project, const fs::path& path, const fs::path& out, uint64_t& total) {
-    constexpr uint64_t MOST = 1000ull << 20;
+    constexpr uint64_t MOST = 512ull << 20;
     std::error_code ec;
-    const fs::path folder = out.parent_path() / DATA, fresh_ = out.parent_path() / "data.part";
+    const fs::path folder = out.parent_path() / CONTENT, fresh_ = out.parent_path() / "Content.part";
     fs::remove_all(fresh_, ec);
     fs::create_directories(fresh_, ec);
     if (ec) return "Cannot write " + u8(fresh_);
-    std::ofstream f;
-    std::unique_ptr<ZipWriter> z;
-    int part = -1;
+    struct Pack { std::ofstream f; std::unique_ptr<ZipWriter> z; int part = -1; std::string name, keys; };
+    std::map<std::string, Pack> packs;                            // by kind; one of each is open
     std::string err, game;
-    std::map<std::string, std::string> known;                      // what is in a piece → where it lies
-    Json index = Json::object();
-    auto close = [&] { if (z) { z->finish(); f.close(); err = !z->error.empty() ? z->error : f ? "" : "Writing failed: is the disk full?"; total += z->size(); z.reset(); } };
+    std::map<std::string, std::string> known;                     // what is in a piece → where it lies
+    Json index = Json::object(), list = Json::object();
+    const auto close = [&](Pack& p) {
+        if (!p.z) return;
+        p.z->finish();
+        p.f.close();
+        if (err.empty()) err = !p.z->error.empty() ? p.z->error : p.f ? "" : "Writing failed: is the disk full?";
+        Json e = Json::object();
+        const uint64_t size = fs::file_size(fresh_ / fs::u8path(p.name), ec);
+        e.set("size", (double)size); e.set("id", hex(sign::sha256(p.keys)));
+        list.set(p.name, e);
+        total += size;
+        p.z.reset();
+        p.keys.clear();
+    };
+    const auto open = [&](Pack& p, const std::string& name) -> std::string {
+        p.name = name;
+        p.f.open(fresh_ / fs::u8path(name), std::ios::binary | std::ios::trunc);
+        if (!p.f) return "Cannot write " + u8(fresh_ / fs::u8path(name));
+        p.z = std::make_unique<ZipWriter>(p.f);
+        return "";
+    };
     err = files(project, path, o, o.texture, [&](Files& l) -> std::string {
         if (l.size() == 1 && l[0].first == "game.vxp") { game = l[0].second; return ""; }
-        struct Piece { size_t file; std::string s, key; ZipWriter::Packed packed; };
+        struct Piece { const char* kind; std::string s, key; ZipWriter::Packed packed; };
         std::vector<std::vector<Piece>> of(l.size());
         parallelFor(l.size(), [&](size_t i) {
             const std::string& d = l[i].second;
             const std::vector<size_t> at = cuts(l[i].first, d);
-            for (size_t k = 0; k + 1 < at.size(); k++) of[i].push_back({i, d.substr(at[k], at[k + 1] - at[k]), "", {}});
-            for (Piece& p : of[i]) p.key = sign::sha256(p.s);
+            for (size_t k = 0; k + 1 < at.size(); k++) of[i].push_back({"", d.substr(at[k], at[k + 1] - at[k]), "", {}});
+            for (Piece& p : of[i]) { p.kind = packKind(l[i].first, p.s); p.key = hex(sign::sha256(p.s)).substr(0, 32); }
         });
         std::vector<Piece*> fresh;
         std::set<std::string> seen;
         for (auto& pieces : of) for (Piece& p : pieces) if (!known.count(p.key) && seen.insert(p.key).second) fresh.push_back(&p);
         parallelFor(fresh.size(), [&](size_t i) { fresh[i]->packed = ZipWriter::packed(fresh[i]->s, shrinks(fresh[i]->s)); });
         for (Piece* p : fresh) {
-            if (!z || z->size() + p->packed.bytes.size() > MOST) {
-                close();
+            Pack& to = packs[p->kind];
+            if (!to.z || to.z->size() + p->packed.bytes.size() > MOST) {
+                close(to);
                 if (!err.empty()) return err;
-                char name[24];
-                snprintf(name, sizeof name, "%03d.vxd", ++part);
-                f.open(fresh_ / name, std::ios::binary | std::ios::trunc);
-                if (!f) return "Cannot write " + u8(fresh_ / name);
-                z = std::make_unique<ZipWriter>(f);
+                char n[16];
+                snprintf(n, sizeof n, "_%03d", ++to.part);
+                if (std::string e = open(to, std::string(p->kind) + n + PACK); !e.empty()) return e;
             }
-            const std::string id = std::to_string(known.size() + 1);
-            known[p->key] = std::to_string(part) + "/" + id;
-            z->add(id, p->packed);
-            if (!z->error.empty()) return z->error;
-            if (!f) return "Writing failed: is the disk full?";
+            known[p->key] = to.name + "/" + p->key;
+            to.keys += p->key;
+            to.z->add(p->key, p->packed);
+            if (!to.z->error.empty()) return to.z->error;
+            if (!to.f) return "Writing failed: is the disk full?";
         }
         for (size_t i = 0; i < l.size(); i++) { Json pieces = Json::array(); for (const Piece& p : of[i]) pieces.push(known[p.key]); index.set(l[i].first, pieces); }
         return "";
     });
     const std::string before = err;
-    close();
+    for (auto& [k, p] : packs) close(p);
     if (!before.empty()) err = before;
     if (err.empty()) {
+        Pack g;
+        const std::string all = index.dump();
+        if ((err = open(g, std::string("game") + PACK)).empty()) { g.z->add("game.vxp", game, true); g.z->add("files.json", all, true); g.keys = game + all; close(g); }
+    }
+    if (err.empty()) {
+        Json m = Json::object();
+        m.set("format", "vexa-game"); m.set("layout", 1); m.set("title", o.title); m.set("version", o.version); m.set("packs", list);
+        std::ofstream f(fresh_ / "manifest.json", std::ios::binary | std::ios::trunc);
+        f << m.dump(1) << "\n";
+        f.close();
         std::ofstream e(out, std::ios::binary | std::ios::trunc);
-        if (!e) err = "Cannot write " + u8(out);
-        else {
-            e.write(program.data(), (std::streamsize)program.size());
-            ZipWriter x(e);
-            x.add("game.vxp", game, true);
-            x.add("files.json", index.dump(), true);
-            x.finish();
-            e.close();
-            err = !x.error.empty() ? x.error : e ? "" : "Writing failed: is the disk full?";
-            total += fs::file_size(out, ec);
-        }
+        e.write(program.data(), (std::streamsize)program.size());
+        ZipWriter x(e);
+        x.add("player.json", std::string("{\"content\": \"") + CONTENT + "\"}", true);
+        x.finish();
+        e.close();
+        err = !x.error.empty() ? x.error : e && f ? "" : "Writing failed: is the disk full?";
+        total += fs::file_size(out, ec);
     }
     if (err.empty()) {
         // the old files go only now, and only those that this made
-        if (fs::exists(folder, ec)) for (const auto& q : fs::directory_iterator(folder, ec)) if (q.path().extension() == ".vxd") fs::remove(q.path(), ec);
+        const Json had = manifestOf(folder);
         fs::create_directories(folder, ec);
-        for (int i = 0; i <= part && err.empty(); i++) { char name[24]; snprintf(name, sizeof name, "%03d.vxd", i); fs::rename(fresh_ / name, folder / name, ec); if (ec) err = "Cannot replace " + u8(folder / name) + ": is the game still running?"; }
+        for (const auto& [n, e] : list.fields()) {
+            const fs::path to = folder / fs::u8path(n), from = fresh_ / fs::u8path(n);
+            if (had["packs"][n]["id"].str() == e["id"].str() && (double)fs::file_size(to, ec) == e["size"].num()) continue;       // the same as before
+            fs::rename(from, to, ec);
+            if (ec) { err = "Cannot replace " + u8(to) + ": is the game still running?"; break; }
+        }
+        if (err.empty()) {
+            fs::rename(fresh_ / "manifest.json", folder / "manifest.json", ec);
+            if (ec) err = "Cannot replace " + u8(folder / "manifest.json") + ": is the game still running?";
+        }
+        if (err.empty()) {
+            std::vector<fs::path> old;
+            for (const auto& q : fs::directory_iterator(folder, ec)) if (u8(q.path().extension()) == PACK && !list.has(u8(q.path().filename()))) old.push_back(q.path());
+            // before this layout the packs lay in "data"
+            if (const fs::path was = out.parent_path() / "data"; fs::exists(was, ec)) for (const auto& q : fs::directory_iterator(was, ec)) if (q.path().extension() == ".vxd") old.push_back(q.path());
+            for (const fs::path& q : old) fs::remove(q, ec);
+            if (fs::is_empty(out.parent_path() / "data", ec) && !ec) fs::remove(out.parent_path() / "data", ec);
+        }
     }
     fs::remove_all(fresh_, ec);
     return err;
+}
+
+/** Libraries and papers that go with a game. */
+std::string besides(Target t, const Options& o, const fs::path& self, const fs::path& game, const fs::path& to, bool folder) {
+    std::error_code ec;
+    const auto copy = [&](const fs::path& a, const fs::path& b) {
+        if (ec) return;
+        std::error_code none;
+        if (fs::exists(b, none)) {
+            if (fs::file_size(a, none) == fs::file_size(b, none) && fs::last_write_time(b, none) >= fs::last_write_time(a, none)) return;
+            fs::remove(b, ec);
+        }
+        if (!ec) fs::copy_file(a, b, ec);
+    };
+    if (const fs::path papers = self / "LICENCES.txt"; folder && fs::exists(papers, ec)) { fs::create_directories(to / ENGINE, ec); copy(papers, to / ENGINE / "LICENCES.txt"); }
+    if (folder) for (const auto& q : fs::directory_iterator(game, ec)) {
+        // who made what: such files of a project belong to the game
+        std::string n = u8(q.path().stem());
+        std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return (char)std::toupper(c); });
+        const std::string e = u8(q.path().extension());
+        if ((e == ".txt" || e == ".md") && (n.rfind("CREDITS", 0) == 0 || n.rfind("LICENSE", 0) == 0 || n.rfind("LICENCE", 0) == 0 || n.rfind("README", 0) == 0)) copy(q.path(), to / q.path().filename());
+        if (ec) break;
+    }
+    if (ec) return "The game is ready, but its licences could not be put beside it: " + ec.message();
+    const fs::path from = self / "upscalers", old = to / "upscalers", there = to / ENGINE / "Upscalers";
+    if (t != Target::Windows || !o.upscalers || !fs::exists(from, ec)) return "";
+    ec.clear();
+    fs::create_directories(there, ec);
+    for (const auto& f : fs::directory_iterator(from, ec)) { if (ec) break; copy(f.path(), there / f.path().filename()); }
+    if (ec) return "The game is ready, but the upscalers could not be put beside it: " + ec.message();
+    if (fs::exists(old, ec) && !fs::equivalent(old, from, ec)) { for (const auto& f : fs::directory_iterator(from, ec)) fs::remove(old / f.path().filename(), ec); if (fs::is_empty(old, ec) && !ec) fs::remove(old, ec); }
+    return "";
 }
 
 std::string withGame(const std::string& program, const Options& o, const Json& project, const fs::path& path, const fs::path& out) {
@@ -782,7 +877,7 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
             if (it->is_directory(no)) { if (const std::string leaf = u8(it->path().filename()); it.depth() > 6 || leaf[0] == '.' || (it.depth() == 0 && leaf == "build")) it.disable_recursion_pending(); }
             else if (project::assetKind(u8(it->path().filename())) != "") all += it->file_size(no);
         }
-        folder = all > 500ull << 20;
+        folder = all > 100ull << 20;
     }
     if (t == Target::Android) folder = false;
     if (folder) out = out.parent_path() / (out.extension() == ".exe" ? out.stem() : fs::path(u8(out.filename()) + "-game")) / out.filename();
@@ -806,44 +901,50 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
     if (err.empty()) { fs::rename(part, out, ec); if (ec) err = "Cannot replace " + u8(out) + ": is the game still running?"; }
     if (!err.empty()) fs::remove(part, ec);
     if (made) *made = {u8(out), total ? total : err.empty() ? (uint64_t)fs::file_size(out, ec) : 0};
-    if (const fs::path from = fs::u8path(p.self).parent_path() / "upscalers"; err.empty() && t == Target::Windows && o.upscalers && fs::exists(from, ec)) {
-        ec.clear();
-        const fs::path to = out.parent_path() / "upscalers";
-        fs::create_directories(to, ec);
-        for (const auto& f : fs::directory_iterator(from, ec)) {
-            if (ec) break;
-            fs::copy_file(f.path(), to / f.path().filename(), fs::copy_options::update_existing, ec);
-        }
-        if (ec) err = "The game is ready, but the upscalers could not be put beside it: " + ec.message();
-    }
+    if (err.empty() && t != Target::Android) err = besides(t, o, fs::u8path(p.self).parent_path(), path.parent_path().empty() ? fs::path(".") : path.parent_path(), out.parent_path(), folder);
     return err;
 }
 
 std::unique_ptr<Carried> carried() {
     auto z = std::make_shared<ZipReader>();
     std::string s;
-    if (!z->open(selfPath()) || !z->read("game.vxp", s)) return nullptr;
+    if (!z->open(selfPath())) return nullptr;
     auto c = std::make_unique<Carried>();
-    try { c->project = Json::parse(s); } catch (std::exception&) { return nullptr; }
-    if (std::string list; z->read("files.json", list)) {
-        // a large game: its files are made of pieces that lie beside the program
+    if (std::string player; z->read("player.json", player)) {
+        // the game lies in packs beside the program
         struct Parts { std::map<std::string, std::vector<std::pair<int, std::string>>> of; std::vector<std::unique_ptr<ZipReader>> z; std::vector<std::unique_ptr<std::mutex>> one; };
         auto p = std::make_shared<Parts>();
-        try {
-            const Json all = Json::parse(list);
-            for (auto& [n, l] : all.fields()) for (const Json& w : l.items()) { const std::string& s = w.str(); const size_t cut = s.find('/'); p->of[n].push_back({std::stoi(s.substr(0, cut)), s.substr(cut + 1)}); }
-        } catch (std::exception&) { return nullptr; }
-        int most = -1;
-        for (auto& [n, l] : p->of) for (auto& [i, e] : l) most = std::max(most, i);
-        if (most > 9999) return nullptr;
-        const fs::path folder = fs::u8path(selfPath()).parent_path() / DATA;
-        for (int i = 0; i <= most; i++) {
-            char name[24];
-            snprintf(name, sizeof name, "%03d.vxd", i);
+        const fs::path folder = fs::u8path(selfPath()).parent_path() / CONTENT;
+        const Json m = manifestOf(folder);
+        const auto lacks = [&](const std::string& n) { if (c->missing.empty()) c->missing = std::string(CONTENT) + "/" + n; };
+        if (!m.has("packs")) { lacks("manifest.json"); return c; }
+        std::map<std::string, int> at;
+        ZipReader* game = nullptr;
+        for (auto& [n, e] : m["packs"].fields()) {
+            if (!assets::safeName(n) || n.find('/') != std::string::npos) return nullptr;
+            at[n] = (int)p->z.size();
             p->z.push_back(std::make_unique<ZipReader>());
             p->one.push_back(std::make_unique<std::mutex>());
-            if (!p->z.back()->open(u8(folder / name))) c->missing = std::string(DATA) + "/" + name;
+            std::error_code ec;
+            // a pack that is cut short (a broken download, a full disk) is said here and not in the middle of the game
+            if ((double)fs::file_size(folder / fs::u8path(n), ec) != e["size"].num() || ec || !p->z.back()->open(u8(folder / fs::u8path(n)))) lacks(n);
+            if (n == std::string("game") + PACK) game = p->z.back().get();
         }
+        if (!game) lacks(std::string("game") + PACK);
+        if (!c->missing.empty()) return c;
+        std::string list;
+        try {
+            if (!game->read("game.vxp", s) || !game->read("files.json", list)) { lacks(std::string("game") + PACK); return c; }
+            c->project = Json::parse(s);
+            const Json all = Json::parse(list);
+            for (auto& [n, l] : all.fields()) for (const Json& w : l.items()) {
+                const std::string& q = w.str();
+                const size_t cut = q.find('/');
+                const auto pack = cut == std::string::npos ? at.end() : at.find(q.substr(0, cut));
+                if (pack == at.end()) { lacks(q.substr(0, cut)); return c; }
+                p->of[n].push_back({pack->second, q.substr(cut + 1)});
+            }
+        } catch (std::exception&) { lacks(std::string("game") + PACK); return c; }
         c->read = [p](const std::string& n, std::vector<uint8_t>& out) {
             const auto it = p->of.find(n);
             if (it == p->of.end()) return false;
@@ -857,6 +958,8 @@ std::unique_ptr<Carried> carried() {
         };
         return c;
     }
+    if (!z->read("game.vxp", s)) return nullptr;
+    try { c->project = Json::parse(s); } catch (std::exception&) { return nullptr; }
     c->read = [z, one = std::make_shared<std::mutex>()](const std::string& n, std::vector<uint8_t>& out) { const std::lock_guard<std::mutex> l(*one); std::string d; if (!z->read(n, d)) return false; out.assign(d.begin(), d.end()); return true; };
     return c;
 }

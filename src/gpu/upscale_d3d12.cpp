@@ -24,13 +24,14 @@ namespace {
 constexpr uint64_t BACKEND_DX12 = 2;
 struct BackendDX12 { ffxCreateContextDescHeader header; ID3D12Device* device; };
 
-/** The folder `upscalers` beside the program; nothing is looked for elsewhere. */
+/** The folder `Engine/Upscalers` of a finished game, or `upscalers` beside the program; nothing is looked for elsewhere. */
 std::wstring folder() {
     wchar_t path[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH * 2 - 80);
     if (!n || n >= MAX_PATH * 2 - 80) return L"";
     const std::wstring s(path, n);
-    return s.substr(0, s.find_last_of(L"\\/") + 1) + L"upscalers";
+    const std::wstring here = s.substr(0, s.find_last_of(L"\\/") + 1), game = here + L"Engine\\Upscalers";
+    return GetFileAttributesW(game.c_str()) != INVALID_FILE_ATTRIBUTES ? game : here + L"upscalers";
 }
 HMODULE load(const wchar_t* name) {
     const std::wstring f = folder();

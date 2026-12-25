@@ -422,8 +422,23 @@ File → Export makes one file for Windows (`.exe`), Linux or Android (`.apk`), 
 The same from the command line: `vxengine --export windows|linux|android project.vxp [file]`. The key that signs the apps is made on the computer at the first export and stays
 in the settings folder; keep a copy of it, because Android takes an update only with the same key.
 
-A small game for a PC is one file. From 500 MB on (or when "Folder with data files" is chosen) it is a folder: the program, and beside it `data` with files of at most 1 GB.
-What several files have in common, such as a texture that ten models carry, lies there once, and what can be packed is packed. The folder is copied as a whole.
+A small game for a PC is one file. From 100 MB on (or when "Game folder" is chosen) it is a folder:
+
+```
+My Game.exe                    the player with the icon of the game
+CREDITS.txt, LICENSE.txt …     such files of the project
+Content/manifest.json          title, version, and every pack with its size and the fingerprint of what is in it
+Content/game.vxpak             scenes, scripts and settings
+Content/models_000.vxpak       meshes and animations
+Content/textures_000.vxpak     pictures, also those that were inside of models
+Content/sounds_000.vxpak
+Engine/LICENCES.txt            licences of the engine and its parts
+Engine/Upscalers/              FSR, XeSS, DLSS, when they were chosen
+```
+
+What several files have in common, such as a texture that ten models carry, lies there once. A pack holds at most 512 MB. When a game is exported again, packs in which nothing
+has changed stay as they are: a new version of a game is only the packs that are new, usually `game.vxpak`. The game checks its packs when it starts and names the one that is missing
+or was cut short. The folder is copied as a whole. A `.vxpak` is a ZIP; its pieces are named by the SHA-256 of what is in them.
 
 "Maximum texture size" makes larger pictures smaller in the finished game, also those inside of `.glb` files; the project is not changed. On Android it is 2048 unless another size is chosen.
 

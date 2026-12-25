@@ -128,8 +128,8 @@ void Editor::exportDialog() {
         ImGui::Combo("##turn", &o.turn, turns, 3);
     } else { row("Window"); ImGui::Checkbox("Start in full screen", &o.fullscreen);
         row("Files");
-        const char* ways[] = {"Automatic (based on game size)", "Single file", "Folder with data files"};
-        ImGui::Combo("##parts", &o.parts, ways, 3); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Games larger than 500 MB are exported as a folder containing the program and data files of up to 1 GB each. Textures shared by several models are stored once.");
+        const char* ways[] = {"Automatic (based on game size)", "Single file", "Game folder (Content, Engine)"};
+        ImGui::Combo("##parts", &o.parts, ways, 3); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Games larger than 100 MB are exported as a folder: the program, the Content folder with separate packs for models, textures, sounds and scenes, and the Engine folder with libraries and licenses. Textures shared by several models are stored once, and packs that have not changed are not written again.");
         row("Startup"); ImGui::Checkbox("Show the \"Made with Vexa\" logo", &o.intro);
         std::error_code ec;
         if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling");
@@ -139,7 +139,7 @@ void Editor::exportDialog() {
             for (int i = 0; i < 5; i++) if (proj["settings"]["upscaler"].str("vexa") == names[i]) u = i;
             if (ImGui::Combo("##upscaler", &u, by, 5)) { Json s = proj["settings"]; s.set("upscaler", std::string(names[u])); proj.set("settings", s); dirty = true; }
             row("");
-            ImGui::Checkbox("Include upscaler libraries (+140 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("The folder must stay next to the .exe file. Without it, the game uses the built-in upscaler."); }
+            ImGui::Checkbox("Include upscaler libraries (+140 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("The libraries are placed in Engine/Upscalers. Without them, the game uses the built-in upscaler."); }
     }
     ImGui::EndDisabled();
     // what was chosen stays with the project, however this window is closed

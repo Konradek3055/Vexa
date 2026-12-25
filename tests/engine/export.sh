@@ -24,12 +24,25 @@ cp "$P/yard.glb" "$P/yard_again.glb"; python3 - "$P" <<'P'
 import json, sys
 p = json.load(open(sys.argv[1] + "/courtyard.vxp")); p.setdefault("export", {})["parts"] = 2; json.dump(p, open(sys.argv[1] + "/large.vxp", "w"))
 P
-rm -rf "$OUT/big"; WHERE=$("$ENGINE" --export linux "$P/large.vxp" "$OUT/big/game"); "$ENGINE" --export linux "$P/large.vxp" "$OUT/big/game" > /dev/null       # twice: the second takes the place of the first
+rm -rf "$OUT/big"; echo "who made it" > "$P/CREDITS.txt"; WHERE=$("$ENGINE" --export linux "$P/large.vxp" "$OUT/big/game"); BIG=$(dirname "$WHERE")
+mkdir "$BIG/data"; echo old > "$BIG/data/000.vxd"; echo old > "$BIG/Content/models_007.vxpak"; echo mine > "$BIG/Content/notes.txt"; touch -d "2020-01-01" "$BIG/Content/"textures_000.vxpak
+python3 - "$P" <<'P'
+import json, sys
+p = json.load(open(sys.argv[1] + "/large.vxp")); p["export"]["version"] = "2.0"; json.dump(p, open(sys.argv[1] + "/large.vxp", "w"))
+P
+"$ENGINE" --export linux "$P/large.vxp" "$OUT/big/game" > /dev/null       # again: only what is new is written, what an older version left is gone, what is not ours stays
 python3 - "$WHERE" "$P" <<'P'
 import sys, zipfile, json, os
-exe = sys.argv[1]; data = os.path.join(os.path.dirname(exe), "data"); Z = {}
-z = zipfile.ZipFile(exe); files = json.loads(z.read("files.json")); assert sorted(os.listdir(os.path.dirname(exe))) == ["data", os.path.basename(exe)]
-def get(w): p, n = w.split("/"); p = int(p); Z.setdefault(p, zipfile.ZipFile(f"{data}/{p:03d}.vxd")); return Z[p].read(n)
+exe = sys.argv[1]; root = os.path.dirname(exe); data = os.path.join(root, "Content"); Z = {}
+m = json.load(open(data + "/manifest.json")); packs = m["packs"]; assert m["format"] == "vexa-game" and m["version"] == "2.0", m
+assert not {"data"} & set(os.listdir(root)) and {"Content", "CREDITS.txt", os.path.basename(exe)} <= set(os.listdir(root)), os.listdir(root)
+assert sorted(os.listdir(data)) == sorted([*packs, "manifest.json", "notes.txt"]), os.listdir(data)
+assert {n.split("_")[0].split(".")[0] for n in packs} >= {"game", "models", "textures"}, packs
+assert all(os.path.getsize(f"{data}/{n}") == e["size"] for n, e in packs.items())
+assert os.path.getmtime(data + "/textures_000.vxpak") < 1.6e9, "an unchanged pack was written again"
+assert zipfile.ZipFile(exe).namelist() == ["player.json"]
+g = zipfile.ZipFile(data + "/game.vxpak"); files = json.loads(g.read("files.json")); assert json.loads(g.read("game.vxp"))["export"]["version"] == "2.0"
+def get(w): p, n = w.split("/"); Z.setdefault(p, zipfile.ZipFile(f"{data}/{p}")); return Z[p].read(n)
 for n, w in files.items(): assert b"".join(map(get, w)) == open(os.path.join(sys.argv[2], n), "rb").read(), n
 assert files["yard.glb"] == files["yard_again.glb"]
 P
@@ -37,6 +50,9 @@ if [ -z "${NO_RUN:-}" ] && command -v xvfb-run > /dev/null; then
     cd /; rc=0; timeout 30 xvfb-run -a -s "-screen 0 1280x720x24" "$WHERE" > "$OUT/log2.txt" 2>&1 || rc=$?; cd - > /dev/null
     [ $rc = 124 ] || { echo "the large game ended by itself: $rc"; tail -20 "$OUT/log2.txt"; exit 1; }
     ! grep -iE "cannot|error in|Graphics:|There is no" "$OUT/log2.txt"
+    # a pack that was cut short is named, and the game does not begin
+    cp -r "$BIG" "$OUT/cut"; truncate -s -100 "$OUT/cut/Content/models_000.vxpak"; rc=0; timeout 30 xvfb-run -a "$OUT/cut/$(basename "$WHERE")" > "$OUT/log3.txt" 2>&1 || rc=$?
+    grep -q "Content/models_000.vxpak" "$OUT/log3.txt" && [ $rc != 124 ] && [ $rc != 0 ]; rm -rf "$OUT/cut"
 fi
 # smaller textures: in the game, not in the project
 SUM=$(cat "$P/yard.glb" | sha256sum)
@@ -61,7 +77,7 @@ new, old = z.read("yard.glb"), open(sys.argv[2] + "/yard.glb", "rb").read()
 a, b = list(images(new)), list(images(old)); assert len(a) == len(b) and all(max(x) <= 64 for x in a), a
 P
 [ "$SUM" = "$(cat "$P/yard.glb" | sha256sum)" ]
-rm "$P/yard_again.glb" "$P/large.vxp" "$P/small.vxp"
+rm "$P/yard_again.glb" "$P/CREDITS.txt" "$P/large.vxp" "$P/small.vxp"
 if [ -n "$APK" ]; then
     mkdir -p "$(dirname "$ENGINE")/players"; cp "$APK" "$(dirname "$ENGINE")/players/vxengine.apk"
     "$ENGINE" --export android "$P/courtyard.vxp" "$OUT/game.apk"

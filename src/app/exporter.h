@@ -1,7 +1,7 @@
 // A finished game out of a project: one file for Windows, for Linux, or an app for Android, made on any of them.
 // Nothing is compiled: the engine itself is the player, the game travels in a ZIP at its end (PC) or in its assets (Android).
-// A large game for a PC becomes a folder: the program, and beside it "data" with files of at most 1 GB. What is the same in several
-// files (a texture that ten models carry) lies there once.
+// A larger game for a PC becomes a folder: the program, "Content" with the packs of the game (models, textures, sounds, its scenes) and "Engine" with
+// libraries and licences. What is the same in several files (a texture that ten models carry) lies there once.
 #pragma once
 
 #include <memory>
@@ -22,9 +22,9 @@ struct Options {
     int turn = 0;                                                     // phones: 0 turns, 1 lying, 2 standing
     bool fullscreen = false;
     bool intro = true;                                                // the sign of Vexa before the game (Windows, Linux)
-    int parts = 0;                                                    // Windows, Linux: 0 by the size (a folder from 500 MB), 1 one file, 2 a folder
+    int parts = 0;                                                    // Windows, Linux: 0 by the size (a folder from 100 MB), 1 one file, 2 a folder
     int texture = 0;                                                  // no picture is larger than this many pixels on a side; 0: as they are, on phones 2048
-    bool upscalers = false;                                           // Windows: FSR, XeSS and DLSS in a folder beside the game
+    bool upscalers = false;                                           // Windows: FSR, XeSS and DLSS in Engine/Upscalers beside the game
     static Options of(const Json& project);
     Json json() const;
 };

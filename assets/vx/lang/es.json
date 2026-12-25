@@ -209,7 +209,6 @@
   "Upscaling": "Reescalado",
   "Automatic for the graphics card": "Automático según la tarjeta gráfica",
   "Include upscaler libraries (+140 MB)": "Incluir bibliotecas de reescalado (+140 MB)",
-  "The folder must stay next to the .exe file. Without it, the game uses the built-in upscaler.": "La carpeta debe permanecer junto al archivo .exe. Sin ella, el juego usa el reescalado integrado.",
   "Package: %s": "Paquete: %s",
   "Exporting%.*s": "Exportando%.*s",
   "Signed with your key. Keep a backup of the key: it is required to update the game.%s": "Firmado con su clave. Guarde una copia de la clave: es necesaria para actualizar el juego.%s",
@@ -1190,8 +1189,6 @@
   "Files": "Archivos",
   "Automatic (based on game size)": "Automático (según el tamaño del juego)",
   "Single file": "Un solo archivo",
-  "Folder with data files": "Carpeta con archivos de datos",
-  "Games larger than 500 MB are exported as a folder containing the program and data files of up to 1 GB each. Textures shared by several models are stored once.": "Los juegos de más de 500 MB se exportan como una carpeta con el programa y archivos de datos de hasta 1 GB. Las texturas compartidas por varios modelos se guardan una sola vez.",
   "about %d:%02d:%02d left": "quedan unos %d:%02d:%02d",
   "Same as film": "Igual que la película",
   "Half": "La mitad",
@@ -1268,6 +1265,9 @@
   "A part of the film cannot be read": "No se puede leer una parte de la película",
   "The file cannot be written: is there enough space?": "No se puede escribir el archivo: ¿hay suficiente espacio?",
   "The file cannot be written: is it open in another program?": "No se puede escribir el archivo: ¿está abierto en otro programa?",
-  "A part of the film is damaged": "Una parte de la película está dañada"
+  "A part of the film is damaged": "Una parte de la película está dañada",
+  "Game folder (Content, Engine)": "Carpeta del juego (Content, Engine)",
+  "Games larger than 100 MB are exported as a folder: the program, the Content folder with separate packs for models, textures, sounds and scenes, and the Engine folder with libraries and licenses. Textures shared by several models are stored once, and packs that have not changed are not written again.": "Los juegos de más de 100 MB se exportan como carpeta: el programa, la carpeta Content con paquetes separados de modelos, texturas, sonidos y escenas, y la carpeta Engine con bibliotecas y licencias. Las texturas compartidas por varios modelos se guardan una sola vez y los paquetes sin cambios no se vuelven a escribir.",
+  "The libraries are placed in Engine/Upscalers. Without them, the game uses the built-in upscaler.": "Las bibliotecas se colocan en Engine/Upscalers. Sin ellas, el juego usa el escalado integrado."
  }
 }
