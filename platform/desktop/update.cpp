@@ -76,7 +76,7 @@ Updater::News Updater::ask() {
             if (n.error = fetch(base + "build.json", s, 1 << 20); !n.error.empty()) return n;
             const Json j = Json::parse(s);
             to = n.commit = j["commit"].str();
-            if (j["format"].str() != "vexa-build" || to.size() != 40 || to.find_first_not_of("0123456789abcdef") != std::string::npos) { n.error = "The answer of the server cannot be read"; return n; }
+            if (j["format"].str() != "vexa-build" || (to.size() != 40 && to.size() != 64) || to.find_first_not_of("0123456789abcdef") != std::string::npos) { n.error = "The answer of the server cannot be read"; return n; }
             if (to == mine) { n.none = true; return n; }
             const char* const file = kind() == Setup ? "VexaSetup-x64.exe" : "VXEngine-android-arm64.apk";
             if (kind() != Page) { n.file = file; n.sum = j["files"][file]["sha256"].str(); n.size = j["files"][file]["size"].num(); }
