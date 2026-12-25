@@ -3,13 +3,13 @@
 // to sharp, which is what an upscaler does. It is the same for every game: one without a picture gets colours and letters made from its name. The words of NVIDIA stand still;
 // their logo is shown only from a file of theirs, unchanged.
 //
-// The program tells the script: progress (0 … 1, loading), step ("load", "made", "dlss", "leave"), last (the step before), since (seconds in this step), title, logo.
-// Pictures: sharp, coarse, icon, nvidia.
+// The program tells the script: progress (0 … 1, loading), step ("load", "made", "dlss", "leave"), last (the step before), since (seconds in this step), title, logo, own_icon.
+// Pictures: sharp, soft, coarse, icon, nvidia.
 #pragma once
 
 namespace vxe {
 
-constexpr float LAUNCH_LEAST = 1.7f, MADE_SECONDS = 3.1f, DLSS_SECONDS = 5.1f, LEAVE_SECONDS = 0.65f;
+constexpr float LAUNCH_LEAST = 1.7f, MADE_SECONDS = 3.1f, DLSS_SECONDS = 5.1f, LEAVE_SECONDS = 0.75f;
 
 inline const char* const LAUNCH = R"VX(
 import math, random
@@ -23,6 +23,7 @@ title = ""
 aspect = 1.7778
 pictures = False
 logo = False
+own_icon = False
 clock = 0
 bar = 0
 sparks = []
@@ -69,6 +70,35 @@ def crop(w, h):
     r = w / max(1, h) / aspect
     return (0.5 - r / 2, 0, 0.5 + r / 2, 1) if r < 1 else (0, 0.5 - 0.5 / r, 1, 0.5 + 0.5 / r)
 
+COLS = 44
+LEAN = 0.55
+def squares():
+    """The picture falls into coarse squares behind the ribbon that comes in, and a slanted light puts it together again, sharp"""
+    w, h = width(), height()
+    bw = max(w, h * aspect)
+    bh = bw / aspect
+    x0, y0 = (w - bw) / 2, (h - bh) / 2
+    rows = max(1, round(COLS / aspect))
+    cw, ch, span = bw / COLS, bh / rows, w + h * LEAN
+    for r in range(rows):
+        cy = y0 + (r + 0.5) * ch
+        if cy < -ch or cy > h + ch: continue
+        for c in range(COLS):
+            cx = x0 + (c + 0.5) * cw
+            if cx < -cw or cx > w + cw: continue
+            d = (cx + cy * LEAN) / span
+            big = soft((since - 0.05 - (1 - d) * 0.5) / 0.22) * (1 - soft((since - 1.0 - d * 1.5) / 0.3))
+            if big > 0.02:
+                sprite("coarse", cx - cw * big / 2, cy - ch * big / 2, cw * big, ch * big, cols=COLS, rows=rows, frame=r * COLS + c)
+    q = (since - 1.12) / 1.5
+    if 0 < q < 1:
+        at = span * q - h * LEAN
+        a = math.sin(q * math.pi) ** 0.5
+        for i in range(8):
+            k = 4 + i * 14
+            poly([(at + h * LEAN - k, 0), (at + h * LEAN + k, 0), (at + k, h), (at - k, h)], tint("#fff1e4", 0.035 * a))
+        line(at + h * LEAN, 0, at, h, tint("#ffffff", 0.55 * a), 2)
+
 def behind():
     """The picture of the game over the whole window. A game without one gets lights in its own colours"""
     w, h = width(), height()
@@ -78,16 +108,7 @@ def behind():
         x, y, bw, bh = (w - w * z) / 2, (h - h * z) / 2, w * z, h * z
         l, t, r, b = crop(w, h)
         sprite("sharp", x, y, bw, bh, area=(l, t, r, b), color=tint("#ffffff", a))
-        light = soft((since - 0.75) / 1.6)
-        if step == "dlss" and light < 1:                         # coarse squares, and a light that leaves the sharp picture behind it
-            at = w * light
-            q = (at - x) / bw
-            sprite("coarse", at, y, x + bw - at, bh, area=(l + (r - l) * q, t, r, b), color=tint("#ffffff", soft(since / 0.35)))
-            if light > 0:
-                for i in range(9):
-                    k = 2 + i * 9
-                    rect(at - k / 2, 0, k, h, tint("#ffd9b8", 0.07))
-                rect(at - 1, 0, 2, h, tint("#ffffff", 0.9))
+        if step == "dlss" and since < 3.1: squares()
     else:
         for n in range(3):
             x, y = w * (0.2 + 0.3 * n) + math.sin(clock * 0.3 + n * 2) * 60, h * (0.75 - 0.25 * n) + math.cos(clock * 0.24 + n) * 40
@@ -144,7 +165,7 @@ def sign(cx, cy, size, t, a):
 
 def slab(left, right, y, h, color, a):
     """A slanted strip like the blades of Vexa, with soft edges"""
-    lean = h * 0.55
+    lean = h * LEAN
     points = [(left + lean, y), (right + lean, y), (right, y + h), (left, y + h)]
     poly(points, tint(color, a))
     line(left + lean, y, left, y + h, tint(color, a * 0.4), 1.6)
@@ -158,13 +179,23 @@ def glide(t):
 def ribbon(t, over, long, y, h, colors, k):
     """Comes out of the side of the window: three blades first, the strip behind them. At `over` it goes back, the strip first. Gives its left edge when it is open, or None"""
     w = width()
-    lean = h * 0.55
+    lean = h * LEAN
     def edge(late, early): return glide((t - late) / 0.55) * (1 - soft((t - over - early) / 0.38) ** 1.5)
     main = w + 30 - (long + 30) * edge(0.14, 0)
     if t > 0.14:
         for i in range(6):                                       # its shadow
             slab(main - (6 - i) * 4 * k, w + 60, y + (12 - i) * k, h, "#000000", 0.06)
-        slab(main, w + 60, y, h, "#0b0d12", 0.94)
+        if pictures:                                             # glass: what lies behind, blurred
+            n = max(1, int(h / 2))
+            l, u, r, b = crop(w, height())
+            for i in range(n):
+                x, top = main + lean * (1 - (i + 0.5) / n), y + h * i / n
+                if x < w:
+                    v = u + (b - u) * top / height()
+                    sprite("soft", x, top, w - x, h / n, area=(l + (r - l) * max(0, x) / w, v, r, v + (b - u) * h / n / height()))
+        slab(main, w + 60, y, h, "#0b0d12", 0.72 if pictures else 0.94)
+        line(main + lean, y + 0.5, w, y + 0.5, "#ffffff2b", 1)
+        line(main, y + h - 0.5, w, y + h - 0.5, "#ffffff14", 1)
         q = (t - 0.75) / 0.7                                     # light runs along it once
         if 0 < q < 1:
             for i in range(6):
@@ -199,15 +230,16 @@ def draw():
     w, h = width(), height()
     k = min(1, w / 1160)
     behind()
-    quiet = 1 - soft(since / 0.35) if step == "leave" else 1
-    see = soft((clock - 0.3) / 0.35) * quiet
+    see = soft((clock - 0.3) / 0.35)
     side = 132 * k
     x, y = 72 * k, h - 72 * k - side + 40 * (1 - out((clock - 0.3) / 0.6))
+    boxed = own_icon or not pictures                              # an icon that is only the picture again says nothing
     if see > 0:
-        tile(x, y, side, 20 * k, see)
-        a = soft((clock - 0.45) / 0.35) * quiet
-        left, room = x + side + 34 * k, w - x * 2 - side - 34 * k
-        size = fitting(title, 58 * k, room)
+        if boxed: tile(x, y, side, 20 * k, see)
+        a = soft((clock - 0.45) / 0.35)
+        left = x + (side + 34 * k if boxed else 0)
+        room = w - left - x
+        size = fitting(title, (58 if boxed else 76) * k, room)
         full = 1 if step == "load" else 1 - soft(since / 0.4) if last == "load" else 0
         text(title, left + 30 * k * (1 - out((clock - 0.45) / 0.6)), y + side / 2 - size * (0.5 + 0.22 * full), size, tint("#ffffff", a))
         if full > 0:
@@ -238,7 +270,11 @@ def draw():
         open_ = ribbon(since, 4.62, long, ry, rh, ["#ffffff", "#aab2c0", "#5d6675"], k)
         if open_ is not None and since > 0.62: named(w - long + 128 * k, ry, long - 170 * k, rh, k)
     elif step == "leave":
-        rect(0, 0, w, h, tint("#000000", soft((since - 0.2) / 0.4)))
+        # the blades of the ribbon come once more, over the whole window, and close it
+        lean = h * LEAN
+        for i, c in enumerate(["#e4e9f2", "#f0651a", "#ffa65c", "#000000"]):
+            q = soft((since - i * 0.055) / 0.5)
+            if q > 0: slab(w - (w + lean) * q, w + lean, 0, h, c, 1)
 )VX";
 
 }  // namespace vxe

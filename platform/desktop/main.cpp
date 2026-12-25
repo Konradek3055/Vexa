@@ -147,7 +147,7 @@ static std::unique_ptr<char[]> spare;                        // given back first
 /** The opening of a game, one piece from the first moment to its first frame: see splash.h. */
 class Launch {
 public:
-    Launch(GLFWwindow* window, gpu::Device& d, SceneRenderer& renderer, const std::string& title, const std::string& picture, const std::string& icon) : win(window), dev(d), r(renderer) {
+    Launch(GLFWwindow* window, gpu::Device& d, SceneRenderer& renderer, const std::string& title, const std::string& picture, const std::string& icon, bool ownIcon) : win(window), dev(d), r(renderer) {
         cook(picture, icon);
         // the logo of NVIDIA, as they gave it to whoever built this: beside their library
         {
@@ -167,6 +167,7 @@ public:
         e.tell("aspect", aspect);
         e.tell("pictures", images.count("sharp") ? 1 : 0);
         e.tell("logo", images.count("nvidia") ? 1 : 0);
+        e.tell("own_icon", ownIcon ? 1 : 0);
         last = std::chrono::steady_clock::now();
     }
     ~Launch() { dev.wait(); r.drop(v); r.drop(a); }
@@ -227,6 +228,23 @@ private:
             std::vector<uint8_t> o((size_t)(w * f) * (size_t)(h * f) * 4, 255);
             for (int y = 0; y < h * f; y++) for (int x = 0; x < w * f; x++) for (int c = 0; c < 3; c++) o[((size_t)y * (size_t)(w * f) + (size_t)x) * 4 + (size_t)c] = (uint8_t)(s[(size_t)((y / f) * w + x / f) * 3 + (size_t)c] * (x % f == 0 || y % f == 0 ? 0.86f : 1.0f));
             images["coarse"] = pngBytes(w * f, h * f, o.data());
+        }
+        // soft: blurred and darker, for the glass of the ribbon
+        {
+            const int w = 160, h = std::max(1, (int)std::lround(w / aspect));
+            std::vector<float> s = means(w, h), t = s;
+            const int R = 5;
+            for (int pass = 0; pass < 6; pass++) {
+                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) {
+                    float sum = 0;
+                    for (int k = -R; k <= R; k++) sum += pass & 1 ? s[(size_t)(std::clamp(y + k, 0, h - 1) * w + x) * 3 + (size_t)c] : s[(size_t)(y * w + std::clamp(x + k, 0, w - 1)) * 3 + (size_t)c];
+                    t[(size_t)(y * w + x) * 3 + (size_t)c] = sum / (float)(2 * R + 1);
+                }
+                std::swap(s, t);
+            }
+            std::vector<uint8_t> o((size_t)(w * h) * 4, 255);
+            for (int k = 0; k < w * h; k++) for (int c = 0; c < 3; c++) o[(size_t)k * 4 + (size_t)c] = (uint8_t)(s[(size_t)k * 3 + (size_t)c] * 0.52f);
+            images["soft"] = pngBytes(w, h, o.data());
         }
         images["icon"] = icon;
     }
@@ -289,7 +307,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     exporter::LaunchPictures pictures;
     if (!game) pictures = exporter::launchPictures(proj, path);
     else for (auto [n, to] : {std::pair<const char*, std::string*>{exporter::LAUNCH_PICTURE, &pictures.picture}, {exporter::LAUNCH_ICON, &pictures.icon}}) if (std::vector<uint8_t> b; game->read(n, b)) to->assign(b.begin(), b.end());
-    auto opening = std::make_unique<Launch>(win, *dev, r, look.title, pictures.picture, pictures.icon);
+    auto opening = std::make_unique<Launch>(win, *dev, r, look.title, pictures.picture, pictures.icon, !look.icon.empty());
     {
         // the files of the first scene are read beside the window, which goes on answering
         Progress p;

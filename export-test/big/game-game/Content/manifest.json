@@ -1,0 +1,20 @@
+{
+ "format": "vexa-game",
+ "layout": 1,
+ "title": "Courtyard",
+ "version": "2.0",
+ "packs": {
+  "models_000.vxpak": {
+   "size": 3873220,
+   "id": "011391ceee1744a9f5b5d12350cdf415ca61370d999ae687124c085d81759c5e"
+  },
+  "textures_000.vxpak": {
+   "size": 1961351,
+   "id": "a395104e1c4817eaffb822b79cf6cd24e7630081e832e5ee7054f8daf4fc1828"
+  },
+  "game.vxpak": {
+   "size": 3531,
+   "id": "a8d12e1bfb4338ee527a96d3069f861aec948de5f7b7dff8e14cbeecbb4cac98"
+  }
+ }
+}
