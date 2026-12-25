@@ -251,6 +251,11 @@ public:
     void freeMouse() { holdMouse = false; }
     bool escapeQuits() const { return escQuits; }
     bool wantsQuit() const { return quit; }
+    /** What preload() still reads: how much is done, how much there is. */
+    std::pair<int, int> loadingNow() const;
+    /** Does the game want the whole screen? -1: it has not said anything since the last time. The window tells back what it is. */
+    int takeFullscreen() { return std::exchange(askFull, -1); }
+    void tellFullscreen(bool on) { isFull = on; }
     std::vector<MeshData>& meshes() { return meshList; }
     std::vector<TextureData>& textures() { return texList; }
     /** Function that reads the project's asset files (PC: project folder, Android: game files). */
@@ -376,7 +381,8 @@ private:
     V3 camPos{0, 4, 10}, camTarget{0, 0, 0};
     V3 camUp{0, 1, 0};
     float mouseMoved[2] = {};
-    bool holdMouse = false, escQuits = true, quit = false;
+    bool holdMouse = false, escQuits = true, quit = false, isFull = false;
+    int askFull = -1;
     float pace = 1;                         // game_speed(): 0 stands still
     bool mouseKnown = false;
     float fov = 60;
@@ -454,6 +460,11 @@ private:
 
     void bind();
     void bindWorld();
+    struct Cover;
+    std::shared_ptr<Cover> land_;                                           // what stands on the tiles of a wide country, see cover()
+    float coverGlow = 0;
+    void defineCover();
+    void buildCover();
     void sync();
     void physics(float dt);
     void build3D();

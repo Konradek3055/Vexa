@@ -315,18 +315,25 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         const AssetReader read = game ? game->read : project::folderReader(path);
         std::thread t([&] { try { preload(proj, proj["settings"]["start_scene"].str("main"), read, p); } catch (const std::exception&) {} over = true; });
         while (!over) {
-            if (!opening->frame(p.total ? 0.96f * (float)p.done / (float)std::max(1, (int)p.total) : 0.02f)) p.stop = true;
+            if (!opening->frame(p.total ? 0.30f * (float)p.done / (float)std::max(1, (int)p.total) : 0.02f)) p.stop = true;
         }
         t.join();
         if (glfwWindowShouldClose(win)) return 0;
         // what comes now holds the window for a moment, so the picture and the name of the game have to be there first, even when everything was read at once
-        opening->play("load", intro ? LAUNCH_LEAST : 0.8f, true);
+        while (opening->time() < 0.5f && opening->frame(0.30f)) {}
         eng.loadProject(proj, false).swap(loadError);
         // the first picture of the game is made behind the bar: that is when the card gets its shaders and textures, and nobody has to look at a black window for it.
         // The sound begins only when the opening is over
         if (loadError.empty()) {
             int w, h;
             glfwGetFramebufferSize(win, &w, &h);
+            // a game may read more when it begins (preload): that belongs to this bar, too, and not to a second one of its own
+            for (int still = 0; w > 0 && h > 0 && still < 4 && !glfwWindowShouldClose(win);) {
+                const auto [done, all] = eng.loadingNow();
+                still = done < all ? 0 : still + 1;
+                if (!opening->frame(0.30f + 0.66f * (all ? (float)done / (float)all : 1.0f))) return 0;
+                eng.frame(1.0f / 60, w, h, Input());
+            }
             if (w > 0 && h > 0) {
                 eng.frame(1.0f / 60, w, h, Input());
                 r.follow(eng.frameData(), view);
@@ -337,6 +344,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
             }
         }
     }
+    opening->play("load", intro ? LAUNCH_LEAST : 0.8f, true);
     const std::string& e = loadError;
     if (!e.empty()) fprintf(stderr, "%s\n", e.c_str());
     {
@@ -365,6 +373,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         auto just = [&](int k) { return std::count(g_pressed.begin(), g_pressed.end(), k) && !std::count(prev.begin(), prev.end(), k); };
         if ((eng.escapeQuits() && just(GLFW_KEY_ESCAPE)) || eng.wantsQuit()) break;
         if (const int how = eng.mouseLocked() && glfwGetWindowAttrib(win, GLFW_FOCUSED) ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL; glfwGetInputMode(win, GLFW_CURSOR) != how) { glfwSetInputMode(win, GLFW_CURSOR, how); held = false; }
+        if (const int ask = eng.takeFullscreen(); ask >= 0 && (ask == 1) != full) wantFull = true;
         if (just(GLFW_KEY_F11) || wantFull) {
             wantFull = false;
             full = !full;
@@ -374,6 +383,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
                 const GLFWvidmode* md = glfwGetVideoMode(m);
                 glfwSetWindowMonitor(win, m, 0, 0, md->width, md->height, md->refreshRate);
             } else glfwSetWindowMonitor(win, nullptr, wx, wy, ww, wh, 0);
+            eng.tellFullscreen(full);
         }
         Input in;
         for (int k : g_pressed) { std::string n = keyName(k); if (!n.empty()) in.keysDown.push_back(n); }

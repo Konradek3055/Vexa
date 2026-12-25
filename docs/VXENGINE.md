@@ -146,11 +146,12 @@ Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbo
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
 haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, navigation, navigation_changed, find_path, nearest_place, save_game, load_game, saved_games, delete_game, scene_state, restore_scene, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
-use_pad, key, mouse, mouse_lock, stick, canvas, ground_look, change_sound, sfx, tone, music, stop_music, time, after, every, every_frame, every_draw, not_every, frame_number, game_speed, escape_quits, quit_game, camera_view, tween, cancel, Behaviour, Vec3.
+use_pad, key, mouse, mouse_lock, stick, canvas, ground_look, cover, cover_glow, fullscreen, change_sound, sfx, tone, music, stop_music, time, after, every, every_frame, every_draw, not_every, frame_number, game_speed, escape_quits, quit_game, camera_view, tween, cancel, Behaviour, Vec3.
 
 * An object may have several behaviours: `script` is `"Health, Inventory"`; `e.behaviour("Health")` gives one of them (or `None`).
 * `every_frame(f)` and `every_draw(f)` call `f(dt)` and `f()` beside the `update` and `draw` of the game: for modules that need no line in `main.vx`. Methods of a behaviour end with its object.
 * `game_speed(0)` pauses: only drawing goes on. `escape_quits(False)` gives the key `escape` to the game, for a menu; `quit_game()` ends it.
+* `fullscreen(True)` takes the whole screen, `fullscreen(False)` a window, `fullscreen()` tells which it is (on a computer; a phone always shows the whole screen).
 * `camera_view()`: where the camera is and looks (`x y z dir right up fov`).
 
 ### Saved games
@@ -392,6 +393,18 @@ def on_touch2d(a, b):                                              # None is the
 What is not drawn in a frame stays as it was, so several displays can take turns. At most 64 canvases of up to 2048 × 2048.
 
 `ground_look("grass.jpg", size=3)`: a photograph (or scan) of the ground from a step away, `size` metres wide. It lies on all models with the field `ground` when one comes near.
+
+## A country full of woods and villages
+
+`cover("land.png", x, z, 128, {1: ["wood_a.glb", "wood_b.glb"], 2: "village.glb"}, {1: "wood_far.glb"}, heights=[0], detail=1000, reach=6000)` fills a whole country: one pixel of
+the picture (lossless, grey) is one tile of the ground, here 128 m wide; `x`, `z` is its north-west corner in the big world (`world_origin`). The models are as wide as a tile and stand on its middle.
+
+* Bits 0–2 of a pixel say what stands there (0: nothing), bits 3–4 how often it is turned by 90°, bits 5–7 which one of `heights` the ground has.
+* Closer than `detail` metres the first models are drawn, up to `reach` the second ones; a kind without a far model ends at `detail`. `shadow=False` leaves the shadows out.
+* Nothing of this is an object of the scene, so a million tiles cost nothing until the camera comes near. `cover(None)` takes all of it away.
+* `cover_glow(strength)`: how brightly the glowing parts of these models shine, for lit windows at night.
+
+A ground model with `ground` above 8 (a photograph from space, metres per pixel) gets fields, tracks and rows of crops between its pixels, and its night picture becomes street lamps.
 
 ## Mouse, gamepad, flight stick
 

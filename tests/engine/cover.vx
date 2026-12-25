@@ -1,0 +1,40 @@
+# cover(): a picture says what stands on every tile; any picture at all may be given, and wrong things are told
+def ok(c, what):
+    print(("ok   " if c else "FAIL ") + what)
+    if not c:
+        raise Exception(what)
+
+def fails(kind, *a, **k):
+    try:
+        cover(*a, **k)
+    except kind:
+        return True
+    return False
+
+n = 0
+
+def start():
+    camera(0, 30, 60, 0, 0, 0)
+    ok(fails(FileNotFoundError, "nothing.png", 0, 0, 10, {}), "a picture that is not there")
+    ok(fails(FileNotFoundError, "tekstury/trawa.png", 0, 0, 10, {1: "nothing.glb"}), "a model that is not there")
+    ok(fails(TypeError, "tekstury/trawa.png", 0, 0, 10, "lis.glb"), "models are a dict")
+    ok(fullscreen() is False, "a window")
+    fullscreen(True)
+    ok(fullscreen(), "the whole screen")
+    fullscreen(False)
+
+def update(dt):
+    global n
+    n += 1
+    if n == 2:
+        cover("tekstury/trawa.png", -2000, -2000, 16, {i: "modele/lis.glb" for i in range(1, 8)}, {1: ["modele/lis.glb"]}, heights=[0, 5, -3], detail=100, reach=300)
+        cover_glow(2)
+    if n == 6:
+        world_origin(5000, 5000)
+    if n == 10:
+        world_origin(0, 0)
+        cover("tekstury/trawa.png", 0, 0, 0, {1: "modele/lis.glb"}, reach=10 ** 9, detail=10 ** 9, shadow=False)
+    if n == 14:
+        cover(None)
+    if n == 16:
+        print("cover: done")

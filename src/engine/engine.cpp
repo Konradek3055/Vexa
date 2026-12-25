@@ -794,6 +794,7 @@ void Engine::bind() {
     });
 
     bindWorld();
+    defineCover();
     bindFilm();
     bindWalk();
     bindSaves();
@@ -1178,6 +1179,8 @@ void Engine::bind() {
     def("mouse_lock", [this](VM& vm, int argc, Value* a, const KwArgs*) { if (argc) holdMouse = vm.truthy(a[0]); return Value::boolean(holdMouse); });
     // escape_quits(False): the key "escape" belongs to the game, for its menu; quit_game() ends it
     def("escape_quits", [this](VM& vm, int argc, Value* a, const KwArgs*) { escQuits = !argc || vm.truthy(a[0]); return Value::nil(); });
+    // fullscreen(True): the whole screen or a window, on a computer; fullscreen() tells what it is
+    def("fullscreen", [this](VM& vm, int argc, Value* a, const KwArgs*) { if (argc) { isFull = vm.truthy(a[0]); askFull = isFull ? 1 : 0; } return Value::boolean(isFull); });
     def("quit_game", [this](VM&, int, Value*, const KwArgs*) { quit = true; return Value::nil(); });
     def("mouse", [this](VM& vm, int, Value*, const KwArgs*) {
         vx::ObjDict* d = vm.dict();
@@ -1673,6 +1676,8 @@ int Engine::lookIndex(const std::string& name) {
     return texByName[key] = idx;
 }
 
+std::pair<int, int> Engine::loadingNow() const { return ahead ? std::pair<int, int>{(int)ahead->p.done, (int)ahead->p.total} : std::pair<int, int>{0, 0}; }
+
 int Engine::modelIndex(const std::string& name) {
     if (name.empty()) return -1;
     auto it = modelByName.find(name);
@@ -1714,6 +1719,8 @@ int Engine::modelIndex(const std::string& name) {
     ModelAsset m = read->model;
     for (auto& g : m.groups) for (ModelPrim& p : g) { if (p.mesh >= 0) p.mesh += mesh0; if (p.mat >= 0) p.mat += mat0; }
     for (int& x : m.materials) if (x >= 0) x += mat0;
+    // leaves are cut out of many small sheets: a simpler version of those is one without trees
+    for (const auto& g : m.groups) for (const ModelPrim& p : g) if (p.mesh >= 0 && p.mat >= 0 && matList[(size_t)p.mat].alpha == 1) meshList[(size_t)p.mesh].keepBorder = true;
     models.push_back(std::move(m));
     modelByName[name] = (int)models.size() - 1;
     return (int)models.size() - 1;
@@ -2807,6 +2814,7 @@ void Engine::build3D() {
             }
         }
     }
+    buildCover();
     // Shadows: a blob under the object on the nearest surface below (when there is no shadow map)
     if (!shadowsOn) {
         std::vector<Entity*> ground;

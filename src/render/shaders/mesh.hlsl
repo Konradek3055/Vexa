@@ -243,19 +243,32 @@ float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float
     }
     const float most = max(base.r, max(base.g, base.b)), least = min(base.r, min(base.g, base.b)), colour = (most - least) / max(most, 1e-3);
     const float alive = saturate(colour * 3.2 - 0.25), green = saturate((base.g / max(max(base.r, base.b), 1e-3) - 0.92) * 5.0), wood = saturate(1.6 - luma(base) * 32.0) * green;
-    // a photograph from space: parcels of fields
+    // a photograph from space: the country between its pixels is made up. Blocks of land with a track between them, every block cut into strips of fields, each with its crop
+    float rows = 0.0;
     [branch] if (size > 8.0) {
-        [unroll] for (int j = 0; j < 2; j++) {                                   // small ones, and blocks of them that are still seen from high up
-            const float big_ = j == 0 ? 1.0 : 3.6;
-            const float2 c = w / (1500.0 * big_) + (noise3(float3(w / (800.0 * big_), 2.2 + j)) - 0.5) * 0.7, id = floor(c);
-            const float a = hash13(float3(id, 4.0 + j)) * 3.14159, sn = sin(a), cs = cos(a);
-            const float2 r = float2(w.x * cs + w.y * sn, w.y * cs - w.x * sn) / (big_ * float2(230.0 + 260.0 * hash13(float3(id, 9.0)), 56.0 + 80.0 * hash13(float3(id, 6.0))));
-            const float3 cell = float3(floor(r), id.x * 17.0 + id.y + j * 5.0);
-            const float v = hash13(cell), t = hash13(cell + 7.7), show = saturate(2.0 - px / (34.0 * big_)) * (1.0 - wood) * alive * (j == 0 ? 0.85 : 0.65);
-            base *= lerp(1.0, lerp(float3(0.62, 0.74, 0.66), float3(1.55, 1.30, 1.02), v) * lerp(1.0, float3(1.22, 0.95, 0.82), step(0.70, t)), show);
-            const float2 e = abs(frac(r) - 0.5);
-            base *= 1.0 - 0.25 * show * smoothstep(0.45, 0.49, max(e.x + 0.03, e.y));
-        }
+        const float2 c = w / 1350.0 + (float2(noise3(float3(w / 760.0, 2.2)), noise3(float3(w / 760.0, 6.4))) - 0.5) * 0.55, id = floor(c), part = c - id;
+        const float a = (hash13(float3(id, 4.0)) - 0.5) * 2.4, sn = sin(a), cs = cos(a);
+        const float2 field = float2(260.0 + 300.0 * hash13(float3(id, 9.0)), 48.0 + 95.0 * hash13(float3(id, 6.0))), turned = float2(w.x * cs + w.y * sn, w.y * cs - w.x * sn);
+        const float along = turned.x / field.x, shift = hash13(float3(floor(along), id)) * 0.6;
+        const float2 r = float2(along, turned.y / field.y + shift), cell = floor(r);
+        const float kind = hash13(float3(cell, id.x * 17.0 + id.y)), tone = hash13(float3(cell + 3.1, id.x * 5.0 + id.y * 11.0));
+        // grass, young corn, ripe corn, stubble, ploughed, maize, clover
+        const float3 crop = kind < 0.26 ? float3(0.082, 0.112, 0.036) : kind < 0.44 ? float3(0.058, 0.104, 0.030) : kind < 0.62 ? float3(0.262, 0.196, 0.086) : kind < 0.74 ? float3(0.200, 0.160, 0.088)
+                          : kind < 0.84 ? float3(0.112, 0.080, 0.052) : kind < 0.94 ? float3(0.036, 0.074, 0.021) : float3(0.092, 0.122, 0.044);
+        const float show = saturate(2.0 - px / 30.0) * (1.0 - smoothstep(0.25, 0.75, wood)) * alive;
+        const float light = clamp(luma(base) / 0.075, 0.62, 1.5);                 // the photograph says how bright the land is
+        float3 made = crop * lerp(0.80, 1.22, tone) * lerp(1.0, light, 0.65);
+        const float grown = kind < 0.26 ? 0.0 : 1.0;                              // what was sown stands in rows, and the tractor keeps to its lanes
+        const float lane = abs(frac(turned.y / 21.0) - 0.5) * 21.0;
+        made *= 1.0 - grown * 0.30 * saturate(2.0 - px / 1.6) * smoothstep(1.5, 0.9, abs(lane - 1.4));
+        rows = grown * (sin(turned.y * 6.2831853 / 0.62) * 0.5) * saturate(1.6 - px / 0.16);
+        made *= 1.0 + rows * 0.45;
+        made *= 0.88 + 0.24 * noise3(float3(turned.x / 46.0, turned.y / 9.0, tone * 9.0));
+        const float2 e = (0.5 - abs(frac(r) - 0.5)) * field;                      // metres to the edge of the field: a strip of grass
+        made = lerp(made, float3(0.070, 0.092, 0.032), (1.0 - smoothstep(0.7, 1.3 + px, min(e.x, e.y))) * saturate(1.8 - px / 5.0));
+        const float way = min(min(part.x, 1.0 - part.x), min(part.y, 1.0 - part.y)) * 1350.0;       // and the track between the blocks
+        made = lerp(made, float3(0.235, 0.205, 0.150) * (0.85 + 0.3 * noise3(float3(w / 3.0, 1.0))), (1.0 - smoothstep(1.6, 2.4 + px, way)) * saturate(2.0 - px / 5.0));
+        base = lerp(base, made, show * 0.88);
     }
     float h = 0.0, body = 0.0, z = min(size * 2.4, 30.0);
     [loop] for (int k = 0; k < 7 && z > 0.02; k++) {
@@ -279,7 +292,7 @@ float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float
             h *= 1.0 - 0.75 * real_;
         }
     }
-    const float amount = lerp(0.35, lerp(0.95, 1.7, wood), alive);
+    const float amount = lerp(0.35, lerp(size > 8.0 ? 0.5 : 0.95, 1.7, wood), alive);
     base *= exp(h * amount * 1.5);
     // dry and fresh patches
     const float dry = noise3(float3(w / 5.3, 8.8)) * saturate(2.0 - px / 1.8);
@@ -395,6 +408,16 @@ Surface objectAt(VsOut i, bool front) {
     s.occ *= 1.0 - 0.75 * pit;                     // less of the sky is seen from down there
     s.emissive = I.emissive.rgb;
     if (I.flags.x & HAS_EMISSIVE) s.emissive *= pick(EmissiveTex, i.uv, uv, gx, gy, deep).rgb;
+    // a photograph of the country by night: between its pixels the light belongs to the lamps along the streets
+    [branch] if ((I.flags.x & (GROUND | HAS_EMISSIVE)) == (GROUND | HAS_EMISSIVE) && I.extra.y > 8.0 && max(s.emissive.r, s.emissive.g) > 1e-4) {
+        const float2 w = i.world.xz + Origin.xz, d = float2(ddx(w).x * ddy(w).y - ddx(w).y * ddy(w).x, max(length(ddx(w)), length(ddy(w))));
+        const float px = max(sqrt(abs(d.x)), d.y / 7.0), a = (hash13(float3(floor(w / 1900.0), 3.0)) - 0.5) * 2.0, sn = sin(a), cs = cos(a);
+        const float2 r = float2(w.x * cs + w.y * sn, w.y * cs - w.x * sn), block = float2(170.0, 96.0), k = floor(r / block + 0.5), o = r - k * block;
+        const float2 q = float2((frac(r.x / 34.0) - 0.5) * 34.0, o.y), t = float2(o.x, (frac(r.y / 32.0) - 0.5) * 32.0);        // streets both ways, a lamp every thirty metres
+        const float wide = 3.2 + px * 0.55, sum = 6.2831853 * wide * wide;
+        const float lamps = 0.55 * exp(-dot(q, q) / (2.0 * wide * wide)) * 34.0 * block.y / sum + 0.45 * exp(-dot(t, t) / (2.0 * wide * wide)) * 32.0 * block.x / sum;
+        s.emissive *= lerp(lerp(1.0, lamps, saturate(2.0 - px / 14.0)), 1.0, 0.06) * lerp(0.75, 1.35, hash13(float3(floor(r / 33.0), 8.0)));
+    }
     s.emissive = s.emissive * 2.0 + s.base * I.surface.w * 2.0;
     // a bumpy surface seen from far away is a rough one
     const float3 dx = ddx(n), dy = ddy(n);
