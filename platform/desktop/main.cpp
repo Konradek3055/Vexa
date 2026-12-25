@@ -152,8 +152,8 @@ public:
         // the logo of NVIDIA, as they gave it to whoever built this: beside their library
         {
             const fs::path here = fs::u8path(exporter::selfPath()).parent_path();
-            for (const fs::path& p : {here / "upscalers", here / "Engine" / "Upscalers"}) {
-                std::ifstream in(p / "nvidia_logo.png", std::ios::binary);
+            for (const char* sub : {"upscalers", "Engine/Upscalers"}) {
+                std::ifstream in(here / sub / "nvidia_logo.png", std::ios::binary);
                 TextureData t;
                 std::string err, b{std::istreambuf_iterator<char>(in), {}};
                 if (b.empty() || b.size() > (16u << 20) || !assets::decodeImage(std::vector<uint8_t>(b.begin(), b.end()), t, err)) continue;
