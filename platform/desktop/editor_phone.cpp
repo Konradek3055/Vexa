@@ -292,6 +292,18 @@ void Editor::phoneMenu() {
         if (ImGui::Button(L(levels[i]), ImVec2(each, 32)) && !on) setQuality(i);
         if (on) ImGui::PopStyleColor(2);
     }
+    // ---- who makes a sharp picture out of a small one
+    ImGui::TextDisabled("Upscaling");
+    using gpu::Upscaler;
+    const std::pair<Upscaler, const char*> by[] = {{Upscaler::Own, "Vexa"}, {Upscaler::FSR, "Arm ASR"}, {Upscaler::GSR, "Snapdragon GSR"}};
+    for (int i = 0; i < 3; i++) {
+        if (i) ImGui::SameLine(0, gap);
+        const bool can = dev.can(by[i].first), on = can && renderer.upscaler == by[i].first;
+        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, accentVec(1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.12f, 0.08f, 0.05f, 1)); }
+        else if (!can) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if (ImGui::Button(by[i].second, ImVec2((width - gap * 2) / 3, 32))) { if (can) { renderer.upscaler = by[i].first; saveSettings(); } else status(T("Not supported by this graphics card or graphics API")); }
+        if (on) ImGui::PopStyleColor(2); else if (!can) ImGui::PopStyleColor();
+    }
     ImGui::PopFont();
     ImGui::EndChild();
 }

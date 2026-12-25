@@ -49,7 +49,7 @@ void loadRays(SceneRenderer& r) {
 
 bool rayRows(int& level, RayParts& parts, int quality, float at, float width) {
     bool ch = false;
-    const auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::PushTextWrapPos(at - 10); ImGui::TextUnformatted(T(t)); ImGui::PopTextWrapPos(); ImGui::SameLine(at); };
+    const auto label = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + at - 10); ImGui::TextUnformatted(T(t)); ImGui::PopTextWrapPos(); ImGui::SameLine(at); };
     const auto tip = [](const char* t) { if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", T(t)); };
     static int before = RaysHigh;                                               // the level that path tracing was turned on over
     bool path = level == RaysPath;
@@ -84,7 +84,7 @@ bool rayRows(int& level, RayParts& parts, int quality, float at, float width) {
         {"Indoor light probes", "Light probes store multi-bounce indirect lighting, including lighting outside the camera view"}};
     static const int order[RAY_PARTS] = {PartSun, PartLamps, PartReflections, PartLight, PartRooms, PartHaze, PartMirrors, PartGlass, PartCorners, PartSoftLamps};
     for (const int i : order) {
-        if (i == PartHaze) { ImGui::EndDisabled(); ImGui::Dummy(ImVec2(0, 2)); ImGui::TextDisabled("Additional options not included in any level, including path tracing"); }
+        if (i == PartHaze) { ImGui::EndDisabled(); ImGui::Dummy(ImVec2(0, 2)); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width); ImGui::TextDisabled("Additional options not included in any level, including path tracing"); ImGui::PopTextWrapPos(); }
         bool on = has[i];
         ImGui::PushID(i);
         label(rows[i].name);
@@ -96,7 +96,7 @@ bool rayRows(int& level, RayParts& parts, int quality, float at, float width) {
 }
 
 bool raySettings(gpu::Device& dev, int quality, float at, float width) {
-    if (!dev.caps().rayQuery) { ImGui::TextUnformatted("Ray tracing"); ImGui::SameLine(at); ImGui::TextDisabled("Not supported by this graphics card or graphics API"); return false; }
+    if (!dev.caps().rayQuery) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Ray tracing"); ImGui::SameLine(at); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - at); ImGui::TextDisabled("Not supported by this graphics card or graphics API"); ImGui::PopTextWrapPos(); return false; }
     Json& j = settings();
     int level = (int)j["rays"].num(-1);
     if (level > RaysPath) level = RaysHigh;                                     // "by hand", as it was before there were switches
@@ -111,6 +111,12 @@ bool raySettings(gpu::Device& dev, int quality, float at, float width) {
 void applyLanguage() { setLanguage(settings()["language"].str()); }
 
 namespace {
+
+/** The entries of a list that opens lie further apart under a finger. */
+struct Roomy {
+    Roomy() { const ImVec2 s = ImGui::GetStyle().ItemSpacing; ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(s.x, fingers ? 16 : s.y)); }
+    ~Roomy() { ImGui::PopStyleVar(); }
+};
 
 struct Rows {
     float w, at;
@@ -149,7 +155,7 @@ struct Rows {
         int i = 0;
         for (int k = 0; k < count; k++) if (std::fabs(values[k] - now) < std::fabs(values[i] - now)) i = k;
         ImGui::PushID(key);
-        if (ImGui::Combo("##v", &i, names, count)) keep(key, values[i]);
+        { const Roomy roomy; if (ImGui::Combo("##v", &i, names, count)) keep(key, values[i]); }
         ImGui::PopID();
         return s[key].num(def);
     }
@@ -234,7 +240,6 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const double levels[] = {0, 1, 2, 3};
     const char* const names[] = {"Low", "Medium", "High", "Ultra"};
     const int q = (int)r.choose("Quality", "quality", shell.phone ? 0 : 2, levels, names);
-    if (raySettings(dev, q, r.at, r.w)) r.changed = true;
 #ifdef _WIN32
     if (!shell.phone) {
         const std::pair<const char*, const char*> apis[] = {{"auto", "Automatic selection"}, {"d3d12", "Direct3D 12"}, {"vulkan", "Vulkan"}, {"d3d11", "Direct3D 11"}};
@@ -252,10 +257,12 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const Upscaler all[] = {Upscaler::Own, Upscaler::FSR, Upscaler::XeSS, Upscaler::DLSS, Upscaler::GSR};
     const Upscaler now = (Upscaler)std::clamp((int)r.s["upscaler"].num(0), 0, 4);
     r.label("Upscaling");
-    const auto called = [&](Upscaler u) { const std::string n = dev.name(u); return !n.empty() ? n : std::string(u == Upscaler::FSR ? "AMD FSR" : u == Upscaler::XeSS ? "Intel XeSS" : u == Upscaler::DLSS ? "NVIDIA DLSS" : u == Upscaler::GSR ? "Snapdragon GSR 2" : "Vexa"); };
+    const auto called = [&](Upscaler u) { const std::string n = dev.name(u); return !n.empty() ? n : std::string(u == Upscaler::FSR ? shell.phone ? "Arm ASR (FSR 2)" : "AMD FSR" : u == Upscaler::XeSS ? "Intel XeSS" : u == Upscaler::DLSS ? "NVIDIA DLSS" : u == Upscaler::GSR ? "Snapdragon GSR 2" : "Vexa"); };
+    {
+    const Roomy roomy;
     if (ImGui::BeginCombo("##upscaler", called(dev.can(now) ? now : Upscaler::Own).c_str())) {
         for (Upscaler u : all) {
-            if (shell.phone && !dev.can(u)) continue;
+            if (shell.phone && (u == Upscaler::XeSS || u == Upscaler::DLSS)) continue;       // only for PCs. Arm's stays in the list: grey, with the reason, where the driver lacks what it needs
 #ifdef _WIN32
             if (!dev.can(u) && dev.api() != gpu::Api::D3D12) {
                 if (ImGui::Selectable((called(u) + "  (" + gpu::apiName(gpu::Api::D3D12) + ")").c_str(), u == now)) { r.keep("upscaler", (int)u); r.keep("api", std::string("d3d12")); api = "d3d12"; }
@@ -266,9 +273,11 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
             ImGui::BeginDisabled(!dev.can(u));
             if (ImGui::Selectable(called(u).c_str(), u == now)) r.keep("upscaler", (int)u);
             ImGui::EndDisabled();
-            if (!dev.can(u) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const std::string why = dev.why(u); ImGui::SetTooltip("%s", why.empty() ? T("Available only on Windows with Direct3D 12") : why.c_str()); }
+            if (shell.phone && !dev.can(u)) ImGui::TextDisabled("%s", T("Not supported by this graphics card or graphics API"));
+            if (!shell.phone && !dev.can(u) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { const std::string why = dev.why(u); ImGui::SetTooltip("%s", why.empty() ? T("Available only on Windows with Direct3D 12") : why.c_str()); }
         }
         ImGui::EndCombo();
+    }
     }
     const double part[] = {0, 2, 1.5, 1.25, 1, 0.77, 0.667, 0.588, 0.5, 0.334};
     const char* const size[] = {"From quality preset", "200% - Supersampling (4 samples per pixel)", "150% - Supersampling", "125% - Light supersampling", "100% - Native resolution", "77% - Ultra quality", "67% - Quality", "59% - Balanced", "50% - Performance", "33% - Ultra performance"};
@@ -278,12 +287,15 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const char* const goals[] = {"Unlimited", "30 FPS", "60 FPS", "120 FPS"};
     r.choose("Target frame rate", "fps", shell.phone ? (q == 3 ? 30 : 60) : 0, rates, goals);
     r.help("Automatically reduces the render scale to maintain the target frame rate.");
+    const auto rays = [&] { ImGui::Dummy(ImVec2(0, 4)); if (raySettings(dev, q, r.at, r.w)) r.changed = true; };
+    if (shell.phone) rays();
     if (!shell.phone) {
         const double limits[] = {0, -1, 30, 60, 120, 144, 240};
         const char* const limit[] = {"Display refresh rate (VSync)", "None", "30 FPS", "60 FPS", "120 FPS", "144 FPS", "240 FPS"};
         r.choose("Frame rate limit", "frame_limit", 0, limits, limit);
         r.check("Reduce background activity", "rest", true);
         r.help("Lowers the frame rate while another window is active. A running game is not affected.");
+        rays();
     }
 }
 
