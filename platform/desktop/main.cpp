@@ -194,7 +194,7 @@ private:
         std::string err;
         if (picture.empty() || icon.empty() || !assets::decodeImage(std::vector<uint8_t>(picture.begin(), picture.end()), p, err) || !assets::decodeImage(std::vector<uint8_t>(icon.begin(), icon.end()), i, err) || p.w < 8 || p.h < 8 || i.w != 256 || i.h != 256) return;
         aspect = (double)p.w / p.h;
-        const auto small = [&](int w, int h) {
+        const auto means = [&](int w, int h) {
             std::vector<float> o((size_t)(w * h) * 3);
             for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
                 const int x0 = x * p.w / w, x1 = std::max(x0 + 1, (x + 1) * p.w / w), y0 = y * p.h / h, y1 = std::max(y0 + 1, (y + 1) * p.h / h);
@@ -210,7 +210,7 @@ private:
         // coarse: 72 squares in a row, every one of whole pixels
         {
             const int w = 72, h = std::max(1, (int)std::lround(w / aspect)), f = 14;
-            const std::vector<float> s = small(w, h);
+            const std::vector<float> s = means(w, h);
             std::vector<uint8_t> o((size_t)(w * f) * (size_t)(h * f) * 4, 255);
             for (int y = 0; y < h * f; y++) for (int x = 0; x < w * f; x++) for (int c = 0; c < 3; c++) o[((size_t)y * (size_t)(w * f) + (size_t)x) * 4 + (size_t)c] = (uint8_t)(s[(size_t)((y / f) * w + x / f) * 3 + (size_t)c] * (x % f == 0 || y % f == 0 ? 0.86f : 1.0f));
             images["coarse"] = pngBytes(w * f, h * f, o.data());
@@ -218,7 +218,7 @@ private:
         // soft: blurred three times and darker
         {
             const int w = 160, h = std::max(1, (int)std::lround(w / aspect));
-            std::vector<float> s = small(w, h), t = s;
+            std::vector<float> s = means(w, h), t = s;
             const int R = 5;
             for (int pass = 0; pass < 6; pass++) {
                 for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) {
