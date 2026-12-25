@@ -698,6 +698,7 @@ void Engine::bind() {
     bindWalk();
     bindSaves();
     bindShatter();
+    bindLimbs();
     bindEffects();
     // ---- making objects
     const vx::NativeFn spawn = [this](VM& vm, int argc, Value* a, const KwArgs* k) {
@@ -2297,6 +2298,7 @@ void Engine::destroyMarked() {
     positional.erase(std::remove_if(positional.begin(), positional.end(), [](const Positional& p) { return !p.e; }), positional.end());
     for (Entity* e : dead) { phys.remove(e); walks.erase(e); }
     for (auto& [e, w] : walks) if (w.whom && dead.count(w.whom)) { w.whom = nullptr; }
+    for (auto& e : ents) if (e->limbs) for (auto& g : e->limbs->goals) if (g.whom && dead.count(g.whom)) { g.at = V3(g.whom->pos.x, g.whom->pos.y, g.whom->pos.z) + g.at; g.whom = nullptr; g.away = true; }
     for (auto& e : ents) {
         if (e->dead) continue;
         if (e->parent && dead.count(e->parent)) e->parent = nullptr;
@@ -2415,6 +2417,7 @@ void Engine::animate(Entity* e, float step) {
         for (size_t i = 0; i < n; i++) if (done[i]) e->nodeWorld[i] = back * e->nodeWorld[i];
         for (size_t i = 0; i < n; i++) world(i, 0);
     }
+    else if (e->limbs) bendLimbs(e, *m, step);
     e->boneNode = -1;
 }
 

@@ -74,7 +74,7 @@ def update(dt):
         try:
             k = choice(KEYS + ["vx", "vy", "vz", "rx", "ry", "rz", "spin", "spin_x", "visible", "model", "tag"])
             setattr(t, k, named(k))
-            m = getattr(t, choice(["impulse", "force", "twist", "car", "drive", "touching", "on_ground", "play", "look_at", "distance", "add", "move", "ragdoll", "ragdoll", "get_up", "is_ragdoll", "shatter", "walk_to", "stop_walking", "stop_anim", "bone", "raise_ground", "height_at", "set_material"]))
+            m = getattr(t, choice(["impulse", "force", "twist", "car", "drive", "touching", "on_ground", "play", "look_at", "distance", "add", "move", "ragdoll", "ragdoll", "get_up", "is_ragdoll", "shatter", "reach", "look_with", "feet", "walk_to", "stop_walking", "stop_anim", "bone", "raise_ground", "height_at", "set_material"]))
             m(*[nonsense() for k in range(randint(0, 3))])
         except Exception:
             pass

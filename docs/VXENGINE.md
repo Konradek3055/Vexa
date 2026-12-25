@@ -284,6 +284,18 @@ y = ground.height_at(10, 5)
   work on it, and `e.x e.y e.z` follow where it lies.
 * Events of behaviours: `on_collision_enter(other)`, `on_collision(other)`, `on_collision_exit(other)`; with `trigger=True` `on_trigger_enter`, `on_trigger_stay`, `on_trigger_exit`.
 
+### Hands, heads and feet
+
+The pose of an animation can be bent afterwards, for models with bones (`e.bones()` lists them):
+
+* `e.reach(bone, target, weight=1, pole=None, speed=5)`: the hand (or foot) goes to a place or follows an object; the two bones above it bend. `pole` is a place
+  to which the elbow or knee points. `e.reach(bone, None)` lets go. Name the last joint of the limb: the wrist, not a finger.
+* `e.look_with(bone, target, weight=1, limit=75, speed=5)`: the head turns to it, up to `limit` degrees; the neck helps.
+* `e.feet("left ankle", "right ankle", height=0.5)`: the feet stand on stairs, stones and slopes as they are, up to `height` above or below the origin of the
+  model, and the hips go down when one foot has to. `e.feet()` turns it off.
+
+Changes come softly. What is attached to a bone goes with it; a figure that is a ragdoll is left alone.
+
 ### Breaking
 
 `e.shatter(pieces=12, at=None, force=3, life=0)` breaks an object into 2 to 64 solid pieces with closed faces, which fly apart and fall as bodies of their own;

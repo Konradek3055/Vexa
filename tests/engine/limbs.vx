@@ -1,0 +1,48 @@
+# Hands that reach, heads that look, feet on uneven ground
+t = 0.0
+def far(a, b): return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+HAND, HEAD, L, R = "Skeleton_arm_joint_R__3_", "Skeleton_neck_joint_2", "leg_joint_L_3", "leg_joint_R_3"
+
+def start():
+    global man, ball, walker, rest, upper, lower
+    spawn("cube", 0, -0.5, 0, size=[40, 1, 40], body="static")
+    man = spawn("modele/ludzik.glb", 0, 0, 0, size=1, ry=30)
+    ball = spawn("sphere", 0.4, 1.2, 0.35, size=0.1)
+    walker = spawn("modele/ludzik.glb", 5, 0, 0, size=1)
+    rest = {b: man.bone(b) for b in (HAND, L, R)}
+    man.reach(HAND, ball)
+    # a step under one foot of the other one
+    x, y, z = walker.bone(L)
+    spawn("cube", x, 0.1, z, size=[0.2, 0.2, 0.6], body="static")
+    walker.feet(L, R)
+    for f in (lambda: man.reach("nothing", ball), lambda: man.reach(HAND, man), lambda: ball.feet("x")):
+        try:
+            f()
+            assert False
+        except Exception as e:
+            assert "(" in str(e), e
+
+def update(dt):
+    global t, before
+    t += dt
+    if t < 1: ball.x = 0.4 - t * 0.2
+    elif t < 1 + dt:
+        p = man.bone(HAND)
+        assert far(p, (ball.x, ball.y, ball.z)) < 0.02, (p, ball.x)
+        assert far(man.bone(L), rest[L]) < 1e-3
+        man.reach(HAND, None)
+        man.look_with(HEAD, (3, 1.6, 6), limit=60)
+        l, r = walker.bone(L), walker.bone(R)
+        before = spawn("modele/ludzik.glb", 5, 0, 0, size=1)
+        assert abs((l[1] - before.bone(L)[1]) - 0.2) < 0.02, (l, before.bone(L))
+        assert abs(r[1] - before.bone(R)[1]) < 0.02
+        walker.feet()
+    elif t > 3:
+        assert far(man.bone(HAND), rest[HAND]) < 0.02, (man.bone(HAND), rest[HAND])
+        assert far(walker.bone(L), before.bone(L)) < 0.01
+        man.look_with(HEAD, None)
+        far_ball = spawn("sphere", 0, 30, 0)
+        man.reach(HAND, far_ball)
+        far_ball.destroy()
+        print("limbs ok")
+        t = -1e9

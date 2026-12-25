@@ -318,9 +318,7 @@ void Engine::bindShatter() {
         const Value hitAt = argOrKw(argc, a, 2, k, "at");
         const double force = finite(num(vm, argc, a, 3, k, "force", 3)), life = finite(num(vm, argc, a, 4, k, "life", 0));
         sync();
-        M4 turned = M4::translate(e->pos) * M4::rotate(e->rot);
-        int depth = 0;
-        for (const Entity* p = e->parent; p && depth < 32; p = p->parent, depth++) turned = M4::translate(p->pos) * M4::rotate(p->rot) * turned;
+        const M4 turned = whereIs(*e);
         const M4 w = turned * M4::scale(e->scale);
         V3 hit, local;
         if (!hitAt.isNil()) {

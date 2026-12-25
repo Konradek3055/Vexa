@@ -371,6 +371,10 @@ private:
     float filmFade = 0;
     bool filmShown = false;
     void bindFilm();
+    // ---- arms, heads and feet that follow what is there (limbs.cpp)
+    void bindLimbs();
+    void bendLimbs(Entity* e, const ModelAsset& m, float step);
+    M4 whereIs(const Entity& e) const;                           // where it is in the world, without its scale
     // ---- breaking (shatter.cpp)
     struct Piece { std::string name; V3 at; float share = 0; };       // its model, where its middle is in the whole, how much of the whole it is
     void bindShatter();
@@ -475,6 +479,15 @@ struct Entity {
     std::vector<Bone> risen;          // the pose it gets up from
     float rise = 0, riseLen = 0;
     bool animDirty = true;
+    struct Limbs {
+        struct Goal { std::string bone; bool look = false, away = false, hasPole = false; V3 at, pole; Entity* whom = nullptr; float weight = 1, now = 0, speed = 5, limit = 75; Quat turned; };
+        struct Foot { std::string bone; float lift = 0; V3 normal{0, 1, 0}; };
+        std::vector<Goal> goals;
+        std::vector<Foot> feet;
+        bool stand = false;
+        float high = 0.5f, sink = 0;          // how high a step may be; how far the hips went down
+    };
+    std::unique_ptr<Limbs> limbs;
     int boneNode = -1;                // attachment to a bone of the parent (parent_bone)
     std::string boneName;
     // light
