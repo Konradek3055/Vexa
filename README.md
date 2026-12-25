@@ -113,6 +113,7 @@ Linux: `./build_pc.sh`.
 and goes into the folder `library` of the engine (nothing is put on the disk of the system). Without it the editor gets each item when it is used; on phones the panel *Library* has a button for all.
 
 **Updates.** `update.bat` gets the newest sources and builds them; the editor offers it itself, with the list of changes (*Settings → Updates*). Installed copies and the Android app update themselves the same way.
+The channel *Nightly* follows every change of `beta`; *Stable* takes only numbered versions. A tag `v1.0` on a commit whose installers are ready publishes one (`.github/workflows/stable.yml`).
 
 ## Layout
 

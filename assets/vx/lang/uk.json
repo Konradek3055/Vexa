@@ -1495,6 +1495,12 @@
   "The downloaded file is not the announced one. A newer version may be being published right now: try again in a few minutes.": "Завантажений файл не відповідає оголошеному. Можливо, саме зараз публікується новіша версія: спробуйте ще раз за кілька хвилин.",
   "The signature of the update is not the one of this program. It was not installed.": "Підпис оновлення не збігається з підписом цієї програми. Оновлення не встановлено.",
   "Writing failed: is the disk full?": "Помилка запису: можливо, диск заповнено?",
-  "Close the editor and run: ": "Закрийте редактор і виконайте: "
+  "Close the editor and run: ": "Закрийте редактор і виконайте: ",
+  "Stable": "Стабільний",
+  "Nightly": "Розробка (nightly)",
+  "Tested versions with a number. Fewer updates.": "Перевірені версії з номером. Рідші оновлення.",
+  "The build of every change, as soon as it has passed the tests. May have rough edges.": "Збірка кожної зміни, щойно вона пройшла тести. Може мати недоробки.",
+  "There is no stable version yet": "Стабільної версії ще немає",
+  "This copy is newer than the last published version.": "Ця копія новіша за останню опубліковану версію."
  }
 }

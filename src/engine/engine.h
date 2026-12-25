@@ -198,6 +198,9 @@ public:
 
     /** Loads a game script (VX language). Returns an empty text or an error. */
     std::string load(const std::string& source);
+    /** Sets a global name of the script: the program talks to a script of its own. */
+    void tell(const std::string& name, double v);
+    void tell(const std::string& name, const std::string& v);
     /**
      * Loads a project (format project.vxp – see docs/VXENGINE.md): world settings, scene objects, scripts.
      * editMode: editor mode – scripts do not run, physics stands still, the camera belongs to the editor.

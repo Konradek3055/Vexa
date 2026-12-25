@@ -45,6 +45,10 @@ static const bool linux_ = false;
 static const char* const REPO = "Konradek3055/Vexa";
 static std::string u8(const fs::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); }
 
+static bool stable() { return settings()["update_channel"].str("nightly") == "stable"; }
+/** Where the files of the channel lie: the newest release that is not a preview, or the build of every change. */
+static std::string files() { return std::string("https://github.com/") + REPO + (stable() ? "/releases/latest/download/" : "/releases/download/nightly/"); }
+
 Updater& Updater::get() { static Updater u; return u; }
 
 Updater::Kind Updater::kind() {
@@ -70,24 +74,24 @@ Updater::Kind Updater::kind() {
 Updater::News Updater::ask() {
     News n;
     std::string s, to = "beta";
-    const std::string mine = VEXA_BUILD, base = std::string("https://github.com/") + REPO + "/releases/download/nightly/";
+    const std::string mine = VEXA_BUILD, base = files();
     try {
-        if (kind() != Source) {
-            if (n.error = fetch(base + "build.json", s, 1 << 20); !n.error.empty()) return n;
+        if (kind() != Source || stable()) {
+            if (n.error = fetch(base + "build.json", s, 1 << 20); !n.error.empty()) { if (stable() && n.error == NOT_THERE) n.error = "There is no stable version yet"; return n; }
             const Json j = Json::parse(s);
             to = n.commit = j["commit"].str();
             if (j["format"].str() != "vexa-build" || (to.size() != 40 && to.size() != 64) || to.find_first_not_of("0123456789abcdef") != std::string::npos) { n.error = "The answer of the server cannot be read"; return n; }
             if (to == mine) { n.none = true; return n; }
             const char* const file = kind() == Setup ? "VexaSetup-x64.exe" : "VXEngine-android-arm64.apk";
-            if (kind() != Page) { n.file = file; n.sum = j["files"][file]["sha256"].str(); n.size = j["files"][file]["size"].num(); }
+            if (kind() == Setup || kind() == Package) { n.file = file; n.sum = j["files"][file]["sha256"].str(); n.size = j["files"][file]["size"].num(); }
         }
         if (mine.empty()) return n;
         // what has changed: the first lines of the commits, the newest first
         const std::string e = fetch(std::string("https://api.github.com/repos/") + REPO + "/compare/" + mine + "..." + to, s, 64 << 20);
         if (!e.empty()) { if (kind() == Source) n.error = e; return n; }
         const Json c = Json::parse(s);
-        if (kind() == Source) n.none = c["ahead_by"].num() < 1;
-        if (kind() != Source && c["status"].str() == "behind") n.none = true;                 // this copy is newer than the published one
+        n.none = c["ahead_by"].num() < 1;                                                     // the same, or this copy is newer than the published one
+        n.newer = c["status"].str() == "behind";
         for (const Json& q : c["commits"].items()) {
             std::string t = q["commit"]["message"].str();
             t = t.substr(0, t.find('\n'));
@@ -157,16 +161,16 @@ void Updater::take() {
     if (kind() == Source) { ready = "source"; wantsQuit = true; return; }
     if (kind() == Page) {
 #ifdef _WIN32
-        ShellExecuteW(nullptr, L"open", (L"https://github.com/" + std::wstring(REPO, REPO + strlen(REPO)) + L"/releases/tag/nightly").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        ShellExecuteW(nullptr, L"open", (L"https://github.com/" + std::wstring(REPO, REPO + strlen(REPO)) + (stable() ? L"/releases/latest" : L"/releases/tag/nightly")).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #endif
         return;
     }
     if (loading.valid() || news.file.empty()) return;
     got = 0;
     said.clear();
-    loading = std::async(std::launch::async, [n = news.file, sum = news.sum, this]() -> std::string {
+    loading = std::async(std::launch::async, [from = files(), n = news.file, sum = news.sum, this]() -> std::string {
         std::string s, hex;
-        if (const std::string e = fetch(std::string("https://github.com/") + REPO + "/releases/download/nightly/" + n, s, 1ull << 30, &got); !e.empty()) return "!" + e;
+        if (const std::string e = fetch(from + n, s, 1ull << 30, &got); !e.empty()) return "!" + e;
         for (unsigned char c : sign::sha256(s)) { hex += "0123456789abcdef"[c >> 4]; hex += "0123456789abcdef"[c & 15]; }
         if (hex != sum) return std::string("!") + "The downloaded file is not the announced one. A newer version may be being published right now: try again in a few minutes.";
         std::error_code ec;
@@ -188,7 +192,7 @@ void Updater::afterQuit() {
     if (!wantsQuit || ready.empty()) return;
 #ifdef _WIN32
     if (kind() == Setup) ShellExecuteW(nullptr, L"open", fs::u8path(ready).wstring().c_str(), L"/SILENT /SUPPRESSMSGBOXES /NORESTART /relaunch=1", nullptr, SW_SHOWNORMAL);
-    else if (kind() == Source) ShellExecuteW(nullptr, L"open", (fs::u8path(VEXA_SOURCE) / "update.bat").wstring().c_str(), nullptr, fs::u8path(VEXA_SOURCE).wstring().c_str(), SW_SHOWNORMAL);
+    else if (kind() == Source) ShellExecuteW(nullptr, L"open", (fs::u8path(VEXA_SOURCE) / "update.bat").wstring().c_str(), std::wstring(news.commit.begin(), news.commit.end()).c_str(), fs::u8path(VEXA_SOURCE).wstring().c_str(), SW_SHOWNORMAL);
 #endif
 }
 
@@ -211,7 +215,7 @@ void Updater::frame() {
     if (asking.valid() && asking.wait_for(0s) == std::future_status::ready) {
         news = asking.get();
         good = news.error.empty();
-        said = !good ? T(news.error.c_str()) : news.none ? T("This is the newest version.") : T("A new version is available.");
+        said = !good ? T(news.error.c_str()) : news.none ? news.newer ? T("This copy is newer than the last published version.") : T("This is the newest version.") : T("A new version is available.");
         if (good && !news.none && (loud || settings()["update_skip"].str() != (news.commit.empty() ? news.changes.empty() ? "" : news.changes[0] : news.commit))) open = !loud;
     }
     if (loading.valid() && loading.wait_for(0s) == std::future_status::ready) {
@@ -250,6 +254,17 @@ void Updater::frame() {
 }
 
 void Updater::settingsRows(float width) {
+    const bool now = stable();
+    ImGui::SetNextItemWidth(std::min(300.0f, width));
+    if (ImGui::BeginCombo("##channel", now ? T("Stable") : T("Nightly"))) {
+        const auto choose = [&](const char* name, const char* about, bool on) {
+            if (ImGui::Selectable(T(name), now == on) && now != on) { remember("update_channel", std::string(on ? "stable" : "nightly")); news = {}; said.clear(); remember("update_skip", std::string()); }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T(about));
+        };
+        choose("Stable", "Tested versions with a number. Fewer updates.", true);
+        choose("Nightly", "The build of every change, as soon as it has passed the tests. May have rough edges.", false);
+        ImGui::EndCombo();
+    }
     if (ImGui::Button(asking.valid() ? T("Loading...") : T("Check for updates"))) look(true);
     if (!news.none && good && !news.error.size() && (news.commit.size() || news.changes.size())) {
         if (ImGui::GetItemRectSize().x + ImGui::CalcTextSize(T("Show changes and update...")).x + 30 < width) ImGui::SameLine();

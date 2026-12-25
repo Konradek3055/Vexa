@@ -24,7 +24,7 @@ public:
 
 private:
     enum Kind { Setup, Package, Source, Page };         // the installer of Windows, an APK, a copy built from the repository, everything else
-    struct News { std::string error, commit, file, sum; double size = 0; std::vector<std::string> changes; bool none = false; };
+    struct News { std::string error, commit, file, sum; double size = 0; std::vector<std::string> changes; bool none = false, newer = false; };
     static Kind kind();
     static News ask();
     void look(bool loud);

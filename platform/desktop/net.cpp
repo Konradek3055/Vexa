@@ -47,7 +47,7 @@ std::string fetch(const std::string& url, std::string& out, uint64_t most, std::
     if (r && pWinHttpSendRequest(r, nullptr, 0, nullptr, 0, 0, 0) && pWinHttpReceiveResponse(r, nullptr)) {
         DWORD status = 0, n = sizeof status;
         pWinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &n, nullptr);
-        err = status == 200 ? "" : "The server answered with error " + std::to_string(status);
+        err = status == 200 ? "" : status == 404 ? NOT_THERE : "The server answered with error " + std::to_string(status);
         std::string part(1 << 16, 0);
         while (err.empty()) {
             DWORD got = 0;
@@ -95,7 +95,7 @@ std::string fetch(const std::string& url, std::string& out, uint64_t most, std::
     waitpid(child, &how, 0);
     if (!big && WIFEXITED(how) && WEXITSTATUS(how) == 0) return "";
     out.clear();
-    return big ? "The file is too large" : WIFEXITED(how) && WEXITSTATUS(how) == 127 ? "curl is needed to download plugins" : "No connection to the internet";
+    return big ? "The file is too large" : WIFEXITED(how) && WEXITSTATUS(how) == 22 ? NOT_THERE : WIFEXITED(how) && WEXITSTATUS(how) == 127 ? "curl is needed to download plugins" : "No connection to the internet";
 #endif
 }
 

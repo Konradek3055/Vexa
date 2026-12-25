@@ -5,6 +5,8 @@
 #include <string>
 
 namespace vxe {
+/** What fetch() says to 404. */
+inline constexpr const char* NOT_THERE = "The server does not have this file";
 /** GET. "" or an error. `got` grows with the bytes. */
 std::string fetch(const std::string& url, std::string& out, uint64_t most = 256ull << 20, std::atomic<uint64_t>* got = nullptr);
 #ifdef __ANDROID__

@@ -95,19 +95,23 @@ std::vector<uint8_t> square(const TextureData& t, int n, float border = 0) {
     return o;
 }
 
-TextureData iconOf(const Options& o, const Json& project, const fs::path& path) {
+/** `made`: there was none, an orange tile stands in. `picture`: rather the picture of the project than the icon that was chosen. */
+TextureData iconOf(const Options& o, const Json& project, const fs::path& path, bool picture = false, bool* made = nullptr) {
     TextureData t;
+    if (made) *made = false;
     std::string err;
     std::vector<uint8_t> b;
     const AssetReader read = project::folderReader(u8(path));
-    if (!o.icon.empty() && assets::safeName(o.icon)) {
+    std::string s;
+    if (picture && slurp(path.parent_path() / ".vx" / fs::u8path(u8(path.stem()) + ".png"), s)) b.assign(s.begin(), s.end());
+    if (b.empty() && !o.icon.empty() && assets::safeName(o.icon)) {
         const Json& own = project["assets"][o.icon]["data"];
         if (own.isStr()) { const std::string s = assets::base64Decode(own.str()); b.assign(s.begin(), s.end()); } else read(o.icon, b);
     }
-    std::string s;
     if (b.empty() && slurp(path.parent_path() / ".vx" / fs::u8path(u8(path.stem()) + ".png"), s)) b.assign(s.begin(), s.end());
     if (!b.empty() && assets::decodeImage(b, t, err) && t.w > 0 && t.h > 0) return t;
     // nothing to show yet: an orange tile on grey
+    if (made) *made = true;
     t.w = t.h = 64;
     t.rgba.assign(64 * 64 * 4, 255);
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
@@ -464,9 +468,35 @@ std::string smallerGlb(const std::string& d, int most) {
     return out;
 }
 
+/** A picture made smaller; every new point is the mean of what it covers. */
+std::vector<uint8_t> shrunk(const TextureData& t, int w, int h) {
+    std::vector<uint8_t> o((size_t)w * (size_t)h * 4);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const int x0 = (int)((int64_t)x * t.w / w), x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * t.w / w)), y0 = (int)((int64_t)y * t.h / h), y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * t.h / h));
+        uint64_t sum[4] = {};
+        for (int v = y0; v < y1; v++) for (int u = x0; u < x1; u++) for (int c = 0; c < 4; c++) sum[c] += t.rgba[((size_t)v * (size_t)t.w + (size_t)u) * 4 + (size_t)c];
+        for (int c = 0; c < 4; c++) o[((size_t)y * (size_t)w + (size_t)x) * 4 + (size_t)c] = (uint8_t)(sum[c] / (uint64_t)((x1 - x0) * (y1 - y0)));
+    }
+    return o;
+}
+}  // namespace
+
+LaunchPictures launchPictures(const Json& project, const std::string& projectPath) {
+    LaunchPictures l;
+    const Options o = Options::of(project);
+    bool none = false;
+    const TextureData p = iconOf(o, project, fs::u8path(projectPath), true, &none);
+    if (none) return l;
+    const int w = std::min(1280, p.w), h = std::max(1, (int)((int64_t)p.h * w / p.w));
+    l.picture = pngBytes(w, h, shrunk(p, w, h).data());
+    l.icon = pngBytes(256, 256, square(iconOf(o, project, fs::u8path(projectPath)), 256).data(), false, true);
+    return l;
+}
+
+namespace {
 using Files = std::vector<std::pair<std::string, std::string>>;
 /** Calls `f` with all files of the game, some at a time: they are read, made smaller and packed on all cores. */
-std::string files(const Json& project, const fs::path& path, const Options& o, int most, const std::function<std::string(Files&)>& f) {
+std::string files(const Json& project, const fs::path& path, const Options& o, int most, const std::function<std::string(Files&)>& f, bool desktop = true) {
     Json p = project;
     p.set("export", o.json());
     // where a model came from is nobody's business but that of its maker
@@ -474,6 +504,7 @@ std::string files(const Json& project, const fs::path& path, const Options& o, i
     for (auto& [n, a] : p["assets"].fields()) if (a.has("source")) made.push_back(n);
     for (const std::string& n : made) { p.ref("assets").ref(n).remove("source"); p.ref("assets").ref(n).remove("source_time"); }
     { Files one{{"game.vxp", p.dump()}}; if (std::string e = f(one); !e.empty()) return e; }
+    if (desktop) if (const LaunchPictures l = launchPictures(project, u8(path)); !l.picture.empty()) { Files two{{LAUNCH_PICTURE, l.picture}, {LAUNCH_ICON, l.icon}}; if (std::string e = f(two); !e.empty()) return e; }
     std::error_code ec;
     const fs::path root = path.parent_path();
     std::vector<std::string> names;
@@ -790,7 +821,7 @@ std::string androidApp(const Options& o, const Json& project, const fs::path& pa
         }
         if (!z.error.empty()) return z.error;
     }
-    if (std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) { return zipped(z, "assets/game/", l); }); !e.empty()) return e;
+    if (std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) { return zipped(z, "assets/game/", l); }, false); !e.empty()) return e;
     f.flush();
     if (!f) return "Writing failed: is the disk full?";
     std::string block;

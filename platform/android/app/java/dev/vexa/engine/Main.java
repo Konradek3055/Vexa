@@ -201,6 +201,7 @@ public class Main extends NativeActivity {
             c.setConnectTimeout(12000); c.setReadTimeout(30000);
             c.setRequestProperty("User-Agent", "Vexa");
             final int code = c.getResponseCode();                        // follows redirects, but never from https to http
+            if (code == 404) return "The server does not have this file";
             if (code != 200) return "The server answered with error " + code;
             long all = 0;
             try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(file)) {

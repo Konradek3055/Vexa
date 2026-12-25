@@ -1495,6 +1495,12 @@
   "The downloaded file is not the announced one. A newer version may be being published right now: try again in a few minutes.": "Le fichier téléchargé ne correspond pas à celui annoncé. Une version plus récente est peut-être en cours de publication : réessayez dans quelques minutes.",
   "The signature of the update is not the one of this program. It was not installed.": "La signature de la mise à jour ne correspond pas à celle de ce programme. Elle n’a pas été installée.",
   "Writing failed: is the disk full?": "Échec de l’écriture : le disque est-il plein ?",
-  "Close the editor and run: ": "Fermez l’éditeur et exécutez : "
+  "Close the editor and run: ": "Fermez l’éditeur et exécutez : ",
+  "Stable": "Stable",
+  "Nightly": "Développement (nightly)",
+  "Tested versions with a number. Fewer updates.": "Versions testées et numérotées. Mises à jour moins fréquentes.",
+  "The build of every change, as soon as it has passed the tests. May have rough edges.": "La version de chaque modification, dès qu’elle a réussi les tests. Peut comporter des imperfections.",
+  "There is no stable version yet": "Il n’y a pas encore de version stable",
+  "This copy is newer than the last published version.": "Cette copie est plus récente que la dernière version publiée."
  }
 }

@@ -474,6 +474,9 @@ Keys: Space plays, arrows go by a frame (Shift: ten), Ctrl+arrows from key to ke
 
 ## Finished games
 
+A game opens as one piece (PC): its picture, icon and name while it loads, then beside them the sign "made with Vexa" (the export can leave it out, a key or a click skips it), and with NVIDIA DLSS the names that
+its licence asks for, while the picture of the game goes from coarse to sharp. The picture is the one of the project, which the editor takes when it saves; the icon is chosen in the export.
+
 File → Export makes one file for Windows (`.exe`), Linux or Android (`.apk`), from any of these systems, with the name, icon and version of the game and without the editor.
 The same from the command line: `vxengine --export windows|linux|android project.vxp [file]`. The key that signs the apps is made on the computer at the first export and stays
 in the settings folder; keep a copy of it, because Android takes an update only with the same key.

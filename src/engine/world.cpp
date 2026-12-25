@@ -142,6 +142,9 @@ bool Engine::terrainRay(int id, V3 from, V3 dir, V3& at) {
 
 // ---------------------------------------------------------------------------------------------- materials of the project
 
+void Engine::tell(const std::string& name, double v) { vmp->setGlobal(name, Value::num(v)); }
+void Engine::tell(const std::string& name, const std::string& v) { vmp->setGlobal(name, vmp->strv(v)); }
+
 void Engine::wear(Entity* e, const Json& m) {
     VM& vm = *vmp;
     auto& f = e->inst->fields;

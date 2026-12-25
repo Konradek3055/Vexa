@@ -46,6 +46,12 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
 struct Carried { Json project; AssetReader read; std::string missing; };       // missing: a file that has to lie beside the program and does not
 std::unique_ptr<Carried> carried();
 
+/** What a game shows while it starts: its picture (at most 1280 pixels wide) and its icon, as PNG. "" when the project has none. */
+struct LaunchPictures { std::string picture, icon; };
+LaunchPictures launchPictures(const Json& project, const std::string& projectPath);
+inline constexpr const char* LAUNCH_PICTURE = "launch.pic";
+inline constexpr const char* LAUNCH_ICON = "launch_icon.pic";
+
 /** This program's own file. */
 std::string selfPath();
 

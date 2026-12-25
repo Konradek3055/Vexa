@@ -13,7 +13,7 @@ downloaded. Whoever wants DLSS adds it to their own build. Everything else works
 
 | The licence | Vexa |
 |---|---|
-| Say that DLSS is used, with the marks of NVIDIA, on the splash screen, in the about box and in the credits | The launcher and Help → About the program show it. A game that finds `nvngx_dlss.dll` beside it begins with a short animation that names NVIDIA DLSS and NVIDIA GeForce RTX (`platform/desktop/splash.h`); no setting turns it off. Add a line to the credits of your game yourself |
+| Say that DLSS is used, with the marks of NVIDIA, on the splash screen, in the about box and in the credits | The launcher and Help → About the program show it. A game that finds `nvngx_dlss.dll` beside it names NVIDIA DLSS and NVIDIA GeForce RTX in its opening, for four seconds, over its own picture that goes from coarse to sharp (`platform/desktop/splash.h`); no setting and no key turns it off. Add a line to the credits of your game yourself |
 | The marks as NVIDIA wants them | The licence means the names; they are plain, still text. Their logo must not be drawn again or get effects, so the engine does not carry it |
 | A sample of how the marks are used goes to NVIDIA at least two weeks before the release, and they approve it; no answer in ten working days means no | Yours to do before you publish a game with DLSS: nvidia-rtx-license-questions@nvidia.com, with a video of the start of the game |
 | Tell NVIDIA before a commercial release: <https://developer.nvidia.com/sw-notification> | Yours to do: name, publisher, SDK (DLSS Super Resolution), platform, date, a link. Free games and the open source engine are not a commercial release; when in doubt, ask nvidia-rtx-license-questions@nvidia.com |
