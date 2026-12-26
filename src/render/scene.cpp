@@ -2165,7 +2165,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         full("edgeBlurPs", {v.depth, v.aoRaw}, b, sizeof b, {v.ao}, Format::R8, Blend::Off, "ambient occlusion");
     }
     if (mirror) {
-        const float k[16] = {quality.level > 1 ? 40.0f : 24.0f, quality.rayBounce || (bounced && !rooms) ? 1.0f : 0.0f, quality.rayMirrors ? 4.0f : 0.0f};
+        const float k[16] = {phone ? 20.0f : quality.level > 1 ? 40.0f : 24.0f, quality.rayBounce || (bounced && !rooms) ? 1.0f : 0.0f, quality.rayMirrors ? 4.0f : 0.0f};
         if (quality.rayMirror) {
             std::vector<View> in(16);
             in[0] = v.depth; in[1] = v.normal; in[2] = v.last; in[5] = skyBlur; in[6] = quality.rayBounce || (bounced && !rooms) ? v.bounce[(v.now + 1) & 1] : black; in[7] = own->rayColors; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[8] = skyDiffuse; in[11] = lights.b;
@@ -2244,7 +2244,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
     if (air) {
-        const float k[16] = {quality.level > 1 ? 24.0f : 12.0f, std::min(120.0f, reach), quality.level > 1 ? 24.0f : quality.level ? 8.0f : 0.0f};
+        const float k[16] = {quality.level > 1 && !phone ? 24.0f : 12.0f, std::min(120.0f, reach), quality.level > 1 ? phone ? 12.0f : 24.0f : quality.level ? 8.0f : 0.0f};
         if (quality.rayHaze) {
             std::vector<View> in(16);
             in[0] = v.depth; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[7] = own->rayColors; in[11] = lights.b;

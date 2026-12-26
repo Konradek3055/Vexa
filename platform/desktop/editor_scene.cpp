@@ -642,8 +642,9 @@ void Editor::sceneView(float dt) {
         int n = snprintf(t, sizeof t, "%.2f × %.2f × %.2f m", (double)(hi.x - lo.x), (double)(hi.y - lo.y), (double)(hi.z - lo.z));
         if (also.size() == 1 && ids.size() == 2 && edit->entityMiddle(ids[0], p) && edit->entityMiddle(ids[1], q)) n += snprintf(t + n, sizeof t - (size_t)n, T("     distance %.2f m"), (double)(p - q).len());
         else if (!also.empty()) n += snprintf(t + n, sizeof t - (size_t)n, T("     %d objects"), (int)also.size() + 1);
-        if (any && shell.phone) ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + shell.edge[0] + 13, origin.y + shell.edge[1] + 61), IM_COL32(0, 0, 0, 150), t);
-        if (any) ImGui::GetWindowDrawList()->AddText(shell.phone ? ImVec2(origin.x + shell.edge[0] + 12, origin.y + shell.edge[1] + 60) : ImVec2(origin.x + 12, origin.y + (float)h - 24), IM_COL32(220, 224, 232, 190), t);
+        const float under = w < h ? 114.0f : 60.0f;                      // on a phone below the buttons; upright they have two lines
+        if (any && shell.phone) ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + shell.edge[0] + 13, origin.y + shell.edge[1] + under + 1), IM_COL32(0, 0, 0, 150), t);
+        if (any) ImGui::GetWindowDrawList()->AddText(shell.phone ? ImVec2(origin.x + shell.edge[0] + 12, origin.y + shell.edge[1] + under) : ImVec2(origin.x + 12, origin.y + (float)h - 24), IM_COL32(220, 224, 232, 190), t);
     }
     // on a phone the scene lies under the edges and, upright, under the buttons at the bottom
     if (shell.phone) { if (filmOn()) filmOverlay(origin, (float)w - shell.edge[2], (float)h - (w < h ? 58.0f : 0.0f)); ImGui::End(); return; }
