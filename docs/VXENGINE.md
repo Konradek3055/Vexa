@@ -249,7 +249,7 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
   `shadow_catcher = True` shows nothing but the shadows of the scene on it.
 * `"fog": null` in the environment of a scene, or `fog(None)`: no fog.
 * Shallow water draws a net of sunlight on the ground under it (from the quality *Medium* on).
-* Effects of the picture: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)`, `clouds(0.5)`, `reflections(1)`,
+* Effects of the picture: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)` (with `far=True` also on what is kilometres away: `haze(0.00005, falloff=0.0002, far=True)` is a clear day from an aircraft), `clouds(0.5)`, `reflections(1)`,
   `smoothing(True)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
 * The look of a film: `look("cinema" | "blockbuster" | "golden" | "nordic" | "faded" | "bleach" | "noir" | "night" | "vivid", strength)` colours the finished picture, also with a table
   of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the

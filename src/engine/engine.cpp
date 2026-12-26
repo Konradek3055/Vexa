@@ -1317,6 +1317,7 @@ void Engine::bind() {
         fd.haze = (float)std::clamp(num(vm, argc, a, 0, k, "density", 0.01), 0.0, 2.0);
         fd.hazeFalloff = (float)std::clamp(num(vm, argc, a, 1, k, "falloff", 0.15), 0.0, 10.0);
         fd.hazeLevel = (float)num(vm, argc, a, 2, k, "level", 0);
+        fd.hazeFar = num(vm, argc, a, 3, k, "far", 0) != 0;
         return Value::nil();
     });
     // preload("a.glb", "b.png", …): reads files beside the game, so that spawn() finds them ready and nothing stops; loading() → how many are done, how many there are

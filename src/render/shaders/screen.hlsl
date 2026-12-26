@@ -498,6 +498,21 @@ float4 hazeOverPs(Full i) : SV_Target {
         weight += w;
     }
     sum /= weight;
+    const float d = T0.SampleLevel(Point, i.uv, 0).r;
+    if (A.w > 0.0 && d > 0.0) {
+        // what lies beyond the lit part: kilometres of air, as one piece. It takes the colour of the sky low over the horizon, more of it towards the sun
+        const float3 ray = worldAt(i.uv, d) - CamPos.xyz;
+        const float all = length(ray), rest = all - A.w;
+        if (rest > 0.0) {
+            const float3 dir = ray / all;
+            const float y = max(CamPos.y + dir.y * A.w - Fog2.w, 0.0), x = Fog2.z * dir.y * rest;
+            const float keep = exp(-min(Fog2.y * exp(-y * Fog2.z) * rest * (abs(x) < 1e-3 ? 1.0 : (1.0 - exp(-max(x, -40.0))) / x), 60.0));
+            const float3 low = Air.x > 0.5 && Air.x < 1.5 ? Fog.rgb : SkyBottom.rgb;                // at the horizon the sky is paler than a little above it
+            const float3 air = lerp(low, luma(low) * float3(1.03, 1.0, 0.96), 0.5) * 1.15 * (1.0 + 0.7 * pow(saturate(dot(dir, -SunDir.xyz)), 8.0));
+            sum.rgb += air * sum.a * (1.0 - keep);
+            sum.a *= keep;
+        }
+    }
     return float4(sum.rgb, 1.0 - sum.a);                            // drawn over the picture: light + picture × what gets through
 }
 

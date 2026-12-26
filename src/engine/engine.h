@@ -146,6 +146,7 @@ struct FrameData {
     float origin[2] = {0, 0};                            // where the zero of the scene lies in a bigger world (world_origin)
     int groundTex = -1;                                    // the scan of what the ground of aerial photographs is made of, see ground_look()
     float groundSize = 3;
+    bool hazeFar = false;                                // haze also on what is farther away than the part that the sun and the lamps light: whole landscapes
     float haze = 0, hazeFalloff = 0.15f, hazeLevel = 0;   // density of the air per metre, how fast it thins with height, ground level
     float clouds = 0;                       // 0–1
     float skyLight = 1;                     // strength of the light from the surroundings

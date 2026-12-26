@@ -2250,7 +2250,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             in[0] = v.depth; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[7] = own->rayColors; in[11] = lights.b;
             full("hazeRayPs", in, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze by rays");
         } else { std::vector<View> in(16); in[0] = v.depth; in[1] = lampMap; in[4] = sunMap; in[11] = lights.b; in[15] = lampMatrix.b; full("hazePs", in, k, sizeof k, {v.haze}, COLOR, Blend::Off, "haze"); }
-        const float b[16] = {1 / (float)v.haze->d.w, 1 / (float)v.haze->d.h};
+        const float b[16] = {1 / (float)v.haze->d.w, 1 / (float)v.haze->d.h, 0, fd.hazeFar ? std::min(120.0f, reach) : 0.0f};
         full("hazeOverPs", {v.depth, v.haze}, b, sizeof b, {v.color, 0, 0, Load::Keep}, COLOR, Blend::KeepPremultiplied, "haze");
     }
     if (fd.realSky && fd.clouds > 0 && cloudNoise && !photo) {
