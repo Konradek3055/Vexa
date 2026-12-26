@@ -323,7 +323,7 @@ std::string androidManifest(const std::string& in, const Options& o, std::string
                 if (const size_t a = attr(u"package")) { put(a, TEXT, add(o.package)); named = true; }
                 if (const size_t a = attr(u"versionName")) put(a, TEXT, add(o.version));
                 if (const size_t a = attr(u"versionCode")) put(a, 0x10, (uint32_t)o.code);
-            } else if (is(element, u"uses-permission")) away = true;                    // a game has no rights
+            } else if (is(element, u"uses-permission")) { const size_t a = attr(u"name"); away = !(o.internet && a && is(g32(c, a + 8), u"android.permission.INTERNET")); }       // a game has no rights, but the internet when its project names hosts for download()
             else if (is(element, u"meta-data")) {
                 const size_t a = attr(u"name"), r = attr(u"resource");
                 if (a && r && is(g32(c, a + 8), u"vexa.game_icon")) { icon = g32(c, r + 16); away = true; }
@@ -521,6 +521,8 @@ std::string files(const Json& project, const fs::path& path, const Options& o, i
             if (own || used.count(n)) spoken += m.dump();
         }
     }
+    std::set<std::string> away;                                       // settings, "leave_out": files that lie in the folder but not in the game
+    for (const Json& n : project["settings"]["leave_out"].items()) away.insert(n.str());
     const auto needed = [&](const std::string& n) {
         if (n.rfind("plugins/", 0) || spoken.empty() || project::assetKind(n) == "model" || spoken.find(n) != std::string::npos) return true;
         const std::string e = assets::ext(n), dir = n.substr(0, n.rfind('/') + 1);
@@ -538,7 +540,7 @@ std::string files(const Json& project, const fs::path& path, const Options& o, i
         std::string name = rel;
         std::replace(name.begin(), name.end(), '\\', '/');
         if (leaf[0] == '.' || !assets::safeName(name) || (kind != "model" && kind != "image" && kind != "sound" && kind != "look" && kind != "sky" && e != "bin" && e != "mtl")) continue;
-        if (!needed(name)) continue;
+        if (!needed(name) || away.count(name)) continue;
         names.push_back(name);
     }
     std::sort(names.begin(), names.end());
@@ -876,6 +878,7 @@ Options Options::of(const Json& project) {
     o.texture = std::clamp((int)e["texture"].num(0), 0, 16384);
     if (o.texture && o.texture < 64) o.texture = 64;
     o.intro = e["intro"].boolean(true);
+    o.internet = project["settings"]["internet"].size() > 0;
     return o;
 }
 Json Options::json() const {

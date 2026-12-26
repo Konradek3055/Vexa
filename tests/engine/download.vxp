@@ -1,0 +1,22 @@
+{
+ "format": "vx-project",
+ "version": 1,
+ "kind": "game",
+ "name": "download",
+ "settings": {
+  "start_scene": "main",
+  "internet": [
+   "example.com"
+  ]
+ },
+ "scenes": {
+  "main": {
+   "name": "main",
+   "entities": []
+  }
+ },
+ "scripts": {
+  "main.vx": "\nn = 0\ndef update(dt):\n    global n\n    n += 1\n    if n == 1:\n        print(\"phone:\", on_phone(), \"here:\", download_state()[\"here\"])\n        for i in range(12):\n            download(\"https://example.com/a?i=\" + str(i), \"map/a\" + str(i) + \".txt\")\n        download(\"https://example.com/missing\", \"map/none.jpg\")\n        for u, p in ((\"http://example.com/a\", \"a.txt\"), (\"https://example.org/a\", \"a.txt\"), (\"https://example.com:81/a\", \"a.txt\"), (\"https://me@example.com/a\", \"a.txt\"), (\"https://example.com.evil.org/a\", \"a.txt\"), (\"https://example.com/a\", \"../a.txt\"), (\"https://example.com/a\", \"/a.txt\"), (\"https://example.com/a\", \"a.exe\"), (\"https://example.com/a\", \"a.vx\"), (\"https://example.com/a\\nb\", \"a.txt\")):\n            try:\n                download(u, p)\n                print(\"FAIL let through\", u, p)\n            except (PermissionError, ValueError) as e:\n                pass\n    elif n > 5 and download_state()[\"waiting\"] == 0 or n > 3000:\n        s = download_state()\n        print(\"done\", s[\"done\"], \"failed\", s[\"failed\"], s[\"error\"], \"there\", all([downloaded(\"map/a\" + str(i) + \".txt\") for i in range(12)]), downloaded(\"map/none.jpg\"))\n        print(\"download: done\" if s[\"done\"] == 12 and s[\"failed\"] == 1 else \"FAIL\")\n        n = -10 ** 9\n"
+ },
+ "assets": {}
+}

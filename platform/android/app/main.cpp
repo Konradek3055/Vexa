@@ -305,7 +305,11 @@ void game(App& app, const std::string& source) {
     const Json proj = Json::parse(source);
     Engine engine;
     engine.setTouchUi(true);
+    std::error_code gone;
     if (a->activity->internalDataPath) engine.setSaves(std::string(a->activity->internalDataPath) + "/saves");
+    vm = a->activity->vm; mainClass = main.type(); fetchByApp = load;
+    std::filesystem::current_path(a->activity->internalDataPath ? a->activity->internalDataPath : "/", gone);      // parts of downloads lie there
+    if (const char* big = a->activity->externalDataPath ? a->activity->externalDataPath : a->activity->internalDataPath) engine.setDownloads(std::string(big) + "/downloads", [](const std::string& u, std::string& o, uint64_t m) { return fetch(u, o, m); });
     engine.setAssetReader([am = a->activity->assetManager](const std::string& n, std::vector<uint8_t>& out) {
         std::string s;
         if (!assets::safeName(n) || !asset(am, "game/" + n, s)) return false;

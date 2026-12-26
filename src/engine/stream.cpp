@@ -315,6 +315,7 @@ int Engine::streamWood(double x, double z) const {
 float Engine::streamHeight() const { return world_ ? world_->y : 0; }
 
 void Engine::defineStream() {
+    downloadApi(vmp.get());
     // stream_world(folder, y=0, reach=60000, detail=1, houses=6000, walls=None, windows=None, towers=None, tower_windows=None, wall_size=12, light=1, lamps=False, woods=False, keep_out=[], shadow=True, wait=False) -> bool; stream_world(None) ends it
     vmp->defineNative("stream_world", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const Value where = argOrKw(argc, a, 0, k, "folder");

@@ -1,6 +1,7 @@
 // Editor of VX Engine – core: main window, menu, toolbar, hierarchy, dialogs, status bar,
 // undo/redo, Play/Pause/Step, scenes, prefabs, vector icons.
 #include "editor.h"
+#include "net.h"
 #include "editor_rows.h"
 #include "editor_film.h"
 #include "editor_settings.h"
@@ -741,6 +742,7 @@ void Editor::startPlay() {
     play->traceVisual(true);
     play->setAssetReader(reader());
     play->setSaves(savesFolder(exporter::Options::of(proj).package));
+    play->setDownloads(savesFolder(exporter::Options::of(proj).package) + "/downloads", [](const std::string& u, std::string& o, uint64_t m) { return fetch(u, o, m); });
     std::string e = play->loadProject(proj, false, sceneName);
     if (!e.empty()) log("Error: " + e);
     sound->open(&play->mixer());

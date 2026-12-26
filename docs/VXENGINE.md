@@ -281,6 +281,23 @@ y = ground.height_at(10, 5)
 * `spawn("water", x, y, z, size, waves, wave_length, wave_dir, foam, clear)`; `clear` is how many metres deep one can see. Dynamic bodies float: `floats=1` lies in the water up to
   its half, `0` sinks. `e.in_water` says how much of a body is under water (0 … 1); a character swims.
 
+Files that lie in the project folder but do not belong to the finished game are named in `"settings": {"leave_out": ["models/old.glb"]}`: an export leaves them out.
+
+## Files from the internet
+
+A game may bring pictures, sounds and data in while it runs, for example a map that would be too large for an app. The project names the hosts, `"settings": {"internet": ["example.com"]}`; everything else is refused.
+
+```python
+if on_phone() and download_state()["here"]:
+    download("https://example.com/map/3_4.jpg", "map/3_4.jpg")     # goes on in the background, four at a time
+if downloaded("map/3_4.jpg"):
+    sprite("map/3_4.jpg", 0, 0, 200, 200)                          # from now on it is a file of the project, stream_world() reads it too
+print(download_state())       # {"here", "waiting", "done", "failed", "bytes", "error"}
+download_stop()               # what waits is forgotten, what is there stays
+```
+
+Only https, no other port, only names that end in jpg, jpeg, png, webp, hdr, ogg, mp3, wav, json, txt, csv, bin or glb, at most 64 MB a file. The files lie in a folder of the game (Android: its own storage, removed with the app). An exported Android game asks for the right to use the internet only when its project names hosts.
+
 ## Physics
 
 * Bodies: `body="dynamic"`, `"static"`, `"kinematic"` (moved by the script, pushes others) or `"character"` (walks, climbs steps, never tips over).

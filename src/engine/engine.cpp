@@ -1566,7 +1566,7 @@ bool Engine::readAsset(const std::string& name, std::vector<uint8_t>& out) {
     if (!assets::safeName(name)) return false;
     auto it = embedded.find(name);
     if (it != embedded.end()) { out.assign(it->second.begin(), it->second.end()); return true; }
-    return reader && reader(name, out);
+    return readDownloaded(name, out) || (reader && reader(name, out));
 }
 
 AssetReader Engine::files() const {
@@ -2177,6 +2177,7 @@ std::string Engine::loadProject(const Json& proj, bool edit, const std::string& 
         std::string sn = sceneName.empty() ? proj["settings"]["start_scene"].str("main") : sceneName;
         project = proj;
         this->sceneName = sn;
+        allowDownloads(proj["settings"]);
         embedded.clear();
         for (auto& [name, a] : proj["assets"].fields())
             if (a["data"].isStr()) embedded[name] = assets::base64Decode(a["data"].str());

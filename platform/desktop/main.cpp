@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "../../src/app/exporter.h"
+#include "net.h"
 #include "../../src/app/filmmaker.h"
 #include "../../src/app/project.h"
 #include "../../src/core/png.h"
@@ -287,6 +288,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     eng.setTouchUi(false);
     eng.setAssetReader(game ? game->read : project::folderReader(path));
     eng.setSaves(savesFolder(look.package));
+    eng.setDownloads(savesFolder(look.package) + "/downloads", [](const std::string& u, std::string& o, uint64_t m) { return fetch(u, o, m); });
     audio::Device snd;
     std::string loadError;
     r.patient = false;

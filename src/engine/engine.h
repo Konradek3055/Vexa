@@ -245,6 +245,10 @@ public:
     bool isEditMode() const { return editMode; }
     /** Touch screen: the virtual pad of use_pad() is drawn and handled (PC: keyboard/hardware gamepad). */
     void setTouchUi(bool on) { touchUi = on; }
+    /** Brings an address into `out`; "" or an error. Given by the platform, so that the engine itself knows no network. */
+    using Fetcher = std::function<std::string(const std::string& url, std::string& out, uint64_t most)>;
+    /** A game may download files into this folder from the hosts that its project names, see download.cpp. */
+    void setDownloads(const std::string& folder, Fetcher f);
     /** One frame: dt in seconds, screen size in pixels. */
     void frame(float dt, int width, int height, const Input& in);
     const FrameData& frameData() const { return fd; }
@@ -474,6 +478,11 @@ private:
     std::shared_ptr<Stream> world_;                                         // a country that is read piece by piece, see stream_world()
     std::vector<int> streamQuads, streamTex, streamMesh, mapWanted;                    // its meshes of the ground; places among pictures and meshes that are free again
     void defineStream();
+    struct Downloads;
+    std::shared_ptr<Downloads> loads;                                       // files a game brings from the internet, see download()
+    void downloadApi(vx::VM* vmp);
+    void allowDownloads(const Json& settings);
+    bool readDownloaded(const std::string& name, std::vector<uint8_t>& out) const;
     void buildStream();
     void giveBack(StreamTile& t);
     int streamWood(double x, double z) const;

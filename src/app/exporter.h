@@ -24,6 +24,7 @@ struct Options {
     bool intro = true;                                                // the sign of Vexa before the game (Windows, Linux)
     int parts = 0;                                                    // Windows, Linux: 0 by the size (a folder from 100 MB), 1 one file, 2 a folder
     int texture = 0;                                                  // no picture is larger than this many pixels on a side; 0: as they are, on phones 2048
+    bool internet = false;                                            // the project names hosts for download(): Android asks for the right to use the internet
     bool upscalers = false;                                           // Windows: FSR, XeSS and DLSS in Engine/Upscalers beside the game
     static Options of(const Json& project);
     Json json() const;

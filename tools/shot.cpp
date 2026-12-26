@@ -61,6 +61,14 @@ static int run(int argc, char** argv) {
     const std::string src = ss.str(), path = argv[1], dir = path.substr(0, path.find_last_of("/\\") + 1);
     vxe::Engine eng;
     if (const char* k = getenv("VXE_SAVES")) eng.setSaves(k);
+    // tests of download(): every address gives this file, "missing" in it gives an error
+    if (const char* k = getenv("VXE_DOWNLOADS"))
+        eng.setDownloads(k, [](const std::string& url, std::string& out, uint64_t) {
+            if (url.find("missing") != std::string::npos) return std::string("The server does not have this file");
+            const char* f = getenv("VXE_NET_FILE");
+            if (std::ifstream in(f ? f : "", std::ios::binary); in) out.assign(std::istreambuf_iterator<char>(in), {}); else out = url;
+            return std::string();
+        });
     if (const char* k = getenv("VXE_WORK")) eng.vm().limits.instructionsPerRun = std::atoll(k);        // long simulations in one frame
     if (const char* k = getenv("VXE_TOUCH")) eng.setTouchUi(atoi(k) != 0);
     vxe::AssetReader files = [dir](const std::string& n, std::vector<uint8_t>& out) {
@@ -97,7 +105,6 @@ static int run(int argc, char** argv) {
     {
         vxe::SceneRenderer r(*dev);
         r.quality = vxe::Quality::of(q);
-        if (getenv("VXE_PHONE")) { r.quality = r.quality.forPhone(); r.phone = true; }
         if (getenv("VXE_HURRY")) r.patient = false;
         if (const char* k = getenv("VXE_ROOM")) r.room = (size_t)atoi(k) << 20;           // megabytes for pictures of surfaces
         if (getenv("VXE_DRAW_ALL")) r.hide = false;                       // also what stands behind walls: the picture has to be the same
