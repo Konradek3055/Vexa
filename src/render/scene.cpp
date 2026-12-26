@@ -366,7 +366,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.partDepth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.partDepth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -2173,9 +2173,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         } else full("reflectPs", {v.depth, v.normal, v.last}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
         // rough surfaces have one ray for a pixel: neighbours help
         const auto& m = v.reflect->d;
+        std::swap(v.mirrorCalm, v.mirrorLast);
+        const bool kept = v.mirrorLast && !exact;
         if (!v.mirrorCalm) v.mirrorCalm = dev.texture({m.w, m.h, COLOR, 1, 1, SAMPLED | TARGET, false, "reflections: smooth"});
-        const float c[16] = {1 / (float)m.w, 1 / (float)m.h, exact ? 2.2f : 1.6f};
-        full("mirrorCalmPs", {v.depth, v.normal, v.reflect}, c, sizeof c, {v.mirrorCalm}, COLOR, Blend::Off, "reflections: smooth");
+        const float c[16] = {1 / (float)m.w, 1 / (float)m.h, exact ? 2.2f : 1.6f, kept ? 0.88f : 0.0f};
+        std::vector<View> in(16);
+        in[0] = v.depth; in[1] = v.normal; in[2] = v.reflect; in[3] = v.motion; in[7] = kept ? v.mirrorLast : black;
+        full("mirrorCalmPs", in, c, sizeof c, {v.mirrorCalm}, COLOR, Blend::Off, "reflections: smooth");
     }
 
     // ---- light

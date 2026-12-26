@@ -381,7 +381,7 @@ float4 reflectPs(Full i) : SV_Target {
 }
 
 /** Smooths the reflections of rough surfaces, the more the rougher. T0 depth, T1 normals and roughness, T2 the reflections; A.xy one pixel, A.z how far. */
-float4 mirrorCalmPs(Full i) : SV_Target {
+float4 mirrorSmooth(Full i) {
     const float4 here = T2.SampleLevel(Point, i.uv, 0), nr = T1.SampleLevel(Point, i.uv, 0);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     if (d0 <= 0.0 || nr.w <= 0.08 || here.a <= 0.0) return here;
@@ -401,6 +401,23 @@ float4 mirrorCalmPs(Full i) : SV_Target {
         weight += w;
     }
     return weight > 1e-5 ? sum / weight : here;
+}
+/** ... and over time: a ray that finds something in one picture and nothing in the next would flicker, most of all in curved metal. T3 motion, T7 the result of the last picture; A.w how much of it stays. */
+float4 mirrorCalmPs(Full i) : SV_Target {
+    const float4 now = mirrorSmooth(i);
+    if (A.w <= 0.0) return now;
+    const float2 uv = i.uv - T3.SampleLevel(Point, i.uv, 0).xy;
+    if (any(uv < 0.0) || any(uv > 1.0) || T0.SampleLevel(Point, i.uv, 0).r <= 0.0) return now;
+    // nothing is kept that does not lie near by in this picture
+    float4 lo = now, hi = now;
+    [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) {
+        const float4 q = T2.SampleLevel(Point, i.uv + float2(x, y) * A.xy * 1.5, 0);
+        lo = min(lo, q); hi = max(hi, q);
+    }
+    const float4 last = clamp(T7.SampleLevel(Clamp, uv, 0), lo, hi);
+    // what is bright counts less: single sparks do not stay for long
+    const float a = A.w / (1.0 + luma(last.rgb)), b = (1.0 - A.w) / (1.0 + luma(now.rgb));
+    return (last * a + now * b) / (a + b);
 }
 
 // ---- haze lit by the sun, with shafts of light: T0 depth, SunShadow; A.x steps, A.y reach
