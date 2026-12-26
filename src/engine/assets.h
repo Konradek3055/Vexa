@@ -28,6 +28,9 @@ struct TextureData {
     bool deep = false;     // a normal map with heights in the fourth channel
     bool nearest = false;  // pixel art: no smoothing
     bool steps = false;    // the picture of a surface: a small version may be shown until the large one is needed and ready
+    // A tile of a streamed world: its pixels are given away as soon as the card has them. there: it is on the card; lost: the card had to forget it, it has to be read again; mean: its average colour, as light
+    bool once = false, there = false, lost = false;
+    float mean[3] = {1, 1, 1};
     bool drawn = false;    // a canvas: no pixels here, the card draws it (FrameData::canvases)
 };
 

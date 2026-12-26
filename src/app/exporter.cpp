@@ -533,7 +533,7 @@ std::string files(const Json& project, const fs::path& path, const Options& o, i
     };
     for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const std::string leaf = u8(it->path().filename());
-        if (it->is_directory(ec)) { if (it.depth() > 6 || leaf[0] == '.' || (it.depth() == 0 && leaf == "build")) it.disable_recursion_pending(); continue; }
+        if (it->is_directory(ec)) { if (it.depth() > 6 || leaf[0] == '.' || (it.depth() == 0 && leaf == "build") || project::isCountry(it->path())) it.disable_recursion_pending(); continue; }
         const std::string rel = u8(fs::relative(it->path(), root, ec)), kind = project::assetKind(rel), e = assets::ext(rel);
         std::string name = rel;
         std::replace(name.begin(), name.end(), '\\', '/');
@@ -937,7 +937,7 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
         std::error_code no;
         uint64_t all = 0;
         for (auto it = fs::recursive_directory_iterator(path.parent_path(), fs::directory_options::skip_permission_denied, no); !no && it != fs::recursive_directory_iterator(); it.increment(no)) {
-            if (it->is_directory(no)) { if (const std::string leaf = u8(it->path().filename()); it.depth() > 6 || leaf[0] == '.' || (it.depth() == 0 && leaf == "build")) it.disable_recursion_pending(); }
+            if (it->is_directory(no)) { if (const std::string leaf = u8(it->path().filename()); it.depth() > 6 || leaf[0] == '.' || (it.depth() == 0 && leaf == "build") || project::isCountry(it->path())) it.disable_recursion_pending(); }
             else if (project::assetKind(u8(it->path().filename())) != "") all += it->file_size(no);
         }
         folder = all > 100ull << 20;
@@ -972,6 +972,8 @@ std::unique_ptr<Carried> carried() {
     auto z = std::make_shared<ZipReader>();
     std::string s;
     if (!z->open(selfPath())) return nullptr;
+    // what stream_world() reads is not packed: its folder lies beside the program
+    const auto beside = [next = project::folderReader(selfPath())](const std::string& n, std::vector<uint8_t>& out) { return n.find('/') != std::string::npos && assets::safeName(n) && next(n, out); };
     auto c = std::make_unique<Carried>();
     if (std::string player; z->read("player.json", player)) {
         // the game lies in packs beside the program
@@ -1008,9 +1010,9 @@ std::unique_ptr<Carried> carried() {
                 p->of[n].push_back({pack->second, q.substr(cut + 1)});
             }
         } catch (std::exception&) { lacks(std::string("game") + PACK); return c; }
-        c->read = [p](const std::string& n, std::vector<uint8_t>& out) {
+        c->read = [p, beside](const std::string& n, std::vector<uint8_t>& out) {
             const auto it = p->of.find(n);
-            if (it == p->of.end()) return false;
+            if (it == p->of.end()) return beside(n, out);
             out.clear();
             std::string d;
             for (auto& [i, e] : it->second) {
@@ -1023,7 +1025,7 @@ std::unique_ptr<Carried> carried() {
     }
     if (!z->read("game.vxp", s)) return nullptr;
     try { c->project = Json::parse(s); } catch (std::exception&) { return nullptr; }
-    c->read = [z, one = std::make_shared<std::mutex>()](const std::string& n, std::vector<uint8_t>& out) { const std::lock_guard<std::mutex> l(*one); std::string d; if (!z->read(n, d)) return false; out.assign(d.begin(), d.end()); return true; };
+    c->read = [z, beside, one = std::make_shared<std::mutex>()](const std::string& n, std::vector<uint8_t>& out) { const std::lock_guard<std::mutex> l(*one); std::string d; if (!z->read(n, d)) return beside(n, out); out.assign(d.begin(), d.end()); return true; };
     return c;
 }
 

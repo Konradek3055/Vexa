@@ -88,9 +88,12 @@ void Engine::buildCover() {
     const float up = std::tan(fov * 0.5f * 0.0174533f), wide = std::sqrt(1 + up * up * (1 + (float)(fd.width * fd.width) / (float)std::max(1, fd.height * fd.height))), edge = 1 / wide, side = std::sqrt(std::max(0.0f, 1 - edge * edge));
     for (int iz = std::max(0, tz - r); iz <= std::min(c.h - 1, tz + r); iz++) for (int ix = std::max(0, tx - r); ix <= std::min(c.w - 1, tx + r); ix++) {
         const uint8_t what = c.tiles[(size_t)iz * (size_t)c.w + (size_t)ix];
-        const int set = what & 7;
+        int set = what & 7;
+        bool real = false;
+        // where there are real pictures of the ground, they say where the woods are, and real houses stand there
+        if (const int wood = streamWood((ix + 0.5) * c.tile + c.x, (iz + 0.5) * c.tile + c.z); wood >= 0) set = wood, real = true;
         if (!set) continue;
-        const V3 at((float)((ix + 0.5) * c.tile + c.x - fd.origin[0]), c.heights[(what >> 5) & 7], (float)((iz + 0.5) * c.tile + c.z - fd.origin[1]));
+        const V3 at((float)((ix + 0.5) * c.tile + c.x - fd.origin[0]), real ? streamHeight() : c.heights[(what >> 5) & 7], (float)((iz + 0.5) * c.tile + c.z - fd.origin[1]));
         const V3 d = at - camPos;
         const float flat = std::sqrt(d.x * d.x + d.z * d.z);
         if (flat > c.reach) continue;

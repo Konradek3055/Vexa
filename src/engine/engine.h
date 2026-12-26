@@ -37,6 +37,7 @@ struct MeshData {
     int version = nextVersion();   // another number for every content: what is on the GPU is found by it
     V3 bmin{-0.5f, -0.5f, -0.5f}, bmax{0.5f, 0.5f, 0.5f};
     Color tint{1, 1, 1, 1};        // the average of the colours of the corners
+    bool plain = false;            // it needs no simpler versions: a tile of a streamed world
     bool keepBorder = false;       // a part of something larger: its simpler versions keep the edge, so no gaps open
 };
 
@@ -120,6 +121,7 @@ struct FrameData {
     Color fogColor{0.75f, 0.85f, 0.95f};
     float fogNear = 40, fogFar = 160;
     std::vector<Item3D> items;
+    std::vector<int> wanted;                // pictures that will be needed soon: they go to the card although nothing shows them yet
     std::vector<Item3D> shadows;            // blob shadows (when there is no shadow map)
     bool shadowMap = true;                  // real shadows from the sun
     V3 shadowCenter;
@@ -465,6 +467,15 @@ private:
     std::shared_ptr<Cover> land_;                                           // what stands on the tiles of a wide country, see cover()
     float coverGlow = 0;
     void defineCover();
+    struct Stream;
+    struct StreamTile {};
+    std::shared_ptr<Stream> world_;                                         // a country that is read piece by piece, see stream_world()
+    std::vector<int> streamQuads, streamTex, streamMesh;                    // its meshes of the ground; places among pictures and meshes that are free again
+    void defineStream();
+    void buildStream();
+    void giveBack(StreamTile& t);
+    int streamWood(double x, double z) const;
+    float streamHeight() const;
     void buildCover();
     void sync();
     void physics(float dt);

@@ -1,0 +1,49 @@
+# stream_world(): a folder of tiles, some of which are missing or broken; the camera runs away and comes back, the world moves, and it is started and ended again
+def ok(c, what):
+    print(("ok   " if c else "FAIL ") + what)
+
+def fails(kind, *a, **k):
+    try:
+        stream_world(*a, **k)
+    except kind:
+        return True
+    return False
+
+n = 0
+x = 0.0
+
+def start():
+    ok(stream_world("nothing") is False, "a folder that is not there")
+    ok(stream_world("../land") is False, "a folder outside the project")
+    ok(fails(FileNotFoundError, "land", walls="nothing.png"), "a picture that is not there")
+    ok(fails(ValueError, "land", keep_out=[[1, 2]]), "keep_out")
+    ok(stream_world("land", y=1, houses=400, reach=1000, wait=True, woods=True, lamps=True, keep_out=[[-1000, 0, 10]]), "it starts")
+    ok(stream_state()["ready"] == 0, "nothing is there at once")
+
+cover_glow(1)
+
+def update(dt):
+    global n, x
+    n += 1
+    camera(x, 40, 60, x, 0, 0)
+    if n == 4:
+        s = stream_state()
+        ok(s["waiting"] == 0, "all is there")
+        ok(s["ready"] >= 2, "the pictures and the houses")
+        ok(s["memory"] > 0, "they need memory")
+    if n == 6:
+        world_origin(1000, -500)
+    if n == 8:
+        world_origin(0, 0)
+        x = 5e6
+    if 10 < n < 40:
+        x = -x
+    if n == 40:
+        x = 0.0
+        stream_world(None)
+        ok(stream_state()["ready"] == 0, "it is gone")
+    if 42 < n < 60:
+        stream_world("land", houses=100)
+    if n == 80:
+        stream_world("land")
+        print("stream: done")

@@ -728,7 +728,7 @@ static std::vector<std::pair<std::string, std::string>> filesIn(const fs::path& 
     for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); it != fs::recursive_directory_iterator() && count < 3000; it.increment(ec)) {
         if (ec) break;
         const std::string leaf = utf8(it->path().filename());
-        if (it.depth() > 5 || (!leaf.empty() && leaf[0] == '.')) { it.disable_recursion_pending(); continue; }
+        if (it.depth() > 5 || (!leaf.empty() && leaf[0] == '.') || (it->is_directory(ec) && project::isCountry(it->path()))) { it.disable_recursion_pending(); continue; }
         if (!it->is_regular_file(ec)) continue;
         count++;
         const std::string rel = utf8(it->path().lexically_relative(root).generic_u8string()), kind = project::assetKind(rel);

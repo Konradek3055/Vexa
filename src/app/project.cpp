@@ -185,6 +185,11 @@ Json instancePrefab(Json& proj, const std::string& name, V3 at, const std::strin
     return added;
 }
 
+bool isCountry(const std::filesystem::path& folder) {
+    std::error_code e;
+    return std::filesystem::is_regular_file(folder / "map.json", e) && (std::filesystem::is_directory(folder / "g0", e) || std::filesystem::is_directory(folder / "g1", e));
+}
+
 AssetReader folderReader(const std::string& projectPath) {
     std::string dir = assets::dirOf(projectPath);
     AssetReader r = [dir](const std::string& n, std::vector<uint8_t>& out) {

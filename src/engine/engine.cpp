@@ -795,6 +795,7 @@ void Engine::bind() {
 
     bindWorld();
     defineCover();
+    defineStream();
     bindFilm();
     bindWalk();
     bindSaves();
@@ -2614,6 +2615,7 @@ void Engine::animate(Entity* e, float step) {
 
 void Engine::build3D() {
     fd.items.clear();
+    fd.wanted.clear();
     fd.puffs.clear();
     fd.shadows.clear();
     fd.bones.clear();
@@ -2815,6 +2817,7 @@ void Engine::build3D() {
             }
         }
     }
+    buildStream();
     buildCover();
     // Shadows: a blob under the object on the nearest surface below (when there is no shadow map)
     if (!shadowsOn) {

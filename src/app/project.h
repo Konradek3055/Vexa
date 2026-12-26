@@ -2,6 +2,7 @@
 #pragma once
 
 #include <functional>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,7 @@ std::string sourceName(const std::string& projectPath, const std::string& file);
 double changedAt(const std::string& file);
 /** Kind of an asset by its extension: model (what the engine reads itself), source (a model that is converted on the way in), unity, image, sound, script, other. */
 std::string assetKind(const std::string& name);
+bool isCountry(const std::filesystem::path& folder);              // the files of stream_world(): far too many to be listed or packed one by one
 }  // namespace project
 
 /**

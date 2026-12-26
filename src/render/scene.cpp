@@ -502,7 +502,7 @@ void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
     }
     for (size_t i = 0; i < own->meshes.size() && i < meshes.size(); i++) {
         Mesh& g = own->meshes[i];
-        if (!g.verts || g.simple || g.version != meshes[i].version) continue;
+        if (!g.verts || g.simple || meshes[i].plain || g.version != meshes[i].version) continue;
         g.simple = true;
         if (g.count < 600) continue;
         job.mesh = (int)i;
@@ -589,7 +589,8 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     if (i < 0 || i >= (int)t.size()) return nullptr;
     TextureData& td = t[(size_t)i];
     if (td.drawn) return canvas(i, t);
-    if (td.w < 1 || td.h < 1 || td.rgba.size() < (size_t)td.w * (size_t)td.h * 4) return nullptr;
+    if (td.once && td.rgba.empty()) { if (!onCard.count(td.version)) { td.there = false; td.lost = true; return nullptr; } }
+    else if (td.w < 1 || td.h < 1 || td.rgba.size() < (size_t)td.w * (size_t)td.h * 4) return nullptr;
     if ((int)own->textures.size() <= i) own->textures.resize((size_t)i + 1);
     Tex& g = own->textures[(size_t)i];
     if (g.t && g.version == td.version && g.turn == cardTurn && !(patient && (g.less || (whole && td.steps)))) return g.t;
@@ -597,6 +598,7 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
         if (g.t && g.version == td.version) {}                                      // it was replaced since: the same user
         else { letGo(g); it->second.users++; }
         g.t = it->second.t; g.version = td.version; g.less = it->second.less; g.turn = cardTurn;
+        td.there = true;
         own->prepared.erase(i);
         if (whole && it->second.full) it->second.wish = 0;                          // seen as it is
         if (g.less && patient) { refine(i, td); g.t = it->second.t; g.less = it->second.less; g.turn = cardTurn; }
@@ -631,6 +633,8 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     c.less = less;
     if (mostLess(td)) { c.full = (size_t)td.w * (size_t)td.h * (blocks ? 1 : 4) * 4 / 3; steppedBytes += c.full >> (less * 2); }
     spent += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    td.there = true;
+    if (td.once) td.rgba = std::vector<uint8_t>();
     return g.t;
 }
 
@@ -1205,6 +1209,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         if (m.kind == 4 && fd.panorama) t.color = {fd.panorama->ground[0], fd.panorama->ground[1], fd.panorama->ground[2], 1};
         if (m.pattern > 0) t.pattern = lin(m.patColor, m.patColor.a);
         const int color = rayLayer(m.kind == 1 ? m.texFar : m.texAlbedo, textures), glow = m.kind == 1 ? -1 : rayLayer(m.texEmissive, textures);
+        if (color < 0 && m.texAlbedo >= 0 && (size_t)m.texAlbedo < textures.size() && textures[(size_t)m.texAlbedo].once) { const float* c = textures[(size_t)m.texAlbedo].mean; t.color.x *= c[0]; t.color.y *= c[1]; t.color.z *= c[2]; }
         t.emissive = {m.emissive.r * 2 + t.color.x * it.emissive * 2, m.emissive.g * 2 + t.color.y * it.emissive * 2, m.emissive.b * 2 + t.color.z * it.emissive * 2, m.alpha == 1 ? m.cutoff : -1};
         if (unlit) { t.emissive.x += t.color.x; t.emissive.y += t.color.y; t.emissive.z += t.color.z; t.color.x = t.color.y = t.color.z = 0; }
         const int shine = m.kind == 1 ? -1 : rayLayer(m.texMR, textures), bumps = m.kind == 1 ? -1 : rayLayer(m.texNormal, textures);
@@ -1536,6 +1541,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             keepRoom();
             for (size_t t = 0; t < textures.size() && t < own->textures.size(); t++) if (own->textures[t].t && textures[t].steps && own->textures[t].version == textures[t].version) step((int)t, textures[t]);
         } else enough.clear();
+        for (int t : fd.wanted) texture(t, textures);
         if (patient) { if (fresh.size() > 1) ready_(fresh, textures); }
         else if (!fresh.empty()) {
             // nothing is shown bare: what wears a picture that is still on its way is left out

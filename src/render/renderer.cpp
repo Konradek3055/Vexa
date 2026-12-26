@@ -649,6 +649,7 @@ GLuint Renderer::texture(int i, std::vector<TextureData>& t) {
     GpuTex& g = gtex[i];
     TextureData& td = t[i];
     if (g.id && g.version == td.version) return g.id;
+    td.there = true;
     if (!g.id) glGenTextures(1, &g.id);
     glBindTexture(GL_TEXTURE_2D, g.id);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

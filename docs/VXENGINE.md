@@ -149,7 +149,7 @@ Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbo
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
 haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, navigation, navigation_changed, find_path, nearest_place, save_game, load_game, saved_games, delete_game, scene_state, restore_scene, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
-use_pad, key, mouse, mouse_lock, stick, canvas, ground_look, cover, cover_glow, fullscreen, change_sound, sfx, tone, music, stop_music, time, after, every, every_frame, every_draw, not_every, frame_number, game_speed, escape_quits, quit_game, camera_view, tween, cancel, Behaviour, Vec3.
+use_pad, key, mouse, mouse_lock, stick, canvas, ground_look, cover, cover_glow, stream_world, stream_state, fullscreen, change_sound, sfx, tone, music, stop_music, time, after, every, every_frame, every_draw, not_every, frame_number, game_speed, escape_quits, quit_game, camera_view, tween, cancel, Behaviour, Vec3.
 
 * An object may have several behaviours: `script` is `"Health, Inventory"`; `e.behaviour("Health")` gives one of them (or `None`).
 * `every_frame(f)` and `every_draw(f)` call `f(dt)` and `f()` beside the `update` and `draw` of the game: for modules that need no line in `main.vx`. Methods of a behaviour end with its object.
@@ -407,7 +407,29 @@ the picture (lossless, grey) is one tile of the ground, here 128 m wide; `x`, `z
 * Nothing of this is an object of the scene, so a million tiles cost nothing until the camera comes near. `cover(None)` takes all of it away.
 * `cover_glow(strength)`: how brightly the glowing parts of these models shine, for lit windows at night.
 
+### A country that is larger than the memory
+
+`stream_world("land", y=0, reach=60000, houses=6000, walls="facade.jpg", windows="lit.jpg", wall_size=12, woods=False, keep_out=[])` shows a folder of small files as one ground, with
+the houses that stand on it. They are read beside the game, the nearest first; a coarse picture is shown until the finer ones over it are ready, and what the camera has left is given back.
+A game with a hundred gigabytes of ground needs a few hundred megabytes of memory. It says `False` when there is no such folder, so a game can do without it; `stream_world(None)` ends it.
+
+| File | What is in it |
+|---|---|
+| `land/map.json` | `{"x": 0, "z": 0, "width": 200000, "height": 100000, "tile": 2048, "levels": 5, "points": 1024, "border": 16}`: the north-west corner, the size in metres, metres of one of the finest pictures, how many sizes there are, points of a picture along its side, and how many of them are a border that also shows a little of its neighbours. `"blank": 255`: white parts lie outside of the country and show nothing |
+| `land/g0/12_34.jpg` | the finest picture of column 12 from the west and row 34 from the north; `g1` has pictures of twice the width and height, `g2` of four times … Any may be missing: then the coarser one is seen |
+| `land/h/12_34.vxb` | houses on the ground of `g0/12_34`: `VXB1`, their number as uint32, then for each uint8 corners, uint8 roof (0 flat, 1 pitched), uint16 height in decimetres, and two uint16 for each corner: decimetres to the east and to the south of the corner of the tile. All little-endian |
+
+* `towers` and `tower_windows`: other walls for what is higher than 42 metres, for example glass. `light`: how bright the pictures are shown.
+* `lamps=True`: at night lamps shine along the streets, found in the pictures themselves; their strength is `cover_glow()`.
+* `houses`: how far they are seen; roofs look as the picture shows them from above. `windows` glows by `cover_glow()`.
+* `woods=True`: dark green places of the pictures are woods for `cover()` (its kind 1), and nothing else of `cover()` stands where there are pictures.
+* `keep_out=[[x, z, half], …]`: squares in which something better stands: no houses of the folder there.
+* `detail`: 2 loads finer pictures from twice the distance. `wait=True`: every picture of a film waits until all is there.
+* `stream_state()` → `{"ready": 72, "waiting": 3, "memory": 89.5}`: tiles, tiles that are still read, megabytes.
+
 A ground model with `ground` above 8 (a photograph from space, metres per pixel) gets fields, tracks and rows of crops between its pixels, and its night picture becomes street lamps.
+
+The folder of a country is not packed when a game is exported, and the editor does not list its files: put it beside the finished program.
 
 ## Mouse, gamepad, flight stick
 
