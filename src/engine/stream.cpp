@@ -82,7 +82,7 @@ struct Engine::Stream {
         const int kind = (int)(k >> 60), level = (int)(k >> 56) & 15, tx = (int)(k >> 28) & 0xFFFFFFF, tz = (int)k & 0xFFFFFFF;
         const std::string at = std::to_string(tx) + "_" + std::to_string(tz);
         std::vector<uint8_t> file;
-        if (kind == 1) return read(folder + "/h/" + at + ".vxb", file) && raise(file, tx, tz, t);
+        if (kind == 1) return read(folder + "/h/" + at + ".vxb", file) && raise(file, tx, tz, t, level > 0);
         std::string e;
         const std::string name = folder + "/g" + std::to_string(level) + "/" + at;
         if (!read(name + ".jpg", file) && !read(name + ".png", file)) return false;
@@ -196,7 +196,8 @@ struct Engine::Stream {
         }
         for (size_t i = 1; i + 1 < l.size(); i++) out.insert(out.end(), {(uint32_t)l[0], (uint32_t)l[i], (uint32_t)l[i + 1]});
     }
-    bool raise(const std::vector<uint8_t>& f, int tx, int tz, Tile& t) const {
+    /** large: only what is still seen from afar */
+    bool raise(const std::vector<uint8_t>& f, int tx, int tz, Tile& t, bool large) const {
         if (f.size() < 8 || memcmp(f.data(), "VXB1", 4)) return false;
         const auto u16 = [&](size_t at) { return (uint32_t)f[at] | (uint32_t)f[at + 1] << 8; };
         const uint32_t count = u16(4) | u16(6) << 16;
@@ -225,6 +226,7 @@ struct Engine::Stream {
             float area = 0;
             for (size_t c = 0; c < p.size(); c++) { const P2 &a = p[c], &b = p[(c + 1) % p.size()]; area += a.x * b.z - b.x * a.z; }
             if (area < 0) std::reverse(p.begin(), p.end());
+            if (large && high < 14 && std::fabs(area) < (high < 9 ? 1300.0f : 700.0f)) continue;                        // twice its square metres
             const uint32_t h = hash((uint32_t)(mid.x * 10) + (uint32_t)tx * 7919u, (uint32_t)(mid.z * 10) + (uint32_t)tz * 104729u);
             // plaster in quiet colours, some brick
             static const float PLASTER[8][3] = {{.90f, .87f, .80f}, {.84f, .82f, .78f}, {.92f, .84f, .66f}, {.86f, .76f, .66f}, {.78f, .80f, .80f}, {.93f, .91f, .88f}, {.72f, .52f, .42f}, {.80f, .84f, .76f}};
@@ -443,8 +445,10 @@ void Engine::buildStream() {
         for (int tz = std::max(0, hz - r); tz <= hz + r && tz * s.tile < s.height; tz++) for (int tx = std::max(0, hx - r); tx <= hx + r && tx * s.tile < s.width; tx++) {
             const float far = farTo(tx * s.tile, tz * s.tile, s.tile);
             if (far > s.houses) continue;
-            Stream::Tile* t = s.want(Stream::key(1, 0, tx, tz), far / (float)s.tile * 0.8f);
-            if (t->state != Stream::LIVE) continue;
+            // all houses near the camera, the large ones farther away: there a village is a part of the picture of the ground
+            const bool near_ = far < std::max(1500.0f, s.houses * 0.3f);
+            const Stream::Tile* t = s.want(Stream::key(1, near_ ? 0 : 1, tx, tz), far / (float)s.tile * 0.8f);
+            if (t->state != Stream::LIVE) { const Stream::Tile* other = s.known(Stream::key(1, near_ ? 1 : 0, tx, tz)); if (!other || other->state != Stream::LIVE) continue; t = other; }
             const Stream::Tile* ground = s.known(Stream::key(0, 0, tx, tz));
             for (int i = 0; i < 3; i++) {
                 if (t->mesh[i] < 0) continue;
@@ -456,6 +460,7 @@ void Engine::buildStream() {
                 it.color = it.mat.base;
                 it.mat.emissive.r *= coverGlow; it.mat.emissive.g *= coverGlow; it.mat.emissive.b *= coverGlow;
                 it.castShadow = s.shadow && far < 1500;
+                it.rays = far < 1200;
                 it.id = 7ull << 60 | (uint64_t)(uint32_t)tx << 30 | (uint64_t)(uint32_t)tz << 2 | (uint64_t)i;
                 fd.items.push_back(it);
             }
@@ -470,13 +475,14 @@ void Engine::buildStream() {
         if (s.wait) s.done.wait_for(l, std::chrono::seconds(20), [&] { return s.jobs.empty() && std::none_of(s.tiles.begin(), s.tiles.end(), [](const auto& t) { return t.second->state == Stream::READING; }); });
     }
     // what was read since the last frame gets its place: a few at a time, meshes go to the card at once
-    int meshes = 0;
+    int meshes = 0, pictures = 0;
     s.waiting = 0;
     for (auto it = s.tiles.begin(); it != s.tiles.end();) {
         Stream::Tile& t = *it->second;
         const int state = t.state;
-        if (state == Stream::READ && (s.wait || t.picture.w > 0 || meshes < 1)) {
+        if (state == Stream::READ && (s.wait || (t.picture.w > 0 ? pictures < 3 : meshes < 1))) {
             if (t.picture.w > 0) {
+                pictures++;
                 if (streamTex.empty()) { streamTex.push_back((int)texList.size()); texList.emplace_back(); }
                 t.tex = streamTex.back(); streamTex.pop_back();
                 texList[(size_t)t.tex] = std::move(t.picture);

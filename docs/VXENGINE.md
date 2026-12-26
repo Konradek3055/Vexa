@@ -421,7 +421,7 @@ A game with a hundred gigabytes of ground needs a few hundred megabytes of memor
 
 * `towers` and `tower_windows`: other walls for what is higher than 42 metres, for example glass. `light`: how bright the pictures are shown.
 * `lamps=True`: at night lamps shine along the streets, found in the pictures themselves; their strength is `cover_glow()`.
-* `houses`: how far they are seen; roofs look as the picture shows them from above. `windows` glows by `cover_glow()`.
+* `houses`: how far they are seen (beyond a third of it only the large ones, and rays do not see them); roofs look as the picture shows them from above. `windows` glows by `cover_glow()`.
 * `woods=True`: dark green places of the pictures are woods for `cover()` (its kind 1), and nothing else of `cover()` stands where there are pictures.
 * `keep_out=[[x, z, half], …]`: squares in which something better stands: no houses of the folder there.
 * `detail`: 2 loads finer pictures from twice the distance. `wait=True`: every picture of a film waits until all is there.

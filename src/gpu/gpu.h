@@ -126,6 +126,8 @@ public:
     virtual Buffer* buffer(BufUse use, size_t size, uint32_t stride, const void* data = nullptr, bool dynamic = false) = 0;
     /** New contents of a dynamic buffer. Draws of this frame recorded earlier keep what they had. */
     virtual void update(Buffer* b, const void* data, size_t size) = 0;
+    /** Fills a part of a buffer that is not dynamic. Nothing that is drawn yet may look at this part. */
+    virtual void fill(Buffer* b, size_t at, const void* data, size_t size) { (void)b; (void)at; (void)data; (void)size; }
     /** Replaces a part of a mip of a texture. */
     virtual void update(Texture* t, int mip, int layer, int x, int y, int w, int h, const void* data) = 0;
     /** Lives as long as the device. The first time the driver translates the shaders, which can take a while; may be asked from any thread. */

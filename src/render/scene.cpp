@@ -543,8 +543,8 @@ void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
     }
 }
 
-/** Large pictures in colour are kept in blocks on cards that read them: a quarter of the memory, and faster to look into. Normals and data stay exact. */
-static bool inBlocks(bool bc, const TextureData& t) { return bc && t.srgb && !t.nearest && t.w % 4 == 0 && t.h % 4 == 0 && (size_t)t.w * (size_t)t.h >= 512 * 512; }
+/** Large pictures in colour are kept in blocks on cards that read them: a quarter of the memory, and faster to look into; what is streamed comes too often for the work. Normals and data stay exact. */
+static bool inBlocks(bool bc, const TextureData& t) { return bc && t.srgb && !t.nearest && !t.once && t.w % 4 == 0 && t.h % 4 == 0 && (size_t)t.w * (size_t)t.h >= 512 * 512; }
 static std::vector<uint8_t> blocksOf(const std::vector<uint8_t>& px, int w, int h, int mips, bool alone) {
     size_t size = 0;
     for (int m = 0, a = w, b = h; m < mips; m++, a = std::max(1, a / 2), b = std::max(1, b / 2)) size += (size_t)((a + 3) / 4) * (size_t)((b + 3) / 4) * 16;
@@ -1118,7 +1118,7 @@ bool SceneRenderer::solid(SceneAssets::Mesh& g, const MeshData& md) {
 
 /** The small copy of a texture for the rays: its layer, -1 = none. */
 int SceneRenderer::rayLayer(int tex, std::vector<TextureData>& t) {
-    if (tex < 0 || tex >= (int)t.size() || t[(size_t)tex].w < 1 || t[(size_t)tex].rgba.empty()) return -1;
+    if (tex < 0 || tex >= (int)t.size() || t[(size_t)tex].w < 1 || t[(size_t)tex].once || t[(size_t)tex].rgba.empty()) return -1;
     auto& l = own->rayLayers;
     for (size_t i = 0; i < l.size(); i++) if (l[i].first == tex) { if (l[i].second != t[(size_t)tex].version && own->rayColors) { dev.destroy(own->rayColors); own->rayColors = nullptr; } l[i].second = t[(size_t)tex].version; return (int)i; }
     if (l.size() >= 256) return -1;
@@ -1140,14 +1140,20 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
     own->bent.clear();
     size_t bentPoints = 0;
     const size_t layersBefore = own->rayLayers.size();
-    if (own->rayTris.size() > (48u << 20)) {                  // full of shapes that no longer exist: begin again
-        for (Mesh& m : own->meshes) { dev.destroy(m.shape); m.shape = nullptr; m.hasTris = false; }
-        own->rayTris.clear();
-        own->rayTrisOnCard = SIZE_MAX;
+    if (own->rayTris.size() > (32u << 20)) {                  // is most of it of shapes that no longer exist? Begin again
+        size_t live = 0;
+        for (const Mesh& m : own->meshes) if (m.hasTris) live += (size_t)m.count / 3 * 7;
+        if (live < own->rayTris.size() / 2) {
+            for (Mesh& m : own->meshes) m.hasTris = false;
+            own->rayTris.clear();
+            own->rayTrisOnCard = 0;
+            dev.destroy(own->rayTriBuf);                     // frames that are on their way still read it
+            own->rayTriBuf = nullptr;
+        }
     }
     for (const Item3D& it : fd.items) {
         const size_t nth = (size_t)(&it - fd.items.data());
-        if (it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind == 2 || it.mat.kind == 3 || it.color.a <= 0.002f) continue;
+        if (!it.rays || it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || it.mat.kind == 2 || it.mat.kind == 3 || it.color.a <= 0.002f) continue;
         const bool clear = it.color.a < 0.999f || it.mat.alpha == 2 || it.mat.glass > 0.01f;                   // seen by rays that look into mirrors and through glass, and it takes a part of the sun
         const bool bends = it.boneOffset >= 0;
         const bool unlit = !it.lit || it.mat.unlit;
@@ -1175,8 +1181,9 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
             own->bent.push_back({b, bentNow});
             if (!bentNow) continue;
         }
-        if (bends ? !g.hasTris : !g.shape) {
-            if (!bends) { g.shape = dev.rayShape(g.verts, (int)(md.verts.size() / 8), g.index, g.count); if (!g.shape) continue; }
+        if (!g.hasTris || (!bends && !g.shape)) {
+            if (!bends && !g.shape) { g.shape = dev.rayShape(g.verts, (int)(md.verts.size() / 8), g.index, g.count); if (!g.shape) continue; }
+            if (!g.hasTris) {
             g.hasTris = true;
             g.rayTri = (uint32_t)(own->rayTris.size() / 7);
             auto normal = [](const float* n) {
@@ -1200,6 +1207,7 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
                 const V3 tu = e1 * v2 - e2 * v1;
                 const float dir[3] = {det < 0 ? -tu.x : tu.x, det < 0 ? -tu.y : tu.y, det < 0 ? -tu.z : tu.z};
                 own->rayTris.push_back((normal(dir) & ~1u) | (det < 0 ? 1u : 0u));
+            }
             }
         }
         const Material& m = it.mat;
@@ -1227,12 +1235,14 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         scene.push_back(r);
         things.push_back(t);
     }
-    if (own->rayTriBuf && own->rayTrisOnCard != own->rayTris.size()) { dev.destroy(own->rayTriBuf); own->rayTriBuf = nullptr; }
+    // what is new is written behind the rest: a streamed world brings something every moment
+    if (own->rayTriBuf && own->rayTris.size() * 4 > own->rayTriBuf->size) { dev.destroy(own->rayTriBuf); own->rayTriBuf = nullptr; }
     if (!own->rayTriBuf) {
-        static const uint32_t none[7] = {};
-        own->rayTriBuf = own->rayTris.empty() ? dev.buffer(BufUse::Storage, 28, 28, none) : dev.buffer(BufUse::Storage, own->rayTris.size() * 4, 28, own->rayTris.data());
-        own->rayTrisOnCard = own->rayTris.size();
+        const size_t room = std::max<size_t>(own->rayTris.size() / 7 * 3 / 2, 4096) * 28;
+        own->rayTriBuf = dev.buffer(BufUse::Storage, room, 28);
+        own->rayTrisOnCard = 0;
     }
+    if (own->rayTrisOnCard < own->rayTris.size()) { dev.fill(own->rayTriBuf, own->rayTrisOnCard * 4, &own->rayTris[own->rayTrisOnCard], (own->rayTris.size() - own->rayTrisOnCard) * 4); own->rayTrisOnCard = own->rayTris.size(); }
     // what rays see of a texture: as fine as there is room for all of them
     const size_t many = own->rayLayers.size();
     const int size = quality.rayLevel >= RaysUltra ? many <= 40 ? 1024 : many <= 128 ? 512 : 256 : quality.rayLevel >= RaysHigh && many <= 64 ? 512 : 256;

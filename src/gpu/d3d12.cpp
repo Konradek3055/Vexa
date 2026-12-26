@@ -71,7 +71,7 @@ struct Tex : Texture {
     std::map<uint32_t, uint32_t> targets;                       // mip, layer, read-only → place in the heap of targets
     bool window = false;
 };
-struct Buf : Buffer { ComPtr<ID3D12Resource> res; D3D12_GPU_VIRTUAL_ADDRESS at = 0; ID3D12Resource* in = nullptr; uint64_t offset = 0; };
+struct Buf : Buffer { ComPtr<ID3D12Resource> res; D3D12_GPU_VIRTUAL_ADDRESS at = 0; ID3D12Resource* in = nullptr; uint64_t offset = 0; bool filled = false; };
 struct Shape : RayShape { ComPtr<ID3D12Resource> res; };
 struct RayRoom { ComPtr<ID3D12Resource> res, scratch; uint64_t size = 0, scratchSize = 0; };
 struct Pipe : Pipeline { ComPtr<ID3D12PipelineState> p; bool lines = false; int strides = 0; Layout layout = Layout::None; };
@@ -362,6 +362,7 @@ public:
                 x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
                 x.Transition = {b->in, 0, D3D12_RESOURCE_STATE_COPY_DEST, use == BufUse::Storage ? READ : (D3D12_RESOURCE_STATES)((use == BufUse::Index ? D3D12_RESOURCE_STATE_INDEX_BUFFER : D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER) | (cap.rayQuery ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : 0))};
                 c->ResourceBarrier(1, &x);
+                b->filled = true;
             }
         } else if (data) update(b.get(), data, size);
         buffers.push_back(b.get());
@@ -376,6 +377,24 @@ public:
         memcpy(c.ptr + at, data, size);
         b->in = c.res.Get(); b->at = c.at + at; b->offset = at;
         b->version++;
+    }
+    void fill(Buffer* bb, size_t to, const void* data, size_t size) override {
+        auto* b = (Buf*)bb;
+        if (b->dynamic || to + size > b->size) throw std::runtime_error("fill() outside of a buffer");
+        if (!size) return;
+        const D3D12_RESOURCE_STATES seen = b->use == BufUse::Storage ? READ : (D3D12_RESOURCE_STATES)((b->use == BufUse::Index ? D3D12_RESOURCE_STATE_INDEX_BUFFER : D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER) | (cap.rayQuery ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : 0));
+        uint64_t at;
+        ID3D12GraphicsCommandList* c = uploads();
+        Chunk& r = room(size, 16, at);
+        memcpy(r.ptr + at, data, size);
+        D3D12_RESOURCE_BARRIER x = {};
+        x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        x.Transition = {b->in, 0, seen, D3D12_RESOURCE_STATE_COPY_DEST};
+        if (b->filled) c->ResourceBarrier(1, &x);
+        c->CopyBufferRegion(b->in, to, r.res.Get(), at, size);
+        x.Transition = {b->in, 0, D3D12_RESOURCE_STATE_COPY_DEST, seen};
+        c->ResourceBarrier(1, &x);
+        b->filled = true;
     }
     // ---- rays
     void built(ID3D12GraphicsCommandList* c, ID3D12Resource* r) { D3D12_RESOURCE_BARRIER x = {}; x.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; x.UAV.pResource = r; c->ResourceBarrier(1, &x); }

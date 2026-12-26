@@ -80,7 +80,7 @@ struct Material {
 };
 
 struct Item3D {
-    int mesh; M4 model; Color color; float emissive = 0; bool lit = true; Material mat{}; bool castShadow = true;
+    int mesh; M4 model; Color color; float emissive = 0; bool lit = true; Material mat{}; bool castShadow = true, rays = true;        // rays: it is seen by rays, in mirrors for example
     int boneOffset = -1, boneCount = 0;    // skinning: bone matrices in FrameData::bones
     uint64_t id = 0;                       // the same object in the next frame (for its motion)
     float depth = 0;                       // distance from the camera (sorting of transparent objects)

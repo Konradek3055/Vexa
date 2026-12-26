@@ -735,6 +735,19 @@ public:
         if (size) memcpy(c.mem.ptr() + at, data, size);
         b->buffer = c.buffer; b->offset = at; b->size = std::max<size_t>(size, 16); b->version++;
     }
+    void fill(Buffer* bb, size_t to, const void* data, size_t size) override {
+        auto* b = (Buf*)bb;
+        if (b->dynamic || to + size > b->size) die("fill() outside of a buffer");
+        if (!size) return;
+        VkDeviceSize at;
+        Chunk& c = room(size, 16, at);
+        memcpy(c.mem.ptr() + at, data, size);
+        VkBufferCopy r{at, to, size};
+        VkCommandBuffer up = uploads();
+        f.vkCmdCopyBuffer(up, c.buffer, b->buffer, 1, &r);
+        VkBufferMemoryBarrier mb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_SHADER_READ_BIT, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, b->buffer, 0, VK_WHOLE_SIZE};
+        f.vkCmdPipelineBarrier(up, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 1, &mb, 0, nullptr);
+    }
     void destroy(Texture* tt) override {
         if (!tt) return;
         auto* t = (Tex*)tt;
