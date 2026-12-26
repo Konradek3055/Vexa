@@ -22,11 +22,12 @@ public:
     /** Script event: "sfx:jump", "tone:440:0.2", "music:7:0.8", "music:stop". */
     void event(const std::string& e);
     /** Sound file from memory (shared bytes – many voices may play the same file). Returns the voice id or 0. */
-    int play(std::shared_ptr<const std::vector<uint8_t>> bytes, float volume, float pan, float pitch, bool loop, bool isMusic);
+    int play(std::shared_ptr<const std::vector<uint8_t>> bytes, float volume, float pan, float pitch, bool loop, bool isMusic, float muffle = 0);
     void stop(int id);
     /** Goes to a place in the file, in seconds. */
     void seek(int id, double seconds);
-    void set(int id, float volume, float pan, float pitch);
+    /** muffle: 0 clear … 1 as if behind a thick wall or kilometres away: only the low notes are left. */
+    void set(int id, float volume, float pan, float pitch, float muffle = 0);
     bool playing(int id);
     void stopAll();
     /** Fills a buffer: frames of stereo (float, interleaved L R). Called from the sound card's thread. */
@@ -40,6 +41,7 @@ private:
     int nextId = 1;
     float master = 0.9f;
     bool muted = false;
+    float held = 1;          // the limiter: how much everything is turned down, so that loud moments are not cut off
     // synthesiser (port of games/Synth.kt – sounds the same on phone and PC)
     struct Beep { double f0, f1; int len, wave, i = 0; double phase = 0; };
     std::vector<Beep> beeps;

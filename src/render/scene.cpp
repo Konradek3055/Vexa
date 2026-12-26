@@ -638,6 +638,9 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     return g.t;
 }
 
+/** Pictures are read a little sharper than a single frame could show: the frames after each other, moved by parts of a point, add up to it. */
+static float finer(int w, int outW, bool smooth) { return w < outW ? std::log2((float)w / (float)outW) - (smooth ? 1.0f : 0.0f) : smooth ? -0.8f : 0.0f; }
+
 /** How many of the largest versions nobody would see now. */
 int SceneRenderer::lessFor(int i, const TextureData& t) const {
     if (whole || (size_t)i >= enough.size()) return 0;
@@ -783,12 +786,14 @@ void SceneRenderer::ask(const TextureData& t, int less) {
                     } catch (const std::bad_alloc&) { s.data.clear(); }                         // then it is made when it is drawn, and that says what is wrong
                     std::lock_guard l(p->m);
                     p->bytes += s.data.size();
+                    p->asks[wantKey(t.version, less)] = p->turn;
                     p->made[wantKey(t.version, less)] = std::move(s);
                 });
             }
         });
     }
     std::lock_guard l(press->m);
+    press->asks[wantKey(t.version, less)] = press->turn;
     if (!press->asked.insert(wantKey(t.version, less)).second) return;
     if (less >= firstLess(t) && less) press->wanted.push_front({t, less}); else press->wanted.push_back({t, less});            // first something of everything
     press->wake.notify_one();
@@ -802,8 +807,25 @@ bool SceneRenderer::take(int version, SceneAssets::Small& out, int less) {
     press->bytes -= std::min(press->bytes, out.data.size());
     press->made.erase(it);
     press->asked.erase(wantKey(version, less));
+    press->asks.erase(wantKey(version, less));
     press->room.notify_one();
     return true;
+}
+/** What was made ready and nobody has asked for since: a streamed world leaves many such behind, and they may not take the room of what is wanted now. */
+void SceneRenderer::forget() {
+    if (!press) return;
+    std::lock_guard l(press->m);
+    press->turn++;
+    if (press->turn % 32) return;
+    for (auto it = press->made.begin(); it != press->made.end();) {
+        const auto a = press->asks.find(it->first);
+        if (a != press->asks.end() && press->turn - a->second < 180) { ++it; continue; }
+        press->bytes -= std::min(press->bytes, it->second.data.size());
+        press->asked.erase(it->first);
+        if (a != press->asks.end()) press->asks.erase(a);
+        it = press->made.erase(it);
+    }
+    press->room.notify_one();
 }
 
 /** Pictures on the card belong to everybody who shows the same one: the scene of the editor and the game that it starts. Nobody needs it now: it stays a while, for the next. */
@@ -1453,6 +1475,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (!ready) init();
     own = &a_;
     if (++drawn % 64 == 0) clearCard(600);
+    forget();
     if (!own->spare.empty() && drawn - own->spareSince > 600) { for (auto& [n, m] : own->spare) letGo(m); own->spare.clear(); }
     stats = Stats();
     const int outW = target->d.w, outH = target->d.h;
@@ -1547,7 +1570,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         fresh.erase(std::unique(fresh.begin(), fresh.end()), fresh.end());
         spent = 0;
         if (!patient) {
-            measure(fd, meshes, textures, py * (float)H * 0.5f, grow ? std::log2((float)W / (float)outW) - 0.3f : 0);
+            measure(fd, meshes, textures, py * (float)H * 0.5f, finer(W, outW, smooth));
             keepRoom();
             for (size_t t = 0; t < textures.size() && t < own->textures.size(); t++) if (own->textures[t].t && textures[t].steps && own->textures[t].version == textures[t].version) step((int)t, textures[t]);
         } else enough.clear();
@@ -1718,8 +1741,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     const float corner = std::sqrt(1 + 1 / (px * px) + 1 / (py * py));
     float begin = 0.1f;
     // the same scene, sun and lens as in the picture before? Then a map may stay where it is
-    const bool stays = !exact && kept.of == (const void*)own && kept.view == (const void*)&v && kept.cascades == cascades && kept.reach == reach && std::fabs(kept.corner - corner) < 1e-4f && (kept.sun - sun).len() < 1e-4f
-                       && kept.origin[0] == fd.origin[0] && kept.origin[1] == fd.origin[1];
+    const bool stays = !exact && kept.of == (const void*)own && kept.view == (const void*)&v && kept.cascades == cascades && kept.reach == reach && std::fabs(kept.corner - corner) < 1e-4f && (kept.sun - sun).len() < 1e-4f;
+    if (stays && (kept.origin[0] != fd.origin[0] || kept.origin[1] != fd.origin[1])) {                    // the zero of the scene has moved in its world: the maps go along with the ground
+        const V3 by((float)(fd.origin[0] - kept.origin[0]), 0, (float)(fd.origin[1] - kept.origin[1]));
+        for (int c = 0; c < 4; c++) { kept.m[c] = kept.m[c] * M4::translate(by); kept.center[c] = kept.center[c] - by; }
+    }
     if (!stays) for (int c = 0; c < 4; c++) kept.on[c] = false;
     kept.of = own; kept.view = &v; kept.cascades = cascades; kept.reach = reach; kept.corner = corner; kept.origin[0] = fd.origin[0]; kept.origin[1] = fd.origin[1]; kept.turn++;
     if (!stays) kept.sun = sun;
@@ -1843,7 +1869,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     const float a = std::max({fd.ambient.r, fd.ambient.g, fd.ambient.b, 0.01f});
     fb.ambient = {0.6f + 0.4f * fd.ambient.r / a, 0.6f + 0.4f * fd.ambient.g / a, 0.6f + 0.4f * fd.ambient.b / a, 0};
     for (float* c : {&fb.ambient.x, &fb.ambient.y, &fb.ambient.z}) *c *= std::min(a / 0.45f, 2.0f);
-    fb.ambient.w = grow ? std::log2((float)W / (float)outW) - 0.3f : 0;
+    fb.ambient.w = finer(W, outW, smooth);
     fb.fog = seenAs(fd, fd.fogColor, fd.fogNear);
     if (fd.realSky) {
         // a little light is left at night: moon and stars
@@ -1866,7 +1892,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.world = {fd.wet, fd.life, fd.rain, quality.level >= 1 && fd.life > 0 ? 1.0f : 0.0f};
     fb.airSun.w = quality.rayGlass ? 1.0f : 0.0f;
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
-    fb.origin = {fd.origin[0], 0, fd.origin[1], 0};
+    fb.origin = {(float)fd.origin[0], 0, (float)fd.origin[1], 0};
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, exact ? 4096.0f + (float)(v.now % 4096) : (float)(v.now % 64)};       // from 4096 on: a film
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
     const bool rooms = quality.probeRays && quality.rays, bounced = quality.rayBounce || quality.bounce || rooms, sunRays = quality.raySun && sunny && fd.shadowMap;

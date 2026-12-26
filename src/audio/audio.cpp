@@ -36,18 +36,21 @@ struct Voice {
     std::shared_ptr<const std::vector<uint8_t>> bytes;
     ma_decoder dec{};
     bool ok = false;
-    float vol = 1, pan = 0, pitch = 1;
+    float vol = 1, pan = 0, pitch = 1, muffle = 0;
+    float open = -1;                // the low-pass, smoothed: 1 lets everything through
+    float low[4] = {0, 0, 0, 0};    // its two stages, left and right
     float curL = -1, curR = -1;     // smoothing of the volume (no clicks while moving)
     bool loop = false, music = false, done = false;
     double frac = 0;
-    float prev[2] = {0, 0}, next[2] = {0, 0};
+    float at[4][2] = {};            // four frames of the file: what is played lies between the second and the third
     bool primed = false;
+    int past = 0;                   // frames after the end of the file
     double srcRate = RATE;
     ~Voice() { if (ok) ma_decoder_uninit(&dec); }
     bool readFrame(float* f) {
         ma_uint64 got = 0;
         if (ma_decoder_read_pcm_frames(&dec, f, 1, &got) != MA_SUCCESS || got == 0) {
-            if (!loop) return false;
+            if (!loop) { f[0] = f[1] = 0; return ++past < 3; }
             ma_decoder_seek_to_pcm_frame(&dec, 0);
             if (ma_decoder_read_pcm_frames(&dec, f, 1, &got) != MA_SUCCESS || got == 0) return false;
         }
@@ -143,7 +146,7 @@ void Mixer::event(const std::string& e) {
     }
 }
 
-int Mixer::play(std::shared_ptr<const std::vector<uint8_t>> bytes, float volume, float pan, float pitch, bool loop, bool isMusic) {
+int Mixer::play(std::shared_ptr<const std::vector<uint8_t>> bytes, float volume, float pan, float pitch, bool loop, bool isMusic, float muffle) {
     if (!bytes || bytes->empty()) return 0;
     auto v = std::make_unique<Voice>();
     v->bytes = bytes;
@@ -154,10 +157,13 @@ int Mixer::play(std::shared_ptr<const std::vector<uint8_t>> bytes, float volume,
     ma_decoder_get_data_format(&v->dec, nullptr, nullptr, &sr, nullptr, 0);
     v->srcRate = sr ? sr : RATE;
     v->vol = volume; v->pan = pan; v->pitch = std::max(0.25f, std::min(4.0f, pitch));
-    v->loop = loop; v->music = isMusic;
+    v->loop = loop; v->music = isMusic; v->muffle = std::clamp(muffle, 0.0f, 1.0f);
     std::lock_guard<std::mutex> g(mu);
     if (isMusic) for (auto& o : voices) if (o->music) o->done = true;
-    if (voices.size() >= 48) voices.erase(voices.begin());
+    if (voices.size() >= 64) {           // the oldest short sound makes room; loops and music only when there is nothing else
+        auto o = std::find_if(voices.begin(), voices.end(), [](auto& q) { return !q->loop && !q->music; });
+        voices.erase(o == voices.end() ? voices.begin() : o);
+    }
     v->id = nextId++;
     int id = v->id;
     voices.push_back(std::move(v));
@@ -175,7 +181,7 @@ void Mixer::seek(int id, double s) {
         ma_uint64 all = 0, to = (ma_uint64)(std::max(0.0, s) * v->srcRate);
         if (v->loop && ma_decoder_get_length_in_pcm_frames(&v->dec, &all) == MA_SUCCESS && all) to %= all;
         ma_decoder_seek_to_pcm_frame(&v->dec, to);
-        v->primed = false;
+        v->primed = false; v->past = 0;
     }
 }
 
@@ -191,9 +197,9 @@ double seconds(const std::vector<uint8_t>& file) {
     return rate ? (double)n / rate : 0;
 }
 
-void Mixer::set(int id, float volume, float pan, float pitch) {
+void Mixer::set(int id, float volume, float pan, float pitch, float muffle) {
     std::lock_guard<std::mutex> g(mu);
-    for (auto& v : voices) if (v->id == id) { v->vol = volume; v->pan = pan; v->pitch = std::max(0.25f, std::min(4.0f, pitch)); }
+    for (auto& v : voices) if (v->id == id) { v->vol = volume; v->pan = pan; v->pitch = std::max(0.25f, std::min(4.0f, pitch)); v->muffle = std::clamp(muffle, 0.0f, 1.0f); }
 }
 
 bool Mixer::playing(int id) {
@@ -218,21 +224,39 @@ void Mixer::mix(float* out, int frames) {
         if (v.done) continue;
         float tl = v.vol * std::min(1.0f, 1 - v.pan), tr = v.vol * std::min(1.0f, 1 + v.pan);
         if (v.curL < 0) { v.curL = tl; v.curR = tr; }
-        double step = v.srcRate / RATE * v.pitch;
+        const double step = v.srcRate / RATE * v.pitch;
+        // 20 kHz … 300 Hz; the share of the new sample in a one-pole low-pass
+        const float want = v.muffle <= 0.001f ? 1.0f : 1 - std::exp(-6.2831853f * 20000 * std::pow(0.015f, v.muffle) / RATE);
+        if (v.open < 0) v.open = want;
+        if (!v.primed) {
+            if (!v.readFrame(v.at[1]) || !v.readFrame(v.at[2]) || !v.readFrame(v.at[3])) { v.done = true; continue; }
+            v.at[0][0] = v.at[1][0]; v.at[0][1] = v.at[1][1];
+            v.primed = true;
+        }
         for (int i = 0; i < frames; i++) {
-            if (!v.primed) { if (!v.readFrame(v.prev) || !v.readFrame(v.next)) { v.done = true; break; } v.primed = true; }
             v.frac += step;
             while (v.frac >= 1.0) {
                 v.frac -= 1.0;
-                v.prev[0] = v.next[0]; v.prev[1] = v.next[1];
-                if (!v.readFrame(v.next)) { v.done = true; break; }
+                std::memmove(v.at[0], v.at[1], sizeof(float) * 6);
+                if (!v.readFrame(v.at[3])) { v.done = true; break; }
             }
             if (v.done) break;
-            float f = (float)v.frac;
+            const float f = (float)v.frac;
+            float s[2];
+            for (int c = 0; c < 2; c++) {        // a curve through four samples (Catmull-Rom): changed pitch stays clean
+                const float a = v.at[0][c], b = v.at[1][c], d = v.at[2][c], e = v.at[3][c];
+                s[c] = f == 0 ? b : b + 0.5f * f * (d - a + f * (2 * a - 5 * b + 4 * d - e + f * (3 * (b - d) + e - a)));
+            }
+            v.open += (want - v.open) * 0.002f;
+            if (v.open < 0.999f) for (int c = 0; c < 2; c++) {
+                v.low[c] += (s[c] - v.low[c]) * v.open;
+                v.low[c + 2] += (v.low[c] - v.low[c + 2]) * v.open;
+                s[c] = v.low[c + 2];
+            } else for (int c = 0; c < 4; c++) v.low[c] = s[c & 1];
             v.curL += (tl - v.curL) * 0.002f;
             v.curR += (tr - v.curR) * 0.002f;
-            out[i * 2] += (v.prev[0] + (v.next[0] - v.prev[0]) * f) * v.curL;
-            out[i * 2 + 1] += (v.prev[1] + (v.next[1] - v.prev[1]) * f) * v.curR;
+            out[i * 2] += s[0] * v.curL;
+            out[i * 2 + 1] += s[1] * v.curR;
         }
     }
     voices.erase(std::remove_if(voices.begin(), voices.end(), [](auto& v) { return v->done; }), voices.end());
@@ -281,9 +305,13 @@ void Mixer::mix(float* out, int frames) {
         out[i * 2 + 1] += v;
     }
     float m = muted ? 0 : master;
-    for (int i = 0; i < frames * 2; i++) {
-        float x = out[i] * m;
-        out[i] = x > 1 ? 1 : x < -1 ? -1 : x;   // hard limit (nothing outside the range)
+    // A limiter: when it all gets too loud everything is turned down for a moment, instead of cutting off the tops of the waves
+    for (int i = 0; i < frames; i++) {
+        const float l = out[i * 2] * m, r = out[i * 2 + 1] * m, top = std::max(std::fabs(l), std::fabs(r));
+        if (top * held > 0.985f) held = 0.985f / top;
+        out[i * 2] = l * held;
+        out[i * 2 + 1] = r * held;
+        held += (1 - held) * 0.00012f;           // back within a fifth of a second
     }
 }
 

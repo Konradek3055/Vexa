@@ -788,8 +788,9 @@ void Engine::bind() {
         auto bytes = soundBytes(vm.toStr(argOrKw(argc, a, 1, k, "name")));
         if (!bytes) return Value::num(0);
         float vol = (float)num(vm, argc, a, 2, k, "volume", 1);
-        int id = mix.play(bytes, 0, 0, (float)num(vm, 0, a, 9, k, "pitch", 1), vm.truthy(kw(k, "loop")), false);
-        if (id) { positional.push_back({id, e, vol, (float)num(vm, 0, a, 9, k, "range", 25)}); updatePositional(); }
+        const float pitch = (float)num(vm, 0, a, 9, k, "pitch", 1);
+        int id = mix.play(bytes, 0, 0, pitch, vm.truthy(kw(k, "loop")), false);
+        if (id) { positional.push_back({id, e, vol, (float)num(vm, 0, a, 9, k, "range", 25), pitch}); updatePositional(); }
         return Value::num(id);
     });
 
@@ -1335,11 +1336,14 @@ void Engine::bind() {
         return Value::nil();
     });
     def("loading", [this](VM& vm, int, Value*, const KwArgs*) { return tuple(vm, {ahead ? (double)ahead->p.done : 0.0, ahead ? (double)ahead->p.total : 0.0}); });
-    // world_origin(x, z): a world of many kilometres is moved back to zero now and then, because places far from it are not exact; clouds stay where they are when they are told
+    // world_origin(x, z): a world of many kilometres is moved so that the camera stays near zero, because places far from it are not exact; also in every frame, with what the player sits in. Clouds, smoke and the maps of shadows go along
     def("world_origin", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const double x = num(vm, argc, a, 0, k, "x", 0), z = num(vm, argc, a, 1, k, "z", 0);
         if (!std::isfinite(x) || !std::isfinite(z)) vm.fail("ValueError", "world_origin: x and z in metres");
-        fd.origin[0] = (float)std::clamp(x, -1e7, 1e7); fd.origin[1] = (float)std::clamp(z, -1e7, 1e7);
+        const double was[2] = {fd.origin[0], fd.origin[1]};
+        fd.origin[0] = std::clamp(x, -1e7, 1e7); fd.origin[1] = std::clamp(z, -1e7, 1e7);
+        const V3 by((float)(fd.origin[0] - was[0]), 0, (float)(fd.origin[1] - was[1]));
+        if (by.x != 0 || by.z != 0) for (Particle& p : parts) p.pos = p.pos - by;
         return Value::nil();
     });
     def("clouds", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.clouds = (float)std::clamp(num(vm, argc, a, 0, k, "amount", 0.5), 0.0, 1.0); return Value::nil(); });
@@ -1434,7 +1438,7 @@ void Engine::bind() {
         auto bytes = soundBytes(vm.toStr(argOrKw(argc, a, 0, k, "name")));
         if (!bytes) return Value::num(0);
         return Value::num(mix.play(bytes, (float)num(vm, argc, a, 1, k, "volume", 1), (float)num(vm, 0, a, 9, k, "pan", 0),
-                                   (float)num(vm, 0, a, 9, k, "pitch", 1), vm.truthy(kw(k, "loop")), false));
+                                   (float)num(vm, 0, a, 9, k, "pitch", 1), vm.truthy(kw(k, "loop")), false, (float)num(vm, 0, a, 9, k, "muffle", 0)));
     });
     def("play_music", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         auto bytes = soundBytes(vm.toStr(argOrKw(argc, a, 0, k, "name")));
@@ -1445,10 +1449,10 @@ void Engine::bind() {
         return Value::num(musicId);
     });
     def("stop_sound", [this](VM& vm, int argc, Value* a, const KwArgs*) { if (argc > 0) mix.stop((int)vm.numArg(a[0], "stop_sound")); return Value::nil(); });
-    // change_sound(id, volume=1, pitch=1, pan=0): of one that is playing, an engine for example
+    // change_sound(id, volume=1, pitch=1, pan=0, muffle=0): of one that is playing, an engine for example
     def("change_sound", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
-        if (argc < 1) vm.error("change_sound(id, volume=1, pitch=1, pan=0)");
-        mix.set((int)vm.numArg(a[0], "change_sound"), (float)std::clamp(num(vm, argc, a, 1, k, "volume", 1), 0.0, 8.0), (float)std::clamp(num(vm, 0, a, 9, k, "pan", 0), -1.0, 1.0), (float)num(vm, argc, a, 2, k, "pitch", 1));
+        if (argc < 1) vm.error("change_sound(id, volume=1, pitch=1, pan=0, muffle=0)");
+        mix.set((int)vm.numArg(a[0], "change_sound"), (float)std::clamp(num(vm, argc, a, 1, k, "volume", 1), 0.0, 8.0), (float)std::clamp(num(vm, 0, a, 9, k, "pan", 0), -1.0, 1.0), (float)num(vm, argc, a, 2, k, "pitch", 1), (float)num(vm, 0, a, 9, k, "muffle", 0));
         return Value::nil();
     });
     def("sound_playing", [this](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && mix.playing((int)vm.numArg(a[0], "sound_playing"))); });
@@ -1753,7 +1757,7 @@ void Engine::updatePositional() {
         float dist = d.len();
         float att = std::max(0.0f, 1.0f - dist / std::max(0.1f, it->range));
         float pan = dist > 0.01f ? std::max(-0.9f, std::min(0.9f, d.norm().dot(right))) : 0;
-        mix.set(it->id, it->vol * att * att, pan, 1);
+        mix.set(it->id, it->vol * att * att, pan, it->pitch, std::clamp(dist / 900, 0.0f, 0.6f));        // the air takes the high notes away
         ++it;
     }
 }

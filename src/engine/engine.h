@@ -147,7 +147,7 @@ struct FrameData {
     float wet = 0, rain = 0;                              // how wet everything is, how hard it rains
     float life = 0.5f;                                    // unevenness of surfaces without pictures
     float localLight = 0.3f;                              // parts of the picture are lit for themselves
-    float origin[2] = {0, 0};                            // where the zero of the scene lies in a bigger world (world_origin)
+    double origin[2] = {0, 0};                           // where the zero of the scene lies in a bigger world (world_origin)
     int groundTex = -1;                                    // the scan of what the ground of aerial photographs is made of, see ground_look()
     float groundSize = 3;
     bool hazeFar = false;                                // haze also on what is farther away than the part that the sun and the lamps light: whole landscapes
@@ -342,7 +342,7 @@ private:
     uint32_t made = 0;                      // objects so far
     std::deque<uint32_t> marks;             // those of mark(), the oldest first
     std::shared_ptr<const std::vector<uint8_t>> soundBytes(const std::string& name);
-    struct Positional { int id; Entity* e; float vol, range; };
+    struct Positional { int id; Entity* e; float vol, range, pitch = 1; };
     std::vector<Positional> positional;     // sounds attached to objects (volume and panning from the position)
     void updatePositional();
     struct Land { Terrain t; int firstMesh = 0, material = -1, paintTex = -1, heightTex = -1, farTex = -1; float low = 0, range = 0; };

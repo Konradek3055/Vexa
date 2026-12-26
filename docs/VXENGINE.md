@@ -387,7 +387,8 @@ def on_touch2d(a, b):                                              # None is the
 * Sound from files: `play_sound("boom.ogg", volume=1, loop=False, pitch=1)`, `e.play_sound(...)` (3D), `play_music("music.mp3")`,
   `stop_sound(id)`, `volume(0.8)`; in the editor the component Sound.
 
-* `id = play_sound("engine.ogg", loop=True)`, then `change_sound(id, volume=0.6, pitch=1.2, pan=0)` while it plays.
+* `id = play_sound("engine.ogg", loop=True)`, then `change_sound(id, volume=0.6, pitch=1.2, pan=0, muffle=0)` while it plays. `muffle` (0 to 1, also of `play_sound`) takes the high notes away: a sound behind a wall, inside a cabin or far off.
+  Up to 64 sounds play at once; the oldest short one makes room, loops stay. When all of them together get too loud, a limiter turns them down for a moment instead of cutting the waves off.
 
 ## Screens, dials and boards in the scene
 
@@ -442,7 +443,7 @@ Finer pictures come in softly over the coarse ones, houses rise, and what stands
 * `stick()`: `x y` (left stick), `rx ry`, `lt rt` (0 to 1), `raw` (every axis as the driver counts it, for flight sticks with a throttle); `None` when nothing is plugged in. Buttons are keys: `pressed("pad_a")`, of a flight stick `pressed("stick_1")`.
 * `camera(x, y, z, tx, ty, tz, fov=60, up=(0, 1, 0))`: `up` leans the camera.
 * `preload("a.glb", "b.png")` (or a list) reads models and pictures beside the game; `done, total = loading()` says how far it is. After that `spawn("a.glb")` finds them ready and the game does not stop.
-* `world_origin(x, z)`: for worlds of hundreds of kilometres. Places far from zero are not exact on a graphics card, so such a game keeps its camera near zero and moves everything else; this tells the clouds where zero lies now.
+* `world_origin(x, z)`: for worlds of hundreds of kilometres. Places far from zero are not exact on a graphics card, so such a game keeps its camera near zero and moves everything else; this tells the clouds, the smoke, the streamed ground and the shadows where zero lies now. In a fast vehicle set it to the place of the vehicle in every frame: then the cockpit stands still in the scene, and anti-aliasing, upscaling and the light of rooms can gather many frames of it.
 
 ## Scenes and prefabs
 

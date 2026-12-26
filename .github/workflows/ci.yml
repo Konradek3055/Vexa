@@ -99,6 +99,7 @@ jobs:
           g++ -std=c++20 -O2 -Isrc tests/engine/forecast.cpp -o forecasttest && ./forecasttest
           python3 tests/engine/pictures.py ./build/shot
           g++ -std=c++20 -O2 -Isrc tests/engine/hidden.cpp src/render/hidden.cpp -o hiddentest && ./hiddentest
+          g++ -std=c++20 -O2 -Isrc -Ithird_party -DVXE_NO_AUDIO_DEVICE tests/engine/sound.cpp src/audio/audio.cpp -o soundtest -lpthread -ldl && ./soundtest
           VXE_ASSETS=assets/vx ./build/shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz | grep -q 'calls:'
       - name: Visual scripts
         run: |

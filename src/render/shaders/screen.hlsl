@@ -586,12 +586,13 @@ Smooth taaPs(Full i) {
     const float weight = max(near, 0.02);
     if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) { o.color = float4(unsqueeze(max(rgb(now), 0.0)), weight / SURE); return o; }
     // did it lie behind something? then the picture so far shows that thing and is worth nothing here
-    const float expected = best > 0.0 ? min(was.w, SKY) : SKY;
+    // it may also have come along with the camera, as the cockpit of an aircraft does: then it was as far away as it is now
+    const float expected = best > 0.0 ? min(was.w, SKY) : SKY, along = min(o.seen.x, SKY);
     float differs = 1e9, speed = moved, wire = 0.0, dark = 1e9, bright = -1e9;
     [unroll] for (int k = 0; k < 5; k++) {
         const float2 beside = float2(k == 1 ? 1 : k == 2 ? -1 : 0, k == 3 ? 1 : k == 4 ? -1 : 0) * Screen.zw;
         const float4 d = T7.SampleLevel(Point, uv + beside, 0);
-        differs = min(differs, abs(d.x - expected) / max(min(d.x, expected), 0.05));
+        differs = min(differs, min(abs(d.x - expected) / max(min(d.x, expected), 0.05), abs(d.x - along) / max(min(d.x, along), 0.05)));
         speed = max(speed, d.y);                                    // something that moved away counts as well
         dark = min(dark, d.w); bright = max(bright, d.w);
         if (k == 0) wire = d.z;
