@@ -81,6 +81,8 @@ struct Material {
 
 struct Item3D {
     int mesh; M4 model; Color color; float emissive = 0; bool lit = true; Material mat{}; bool castShadow = true, rays = true;        // rays: it is seen by rays, in mirrors for example
+    float shown = 1, from = 0, to = 0;     // comes and goes softly: how much of it is there, and the distances (m) where it begins and ends
+    bool melts() const { return boneOffset < 0 && (shown < 1 || from > 0 || to > 0); }
     int boneOffset = -1, boneCount = 0;    // skinning: bone matrices in FrameData::bones
     uint64_t id = 0;                       // the same object in the next frame (for its motion)
     float depth = 0;                       // distance from the camera (sorting of transparent objects)
@@ -470,7 +472,7 @@ private:
     struct Stream;
     struct StreamTile {};
     std::shared_ptr<Stream> world_;                                         // a country that is read piece by piece, see stream_world()
-    std::vector<int> streamQuads, streamTex, streamMesh;                    // its meshes of the ground; places among pictures and meshes that are free again
+    std::vector<int> streamQuads, streamTex, streamMesh, mapWanted;                    // its meshes of the ground; places among pictures and meshes that are free again
     void defineStream();
     void buildStream();
     void giveBack(StreamTile& t);

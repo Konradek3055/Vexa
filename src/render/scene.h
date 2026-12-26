@@ -141,7 +141,7 @@ public:
     void follow(const FrameData& fd, ViewState& v) {
         if (fd.upscaler != askedFor) { askedFor = fd.upscaler; if (askedFor >= 0) upscaler = (gpu::Upscaler)askedFor; }
         if (fd.sceneSize > 0) size = fd.sceneSize;
-        if (std::memcmp(fd.rayParts, askedParts, sizeof askedParts)) { std::memcpy(askedParts, fd.rayParts, sizeof askedParts); for (int i = 0; i < RAY_PARTS; i++) if (askedParts[i] >= 0) rayParts.on[i] = askedParts[i]; drop(v); setQuality(quality); }
+        if (std::memcmp(fd.rayParts, askedParts, sizeof askedParts)) { for (int i = 0; i < RAY_PARTS; i++) if (fd.rayParts[i] != askedParts[i]) rayParts.on[i] = fd.rayParts[i]; std::memcpy(askedParts, fd.rayParts, sizeof askedParts); drop(v); setQuality(quality); }
         if (fd.rayTracing != askedRays) { askedRays = fd.rayTracing; if (askedRays >= 0) { rayWish = askedRays; drop(v); setQuality(quality); } }
         if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); }
     }

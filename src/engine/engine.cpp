@@ -1374,7 +1374,7 @@ void Engine::bind() {
         static const char* names[] = {"sun", "lamps", "reflections", "light", "haze", "mirrors", "glass", "corners", "soft_lamps", "rooms"};
         const Value name = argOrKw(argc, a, 0, k, "name"), on = argOrKw(argc, a, 1, k, "on");
         const std::string n = name.isNil() ? std::string() : vm.toStr(name);
-        for (int i = 0; i < 10; i++) if (n == names[i]) { fd.rayParts[i] = on.isNil() || vm.truthy(on) ? 1 : 0; return Value::nil(); }
+        for (int i = 0; i < 10; i++) if (n == names[i]) { fd.rayParts[i] = on.isNil() ? 1 : on.isObj() && on.o()->type == vx::OT::Str ? -1 : vm.truthy(on) ? 1 : 0; return Value::nil(); }
         vm.fail("ValueError", "ray_option: sun, lamps, reflections, light, haze, mirrors, glass, corners, soft_lamps or rooms");
         return Value::nil();
     });

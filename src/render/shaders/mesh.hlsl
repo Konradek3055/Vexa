@@ -15,7 +15,7 @@ struct Instance {
     float4 extra;                       // glass: how much goes through, how strongly it is bent, how thick (m); flakes in the paint
     uint4 flags;                        // bits (see below), first bone, clear coat + light through it * 256 + velvet * 65536 (each 0 to 255), first bone in the last frame
 };
-static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536;
+static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536, MELTS = 131072;
 
 struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six), wants shadows
 
@@ -502,10 +502,19 @@ void makeWet(inout Surface s, VsOut i, bool blended) {
     s.occ = lerp(s.occ, 1.0, deep);
 }
 
+/** Comes and goes point by point, so that nothing pops up: with the time (flags.y), and with the distance (flags.w: from where on it is seen, up to where, in steps of 2 m). Two versions of a thing that share a distance fit together without a hole. */
+void melt(Instance I, float3 world, float2 px) {
+    const float n = frac(52.9829189 * frac(dot(floor(px) + 5.588238 * (any(Proj.zw != 0.0) ? fmod(Look.w, 64.0) : 0.0), float2(0.06711056, 0.00583715))));
+    if (n >= asfloat(I.flags.y)) discard;
+    const float d = distance(world, CamPos.xyz), from = (I.flags.w & 65535) * 2.0, to = (I.flags.w >> 16) * 2.0;
+    if (from > 0.0 && n >= saturate((d - from * 0.86) / (from * 0.14))) discard;
+    if (to > 0.0 && n < saturate((d - to * 0.86) / (to * 0.14))) discard;
+}
 Surface surfaceAt(VsOut i, bool front) {
     Surface s = (Surface)0;
     const Instance I = Instances[i.id];
     const uint flags = I.flags.x;
+    [branch] if ((flags & MELTS) != 0) melt(I, i.world, i.pos.xy);
     [branch] if ((flags & TERRAIN) != 0) s = groundAt(i, I); else s = objectAt(i, front);
     [branch] if (World.y > 0.0 && (flags & (HAS_COLOR | HAS_NORMAL | HAS_MR | UNLIT | TERRAIN | BLENDED | SKINNED)) == 0) giveLife(s, i, I);
     [branch] if ((flags & (BOX | UNLIT)) == BOX) roundEdges(s, i, I);

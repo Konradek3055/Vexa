@@ -69,6 +69,7 @@ static std::string keyName(int k) {
         default:
             if (k >= GLFW_KEY_A && k <= GLFW_KEY_Z) return std::string(1, (char)('a' + (k - GLFW_KEY_A)));
             if (k >= GLFW_KEY_0 && k <= GLFW_KEY_9) return std::string(1, (char)('0' + (k - GLFW_KEY_0)));
+            if (k >= GLFW_KEY_F1 && k <= GLFW_KEY_F12) return "f" + std::to_string(k - GLFW_KEY_F1 + 1);
             return "";
     }
 }

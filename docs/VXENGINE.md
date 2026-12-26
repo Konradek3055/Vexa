@@ -59,7 +59,7 @@ It is an option of its own beside the quality (toolbar and *Settings → Graphic
 Every part has its own switch, whatever the level is (also when it is *Off*): shadows of the sun, shadows of lamps, reflections, bounced light, light of rooms. The level says how fine they are.
 Below them are extras that no level has, not even path tracing: *Volumetric lighting* (shafts of light from the sun and lamps; the scene needs haze), *Recursive reflections*, *Glass and water*
 (they mirror what is not on the screen), *Ray-traced ambient occlusion* (ambient occlusion by rays) and *Soft shadows for all lights*. In scripts:
-`ray_option("haze", True)` with sun, lamps, reflections, light, haze, mirrors, glass, corners, soft_lamps or rooms.
+`ray_option("haze", True)` with sun, lamps, reflections, light, haze, mirrors, glass, corners, soft_lamps or rooms; `ray_option("haze", "auto")` leaves it to the level again.
 
 Films have the same rows in the dialog of the video, `vxengine --film … --rays path --ray-options haze,mirrors` and `rays`, `ray_options` of the MCP tool `film_video`. Path tracing wants 64 pictures for a frame or more.
 
@@ -149,7 +149,7 @@ Game scripts are written in VX (`docs/VX_AND_PYTHON.md`), in the profile `sandbo
 frame, recursion and memory. The standard library that needs no rights is there (`math`, `random`, `json`, `re`, `dataclasses`, …).
 Functions of the engine (the code editor suggests them): spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
 haze, clouds, film, quality, ray_tracing, ray_option, depth_of_field, motion_blur, pressed, released, upscaling, sky_light, reflections, smoothing, terrain, ground_height, water_height, mark, raycast, bodies_in, explode, navigation, navigation_changed, find_path, nearest_place, save_game, load_game, saved_games, delete_game, scene_state, restore_scene, joint, broadcast, label, find, with_tag, entities, body2d, joint2d, ground2d, raycast2d, gravity2d, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
-use_pad, key, mouse, mouse_lock, stick, canvas, ground_look, cover, cover_glow, stream_world, stream_state, fullscreen, change_sound, sfx, tone, music, stop_music, time, after, every, every_frame, every_draw, not_every, frame_number, game_speed, escape_quits, quit_game, camera_view, tween, cancel, Behaviour, Vec3.
+use_pad, key, mouse, mouse_lock, stick, canvas, ground_look, cover, cover_glow, stream_world, stream_state, stream_map, fullscreen, change_sound, sfx, tone, music, stop_music, time, after, every, every_frame, every_draw, not_every, frame_number, game_speed, escape_quits, quit_game, camera_view, tween, cancel, Behaviour, Vec3.
 
 * An object may have several behaviours: `script` is `"Health, Inventory"`; `e.behaviour("Health")` gives one of them (or `None`).
 * `every_frame(f)` and `every_draw(f)` call `f(dt)` and `f()` beside the `update` and `draw` of the game: for modules that need no line in `main.vx`. Methods of a behaviour end with its object.
@@ -429,7 +429,11 @@ A game with a hundred gigabytes of ground needs a few hundred megabytes of memor
 
 A ground model with `ground` above 8 (a photograph from space, metres per pixel) gets fields, tracks and rows of crops between its pixels, and its night picture becomes street lamps.
 
+`stream_map(x, y, w, h, at_x, at_z, metres)` draws the same pictures as a map in `draw()` or on a `canvas`, north above: `at_x, at_z` lies in the middle, `metres` is how wide the map is. It answers `False` when no country is there.
+
 The folder of a country is not packed when a game is exported, and the editor does not list its files: put it beside the finished program.
+
+Finer pictures come in softly over the coarse ones, houses rise, and what stands far away thins out instead of jumping; finer tiles are read before the camera needs them. The models of `cover()` go from one version to the other in the same way.
 
 ## Mouse, gamepad, flight stick
 

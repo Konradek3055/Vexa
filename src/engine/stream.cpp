@@ -29,6 +29,8 @@ struct Engine::Stream {
         size_t bytes = 0;
         int tex = -1, lamps = -1, mesh[3] = {-1, -1, -1};
         uint64_t seen = 0;
+        float shown = 0;                     // how much of it has come into the picture: 0 … 1
+        uint64_t drawn = 0;
     };
     using Key = uint64_t;
     static Key key(int kind, int level, int x, int z) { return (Key)kind << 60 | (Key)level << 56 | (Key)(uint32_t)x << 28 | (Key)(uint32_t)z; }
@@ -48,7 +50,9 @@ struct Engine::Stream {
     std::unordered_map<Key, std::shared_ptr<Tile>> tiles;
     uint64_t now = 0;
     int waiting = 0, live = 0;
+    size_t held = 0;                         // bytes of all that is there
     std::vector<std::pair<float, Key>> wish;
+    std::vector<Key> mapAsked;               // what stream_map() showed in this frame
 
     std::mutex m;
     std::condition_variable wake, done;
@@ -367,6 +371,44 @@ void Engine::defineStream() {
         world_ = std::move(s);
         return Value::boolean(true);
     });
+    // stream_map(x, y, w, h, at_x, at_z, metres) -> bool: the pictures of the ground as a map, north above; at_x, at_z: what lies in the middle, metres: how wide it is
+    vmp->defineNative("stream_map", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        if (!world_) return Value::boolean(false);
+        Stream& s = *world_;
+        const auto n = [&](int i, const char* name, double d) { return finite(num(vm, argc, a, i, k, name, d)); };
+        const double x = n(0, "x", 0), y = n(1, "y", 0), w = n(2, "w", 100), h = n(3, "h", 100), metres = std::clamp(n(6, "metres", 20000), 50.0, 4e7);
+        if (w < 1 || h < 1) return Value::boolean(false);
+        const double scale = w / metres, x0 = n(4, "at_x", 0) - s.x - metres / 2, z0 = n(5, "at_z", 0) - s.z - h / scale / 2, x1 = x0 + metres, z1 = z0 + h / scale;
+        const uint32_t grey = (uint32_t)std::clamp(s.light * 255, 0.0f, 255.0f), white = 0xFF000000u | grey << 16 | grey << 8 | grey;
+        const double dots = metres / w * (double)fd.virtW / std::max(1, fd.width);                       // metres of one point of the screen
+        int level = 0;
+        while (level < s.levels - 1 && s.tile * (double)(1 << level) / (double)s.points < dots * 0.75) level++;
+        const float b = s.border / s.points;
+        const auto draw = [&](int l, int tx, int tz, bool ask) {
+            const double size = s.tile * (double)(1 << l);
+            if (ask) s.mapAsked.push_back(Stream::key(0, l, tx, tz));
+            const Stream::Tile* t = ask ? s.want(Stream::key(0, l, tx, tz), 0.5f) : s.known(Stream::key(0, l, tx, tz));
+            if (!t || t->state != Stream::LIVE || t->tex < 0) return false;
+            if (!texList[(size_t)t->tex].there) { mapWanted.push_back(t->tex); return false; }
+            const double ax = std::max(x0, tx * size), az = std::max(z0, tz * size), bx = std::min(x1, (tx + 1) * size), bz = std::min(z1, (tz + 1) * size);
+            if (bx <= ax || bz <= az) return true;
+            const auto uv = [&](double v, int i) { return b + (float)(v / size - i) * (1 - 2 * b); };
+            sprite(t->tex, (float)(x + (ax - x0) * scale), (float)(y + (az - z0) * scale), (float)((bx - ax) * scale) + 0.02f, (float)((bz - az) * scale) + 0.02f, 0, white, uv(ax, tx), uv(az, tz), uv(bx, tx), uv(bz, tz));
+            return true;
+        };
+        const auto each = [&](int l, bool ask) {
+            const double size = s.tile * (double)(1 << l);
+            bool all = true;
+            const int ax = std::max(0, (int)std::floor(x0 / size)), az = std::max(0, (int)std::floor(z0 / size)), bx = (int)std::floor(std::min(x1, s.width - 1) / size), bz = (int)std::floor(std::min(z1, s.height - 1) / size);
+            if ((double)(bx - ax + 1) * (double)(bz - az + 1) > 400) return false;
+            for (int tz = az; tz <= bz; tz++) for (int tx = ax; tx <= bx; tx++) all &= draw(l, tx, tz, ask);
+            return all;
+        };
+        // the coarse ones first, the finer ones over them
+        for (int l = s.levels - 1; l > level; l--) each(l, l == s.levels - 1 || l == level + 1 || l == level + 2);
+        each(level, true);
+        return Value::boolean(true);
+    });
     // stream_state() → {"ready": tiles that are there, "waiting": tiles that are still read, "memory": megabytes}
     vmp->defineNative("stream_state", [this](VM& vm, int, Value*, const KwArgs*) {
         vx::ObjDict* d = vm.alloc<vx::ObjDict>();
@@ -394,6 +436,10 @@ void Engine::buildStream() {
     Stream& s = *world_;
     s.now++;
     s.wish.clear();
+    for (int t : mapWanted) if (t < (int)texList.size() && texList[(size_t)t].once) fd.wanted.push_back(t);
+    mapWanted.clear();
+    for (const Stream::Key k : s.mapAsked) if (const auto it = s.tiles.find(k); it != s.tiles.end() && it->second->state == Stream::ASKED) s.wish.push_back({0.5f, k});
+    s.mapAsked.clear();
     const double cx = (double)camPos.x + fd.origin[0] - s.x, cz = (double)camPos.z + fd.origin[1] - s.z;
     const float above = std::fabs(camPos.y - s.y);
     // from here one point of the finest picture is as large as one of the screen
@@ -405,12 +451,14 @@ void Engine::buildStream() {
     };
     const auto ready = [&](const Stream::Tile* t) { return t && t->state == Stream::LIVE && t->tex >= 0 && texList[(size_t)t->tex].there; };
     int live = 0;
-    const auto show = [&](const Stream::Tile& t, int quarter, double x, double z, double size, uint64_t id) {
+    const float step = std::clamp(dt, 0.0f, 0.1f) / 0.8f;
+    const auto show = [&](const Stream::Tile& t, int quarter, double x, double z, double size, uint64_t id, float shown = 1) {
         Item3D it{s.quad[quarter], M4::translate(place(x, z)) * M4::scale(V3((float)size, 1, (float)size)), Color{s.light, s.light, s.light, 1}};
         it.mat.base = it.color; it.mat.texAlbedo = t.tex; it.mat.rough = 0.95f; it.mat.ground = (float)(size / (double)s.points);
         if (t.holes) it.mat.alpha = 1;
         if (coverGlow > 0.01f && t.lamps >= 0 && texList[(size_t)t.lamps].there) { it.mat.texEmissive = t.lamps; it.mat.emissive = Color{coverGlow, coverGlow, coverGlow, 1}; }
         it.castShadow = false;
+        it.shown = shown;
         it.id = 3ull << 61 | id;
         fd.items.push_back(it);
     };
@@ -423,17 +471,32 @@ void Engine::buildStream() {
         if (far > s.reach) return;
         const Stream::Key k = Stream::key(0, level, tx, tz);
         Stream::Tile* t = s.want(k, far / (float)size);
-        const bool here = ready(t), finer = level > 0 && far < (float)size * sharp && (here || t->state == Stream::NONE);
+        const float full = (float)size * sharp;
+        const bool here = ready(t), finer = level > 0 && far < full && (here || t->state == Stream::NONE);
         if (t->tex >= 0 && !here) fd.wanted.push_back(t->tex);
         const uint64_t id = (uint64_t)level << 56 | (uint64_t)(uint32_t)tx << 30 | (uint64_t)(uint32_t)tz << 3;
+        // what lies under a finer picture, a little deeper than that one
+        const auto under = [&] { if (!up.t) return; show(*up.t, up.quarter, up.x, up.z, up.size, up.id); fd.items.back().model.m[13] -= 0.3f * (float)(level + 1) + far * 0.00003f; };
         if (finer) {
             for (int q = 0; q < 4; q++) visit(level - 1, tx * 2 + (q & 1), tz * 2 + (q >> 1), here ? Up{t, q + 1, x, z, size, id | (uint64_t)(q + 1)} : Up{});
-            // without a picture of its own the coarser one lies under all of it, a little deeper than what is finer
-            if (!here && up.t) { show(*up.t, up.quarter, up.x, up.z, up.size, up.id); fd.items.back().model.m[13] -= 0.3f * (float)(level + 1); }
+            // without a picture of its own the coarser one lies under all of it
+            if (!here) under();
             return;
         }
-        if (here) show(*t, 0, x, z, size, id);
-        else if (up.t) show(*up.t, up.quarter, up.x, up.z, up.size, up.id);
+        if (level > 0 && far < full * 1.5f && here) for (int q = 0; q < 4; q++) {           // soon the finer ones: they are read before they are needed
+            const double cx_ = (tx * 2 + (q & 1)) * size / 2, cz_ = (tz * 2 + (q >> 1)) * size / 2;
+            if (cx_ >= s.width || cz_ >= s.height) continue;
+            const Stream::Tile* c = s.want(Stream::key(0, level - 1, tx * 2 + (q & 1), tz * 2 + (q >> 1)), farTo(cx_, cz_, size / 2) / (float)size * 2 + 1);
+            if (c->tex >= 0 && !ready(c)) fd.wanted.push_back(c->tex);
+        }
+        if (here) {
+            // it comes into the picture softly over the one that was there
+            if (t->drawn + 1 < s.now) t->shown = up.t && !s.wait ? 0.0f : 1.0f;
+            t->drawn = s.now;
+            t->shown = std::min(1.0f, t->shown + step);
+            if (t->shown < 1) under();
+            show(*t, 0, x, z, size, id, t->shown);
+        } else if (up.t) show(*up.t, up.quarter, up.x, up.z, up.size, up.id);
     };
     const int top = s.levels - 1;
     const double size = s.tile * (double)(1 << top);
@@ -443,26 +506,40 @@ void Engine::buildStream() {
     if (s.houses > 0) {
         const int r = (int)std::ceil((double)s.houses / s.tile), hx = (int)std::floor(cx / s.tile), hz = (int)std::floor(cz / s.tile);
         for (int tz = std::max(0, hz - r); tz <= hz + r && tz * s.tile < s.height; tz++) for (int tx = std::max(0, hx - r); tx <= hx + r && tx * s.tile < s.width; tx++) {
-            const float far = farTo(tx * s.tile, tz * s.tile, s.tile);
-            if (far > s.houses) continue;
+            const float far = farTo(tx * s.tile, tz * s.tile, s.tile), end = far + (float)s.tile * 1.45f;
+            if (far > s.houses * 1.2f) continue;
             // all houses near the camera, the large ones farther away: there a village is a part of the picture of the ground
-            const bool near_ = far < std::max(1500.0f, s.houses * 0.3f);
-            const Stream::Tile* t = s.want(Stream::key(1, near_ ? 0 : 1, tx, tz), far / (float)s.tile * 0.8f);
-            if (t->state != Stream::LIVE) { const Stream::Tile* other = s.known(Stream::key(1, near_ ? 1 : 0, tx, tz)); if (!other || other->state != Stream::LIVE) continue; t = other; }
+            const float meet = std::max(1500.0f, s.houses * 0.3f);
+            Stream::Tile* all = far < meet * 1.2f ? s.want(Stream::key(1, 0, tx, tz), far / (float)s.tile * 0.8f) : nullptr;
+            Stream::Tile* large = end > meet * 0.86f || (all && all->shown < 1) ? s.want(Stream::key(1, 1, tx, tz), far / (float)s.tile * 0.8f + 0.2f) : nullptr;
             const Stream::Tile* ground = s.known(Stream::key(0, 0, tx, tz));
-            for (int i = 0; i < 3; i++) {
-                if (t->mesh[i] < 0) continue;
-                Item3D it{t->mesh[i], M4::translate(place(tx * s.tile, tz * s.tile)), Color{1, 1, 1, 1}};
-                it.mat = i == 1 ? s.roofMat : i ? s.towerMat : s.wallMat;
-                if (i == 1 && ready(ground)) {                                            // a roof looks as the picture shows it from above
-                    it.mat = Material(); it.mat.rough = 0.88f; it.mat.texAlbedo = ground->tex; it.mat.base = Color{s.light, s.light, s.light, 1};
+            const bool there = all && all->state == Stream::LIVE && far < meet;
+            for (Stream::Tile* t : {all, large}) {
+                if (!t || t->state != Stream::LIVE || far > s.houses || (t == all && !there)) continue;
+                if (t->drawn + 1 < s.now) t->shown = s.wait ? 1.0f : 0.0f;
+                t->drawn = s.now;
+                t->shown = std::min(1.0f, t->shown + step);
+                if (t == large && there && all->shown >= 1 && end < meet * 0.86f) continue;
+                for (int i = 0; i < 3; i++) {
+                    if (t->mesh[i] < 0) continue;
+                    const float up = t->shown * t->shown * (3 - 2 * t->shown);                    // they rise out of the ground
+                    Item3D it{t->mesh[i], M4::translate(place(tx * s.tile, tz * s.tile)) * M4::scale(V3(1, std::max(0.01f, up), 1)), Color{1, 1, 1, 1}};
+                    it.mat = i == 1 ? s.roofMat : i ? s.towerMat : s.wallMat;
+                    if (i == 1 && ready(ground)) {                                            // a roof looks as the picture shows it from above
+                        it.mat = Material(); it.mat.rough = 0.88f; it.mat.texAlbedo = ground->tex; it.mat.base = Color{s.light, s.light, s.light, 1};
+                    }
+                    it.color = it.mat.base;
+                    it.mat.emissive.r *= coverGlow; it.mat.emissive.g *= coverGlow; it.mat.emissive.b *= coverGlow;
+                    it.castShadow = s.shadow && far < 1500 && t == all;
+                    it.rays = far < 1200 && t == all;
+                    if (t == all) { if (end > meet * 0.86f) it.to = meet; }
+                    else {
+                        if (there && all->shown >= 1 && far < meet) it.from = meet;
+                        if (end > s.houses * 0.86f) it.to = s.houses;
+                    }
+                    it.id = 7ull << 60 | (uint64_t)(t == large) << 58 | (uint64_t)(uint32_t)tx << 30 | (uint64_t)(uint32_t)tz << 2 | (uint64_t)i;
+                    fd.items.push_back(it);
                 }
-                it.color = it.mat.base;
-                it.mat.emissive.r *= coverGlow; it.mat.emissive.g *= coverGlow; it.mat.emissive.b *= coverGlow;
-                it.castShadow = s.shadow && far < 1500;
-                it.rays = far < 1200;
-                it.id = 7ull << 60 | (uint64_t)(uint32_t)tx << 30 | (uint64_t)(uint32_t)tz << 2 | (uint64_t)i;
-                fd.items.push_back(it);
             }
         }
     }
@@ -474,6 +551,8 @@ void Engine::buildStream() {
         if (!s.jobs.empty()) s.wake.notify_all();
         if (s.wait) s.done.wait_for(l, std::chrono::seconds(20), [&] { return s.jobs.empty() && std::none_of(s.tiles.begin(), s.tiles.end(), [](const auto& t) { return t.second->state == Stream::READING; }); });
     }
+    const size_t bytes_ = s.held;
+    size_t bytes = 0;
     // what was read since the last frame gets its place: a few at a time, meshes go to the card at once
     int meshes = 0, pictures = 0;
     s.waiting = 0;
@@ -503,11 +582,12 @@ void Engine::buildStream() {
             t.state = Stream::LIVE;
         }
         if (state == Stream::LIVE && t.tex >= 0 && texList[(size_t)t.tex].lost) { giveBack(t); t.state = Stream::ASKED; }      // the card had to forget it
-        if (t.state == Stream::LIVE) live++; else if (t.state != Stream::NONE && t.seen == s.now) s.waiting++;
+        if (t.state == Stream::LIVE) live++, bytes += t.bytes; else if (t.state != Stream::NONE && t.seen == s.now) s.waiting++;
         // nobody looked at it for some seconds: given back; that a file is missing is remembered longer
-        if (t.state != Stream::READING && s.now - t.seen > (t.state == Stream::NONE ? 3000u : 240u)) { giveBack(t); it = s.tiles.erase(it); } else ++it;
+        if (t.state != Stream::READING && s.now - t.seen > (t.state == Stream::NONE ? 3000u : bytes_ > (900u << 20) ? 200u : 1800u)) { giveBack(t); it = s.tiles.erase(it); } else ++it;
     }
     s.live = live;
+    s.held = bytes;
 }
 
 }  // namespace vxe

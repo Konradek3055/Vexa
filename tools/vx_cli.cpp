@@ -70,7 +70,7 @@ Speed:
   --jit  --no-jit           machine code for hot loops; on by default, off in the sandbox
   --no-cache                compile modules again instead of using the results of the last run
 Limits:
-  --max-steps=N             stop after about N instructions
+  --max-steps=N             stop after about N instructions (the sandbox stops after 50 billion by itself)
   --max-memory=MB           limit of the memory for objects
 )";
 
@@ -245,7 +245,8 @@ static void setupImports(VM& vm, const std::string& baseDir, const std::string& 
 }
 
 static void configure(VM& vm, const std::vector<std::string>& args, const Options& o) {
-    vm.limits.instructionsPerRun = o.steps ? o.steps : 50'000'000'000LL;   // a few minutes of computing per run
+    // the sandbox ends after a few minutes of computing; a program that may use files and the network works as long as its user lets it (Ctrl+C)
+    vm.limits.instructionsPerRun = o.steps ? o.steps : o.policy.profile == Policy::Sandbox ? 50'000'000'000LL : INT64_MAX / 4;
     vm.limits.maxDepth = 1000;
     vm.limits.maxObjects = 50'000'000;
     vm.limits.maxCollection = 50'000'000;

@@ -142,7 +142,7 @@ std::vector<Cloud> cloudsOf(const FrameData& fd, const std::vector<LightData>& l
 
 static_assert(sizeof(InstanceData) == 208 && sizeof(LightData) == 64);
 constexpr int PHOTO = -2;                  // in the place of a texture: the photograph that is the sky
-enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536 };
+enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536, MELTS = 131072 };
 
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
 void rows(const M4& m, float* o) { for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) o[r * 4 + c] = m.m[c * 4 + r]; }
@@ -1532,7 +1532,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const bool glass = it.mat.glass > 0.01f && it.mat.kind == 0, blended = it.mat.alpha == 2 || it.color.a < 0.999f || glass;
         uint64_t k = ((uint64_t)it.mesh + 1) << 32;
         for (int t : {it.mat.texAlbedo, it.mat.texNormal, it.mat.texMR, it.mat.texEmissive, it.mat.texOcc}) k = (k ^ (uint64_t)(t + 2)) * 0x9E3779B97F4A7C15ull, k ^= k >> 31;
-        k = k << 4 | (uint64_t)glass << 3 | (uint64_t)(it.boneOffset >= 0) << 2 | (uint64_t)(it.mat.alpha == 1) << 1 | (uint64_t)!it.mat.doubleSided;
+        k = k << 4 | (uint64_t)glass << 3 | (uint64_t)(it.boneOffset >= 0) << 2 | (uint64_t)(it.mat.alpha == 1 || it.melts()) << 1 | (uint64_t)!it.mat.doubleSided;
         order.push_back({(k & ~(1ull << 63)) | (uint64_t)blended << 63, (int)i, it.depth});
     }
     std::sort(order.begin(), order.end(), [](const Order& a, const Order& b) {
@@ -1582,7 +1582,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         const bool blended = order[n].key >> 63, skinned = it.boneOffset >= 0 && g.skin;
         const int tex[5] = {m.texAlbedo, m.texNormal, m.texMR, m.texEmissive, m.texOcc};
         if (n == 0 || order[n].key != lastKey) {
-            batches.push_back({it.mesh, {tex[0], tex[1], tex[2], tex[3], tex[4]}, (int)n, 0, skinned, m.alpha == 1, !m.doubleSided, false, blended, (order[n].key >> 3 & 1) != 0});
+            batches.push_back({it.mesh, {tex[0], tex[1], tex[2], tex[3], tex[4]}, (int)n, 0, skinned, m.alpha == 1 || it.melts(), !m.doubleSided, false, blended, (order[n].key >> 3 & 1) != 0});
             lastKey = order[n].key;
         }
         Batch& b = batches.back();
@@ -1626,6 +1626,12 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         o.flags[0] = f;
         o.flags[1] = o.flags[3] = (uint32_t)std::max(0, it.boneOffset);
         o.flags[2] = byte(m.coat) | byte(m.thin) << 8 | byte(m.velvet) << 16 | byte(m.relief) << 24;
+        if (it.melts() && !blended) {
+            o.flags[0] |= MELTS;
+            std::memcpy(&o.flags[1], &it.shown, 4);
+            const auto steps = [](float x) { return (uint32_t)std::clamp(x * 0.5f + 0.5f, 0.0f, 65535.0f); };
+            o.flags[3] = steps(it.from) | steps(it.to) << 16;
+        }
         if (skinned && it.id) {
             if (const auto was = v.lastBoneAt.find(it.id); was != v.lastBoneAt.end() && v.hasLast && (size_t)(was->second + it.boneCount) * 12 <= v.lastBones.size()) o.flags[3] = (uint32_t)(fd.bones.size() / 16) + (uint32_t)was->second;
             boneAt.emplace(it.id, it.boneOffset);
@@ -1879,7 +1885,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (!spheres[n].casts) continue;
         const Item3D& it = fd.items[(size_t)order[n].item];
         uint64_t h = mix64(own->meshes[(size_t)it.mesh].index ? (uint64_t)(uintptr_t)own->meshes[(size_t)it.mesh].index : 1, inst[n].now, sizeof inst[n].now);
-        const uint32_t more[4] = {(uint32_t)it.mesh, inst[n].flags[0] & ~SELECTED, 0, (uint32_t)own->meshes[(size_t)it.mesh].version};
+        const uint32_t more[4] = {(uint32_t)it.mesh, inst[n].flags[0] & ~(SELECTED | MELTS), 0, (uint32_t)own->meshes[(size_t)it.mesh].version};
         h = mix64(h, more, sizeof more);
         if ((inst[n].flags[0] & SKINNED) && it.boneOffset >= 0 && (size_t)(it.boneOffset + it.boneCount) * 16 <= fd.bones.size()) h = mix64(h, &fd.bones[(size_t)it.boneOffset * 16], (size_t)it.boneCount * 64);
         looks[n] = h | 1;

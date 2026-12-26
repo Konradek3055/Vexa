@@ -733,6 +733,7 @@ void Editor::gameView(float dt) {
                 {ImGuiKey_Backspace, "backspace"}, {ImGuiKey_Comma, "comma"}, {ImGuiKey_Period, "period"}, {ImGuiKey_Slash, "slash"}, {ImGuiKey_Semicolon, "semicolon"}, {ImGuiKey_Minus, "minus"}, {ImGuiKey_Equal, "equal"},
                 {ImGuiKey_LeftBracket, "["}, {ImGuiKey_RightBracket, "]"}, {ImGuiKey_Escape, "escape"}};
             for (auto& k : keys) if (ImGui::IsKeyDown(k.k)) in.keysDown.push_back(k.n);
+            for (int c = 0; c < 12; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_F1 + c))) in.keysDown.push_back("f" + std::to_string(c + 1));
             for (int c = 0; c < 26; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_A + c))) in.keysDown.push_back(std::string(1, (char)('a' + c)));
             for (int c = 0; c < 10; c++) if (ImGui::IsKeyDown((ImGuiKey)(ImGuiKey_0 + c))) in.keysDown.push_back(std::string(1, (char)('0' + c)));
         }

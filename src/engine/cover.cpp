@@ -104,8 +104,13 @@ void Engine::buildCover() {
                 if (!c.shadow || far2 > 700) continue;                           // near ones may throw a shadow into the picture
             }
         }
-        const bool close = far2 < c.nearTo;
-        const std::vector<Cover::Kind>& all = close || c.beyond[set].empty() ? c.close[set] : c.beyond[set];
+        // both versions where one takes over from the other, and all of it thins out at the end: nothing jumps into the picture
+        const bool two = !c.beyond[set].empty(), ends = far2 + half * 1.1f > c.reach * 0.86f;
+        for (int version = 0; version < 2; version++) {
+        const bool close = version == 0;
+        if (close ? two && far2 - half * 1.1f > c.nearTo : !two || far2 + half * 1.1f < c.nearTo * 0.86f) continue;
+        const bool meets = two && far2 + half * 1.1f > c.nearTo * 0.86f && far2 - half * 1.1f < c.nearTo;
+        const std::vector<Cover::Kind>& all = close ? c.close[set] : c.beyond[set];
         if (all.empty()) continue;
         const uint32_t hash = mixed((uint32_t)ix, (uint32_t)iz);
         const Cover::Kind& kind = all[hash % all.size()];
@@ -121,9 +126,12 @@ void Engine::buildCover() {
                 it.color = it.mat.base;
                 it.mat.emissive.r *= coverGlow; it.mat.emissive.g *= coverGlow; it.mat.emissive.b *= coverGlow;
                 it.castShadow = c.shadow && far2 < 700;
-                it.id = (1ull << 62) | ((uint64_t)(uint32_t)ix << 36) | ((uint64_t)((uint32_t)iz & 0xffffffu) << 12) | (ni * 32 + (size_t)(&p - m->groups[(size_t)node.group].data()) + 1);
+                if (meets) (close ? it.to : it.from) = c.nearTo;
+                if (ends && !(close && meets)) it.to = c.reach;
+                it.id = (1ull << 62) | ((uint64_t)(uint32_t)ix << 36) | ((uint64_t)((uint32_t)iz & 0xffffffu) << 12) | (uint64_t)(version << 11) | (ni * 32 + (size_t)(&p - m->groups[(size_t)node.group].data()) + 1);
                 fd.items.push_back(it);
             }
+        }
         }
     }
 }
