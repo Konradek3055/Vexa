@@ -1449,6 +1449,12 @@ void Editor::filmDialogs() {
                 r.sound = v["sound"].boolean(true);
                 r.limit = v["megabytes"].num(0) > 0;
                 r.megabytes = r.limit ? std::clamp(v["megabytes"].num(0), 1.0, 1e6) : 100;
+                r.rated = !r.limit && v["megabits"].num(0) > 0;
+                r.megabits = r.rated ? std::clamp(v["megabits"].num(0), 0.1, 800.0) : 40;
+                r.keyEvery = std::clamp(v["key_frames"].num(0), 0.0, 10.0);
+                r.soundKbit = std::clamp((int)v["sound_kbit"].num(192), 32, 512);
+                r.deep = v["ten_bit"].boolean(false);
+                r.care = std::clamp((int)v["encoding"].num(1), 0, 2);
                 r.rays = v["rays"].isNum() ? std::clamp((int)v["rays"].num(), 0, (int)RaysPath) : -1;
                 if (r.rays >= 0) for (int i = 0; i < RAY_PARTS; i++) r.rayParts.on[i] = (signed char)std::clamp((int)v["ray_parts"][(size_t)i].num(-1), -1, 1);
             }
@@ -1496,17 +1502,39 @@ void Editor::filmDialogs() {
                 label("Encoder");
                 const char* by[] = {"Automatic (GPU, then CPU)", "Graphics card (GPU)", "Processor (CPU), slower"};
                 ImGui::Combo("##by", &r.encoder, by, 3);
-                label("Maximum file size");
-                ImGui::Checkbox("##limit", &r.limit);
-                if (r.limit) {
+                label("Rate control");
+                const char* ways[] = {"Constant quality", "Bitrate", "File size"};
+                int way = r.limit ? 2 : r.rated ? 1 : 0;
+                ImGui::SetNextItemWidth(std::min(220.0f, wide - labelWidth - 150));
+                if (ImGui::Combo("##way", &way, ways, 3)) { r.limit = way == 2; r.rated = way == 1; }
+                if (way == 1) {
+                    ImGui::SameLine();
+                    float m = (float)r.megabits;
+                    ImGui::SetNextItemWidth(130);
+                    if (ImGui::DragFloat("##mbit", &m, 0.5f, 0.1f, 800, "%.1f Mbit/s")) r.megabits = std::clamp((double)m, 0.1, 800.0);
+                    const double seconds = r.part ? std::max(0.0, (r.recordTo > 0 ? r.recordTo : r.film.length) - r.recordFrom) : r.film.length;
+                    label(""); ImGui::TextDisabled("%.0f MB", (r.megabits * 1e6 + (r.sound ? r.soundKbit * 1e3 : 0)) * seconds / 8e6);
+                }
+                if (way == 2) {
                     ImGui::SameLine();
                     float mb = (float)r.megabytes;
                     ImGui::SetNextItemWidth(130);
                     if (ImGui::DragFloat("##mb", &mb, 1, 1, 1e6f, "%.0f MB")) r.megabytes = std::clamp((double)mb, 1.0, 1e6);
                 }
+                label("Key frame interval");
+                float every = (float)r.keyEvery;
+                if (ImGui::SliderFloat("##keys", &every, 0, 10, every > 0 ? "%.1f s" : T("Automatic"))) r.keyEvery = every < 0.05f ? 0 : every;
+                if (codec != "h264") { label("Color depth"); int d = r.deep ? 1 : 0; const char* bits[] = {"8 bit", "10 bit (smooth gradients)"}; if (ImGui::Combo("##deep", &d, bits, 2)) r.deep = d == 1; }
+                if (r.encoder != 1) { label("Encoding speed (CPU)"); const char* cares[] = {"Fast", "Normal", "Slow (smaller file)"}; ImGui::Combo("##care", &r.care, cares, 3); }
             }
-            if (!onlySound) { label("Sound"); ImGui::Checkbox("##sound", &r.sound); }
-            if (kinds[(size_t)r.kind].quality && !(mp4 && r.limit)) { label("Encoding quality"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
+            if (!onlySound) { label("Sound"); ImGui::Checkbox("##sound", &r.sound); if (r.sound && (mp4 || codec == "vp9")) {
+                static const int kbits[] = {96, 128, 160, 192, 256, 320};
+                char is[24];
+                snprintf(is, sizeof is, "%d kbit/s", r.soundKbit);
+                ImGui::SameLine(); ImGui::SetNextItemWidth(130);
+                if (ImGui::BeginCombo("##kbit", is)) { for (int x : kbits) { snprintf(is, sizeof is, "%d kbit/s", x); if (ImGui::Selectable(is, x == r.soundKbit)) r.soundKbit = x; } ImGui::EndCombo(); }
+            } }
+            if (kinds[(size_t)r.kind].quality && !(mp4 && (r.limit || r.rated))) { label("Encoding quality"); ImGui::SliderInt("##q", &r.quality, 10, 100, "%d"); }
                     ImGui::EndTabItem();
                 }
                 if (!onlySound && ImGui::BeginTabItem(L("Image and ray tracing"))) {
@@ -1537,7 +1565,7 @@ void Editor::filmDialogs() {
                 Json v = Json::object(), parts = Json::array();
                 for (int i = 0; i < RAY_PARTS; i++) parts.push((int)r.rayParts.on[i]);
                 v.set("codec", std::string(kinds[(size_t)r.kind].codec)); v.set("level", r.level); v.set("quality", r.quality);
-                v.set("effort", r.effort); v.set("gentle", r.gentle); v.set("encoder", r.encoder); v.set("fps", r.fps); v.set("size", r.size); v.set("sound", r.sound); v.set("megabytes", r.limit ? r.megabytes : 0.0);
+                v.set("effort", r.effort); v.set("gentle", r.gentle); v.set("encoder", r.encoder); v.set("fps", r.fps); v.set("size", r.size); v.set("sound", r.sound); v.set("megabytes", r.limit ? r.megabytes : 0.0); v.set("megabits", r.rated && !r.limit ? r.megabits : 0.0); v.set("key_frames", r.keyEvery); v.set("sound_kbit", r.soundKbit); v.set("ten_bit", r.deep); v.set("encoding", r.care);
                 if (dev.caps().rayQuery) { v.set("rays", r.rays); v.set("ray_parts", parts); }
                 else if (g["video"].has("rays")) { v.set("rays", g["video"]["rays"]); v.set("ray_parts", g["video"]["ray_parts"]); }       // chosen on another card
                 if (v.dump() != g["video"].dump() && !ImGui::IsAnyItemActive()) { g.set("video", v); remember("film_video", v); r.unsaved = true; }
@@ -1563,6 +1591,7 @@ void Editor::filmDialogs() {
                 }
                 o.name = r.name; o.quality = r.quality; o.codec = codec; o.level = r.level; o.rays = r.rays; o.rayParts = r.rayParts;
                 o.effort = r.effort; o.gentle = r.gentle; o.encoder = r.encoder; o.fps = r.fps; o.sound = r.sound || onlySound; o.megabytes = mp4 && r.limit ? r.megabytes : 0;
+                o.megabits = mp4 && r.rated && !r.limit ? r.megabits : 0; o.keys = r.keyEvery; o.soundKbit = r.soundKbit; o.deep = r.deep && codec != "h264"; o.care = r.care;
                 o.width = outW; o.height = outH;
                 o.resume = r.resume;
                 if (r.part) { o.from = r.recordFrom; o.to = r.recordTo; }

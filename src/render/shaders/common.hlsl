@@ -40,6 +40,10 @@ cbuffer Frame : register(b0) {
     float4 Probes[2];               // light of rooms (probes.hlsl): the lowest point of both boxes, counted in points; w: metres between them, 0 there are none
     float4 Puffs2;                  // smoke for rays: how many clouds of it, and where they begin in Lights
     float4 Origin;                  // x, z: where the zero of the scene lies in a world that is too big for it (world_origin)
+    float4 Layer;                   // what has settled on everything: 1 snow 2 dust 3 sand 4 moss 5 ash 6 frost; how much; how large its patches are
+    float4 Flat;                    // the plane of a flat mirror (dot(Flat, (p, 1)) = 0 on it), and the camera that looks out of it
+    float4x4 FlatViewProj;
+    float4 FlatOn;                  // x: 1 its picture is there, 2 it is being drawn
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic

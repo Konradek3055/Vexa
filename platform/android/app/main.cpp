@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "../../desktop/hub.h"
+#include "../../desktop/launch.h"
 #include "../../desktop/screen.h"
 #include "../../desktop/settings.h"
 #include "../../desktop/lang.h"
@@ -310,21 +311,66 @@ void game(App& app, const std::string& source) {
     vm = a->activity->vm; mainClass = main.type(); fetchByApp = load;
     std::filesystem::current_path(a->activity->internalDataPath ? a->activity->internalDataPath : "/", gone);      // parts of downloads lie there
     if (const char* big = a->activity->externalDataPath ? a->activity->externalDataPath : a->activity->internalDataPath) engine.setDownloads(std::string(big) + "/downloads", [](const std::string& u, std::string& o, uint64_t m) { return fetch(u, o, m); });
-    engine.setAssetReader([am = a->activity->assetManager](const std::string& n, std::vector<uint8_t>& out) {
+    const AssetReader reads = [am = a->activity->assetManager](const std::string& n, std::vector<uint8_t>& out) {
         std::string s;
         if (!assets::safeName(n) || !asset(am, "game/" + n, s)) return false;
         out.assign(s.begin(), s.end());
         return true;
-    });
+    };
+    engine.setAssetReader(reads);
     audio::Device sound;
-    if (const std::string e = engine.loadProject(proj, false); !e.empty()) say("Error: " + e);
-    sound.open(&engine.mixer());
     std::unique_ptr<SceneRenderer> renderer;
     ViewState view;
     SceneAssets own;
+    /** The events that wait. false: the app is closed. */
+    const auto events = [a](int wait) {
+        android_poll_source* src = nullptr;
+        while (ALooper_pollOnce(wait, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; wait = 0; }
+        return !a->destroyRequested;
+    };
+    const auto shows = [&] { return app.window && app.active && !app.failed && a->window; };
+    /** The card, as soon as there is a window for it. */
+    const auto card = [&] {
+        if (app.dev || !shows()) return;
+        const int w = ANativeWindow_getWidth(a->window), h = ANativeWindow_getHeight(a->window);
+        if (w < 1 || h < 1) return;
+        gpu::Options o;
+        o.api = gpu::Api::Vulkan;
+        o.window.native = a->window; o.window.w = w; o.window.h = h;
+        std::string err;
+        app.dev = gpu::create(o, err);
+        if (!app.dev) { say("No graphics: " + err); app.failed = true; main.call("sorry", "This phone has no graphics driver that the game can use (Vulkan 1.1).\n\n" + err); return; }
+        renderer = std::make_unique<SceneRenderer>(*app.dev);
+        renderer->phone = true;
+        renderer->patient = false;                           // nobody waits for a picture: it comes when it is ready, and the game goes on
+        renderer->setQuality(Quality::of(1).forPhone());
+    };
+    while (!app.dev && !app.failed) { if (!events(50)) return; card(); }
+    if (app.dev) {
+        const exporter::Options look = exporter::Options::of(proj);
+        std::string picture, icon, error;
+        asset(a->activity->assetManager, std::string("game/") + exporter::LAUNCH_PICTURE, picture);
+        asset(a->activity->assetManager, std::string("game/") + exporter::LAUNCH_ICON, icon);
+        LaunchHost host{[&](int& w, int& h) {
+                            if (!events(shows() ? 0 : 100)) return false;
+                            w = shows() ? ANativeWindow_getWidth(a->window) : 0; h = shows() ? ANativeWindow_getHeight(a->window) : 0;
+                            return true;
+                        },
+                        [&] { return !app.fingers.empty(); }};
+        auto opening = std::make_unique<Launch>(host, *app.dev, *renderer, look.title, picture, icon, !look.icon.empty());
+        say("Opening");
+        const bool open = opening->load(engine, proj, reads, view, own, error);
+        if (!error.empty()) say("Error: " + error);
+        if (open) {
+            opening->play("load", look.intro ? LAUNCH_LEAST : 0.8f, true);
+            if (look.intro) { opening->play("made", MADE_SECONDS, true); opening->play("leave", LEAVE_SECONDS, false); }
+        }
+        opening.reset();
+    }
+    if (shows()) sound.open(&engine.mixer());
     const float want = 1 / (float)std::clamp(proj["settings"]["keep_fps"].num(60), 20.0, 240.0);
     auto last = std::chrono::steady_clock::now();
-    bool heard = true;
+    bool heard = shows();
     size_t told = 0;
     app.shell.scale = 1;
     while (!a->destroyRequested) {
@@ -338,17 +384,8 @@ void game(App& app, const std::string& source) {
         if (!(app.window && app.active) || app.failed) { last = std::chrono::steady_clock::now(); continue; }
         const int w = ANativeWindow_getWidth(a->window), h = ANativeWindow_getHeight(a->window);
         if (w < 1 || h < 1) continue;
-        if (!app.dev) {
-            gpu::Options o;
-            o.api = gpu::Api::Vulkan;
-            o.window.native = a->window; o.window.w = w; o.window.h = h;
-            std::string err;
-            app.dev = gpu::create(o, err);
-            if (!app.dev) { say("No graphics: " + err); app.failed = true; main.call("sorry", "This phone has no graphics driver that the game can use (Vulkan 1.1).\n\n" + err); continue; }
-            renderer = std::make_unique<SceneRenderer>(*app.dev);
-            renderer->phone = true;
-            renderer->setQuality(Quality::of(1).forPhone());
-        }
+        card();
+        if (!app.dev) continue;
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::chrono::duration<float>(now - last).count();
         last = now;

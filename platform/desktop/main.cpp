@@ -47,7 +47,7 @@
 #include "settings.h"
 #include "screen.h"
 #include "logo.h"
-#include "splash.h"
+#include "launch.h"
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -146,122 +146,10 @@ static std::unique_ptr<char[]> spare;                        // given back first
     std::_Exit(1);
 }
 
-/** The opening of a game, one piece from the first moment to its first frame: see splash.h. */
-class Launch {
-public:
-    Launch(GLFWwindow* window, gpu::Device& d, SceneRenderer& renderer, const std::string& title, const std::string& picture, const std::string& icon, bool ownIcon) : win(window), dev(d), r(renderer) {
-        cook(picture, icon);
-        // the logo of NVIDIA, as they gave it to whoever built this: beside their library
-        {
-            const fs::path here = fs::u8path(exporter::selfPath()).parent_path();
-            for (const fs::path& sub : {fs::path("upscalers"), fs::path("Engine") / "Upscalers"}) {
-                std::ifstream in(here / sub / "nvidia_logo.png", std::ios::binary);
-                TextureData t;
-                std::string err, b{std::istreambuf_iterator<char>(in), {}};
-                if (b.empty() || b.size() > (16u << 20) || !assets::decodeImage(std::vector<uint8_t>(b.begin(), b.end()), t, err)) continue;
-                images["nvidia"] = b;
-                break;
-            }
-        }
-        e.setAssetReader([this](const std::string& n, std::vector<uint8_t>& out) { const auto i = images.find(n); if (i == images.end()) return false; out.assign(i->second.begin(), i->second.end()); return true; });
-        e.load(LAUNCH);
-        e.tell("title", title);
-        e.tell("aspect", aspect);
-        e.tell("pictures", images.count("sharp") ? 1 : 0);
-        e.tell("logo", images.count("nvidia") ? 1 : 0);
-        e.tell("own_icon", ownIcon ? 1 : 0);
-        last = std::chrono::steady_clock::now();
-    }
-    ~Launch() { dev.wait(); r.drop(v); r.drop(a); }
-
-    /** One frame; false: the window was closed. */
-    bool frame(float progress) {
-        glfwPollEvents();
-        if (glfwWindowShouldClose(win)) return false;
-        int w, h;
-        glfwGetFramebufferSize(win, &w, &h);
-        const auto now = std::chrono::steady_clock::now();
-        const float dt = std::min(0.05f, std::chrono::duration<float>(now - last).count());
-        last = now;
-        if (w < 1 || h < 1) { glfwWaitEventsTimeout(0.05); return true; }
-        since += dt;
-        e.tell("progress", (double)progress);
-        e.tell("since", (double)since);
-        e.frame(dt, w, h, Input());
-        if (!e.error().empty()) { fprintf(stderr, "Opening: %s\n", e.error().c_str()); return true; }
-        dev.resize(w, h);
-        if (dev.begin()) { r.draw(v, a, e.frameData(), e.meshes(), e.textures(), dev.backbuffer()); dev.end(true); }
-        return true;
-    }
-    /** Goes over to a part and shows it for so long; a key or a click ends one that may be skipped. */
-    void play(const char* step, float seconds, bool skip) {
-        if (step != now) { e.tell("last", now); now = step; since = 0; e.tell("step", now); }
-        while (since < seconds) {
-            if (!frame(1)) return;
-            const bool pressed = !g_pressed.empty() || glfwGetMouseButton(win, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-            if (skip && pressed && since > 0.2f) break;
-        }
-    }
-    float time() const { return since; }
-
-private:
-    void cook(const std::string& picture, const std::string& icon) {
-        TextureData p, i;
-        std::string err;
-        if (picture.empty() || icon.empty() || !assets::decodeImage(std::vector<uint8_t>(picture.begin(), picture.end()), p, err) || !assets::decodeImage(std::vector<uint8_t>(icon.begin(), icon.end()), i, err) || p.w < 8 || p.h < 8 || i.w != 256 || i.h != 256) return;
-        aspect = (double)p.w / p.h;
-        const auto means = [&](int w, int h) {
-            std::vector<float> o((size_t)(w * h) * 3);
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-                const int x0 = x * p.w / w, x1 = std::max(x0 + 1, (x + 1) * p.w / w), y0 = y * p.h / h, y1 = std::max(y0 + 1, (y + 1) * p.h / h);
-                for (int c = 0; c < 3; c++) {
-                    float sum = 0;
-                    for (int q = y0; q < y1; q++) for (int u = x0; u < x1; u++) sum += p.rgba[(size_t)(q * p.w + u) * 4 + (size_t)c];
-                    o[(size_t)(y * w + x) * 3 + (size_t)c] = sum / (float)((x1 - x0) * (y1 - y0));
-                }
-            }
-            return o;
-        };
-        images["sharp"] = picture;
-        // coarse: 44 squares in a row, every one of whole pixels
-        {
-            const int w = 44, h = std::max(1, (int)std::lround(w / aspect)), f = 24;
-            const std::vector<float> s = means(w, h);
-            std::vector<uint8_t> o((size_t)(w * f) * (size_t)(h * f) * 4, 255);
-            for (int y = 0; y < h * f; y++) for (int x = 0; x < w * f; x++) for (int c = 0; c < 3; c++) o[((size_t)y * (size_t)(w * f) + (size_t)x) * 4 + (size_t)c] = (uint8_t)(s[(size_t)((y / f) * w + x / f) * 3 + (size_t)c] * (x % f == 0 || y % f == 0 ? 0.86f : 1.0f));
-            images["coarse"] = pngBytes(w * f, h * f, o.data());
-        }
-        // soft: blurred and darker, for the glass of the ribbon
-        {
-            const int w = 160, h = std::max(1, (int)std::lround(w / aspect));
-            std::vector<float> s = means(w, h), t = s;
-            const int R = 5;
-            for (int pass = 0; pass < 6; pass++) {
-                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) {
-                    float sum = 0;
-                    for (int k = -R; k <= R; k++) sum += pass & 1 ? s[(size_t)(std::clamp(y + k, 0, h - 1) * w + x) * 3 + (size_t)c] : s[(size_t)(y * w + std::clamp(x + k, 0, w - 1)) * 3 + (size_t)c];
-                    t[(size_t)(y * w + x) * 3 + (size_t)c] = sum / (float)(2 * R + 1);
-                }
-                std::swap(s, t);
-            }
-            std::vector<uint8_t> o((size_t)(w * h) * 4, 255);
-            for (int k = 0; k < w * h; k++) for (int c = 0; c < 3; c++) o[(size_t)k * 4 + (size_t)c] = (uint8_t)(s[(size_t)k * 3 + (size_t)c] * 0.52f);
-            images["soft"] = pngBytes(w, h, o.data());
-        }
-        images["icon"] = icon;
-    }
-    GLFWwindow* win;
-    gpu::Device& dev;
-    SceneRenderer& r;
-    Engine e;
-    ViewState v;
-    SceneAssets a;
-    std::map<std::string, std::string> images;
-    double aspect = 16.0 / 9;
-    std::string now = "load";
-    float since = 0;
-    std::chrono::steady_clock::time_point last;
-};
+static LaunchHost launchHost(GLFWwindow* win) {
+    return {[win](int& w, int& h) { glfwPollEvents(); glfwGetFramebufferSize(win, &w, &h); return !glfwWindowShouldClose(win); },
+            [win] { return !g_pressed.empty() || glfwGetMouseButton(win, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS; }};
+}
 
 /** The licence of DLSS asks for it: a program that carries it says so when it starts. No project and no setting can turn it off. */
 static bool saysDlss(gpu::Device& dev) {
@@ -310,43 +198,8 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     exporter::LaunchPictures pictures;
     if (!game) pictures = exporter::launchPictures(proj, path);
     else for (auto [n, to] : {std::pair<const char*, std::string*>{exporter::LAUNCH_PICTURE, &pictures.picture}, {exporter::LAUNCH_ICON, &pictures.icon}}) if (std::vector<uint8_t> b; game->read(n, b)) to->assign(b.begin(), b.end());
-    auto opening = std::make_unique<Launch>(win, *dev, r, look.title, pictures.picture, pictures.icon, !look.icon.empty());
-    {
-        // the files of the first scene are read beside the window, which goes on answering
-        Progress p;
-        std::atomic<bool> over{false};
-        const AssetReader read = game ? game->read : project::folderReader(path);
-        std::thread t([&] { try { preload(proj, proj["settings"]["start_scene"].str("main"), read, p); } catch (const std::exception&) {} over = true; });
-        while (!over) {
-            if (!opening->frame(p.total ? 0.30f * (float)p.done / (float)std::max(1, (int)p.total) : 0.02f)) p.stop = true;
-        }
-        t.join();
-        if (glfwWindowShouldClose(win)) return 0;
-        // what comes now holds the window for a moment, so the picture and the name of the game have to be there first, even when everything was read at once
-        while (opening->time() < 0.5f && opening->frame(0.30f)) {}
-        eng.loadProject(proj, false).swap(loadError);
-        // the first picture of the game is made behind the bar: that is when the card gets its shaders and textures, and nobody has to look at a black window for it.
-        // The sound begins only when the opening is over
-        if (loadError.empty()) {
-            int w, h;
-            glfwGetFramebufferSize(win, &w, &h);
-            // a game may read more when it begins (preload): that belongs to this bar, too, and not to a second one of its own
-            for (int still = 0; w > 0 && h > 0 && still < 4 && !glfwWindowShouldClose(win);) {
-                const auto [done, all] = eng.loadingNow();
-                still = done < all ? 0 : still + 1;
-                if (!opening->frame(0.30f + 0.66f * (all ? (float)done / (float)all : 1.0f))) return 0;
-                eng.frame(1.0f / 60, w, h, Input());
-            }
-            if (w > 0 && h > 0) {
-                eng.frame(1.0f / 60, w, h, Input());
-                r.follow(eng.frameData(), view);
-                gpu::Texture* first = dev->texture({w, h, gpu::Format::RGBA8, 1, 1, gpu::SAMPLED | gpu::TARGET, false, "the first picture"});
-                for (int k = 0; k < 2; k++) if (dev->begin(false)) { r.draw(view, own, eng.frameData(), eng.meshes(), eng.textures(), first); dev->end(false); }
-                dev->wait();
-                dev->destroy(first);
-            }
-        }
-    }
+    auto opening = std::make_unique<Launch>(launchHost(win), *dev, r, look.title, pictures.picture, pictures.icon, !look.icon.empty());
+    if (!opening->load(eng, proj, game ? game->read : project::folderReader(path), view, own, loadError)) return 0;
     opening->play("load", intro ? LAUNCH_LEAST : 0.8f, true);
     const std::string& e = loadError;
     if (!e.empty()) fprintf(stderr, "%s\n", e.c_str());
@@ -474,7 +327,7 @@ static int runApi(const std::string& path, const std::vector<std::string>& args,
 
 /** --film project.vxp name out.mp4 [--size 1920x1080] [--samples 16] [--careful] [--fps 30] [--shutter 180] [--quality 85] [--level 2] [--rays path] [--from 0] [--to 5] [--d3d12 …]: a film of a project as a video, without a window. */
 static int makeFilm(const std::vector<std::string>& args) {
-    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png|.jpg|.wav [--size 1920x1080] [--samples 16] [--effort draft|fast|good|best|all] [--gentle] [--fps 30] [--shutter 180] [--quality 85] [--megabytes 0] [--encoder auto|card|processor] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png|jpg|wav] [--resume] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,rooms,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
+    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png|.jpg|.wav [--size 1920x1080] [--samples 16] [--effort draft|fast|good|best|all] [--gentle] [--fps 30] [--shutter 180] [--quality 85] [--bitrate 40] [--key-frames 2] [--bits 8|10] [--encoding fast|normal|slow] [--sound-bitrate 192] [--megabytes 0] [--encoder auto|card|processor] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png|jpg|wav] [--resume] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,rooms,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
     FilmOrder o;
     o.name = args[1];
     o.out = args[2];
@@ -496,6 +349,11 @@ static int makeFilm(const std::vector<std::string>& args) {
         else if (a == "--effort") o.effort = v == "draft" ? FilmOrder::Draft : v == "fast" ? FilmOrder::Fast : v == "best" ? FilmOrder::Best : v == "all" ? FilmOrder::All : FilmOrder::Good;
         else if (a == "--encoder") o.encoder = v == "card" ? 1 : v == "processor" ? 2 : 0;
         else if (a == "--megabytes") o.megabytes = atof(v.c_str());
+        else if (a == "--bitrate") o.megabits = atof(v.c_str());
+        else if (a == "--key-frames") o.keys = atof(v.c_str());
+        else if (a == "--sound-bitrate") o.soundKbit = atoi(v.c_str());
+        else if (a == "--bits") o.deep = v == "10";
+        else if (a == "--encoding") o.care = v == "fast" ? 0 : v == "slow" ? 2 : 1;
         else if (a == "--level") o.level = atoi(v.c_str());
         else if (a == "--rays") { if ((o.rays = filmRays(v)) < 0) { fprintf(stderr, "--rays: off, minimum, medium, high, ultra or path\n"); return 2; } }
         else if (a == "--ray-options") {

@@ -268,6 +268,8 @@ void Editor::inspector() {
         bool sh = e["shadow"].boolean(true);
         label("Cast shadows");
         if (ImGui::Checkbox("##cien", &sh)) { e.set("shadow", sh); ch = true; }
+        ch |= boolRow("Planar reflections", e, "flat_mirror", false);
+        ch |= boolRow("Receives weathering", e, "weathered", true);
         if (e["shadow_catcher"].boolean(false) || !sceneJson()["environment"]["sky_picture"].str().empty()) {
             ch |= boolRow("Shadow catcher", e, "shadow_catcher", false);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("The object displays the panorama behind it and receives shadows from the scene");
@@ -635,6 +637,22 @@ void Editor::worldSettings() {
         }
         ch |= floatRow("Rain", env, "rain", 0, 0.01f, 0, 1);
         ch |= floatRow("Surface wetness", env, "wet", 0, 0.01f, 0, 1);
+        {
+            static const char* const kinds[] = {"", "snow", "dust", "sand", "moss", "ash", "frost"};
+            static const char* const names[] = {"None", "Snow", "Dust", "Sand", "Moss", "Ash", "Frost"};
+            const std::string now = env["weathering"].str();
+            int at = 0;
+            for (int i = 1; i < 7; i++) if (now == kinds[i]) at = i;
+            label("Weathering");
+            if (ImGui::BeginCombo("##weathering", T(names[at]))) {
+                for (int i = 0; i < 7; i++) if (ImGui::Selectable(T(names[i]), i == at)) { env.set("weathering", kinds[i]); ch = true; }
+                ImGui::EndCombo();
+            }
+            if (at) {
+                ch |= floatRow("Coverage", env, "weathering_amount", 0.6f, 0.01f, 0, 1);
+                ch |= floatRow("Pattern scale", env, "weathering_scale", 1, 0.02f, 0.05f, 100);
+            }
+        }
         ch |= floatRow("Clouds", env, "clouds", 0, 0.01f, 0, 1);
         ch |= floatRow("Sky light intensity", env, "sky_light", 1, 0.01f, 0, 5);
     }

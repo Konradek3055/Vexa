@@ -122,14 +122,20 @@ struct Upscalers12::Impl {
         fsrState = 1;
         return true;
     }
-    xess_context_handle_t makeXess(int w, int h) {
+    /** Which of its networks fits: they are trained for certain sizes of the scene, and the one for the full size only smooths. */
+    static xess_quality_settings_t xessFor(int sceneW, int w) {
+        const float times = (float)w / (float)std::max(1, sceneW);
+        return times < 1.12f ? XESS_QUALITY_SETTING_AA : times < 1.4f ? XESS_QUALITY_SETTING_ULTRA_QUALITY_PLUS : times < 1.6f ? XESS_QUALITY_SETTING_ULTRA_QUALITY : times < 1.85f ? XESS_QUALITY_SETTING_QUALITY
+             : times < 2.15f ? XESS_QUALITY_SETTING_BALANCED : times < 2.6f ? XESS_QUALITY_SETTING_PERFORMANCE : XESS_QUALITY_SETTING_ULTRA_PERFORMANCE;
+    }
+    xess_context_handle_t makeXess(int w, int h, int sceneW) {
         xess_context_handle_t c = nullptr;
         xess_result_t r = xeMake(dev, &c);
         if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { tell(Upscaler::XeSS, "XeSS does not start on this card (" + std::to_string((int)r) + ")"); return nullptr; }
         if (xeLog) xeLog(c, XESS_LOGGING_LEVEL_WARNING, xessSays);
         xess_d3d12_init_params_t i = {};
         i.outputResolution = {(uint32_t)w, (uint32_t)h};
-        i.qualitySetting = XESS_QUALITY_SETTING_AA;                                 // the largest size of the scene; smaller ones are said in every frame
+        i.qualitySetting = xessFor(sceneW, w);
         i.initFlags = XESS_INIT_FLAG_INVERTED_DEPTH | XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK | XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE;
         r = xeInit(c, &i);
         if (r != XESS_RESULT_SUCCESS && r != XESS_RESULT_WARNING_OLD_DRIVER) { tell(Upscaler::XeSS, "XeSS does not start with this size (" + std::to_string((int)r) + ")"); xeDrop(c); return nullptr; }
@@ -184,13 +190,13 @@ bool Upscalers12::run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12Gr
     Impl::Memory& m = p->memory[{d.out->id, (int)u}];
     const int w = d.out->d.w, h = d.out->d.h;
     bool fresh = false;
-    const bool other = m.w != w || m.h != h || ((m.dlss || m.refused) && (m.sceneW != d.w || m.sceneH != d.h));
+    const bool other = m.w != w || m.h != h || ((m.dlss || m.refused) && (m.sceneW != d.w || m.sceneH != d.h)) || (m.xess && Impl::xessFor(m.sceneW, w) != Impl::xessFor(d.w, w));
     if (m.refused && !other) return false;                                          // this size does not go, the next one may
     if (!m.any() || other) {
         if (m.any()) later([q = p.get(), old = m]() mutable { q->drop(old); });
         m = {};
         if (u == Upscaler::FSR) m.fsr = p->makeFsr(w, h, w, h);
-        else if (u == Upscaler::XeSS) m.xess = p->makeXess(w, h);
+        else if (u == Upscaler::XeSS) m.xess = p->makeXess(w, h, d.w);
 #ifdef VXE_DLSS
         else m.dlss = p->dlss->make(list, d.w, d.h, w, h);
 #endif

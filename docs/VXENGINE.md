@@ -42,6 +42,13 @@ A sky, a fog and their colours look on the screen as they were given.
 
 `rain(0.6, wet=0.8)` and `wet(0.8)` (*World → Air*): what soaks up water gets darker, everything shines more, puddles stand on flat ground and mirror; drops and rings while it rains. It is everywhere under the sky and under a roof alike: it does not know what is covered. Lamps light the haze too, with their shadows, without ray tracing. *Local exposure* (`local_light`) lifts shadows and holds back bright places for themselves, as an eye does; *Surface variation* (`surface_life`) makes surfaces without pictures a little uneven in gloss and shape.
 
+`weathering("snow", 0.7)` (*World → Atmosphere → Weathering*; also `dust`, `sand`, `moss`, `ash`, `frost`, and `none`) lays a cover on everything that faces up, without a texture or a second model: thick where a
+surface is flat, in patches where it slopes, in the joints first. It is worked out in the space of each object and stays on it when that moves. The second number is how much (0 … 1), `scale` how large the patches are.
+`weathered = False` keeps one object clean. It does not know what stands under a roof.
+
+`flat_mirror = True` on a plane or a box (*Object → Planar reflections*): the scene is drawn a second time from a camera behind that surface, so ice, a polished floor or a glass front mirrors what is outside of the
+picture, too. Roughness blurs it, a normal map bends it. One such surface at a time, the nearest; it costs about as much as the scene without its shadows. From *Medium* on. With reflections by rays it is not needed and is left out.
+
 The patterns bricks, wood, tiles, stone, concrete and metal are surfaces with depth: joints, grain, unevenness, places that shine more and less. The scene can be drawn with more points than the picture has (*Render scale*: 125, 150, 200%); FSR, XeSS and DLSS then smooth the large scene before it is made small.
 
 ### Ray tracing
@@ -255,8 +262,8 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
   of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the
   red light that film gets around bright things. In the editor: *World → Cinematic effects*, with *Apply cinematic preset* for all of it at once; films can change them over time.
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
-* `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames. Vexa's own and
-  Snapdragon GSR 2 (Qualcomm, the cheapest one, meant for phones; it works on every card) work everywhere, FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
+* `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames; at the full size it only smooths (with DLSS that is DLAA). More points than the
+  picture has are brought down first. Vexa's own works everywhere, Snapdragon GSR 2 (Qualcomm, the cheapest one, only on phones), FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
 * 2D: `sprite("hero.png", x, y, w, h, cols=4, frame=k, flip=True)`, `area=(0.2, 0, 0.8, 1)` for a part of the picture (left, top, right, bottom), `round=16` for round corners (also of `rect`; or four numbers, from the left top corner clockwise), `image_size()`, `pixel_art()`.
 
 * Ready surfaces that the engine paints itself, for `texture` and `normal_map`, without files: grass, rock, dirt, sand, snow, gravel, moss, bricks, planks,
@@ -520,7 +527,8 @@ A project is a *game* or a *film* (`"kind": "game"` or `"film"` in the file), an
 - **Clips** (animations of a model that blend into each other), **sounds**, **titles**, a **curtain** for fades. *Record physics* turns falling and rolling things into keys.
 - **Render video**: MP4 with H.264, H.265 or AV1 (by the encoder of the card on Windows; else through ffmpeg), GIF, AVI, PNG pictures with a WAV; with ffmpeg on the PC or `ffmpeg.exe` beside the program also ProRes (.mov), VP9 (.webm) and FFV1 (.mkv). Frames in which nothing moves are made of fewer pictures. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
 - H.264, H.265 and AV1 are made by the graphics card (NVIDIA, AMD or Intel) when it has an encoder for them, otherwise by the processor. The line at the end of the export says which it was.
-- Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--codec h265] [--from s] [--to s]`.
+- Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--codec h265] [--from s] [--to s] [--bitrate Mbit/s] [--key-frames s] [--sound-bitrate kbit/s] [--bits 10] [--encoding fast|normal|slow]`.
+- **Rate control** (MP4): a constant quality, a bitrate or the size the file may have. Key frame interval, colour depth (8 or 10 bit for H.265 and AV1), encoding speed of the processor and the bitrate of the sound have their own rows.
 - A frame is ready when more pictures change nothing one can see (measured on the card), so that `samples` is the most it takes. `--effort draft|fast|good|best|all` says how sure that has to be; `all` makes every picture.
 - Once a part of the frame is quiet it is left alone, and only the parts that still change are worked out further, in squares of 16 pixels. So `samples` may be high: sky and even walls do not pay for it.
 - `--gentle` (in the window: *Reduce load*) rests between the pictures: a quieter computer, about 60 % more time.

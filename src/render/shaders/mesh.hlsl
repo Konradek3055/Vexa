@@ -15,7 +15,7 @@ struct Instance {
     float4 extra;                       // glass: how much goes through, how strongly it is bent, how thick (m); flakes in the paint
     uint4 flags;                        // bits (see below), first bone, clear coat + light through it * 256 + velvet * 65536 (each 0 to 255), first bone in the last frame
 };
-static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536, MELTS = 131072;
+static const uint HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, TWO_SIDED = 256, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536, MELTS = 131072, CLEAN = 262144;
 
 struct Light { float4 pos; float4 color; float4 dir; float4 cone; };        // pos.w range; dir.w kind (1 = spot); cone: inner, outer, first shadow map (-1 = none; a point light has six), wants shadows
 
@@ -481,6 +481,47 @@ float2 rings(float2 p, float time) {
     }
     return sum;
 }
+/** What falls from the air or grows stays on the thing it lies on: snow, dust, sand, moss, ash, frost. Thick where it is flat, in patches at the edge of that, nothing below. */
+void settle(inout Surface s, VsOut i, Instance I) {
+    static const float4 LOOK[6] = {float4(0.86, 0.89, 0.93, 0.62), float4(0.36, 0.31, 0.25, 0.95), float4(0.52, 0.38, 0.21, 0.92), float4(0.055, 0.085, 0.018, 0.96), float4(0.13, 0.13, 0.135, 0.97), float4(0.80, 0.86, 0.92, 0.34)};      // colour (linear), roughness
+    static const float4 WAY[6] = {float4(0.62, 1.0, 0.0060, 0.10), float4(0.30, 0.62, 0.0004, 0.35), float4(0.72, 1.0, 0.0030, 0.12), float4(0.25, 1.0, 0.0070, 0.16), float4(0.45, 0.90, 0.0008, 0.25), float4(-0.40, 0.55, 0.0006, 0.45)};    // how flat it has to be, how thick at the most, its relief, how soft its edge
+    const uint k = clamp((uint)Layer.x, 1u, 6u) - 1u;
+    const float3 size = float3(length(float3(I.row0.x, I.row1.x, I.row2.x)), length(float3(I.row0.y, I.row1.y, I.row2.y)), length(float3(I.row0.z, I.row1.z, I.row2.z)));
+    const float3 p = i.local * size / max(Layer.z, 0.01), wx = ddx(p), wy = ddy(p);
+    const float pixel = max(length(wx), length(wy));
+    const float n = 0.50 * noise3(p * 0.9 + 7.0) + 0.30 * noise3(p * 3.1 + 19.0) + 0.20 * lerp(0.5, noise3(p * 11.0 + 3.0), saturate(1.5 - pixel * 14.0));
+    const float hollow = 1.0 - s.occ;                                                   // it gathers in the joints
+    const float up = lerp(s.face.y, s.n.y, 0.55) + hollow * (k == 3u ? 0.8 : 0.35);
+    const float need = lerp(1.25, WAY[k].x - 0.35, saturate(Layer.y));
+    const float lies = saturate(smoothstep(need - WAY[k].w, need + WAY[k].w, up + (n - 0.5) * 0.9)) * WAY[k].y * saturate(Layer.y * 8.0);
+    if (lies <= 0.002) return;
+    float4 look = LOOK[k];
+    look.rgb *= 0.86 + 0.28 * n;
+    // its own shape: soft, and higher in the middle of a patch than at its rim
+    const float fine = saturate(1.6 - pixel * 22.0);
+    float3 own = normalize(lerp(s.n, s.face, 0.8 * lies));
+    if (fine > 0.0) {
+        const float3 q = p * 6.0;
+        const float h0 = noise3(q) + 0.35 * noise3(q * 4.3), hx = noise3(q + wx * 6.0) + 0.35 * noise3((q + wx * 6.0) * 4.3) - h0, hy = noise3(q + wy * 6.0) + 0.35 * noise3((q + wy * 6.0) * 4.3) - h0;
+        const float3 dx = ddx(i.world), dy = ddy(i.world), r1 = cross(dy, own), r2 = cross(own, dx);
+        const float det = dot(dx, r1);
+        own = normalize((abs(det) + 1e-12) * own - (det < 0.0 ? -1.0 : 1.0) * (hx * r1 + hy * r2) * WAY[k].z * 3.0 * Layer.z * fine);
+        look.rgb *= 1.0 + (h0 - 0.67) * 0.16 * fine;
+    }
+    // grains that catch the sun
+    if (k == 0u || k == 5u) {
+        const float3 g = floor(i.local * size * 420.0);
+        const float glint = step(0.9965, hash13(g)) * saturate(1.0 - length(wx) * Layer.z * 260.0);
+        look.w = lerp(look.w, 0.12, glint);
+    }
+    s.base = lerp(s.base, look.rgb, lies);
+    s.rough = lerp(s.rough, look.w, lies);
+    s.metal *= 1.0 - lies;
+    s.coat *= 1.0 - lies;
+    s.emissive *= 1.0 - lies;
+    s.n = normalize(lerp(s.n, own, lies));
+}
+
 /** Rain has been here: what soaks it up gets darker, what does not gets a film of it, and it stands where the ground is flat. */
 void makeWet(inout Surface s, VsOut i, bool blended) {
     const float wet = World.x, up = s.face.y;
@@ -518,6 +559,7 @@ Surface surfaceAt(VsOut i, bool front) {
     [branch] if ((flags & TERRAIN) != 0) s = groundAt(i, I); else s = objectAt(i, front);
     [branch] if (World.y > 0.0 && (flags & (HAS_COLOR | HAS_NORMAL | HAS_MR | UNLIT | TERRAIN | BLENDED | SKINNED)) == 0) giveLife(s, i, I);
     [branch] if ((flags & (BOX | UNLIT)) == BOX) roundEdges(s, i, I);
+    [branch] if (Layer.x > 0.0 && (flags & (UNLIT | BLENDED | CATCHER | CLEAN)) == 0) settle(s, i, I);
     [branch] if (World.x > 0.0 && (flags & UNLIT) == 0) makeWet(s, i, (flags & BLENDED) != 0);
     return s;
 }
@@ -1057,6 +1099,7 @@ float4 decalPs(VsOut i) : SV_Target {
 /** The scene as the surroundings of the camera are drawn, for mirrors: sun, lamps and a part of the light of the sky. a: how far away. */
 float4 aroundPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     const Instance I = Instances[i.id];
+    if (FlatOn.x > 1.5 && dot(float4(i.world, 1.0), Flat) < 0.002) discard;               // what lies behind a flat mirror is not seen in it
     const Surface s = surfaceAt(i, !front);                         // the sides of a cube are drawn as in a mirror
     const float3 to = CamPos.xyz - i.world;
     const float dist = max(length(to), 1e-3);

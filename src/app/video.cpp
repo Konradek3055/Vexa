@@ -288,8 +288,9 @@ public:
 
 /** Bits in a second for the picture when the whole file may have so many megabytes. 0: no such wish. */
 [[maybe_unused]] double bitsFor(const VideoOptions& o) {
+    if (o.megabits > 0) return std::clamp(o.megabits, 0.1, 800.0) * 1e6;
     if (o.megabytes <= 0 || o.frames <= 0) return 0;
-    return std::max(100e3, o.megabytes * 8e6 * 0.96 / (o.frames / o.fps) - (o.sound.empty() ? 0 : 192e3));
+    return std::max(100e3, o.megabytes * 8e6 * 0.96 / (o.frames / o.fps) - (o.sound.empty() ? 0 : o.soundKbit * 1e3));
 }
 
 // ---------------------------------------------------------------- MP4
@@ -341,9 +342,9 @@ class PhoneMp4 : public Video {
         AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_WIDTH, w);
         AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_HEIGHT, h);
         AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_COLOR_FORMAT, color);
-        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_BIT_RATE, (int32_t)std::clamp(bits * (o.codec == "h265" ? 0.6 : 1.0) * w * h * o.fps, 1e6, 100e6));
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_BIT_RATE, (int32_t)std::clamp(bitsFor(o) > 0 ? bitsFor(o) : bits * (o.codec == "h265" ? 0.6 : 1.0) * w * h * o.fps, 1e6, 100e6));
         AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_FRAME_RATE, std::max(1, (int)std::lround(o.fps)));
-        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, 1);
+        AMediaFormat_setInt32(f, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, o.keys > 0 ? std::max(1, (int)std::lround(o.keys)) : 1);
         AMediaFormat_setInt32(f, "color-standard", 1);              // BT.709, 16…235
         AMediaFormat_setInt32(f, "color-range", 2);
         AMediaFormat_setInt32(f, "color-transfer", 3);
@@ -616,6 +617,7 @@ public:
         to->SetGUID(MF_MT_SUBTYPE, hevc ? MFVideoFormat_HEVC : av1 ? AV1 : MFVideoFormat_H264);
         // bits for a pixel: 0.05 looks like the web, 0.35 like the original
         const double bits = 0.04 + 0.36 * std::pow(std::clamp(o.quality, 1, 100) / 100.0, 2);
+        if (o.keys > 0) to->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, (UINT32)std::max(1.0, o.keys * o.fps));
         if (const double wish = bitsFor(o); wish > 0) to->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)std::min(wish, 400e6));
         else to->SetUINT32(MF_MT_AVG_BITRATE, (UINT32)std::clamp(bits * (hevc ? 0.6 : av1 ? 0.5 : 1.0) * w * h * o.fps, 1e6, 240e6));
         if (!hevc && !av1) to->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
@@ -635,7 +637,7 @@ public:
                 t->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
             }
             at->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
-            at->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000);
+            at->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, o.soundKbit < 112 ? 12000 : o.soundKbit < 144 ? 16000 : o.soundKbit < 176 ? 20000 : 24000);      // it knows only these four
             af->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
             af->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
             af->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (UINT32)o.rate * 4);
@@ -786,7 +788,9 @@ public:
 #endif
     Ffmpeg(const std::string& path, VideoOptions opt, bool onlySound = false) : o(std::move(opt)) {
         const std::string c = o.codec;
-        const int q = std::clamp(o.quality, 1, 100);
+        const int q = std::clamp(o.quality, 1, 100), care = std::clamp(o.care, 0, 2);
+        const std::string kbit = std::to_string(std::clamp(o.soundKbit, 32, 512)) + "k";
+        const bool deep = o.deep && (c == "h265" || c == "av1");
         const CardEncoder* card = o.encoder == 2 || onlySound ? nullptr : cardEncoder(c, o.width, o.height, q);
         if (o.encoder == 1 && !card && !onlySound && (c == "h264" || c == "h265" || c == "av1")) { error = "The graphics card has no encoder for this: choose the processor"; return; }
         std::string cmd = std::string("ffmpeg -y -loglevel error") + (card && card->surface ? " -vaapi_device /dev/dri/renderD128" : "") + " -f rawvideo -pix_fmt rgba -s " + std::to_string(o.width) + "x" + std::to_string(o.height) + " -r " + std::to_string(o.fps) + " -i -";
@@ -794,27 +798,29 @@ public:
             sound = path + ".wav.part";
             std::ofstream f(fs::u8path(sound), std::ios::binary);
             f << wav(o.sound, o.rate);
-            cmd += " -i " + quoted(sound) + (c == "prores" || c == "ffv1" ? " -c:a pcm_s16le" : c == "vp9" ? " -c:a libopus -b:a 160k" : " -c:a aac -b:a 192k");
+            cmd += " -i " + quoted(sound) + (c == "prores" || c == "ffv1" ? " -c:a pcm_s16le" : c == "vp9" ? " -c:a libopus -b:a " + kbit : " -c:a aac -b:a " + kbit);
         }
         if (onlySound) {
-            cmd = "ffmpeg -y -loglevel error -i " + quoted(sound) + " -c:a aac -b:a 192k " + quoted(path);
+            cmd = "ffmpeg -y -loglevel error -i " + quoted(sound) + " -c:a aac -b:a " + kbit + " " + quoted(path);
             start(cmd);
             return;
         }
         std::string pix = "yuv420p";
-        if (card) { by = c == "h265" ? "H.265" : c == "av1" ? "AV1" : "H.264"; pix = card->surface ? "nv12,hwupload" : "nv12"; cmd += card->arguments; }
-        else if (c == "h265") { by = "H.265"; cmd += " -c:v libx265 -preset medium -tag:v hvc1 -x265-params log-level=error -crf " + std::to_string((int)std::lround(41 - 0.24 * q)); }
-        else if (c == "av1") { by = "AV1"; cmd += " -c:v libsvtav1 -preset 6 -crf " + std::to_string((int)std::lround(60 - 0.42 * q)); }
+        if (card) { by = c == "h265" ? "H.265" : c == "av1" ? "AV1" : "H.264"; pix = std::string(deep ? "p010le" : "nv12") + (card->surface ? ",hwupload" : ""); cmd += card->arguments; }
+        else if (c == "h265") { by = "H.265"; cmd += std::string(" -c:v libx265 -preset ") + (care == 0 ? "fast" : care == 1 ? "medium" : "slow") + " -tag:v hvc1 -x265-params log-level=error -crf " + std::to_string((int)std::lround(41 - 0.24 * q)); }
+        else if (c == "av1") { by = "AV1"; cmd += std::string(" -c:v libsvtav1 -preset ") + (care == 0 ? "9" : care == 1 ? "6" : "4") + " -crf " + std::to_string((int)std::lround(60 - 0.42 * q)); }
         else if (c == "vp9") { by = "VP9"; cmd += " -c:v libvpx-vp9 -row-mt 1 -deadline good -cpu-used 3 -b:v 0 -crf " + std::to_string((int)std::lround(56 - 0.4 * q)); }
         else if (c == "prores") { by = "ProRes 422 HQ"; pix = "yuv422p10le"; cmd += " -c:v prores_ks -profile:v 3 -vendor apl0"; }
         else if (c == "ffv1") { by = "FFV1"; pix = "bgr0"; cmd += " -c:v ffv1 -level 3 -slices 16"; }
-        else { by = "H.264"; cmd += " -c:v libx264 -preset medium -crf " + std::to_string((int)std::lround(38 - 0.24 * q)); }
+        else { by = "H.264"; cmd += std::string(" -c:v libx264 -preset ") + (care == 0 ? "fast" : care == 1 ? "medium" : "slow") + " -crf " + std::to_string((int)std::lround(38 - 0.24 * q)); }
         if (const double wish = bitsFor(o); wish > 0 && c != "prores" && c != "ffv1") {
             // the size decides and not the quality
             for (const char* k : {" -crf ", " -cq ", " -qp ", " -qp_i ", " -qp_p ", " -global_quality ", " -b:v ", " -rc ", " -tune "}) if (const size_t at = cmd.rfind(k); at != std::string::npos) cmd.erase(at, cmd.find(' ', at + strlen(k)) - at);
             const std::string k = std::to_string((long long)(wish / 1000)) + "k", twice = std::to_string((long long)(wish / 500)) + "k";
             cmd += " -b:v " + k + (c == "av1" && !card ? "" : " -maxrate " + twice + " -bufsize " + twice);
         }
+        if (deep && !card) pix = "yuv420p10le";
+        if (o.keys > 0 && c != "prores" && c != "ffv1") cmd += " -g " + std::to_string(std::max(1, (int)std::lround(o.keys * o.fps)));
         by += card ? ", " + card->maker + " (ffmpeg)" : ", CPU (ffmpeg)";
         if (c == "ffv1") cmd += " -pix_fmt bgr0";
         else cmd += " -vf " + quoted("scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,format=" + pix) + " -colorspace bt709 -color_primaries bt709 -color_trc bt709";

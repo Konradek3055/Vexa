@@ -327,6 +327,12 @@ Color parseColor(VM& vm, Value v, Color def) {
     vm.error(std::string("Bad color (type ") + vm.typeName(v) + ")");
 }
 
+/** What can settle on things: its number in shaders/mesh.hlsl, 0 nothing. */
+static int layerOf(const std::string& kind) {
+    static const char* const KINDS[] = {"snow", "dust", "sand", "moss", "ash", "frost"};
+    for (int i = 0; i < 6; i++) if (kind == KINDS[i]) return i + 1;
+    return 0;
+}
 static uint32_t argColor(VM& vm, Value v, uint32_t def = 0xffffffff) { return v.isNil() ? def : packColor(parseColor(vm, v)); }
 
 // ====================================================================== 2D drawing
@@ -996,6 +1002,15 @@ void Engine::bind() {
     // rain(strength, wet): drops, rings in puddles; wet(amount): the ground after it
     def("rain", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.rain = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 0.6), 0.0, 1.0); fd.wet = (float)std::clamp(num(vm, argc, a, 1, k, "wet", fd.rain > 0 ? 0.8 : fd.wet), 0.0, 1.0); return Value::nil(); });
     def("wet", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.wet = (float)std::clamp(num(vm, argc, a, 0, k, "amount", 0.8), 0.0, 1.0); return Value::nil(); });
+    // weathering("snow", 0.7, scale=1): what falls from the air lies on everything that faces up. snow, dust, sand, moss, ash, frost; none takes it away
+    def("weathering", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const std::string kind = argc < 1 ? "snow" : a[0].isObj() && a[0].o()->type == vx::OT::Str ? ((ObjStr*)a[0].o())->s : "";
+        fd.layer = layerOf(kind);
+        if (!fd.layer && kind != "none") vm.error("weathering: snow, dust, sand, moss, ash, frost or none, not '" + kind + "'");
+        fd.layerAmount = (float)std::clamp(num(vm, argc, a, 1, k, "amount", 0.6), 0.0, 1.0);
+        fd.layerScale = (float)std::clamp(num(vm, argc, a, 2, k, "scale", 1), 0.05, 100.0);
+        return Value::nil();
+    });
     // auto_exposure(strength): 0 off, 1 dark and bright places look the same
     def("auto_exposure", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.eye = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 0.6), 0.0, 1.0); return Value::nil(); });
     // hour(18.5): puts the sun where it stands at that time (6 rises, 12 highest, 18 sets)
@@ -2083,6 +2098,8 @@ void Engine::applyEnvironment(const Json& env) {
     fd.hazeFalloff = (float)env["haze_falloff"].num(base.hazeFalloff);
     fd.hazeLevel = (float)env["haze_level"].num(base.hazeLevel);
     fd.wet = (float)std::clamp(env["wet"].num(0), 0.0, 1.0); fd.rain = (float)std::clamp(env["rain"].num(0), 0.0, 1.0);
+    fd.layer = layerOf(env["weathering"].str());
+    fd.layerAmount = (float)std::clamp(env["weathering_amount"].num(0.6), 0.0, 1.0); fd.layerScale = (float)std::clamp(env["weathering_scale"].num(1), 0.05, 100.0);
     fd.life = (float)std::clamp(env["surface_life"].num(base.life), 0.0, 1.0); fd.localLight = (float)std::clamp(env["local_light"].num(base.localLight), 0.0, 1.0);
     fd.clouds = (float)env["clouds"].num(base.clouds);
     fd.realSky = env["real_sky"].boolean(false);
@@ -2132,7 +2149,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
                           "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect_amount", "effect_size", "effect_speed", "effect_start"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
-    for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright", "shadow_catcher"})
+    for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright", "shadow_catcher", "flat_mirror", "weathered"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
     // a lamp or smoke that says nothing of being seen is what spawn("light") makes: only its light, not the shape at its place. One that glows itself, or has a model, is a thing
     if (!j.has("visible") && (!j["light"].str().empty() || !j["effect"].str().empty()) && j["model"].str().empty() && j["emissive"].num(0) <= 0) setv("visible", Value::boolean(false));
@@ -2266,7 +2283,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator", "surface_map", "uv_size"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator", "surface_map", "uv_size", "flat_mirror", "weathered"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -2314,6 +2331,8 @@ void Engine::sync() {
         e->shadow = F(25, e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
         e->lit = F(26, 1) != 0;
         e->catcher = F(68, 0) != 0;
+        e->flatMirror = F(74, 0) != 0;
+        e->weathered = F(75, 1) != 0;
         // a map of the surface has its own roughness and metal, the numbers then multiply them
         { const std::string* sm = text(72); const std::string& now = sm ? *sm : std::string(); if (now != e->surfaceName) { e->surfaceName = now; e->surfaceTex = textureIndex(now, false); } }
         e->mat.rough = (float)F(27, e->surfaceTex >= 0 ? 1 : 0.6);
@@ -2744,6 +2763,7 @@ void Engine::build3D() {
                     if (e->mat.flakes >= 0) it.mat.flakes = e->mat.flakes;
                     if (e->mat.pattern) { it.mat.pattern = e->mat.pattern; it.mat.patColor = e->mat.patColor; it.mat.patScale = e->mat.patScale; }
                     it.castShadow = e->shadow;
+                    it.flat = e->flatMirror; it.clean = !e->weathered;
                     it.id = (uint64_t)(uintptr_t)e.get() * 1024 + ni * 32 + (size_t)(&p - m->groups[node.group].data()) + 1;
                     it.boneOffset = boneOff;
                     it.boneCount = boneCnt;
@@ -2762,6 +2782,7 @@ void Engine::build3D() {
             it.mat.texMR = it.mat.texOcc = e->surfaceTex;
             e->uvOf(it.mat);
             it.castShadow = e->shadow;
+            it.flat = e->flatMirror; it.clean = !e->weathered;
             it.selected = sel && editMode;
             if (e->catcher && fd.panorama && e->mesh != MESH_WATER && e->mesh != MESH_DECAL) {          // the photograph goes on where it stands, with the shadows of the scene in it
                 it.mat = Material();

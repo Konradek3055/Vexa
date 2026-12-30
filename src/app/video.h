@@ -27,6 +27,11 @@ struct VideoOptions {
     int encoder = 0;                        // H.264, H.265, AV1: 0 the card, or else the processor; 1 only the card; 2 the processor
     double megabytes = 0;                   // about how large the file may become; 0: `quality` decides
     int frames = 0;                         // how many will come (needed for megabytes)
+    double megabits = 0;                    // for the picture, in a second; 0: `quality` or `megabytes` decide
+    double keys = 0;                        // seconds from one whole picture to the next, 0: as the encoder likes
+    int soundKbit = 192;                    // for the sound, in a second
+    bool deep = false;                      // H.265 and AV1: 10 bits for a colour instead of 8, so that skies have no steps
+    int care = 1;                           // of the processor: 0 fast, 1 normal, 2 slow and smaller
 };
 
 class Video {

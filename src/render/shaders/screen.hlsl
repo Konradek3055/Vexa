@@ -96,12 +96,12 @@ float4 clouds3d(float3 dir, float jitter, int steps, float until) {
     float3 light = 0.0;
     float through = 1.0, far = 0.0, weight = 0.0;
     // long steps through clear air, short ones in a cloud; both grow with the distance, as what is far is small in the picture
-    const float finer = 32.0 / steps, most = 0.055 * finer;
+    const float finer = min(32.0 / steps, 1.8), most = 0.055 * finer;
     float t = t0;
     bool cloudy = false;
     int empty_ = 0;
     { const float first = clamp(t0 * most, 70.0 * finer, 1100.0 * finer); t += first * jitter; }
-    [loop] for (int k = 0; k < steps * 3 && t < t1; k++) {
+    [loop] for (int k = 0; k < max(steps * 3, 60) && t < t1; k++) {
         const float big_ = clamp(t * most, 70.0 * finer, 1100.0 * finer), dt = max(big_ * 0.27, min(reach / (steps * 2.0), 60.0));
         const float3 p = float3(CamPos.x, 0.0, CamPos.z) + dir * t;
         const float high = CamPos.y + dir.y * t + (1.0 - dir.y * dir.y) * t * t / 12720000.0, h = (high - LOW) / (HIGH - LOW);
@@ -328,6 +328,25 @@ float4 reflectPs(Full i) : SV_Target {
     if (d0 <= 0.0 || fadeRough <= 0.0) return 0.0;
     const float3 w = worldAt(i.uv, d0), V = normalize(CamPos.xyz - w);
     const float r1 = ign(i.pos.xy, Look.w);
+#ifndef WITH_RAYS
+    [branch] if (FlatOn.x > 0.5 && dot(nr.xyz, Flat.xyz) > 0.8 && abs(dot(float4(w, 1.0), Flat)) < 0.03 + distanceOf(d0) * 0.001) {
+        // a flat mirror: the scene was drawn once more from behind it. Its bumps shift what is seen, and a rough one takes from a wider place
+        const float4 c = mul(FlatViewProj, float4(w, 1.0));
+        const float3 off = nr.xyz - Flat.xyz * dot(nr.xyz, Flat.xyz);
+        const float4 far = mul(FlatViewProj, float4(w + Flat.xyz * 0.01 + off * 2.0, 1.0));
+        float2 uv = toUv(c.xy / c.w);
+        uv += clamp((toUv(far.xy / far.w) - uv) * 0.9, -0.12, 0.12);
+        const float wide = nr.w * nr.w * 0.16;
+        float4 sum = 0.0;
+        [loop] for (int k = 0; k < 10; k++) {
+            const float a = r1 * 6.2831853 + k * 2.39996, q = sqrt((k + 0.5) / 10.0) * wide;
+            const float4 v = T3.SampleLevel(Clamp, uv + float2(cos(a), sin(a) * 1.6) * q, 0);
+            sum += float4(min(v.rgb, 24.0), 1.0) * (v.a > 0.0 ? 1.0 : 0.0);
+        }
+        if (sum.w > 0.0) return float4(sum.rgb / sum.w, sum.w / 10.0 * fadeRough);
+        return 0.0;
+    }
+#endif
     const float3 n = mirrorNormal(nr, i.pos.xy);
     const float3 dir = reflect(-V, n);
     if (dot(dir, nr.xyz) <= 0.0) return 0.0;
@@ -739,6 +758,28 @@ float4 shrinkPs(Full i) : SV_Target {
         s += c * k; w += k;
     }
     return float4(s / w, 1.0);
+}
+
+/** For an upscaler of others when the scene has more points than the screen: everything it asks for in the size of the screen. T0 colour, T1 depth, T2 motion; A.xy a pixel of the result, A.zw of the large picture. */
+struct Smaller { float4 color : SV_Target0; float depth : SV_Target1; float2 motion : SV_Target2; float mask : SV_Target3; };
+Smaller smallerPs(Full i) {
+    Smaller o;
+    float3 s = 0.0;
+    float w = 0.0, near = -1.0;
+    float2 at = i.uv;
+    [unroll] for (int y = 0; y < 4; y++) [unroll] for (int x = 0; x < 4; x++) {
+        const float2 q = (float2(x, y) - 1.5) / 3.6, uv = i.uv + q * A.xy;
+        const float3 c = max(T0.SampleLevel(Clamp, uv, 0).rgb, 0.0);
+        const float k = 1.0 / (1.0 + luma(c));
+        s += c * k; w += k;
+        const float d = T1.SampleLevel(Point, uv, 0).r;
+        if (d > near) { near = d; at = uv; }                      // what is nearest carries the edge
+    }
+    o.color = float4(s / w, 1.0);
+    o.depth = near;
+    o.motion = T2.SampleLevel(Point, at, 0).rg;
+    o.mask = min(T0.SampleLevel(Point, at, 0).a, 0.9);
+    return o;
 }
 
 /** Rain between the camera and the scene: four curtains, each farther away, thinner and slower to the eye. T0 depth; A.x how much. */

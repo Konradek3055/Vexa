@@ -934,6 +934,7 @@ std::string fileName(Target t, const Options& o) {
 
 std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& outPath, std::pair<std::string, uint64_t>* made) {
     const fs::path path = fs::u8path(projectPath);
+    if (std::error_code no; !projectPath.empty() && path.is_relative()) if (const fs::path full = fs::absolute(path, no); !no) return run(t, o, project, u8(full), p, keyFile, outPath, made);         // what lies beside it is found by its folder
     fs::path out = fs::u8path(outPath);
     bool folder = o.parts == 2;
     if (o.parts == 0 && t != Target::Android) {

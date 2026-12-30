@@ -1360,7 +1360,7 @@ void Editor::raysMenu() {
 void Editor::upscalingMenu() {
     using gpu::Upscaler;
     ImGui::TextDisabled("Anti-aliasing and upscaling");
-    const std::pair<Upscaler, const char*> by[] = {{Upscaler::Own, "Vexa"}, {Upscaler::FSR, "FSR"}, {Upscaler::XeSS, "XeSS"}, {Upscaler::DLSS, "DLSS"}, {Upscaler::GSR, "Snapdragon GSR 2"}};
+    const std::pair<Upscaler, const char*> by[] = {{Upscaler::Own, "Vexa"}, {Upscaler::FSR, "FSR"}, {Upscaler::XeSS, "XeSS"}, {Upscaler::DLSS, "DLSS"}};
     for (auto& [u, n] : by) {
         const bool can = dev.can(u);
         if (!can && shell.phone) continue;

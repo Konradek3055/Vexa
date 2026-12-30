@@ -223,6 +223,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     v.width = order.width; v.height = order.height; v.fps = order.fps; v.quality = order.quality; v.codec = order.codec; v.rate = audio::RATE;
     if (order.sound) v.sound = filmSound(film, [&](const std::string& n) { std::vector<uint8_t> b; return eng->readAsset(n, b) ? std::make_shared<const std::vector<uint8_t>>(std::move(b)) : nullptr; }, order.from, order.to);
     v.encoder = order.encoder; v.megabytes = order.megabytes; v.frames = total;
+    v.megabits = order.megabits; v.keys = order.keys; v.soundKbit = order.soundKbit; v.deep = order.deep; v.care = order.care;
     least = order.effort == FilmOrder::Draft ? 4 : order.effort == FilmOrder::Fast || !r.quality.rays ? 8 : order.effort == FilmOrder::Good ? 10 : 16;
     const bool pictures = order.out.size() > 4 && (order.out.ends_with(".png") || order.out.ends_with(".jpg"));
     const bool parts = !pictures && inParts(order.out, total);
@@ -233,7 +234,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
         p.remove("editor");
         char choices[320];
         // parts of a video fit together only when the same encoder has made them
-        const std::string encoding = pictures ? "" : " " + order.codec + " " + std::to_string(order.encoder) + " " + std::to_string(order.megabytes);
+        const std::string encoding = pictures ? "" : " " + order.codec + " " + std::to_string(order.encoder) + " " + std::to_string(order.megabytes) + " " + std::to_string(order.megabits) + " " + std::to_string(order.keys) + " " + std::to_string(order.soundKbit) + (order.deep ? " 10 " : " 8 ") + std::to_string(order.care);
         std::string rayParts;
         for (signed char x : order.rayParts.on) rayParts += (char)('1' + x);
         snprintf(choices, sizeof choices, "%d %d %d %.6f %.6f %.6f %.6f %d %d %d %d %s%s", order.width, order.height, order.samples, order.fps, order.shutter, order.from, order.to, order.level, order.rays, order.quality, order.effort, rayParts.c_str(), encoding.c_str());

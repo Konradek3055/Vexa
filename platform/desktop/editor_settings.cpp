@@ -262,7 +262,7 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const Roomy roomy;
     if (ImGui::BeginCombo("##upscaler", called(dev.can(now) ? now : Upscaler::Own).c_str())) {
         for (Upscaler u : all) {
-            if (shell.phone && (u == Upscaler::XeSS || u == Upscaler::DLSS)) continue;       // only for PCs. Arm's stays in the list: grey, with the reason, where the driver lacks what it needs
+            if (shell.phone ? u == Upscaler::XeSS || u == Upscaler::DLSS : u == Upscaler::GSR) continue;       // only for PCs. Arm's stays in the list: grey, with the reason, where the driver lacks what it needs
 #ifdef _WIN32
             if (!dev.can(u) && dev.api() != gpu::Api::D3D12) {
                 if (ImGui::Selectable((called(u) + "  (" + gpu::apiName(gpu::Api::D3D12) + ")").c_str(), u == now)) { r.keep("upscaler", (int)u); r.keep("api", std::string("d3d12")); api = "d3d12"; }

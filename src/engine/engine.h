@@ -86,6 +86,7 @@ struct Item3D {
     int boneOffset = -1, boneCount = 0;    // skinning: bone matrices in FrameData::bones
     uint64_t id = 0;                       // the same object in the next frame (for its motion)
     float depth = 0;                       // distance from the camera (sorting of transparent objects)
+    bool flat = false, clean = false;      // a flat mirror: the scene is drawn once more for it; nothing settles on it
     bool selected = false;                 // outline of the selection (editor)
 };
 
@@ -144,6 +145,8 @@ struct FrameData {
     float ssao = 0.6f;                      // ambient occlusion (strength 0–1)
     float time = 0;                         // seconds since the start
     float reflections = 1;                  // of what is on the screen (0–1)
+    int layer = 0;                                        // what has settled on everything (weathering): 0 nothing, 1 snow, 2 dust, 3 sand, 4 moss, 5 ash, 6 frost
+    float layerAmount = 0, layerScale = 1;
     float wet = 0, rain = 0;                              // how wet everything is, how hard it rains
     float life = 0.5f;                                    // unevenness of surfaces without pictures
     float localLight = 0.3f;                              // parts of the picture are lit for themselves
@@ -578,7 +581,7 @@ struct Entity {
     Color color;
     float ground = 0;
     float emissive = 0, glow = 1;                        // glow: how strongly what shines in a model shines, windows and lamps in the day and at night
-    bool visible = true, shadow = true, lit = true, catcher = false;      // catcher: only shadows are seen on it, over the sky behind
+    bool visible = true, shadow = true, lit = true, catcher = false, flatMirror = false, weathered = true;      // catcher: only shadows are seen on it, over the sky behind
     Material mat;
     int body = 0;                // 0 none, 1 dynamic, 2 static, 3 kinematic, 4 character
     int upright = -1;            // does not fall over: 1 yes, 0 no, -1 capsules only

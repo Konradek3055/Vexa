@@ -86,7 +86,9 @@ struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 struct FrameBlock {                     // the same as Frame in shaders/common.hlsl
     M4 view, viewProj, invViewProj, viewProjStill, prevViewProj, cascade[4];
     float cascadeEnd[4], cascadeTexel[4];
-    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world, around, probes[2], puffs, origin;
+    F4 camPos, screen, proj, sunDir, sunColor, skyTop, skyBottom, ambient, fog, fog2, look, counts, clusterScale, more, air, airSun, world, around, probes[2], puffs, origin, layer, flat;
+    M4 flatViewProj;
+    F4 flatOn;
 };
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2, extra; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
@@ -142,7 +144,7 @@ std::vector<Cloud> cloudsOf(const FrameData& fd, const std::vector<LightData>& l
 
 static_assert(sizeof(InstanceData) == 208 && sizeof(LightData) == 64);
 constexpr int PHOTO = -2;                  // in the place of a texture: the photograph that is the sky
-enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536, MELTS = 131072 };
+enum : uint32_t { HAS_COLOR = 1, HAS_NORMAL = 2, HAS_MR = 4, HAS_EMISSIVE = 8, HAS_OCC = 16, UNLIT = 32, CUT = 64, SKINNED = 128, SELECTED = 512, BLENDED = 1024, NEAREST = 2048, MIRRORED = 4096, TERRAIN = 8192, BOX = 16384, CATCHER = 32768, GROUND = 65536, MELTS = 131072, CLEAN = 262144 };
 
 F4 lin(Color c, float w) { return {lin(c.r), lin(c.g), lin(c.b), w}; }
 void rows(const M4& m, float* o) { for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) o[r * 4 + c] = m.m[c * 4 + r]; }
@@ -366,7 +368,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.partDepth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.partDepth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.smallColor, v.smallDepth, v.smallMotion, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.flat, v.flatDepth, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -1524,7 +1526,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // ---- camera
     
     const float px = fd.proj.m[0], py = fd.proj.m[5];
-    const float jx = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 2) - 0.5f) * 2 / (float)std::min(W, outW) : fd.shiftX, jy = smooth ? (halton(v.now % (grow ? 32 : 16) + 1, 3) - 0.5f) * 2 / (float)std::min(H, outH) : fd.shiftY;
+    // the smaller the scene, the more places in a pixel have to be seen before every point of the large picture was
+    const int places = grow ? std::clamp((int)std::ceil(8.0f * (float)outW / (float)W * (float)outW / (float)W), 16, 72) : 16;
+    const float jx = smooth ? (halton(v.now % places + 1, 2) - 0.5f) * 2 / (float)std::min(W, outW) : fd.shiftX, jy = smooth ? (halton(v.now % places + 1, 3) - 0.5f) * 2 / (float)std::min(H, outH) : fd.shiftY;
     auto project = [&](float ox, float oy) { M4 p{}; p.m[0] = px; p.m[5] = py; p.m[8] = -ox; p.m[9] = -oy; p.m[11] = -1; p.m[14] = NEAR; return p; };
     FrameBlock fb{};
     fb.view = fd.view;
@@ -1643,6 +1647,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (m.kind == 4) f = (f & SKINNED) | CATCHER;
         if (it.mesh == MESH_CUBE && !blended && m.kind != 4) f |= BOX;
         if (it.selected) { f |= SELECTED; selection = true; }
+        if (it.clean) f |= CLEAN;
         if (blended) f |= BLENDED;
         if (m.ground > 0 && !b.glass && !blended && !m.kind) { f |= GROUND; o.extra.y = m.ground; o.extra.z = 0; if (tex[2] >= 0 && tex[2] == fd.groundTex) { o.extra.z = (f & HAS_MR) ? fd.groundSize : 0; f &= ~HAS_MR; } }
         if (mirrored) f |= MIRRORED;
@@ -1890,6 +1895,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         fb.airSun = {std::max(fd.skyGroundSize, fd.skyGround * 1.5f), 0, 0, 0};
     }
     fb.world = {fd.wet, fd.life, fd.rain, quality.level >= 1 && fd.life > 0 ? 1.0f : 0.0f};
+    fb.layer = {(float)fd.layer, fd.layerAmount, fd.layerScale, 0};
     fb.airSun.w = quality.rayGlass ? 1.0f : 0.0f;
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
     fb.origin = {(float)fd.origin[0], 0, (float)fd.origin[1], 0};
@@ -2040,6 +2046,66 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.constants(0, &fb, sizeof fb);
     }
     const bool near = fb.around.w > 0;
+
+    // ---- a flat mirror: ice, a polished floor, a wall of glass. The nearest one is drawn from a second camera that stands behind it as far as the eye before it
+    fb.flatOn = {};
+    if (quality.reflections && !quality.rayMirror && fd.reflections > 0) {
+        float best = 1e30f;
+        V3 on, up;
+        for (const Item3D& it : fd.items) {
+            if (!it.flat || it.mesh < 0 || (size_t)it.mesh >= own->meshes.size() || (size_t)it.mesh >= meshes.size()) continue;
+            Mesh& g = own->meshes[(size_t)it.mesh];
+            boundsOf(g, meshes[(size_t)it.mesh]);
+            const float* m = it.model.m;
+            V3 axis[3];
+            float half[3];
+            for (int c = 0; c < 3; c++) { axis[c] = V3(m[c * 4], m[c * 4 + 1], m[c * 4 + 2]); const float l = axis[c].len(); half[c] = l * (&g.size.x)[c] * 0.5f; axis[c] = l > 1e-9f ? axis[c] * (1 / l) : V3(); }
+            const V3 mid = V3(m[0] * g.mid.x + m[4] * g.mid.y + m[8] * g.mid.z + m[12], m[1] * g.mid.x + m[5] * g.mid.y + m[9] * g.mid.z + m[13], m[2] * g.mid.x + m[6] * g.mid.y + m[10] * g.mid.z + m[14]);
+            const int thin = half[1] <= half[0] && half[1] <= half[2] ? 1 : half[0] <= half[2] ? 0 : 2;
+            const V3 eye = fd.camPos - mid;
+            const V3 n = axis[thin] * (axis[thin].dot(eye) < 0 ? -1.0f : 1.0f);
+            if (n.len() < 0.5f || n.dot(eye) <= half[thin] + 0.005f) continue;               // the eye stands in it
+            float away = 0;
+            for (int c = 0; c < 3; c++) { const float d = std::max(0.0f, std::fabs(axis[c].dot(eye)) - half[c]); away += d * d; }
+            if (away < best) { best = away; up = n; on = mid + n * half[thin]; }
+        }
+        if (best < 1e30f) {
+            const float d = -up.dot(on);
+            M4 r{};                                              // p - 2 (n·p + d) n
+            const float n[3] = {up.x, up.y, up.z};
+            for (int c = 0; c < 3; c++) for (int l = 0; l < 3; l++) r.m[c * 4 + l] = (c == l ? 1.0f : 0.0f) - 2 * n[c] * n[l];
+            for (int l = 0; l < 3; l++) r.m[12 + l] = -2 * d * n[l];
+            r.m[15] = 1;
+            const M4 seen = fb.viewProjStill * r;
+            const int part = quality.level > 1 ? 1 : 2, fw = std::max(16, W / part), fh = std::max(16, H / part);
+            if (v.flat && (v.flat->d.w != fw || v.flat->d.h != fh)) { dev.destroy(v.flat); dev.destroy(v.flatDepth); v.flat = v.flatDepth = nullptr; }
+            if (!v.flat) { v.flat = dev.texture({fw, fh, COLOR, 1, 1, SAMPLED | TARGET, false, "flat mirror"}); v.flatDepth = dev.texture({fw, fh, Format::D32F, 1, 1, DEPTH, false, "flat mirror"}); }
+            fb.flat = {up.x, up.y, up.z, d};
+            fb.flatViewProj = seen;
+            auto side = fb;
+            const float off = 2 * (up.dot(fd.camPos) + d);
+            const V3 from = fd.camPos - up * off;
+            side.viewProj = side.viewProjStill = seen;
+            side.camPos = {from.x, from.y, from.z, fb.camPos.w};
+            side.flatOn.x = 2;
+            dev.constants(0, &side, sizeof side);
+            std::vector<View> in(16);
+            in[0] = sunMap; in[1] = lampMap; in[3] = skyBlur; in[4] = skyDiffuse; in[7] = skyBlur; in[8] = skyBlur;
+            in[10] = instances.b; in[11] = lights.b; in[12] = clusters.b; in[13] = lightList.b; in[14] = bones.b; in[15] = lampMatrix.b;
+            PassDesc p;
+            p.color = {{v.flat, 0, 0, Load::Clear}};
+            p.depth = {v.flatDepth, 0, 0, Load::Clear, {0}};
+            p.reads = {sunMap, lampMap, skyBlur, skyDiffuse};
+            p.name = "flat mirror";
+            dev.pass(p);
+            dev.bind(dev.set(0, in));
+            aroundAt = from;
+            drawBatches(fd, textures, planesOf(seen, false), 5, COLOR, Format::D32F);
+            dev.endPass();
+            fb.flatOn.x = 1;
+            dev.constants(0, &fb, sizeof fb);
+        }
+    }
 
     // ---- the light of rooms: points in the air measure what comes from every side
     Texture *roomLight = black, *roomFar = black, *roomAt = black;
@@ -2218,7 +2284,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             std::vector<View> in(16);
             in[0] = v.depth; in[1] = v.normal; in[2] = v.last; in[5] = skyBlur; in[6] = quality.rayBounce || (bounced && !rooms) ? v.bounce[(v.now + 1) & 1] : black; in[7] = own->rayColors; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[8] = skyDiffuse; in[11] = lights.b;
             full("reflectRayPs", in, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
-        } else full("reflectPs", {v.depth, v.normal, v.last}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
+        } else full("reflectPs", {v.depth, v.normal, v.last, fb.flatOn.x > 0 ? v.flat : black}, k, sizeof k, {v.reflect}, COLOR, Blend::Off, "reflections");
         // rough surfaces have one ray for a pixel: neighbours help
         const auto& m = v.reflect->d;
         std::swap(v.mirrorCalm, v.mirrorLast);
@@ -2464,20 +2530,46 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         v.grownLast = (int)upscaler;
         grown = true;
     } else if (smooth && upscaler != Upscaler::Own && upscaler != Upscaler::GSR && dev.can(upscaler)) {                    // what this API cannot do stays chosen for one that can
-        if (!v.grown) v.grown = dev.texture({std::max(W, outW), std::max(H, outH), COLOR, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "upscaled"});
-        if (!v.glass) v.glass = dev.texture({W, H, Format::R8, 1, 1, SAMPLED | TARGET, false, "see-through"});
-        full("maskOfPs", {v.color}, nullptr, 0, {v.glass}, Format::R8, Blend::Off, "upscaling");
+        // more points than the screen has: they become fewer first. An upscaler takes no larger scene than its result, and a result of 200% would cost it four times the time
+        const bool fewer = W > outW;
+        const int sw = fewer ? outW : W, sh = fewer ? outH : H;
+        if (!v.grown) v.grown = dev.texture({outW, outH, COLOR, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "upscaled"});
+        if (!v.glass) v.glass = dev.texture({sw, sh, Format::R8, 1, 1, SAMPLED | TARGET, false, "see-through"});
         Upscale u;
-        u.color = v.color; u.depth = v.depth; u.motion = v.motion; u.mask = v.glass; u.out = v.grown;
-        u.w = W; u.h = H;
-        u.jitterX = jx * 0.5f * (float)W; u.jitterY = -jy * 0.5f * (float)H;
+        u.color = v.color; u.depth = v.depth; u.motion = v.motion;
+        if (fewer) {
+            if (!v.smallColor) {
+                v.smallColor = dev.texture({sw, sh, COLOR, 1, 1, SAMPLED | TARGET, false, "scene of the screen's size"});
+                v.smallDepth = dev.texture({sw, sh, Format::R32F, 1, 1, SAMPLED | TARGET, false, "its depth"});
+                v.smallMotion = dev.texture({sw, sh, Format::RG16F, 1, 1, SAMPLED | TARGET, false, "its movement"});
+            }
+            PassDesc p;
+            p.color = {{v.smallColor}, {v.smallDepth}, {v.smallMotion}, {v.glass}};
+            p.reads = {v.color, v.depth, v.motion};
+            p.name = "many points for a pixel";
+            dev.pass(p);
+            PipeDesc d;
+            d.vs = "fullVs"; d.ps = "smallerPs"; d.color = {COLOR, Format::R32F, Format::RG16F, Format::R8};
+            dev.bind(dev.pipeline(d));
+            const float k[16] = {1 / (float)outW, 1 / (float)outH, 1 / (float)W, 1 / (float)H};
+            dev.constants(1, k, sizeof k);
+            std::vector<View> in(16);
+            in[0] = v.color; in[1] = v.depth; in[2] = v.motion;
+            dev.bind(dev.set(0, in));
+            dev.draw(3);
+            dev.endPass();
+            u.color = v.smallColor; u.depth = v.smallDepth; u.motion = v.smallMotion;
+        } else full("maskOfPs", {v.color}, nullptr, 0, {v.glass}, Format::R8, Blend::Off, "upscaling");
+        u.mask = v.glass; u.out = v.grown;
+        u.w = sw; u.h = sh;
+        // where in its pixel this picture was taken: at most half a pixel to each side, they refuse more
+        u.jitterX = std::clamp(jx * 0.5f * (float)sw, -0.5f, 0.5f); u.jitterY = std::clamp(-jy * 0.5f * (float)sh, -0.5f, 0.5f);
         u.seconds = fd.time - v.lastTime; u.nearPlane = NEAR; u.fov = 2 * std::atan(1 / py);
         u.reset = !v.hasLast || v.grownLast != (int)upscaler;
         grown = dev.upscale(upscaler, u);
         if (grown) {
             v.grownLast = (int)upscaler;
-            if (W > outW) { const float k[16] = {1 / (float)outW, 1 / (float)outH, 1 / (float)W, 1 / (float)H, (float)W / (float)outW}; full("shrinkPs", {v.grown}, k, sizeof k, {result}, COLOR, Blend::Off, "many points for a pixel"); }
-            else result = v.grown;
+            result = v.grown;
         } else v.grownLast = -1;
     }
     if (!grown) v.grownLast = -1;

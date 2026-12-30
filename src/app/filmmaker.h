@@ -30,6 +30,11 @@ struct FilmOrder {
     int effort = Good;
     int encoder = 0;                        // see VideoOptions
     double megabytes = 0;                   // the file is to be about this large; 0: by its quality
+    double megabits = 0;                    // Mbit/s for the picture; 0: by its quality or size
+    double keys = 0;                        // seconds between key frames, 0: automatic
+    int soundKbit = 192;
+    bool deep = false;                      // 10 bits, see VideoOptions
+    int care = 1;                           // of an encoder on the processor: 0 fast … 2 slow
     bool gentle = false;                    // rests between the pictures: the computer stays cooler and quieter, the film takes longer
     bool resume = false;                    // pictures (.png, .jpg): those that an earlier try has made stay
     bool sound = true;

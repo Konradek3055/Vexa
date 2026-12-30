@@ -30,6 +30,11 @@ def start():
     sky_picture("there_is_none.hdr")
     ground.shadow_catcher = True
     ground.shadow_catcher = False
+    ground.flat_mirror = True
+    ground.weathered = False
+    ground.flat_mirror = False
+    weathering("snow", 0.5, scale=2)
+    weathering("none")
     n = ground.normal_at(0, 0)
     check(abs(n[0] ** 2 + n[1] ** 2 + n[2] ** 2 - 1) < 0.001 and n[1] > 0, "normal_at")
     before = ground.height_at(-10, 0)

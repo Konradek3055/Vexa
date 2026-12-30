@@ -11,7 +11,7 @@ Vexa is the home of the **VX language** and **VX Engine**:
 - **VXScript** – the game scripting layer built on the same VM core and engine APIs. It does not replace or limit
   the general-purpose VX language.
 - **VX Engine** – a separate 2D/3D game engine using VXScript: Vulkan, Direct3D 12 and 11, ray tracing, PhysX and Box2D, glTF models,
-  audio, visual scripting, PC/Android editor and JSON API for AI tools.
+  audio, visual scripting, films, an editor for PC and Android, games for Windows, Linux and Android, and tools for AI (MCP, JSON).
 
 The engine powers the game studio in [VirtualExchange](https://github.com/Konradek3055/VirtualExchange)
 (games and films made from a description by the studio AI, templates in `assets/vx/szablony`).
@@ -26,6 +26,21 @@ Linux x64 and ARM64, Termux on Android:
 ```
 curl -fsSL https://raw.githubusercontent.com/Konradek3055/Vexa/beta/install.sh | sh
 ```
+
+## What the engine does
+
+| | |
+|---|---|
+| **Picture** | Physically based light, sky of the earth or an HDRI panorama, clouds with a body, volumetric haze, soft shadows, ambient occlusion, bounced light, motion blur, film looks. Ray tracing in five levels up to path tracing, every part with its own switch |
+| **Surfaces** | Normal, roughness, metal, occlusion and height maps, coats, velvet, light that shines through, glass that bends light; procedural patterns; `weathering("snow")` lays snow, dust, sand, moss, ash or frost on everything; `flat_mirror` for ice, polished floors and glass fronts |
+| **Upscaling** | DLSS (DLAA at full size), FSR and XeSS on PCs whose cards can, Snapdragon GSR 2 on phones, and an own one everywhere |
+| **World** | Terrain, water, forests, worlds of hundreds of kilometres that are read while one moves (maps and heights included), instancing, levels of detail made by the engine |
+| **Things** | Models from glTF, OBJ, FBX, STL, PLY and `.blend` (USD and Alembic through an installed Blender), projects from Unity; animation graphs, ragdolls, PhysX in 3D and Box2D in 2D, smoke and fire, things that break |
+| **Films** | A timeline with cameras and keys; MP4 (H.264, H.265, AV1), GIF, ProRes with ffmpeg, or single pictures; constant quality, bitrate or file size, 8 or 10 bit, key frame interval |
+| **Games** | One click to a program for Windows or Linux or an Android app, with an opening of its own, touch controls, downloads after the installation and settings for the player |
+| **Tools for AI** | An MCP server and JSON commands: Claude Code, Codex or Cursor can build scenes, write scripts and look at pictures of them |
+
+How it is used: [docs/VXENGINE.md](docs/VXENGINE.md). The editor speaks English, German, Spanish, French, Polish and Ukrainian.
 
 ## Execution profiles
 

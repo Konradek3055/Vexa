@@ -1,5 +1,6 @@
 // Ray tracing (cards with ray queries): light that surfaces throw at each other and reflections of things that are not
 // on the screen. Not for Direct3D 11. The rays see a simpler copy of the scene: no bump maps, one small picture per texture.
+#define WITH_RAYS
 #include "screen.hlsl"
 #define SKY(dir, blur) (Cube.SampleLevel(Clamp, dir, blur).rgb * SkyBottom.w)
 #include "raylib.hlsl"

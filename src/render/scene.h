@@ -67,9 +67,9 @@ public:
     int grownLast = -1;                     // which upscaler made the last picture
     int w = 0, h = 0, now = 0;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
-    gpu::Texture *depth = nullptr, *partDepth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
+    gpu::Texture *depth = nullptr, *partDepth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *smallColor = nullptr, *smallDepth = nullptr, *smallMotion = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
-    gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *mirrorLast = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {}, *lens[4] = {}, *around[2] = {}, *aroundBlur[2] = {}, *aroundMips = nullptr;          // how much of the sun arrives, by rays; and how far away the thing is that takes it
+    gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *mirrorLast = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {}, *lens[4] = {}, *around[2] = {}, *aroundBlur[2] = {}, *aroundMips = nullptr, *flat = nullptr, *flatDepth = nullptr;          // how much of the sun arrives, by rays; and how far away the thing is that takes it
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
     gpu::Texture* last = nullptr;           // the smooth picture of the last frame: one of history, or grown (made by a foreign upscaler, see `upscaler`)
@@ -139,7 +139,7 @@ public:
     void setQuality(const Quality& q);
     /** The quality a game asked for, if it is another one than now. */
     void follow(const FrameData& fd, ViewState& v) {
-        if (fd.upscaler != askedFor) { askedFor = fd.upscaler; if (askedFor >= 0) upscaler = (gpu::Upscaler)askedFor; }
+        if (fd.upscaler != askedFor) { askedFor = fd.upscaler; if (askedFor >= 0) upscaler = (gpu::Upscaler)askedFor; if (upscaler == gpu::Upscaler::GSR && !phone) upscaler = gpu::Upscaler::Own; }
         if (fd.sceneSize > 0) size = fd.sceneSize;
         if (std::memcmp(fd.rayParts, askedParts, sizeof askedParts)) { for (int i = 0; i < RAY_PARTS; i++) if (fd.rayParts[i] != askedParts[i]) rayParts.on[i] = fd.rayParts[i]; std::memcpy(askedParts, fd.rayParts, sizeof askedParts); drop(v); setQuality(quality); }
         if (fd.rayTracing != askedRays) { askedRays = fd.rayTracing; if (askedRays >= 0) { rayWish = askedRays; drop(v); setQuality(quality); } }
