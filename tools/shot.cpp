@@ -60,6 +60,7 @@ static int run(int argc, char** argv) {
     ss << f.rdbuf();
     const std::string src = ss.str(), path = argv[1], dir = path.substr(0, path.find_last_of("/\\") + 1);
     vxe::Engine eng;
+    if (const char* k = getenv("VXE_PIXELS")) vxe::assets::keepPicturesIn(k);                       // as on a phone
     if (const char* k = getenv("VXE_SAVES")) eng.setSaves(k);
     // tests of download(): every address gives this file, "missing" in it gives an error
     if (const char* k = getenv("VXE_DOWNLOADS"))

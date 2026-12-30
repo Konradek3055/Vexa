@@ -8,6 +8,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -31,7 +32,19 @@ using namespace vxe;
 
 namespace {
 
-void say(const std::string& s) { __android_log_write(ANDROID_LOG_INFO, "vxengine", s.c_str()); }
+/** What a game told, also in a file (Android/data/<package>/files/log.txt): a phone that closed it can still be asked why. */
+FILE* diary = nullptr;
+void say(const std::string& s) {
+    __android_log_write(ANDROID_LOG_INFO, "vxengine", s.c_str());
+    if (diary) { fprintf(diary, "%s\n", s.c_str()); fflush(diary); }
+}
+/** How much memory the program holds now, in megabytes: its own, and what lies in files as well. */
+std::string held() {
+    std::ifstream f("/proc/self/status");
+    std::string own, file;
+    for (std::string l; std::getline(f, l);) { if (l.rfind("RssAnon:", 0) == 0) own = l.substr(8); if (l.rfind("RssFile:", 0) == 0) file = l.substr(8); }
+    return std::to_string(std::atol(own.c_str()) / 1024) + " MB + " + std::to_string(std::atol(file.c_str()) / 1024) + " MB";
+}
 
 // ---- what Java tells from its own threads
 struct FromJava {
@@ -299,10 +312,46 @@ bool asset(AAssetManager* am, const std::string& name, std::string& out) {
     return b != nullptr;
 }
 
+/** Android closes a program that leaves a touch unanswered for five seconds. While a game reads its world or the driver translates shaders nobody asks for events, so a thread
+    takes the touches of that time away. Whoever asks for events himself holds `asking`. */
+class Patience {
+public:
+    std::mutex asking;
+    explicit Patience(android_app* app) : t([this, app] {
+        while (!stop) {
+            usleep(200'000);
+            const std::unique_lock l(asking, std::try_to_lock);
+            if (!l || !app->inputQueue || now() - asked < 1500) continue;
+            for (AInputEvent* e = nullptr; AInputQueue_getEvent(app->inputQueue, &e) >= 0;) if (!AInputQueue_preDispatchEvent(app->inputQueue, e)) AInputQueue_finishEvent(app->inputQueue, e, 0);
+        }
+    }) {}
+    ~Patience() { stop = true; t.join(); }
+    void heard() { asked = now(); }
+private:
+    static int64_t now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    std::atomic<int64_t> asked{now()};
+    std::atomic<bool> stop{false};
+    std::thread t;
+};
+
 /** An exported game: no editor, only the game on the whole screen. */
 void game(App& app, const std::string& source) {
     android_app* a = app.android;
     Java main(a->activity);
+    const std::string mine = a->activity->internalDataPath ? a->activity->internalDataPath : "";
+    if (const char* big = a->activity->externalDataPath ? a->activity->externalDataPath : a->activity->internalDataPath) diary = fopen((std::string(big) + "/log.txt").c_str(), "w");
+    // a start that never came to an end left its mark: the next one is content with less
+    int failed = 0;
+    { std::ifstream f(mine + "/starting"); f >> failed; }
+    failed = std::clamp(failed, 0, 3);
+    { std::ofstream f(mine + "/starting"); f << failed + 1; }
+    if (failed) say("The last " + std::to_string(failed) + " starts did not come to an end: smaller pictures, simpler light");
+    std::error_code none;
+    fs::create_directories(mine + "/pixels", none);
+    assets::keepPicturesIn(mine + "/pixels");
+    assets::largestPicture(failed ? 1024 >> failed : 4096);
+    say("Memory: " + std::to_string(sysconf(_SC_PHYS_PAGES) / 1024 * sysconf(_SC_PAGESIZE) / 1024) + " MB in the phone");
+    Patience patience(a);
     const Json proj = Json::parse(source);
     Engine engine;
     engine.setTouchUi(true);
@@ -323,7 +372,9 @@ void game(App& app, const std::string& source) {
     ViewState view;
     SceneAssets own;
     /** The events that wait. false: the app is closed. */
-    const auto events = [a](int wait) {
+    const auto events = [a, &patience](int wait) {
+        const std::lock_guard l(patience.asking);
+        patience.heard();
         android_poll_source* src = nullptr;
         while (ALooper_pollOnce(wait, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; wait = 0; }
         return !a->destroyRequested;
@@ -337,13 +388,15 @@ void game(App& app, const std::string& source) {
         gpu::Options o;
         o.api = gpu::Api::Vulkan;
         o.window.native = a->window; o.window.w = w; o.window.h = h;
+        { std::ifstream f(mine + "/shaders.bin", std::ios::binary); if (f && !failed) o.cache.assign(std::istreambuf_iterator<char>(f), {}); }
         std::string err;
         app.dev = gpu::create(o, err);
         if (!app.dev) { say("No graphics: " + err); app.failed = true; main.call("sorry", "This phone has no graphics driver that the game can use (Vulkan 1.1).\n\n" + err); return; }
+        say("Graphics: " + app.dev->caps().device + (app.dev->caps().astc ? ", ASTC" : app.dev->caps().bc ? ", BC" : "") + ", " + std::to_string(w) + " x " + std::to_string(h));
         renderer = std::make_unique<SceneRenderer>(*app.dev);
         renderer->phone = true;
         renderer->patient = false;                           // nobody waits for a picture: it comes when it is ready, and the game goes on
-        renderer->setQuality(Quality::of(1).forPhone());
+        renderer->setQuality(Quality::of(failed ? 0 : 1).forPhone());
     };
     while (!app.dev && !app.failed) { if (!events(50)) return; card(); }
     if (app.dev) {
@@ -360,7 +413,8 @@ void game(App& app, const std::string& source) {
         auto opening = std::make_unique<Launch>(host, *app.dev, *renderer, look.title, picture, icon, !look.icon.empty());
         say("Opening");
         const bool open = opening->load(engine, proj, reads, view, own, error);
-        if (!error.empty()) say("Error: " + error);
+        say("Read: " + held());
+        if (!error.empty()) { say("Error: " + error); main.call("sorry", "The game cannot start.\n\n" + error); }
         if (open) {
             opening->play("load", look.intro ? LAUNCH_LEAST : 0.8f, true);
             if (look.intro) { opening->play("made", MADE_SECONDS, true); opening->play("leave", LEAVE_SECONDS, false); }
@@ -372,15 +426,15 @@ void game(App& app, const std::string& source) {
     auto last = std::chrono::steady_clock::now();
     bool heard = shows();
     size_t told = 0;
+    float ran = 0;
+    int kept = 0;
     app.shell.scale = 1;
     while (!a->destroyRequested) {
         const bool draws = app.window && app.active && !app.failed;
         if (draws != heard) { heard = draws; if (draws) sound.open(&engine.mixer()); else sound.close(); }
         if (draws) { screenRate(a->window, 1 / want); keepRate(last, 1 / want); }
         if (draws && app.dev) app.dev->ready();              // then the fingers: what they do is shown at once
-        android_poll_source* src = nullptr;
-        while (ALooper_pollOnce(draws ? 0 : 200, nullptr, nullptr, (void**)&src) >= 0) { if (src) src->process(a, src); if (a->destroyRequested) break; src = nullptr; if (!draws) break; }
-        if (a->destroyRequested) break;
+        if (!events(draws ? 0 : 200)) break;
         if (!(app.window && app.active) || app.failed) { last = std::chrono::steady_clock::now(); continue; }
         const int w = ANativeWindow_getWidth(a->window), h = ANativeWindow_getHeight(a->window);
         if (w < 1 || h < 1) continue;
@@ -400,9 +454,25 @@ void game(App& app, const std::string& source) {
         app.dev->end(true);
         engine.takeAudio();                                 // names for hosts with a sound of their own; here the mixer plays
         if (static bool first = true; first) { first = false; say("Shows: the game " + proj["export"]["title"].str()); }
+        ran += dt;
+        if (kept == 0 && ran > 8) {                          // it runs: the next start may have everything again
+            kept = 1;
+            fs::remove(mine + "/starting", none);
+            char t[80];
+            snprintf(t, sizeof t, "Runs: %.0f ms a frame, ", (double)(dt * 1000));
+            say(t + held());
+        }
+        if ((kept == 1 && ran > 30) || (kept == 2 && ran > 180)) {      // what the driver made of the shaders, for the next start
+            kept++;
+            if (const std::vector<uint8_t> made = app.dev->compiled(); !made.empty()) {
+                { std::ofstream f(mine + "/shaders.new", std::ios::binary); f.write((const char*)made.data(), (std::streamsize)made.size()); }
+                fs::rename(mine + "/shaders.new", mine + "/shaders.bin", none);
+            }
+        }
         for (; told < engine.log().size() && told < 2000; told++) say(engine.log()[told]);
         app.dev->messages.clear();
     }
+    fs::remove(mine + "/starting", none);                      // it was closed, it did not fall
     sound.close();
     if (app.dev) app.dev->wait();
     if (renderer) { renderer->drop(view); renderer->drop(own); }

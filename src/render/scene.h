@@ -223,7 +223,8 @@ private:
         std::unordered_map<long long, uint64_t> asks;          // when somebody asked for it last
         uint64_t turn = 0;
         size_t bytes = 0;
-        bool stop = false, bc = false;
+        bool stop = false;
+        int pack = 0;                                         // how pictures go into blocks (Packing)
         std::thread t;
         ~Press() { { std::lock_guard l(m); stop = true; } wake.notify_all(); room.notify_all(); if (t.joinable()) t.join(); }
     };

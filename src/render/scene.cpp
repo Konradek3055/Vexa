@@ -10,6 +10,7 @@
 #include "../core/parallel.h"
 #include "../../third_party/meshoptimizer/meshoptimizer.h"
 #include "font_atlas.h"
+#include "astc.h"
 #include "bc7.h"
 
 namespace vxe {
@@ -277,7 +278,7 @@ const std::vector<uint8_t>& billows() {
 std::vector<uint8_t> withMips(const TextureData& t, int& mips) {
     static const std::vector<float> toLin = [] { std::vector<float> v(256); for (int i = 0; i < 256; i++) { const float c = (float)i / 255; v[(size_t)i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); } return v; }();
     static const std::vector<uint8_t> toByte = [] { std::vector<uint8_t> v(4097); for (int i = 0; i <= 4096; i++) { const float c = (float)i / 4096; v[(size_t)i] = (uint8_t)std::lround(255 * (c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1 / 2.4f) - 0.055f)); } return v; }();
-    std::vector<uint8_t> out = t.rgba.all();
+    std::vector<uint8_t> out(t.rgba.begin(), t.rgba.end());
     int w = t.w, h = t.h;
     size_t from = 0;
     for (mips = 1; (w > 1 || h > 1) && !t.nearest; mips++) {
@@ -546,16 +547,23 @@ void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
 }
 
 /** Large pictures in colour are kept in blocks on cards that read them: a quarter of the memory, and faster to look into; what is streamed comes too often for the work. Normals and data stay exact. */
-static bool inBlocks(bool bc, const TextureData& t) { return bc && t.srgb && !t.nearest && !t.once && t.w % 4 == 0 && t.h % 4 == 0 && (size_t)t.w * (size_t)t.h >= 512 * 512; }
-static std::vector<uint8_t> blocksOf(const std::vector<uint8_t>& px, int w, int h, int mips, bool alone) {
+enum Packing { PLAIN, BC, ASTC };
+static int packing(const Caps& c) { return c.bc ? BC : c.astc ? ASTC : PLAIN; }
+/** The chip of a phone shares its memory with everything else: there data goes into blocks, too, and smaller pictures. */
+static bool inBlocks(int how, const TextureData& t) {
+    if (how == PLAIN || t.nearest || t.once || t.w % 4 || t.h % 4) return false;
+    return how == ASTC ? (size_t)t.w * (size_t)t.h >= 128 * 128 : t.srgb && (size_t)t.w * (size_t)t.h >= 512 * 512;
+}
+static std::vector<uint8_t> blocksOf(int how, const std::vector<uint8_t>& px, int w, int h, int mips, bool alone) {
+    const auto rowsOf = how == ASTC ? astc::rows : bc7::rows;
     size_t size = 0;
     for (int m = 0, a = w, b = h; m < mips; m++, a = std::max(1, a / 2), b = std::max(1, b / 2)) size += (size_t)((a + 3) / 4) * (size_t)((b + 3) / 4) * 16;
     std::vector<uint8_t> out(size);
     size_t from = 0, to = 0;
     for (int m = 0; m < mips; m++, w = std::max(1, w / 2), h = std::max(1, h / 2)) {
         const int rows = (h + 3) / 4;
-        if (alone && rows > 16) parallelFor((size_t)(rows + 7) / 8, [&](size_t k) { bc7::rows(&px[from], w, h, (int)k * 8, std::min(rows, (int)k * 8 + 8), &out[to]); });
-        else bc7::rows(&px[from], w, h, 0, rows, &out[to]);
+        if (alone && rows > 16) parallelFor((size_t)(rows + 7) / 8, [&](size_t k) { rowsOf(&px[from], w, h, (int)k * 8, std::min(rows, (int)k * 8 + 8), &out[to]); });
+        else rowsOf(&px[from], w, h, 0, rows, &out[to]);
         from += (size_t)w * (size_t)h * 4; to += (size_t)((w + 3) / 4) * (size_t)rows * 16;
     }
     return out;
@@ -622,12 +630,13 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
         } else less = it->second.less;
     }
     const auto began = std::chrono::steady_clock::now();
-    const bool blocks = inBlocks(dev.caps().bc, td);
-    const Format f = blocks ? Format::SBC7 : td.srgb ? Format::SRGBA8 : Format::RGBA8;
+    const int pack = packing(dev.caps());
+    const bool blocks = inBlocks(pack, td);
+    const Format f = blocks ? (pack == BC ? Format::SBC7 : td.srgb ? Format::SASTC4 : Format::ASTC4) : td.srgb ? Format::SRGBA8 : Format::RGBA8;
     int mips = 1;
     std::vector<uint8_t> data;
     if (const auto it = own->prepared.find(i); it != own->prepared.end()) { if (it->second.version == td.version) { data = std::move(it->second.data); mips = it->second.mips; } own->prepared.erase(it); }
-    if (data.empty()) { data = withMips(td, mips); if (blocks) data = blocksOf(data, td.w, td.h, mips, true); }
+    if (data.empty()) { data = withMips(td, mips); if (blocks) data = blocksOf(pack, data, td.w, td.h, mips, true); }
     letGo(g);
     g.t = dev.texture({td.w >> less, td.h >> less, f, mips, 1, SAMPLED, false, td.name.c_str()}, data.data());
     g.version = td.version; g.less = less; g.turn = cardTurn;
@@ -661,7 +670,7 @@ void SceneRenderer::refine(int i, const TextureData& td) {
         want = 0;
         if (!c.less) return;
         s.data = withMips(td, s.mips);
-        if (inBlocks(dev.caps().bc, td)) s.data = blocksOf(s.data, td.w, td.h, s.mips, true);
+        if (const int pack = packing(dev.caps()); inBlocks(pack, td)) s.data = blocksOf(pack, s.data, td.w, td.h, s.mips, true);
     } else {
         if (!c.less) return;
         if (want < c.less) ask(td, want);
@@ -762,14 +771,14 @@ void SceneRenderer::keepRoom() {
 void SceneRenderer::ask(const TextureData& t, int less) {
     if (!press) {
         press = std::make_unique<Press>();
-        press->bc = dev.caps().bc;
+        press->pack = packing(dev.caps());
         press->t = std::thread([p = press.get()] {
             for (;;) {
                 std::vector<std::pair<TextureData, int>> now;
                 {
                     std::unique_lock l(p->m);
                     p->wake.wait(l, [&] { return p->stop || !p->wanted.empty(); });
-                    p->room.wait(l, [&] { return p->stop || p->bytes < (size_t)700 << 20; });     // what waits for the card may not fill the memory
+                    p->room.wait(l, [&] { return p->stop || p->bytes < (size_t)(p->pack == ASTC ? 128 : 700) << 20; });     // what waits for the card may not fill the memory
                     if (p->stop) return;
                     const size_t cores = std::clamp(std::thread::hardware_concurrency(), 2u, 16u) - 1;
                     while (!p->wanted.empty() && now.size() < cores) { now.push_back(std::move(p->wanted.front())); p->wanted.pop_front(); }
@@ -784,7 +793,7 @@ void SceneRenderer::ask(const TextureData& t, int less) {
                         size_t skip = 0;
                         for (int m = 0; m < less; m++) skip += (size_t)(t.w >> m) * (size_t)(t.h >> m) * 4;
                         if (skip) { s.data.erase(s.data.begin(), s.data.begin() + (std::ptrdiff_t)skip); s.data.shrink_to_fit(); s.mips -= less; }
-                        if (inBlocks(p->bc, t)) s.data = blocksOf(s.data, t.w >> less, t.h >> less, s.mips, few);
+                        if (inBlocks(p->pack, t)) s.data = blocksOf(p->pack, s.data, t.w >> less, t.h >> less, s.mips, few);
                     } catch (const std::bad_alloc&) { s.data.clear(); }                         // then it is made when it is drawn, and that says what is wrong
                     std::lock_guard l(p->m);
                     p->bytes += s.data.size();
@@ -885,7 +894,7 @@ void SceneRenderer::ready_(const std::vector<int>& fresh, const std::vector<Text
         if (t.w < 1 || t.h < 1 || t.rgba.size() < (size_t)t.w * (size_t)t.h * 4 || onCard.count(t.version)) return;
         made[k].version = t.version;
         made[k].data = withMips(t, made[k].mips);
-        if (inBlocks(dev.caps().bc, t)) made[k].data = blocksOf(made[k].data, t.w, t.h, made[k].mips, fresh.size() < 3);
+        if (const int pack = packing(dev.caps()); inBlocks(pack, t)) made[k].data = blocksOf(pack, made[k].data, t.w, t.h, made[k].mips, fresh.size() < 3);
     });
     for (size_t k = 0; k < fresh.size(); k++) if (made[k].version >= 0) own->prepared[fresh[k]] = std::move(made[k]);
 }

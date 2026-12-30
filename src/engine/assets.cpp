@@ -4,7 +4,9 @@
 #include "../core/parallel.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <unordered_map>
@@ -13,6 +15,11 @@
 #include <set>
 #include <sstream>
 #include <utility>
+
+#ifndef _WIN32
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "engine.h"
 
@@ -96,17 +103,45 @@ static std::set<std::string> noted;
 void note(const std::string& s) { std::lock_guard l(noteLock); if (noted.size() < 500 && noted.insert(s).second) noteList.push_back(s); }
 std::vector<std::string> takeNotes() { std::lock_guard l(noteLock); return std::exchange(noteList, {}); }
 
+#ifdef __ANDROID__
+static std::atomic<int> longestSide{4096};
+#else
+static std::atomic<int> longestSide{8192};
+#endif
+void largestPicture(int side) { longestSide = std::clamp(side, 16, 8192); }
+
+static std::string awayFolder;
+void keepPicturesIn(const std::string& folder) { awayFolder = folder; }
+/** Puts pixels into a file without a name and shows them there. Nothing: they stay in the memory. */
+static FarBytes away([[maybe_unused]] const void* px, [[maybe_unused]] size_t size) {
+    FarBytes o;
+#ifndef _WIN32
+    if (awayFolder.empty() || size < 256 * 1024) return o;
+    std::string name = awayFolder + "/vexa-XXXXXX";
+    const int f = mkstemp(name.data());
+    if (f < 0) return o;
+    unlink(name.c_str());
+    for (size_t done = 0; done < size;) {
+        const ssize_t n = write(f, (const char*)px + done, std::min(size - done, (size_t)8 << 20));
+        if (n <= 0) { close(f); return o; }                  // no room there
+        done += (size_t)n;
+    }
+    void* at = mmap(nullptr, size, PROT_READ, MAP_SHARED, f, 0);
+    close(f);
+    if (at == MAP_FAILED) return o;
+    o.at = at; o.size = size;
+    o.file = std::shared_ptr<void>(at, [size](void* p) { munmap(p, size); });
+#endif
+    return o;
+}
+
 static bool decodeAnew(const std::vector<uint8_t>& bytes, TextureData& out, std::string& err) {
     int w, h, n;
     if (stbi_info_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &n) && (int64_t)w * h > 200'000'000) { err = "the image is too large: " + std::to_string(w) + " x " + std::to_string(h); return false; }
     unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &n, 4);
     if (!px) { err = std::string("the image cannot be read: ") + stbi_failure_reason(); return false; }
     // what is too large for the card is made smaller, and it is said
-#ifdef __ANDROID__
-    const int maxSide = 4096;
-#else
-    const int maxSide = 8192;
-#endif
+    const int maxSide = longestSide;
     if (w > maxSide || h > maxSide) {
         int nw = w, nh = h;
         while (nw > maxSide || nh > maxSide) { nw /= 2; nh /= 2; }
@@ -120,9 +155,11 @@ static bool decodeAnew(const std::vector<uint8_t>& bytes, TextureData& out, std:
                 for (int c = 0; c < 4; c++) small[((size_t)y * nw + x) * 4 + c] = (uint8_t)((s[c] + count / 2) / count);
             }
         note("A picture of " + std::to_string(w) + " x " + std::to_string(h) + " points is larger than " + std::to_string(maxSide) + ": it was made " + std::to_string(nw) + " x " + std::to_string(nh));
-        out.rgba = std::move(small);
+        if (FarBytes far = away(small.data(), small.size()); far.at) out.rgba = Block<uint8_t>(std::move(far));
+        else out.rgba = std::move(small);
         w = nw; h = nh;
-    } else out.rgba.assign(px, px + (size_t)w * h * 4);
+    } else if (FarBytes far = away(px, (size_t)w * (size_t)h * 4); far.at) out.rgba = Block<uint8_t>(std::move(far));
+    else out.rgba.assign(px, px + (size_t)w * h * 4);
     stbi_image_free(px);
     out.w = w; out.h = h;
     return true;
@@ -166,8 +203,8 @@ bool decodeImage(const std::vector<uint8_t>& bytes, TextureData& out, std::strin
     for (;;) {
         size_t total = 0;
         auto old = pictures.kept.end();
-        for (auto it = pictures.kept.begin(); it != pictures.kept.end(); ++it) if (it->second.t.rgba.alone()) { total += it->second.t.rgba.size(); if (old == pictures.kept.end() || it->second.used < old->second.used) old = it; }
-        if (total <= most || old == pictures.kept.end()) break;
+        for (auto it = pictures.kept.begin(); it != pictures.kept.end(); ++it) if (it->second.t.rgba.alone()) { total += it->second.t.rgba.near(); if (old == pictures.kept.end() || it->second.used < old->second.used) old = it; }
+        if ((total <= most && pictures.kept.size() < 4096) || old == pictures.kept.end()) break;
         pictures.kept.erase(old);
     }
     return true;

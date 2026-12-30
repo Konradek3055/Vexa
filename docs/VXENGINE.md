@@ -549,6 +549,10 @@ File → Export makes one file for Windows (`.exe`), Linux or Android (`.apk`), 
 The same from the command line: `vxengine --export windows|linux|android project.vxp [file]`. The key that signs the apps is made on the computer at the first export and stays
 in the settings folder; keep a copy of it, because Android takes an update only with the same key.
 
+On a phone the pictures of a game lie on the card in blocks (ASTC, a quarter of the room), and what the card does not hold is kept in files instead of the memory. A game
+writes `log.txt` into `Android/data/<package>/files`: the graphics chip, how much memory it holds, how long a frame takes, errors. When a start did not come to an end (the
+system closed the game, or the driver fell), the next one uses smaller pictures and simpler light, until the game has run for eight seconds.
+
 A small game for a PC is one file. From 100 MB on (or when "Game folder" is chosen) it is a folder:
 
 ```

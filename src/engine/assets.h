@@ -68,6 +68,12 @@ struct AssetReader : std::function<bool(const std::string& name, std::vector<uin
 
 namespace assets {
 
+/** A phone has little memory, and the pixels of a picture are only needed again when the card forgets it: with a folder here large ones lie in files that nobody else sees,
+    and that are gone with the program. Before the first picture is read. */
+void keepPicturesIn(const std::string& folder);
+/** The longest side that a picture may have: larger ones are made smaller when they are read. */
+void largestPicture(int side);
+
 /** Safe asset name: relative, no "..", no drive – a project cannot read system files. */
 bool safeName(const std::string& name);
 std::string dirOf(const std::string& name);
