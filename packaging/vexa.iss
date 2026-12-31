@@ -4,7 +4,7 @@
   #define Source "..\out\VXEngine"
 #endif
 #ifndef Version
-  #define Version "1.1"
+  #define Version "0.0"
 #endif
 [Setup]
 AppId={{6B0F6B1E-7C1C-4E0B-9C53-5B8A3D1E4A77}

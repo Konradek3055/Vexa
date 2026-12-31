@@ -112,21 +112,24 @@ float4 clouds3d(float3 dir, float jitter, int steps, float until) {
     const float finer = min(32.0 / steps, 1.8), most = 0.055 * finer;
     float t = t0;
     bool cloudy = false;
-    int empty_ = 0;
-    { const float first = clamp(t0 * most, 70.0 * finer, 1100.0 * finer); t += first * jitter; }
-    [loop] for (int k = 0; k < max(steps * 3, 60) && t < t1; k++) {
-        const float big_ = clamp(t * most, 70.0 * finer, 1100.0 * finer), dt = max(big_ * 0.27, min(reach / (steps * 2.0), 60.0));
+    int empty_ = 0, deep = 0;
+    float edge = 0.0;                                                            // as far as the long step had come that met this cloud
+    { const float first = clamp(t0 * most, 24.0 * finer, 1100.0 * finer); t += first * jitter; }
+    [loop] for (int k = 0; k < max(steps * 5, 90) && t < t1; k++) {
+        const float big_ = clamp(t * most, 24.0 * finer, 1100.0 * finer);
+        // the skin of a cloud in short steps: one long one more or less there is what made its edge grainy
+        const float dt = max(big_ * 0.27, min(reach / (steps * 2.0), min(60.0, t * 0.02 + 6.0))) * lerp(0.45, 1.0, saturate(deep / 5.0));
         const float3 p = float3(CamPos.x, 0.0, CamPos.z) + dir * t;
         const float high = CamPos.y + dir.y * t + (1.0 - dir.y * dir.y) * t * t / 12720000.0, h = (high - LOW) / (HIGH - LOW);
         if (!cloudy) {
             if (cloudAt(float3(p.x, high, p.z), h, -1.0) <= 0.0) { t += big_; continue; }
-            cloudy = true; empty_ = 0;
+            cloudy = true; empty_ = 0; deep = 0; edge = t;
             t = max(t0, t - big_ * (1.0 - 0.27 * jitter));                       // its edge lies behind: back to the last place that was clear
             continue;
         }
         const float d = cloudAt(float3(p.x, high, p.z), h, saturate(1.9 - dt / 190.0) * saturate(1.6 - t / 45000.0));
-        if (d <= 0.002) { if (++empty_ > 5) cloudy = false; t += dt; continue; }
-        empty_ = 0;
+        if (d <= 0.002) { if (++empty_ > 5 && t > edge) cloudy = false; t += dt; continue; }
+        empty_ = 0; deep++;
         // towards the sun: how much cloud lies in between
         float depth = 0.0, go = 60.0, at = 0.0;
         [unroll] for (int j = 0; j < 5; j++) {

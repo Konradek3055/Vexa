@@ -14,6 +14,8 @@ namespace convert { struct UnityResult; struct Stage; }
 
 namespace project {
 Json create(const std::string& name);
+/** The same project with an id of its own (near the beginning of the file): copies are known by it, whatever they are called. */
+Json withId(const Json& proj);
 /** A project is a game or a film: "game", "film", or "" for one from before there was a difference. */
 std::string kind(const Json& proj);
 /** What a project without a kind looks like. */

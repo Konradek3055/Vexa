@@ -53,7 +53,17 @@ Gathered gatherPs(Full i) {
     i.uv = pixelAt(i.uv);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r, z = distanceOf(d0);
     const float3 n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
-    const float4 now = T2.SampleLevel(Point, i.uv, 0);
+    float4 now = T2.SampleLevel(Point, i.uv, 0);
+    if (A.w < 0.5 && d0 > 0.0) {
+        // one ray that met a tiny bright thing (a lit sign on a dark panel) would lie there as a coloured spot for many frames: it may be brighter than those round it, not a hundred times
+        float round_ = 0.0;
+        [unroll] for (int j = 0; j < 12; j++) {
+            const float a = j * 2.3999632, r = 1.2 + 0.32 * j;
+            round_ += luma(T2.SampleLevel(Point, own + float2(cos(a), sin(a)) * r / B.xy, 0).rgb);
+        }
+        const float limit = round_ + 0.12 / max(Look.x, 0.05), y = luma(now.rgb);      // twelve times their mean
+        if (y > limit) now.rgb *= limit / y;
+    }
     o.light = now;
     o.meta = float4(pack(n), z, 1.0);
     if (d0 <= 0.0) { o.light = 0.0; o.meta = 0.0; return o; }
@@ -87,12 +97,28 @@ float4 calmPs(Full i) : SV_Target {
     if (m.w <= 0.0) return here;
     const float3 n = unpack(m.xy), p = worldAt(i.uv, CamPos.w / max(m.z, 1e-4));
     const float loose = 0.6 + 14.0 / m.w;                           // few rays so far: neighbours may differ a lot
-    const float y = luma(here.rgb), close = saturate(here.a / (0.15 * m.z) + 0.15);      // near a corner the light changes quickly
+    const float young = saturate(1.0 - (m.w - 1.0) / 14.0);         // what has just come into the picture: few rays, so its neighbours say how bright it is, and more of them are asked
+    float y = luma(here.rgb);
+    if (young > 0.0) {
+        float all = y, n_ = 1.0;
+        [unroll] for (int k = 0; k < 8; k++) {
+            const float a_ = k * 0.7854;
+            const float2 uv = i.uv + float2(cos(a_), sin(a_)) * A.xy * (k & 1 ? 2.0 : 5.0);
+            const float4 q = Meta.SampleLevel(Point, uv, 0);
+            if (q.w <= 0.0 || abs(q.z - m.z) > 0.05 * m.z + 0.02 || dot(unpack(q.xy), n) < 0.85) continue;
+            all += luma(T2.SampleLevel(Point, uv, 0).rgb); n_ += 1.0;
+        }
+        y = lerp(y, all / n_, young);
+    }
+    const float close = saturate(here.a / (0.15 * m.z) + 0.15);      // near a corner the light changes quickly
     static const float g[3] = {1.0, 0.66, 0.17};
+    // the same grid at every pixel would leave a weave of dots where few rays have been so far: there each looks at a turned one
+    const float turned = young * 6.2831853 * ign(i.pos.xy + A.z * 13.0, Look.w);
+    const float2 tilt = float2(cos(turned), sin(turned));
     float4 sum = 0.0;
     float weight = 0.0;
     [unroll] for (int v = -2; v <= 2; v++) [unroll] for (int u = -2; u <= 2; u++) {
-        const float2 uv = i.uv + float2(u, v) * A.xy * A.z;
+        const float2 uv = i.uv + (u * tilt.xy + v * float2(-tilt.y, tilt.x)) * A.xy * A.z * (A.z > 1.5 ? 1.0 + 1.3 * young : 1.0);
         const float4 q = Meta.SampleLevel(Point, uv, 0);
         if (q.w <= 0.0 || any(uv < 0.0) || any(uv > 1.0)) continue;
         const float3 off = worldAt(uv, CamPos.w / max(q.z, 1e-4)) - p;
@@ -154,6 +180,33 @@ float4 sunGatherPs(Full i) : SV_Target {
     const float c = min(old.z + 1.0, 16.0);
     return float4(lerp(clamp(old.x, m1 - wide, m1 + wide), now.x, 1.0 / c), lerp(old.y, now.y, max(1.0 / c, 0.2)), c, 0);
 }
+
+/** Smooths what lampRayPs says of the lamps. Shadows of small lamps are nearly sharp, but where few rays have been so far only the neighbours know how much arrives. T0 depth, T1 normals, T2 the light; A.xy one pixel, A.z step. */
+float4 lampCalmPs(Full i) : SV_Target {
+    const float4 here = T2.SampleLevel(Point, i.uv, 0);
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0 || here.y <= 0.0) return here;
+    const float z = distanceOf(d0), young = saturate(1.0 - (here.z - 1.0) / 12.0);
+    const float step = max(clamp(here.y * 0.0095 / z * Proj.y * Screen.y * 0.5 * 0.12, 0.0, 2.0), young * 2.2) * A.z;
+    if (step < 0.4) return here;
+    const float3 n = T1.SampleLevel(Point, i.uv, 0).xyz, p = worldAt(i.uv, d0);
+    const float turned = 6.2831853 * ign(i.pos.xy + A.z * 13.0, Look.w);
+    const float2 tilt = float2(cos(turned), sin(turned));
+    float sum = 0.0, weight = 0.0;
+    static const float g[3] = {1.0, 0.66, 0.25};
+    [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) {
+        const float2 uv = i.uv + (x * tilt + y * float2(-tilt.y, tilt.x)) * A.xy * max(step, 1.0);
+        const float d = T0.SampleLevel(Point, uv, 0).r;
+        if (d <= 0.0) continue;
+        const float plane = abs(dot(worldAt(uv, d) - p, n)) / (0.004 * z + 0.01);
+        const float w = g[abs(x)] * g[abs(y)] * exp(-plane) * pow(saturate(dot(T1.SampleLevel(Point, uv, 0).xyz, n)), 8.0);
+        sum += T2.SampleLevel(Point, uv, 0).x * w;
+        weight += w;
+    }
+    return float4(weight > 1e-4 ? sum / weight : here.x, here.yzw);
+}
+/** Lays the shadows of small things and those of the lamps into one picture. T0 contact shadows (A.x: there are some), T1 lamps. */
+float4 lampMixPs(Full i) : SV_Target { return float4(A.x > 0.5 ? T0.SampleLevel(Point, i.uv, 0).r : 1.0, T1.SampleLevel(Point, i.uv, 0).r, 0, 1); }
 
 /** Smooths half shadows: as wide as the half shadow itself is here, not at all where the shadow is sharp. T0 depth, T1 normals, T2 the light; A.xy one pixel, A.z step. */
 float4 sunCalmPs(Full i) : SV_Target {

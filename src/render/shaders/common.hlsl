@@ -38,8 +38,8 @@ cbuffer Frame : register(b0) {
     float4 World;                   // how wet it is, how much life surfaces have, rain, round edges
     float4 NearAt;                  // from where the surroundings were seen (Near in mesh.hlsl); w: 1 they were
     float4 Probes[2];               // light of rooms (probes.hlsl): the lowest point of both boxes, counted in points; w: metres between them, 0 there are none
-    float4 Puffs2;                  // smoke for rays: how many clouds of it, and where they begin in Lights
-    float4 Origin;                  // x, z: where the zero of the scene lies in a world that is too big for it (world_origin)
+    float4 Puffs2;                  // smoke for rays: how many clouds of it, and where they begin in Lights; z: how much of the light of lamps arrives was worked out before (Contact.y)
+    float4 Origin;                  // x, z: where the zero of the scene lies in a world that is too big for it (world_origin); y, w: the same within 8192 m, exact enough for blades of grass
     float4 Layer;                   // what has settled on everything: 1 snow 2 dust 3 sand 4 moss 5 ash 6 frost; how much; how large its patches are
     float4 Flat;                    // the plane of a flat mirror (dot(Flat, (p, 1)) = 0 on it), and the camera that looks out of it
     float4x4 FlatViewProj;

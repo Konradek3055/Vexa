@@ -67,6 +67,7 @@ void Editor::exportDialog() {
             exported = exportFile;
             exportSays = "Export completed: " + utf8(fs::u8path(exportFile).filename()) + ", " + size;
             log("Exported: " + exportFile);
+            if (o.raise) { o.next(); proj.set("export", o.json()); dirty = true; }        // the next one is a new version
         } else log("Export: " + exportSays);
     }
     ImGui::PushFont(nullptr, 21); ImGui::TextUnformatted("Export the game"); ImGui::PopFont();
@@ -97,6 +98,8 @@ void Editor::exportDialog() {
     if (ImGui::InputText("##title", &o.title) && o.package == packageBefore) o.package = exporter::packageFor(o.title);
     row("Version");
     ImGui::InputText("##version", &o.version);
+    row("");
+    ImGui::Checkbox("Raise the version with every export", &o.raise); if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("After an export the last number of the version and the build number become one higher.");
     row("Icon");
     if (ImGui::BeginCombo("##icon", o.icon.empty() ? T("Use project image") : o.icon.c_str())) {
         if (ImGui::Selectable("Use project image", o.icon.empty())) o.icon.clear();
@@ -154,6 +157,7 @@ void Editor::exportDialog() {
     ImGui::Dummy(ImVec2(0, 2));
     // ---- what happened
     ImGui::PushTextWrapPos(0);
+    if (exported.empty() && !busy && !shell.phone) ImGui::TextDisabled("Destination: %s", utf8(fs::u8path(path).parent_path() / "build").c_str());
     if (!wrong.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "Package: %s", wrong.c_str());
     else if (busy) ImGui::TextDisabled("Exporting%.*s", 1 + (int)(ImGui::GetTime() * 3) % 3, "...");
     else if (!exportSays.empty()) ImGui::TextColored(exported.empty() ? ImVec4(1, 0.5f, 0.42f, 1) : ImVec4(0.5f, 0.87f, 0.5f, 1), "%s", exportSays.c_str());

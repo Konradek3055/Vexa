@@ -16,6 +16,7 @@
 #include "../core/zip.h"
 #include "../engine/preload.h"
 #include "project.h"
+#include "project_list.h"
 #include "video.h"
 
 #ifdef _WIN32
@@ -779,12 +780,29 @@ std::string besides(Target t, const Options& o, const fs::path& self, const fs::
     return "";
 }
 
+/** Files that are equal go into a game once; SAME_FILES says which name stands for which. */
+struct Once {
+    std::map<std::string, std::string> had;             // what is in a file → its name
+    Json same = Json::object();
+    void operator()(Files& l) {
+        Files rest;
+        for (auto& f : l) {
+            if (f.second.size() >= 4096) if (const auto [it, fresh] = had.emplace(sign::sha256(f.second), f.first); !fresh) { same.set(f.first, it->second); continue; }
+            rest.push_back(std::move(f));
+        }
+        l.swap(rest);
+    }
+    std::string finish(ZipWriter& z, const std::string& before) { if (same.size()) z.add(before + SAME_FILES, same.dump(), true); return z.error; }
+};
+
 std::string withGame(const std::string& program, const Options& o, const Json& project, const fs::path& path, const fs::path& out) {
     std::ofstream f(out, std::ios::binary | std::ios::trunc);
     if (!f) return "Cannot write " + u8(out);
     f.write(program.data(), (std::streamsize)program.size());
     ZipWriter z(f);
-    if (std::string e = files(project, path, o, o.texture, [&](Files& l) { return zipped(z, "", l); }); !e.empty()) return e;
+    Once once;
+    if (std::string e = files(project, path, o, o.texture, [&](Files& l) { once(l); return zipped(z, "", l); }); !e.empty()) return e;
+    if (std::string e = once.finish(z, ""); !e.empty()) return e;
     z.finish();
     f.close();
     return !z.error.empty() ? z.error : f ? "" : "Writing failed: is the disk full?";
@@ -823,7 +841,9 @@ std::string androidApp(const Options& o, const Json& project, const fs::path& pa
         }
         if (!z.error.empty()) return z.error;
     }
-    if (std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) { return zipped(z, "assets/game/", l); }); !e.empty()) return e;
+    Once once;
+    if (std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) { once(l); return zipped(z, "assets/game/", l); }); !e.empty()) return e;
+    if (std::string e = once.finish(z, "assets/game/"); !e.empty()) return e;
     f.flush();
     if (!f) return "Writing failed: is the disk full?";
     std::string block;
@@ -879,11 +899,14 @@ Options Options::of(const Json& project) {
     o.texture = std::clamp((int)e["texture"].num(0), 0, 16384);
     if (o.texture && o.texture < 64) o.texture = 64;
     o.intro = e["intro"].boolean(true);
+    o.raise = e["raise"].boolean(true);
     o.internet = project["settings"]["internet"].size() > 0;
     return o;
 }
+void Options::next() { version = project::nextVersion(version); if (code < 2000000000) code++; }
 Json Options::json() const {
     Json e = Json::object();
+    if (!raise) e.set("raise", false);
     e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); if (!picture.empty()) e.set("picture", picture); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); if (parts) e.set("parts", parts); if (texture) e.set("texture", texture); e.set("intro", intro);
     return e;
 }
@@ -973,6 +996,12 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
     return err;
 }
 
+std::map<std::string, std::string> sameFiles(const std::string& json) {
+    std::map<std::string, std::string> m;
+    if (!json.empty()) try { const Json j = Json::parse(json); for (auto& [n, v] : j.fields()) m[n] = v.str(); } catch (std::exception&) {}
+    return m;
+}
+
 std::unique_ptr<Carried> carried() {
     auto z = std::make_shared<ZipReader>();
     std::string s;
@@ -1030,7 +1059,7 @@ std::unique_ptr<Carried> carried() {
     }
     if (!z->read("game.vxp", s)) return nullptr;
     try { c->project = Json::parse(s); } catch (std::exception&) { return nullptr; }
-    c->read = [z, beside, one = std::make_shared<std::mutex>()](const std::string& n, std::vector<uint8_t>& out) { const std::lock_guard<std::mutex> l(*one); std::string d; if (!z->read(n, d)) return beside(n, out); out.assign(d.begin(), d.end()); return true; };
+    c->read = [z, beside, same = sameFiles([&] { std::string d; return z->read(SAME_FILES, d) ? d : std::string(); }()), one = std::make_shared<std::mutex>()](const std::string& n, std::vector<uint8_t>& out) { const std::lock_guard<std::mutex> l(*one); std::string d; const auto it = same.find(n); if (!z->read(it == same.end() ? n : it->second, d)) return beside(n, out); out.assign(d.begin(), d.end()); return true; };
     return c;
 }
 

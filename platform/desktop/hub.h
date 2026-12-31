@@ -14,6 +14,8 @@ namespace vxe {
 
 /** Where the projects are: as it was chosen, or a folder in the documents of the user. */
 std::string projectsFolder();
+/** A project in that folder which is the very same file, or "": it is opened instead of being copied once more. */
+std::string hadBefore(const std::string& projects, const std::string& file);
 
 class Hub {
 public:
@@ -40,7 +42,7 @@ public:
     static void remember(const std::string& path);
 
 private:
-    struct Project { std::string path, name, when; long long time = 0; int objects = 0; bool ours = false; };
+    struct Project { std::string path, name, when; long long time = 0; int objects = 0; bool ours = false; std::vector<std::string> copies; };
     struct Template { std::string id, name, about, kind, file, picture; std::vector<std::string> with, parts; Json config; bool film = false, blend = false; };
     struct Picture { gpu::Texture *tex = nullptr, *soft = nullptr; long long stamp = 0; bool tried = false; };
     Shell& shell;
@@ -50,6 +52,7 @@ private:
     std::vector<Project> projects;
     std::vector<Template> templates;
     std::map<std::string, Picture> pictures;
+    std::map<std::string, bool> equal;  // files that were compared
     std::vector<gpu::Texture*> old;
     std::string chosen, otherApi, search, find, message, newName, renamed, menuFor, blendFile;
     bool playIt = false, quit = false, askDelete = false, askRename = false, askNew = false;

@@ -369,7 +369,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.partDepth, v.manyDepth, v.manyColor, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.smallColor, v.smallDepth, v.smallMotion, v.plain, v.edges, v.edgeWeights, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.flat, v.flatDepth, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.partDepth, v.manyDepth, v.manyColor, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.smallColor, v.smallDepth, v.smallMotion, v.plain, v.edges, v.edgeWeights, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.lamp[0], v.lamp[1], v.lampNew, v.lampCalm, v.lampMix, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.flat, v.flatDepth, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -1916,12 +1916,20 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.layer = {(float)fd.layer, fd.layerAmount, fd.layerScale, 0};
     fb.airSun.w = quality.rayGlass ? 1.0f : 0.0f;
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
-    fb.origin = {(float)fd.origin[0], 0, (float)fd.origin[1], 0};
+    {
+        // where the small things of the ground begin: the same place to a millimetre, which a number of the size of a country is not. Every eight kilometres the pattern begins anew
+        const auto part = [](double x) { return (float)(x - std::floor(x / 8192.0) * 8192.0); };
+        fb.origin = {(float)fd.origin[0], part(fd.origin[0]), (float)fd.origin[1], part(fd.origin[1])};
+    }
     fb.look = {fd.exposure, fd.ssao, mirror ? fd.reflections : 0, exact ? 4096.0f + (float)(v.now % 4096) : (float)(v.now % 64)};       // from 4096 on: a film
     fb.counts = {(float)ld.size(), (float)lampVP.size(), (float)cascades, (float)quality.level};
     const bool rooms = quality.probeRays && quality.rays, bounced = quality.rayBounce || quality.bounce || rooms, sunRays = quality.raySun && sunny && fd.shadowMap;
     fb.more = {bounced ? 1.0f : 0.0f, v.hasLast ? v.lastTime : fd.time, sunRays ? 1.0f : 0.0f, quality.roughMirror};
-    fb.puffs = {(float)smokeForRays, (float)ld.size(), 0, 0};
+    // the light of lamps without a map is asked for by rays: how much of it arrives is worked out and smoothed before anything is lit. A film adds up many pictures and needs no smoothing
+    bool rayed = false;
+    for (const LightData& l : ld) rayed |= l.cone.z < 0 && l.cone.w > 0;
+    const bool lampPass = rayed && quality.rays && !exact && !phone;
+    fb.puffs = {(float)smokeForRays, (float)ld.size(), lampPass ? 1.0f : 0.0f, 0};
     fb.clusterScale = {(float)TILES_X / (float)W, (float)TILES_Y / (float)H, zk, -std::log(zNear) * zk};
     dev.constants(0, &fb, sizeof fb);
     updateSky(fd);
@@ -2247,6 +2255,26 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         full("puffOverPs", in, puffBox, sizeof puffBox, t, Format::R8, Blend::Premultiplied, "shadow of smoke");
     }
     const bool touches = contact || puffShade;
+    if (lampPass) {
+        const auto make = [&](Texture*& t, Format f, const char* name) { if (!t) t = dev.texture({W, H, f, 1, 1, SAMPLED | TARGET, false, name}); };
+        const bool first = !v.lampNew;
+        make(v.lamp[0], Format::RGBA16F, "light of lamps"); make(v.lamp[1], Format::RGBA16F, "light of lamps"); make(v.lampNew, Format::RGBA16F, "light of lamps: new"); make(v.lampCalm, Format::RGBA16F, "light of lamps: smooth"); make(v.lampMix, Format::RG8, "light of lamps and contact shadows");
+        Texture *before = v.lamp[(v.now + 1) & 1], *now = v.lamp[v.now & 1];
+        const float k[16] = {1, v.hasLast && !v.fresh && !first && v.lampAt + 1 == v.now ? 1.0f : 0.0f, 0, 0, 1 / (float)W, 1 / (float)H};
+        v.lampAt = v.now;
+        std::vector<View> in(16);
+        in[0] = v.depth; in[1] = v.normal; in[7] = own->rayColors; in[11] = lights.b; in[12] = clusters.b; in[13] = lightList.b;
+        full("lampRayPs", in, k, sizeof k, {v.lampNew}, Format::RGBA16F, Blend::Off, "lamps by rays");
+        std::vector<View> g(16);
+        g[0] = v.depth; g[1] = v.normal; g[2] = v.lampNew; g[3] = v.motion; g[6] = before; g[7] = v.far[(v.now + 1) & 1];
+        full("sunGatherPs", g, k, sizeof k, {now}, Format::RGBA16F, Blend::Off, "lamps by rays: gather");
+        for (int i = 0; i < 3; i++) {
+            const float c[16] = {1 / (float)W, 1 / (float)H, i == 1 ? 2.5f : 1.0f};
+            full("lampCalmPs", {v.depth, v.normal, i == 0 ? now : i == 1 ? v.lampCalm : v.lampNew}, c, sizeof c, {i == 1 ? v.lampNew : v.lampCalm}, Format::RGBA16F, Blend::Off, "lamps by rays: smooth");
+        }
+        const float m[16] = {touches ? 1.0f : 0.0f};
+        full("lampMixPs", {touches ? v.contact : dev.white(), v.lampCalm}, m, sizeof m, {v.lampMix}, Format::RG8, Blend::Off, "lamps by rays: mix");
+    }
     if (rooms && !quality.rayBounce) {
         std::vector<View> in(16);
         in[0] = v.depth; in[1] = v.normal; in[3] = roomFar; in[4] = roomLight; in[9] = roomAt; in[8] = skyDiffuse;
@@ -2315,13 +2343,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
 
     // ---- light
-    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.mirrorCalm : black, bounced ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(near ? v.aroundBlur[v.aroundShown] : skyBlur), quality.rays ? sunRays ? View(v.shadeNew) : View() : View(near ? v.around[v.aroundShown] : skyBlur), touches ? v.contact : dev.white(), instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
+    const std::vector<View> lit = {sunMap, lampMap, ao ? v.ao : dev.white(), skyBlur, skyDiffuse, mirror ? v.mirrorCalm : black, bounced ? v.bounceFull : black, quality.rays ? View(own->rayColors) : View(near ? v.aroundBlur[v.aroundShown] : skyBlur), quality.rays ? sunRays ? View(v.shadeNew) : View() : View(near ? v.around[v.aroundShown] : skyBlur), lampPass ? v.lampMix : touches ? v.contact : dev.white(), instances.b, lights.b, clusters.b, lightList.b, bones.b, lampMatrix.b};
     std::vector<Texture*> litReads = {sunMap, lampMap, skyBlur, skyDiffuse};
     if (ao) litReads.push_back(v.ao);
     if (mirror) litReads.push_back(v.mirrorCalm);
     if (bounced) litReads.push_back(v.bounceFull);
     if (sunRays) litReads.push_back(v.shadeNew);
-    if (touches) litReads.push_back(v.contact);
+    if (lampPass) litReads.push_back(v.lampMix); else if (touches) litReads.push_back(v.contact);
     if (near) { litReads.push_back(v.aroundBlur[v.aroundShown]); litReads.push_back(v.around[v.aroundShown]); }
     partDepth();
     // several points in each pixel: the shapes once more, with a depth for every point. The light then falls once on each thing that a pixel holds a part of

@@ -6,12 +6,13 @@ ENGINE=$(realpath "$1"); APK=${2:-}; OUT=$(realpath -m "${3:-export-test}")
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export XDG_CONFIG_HOME=$OUT/config; mkdir -p "$OUT"
 P="$OUT/Żółty kot"; rm -rf "$P"; mkdir -p "$P/.vx" "$P/build"; cp "$ROOT/assets/vx/courtyard/"* "$P/"; echo old > "$P/build/old.png"        # the old build must not go into the new one
-"$ENGINE" --export linux "$P/courtyard.vxp" "$OUT/game"
+cp "$P/yard.glb" "$P/yard_twin.glb"; "$ENGINE" --export linux "$P/courtyard.vxp" "$OUT/game"; rm "$P/yard_twin.glb"
 python3 - "$OUT/game" <<'P'
 import sys, zipfile, json
 z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None
 n = z.namelist(); assert "game.vxp" in n and "yard.glb" in n and not any("build" in x or ".vx/" in x for x in n), n
 assert json.loads(z.read("game.vxp"))["export"]["package"] == "my.games.courtyard"
+assert "yard_twin.glb" not in n and json.loads(z.read("same.json")) == {"yard_twin.glb": "yard.glb"}, "equal files lie in a game once"
 P
 if [ -z "${NO_RUN:-}" ] && command -v xvfb-run > /dev/null; then            # NO_RUN: a machine without Vulkan
     mkdir -p "$OUT/alone"; cp "$OUT/game" "$OUT/alone/"           # from an empty folder: everything must be in the file

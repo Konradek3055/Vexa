@@ -4,6 +4,7 @@
 // libraries and licences. What is the same in several files (a texture that ten models carry) lies there once.
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 
@@ -25,9 +26,12 @@ struct Options {
     int parts = 0;                                                    // Windows, Linux: 0 by the size (a folder from 100 MB), 1 one file, 2 a folder
     int texture = 0;                                                  // no picture is larger than this many pixels on a side; 0: as they are, on phones 2048
     bool internet = false;                                            // the project names hosts for download(): Android asks for the right to use the internet
+    bool raise = true;                                                // after an export the project has the next version and build number
     bool upscalers = false;                                           // Windows: FSR, XeSS and DLSS in Engine/Upscalers beside the game
     static Options of(const Json& project);
     Json json() const;
+    /** For the next export: its last number one higher, and the build number too. */
+    void next();
 };
 /** "" = fine, else what is wrong with the package name. */
 std::string checkPackage(const std::string& package);
@@ -46,12 +50,16 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
 /** The game that this program carries, or null. */
 struct Carried { Json project; AssetReader read; std::string missing; };       // missing: a file that has to lie beside the program and does not
 std::unique_ptr<Carried> carried();
+/** What SAME_FILES says: a name → the name under which its contents lie. */
+std::map<std::string, std::string> sameFiles(const std::string& json);
 
 /** What a game shows while it starts: its picture (at most 1280 pixels wide) and its icon, as PNG. "" when the project has none. */
 struct LaunchPictures { std::string picture, icon; };
 LaunchPictures launchPictures(const Json& project, const std::string& projectPath);
 inline constexpr const char* LAUNCH_PICTURE = "launch.pic";
 inline constexpr const char* LAUNCH_ICON = "launch_icon.pic";
+/** In a game of one file: names of files that are equal to another one, which is there only once. */
+inline constexpr const char* SAME_FILES = "same.json";
 
 /** This program's own file. */
 std::string selfPath();

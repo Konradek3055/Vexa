@@ -14,3 +14,4 @@ vx_packages/
 *.p12
 external/
 /library/
+/export-test/

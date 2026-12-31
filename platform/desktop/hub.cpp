@@ -13,6 +13,7 @@
 #include <sstream>
 #include <set>
 
+#include "../../src/app/project_list.h"
 #include "../../src/core/png.h"
 #include "logo.h"
 #include "settings.h"
@@ -132,6 +133,7 @@ void Hub::scan() {
     scanned = ImGui::GetTime();
     projects.clear();
     std::set<std::string> seen;
+    std::vector<project::Listed> found;
     std::error_code ec;
     auto add = [&](const fs::path& p, long long opened) {
         std::string f = utf8(fs::weakly_canonical(p, ec));
@@ -146,19 +148,40 @@ void Hub::scan() {
         std::string head(4096, 0);
         in.read(head.data(), (std::streamsize)head.size());
         head.resize((size_t)in.gcount());
+        const auto field = [&head](const char* key) {
+            const size_t a = head.find(key), b = a == std::string::npos ? a : head.find('"', head.find(':', a)), c = b == std::string::npos ? b : head.find('"', b + 1);
+            return c != std::string::npos ? head.substr(b + 1, c - b - 1) : std::string();
+        };
         if (const size_t a = head.find("\"name\""); a != std::string::npos) if (const size_t b = head.find('"', head.find(':', a)); b != std::string::npos) if (const size_t c = head.find('"', b + 1); c != std::string::npos && c > b + 1) { try { x.name = Json::parse(head.substr(b, c - b + 1)).str(); } catch (std::exception&) {} }
         x.when = ago(x.time);
         const std::string base = utf8(fs::weakly_canonical(fs::u8path(shell.projects), ec));
         x.ours = !base.empty() && f.rfind(base, 0) == 0;
         projects.push_back(x);
+        std::string folder = utf8(fs::u8path(f).parent_path());
+        found.push_back({f, folder, x.name, field("\"uid\""), (uint64_t)fs::file_size(p, ec), x.time});
     };
     for (const Json& j : settings()["projects"].items()) add(fs::u8path(j["path"].str()), (long long)j["opened"].num());
     for (fs::recursive_directory_iterator it(fs::u8path(shell.projects), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string n = utf8(it->path().filename());
-        if (it->is_directory(ec) && (it.depth() > 1 || n == "build" || (!n.empty() && n[0] == '.'))) { it.disable_recursion_pending(); continue; }
+        if (it->is_directory(ec) && (it.depth() > 1 || project::aside(n))) { it.disable_recursion_pending(); continue; }
         if (assets::ext(n) == "vxp") add(it->path(), 0);
     }
-    std::stable_sort(projects.begin(), projects.end(), [](const Project& a, const Project& b) { return a.time > b.time; });
+    // copies of a project are one card: the newest; the others stand in its menu
+    const auto groups = project::projectsOf(found, [this](const project::Listed& a, const project::Listed& b) {
+        const std::string key = a.path + "|" + std::to_string(a.time) + "|" + b.path + "|" + std::to_string(b.time);
+        const auto known = equal.find(key);
+        return known != equal.end() ? known->second : equal[key] = read(fs::u8path(a.path)) == read(fs::u8path(b.path));
+    });
+    std::vector<Project> list;
+    std::map<std::string, int> names;
+    for (const std::vector<size_t>& g : groups) {
+        list.push_back(projects[g[0]]);
+        for (size_t i = 1; i < g.size(); i++) list.back().copies.push_back(projects[g[i]].path);
+        names[list.back().name]++;
+    }
+    // two that share a name are told apart by their folders
+    for (Project& p : list) if (names[p.name] > 1) p.when = utf8(fs::u8path(p.path).parent_path().filename()) + " · " + p.when;
+    projects.swap(list);
 }
 
 gpu::Texture* Hub::picture(const std::string& file) {
@@ -375,8 +398,12 @@ void Hub::projectsPage(float w) {
                 else { to = fs::u8path(shell.projects) / fs::u8path(p.name + " copy"); fs::create_directories(to, ec); fs::copy_file(fs::u8path(p.path), to / fs::u8path(p.path).filename(), ec); }
                 const fs::path f = to / fs::u8path(p.path).filename();
                 Json j; std::string err;
-                if (project::load(utf8(f), j, err)) { j.set("name", p.name + " (copy)"); project::save(utf8(f), j, err); tell(T("Project duplicated")); } else tell(ec ? ec.message() : err);
+                if (project::load(utf8(f), j, err)) { j.set("name", p.name + " (copy)"); j = project::withId(j); project::save(utf8(f), j, err); tell(T("Project duplicated")); } else tell(ec ? ec.message() : err);
                 scanned = -100;
+            }
+            if (!p.copies.empty() && ImGui::BeginMenu("Other copies")) {
+                for (const std::string& c : p.copies) if (ImGui::MenuItem(c.c_str())) chosen = c;
+                ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Remove from the list", nullptr, false, !p.ours)) {
                 Json list = Json::array();
@@ -522,6 +549,7 @@ void Hub::create(const Template& t, const std::string& name) {
     else if (!project::load("examples/" + t.file, p, err)) { tell(err); return; }
     if (t.blend) project::scene(p).ref("entities") = Json::array();      // the file brings everything
     p.set("name", name);
+    p = project::withId(p);
     project::setKind(p, t.film ? "film" : "game");
     for (const std::string& w : t.with) {
         const fs::path from = fs::u8path("examples/" + w), to = dir / (fs::is_directory(from, ec) ? fs::u8path(w) : from.filename());
@@ -767,11 +795,28 @@ bool Hub::back() {
     return false;
 }
 
+std::string hadBefore(const std::string& projects, const std::string& file) {
+    std::error_code ec;
+    const fs::path in = fs::u8path(file), name = in.filename();
+    const auto size = fs::file_size(in, ec);
+    if (ec) return "";
+    std::string all;
+    for (const auto& d : fs::directory_iterator(fs::u8path(projects), ec)) {
+        std::error_code no;
+        const fs::path there = d.path() / name;
+        if (!fs::is_regular_file(there, no) || fs::file_size(there, no) != size || no) continue;
+        if (all.empty()) all = read(in);
+        if (read(there) == all) return utf8(there);
+    }
+    return "";
+}
+
 void Hub::receive(const std::string& file) {
     std::error_code ec;
     if (assets::ext(file) != "vxp") { tell(T("This is not a project file (.vxp). Open a project before importing files.")); return; }
     const std::string stem = utf8(fs::u8path(file).stem());
     fs::path dir = fs::u8path(shell.projects) / fs::u8path(stem);
+    if (const std::string there = hadBefore(shell.projects, file); !there.empty()) { fs::remove(fs::u8path(file), ec); chosen = there; return; }
     for (int i = 2; fs::exists(dir, ec); i++) dir = fs::u8path(shell.projects) / fs::u8path(stem + " " + std::to_string(i));
     fs::create_directories(dir, ec);
     const fs::path to = dir / fs::u8path(file).filename();

@@ -21,12 +21,12 @@ LIST |= {n: ("mesh.hlsl", n, n[-2:].lower(), []) for n in ("waterVs", "waterPs",
 LIST |= {"shadowSkinVs": ("mesh.hlsl", "shadowVs", "vs", ["SKIN"]), "meshSkinVs": ("mesh.hlsl", "meshVs", "vs", ["SKIN"])}
 LIST |= {n: ("flat.hlsl", n, n[-2:].lower(), []) for n in ("flatVs", "flatPs", "lineVs", "linePs", "particleVs", "particlePs")}
 LIST |= {n: ("screen.hlsl", n, n[-2:].lower(), []) for n in ("fullVs", "partVs", "partDepthPs", "skyPs", "cloudsOverPs", "envSkyPs", "envSpecularPs", "aroundPackPs", "envDiffusePs", "cubeDownPs", "aoPs", "edgeBlurPs", "reflectPs", "hazePs", "hazeOverPs", "taaPs", "edgeFastPs", "edgeFindPs", "edgeWeightPs", "edgeMixPs", "bloomDownPs", "bloomUpPs", "finalPs", "copyPs", "copyDepthPs", "maskOfPs", "gatherFramePs", "doubtPs", "developPs", "contactPs", "motionBlurPs", "lensPs", "mirrorCalmPs", "adaptPs", "rainPs", "shrinkPs", "localPs", "localBlurPs", "lensBrightPs", "streakPs", "lensGlassPs", "smallerPs", "pointsPs")}
-LIST |= {n: ("bounce.hlsl", n, "ps", []) for n in ("bounceScreenPs", "gatherPs", "calmPs", "widenPs", "sunGatherPs", "sunCalmPs")}
+LIST |= {n: ("bounce.hlsl", n, "ps", []) for n in ("bounceScreenPs", "gatherPs", "calmPs", "widenPs", "sunGatherPs", "sunCalmPs", "lampCalmPs", "lampMixPs")}
 LIST |= {n: ("puffs.hlsl", n, n[-2:].lower(), []) for n in ("puffVs", "puffPs", "puffShadeVs", "puffShadePs", "puffOverPs")}
 LIST |= {n: ("gsr.hlsl", n, "ps", []) for n in ("gsrMovePs", "gsrPs")}
 
 # ray tracing: shader model 6.5, not for Direct3D 11
-RAYS = {"puffRayVs": ("puffs.hlsl", "puffVs", "vs", ["RAYS"]), "puffRayPs": ("puffs.hlsl", "puffPs", "ps", ["RAYS"])} | {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs", "aoRayPs", "hazeRayPs", "probeRaysPs", "probeLightPs", "probeFarPs", "probeAtPs", "probeSeenPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "waterRayPs": ("mesh.hlsl", "waterPs", "ps", ["RAYS"]), "decalRayPs": ("mesh.hlsl", "decalPs", "ps", ["RAYS"]), "glassRayPs": ("mesh.hlsl", "glassPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
+RAYS = {"puffRayVs": ("puffs.hlsl", "puffVs", "vs", ["RAYS"]), "puffRayPs": ("puffs.hlsl", "puffPs", "ps", ["RAYS"])} | {n: ("rays.hlsl", n, "ps", []) for n in ("bouncePs", "reflectRayPs", "sunRayPs", "lampRayPs", "aoRayPs", "hazeRayPs", "probeRaysPs", "probeLightPs", "probeFarPs", "probeAtPs", "probeSeenPs")} | {"litRayPs": ("mesh.hlsl", "litPs", "ps", ["RAYS"]), "waterRayPs": ("mesh.hlsl", "waterPs", "ps", ["RAYS"]), "decalRayPs": ("mesh.hlsl", "decalPs", "ps", ["RAYS"]), "glassRayPs": ("mesh.hlsl", "glassPs", "ps", ["RAYS"]), "grassRayPs": ("mesh.hlsl", "grassPs", "ps", ["RAYS", "GRASS"])}
 LIST |= RAYS
 
 def digest():

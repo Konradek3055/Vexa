@@ -11,6 +11,7 @@ APP=$ROOT/platform/android/app
 : "${ANDROID_NDK:?}" "${BUILD_TOOLS:?}" "${PLATFORM:?}"
 ABIS=${ABIS:-arm64-v8a}                                  # also: "arm64-v8a x86_64" (emulators)
 mkdir -p "$WORK"
+VERSION_NAME=${VERSION_NAME:-$(head -1 "$ROOT/VERSION")}
 
 if [ -z "${SIGN_ONLY:-}" ]; then                            # SIGN_ONLY=1 signs what was built before, so the build itself never sees the key
 for abi in $ABIS; do

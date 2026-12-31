@@ -30,7 +30,7 @@ Texture2D Bounce : PASS(6);            // light from other surfaces, by rays; a:
 TextureCube Near : PASS(7);             // the scene around the camera, blurred for rough surfaces; a: how much of it is not sky
 TextureCube NearFar : PASS(8);          // the same, sharp; a: how far things are
 #endif
-Texture2D<float> Contact : PASS(9);       // shadows of small things, from the screen
+Texture2D<float2> Contact : PASS(9);      // x: shadows of small things, from the screen; y: how much of the light of the lamps without a map arrives (Puffs2.z)
 StructuredBuffer<Instance> Instances : PASS(10);
 StructuredBuffer<Light> Lights : PASS(11);
 StructuredBuffer<uint> Clusters : PASS(12);
@@ -233,6 +233,7 @@ float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float
     const float det = wx.x * wy.y - wx.y * wy.x, longest = max(length(wx), length(wy));
     const float px = max(sqrt(abs(det)) * 1.15, longest / 7.0), seen = saturate(2.2 - px * 1.6 / size);        // a flat look over the ground: pixels are long, but not as wide
     if (px > 9.0 && seen <= 0.0) return 0.0;
+    const float2 near_ = here + Origin.yw;                                       // and for what is smaller than a step
     const float2 w = here + Origin.xz;                                           // where it lies in the big world: nothing jumps when its zero moves
     // the photograph itself, its place shaken by less than two of its pixels: what was a soft blot has an edge
     if (seen > 0.0 && abs(det) > 1e-9) {
@@ -280,7 +281,7 @@ float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float
     float h = 0.0, body = 0.0, z = clamp(px * 5.0, own_, max(own_, 40.0));
     [loop] for (int k = 0; k < 7 && z > 0.02; k++) {
         const float f = saturate(2.0 - px * 2.6 / z);
-        if (f > 0.0) { const float tu = k * 1.9 + 0.6; const float2 on = (z > 1.5 ? w : here) / z; const float n = (noise3(float3(on.x * cos(tu) - on.y * sin(tu), on.x * sin(tu) + on.y * cos(tu), k * 5.3 + 0.7)) - 0.5) * (z > own_ * 1.01 ? 0.55 : 1.0); h += n * f * 0.62; body += n * f * min(z * 0.10, 0.10); }
+        if (f > 0.0) { const float tu = k * 1.9 + 0.6; const float2 on = (z > 1.5 ? w : near_) / z; const float n = (noise3(float3(on.x * cos(tu) - on.y * sin(tu), on.x * sin(tu) + on.y * cos(tu), k * 5.3 + 0.7)) - 0.5) * (z > own_ * 1.01 ? 0.55 : 1.0); h += n * f * 0.62; body += n * f * min(z * 0.10, 0.10); }
         z *= 0.38;
     }
     // the real ground, photographed from a step away: its colours and heights lie on those of the photograph from the air. Two turned copies, so that no tile is seen again
@@ -288,11 +289,11 @@ float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float
     [branch] if (scan > 0.0) {
         real_ = saturate(1.7 - px * 9.0 / scan) * (1.0 - wood * 0.6);
         if (real_ > 0.0) {
-            const float2 a = here / scan, b = float2(here.x * 0.8 - here.y * 0.6, here.x * 0.6 + here.y * 0.8) / (scan * 1.31) + 0.37;
+            const float2 a = near_ / scan, b = float2(near_.x * 0.8 - near_.y * 0.6, near_.x * 0.6 + near_.y * 0.8) / (scan * 1.31) + 0.37;
             const float2 ax = wx / scan, ay = wy / scan;
-            const float mixed = smoothstep(0.35, 0.65, noise3(float3(here / (scan * 0.9), 6.1)));
+            const float mixed = smoothstep(0.35, 0.65, noise3(float3(near_ / (scan * 0.9), 6.1)));
             const float3 mean = max(MetalRoughTex.SampleLevel(Repeat, a, 16.0).rgb, 0.01), at = lerp(MetalRoughTex.SampleGrad(Repeat, a, ax, ay).rgb, MetalRoughTex.SampleGrad(Repeat, b, ax, ay).rgb, mixed);
-            const float3 wide = lerp(1.0, MetalRoughTex.SampleGrad(Repeat, here / (scan * 7.3), ax / 7.3, ay / 7.3).rgb / mean, 0.45);
+            const float3 wide = lerp(1.0, MetalRoughTex.SampleGrad(Repeat, near_ / (scan * 7.3), ax / 7.3, ay / 7.3).rgb / mean, 0.45);
             const float3 part = at / mean * wide;
             base *= lerp(1.0, part, real_ * lerp(0.75, 1.0, alive));
             body = lerp(body, (luma(part) - 1.0) * 0.035, real_);
@@ -810,7 +811,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             // the rays know every small thing; the maps those that rays do not see: figures that are bent by bones
             if (More.z > 0.0 && (flags & BLENDED) == 0) { const float r = SunRays.SampleLevel(Point, uv, 0).x; sh = min(sh, r) * max(r, 1.0); }          // more than all of it: a lens of glass
 #endif
-            if ((flags & BLENDED) == 0) sh *= Contact.SampleLevel(Point, uv, 0);
+            if ((flags & BLENDED) == 0) sh *= Contact.SampleLevel(Point, uv, 0).x;
             if (through > 0.0) col += s.base * SunColor.rgb * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
             sh *= 1.0 - s.buried;
             unshaded += SunColor.rgb * (0.42 * saturate(facing));
@@ -820,6 +821,10 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
         const uint3 cell = uint3(min(uint2(px * ClusterScale.xy), uint2(15, 8)), clamp((int)(log(max(depth, 0.1)) * ClusterScale.z + ClusterScale.w), 0, 23));
         const uint entry = Clusters[cell.x + cell.y * 16 + cell.z * 144];
         const uint first = entry >> 8, count = entry & 255;
+#ifdef RAYS
+        const bool known = Puffs2.z > 0.0 && (flags & BLENDED) == 0;
+        const float arrives = known ? Contact.SampleLevel(Point, uv, 0).y : 1.0;
+#endif
         [loop] for (uint k = 0; k < count; k++) {
             const Light l = Lights[LightList[first + k]];
             const bool thing = l.dir.w < -0.5;                      // something that glows: near it, it is as bright as it is
@@ -841,6 +846,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
                 att *= spotShadow(map, world, s.face, px);
             }
 #ifdef RAYS
+            else if (known && l.cone.w > 0.0) att *= arrives;       // the rays of all lamps together, smoothed (lampRayPs)
             else if (l.cone.w > 0.0 && dot(s.n, L) > 0.0) {         // no map for this lamp: a ray to a point in it
                 const float2 u = spread(px + k * 17.0, Look.w);
                 const float c = u.x * 2.0 - 1.0, q = sqrt(1.0 - c * c), a = u.y * 6.2831853;

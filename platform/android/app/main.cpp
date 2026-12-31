@@ -364,9 +364,12 @@ void game(App& app, const std::string& source) {
     vm = a->activity->vm; mainClass = main.type(); fetchByApp = load;
     std::filesystem::current_path(a->activity->internalDataPath ? a->activity->internalDataPath : "/", gone);      // parts of downloads lie there
     if (const char* big = a->activity->externalDataPath ? a->activity->externalDataPath : a->activity->internalDataPath) engine.setDownloads(std::string(big) + "/downloads", [](const std::string& u, std::string& o, uint64_t m) { return fetch(u, o, m); });
-    const AssetReader reads = [am = a->activity->assetManager](const std::string& n, std::vector<uint8_t>& out) {
+    std::string equal;
+    asset(a->activity->assetManager, std::string("game/") + exporter::SAME_FILES, equal);
+    const AssetReader reads = [am = a->activity->assetManager, same = exporter::sameFiles(equal)](const std::string& n, std::vector<uint8_t>& out) {
         std::string s;
-        if (!assets::safeName(n) || !asset(am, "game/" + n, s)) return false;
+        const auto it = same.find(n);
+        if (!assets::safeName(n) || !asset(am, "game/" + (it == same.end() ? n : it->second), s)) return false;
         out.assign(s.begin(), s.end());
         return true;
     };

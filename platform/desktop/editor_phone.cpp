@@ -3,6 +3,7 @@
 #include "editor.h"
 #include "editor_rows.h"
 #include "editor_film.h"
+#include "hub.h"
 #include "settings.h"
 
 #include <imgui.h>
@@ -149,6 +150,7 @@ void Editor::receive(const std::string& file) {
     std::error_code ec;
     const std::string stem = utf8(fs::u8path(file).stem());
     fs::path dir = fs::u8path(shell.projects) / fs::u8path(stem);
+    if (const std::string there = hadBefore(shell.projects, file); !there.empty()) { fs::remove(fs::u8path(file), ec); if (dirty && !path.empty()) saveProject(path); openProject(there); sheet.clear(); return; }
     for (int i = 2; fs::exists(dir, ec); i++) dir = fs::u8path(shell.projects) / fs::u8path(stem + " " + std::to_string(i));
     fs::create_directories(dir, ec);
     const fs::path to = dir / fs::u8path(file).filename();

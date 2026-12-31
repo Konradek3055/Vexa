@@ -1,6 +1,9 @@
 #include "project.h"
 #include "visual.h"
 
+#include <cstdio>
+#include <random>
+#include <mutex>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -26,6 +29,17 @@ Json create(const std::string& name) {
       "pattern_color":"#2e4d2266","pattern_scale":0.5,"body":"static"}]}},
       "scripts":{"main.vx":"def start():\n    pass\n\ndef update(dt):\n    pass\n\ndef draw():\n    pass\n"},"assets":{}})");
     p.set("name", name);
+    return withId(p);
+}
+
+Json withId(const Json& proj) {
+    static std::mt19937_64 dice(((uint64_t)std::random_device{}() << 32) ^ std::random_device{}() ^ (uint64_t)std::chrono::system_clock::now().time_since_epoch().count());
+    static std::mutex one;
+    char id[20];
+    { const std::lock_guard<std::mutex> hold(one); snprintf(id, sizeof id, "%016llx", (unsigned long long)dice()); }
+    Json p = Json::object();
+    if (!proj.has("name")) p.set("uid", id);
+    for (auto& [k, v] : proj.fields()) { if (k != "uid") p.set(k, v); if (k == "name") p.set("uid", id); }
     return p;
 }
 

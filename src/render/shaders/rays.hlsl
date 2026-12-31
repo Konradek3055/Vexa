@@ -72,6 +72,39 @@ float4 sunRayPs(Full i) : SV_Target {
     return float4(seen / count, hits > 0.0 ? gap / hits : 0.0, 0, 0);
 }
 
+StructuredBuffer<uint> LampCells : PASS(12);
+StructuredBuffer<uint> LampList : PASS(13);
+/** How much of the light of all lamps without a shadow map arrives: a ray to a point in each. One number for all of them can be smoothed, where the light itself, drawn at once, would be full of dots.
+    x that part, y how wide the half shadow is (as the distance of what throws a shadow of the sun would make it). */
+float4 lampRayPs(Full i) : SV_Target {
+    const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
+    if (d0 <= 0.0) return float4(1, 0, 0, 0);
+    const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz), face = faceAt(i.uv, w, n);
+    const float dist = distanceOf(d0);
+    const uint3 cell = uint3(min(uint2(i.pos.xy * ClusterScale.xy), uint2(15, 8)), clamp((int)(log(max(dist, 0.1)) * ClusterScale.z + ClusterScale.w), 0, 23));
+    const uint entry = LampCells[cell.x + cell.y * 16 + cell.z * 144], first = entry >> 8, count = entry & 255;
+    float whole = 0.0, seen = 0.0, soft = 0.0, hidden = 0.0;
+    [loop] for (uint k = 0; k < count; k++) {
+        const Light l = Lights[LampList[first + k]];
+        if (l.cone.z >= 0.0 || l.cone.w <= 0.0) continue;
+        const bool thing = l.dir.w < -0.5;
+        const float3 mid = l.pos.xyz - w;
+        float3 d = mid;
+        float r = length(d);
+        const float at = lampAt(l, d, r);
+        const float give = luma(l.color.rgb) * at * saturate(dot(n, d / max(r, 1e-4)));
+        if (give <= 0.0) continue;
+        whole += give;
+        const float2 u = spread(i.pos.xy + k * 17.0, Look.w);
+        const float c = u.x * 2.0 - 1.0, q = sqrt(1.0 - c * c), a = u.y * 6.2831853;
+        const float3 to = (thing && l.color.w > 0.0 ? mid + l.dir.xyz * ((frac(u.x * 7.13 + u.y) - 0.5) * l.color.w) : d) + float3(q * cos(a), q * sin(a), c) * l.cone.w - face * 0.015;
+        const float rr = length(to);
+        if (dot(to, face) > 0.0 && !blocked(w + face * (thing ? 0.006 : 0.015), to / rr, rr - l.cone.w * (thing ? 1.8 : 1.0) - (thing ? 0.004 : 0.07), thing ? 16 : 2)) seen += give;
+        else { hidden += give; soft += give * (l.cone.w + l.color.w * (thing ? 0.5 : 0.0)); }
+    }
+    return float4(whole > 1e-7 ? seen / whole : 1.0, hidden > 0.0 ? soft / hidden / 0.0095 : 0.0, 0, 0);
+}
+
 /** One ray from every second pixel, into the half space over it. A.x: 1 when there is a last frame. */
 float4 bouncePs(Full i) : SV_Target {
     i.uv = pixelAt(i.uv);

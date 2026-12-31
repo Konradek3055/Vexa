@@ -187,7 +187,7 @@ jobs:
           if ($env:VEXA_SIGN) { $sign = "/DSign", ('/Svexa=pwsh -NoProfile -File $q' + "$pwd\packaging\signing\windows.ps1" + '$q sign $f') }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
-          & $iscc /Q @sign "/DSource=$pwd\out\VXEngine" packaging\vexa.iss
+          & $iscc /Q @sign "/DSource=$pwd\out\VXEngine" "/DVersion=$((Get-Content VERSION -TotalCount 1).Trim())" packaging\vexa.iss
           if ($LASTEXITCODE) { exit 1 }
       - name: Portable
         shell: pwsh

@@ -1,7 +1,9 @@
 # VirtualExchange Engine (VX). Shared library for Android (JNI), PC and tests.
 cmake_minimum_required(VERSION 3.18)
 project(vxengine C CXX)
-set(VXE_VERSION "0.3")
+# the number of the engine: tools/version.py raises it, and nothing else in the sources repeats it
+file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/VERSION VXE_VERSION LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/VERSION)
 add_compile_definitions(VXE_VERSION="${VXE_VERSION}")
 # which commit this is, for the search for updates; only the file that needs it is compiled again after every commit
 if(DEFINED ENV{GITHUB_SHA})
