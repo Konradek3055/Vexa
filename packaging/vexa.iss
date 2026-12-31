@@ -66,7 +66,7 @@ Source: "{#Source}\vxpm.exe"; DestDir: "{app}"; Components: language; Flags: ign
 Source: "{#Source}\*.dll"; DestDir: "{app}"; Components: language; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Source}\*.txt"; DestDir: "{app}"; Components: language; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Source}\vxengine.exe"; DestDir: "{app}"; Components: engine; Flags: ignoreversion
-Source: "{#Source}\VXENGINE.md"; DestDir: "{app}"; Components: engine; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#Source}\docs\*"; DestDir: "{app}\docs"; Components: engine; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
 ; the players for exported games: the APK, and the programs for the other systems in it
 Source: "{#Source}\players\*"; DestDir: "{app}\players"; Components: engine; Flags: ignoreversion skipifsourcedoesntexist
 ; FSR and XeSS, with their licences

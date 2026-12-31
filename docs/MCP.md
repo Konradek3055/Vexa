@@ -31,3 +31,29 @@ Programs with a settings file: `{"mcpServers": {"vexa": {"command": "C:\\…\\vx
 | `plugins` | Lists, adds and removes plugins; `online` also asks the catalogue on GitHub |
 
 Protocol versions 2024-11-05 to 2025-11-25 (with `initialize`) and 2026-07-28 (without a session, `server/discover`). Code: `platform/desktop/mcp.cpp`; test: `tests/mcp.py`.
+
+## The simple form: `--api`
+
+`vxengine --api [project.vxp]` reads one JSON command per line and answers each with one line of JSON, with `ok` and, when something went wrong, `error`. It is meant for scripts of your own; AI programs are better served by MCP.
+
+```
+{"cmd": "add", "entity": {"shape": "cube", "pos": [0, 3, 0], "body": "dynamic"}}
+{"cmd": "run", "frames": 120, "keys": ["right"], "screenshot": "test.png"}
+```
+
+| Command | Fields |
+|---|---|
+| `help` | list of the commands |
+| `new` / `open` / `save` | `name` / `path` / `path` |
+| `get_project` / `set_project` | – / `project` |
+| `list` | objects of the scene |
+| `add` / `set` / `remove` | `entity` / `id`, `entity` / `id` |
+| `env` | `environment` (partial change) |
+| `set_script` / `get_script` / `delete_script` | `file`, `code` |
+| `check` | syntax errors of all scripts |
+| `run` | `frames`, `keys` or `timeline`, `screenshot`, `width`, `height` |
+| `screenshot` | `path`, `edit` |
+| `graph_nodes`, `set_graph`, `get_graph` | – / `name`, `graph` (returns the generated code) / `name` |
+| `assets`, `import_asset`, `add_asset` | – / `file`, `embed` / `name`, `data_base64` |
+| `scenes`, `add_scene`, `set_start_scene` | – / `name` / `name` |
+| `prefabs`, `make_prefab`, `delete_prefab` | – / `id`, `name` / `name` |

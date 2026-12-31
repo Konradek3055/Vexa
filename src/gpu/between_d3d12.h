@@ -1,5 +1,5 @@
 // Pictures between the pictures, on Direct3D 12: a library of AMD (FSR) or NVIDIA (DLSS) works out what was to be seen between the last frame and this one,
-// and a thread of its own shows all of them in even steps. See docs/VXENGINE.md, "Frame generation".
+// and a thread of its own shows all of them in even steps. See docs/engine/rendering.md, "Frame generation".
 #pragma once
 #ifdef _WIN32
 #include <d3d12.h>

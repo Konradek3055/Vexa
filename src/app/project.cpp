@@ -593,7 +593,7 @@ Json Api::handle(const Json& c) {
         }
         if (cmd == "set_script") {
             std::string f = c["file"].str();
-            if (f.empty()) return fail("Podaj file (np. main.vx)");
+            if (f.empty()) return fail("file: the name of a script, for example main.vx");
             proj.ref("scripts").set(f, c["code"].str());
             Json r = ok();
             std::string err = vx::VM::check(c["code"].str());

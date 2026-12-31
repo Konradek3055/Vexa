@@ -37,7 +37,7 @@ pytest itself and hypothesis (6.130, pure Python) run in VX. A package that is n
 
 ### Packages with compiled extensions: the CPython bridge
 
-`vx --profile trusted pm add --cpython pandas` installs wheels with machine code; `import pandas` then runs them in a real CPython (3.10 to
+`vxpm --profile trusted add --cpython pandas` installs wheels with machine code; `import pandas` then runs them in a real CPython (3.10 to
 3.14, found on the computer) inside the VX process. `tests/bridge/` runs the same numpy programs in both and compares the output.
 Tried so far: numpy 2.4 and 2.5, pandas 3.1, on Linux with CPython 3.11, 3.12, 3.13 and 3.14.
 

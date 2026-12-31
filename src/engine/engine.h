@@ -222,7 +222,7 @@ public:
     void tell(const std::string& name, double v);
     void tell(const std::string& name, const std::string& v);
     /**
-     * Loads a project (format project.vxp – see docs/VXENGINE.md): world settings, scene objects, scripts.
+     * Loads a project (format project.vxp – see docs/engine/project-format.md): world settings, scene objects, scripts.
      * editMode: editor mode – scripts do not run, physics stands still, the camera belongs to the editor.
      */
     std::string loadProject(const Json& project, bool editMode = false, const std::string& scene = "");

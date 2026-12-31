@@ -27,20 +27,61 @@ Linux x64 and ARM64, Termux on Android:
 curl -fsSL https://raw.githubusercontent.com/Konradek3055/Vexa/beta/install.sh | sh
 ```
 
+## Documentation
+
+| | |
+|---|---|
+| **VX** | [Getting started](docs/language/getting-started.md) · [Language guide](docs/language/guide.md) · [Standard library](docs/language/library.md) · [Command line](docs/language/command-line.md) · [Projects and C++](docs/PROJECTS.md) · [VX and Python](docs/VX_AND_PYTHON.md) |
+| **VX Engine** | [Getting started](docs/engine/getting-started.md) · [Editor](docs/engine/editor.md) · [Scripting](docs/engine/scripting.md) · [Script reference](docs/engine/reference.md) · [The picture](docs/engine/rendering.md) · [Physics](docs/engine/physics.md) · [Films](docs/engine/films.md) · [Exporting](docs/engine/exporting.md) |
+| **All pages** | [docs/README.md](docs/README.md) |
+
+A program in VX:
+
+```python
+def primes(limit):
+    found = []
+    for n in range(2, limit):
+        if all(n % p for p in found):
+            found.append(n)
+    return found
+
+print(primes(30))
+```
+```text
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+```
+
+A game in VX Engine:
+
+<!-- game -->
+```python
+def start():
+    global ball
+    real_sky()
+    spawn("plane", 0, 0, 0, size=100, color="grass")
+    ball = spawn("sphere", 0, 5, 0, body="dynamic", bounce=0.6, color="orange")
+    camera_follow(ball, distance=8, height=4)
+
+def update(dt):
+    p = pad()                       # keys, gamepad or a stick on the screen of a phone
+    ball.force(p["x"] * 15, 0, p["y"] * 15)
+```
+
 ## What the engine does
 
 | | |
 |---|---|
-| **Picture** | Physically based light, sky of the earth or an HDRI panorama, clouds with a body, volumetric haze, soft shadows, ambient occlusion, bounced light, motion blur, film looks. Ray tracing in five levels up to path tracing, every part with its own switch |
-| **Surfaces** | Normal, roughness, metal, occlusion and height maps, coats, velvet, light that shines through, glass that bends light; procedural patterns; `weathering("snow")` lays snow, dust, sand, moss, ash or frost on everything; `flat_mirror` for ice, polished floors and glass fronts |
-| **Upscaling** | DLSS (DLAA at full size), FSR and XeSS on PCs whose cards can, Snapdragon GSR 2 on phones, and an own one everywhere |
-| **World** | Terrain, water, forests, worlds of hundreds of kilometres that are read while one moves (maps and heights included), instancing, levels of detail made by the engine |
+| **Picture** | Physically based light, the sky of the earth or an HDRI panorama, clouds with a body, volumetric haze, soft shadows, ambient occlusion, bounced light, motion blur, film looks. Ray tracing in five levels up to path tracing, every part with its own switch |
+| **Anti-aliasing** | TAA, TSR, MSAA, SSAA, SMAA and FXAA, each from 2x to 16x |
+| **Upscaling and frame generation** | DLSS, FSR and XeSS on PCs whose cards can, Snapdragon GSR 2 on phones, and an own upscaler everywhere. Frame generation with FSR (2x) and DLSS (2x on RTX 40, more on RTX 50) |
+| **Surfaces** | Normal, roughness, metal, occlusion and height maps, coats, velvet, light that shines through, glass that bends light; procedural patterns; snow, dust, sand, moss, ash or frost on everything; mirrors for ice, polished floors and glass fronts |
+| **World** | Terrain, water, forests, worlds of hundreds of kilometres that are read while one moves, instancing, levels of detail made by the engine |
 | **Things** | Models from glTF, OBJ, FBX, STL, PLY and `.blend` (USD and Alembic through an installed Blender), projects from Unity; animation graphs, ragdolls, PhysX in 3D and Box2D in 2D, smoke and fire, things that break |
-| **Films** | A timeline with cameras and keys; MP4 (H.264, H.265, AV1), GIF, ProRes with ffmpeg, or single pictures; constant quality, bitrate or file size, 8 or 10 bit, key frame interval |
-| **Games** | One click to a program for Windows or Linux or an Android app, with an opening of its own, touch controls, downloads after the installation and settings for the player |
+| **Films** | A timeline with cameras and keys; MP4 (H.264, H.265, AV1), GIF, ProRes with ffmpeg, or single pictures |
+| **Games** | One click to a program for Windows or Linux or an Android app, with an opening of its own, touch controls and downloads after the installation |
 | **Tools for AI** | An MCP server and JSON commands: Claude Code, Codex or Cursor can build scenes, write scripts and look at pictures of them |
 
-How it is used: [docs/VXENGINE.md](docs/VXENGINE.md). The editor speaks English, German, Spanish, French, Polish and Ukrainian.
+DLSS is not part of the repository; [docs/DLSS.md](docs/DLSS.md) says how to build with it. The editor speaks English, German, Spanish, French, Polish and Ukrainian.
 
 ## Execution profiles
 
@@ -74,7 +115,7 @@ vx build program.vx     the same for a single program
 ```
 
 Programs contain their modules, packages and data. C and C++ functions are exported in a line each (`include/vx.hpp`). Everything about it:
-`docs/PROJECTS.md`.
+[docs/PROJECTS.md](docs/PROJECTS.md).
 
 ## Packages
 
@@ -92,7 +133,7 @@ SHA-256 hashes, and writes `vx.toml` and `vx.lock`. No code of a package runs du
 vxpm init · vxpm add jinja2 click · vxpm install --locked · vxpm list | tree | verify | check | run
 ```
 
-Results of the packages' own test suites are in `docs/VX_AND_PYTHON.md`.
+Results of the packages' own test suites are in [docs/VX_AND_PYTHON.md](docs/VX_AND_PYTHON.md).
 
 Packages with compiled extensions (numpy, pandas) run in a real CPython inside the VX process. That needs the `trusted` profile and an
 installed CPython 3.10–3.14 with its shared library (`libpython3.x.so`, `python3xx.dll`); `VX_PYTHON` may name the library.
@@ -102,7 +143,7 @@ vxpm --profile trusted add --cpython numpy
 vx --profile trusted program.vx                 import numpy as np
 ```
 
-Without VXPM: `import cpython; np = cpython.import_module("numpy")` takes the packages of that CPython. Details: `docs/VX_AND_PYTHON.md`.
+Without VXPM: `import cpython; np = cpython.import_module("numpy")` takes the packages of that CPython. Details: [docs/VX_AND_PYTHON.md](docs/VX_AND_PYTHON.md).
 
 ## Build on Windows
 
@@ -136,12 +177,12 @@ The channel *Nightly* follows every change of `beta`; *Stable* takes only number
 |---|---|
 | `src/vx` | VX language: lexer, parser, compiler, VM, GC, standard library |
 | `include` | headers for modules in C (`vx_api.h`) and C++ (`vx.hpp`) |
-| `src/core`, `src/engine`, `src/render`, `src/audio`, `src/app` | engine: math/JSON/PNG, scene, physics, renderer, sound, project format and API |
+| `src/core`, `src/engine`, `src/physics`, `src/gpu`, `src/render`, `src/audio`, `src/app` | engine: maths and files, scene, physics, graphics interfaces, renderer, sound, project format and export |
 | `platform/desktop`, `platform/android` | PC editor (Dear ImGui) and Android (JNI) |
 | `tools` | `vx` CLI, headless renderer for tests, font generator |
 | `tests` | language tests (output compared with CPython) |
 | `assets/vx` | examples, models, textures, studio game templates |
-| `docs` | engine and language docs, roadmap |
+| `docs` | the manuals of the language and the engine: [docs/README.md](docs/README.md) |
 
 ## Tests
 
@@ -152,6 +193,7 @@ python3 tests/packages.py ./vx    # programs that use packages from PyPI
 python3 tests/bridge.py ./vx      # numpy through the CPython bridge
 python3 tests/build.py ./vx       # projects, program files, modules in C and C++, the cache
 python3 tests/security.py ./vx    # attempts to leave the sandbox or crash the VM
+python3 tests/docs.py ./vx        # the examples of the documentation, its links, the reference of the engine
 ```
 
 CI runs the tests (also under ASan/UBSan), renders the examples headless and builds Windows, Linux and Android.

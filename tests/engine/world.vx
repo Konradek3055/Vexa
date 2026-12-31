@@ -23,6 +23,10 @@ def start():
     pane = spawn("cube", 900, 60, 0, sx=0.05, glass=1, bend=1.5, flakes=0.4)
     pane.bend = 2.4
     check(pane.glass == 1 and pane.bend == 2.4 and abs(pane.flakes - 0.4) < 0.001, "glass, bend, flakes")
+    plain = spawn("cube", 900, 60, 2)
+    was = (plain.emissive, plain.mass, plain.friction, plain.trigger, plain.lit, plain.texture)
+    plain.emissive += 1
+    check(was == (0, 1, 0.6, False, True, None) and plain.emissive == 1 and spawn("cube", 900, 60, 3).emissive == 0 and not hasattr(plain, "health"), "fields that nobody has set have their usual value")
     fire = spawn("fire", 900, 60, 5, effect_size=2)
     burst("explosion", 900, 60, 9, size=2, color="#403020")
     check(fire.effect == "fire" and fire.effect_size == 2 and not fire.visible, "effects")

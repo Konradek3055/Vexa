@@ -9,6 +9,7 @@ Read this first, then open only the files you need. Project language: **English*
 | `src/vx/` | The VX language: lexer, parser, compiler, bytecode VM, native modules (C++20, no dependencies) | anything about the language |
 | `src/vx/lib/*.vx` | Standard library written in VX; file name = module name (`os.path.vx`) | a library function: **start here** |
 | `src/engine/`, `src/audio/`, `src/app/` | VX Engine: scene and script API, sound, project files, blueprints and blocks | games, 2D/3D, assets |
+| `src/gpu/{upscale,dlss,between}_d3d12.*`, `upscale_vulkan.*` | Upscalers and frame generation: FSR, XeSS, DLSS, GSR; `between` shows the pictures in even steps on a thread of its own | DLSS, FSR |
 | `src/gpu/`, `src/render/scene.cpp`, `src/render/shaders/` | One interface over Vulkan, Direct3D 12 and 11; the renderer; shaders in HLSL (after a change: `tools/build_shaders.py`) | the picture, ray tracing |
 | `src/engine/terrain.*`, `world.cpp`, `surfaces.cpp` | Hills and their brushes · terrain and water in games and scripts · textures that the engine paints itself | ground, water |
 | `src/app/exporter.*`, `src/core/{zip,sign}.*` | Finished games: one file for Windows, Linux, Android (icon, manifest, signature) | export; test: `tests/engine/export.sh` |
@@ -32,7 +33,8 @@ Read this first, then open only the files you need. Project language: **English*
 | `tests/engine/` | Physics, 2D physics, visual scripts, nonsense calls, the app in an emulator | every change of the engine |
 | `tests/security.py` | Attempts to break out of the sandbox or crash the VM | security |
 | `assets/vx/` | Example games; `language/` = CLI examples; `szablony/` = studio templates (VirtualExchange loads them **by name**, do not rename) | |
-| `docs/ROADMAP.md` | What is done and what is next · `VX_AND_PYTHON.md` differences from Python · `VXENGINE.md` engine manual · `ENGINE_PLAN.md` its rebuild · `HANDOFF.md` history and decisions | |
+| `docs/language/`, `docs/engine/` | The manuals; `docs/README.md` is their list. `docs/engine/reference.md` names every function, method and field of scripts, and `tests/docs.py` fails when one is missing | how something is meant to be used |
+| `docs/ROADMAP.md`, `docs/VX_AND_PYTHON.md` | Architecture and plan of the language · differences from Python. `ENGINE_PLAN.md` and `HANDOFF.md` are history | |
 
 ## Inside `src/vx/`
 
@@ -63,10 +65,12 @@ Read this first, then open only the files you need. Project language: **English*
 1. **Never weaken the sandbox.** Games and AI-written code run in the profile `sandbox`: no files, network, processes or environment. Rights come only from the host or the command line, never from a program. Limits (instructions, memory, recursion) cannot be caught.
 2. After changing `src/vx/lib/` or `include/`: `python3 tools/embed_lib.py`, and commit the generated file.
 3. A module that needs more than the sandbox starts with `# profile: standard` or `# profile: trusted`.
-4. New behaviour gets a test; behaviour that Python also has goes to `tests/compat/`.
+4. New behaviour gets a test; behaviour that Python also has goes to `tests/compat/`. A new function, method or field for scripts gets a line in `docs/engine/reference.md` and in `platform/desktop/vx_lang.h`; run `python3 tests/docs.py ./vx ./shot`.
 5. After changing the VM or the GC, also build with `-fsanitize=address,undefined -DVX_GC_STRESS=331 -DVX_GC_VERIFY` and run `tests/compat.py`.
 6. C++20 for GCC, Clang (NDK) and MSVC; string literals under 16 KB; no new dependencies.
-7. Work on the branch `beta`; `main` belongs to the owner.
+7. Texts of the interface are English and professional, in calls of ImGui or in `T()`; after a change add the translations of all complete languages (`python3 tools/strings.py --check`).
+8. The SDK of NVIDIA is never committed (`docs/DLSS.md`), and no key, password or generated signature either.
+9. Work on the branch `beta`; `main` belongs to the owner.
 
 ## Build and test
 
@@ -75,5 +79,6 @@ g++ -std=c++20 -O2 src/vx/*.cpp tools/vx_cli.cpp -o vx -ldl -lpthread
 g++ -std=c++20 -O2 src/vx/*.cpp tests/vx_tests.cpp -o vx_tests -ldl -lpthread && ./vx_tests
 python3 tests/compat.py ./vx            # or one program: tests/compat.py ./vx errors
 python3 tests/security.py ./vx
+python3 tests/docs.py ./vx ./shot        # links, examples and the reference in docs/
 ```
 The engine and the editor: `CMakeLists.txt`, `build_pc.sh`, `build_pc.bat`.

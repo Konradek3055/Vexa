@@ -1561,6 +1561,14 @@ void Engine::bind() {
 
     flat.bind(vm);
 
+    // What a field is before anybody has set it, so that `e.emissive += 1` works on every object. Only fields that mean the same for all of them; sync() looks at the object itself, not here
+    static const std::pair<const char*, double> USUAL[] = {{"emissive", 0}, {"glow", 1}, {"ground", 0}, {"relief", 0.5}, {"uv_scale", 1}, {"uv_size", 0}, {"pattern_scale", 1}, {"mass", 1}, {"gravity", 1}, {"bounce", 0}, {"friction", 0.6},
+        {"damping", 0}, {"spin_damping", 0.05}, {"spin_x", 0}, {"spin_y", 0}, {"spin_z", 0}, {"floats", 1}, {"intensity", 1}, {"range", 10}, {"spot_angle", 35}, {"effect_amount", 1}, {"effect_size", 1}, {"effect_speed", 1}, {"effect_start", 0}};
+    for (const auto& [n, v] : USUAL) entityClass->methods[vm.str(n)] = Value::num(v);
+    for (const char* n : {"lit", "weathered"}) entityClass->methods[vm.str(n)] = Value::boolean(true);
+    for (const char* n : {"trigger", "fast", "flat_mirror", "shadow_catcher"}) entityClass->methods[vm.str(n)] = Value::boolean(false);
+    for (const char* n : {"parent", "parent_bone", "model", "material", "texture", "normal_map", "height_map", "surface_map", "pattern", "light", "effect", "animation", "animator", "anim"}) entityClass->methods[vm.str(n)] = Value::nil();
+
     // the engine as a module: import engine / from engine import *
     vx::ObjDict* mod = vm.module("engine");
     for (size_t i = 0; i < vm.globals->size(); i++) mod->set(vm.globals->keys()[i], vm.globals->vals()[i]);

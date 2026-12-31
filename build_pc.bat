@@ -65,8 +65,8 @@ copy /y build-pc\%CONFIG%\vx.exe out\VXEngine\ >nul
 copy /y build-pc\%CONFIG%\vxpm.exe out\VXEngine >nul
 xcopy /e /i /y build-pc\%CONFIG%\examples out\VXEngine\examples >nul
 copy /y third_party\LICENCES.txt out\VXEngine\ >nul
-if exist docs\VXENGINE.md copy /y docs\VXENGINE.md out\VXEngine\ >nul
-if exist ..\docs\VXENGINE.md copy /y ..\docs\VXENGINE.md out\VXEngine\ >nul
+if exist docs\README.md xcopy /e /i /y /q docs out\VXEngine\docs >nul
+if exist ..\docs\README.md xcopy /e /i /y /q ..\docs out\VXEngine\docs >nul
 rem NVIDIA DLSS, when you have added its SDK (docs\DLSS.md)
 if not exist external\dlss\include\nvsdk_ngx.h goto withoutdlss
 mkdir out\VXEngine\upscalers
