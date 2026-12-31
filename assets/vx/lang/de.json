@@ -597,6 +597,7 @@
   "Ambient occlusion": "Umgebungsverdeckung",
   "Reflections": "Spiegelungen",
   "Anti-aliasing": "Kantenglättung",
+  "MSAA (4 points for shapes)": "MSAA (4 Punkte für Formen)",
   "TAA (several pictures)": "TAA (aus mehreren Bildern)",
   "SMAA (sharp)": "SMAA (scharf)",
   "FXAA (fast)": "FXAA (schnell)",

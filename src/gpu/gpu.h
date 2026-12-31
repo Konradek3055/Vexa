@@ -33,7 +33,7 @@ struct FormatInfo { uint8_t bytes; uint8_t block; };      // bytes of a pixel or
 FormatInfo formatInfo(Format f);
 
 enum TexUse : uint8_t { SAMPLED = 1, TARGET = 2, DEPTH = 4, WRITTEN = 8 };       // WRITTEN: by compute shaders of an upscaler
-struct TexDesc { int w = 1, h = 1; Format format = Format::RGBA8; int mips = 1, layers = 1; uint8_t use = SAMPLED; bool cube = false; const char* name = ""; };
+struct TexDesc { int w = 1, h = 1; Format format = Format::RGBA8; int mips = 1, layers = 1; uint8_t use = SAMPLED; bool cube = false; const char* name = ""; int samples = 1; };       // samples: 4 for a target with several points in each pixel, which only a shader made for it can read
 
 struct Texture { TexDesc d; uint32_t id = 0; virtual ~Texture() = default; };
 
@@ -82,6 +82,7 @@ struct PipeDesc {
     Topology topology = Topology::Triangles;
     float bias = 0, slopeBias = 0;
     bool clampDepth = false;
+    int samples = 1;                        // of the targets it draws to: 1 or 4
 };
 struct Pipeline { virtual ~Pipeline() = default; };
 

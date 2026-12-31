@@ -2,6 +2,7 @@
 #include "common.hlsl"
 
 Texture2D T0 : PASS(0);
+Texture2DMS<float4> Points : PASS(0);
 Texture2D T1 : PASS(1);
 Texture2D T2 : PASS(2);
 Texture2D T3 : PASS(3);
@@ -864,6 +865,19 @@ float4 shrinkPs(Full i) : SV_Target {
         s += c * k; w += k;
     }
     return float4(s / w, 1.0);
+}
+
+/** The four points of a pixel become one colour. Bright ones not more than their share: beside the sky an edge would be as rough as before. A.x the exposure. */
+float4 pointsPs(Full i) : SV_Target {
+    const int2 at = int2(i.pos.xy);
+    float4 s = 0.0;
+    float w = 0.0;
+    [unroll] for (int n = 0; n < 4; n++) {
+        const float4 c = max(Points.Load(at, n), 0.0);
+        const float k = 1.0 / (1.0 + luma(c.rgb) * A.x);
+        s += c * k; w += k;
+    }
+    return s / w;
 }
 
 /** For an upscaler of others when the scene has more points than the screen: everything it asks for in the size of the screen. T0 colour, T1 depth, T2 motion; A.xy a pixel of the result, A.zw of the large picture. */

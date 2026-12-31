@@ -1399,7 +1399,7 @@ void Engine::bind() {
         vm.fail("ValueError", "ray_option: sun, lamps, reflections, light, haze, mirrors, glass, corners, soft_lamps or rooms");
         return Value::nil();
     });
-    // upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size): the scene is drawn smaller than the picture, size 0.33 … 1 of its width and height; what a PC does not have is done by the engine
+    // upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size): the scene is drawn smaller than the picture, size 0.33 … 2 of its width and height; what a PC does not have is done by the engine
     def("upscaling", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         static const char* names[] = {"vexa", "fsr", "xess", "dlss", "gsr"};
         if (const Value by = argOrKw(argc, a, 0, k, "by"); !by.isNil()) {
@@ -1414,11 +1414,11 @@ void Engine::bind() {
         fd.sceneSize = size <= 0 ? 0 : (float)std::clamp(size, 0.33, 2.0);
         return Value::obj(vm.str(names[fd.upscaler < 0 ? 0 : fd.upscaler]));
     });
-    // smoothing("taa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness): what makes the edges smooth. True is "taa", False "off"
+    // smoothing("taa" | "msaa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness): what makes the edges smooth. True is "taa", False "off"
     def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const Value how = argOrKw(argc, a, 0, k, "how");
         const bool named = how.isObj() && how.o()->type == vx::OT::Str;
-        if (!fd.smoothBy(named ? vm.toStr(how) : how.isNil() || vm.truthy(how) ? "taa" : "off")) vm.fail("ValueError", "smoothing: taa, smaa, fxaa, ssaa or off");
+        if (!fd.smoothBy(named ? vm.toStr(how) : how.isNil() || vm.truthy(how) ? "taa" : "off")) vm.fail("ValueError", "smoothing: taa, msaa, smaa, fxaa, ssaa or off");
         fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0);
         return Value::obj(vm.str(fd.smoothedBy()));
     });
@@ -1693,12 +1693,12 @@ std::shared_ptr<const Panorama> Engine::panoramaOf(const std::string& name) {
     return panoramas[name] = p;
 }
 
-static const char* const SMOOTHERS[] = {"off", "fxaa", "smaa", "ssaa", "taa"};
+static const char* const SMOOTHERS[] = {"off", "fxaa", "smaa", "ssaa", "msaa", "taa"};
 bool FrameData::smoothBy(const std::string& name) {
-    for (int i = 0; i < 5; i++) if (name == SMOOTHERS[i]) { smooth = i == 4; edges = smooth ? Edges::Off : (Edges)i; return true; }
+    for (int i = 0; i < 6; i++) if (name == SMOOTHERS[i]) { smooth = i == 5; edges = smooth ? Edges::Off : (Edges)i; return true; }
     return false;
 }
-const char* FrameData::smoothedBy() const { return SMOOTHERS[smooth ? 4 : (int)edges]; }
+const char* FrameData::smoothedBy() const { return SMOOTHERS[smooth ? 5 : (int)edges]; }
 
 int Engine::lookIndex(const std::string& name) {
     if (name.empty() || name == "none") return -1;

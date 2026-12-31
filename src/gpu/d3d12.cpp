@@ -317,7 +317,7 @@ public:
         hp.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC r = {};
         r.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        r.Width = (UINT64)d.w; r.Height = (UINT)d.h; r.DepthOrArraySize = (UINT16)d.layers; r.MipLevels = (UINT16)d.mips; r.SampleDesc.Count = 1;
+        r.Width = (UINT64)d.w; r.Height = (UINT)d.h; r.DepthOrArraySize = (UINT16)d.layers; r.MipLevels = (UINT16)d.mips; r.SampleDesc.Count = (UINT)d.samples;
         r.Format = d.format == Format::D32F ? DXGI_FORMAT_R32_TYPELESS : dxgi(d.format);
         if (r.Format == DXGI_FORMAT_UNKNOWN) throw std::runtime_error("this texture format does not exist in Direct3D");
         if (d.use & TARGET) r.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -513,14 +513,14 @@ public:
             D3D12_DEPTH_STENCIL_VIEW_DESC d = {};
             d.Format = DXGI_FORMAT_D32_FLOAT;
             d.Flags = readOnly ? D3D12_DSV_FLAG_READ_ONLY_DEPTH : D3D12_DSV_FLAG_NONE;
-            d.ViewDimension = array ? D3D12_DSV_DIMENSION_TEXTURE2DARRAY : D3D12_DSV_DIMENSION_TEXTURE2D;
-            if (array) d.Texture2DArray = {(UINT)mip, (UINT)layer, 1}; else d.Texture2D = {(UINT)mip};
+            d.ViewDimension = array ? D3D12_DSV_DIMENSION_TEXTURE2DARRAY : t->d.samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
+            if (array) d.Texture2DArray = {(UINT)mip, (UINT)layer, 1}; else if (t->d.samples == 1) d.Texture2D = {(UINT)mip};
             dev->CreateDepthStencilView(t->res.Get(), &d, place(i));
         } else {
             D3D12_RENDER_TARGET_VIEW_DESC d = {};
             d.Format = dxgi(t->d.format);
-            d.ViewDimension = array ? D3D12_RTV_DIMENSION_TEXTURE2DARRAY : D3D12_RTV_DIMENSION_TEXTURE2D;
-            if (array) d.Texture2DArray = {(UINT)mip, (UINT)layer, 1, 0}; else d.Texture2D = {(UINT)mip, 0};
+            d.ViewDimension = array ? D3D12_RTV_DIMENSION_TEXTURE2DARRAY : t->d.samples > 1 ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
+            if (array) d.Texture2DArray = {(UINT)mip, (UINT)layer, 1, 0}; else if (t->d.samples == 1) d.Texture2D = {(UINT)mip, 0};
             dev->CreateRenderTargetView(t->res.Get(), &d, place(i));
         }
         t->targets[k] = i;
@@ -553,6 +553,7 @@ public:
             d.Format = t->d.format == Format::D32F ? DXGI_FORMAT_R32_FLOAT : dxgi(t->d.format);
             if (t->d.cube && v.layer < 0) { d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE; d.TextureCube = {from, count, 0}; }
             else if (t->d.layers > 1) { d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY; d.Texture2DArray = {from, count, v.layer >= 0 ? (UINT)v.layer : 0, v.layer >= 0 ? 1 : (UINT)t->d.layers, 0, 0}; }
+            else if (t->d.samples > 1) d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
             else { d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; d.Texture2D = {from, count, 0, 0}; }
             dev->CreateShaderResourceView(t->res.Get(), &d, h);
         }
@@ -607,7 +608,8 @@ public:
         c.NumRenderTargets = (UINT)d.color.size();
         for (size_t i = 0; i < d.color.size(); i++) c.RTVFormats[i] = dxgi(d.color[i]);
         c.DSVFormat = d.depth == Format::None ? DXGI_FORMAT_UNKNOWN : DXGI_FORMAT_D32_FLOAT;
-        c.SampleDesc.Count = 1;
+        c.SampleDesc.Count = (UINT)d.samples;
+        c.RasterizerState.MultisampleEnable = d.samples > 1;
         auto p = std::make_unique<Pipe>();
         const HRESULT r = dev->CreateGraphicsPipelineState(&c, IID_PPV_ARGS(p->p.GetAddressOf()));
         if (FAILED(r)) collect();

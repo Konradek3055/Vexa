@@ -369,7 +369,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.partDepth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.smallColor, v.smallDepth, v.smallMotion, v.plain, v.edges, v.edgeWeights, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.flat, v.flatDepth, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.partDepth, v.manyDepth, v.manyColor, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.smallColor, v.smallDepth, v.smallMotion, v.plain, v.edges, v.edgeWeights, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.flat, v.flatDepth, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -1303,15 +1303,16 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
     dev.rayScene(scene, rayThings.b, own->rayTriBuf);
 }
 
-/** kind: 0 shadow, 1 depth and normals, 2 light, 3 light of transparent things, 4 mask of the selection, 8 only depth */
+/** kind: 0 shadow, 1 depth and normals, 2 light, 3 light of transparent things, 4 mask of the selection, 8 only depth, 9 only depth, but of everything that is not see-through. many: how many points a pixel of the targets has */
 void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& textures, const std::vector<float>& planes, int kind, Format color, Format depth) {
     const Pipeline* bound = nullptr;
     const Set* mat = nullptr;
     int lastMesh = -1;
     for (const Batch& b : batches) {
-        if (kind == 0 ? !b.casts || b.blended : kind == 8 ? b.blended || b.cut : kind == 3 ? !b.blended || b.glass : kind == 4 ? false : kind >= 6 ? !b.glass : b.blended) continue;
+        if (kind == 0 ? !b.casts || b.blended : kind == 8 ? b.blended || b.cut : kind == 3 ? !b.blended || b.glass : kind == 4 ? false : kind == 9 ? b.blended : kind >= 6 ? !b.glass : b.blended) continue;
         const Mesh& m = own->meshes[(size_t)b.mesh];
         PipeDesc d;
+        d.samples = many;
         d.layout = b.skinned ? Layout::MeshSkin : Layout::Mesh;
         d.depth = depth;
         d.cull = b.back ? Cull::Back : Cull::None;
@@ -1326,6 +1327,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
             else if (kind == 7) { d.ps = quality.rays ? "glassRayPs" : "glassPs"; d.cmp = Cmp::Equal; }
             else if (kind == 6) { d.ps = "glassMotionPs"; d.color = {Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
             else if (kind == 8) { d.ps = ""; d.color = {}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
+            else if (kind == 9) { d.ps = b.cut ? "motionCutPs" : ""; d.color = {}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
             else if (kind == 5) { d.cmp = Cmp::GreaterEqual; d.depthWrite = true; d.cull = Cull::None; }
         }
         bool first = true;
@@ -1334,7 +1336,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
                 first = false;
                 Pipeline* p = dev.pipeline(d);
                 if (p != bound) { dev.bind(p); bound = p; }
-                if (kind != 4 && (kind != 0 || b.cut)) {
+                if (kind != 4 && ((kind != 0 && kind != 9) || b.cut)) {
                     std::vector<View> v(kind == 7 ? 7 : 5);
                     if (kind == 7) { v[5] = behindGlass; v[6] = depthBehind; }
                     for (int k = 0; k < 5; k++) { Texture* t = k == 0 && b.tex[0] == PHOTO ? photo : texture(b.tex[k], textures); v[(size_t)k] = t ? t : k == 1 ? flatNormal : dev.white(); }
@@ -1432,8 +1434,9 @@ void SceneRenderer::drawGrass(const FrameData& fd, std::vector<TextureData>& tex
         Texture *heights = texture(g.heights, textures), *paint = texture(g.paint, textures);
         if (!heights || !paint) continue;
         PipeDesc d;
-        d.vs = "grassVs"; d.ps = !lit ? bare ? "grassMotionPs" : "grassPrePs" : quality.rays ? "grassRayPs" : "grassPs"; d.depth = Format::D32F;
-        if (lit) { d.color = {COLOR}; d.cmp = Cmp::Equal; } else { if (bare) d.color = {Format::RG16F}; else d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
+        d.vs = "grassVs"; d.ps = !lit ? bare ? "grassMotionPs" : "grassPrePs" : quality.rays ? "grassRayPs" : "grassPs"; d.depth = Format::D32F; d.samples = many;
+        if (many > 1 && !lit) { d.ps = "grassMotionPs"; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
+        else if (lit) { d.color = {COLOR}; d.cmp = Cmp::Equal; } else { if (bare) d.color = {Format::RG16F}; else d.color = {Format::RGBA16F, Format::RG16F}; d.cmp = Cmp::GreaterEqual; d.depthWrite = true; }
         dev.bind(dev.pipeline(d));
         dev.bind(dev.set(1, std::vector<View>{heights, paint, {}, {}, {}, {}, {}, {}}));
         const float scale = std::clamp(g.grassHeight / 0.45f, 0.4f, 4.0f);
@@ -2321,10 +2324,27 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (touches) litReads.push_back(v.contact);
     if (near) { litReads.push_back(v.aroundBlur[v.aroundShown]); litReads.push_back(v.around[v.aroundShown]); }
     partDepth();
+    // several points in each pixel: the shapes once more, with a depth for every point. The light then falls once on each thing that a pixel holds a part of
+    const bool shapes = steady && fd.edges == Edges::Shapes && !inParts;
+    if (shapes) {
+        if (!v.manyDepth) {
+            v.manyDepth = dev.texture({W, H, Format::D32F, 1, 1, DEPTH, false, "depth of many points", 4});
+            v.manyColor = dev.texture({W, H, COLOR, 1, 1, SAMPLED | TARGET, false, "scene of many points", 4});
+        }
+        many = 4;
+        PassDesc p;
+        p.depth = {v.manyDepth, 0, 0, Load::Clear, {0}};
+        p.name = "depth of many points";
+        dev.pass(p);
+        dev.bind(dev.set(0, none));
+        drawBatches(fd, textures, camPlanes, 9, Format::None, Format::D32F);
+        drawGrass(fd, textures, camPlanes, false);
+        dev.endPass();
+    }
     {
         PassDesc p;
-        p.color = {{v.color, 0, 0, inParts ? Load::Keep : Load::Clear}};
-        p.depth = {against, 0, 0, Load::Keep};
+        p.color = {{shapes ? v.manyColor : v.color, 0, 0, inParts ? Load::Keep : Load::Clear}};
+        p.depth = {shapes ? v.manyDepth : against, 0, 0, Load::Keep};
         p.depthReadOnly = true;
         p.reads = litReads;
         p.name = "light";
@@ -2333,7 +2353,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         drawBatches(fd, textures, camPlanes, 2, COLOR, Format::D32F);
         drawGrass(fd, textures, camPlanes, true);
         PipeDesc d;
-        d.vs = "fullVs"; d.ps = "skyPs"; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual;
+        d.vs = "fullVs"; d.ps = "skyPs"; d.color = {COLOR}; d.depth = Format::D32F; d.cmp = Cmp::GreaterEqual; d.samples = many;
         dev.bind(dev.pipeline(d));
         std::vector<View> behind(16);
         behind[7] = fd.realSky && cloudNoise ? cloudNoise : noClouds;
@@ -2342,6 +2362,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.draw(3);
         dev.endPass();
     }
+    many = 1;
+    if (shapes) { const float k[16] = {fd.exposure}; full("pointsPs", {v.manyColor}, k, sizeof k, {v.color}, COLOR, Blend::Off, "many points become a pixel"); }
     if (!decals.empty()) {                                  // pictures on whatever is in their boxes, with the light that is there
         PassDesc p;
         p.color = {{v.color, 0, 0, Load::Keep}};
@@ -2608,7 +2630,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.draw(3);
         dev.endPass();
     }
-    if (steady && (fd.edges == Edges::Fast || fd.edges == Edges::Good)) {
+    if (steady && (fd.edges == Edges::Fast || fd.edges == Edges::Good || fd.edges == Edges::Shapes)) {      // holes of leaves, letters and panes have no points of their own: they are looked for
         // edges out of this picture alone. What was gathered stays as it is for the next frame
         const float k[16] = {(float)W, (float)H, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
         if (!v.plain) v.plain = dev.texture({outW, outH, COLOR, 1, 1, SAMPLED | TARGET, false, "picture with smooth edges"});

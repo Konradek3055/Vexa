@@ -38,8 +38,8 @@ const char* COLLIDER_NAMES[] = {"Automatic", "Box", "Sphere", "Capsule", "Convex
 const char* PATTERNS[] = {"", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles", "Stone", "Concrete", "Metal"};
 const char* PATTERN_NAMES[] = {"(none)", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles", "Stone", "Concrete", "Metal plates"};
 const char* TONES[] = {"agx", "aces"};
-const char* SMOOTHERS[] = {"taa", "smaa", "fxaa", "ssaa", "off"};
-const char* SMOOTHER_NAMES[] = {"TAA (several pictures)", "SMAA (sharp)", "FXAA (fast)", "SSAA (4 points per pixel)", "Off"};
+const char* SMOOTHERS[] = {"taa", "msaa", "smaa", "fxaa", "ssaa", "off"};
+const char* SMOOTHER_NAMES[] = {"TAA (several pictures)", "MSAA (4 points for shapes)", "SMAA (sharp)", "FXAA (fast)", "SSAA (4 points per pixel)", "Off"};
 const char* TONE_NAMES[] = {"AgX (natural)", "ACES (film)"};
 const char* LIGHTS[] = {"point", "spot"};
 const char* LIGHT_NAMES[] = {"Point", "Spot"};
@@ -675,7 +675,7 @@ void Editor::worldSettings() {
         ch |= floatRow("Vignette", env, "vignette", 0, 0.01f, 0, 1);
         ch |= floatRow("Film grain", env, "grain", 0, 0.001f, 0, 0.2f, "%.3f");
         if (env["smoothing"].isBool()) env.set("smoothing", env["smoothing"].boolean() ? "taa" : "off");         // as older projects have it
-        ch |= comboRow("Anti-aliasing", env, "smoothing", SMOOTHERS, SMOOTHER_NAMES, 5, "taa");
+        ch |= comboRow("Anti-aliasing", env, "smoothing", SMOOTHERS, SMOOTHER_NAMES, 6, "taa");
         if (env["smoothing"].str("taa") == "taa") ch |= floatRow("Sharpness", env, "sharpness", 0.6f, 0.01f, 0, 1);
         ch |= floatRow("Motion blur", env, "motion_blur", 0, 0.01f, 0, 1);
         ch |= floatRow("Aperture", env, "focus_blur", 0, 0.01f, 0, 1);

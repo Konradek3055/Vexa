@@ -273,6 +273,7 @@
   "Tone mapping": "Krzywa tonów",
   "Ambient occlusion": "Zacienienie zakamarków",
   "Anti-aliasing": "Gładkie krawędzie",
+  "MSAA (4 points for shapes)": "MSAA (4 punkty dla kształtów)",
   "TAA (several pictures)": "TAA (z kilku klatek)",
   "SMAA (sharp)": "SMAA (ostry)",
   "FXAA (fast)": "FXAA (szybki)",

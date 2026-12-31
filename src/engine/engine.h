@@ -110,8 +110,8 @@ struct Canvas {
     std::vector<Batch2D> batches;
 };
 
-/** Smooth edges without the pictures before: none, looked for quickly (FXAA), looked for well (SMAA), four points for each pixel (SSAA). */
-enum class Edges : uint8_t { Off, Fast, Good, Many };
+/** Smooth edges without the pictures before: none, looked for quickly (FXAA), looked for well (SMAA), four points for each pixel (SSAA), four points for the shapes but one light for each thing in a pixel (MSAA). */
+enum class Edges : uint8_t { Off, Fast, Good, Many, Shapes };
 
 /** Everything the renderer needs to draw a frame. */
 struct FrameData {
@@ -178,7 +178,7 @@ struct FrameData {
     float sceneSize = 0;                    // how much of the size of the picture the scene is drawn in, 0 the same
     bool smooth = true;                     // temporal anti-aliasing
     Edges edges = Edges::Off;               // without it: what one picture alone can do for its edges
-    /** "taa", "smaa", "fxaa", "ssaa" or "off"; false: no such name. */
+    /** "taa", "msaa", "smaa", "fxaa", "ssaa" or "off"; false: no such name. */
     bool smoothBy(const std::string& name);
     const char* smoothedBy() const;
     float shiftX = 0, shiftY = 0;           // without it: moves the picture by a part of itself (−1…1 is all of it); films take many shifted pictures for one

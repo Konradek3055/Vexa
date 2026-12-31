@@ -163,7 +163,7 @@ public:
         t->d = d;
         t->id = nextId++;
         D3D11_TEXTURE2D_DESC x = {};
-        x.Width = (UINT)d.w; x.Height = (UINT)d.h; x.MipLevels = (UINT)d.mips; x.ArraySize = (UINT)d.layers; x.SampleDesc.Count = 1;
+        x.Width = (UINT)d.w; x.Height = (UINT)d.h; x.MipLevels = (UINT)d.mips; x.ArraySize = (UINT)d.layers; x.SampleDesc.Count = (UINT)d.samples;
         x.Format = dxgi(d.format);
         if (x.Format == DXGI_FORMAT_UNKNOWN) throw std::runtime_error("this texture format does not exist in Direct3D");
         if (d.use & SAMPLED) x.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
@@ -234,6 +234,7 @@ public:
         const UINT from = mip >= 0 ? (UINT)mip : 0, count = mip >= 0 ? 1 : (UINT)t->d.mips;
         if (t->d.cube && layer < 0) { d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE; d.TextureCube = {from, count}; }
         else if (t->d.layers > 1) { d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY; d.Texture2DArray = {from, count, layer >= 0 ? (UINT)layer : 0, layer >= 0 ? 1 : (UINT)t->d.layers}; }
+        else if (t->d.samples > 1) d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
         else { d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; d.Texture2D = {from, count}; }
         check(dev->CreateShaderResourceView(t->res.Get(), &d, v.GetAddressOf()), "a view of a texture");
         return v.Get();
@@ -289,6 +290,7 @@ public:
         r.SlopeScaledDepthBias = d.slopeBias;
         r.DepthClipEnable = !d.clampDepth;
         r.ScissorEnable = TRUE;
+        r.MultisampleEnable = d.samples > 1;
         check(dev->CreateRasterizerState(&r, p->raster.GetAddressOf()), "CreateRasterizerState");
         p->lines = d.topology == Topology::Lines;
         p->layout = d.layout;
@@ -351,8 +353,8 @@ public:
             if (!v) {
                 D3D11_RENDER_TARGET_VIEW_DESC x = {};
                 x.Format = dxgi(t->d.format);
-                x.ViewDimension = t->d.layers > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DARRAY : D3D11_RTV_DIMENSION_TEXTURE2D;
-                if (t->d.layers > 1) x.Texture2DArray = {(UINT)c.mip, (UINT)c.layer, 1}; else x.Texture2D = {(UINT)c.mip};
+                x.ViewDimension = t->d.layers > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DARRAY : t->d.samples > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+                if (t->d.layers > 1) x.Texture2DArray = {(UINT)c.mip, (UINT)c.layer, 1}; else if (t->d.samples == 1) x.Texture2D = {(UINT)c.mip};
                 check(dev->CreateRenderTargetView(t->res.Get(), &x, v.GetAddressOf()), "a render target");
             }
             rt[i] = v.Get();
@@ -365,8 +367,8 @@ public:
                 D3D11_DEPTH_STENCIL_VIEW_DESC x = {};
                 x.Format = DXGI_FORMAT_D32_FLOAT;
                 x.Flags = d.depthReadOnly ? (UINT)D3D11_DSV_READ_ONLY_DEPTH : 0;
-                x.ViewDimension = t->d.layers > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DARRAY : D3D11_DSV_DIMENSION_TEXTURE2D;
-                if (t->d.layers > 1) x.Texture2DArray = {(UINT)d.depth.mip, (UINT)d.depth.layer, 1}; else x.Texture2D = {(UINT)d.depth.mip};
+                x.ViewDimension = t->d.layers > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DARRAY : t->d.samples > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+                if (t->d.layers > 1) x.Texture2DArray = {(UINT)d.depth.mip, (UINT)d.depth.layer, 1}; else if (t->d.samples == 1) x.Texture2D = {(UINT)d.depth.mip};
                 check(dev->CreateDepthStencilView(t->res.Get(), &x, v.GetAddressOf()), "a depth target");
             }
             ds = v.Get();

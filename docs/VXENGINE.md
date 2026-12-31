@@ -257,15 +257,16 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
 * `"fog": null` in the environment of a scene, or `fog(None)`: no fog.
 * Shallow water draws a net of sunlight on the ground under it (from the quality *Medium* on).
 * Effects of the picture: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)` (with `far=True` also on what is kilometres away: `haze(0.00005, falloff=0.0002, far=True)` is a clear day from an aircraft), `clouds(0.5)`, `reflections(1)`,
-  `smoothing("taa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness=0.6)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
+  `smoothing("taa" | "msaa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness=0.6)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
 * The look of a film: `look("cinema" | "blockbuster" | "golden" | "nordic" | "faded" | "bleach" | "noir" | "night" | "vivid", strength)` colours the finished picture, also with a table
   of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the
   red light that film gets around bright things. In the editor: *World → Cinematic effects*, with *Apply cinematic preset* for all of it at once; films can change them over time.
 * Smooth edges: `smoothing("taa")` gathers several frames (the best for thin things and for noise of light and rays, and what the upscalers need), `"smaa"` looks for the edges of one
   picture and keeps everything else as sharp as it was drawn, `"fxaa"` does that quickly for weak devices, `"ssaa"` draws four points for each pixel (slow, and nothing smears), `"off"` leaves
-  every pixel as it is. `True` and `False` still mean `"taa"` and `"off"`. There is no MSAA: light, shadows and reflections are computed for the points of the screen, so it would cost as much as `"ssaa"`.
+  every pixel as it is. `True` and `False` still mean `"taa"` and `"off"`. `"msaa"` keeps four points of the shapes in each pixel, but works out the light only once for each thing in it: clean edges for a part
+  of the price of `"ssaa"`. What is not a shape (holes in leaves, letters, panes) is smoothed as with `"smaa"`; shadows and reflections stay those of whole pixels.
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
-* `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames; at the full size it only smooths (with DLSS that is DLAA). More points than the
+* `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames; at the full size it only smooths (with DLSS that is DLAA), up to 2 it draws more than is shown. More points than the
   picture has are brought down first. Vexa's own works everywhere, Snapdragon GSR 2 (Qualcomm, the cheapest one, only on phones), FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
 * 2D: `sprite("hero.png", x, y, w, h, cols=4, frame=k, flip=True)`, `area=(0.2, 0, 0.8, 1)` for a part of the picture (left, top, right, bottom), `round=16` for round corners (also of `rect`; or four numbers, from the left top corner clockwise), `image_size()`, `pixel_art()`.
 

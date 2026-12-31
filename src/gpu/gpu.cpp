@@ -83,7 +83,7 @@ std::unique_ptr<Device> createD3D11(const Options&, std::string& error) { error 
 
 static std::string keyOf(const PipeDesc& d) {
     std::string k = std::string(d.vs) + "|" + d.ps + "|" + std::to_string((int)d.layout) + "," + std::to_string((int)d.depth) + "," + std::to_string((int)d.cull) + "," + std::to_string((int)d.cmp) + "," + std::to_string(d.depthWrite) + "," +
-                    std::to_string((int)d.blend) + "," + std::to_string((int)d.topology) + "," + std::to_string(d.clampDepth) + "," + std::to_string((int)(d.bias * 100)) + "," + std::to_string((int)(d.slopeBias * 100));
+                    std::to_string((int)d.blend) + "," + std::to_string((int)d.topology) + "," + std::to_string(d.clampDepth + (d.samples > 1 ? 2 : 0)) + "," + std::to_string((int)(d.bias * 100)) + "," + std::to_string((int)(d.slopeBias * 100));
     for (Format f : d.color) k += "," + std::to_string((int)f);
     return k;
 }
@@ -134,10 +134,10 @@ Warmer::Warmer(Device& d, const std::string& lines, bool rays) {
         for (std::string x; std::getline(num, x, ',');) n.push_back(std::atoi(x.c_str()));
         if (n.size() < 10 || n.size() > 18) continue;
         const auto in_ = [&](size_t i, int most) { return n[i] >= 0 && n[i] <= most; };
-        bool good = in_(0, 4) && in_(1, (int)Format::Count - 1) && in_(2, 2) && in_(3, 5) && in_(5, 5) && in_(6, 1);
+        bool good = in_(0, 4) && in_(1, (int)Format::Count - 1) && in_(2, 2) && in_(3, 5) && in_(5, 5) && in_(6, 1) && in_(7, 3);
         for (size_t i = 10; i < n.size(); i++) { good &= in_(i, (int)Format::Count - 1); if (good) p.color.push_back((Format)n[i]); }
         if (!good) continue;
-        p.layout = (Layout)n[0]; p.depth = (Format)n[1]; p.cull = (Cull)n[2]; p.cmp = (Cmp)n[3]; p.depthWrite = n[4] != 0; p.blend = (Blend)n[5]; p.topology = (Topology)n[6]; p.clampDepth = n[7] != 0; p.bias = (float)n[8] / 100; p.slopeBias = (float)n[9] / 100;
+        p.layout = (Layout)n[0]; p.depth = (Format)n[1]; p.cull = (Cull)n[2]; p.cmp = (Cmp)n[3]; p.depthWrite = n[4] != 0; p.blend = (Blend)n[5]; p.topology = (Topology)n[6]; p.clampDepth = n[7] & 1; p.samples = n[7] & 2 ? 4 : 1; p.bias = (float)n[8] / 100; p.slopeBias = (float)n[9] / 100;
         list.push_back(p);
     }
     for (unsigned i = 0; i < std::clamp(std::thread::hardware_concurrency(), 2u, 9u) - 1 && i < list.size(); i++) threads.emplace_back([this, &d] {

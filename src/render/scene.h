@@ -67,7 +67,7 @@ public:
     int grownLast = -1;                     // which upscaler made the last picture
     int w = 0, h = 0, now = 0;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
-    gpu::Texture *depth = nullptr, *partDepth = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *smallColor = nullptr, *smallDepth = nullptr, *smallMotion = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
+    gpu::Texture *depth = nullptr, *partDepth = nullptr, *manyDepth = nullptr, *manyColor = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *smallColor = nullptr, *smallDepth = nullptr, *smallMotion = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *mirrorLast = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {}, *lens[4] = {}, *around[2] = {}, *aroundBlur[2] = {}, *aroundMips = nullptr, *flat = nullptr, *flatDepth = nullptr, *plain = nullptr, *edges = nullptr, *edgeWeights = nullptr;          // how much of the sun arrives, by rays; and how far away the thing is that takes it
     std::vector<gpu::Texture*> glow;
@@ -187,6 +187,7 @@ private:
     struct Kept { const void *of = nullptr, *view = nullptr; V3 sun; double origin[2] = {0, 0}; float reach = 0, corner = 0; int cascades = 0; V3 center[4]; M4 m[4]; bool on[4] = {}, again[4] = {}; unsigned turn = 0; } kept;
     std::vector<uint64_t> drawnShadows;     // what each layer of the shadow maps shows: one where nothing moved is not drawn again
     bool ready = false, pacing = false;
+    int many = 1;                           // points in a pixel of what is drawn to just now
     bool bare = false;                      // nothing in this picture needs the normals: the first pass writes only depth and motion
     float paced = 1, paceSum = 0, paceBefore = 0;
     int paceFrames = 0, paceQuiet = 0, paceUseless = 0;

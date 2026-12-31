@@ -678,7 +678,7 @@ public:
         ci.extent = {(uint32_t)d.w, (uint32_t)d.h, 1};
         ci.mipLevels = (uint32_t)d.mips;
         ci.arrayLayers = (uint32_t)d.layers;
-        ci.samples = VK_SAMPLE_COUNT_1_BIT;
+        ci.samples = (VkSampleCountFlagBits)d.samples;
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
         ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         if (d.use & SAMPLED) ci.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -855,11 +855,12 @@ public:
         return b;
     }
     std::mutex passLock;
-    VkRenderPass renderPass(const std::vector<Format>& color, Format depth, const PassDesc* d) {
+    VkRenderPass renderPass(const std::vector<Format>& color, Format depth, const PassDesc* d, int samples) {
         const std::lock_guard<std::mutex> hold(passLock);
         std::string k;
         for (size_t i = 0; i < color.size(); i++) { k += (char)color[i]; k += (char)(d ? (int)d->color[i].load * 2 + d->color[i].store : 0); }
-        k += '|'; k += (char)depth; k += (char)(d && depth != Format::None ? (int)d->depth.load * 4 + d->depth.store * 2 + d->depthReadOnly : 0);
+        const auto count = (VkSampleCountFlagBits)samples;
+        k += '|'; k += (char)samples; k += (char)depth; k += (char)(d && depth != Format::None ? (int)d->depth.load * 4 + d->depth.store * 2 + d->depthReadOnly : 0);
         auto it = passes.find(k);
         if (it != passes.end()) return it->second;
         std::vector<VkAttachmentDescription> a;
@@ -867,13 +868,13 @@ public:
         auto op = [](Load l) { return l == Load::Keep ? VK_ATTACHMENT_LOAD_OP_LOAD : l == Load::Clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE; };
         for (size_t i = 0; i < color.size(); i++) {
             refs.push_back({(uint32_t)a.size(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL});
-            a.push_back({0, vkFormat(color[i]), VK_SAMPLE_COUNT_1_BIT, d ? op(d->color[i].load) : VK_ATTACHMENT_LOAD_OP_DONT_CARE, !d || d->color[i].store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            a.push_back({0, vkFormat(color[i]), count, d ? op(d->color[i].load) : VK_ATTACHMENT_LOAD_OP_DONT_CARE, !d || d->color[i].store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
                          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL});
         }
         const VkImageLayout dl = d && d->depthReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         VkAttachmentReference dr{(uint32_t)a.size(), dl};
         if (depth != Format::None)
-            a.push_back({0, vkFormat(depth), VK_SAMPLE_COUNT_1_BIT, d ? op(d->depth.load) : VK_ATTACHMENT_LOAD_OP_DONT_CARE, !d || d->depth.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            a.push_back({0, vkFormat(depth), count, d ? op(d->depth.load) : VK_ATTACHMENT_LOAD_OP_DONT_CARE, !d || d->depth.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
                          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, dl, dl});
         VkSubpassDescription sp{};
         sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
@@ -922,7 +923,7 @@ public:
         rs.depthBiasConstantFactor = d.bias;
         rs.depthBiasSlopeFactor = d.slopeBias;
         rs.lineWidth = 1;
-        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, nullptr, 0, VK_SAMPLE_COUNT_1_BIT, VK_FALSE, 0, nullptr, VK_FALSE, VK_FALSE};
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, nullptr, 0, (VkSampleCountFlagBits)d.samples, VK_FALSE, 0, nullptr, VK_FALSE, VK_FALSE};
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         static const VkCompareOp cmp[] = {VK_COMPARE_OP_ALWAYS, VK_COMPARE_OP_GREATER, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_LESS, VK_COMPARE_OP_LESS_OR_EQUAL};
         ds.depthTestEnable = d.depth != Format::None && (d.cmp != Cmp::Always || d.depthWrite);
@@ -947,7 +948,7 @@ public:
         ci.pStages = st;
         ci.pVertexInputState = &vi; ci.pInputAssemblyState = &ia; ci.pViewportState = &vp; ci.pRasterizationState = &rs; ci.pMultisampleState = &ms; ci.pDepthStencilState = &ds; ci.pColorBlendState = &bl; ci.pDynamicState = &dy;
         ci.layout = layout;
-        ci.renderPass = renderPass(d.color, d.depth, nullptr);
+        ci.renderPass = renderPass(d.color, d.depth, nullptr, d.samples);
         auto p = std::make_unique<Pipe>();
         p->d = d;
         check(f.vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p->p), "vkCreateGraphicsPipelines");
@@ -1026,7 +1027,7 @@ public:
             uses.push_back(t);
             w = std::max(1, t->d.w >> d.depth.mip); h = std::max(1, t->d.h >> d.depth.mip);
         }
-        const VkRenderPass rp = renderPass(color, d.depth.tex ? d.depth.tex->d.format : Format::None, &d);
+        const VkRenderPass rp = renderPass(color, d.depth.tex ? d.depth.tex->d.format : Format::None, &d, d.depth.tex ? d.depth.tex->d.samples : d.color[0].tex->d.samples);
         key.push_back((uint64_t)rp);
         for (VkImageView v : att) key.push_back((uint64_t)v);
         auto it = framebuffers.find(key);

@@ -597,6 +597,7 @@
   "Ambient occlusion": "Затінення навколишнім середовищем",
   "Reflections": "Відбиття",
   "Anti-aliasing": "Згладжування",
+  "MSAA (4 points for shapes)": "MSAA (4 точки для форм)",
   "TAA (several pictures)": "TAA (з кількох кадрів)",
   "SMAA (sharp)": "SMAA (чітке)",
   "FXAA (fast)": "FXAA (швидке)",

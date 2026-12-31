@@ -98,6 +98,7 @@ jobs:
           g++ -std=c++20 -O2 tests/engine/bc7.cpp -o bc7test && ./bc7test
           g++ -std=c++20 -O2 -w -Isrc tests/engine/video_parts.cpp src/app/video.cpp src/app/mp4join.cpp -o partstest && ./partstest /tmp
           g++ -std=c++20 -O2 -Isrc tests/engine/forecast.cpp -o forecasttest && ./forecasttest
+          python3 tests/engine/shader_names.py
           python3 tests/engine/pictures.py ./build/shot
           g++ -std=c++20 -O2 -Isrc tests/engine/hidden.cpp src/render/hidden.cpp -o hiddentest && ./hiddentest
           g++ -std=c++20 -O2 -Isrc -Ithird_party -DVXE_NO_AUDIO_DEVICE tests/engine/sound.cpp src/audio/audio.cpp -o soundtest -lpthread -ldl && ./soundtest

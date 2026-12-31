@@ -35,7 +35,7 @@ def start():
     ground.flat_mirror = False
     weathering("snow", 0.5, scale=2)
     weathering("none")
-    check([smoothing(k) for k in ("fxaa", "smaa", "ssaa", "off", "taa", True, False)] == ["fxaa", "smaa", "ssaa", "off", "taa", "taa", "off"], "smoothing")
+    check([smoothing(k) for k in ("msaa", "fxaa", "smaa", "ssaa", "off", "taa", True, False)] == ["msaa", "fxaa", "smaa", "ssaa", "off", "taa", "taa", "off"], "smoothing")
     try:
         smoothing("none of these")
         check(False, "smoothing: a wrong name")
