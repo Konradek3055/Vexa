@@ -220,6 +220,15 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
         r.quality.sunRays = 1; r.quality.calm = 1; if (order.rays < RaysPath) r.quality.raysPart = std::max(r.quality.raysPart, 2);
     }
     r.exact = !order.live;
+    if (order.live && order.fine) {
+        r.quality.scale = (long long)order.width * order.height <= 2600 * 1500 ? 1.5f : 1.0f;            // 4K has points enough, and no card has room for more
+        r.quality.calm = 2;
+        if (r.quality.rays) {
+            r.quality.sunRays = std::max(r.quality.sunRays, 8);
+            if (r.quality.rayBounce) { r.quality.raysPart = 1; r.quality.bounces = std::max(r.quality.bounces, 3); }
+            if (r.quality.rayMirror) r.quality.roughMirror = std::max(r.quality.roughMirror, 0.6f);
+        }
+    }
     VideoOptions v;
     v.width = order.width; v.height = order.height; v.fps = order.fps; v.quality = order.quality; v.codec = order.codec; v.rate = audio::RATE;
     if (order.sound) v.sound = filmSound(film, [&](const std::string& n) { std::vector<uint8_t> b; return eng->readAsset(n, b) ? std::make_shared<const std::vector<uint8_t>>(std::move(b)) : nullptr; }, order.from, order.to);
@@ -238,7 +247,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
         const std::string encoding = pictures ? "" : " " + order.codec + " " + std::to_string(order.encoder) + " " + std::to_string(order.megabytes) + " " + std::to_string(order.megabits) + " " + std::to_string(order.keys) + " " + std::to_string(order.soundKbit) + (order.deep ? " 10 " : " 8 ") + std::to_string(order.care);
         std::string rayParts;
         for (signed char x : order.rayParts.on) rayParts += (char)('1' + x);
-        if (order.live) rayParts += " live";
+        if (order.live) rayParts += order.fine ? " live, fine" : " live";
         snprintf(choices, sizeof choices, "%d %d %d %.6f %.6f %.6f %.6f %d %d %d %d %s%s", order.width, order.height, order.samples, order.fps, order.shutter, order.from, order.to, order.level, order.rays, order.quality, order.effort, rayParts.c_str(), encoding.c_str());
         const std::string mine = std::string(choices) + "\n" + std::to_string(std::hash<std::string>{}(order.name + p.dump()));
         std::string before;
@@ -307,7 +316,7 @@ void FilmMaker::draw(double t, const FilmSample& s) {
         fd.smoothBy("taa");
         fd.shiftX = fd.shiftY = 0;
         const film::Shot& shot = eng->filmShot();
-        fd.motionBlur = (float)std::clamp(order.shutter / 360, 0.0, 1.0);
+        fd.motionBlur = (float)std::clamp(order.shutter / 360 * (order.fine ? 2 : 1), 0.0, 1.0);         // of the way since the last picture
         if (shot.any && shot.focus > 0.01f) { fd.focus = shot.focus; fd.focusBlur = std::clamp(shot.blur * 0.01f * fd.proj.m[5] / shot.focus * 0.5f / 0.022f, 0.0f, 1.0f); }           // as wide as the same lens makes it the other way
         r.draw(view, assets, fd, eng->meshes(), eng->textures(), one);           // the grain is in it already
         return;
@@ -411,13 +420,16 @@ void FilmMaker::liveFrame(double t, bool& failed) {
     const bool cut = last < 0 || film.sameShot(t, last) != last;
     if (cut && last >= 0) { dev.wait(); r.drop(view); view = {}; }
     if (!dev.begin(false)) { failed = true; return; }
-    for (int i = cut ? last < 0 ? 40 : 24 : 0; i > 0; i--) draw(film.sameShot(t, t - std::min(i, 8) / order.fps), {});          // the last of them move as the film does: the first one that counts has its motion blur, too
+    for (int i = cut ? last < 0 ? 40 : 24 : 0; i > 0; i--) draw(film.sameShot(t, t - (order.fine ? 0.5 : 0.0) / order.fps - std::min(i, 8) * (order.fine ? 0.5 : 1.0) / order.fps), {});          // the last of them move as the film does: the first one that counts has its motion blur, too
     last = t;
+    // two steps for a frame: twice as much is known about every pixel, and what moves is blurred along its real way
+    const bool wide = order.shutter > 180;
+    if (order.fine) { draw(film.sameShot(t, t - 0.5 / order.fps), {}); if (wide) r.gather(sum, one, 1, true); }
     draw(t, {});
-    r.gather(sum, one, 1, true);
+    r.gather(sum, one, 1, !(order.fine && wide));
     r.develop(sum, shown, 0, now);
     dev.end();
-    effort = 1;
+    effort = order.fine ? 2 : 1;
 }
 
 /** A step of the look ahead: one more picture of a frame somewhere in the film. The frame itself is thrown away. */

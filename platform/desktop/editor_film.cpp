@@ -1443,7 +1443,7 @@ void Editor::filmDialogs() {
                 r.quality = std::clamp((int)v["quality"].num(r.quality), 10, 100);
                 r.effort = std::clamp((int)v["effort"].num(settings()["film_careful"].boolean(false) ? FilmOrder::Best : FilmOrder::Good), 0, 4);
                 r.gentle = v["gentle"].boolean(false);
-                r.asGame = v["live"].boolean(false);
+                r.asGame = std::clamp((int)v["live"].num(0), 0, 2);
                 r.encoder = std::clamp((int)v["encoder"].num(0), 0, 2);
                 r.fps = std::clamp(v["fps"].num(0), 0.0, 240.0);
                 r.size = (int)v["size"].num(0);
@@ -1479,11 +1479,10 @@ void Editor::filmDialogs() {
             if (!dev.caps().rayQuery) r.rays = 0; else if (r.rays < 0) { r.rays = renderer.quality.rayLevel; r.rayParts = renderer.rayParts; }        // as the film looks here
             if (!onlySound) {
                 label("Render mode");
-                int live = r.asGame;
-                const char* modes[] = {"Classic (highest quality)", "Real-time (fast)"};
-                if (ImGui::Combo("##mode", &live, modes, 2)) r.asGame = live == 1;
+                const char* modes[] = {"Classic (highest quality)", "Real-time (cinematic)", "Real-time (as in the game, fastest)"};
+                ImGui::Combo("##mode", &r.asGame, modes, 3);
                 label(""); ImGui::PushTextWrapPos(0);
-                ImGui::TextDisabled("%s", T(r.asGame ? "Draws each frame once, as in a running game. The result matches the viewport." : "Combines many samples per frame for accurate motion blur, depth of field, and light."));
+                ImGui::TextDisabled("%s", r.asGame == 1 ? T("Draws like a running game, but with more samples, full-resolution rays, and larger shadow maps.") : r.asGame ? T("Draws each frame once, as in a running game. The result matches the viewport.") : T("Combines many samples per frame for accurate motion blur, depth of field, and light."));
                 ImGui::PopTextWrapPos();
             }
             if (ImGui::BeginTabBar("##what")) {
@@ -1600,7 +1599,7 @@ void Editor::filmDialogs() {
                     name = file + " " + std::to_string(n);
                 }
                 o.name = r.name; o.quality = r.quality; o.codec = codec; o.level = r.level; o.rays = r.rays; o.rayParts = r.rayParts;
-                o.effort = r.effort; o.gentle = r.gentle; o.live = r.asGame; o.encoder = r.encoder; o.fps = r.fps; o.sound = r.sound || onlySound; o.megabytes = mp4 && r.limit ? r.megabytes : 0;
+                o.effort = r.effort; o.gentle = r.gentle; o.live = r.asGame > 0; o.fine = r.asGame == 1; o.encoder = r.encoder; o.fps = r.fps; o.sound = r.sound || onlySound; o.megabytes = mp4 && r.limit ? r.megabytes : 0;
                 o.megabits = mp4 && r.rated && !r.limit ? r.megabits : 0; o.keys = r.keyEvery; o.soundKbit = r.soundKbit; o.deep = r.deep && codec != "h264"; o.care = r.care;
                 o.width = outW; o.height = outH;
                 o.resume = r.resume;

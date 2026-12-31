@@ -327,7 +327,7 @@ static int runApi(const std::string& path, const std::vector<std::string>& args,
 
 /** --film project.vxp name out.mp4 [--size 1920x1080] [--samples 16] [--careful] [--fps 30] [--shutter 180] [--quality 85] [--level 2] [--rays path] [--from 0] [--to 5] [--d3d12 …]: a film of a project as a video, without a window. */
 static int makeFilm(const std::vector<std::string>& args) {
-    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png|.jpg|.wav [--size 1920x1080] [--samples 16] [--render classic|realtime] [--effort draft|fast|good|best|all] [--gentle] [--fps 30] [--shutter 180] [--quality 85] [--bitrate 40] [--key-frames 2] [--bits 8|10] [--encoding fast|normal|slow] [--sound-bitrate 192] [--megabytes 0] [--encoder auto|card|processor] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png|jpg|wav] [--resume] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,rooms,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
+    if (args.size() < 3) { fprintf(stderr, "Usage: vxengine --film project.vxp name file.mp4|.mov|.webm|.mkv|.gif|.avi|.png|.jpg|.wav [--size 1920x1080] [--samples 16] [--render classic|realtime|preview] [--effort draft|fast|good|best|all] [--gentle] [--fps 30] [--shutter 180] [--quality 85] [--bitrate 40] [--key-frames 2] [--bits 8|10] [--encoding fast|normal|slow] [--sound-bitrate 192] [--megabytes 0] [--encoder auto|card|processor] [--codec h264|h265|av1|vp9|prores|ffv1|gif|avi|png|jpg|wav] [--resume] [--level 0-3] [--rays off|minimum|medium|high|ultra|path] [--ray-options haze,mirrors,glass,corners,soft_lamps,rooms,sun,lamps,reflections,light (-name: off)] [--from 0] [--to 5]\n"); return 2; }
     FilmOrder o;
     o.name = args[1];
     o.out = args[2];
@@ -347,7 +347,7 @@ static int makeFilm(const std::vector<std::string>& args) {
         else if (a == "--quality") o.quality = atoi(v.c_str());
         else if (a == "--codec") o.codec = v;
         else if (a == "--effort") o.effort = v == "draft" ? FilmOrder::Draft : v == "fast" ? FilmOrder::Fast : v == "best" ? FilmOrder::Best : v == "all" ? FilmOrder::All : FilmOrder::Good;
-        else if (a == "--render") { if (v != "classic" && v != "realtime") { fprintf(stderr, "--render: classic or realtime\n"); return 2; } o.live = v == "realtime"; }
+        else if (a == "--render") { if (v != "classic" && v != "realtime" && v != "preview") { fprintf(stderr, "--render: classic, realtime or preview\n"); return 2; } o.live = v != "classic"; o.fine = v == "realtime"; }
         else if (a == "--encoder") o.encoder = v == "card" ? 1 : v == "processor" ? 2 : 0;
         else if (a == "--megabytes") o.megabytes = atof(v.c_str());
         else if (a == "--bitrate") o.megabits = atof(v.c_str());
