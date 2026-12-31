@@ -67,6 +67,7 @@ public:
     int grownLast = -1;                     // which upscaler made the last picture
     int w = 0, h = 0, now = 0, lampAt = -2;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
+    int keptW = 0, keptH = 0;               // size of what the frames gather, larger with TSR
     gpu::Texture *depth = nullptr, *partDepth = nullptr, *manyDepth = nullptr, *manyColor = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *smallColor = nullptr, *smallDepth = nullptr, *smallMotion = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
     gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *lamp[2] = {}, *lampNew = nullptr, *lampCalm = nullptr, *lampMix = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *mirrorLast = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {}, *lens[4] = {}, *around[2] = {}, *aroundBlur[2] = {}, *aroundMips = nullptr, *flat = nullptr, *flatDepth = nullptr, *plain = nullptr, *edges = nullptr, *edgeWeights = nullptr;          // how much of the sun arrives, by rays; and how far away the thing is that takes it
@@ -259,7 +260,7 @@ private:
 
     void init();
     gpu::Texture* texture(int i, std::vector<TextureData>& t);
-    void makeTargets(ViewState& v, int w, int h, int outW, int outH);
+    void makeTargets(ViewState& v, int w, int h, int outW, int outH, int keptW, int keptH);
     void fill(Grow& g, gpu::BufUse use, const void* data, size_t size, uint32_t stride);
     Mesh& mesh(size_t i, MeshData& md);
     void simplify(std::vector<MeshData>& meshes);

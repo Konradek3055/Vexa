@@ -28,9 +28,11 @@ void Engine::holdFilm(const film::Film& f, double t, bool camera) {
                 env.remove("screen_width");
                 const float g = gravity;
                 const std::string smooth = fd.smoothedBy();
+                const int level = fd.smoothLevel;
                 applyEnvironment(env);
                 gravity = g;
                 if (!env.has("smoothing")) fd.smoothBy(smooth);
+                if (!env.has("smoothing_level")) fd.smoothLevel = level;
             }
             if (const auto c = k.curves.find("fade"); c != k.curves.end()) { std::vector<double> v; c->second.at(t, v); filmFade = (float)std::clamp(v.empty() ? 0.0 : v[0], 0.0, 1.0); } else filmFade = 0;
         }

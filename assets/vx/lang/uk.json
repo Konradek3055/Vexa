@@ -209,7 +209,6 @@
   "Show the \"Made with Vexa\" logo": "Показувати логотип «Made with Vexa»",
   "Upscaling": "Масштабування",
   "Automatic for the graphics card": "Автоматично для відеокарти",
-  "Include upscaler libraries (+140 MB)": "Додати бібліотеки масштабування (+140 МБ)",
   "Package: %s": "Пакет: %s",
   "Exporting%.*s": "Експортування%.*s",
   "Signed with your key. Keep a backup of the key: it is required to update the game.%s": "Підписано вашим ключем. Збережіть резервну копію ключа: він потрібен для оновлення гри.%s",
@@ -597,7 +596,6 @@
   "Ambient occlusion": "Затінення навколишнім середовищем",
   "Reflections": "Відбиття",
   "Anti-aliasing": "Згладжування",
-  "MSAA (4 points for shapes)": "MSAA (4 точки для форм)",
   "Destination: %s": "Місце збереження: %s",
   "Raise the version with every export": "Підвищувати версію з кожним експортом",
   "After an export the last number of the version and the build number become one higher.": "Після експорту останнє число версії та номер збірки збільшуються на один.",
@@ -605,7 +603,6 @@
   "TAA (several pictures)": "TAA (з кількох кадрів)",
   "SMAA (sharp)": "SMAA (чітке)",
   "FXAA (fast)": "FXAA (швидке)",
-  "SSAA (4 points per pixel)": "SSAA (4 точки на піксель)",
   "Sharpness": "Різкість",
   "Motion blur": "Розмиття руху",
   "Physics settings": "Параметри фізики",
@@ -1539,6 +1536,17 @@
   "Blender animation": "Анімація Blender",
   "Opens a .blend file as a film: models, movement, cameras and lights": "Відкриває файл .blend як фільм: моделі, рух, камери та світло",
   "Choose a .blend file…": "Вибрати файл .blend…",
-  "Drop a project file (.vxp) or a Blender file (.blend) here": "Перетягніть сюди файл проєкту (.vxp) або файл Blender (.blend)"
+  "Drop a project file (.vxp) or a Blender file (.blend) here": "Перетягніть сюди файл проєкту (.vxp) або файл Blender (.blend)",
+  "Frame generation": "Генерація кадрів",
+  "Adds frames between the rendered ones, using motion and depth. DLSS needs a GeForce RTX 40 or newer, FSR works on most cards. Requires Direct3D 12 and the upscaler libraries.": "Додає кадри між відрендереними на основі руху та глибини. DLSS потребує GeForce RTX 40 або новішої, FSR працює на більшості карт. Потрібні Direct3D 12 і бібліотеки масштабування.",
+  "Include upscaler libraries (+170 MB)": "Додати бібліотеки масштабування (+170 MB)",
+  "TSR (several pictures, finer than the screen)": "TSR (кілька кадрів, детальніше за екран)",
+  "MSAA (several points for shapes)": "MSAA (кілька вибірок для країв)",
+  "SSAA (several points per pixel)": "SSAA (кілька вибірок на піксель)",
+  "AA level": "Рівень AA",
+  "How many frames make up the picture": "Зі скількох кадрів складається зображення",
+  "How many points are gathered for each pixel": "Скільки вибірок накопичується на піксель",
+  "How far along an edge is searched": "Як далеко відстежується край",
+  "How many points each pixel has": "Скільки вибірок має кожен піксель"
  }
 }

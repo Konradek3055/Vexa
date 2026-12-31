@@ -38,8 +38,8 @@ const char* COLLIDER_NAMES[] = {"Automatic", "Box", "Sphere", "Capsule", "Convex
 const char* PATTERNS[] = {"", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles", "Stone", "Concrete", "Metal"};
 const char* PATTERN_NAMES[] = {"(none)", "Checker", "Grid", "Noise", "Stripes", "Bricks", "Wood", "Tiles", "Stone", "Concrete", "Metal plates"};
 const char* TONES[] = {"agx", "aces"};
-const char* SMOOTHERS[] = {"taa", "msaa", "smaa", "fxaa", "ssaa", "off"};
-const char* SMOOTHER_NAMES[] = {"TAA (several pictures)", "MSAA (4 points for shapes)", "SMAA (sharp)", "FXAA (fast)", "SSAA (4 points per pixel)", "Off"};
+const char* SMOOTHERS[] = {"taa", "tsr", "msaa", "smaa", "fxaa", "ssaa", "off"};
+const char* SMOOTHER_NAMES[] = {"TAA (several pictures)", "TSR (several pictures, finer than the screen)", "MSAA (several points for shapes)", "SMAA (sharp)", "FXAA (fast)", "SSAA (several points per pixel)", "Off"};
 const char* TONE_NAMES[] = {"AgX (natural)", "ACES (film)"};
 const char* LIGHTS[] = {"point", "spot"};
 const char* LIGHT_NAMES[] = {"Point", "Spot"};
@@ -675,8 +675,19 @@ void Editor::worldSettings() {
         ch |= floatRow("Vignette", env, "vignette", 0, 0.01f, 0, 1);
         ch |= floatRow("Film grain", env, "grain", 0, 0.001f, 0, 0.2f, "%.3f");
         if (env["smoothing"].isBool()) env.set("smoothing", env["smoothing"].boolean() ? "taa" : "off");         // as older projects have it
-        ch |= comboRow("Anti-aliasing", env, "smoothing", SMOOTHERS, SMOOTHER_NAMES, 6, "taa");
-        if (env["smoothing"].str("taa") == "taa") ch |= floatRow("Sharpness", env, "sharpness", 0.6f, 0.01f, 0, 1);
+        ch |= comboRow("Anti-aliasing", env, "smoothing", SMOOTHERS, SMOOTHER_NAMES, 7, "taa");
+        if (const std::string by = env["smoothing"].str("taa"); by != "off") {
+            // a slider that only stops at 2x, 4x, 8x and 16x; what stands there when nobody chose is the usual one
+            const int usual = by == "taa" ? 3 : by == "msaa" || by == "ssaa" ? 1 : 2, kept = (int)env["smoothing_level"].num(0);
+            int at = usual;
+            for (int i = 0; i < 4; i++) if (kept == 2 << i) at = i;
+            label("AA level");
+            char shown[8];
+            snprintf(shown, sizeof shown, "%dx", 2 << at);
+            if (ImGui::SliderInt("##smoothing_level", &at, 0, 3, shown, ImGuiSliderFlags_NoInput)) { env.set("smoothing_level", (double)(2 << std::clamp(at, 0, 3))); ch = true; }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", by == "taa" ? T("How many frames make up the picture") : by == "tsr" ? T("How many points are gathered for each pixel") : by == "fxaa" || by == "smaa" ? T("How far along an edge is searched") : T("How many points each pixel has"));
+        }
+        if (const std::string by = env["smoothing"].str("taa"); by == "taa" || by == "tsr") ch |= floatRow("Sharpness", env, "sharpness", 0.6f, 0.01f, 0, 1);
         ch |= floatRow("Motion blur", env, "motion_blur", 0, 0.01f, 0, 1);
         ch |= floatRow("Aperture", env, "focus_blur", 0, 0.01f, 0, 1);
         if (env["focus_blur"].num(0) > 0) ch |= floatRow("Focus distance (m)", env, "focus", 5, 0.05f, 0.1f, 1000);

@@ -14,6 +14,7 @@
 
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_helpers.h>
+#include <nvsdk_ngx_helpers_dlssg_d3d.h>
 
 namespace vxe::gpu {
 
@@ -54,6 +55,7 @@ std::unique_ptr<Dlss12> Dlss12::open(ID3D12Device* d, const std::wstring& librar
     return o;
 }
 Dlss12::~Dlss12() {
+    if (middle) NVSDK_NGX_D3D12_DestroyParameters((NVSDK_NGX_Parameter*)middle);
     if (parameters) NVSDK_NGX_D3D12_DestroyParameters((NVSDK_NGX_Parameter*)parameters);
     if (dev) NVSDK_NGX_D3D12_Shutdown1(dev);
 }
@@ -90,6 +92,50 @@ bool Dlss12::run(void* f, const Upscale& d, const Upscale12& r, ID3D12GraphicsCo
     e.InFrameTimeDeltaInMsec = std::clamp(d.seconds * 1000, 1.0f, 200.0f);
     const NVSDK_NGX_Result q = NGX_D3D12_EVALUATE_DLSS_EXT(list, (NVSDK_NGX_Handle*)f, (NVSDK_NGX_Parameter*)parameters, &e);
     if (NVSDK_NGX_FAILED(q)) { say("DLSS stopped (" + code(q) + ")"); return false; }
+    return true;
+}
+
+int Dlss12::most(std::string& why) {
+    auto* p = (NVSDK_NGX_Parameter*)parameters;
+    int can = 0, old = 0;
+    unsigned many = 0;
+    p->Get(NVSDK_NGX_Parameter_FrameGeneration_Available, &can);
+    p->Get(NVSDK_NGX_Parameter_FrameGeneration_NeedsUpdatedDriver, &old);
+    if (!can) { why = old ? "DLSS frame generation needs a newer driver of the graphics card" : "DLSS frame generation needs a GeForce RTX 40 or newer, and hardware-accelerated GPU scheduling of Windows"; return 0; }
+    if (NVSDK_NGX_FAILED(p->Get(NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax, &many)) || many < 1) many = 1;
+    return std::min((int)many, MOST_BETWEEN) + 1;
+}
+void* Dlss12::makeBetween(ID3D12GraphicsCommandList* list, int w, int h, int sceneW, int sceneH) {
+    if (!middle && NVSDK_NGX_FAILED(NVSDK_NGX_D3D12_AllocateParameters((NVSDK_NGX_Parameter**)&middle))) { middle = nullptr; return nullptr; }
+    NVSDK_NGX_DLSSG_Create_Params c = {};
+    c.Width = (unsigned)w; c.Height = (unsigned)h;
+    c.NativeBackbufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+    c.RenderWidth = (unsigned)sceneW; c.RenderHeight = (unsigned)sceneH;
+    NVSDK_NGX_Handle* f = nullptr;
+    const NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSSG(list, 1, 1, &f, (NVSDK_NGX_Parameter*)middle, &c);
+    if (NVSDK_NGX_FAILED(r)) { say("DLSS frame generation does not start with this size (" + code(r) + ")"); return nullptr; }
+    return f;
+}
+bool Dlss12::between(void* f, int count, const Betweens& d, const Between12& r, ID3D12GraphicsCommandList* list, bool reset, std::string& why) {
+    for (int i = 0; i < count; i++) {
+        NVSDK_NGX_D3D12_DLSSG_Eval_Params e = {};
+        e.pBackbuffer = r.shown; e.pDepth = r.depth; e.pMVecs = r.motion; e.pHudless = r.plain; e.pOutputInterpFrame = r.out[i];
+        NVSDK_NGX_DLSSG_Opt_Eval_Params o = {};
+        o.multiFrameCount = (unsigned)count; o.multiFrameIndex = (unsigned)i + 1;
+        // our columns with points on the right lie in memory as rows with points on the left do
+        memcpy(o.cameraViewToClip, d.viewToClip, 64); memcpy(o.clipToCameraView, d.clipToView, 64);
+        memcpy(o.clipToPrevClip, d.clipToLast, 64); memcpy(o.prevClipToClip, d.lastToClip, 64);
+        for (int k = 0; k < 4; k++) o.clipToLensClip[k][k] = 1;
+        o.jitterOffset[0] = d.jitterX; o.jitterOffset[1] = d.jitterY;
+        o.mvecScale[0] = -(float)d.w; o.mvecScale[1] = -(float)d.h;          // ours point from the last frame to this one
+        for (int k = 0; k < 3; k++) { o.cameraPos[k] = d.at[k]; o.cameraUp[k] = d.up[k]; o.cameraRight[k] = d.right[k]; o.cameraFwd[k] = d.ahead[k]; }
+        o.cameraNear = d.nearPlane; o.cameraFar = 1e6f; o.cameraFOV = d.fov; o.cameraAspectRatio = d.aspect;
+        o.depthInverted = true; o.cameraMotionIncluded = true;
+        o.reset = reset;
+        o.mvecsSubrectSize = o.depthSubrectSize = {(unsigned)d.w, (unsigned)d.h};
+        const NVSDK_NGX_Result q = NGX_D3D12_EVALUATE_DLSSG(list, (NVSDK_NGX_Handle*)f, (NVSDK_NGX_Parameter*)middle, &e, &o);
+        if (NVSDK_NGX_FAILED(q)) { why = "DLSS frame generation stopped (" + code(q) + ")"; return false; }
+    }
     return true;
 }
 

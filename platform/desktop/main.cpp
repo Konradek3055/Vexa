@@ -212,6 +212,13 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         if (glfwWindowShouldClose(win)) return 0;
         snd.open(&eng.mixer());
     }
+    eng.mostBetween = [&dev](int by) { return dev->most((gpu::Between)by); };
+    if (const std::string by = proj["settings"]["frame_generation"].str("off"); by != "off" && !eng.frameData().between) {
+        const gpu::Between b = by == "dlss" || (by == "auto" && dev->most(gpu::Between::DLSS)) ? gpu::Between::DLSS : gpu::Between::FSR;
+        if (const int most = dev->most(b)) eng.betweenFrames((int)b, std::clamp((int)proj["settings"]["frame_generation_times"].num(2), 2, most));
+    }
+    long long picturesSeen = 0;
+    double picturesTime = 0;
     auto last = std::chrono::steady_clock::now();
     bool full = false, wantFull = look.fullscreen;
     int wx = 100, wy = 100, ww = 1280, wh = 720;
@@ -271,6 +278,8 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
             dev->resize(fbw, fbh);
             r.follow(eng.frameData(), view);
             r.pace(dt, keep);
+            dev->between((gpu::Between)eng.frameData().between, eng.frameData().betweenTimes);
+            if ((picturesTime += dt) > 0.5) { const long long n = dev->shownPictures(); if (n >= picturesSeen) eng.shownFps = (float)((double)(n - picturesSeen) / picturesTime); picturesSeen = n; picturesTime = 0; }
             if (dev->begin()) { r.draw(view, own, eng.frameData(), eng.meshes(), eng.textures(), dev->backbuffer()); dev->end(true); }
         } else glfwWaitEventsTimeout(0.1);
         for (auto& m : dev->messages) fprintf(stderr, "Graphics: %s\n", m.c_str());

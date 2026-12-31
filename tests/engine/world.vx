@@ -26,6 +26,16 @@ def start():
     fire = spawn("fire", 900, 60, 5, effect_size=2)
     burst("explosion", 900, 60, 9, size=2, color="#403020")
     check(fire.effect == "fire" and fire.effect_size == 2 and not fire.visible, "effects")
+    check([smoothing(how, 0.5, level=n) for how in ("taa", "tsr", "msaa", "smaa", "fxaa", "ssaa") for n in (2, 4, 8, 16)][::4] == ["taa", "tsr", "msaa", "smaa", "fxaa", "ssaa"], "smoothing")
+    wrong = 0
+    for f in (lambda: smoothing("taa", 0.5, 3), lambda: smoothing("blur"), lambda: frame_generation("other"), lambda: frame_generation("fsr", 0), lambda: most_frame_generation("vexa")):
+        try:
+            f()
+        except ValueError:
+            wrong += 1
+    check(wrong == 5, "smoothing and frame_generation refuse what they do not know")
+    check(most_frame_generation("dlss") == 0 and most_frame_generation("fsr") == 0 and frame_generation("dlss", times=4) == 1 and frame_generation("off") == 1 and shown_fps() >= 0, "frame_generation without a window")
+    smoothing("taa")
     fog(None)
     sky_picture("there_is_none.hdr")
     ground.shadow_catcher = True

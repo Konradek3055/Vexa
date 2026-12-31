@@ -257,14 +257,30 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
 * `"fog": null` in the environment of a scene, or `fog(None)`: no fog.
 * Shallow water draws a net of sunlight on the ground under it (from the quality *Medium* on).
 * Effects of the picture: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)` (with `far=True` also on what is kilometres away: `haze(0.00005, falloff=0.0002, far=True)` is a clear day from an aircraft), `clouds(0.5)`, `reflections(1)`,
-  `smoothing("taa" | "msaa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness=0.6)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
+  `smoothing("taa" | "tsr" | "msaa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness=0.6, level=8)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
 * The look of a film: `look("cinema" | "blockbuster" | "golden" | "nordic" | "faded" | "bleach" | "noir" | "night" | "vivid", strength)` colours the finished picture, also with a table
   of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the
   red light that film gets around bright things. In the editor: *World → Cinematic effects*, with *Apply cinematic preset* for all of it at once; films can change them over time.
 * Smooth edges: `smoothing("taa")` gathers several frames (the best for thin things and for noise of light and rays, and what the upscalers need), `"smaa"` looks for the edges of one
-  picture and keeps everything else as sharp as it was drawn, `"fxaa"` does that quickly for weak devices, `"ssaa"` draws four points for each pixel (slow, and nothing smears), `"off"` leaves
-  every pixel as it is. `True` and `False` still mean `"taa"` and `"off"`. `"msaa"` keeps four points of the shapes in each pixel, but works out the light only once for each thing in it: clean edges for a part
+  picture and keeps everything else as sharp as it was drawn, `"fxaa"` does that quickly for weak devices, `"ssaa"` draws several points for each pixel (slow, and nothing smears), `"off"` leaves
+  every pixel as it is. `True` and `False` still mean `"taa"` and `"off"`. `"msaa"` keeps several points of the shapes in each pixel, but works out the light only once for each thing in it: clean edges for a part
   of the price of `"ssaa"`. What is not a shape (holes in leaves, letters, panes) is smoothed as with `"smaa"`; shadows and reflections stay those of whole pixels.
+  `"tsr"` gathers frames like `"taa"`, but into a picture that is finer than the window, and brings it down at the end: the sharpest of those that gather, for more memory of the graphics card.
+* How much of it: `level` is 2, 4, 8 or 16 (without it: 16 for `"taa"`, 8 for `"tsr"`, `"smaa"` and `"fxaa"`, 4 for `"msaa"` and `"ssaa"`). In the editor: *AA level*. It means something else for each way:
+
+  | | 2x … 16x |
+  |---|---|
+  | `"taa"` | how many frames, each a little aside, make up the picture. Fewer: less smear behind what moves, more: calmer |
+  | `"tsr"` | how many points are gathered for each pixel, in a picture that is up to twice as wide and high |
+  | `"msaa"` | how many points of the shapes a pixel has. Graphics cards go up to 8, some phones to 4; 16 is 8 points in a picture 1.41 times as wide and high. What a card does not have becomes the next lower one |
+  | `"ssaa"` | how many points of the whole picture are worked out for a pixel. 16 is 4 times the width and the height, at most 7680 points wide |
+  | `"fxaa"`, `"smaa"` | how far along an edge its ends are searched: more makes long, nearly level edges smoother |
+* Frame generation: `frame_generation("fsr" | "dlss" | "off", times=2)` shows pictures between the frames of the game. The libraries of AMD and NVIDIA work them out from two frames, their
+  depth and the motion of everything in them; the 2D (letters, menus) is drawn anew on top of them, so it stays sharp. `most_frame_generation("dlss")` says how many pictures for each frame
+  the graphics card can show, 0 when it does not work here: DLSS needs a GeForce RTX 40 (2) or 50 (more), and a Vexa that was built with it (`docs/DLSS.md`); FSR does 2 on most cards with
+  Direct3D 12. It gives back what it does, 1 means nothing. `shown_fps()` counts the pictures in the window. In the editor: Export → *Frame generation* (Windows), so that a game has it without
+  a line of script. It works in the window of a game, not in the view of the editor. The game itself does not get faster by it, and answers the hand a little later, since a frame has to wait for the
+  picture before it: use it when the game already does 50 to 60 frames.
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
 * `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames; at the full size it only smooths (with DLSS that is DLAA), up to 2 it draws more than is shown. More points than the
   picture has are brought down first. Vexa's own works everywhere, Snapdragon GSR 2 (Qualcomm, the cheapest one, only on phones), FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.

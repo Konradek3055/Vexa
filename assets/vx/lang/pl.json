@@ -210,7 +210,6 @@
   "Show the \"Made with Vexa\" logo": "Pokaż logo „Made with Vexa”",
   "Upscaling": "Skalowanie obrazu",
   "Automatic for the graphics card": "Automatycznie dla karty graficznej",
-  "Include upscaler libraries (+140 MB)": "Dołącz biblioteki skalowania obrazu (+140 MB)",
   "Package: %s": "Pakiet: %s",
   "Exporting%.*s": "Eksportowanie%.*s",
   "Signed with your key. Keep a backup of the key: it is required to update the game.%s": "Podpisano Twoim kluczem. Zachowaj kopię zapasową klucza: jest wymagany do aktualizacji gry.%s",
@@ -598,7 +597,6 @@
   "Ambient occlusion": "Okluzja otoczenia",
   "Reflections": "Odbicia",
   "Anti-aliasing": "Antyaliasing",
-  "MSAA (4 points for shapes)": "MSAA (4 punkty dla kształtów)",
   "Destination: %s": "Miejsce zapisu: %s",
   "Raise the version with every export": "Podnoś wersję przy każdym eksporcie",
   "After an export the last number of the version and the build number become one higher.": "Po eksporcie ostatnia cyfra wersji i numer kompilacji rosną o jeden.",
@@ -606,7 +604,6 @@
   "TAA (several pictures)": "TAA (z kilku klatek)",
   "SMAA (sharp)": "SMAA (ostry)",
   "FXAA (fast)": "FXAA (szybki)",
-  "SSAA (4 points per pixel)": "SSAA (4 punkty na piksel)",
   "Sharpness": "Ostrość",
   "Motion blur": "Rozmycie ruchu",
   "Physics settings": "Ustawienia fizyki",
@@ -1539,6 +1536,17 @@
   "Blender animation": "Animacja z Blendera",
   "Opens a .blend file as a film: models, movement, cameras and lights": "Otwiera plik .blend jako film: modele, ruch, kamery i światła",
   "Choose a .blend file…": "Wybierz plik .blend…",
-  "Drop a project file (.vxp) or a Blender file (.blend) here": "Upuść tutaj plik projektu (.vxp) lub plik Blendera (.blend)"
+  "Drop a project file (.vxp) or a Blender file (.blend) here": "Upuść tutaj plik projektu (.vxp) lub plik Blendera (.blend)",
+  "Frame generation": "Generowanie klatek",
+  "Adds frames between the rendered ones, using motion and depth. DLSS needs a GeForce RTX 40 or newer, FSR works on most cards. Requires Direct3D 12 and the upscaler libraries.": "Dodaje klatki między wyrenderowanymi, korzystając z ruchu i głębi. DLSS wymaga karty GeForce RTX 40 lub nowszej, FSR działa na większości kart. Wymaga Direct3D 12 i bibliotek skalowania.",
+  "Include upscaler libraries (+170 MB)": "Dołącz biblioteki skalowania (+170 MB)",
+  "TSR (several pictures, finer than the screen)": "TSR (kilka klatek, dokładniej niż ekran)",
+  "MSAA (several points for shapes)": "MSAA (kilka próbek krawędzi)",
+  "SSAA (several points per pixel)": "SSAA (kilka próbek na piksel)",
+  "AA level": "Poziom AA",
+  "How many frames make up the picture": "Z ilu klatek powstaje obraz",
+  "How many points are gathered for each pixel": "Ile próbek zbieranych jest na każdy piksel",
+  "How far along an edge is searched": "Jak daleko śledzona jest krawędź",
+  "How many points each pixel has": "Ile próbek ma każdy piksel"
  }
 }

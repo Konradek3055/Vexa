@@ -110,7 +110,7 @@ struct Canvas {
     std::vector<Batch2D> batches;
 };
 
-/** Smooth edges without the pictures before: none, looked for quickly (FXAA), looked for well (SMAA), four points for each pixel (SSAA), four points for the shapes but one light for each thing in a pixel (MSAA). */
+/** Smooth edges without the pictures before: none, looked for quickly (FXAA), looked for well (SMAA), several points for each pixel (SSAA), several points for the shapes but one light for each thing in a pixel (MSAA). */
 enum class Edges : uint8_t { Off, Fast, Good, Many, Shapes };
 
 /** Everything the renderer needs to draw a frame. */
@@ -178,7 +178,12 @@ struct FrameData {
     float sceneSize = 0;                    // how much of the size of the picture the scene is drawn in, 0 the same
     bool smooth = true;                     // temporal anti-aliasing
     Edges edges = Edges::Off;               // without it: what one picture alone can do for its edges
-    /** "taa", "msaa", "smaa", "fxaa", "ssaa" or "off"; false: no such name. */
+    bool finer = false;                     // with smooth: what is gathered is kept in more points than the screen has (TSR)
+    /** 2, 4, 8 or 16: points for a pixel (MSAA, SSAA), pictures or points that are gathered for it (TAA, TSR), how far an edge is followed (FXAA, SMAA); 0 the usual for each. */
+    int smoothLevel = 0;
+    int level(int usual) const { return smoothLevel > 0 ? smoothLevel : usual; }
+    int between = 0, betweenTimes = 1;      // pictures between the frames (gpu::Between), and how many are shown for each frame
+    /** "taa", "tsr", "msaa", "smaa", "fxaa", "ssaa" or "off"; false: no such name. */
     bool smoothBy(const std::string& name);
     const char* smoothedBy() const;
     float shiftX = 0, shiftY = 0;           // without it: moves the picture by a part of itself (−1…1 is all of it); films take many shifted pictures for one
@@ -262,6 +267,7 @@ public:
     /** One frame: dt in seconds, screen size in pixels. */
     void frame(float dt, int width, int height, const Input& in);
     const FrameData& frameData() const { return fd; }
+    void betweenFrames(int by, int times) { fd.between = by; fd.betweenTimes = times; }
     const std::string& error() const { return err; }
     const std::vector<std::string>& log() const { return logLines; }
     /** Sound events since the last read (e.g. "sfx:jump", "tone:440:0.2:square", "music:123:0.8"). */
@@ -274,6 +280,9 @@ public:
     std::pair<int, int> loadingNow() const;
     /** Does the game want the whole screen? -1: it has not said anything since the last time. The window tells back what it is. */
     int takeFullscreen() { return std::exchange(askFull, -1); }
+    /** The program around the game says what the graphics card can: pictures shown for one frame at most with a gpu::Between; and how many a second the window shows. */
+    std::function<int(int)> mostBetween;
+    float shownFps = 0;
     void tellFullscreen(bool on) { isFull = on; }
     std::vector<MeshData>& meshes() { return meshList; }
     std::vector<TextureData>& textures() { return texList; }

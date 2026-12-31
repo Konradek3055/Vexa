@@ -16,6 +16,27 @@
 #include "../src/app/project.h"
 #include "../src/render/scene.h"
 
+#ifdef _WIN32                           // last: it has names of its own for everything
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#ifdef _WIN32
+/** A window that takes nothing away from whoever works at the computer: for what only shows in one. */
+static HWND openWindow(int w, int h) {
+    WNDCLASSA c = {};
+    c.lpfnWndProc = DefWindowProcA; c.hInstance = GetModuleHandleA(nullptr); c.lpszClassName = "vexa shot";
+    RegisterClassA(&c);
+    RECT r = {0, 0, w, h};
+    AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION, FALSE);
+    HWND win = CreateWindowExA(WS_EX_NOACTIVATE, "vexa shot", "Vexa: test", WS_OVERLAPPED | WS_CAPTION, 40, 40, r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);
+    ShowWindow(win, SW_SHOWNOACTIVATE);
+    return win;
+}
+#endif
+
 /** A player that never sits still: walks about, jumps, touches different places of the screen. */
 static vxe::Input player(int i, int w, int h) {
     vxe::Input in;
@@ -36,6 +57,14 @@ static int convertFile(const std::string& from, const std::string& to) {
     f.write((const char*)r.glb.data(), (std::streamsize)r.glb.size());
     printf("%zu bytes%s\n", r.glb.size(), r.byBlender ? " by Blender" : "");
     return f ? 0 : 1;
+}
+
+static void save(const std::string& name, const std::vector<uint8_t>& px, int w, int h) {
+    std::ofstream f(name, std::ios::binary);
+    f << "P6\n" << w << " " << h << "\n255\n";
+    std::string rgb((size_t)w * (size_t)h * 3, 0);
+    for (size_t k = 0; k < (size_t)w * (size_t)h; k++) for (int c = 0; c < 3; c++) rgb[k * 3 + (size_t)c] = (char)px[k * 4 + (size_t)c];
+    f << rgb;
 }
 
 static int run(int argc, char** argv) {
@@ -119,6 +148,11 @@ static int run(int argc, char** argv) {
     o.api = api == "vulkan" ? vxe::gpu::Api::Vulkan : api == "d3d12" ? vxe::gpu::Api::D3D12 : api == "d3d11" ? vxe::gpu::Api::D3D11 : vxe::gpu::Api::Auto;
     o.debug = getenv("VXE_GPU_DEBUG") != nullptr;
     o.software = getenv("VXE_GPU_SOFTWARE") != nullptr;
+    // VXE_BETWEEN=fsr or dlss:4: the frames go to a window, with pictures of a library between them
+    const std::string middle = getenv("VXE_BETWEEN") ? getenv("VXE_BETWEEN") : "";
+#ifdef _WIN32
+    if (!middle.empty()) o.window = {openWindow(W, H), W, H, {}, {}};
+#endif
     auto dev = vxe::gpu::create(o, err);
     if (!dev) { fprintf(stderr, "No graphics: %s\n", err.c_str()); return 1; }
     fprintf(stderr, "%s, %s, %s\n", vxe::gpu::apiName(dev->api()), dev->caps().device.c_str(), dev->caps().rayQuery ? "rays" : "no rays");
@@ -141,6 +175,8 @@ static int run(int argc, char** argv) {
         std::vector<float> sum;
         if (mean) r.exact = true;
         const auto t0 = std::chrono::steady_clock::now();
+        auto halfTime = t0;
+        long long halfPictures = 0;
         if (getenv("VXE_ROOM")) eng.frame(1.0f / 60, W, H, vxe::Input());
         if (!r.patient) {
             if (!getenv("VXE_ROOM")) eng.frame(1.0f / 60, W, H, vxe::Input());
@@ -151,10 +187,31 @@ static int run(int argc, char** argv) {
         for (int i = 1; i <= frames; i++) {
             if (!r.patient && i % 60 == 0) fprintf(stderr, "frame %d: pictures %zu MB\n", i, r.used() >> 20);
             eng.frame(1.0f / 60, W, H, fuzz ? player(i, W, H) : vxe::Input());
+            if (!middle.empty()) {
+#ifdef _WIN32
+                for (MSG m; PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE);) DispatchMessageA(&m);
+#endif
+                const vxe::gpu::Between by = middle.rfind("dlss", 0) == 0 ? vxe::gpu::Between::DLSS : middle.rfind("fsr", 0) == 0 ? vxe::gpu::Between::FSR : vxe::gpu::Between::Off;
+                const int times = middle.find(':') != std::string::npos ? atoi(middle.c_str() + middle.find(':') + 1) : 2;
+                if (i == 1) fprintf(stderr, "%s: %d pictures for a frame at most %s\n", by == vxe::gpu::Between::Off ? "no frame generation" : dev->name(by).c_str(), dev->most(by), dev->why(by).c_str());
+                dev->between(by, times);
+                eng.betweenFrames((int)by, times);
+                if (i == frames / 2) { halfPictures = dev->shownPictures(); halfTime = std::chrono::steady_clock::now(); }
+            }
             if (!dev->begin()) continue;
             r.follow(eng.frameData(), view);             // what the game itself asked for
-            r.draw(view, assets, eng.frameData(), eng.meshes(), eng.textures(), target);
-            dev->end();
+            r.draw(view, assets, eng.frameData(), eng.meshes(), eng.textures(), middle.empty() ? target : dev->backbuffer());
+            dev->end(middle.empty());
+            if (!middle.empty() && (i == frames || eng.wantsQuit()) && i > frames / 2) { const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - halfTime).count(); fprintf(stderr, "%.1f frames, %.1f pictures in a second\n", (i - frames / 2) / s, (double)(dev->shownPictures() - halfPictures) / s); }
+            if (!middle.empty() && ((i % every == 0 && i >= late) || i == frames)) {
+                if (vxe::gpu::Texture* t = dev->lastBetween()) {
+                    std::vector<uint8_t> px;
+                    dev->wait();
+                    if (dev->read(t, px)) save(std::string(argv[2]) + "_" + std::to_string(i) + "_between.ppm", px, W, H);
+                } else fprintf(stderr, "frame %d: nothing between\n", i);
+                if (eng.wantsQuit()) break;
+                continue;
+            }
             if (mean && i > frames - mean) {
                 std::vector<uint8_t> px;
                 if (!dev->read(target, px)) return 1;

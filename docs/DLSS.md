@@ -25,4 +25,11 @@ variable*, name `DLSS_LICENCE`, value `accepted`. From the next build on the Win
 | Pass the library on only inside a program, unchanged, under terms that protect NVIDIA as much as its own | The licence text goes along as `NVIDIA-DLSS-LICENSE.txt` |
 | Not for the SDK itself to be put under an open source licence | It stays outside of the repository |
 
+## Frame generation
+
+`nvngx_dlssg.dll` of the same SDK makes pictures between the frames (`frame_generation("dlss", times=2)`, see `docs/VXENGINE.md`). It needs a GeForce RTX 40 or newer, *Hardware-accelerated GPU
+scheduling* switched on in Windows and Direct3D 12; how many pictures a card can add is asked of the library, not guessed from its name. Two things are not in the engine: NVIDIA Reflex, so the
+latency is that of the queue of the engine, and the display metering of the RTX 50, so the engine itself spaces the pictures evenly. More than 2 for each frame has not been tried by the authors
+on a real RTX 50.
+
 This is a summary by the authors of Vexa, not legal advice; the text of NVIDIA counts.

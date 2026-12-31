@@ -287,6 +287,7 @@ public:
         cap.depthClamp = have.depthClamp;
         for (uint32_t i = 0; i < memProps.memoryHeapCount; i++) if (memProps.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) cap.memory = std::max(cap.memory, (size_t)memProps.memoryHeaps[i].size);
         cap.maxTexture = (int)props.limits.maxImageDimension2D;
+        { const auto n = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts & props.limits.sampledImageColorSampleCounts; cap.maxSamples = n & VK_SAMPLE_COUNT_8_BIT ? 8 : 4; }
         cap.maxAnisotropy = have.samplerAnisotropy ? std::min(16.0f, props.limits.maxSamplerAnisotropy) : 1;
         const float prio = 1;
         VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, family, 1, &prio};

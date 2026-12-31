@@ -209,7 +209,6 @@
   "Show the \"Made with Vexa\" logo": "Mostrar el logotipo «Made with Vexa»",
   "Upscaling": "Reescalado",
   "Automatic for the graphics card": "Automático según la tarjeta gráfica",
-  "Include upscaler libraries (+140 MB)": "Incluir bibliotecas de reescalado (+140 MB)",
   "Package: %s": "Paquete: %s",
   "Exporting%.*s": "Exportando%.*s",
   "Signed with your key. Keep a backup of the key: it is required to update the game.%s": "Firmado con su clave. Guarde una copia de la clave: es necesaria para actualizar el juego.%s",
@@ -597,7 +596,6 @@
   "Ambient occlusion": "Oclusión ambiental",
   "Reflections": "Reflejos",
   "Anti-aliasing": "Antialiasing",
-  "MSAA (4 points for shapes)": "MSAA (4 puntos para las formas)",
   "Destination: %s": "Destino: %s",
   "Raise the version with every export": "Aumentar la versión en cada exportación",
   "After an export the last number of the version and the build number become one higher.": "Tras exportar, el último número de la versión y el número de compilación aumentan en uno.",
@@ -605,7 +603,6 @@
   "TAA (several pictures)": "TAA (varios fotogramas)",
   "SMAA (sharp)": "SMAA (nítido)",
   "FXAA (fast)": "FXAA (rápido)",
-  "SSAA (4 points per pixel)": "SSAA (4 puntos por píxel)",
   "Sharpness": "Nitidez",
   "Motion blur": "Desenfoque de movimiento",
   "Physics settings": "Ajustes de física",
@@ -1539,6 +1536,17 @@
   "Blender animation": "Animación de Blender",
   "Opens a .blend file as a film: models, movement, cameras and lights": "Abre un archivo .blend como película: modelos, movimiento, cámaras y luces",
   "Choose a .blend file…": "Elegir un archivo .blend…",
-  "Drop a project file (.vxp) or a Blender file (.blend) here": "Suelte aquí un archivo de proyecto (.vxp) o de Blender (.blend)"
+  "Drop a project file (.vxp) or a Blender file (.blend) here": "Suelte aquí un archivo de proyecto (.vxp) o de Blender (.blend)",
+  "Frame generation": "Generación de fotogramas",
+  "Adds frames between the rendered ones, using motion and depth. DLSS needs a GeForce RTX 40 or newer, FSR works on most cards. Requires Direct3D 12 and the upscaler libraries.": "Añade fotogramas entre los renderizados a partir del movimiento y la profundidad. DLSS requiere una GeForce RTX 40 o posterior; FSR funciona en la mayoría de las tarjetas. Requiere Direct3D 12 y las bibliotecas de escalado.",
+  "Include upscaler libraries (+170 MB)": "Incluir bibliotecas de escalado (+170 MB)",
+  "TSR (several pictures, finer than the screen)": "TSR (varios fotogramas, más fino que la pantalla)",
+  "MSAA (several points for shapes)": "MSAA (varias muestras para los bordes)",
+  "SSAA (several points per pixel)": "SSAA (varias muestras por píxel)",
+  "AA level": "Nivel de AA",
+  "How many frames make up the picture": "Número de fotogramas que forman la imagen",
+  "How many points are gathered for each pixel": "Número de muestras acumuladas por píxel",
+  "How far along an edge is searched": "Hasta qué distancia se sigue un borde",
+  "How many points each pixel has": "Número de muestras de cada píxel"
  }
 }

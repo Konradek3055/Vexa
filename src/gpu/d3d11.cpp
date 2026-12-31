@@ -129,6 +129,7 @@ public:
         cap.maxTexture = 16384;
         cap.memory = desc.DedicatedVideoMemory ? desc.DedicatedVideoMemory : desc.SharedSystemMemory / 2;
         cap.maxAnisotropy = 16;
+        { UINT a = 0, b = 0; cap.maxSamples = SUCCEEDED(dev->CheckMultisampleQualityLevels(DXGI_FORMAT_R16G16B16A16_FLOAT, 8, &a)) && a && SUCCEEDED(dev->CheckMultisampleQualityLevels(DXGI_FORMAT_D32_FLOAT, 8, &b)) && b ? 8 : 4; }
         if (o.debug) {
             dev.As(&info);
             if (!info) messages.push_back("the Direct3D 11 debug layer is not installed");

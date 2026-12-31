@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "between_d3d12.h"
 #include "gpu.h"
 
 namespace vxe::gpu {
@@ -26,6 +27,14 @@ public:
     bool run(Upscaler u, const Upscale& d, const Upscale12& r, ID3D12GraphicsCommandList* list, const std::function<void(std::function<void()>)>& later);
     /** The picture goes away, and what was remembered for it. */
     void forget(uint32_t picture, const std::function<void(std::function<void()>)>& later);
+
+    int most(Between b);
+    std::string name(Between b);
+    std::string why(Between b);
+    /** Records the work for `want` pictures between the last frame and this one; how many of them it was. `format`: DXGI_FORMAT of the picture. */
+    int between(Between b, int want, const Betweens& d, int w, int h, const Between12& r, ID3D12GraphicsCommandList* list, const std::function<void(std::function<void()>)>& later);
+    /** Nothing of the frames before is needed any more, nor the memory for it. */
+    void stopBetween(const std::function<void(std::function<void()>)>& later);
 private:
     struct Impl;
     std::unique_ptr<Impl> p;

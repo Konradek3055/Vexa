@@ -1414,14 +1414,42 @@ void Engine::bind() {
         fd.sceneSize = size <= 0 ? 0 : (float)std::clamp(size, 0.33, 2.0);
         return Value::obj(vm.str(names[fd.upscaler < 0 ? 0 : fd.upscaler]));
     });
-    // smoothing("taa" | "msaa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness): what makes the edges smooth. True is "taa", False "off"
+    // smoothing("taa" | "tsr" | "msaa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness, level): what makes the edges smooth; level 2, 4, 8 or 16. True is "taa", False "off"
     def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const Value how = argOrKw(argc, a, 0, k, "how");
         const bool named = how.isObj() && how.o()->type == vx::OT::Str;
-        if (!fd.smoothBy(named ? vm.toStr(how) : how.isNil() || vm.truthy(how) ? "taa" : "off")) vm.fail("ValueError", "smoothing: taa, msaa, smaa, fxaa, ssaa or off");
+        if (!fd.smoothBy(named ? vm.toStr(how) : how.isNil() || vm.truthy(how) ? "taa" : "off")) vm.fail("ValueError", "smoothing: taa, tsr, msaa, smaa, fxaa, ssaa or off");
+        const double level = num(vm, argc, a, 2, k, "level", 0);
+        if (level != 0 && level != 2 && level != 4 && level != 8 && level != 16) vm.fail("ValueError", "smoothing: level is 2, 4, 8 or 16");
+        fd.smoothLevel = (int)level;
         fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0);
         return Value::obj(vm.str(fd.smoothedBy()));
     });
+    // frame_generation("fsr" | "dlss" | "off", times): a library works out pictures between the frames. How many are shown for each frame is given back, 1: it does not work here
+    def("frame_generation", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        static const char* names[] = {"off", "fsr", "dlss"};
+        const Value by = argOrKw(argc, a, 0, k, "by");
+        if (by.isNil()) return Value::num(fd.betweenTimes);
+        const std::string n = vm.toStr(by);
+        int found = -1;
+        for (int i = 0; i < 3; i++) if (n == names[i]) found = i;
+        if (found < 0) vm.fail("ValueError", "frame_generation: fsr, dlss or off");
+        const double times = num(vm, argc, a, 1, k, "times", 2);
+        if (!std::isfinite(times) || times < 1) vm.fail("ValueError", "frame_generation: times is 1 or more");
+        const int most = found && mostBetween ? mostBetween(found) : 0;
+        fd.betweenTimes = std::clamp((int)std::min(times, 64.0), 1, std::max(most, 1));
+        fd.between = fd.betweenTimes > 1 ? found : 0;
+        return Value::num(fd.betweenTimes);
+    });
+    // most_frame_generation("dlss"): how many pictures for each frame the graphics card can show with it, 0: none
+    def("most_frame_generation", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value by = argOrKw(argc, a, 0, k, "by");
+        const std::string n = by.isNil() ? "" : vm.toStr(by);
+        if (n != "fsr" && n != "dlss") vm.fail("ValueError", "most_frame_generation: fsr or dlss");
+        return Value::num(mostBetween ? mostBetween(n == "fsr" ? 1 : 2) : 0);
+    });
+    // shown_fps(): pictures that the window shows in a second, with those between the frames
+    def("shown_fps", [this](VM&, int, Value*, const KwArgs*) { return Value::num(shownFps); });
     // depth_of_field(distance, blur): what is that far away is sharp, the rest blurs; motion_blur(strength): 0 none, 0.5 as in films
     def("depth_of_field", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const double f = num(vm, argc, a, 0, k, "distance", 5), b = num(vm, argc, a, 1, k, "blur", 0.5);
@@ -1693,12 +1721,12 @@ std::shared_ptr<const Panorama> Engine::panoramaOf(const std::string& name) {
     return panoramas[name] = p;
 }
 
-static const char* const SMOOTHERS[] = {"off", "fxaa", "smaa", "ssaa", "msaa", "taa"};
+static const char* const SMOOTHERS[] = {"off", "fxaa", "smaa", "ssaa", "msaa", "taa", "tsr"};
 bool FrameData::smoothBy(const std::string& name) {
-    for (int i = 0; i < 6; i++) if (name == SMOOTHERS[i]) { smooth = i == 5; edges = smooth ? Edges::Off : (Edges)i; return true; }
+    for (int i = 0; i < 7; i++) if (name == SMOOTHERS[i]) { smooth = i >= 5; finer = i == 6; edges = smooth ? Edges::Off : (Edges)i; return true; }
     return false;
 }
-const char* FrameData::smoothedBy() const { return SMOOTHERS[smooth ? 5 : (int)edges]; }
+const char* FrameData::smoothedBy() const { return SMOOTHERS[smooth ? finer ? 6 : 5 : (int)edges]; }
 
 int Engine::lookIndex(const std::string& name) {
     if (name.empty() || name == "none") return -1;
@@ -2135,6 +2163,7 @@ void Engine::applyEnvironment(const Json& env) {
     fd.halation = (float)std::clamp(env["halation"].num(0), 0.0, 1.0); fd.flare = (float)std::clamp(env["flare"].num(0), 0.0, 1.0);
     fd.streaks = (float)std::clamp(env["streaks"].num(0), 0.0, 1.0); fd.fringe = (float)std::clamp(env["fringe"].num(0), 0.0, 1.0);
     if (!env["smoothing"].isStr() || !fd.smoothBy(env["smoothing"].str())) fd.smoothBy(env["smoothing"].boolean(true) ? "taa" : "off");
+    { const int l = (int)env["smoothing_level"].num(0); fd.smoothLevel = l == 2 || l == 4 || l == 8 || l == 16 ? l : 0; }
     fd.sharpness = (float)env["sharpness"].num(base.sharpness);
     fd.focus = (float)std::clamp(env["focus"].num(5), 0.0, 1e5); fd.focusBlur = (float)std::clamp(env["focus_blur"].num(0), 0.0, 1.0); fd.motionBlur = (float)std::clamp(env["motion_blur"].num(0), 0.0, 1.0);
     fd.sunDisc = env["sun_disc"].boolean(true);

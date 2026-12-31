@@ -400,26 +400,26 @@ void SceneRenderer::pace(float s, float want) {
     if (++paceQuiet >= 4 && (gpu > 0 ? gpu * more * more < want * 0.8f : paceQuiet >= 12)) { paced = steps[at - 1]; paceQuiet = 0; }
 }
 
-void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH) {
-    if (v.w == w && v.h == h && v.outW == outW && v.outH == outH) return;
+void SceneRenderer::makeTargets(ViewState& v, int w, int h, int outW, int outH, int keptW, int keptH) {
+    if (v.w == w && v.h == h && v.outW == outW && v.outH == outH && v.keptW == keptW && v.keptH == keptH) return;
     // only the scene changed its size: the picture so far stays
     Texture *keep[2] = {}, *far[2] = {}, *grown = nullptr;
-    const bool same = v.outW == outW && v.outH == outH;
+    const bool same = v.outW == outW && v.outH == outH && v.keptW == keptW && v.keptH == keptH;
     std::vector<Texture*> glow;
     const ViewState before = v;
     if (same) { std::swap(keep[0], v.history[0]); std::swap(keep[1], v.history[1]); std::swap(far[0], v.far[0]); std::swap(far[1], v.far[1]); std::swap(grown, v.grown); glow.swap(v.glow); }
     drop(v);
     if (same) { v.now = before.now; v.lastViewProj = before.lastViewProj; v.hasLast = before.hasLast; v.lastModel = before.lastModel; v.last = before.last; v.grown = grown; v.lastAt = before.lastAt; v.lastAhead = before.lastAhead; v.lastTime = before.lastTime; v.lastBones = before.lastBones; v.lastBoneAt = before.lastBoneAt; v.glow = glow; v.fresh = true; }
-    v.w = w; v.h = h; v.outW = outW; v.outH = outH;
+    v.w = w; v.h = h; v.outW = outW; v.outH = outH; v.keptW = keptW; v.keptH = keptH;
     auto make = [&](Format f, int tw, int th, const char* name, uint8_t use = SAMPLED | TARGET) { return dev.texture({std::max(1, tw), std::max(1, th), f, 1, 1, use, false, name}); };
     const int hw = (w + 1) / 2, hh = (h + 1) / 2;
     v.depth = make(Format::D32F, w, h, "depth", SAMPLED | DEPTH);
     v.normal = make(Format::RGBA16F, w, h, "normals");
     v.motion = make(Format::RG16F, w, h, "motion");
     v.color = make(COLOR, w, h, "light");
-    v.history[0] = keep[0] ? keep[0] : make(COLOR, outW, outH, "history 0");
-    v.history[1] = keep[1] ? keep[1] : make(COLOR, outW, outH, "history 1");
-    for (int i = 0; i < 2; i++) v.far[i] = far[i] ? far[i] : make(COLOR, outW, outH, "distances");
+    v.history[0] = keep[0] ? keep[0] : make(COLOR, keptW, keptH, "history 0");
+    v.history[1] = keep[1] ? keep[1] : make(COLOR, keptW, keptH, "history 1");
+    for (int i = 0; i < 2; i++) v.far[i] = far[i] ? far[i] : make(COLOR, keptW, keptH, "distances");
     v.mask = make(Format::R8, w, h, "selection");
     if (quality.occlusion) { v.aoRaw = make(Format::R8, hw, hh, "occlusion raw"); v.ao = make(Format::R8, w, h, "occlusion"); }
     if (quality.reflections) v.reflect = quality.smallMirror ? make(COLOR, hw, hh, "reflections") : make(COLOR, w, h, "reflections");
@@ -1488,6 +1488,24 @@ void SceneRenderer::draw2d(const FrameData& fd, std::vector<TextureData>& textur
     for (size_t i = 0; i < list.size(); i++) run(list[i].tex, list[i].start, i + 1 < list.size() ? list[i + 1].start : v.size());
 }
 
+/** The inverse, worked out with twice the digits: places far from zero stay where they are. */
+static M4 turnedBack(const M4& a) {
+    double t[4][8] = {};
+    for (int r = 0; r < 4; r++) { for (int c = 0; c < 4; c++) t[r][c] = a.m[c * 4 + r]; t[r][4 + r] = 1; }
+    for (int i = 0; i < 4; i++) {
+        int p = i;
+        for (int r = i + 1; r < 4; r++) if (std::fabs(t[r][i]) > std::fabs(t[p][i])) p = r;
+        if (std::fabs(t[p][i]) < 1e-300) return M4::identity();
+        for (int c = 0; c < 8; c++) std::swap(t[i][c], t[p][c]);
+        const double d = 1 / t[i][i];
+        for (int c = 0; c < 8; c++) t[i][c] *= d;
+        for (int r = 0; r < 4; r++) if (r != i) { const double f = t[r][i]; for (int c = 0; c < 8; c++) t[r][c] -= f * t[i][c]; }
+    }
+    M4 o;
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) o.m[c * 4 + r] = (float)t[r][4 + c];
+    return o;
+}
+
 void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std::vector<MeshData>& meshes, std::vector<TextureData>& textures, Texture* target) {
     if (!ready) init();
     own = &a_;
@@ -1497,7 +1515,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     stats = Stats();
     const int outW = target->d.w, outH = target->d.h;
     float part = std::clamp(scale(), 0.25f, 2.0f);
-    if (!fd.smooth) part = fd.edges == Edges::Off ? 1 : fd.edges == Edges::Many ? std::min(std::clamp(part, 0.5f, 1.0f) * 2, 7680.0f / (float)std::max(outW, outH)) : std::min(part, 1.0f);      // one picture alone cannot fill many gaps
+    // more points in a pixel than the card keeps: the rest comes from a larger scene
+    const int points = fd.edges == Edges::Shapes ? std::min(fd.level(4), dev.caps().maxSamples) : 1;
+    if (!fd.smooth) part = fd.edges == Edges::Off ? 1 : fd.edges == Edges::Many || fd.edges == Edges::Shapes ? std::min((fd.edges == Edges::Many ? std::clamp(part, 0.5f, 1.0f) : std::min(part, 1.0f)) * std::sqrt((float)fd.level(4) / (float)points), std::max(1.0f, 7680.0f / (float)std::max(outW, outH))) : std::min(part, 1.0f);      // one picture alone cannot fill many gaps
     const int W = std::max(8, (int)std::lround((float)outW * part)), H = std::max(8, (int)std::lround((float)outH * part));
     const bool grow = W < outW || H < outH;
     const Format out = target->d.format;
@@ -1528,7 +1548,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
         return;
     }
-    makeTargets(v, W, H, outW, outH);
+    // TSR: what the frames gather is a picture with more points than the screen; those become fewer at the end
+    const bool foreign = fd.smooth && upscaler != Upscaler::Own && (upscaler == Upscaler::GSR || dev.can(upscaler));
+    const float denser = fd.smooth && fd.finer && !foreign && !exact ? std::min(std::min(2.0f, std::sqrt((float)fd.level(8))), 7680.0f / (float)std::max(outW, outH)) : 1;
+    const int keptW = denser > 1.05f ? (int)std::lround((float)outW * denser) : outW, keptH = denser > 1.05f ? (int)std::lround((float)outH * denser) : outH;
+    makeTargets(v, W, H, outW, outH, keptW, keptH);
     readyPhoto(fd);
     const bool smooth = fd.smooth;
     // the other ways to smooth edges take the scene without shaking it; light, shadows and reflections still settle over a few frames, or their noise would stand on the picture
@@ -1545,7 +1569,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     
     const float px = fd.proj.m[0], py = fd.proj.m[5];
     // the smaller the scene, the more places in a pixel have to be seen before every point of the large picture was
-    const int places = grow ? std::clamp((int)std::ceil(8.0f * (float)outW / (float)W * (float)outW / (float)W), 16, 72) : 16;
+    const float gap = (float)outW / (float)W;
+    const int places = fd.smooth && !foreign && !exact && (fd.smoothLevel > 0 || fd.finer) ? std::clamp((int)std::ceil((float)fd.level(8) * std::max(1.0f, gap * gap)), 2, 144) : grow ? std::clamp((int)std::ceil(8.0f * (float)outW / (float)W * (float)outW / (float)W), 16, 72) : 16;
     const float jx = smooth ? (halton(v.now % places + 1, 2) - 0.5f) * 2 / (float)std::min(W, outW) : fd.shiftX, jy = smooth ? (halton(v.now % places + 1, 3) - 0.5f) * 2 / (float)std::min(H, outH) : fd.shiftY;
     auto project = [&](float ox, float oy) { M4 p{}; p.m[0] = px; p.m[5] = py; p.m[8] = -ox; p.m[9] = -oy; p.m[11] = -1; p.m[14] = NEAR; return p; };
     FrameBlock fb{};
@@ -2355,11 +2380,12 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     // several points in each pixel: the shapes once more, with a depth for every point. The light then falls once on each thing that a pixel holds a part of
     const bool shapes = steady && fd.edges == Edges::Shapes && !inParts;
     if (shapes) {
+        if (v.manyDepth && v.manyDepth->d.samples != points) { dev.destroy(v.manyDepth); dev.destroy(v.manyColor); v.manyDepth = v.manyColor = nullptr; }
         if (!v.manyDepth) {
-            v.manyDepth = dev.texture({W, H, Format::D32F, 1, 1, DEPTH, false, "depth of many points", 4});
-            v.manyColor = dev.texture({W, H, COLOR, 1, 1, SAMPLED | TARGET, false, "scene of many points", 4});
+            v.manyDepth = dev.texture({W, H, Format::D32F, 1, 1, DEPTH, false, "depth of many points", points});
+            v.manyColor = dev.texture({W, H, COLOR, 1, 1, SAMPLED | TARGET, false, "scene of many points", points});
         }
-        many = 4;
+        many = points;
         PassDesc p;
         p.depth = {v.manyDepth, 0, 0, Load::Clear, {0}};
         p.name = "depth of many points";
@@ -2639,9 +2665,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     if (!grown) v.grownLast = -1;
     if (grown) {}
+    else if (steady && fd.edges == Edges::Many && W > outW * 2) {                    // so many points speak for themselves, no frames before are needed
+        const float k[16] = {1 / (float)outW, 1 / (float)outH, 1 / (float)W, 1 / (float)H, fd.exposure};
+        full("fewerPs", {v.color}, k, sizeof k, {result}, COLOR, Blend::Off, "many points for a pixel");
+    }
     else if (!smooth && !steady) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");        // a film gathers many pictures itself: every pixel as it was drawn
     else {
-        const float k[16] = {(smooth || steady) && v.hasLast && v.last != v.grown ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH, steady ? 1.0f : 0.0f, sunRays && v.hasLast && !v.fresh ? 1.0f : 0.0f};
+        const float k[16] = {(smooth || steady) && v.hasLast && v.last != v.grown ? 1.0f : 0.0f, (float)keptW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)keptW, (float)keptH, 1 / (float)keptW, 1 / (float)keptH, steady ? 1.0f : 0.0f, sunRays && v.hasLast && !v.fresh ? 1.0f : 0.0f, smooth && !exact && fd.smoothLevel > 0 && !fd.finer ? (float)fd.smoothLevel * 2 : 32.0f};
         Texture *before = v.history[(v.now + 1) & 1], *beforeFar = v.far[(v.now + 1) & 1];
         PassDesc p;
         p.color = {{result}, {v.far[v.now & 1]}};
@@ -2660,9 +2690,17 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.draw(3);
         dev.endPass();
     }
+    if (result->d.w != outW || result->d.h != outH) {
+        if (!v.plain) v.plain = dev.texture({outW, outH, COLOR, 1, 1, SAMPLED | TARGET, false, "picture with smooth edges"});
+        const float k[16] = {1 / (float)outW, 1 / (float)outH, 1 / (float)keptW, 1 / (float)keptH, fd.exposure};
+        full("fewerPs", {result}, k, sizeof k, {v.plain}, COLOR, Blend::Off, "anti-aliasing");
+        kept = result;
+        result = v.plain;
+    }
     if (steady && (fd.edges == Edges::Fast || fd.edges == Edges::Good || fd.edges == Edges::Shapes)) {      // holes of leaves, letters and panes have no points of their own: they are looked for
         // edges out of this picture alone. What was gathered stays as it is for the next frame
-        const float k[16] = {(float)W, (float)H, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
+        const int far = fd.edges == Edges::Shapes ? 8 : fd.level(8);
+        const float k[16] = {(float)W, (float)H, (float)far, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
         if (!v.plain) v.plain = dev.texture({outW, outH, COLOR, 1, 1, SAMPLED | TARGET, false, "picture with smooth edges"});
         if (fd.edges == Edges::Fast) full("edgeFastPs", {result}, k, sizeof k, {v.plain}, COLOR, Blend::Off, "anti-aliasing");
         else {
@@ -2687,7 +2725,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         full(ps, {shown, v.depth, v.motion}, k, sizeof k, {t}, COLOR, Blend::Off, name);
         shown = t;
     };
-    if (!exact && fd.motionBlur > 0 && v.hasLast) { const float k[16] = {fd.motionBlur, 0, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH}; post("motionBlurPs", k, "motion blur"); }
+    if (!exact && fd.motionBlur > 0 && v.hasLast) { const float k[16] = {fd.motionBlur / (float)(target == dev.backbuffer() && dev.betweens() ? std::max(1, fd.betweenTimes) : 1), 0, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH}; post("motionBlurPs", k, "motion blur"); }
     if (!exact && fd.focusBlur > 0 && fd.focus > 0) { const float k[16] = {fd.focus, fd.focusBlur * 0.022f * (float)outH, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH}; post("lensPs", k, "depth of field"); }
     // ---- the eye gets used to the light
     Texture* eye = nullptr;
@@ -2749,6 +2787,22 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         Texture* look = fd.lookPower > 0 ? texture(fd.look, textures) : nullptr;
         const float k[20] = {glow ? fd.bloom * 0.22f : 0, fd.vignette, (float)fd.tone, smooth ? fd.sharpness : 0, 1.0f, 0.54f, 0.24f, selection ? 1.0f : 0.0f, fd.contrast, fd.saturation, fd.grain, local ? fd.localLight : 0, 1 / (float)outW, 1 / (float)outH, glow ? fd.halation : 0, fd.fringe, look ? fd.lookPower : 0, glass ? 1.0f : 0.0f};
         full("finalPs", {shown, glow ? v.glow[0] : black, selection ? v.mask : black, eye ? eye : dev.white(), {}, {}, local ? v.local[0] : black, {}, look ? look : black, glass ? v.lens[2] : black}, k, sizeof k, {target}, out, Blend::Off, "final picture");
+    }
+
+    if (target == dev.backbuffer() && dev.betweens()) {     // letters and signs come afterwards: they stay where they are when a picture is moved on
+        Betweens b;
+        b.depth = v.depth; b.motion = v.motion; b.w = W; b.h = H;
+        b.jitterX = std::clamp(jx * 0.5f * (float)W, -0.5f, 0.5f); b.jitterY = std::clamp(-jy * 0.5f * (float)H, -0.5f, 0.5f);
+        b.seconds = fd.time - v.lastTime; b.nearPlane = NEAR; b.fov = 2 * std::atan(1 / py); b.aspect = (float)outW / (float)outH;
+        b.reset = !v.hasLast;
+        M4 back{};
+        back.m[0] = 1 / px; back.m[5] = 1 / py; back.m[14] = -1; back.m[11] = 1 / NEAR;
+        const M4 toLast = fb.prevViewProj * turnedBack(fb.viewProjStill), fromLast = fb.viewProjStill * turnedBack(fb.prevViewProj);
+        memcpy(b.viewToClip, project(0, 0).m, 64); memcpy(b.clipToView, back.m, 64); memcpy(b.clipToLast, toLast.m, 64); memcpy(b.lastToClip, fromLast.m, 64);
+        const V3 of[4] = {fd.camPos, up, right, ahead};
+        float* to[4] = {b.at, b.up, b.right, b.ahead};
+        for (int i = 0; i < 4; i++) { to[i][0] = of[i].x; to[i][1] = of[i].y; to[i][2] = of[i].z; }
+        dev.between(b);
     }
 
     // ---- lines of the editor and 2D

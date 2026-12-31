@@ -18,6 +18,7 @@
 #include <map>
 #include <stdexcept>
 
+#include "between_d3d12.h"
 #include "gpu.h"
 #include "upscale_d3d12.h"
 
@@ -168,6 +169,11 @@ public:
         cap.maxTexture = 16384;
         cap.memory = ad.DedicatedVideoMemory ? ad.DedicatedVideoMemory : ad.SharedSystemMemory / 2;
         cap.maxAnisotropy = 16;
+        for (const DXGI_FORMAT s : {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_D32_FLOAT}) {
+            D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS q = {s, 8, D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0};
+            const bool eight = SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &q, sizeof q)) && q.NumQualityLevels > 0;
+            cap.maxSamples = eight && (s == DXGI_FORMAT_R16G16B16A16_FLOAT || cap.maxSamples == 8) ? 8 : 4;
+        }
         D3D12_FEATURE_DATA_SHADER_MODEL sm = {D3D_SHADER_MODEL_6_0};
         if (FAILED(dev->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm)) || sm.HighestShaderModel < D3D_SHADER_MODEL_6_0) throw std::runtime_error("the driver has no shader model 6");
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {};
@@ -643,10 +649,115 @@ public:
         built(c, res(d.out));
         return ok;
     }
+    // ---- pictures between the frames: the game draws into pictures of its own, and a thread shows them and those between
+    int most(Between b) override { return b == Between::Off || !window.native ? 0 : upscalers().most(b); }
+    std::string name(Between b) override { return b == Between::Off ? "" : upscalers().name(b); }
+    std::string why(Between b) override { return b == Between::Off ? "" : upscalers().why(b); }
+    void between(Between b, int times) override {
+        const int top = times > 1 ? most(b) : 0;
+        wantBy = top < 2 ? Between::Off : b;
+        wantTimes = wantBy == Between::Off ? 1 : std::clamp(times, 2, top);
+    }
+    Texture* lastBetween() override { return lastMade; }
+    bool betweens() override { return presenter && !aside; }
+    long long shownPictures() override { return pictures + (presenter ? presenter->shown() : 0); }
+    void between(const Betweens& d) override {
+        if (!betweens()) return;
+        Frame& f = frames[cur];
+        Tex* real = drawn[slot];
+        barrier(f.cmd.Get(), real, 0, 1, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        barrier(f.cmd.Get(), plain, 0, 1, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST);
+        f.cmd->CopyResource(plain->res.Get(), real->res.Get());
+        told = d;
+        hasTold = true;
+    }
+    /** At the end of a frame: works out the pictures between the last one and this. */
+    int work() {
+        Frame& f = frames[cur];
+        ID3D12GraphicsCommandList* c = f.cmd.Get();
+        const int want = timesNow - 1;
+        if (!hasTold || !told.depth || !told.motion) { upscalers().stopBetween([this](std::function<void()> fn) { later(std::move(fn)); }); return 0; }       // a menu without a scene: every picture once
+        Tex *real = drawn[slot], *depth = (Tex*)told.depth, *motion = (Tex*)told.motion;
+        for (Tex* t : {real, plain, motion}) barrier(c, t, 0, 1, 0, 1, READ);
+        barrier(c, depth, 0, 1, 0, 1, depth->d.format == Format::D32F ? DEPTH_READ : READ);
+        Between12 r = {real->res.Get(), plain->res.Get(), depth->res.Get(), motion->res.Get(), {}};
+        for (int i = 0; i < want; i++) { barrier(c, made[slot][i], 0, 1, 0, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); r.out[i] = made[slot][i]->res.Get(); }
+        const bool timed = queries && queryCount + 2 <= QUERIES;
+        if (timed) { f.names.push_back("frame generation"); c->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(cur * QUERIES + queryCount)); }
+        const int n = upscalers().between(byNow, want, told, window.w, window.h, r, c, [this](std::function<void()> fn) { later(std::move(fn)); });
+        if (timed) { c->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(cur * QUERIES + queryCount + 1)); queryCount += 2; }
+        for (int i = 0; i < n; i++) barrier(c, made[slot][i], 0, 1, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        return n;
+    }
+    /** Another way to show pictures needs another swap chain, and a window has only one at a time. */
+    void change() {
+        waitAll();
+        if (presenter) { pictures += presenter->shown(); presenter.reset(); }
+        if (scalers) scalers->stopBetween([](std::function<void()> fn) { fn(); });
+        for (Tex*& t : back) if (t) { forget(t, nullptr); freeTargets(t); delete t; t = nullptr; }
+        for (int s = 0; s < Presenter12::SLOTS; s++) { drop(drawn[s]); for (Tex*& t : made[s]) drop(t); }
+        drop(plain);
+        lastMade = nullptr;
+        for (Frame& f : frames) { for (auto& fn : f.trash) fn(); f.trash.clear(); }
+        if (queueFree) { CloseHandle(queueFree); queueFree = nullptr; }
+        swap.Reset();
+        taken = false;
+        byNow = wantBy; timesNow = wantTimes;
+        swapStale = true;
+    }
+    void drop(Tex*& t) { if (t) destroy(t); t = nullptr; }
+    /** The game's side of the window while a thread shows it. */
+    void makePresenter() {
+        waitAll();
+        swapStale = false;
+        if (presenter) { pictures += presenter->shown(); presenter.reset(); }
+        for (int s = 0; s < Presenter12::SLOTS; s++) { drop(drawn[s]); for (Tex*& t : made[s]) drop(t); }
+        drop(plain);
+        lastMade = nullptr;
+        if (window.w < 1 || window.h < 1) return;
+        BOOL can = FALSE;
+        ComPtr<IDXGIFactory5> f5;
+        if (SUCCEEDED(factory.As(&f5)) && SUCCEEDED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &can, sizeof can))) tearing = can;
+        try { presenter = std::make_unique<Presenter12>(dev.Get(), factory.Get(), (HWND)window.native, window.w, window.h, tearing); }
+        catch (const std::exception& e) {                           // then without: the game goes on
+            messages.push_back(std::string("Frame generation: ") + e.what());
+            wantBy = byNow = Between::Off; wantTimes = timesNow = 1; swapStale = true;
+            return;
+        }
+        for (int s = 0; s < Presenter12::SLOTS; s++) {
+            drawn[s] = (Tex*)texture({window.w, window.h, Format::RGBA8, 1, 1, (uint8_t)(SAMPLED | TARGET), false, "window"}, nullptr);
+            for (int i = 0; i + 1 < timesNow; i++) made[s][i] = (Tex*)texture({window.w, window.h, Format::RGBA8, 1, 1, (uint8_t)(SAMPLED | TARGET | WRITTEN), false, "between"}, nullptr);
+        }
+        plain = (Tex*)texture({window.w, window.h, Format::RGBA8, 1, 1, (uint8_t)(SAMPLED | TARGET), false, "window without signs"}, nullptr);
+        slot = 0;
+        told = {};
+        hasTold = false;
+    }
+    std::unique_ptr<Presenter12> presenter;
+    Between wantBy = Between::Off, byNow = Between::Off;
+    int wantTimes = 1, timesNow = 1, slot = 0;
+    Tex *drawn[Presenter12::SLOTS] = {}, *made[Presenter12::SLOTS][MOST_BETWEEN] = {}, *plain = nullptr;
+    Betweens told;
+    bool hasTold = false;
+    long long pictures = 0;
+    Tex* lastMade = nullptr;
+
     bool aside = false;                 // this frame is not for the window
     bool begin(bool forWindow) override {
         aside = !forWindow;
-        if (window.native && !aside) { if (swapStale || !swap) makeSwapchain(); if (!swap || !back[0]) return false; ready(); }
+        if (window.native && !aside) {
+            if (wantBy != byNow || wantTimes != timesNow) change();
+            if (byNow != Between::Off) {
+                if (swapStale || !presenter) makePresenter();
+                if (!presenter) return byNow == Between::Off && window.w > 0 && window.h > 0 ? begin(forWindow) : false;
+                presenter->waitFor(slot);
+                hasTold = false;
+            } else {
+                if (swapStale || !swap) makeSwapchain();
+                if (!swap || !back[0]) return false;
+            }
+            ready();
+        }
         Frame& f = frames[cur];
         check(f.cmd->Reset(f.alloc.Get(), nullptr), "Reset");
         ID3D12DescriptorHeap* h = heap.Get();
@@ -780,11 +891,25 @@ public:
     }
     void end(bool vsync) override {
         Frame& f = frames[cur];
+        const bool slow = betweens();
+        const int extra = slow ? work() : 0;
+        if (slow) barrier(f.cmd.Get(), drawn[slot], 0, 1, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE);
         if (swap && !aside) barrier(f.cmd.Get(), back[swap->GetCurrentBackBufferIndex()], 0, 1, 0, 1, D3D12_RESOURCE_STATE_PRESENT);
         if (queries && queryCount) f.cmd->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT)(cur * QUERIES), (UINT)queryCount, queryData.Get(), (UINT64)(cur * QUERIES) * 8);
         recording = false;
         submit(true);
-        if (swap && !aside) shown();
+        if ((swap || slow) && !aside) shown();
+        if (slow) {
+            Presenter12::Job j;
+            for (int i = 0; i < extra; i++) j.pictures[j.count++] = made[slot][i]->res.Get();
+            j.pictures[j.count++] = drawn[slot]->res.Get();
+            j.slot = slot; j.done = fence.Get(); j.value = f.fence; j.vsync = vsync;
+            presenter->show(j);
+            lastMade = extra ? made[slot][0] : nullptr;
+            slot = (slot + 1) % Presenter12::SLOTS;
+            check(presenter->failed(), "the thread of the screen");
+        }
+        if (swap && !aside) pictures++;
         if (swap && !aside) check(swap->Present(vsync ? 1 : 0, !vsync && tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
         if (!aside) taken = false;
         frameNo++;
@@ -798,7 +923,9 @@ public:
     int allowed = 0;
     std::chrono::steady_clock::time_point readyAt{};
     void ready() override {
-        if (taken || !queueFree || !swap) return;
+        if (taken) return;
+        if (presenter) { presenter->waitRoom(); readyAt = std::chrono::steady_clock::now(); taken = true; return; }
+        if (!queueFree || !swap) return;
         const auto now = std::chrono::steady_clock::now();
         const double was = std::chrono::duration<double, std::milli>(now - readyAt).count();
         ComPtr<IDXGISwapChain2> s;
@@ -854,7 +981,7 @@ public:
             t->id = nextId++;
         }
     }
-    Texture* backbuffer() override { return swap ? back[swap->GetCurrentBackBufferIndex()] : nullptr; }
+    Texture* backbuffer() override { return presenter ? drawn[slot] : swap ? back[swap->GetCurrentBackBufferIndex()] : nullptr; }
     void resize(int w, int h) override { if (w != window.w || h != window.h) { window.w = w; window.h = h; swapStale = true; } }
     void waitAll() { const uint64_t v = ++fenceNo; queue->Signal(fence.Get(), v); waitFor(v); }
     void wait() override {
@@ -886,6 +1013,7 @@ public:
     ~D3D12Device() override {
         if (!queue || !fence) return;
         try { waitAll(); } catch (...) {}
+        presenter.reset();
         for (Frame& f : frames) { for (auto& fn : f.trash) fn(); f.trash.clear(); }
         scalers.reset();
         for (auto& s : sets) delete (SetX*)s.second;

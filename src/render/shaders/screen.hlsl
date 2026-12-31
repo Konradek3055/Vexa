@@ -686,6 +686,7 @@ Smooth taaPs(Full i) {
     const float3 kept = far > 1.0 ? lerp(mid + off / far, old, trust) : old;
     sure /= 1.0 + min(max(far - 1.0, 0.0), 4.0) * 0.35 * (1.0 - trust);             // the more it was pulled, the less it knows
     sure = min(sure, lerp(SURE, 9.0, saturate(moved * 0.06)) * (1.0 - glass * 0.85));
+    sure = min(sure, C.z);                                                          // no more pictures than were asked for
     // nobody asked for smooth edges: what moves is shown as it is drawn now, without the soft trail of the frames before. Only what stands still may settle
     if (C.x > 0.5) sure = min(sure, lerp(SURE, 0.3, saturate(moved * 0.7 - 0.2)));
     // single points that light up and go out again count less while nothing moves
@@ -719,7 +720,7 @@ float4 edgeFastPs(Full i) : SV_Target {
     float2 far = 0.0, end = 0.0;                                    // how far the edge goes to both sides, and what is there
     [unroll] for (int g = 0; g < 2; g++) {
         float at = 0.0, d = 0.0;
-        [loop] for (int k = 0; k < 12; k++) {
+        [loop] for (int k = 0; k < (int)A.z * 3 / 2; k++) {         // A.z: how far, 2 … 16
             at += k < 4 ? 1.0 : k < 8 ? 2.0 : 4.0;
             d = brightAt(on + along * at * (g ? 1.0 : -1.0)) - middle;
             if (abs(d) >= enough) break;
@@ -751,8 +752,8 @@ float edgeOf(int2 q, bool level) { const float2 e = T1.Load(int3(q, 0)).xy; retu
 float2 stair(int2 p, bool level) {
     const int2 on = level ? int2(1, 0) : int2(0, 1), over = level ? int2(0, -1) : int2(-1, 0);
     float2 far = 0.0;
-    [loop] for (int a = 1; a <= 24; a++) { if (edgeOf(p - on * a, level) < 0.5) break; if (edgeOf(p - on * (a - 1), !level) + edgeOf(p - on * (a - 1) + over, !level) > 0.5) break; far.x = (float)a; }
-    [loop] for (int b = 1; b <= 24; b++) { if (edgeOf(p + on * b, level) < 0.5) break; if (edgeOf(p + on * b, !level) + edgeOf(p + on * b + over, !level) > 0.5) break; far.y = (float)b; }
+    [loop] for (int a = 1; a <= (int)A.z * 3; a++) { if (edgeOf(p - on * a, level) < 0.5) break; if (edgeOf(p - on * (a - 1), !level) + edgeOf(p - on * (a - 1) + over, !level) > 0.5) break; far.x = (float)a; }
+    [loop] for (int b = 1; b <= (int)A.z * 3; b++) { if (edgeOf(p + on * b, level) < 0.5) break; if (edgeOf(p + on * b, !level) + edgeOf(p + on * b + over, !level) > 0.5) break; far.y = (float)b; }
     const int2 first = p - on * (int)far.x, after = p + on * ((int)far.y + 1);
     const float from = edgeOf(first + over, !level) - edgeOf(first, !level), to = edgeOf(after + over, !level) - edgeOf(after, !level);      // 1: the line went up there, -1: down
     if (from == 0.0 && to == 0.0) return 0.0;
@@ -892,17 +893,35 @@ float4 shrinkPs(Full i) : SV_Target {
     return float4(s / w, 1.0);
 }
 
-/** The four points of a pixel become one colour. Bright ones not more than their share: beside the sky an edge would be as rough as before. A.x the exposure. */
+/** The points of a pixel become one colour. Bright ones not more than their share: beside the sky an edge would be as rough as before. A.x the exposure. */
 float4 pointsPs(Full i) : SV_Target {
     const int2 at = int2(i.pos.xy);
     float4 s = 0.0;
     float w = 0.0;
-    [unroll] for (int n = 0; n < 4; n++) {
+    uint wide, high, many;
+    Points.GetDimensions(wide, high, many);
+    [loop] for (uint n = 0; n < many; n++) {
         const float4 c = max(Points.Load(at, n), 0.0);
         const float k = 1.0 / (1.0 + luma(c.rgb) * A.x);
         s += c * k; w += k;
     }
     return s / w;
+}
+
+/** A finer picture of the scene becomes the one of the screen: every point under a pixel counts by how much of it lies there. A.xy a pixel of the result, A.zw of the large one, B.x the exposure. */
+float4 fewerPs(Full i) : SV_Target {
+    const float2 from = (i.uv - A.xy * 0.5) / A.zw, to = (i.uv + A.xy * 0.5) / A.zw;           // the pixel, in points of the large picture
+    const int2 a = int2(floor(from + 0.001)), b = min(int2(ceil(to - 0.001)) - 1, a + 4);
+    const int2 last = int2(round(1.0 / A.zw)) - 1;
+    float4 s = 0.0;
+    float w = 0.0;
+    [loop] for (int y = a.y; y <= b.y; y++) [loop] for (int x = a.x; x <= b.x; x++) {
+        const float2 part = saturate(min(float2(x, y) + 1.0, to) - max(float2(x, y), from));
+        const float4 c = max(T0.Load(int3(clamp(int2(x, y), 0, last), 0)), 0.0);
+        const float k = part.x * part.y / (1.0 + luma(c.rgb) * B.x);
+        s += c * k; w += k;
+    }
+    return s / max(w, 1e-6);
 }
 
 /** For an upscaler of others when the scene has more points than the screen: everything it asks for in the size of the screen. T0 colour, T1 depth, T2 motion; A.xy a pixel of the result, A.zw of the large picture. */

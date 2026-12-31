@@ -33,7 +33,7 @@ struct FormatInfo { uint8_t bytes; uint8_t block; };      // bytes of a pixel or
 FormatInfo formatInfo(Format f);
 
 enum TexUse : uint8_t { SAMPLED = 1, TARGET = 2, DEPTH = 4, WRITTEN = 8 };       // WRITTEN: by compute shaders of an upscaler
-struct TexDesc { int w = 1, h = 1; Format format = Format::RGBA8; int mips = 1, layers = 1; uint8_t use = SAMPLED; bool cube = false; const char* name = ""; int samples = 1; };       // samples: 4 for a target with several points in each pixel, which only a shader made for it can read
+struct TexDesc { int w = 1, h = 1; Format format = Format::RGBA8; int mips = 1, layers = 1; uint8_t use = SAMPLED; bool cube = false; const char* name = ""; int samples = 1; };       // samples: 2, 4 or 8 for a target with several points in each pixel, which only a shader made for it can read
 
 struct Texture { TexDesc d; uint32_t id = 0; virtual ~Texture() = default; };
 
@@ -82,7 +82,7 @@ struct PipeDesc {
     Topology topology = Topology::Triangles;
     float bias = 0, slopeBias = 0;
     bool clampDepth = false;
-    int samples = 1;                        // of the targets it draws to: 1 or 4
+    int samples = 1;                        // of the targets it draws to: 1, 2, 4 or 8
 };
 struct Pipeline { virtual ~Pipeline() = default; };
 
@@ -101,7 +101,19 @@ struct Upscale {
     bool reset = false;                     // nothing of the frames before fits
 };
 
-struct Caps { std::string device; bool rayQuery = false, bc = false, astc = false, software = false, depthClamp = true; int maxTexture = 8192; size_t memory = 0; float maxAnisotropy = 1; };
+/** Who works out pictures between two frames of the game. */
+enum class Between : uint8_t { Off, FSR, DLSS };
+/** What it has to know about a frame. The matrices are those of the engine (columns, points stand on their right), without the shift inside a pixel. */
+struct Betweens {
+    Texture *depth = nullptr, *motion = nullptr;                    // of the scene, as it was drawn
+    int w = 0, h = 0;                       // size of the scene
+    float jitterX = 0, jitterY = 0, seconds = 0, nearPlane = 0.1f, fov = 1, aspect = 1;
+    float viewToClip[16] = {}, clipToView[16] = {}, clipToLast[16] = {}, lastToClip[16] = {};
+    float at[3] = {}, up[3] = {}, right[3] = {}, ahead[3] = {};
+    bool reset = false;                     // nothing of the frame before fits
+};
+
+struct Caps { std::string device; bool rayQuery = false, bc = false, astc = false, software = false, depthClamp = true; int maxTexture = 8192; size_t memory = 0; float maxAnisotropy = 1; int maxSamples = 4; };      // maxSamples: points in a pixel that the card can keep, 2, 4 or 8
 
 /** The shape of a mesh, as rays see it (Caps::rayQuery). */
 struct RayShape { virtual ~RayShape() = default; };
@@ -156,6 +168,21 @@ public:
     std::string instead;                                          // why it is not the API that would have come first
     /** Outside of a pass; false: it did not work, `out` holds nothing. */
     virtual bool upscale(Upscaler, const Upscale&) { return false; }
+
+    /** Pictures shown for one frame of the game, at most: 0 this one does not work here, 2 one between two frames, 4 three … */
+    virtual int most(Between) { return 0; }
+    virtual std::string name(Between) { return ""; }
+    virtual std::string why(Between) { return ""; }
+    /** From the next frame on the window shows `times` as many pictures as the game draws. Off or 1: every frame once, as always. */
+    virtual void between(Between b, int times) { (void)b; (void)times; }
+    /** Outside of a pass: the picture of the window is finished but for letters and signs, which are not moved along with what is behind them. */
+    virtual void between(const Betweens&) {}
+    /** Is the picture of this frame one that needs the call above? */
+    virtual bool betweens() { return false; }
+    /** Pictures that the window has shown so far, with those between; 0: the device does not count them. */
+    virtual long long shownPictures() { return 0; }
+    /** The first picture that was put before the last frame, for tests; nullptr: none was. */
+    virtual Texture* lastBetween() { return nullptr; }
 
     /** Waits until the window takes another picture. Ask the mouse and the keys after it and not before: what they said while a frame was waiting would be shown late. */
     virtual void ready() {}

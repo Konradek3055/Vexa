@@ -8,7 +8,7 @@
 | `cgltf.h` | reader of glTF, Johannes Kuhlmann | MIT |
 | `miniaudio.h` | sound, David Reid | public domain or MIT-0 |
 | `stb_image.h`, `stb_vorbis.c` | pictures and OGG, Sean Barrett | public domain or MIT |
-| `fsr` | headers of AMD FSR (FidelityFX SDK 2.4), unchanged | MIT (end of `LICENSE.md`) |
+| `fsr` | headers of AMD FSR (FidelityFX SDK 2.4), upscaling and frame generation, unchanged | MIT (end of `LICENSE.md`) |
 | `xess` | headers of Intel XeSS 3, unchanged | MIT; the library itself: `LICENSE.txt` |
 | `vulkan` | headers of Vulkan, Khronos Group | Apache-2.0 or MIT |
 

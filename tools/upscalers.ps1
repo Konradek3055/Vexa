@@ -9,6 +9,7 @@ $intel = "https://raw.githubusercontent.com/intel/xess/de0fb9c1c510661c571164e14
 $files = @(
     @("$amd/amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb"),
     @("$amd/amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace"),
+    @("$amd/amd_fidelityfx_framegeneration_dx12.dll", "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"),
     @("$intel/libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7"))
 New-Item -ItemType Directory -Force $To, $Cache | Out-Null
 # earlier versions kept them on the disk of the system

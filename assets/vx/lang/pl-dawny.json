@@ -77,7 +77,6 @@
   "Startup": "Na początku",
   "Show the \"Made with Vexa\" logo": "Znak „Made with Vexa”",
   "Automatic for the graphics card": "Dobierz do karty",
-  "Include upscaler libraries (+140 MB)": "Dołącz upscalery do gry (+140 MB)",
   "Exporting%.*s": "Pracuję%.*s",
   "Signed with your key. Keep a backup of the key: it is required to update the game.%s": "Podpisane twoim kluczem. Zachowaj jego kopię: tylko z nim można zaktualizować grę.%s",
   "Save the file, then open it in the file manager on the phone to install the game.": "Zapisz ją, a potem otwórz w menedżerze plików telefonu: zapyta, czy grę zainstalować.",
@@ -273,7 +272,6 @@
   "Tone mapping": "Krzywa tonów",
   "Ambient occlusion": "Zacienienie zakamarków",
   "Anti-aliasing": "Gładkie krawędzie",
-  "MSAA (4 points for shapes)": "MSAA (4 punkty dla kształtów)",
   "Destination: %s": "Miejsce zapisu: %s",
   "Raise the version with every export": "Podnoś wersję przy każdym eksporcie",
   "After an export the last number of the version and the build number become one higher.": "Po eksporcie ostatnia cyfra wersji i numer kompilacji rosną o jeden.",
@@ -281,7 +279,6 @@
   "TAA (several pictures)": "TAA (z kilku klatek)",
   "SMAA (sharp)": "SMAA (ostry)",
   "FXAA (fast)": "FXAA (szybki)",
-  "SSAA (4 points per pixel)": "SSAA (4 punkty na piksel)",
   "Physics settings": "Fizyka świata",
   "Initial game camera": "Kamera startowa gry",
   "Use editor view": "Weź widok z edytora",
@@ -649,6 +646,17 @@
   "+ Blocks": "+ Klocki",
   "Distribute": "Odstępy",
   "Rename all": "Nazwij je",
-  "Maximum": "Od góry"
+  "Maximum": "Od góry",
+  "Frame generation": "Generowanie klatek",
+  "Adds frames between the rendered ones, using motion and depth. DLSS needs a GeForce RTX 40 or newer, FSR works on most cards. Requires Direct3D 12 and the upscaler libraries.": "Dodaje klatki między wyrenderowanymi, korzystając z ruchu i głębi. DLSS wymaga karty GeForce RTX 40 lub nowszej, FSR działa na większości kart. Wymaga Direct3D 12 i bibliotek skalowania.",
+  "Include upscaler libraries (+170 MB)": "Dołącz biblioteki skalowania (+170 MB)",
+  "TSR (several pictures, finer than the screen)": "TSR (kilka klatek, dokładniej niż ekran)",
+  "MSAA (several points for shapes)": "MSAA (kilka próbek krawędzi)",
+  "SSAA (several points per pixel)": "SSAA (kilka próbek na piksel)",
+  "AA level": "Poziom AA",
+  "How many frames make up the picture": "Z ilu klatek powstaje obraz",
+  "How many points are gathered for each pixel": "Ile próbek zbieranych jest na każdy piksel",
+  "How far along an edge is searched": "Jak daleko śledzona jest krawędź",
+  "How many points each pixel has": "Ile próbek ma każdy piksel"
  }
 }
