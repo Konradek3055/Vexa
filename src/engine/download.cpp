@@ -159,7 +159,7 @@ void Engine::downloadApi(VM* vmp) {
         const size_t dot = path.rfind('.');
         const std::string kind = dot == std::string::npos ? "" : path.substr(dot + 1);
         std::vector<uint8_t> out;
-        if ((kind != "txt" && kind != "json" && kind != "csv") || !readDownloaded(path, out) || out.size() > 4u << 20) return Value::nil();
+        if ((kind != "txt" && kind != "json" && kind != "csv") || !readDownloaded(path, out) || out.size() > std::min<size_t>(4u << 20, vm.limits.maxString)) return Value::nil();
         return Value::obj(vm.str(std::string(out.begin(), out.end())));
     });
     // downloaded(path) -> bool: is it there?
