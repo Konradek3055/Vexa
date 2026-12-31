@@ -63,10 +63,11 @@ public:
         if (!host.poll(w, h)) return false;
         wide = w; high = h;
         const auto now = std::chrono::steady_clock::now();
-        const float dt = std::min(0.05f, std::chrono::duration<float>(now - last).count());
+        // a slow phone leaves pictures out, it does not make the opening longer
+        const float passed = std::min(0.5f, std::chrono::duration<float>(now - last).count()), dt = std::min(0.05f, passed);
         last = now;
         if (w < 1 || h < 1) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); return true; }
-        since += dt;
+        since += passed;
         e.tell("progress", (double)progress);
         e.tell("since", (double)since);
         e.frame(dt, w, h, Input());
