@@ -465,7 +465,8 @@ private:
     int padButtons = 2;
     struct PadState { bool left, right, up, down, a, b; float sx, sy; } pad{};
     std::vector<std::pair<float, float>> tapsNow;
-    std::vector<std::pair<float, float>> touchesNow;
+    struct TouchNow { float x, y; int id; };
+    std::vector<TouchNow> touchesNow;
     std::vector<int> prevTouchIds;
     Input input;
     std::vector<std::string> keysBefore;    // of the last frame, for pressed() and released()

@@ -54,13 +54,25 @@ float cloudAt(float3 p, float h, float fine) {
     const float cover = cloudCover(p.xz);
     if (cover <= 0.0) return 0.0;
     const float3 wind = float3(SunDir.w * 6.0, 0.0, SunDir.w * 2.5);
-    const float3 big = cloudNoise((p + wind + float3(Origin.x, 0.0, Origin.z)).xzy / 4200.0);
-    const float tall = 0.35 + 0.65 * cover;                                      // small clouds are flat
-    float d = saturate((big.x - (1.0 - cover * 0.78)) / max(cover * 0.78, 0.05)) * smoothstep(0.0, 0.1, h) * smoothstep(tall, tall * 0.45, h);
+    const float3 at = p + wind + float3(Origin.x, 0.0, Origin.z);
+    const float tall = 0.35 + 0.65 * cover, up = h / tall;                       // small clouds are flat
+    if (up >= 1.0) return 0.0;
+    // heaps: broad and level where the air begins to condense, narrower towards the top
+    float shape = cloudNoise(float3(at.x, at.z, at.y * 0.7) / 4200.0).x;
+    if (fine >= 0.0) shape += (cloudNoise(float3(at.z + 700.0, at.x, at.y) / 1330.0).x - 0.56) * 0.34;
+    const float least = 1.0 - cover * 0.78;
+    float d = saturate((shape - least - up * up * 0.16) / max(1.0 - least, 0.05)) * smoothstep(0.0, 0.05, h) * smoothstep(1.0, 0.62, up);
     if (d <= 0.0 || fine < 0.0) return d;
+    // cauliflower at the edges, threads where a cloud dissolves at its foot
     float small_ = 0.5;
-    if (fine > 0.0) { const float3 s = cloudNoise((p + wind * 1.4 + float3(Origin.x, 0.0, Origin.z)).xzy / 760.0); small_ = lerp(0.5, s.y * 0.65 + s.z * 0.35, fine); }
-    return saturate(d - (1.0 - small_) * 0.36 * (1.0 - d * 0.6));
+    if (fine > 0.0) {
+        const float3 s = cloudNoise((at + wind * 0.4).xzy / 760.0);
+        small_ = s.y * 0.6 + s.z * 0.4;
+        if (fine > 0.55 && Air.z > 20.0) { const float3 q = cloudNoise((at + wind * 0.8).zxy / 173.0); small_ = lerp(small_, small_ * 0.62 + (q.y * 0.55 + q.z * 0.45) * 0.38, saturate(fine * 2.2 - 1.2)); }
+        small_ = lerp(small_, 1.0 - small_, saturate(1.0 - h * 7.0));
+        small_ = lerp(0.5, small_, fine);
+    }
+    return saturate((d - (1.0 - small_) * 0.68 * (1.0 - d * 0.35)) * 2.6);
 }
 /** The part of the way along `dir` that lies between the heights of the clouds, from below, from inside or from above; the earth is round. false: there is none. */
 bool cloudSpan(float3 dir, out float t0, out float t1) {
@@ -111,7 +123,7 @@ float4 clouds3d(float3 dir, float jitter, int steps, float until) {
             t = max(t0, t - big_ * (1.0 - 0.27 * jitter));                       // its edge lies behind: back to the last place that was clear
             continue;
         }
-        const float d = cloudAt(float3(p.x, high, p.z), h, saturate(1.7 - dt / 190.0) * saturate(1.6 - t / 45000.0));
+        const float d = cloudAt(float3(p.x, high, p.z), h, saturate(1.9 - dt / 190.0) * saturate(1.6 - t / 45000.0));
         if (d <= 0.002) { if (++empty_ > 5) cloudy = false; t += dt; continue; }
         empty_ = 0;
         // towards the sun: how much cloud lies in between
@@ -119,12 +131,12 @@ float4 clouds3d(float3 dir, float jitter, int steps, float until) {
         [unroll] for (int j = 0; j < 5; j++) {
             at += go;
             const float3 q = float3(p.x, high, p.z) + sun * at;
-            depth += cloudAt(q, (q.y - LOW) / (HIGH - LOW), -1.0) * go;
+            depth += cloudAt(q, (q.y - LOW) / (HIGH - LOW), j == 0 && Air.z > 20.0 ? 0.5 * saturate(1.6 - t / 12000.0) - 0.001 : -1.0) * go * (j == 0 ? 1.8 : 1.0);       // the nearest with its small shapes: they throw shadows on each other
             go *= 1.75;
         }
-        depth *= 0.024;
-        const float powder = 1.0 - 0.65 * exp(-d * 9.0);
-        const float3 s = lamp * (exp(-depth) * phase + exp(-depth * 0.32) * 0.60 * lerp(wide, phase, 0.3) + exp(-depth * 0.1) * 0.34 * wide) * powder * 2.6 + lerp(below, above, 0.25 + 0.75 * h) * (0.55 + 0.45 * h);
+        depth *= 0.026;
+        const float powder = 1.0 - 0.45 * exp(-d * 7.0);
+        const float3 s = lamp * (exp(-depth) * phase + exp(-depth * 0.32) * 0.60 * lerp(wide, phase, 0.3) + exp(-depth * 0.1) * 0.34 * wide) * powder * 5.4 + lerp(below, above, 0.25 + 0.75 * h) * (0.42 + 0.55 * h);
         const float keep = exp(-d * 0.034 * dt);
         light += s * through * (1.0 - keep);
         far += t * through * (1.0 - keep); weight += through * (1.0 - keep);

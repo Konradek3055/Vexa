@@ -47,13 +47,25 @@ struct Voice {
     int past = 0;                   // frames after the end of the file
     double srcRate = RATE;
     ~Voice() { if (ok) ma_decoder_uninit(&dec); }
-    bool readFrame(float* f) {
+    // decoded in pieces: one frame at a time costs a phone more than everything else of the mixer
+    static constexpr int AHEAD = 256;
+    float store[AHEAD * 2];
+    int stored = 0, next = 0;
+    bool fill() {
         ma_uint64 got = 0;
-        if (ma_decoder_read_pcm_frames(&dec, f, 1, &got) != MA_SUCCESS || got == 0) {
+        next = 0;
+        ma_decoder_read_pcm_frames(&dec, store, AHEAD, &got);
+        stored = (int)got;
+        return got > 0;
+    }
+    bool readFrame(float* f) {
+        if (next >= stored && !fill()) {
             if (!loop) { f[0] = f[1] = 0; return ++past < 3; }
             ma_decoder_seek_to_pcm_frame(&dec, 0);
-            if (ma_decoder_read_pcm_frames(&dec, f, 1, &got) != MA_SUCCESS || got == 0) return false;
+            if (!fill()) return false;
         }
+        f[0] = store[next * 2]; f[1] = store[next * 2 + 1];
+        next++;
         return true;
     }
 };
@@ -181,7 +193,7 @@ void Mixer::seek(int id, double s) {
         ma_uint64 all = 0, to = (ma_uint64)(std::max(0.0, s) * v->srcRate);
         if (v->loop && ma_decoder_get_length_in_pcm_frames(&v->dec, &all) == MA_SUCCESS && all) to %= all;
         ma_decoder_seek_to_pcm_frame(&v->dec, to);
-        v->primed = false; v->past = 0;
+        v->primed = false; v->past = 0; v->stored = v->next = 0;
     }
 }
 
@@ -334,7 +346,18 @@ bool Device::open(Mixer* m) {
     cfg.sampleRate = RATE;
     cfg.dataCallback = callback;
     cfg.pUserData = m;
+#ifdef __ANDROID__
+    // a phone that draws a game has little left: the shortest buffers run dry and crackle. A tenth of a second is not heard as late
+    cfg.performanceProfile = ma_performance_profile_conservative;
+    cfg.periodSizeInFrames = RATE / 40;
+    cfg.periods = 4;
+    cfg.aaudio.usage = ma_aaudio_usage_game;
+    cfg.aaudio.contentType = ma_aaudio_content_type_sonification;
+#else
     cfg.performanceProfile = ma_performance_profile_low_latency;
+    cfg.periodSizeInMilliseconds = 10;
+    cfg.periods = 4;
+#endif
     if (ma_device_init(nullptr, &cfg, d) != MA_SUCCESS) { delete d; return false; }
     if (ma_device_start(d) != MA_SUCCESS) { ma_device_uninit(d); delete d; return false; }
     dev = d;

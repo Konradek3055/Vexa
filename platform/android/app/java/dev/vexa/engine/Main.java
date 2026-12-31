@@ -109,6 +109,11 @@ public class Main extends NativeActivity {
                 edges(0, 0, 0, Math.max(0, root.getHeight() - r.bottom));
             });
         }
+        // thumbs rest at both edges of a game: there a pull inwards is not "back" (the system grants 200 dp of each edge)
+        if (Build.VERSION.SDK_INT >= 29) root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            final int d = (int) (200 * getResources().getDisplayMetrics().density), e = (int) (48 * getResources().getDisplayMetrics().density);
+            v.setSystemGestureExclusionRects(java.util.Arrays.asList(new Rect(0, b - t - d, e, b - t), new Rect(r - l - e, b - t - d, r - l, b - t)));
+        });
         hideBars();
     }
 

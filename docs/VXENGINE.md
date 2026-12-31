@@ -290,6 +290,8 @@ y = ground.height_at(10, 5)
 
 Files that lie in the project folder but do not belong to the finished game are named in `"settings": {"leave_out": ["models/old.glb"]}`: an export leaves them out.
 
+Fingers on a phone: `touches()` gives `[(x, y), …]`, `touches(ids=True)` `[(x, y, number), …]`. A finger keeps its number until it is lifted, so that a stick or a lever stays in the hand that took it, wherever the thumb slides.
+
 ## Files from the internet
 
 A game may bring pictures, sounds and data in while it runs, for example a map that would be too large for an app. The project names the hosts, `"settings": {"internet": ["example.com"]}`; everything else is refused.

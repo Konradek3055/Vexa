@@ -1224,9 +1224,11 @@ void Engine::bind() {
         for (auto& [x, y] : tapsNow) l->v.push_back(tuple(vm, {x, y}));
         return Value::obj(l);
     });
-    def("touches", [this](VM& vm, int, Value*, const KwArgs*) {
+    // touches() -> [(x, y), …]; touches(ids=True) -> [(x, y, id), …]: a finger keeps its number as long as it is down
+    def("touches", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const bool ids = vm.truthy(argOrKw(argc, a, 0, k, "ids"));
         ObjList* l = vm.list();
-        for (auto& [x, y] : touchesNow) l->v.push_back(tuple(vm, {x, y}));
+        for (const TouchNow& t : touchesNow) l->v.push_back(ids ? tuple(vm, {t.x, t.y, (float)t.id}) : tuple(vm, {t.x, t.y}));
         return Value::obj(l);
     });
     def("key", [this](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -2523,7 +2525,7 @@ void Engine::updatePad() {
         // left half of the bottom of the screen = stick, right = buttons
         float cx = W * 0.2f, cy = H - W * 0.22f, rad = W * 0.13f;
         float bx = W * 0.84f, by = H - W * 0.2f, br = W * 0.085f;
-        for (auto& [x, y] : touchesNow) {
+        for (const auto& [x, y, id] : touchesNow) {
             if (x < W * 0.5f && y > H * 0.55f) { sx = std::max(-1.0f, std::min(1.0f, (x - cx) / rad)); sy = std::max(-1.0f, std::min(1.0f, (y - cy) / rad)); }
             if (std::hypot(x - bx, y - by) < br * 1.4f) pad.a = true;
             if (padButtons > 1 && std::hypot(x - (bx - br * 2.3f), y - (by + br * 0.6f)) < br * 1.4f) pad.b = true;
@@ -2912,7 +2914,7 @@ void Engine::frame(float step, int width, int height, const Input& from) {
     std::vector<int> ids;
     for (auto& t : in.touches) {
         if (!t.down) continue;
-        touchesNow.push_back({t.x * k, t.y * k});
+        touchesNow.push_back({t.x * k, t.y * k, t.id});
         ids.push_back(t.id);
         if (std::find(prevTouchIds.begin(), prevTouchIds.end(), t.id) == prevTouchIds.end()) tapsNow.push_back({t.x * k, t.y * k});
     }
