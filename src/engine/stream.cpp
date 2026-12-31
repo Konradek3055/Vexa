@@ -43,6 +43,7 @@ struct Engine::Stream {
     bool woods = false, lamps = false, wait = false, shadow = true;
     Material wallMat, roofMat, towerMat;
     float light = 1;                         // how bright the pictures are shown
+    Color tint{1, 1, 1, 1};                  // and in which light: photographs from the air are bluish
     struct Hole { double x, z, half; };
     std::vector<Hole> holes;
     int quad[5] = {-1, -1, -1, -1, -1};
@@ -316,7 +317,7 @@ float Engine::streamHeight() const { return world_ ? world_->y : 0; }
 
 void Engine::defineStream() {
     downloadApi(vmp.get());
-    // stream_world(folder, y=0, reach=60000, detail=1, houses=6000, walls=None, windows=None, towers=None, tower_windows=None, wall_size=12, light=1, lamps=False, woods=False, keep_out=[], shadow=True, wait=False) -> bool; stream_world(None) ends it
+    // stream_world(folder, y=0, reach=60000, detail=1, houses=6000, walls=None, windows=None, towers=None, tower_windows=None, wall_size=12, light=1, color=None, lamps=False, woods=False, keep_out=[], shadow=True, wait=False) -> bool; stream_world(None) ends it
     vmp->defineNative("stream_world", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const Value where = argOrKw(argc, a, 0, k, "folder");
         if (world_) { for (auto& [key, t] : world_->tiles) giveBack(*t); world_.reset(); }
@@ -350,6 +351,7 @@ void Engine::defineStream() {
         s->towerMat.rough = 0.22f; s->towerMat.metal = 0.35f; s->towerMat.texAlbedo = picture("towers"); s->towerMat.texEmissive = picture("tower_windows");
         if (s->towerMat.texEmissive >= 0) s->towerMat.emissive = Color{1, 1, 1, 1};
         s->light = number("light", 1, 0.05, 4);
+        if (const Value v = kw(k, "color"); !v.isNil()) s->tint = parseColor(vm, v);
         s->roofMat.rough = 0.9f; s->roofMat.base = Color{0.42f, 0.36f, 0.33f, 1};
         if (const Value v = kw(k, "keep_out"); v.isObj() && v.o()->type == vx::OT::List) for (const Value& h : ((vx::ObjList*)v.o())->v) {
             if (!h.isObj() || h.o()->type != vx::OT::List || ((vx::ObjList*)h.o())->v.size() != 3) vm.fail("ValueError", "stream_world(): keep_out is a list of [x, z, half of its side]");
@@ -380,7 +382,7 @@ void Engine::defineStream() {
         const double x = n(0, "x", 0), y = n(1, "y", 0), w = n(2, "w", 100), h = n(3, "h", 100), metres = std::clamp(n(6, "metres", 20000), 50.0, 4e7);
         if (w < 1 || h < 1) return Value::boolean(false);
         const double scale = w / metres, x0 = n(4, "at_x", 0) - s.x - metres / 2, z0 = n(5, "at_z", 0) - s.z - h / scale / 2, x1 = x0 + metres, z1 = z0 + h / scale;
-        const uint32_t grey = (uint32_t)std::clamp(s.light * 255, 0.0f, 255.0f), white = 0xFF000000u | grey << 16 | grey << 8 | grey;
+        const uint32_t white = packColor(Color{std::min(s.light * s.tint.r, 1.0f), std::min(s.light * s.tint.g, 1.0f), std::min(s.light * s.tint.b, 1.0f), 1});
         const double dots = metres / w * (double)fd.virtW / std::max(1, fd.width);                       // metres of one point of the screen
         int level = 0;
         while (level < s.levels - 1 && s.tile * (double)(1 << level) / (double)s.points < dots * 0.75) level++;
@@ -458,8 +460,9 @@ void Engine::buildStream() {
     int live = 0;
     const float step = std::clamp(dt, 0.0f, 0.1f) / 0.8f;
     const auto show = [&](const Stream::Tile& t, int quarter, double x, double z, double size, uint64_t id, float shown = 1) {
-        Item3D it{s.quad[quarter], M4::translate(place(x, z)) * M4::scale(V3((float)size, 1, (float)size)), Color{s.light, s.light, s.light, 1}};
+        Item3D it{s.quad[quarter], M4::translate(place(x, z)) * M4::scale(V3((float)size, 1, (float)size)), Color{s.light * s.tint.r, s.light * s.tint.g, s.light * s.tint.b, 1}};
         it.mat.base = it.color; it.mat.texAlbedo = t.tex; it.mat.rough = 0.95f; it.mat.ground = (float)(size / (double)s.points);
+        if (it.mat.ground < 9) it.mat.texMR = fd.groundTex;                              // what it is made of, seen from near: ground_look()
         if (t.holes) it.mat.alpha = 1;
         if (coverGlow > 0.01f && t.lamps >= 0 && texList[(size_t)t.lamps].there) { it.mat.texEmissive = t.lamps; it.mat.emissive = Color{coverGlow, coverGlow, coverGlow, 1}; }
         it.castShadow = false;
@@ -531,7 +534,7 @@ void Engine::buildStream() {
                     Item3D it{t->mesh[i], M4::translate(place(tx * s.tile, tz * s.tile)) * M4::scale(V3(1, std::max(0.01f, up), 1)), Color{1, 1, 1, 1}};
                     it.mat = i == 1 ? s.roofMat : i ? s.towerMat : s.wallMat;
                     if (i == 1 && ready(ground)) {                                            // a roof looks as the picture shows it from above
-                        it.mat = Material(); it.mat.rough = 0.88f; it.mat.texAlbedo = ground->tex; it.mat.base = Color{s.light, s.light, s.light, 1};
+                        it.mat = Material(); it.mat.rough = 0.88f; it.mat.texAlbedo = ground->tex; it.mat.base = Color{s.light * s.tint.r, s.light * s.tint.g, s.light * s.tint.b, 1};
                     }
                     it.color = it.mat.base;
                     it.mat.emissive.r *= coverGlow; it.mat.emissive.g *= coverGlow; it.mat.emissive.b *= coverGlow;

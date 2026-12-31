@@ -110,6 +110,9 @@ struct Canvas {
     std::vector<Batch2D> batches;
 };
 
+/** Smooth edges without the pictures before: none, looked for quickly (FXAA), looked for well (SMAA), four points for each pixel (SSAA). */
+enum class Edges : uint8_t { Off, Fast, Good, Many };
+
 /** Everything the renderer needs to draw a frame. */
 struct FrameData {
     int width = 1, height = 1;              // piksele
@@ -174,6 +177,10 @@ struct FrameData {
     int upscaler = -1;                      // who makes a large picture out of a small one (gpu::Upscaler), -1 the program around the game decides
     float sceneSize = 0;                    // how much of the size of the picture the scene is drawn in, 0 the same
     bool smooth = true;                     // temporal anti-aliasing
+    Edges edges = Edges::Off;               // without it: what one picture alone can do for its edges
+    /** "taa", "smaa", "fxaa", "ssaa" or "off"; false: no such name. */
+    bool smoothBy(const std::string& name);
+    const char* smoothedBy() const;
     float shiftX = 0, shiftY = 0;           // without it: moves the picture by a part of itself (−1…1 is all of it); films take many shifted pictures for one
     bool grid = false;                      // floor grid (scene view in the editor)
     std::vector<std::pair<V3, V3>> lines;   // helper lines (editor: colliders, lights)

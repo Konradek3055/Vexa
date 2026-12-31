@@ -232,14 +232,19 @@ float4 pick(Texture2D t, float2 plain, float2 uv, float2 gx, float2 gy, float de
 float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float size, float scan, float2 wx, float2 wy, float2 ux, float2 uy) {
     const float det = wx.x * wy.y - wx.y * wy.x, longest = max(length(wx), length(wy));
     const float px = max(sqrt(abs(det)) * 1.15, longest / 7.0), seen = saturate(2.2 - px * 1.6 / size);        // a flat look over the ground: pixels are long, but not as wide
-    if (seen <= 0.0) return 0.0;
+    if (px > 9.0 && seen <= 0.0) return 0.0;
     const float2 w = here + Origin.xz;                                           // where it lies in the big world: nothing jumps when its zero moves
     // the photograph itself, its place shaken by less than two of its pixels: what was a soft blot has an edge
-    if (abs(det) > 1e-9) {
+    if (seen > 0.0 && abs(det) > 1e-9) {
         const float2 q = w / (size * 1.7);
-        const float2 shake = (float2(noise3(float3(q, 1.7)), noise3(float3(q + 31.7, 5.3))) - 0.5) * 1.9 + (float2(noise3(float3(q * 3.1, 9.1)), noise3(float3(q * 3.1 + 11.3, 3.9))) - 0.5) * 0.9;
+        const float2 shake = (float2(noise3(float3(q, 1.7)), noise3(float3(q + 31.7, 5.3))) - 0.5) * 1.1 + (float2(noise3(float3(q * 3.1, 9.1)), noise3(float3(q * 3.1 + 11.3, 3.9))) - 0.5) * 0.6;
         const float2 m = shake * size * seen, at = float2(wy.y * m.x - wy.x * m.y, wx.x * m.y - wx.y * m.x) / det;
-        base = AlbedoTex.SampleGrad(Repeat, uv + ux * at.x + uy * at.y, ux, uy).rgb * tint;
+        const float2 to = uv + ux * at.x + uy * at.y;
+        base = AlbedoTex.SampleGrad(Repeat, to, ux, uy).rgb;
+        // and what the enlarging has made soft gets its contrast back: the difference to the surroundings of a few pixels counts more
+        const float wide = 2.6 * size / max(px, 1e-4);
+        const float3 round_ = AlbedoTex.SampleGrad(Repeat, to, ux * wide, uy * wide).rgb;
+        base = clamp(base + (base - round_) * 0.75 * seen, base * 0.45, base * 1.7 + 0.01) * tint;
     }
     const float most = max(base.r, max(base.g, base.b)), least = min(base.r, min(base.g, base.b)), colour = (most - least) / max(most, 1e-3);
     const float alive = saturate(colour * 3.2 - 0.25), green = saturate((base.g / max(max(base.r, base.b), 1e-3) - 0.92) * 5.0), wood = saturate(1.6 - luma(base) * 32.0) * green;
@@ -270,10 +275,12 @@ float groundDetail(inout float3 base, float3 tint, float2 uv, float2 here, float
         made = lerp(made, float3(0.235, 0.205, 0.150) * (0.85 + 0.3 * noise3(float3(w / 3.0, 1.0))), (1.0 - smoothstep(1.6, 2.4 + px, way)) * saturate(2.0 - px / 5.0));
         base = lerp(base, made, show * 0.88);
     }
-    float h = 0.0, body = 0.0, z = min(size * 2.4, 30.0);
+    // also a photograph that is seen from the side, where its pixels are smears, has a skin: from the size of a few pixels of the screen on
+    const float own_ = min(size * 2.4, 30.0);
+    float h = 0.0, body = 0.0, z = clamp(px * 5.0, own_, max(own_, 40.0));
     [loop] for (int k = 0; k < 7 && z > 0.02; k++) {
         const float f = saturate(2.0 - px * 2.6 / z);
-        if (f > 0.0) { const float n = noise3(float3((z > 1.5 ? w : here) / z, z * 3.7 + k)) - 0.5; h += n * f * 0.62; body += n * f * min(z * 0.10, 0.10); }
+        if (f > 0.0) { const float tu = k * 1.9 + 0.6; const float2 on = (z > 1.5 ? w : here) / z; const float n = (noise3(float3(on.x * cos(tu) - on.y * sin(tu), on.x * sin(tu) + on.y * cos(tu), k * 5.3 + 0.7)) - 0.5) * (z > own_ * 1.01 ? 0.55 : 1.0); h += n * f * 0.62; body += n * f * min(z * 0.10, 0.10); }
         z *= 0.38;
     }
     // the real ground, photographed from a step away: its colours and heights lie on those of the photograph from the air. Two turned copies, so that no tile is seen again
@@ -358,7 +365,9 @@ Surface objectAt(VsOut i, bool front) {
     [branch] if ((I.flags.x & GROUND) != 0 && lump != 0.0) {
         const float3 wx = ddx(i.world), wy = ddy(i.world), r1 = cross(wy, n), r2 = cross(n, wx);
         const float det = dot(wx, r1);
-        n = normalize((abs(det) + 1e-12) * n - (det < 0.0 ? -1.0 : 1.0) * (ddx(lump) * r1 + ddy(lump) * r2));
+        float3 g = (det < 0.0 ? -1.0 : 1.0) * (ddx(lump) * r1 + ddy(lump) * r2) / (abs(det) + 1e-12);
+        g /= 1.0 + 1.6 * length(g);                                 // blades and clods are steep, but the eye never looks into black cracks between them
+        n = normalize(n - g);
     }
     s.n = n;
     const int kind = (int)I.pattern2.x;

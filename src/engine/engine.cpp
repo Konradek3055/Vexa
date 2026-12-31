@@ -1414,7 +1414,14 @@ void Engine::bind() {
         fd.sceneSize = size <= 0 ? 0 : (float)std::clamp(size, 0.33, 2.0);
         return Value::obj(vm.str(names[fd.upscaler < 0 ? 0 : fd.upscaler]));
     });
-    def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.smooth = argc < 1 || vm.truthy(a[0]); fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0); return Value::nil(); });
+    // smoothing("taa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness): what makes the edges smooth. True is "taa", False "off"
+    def("smoothing", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        const Value how = argOrKw(argc, a, 0, k, "how");
+        const bool named = how.isObj() && how.o()->type == vx::OT::Str;
+        if (!fd.smoothBy(named ? vm.toStr(how) : how.isNil() || vm.truthy(how) ? "taa" : "off")) vm.fail("ValueError", "smoothing: taa, smaa, fxaa, ssaa or off");
+        fd.sharpness = (float)std::clamp(num(vm, argc, a, 1, k, "sharpness", 0.6), 0.0, 1.0);
+        return Value::obj(vm.str(fd.smoothedBy()));
+    });
     // depth_of_field(distance, blur): what is that far away is sharp, the rest blurs; motion_blur(strength): 0 none, 0.5 as in films
     def("depth_of_field", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const double f = num(vm, argc, a, 0, k, "distance", 5), b = num(vm, argc, a, 1, k, "blur", 0.5);
@@ -1685,6 +1692,13 @@ std::shared_ptr<const Panorama> Engine::panoramaOf(const std::string& name) {
     if (!p) logLines.push_back("There is no picture of a sky '" + name + "'" + (e.empty() ? "" : ": " + e));
     return panoramas[name] = p;
 }
+
+static const char* const SMOOTHERS[] = {"off", "fxaa", "smaa", "ssaa", "taa"};
+bool FrameData::smoothBy(const std::string& name) {
+    for (int i = 0; i < 5; i++) if (name == SMOOTHERS[i]) { smooth = i == 4; edges = smooth ? Edges::Off : (Edges)i; return true; }
+    return false;
+}
+const char* FrameData::smoothedBy() const { return SMOOTHERS[smooth ? 4 : (int)edges]; }
 
 int Engine::lookIndex(const std::string& name) {
     if (name.empty() || name == "none") return -1;
@@ -2120,7 +2134,7 @@ void Engine::applyEnvironment(const Json& env) {
     fd.lookPower = (float)std::clamp(env["look_power"].num(1), 0.0, 1.0);
     fd.halation = (float)std::clamp(env["halation"].num(0), 0.0, 1.0); fd.flare = (float)std::clamp(env["flare"].num(0), 0.0, 1.0);
     fd.streaks = (float)std::clamp(env["streaks"].num(0), 0.0, 1.0); fd.fringe = (float)std::clamp(env["fringe"].num(0), 0.0, 1.0);
-    fd.smooth = env["smoothing"].boolean(true);
+    if (!env["smoothing"].isStr() || !fd.smoothBy(env["smoothing"].str())) fd.smoothBy(env["smoothing"].boolean(true) ? "taa" : "off");
     fd.sharpness = (float)env["sharpness"].num(base.sharpness);
     fd.focus = (float)std::clamp(env["focus"].num(5), 0.0, 1e5); fd.focusBlur = (float)std::clamp(env["focus_blur"].num(0), 0.0, 1.0); fd.motionBlur = (float)std::clamp(env["motion_blur"].num(0), 0.0, 1.0);
     fd.sunDisc = env["sun_disc"].boolean(true);

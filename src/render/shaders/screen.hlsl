@@ -596,6 +596,7 @@ Smooth taaPs(Full i) {
     }
     now /= total;
     fine /= max(exact, 1e-5);
+    if (C.x > 0.5 && A.y > 0.99) { fine = now = yco(squeeze(max(T0.Load(int3(clamp(px, 0, int2(Screen.xy) - 1), 0)).rgb, 0.0))); near = 1.0; }          // the scene stood still: its points are those of the picture
     // how bright it is around, wide enough that a single glint does not count for much
     float round_ = m1.x / 9.0 * 0.36;
     [unroll] for (int r = 0; r < 8; r++) {
@@ -635,9 +636,13 @@ Smooth taaPs(Full i) {
     // colours that cannot be here are pulled to those around
     m1 /= 9.0; m2 /= 9.0;
     // a shadow or a light went over this place: all around it is brighter or darker than in the last frame, what was gathered is over
-    const float other = max(max(round_ - bright, dark - round_), 0.0) / max(max(round_, bright), 0.08);
+    // (among letters, switches and other small things of great contrast the mean itself goes up and down with the place that is looked at: that is no light)
+    const float busy = sqrt(max(m2.x - m1.x * m1.x, 0.0)) / (m1.x + 0.04);
+    const float other = max(max(round_ - bright, dark - round_), 0.0) / max(max(round_, bright), 0.08) / (1.0 + 4.0 * busy);
     const float changed = smoothstep(0.07, 0.20, other) * (1.0 - glass);
     sure *= 1.0 - 0.92 * changed;
+    // letters printed on a clear sheet and panes are see-through as well, but nothing about them changes while the camera rests and the light stays: then they may be remembered like anything else
+    glass *= 1.0 - 0.92 * (1.0 - saturate(speed * 0.5)) * (1.0 - smoothstep(0.02, 0.07, other));
     wire *= 1.0 - changed;
     const float still = 1.0 - saturate(speed * 0.5), slow = 1.0 - saturate(speed / 12.0), room = lerp(lerp(1.0 + 0.3 * slow, A.y > 1.01 ? 2.6 : 1.7, still), 0.7, glass);
     const float3 dev = sqrt(max(m2 - m1 * m1, 0.0)) * room, a = lerp(max(lo, m1 - dev), m1 - dev, still), b = lerp(min(hi, m1 + dev), m1 + dev, still), mid = (a + b) * 0.5, wide = max((b - a) * 0.5, 1e-4);
@@ -663,6 +668,95 @@ Smooth taaPs(Full i) {
     const float part = weight / (sure + weight) * lerp(1.0 - 0.6 * change * (1.0 - trust), 1.0, saturate(speed + glass));
     o.color = float4(unsqueeze(max(rgb(lerp(kept, now, part)), 0.0)), min(sure + weight, SURE) / SURE);
     return o;
+}
+
+// ---- smooth edges out of one picture, for those who want the scene drawn without shaking it. T0 picture; B: size of the result, one through it
+float3 shown(int2 q) { return squeeze(max(T0.Load(int3(clamp(q, 0, int2(B.xy) - 1), 0)).rgb, 0.0) * Look.x); }
+/** How bright the eye finds it. */
+float bright(int2 q) { return sqrt(luma(shown(q))); }
+float brightAt(float2 uv) { return sqrt(luma(squeeze(max(T0.SampleLevel(Clamp, uv, 0).rgb, 0.0) * Look.x))); }
+float3 back(float3 c) { return unsqueeze(c) / max(Look.x, 1e-4); }
+
+/** Fast: looks along the edge that goes through a pixel for its ends and takes the colour a bit further to the other side, the nearer an end the more. */
+float4 edgeFastPs(Full i) : SV_Target {
+    const int2 p = int2(i.pos.xy);
+    const float4 own = T0.Load(int3(p, 0));
+    const float m = bright(p), n = bright(p + int2(0, -1)), s = bright(p + int2(0, 1)), w = bright(p + int2(-1, 0)), e = bright(p + int2(1, 0));
+    const float top = max(m, max(max(n, s), max(w, e))), low = min(m, min(min(n, s), min(w, e))), range = top - low;
+    if (range < max(0.035, top * 0.11)) return own;
+    const float nw = bright(p + int2(-1, -1)), ne = bright(p + int2(1, -1)), sw = bright(p + int2(-1, 1)), se = bright(p + int2(1, 1));
+    const bool level = abs(nw + sw - 2.0 * w) + 2.0 * abs(n + s - 2.0 * m) + abs(ne + se - 2.0 * e) >= abs(nw + ne - 2.0 * n) + 2.0 * abs(w + e - 2.0 * m) + abs(sw + se - 2.0 * s);
+    const float a = level ? n : w, b = level ? s : e, da = abs(a - m), db = abs(b - m), side = da >= db ? -1.0 : 1.0;
+    const float2 across = (level ? float2(0, 1) : float2(1, 0)) * B.zw * side, along = (level ? float2(1, 0) : float2(0, 1)) * B.zw;
+    const float middle = (m + (da >= db ? a : b)) * 0.5, enough = max(da, db) * 0.25;
+    const float2 on = i.uv + across * 0.5;
+    float2 far = 0.0, end = 0.0;                                    // how far the edge goes to both sides, and what is there
+    [unroll] for (int g = 0; g < 2; g++) {
+        float at = 0.0, d = 0.0;
+        [loop] for (int k = 0; k < 12; k++) {
+            at += k < 4 ? 1.0 : k < 8 ? 2.0 : 4.0;
+            d = brightAt(on + along * at * (g ? 1.0 : -1.0)) - middle;
+            if (abs(d) >= enough) break;
+        }
+        if (g) { far.y = at; end.y = d; } else { far.x = at; end.x = d; }
+    }
+    const bool left = far.x < far.y;
+    const float near = left ? far.x : far.y, there = left ? end.x : end.y;
+    const float shift = (there < 0.0) != (m - middle < 0.0) ? 0.5 - near / (far.x + far.y) : 0.0;
+    // single points and corners have no long edge
+    const float around = ((n + s + w + e) * 2.0 + nw + ne + sw + se) / 12.0, point_ = smoothstep(0.0, 1.0, saturate(abs(around - m) / range));
+    return T0.SampleLevel(Clamp, i.uv + across * max(shift, point_ * point_ * 0.65), 0);
+}
+
+/** Good, first step: is there an edge to the left of a pixel (x), above it (y)? Weak ones beside a much stronger one are none. */
+float2 edgeFindPs(Full i) : SV_Target {
+    const int2 p = int2(i.pos.xy);
+    const float m = bright(p), l = abs(m - bright(p + int2(-1, 0))), t = abs(m - bright(p + int2(0, -1)));
+    const float2 has = step(0.045, float2(l, t));
+    if (has.x + has.y == 0.0) return 0.0;
+    const float a = bright(p + int2(-1, 0)), b = bright(p + int2(0, -1));
+    const float strongest = max(max(max(l, t), max(abs(m - bright(p + int2(1, 0))), abs(m - bright(p + int2(0, 1))))), max(abs(a - bright(p + int2(-2, 0))), abs(b - bright(p + int2(0, -2)))));
+    return has * step(strongest * 0.5, float2(l, t));
+}
+
+// T1 edges. The edge above (or left of) a run of pixels is a stair of the true line. Its ends tell where the line went: it is laid from the end over the middle of the run
+float edgeOf(int2 q, bool level) { const float2 e = T1.Load(int3(q, 0)).xy; return level ? e.y : e.x; }
+/** x: what the pixel takes from the one above (left), y: what that one takes from the pixel. */
+float2 stair(int2 p, bool level) {
+    const int2 on = level ? int2(1, 0) : int2(0, 1), over = level ? int2(0, -1) : int2(-1, 0);
+    float2 far = 0.0;
+    [loop] for (int a = 1; a <= 24; a++) { if (edgeOf(p - on * a, level) < 0.5) break; if (edgeOf(p - on * (a - 1), !level) + edgeOf(p - on * (a - 1) + over, !level) > 0.5) break; far.x = (float)a; }
+    [loop] for (int b = 1; b <= 24; b++) { if (edgeOf(p + on * b, level) < 0.5) break; if (edgeOf(p + on * b, !level) + edgeOf(p + on * b + over, !level) > 0.5) break; far.y = (float)b; }
+    const int2 first = p - on * (int)far.x, after = p + on * ((int)far.y + 1);
+    const float from = edgeOf(first + over, !level) - edgeOf(first, !level), to = edgeOf(after + over, !level) - edgeOf(after, !level);      // 1: the line went up there, -1: down
+    if (from == 0.0 && to == 0.0) return 0.0;
+    const float half_ = (far.x + far.y + 1.0) * 0.5;
+    float2 takes = 0.0;
+    [unroll] for (int h = 0; h < 2; h++) {
+        const float x = far.x + 0.25 + 0.5 * h;
+        const float high = 0.5 * (x < half_ ? from * (1.0 - x / half_) : to * (1.0 - (2.0 * half_ - x) / half_));
+        takes += 0.5 * float2(max(-high, 0.0), max(high, 0.0));
+    }
+    return takes;
+}
+/** Second step: how much of a pixel belongs to the other side of its edges. */
+float4 edgeWeightPs(Full i) : SV_Target {
+    const int2 p = int2(i.pos.xy);
+    const float2 e = T1.Load(int3(p, 0)).xy;
+    float4 w = 0.0;
+    [branch] if (e.y > 0.5) w.xy = stair(p, true);
+    [branch] if (e.x > 0.5) w.zw = stair(p, false);
+    return w;
+}
+/** Third step: the colours of both sides are mixed. T1 the weights. */
+float4 edgeMixPs(Full i) : SV_Target {
+    const int2 p = int2(i.pos.xy);
+    const float4 own = T0.Load(int3(p, 0)), w = T1.Load(int3(p, 0));
+    float up = w.x, left = w.z, down = T1.Load(int3(p + int2(0, 1), 0)).y, right = T1.Load(int3(p + int2(1, 0), 0)).w;
+    if (up + left + down + right < 0.004) return own;
+    if (max(up, down) >= max(left, right)) left = right = 0.0; else up = down = 0.0;
+    const float3 c = shown(p) * (1.0 - up - left - down - right) + shown(p + int2(0, -1)) * up + shown(p + int2(-1, 0)) * left + shown(p + int2(0, 1)) * down + shown(p + int2(1, 0)) * right;
+    return float4(back(c), own.a);
 }
 
 // ---- lens and shutter of a game. T0 picture, T1 depth of the scene, T2 motion; B size of the picture

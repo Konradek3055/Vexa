@@ -53,7 +53,7 @@ FilmSample filmSampleOn(int i) {
 }
 
 void throughLens(FrameData& fd, const film::Shot& shot, const FilmSample& s, int w, int h) {
-    fd.smooth = false;
+    fd.smoothBy("off");
     fd.shiftX = s.x * 2 / (float)w;
     fd.shiftY = s.y * 2 / (float)h;
     if (shot.any && shot.blur > 0 && shot.focus > 0.01f) {

@@ -257,10 +257,13 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
 * `"fog": null` in the environment of a scene, or `fog(None)`: no fog.
 * Shallow water draws a net of sunlight on the ground under it (from the quality *Medium* on).
 * Effects of the picture: `bloom(0.6)`, `ambient_occlusion(0.6)`, `vignette(0.3)`, `haze(density, falloff, level)` (with `far=True` also on what is kilometres away: `haze(0.00005, falloff=0.0002, far=True)` is a clear day from an aircraft), `clouds(0.5)`, `reflections(1)`,
-  `smoothing(True)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
+  `smoothing("taa" | "smaa" | "fxaa" | "ssaa" | "off", sharpness=0.6)`, `film("agx" | "aces", contrast, saturation, grain)` (or in the settings of the world).
 * The look of a film: `look("cinema" | "blockbuster" | "golden" | "nordic" | "faded" | "bleach" | "noir" | "night" | "vivid", strength)` colours the finished picture, also with a table
   of another program (`look("looks/mine.cube")`, 3D tables up to 128). `lens(flare, streaks, fringe, halation)`: ghosts of lamps, the long lines of anamorphic lenses, coloured edges, and the
   red light that film gets around bright things. In the editor: *World → Cinematic effects*, with *Apply cinematic preset* for all of it at once; films can change them over time.
+* Smooth edges: `smoothing("taa")` gathers several frames (the best for thin things and for noise of light and rays, and what the upscalers need), `"smaa"` looks for the edges of one
+  picture and keeps everything else as sharp as it was drawn, `"fxaa"` does that quickly for weak devices, `"ssaa"` draws four points for each pixel (slow, and nothing smears), `"off"` leaves
+  every pixel as it is. `True` and `False` still mean `"taa"` and `"off"`. There is no MSAA: light, shadows and reflections are computed for the points of the screen, so it would cost as much as `"ssaa"`.
 * `quality("low" | "medium" | "high" | "ultra")` lets a game with a settings menu choose; without an argument it says what was chosen.
 * `upscaling("vexa" | "fsr" | "xess" | "dlss" | "gsr", size=0.67)`: the scene is drawn smaller (0.33 … 1 of the width and height) and made large again out of several frames; at the full size it only smooths (with DLSS that is DLAA). More points than the
   picture has are brought down first. Vexa's own works everywhere, Snapdragon GSR 2 (Qualcomm, the cheapest one, only on phones), FSR (AMD) and XeSS (Intel) on Direct3D 12 with the folder `upscalers` beside the program; what a PC does not have is done by the engine. In the editor: the list of qualities.
@@ -440,7 +443,7 @@ the picture (lossless, grey) is one tile of the ground, here 128 m wide; `x`, `z
 
 ### A country that is larger than the memory
 
-`stream_world("land", y=0, reach=60000, houses=6000, walls="facade.jpg", windows="lit.jpg", wall_size=12, woods=False, keep_out=[])` shows a folder of small files as one ground, with
+`stream_world("land", y=0, reach=60000, houses=6000, walls="facade.jpg", windows="lit.jpg", wall_size=12, woods=False, keep_out=[], light=1, color="#fff3dc")` shows a folder of small files as one ground, with
 the houses that stand on it. They are read beside the game, the nearest first; a coarse picture is shown until the finer ones over it are ready, and what the camera has left is given back.
 A game with a hundred gigabytes of ground needs a few hundred megabytes of memory. It says `False` when there is no such folder, so a game can do without it; `stream_world(None)` ends it.
 

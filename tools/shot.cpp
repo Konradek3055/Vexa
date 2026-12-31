@@ -1,5 +1,5 @@
 // Runs a VX game or a project without a window with the new renderer and saves pictures (PPM).
-// shot game.vx|project.vxp prefix [frames=60] [width=1280] [height=720] [every=60] [api=auto] [quality=2] [edit]
+// shot game.vx|project.vxp prefix [frames=60] [width=1280] [height=720] [every=60, + 100000 * the first one] [api=auto] [quality=2] [edit]
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -68,7 +68,7 @@ static int run(int argc, char** argv) {
     }
     if (argc < 3) { puts("shot game.vx|project.vxp prefix [frames] [width] [height] [every] [vulkan|d3d12|d3d11|auto|none] [quality] [edit|fuzz]"); return 2; }
     auto num = [&](int i, int d) { return argc > i ? atoi(argv[i]) : d; };
-    const int frames = num(3, 60), W = num(4, 1280), H = num(5, 720), every = std::max(1, num(6, 60)), q = num(8, 2);
+    const int frames = num(3, 60), W = num(4, 1280), H = num(5, 720), every = std::max(1, num(6, 60) % 100000), late = num(6, 60) / 100000, q = num(8, 2);
     const std::string api = argc > 7 ? argv[7] : "auto";
     const bool edit = argc > 9 && std::string(argv[9]) == "edit", fuzz = argc > 9 && std::string(argv[9]) == "fuzz";
     std::ifstream f(argv[1], std::ios::binary);
@@ -161,7 +161,7 @@ static int run(int argc, char** argv) {
                 sum.resize(px.size());
                 for (size_t k = 0; k < px.size(); k++) sum[k] += std::pow((float)px[k] / 255, 2.2f) / (float)mean;
             }
-            if (i % every == 0 || i == frames) {
+            if ((i % every == 0 && i >= late) || i == frames) {
                 std::vector<uint8_t> px;
                 if (!dev->read(target, px)) { fprintf(stderr, "read failed\n"); return 1; }
                 if (mean && i == frames) for (size_t k = 0; k < px.size(); k++) px[k] = (uint8_t)(std::pow(std::min(sum[k], 1.0f), 1 / 2.2f) * 255 + 0.5f);
@@ -175,6 +175,7 @@ static int run(int argc, char** argv) {
                 fwrite(rgb.data(), 1, rgb.size(), p);
                 fclose(p);
             }
+            if (eng.wantsQuit()) break;
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / frames;
         fprintf(stderr, "%d draws, %d instances, %d triangles, %d culled, %d hidden (%.2f ms), %d lamps, %.1f ms/frame\n", r.stats.draws, r.stats.instances, r.stats.triangles, r.stats.culled, r.stats.hidden, r.stats.hideMs, r.stats.lights, ms);

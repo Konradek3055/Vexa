@@ -17,7 +17,7 @@ def start():
     ok(stream_world("../land") is False, "a folder outside the project")
     ok(fails(FileNotFoundError, "land", walls="nothing.png"), "a picture that is not there")
     ok(fails(ValueError, "land", keep_out=[[1, 2]]), "keep_out")
-    ok(stream_world("land", y=1, houses=400, reach=1000, wait=True, woods=True, lamps=True, keep_out=[[-1000, 0, 10]]), "it starts")
+    ok(stream_world("land", color="#fff3dc", y=1, houses=400, reach=1000, wait=True, woods=True, lamps=True, keep_out=[[-1000, 0, 10]]), "it starts")
     ok(stream_state()["ready"] == 0, "nothing is there at once")
 
 cover_glow(1)

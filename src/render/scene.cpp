@@ -369,7 +369,7 @@ void SceneRenderer::drop(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(ViewState& v) {
-    for (Texture* t : {v.depth, v.partDepth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.smallColor, v.smallDepth, v.smallMotion, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.flat, v.flatDepth, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
+    for (Texture* t : {v.depth, v.partDepth, v.normal, v.motion, v.color, v.history[0], v.history[1], v.far[0], v.far[1], v.grown, v.glass, v.smallColor, v.smallDepth, v.smallMotion, v.plain, v.edges, v.edgeWeights, v.moved, v.aoRaw, v.ao, v.reflect, v.haze, v.mask, v.under, v.underDepth, v.bounce[0], v.bounce[1], v.bounceMeta[0], v.bounceMeta[1], v.bounceNew, v.bounceCalm, v.bounceFull, v.shade[0], v.shade[1], v.shadeNew, v.shadeCalm, v.contact, v.mirrorCalm, v.mirrorLast, v.eye[0], v.eye[1], v.local[0], v.local[1], v.post[0], v.post[1], v.lens[0], v.lens[1], v.lens[2], v.lens[3], v.around[0], v.around[1], v.aroundBlur[0], v.aroundBlur[1], v.aroundMips, v.flat, v.flatDepth, v.probeRays, v.probeLight[0], v.probeLight[1], v.probeFar[0], v.probeFar[1], v.probeAt[0], v.probeAt[1]}) if (t) dev.destroy(t);
     for (Texture* t : v.glow) dev.destroy(t);
     v = ViewState();
 }
@@ -1493,7 +1493,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (!own->spare.empty() && drawn - own->spareSince > 600) { for (auto& [n, m] : own->spare) letGo(m); own->spare.clear(); }
     stats = Stats();
     const int outW = target->d.w, outH = target->d.h;
-    const float part = fd.smooth ? std::clamp(scale(), 0.25f, 2.0f) : 1;              // without smoothing there is nothing that fills the gaps
+    float part = std::clamp(scale(), 0.25f, 2.0f);
+    if (!fd.smooth) part = fd.edges == Edges::Off ? 1 : fd.edges == Edges::Many ? std::min(std::clamp(part, 0.5f, 1.0f) * 2, 7680.0f / (float)std::max(outW, outH)) : std::min(part, 1.0f);      // one picture alone cannot fill many gaps
     const int W = std::max(8, (int)std::lround((float)outW * part)), H = std::max(8, (int)std::lround((float)outH * part));
     const bool grow = W < outW || H < outH;
     const Format out = target->d.format;
@@ -1527,6 +1528,8 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     makeTargets(v, W, H, outW, outH);
     readyPhoto(fd);
     const bool smooth = fd.smooth;
+    // the other ways to smooth edges take the scene without shaking it; light, shadows and reflections still settle over a few frames, or their noise would stand on the picture
+    const bool steady = !smooth && !exact && fd.shiftX == 0 && fd.shiftY == 0;
     v.now++;
     if (!v.last) v.last = v.history[(v.now + 1) & 1];
     {
@@ -2509,7 +2512,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
 
     if (fd.rain > 0) { const float k[16] = {fd.rain}; full("rainPs", {v.depth}, k, sizeof k, {v.color, 0, 0, Load::Keep}, COLOR, Blend::Premultiplied, "rain"); }
 
-    if (!waters.empty() && smooth) {
+    if (!waters.empty() && (smooth || steady)) {
         PassDesc p;
         p.color = {{v.motion, 0, 0, Load::Keep}};
         p.depth = {v.depth, 0, 0, Load::Keep};
@@ -2531,7 +2534,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
 
     // ---- the picture becomes smooth, glows, gets its tones
-    Texture* result = v.history[v.now & 1];
+    Texture *result = v.history[v.now & 1], *kept = nullptr;
     bool grown = false;
     if (smooth && upscaler == Upscaler::GSR && W <= outW) {
         if (!v.moved) v.moved = dev.texture({W, H, Format::RGBA16F, 1, 1, SAMPLED | TARGET, false, "movement"});
@@ -2586,9 +2589,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     }
     if (!grown) v.grownLast = -1;
     if (grown) {}
-    else if (!smooth && !grow) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");          // every pixel as it was drawn
+    else if (!smooth && !steady) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");        // a film gathers many pictures itself: every pixel as it was drawn
     else {
-        const float k[16] = {smooth && v.hasLast && v.last != v.grown ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
+        const float k[16] = {(smooth || steady) && v.hasLast && v.last != v.grown ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH, steady ? 1.0f : 0.0f};
         Texture *before = v.history[(v.now + 1) & 1], *beforeFar = v.far[(v.now + 1) & 1];
         PassDesc p;
         p.color = {{result}, {v.far[v.now & 1]}};
@@ -2604,6 +2607,23 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.bind(dev.set(0, in));
         dev.draw(3);
         dev.endPass();
+    }
+    if (steady && (fd.edges == Edges::Fast || fd.edges == Edges::Good)) {
+        // edges out of this picture alone. What was gathered stays as it is for the next frame
+        const float k[16] = {(float)W, (float)H, 0, 0, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH};
+        if (!v.plain) v.plain = dev.texture({outW, outH, COLOR, 1, 1, SAMPLED | TARGET, false, "picture with smooth edges"});
+        if (fd.edges == Edges::Fast) full("edgeFastPs", {result}, k, sizeof k, {v.plain}, COLOR, Blend::Off, "anti-aliasing");
+        else {
+            if (!v.edges) {
+                v.edges = dev.texture({outW, outH, Format::RG8, 1, 1, SAMPLED | TARGET, false, "edges"});
+                v.edgeWeights = dev.texture({outW, outH, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "sides of edges"});
+            }
+            full("edgeFindPs", {result}, k, sizeof k, {v.edges}, Format::RG8, Blend::Off, "anti-aliasing");
+            full("edgeWeightPs", {result, v.edges}, k, sizeof k, {v.edgeWeights}, Format::RGBA8, Blend::Off, "anti-aliasing");
+            full("edgeMixPs", {result, v.edgeWeights}, k, sizeof k, {v.plain}, COLOR, Blend::Off, "anti-aliasing");
+        }
+        kept = result;
+        result = v.plain;
     }
     inParts = false;
     // ---- the lens and the shutter of a game; films gather many pictures instead
@@ -2724,7 +2744,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         draw2d(fd, textures, fd.tris2d, fd.batches2d, out);
         dev.endPass();
     }
-    v.last = result;
+    v.last = kept ? kept : result;
     v.lastViewProj = fb.viewProjStill;
     v.lastAt = fd.camPos;
     v.lastAhead = ahead;
