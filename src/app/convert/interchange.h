@@ -39,6 +39,21 @@ struct Skin { std::vector<int> joints; std::vector<M4> inverseBind; };
 struct Channel { int node = 0, path = 0; std::vector<float> times, values; };      // path: 0 place, 1 turn, 2 size
 struct Animation { std::string name; std::vector<Channel> channels; };
 
+// what a film needs besides the models: who looks where, and what gives light. In the axes of the engine, looking along -Z
+struct Pose { double t = 0; M4 m = M4::identity(); float fov = 40, focus = 0, blur = 0; };      // focus: metres, 0 = all sharp; blur: how large a point far away becomes, against the height of the picture
+struct Eye { std::string name; std::vector<Pose> keys; };       // one key: it stands still
+struct Lamp { Eye eye; int kind = 0; float color[3] = {1, 1, 1}, power = 1, angle = 45, size = 1; };     // kind: 0 all round, 1 sun, 2 cone, 4 plate
+struct Stage {
+    bool there = false, realSky = false;
+    double fps = 24, length = 0;                                // seconds
+    std::string clip;                                           // the animation of the model in which everything moves
+    int width = 1920, height = 1080;
+    float sky[3] = {0.05f, 0.05f, 0.05f};
+    std::vector<Eye> cameras;                                   // the one of the scene first
+    std::vector<Lamp> lamps;
+    std::vector<std::pair<double, std::string>> cuts;           // from this second on, this camera
+};
+
 struct Model {
     std::vector<Image> images;
     std::vector<Material> materials;
@@ -46,6 +61,7 @@ struct Model {
     std::vector<Node> nodes;
     std::vector<Skin> skins;
     std::vector<Animation> animations;
+    Stage stage;
     std::vector<std::string> notes;                             // what could not be taken along
 };
 
@@ -68,7 +84,7 @@ Bytes writeGlb(const Model& m);
 std::string readFbx(const Bytes& file, const std::string& name, const Finder& find, Model& out, bool asWritten = false);
 std::string readStl(const Bytes& file, const std::string& name, Model& out);
 std::string readPly(const Bytes& file, const std::string& name, Model& out);
-/** Meshes, materials and places out of a .blend file, without Blender: modifiers, drivers and animations need Blender itself. */
+/** Out of a .blend file, without Blender: meshes with the usual modifiers (shape.h), materials, places, skeletons, actions, cameras and lamps. Not: constraints, drivers, geometry nodes, simulations. */
 std::string readBlend(const Bytes& file, const std::string& name, const Finder& find, Model& out);
 
 }  // namespace vxe::convert

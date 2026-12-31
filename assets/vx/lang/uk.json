@@ -931,7 +931,6 @@
   "New": "Новий",
   "With NVIDIA DLSS": "З NVIDIA DLSS",
   "This is not a project file (.vxp). Open a project before importing files.": "Це не файл проєкту (.vxp). Відкрийте проєкт перед імпортом файлів.",
-  "Drop a project file (.vxp) here": "Перетягніть сюди файл проєкту (.vxp)",
   "MP4 (H.264): small file, widest compatibility": "MP4 (H.264): малий файл, найширша сумісність",
   "MP4 (H.265, HEVC): about half the size, recommended for 4K": "MP4 (H.265, HEVC): приблизно вдвічі менший, рекомендовано для 4K",
   "MP4 (AV1): smallest file, requires recent devices": "MP4 (AV1): найменший файл, потребує сучасних пристроїв",
@@ -1517,6 +1516,13 @@
   "Ash": "Попіл",
   "Frost": "Іній",
   "Weathering": "Покриття поверхонь",
-  "Coverage": "Ступінь покриття"
+  "Coverage": "Ступінь покриття",
+  "Import Blender animation…": "Імпортувати анімацію Blender…",
+  "Opening picture": "Стартове зображення",
+  "Save the project before importing an animation": "Збережіть проєкт перед імпортом анімації",
+  "Blender animation": "Анімація Blender",
+  "Opens a .blend file as a film: models, movement, cameras and lights": "Відкриває файл .blend як фільм: моделі, рух, камери та світло",
+  "Choose a .blend file…": "Вибрати файл .blend…",
+  "Drop a project file (.vxp) or a Blender file (.blend) here": "Перетягніть сюди файл проєкту (.vxp) або файл Blender (.blend)"
  }
 }

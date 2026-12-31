@@ -599,6 +599,13 @@ int main(int argc, char** argv) {
         if (!err.empty()) fprintf(stderr, "%s\n", err.c_str());
         return err.empty() ? 0 : 1;
     }
+    if (args.size() == 3 && args[0] == "--animation") {          // --animation file.blend new.vxp: a scene of Blender as a film project
+        std::vector<std::string> notes;
+        const std::string err = project::newAnimation(args[1], args[2], notes);
+        for (const std::string& n : notes) printf("%s\n", n.c_str());
+        if (!err.empty()) fprintf(stderr, "%s\n", err.c_str());
+        return !err.empty();
+    }
     if (!args.empty() && args[0] == "--film") return makeFilm({args.begin() + 1, args.end()});
     if (!args.empty() && args[0] == "--mcp") {
         // --mcp [folder or project] [--vulkan …]: a server for AI programs on the standard input and output

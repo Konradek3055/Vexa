@@ -134,6 +134,8 @@ public:
     void startLesson(int n);
     /** The game starts with the first frame. */
     void playAtOnce() { startSoon = 3; }
+    /** A film from a file of Blender; it comes while the editor is open already. */
+    void bringFilm(const std::string& file);
 
 private:
     Shell& shell;
@@ -571,7 +573,7 @@ private:
     void makeThumb(const std::string& name, const std::string& kind, Thumb& t);
     void importFile(const std::string& file, bool embed);
     /** Files of other programs are read on a thread of their own. `asset`: this model is made anew; `own`: the file is a copy that may go afterwards. */
-    void bring(const std::string& file, bool embed, const std::string& asset = "", bool own = false);
+    void bring(const std::string& file, bool embed, const std::string& asset = "", bool own = false, bool film = false);
     void bringing();
     struct Bringing;
     std::deque<std::shared_ptr<Bringing>> brought;

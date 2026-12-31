@@ -949,7 +949,8 @@ void Editor::frame(float dt) {
             else if (w == "build") showBuild = true;
             else if (w.rfind("lesson=", 0) == 0) startLesson(std::atoi(w.c_str() + 7));
             else if (w.rfind("step=", 0) == 0) { guide.step = std::atoi(w.c_str() + 5); guideBegin(); }
-            else if (w == "film") if (!filmOn()) becomes("film");
+            else if (w == "film") { if (!filmOn()) becomes("film"); }
+            else if (w.rfind("blend=", 0) == 0) bringFilm(w.substr(6));
             else if (w == "video") { if (!filmOn()) becomes("film"); room->showRender = true; }
             else if (w == "curves") { if (!filmOn()) becomes("film"); room->curves = true; }
             else if (w.rfind("time=", 0) == 0) { if (!filmOn()) becomes("film"); room->t = std::atof(w.c_str() + 5); }
@@ -1090,6 +1091,7 @@ void Editor::menuBar() {
             std::string p = openFileDialog(IMPORT_FILES, false);
             if (!p.empty()) dropFiles({p}); else showImport = true;
         }
+        if (ImGui::MenuItem("Import Blender animation…", nullptr, false, !play && !(room && room->maker))) if (const std::string p = openFileDialog("Blender|*.blend", false); !p.empty()) bringFilm(p);
         if (ImGui::MenuItem("Save scene image (PNG)", "F12")) {
             wantShot = true;
         }

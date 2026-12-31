@@ -49,7 +49,7 @@ struct Engine::Stream {
 
     std::unordered_map<Key, std::shared_ptr<Tile>> tiles;
     uint64_t now = 0;
-    int waiting = 0, live = 0;
+    int waiting = 0, live = 0, fresh = 0;
     size_t held = 0;                         // bytes of all that is there
     std::vector<std::pair<float, Key>> wish;
     std::vector<Key> mapAsked;               // what stream_map() showed in this frame
@@ -437,6 +437,10 @@ void Engine::buildStream() {
     Stream& s = *world_;
     s.now++;
     s.wish.clear();
+    if (s.now % 90 == 0 && s.fresh != cameIn()) {                       // files came in while the game runs: what was missing may be there
+        s.fresh = cameIn();
+        for (auto& [k, t] : s.tiles) if (t->state == Stream::NONE) t->state = Stream::ASKED;
+    }
     for (int t : mapWanted) if (t < (int)texList.size() && texList[(size_t)t].once) fd.wanted.push_back(t);
     mapWanted.clear();
     for (const Stream::Key k : s.mapAsked) if (const auto it = s.tiles.find(k); it != s.tiles.end() && it->second->state == Stream::ASKED) s.wish.push_back({0.5f, k});

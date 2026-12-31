@@ -26,9 +26,22 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
+      # NVIDIA DLSS belongs to NVIDIA: it goes into the packages only after the owner of this repository has accepted its licence (docs/DLSS.md) and said so:
+      # Settings, Secrets and variables, Actions, Variables: DLSS_LICENCE = accepted
+      - name: NVIDIA DLSS
+        if: vars.DLSS_LICENCE == 'accepted'
+        shell: pwsh
+        run: |
+          git clone -q --depth 1 --branch v310.9.16 --filter=blob:none --sparse https://github.com/NVIDIA/DLSS external/dlss
+          git -C external/dlss sparse-checkout set include lib/Windows_x86_64/x64 lib/Windows_x86_64/rel
+          if (!(Test-Path external\dlss\lib\Windows_x86_64\rel\nvngx_dlss.dll)) { throw "no DLSS" }
       - name: Build
         shell: cmd
         run: call build.bat Release nostart
+      - name: DLSS is inside
+        if: vars.DLSS_LICENCE == 'accepted'
+        shell: pwsh
+        run: foreach ($f in "nvngx_dlss.dll", "NVIDIA-DLSS-LICENSE.txt") { if (!(Test-Path out\VXEngine\upscalers\$f)) { throw "no $f" } }
       - name: OpenSSL for https (vxpm)
         shell: pwsh
         run: |

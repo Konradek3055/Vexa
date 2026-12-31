@@ -103,10 +103,10 @@ TextureData iconOf(const Options& o, const Json& project, const fs::path& path, 
     std::vector<uint8_t> b;
     const AssetReader read = project::folderReader(u8(path));
     std::string s;
-    if (picture && slurp(path.parent_path() / ".vx" / fs::u8path(u8(path.stem()) + ".png"), s)) b.assign(s.begin(), s.end());
-    if (b.empty() && !o.icon.empty() && assets::safeName(o.icon)) {
-        const Json& own = project["assets"][o.icon]["data"];
-        if (own.isStr()) { const std::string s = assets::base64Decode(own.str()); b.assign(s.begin(), s.end()); } else read(o.icon, b);
+    if (picture && o.picture.empty() && slurp(path.parent_path() / ".vx" / fs::u8path(u8(path.stem()) + ".png"), s)) b.assign(s.begin(), s.end());
+    for (const std::string& n : {picture ? o.picture : std::string(), o.icon}) if (b.empty() && !n.empty() && assets::safeName(n)) {
+        const Json& own = project["assets"][n]["data"];
+        if (own.isStr()) { const std::string d = assets::base64Decode(own.str()); b.assign(d.begin(), d.end()); } else read(n, b);
     }
     if (b.empty() && slurp(path.parent_path() / ".vx" / fs::u8path(u8(path.stem()) + ".png"), s)) b.assign(s.begin(), s.end());
     if (!b.empty() && assets::decodeImage(b, t, err) && t.w > 0 && t.h > 0) return t;
@@ -496,7 +496,7 @@ LaunchPictures launchPictures(const Json& project, const std::string& projectPat
 namespace {
 using Files = std::vector<std::pair<std::string, std::string>>;
 /** Calls `f` with all files of the game, some at a time: they are read, made smaller and packed on all cores. */
-std::string files(const Json& project, const fs::path& path, const Options& o, int most, const std::function<std::string(Files&)>& f, bool desktop = true) {
+std::string files(const Json& project, const fs::path& path, const Options& o, int most, const std::function<std::string(Files&)>& f) {
     Json p = project;
     p.set("export", o.json());
     // where a model came from is nobody's business but that of its maker
@@ -504,7 +504,7 @@ std::string files(const Json& project, const fs::path& path, const Options& o, i
     for (auto& [n, a] : p["assets"].fields()) if (a.has("source")) made.push_back(n);
     for (const std::string& n : made) { p.ref("assets").ref(n).remove("source"); p.ref("assets").ref(n).remove("source_time"); }
     { Files one{{"game.vxp", p.dump()}}; if (std::string e = f(one); !e.empty()) return e; }
-    if (desktop) if (const LaunchPictures l = launchPictures(project, u8(path)); !l.picture.empty()) { Files two{{LAUNCH_PICTURE, l.picture}, {LAUNCH_ICON, l.icon}}; if (std::string e = f(two); !e.empty()) return e; }
+    if (const LaunchPictures l = launchPictures(project, u8(path)); !l.picture.empty()) { Files two{{LAUNCH_PICTURE, l.picture}, {LAUNCH_ICON, l.icon}}; if (std::string e = f(two); !e.empty()) return e; }
     std::error_code ec;
     const fs::path root = path.parent_path();
     std::vector<std::string> names;
@@ -823,7 +823,7 @@ std::string androidApp(const Options& o, const Json& project, const fs::path& pa
         }
         if (!z.error.empty()) return z.error;
     }
-    if (std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) { return zipped(z, "assets/game/", l); }, false); !e.empty()) return e;
+    if (std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) { return zipped(z, "assets/game/", l); }); !e.empty()) return e;
     f.flush();
     if (!f) return "Writing failed: is the disk full?";
     std::string block;
@@ -870,6 +870,7 @@ Options Options::of(const Json& project) {
     o.package = e["package"].str().empty() ? packageFor(o.title) : e["package"].str();
     o.version = e["version"].str().empty() ? "1.0" : e["version"].str();
     o.icon = e["icon"].str();
+    o.picture = e["picture"].str();
     o.code = std::clamp((int)e["code"].num(1), 1, 2000000000);
     o.turn = std::clamp((int)e["turn"].num(0), 0, 2);
     o.fullscreen = e["fullscreen"].boolean();
@@ -883,7 +884,7 @@ Options Options::of(const Json& project) {
 }
 Json Options::json() const {
     Json e = Json::object();
-    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); if (parts) e.set("parts", parts); if (texture) e.set("texture", texture); e.set("intro", intro);
+    e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); if (!picture.empty()) e.set("picture", picture); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); if (parts) e.set("parts", parts); if (texture) e.set("texture", texture); e.set("intro", intro);
     return e;
 }
 

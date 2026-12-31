@@ -552,6 +552,9 @@ static int packing(const Caps& c) { return c.bc ? BC : c.astc ? ASTC : PLAIN; }
 /** The chip of a phone shares its memory with everything else: there data goes into blocks, too, and smaller pictures. */
 static bool inBlocks(int how, const TextureData& t) {
     if (how == PLAIN || t.nearest || t.once || t.w % 4 || t.h % 4) return false;
+#ifdef __ANDROID__
+    how = ASTC;                                                // some chips of phones read the blocks of PCs
+#endif
     return how == ASTC ? (size_t)t.w * (size_t)t.h >= 128 * 128 : t.srgb && (size_t)t.w * (size_t)t.h >= 512 * 512;
 }
 static std::vector<uint8_t> blocksOf(int how, const std::vector<uint8_t>& px, int w, int h, int mips, bool alone) {
@@ -632,7 +635,7 @@ Texture* SceneRenderer::texture(int i, std::vector<TextureData>& t) {
     const auto began = std::chrono::steady_clock::now();
     const int pack = packing(dev.caps());
     const bool blocks = inBlocks(pack, td);
-    const Format f = blocks ? (pack == BC ? Format::SBC7 : td.srgb ? Format::SASTC4 : Format::ASTC4) : td.srgb ? Format::SRGBA8 : Format::RGBA8;
+    const Format f = blocks ? (pack == BC ? (td.srgb ? Format::SBC7 : Format::BC7) : td.srgb ? Format::SASTC4 : Format::ASTC4) : td.srgb ? Format::SRGBA8 : Format::RGBA8;
     int mips = 1;
     std::vector<uint8_t> data;
     if (const auto it = own->prepared.find(i); it != own->prepared.end()) { if (it->second.version == td.version) { data = std::move(it->second.data); mips = it->second.mips; } own->prepared.erase(it); }

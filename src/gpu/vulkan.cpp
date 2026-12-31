@@ -323,7 +323,19 @@ public:
             want.shaderInt16 = want.fragmentStoresAndAtomics = want.shaderStorageImageExtendedFormats = VK_TRUE;
         }
         VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, canScale ? (void*)&half : cap.rayQuery ? &fq : nullptr, 0, 1, &q, 0, nullptr, (uint32_t)ext.size(), ext.data(), &want};
-        check(f.vkCreateDevice(phys, &ci, nullptr, &dev), "vkCreateDevice");
+        VkResult made = f.vkCreateDevice(phys, &ci, nullptr, &dev);
+        if (made != VK_SUCCESS && (canScale || cap.rayQuery)) {
+            // a driver that names what it then refuses: without rays and without the upscaler of Arm
+            canScale = cap.rayQuery = false;
+            VkPhysicalDeviceFeatures plain{};
+            plain.samplerAnisotropy = have.samplerAnisotropy; plain.depthClamp = have.depthClamp; plain.independentBlend = have.independentBlend;
+            plain.textureCompressionBC = have.textureCompressionBC; plain.textureCompressionASTC_LDR = have.textureCompressionASTC_LDR;
+            const char* only[] = {"VK_KHR_swapchain"};
+            ci.pNext = nullptr; ci.enabledExtensionCount = windowed ? 1u : 0u; ci.ppEnabledExtensionNames = only; ci.pEnabledFeatures = &plain;
+            made = f.vkCreateDevice(phys, &ci, nullptr, &dev);
+            messages.push_back("The driver refused rays and upscaling");
+        }
+        check(made, "vkCreateDevice");
 #define X(n) load(f.n, #n, true);
         VK_DEVICE(X)
         if (windowed) { VK_SWAP(X) }

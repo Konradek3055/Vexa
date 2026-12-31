@@ -103,6 +103,12 @@ void Editor::exportDialog() {
         for (const AssetItem& a : assetList) if (a.kind == "image" && ImGui::Selectable(a.name.c_str(), o.icon == a.name)) o.icon = a.name;
         ImGui::EndCombo();
     }
+    row("Opening picture");
+    if (ImGui::BeginCombo("##opening", o.picture.empty() ? T("Use project image") : o.picture.c_str())) {
+        if (ImGui::Selectable("Use project image", o.picture.empty())) o.picture.clear();
+        for (const AssetItem& a : assetList) if (a.kind == "image" && ImGui::Selectable(a.name.c_str(), o.picture == a.name)) o.picture = a.name;
+        ImGui::EndCombo();
+    }
     row("Maximum texture size");
     {
         static const int sides[] = {0, 512, 1024, 2048, 4096, 8192};

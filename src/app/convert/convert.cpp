@@ -1,4 +1,5 @@
 #include "convert.h"
+#include "../../core/json.h"
 
 #include <algorithm>
 #include <atomic>
@@ -66,9 +67,64 @@ if source:
             sys.exit(3)
         call(bpy.ops.wm.collada_import, filepath=source)
 
+)PY" R"PY(
+film = len(args) > 2 and args[2] == "film"
+
+def stage():
+    import json, math
+    s = bpy.context.scene
+    r, g = s.render, s.frame_current
+    size = r.resolution_percentage / 100
+    out = {"fps": r.fps / r.fps_base, "start": s.frame_start, "frames": s.frame_end - s.frame_start + 1, "clip": s.name,
+           "size": [round(r.resolution_x * size), round(r.resolution_y * size)], "cameras": [], "lamps": [], "cuts": [], "sky": [0.05, 0.05, 0.05], "real_sky": False}
+    eyes = [o for o in s.objects if o.type == "CAMERA"]
+    eyes.sort(key=lambda o: o != s.camera)
+    lamps = [o for o in s.objects if o.type == "LIGHT" and not o.hide_render]
+    keys = {o.name: [] for o in eyes + lamps}
+    aspect = out["size"][0] * r.pixel_aspect_x / max(1, out["size"][1] * r.pixel_aspect_y)
+    step = max(1, (out["frames"] + 19999) // 20000)
+    for f in range(s.frame_start, s.frame_end + 1, step):
+        s.frame_set(f)
+        d = bpy.context.evaluated_depsgraph_get()
+        for o in eyes + lamps:
+            e = o.evaluated_get(d)
+            k = {"t": (f - s.frame_start) / out["fps"], "m": [v for row in e.matrix_world for v in row]}
+            if o.type == "CAMERA":
+                c = e.data
+                tall = c.sensor_height if c.sensor_fit == "VERTICAL" else c.sensor_width / aspect if c.sensor_fit == "HORIZONTAL" or aspect >= 1 else c.sensor_width
+                k["fov"] = math.degrees(2 * math.atan(tall / 2 / max(0.001, c.lens)))
+                if c.dof.use_dof:
+                    far = c.dof.focus_distance
+                    if c.dof.focus_object:
+                        far = abs((e.matrix_world.inverted() @ c.dof.focus_object.evaluated_get(d).matrix_world).translation.z)
+                    k["focus"] = far
+                    k["blur"] = c.lens ** 2 / (2 * max(0.05, c.dof.aperture_fstop) * max(1, far * 1000 - c.lens) * tall)
+            keys[o.name].append(k)
+    s.frame_set(g)
+    for o in eyes:
+        out["cameras"].append({"name": o.name, "keys": keys[o.name]})
+    for o in lamps:
+        l = o.data
+        out["lamps"].append({"name": o.name, "keys": keys[o.name], "kind": {"POINT": 0, "SUN": 1, "SPOT": 2}.get(l.type, 4), "color": list(l.color), "power": l.energy,
+                             "angle": math.degrees(getattr(l, "spot_size", 0.8)), "size": getattr(l, "size", 1)})
+    out["cuts"] = sorted([max(0, (m.frame - s.frame_start) / out["fps"]), m.camera.name] for m in s.timeline_markers if m.camera)
+    if s.world:
+        out["sky"] = list(s.world.color)
+        if s.world.node_tree:
+            for n in s.world.node_tree.nodes:
+                if n.type == "BACKGROUND" and not n.inputs["Color"].is_linked:
+                    out["sky"] = [v * n.inputs["Strength"].default_value for v in n.inputs["Color"].default_value[:3]]
+                elif n.type in ("TEX_SKY", "TEX_ENVIRONMENT"):
+                    out["real_sky"] = True
+    open(args[3], "w", encoding="utf-8").write(json.dumps(out))
+
+if film:
+    stage()
+more = dict(export_animation_mode="SCENE", export_anim_scene_split_object=False, export_frame_range=True, export_optimize_animation_size=False) if film else dict(export_animation_mode="ACTIONS")
 call(bpy.ops.export_scene.gltf, filepath=out, export_format="GLB", export_apply=True, export_yup=True, export_animations=True,
-     export_animation_mode="ACTIONS", export_skins=True, export_materials="EXPORT", export_image_format="AUTO", use_renderable=True,
-     export_cameras=False, export_lights=False, export_extras=False, export_morph=False, use_active_scene=True, export_force_sampling=True)
+     export_skins=True, export_materials="EXPORT", export_image_format="AUTO", use_renderable=True,
+     export_cameras=False, export_lights=False, export_extras=False, export_morph=False, use_active_scene=True, export_force_sampling=True,
+     export_anim_slide_to_zero=True, **more)
 print("VEXA-DONE")
 )PY";
 
@@ -160,7 +216,45 @@ std::string search() {
     return "";
 }
 
-Converted byBlender(const std::string& exe, const std::string& file, const std::string& ext) {
+/** What the script wrote about cameras and lamps. */
+bool readStage(const fs::path& file, Stage& s) {
+    Bytes b;
+    if (!slurp(file, b)) return false;
+    const Json j = Json::parse(std::string(b.begin(), b.end()));
+    if (!j.isObj()) return false;
+    s.there = true;
+    s.fps = std::clamp(j["fps"].num(24), 1.0, 240.0); s.length = std::max(1.0, j["frames"].num(1)) / s.fps; s.clip = j["clip"].str(); s.realSky = j["real_sky"].boolean(false);
+    s.width = (int)j["size"][0].num(1920); s.height = (int)j["size"][1].num(1080);
+    for (size_t i = 0; i < 3; i++) s.sky[i] = (float)j["sky"][i].num(0.05);
+    M4 up = M4::identity();                                     // Z up → Y up
+    up.m[5] = 0; up.m[6] = -1; up.m[9] = 1; up.m[10] = 0;
+    const auto eye = [&](const Json& c) {
+        Eye e;
+        e.name = c["name"].str();
+        for (const Json& k : c["keys"].items()) {
+            Pose p;
+            p.t = k["t"].num(0); p.fov = (float)k["fov"].num(40); p.focus = (float)k["focus"].num(0); p.blur = (float)k["blur"].num(0);
+            M4 m;
+            for (size_t r = 0; r < 4; r++) for (size_t q = 0; q < 4; q++) m.m[q * 4 + r] = (float)k["m"][r * 4 + q].num(r == q);
+            p.m = up * m;
+            e.keys.push_back(p);
+        }
+        return e;
+    };
+    for (const Json& c : j["cameras"].items()) if (Eye e = eye(c); !e.keys.empty()) s.cameras.push_back(std::move(e));
+    for (const Json& c : j["lamps"].items()) {
+        Lamp l;
+        l.eye = eye(c);
+        if (l.eye.keys.empty()) continue;
+        l.kind = (int)c["kind"].num(0); l.power = (float)c["power"].num(1); l.angle = (float)c["angle"].num(45); l.size = (float)c["size"].num(1);
+        for (size_t i = 0; i < 3; i++) l.color[i] = (float)c["color"][i].num(1);
+        s.lamps.push_back(std::move(l));
+    }
+    for (const Json& c : j["cuts"].items()) s.cuts.push_back({c[(size_t)0].num(0), c[(size_t)1].str()});
+    return true;
+}
+
+Converted byBlender(const std::string& exe, const std::string& file, const std::string& ext, bool film) {
     Converted r;
     r.byBlender = true;
     std::error_code ec;
@@ -176,6 +270,7 @@ Converted byBlender(const std::string& exe, const std::string& file, const std::
     if (ext == "blend") a.push_back(source);
     for (const std::string& s : {std::string("--python"), u8(dir / "to_glb.py"), std::string("--"), u8(out)}) a.push_back(s);
     if (ext != "blend") a.push_back(source);
+    else if (film) for (const std::string& s : {std::string(), std::string("film"), u8(dir / "stage.json")}) a.push_back(s);
     const bool ran = run(a, log, 900);
     if (!slurp(out, r.glb) || r.glb.size() < 20) {
         r.glb.clear();
@@ -187,7 +282,7 @@ Converted byBlender(const std::string& exe, const std::string& file, const std::
             if (line.find("Error") != std::string::npos) last = line;
         }
         if (!last.empty()) r.error += ": " + last.substr(0, 200);
-    }
+    } else if (film && !readStage(dir / "stage.json", r.stage)) r.notes.push_back("The cameras and lamps could not be read");
     return r;
 }
 }  // namespace
@@ -233,17 +328,18 @@ Converted toGlb(const Bytes& b, const std::string& name, const std::string& ext,
         if (r.error.empty()) r.glb = writeGlb(m);
     } catch (const std::exception& e) { r.error = e.what(); }
     r.notes = m.notes;
+    r.stage = std::move(m.stage);
     return r;
 }
 
-Converted toGlb(const std::string& file) {
+static Converted convertFile(const std::string& file, bool film) {
     const fs::path p = path8(file);
     std::string ext = low(u8(p.extension()));
     if (!ext.empty()) ext = ext.substr(1);
     std::string why;
     if (ext == "blend" || needsBlender(ext)) {
         const std::string exe = blender();
-        if (!exe.empty()) { Converted r = byBlender(exe, file, ext); if (r.error.empty() || needsBlender(ext)) return r; why = r.error; }
+        if (!exe.empty()) { Converted r = byBlender(exe, file, ext, film); if (r.error.empty() || needsBlender(ext)) return r; why = r.error; }
         else if (needsBlender(ext)) { Converted r; r.error = "." + ext + " files need Blender; install it (free, blender.org) or choose where it is in Settings"; return r; }
     }
     Bytes b;
@@ -252,5 +348,7 @@ Converted toGlb(const std::string& file) {
     if (!why.empty()) r.notes.insert(r.notes.begin(), why);
     return r;
 }
+Converted toGlb(const std::string& file) { return convertFile(file, false); }
+Converted toFilm(const std::string& file) { return convertFile(file, true); }
 
 }  // namespace vxe::convert

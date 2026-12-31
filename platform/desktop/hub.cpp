@@ -120,6 +120,12 @@ void Hub::loadTemplates() {
             if (x.id == "empty3d") templates[0].picture = x.picture; else templates.push_back(x);
         }
     } catch (std::exception&) {}
+    if (!shell.phone) templates.push_back({"from_blender", "Blender animation", "Opens a .blend file as a film: models, movement, cameras and lights", "Films", "", "", {}, {}, Json(), true, true});
+}
+
+void Hub::fromBlend(const std::string& file) {
+    if (templates.empty()) loadTemplates();
+    for (size_t i = 0; i < templates.size(); i++) if (templates[i].blend) { page = 1; group = templates[i].kind; pick = (int)i; newOpened = true; blendFile = file; newName = utf8(fs::u8path(file).stem()); }
 }
 
 void Hub::scan() {
@@ -476,6 +482,11 @@ void Hub::newPage(float w) {
     ImGui::Dummy(ImVec2(0, 2));
     ImGui::TextDisabled("%s", t.film ? T("Opens in the Film section. The project type can be changed at any time at the top of the editor.") : T("All scenes, scripts and models can be edited."));
     ImGui::Dummy(ImVec2(0, 8));
+    if (t.blend) {
+        if (ImGui::Button("Choose a .blend file…", ImVec2(right, 34))) if (const std::string f = openFileDialog("Blender|*.blend", false, ""); !f.empty()) fromBlend(f);
+        if (!blendFile.empty()) ImGui::TextUnformatted(utf8(fs::u8path(blendFile).filename()).c_str());
+        ImGui::Dummy(ImVec2(0, 8));
+    }
     ImGui::TextUnformatted("Project name");
     ImGui::SetNextItemWidth(right);
     const bool enter = ImGui::InputText("##newname", &newName, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
@@ -483,12 +494,16 @@ void Hub::newPage(float w) {
     if (messageTime > 0) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "%s", message.c_str());
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, 6));
-    if ((orange("Create", ImVec2(right, 42)) || enter) && !newName.empty()) create(t, newName);
+    ImGui::BeginDisabled(t.blend && blendFile.empty());
+    if ((orange("Create", ImVec2(right, 42)) || enter) && !newName.empty() && !(t.blend && blendFile.empty())) create(t, newName);
+    ImGui::EndDisabled();
     ImGui::EndGroup();
 }
 
 void Hub::create(const Template& t, const std::string& name) {
     std::error_code ec;
+    if (!t.blend) blendFile.clear();
+    else if (blendFile.empty()) { group = t.kind; return; }     // the file first
     if (!assets::safeName(name) || name.find_first_of("<>:\"/\\|?*") != std::string::npos) { tell(T("The name contains a character that is not allowed in folder names")); return; }
     const fs::path dir = fs::u8path(shell.projects) / fs::u8path(name), file = dir / fs::u8path(name + ".vxp");
     if (fs::exists(dir, ec)) { tell(T("A project with this name already exists")); return; }
@@ -505,6 +520,7 @@ void Hub::create(const Template& t, const std::string& name) {
         p.ref("scripts").set("main.vx", code);
     } else if (t.file.empty()) p = project::create(name);              // nothing but a floor
     else if (!project::load("examples/" + t.file, p, err)) { tell(err); return; }
+    if (t.blend) project::scene(p).ref("entities") = Json::array();      // the file brings everything
     p.set("name", name);
     project::setKind(p, t.film ? "film" : "game");
     for (const std::string& w : t.with) {
@@ -833,6 +849,7 @@ void Studio::between() {
     const std::string f = hub->take(play);
     const int lesson = hub->lesson();
     if (f.empty()) return;
+    const std::string animation = hub->animation();
     Json test;
     std::string err;
     if (!project::load(f, test, err)) { hub->tell(err); return; }
@@ -842,6 +859,7 @@ void Studio::between() {
     firstLayout = false;
     if (play) editor->playAtOnce();
     if (lesson >= 0) editor->startLesson(lesson);
+    if (!animation.empty()) editor->bringFilm(animation);
     Hub::remember(f);
 }
 
@@ -855,7 +873,8 @@ void Studio::dropFiles(const std::vector<std::string>& files) {
     if (editor) { editor->dropFiles(files); return; }
     // a project from another folder is opened where it lies
     for (const std::string& f : files) if (const std::string e = assets::ext(f); e == "vxp" || e == "vx") { hub.reset(); editor = std::make_unique<Editor>(shell, dev, f); Hub::remember(f); return; }
-    hub->tell(T("Drop a project file (.vxp) here"));
+    for (const std::string& f : files) if (assets::ext(f) == "blend" && !shell.phone) { hub->fromBlend(f); return; }
+    hub->tell(T("Drop a project file (.vxp) or a Blender file (.blend) here"));
 }
 
 void Studio::shoot(gpu::Device& dev, const std::string& file, int w, int h, UiRenderer& ui) {

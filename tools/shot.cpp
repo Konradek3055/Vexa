@@ -8,6 +8,7 @@
 #include <iterator>
 #include <sstream>
 
+#include "../src/engine/citymodel.h"
 #include "../src/engine/engine.h"
 #include "../src/engine/preload.h"
 #include "../src/app/convert/convert.h"
@@ -38,6 +39,20 @@ static int convertFile(const std::string& from, const std::string& to) {
 
 static int run(int argc, char** argv) {
     if (argc == 4 && std::string(argv[1]) == "--convert") return convertFile(argv[2], argv[3]);
+    if (argc == 4 && std::string(argv[1]) == "--houses") {       // a ZIP file with CityGML into a folder of tiles
+        size_t made = 0;
+        const std::string e = vxe::storeBuildings(argv[2], argv[3], {1000, 9000, 100}, made);
+        printf("%zu houses %s\n", made, e.c_str());
+        return !e.empty();
+    }
+    if (argc == 4 && std::string(argv[1]) == "--animation") {    // a scene of Blender as a film
+        std::vector<std::string> notes;
+        if (const char* b = getenv("VXE_BLENDER")) vxe::convert::setBlender(b);
+        const std::string e = vxe::project::newAnimation(argv[2], argv[3], notes);
+        for (const std::string& n : notes) printf("note: %s\n", n.c_str());
+        if (!e.empty()) fprintf(stderr, "%s\n", e.c_str());
+        return !e.empty();
+    }
     if (argc == 4 && std::string(argv[1]) == "--unity") {        // a package of Unity into a new project
         vxe::Json p = vxe::project::create("Unity");
         const auto b = vxe::project::importUnity(p, argv[3], argv[2]);

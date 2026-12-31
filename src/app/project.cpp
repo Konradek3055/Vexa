@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 #include "../core/png.h"
+#include "../engine/film.h"
 #include "convert/convert.h"
 #include "convert/unity.h"
 
@@ -304,6 +305,153 @@ Brought importUnity(Json& proj, const std::string& projectPath, const std::strin
         b.scenes.push_back(n);
     }
     return b;
+}
+
+namespace {
+double rounded(double x, double k) { return std::round(x * k) / k; }
+Json three(V3 v, double k) { Json a = Json::array(); for (float x : {v.x, v.y, v.z}) a.push(rounded(x, k)); return a; }
+/** Turned as the engine turns, looking along +Z, from a place that looks along -Z. */
+V3 turnOf(const M4& m) {
+    const V3 x = V3(-m.m[0], -m.m[1], -m.m[2]).norm(), y = V3(m.m[4], m.m[5], m.m[6]).norm(), z = V3(-m.m[8], -m.m[9], -m.m[10]).norm();
+    const float k = 57.2957795f, s = std::clamp(-z.y, -1.0f, 1.0f);
+    if (std::fabs(s) > 0.99999f) return V3(s > 0 ? 90.0f : -90.0f, 0, std::atan2(s > 0 ? -y.x : y.x, x.x) * k * (s > 0 ? 1.0f : -1.0f));
+    return V3(std::asin(s) * k, std::atan2(z.x, z.z) * k, std::atan2(x.y, y.y) * k);
+}
+std::string hexOf(double r, double g, double b) {
+    char t[8];
+    const auto c = [](double x) { x = std::clamp(x, 0.0, 1.0); return (int)std::lround((x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1 / 2.4) - 0.055) * 255); };
+    std::snprintf(t, sizeof t, "#%02x%02x%02x", c(r), c(g), c(b));
+    return t;
+}
+/** Keys for everything that moves; one key when it stands. */
+void moves(Json& track, const convert::Eye& e, bool lens) {
+    Json pos = Json::array(), rot = Json::array(), fov = Json::array(), focus = Json::array(), blur = Json::array();
+    V3 last;
+    for (size_t i = 0; i < e.keys.size(); i++) {
+        const convert::Pose& p = e.keys[i];
+        const V3 r = i ? film::nearTurn(turnOf(p.m), last) : turnOf(p.m);
+        last = r;
+        const auto key = [&](Json& to, Json v) { Json k = Json::object(); k.set("t", rounded(p.t, 1e5)); k.set("v", v); k.set("ease", "linear"); to.push(k); };
+        key(pos, three(V3(p.m.m[12], p.m.m[13], p.m.m[14]), 1e5)); key(rot, three(r, 1e4));
+        if (!lens) continue;
+        key(fov, rounded(p.fov, 1e4)); key(focus, rounded(p.focus, 1e4)); key(blur, rounded(std::clamp(p.blur / 0.022, 0.0, 1.0), 1e4));
+    }
+    Json& c = track.ref("curves");
+    if (!c.isObj()) c = Json::object();
+    const auto put = [&](const char* n, Json& k, double error) {
+        film::thin(k, error);
+        if (k.size() == 2 && k[0]["v"].same(k[1]["v"])) k.erase(1);
+        c.set(n, k);
+    };
+    put("pos", pos, 2e-4); put("rot", rot, 4e-3);
+    if (!lens) return;
+    put("fov", fov, 4e-3);
+    if (e.keys[0].focus > 0) { put("focus", focus, 2e-3); put("blur", blur, 1e-3); }
+}
+}  // namespace
+
+std::string filmOf(Json& proj, const std::string& name, const std::string& model, const convert::Stage& s, const std::string& sceneName) {
+    std::string in = sceneName.empty() ? proj["settings"]["start_scene"].str("main") : sceneName;
+    if (!proj["scenes"].has(in) || proj["scenes"][in]["entities"].size()) {
+        in = name;
+        for (int i = 2; proj["scenes"].has(in); i++) in = name + " " + std::to_string(i);
+        Json n = create("")["scenes"]["main"];
+        n.set("entities", Json::array());
+        proj.ref("scenes").set(in, n);
+    }
+    if (!proj["films"].isObj()) proj.set("films", Json::object());
+    std::string title = name;
+    for (int i = 2; proj["films"].has(title); i++) title = name + " " + std::to_string(i);
+    Json f = film::make(in);
+    f.set("fps", rounded(s.fps, 1e4)); f.set("length", rounded(std::max(0.04, s.length), 1e5));
+    Json size = Json::array();
+    size.push(std::clamp(s.width, 16, 16384)); size.push(std::clamp(s.height, 16, 16384));
+    f.set("size", size);
+
+    // the sky as it was: a plain colour, or a real one where a picture or a model of the sky stood
+    Json& env = proj.ref("scenes").ref(in).ref("environment");
+    const std::string sky = hexOf(s.sky[0], s.sky[1], s.sky[2]);
+    env.set("real_sky", s.realSky); env.set("auto_exposure", s.realSky ? 0.5 : 0.0); env.set("clouds", s.realSky ? env["clouds"].num(0) : 0.0);
+    if (!s.realSky) { for (const char* k : {"sky_top", "sky_bottom", "ambient"}) env.set(k, sky); env.remove("fog"); env.set("sun_power", 0); }
+
+    int id = nextId(proj);
+    std::vector<Json> made;
+    Json thing = Json::object();
+    thing.set("id", id); thing.set("name", name); thing.set("model", model);
+    for (const char* k : {"pos", "rot"}) thing.set(k, three(V3(), 1));
+    thing.set("scale", three(V3(1, 1, 1), 1));
+    made.push_back(thing);
+    if (!s.clip.empty()) {
+        Json bar = Json::object();
+        bar.set("t", 0); bar.set("len", rounded(s.length, 1e5)); bar.set("clip", s.clip); bar.set("loop", false); bar.set("fade", 0);
+        Json& t = film::objectTrack(f, id);
+        t.set("clips", Json::array());
+        t.ref("clips").push(bar);
+    }
+    // light: what a surface gets in the other program, in the numbers of this one
+    bool sun = false;
+    for (const convert::Lamp& l : s.lamps) {
+        const M4& m = l.eye.keys[0].m;
+        const double most = std::max({(double)l.color[0], (double)l.color[1], (double)l.color[2], 1e-6}), power = l.power * most;
+        const std::string colour = hexOf(l.color[0] / most, l.color[1] / most, l.color[2] / most);
+        if (l.kind == 1) {
+            if (sun) continue;                                  // there is one sun
+            sun = true;
+            const V3 d = V3(-m.m[8], -m.m[9], -m.m[10]).norm();
+            env.set("sun", three(d, 1e4)); env.set("sun_color", colour); env.set("sun_power", rounded(std::clamp(power / 3.96, 0.0, 20.0), 1e3));
+            continue;
+        }
+        const double strong = std::min(5000.0, power / (l.kind == 4 ? 50.3 : 201.0));
+        Json e = Json::object();
+        e.set("id", ++id); e.set("name", l.eye.name); e.set("pos", three(V3(m.m[12], m.m[13], m.m[14]), 1e5)); e.set("rot", three(turnOf(m), 1e4));
+        e.set("light", l.kind == 0 ? "point" : "spot"); e.set("light_color", colour); e.set("intensity", rounded(strong, 1e4)); e.set("range", rounded(std::clamp(std::sqrt(strong * 16 / 0.004), 2.0, 200.0), 10));
+        if (l.kind) e.set("spot_angle", l.kind == 4 ? 165.0 : rounded(std::clamp((double)l.angle, 1.0, 170.0), 100));
+        made.push_back(e);
+        if (std::any_of(l.eye.keys.begin(), l.eye.keys.end(), [&](const convert::Pose& k) { for (int i = 0; i < 16; i++) if (std::fabs(k.m.m[i] - m.m[i]) > 1e-5f) return true; return false; })) moves(film::objectTrack(f, id), l.eye, false);
+    }
+    Json& all = proj.ref("scenes").ref(in).ref("entities");
+    if (!all.isArr()) all = Json::array();
+    for (Json& e : made) all.push(e);
+
+    Json cuts = Json::array();
+    const auto cut = [&](double t, const std::string& camera) { Json c = Json::object(); c.set("t", rounded(t, 1e5)); c.set("camera", camera); cuts.push(c); };
+    if (!s.cameras.empty()) {
+        if (s.cuts.empty() || s.cuts[0].first > 1e-6) cut(0, s.cameras[0].name);
+        for (const auto& [t, c] : s.cuts) if (t < s.length && (!cuts.size() || cuts[cuts.size() - 1]["camera"].str() != c)) cut(t, c);
+        film::barTrack(f, "cuts").set("cuts", cuts);
+    }
+    for (const convert::Eye& e : s.cameras) moves(film::cameraTrack(f, e.name), e, true);
+    if (!s.cameras.empty()) {                                   // what one sees in the scene itself
+        const M4& m = s.cameras[0].keys[0].m;
+        const V3 p(m.m[12], m.m[13], m.m[14]), d = V3(-m.m[8], -m.m[9], -m.m[10]).norm();
+        Json c = Json::object();
+        c.set("pos", three(p, 1e3)); c.set("target", three(p + d * 5, 1e3)); c.set("fov", rounded(s.cameras[0].keys[0].fov, 100));
+        env.set("camera", c);
+    }
+    proj.ref("films").set(title, f);
+    return title;
+}
+
+std::string openAnimation(Json& proj, const std::string& projectPath, const std::string& file, std::vector<std::string>& notes, std::string& err) {
+    const convert::Converted c = convert::toFilm(file);
+    notes = c.notes;
+    if (!(err = c.error).empty()) return "";
+    const auto u = std::filesystem::u8path(file).stem().u8string();
+    const std::string stem(u.begin(), u.end()), model = addFile(proj, projectPath, "models/" + stem + ".glb", c.glb, false, file, err);
+    if (model.empty()) return "";
+    proj.ref("assets").ref(model).set("film", true);            // when the file changes, it is read this way again
+    return filmOf(proj, stem, model, c.stage);
+}
+
+std::string newAnimation(const std::string& file, const std::string& projectPath, std::vector<std::string>& notes) {
+    const auto u = std::filesystem::u8path(projectPath).stem().u8string();
+    Json p = create(std::string(u.begin(), u.end()));
+    scene(p).ref("entities") = Json::array();
+    setKind(p, "film");
+    std::string err;
+    openAnimation(p, projectPath, file, notes, err);
+    if (err.empty()) save(projectPath, p, err);
+    return err;
 }
 
 std::string importAsset(Json& proj, const std::string& projectPath, const std::string& file, bool embed, std::string& err) {

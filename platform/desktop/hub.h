@@ -25,6 +25,10 @@ public:
     std::string take(bool& play);
     /** The lesson that it is opened for, once; -1: none. */
     int lesson() { const int l = wantsLesson; wantsLesson = -1; return l; }
+    /** The file of Blender that becomes the film of the new project, once; "": none. */
+    std::string animation() { std::string a; std::swap(a, blendFile); return a; }
+    /** A new film project from this file. */
+    void fromBlend(const std::string& file);
     std::string wantsApi() const { return otherApi; }
     bool wantsQuit() const { return quit; }
     void close() { quit = true; }
@@ -37,7 +41,7 @@ public:
 
 private:
     struct Project { std::string path, name, when; long long time = 0; int objects = 0; bool ours = false; };
-    struct Template { std::string id, name, about, kind, file, picture; std::vector<std::string> with, parts; Json config; bool film = false; };
+    struct Template { std::string id, name, about, kind, file, picture; std::vector<std::string> with, parts; Json config; bool film = false, blend = false; };
     struct Picture { gpu::Texture *tex = nullptr, *soft = nullptr; long long stamp = 0; bool tried = false; };
     Shell& shell;
     gpu::Device& dev;
@@ -47,7 +51,7 @@ private:
     std::vector<Template> templates;
     std::map<std::string, Picture> pictures;
     std::vector<gpu::Texture*> old;
-    std::string chosen, otherApi, search, find, message, newName, renamed, menuFor;
+    std::string chosen, otherApi, search, find, message, newName, renamed, menuFor, blendFile;
     bool playIt = false, quit = false, askDelete = false, askRename = false, askNew = false;
     float messageTime = 0;
     double scanned = -100;

@@ -450,7 +450,6 @@
   "The project file will be permanently deleted.": "Zniknie plik projektu. Tego nie da się cofnąć.",
   "Keep project": "Zostaw",
   "This is not a project file (.vxp). Open a project before importing files.": "To nie jest projekt (.vxp). Najpierw otwórz projekt, potem importuj do niego pliki.",
-  "Drop a project file (.vxp) here": "Upuść tu projekt (.vxp)",
   "MP4 (H.264): small file, widest compatibility": "MP4 (H.264): mały, działa wszędzie",
   "MP4 (H.265, HEVC): about half the size, recommended for 4K": "MP4 (H.265, HEVC): połowa rozmiaru, do 4K",
   "MP4 (AV1): smallest file, requires recent devices": "MP4 (AV1): najmniejszy, na nowe urządzenia",

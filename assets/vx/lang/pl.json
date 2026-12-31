@@ -932,7 +932,6 @@
   "New": "Nowy",
   "With NVIDIA DLSS": "Z NVIDIA DLSS",
   "This is not a project file (.vxp). Open a project before importing files.": "To nie jest plik projektu (.vxp). Przed importem plików otwórz projekt.",
-  "Drop a project file (.vxp) here": "Upuść tutaj plik projektu (.vxp)",
   "MP4 (H.264): small file, widest compatibility": "MP4 (H.264): mały plik, najszersza zgodność",
   "MP4 (H.265, HEVC): about half the size, recommended for 4K": "MP4 (H.265, HEVC): około połowy rozmiaru, zalecany dla 4K",
   "MP4 (AV1): smallest file, requires recent devices": "MP4 (AV1): najmniejszy plik, wymaga nowszych urządzeń",
@@ -1517,6 +1516,13 @@
   "Ash": "Popiół",
   "Frost": "Szron",
   "Weathering": "Pokrycie powierzchni",
-  "Coverage": "Stopień pokrycia"
+  "Coverage": "Stopień pokrycia",
+  "Import Blender animation…": "Importuj animację z Blendera…",
+  "Opening picture": "Obraz startowy",
+  "Save the project before importing an animation": "Zapisz projekt przed zaimportowaniem animacji",
+  "Blender animation": "Animacja z Blendera",
+  "Opens a .blend file as a film: models, movement, cameras and lights": "Otwiera plik .blend jako film: modele, ruch, kamery i światła",
+  "Choose a .blend file…": "Wybierz plik .blend…",
+  "Drop a project file (.vxp) or a Blender file (.blend) here": "Upuść tutaj plik projektu (.vxp) lub plik Blendera (.blend)"
  }
 }

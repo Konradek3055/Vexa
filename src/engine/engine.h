@@ -396,7 +396,7 @@ private:
     bool holdMouse = false, escQuits = true, quit = false, isFull = false;
     int askFull = -1;
     float pace = 1;                         // game_speed(): 0 stands still
-    bool mouseKnown = false;
+    bool mouseKnown = false, finger = false;                                 // finger: there is no mouse, a finger plays it
     float fov = 60;
     Entity* follow = nullptr;
     // films
@@ -485,6 +485,7 @@ private:
     std::shared_ptr<Downloads> loads;                                       // files a game brings from the internet, see download()
     void downloadApi(vx::VM* vmp);
     void allowDownloads(const Json& settings);
+    int cameIn() const;                                                     // how many files the game brought in so far
     bool readDownloaded(const std::string& name, std::vector<uint8_t>& out) const;
     void buildStream();
     void giveBack(StreamTile& t);

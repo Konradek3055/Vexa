@@ -219,7 +219,7 @@ A variant of a language has `"base": "pl"` and only the texts that differ (`pl-d
 
   | File | What comes along |
   | --- | --- |
-  | `.blend` | With Blender installed everything that Blender exports: modifiers, bones, animations. Without it (also on phones): meshes, materials with pictures, places, collections (tried with files of Blender 3.6, 4.2 and 5.3) |
+  | `.blend` | With Blender installed everything that Blender exports: modifiers, bones, animations. Without it (also on phones): meshes with the modifiers Mirror, Subdivision Surface, Array, Solidify, Weld and Armature, shape keys as they stand, materials with pictures, places, collections, skeletons, things on bones, actions and NLA strips (compared point by point with Blender 3.6, 4.2 and 5.3). Left out, and named in the console: other modifiers, geometry nodes, curves and text. Constraints and drivers stay as they were when the file was saved |
   | `.fbx` | Meshes, materials, pictures (inside or beside it), bones, all animations; not blend shapes |
   | `.stl`, `.ply` | The mesh (3D printing, scans); Z up becomes Y up |
   | `.usd`, `.usda`, `.usdc`, `.usdz`, `.abc`, `.dae` | Only through an installed Blender; Collada (`.dae`) only up to Blender 4 |
@@ -301,7 +301,11 @@ if downloaded("map/3_4.jpg"):
     sprite("map/3_4.jpg", 0, 0, 200, 200)                          # from now on it is a file of the project, stream_world() reads it too
 print(download_state())       # {"here", "waiting", "done", "failed", "bytes", "error"}
 download_stop()               # what waits is forgotten, what is there stays
+download_buildings("https://example.com/town.zip", "map/h/town.txt", west=165000, north=780000, tile=2048)     # houses of a real place, see below
+print(downloaded_text("map/h/town.txt"))                           # a text that was brought in, or None
 ```
+
+`download_buildings` takes a ZIP file with CityGML of the level LoD1, as surveys give it away (in Poland GUGiK, by district), and turns it into the houses of `stream_world()`: tiles `x_z.vxb` in the folder of the mark, which is written when all of them are there. `west` and `north` are the corner of tile 0_0 in the coordinates of the survey. Districts that share a tile are put together, and the houses appear while the game runs.
 
 Only https, no other port, only names that end in jpg, jpeg, png, webp, hdr, ogg, mp3, wav, json, txt, csv, bin or glb, at most 64 MB a file. The files lie in a folder of the game (Android: its own storage, removed with the app). An exported Android game asks for the right to use the internet only when its project names hosts.
 
@@ -527,6 +531,7 @@ A project is a *game* or a *film* (`"kind": "game"` or `"film"` in the file), an
 - **Clips** (animations of a model that blend into each other), **sounds**, **titles**, a **curtain** for fades. *Record physics* turns falling and rolling things into keys.
 - **Render video**: MP4 with H.264, H.265 or AV1 (by the encoder of the card on Windows; else through ffmpeg), GIF, AVI, PNG pictures with a WAV; with ffmpeg on the PC or `ffmpeg.exe` beside the program also ProRes (.mov), VP9 (.webm) and FFV1 (.mkv). Frames in which nothing moves are made of fewer pictures. A frame is put together from 1–256 pictures inside of its shutter time: smooth edges, real motion blur and blur of the lens. Nothing is taken from other frames, so nothing smears.
 - H.264, H.265 and AV1 are made by the graphics card (NVIDIA, AMD or Intel) when it has an encoder for them, otherwise by the processor. The line at the end of the export says which it was.
+- **From Blender**: *New project → Film or animation → Blender animation*, a `.blend` file dropped on the list of projects, *File → Import Blender animation* in an open project, or `vxengine --animation scene.blend film.vxp`. The scene becomes one model with one animation; cameras (movement, lens, depth of field), cuts from markers, lamps, sun, background, length, frame rate and size come along. With Blender installed it works everything out, constraints, drivers and simulations of objects included; without it the file is read here, with the limits of the table above. When the `.blend` is saved again, the model follows and what was changed in the film stays.
 - Without a window: `vxengine --film game.vxp "Film 1" out.mp4 [--size 1920x1080] [--samples 32] [--fps 30] [--codec h265] [--from s] [--to s] [--bitrate Mbit/s] [--key-frames s] [--sound-bitrate kbit/s] [--bits 10] [--encoding fast|normal|slow]`.
 - **Rate control** (MP4): a constant quality, a bitrate or the size the file may have. Key frame interval, colour depth (8 or 10 bit for H.265 and AV1), encoding speed of the processor and the bitrate of the sound have their own rows.
 - A frame is ready when more pictures change nothing one can see (measured on the card), so that `samples` is the most it takes. `--effort draft|fast|good|best|all` says how sure that has to be; `all` makes every picture.
@@ -543,7 +548,7 @@ Keys: Space plays, arrows go by a frame (Shift: ten), Ctrl+arrows from key to ke
 ## Finished games
 
 A game opens as one piece (PC): its picture, icon and name while it loads, then beside them the sign "made with Vexa" (the export can leave it out, a key or a click skips it), and with NVIDIA DLSS the names that
-its licence asks for, while the picture of the game goes from coarse to sharp. The picture is the one of the project, which the editor takes when it saves; the icon is chosen in the export.
+its licence asks for, while the picture of the game goes from coarse to sharp. The picture is the one of the project, which the editor takes when it saves, or another one that is chosen in the export (*Opening picture*), as the icon is. Exported Android games open the same way.
 
 File → Export makes one file for Windows (`.exe`), Linux or Android (`.apk`), from any of these systems, with the name, icon and version of the game and without the editor.
 The same from the command line: `vxengine --export windows|linux|android project.vxp [file]`. The key that signs the apps is made on the computer at the first export and stays

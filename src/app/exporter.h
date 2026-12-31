@@ -17,7 +17,7 @@ const char* nameOf(Target t);
 
 /** What the user chose; kept in the project under "export". */
 struct Options {
-    std::string title = "Game", package, version = "1.0", icon;       // icon: an image of the project, empty = the picture of the project
+    std::string title = "Game", package, version = "1.0", icon, picture;      // icon, picture: images of the project; empty = the picture that the editor took. picture: what the opening shows
     int code = 1;                                                     // Android installs an update only when this number does not fall
     int turn = 0;                                                     // phones: 0 turns, 1 lying, 2 standing
     bool fullscreen = false;

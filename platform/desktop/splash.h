@@ -73,31 +73,32 @@ def crop(w, h):
 COLS = 44
 LEAN = 0.55
 def squares():
-    """The picture falls into coarse squares behind the ribbon that comes in, and a slanted light puts it together again, sharp"""
+    """The picture dissolves into a coarse one, and a slanted edge of light wipes over the window: before it the coarse picture, behind it the sharp one"""
     w, h = width(), height()
     bw = max(w, h * aspect)
     bh = bw / aspect
     x0, y0 = (w - bw) / 2, (h - bh) / 2
     rows = max(1, round(COLS / aspect))
     cw, ch, span = bw / COLS, bh / rows, w + h * LEAN
+    come = soft((since - 0.15) / 0.5)
+    q = soft((since - 1.1) / 1.7)
+    at = -0.06 + 1.12 * q
     for r in range(rows):
         cy = y0 + (r + 0.5) * ch
         if cy < -ch or cy > h + ch: continue
         for c in range(COLS):
             cx = x0 + (c + 0.5) * cw
             if cx < -cw or cx > w + cw: continue
-            d = (cx + cy * LEAN) / span
-            big = soft((since - 0.05 - (1 - d) * 0.5) / 0.22) * (1 - soft((since - 1.0 - d * 1.5) / 0.3))
-            if big > 0.02:
-                sprite("coarse", cx - cw * big / 2, cy - ch * big / 2, cw * big, ch * big, cols=COLS, rows=rows, frame=r * COLS + c)
-    q = (since - 1.12) / 1.5
+            a = come * clamp(((cx + cy * LEAN) / span - at) / 0.035)
+            if a > 0.01:
+                sprite("coarse", cx - cw / 2, cy - ch / 2, cw + 0.6, ch + 0.6, cols=COLS, rows=rows, frame=r * COLS + c, color=tint("#ffffff", a))
     if 0 < q < 1:
-        at = span * q - h * LEAN
-        a = math.sin(q * math.pi) ** 0.5
-        for i in range(8):
-            k = 4 + i * 14
-            poly([(at + h * LEAN - k, 0), (at + h * LEAN + k, 0), (at + k, h), (at - k, h)], tint("#fff1e4", 0.035 * a))
-        line(at + h * LEAN, 0, at, h, tint("#ffffff", 0.55 * a), 2)
+        x = span * at - h * LEAN
+        a = min(1, 5 * q, 5 * (1 - q))
+        for i in range(10):
+            k = 2 + i * i * 1.6
+            poly([(x + h * LEAN - k, 0), (x + h * LEAN + k, 0), (x + k, h), (x - k, h)], tint("#cfe4ff", 0.045 * a))
+        line(x + h * LEAN, 0, x, h, tint("#ffffff", 0.85 * a), 2.5)
 
 def behind():
     """The picture of the game over the whole window. A game without one gets lights in its own colours"""
@@ -112,8 +113,8 @@ def behind():
     else:
         for n in range(3):
             x, y = w * (0.2 + 0.3 * n) + math.sin(clock * 0.3 + n * 2) * 60, h * (0.75 - 0.25 * n) + math.cos(clock * 0.24 + n) * 40
-            for i in range(24):
-                circle(x, y, h * 0.7 * (1 - i / 24), tint(hue(0.09 * n, 0.9), 0.022 * a))
+            for i in range(80):                                  # so many that no ring is seen
+                circle(x, y, h * 0.75 * (1 - i / 80), tint(hue(0.09 * n, 0.9), 0.008 * a))
     n = 60                                                       # darker below, where the name stands
     for i in range(n):
         rect(0, h * (0.5 + 0.5 * i / n), w, h * 0.5 / n, tint("#050608", 0.88 * soft((i + 1) / n) * a))

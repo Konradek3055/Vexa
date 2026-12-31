@@ -8,13 +8,15 @@
 #include <thread>
 #include "engine.h"
 #include "assets.h"
+#include "bind.h"
+#include "citymodel.h"
 
 namespace vxe {
 namespace fs = std::filesystem;
 using vx::KwArgs; using vx::Value; using vx::VM;
 
 struct Engine::Downloads {
-    struct Job { std::string url, path; };
+    struct Job { std::string url, path; bool houses = false; CityGrid grid{}; };
     std::string folder;
     Fetcher fetch;
     std::vector<std::string> hosts;
@@ -25,6 +27,7 @@ struct Engine::Downloads {
     std::map<std::string, std::string> failed;                          // path -> why
     size_t busy = 0, done = 0;
     uint64_t bytes = 0;
+    std::atomic<int> fresh{0};                                          // how many files came in: who looked in vain looks again
     bool stop = false;
     ~Downloads() {
         { std::lock_guard l(lock); stop = true; jobs.clear(); }
@@ -41,11 +44,29 @@ struct Engine::Downloads {
         if (!assets::safeName(path) || path.size() > 180) return false;
         const size_t dot = path.rfind('.');
         if (dot == std::string::npos) return false;
-        static const char* const kinds[] = {"jpg", "jpeg", "png", "webp", "hdr", "ogg", "mp3", "wav", "json", "txt", "csv", "bin", "glb"};
+        static const char* const kinds[] = {"vxb", "jpg", "jpeg", "png", "webp", "hdr", "ogg", "mp3", "wav", "json", "txt", "csv", "bin", "glb"};
         for (const char* k : kinds) if (path.compare(dot + 1, std::string::npos, k) == 0) return true;
         return false;
     }
     fs::path at(const std::string& path) const { return fs::u8path(folder) / fs::u8path(path); }
+    /** The houses of a packed file into the tiles beside its mark, and the mark: this one is done. A district without a file has none. */
+    std::string houses(const Job& j, std::string& zip, const std::string& err) {
+        const bool none = err.find("does not have") != std::string::npos;
+        if (!err.empty() && !none) return err;
+        std::error_code ec;
+        const fs::path to = at(j.path), part = at(j.path + ".part");
+        fs::create_directories(to.parent_path(), ec);
+        size_t made = 0;
+        if (!none) {
+            { std::ofstream f(part, std::ios::binary); f.write(zip.data(), (std::streamsize)zip.size()); if (!f.flush()) { fs::remove(part, ec); return "There is no room for the file"; } }
+            std::string().swap(zip);
+            const std::string e = storeBuildings(folder + "/" + j.path + ".part", folder + "/" + j.path.substr(0, j.path.rfind('/')), j.grid, made);
+            fs::remove(part, ec);
+            if (!e.empty()) return e;
+        }
+        zip = std::to_string(made);
+        return "";
+    }
     void work() {
         std::unique_lock l(lock);
         while (true) {
@@ -55,7 +76,9 @@ struct Engine::Downloads {
             jobs.pop_front();
             busy++;
             l.unlock();
-            std::string out, err = fetch(j.url, out, 64ull << 20);
+            std::string out, err = fetch(j.url, out, (j.houses ? 400ull : 64ull) << 20);
+            const uint64_t size = out.size();
+            if (j.houses) err = houses(j, out, err);
             if (err.empty()) {
                 std::error_code ec;
                 const fs::path to = at(j.path), part = at(j.path + ".part");
@@ -66,7 +89,7 @@ struct Engine::Downloads {
             }
             l.lock();
             busy--;
-            if (err.empty()) { done++; bytes += out.size(); } else if (failed.size() < 100000) failed[j.path] = err;
+            if (err.empty()) { done++; bytes += size; fresh++; } else if (failed.size() < 100000) failed[j.path] = err;
         }
     }
 };
@@ -84,6 +107,8 @@ bool Engine::readDownloaded(const std::string& name, std::vector<uint8_t>& out) 
     out.assign(std::istreambuf_iterator<char>(f), {});
     return !out.empty();
 }
+
+int Engine::cameIn() const { return loads ? loads->fresh.load() : 0; }
 
 void Engine::allowDownloads(const Json& settings) {
     if (!loads) return;
@@ -108,6 +133,34 @@ void Engine::downloadApi(VM* vmp) {
         if (d.hands.size() < 4 && d.hands.size() < d.jobs.size() + d.busy) d.hands.emplace_back([&d] { d.work(); });
         d.bell.notify_one();
         return Value::boolean(true);
+    });
+    // download_buildings(url, mark, west=, north=, tile=2048) -> bool: a ZIP with CityGML (LoD1) becomes houses for stream_world(): tiles x_z.vxb beside `mark`, a .txt that says it is done
+    vmp->defineNative("download_buildings", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        if (argc < 2) vm.fail("TypeError", "download_buildings: the address, and a file for the mark, like \"map/h/1465.txt\"");
+        Downloads::Job j{vm.toStr(a[0]), vm.toStr(a[1]), true, {}};
+        if (!Downloads::plain(j.path) || j.path.size() < 5 || j.path.compare(j.path.size() - 4, 4, ".txt") != 0) vm.fail("ValueError", "download_buildings: the mark is a .txt in the folder of the game: " + j.path);
+        j.grid = {num(vm, 0, a, 0, k, "west", 0), num(vm, 0, a, 0, k, "north", 0), num(vm, 0, a, 0, k, "tile", 2048)};
+        if (!(j.grid.tile >= 100 && j.grid.tile <= 6500) || !std::isfinite(j.grid.west) || !std::isfinite(j.grid.north)) vm.fail("ValueError", "download_buildings: a tile has 100 to 6500 metres");
+        if (!loads || !loads->fetch) return Value::boolean(false);
+        if (!loads->allowed(j.url)) vm.fail("PermissionError", "download_buildings: the settings of the project do not name this host (\"internet\"), or the address is not https");
+        Downloads& d = *loads;
+        std::lock_guard l(d.lock);
+        if (d.jobs.size() > 2000) vm.fail("RuntimeError", "download_buildings: too many files wait already");
+        d.failed.erase(j.path);
+        d.jobs.push_back(std::move(j));
+        if (d.hands.size() < 4 && d.hands.size() < d.jobs.size() + d.busy) d.hands.emplace_back([&d] { d.work(); });
+        d.bell.notify_one();
+        return Value::boolean(true);
+    });
+    // downloaded_text(path) -> what is written in a .txt, .json or .csv that was brought in, or None
+    vmp->defineNative("downloaded_text", [this](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (!argc) vm.fail("TypeError", "downloaded_text: which file?");
+        const std::string path = vm.toStr(a[0]);
+        const size_t dot = path.rfind('.');
+        const std::string kind = dot == std::string::npos ? "" : path.substr(dot + 1);
+        std::vector<uint8_t> out;
+        if ((kind != "txt" && kind != "json" && kind != "csv") || !readDownloaded(path, out) || out.size() > 4u << 20) return Value::nil();
+        return Value::obj(vm.str(std::string(out.begin(), out.end())));
     });
     // downloaded(path) -> bool: is it there?
     vmp->defineNative("downloaded", [this](VM& vm, int argc, Value* a, const KwArgs*) {

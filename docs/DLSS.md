@@ -9,6 +9,11 @@ downloaded. Whoever wants DLSS adds it to their own build. Everything else works
 2. `tools\get_dlss.bat` asks whether you accept it and fetches the SDK (version 310.9.16) into `external\dlss`. Git ignores that folder; do not commit it.
 3. `build.bat`. It says "With NVIDIA DLSS", and the list of qualities in the editor has the entry NVIDIA DLSS on a GeForce RTX card with Direct3D 12.
 
+## In the packages that GitHub builds
+
+The workflow of the installers leaves DLSS out until the owner of the repository accepts the licence for it: *Settings → Secrets and variables → Actions → Variables → New repository
+variable*, name `DLSS_LICENCE`, value `accepted`. From the next build on the Windows installer has DLSS, and every game exported from it with *Include upscaler libraries* has it, too.
+
 ## What the licence asks for, and what the engine does about it
 
 | The licence | Vexa |

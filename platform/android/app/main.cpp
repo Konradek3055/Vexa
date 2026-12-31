@@ -159,6 +159,8 @@ struct App {
     // fingers
     struct Finger { int id; float x, y; };
     std::vector<Finger> fingers;
+    std::vector<Finger> tapped;              // came down since the last picture: a short tap on a slow phone is seen, too
+    bool back = false;                       // the key "back" in a game
     bool mouse = false;                      // the first finger plays the mouse until a second one comes
     float midX = 0, midY = 0, spread = 0;
     bool two = false;
@@ -191,11 +193,13 @@ ImGuiKey keyOf(int c) {
     }
 }
 
-/** In an exported game: only the fingers; "back" leaves it. */
+/** In an exported game: the fingers, and "back" is the key Escape. */
 int32_t gameInput(App& app, AInputEvent* e) {
+    if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY && AKeyEvent_getKeyCode(e) == AKEYCODE_BACK) { if (AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_UP) app.back = true; return 1; }
     if (AInputEvent_getType(e) != AINPUT_EVENT_TYPE_MOTION) return 0;
     const int32_t raw = AMotionEvent_getAction(e), act = raw & AMOTION_EVENT_ACTION_MASK;
     const auto which = (size_t)((raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+    if (act == AMOTION_EVENT_ACTION_DOWN || act == AMOTION_EVENT_ACTION_POINTER_DOWN) { const size_t i = act == AMOTION_EVENT_ACTION_DOWN ? 0 : which; app.tapped.push_back({AMotionEvent_getPointerId(e, i), AMotionEvent_getX(e, i), AMotionEvent_getY(e, i)}); }
     app.fingers.clear();
     if (act != AMOTION_EVENT_ACTION_UP && act != AMOTION_EVENT_ACTION_CANCEL)
         for (size_t i = 0; i < AMotionEvent_getPointerCount(e); i++) if (act != AMOTION_EVENT_ACTION_POINTER_UP || i != which) app.fingers.push_back({AMotionEvent_getPointerId(e, i), AMotionEvent_getX(e, i), AMotionEvent_getY(e, i)});
@@ -321,7 +325,7 @@ public:
         while (!stop) {
             usleep(200'000);
             const std::unique_lock l(asking, std::try_to_lock);
-            if (!l || !app->inputQueue || now() - asked < 1500) continue;
+            if (!l || !app->inputQueue || now() - asked < 3000) continue;
             for (AInputEvent* e = nullptr; AInputQueue_getEvent(app->inputQueue, &e) >= 0;) if (!AInputQueue_preDispatchEvent(app->inputQueue, e)) AInputQueue_finishEvent(app->inputQueue, e, 0);
         }
     }) {}
@@ -445,6 +449,9 @@ void game(App& app, const std::string& source) {
         last = now;
         Input in;
         for (const App::Finger& f : app.fingers) in.touches.push_back({f.id, f.x, f.y, true});
+        for (const App::Finger& f : app.tapped) if (std::none_of(in.touches.begin(), in.touches.end(), [&](const Touch& t) { return t.id == f.id; })) in.touches.push_back({f.id, f.x, f.y, true});
+        app.tapped.clear();
+        if (app.back) { in.keysDown.push_back("escape"); app.back = false; }
         engine.frame(std::min(dt, 0.25f), w, h, in);
         app.dev->resize(w, h);
         renderer->follow(engine.frameData(), view);

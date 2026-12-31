@@ -2877,11 +2877,17 @@ void Engine::build3D() {
     buildEffects();
 }
 
-void Engine::frame(float step, int width, int height, const Input& in) {
+void Engine::frame(float step, int width, int height, const Input& from) {
+    Input in = from;
     dt = std::max(0.0f, std::min(step, 0.1f)) * (editMode ? 1 : pace);
     time += dt;
     frameNo++;
     keysBefore = std::move(input.keysDown);
+    // where there is no mouse the first finger is one, and it stays where it was lifted
+    if (!in.mouse[0] && !in.mouse[1] && !in.mouse[2]) {
+        if (!in.touches.empty() && in.touches[0].down) { if (!input.mouse[0]) mouseKnown = false; finger = true; in.mouse[0] = true; in.mouseX = in.touches[0].x; in.mouseY = in.touches[0].y; }
+        else if (finger && in.mouseX == 0 && in.mouseY == 0) { in.mouseX = input.mouseX; in.mouseY = input.mouseY; }
+    }
     if (in.relative) { mouseMoved[0] = in.moveX; mouseMoved[1] = in.moveY; }
     else if (mouseKnown) { mouseMoved[0] = in.mouseX - input.mouseX; mouseMoved[1] = in.mouseY - input.mouseY; }
     mouseKnown = true;
