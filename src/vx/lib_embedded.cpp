@@ -2614,7 +2614,17 @@ class array:
     def __delitem__(self, i):
         n = self._n
         if isinstance(i, slice):
-            for k in sorted(range(*i.indices(len(self))), reverse=True): del self._b[k * n:k * n + n]
+            r = range(*i.indices(len(self)))
+            if not r: return
+            if r.step < 0: r = r[::-1]
+            if r.step == 1: del self._b[r.start * n:(r[-1] + 1) * n]
+            else:
+                b, o, at = self._b, bytearray(), 0
+                for k in r:
+                    o += b[at:k * n]
+                    at = k * n + n
+                o += b[at:]
+                b[:] = o
         else: k = self._at(i, "array assignment index out of range"); del self._b[k:k + n]
     def __add__(self, o):
         if not isinstance(o, array): raise TypeError(f"can only append array (not \"{type(o).__name__}\") to array")
@@ -2662,9 +2672,9 @@ _FORMATS = [("B", "<"), ("b", "<"), ("H", "<"), ("H", ">"), ("h", "<"), ("h", ">
 _CODES = {"b": 1, "B": 0, "u": 20, "w": 20, "h": 4, "H": 2, "i": 8, "I": 6, "l": 12, "L": 10, "q": 12, "Q": 10, "f": 14, "d": 16}
 def _array_reconstructor(kind, typecode, code, data, /):
     if not isinstance(kind, type): raise TypeError("first argument must be a type object, not " + type(kind).__name__)
-    if not issubclass(kind, array): raise TypeError(f"{kind.__name__} is not a subtype of array.array")
+)VX", R"VX(    if not issubclass(kind, array): raise TypeError(f"{kind.__name__} is not a subtype of array.array")
     if not isinstance(typecode, str) or len(typecode) != 1: raise TypeError("_array_reconstructor() argument 2 must be a unicode character, not " + type(typecode).__name__)
-)VX", R"VX(    if typecode not in typecodes: raise ValueError("second parameter must be a valid type code")
+    if typecode not in typecodes: raise ValueError("second parameter must be a valid type code")
     if not isinstance(code, int): raise TypeError(f"'{type(code).__name__}' object cannot be interpreted as an integer")
     if not 0 <= code < len(_FORMATS): raise ValueError("third parameter must be a valid machine format code.")
     if not isinstance(data, bytes): raise TypeError("fourth argument should be bytes, not " + type(data).__name__)

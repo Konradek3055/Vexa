@@ -151,7 +151,17 @@ class array:
     def __delitem__(self, i):
         n = self._n
         if isinstance(i, slice):
-            for k in sorted(range(*i.indices(len(self))), reverse=True): del self._b[k * n:k * n + n]
+            r = range(*i.indices(len(self)))
+            if not r: return
+            if r.step < 0: r = r[::-1]
+            if r.step == 1: del self._b[r.start * n:(r[-1] + 1) * n]
+            else:
+                b, o, at = self._b, bytearray(), 0
+                for k in r:
+                    o += b[at:k * n]
+                    at = k * n + n
+                o += b[at:]
+                b[:] = o
         else: k = self._at(i, "array assignment index out of range"); del self._b[k:k + n]
     def __add__(self, o):
         if not isinstance(o, array): raise TypeError(f"can only append array (not \"{type(o).__name__}\") to array")

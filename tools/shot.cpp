@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <thread>
 
 #include "../src/engine/citymodel.h"
 #include "../src/engine/engine.h"
@@ -104,7 +105,11 @@ static int run(int argc, char** argv) {
     } else err = eng.load(src);
     if (!err.empty()) fprintf(stderr, "Error: %s\n", err.c_str());
     if (api == "none") {                                     // only the game: tests
-        for (int i = 0; i < frames && eng.error().empty(); i++) eng.frame(1.0f / 60, std::max(1, W), std::max(1, H), fuzz ? player(i + 1, W, H) : vxe::Input());
+        const char* rest = getenv("VXE_REST");                   // milliseconds between two frames, for what has to wait for the internet
+        for (int i = 0; i < frames && eng.error().empty(); i++) {
+            eng.frame(1.0f / 60, std::max(1, W), std::max(1, H), fuzz ? player(i + 1, W, H) : vxe::Input());
+            if (rest) std::this_thread::sleep_for(std::chrono::milliseconds(atoi(rest)));
+        }
         bool fail = !eng.error().empty();
         for (auto& l : eng.log()) { puts(l.c_str()); fail |= l.rfind("FAIL", 0) == 0; }
         if (!eng.error().empty()) fprintf(stderr, "Script: %s\n", eng.error().c_str());

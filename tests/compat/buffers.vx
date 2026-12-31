@@ -25,3 +25,13 @@ for f in (lambda: array("b", [200]), lambda: array("i", [1.5]), lambda: array("i
     try: print(f())
     except Exception as e: print(type(e).__name__, e)
 print(b"Hello World".istitle(), b"hello".istitle(), b"A1b".istitle(), b"".istitle(), bytearray(b"Ab Cd").istitle())
+# slices of every kind out of an array, a long one as fast as a short one
+from array import array as _array
+for _s in (slice(None), slice(2, 7), slice(None, None, 3), slice(9, 1, -2), slice(-3, None), slice(5, 2)):
+    _a = _array("h", range(12))
+    del _a[_s]
+    print(list(_a))
+_a = _array("d", range(200000))
+del _a[::2]
+del _a[10:]
+print(list(_a))
