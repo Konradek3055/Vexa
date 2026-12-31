@@ -72,7 +72,7 @@ struct FilmRoom {
     // ---- physics and the video
     bool askPhysics = false, showRender = false, part = false, start = false, stopped = false;
     int recordAll = 0, kind = 0, level = 2, rays = -1, quality = 85, effort = 2, encoder = 0;
-    bool gentle = false;
+    bool gentle = false, asGame = false;  // asGame: as a game draws it, see FilmOrder
     double megabits = 40, keyEvery = 0;                     // Mbit/s when it is `rated`; seconds between key frames
     bool rated = false, deep = false;
     int soundKbit = 192, care = 1;

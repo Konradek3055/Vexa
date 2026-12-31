@@ -210,6 +210,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     err = eng->loadProject(project, true, film.scene);
     if (!err.empty()) { done = true; return; }
     eng->showFilm(true);
+    if (order.live) order.samples = 1;
     if (order.rays < 0) order.rays = order.level >= 3 ? RaysUltra : RaysOff;
     if (!dev.caps().rayQuery) order.rays = RaysOff;
     r.rayWish = std::min(order.rays, (int)RaysPath);
@@ -218,7 +219,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     if (order.samples >= 16) {              // many pictures come together: one ray in each is as good as many in one, and nothing has to be smoothed
         r.quality.sunRays = 1; r.quality.calm = 1; if (order.rays < RaysPath) r.quality.raysPart = std::max(r.quality.raysPart, 2);
     }
-    r.exact = true;
+    r.exact = !order.live;
     VideoOptions v;
     v.width = order.width; v.height = order.height; v.fps = order.fps; v.quality = order.quality; v.codec = order.codec; v.rate = audio::RATE;
     if (order.sound) v.sound = filmSound(film, [&](const std::string& n) { std::vector<uint8_t> b; return eng->readAsset(n, b) ? std::make_shared<const std::vector<uint8_t>>(std::move(b)) : nullptr; }, order.from, order.to);
@@ -237,6 +238,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
         const std::string encoding = pictures ? "" : " " + order.codec + " " + std::to_string(order.encoder) + " " + std::to_string(order.megabytes) + " " + std::to_string(order.megabits) + " " + std::to_string(order.keys) + " " + std::to_string(order.soundKbit) + (order.deep ? " 10 " : " 8 ") + std::to_string(order.care);
         std::string rayParts;
         for (signed char x : order.rayParts.on) rayParts += (char)('1' + x);
+        if (order.live) rayParts += " live";
         snprintf(choices, sizeof choices, "%d %d %d %.6f %.6f %.6f %.6f %d %d %d %d %s%s", order.width, order.height, order.samples, order.fps, order.shutter, order.from, order.to, order.level, order.rays, order.quality, order.effort, rayParts.c_str(), encoding.c_str());
         const std::string mine = std::string(choices) + "\n" + std::to_string(std::hash<std::string>{}(order.name + p.dump()));
         std::string before;
@@ -262,7 +264,7 @@ FilmMaker::FilmMaker(gpu::Device& d, const Json& project, AssetReader files, Fil
     half = dev.texture({order.width, order.height, r.phone ? Format::RGBA16F : Format::RGBA32F, 1, 1, SAMPLED | TARGET, false, "film: every second one"});
     doubt = dev.texture({(order.width + 15) / 16, (order.height + 15) / 16, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "film: how sure"});
     shown = dev.texture({order.width, order.height, Format::RGBA8, 1, 1, SAMPLED | TARGET, false, "film: frame"});
-    if (!order.out.ends_with(".wav")) scouts = Forecast::places(total - ready);
+    if (!order.out.ends_with(".wav") && !order.live) scouts = Forecast::places(total - ready);
     began = clockNow();
 }
 
@@ -300,6 +302,15 @@ void FilmMaker::draw(double t, const FilmSample& s) {
         for (const Light& l : fd.lights) { add(&l.pos, sizeof l.pos); add(&l.color, sizeof l.color); add(&l.intensity, sizeof l.intensity); }
         if (!fd.particles.empty() || !fd.puffs.empty() || eng->filmShot().blur > 0) moves = true;
         if (sample == 0) looks = h; else if (h != looks) moves = true;
+    }
+    if (order.live) {
+        fd.smoothBy("taa");
+        fd.shiftX = fd.shiftY = 0;
+        const film::Shot& shot = eng->filmShot();
+        fd.motionBlur = (float)std::clamp(order.shutter / 360, 0.0, 1.0);
+        if (shot.any && shot.focus > 0.01f) { fd.focus = shot.focus; fd.focusBlur = std::clamp(shot.blur * 0.01f * fd.proj.m[5] / shot.focus * 0.5f / 0.022f, 0.0f, 1.0f); }           // as wide as the same lens makes it the other way
+        r.draw(view, assets, fd, eng->meshes(), eng->textures(), one);           // the grain is in it already
+        return;
     }
     throughLens(fd, eng->filmShot(), s, order.width, order.height);
     grain = fd.grain;
@@ -395,6 +406,20 @@ void FilmMaker::sampleFrame(double t, bool& whole, bool& failed) {
     }
 }
 
+/** A frame as a game draws it. What a game has gathered before is missing at the beginning and behind a cut: there the same moment is drawn a few times first. */
+void FilmMaker::liveFrame(double t, bool& failed) {
+    const bool cut = last < 0 || film.sameShot(t, last) != last;
+    if (cut && last >= 0) { dev.wait(); r.drop(view); view = {}; }
+    if (!dev.begin(false)) { failed = true; return; }
+    for (int i = cut ? last < 0 ? 40 : 24 : 0; i > 0; i--) draw(film.sameShot(t, t - std::min(i, 8) / order.fps), {});          // the last of them move as the film does: the first one that counts has its motion blur, too
+    last = t;
+    draw(t, {});
+    r.gather(sum, one, 1, true);
+    r.develop(sum, shown, 0, now);
+    dev.end();
+    effort = 1;
+}
+
 /** A step of the look ahead: one more picture of a frame somewhere in the film. The frame itself is thrown away. */
 void FilmMaker::scout() {
     const int at = Forecast::place(ahead, scouts, ready, total);
@@ -445,7 +470,7 @@ bool FilmMaker::work(double budget) {
         const double t = order.from + now / order.fps;
         if (sample == 0 && now < ready) { now++; there++; video->skip(); if (now >= total) finish(); if (clockNow() >= until) break; continue; }
         if (sample == 0) {
-            const uint64_t was = std::exchange(still, stillness(t));
+            const uint64_t was = std::exchange(still, order.live ? 0 : stillness(t));
             if (still && still == was) {                                                        // nothing has changed: the frame before is this one, too
                 if (grain > 0) { if (!dev.begin(false)) { still = 0; return true; } r.develop(sum, shown, grain, now); dev.end(); }
                 same++;
@@ -455,14 +480,14 @@ bool FilmMaker::work(double budget) {
             }
         }
         bool whole = false, failed = false;
-        sampleFrame(t, whole, failed);
+        if (order.live) { liveFrame(t, failed); whole = !failed; } else sampleFrame(t, whole, failed);
         if (failed) { if (sample == 0) still = 0; return true; }
         if (order.gentle) { std::this_thread::sleep_for(std::chrono::duration<double>(std::min(0.5, (clockNow() - rested) * 0.6))); rested = clockNow(); }
         if (!eng->error().empty()) { err = eng->error(); cancel(); break; }
         if (whole) {
             made += effort;
             effort = 0;
-            needed = sample;
+            needed = std::max(1, sample);
             sample = 0;
             keep();
         }

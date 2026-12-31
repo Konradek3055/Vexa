@@ -1,6 +1,7 @@
 // Turns a film of a project into a video. Every frame is made of many pictures: each at another moment while the shutter is open, through another point of the lens and
 // shifted by another part of a pixel. Together they have smooth edges, real motion blur and real depth of field; nothing is taken over from the frame before, so nothing
-// smears (Movie Render Queue of Unreal and Cycles of Blender work the same way).
+// smears (Movie Render Queue of Unreal and Cycles of Blender work the same way). The other way, `live`, draws every frame once, as a game does: smooth edges, light and
+// reflections come out of the frames before. Much faster, and the same picture as while playing.
 #pragma once
 
 #include <functional>
@@ -28,6 +29,7 @@ struct FilmOrder {
     /** How sure a frame has to be before the next one begins. All: every picture is made. Best: until not even half a step of a screen would change. Good: until more of them change nothing one could see. Fast: a trace of grain may stay. Draft: to look at the movement. */
     enum Effort { Draft, Fast, Good, Best, All };
     int effort = Good;
+    bool live = false;                      // as a game draws it: one picture for a frame, `samples` and `effort` mean nothing
     int encoder = 0;                        // see VideoOptions
     double megabytes = 0;                   // the file is to be about this large; 0: by its quality
     double megabits = 0;                    // Mbit/s for the picture; 0: by its quality or size
@@ -107,6 +109,8 @@ private:
     int now = 0, total = 0, sample = 0, look = 0, needed = 0;      // look: with how many pictures it is measured again; needed: what the last frame took
     double made = 0, effort = 0, share = 1;                        // pictures: of all frames, of this one; how much of the picture is still worked out
     bool settled();
+    void liveFrame(double t, bool& failed);
+    double last = -1;                       // the moment of the last frame that was drawn, see liveFrame()
     bool done = false;
     float grain = 0;
     double began = 0;

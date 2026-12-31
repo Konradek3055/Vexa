@@ -2641,11 +2641,12 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     if (grown) {}
     else if (!smooth && !steady) full("copyPs", {v.color}, nullptr, 0, {result}, COLOR, Blend::Off, "picture");        // a film gathers many pictures itself: every pixel as it was drawn
     else {
-        const float k[16] = {(smooth || steady) && v.hasLast && v.last != v.grown ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH, steady ? 1.0f : 0.0f};
+        const float k[16] = {(smooth || steady) && v.hasLast && v.last != v.grown ? 1.0f : 0.0f, (float)outW / (float)W, jx * 0.5f * (float)W, -jy * 0.5f * (float)H, (float)outW, (float)outH, 1 / (float)outW, 1 / (float)outH, steady ? 1.0f : 0.0f, sunRays && v.hasLast && !v.fresh ? 1.0f : 0.0f};
         Texture *before = v.history[(v.now + 1) & 1], *beforeFar = v.far[(v.now + 1) & 1];
         PassDesc p;
         p.color = {{result}, {v.far[v.now & 1]}};
         p.reads = {v.color, before, v.motion, v.depth, beforeFar};
+        if (sunRays) for (Texture* t : v.shade) p.reads.push_back(t);
         p.name = "anti-aliasing";
         dev.pass(p);
         PipeDesc d;
@@ -2654,6 +2655,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.constants(1, k, sizeof k);
         std::vector<View> in(16);
         in[0] = v.color; in[1] = before; in[2] = v.motion; in[3] = v.depth; in[7] = beforeFar;
+        if (sunRays) { in[8] = v.shade[v.now & 1]; in[9] = v.shade[(v.now + 1) & 1]; }
         dev.bind(dev.set(0, in));
         dev.draw(3);
         dev.endPass();

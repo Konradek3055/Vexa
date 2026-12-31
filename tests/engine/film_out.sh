@@ -34,4 +34,8 @@ if command -v ffprobe > /dev/null; then
 fi
 ! run "$OUT/c.wav"; grep -q "no sound" "$OUT/err"
 run "$OUT/best.png" --effort best --samples 64 --level 2 --to 0.1 | grep -q "3 frames" || { echo "only the parts that change: failed"; exit 1; }
+# as a game draws it: one picture for every frame, also where nothing moves; the box is where the other way shows it
+[ "$(run "$OUT/live.png" --render realtime --level 2 | number "frames,")" = 60 ] || { echo "real-time: failed"; exit 1; }
+! cmp -s "$OUT/live_0010.png" "$OUT/live_0060.png"
+! run "$OUT/live.png" --render sometimes; grep -q "classic or realtime" "$OUT/err"
 echo "films: all right"

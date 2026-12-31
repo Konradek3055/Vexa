@@ -1443,6 +1443,7 @@ void Editor::filmDialogs() {
                 r.quality = std::clamp((int)v["quality"].num(r.quality), 10, 100);
                 r.effort = std::clamp((int)v["effort"].num(settings()["film_careful"].boolean(false) ? FilmOrder::Best : FilmOrder::Good), 0, 4);
                 r.gentle = v["gentle"].boolean(false);
+                r.asGame = v["live"].boolean(false);
                 r.encoder = std::clamp((int)v["encoder"].num(0), 0, 2);
                 r.fps = std::clamp(v["fps"].num(0), 0.0, 240.0);
                 r.size = (int)v["size"].num(0);
@@ -1476,6 +1477,15 @@ void Editor::filmDialogs() {
             const double k = z.side ? (double)z.side / std::max(1, std::min(r.film.width, r.film.height)) : z.part;
             const int outW = std::clamp((int)std::lround(r.film.width * k / 2) * 2, 16, 16384), outH = std::clamp((int)std::lround(r.film.height * k / 2) * 2, 16, 16384);
             if (!dev.caps().rayQuery) r.rays = 0; else if (r.rays < 0) { r.rays = renderer.quality.rayLevel; r.rayParts = renderer.rayParts; }        // as the film looks here
+            if (!onlySound) {
+                label("Render mode");
+                int live = r.asGame;
+                const char* modes[] = {"Classic (highest quality)", "Real-time (fast)"};
+                if (ImGui::Combo("##mode", &live, modes, 2)) r.asGame = live == 1;
+                label(""); ImGui::PushTextWrapPos(0);
+                ImGui::TextDisabled("%s", T(r.asGame ? "Draws each frame once, as in a running game. The result matches the viewport." : "Combines many samples per frame for accurate motion blur, depth of field, and light."));
+                ImGui::PopTextWrapPos();
+            }
             if (ImGui::BeginTabBar("##what")) {
                 if (ImGui::BeginTabItem(L("File"))) {
             if (!onlySound) {
@@ -1491,9 +1501,9 @@ void Editor::filmDialogs() {
                     for (double x : rates) { snprintf(now, sizeof now, "%g", x); if (ImGui::Selectable(x > 0 ? now : L("Same as film"), r.fps == x)) r.fps = x; }
                     ImGui::EndCombo();
                 }
-                label("Speed");
+                if (!r.asGame) { label("Speed");
                 const char* efforts[] = {"Draft (motion preview)", "Fast (slight noise possible)", "Standard (stops when the image is stable)", "Maximum (stops when no difference remains)", "All samples (slowest)"};
-                ImGui::Combo("##effort", &r.effort, efforts, 5);
+                ImGui::Combo("##effort", &r.effort, efforts, 5); }
                 label("Reduce load");
                 ImGui::Checkbox("##gentle", &r.gentle);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pauses between samples. The computer runs quieter and cooler; rendering takes about 60 % longer.");
@@ -1539,7 +1549,7 @@ void Editor::filmDialogs() {
                 }
                 if (!onlySound && ImGui::BeginTabItem(L("Image and ray tracing"))) {
             c |= filmSizeRow(g);
-            c |= filmSamplesRow(g);
+            if (!r.asGame) c |= filmSamplesRow(g);
             c |= floatRow("Shutter angle", g, "shutter", 180, 1, 0, 360, "%.0f°");
             if (c) { r.unsaved = true; filmChanged(); }
             label("Rendering method");
@@ -1548,7 +1558,7 @@ void Editor::filmDialogs() {
             if (!dev.caps().rayQuery) { r.rays = 0; label("Ray tracing"); ImGui::TextDisabled("Not supported by this graphics card or graphics API"); }
             else {
                 rayRows(r.rays, r.rayParts, -1, labelWidth, std::min(labelWidth + 300, wide - 36));
-                if (r.rays == RaysPath && r.film.samples < 64) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Path tracing requires at least 64 samples per frame to avoid visible noise"); ImGui::PopTextWrapPos(); }
+                if (r.rays == RaysPath && !r.asGame && r.film.samples < 64) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Path tracing requires at least 64 samples per frame to avoid visible noise"); ImGui::PopTextWrapPos(); }
             }
                     ImGui::EndTabItem();
                 }
@@ -1565,14 +1575,14 @@ void Editor::filmDialogs() {
                 Json v = Json::object(), parts = Json::array();
                 for (int i = 0; i < RAY_PARTS; i++) parts.push((int)r.rayParts.on[i]);
                 v.set("codec", std::string(kinds[(size_t)r.kind].codec)); v.set("level", r.level); v.set("quality", r.quality);
-                v.set("effort", r.effort); v.set("gentle", r.gentle); v.set("encoder", r.encoder); v.set("fps", r.fps); v.set("size", r.size); v.set("sound", r.sound); v.set("megabytes", r.limit ? r.megabytes : 0.0); v.set("megabits", r.rated && !r.limit ? r.megabits : 0.0); v.set("key_frames", r.keyEvery); v.set("sound_kbit", r.soundKbit); v.set("ten_bit", r.deep); v.set("encoding", r.care);
+                v.set("effort", r.effort); v.set("gentle", r.gentle); v.set("live", r.asGame); v.set("encoder", r.encoder); v.set("fps", r.fps); v.set("size", r.size); v.set("sound", r.sound); v.set("megabytes", r.limit ? r.megabytes : 0.0); v.set("megabits", r.rated && !r.limit ? r.megabits : 0.0); v.set("key_frames", r.keyEvery); v.set("sound_kbit", r.soundKbit); v.set("ten_bit", r.deep); v.set("encoding", r.care);
                 if (dev.caps().rayQuery) { v.set("rays", r.rays); v.set("ray_parts", parts); }
                 else if (g["video"].has("rays")) { v.set("rays", g["video"]["rays"]); v.set("ray_parts", g["video"]["ray_parts"]); }       // chosen on another card
                 if (v.dump() != g["video"].dump() && !ImGui::IsAnyItemActive()) { g.set("video", v); remember("film_video", v); r.unsaved = true; }
             }
             const double long_ = r.part ? std::max(0.0, (r.recordTo > 0 ? r.recordTo : r.film.length) - r.recordFrom) : r.film.length;
             const double rate = r.fps > 0 ? r.fps : r.film.fps;
-            if (!onlySound) ImGui::TextDisabled("%d frames, %d samples", (int)std::lround(long_ * rate), (int)std::lround(long_ * rate) * r.film.samples);
+            if (!onlySound) ImGui::TextDisabled("%d frames, %d samples", (int)std::lround(long_ * rate), (int)std::lround(long_ * rate) * (r.asGame ? 1 : r.film.samples));
             if (!r.says.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(r.says.c_str()); ImGui::PopTextWrapPos(); }
             ImGui::Dummy(ImVec2(0, 4));
             const bool done = !r.made.empty();
@@ -1590,7 +1600,7 @@ void Editor::filmDialogs() {
                     name = file + " " + std::to_string(n);
                 }
                 o.name = r.name; o.quality = r.quality; o.codec = codec; o.level = r.level; o.rays = r.rays; o.rayParts = r.rayParts;
-                o.effort = r.effort; o.gentle = r.gentle; o.encoder = r.encoder; o.fps = r.fps; o.sound = r.sound || onlySound; o.megabytes = mp4 && r.limit ? r.megabytes : 0;
+                o.effort = r.effort; o.gentle = r.gentle; o.live = r.asGame; o.encoder = r.encoder; o.fps = r.fps; o.sound = r.sound || onlySound; o.megabytes = mp4 && r.limit ? r.megabytes : 0;
                 o.megabits = mp4 && r.rated && !r.limit ? r.megabits : 0; o.keys = r.keyEvery; o.soundKbit = r.soundKbit; o.deep = r.deep && codec != "h264"; o.care = r.care;
                 o.width = outW; o.height = outH;
                 o.resume = r.resume;

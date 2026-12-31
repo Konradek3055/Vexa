@@ -572,6 +572,7 @@ float3 history(float2 uv) {
 struct Smooth { float4 color : SV_Target0; float4 seen : SV_Target1; };           // seen: distance, how fast it moved on the screen, how long a thin line is still believed in, how bright it is around
 static const float SURE = 32.0;             // frames that a pixel can remember
 static const float SKY = 50000.0;
+// Grade, Glass: how much sunlight arrives now and in the last frame, if C.y. C.x: the scene is drawn without shaking it
 // A.x there is a last picture; A.y pixels of the result for one of the scene, along a side; A.zw how far the scene was moved in this frame, in its pixels; B size of the result
 Smooth taaPs(Full i) {
     Smooth o;
@@ -637,6 +638,8 @@ Smooth taaPs(Full i) {
     const float hidden = smoothstep(0.08, 0.25, differs) * saturate(speed * 2.0 - 0.1);
     float sure = T1.SampleLevel(Clamp, uv, 0).a * SURE * (1.0 - hidden);
     wire *= 1.0 - hidden;
+    // something beside this place moved on and this place did not go with it: what its edge has left here is not believed in
+    sure = min(sure, lerp(SURE, 2.0, saturate(speed - moved - 0.5)));
     // colours that cannot be here are pulled to those around
     m1 /= 9.0; m2 /= 9.0;
     // a shadow or a light went over this place: all around it is brighter or darker than in the last frame, what was gathered is over
@@ -645,27 +648,46 @@ Smooth taaPs(Full i) {
     const float other = max(max(round_ - bright, dark - round_), 0.0) / max(max(round_, bright), 0.08) / (1.0 + 4.0 * busy);
     const float changed = smoothstep(0.07, 0.20, other) * (1.0 - glass);
     sure *= 1.0 - 0.92 * changed;
+    // a shadow that wanders over the ground: the rays know where the sun has come or gone since the last frame, and there nothing that was gathered is true any more
+    float gone = 0.0;
+    if (C.y > 0.5) {
+        float turned = 0.0;
+        [unroll] for (int g = 0; g < 5; g++) {
+            const float2 on = i.uv + float2(g == 1 ? 1 : g == 2 ? -1 : 0, g == 3 ? 1 : g == 4 ? -1 : 0) * Screen.zw;
+            turned += Grade.SampleLevel(Point, on, 0).x - Glass.SampleLevel(Point, on - motion, 0).x;
+        }
+        gone = smoothstep(0.10, 0.28, abs(turned) * 0.2);
+        sure *= 1.0 - gone;
+    }
     // letters printed on a clear sheet and panes are see-through as well, but nothing about them changes while the camera rests and the light stays: then they may be remembered like anything else
     glass *= 1.0 - 0.92 * (1.0 - saturate(speed * 0.5)) * (1.0 - smoothstep(0.02, 0.07, other));
-    wire *= 1.0 - changed;
+    wire *= (1.0 - changed) * (1.0 - gone);
     const float still = 1.0 - saturate(speed * 0.5), slow = 1.0 - saturate(speed / 12.0), room = lerp(lerp(1.0 + 0.3 * slow, A.y > 1.01 ? 2.6 : 1.7, still), 0.7, glass);
     const float3 dev = sqrt(max(m2 - m1 * m1, 0.0)) * room, a = lerp(max(lo, m1 - dev), m1 - dev, still), b = lerp(min(hi, m1 + dev), m1 + dev, still), mid = (a + b) * 0.5, wide = max((b - a) * 0.5, 1e-4);
     const float3 old = yco(squeeze(history(uv))), off = old - mid, unit = abs(off / wide);
     const float far = max(unit.x, max(unit.y, unit.z));
+    // the same without rays to ask: all nine points agree with each other, but not with what was gathered. The scene is not shaken here, so that is no thin thing that was missed: the light has changed
+    if (C.x > 0.5) {
+        const float apart = abs(old.x - m1.x), alike = (hi.x - lo.x) * 0.5 + 0.012;
+        gone = max(gone, smoothstep(1.5, 3.0, apart / alike) * smoothstep(0.05, 0.14, apart / max(max(old.x, m1.x), 0.08)));
+        sure *= 1.0 - gone;
+    }
     // a line thinner than a pixel of the scene is hit in one frame and missed in the next. One that was seen is believed in until every place was looked at again
     float ridge = 0.0;
     [unroll] for (int j = 0; j < 4; j++) {
         const float p = light[j] - light[4], q = light[8 - j] - light[4];           // both sides of the middle, in four directions
         if (p * q > 0.0) ridge = max(ridge, min(abs(p), abs(q)) - abs(p - q) * 0.5);
     }
-    wire = max(wire - 1.0 / 40.0, smoothstep(0.02, 0.06, ridge) * (1.0 - max(changed, hidden))) * still * (1.0 - glass);
+    wire = max(wire - 1.0 / 40.0, smoothstep(0.02, 0.06, ridge) * (1.0 - max(max(changed, hidden), gone))) * still * (1.0 - glass);
     o.seen.z = wire;
     // a glint on an edge, a step, a wet stone: gone in this frame, back in the next, while all around it stays as bright as it was. That is no change of the light
-    const float calm = still * (1.0 - glass) * (1.0 - smoothstep(0.05, 0.15, other)) * smoothstep(3.0, 8.0, sure);
+    const float calm = still * (1.0 - glass) * (1.0 - smoothstep(0.05, 0.15, other)) * smoothstep(3.0, 8.0, sure) * (1.0 - gone);
     const float trust = max(saturate(wire * 6.0), calm) * 0.98;
     const float3 kept = far > 1.0 ? lerp(mid + off / far, old, trust) : old;
     sure /= 1.0 + min(max(far - 1.0, 0.0), 4.0) * 0.35 * (1.0 - trust);             // the more it was pulled, the less it knows
     sure = min(sure, lerp(SURE, 9.0, saturate(moved * 0.06)) * (1.0 - glass * 0.85));
+    // nobody asked for smooth edges: what moves is shown as it is drawn now, without the soft trail of the frames before. Only what stands still may settle
+    if (C.x > 0.5) sure = min(sure, lerp(SURE, 0.3, saturate(moved * 0.7 - 0.2)));
     // single points that light up and go out again count less while nothing moves
     now = lerp(now, fine, saturate(sure * 0.25));                                   // while little is known the wide spot, later the exact one
     const float change = abs(now.x - kept.x) / max(max(now.x, kept.x), 0.15);
