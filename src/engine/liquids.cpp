@@ -372,7 +372,7 @@ void Liquids::small(float dt, float gravity, Crew& crew, bool sort, bool last) {
     const auto cell = [&](float x) { return (int)std::floor(x * inv); };
 
     crew.one([&] {
-        next.resize(N); px.resize(N); py.resize(N); pz.resize(N); shift.resize(N); skin2.resize(N); light.resize(N); heavier.resize(N); lambda.resize(N); dense.resize(N); foam2.resize(N); calm2.resize(N); stirred.assign(N, 0);
+        next.resize(N); px.resize(N); py.resize(N); pz.resize(N); shift.resize(N); skin2.resize(N); light.resize(N); heavier.resize(N); lambda.resize(N); curl.resize(N); whirl.resize(N); dense.resize(N); foam2.resize(N); calm2.resize(N); stirred.assign(N, 0);
         if (!sort) return;
         what2.resize(N); cellOf.resize(N); order.resize(N); around.resize(N); nearCount.resize(N); nearList.resize(N * NEAR);
         first.assign(slots + 1, 0);
@@ -421,7 +421,9 @@ const V3 o = from;
                 if (p.x + r < w.lo.x || p.x - r > w.hi.x || p.y + r < w.lo.y || p.y - r > w.hi.y || p.z + r < w.lo.z || p.z - r > w.hi.z) continue;
                 if (outOfWall(w, from, p, r, to, n)) {
                     const V3 d = to - p;
-                    hits.push_back({(uint32_t)k, d * (-kinds[what[i]].density * vol / dt), p});
+                    V3 j = d * (-kinds[what[i]].density * vol / dt);
+                    j.y *= 1.2f;                                    // two rounds do not carry the whole weight of what lies above: measured against Archimedes
+                    hits.push_back({(uint32_t)k, j, p});
                     p = to; any = true;
                 }
             }
@@ -497,6 +499,8 @@ const V3 o = from;
     });
     int rounds = 1;
     for (const LiquidKind& k : kinds) if (k.thick > 0.3f) rounds = 4;
+    bool thin = false;
+    for (const LiquidKind& k : kinds) thin |= k.thick < 0.06f;
     for (int q = 0; q < rounds; q++) {
         crew.all(N, PIECE, [&](size_t i) {
             if (calm[i] >= SLEEP) { shift[i] = V3(); foam2[i] = foam[i]; return; }
@@ -506,14 +510,17 @@ const V3 o = from;
             float x[NEAR], y[NEAR], z[NEAR], a[NEAR], b[NEAR], d[NEAR], g[NEAR];
             for (uint32_t k = 0; k < m; k++) { const uint32_t j = nearList[i * NEAR + k]; x[k] = p.x - next[j].x; y[k] = p.y - next[j].y; z[k] = p.z - next[j].z; a[k] = vel[j].x - own.x; b[k] = vel[j].y - own.y; d[k] = vel[j].z - own.z; g[k] = heavier[j]; }
             const float mine = heavier[i];
-            float weight = 0, apart = 0, heavy = 0, vx = 0, vy = 0, vz = 0, px = 0, py = 0, pz = 0;
+            float weight = 0, apart = 0, heavy = 0, cx = 0, cy = 0, cz = 0, vx = 0, vy = 0, vz = 0, px = 0, py = 0, pz = 0;
             for (uint32_t k = 0; k < m; k++) {
                 const float rr = x[k] * x[k] + y[k] * y[k] + z[k] * z[k], e = std::max(0.0f, 1 - rr * inv * inv), w = e * e * e;
                 vx += a[k] * w; vy += b[k] * w; vz += d[k] * w; weight += w; heavy += g[k] * w;
                 apart += std::sqrt(a[k] * a[k] + b[k] * b[k] + d[k] * d[k]) * w;
                 const float s = g[k] == mine ? w : w * -3;              // drops of another liquid are not wanted near
                 px -= x[k] * s; py -= y[k] * s; pz -= z[k] * s;
+                const float t = e * e;
+                cx += (b[k] * z[k] - d[k] * y[k]) * t; cy += (d[k] * x[k] - a[k] * z[k]) * t; cz += (a[k] * y[k] - b[k] * x[k]) * t;
             }
+            if (!q) { curl[i] = kind.thick < 0.06f ? V3(cx, cy, cz) * (6 * inv * inv * poly) : V3(); whirl[i] = curl[i].len(); }
             weight *= poly; apart *= poly; heavy *= poly;
             const V3 drift = V3(vx, vy, vz) * poly, pull = V3(px, py, pz) * poly;
             const float c = std::min(0.97f, (q && kind.thick <= 0.3f ? 0.0f : 0.025f + kind.thick * kind.thick * 1.2f) * std::min(1.0f, dt * 120)) / std::max(weight, 0.3f);
@@ -533,6 +540,23 @@ const V3 o = from;
         });
         crew.one([&] { vel.swap(shift); if (!q) foam.swap(foam2); });
     }
+    // steps in time eat up the small whirls behind what moves through it: thin liquids get them back (after Fedkiw and others, 2001)
+    if (thin) crew.all(N, PIECE, [&](size_t i) {
+        const float own = whirl[i];
+        if (calm[i] >= SLEEP || own < 1.5f) return;
+        const V3 p = next[i];
+        const uint32_t m = nearCount[i];
+        float x[NEAR], y[NEAR], z[NEAR], g[NEAR];
+        for (uint32_t k = 0; k < m; k++) { const uint32_t j = nearList[i * NEAR + k]; x[k] = next[j].x - p.x; y[k] = next[j].y - p.y; z[k] = next[j].z - p.z; g[k] = whirl[j] - own; }
+        float ax = 0, ay = 0, az = 0;
+        for (uint32_t k = 0; k < m; k++) { const float e = std::max(0.0f, 1 - (x[k] * x[k] + y[k] * y[k] + z[k] * z[k]) * inv * inv), t = e * e * g[k]; ax += x[k] * t; ay += y[k] * t; az += z[k] * t; }
+        const V3 n(ax, ay, az);
+        const float l = n.len();
+        if (l < 1e-9f) return;
+        V3 f = n.cross(curl[i]) * (0.9f * h / l);
+        if (const float s = f.len(); s > 12) f = f * (12 / s);
+        vel[i] = vel[i] + f * dt;
+    });
     crew.all(N, PIECE, [&](size_t i) {                              // along a wall it is slower
         if (calm[i] >= SLEEP) { if (stirred[i]) calm[i] = 0; else foam[i] *= 1 - dt; return; }
         const LiquidKind& kind = kinds[what[i]];
@@ -542,6 +566,23 @@ const V3 o = from;
             const V3 p = next[i];
             if (p.x + r * 1.3f < w.lo.x || p.x - r * 1.3f > w.hi.x || p.y + r * 1.3f < w.lo.y || p.y - r * 1.3f > w.hi.y || p.z + r * 1.3f < w.lo.z || p.z - r * 1.3f > w.hi.z) continue;
             if (outOfWall(w, p, p, r * 1.3f, to, n)) { const V3 in = n * std::min(0.0f, vel[i].dot(n)); vel[i] = (vel[i] - in) * keep; }
+        }
+        // what moves takes along what touches it, and is held back by as much
+        for (size_t k = 0; k < going.size(); k++) {
+            const LiquidWall& w = going[k];
+            const V3 p = next[i];
+            const float e = r * 1.6f;
+            if (p.x + e < w.lo.x || p.x - e > w.hi.x || p.y + e < w.lo.y || p.y - e > w.hi.y || p.z + e < w.lo.z || p.z - e > w.hi.z) continue;
+            if (!outOfWall(w, p, p, e, to, n)) continue;
+            const V3 there = w.vel + w.spin.cross(p - w.at), d = there - vel[i];
+            const float towards = d.dot(n);
+            const V3 side = d - n * towards;
+            V3 add = side * (1 - std::pow(1 - std::min(0.9f, 0.10f + kind.cling * 0.5f + kind.thick * 0.5f), dt * 60));
+            if (towards > 0) add = add + n * towards;                       // and never stays behind inside it
+            vel[i] = vel[i] + add;
+            hits.push_back({(uint32_t)k, add * (-kind.density * vol), p});
+            const float rush = d.len();
+            if (rush > 1.2f) foam[i] = std::min(1.0f, foam[i] + kind.foam * (rush - 1.2f) * (dense[i] < 0.97f ? 1.6f : 0.3f) * dt);
         }
     });
     // how it is seen: each drop is drawn towards the middle of its neighbours and made flat where these lie in a sheet, so that together they are a skin and not a heap of balls (after Yu and Turk, 2013)

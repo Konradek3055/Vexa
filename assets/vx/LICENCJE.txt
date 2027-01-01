@@ -10,4 +10,6 @@ modele/ludzik.glb – "CesiumMan" from KhronosGroup/glTF-Sample-Assets
   © Cesium, CC BY 4.0.
   https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan
 
+courtyard2/* – made for VX Engine (public domain). Its models and materials come from the library: Poly Haven, CC0.
+
 tekstury/*, sprite/*, dzwieki/* – made for VX Engine (public domain).

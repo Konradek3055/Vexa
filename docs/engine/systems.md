@@ -96,6 +96,11 @@ liquid("potion", color="#ff30c0", clear=.4, glow=.6, foam=0)
 | `rough` `metal` `glow` | as of objects. What glows more than 1 grows a dark skin where it meets the air, as lava does |
 | `foam` | how white it becomes where it is torn apart |
 
+**What moves through it.** A character, a car or a crate that goes through a liquid drives a wave before it and leaves a hollow and whirls behind it; the liquid sticks to its sides, goes along with it and holds it back. What is lighter floats and is carried by a stream,
+and someone who stands in a strong one is pushed along: give a character its `mass` (75 if you leave it out). A current never turns him round and takes at most two thirds of his speed.
+
+**Any frame rate.** A liquid goes at its own pace of 60 steps in a second and is shown between two of them, so that it is smooth with 144 frames in a second and costs no more than with 60.
+
 **Without a script.** An object with the field `liquid` is a tank: its box is full of it when the game starts. With `flow`, litres in a second, it is a tap that pours out of its lower side. In the editor: *Add component → Liquid*.
 
 **What it meets.** Everything with a body: boxes, models with the collider `mesh`, terrain, doors that move. Walls should not be thinner than half the distance between drops. Dynamic bodies are pushed and carried by themselves, without `floats`.

@@ -13,6 +13,17 @@
   "picture": "pictures/empty2d.jpg"
  },
  {
+  "id": "courtyard2",
+  "name": "Courtyard II",
+  "about": "Showcase film: stained glass, water, fire, liquids. Fetches 73 MB from the library",
+  "kind": "Worlds",
+  "file": "courtyard2.vxp",
+  "with": [
+   "courtyard2"
+  ],
+  "picture": "pictures/courtyard2.jpg"
+ },
+ {
   "id": "courtyard",
   "name": "Courtyard",
   "about": "Showcase scene: lighting, reflections, physics",

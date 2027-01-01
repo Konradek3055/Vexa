@@ -156,16 +156,56 @@ void removePack(const std::string& kind) {
     packs(true);
 }
 
-std::string place(const Item& i, Json& proj, const std::string& projectPath, std::string& name) {
-    if (projectPath.empty()) return "Save the project first: the files are placed beside it";
-    const std::string from = folderOf(i), dir = "library/" + i.id + "/";
-    if (from.empty()) return "This item has not been downloaded yet";
-    const fs::path to = fs::u8path(projectPath).parent_path() / fs::u8path(dir);
+std::vector<std::string> usedBy(const Json& proj) {
+    const std::string s = proj.dump(), mark = "library/";
+    std::vector<std::string> l;
+    for (size_t at = s.find(mark); at != std::string::npos; at = s.find(mark, at + 1)) {
+        const size_t from = at + mark.size(), to = s.find('/', from);
+        if (to == std::string::npos || to - from > 80) continue;
+        const std::string id = s.substr(from, to - from);
+        if (find(id) && !std::count(l.begin(), l.end(), id)) l.push_back(id);
+    }
+    return l;
+}
+
+/** Its files into the folder `to`, those that are not there yet. */
+static std::string copyTo(const Item& i, const std::string& from, const fs::path& to) {
     std::error_code ec;
     if (!whole(i, to)) for (auto& [n, q] : i.files.fields()) {
         fs::create_directories((to / fs::u8path(n)).parent_path(), ec);
         if (!fs::copy_file(fs::u8path(from) / fs::u8path(n), to / fs::u8path(n), fs::copy_options::none, ec) && !fs::exists(to / fs::u8path(n))) return "Cannot write " + u8(to / fs::u8path(n));
     }
+    return "";
+}
+
+std::string bring(const std::vector<std::string>& ids, const std::string& projectFolder, Fetching& p, bool fetch, std::vector<std::string>* missing) {
+    std::vector<const Item*> all;
+    for (const std::string& id : ids) if (const Item* i = find(id)) { all.push_back(i); p.of += (uint64_t)i->bytes; }
+    std::atomic<size_t> next{0};
+    std::mutex m;
+    std::string err;
+    std::vector<std::thread> t;
+    for (int k = 0; k < 6; k++) t.emplace_back([&] {
+        for (size_t n; !p.stop && (n = next++) < all.size();) {
+            const Item& i = *all[n];
+            std::string e, from = folderOf(i);
+            if (!from.empty()) p.got += (uint64_t)i.bytes;
+            else if (!fetch) { const std::lock_guard<std::mutex> l(m); if (missing) missing->push_back(i.id); continue; }
+            else if (e = download(i, userLibrary(), &p.got); e.empty()) from = folderOf(i);
+            if (e.empty()) e = copyTo(i, from, fs::u8path(projectFolder) / "library" / fs::u8path(i.id));
+            const std::lock_guard<std::mutex> l(m);
+            if (!e.empty()) { err = e; p.stop = true; }
+        }
+    });
+    for (auto& x : t) x.join();
+    return err;
+}
+
+std::string place(const Item& i, Json& proj, const std::string& projectPath, std::string& name) {
+    if (projectPath.empty()) return "Save the project first: the files are placed beside it";
+    const std::string from = folderOf(i), dir = "library/" + i.id + "/";
+    if (from.empty()) return "This item has not been downloaded yet";
+    if (const std::string e = copyTo(i, from, fs::u8path(projectPath).parent_path() / fs::u8path(dir)); !e.empty()) return e;
     if (i.kind != "material") {
         for (auto& [n, q] : i.files.fields()) if (n.find('/') == std::string::npos && !n.ends_with(".bin")) name = dir + n;
         return "";

@@ -406,7 +406,7 @@ private:
     void farPicture(Land& l);
     void water(float step);
     Liquids liquids;                                         // Undertow: what flows, drop by drop
-    unsigned liquidsBuilt = 0, dropsShown = ~0u; size_t liquidsNamed = 0;
+    unsigned liquidsBuilt = 0, dropsShown = ~0u; float liquidsClock = 0, dropsBehind = 0; size_t liquidsNamed = 0;
     Ripples small;                                           // the waves that things make
     unsigned smallShown = 0;
     int musicId = 0;
@@ -505,7 +505,7 @@ private:
     void bindEffects();
     void bindLiquids();
     void flowLiquids(float step);
-    void showLiquids();
+    void showLiquids(float behind = 0);
     void buildLiquids();
     std::shared_ptr<const std::vector<float>> drops;
     void buildEffects();

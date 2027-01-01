@@ -1637,6 +1637,12 @@
   "Lava": "Лава",
   "Mercury": "Ртуть",
   "Blood": "Кров",
-  "Slime": "Слиз"
+  "Slime": "Слиз",
+  "Models and materials for this project are being fetched from the library.": "Моделі та матеріали цього проєкту завантажуються з бібліотеки.",
+  "They stay in the library of the engine: the next project has them at once.": "Вони залишаться в бібліотеці рушія, тож наступний проєкт матиме їх одразу.",
+  "Open anyway": "Усе одно відкрити",
+  "Try again": "Спробувати ще раз",
+  "Courtyard II": "Подвір’я II",
+  "Showcase film: stained glass, water, fire, liquids. Fetches 73 MB from the library": "Демонстраційний фільм: вітражі, вода, вогонь, рідини. Завантажує 73 МБ з бібліотеки"
  }
 }

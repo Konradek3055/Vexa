@@ -1320,7 +1320,16 @@ void SceneRenderer::wetForRays(const FrameData& fd) {
     if (wetIn != own) { dryRays(); wetIn = own; }
     if (!wetWork.valid() && wetOf != fd.dropsNow) {
         wetOf = fd.dropsNow;
-        wetWork = std::async(std::launch::async, [drops = fd.drops, apart = fd.dropsApart, eye = fd.camPos] { return wetSkins(*drops, apart, eye, 30, WET_TRIS); });
+        wetWork = std::async(std::launch::async, [drops = fd.drops, apart = fd.dropsApart, eye = fd.camPos] {
+            std::vector<WetSkin> skins = wetSkins(*drops, apart, eye, 30, WET_TRIS);
+            for (WetSkin& s : skins) {
+                std::vector<uint32_t> n(s.verts.size() / 8);
+                for (size_t i = 0; i < n.size(); i++) n[i] = foldNormal(&s.verts[i * 8 + 3]);
+                s.tris.reserve(s.idx.size() / 3 * 7);
+                for (size_t k = 0; k + 2 < s.idx.size(); k += 3) { const uint32_t a = n[s.idx[k]]; for (const uint32_t v : {a, n[s.idx[k + 1]], n[s.idx[k + 2]], 0u, 0u, 0u, a & ~1u}) s.tris.push_back(v); }
+            }
+            return skins;
+        });
     }
     if (!wetWork.valid() || (!exact && wetWork.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return;
     const std::vector<WetSkin> now = wetWork.get();
@@ -1335,11 +1344,7 @@ void SceneRenderer::wetForRays(const FrameData& fd) {
         w.index = dev.buffer(BufUse::Index, s.idx.size() * 4, 4, s.idx.data());
         w.shape = dev.rayShape(w.verts, (int)(s.verts.size() / 8), w.index, (int)s.idx.size());
         if (!w.shape) { dev.destroy(w.verts); dev.destroy(w.index); continue; }
-        uint32_t* o = &own->rayTris[(size_t)tri * 7];
-        for (size_t k = 0; k + 2 < s.idx.size(); k += 3, o += 7) {
-            for (size_t j = 0; j < 3; j++) o[j] = foldNormal(&s.verts[(size_t)s.idx[k + j] * 8 + 3]);
-            o[3] = o[4] = o[5] = 0; o[6] = o[0] & ~1u;
-        }
+        std::copy(s.tris.begin(), s.tris.end(), own->rayTris.begin() + (ptrdiff_t)((size_t)tri * 7));
         const size_t many = s.idx.size() / 3;
         wetFresh.push_back({tri, (uint32_t)many});
         tri += (uint32_t)many;

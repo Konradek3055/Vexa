@@ -1637,6 +1637,12 @@
   "Lava": "Lava",
   "Mercury": "Mercurio",
   "Blood": "Sangre",
-  "Slime": "Baba"
+  "Slime": "Baba",
+  "Models and materials for this project are being fetched from the library.": "Se están descargando de la biblioteca los modelos y materiales de este proyecto.",
+  "They stay in the library of the engine: the next project has them at once.": "Permanecen en la biblioteca del motor: el próximo proyecto los tendrá de inmediato.",
+  "Open anyway": "Abrir de todos modos",
+  "Try again": "Reintentar",
+  "Courtyard II": "Patio II",
+  "Showcase film: stained glass, water, fire, liquids. Fetches 73 MB from the library": "Película de demostración: vidrieras, agua, fuego, líquidos. Descarga 73 MB de la biblioteca"
  }
 }

@@ -15,7 +15,7 @@ static std::vector<LiquidKind> usual() {
         LiquidKind& l = k[(size_t)i];
         l.name = name; l.density = density; l.thick = thick; l.cling = cling; l.pull = pull; l.color = c; l.clear = clear; l.milky = milky; l.rough = rough; l.metal = metal; l.glow = glow; l.foam = foam;
     };
-    set(0, "water", 1000, 0.01f, 0.05f, 0.25f, {0.50f, 0.80f, 0.84f, 1}, 3.5f, 0.03f, 0.02f, 0, 0, 1);
+    set(0, "water", 1000, 0.01f, 0.05f, 0.25f, {0.55f, 0.82f, 0.86f, 1}, 6.5f, 0.015f, 0.02f, 0, 0, 1);
     set(1, "oil", 880, 0.22f, 0.3f, 0.4f, {0.86f, 0.62f, 0.12f, 1}, 0.35f, 0.05f, 0.03f, 0, 0, 0.1f);
     set(2, "honey", 1400, 0.85f, 0.7f, 0.6f, {1.0f, 0.74f, 0.24f, 1}, 0.16f, 0.35f, 0.04f, 0, 0, 0);
     set(3, "milk", 1030, 0.03f, 0.1f, 0.3f, {0.95f, 0.93f, 0.88f, 1}, 0.01f, 1, 0.08f, 0, 0, 0.3f);
@@ -113,20 +113,28 @@ void Engine::flowLiquids(float step) {
     }
     if (!liquids.count()) { drops.reset(); return; }
     if (const unsigned b = phys.built(); b != liquidsBuilt) { liquidsBuilt = b; liquids.walls(); }
-    showLiquids();
-    liquids.start(step, gravity);                                  // the next frame has what comes out of it
+    // with many frames in a second it goes its own pace, and is shown between two of its steps: as smooth as the picture is, and no dearer than with 60
+    constexpr float PACE = 1 / 60.0f;
+    liquidsClock += step;
+    const bool own = step < 0.0125f;
+    showLiquids(own ? std::clamp(PACE - liquidsClock, -step, PACE) : 0);
+    if (own && liquidsClock < PACE) return;
+    const float go = own ? PACE : step;
+    liquidsClock = own ? std::min(liquidsClock - PACE, PACE) : 0;
+    liquids.start(go, gravity);                                     // the next frame has what comes out of it
 }
 
 /** Keeps what the renderer needs, while the next step is being worked out. */
-void Engine::showLiquids() {
+void Engine::showLiquids(float behind) {
     if (!liquids.count()) { drops.reset(); dropsShown = ~0u; return; }
-    if (drops && dropsShown == liquids.changed) return;
+    if (drops && dropsShown == liquids.changed && (behind == dropsBehind || !liquids.awake())) return;
+    dropsBehind = behind;
     dropsShown = liquids.changed;
     auto d = std::make_shared<std::vector<float>>(liquids.count() * 12);
     for (size_t i = 0; i < liquids.count(); i++) {
         float* o = d->data() + i * 12;
         const Liquids::Skin& k = liquids.skin[i];
-        const V3 p = liquids.pos[i] + k.by, v = liquids.vel[i];
+        const V3 v = liquids.vel[i], p = liquids.pos[i] + k.by - v * behind;
         // one on its own is a small drop, not a ball as wide as its share of a pool
         o[0] = p.x; o[1] = p.y; o[2] = p.z; o[3] = liquids.apart() * (0.5f + 0.5f * std::clamp((liquids.filled(i) - 0.25f) * 2.2f, 0.0f, 1.0f));
         o[4] = v.x * dt; o[5] = v.y * dt; o[6] = v.z * dt; o[7] = (float)liquids.what[i] + std::clamp(liquids.foam[i], 0.0f, 1.0f) * 0.99f;

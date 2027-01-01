@@ -53,6 +53,24 @@ int main() {
         printf("at %.2f, %.2f m/s\n", (double)at.y, (double)v.y);
         check(density < 1000 ? "wood is carried" : "iron sinks", density < 1000 ? at.y > .6f && at.y < 1.05f : at.y < .3f, at.y);
     }
+    // someone wades through it: a wave goes ahead, the water is taken along, and holds him back
+    {
+        l.clear(); l.fill(0, {0, .25f, 0}, {1.9f, .5f, 1.9f});
+        l.moving = nullptr; l.push = nullptr;
+        for (int i = 0; i < 240; i++) l.step(1 / 60.0f, 9.81f);
+        float x = -.6f, back = 0, ahead = 0, along = 0, wake = 0; int n = 0;
+        l.push = [&](Entity*, V3, V3 j) { back += j.x; };
+        l.moving = [&](V3, V3, std::vector<LiquidWall>& out) { LiquidWall w; w.type = LiquidWall::Pill; w.at = {x, .95f, 0}; w.turn = {0, 1, 0, -1, 0, 0, 0, 0, 1}; w.half = {.2f, .7f, 0}; w.lo = {x - .2f, .05f, -.2f}; w.hi = {x + .2f, 1.85f, .2f}; w.vel = {1.5f, 0, 0}; w.body = (Entity*)1; out.push_back(w); };
+        for (int i = 0; i < 45; i++) { x += 1.5f / 60; l.step(1 / 60.0f, 9.81f); }
+        for (size_t i = 0; i < l.count(); i++) { const V3 p = l.pos[i]; if (std::abs(p.z) < .25f && p.x > x + .2f && p.x < x + .5f) ahead = std::max(ahead, p.y); if (std::abs(p.z) < .2f && p.x < x - .2f && p.x > x - .5f) { along += l.vel[i].x; n++; wake = std::max(wake, p.y); } }
+        printf("ahead %.3f, behind %.3f m; %.1f newton seconds\n", (double)ahead, (double)wake, (double)back);
+        check("a wave before him", ahead > .48f && ahead < 1.2f, ahead);
+        check("a wake goes along", n && along / (float)n > .25f, along / (float)std::max(1, n));
+        check("it holds him back", back < -3 && back > -700, back);
+        l.moving = nullptr;
+        int f = 0; for (; f < 1500 && l.awake(); f++) l.step(1 / 60.0f, 9.81f);
+        check("and it comes to rest again", !l.awake(), (float)f / 60);
+    }
     printf("liquids: %s\n", good ? "all right" : "FAIL");
     return !good;
 }

@@ -134,7 +134,7 @@ jobs:
           VERSION_CODE=$GITHUB_RUN_NUMBER platform/android/build_apk.sh for-pcs/vxengine.apk           # with the players of the PCs, a throwaway key: only the packages for PCs carry it
           # the app itself goes without them: a program for Windows inside an APK makes Google Play Protect call it harmful
           PLAYERS= VERSION_CODE=$GITHUB_RUN_NUMBER platform/android/build_apk.sh VXEngine-android-arm64.apk
-          ! unzip -l VXEngine-android-arm64.apk | grep -q players/
+          ! unzip -l VXEngine-android-arm64.apk | grep -qE "players/(windows|linux)"
       - name: Sign with the release key
         id: key
         env:

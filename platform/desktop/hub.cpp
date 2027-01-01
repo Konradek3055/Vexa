@@ -93,6 +93,7 @@ Hub::Hub(Shell& s, gpu::Device& d) : shell(s), dev(d) {
 }
 
 Hub::~Hub() {
+    if (bringing) bringing->now.stop = true;
     dev.wait();
     for (auto& [k, p] : pictures) { if (p.tex) dev.destroy(p.tex); if (p.soft) dev.destroy(p.soft); }
     for (gpu::Texture* t : old) dev.destroy(t);
@@ -565,7 +566,11 @@ void Hub::create(const Template& t, const std::string& name) {
         if (assets::decodeImage(std::vector<uint8_t>(s.begin(), s.end()), x, err)) writePng(utf8(pictureOf(file)), x.w, x.h, x.rgba.data(), false);
     }
     if (!project::save(utf8(file), p, err)) { tell(err); return; }
-    chosen = utf8(file);
+    const std::vector<std::string> used = shelf::usedBy(p);
+    if (used.empty()) { chosen = utf8(file); return; }
+    bringing = std::make_unique<Bringing>();
+    bringing->file = utf8(file);
+    bringing->work = std::async(std::launch::async, [b = bringing.get(), used, to = utf8(dir)] { return shelf::bring(used, to, b->now); });
 }
 
 /** A project of its own for a lesson, then the editor with the lesson over it. */
@@ -652,7 +657,46 @@ void Hub::popups() {
         ImGui::Dummy(ImVec2(0, 4));
         if (ImGui::Button("Cancel", ImVec2(half, 38))) ImGui::CloseCurrentPopup();
         ImGui::SameLine(0, 8);
-        if ((orange("Create", ImVec2(half, 38)) || enter) && !newName.empty()) { create(t, newName); if (!chosen.empty()) ImGui::CloseCurrentPopup(); }
+        if ((orange("Create", ImVec2(half, 38)) || enter) && !newName.empty()) { create(t, newName); if (!chosen.empty() || bringing) ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    if (bringing && !ImGui::IsPopupOpen("bring")) ImGui::OpenPopup("bring");
+    if (begin("bring")) {
+        if (!bringing) ImGui::CloseCurrentPopup();
+        else {
+            Bringing& b = *bringing;
+            if (b.work.valid() && b.work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) b.error = b.work.get();
+            const bool over = !b.work.valid(), stopped = b.now.stop && b.error.empty();
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted("Models and materials for this project are being fetched from the library.");
+            ImGui::TextDisabled("%s", T("They stay in the library of the engine: the next project has them at once."));
+            if (!b.error.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "%s", b.error.c_str());
+            ImGui::PopTextWrapPos();
+            char t[64];
+            snprintf(t, sizeof t, "%.0f / %.0f MB", (double)b.now.got / 1e6, (double)b.now.of / 1e6);
+            ImGui::ProgressBar(b.now.of ? std::clamp((float)((double)b.now.got / (double)b.now.of), 0.0f, 1.0f) : 0.0f, ImVec2(-1, 22), t);
+            ImGui::Dummy(ImVec2(0, 4));
+            if (over && b.error.empty() && !stopped) { chosen = b.file; bringing.reset(); ImGui::CloseCurrentPopup(); }
+            else if (over && stopped) {
+                // it was not wanted after all: what was begun goes away again
+                std::error_code ec;
+                fs::remove_all(fs::u8path(b.file).parent_path(), ec);
+                scanned = -100;
+                bringing.reset();
+                ImGui::CloseCurrentPopup();
+            } else if (over) {
+                if (ImGui::Button("Open anyway", ImVec2(half, 38))) { chosen = b.file; bringing.reset(); ImGui::CloseCurrentPopup(); }
+                ImGui::SameLine(0, 8);
+                if (orange("Try again", ImVec2(half, 38))) {
+                    const std::string file = b.file;
+                    Json p;
+                    std::string err;
+                    bringing = std::make_unique<Bringing>();
+                    bringing->file = file;
+                    if (project::load(file, p, err)) bringing->work = std::async(std::launch::async, [n = bringing.get(), used = shelf::usedBy(p), to = utf8(fs::u8path(file).parent_path())] { return shelf::bring(used, to, n->now); });
+                }
+            } else if (ImGui::Button("Cancel", ImVec2(half, 38))) b.now.stop = true;
+        }
         ImGui::EndPopup();
     }
     if (begin("rename")) {

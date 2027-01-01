@@ -136,6 +136,7 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
     struct Body {
         PxRigidActor* actor = nullptr;
         PxController* walker = nullptr;
+        V3 drift;                           // what a liquid does to a character: it is carried along and held back
         PxMaterial* material = nullptr;
         std::string key;                    // what it was made from: when this changes, it is made again
         V3 pos, rot, vel, spin;             // as the engine saw them after the last step
@@ -713,6 +714,7 @@ void Physics::walls(V3 lo, V3 hi, bool moving, std::vector<LiquidWall>& out) con
         if (moving) {
             w.body = (Entity*)a->userData;
             if (const auto* d = a->is<PxRigidDynamic>()) { w.vel = vec(d->getLinearVelocity()); w.spin = vec(d->getAngularVelocity()); }
+            if (const auto it = p->bodies.find(w.body); it != p->bodies.end() && it->second.walker) { w.vel = w.body->vel + it->second.drift; w.spin = V3(); if (w.body->onGround) w.vel.y = 0; }
         }
         switch (g.getType()) {
         case PxGeometryType::eSPHERE: w.type = LiquidWall::Ball; w.half.x = static_cast<const PxSphereGeometry&>(g).radius; break;
@@ -758,7 +760,13 @@ void Physics::walls(V3 lo, V3 hi, bool moving, std::vector<LiquidWall>& out) con
 
 void Physics::pushAt(Entity* e, V3 at, V3 impulse) {
     const auto it = p->bodies.find(e);
-    if (it == p->bodies.end() || it->second.walker || !it->second.actor || !fine(at) || !fine(impulse)) return;
+    if (it == p->bodies.end() || !it->second.actor || !fine(at) || !fine(impulse)) return;
+    if (it->second.walker) {                                        // only to the side: it stands on its feet
+        V3& d = it->second.drift;
+        d = d + V3(impulse.x, 0, impulse.z) * (1 / std::max(e->mass > 1 ? e->mass : 75.0f, 20.0f));
+        if (const float l = d.len(); l > 3) d = d * (3 / l);
+        return;
+    }
     auto* d = it->second.actor->is<PxRigidDynamic>();
     if (!d || (d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC)) return;
     PxRigidBodyExt::addForceAtPos(*d, vec(impulse), vec(at), PxForceMode::eIMPULSE);
@@ -873,7 +881,14 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
             Impl::Body& b = it->second;
             if (e->onGround && e->vel.y <= 0) e->vel.y = -2; else e->vel.y -= gravity * e->grav * h;
             for (auto t = p->touching.begin(); t != p->touching.end();) t = t->first.a == e || t->first.b == e ? p->touching.erase(t) : std::next(t);
-            const PxControllerCollisionFlags f = b.walker->move(vec(e->vel * h), 0.0001f, h, PxControllerFilters());
+            V3 go = e->vel + b.drift;
+            // a liquid makes it hard to walk and never turns the way round
+            if (const float l = std::sqrt(e->vel.x * e->vel.x + e->vel.z * e->vel.z); l > 0.1f) {
+                const V3 ahead(e->vel.x / l, 0, e->vel.z / l);
+                if (const float along = b.drift.dot(ahead); along < -0.65f * l) go = go - ahead * (along + 0.65f * l);
+            }
+            b.drift = b.drift * std::exp(-7 * h);
+            const PxControllerCollisionFlags f = b.walker->move(vec(go * h), 0.0001f, h, PxControllerFilters());
             e->onGround = f & PxControllerCollisionFlag::eCOLLISION_DOWN;
             if (e->onGround && e->vel.y < 0) e->vel.y = 0;
             if ((f & PxControllerCollisionFlag::eCOLLISION_UP) && e->vel.y > 0) e->vel.y = 0;

@@ -9,7 +9,7 @@
 
 namespace vxe {
 
-struct WetSkin { int kind = 0; std::vector<float> verts; std::vector<uint32_t> idx; };     // verts: position, normal, 0, 0
+struct WetSkin { int kind = 0; std::vector<float> verts; std::vector<uint32_t> idx, tris; };     // verts: position, normal, 0, 0; tris: for the renderer, what the rays ask of each triangle
 
 /** drops: twelve numbers for each, as the renderer gets them (x, y, z … kind and foam at 7). apart: how far they are from each other. Only what lies within `far` of `eye`; at most `most` triangles in all. */
 std::vector<WetSkin> wetSkins(const std::vector<float>& drops, float apart, V3 eye, float far, size_t most);

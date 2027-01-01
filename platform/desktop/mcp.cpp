@@ -1,4 +1,5 @@
 #include "mcp.h"
+#include "shelf.h"
 
 #include <algorithm>
 #include <set>
@@ -376,11 +377,15 @@ private:
             }
             project::setKind(p, a["kind"].str(from == "empty3d" ? "game" : project::kind(p).empty() ? project::likelyKind(p) : project::kind(p)));
             fs::create_directories(dir, ec);
-            if (from != "empty3d") for (const char* d : {"modele", "dzwieki", "tekstury", "courtyard"}) if (p.dump().find(std::string(d) + "/") != std::string::npos) fs::copy(fs::path("examples") / d, dir / d, fs::copy_options::recursive, ec);
+            if (from != "empty3d") for (const char* d : {"modele", "dzwieki", "tekstury", "courtyard", "courtyard2"}) if (p.dump().find(std::string(d) + "/") != std::string::npos) fs::copy(fs::path("examples") / d, dir / d, fs::copy_options::recursive, ec);
+            shelf::Fetching got;
+            std::vector<std::string> missing;
+            shelf::bring(shelf::usedBy(p), utf8(dir), got, false, &missing);
             proj = p;
             file = to;
             last.clear(); before.clear();
             keep();
+            if (!missing.empty()) { Json l = Json::array(); for (const std::string& m : missing) l.push(m); r.set("not_in_library", l); r.set("note", "These models and materials are not on this computer yet: make the project from the template in the editor, or fetch them in Settings > Asset library"); }
             r.set("path", utf8(file));
             return r;
         }

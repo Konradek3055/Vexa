@@ -33,6 +33,11 @@ float getting(std::string& error);
 /** Deletes what was fetched of one kind. Projects have copies of their own. */
 void removePack(const std::string& kind);
 
+/** The items that a project uses: those whose folder library/id it names. */
+std::vector<std::string> usedBy(const Json& proj);
+/** Copies them into the folder of a project, after what is not here yet was fetched. "" or an error. With `fetch` off only those that are here; the others are left out of it and returned in `missing`. */
+std::string bring(const std::vector<std::string>& ids, const std::string& projectFolder, Fetching& p, bool fetch = true, std::vector<std::string>* missing = nullptr);
+
 /** Copies it into the project. name: the material, or the file of the model or sky. */
 std::string place(const Item& i, Json& proj, const std::string& projectPath, std::string& name);
 

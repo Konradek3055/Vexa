@@ -8,6 +8,7 @@ VX Engine makes 2D and 3D games, films and tools for Windows, Linux and Android.
 Install Vexa ([how](../language/getting-started.md#install)) and start *VX Engine*. The launcher shows your projects, templates and lessons:
 
 - **New project** asks for a game or a film and a template.
+  *Worlds → Courtyard II* is the showcase as a project: a film of light, water, physics and weather, a menu of settings on Esc, and water to wade in. It fetches 73 MB from the free library when you create it.
 - **Learn** has two guided lessons, a first game and a first film. A card over the editor says what to do next and marks the place.
 
 A project is one file, `name.vxp`. Models, pictures and sounds lie beside it in its folder.

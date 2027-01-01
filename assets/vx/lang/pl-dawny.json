@@ -667,6 +667,12 @@
   "Lava": "Lawa",
   "Mercury": "Żywe srebro",
   "Blood": "Krew",
-  "Slime": "Szlam"
+  "Slime": "Szlam",
+  "Models and materials for this project are being fetched from the library.": "Trwa pobieranie modeli i materiałów tego projektu z biblioteki.",
+  "They stay in the library of the engine: the next project has them at once.": "Pozostaną w bibliotece silnika, więc następny projekt użyje ich od razu.",
+  "Open anyway": "Otwórz mimo to",
+  "Try again": "Spróbuj ponownie",
+  "Courtyard II": "Dziedziniec II",
+  "Showcase film: stained glass, water, fire, liquids. Fetches 73 MB from the library": "Film pokazowy: witraże, woda, ogień, ciecze. Pobiera 73 MB z biblioteki"
  }
 }

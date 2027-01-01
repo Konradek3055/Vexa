@@ -2,6 +2,7 @@
 // The same on a PC and on a phone; it arranges itself by the size of the window.
 #pragma once
 
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -9,6 +10,7 @@
 
 #include "editor.h"
 #include "editor_settings.h"
+#include "shelf.h"
 
 namespace vxe {
 
@@ -74,6 +76,9 @@ private:
     void settingsPage(float w);
     void popups();
     void create(const Template& t, const std::string& name);
+    /** A new project that waits for models and materials of the library. */
+    struct Bringing { shelf::Fetching now; std::future<std::string> work; std::string file, error; };
+    std::unique_ptr<Bringing> bringing;
 };
 
 /** The program around both: shows the hub, then the editor with the chosen project, then the hub again. */

@@ -108,11 +108,11 @@ private:
     std::vector<LiquidWall> standing, going;
     std::unordered_map<uint64_t, std::vector<LiquidWall>> blocks;
     // of a step
-    std::vector<V3> next, shift;
+    std::vector<V3> next, shift, curl;
     std::vector<float> px, py, pz;
     std::vector<Skin> skin2;
     std::unique_ptr<class Crew> crew;
-    std::vector<float> lambda, dense, foam2, light, heavier, each;             // light: 1000 / the density
+    std::vector<float> whirl, lambda, dense, foam2, light, heavier, each;             // light: 1000 / the density
     std::vector<float> calm, calm2;         // for how many seconds a drop has lain still
     std::vector<uint8_t> what2, stirred;
     std::vector<uint32_t> first, cellOf, order;
