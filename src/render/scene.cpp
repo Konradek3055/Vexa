@@ -93,7 +93,17 @@ struct FrameBlock {                     // the same as Frame in shaders/common.h
 };
 struct InstanceData { float now[12], before[12]; F4 color, surface, emissive, pattern, pattern2, extra; uint32_t flags[4]; };
 struct LightData { F4 pos, color, dir, cone; };
-float lin(float c) { return std::pow(std::max(c, 0.0f), 2.2f); }
+float lin(float c) {
+    if (c <= 0) return 0;
+    if (c == 1) return 1;
+    // a scene has few colours and asks for them thousands of times in every frame
+    struct Known { float of = 0, is = 0; };
+    thread_local Known known[1024];
+    uint32_t b; std::memcpy(&b, &c, 4);
+    Known& k = known[(b * 2654435761u) >> 22];
+    if (k.of != c) k = {c, std::pow(c, 2.2f)};
+    return k.is;
+}
 /** Many puffs of smoke or fire as one soft ball. */
 struct Cloud { V3 at; float wide, thick; float color[3], shine[3]; };
 
@@ -354,11 +364,11 @@ void SceneRenderer::renew(SceneAssets& a) {
 }
 
 void SceneRenderer::drop(SceneAssets& a) {
-    a.simpler = {};
+    a.simpler.clear();
     for (Mesh& m : a.meshes) letGo(m);
     for (auto& [v, m] : a.spare) letGo(m);
     a.spare.clear();
-    for (auto& [b, x] : a.bent) { dev.destroy(x); if (b) dev.destroy(b); }
+    for (auto& [id, x] : a.bent) { dev.destroy(x.shape); if (x.verts) dev.destroy(x.verts); }
     a.bent.clear();
     for (Tex& t : a.textures) letGo(t);
     if (a.rayTriBuf) dev.destroy(a.rayTriBuf);
@@ -482,32 +492,42 @@ SceneRenderer::Mesh& SceneRenderer::mesh(size_t i, MeshData& md) {
     return g;
 }
 
-/** Makes simpler versions of the meshes, one after another, on a thread of their own. */
+/** Makes simpler versions of the meshes beside the game, the largest first. */
 void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
-    auto& job = own->simpler;
-    if (job.work.valid()) {
-        if (job.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    auto& jobs = own->simpler;
+    for (size_t w = 0; w < jobs.size();) {
+        if (jobs[w].work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { w++; continue; }
+        SceneAssets::Simpler job = std::move(jobs[w]);
+        jobs.erase(jobs.begin() + (std::ptrdiff_t)w);
         auto [idx, lods] = job.work.get();
-        if (lods.empty()) return;
+        if (lods.empty()) continue;
         if (simpleSize > (64u << 20)) { simple.clear(); simpleSize = 0; }                      // a quarter of a gigabyte
         simpleSize += idx.size();
         simple[job.version] = std::make_shared<const Simple>(Simple{idx, lods});
         // the scene may have been made anew since: the mesh lies somewhere else now
         size_t at = (size_t)job.mesh;
         if (at >= own->meshes.size() || own->meshes[at].version != job.version) for (at = 0; at < own->meshes.size() && own->meshes[at].version != job.version; at++) {}
-        if (at >= own->meshes.size() || !own->meshes[at].index || own->meshes[at].lodCount > 1) return;
+        if (at >= own->meshes.size() || !own->meshes[at].index || own->meshes[at].lodCount > 1) continue;
         Mesh& g = own->meshes[at];
         dev.destroy(g.index);
         g.index = dev.buffer(BufUse::Index, idx.size() * 4, 4, idx.data());
         for (size_t i = 0; i < lods.size(); i++) g.lods[i + 1] = lods[i];
         g.lodCount = (int)lods.size() + 1;
-        return;
     }
-    for (size_t i = 0; i < own->meshes.size() && i < meshes.size(); i++) {
+    const size_t most = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+    while (jobs.size() < most) {
+        size_t best = SIZE_MAX;
+        for (size_t i = 0; i < own->meshes.size() && i < meshes.size(); i++) {
+            Mesh& g = own->meshes[i];
+            if (!g.verts || g.simple || meshes[i].plain || g.version != meshes[i].version) continue;
+            if (g.count < 600) g.simple = true;
+            else if (best == SIZE_MAX || g.count > own->meshes[best].count) best = i;
+        }
+        if (best == SIZE_MAX) return;
+        const size_t i = best;
         Mesh& g = own->meshes[i];
-        if (!g.verts || g.simple || meshes[i].plain || g.version != meshes[i].version) continue;
         g.simple = true;
-        if (g.count < 600) continue;
+        SceneAssets::Simpler& job = jobs.emplace_back();
         job.mesh = (int)i;
         job.version = g.version;
         job.work = std::async(std::launch::async, [verts = meshes[i].verts, skin = meshes[i].skin, idx = meshes[i].idx.all(), lock = meshes[i].keepBorder]() mutable {
@@ -542,7 +562,6 @@ void SceneRenderer::simplify(std::vector<MeshData>& meshes) {
             }
             return std::make_pair(std::move(idx), std::move(lods));
         });
-        return;
     }
 }
 
@@ -1172,9 +1191,9 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
     struct Thing { F4 color, emissive, uv, more, pattern; int32_t at[4], maps[4]; };       // as RayThing in raylib.hlsl
     std::vector<Thing> things;
     std::vector<RayThing> scene;
-    for (auto& [b, x] : own->bent) { dev.destroy(x); if (b) dev.destroy(b); }
-    own->bent.clear();
+    for (auto& [id, x] : own->bent) x.used = false;
     size_t bentPoints = 0;
+    uint64_t unnamed = 0;
     const size_t layersBefore = own->rayLayers.size();
     if (own->rayTris.size() > (32u << 20)) {                  // is most of it of shapes that no longer exist? Begin again
         size_t live = 0;
@@ -1202,6 +1221,17 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
             // a figure: its points are moved by the bones here, and make a new shape
             const size_t n = md.verts.size() / 8;
             if (md.skin.size() < n * 8 || (bentPoints += n) > 250000 || (it.model.point(g.center) - fd.camPos).len() > 60 || (size_t)(it.boneOffset + it.boneCount) * 16 > fd.bones.size()) continue;
+            uint64_t key = (it.id ? it.id : ~unnamed++) * 0x9E3779B97F4A7C15ull ^ (uint64_t)it.mesh;
+            if (own->bent.count(key) && own->bent[key].used) key = ~unnamed++ * 0x9E3779B97F4A7C15ull;                // the same thing twice in one picture
+            SceneAssets::Bent& kept = own->bent[key];
+            const float* bones = &fd.bones[(size_t)it.boneOffset * 16];
+            const size_t numbers = (size_t)it.boneCount * 16;
+            bool still = kept.shape && kept.version == md.version && kept.bones.size() == numbers;
+            // less than what a ray starts away from a surface is not seen. Films take every move
+            for (size_t i = 0; still && i < numbers; i++) still = std::fabs(kept.bones[i] - bones[i]) <= (exact ? 0.0f : i % 16 < 12 ? 0.0003f : 0.002f);
+            kept.used = true;
+            if (still) bentNow = kept.shape;
+            else {
             std::vector<float> now(n * 8);
             const auto bend = [&](size_t from, size_t to) {
                 for (size_t i = from; i < to; i++) {
@@ -1214,7 +1244,11 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
             if (n > 8000) parallelFor(8, [&](size_t k) { bend(n * k / 8, n * (k + 1) / 8); }); else bend(0, n);
             Buffer* b = dev.buffer(BufUse::Vertex, now.size() * 4, 32, now.data());
             bentNow = dev.rayShape(b, (int)n, g.index, g.count);
-            own->bent.push_back({b, bentNow});
+            dev.destroy(kept.shape);
+            if (kept.verts) dev.destroy(kept.verts);
+            kept.verts = b; kept.shape = bentNow; kept.version = md.version;
+            kept.bones.assign(bones, bones + numbers);
+            }
             if (!bentNow) continue;
         }
         if (!g.hasTris || (!bends && !g.shape)) {
@@ -1270,6 +1304,12 @@ void SceneRenderer::rayLight(ViewState&, const FrameData& fd, std::vector<MeshDa
         seeThrough |= (r.mask & 8) != 0;
         scene.push_back(r);
         things.push_back(t);
+    }
+    for (auto i = own->bent.begin(); i != own->bent.end();) {
+        if (i->second.used) { ++i; continue; }
+        dev.destroy(i->second.shape);
+        if (i->second.verts) dev.destroy(i->second.verts);
+        i = own->bent.erase(i);
     }
     // what is new is written behind the rest: a streamed world brings something every moment
     if (own->rayTriBuf && own->rayTris.size() * 4 > own->rayTriBuf->size) { dev.destroy(own->rayTriBuf); own->rayTriBuf = nullptr; }
@@ -1357,7 +1397,7 @@ void SceneRenderer::drawBatches(const FrameData&, std::vector<TextureData>& text
         int from = -1, last = -1, lod = 0;
         for (int i = b.first; i < b.first + b.count; i++) {
             const Sphere& s = spheres[(size_t)i];
-            const bool seen = (s.always || sees(planes, s.c, s.r)) && !(s.hidden && kind != 0 && kind != 4 && kind != 5) && (kind != 0 || (s.casts && !(lampShadow && s.glows) && (!castPart || s.moving == (castPart == 2)))) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
+            const bool seen = (s.always || sees(planes, s.c, s.r)) && !(kind != 0 && kind != 4 && kind != 5 && s.hidden) && (kind != 0 || (s.casts && !(lampShadow && s.glows) && (!castPart || s.moving == (castPart == 2)))) && (kind != 4 || s.selected) && (kind != 5 || ((s.c - aroundAt).len() > s.r * 0.9f || s.r > 4));        // what holds the camera, or is held before it, would fill the cube
             if (!seen) { stats.culled++; if (from >= 0 && (i - last > 3 || kind == 4 || castPart)) { run(from, last + 1, lod); from = -1; } continue; }
             int mine = kind == 0 || kind == 5 ? s.shadowLod : s.lod;
             // the far maps are coarse: what is smaller than half of their squares is not seen in them
@@ -1397,6 +1437,7 @@ void SceneRenderer::hideThings(const FrameData& fd, const M4& viewProj, std::vec
     if (work < 20000 || walls.empty()) return;                        // so little is drawn faster than it is looked at
     std::sort(walls.begin(), walls.end(), [](const Wall& a, const Wall& b) { return a.size != b.size ? a.size > b.size : a.n < b.n; });
     behind.begin(viewProj, NEAR);
+    behind.gather();
     int count = 0;
     for (const Wall& w : walls) {
         if (behind.triangles + (size_t)w.tris > 20000 || count >= 400) continue;
@@ -1410,16 +1451,23 @@ void SceneRenderer::hideThings(const FrameData& fd, const M4& viewProj, std::vec
         behind.add(fd.items[(size_t)items[(size_t)w.n]].model, &md.verts[0], idx + g.lods[lod].first, (size_t)g.lods[lod].count, b.back);
         count++;
     }
-    size_t saved = 0;
-    for (int n : seen) {
-        const Item3D& it = fd.items[(size_t)items[(size_t)n]];
-        Mesh& g = own->meshes[(size_t)it.mesh];
-        boundsOf(g, meshes[(size_t)it.mesh]);
-        if (!behind.hides(it.model, g.mid - g.size * 0.5f, g.mid + g.size * 0.5f)) continue;
-        spheres[(size_t)n].hidden = true;
-        stats.hidden++;
-        saved += (size_t)g.lods[std::min((int)spheres[(size_t)n].lod, g.lodCount - 1)].count / 3 + 200;
-    }
+    behind.draw();
+    std::atomic<size_t> saved{0};
+    std::atomic<int> hidden{0};
+    const auto look = [&](size_t from, size_t to) {
+        for (size_t i = from; i < to; i++) {
+            const int n = seen[i];
+            const Item3D& it = fd.items[(size_t)items[(size_t)n]];
+            const Mesh& g = own->meshes[(size_t)it.mesh];
+            if (!behind.hides(it.model, g.mid - g.size * 0.5f, g.mid + g.size * 0.5f)) continue;
+            spheres[(size_t)n].hidden = true;
+            hidden++;
+            saved += (size_t)g.lods[std::min((int)spheres[(size_t)n].lod, g.lodCount - 1)].count / 3 + 200;
+        }
+    };
+    const size_t parts = seen.size() > 2000 ? 6 : 1;
+    parallelFor(parts, [&](size_t k) { look(seen.size() * k / parts, seen.size() * (k + 1) / parts); });
+    stats.hidden += hidden;
     // under an open sky there is nothing to find: then it is looked for less and less often
     hideFailed = saved * 20 < work ? std::min(hideFailed + 1, 6) : 0;
     hideRest = hideFailed > 1 ? 1 << hideFailed : 0;
@@ -1638,10 +1686,11 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     const auto byte = [](float x) { return (uint32_t)(std::clamp(x, 0.0f, 1.0f) * 255 + 0.5f); };
     batches.clear();
     spheres.assign(order.size(), {});
-    std::unordered_map<uint64_t, M4> models;
+    ModelTable models;
     std::unordered_map<uint64_t, int> boneAt;
     models.reserve(order.size());
     uint64_t lastKey = 0;
+    uint32_t pictures = 0;
     bool selection = false;
     for (size_t n = 0; n < order.size(); n++) {
         const Item3D& it = fd.items[(size_t)order[n].item];
@@ -1661,9 +1710,9 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         b.back &= !mirrored;
         InstanceData& o = inst[n];
         rows(it.model, o.now);
-        const auto old = it.id ? v.lastModel.find(it.id) : v.lastModel.end();
-        rows(old != v.lastModel.end() ? old->second : it.model, o.before);
-        if (it.id) models.emplace(it.id, it.model);
+        const M4* old = it.id ? v.lastModel.find(it.id) : nullptr;
+        if (old && std::memcmp(old->m, it.model.m, sizeof old->m)) rows(*old, o.before); else std::memcpy(o.before, o.now, sizeof o.now);
+        if (it.id) models.add(it.id, it.model);
         o.color = lin(it.color, it.color.a);
         o.surface = {std::clamp(m.rough, 0.0f, 1.0f), std::clamp(m.metal, 0.0f, 1.0f), m.normalScale, it.emissive};
         o.emissive = lin(m.emissive, m.cutoff);
@@ -1679,10 +1728,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             o.extra.y = whole ? bendOf(m) : 1;
             o.extra.z = std::max(1e-4f, std::min({x.len(), y.len(), z.len()}));
         }
-        uint32_t f = 0;
-        const uint32_t bits[5] = {HAS_COLOR, HAS_NORMAL, HAS_MR, HAS_EMISSIVE, HAS_OCC};
-        for (int k = 0; k < 5; k++) if (texture(tex[k], textures)) f |= bits[k];
-        if ((f & HAS_COLOR) && textures[(size_t)tex[0]].nearest) f |= NEAREST;
+        if (b.count == 1) {                                             // the pictures are the same for all that are drawn together
+            const uint32_t bits[5] = {HAS_COLOR, HAS_NORMAL, HAS_MR, HAS_EMISSIVE, HAS_OCC};
+            pictures = 0;
+            for (int k = 0; k < 5; k++) if (texture(tex[k], textures)) pictures |= bits[k];
+            if ((pictures & HAS_COLOR) && textures[(size_t)tex[0]].nearest) pictures |= NEAREST;
+        }
+        uint32_t f = pictures;
         if (!it.lit || m.unlit) f |= UNLIT;
         if (m.alpha == 1) f |= CUT;
         if (skinned) f |= SKINNED;
@@ -1726,8 +1778,14 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
             if (holdShadows) spheres[n].shadowLod = l; else l = spheres[n].shadowLod;
         }
     }
-    if (hide) { std::vector<int> items(order.size()); for (size_t n = 0; n < order.size(); n++) items[n] = order[n].item; hideThings(fd, fb.viewProjStill, meshes, items); }
-    v.lastModel.swap(models);
+    std::future<void> hiding;                       // what nobody can see is looked for beside the lamps and the shadows, which do not ask for it
+    if (hide) {
+        std::vector<int> items(order.size());
+        for (size_t n = 0; n < order.size(); n++) { items[n] = order[n].item; const int k = fd.items[(size_t)items[n]].mesh; boundsOf(own->meshes[(size_t)k], meshes[(size_t)k]); }
+        auto look = [this, &fd, &meshes, at = fb.viewProjStill, items = std::move(items)] { hideThings(fd, at, meshes, items); };
+        if (order.size() > 1500 && !exact) hiding = std::async(std::launch::async, std::move(look)); else look();
+    }
+    std::swap(v.lastModel, models);
     for (int i : waters) {
         const Item3D& it = fd.items[(size_t)i];
         InstanceData o{};
@@ -2000,6 +2058,13 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         if (drawn == h) return;
         // far away what moves throws its shadow anew in every second picture
         if (!lamp && layer >= 2 && drawn && kept.again[layer] && (kept.turn + (unsigned)layer) % 2) return;
+        if (lamp) {
+            // the shadows of a lamp that stands still come anew in every second picture
+            if ((size_t)layer >= lampDrawn.size()) lampDrawn.resize((size_t)layer + 1);
+            const bool same = !std::memcmp(lampDrawn[(size_t)layer].m, m.m, sizeof m.m);
+            if (same && stays && drawn && (kept.turn + (unsigned)layer) % 2) return;
+            lampDrawn[(size_t)layer] = m;
+        }
         drawn = h;
         stats.shadows++;
         shadowTexel = lamp ? 0 : fb.cascadeTexel[layer];
@@ -2044,6 +2109,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     for (int c = 0; c < cascades; c++) shadow(sunMap, c, fb.cascade[c], false, "shadows of the sun");
     for (size_t i = 0; i < lampVP.size(); i++) shadow(lampMap, (int)i, lampVP[i], true, "shadows of lamps");
 
+    if (hiding.valid()) hiding.get();
     // ---- what stands around the camera, for mirrors: one side of a cube in a frame, for films all at once
     fb.around = {};
     if (quality.around && !quality.rays && fd.reflections > 0) {

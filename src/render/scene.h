@@ -61,6 +61,16 @@ struct Quality {
     static Quality of(int level) { return level <= 0 ? low() : level == 1 ? medium() : level == 2 ? high() : ultra(); }
 };
 
+/** Where things were in the last frame, found by their numbers. One piece of memory: a frame asks for thousands of them. */
+struct ModelTable {
+    std::vector<std::pair<uint64_t, M4>> at;
+    std::vector<uint32_t> slot;
+    void reserve(size_t n) { at.reserve(n); size_t k = 64; while (k < n * 2) k *= 2; slot.assign(k, 0); }
+    size_t place(uint64_t id) const { size_t i = (size_t)((id * 0x9E3779B97F4A7C15ull) >> 32) & (slot.size() - 1); while (slot[i] && at[slot[i] - 1].first != id) i = (i + 1) & (slot.size() - 1); return i; }
+    const M4* find(uint64_t id) const { if (slot.empty()) return nullptr; const uint32_t k = slot[place(id)]; return k ? &at[k - 1].second : nullptr; }
+    void add(uint64_t id, const M4& m) { uint32_t& k = slot[place(id)]; if (!k) { at.emplace_back(id, m); k = (uint32_t)at.size(); } }
+};
+
 /** What has to be kept between the frames of one picture: a game view and a scene view have one each. */
 class ViewState {
 public:
@@ -85,7 +95,7 @@ public:
     std::vector<float> lastBones;           // rows of the bones of the last frame, and where those of an object begin
     std::unordered_map<uint64_t, int> lastBoneAt;
     bool hasLast = false, fresh = false;    // fresh: the targets of the scene are new, the last picture is not
-    std::unordered_map<uint64_t, M4> lastModel;
+    ModelTable lastModel;
 };
 
 /** The meshes and textures of one Engine on the GPU; two engines (the editor's scene and the running game) know nothing of each other, but a picture that both show is there only once. */
@@ -94,7 +104,7 @@ public:
     /** Fewer triangles for a mesh that is far away: a part of its index buffer and how far (in its own units) it is from the real shape. */
     struct Lod { int first = 0, count = 0; float error = 0; };
     struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; bool hasTris = false; Lod lods[4]; int lodCount = 1; bool simple = false; signed char closed = -1; bool measured = false; V3 size, mid; float perUv = -1; };       // closed: a body without holes, and how large it is; looked at when it is of glass
-    struct Simpler { int mesh = -1, version = 0; std::future<std::pair<std::vector<uint32_t>, std::vector<Lod>>> work; } simpler;       // one mesh at a time, beside the game
+    struct Simpler { int mesh = -1, version = 0; std::future<std::pair<std::vector<uint32_t>, std::vector<Lod>>> work; }; std::vector<Simpler> simpler;       // a few meshes at a time, beside the game
     struct Tex { gpu::Texture* t = nullptr; int version = 0, less = 0, turn = 0; };       // less: so many of its largest versions are not on the card
     std::vector<Mesh> meshes;
     std::vector<Tex> textures;
@@ -105,7 +115,9 @@ public:
     // what rays need: every triangle in one buffer, a small copy of every picture in one texture
     std::vector<uint32_t> rayTris;
     gpu::Buffer* rayTriBuf = nullptr;
-    std::vector<std::pair<gpu::Buffer*, gpu::RayShape*>> bent;             // figures as their bones bend them now, new in every frame
+    /** A figure as its bones bend it. The shape for the rays is costly to make: it is kept until a bone moves. */
+    struct Bent { gpu::Buffer* verts = nullptr; gpu::RayShape* shape = nullptr; std::vector<float> bones; int version = 0; bool used = false; };
+    std::unordered_map<uint64_t, Bent> bent;
     size_t rayTrisOnCard = 0;
     gpu::Texture* rayColors = nullptr;
     struct Glow { int version = -1; float rgb[3] = {}; float share = 0; };
@@ -149,6 +161,7 @@ public:
     /** Ray tracing as somebody chose it: 0 off … 4 ultra, see RayLevel; -1: by the quality ("Ultra" has high). Takes effect with setQuality(). */
     int rayWish = -1;
     RayParts rayParts;
+    std::vector<M4> lampDrawn;               // from where the shadows of the lamps were drawn
     bool exact = false;                      // films: nothing is spread over several frames
     bool holdShadows = false;                // films: the maps of the shadows keep their place for all pictures of a frame, although the camera moves a little
     bool hide = true;                        // what stands behind walls is not drawn; the picture is the same without

@@ -1,5 +1,5 @@
 name: Vexa stable
-# A tag v1.0, v1.1 … on a commit of `beta` makes a stable release out of the files that the workflow "Vexa installers" has built, signed and tried for that very commit.
+# A tag v0.6.0, v1.0 … on a commit of `main` makes a stable release out of the files that the workflow "Vexa installers" has built, signed and tried for that very commit.
 # Nothing is built again: what was tested is what is published. The editor finds it when its channel for updates is "Stable".
 on:
   push:
@@ -15,6 +15,7 @@ jobs:
         with: { fetch-depth: 0 }
       - name: The files of this commit
         run: |
+          git fetch -q origin main && git merge-base --is-ancestor "$GITHUB_REF_NAME" origin/main || { echo "A stable version comes from main"; exit 1; }
           mkdir files && cd files && gh release download nightly
           of=$(python3 -c "import json; print(json.load(open('build.json'))['commit'])")
           want=$(git rev-list -n 1 "$GITHUB_REF_NAME")
@@ -27,8 +28,11 @@ jobs:
       - name: Publish
         run: |
           before=$(git tag -l 'v[0-9]*' --merged "$GITHUB_REF_NAME" --sort=-v:refname | grep -vx "$GITHUB_REF_NAME" | head -1)
-          { echo "What has changed${before:+ since $before}:"; echo; git log --no-merges --format='* %s' -100 "${before:+$before..}$GITHUB_REF_NAME"; } > notes.md
+          mine="docs/releases/${GITHUB_REF_NAME#v}.md"                       # written by hand; without it the list of changes
+          if [ -f "$mine" ]; then cp "$mine" notes.md; else
+          { echo "What has changed${before:+ since $before}:"; echo; git log --no-merges --format='* %s' -100 "${before:+$before..}$GITHUB_REF_NAME"; } > notes.md; fi
           # build.json last: what the program asks when it looks for updates
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Vexa ${GITHUB_REF_NAME#v}" --notes-file notes.md $(ls files/* | grep -v build.json)
           gh release upload "$GITHUB_REF_NAME" files/build.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          git tag -f stable "$GITHUB_REF_NAME^{commit}" && git push -f origin refs/tags/stable      # always the newest stable version

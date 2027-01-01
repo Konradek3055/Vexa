@@ -670,9 +670,10 @@ float spotShadow(int map, float3 w, float3 n, float2 px) {
         [unroll] for (int k = 0; k < 8; k++) {
             const float a = angle + k * 2.39996, r = sqrt((k + 0.5) / 8.0) * wide;
             const float z = SpotShadow.SampleLevel(Point, float3(uv + float2(cos(a), sin(a)) * r, map), 0);
-            if (z > p.z / p.w * 1.02 + 0.0006) { near += 0.15 / z; hits += 1.0; }      // back to metres
+            if (z > p.z / p.w * 1.02 + min(0.0006, p.z / p.w * 0.01)) { near += 0.15 / z; hits += 1.0; }      // back to metres
         }
         if (hits < 0.5) return 1.0;
+        if (hits > 7.5) return 0.0;                                                   // deep in the shadow: no edge is near
         near /= hits;
         const float soft = lamp * max(p.w - near, 0.0) / max(near, 0.1);              // metres of half shadow
         blur = clamp(soft * zoom / p.w, 1.4 / size.x, 0.05);
@@ -684,7 +685,7 @@ float spotShadow(int map, float3 w, float3 n, float2 px) {
     float s = 0.0;
     [loop] for (int k = 0; k < taps; k++) {
         const float a = angle + k * 2.39996, r = sqrt((k + 0.5) / taps) * blur;
-        s += SpotShadow.SampleCmpLevelZero(Shadow, float3(at + float2(cos(a), sin(a)) * r, map), q.z * 1.004 + 0.0004);
+        s += SpotShadow.SampleCmpLevelZero(Shadow, float3(at + float2(cos(a), sin(a)) * r, map), q.z * 1.004 + min(0.0004, q.z * 0.002));
     }
     return s / taps;
 }
@@ -838,7 +839,8 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             att *= att;
             att = much > 0.0 ? att * much : att / (r * r * 0.25 + (thing ? l.cone.x : 0.6));
             if (l.dir.w > 0.5) att *= smoothstep(l.cone.y, l.cone.x, dot(-L, l.dir.xyz));
-            if (att <= 0.0) continue;
+            if (att * max(l.color.r, max(l.color.g, l.color.b)) <= 0.0001) continue;                          // too far to be seen: no shadow has to be looked up for it
+            if (s.thin <= 0.0 && dot(s.n, L) <= 0.0) continue;       // it is behind the surface
             if (s.thin > 0.0) col += inside(s, V, L, l.color.rgb * att * 4.0) * (l.cone.z >= 0.0 && dot(s.face, L) <= 0.0 ? 0.6f : 1.0f);
             if (l.cone.z >= 0.0) {
                 int map = (int)l.cone.z;

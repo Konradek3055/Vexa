@@ -681,7 +681,7 @@ void Engine::bind() {
     // ---- skeletal animations (glTF models)
     method("play", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         Entity* e = ent(vm, a[0]);
-        sync();
+        sync(e);
         const ModelAsset* m = model(e->model);
         if (!m) vm.error("play(): the object has no model with animations (set e.model = \"file.glb\")");
         std::string name = argc > 1 ? vm.toStr(a[1]) : (m->clips.empty() ? "" : m->clips[0].name);
@@ -722,7 +722,7 @@ void Engine::bind() {
     });
     const auto mind = [this](VM& vm, const Value& v, const char* f) -> AnimatorRun& {
         Entity* e = ent(vm, v);
-        sync();
+        sync(e);
         if (!e->mind) vm.error(std::string(f) + "(): the object has no animator (set e.animator = \"name\")");
         return *e->mind;
     };
@@ -751,7 +751,7 @@ void Engine::bind() {
     });
     method("animations", [this](VM& vm, int, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
-        sync();
+        sync(e);
         ObjList* l = vm.list();
         if (const ModelAsset* m = model(e->model)) for (auto& c : m->clips) l->v.push_back(vm.strv(c.name));
         return Value::obj(l);
@@ -785,7 +785,7 @@ void Engine::bind() {
     });
     method("size", [this](VM& vm, int, Value* a, const KwArgs*) {
         Entity* e = ent(vm, a[0]);
-        sync();
+        sync(e);
         V3 h = e->halfExt() * 2.0f;
         return tuple(vm, {h.x, h.y, h.z});
     });
@@ -2340,147 +2340,146 @@ void Engine::nameFields() {
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
-void Engine::sync() {
+void Engine::sync() { for (auto& e : ents) sync(e.get()); }
+
+void Engine::sync(Entity* e) {
+    if (e->dead) return;
     VM& vm = *vmp;
     static const char* bodies[] = {"none", "dynamic", "static", "kinematic", "character"};
     vx::ObjStr* const* S = fieldNames.data();
-    for (auto& up : ents) {
-        Entity* e = up.get();
-        if (e->dead) continue;
-        ObjInst* in = e->inst;
-        const auto F = [&](int k, double def) { const size_t at = in->fields.index(S[k]); if (at == in->fields.size()) return def; const Value& v = in->fields.read(at); return v.isNum() ? v.n() : v.isBool() ? (v.b() ? 1.0 : 0.0) : def; };
-        const auto text = [&](int k) -> const std::string* { const size_t at = in->fields.index(S[k]); if (at == in->fields.size()) return nullptr; const Value& v = in->fields.read(at); return v.isObj() && v.o()->type == vx::OT::Str ? &((ObjStr*)v.o())->s : nullptr; };
-        // all the rest only when a field is another one than before; a list (a colour) may change inside, so that it is always read
-        uint64_t h = 1469598103934665603ull ^ in->fields.size();
-        bool plain = !(e->modelName.size() == 1 && e->modelName[0] == 1) && !lands.count(e->model);
-        for (size_t n = in->fields.size(), q = 0; q < n && plain; q++) {
-            const Value& v = in->fields.read(q);
-            h = (h ^ v.w) * 1099511628211ull; h ^= h >> 31;
-            if (v.isObj()) if (const auto type = v.o()->type; type != vx::OT::Str && type != vx::OT::Inst && !(type == vx::OT::List && in->fields.index(S[44]) == q)) plain = false;
-        }
-        if (editMode && plain && h == e->seen) continue;          // nothing but the fields moves things here
-        e->pos = V3((float)F(0, 0), (float)F(1, 0), (float)F(2, 0));
-        e->rot = V3((float)F(3, 0), (float)F(4, 0), (float)F(5, 0));
-        e->scale = V3((float)F(6, 1), (float)F(7, 1), (float)F(8, 1));
-        e->vel = V3((float)F(9, 0), (float)F(10, 0), (float)F(11, 0));
-        e->spin = V3((float)F(15, 0), (float)F(16, 0), (float)F(17, 0));
-        {
-            if (plain && h == e->seen) continue;
-            e->seen = plain ? h : 0;
-        }
-        e->grav = (float)F(12, 1);
-        e->bounce = (float)F(13, 0);
-        e->friction = (float)F(14, 0.6);
-        e->damping = (float)F(18, 0);
-        e->spinDamping = (float)F(19, 0.05);
-        e->floats = (float)std::clamp(finite(F(20, 1)), 0.0, 10.0);
-        e->fast = F(21, 0) != 0;
-        e->upright = (int)F(22, -1);
-        { auto sc = in->fields.find(S[44]); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
-        e->emissive = (float)F(23, 0);
-        e->glow = (float)std::clamp(finite(F(69, 1)), 0.0, 100.0);
-        e->ground = (float)std::clamp(finite(F(70, 0)), 0.0, 1000.0);
-        e->visible = F(24, 1) != 0;
-        e->shadow = F(25, e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
-        e->lit = F(26, 1) != 0;
-        e->catcher = F(68, 0) != 0;
-        e->flatMirror = F(74, 0) != 0;
-        e->weathered = F(75, 1) != 0;
-        // a map of the surface has its own roughness and metal, the numbers then multiply them
-        { const std::string* sm = text(72); const std::string& now = sm ? *sm : std::string(); if (now != e->surfaceName) { e->surfaceName = now; e->surfaceTex = textureIndex(now, false); } }
-        e->mat.rough = (float)F(27, e->surfaceTex >= 0 ? 1 : 0.6);
-        e->mat.metal = (float)F(28, e->surfaceTex >= 0 ? 1 : 0);
-        e->mat.patScale = (float)F(29, 1);
-        e->mat.coat = (float)F(30, -1); e->mat.thin = (float)F(31, -1); e->mat.velvet = (float)F(32, -1); e->mat.glass = (float)F(60, -1); e->mat.bend = (float)F(61, -1); e->mat.flakes = (float)F(62, -1);      // below 0: as the model has it
-        e->mat.pattern = 0;
-        e->uvScale = (float)F(33, 1);
-        e->uvSize = (float)std::clamp(finite(F(73, 0)), 0.0, 10000.0);
-        e->mass = (float)std::max(0.01, F(34, 1));
-        e->trigger = F(35, 0) != 0;
-        if (const std::string* pat = text(49)) {
-            static const char* names[] = {"", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles", "stone", "concrete", "metal"};
-            for (int i = 1; i < 11; i++) if (*pat == names[i]) e->mat.pattern = i;
-        }
-        auto pc = in->fields.find(S[45]);
-        if (pc != in->fields.end()) { try { e->mat.patColor = parseColor(vm, pc->second); } catch (vx::VxError& er) { scriptError(er.what()); } }
-        else e->mat.patColor = Color{0, 0, 0, 0.25f};
-        auto it = in->fields.find(S[46]);
-        try { e->color = it == in->fields.end() ? Color{} : parseColor(vm, it->second); } catch (vx::VxError& er) { scriptError(er.what()); }
-        e->body = 0;
-        if (const std::string* b = text(50)) for (int i = 0; i < 5; i++) if (*b == bodies[i]) e->body = i;
-        auto pt = in->fields.find(S[47]);
-        e->parent = (pt != in->fields.end() && pt->second.isObj() && pt->second.o()->type == vx::OT::Inst && ((ObjInst*)pt->second.o())->host)
-                        ? (Entity*)((ObjInst*)pt->second.o())->host : nullptr;
-        if (e->parent && e->parent->dead) e->parent = nullptr;
-        // model 3D
-        const std::string* mn = text(51);
-        std::string want = mn ? *mn : "";
-        if (want != e->modelName) {
-            e->modelName = want;
-            e->model = modelIndex(want);
-            e->anim = {}; e->prevAnim = {}; e->fadeLen = 0;
-            e->nodeWorld.clear();
-            e->animDirty = true;
-            if (const ModelAsset* m = model(e->model)) {
-                // automatic animation from the field "animation" (editor / project)
-                if (const std::string* an = text(52))
-                    for (size_t i = 0; i < m->clips.size(); i++) if (m->clips[i].name == *an) e->anim = Entity::Track{(int)i, 0, 1, true, 1};
-            }
-        }
-        if (const std::string* an = text(71); (an ? *an : "") != e->animatorName) useAnimator(e, an ? *an : "");
-        if (const ModelAsset* m = model(e->model)) { e->lmin = m->bmin; e->lmax = m->bmax; }
-        else if (e->mesh == MESH_WATER) {
-            e->lmin = {-0.5f, -0.02f, -0.5f}; e->lmax = {0.5f, 0.02f, 0.5f};
-            e->waves = std::clamp((float)finite(F(36, 0.25)), 0.0f, 20.0f);
-            e->waveLength = std::clamp((float)finite(F(37, 9)), 0.5f, 500.0f);
-            e->waveDir = (float)finite(F(38, 35)) * 0.0174533f;
-            e->foam = std::clamp((float)finite(F(39, 0.8)), 0.0f, 2.0f);
-            e->clearness = std::clamp((float)finite(F(40, 4)), 0.05f, 100.0f);
-            e->body = 0;
-        } else if (e->mesh == MESH_DECAL) { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; e->body = 0; }
-        else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
-        else { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; }
-        // textures on shapes and models
-        const std::string* tn = text(53);
-        std::string tw = tn ? *tn : "";
-        if (tw != e->texName) { e->texName = tw; e->tex = textureIndex(tw, true); }
-        const std::string* nn = text(54);
-        std::string nw = nn ? *nn : "";
-        const std::string* hn = text(59);
-        const std::string high = hn ? *hn : "";
-        // the surfaces that the engine makes have a body: their relief comes along by itself
-        if (nw.empty() && high.empty() && e->tex >= 0 && std::find(surfaceNames().begin(), surfaceNames().end(), tw) != surfaceNames().end()) nw = tw;
-        if (nw + "|" + high != e->normalName) { e->normalName = nw + "|" + high; e->normalTex = reliefIndex(nw, high); }
-        e->mat.relief = e->normalTex >= 0 && texList[(size_t)e->normalTex].deep ? (float)std::clamp(finite(F(58, 0.5)), 0.0, 1.0) : 0;
-        // light
-        e->light = 0;
-        if (const std::string* l = text(55)) e->light = *l == "point" ? 1 : *l == "spot" ? 2 : 0;
-        if (e->light) {
-            auto lc = in->fields.find(S[48]);
-            try { e->lightColor = lc == in->fields.end() ? e->color : parseColor(vm, lc->second); } catch (vx::VxError& er) { scriptError(er.what()); }
-            e->intensity = (float)F(41, 1);
-            e->range = (float)std::max(0.1, F(42, 10));
-            e->spotAngle = (float)std::max(1.0, std::min(170.0, F(43, 35)));
-        }
-        // smoke, fire, sparks
-        { const std::string* what = text(63); const int kind = what ? effects::find(*what) : -1; if (kind != e->effect) { e->effect = kind; e->been.clear(); } }
-        if (e->effect >= 0) {
-            e->effectAmount = (float)std::clamp(finite(F(64, 1)), 0.0, 10.0); e->effectSize = (float)std::clamp(finite(F(65, 1)), 0.01, 100.0); e->effectSpeed = (float)std::clamp(finite(F(66, 1)), 0.05, 20.0);
-            const auto c = in->fields.find(S[67]);
-            e->effectTinted = c != in->fields.end() && !c->second.isNil();
-            if (e->effectTinted) try { e->effectColor = parseColor(vm, c->second); } catch (vx::VxError& er) { scriptError(er.what()); }
-        }
-        // collider
-        e->collider = 0;
-        if (const std::string* c = text(56)) e->collider = *c == "sphere" ? 1 : *c == "capsule" ? 2 : *c == "none" ? 3 : *c == "mesh" ? 4 : *c == "hull" ? 5 : 0;
-        else if (e->model < 0 && e->mesh == MESH_SPHERE) e->collider = 1;
-        else if ((e->model < 0 && e->mesh == MESH_CAPSULE) || e->body == 4) e->collider = 2;
-        else if (e->model >= 0 && e->body) { const ModelAsset* m = model(e->model); e->collider = m && !m->skins.empty() ? 0 : e->body == 1 ? 5 : 4; }
-        else if (e->model < 0 && (e->mesh == MESH_CONE || e->mesh == MESH_PYRAMID || e->mesh == MESH_CYLINDER)) e->collider = 5;
-        else if (e->model < 0 && e->mesh == MESH_TORUS) e->collider = e->body == 1 ? 5 : 4;
-        const std::string* bn = text(57);
-        e->boneName = bn ? *bn : "";
+    ObjInst* in = e->inst;
+    const auto F = [&](int k, double def) { const size_t at = in->fields.index(S[k]); if (at == in->fields.size()) return def; const Value& v = in->fields.read(at); return v.isNum() ? v.n() : v.isBool() ? (v.b() ? 1.0 : 0.0) : def; };
+    const auto text = [&](int k) -> const std::string* { const size_t at = in->fields.index(S[k]); if (at == in->fields.size()) return nullptr; const Value& v = in->fields.read(at); return v.isObj() && v.o()->type == vx::OT::Str ? &((ObjStr*)v.o())->s : nullptr; };
+    // all the rest only when a field is another one than before; a list (a colour) may change inside, so that it is always read
+    uint64_t h = 1469598103934665603ull ^ in->fields.size();
+    bool plain = !(e->modelName.size() == 1 && e->modelName[0] == 1) && !lands.count(e->model);
+    for (size_t n = in->fields.size(), q = 0; q < n && plain; q++) {
+        const Value& v = in->fields.read(q);
+        h = (h ^ v.w) * 1099511628211ull; h ^= h >> 31;
+        if (v.isObj()) if (const auto type = v.o()->type; type != vx::OT::Str && type != vx::OT::Inst && !(type == vx::OT::List && in->fields.index(S[44]) == q)) plain = false;
     }
+    if (editMode && plain && h == e->seen) return;          // nothing but the fields moves things here
+    e->pos = V3((float)F(0, 0), (float)F(1, 0), (float)F(2, 0));
+    e->rot = V3((float)F(3, 0), (float)F(4, 0), (float)F(5, 0));
+    e->scale = V3((float)F(6, 1), (float)F(7, 1), (float)F(8, 1));
+    e->vel = V3((float)F(9, 0), (float)F(10, 0), (float)F(11, 0));
+    e->spin = V3((float)F(15, 0), (float)F(16, 0), (float)F(17, 0));
+    {
+        if (plain && h == e->seen) return;
+        e->seen = plain ? h : 0;
+    }
+    e->grav = (float)F(12, 1);
+    e->bounce = (float)F(13, 0);
+    e->friction = (float)F(14, 0.6);
+    e->damping = (float)F(18, 0);
+    e->spinDamping = (float)F(19, 0.05);
+    e->floats = (float)std::clamp(finite(F(20, 1)), 0.0, 10.0);
+    e->fast = F(21, 0) != 0;
+    e->upright = (int)F(22, -1);
+    { auto sc = in->fields.find(S[44]); e->hasScripts = sc != in->fields.end() && sc->second.isObj(); }
+    e->emissive = (float)F(23, 0);
+    e->glow = (float)std::clamp(finite(F(69, 1)), 0.0, 100.0);
+    e->ground = (float)std::clamp(finite(F(70, 0)), 0.0, 1000.0);
+    e->visible = F(24, 1) != 0;
+    e->shadow = F(25, e->mesh == MESH_PLANE || e->mesh == MESH_DISC || e->mesh == MESH_WATER || e->mesh == MESH_DECAL ? 0 : 1) != 0;
+    e->lit = F(26, 1) != 0;
+    e->catcher = F(68, 0) != 0;
+    e->flatMirror = F(74, 0) != 0;
+    e->weathered = F(75, 1) != 0;
+    // a map of the surface has its own roughness and metal, the numbers then multiply them
+    { const std::string* sm = text(72); const std::string& now = sm ? *sm : std::string(); if (now != e->surfaceName) { e->surfaceName = now; e->surfaceTex = textureIndex(now, false); } }
+    e->mat.rough = (float)F(27, e->surfaceTex >= 0 ? 1 : 0.6);
+    e->mat.metal = (float)F(28, e->surfaceTex >= 0 ? 1 : 0);
+    e->mat.patScale = (float)F(29, 1);
+    e->mat.coat = (float)F(30, -1); e->mat.thin = (float)F(31, -1); e->mat.velvet = (float)F(32, -1); e->mat.glass = (float)F(60, -1); e->mat.bend = (float)F(61, -1); e->mat.flakes = (float)F(62, -1);      // below 0: as the model has it
+    e->mat.pattern = 0;
+    e->uvScale = (float)F(33, 1);
+    e->uvSize = (float)std::clamp(finite(F(73, 0)), 0.0, 10000.0);
+    e->mass = (float)std::max(0.01, F(34, 1));
+    e->trigger = F(35, 0) != 0;
+    if (const std::string* pat = text(49)) {
+        static const char* names[] = {"", "checker", "grid", "noise", "stripes", "bricks", "wood", "tiles", "stone", "concrete", "metal"};
+        for (int i = 1; i < 11; i++) if (*pat == names[i]) e->mat.pattern = i;
+    }
+    auto pc = in->fields.find(S[45]);
+    if (pc != in->fields.end()) { try { e->mat.patColor = parseColor(vm, pc->second); } catch (vx::VxError& er) { scriptError(er.what()); } }
+    else e->mat.patColor = Color{0, 0, 0, 0.25f};
+    auto it = in->fields.find(S[46]);
+    try { e->color = it == in->fields.end() ? Color{} : parseColor(vm, it->second); } catch (vx::VxError& er) { scriptError(er.what()); }
+    e->body = 0;
+    if (const std::string* b = text(50)) for (int i = 0; i < 5; i++) if (*b == bodies[i]) e->body = i;
+    auto pt = in->fields.find(S[47]);
+    e->parent = (pt != in->fields.end() && pt->second.isObj() && pt->second.o()->type == vx::OT::Inst && ((ObjInst*)pt->second.o())->host)
+                    ? (Entity*)((ObjInst*)pt->second.o())->host : nullptr;
+    if (e->parent && e->parent->dead) e->parent = nullptr;
+    // model 3D
+    const std::string* mn = text(51);
+    std::string want = mn ? *mn : "";
+    if (want != e->modelName) {
+        e->modelName = want;
+        e->model = modelIndex(want);
+        e->anim = {}; e->prevAnim = {}; e->fadeLen = 0;
+        e->nodeWorld.clear();
+        e->animDirty = true;
+        if (const ModelAsset* m = model(e->model)) {
+            // automatic animation from the field "animation" (editor / project)
+            if (const std::string* an = text(52))
+                for (size_t i = 0; i < m->clips.size(); i++) if (m->clips[i].name == *an) e->anim = Entity::Track{(int)i, 0, 1, true, 1};
+        }
+    }
+    if (const std::string* an = text(71); (an ? *an : "") != e->animatorName) useAnimator(e, an ? *an : "");
+    if (const ModelAsset* m = model(e->model)) { e->lmin = m->bmin; e->lmax = m->bmax; }
+    else if (e->mesh == MESH_WATER) {
+        e->lmin = {-0.5f, -0.02f, -0.5f}; e->lmax = {0.5f, 0.02f, 0.5f};
+        e->waves = std::clamp((float)finite(F(36, 0.25)), 0.0f, 20.0f);
+        e->waveLength = std::clamp((float)finite(F(37, 9)), 0.5f, 500.0f);
+        e->waveDir = (float)finite(F(38, 35)) * 0.0174533f;
+        e->foam = std::clamp((float)finite(F(39, 0.8)), 0.0f, 2.0f);
+        e->clearness = std::clamp((float)finite(F(40, 4)), 0.05f, 100.0f);
+        e->body = 0;
+    } else if (e->mesh == MESH_DECAL) { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; e->body = 0; }
+    else if (e->mesh == MESH_PLANE) { e->lmin = {-0.5f, -0.25f, -0.5f}; e->lmax = {0.5f, 0.0f, 0.5f}; }
+    else { e->lmin = {-0.5f, -0.5f, -0.5f}; e->lmax = {0.5f, 0.5f, 0.5f}; }
+    // textures on shapes and models
+    const std::string* tn = text(53);
+    std::string tw = tn ? *tn : "";
+    if (tw != e->texName) { e->texName = tw; e->tex = textureIndex(tw, true); }
+    const std::string* nn = text(54);
+    std::string nw = nn ? *nn : "";
+    const std::string* hn = text(59);
+    const std::string high = hn ? *hn : "";
+    // the surfaces that the engine makes have a body: their relief comes along by itself
+    if (nw.empty() && high.empty() && e->tex >= 0 && std::find(surfaceNames().begin(), surfaceNames().end(), tw) != surfaceNames().end()) nw = tw;
+    if (nw + "|" + high != e->normalName) { e->normalName = nw + "|" + high; e->normalTex = reliefIndex(nw, high); }
+    e->mat.relief = e->normalTex >= 0 && texList[(size_t)e->normalTex].deep ? (float)std::clamp(finite(F(58, 0.5)), 0.0, 1.0) : 0;
+    // light
+    e->light = 0;
+    if (const std::string* l = text(55)) e->light = *l == "point" ? 1 : *l == "spot" ? 2 : 0;
+    if (e->light) {
+        auto lc = in->fields.find(S[48]);
+        try { e->lightColor = lc == in->fields.end() ? e->color : parseColor(vm, lc->second); } catch (vx::VxError& er) { scriptError(er.what()); }
+        e->intensity = (float)F(41, 1);
+        e->range = (float)std::max(0.1, F(42, 10));
+        e->spotAngle = (float)std::max(1.0, std::min(170.0, F(43, 35)));
+    }
+    // smoke, fire, sparks
+    { const std::string* what = text(63); const int kind = what ? effects::find(*what) : -1; if (kind != e->effect) { e->effect = kind; e->been.clear(); } }
+    if (e->effect >= 0) {
+        e->effectAmount = (float)std::clamp(finite(F(64, 1)), 0.0, 10.0); e->effectSize = (float)std::clamp(finite(F(65, 1)), 0.01, 100.0); e->effectSpeed = (float)std::clamp(finite(F(66, 1)), 0.05, 20.0);
+        const auto c = in->fields.find(S[67]);
+        e->effectTinted = c != in->fields.end() && !c->second.isNil();
+        if (e->effectTinted) try { e->effectColor = parseColor(vm, c->second); } catch (vx::VxError& er) { scriptError(er.what()); }
+    }
+    // collider
+    e->collider = 0;
+    if (const std::string* c = text(56)) e->collider = *c == "sphere" ? 1 : *c == "capsule" ? 2 : *c == "none" ? 3 : *c == "mesh" ? 4 : *c == "hull" ? 5 : 0;
+    else if (e->model < 0 && e->mesh == MESH_SPHERE) e->collider = 1;
+    else if ((e->model < 0 && e->mesh == MESH_CAPSULE) || e->body == 4) e->collider = 2;
+    else if (e->model >= 0 && e->body) { const ModelAsset* m = model(e->model); e->collider = m && !m->skins.empty() ? 0 : e->body == 1 ? 5 : 4; }
+    else if (e->model < 0 && (e->mesh == MESH_CONE || e->mesh == MESH_PYRAMID || e->mesh == MESH_CYLINDER)) e->collider = 5;
+    else if (e->model < 0 && e->mesh == MESH_TORUS) e->collider = e->body == 1 ? 5 : 4;
+    const std::string* bn = text(57);
+    e->boneName = bn ? *bn : "";
 }
 
 // ====================================================================== physics (done by src/physics) and what scripts hear of it
@@ -2922,11 +2921,17 @@ void Engine::build3D() {
         }
     }
     // transparent ones, farthest first
-    std::stable_sort(fd.items.begin(), fd.items.end(), [](const Item3D& a, const Item3D& b) {
-        bool ta = a.depth > 0, tb = b.depth > 0;
-        if (ta != tb) return !ta;
-        return ta && a.depth > b.depth;
-    });
+    std::vector<Item3D> clear;
+    size_t solid = 0;
+    for (size_t i = 0; i < fd.items.size(); i++) {
+        if (fd.items[i].depth > 0) { clear.push_back(std::move(fd.items[i])); continue; }
+        if (solid != i) fd.items[solid] = std::move(fd.items[i]);
+        solid++;
+    }
+    std::vector<std::pair<float, size_t>> far;
+    for (size_t i = 0; i < clear.size(); i++) far.push_back({-clear[i].depth, i});
+    std::sort(far.begin(), far.end());
+    for (const auto& f : far) fd.items[solid++] = std::move(clear[f.second]);
     buildEffects();
 }
 

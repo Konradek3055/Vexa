@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../core/parallel.h"
+
 namespace vxe {
 
 namespace {
@@ -15,12 +17,25 @@ void Hidden::begin(const M4& viewProj, float near_) {
     nearest = std::max(near_, 1e-3f);
     squares.assign((size_t)(W * H), {0, 0, 0});
     triangles = 0;
+    waiting.clear();
+    later = false;
+}
+
+void Hidden::draw() {
+    const size_t parts = waiting.size() > 1000 ? 9 : 1;
+    parallelFor(parts, [&](size_t k) {
+        const int top = (int)((size_t)H * k / parts), end = (int)((size_t)H * (k + 1) / parts);
+        for (const Waiting& t : waiting) if (std::max({t.a.y, t.b.y, t.c.y}) >= top * 8.0 && std::min({t.a.y, t.b.y, t.c.y}) < end * 8.0) triangle(t.a, t.b, t.c, t.oneSided, top, end);
+    });
+    waiting.clear();
+    later = false;
 }
 
 void Hidden::add(const M4& model, const float* verts, const uint32_t* idx, size_t count, bool oneSided) {
     const M4 m = vp * model;
     triangles += count / 3;
     const auto on = [&](const Clip& c) { return P{((double)c.x / c.w * 0.5 + 0.5) * SW, (0.5 - (double)c.y / c.w * 0.5) * SH, nearest / c.w}; };
+    const auto put = [&](P a, P b, P c) { if (later) waiting.push_back({a, b, c, oneSided}); else triangle(a, b, c, oneSided); };
     for (size_t i = 0; i + 2 < count; i += 3) {
         Clip c[3];
         int in = 0;
@@ -28,7 +43,7 @@ void Hidden::add(const M4& model, const float* verts, const uint32_t* idx, size_
         if (!in) continue;
         // outside of one side of the picture
         if ((c[0].x > c[0].w && c[1].x > c[1].w && c[2].x > c[2].w) || (c[0].x < -c[0].w && c[1].x < -c[1].w && c[2].x < -c[2].w) || (c[0].y > c[0].w && c[1].y > c[1].w && c[2].y > c[2].w) || (c[0].y < -c[0].w && c[1].y < -c[1].w && c[2].y < -c[2].w)) continue;
-        if (in == 3) { triangle(on(c[0]), on(c[1]), on(c[2]), oneSided); continue; }
+        if (in == 3) { put(on(c[0]), on(c[1]), on(c[2])); continue; }
         // a part of it is beside or behind the camera
         Clip q[4];
         int n = 0;
@@ -37,17 +52,17 @@ void Hidden::add(const M4& model, const float* verts, const uint32_t* idx, size_
             if (a.w > nearest) q[n++] = a;
             if ((a.w > nearest) != (b.w > nearest)) { const float t = (nearest - a.w) / (b.w - a.w); q[n++] = {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, nearest}; }
         }
-        for (int k = 2; k < n; k++) triangle(on(q[0]), on(q[k - 1]), on(q[k]), oneSided);
+        for (int k = 2; k < n; k++) put(on(q[0]), on(q[k - 1]), on(q[k]));
     }
 }
 
-void Hidden::triangle(P a, P b, P c, bool oneSided) {
+void Hidden::triangle(P a, P b, P c, bool oneSided, int top, int end) {
     double area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     if (!(std::fabs(area) > 1e-6)) return;
     if (area > 0) { if (oneSided) return; } else { std::swap(b, c); area = -area; }                 // y goes down here: the front goes round the other way
     const double lx = std::min({a.x, b.x, c.x}), hx = std::max({a.x, b.x, c.x}), ly = std::min({a.y, b.y, c.y}), hy = std::max({a.y, b.y, c.y});
     if (!(hx >= 0 && hy >= 0 && lx < SW && ly < SH)) return;
-    const int x0 = (int)std::max(0.0, lx) / 8, x1 = (int)std::min(hx, SW - 1.0) / 8, y0 = (int)std::max(0.0, ly) / 8, y1 = (int)std::min(hy, SH - 1.0) / 8;
+    const int x0 = (int)std::max(0.0, lx) / 8, x1 = (int)std::min(hx, SW - 1.0) / 8, y0 = std::max(top, (int)std::max(0.0, ly) / 8), y1 = std::min(end - 1, (int)std::min(hy, SH - 1.0) / 8);
     // inside is where all three are ≥ 0
     struct Edge { double x, y, c; } e[3];
     const P p[3] = {a, b, c};

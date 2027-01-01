@@ -12,6 +12,7 @@ Vexa is the home of the **VX language** and **VX Engine**:
   the general-purpose VX language.
 - **VX Engine** – a separate 2D/3D game engine using VXScript: Vulkan, Direct3D 12 and 11, ray tracing, PhysX and Box2D, glTF models,
   audio, visual scripting, films, an editor for PC and Android, games for Windows, Linux and Android, and tools for AI (MCP, JSON).
+  Its own [systems](docs/engine/systems.md): **Afterglow** (dynamic lighting and ray tracing), **Megalith** (adaptive geometry), **Continuum** (world streaming).
 
 The engine powers the game studio in [VirtualExchange](https://github.com/Konradek3055/VirtualExchange)
 (games and films made from a description by the studio AI, templates in `assets/vx/szablony`).
@@ -32,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/Konradek3055/Vexa/beta/install.sh |
 | | |
 |---|---|
 | **VX** | [Getting started](docs/language/getting-started.md) · [Language guide](docs/language/guide.md) · [Standard library](docs/language/library.md) · [Command line](docs/language/command-line.md) · [Projects and C++](docs/PROJECTS.md) · [VX and Python](docs/VX_AND_PYTHON.md) |
-| **VX Engine** | [Getting started](docs/engine/getting-started.md) · [Editor](docs/engine/editor.md) · [Scripting](docs/engine/scripting.md) · [Script reference](docs/engine/reference.md) · [The picture](docs/engine/rendering.md) · [Physics](docs/engine/physics.md) · [Films](docs/engine/films.md) · [Exporting](docs/engine/exporting.md) |
+| **VX Engine** | [Getting started](docs/engine/getting-started.md) · [Editor](docs/engine/editor.md) · [Scripting](docs/engine/scripting.md) · [Script reference](docs/engine/reference.md) · [Its systems](docs/engine/systems.md) · [The picture](docs/engine/rendering.md) · [Physics](docs/engine/physics.md) · [Films](docs/engine/films.md) · [Exporting](docs/engine/exporting.md) |
 | **All pages** | [docs/README.md](docs/README.md) |
 
 A program in VX:
@@ -169,7 +170,8 @@ Linux: `./build_pc.sh`.
 and goes into the folder `library` of the engine (nothing is put on the disk of the system). Without it the editor gets each item when it is used; on phones the panel *Library* has a button for all.
 
 **Updates.** `update.bat` gets the newest sources and builds them; the editor offers it itself, with the list of changes (*Settings → Updates*). Installed copies and the Android app update themselves the same way.
-The channel *Nightly* follows every change of `beta`; *Stable* takes only numbered versions. A tag `v1.0` on a commit whose installers are ready publishes one (`.github/workflows/stable.yml`).
+The channel *Nightly* follows every change of `beta`; *Stable* takes only numbered versions. A tag such as `v0.6.0` on a commit of `main` whose installers are ready publishes one as "Vexa 0.6.0" (`.github/workflows/stable.yml`);
+its description is `docs/releases/0.6.0.md`, and the tag `stable` always points at the newest one.
 
 ## Layout
 

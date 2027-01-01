@@ -510,6 +510,7 @@ private:
     float streamHeight() const;
     void buildCover();
     void sync();
+    void sync(Entity* e);                   // only this one
     void physics(float dt);
     void build3D();
     void updatePad();

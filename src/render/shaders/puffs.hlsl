@@ -118,7 +118,7 @@ PuffOut puffVs(uint id : SV_VertexID) {
                 int map = (int)l.cone.z;
                 if (l.dir.w < 0.5) { const float3 m = abs(d); map += m.x > m.y && m.x > m.z ? (d.x < 0.0 ? 0 : 1) : m.y > m.z ? (d.y < 0.0 ? 2 : 3) : (d.z < 0.0 ? 4 : 5); }
                 const float4 at = mul(SpotMatrix[map], float4(inside, 1.0));
-                if (at.w > 0.0) att *= SpotShadow.SampleCmpLevelZero(Shadow, float3(toUv(at.xy / at.w), map), at.z / at.w * 1.004 + 0.0004);
+                if (at.w > 0.0) att *= SpotShadow.SampleCmpLevelZero(Shadow, float3(toUv(at.xy / at.w), map), at.z / at.w * 1.004 + min(0.0004, at.z / at.w * 0.002));
             }
 #ifdef RAYS
             else if (l.cone.w > 0.0 && r > 0.3 && blocked(inside, L, r - 0.25, 16)) continue;

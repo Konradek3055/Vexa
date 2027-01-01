@@ -184,9 +184,12 @@ static int run(int argc, char** argv) {
             for (bool there = false; !there;) { if (!dev->begin()) continue; there = r.prepare(assets, eng.meshes(), eng.textures(), 0.04, done, all); dev->end(); }
             fprintf(stderr, "loaded %d things in %.2f s, pictures %zu MB\n", all, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), r.used() >> 20);
         }
+        std::vector<double> spent[3] = {std::vector<double>(61), std::vector<double>(61), std::vector<double>(61)};
         for (int i = 1; i <= frames; i++) {
             if (!r.patient && i % 60 == 0) fprintf(stderr, "frame %d: pictures %zu MB\n", i, r.used() >> 20);
+            const auto c0 = std::chrono::steady_clock::now();
             eng.frame(1.0f / 60, W, H, fuzz ? player(i, W, H) : vxe::Input());
+            const auto c1 = std::chrono::steady_clock::now();
             if (!middle.empty()) {
 #ifdef _WIN32
                 for (MSG m; PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE);) DispatchMessageA(&m);
@@ -199,9 +202,13 @@ static int run(int argc, char** argv) {
                 if (i == frames / 2) { halfPictures = dev->shownPictures(); halfTime = std::chrono::steady_clock::now(); }
             }
             if (!dev->begin()) continue;
+            const auto c2 = std::chrono::steady_clock::now();
             r.follow(eng.frameData(), view);             // what the game itself asked for
             r.draw(view, assets, eng.frameData(), eng.meshes(), eng.textures(), middle.empty() ? target : dev->backbuffer());
+            const auto c3 = std::chrono::steady_clock::now();
             dev->end(middle.empty());
+            const std::chrono::duration<double, std::milli> parts[3] = {c1 - c0, c3 - c2, std::chrono::steady_clock::now() - c0};
+            for (int k = 0; k < 3; k++) spent[k][(size_t)i % 61] = parts[k].count();
             if (!middle.empty() && (i == frames || eng.wantsQuit()) && i > frames / 2) { const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - halfTime).count(); fprintf(stderr, "%.1f frames, %.1f pictures in a second\n", (i - frames / 2) / s, (double)(dev->shownPictures() - halfPictures) / s); }
             if (!middle.empty() && ((i % every == 0 && i >= late) || i == frames)) {
                 if (vxe::gpu::Texture* t = dev->lastBetween()) {
@@ -236,6 +243,8 @@ static int run(int argc, char** argv) {
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / frames;
         fprintf(stderr, "%d draws, %d instances, %d triangles, %d culled, %d hidden (%.2f ms), %d lamps, %.1f ms/frame\n", r.stats.draws, r.stats.instances, r.stats.triangles, r.stats.culled, r.stats.hidden, r.stats.hideMs, r.stats.lights, ms);
+        for (auto& v : spent) std::sort(v.begin(), v.end());
+        fprintf(stderr, "  the processor, middle of the last 61 frames: game %.2f ms, drawing %.2f ms, whole frame %.2f ms\n", spent[0][30], spent[1][30], spent[2][30]);
         for (auto& [n, t] : dev->times()) fprintf(stderr, "  %-22s %.2f ms\n", n.c_str(), t);
         if (const char* list = getenv("VXE_PIPES")) if (FILE* f = fopen(list, "ab")) { const std::string all = dev->pipelineList(); fwrite(all.data(), 1, all.size(), f); fclose(f); }
     dev->wait();
