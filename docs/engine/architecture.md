@@ -31,7 +31,7 @@ For people who build, change or embed the engine. The map of the whole repositor
 | | |
 |---|---|
 | Windows | `build.bat`: Visual Studio 2022 or 2026 with *Desktop development with C++*, Git, internet for the first build. Result: `out\VXEngine\vxengine.exe` |
-| Linux | `./build_pc.sh`: a compiler with C++20, CMake, the headers of X11 |
+| Linux | `./build.sh`: a compiler with C++20, CMake, the headers of X11 |
 | Android | `platform/android/build_apk.sh` with the NDK r28 |
 | Shaders | `python3 tools/build_shaders.py` after every change of a shader, with dxc from the Vulkan SDK. The result is in the repository, so nobody else needs it |
 | NVIDIA DLSS | not in the repository: [how to add it](../DLSS.md) |

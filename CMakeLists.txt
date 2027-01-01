@@ -47,7 +47,7 @@ if(WIN32 AND EXISTS "${VXE_DLSS_SDK}/include/nvsdk_ngx.h")
         set(VXE_DLSS_LIB "$<IF:$<CONFIG:Debug>,${VXE_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_d_dbg.lib,${VXE_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib>")
     endif()
 endif()
-# shaders that were changed here and compiled by build_pc.bat; otherwise those of the repository
+# shaders that were changed here and compiled by build.bat; otherwise those of the repository
 if(EXISTS ${CMAKE_BINARY_DIR}/shaders_embedded.cpp)
     message(STATUS "With shaders compiled on this computer")
     list(REMOVE_ITEM RENDER_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/render/shaders_embedded.cpp)

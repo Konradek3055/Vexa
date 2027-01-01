@@ -126,7 +126,7 @@ All code is in `engine/src/vx/`.
 | Benchmarks | `docs/HANDOFF.md` | Release build, warm-up plus 9 runs, median and spread, outputs compared with CPython. |
 
 Platforms:
-- **Windows x64:** `vx.exe` and `vxengine.exe` are built by `build_pc.bat` and in CI.
+- **Windows x64:** `vx.exe` and `vxengine.exe` are built by `build.bat` and in CI.
 - **Linux x64:** built in CI.
 - **Linux ARM64:** cross-compiled in CI and run under QEMU.
 - **Android ARM64:** built with the NDK in CI. It runs as a CLI in Termux, and the engine is used through JNI.

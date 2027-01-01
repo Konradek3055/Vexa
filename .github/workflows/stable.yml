@@ -32,7 +32,8 @@ jobs:
           if [ -f "$mine" ]; then cp "$mine" notes.md; else
           { echo "What has changed${before:+ since $before}:"; echo; git log --no-merges --format='* %s' -100 "${before:+$before..}$GITHUB_REF_NAME"; } > notes.md; fi
           # build.json last: what the program asks when it looks for updates
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Vexa ${GITHUB_REF_NAME#v}" --notes-file notes.md $(ls files/* | grep -v build.json)
-          gh release upload "$GITHUB_REF_NAME" files/build.json
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Vexa ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          for f in $(ls files/* | grep -v build.json); do for n in 1 2 3 4 5; do gh release upload "$GITHUB_REF_NAME" "$f" --clobber && break; [ $n -lt 5 ]; sleep $((n * 20)); done; done
+          for n in 1 2 3 4 5; do gh release upload "$GITHUB_REF_NAME" files/build.json --clobber && break; [ $n -lt 5 ]; sleep $((n * 20)); done
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
           git tag -f stable "$GITHUB_REF_NAME^{commit}" && git push -f origin refs/tags/stable      # always the newest stable version

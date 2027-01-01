@@ -3,7 +3,7 @@ add_library(vxconvert STATIC EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/intercha
             ${CMAKE_CURRENT_LIST_DIR}/../../../third_party/ufbx/ufbx.c ${CMAKE_CURRENT_LIST_DIR}/../../../third_party/zstd/zstddeclib.c)
 set_target_properties(vxconvert PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
-    target_compile_options(vxconvert PRIVATE /O2 /utf-8 $<$<COMPILE_LANGUAGE:C>:/w>)
+    target_compile_options(vxconvert PRIVATE /O2 /utf-8 $<$<COMPILE_LANGUAGE:C>:/W0>)
     target_compile_options(vxconvert PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
 else()
     target_compile_options(vxconvert PRIVATE -O2 -ffunction-sections -fdata-sections $<$<COMPILE_LANGUAGE:C>:-w> $<$<COMPILE_LANGUAGE:CXX>:-fexceptions>)

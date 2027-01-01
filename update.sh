@@ -3,4 +3,4 @@
 set -e
 cd "$(dirname "$0")"
 git pull --ff-only
-./build_pc.sh
+./build.sh

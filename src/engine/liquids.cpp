@@ -372,12 +372,18 @@ void Liquids::small(float dt, float gravity, Crew& crew, bool sort, bool last) {
     const auto cell = [&](float x) { return (int)std::floor(x * inv); };
 
     crew.one([&] {
-        next.resize(N); px.resize(N); py.resize(N); pz.resize(N); shift.resize(N); skin2.resize(N); light.resize(N); heavier.resize(N); lambda.resize(N); curl.resize(N); whirl.resize(N); dense.resize(N); foam2.resize(N); calm2.resize(N); stirred.assign(N, 0);
+        next.resize(N); px.resize(N); py.resize(N); pz.resize(N); shift.resize(N); skin2.resize(N); light.resize(N); heavier.resize(N); lambda.resize(N); curl.resize(N); touched.resize(N); whirl.resize(N); dense.resize(N); foam2.resize(N); calm2.resize(N); stirred.assign(N, 0);
         if (!sort) return;
         what2.resize(N); cellOf.resize(N); order.resize(N); around.resize(N); nearCount.resize(N); nearList.resize(N * NEAR);
         first.assign(slots + 1, 0);
         each.resize(kinds.size());
-        for (size_t i = 0; i < kinds.size(); i++) each[i] = 1000 / kinds[i].density;
+        keeps.resize(kinds.size()); alongs.resize(kinds.size());
+        for (size_t i = 0; i < kinds.size(); i++) {
+            const LiquidKind& k = kinds[i];
+            each[i] = 1000 / k.density;
+            keeps[i] = std::pow(1 - std::clamp(k.cling * 0.35f + k.thick * 0.5f, 0.0f, 0.98f), dt * 60);
+            alongs[i] = 1 - std::pow(1 - std::min(0.9f, 0.10f + k.cling * 0.5f + k.thick * 0.5f), dt * 60);
+        }
     });
     // side by side in the memory what is side by side in the world
     crew.all(N, 1024, [&](size_t i) { if (calm[i] < SLEEP) vel[i].y -= gravity * dt; else vel[i] = V3(); if (!sort) return; const V3 p = pos[i] + vel[i] * dt; cellOf[i] = slotOf(cell(p.x), cell(p.y), cell(p.z)); });
@@ -394,11 +400,25 @@ void Liquids::small(float dt, float gravity, Crew& crew, bool sort, bool last) {
     }
     // the walls of each place, looked up once for as long as nothing is built
     const auto blockOf = [&](V3 p, int& x, int& y, int& z) { const float ib = 1 / block; x = (int)std::floor(p.x * ib); y = (int)std::floor(p.y * ib); z = (int)std::floor(p.z * ib); return keyOf(x, y, z); };
+    const auto placeOf = [](int x, int y, int z) { return ((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ (uint32_t)z * 83492791u) >> 7 & 4095u; };
+    const auto met = [&](size_t i) { int x, y, z; (void)blockOf(pos[i], x, y, z); return beside[placeOf(x, y, z)] != 0; };
     crew.all(N, 1024, [&](size_t i) { const V3 to = next[i] = pos[i] + vel[i] * dt; if (sort) { px[i] = to.x; py[i] = to.y; pz[i] = to.z; } int x, y, z; const auto f = blocks.find(blockOf(pos[i], x, y, z)); around[i] = f == blocks.end() ? nullptr : &f->second; });
     crew.one([&] { for (size_t i = 0; i < N; i++) if (!around[i]) { int x, y, z; const uint64_t key = blockOf(pos[i], x, y, z); around[i] = &blockAt(key, x, y, z); } });
+    // which places have something moving in or beside them: most drops need not ask every body
+    crew.one([&] {
+        beside.assign(4096, going.size() > 256);
+        if (going.size() > 256) return;
+        const float ib = 1 / block, e = h * 2;
+        for (const LiquidWall& w : going) {
+            const V3 a = (w.lo - V3(e, e, e)) * ib, b = (w.hi + V3(e, e, e)) * ib;
+            if (!((b.x - a.x + 2) * (b.y - a.y + 2) * (b.z - a.z + 2) < 8192)) { beside.assign(4096, 1); return; }
+            for (int x = (int)std::floor(a.x); x <= (int)std::floor(b.x); x++) for (int y = (int)std::floor(a.y); y <= (int)std::floor(b.y); y++) for (int z = (int)std::floor(a.z); z <= (int)std::floor(b.z); z++) beside[placeOf(x, y, z)] = 1;
+        }
+    });
     // what has lain still for a while sleeps until something near it moves: a full pool costs next to nothing
     crew.all(N, 1024, [&](size_t i) {
-        if (calm[i] < SLEEP) return;
+        const bool near = touched[i] = met(i);
+        if (calm[i] < SLEEP || !near) return;
         for (const LiquidWall& w : going) if (w.vel.dot(w.vel) + w.spin.dot(w.spin) * w.half.dot(w.half) > 0.01f) { const V3 p = pos[i]; const float e = h; if (p.x + e > w.lo.x && p.x - e < w.hi.x && p.y + e > w.lo.y && p.y - e < w.hi.y && p.z + e > w.lo.z && p.z - e < w.hi.z) { calm[i] = 0; return; } }
     });
     std::vector<Hit> hits;
@@ -416,7 +436,7 @@ const V3 o = from;
                 if ((p.x + r < w.lo.x && o.x + r < w.lo.x) || (p.x - r > w.hi.x && o.x - r > w.hi.x) || (p.y + r < w.lo.y && o.y + r < w.lo.y) || (p.y - r > w.hi.y && o.y - r > w.hi.y) || (p.z + r < w.lo.z && o.z + r < w.lo.z) || (p.z - r > w.hi.z && o.z - r > w.hi.z)) continue;
                 if (outOfWall(w, from, p, r, to, n)) { p = to; any = true; }
             }
-            for (size_t k = 0; k < going.size(); k++) {
+            if (touched[i]) for (size_t k = 0; k < going.size(); k++) {
                 const LiquidWall& w = going[k];
                 if (p.x + r < w.lo.x || p.x - r > w.hi.x || p.y + r < w.lo.y || p.y - r > w.hi.y || p.z + r < w.lo.z || p.z - r > w.hi.z) continue;
                 if (outOfWall(w, from, p, r, to, n)) {
@@ -560,7 +580,7 @@ const V3 o = from;
     crew.all(N, PIECE, [&](size_t i) {                              // along a wall it is slower
         if (calm[i] >= SLEEP) { if (stirred[i]) calm[i] = 0; else foam[i] *= 1 - dt; return; }
         const LiquidKind& kind = kinds[what[i]];
-        const float keep = std::pow(1 - std::clamp(kind.cling * 0.35f + kind.thick * 0.5f, 0.0f, 0.98f), dt * 60);
+        const float keep = keeps[what[i]], along = alongs[what[i]];
         V3 to, n;
         for (const LiquidWall& w : *around[i]) {
             const V3 p = next[i];
@@ -568,7 +588,7 @@ const V3 o = from;
             if (outOfWall(w, p, p, r * 1.3f, to, n)) { const V3 in = n * std::min(0.0f, vel[i].dot(n)); vel[i] = (vel[i] - in) * keep; }
         }
         // what moves takes along what touches it, and is held back by as much
-        for (size_t k = 0; k < going.size(); k++) {
+        if (touched[i]) for (size_t k = 0; k < going.size(); k++) {
             const LiquidWall& w = going[k];
             const V3 p = next[i];
             const float e = r * 1.6f;
@@ -577,7 +597,7 @@ const V3 o = from;
             const V3 there = w.vel + w.spin.cross(p - w.at), d = there - vel[i];
             const float towards = d.dot(n);
             const V3 side = d - n * towards;
-            V3 add = side * (1 - std::pow(1 - std::min(0.9f, 0.10f + kind.cling * 0.5f + kind.thick * 0.5f), dt * 60));
+            V3 add = side * along;
             if (towards > 0) add = add + n * towards;                       // and never stays behind inside it
             vel[i] = vel[i] + add;
             hits.push_back({(uint32_t)k, add * (-kind.density * vol), p});

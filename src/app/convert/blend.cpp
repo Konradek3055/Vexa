@@ -746,7 +746,7 @@ public:
                     if (w.size() > 4) w.resize(4);
                     float sum = 0;
                     for (const auto& x : w) sum += x.first;
-                    if (w.empty()) { w.push_back({1, (int)rig(skeleton).bones.size()}); sum = 1; }
+                    if (w.empty()) { w.push_back({1.0f, (int)rig(skeleton).bones.size()}); sum = 1; }
                     for (size_t k = 0; k < 4; k++) { p.joints.push_back(k < w.size() ? (uint16_t)w[k].second : (uint16_t)0); p.weights.push_back(k < w.size() ? w[k].first / sum : 0.0f); }
                 }
                 p.index.push_back((uint32_t)p.index.size());

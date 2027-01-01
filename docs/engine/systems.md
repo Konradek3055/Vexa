@@ -105,7 +105,7 @@ and someone who stands in a strong one is pushed along: give a character its `ma
 
 **What it meets.** Everything with a body: boxes, models with the collider `mesh`, terrain, doors that move. Walls should not be thinner than half the distance between drops. Dynamic bodies are pushed and carried by themselves, without `floats`.
 
-**What it costs.** The processor works it out on many cores beside the game, which has it one frame later: 30 000 drops take 3 to 4 ms of that time on an i7-13700F and 1 to 2 ms of the game itself. A liquid that has come to rest sleeps and costs nothing. Phones get larger drops and at most 9000.
+**What it costs.** The processor works it out on many cores beside the game, which has it one frame later: 30 000 drops take 3 to 4 ms of that time on an i7-13700F and 1 to 2 ms of the game itself. A liquid that has come to rest sleeps and costs nothing. Phones get larger drops and at most 10 000.
 
 **In mirrors.** With ray tracing, mirrors and glass show liquids too, up to 30 metres away and a little coarser than the camera sees them. The surface of a liquid itself mirrors what is on the screen and, beyond it, what stands around the camera.
 

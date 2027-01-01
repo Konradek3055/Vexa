@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v6
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xorg-dev libgl1-mesa-dev
-          LDFLAGS="-static-libstdc++ -static-libgcc" ./build_pc.sh
+          LDFLAGS="-static-libstdc++ -static-libgcc" ./build.sh
           strip --strip-unneeded out/VXEngine/vxengine
       - uses: actions/upload-artifact@v6
         with: { name: build-linux, path: out/VXEngine }
@@ -279,11 +279,12 @@ jobs:
           gh release view nightly >/dev/null 2>&1 || gh release create nightly --prerelease --target "$GITHUB_SHA" --title "Vexa (newest build)" --notes-file ../notes.md
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
           gh release edit nightly --prerelease --title "Vexa (newest build)" --notes-file ../notes.md
-          gh release upload nightly * --clobber
+          up() { for n in 1 2 3 4 5; do gh release upload "$@" && return; echo "GitHub did not take it, once more"; sleep $((n * 20)); done; return 1; }
+          for f in *; do up nightly "$f" --clobber; done
           # last, when all files are there: what the program asks when it looks for updates
           python3 - <<'P' > build.json
           import hashlib, json, os
           files = {n: {"size": os.path.getsize(n), "sha256": hashlib.sha256(open(n, "rb").read()).hexdigest()} for n in sorted(os.listdir(".")) if n != "build.json"}
           print(json.dumps({"format": "vexa-build", "commit": os.environ["GITHUB_SHA"], "files": files}, indent=1))
           P
-          gh release upload nightly build.json --clobber
+          up nightly build.json --clobber

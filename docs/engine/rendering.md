@@ -94,7 +94,7 @@ than the window has.
 |---|---|---|
 | `"vexa"` | the engine | everything |
 | `"dlss"` | NVIDIA | GeForce RTX, Direct3D 12; only in a Vexa that was [built with DLSS](../DLSS.md) |
-| `"fsr"` | AMD | most cards, Direct3D 12 |
+| `"fsr"` | AMD, Arm | most cards with Direct3D 12; with Vulkan, also on phones of every make, as Arm ASR |
 | `"xess"` | Intel | most cards, Direct3D 12 |
 | `"gsr"` | Qualcomm | phones |
 
@@ -126,7 +126,7 @@ Measured with a GeForce RTX 4070 in a flight simulator at 1920 × 1080 with ray 
 
 ## Ray tracing
 
-For cards with ray queries on Vulkan and Direct3D 12. It is independent of the quality: `ray_tracing(level)`, the toolbar, or *Settings → Graphics*.
+For cards with ray queries on Vulkan and Direct3D 12, also in phones: with `phone_quality("pc")` all of it is as on a PC, with the lighter settings of a phone fewer rays are sent. It is independent of the quality: `ray_tracing(level)`, the toolbar, or *Settings → Graphics*.
 
 | Level | What rays do |
 |---|---|

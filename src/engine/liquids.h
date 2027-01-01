@@ -97,7 +97,6 @@ private:
     std::thread working;
     void run(float seconds, float gravity);
     struct Hit { uint32_t wall; V3 impulse; V3 at; };
-    struct Block { std::vector<uint32_t> walls; };
     float gap = 0.07f;
     int limit = 40000;
     float rest = 0;
@@ -112,12 +111,11 @@ private:
     std::vector<float> px, py, pz;
     std::vector<Skin> skin2;
     std::unique_ptr<class Crew> crew;
-    std::vector<float> whirl, lambda, dense, foam2, light, heavier, each;             // light: 1000 / the density
+    std::vector<float> whirl, lambda, dense, foam2, light, heavier, each, keeps, alongs;             // light: 1000 / the density; keeps, alongs: of every kind, what stays of its speed along a wall, and what it takes over from one that moves
     std::vector<float> calm, calm2;         // for how many seconds a drop has lain still
-    std::vector<uint8_t> what2, stirred;
+    std::vector<uint8_t> what2, stirred, touched, beside;      // touched: something moving is near this drop
     std::vector<uint32_t> first, cellOf, order;
     std::vector<const std::vector<LiquidWall>*> around;
-    std::vector<std::vector<uint32_t>> goingIn;
     std::vector<uint32_t> nearList, nearCount;
 
     void small(float dt, float gravity, class Crew& crew, bool sort, bool last);

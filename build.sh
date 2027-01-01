@@ -1,5 +1,6 @@
 #!/bin/sh
-# VX Engine – budowanie na Linuksie (GLFW, OpenGL 3.3). Potrzebne: cmake, g++, git, pakiety X11/OpenGL (dev).
+# Vexa (VX language + VX Engine): builds everything on Linux. ./build.sh [Debug]
+# Needs: a compiler with C++20, CMake, Git and the headers of X11. On Windows: build.bat
 set -e
 cd "$(dirname "$0")"
 CONFIG=${1:-Release}
@@ -9,4 +10,4 @@ mkdir -p out/VXEngine
 cp build-pc/vxengine build-pc/vx build-pc/vxpm out/VXEngine/
 cp -r build-pc/examples out/VXEngine/
 cp third_party/LICENCES.txt out/VXEngine/
-echo "Gotowe: $(pwd)/out/VXEngine/vxengine"
+echo "Done: $(pwd)/out/VXEngine/vxengine"

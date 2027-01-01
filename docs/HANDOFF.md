@@ -184,7 +184,7 @@ Next: the checklist in `docs/ROADMAP.md`, section 1b (features first, then speed
 ## 5. Build and test
 
 Windows: `build.bat` (Visual Studio 2022 or 2026 with C++) gives `out\VXEngine\vxengine.exe` and `vx.exe`.
-Linux: `./build_pc.sh`.
+Linux: `./build.sh`.
 
 ```
 g++ -std=c++20 -O2 -Wall src/vx/*.cpp tests/vx_tests.cpp -o vx_tests && ./vx_tests          # language tests

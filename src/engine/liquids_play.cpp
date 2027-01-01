@@ -61,7 +61,7 @@ void Engine::bindLiquids() {
     def("liquid_detail", [this, at](VM& vm, int argc, Value* a, const KwArgs* k) {
         float apart = at(vm, argc, a, 0, k, "apart", 0.07);
         int most = (int)at(vm, argc, a, 1, k, "most", 40000);
-        if (touchUi) { apart *= 1.4f; most = std::min(most, 9000); }
+        if (touchUi) { apart *= 1.4f; most = std::min(most, 10000); }
         liquids.detail(apart, most);
         return Value::num(liquids.apart());
     });

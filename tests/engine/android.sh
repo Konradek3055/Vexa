@@ -20,6 +20,7 @@ W=1170 H=540; u() { echo $(( $1 * 200 / 160 )); }
 read -r WW WH <<< "$(adb logcat -d -s vxengine | grep -o 'Window: .*' | tail -1 | cut -c9-)"
 read -r L T R B <<< "$(adb logcat -d -s vxengine | grep -o 'Edges: .*' | tail -1 | cut -c8-)"; T=$(( ${T:-0} + (H - ${WH:-540}) * 160 / 200 )) L=${L:-0} R=${R:-0} B=${B:-0}
 echo "window: $WW $WH, begins at: $L $T"
+adb shell input tap $(( WW / 2 - 158 )) $(( H - WH / 2 + 164 )); sleep 6; shot 0-projects        # the question about the library at the first start: not now
 adb shell input tap $(u $((60 + L))) $(u $((132 + T))); sleep 8; shot 1-new
 adb shell input tap $(u $((290 + L))) $(u $((190 + T))); sleep 8; shot 1-name
 adb shell input tap $(u $((WW * 80 / 200 + 104))) $(u $((T + WH * 80 / 200 + 70))); says scene; shot 1-scene

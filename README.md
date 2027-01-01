@@ -163,7 +163,7 @@ Double-click **`build.bat`** (or run `build.bat Debug`). Result in `out\VXEngine
 | `vxengine.exe --api game.vxp` | JSON commands for AI |
 | `vx.exe` / `vx.exe program.vx` | the VX language alone: console or a program |
 
-Linux: `./build_pc.sh`.
+Linux: `./build.sh`.
 
 **Materials, models and skies.** The repository and the installers hold only the list of the library; the files (285 items, about 1.1 GB, CC0 from Poly Haven) are fetched apart:
 `get_assets.bat` (Windows) or `./get_assets.sh all`, for all or only `materials`, `models`, `skies`, and with `-To folder` / `--to folder` onto another disk. Every file is checked by its SHA-256

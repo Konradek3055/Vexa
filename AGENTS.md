@@ -81,4 +81,4 @@ python3 tests/compat.py ./vx            # or one program: tests/compat.py ./vx e
 python3 tests/security.py ./vx
 python3 tests/docs.py ./vx ./shot        # links, examples and the reference in docs/
 ```
-The engine and the editor: `CMakeLists.txt`, `build_pc.sh`, `build_pc.bat`.
+The engine and the editor: `CMakeLists.txt`, `build.sh`, `build.bat`.
