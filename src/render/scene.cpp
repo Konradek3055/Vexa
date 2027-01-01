@@ -1232,7 +1232,11 @@ std::vector<Light> SceneRenderer::glowLamps(const FrameData& fd, std::vector<Mes
         const float a = side[0].len(), b = std::max(side[1].len(), 0.002f), c = side[2].len();
         if (b > 2.5f || a > 40) continue;
         const bool tube = a > b * 1.8f;
-        const float area = (a * b + b * c + c * a) * 0.5f * (g.count > 72 ? 0.8f : 1.0f), power = bright * area / 16;       // what is seen of it from the side, on the average
+        // what is seen of it from the side, on the average: never more than it has of a skin. Letters of a sign and small lamps in one mesh shine with what they are, not with the wall they are spread over
+        const float wide = (a * b + b * c + c * a) * 0.5f * (g.count > 72 ? 0.8f : 1.0f), full = (g.size.x * g.size.y + g.size.y * g.size.z + g.size.z * g.size.x) * 2;
+        const float filled = g.surface > 0 && full > 1e-9f ? std::min(1.0f, g.surface / full * 1.6f) : 1.0f;
+        if (filled < 0.02f) continue;                                   // single lights far from each other: where they are is not known
+        const float area = wide * filled, power = bright * area / 16;
         if (power < 2e-5f) continue;
         own->glowed[i] = 1;
         const V3 middle = it.model.point(g.mid);
@@ -1257,6 +1261,11 @@ void SceneRenderer::boundsOf(SceneAssets::Mesh& g, const MeshData& md) {
     V3 lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
     for (size_t i = 0; i + 7 < md.verts.size(); i += 8) { const V3 p(md.verts[i], md.verts[i + 1], md.verts[i + 2]); lo = V3(std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)); hi = V3(std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)); }
     if (md.verts.size() >= 8) { g.size = hi - lo; g.mid = (hi + lo) * 0.5f; }
+    double sum = 0;
+    const auto at = [&](uint32_t i) { return V3(md.verts[i * 8], md.verts[i * 8 + 1], md.verts[i * 8 + 2]); };
+    const size_t corners = md.verts.size() / 8;
+    for (size_t i = 0; i + 2 < md.idx.size(); i += 3) if (md.idx[i] < corners && md.idx[i + 1] < corners && md.idx[i + 2] < corners) { const V3 a = at(md.idx[i]); sum += (at(md.idx[i + 1]) - a).cross(at(md.idx[i + 2]) - a).len(); }
+    g.surface = (float)(sum * 0.5);
 }
 
 /** Is this mesh a body without holes? Only in one does light that went in come out again. */
@@ -2297,6 +2306,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     fb.layer = {(float)fd.layer, fd.layerAmount, fd.layerScale, 0};
     fb.airSun.w = quality.rayGlass ? 1.0f : quality.rayWater ? 0.25f : 0.0f;
     fb.fog2 = {fd.fogFar, fd.haze, fd.hazeFalloff, fd.hazeLevel};
+    fb.flatOn.y = air && fd.hazeFar ? std::min(120.0f, reach) : 0.0f;
     {
         // where the small things of the ground begin: the same place to a millimetre, which a number of the size of a country is not. Every eight kilometres the pattern begins anew
         const auto part = [](double x) { return (float)(x - std::floor(x / 8192.0) * 8192.0); };
@@ -2487,7 +2497,7 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
     const bool near = fb.around.w > 0;
 
     // ---- a flat mirror: ice, a polished floor, a wall of glass. The nearest one is drawn from a second camera that stands behind it as far as the eye before it
-    fb.flatOn = {};
+    fb.flatOn.x = 0;
     if (quality.reflections && !quality.rayMirror && fd.reflections > 0) {
         float best = 1e30f;
         V3 on, up;
@@ -3131,7 +3141,20 @@ void SceneRenderer::draw(ViewState& v, SceneAssets& a_, const FrameData& fd, std
         dev.endPass();
     }
 
-    if (fd.rain > 0) { const float k[16] = {fd.rain}; full("rainPs", {v.depth}, k, sizeof k, {v.color, 0, 0, Load::Keep}, COLOR, Blend::Premultiplied, "rain"); }
+    if (fd.rain > 0) {
+        // drops fall with 9.5 m/s; who moves meets them from ahead
+        const double at[3] = {fd.camPos.x + fd.origin[0], fd.camPos.y, fd.camPos.z + fd.origin[1]}, gap = (double)fd.time - v.rainWhen;
+        V3 go((float)((at[0] - v.rainFrom[0]) / std::max(gap, 1e-4)), (float)((at[1] - v.rainFrom[1]) / std::max(gap, 1e-4)), (float)((at[2] - v.rainFrom[2]) / std::max(gap, 1e-4)));
+        if (gap > 0 && gap < 0.5 && go.len() < 400) v.rainGo = v.rainGo + (go - v.rainGo) * (1 - std::exp(-(float)gap * 6)); else if (gap != 0) v.rainGo = V3();
+        V3 up = V3(v.rainGo.x, std::max(v.rainGo.y + 9.5f, 2.0f), v.rainGo.z);
+        const float fast = up.len();
+        up = up * (1 / fast);
+        if (gap > 0 && gap < 0.5) v.rainFell = std::fmod(v.rainFell + gap * std::min(fast, 60.0f), 4000.0);
+        for (int i = 0; i < 3; i++) v.rainFrom[i] = at[i];
+        v.rainWhen = fd.time;
+        const float k[16] = {fd.rain, 0, 0, 0, up.x, up.y, up.z, (float)v.rainFell};
+        full("rainPs", {v.depth}, k, sizeof k, {v.color, 0, 0, Load::Keep}, COLOR, Blend::Premultiplied, "rain");
+    }
 
     if (!waters.empty() && (smooth || steady)) {
         PassDesc p;

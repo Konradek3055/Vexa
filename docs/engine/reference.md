@@ -187,8 +187,8 @@ A field that nobody has set reads as the usual value below. Those that depend on
 | `development()` | `True` in the editor and in a game that was exported as a development build |
 | `clouds(amount=0.5)` | 0 to 1 |
 | `fog(color, near=30, far=120)`, `fog(None)` | fog between two distances; none |
-| `haze(density=0.01, falloff=0.15, level=0, far=False)` | air with shafts of light; `falloff`: thinner with the height above `level`; `far=True` also for what is kilometres away |
-| `rain(strength=0.6, wet=0.8)`, `wet(amount=0.8)` | drops, rings and puddles; the wet ground alone |
+| `haze(density=0.01, falloff=0.15, level=0, far=False)` | air with shafts of light; `falloff`: thinner with the height above `level`; `far=True` also for what is kilometres away, and, where it is thick, for the sky |
+| `rain(strength=0.6, wet=0.8)`, `wet(amount=0.8)` | drops, rings and puddles; the drops come towards a camera that moves; the wet ground alone |
 | `weathering(kind="snow", amount=0.6, scale=1)` | a cover of `snow` `dust` `sand` `moss` `ash` `frost` on everything that faces up, `none` removes it |
 | `shadows(on=True, size=25)` | shadows of the sun; `size`: how far around the camera they are fine, 5 to 200 metres |
 

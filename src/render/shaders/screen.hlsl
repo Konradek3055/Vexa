@@ -573,19 +573,13 @@ float4 hazeOverPs(Full i) : SV_Target {
     }
     sum /= weight;
     const float d = T0.SampleLevel(Point, i.uv, 0).r;
-    if (A.w > 0.0 && d > 0.0) {
-        // what lies beyond the lit part: kilometres of air, as one piece. It takes the colour of the sky low over the horizon, more of it towards the sun
-        const float3 ray = worldAt(i.uv, d) - CamPos.xyz;
-        const float all = length(ray), rest = all - A.w;
-        if (rest > 0.0) {
-            const float3 dir = ray / all;
-            const float y = max(CamPos.y + dir.y * A.w - Fog2.w, 0.0), x = Fog2.z * dir.y * rest;
-            const float keep = exp(-min(Fog2.y * exp(-y * Fog2.z) * rest * (abs(x) < 1e-3 ? 1.0 : (1.0 - exp(-max(x, -40.0))) / x), 60.0));
-            const float3 low = Air.x > 0.5 && Air.x < 1.5 ? Fog.rgb : SkyBottom.rgb;                // at the horizon the sky is paler than a little above it
-            const float3 air = lerp(low, luma(low) * float3(1.03, 1.0, 0.96), 0.5) * 1.15 * (1.0 + 0.7 * pow(saturate(dot(dir, -SunDir.xyz)), 8.0));
-            sum.rgb += air * sum.a * (1.0 - keep);
-            sum.a *= keep;
-        }
+    if (A.w > 0.0) {
+        const float3 ray = worldAt(i.uv, d > 0.0 ? d : 1e-5) - CamPos.xyz;
+        const float all = length(ray);
+        float4 far = farAir(ray / all, d > 0.0 ? all : 60000.0);
+        if (d <= 0.0) far = lerp(float4(0.0, 0.0, 0.0, 1.0), far, saturate((Fog2.y - 0.0002) / 0.0006));         // in clear air the sky has its own haze already; fog hides it, too
+        sum.rgb += far.rgb * sum.a;
+        sum.a *= far.a;
     }
     return float4(sum.rgb, 1.0 - sum.a);                            // drawn over the picture: light + picture × what gets through
 }
@@ -987,16 +981,19 @@ Smaller smallerPs(Full i) {
     return o;
 }
 
-/** Rain between the camera and the scene: four curtains, each farther away, thinner and slower to the eye. T0 depth; A.x how much. */
+/** Rain between the camera and the scene: four curtains, each farther away, thinner and slower to the eye. T0 depth; A.x how much; B.xyz where the drops come from for who moves, B.w how far they have fallen. */
 float4 rainPs(Full i) : SV_Target {
     const float far = distanceOf(T0.SampleLevel(Point, i.uv, 0).r);
-    const float3 dir = normalize(worldAt(i.uv, 0.01) - CamPos.xyz);
+    float3 dir = normalize(worldAt(i.uv, 0.01) - CamPos.xyz);
+    // the curtains stand along the way of the drops: straight up for who stands still, leaning towards him the faster he goes (turned from B.xyz to the vertical, Rodrigues)
+    const float3 axis = float3(-B.z, 0.0, B.x);
+    dir = dir * B.y + cross(axis, dir) + axis * (dot(axis, dir) / (1.0 + B.y));
     const float turn = atan2(dir.x, dir.z), lift = dir.y / max(length(dir.xz), 0.12);
     float sum = 0.0;
     [unroll] for (int k = 0; k < 4; k++) {
         const float dist = 1.6 * pow(2.1, k), wide = 26.0 * pow(1.9, k);
         if (far * 1.02 < dist) continue;
-        float2 p = float2(turn * wide / 6.2831853 * 6.0 + CamPos.x * 0.0, (lift * dist + CamPos.y + SunDir.w * 9.5) * 0.55);
+        float2 p = float2(turn * wide / 6.2831853 * 6.0 , (lift * dist + B.w) * 0.55);
         p.x += p.y * 0.05;
         const float column = floor(p.x), r = hash13(float3(column, k * 7.0, 1.0));
         p.y += r * 31.0;

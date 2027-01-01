@@ -104,6 +104,7 @@ public:
     bool probeKnown[2] = {};
     std::vector<float> lastBones;           // rows of the bones of the last frame, and where those of an object begin
     std::unordered_map<uint64_t, int> lastBoneAt;
+    double rainFrom[3] = {}, rainWhen = -1, rainFell = 0; V3 rainGo;        // how the camera goes through the rain
     bool hasLast = false, fresh = false;    // fresh: the targets of the scene are new, the last picture is not
     ModelTable lastModel;
 };
@@ -113,7 +114,7 @@ class SceneAssets {
 public:
     /** Fewer triangles for a mesh that is far away: a part of its index buffer and how far (in its own units) it is from the real shape. */
     struct Lod { int first = 0, count = 0; float error = 0; };
-    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; bool hasTris = false; Lod lods[4]; int lodCount = 1; bool simple = false; signed char closed = -1; bool measured = false; V3 size, mid; float perUv = -1; };       // closed: a body without holes, and how large it is; looked at when it is of glass
+    struct Mesh { gpu::Buffer *verts = nullptr, *index = nullptr, *skin = nullptr; int count = 0, version = 0; V3 center; float radius = 0; gpu::RayShape* shape = nullptr; uint32_t rayTri = 0; bool hasTris = false; Lod lods[4]; int lodCount = 1; bool simple = false; signed char closed = -1; bool measured = false; V3 size, mid; float surface = 0; float perUv = -1; };       // closed: a body without holes, and how large it is; looked at when it is of glass
     struct Simpler { int mesh = -1, version = 0; std::future<std::pair<std::vector<uint32_t>, std::vector<Lod>>> work; }; std::vector<Simpler> simpler;       // a few meshes at a time, beside the game
     struct Tex { gpu::Texture* t = nullptr; int version = 0, less = 0, turn = 0; };       // less: so many of its largest versions are not on the card
     std::vector<Mesh> meshes;

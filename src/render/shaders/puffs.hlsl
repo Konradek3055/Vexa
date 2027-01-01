@@ -198,6 +198,7 @@ float4 puffPs(PuffOut i) : SV_Target {
         const float h = b.a * b.a;                          // the picture holds the root of it
         col += glow(saturate(h * 1.25)) * pow(h, 1.35) * i.how.z * 16.0 * soft * saturate(i.color.a * 1.6) * (1.0 - thick);
     }
+    if (FlatOn.y > 0.0) { const float4 far = farAir((i.world.xyz - CamPos.xyz) / max(dist, 1e-3), dist); col = col * far.a + far.rgb * alpha; }
     return float4(clean(col), alpha);
 }
 

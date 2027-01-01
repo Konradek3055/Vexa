@@ -43,7 +43,7 @@ cbuffer Frame : register(b0) {
     float4 Layer;                   // what has settled on everything: 1 snow 2 dust 3 sand 4 moss 5 ash 6 frost; how much; how large its patches are
     float4 Flat;                    // the plane of a flat mirror (dot(Flat, (p, 1)) = 0 on it), and the camera that looks out of it
     float4x4 FlatViewProj;
-    float4 FlatOn;                  // x: 1 its picture is there, 2 it is being drawn
+    float4 FlatOn;                  // x: 1 its picture is there, 2 it is being drawn; y: from this distance on the air is one piece, farAir(); 0 there is none
     float4 Tint[3];                 // where the picture of tint.hlsl lies: world → its two axes; then 1 when there is one, 1 / metres across, the height of its zero
 };
 
@@ -61,6 +61,16 @@ float3 alongTube(float3 d, float3 axis, float len, float soft, out float much) {
     const float h = sqrt(dot(side, side) + soft * 4.0);
     much = 4.0 * (atan((len * 0.5 - m) / h) - atan((-len * 0.5 - m) / h)) / (h * len);
     return d + axis * clamp(m, -len * 0.5, len * 0.5);
+}
+/** Kilometres of air in a direction, beyond the part that the haze works out step by step: its light, and in the fourth number how much comes through. It takes the colour of the sky low over the horizon, more of it towards the sun. */
+float4 farAir(float3 dir, float all) {
+    const float rest = all - FlatOn.y;
+    if (FlatOn.y <= 0.0 || rest <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
+    const float y = max(CamPos.y + dir.y * FlatOn.y - Fog2.w, 0.0), x = Fog2.z * dir.y * rest;
+    const float keep = exp(-min(Fog2.y * exp(-y * Fog2.z) * rest * (abs(x) < 1e-3 ? 1.0 : (1.0 - exp(-max(x, -40.0))) / x), 60.0));
+    const float3 low = Air.x > 0.5 && Air.x < 1.5 ? Fog.rgb : SkyBottom.rgb;                // at the horizon the sky is paler than a little above it
+    const float3 air = lerp(low, dot(low, float3(0.2126, 0.7152, 0.0722)) * float3(1.03, 1.0, 0.96), 0.5) * 1.15 * (1.0 + 0.7 * pow(saturate(dot(dir, -SunDir.xyz)), 8.0));
+    return float4(air * (1.0 - keep), keep);
 }
 float3 toLinear(float3 c) { return pow(max(c, 0.0), 2.2); }
 float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }

@@ -965,6 +965,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
     if (Air.x > 0.5) fog = EnvSpecular.SampleLevel(Clamp, normalize(float3(-V.x, max(-V.y, 0.03), -V.z)), 1.5).rgb;       // far things take the colour of the sky behind them
     const float thick = f * f * (3.0 - 2.0 * f);
     col = lerp(col, fog, thick) + behind * (1.0 - thick);           // what is behind has its fog already
+    if ((flags & BLENDED) != 0 && FlatOn.y > 0.0) { const float4 far = farAir(-V, dist); col = col * far.a + far.rgb; }       // the haze was drawn before these
     col = clean(col);
     if ((flags & BLENDED) == 0) alpha = 0.0;            // alpha of the picture: how much of it is see-through, for the anti-aliasing
     return float4(col, alpha);

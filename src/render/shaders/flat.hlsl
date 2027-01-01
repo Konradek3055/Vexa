@@ -89,6 +89,7 @@ SwarmOut swarmVs(uint id : SV_VertexID) {
         if (Knows.z > 0.5) { Gap = Knows.xy; const float4 a = airBetween(Falls, Near, Wide, p.pos.xyz); if (a.a > 0.5) around = a.rgb; }
         o.color.rgb *= SunColor.rgb * 0.3 + around + float3(p.more.zw, p.step.w);       // and the lamps
     }
+    if (FlatOn.y > 0.0) { const float l = length(to); const float4 air = farAir(to / max(l, 1e-3), l); o.color.rgb = o.color.rgb * air.a + air.rgb * (1.0 - p.more.y); }
     const float f = floor(p.more.x);
     o.uv = o.q * float2(0.5, -0.5) + 0.5;
     o.cells = float4(f, min(f + 1.0, Scale.x * Scale.y - 1.0), p.more.x - f, p.more.y);
