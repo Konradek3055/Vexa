@@ -170,6 +170,7 @@ private:
     std::unique_ptr<Engine> edit;     // the scene in the editor (without scripts)
     std::unique_ptr<Engine> play;     // the running game
     bool paused = false, stepOnce = false;
+    bool gameHasKeys = false;                        // the keyboard goes to the running game and not to the buttons of the editor
     // phones: the scene that is looked at and does not change is not drawn again and again
     uint64_t sceneLook = 0;
     double sceneStill = 0, sceneDrawn = 0, touchedAt = 0;

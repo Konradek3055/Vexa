@@ -310,7 +310,9 @@ public:
     int takeFullscreen() { return std::exchange(askFull, -1); }
     /** The program around the game says what the graphics card can: pictures shown for one frame at most with a gpu::Between; and how many a second the window shows. */
     std::function<int(int)> mostBetween;
-    float shownFps = 0;
+    float shownFps = 0;                     // told by a platform that counts the pictures on the screen
+    float countedFps = 0, countedTime = 0;  // and counted here where none does
+    int countedFrames = 0;
     void tellFullscreen(bool on) { isFull = on; }
     std::vector<MeshData>& meshes() { return meshList; }
     std::vector<TextureData>& textures() { return texList; }

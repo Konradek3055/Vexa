@@ -12,7 +12,7 @@ downloaded. Whoever wants DLSS adds it to their own build. Everything else works
 ## In the packages that GitHub builds
 
 The workflow of the installers leaves DLSS out until the owner of the repository accepts the licence for it: *Settings → Secrets and variables → Actions → Variables → New repository
-variable*, name `DLSS_LICENCE`, value `accepted`. From the next build on the Windows installer has DLSS, and every game exported from it with *Include upscaler libraries* has it, too.
+variable*, name `DLSS_LICENCE`, value `accepted`. From the next build on the Windows installer has DLSS, and every game exported from it with *DLSS, FSR, XeSS: Include in the game* has it, too.
 
 ## What the licence asks for, and what the engine does about it
 

@@ -154,8 +154,18 @@ static int run(int argc, char** argv) {
     if (!err.empty()) fprintf(stderr, "Error: %s\n", err.c_str());
     if (api == "none") {                                     // only the game: tests
         const char* rest = getenv("VXE_REST");                   // milliseconds between two frames, for what has to wait for the internet
+        const float step = getenv("VXE_FPS") ? 1 / (float)std::max(1.0, atof(getenv("VXE_FPS"))) : 1.0f / 60;
+        // VXE_KEYS="enter:20-22,w:60-200": keys held in these frames
+        struct Held { std::string key; int from, to; };
+        std::vector<Held> held;
+        if (const char* k = getenv("VXE_KEYS")) {
+            std::stringstream all(k);
+            for (std::string one; std::getline(all, one, ',');) { const size_t c = one.find(':'), d = one.find('-', c); if (c != std::string::npos && d != std::string::npos) held.push_back({one.substr(0, c), atoi(one.c_str() + c + 1), atoi(one.c_str() + d + 1)}); }
+        }
         for (int i = 0; i < frames && eng.error().empty(); i++) {
-            eng.frame(1.0f / 60, std::max(1, W), std::max(1, H), fuzz ? player(i + 1, W, H) : vxe::Input());
+            vxe::Input in = fuzz ? player(i + 1, W, H) : vxe::Input();
+            for (const Held& h : held) if (i >= h.from && i < h.to) in.keysDown.push_back(h.key);
+            eng.frame(step, std::max(1, W), std::max(1, H), in);
             if (rest) std::this_thread::sleep_for(std::chrono::milliseconds(atoi(rest)));
         }
         bool fail = !eng.error().empty();

@@ -181,21 +181,11 @@ void Editor::exportDialog() {
 #endif
         row("Startup"); ImGui::Checkbox("Show the \"Made with Vexa\" logo", &o.intro);
         std::error_code ec;
-        if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling");
-            const char* by[] = {"Automatic for the graphics card", "Vexa", "FSR", "XeSS", "NVIDIA DLSS"};
-            const char* names[] = {"auto", "vexa", "fsr", "xess", "dlss"};
-            int u = 1;
-            for (int i = 0; i < 5; i++) if (proj["settings"]["upscaler"].str("vexa") == names[i]) u = i;
-            if (ImGui::Combo("##upscaler", &u, by, 5)) { Json s = proj["settings"]; s.set("upscaler", std::string(names[u])); proj.set("settings", s); dirty = true; }
-            row("Frame generation");
-            const char* between[] = {"Off", "Automatic for the graphics card", "FSR", "NVIDIA DLSS"};
-            const char* betweenNames[] = {"off", "auto", "fsr", "dlss"};
-            int g = 0;
-            for (int i = 0; i < 4; i++) if (proj["settings"]["frame_generation"].str("off") == betweenNames[i]) g = i;
-            if (ImGui::Combo("##frame_generation", &g, between, 4)) { Json s = proj["settings"]; s.set("frame_generation", std::string(betweenNames[g])); proj.set("settings", s); dirty = true; }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adds frames between the rendered ones, using motion and depth. DLSS needs a GeForce RTX 40 or newer, FSR works on most cards. Requires Direct3D 12 and the upscaler libraries.");
-            row("");
-            ImGui::Checkbox("Include upscaler libraries (+170 MB)", &o.upscalers); if (ImGui::IsItemHovered()) ImGui::SetTooltip("The libraries are placed in Engine/Upscalers. Without them, the game uses the built-in upscaler."); }
+        if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) {
+            row(fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers" / "nvngx_dlss.dll", ec) ? "DLSS, FSR, XeSS" : "FSR, XeSS");
+            ImGui::Checkbox("Include in the game (+170 MB)", &o.upscalers);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adds the files for upscaling and frame generation to Engine/Upscalers. Which one runs is up to the game: upscaling() and frame_generation() in a script, or a menu for the player. Without these files the game uses the built-in upscaler and no frame generation.");
+        }
     }
     ImGui::EndDisabled();
     // what was chosen stays with the project, however this window is closed

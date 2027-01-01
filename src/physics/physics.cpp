@@ -890,6 +890,13 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
             b.drift = b.drift * std::exp(-7 * h);
             const PxControllerCollisionFlags f = b.walker->move(vec(go * h), 0.0001f, h, PxControllerFilters());
             e->onGround = f & PxControllerCollisionFlag::eCOLLISION_DOWN;
+            // who walks against something hangs on its edge by a hair, and PhysX then does not say that there is ground: a look below the feet does
+            if (!e->onGround && e->vel.y <= 0 && e->vel.y > -1.5f) {
+                const PxExtendedVec3 foot = b.walker->getFootPosition();
+                const float r = std::max(0.02f, 0.5f * static_cast<PxCapsuleController*>(b.walker)->getRadius());
+                RayHit under;
+                if (ray(V3((float)foot.x, (float)foot.y + r + 0.02f, (float)foot.z), V3(0, -1, 0), 0.06f, r, e, under, false) && under.normal.y > 0.64f) e->onGround = true;
+            }
             if (e->onGround && e->vel.y < 0) e->vel.y = 0;
             if ((f & PxControllerCollisionFlag::eCOLLISION_UP) && e->vel.y > 0) e->vel.y = 0;
             const PxExtendedVec3 at = b.walker->getPosition();

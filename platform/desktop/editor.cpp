@@ -975,6 +975,10 @@ void Editor::frame(float dt) {
     if ((settingsAge += dt) > 3) { settingsAge = 0; saveSettings(); }             // not only at the end: the program may end badly
     lookAtFile();
     if (assetNotesAt < ImGui::GetTime()) { assetNotesAt = ImGui::GetTime() + 1; for (const std::string& s : assets::takeNotes()) log(s); }
+    // Space and Enter press the last button that was used, Play itself for one: never while the keyboard plays the game
+    if (play && !paused && gameHasKeys) ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+    else ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    gameHasKeys = false;                                                          // gameView() says so again
     shell.busy = play || exporting.valid() || (filmOn() && (room->playing || room->maker));
     if (startSoon > 0 && --startSoon == 0) startPlay();
     ImGuiIO& io = ImGui::GetIO();

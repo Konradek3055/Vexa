@@ -98,7 +98,7 @@ than the window has.
 | `"xess"` | Intel | most cards, Direct3D 12 |
 | `"gsr"` | Qualcomm | phones |
 
-The libraries lie in the folder `upscalers` beside the program; the export adds them to a game (*Include upscaler libraries*). What a computer does not have is replaced by the engine's own way.
+The libraries lie in the folder `upscalers` beside the program; the export adds them to a game (*FSR, XeSS: Include in the game*). What a computer does not have is replaced by the engine's own way.
 
 ## Frame generation
 

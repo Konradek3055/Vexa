@@ -1489,7 +1489,7 @@ void Engine::bind() {
         return Value::num(mostBetween ? mostBetween(n == "fsr" ? 1 : 2) : 0);
     });
     // shown_fps(): pictures that the window shows in a second, with those between the frames
-    def("shown_fps", [this](VM&, int, Value*, const KwArgs*) { return Value::num(shownFps); });
+    def("shown_fps", [this](VM&, int, Value*, const KwArgs*) { return Value::num(shownFps > 0 ? shownFps : countedFps); });
     // depth_of_field(distance, blur): what is that far away is sharp, the rest blurs; motion_blur(strength): 0 none, 0.5 as in films
     def("depth_of_field", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         const double f = num(vm, argc, a, 0, k, "distance", 5), b = num(vm, argc, a, 1, k, "blur", 0.5);
@@ -3001,6 +3001,10 @@ void Engine::frame(float step, int width, int height, const Input& from) {
     dt = std::max(0.0f, std::min(step, 0.1f)) * (editMode ? 1 : pace);
     time += dt;
     frameNo++;
+    // the picture rate for shown_fps(), where the platform does not count pictures made between the frames
+    countedTime += std::max(0.0f, step);
+    countedFrames++;
+    if (countedTime >= 0.5f) { countedFps = (float)countedFrames / countedTime; countedTime = 0; countedFrames = 0; }
     keysBefore = std::move(input.keysDown);
     // where there is no mouse the first finger is one, and it stays where it was lifted
     if (!in.mouse[0] && !in.mouse[1] && !in.mouse[2]) {

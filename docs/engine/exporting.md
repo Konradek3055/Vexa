@@ -21,9 +21,7 @@ vxengine --export windows|linux|android project.vxp [file] [--development|--rele
 | Files for (Android) | an `.apk` to install, an `.aab` for Google Play, or both |
 | Graphics on the phone (Android) | *Light*, *Advanced* or the same as on a PC; a script can change it with `phone_quality()` |
 | Files | one file, a folder, or by the size of the game |
-| Upscaling (Windows) | what the game starts with; a script can change it with `upscaling()` |
-| Frame generation (Windows) | off, automatic for the graphics card, FSR or NVIDIA DLSS: [Frame generation](rendering.md#frame-generation) |
-| Include upscaler libraries (Windows) | FSR and XeSS, and DLSS when Vexa was [built with it](../DLSS.md); about 170 MB |
+| DLSS, FSR, XeSS: include in the game (Windows) | adds FSR and XeSS, and DLSS when Vexa was [built with it](../DLSS.md); about 170 MB. The game says what runs: [`upscaling()`](rendering.md) and [`frame_generation()`](rendering.md#frame-generation), in a script or in a menu for the player |
 
 ## Development and release
 

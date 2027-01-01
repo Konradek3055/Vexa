@@ -725,6 +725,7 @@ void Editor::gameView(float dt) {
         Input in;
         const bool held = shell.hold && shell.hold(play->mouseLocked(), in.moveX, in.moveY);        // the game has the pointer
         in.relative = held;
+        gameHasKeys = held || ImGui::IsWindowFocused();
         if (held || hovered || ImGui::IsWindowFocused()) {
             struct K { ImGuiKey k; const char* n; } keys[] = {
                 {ImGuiKey_LeftArrow, "left"}, {ImGuiKey_RightArrow, "right"}, {ImGuiKey_UpArrow, "up"}, {ImGuiKey_DownArrow, "down"},
