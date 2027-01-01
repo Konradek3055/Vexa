@@ -232,6 +232,17 @@ void Editor::inspector() {
         }
         if (rem) { for (const char* k : {"effect", "effect_amount", "effect_size", "effect_speed", "effect_start", "effect_color"}) e.remove(k); ch = rebuildNeeded = true; }
     }
+    // ---- Undertow: a tank or a tap
+    const bool wet = !e["liquid"].str().empty();
+    if (wet) {
+        bool rem = false;
+        if (component("Liquid", "effect", &rem)) {
+            ch |= comboRow("Kind", e, "liquid", LIQUIDS, LIQUID_NAMES, 8, "water");
+            ch |= floatRow("Flow (litres/s)", e, "flow", 0, 0.1f, 0, 10000);
+            ImGui::TextDisabled("%s", e["flow"].num(0) > 0 ? T("Pours out of the lower side while the game runs.") : T("The box is full of it when the game starts."));
+        }
+        if (rem) { e.remove("liquid"); e.remove("flow"); ch = rebuildNeeded = true; }
+    }
     // ---- Look: shape or model
     bool isLight = !e["light"].str().empty();
     const bool isWater = e["model"].str().empty() && e["shape"].str() == "water";
@@ -482,6 +493,10 @@ void Editor::inspector() {
         if (ImGui::MenuItem("Trigger (event zone)", nullptr, false, !hasPhys)) { e.set("trigger", true); ch = true; }
         if (ImGui::MenuItem("Point light", nullptr, false, !isLight)) { e.set("light", "point"); e.set("light_color", "#fff1d6"); e.set("intensity", 2.0); e.set("range", 10.0); ch = rebuildNeeded = true; }
         if (ImGui::MenuItem("Spot light", nullptr, false, !isLight)) { e.set("light", "spot"); e.set("light_color", "#ffffff"); e.set("intensity", 3.0); e.set("range", 15.0); e.set("spot_angle", 40.0); ch = rebuildNeeded = true; }
+        if (ImGui::BeginMenu("Liquid", !wet)) {
+            for (int i = 0; i < 8; i++) if (ImGui::MenuItem(L(LIQUID_NAMES[i]))) { e.set("liquid", LIQUIDS[i]); ch = rebuildNeeded = true; }
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Effect", !gives)) {
             for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(EFFECT_NAMES[i]))) { e.set("effect", EFFECTS[i]); ch = rebuildNeeded = true; }
             ImGui::EndMenu();
@@ -657,6 +672,8 @@ void Editor::worldSettings() {
         }
         ch |= floatRow("Clouds", env, "clouds", 0, 0.01f, 0, 1);
         ch |= floatRow("Sky light intensity", env, "sky_light", 1, 0.01f, 0, 5);
+        ch |= floatRow("Vexa signature", env, "signature", 0, 0.01f, 0, 2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The characteristic light of Vexa: glow that keeps its color, rich color in bright light and cool shadows in warm light. 0 is a neutral image.");
     }
     if (component("Image", "image")) {
         ch |= floatRow("Exposure", env, "exposure", 1, 0.01f, 0.1f, 8);
@@ -691,6 +708,26 @@ void Editor::worldSettings() {
         ch |= floatRow("Motion blur", env, "motion_blur", 0, 0.01f, 0, 1);
         ch |= floatRow("Aperture", env, "focus_blur", 0, 0.01f, 0, 1);
         if (env["focus_blur"].num(0) > 0) ch |= floatRow("Focus distance (m)", env, "focus", 5, 0.05f, 0.1f, 1000);
+    }
+    if (component("Afterglow", "light")) {
+        // light that bounces; what stays at its usual value is not written down
+        Json g = env["afterglow"].isObj() ? env["afterglow"] : Json::object();
+        static const char* const names[] = {"auto", "off", "low", "medium", "high", "ultra"};
+        static const char* const shown[] = {"Automatic (by quality)", "Off", "Low", "Medium", "High", "Ultra"};
+        int at = 0;
+        for (int i = 0; i < 6; i++) if (g["quality"].str("auto") == names[i]) at = i;
+        bool other = false;
+        label("Bounced light");
+        if (ImGui::BeginCombo("##afterglow", T(shown[at]))) {
+            for (int i = 0; i < 6; i++) if (ImGui::Selectable(L(shown[i]), i == at)) { if (i) g.set("quality", std::string(names[i])); else g.remove("quality"); other = true; }
+            ImGui::EndCombo();
+        }
+        other |= floatRow("Light strength", g, "strength", 1, 0.01f, 0, 2);
+        other |= floatRow("Distance", g, "distance", 1, 0.01f, 0.25f, 4);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("1: light is remembered 64 m around the camera. More reaches farther and is coarser, less is finer: for rooms 0.5.");
+        other |= floatRow("Response speed", g, "speed", 0.5f, 0.01f, 0, 1);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How quickly bounced light follows what changes. Lower is calmer.");
+        if (other) { if (g.size()) env.set("afterglow", g); else env.remove("afterglow"); ch = true; }
     }
     if (component("Cinematic effects", "film")) {
         // everything of a camera and a film at once; each can be changed or taken away afterwards

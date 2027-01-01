@@ -163,7 +163,7 @@ void Editor::finder() {
             rebuild(); snapshot();
         }});
     }
-    page("General", SettingsPage::General); page("Graphics", SettingsPage::Graphics); page("Scene", SettingsPage::Scene); page("Scripts", SettingsPage::Scripts); page("Keyboard and mouse", SettingsPage::Keys);
+    page("General", SettingsPage::General); page("Graphics", SettingsPage::Graphics); page("Scene", SettingsPage::Scene); page("Scripts", SettingsPage::Scripts); page("Keyboard and mouse", SettingsPage::Keys); page("Asset library", SettingsPage::Library); page("Signing", SettingsPage::Signing);
     for (const char* w : {"Hierarchy", "Inspector", "World", "Project", "Console", "Scripts", "Animation", "Graphs", "Profiler"}) if (!filmOn() || (strcmp(w, "Scripts") && strcmp(w, "Animation") && strcmp(w, "Graphs") && strcmp(w, "Profiler")))
         act("scene", w, [this, w] { if (shell.phone) sheet = w; else ImGui::SetWindowFocus(W(w)); }, T("Window"));
     // objects by their name, and by what they are made of: shape, model, tag, body, pictures, scripts

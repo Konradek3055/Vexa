@@ -60,7 +60,7 @@ The names follow the functions of the [reference](reference.md#sky-light-and-wea
 | Sky | `real_sky` `dust` `clouds` `sky_top` `sky_bottom` `sky_picture` `sky_turn` `sky_power` `sky_sun` `sky_ground` `sky_ground_size` `sky_light` |
 | Light | `sun` `sun_color` `sun_power` `sun_disc` `ambient` `local_light` `shadows` `shadow_size` |
 | Air and weather | `fog` (`[color, near, far]` or `null`) `haze` `haze_falloff` `haze_level` `rain` `wet` `weathering` `weathering_amount` `weathering_scale` |
-| Picture | `exposure` `auto_exposure` `tone` `contrast` `saturation` `grain` `look` `look_power` `bloom` `bloom_threshold` `vignette` `ssao` `reflections` `surface_life` `flare` `streaks` `fringe` `halation` `focus` `focus_blur` `motion_blur` |
+| Picture | `signature` `afterglow` (an object: `quality` `strength` `distance` `speed`) `exposure` `auto_exposure` `tone` `contrast` `saturation` `grain` `look` `look_power` `bloom` `bloom_threshold` `vignette` `ssao` `reflections` `surface_life` `flare` `streaks` `fringe` `halation` `focus` `focus_blur` `motion_blur` |
 | Anti-aliasing | `smoothing` `smoothing_level` `sharpness` |
 | Other | `gravity` `camera` `screen_width` |
 

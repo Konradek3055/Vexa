@@ -3,7 +3,7 @@
 //   vxengine --play project.vxp|game.vx    the game alone in a window (F11 full screen, Esc quits)
 //   vxengine --test project.vxp [--frames 300] [--shot test.png] [--keys right,space]
 //                                          runs without showing a window, prints JSON (errors, log, screenshot)
-//   vxengine --export windows|linux|android project.vxp [file]   a finished game in one file
+//   vxengine --export windows|linux|android project.vxp [file] [--development|--release] [--certificate fingerprint]   a finished game
 //   vxengine --api [project.vxp]           JSON commands on the input (one per line) – for AI and tools
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
@@ -47,6 +47,7 @@
 #include "settings.h"
 #include "screen.h"
 #include "logo.h"
+#include "devtools.h"
 #include "launch.h"
 
 #ifdef _WIN32
@@ -174,6 +175,7 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
     SceneAssets own;
     Engine eng;
     eng.setTouchUi(false);
+    eng.developing = !game || look.development;
     eng.setAssetReader(game ? game->read : project::folderReader(path));
     eng.setSaves(savesFolder(look.package));
     eng.setDownloads(savesFolder(look.package) + "/downloads", [](const std::string& u, std::string& o, uint64_t m) { return fetch(u, o, m); });
@@ -217,6 +219,18 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         const gpu::Between b = by == "dlss" || (by == "auto" && dev->most(gpu::Between::DLSS)) ? gpu::Between::DLSS : gpu::Between::FSR;
         if (const int most = dev->most(b)) eng.betweenFrames((int)b, std::clamp((int)proj["settings"]["frame_generation_times"].num(2), 2, most));
     }
+    std::unique_ptr<DevTools> tools;
+    if (look.development && game) {
+        // beside the game when that folder can be written, else with its saves
+        const fs::path beside = fs::u8path(exporter::selfPath()).parent_path() / "Development";
+        std::error_code no;
+        fs::create_directories(beside, no);
+        bool writes = !no;
+        if (writes) { const fs::path probe = beside / "log.txt"; writes = (bool)std::ofstream(probe, std::ios::binary | std::ios::app); }
+        tools = std::make_unique<DevTools>(writes ? utf8(beside) : savesFolder(look.package) + "/development", look.title, look.version, *dev);
+        if (!loadError.empty()) tools->say(loadError);
+    }
+    float gameMs = 0, drawMs = 0;
     long long picturesSeen = 0;
     double picturesTime = 0;
     auto last = std::chrono::steady_clock::now();
@@ -274,15 +288,25 @@ static int runPlay(const std::string& path, gpu::Api want, const exporter::Carri
         }
         readSticks(in);
         if (fbw > 0 && fbh > 0) {
+            const auto t0 = std::chrono::steady_clock::now();
             eng.frame(dt, fbw, fbh, in);
+            const auto t1 = std::chrono::steady_clock::now();
+            if (tools) {
+                const bool ctrl = glfwGetKey(win, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(win, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+                if (ctrl && just(GLFW_KEY_F1)) tools->nextPage();
+                if (ctrl && just(GLFW_KEY_F2)) tools->record();
+                if (ctrl && just(GLFW_KEY_F3)) tools->report(eng, r);
+                tools->frame(eng, r, dt, gameMs, drawMs);
+            }
+            gameMs = std::chrono::duration<float, std::milli>(t1 - t0).count();
             dev->resize(fbw, fbh);
             r.follow(eng.frameData(), view);
             r.pace(dt, keep);
             dev->between((gpu::Between)eng.frameData().between, eng.frameData().betweenTimes);
             if ((picturesTime += dt) > 0.5) { const long long n = dev->shownPictures(); if (n >= picturesSeen) eng.shownFps = (float)((double)(n - picturesSeen) / picturesTime); picturesSeen = n; picturesTime = 0; }
-            if (dev->begin()) { r.draw(view, own, eng.frameData(), eng.meshes(), eng.textures(), dev->backbuffer()); dev->end(true); }
+            if (dev->begin()) { const auto t2 = std::chrono::steady_clock::now(); r.draw(view, own, eng.frameData(), eng.meshes(), eng.textures(), dev->backbuffer()); drawMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t2).count(); dev->end(true); }
         } else glfwWaitEventsTimeout(0.1);
-        for (auto& m : dev->messages) fprintf(stderr, "Graphics: %s\n", m.c_str());
+        for (auto& m : dev->messages) { fprintf(stderr, "Graphics: %s\n", m.c_str()); if (tools) tools->say("Graphics: " + m); }
         dev->messages.clear();
         for (; shown < eng.log().size(); shown++) printf("%s\n", eng.log()[shown].c_str());
         eng.takeAudio();
@@ -563,14 +587,24 @@ int main(int argc, char** argv) {
         // --export windows|linux|android project.vxp [file]
         const std::string to = args.size() > 1 ? args[1] : "";
         const exporter::Target t = to == "windows" ? exporter::Target::Windows : to == "linux" ? exporter::Target::Linux : exporter::Target::Android;
+        int kind = -1;
+        std::string certificate;
+        for (size_t i = 2; i < args.size();) {
+            if (args[i] == "--development" || args[i] == "--release") { kind = args[i] == "--development"; args.erase(args.begin() + (long)i); }
+            else if (args[i] == "--certificate" && i + 1 < args.size()) { certificate = args[i + 1]; args.erase(args.begin() + (long)i, args.begin() + (long)i + 2); }
+            else i++;
+        }
         Json proj;
-        std::string err;
-        if (args.size() < 3 || (to != "windows" && to != "linux" && to != "android")) err = "Usage: vxengine --export windows|linux|android project.vxp [file]";
+        std::string err, said;
+        if (args.size() < 3 || (to != "windows" && to != "linux" && to != "android")) err = "Usage: vxengine --export windows|linux|android project.vxp [file] [--development|--release] [--certificate fingerprint]";
         else if (project::load(args[2], proj, err)) {
-            const exporter::Options o = exporter::Options::of(proj);
+            exporter::Options o = exporter::Options::of(proj);
+            if (kind >= 0) o.development = kind;
+            o.certificate = certificate;
             const std::string out = args.size() > 3 ? args[3] : utf8(fs::absolute(fs::u8path(args[2]), ec).parent_path() / "build" / fs::u8path(exporter::fileName(t, o)));
             std::pair<std::string, uint64_t> made;
-            err = exporter::run(t, o, proj, args[2], exporter::players(utf8(fs::u8path(exporter::selfPath()).parent_path())), signingKeyFile(), out, &made);
+            err = exporter::run(t, o, proj, args[2], exporter::players(utf8(fs::u8path(exporter::selfPath()).parent_path())), signingKeyFile(), out, &made, &said);
+            if (!said.empty()) fprintf(stderr, "%s\n", said.c_str());
             if (err.empty()) { printf("%s\n", made.first.c_str()); return 0; }
         }
         fprintf(stderr, "%s\n", err.c_str());

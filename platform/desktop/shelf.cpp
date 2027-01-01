@@ -5,6 +5,8 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
+#include <chrono>
+#include <future>
 
 #include "../../src/core/sign.h"
 #include "../../src/engine/assets.h"
@@ -90,9 +92,11 @@ std::string download(const Item& i, const std::string& to, std::atomic<uint64_t>
     return err;
 }
 
-std::string fetchAll(const std::string& to, const std::string& kind, Fetching& p) {
+std::string fetchAll(const std::string& to, const std::string& kind, Fetching& p) { return fetchKinds(to, kind.empty() ? std::vector<std::string>{"material", "model", "sky"} : std::vector<std::string>{kind}, p); }
+
+std::string fetchKinds(const std::string& to, const std::vector<std::string>& kinds, Fetching& p) {
     std::vector<const Item*> all;
-    for (const Item& i : items()) if (kind.empty() || i.kind == kind) { all.push_back(&i); p.of += (uint64_t)i.bytes; }
+    for (const Item& i : items()) if (std::count(kinds.begin(), kinds.end(), i.kind)) { all.push_back(&i); p.of += (uint64_t)i.bytes; }
     if (all.empty()) return "The list of the library is missing in this installation.";
     std::atomic<size_t> next{0};
     std::mutex m;
@@ -107,6 +111,49 @@ std::string fetchAll(const std::string& to, const std::string& kind, Fetching& p
     });
     for (auto& x : t) x.join();
     return err;
+}
+
+namespace {
+struct Getter {
+    Fetching now;
+    std::future<std::string> work;
+    std::string error;
+    std::chrono::steady_clock::time_point looked{};
+    std::vector<Pack> packs;
+    ~Getter() { now.stop = true; if (work.valid()) work.wait(); }
+} getter;
+}  // namespace
+
+const std::vector<Pack>& packs(bool again) {
+    const auto t = std::chrono::steady_clock::now();
+    if (!again && !getter.packs.empty() && t - getter.looked < std::chrono::seconds(2)) return getter.packs;
+    getter.looked = t;
+    std::vector<Pack> all = {{"material", "Materials"}, {"model", "Models"}, {"sky", "Skies"}};
+    for (const Item& i : items()) for (Pack& p : all) if (i.kind == p.kind) {
+        p.bytes += (uint64_t)i.bytes; p.count++;
+        if (!folderOf(i).empty()) { p.here += (uint64_t)i.bytes; p.have++; }
+    }
+    return getter.packs = all;
+}
+
+void get(const std::vector<std::string>& kinds) {
+    if (getter.work.valid() && getter.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    getter.now.got = getter.now.of = 0;
+    getter.now.stop = false;
+    getter.error.clear();
+    getter.work = std::async(std::launch::async, [kinds] { return fetchKinds(userLibrary(), kinds, getter.now); });
+}
+void stopGetting() { getter.now.stop = true; }
+float getting(std::string& error) {
+    if (getter.work.valid() && getter.work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { getter.error = getter.work.get(); packs(true); }
+    error = getter.error;
+    if (!getter.work.valid()) return -1;
+    return std::clamp(getter.now.of ? (float)((double)getter.now.got / (double)getter.now.of) : 0.0f, 0.0f, 1.0f);
+}
+void removePack(const std::string& kind) {
+    std::error_code ec;
+    for (const Item& i : items()) if (i.kind == kind) fs::remove_all(fs::u8path(userLibrary()) / fs::u8path(i.id), ec);
+    packs(true);
 }
 
 std::string place(const Item& i, Json& proj, const std::string& projectPath, std::string& name) {

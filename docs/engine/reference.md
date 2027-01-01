@@ -153,6 +153,8 @@ A field that nobody has set reads as the usual value below. Those that depend on
 | **Water** (`spawn("water")`) | | |
 | `waves`, `wave_length`, `wave_dir` | 0.25, 9, 35 | height, length and direction |
 | `foam`, `clear` | 0.8, 4 | foam at the shore; how many metres deep one can see |
+| `wake` (of any object) | 1 for bodies, else 0 | how strongly it stirs the water that it moves through |
+| `liquid`, `flow` | –, 0 | the object is full of this liquid at the start; with `flow`, litres in a second, it pours out of its lower side |
 | **Effect** | | |
 | `effect` | – | `smoke` `steam` `fire` `dust` `burnout` `sparks` `embers` `explosion` `impact` |
 | `effect_amount`, `effect_size`, `effect_speed`, `effect_color`, `effect_start` | 1, 1, 1, –, 0 | 0 is off; `effect_start`: seconds until it begins |
@@ -179,6 +181,10 @@ A field that nobody has set reads as the usual value below. Those that depend on
 | `sky(top, bottom)`, `background(color)` | a simple sky of two colours, or one |
 | `sky_picture(file, turn=0, power=1, ground=0, size=40, sun=True)` | a panorama (`.hdr` or a picture twice as wide as high) as the sky and the light; `ground`: the height at which it was taken |
 | `ambient(color)`, `sky_light(strength=1)` | light in the shadows; how much light the sky gives |
+| `signature(strength=1)` | the engine's own way with light, 0–2; 0 is the neutral picture. New projects have 1 |
+| `afterglow(quality, strength=1, distance=1, speed=0.5)` | light that bounces, with rays and without: `auto` `off` `low` `medium` `high` `ultra`; [what they mean](systems.md#afterglow-dynamic-lighting). Returns the quality |
+| `phone_quality(tier)` | what a phone draws: `light`, `advanced` (bounced light, finer) or `pc` (all that a PC draws: it gets hot, ask the player first). Returns it; changes nothing on a PC |
+| `development()` | `True` in the editor and in a game that was exported as a development build |
 | `clouds(amount=0.5)` | 0 to 1 |
 | `fog(color, near=30, far=120)`, `fog(None)` | fog between two distances; none |
 | `haze(density=0.01, falloff=0.15, level=0, far=False)` | air with shafts of light; `falloff`: thinner with the height above `level`; `far=True` also for what is kilometres away |
@@ -216,6 +222,7 @@ A field that nobody has set reads as the usual value below. Those that depend on
 | Function | |
 |---|---|
 | `burst(effect, x, y, z, size=1, amount=1, speed=1, seconds=0.3, color=None)` | smoke, fire or an explosion once, without an object. The names are those of the field `effect` |
+| `particle_effect(name, rate=50, count=0, life=(1, 2), shape="point", speed=(1, 2), gravity=0, turbulence=0, collide=False, size=0.1, color="white", …)` | an effect of your own, for `spawn()`, the field `effect` and `burst()`. See [Effects of your own](models.md#effects-of-your-own) |
 | `emit(x, y, z, count=20, color, color2, speed=4, life=0.8, size=0.25, gravity=0.3, spread=1, dx=0, dy=1, dz=0)` | simple particles from `color` to `color2`; `spread=0` flies in the direction `dx, dy, dz` |
 
 ## Terrain, water and large worlds
@@ -224,12 +231,16 @@ A field that nobody has set reads as the usual value below. Those that depend on
 |---|---|
 | `terrain(size=200, height=25, seed=1, rough=0.4, island=False, detail=129, sea=None, grass=1, grass_height=0.45, grass_color=None, layers=None)` | hills from a number; `height=0` is flat. At most 16 in a game |
 | `ground_height(x, z, default=0)` | the height of the highest terrain there |
+| `ripple(x, z, radius=0.5, strength=0.15, foam=0)` | presses on the water at a place: rings run away from there |
+| `liquid_fill(liquid, x, y, z, width=1, height=1, depth=1)`, `liquid_pour(liquid, x, y, z, flow=5, dx=0, dy=-1, dz=0, speed=1, wide=0.1)` | a block of water, oil, honey, milk, lava …, drop by drop; a stream in this frame, in litres a second. See [Undertow](systems.md#undertow-liquids) |
+| `liquid_amount(x, y, z, width=1, height=1, depth=1, liquid=None)`, `liquid_drain(…)` | the litres in a box; takes them away |
+| `liquid(name, density=1000, thick=0.02, color, clear=4, milky=0, glow=0, foam=1, …)`, `liquid_detail(apart=0.07, most=40000)` | a liquid of your own; how fine the drops are and how many there may be |
 | `water_height(x, z)` | the surface of the water with its waves, or `None` |
 | `ground_look(texture, size=3)` | a photograph of the ground from a step away, for models with the field `ground` |
 | `cover(picture, x, z, tile=128, near, far, heights=[0], detail=1000, reach=6000, shadow=True)` | fills a country with models, a tile for each pixel of a picture. See [Large worlds](worlds.md#a-country-from-one-picture) |
 | `cover_glow(strength=1)` | the lit windows and street lamps of `cover()` and `stream_world()` |
 | `stream_world(folder, y=0, reach=60000, detail=1, houses=6000, walls, windows, towers, tower_windows, wall_size=12, woods=False, lamps=False, shadow=True, light=1, color=None, keep_out=[], wait=False)` | a ground larger than the memory, with houses. `False`: there is no such folder |
-| `stream_state()` | `{"ready", "waiting", "memory"}`: tiles, tiles that are read, megabytes |
+| `stream_state()` | `{"ready", "waiting", "memory", "coarse"}`: tiles, tiles that are read, megabytes, and how many of the finest tiles show a coarser picture for now |
 | `stream_map(x, y, w, h, at_x, at_z, metres=20000)` | the same ground as a map in 2D |
 | `world_origin(x, z)` | where zero lies in a world of hundreds of kilometres |
 

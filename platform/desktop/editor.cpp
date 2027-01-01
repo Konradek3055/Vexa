@@ -741,6 +741,7 @@ void Editor::startPlay() {
     play->setTouchUi(false);
     play->traceVisual(true);
     play->setAssetReader(reader());
+    play->developing = true;
     play->setSaves(savesFolder(exporter::Options::of(proj).package));
     play->setDownloads(savesFolder(exporter::Options::of(proj).package) + "/downloads", [](const std::string& u, std::string& o, uint64_t m) { return fetch(u, o, m); });
     std::string e = play->loadProject(proj, false, sceneName);
@@ -858,6 +859,7 @@ void Editor::dropFiles(const std::vector<std::string>& files) {
         std::string ext = assets::ext(f);
         if (ext == "vxp") { openProject(f); return; }
         if (ext == "vxplugin") { installPlugin(f); continue; }
+        if (isKeyFile(f)) { takeKeyFile(f, false); settingsPage->open(SettingsPage::Signing); showSettings = true; continue; }
         if (ext == "vx") {
             std::ifstream in(f, std::ios::binary);
             std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -1137,6 +1139,10 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Terrain")) newTerrain();
         if (ImGui::MenuItem("Water")) newWater();
         if (ImGui::MenuItem("Decal")) newDecal();
+        if (ImGui::BeginMenu("Liquid")) {
+            for (int i = 0; i < 8; i++) if (ImGui::MenuItem(L(LIQUID_NAMES[i]))) addEntity(project::newLiquid(proj, LIQUIDS[i]));
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Effect")) {
             for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(EFFECT_NAMES[i]))) addEntity(project::newEffect(proj, EFFECTS[i]));
             ImGui::EndMenu();
@@ -1342,7 +1348,7 @@ void Editor::toolbar() {
 
 void Editor::applyQuality(int level) {
     Quality q = Quality::of(std::clamp(level, 0, 3));
-    if (shell.phone) q = q.forPhone();
+    if (shell.phone) q = q.forPhone(renderer.phoneTier = std::clamp((int)settings()["phone_tier"].num(0), 0, 2));
     if (dev.caps().software && shell.phone) q.scale = 0.35f;
     renderer.setQuality(q);
 }
@@ -1540,6 +1546,10 @@ void Editor::hierarchy() {
         if (ImGui::MenuItem("Terrain")) newTerrain();
         if (ImGui::MenuItem("Water")) newWater();
         if (ImGui::MenuItem("Decal")) newDecal();
+        if (ImGui::BeginMenu("Liquid")) {
+            for (int i = 0; i < 8; i++) if (ImGui::MenuItem(L(LIQUID_NAMES[i]))) addEntity(project::newLiquid(proj, LIQUIDS[i]));
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Effect")) {
             for (int i = 0; i < 9; i++) if (ImGui::MenuItem(L(EFFECT_NAMES[i]))) addEntity(project::newEffect(proj, EFFECTS[i]));
             ImGui::EndMenu();

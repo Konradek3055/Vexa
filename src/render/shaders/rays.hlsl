@@ -5,9 +5,12 @@
 #define SKY(dir, blur) (Cube.SampleLevel(Clamp, dir, blur).rgb * SkyBottom.w)
 #include "raylib.hlsl"
 #include "probes.hlsl"
+#include "memory.hlsl"
 
 Texture2D Bounced : PASS(6);            // the light of the last frame, smoothed; a: how far the rays went
 TextureCube Around : PASS(8);
+Texture2D Falls : PASS(2);              // the light that is remembered (memory.hlsl), where Remembers says so; C and D: its boxes
+static bool Remembers = false;
 
 /** The plain side of the surface at a pixel, without bumps, round edges and smooth shading: rays that begin on the wrong side of it would be in the wall beside. Of both neighbours the one counts that
     lies nearer to the pixel. n: what it is shaded with, where the depth says nothing. */
@@ -27,8 +30,10 @@ float3 outOf(float3 dir, float3 face) { const float d = dot(dir, face); return d
 /** Light that leaves a point that a ray has hit, towards the ray. */
 float3 lightFrom(RayHit h, float3 p, float3 dir, float seed, bool deep) {
     const float3 l = straightLight(h, p, seed);
-    // the light all around it: what this frame's picture knows, else what the points in the air remember, else a guess
-    float3 around = probeLight(p, h.n, h.n, -dir, h.t, Around.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.25);
+    // the light all around it: what this frame's picture knows, else what is remembered of this very surface, else what the points in the air remember, else a guess
+    float4 known = 0.0;
+    if (Remembers) known = fallsOn(Falls, C, D, p, h.n, float2(seed * 977.0, seed * 3571.0), 0.0);
+    float3 around = known.a > 0.5 ? known.rgb : probeLight(p, h.n, h.n, -dir, h.t, Around.SampleLevel(Clamp, h.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.25);
     if (deep) {
         const float4 c = mul(ViewProjStill, float4(p, 1.0));
         const float2 uv = toUv(c.xy / c.w);
@@ -105,13 +110,19 @@ float4 lampRayPs(Full i) : SV_Target {
     return float4(whole > 1e-7 ? seen / whole : 1.0, hidden > 0.0 ? soft / hidden / 0.0095 : 0.0, 0, 0);
 }
 
+#define EMBERS Lights
+bool hidden(float3 p, float3 n, float3 to, float far) { return blocked(p + n * 0.02, to, far); }
+#include "embers.hlsl"
+
 /** One ray from every second pixel, into the half space over it. A.x: 1 when there is a last frame. */
-float4 bouncePs(Full i) : SV_Target {
+float4 bounceByRays(Full i) {
     i.uv = pixelAt(i.uv);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     if (d0 <= 0.0) return 0.0;
     const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
     const float2 u = spread(i.pos.xy, Look.w);
+    Remembers = B.w > 0.5;
+    Gap = E.xy;
     float3 t, b;
     frameOf(n, t, b);
     const float s = sqrt(u.y), phi = u.x * 2.0 * PI, dist = distanceOf(d0);
@@ -152,6 +163,14 @@ float4 bouncePs(Full i) : SV_Target {
     const float limit = (A.w > 0.5 ? 24.0 : 6.0) / max(Look.x, 0.05), y = luma(l);      // a film takes the average of many pictures: it may be brighter there
     if (y > limit) l *= limit / y;                                  // a rare very bright ray would leave a spot for many frames
     return float4(clean(l), h.t < 0.0 ? 40.0 : min(h.t, 40.0));
+}
+
+float4 bouncePs(Full i) : SV_Target {
+    float4 l = bounceByRays(i);
+    const float2 uv = pixelAt(i.uv);
+    const float d0 = T0.SampleLevel(Point, uv, 0).r;
+    if (B.w > 0.5 && d0 > 0.0 && emberCount(E.w) > 0) l.rgb += emberLight(worldAt(uv, d0), normalize(T1.SampleLevel(Point, uv, 0).xyz), chance(i.pos.xy, Look.w, 5).x, E.w);
+    return l;
 }
 
 /** Reflections: what the screen shows, and a ray for the rest. T0 depth, T1 normals and roughness, T2 the last picture. */
@@ -237,8 +256,9 @@ float4 hazeRayPs(Full i) : SV_Target {
         const float dens = Fog2.y * exp(-max(w.y - Fog2.w, 0.0) * Fog2.z), keep = exp(-dens * dt);
         if (dens * dt < 1e-6) continue;
         float3 l = around;
-        if (known) l = probeLight(w, -dir, 0.0, -dir, s, around / 0.32) * 0.32;
-        if (sunny && !blocked(w, sun, 300.0)) l += SunColor.rgb * phase * cloudShade(w);
+        if (B.x > 0.5) l = airShows(Falls, w, i.pos.xy, k, around);
+        else if (known) l = probeLight(w, -dir, 0.0, -dir, s, around / 0.32) * 0.32;
+        if (sunny && !blocked(w, sun, 300.0)) l += SunColor.rgb * sunTintAir(SunTint, w) * phase * cloudShade(w);
         float sum = 0.0, stop = 0.12;
         uint mask = 2;
         float3 best = 0.0, to = 0.0;
@@ -368,4 +388,91 @@ float4 probeSeenPs(Full i) : SV_Target {
     const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
     const float3 face = faceAt(i.uv, w, n);
     return float4(probeLight(w, n, face, normalize(CamPos.xyz - w), distanceOf(d0), Around.SampleLevel(Clamp, n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.4), 40.0);
+}
+
+struct Kept { float4 light : SV_Target0; float4 looks : SV_Target1; float4 falls : SV_Target2; };
+Texture2D OldLight : PASS(3);
+Texture2D OldLooks : PASS(9);
+/** The light that is remembered, filled by rays: exact also where nobody has looked. As rememberPs in bounce.hlsl, without the picture: a short ray finds the surface in a cell, a long one what shines on it. A.z 1 the memory begins anew. */
+Kept rememberRayPs(Full i) {
+    Kept o;
+    Gap = E.xy;
+    const int2 px = int2(i.pos.xy);
+    const int which = px.x >= 512 ? 1 : 0, x = px.x & 511, frame = (int)fmod(Look.w, 4096.0);
+    const Box box = boxOf(which ? D : C, which);
+    const int3 t = int3(x & 63, px.y & 63, (x >> 6) + (px.y >> 6) * 8), local = (t - box.first) & 63;
+    o.light = OldLight.Load(int3(px, 0));
+    o.looks = OldLooks.Load(int3(px, 0));
+    o.falls = Falls.Load(int3(px, 0));
+    const float mark = markOf(box, local);
+    const bool fresh = A.z > 0.5 || abs(o.looks.w - mark) > 0.5;
+    if (fresh) { o.light = 0.0; o.falls = 0.0; o.looks = float4(0.0, 0.0, 0.0, mark); }
+    o.looks.w = mark;
+    const float3 middle = box.low + (float3(local) + 0.5) * box.gap;
+    const bool solid = o.light.a > 0.5;
+    float3 at = 0.0, n = 0.0;
+    bool met = false;
+    // every fourth cell in a frame; near the camera and where something is known twice as often
+    if (fresh || ((px.x + px.y * 3 + frame) & (solid ? 1 : 3)) == 0) {
+        const float3 c = dice(px, Look.w, 3), d = dice(px, Look.w, 7);
+        float3 from, dir;
+        float len;
+        if (solid && c.z < 0.75) { from = middle + o.looks.xyz * (box.gap * (0.3 + c.z)) + (d - 0.5) * box.gap * 0.7; dir = -o.looks.xyz; len = box.gap * 2.0; }
+        else {
+            const float up = d.x * 2.0 - 1.0, side = sqrt(max(1.0 - up * up, 0.0));
+            from = middle + (c - 0.5) * box.gap; dir = float3(cos(d.y * 2.0 * PI) * side, up, sin(d.y * 2.0 * PI) * side); len = box.gap * 1.2;
+        }
+        RayHit h = trace(from, dir, len);
+        const float3 p = from + dir * h.t;
+        if (h.t >= 0.0 && !h.back && all(int3(floor((p - box.low) / box.gap)) == local)) {
+            if (h.lamp) h.emissive = 0.0;
+            const float3 l = clean(h.emissive + h.base * (straightLight(h, p, d.z) + (manyOf(o.falls.a) > 0.5 ? o.falls.rgb : 0.0)));
+            const float share = solid ? lerp(0.15, 0.45, E.z) : 1.0;
+            o.light = float4(lerp(o.light.rgb, l, share), 1.0);
+            o.looks.xyz = normalize(lerp(o.looks.xyz, h.n, share) + 1e-5);
+            at = p; n = h.n; met = true;
+        } else if (h.t < 0.0) o.light.a = solid ? o.light.a * (c.z < 0.75 ? 0.94 : 0.995) : -1.0;
+    }
+    if (o.light.a <= 0.5) {
+        if (o.falls.a > 0.0) o.falls = 0.0;
+        if (A.w < 0.5 || ((px.x + px.y * 3 + frame) & 3) != 0) return o;
+        const float3 u = dice(px, Look.w, 5), from = box.low + (float3(local) + dice(px, Look.w, 6)) * box.gap;
+        const float up = u.x * 2.0 - 1.0, side = sqrt(max(1.0 - up * up, 0.0));
+        const float3 dir = float3(cos(u.y * 2.0 * PI) * side, up, sin(u.y * 2.0 * PI) * side);
+        RayHit h = trace(from, dir, 120.0);
+        if (h.t >= 0.0 && h.back) return o;
+        if (h.lamp) h.emissive = 0.0;
+        float3 l;
+        if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 1.5).rgb * Ambient.rgb * SkyBottom.w;
+        else {
+            const float4 known = fallsOn(Falls, C, D, from + dir * h.t, h.n, i.pos.xy, Look.w);
+            l = h.emissive + h.base * (straightLight(h, from + dir * h.t, u.z) + (known.a > 0.5 ? known.rgb : 0.0));
+        }
+        const float limit = 12.0 / max(Look.x, 0.05), y = luma(l), many = min(manyOf(o.falls.a) + 1.0, lerp(31.0, 12.0, E.z));
+        if (y > limit) l *= limit / y;
+        o.falls = float4(lerp(o.falls.rgb, clean(l + emberLight(from, 0.0, dice(px, Look.w, 9).x, E.w)), 1.0 / many), packAir(many, mark));
+        return o;
+    }
+    if (!met) return o;                                             // from the surface itself, never from a place that may lie behind another
+    const float3 u = dice(px, Look.w, 11);
+    float3 a, b;
+    frameOf(n, a, b);
+    const float s = sqrt(u.y), phi = u.x * 2.0 * PI;
+    const float3 dir = normalize(a * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(max(1.0 - u.y, 0.0)));
+    const float3 from = at + n * 0.015;
+    RayHit h = trace(from, dir, 120.0);
+    if (h.lamp) h.emissive = 0.0;
+    if (h.t >= 0.0 && h.back) return o;
+    float3 l;
+    if (h.t < 0.0) l = Cube.SampleLevel(Clamp, dir, 1.5).rgb * Ambient.rgb * SkyBottom.w;
+    else {
+        const float3 p = from + dir * h.t;
+        const float4 known = fallsOn(Falls, C, D, p, h.n, i.pos.xy, Look.w);
+        l = h.emissive + h.base * (straightLight(h, p, u.z) + (known.a > 0.5 ? known.rgb : 0.0));
+    }
+    const float limit = 12.0 / max(Look.x, 0.05), y = luma(l), many = min(manyOf(o.falls.a) + 1.0, lerp(31.0, 12.0, E.z));
+    if (y > limit) l *= limit / y;
+    l += emberLight(from, n, dice(px, Look.w, 9).x, E.w);
+    o.falls = float4(lerp(o.falls.rgb, clean(l), 1.0 / many), packFall(many, mark, o.looks.xyz));
+    return o;
 }

@@ -189,12 +189,40 @@ bool Engine::waterAt(float x, float z, float& y) const {
         if (!any || h > y) y = h;
         any = true;
     }
+    if (any) y += small.at(x, z);
     return any;
 }
 
 /** Pushes up what is under water, and slows it down there. */
 void Engine::water(float step) {
     const bool any = std::any_of(ents.begin(), ents.end(), [](const auto& e) { return !e->dead && e->mesh == MESH_WATER && e->model < 0; });
+    if (any) {
+        small.follow(fd.camPos.x, fd.camPos.z);
+        // what moves through the surface pushes it: at the bow up, behind it a hole that closes, and foam where it is fast
+        for (auto& up : ents) {
+            Entity* e = up.get();
+            if (e->dead || e->mesh == MESH_WATER || e->trigger || e->wake == 0 || (e->wake < 0 && (e->body == 0 || e->body == 2))) continue;
+            const double since = time - e->wasWhen;
+            const V3 was = e->wasAt;
+            e->wasAt = e->pos; e->wasWhen = time;
+            if (!(since > 1e-4 && since < 0.2)) continue;
+            const V3 move = (e->pos - was) * (float)(1 / since);
+            const float fast = std::sqrt(move.x * move.x + move.z * move.z), fall = std::fabs(move.y);
+            if (!std::isfinite(fast + fall) || (fast < 0.15f && fall < 0.3f) || fast > 120) continue;
+            const V3 away = e->pos - fd.camPos;
+            if (std::max(std::fabs(away.x), std::fabs(away.z)) > Ripples::N * Ripples::CELL * 0.5f + 20) continue;
+            const V3 lo = e->aabbMin(), hi = e->aabbMax();
+            float y;
+            if (!waterAt(e->pos.x, e->pos.z, y) || y < lo.y || y > hi.y + 0.3f) continue;
+            const float k = e->wake < 0 ? 1 : e->wake, along = fast > 0.1f ? 1 / fast : 0;
+            const float wide = std::min(hi.x - lo.x, hi.z - lo.z) * 0.5f, lengthways = std::max(hi.x - lo.x, hi.z - lo.z) * 0.5f, r = std::clamp(wide * 1.15f, 0.25f, 8.0f), under = std::clamp((y - lo.y) / std::max(0.05f, hi.y - lo.y), 0.1f, 1.0f);
+            const float deep = std::min((fast * 1.5f + fall * 2.2f) * step * under * k * std::min(1.0f, 0.4f + r), 0.5f), foam = std::clamp((fast - 1.2f) * 0.05f + (fall - 1) * 0.12f, 0.0f, 0.5f) * std::min(k, 2.0f);
+            const float dx = move.x * along, dz = move.z * along, ahead = fast > 0.1f ? std::max(0.0f, lengthways - wide) + r * 0.5f : 0;
+            if (fast > 0.1f) small.press(e->pos.x + dx * ahead, e->pos.z + dz * ahead, r, -deep, foam);
+            small.press(e->pos.x - dx * ahead, e->pos.z - dz * ahead, r * 1.15f, deep, foam * 0.6f);
+        }
+        small.step(step);
+    } else if (small.awake()) small.clear();
     VM& vm = *vmp;
     ObjStr* key = vm.str("in_water");
     for (auto& up : ents) {
@@ -323,6 +351,12 @@ void Engine::bindWorld() {
         sync();
         float y;
         return waterAt((float)sure(vm, argc, a, 0, k, "x", 0), (float)sure(vm, argc, a, 1, k, "z", 0), y) ? Value::num(y) : Value::nil();
+    });
+    // ripple(x, z, radius, strength, foam): rings of a stone, of rain, of a helicopter over the water
+    def("ripple", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        small.follow(fd.camPos.x, fd.camPos.z);
+        small.press((float)sure(vm, argc, a, 0, k, "x", 0), (float)sure(vm, argc, a, 1, k, "z", 0), (float)sure(vm, argc, a, 2, k, "radius", 0.5), (float)std::clamp(sure(vm, argc, a, 3, k, "strength", 0.15), -1.5, 1.5), (float)std::clamp(sure(vm, argc, a, 4, k, "foam", 0), 0.0, 1.0));
+        return Value::nil();
     });
     method("height_at", [land](VM& vm, int argc, Value* a, const KwArgs* k) {
         auto [l, e] = land(vm, a[0], "height_at");

@@ -67,6 +67,25 @@ static void save(const std::string& name, const std::vector<uint8_t>& px, int w,
     f << rgb;
 }
 
+#ifdef _WIN32
+/** Where a program without a debugger has died: places in it, for addr2line. */
+static LONG WINAPI died(EXCEPTION_POINTERS* e) {
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
+    const auto base = (uintptr_t)GetModuleHandleA(nullptr);
+    fprintf(stderr, "died: %lx at %llx, access to %llx\n", e->ExceptionRecord->ExceptionCode, (unsigned long long)((uintptr_t)e->ExceptionRecord->ExceptionAddress - base), (unsigned long long)(e->ExceptionRecord->NumberParameters > 1 ? e->ExceptionRecord->ExceptionInformation[1] : 0));
+    HMODULE in = nullptr;
+    char name[MAX_PATH] = "";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char*)e->ExceptionRecord->ExceptionAddress, &in)) GetModuleFileNameA(in, name, sizeof name);
+    fprintf(stderr, " in %s\n", name);
+    const auto* end = (const uintptr_t*)((const NT_TIB*)NtCurrentTeb())->StackBase;
+    const auto* stack = (const uintptr_t*)e->ContextRecord->Rsp;
+    for (int i = 0, n = 0; i < 3000 && n < 60 && stack + i < end; i++) if (stack[i] > base && stack[i] - base < 0x4000000) { fprintf(stderr, " %llx", (unsigned long long)(stack[i] - base)); n++; }
+    fprintf(stderr, "\n");
+    fflush(stderr);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 static int run(int argc, char** argv) {
     if (argc == 4 && std::string(argv[1]) == "--convert") return convertFile(argv[2], argv[3]);
     if (argc == 4 && std::string(argv[1]) == "--houses") {       // a ZIP file with CityGML into a folder of tiles
@@ -259,6 +278,14 @@ static int run(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // Windows gives a program without the focus its slow cores: the times would say nothing
+    struct { ULONG version = 1, control = 1, state = 0; } quick;
+    SetProcessInformation(GetCurrentProcess(), (PROCESS_INFORMATION_CLASS)4, &quick, sizeof quick);
+#endif
+#ifdef _WIN32
+    AddVectoredExceptionHandler(1, died);
+#endif
     try { return run(argc, argv); }
     catch (std::exception& e) { fprintf(stderr, "! %s\n", e.what()); return 1; }
 }

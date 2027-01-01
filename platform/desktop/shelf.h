@@ -21,6 +21,18 @@ std::string userLibrary();
 struct Fetching { std::atomic<uint64_t> got{0}, of{0}; std::atomic<bool> stop{false}; };
 /** All of one kind, or everything ("") that is not there yet. */
 std::string fetchAll(const std::string& to, const std::string& kind, Fetching& p);
+std::string fetchKinds(const std::string& to, const std::vector<std::string>& kinds, Fetching& p);
+/** The packs of the library: "material", "model", "sky". How much of each is here, and a fetch that goes on whatever window is open. */
+struct Pack { const char *kind, *name; uint64_t bytes = 0, here = 0; int count = 0, have = 0; };
+const std::vector<Pack>& packs(bool again = false);      // looked up at most every two seconds
+/** Gets these kinds one after the other, beside the program. */
+void get(const std::vector<std::string>& kinds);
+void stopGetting();
+/** 0 … 1 while something is fetched, else -1; `error`: why the last one ended early. */
+float getting(std::string& error);
+/** Deletes what was fetched of one kind. Projects have copies of their own. */
+void removePack(const std::string& kind);
+
 /** Copies it into the project. name: the material, or the file of the model or sky. */
 std::string place(const Item& i, Json& proj, const std::string& projectPath, std::string& name);
 

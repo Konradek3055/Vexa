@@ -39,6 +39,7 @@ void Editor::buildGame() {
     if (path.empty()) { status(T("Save the project first")); return; }
     if (dirty) saveProject(path);
     exportOptions = std::make_unique<exporter::Options>(exporter::Options::of(proj));
+    if (!proj["export"].isObj() || !proj["export"].has("title")) exportOptions->packages = std::clamp((int)settings()["export_packages"].num(0), 0, 2);
     if (exportPlayers.self.empty()) exportPlayers = shell.players ? shell.players() : exporter::players(utf8(fs::current_path()));
     for (int i = 0; i < 3; i++) exportCan[i] = exporter::possible((For)i, exportPlayers);
     exportTo = std::clamp((int)settings()["export_to"].num(shell.phone ? 2 : 0), 0, 2);
@@ -66,6 +67,7 @@ void Editor::exportDialog() {
             snprintf(size, sizeof size, "%.1f MB", (double)exportMade->second / 1048576);
             exported = exportFile;
             exportSays = "Export completed: " + utf8(fs::u8path(exportFile).filename()) + ", " + size;
+            if (exportNote && !exportNote->empty()) exportSays += "\n" + *exportNote;
             log("Exported: " + exportFile);
             if (o.raise) { o.next(); proj.set("export", o.json()); dirty = true; }        // the next one is a new version
         } else log("Export: " + exportSays);
@@ -93,6 +95,14 @@ void Editor::exportDialog() {
     // ---- the settings
     const float at = std::clamp(ImGui::CalcTextSize(T("Maximum texture size")).x + 20, std::min(130.0f, w * 0.36f), w * 0.48f);
     auto row = [&](const char* t) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(T(t)); ImGui::SameLine(at); ImGui::SetNextItemWidth(-1); };
+    row("Build");
+    {
+        const char* kinds[] = {"Release - for players", "Development - for testing"};
+        int kind = o.development;
+        if (ImGui::Combo("##kind", &kind, kinds, 2)) { o.development = kind; exported.clear(); exportSays.clear(); }
+        if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("A development build shows frame times, passes of the graphics card and the log in the game, records them in files and leaves a memory dump after a crash. A release build contains none of this.");
+        if (o.development) { row(""); ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", exportTo == 2 ? T("In the game: touch with three fingers for the next page, with four for a report.") : T("In the game: Ctrl+F1 next page, Ctrl+F2 record 10 seconds, Ctrl+F3 report.")); ImGui::PopTextWrapPos(); }
+    }
     const std::string packageBefore = exporter::packageFor(o.title);
     row("Name");
     if (ImGui::InputText("##title", &o.title) && o.package == packageBefore) o.package = exporter::packageFor(o.title);
@@ -130,15 +140,45 @@ void Editor::exportDialog() {
         ImGui::InputText("##package", &o.package);
         if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("The unique identifier of the app on Android. A build with the same name and key is installed as an update.");
         wrong = exporter::checkPackage(o.package);
+        row("Files for");
+        const char* kinds[] = {"Installing on a phone (.apk)", "Google Play (.aab)", "Both (.apk and .aab)"};
+        if (ImGui::Combo("##packages", &o.packages, kinds, 3)) { exported.clear(); exportSays.clear(); remember("export_packages", o.packages); }
+        if (ImGui::IsItemHovered() && !shell.phone) ImGui::SetTooltip("An .apk can be installed right away. Google Play takes only an .aab and makes the apps for the phones out of it. The choice is kept for the next project.");
         row("Build number");
         if (ImGui::InputInt("##code", &o.code)) o.code = std::clamp(o.code, 1, 2000000000);
         const char* turns[] = {"Auto-rotate", "Landscape", "Portrait"};
         row("Display");
         ImGui::Combo("##turn", &o.turn, turns, 3);
+        row("Graphics on the phone");
+        const char* tiers[] = {"Light - most phones", "Advanced - strong phones", "Same as on a PC"};
+        const char* tierNames[] = {"light", "advanced", "pc"};
+        int tier = 0;
+        for (int i = 0; i < 3; i++) if (proj["settings"]["phone_quality"].str("light") == tierNames[i]) tier = i;
+        if (ImGui::Combo("##phone_quality", &tier, tiers, 3)) { Json set = proj["settings"]; set.set("phone_quality", std::string(tierNames[tier])); proj.set("settings", set); dirty = true; }
+        if (tier == 2) { row(""); ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(1, 0.72f, 0.3f, 1), "%s", T("Full PC graphics can overheat a phone, drain the battery and run slowly or not at all. Offer players a lighter setting, too.")); ImGui::PopTextWrapPos(); }
     } else { row("Window"); ImGui::Checkbox("Start in full screen", &o.fullscreen);
         row("Files");
         const char* ways[] = {"Automatic (based on game size)", "Single file", "Game folder (Content, Engine)"};
         ImGui::Combo("##parts", &o.parts, ways, 3); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Games larger than 100 MB are exported as a folder: the program, the Content folder with separate packs for models, textures, sounds and scenes, and the Engine folder with libraries and licenses. Textures shared by several models are stored once, and packs that have not changed are not written again.");
+#ifdef _WIN32
+        if (exportTo == 0) {
+            // certificates of this Windows user; Windows is asked beside the window
+            if (!knowsCertificates && !askedCertificates.valid()) askedCertificates = std::async(std::launch::async, signing::certificates);
+            if (askedCertificates.valid() && askedCertificates.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { certificates = askedCertificates.get(); knowsCertificates = true; }
+            row("Signature");
+            o.certificate = settings()["sign_windows"].str();
+            const signing::Certificate* mine = nullptr;
+            for (const auto& c : certificates) if (c.thumb == o.certificate) mine = &c;
+            if (knowsCertificates && !mine) o.certificate.clear();
+            if (ImGui::BeginCombo("##sign", mine ? mine->name.c_str() : knowsCertificates ? T("Not signed") : T("Looking for certificates..."))) {
+                if (ImGui::Selectable("Not signed", !mine)) remember("sign_windows", std::string());
+                for (const auto& c : certificates) { ImGui::PushID(c.thumb.c_str()); if (ImGui::Selectable((c.name + "  (" + c.until + ")").c_str(), &c == mine)) remember("sign_windows", c.thumb); ImGui::PopID(); }
+                if (knowsCertificates && certificates.empty()) ImGui::TextDisabled("No code signing certificate in the store of this Windows user");
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Signs the program with a certificate from the store of this Windows user. Windows holds the key; the editor never sees it or its password.");
+        }
+#endif
         row("Startup"); ImGui::Checkbox("Show the \"Made with Vexa\" logo", &o.intro);
         std::error_code ec;
         if (exportTo == 0 && fs::exists(fs::u8path(exportPlayers.self).parent_path() / "upscalers", ec)) { row("Upscaling");
@@ -169,7 +209,7 @@ void Editor::exportDialog() {
     else if (busy) ImGui::TextDisabled("Exporting%.*s", 1 + (int)(ImGui::GetTime() * 3) % 3, "...");
     else if (!exportSays.empty()) ImGui::TextColored(exported.empty() ? ImVec4(1, 0.5f, 0.42f, 1) : ImVec4(0.5f, 0.87f, 0.5f, 1), "%s", exportSays.c_str());
     if (!exported.empty() && !busy && !shell.phone) ImGui::TextDisabled("%s", exported.c_str());
-    if (!exported.empty() && !busy && exportTo == 2) ImGui::TextDisabled("Signed with your key. Keep a backup of the key: it is required to update the game.%s", shell.phone ? "" : ("\n" + signingKeyFile()).c_str());
+    if (!exported.empty() && !busy && exportTo == 2) ImGui::TextDisabled("Signed with your key (Settings, Signing). Keep a copy of it: an installed game can be updated only with the same key.");
     ImGui::PopTextWrapPos();
     if (!exported.empty() && !busy) {
         if (shell.phone) {
@@ -197,8 +237,9 @@ void Editor::exportDialog() {
         const For t = (For)exportTo;
         exportFile = utf8(fs::u8path(path).parent_path() / "build" / fs::u8path(exporter::fileName(t, o)));
         exportMade = std::make_shared<std::pair<std::string, uint64_t>>();
-        exporting = std::async(std::launch::async, [made = exportMade, t, o, p = Json::parse(proj.dump()), at = path, pl = exportPlayers, key = signingKeyFile(), out = exportFile] {
-            try { return exporter::run(t, o, p, at, pl, key, out, made.get()); } catch (std::exception& e) { return std::string(e.what()); }
+        exportNote = std::make_shared<std::string>();
+        exporting = std::async(std::launch::async, [made = exportMade, note = exportNote, t, o, p = Json::parse(proj.dump()), at = path, pl = exportPlayers, key = signingKeyFile(), out = exportFile] {
+            try { return exporter::run(t, o, p, at, pl, key, out, made.get(), note.get()); } catch (std::exception& e) { return std::string(e.what()); }
         });
     }
     ImGui::PopStyleColor(3);

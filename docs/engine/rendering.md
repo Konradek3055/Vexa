@@ -11,7 +11,7 @@ The renderer is the same on Vulkan, Direct3D 12 and Direct3D 11, on PCs and phon
 |---|---|---|
 | `"low"` | phones | sun with 2 cascades of shadows, 4 shadow maps for lamps |
 | `"medium"` | tablets, older PCs | ambient occlusion, reflections, haze, softer shadows |
-| `"high"` | PCs; the usual one there | larger shadow maps, more samples, a cheap version of bounced light, glowing things light their surroundings |
+| `"high"` | PCs; the usual one there | larger shadow maps, more samples, bounced light without rays ([how](systems.md#afterglow-dynamic-lighting)), glowing things light their surroundings |
 | `"ultra"` | cards with ray queries | ray tracing on the level *High*, finest shadows and haze |
 
 What always belongs to the picture: a sun with soft shadows, hundreds of lamps, physically based materials lit by the sky, ambient occlusion (GTAO), reflections, haze with shafts of light, bloom, and the AgX or ACES tone curve.
@@ -53,6 +53,9 @@ Both are everywhere under the sky: the engine does not know what stands under a 
 | `lens(flare, streaks, fringe, halation)` | reflections of lamps, the long lines of anamorphic lenses, coloured edges, the red glow of film |
 | `depth_of_field(distance, blur)` `motion_blur(0.5)` | a lens and a shutter |
 | `bloom` `vignette` `ambient_occlusion` `reflections` `exposure` | strength of single effects |
+
+**The signature.** `signature(1)`, or *World → Vexa signature*, is the engine's own way with light; new projects begin with it, older ones stay as they were. It is no filter on top: it works on the light before the tone curve. The glow around what
+shines keeps its colour and is deeper than the light itself, bright colours stay colours longer before they turn white, and shadows take a breath of the colour that the light around them lacks. A grey card stays grey. 0 is the neutral picture.
 
 *World → Cinematic effects → Apply cinematic preset* sets all of it at once.
 

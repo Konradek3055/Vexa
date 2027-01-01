@@ -1,0 +1,31 @@
+# Effects that a game describes itself: what comes out, what it meets, bursts, mistakes
+def start():
+    camera(0, 3.2, 9, 0, 1.6, 0, fov=55)
+    sky("#1b2638", "#39465c")
+    spawn("plane", 0, 0, 0, sx=40, sz=40, color="#3b3e45", body="static")
+    spawn("cube", 2.6, .5, 0, sx=1.6, body="static", color="#8a5a3a")
+    particle_effect("fountain", rate=2600, life=(1.6, 2.4), speed=(6.5, 7.5), spread=.07, gravity=9.8, size=(.05, .09), color=["#bfe6ff", "#5fa8ffcc", "#3f7fff00"], stretch=.03, collide=True, bounce=.35, glow=.4)
+    particle_effect("magic", rate=900, life=(2, 3), shape="ring", extent=.9, speed=.3, swirl=5, pull=2.2, turbulence=1.6, scale=.7, size=[.02, .07, .0], color=["#ffd27a", "#ff5fd0", "#5f6bff00"], glow=5, add=True, light=.8)
+    particle_effect("snow", rate=1500, life=(5, 7), shape="box", extent=(18, .5, 12), speed=.6, way=(0, -1, 0), spread=.1, drag=.6, gravity=.9, turbulence=1.2, scale=3, size=.05, color=["#ffffff", "#ffffff", "#ffffff00"])
+    particle_effect("sparkle", count=700, life=(.7, 1.6), speed=(3, 9), spread=1, gravity=9.8, drag=.8, size=(.05, .0), color=["#fff6d0", "#ffa030", "#ff300000"], glow=8, add=True, stretch=.05, collide=True, light=3)
+    spawn("fountain", -2.8, .1, 0)
+    spawn("magic", 0, 1.1, 0)
+    spawn("snow", 0, 7, -2)
+    for bad in (lambda: particle_effect("smoke"), lambda: particle_effect("x", sahpe="box"), lambda: particle_effect("x", shape="egg"), lambda: particle_effect("x", life="long"), lambda: burst("nothing", 0, 0, 0)):
+        try:
+            bad()
+            assert False, "no mistake was found"
+        except Exception as e:
+            assert "no mistake" not in str(e), e
+    particle_effect("sparkle2", count=5)
+    particle_effect("sparkle2", count=7)               # the same name again: the new one
+
+def update(dt):
+    if frame_number() in (100, 190):
+        burst("sparkle", 2.6, 1.4, 0)
+    if frame_number() == 230:
+        world_origin(5, 0)
+        world_origin(0, 0)
+    if frame_number() == 400:
+        print("particles: all right")
+        quit_game()

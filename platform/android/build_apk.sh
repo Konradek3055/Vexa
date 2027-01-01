@@ -34,6 +34,9 @@ if [ -n "${PLAYERS:-}" ]; then mkdir -p "$WORK/apk/assets/players"; for f in win
 cp "$ROOT/third_party/LICENCES.txt" "$WORK/apk/assets/"
 
 "$BUILD_TOOLS/aapt2" compile --dir "$APP/res" -o "$WORK/res/res.zip"
+# the same once more as protocol buffers: what an app bundle for Google Play is made of (src/app/bundle.cpp)
+"$BUILD_TOOLS/aapt2" link --proto-format -I "$PLATFORM/android.jar" --manifest "$APP/AndroidManifest.xml" -o "$WORK/proto.apk" "$WORK/res/res.zip"
+mkdir -p "$WORK/apk/assets/players/bundle"; (cd "$WORK/apk/assets/players/bundle" && python3 -m zipfile -e "$WORK/proto.apk" .)
 "$BUILD_TOOLS/aapt2" link -I "$PLATFORM/android.jar" --manifest "$APP/AndroidManifest.xml" --java "$WORK/gen" -A "$WORK/apk/assets" \
     ${VERSION_CODE:+--version-code "$VERSION_CODE" --replace-version} ${VERSION_NAME:+--version-name "$VERSION_NAME"} -0 vxp -0 glb -o "$WORK/base.apk" "$WORK/res/res.zip"
 javac -nowarn --release 11 -classpath "$PLATFORM/android.jar" -d "$WORK/classes" $(find "$APP/java" "$WORK/gen" -name '*.java') 2>&1 | grep -v "^warning\|^Note" || true

@@ -32,7 +32,16 @@ In the editor: *Object → Terrain*, with brushes that raise, lower, smooth, fla
 
 `spawn("water", x, y, z, size, waves, wave_length, wave_dir, foam, clear)`; `clear` is how many metres deep one can see. `water_height(x, z)` gives the surface with its waves.
 
+**Waves that things make.** Within 32 metres of the camera whatever moves through the surface stirs it: a boat has a bow wave and a wake with foam, a stone makes rings, and waves come together and go through each other. Bodies do it by themselves;
+an object that a script moves gets `wake=1`, and `wake=0` leaves the water calm. `ripple(x, z, radius=0.5, strength=0.15, foam=0)` presses on the water at a place: rain, oars, a helicopter above it. What floats is rocked by these waves, and
+`water_height()` contains them. At the shore the sea runs up in bands of foam, more the higher `waves` are.
+
+**What it mirrors.** Everything that is on the screen, however far, and beside the screen what stands around the camera; with ray tracing from *High* on a ray finds that exactly. `clear` counts from the surface down, so that one sees the ground of a shallow pool at a low
+angle as well. Small waves are finer the nearer the camera is; a pool (`waves` below 0.1) lies calmer than a lake.
+
 Dynamic bodies float: `floats=1` lies half in the water, `0` sinks, `e.in_water` says how much is under water. A character swims. Shallow water draws a net of sunlight on the ground.
+
+Water that is poured, spills and fills a bucket: [Undertow](systems.md#undertow-liquids).
 
 ## A country from one picture
 

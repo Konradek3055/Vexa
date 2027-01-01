@@ -51,6 +51,8 @@ Texture2D EmissiveTex : MATERIAL(19);
 Texture2D OcclusionTex : MATERIAL(20);
 Texture2D SceneColor : MATERIAL(21);    // water: what lies under it
 Texture2D<float> SceneDepth : MATERIAL(22);
+Texture2DArray SunTint : MATERIAL(23);  // see tint.hlsl
+#include "tint.hlsl"
 
 #ifdef GRASS
 cbuffer GrassData : register(b1) {
@@ -61,8 +63,9 @@ cbuffer GrassData : register(b1) {
     float4 GrassColor;              // linear; w: segments
     float4 GrassInner;              // where these blades begin (the nearer ones end)
 };
+static const float4 Rippled = 0.0;      // no water here
 #else
-cbuffer PassData : register(b1) { float4x4 ShadowViewProj; };
+cbuffer PassData : register(b1) { float4x4 ShadowViewProj; float4 Boxes[2]; float4 Knows; float4 Rippled; };       // Rippled, for water: where the sheet of small waves begins (x, z), 1 / its width, 1 when there is one. The two before it for aroundPs: the light that is remembered (memory.hlsl), Knows.x 1 when there is any
 #endif
 cbuffer DrawData : register(b2) { uint First; };
 
@@ -117,6 +120,35 @@ ShadowOut shadowVs(VsIn v, uint inst : SV_InstanceID) {
 void shadowCutPs(ShadowOut i) {
     const Instance I = Instances[i.id];
     if ((I.flags.x & HAS_COLOR) != 0 && AlbedoTex.SampleBias(Repeat, i.uv, Ambient.w).a * I.color.a < I.emissive.w) discard;
+}
+
+// ---- glass as the sun sees it (tint.hlsl): how much each side of it swallows, as a logarithm, so that they add up. The same as seeps() in raylib.hlsl
+struct TintOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; float3 n : TEXCOORD1; nointerpolation uint id : TEXCOORD2; };
+TintOut tintVs(VsIn v, uint inst : SV_InstanceID) {
+    const ShadowOut s = shadowVs(v, inst);
+    TintOut o;
+    const Instance I = Instances[s.id];
+    float3 p = v.pos, n = v.normal;
+    skin(p, n, v, I.flags.y);
+    o.pos = s.pos; o.uv = s.uv; o.id = s.id;
+    const float3 a = float3(I.row0.x, I.row1.x, I.row2.x), b = float3(I.row0.y, I.row1.y, I.row2.y), c = float3(I.row0.z, I.row1.z, I.row2.z);
+    o.n = a * (n.x / max(dot(a, a), 1e-12)) + b * (n.y / max(dot(b, b), 1e-12)) + c * (n.z / max(dot(c, c), 1e-12));
+    return o;
+}
+float4 tintPs(TintOut i) : SV_Target {
+    const Instance I = Instances[i.id];
+    float4 c = I.color;
+    if (I.flags.x & HAS_COLOR) c *= AlbedoTex.Sample(Repeat, i.uv);
+    const float3 n = normalize(i.n);
+    float3 t;
+    if (I.extra.x <= 0.01) t = (1.0 - c.a) * lerp(1.0, c.rgb / max(max(c.r, c.g), max(c.b, 1e-3)), 0.7);          // a veil: what goes through its holes is not coloured, the rest is
+    else if (I.extra.y < 1.001) t = 0.96 * sqrt(saturate(I.extra.x * c.rgb));                       // a pane has two sides
+    else {
+        // a body, met twice: it gathers the light behind its middle and leaves its rim dark. A flat side gathers nothing
+        const float f = dot(n, SunDir.xyz), bent = saturate(length(fwidth(n)) * 400.0), k = saturate((I.extra.y - 1.0) * 2.0) * bent;
+        t = 0.95 * sqrt(saturate(I.extra.x * c.rgb)) * lerp(1.0, 0.16 + 1.32 * f * f, k);
+    }
+    return float4(-log(clamp(t, 0.002, 4.0)), I.surface.x);
 }
 #endif
 
@@ -813,10 +845,18 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             if (More.z > 0.0 && (flags & BLENDED) == 0) { const float r = SunRays.SampleLevel(Point, uv, 0).x; sh = min(sh, r) * max(r, 1.0); }          // more than all of it: a lens of glass
 #endif
             if ((flags & BLENDED) == 0) sh *= Contact.SampleLevel(Point, uv, 0).x;
-            if (through > 0.0) col += s.base * SunColor.rgb * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
+            float3 sunlight = SunColor.rgb;
+            if (sh > 0.0 && (flags & BLENDED) == 0) {
+                float3 glass, tinted = sunTint(SunTint, world + s.face * 0.01, px, glass);
+#ifdef RAYS
+                if (More.z > 0.0) tinted /= max(luma(glass), 0.04);              // how strong it is behind glass, the rays know better: only its colour is missing
+#endif
+                sunlight *= tinted;
+            }
+            if (through > 0.0) col += s.base * sunlight * sh * through * (0.25 + 0.75 * pow(saturate(dot(-V, sun)), 3.0));
             sh *= 1.0 - s.buried;
             unshaded += SunColor.rgb * (0.42 * saturate(facing));
-            if (sh > 0.0) col += shade(s, V, sun, F0, SunColor.rgb * sh * PI * 0.42, 0.00002, again);
+            if (sh > 0.0) col += shade(s, V, sun, F0, sunlight * sh * PI * 0.42, 0.00002, again);
         }
         // lamps: only those that reach this part of the view
         const uint3 cell = uint3(min(uint2(px * ClusterScale.xy), uint2(15, 8)), clamp((int)(log(max(depth, 0.1)) * ClusterScale.z + ClusterScale.w), 0, 23));
@@ -878,7 +918,7 @@ float4 light(in Surface s, float3 world, float depth, float2 px, uint flags, flo
             const float4 b = Bounce.SampleLevel(Clamp, uv, 0);
             if (flags & CATCHER) unshaded += EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb * SkyBottom.w - irr * Ambient.rgb * SkyBottom.w;
             open = lerp(0.06, 1.0, saturate(luma(b.rgb) / max(luma(EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb) * SkyBottom.w, 1e-4)));      // indoors no sky is mirrored
-            around = b.rgb * lerp(1.0, bounce, 0.55);
+            around = b.rgb * lerp(1.0, bounce, 0.55) * More.x;
         }
         if (flags & CATCHER) {
             // nothing but the photograph, as much darker or brighter here as the things of the scene make it
@@ -1113,6 +1153,9 @@ float4 decalPs(VsOut i) : SV_Target {
 
 /** White where a selected object is. */
 #if !defined(RAYS) && !defined(GRASS)
+#include "memory.hlsl"
+Texture2D Falls : PASS(5);              // the light that falls on what is around, as it is remembered
+
 /** The scene as the surroundings of the camera are drawn, for mirrors: sun, lamps and a part of the light of the sky. a: how far away. */
 float4 aroundPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     const Instance I = Instances[i.id];
@@ -1126,7 +1169,8 @@ float4 aroundPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     else {
         const float3 V = to / dist, F0 = lerp(0.04, s.base, s.metal), body = s.base * (1.0 - s.metal) + F0 * 0.6;
         const float NdL = dot(s.n, -SunDir.xyz);
-        if (NdL > 0.0 && dot(SunColor.rgb, 1.0) > 0.0) col += body * SunColor.rgb * (NdL * 0.42 * cascadeShadow(i.world, s.face, dist, i.pos.xy) * cloudShade(i.world));
+        float3 glass;
+        if (NdL > 0.0 && dot(SunColor.rgb, 1.0) > 0.0) col += body * SunColor.rgb * sunTint(SunTint, i.world + s.face * 0.01, i.pos.xy, glass) * (NdL * 0.42 * cascadeShadow(i.world, s.face, dist, i.pos.xy) * cloudShade(i.world));
         const uint many = min((uint)Counts.x, 24);
         [loop] for (uint k = 0; k < many; k++) {
             const Light l = Lights[k];
@@ -1144,7 +1188,9 @@ float4 aroundPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
             }
             col += body * l.color.rgb * att * 4.0 / PI;
         }
-        col += body * EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb * SkyBottom.w * (0.45 * s.occ);
+        float3 falls = EnvDiffuse.SampleLevel(Clamp, s.n, 0).rgb * Ambient.rgb * SkyBottom.w * 0.45;
+        if (Knows.x > 0.5) { Gap = Knows.yz; const float4 known = fallsOn(Falls, Boxes[0], Boxes[1], i.world, s.n, i.pos.xy, 0.0); if (known.a > 0.5) falls = known.rgb; }
+        col += body * falls * s.occ;
     }
     const float f = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
     float3 fog = Fog.rgb;
@@ -1269,14 +1315,24 @@ VsOut waterVs(VsIn v, uint inst : SV_InstanceID) {
     return o;
 }
 
-float2 ripple(float2 p, float t) {          // the slope of small waves
-    float2 g = 0.0;
-    float a = 0.5, f = 0.9;
-    [unroll] for (int i = 0; i < 4; i++) {
-        const float2 q = p * f + float2(t * 0.55, -t * 0.4) * (1.0 + i * 0.35) * (i % 2 ? 1.0 : -1.0);
-        const float e = 0.12, c = noise3(float3(q, t * 0.35 + i * 7.0));
-        g += float2(noise3(float3(q + float2(e, 0), t * 0.35 + i * 7.0)) - c, noise3(float3(q + float2(0, e), t * 0.35 + i * 7.0)) - c) / e * a;
-        a *= 0.6; f *= 2.1;
+/** The small waves: many that run in all directions, each as fast as water lets a wave of its length run, the longer ones pushing the shorter ones together at their crests. Returns the slope.
+    wide: how much of the water lies in one pixel (m); waves finer than that are not drawn, `lost` is how steep they were (squared). curve: how the slope changes (along xx, xz, zz), as it
+    is seen `soft` metres of blur away. */
+float2 ripple(float2 p, float t, float wide, float soft, out float3 curve, out float lost) {
+    float2 g = 0.0, d = float2(0.8, 0.6);
+    float k = 1.9, a = 0.19;
+    curve = 0.0; lost = 0.0;
+    a *= 0.5 + noise3(float3(p * 0.31, t * 0.07));                   // gusts
+    [unroll] for (int i = 0; i < 13; i++) {
+        float s, c;
+        sincos(dot(p, d) * k - t * sqrt(9.81 * k + 7.4e-5 * k * k * k) + i * 1.7, s, c);
+        const float keep = saturate(1.6 - k * wide);
+        g += d * (a * c * keep);
+        lost += a * a * 0.5 * (1.0 - keep * keep);
+        curve -= float3(d.x * d.x, d.x * d.y, d.y * d.y) * (a * k * s * exp(-k * soft));
+        p -= d * (c * a * 1.1 / k);
+        d = float2(d.x * -0.73737 - d.y * 0.67549, d.x * 0.67549 + d.y * -0.73737);
+        k *= 1.31; a *= 0.9;
     }
     return g;
 }
@@ -1284,19 +1340,34 @@ float2 ripple(float2 p, float t) {          // the slope of small waves
 /** Afterwards, into motion and depth: for the anti-aliasing the surface of the water is what one sees there, not the ground under it. */
 float2 waterMotionPs(VsOut i) : SV_Target { return (i.now.xy / i.now.w - i.before.xy / i.before.w) * float2(0.5, -0.5); }
 
+/** How steep the small waves are, by the height of the large ones: a pool lies calmer than a lake. */
+float calmOf(float height) { return (0.16 + 0.10 * saturate(height)) * (0.6 + 0.4 * saturate(height * 8.0)); }
+
 /** The net of light on the ground of shallow water: every small wave is a lens. How dense the sunlight arrives at a point `deep` metres under the surface follows from how
     the light that goes in around one place is spread there (the determinant of that map), a little differently for every colour. */
 float3 netOfLight(float2 ground, float deep, float height) {
     const float3 in3 = refract(SunDir.xyz, float3(0, 1, 0), 1.0 / 1.33);
     const float2 x = ground - in3.xz / max(-in3.y, 0.2) * deep;             // where that light came in
-    const float e = 0.05 + deep * 0.012, much = (0.16 + 0.10 * saturate(height)) * 1.5 * sqrt(deep);          // more than real waves of this height would bend it: they are finer than these
-    const float2 a = ripple((x + float2(e, 0)) * 0.8, SunDir.w), b = ripple((x - float2(e, 0)) * 0.8, SunDir.w), c = ripple((x + float2(0, e)) * 0.8, SunDir.w), d = ripple((x - float2(0, e)) * 0.8, SunDir.w);
-    const float2 dx = (a - b) / (2.0 * e) * much, dy = (c - d) / (2.0 * e) * much;
+    float3 curve;
+    float none;
+    ripple(x, SunDir.w, 0.0, 0.05 + deep * 0.02, curve, none);
+    curve *= calmOf(height) * 3.4 * sqrt(deep);                              // more than real waves of this height would bend it
     const float3 k = float3(0.94, 1.0, 1.07);                               // blue is bent more
-    const float3 det = (1.0 - dx.x * k) * (1.0 - dy.y * k) - dx.y * dy.x * k * k;
+    const float3 det = (1.0 - curve.x * k) * (1.0 - curve.z * k) - curve.y * curve.y * k * k;
     const float soft = 0.16 + 0.07 * deep;                                  // the sun is a disc: the deeper, the softer
     return min(1.0 / sqrt(det * det + soft * soft), 5.0) * sqrt(1.0 + soft * soft);
 }
+Texture2D Ripples : MATERIAL(20);        // small waves that things make: height in metres, foam
+/** Foam as it lies on water: a net of bubbles with holes, in two sizes. */
+float laceOf(float2 p, float t) {
+    const float2 drift = float2(t * 0.06, -t * 0.045);
+    const float a = abs(noise3(float3(p * 1.3 + drift, t * 0.12)) * 2.0 - 1.0), b = abs(noise3(float3(p * 3.4 - drift * 1.7, t * 0.17 + 5.0)) * 2.0 - 1.0), c = noise3(float3(p * 9.0, t * 0.3));
+    return saturate(1.0 - min(a * 1.5, b * 1.9 + 0.12)) * (0.7 + 0.3 * c);
+}
+
+#define TRACE(uv) SceneDepth.SampleLevel(Point, uv, 0)
+#include "trace.hlsl"
+
 float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     const Instance I = Instances[i.id];
     const float2 px = i.pos.xy, uv = px * Screen.zw;
@@ -1305,11 +1376,26 @@ float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     const float3 V = toCam / dist;
     float3 big;
     waves(i.world.xz, I.pattern.x, I.pattern.y, I.pattern.z, SunDir.w, big);
-    const float2 r = ripple(i.world.xz * 0.8, SunDir.w) * (0.16 + 0.10 * saturate(I.pattern.x)) / (1.0 + dist * 0.02);
+    const float steep = calmOf(I.pattern.x), wide = dist / (Proj.y * Screen.y * sqrt(max(abs(V.y), 0.03)));
+    float3 curve;
+    float lost;
+    const float2 r = ripple(i.world.xz, SunDir.w, wide, 0.0, curve, lost) * steep / (1.0 + dist * 0.01);
+    lost *= steep * steep;
     // far away many waves lie in one pixel: together they are flat and rough. A slow noise hides that they repeat
     const float calm = saturate(dist / (I.pattern.y * 28.0)), uneven = 0.35 + 1.1 * noise3(float3(i.world.xz / (I.pattern.y * 3.7), SunDir.w * 0.05));
     big = normalize(float3(big.x * uneven * (1.0 - calm * 0.85), big.y, big.z * uneven * (1.0 - calm * 0.85)));
-    float3 n = normalize(big + float3(-r.x, 0.0, -r.y));
+    float stirred = 0.0;
+    float2 wake = 0.0;
+    if (Rippled.w > 0.5) {
+        const float2 w = (i.world.xz - Rippled.xy) * Rippled.z;
+        if (all(w > 0.01) && all(w < 0.99)) {
+            const float e = 1.0 / 256.0, out_ = saturate(min(min(w.x, w.y), min(1.0 - w.x, 1.0 - w.y)) * 12.0);
+            const float l = Ripples.SampleLevel(Clamp, w - float2(e, 0), 0).x, m = Ripples.SampleLevel(Clamp, w + float2(e, 0), 0).x, u = Ripples.SampleLevel(Clamp, w - float2(0, e), 0).x, d = Ripples.SampleLevel(Clamp, w + float2(0, e), 0).x;
+            wake = float2(m - l, d - u) * (256.0 * Rippled.z * 0.5) * out_ * 1.5;
+            stirred = Ripples.SampleLevel(Clamp, w, 0).y * out_;
+        }
+    }
+    float3 n = normalize(big + float3(-r.x - wake.x, 0.0, -r.y - wake.y));
     if (!front) n = -n;
     const float NdV = saturate(dot(n, V));
     // ---- what lies under it, bent by the waves
@@ -1317,16 +1403,18 @@ float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     float2 at = uv + n.xz * float2(1.0, -1.0) * 0.06 * saturate(1.0 - here / 80.0);
     float under = distanceOf(SceneDepth.SampleLevel(Point, at, 0));
     if (under < here || any(at < 0.0) || any(at > 1.0)) { at = uv; under = distanceOf(SceneDepth.SampleLevel(Point, uv, 0)); }
-    const float slant = dist / max(here, 1e-3), way = max(under - here, 0.0) * slant;
+    const float slant = dist / max(here, 1e-3);
     const float3 bed = worldAt(uv, SceneDepth.SampleLevel(Point, uv, 0)), color = I.color.rgb;
     const float deep = max(i.world.y - bed.y, 0.0), clear = max(I.color.a, 0.05);
+    // light goes down steeper in water than it came: even at a low angle one looks through little of it
+    const float straight = max(under - here, 0.0) * slant, way = front ? min(straight, max(i.world.y - worldAt(at, SceneDepth.SampleLevel(Point, at, 0)).y, 0.0) / sqrt(1.0 - (1.0 - NdV * NdV) * 0.565) + 0.02) : straight;
     const float3 swallow = (1.0 - saturate(color * 1.6 + 0.05)) * 2.3 / clear;
     const float3 left = exp(-swallow * way);
     float sh = 1.0;
     const float3 sun = -SunDir.xyz;
     if (dot(SunColor.rgb, 1.0) > 0.0) sh = cascadeShadow(i.world, float3(0, 1, 0), dist, px);
     const float3 sky = EnvDiffuse.SampleLevel(Clamp, float3(0, 1, 0), 0).rgb * SkyBottom.w;
-    const float3 glow = color * (sky * 0.55 + SunColor.rgb * sh * saturate(sun.y) * 0.16) + color * SunColor.rgb * sh * pow(saturate(dot(V, -sun) * 0.5 + 0.5), 4.0) * saturate(I.pattern.x) * 0.35 * saturate(i.world.y - I.row1.w + 0.2);
+    const float3 glow = color * (sky * 0.4 + SunColor.rgb * sh * saturate(sun.y) * 0.16) + color * SunColor.rgb * sh * pow(saturate(dot(V, -sun) * 0.5 + 0.5), 4.0) * saturate(I.pattern.x) * 0.35 * saturate(i.world.y - I.row1.w + 0.2);
     float3 below = SceneColor.SampleLevel(Clamp, at, 0).rgb;
     if (dot(SunColor.rgb, 1.0) > 0.0 && sun.y > 0.05 && Counts.w >= 1.0) {
         const float3 b = worldAt(at, SceneDepth.SampleLevel(Point, at, 0));
@@ -1341,57 +1429,40 @@ float4 waterPs(VsOut i, bool front : SV_IsFrontFace) : SV_Target {
     float3 R = reflect(-V, n);
     R.y = abs(R.y) + 0.01;
     R = normalize(R);
-    float3 mirror = EnvSpecular.SampleLevel(Clamp, R, 0.6).rgb * SkyBottom.w;
-    bool found = false;
-    if (Counts.w >= 1.0) {
-        const int steps = Counts.w >= 2.0 ? 28 : 16;
-        const float reach = min(90.0, 8.0 + dist * 1.2);
-        float t = ign(px, Look.w) * reach / steps, last = 0.0;
-        [loop] for (int k = 0; k < steps; k++) {
-            const float3 p = i.world + R * t;
-            const float4 q = mul(ViewProjStill, float4(p, 1.0));
-            const float2 s = toUv(q.xy / q.w);
-            if (q.w <= 0.0 || any(s < 0.0) || any(s > 1.0)) break;
-            const float there = distanceOf(SceneDepth.SampleLevel(Point, s, 0)), over = q.w - there;
-            if (over > 0.0 && over < max(1.0, (t - last) * 2.5)) {
-                float lo = last, hi = t;
-                [unroll] for (int j = 0; j < 4; j++) { const float m = (lo + hi) * 0.5; const float4 z = mul(ViewProjStill, float4(i.world + R * m, 1.0)); if (z.w > distanceOf(SceneDepth.SampleLevel(Point, toUv(z.xy / z.w), 0))) hi = m; else lo = m; }
-                const float4 z = mul(ViewProjStill, float4(i.world + R * hi, 1.0));
-                const float2 e = toUv(z.xy / z.w), edge = saturate(min(e, 1.0 - e) * 10.0);
-                const float3 hit = worldAt(e, SceneDepth.SampleLevel(Point, e, 0));
-                if (hit.y > i.world.y - 0.3) {
+    const float3 from = i.world + float3(0, 0.02, 0);
+    float2 e = 0.0;
+    float sure = 0.0;
+    if (Counts.w >= 1.0 && front && meets(from, R, px, Counts.w >= 2.0 ? 40 : 20, e, sure) && worldAt(e, SceneDepth.SampleLevel(Point, e, 0)).y < i.world.y - 0.3) sure = 0.0;      // that is the ground, seen through the water
+    float3 mirror = 0.0;
+    if (sure < 0.99) {
+        // beside the screen and behind the camera: by a ray, else from the picture of what stands around
 #ifdef RAYS
-                    if (AirSun.w > 0.5 && edge.x * edge.y < 0.99) mirror = seenFrom(i.world + float3(0, 0.02, 0), R, px);
+        if (AirSun.w > 0.1 && front) mirror = seenFrom(from, R, px); else
 #endif
-                    mirror = lerp(mirror, SceneColor.SampleLevel(Clamp, e, 0).rgb, edge.x * edge.y);
-                    found = true;
-                }
-                break;
-            }
-            last = t;
-            t += reach / steps * (0.5 + (float)k / steps);
-        }
+        mirror = surroundings(from, R, 0.08, EnvSpecular.SampleLevel(Clamp, R, 0.6).rgb * SkyBottom.w, 1.0, px);
     }
-#ifdef RAYS
-    if (AirSun.w > 0.5 && !found && front) mirror = seenFrom(i.world + float3(0, 0.02, 0), R, px);
-#endif
+    if (sure > 0.0) mirror = lerp(mirror, SceneColor.SampleLevel(Clamp, e, 0).rgb, sure);
     const float F = front ? 0.02 + 0.98 * pow(1.0 - NdV, 5.0) : 0.1;
     col = lerp(col, mirror, F * 0.94);
     // the sun on the waves
     if (sh > 0.0 && front) {
         const float3 H = normalize(V + sun);
-        const float a2 = 0.0009 + dist * 0.00002 + calm * calm * 0.02, NdH = saturate(dot(n, H)), d = NdH * NdH * (a2 - 1.0) + 1.0;
+        const float a2 = 0.0009 + lost * 2.0 + calm * calm * 0.02, NdH = saturate(dot(n, H)), d = NdH * NdH * (a2 - 1.0) + 1.0;
         col += SunColor.rgb * sh * min(a2 / (PI * d * d), 60.0) * (0.02 + 0.98 * pow(1.0 - saturate(dot(V, H)), 5.0)) * 0.6 * saturate(dot(n, sun));
     }
     // ---- foam at the shore and on high waves
     if (I.pattern.w > 0.0 && front) {
         const float f = fbm(float3(i.world.xz * 1.7 + SunDir.w * 0.15, SunDir.w * 0.25));
-        const float shore = saturate(1.0 - deep / (0.35 + 0.35 * f)) * (0.6 + 0.4 * sin(deep * 14.0 - SunDir.w * 2.2)), crest = smoothstep(0.55, 0.95, (i.world.y - I.row1.w) / max(I.pattern.x, 0.05)) * 0.7;
-        const float foam = saturate(smoothstep(0.42, 0.62, f + shore * 0.35) * shore * 1.3 + smoothstep(0.5, 0.75, f) * crest) * I.pattern.w * saturate(1.5 - dist / 120.0);
+        const float lace = laceOf(i.world.xz, SunDir.w);
+        // at the shore the sea comes and goes: bands that run up, each leaves a thin net behind
+        const float come = frac(deep * 0.9 + SunDir.w * 0.11 + f * 0.35), band = smoothstep(0.0, 0.12, come) * exp(-come * 4.5);
+        const float shore = saturate(1.0 - deep / (0.7 + 1.3 * f)) * saturate(0.45 + I.pattern.x * 2.0), crest = smoothstep(0.55, 0.95, (i.world.y - I.row1.w) / max(I.pattern.x, 0.05)) * 0.7;
+        const float wash = saturate(1.0 - deep / (0.12 + 0.10 * f));
+        const float foam = saturate(shore * (band * 2.4 + 0.2) * (0.35 + 0.65 * lace) + wash * 0.85 * (0.4 + 0.6 * lace) + smoothstep(0.5, 0.75, f) * crest * (0.4 + 0.6 * lace) + saturate(stirred * 1.6) * smoothstep(0.75 - stirred * 0.75, 1.0 - stirred * 0.45, lace)) * I.pattern.w * saturate(1.5 - dist / 120.0);
         col = lerp(col, I.emissive.rgb * (sky * 0.9 + SunColor.rgb * sh * 0.3), foam);
     }
     const float g = saturate((dist - Fog.w) / max(Fog2.x - Fog.w, 0.001));
     col = lerp(col, Fog.rgb, g * g * (3.0 - 2.0 * g));
     // the very edge is soft
-    return float4(col, saturate(way * 9.0 / slant + 0.02));
+    return float4(col, saturate(straight * 9.0 / slant + 0.02));
 }

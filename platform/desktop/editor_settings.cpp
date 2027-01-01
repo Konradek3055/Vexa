@@ -14,6 +14,7 @@
 
 #include "../../src/app/exporter.h"
 #include "settings.h"
+#include "shelf.h"
 
 #include "lang.h"
 #include "shortcuts.h"
@@ -43,6 +44,7 @@ static const char* const RAY_KEYS[RAY_PARTS] = {"ray_on_sun", "ray_on_lamps", "r
 void loadRays(SceneRenderer& r) {
     const Json& j = settings();
     const int level = (int)j["rays"].num(-1);
+    r.glowWish = std::clamp((int)j["afterglow"].num(-1), -1, 4);
     r.rayWish = level > RaysPath ? (int)RaysHigh : std::max(level, -1);
     for (int i = 0; i < RAY_PARTS; i++) r.rayParts.on[i] = (signed char)std::clamp((int)j[RAY_KEYS[i]].num(-1), -1, 1);
 }
@@ -240,6 +242,28 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const double levels[] = {0, 1, 2, 3};
     const char* const names[] = {"Low", "Medium", "High", "Ultra"};
     const int q = (int)r.choose("Quality", "quality", shell.phone ? 0 : 2, levels, names);
+    if (shell.phone) {
+        const char* tiers[] = {"Light - most phones", "Advanced - strong phones", "Same as on a PC"};
+        const int now = std::clamp((int)r.s["phone_tier"].num(0), 0, 2);
+        static bool ask = false;
+        r.label("Graphics on the phone");
+        if (ImGui::BeginCombo("##phone_tier", T(tiers[now]))) {
+            for (int i = 0; i < 3; i++) if (ImGui::Selectable(L(tiers[i]), i == now) && i != now) { if (i == 2) ask = true; else r.keep("phone_tier", i); }
+            ImGui::EndCombo();
+        }
+        r.help("Advanced adds light that bounces off surfaces, sharper shadows and a finer image. Needs the quality High or Ultra.");
+        if (ask) { ask = false; ImGui::OpenPopup("Full PC graphics"); }
+        ImGui::SetNextWindowSize(ImVec2(std::min(420.0f, ImGui::GetMainViewport()->Size.x - 24), 0));
+        if (ImGui::BeginPopupModal("Full PC graphics", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+            ImGui::TextWrapped("%s", T("The phone will draw exactly what a PC draws. It can become hot, slow down, drain the battery quickly or close the app. If that happens, the lighter setting can be chosen here again."));
+            ImGui::Dummy(ImVec2(0, 6));
+            const float half = (ImGui::GetContentRegionAvail().x - 8) / 2;
+            if (ImGui::Button("Cancel", ImVec2(half, 40))) ImGui::CloseCurrentPopup();
+            ImGui::SameLine(0, 8);
+            if (ImGui::Button("Turn on", ImVec2(half, 40))) { r.keep("phone_tier", 2); ImGui::CloseCurrentPopup(); }
+            ImGui::EndPopup();
+        }
+    }
 #ifdef _WIN32
     if (!shell.phone) {
         const std::pair<const char*, const char*> apis[] = {{"auto", "Automatic selection"}, {"d3d12", "Direct3D 12"}, {"vulkan", "Vulkan"}, {"d3d11", "Direct3D 11"}};
@@ -287,16 +311,24 @@ void graphics(Rows& r, Shell& shell, gpu::Device& dev, std::string& api) {
     const char* const goals[] = {"Unlimited", "30 FPS", "60 FPS", "120 FPS"};
     r.choose("Target frame rate", "fps", shell.phone ? (q == 3 ? 30 : 60) : 0, rates, goals);
     r.help("Automatically reduces the render scale to maintain the target frame rate.");
-    const auto rays = [&] { ImGui::Dummy(ImVec2(0, 4)); if (raySettings(dev, q, r.at, r.w)) r.changed = true; };
-    if (shell.phone) rays();
     if (!shell.phone) {
         const double limits[] = {0, -1, 30, 60, 120, 144, 240};
         const char* const limit[] = {"Display refresh rate (VSync)", "None", "30 FPS", "60 FPS", "120 FPS", "144 FPS", "240 FPS"};
         r.choose("Frame rate limit", "frame_limit", 0, limits, limit);
         r.check("Reduce background activity", "rest", true);
         r.help("Lowers the frame rate while another window is active. A running game is not affected.");
-        rays();
     }
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::SeparatorText("Afterglow");
+    {
+        const double glow[] = {-1, 0, 1, 2, 3, 4};
+        const char* const glows[] = {"As the scene says", "Off", "Low", "Medium", "High", "Ultra"};
+        r.choose("Bounced light", "afterglow", -1, glow, glows);
+        r.help("The dynamic light of Vexa, with ray tracing and without it. Low: light bounces from surface to surface. Medium: and lights up the air. High: and everything that glows is a light, down to sparks. Ultra: finer cells and a ray for every pixel.");
+    }
+    const auto rays = [&] { ImGui::Dummy(ImVec2(0, 4)); if (raySettings(dev, q, r.at, r.w)) r.changed = true; };
+    if (shell.phone) rays();
+    if (!shell.phone) rays();
 }
 
 void scene(Rows& r) {
@@ -412,6 +444,76 @@ void ai(float w) {
 #endif
 }
 
+std::string megabytes(uint64_t b) {
+    char t[32];
+    if (b >= 1000ull << 20) snprintf(t, sizeof t, "%.1f GB", (double)b / (1 << 30)); else snprintf(t, sizeof t, "%.0f MB", (double)b / (1 << 20));
+    return t;
+}
+
+/** What is fetched now, with a button that ends it. false: nothing is. */
+bool libraryProgress(float w) {
+    std::string error;
+    const float done = shelf::getting(error);
+    if (done < 0) {
+        if (!error.empty()) { ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w); ImGui::TextColored(ImVec4(1, 0.5f, 0.42f, 1), "%s", error.c_str()); ImGui::PopTextWrapPos(); }
+        return false;
+    }
+    char t[24];
+    snprintf(t, sizeof t, "%.0f%%", (double)done * 100);
+    ImGui::ProgressBar(done, ImVec2(std::min(420.0f, w - 100), 0), t);
+    ImGui::SameLine(0, 8);
+    if (ImGui::Button("Stop", ImVec2(90, 0))) shelf::stopGetting();
+    return true;
+}
+
+void library(Shell& shell, float w) {
+    const auto& all = shelf::packs();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(640.0f, w));
+    ImGui::TextUnformatted("Photographed materials, models and skies from Poly Haven (CC0: free for any use, no attribution required). Downloaded once and shared by all projects; items that are used are copied into the project.");
+    if (shell.phone) ImGui::TextDisabled("Use Wi-Fi: the packs are large.");
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 8));
+    const bool busy = libraryProgress(w);
+    ImGui::Dummy(ImVec2(0, 4));
+    static std::string asked;                                // the pack that somebody wants to delete
+    std::vector<std::string> missing;
+    uint64_t rest = 0;
+    for (const auto& p : all) {
+        ImGui::PushID(p.kind);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(T(p.name));
+        ImGui::SameLine(std::min(150.0f, w * 0.3f));
+        ImGui::TextDisabled("%d / %d, %s", p.have, p.count, megabytes(p.bytes).c_str());
+        ImGui::SameLine(std::min(360.0f, w * 0.62f));
+        if (p.have < p.count) { missing.push_back(p.kind); rest += p.bytes - p.here; }
+        ImGui::BeginDisabled(busy);
+        if (p.have < p.count && ImGui::Button("Download", ImVec2(110, 0))) shelf::get({p.kind});
+        if (p.have && p.have < p.count) ImGui::SameLine(0, 6);
+        if (p.have && ImGui::Button("Delete", ImVec2(90, 0))) { asked = p.kind; ImGui::OpenPopup("Delete downloaded pack"); }
+        ImGui::EndDisabled();
+        if (ImGui::BeginPopupModal("Delete downloaded pack", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+            ImGui::TextUnformatted("The files are removed from this computer. Projects keep their own copies, and the pack can be downloaded again.");
+            ImGui::Dummy(ImVec2(0, 6));
+            if (ImGui::Button("Cancel", ImVec2(150, 34))) ImGui::CloseCurrentPopup();
+            ImGui::SameLine(0, 8);
+            if (ImGui::Button("Delete", ImVec2(150, 34))) { shelf::removePack(asked); ImGui::CloseCurrentPopup(); }
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+    ImGui::Dummy(ImVec2(0, 8));
+    if (missing.size() > 1) {
+        char t[80];
+        snprintf(t, sizeof t, T("Download everything (%s)"), megabytes(rest).c_str());
+        ImGui::BeginDisabled(busy);
+        if (ImGui::Button((std::string(t) + "###all").c_str(), ImVec2(0, 34))) shelf::get(missing);
+        ImGui::EndDisabled();
+    }
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+    ImGui::TextDisabled("Folder: %s", shelf::userLibrary().c_str());
+    ImGui::PopTextWrapPos();
+}
+
 void about(gpu::Device& dev, float w) {
     ImGui::Text("VX Engine %s", VXE_VERSION);
     ImGui::TextDisabled("%s, %s%s", dev.caps().device.c_str(), gpu::apiName(dev.api()), dev.caps().rayQuery ? T(", ray tracing") : "");
@@ -431,16 +533,60 @@ void about(gpu::Device& dev, float w) {
 
 }  // namespace
 
+void libraryQuestion(Shell& shell) {
+    static bool want[3] = {true, true, true};
+    static int state = -1;                                   // -1 not looked yet, 0 nothing to ask, 1 ask, 2 open
+    if (state < 0) {
+        state = 0;
+        if (!settings().has("library_asked") && !getenv("VXE_SHOT")) {
+            bool all = true, none = true;
+            for (const auto& p : shelf::packs()) { all = all && p.have == p.count; none = none && !p.count; }
+            if (!all && !none) state = 1;
+            if (shell.phone) want[0] = want[1] = want[2] = false;
+        }
+    }
+    if (state == 1) { state = 2; ImGui::OpenPopup("Asset library"); }
+    if (state != 2) return;
+    const float w = std::min(520.0f, ImGui::GetMainViewport()->Size.x - 24);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(w, 0));
+    if (!ImGui::BeginPopupModal("Asset library", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) return;
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted("Photographed materials, models and skies can be downloaded now. They are free for any use and work without internet afterwards. This can be changed at any time in Settings, Asset library.");
+    if (shell.phone) ImGui::TextDisabled("Use Wi-Fi: the packs are large.");
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 6));
+    uint64_t sum = 0;
+    std::vector<std::string> kinds;
+    int n = 0;
+    for (const auto& p : shelf::packs()) {
+        ImGui::Checkbox((std::string(T(p.name)) + "  (" + megabytes(p.bytes - p.here) + ")###" + p.kind).c_str(), &want[n]);
+        if (want[n]) { sum += p.bytes - p.here; kinds.push_back(p.kind); }
+        n++;
+    }
+    ImGui::Dummy(ImVec2(0, 8));
+    const float half = (ImGui::GetContentRegionAvail().x - 8) / 2;
+    const auto close = [&] { remember("library_asked", true); state = 0; ImGui::CloseCurrentPopup(); };
+    if (ImGui::Button("Not now", ImVec2(half, 40))) close();
+    ImGui::SameLine(0, 8);
+    char t[64];
+    snprintf(t, sizeof t, T("Download (%s)"), megabytes(sum).c_str());
+    ImGui::BeginDisabled(kinds.empty());
+    if (ImGui::Button((std::string(t) + "###get").c_str(), ImVec2(half, 40))) { shelf::get(kinds); close(); }
+    ImGui::EndDisabled();
+    ImGui::EndPopup();
+}
+
 bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) {
-    const char* const names[] = {"General", "Graphics", "Scene", "Scripts", "Keyboard and mouse", "AI integration", "About VX Engine"};
-    const char* const marks[] = {"sliders", "image", "scene", "script", "hand", "graph", "cube"};
+    const char* const names[] = {"General", "Graphics", "Scene", "Scripts", "Keyboard and mouse", "AI integration", "Asset library", "Signing", "About VX Engine"};
+    const char* const marks[] = {"sliders", "image", "scene", "script", "hand", "graph", "folder", "sliders", "cube"};
     const bool wide = w > 620;
     float side = wide ? 180.0f : 0;
     if (wide) for (const char* n : names) side = std::max(side, ImGui::CalcTextSize(T(n)).x + 48);
     if (wide) ImGui::BeginChild("sections", ImVec2(side, 0), ImGuiChildFlags_AutoResizeY);
     int n = 0;
     float x = 0;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i <= About; i++) {
         if (shell.phone && (i == Keys || i == Ai)) continue;
         const float each = wide ? side : ImGui::CalcTextSize(T(names[i])).x + 44;
         if (!wide && n && x + each < w) ImGui::SameLine(0, 4); else x = 0;
@@ -471,6 +617,8 @@ bool SettingsPage::draw(Shell& shell, gpu::Device& dev, float w, bool inEditor) 
     else if (page == Scripts) scripts(r);
     else if (page == Keys) keys(r);
     else if (page == Ai) ai(room);
+    else if (page == Library) library(shell, room);
+    else if (page == Signing) signingRows(shell, room);
     else about(dev, room);
     if (page <= Scripts) {
         ImGui::Dummy(ImVec2(0, 14));

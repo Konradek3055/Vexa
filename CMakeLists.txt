@@ -23,13 +23,19 @@ if(NOT MSVC)
 endif()
 file(GLOB VX_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/vx/*.cpp)
 file(GLOB ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/engine/*.cpp)
+# the sums over the neighbours of a drop are only then worked out several at a time
+if(MSVC)
+    set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/src/engine/liquids.cpp PROPERTIES COMPILE_OPTIONS "/O2;/fp:fast")
+else()
+    set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/src/engine/liquids.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math")
+endif()
 list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/app/visual.cpp)
 file(GLOB CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/core/*.cpp)
 file(GLOB GPU_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/gpu/*.cpp)
 include(${CMAKE_CURRENT_LIST_DIR}/third_party/arm_asr/sources.cmake)
 list(APPEND GPU_SOURCES ${ASR_SOURCES})
 list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/physics/physics.cpp ${CMAKE_CURRENT_LIST_DIR}/src/physics/flat.cpp ${CMAKE_CURRENT_LIST_DIR}/src/physics/ragdoll.cpp)
-set(RENDER_SOURCES ${GPU_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/scene.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/hidden.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/shaders_embedded.cpp
+set(RENDER_SOURCES ${GPU_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/scene.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/hidden.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/wetskin.cpp ${CMAKE_CURRENT_LIST_DIR}/src/render/shaders_embedded.cpp
     ${CMAKE_CURRENT_LIST_DIR}/third_party/meshoptimizer/simplifier.cpp ${CMAKE_CURRENT_LIST_DIR}/third_party/meshoptimizer/allocator.cpp)
 # NVIDIA DLSS: only when whoever builds this has put the SDK there and accepted its licence (docs/DLSS.md)
 set(VXE_DLSS_SDK "${CMAKE_CURRENT_LIST_DIR}/external/dlss" CACHE PATH "The SDK of NVIDIA DLSS")
@@ -67,7 +73,7 @@ if(ANDROID)
         FetchContent_MakeAvailable(imgui textedit)
         set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
         file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/net.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/plugin_shop.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/shelf.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/update.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/lang.cpp)
-        add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/plugins.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
+        add_library(vxapp SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/signing.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/bundle.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/plugins.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
                     ${EDITOR_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/android/app/main.cpp ${GLUE}/android_native_app_glue.c
                     ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp
                     ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp ${textedit_SOURCE_DIR}/TextEditor.cpp)
@@ -129,10 +135,10 @@ else()
         target_compile_definitions(imgui PUBLIC GLFW_INCLUDE_NONE)     # nothing here uses OpenGL
         file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/hub.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/net.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/plugin_shop.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/shelf.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/update.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/lang.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/mcp.cpp)
         add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES}
-                       ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/plugins.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
+                       ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/signing.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/bundle.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/plugins.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp
                        ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/screen.cpp ${EDITOR_SOURCES})
         # pictures and tests without a window: tools/shot.cpp
-        add_executable(shot ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/plugins.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp ${CMAKE_CURRENT_LIST_DIR}/tools/shot.cpp)
+        add_executable(shot ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CORE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/exporter.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/signing.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/bundle.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/plugins.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/video.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/mp4join.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/filmmaker.cpp ${CMAKE_CURRENT_LIST_DIR}/tools/shot.cpp)
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third_party/physx physx)
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third_party/box2d box2d)
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/src/app/convert vxconvert)

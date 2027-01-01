@@ -6,13 +6,54 @@ Texture2D Bounced : PASS(6);            // the light of the last frame, smoothed
 TextureCube Around : PASS(8);
 Texture2D Meta : PASS(9);
 
+/** Along a ray through the memory, from cell to cell so that none is passed by: the light that comes back, and how far it went; a -1 when there is nothing but sky, -2 when it comes to a place that nobody has seen. C and D: the boxes. */
+float4 remembered(float3 from, float3 n, float3 dir, float least) {
+    const float3 way = sign(dir + 1e-9) * max(abs(dir), 1e-4), each0 = 1.0 / abs(way);
+    const int3 go = int3(sign(way));
+    float gone = 0.0;                                               // how far the smaller box has been looked through
+    [loop] for (int m = 0; m < 2; m++) {
+        const Box box = boxOf(m ? D : C, m);
+        const float3 at = (from + n * (m && gone < 2.0 ? box.gap * 0.6 : 0.0) + dir * gone - box.low) / box.gap;       // in cells
+        int3 cell = int3(floor(at));
+        float3 next = (float3(cell) + step(0.0, way) - at) / way;
+        float t = 0.0;
+        int dark = 0;
+        [loop] for (int j = 0; j < 72; j++) {
+            if (!within(cell)) break;
+            const int2 px = placeOf(box, cell);
+            const float4 l = T3.Load(int3(px, 0));
+            if (l.a > 0.5) {
+                const float4 looks = T7.Load(int3(px, 0));
+                // the surface from which the ray comes does not stand in its way, nor one beside it from which it goes away
+                if (abs(looks.w - markOf(box, cell)) < 0.5 && (t * box.gap + gone > least || dot(looks.xyz, n) < 0.5) && (t > 1.8 || dot(looks.xyz, dir) < -0.1))
+                    return float4(l.rgb * (dot(looks.xyz, dir) > 0.3 ? 0.15 : 1.0), max(gone + t * box.gap, 0.05));      // from behind a wall looks dark
+            }
+            dark = l.a < -0.5 || t * box.gap + gone <= least ? 0 : dark + 1;
+            if (dark > 1 && !m) return float4(0.0, 0.0, 0.0, -2.0);
+            if (next.x < next.y && next.x < next.z) { t = next.x; next.x += each0.x; cell.x += go.x; }
+            else if (next.y < next.z) { t = next.y; next.y += each0.y; cell.y += go.y; }
+            else { t = next.z; next.z += each0.z; cell.z += go.z; }
+        }
+        gone += t * box.gap;
+    }
+    return float4(0.0, 0.0, 0.0, -1.0);
+}
+
+#define EMBERS HazeLights
+bool hidden(float3 p, float3 n, float3 to, float far) {
+    const float a = remembered(p + n * Gap.x * 0.6, n, to, 0.9).a;
+    return a < -1.5 && far > Gap.x * 3.0 || a > 0.0 && a < far - Gap.x * 1.5;       // behind what nobody has seen there may be a wall: better no light than light through it
+}
+#include "embers.hlsl"
+
 /** One ray from every second pixel along what is on the screen. T0 depth, T1 normals, T2 the last picture. A.x: 1 when there is one. */
-float4 bounceScreenPs(Full i) : SV_Target {
+float4 bounceOnScreen(Full i) {
+    Gap = E.xy;
     i.uv = pixelAt(i.uv);
     const float d0 = T0.SampleLevel(Point, i.uv, 0).r;
     if (d0 <= 0.0) return 0.0;
     const float3 w = worldAt(i.uv, d0), n = normalize(T1.SampleLevel(Point, i.uv, 0).xyz);
-    const float2 u = float2(ign(i.pos.xy, Look.w), ign(i.pos.yx + 37.0, Look.w + 17.0));
+    const float2 u = frac(dice(int2(i.pos.xy), 0.0, 1).xy + fmod(Look.w, 1024.0) * float2(0.7548777, 0.5698403));      // evenly over the frames, and no two pixels alike: a pattern of its own would lie on the walls
     const float3 t = normalize(abs(n.y) < 0.9 ? cross(n, float3(0, 1, 0)) : cross(n, float3(1, 0, 0))), b = cross(n, t);
     const float s = sqrt(u.y), phi = u.x * 2.0 * PI, dist = distanceOf(d0);
     const float3 dir = normalize(t * (cos(phi) * s) + b * (sin(phi) * s) + n * sqrt(max(1.0 - u.y, 0.0)));
@@ -34,12 +75,125 @@ float4 bounceScreenPs(Full i) : SV_Target {
                 const float limit = B.z / max(Look.x, 0.05), y = luma(l);
                 if (y > limit) l *= limit / y;
                 // the back of a thing shows nothing on the screen: about the light around it
-                if (dot(hn, dir) > 0.1) l = Around.SampleLevel(Clamp, -dir, 0).rgb * Ambient.rgb * SkyBottom.w * 0.2;
+                if (dot(hn, dir) > 0.1) { if (B.w > 0.5) break; l = Around.SampleLevel(Clamp, -dir, 0).rgb * Ambient.rgb * SkyBottom.w * 0.2; }
                 return float4(l, go);
             }
         }
     }
+    if (B.w > 0.5) {                                                // what is not on the screen: has it been seen before?
+        // a little beside, or the borders of the cells would be seen
+        const float3 by = (t * (ign(i.pos.xy + 91.0, Look.w) - 0.5) + b * (ign(i.pos.yx + 113.0, Look.w + 23.0) - 0.5)) * Gap.x;
+        const float4 l = remembered(w + n * Gap.x * 0.6 + by * 0.5, n, dir, 0.9);
+        if (l.a > 0.0) return float4(l.rgb * min(1.0, B.z / max(Look.x, 0.05) / max(luma(l.rgb), 1e-5)), l.a);
+        if (l.a < -1.5) {                                           // about as bright as it is here
+            const float4 f = fallsOn(Meta, C, D, w, n, i.pos.xy, Look.w);
+            return float4(f.a > 0.5 ? f.rgb * 0.6 : sky * 0.3, 2.0);
+        }
+    }
     return float4(sky, 40.0);
+}
+
+float4 bounceScreenPs(Full i) : SV_Target {
+    const float2 uv = pixelAt(i.uv);
+    const float d0 = T0.SampleLevel(Point, uv, 0).r;
+    Gap = E.xy;
+    float3 small = 0.0;
+    if (B.w > 0.5 && d0 > 0.0 && emberCount(E.w) > 0) small = emberLight(worldAt(uv, d0), normalize(T1.SampleLevel(Point, uv, 0).xyz), dice(int2(i.pos.xy), fmod(Look.w, 4096.0), 5).x, E.w);
+    float4 l = bounceOnScreen(i);
+    l.rgb += small;
+    return l;
+}
+
+struct Kept { float4 light : SV_Target0; float4 looks : SV_Target1; float4 falls : SV_Target2; };
+/** What is seen now goes into the memory. T0 depth, T1 normals, T2 the last picture, T3, T7 and Meta the memory so far (Meta: the light that falls on a cell, a: packFall), Cube what stands around (a: how
+    far away it is), Around the light of the sky.
+    A.x 1 when there is a last picture, A.y when the surroundings are known, A.z 1 the memory begins anew, A.w 1 when the light in the air is wanted, too. */
+Kept rememberPs(Full i) {
+    Kept o;
+    Gap = E.xy;                                                     // E.z: how quickly it follows what changes, E.w: rays of a cell
+    const int2 px = int2(i.pos.xy);
+    const int which = px.x >= 512 ? 1 : 0, x = px.x & 511;
+    const Box box = boxOf(which ? D : C, which);
+    const int3 t = int3(x & 63, px.y & 63, (x >> 6) + (px.y >> 6) * 8), local = (t - box.first) & 63;
+    o.light = T3.Load(int3(px, 0));
+    o.looks = T7.Load(int3(px, 0));
+    o.falls = Meta.Load(int3(px, 0));
+    const float mark = markOf(box, local);
+    if (A.z > 0.5 || abs(o.looks.w - mark) > 0.5) { o.light = 0.0; o.falls = 0.0; o.looks = float4(0.0, 0.0, 0.0, mark); }
+    o.looks.w = mark;
+    float3 now = 0.0, n = 0.0;
+    float hits = 0.0, open = 0.0;
+    [loop] for (int k = 0; k < 3; k++) {
+        const float3 p = box.low + (float3(local) + dice(px, Look.w, k)) * box.gap;
+        const float4 c = mul(ViewProjStill, float4(p, 1.0));
+        const float2 uv = toUv(c.xy / c.w);
+        bool seen = c.w > CamPos.w * 1.5 && all(uv > 0.0) && all(uv < 1.0);
+        if (seen) {
+            const float d = T0.SampleLevel(Point, uv, 0).r;
+            if (d <= 0.0) { open += 1.0; continue; }
+            const float3 w = worldAt(uv, d);
+            if (all(int3(floor((w - box.low) / box.gap)) == local)) {
+                if (A.x < 0.5) continue;
+                const float4 old = mul(PrevViewProj, float4(w, 1.0));
+                now += clean(T2.SampleLevel(Clamp, toUv(old.xy / old.w), 1.0).rgb);
+                n += T1.SampleLevel(Point, uv, 0).xyz;
+                hits += 1.0;
+                continue;
+            }
+            // free, when what is seen behind it is not a surface that runs through this cell at a low angle
+            if (c.w < distanceOf(d) - box.gap && abs(dot(w - p, T1.SampleLevel(Point, uv, 0).xyz)) > box.gap * 1.8) { open += 1.0; continue; }
+        }
+        if (A.y > 0.5) {
+            const float3 to = p - NearAt.xyz;
+            const float r = max(length(to), 1e-3);
+            const float4 s = Cube.SampleLevel(Point, to / r, 0);
+            if (s.a <= 0.0) { if (!seen) open += 0.5; continue; }
+            if (all(int3(floor((NearAt.xyz + to / r * s.a - box.low) / box.gap)) == local)) { now += clean(s.rgb); n -= to / r; hits += 1.0; }
+            else if (!seen && r < s.a - box.gap * 1.8) open += 0.12;
+        }
+    }
+    if (hits > 0.0) {
+        const float share = o.light.a > 0.5 ? lerp(0.04, 0.2, E.z) * hits : 1.0;
+        o.light = float4(lerp(o.light.rgb, now / hits, share), 1.0);
+        o.looks.xyz = normalize(lerp(o.looks.xyz, normalize(n + 1e-5), share) + 1e-5);
+    } else if (open > 0.0) o.light.a = o.light.a > 0.5 ? o.light.a * (1.0 - 0.12 * open) : -1.0;       // nothing is there any more: 1 a surface, 0 nobody knows, -1 free
+    if (o.light.a <= 0.5) {
+        // air: what comes through it from all sides, for haze and smoke. Every fourth cell in a frame
+        if (o.falls.a > 0.0) o.falls = 0.0;
+        if (A.w > 0.5 && ((px.x + px.y * 3 + (int)fmod(Look.w, 4096.0)) & 3) == 0) {
+            const float3 from = box.low + (float3(local) + dice(px, Look.w, 5)) * box.gap;
+            float3 sum = 0.0;
+            float got = 0.0;
+            [loop] for (int e = 0; e < 2; e++) {
+                const float2 u = dice(px, Look.w, 6 + e).xy;
+                const float up = u.x * 2.0 - 1.0, side = sqrt(max(1.0 - up * up, 0.0));
+                const float3 dir = float3(cos(u.y * 2.0 * PI) * side, up, sin(u.y * 2.0 * PI) * side);
+                const float4 l = remembered(from, 0.0, dir, -1.0);
+                if (l.a < -1.5) continue;
+                got += 1.0;
+                sum += l.a >= 0.0 ? l.rgb : Around.SampleLevel(Clamp, dir, 2.0).rgb * Ambient.rgb * SkyBottom.w;
+            }
+            const float many = min(manyOf(o.falls.a) + 1.0, lerp(31.0, 12.0, E.z));
+            if (got > 0.0) o.falls = float4(lerp(o.falls.rgb, clean(sum / got + emberLight(from, 0.0, dice(px, Look.w, 9).x, E.w)), 1.0 / many), packAir(many, mark));
+        }
+    } else {
+        // what falls on it, so that the surroundings are lit by each other and not by a sky that they do not see (aroundPs in mesh.hlsl)
+        const float3 f = o.looks.xyz, a = normalize(abs(f.y) < 0.9 ? cross(f, float3(0, 1, 0)) : cross(f, float3(1, 0, 0))), b = cross(f, a), from = box.low + (float3(local) + 0.5) * box.gap + f * box.gap;
+        float3 sum = 0.0;
+        float got = 0.0;
+        [loop] for (int e = 0; e < ((int)E.w & 3); e++) {
+            const float2 u = dice(px, Look.w, 8 + e).xy;
+            const float phi = u.x * 2.0 * PI, r = sqrt(u.y);
+            const float3 dir = normalize(a * (cos(phi) * r) + b * (sin(phi) * r) + f * sqrt(max(1.0 - u.y, 0.0)));
+            const float4 l = remembered(from, f, dir, -1.0);
+            if (l.a < -1.5) continue;
+            got += 1.0;
+            sum += l.a >= 0.0 ? l.rgb : Around.SampleLevel(Clamp, dir, 2.0).rgb * Ambient.rgb * SkyBottom.w;
+        }
+        const float many = min(manyOf(o.falls.a) + 1.0, lerp(31.0, 12.0, E.z));
+        if (got > 0.0) o.falls = float4(lerp(o.falls.rgb, sum / got + emberLight(from, f, dice(px, Look.w, 9).x, E.w), 1.0 / many), packFall(many, mark, f));
+    }
+    return o;
 }
 
 float2 pack(float3 n) { n /= abs(n.x) + abs(n.y) + abs(n.z); return n.y >= 0.0 ? n.xz : (1.0 - abs(n.zx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.z >= 0.0 ? 1.0 : -1.0); }

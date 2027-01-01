@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "../../src/app/exporter.h"
+#include "../../src/app/signing.h"
 #include "../../src/app/project.h"
 #include <imgui.h>
 
@@ -546,7 +547,11 @@ private:
     bool exportCan[3] = {};
     int exportTo = 0;
     std::string exportFile, exported, exportSays;
-    std::shared_ptr<std::pair<std::string, uint64_t>> exportMade;                // where the program ended up, and how large it all is
+    std::shared_ptr<std::pair<std::string, uint64_t>> exportMade;
+    std::shared_ptr<std::string> exportNote;                // what to know about an export that went well
+    std::future<std::vector<signing::Certificate>> askedCertificates;
+    std::vector<signing::Certificate> certificates;
+    bool knowsCertificates = false;                // where the program ended up, and how large it all is
     std::future<std::string> exporting;
     std::map<std::string, float> passAverage;
     /** What the editor itself takes of a frame, by part: for the profiler. */

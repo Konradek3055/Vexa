@@ -71,7 +71,7 @@ light up. Each graph becomes an ordinary behaviour, `Graph_<Name>`, whose VX cod
 ## Library
 
 *Window → Library* has photographed materials, models and skies (CC0, from Poly Haven). A click applies a material to the selection, puts a model into the scene or takes a sky for the world. What is used is copied into the
-project. The files are fetched when they are needed, or all at once with the button in the window, `get_assets.bat` (Windows) or `./get_assets.sh all` (Linux).
+project. The files are fetched when they are needed, or in packs at the first start and in *Settings → Asset library*, or all at once with the button in the window, `get_assets.bat` (Windows) or `./get_assets.sh all` (Linux).
 
 ## Plugins
 

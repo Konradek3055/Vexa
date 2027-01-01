@@ -84,6 +84,8 @@ jobs:
           ./build/shot tests/engine/input.vx - 40 0 0 0 none | tee input.txt; grep -q 'input ok' input.txt
           ./build/shot tests/engine/canvas.vx - 40 640 360 0 none | tee canvas.txt; grep -q 'canvas ok' canvas.txt
           ./build/shot tests/engine/motion.vx - 3 0 0 0 none | tee motion.txt; grep -q 'motion ok' motion.txt
+          ./build/shot tests/engine/particles.vx - 420 0 0 0 none | tee particles.txt; grep -q 'particles: all right' particles.txt
+          ./build/shot tests/engine/liquids.vx - 260 0 0 0 none | tee liquids.txt; grep -q 'liquids: all right' liquids.txt
           ./build/shot tests/engine/walk.vx - 800 0 0 0 none | tee walk.txt; grep -q 'walk ok' walk.txt
           ./build/shot tests/engine/shatter.vx - 300 0 0 0 none | tee shatter.txt; grep -q 'shatter ok' shatter.txt
           VXE_ASSETS=assets/vx ./build/shot tests/engine/limbs.vx - 240 0 0 0 none | tee limbs.txt; grep -q 'limbs ok' limbs.txt
@@ -104,7 +106,10 @@ jobs:
           python3 tests/engine/shader_names.py
           g++ -std=c++20 -O2 -Isrc tests/engine/project_list.cpp -o listtest && ./listtest
           python3 tests/engine/pictures.py ./build/shot
+          python3 tests/engine/light.py ./build/shot
+          g++ -std=c++20 -O3 -ffast-math -Isrc tests/engine/liquids.cpp src/engine/liquids.cpp -o liquidstest -lpthread && ./liquidstest
           g++ -std=c++20 -O2 -Isrc tests/engine/hidden.cpp src/render/hidden.cpp -o hiddentest && ./hiddentest
+          g++ -std=c++20 -O2 -Isrc tests/engine/wetskin.cpp src/render/wetskin.cpp -o wetskintest && ./wetskintest
           g++ -std=c++20 -O2 -Isrc -Ithird_party -DVXE_NO_AUDIO_DEVICE tests/engine/sound.cpp src/audio/audio.cpp -o soundtest -lpthread -ldl && ./soundtest
           VXE_ASSETS=assets/vx ./build/shot tests/engine/fuzz_api.vx - 600 720 1280 0 none 0 fuzz | grep -q 'calls:'
       - name: Visual scripts

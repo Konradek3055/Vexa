@@ -89,6 +89,41 @@ car.effect_amount = 1 if sliding else 0
 The pictures come from the simulation of a gas. Sun, lamps and sky shine on the smoke, it throws shadows on the ground and on itself, and fire lights its surroundings. In films the amount and the size can be animated. For simple particles there is
 `emit()`.
 
+### Effects of your own
+
+`particle_effect()` describes particles and gives the description a name. From then on it is an effect like the others: `spawn("fountain", x, y, z)`, `car.effect = "fountain"`, `burst("fountain", x, y, z)`,
+with `effect_amount`, `effect_size`, `effect_speed` and `effect_color`.
+
+```python
+particle_effect("fountain", rate=2600, life=(1.6, 2.4), speed=(6.5, 7.5), spread=.07, gravity=9.8,
+                size=(.05, .09), color=["#bfe6ff", "#5fa8ffcc", "#3f7fff00"], stretch=.03, collide=True)
+particle_effect("magic", rate=900, life=(2, 3), shape="ring", extent=.9, speed=.3, swirl=5, pull=2.2, turbulence=1.6,
+                size=[.02, .07, 0], color=["#ffd27a", "#ff5fd0", "#5f6bff00"], glow=5, add=True, light=.8)
+particle_effect("sparkle", count=700, life=(.7, 1.6), speed=(3, 9), spread=1, gravity=9.8, glow=8, add=True, stretch=.05, collide=True)
+spawn("fountain", 0, 0, 0)
+burst("sparkle", 2, 1, 0)
+```
+
+| What | |
+|---|---|
+| `rate=50` or `count` | so many in a second; or so many at once, and then it happens only once |
+| `life=(1, 2)` `speed=(1, 2)` `spin=0` | seconds, metres in a second, turns (radians in a second); one number, or from … to |
+| `shape="point"` `extent=1` | where they begin: `point` `sphere` `box` `disc` `ring` `cone`, and how large that is, one number or `(x, y, z)` |
+| `way=(0, 1, 0)` `spread=.2` | where they go, turned with the object; `spread`: 0 all the same way, 1 in every direction |
+| `gravity` `drag` `wind=(x, y, z)` | m/s² downwards; how soon the air takes their speed; where the air goes |
+| `turbulence` `scale=1` | eddies: how strong, and how many metres wide |
+| `swirl` `pull` | round the axis of the object; towards it (less than 0: away) |
+| `collide=True` `bounce=.3` `grip=.3` | they meet everything with a body; how much speed comes back, and how much is lost along the surface |
+| `size` `color` | one value, or a list over the life. Colours with a fourth part fade: `"#ff300000"` |
+| `stretch` | seconds of their way that they are drawn out |
+| `glow` `add=True` `lit=True` | brighter than white; their light adds up, like fire; the sun, the sky and the lamps shine on them |
+| `light` | the object lights its surroundings |
+| `picture="leaf.png"` `columns` `rows` | a picture, or a sheet whose pictures pass during the life |
+| `follow=True` | they come along with the object |
+| `most=20000` | never more than that; up to 200 000 |
+
+The processor moves them on all cores, and they also run in films. 165 000 at once take about half a millisecond of an RTX 4070.
+
 ## Decals
 
 The shape `decal` puts its texture on whatever lies in its box, from above along its Y axis, lit like everything else: dirt, paint, signs, holes. In a script:

@@ -1,5 +1,6 @@
 // Passes over the whole picture: sky, light from the surroundings, occlusion, reflections, haze, anti-aliasing, glow, the final image.
 #include "common.hlsl"
+#include "memory.hlsl"
 
 Texture2D T0 : PASS(0);
 Texture2DMS<float4> Points : PASS(0);
@@ -455,7 +456,38 @@ float4 mirrorCalmPs(Full i) : SV_Target {
     return (last * a + now * b) / (a + b);
 }
 
+// ---- glass and liquids as the sun sees them (tint.hlsl)
+/** Makes the drops one body: T0 what they swallow (as a logarithm), a how thick; A.xy the way, A.z how wide in points. */
+float4 tintBlurPs(Full i) : SV_Target {
+    float4 sum = 0.0;
+    float all = 0.0;
+    [loop] for (int k = -6; k <= 6; k++) { const float w = exp(-k * k / 12.0); sum += T0.SampleLevel(Clamp, i.uv + A.xy * (k * A.z / 6.0), 0) * w; all += w; }
+    return sum / all;
+}
+/** T0: glass, T1: liquids made smooth, T2: how high. A.x one step for the slope, in uv; A.y the same in metres; A.z 1: glass alone, and how rough it is; A.w 1: there are liquids; B.x: how high is 1 in the depth. */
+float4 sunTintPs(Full i) : SV_Target {
+    const float d = T2.SampleLevel(Point, i.uv, 0).r;
+    if (d <= 0.0) return float4(1, 1, 1, A.z > 0.5 ? 0.0 : 1000.0);
+    const float4 g = T0.SampleLevel(Point, i.uv, 0);
+    float3 t = exp(-g.rgb);
+    if (A.z > 0.5) return float4(min(t, 4.0), saturate(g.a * 0.5));             // both sides were counted
+    if (A.w > 0.5) {
+        const float4 m = T1.SampleLevel(Clamp, i.uv, 0);
+        const float2 x = float2(A.x, 0), y = float2(0, A.x);
+        const float l = T1.SampleLevel(Clamp, i.uv - x, 0).a, r = T1.SampleLevel(Clamp, i.uv + x, 0).a, u = T1.SampleLevel(Clamp, i.uv - y, 0).a, o = T1.SampleLevel(Clamp, i.uv + y, 0).a;
+        const float across = (T1.SampleLevel(Clamp, i.uv + x + y, 0).a + T1.SampleLevel(Clamp, i.uv - x - y, 0).a - T1.SampleLevel(Clamp, i.uv + x - y, 0).a - T1.SampleLevel(Clamp, i.uv - x + y, 0).a) * 0.25;
+        // every hump is a lens, every hollow spreads the light: how dense it arrives below follows from how the way through it is bent
+        const float3 h = float3(l + r - 2.0 * m.a, across, u + o - 2.0 * m.a) / (A.y * A.y) * (0.25 * clamp(m.a, 0.1, 1.5) * 1.6);
+        const float det = (1.0 + h.x) * (1.0 + h.z) - h.y * h.y;
+        const float gathers = clamp(1.0 / sqrt(det * det + 0.09), 0.25, 3.0) * 1.04;
+        t *= exp(-m.rgb) * lerp(1.0, gathers, smoothstep(0.01, 0.08, m.a));
+    }
+    return float4(min(t, 4.0), (d - 0.5) * B.x);
+}
+
 // ---- haze lit by the sun, with shafts of light: T0 depth, SunShadow; A.x steps, A.y reach
+Texture2DArray SunTint : PASS(6);
+#include "tint.hlsl"
 float sunAt(float3 w, float dist) {
     const int count = (int)Counts.z;
     if (count == 0) return 1.0;
@@ -464,6 +496,13 @@ float sunAt(float3 w, float dist) {
     if (c >= count) return 1.0;
     const float4 p = mul(Cascade[c], float4(w, 1.0));
     return SunShadow.SampleCmpLevelZero(Shadow, float3(toUv(p.xy), c), p.z + 0.0005);
+}
+/** What the air shows of the light around it, where Afterglow knows it: bright by a window, dark in a room without one. B.x 1 when it does, T2 what it knows. */
+float3 airShows(Texture2D falls, float3 w, float2 px, int k, float3 around) {
+    if (B.x < 0.5) return around;
+    Gap = E.xy;
+    const float4 a = airAt(falls, C, D, w, dice(int2(px), fmod(Look.w, 4096.0), k) - 0.5);
+    return a.a > 0.5 ? a.rgb * (0.36 * B.y) : around * 0.5;
 }
 float4 hazePs(Full i) : SV_Target {
     const float d = T0.SampleLevel(Point, i.uv, 0).r;
@@ -483,7 +522,7 @@ float4 hazePs(Full i) : SV_Target {
         const float3 w = CamPos.xyz + dir * s;
         const float dens = Fog2.y * exp(-max(w.y - Fog2.w, 0.0) * Fog2.z);
         const float keep = exp(-dens * dt);
-        float3 l = SunColor.rgb * sunAt(w, s) * phase + around;
+        float3 l = SunColor.rgb * sunTintAir(SunTint, w) * sunAt(w, s) * phase + airShows(T2, w, i.pos.xy, k, around);
         // lamps: one for a step, chosen by how much it gives here; its shadow map says whether it arrives
         float sum = 0.0;
         int found = -1;
@@ -614,11 +653,13 @@ Smooth taaPs(Full i) {
     const float2 atUv = (float2(at) + 0.5) * Screen.zw;
     // the sky only turns: a direction, no place
     const float4 was = mul(PrevViewProj, best > 0.0 ? float4(worldAt(atUv, best), 1.0) : float4(worldAt(spot * Screen.zw, 0.5) - CamPos.xyz, 0.0));
-    float2 motion = best > 0.0 ? T2.Load(int3(at, 0)).xy : i.uv - toUv(was.xy / was.w);
+    float2 motion = T2.Load(int3(best > 0.0 ? at : clamp(px, 0, int2(Screen.xy) - 1), 0)).xy;
+    const bool flies = best <= 0.0 && any(motion != 0.0);
+    if (best <= 0.0 && !flies) motion = i.uv - toUv(was.xy / was.w);          // unless something flies there that has no depth
     if (dot(motion * B.xy, motion * B.xy) < 0.0009) motion = 0.0;               // what rounding makes of standing still
     const float2 uv = i.uv - motion;
     const float moved = length(motion * B.xy);
-    o.seen = float4(best > 0.0 ? min(distanceOf(best), SKY) : SKY, moved, 0.0, round_);
+    o.seen = float4(best > 0.0 ? min(distanceOf(best), SKY) : SKY, flies ? moved + 1.5 : moved, 0.0, round_);       // it leaves nothing behind
     // a pixel of the scene that lies far from this one says little: early on it still has to do
     const float weight = max(near, 0.02);
     if (A.x < 0.5 || any(uv < 0.0) || any(uv > 1.0)) { o.color = float4(unsqueeze(max(rgb(now), 0.0)), weight / SURE); return o; }
@@ -1056,6 +1097,25 @@ float3 agx(float3 c) {
     c = l + (pow(max(c, 0.0), C.x) - l) * C.y;
     return saturate(float3(dot(c, float3(1.19687900512, -0.0980208811, -0.0990297441)), dot(c, float3(-0.0528968518, 1.1519031299, -0.0989611768)), dot(c, float3(-0.0529716355, -0.0980434501, 1.1510736726))));
 }
+/** The signature of Vexa: how light itself behaves in the picture, worked out on the light before the curve of the screen, so that nothing is painted over. The air around what shines keeps its colour, deeper than the
+    light itself; colours stay in bright light longer before they turn white; shadows take a breath of the colour that is missing in the light. A grey card stays grey. glow: the light around, as bright as the picture. */
+float3 signature(float3 c, float3 glow, float k) {
+    // 1. the afterglow: wide, and richer in colour than where it comes from
+    const float g = luma(glow);
+    const float3 hue = max(lerp(g.xxx, glow, 1.5), 0.0);
+    c += hue * (smoothstep(0.25, 3.0, g) * 0.10 * k);
+    // 2. bright colours do not burn out at once: what is too much of one goes into its neighbours, not into white
+    const float l = luma(c), high = smoothstep(0.8, 6.0, l);
+    c = max(lerp(l.xxx, c, 1.0 + 0.22 * k * high), 0.0);
+    // 3. the colour of the light around decides that of the shadow: warm light, cool shadow, and the other way round
+    const float3 tint = g > 1e-3 ? glow / g : 1.0;
+    const float warm = clamp((tint.r - tint.b) * 0.8 + 0.35, -1.0, 1.0), low = (1.0 - smoothstep(0.0, 0.16, l)) * k;
+    const float3 cold = lerp(1.0, float3(0.86, 1.0, 1.17), warm);
+    c *= lerp(1.0, cold / luma(cold), low * 0.75);
+    // 4. a little depth between light and shadow, about a middle grey
+    return c * exp2(clamp(log2(max(l, 1e-4) / 0.18), -4.0, 3.0) * 0.055 * k);
+}
+
 float4 finalPs(Full i) : SV_Target {
     float3 c = T0.SampleLevel(Point, i.uv, 0).rgb;
     if (A.w > 0.0) {
@@ -1085,6 +1145,7 @@ float4 finalPs(Full i) : SV_Target {
     }
     if (A.y > 0.0) { const float2 q = i.uv - 0.5; c *= 1.0 - A.y * smoothstep(0.25, 0.75, dot(q, q) * 2.0); }
     c += Glass.SampleLevel(Clamp, i.uv, 0).rgb * E.y;
+    if (E.z > 0.0) c = signature(c, glow * Look.x * T3.SampleLevel(Point, float2(0.5, 0.5), 0).r, E.z);
     c = A.z > 0.5 ? agx(c) : pow(aces(c), 1.0 / 2.2);
     if (E.x > 0.0) c = lerp(c, graded(c), E.x);
     if (C.z > 0.0) c = grainOf(i.pos.xy, Look.w, c, C.z);

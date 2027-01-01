@@ -31,6 +31,8 @@ struct Engine::Stream {
         uint64_t seen = 0;
         float shown = 0;                     // how much of it has come into the picture: 0 … 1
         uint64_t drawn = 0;
+        float far = 1e9f;                    // how soon it is wanted
+        bool turn = false;                   // it gets its place in this frame
     };
     using Key = uint64_t;
     static Key key(int kind, int level, int x, int z) { return (Key)kind << 60 | (Key)level << 56 | (Key)(uint32_t)x << 28 | (Key)(uint32_t)z; }
@@ -50,7 +52,9 @@ struct Engine::Stream {
 
     std::unordered_map<Key, std::shared_ptr<Tile>> tiles;
     uint64_t now = 0;
-    int waiting = 0, live = 0, fresh = 0;
+    V3 wasAt, speed;                         // where the camera was, and how it moves, smoothed: what it will need is read before it is there
+    bool moved = false;
+    int waiting = 0, live = 0, fresh = 0, coarse = 0;       // coarse: where a larger picture stands in for one that is not there yet, in tiles of the finest
     size_t held = 0;                         // bytes of all that is there
     std::vector<std::pair<float, Key>> wish;
     std::vector<Key> mapAsked;               // what stream_map() showed in this frame
@@ -64,7 +68,7 @@ struct Engine::Stream {
 
     ~Stream() { { const std::lock_guard<std::mutex> l(m); stop = true; } wake.notify_all(); for (std::thread& t : threads) t.join(); }
     void start() {
-        const unsigned n = std::clamp(std::thread::hardware_concurrency() / 3, 1u, 4u);
+        const unsigned n = std::clamp(std::thread::hardware_concurrency() / 3, 1u, 8u);
         for (unsigned i = 0; i < n; i++) threads.emplace_back([this] {
             for (;;) {
                 Job j;
@@ -290,6 +294,7 @@ struct Engine::Stream {
     Tile* want(Key k, float far) {
         auto& t = tiles[k];
         if (!t) t = std::make_shared<Tile>();
+        t->far = t->seen == now ? std::min(t->far, far) : far;
         t->seen = now;
         if (t->state == ASKED) wish.push_back({far, k});
         return t.get();
@@ -412,7 +417,7 @@ void Engine::defineStream() {
         each(level, true);
         return Value::boolean(true);
     });
-    // stream_state() → {"ready": tiles that are there, "waiting": tiles that are still read, "memory": megabytes}
+    // stream_state() → {"ready": tiles that are there, "waiting": tiles that are still read, "memory": megabytes, "coarse": places that show a coarser picture for now}
     vmp->defineNative("stream_state", [this](VM& vm, int, Value*, const KwArgs*) {
         vx::ObjDict* d = vm.alloc<vx::ObjDict>();
         const Value v = Value::obj(d);
@@ -421,7 +426,7 @@ void Engine::defineStream() {
         double bytes = 0;
         if (world_) for (auto& [k, t] : world_->tiles) if (t->state == Stream::LIVE) bytes += (double)t->bytes;
         const auto set = [&](const char* n, double x) { const Value key = Value::obj(vm.str(n)); vm.roots.push_back(key); d->set(key, Value::num(x)); };
-        set("ready", world_ ? world_->live : 0); set("waiting", world_ ? world_->waiting : 0); set("memory", bytes / 1048576);
+        set("ready", world_ ? world_->live : 0); set("waiting", world_ ? world_->waiting : 0); set("memory", bytes / 1048576); set("coarse", world_ ? world_->coarse : 0);
         return v;
     });
 }
@@ -438,6 +443,7 @@ void Engine::buildStream() {
     if (!world_) return;
     Stream& s = *world_;
     s.now++;
+    s.coarse = 0;
     s.wish.clear();
     if (s.now % 90 == 0 && s.fresh != cameIn()) {                       // files came in while the game runs: what was missing may be there
         s.fresh = cameIn();
@@ -455,6 +461,28 @@ void Engine::buildStream() {
     const auto farTo = [&](double x, double z, double size) {
         const double dx = std::max({x - cx, cx - x - size, 0.0}), dz = std::max({z - cz, cz - z - size, 0.0});
         return (float)std::sqrt(dx * dx + dz * dz + (double)above * (double)above);
+    };
+    // ---- where the camera will be in some seconds: as far ahead as reading takes, no farther than what is seen
+    {
+        const V3 at((float)(cx + s.x), camPos.y, (float)(cz + s.z));
+        if (s.moved && dt > 1e-4f) {
+            const V3 v = (at - s.wasAt) * (1 / dt);
+            if (v.len() > 4000) s.speed = V3(); else s.speed = s.speed + (v - s.speed) * std::min(1.0f, dt * 4);      // faster is no flight, that is another place
+        }
+        s.wasAt = at; s.moved = true;
+    }
+    V3 way(s.speed.x * 4, 0, s.speed.z * 4);
+    if (const float l = way.len(); l > s.reach * 0.3f) way = way * (s.reach * 0.3f / l);
+    const V3 look = (camTarget - camPos).norm();
+    const auto soonTo = [&](double x, double z, double size) {
+        const double px = cx + way.x, pz = cz + way.z, dx = std::max({x - px, px - x - size, 0.0}), dz = std::max({z - pz, pz - z - size, 0.0});
+        return (float)std::sqrt(dx * dx + dz * dz + (double)above * (double)above);
+    };
+    // what is asked for first: the near, and what is behind the camera last
+    const auto turn = [&](double x, double z, double size, float far) {
+        const double mx = x + size / 2 - cx, mz = z + size / 2 - cz, l = std::sqrt(mx * mx + mz * mz);
+        const float side = l > size ? (float)((mx * look.x + mz * look.z) / l) : 1;
+        return far * (side < 0.2f ? 1.0f + (0.2f - side) * 0.6f : 1.0f);
     };
     const auto ready = [&](const Stream::Tile* t) { return t && t->state == Stream::LIVE && t->tex >= 0 && texList[(size_t)t->tex].there; };
     int live = 0;
@@ -478,7 +506,7 @@ void Engine::buildStream() {
         const float far = farTo(x, z, size);
         if (far > s.reach) return;
         const Stream::Key k = Stream::key(0, level, tx, tz);
-        Stream::Tile* t = s.want(k, far / (float)size);
+        Stream::Tile* t = s.want(k, turn(x, z, size, far) / (float)size);
         const float full = (float)size * sharp;
         const bool here = ready(t), finer = level > 0 && far < full && (here || t->state == Stream::NONE);
         if (t->tex >= 0 && !here) fd.wanted.push_back(t->tex);
@@ -491,10 +519,10 @@ void Engine::buildStream() {
             if (!here) under();
             return;
         }
-        if (level > 0 && far < full * 1.5f && here) for (int q = 0; q < 4; q++) {           // soon the finer ones: they are read before they are needed
+        if (level > 0 && (far < full * 1.5f || soonTo(x, z, size) < full) && here) for (int q = 0; q < 4; q++) {           // soon the finer ones: they are read before they are needed
             const double cx_ = (tx * 2 + (q & 1)) * size / 2, cz_ = (tz * 2 + (q >> 1)) * size / 2;
             if (cx_ >= s.width || cz_ >= s.height) continue;
-            const Stream::Tile* c = s.want(Stream::key(0, level - 1, tx * 2 + (q & 1), tz * 2 + (q >> 1)), farTo(cx_, cz_, size / 2) / (float)size * 2 + 1);
+            const Stream::Tile* c = s.want(Stream::key(0, level - 1, tx * 2 + (q & 1), tz * 2 + (q >> 1)), turn(cx_, cz_, size / 2, farTo(cx_, cz_, size / 2)) / (float)size * 2 + 1);
             if (c->tex >= 0 && !ready(c)) fd.wanted.push_back(c->tex);
         }
         if (here) {
@@ -504,7 +532,7 @@ void Engine::buildStream() {
             t->shown = std::min(1.0f, t->shown + step);
             if (t->shown < 1) under();
             show(*t, 0, x, z, size, id, t->shown);
-        } else if (up.t) show(*up.t, up.quarter, up.x, up.z, up.size, up.id);
+        } else if (up.t) { if (t->state != Stream::NONE) s.coarse += 1 << level * 2; show(*up.t, up.quarter, up.x, up.z, up.size, up.id); }
     };
     const int top = s.levels - 1;
     const double size = s.tile * (double)(1 << top);
@@ -518,8 +546,8 @@ void Engine::buildStream() {
             if (far > s.houses * 1.2f) continue;
             // all houses near the camera, the large ones farther away: there a village is a part of the picture of the ground
             const float meet = std::max(1500.0f, s.houses * 0.3f);
-            Stream::Tile* all = far < meet * 1.2f ? s.want(Stream::key(1, 0, tx, tz), far / (float)s.tile * 0.8f) : nullptr;
-            Stream::Tile* large = end > meet * 0.86f || (all && all->shown < 1) ? s.want(Stream::key(1, 1, tx, tz), far / (float)s.tile * 0.8f + 0.2f) : nullptr;
+            Stream::Tile* all = far < meet * 1.2f ? s.want(Stream::key(1, 0, tx, tz), turn(tx * s.tile, tz * s.tile, s.tile, far) / (float)s.tile * 0.8f) : nullptr;
+            Stream::Tile* large = end > meet * 0.86f || (all && all->shown < 1) ? s.want(Stream::key(1, 1, tx, tz), turn(tx * s.tile, tz * s.tile, s.tile, far) / (float)s.tile * 0.8f + 0.2f) : nullptr;
             const Stream::Tile* ground = s.known(Stream::key(0, 0, tx, tz));
             const bool there = all && all->state == Stream::LIVE && far < meet;
             for (Stream::Tile* t : {all, large}) {
@@ -562,14 +590,19 @@ void Engine::buildStream() {
     const size_t bytes_ = s.held;
     size_t bytes = 0;
     // what was read since the last frame gets its place: a few at a time, meshes go to the card at once
-    int meshes = 0, pictures = 0;
     s.waiting = 0;
+    {
+        // the nearest first. After a jump to another place more at once: nobody sees a stutter in a picture that is new
+        std::vector<Stream::Tile*> pictures, meshes;
+        for (auto& [k, t] : s.tiles) if (t->state == Stream::READ) (t->picture.w > 0 ? pictures : meshes).push_back(t.get());
+        const auto first = [&](std::vector<Stream::Tile*>& l, size_t most) { most = s.wait ? l.size() : std::min(most, l.size()); std::partial_sort(l.begin(), l.begin() + (long)most, l.end(), [](const Stream::Tile* a, const Stream::Tile* b) { return a->far < b->far; }); for (size_t i = 0; i < most; i++) l[i]->turn = true; };
+        first(pictures, s.coarse > 60 ? 6 : 3); first(meshes, 1);
+    }
     for (auto it = s.tiles.begin(); it != s.tiles.end();) {
         Stream::Tile& t = *it->second;
         const int state = t.state;
-        if (state == Stream::READ && (s.wait || (t.picture.w > 0 ? pictures < 3 : meshes < 1))) {
+        if (state == Stream::READ && std::exchange(t.turn, false)) {
             if (t.picture.w > 0) {
-                pictures++;
                 if (streamTex.empty()) { streamTex.push_back((int)texList.size()); texList.emplace_back(); }
                 t.tex = streamTex.back(); streamTex.pop_back();
                 texList[(size_t)t.tex] = std::move(t.picture);
@@ -585,7 +618,6 @@ void Engine::buildStream() {
                 if (streamMesh.empty()) { streamMesh.push_back((int)meshList.size()); meshList.emplace_back(); }
                 t.mesh[i] = streamMesh.back(); streamMesh.pop_back();
                 meshList[(size_t)t.mesh[i]] = std::move(t.part[i]);
-                meshes++;
             }
             t.state = Stream::LIVE;
         }

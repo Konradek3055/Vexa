@@ -14,6 +14,11 @@ namespace vx { std::string sha256Of(const std::string& s); }
 
 namespace vxe::sign {
 
+// keys.cpp
+std::string rsaPublic(const Key& k);
+std::string rsaSign(const Key& k, const std::string& m);
+bool rsaVerify(const std::string& pub, const std::string& m, const std::string& s);
+
 namespace {
 
 // ---- numbers of 256 bits, the lowest word first
@@ -155,12 +160,14 @@ std::string random(size_t n) {
 }
 
 std::string publicKey(const Key& k) {
+    if (k.rsa()) return rsaPublic(k);
     N x, y;
     if (k.secret.size() != 32 || !affine(times(number(k.secret), base()), x, y)) return "";
     return der(0x30, der(0x30, EC_KEY + P256) + der(3, std::string("\0\x04", 2) + bytes(x) + bytes(y)));
 }
 
 std::string sign(const Key& k, const std::string& message) {
+    if (k.rsa()) return rsaSign(k, message);
     const Mod& q = fq();
     const N d = number(k.secret), h = hashOf(message);
     for (;;) {
@@ -179,6 +186,7 @@ std::string sign(const Key& k, const std::string& message) {
 
 bool verify(const std::string& pub, const std::string& message, const std::string& sig) {
     if (pub.size() < 65 || sig.size() < 8) return false;
+    if (pub.size() > 200) return rsaVerify(pub, message, sig);
     const Mod &f = fp(), &q = fq();
     const std::string xy = pub.substr(pub.size() - 64);
     const N x = number(xy), y = number(xy.substr(32));
@@ -233,13 +241,19 @@ std::string toText(const Key& k) {
     Json j = Json::object();
     j.set("about", "The key that signs your games for Android. Keep a copy, show it to nobody: only with it can a game be updated.");
     j.set("key", hex(k.secret));
+    if (k.rsa()) j.set("modulus", hex(k.modulus));
     j.set("certificate", hex(k.certificate));
     return j.dump(2);
 }
 bool fromText(const std::string& text, Key& out) {
     try {
         const Json j = Json::parse(text);
-        Key k{unhex(j["key"].str()), unhex(j["certificate"].str())};
+        Key k{unhex(j["key"].str()), unhex(j["certificate"].str()), unhex(j["modulus"].str())};
+        if (k.rsa()) {
+            if (k.modulus.size() < 256 || k.secret.size() != k.modulus.size() || !((uint8_t)k.modulus.back() & 1) || k.certificate.find(publicKey(k)) == std::string::npos || !verify(publicKey(k), "test", sign(k, "test"))) return false;
+            out = k;
+            return true;
+        }
         if (k.secret.size() != 32 || zero(number(k.secret)) || !less(number(k.secret), Q)) return false;
         const std::string p = publicKey(k);
         if (k.certificate.find(p) == std::string::npos) return false;
@@ -264,7 +278,7 @@ bool apkBlock(const Key& k, const std::string& file, uint64_t files, const std::
     for (const std::string* s : {&directory, &end}) for (size_t i = 0; i < s->size(); i += PART) part(s->substr(i, PART));
     std::string top(1, (char)0x5A);
     p32(top, n);
-    constexpr uint32_t ALGORITHM = 0x0201;                  // ECDSA with SHA-256
+    const uint32_t ALGORITHM = k.rsa() ? 0x0103 : 0x0201;   // RSA (PKCS #1) or ECDSA, with SHA-256
     std::string digest, signature;
     p32(digest, ALGORITHM); digest += lp(sha256(top + sums));
     const std::string data = lp(lp(digest)) + lp(lp(k.certificate)) + lp("");

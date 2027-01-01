@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "hidden.h"
+#include "wetskin.h"
 #include "../engine/engine.h"
 #include "../gpu/gpu.h"
 
@@ -35,28 +36,33 @@ enum RayLevel { RaysOff, RaysMinimum, RaysMedium, RaysHigh, RaysUltra, RaysPath 
 struct Quality {
     int level = 2;                      // 0 phones, 1 medium, 2 high, 3 ultra
     int shadowSize = 2048, cascades = 4, lampSize = 1024, lampMaps = 12;
-    bool occlusion = true, reflections = true, haze = true, bounce = true;       // bounce: light that surfaces throw at each other, without rays from what is on the screen
+    bool occlusion = true, reflections = true, haze = true, glows = true, bounce = true;       // glows: Afterglow works unless somebody turned it off; bounce: light that surfaces throw at each other, without rays from what is on the screen
     float shadowDistance = 0;           // 0: from the scene
     float scale = 1;                    // the scene is drawn that much smaller than the picture, frames together make up for it
     // Ray tracing, on cards that can. rayLevel: 0 off, 1 minimum: shadows of the sun; 2 medium: and reflections, some lamps; 3 high: and bounced light, all lamps; 4 ultra: more rays of each; 5 path tracing. RayParts turns single ones on and off
     int rayLevel = 0;
     bool rays = false, raySun = false, rayMirror = false, rayBounce = false;
-    bool rayHaze = false, rayMirrors = false, rayGlass = false, rayCorners = false, raySoftLamps = false;      // the extras, see RayPart
+    bool rayHaze = false, rayMirrors = false, rayGlass = false, rayWater = false, rayCorners = false, raySoftLamps = false;      // the extras, see RayPart
     int probeRays = 0;                  // light of rooms: rays of a point in the air, 0 none; every level from medium on has it unless it is turned off
     int sunRays = 1, bounces = 1;
     int around = 256;                   // size of the cube that mirrors what stands around the camera, 0 none: for mirrors without rays
     float roughMirror = 0;              // how much rougher surfaces may be that still mirror by rays
     int raysPart = 2, rayLamps = 0, calm = 3;        // one bounced ray for a square of that many pixels, lamps without a shadow map that get rays, smoothing passes
+    int afterglow = 3, cellRays = 2;    // its level and the rays of a cell in which light is remembered
+    float cell = 0.5f;                  // how wide the small cells are
     bool smallMirror = false;           // reflections in half size
     float grassNear = 38, grassFar = 120, grassGap = 0.17f;       // metres that blades of grass reach, every one and in tufts; distance between them
     float lodPixels = 1;                // a simpler mesh may be that many pixels away from the real one
-    /** For a phone: the same effects, with less of everything. */
-    Quality forPhone() const;
+    /** For a phone. Light: the same effects, with less of everything. Advanced: for strong ones, with light that bounces. Full: what a PC gets, nothing is taken away. */
+    enum PhoneTier { PhoneLight, PhoneAdvanced, PhoneFull };
+    Quality forPhone(int tier = PhoneLight) const;
     static Quality low();
     static Quality medium();
     static Quality high() { return {}; }
     static Quality ultra() { Quality q; q.level = 3; q.around = 512; q.shadowSize = 4096; q.lampMaps = 18; q.grassNear = 46; q.grassFar = 150; q.lodPixels = 0.7f; return q; }
     /** The same with another amount of ray tracing. */
+    /** The same with another amount of light that bounces. */
+    Quality withAfterglow(const Afterglow& a, bool weak = false) const;
     Quality withRays(int level, bool phone = false, const RayParts& parts = {}) const;
     static Quality of(int level) { return level <= 0 ? low() : level == 1 ? medium() : level == 2 ? high() : ultra(); }
 };
@@ -78,8 +84,12 @@ public:
     int w = 0, h = 0, now = 0, lampAt = -2;              // size of the scene
     int outW = 0, outH = 0;                 // size of the picture
     int keptW = 0, keptH = 0;               // size of what the frames gather, larger with TSR
-    gpu::Texture *depth = nullptr, *partDepth = nullptr, *manyDepth = nullptr, *manyColor = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *smallColor = nullptr, *smallDepth = nullptr, *smallMotion = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr;
+    gpu::Texture *depth = nullptr, *partDepth = nullptr, *manyDepth = nullptr, *manyColor = nullptr, *normal = nullptr, *motion = nullptr, *color = nullptr, *history[2] = {}, *far[2] = {}, *grown = nullptr, *glass = nullptr, *smallColor = nullptr, *smallDepth = nullptr, *smallMotion = nullptr, *moved = nullptr, *aoRaw = nullptr, *ao = nullptr, *reflect = nullptr, *haze = nullptr, *mask = nullptr, *under = nullptr, *underDepth = nullptr, *dropsAt[2] = {}, *dropsMove = nullptr, *dropsDepth = nullptr, *dropsThick = nullptr, *dropsWay = nullptr;
     gpu::Texture *bounce[2] = {}, *bounceMeta[2] = {}, *bounceNew = nullptr, *bounceCalm = nullptr, *bounceFull = nullptr;      // light by rays, in half size
+    gpu::Texture *memory[2] = {}, *memoryLooks[2] = {}, *memoryFalls[2] = {};      // what has been seen around the camera: memory.hlsl
+    bool memoryKnown = false;
+    float memoryCell = 0;
+    int madePart = 0;                       // what the pictures of the bounced light were made for
     gpu::Texture *shade[2] = {}, *shadeNew = nullptr, *lamp[2] = {}, *lampNew = nullptr, *lampCalm = nullptr, *lampMix = nullptr, *shadeCalm = nullptr, *contact = nullptr, *mirrorCalm = nullptr, *mirrorLast = nullptr, *eye[2] = {}, *local[2] = {}, *post[2] = {}, *lens[4] = {}, *around[2] = {}, *aroundBlur[2] = {}, *aroundMips = nullptr, *flat = nullptr, *flatDepth = nullptr, *plain = nullptr, *edges = nullptr, *edgeWeights = nullptr;          // how much of the sun arrives, by rays; and how far away the thing is that takes it
     std::vector<gpu::Texture*> glow;
     M4 lastViewProj{};
@@ -114,6 +124,7 @@ public:
     std::unordered_map<int, Small> prepared;                // pictures with their smaller versions, on the way to the card
     // what rays need: every triangle in one buffer, a small copy of every picture in one texture
     std::vector<uint32_t> rayTris;
+    uint32_t wetTri = ~0u;                          // the part of it that the skins of the liquids take in turns
     gpu::Buffer* rayTriBuf = nullptr;
     /** A figure as its bones bend it. The shape for the rays is costly to make: it is kept until a bone moves. */
     struct Bent { gpu::Buffer* verts = nullptr; gpu::RayShape* shape = nullptr; std::vector<float> bones; int version = 0; bool used = false; };
@@ -156,7 +167,10 @@ public:
         if (fd.sceneSize > 0) size = fd.sceneSize;
         if (std::memcmp(fd.rayParts, askedParts, sizeof askedParts)) { for (int i = 0; i < RAY_PARTS; i++) if (fd.rayParts[i] != askedParts[i]) rayParts.on[i] = fd.rayParts[i]; std::memcpy(askedParts, fd.rayParts, sizeof askedParts); drop(v); setQuality(quality); }
         if (fd.rayTracing != askedRays) { askedRays = fd.rayTracing; if (askedRays >= 0) { rayWish = askedRays; drop(v); setQuality(quality); } }
-        if (fd.quality >= 0 && fd.quality != quality.level) { drop(v); setQuality(phone ? Quality::of(fd.quality).forPhone() : Quality::of(fd.quality)); }
+        const int tier = std::min(fd.phoneTier, phoneMost);
+        const bool other = phone && tier >= 0 && tier != phoneTier;
+        if (other) phoneTier = tier;
+        if (const int want = fd.quality >= 0 ? fd.quality : quality.level; want != quality.level || other) { drop(v); setQuality(phone ? Quality::of(want).forPhone(phoneTier) : Quality::of(want)); }
     }
     /** Ray tracing as somebody chose it: 0 off … 4 ultra, see RayLevel; -1: by the quality ("Ultra" has high). Takes effect with setQuality(). */
     int rayWish = -1;
@@ -165,7 +179,11 @@ public:
     bool exact = false;                      // films: nothing is spread over several frames
     bool holdShadows = false;                // films: the maps of the shadows keep their place for all pictures of a frame, although the camera moves a little
     bool hide = true;                        // what stands behind walls is not drawn; the picture is the same without
-    bool phone = false;                      // follow() takes the smaller settings for phones
+    bool phone = false;                      // follow() takes the settings for phones
+    Afterglow afterglow;                     // of the picture that is drawn: what its scene says
+    int glowWish = -1;                       // the level as the user of the editor wants it, over what the scene says; -1: nobody has chosen
+    int phoneTier = Quality::PhoneLight, phoneMost = Quality::PhoneFull;       // phoneMost: after a start that failed no script gets more
+    bool weak() const { return phone && phoneTier < Quality::PhoneFull; }
 
     /** Who makes the picture smooth and large. One that is missing here, or stops working, is the engine's own again. */
     gpu::Upscaler upscaler = gpu::Upscaler::Own;
@@ -188,6 +206,21 @@ private:
     using Tex = SceneAssets::Tex;
     struct Batch { int mesh; int tex[5]; int first, count; bool skinned, cut, back, casts, blended, glass; };
     struct Sphere { V3 c; float r; bool casts, selected, always; uint8_t lod = 0, shadowLod = 0; bool glows = false, hidden = false, moving = false; float error = 0; };     // error: size of the model in the world, for the choice of a simpler shape
+    gpu::Texture *tintMap = nullptr, *tintDepth = nullptr, *tintRaw[3] = {}, *tintNow = nullptr;      // what glass and liquids do to the light of the sun
+    float tintAt[12] = {};
+    size_t kindsOf = 0;
+    std::function<void()> tintSet;
+    /** Liquids for rays: a mesh of their drops, made beside the game and a picture or two late. */
+    struct Wet { gpu::Buffer *verts = nullptr, *index = nullptr; gpu::RayShape* shape = nullptr; uint32_t tri = 0; int kind = 0; };
+    std::vector<Wet> wet;
+    std::future<std::vector<WetSkin>> wetWork;
+    std::vector<std::pair<uint32_t, uint32_t>> wetFresh;
+    const SceneAssets* wetIn = nullptr;
+    unsigned wetOf = ~0u, wetTurn = 0;
+    void wetForRays(const FrameData& fd);
+    void dryRays();
+    void readyDrops(const FrameData& fd);
+    void sunThroughThings(const FrameData& fd, std::vector<TextureData>& textures, bool sunny);
     gpu::Texture *behindGlass = nullptr, *depthBehind = nullptr;
     struct Grow { gpu::Buffer* b = nullptr; size_t cap = 0; };
 
@@ -207,7 +240,7 @@ private:
     int paceFrames = 0, paceQuiet = 0, paceUseless = 0;
     SceneAssets* own = nullptr;             // of the picture that is being drawn
     gpu::Texture *atlas = nullptr, *flatNormal = nullptr, *black = nullptr, *sunMap = nullptr, *lampMap = nullptr, *sky = nullptr, *skyBlur = nullptr, *skyDiffuse = nullptr, *cloudNoise = nullptr, *noClouds = nullptr;
-    Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, particles2, flat, lines, rayThings;
+    Grow instances, lights, clusters, lightList, bones, lampMatrix, particles, particles2, swarm, drops, liquidKinds, flat, lines, rayThings;
     gpu::Texture *puffSheets = nullptr, *puffSun = nullptr, *puffNone = nullptr;           // smoke and fire: their moving pictures; how much sunlight they take
     int puffCount = 0;
     struct Shared { gpu::Texture* t = nullptr; int users = 0; long long since = 0; int less = 0, wish = 99, wished = 99; size_t full = 0; };       // less: see Tex; the least that was enough lately, now and in the time before; full: bytes of the whole picture
@@ -291,6 +324,8 @@ private:
     bool seeThrough = false;                // something in the scene of the rays takes a part of the light
     void updateSky(const FrameData& fd);
     gpu::Texture* aroundDepth = nullptr;
+    gpu::Texture* ripples = nullptr;         // small waves on water, and which of them it shows
+    unsigned ripplesNow = 0, dropsNow = ~0u;
     V3 aroundAt;
     void drawGrass(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<float>& planes, bool lit);
     void draw2d(const FrameData& fd, std::vector<TextureData>& textures, const std::vector<V2>& v, const std::vector<Batch2D>& b, gpu::Format f, const Canvas* on = nullptr);

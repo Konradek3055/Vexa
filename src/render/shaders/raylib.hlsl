@@ -133,7 +133,7 @@ float seeps(float3 from, float3 dir, float len) {
         const RayThing g = RayThings[q.CandidateInstanceID()];
         float4 c = g.color;
         if (g.at.y != ~0u) c *= RayColors.SampleLevel(Repeat, float3(rayUv(RayTris[g.at.x + q.CandidatePrimitiveIndex()], q.CandidateTriangleBarycentrics()) * g.uv.xy, g.at.y), 0);
-        if (g.color.a < 0.999 || g.more.w < 1.001) { keep *= g.color.a < 0.999 ? 1.0 - c.a : 0.92 * g.more.z * luma(c.rgb); continue; }
+        if (g.color.a < 0.999 || g.more.w < 1.001) { keep *= g.color.a < 0.999 ? 1.0 - c.a : 0.96 * sqrt(saturate(g.more.z * luma(c.rgb))); continue; }
         // a body, met twice: it gathers the light behind its middle and leaves its rim dark
         const RayTri t = RayTris[g.at.x + q.CandidatePrimitiveIndex()];
         if (all(t.n[0] == t.n[1]) && all(t.n[0] == t.n[2])) { keep *= 0.96 * sqrt(saturate(g.more.z * luma(c.rgb))); continue; }      // a flat side gathers nothing: a block or a thick pane lets the light straight through

@@ -809,6 +809,7 @@ void Engine::bind() {
     bindShatter();
     bindLimbs();
     bindEffects();
+    bindLiquids();
     // ---- making objects
     const vx::NativeFn spawn = [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         std::string shape = "cube";
@@ -821,7 +822,7 @@ void Engine::bind() {
         const bool isModel = ex == "glb" || ex == "gltf" || ex == "obj" || ex == "terrain";
         if (mesh < 0 && isModel) mesh = MESH_CUBE;
         // spawn("smoke", x, y, z): something that is not seen itself and gives off smoke, fire, sparks (effects.h)
-        const bool gives = effects::find(shape) >= 0, unseen = shape == "light" || shape == "effect" || gives;
+        const bool gives = effectIndex(shape) >= 0, unseen = shape == "light" || shape == "effect" || gives;
         if (mesh < 0 && unseen) mesh = MESH_SPHERE;
         if (mesh < 0) vm.error("spawn(): unknown shape '" + shape + "' (cube, sphere, plane, cylinder, cone, pyramid, disc, torus, capsule, water, decal, light, or an effect: smoke, steam, fire, dust, burnout, sparks, embers, explosion, impact)");
         if (ents.size() >= 20000) vm.error("Too many objects in the scene (limit 20000)");
@@ -1298,6 +1299,8 @@ void Engine::bind() {
         if (t >= 0) { texList[t].nearest = argc < 2 || vm.truthy(a[1]); texList[t].version = nextVersion(); }
         return Value::nil();
     });
+    // signature(strength): the way of this engine with light: glow that keeps its colour, deep colours in bright light, shadows of the other colour
+    def("signature", [this](VM& vm, int argc, Value* a, const KwArgs* k) { const double x = num(vm, argc, a, 0, k, "strength", 1); fd.signature = std::isfinite(x) ? (float)std::clamp(x, 0.0, 2.0) : 0; return Value::nil(); });
     def("bloom", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
         fd.bloom = (float)std::max(0.0, std::min(3.0, num(vm, argc, a, 0, k, "strength", 0.6)));
         fd.bloomThreshold = (float)std::max(0.1, std::min(2.0, num(vm, argc, a, 1, k, "threshold", 0.85)));
@@ -1360,10 +1363,35 @@ void Engine::bind() {
         const double was[2] = {fd.origin[0], fd.origin[1]};
         fd.origin[0] = std::clamp(x, -1e7, 1e7); fd.origin[1] = std::clamp(z, -1e7, 1e7);
         const V3 by((float)(fd.origin[0] - was[0]), 0, (float)(fd.origin[1] - was[1]));
-        if (by.x != 0 || by.z != 0) for (Particle& p : parts) p.pos = p.pos - by;
+        if (by.x != 0 || by.z != 0) {
+            for (Particle& p : parts) p.pos = p.pos - by;
+            small.clear();
+            liquids.finish();
+            liquids.move(by);
+            showLiquids();
+            for (auto& e : ents) if (e->cloud) e->cloud->move(by);
+            for (Burst& b : bursts) { b.at.pos = b.at.pos - by; if (b.cloud) b.cloud->move(by); }
+        }
         return Value::nil();
     });
     def("clouds", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.clouds = (float)std::clamp(num(vm, argc, a, 0, k, "amount", 0.5), 0.0, 1.0); return Value::nil(); });
+    def("development", [this](VM&, int, Value*, const KwArgs*) { return Value::boolean(developing); });
+    // afterglow("high", strength=1, distance=1, speed=0.5): light that bounces; without a quality it says which one is on
+    def("afterglow", [this](VM& vm, int argc, Value* a, const KwArgs* k) {
+        static const char* names[] = {"auto", "off", "low", "medium", "high", "ultra"};
+        if (const Value q = argOrKw(argc, a, 0, k, "quality"); !q.isNil()) {
+            const std::string s = vm.toStr(q);
+            int found = -2;
+            for (int i = 0; i < 6; i++) if (s == names[i]) found = i - 1;
+            if (found < -1) vm.fail("ValueError", "afterglow: auto, off, low, medium, high or ultra");
+            fd.afterglow.level = found;
+        }
+        const auto part = [&](int i, const char* n, float now, double lo, double hi) { const double x = num(vm, argc, a, i, k, n, now); return std::isfinite(x) ? (float)std::clamp(x, lo, hi) : now; };
+        fd.afterglow.strength = part(1, "strength", fd.afterglow.strength, 0, 2);
+        fd.afterglow.distance = part(2, "distance", fd.afterglow.distance, 0.25, 4);
+        fd.afterglow.speed = part(3, "speed", fd.afterglow.speed, 0, 1);
+        return Value::obj(vm.str(names[fd.afterglow.level + 1]));
+    });
     def("sky_light", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.skyLight = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 10.0); return Value::nil(); });
     def("reflections", [this](VM& vm, int argc, Value* a, const KwArgs* k) { fd.reflections = (float)std::clamp(num(vm, argc, a, 0, k, "strength", 1), 0.0, 1.0); return Value::nil(); });
     // quality("low" | "medium" | "high" | "ultra"): how much the graphics card has to do
@@ -1377,6 +1405,18 @@ void Engine::bind() {
             fd.quality = found;
         }
         return Value::obj(vm.str(names[fd.quality < 0 ? 2 : fd.quality]));
+    });
+    // phone_quality("light" | "advanced" | "pc"): what a phone draws; on a PC it changes nothing
+    def("phone_quality", [this](VM& vm, int argc, Value* a, const KwArgs*) {
+        static const char* names[] = {"light", "advanced", "pc"};
+        if (argc) {
+            const std::string q = vm.toStr(a[0]);
+            int found = -1;
+            for (int i = 0; i < 3; i++) if (q == names[i]) found = i;
+            if (found < 0) vm.fail("ValueError", "phone_quality: light, advanced or pc");
+            fd.phoneTier = found;
+        }
+        return Value::obj(vm.str(names[std::max(0, fd.phoneTier)]));
     });
     // ray_tracing("off" | "minimum" | "medium" | "high" | "ultra"): sunlight, then reflections, then light that surfaces throw at each other; on cards that can
     def("ray_tracing", [this](VM& vm, int argc, Value* a, const KwArgs*) {
@@ -1909,6 +1949,9 @@ void Engine::loadSceneNow(const std::string& name) {
     labels.clear();
     parts.clear();
     bursts.clear();
+    liquids.finish();
+    liquids.clear();
+    drops.reset();
     sceneSince = time;
     for (auto& p : positional) mix.stop(p.id);
     positional.clear();
@@ -2143,6 +2186,16 @@ void Engine::applyEnvironment(const Json& env) {
     if (env.has("screen_width")) virtW = (float)env["screen_width"].num(360);
     const FrameData base{};
     fd.bloom = (float)env["bloom"].num(base.bloom);
+    fd.signature = (float)std::clamp(env["signature"].num(0), 0.0, 2.0);
+    {
+        const Json& g = env["afterglow"];
+        static const char* names[] = {"auto", "off", "low", "medium", "high", "ultra"};
+        fd.afterglow = Afterglow();
+        for (int i = 0; i < 6; i++) if (g["quality"].str("auto") == names[i]) fd.afterglow.level = i - 1;
+        fd.afterglow.strength = (float)std::clamp(g["strength"].num(1), 0.0, 2.0);
+        fd.afterglow.distance = (float)std::clamp(g["distance"].num(1), 0.25, 4.0);
+        fd.afterglow.speed = (float)std::clamp(g["speed"].num(0.5), 0.0, 1.0);
+    }
     fd.bloomThreshold = (float)env["bloom_threshold"].num(base.bloomThreshold);
     fd.vignette = (float)env["vignette"].num(base.vignette);
     fd.ssao = (float)env["ssao"].num(base.ssao);
@@ -2200,7 +2253,7 @@ void Engine::applyEntityJson(int id, const Json& j) {
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
     for (const char* k : {"roughness", "metal", "emissive", "glow", "ground", "coat", "light_through", "velvet", "glass", "bend", "flakes", "relief", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "uv_size", "intensity", "range",
                           "spot_angle", "mass", "sound_volume", "sound_range", "damping", "spin_damping",
-                          "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "effect_amount", "effect_size", "effect_speed", "effect_start"})
+                          "waves", "wave_length", "wave_dir", "foam", "clear", "floats", "wake", "flow", "effect_amount", "effect_size", "effect_speed", "effect_start"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
     for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop", "fast", "upright", "shadow_catcher", "flat_mirror", "weathered"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
@@ -2336,7 +2389,7 @@ std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swa
 
 /** The names of the fields that sync() reads, looked up once and kept: called when the engine is made. */
 void Engine::nameFields() {
-    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator", "surface_map", "uv_size", "flat_mirror", "weathered"};
+    static const char* const NAMES[] = {"x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "gravity", "bounce", "friction", "spin_x", "spin_y", "spin_z", "damping", "spin_damping", "floats", "fast", "upright", "emissive", "visible", "shadow", "lit", "roughness", "metal", "pattern_scale", "coat", "light_through", "velvet", "uv_scale", "mass", "trigger", "waves", "wave_length", "wave_dir", "foam", "clear", "intensity", "range", "spot_angle", "_scripts", "pattern_color", "color", "parent", "light_color", "pattern", "body", "model", "animation", "texture", "normal_map", "light", "collider", "parent_bone", "relief", "height_map", "glass", "bend", "flakes", "effect", "effect_amount", "effect_size", "effect_speed", "effect_color", "shadow_catcher", "glow", "ground", "animator", "surface_map", "uv_size", "flat_mirror", "weathered", "wake", "liquid", "flow"};
     for (const char* n : NAMES) { fieldNames.push_back(vmp->str(n)); vmp->roots.push_back(Value::obj(fieldNames.back())); }
 }
 
@@ -2386,6 +2439,9 @@ void Engine::sync(Entity* e) {
     e->catcher = F(68, 0) != 0;
     e->flatMirror = F(74, 0) != 0;
     e->weathered = F(75, 1) != 0;
+    e->flow = (float)std::clamp(finite(F(78, 0)), 0.0, 10000.0);
+    { const std::string* l = text(77); e->liquid = l && !l->empty() ? liquids.kind(*l) : -1; }
+    e->wake = (float)std::clamp(finite(F(76, -1)), -1.0, 10.0);
     // a map of the surface has its own roughness and metal, the numbers then multiply them
     { const std::string* sm = text(72); const std::string& now = sm ? *sm : std::string(); if (now != e->surfaceName) { e->surfaceName = now; e->surfaceTex = textureIndex(now, false); } }
     e->mat.rough = (float)F(27, e->surfaceTex >= 0 ? 1 : 0.6);
@@ -2463,7 +2519,7 @@ void Engine::sync(Entity* e) {
         e->spotAngle = (float)std::max(1.0, std::min(170.0, F(43, 35)));
     }
     // smoke, fire, sparks
-    { const std::string* what = text(63); const int kind = what ? effects::find(*what) : -1; if (kind != e->effect) { e->effect = kind; e->been.clear(); } }
+    { const std::string* what = text(63); const int kind = what ? effectIndex(*what) : -1; if (kind != e->effect) { e->effect = kind; e->been.clear(); e->cloud.reset(); } }
     if (e->effect >= 0) {
         e->effectAmount = (float)std::clamp(finite(F(64, 1)), 0.0, 10.0); e->effectSize = (float)std::clamp(finite(F(65, 1)), 0.01, 100.0); e->effectSpeed = (float)std::clamp(finite(F(66, 1)), 0.05, 20.0);
         const auto c = in->fields.find(S[67]);
@@ -2491,6 +2547,7 @@ void Engine::physics(float step) {
     for (auto& e : ents) bodies.push_back(e.get());
     water(step);
     phys.step(bodies, gravity, step);
+    flowLiquids(step);
     auto set = [&](Entity* e, const char* x, const char* y, const char* z, V3 v) { auto& f = e->inst->fields; f[vm.str(x)] = Value::num(v.x); f[vm.str(y)] = Value::num(v.y); f[vm.str(z)] = Value::num(v.z); };
     for (Entity* e : bodies) {
         if (e->dead) continue;
@@ -2933,6 +2990,10 @@ void Engine::build3D() {
     std::sort(far.begin(), far.end());
     for (const auto& f : far) fd.items[solid++] = std::move(clear[f.second]);
     buildEffects();
+    buildLiquids();
+    if (small.awake()) {
+        if (!fd.ripples || smallShown != small.changed) { auto p = std::make_shared<std::vector<uint16_t>>(); small.picture(*p, fd.ripplesAt[0], fd.ripplesAt[1]); fd.ripples = p; smallShown = small.changed; fd.ripplesNow++; }
+    } else fd.ripples.reset();
 }
 
 void Engine::frame(float step, int width, int height, const Input& from) {

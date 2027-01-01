@@ -20,6 +20,7 @@ const char* nameOf(Target t);
 struct Options {
     std::string title = "Game", package, version = "1.0", icon, picture;      // icon, picture: images of the project; empty = the picture that the editor took. picture: what the opening shows
     int code = 1;                                                     // Android installs an update only when this number does not fall
+    int packages = 0;                                                 // Android: 0 an .apk to install, 1 an .aab for Google Play, 2 both
     int turn = 0;                                                     // phones: 0 turns, 1 lying, 2 standing
     bool fullscreen = false;
     bool intro = true;                                                // the sign of Vexa before the game (Windows, Linux)
@@ -27,6 +28,8 @@ struct Options {
     int texture = 0;                                                  // no picture is larger than this many pixels on a side; 0: as they are, on phones 2048
     bool internet = false;                                            // the project names hosts for download(): Android asks for the right to use the internet
     bool raise = true;                                                // after an export the project has the next version and build number
+    bool development = false;                                         // for whoever makes the game: numbers, times and the log in the picture, reports in files (devtools.h); false: for players
+    std::string certificate;                                          // Windows: the fingerprint of the certificate that signs the program (signing.h), "" = unsigned. A matter of this computer: not kept in the project
     bool upscalers = false;                                           // Windows: FSR, XeSS and DLSS in Engine/Upscalers beside the game
     static Options of(const Json& project);
     Json json() const;
@@ -45,7 +48,8 @@ bool possible(Target t, const Players& p);
 std::string fileName(Target t, const Options& o);
 
 /** Writes the game to `out`; a game with a folder goes into a new one there, `made` says where the program is and how much there is in all. `keyFile`: the user's key for Android, made when it is missing. Returns an error or "". */
-std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& out, std::pair<std::string, uint64_t>* made = nullptr);
+/** Beside the game lies NAME.build.json: what was made, by which engine, of which kind, its SHA-256, who signed it. `said`: what the user should know although all went well. */
+std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& out, std::pair<std::string, uint64_t>* made = nullptr, std::string* said = nullptr);
 
 /** The game that this program carries, or null. */
 struct Carried { Json project; AssetReader read; std::string missing; };       // missing: a file that has to lie beside the program and does not

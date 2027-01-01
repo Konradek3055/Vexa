@@ -4,7 +4,7 @@
 #define PASS(n) register(t##n)
 #define MATERIAL(n) register(t##n)
 #else
-#define PASS(n) register(t##n, space1)
+#define PASS(n) register(t##n, space1)         // 0 to 9 are pictures, 10 to 15 are buffers: the sets are made that way
 #define MATERIAL(n) register(t##n, space2)
 #endif
 
@@ -44,6 +44,7 @@ cbuffer Frame : register(b0) {
     float4 Flat;                    // the plane of a flat mirror (dot(Flat, (p, 1)) = 0 on it), and the camera that looks out of it
     float4x4 FlatViewProj;
     float4 FlatOn;                  // x: 1 its picture is there, 2 it is being drawn
+    float4 Tint[3];                 // where the picture of tint.hlsl lies: world → its two axes; then 1 when there is one, 1 / metres across, the height of its zero
 };
 
 SamplerState Repeat : register(s0);             // smooth, repeats, anisotropic

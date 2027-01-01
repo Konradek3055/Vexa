@@ -23,6 +23,9 @@
 #include "animator.h"
 #include "assets.h"
 #include "effects.h"
+#include "liquids.h"
+#include "ripples.h"
+#include "particles.h"
 #include "panorama.h"
 #include "terrain.h"
 
@@ -113,11 +116,22 @@ struct Canvas {
 /** Smooth edges without the pictures before: none, looked for quickly (FXAA), looked for well (SMAA), several points for each pixel (SSAA), several points for the shapes but one light for each thing in a pixel (MSAA). */
 enum class Edges : uint8_t { Off, Fast, Good, Many, Shapes };
 
+/** Afterglow, the light that bounces, as somebody wants it: apart from the rest of the quality, with rays and without. */
+struct Afterglow {
+    int level = -1;                     // -1 by the quality of the picture, 0 off, 1 low, 2 medium, 3 high, 4 ultra
+    float strength = 1;                 // how bright light is after it bounced
+    float distance = 1;                 // how far around the camera it is remembered: 1 is 64 metres to every side; larger is also coarser
+    float speed = 0.5f;                 // 0: calm, follows slowly; 1: at once, but less calm
+    bool operator==(const Afterglow& o) const { return level == o.level && strength == o.strength && distance == o.distance && speed == o.speed; }
+};
+
 /** Everything the renderer needs to draw a frame. */
 struct FrameData {
     int width = 1, height = 1;              // piksele
     float virtW = 360, virtH = 640;         // 2D units of the script
     Color skyTop{0.35f, 0.55f, 0.85f}, skyBottom{0.75f, 0.85f, 0.95f};
+    int phoneTier = -1;                     // what a phone is asked for (phone_quality): 0 light, 1 advanced, 2 the same as a PC; -1: nobody has said
+    Afterglow afterglow;
     bool has3D = false;
     M4 view, proj;
     V3 camPos;
@@ -135,6 +149,18 @@ struct FrameData {
     bool sunDisc = true;
     float exposure = 1.0f;
     std::vector<float> particles;           // x y z size r g b a (squares facing the camera)
+    /** Particles of one description: 20 numbers each in `swarm` (place, size; colour; the way they are drawn out, turn; picture, adds its light, two free; how far they came in this frame, one free: the renderer puts the light of the lamps there). */
+    struct Swarm { int tex = -1, columns = 1, rows = 1; uint32_t first = 0, count = 0; bool lit = false, sorted = false; };
+    std::vector<Swarm> swarms;
+    std::shared_ptr<const std::vector<uint16_t>> ripples;       // small waves around the camera (ripples.h): height and foam, and where the sheet begins. None: the water is calm
+    float ripplesAt[2] = {};
+    unsigned ripplesNow = 0;
+    std::vector<float> swarm;
+    /** Undertow: eight numbers for every drop (place, how wide; the way it goes in this frame, kind + foam * 0.99), and what the kinds look like. */
+    std::shared_ptr<const std::vector<float>> drops;
+    std::vector<LiquidKind> liquids;
+    unsigned dropsNow = 0;
+    float dropsApart = 0.07f;
     std::vector<Puff> puffs;                // smoke, fire, sparks (effects.h)
     int sheets[4] = {-1, -1, -1, -1};       // their moving pictures, among the textures: smoke a and b, fire a and b
     std::vector<V2> tris2d;                 // 2D triangles (virtual coordinates, y down)
@@ -144,6 +170,7 @@ struct FrameData {
     std::vector<Light> lights;
     std::vector<Ground> grounds;
     float bloom = 0.25f, bloomThreshold = 1.0f;
+    float signature = 0;                    // how much of the picture is Vexa's own way with light, see signature() in screen.hlsl
     float vignette = 0.0f;
     float ssao = 0.6f;                      // ambient occlusion (strength 0–1)
     float time = 0;                         // seconds since the start
@@ -269,6 +296,7 @@ public:
     const FrameData& frameData() const { return fd; }
     void betweenFrames(int by, int times) { fd.between = by; fd.betweenTimes = times; }
     const std::string& error() const { return err; }
+    bool developing = false;                                 // the game was exported for whoever makes it, or runs in the editor: development()
     const std::vector<std::string>& log() const { return logLines; }
     /** Sound events since the last read (e.g. "sfx:jump", "tone:440:0.2:square", "music:123:0.8"). */
     std::vector<std::string> takeAudio();
@@ -377,6 +405,10 @@ private:
     void dressTerrain(Land& l);
     void farPicture(Land& l);
     void water(float step);
+    Liquids liquids;                                         // Undertow: what flows, drop by drop
+    unsigned liquidsBuilt = 0, dropsShown = ~0u; size_t liquidsNamed = 0;
+    Ripples small;                                           // the waves that things make
+    unsigned smallShown = 0;
     int musicId = 0;
     Json project;                           // the loaded project (scenes, prefabs) – for load_scene / spawn_prefab
     std::string sceneName, pendingScene;
@@ -460,12 +492,22 @@ private:
     struct Particle { V3 pos, vel; float life, maxLife, size0, size1, grav, drag; Color c0, c1; };
     std::vector<Particle> parts;
     // smoke, fire, sparks: effects_play.cpp
-    struct Burst { int kind = 0, seed = 0; double from = 0, length = 0.3; effects::Sample at; bool tinted = false; Color tint; };
+    struct Burst { std::shared_ptr<ParticleCloud> cloud; int kind = 0, seed = 0; double from = 0, length = 0.3; effects::Sample at; bool tinted = false; Color tint; };
     std::vector<Burst> bursts;
+    static constexpr int OWN_EFFECTS = 1000;        // from here on the effects of the game
+    std::vector<ParticleKind> particleKinds;
+    int effectIndex(const std::string& name) const;
+    void buildSwarm(ParticleCloud& c, const ParticleKind& k, bool tinted, Color tint);
+    void runCloud(ParticleCloud& c, const ParticleKind& k, const M4& world, V3 at, float amount, float size, float speed, bool warm, const Entity* own);
     std::vector<V3> burstGrounds;
     int burstSeed = 0;
     double sceneSince = 0;
     void bindEffects();
+    void bindLiquids();
+    void flowLiquids(float step);
+    void showLiquids();
+    void buildLiquids();
+    std::shared_ptr<const std::vector<float>> drops;
     void buildEffects();
     void filmEffects(const film::Film& f, double t);
     float effectGround(Entity* e, V3 at);
@@ -586,6 +628,7 @@ struct Entity {
     // smoke, fire, dust: which one (effects::names()), −1 none; where the object was in the last seconds
     int effect = -1;
     float effectAmount = 1, effectSize = 1, effectSpeed = 1;
+    std::shared_ptr<ParticleCloud> cloud;   // of an effect that the game has described itself
     bool effectTinted = false, effectFilmed = false;
     Color effectColor;
     double effectSince = 0;
@@ -616,6 +659,9 @@ struct Entity {
     // water
     float waves = 0.25f, waveLength = 9, waveDir = 0.6f, foam = 0.8f, clearness = 3;
     bool wet = false;
+    int liquid = -1; float flow = 0; bool poured = false;      // liquid: the kind that is in it or runs out of it; flow: litres in a second, 0 it is full at the start
+    float wake = 1;              // how strongly it stirs the water that it moves through, 0: not at all
+    V3 wasAt; double wasWhen = -1;
     float floats = 1;            // how strongly water carries it, 0: it sinks
     float grav = 1, bounce = 0, friction = 0.6f;
     bool onGround = false;

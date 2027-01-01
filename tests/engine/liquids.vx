@@ -1,0 +1,29 @@
+# Undertow in a game: a tank that is full at the start, a tap, a floating body, drain and a liquid with a name of its own. An error ends the test.
+spawn("cube", 0, -.5, 0, size=(8, 1, 8), body="static")
+for s in (-1, 1):
+    spawn("cube", s * .8, .5, 0, size=(.2, 1, 1.8), body="static")
+    spawn("cube", 0, .5, s * .8, size=(1.8, 1, .2), body="static")
+liquid("paint", density=1300, thick=.3, color="#2040ff", clear=.02, milky=1)
+print(liquid_detail(.1, 20000))
+spawn("cube", 0, .45, 0, size=(1.3, .8, 1.3), visible=False, liquid="water")
+tap = spawn("cube", 3, 1.2, 0, size=(.2, .2, .2), liquid="paint", flow=8)
+ball = spawn("sphere", 0, 1.5, 0, size=.4, body="dynamic", mass=8)
+iron = spawn("sphere", .3, 1.6, .2, size=.25, body="dynamic", mass=60)
+n = 0
+def update(dt):
+    global n
+    n += 1
+    liquid_pour("honey", -3, 1, 0, flow=3)
+    if n == 20:
+        for i in range(3):
+            spawn("cube", 2 + i * .3, 2, 0, size=.2, body="dynamic").destroy()
+    if n == 200:
+        full = liquid_amount(0, .5, 0, 1.5, 1.2, 1.5)
+        assert 900 < full < 1500, "the tank holds " + str(full)
+        assert ball.y > .5, "the ball is at " + str(ball.y)
+        assert iron.y < .35, "the iron is at " + str(iron.y)
+        assert liquid_amount(3, .5, 0, 3, 2, 6, liquid="paint") > 10, "no paint"
+        gone = liquid_drain(0, .5, 0, 1.5, 1.2, 1.5)
+        assert abs(gone - full) < 30, "drained " + str(gone)
+        assert liquid_amount(0, .5, 0, 1.5, 1.2, 1.5) < 1, "not empty"
+        print("liquids: all right")

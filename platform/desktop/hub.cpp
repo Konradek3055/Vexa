@@ -633,6 +633,7 @@ void Hub::popups() {
     const ImVec2 mid = ImGui::GetMainViewport()->GetCenter();
     const float mw = std::min(420.0f, ImGui::GetMainViewport()->Size.x - 30);
     auto begin = [&](const char* n) { ImGui::SetNextWindowPos(ImVec2(mid.x, std::max(20.0f, mid.y - (shell.wantsText ? shell.edge[3] * 0.5f : 0))), ImGuiCond_Always, ImVec2(0.5f, 0.5f)); ImGui::SetNextWindowSize(ImVec2(mw, 0)); return ImGui::BeginPopupModal(n, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar); };
+    libraryQuestion(shell);
     if (askNew) { ImGui::OpenPopup("new"); askNew = false; }
     if (askRename) { ImGui::OpenPopup("rename"); askRename = false; }
     if (askDelete) { ImGui::OpenPopup("delete"); askDelete = false; }
@@ -813,6 +814,7 @@ std::string hadBefore(const std::string& projects, const std::string& file) {
 
 void Hub::receive(const std::string& file) {
     std::error_code ec;
+    if (isKeyFile(file)) { takeKeyFile(file, false); prefs.open(SettingsPage::Signing); page = 3; return; }
     if (assets::ext(file) != "vxp") { tell(T("This is not a project file (.vxp). Open a project before importing files.")); return; }
     const std::string stem = utf8(fs::u8path(file).stem());
     fs::path dir = fs::u8path(shell.projects) / fs::u8path(stem);

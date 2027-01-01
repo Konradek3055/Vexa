@@ -23,7 +23,7 @@ namespace project {
 
 Json create(const std::string& name) {
     Json p = Json::parse(R"({"format":"vx-project","version":1,"name":"","settings":{"start_scene":"main","screen_width":360},
-      "scenes":{"main":{"environment":{"real_sky":true,"clouds":0.4,"auto_exposure":0.5,"sky_top":"#4a90d9","sky_bottom":"#cfe6f5","sun":[-0.5,-1,-0.35],"sun_color":"#fff4e0","sun_power":1,
+      "scenes":{"main":{"environment":{"real_sky":true,"clouds":0.4,"auto_exposure":0.5,"signature":1,"sky_top":"#4a90d9","sky_bottom":"#cfe6f5","sun":[-0.5,-1,-0.35],"sun_color":"#fff4e0","sun_power":1,
       "ambient":"#8fa6c4","fog":["#cfe6f5",80,600],"shadows":true,"shadow_size":25,"camera":{"pos":[0,6,12],"target":[0,0,0],"fov":60}},
       "entities":[{"id":1,"name":"Floor","shape":"plane","pos":[0,0,0],"rot":[0,0,0],"scale":[400,1,400],"color":"#7fa86a","pattern":"noise",
       "pattern_color":"#2e4d2266","pattern_scale":0.5,"body":"static"}]}},
@@ -107,6 +107,15 @@ Json newEffect(Json& proj, const std::string& effect) {
     e.set("visible", false);
     Json pos = Json::array(); for (int i = 0; i < 3; i++) pos.push(0.0);
     e.set("pos", pos);
+    return e;
+}
+
+Json newLiquid(Json& proj, const std::string& liquid) {
+    Json e = newEffect(proj, "");
+    e.remove("effect");
+    e.set("name", liquid);
+    e.set("shape", "cube");
+    e.set("liquid", liquid);
     return e;
 }
 

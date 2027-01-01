@@ -8,6 +8,8 @@
 #else
 struct Light { float4 pos; float4 color; float4 dir; float4 cone; };
 StructuredBuffer<Light> Lights : PASS(11);
+#include "memory.hlsl"
+Texture2D Falls : PASS(3);              // the light that Afterglow remembers, in the air, too
 #endif
 Texture2DArray<float> SunShadow : PASS(0);
 Texture2DArray<float> SpotShadow : PASS(1);
@@ -18,7 +20,7 @@ Texture2DArray Shade : PASS(8);
 struct Puff { float4 at; float4 color; float4 how; float4 along; };             // at.w: half its size, below 0 mirrored; how: turn, picture 0 … 63, kind (0 smoke, 1 fire, 2 spark), heat
 StructuredBuffer<Puff> Puffs : PASS(10);
 StructuredBuffer<float4x4> SpotMatrix : PASS(15);
-cbuffer PassData : register(b1) { float4 Box[3]; float4 Much; };         // world → the box that holds all smoke, z away from the sun; Much.x: 1 there is a shadow, y pixels of one picture
+cbuffer PassData : register(b1) { float4 Smoke[3]; float4 Much; float4 Near; float4 Wide; float4 Knows; };         // world → the box that holds all smoke, z away from the sun; Much.x: 1 there is a shadow, y pixels of one picture
 
 static const uint SIDE = 3;              // squares along one side of a puff: light is worked out at their corners
 
@@ -26,7 +28,7 @@ static const uint SIDE = 3;              // squares along one side of a puff: li
 float puffShade(float3 w) {
     if (Much.x < 0.5) return 1.0;
     const float4 p = float4(w, 1.0);
-    const float3 q = float3(dot(Box[0], p), dot(Box[1], p), dot(Box[2], p));
+    const float3 q = float3(dot(Smoke[0], p), dot(Smoke[1], p), dot(Smoke[2], p));
     if (any(q.xy < 0.0) || any(q.xy > 1.0) || q.z <= 0.0) return 1.0;
     const float z = min(q.z, 1.0), s = 6.2831853 * z;
     const float4 a = Shade.SampleLevel(Clamp, float3(q.xy, 0.0), 0), b = Shade.SampleLevel(Clamp, float3(q.xy, 1.0), 0);
@@ -128,6 +130,8 @@ PuffOut puffVs(uint id : SV_VertexID) {
         // the sky and the light of the room from every side
         const float3 six[6] = {right, -right, up, -up, eye, -eye};
 #ifndef RAYS
+        float4 air = 0.0;
+        if (Knows.z > 0.5) { Gap = Knows.xy; air = airBetween(Falls, Near, Wide, inside); }
         [unroll]
 #endif
         for (int k = 0; k < 6; k++) {
@@ -135,6 +139,8 @@ PuffOut puffVs(uint id : SV_VertexID) {
             c = lerp(luma(c).xxx, c, 0.7) * 0.7 * Ambient.rgb * SkyBottom.w;
 #ifdef RAYS
             c = probeLight(inside, six[k], 0.0, eye, 0.0, c);
+#else
+            if (air.a > 0.5) c = air.rgb * (six[k].y * 0.25 + 1.0);      // smoke in a cellar is dark, above a fire it is red
 #endif
             o.lit[k] += c * 0.26;
         }
@@ -203,12 +209,12 @@ ShadeOut puffShadeVs(uint id : SV_VertexID) {
     const Puff p = Puffs[id / 6];
     const float2 q = corner[id % 6];
     const float4 m = float4(p.at.xyz, 1.0);
-    const float3 middle = float3(dot(Box[0], m), dot(Box[1], m), dot(Box[2], m));
+    const float3 middle = float3(dot(Smoke[0], m), dot(Smoke[1], m), dot(Smoke[2], m));
     float s, c;
     sincos(p.how.x, s, c);
     const float2 way = float2(q.x * c - q.y * s, q.x * s + q.y * c) * abs(p.at.w) * (p.how.z > 1.5 ? 0.0 : 1.0);
     ShadeOut o;
-    o.pos = float4(toNdc(middle.xy + way * float2(length(Box[0].xyz), length(Box[1].xyz))), 0.5, 1.0);
+    o.pos = float4(toNdc(middle.xy + way * float2(length(Smoke[0].xyz), length(Smoke[1].xyz))), 0.5, 1.0);
     o.q = float3(q, saturate(middle.z));
     o.how = float4(p.how.y, p.how.z, p.color.a, 0.0);
     return o;

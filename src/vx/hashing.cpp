@@ -265,6 +265,7 @@ void scryptMix(std::string& block, size_t n, size_t r) {
 
 }  // namespace
 std::string sha256Of(const std::string& s) { return sha256(s); }
+std::string sha1Of(const std::string& s) { return sha1(s); }
 
 void VM::installHashNatives() {
     // __hash_more(name, data, size, param, last): the hashes with options

@@ -16,6 +16,7 @@ namespace vxe {
 struct Entity;
 struct MeshData;
 struct ModelAsset;
+struct LiquidWall;
 
 struct RayHit { Entity* entity = nullptr; V3 at, normal; float distance = 0; };
 
@@ -42,6 +43,8 @@ public:
 
     std::function<const ModelAsset*(int)> model;
     std::vector<MeshData>* meshes = nullptr;
+    /** Called before anything here changes: somebody may be looking at it from another thread. */
+    std::function<void()> changes;
 
     void step(const std::vector<Entity*>& all, float gravity, float dt);
     /** The object goes away, or a scene is cleared. */
@@ -73,6 +76,11 @@ public:
     bool ray(V3 from, V3 dir, float max, float radius, const Entity* ignore, RayHit& out, bool still = false);      // still: only what never moves
     std::vector<Entity*> inside(V3 center, float radius);
     void explode(V3 center, float radius, float speed);
+
+    /** What a liquid cannot go through in a box: `moving` says whether that which moves or that which stands still. `built` counts up when something that stands still comes, goes or is moved. */
+    void walls(V3 lo, V3 hi, bool moving, std::vector<LiquidWall>& out) const;
+    unsigned built() const;
+    void pushAt(Entity* e, V3 at, V3 impulse);
 
     struct Stats { int bodies = 0, awake = 0, joints = 0, figures = 0; float ms = 0; };
     Stats stats() const;

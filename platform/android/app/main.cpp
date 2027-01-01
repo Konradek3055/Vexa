@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "../../desktop/hub.h"
+#include "../../desktop/devtools.h"
 #include "../../desktop/launch.h"
 #include "../../desktop/screen.h"
 #include "../../desktop/settings.h"
@@ -359,6 +360,7 @@ void game(App& app, const std::string& source) {
     const Json proj = Json::parse(source);
     Engine engine;
     engine.setTouchUi(true);
+    engine.developing = proj["export"]["development"].boolean();
     std::error_code gone;
     if (a->activity->internalDataPath) engine.setSaves(std::string(a->activity->internalDataPath) + "/saves");
     vm = a->activity->vm; mainClass = main.type(); fetchByApp = load;
@@ -403,7 +405,10 @@ void game(App& app, const std::string& source) {
         renderer = std::make_unique<SceneRenderer>(*app.dev);
         renderer->phone = true;
         renderer->patient = false;                           // nobody waits for a picture: it comes when it is ready, and the game goes on
-        renderer->setQuality(Quality::of(failed ? 0 : 1).forPhone());
+        const std::string tier = proj["settings"]["phone_quality"].str("light");
+        if (failed) renderer->phoneMost = Quality::PhoneLight;
+        renderer->phoneTier = failed || tier == "light" ? Quality::PhoneLight : tier == "pc" ? Quality::PhoneFull : Quality::PhoneAdvanced;
+        renderer->setQuality(Quality::of(failed ? 0 : renderer->phoneTier == Quality::PhoneLight ? 1 : 2).forPhone(renderer->phoneTier));
     };
     while (!app.dev && !app.failed) { if (!events(50)) return; card(); }
     if (app.dev) {
@@ -432,6 +437,10 @@ void game(App& app, const std::string& source) {
     const float want = 1 / (float)std::clamp(proj["settings"]["keep_fps"].num(60), 20.0, 240.0);
     auto last = std::chrono::steady_clock::now();
     bool heard = shows();
+    std::unique_ptr<DevTools> tools;
+    if (engine.developing && app.dev) tools = std::make_unique<DevTools>(std::string(a->activity->externalDataPath ? a->activity->externalDataPath : a->activity->internalDataPath) + "/development", proj["export"]["title"].str("Game"), proj["export"]["version"].str("1.0"), *app.dev);
+    int most = 0;
+    float gameMs = 0, drawMs = 0;
     size_t told = 0;
     float ran = 0;
     int kept = 0;
@@ -455,12 +464,23 @@ void game(App& app, const std::string& source) {
         for (const App::Finger& f : app.tapped) if (std::none_of(in.touches.begin(), in.touches.end(), [&](const Touch& t) { return t.id == f.id; })) in.touches.push_back({f.id, f.x, f.y, true});
         app.tapped.clear();
         if (app.back) { in.keysDown.push_back("escape"); app.back = false; }
+        const auto t0 = std::chrono::steady_clock::now();
         engine.frame(std::min(dt, 0.25f), w, h, in);
+        if (tools) {
+            // three fingers at once: the next page; four: a report
+            const int fingers = (int)app.fingers.size();
+            most = std::max(most, fingers);
+            if (!fingers) { if (most == 3) tools->nextPage(); else if (most > 3) tools->report(engine, *renderer); most = 0; }
+            tools->frame(engine, *renderer, dt, gameMs, drawMs);
+        }
+        gameMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
         app.dev->resize(w, h);
         renderer->follow(engine.frameData(), view);
         renderer->pace(dt, want);
         if (!app.dev->begin()) { usleep(5000); continue; }
+        const auto t2 = std::chrono::steady_clock::now();
         renderer->draw(view, own, engine.frameData(), engine.meshes(), engine.textures(), app.dev->backbuffer());
+        drawMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t2).count();
         app.dev->end(true);
         engine.takeAudio();                                 // names for hosts with a sound of their own; here the mixer plays
         if (static bool first = true; first) { first = false; say("Shows: the game " + proj["export"]["title"].str()); }

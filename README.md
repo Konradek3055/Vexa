@@ -12,7 +12,7 @@ Vexa is the home of the **VX language** and **VX Engine**:
   the general-purpose VX language.
 - **VX Engine** – a separate 2D/3D game engine using VXScript: Vulkan, Direct3D 12 and 11, ray tracing, PhysX and Box2D, glTF models,
   audio, visual scripting, films, an editor for PC and Android, games for Windows, Linux and Android, and tools for AI (MCP, JSON).
-  Its own [systems](docs/engine/systems.md): **Afterglow** (dynamic lighting and ray tracing), **Megalith** (adaptive geometry), **Continuum** (world streaming).
+  Its own [systems](docs/engine/systems.md): **Afterglow** (dynamic lighting and ray tracing), **Megalith** (adaptive geometry), **Continuum** (world streaming), **Undertow** (liquids, drop by drop).
 
 The engine powers the game studio in [VirtualExchange](https://github.com/Konradek3055/VirtualExchange)
 (games and films made from a description by the studio AI, templates in `assets/vx/szablony`).

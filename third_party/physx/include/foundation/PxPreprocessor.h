@@ -359,7 +359,7 @@ struct A {
 This declaration style is parsed correctly by Visual Assist.
 */
 #ifndef PX_ALIGN
-	#if PX_WINDOWS_FAMILY
+	#if PX_WINDOWS_FAMILY && !PX_GCC_FAMILY // Vexa: MinGW forgets an alignment that stands before "struct"
 		#define PX_ALIGN(alignment, decl) __declspec(align(alignment)) decl
 		#define PX_ALIGN_PREFIX(alignment) __declspec(align(alignment))
 		#define PX_ALIGN_SUFFIX(alignment)

@@ -1,5 +1,9 @@
 #include "physics.h"
 
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -9,6 +13,7 @@
 #include <unordered_map>
 
 #include "../engine/engine.h"
+#include "../engine/liquids.h"
 #include "ragdoll.h"
 
 #include <PxPhysicsAPI.h>
@@ -39,13 +44,50 @@ struct Errors : PxErrorCallback {
     void reportError(PxErrorCode::Enum, const char*, const char*, int) override {}
 };
 
+/** Who does the work of PhysX: a few threads with one list of tasks behind a lock. The list without a lock that PhysX brings along dies on Windows now and then when the steps follow each other quickly. */
+class Workers : public PxCpuDispatcher {
+public:
+    explicit Workers(unsigned n) { for (unsigned i = 0; i < n; i++) threads.emplace_back([this] { run(); }); }
+    ~Workers() override {
+        { const std::lock_guard<std::mutex> l(lock); over = true; }
+        wake.notify_all();
+        for (std::thread& t : threads) t.join();
+    }
+    void submitTask(PxBaseTask& task) override {
+        { const std::lock_guard<std::mutex> l(lock); tasks.push_back(&task); }
+        wake.notify_one();
+    }
+    uint32_t getWorkerCount() const override { return (uint32_t)threads.size(); }
+
+private:
+    void run() {
+        for (;;) {
+            PxBaseTask* t;
+            {
+                std::unique_lock<std::mutex> l(lock);
+                wake.wait(l, [this] { return over || !tasks.empty(); });
+                if (tasks.empty()) return;
+                t = tasks.front();
+                tasks.pop_front();
+            }
+            t->run();
+            t->release();
+        }
+    }
+    std::mutex lock;
+    std::condition_variable wake;
+    std::deque<PxBaseTask*> tasks;
+    std::vector<std::thread> threads;
+    bool over = false;
+};
+
 /** One per program: PhysX allows a single foundation. */
 struct Shared {
     PxDefaultAllocator alloc;
     Errors errors;
     PxFoundation* foundation = nullptr;
     PxPhysics* physics = nullptr;
-    PxDefaultCpuDispatcher* workers = nullptr;
+    Workers* workers = nullptr;
     PxTolerancesScale scale;
     Shared() {
         foundation = PxCreateFoundation(PX_PHYSICS_VERSION, alloc, errors);
@@ -55,10 +97,10 @@ struct Shared {
         physics = PxCreatePhysics(PX_PHYSICS_VERSION, *foundation, scale, false);
         if (physics) PxInitExtensions(*physics, nullptr);
         const unsigned cores = std::thread::hardware_concurrency();
-        workers = PxDefaultCpuDispatcherCreate(cores > 2 ? std::min(4u, cores - 1) : 1);
+        workers = new Workers(cores > 2 ? std::min(4u, cores - 1) : 1);
     }
     ~Shared() {
-        if (workers) workers->release();
+        delete workers;
         if (physics) { PxCloseExtensions(); physics->release(); }
         if (foundation) foundation->release();
     }
@@ -98,7 +140,7 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
         std::string key;                    // what it was made from: when this changes, it is made again
         V3 pos, rot, vel, spin;             // as the engine saw them after the last step
         PxVec3 offset{0, 0, 0};             // from the origin of the object to the centre of a character
-        bool upright = false;
+        bool upright = false, solid = false;      // solid: it stands still
         float fall = 0;
     };
     struct Rope { JointSpec s; PxJoint* j = nullptr; };
@@ -120,6 +162,7 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
     std::set<Pair> triggers;
     Physics* self = nullptr;
     float ms = 0;
+    unsigned built = 0;                     // what stands still has changed so many times
 
     bool open(float gravity) {
         if (scene) return true;
@@ -142,6 +185,7 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
         if (b.walker) b.walker->release();
         else if (b.actor) b.actor->release();
         if (b.material) b.material->release();
+        if (b.actor && b.solid) built++;
         b.actor = nullptr; b.walker = nullptr; b.material = nullptr;
     }
     void dropJoint(Rope& r) { if (r.j) r.j->release(); r.j = nullptr; }
@@ -321,6 +365,8 @@ struct Physics::Impl : PxSimulationEventCallback, PxUserControllerHitReport {
             if (upright) d->setRigidDynamicLockFlags(PxRigidDynamicLockFlag::eLOCK_ANGULAR_X | PxRigidDynamicLockFlag::eLOCK_ANGULAR_Y | PxRigidDynamicLockFlag::eLOCK_ANGULAR_Z);
             if (e.fast) d->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_CCD, true);
         }
+        b.solid = !e.trigger && b.actor->is<PxRigidStatic>();
+        if (b.solid) built++;
         scene->addActor(*b.actor);
         return &b;
     }
@@ -501,6 +547,7 @@ Physics::Physics() : p(std::make_unique<Impl>()) { p->self = this; }
 Physics::~Physics() = default;
 
 void Physics::remove(Entity* e) {
+    if (changes) changes();
     p->forget(e);
     p->ropes.erase(std::remove_if(p->ropes.begin(), p->ropes.end(), [&](const Impl::Rope& r) { return r.s.a == e || r.s.b == e; }), p->ropes.end());
     p->cars.erase(e);
@@ -509,16 +556,19 @@ void Physics::remove(Entity* e) {
     auto it = p->bodies.find(e);
     if (it != p->bodies.end()) { p->drop(it->second); p->bodies.erase(it); }
 }
-void Physics::clear() { p->close(); }
+void Physics::clear() {
+    if (changes) changes(); p->close(); }
 void Physics::reshape(int model) {
+    if (changes) changes();
     const size_t k = (size_t)model * 2 + 1;
     for (auto& [e, b] : p->bodies) if (p->shapeKey(*e) == k) b.key.clear(); else if (auto* d = b.actor ? b.actor->is<PxRigidDynamic>() : nullptr; d && !b.walker && d->getScene() && !(d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC)) d->wakeUp();
     if (const auto m = p->meshOf.find(k); m != p->meshOf.end()) { if (m->second) m->second->release(); p->meshOf.erase(m); }
     if (const auto m = p->hullOf.find(k); m != p->hullOf.end()) { if (m->second) m->second->release(); p->hullOf.erase(m); }
 }
 
-void Physics::joint(const JointSpec& s) { p->ropes.push_back({s, nullptr}); }
+void Physics::joint(const JointSpec& s) { if (changes) changes(); p->ropes.push_back({s, nullptr}); }
 void Physics::unjoint(const Entity* a, const Entity* b) {
+    if (changes) changes();
     auto gone = [&](Impl::Rope& r) {
         const bool out = (!a || r.s.a == a || r.s.b == a) && (!b || r.s.a == b || r.s.b == b);
         if (out) { p->dropJoint(r); for (const Entity* e : {r.s.a, r.s.b}) if (auto it = p->bodies.find(e); e && it != p->bodies.end() && it->second.actor) if (auto* d = it->second.actor->is<PxRigidDynamic>(); d && !(d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC)) d->wakeUp(); }
@@ -528,6 +578,7 @@ void Physics::unjoint(const Entity* a, const Entity* b) {
 }
 
 void Physics::car(Entity* e, const CarSpec& s) {
+    if (changes) changes();
     Impl::Car c;
     c.s = s;
     const PxTransform t = Impl::poseOf(*e);
@@ -542,6 +593,7 @@ void Physics::car(Entity* e, const CarSpec& s) {
     p->cars[e] = std::move(c);
 }
 void Physics::drive(Entity* e, float throttle, float steer, float brake) {
+    if (changes) changes();
     auto it = p->cars.find(e);
     if (it == p->cars.end()) return;
     it->second.throttle = std::clamp(throttle, -1.0f, 1.0f);
@@ -587,6 +639,7 @@ std::vector<Entity*> Physics::inside(V3 center, float radius) {
 }
 
 bool Physics::fall(Entity* e, const std::vector<M4>& world, float gravity, float strength) {
+    if (changes) changes();
     const ModelAsset* m = model ? model(e->model) : nullptr;
     if (!m || !meshes || !p->open(gravity)) return false;
     char size[64];
@@ -606,16 +659,20 @@ bool Physics::fall(Entity* e, const std::vector<M4>& world, float gravity, float
     return true;
 }
 void Physics::stand(Entity* e) {
+    if (changes) changes();
     if (!p->figures.count(e)) return;
     p->forget(e);
     p->figures.erase(e);
 }
 bool Physics::fallen(const Entity* e) const { return p->figures.count(e) > 0; }
 void Physics::figure(const Entity* e, std::vector<M4>& world, std::vector<char>& known) const { if (const auto it = p->figures.find(e); it != p->figures.end()) it->second->pose(world, known); }
-void Physics::aim(const Entity* e, const std::vector<M4>& world) { if (const auto it = p->figures.find(e); it != p->figures.end()) it->second->aim(world); }
-void Physics::pushBone(const Entity* e, int node, V3 impulse) { if (const auto it = p->figures.find(e); it != p->figures.end() && fine(impulse)) it->second->pushPart(node, impulse); }
+void Physics::aim(const Entity* e, const std::vector<M4>& world) {
+    if (changes) changes(); if (const auto it = p->figures.find(e); it != p->figures.end()) it->second->aim(world); }
+void Physics::pushBone(const Entity* e, int node, V3 impulse) {
+    if (changes) changes(); if (const auto it = p->figures.find(e); it != p->figures.end() && fine(impulse)) it->second->pushPart(node, impulse); }
 
 void Physics::explode(V3 center, float radius, float speed) {
+    if (changes) changes();
     for (Entity* e : inside(center, radius)) {
         if (const auto f = p->figures.find(e); f != p->figures.end()) { f->second->explode(center, radius, speed); continue; }
         auto it = p->bodies.find(e);
@@ -633,6 +690,80 @@ void Physics::explode(V3 center, float radius, float speed) {
     }
 }
 
+unsigned Physics::built() const { return p->built; }
+
+void Physics::walls(V3 lo, V3 hi, bool moving, std::vector<LiquidWall>& out) const {
+    if (!p->scene || !fine(lo) || !fine(hi)) return;
+    std::vector<PxOverlapHit> hits(moving ? 1024 : 256);
+    PxOverlapBuffer b(hits.data(), (PxU32)hits.size());
+    const V3 half = (hi - lo) * 0.5f, mid = (hi + lo) * 0.5f;
+    const PxBoxGeometry box(std::max(half.x, 0.001f), std::max(half.y, 0.001f), std::max(half.z, 0.001f));
+    p->scene->overlap(box, PxTransform(vec(mid)), b, PxQueryFilterData((moving ? PxQueryFlag::eDYNAMIC : PxQueryFlag::eSTATIC) | PxQueryFlag::eNO_BLOCK));
+    for (PxU32 i = 0; i < b.nbTouches; i++) {
+        const PxShape* s = b.touches[i].shape;
+        const PxRigidActor* a = b.touches[i].actor;
+        const PxTransform t = PxShapeExt::getGlobalPose(*s, *a);
+        const PxGeometry& g = s->getGeometry();
+        LiquidWall w;
+        w.at = vec(t.p);
+        const PxMat33 m(t.q);
+        for (int c = 0; c < 3; c++) for (int r = 0; r < 3; r++) w.turn[(size_t)(c * 3 + r)] = m[c][r];
+        const PxBounds3 far = PxShapeExt::getWorldBounds(*s, *a, 1.0f);
+        w.lo = vec(far.minimum); w.hi = vec(far.maximum);
+        if (moving) {
+            w.body = (Entity*)a->userData;
+            if (const auto* d = a->is<PxRigidDynamic>()) { w.vel = vec(d->getLinearVelocity()); w.spin = vec(d->getAngularVelocity()); }
+        }
+        switch (g.getType()) {
+        case PxGeometryType::eSPHERE: w.type = LiquidWall::Ball; w.half.x = static_cast<const PxSphereGeometry&>(g).radius; break;
+        case PxGeometryType::eCAPSULE: w.type = LiquidWall::Pill; w.half = V3(static_cast<const PxCapsuleGeometry&>(g).radius, static_cast<const PxCapsuleGeometry&>(g).halfHeight, 0); break;
+        case PxGeometryType::eBOX: w.type = LiquidWall::Box; w.half = vec(static_cast<const PxBoxGeometry&>(g).halfExtents); break;
+        case PxGeometryType::eCONVEXMESH: {
+            const auto& c = static_cast<const PxConvexMeshGeometry&>(g);
+            w.type = LiquidWall::Hull;
+            w.half = (w.hi - w.lo) * 0.5f;
+            const PxMat33 back = c.scale.getInverse().toMat33().getTranspose();
+            for (PxU32 k = 0; k < c.convexMesh->getNbPolygons(); k++) {
+                PxHullPolygon q;
+                if (!c.convexMesh->getPolygonData(k, q)) continue;
+                PxVec3 n = back * PxVec3(q.mPlane[0], q.mPlane[1], q.mPlane[2]);
+                const float l = n.normalize();
+                if (l > 1e-9f) w.planes.push_back({n.x, n.y, n.z, q.mPlane[3] / l});
+            }
+            break;
+        }
+        case PxGeometryType::eTRIANGLEMESH: {
+            const auto& c = static_cast<const PxTriangleMeshGeometry&>(g);
+            std::vector<PxU32> found(4096);
+            bool more = false;
+            const PxU32 n = PxMeshQuery::findOverlapTriangleMesh(box, PxTransform(vec(mid)), c, t, found.data(), (PxU32)found.size(), 0, more);
+            for (PxU32 k = 0; k < n; k++) {
+                PxTriangle q;
+                PxMeshQuery::getTriangle(c, t, found[k], q);
+                LiquidWall v;
+                v.type = LiquidWall::Triangle;
+                v.at = vec(q.verts[0]); v.half = vec(q.verts[1]); v.b = vec(q.verts[2]);
+                v.lo = V3(std::min({v.at.x, v.half.x, v.b.x}), std::min({v.at.y, v.half.y, v.b.y}), std::min({v.at.z, v.half.z, v.b.z}));
+                v.hi = V3(std::max({v.at.x, v.half.x, v.b.x}), std::max({v.at.y, v.half.y, v.b.y}), std::max({v.at.z, v.half.z, v.b.z}));
+                v.body = w.body; v.vel = w.vel; v.spin = w.spin;
+                out.push_back(v);
+            }
+            continue;
+        }
+        default: continue;
+        }
+        out.push_back(std::move(w));
+    }
+}
+
+void Physics::pushAt(Entity* e, V3 at, V3 impulse) {
+    const auto it = p->bodies.find(e);
+    if (it == p->bodies.end() || it->second.walker || !it->second.actor || !fine(at) || !fine(impulse)) return;
+    auto* d = it->second.actor->is<PxRigidDynamic>();
+    if (!d || (d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC)) return;
+    PxRigidBodyExt::addForceAtPos(*d, vec(impulse), vec(at), PxForceMode::eIMPULSE);
+}
+
 Physics::Stats Physics::stats() const {
     Stats s;
     if (!p->scene) return s;
@@ -645,6 +776,7 @@ Physics::Stats Physics::stats() const {
 }
 
 void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
+    if (changes) changes();
     std::vector<Entity*> live;
     for (Entity* e : all) {
         e->contacts.clear();
@@ -674,7 +806,7 @@ void Physics::step(const std::vector<Entity*>& all, float gravity, float dt) {
         if (b->walker) { if (moved && !fresh) { const PxVec3 at = vec(e->pos) + b->offset; b->walker->setPosition(PxExtendedVec3(at.x, at.y, at.z)); } continue; }
         auto* d = b->actor->is<PxRigidDynamic>();
         const bool kin = d && (d->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC);
-        if (!d) { if ((moved && !fresh) || e->parent) { const PxTransform t = Impl::poseOf(*e); if (!(b->actor->getGlobalPose() == t)) b->actor->setGlobalPose(t); } }
+        if (!d) { if ((moved && !fresh) || e->parent) { const PxTransform t = Impl::poseOf(*e); if (!(b->actor->getGlobalPose() == t)) { b->actor->setGlobalPose(t); p->built++; } } }
         else if (kin) { if (moved && !fresh && (vec(e->pos) - vec(b->pos)).magnitude() > 4) d->setGlobalPose(Impl::poseOf(*e)); }              // far: a jump, near: it moves there and pushes what it meets
         else {
             if (moved && !fresh) d->setGlobalPose(Impl::poseOf(*e));

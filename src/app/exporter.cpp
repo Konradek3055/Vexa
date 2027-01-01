@@ -1,9 +1,12 @@
 #include "exporter.h"
+#include "bundle.h"
+#include "signing.h"
 
 #include <mutex>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -808,6 +811,73 @@ std::string withGame(const std::string& program, const Options& o, const Json& p
     return !z.error.empty() ? z.error : f ? "" : "Writing failed: is the disk full?";
 }
 
+/** The key of the user, made when there is none yet. */
+std::string userKey(const std::string& keyFile, sign::Key& key) {
+    if (std::string s; slurp(fs::u8path(keyFile), s)) return sign::fromText(s, key) ? "" : "The key in " + keyFile + " is damaged. Put a copy of it back: with a new key nobody can update your games.";
+    key = sign::makeRsa("VX Engine user");                  // no name of a person: everybody who has the game can read it
+    std::ofstream k(fs::u8path(keyFile), std::ios::binary);
+    k << sign::toText(key);
+    k.close();
+    if (!k) return "Cannot write the key " + keyFile;
+    std::error_code ec;
+    fs::permissions(fs::u8path(keyFile), fs::perms::owner_read | fs::perms::owner_write, ec);
+    return "";
+}
+
+/** For Google Play. It signs the apps that people get with a key of its own and wants an RSA key for what is sent to it. */
+std::string androidBundle(const Options& o, const Json& project, const fs::path& path, const std::string& apk, const std::string& keyFile, const fs::path& out) {
+    ZipReader in;
+    if (!in.open(apk)) return "The player for Android is missing";
+    const std::string PROTO = "assets/players/bundle/";
+    std::string err, d;
+    if (!in.read(PROTO + "AndroidManifest.xml", d)) return "The player for Android in this installation is too old for app bundles";
+    const std::string manifest = bundle::manifest(d, {o.package, o.title, o.version, o.code, o.turn, o.internet}, err);
+    if (!err.empty()) return err;
+    sign::Key key;
+    if (err = userKey(keyFile, key); !err.empty()) return err;
+    if (!key.rsa()) if (err = userKey(u8(fs::u8path(keyFile).replace_filename("upload_key.json")), key); !err.empty()) return err;        // a key of an older version: another one for sending
+    // how much the game has beside the program decides where it goes
+    uint64_t all = 0;
+    if (const std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) { for (const auto& f : l) all += f.second.size(); return std::string(); }); !e.empty()) return e;
+    const bool apart = all > 120ull << 20;
+    if (all > 1000ull << 20) return "Google Play takes at most 1 GB of files with an app. This game has " + std::to_string(all >> 20) + " MB: choose smaller textures";
+    std::ofstream f(out, std::ios::binary | std::ios::trunc);
+    if (!f) return "Cannot write " + u8(out);
+    bundle::Writer z(f);
+    z.add("BundleConfig.pb", bundle::config(), false);
+    z.add("base/manifest/AndroidManifest.xml", manifest, true);
+    for (const ZipReader::Entry& e : in.entries()) {
+        const std::string& n = e.name;
+        const auto under = [&](const std::string& s) { return n.rfind(s, 0) == 0; };
+        std::string to;
+        if (n.empty() || n.back() == '/') continue;
+        if (under(PROTO)) { to = n.substr(PROTO.size()); if (to == "AndroidManifest.xml") continue; to = "base/" + to; }
+        else if (under("lib/")) to = "base/" + n;
+        else if (assets::ext(n) == "dex") to = "base/dex/" + n;
+        else if (n == "assets/LICENCES.txt") to = "base/" + n;
+        else continue;
+        if (!in.read(e, d)) return "The player for Android is damaged: " + n;
+        if (n.find("game_icon") != std::string::npos) { const std::vector<uint8_t> px = square(iconOf(o, project, path), 432, 1 / 6.0f); d = pngBytes(432, 432, px.data()); }
+        z.add(to, d, assets::ext(n) != "png");
+        if (!z.error().empty()) return z.error();
+    }
+    const std::string PACK_NAME = "game_files", to = (apart ? PACK_NAME : "base") + "/assets/game/";
+    if (apart) z.add(PACK_NAME + "/manifest/AndroidManifest.xml", bundle::packManifest(o.package, PACK_NAME), true);
+    Once once;
+    if (std::string e = files(project, path, o, o.texture ? o.texture : 2048, [&](Files& l) {
+            once(l);
+            std::vector<ZipWriter::Packed> p(l.size());
+            std::vector<std::string> sums(l.size());
+            parallelFor(l.size(), [&](size_t i) { p[i] = ZipWriter::packed(l[i].second, packs(l[i].first)); sums[i] = sign::sha256(l[i].second); });
+            for (size_t i = 0; i < l.size() && z.error().empty(); i++) z.add(to + l[i].first, p[i], sums[i]);
+            return z.error();
+        }); !e.empty()) return e;
+    if (once.same.size()) z.add(to + SAME_FILES, once.same.dump(), true);
+    if (const std::string e = z.finish(key); !e.empty()) return e;
+    f.close();
+    return f ? "" : "Writing failed: is the disk full?";
+}
+
 std::string androidApp(const Options& o, const Json& project, const fs::path& path, const std::string& apk, const std::string& keyFile, const fs::path& out) {
     ZipReader in;
     if (!in.open(apk)) return "The player for Android is missing";
@@ -816,16 +886,7 @@ std::string androidApp(const Options& o, const Json& project, const fs::path& pa
     const std::string manifest = androidManifest(d, o, err);
     if (!err.empty()) return err;
     sign::Key key;
-    if (std::string s; slurp(fs::u8path(keyFile), s)) { if (!sign::fromText(s, key)) return "The key in " + keyFile + " is damaged. Put a copy of it back: with a new key nobody can update your games."; }
-    else {
-        key = sign::make("VX Engine user");                 // no name of a person: everybody who has the game can read it
-        std::ofstream k(fs::u8path(keyFile), std::ios::binary);
-        k << sign::toText(key);
-        k.close();
-        if (!k) return "Cannot write the key " + keyFile;
-        std::error_code ec;
-        fs::permissions(fs::u8path(keyFile), fs::perms::owner_read | fs::perms::owner_write, ec);
-    }
+    if (err = userKey(keyFile, key); !err.empty()) return err;
     std::ofstream f(out, std::ios::binary | std::ios::trunc);
     if (!f) return "Cannot write " + u8(out);
     ZipWriter z(f);
@@ -893,8 +954,10 @@ Options Options::of(const Json& project) {
     o.picture = e["picture"].str();
     o.code = std::clamp((int)e["code"].num(1), 1, 2000000000);
     o.turn = std::clamp((int)e["turn"].num(0), 0, 2);
+    o.packages = std::clamp((int)e["packages"].num(0), 0, 2);
     o.fullscreen = e["fullscreen"].boolean();
     o.upscalers = e["upscalers"].boolean();
+    o.development = e["development"].boolean();
     o.parts = std::clamp((int)e["parts"].num(0), 0, 2);
     o.texture = std::clamp((int)e["texture"].num(0), 0, 16384);
     if (o.texture && o.texture < 64) o.texture = 64;
@@ -907,6 +970,8 @@ void Options::next() { version = project::nextVersion(version); if (code < 20000
 Json Options::json() const {
     Json e = Json::object();
     if (!raise) e.set("raise", false);
+    if (development) e.set("development", true);
+    if (packages) e.set("packages", packages);
     e.set("title", title); e.set("package", package); e.set("version", version); e.set("icon", icon); if (!picture.empty()) e.set("picture", picture); e.set("code", code); e.set("turn", turn); e.set("fullscreen", fullscreen); e.set("upscalers", upscalers); if (parts) e.set("parts", parts); if (texture) e.set("texture", texture); e.set("intro", intro);
     return e;
 }
@@ -953,12 +1018,13 @@ std::string fileName(Target t, const Options& o) {
     for (char c : o.title) if ((unsigned char)c >= 32 && !strchr("<>:\"/\\|?*", c)) s += c;
     while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
     if (s.empty() || s[0] == '.') s = "Game" + s;
-    return s + (t == Target::Windows ? ".exe" : t == Target::Linux ? "-linux-x64" : ".apk");
+    if (o.development) s += " Development";
+    return s + (t == Target::Windows ? ".exe" : t == Target::Linux ? "-linux-x64" : o.packages == 1 ? ".aab" : ".apk");
 }
 
-std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& outPath, std::pair<std::string, uint64_t>* made) {
+std::string run(Target t, const Options& o, const Json& project, const std::string& projectPath, const Players& p, const std::string& keyFile, const std::string& outPath, std::pair<std::string, uint64_t>* made, std::string* said) {
     const fs::path path = fs::u8path(projectPath);
-    if (std::error_code no; !projectPath.empty() && path.is_relative()) if (const fs::path full = fs::absolute(path, no); !no) return run(t, o, project, u8(full), p, keyFile, outPath, made);         // what lies beside it is found by its folder
+    if (std::error_code no; !projectPath.empty() && path.is_relative()) if (const fs::path full = fs::absolute(path, no); !no) return run(t, o, project, u8(full), p, keyFile, outPath, made, said);         // what lies beside it is found by its folder
     fs::path out = fs::u8path(outPath);
     bool folder = o.parts == 2;
     if (o.parts == 0 && t != Target::Android) {
@@ -980,7 +1046,14 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
     std::error_code ec;
     if (!out.parent_path().empty()) fs::create_directories(out.parent_path(), ec);
     std::string err;
-    if (t == Target::Android) err = androidApp(o, project, path, p.apk, keyFile, part);
+    if (t == Target::Android) {
+        err = o.packages == 1 ? androidBundle(o, project, path, p.apk, keyFile, part) : androidApp(o, project, path, p.apk, keyFile, part);
+        if (err.empty() && o.packages == 2) {
+            const fs::path second = fs::path(out).replace_extension(".aab"), new_ = fs::path(second).concat(".part");
+            if (err = androidBundle(o, project, path, p.apk, keyFile, new_); err.empty()) { fs::rename(new_, second, ec); if (ec) err = "Cannot replace " + u8(second); }
+            if (!err.empty()) fs::remove(new_, ec);
+        }
+    }
     else {
         std::string exe;
         if (own(t)) { if (!slurp(fs::u8path(p.self), exe)) return "Cannot read " + p.self; }
@@ -992,6 +1065,35 @@ std::string run(Target t, const Options& o, const Json& project, const std::stri
     if (err.empty()) { fs::rename(part, out, ec); if (ec) err = "Cannot replace " + u8(out) + ": is the game still running?"; }
     if (!err.empty()) fs::remove(part, ec);
     if (made) *made = {u8(out), total ? total : err.empty() ? (uint64_t)fs::file_size(out, ec) : 0};
+    std::string signedBy, note;
+    if (err.empty() && t == Target::Windows && !o.certificate.empty()) {
+        if (const std::string e = signing::sign(u8(out), o.certificate, signedBy, note); !e.empty()) err = "The game was exported to " + u8(out) + ", but it is not signed: " + e;
+        else if (made && !total) made->second = (uint64_t)fs::file_size(out, ec);
+    }
+    if (said) *said = note;
+    if (err.empty()) {
+        // what this file is, for whoever gets it or has to find out later
+        Json b = Json::object(), by = Json::object();
+        b.set("game", o.title); b.set("version", o.version); b.set("kind", std::string(o.development ? "development" : "release")); b.set("system", std::string(nameOf(t))); b.set("engine", std::string("Vexa ") + VXE_VERSION);
+        if (t == Target::Android) { b.set("package", o.package); b.set("build", o.code); }
+        char when[32];
+        const std::time_t now = std::time(nullptr);
+        std::tm utc{};
+#ifdef _WIN32
+        gmtime_s(&utc, &now);
+#else
+        gmtime_r(&now, &utc);
+#endif
+        std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", &utc);
+        b.set("made", std::string(when));
+        const auto hex = [](const std::string& d) { std::string h; char c[3]; for (unsigned char x : d) { snprintf(c, sizeof c, "%02x", x); h += c; } return h; };
+        if (std::string all; slurp(out, all)) { b.set("file", u8(out.filename())); b.set("bytes", (double)all.size()); b.set("sha256", hex(sign::sha256(all))); }
+        if (!signedBy.empty()) { by.set("by", signedBy); by.set("certificate", o.certificate); if (!note.empty()) by.set("note", note); }
+        if (std::string k; t == Target::Android && slurp(fs::u8path(keyFile), k)) if (sign::Key key; sign::fromText(k, key)) { by.set("by", std::string("your own key")); by.set("certificate_sha256", hex(sign::sha256(key.certificate))); }
+        b.set("signature", by.size() ? by : Json());
+        std::ofstream f(fs::path(out).replace_filename(u8(out.stem()) + ".build.json"), std::ios::binary);
+        f << b.dump(2) << "\n";
+    }
     if (err.empty() && t != Target::Android) err = besides(t, o, fs::u8path(p.self).parent_path(), path.parent_path().empty() ? fs::path(".") : path.parent_path(), out.parent_path(), folder);
     return err;
 }

@@ -17,10 +17,18 @@ public:
     bool restoreLayout = false;
     void open(int section) { page = section; }
 
-    enum { General, Graphics, Scene, Scripts, Keys, Ai, About };
+    enum { General, Graphics, Scene, Scripts, Keys, Ai, Library, Signing, About };
 private:
     int page = General;
 };
+
+/** At the very first start: whether the library is wanted now. Nothing is fetched without a yes. Call it once in every frame, inside of a window. */
+void libraryQuestion(Shell& shell);
+
+/** Keys and certificates for finished games (editor_signing.cpp). A file that was dropped on the window or chosen on a phone waits there for its password. */
+void signingRows(Shell& shell, float w);
+bool isKeyFile(const std::string& file);
+void takeKeyFile(const std::string& file, bool forWindows);
 
 /** The language, as it was chosen or as the system has it. */
 void applyLanguage();
